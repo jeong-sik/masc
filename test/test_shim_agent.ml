@@ -176,6 +176,7 @@ let outcome_of chunks =
           Buffer.add_string stderr bytes;
           None
         | Relay.Exit status -> Some status
+        | Relay.Unsaved reason -> fail ("an unsaved disk: " ^ reason)
         | Relay.Hello _ -> fail "a second hello")
       chunks
   in
@@ -540,15 +541,21 @@ let test_relay_without_a_program_sends_no_exit () =
 let test_relay_saves_the_work_disk () =
   with_temp_dir @@ fun dir ->
   let program = write_script dir {|printf written > "$(dirname "$0")/file"|} in
-  let run work_disk =
-    snd (split_hello (relay_to_end ~work_disk ~program ~env:base_env (kind_byte Relay.Run)))
+  let ran () = Sys.file_exists (Filename.concat dir "file") in
+  let ask kind work_disk =
+    snd (split_hello (relay_to_end ~work_disk ~program ~env:base_env (kind_byte kind)))
   in
-  check int "a disk that cannot be opened reports no end" 0
-    (List.length (run (Filename.concat dir "absent")));
-  check bool "and runs nothing" false (Sys.file_exists (Filename.concat dir "file"));
-  let outcome = outcome_of (run dir) in
-  check (list exit_status) "a saved disk reports the end" [ Relay.Exited 0 ] outcome.exits;
-  check bool "the command ran" true (Sys.file_exists (Filename.concat dir "file"))
+  let absent = Filename.concat dir "absent" in
+  List.iter
+    (fun kind ->
+       match ask kind absent with
+       | [ Relay.Unsaved _ ] -> ()
+       | _ -> fail "a disk that cannot be opened gave another answer")
+    [ Relay.Run; Relay.Save ];
+  check (list exit_status) "a save alone" [ Relay.Exited 0 ] (outcome_of (ask Relay.Save dir)).exits;
+  check bool "neither ran the program" false (ran ());
+  check (list exit_status) "a saved command" [ Relay.Exited 0 ] (outcome_of (ask Relay.Run dir)).exits;
+  check bool "the program ran" true (ran ())
 
 (* A host that ends its side right after the request: the bytes it sent
    still reach the program, then its stdin closes. *)

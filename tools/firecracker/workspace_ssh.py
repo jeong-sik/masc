@@ -26,7 +26,7 @@ from typing import BinaryIO, cast
 
 from boot_plan import Refusal, keeper_segment, mapping, positive, text, volume_bytes
 from compute_guest import (
-    Cancellation, Firecracker, GuestTransportError, GuestUnavailable, Profile, chunk, encode, read_trailer, with_guest,
+    Cancellation, Firecracker, GuestTransportError, GuestUnavailable, GuestUnsaved, Profile, chunk, encode, read_trailer, with_guest,
 )
 from compute_jobs import Jobs, fields
 from compute_workspaces import Backend, PriorGuest, Workspace
@@ -360,6 +360,8 @@ def connect(state: Path, channel: str, keeper: str, command: Command | Terminal,
         with socket.socket(fileno=fds[0]) as guest:
             try:
                 code = relay(guest, command, pool=channel == "pool.sock")
+            except GuestUnsaved as error:
+                raise Refusal(str(error)) from error
             except GuestTransportError as error:
                 raise Refusal("workspace response interrupted, check the outcome before retrying") from error
     if command == Command.OPEN and code == 0:

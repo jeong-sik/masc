@@ -740,18 +740,21 @@ module Relay = struct
     | Probe
     | Interactive_run
     | Vsock_interactive_run
+    | Save
 
   let request_kind_byte = function
     | Run -> 'R'
     | Probe -> 'P'
     | Interactive_run -> 'I'
     | Vsock_interactive_run -> 'V'
+    | Save -> 'S'
 
   let request_kind_of_byte = function
     | 'R' -> Some Run
     | 'P' -> Some Probe
     | 'I' -> Some Interactive_run
     | 'V' -> Some Vsock_interactive_run
+    | 'S' -> Some Save
     | _ -> None
 
   let input_block_header_bytes = 2
@@ -775,6 +778,7 @@ module Relay = struct
     | Stdout of string
     | Stderr of string
     | Exit of exit_status
+    | Unsaved of string
 
   (* One read from a guest pipe is at most this much, so one read is one
      chunk. *)
@@ -786,18 +790,21 @@ module Relay = struct
     | Kind_stdout
     | Kind_stderr
     | Kind_exit
+    | Kind_unsaved
 
   let kind_byte = function
     | Kind_hello -> '\001'
     | Kind_stdout -> '\002'
     | Kind_stderr -> '\003'
     | Kind_exit -> '\004'
+    | Kind_unsaved -> '\005'
 
   let kind_of_byte = function
     | '\001' -> Some Kind_hello
     | '\002' -> Some Kind_stdout
     | '\003' -> Some Kind_stderr
     | '\004' -> Some Kind_exit
+    | '\005' -> Some Kind_unsaved
     | _ -> None
 
   let exit_tag_exited = '\000'
@@ -852,6 +859,7 @@ module Relay = struct
       Bytes.set payload 0 tag;
       Bytes.set_int32_be payload 1 (Int32.of_int value);
       frame Kind_exit (Bytes.unsafe_to_string payload)
+    | Unsaved reason -> frame Kind_unsaved reason
 
   type decode_error =
     | Unknown_kind of int

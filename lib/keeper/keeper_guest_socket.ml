@@ -224,6 +224,10 @@ let request_vsock flow buffer =
   | [] | [ _ ] | [ _; _ ] | _ :: _ :: _ :: _ -> false
 ;;
 
+let unsaved_text reason =
+  "the VM could not save the work disk, so files may be lost: " ^ reason
+;;
+
 let read_hello connection flow buffer inbox =
   let hello () =
     match next_chunk connection flow buffer inbox with
@@ -231,7 +235,7 @@ let read_hello connection flow buffer inbox =
     | Error (Stream_failed detail) -> Retry detail
     | Error (Undecodable error) ->
       Finished (Error (Incompatible ("the agent's first chunk: " ^ decode_error_to_string error)))
-    | Ok (Relay.Stdout _ | Relay.Stderr _ | Relay.Exit _) ->
+    | Ok (Relay.Stdout _ | Relay.Stderr _ | Relay.Exit _ | Relay.Unsaved _) ->
       Finished (Error (Incompatible "the agent's first chunk was not a hello"))
     | Ok (Relay.Hello hello) -> Finished (Ok hello)
   in
@@ -334,6 +338,7 @@ let run ~net ~clock ?(connection = Published_socket) ?on_request_write
           | Ok (Relay.Exit (Relay.Exited code)) -> Exit_code code
           | Ok (Relay.Exit (Relay.Signaled signal)) ->
             Broke (Printf.sprintf "the shim ended on guest signal %d" signal)
+          | Ok (Relay.Unsaved reason) -> Broke (unsaved_text reason)
           | Ok (Relay.Hello _) -> Broke "a second hello"
         in
         let send () =
@@ -366,6 +371,7 @@ type stdio_error =
   | Invalid_request of string
   | Not_connected of not_sent
   | Ended_before_exit
+  | Work_disk_unsaved of string
   | Invalid_chunk of Relay.decode_error
   | Unexpected_hello
   | Read_failed of string
@@ -382,6 +388,7 @@ let stdio_error_to_string = function
   | Not_connected (Bad_budget { connect_budget_sec; budget_sec }) ->
     Printf.sprintf "invalid budgets (connect %g, whole %g)" connect_budget_sec budget_sec
   | Ended_before_exit -> "the connection ended before the exit chunk"
+  | Work_disk_unsaved reason -> unsaved_text reason
   | Invalid_chunk error -> "invalid guest chunk: " ^ decode_error_to_string error
   | Unexpected_hello -> "the guest sent a second hello"
   | Read_failed detail -> "reading the guest: " ^ detail
@@ -523,6 +530,7 @@ let with_stdio ~net ~clock ?(connection = Published_socket)
           | Error (Stream_failed detail) -> fail_transport (Read_failed detail)
           | Error (Undecodable error) -> fail_transport (Invalid_chunk error)
           | Ok (Relay.Hello _) -> fail_transport Unexpected_hello
+          | Ok (Relay.Unsaved reason) -> fail_transport (Work_disk_unsaved reason)
           | Ok (Relay.Stdout bytes) ->
             if bytes <> "" then Eio.Stream.add pieces (Bytes bytes);
             decode ()

@@ -87,8 +87,9 @@ val relay :
 
     With [work_disk], a folder of the disk that keeps the Keeper's files, a
     command's exit chunk follows only once everything written to that disk is
-    on it. A disk that cannot be saved gives no exit chunk, and one that
-    cannot be opened runs nothing.
+    on it. A disk that cannot be saved ends the stream with [Unsaved] and its
+    reason, and one that cannot be opened does so without running anything.
+    [Save] saves the disk and runs nothing.
 
     SIGPIPE must be ignored ({!main} does it), or a host that goes away kills
     the relay instead of reaching those branches. *)

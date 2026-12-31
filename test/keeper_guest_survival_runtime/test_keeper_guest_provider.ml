@@ -293,8 +293,8 @@ let relay_fixture_agent ~root ~guest conn =
     let request = match request with
       | Relay.Run -> "run"
       | Relay.Probe -> "probe"
-      | Relay.Interactive_run | Relay.Vsock_interactive_run ->
-        failwith "finite survival fixture received an interactive request"
+      | Relay.Interactive_run | Relay.Vsock_interactive_run | Relay.Save ->
+        failwith "finite survival fixture received another request"
     in
     let stdout_r, stdout_w = Unix.pipe ~cloexec:true () in
     let stderr_r, stderr_w = Unix.pipe ~cloexec:true () in

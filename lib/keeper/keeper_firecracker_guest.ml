@@ -180,14 +180,18 @@ let invoke ~timeout_sec ~stdin_content args =
               (command :: args) in
           status, stderr))
     |> Result.map_error Process_output_capture.stdout_error_message in
+  let said () =
+    Keeper_sandbox_runtime.docker_failure_output_for_log
+      (Observability_redact.redact_text stderr)
+  in
   match status with
   | Unix.WEXITED 0 ->
+    (* The launcher did what was asked and has something to tell, such as a
+       work disk it could not save before it ended the VM. *)
+    if String.trim stderr <> "" then Log.Keeper.warn "Firecracker launcher: %s" (said ());
     Result.map_error Process_output_capture.stdout_error_message capture
   | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
-    Error (Printf.sprintf "Firecracker launcher %s: %s"
-      (Process_exit_text.short status)
-      (Keeper_sandbox_runtime.docker_failure_output_for_log
-         (Observability_redact.redact_text stderr)))
+    Error (Printf.sprintf "Firecracker launcher %s: %s" (Process_exit_text.short status) (said ()))
 ;;
 
 type launch = Reconcile | Replace of t

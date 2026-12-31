@@ -358,6 +358,9 @@ let exercise ~base_path ~fs ~net ~clock ~stage =
         expect "inherit did not resolve a nameserver" (Option.is_some dns);
         refuse_switch Profile.Network_inherit);
     report "policy without a listener and missing TAP refused, same closed guest and work bytes";
+    (* Without its agent the VM is ended unsaved, so only the save at the end
+       of the command can keep this file. *)
+    ignore (command next ["sh"; "-ec"; "printf saved > last-write"]);
     disconnect_agent next;
     let recovered = start (turn ()) in
     expect "the unresponsive agent was adopted" (not (Remote.same_endpoint recovered next));
@@ -365,10 +368,14 @@ let exercise ~base_path ~fs ~net ~clock ~stage =
       (Result.is_error (Turn.microvm_remote_endpoint ~timeout_sec runtime));
     expect "recovery lost the work disk" (require "read after recovery" (read (capture ())) = body);
     report "lost vsock, live VMM recovery, refusal of the old turn";
-    (* The stop below ends the VM without a shutdown, so only the agent's own
-       save can keep what the last command wrote. *)
+    let last, _ = command recovered ["cat"; "last-write"] in
+    expect "a finished command's file was lost with its VM" (last = "saved");
+    report "a finished command's file outlived a VM that was ended unsaved";
+    (* A planned stop also keeps what a program writes after its command. *)
     ignore (command recovered
-      ["sh"; "-ec"; "printf alive > /tmp/first-boot; mkdir last; printf saved > last/write"]);
+      ["sh"; "-ec"; "printf alive > /tmp/first-boot; \
+                     setsid sh -c 'sleep 1; printf later > left-behind' </dev/null >/dev/null 2>&1 &"]);
+    Eio.Time.sleep clock 2.;
     let before_stop = capture () in
     stop ();
     check_inventory ~base_path ~running:None;
@@ -378,8 +385,8 @@ let exercise ~base_path ~fs ~net ~clock ~stage =
     expect "a stale read authority crossed boots" (Result.is_error (read original) && Result.is_error (read before_stop));
     ignore (command ~exit:1 restarted ["test"; "-f"; "/tmp/first-boot"]);
     expect "work data was lost at restart" (require "read after reboot" (read (capture ())) = body);
-    let last, _ = command restarted ["cat"; "last/write"] in
-    expect "the last command's file was lost at restart" (last = "saved");
+    let later, _ = command restarted ["cat"; "left-behind"] in
+    expect "a planned stop lost what a program left behind had written" (later = "later");
     check_closed_network restarted;
     report "new boot, loopback only, stale route refusal, empty scratch and retained work bytes";
     tools ~visit:Local_guest ~pool_state:None ~config ~meta

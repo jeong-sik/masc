@@ -11,9 +11,11 @@ from pathlib import Path
 import secrets
 import select
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
+from threading import Thread
 from typing import cast
 import unittest
 import zipapp
@@ -59,6 +61,27 @@ with (patch("fc_store.open_store", return_value=Path(store)),
 """
 
 
+def _fake_agent(relay: socket.socket, store: Path, generation: str) -> None:
+    def frame(kind: int, payload: bytes) -> bytes:
+        return struct.pack(">BI", kind, len(payload)) + payload
+
+    while True:
+        connection, _ = relay.accept()
+        with connection, connection.makefile("rb") as requests:
+            if requests.readline() != b"CONNECT 1023\n":
+                continue
+            connection.sendall(b"OK 1024\n" + frame(1, b"{}"))
+            if requests.read(1) != b"S":
+                continue
+            refusal = store / "unsaved"
+            if refusal.exists():
+                connection.sendall(frame(5, refusal.read_bytes()))
+                continue
+            with (store / "saves").open("a") as saves:
+                saves.write(generation + "\n")
+            connection.sendall(frame(4, bytes(5)))
+
+
 def _fake_vmm(argv: list[str]) -> int:
     args = dict(zip(argv[::2], argv[1::2], strict=True))
     api = Path(args["--api-sock"])
@@ -75,6 +98,8 @@ def _fake_vmm(argv: list[str]) -> int:
         if writable.readline() != boot.readline():
             return 43
         relay.bind(str(vsock))
+        relay.listen()
+        Thread(target=_fake_agent, args=(relay, store, args["--id"]), daemon=True).start()
         listener.bind(str(api))
         listener.listen()
         listener.settimeout(0.2)
@@ -397,6 +422,18 @@ class FirecrackerGuests(_Fixture):
         self.assertEqual(second["generation"], self.ensure(self.request())["generation"])
         self.run_cli("delete", "--force", _GUEST)
         self.run_cli(*retry, request=self.request(), status=2)
+        self.assertEqual([], json.loads(self.run_cli("list")))
+
+    def test_a_planned_stop_saves_the_work_disk_first(self) -> None:
+        first = self.ensure(self.request())
+        self.run_cli("delete", "--force", _GUEST)
+        self.assertEqual([first["generation"]], (self.store / "saves").read_text().split())
+        # A failed save is told, and the VM still goes away.
+        (self.store / "unsaved").write_text("syncfs: No space left on device")
+        self.ensure(self.request())
+        stopped = self.invoke_cli("delete", "--force", _GUEST)
+        self.assertEqual(0, stopped.returncode)
+        self.assertIn("syncfs: No space left on device", stopped.stderr)
         self.assertEqual([], json.loads(self.run_cli("list")))
 
     def test_one_keeper_is_independent_of_unreadable_neighbors(self) -> None:

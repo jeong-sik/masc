@@ -377,22 +377,27 @@ let exit_of_status ~host_signal_number = function
   | Unix.WSTOPPED signal -> Relay.Signaled (host_signal_number signal)
 ;;
 
-let report message = prerr_endline ("masc-exec-shim agent: " ^ message)
+let no_disk () = Ok ()
 
-(* Runs [use] with the step that saves [work_disk]. *)
-let with_save work_disk use =
+(* Runs [use] with the step that saves [work_disk], or [unopened] with the
+   reason there is none. *)
+let with_save work_disk ~unopened use =
   match work_disk with
-  | None -> use ignore
+  | None -> use no_disk
   | Some path ->
     (* Opened before the program starts: the kernel tells a descriptor of the
        writes that failed since it was opened. *)
     (match Unix.openfile path [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 with
      | exception Unix.Unix_error (error, call, argument) ->
-       (* No exit chunk, as for a program that cannot start. *)
-       report (unix_detail error call argument)
+       unopened (unix_detail error call argument)
      | disk ->
-       Fun.protect ~finally:(fun () -> Unix.close disk)
-         (fun () -> use (fun () -> sync_filesystem disk)))
+       let save () =
+         match sync_filesystem disk with
+         | () -> Ok ()
+         | exception Unix.Unix_error (error, call, argument) ->
+           Error (unix_detail error call argument)
+       in
+       Fun.protect ~finally:(fun () -> Unix.close disk) (fun () -> use save))
 ;;
 
 (* Keep both stream directions nonblocking through terminal delivery. The
@@ -491,16 +496,15 @@ let pump ~kind ~conn ~pid ~stdin_w ~outputs ~save ~host_signal_number =
       (match !status with
        | Some actual when !open_outputs = [] && Pending.is_empty to_host ->
          if !host_reading && not !exit_queued then begin
-           match save () with
-           | () ->
-             Pending.push to_host
-               (Relay.encode (Relay.Exit (exit_of_status ~host_signal_number actual)));
-             exit_queued := true;
-             (* The host still has its whole grace to read the exit. *)
-             reaped_at := Some (Shim_clock.elapsed_seconds ())
-           | exception Unix.Unix_error (error, call, argument) ->
-             report (unix_detail error call argument);
-             incomplete ()
+           let last =
+             match save () with
+             | Ok () -> Relay.Exit (exit_of_status ~host_signal_number actual)
+             | Error reason -> Relay.Unsaved reason
+           in
+           Pending.push to_host (Relay.encode last);
+           exit_queued := true;
+           (* The host still has its whole grace to read it. *)
+           reaped_at := Some (Shim_clock.elapsed_seconds ())
          end else finished := true
        | Some _ | None -> ());
       (match !reaped_at with
@@ -590,6 +594,8 @@ let read_kind conn =
   read ()
 ;;
 
+let report message = prerr_endline ("masc-exec-shim agent: " ^ message)
+
 let run_child ~kind ~conn ~program ~argv ~env ~save ~host_signal_number =
   let stdin_r, stdin_w = Unix.pipe ~cloexec:true () in
   let stdout_r, stdout_w = Unix.pipe ~cloexec:true () in
@@ -620,14 +626,25 @@ let relay ~conn ~program ~env ~work_disk ~host_signal_number =
   match write_all conn (Relay.encode (Relay.Hello (hello ()))) 0 with
   | exception Unix.Unix_error ((Unix.EPIPE | Unix.ECONNRESET), _, _) -> ()
   | () ->
+    let answer chunk =
+      match write_all conn (Relay.encode chunk) 0 with
+      | () -> ()
+      | exception Unix.Unix_error ((Unix.EPIPE | Unix.ECONNRESET), _, _) -> ()
+    in
+    let unopened reason = answer (Relay.Unsaved reason) in
     (match read_kind conn with
      | None -> ()
+     | Some Relay.Save ->
+       with_save work_disk ~unopened (fun save ->
+         match save () with
+         | Ok () -> answer (Relay.Exit (Relay.Exited 0))
+         | Error reason -> answer (Relay.Unsaved reason))
      | Some ((Relay.Run | Relay.Interactive_run | Relay.Vsock_interactive_run) as kind) ->
-       with_save work_disk (fun save ->
+       with_save work_disk ~unopened (fun save ->
          run_child ~kind ~conn ~program ~argv:[| program |] ~env ~save ~host_signal_number)
      | Some Relay.Probe ->
        run_child ~kind:Relay.Probe ~conn ~program ~argv:[| program; "--probe" |]
-         ~env ~save:ignore ~host_signal_number)
+         ~env ~save:no_disk ~host_signal_number)
 ;;
 
 (* As the VM's first process the agent inherits every orphan, and it reaps at

@@ -44,6 +44,10 @@ class GuestStreamEnded(GuestTransportError):
     """The relay closed before sending a complete frame."""
 
 
+class GuestUnsaved(GuestTransportError):
+    """The guest could not put what the command wrote on its work disk."""
+
+
 class GuestUnavailable(GuestTransportError):
     """The existing guest disappeared before a request could be handed over."""
 
@@ -130,7 +134,11 @@ def chunk(stream: BinaryIO) -> tuple[int, bytes]:
     kind, size = struct.unpack(">BI", read_exact(stream, 5))
     if size > 65536:
         raise GuestTransportError("guest frame exceeds the relay limit")
-    return kind, read_exact(stream, size)
+    data = read_exact(stream, size)
+    if kind == 5:
+        raise GuestUnsaved("the VM could not save the work disk, so files may be lost: "
+                           + data.decode(errors="replace"))
+    return kind, data
 
 
 def read_trailer(stderr: bytes) -> tuple[int, dict]:

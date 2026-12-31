@@ -368,9 +368,10 @@ def another_app_that_a_step_brings_up_goes_back(s: Stage) -> None:
     s.went_well(s.worker.run(None, step("open", app="Calculator")))
     link = click(s.look().number('button "Link"'))
     for front in (False, True):
+        s.cover.forget()
         s.went_well(s.run(link, step("waitForTimeout", milliseconds=1500), front=front))
         s.expect(wait_for(s.cover.is_in_front, 5), f"after a run with front {front}", s.cover.rows())
-    s.expect(len(s.cover.rows("went to the back")) == 2, "it had come up each time", s.cover.rows())
+        s.expect(s.cover.rows("went to the back") != [], f"it had come up with front {front}", s.cover.rows())
 
 
 def an_alert_goes_back_while_somebody_types(s: Stage) -> None:
@@ -876,7 +877,8 @@ SCENARIOS: tuple[Scenario, ...] = (
     sheets_and_popovers_belong_to_their_window, a_run_goes_on_in_another_window,
     a_closed_window_is_gone_until_it_opens_again, tabs_of_a_window_take_turns, an_app_that_comes_up_by_itself_goes_back,
     another_app_that_a_step_brings_up_goes_back, an_alert_goes_back_while_somebody_types,
-    whoever_goes_to_another_app_stays_there, a_question_that_stops_the_app_is_answered, what_never_rests_is_named, a_window_in_the_dock,
+    whoever_goes_to_another_app_stays_there, a_question_that_stops_the_app_is_answered, what_never_rests_is_named,
+    a_window_in_the_dock,
     keys_by_hand_go_to_the_app_in_front, an_app_hears_when_nobody_uses_it_any_more, a_run_in_front_does_it_by_hand,
     the_pointer_comes_to_what_is_listed,
     what_is_beyond_the_screen_is_pressed_or_refused, a_french_keyboard_changes_nothing,

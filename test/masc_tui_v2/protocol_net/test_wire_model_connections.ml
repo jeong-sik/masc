@@ -242,10 +242,30 @@ let test_an_account_was_not_connected () =
               Not_a_model_server { detail = "it answered with a web page" };
             ]))
 
+let model_check () =
+  let spec : Wire_models.spec =
+    {
+      service = "glm-coding";
+      model = "glm-5.4";
+      effort = None;
+      thinking = None;
+      accounts = Some [ "glm-home" ];
+      request = [];
+    }
+  in
+  Wire_model_check.make ~revision:(String.make 64 'a') [ spec; spec; spec ]
+
+let check_event (request : Wire_model_check.request) text =
+  `Assoc
+    (("check_id", `String request.check_id)
+     :: ("source_revision", `String request.revision)
+     :: Yojson.Safe.Util.to_assoc (json text))
+
 let test_an_answer_came_or_did_not () =
-  let read text = Wire_model_check.decode ~event:"step" (json text) in
+  let request = model_check () in
+  let read text = Wire_model_check.decode request ~event:"step" (check_event request text) in
   Alcotest.(check bool) "it came" true
-    (read {|{"step":0,"account":"glm-home","answered":true,"model":null,"seconds":1.8}|}
+    (read {|{"step":0,"account":"glm-home","answered":true,"usable":true,"model":null,"seconds":1.8}|}
      = Ok
          {
            step = 0;
@@ -255,8 +275,8 @@ let test_an_answer_came_or_did_not () =
     read
       (Printf.sprintf
          {|{"step":2,"account":"glm-home","answered":false,"code":"%s",
-            "message":"why","detail":null}|}
-         code)
+            "message":"why","detail":null,"usable":%b}|}
+         code (code = "rate_limited"))
   in
   let is why : (Wire_model_check.event, string) result =
     Ok
@@ -271,7 +291,7 @@ let test_an_answer_came_or_did_not () =
     (silent "answer_not_valid" = is Unnamed);
   Alcotest.(check bool) "a step nobody can be asked says what a save would" true
     (read
-       {|{"step":1,"account":null,"answered":false,
+       {|{"step":1,"account":null,"answered":false,"usable":false,
           "refusals":[{"code":"effort_not_taken","takes":["low"]}]}|}
      = Ok
          {
@@ -286,9 +306,35 @@ let test_an_answer_came_or_did_not () =
 
 (* The others of the same request are answered all the same. *)
 let test_an_answer_that_cannot_be_read () =
+  let request = model_check () in
+  let decode = Wire_model_check.decode request ~event:"step" in
+  let success = {|{"step":0,"account":"glm-home","answered":true,"usable":true,"model":null,"seconds":1}|} in
+  let another = check_event (model_check ()) success in
+  let event = check_event request success in
+  let replace name value =
+    let fields = Yojson.Safe.Util.to_assoc event in
+    `Assoc ((name, value) :: List.remove_assoc name fields)
+  in
+  List.iter
+    (fun mismatched -> Alcotest.(check bool) "not this check" true (Result.is_error (decode mismatched)))
+    [ another; json success; replace "source_revision" (`String "other"); replace "step" (`Int 3) ];
+  List.iter
+    (fun bad ->
+      match decode bad with
+      | Ok { step = 0; outcome = Unread _ } -> ()
+      | Ok _ | Error _ -> Alcotest.fail "a contradiction was trusted or lost its place")
+    [
+      replace "usable" (`Bool false);
+      replace "account" (`String "glm-team");
+      replace "code" (`String "failure");
+      replace "model" (`String " ");
+      replace "seconds" (`Float (-1.));
+      replace "seconds" (`Float Float.infinity);
+      `Assoc (("answered", `Bool true) :: Yojson.Safe.Util.to_assoc event);
+    ];
   match
-    Wire_model_check.decode ~event:"step"
-      (json {|{"step":1,"account":"glm-home","answered":true,"model":null}|})
+    decode
+      (check_event request {|{"step":1,"account":"glm-home","answered":true,"usable":true,"model":null}|})
   with
   | Ok { step = 1; outcome = Unread problem } ->
       Alcotest.(check bool) "it says what is wrong with it" true

@@ -393,8 +393,9 @@ let execute_post_stream t ~epoch req =
         ~body:(Wire_model_login.start_body start) ~decode
         ~told:(fun event -> Msg.Login_told (Wire_model_login.of_event event))
         ~ended:(fun result -> Msg.Login_ended result)
-  | Cmd.Stream_model_check { attempt; steps } ->
+  | Cmd.Stream_model_check { attempt; revision; steps } ->
+      let request = Wire_model_check.make ~revision steps in
       follow_for_models t ~epoch ~attempt ~path:Wire_model_check.path
-        ~body:(Wire_model_check.body steps) ~decode:Wire_model_check.decode
+        ~body:(Wire_model_check.body request) ~decode:(Wire_model_check.decode request)
         ~told:(fun event -> Msg.Check_told event)
         ~ended:(fun result -> Msg.Check_ended result)

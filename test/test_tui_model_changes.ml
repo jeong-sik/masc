@@ -349,13 +349,18 @@ let test_the_server_reads_which_login_goes () =
     Runtime_account_home_layout.Codex_home
 
 let test_the_server_reads_what_to_ask () =
-  match
-    Server_model_check.request_of_body
-      (Yojson.Safe.to_string (Check.body [ spec; bare_spec ]))
-  with
+  let source = Runtime_config_projection.config_source_revision_of_text "shown" in
+  let revision = Runtime_config_projection.config_source_revision_to_string source in
+  let sent = Check.make ~revision [ spec; bare_spec ] in
+  match Server_model_check.request_of_body (Yojson.Safe.to_string (Check.body sent)) with
   | Ok request ->
       check bool "each step as an order has it" true (request.steps = [ step; bare_step ]);
-      check bool "no guard added to an older request" true (request.guard = Server_model_check.Unpinned)
+      (match request.guard with
+       | Pinned { check_id; expected_revision } ->
+           check string "the stream" sent.check_id check_id;
+           check bool "the shown file" true
+             (Runtime_config_projection.equal_config_source_revision source expected_revision)
+       | Unpinned -> fail "the check lost its settings")
   | Error reason -> failf "the server cannot read the steps: %s" reason
 
 let () =

@@ -263,7 +263,7 @@ let silent settings (spec : spec) ~account ~message ~detail why =
         (tell ~ko:"요청을 보내지 못했습니다. 다시 시도해 주세요." ~en:"Request was not sent. Try again.")
   | Unnamed -> because (List.map Say.literal (message :: Option.to_list detail))
 
-let line settings (check : Models_check.t) ({ spec; outcome } : Models_check.line) =
+let line settings (check : Models_check.t) ({ spec; outcome; _ } : Models_check.line) =
   match outcome, check.progress with
   | Some (Answered { model; seconds; _ }), _ -> answered ~asked:spec.model model seconds
   | Some (Silent { account; why; message; detail }), _ ->

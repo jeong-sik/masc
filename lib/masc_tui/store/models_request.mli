@@ -7,7 +7,7 @@ type t =
   | Settings of Models_save.request
   | Read_key_settings of { attempt : int; before : string }
   | Connections  (** What can be connected, read anew. *)
-  | Ask of { attempt : int; steps : Wire_models.spec list }
+  | Ask of { attempt : int; revision : string; steps : Wire_models.spec list }
       (** Has each step answer a short question. *)
   | Sign_in of { attempt : int; into : Wire_model_login.into }
       (** Opens the login of a client. *)

@@ -5,7 +5,7 @@ type t =
   | Settings of Models_save.request
   | Read_key_settings of { attempt : int; before : string }
   | Connections
-  | Ask of { attempt : int; steps : Wire_models.spec list }
+  | Ask of { attempt : int; revision : string; steps : Wire_models.spec list }
   | Sign_in of { attempt : int; into : Wire_model_login.into }
   | Hang_up
   | Write_to_login of {

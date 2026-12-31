@@ -13,13 +13,13 @@ let name = function
   | Laws.Broken _ -> "broken"
 
 let cause_name = function
-  | Laws.OperatorAnswerUnkeepable -> "operator_answer_unkeepable"
+  | Laws.AnswerUnkeepable -> "answer_unkeepable"
   | Laws.DecisionUnanswered -> "decision_unanswered"
   | Laws.NarrationRequestUnfit -> "narration_request_unfit"
   | Laws.NarrationAnswerUnkeepable -> "narration_answer_unkeepable"
 
 let causes = List.map (fun cause -> cause_name cause, cause)
-    [ Laws.OperatorAnswerUnkeepable; DecisionUnanswered; NarrationRequestUnfit; NarrationAnswerUnkeepable ]
+    [ Laws.AnswerUnkeepable; DecisionUnanswered; NarrationRequestUnfit; NarrationAnswerUnkeepable ]
 
 let said ending = match ending with
   | Laws.Broken cause -> Printf.sprintf "broken (%s)" (cause_name cause)
@@ -70,7 +70,7 @@ let same_decision one another = match one, another with
 
 type next = Laws.choice
 
-let next_name = function Laws.Next -> "next" | Laws.Design -> "design" | Laws.Stop -> "stop"
+let next_name = function Laws.Next -> "next" | Laws.Stop -> "stop"
 
 let next_of_json value label =
-  Trpg_json.named (List.map (fun next -> next_name next, next) [ Laws.Next; Design; Stop ]) value label
+  Trpg_json.named (List.map (fun next -> next_name next, next) [ Laws.Next; Stop ]) value label

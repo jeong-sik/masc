@@ -13,14 +13,13 @@ let reason_of result = Result.map_error (fun (`Log_error why) -> why) result
 
 (* -- Opening. -- *)
 
-type sitter = { seat : string; name : string; operator : bool; abilities : (string * int) list }
+type sitter = { seat : string; name : string; operator : bool; abilities : (string * int) list option }
 
 type call = {
   asked_as : string;
   premise : string;
   goal : string;
   ruleset : Trpg_ruleset.t;
-  design : Trpg_scene_laws.proposal option;
   follows : Trpg_ending.next;
   language : string;
   theme : string;
@@ -28,12 +27,16 @@ type call = {
   pictures : bool;
 }
 
-let sits_down ruleset (sitter : sitter) =
-  State.character ruleset ~seat:sitter.seat ~name:(Addon_records.Json.stripped sitter.name) ~operator:sitter.operator sitter.abilities
+let sits_down ruleset ~seed (sitter : sitter) =
+  let abilities = match sitter.abilities with
+    | Some abilities -> abilities
+    | None -> Trpg_dice.dealt ruleset ~seed sitter.seat in
+  State.character ruleset ~seat:sitter.seat ~name:(Addon_records.Json.stripped sitter.name) ~operator:sitter.operator
+    abilities
 
 let opens host ~number ~seed (call : call) ~at =
   let number = string_of_int number in
-  let* party = Masc_result_list.map (sits_down call.ruleset) call.party in
+  let* party = Masc_result_list.map (sits_down call.ruleset ~seed) call.party in
   let party = List.map (fun (one : State.character) ->
       { Event.seat = one.seat; name = one.name; operator = one.operator; abilities = one.scores.named; hp = one.hp;
         items = one.items }) party in
@@ -43,9 +46,7 @@ let opens host ~number ~seed (call : call) ~at =
     language = call.language; seed;
     ruleset = call.ruleset; theme = call.theme; party; at } in
   let* _ = State.opening opened in
-  let first =
-    (Event.Campaign_opened opened :: Option.to_list (Option.map (fun proposal -> Event.Design_applied proposal) call.design))
-    @ if call.pictures then [ Event.Pictures_chosen ] else [] in
+  let first = Event.Campaign_opened opened :: (if call.pictures then [ Event.Pictures_chosen ] else []) in
   let* table = reason_of (State.advance None first) in
   let* asks = Write.events host table ~at ~otherwise:Answers.The_request_does_not_fit [] [ Turns.Asks_next ] in
   Ok (first @ asks)
@@ -61,33 +62,17 @@ let choice_of (table : State.t) place =
   | Some [ choice ] -> Ok choice
   | Some ([] | _ :: _ :: _) | None -> Error (State.refusal table Turns.No_such_choice)
 
-(* The seat takes this choice of the scene that is played, and rolls for it. *)
-let takes (table : State.t) member ~choice ~intent ~at =
-  let* chosen = choice_of table choice in
-  let* roll = Trpg_dice.rolled table member chosen in
-  Ok [ Event.Declared { in_round = table.turns.round; seat = member.State.seat; intent = Addon_records.Json.stripped intent;
-                        taken = Event.Chose { choice; roll }; at } ]
-
-let seated (table : State.t) seat = match State.member table seat with
-  | Some member -> Ok member
-  | None -> Error (State.refusal table Turns.Not_at_the_table)
-
-let joins (table : State.t) (one : State.character) ~at =
-  Ok [ Event.Seat_joined { from_round = table.turns.round; seat = one.seat; name = one.name; operator = one.operator;
-                           abilities = one.scores.named; at } ]
-
-let declares host (table : State.t) ~seat ?round ~choice ~intent ~at () =
-  let ruleset = table.opened.ruleset in
-  let special = [
-    Turns.Sits_down, (fun table ->
-        let* newcomer = State.character ruleset ~seat ~name:seat ~operator:false
-            (Trpg_dice.dealt ruleset ~seed:table.State.opened.seed seat) in
-        joins table newcomer ~at);
-    Turns.Declares, (fun table ->
-        let* member = seated table seat in
-        takes table member ~choice ~intent ~at) ] in
-  Write.answer host table ~at special
-    (Turns.declaring String.equal table.turns seat (round_read table round) choice (says intent))
+(* What the seat does this round. It rolls for a choice of the scene that is
+   played, and without one it holds back. *)
+let acts (table : State.t) seat ~choice ~intent ~at =
+  let* taken = match choice, State.member table seat with
+    | None, (Some _ | None) -> Ok Event.Held_back
+    | Some _, None -> Error (State.refusal table Turns.Not_at_the_table)
+    | Some choice, Some member ->
+      let* chosen = choice_of table choice in
+      let* roll = Trpg_dice.rolled table member chosen in
+      Ok (Event.Chose { choice; roll }) in
+  Ok [ Event.Declared { in_round = table.turns.round; seat; intent = Addon_records.Json.stripped intent; taken; at } ]
 
 let closes host (table : State.t) ?round ~at () =
   Write.answer host table ~at [] (Turns.closing String.equal table.turns (round_read table round))
@@ -95,16 +80,22 @@ let closes host (table : State.t) ?round ~at () =
 let sits host (table : State.t) (sitter : sitter) ~at =
   let special = [
     Turns.Sits_down, (fun table ->
-        let* member = sits_down table.State.opened.ruleset { sitter with operator = true } in
-        joins table member ~at) ] in
+        let opened = table.State.opened in
+        let* member = sits_down opened.ruleset ~seed:opened.seed { sitter with operator = true } in
+        Ok [ Event.Seat_joined { from_round = table.turns.round; seat = member.seat; name = member.name;
+                                 abilities = member.scores.named; at } ]) ] in
   Write.answer host table ~at special
     (Turns.sitting String.equal table.turns sitter.seat (says sitter.seat && says sitter.name))
 
 let follows (table : State.t) next ~at =
-  if table.turns.ended then Error (State.refusal table Turns.Over)
-  else if table.follows = next then
-    Error (Printf.sprintf "the campaign already asks for %s once it ends" (Trpg_ending.next_name next))
-  else Ok [ Event.Follows_set { follows = next; at } ]
+  match table.ended with
+  | Some ending when Trpg_campaigns_laws.broken ending ->
+    Error (Printf.sprintf "the campaign ended as %s, and none follows it by itself: open the next one"
+             (Trpg_ending.said ending))
+  | Some _ | None ->
+    if table.follows = next && not table.next.waits then
+      Error (Printf.sprintf "%s already follows the campaign" (Trpg_ending.next_name next))
+    else Ok [ Event.Follows_set { follows = next; at } ]
 
 let stops host (table : State.t) ~at =
   Write.answer host table ~at ~otherwise:Answers.The_operator_stops [] (Turns.ending table.turns)
@@ -210,12 +201,7 @@ let declares_for_the_operator host (table : State.t) does ~at =
           Ok [ Event.Operator_answered { ask_id = asked.ask_id; skipped = Option.is_none does.choice;
                                          responder = does.responder; at = does.answered_at } ]);
       Turns.Declares, (fun table ->
-          let* member = seated table seat in
-          match does.choice with
-          | Some choice -> takes table member ~choice ~intent:does.intent ~at:does.answered_at
-          | None ->
-            Ok [ Event.Declared { in_round = table.turns.round; seat; intent = does.intent; taken = Event.Held_back;
-                                  at = does.answered_at } ]) ] in
+          acts table seat ~choice:does.choice ~intent:does.intent ~at:does.answered_at) ] in
     Write.events host table ~at ~otherwise:Answers.An_answer_does_not_fit special lines
   | None, (Some _ | None) | Some _, None -> Error (State.refusal table Turns.Nothing_is_asked)
 
@@ -227,6 +213,54 @@ let declaration host table result ~at =
   let instead why =
     Result.to_option (declares_for_the_operator host table (holds_back ~status:unkeepable ~words:why ~at) ~at) in
   Ok { what = Answers.A_declaration; came; instead }
+
+let seat host (table : State.t) who result ~at =
+  let declares (choice, intent) =
+    match Turns.declaring String.equal table.turns who with
+    | None -> Error (State.refusal table Turns.Nothing_is_asked)
+    | Some lines ->
+      Write.events host table ~at ~otherwise:Answers.An_answer_does_not_fit
+        [ Turns.Declares, (fun table -> acts table who ~choice ~intent ~at) ] lines in
+  let nothing why = None, skipped ^ ": " ^ why in
+  let does = match result with
+    | Trpg_answer.Did_not_come { status; words } -> nothing (did_not_come ~status ~words)
+    | Trpg_answer.Came output ->
+      (match Trpg_seats.written output with
+       | Error why -> nothing why
+       | Ok { choice; how } ->
+         match Turns.chosen table.turns (Some choice) with
+         | Some choice -> Some choice, how
+         | None -> nothing (State.refusal table Turns.No_such_choice)) in
+  let* came = not_now (declares does) in
+  Ok { what = Answers.A_declaration; came; instead = (fun why -> Result.to_option (declares (nothing (unkeepable ^ ": " ^ why)))) }
+
+(* -- The next campaign. -- *)
+
+let no_next request_id reason ~at = [ Event.Next_refused { request_id; reason; at } ]
+let unkept_story request_id ~at = no_next request_id "the answer for the next campaign could not be kept" ~at
+
+(* The same people sit down again, with every hit point and nothing in their
+   bags. Scores that the rules do not take are dealt anew. *)
+let again ruleset (member : State.character) =
+  let named = member.scores.named in
+  { seat = member.seat; name = member.name; operator = member.operator;
+    abilities = if Result.is_ok (Trpg_ruleset.scores ruleset named) then Some named else None }
+
+let next host ~number (table : State.t) request_id result ~at =
+  let opened = table.opened in
+  let follows output =
+    let* written = Trpg_next.written output in
+    opens host ~number ~seed:(Trpg_dice.next_seed ~seed:opened.seed request_id) ~at {
+      asked_as = request_id; premise = written.premise; goal = written.goal; ruleset = written.ruleset;
+      follows = table.follows; language = opened.language; theme = opened.theme;
+      party = List.map (again written.ruleset) table.party; pictures = table.draws } in
+  let made = match result with
+    | Trpg_answer.Did_not_come { status; words } -> Error (did_not_come ~status ~words)
+    | Trpg_answer.Came output -> follows output in
+  let came = match made with Ok events -> events | Error why -> no_next request_id why ~at in
+  { what = Answers.A_next_story; came; instead = (fun _ -> Some (unkept_story request_id ~at)) }
+
+(* -- The pictures. -- *)
 
 let picture_named (asked : State.drawing Trpg_scene_laws.asked) =
   { Event.request_id = asked.by_name.request_id; of_round = asked.of_round }

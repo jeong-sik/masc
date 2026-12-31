@@ -46,5 +46,4 @@ val picture : t -> edition:string -> round:int -> (picture, unserved) result
 (** {1 The campaigns} *)
 
 val listing : t -> before:int option -> most:int -> (Yojson.Safe.t, unserved) result
-(** The campaigns below number [before], or all of them, the last first, and
-    what the page says of the one that opens next. *)
+(** The campaigns below number [before], or all of them, the last first. *)

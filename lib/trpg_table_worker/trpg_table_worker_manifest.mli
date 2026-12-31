@@ -6,6 +6,8 @@ type t = {
   max_reply_bytes : int;
   narrate : Trpg_table.Prompt.t;
   draw : string;  (** The prompt of a picture, filled. *)
+  declare : string;  (** The prompt of a seat. *)
+  next : string;  (** The prompt of the campaign that follows. *)
   package : Trpg_table.Package.t;
 }
 

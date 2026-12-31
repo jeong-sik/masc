@@ -1,5 +1,5 @@
 id = "trpg-table"
-revision = "0.9.1"
+revision = "0.10.0"
 title = "TRPG table"
 ui_category = "analysis"
 runtime = "host_process"
@@ -13,12 +13,6 @@ exact_protocol = 1
 
 [world.actions]
 tool = "lane_act"
-
-# The tools Keepers play with. The host tells the worker who is calling, and
-# that Keeper's name is the seat: a player names no seat and reads no lane.
-[world.tools]
-invocation = "host_context"
-export = ["trpg_design", "trpg_design_note", "trpg_open", "trpg_resolve", "trpg_table", "trpg_turn"]
 
 [world.state]
 mode = "persistent"
@@ -39,34 +33,50 @@ request_schema = true
 description = "역할극의 장면을 그림으로 그립니다."
 schema = "schemas/draw.json"
 
-[world.skills]
-directory = "skills"
+# What each seat does in a round, asked of its number: seat_1 is the first
+# character of the campaign that is not the operator's
+# (lib/trpg_table/trpg_seats.ml). An output that no model is set for rings its
+# own jack, out.exact:seat_1, and the cable there leads to whoever plays it.
+[world.exact_outputs.seat_1]
+description = "첫째 자리가 이번 라운드에 무엇을 할지 고릅니다."
+schema = "schemas/declare.json"
+request_schema = true
 
-# The scene rows change once per round, so a cable from this output wakes the
-# party when a scene is narrated and not each time a seat declares.
+[world.exact_outputs.seat_2]
+description = "둘째 자리가 이번 라운드에 무엇을 할지 고릅니다."
+schema = "schemas/declare.json"
+request_schema = true
+
+[world.exact_outputs.seat_3]
+description = "셋째 자리가 이번 라운드에 무엇을 할지 고릅니다."
+schema = "schemas/declare.json"
+request_schema = true
+
+[world.exact_outputs.seat_4]
+description = "넷째 자리가 이번 라운드에 무엇을 할지 고릅니다."
+schema = "schemas/declare.json"
+request_schema = true
+
+# The story of the campaign that follows an ended one whose then is next
+# (lib/trpg_table/trpg_next.ml).
+[world.exact_outputs.next]
+description = "끝난 캠페인 뒤에 이어질 이야기와 난이도를 씁니다."
+schema = "schemas/next.json"
+request_schema = true
+
+# The scene rows change once per round, so a cable from this output carries
+# each scene once.
 [world.outputs.scene]
 lanes = ["trpg/scene"]
 
 # The status row moves between scenes: whose turn it is, whether the
-# campaign ended. This output is not the one to wake the party with.
+# campaign ended.
 [world.outputs.table]
 lanes = ["trpg/table", "trpg/characters", "trpg/declarations"]
 
-# Changes only when a campaign opens or ends or its then changes: the output
-# to wake the game master with for the next campaign.
+# Changes only when a campaign opens or ends or its then changes.
 [world.outputs.campaigns]
 lanes = ["trpg/campaigns"]
-
-# Changes when a scenario designer proposes the next campaign: the output to
-# wake the game master with. A note does not change it.
-[world.outputs.design]
-lanes = ["trpg/design"]
-
-# Changes when the game master notes a proposal: the output to wake the
-# designer with. Only this row counts the notes, so a note never wakes the
-# game master who wrote it.
-[world.outputs.design_notes]
-lanes = ["trpg/design-notes"]
 
 [resources]
 max_reply_bytes = 4194304
@@ -74,7 +84,7 @@ max_reply_bytes = 4194304
 [interface]
 binding_schema = '''{"type":"object","additionalProperties":false,"required":["sources"],"properties":{"sources":{"type":"array","maxItems":0,"items":{"type":"object","properties":{},"additionalProperties":false}}}}'''
 presentation = '''{
-  "description": "A tabletop role-playing table: the table holds the state and rolls the dice, a model narrates each scene, Keeper seats and the operator declare what their characters do",
+  "description": "A tabletop role-playing table: the table holds the state and rolls the dice, and asks for each scene, for what each character does and for the next story. A cable or a model answers",
   "readings": [
     {"lane_id": "trpg/scene", "path": ["round"], "label": "Scene", "unit": "rounds", "format": "number"},
     {"lane_id": "trpg/scene", "path": ["situation"], "label": "Situation", "unit": null, "format": "text"},
@@ -89,10 +99,8 @@ presentation = '''{
     {"lane_id": "trpg/campaigns", "path": ["goal"], "label": "Goal", "unit": null, "format": "text"},
     {"lane_id": "trpg/campaigns", "path": ["result"], "label": "How it ended and its score, null while it is played", "unit": null, "format": "json"},
     {"lane_id": "trpg/campaigns", "path": ["rounds"], "label": "Rounds, null while it is played", "unit": null, "format": "json"},
-    {"lane_id": "trpg/design", "path": ["proposal"], "label": "Latest proposal for the next campaign", "unit": null, "format": "text"},
-    {"lane_id": "trpg/design", "path": ["reason"], "label": "Why that difficulty", "unit": null, "format": "text"},
-    {"lane_id": "trpg/design-notes", "path": ["note"], "label": "Latest note on a proposal", "unit": null, "format": "text"},
-    {"lane_id": "trpg/design-notes", "path": ["notes"], "label": "Notes for the next campaign", "unit": null, "format": "number"},
+    {"lane_id": "trpg/table", "path": ["next_open"], "label": "Asking for the next story", "unit": null, "format": "json"},
+    {"lane_id": "trpg/table", "path": ["next_last_refused"], "label": "Why the last answer opened no campaign", "unit": null, "format": "json"},
     {"lane_id": "trpg/screen", "path": ["text"], "label": "Screen, to open in a browser on this machine", "unit": null, "format": "text"}
   ],
   "actions": [

@@ -18,7 +18,6 @@ type t = {
   number : int;
   opened : Trpg_event.opened;
   follows : Trpg_ending.next;
-  design : Trpg_scene_laws.proposal option;
   seats : seat list;
   rounds : int;
   refused : int;
@@ -44,7 +43,7 @@ let of_table number (table : State.t) =
     let rolls = rolls declared in
     { seat = member.seat; name = member.name; operator = member.operator; hp = member.hp; down = State.down member;
       declared = List.length declared; rolled = List.length rolls; succeeded = Laws.count rolls } in
-  { number; opened = table.opened; follows = table.follows; design = table.design; seats = List.map seat table.party;
+  { number; opened = table.opened; follows = table.follows; seats = List.map seat table.party;
     rounds = table.rounds_closed; refused = table.narrations_refused; finished = finished table }
 
 let text value : Yojson.Safe.t = `String value
@@ -72,7 +71,6 @@ let to_json ?seconds tally : Yojson.Safe.t =
     "goal", text opened.goal; "then", text (Trpg_ending.next_name tally.follows); "language", text opened.language;
     "theme", text opened.theme; "ruleset", text opened.ruleset.called;
     "ruleset_title", `Assoc [ "en", text title.en; "ko", text title.ko ];
-    "design", (match tally.design with Some design -> text (Trpg_event.proposal_text design) | None -> `Null);
     "seats", `List (List.map seat tally.seats); "rounds", number tally.rounds;
     "refused_narrations", number tally.refused; "opened_at", `Float opened.at;
     "result", (match tally.finished with Some finished -> result finished | None -> `Null);

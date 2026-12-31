@@ -3,25 +3,6 @@ module Event = Trpg_event
 
 open Result.Syntax
 
-(* How many digits a number of a proposal's name has at most. *)
-let digits = 9
-
-let proposal value label =
-  let* written = text value label in
-  let counted part =
-    let decimal = String.for_all (function '0' .. '9' -> true | _ -> false) part in
-    if decimal && String.length part <= digits && not (String.starts_with ~prefix:"0" part)
-    then int_of_string_opt part else None in
-  let of_parts = function
-    | [ campaign; place ] ->
-      (match counted campaign, counted place with
-       | Some for_campaign, Some place -> Some { Trpg_scene_laws.for_campaign; place }
-       | Some _, None | None, (Some _ | None) -> None)
-    | [] | [ _ ] | _ :: _ :: _ :: _ -> None in
-  match of_parts (String.split_on_char '-' written) with
-  | Some proposal -> Ok proposal
-  | None -> refuse "%s is a campaign's number and a proposal's place, such as 4-2, each of %d digits at most" label digits
-
 let abilities value label =
   let* scores = obj value label in
   Masc_result_list.map (fun (id, score) ->
@@ -90,18 +71,18 @@ let theme value label =
   named (List.map (fun theme -> theme, theme) package.themes) value label
 
 type kind =
-  | Campaign_opened | Design_applied | Pictures_chosen | Narration_requested | Scene_narrated | Epilogue
+  | Campaign_opened | Pictures_chosen | Narration_requested | Scene_narrated | Epilogue
   | Narration_refused | Decision_asked | Decision_answered | Decision_written | Declared | Operator_asked
-  | Operator_answered | Round_closed | Seat_joined | Follows_set | Ended | Picture_requested | Picture_drawn
-  | Picture_refused
+  | Operator_answered | Round_closed | Seat_joined | Follows_set | Next_refused | Ended | Picture_requested
+  | Picture_drawn | Picture_refused
 
 let kinds = [
-  "campaign_opened", Campaign_opened; "design_applied", Design_applied; "pictures_chosen", Pictures_chosen;
+  "campaign_opened", Campaign_opened; "pictures_chosen", Pictures_chosen;
   "narration_requested", Narration_requested; "scene_narrated", Scene_narrated; "epilogue", Epilogue;
   "narration_refused", Narration_refused; "decision_asked", Decision_asked; "decision_answered", Decision_answered;
   "decision_written", Decision_written; "declared", Declared; "operator_asked", Operator_asked;
   "operator_answered", Operator_answered; "round_closed", Round_closed; "seat_joined", Seat_joined;
-  "then_set", Follows_set; "ended", Ended; "picture_requested", Picture_requested; "picture_drawn", Picture_drawn;
+  "then_set", Follows_set; "next_refused", Next_refused; "ended", Ended; "picture_requested", Picture_requested; "picture_drawn", Picture_drawn;
   "picture_refused", Picture_refused;
 ]
 
@@ -140,10 +121,6 @@ let of_json value label =
     let* party = each (get "characters") (within "characters") character in
     let* at = time get in
     Ok (Event.Campaign_opened { campaign_id; premise; goal; follows; language; seed; ruleset; theme; party; at })
-  | Design_applied ->
-    let* get = holding [ "proposal" ] in
-    let* proposal = proposal (get "proposal") (within "proposal") in
-    Ok (Event.Design_applied proposal)
   | Pictures_chosen -> let* _ = holding [] in Ok Event.Pictures_chosen
   | Narration_requested ->
     let* get = holding [ "request_id"; "round_no"; "at" ] in
@@ -214,19 +191,24 @@ let of_json value label =
     let* at = time get in
     Ok (Event.Round_closed { round; at })
   | Seat_joined ->
-    let* get = holding [ "round_no"; "seat"; "name"; "operator"; "abilities"; "at" ] in
+    let* get = holding [ "round_no"; "seat"; "name"; "abilities"; "at" ] in
     let* from_round = round get in
     let* seat = said get "seat" in
     let* name = said get "name" in
-    let* operator = boolean (get "operator") (within "operator") in
     let* abilities = abilities (get "abilities") (within "abilities") in
     let* at = time get in
-    Ok (Event.Seat_joined { from_round; seat; name; operator; abilities; at })
+    Ok (Event.Seat_joined { from_round; seat; name; abilities; at })
   | Follows_set ->
     let* get = holding [ "then"; "at" ] in
     let* follows = follows get in
     let* at = time get in
     Ok (Event.Follows_set { follows; at })
+  | Next_refused ->
+    let* get = holding [ "request_id"; "reason"; "at" ] in
+    let* request_id = said get "request_id" in
+    let* reason = said get "reason" in
+    let* at = time get in
+    Ok (Event.Next_refused { request_id; reason; at })
   | Ended ->
     let* ending = Trpg_ending.of_fields fields ~others:[ "kind"; "at" ] label in
     let* at = real (Option.value (List.assoc_opt "at" fields) ~default:`Null) (within "at") in

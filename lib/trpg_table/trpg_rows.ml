@@ -1,9 +1,7 @@
 module State = Trpg_state
 module Event = Trpg_event
 module Turns = Trpg_turn_laws
-module Design = Trpg_design
 module Tally = Trpg_tally
-module View = Trpg_view
 module Flow = Trpg_flow
 module Json = Addon_records.Json
 
@@ -37,7 +35,7 @@ let table_row (table : State.t) =
     "narration_pending", flag (Option.is_some (State.pending table));
     "stalled", flag (Option.is_some (State.decision table));
     "operator_question_open", flag (Option.is_some (State.question table)); "round_closed", flag turns.closed;
-    "seats_open", flag (not turns.whole); "goal_track", number table.goal_track;
+    "goal_track", number table.goal_track;
     "goal_length", number opened.ruleset.numbers.goal_track; "danger_track", number table.danger_track;
     "danger_length", number opened.ruleset.numbers.danger_track;
     "decided", maybe (fun how -> text (Trpg_ending.name (Trpg_ending.of_decision how))) turns.decided;
@@ -49,14 +47,23 @@ let table_row (table : State.t) =
       (List.nth_opt table.pictures.waited_for 0);
     "picture_last_refused", maybe (fun (undrawn : State.undrawn) ->
         `Assoc [ "round", number undrawn.of_round; "reason", text undrawn.reason; "at", `Float undrawn.at ])
-      table.undrawn ]
+      table.undrawn;
+    (* Whether the campaign asks for the next one, and why the last answer opened none. *)
+    "next_open", flag (Option.is_some (State.next_request table));
+    "next_last_refused", maybe (fun (untold : State.untold) ->
+        `Assoc [ "reason", text untold.reason; "at", `Float untold.at ]) table.next.untold ]
+
+let choice at (choice : Event.choice) : Yojson.Safe.t =
+  `Assoc [ "option", number (at + 1); "text", text choice.text; "ability", text choice.ability;
+           "dc", number choice.difficulty; "gain", number choice.gain; "hp_delta", number choice.hp_delta;
+           "danger", number choice.danger; "item", maybe text choice.item ]
 
 let scene_row campaign (scene : Event.scene) =
   row ~lane:"trpg/scene" ~subject:(Printf.sprintf "%s/%d" campaign scene.round)
     ~title:(Printf.sprintf "Scene %d" scene.round) ~at:scene.at [
     "campaign", text campaign; "round", number scene.round; "narration", text scene.narration;
     "situation", text scene.situation;
-    "options", `List (List.mapi (fun at choice -> View.choice_to_json (at + 1) choice) scene.choices) ]
+    "options", `List (List.mapi choice scene.choices) ]
 
 let character_row campaign at (one : State.character) =
   row ~lane:"trpg/characters" ~subject:(campaign ^ "/" ^ one.seat) ~title:one.name ~at [
@@ -95,33 +102,10 @@ let campaign_row (tally : Tally.t) (written : Yojson.Safe.t) =
       opened.at, [
         "number", number tally.number; "campaign", text opened.campaign_id; "premise", text opened.premise;
         "goal", text opened.goal; "ruleset", text opened.ruleset.called;
-        "design", maybe (fun design -> text (Event.proposal_text design)) tally.design;
         "then", text (Trpg_ending.next_name tally.follows); "rounds", `Null; "result", `Null ] in
   row ~lane:"trpg/campaigns" ~subject:(Printf.sprintf "campaign/%d" tally.number)
     ~title:(Printf.sprintf "Campaign %d" tally.number) ~at fields
 
-(* The latest proposal and the latest note for the campaign that opens next,
-   a row each. Only the row of the notes counts them, so the game master's own
-   note never wakes the game master. *)
-let design_rows (shown : Flow.shown) = match shown.designs with
-  | Error _ -> []
-  | Ok designs ->
-    let opening = Trpg_campaigns.opens shown.current in
-    let proposals = Design.proposals_for designs opening and notes = Design.notes_for designs opening in
-    let proposed (one : Design.proposed) =
-      let fields = match View.proposal_to_json one with
-        | `Assoc fields -> List.filter (fun (key, _) -> not (String.equal key "premise")) fields
-        | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> [] in
-      row ~lane:"trpg/design" ~subject:(Printf.sprintf "design/%d" opening)
-        ~title:(Printf.sprintf "Design for campaign %d" opening) ~at:one.at (("number", number opening) :: fields) in
-    let noted (one : Design.noted) =
-      row ~lane:"trpg/design-notes" ~subject:(Printf.sprintf "design-notes/%d" opening)
-        ~title:(Printf.sprintf "Notes for campaign %d" opening) ~at:one.at [
-        "number", number opening; "proposal", text (Event.proposal_text one.on); "by", text one.by;
-        "note", text one.note; "notes", number (List.length notes) ] in
-    List.map proposed (View.last 1 proposals) @ List.map noted (View.last 1 notes)
-
 let rows (shown : Flow.shown) ~tallies =
   Option.fold ~none:[] ~some:of_table shown.current.table
   @ List.map2 campaign_row shown.tallies tallies
-  @ design_rows shown

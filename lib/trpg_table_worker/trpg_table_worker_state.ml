@@ -6,7 +6,6 @@ module Reply = Trpg_table_worker_reply
 module Status = Trpg_table_worker_status
 module Answers = Trpg_answer_laws
 module Writes = Addon_records.Writes
-module Host = Lane_addon_call_context
 
 open Result.Syntax
 
@@ -33,51 +32,27 @@ let said (event : Event.t) : (string * Yojson.Safe.t) list option = match event 
   | Seat_joined one -> Some [ "seat", `String one.seat; "joined", `Bool true ]
   | Round_closed one -> Some [ "round", `Int one.round; "closed", `Bool true ]
   | Ended one -> Some [ "ended", `Assoc (Ending.to_fields one.ending) ]
-  | Declared _ | Design_applied _ | Pictures_chosen | Narration_requested _ | Scene_narrated _ | Epilogue _
-  | Narration_refused _ | Decision_asked _ | Decision_answered _ | Decision_written _ | Operator_asked _
-  | Operator_answered _ | Follows_set _ | Picture_requested _ | Picture_drawn _ | Picture_refused _ -> None
+  | Follows_set one -> Some [ "then", `String (Ending.next_name one.follows) ]
+  | Declared _ | Pictures_chosen | Narration_requested _ | Scene_narrated _ | Epilogue _ | Narration_refused _
+  | Decision_asked _ | Decision_answered _ | Decision_written _ | Operator_asked _ | Operator_answered _
+  | Next_refused _ | Picture_requested _ | Picture_drawn _ | Picture_refused _ -> None
 
-(* A declaration tells its dice, and the table what they came to. A seat that
-   sat down by declaring is told of its dice too. *)
-let declaration (shown : Flow.shown) (event : Event.t) = match event, shown.current.table with
-  | Declared one, Some table ->
-    let mine (other : State.declaration) = String.equal other.seat one.seat in
-    Option.map View.declaration_to_json (List.find_opt mine (State.declared_in table one.in_round))
-  | Declared _, None
-  | (Campaign_opened _ | Seat_joined _ | Round_closed _ | Ended _ | Design_applied _ | Pictures_chosen
-    | Narration_requested _ | Scene_narrated _ | Epilogue _ | Narration_refused _ | Decision_asked _
-    | Decision_answered _ | Decision_written _ | Operator_asked _ | Operator_answered _ | Follows_set _
-    | Picture_requested _ | Picture_drawn _ | Picture_refused _), (Some _ | None) -> None
+let receipt events : Yojson.Safe.t = `Assoc (Option.value (List.find_map said events) ~default:[])
 
-let receipt shown events = match List.find_map (declaration shown) events with
-  | Some told -> told
-  | None -> `Assoc (Option.value (List.find_map said events) ~default:[])
-
-let confirmed shown events rows =
-  Lane_action_wire.worker_answer Lane_action_wire.Completed ~result:(Ok (receipt shown events)) ~output:(output rows)
+let confirmed events rows =
+  Lane_action_wire.worker_answer Lane_action_wire.Completed ~result:(Ok (receipt events)) ~output:(output rows)
 
 (* -- Whether every reply can show a table. -- *)
 
-(* A name as long as a Keeper's may be, with no seat: [trpg_table] answers it
-   widest of those who are not at the table. *)
-let unseated = String.make Input.most_seat '-'
-
-let too_long package fits (shown : Flow.shown) ~receipt ~seconds =
-  let tallies = Rows.tallies ?seconds shown in
-  if not (fits (Reply.acted (confirmed shown receipt (Rows.rows shown ~tallies @ [ Status.widest ])))) then
-    Some "the table's rows"
-  else
-    let seats = match shown.current.table with
-      | Some table -> List.map (fun (one : State.character) -> one.seat) table.party
-      | None -> [] in
-    if List.for_all (fun caller -> fits (Reply.told (View.whole package shown ~tallies caller))) (unseated :: seats)
-    then None else Some Tools.table
+let too_long fits (shown : Flow.shown) ~receipt ~seconds =
+  let rows = Rows.rows shown ~tallies:(Rows.tallies ?seconds shown) @ [ Status.widest ] in
+  if fits (Reply.acted (confirmed receipt rows)) then None else Some "the table's rows"
 
 let create ?(fsync = Unix.fsync) ~state (manifest : Manifest.t) ~now ~seed ~screen =
   let fits result = Lane_worker_reply.bytes result <= manifest.max_reply_bytes in
-  let host = { Write.narrate = manifest.narrate; draw = manifest.draw;
+  let host = { Write.narrate = manifest.narrate; draw = manifest.draw; declare = manifest.declare; next = manifest.next;
                fits = (fun request -> fits (Reply.listing [ request ])) } in
-  { package = manifest.package; flow = Flow.create state host (too_long manifest.package fits);
+  { package = manifest.package; flow = Flow.create state host (too_long fits);
     max_reply_bytes = manifest.max_reply_bytes; now; seed; screen; fsync; context = None }
 
 let rows worker (shown : Flow.shown) = Rows.rows shown ~tallies:(Rows.tallies shown) @ [ worker.screen () ]
@@ -145,14 +120,13 @@ let perform ?id worker writes request_id (action : Input.action) =
   let written ready =
     let* (ready : Flow.ready) = ready in
     let after = rows worker ready.after in
-    let* () = fitting ?id worker (Reply.acted (confirmed ready.after ready.events after)) in
+    let* () = fitting ?id worker (Reply.acted (confirmed ready.events after)) in
     let* () = Flow.write ~writes flow ready in
-    Ok (receipt ready.after ready.events, output after) in
+    Ok (receipt ready.events, output after) in
   match action with
   | Open opening ->
     let* seed = drawn_seed worker in
     written (Flow.opens flow opening ~seed ~at)
-  | Declare { seat; choice; intent } -> written (Flow.declares flow ~seat ~choice ~intent ~at ())
   | Close round -> written (Flow.closes flow ?round ~at ())
   | Sit sitter -> written (Flow.sits flow sitter ~at)
   | Follow next -> written (Flow.follows flow next ~at)
@@ -195,44 +169,6 @@ let act ?id worker value =
         | Ok (result, output) -> Lane_action_wire.worker_answer transfer ~result:(Ok result) ~output
         | Error error -> refuse transfer (why error)))
 
-(* -- A Keeper's call. -- *)
-
-let keeper ?id worker value =
-  let flow = worker.flow in
-  match read (Input.call worker.package) value with
-  | Error why -> Reply.refused Lane_action_wire.Not_attempted (Reply.Said_no why)
-  | Ok (seat, call) ->
-    let at = worker.now () in
-    let transfer, told = Writes.observe ~fsync:worker.fsync (fun writes ->
-        let written view ready =
-          let* (ready : Flow.ready) = ready in
-          let view = view ready.after in
-          let* () = fitting ?id worker (Reply.told view) in
-          let* () = Flow.write ~writes flow ready in
-          Ok view in
-        let seen (after : Flow.shown) = View.table after.current.table seat in
-        match call with
-        | Table ->
-          let* shown = Flow.shown flow in
-          Ok (View.whole worker.package shown ~tallies:(Rows.tallies shown) seat)
-        | Turn { round; choice; intent } -> written seen (Flow.declares flow ~seat ~round ~choice ~intent ~at ())
-        | Resolve round -> written seen (Flow.closes flow ~round ~at ())
-        | Open_campaign opening ->
-          let* seed = drawn_seed worker in
-          written seen (Flow.opens flow opening ~seed ~at)
-        | Propose { premise; goal; ruleset; difficulty; reason } ->
-          let* ready, name = Flow.proposes flow ~by:seat ~premise ~goal ~ruleset ~difficulty ~reason ~at in
-          written (fun _ -> `Assoc [ "proposal", `String (Event.proposal_text name); "campaign", `Int name.for_campaign ])
-            (Ok ready)
-        | Note { on; note } ->
-          written (fun _ -> `Assoc [ "proposal", `String (Event.proposal_text on); "noted", `Bool true ])
-            (Flow.notes flow ~by:seat ~on note ~at)) in
-    match told with
-    | Ok view -> Reply.told view
-    | Error ((`Refused _ | `Unfit _) as error) -> Reply.refused transfer (Reply.Said_no (why error))
-    | Error ((`Invalid_result _ | `Log_error _ | `Io_error _) as error) ->
-      Reply.refused transfer (Reply.Not_read (why error))
-
 (* -- The host. -- *)
 
 let host_requests ?id worker value =
@@ -247,10 +183,9 @@ let host_result ?id worker value =
   if not (fits ?id worker (Reply.delivered true)) then Error "the acknowledgement does not fit max_reply_bytes"
   else Result.map Reply.delivered (Result.map_error why (Flow.deliver worker.flow ~request_id result ~at:(worker.now ())))
 
-type port = Observe | Act | Host_requests | Host_result | Call | Effects
+type port = Observe | Act | Host_requests | Host_result
 
-let ports = [ Tools.observe, Observe; Tools.act, Act; Tools.host_requests, Host_requests; Tools.host_result, Host_result;
-              Host.tool_name, Call; Host.effects_tool, Effects ]
+let ports = [ Tools.observe, Observe; Tools.act, Act; Tools.host_requests, Host_requests; Tools.host_result, Host_result ]
 
 let answer ?id worker name arguments =
   let value = Option.value arguments ~default:`Null in
@@ -260,8 +195,4 @@ let answer ?id worker name arguments =
   | Some Act -> Reply.acted (act ?id worker value)
   | Some Host_requests -> or_error (host_requests ?id worker value)
   | Some Host_result -> or_error (host_result ?id worker value)
-  | Some Call -> keeper ?id worker value
-  | Some Effects ->
-    or_error (Result.map (fun () -> Reply.effects Tools.effects)
-                (read (fun value -> Input.empty value (Host.effects_tool ^ " arguments")) value))
   | None -> Reply.error "unknown tool"

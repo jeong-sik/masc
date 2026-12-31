@@ -2,53 +2,83 @@
 
 To set the table up and play, read the Korean guide: [TRPG Add-on 사용법](../../docs/guides/trpg-table.md).
 
-A tabletop role-playing table as one Lane Add-on. The table holds the state
-and rolls the dice, a model narrates each scene, and the players and the game
-master are Keepers on the Patchbay rack. Nobody names a seat and nobody reads
-a lane: the host tells the table which Keeper is calling, and that name is
-the seat.
+A tabletop role-playing table as one Lane Add-on. The table holds the state,
+rolls the dice and asks: for each scene, for what each character does and for
+the story of the next campaign. It offers no tool. Whoever a Patchbay cable
+leads a question to answers it, and so does a model that `runtime.toml` names
+for it. The table knows the shape of each answer and never who gives it.
+
+## The questions
+
+Each question is an exact output of the package. A request carries everything
+that its answer needs, and the JSON Schema that the answer is checked against.
+
+| Output | Asked | The answer |
+|---|---|---|
+| `narrate` | when a campaign opens, and after each round | The scene and its choices, or the epilogue once the end is decided |
+| `seat_1` to `seat_4` | once a scene is told, all at the same time | The number of the choice the character takes, and how it goes about it |
+| `next` | once a campaign ended whose `then` is `next` | The premise, the goal, the ruleset and the difficulty of the campaign that follows |
+| `draw` | with each scene, in a campaign opened with `pictures` | The scene as shapes (see Pictures) |
+
+A seat's number is its place among the characters that are not the operator's,
+so a cable leads each seat to whoever plays it. A campaign opens with four
+such seats at most. The operator's own seat is asked by a question on the
+Add-ons screen.
+
+A walk keeps no memory from one request to the next. So a seat is told the
+story so far: its character, the others, the tracks, the scene, and each
+earlier round with what every seat did and what it came to. The next campaign
+is asked for with the tallies of the last ones, the epilogue and the rulesets
+with their widest numbers. What does not fit the frame leaves out its oldest
+rounds or campaigns first.
+
+The host keeps the text of a request under its id, so a request does not
+change while it is open: another seat that declares, or an operator who sits
+down, leaves it as it was.
 
 ## The rack
 
-The Dashboard ships a preset, `preset-trpg-table`. Applying it creates two
-groups and a patch of two cables:
+The Dashboard ships a preset, `preset-trpg-table`: three walks and the cables
+that lead the questions to them.
 
-| Cable | From | To | What it does |
-|---|---|---|---|
-| `scene-to-party` | `addon:trpg-table/trpg-table.out.scene` | `group:trpg-party.in.broadcast` | A new scene wakes every player |
-| `party-idle-to-gm` | `group:trpg-party.out.all_idle` | `group:trpg-gm.in.dispatch_one` | Once every player is idle, the game master is woken |
-
-Each group carries the instructions its Keeper needs, so a player is any
-Keeper whose group is `trpg-party`, and the game master is the one Keeper in
-`trpg-gm`. Neither needs a Skill or instructions of its own.
+| Cable | From | To |
+|---|---|---|
+| `scene-asked` | `addon:trpg-table/trpg-table.out.exact:narrate` | `walk:storyteller.in.run` |
+| `seat-1-asked` | `addon:trpg-table/trpg-table.out.exact:seat_1` | `walk:player-1.in.run` |
+| `seat-2-asked` | `addon:trpg-table/trpg-table.out.exact:seat_2` | `walk:player-2.in.run` |
+| `next-story-asked` | `addon:trpg-table/trpg-table.out.exact:next` | `walk:storyteller.in.run` |
 
 A table is played like this:
 
-1. Apply the preset and set each player Keeper's group to `trpg-party`.
-2. Put one Keeper in `trpg-gm`. Without one, a table opened with its party
-   closes a round once every seat has declared, and a table opened with no
-   party closes one when the operator sends `resolve`.
-3. Tell the game master the premise and the goal. It calls `trpg_open`. The
-   operator can open the campaign from the Add-ons screen instead. One
-   campaign is played at a time; once it ends, the next open starts the next
-   one.
-4. To play a character, the operator takes a seat: `sit` on the Add-ons
-   screen. The table then asks that character what it does each round.
+1. Apply the preset, name an operator Keeper in each walk and turn the patch
+   on. One Keeper can host several.
+2. Open a campaign with the `open` action: its premise, its goal, its language
+   and its party. With `then` set to `next`, campaign follows campaign until
+   the operator says `stop`.
+3. To play a character, the operator is in the party with `operator` true, or
+   sits down later with `sit`. The table then asks that character what it does
+   each round.
+
+A third and a fourth seat each take one more walk and one more cable. A
+`runtime.toml` table for an output answers in place of its cable.
 
 ## A round
 
-1. The worker asks the host for a scene. `narrate` is an exact output whose
-   model the operator binds in `runtime.toml`. In a campaign opened with
-   `pictures`, the write that keeps the scene also asks for its picture
-   (see Pictures).
-2. The scene is published on `trpg/scene` and rings the `scene` output once.
-   Every player wakes, calls `trpg_table`, and calls `trpg_turn` when
-   `your_turn` is true.
-3. When the last player ends its turn the party is idle, and the game master
-   wakes, reads the table, and calls `trpg_resolve`.
-4. If the operator's seat has not declared, the table asks it now, or waits
-   for the answer it already asked for. The round's result is counted when
-   it closes, and the next scene is asked for after it.
+1. The table asks for the scene (`narrate`). In a campaign opened with
+   `pictures`, the write that keeps the scene also asks for its picture.
+2. Once the scene is told, every seat that stands is asked at once, and the
+   answers come in any order. The table rolls the dice of each as it comes.
+3. The last answer closes the round. Its result is counted, and the next
+   scene is asked for.
+
+An answer that cannot be used ends the turn of its seat all the same: a choice
+that the scene does not offer, another shape, or none at all. The seat holds
+back that round, and the declaration says why. So a round never waits for a
+seat that has been answered for.
+
+A refused narration waits for the operator, who has it asked again or ends the
+campaign. A next story that opens no campaign waits too: `next_last_refused`
+on the table's row says why, and the `then` action asks again.
 
 ### Choices and tracks
 
@@ -89,57 +119,44 @@ while the Add-on asks the operator a question: a campaign that ends empties
 the host's requests and would leave the question open there.
 
 Every reply that shows the table fits `max_reply_bytes`: the rows, an
-action's reply, `trpg_table` and the host's requests. Each write is measured
-before it is written: the action's reply with the rows and the screen's row
-at its widest, `trpg_table` for every seat and for a Keeper not seated, and
-each request the host then lists. While the campaign is played, the write is
-also measured with each end that may follow it on its own: the operator's,
+action's reply and the host's requests. Each write is measured before it is
+written: the action's reply with the rows and the screen's row at its widest,
+and each request the host then lists. While the campaign is played, the write
+is also measured with each end that may follow it on its own: the operator's,
 and each broken one. The worker measures the serialized end time and elapsed
 seconds at their widest independently. Neither reserved value is recorded.
-While a picture is waited for, the write is measured with that picture refused
-too. A write that does not fit is refused and nothing is written.
+While a picture or the next story is waited for, the write is measured with
+that answer refused too. A write that does not fit is refused and nothing is
+written.
 
 An answer the host delivers that does not fit is kept as the lines that stand
-for it: a refused narration, a seat that holds back, or a refused picture.
-When those do not fit either, the campaign ends on that line alone, which the
-write before made sure fits. It made sure of the refused picture too, so a
-picture ends no campaign, and its answer is kept after the end as well. An
+for it: a refused narration, a seat that holds back, a refused picture or a
+refused next story. When those do not fit either, the campaign ends on that
+line alone, which the write before made sure fits. It made sure of the refused
+picture and the refused story too, so neither ends a campaign, and what comes
+after the end is kept as well (`proofs/trpg_answers`). An
 export carries the whole log and is not measured: past the frame it is an
 error reply, and nothing is written.
 
 The worker measures the current UTF-8 reply with its actual JSON-RPC ID and
-trailing newline before appending a Keeper action, a proposal, a note or a
-host answer. Future host requests use the widest integer ID the host can
-issue. An ID that leaves no room for even a minimal error closes the stream
-without dispatch. On a tight frame a Keeper failure retains its effect
-metadata whenever it fits. A protocol error keeps its code and can drop
-its message. A tool list that cannot fit returns a protocol error.
+trailing newline before appending an action or a host answer. Future host
+requests use the widest integer ID the host can issue. An ID that leaves no
+room for even a minimal error closes the stream without dispatch. A protocol
+error keeps its code and can drop its message. A tool list that cannot fit
+returns a protocol error.
 
-### Two kinds of table
+## The operator's actions
 
-- **Opened with nobody.** Seats are taken by declaring: the first `trpg_turn`
-  a Keeper calls seats it with the scores the table deals it. No round closes
-  on its own, because the table cannot know who is still on the way.
-- **Opened with its party.** The operator names the characters. Every seat
-  declared, the round closes by itself, as before `0.4.0`.
+The operator acts through `masc_lane_act` or the form on the Add-ons screen.
 
-## The tools
-
-| Tool | Who calls | What it does |
-|---|---|---|
-| `trpg_table` | anyone at the table | The scene and its choices, the tracks, the last round's result, the caller's character, the party and this round's declarations. `your_turn` says whether the table waits for the caller, and `decided` names the end the tracks or the party decided |
-| `trpg_turn` | a player | Takes one of the scene's choices by its number and says how. The reply carries the check: each die, the modifier, the total and `success` |
-| `trpg_resolve` | the game master | Closes the round |
-| `trpg_open` | the game master | Opens the next campaign with a premise, a goal, what follows it, a language, a theme and a ruleset, or from a scenario designer's proposal by its id (`design`), which brings the premise, the goal and the ruleset it narrowed |
-| `trpg_design` | a scenario designer | Proposes the premise, goal and difficulty of the campaign that opens next, and why. The difficulty narrows the ruleset the proposal names, the ended campaign's unless it changes the rules: each track no longer and each range no wider. The reply is the proposal's id, such as `2-1` |
-| `trpg_design_note` | the game master | Notes what the latest proposal for the campaign that opens next is at odds with |
-
-Both `trpg_turn` and `trpg_resolve` require the `round` returned by `trpg_table`.
-If the scene changed, read the new scene before deciding what to do.
-
-The operator acts through `masc_lane_act`: `open`, `sit`, `resolve`, `then`,
-`end`, `export`. `export` returns the log of the campaign opened last, or of
-the campaign its `campaign` names.
+| Action | What it does |
+|---|---|
+| `open` | Opens a campaign when none is played: a premise, a goal, a language and a party, and if named what follows it (`then`), a theme, a ruleset and `pictures`. A character without `abilities` is dealt its scores |
+| `sit` | Seats the operator at a table that has no operator |
+| `resolve` | Closes the round with the declarations that came, without waiting for the rest |
+| `then` | Sets what follows the campaign, `next` or `stop`, while it is played or after its end. After a next story that opened nothing, it asks for another |
+| `end` | Ends the campaign |
+| `export` | Returns the log of the campaign opened last, or of the one its `campaign` names |
 
 A refused action that never reached a write returns `failed_before_effect`.
 If an append or sync failed, `outcome_unknown` means that the log may already
@@ -177,20 +194,15 @@ keeps its shape whatever the font. It draws nothing until it has read the
 layout and the themes, and a read that fails is made again when the page next
 shows a frame.
 
-Under the deck the page says the proposal the campaign shown opened from and
-why, and on the live page the campaign that opens next from a design: whether
-the table waits for one, then its proposals and notes, the last first. The
-package words these lines in the last campaign's language, as it words each
-campaign's label, and the page reads them with the campaign list
-(`/api/campaigns`). The stream counts how many times the list changed: a
-campaign's label (one that opens or ends), a proposal, a note, or whether the
-next campaign waits for a design. It sends the count in a `list` event, and in
-`table` when it starts again, so a page that was away reads the list again when
-the count is not the one it read. A list the page could not read is said under
-the deck until a read of it works.
+The page lists the campaigns, each with a label that the package words in that
+campaign's language (`/api/campaigns`). The stream counts how many times the
+list changed, which is when a campaign opens or ends. It sends the count in a
+`list` event, and in `table` when it starts again, so a page that was away
+reads the list again when the count is not the one it read. A list the page
+could not read is said under the deck until a read of it works.
 
 A campaign is opened under a theme, and its first line keeps the theme.
-The `theme` input of `trpg_open` lists the themes there are.
+The `theme` input of `open` lists the themes there are.
 `screen/themes.json` holds them once: what each one looks like (paper, inks,
 the cells of a bar, the mark of a rule and the dice), and which one a
 campaign that names none is played under. The worker offers the names it
@@ -261,7 +273,7 @@ machine, the port needs a tunnel of its own; this package opens none.
 |---|---|
 | `/` | The page: `screen/index.html` and its modules |
 | `/?campaign=<n>` | The same page, for campaign `n` |
-| `/api/campaigns?[before=<n>&]limit=<count>` | The campaigns numbered below `n`, or all, the last first: each one's `number`, its label in its language and the line on the proposal it opened from (`opened`); how many there are, the number of the campaign opened last (`current`), the lines on the campaign that opens next (`designs`), and the count of list changes it is of (`listed`). A page names where the next one starts by a number, so a campaign that opens between two pages moves none. The tallies themselves are `trpg_table`'s |
+| `/api/campaigns?[before=<n>&]limit=<count>` | The campaigns numbered below `n`, or all, the last first: each one's `number` and its label in its language; how many there are, the number of the campaign opened last (`current`), and the count of list changes it is of (`listed`). A page names where the next one starts by a number, so a campaign that opens between two pages moves none. The tallies themselves are in the rows of `trpg/campaigns` |
 | `/api/layout` | How the lines are laid out: their columns, the runs of code points that take two, the letters of a rule and of a bar, the grid a picture is drawn on (`picture`), and `limit`, the most frames one request gives |
 | `/api/frames?after=<n>&limit=<count>[&campaign=<n>]` | The frames after line `n`, their edition, and how many lines the log holds: of the campaign opened last, or of an ended campaign `campaign` names; a campaign that did not end before the last opened is 404 |
 | `/api/pictures?edition=<e>&round=<n>` | What the picture of round `n` came to in edition `e`, by the lines read by then: `drawing`, `drawn` with its `shapes`, or `refused` with its `reason`. A round asked no picture is 404; an edition the worker no longer serves is 409, and an ended campaign's page loads anew on it |
@@ -281,37 +293,25 @@ without WebAssembly.
 ## Outputs and effects for more cables
 
 - `scene` selects `trpg/scene`. It changes once a round, so a cable from it
-  wakes the party when a scene is narrated and not each time a seat declares.
+  carries each scene once and not each time a seat declares.
 - `table` selects the status row, the characters and the declarations. It
-  rings when any of them changes: whose turn it is, whether the campaign
-  ended, whether the round is closed. A chronicler or an illustrator is woken
-  from here.
+  rings when any of them changes: who has declared, whether the campaign
+  ended, whether the next one is asked for. A chronicler is woken from here.
 - `campaigns` selects `trpg/campaigns`, one row for each of the last five
   campaigns. A campaign being played holds what it opened with and its
   `then`, so the row changes when a campaign opens or ends or its `then`
   changes, not each round. An ended campaign's row holds its tally.
-- `design` selects `trpg/design`, the latest proposal for the campaign that
-  opens next. It changes when a designer proposes, not when a note is made,
-  so a cable from it wakes the game master and the game master's note does
-  not wake the game master.
-- `design_notes` selects `trpg/design-notes`, the latest note on a proposal
-  for that campaign and how many there are. It changes when a note is made,
-  so a cable from it wakes the designer.
-- Both rows are of the number the next campaign opens with: an open moves the
-  number on and they go.
 - `in.act:resolve` closes the round from a cable. A patch with this cable
   declares `operator_authority = true`. A schedule into it paces a table by
   the clock.
-- A cable from `group:trpg-party.out.all_idle` into `in.act:resolve` is not
-  saved. It closes a loop with nobody choosing a step, which the Patchbay
-  refuses. The game master's call is that step.
 
 ## State
 
 Each campaign has one strict log at `<state>/trpg-table/campaigns/<n>/log.jsonl`,
 numbered from 1. It records the party, each scene, each declaration with its
-roll, each question and answer, and the ending. Only answers to outstanding
-picture requests may follow an ending, even after the next campaign opens.
+roll, each question and answer, and the ending. After an ending come only the
+answers to outstanding picture requests, what follows the campaign, and a next
+story that opened nothing. Once the next campaign opens, only the pictures.
 
 Related events share a single line. Readers ignore an unfinished final line
 and the next append removes it. A complete line can be visible after a sync
@@ -320,49 +320,39 @@ entries through the state directory before dispatching requests or treating a
 host answer as superseded. During a persistent I/O failure the host sees a
 request error and can retry the read. Recovery does not repeat the action.
 
-The dice of a declaration and the scores a seat
-is dealt are decided by the campaign, the round and the seat, so a restarted
-worker rolls nothing again.
+The dice of a declaration and the scores a character is dealt come from the
+campaign's seed, the round and the seat, so a restarted worker rolls nothing
+again. The first campaign draws its seed, and each that follows works its own
+out from the one before. No request and no row shows a seed: whoever answers
+could work out the rolls.
 
 A campaign's tally is read from the table its log folds to and never stored:
 each seat's declarations, checks rolled and succeeded, the rounds closed, the
 narrations refused, and once it ended, the ending, its score and whether the
 next campaign opens. The score is the ruleset's `points`: `goal` when the goal
 was met, `success` for each successful check and `survivor` for each
-character still standing. The next campaign opens only when the campaign
-ended, its `then` is `next` or `design` and it did not break; with `design`
-it opens from a scenario designer's proposal. `trpg_table` answers the
-last five tallies, the last first, and `opens_next`. While a campaign is
-played the operator changes its `then` with the `then` action; an ended
-campaign keeps the `then` it ended with.
-
-Proposals and notes are kept apart from the campaigns, in one strict log at
-`<state>/trpg-table/designs/log.jsonl`: `design_proposed` (the campaign it is
-for and its place among the proposals for it, who, when, the premise, the
-goal, the ruleset, the difficulty and the reason) and `design_noted` (the
-proposal, who, when and the note). A note names the latest proposal for its
-campaign, so a last note on the last proposal was written after it. A
-design log that cannot be read stops the design tools and an open from a
-design, and says why in `trpg_table`'s `design`; the campaigns go on. A
-campaign opened from a proposal holds `design_applied` with its id as the
-event right after `campaign_opened`, and `campaign_opened` holds the ruleset
-as the proposal narrowed it. The table refuses the event anywhere else.
+character still standing. Another campaign follows only when the campaign
+ended, its `then` is `next` and it did not break. The same people sit down in
+it, with every hit point and nothing in their bags, under the same theme and
+in the same language.
 
 The rules are data. Each file under `rulesets/` is one ruleset, named by its
 file, and `rulesets/index.json` names the one a campaign that names none is
 played by. A ruleset names its abilities and how each reads in Korean and
-English, the range of a score, the modifier of each score, the dice a seat
-that joins by declaring is dealt, the dice a check rolls, a character's hit
+English, the range of a score, the modifier of each score, the dice that a
+character without scores is dealt, the dice a check rolls, a character's hit
 points, how hard a check may be, how many hit points a failed choice may
 cost, how far a choice may move each track, each track's length and the
-idle step, and the rules the game master is told. `rulesets/basic.json`
+idle step, and the rules that whoever narrates is told. `rulesets/basic.json`
 holds the rules the table started with. A check is the sum of its dice plus
 the modifier against the chosen choice's difficulty class.
 
 A campaign is opened by one ruleset, and its first line, `campaign_opened`,
 holds that ruleset whole. The campaign is played by what the log holds: a
 ruleset file changed or removed later does not change a campaign opened
-before. The log keeps each die of a check, the modifier and the difficulty
+before. The next story may narrow the ruleset it names: each track no longer
+and each range no wider. The campaign it opens holds the ruleset as narrowed.
+The log keeps each die of a check, the modifier and the difficulty
 class; the total and the outcome are read from them. The table is not read
 past a line that does not have this shape, or a ruleset the package would
 refuse: the worker keeps running, and every call answers with an error that
@@ -388,11 +378,9 @@ decided, the request asks for the narration and the epilogue only. The schema is
 change to `schemas/narrate.json` changes the body of a narration still
 pending, as a change to the prompt does.
 
-No tool or action schema names an ability or a score's range: the host keeps
-those schemas from the worker's start. An ability is a non-blank id, scores
-are a list of `{ability, score}`, and the table checks both by the ruleset.
-`trpg_table` tells a Keeper the ruleset: its abilities by id and name, and
-the dice of a check.
+No action schema names an ability or a score's range: the host keeps those
+schemas from the worker's start. An ability is a non-blank id, scores are a
+list of `{ability, score}`, and the table checks both by the ruleset.
 
 ## Install and wiring
 
@@ -410,31 +398,14 @@ masc carried-addon-setup --base-path <workspace> --declared
   build.
 - The declaration carries `operator_authority = true`, which a host process
   needs. Its log is a plain file in the state directory the host names.
-- The preset's cables are the wiring. A player on the rack needs neither the
-  Skill nor instructions of its own, because its group carries them.
-- A player outside the preset's groups is woken by a cable from `scene` to its
-  inbox, drawn on the Patchbay. It has no schedule and no group to learn from,
-  so it is created on demand and selects this package's Skill:
+- The preset's cables are the wiring. Any walk with `memory = "none"` and no
+  tools can stand in for one of its own.
 
-  ```sh
-  masc keeper-create --base-path <workspace> --name <keeper> --activation-mode on_demand \
-    --sandbox-profile <profile> --sandbox-image <image> --network-mode <mode> \
-    --skill trpg-table --instructions "<what this character is and does>"
-  ```
-
-  The command goes through the running server. `--sandbox-profile` is `docker`,
-  `microvm` or `remote_ssh`: the first two need `--sandbox-image`, `remote_ssh`
-  needs `--remote-endpoint`, and `microvm` on Linux needs `--microvm-backend`.
-  `--network-mode` is `none`, `inherit` or `policy`.
-
-Bind the models of the narration and of the pictures in `runtime.toml`. The
-same model may do both:
+A picture has no cable in the preset. Bind a model for it in `runtime.toml`,
+and in the same way for any other output that a model should answer in place of
+a walk:
 
 ```toml
-[runtime.addon_exact_lanes.trpg-table.narrate]
-steps = [{ service = "<service>", model = "<model>" }]
-max_output_tokens = 8192
-
 [runtime.addon_exact_lanes.trpg-table.draw]
 steps = [{ service = "<service>", model = "<model>" }]
 max_output_tokens = 32768
@@ -445,14 +416,14 @@ it answers spends most of the share on thinking: measured, each picture it
 answered took 8,570 to 13,964 tokens, and one in ten ran out at 16384 before
 answering.
 
-The example declaration runs two model outputs at once
-(`max_exact_in_flight = 2`), so a picture never holds the next narration
-back.
+The example declaration runs five requests at once
+(`max_exact_in_flight = 5`): four seats and a picture. With fewer, a slow
+answer would hold the others back.
 
 ## Pictures
 
-A campaign opened with `pictures` true (`trpg_open`, or the operator's `open`)
-writes `pictures_chosen` on its first line. Each scene, and the epilogue, is
+A campaign opened with `pictures` true writes `pictures_chosen` on its first
+line. Each scene, and the epilogue, is
 then written with a `picture_requested`, and the worker lists the oldest open
 picture beside the narration as the `draw` exact output.
 
@@ -462,10 +433,9 @@ picture beside the narration as the `draw` exact output.
 - The host checks the shapes, kinds, counts and ranges by `schemas/draw.json`.
   The worker checks the rest: a colour written `#rrggbb`, a point's y inside the grid, a rectangle
   that ends inside the grid. A picture request sets `"unconfigured": "refuse"`,
-  so when the `draw` lane is unconfigured, turned off, or has no admitted
-  slots in `runtime.toml`, the host immediately refuses it as `not_allowed`
-  with the configuration reason instead of stalling behind it; temporary slot
-  holds and lane registry transitions still wait. A picture it cannot keep, or
+  so when nothing answers `draw`, the host refuses it as `not_allowed` with
+  the reason instead of stalling behind it; temporary slot holds and lane
+  registry transitions still wait. A picture it cannot keep, or
   one the host could not bring, is written as `picture_refused` with the
   reason. A picture is asked once, and never again.
 - The last pictures may come after the campaign ended, and after the next
@@ -495,21 +465,18 @@ picture beside the narration as the `draw` exact output.
 
 After a server restart the installation is attached again. Its rows are read
 from the log, so its first observation has the rows of the last one before the
-restart, no output rings, and no Keeper is woken. The open question, the log
-and every roll are where they were.
+restart and no output rings. The open questions, the log and every roll are
+where they were: the table lists the same requests under the same ids, and the
+host brings an answer that came meanwhile.
 
-The signal that the party is idle is not kept. When the server dies after the
-last player's turn ended and before the game master was woken, nothing wakes
-the game master for that round: ask it to close the round, or send `resolve`.
-
-When the model of the narration is rate-limited, the host keeps the request
-open and calls again when the lane's publication changes. Until then the
-table shows `narration_pending` and nobody is asked.
+When the model of an answer is rate-limited, the host keeps the request open
+and calls again later. Until then the table waits.
 
 ## What this package does not do
 
-- It makes no sound. The screen is lines of text and dice; a picture of a
-  scene needs a Keeper woken by a cable from the `table` output.
+- It makes no sound. The screen is lines of text, dice and pictures.
+- A walk brings no memory of its Keeper into the story. Its character
+  remembers what the campaign's log holds.
 - The screen is not in the Dashboard. It opens in a tab of its own, on the
   machine the worker runs on.
 - Two tables on one machine name the same port. The second screen waits until

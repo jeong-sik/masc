@@ -55,11 +55,17 @@ type asks
 
 type drawing = { request_id : string; asked_at : float }
 type undrawn = { of_round : int; reason : string; at : float }
+type untold = { reason : string; at : float }
+
+type next_story = {
+  attempt : int;  (** Which request for the next campaign it is, from 1. *)
+  untold : untold option;  (** Why the last answer opened none. *)
+  waits : bool;  (** Nothing is asked until the operator says what follows. *)
+}
 
 type t = private {
   opened : Trpg_event.opened;
   follows : Trpg_ending.next;
-  design : Trpg_scene_laws.proposal option;
   draws : bool;
   turns : (string, Trpg_ending.decision) Turns.table;
   party : character list;
@@ -77,8 +83,13 @@ type t = private {
   ended : Trpg_ending.t option;
   pictures : drawing Trpg_scene_laws.pictures;
   undrawn : undrawn option;  (** The latest picture that was not drawn. *)
+  next : next_story;
   at : float;  (** Of the last play. *)
 }
+
+val most_seats : int
+(** How many seats besides the operator's a campaign opens with at most. The
+    package declares an output of the host for each. *)
 
 (** {1 Folding a log} *)
 
@@ -104,6 +115,14 @@ val decision : t -> asked option
 
 val question : t -> question option
 (** What the operator's seat is asked. *)
+
+val next_request : t -> string option
+(** The id of the request for the campaign that follows this one. An ended
+    campaign asks for it once its last pictures came. *)
+
+val party_of_scene : t -> character list
+(** The party as the scene that is played was asked for. Whoever sat down since
+    then is in the next one. *)
 
 (** {1 Reading it} *)
 

@@ -32,8 +32,7 @@ val whole : Yojson.Safe.t -> string -> (int, [> log_error ]) result
     round, a place and a campaign are read by this. *)
 
 val counted : Yojson.Safe.t -> string -> (int, [> log_error ]) result
-(** An integer of 1 or more, as a campaign's number and a proposal's place
-    are. *)
+(** An integer of 1 or more, as a campaign's number and a choice's place are. *)
 
 val real : Yojson.Safe.t -> string -> (float, [> log_error ]) result
 (** A finite number. *)

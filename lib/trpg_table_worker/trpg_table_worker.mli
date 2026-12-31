@@ -1,10 +1,10 @@
 (** The TRPG table Lane Add-on worker (add-on OCaml RFC #60623, layer 4).
 
-    Keepers play through the tools that the table exports ([lane_call]); the
-    operator and the cables through [lane_act]. The host asks what the table
-    waits for ([lane_host_requests]) and brings each answer
-    ([lane_host_result]). The table's screen is served on a loopback port
-    beside them. *)
+    The host asks what the table waits for ([lane_host_requests]) and brings
+    each answer ([lane_host_result]): the scene, what each character does and
+    the story of the next campaign. The operator opens and ends campaigns
+    through [lane_act]. The table's screen is served on a loopback port beside
+    them. *)
 
 module Manifest = Trpg_table_worker_manifest
 module Tools = Trpg_table_worker_tools

@@ -19,7 +19,7 @@ type roll = { dice : int list; modifier : int; against : int }
 
 type taken =
   | Chose of { choice : int; roll : roll }  (** Counted from 1. *)
-  | Held_back  (** Only the operator's seat does nothing. *)
+  | Held_back  (** Nothing that the table could take came for the seat. *)
 
 type character = {
   seat : string;
@@ -47,8 +47,8 @@ type told = { of_round : int; narration : string; epilogue : string; at : float 
 
 type scene = { round : int; narration : string; situation : string; choices : choice list; at : float }
 
-type joined = { from_round : int; seat : string; name : string; operator : bool; abilities : (string * int) list;
-                at : float }
+type joined = { from_round : int; seat : string; name : string; abilities : (string * int) list; at : float }
+(** The operator sat down. Everybody else is there from the first line. *)
 
 type declared = { in_round : int; seat : string; intent : string; taken : taken; at : float }
 
@@ -59,12 +59,9 @@ type picture = { request_id : string; of_round : int }
 
 type t =
   | Campaign_opened of opened
-  | Design_applied of Trpg_scene_laws.proposal
-      (** The proposal that the campaign opened from. Second in the first line,
-          and nowhere else. *)
   | Pictures_chosen
-      (** The campaign draws its scenes. After the two above in the first line,
-          and nowhere else. *)
+      (** The campaign draws its scenes. Second in the first line, and nowhere
+          else. *)
   | Narration_requested of { request_id : string; round : int; at : float }
   | Scene_narrated of scene
   | Epilogue of told
@@ -79,6 +76,9 @@ type t =
   | Round_closed of { round : int; at : float }
   | Seat_joined of joined
   | Follows_set of { follows : Trpg_ending.next; at : float }
+      (** What follows the campaign, said while it is played or after its end. *)
+  | Next_refused of { request_id : string; reason : string; at : float }
+      (** An ended campaign asked for the next one, and what came opened none. *)
   | Ended of { ending : Trpg_ending.t; at : float }
   | Picture_requested of { picture : picture; at : float }
   | Picture_drawn of { picture : picture; shapes : Trpg_picture.shape list; at : float }
@@ -86,9 +86,6 @@ type t =
 
 val name : t -> string
 (** The kind that the log gives it. *)
-
-val proposal_text : Trpg_scene_laws.proposal -> string
-(** [4-2] is the second proposal for campaign 4. *)
 
 val to_json : t -> Yojson.Safe.t
 val choice_to_json : choice -> Yojson.Safe.t

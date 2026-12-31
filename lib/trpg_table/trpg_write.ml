@@ -5,14 +5,21 @@ module Answers = Trpg_answer_laws
 
 open Result.Syntax
 
-type host = { narrate : Trpg_prompt.t; draw : string; fits : Yojson.Safe.t -> bool }
+type host = {
+  narrate : Trpg_prompt.t;
+  draw : string;
+  declare : string;
+  next : string;
+  fits : Yojson.Safe.t -> bool;
+}
+
 type special = (Turns.line * (State.t -> (Event.t list, string) result)) list
 
 let escape : Answers.escape -> Trpg_ending.t =
   let module Laws = Trpg_campaigns_laws in
   function
   | The_operator_stops -> Laws.StoppedByOperator
-  | An_answer_does_not_fit -> Laws.Broken Laws.OperatorAnswerUnkeepable
+  | An_answer_does_not_fit -> Laws.Broken Laws.AnswerUnkeepable
   | No_decision_came -> Laws.Broken Laws.DecisionUnanswered
   | The_request_does_not_fit -> Laws.Broken Laws.NarrationRequestUnfit
   | The_story_does_not_fit -> Laws.Broken Laws.NarrationAnswerUnkeepable

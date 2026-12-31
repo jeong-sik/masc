@@ -1,0 +1,151 @@
+{
+  "type": "object",
+  "description": "The campaign that follows the one that just ended: its story, its goal, its ruleset and how hard it is.",
+  "additionalProperties": false,
+  "required": [
+    "premise",
+    "goal",
+    "ruleset",
+    "difficulty"
+  ],
+  "properties": {
+    "premise": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The campaign in one paragraph."
+    },
+    "goal": {
+      "type": "string",
+      "minLength": 1,
+      "description": "What the party sets out to achieve, in one line."
+    },
+    "ruleset": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The ruleset it is played by, by its name."
+    },
+    "difficulty": {
+      "type": "object",
+      "description": "The numbers the campaign is played with. Each lies within the ruleset's own, as the request lists them.",
+      "additionalProperties": false,
+      "required": [
+        "tracks",
+        "dc",
+        "option",
+        "scene_hp"
+      ],
+      "properties": {
+        "tracks": {
+          "type": "object",
+          "description": "How many steps each track has.",
+          "additionalProperties": false,
+          "required": [
+            "goal",
+            "danger",
+            "idle"
+          ],
+          "properties": {
+            "goal": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Steps to the goal."
+            },
+            "danger": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Steps until the goal is missed."
+            },
+            "idle": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "How far danger rises in a round in which nobody rolls."
+            }
+          }
+        },
+        "dc": {
+          "type": "object",
+          "description": "How hard a check may be.",
+          "additionalProperties": false,
+          "required": [
+            "low",
+            "high"
+          ],
+          "properties": {
+            "low": {
+              "type": "integer"
+            },
+            "high": {
+              "type": "integer"
+            }
+          }
+        },
+        "option": {
+          "type": "object",
+          "description": "What a choice may put at stake.",
+          "additionalProperties": false,
+          "required": [
+            "gain",
+            "danger"
+          ],
+          "properties": {
+            "gain": {
+              "type": "object",
+              "description": "How far a success moves the goal track.",
+              "additionalProperties": false,
+              "required": [
+                "low",
+                "high"
+              ],
+              "properties": {
+                "low": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "high": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "danger": {
+              "type": "object",
+              "description": "How far a failure moves the danger track.",
+              "additionalProperties": false,
+              "required": [
+                "low",
+                "high"
+              ],
+              "properties": {
+                "low": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "high": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "scene_hp": {
+          "type": "object",
+          "description": "The hit points that a failure costs, 0 or less.",
+          "additionalProperties": false,
+          "required": [
+            "low",
+            "high"
+          ],
+          "properties": {
+            "low": {
+              "type": "integer"
+            },
+            "high": {
+              "type": "integer"
+            }
+          }
+        }
+      }
+    }
+  }
+}

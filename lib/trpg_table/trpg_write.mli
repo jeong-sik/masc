@@ -7,6 +7,8 @@
 type host = {
   narrate : Trpg_prompt.t;
   draw : string;  (** The prompt of a picture, filled. *)
+  declare : string;  (** The prompt of a seat. *)
+  next : string;  (** The prompt of the campaign that follows. *)
   fits : Yojson.Safe.t -> bool;  (** Whether the host can be sent a list that holds this request alone. *)
 }
 (** How the host is asked. *)

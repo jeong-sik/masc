@@ -36,8 +36,7 @@ type opened = {
 type told = { of_round : int; narration : string; epilogue : string; at : float }
 type scene = { round : int; narration : string; situation : string; choices : choice list; at : float }
 
-type joined = { from_round : int; seat : string; name : string; operator : bool; abilities : (string * int) list;
-                at : float }
+type joined = { from_round : int; seat : string; name : string; abilities : (string * int) list; at : float }
 
 type declared = { in_round : int; seat : string; intent : string; taken : taken; at : float }
 type responder = (string * Yojson.Safe.t) list
@@ -45,7 +44,6 @@ type picture = { request_id : string; of_round : int }
 
 type t =
   | Campaign_opened of opened
-  | Design_applied of Trpg_scene_laws.proposal
   | Pictures_chosen
   | Narration_requested of { request_id : string; round : int; at : float }
   | Scene_narrated of scene
@@ -60,6 +58,7 @@ type t =
   | Round_closed of { round : int; at : float }
   | Seat_joined of joined
   | Follows_set of { follows : Trpg_ending.next; at : float }
+  | Next_refused of { request_id : string; reason : string; at : float }
   | Ended of { ending : Trpg_ending.t; at : float }
   | Picture_requested of { picture : picture; at : float }
   | Picture_drawn of { picture : picture; shapes : Trpg_picture.shape list; at : float }
@@ -67,7 +66,6 @@ type t =
 
 let name = function
   | Campaign_opened _ -> "campaign_opened"
-  | Design_applied _ -> "design_applied"
   | Pictures_chosen -> "pictures_chosen"
   | Narration_requested _ -> "narration_requested"
   | Scene_narrated _ -> "scene_narrated"
@@ -82,15 +80,11 @@ let name = function
   | Round_closed _ -> "round_closed"
   | Seat_joined _ -> "seat_joined"
   | Follows_set _ -> "then_set"
+  | Next_refused _ -> "next_refused"
   | Ended _ -> "ended"
   | Picture_requested _ -> "picture_requested"
   | Picture_drawn _ -> "picture_drawn"
   | Picture_refused _ -> "picture_refused"
-
-let proposal_text (proposal : Trpg_scene_laws.proposal) =
-  Printf.sprintf "%d-%d" proposal.for_campaign proposal.place
-
-(* The keys and their order are the log's: the Python worker wrote the same. *)
 
 let text value : Yojson.Safe.t = `String value
 let number value : Yojson.Safe.t = `Int value
@@ -125,7 +119,6 @@ let fields = function
       "seed", number opened.seed; at opened.at;
       "ruleset", `Assoc [ "name", text opened.ruleset.called; "file", Trpg_ruleset.to_json opened.ruleset ];
       "theme", text opened.theme; "characters", `List (List.map character_to_json opened.party) ]
-  | Design_applied proposal -> [ "proposal", text (proposal_text proposal) ]
   | Pictures_chosen -> []
   | Narration_requested { request_id; round; at = time } ->
     [ "request_id", text request_id; "round_no", number round; at time ]
@@ -151,8 +144,10 @@ let fields = function
   | Round_closed { round; at = time } -> [ "round_no", number round; at time ]
   | Seat_joined joined ->
     [ "round_no", number joined.from_round; "seat", text joined.seat; "name", text joined.name;
-      "operator", truth joined.operator; "abilities", abilities joined.abilities; at joined.at ]
+      "abilities", abilities joined.abilities; at joined.at ]
   | Follows_set { follows; at = time } -> [ "then", text (Trpg_ending.next_name follows); at time ]
+  | Next_refused { request_id; reason; at = time } ->
+    [ "request_id", text request_id; "reason", text reason; at time ]
   | Ended { ending; at = time } -> Trpg_ending.to_fields ending @ [ at time ]
   | Picture_requested { picture; at = time } -> picture_fields picture @ [ at time ]
   | Picture_drawn { picture; shapes; at = time } ->

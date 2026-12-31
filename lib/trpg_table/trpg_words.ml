@@ -5,8 +5,8 @@ type t = {
   danger : string; party : string; down : string; operator : string; items : string; declarations : string;
   history : string; waiting : string; narrating : string; opening : string; closing : string; ended : string;
   success : string; failure : string; waiting_for : string; result : string; score : string; rounds : string;
-  checks : string; standing : string; opens : string; stops : string; playing : string; design : string;
-  next : string; waiting_design : string; note : string; refused : string; retry : string; stop : string;
+  checks : string; standing : string; opens : string; stops : string; playing : string; untold : string;
+  refused : string; retry : string; stop : string;
   which : string; ending : Trpg_ending.t -> string; ending_name : Trpg_ending.t -> string;
 }
 
@@ -23,7 +23,7 @@ let korean =
         | Laws.GoalMet -> "목표를 이룸" | Laws.GoalMissed -> "목표를 놓침" | Laws.PartyDown -> "모두 쓰러짐"
         | Laws.StoppedByOperator -> "운영자가 끝냄" | Laws.Broken _ -> "더 갈 수 없어 멈춤")
       (function
-        | Laws.OperatorAnswerUnkeepable -> "운영자의 답을 담을 수 없음"
+        | Laws.AnswerUnkeepable -> "답을 담을 수 없음"
         | Laws.DecisionUnanswered -> "어떻게 갈지 답이 오지 않음"
         | Laws.NarrationRequestUnfit -> "낭독 요청이 너무 김"
         | Laws.NarrationAnswerUnkeepable -> "낭독을 담을 수 없음") in
@@ -33,8 +33,8 @@ let korean =
     narrating = "다음 장면을 낭독하는 중"; opening = "첫 장면을 낭독하는 중"; closing = "마지막 이야기를 낭독하는 중";
     ended = "끝"; success = "성공"; failure = "실패"; waiting_for = "선언을 기다리는 자리"; result = "결과";
     score = "점수"; rounds = "닫은 라운드"; checks = "성공한 판정"; standing = "버틴 캐릭터";
-    opens = "다음 캠페인을 열 차례"; stops = "다음 캠페인은 열지 않음"; playing = "진행 중"; design = "제안";
-    next = "다음 캠페인"; waiting_design = "설계를 기다리는 중"; note = "메모"; refused = "낭독이 거절됐습니다";
+    opens = "다음 이야기를 청하는 중"; stops = "다음 캠페인은 열지 않음"; playing = "진행 중";
+    untold = "다음 이야기를 열지 못했습니다. 종료 후 진행 설정을 다시 고르면 또 청합니다"; refused = "낭독이 거절됐습니다";
     retry = "다시 낭독을 청합니다"; stop = "캠페인을 끝냅니다"; which = "어느 길을 고릅니까"; ending; ending_name }
 
 let english =
@@ -43,7 +43,7 @@ let english =
         | Laws.GoalMet -> "goal met" | Laws.GoalMissed -> "goal missed" | Laws.PartyDown -> "party down"
         | Laws.StoppedByOperator -> "stopped by the operator" | Laws.Broken _ -> "could not go on")
       (function
-        | Laws.OperatorAnswerUnkeepable -> "the operator's answer could not be kept"
+        | Laws.AnswerUnkeepable -> "an answer could not be kept"
         | Laws.DecisionUnanswered -> "no answer came on how to go on"
         | Laws.NarrationRequestUnfit -> "the narration request is too long"
         | Laws.NarrationAnswerUnkeepable -> "the narration could not be kept") in
@@ -53,9 +53,9 @@ let english =
     narrating = "The next scene is being narrated"; opening = "The first scene is being narrated";
     closing = "The ending is being narrated"; ended = "ended"; success = "success"; failure = "failure";
     waiting_for = "Still to declare"; result = "Result"; score = "Score"; rounds = "rounds closed";
-    checks = "checks succeeded"; standing = "characters standing"; opens = "The next campaign is to be opened";
-    stops = "No campaign is to be opened next"; playing = "being played"; design = "proposal"; next = "Next campaign";
-    waiting_design = "waiting for a design"; note = "note"; refused = "The narration was refused";
+    checks = "checks succeeded"; standing = "characters standing"; opens = "The next story is being asked for";
+    stops = "No campaign is to be opened next"; playing = "being played";
+    untold = "The next story opened no campaign. Say again what follows the campaign to ask for another"; refused = "The narration was refused";
     retry = "Ask for the narration again"; stop = "End the campaign"; which = "Which choice do you take?";
     ending; ending_name }
 

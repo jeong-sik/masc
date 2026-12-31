@@ -398,6 +398,26 @@ let a_page_takes_a_memory_over () =
        (shared_json next))
 ;;
 
+(* After a correction another Keeper can propose the first text again, and that
+   proposal has an id of its own. A page that takes it over holds the text for
+   every Keeper after it. *)
+let a_text_proposed_again_and_settled_does_not_come_back () =
+  with_fixture
+  @@ fun fixture ->
+  promote fixture ~now:202.0 (promotion ~from:[ first ] shared_first);
+  promote fixture ~now:203.0
+    (promotion ~replaces:[ text_id shared_first ] ~from:[ first ] shared_corrected);
+  promote fixture ~by:"keeper-b" ~now:204.0 (promotion ~from:[ "seen by b" ] shared_first);
+  let again =
+    World.fact_id_of_reproposal ~scope:(World.Shared "workspace") ~claim:shared_first
+      { keeper_id = "keeper-b"; source_fact_ids = [ "seen by b" ] }
+  in
+  check (list (pair string outcome)) "the second proposal is settled" [ again, Settlement.Settled ]
+    (settle fixture ~now:301.0 [ again ]);
+  promote fixture ~by:"keeper-c" ~now:302.0 (promotion ~from:[ "seen by c" ] shared_first);
+  check (list string) "only the correction is shared" [ shared_corrected ] (active fixture)
+;;
+
 let a_memory_the_writer_may_not_read_stays () =
   with_fixture
   @@ fun fixture ->
@@ -476,6 +496,8 @@ let () =
         ] )
     ; ( "settle in a wiki page"
       , [ test_case "a page takes a memory over" `Quick a_page_takes_a_memory_over
+        ; test_case "a text proposed again and settled does not come back" `Quick
+            a_text_proposed_again_and_settled_does_not_come_back
         ; test_case "a memory the writer may not read stays" `Quick
             a_memory_the_writer_may_not_read_stays
         ; test_case "a settled ledger claim takes no new promotion" `Quick

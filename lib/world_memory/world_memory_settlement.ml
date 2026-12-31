@@ -33,6 +33,15 @@ let page_on db ~fact_id =
       (fun stmt -> Ok (Sqlite3.column_text stmt 0)))
 ;;
 
+let page_of_text db ~scope ~claim =
+  with_table db ~without:None (fun () ->
+    Sql.first db ~operation:"read the page that settled a text"
+      "SELECT s.page FROM world_fact_settlements s \
+       JOIN world_facts f ON f.fact_id = s.fact_id WHERE f.scope = ?1 AND f.claim = ?2"
+      Sqlite3.Data.[ TEXT (scope_to_string scope); TEXT claim ]
+      (fun stmt -> Ok (Sqlite3.column_text stmt 0)))
+;;
+
 let settled_on db =
   with_table db ~without:[] (fun () ->
     let* rows =
@@ -62,6 +71,7 @@ let settle_on db ~now ~actor ~reads_keeper ~page ~revision fact_id =
         World_memory_facts.transition_on db ~now ~actor ~fact_id ~to_lifecycle:Superseded
           ~reason:(Printf.sprintf "settled in wiki page %s at revision %d" page revision)
       in
+      let* () = create_table db in
       let+ () =
         Sql.run db ~operation:"write the page that settled a fact"
           "INSERT INTO world_fact_settlements(fact_id, page, page_revision) VALUES (?1, ?2, ?3)"
@@ -85,10 +95,12 @@ let settle ~reads_keeper ~base_path ~now ~actor ~page ~revision fact_ids =
     let reads_keeper = Workspace_memory_visibility.for_projection ~reads_keeper in
     let+ outcomes =
       World_memory_db.update ~base_path ~now ~actor (fun db ->
-        let* () = create_table db in
         let* outcomes = each (settle_on db ~now ~actor ~reads_keeper ~page ~revision) fact_ids in
-        let+ (_ : world_digest * bool) = World_memory_digest.commit_on db ~now ~actor in
-        outcomes)
+        if List.exists (fun (_, outcome) -> outcome = Settled) outcomes
+        then
+          let+ (_ : world_digest * bool) = World_memory_digest.commit_on db ~now ~actor in
+          outcomes
+        else Ok outcomes)
     in
     match outcomes with
     | Some outcomes -> outcomes

@@ -35,6 +35,15 @@ val page_on
   -> (string option, World_memory_db.error) result
 (** The page that settled this fact. *)
 
+val page_of_text
+  :  Sqlite3.db
+  -> scope:World_memory_types.scope
+  -> claim:string
+  -> (string option, World_memory_db.error) result
+(** The page that settled a fact of this scope and exact text. A text can have
+    been proposed again under an id of its own after its first fact was
+    replaced, so the text's first id alone does not tell. *)
+
 val settled_on
   :  Sqlite3.db
   -> ((World_memory_types.world_fact * string) list, World_memory_db.error) result

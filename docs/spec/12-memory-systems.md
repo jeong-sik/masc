@@ -819,7 +819,8 @@ World identity remains terminal. When the statement already has a
 replacement via a Supersedes edge, a new proposal with different support
 gets an independent ID from its scope, statement, Keeper and source IDs.
 Replaying the same evidence cannot revive the old statement or add a copy.
-An explicit retirement without a replacement and a molt remain final.
+An explicit retirement without a replacement, a molt, and a statement that a
+wiki page settled remain final.
 Several Keepers can therefore leave separate active proposals of the
 same statement after a fold. They gain no joint support from those
 words alone. Excluded or disputed proposals may stay separate.

@@ -141,10 +141,8 @@ let world = function
   | Ok value -> value
   | Error error -> fail (World_memory_db.error_to_string error)
 
-(* A Keeper that writes a page ends the shared memory the page now holds, in
-   the same call. A caller whose rights are not known is refused before the
-   page is written, so no page says that it took a memory over. *)
-let test_a_saved_page_settles_the_shared_memory_it_holds () =
+(* One memory that another Keeper shared, and the ids that are shared now. *)
+let with_shared_memory f =
   with_workspace (fun config ->
     let base_path = config.base_path in
     let claim = "The comment tool takes content" in
@@ -163,39 +161,87 @@ let test_a_saved_page_settles_the_shared_memory_it_holds () =
          (World_memory_curator.process_promotions_sync ~base_path ~now:100.0
             ~keeper_id:"other-keeper" [ promotion ])
        : World_memory_curator.batch_report);
-    let id = World_memory_types.fact_id_of_claim ~scope:(Shared "workspace") ~claim in
-    let page_args page =
-      `Assoc
-        [ "page", `String page
-        ; "title", `String "Comment tool"
-        ; "summary", `String "What the comment tool takes"
-        ; "source", `String "observation"
-        ; "body", `String "It takes content.\n\n## Sources\n- url:https://example.org/page\n"
-        ; "settles", `List [ `String id ]
-        ]
-    in
-    let active () =
+    let shared () =
       (world (World_memory_snapshot.read ~base_path ())).facts
       |> List.map (fun (fact : World_memory_types.world_fact) -> fact.fact_id)
     in
+    f config ~id:(World_memory_types.fact_id_of_claim ~scope:(Shared "workspace") ~claim) ~shared)
+
+let page_body = "It takes content.\n\n## Sources\n- url:https://example.org/page\n"
+
+let create_args ~settles page =
+  `Assoc
+    [ "page", `String page
+    ; "title", `String "Comment tool"
+    ; "summary", `String "What the comment tool takes"
+    ; "source", `String "observation"
+    ; "body", `String page_body
+    ; "settles", `List (List.map (fun id -> `String id) settles)
+    ]
+
+let write_as_keeper config name args =
+  match
+    Keeper_tag_dispatch.dispatch ~config ~keeper_name:"test-keeper" ~agent_name:"test-keeper"
+      ~tag:Tool_dispatch.Mod_wiki ~name ~args
+  with
+  | Some result -> result
+  | None -> failf "%s returned None" name
+
+(* A Keeper that writes a page ends the shared memory the page now holds, in
+   the same call. A caller whose rights are not known is refused before the
+   page is written, so no page says that it took a memory over. *)
+let test_a_saved_page_settles_the_shared_memory_it_holds () =
+  with_shared_memory (fun config ~id ~shared ->
+    let base_path = config.base_path in
     let pages () = List.map Filename.basename (Tool_wiki.list_pages ~base_path) in
     (match
        Tool_wiki.dispatch { Tool_wiki.base_path; agent_name = "unknown" } ~name:"masc_wiki_create"
-         ~args:(page_args "comment-tool-unknown")
+         ~args:(create_args ~settles:[ id ] "comment-tool-unknown")
      with
      | Some result -> check bool "unknown rights are refused" false (Tool_result.is_success result)
      | None -> fail "masc_wiki_create returned None");
     check (list string) "with no page written" [] (pages ());
-    check (list string) "and the memory still shared" [ id ] (active ());
-    (match
-       Keeper_tag_dispatch.dispatch ~config ~keeper_name:"test-keeper" ~agent_name:"test-keeper"
-         ~tag:Tool_dispatch.Mod_wiki ~name:"masc_wiki_create" ~args:(page_args "comment-tool")
-     with
-     | Some result when Tool_result.is_success result -> ()
-     | Some result -> fail (Tool_result.message result)
-     | None -> fail "masc_wiki_create returned None");
+    check (list string) "and the memory still shared" [ id ] (shared ());
+    let result =
+      write_as_keeper config "masc_wiki_create" (create_args ~settles:[ id ] "comment-tool")
+    in
+    check bool (Tool_result.message result) true (Tool_result.is_success result);
     check (list string) "the page is written" [ "comment-tool.md" ] (pages ());
-    check (list string) "and the memory has left shared memory" [] (active ()))
+    check (list string) "and the memory has left shared memory" [] (shared ()))
+;;
+
+(* The page and the World database are two stores. When the second cannot be
+   written the call fails with the page kept, and the same ids go with the next
+   revision of the page. *)
+let test_an_update_settles_what_the_first_save_could_not () =
+  with_shared_memory (fun config ~id ~shared ->
+    let base_path = config.base_path in
+    let database = World_memory_db.db_path ~base_path in
+    let aside = database ^ ".aside" in
+    Sys.rename database aside;
+    Unix.mkdir database 0o755;
+    let created =
+      write_as_keeper config "masc_wiki_create" (create_args ~settles:[ id ] "comment-tool")
+    in
+    Unix.rmdir database;
+    Sys.rename aside database;
+    check bool "the caller is told that the memory was not ended" false
+      (Tool_result.is_success created);
+    check bool "the page is kept" true
+      (Sys.file_exists (Filename.concat (Tool_wiki.wiki_root ~base_path) "comment-tool.md"));
+    check (list string) "the memory is still shared" [ id ] (shared ());
+    let updated =
+      write_as_keeper config "masc_wiki_update"
+        (`Assoc
+           [ "page", `String "comment-tool"
+           ; "base_revision", `Int 1
+           ; "note", `String "Settle the shared memory"
+           ; "body", `String page_body
+           ; "settles", `List [ `String id ]
+           ])
+    in
+    check bool (Tool_result.message updated) true (Tool_result.is_success updated);
+    check (list string) "the next revision settles it" [] (shared ()))
 ;;
 
 let () =
@@ -221,5 +267,9 @@ let () =
         "a saved page settles the shared memory it holds"
         `Quick
         test_a_saved_page_settles_the_shared_memory_it_holds;
+      test_case
+        "an update settles what the first save could not"
+        `Quick
+        test_an_update_settles_what_the_first_save_could_not;
     ];
   ]

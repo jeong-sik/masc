@@ -569,16 +569,10 @@ let execute_tool_eio
                      | Lane_addon_sources.Keeper _ -> true
                      | Lane_addon_sources.Unauthenticated -> false
                    in
-                   let reads_keeper () =
-                     Ok
-                       (fun keeper ->
-                          Keeper_access.check_in_process
-                            ~caller:(Keeper_access.Caller caller_identity.bearer.caller)
-                            ~scope:Keeper_access_scope.Private_read ~keeper)
-                   in
                    Tool_wiki.dispatch
                      ~can_read_artifact_blob
-                     ~reads_keeper
+                     ~reads_keeper:(fun () ->
+                       Keeper_access.caller_reader caller_identity.bearer.caller)
                      { Tool_wiki.base_path = config.base_path; agent_name }
                      ~name
                      ~args:coerced_args

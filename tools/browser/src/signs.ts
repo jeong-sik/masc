@@ -34,23 +34,39 @@ const DISC_RADIUS = 14
 type Color = 'orange' | 'grey'
 type Send = (method: string, params?: Fields) => Promise<Fields>
 
-/** `lastAccessed` is when the tab was last in front in its window. A tab outside of any group has the group -1. */
-interface ChromeTab { id: number; groupId: number; windowId: number; active: boolean; lastAccessed: number }
+/** A tab outside of any group has the group -1. */
+interface ChromeTab { id: number; groupId: number; windowId: number }
 /** The part of the extension's `chrome` that is used here. */
 declare const chrome: {
   tabs: {
-    get: (tabId: number) => Promise<ChromeTab>
-    query: (which: { windowType: 'normal' } | { windowId: number }) => Promise<ChromeTab[]>
+    query: (which: { windowType: 'normal' } | { active: true }) => Promise<ChromeTab[]>
     update: (tabId: number, properties: { active: true }) => Promise<unknown>
     group: (options: { tabIds: number[]; groupId?: number; createProperties?: { windowId: number } }) => Promise<number>
     ungroup: (tabIds: number[]) => Promise<void>
+    onActivated: { addListener: (heard: (now: { tabId: number; windowId: number }) => void) => void }
+    onRemoved: { addListener: (heard: (tabId: number) => void) => void }
   }
   tabGroups: { get: (groupId: number) => Promise<unknown>; update: (groupId: number, properties: { title: string; color: Color }) => Promise<unknown> }
   /** Says which tab has a page of the protocol. */
   debugger: { getTargets: () => Promise<{ id: string; tabId?: number }[]> }
 }
 
-// These four run in the extension. They are sent there as text and see nothing of this file.
+/** The worker of the extension keeps these for `putBack`. `fronts` has the tabs of each window, the one that came to the front last first. */
+declare const fronts: Map<number, number[]>, opened: Set<number>
+
+// These five run in the extension. They are sent there as text and see nothing of this file.
+/**
+ * Starts the worker. Chrome's own `lastAccessed` is no help: it is when a tab was last drawn, and the pages of the
+ * Keepers are drawn behind the others as well.
+ */
+function follow(): void {
+  const fronts = new Map<number, number[]>()
+  Object.assign(globalThis, { fronts, opened: new Set() })
+  const came = ({ tabId, windowId }: { tabId: number; windowId: number }) => { fronts.set(windowId, [tabId, ...(fronts.get(windowId) ?? []).filter(id => id !== tabId)]) }
+  chrome.tabs.onActivated.addListener(came)
+  chrome.tabs.onRemoved.addListener(tabId => { for (const [windowId, tabs] of fronts) fronts.set(windowId, tabs.filter(id => id !== tabId)) })
+  void chrome.tabs.query({ active: true }).then(tabs => { for (const { id, windowId } of tabs) if (!fronts.has(windowId)) came({ tabId: id, windowId }) })
+}
 async function nameTabs({ pages, group, title, color }: { pages: string[]; group: number | undefined; title: string; color: Color }): Promise<number | undefined> {
   const wanted = new Set((await chrome.debugger.getTargets()).filter(({ id }) => pages.includes(id)).map(({ tabId }) => tabId))
   // A window that a page opened as a popup takes no groups.
@@ -67,16 +83,21 @@ async function nameTabs({ pages, group, title, color }: { pages: string[]; group
 }
 /** Chrome brings a tab that a page opens to the front. This puts back the one that was there. */
 async function putBack({ page, waitMs }: { page: string; waitMs: number }): Promise<void> {
-  for (const until = Date.now() + waitMs; Date.now() < until; await new Promise(resolve => { setTimeout(resolve, 20) })) {
-    // The page is told of before it is a tab.
-    const tabId = (await chrome.debugger.getTargets()).find(({ id }) => id === page)?.tabId
-    if (tabId === undefined) continue
-    const { active, windowId } = await chrome.tabs.get(tabId)
-    if (!active) continue
-    const [before] = (await chrome.tabs.query({ windowId })).filter(({ id }) => id !== tabId).sort((one, other) => other.lastAccessed - one.lastAccessed)
-    if (before) await chrome.tabs.update(before.id, { active: true })
-    return
-  }
+  let tabId: number | undefined
+  try {
+    for (const until = Date.now() + waitMs; Date.now() < until; await new Promise(resolve => { setTimeout(resolve, 20) })) {
+      // The page is told of before it is a tab.
+      tabId ??= (await chrome.debugger.getTargets()).find(({ id }) => id === page)?.tabId
+      if (tabId === undefined) continue
+      // Another one that a script opened at the same time is not what the person saw.
+      opened.add(tabId)
+      const tabs = [...fronts.values()].find(([front]) => front === tabId)
+      if (tabs === undefined) continue
+      const before = tabs.find(id => !opened.has(id))
+      if (before !== undefined) await chrome.tabs.update(before, { active: true })
+      return
+    }
+  } finally { if (tabId !== undefined) opened.delete(tabId) }
 }
 async function releaseTabs({ pages }: { pages: string[] }): Promise<void> {
   const closing = new Set((await chrome.debugger.getTargets()).filter(({ id }) => pages.includes(id)).map(({ tabId }) => tabId))
@@ -94,7 +115,7 @@ async function releaseEveryTab(): Promise<void> {
 const WORKER = 'worker.js'
 const EXTENSION = {
   'manifest.json': JSON.stringify({ manifest_version: 3, name: 'masc', version: '1', description: 'Shows at a tab which Keeper has it.', permissions: ['tabGroups', 'debugger'], background: { service_worker: WORKER } }),
-  [WORKER]: '// masc-browser sends its work here.\n',
+  [WORKER]: `// masc-browser sends its work here.\n(${follow.toString()})()\n`,
 }
 
 /** Draws the line along the edge of what the page shows, and says how far a person has zoomed the page. */

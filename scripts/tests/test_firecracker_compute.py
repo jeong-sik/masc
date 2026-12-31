@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import base64
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, redirect_stderr
 import hmac
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from importlib.util import module_from_spec, spec_from_file_location
+import io
 import json
 import os
 from pathlib import Path
@@ -1188,6 +1189,11 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(switched.switch.call_args_list, [mock.call(True)])
         request("masc-internet off")
         self.assertEqual(switched.switch.call_args_list, [mock.call(True), mock.call(False)])
+        # A worker without the switch refuses the command. A change that failed has another answer.
+        switched.switch.side_effect = OSError
+        with (mock.patch.dict(os.environ, SSH_ORIGINAL_COMMAND="masc-internet on"),
+              redirect_stderr(io.StringIO())):
+            self.assertEqual(workspace_ssh.forward_pool(self.state), 1)
 
     def test_pool_accepts_only_the_server_channel_grammar(self):
         for text in ("", "echo ready && exec masc-exec-shim", "masc-workspace alpha shell",

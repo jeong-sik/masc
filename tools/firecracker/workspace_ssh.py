@@ -324,14 +324,20 @@ def forward_pool(state: Path) -> int:
 
 
 def turn_internet(state: Path, wanted: str) -> int:
-    """The answer comes after the change, so a switch turned off has already ended open connections."""
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as supervisor:
-        supervisor.settimeout(10)
-        supervisor.connect(str(directory(state) / "pool.sock"))
-        supervisor.sendall(f"internet {wanted}\n".encode("ascii"))
-        if supervisor.recv(1) != b"+":
-            raise Refusal("the worker did not change its internet access, check the worker log")
-    return 0
+    """0 comes after the change, so a switch turned off has already ended open connections.
+    1 says that nothing confirmed it. A worker without the switch refuses the command with 2."""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as supervisor:
+            supervisor.settimeout(10)
+            supervisor.connect(str(directory(state) / "pool.sock"))
+            supervisor.sendall(f"internet {wanted}\n".encode("ascii"))
+            if supervisor.recv(1) == b"+":
+                return 0
+        detail = "no confirmation"
+    except (OSError, Refusal) as error:
+        detail = type(error).__name__
+    print(f"masc-firecracker: the service did not confirm the internet switch: {detail}", file=sys.stderr)
+    return 1
 
 
 def connect(state: Path, channel: str, keeper: str, command: Command | Terminal, *, ticket: str | None = None) -> int:

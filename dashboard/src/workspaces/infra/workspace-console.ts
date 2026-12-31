@@ -34,7 +34,7 @@ function retryHint({ action, progress: { step } }: PoolOperation): string {
     return '서비스 상태 확인이 필요합니다. 워커에서 작업이나 복구가 계속 진행 중일 수 있습니다. 워커를 강제로 끄지 마세요. 상태 확인을 눌러 빌드가 일치하면 실행 점검을 하세요.'
   }
   if (turnsInternet(action) && step === 'worker') {
-    return '스위치는 바뀌지 않았습니다. 워커가 켜져 있는지 확인하세요. 이 스위치가 없던 빌드의 워커면 ‘워커 서비스와 게스트 업데이트’를 먼저 하세요.'
+    return '워커에서 바뀌었는지 확인하지 못했습니다. 워커가 켜져 있으면 ‘실행 점검’을 눌러 화면에 보이는 값으로 맞추세요. 이 스위치가 없던 빌드의 워커면 ‘워커 서비스와 게스트 업데이트’를 먼저 하세요.'
   }
   switch (step) {
     case 'preflight': return 'Mac의 지원 여부와 Lima, 설치된 게스트 실행 파일을 확인하세요.'

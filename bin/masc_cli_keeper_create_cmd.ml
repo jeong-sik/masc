@@ -357,8 +357,7 @@ let run base_path host port flags_result edit create_only =
     else (
       if implicit_pool then
         prerr_endline
-          "Requesting the default Firecracker workspace. Files persist when the VM stops. \
-           The guest has no internet access.";
+          "Requesting the default Firecracker workspace. Files persist when the VM stops.";
       post_declaration ~base_path ~host ~port request)
 
 let cmd =

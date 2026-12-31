@@ -91,7 +91,7 @@ let cmd =
   let workspace_pool =
     let open Masc_cli_workspace_pool in
     let modes = [ "auto", Auto; "firecracker", Firecracker; "off", Off; "status", Status ] in
-    let doc = "Prepare an offline Firecracker pool on a Mac with nested virtualization and Lima 2. \
+    let doc = "Prepare a Firecracker pool on a Mac with nested virtualization and Lima 2. \
                auto preserves a disabled or operator-configured pool. firecracker enables the \
                managed pool. off keeps existing workspaces. status shows the default without \
                starting a guest. Runs only this setup step." in

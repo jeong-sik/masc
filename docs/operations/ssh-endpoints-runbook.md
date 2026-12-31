@@ -55,8 +55,8 @@ note and its `kind`: `ssh_account`, or `firecracker_vm` for one that declares
 `workspace_pool = "firecracker"`. An endpoint that opens a VM through a forced
 command of its own reads `ssh_account`, so say in its note that it is a VM. A
 `firecracker_vm` endpoint also shows `internet`, which the **VM internet** switch
-on the Sandboxes page sets for the managed pool. Editing the key by hand does not
-reach the worker. An
+on the Sandboxes page sets for the managed pool. After an edit by hand, press
+**실행 점검** there to tell the worker. An
 empty note is shown empty. MASC does not interpret it, and
 editing it does not reset the endpoint's probe observations, its session limit
 or pending approvals.

@@ -160,6 +160,24 @@ class Installation(unittest.TestCase):
         self.guest.assert_called_once_with(self.files, self.port)
         self.assertEqual(sum("start" in argv for argv in self.calls), 1)
 
+    def test_a_check_tells_the_worker_the_saved_switch_after_its_guest_answered(self):
+        listing = self.host["prepare"].__globals__["capture"]
+        told = []
+
+        def capture(*args, **options):
+            if args[0] == "/usr/bin/ssh":
+                self.guest.assert_called()
+                told.append(args[-1])
+                return b""
+            return listing(*args, **options)
+
+        self.row["status"] = "Running"
+        with patch.dict(self.host["prepare"].__globals__, capture=capture):
+            for saved in ("on", "off"):
+                self.host["prepare"](self.base, self.files, "", self.port, False,
+                                     memory_mib=3072, declared=False, internet=saved)
+        self.assertEqual(told, ["masc-internet on", "masc-internet off"])
+
     def test_dashboard_observes_without_creating_keys_booting_or_leasing(self):
         inspect = self.host["inspect_worker"]
         self.row.update(cpus=2, memory=3 << 30, disk=16 << 30)

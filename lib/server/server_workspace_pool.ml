@@ -295,35 +295,41 @@ let perform t (expected : Pool.selection) action update =
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
       Pool.change ~base_path ~expected ~publish:(publish ~base_path) change)
   in
-  let check ?(update = update) task =
+  let check task =
     let expected_port = Pool.expected_port expected in
     let* port = t.prepare ~task ~base_path ~selection:expected ~update in
     if expected_port <> 0 && expected_port <> port then Error "worker port changed"
     else Ok port
   in
-  let turn ?update internet = Result.map ignore (check ?update (Pool.Turn_internet internet)) in
-  (* A worker made again has never heard of the switch. *)
-  let checked_guest () =
-    let* port = check Pool.Check_guest in
-    let* () = if Pool.internet expected then turn true else Ok () in
-    Ok port
-  in
   match action with
   | Disable -> save Disable
   | Internet wanted ->
-    let* () = turn wanted in
-    (match save (Internet wanted) with
-     | Ok () -> Ok ()
-     | Error detail ->
-       (* The setting has to say what the worker does. The operation still
-          shows the save as the step that failed. *)
-       (match turn ~update:ignore (not wanted) with
-        | Ok () -> Error detail
-        | Error left -> Error (detail ^ "; the worker keeps the change: " ^ left)))
+    (* A lost answer can hide a change, and so can a failed save. After either
+       one the worker is told what the file says now. *)
+    let follow_file () =
+      let* now =
+        Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () -> Pool.read ~base_path) in
+      Result.map ignore
+        (t.prepare ~task:(Pool.Turn_internet (Pool.internet now)) ~base_path ~selection:expected
+           ~update:ignore)
+    in
+    let failed detail = function
+      | Ok () -> Error detail
+      | Error left -> Error (detail ^ "; the worker did not confirm the saved switch: " ^ left)
+    in
+    (match check (Pool.Turn_internet wanted) with
+     | Error detail -> failed detail (follow_file ())
+     | Ok _ ->
+       match save (Internet wanted) with
+       | Ok () -> Ok ()
+       | Error detail ->
+         let followed = follow_file () in
+         if Result.is_error followed then update { Worker.stage = Worker.Worker; transfer = None };
+         failed detail followed)
   | Enable ->
-    let* port = checked_guest () in
+    let* port = check Pool.Check_guest in
     save (Enable_verified port)
-  | Verify -> Result.map ignore (checked_guest ())
+  | Verify -> Result.map ignore (check Pool.Check_guest)
   | Update_shim -> Result.map ignore (check Pool.Replace_shim)
   | Update_worker -> Result.map ignore (check Pool.Replace_worker)
 ;;

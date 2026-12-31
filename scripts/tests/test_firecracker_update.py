@@ -83,9 +83,15 @@ class Mac(unittest.TestCase):
             send.assert_not_called()
             self.assertEqual(turn(base, files, 22345, "on"), dict(name="masc-fc-012345678abc", port=22345))
             self.assertEqual(send.call_args.args[-2:], ("masc-pool@127.0.0.1", "masc-internet on"))
-            send.side_effect = subprocess.CalledProcessError(1, ["ssh"])
-            with self.assertRaises(subprocess.CalledProcessError):
-                turn(base, files, 22345, "off")
+            # A worker without the switch is closed already. No other failure says so.
+            for code, wanted, settled in ((2, "off", True), (2, "on", False), (1, "off", False), (255, "off", False)):
+                with self.subTest(code=code, wanted=wanted):
+                    send.side_effect = subprocess.CalledProcessError(code, ["ssh"])
+                    if settled:
+                        turn(base, files, 22345, wanted)
+                    else:
+                        with self.assertRaises(subprocess.CalledProcessError):
+                            turn(base, files, 22345, wanted)
 
     def test_host_requires_fresh_idle_evidence_and_a_new_service_receipt(self):
         base = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -306,11 +312,10 @@ idle_sec = 30
         return tomllib.loads(self.config.read_text())["profiles"]["offline"]["image"]
 
     def test_an_update_leaves_an_image_that_masc_did_not_make(self):
-        own = self.before.replace(b"masc-workspace:arm64-" + b"0" * 64, b"operator:v1")
-        self.config.write_bytes(own)
-        with self.assertRaises(ValueError):
-            self.update(self.bundle)
-        self.assertEqual(self.config.read_bytes(), own)
+        self.config.write_bytes(self.before.replace(b"masc-workspace:arm64-" + b"0" * 64, b"operator:v1"))
+        self.update(self.bundle)
+        self.assertEqual(self.image(), "operator:v1")
+        self.assertEqual(tomllib.loads(self.config.read_text())["shim_source"], NEW)
         self.build_image.assert_not_called()
 
     def test_an_update_moves_guests_to_the_image_its_files_make(self):

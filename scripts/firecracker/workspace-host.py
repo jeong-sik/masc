@@ -45,6 +45,8 @@ KERNEL = (
 )
 HOST = "127.0.0.1"
 events = False
+# The exit code of every worker for a request that its build does not know.
+UNKNOWN_REQUEST = 2
 
 
 def report(step, **fields):
@@ -577,8 +579,9 @@ def power_on(name, port, previous_mib, timeout):
         raise
 
 
-def prepare(base, files, source, expected_port, resume, *, memory_mib, declared):
-    """[memory_mib] sizes a new worker. An existing one follows only a [declared] size."""
+def prepare(base, files, source, expected_port, resume, *, memory_mib, declared, internet=None):
+    """[memory_mib] sizes a new worker. An existing one follows only a [declared] size.
+    [internet] is the saved switch, told to the worker once its guest has answered."""
     root, state = files.root, files.state
     shim = None
     if state.exists():
@@ -653,6 +656,8 @@ def prepare(base, files, source, expected_port, resume, *, memory_mib, declared)
                 check_guest(files, port)
             if not installed:
                 record(state, json.dumps({**saved, "installed": True}).encode())
+            if internet is not None:
+                tell_internet(files, port, internet)
         return dict(name=name, port=port)
     except BaseException:
         if was_stopped and not installed:
@@ -787,13 +792,22 @@ def attach_terminal(base, files, source, port, worker, keeper, generation):
     os.execv(args[0], args)
 
 
+def tell_internet(files, port, wanted):
+    """The worker applies the change before it answers."""
+    report("worker")
+    try:
+        capture(*ssh_command(files, port, "masc-internet " + wanted), quiet=True, timeout=20)
+    except subprocess.CalledProcessError as error:
+        # A worker from before the switch gives its guests no way out.
+        if wanted != "off" or error.returncode != UNKNOWN_REQUEST:
+            raise
+
+
 def turn_internet(base, files, port, wanted):
-    """The worker applies the change before it answers. One from before the switch refuses the request."""
     require(1024 <= port <= 65535, "select a managed worker first")
     name = worker_record(files.state, base, port)["name"]
     ensure_key(files.identity, new=False)
-    report("worker")
-    capture(*ssh_command(files, port, "masc-internet " + wanted), quiet=True, timeout=20)
+    tell_internet(files, port, wanted)
     return dict(name=name, port=port)
 
 
@@ -858,6 +872,7 @@ def main():
     parser.add_argument("--expected-record")
     parser.add_argument("--memory-mib", type=int)
     parser.add_argument("--declared-memory", action="store_true")
+    parser.add_argument("--saved-internet", choices=("on", "off"))
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--resume", action="store_true")
     mode.add_argument("--inspect", action="store_true")
@@ -907,7 +922,7 @@ def main():
         else:
             require(args.memory_mib, "missing worker memory")
             result = prepare(base, files, args.source, args.expected_port, args.resume,
-                             memory_mib=args.memory_mib, declared=args.declared_memory)
+                             memory_mib=args.memory_mib, declared=args.declared_memory, internet=args.saved_internet)
         print(json.dumps(result))
     finally:
         os.close(fd)

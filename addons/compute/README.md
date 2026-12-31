@@ -197,11 +197,14 @@ uses create-only admission. The dashboard offers the same selection. The
 saved declaration names the SSH endpoint. Explicit sandbox choices and
 existing declarations stay in place.
 
-The guests of a pool cannot reach the internet until its endpoint sets
-`internet = true`. A guest then reaches public addresses through the proxy
-that `https_proxy` names. The worker still refuses its own addresses and
-every private network. The setting applies from the next command. Compute
-jobs have no network in either case.
+The guests of a pool cannot reach the internet until its worker is told to
+open. For a pool that you set up yourself, run `masc-internet on` over SSH with
+the endpoint's own key, then set `internet = true` on the endpoint. The worker
+follows only the command. The key tells Keepers what to expect. A guest then
+reaches public addresses through the proxy that `https_proxy` names. The worker
+still refuses its own addresses and every private network. To close it, run
+`masc-internet off`, which ends open connections, and remove the key. The worker
+keeps its state across restarts. Compute jobs have no network in either case.
 
 To stop assigning this pool automatically, set `default_for_new_keepers = false`.
 Keep the endpoint, key and worker available to its existing Keepers.

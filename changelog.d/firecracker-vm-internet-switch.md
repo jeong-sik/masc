@@ -6,8 +6,9 @@
   `curl`, `git` and package managers work. Addresses of this Mac and of private
   networks stay blocked. It is off until you turn it on. A worker that is
   already set up needs its service updated once from the same page. Turn the
-  switch off before you go back to an earlier MASC, which cannot read the
-  setting.
+  switch off before you go back to an earlier MASC. That version refuses the
+  setting, and removing the line by hand leaves the VMs open. The Firecracker
+  guide has the command that closes them.
 
 ### Changed
 
@@ -17,5 +18,5 @@
 - The VM image of the managed Firecracker workspace has git's https transport,
   the public certificate authorities and the C++ runtime libraries that
   downloaded programs such as Node.js need.
-- Updating the Linux worker of the managed workspace stops when its settings
-  name a VM image that MASC did not make, instead of replacing that name.
+- Updating the Linux worker of the managed workspace leaves a VM image that you
+  named in its settings. Only an image that MASC made follows the build.

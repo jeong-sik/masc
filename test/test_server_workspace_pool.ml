@@ -222,13 +222,29 @@ let update_shim () = fixture @@ fun ~sw ~base_path ~file ->
 let internet_switch () = fixture @@ fun ~sw ~base_path ~file ->
   let worker = ref false in
   let answers = ref true in
+  let lost = ref false in
   let on_turn = ref ignore in
+  let contents () = In_channel.with_open_bin file In_channel.input_all in
+  let replace text = Out_channel.with_open_bin file (fun out -> output_string out text) in
+  (* What a check would tell the worker. *)
+  let saved_switch () =
+    let rec find = function
+      | "--saved-internet" :: word :: _ -> Some word
+      | _ :: rest -> find rest
+      | [] -> None
+    in
+    find (checked (Selection.with_command ~base_path ~expected_port:0 Selection.Prepare (fun argv -> Ok argv)))
+  in
+  let without_pool = contents () in
   let inspect ~base_path:_ ~selection:_ = Ok (`Assoc ["state", `String "stopped"]) in
   let prepare ~task ~base_path:_ ~selection:_ ~update:_ =
     match task with
     | Selection.Check_guest -> Ok 24871
     | Selection.Turn_internet _ when not !answers -> Error "the worker did not answer"
-    | Selection.Turn_internet on -> worker := on; !on_turn (); Ok 24871
+    | Selection.Turn_internet on ->
+      worker := on;
+      !on_turn ();
+      if !lost then (lost := false; Error "the connection ended before the answer") else Ok 24871
     | Selection.Replace_shim | Selection.Replace_worker -> fail "the switch replaces nothing"
   in
   let controller = Pool.create ~sw ~base_path ~inspect ~prepare in
@@ -246,6 +262,8 @@ let internet_switch () = fixture @@ fun ~sw ~base_path ~file ->
   check bool "one request turns it on" true ((submit controller (input installed "internet_on")) ());
   let opened = read controller in
   check bool "in the worker" true !worker;
+  check (option string) "and in the next check of the worker" (Some "on") (saved_switch ());
+  let opened_file = contents () in
   check bool "the next read shows it" true (field "internet" opened = `Bool true);
   check bool "beside the resources measured before it" true
     (field "worker" opened = field "worker" installed);
@@ -258,19 +276,23 @@ let internet_switch () = fixture @@ fun ~sw ~base_path ~file ->
     ((submit controller (input (read controller) "internet_on")) ());
   check bool "is not shown as open" true (field "internet" (read controller) = `Bool false);
   answers := true;
-  (* The pool leaves the file between the worker's change and the save. *)
-  let saved = In_channel.with_open_bin file In_channel.input_all in
-  let request = input (read controller) "internet_on" in
-  on_turn := (fun () ->
-    on_turn := ignore;
-    Out_channel.with_open_bin file (fun out -> output_string out "[runtime]\ndefault = \"main\"\n"));
-  check bool "a change that cannot be saved" false ((submit controller request) ());
+  check (option string) "a check closes a worker left open" (Some "off") (saved_switch ());
+  lost := true;
+  check bool "a change whose answer is lost is not a success" false
+    ((submit controller (input (read controller) "internet_on")) ());
+  check bool "and the worker goes back to the saved setting" false !worker;
+  (* The file changes between the worker's answer and the save. *)
+  let closed_file = contents () in
+  let press_while_the_file_becomes text =
+    on_turn := (fun () -> on_turn := ignore; replace text);
+    (submit controller (input (read controller) "internet_on")) ()
+  in
+  check bool "a change that cannot be saved" false (press_while_the_file_becomes without_pool);
   check bool "is taken back from the worker" false !worker;
-  Out_channel.with_open_bin file (fun out -> output_string out saved);
-  check bool "turned on" true ((submit controller (input (read controller) "internet_on")) ());
-  worker := false;
-  check bool "a check of a worker made again" true ((submit controller (input (read controller) "verify")) ());
-  check bool "tells it the setting" true !worker
+  replace closed_file;
+  check bool "a failed save" false (press_while_the_file_becomes opened_file);
+  check bool "leaves the worker with what the file says" true
+    (!worker && field "internet" (read controller) = `Bool true)
 ;;
 
 let lifecycle () = fixture @@ fun ~sw ~base_path ~file ->

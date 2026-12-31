@@ -67,6 +67,10 @@ let microvm_guest_local_unavailable_reason =
   "microvm_guest_local_ownership_unverified: the work volume may be shared across workspaces; guest_local is unavailable"
 ;;
 
+let terminal_mode_unavailable_reason =
+  "terminal_mode_unavailable: only the operator's own terminal opens a machine's devices"
+;;
+
 type dispatch_purpose = Keeper_command | File_attribution
 
 (* ── What the lane last did ─────────────────────────────────────────────
@@ -1947,12 +1951,13 @@ module Stdio_request = struct
         match endpoint.transport, mode with
         | Microvm _, Exec_ssh_protocol.Guest_local ->
           Error (Mode_unavailable microvm_guest_local_unavailable_reason)
+        | (Microvm _ | Docker_exec _ | Openssh _), Exec_ssh_protocol.Terminal ->
+          Error (Mode_unavailable terminal_mode_unavailable_reason)
         | (Microvm _ | Docker_exec _),
-            (Exec_ssh_protocol.Effect | Exec_ssh_protocol.Observe | Exec_ssh_protocol.Terminal)
+            (Exec_ssh_protocol.Effect | Exec_ssh_protocol.Observe)
         | Docker_exec _, Exec_ssh_protocol.Guest_local
         | Openssh _,
-            (Exec_ssh_protocol.Effect | Exec_ssh_protocol.Observe | Exec_ssh_protocol.Guest_local
-            | Exec_ssh_protocol.Terminal) ->
+            (Exec_ssh_protocol.Effect | Exec_ssh_protocol.Observe | Exec_ssh_protocol.Guest_local) ->
           Ok ()
       in
       match mode_check with
@@ -2364,16 +2369,15 @@ let runner_for_root ?(purpose = Keeper_command) ?(stdout_mode = Text_capture)
           | Fs_compat.Non_eio -> notify !observation) on_receipt)
       (fun () ->
     match (match t.transport, mode with
-      | Docker_exec _,
-          (Exec_ssh_protocol.Effect | Exec_ssh_protocol.Guest_local | Exec_ssh_protocol.Terminal) ->
+      | (Docker_exec _ | Microvm _ | Openssh _), Exec_ssh_protocol.Terminal ->
+        Error terminal_mode_unavailable_reason
+      | Docker_exec _, (Exec_ssh_protocol.Effect | Exec_ssh_protocol.Guest_local) ->
         Error "docker_observe_mode_required: Docker host mounts require the filesystem and network Observe box"
       | Microvm _, Exec_ssh_protocol.Guest_local ->
         Error microvm_guest_local_unavailable_reason
       | Docker_exec _, Exec_ssh_protocol.Observe
-      | Microvm _, (Exec_ssh_protocol.Effect | Exec_ssh_protocol.Observe | Exec_ssh_protocol.Terminal)
-      | Openssh _,
-          (Exec_ssh_protocol.Effect | Exec_ssh_protocol.Observe | Exec_ssh_protocol.Guest_local
-          | Exec_ssh_protocol.Terminal) ->
+      | Microvm _, (Exec_ssh_protocol.Effect | Exec_ssh_protocol.Observe)
+      | Openssh _, (Exec_ssh_protocol.Effect | Exec_ssh_protocol.Observe | Exec_ssh_protocol.Guest_local) ->
         wire_env t env) with
     | Error error -> transport_failed ~failure:Not_sent error
     | Ok env ->

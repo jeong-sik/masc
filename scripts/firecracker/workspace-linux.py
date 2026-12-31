@@ -222,9 +222,11 @@ def replacement(before, previous, source, image, *, worker=False):
             or cfg["workspace_pool"]["profile"] != "offline" or "workspaces" in cfg
             or old_path not in (str(HOME / "masc-exec-shim"), str(first), str(second))
             or not re.fullmatch(r"(?:[a-f0-9]{40}|[a-f0-9]{64})/clean", previous)
-            or not re.fullmatch(r"masc-workspace:arm64-(?:[a-f0-9]{40}|[a-f0-9]{64})", cfg["profiles"]["offline"]["image"])
             or cfg["shim_source"] != previous or (not worker and previous == source)):
         raise ValueError("workspace service settings changed")
+    # An image that MASC made follows the build. One that the operator named stays.
+    if not re.fullmatch(r"masc-workspace:arm64-(?:[a-f0-9]{40}|[a-f0-9]{64})", cfg["profiles"]["offline"]["image"]):
+        image = cfg["profiles"]["offline"]["image"]
     target = second if old_path == str(first) else first
     text = before.decode()
     for table, field, value in ((cfg, "shim_path", str(target)), (cfg, "shim_source", source),
@@ -508,7 +510,8 @@ def update_shim(bundle, *, worker=False):
                 or candidate_package == old_package):
             raise ValueError("workspace service changed before update")
         service = old_package, candidate_package
-    add_image(bundle, reference)
+    if tomllib.loads(after.decode())["profiles"]["offline"]["image"] == reference:
+        add_image(bundle, reference)
     with tempfile.TemporaryDirectory(dir=ROOT) as directory:
         candidate = Path(directory) / "shim"
         stage(candidate, shim, account)

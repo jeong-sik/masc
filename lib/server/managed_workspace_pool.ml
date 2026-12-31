@@ -75,10 +75,25 @@ type helper =
   | Prepare | Resume | Inspect | Console of web_task * worker_record
   | Terminal of { worker : string; keeper : string; generation : string; record : worker_record }
 
+let switch_word on = if on then "on" else "off"
+
+(* The worker keeps its own copy of the internet switch. A check tells it the
+   saved one: a person can edit the file, and an answer to a press can be lost. *)
+let check_arguments ~base_path =
+  let* memory = memory_arguments ~base_path in
+  let* text = runtime_text ~base_path in
+  let* pool = Config.workspace_pool text in
+  Ok
+    (match pool with
+     | Operator_pool _ -> memory
+     | No_pool -> memory @ [ "--saved-internet"; switch_word false ]
+     | Managed_pool { internet; _ } -> memory @ [ "--saved-internet"; switch_word internet ])
+;;
+
 let with_command ~base_path ~expected_port purpose run =
   let* mode =
     match purpose with
-    | Prepare -> memory_arguments ~base_path
+    | Prepare -> check_arguments ~base_path
     | Resume ->
       let* memory = memory_arguments ~base_path in
       Ok ("--resume" :: memory)
@@ -90,11 +105,11 @@ let with_command ~base_path ~expected_port purpose run =
     | Console (task, ((Missing | Observed _) as record)) ->
       let* flags = match task with
         | Check_guest ->
-          let* memory = memory_arguments ~base_path in
-          Ok ("--events" :: memory)
+          let* arguments = check_arguments ~base_path in
+          Ok ("--events" :: arguments)
         | Replace_shim -> Ok [ "--update-shim" ]
         | Replace_worker -> Ok [ "--update-worker" ]
-        | Turn_internet on -> Ok [ "--internet"; (if on then "on" else "off") ]
+        | Turn_internet on -> Ok [ "--internet"; switch_word on ]
       in
       Ok (flags @ [ "--expected-record"; record_token record ])
   in

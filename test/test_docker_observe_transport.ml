@@ -121,7 +121,7 @@ let run ~base_path ~container ~missing_container ~receipt_path ~workdir =
      | Masc_exec.Sandbox_target.Ran _ -> fail "Docker unboxed mode executed");
     check bool "rejected mode sends no payload" true
       (!receipts = [Remote.Execution_unavailable Remote.Request_not_sent]))
-    [Exec_ssh_protocol.Effect; Exec_ssh_protocol.Guest_local];
+    [Exec_ssh_protocol.Effect; Exec_ssh_protocol.Guest_local; Exec_ssh_protocol.Terminal];
   let unavailable = make_endpoint missing_container in
   let unsupported_receipts = ref [] in
   let stage = Stage.create ~execution_evidence:(fun () -> !unsupported_receipts)

@@ -392,8 +392,16 @@ let of_json value =
       | _ -> at_context Workflow (Error "steps must be a native Page call array") in
     Ok {tab_id;expected_url;steps;snapshot_scope;max_chars} in
   Result.map_error validation_message decoded
-let step_address = function
-  | Goto url | Fetch url -> Some url
+(* "//host/path" names another site and leaves only the scheme to the page. *)
+let with_scheme_of ~start url =
+  if not (String.starts_with ~prefix:"//" url) then url
+  else
+    match Option.bind (Url_text.read start) (fun base -> Url_text.resolve ~base url) with
+    | Some whole -> Uri.to_string whole
+    | None -> url
+let step_address ~start = function
+  | Goto url -> Some url
+  | Fetch url -> Some (with_scheme_of ~start url)
   | Click _ | Click_and_wait_for_popup _ | Double_click _ | Hover _ | Drag_and_drop _ | Mouse_click _ | Mouse_move _ | Mouse_wheel _
   | Fill _ | Press _ | Focus _ | Reload
   | Keyboard_type _ | Keyboard_insert_text _ | Keyboard_paste _ | Keyboard_press _
@@ -401,7 +409,8 @@ let step_address = function
   | Evaluate _ | Wait_for_function _ | Cancel_download _
   | Url | Title | Info | Snapshot | Screenshot _ | Events | Wait_for_timeout _ | Wait_for_quiet _ -> None
 let addresses workflow =
-  workflow.expected_url :: List.filter_map (fun step -> step_address step.action) workflow.steps
+  let start = workflow.expected_url in
+  start :: List.filter_map (fun step -> step_address ~start step.action) workflow.steps
 let is_effect = function
   | Click _ | Click_and_wait_for_popup _ | Double_click _ | Hover _ | Drag_and_drop _ | Mouse_click _ | Mouse_move _ | Mouse_wheel _
   | Fill _ | Press _ | Focus _ | Reload

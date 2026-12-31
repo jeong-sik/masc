@@ -110,9 +110,10 @@ val fetch_save_name : step -> string option
 (** Requested artifact filename for a saving Fetch; [None] for every other
     step. This is display metadata and never a caller-selected host path. *)
 val addresses : t -> string list
-(** The page the workflow starts on and every address its steps ask for, as
-    the caller wrote them: [goto] and [fetch], whose address can be relative to
-    the page. Where a click, a script or a redirect leads is not in it. *)
+(** The page the workflow starts on and every address its [goto] and [fetch]
+    steps ask for. A [fetch] of ["//host/path"] takes the scheme of the starting
+    page; one relative to the page stays as the caller wrote it. Where a click,
+    a script or a redirect leads is not in it. *)
 val is_effect : action -> bool
 val takes_picture : action -> bool
 (** Whether the step leaves a picture of the page. *)

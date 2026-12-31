@@ -126,8 +126,10 @@ lane·clientId·tabId 없이 부르고, 응답의 `clientId`로 이어서 작업
   혼자 쓸 Space는 이름에 자기 Keeper 이름을 넣는다. `finish_space`는 Space 전체를 끝낸다.
   `alreadyOpen: true`로 받은 Space가 내 것이 아니면 내가 연 탭만 `close_tab`으로 닫는다.
 - ego lite의 Space 하나에 열 수 있는 페이지 수는 정해져 있다. 다 본 탭은 그때그때 `close_tab`으로 닫는다.
-  `open_tab`이 `Page budget reached`로 거절되면 그 답에 한도와 열린 페이지가 적혀 있다.
+  `open_tab`이 `Page budget reached`로 거절되면 그 답에 한도가 적혀 있다. 열린 페이지 목록은
+  중간에 잘릴 수 있고 `tabId`가 없으니, 닫을 탭의 `tabId`는 `BrowserTabs`로 확인한다.
   내가 연 탭 가운데 다 쓴 것을 닫은 뒤 다시 연다. 닫지 않고 다시 부르면 또 거절된다.
+  닫을 수 있는 내 탭이 없으면 `open_space`로 내 Space를 열어 거기서 이어 간다.
 - Space는 만든 Profile에 남는다. 다른 Profile을 주면 열리지 않는다.
 - 운영자가 ego에서 직접 만든 Space의 이름은 쓸 수 없다. 운영자가 MASC에 설정한 작업용 Space의
   기존 연결은 반환될 수 있다. 운영자가 제어 중이라면 별도 업무에는 다른 이름을 고른다.

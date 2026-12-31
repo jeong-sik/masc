@@ -151,7 +151,7 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
   }
   const SVG = 'http://www.w3.org/2000/svg', NAMED = /url\(["']?#([^"')]+)["']?\)/g, bare = (value: string) => inHex(value).replace(/(?<=\d)px\b/g, '').replace(NAMED, 'url(#$1)')
   const isIn = (all: Element, id: string) => all.querySelector(`#${CSS.escape(id)}`)
-  const within = (outer: Element, inner: readonly Node[], attributes: Style): SVGGElement => { const g = document.createElementNS(SVG, 'g'); for (const [name, value] of Object.entries(attributes)) g.setAttribute(name, value); g.append(...inner); outer.replaceWith(g); return g }
+  const within = (outer: Element, inner: readonly Node[], attributes: Style): Element => { const g = document.createElementNS(SVG, 'g'); for (const [name, value] of Object.entries(attributes)) g.setAttribute(name, value); g.append(...inner); outer.replaceWith(g); return g }
   const linkOf = (e: Element): string => (e.getAttribute('href') ?? e.getAttribute('xlink:href') ?? '').slice(1)
   /** What a drawing asks for by a name can be kept in another one of the page: a colour, a clip, a mask, an arrow. */
   const brought = (svg: SVGSVGElement): boolean => {
@@ -167,6 +167,13 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
     const wear = uses.map(use => { const s = getComputedStyle(use); return use.parentElement?.localName === 'clipPath' ? undefined : [...s].map(p => `${p}: ${s.getPropertyValue(p)} !important`).join('; ') })
     for (const [i, style] of wear.entries()) if (style) uses[i]!.setAttribute('style', style)
     return uses
+  }
+  /** What turns and moves a stroke within the group around it, where that is not what its attribute says: a style sheet can say it as well, and about which point. */
+  const turnOf = (e: Element, s: CSSStyleDeclaration): string | undefined => {
+    const around = e.parentElement, numbersOf = ({ a, b, c, d, e, f }: DOMMatrix) => [a, b, c, d, e, f].map(n => Math.round(n * 1e5) / 1e5).join(' ')
+    if (!(e instanceof SVGGraphicsElement && around instanceof SVGGraphicsElement)) return s.transform === 'none' || e.hasAttribute('transform') ? undefined : s.transform
+    const is = numbersOf(DOMMatrix.fromMatrix(around.getScreenCTM() ?? undefined).inverse().multiply(e.getScreenCTM() ?? undefined))
+    return e instanceof SVGSVGElement || is.includes('NaN') || is === numbersOf([...e.transform.baseVal].reduce((all, { matrix }) => all.multiply(matrix), new DOMMatrix())) ? undefined : `matrix(${is})`
   }
   /** Hardly any toolkit knows how to draw something again that stands elsewhere, so it is written where it is seen: as the page has it, since what draws it says how it looks. */
   const written = (svg: SVGSVGElement, page: SVGSVGElement): void => {
@@ -185,20 +192,19 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
         use.replaceWith(shape)
         continue
       }
-      let to = `translate(${at.join(' ')})`, what = copied(of)
+      let what = copied(of), fits: string | undefined
       if (of instanceof SVGSymbolElement || of instanceof SVGSVGElement) {
         const view = use.viewportElement as SVGSVGElement, all = view.viewBox.baseVal?.width ? view.viewBox.baseVal : view.getBoundingClientRect(), its = of.viewBox.baseVal
         const room = [use.hasAttribute('width') ? width.baseVal.value : all.width, use.hasAttribute('height') ? height.baseVal.value : all.height] as const, by = its?.width ? Math.min(room[0] / its.width, room[1] / its.height) : 1
-        if (its?.width) to = `translate(${at[0]! + (room[0] - its.width * by) / 2} ${at[1]! + (room[1] - its.height * by) / 2}) scale(${by}) translate(${-its.x} ${-its.y})`
-        // It is a group here, with what it says of itself, by which a style sheet finds what is in it. A browser turns neither of the two where it is drawn again, and shows a symbol there that is hidden.
-        const plain = within(what, [...what.childNodes], Object.fromEntries(of.getAttributeNames().filter(name => !/^(x|y|width|height|viewBox|preserveAspectRatio|refX|refY|transform|xmlns.*)$/.test(name)).map(name => [name, of.getAttribute(name) ?? ''])))
-        for (const p of MOVES.slice(0, -1)) plain.style.setProperty(p, 'none', 'important')
-        if (of instanceof SVGSymbolElement) plain.style.setProperty('display', 'inline', 'important')
-        from.set(plain, of)
-        what = plain
+        if (its?.width) fits = `translate(${(room[0] - its.width * by) / 2} ${(room[1] - its.height * by) / 2}) scale(${by}) translate(${-its.x} ${-its.y})`
+        // It is a group here, with what it says of itself, by which a style sheet finds what is in it.
+        what = within(what, [...what.childNodes], Object.fromEntries(of.getAttributeNames().filter(name => !/^(x|y|width|height|viewBox|preserveAspectRatio|refX|refY|transform|xmlns.*)$/.test(name)).map(name => [name, of.getAttribute(name) ?? ''])))
+        from.set(what, of)
       }
-      const group = within(use, [], own)
-      if (to === 'translate(0 0)') { group.append(what); continue }
+      // Only a style sheet turns that group, and does so in the room around it, before it is made to fit there.
+      const group = within(use, [what], own), turn = fits && turnOf(what, getComputedStyle(what)), to = [at.some(Boolean) && `translate(${at.join(' ')})`, turn, fits].filter(Boolean).join(' ')
+      if (turn) for (const p of MOVES.slice(0, -1)) (what as SVGElement).style.setProperty(p, 'none', 'important')
+      if (!to) continue
       const moved = document.createElementNS(SVG, 'g')
       moved.setAttribute('transform', to)
       moved.append(what)
@@ -235,13 +241,6 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
       // What a stroke has from the group around it is written on that.
       const usual = around ? paintsOf(around) : PAINTS
       for (const [p, is] of Object.entries(paintsOf(s))) if (is === usual[p]) o.removeAttribute(p); else o.setAttribute(p, bare(is))
-    }
-    /** What turns and moves a stroke within the group around it, where that is not what its attribute says: a style sheet can say it as well, and about which point. */
-    const turnOf = (e: Element, s: CSSStyleDeclaration): string | undefined => {
-      const around = e.parentElement, numbersOf = ({ a, b, c, d, e, f }: DOMMatrix) => [a, b, c, d, e, f].map(n => Math.round(n * 1e5) / 1e5).join(' ')
-      if (!(e instanceof SVGGraphicsElement && around instanceof SVGGraphicsElement)) return s.transform === 'none' || e.hasAttribute('transform') ? undefined : s.transform
-      const is = numbersOf(DOMMatrix.fromMatrix(around.getScreenCTM() ?? undefined).inverse().multiply(e.getScreenCTM() ?? undefined))
-      return e instanceof SVGSVGElement || is.includes('NaN') || is === numbersOf([...e.transform.baseVal].reduce((all, { matrix }) => all.multiply(matrix), new DOMMatrix())) ? undefined : `matrix(${is})`
     }
     const strip = (o: Element) => { for (const name of o.getAttributeNames()) if (name.startsWith(OURS) || /^(class|style|role|color|font-.*|aria-.*|data-.*)$/.test(name)) o.removeAttribute(name) }
     for (const name of Object.keys(PAINTS)) copy.removeAttribute(name)

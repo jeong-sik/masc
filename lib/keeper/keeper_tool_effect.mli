@@ -113,6 +113,26 @@ val ask_effect :
     the Keeper's own ask queue, which is not the conversation of a dashboard
     turn. *)
 
+val browser_url_writers : url:string -> Outside_text_writer.identity list
+(** Writers whose text navigating the browser to [url] may bring into the
+    session: [Unknown_writer], plus [Web_domain host] when [url] carries a
+    readable host ({!Tool_misc_web_fetch.source_host}). *)
+
+val browser_result_writers :
+  tool_name:string -> Yojson.Safe.t -> Outside_text_writer.identity list
+(** Writers whose text a completed browser result may bring into the session:
+    [Unknown_writer], [Addon_output ("browser", tool_name)], and every
+    readable [Web_domain host] named by top-level page/tab URL fields
+    ([url], [finalUrl], [currentUrl], [pageUrl], top-level [page]/[tab]
+    objects, or entries of top-level [tabs]). Nested page content and body
+    links are never added. *)
+
+val browser_tabs_result_writers :
+  tool_name:string -> Yojson.Safe.t -> Outside_text_writer.identity list
+(** Like {!browser_result_writers} for [masc_browser_tabs], returning [[]]
+    when the payload contains no open tabs and no top-level web URLs (for
+    example [mode = "connections"] host inventory or an empty tab list). *)
+
 val attached_service : t
 (** A tool of a connected service that its declaration does not name in
     [read_tools]: [Writes_outside], whatever the service says of it while it

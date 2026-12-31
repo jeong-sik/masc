@@ -231,6 +231,79 @@ let ask_effect ~continuation ~asked =
   | Some (_ : Channel.t) | None -> L.Posts_elsewhere
 ;;
 
+let browser_url_writers ~url =
+  match Tool_misc_web_fetch.source_host url with
+  | Some host -> [ L.Unknown_writer; L.Web_domain host ]
+  | None -> [ L.Unknown_writer ]
+;;
+
+(* Extract normalized [Web_domain] hosts only from top-level document/tab URL
+   metadata, never from nested page content, DOM elements, or body links
+   (RFC §3.3). *)
+let browser_result_domains data =
+  let url_field_hosts fields =
+    List.filter_map
+      (fun (key, value) ->
+         match key, value with
+         | ("url" | "finalUrl" | "currentUrl" | "pageUrl"), `String raw ->
+           Option.map (fun host -> L.Web_domain host) (Tool_misc_web_fetch.source_host raw)
+         | _, (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ | `Assoc _) ->
+           None)
+      fields
+  in
+  let nested_object_urls fields key =
+    match List.assoc_opt key fields with
+    | Some (`Assoc inner) -> url_field_hosts inner
+    | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) | None -> []
+  in
+  let tab_urls fields =
+    match List.assoc_opt "tabs" fields with
+    | Some (`List items) ->
+      List.concat_map
+        (function
+          | `Assoc tab_fields -> url_field_hosts tab_fields
+          | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> [])
+        items
+    | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _) | None -> []
+  in
+  let raw_domains =
+    match data with
+    | `Assoc fields ->
+      url_field_hosts fields
+      @ nested_object_urls fields "page"
+      @ nested_object_urls fields "tab"
+      @ tab_urls fields
+    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> []
+  in
+  List.fold_left
+    (fun acc writer ->
+       if L.mem_identity Authz_types.User_id.equal String.equal acc writer
+       then acc
+       else writer :: acc)
+    [] raw_domains
+  |> List.rev
+;;
+
+let browser_result_writers ~tool_name data =
+  L.Unknown_writer :: L.Addon_output ("browser", tool_name) :: browser_result_domains data
+;;
+
+let browser_tabs_result_writers ~tool_name data =
+  let has_tabs =
+    match data with
+    | `Assoc fields ->
+      (match List.assoc_opt "tabs" fields with
+       | Some (`List (_ :: _)) -> true
+       | Some (`List [] | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _)
+       | None -> false)
+    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false
+  in
+  let domains = browser_result_domains data in
+  if has_tabs || domains <> []
+  then L.Unknown_writer :: L.Addon_output ("browser", tool_name) :: domains
+  else []
+;;
+
 let attached_service = known L.Writes_outside unknown
 let skill_reader = known L.Within At_handler
 let tool_search = known L.Within unknown

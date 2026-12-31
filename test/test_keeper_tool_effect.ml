@@ -394,6 +394,58 @@ let test_effect_at_destination () =
   check dashboard "masc_ask" [ "questions", `List [] ] None;
   Alcotest.(check int) "no ask recorded" 0 (Keeper_ask_store.open_ask_count ~base_path ~keeper_name)
 
+let test_browser_writers () =
+  Alcotest.(check bool) "browser_url_writers normalizes host" true
+    (E.browser_url_writers ~url:"https://News.Example.Org:8443/article"
+     = [ L.Unknown_writer; L.Web_domain "news.example.org" ]);
+  Alcotest.(check bool) "browser_url_writers keeps loopback IP hosts" true
+    (E.browser_url_writers ~url:"http://127.0.0.1:9999/page"
+     = [ L.Unknown_writer; L.Web_domain "127.0.0.1" ]);
+  Alcotest.(check bool) "browser_url_writers degrades to unknown when URL has no host" true
+    (E.browser_url_writers ~url:"" = [ L.Unknown_writer ]);
+  let browser_payload =
+    `Assoc
+      [ "url", `String "https://Evil.Example/page"
+      ; "finalUrl", `String "https://evil.example/final"
+      ; "page", `Assoc [ "currentUrl", `String "https://redirected.example/doc" ]
+      ; "nodes", `List [ `Assoc [ "url", `String "https://body-link.example/ignored" ] ]
+      ; "links", `List [ `Assoc [ "url", `String "https://sidebar-link.example/ignored" ] ]
+      ]
+  in
+  Alcotest.(check bool)
+    "browser_result_writers records addon identity and top-level page domains only" true
+    (E.browser_result_writers ~tool_name:"masc_browser_read" browser_payload
+     = [ L.Unknown_writer
+       ; L.Addon_output ("browser", "masc_browser_read")
+       ; L.Web_domain "evil.example"
+       ; L.Web_domain "redirected.example"
+       ]);
+  Alcotest.(check bool) "browser_result_writers still marks browser addon without URL" true
+    (E.browser_result_writers ~tool_name:"masc_browser_read" (`Assoc [ "text", `String "console" ])
+     = [ L.Unknown_writer; L.Addon_output ("browser", "masc_browser_read") ]);
+  Alcotest.(check bool) "browser_tabs_result_writers leaves connection inventory untainted" true
+    (E.browser_tabs_result_writers ~tool_name:"masc_browser_tabs" (`Assoc [ "connections", `List [] ])
+     = []);
+  Alcotest.(check bool) "browser_tabs_result_writers leaves empty tab list untainted" true
+    (E.browser_tabs_result_writers ~tool_name:"masc_browser_tabs" (`Assoc [ "tabs", `List [] ])
+     = []);
+  Alcotest.(check bool) "browser_tabs_result_writers records open tab domains" true
+    (E.browser_tabs_result_writers ~tool_name:"masc_browser_tabs"
+       (`Assoc
+          [ ( "tabs"
+            , `List
+                [ `Assoc
+                    [ "id", `Int 1
+                    ; "url", `String "https://inbox.example/mail"
+                    ; "children", `List [ `Assoc [ "url", `String "https://nested.example/skip" ] ]
+                    ]
+                ] )
+          ])
+     = [ L.Unknown_writer
+       ; L.Addon_output ("browser", "masc_browser_tabs")
+       ; L.Web_domain "inbox.example"
+       ])
+
 let () =
   Alcotest.run "keeper_tool_effect"
     [ ( "effect"
@@ -417,5 +469,7 @@ let () =
         ; Alcotest.test_case "an input decides the kind" `Quick test_an_input_decides_the_kind
         ; Alcotest.test_case "a file in an SSH host's /tmp is anyone's" `Quick
             test_a_file_in_an_ssh_hosts_tmp_is_anyones
+        ; Alcotest.test_case "browser navigation and reads record page and addon writers" `Quick
+            test_browser_writers
         ] )
     ]

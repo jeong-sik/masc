@@ -24,9 +24,9 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: compose-phones }
-          - { os: macos-26, what: phone-script }
-          - { os: ubuntu-24.04, what: whole-tests }
+          - { os: macos-26, what: rows-iphone }
+          - { os: ubuntu-24.04, what: rows-android }
+          - { os: ubuntu-24.04, what: rows-rn }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

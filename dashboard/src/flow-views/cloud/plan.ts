@@ -55,7 +55,7 @@ const NOTE = 64, PORT = 24
 /** What a row must have for each strip that ends at its face, and how much of the desk shows between two of them. */
 const ABREAST = 17, APART = 4
 /** The least that a strip is wide, that one takes up beside another, and that a tag is high. */
-const NARROWEST = 5, LAID = 9, SHORTEST_TAG = 40
+const NARROWEST = 5, LAID = 13, SHORTEST_TAG = 40
 /** So many flows further down, a strip still goes to the face itself. */
 const REACH = 2
 /** So far down from the first of its faces a tag stands at most, or a long flow would begin below the window. */
@@ -143,7 +143,9 @@ export function deskOf(scene: FlowScene, view: View, before: Desk | null = null)
       const all = met.get(seat) ?? [stop], upTo = all.slice(0, all.indexOf(stop) + 1)
       const at = seat.centre.y - spanOf(all, widest) / 2 + spanOf(upTo, widest) - across(stop, widest) / 2
       const to = { x: seat.centre.x - seat.radius - 9, y: at }
-      const port = { flow: route.flow, end: stop.receiver.end.key, ...rect(to.x - PORT + 3, at - PORT / 2, PORT, PORT) }
+      // Strips that meet share the place where a hand takes them, each as high as it lies.
+      const grip = all.length > 1 ? across(stop, widest) + APART : Math.max(PORT, across(stop, widest))
+      const port = { flow: route.flow, end: stop.receiver.end.key, ...rect(to.x - PORT + 3, at - grip / 2, PORT, grip) }
       return { stop, to, port, from: { x: tag.x + tag.width, y: middle + (i - (ends.length - 1) / 2) * step },
         level: { x: level, y: at } }
     })

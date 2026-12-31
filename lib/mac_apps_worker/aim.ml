@@ -100,7 +100,7 @@ module Make (Mac : S) = struct
 
   let focused run = Tree_of.focused run.pid
 
-  (* Safari does not say what has it, and the field does. *)
+  (* In the back Safari says what has it a moment after the field does. *)
   let has_the_keyboard run element = match focused run with
     | Some now -> Tree_of.is_in now element
     | None -> Value.only Value.flag (Mac.read element [ "AXFocused" ]) = Some true

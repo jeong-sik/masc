@@ -135,7 +135,7 @@ module type S = sig
 
   val app : int -> element
   val read : element -> string list -> (element value list, trouble) result
-  (** One for each attribute, in their order. *)
+  (** One for each attribute, in their order. Safari has [Nothing] for ["AXFocusedUIElement"] beside others. *)
 
   val text_in : element -> from:int -> length:int -> (string, trouble) result
 

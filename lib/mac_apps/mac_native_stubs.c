@@ -715,6 +715,23 @@ CAMLprim value masc_mac_hash(value one) { return Val_long(CFHash(Ref_val(one)) &
 
 CAMLprim value masc_mac_app(value pid) { return ml_ref(AXUIElementCreateApplication(Int_val(pid))); }
 
+/* In the order of the names. When a page of Safari has the keyboard, the app itself knows no more than that, and the
+   page, another process, knows the field. The call for one value goes on to the field, and the one for several has
+   nothing to tell:
+   https://github.com/WebKit/WebKit/blob/safari-7626-branch/Source/WebKit/UIProcess/mac/WebViewImpl.mm#L4365 */
+static NSArray *answers_of(AXUIElementRef asked, NSArray<NSString *> *names, AXError *error) {
+  if (names.count != 1) {
+    CFArrayRef all = NULL;
+    *error = AXUIElementCopyMultipleAttributeValues(asked, (__bridge CFArrayRef)names, 0, &all);
+    return CFBridgingRelease(all);
+  }
+  CFTypeRef found = NULL;
+  *error = AXUIElementCopyAttributeValue(asked, (__bridge CFStringRef)names[0], &found);
+  id it = CFBridgingRelease(found);
+  if (*error == kAXErrorNoValue || *error == kAXErrorAttributeUnsupported) *error = kAXErrorSuccess;
+  return @[ it ?: NSNull.null ];
+}
+
 CAMLprim value masc_mac_read(value of, value names) {
   CAMLparam2(of, names);
   CAMLlocal2(found, one);
@@ -723,11 +740,9 @@ CAMLprim value masc_mac_read(value of, value names) {
     NSMutableArray<NSString *> *wanted = [NSMutableArray array];
     for (mlsize_t i = 0; i < Wosize_val(names); i++) [wanted addObject:ns_text(Field(names, i))];
     AXUIElementRef asked = Element_val(of);
-    CFArrayRef values = NULL;
     caml_enter_blocking_section();
-    error = AXUIElementCopyMultipleAttributeValues(asked, (__bridge CFArrayRef)wanted, 0, &values);
+    NSArray *all = answers_of(asked, wanted, &error);
     caml_leave_blocking_section();
-    NSArray *all = CFBridgingRelease(values);
     found = caml_alloc(all.count, 0);
     for (NSUInteger i = 0; i < all.count; i++) {
       one = ml_value((__bridge CFTypeRef)all[i]);

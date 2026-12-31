@@ -3,6 +3,9 @@
 
 open Mac_apps.Mac_port
 
+val longest_for_the_caret : float
+(** So many seconds after a press an app can still say that it is where it was. *)
+
 module Make (Mac : S) : sig
   type run := Aim.Make(Mac).t
 

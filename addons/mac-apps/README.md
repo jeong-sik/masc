@@ -134,10 +134,13 @@ waits for that before it says that nobody was there.
 A shortcut goes to the key that has its letter on the keyboard that the Mac has at that
 moment, whatever its language. A text says itself which letters it has.
 
-A field takes a text as a whole, but for the rich text of a page in Chromium, as in the
-box for a message in Slack. A text that is put there does not reach the page, so its
-button to send stays off. There the worker types, and a line break is Shift and Enter,
-because Enter alone sends the message.
+A field takes a text as a whole, but for two kinds in pages. In the rich text of a page in
+Chromium, as in the box for a message in Slack, a text that is put there does not reach
+the page, so its button to send stays off. A field of a page in Safari takes none. There
+the worker types, and a line break is Shift and Enter, because Enter alone sends the
+message. While an input method is on, such as the Korean one, Safari hands a line break
+to its page after the letters that follow it, so there the worker waits until each line
+and each break shows.
 
 Chrome and an app built with Electron, such as Slack or VS Code, tell of a page only
 to a screen reader that has made itself known. The worker does so once for every app

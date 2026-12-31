@@ -49,4 +49,7 @@ module Make (Mac : S) : sig
       these elements are in, if it may be at rest. *)
 
   val is_of_chromium : Mac.element -> bool
+
+  val is_of_webkit : Mac.element -> bool
+  (** Only what is in a page: Safari's own fields are like those of any app. *)
 end

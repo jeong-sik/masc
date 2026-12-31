@@ -35,6 +35,9 @@ ELECTRON = "electron@45.8.3"
 CALCULATOR = Path("/System/Applications/Calculator.app")
 MIXED = "Rye & 호밀빵 👩‍🍳 é"
 
+LINES = ["Rye", "귀리", "", "Oat"] * 3
+"""An input method can answer for a line break later than for the letter behind it."""
+
 PATIENCE_OF_MASC = 2.0
 """So long after it has asked a worker to end, in seconds, it does not ask any more."""
 
@@ -69,6 +72,11 @@ def behind(scenario: Scenario) -> Scenario:
     return checked
 
 
+def is_in_front_again(s: Stage) -> bool:
+    """An alert of macOS takes the front when it comes up, and gives it back when it goes."""
+    return wait_for(s.cover.is_in_front, 5) or (s.put_away_alerts() and wait_for(s.cover.is_in_front, 5))
+
+
 def given_back(scenario: Scenario) -> Scenario:
     """The app in front before is in front afterwards, and the pointer is where it was."""
 
@@ -76,7 +84,7 @@ def given_back(scenario: Scenario) -> Scenario:
     def checked(s: Stage) -> None:
         before = pointer()
         scenario(s)
-        s.expect(wait_for(s.cover.is_in_front, 5), "the app that was in front is there again", s.cover.rows())
+        s.expect(is_in_front_again(s), "the app that was in front is there again", s.cover.rows())
         moves = [float(str(row["at"])) for row in s.cover.rows("came to the front", "went to the back")]
         s.fact("away for so many seconds", [round(back - gone, 2) for gone, back in zip(moves[::2], moves[1::2])])
         s.expect(not s.cover.rows("input"), "it gets no input", s.cover.rows("input"))
@@ -728,14 +736,22 @@ class Way(NamedTuple):
     """The page does not say so then."""
 
 
+def shown(lines: list[str]) -> str:
+    """A pattern for them as the page tells of them, with a slash for a line break and maybe one space for two."""
+    return " */ *".join(lines)
+
+
 def text_ways(look: Answer) -> list[Way]:
     message, draft, everything = look.named("Message"), look.named("Draft"), press("Meta+a")
+    others = LINES[::-1]
     return [
+        Way("types many lines", [click(draft), write("\n".join(LINES))], f"text Draft {shown(LINES)}"),
         Way("fills a field", [step("fill", element=message, text=MIXED)], f"text Message {re.escape(MIXED)}"),
         Way("fills a rich text", [step("fill", element=draft, text=MIXED)], f"text Draft {re.escape(MIXED)}"),
-        Way("fills it again, with two lines", [step("fill", element=draft, text="Rye\n귀리")], "text Draft Rye / 귀리"),
+        Way("fills it again, with many lines", [step("fill", element=draft, text="\n".join(LINES))],
+            f"text Draft {shown(LINES)}"),
         Way("types over a field", [click(message), everything, write("Oat 귀리")], "text Message Oat 귀리"),
-        Way("types over a rich text", [click(draft), everything, write("Oat 귀리")], "text Draft Oat 귀리"),
+        Way("types over a rich text", [click(draft), everything, write("\n".join(others))], f"text Draft {shown(others)}"),
         Way("empties a rich text", [step("fill", element=draft, text="")], "text Draft[ /]*"),
         Way("empties a field", [step("fill", element=message, text="")], "text Message ?"),
     ]
@@ -765,9 +781,11 @@ def use_a_page(s: Stage, name: str, window: int, ways: list[Way], *, front: bool
         said = re.search(r'"last: ([^"]*)"', ran.words)
         last = said[1] if said else ran.words[-500:]
         is_told = re.fullmatch(way.told, last) is not None
-        is_done = ran.failure is None and not ran.doubts and is_told
+        # The answer names the field that has the keyboard, if the app does.
+        typed = re.findall(r"typed \d+ letters[^\n]*", ran.words)
+        is_done = ran.failure is None and not ran.doubts and is_told and all(" into " in where for where in typed)
         s.expect(ran.failure is not None and not is_told if way.is_refused else is_done, f"{name}: {way.what}",
-                 [ran.failure, ran.doubts, last])
+                 [ran.failure, ran.doubts, last, *typed])
 
 
 def rests(s: Stage, name: str, window: int) -> bool:
@@ -788,7 +806,7 @@ def use_a_page_in_every_way(s: Stage, name: str, window: int, *, of_chromium: bo
     for where in ("in the back", "in front", "behind the other app") if of_chromium else ("in the back", "in front"):
         called, front = f"{name}, {where}", where == "in front"
         at_rest.append(of_chromium and not front and rests(s, called, window))
-        ways = pointer_ways(s, called, look, rests=at_rest[-1]) + text_ways(look)
+        ways = text_ways(look) + pointer_ways(s, called, look, rests=at_rest[-1])
         use_a_page(s, called, window, ways, front=front)
     s.fact(f"{name}: the page was at rest", at_rest)
     with keyboard(s, "Korean"):

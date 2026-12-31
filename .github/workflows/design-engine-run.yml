@@ -24,7 +24,8 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: react-older }
+          - { os: macos-26, what: clock-tap }
+          - { os: macos-26, what: clock-tap-was }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

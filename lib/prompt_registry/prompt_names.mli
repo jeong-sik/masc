@@ -206,7 +206,8 @@ val keeper_available_skills_settings_unread : string
 (** What a Keeper is told when the [[skills]] settings could not be read. *)
 
 val keeper_available_skills_search : string
-(** What a Keeper is told when Skills are found by search, not listed. *)
+(** What a Keeper is told when Skills are found by search, not listed.
+    Variable: [unread]. *)
 
 val keeper_tags_system_open : string
 val keeper_tags_system_close : string

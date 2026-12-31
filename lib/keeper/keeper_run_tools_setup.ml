@@ -475,6 +475,7 @@ let prepare_agent_setup
   let* skill_catalog_block =
     Keeper_skill_catalog_block.of_turn
       ~snapshot:skill_snapshot
+      ~projection_diagnostics:skill_diagnostics
       ~skill_names
       ~withheld_sources:tool_authority.withheld_skill_sources
       ~surface:capability_surface

@@ -239,7 +239,7 @@ let test_projection_names_equal_turn_surface_authority () =
        in
        (* The identity is required; the revision is not. Requiring it meant the
           caller had to type a 64-hex digest nothing outside this tool's own
-          Available list hands them. Omitted, the turn's frozen list decides — the same list a
+          Skill list hands them. Omitted, the turn's frozen list decides — the same list a
           spelled-out revision is matched against, so dropping it reaches
           nothing new. *)
        check (list string) "identity is required, the revision is not"

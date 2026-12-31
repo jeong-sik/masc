@@ -12,6 +12,7 @@ type t
 
 val of_turn
   :  snapshot:Skill_catalog_snapshot.t
+  -> projection_diagnostics:Keeper_skill_catalog.projection_diagnostic list
   -> skill_names:string list option
   -> withheld_sources:string list
   -> surface:Keeper_capability_surface.t
@@ -20,6 +21,10 @@ val of_turn
     the turn carries the same list. [skill_names] is the Keeper's own selection,
     the one [surface] was made with. The block names each source that was not
     read whole, unless every Skill the selection names is published.
+    [projection_diagnostics] came with the catalog [surface] was made from: a
+    Skill file with no body is read and still not in the list. A source at an
+    absolute path that is gone counts as unread; an absent folder under the
+    base path or the home does not.
     [withheld_sources] are the source ids the turn's authority keeps from this
     Keeper, so they are never named to it. Skills without a list setting are
     {!Keeper_instruction_skill.available_list_missing}, as they are for the

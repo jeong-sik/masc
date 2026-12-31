@@ -293,7 +293,7 @@ let make_instruction_skill_tool
   let name = skill_tool_name in
   (* What a call can read: the listed Skills, then the catalog Skills this
      keeper's [skills] names selection leaves out. The selection decides what
-     the Available list shows, not what an exact name reads (operator decision
+     the list shows, not what an exact name reads (operator decision
      ask39b7dd56bddace29, #60628). The two lists never share a name: the
      selection is by name and the catalog holds one Skill per name. *)
   let readable_skills = instruction_skills @ outside_selection_skills in
@@ -533,11 +533,11 @@ let make_instruction_skill_tool
                           Carried under that name: %s"
                          (quoted_name selector.name)
                          (references_text named)
-                     (* Outside the Available list: readable by its exact name,
+                     (* Outside the Skill list: readable by its exact name,
                         but not carried, so the refusal does not call it so. *)
                      | _ :: _ as named ->
                        Printf.sprintf
-                         "a Skill named %s is not in this keeper's Available list \
+                         "a Skill named %s is not in this keeper's Skill list \
                           but is read by its exact name, and it does not have every \
                           field the call wrote. A field left out is not compared. \
                           Readable under that name: %s"

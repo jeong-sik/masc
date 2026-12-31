@@ -84,8 +84,10 @@ let unread_skill_settings_block () =
   String.trim (render_instruction Prompt_names.keeper_available_skills_settings_unread [])
 ;;
 
-let available_skills_by_search_block () =
-  String.trim (render_instruction Prompt_names.keeper_available_skills_search [])
+let available_skills_by_search_block ~unread_sources =
+  String.trim
+    (render_instruction Prompt_names.keeper_available_skills_search
+       [ "unread", unread_skill_sources unread_sources ])
 ;;
 
 let build_keeper_system_prompt

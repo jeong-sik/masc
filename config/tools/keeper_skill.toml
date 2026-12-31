@@ -25,7 +25,7 @@ description = "Identify a workspace Skill by its exact name or the identity retu
 # source_id and package_id are optional. When a Keeper's list holds a name
 # twice, the handler refuses it and prints the references to choose from.
 #
-# Both were required, and the Available list printed all three on every row.
+# Both were required, and the Skill list printed all three on every row.
 # Of 56 refused calls (2026-11-21..27, 1,164 calls), 49 wrote an identity the
 # Keeper did not carry. In 47 of those the name was in that Keeper's own list
 # (its nearest stored request) and source_id or package_id differed; in 2 the
@@ -65,7 +65,7 @@ min_length = 1
 # quietly replaced.
 #
 # It was required because the call was meant to pin what it read. That pin also
-# has to be typed, and the Available list never printed it: it reaches the
+# has to be typed, and the Skill list never printed it: it reaches the
 # caller only in a keeper_capability_search result or this tool's refusal.
 [[params]]
 name = "content_revision"

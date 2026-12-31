@@ -770,7 +770,7 @@ System 의 `<norms>` 에 적힌 조항은 이 System 을 만들 때의 것이다
 </available_skills>
 
 ### available_skills.unread (vars: sources)
-이번에 다 읽지 못한 스킬 폴더가 있다. 목록에 없는 스킬은 지워진 것이 아니라 확인하지 못한 것일 수 있다: {{sources}}
+이번에 다 읽지 못한 스킬 폴더가 있다. 보이지 않는 스킬은 지워진 것이 아니라 확인하지 못한 것일 수 있다: {{sources}}
 
 ### available_skills.none (vars: unread)
 <available_skills>
@@ -782,9 +782,9 @@ System 의 `<norms>` 에 적힌 조항은 이 System 을 만들 때의 것이다
 스킬 설정을 읽지 못해 이번 턴에는 어떤 스킬이 있는지 확인하지 못했다. 스킬이 지워졌다는 뜻은 아니다.
 </available_skills>
 
-### available_skills.search
+### available_skills.search (vars: unread)
 <available_skills>
-스킬 목록은 여기에 싣지 않는다. 필요한 스킬은 `keeper_capability_search`로 찾는다. 앞서 받은 스킬 목록은 더 쓰지 않는다.
+스킬 목록은 여기에 싣지 않는다. 필요한 스킬은 `keeper_capability_search`로 찾는다. 앞서 받은 스킬 목록은 더 쓰지 않는다.{{unread}}
 </available_skills>
 
 ### tags.system_open

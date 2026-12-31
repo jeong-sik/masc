@@ -942,6 +942,7 @@ let test_a_request_context_is_one_pool_job () =
   let note_text = "## Operator note\n- call the bank" in
   let request ~checkpoint_owner ~post_tool_round ~previous_assembly =
     KRP.request_context
+      ~skill_catalog:None
       ~checkpoint_owner
       ~system
       ~post_tool_round

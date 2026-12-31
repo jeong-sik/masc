@@ -155,7 +155,7 @@ val skill_projection : t -> Keeper_skill_catalog.turn_projection
 val skill_catalog : t -> Keeper_skill_catalog.t
 
 (** The catalog Skills this keeper's [skills] names selection leaves out of
-    its Available list. [keeper_skill] still reads one by its exact name. *)
+    its Skill list. [keeper_skill] still reads one by its exact name. *)
 val skill_outside_selection : t -> Keeper_skill_catalog.t
 val tool_capabilities : t -> tool_capability list
 

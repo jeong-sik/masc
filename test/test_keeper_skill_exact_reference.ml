@@ -3,7 +3,7 @@ open Alcotest
 module Reference = Skill_reference
 module Snapshot = Skill_catalog_snapshot
 
-(* What a row of the Available list carries. These tests read Skills through
+(* What a row of the Skill list carries. These tests read Skills through
    the tool and some check a row, so the rows keep their descriptions. *)
 let available_list = Skill_source_config.Names_and_descriptions
 
@@ -197,7 +197,7 @@ let test_exact_reference_consumer_rejects_name_fallback () =
     (String_util.contains_substring legacy_output "EXACT_BODY")
 ;;
 
-(* A row of the Available list is a name and a call passes it. The other
+(* A row of the Skill list is a name and a call passes it. The other
    fields narrow the name: one the call wrote must equal the Skill's own. The
    checks read revisions, which are hex, so they hold whether a refusal reaches
    the caller as text or inside a JSON string. *)
@@ -270,16 +270,6 @@ let test_instruction_tool_reads_by_name_and_refuses_a_written_mismatch () =
   let revision (reference : Reference.t) =
     Reference.content_revision_to_string reference.Reference.content_revision
   in
-  check bool "a row of the list is the name and the description" true
-    (has tool.schema.description "\nsolo: solo row");
-  check bool "a description that spans lines stays on its row" true
-    (has tool.schema.description "\nguide: second guide row later: line of it");
-  check bool "and leaves no line that reads as a row of its own" false
-    (has tool.schema.description "\nlater: ");
-  check bool "a row carries no source or package" false
-    (has
-       tool.schema.description
-       (Yojson.Safe.to_string (Reference.identity_to_yojson solo.Reference.identity)));
   let identity_required =
     match tool.schema.input_schema with
     | None -> fail "keeper_skill omitted its input schema"
@@ -1281,7 +1271,7 @@ let test_keeper_skill_refusal_names_why_the_skill_is_not_carried () =
 ;;
 
 (* Operator decision ask39b7dd56bddace29 (#60628): a keeper's [skills] names
-   selection decides what its Available list shows, not what an exact name
+   selection decides what its Skill list shows, not what an exact name
    reads. A catalog Skill the selection leaves out is read by its exact name;
    a name no Skill holds is still a typed refusal. *)
 let test_keeper_skill_reads_a_skill_outside_the_selection_by_name () =

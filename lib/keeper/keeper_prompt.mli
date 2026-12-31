@@ -56,5 +56,5 @@ val unread_skill_settings_block : unit -> string
 (** The [Available_skills] block of a turn whose [[skills]] settings could not
     be read. It does not say that no Skill is there. *)
 
-val available_skills_by_search_block : unit -> string
+val available_skills_by_search_block : unread_sources:string list -> string
 (** The [Available_skills] block when Skills are found by search, not listed. *)

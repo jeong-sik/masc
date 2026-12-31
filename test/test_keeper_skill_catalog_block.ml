@@ -14,12 +14,33 @@ type folder =
   | Holds of (string * string) list
   | Missing
   | Unreadable
+  | Homeless  (** Under the home of a server that has none. *)
 
-let snapshot ~available_list folders =
-  let source_text (id, (_ : folder)) =
+let source_id id =
+  match Skill_source_config.source_id_of_string id with
+  | Ok id -> id
+  | Error _ -> failf "%s is not a source id" id
+;;
+
+(* A folder an operator or an installed plugin put at an absolute path. *)
+let chosen id =
+  match
+    Skill_source_config.read_only_absolute_source ~id:(source_id id) ~path:("/plugins/" ^ id)
+  with
+  | Ok source -> source
+  | Error _ -> failf "%s is not an absolute source" id
+;;
+
+let snapshot ?(chosen_folders = []) ~available_list folders =
+  let source_text (id, folder) =
+    let anchor =
+      match folder with
+      | Homeless -> "user-home"
+      | Holds _ | Missing | Unreadable -> "base-path"
+    in
     Printf.sprintf
-      "[[skills.sources]]\nid = %S\nanchor = \"base-path\"\npath = %S\naccess = \"read-only\"\n"
-      id id
+      "[[skills.sources]]\nid = %S\nanchor = %S\npath = %S\naccess = \"read-only\"\n"
+      id anchor id
   in
   let config =
     match
@@ -32,6 +53,15 @@ let snapshot ~available_list folders =
     | Ok config -> config
     | Error _ -> fail "the Skill source fixture was rejected"
   in
+  let config =
+    match
+      Skill_source_config.append_sources config
+        (List.map (fun (id, (_ : folder)) -> chosen id) chosen_folders)
+    with
+    | Ok config -> config
+    | Error _ -> fail "the chosen Skill sources were rejected"
+  in
+  let folders = folders @ chosen_folders in
   let scan source ((_ : string), folder) : Snapshot.source_scan =
     let source = Skill_source_config.resolve ~base_path:"/workspace" ~user_home:None source in
     let resolved_path = "/workspace/skills" in
@@ -46,6 +76,8 @@ let snapshot ~available_list folders =
             documents
       }
     | Missing -> { source; observation = Source_missing { resolved_path }; candidates = [] }
+    | Homeless ->
+      { source; observation = Source_unresolved source.resolution; candidates = [] }
     | Unreadable ->
       { source
       ; observation =
@@ -65,9 +97,7 @@ let block_of_snapshot
       ?(withheld_sources = [])
       snapshot
   =
-  let catalog, (_ : Keeper_skill_catalog.projection_diagnostic list) =
-    Keeper_skill_catalog.of_snapshot snapshot
-  in
+  let catalog, projection_diagnostics = Keeper_skill_catalog.of_snapshot snapshot in
   let surface =
     Keeper_capability_surface.create_with_policy
       ~masc_tools
@@ -76,7 +106,9 @@ let block_of_snapshot
       ~global_skill_catalog:catalog
       ~skill_inventory:(Keeper_skill_inventory.of_snapshot snapshot)
   in
-  match Block.of_turn ~snapshot ~skill_names ~withheld_sources ~surface with
+  match
+    Block.of_turn ~snapshot ~projection_diagnostics ~skill_names ~withheld_sources ~surface
+  with
   | Ok block -> block
   | Error error -> fail (Tool_bridge.schema_error_to_string error)
 ;;
@@ -86,9 +118,11 @@ let block
       ?masc_tools
       ?skill_names
       ?withheld_sources
+      ?chosen_folders
       folders
   =
-  block_of_snapshot ?masc_tools ?skill_names ?withheld_sources (snapshot ~available_list folders)
+  block_of_snapshot ?masc_tools ?skill_names ?withheld_sources
+    (snapshot ?chosen_folders ~available_list folders)
 ;;
 
 let official = Block.carried ~checkpoint_owner:Runtime_execution.Official_client
@@ -110,6 +144,7 @@ let test_a_row_is_the_name_and_the_description () =
      && List.mem "review: Read this before a review." (lines carried.text));
   check bool "a listed Skill keeps no record of who wrote it" false
     (List.is_empty carried.writers);
+  check bool "a row carries no source" false (contains carried.text "team");
   let names = sent "names" (official (block ~available_list:"names" [ "team", Holds [ guide ] ])) in
   check bool "a name list is the name alone" true (List.mem "guide" (lines names.text));
   check bool "and no description" false (contains names.text "before a release")
@@ -158,7 +193,17 @@ let test_deferred_discovery_lists_nothing () =
     (contains carried.text "keeper_capability_search");
   check bool "and names no Skill" false (contains carried.text "guide");
   check bool "the pointer carries nobody's words" true (List.is_empty carried.writers);
-  check bool "Agent Core sends nothing" true (Option.is_none (agent_core deferred))
+  check bool "Agent Core sends nothing" true (Option.is_none (agent_core deferred));
+  (* A search over a catalog that lost a folder finds less, and its empty
+     answer does not say why. *)
+  let short =
+    block ~available_list:"deferred" [ "team", Holds [ guide ]; "broken-folder", Unreadable ]
+  in
+  List.iter
+    (fun carried ->
+       check bool "an unread folder is named to a Keeper that searches" true
+         (contains (sent "short search" carried).text "broken-folder"))
+    [ official short; agent_core short ]
 ;;
 
 let test_a_folder_that_could_not_be_read_is_named () =
@@ -189,6 +234,30 @@ let test_a_folder_with_a_refused_skill_is_named () =
   let copied = [ "team", Holds [ guide ]; "copy", Holds [ guide ] ] in
   check bool "a second folder with the same Skill hides nothing" false
     (contains (sent "copy" (official (block copied))).text "copy")
+;;
+
+(* A Skill file with no body is read, and the catalog still leaves it out. *)
+let test_a_folder_with_a_bodyless_skill_is_named () =
+  let hollow = document "hollow" ~body:"" ~description:"Has no steps." in
+  let text = (sent "no body" (official (block [ "half-read", Holds [ guide; hollow ] ]))).text in
+  check bool "the Skill without a body is not listed" false (contains text "hollow");
+  check bool "its folder is named" true (contains text "half-read")
+;;
+
+(* Most homes lack the folders Skills are looked for in. A folder somebody
+   chose by its path is another matter: its Skills were there. *)
+let test_only_a_chosen_folder_is_missed () =
+  let text =
+    (sent "absent folders"
+       (official
+          (block
+             ~chosen_folders:[ "installed-plugin", Missing ]
+             [ "team", Holds [ guide ]; "absent-folder", Missing; "home-folder", Homeless ])))
+      .text
+  in
+  check bool "the chosen folder is named" true (contains text "installed-plugin");
+  check bool "an absent workspace folder is not" false (contains text "absent-folder");
+  check bool "a home folder of a server without a home is not" false (contains text "home-folder")
 ;;
 
 let test_a_selection_that_is_all_there_hears_of_no_unread_folder () =
@@ -304,6 +373,10 @@ let () =
             test_a_folder_that_could_not_be_read_is_named
         ; test_case "a folder with a refused Skill is named" `Quick
             test_a_folder_with_a_refused_skill_is_named
+        ; test_case "a folder with a bodyless Skill is named" `Quick
+            test_a_folder_with_a_bodyless_skill_is_named
+        ; test_case "only a chosen folder is missed" `Quick
+            test_only_a_chosen_folder_is_missed
         ; test_case "a selection that is all there" `Quick
             test_a_selection_that_is_all_there_hears_of_no_unread_folder
         ] )

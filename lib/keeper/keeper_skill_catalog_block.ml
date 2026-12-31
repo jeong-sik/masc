@@ -5,7 +5,7 @@ type t =
       ; unread_sources : string list
       }
   | None_visible of { unread_sources : string list }
-  | Found_by_search
+  | Found_by_search of { unread_sources : string list }
   | Settings_unread
 
 (* The later copy of a Skill that is already published leaves the list whole.
@@ -16,24 +16,39 @@ let hides_a_skill (rejection : Skill_catalog_snapshot.rejection) =
   | Document_rejected _ | Document_unreadable _ | Invalid_package_id _ -> true
 ;;
 
+(* A folder under the base path or the home is where Skills are looked for, and
+   most workspaces and homes do not have each of them. An absolute path was
+   chosen: an installed plugin, a Lane add-on or a folder an operator wrote
+   down. That one going missing takes its Skills with it. *)
+let absence_hides_skills (source : Skill_source_config.source) =
+  match source.anchor with
+  | Base_path | User_home -> false
+  | Absolute -> true
+;;
+
 (* A source that was not read whole holds Skills this turn does not know about.
-   Left unsaid, they read as Skills somebody deleted. A missing directory is an
-   answer: it holds no Skill, and the default sources name directories most
-   homes do not have. *)
-let unread_sources snapshot =
+   Left unsaid, they read as Skills somebody deleted. *)
+let unread_sources ~projection_diagnostics snapshot =
   let hidden =
-    Skill_catalog_snapshot.rejections snapshot
-    |> List.filter hides_a_skill
-    |> List.map (fun (rejection : Skill_catalog_snapshot.rejection) ->
-         Skill_source_config.source_id_to_string rejection.source_id)
+    (Skill_catalog_snapshot.rejections snapshot
+     |> List.filter hides_a_skill
+     |> List.map (fun (rejection : Skill_catalog_snapshot.rejection) -> rejection.source_id))
+    @ List.map
+        (fun (diagnostic : Keeper_skill_catalog.projection_diagnostic) ->
+           diagnostic.identity.source_id)
+        projection_diagnostics
+    |> List.map Skill_source_config.source_id_to_string
   in
   Skill_catalog_snapshot.sources snapshot
   |> List.filter_map (fun (scan : Skill_catalog_snapshot.source_scan) ->
        let id = Skill_source_config.source_id_to_string scan.source.source.id in
        match scan.observation with
-       | Source_missing _ -> None
        | Source_ready _ -> if List.exists (String.equal id) hidden then Some id else None
-       | Source_not_directory _ | Source_unavailable _ | Source_unresolved _ -> Some id)
+       | Source_missing _ | Source_unresolved (Anchor_unavailable _) ->
+         if absence_hides_skills scan.source.source then Some id else None
+       | Source_not_directory _
+       | Source_unavailable _
+       | Source_unresolved (Resolved _ | Anchor_invalid _ | Path_rejected _) -> Some id)
 ;;
 
 (* A Keeper that names its Skills misses nothing while each of them is
@@ -69,7 +84,7 @@ let listed ~unread_sources render skills =
     }
 ;;
 
-let of_turn ~snapshot ~skill_names ~withheld_sources ~surface =
+let of_turn ~snapshot ~projection_diagnostics ~skill_names ~withheld_sources ~surface =
   let open Result.Syntax in
   if not (Keeper_masc_tools.is_full (Keeper_capability_surface.masc_tools surface))
   then Ok No_reader
@@ -84,7 +99,7 @@ let of_turn ~snapshot ~skill_names ~withheld_sources ~surface =
         then
           List.filter
             (fun source -> not (List.exists (String.equal source) withheld_sources))
-            (unread_sources snapshot)
+            (unread_sources ~projection_diagnostics snapshot)
         else []
       in
       let+ listing =
@@ -95,7 +110,7 @@ let of_turn ~snapshot ~skill_names ~withheld_sources ~surface =
       in
       match listing with
       | None -> None_visible { unread_sources }
-      | Some (Skill_source_config.Deferred, _) -> Found_by_search
+      | Some (Skill_source_config.Deferred, _) -> Found_by_search { unread_sources }
       | Some (Names, skills) -> listed ~unread_sources name skills
       | Some (Names_and_descriptions, skills) ->
         listed
@@ -112,6 +127,13 @@ type carried =
 
 let carried ~checkpoint_owner t =
   let from_host text = Some { text; writers = [] } in
+  (* An Agent Core request with no list has nothing to take back, so the notice
+     goes to it only for the sources it names. *)
+  let only_for_unread unread_sources notice =
+    match unread_sources with
+    | [] -> None
+    | _ :: _ -> from_host (notice ~unread_sources)
+  in
   match t, checkpoint_owner with
   | No_reader, (Runtime_execution.Official_client | Masc_agent_core) -> None
   | Listed { rows; unread_sources }, (Runtime_execution.Official_client | Masc_agent_core) ->
@@ -124,10 +146,9 @@ let carried ~checkpoint_owner t =
   | None_visible { unread_sources }, Runtime_execution.Official_client ->
     from_host (Keeper_prompt.no_available_skills_block ~unread_sources)
   | None_visible { unread_sources }, Runtime_execution.Masc_agent_core ->
-    (match unread_sources with
-     | [] -> None
-     | _ :: _ -> from_host (Keeper_prompt.no_available_skills_block ~unread_sources))
-  | Found_by_search, Runtime_execution.Official_client ->
-    from_host (Keeper_prompt.available_skills_by_search_block ())
-  | Found_by_search, Runtime_execution.Masc_agent_core -> None
+    only_for_unread unread_sources Keeper_prompt.no_available_skills_block
+  | Found_by_search { unread_sources }, Runtime_execution.Official_client ->
+    from_host (Keeper_prompt.available_skills_by_search_block ~unread_sources)
+  | Found_by_search { unread_sources }, Runtime_execution.Masc_agent_core ->
+    only_for_unread unread_sources Keeper_prompt.available_skills_by_search_block
 ;;

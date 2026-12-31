@@ -1268,10 +1268,14 @@ let install_prompts () =
 
 (* What a request of this turn says about the Skills it sees, from the same
    frozen snapshot and surface the bundle was built from. *)
-let skill_list ~snapshot ~surface =
+let skill_list ~snapshot ~skill_names ~surface =
   install_prompts ();
+  let (_ : Keeper_skill_catalog.t), projection_diagnostics =
+    Keeper_skill_catalog.of_snapshot snapshot
+  in
   match
-    Keeper_skill_catalog_block.of_turn ~snapshot ~skill_names:None ~withheld_sources:[] ~surface
+    Keeper_skill_catalog_block.of_turn
+      ~snapshot ~projection_diagnostics ~skill_names ~withheld_sources:[] ~surface
   with
   | Error error -> fail (Tool_bridge.schema_error_to_string error)
   | Ok block ->
@@ -1291,7 +1295,8 @@ let check_listed_row ?skills_lines ~expected_row () =
   check bool
     (Printf.sprintf "the list has the row %S" expected_row)
     true
-    (List.mem expected_row (String.split_on_char '\n' (skill_list ~snapshot ~surface)))
+    (List.mem expected_row
+       (String.split_on_char '\n' (skill_list ~snapshot ~skill_names:None ~surface)))
 ;;
 
 let test_the_skill_tool_lists_rows_as_the_workspace_chose () =
@@ -1308,8 +1313,8 @@ let test_the_skill_tool_lists_rows_as_the_workspace_chose () =
 (* Exercise the same resident tools the agent receives. A denied discovery
    handler still permits the selection to be found by its listed names. *)
 let test_discovery_without_search_lists_only_selected_names () =
-  with_bundle_tools ~agent_core:true ~tool_deny:[ "keeper_capability_search" ]
-    ~skill_names:(Some [ "gate-instruction" ])
+  let skill_names = Some [ "gate-instruction" ] in
+  with_bundle_tools ~agent_core:true ~tool_deny:[ "keeper_capability_search" ] ~skill_names
   @@ fun _ _ snapshot () surface tools ->
   let find name =
     List.find_opt (fun (tool : Agent_core.Tool.t) -> String.equal name tool.schema.name) tools
@@ -1319,7 +1324,7 @@ let test_discovery_without_search_lists_only_selected_names () =
   match find Keeper_instruction_skill.skill_tool_name with
   | None -> fail "denying search also removed the reader"
   | Some reader ->
-    let listed = skill_list ~snapshot ~surface in
+    let listed = skill_list ~snapshot ~skill_names ~surface in
     check bool "the selected name is discoverable without search" true
       (contains ~needle:"gate-instruction" listed);
     check bool "the fallback respects the Keeper selection" false
@@ -1410,10 +1415,11 @@ let test_the_skill_tool_serves_the_body () =
    this one goes through [make_tool_bundle_for_capability_surface], so a
    bundle that stops passing them fails here. *)
 let test_the_bundle_reads_a_skill_outside_the_selection_by_name () =
+  let skill_names = Some [ "gate-other" ] in
   with_bundle_tools
     ~skills_lines:"available-list = \"names\"\n"
-    ~skill_names:(Some [ "gate-other" ])
-    (fun _config _meta _snapshot () _surface tools ->
+    ~skill_names
+    (fun _config _meta snapshot () surface tools ->
        match
          List.find_opt
            (fun (tool : Agent_core.Tool.t) ->
@@ -1422,8 +1428,9 @@ let test_the_bundle_reads_a_skill_outside_the_selection_by_name () =
        with
        | None -> fail "the selected Skills put no keeper_skill tool on the surface"
        | Some tool ->
-         check (list string) "only the selection is listed" [ "gate-other" ]
-           (available_rows tool.schema.description);
+         let rows = String.split_on_char '\n' (skill_list ~snapshot ~skill_names ~surface) in
+         check (pair bool bool) "only the selection is listed" (true, false)
+           (List.mem "gate-other" rows, List.mem "gate-instruction" rows);
          let served =
            run_tool tool (`Assoc [ "identity", `Assoc [ "name", `String "gate-instruction" ] ])
          in

@@ -173,7 +173,7 @@ let check_late_task_frame_loss ~now ~input (model, selection, frame) =
 
 let test_scheduler_work_task_selection () =
   let open Frame_scheduler in
-  let open Masc_tui_protocol.Wire_planning in let open Masc_tui_protocol.Wire_tasks in
+  let open Masc_tui_protocol.Wire_tasks in
   let module Selection = App.Work_task_presentation in
   let now = Clock.Mono.of_ns 1L in
   let task id = { id; title = id; description = None; priority = 1; status = Todo;

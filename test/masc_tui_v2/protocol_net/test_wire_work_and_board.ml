@@ -1,4 +1,3 @@
-open Masc_tui_core
 open Masc_tui_protocol
 open Test_protocol_net_fixture
 

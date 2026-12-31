@@ -159,11 +159,12 @@ module Make (Mac : S) = struct
       count value - count selected
     | Ok _ | Error _ -> 0
 
-  (* The page goes on with a long text after its last key. *)
-  let rec gets_there run element ~most ~left is_there =
+  (* The page goes on with a long text after its last key. Something else can move in the field without an end. *)
+  let rec gets_there (run : Aim_of.t) element ~most ~left is_there =
     let before = held element in
     let has_moved () = is_there () || held element <> before in
-    if left > 0 && Aim_of.shows run element ~most has_moved && not (is_there ()) then
+    let may_go_on () = left > 0 && Result.is_ok (run.in_time ()) in
+    if may_go_on () && Aim_of.shows run element ~most has_moved && not (is_there ()) then
       gets_there run element ~most ~left:(left - 1) is_there
 
   (* While an input method is on, Safari gives a key to its page when the method has answered for it. For a line break

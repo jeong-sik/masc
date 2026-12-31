@@ -279,6 +279,8 @@ module Make () = struct
         | Some app, "AXFrontmost" -> Flag app.active
         | Some app, "AXFocusedWindow" ->
           Option.fold (main_window app) ~none:Nothing ~some:(fun number -> listed_window (snd (with_number number)))
+        (* As Safari has it. *)
+        | Some _, "AXFocusedUIElement" when List.length names > 1 -> Nothing
         | Some app, "AXFocusedUIElement" ->
           let caret = Option.bind (main_window app) (fun number -> List.assoc_opt number app.carets) in
           Option.fold caret ~none:Nothing ~some:(fun it -> Element it)

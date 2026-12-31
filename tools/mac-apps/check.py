@@ -781,9 +781,11 @@ def use_a_page(s: Stage, name: str, window: int, ways: list[Way], *, front: bool
         said = re.search(r'"last: ([^"]*)"', ran.words)
         last = said[1] if said else ran.words[-500:]
         is_told = re.fullmatch(way.told, last) is not None
-        is_done = ran.failure is None and not ran.doubts and is_told
+        # The answer names the field that has the keyboard, if the app does.
+        typed = re.findall(r"typed \d+ letters[^\n]*", ran.words)
+        is_done = ran.failure is None and not ran.doubts and is_told and all(" into " in where for where in typed)
         s.expect(ran.failure is not None and not is_told if way.is_refused else is_done, f"{name}: {way.what}",
-                 [ran.failure, ran.doubts, last])
+                 [ran.failure, ran.doubts, last, *typed])
 
 
 def rests(s: Stage, name: str, window: int) -> bool:

@@ -1252,10 +1252,14 @@ module Page () = struct
         answered := Float.max !answered !Mac.time +. seconds_for_a_key;
         let later = if code = Keys.line_break.code then 0.2 else 0. in
         Mac.after (!answered +. later -. !Mac.time) (fun () -> takes ~code ~text held));
-    (* The app names the field a moment later. *)
+    (* In the back the app says a moment after the field that it has the keyboard. *)
     let keeps = Option.get draft.keeps in
     draft.keeps <- Some (fun name value ->
-        if name = "AXFocused" then set draft name value;
+        if name = "AXFocused" then begin
+          set draft name value;
+          Mac.caret_stays := true;
+          Mac.after 0.4 (fun () -> Mac.caret_stays := false; telling () ())
+        end;
         keeps name value)
 
   let look () = look 3
@@ -1349,7 +1353,23 @@ let a_field_that_shows_nothing_is_waited_for_once () =
   P.Mac.on_key := (fun ~code:_ ~text:_ _ -> ());
   let draft = P.draft_in (P.look ()) and began = !P.Mac.time in
   went_well (P.run [ click [ draft ]; write "Rye\n귀리\nOat\nSpelt\nBarley" ]);
-  check bool "not with every line" true (!P.Mac.time -. began < 4.)
+  check bool "not with every line" true (!P.Mac.time -. began < 5.)
+
+(* It leaves out what is typed, and a clock goes on in it. *)
+let a_field_that_never_rests_is_left_in_time () =
+  let module P = Page () in
+  let worker = P.start ~limits:{ limits with longest_run = 3. } () in
+  P.is_of_safari ();
+  P.has ~rich:true "1:00";
+  P.writes := Fun.const "";
+  let rec goes_on () =
+    P.changes (fun () -> P.text := if !P.text = "1:00" then "1:01" else "1:00");
+    P.Mac.after 0.5 goes_on in
+  goes_on ();
+  let use tool more = P.call ~worker tool (("window", `Int 3) :: more) in
+  let draft = P.draft_in (use "mac_look" []) in
+  stops_at 1 (use "mac_run" [ "steps", `List [ click [ draft ]; write (String.make 60 'a' ^ "\nOat") ] ]);
+  check bool "soon after the longest time" true (!P.Mac.time < 8.)
 
 (* The line shows 0.15 seconds after its last letter, and the line break waits for that. *)
 let no_line_break_goes_to_an_app_that_comes_up_before_it () =
@@ -2305,6 +2325,7 @@ let () =
       case "lines are typed beside what is there" lines_are_typed_beside_what_is_there;
       case "a page may change a line" a_page_may_change_a_line;
       case "a field that shows nothing is waited for once" a_field_that_shows_nothing_is_waited_for_once;
+      case "a field that never rests is left in time" a_field_that_never_rests_is_left_in_time;
       case "no line break goes to an app that comes up before it" no_line_break_goes_to_an_app_that_comes_up_before_it;
       case "a page finds out what lies on top" a_page_finds_out_what_lies_on_top;
       case "a covered page that goes on scrolls" a_covered_page_that_goes_on_scrolls;

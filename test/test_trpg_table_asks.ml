@@ -116,10 +116,11 @@ let numbers key name body = List.map (fun one -> number (get name one)) (items (
 let some what = function Some body -> body | None -> Alcotest.failf "%s is asked for" what
 let lists = Alcotest.(check (list int))
 
-(* The fourth scene is asked for: rounds 1 to 3 are history. *)
+(* The fifth scene is asked for: round 4 is told on its own, and rounds 1 to 3
+   are history. *)
 let oldest_rounds_go () =
   let prompt = ok "the prompt" (prompt every_token) in
-  let table = asked_for 4 in
+  let table = asked_for 5 in
   let rounds = numbers "history" "round" in
   let told most =
     rounds (some "a scene" (T.Narrate.request prompt ~fits:(fun body -> List.length (rounds body) <= most) table)) in

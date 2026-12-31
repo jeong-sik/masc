@@ -159,18 +159,49 @@ test('how much one sees of a colour of a drawing is said beside it', { ...drawin
   assert.deepEqual(drawn(read).flatMap(svg => [...svg.matchAll(/\s((?:fill|stroke)(?:-opacity)?)="([^"]+)"/g)].map(([, what, is]) => `${what}: ${is}`)), ['fill: #b06c34', 'fill-opacity: 0.4', 'fill-opacity: 0.2', 'stroke: #2b1a10', 'stroke-opacity: 0.6'])
 })
 
-test('a drawing that a filter changes is a picture of what the browser shows, also where a style sheet asks for the filter', { ...drawing, timeout: 60_000 }, async t => {
+test('a drawing is as large as the place where it is drawn, whatever room and edge it has around it', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), frame = frameOf('390'), stills: Pixels[] = [], line = '<path d="M0 0H20V10H0z"'
+  t.after(() => eyes.close())
+  const { screen } = screenOf(await openHand(eyes, noFonts).layout(jobOf(`<style>svg { padding: 4px 10px 6px 22px; border: 2px solid #b06c34; width: 60%; box-sizing: content-box } .whole { box-sizing: border-box; height: 60px } .fired { filter: url(#clay) }</style>
+    <svg viewBox="0 0 20 10">${line}/></svg><svg class="whole" viewBox="0 0 20 10">${line}/></svg><svg class="whole">${line}/></svg>
+    <svg viewBox="0 0 20 10"><filter id="clay"><feFlood flood-color="#b06c34"/></filter>${line} class="fired"/></svg>`), frame), { frame, pictureAt: address => { stills.push(readPng(Buffer.from(address.split(',')[1]!, 'base64'))); return 'clay.png' } })
+  const shown = nodesOf(screen).filter(node => node.is === 'drawing' || node.is === 'picture'), own = (svg: string, side: string) => Number(new RegExp(`\\s${side}="([\\d.]+)"`).exec(svg)![1])
+  const places = shown.map(({ at, pad }) => [at!.w - pad.left - pad.right, at!.h - pad.top - pad.bottom]), sizes = shown.flatMap(node => (node.is === 'drawing' ? [[own(node.svg, 'width'), own(node.svg, 'height')]] : stills.map(({ width, height }) => [width / 3, height / 3])))
+  assert.equal(places.length, 4)
+  for (const [i, place] of places.entries()) assert.ok(place.every((side, k) => Math.abs(side - sizes[i]![k]!) < 0.4), `${place} is where one of ${sizes[i]} is drawn`)
+  // Without a viewBox a px of the drawing is one of the page.
+  assert.deepEqual(/viewBox="([^"]+)"/.exec((shown[2] as { readonly svg: string }).svg)![1]!.split(' ').slice(2).map(Number), sizes[2])
+})
+
+test('a drawing has with it what it takes from another one of the page', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), found: string[] = []
+  t.after(() => eyes.close())
+  const walk = (box: LayoutBox): void => { if (box.drawing !== undefined) found.push(box.drawing); for (const kid of box.kids) if (!isWords(kid)) walk(kid) }
+  walk(await openHand(eyes, noFonts).layout(jobOf(`<svg width="0" height="0"><path id="loaf" d="M10 5H30V35H10z"/><clipPath id="inLoaf"><use href="#loaf" x="5"/></clipPath></svg>
+    <svg viewBox="0 0 40 40" width="40" height="40"><g clip-path="url(#inLoaf)"><path d="M0 0H40V40H0z"/></g></svg>`), frameOf('390')))
+  const alone = await draw(eyes, `<!doctype html><style>body { margin: 0 } svg { display: block }</style>${found.at(-1)!}`)
+  await alone.wants(frameOf('390'))
+  const { data, channels, width } = await alone.pixels({ x: 0, y: 0, width: 40, height: 40 })
+  // The clip lies from 15 to 35. Without it all would be black, and with nothing in it all would be white.
+  assert.deepEqual([5, 20, 30, 38].map(x => data[(20 * width + x) * channels]! < 128), [false, true, true, false])
+})
+
+test('a drawing with what not every phone draws is a picture of what the browser shows, also where a style sheet asks for that', { ...drawing, timeout: 60_000 }, async t => {
   const eyes = await startBrowser(browser!), frame = frameOf('390'), pictures: Pixels[] = []
   t.after(() => eyes.close())
-  // Each of the two strokes would be black without it.
+  // Each of the two strokes would be black without its filter, and the last drawing empty without its pattern.
   const read = await openHand(eyes, noFonts).layout(jobOf(`<style>.fired { filter: url(#clay) }</style>
     <svg viewBox="0 0 40 20" width="80" height="40"><filter id="clay" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feFlood flood-color="#b06c34"/></filter><path filter="url(#clay)" d="M0 0H10V20H0z"/><path class="fired" d="M30 0H40V20H30z"/></svg>
-    <svg viewBox="0 0 9 9" width="24" height="24"><path d="M1 1h7"/></svg>`), frame)
+    <svg viewBox="0 0 9 9" width="24" height="24"><path d="M1 1h7"/></svg>
+    <svg viewBox="0 0 40 20" width="80" height="40"><pattern id="stripes" width="30" height="20" patternUnits="userSpaceOnUse"><path d="M0 0H10V20H0z" fill="#b06c34"/></pattern><path d="M0 0H40V20H0z" fill="url(#stripes)"/></svg>`), frame)
   const { screen, lost } = screenOf(read, { frame, pictureAt: address => { pictures.push(readPng(Buffer.from(address.split(',')[1]!, 'base64'))); return 'clay.png' } })
-  assert.deepEqual(nodesOf(screen).flatMap(node => (node.is === 'picture' ? [node.picture] : node.is === 'drawing' ? ['drawing'] : [])), ['clay.png', 'drawing'])
-  const [{ width, height, channels, data }] = pictures as [Pixels], at = (x: number, y: number) => [...data.subarray((y * width + x) * channels, (y * width + x + 1) * channels)]
-  assert.deepEqual([width, height, at(30, 60), at(120, 60), at(210, 60)], [240, 120, [176, 108, 52, 255], [0, 0, 0, 0], [176, 108, 52, 255]])
-  assert.deepEqual(lost.map(({ what }) => what.replace(/^\w+: /, '')), ['a drawing with a filter'])
+  assert.deepEqual(nodesOf(screen).flatMap(node => (node.is === 'picture' ? [[node.picture, node.fit]] : node.is === 'drawing' ? ['drawing'] : [])), [['clay.png', 'fill'], 'drawing', ['clay.png', 'fill']])
+  assert.equal(pictures.length, 2)
+  for (const { width, height, channels, data } of pictures) {
+    const at = (x: number, y: number) => [...data.subarray((y * width + x) * channels, (y * width + x + 1) * channels)]
+    assert.deepEqual([width, height, at(30, 60), at(120, 60), at(210, 60)], [240, 120, [176, 108, 52, 255], [0, 0, 0, 0], [176, 108, 52, 255]])
+  }
+  assert.deepEqual(lost.map(({ what }) => what.replace(/^\w+: /, '')), ['a drawing with a filter', 'a drawing with a pattern'])
 })
 
 test('a control keeps its name and its state, and words that nobody sees are said by what they are for or told of', { ...drawing, timeout: 60_000 }, async t => {

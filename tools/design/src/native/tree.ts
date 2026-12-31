@@ -6,7 +6,7 @@ import { few, type Loss, type Outcome } from '../loss.ts'
 import { around, lined, middle, taken, tenth } from './areas.ts'
 import { fieldOf, isField } from './fields.ts'
 import { columned } from './columns.ts'
-import { lying } from './drawings.ts'
+import { lyingAsPicture } from './drawings.ts'
 import { folded } from './fold.ts'
 import { liesIn, packingOf, tracksOf } from './grid.ts'
 import type { PictureAt } from './grounds.ts'
@@ -241,7 +241,7 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [], uses 
   }
   function innerOf(box: LayoutBox, inside: Area): Inner {
     const { tag, drawing, still, style, attributes } = box, display = displayOf(box)
-    if (drawing !== undefined && still !== undefined) { missAt(box)('a drawing with a filter', 'It is a picture here, since no toolkit has all that a filter does.', 'approximated'); return { is: 'picture', picture: pictureAt(still, 'drawing'), fit: lying(drawing).fit } }
+    if (drawing !== undefined && still !== undefined) { missAt(box)(`a drawing with a ${/<(mask|pattern|marker)\b/.exec(drawing)?.[1] ?? 'filter'}`, 'It is a picture here, since not every toolkit draws all of that.', 'approximated'); return { is: 'picture', picture: pictureAt(still, 'drawing'), fit: lyingAsPicture(drawing) } }
     if (drawing !== undefined) return { is: 'drawing', svg: drawing }
     if (tag === 'img') return { is: 'picture', picture: pictureAt(attributes['src'] ?? ''), fit: fitOf(style['object-fit']) }
     if (tag === 'input' && /^(submit|button|reset)$/.test(attributes['type'] ?? '')) return { ...wordsFrom([{ text: attributes['value'] ?? '', type: typeOf(style, undefined) }], box, 1, inside.w), down: 'center' } as Inner

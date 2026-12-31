@@ -152,12 +152,27 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
   const SVG = 'http://www.w3.org/2000/svg', NAMED = /url\(["']?#([^"')]+)["']?\)/g, bare = (value: string) => inHex(value).replace(/(?<=\d)px\b/g, '').replace(NAMED, 'url(#$1)')
   const isIn = (all: Element, id: string) => all.querySelector(`#${CSS.escape(id)}`)
   const within = (outer: Element, inner: readonly Node[], attributes: Style): Element => { const g = document.createElementNS(SVG, 'g'); for (const [name, value] of Object.entries(attributes)) g.setAttribute(name, value); g.append(...inner); outer.replaceWith(g); return g }
+  const linkOf = (e: Element): string => (e.getAttribute('href') ?? e.getAttribute('xlink:href') ?? '').slice(1)
+  /** What a drawing asks for by a name can be kept in another one of the page: a colour, a clip, a mask, an arrow. */
+  const brought = (svg: SVGSVGElement): boolean => {
+    const asked = new Set([...svg.querySelectorAll('*')].flatMap(e => { const s = getComputedStyle(e); return [...['fill', 'stroke', 'clip-path', 'filter', 'mask-image', 'marker-start', 'marker-mid', 'marker-end'].map(p => s.getPropertyValue(p)), e.getAttribute('mask') ?? ''].flatMap(value => [...value.matchAll(NAMED)].map(m => m[1]!)).concat(/^(pattern|.*Gradient)$/.test(e.localName) ? linkOf(e) : []) }))
+    const away = [...asked].flatMap(id => (!id || isIn(svg, id) ? [] : [document.getElementById(id)?.cloneNode(true) ?? []].flat()))
+    if (away.length) { const defs = document.createElementNS(SVG, 'defs'); defs.append(...away); svg.prepend(defs) }
+    return away.length > 0
+  }
   /** Hardly any toolkit knows how to draw something again that stands elsewhere, so it is written where it is seen. */
   const written = (svg: SVGSVGElement): void => {
-    const named = (use: SVGUseElement) => { const id = (use.getAttribute('href') ?? use.getAttribute('xlink:href') ?? '').slice(1); return id ? isIn(svg, id) ?? document.getElementById(id) : null }
-    for (let deep = 0; deep < 8 && svg.querySelector('use'); deep++) for (const use of svg.querySelectorAll('use')) {
-      const of = named(use), { x, y, width, height } = use, at = [x, y].map(n => n.baseVal.value), own = Object.fromEntries(use.getAttributeNames().filter(name => !/^(x|y|width|height|href|xlink:href)$/.test(name)).map(name => [name, use.getAttribute(name) ?? '']))
+    for (let deep = 0; deep < 16 && (svg.querySelector('use') || brought(svg)); deep++) for (const use of svg.querySelectorAll('use')) {
+      const id = linkOf(use), of = id ? isIn(svg, id) ?? document.getElementById(id) : null, { x, y, width, height } = use, at = [x, y].map(n => n.baseVal.value), own = Object.fromEntries(use.getAttributeNames().filter(name => !/^(x|y|width|height|href|xlink:href)$/.test(name)).map(name => [name, use.getAttribute(name) ?? '']))
       if (!of || of.contains(use)) { use.remove(); continue }
+      if (use.parentElement?.localName === 'clipPath') {
+        // Shapes cut something, and no group of them does.
+        const shape = of.cloneNode(true) as Element, turns = [own['transform'], at.some(Boolean) ? `translate(${at.join(' ')})` : undefined, shape.getAttribute('transform')].filter(Boolean)
+        for (const [name, value] of Object.entries(own)) if (!shape.hasAttribute(name)) shape.setAttribute(name, value)
+        if (turns.length) shape.setAttribute('transform', turns.join(' '))
+        use.replaceWith(shape)
+        continue
+      }
       let to = `translate(${at.join(' ')})`, what: readonly Node[] = [of.cloneNode(true)]
       if (of instanceof SVGSymbolElement || of instanceof SVGSVGElement) {
         const view = use.viewportElement as SVGSVGElement, all = view.viewBox.baseVal?.width ? view.viewBox.baseVal : view.getBoundingClientRect(), its = of.viewBox.baseVal
@@ -168,10 +183,6 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
       within(use, [], own).append(...(to === 'translate(0 0)' ? what : (() => { const g = document.createElementNS(SVG, 'g'); g.setAttribute('transform', to); g.append(...what); return [g] })()))
     }
     for (const use of svg.querySelectorAll('use')) use.remove()
-    // A colour or a mask can be kept in another drawing of the page.
-    const asked = new Set([...svg.querySelectorAll('*')].flatMap(e => { const s = getComputedStyle(e); return ['fill', 'stroke', 'clip-path', 'filter', 'mask-image'].map(p => s.getPropertyValue(p)).concat(e.getAttribute('mask') ?? '').flatMap(value => [...value.matchAll(NAMED)].map(m => m[1]!)) }))
-    const away = [...asked].flatMap(id => (isIn(svg, id) ? [] : [document.getElementById(id)?.cloneNode(true) ?? []].flat()))
-    if (away.length) { const defs = document.createElementNS(SVG, 'defs'); defs.append(...away); svg.prepend(defs) }
   }
   /** Every letter with its own place, so that whoever draws them knows nothing of anchors and spans. */
   const lettersIn = (words: SVGTextElement): readonly { readonly from: Element; readonly text: string; readonly x: readonly number[]; readonly y: readonly number[] }[] => {
@@ -214,7 +225,7 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
       const around = e.parentNode === twin ? undefined : getComputedStyle(e.parentElement!)
       paint(o, s, around)
       // A style sheet can ask for these as well, and does not go along.
-      for (const [name, is] of Object.entries({ 'filter': s.filter, 'clip-path': s.clipPath, 'mask': s.maskImage })) if (is !== 'none') o.setAttribute(name, inHex(is).replace(NAMED, 'url(#$1)'))
+      for (const [name, is] of Object.entries({ 'filter': s.filter, 'clip-path': s.clipPath, 'mask': s.maskImage, 'marker-start': s.markerStart, 'marker-mid': s.markerMid, 'marker-end': s.markerEnd })) if (is !== 'none') o.setAttribute(name, inHex(is).replace(NAMED, 'url(#$1)'))
       if (s.opacity !== '1') o.setAttribute('opacity', s.opacity)
       if (s.transform !== 'none' && !e.hasAttribute('transform')) o.setAttribute('transform', s.transform)
       if (/^stop$/.test(e.localName)) { const [ink, share] = inkOf(s.stopColor, s.stopOpacity); o.setAttribute('stop-color', ink); o.setAttribute('stop-opacity', share) }
@@ -234,10 +245,12 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
     for (const e of copy.querySelectorAll('[id]')) if (!asked.has(e.id)) { if (e.parentElement?.localName === 'defs' && ![...e.querySelectorAll('[id]')].some(k => asked.has(k.id))) e.remove(); else e.removeAttribute('id') }
     for (const e of copy.querySelectorAll('defs, symbol, metadata')) if (e.localName !== 'defs' || !e.childElementCount) e.remove()
     twin.remove()
-    const { width, height } = svg.getBoundingClientRect()
-    if (!copy.hasAttribute('viewBox')) copy.setAttribute('viewBox', `0 0 ${hundredth(width)} ${hundredth(height)}`)
-    copy.setAttribute('width', `${hundredth(width)}`)
-    copy.setAttribute('height', `${hundredth(height)}`)
+    // The room between it and its own edge is no part of the drawing.
+    const all = svg.getBoundingClientRect(), s = getComputedStyle(svg), taken = (side: string) => parseFloat(s.getPropertyValue(`padding-${side}`)) + parseFloat(s.getPropertyValue(`border-${side}-width`))
+    const width = `${hundredth(Math.max(0, all.width - taken('left') - taken('right')))}`, height = `${hundredth(Math.max(0, all.height - taken('top') - taken('bottom')))}`
+    if (!copy.hasAttribute('viewBox')) copy.setAttribute('viewBox', `0 0 ${width} ${height}`)
+    copy.setAttribute('width', width)
+    copy.setAttribute('height', height)
     return new XMLSerializer().serializeToString(copy)
   }
 

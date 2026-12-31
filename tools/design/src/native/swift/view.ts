@@ -150,7 +150,9 @@ function writing({ names: { ink, face, drawing, picture, tells }, measures: { st
         width.is === 'part' && `width: ${partOf(width, apart.left + apart.right)}`, height.is === 'part' && `height: ${partOf(height, apart.top + apart.bottom)}`,
       ]), viewOf(whole, 'free', 'start')), paddingOf({ top: edge('top'), right: edge('right'), bottom: edge('bottom'), left: edge('left') })))
     }
-    return block(`.${where}(alignment: ${corner(left ? 'start' : 'end', top ? 'start' : 'end')})`, changed(viewOf(node, 'free', 'start'), paddingOf({ top: px(top), right: px(right), bottom: px(bottom), left: px(left) })))
+    // Less room than none is none, so what ends further out than it is long is moved there.
+    const beyond = (end: Inset | undefined, long: number) => (px(end) < -long ? px(end) : 0), x = left ? 0 : beyond(right, node.at?.w ?? 0), y = top ? 0 : beyond(bottom, node.at?.h ?? 0)
+    return block(`.${where}(alignment: ${corner(left ? 'start' : 'end', top ? 'start' : 'end')})`, changed(viewOf(node, 'free', 'start'), [...paddingOf({ top: px(top), right: px(right) - x, bottom: px(bottom) - y, left: px(left) }), ...(x || y ? [call('.offset', [x !== 0 && `x: ${number(-x)}`, y !== 0 && `y: ${number(-y)}`])] : [])]))
   }
 
   /** It is only as high as what it holds in a row or a cell that is higher, where nobody sees that. */

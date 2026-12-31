@@ -11,9 +11,14 @@ const FOR_A_FILE = /^[a-z][a-z\d]{0,39}$/i
 const ENDS = { Min: 'start', Mid: 'center', Max: 'end' } as const
 type Side = keyof typeof ENDS
 /** How a drawing lies in a room of another shape, as it says itself. */
-export function lying(svg: string): { readonly fit: Exclude<Fit, 'none'>; readonly x: End; readonly y: End } {
+function lying(svg: string): { readonly fit: Exclude<Fit, 'none'>; readonly x: End; readonly y: End } {
   const said = /^<svg\b[^>]*?\spreserveAspectRatio="\s*([^"]*)"/.exec(svg)?.[1] ?? '', [, x = 'Mid', y = 'Mid'] = /^x(Min|Mid|Max)Y(Min|Mid|Max)/.exec(said) ?? []
   return { fit: said.startsWith('none') ? 'fill' : /\bslice\b/.test(said) ? 'cover' : 'contain', x: ENDS[x as Side], y: ENDS[y as Side] }
+}
+/** The same for a picture of the drawing. In a room of its own shape it fills all of that: a phone that has the room a third of a px lower would show a low and wide one narrower as well. */
+export function lyingAsPicture(svg: string): Exclude<Fit, 'none'> {
+  const root = /^<svg\b[^>]*>/.exec(svg)?.[0] ?? '', side = (name: string) => Number(new RegExp(`\\s${name}="([\\d.]+)"`).exec(root)?.[1]), [, , across = NaN, down = NaN] = (/\sviewBox="([^"]*)"/.exec(root)?.[1] ?? '').trim().split(/[\s,]+/).map(Number)
+  return Math.abs((side('width') * down) / (side('height') * across) - 1) < 0.01 ? 'fill' : lying(svg).fit
 }
 export interface Drawings {
   readonly nameOf: (one: Pick<Drawing, 'svg' | 'called' | 'means'>) => string

@@ -132,20 +132,18 @@ struct Tick: ToggleStyle {
   func makeBody(configuration: Configuration) -> some View {
     let isOn = configuration.isOn, rim = isOn ? tint : Color(white: 118 / 255)
     Canvas { context, _ in
-      func room(_ inset: CGFloat) -> CGRect { CGRect(x: inset, y: inset, width: 13 - 2 * inset, height: 13 - 2 * inset) }
-      context.scaleBy(x: side / 13, y: side / 13)
+      func room(_ inset: CGFloat) -> CGRect { CGRect(x: inset, y: inset, width: side - 2 * inset, height: side - 2 * inset) }
       if isRound {
-        context.fill(Path(ellipseIn: room(0)), with: .color(.white))
+        context.fill(Path(ellipseIn: room(0.2)), with: .color(.white))
         context.stroke(Path(ellipseIn: room(0.5)), with: .color(rim), lineWidth: 1)
-        if isOn { context.fill(Path(ellipseIn: room(2.5)), with: .color(tint)) }
+        if isOn { context.fill(Path(ellipseIn: room(0.2 * side)), with: .color(tint)) }
+      } else if isOn {
+        context.fill(Path(roundedRect: room(0), cornerRadius: 2), with: .color(tint))
+        let hook = Path { $0.addLines([CGPoint(x: 0.2 * side, y: 0.5 * side), CGPoint(x: 0.4 * side, y: 0.7 * side), CGPoint(x: 0.8 * side, y: 0.2 * side)]) }
+        context.stroke(hook, with: .color(.white), lineWidth: 0.16 * side)
       } else {
-        context.fill(Path(roundedRect: room(0), cornerRadius: 2), with: .color(rim))
-        if isOn {
-          let hook = Path { $0.addLines([CGPoint(x: 2.9, y: 6.7), CGPoint(x: 5.4, y: 9.2), CGPoint(x: 10.2, y: 3.8)]) }
-          context.stroke(hook, with: .color(.white), lineWidth: 1.9)
-        } else {
-          context.fill(Path(roundedRect: room(1), cornerRadius: 1), with: .color(.white))
-        }
+        context.fill(Path(roundedRect: room(0.2), cornerRadius: 2), with: .color(.white))
+        context.stroke(Path(roundedRect: room(0.5), cornerRadius: 2), with: .color(rim), lineWidth: 1)
       }
     }
     .frame(width: side, height: side)

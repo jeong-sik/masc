@@ -121,11 +121,19 @@ let publish ~placement ~base_path ~redaction (files : Process_output_capture.fil
         in
         let stdout = redact_file stdout_path stdout_bytes in
         let stderr = redact_file stderr_path stderr_bytes in
-        let combined = temporary_file (fun write ->
-          copy_chunks stdout write;
-          copy_chunks stderr write)
+        let stdout_size = (Unix.stat stdout).st_size in
+        let stderr_size = (Unix.stat stderr).st_size in
+        let combined, total_bytes =
+          if stderr_size = 0 then stdout, stdout_size
+          else if stdout_size = 0 then stderr, stderr_size
+          else
+            let path =
+              temporary_file (fun write ->
+                copy_chunks stdout write;
+                copy_chunks stderr write)
+            in
+            path, (Unix.stat path).st_size
         in
-        let total_bytes = (Unix.stat combined).st_size in
         (* A process writes bytes, whereas a JSON string carries Unicode.
            Preserve malformed text/binary output in the same durable artifacts
            as oversized output instead of corrupting the tool result and trace. *)
@@ -146,11 +154,24 @@ let publish ~placement ~base_path ~redaction (files : Process_output_capture.fil
             let store_file path =
               Tool_blob_store.put_file_durable_blocking store ~path ~mime:"text/plain"
             in
+            let output_ref, stdout_ref, stderr_ref =
+              if stdout_size = 0 && stderr_size = 0 then
+                let empty = store_file stdout in
+                empty, empty, empty
+              else if stderr_size = 0 then
+                let out = store_file stdout in
+                out, out, store_file stderr
+              else if stdout_size = 0 then
+                let out = store_file stderr in
+                out, store_file stdout, out
+              else
+                store_file combined, store_file stdout, store_file stderr
+            in
             ( Stored_as_artifacts
             , stream_artifact_fields
-                ~output:(store_file combined)
-                ~stdout:(store_file stdout)
-                ~stderr:(store_file stderr) )
+                ~output:output_ref
+                ~stdout:stdout_ref
+                ~stderr:stderr_ref )
         in
         Ok
           { fields = ("output_completeness", `String "complete") :: fields

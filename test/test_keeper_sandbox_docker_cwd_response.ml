@@ -274,6 +274,38 @@ let test_prompt_keeps_caller_owned_workspace_generation () =
       check bool "prompt does not resolve a second workspace generation" false
         (Astring.String.is_infix ~affix:divergent_root prompt))
 
+let test_resolved_location_omits_null_repo_fields () =
+  let base = temp_dir "shell_docker_cwd_repo_fields_" in
+  Fun.protect
+    ~finally:(fun () -> Fs_compat.remove_tree base)
+    (fun () ->
+      let config = Workspace.default_config base in
+      let meta = make_docker_meta ~name:"repo-fields-pin" in
+      let host_root = Keeper_sandbox.host_root_abs_of_meta ~config meta in
+      let visible_root = Keeper_sandbox.container_root meta.name in
+      let fields_of cwd =
+        match
+          Keeper_sandbox_repo_path.execution_location_json
+            ~remote_workspace_root:None ~config ~meta ~args:(`Assoc []) ~cwd
+        with
+        | `Assoc fields -> fields
+        | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+          fail "execution_location must be a JSON object"
+      in
+      let at_root = fields_of host_root in
+      check bool "playground root omits repo_name key" false
+        (List.mem_assoc "repo_name" at_root);
+      check bool "playground root omits repo_root key" false
+        (List.mem_assoc "repo_root" at_root);
+      check bool "playground root keeps scope" true
+        (List.assoc_opt "scope" at_root = Some (`String "playground_root"));
+      let in_repo = fields_of (Filename.concat host_root "repos/masc/lib") in
+      check bool "repo subpath includes repo_name" true
+        (List.assoc_opt "repo_name" in_repo = Some (`String "masc"));
+      check bool "repo subpath includes projected repo_root" true
+        (List.assoc_opt "repo_root" in_repo
+         = Some (`String (Filename.concat visible_root "repos/masc"))))
+
 let () =
   run "keeper_sandbox_docker_cwd_response"
     [
@@ -282,6 +314,9 @@ let () =
           test_case
             "an unresolved SSH location has no cwd"
             `Quick test_unresolved_ssh_location_is_unavailable
+        ; test_case
+            "resolved location omits null repo fields outside repositories"
+            `Quick test_resolved_location_omits_null_repo_fields
         ; test_case
             "typed Execute Docker cwd response does not leak host"
             `Quick test_typed_execute_response_cwd_uses_container_path

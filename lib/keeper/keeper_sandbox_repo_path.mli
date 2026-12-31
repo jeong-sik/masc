@@ -22,7 +22,9 @@ val execution_location_json :
     ([playground_root], [playground_subpath], [repo_root], [repo_subpath])
     or outside it ([outside_playground]). [relative_cwd] is relative to
     [playground_root] for playground scopes and [null] when the cwd is outside
-    the playground. Docker host-only absolute paths are projected into the
+    the playground. [repo_name] and [repo_root] are included for [repo_root]
+    and [repo_subpath] scopes and omitted when the cwd is not inside a
+    repository. Docker host-only absolute paths are projected into the
     mounted sandbox namespace or returned as [null]; paths of a tree the
     endpoint owns use the namespace the command runs in: the SSH endpoint's
     or the microVM guest's Keeper root. [remote_workspace_root] comes from

@@ -18,6 +18,8 @@ type ran =
   ; elapsed_ms : int
   ; observed : Keeper_tool_execute_receipts.command_observation
         (** How far this dispatch got. *)
+  ; shim_route : Keeper_tool_execute_receipts.shim_route
+        (** Whether this dispatch's route runs through [masc-exec-shim]. *)
   ; receipts : Keeper_sandbox_remote.execution_observation list
         (** Every report of the call, an earlier Observe attempt's included. *)
   ; exit : Keeper_tool_execute_exit_report.t

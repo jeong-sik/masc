@@ -329,6 +329,46 @@ let test_two_streams_keep_their_own_previews () =
   Alcotest.(check bool) "stderr keeps its preview" true
     (String.length (preview_of "stderr_artifact" fields) > 0)
 
+let test_stderr_only_large_output_shares_output_blob () =
+  let body = payload 40_000 in
+  with_process_output ~stdout:"" ~stderr:body
+    (fun ~base_path ~redaction ~stdout_path:_ ~stderr_path:_ files ->
+      match Publish.publish
+              ~placement:(Publish.Inline_when_at_most (lane_ceiling claude_lane))
+              ~base_path ~redaction files with
+      | Error error -> Alcotest.fail (Publish.error_to_string error)
+      | Ok publication ->
+        let fields = publication.Publish.fields in
+        Alcotest.(check bool) "output keeps its preview" true
+          (String.length (preview_of "output_artifact" fields) > 0);
+        Alcotest.(check string) "stderr has the output's address"
+          (sha256_of "output_artifact" fields) (sha256_of "stderr_artifact" fields);
+        Alcotest.(check string) "stderr does not repeat the preview" ""
+          (preview_of "stderr_artifact" fields);
+        Alcotest.(check string) "stored output matches stderr bytes" body
+          (blob_bytes ~base_path "output_artifact" fields);
+        Alcotest.(check string) "stored stdout is empty" ""
+          (blob_bytes ~base_path "stdout_artifact" fields);
+        publication.release_sources ())
+
+let test_empty_streams_stored_share_empty_blob () =
+  with_process_output ~stdout:"" ~stderr:""
+    (fun ~base_path ~redaction ~stdout_path:_ ~stderr_path:_ files ->
+      match Publish.publish ~placement:Publish.Stored ~base_path ~redaction files with
+      | Error error -> Alcotest.fail (Publish.error_to_string error)
+      | Ok publication ->
+        let fields = publication.Publish.fields in
+        let out_sha = sha256_of "output_artifact" fields in
+        Alcotest.(check string) "stdout shares empty blob digest" out_sha
+          (sha256_of "stdout_artifact" fields);
+        Alcotest.(check string) "stderr shares empty blob digest" out_sha
+          (sha256_of "stderr_artifact" fields);
+        Alcotest.(check string) "empty output preview is empty" ""
+          (preview_of "output_artifact" fields);
+        Alcotest.(check string) "empty output blob holds zero bytes" ""
+          (blob_bytes ~base_path "output_artifact" fields);
+        publication.release_sources ())
+
 let test_narrow_lanes_still_store_20000_bytes () =
   List.iter
     (fun (name, lane) ->
@@ -446,6 +486,10 @@ let () =
           test_claude_lane_stores_40000_bytes_byte_identical
       ; Alcotest.test_case "a stream equal to the output carries no second preview" `Quick
           test_a_stream_equal_to_the_output_carries_no_second_preview
+      ; Alcotest.test_case "stderr-only large output shares the output blob" `Quick
+          test_stderr_only_large_output_shares_output_blob
+      ; Alcotest.test_case "empty streams stored share the empty blob" `Quick
+          test_empty_streams_stored_share_empty_blob
       ; Alcotest.test_case "two streams keep their own previews" `Quick
           test_two_streams_keep_their_own_previews
       ; Alcotest.test_case "the Codex lane still stores 20,000 bytes" `Quick

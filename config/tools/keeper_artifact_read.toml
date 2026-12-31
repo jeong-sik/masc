@@ -30,8 +30,8 @@ keeper_artifact_draft with action=published and artifact_id, as supplied in \
 read_latest on a publication or search result. A stored result is never put back into \
 model history whole; a large reply shows only its beginning. A result that repeats an \
 earlier result of the same turn byte for byte may arrive as one line, \
-[masc:same-result first_tool_use_id="..." bytes=N sha256=...]: the stored bytes you \
-asked for are identical to that first result."""
+[masc:same-result first_tool_use_id="..." bytes=N sha256=...]: this answer is \
+identical to that first result."""
 
 # A read whose text equals an earlier read of the same turn goes to the
 # provider as a pointer to that turn's first result (RFC-0510 D6). Stored

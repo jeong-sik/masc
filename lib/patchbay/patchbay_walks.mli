@@ -22,6 +22,13 @@ type walk = {
           reviewer the patch does not declare ([Review_missing]), and holds
           the reviewer to [Reviewer_has_review], [Reviewer_sends_outside]
           and [Reviewer_wired]. *)
+  sites : Url_host.t list;
+      (** The hosts [browser_look] may open, in the order declared, each
+          once. The law refuses a walk that holds the tool and names none
+          ([Sites_missing]). *)
+  runtime : string option;
+      (** The model order the walk runs on, by the name a Keeper is assigned
+          one. A walk without the key runs on its host's. *)
   instructions : string;
 }
 
@@ -41,14 +48,18 @@ val all_tool_names : string list
 (** Every name a [tools] entry may hold: {!walk_tool_name} of each tool the
     laws list. *)
 
+val site_tool_names : string list
+(** Those of {!all_tool_names} that open only the [sites] of their walk, and so
+    need at least one ({!Patch_walk_laws.opens_sites}). *)
+
 val all_memory_names : string list
 (** Every value the [memory] key may take: {!memory_name} of each mode. *)
 
 (** Why one [[[walks]]] table was refused. *)
 type parse_error =
   | Unknown_key of string
-      (** Not [id], [keeper], [tools], [memory], [review] or
-          [instructions]. *)
+      (** Not [id], [keeper], [tools], [memory], [review], [sites],
+          [runtime] or [instructions]. *)
   | Duplicate_key of string
   | Missing_id
   | Missing_keeper
@@ -64,17 +75,21 @@ type parse_error =
   | Unknown_memory of string  (** Not ["none"] or ["digest"]. *)
   | Invalid_review of string
       (** {!Patchbay_first_class.validate_slug}'s reason. *)
+  | Invalid_site of string  (** {!Url_host.of_name}'s reason. *)
+  | Duplicate_site of string
+  | Empty_runtime
 
 val parse_error_to_string : parse_error -> string
 
 val parse_walk : (string * Otoml.t) list -> (walk, parse_error) result
 (** One [[[walks]]] table, from the key-value pairs of the table. [id] and
     [keeper] are required; [tools] defaults to none, [memory] to ["none"],
-    [review] to no reviewer and [instructions] to the empty string. *)
+    [review] to no reviewer, [sites] to none, [runtime] to the host's own and
+    [instructions] to the empty string. *)
 
 val to_toml : quote:(string -> string) -> walk -> string
 (** One [[[walks]]] table, led by a blank line: every key but [review],
-    which is written only for a walk that names a reviewer. [quote] makes a
+    [sites] and [runtime], which are written only for a walk that has them. [quote] makes a
     TOML basic string of its argument. {!parse_walk} reads the table back to
     the same walk. *)
 

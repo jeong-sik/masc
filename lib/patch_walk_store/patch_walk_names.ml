@@ -2,6 +2,7 @@ module L = Patch_walk_laws
 
 let walk_tool_name = function
   | L.Web_search -> "masc_web_search"
+  | L.Browser_look -> "browser_look"
 
 (* Read back through the laws' list of tools, so a tool the laws add is
    readable as soon as it has a name. *)

@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<6227991dad511187623fb2b9cb3f7c44>>
- * @relayHash c979b7106256ae9c3c606fa839d88d1b
+ * @generated SignedSource<<9af28b3dc39582f8a7f3f8aa99776d03>>
+ * @relayHash a1042d33505c74f799fc579173d9b643
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 11f336bc276ac7c2f5085afdf3daa15de87fe259c8a834da5fc05931434494e4
+// @relayRequestID 0ecb4e1c3a0018a47433dc4df02c287388c2498925bde41a826bbcf9d1499491
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -139,6 +139,7 @@ export type PatchbayRelayQuery$data = {
     }>;
     readonly walkHostKeeperNames: ReadonlyArray<string>;
     readonly walkMemoryNames: ReadonlyArray<string>;
+    readonly walkSiteToolNames: ReadonlyArray<string>;
     readonly walkToolNames: ReadonlyArray<string>;
   };
 };
@@ -953,6 +954,20 @@ v34 = [
         "storageKey": null
       },
       (v31/*:: as any*/),
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "sites",
+        "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "runtime",
+        "storageKey": null
+      },
       (v3/*:: as any*/)
     ],
     "storageKey": null
@@ -1506,17 +1521,24 @@ v57 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "walkMemoryNames",
+  "name": "walkSiteToolNames",
   "storageKey": null
 },
 v58 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "walkHostKeeperNames",
+  "name": "walkMemoryNames",
   "storageKey": null
 },
 v59 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "walkHostKeeperNames",
+  "storageKey": null
+},
+v60 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
@@ -1609,7 +1631,8 @@ return {
           (v56/*:: as any*/),
           (v57/*:: as any*/),
           (v58/*:: as any*/),
-          (v59/*:: as any*/)
+          (v59/*:: as any*/),
+          (v60/*:: as any*/)
         ],
         "storageKey": null
       }
@@ -1694,23 +1717,24 @@ return {
           (v56/*:: as any*/),
           (v57/*:: as any*/),
           (v58/*:: as any*/),
-          (v59/*:: as any*/)
+          (v59/*:: as any*/),
+          (v60/*:: as any*/)
         ],
         "storageKey": null
       }
     ]
   },
   "params": {
-    "cacheID": "c979b7106256ae9c3c606fa839d88d1b",
-    "id": "11f336bc276ac7c2f5085afdf3daa15de87fe259c8a834da5fc05931434494e4",
+    "cacheID": "a1042d33505c74f799fc579173d9b643",
+    "id": "0ecb4e1c3a0018a47433dc4df02c287388c2498925bde41a826bbcf9d1499491",
     "metadata": {},
     "name": "PatchbayRelayQuery",
     "operationKind": "query",
-    "text": "query PatchbayRelayQuery {\n  patchbay {\n    groups {\n      ...PatchbayRelayGroup_group\n    }\n    refusedGroups {\n      idOrFile\n      reason\n      detail\n    }\n    unresolvedKeepers {\n      keeperName\n      rawGroup\n      status\n      detail\n    }\n    patches {\n      ...PatchbayRelayPatch_patch\n    }\n    refusedPatches {\n      idOrFile\n      reason\n      detail\n    }\n    shutGuestPaths {\n      keeperName\n      reason\n      patchId\n    }\n    templates {\n      templateId\n      patch {\n        ...PatchbayRelayPatch_patch\n      }\n      groups {\n        id\n        name\n        description\n        instructions\n        goals\n        requiredIdentities\n        checks {\n          name\n          runner\n          harnessSha256\n          timeoutSec\n          argv\n          steps\n        }\n      }\n      card {\n        order\n        category\n        shortLabel\n        summary\n        outputBinding\n      }\n    }\n    refusedTemplates {\n      idOrFile\n      reason\n      detail\n    }\n    availableTools {\n      toolName\n      category\n      outPorts\n    }\n    availableAddons {\n      runId\n      installationId\n      enabled\n      title\n      outputs\n      actions\n      inPorts\n      outPorts\n      outJacks {\n        jack\n        produced\n      }\n    }\n    outJacks {\n      jack\n      produced\n      exampleInput\n      signalCases {\n        canNameActor\n        filters\n        references\n      }\n    }\n    localSignals {\n      output\n      signalCases {\n        canNameActor\n        filters\n        references\n      }\n    }\n    goalThroughput {\n      linkedGoalIds\n    }\n    passageRecord {\n      readError\n      unreadQueues\n      oldestAt\n      unreadableLineCount\n    }\n    configuredKeeperNames\n    outsideTextWriters\n    outsideTextEffects\n    outsideTextReadable\n    outsideTextProblems\n    walkToolNames\n    walkMemoryNames\n    walkHostKeeperNames\n    aiCoverAvailable\n  }\n}\n\nfragment PatchbayRelayGroup_group on PatchbayGroup {\n  id\n  name\n  description\n  instructions\n  goals\n  requiredIdentities\n  members {\n    name\n    status\n  }\n  outJacks {\n    jack\n    produced\n  }\n  checks {\n    name\n    runner\n    harnessSha256\n    timeoutSec\n    argv\n    steps\n  }\n  checkRuns {\n    __typename\n    ... on PatchbayCheckRunsListing {\n      unreadableRows\n      endVerified\n      runs {\n        id\n        check\n        keeper\n        task\n        runner\n        artifacts\n        startedAt\n        timeoutSec\n        status {\n          __typename\n          ... on PatchbayCheckRunRunning {\n            stopRequestedBy\n          }\n          ... on PatchbayCheckRunEnded {\n            endedAt\n            ending\n            failedSteps\n            progress\n            sentence\n          }\n        }\n      }\n    }\n    ... on PatchbayCheckRunsUnavailable {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  revision\n  name\n  description\n  enabled\n  authority {\n    __typename\n    editable\n    deletable\n    ... on PatchbayOwnedPatch {\n      owner\n      mine\n    }\n  }\n  archetype\n  cover\n  mounted\n  bays {\n    bayId\n    title\n    modules\n  }\n  layout {\n    bays {\n      index\n      bayId\n      title\n      pinned\n      modules {\n        address\n        kind\n        slotIndex\n      }\n    }\n    cables {\n      cableId\n      geometry\n      fromBay\n      fromSlot\n      toBay\n      toSlot\n    }\n  }\n  toml\n  utilities {\n    id\n    kind\n    panelPreset\n    minAnswered\n    modelSeat {\n      order\n      instructions\n      webTools\n      maxOutputTokens\n      timeoutS\n    }\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n  }\n  outsideText {\n    keeper\n    writers\n    ask\n  }\n  walks {\n    id\n    keeper\n    tools\n    memory\n    review\n    instructions\n  }\n  judges {\n    id\n    order\n    instructions\n  }\n  cables {\n    id\n    fromJack\n    fromJackProduced\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    members\n    review\n    judge\n    lastSubjectKey\n    lastFiredAt\n    passage {\n      undelivered {\n        reason\n        lastAt\n      }\n      recentDeliveries {\n        startsAt\n        deliveredCount\n      }\n      waiting {\n        rowCount\n        oldestAt\n        turns {\n          keeperName\n          startedAt\n        }\n      }\n    }\n  }\n  selfRunningLoop {\n    patchId\n    cableId\n    keeperName\n  }\n}\n"
+    "text": "query PatchbayRelayQuery {\n  patchbay {\n    groups {\n      ...PatchbayRelayGroup_group\n    }\n    refusedGroups {\n      idOrFile\n      reason\n      detail\n    }\n    unresolvedKeepers {\n      keeperName\n      rawGroup\n      status\n      detail\n    }\n    patches {\n      ...PatchbayRelayPatch_patch\n    }\n    refusedPatches {\n      idOrFile\n      reason\n      detail\n    }\n    shutGuestPaths {\n      keeperName\n      reason\n      patchId\n    }\n    templates {\n      templateId\n      patch {\n        ...PatchbayRelayPatch_patch\n      }\n      groups {\n        id\n        name\n        description\n        instructions\n        goals\n        requiredIdentities\n        checks {\n          name\n          runner\n          harnessSha256\n          timeoutSec\n          argv\n          steps\n        }\n      }\n      card {\n        order\n        category\n        shortLabel\n        summary\n        outputBinding\n      }\n    }\n    refusedTemplates {\n      idOrFile\n      reason\n      detail\n    }\n    availableTools {\n      toolName\n      category\n      outPorts\n    }\n    availableAddons {\n      runId\n      installationId\n      enabled\n      title\n      outputs\n      actions\n      inPorts\n      outPorts\n      outJacks {\n        jack\n        produced\n      }\n    }\n    outJacks {\n      jack\n      produced\n      exampleInput\n      signalCases {\n        canNameActor\n        filters\n        references\n      }\n    }\n    localSignals {\n      output\n      signalCases {\n        canNameActor\n        filters\n        references\n      }\n    }\n    goalThroughput {\n      linkedGoalIds\n    }\n    passageRecord {\n      readError\n      unreadQueues\n      oldestAt\n      unreadableLineCount\n    }\n    configuredKeeperNames\n    outsideTextWriters\n    outsideTextEffects\n    outsideTextReadable\n    outsideTextProblems\n    walkToolNames\n    walkSiteToolNames\n    walkMemoryNames\n    walkHostKeeperNames\n    aiCoverAvailable\n  }\n}\n\nfragment PatchbayRelayGroup_group on PatchbayGroup {\n  id\n  name\n  description\n  instructions\n  goals\n  requiredIdentities\n  members {\n    name\n    status\n  }\n  outJacks {\n    jack\n    produced\n  }\n  checks {\n    name\n    runner\n    harnessSha256\n    timeoutSec\n    argv\n    steps\n  }\n  checkRuns {\n    __typename\n    ... on PatchbayCheckRunsListing {\n      unreadableRows\n      endVerified\n      runs {\n        id\n        check\n        keeper\n        task\n        runner\n        artifacts\n        startedAt\n        timeoutSec\n        status {\n          __typename\n          ... on PatchbayCheckRunRunning {\n            stopRequestedBy\n          }\n          ... on PatchbayCheckRunEnded {\n            endedAt\n            ending\n            failedSteps\n            progress\n            sentence\n          }\n        }\n      }\n    }\n    ... on PatchbayCheckRunsUnavailable {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  revision\n  name\n  description\n  enabled\n  authority {\n    __typename\n    editable\n    deletable\n    ... on PatchbayOwnedPatch {\n      owner\n      mine\n    }\n  }\n  archetype\n  cover\n  mounted\n  bays {\n    bayId\n    title\n    modules\n  }\n  layout {\n    bays {\n      index\n      bayId\n      title\n      pinned\n      modules {\n        address\n        kind\n        slotIndex\n      }\n    }\n    cables {\n      cableId\n      geometry\n      fromBay\n      fromSlot\n      toBay\n      toSlot\n    }\n  }\n  toml\n  utilities {\n    id\n    kind\n    panelPreset\n    minAnswered\n    modelSeat {\n      order\n      instructions\n      webTools\n      maxOutputTokens\n      timeoutS\n    }\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n  }\n  outsideText {\n    keeper\n    writers\n    ask\n  }\n  walks {\n    id\n    keeper\n    tools\n    memory\n    review\n    sites\n    runtime\n    instructions\n  }\n  judges {\n    id\n    order\n    instructions\n  }\n  cables {\n    id\n    fromJack\n    fromJackProduced\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    members\n    review\n    judge\n    lastSubjectKey\n    lastFiredAt\n    passage {\n      undelivered {\n        reason\n        lastAt\n      }\n      recentDeliveries {\n        startsAt\n        deliveredCount\n      }\n      waiting {\n        rowCount\n        oldestAt\n        turns {\n          keeperName\n          startedAt\n        }\n      }\n    }\n  }\n  selfRunningLoop {\n    patchId\n    cableId\n    keeperName\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "97ff72992a452527f7b7af05d962ed86";
+(node as any).hash = "ea6d45c8a8878eb3ef833c3cde0a8143";
 
 export default node;

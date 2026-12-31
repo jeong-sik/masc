@@ -9,6 +9,8 @@ type walk_law =
   | Law_reviewer_has_review
   | Law_reviewer_sends_outside
   | Law_reviewer_wired
+  | Law_private_answer_elsewhere
+  | Law_sites_missing
   | Law_unknown_walk
   | Law_connector_message_elsewhere
   | Law_connector_turn_other_input

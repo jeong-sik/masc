@@ -20,7 +20,7 @@ let hook_contract () =
     ignore (ok (Hooks.before_call hooks input));
     ignore (ok (W.verb_of_json ~route:(B.Live_route (Some client_id))
       (Yojson.Safe.Util.member "command" input))))
-    [B.Page_read {tab_id=Some 7;max_chars=Some 12000};Page_document {tab_id=7};hover];
+    [B.Page_read {tab_id=Some 7;max_chars=Some 12000;links=false};Page_document {tab_id=7};hover];
   let closed_extra=match arguments hover with
     | `Assoc fields -> `Assoc (("actor",`String "forged")::fields) | _ -> assert false in
   check bool "selected input hook rejects undeclared identity" true
@@ -135,7 +135,7 @@ let scenario () = Eio_main.run (fun env ->
     let anonymous=invoke ~owner ~principal:Context.Anonymous (arguments hover) in
     check (option bool) "direct model call cannot impersonate host" (Some true) anonymous.is_error;
     let unnamed=invoke ~owner ~principal:(Context.Keeper "browser-tester")
-      (`Assoc ["lane",`String "live";"command",B.verb_json (B.Page_act (B.Action.Open_tab "https://example.org/"))]) in
+      (`Assoc ["lane",`String "live";"command",B.verb_json (B.Page_act (B.Action.Open_tab {url="https://example.org/";reach=B.Action.Anywhere}))]) in
     check (option bool) "a live route names the client the host chose" (Some true) unnamed.is_error;
     let automatic=invoke ~owner ~principal:(Context.Keeper "browser-tester")
       (`Assoc ["command",B.verb_json B.Tabs_list]) in
@@ -192,7 +192,7 @@ let scenario () = Eio_main.run (fun env ->
     check bool "anonymous and partial calls have no hidden replay" true
       (match no_more with W.Poll_result {command=None;_} -> true | _ -> false);
     List.iter (fun (label,phase,expected_class,expected) ->
-      let read=B.Page_read {tab_id=Some 7;max_chars=Some 12000} in
+      let read=B.Page_read {tab_id=Some 7;max_chars=Some 12000;links=false} in
       let pending=Eio.Fiber.fork_promise ~sw (fun () ->
         invoke ~owner ~principal:(Context.Keeper "browser-tester") (arguments read)) in
       let issued=match send (W.Poll {client;window_sec=2.}) with

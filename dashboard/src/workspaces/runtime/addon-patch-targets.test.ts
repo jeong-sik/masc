@@ -45,12 +45,12 @@ const patch = doc({
   ...createEmptyPatch('inbox', '검토 흐름'), enabled: true, operatorAuthority: true,
   access: { editable: true, deletable: true, owner: null },
   mounted: ['group:review'], description: '함께 검토', cables: [primary, other],
-  walks: [{ id: 'read', keeper: 'lee', tools: [], memory: 'none', review: null, instructions: '검토' }],
+  walks: [{ id: 'read', keeper: 'lee', tools: [], memory: 'none', review: null, sites: [], runtime: null, instructions: '검토' }],
 })
 const snapshot: PatchbaySnapshot = {
   groups: [{ id: 'review', name: '검토팀', description: '', instructions: '', goals: [], requiredIdentities: [],
     members: [{ name: 'kim', status: 'IDLE' }], outJacks: [], checks: [], checkRuns: null }],
-  walkVocabulary: { tools: [], memories: [], hostKeepers: ['lee', 'kim'] },
+  walkVocabulary: { tools: [], siteTools: [], memories: [], hostKeepers: ['lee', 'kim'] },
   configuredKeeperNames: ['lee', 'kim'], patches: [patch, doc({ ...patch, id: 'away', name: '다른 설치', cables: [other] })],
   availableAddons: [{
     installationId: 'atlas', runId: 'desk', enabled: true, outputs: ['draft', 'filed', 'quiet', 'judgment'],
@@ -204,7 +204,7 @@ it('offers only verified operator Keepers for a new shared patch and counts admi
   const group = snapshot.groups[0]!
   const person = { name: 'lee', status: 'IDLE' as const }
   const t = setup({ ...snapshot, patches: [],
-    walkVocabulary: { tools: [], memories: [], hostKeepers: ['kim'] },
+    walkVocabulary: { tools: [], siteTools: [], memories: [], hostKeepers: ['kim'] },
     groups: [{ ...group, members: [...group.members, person] }, { ...group, id: 'private', name: '기타', members: [person] }],
   })
   await t.open()
@@ -510,7 +510,7 @@ it.each(['member', 'group', 'output', 'installation'] as const)('marks an acknow
     const next = { ...current, patches: [candidate] }
     switch (drift) {
       case 'member':
-        t.loadSnapshot.mockResolvedValue(ok({ ...next, walkVocabulary: { tools: [], memories: [], hostKeepers: ['kim'] } }))
+        t.loadSnapshot.mockResolvedValue(ok({ ...next, walkVocabulary: { tools: [], siteTools: [], memories: [], hostKeepers: ['kim'] } }))
         break
       case 'group':
         t.loadSnapshot.mockResolvedValue(ok({ ...next, groups: [{ ...snapshot.groups[0]!, members: [] }] }))

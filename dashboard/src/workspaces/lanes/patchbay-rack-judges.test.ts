@@ -216,7 +216,7 @@ describe('the model graph of a patch', () => {
       bays: [mixed, kept],
       utilities: [...ordinary.utilities, ...peerSeats],
       cables: [...ordinary.cables, ...peerCables],
-      walks: [{ id: preset, keeper: 'b-1', tools: [], memory: 'digest', review: null, instructions: 'Check changes.' }],
+      walks: [{ id: preset, keeper: 'b-1', tools: [], memory: 'digest', review: null, sites: [], runtime: null, instructions: 'Check changes.' }],
       judges: [{ id: 'post-check', order: null, instructions: 'Check the post.' }],
       outsideText: [{ keeper: 'b-1', writers: ['guest'], ask: ['runs_code'] }],
     }

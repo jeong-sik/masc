@@ -93,7 +93,7 @@ export class Host {
   #heard(method: string, params: Fields): void {
     const info = params['targetInfo'] as { targetId: string; type: string; url: string; title: string; openerId?: string } | undefined
     if (method === 'Target.targetCreated' && info?.type === 'page') {
-      const tab: Tab = { targetId: info.targetId, opener: info.openerId, space: undefined, url: info.url, title: info.title, returning: undefined, used: false, spare: false, closing: false, awake: false, watched: Promise.resolve(undefined), dialog: undefined }
+      const tab: Tab = { targetId: info.targetId, opener: info.openerId, space: undefined, url: info.url, title: info.title, returning: undefined, used: false, spare: false, closing: false, awake: false, watched: Promise.resolve(undefined), dialog: undefined, kept: undefined }
       this.#tabs.set(tab.targetId, tab)
       tab.watched = this.#watch(tab).catch(() => undefined)
       const opener = info.openerId === undefined ? undefined : this.#tabs.get(info.openerId)
@@ -137,7 +137,8 @@ export class Host {
   }
 
   async #watch(tab: Tab): Promise<string> {
-    const sessionId = await this.#protocol.watch(tab.targetId, ({ method, params }) => {
+    const sessionId = await this.#protocol.watch(tab.targetId, ({ method, params, sessionId }) => {
+      if (method === 'Fetch.requestPaused') this.#asksFor(tab, params ?? {}, sessionId)
       if (method === 'Page.javascriptDialogOpening') { tab.dialog = params ?? {}; this.#dialogs.emit(tab.targetId) }
       if (method === 'Page.javascriptDialogClosed') tab.dialog = undefined
       if (method === 'Page.frameResized' || method === 'Page.loadEventFired' || (method === 'Page.frameNavigated' && (params?.['frame'] as Fields | undefined)?.['parentId'] === undefined)) this.#signs?.moved(tab)
@@ -145,6 +146,32 @@ export class Host {
     // In force once the browser has read it, which is before anything that is sent later.
     void this.#protocol.send('Page.enable', {}, sessionId).catch(() => undefined)
     return sessionId
+  }
+
+  /** Keeps a tab to documents of these hosts. */
+  async #keep(tab: Tab, hosts: ReadonlySet<string>): Promise<void> {
+    const sessionId = await tab.watched
+    if (sessionId === undefined) throw new SdkError('the tab closed before it could be kept to its hosts', 'EGO_WEB_CONTENTS_UNAVAILABLE')
+    tab.kept = { hosts, left: undefined }
+    // A site's worker, left there by an earlier visit, would answer for its site and ask for what it likes.
+    await this.#protocol.send('Network.enable', {}, sessionId)
+    await this.#protocol.send('Network.setBypassServiceWorker', { bypass: true }, sessionId)
+    // A page that is drawn ahead would come forward as another frame than the tab's first.
+    await this.#protocol.send('Page.setPrerenderingAllowed', { isAllowed: false }, sessionId)
+    // Every step of a redirect stops here too, before it is sent.
+    await this.#protocol.send('Fetch.enable', { patterns: [{ urlPattern: '*', resourceType: 'Document' }] }, sessionId)
+  }
+  /** A tab that is kept to some hosts asks for a document. One for a frame in the page goes out: what a site shows in a frame is its own page's business, as its pictures are. */
+  #asksFor(tab: Tab, { requestId, frameId, request }: Fields, sessionId: string | undefined): void {
+    let refused = false
+    if (tab.kept && frameId === tab.targetId) {
+      const host = new URL(String((request as Fields)['url'])).hostname.replace(/\.$/, '')
+      refused = !tab.kept.hosts.has(host)
+      tab.kept.left = refused ? host : undefined
+    }
+    const answer = refused ? this.#protocol.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }, sessionId) : this.#protocol.send('Fetch.continueRequest', { requestId }, sessionId)
+    // The page can have given it up meanwhile.
+    answer.catch(() => undefined)
   }
 
   /** Tells the scripts that work in a page of something that happened beside it. */
@@ -282,6 +309,11 @@ export class Host {
     if (space === undefined) throw new SdkError(`Task space not found: ${String(id)}`, 'EGO_TASK_SPACE_NOT_FOUND')
     return space
   }
+  #tabOf(space: Space, targetId: Json | undefined): Tab {
+    const tab = this.#tabs.get(String(targetId))
+    if (tab?.space !== space) throw new SdkError('the task space has no such page', 'EGO_WEB_CONTENTS_UNAVAILABLE')
+    return tab
+  }
   #descriptor = ({ id, name, ownership }: Space): Json => ({ taskId: name, id, name, ownership })
 
   async #work(caller: Caller, method: string, [first, second]: Json[]): Promise<Json | undefined> {
@@ -330,6 +362,10 @@ export class Host {
         await this.#close(spares.filter(tab => tab.spare))
         return { targetId }
       }
+      case 'keepToHosts':
+        if (!Array.isArray(second) || second.length === 0) throw new SdkError('a page is kept to at least one host', 'EGO_INVALID_ARGUMENT')
+        return void await this.#keep(this.#tabOf(space, first), new Set(second.map(String)))
+      case 'leftFor': return this.#tabOf(space, first).kept?.left ?? null
       case 'snapshot': {
         const options = (first ?? {}) as Options, tab = space.active
         // The SDK asks for one character to learn who has control.

@@ -15,4 +15,5 @@
   masc.keeper_runtime
   masc.patchbay
   masc.patchbay_stage
-  masc.patch_walk_laws))
+  masc.patch_walk_laws
+  masc.url_text))

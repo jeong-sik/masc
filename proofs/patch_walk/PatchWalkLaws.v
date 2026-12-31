@@ -49,8 +49,11 @@
       [answer_route_of] in [proofs/outside_text].
     - The loop check and the operator authority a patch write needs; both
       stay in the patch store.
-    - Whether each [walk_tool] value reads nothing private and needs no
-      Keeper identity.
+    - Whether each [walk_tool] value is what [reads_private],
+      [sends_outside] and [opens_sites] say of it, and that a tool which
+      [opens_sites] opens no address outside the sites its walk names, nor
+      follows a page to one. MASC's browser stops that request before it is
+      sent ([tools/browser/src/host.ts]).
     - What the reviewer of a connector answer reads: the connector message and the
       answer, assembled in OCaml. The order of one originating conversation's
       messages is kept by the Keeper's chat queue.
@@ -178,32 +181,58 @@ End Repeated.
 
 (** * Tools *)
 
-(** The lookup tools a walk may hold. A value joins only when its tool reads
-    nothing private, runs without a Keeper identity and changes nothing; the
-    pull request that adds it states why. Membership is never derived from a
-    tool catalog field. The sort is written out: a one-constructor type left
-    to inference would land in Prop and extract to nothing. *)
+(** The lookup tools a walk may hold. A search reads nothing private, uses no
+    account of a person and changes nothing. A look through masc's browser
+    does all three to a degree, and each has the rule that takes its place:
+    - it reads what a signed-in page shows, so the answer goes only to the
+      host Keeper ([private_answer_rule]);
+    - the sign-ins are the operator's, so the host is an operator Keeper
+      ([host_rule]);
+    - an address may change something by being opened, so the patch names the
+      sites ([sites_rule]). The tool opens a page, reads it and closes it.
+    Membership is never derived from a tool catalog field. *)
 Inductive walk_tool : Set :=
-| Web_search.
+| Web_search
+| Browser_look.
 
-Definition all_walk_tools : list walk_tool := [Web_search].
+Definition all_walk_tools : list walk_tool := [Web_search; Browser_look].
 
 Definition walk_tool_eqb (a b : walk_tool) : bool :=
   match a, b with
   | Web_search, Web_search => true
+  | Web_search, Browser_look => false
+  | Browser_look, Web_search => false
+  | Browser_look, Browser_look => true
   end.
 
 (** A tool that sends text the walk wrote out of masc. *)
 Definition sends_outside (t : walk_tool) : bool :=
   match t with
   | Web_search => true
+  | Browser_look => true
+  end.
+
+(** A tool that shows the walk what only the operator may see. *)
+Definition reads_private (t : walk_tool) : bool :=
+  match t with
+  | Web_search => false
+  | Browser_look => true
+  end.
+
+(** A tool that opens addresses the walk chooses. *)
+Definition opens_sites (t : walk_tool) : bool :=
+  match t with
+  | Web_search => false
+  | Browser_look => true
   end.
 
 Lemma all_walk_tools_complete : forall t, In t all_walk_tools.
 Proof. intros []; simpl; auto. Qed.
 
 Lemma walk_tool_eqb_eq : forall a b, walk_tool_eqb a b = true <-> a = b.
-Proof. intros [] []; simpl; split; auto. Qed.
+Proof.
+  intros [] []; simpl; split; intro H; first [reflexivity | discriminate H].
+Qed.
 
 Definition declares_tool (declared : list walk_tool) (t : walk_tool) : bool :=
   existsb (walk_tool_eqb t) declared.
@@ -241,7 +270,8 @@ Qed.
 Theorem run_tools_hold_each_tool_once : forall d, NoDup (run_tools d).
 Proof.
   intros d. unfold run_tools. apply NoDup_filter.
-  constructor; [simpl; tauto | constructor].
+  constructor; [simpl; intros [H | []]; discriminate H|].
+  constructor; [simpl; intros [] | constructor].
 Qed.
 
 (** A run has two stages. Only the review stage holds the verdict tool. *)
@@ -275,12 +305,14 @@ Inductive memory_mode :=
 
 (** A walk as the save check reads it. [wd_keeper] is the Keeper the walk
     runs on, and [wd_host_is_operator] says that Keeper is a registered
-    operator Keeper; the caller resolves it. *)
+    operator Keeper; the caller resolves it. [wd_names_a_site] says the patch
+    names at least one site for the walk. *)
 Record walk_decl (W A : Type) := {
   wd_id : W;
   wd_keeper : A;
   wd_host_is_operator : bool;
   wd_tools : list walk_tool;
+  wd_names_a_site : bool;
   wd_memory : memory_mode;
   wd_review : option W
 }.
@@ -289,6 +321,7 @@ Arguments wd_id {W A}.
 Arguments wd_keeper {W A}.
 Arguments wd_host_is_operator {W A}.
 Arguments wd_tools {W A}.
+Arguments wd_names_a_site {W A}.
 Arguments wd_memory {W A}.
 Arguments wd_review {W A}.
 
@@ -381,6 +414,8 @@ Inductive refusal (W A : Type) :=
 | Reviewer_has_review (w : W)
 | Reviewer_sends_outside (w : W)
 | Reviewer_wired (w : W)
+| Private_answer_elsewhere (w : W)
+| Sites_missing (w : W)
 | Unknown_walk (w : W)
 | Connector_message_elsewhere (keeper : A)
 | Connector_turn_other_input (keeper : A)
@@ -398,6 +433,8 @@ Arguments Review_missing {W A}.
 Arguments Reviewer_has_review {W A}.
 Arguments Reviewer_sends_outside {W A}.
 Arguments Reviewer_wired {W A}.
+Arguments Private_answer_elsewhere {W A}.
+Arguments Sites_missing {W A}.
 Arguments Unknown_walk {W A}.
 Arguments Connector_message_elsewhere {W A}.
 Arguments Connector_turn_other_input {W A}.
@@ -417,6 +454,8 @@ Inductive wiring_rule :=
 | Rule_digest_answer
 | Rule_review_target
 | Rule_reviewer
+| Rule_private_answer
+| Rule_sites
 | Rule_endpoint
 | Rule_connector_message_target
 | Rule_connector_turn_input
@@ -563,6 +602,21 @@ Section Wiring.
     if is_digest d && existsb (fun c => answers_from (wd_id d) c && negb (answer_stays c)) cs
     then [Digest_answer_elsewhere (wd_id d)] else [].
 
+  Definition reads_something_private (d : walk_decl W A) : bool :=
+    existsb reads_private (wd_tools d).
+
+  (** What a walk saw signed in as the operator is as private as the memory of
+      its Keeper, and its answer has the same one place to go. *)
+  Definition private_answer_rule (cs : list (cable W A)) (d : walk_decl W A)
+      : list (refusal W A) :=
+    if reads_something_private d
+       && existsb (fun c => answers_from (wd_id d) c && negb (answer_stays c)) cs
+    then [Private_answer_elsewhere (wd_id d)] else [].
+
+  Definition sites_rule (d : walk_decl W A) : list (refusal W A) :=
+    if existsb opens_sites (wd_tools d) && negb (wd_names_a_site d)
+    then [Sites_missing (wd_id d)] else [].
+
   Definition review_target_rule (ws : list (walk_decl W A)) (d : walk_decl W A)
       : list (refusal W A) :=
     match wd_review d with
@@ -707,7 +761,9 @@ Section Wiring.
     ++ gate on Rule_digest_tools (digest_tools_rule d)
     ++ gate on Rule_digest_answer (digest_answer_rule cs d)
     ++ gate on Rule_review_target (review_target_rule ws d)
-    ++ gate on Rule_reviewer (reviewer_rule ws cs d).
+    ++ gate on Rule_reviewer (reviewer_rule ws cs d)
+    ++ gate on Rule_private_answer (private_answer_rule cs d)
+    ++ gate on Rule_sites (sites_rule d).
 
   Definition cable_refusals_with (on : wiring_rule -> bool) (ws : list (walk_decl W A))
       (c : cable W A) : list (refusal W A) :=
@@ -903,11 +959,13 @@ Section Wiring.
 
   Lemma walk_refusals_parts : forall ws cs d, walk_refusals_with all_rules ws cs d = [] ->
       host_rule d = [] /\ digest_tools_rule d = [] /\ digest_answer_rule cs d = []
-      /\ review_target_rule ws d = [] /\ reviewer_rule ws cs d = [].
+      /\ review_target_rule ws d = [] /\ reviewer_rule ws cs d = []
+      /\ private_answer_rule cs d = [] /\ sites_rule d = [].
   Proof.
     intros ws cs d H. unfold walk_refusals_with in H. rewrite !gate_all in H.
     apply app_eq_nil in H as [H1 H]. apply app_eq_nil in H as [H2 H].
-    apply app_eq_nil in H as [H3 H]. apply app_eq_nil in H as [H4 H5].
+    apply app_eq_nil in H as [H3 H]. apply app_eq_nil in H as [H4 H].
+    apply app_eq_nil in H as [H5 H]. apply app_eq_nil in H as [H6 H7].
     repeat split; assumption.
   Qed.
 
@@ -945,6 +1003,25 @@ Section Wiring.
     unfold is_digest in H. rewrite Hm in H. simpl in H.
     pose proof (existsb_false _ _ _ H Hc) as Hx. cbv beta in Hx.
     rewrite Hf in Hx. simpl in Hx. apply negb_false_iff in Hx. exact Hx.
+  Qed.
+
+  Lemma private_answer_rule_nil : forall cs d, private_answer_rule cs d = [] ->
+      reads_something_private d = true ->
+      forall c, In c cs -> answers_from (wd_id d) c = true -> answer_stays c = true.
+  Proof.
+    intros cs d H Hp c Hc Hf. unfold private_answer_rule in H. apply if_nil in H.
+    rewrite Hp in H. simpl in H.
+    pose proof (existsb_false _ _ _ H Hc) as Hx. cbv beta in Hx.
+    rewrite Hf in Hx. simpl in Hx. apply negb_false_iff in Hx. exact Hx.
+  Qed.
+
+  Lemma sites_rule_nil : forall d t, sites_rule d = [] -> In t (wd_tools d) ->
+      opens_sites t = true -> wd_names_a_site d = true.
+  Proof.
+    intros d t H Ht Ho. unfold sites_rule in H. apply if_nil in H.
+    assert (existsb opens_sites (wd_tools d) = true) as Hx.
+    { apply existsb_exists. exists t. split; [exact Ht | exact Ho]. }
+    rewrite Hx in H. simpl in H. apply negb_false_iff in H. exact H.
   Qed.
 
   Lemma review_target_rule_nil : forall ws d r, review_target_rule ws d = [] ->
@@ -1066,6 +1143,36 @@ Section Wiring.
       try discriminate Hs; reflexivity.
   Qed.
 
+  (** What takes the place of a tool that reads nothing private: the walk runs
+      on an operator Keeper, whose sign-ins these are, and its answer goes only
+      to that Keeper. *)
+  Theorem checked_private_reads_stay_with_their_operator_keeper : forall ws cs d t,
+      check ws cs = [] -> In d ws -> In t (wd_tools d) -> reads_private t = true ->
+      wd_host_is_operator d = true
+      /\ forall c, In c cs -> cable_from c = From_walk (wd_id d) Walk_answered ->
+           cable_to c = To_host_inbox.
+  Proof.
+    intros ws cs d t H Hd Ht Hr.
+    split; [exact (checked_walks_run_on_operator_keepers ws cs d H Hd)|].
+    intros c Hc Hf. destruct (check_parts ws cs H) as [_ [Hw _]].
+    destruct (walk_refusals_parts ws cs d (Hw d Hd)) as [_ [_ [_ [_ [_ [Hp _]]]]]].
+    assert (reads_something_private d = true) as Hx.
+    { unfold reads_something_private. apply existsb_exists. exists t.
+      split; [exact Ht | exact Hr]. }
+    pose proof (private_answer_rule_nil cs d Hp Hx c Hc (proj2 (answers_from_iff _ _) Hf)) as Hs.
+    unfold answer_stays in Hs. destruct (cable_to c) as [w | a | a | |];
+      try discriminate Hs; reflexivity.
+  Qed.
+
+  Theorem checked_walks_that_open_sites_name_them : forall ws cs d t,
+      check ws cs = [] -> In d ws -> In t (wd_tools d) -> opens_sites t = true ->
+      wd_names_a_site d = true.
+  Proof.
+    intros ws cs d t H Hd Ht Ho. destruct (check_parts ws cs H) as [_ [Hw _]].
+    destruct (walk_refusals_parts ws cs d (Hw d Hd)) as [_ [_ [_ [_ [_ [_ Hs]]]]]].
+    exact (sites_rule_nil d t Hs Ht Ho).
+  Qed.
+
   Theorem checked_reviews_name_walks : forall ws cs d r,
       check ws cs = [] -> In d ws -> wd_review d = Some r ->
       exists rd, In rd ws /\ wd_id rd = r.
@@ -1085,7 +1192,7 @@ Section Wiring.
             cable_to c <> To_walk_run (wd_id rd) /\ forall p, cable_from c <> From_walk (wd_id rd) p).
   Proof.
     intros ws cs rd H Hrd Hrev. destruct (check_parts ws cs H) as [_ [Hw _]].
-    destruct (walk_refusals_parts ws cs rd (Hw rd Hrd)) as [_ [_ [_ [_ Hv]]]].
+    destruct (walk_refusals_parts ws cs rd (Hw rd Hrd)) as [_ [_ [_ [_ [Hv _]]]]].
     destruct (reviewer_rule_nil ws cs rd Hv Hrev) as [Hn [Ho Hp]].
     split; [exact Hn|]. split.
     - intros t Ht. exact (existsb_false _ _ _ Ho Ht).
@@ -2052,17 +2159,17 @@ Definition all_but (x r : wiring_rule) : bool :=
   if wiring_rule_eq_dec x r then false else true.
 
 Definition plain_walk (id : nat) (tools : list walk_tool) : walk_decl nat nat :=
-  {| wd_id := id; wd_keeper := 0; wd_host_is_operator := true; wd_tools := tools;
+  {| wd_id := id; wd_keeper := 0; wd_host_is_operator := true; wd_tools := tools; wd_names_a_site := false;
      wd_memory := Memory_none; wd_review := None |}.
 
 (** Walk 0, which walk 1 reviews. *)
 Definition reviewed_walk : walk_decl nat nat :=
-  {| wd_id := 0; wd_keeper := 0; wd_host_is_operator := true; wd_tools := [];
+  {| wd_id := 0; wd_keeper := 0; wd_host_is_operator := true; wd_tools := []; wd_names_a_site := false;
      wd_memory := Memory_none; wd_review := Some 1 |}.
 
 (** Walk 1 on Keeper 0: no review of its own, no tool and no cable. *)
 Definition quiet_reviewer : walk_decl nat nat :=
-  {| wd_id := 1; wd_keeper := 0; wd_host_is_operator := true; wd_tools := [];
+  {| wd_id := 1; wd_keeper := 0; wd_host_is_operator := true; wd_tools := []; wd_names_a_site := false;
      wd_memory := Memory_digest; wd_review := None |}.
 
 (** The request cable in [config/patch-templates/connector-path.toml],
@@ -2098,7 +2205,7 @@ Proof.
 Qed.
 
 Definition person_keeper_walk : walk_decl nat nat :=
-  {| wd_id := 0; wd_keeper := 0; wd_host_is_operator := false; wd_tools := [];
+  {| wd_id := 0; wd_keeper := 0; wd_host_is_operator := false; wd_tools := []; wd_names_a_site := false;
      wd_memory := Memory_none; wd_review := None |}.
 
 Theorem bug_dropping_the_host_rule_runs_a_walk_on_a_person_keeper :
@@ -2110,7 +2217,7 @@ Proof.
 Qed.
 
 Definition digest_search_walks : list (walk_decl nat nat) :=
-  [ {| wd_id := 0; wd_keeper := 0; wd_host_is_operator := true; wd_tools := [Web_search];
+  [ {| wd_id := 0; wd_keeper := 0; wd_host_is_operator := true; wd_tools := [Web_search]; wd_names_a_site := false;
        wd_memory := Memory_digest; wd_review := None |} ].
 
 Theorem bug_dropping_the_digest_tools_rule_lets_search_carry_memory :
@@ -2125,7 +2232,7 @@ Proof.
 Qed.
 
 Definition digest_walk : walk_decl nat nat :=
-  {| wd_id := 0; wd_keeper := 0; wd_host_is_operator := true; wd_tools := [];
+  {| wd_id := 0; wd_keeper := 0; wd_host_is_operator := true; wd_tools := []; wd_names_a_site := false;
      wd_memory := Memory_digest; wd_review := None |}.
 
 (** The digest walk's answer goes into a Switch. The second cable only shows
@@ -2150,8 +2257,41 @@ Proof.
   split; [reflexivity|]. split; [reflexivity | discriminate].
 Qed.
 
+Definition looking_walk (names_a_site : bool) : walk_decl nat nat :=
+  {| wd_id := 0; wd_keeper := 0; wd_host_is_operator := true; wd_tools := [Browser_look];
+     wd_names_a_site := names_a_site; wd_memory := Memory_none; wd_review := None |}.
+
+Theorem a_looking_walk_that_answers_its_keeper_is_accepted :
+  check Nat.eqb Nat.eqb [looking_walk true]
+    [{| cable_from := From_other; cable_to := To_walk_run 0 |};
+     {| cable_from := From_walk 0 Walk_answered; cable_to := To_host_inbox |}] = [].
+Proof. vm_compute. reflexivity. Qed.
+
+Theorem bug_dropping_the_private_answer_rule_lets_a_signed_in_page_into_a_switch :
+  check_with Nat.eqb Nat.eqb (all_but Rule_private_answer)
+    [looking_walk true; plain_walk 1 [Web_search]] [digest_to_switch; switch_to_search] = []
+  /\ check Nat.eqb Nat.eqb [looking_walk true; plain_walk 1 [Web_search]]
+       [digest_to_switch; switch_to_search] <> []
+  /\ reads_something_private (looking_walk true) = true
+  /\ cable_from digest_to_switch = From_walk (wd_id (looking_walk true)) Walk_answered
+  /\ cable_to digest_to_switch <> To_host_inbox.
+Proof.
+  split; [vm_compute; reflexivity|]. split; [vm_compute; discriminate|].
+  split; [reflexivity|]. split; [reflexivity | discriminate].
+Qed.
+
+Theorem bug_dropping_the_sites_rule_lets_a_page_choose_where_a_walk_goes :
+  check_with Nat.eqb Nat.eqb (all_but Rule_sites) [looking_walk false] [] = []
+  /\ check Nat.eqb Nat.eqb [looking_walk false] [] <> []
+  /\ In Browser_look (wd_tools (looking_walk false)) /\ opens_sites Browser_look = true
+  /\ wd_names_a_site (looking_walk false) = false.
+Proof.
+  split; [vm_compute; reflexivity|]. split; [vm_compute; discriminate|].
+  split; [left; reflexivity|]. split; reflexivity.
+Qed.
+
 Definition dangling_review_walk : walk_decl nat nat :=
-  {| wd_id := 0; wd_keeper := 0; wd_host_is_operator := true; wd_tools := [];
+  {| wd_id := 0; wd_keeper := 0; wd_host_is_operator := true; wd_tools := []; wd_names_a_site := false;
      wd_memory := Memory_none; wd_review := Some 9 |}.
 
 Theorem bug_dropping_the_review_target_rule_leaves_a_review_without_a_stage :
@@ -2165,7 +2305,7 @@ Proof.
 Qed.
 
 Definition search_reviewer : walk_decl nat nat :=
-  {| wd_id := 1; wd_keeper := 0; wd_host_is_operator := true; wd_tools := [Web_search];
+  {| wd_id := 1; wd_keeper := 0; wd_host_is_operator := true; wd_tools := [Web_search]; wd_names_a_site := false;
      wd_memory := Memory_none; wd_review := None |}.
 
 Theorem bug_dropping_the_reviewer_rule_lets_a_reviewer_search :
@@ -2262,7 +2402,7 @@ Qed.
 
 (** Walk 1 runs on Keeper 5. *)
 Definition other_keeper_reviewer : walk_decl nat nat :=
-  {| wd_id := 1; wd_keeper := 5; wd_host_is_operator := true; wd_tools := [];
+  {| wd_id := 1; wd_keeper := 5; wd_host_is_operator := true; wd_tools := []; wd_names_a_site := false;
      wd_memory := Memory_none; wd_review := None |}.
 
 Theorem bug_dropping_the_connector_reviewer_rule_lets_another_keeper_read_a_connector_answer :
@@ -2322,6 +2462,11 @@ Proof.
   - destruct bug_dropping_the_review_target_rule_leaves_a_review_without_a_stage as [H1 [H2 _]].
     eexists. eexists. split; [exact H1 | exact H2].
   - destruct bug_dropping_the_reviewer_rule_lets_a_reviewer_search as [H1 [H2 _]].
+    eexists. eexists. split; [exact H1 | exact H2].
+  - destruct bug_dropping_the_private_answer_rule_lets_a_signed_in_page_into_a_switch
+      as [H1 [H2 _]].
+    eexists. eexists. split; [exact H1 | exact H2].
+  - destruct bug_dropping_the_sites_rule_lets_a_page_choose_where_a_walk_goes as [H1 [H2 _]].
     eexists. eexists. split; [exact H1 | exact H2].
   - destruct bug_dropping_the_endpoint_rule_reviews_connector_answers_with_an_undeclared_walk
       as [H1 [H2 _]].

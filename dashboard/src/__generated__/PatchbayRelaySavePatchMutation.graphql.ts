@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<cb9f5734e55dd1ab4e7b8fc058ff30f4>>
- * @relayHash 94139ff2ec4e2f7959f63a79ebaa7e6a
+ * @generated SignedSource<<9e99e4693099be28919f4273f1412996>>
+ * @relayHash 7fb1b891aed6e83907854933e9e93a06
  * @lightSyntaxTransform
  */
 
@@ -8,11 +8,11 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 2622acd51024893e5ca5c2302e5fae18bcb9ffeb27d1a083a5e8016f3b1b9bde
+// @relayRequestID 58f3f15c5db4a5d77aae6913368b3d8df517a92f01eb076b05b7b8a4e844872d
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
-export type PatchbayWalkLaw = "CONNECTOR_ANSWER_ELSEWHERE" | "CONNECTOR_ANSWER_TWICE" | "CONNECTOR_MESSAGE_ELSEWHERE" | "CONNECTOR_MESSAGE_TWICE" | "CONNECTOR_PATH_UNPAIRED" | "CONNECTOR_REPLY_OTHER_INPUT" | "CONNECTOR_REVIEWER_ELSEWHERE" | "CONNECTOR_TURN_OTHER_INPUT" | "DIGEST_ANSWER_ELSEWHERE" | "DIGEST_SENDS_OUTSIDE" | "DUPLICATE_WALK" | "HOST_NOT_OPERATOR" | "REVIEWER_HAS_REVIEW" | "REVIEWER_SENDS_OUTSIDE" | "REVIEWER_WIRED" | "REVIEW_MISSING" | "TOOL_INPUT_ELSEWHERE" | "TOOL_INPUT_TWICE" | "TOOL_INPUT_UNJUDGED" | "TOOL_JUDGE_UNKNOWN" | "TOOL_RUN_OTHER_INPUT" | "UNKNOWN_WALK" | "%future added value";
+export type PatchbayWalkLaw = "CONNECTOR_ANSWER_ELSEWHERE" | "CONNECTOR_ANSWER_TWICE" | "CONNECTOR_MESSAGE_ELSEWHERE" | "CONNECTOR_MESSAGE_TWICE" | "CONNECTOR_PATH_UNPAIRED" | "CONNECTOR_REPLY_OTHER_INPUT" | "CONNECTOR_REVIEWER_ELSEWHERE" | "CONNECTOR_TURN_OTHER_INPUT" | "DIGEST_ANSWER_ELSEWHERE" | "DIGEST_SENDS_OUTSIDE" | "DUPLICATE_WALK" | "HOST_NOT_OPERATOR" | "PRIVATE_ANSWER_ELSEWHERE" | "REVIEWER_HAS_REVIEW" | "REVIEWER_SENDS_OUTSIDE" | "REVIEWER_WIRED" | "REVIEW_MISSING" | "SITES_MISSING" | "TOOL_INPUT_ELSEWHERE" | "TOOL_INPUT_TWICE" | "TOOL_INPUT_UNJUDGED" | "TOOL_JUDGE_UNKNOWN" | "TOOL_RUN_OTHER_INPUT" | "UNKNOWN_WALK" | "%future added value";
 export type PatchbayRelaySavePatchMutation$variables = {
   createOnly: boolean;
   expectedRevision?: string | null | undefined;
@@ -567,6 +567,20 @@ v19 = [
         "storageKey": null
       },
       (v16/*:: as any*/),
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "sites",
+        "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "runtime",
+        "storageKey": null
+      },
       (v12/*:: as any*/)
     ],
     "storageKey": null
@@ -960,12 +974,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "94139ff2ec4e2f7959f63a79ebaa7e6a",
-    "id": "2622acd51024893e5ca5c2302e5fae18bcb9ffeb27d1a083a5e8016f3b1b9bde",
+    "cacheID": "7fb1b891aed6e83907854933e9e93a06",
+    "id": "58f3f15c5db4a5d77aae6913368b3d8df517a92f01eb076b05b7b8a4e844872d",
     "metadata": {},
     "name": "PatchbayRelaySavePatchMutation",
     "operationKind": "mutation",
-    "text": "mutation PatchbayRelaySavePatchMutation(\n  $id: String!\n  $toml: String!\n  $createOnly: Boolean!\n  $expectedRevision: String\n) {\n  savePatch(id: $id, toml: $toml, createOnly: $createOnly, expectedRevision: $expectedRevision) {\n    __typename\n    ... on SavePatchSuccess {\n      patch {\n        ...PatchbayRelayPatch_patch\n      }\n    }\n    ... on PatchAlreadyExists {\n      id\n    }\n    ... on PatchRevisionConflict {\n      id\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n    ... on PatchWalkLawFailure {\n      refusals {\n        law\n        walk\n        keeper\n      }\n    }\n    ... on PatchAuthorityDenied {\n      reason\n    }\n    ... on PatchStorageFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  revision\n  name\n  description\n  enabled\n  authority {\n    __typename\n    editable\n    deletable\n    ... on PatchbayOwnedPatch {\n      owner\n      mine\n    }\n  }\n  archetype\n  cover\n  mounted\n  bays {\n    bayId\n    title\n    modules\n  }\n  layout {\n    bays {\n      index\n      bayId\n      title\n      pinned\n      modules {\n        address\n        kind\n        slotIndex\n      }\n    }\n    cables {\n      cableId\n      geometry\n      fromBay\n      fromSlot\n      toBay\n      toSlot\n    }\n  }\n  toml\n  utilities {\n    id\n    kind\n    panelPreset\n    minAnswered\n    modelSeat {\n      order\n      instructions\n      webTools\n      maxOutputTokens\n      timeoutS\n    }\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n  }\n  outsideText {\n    keeper\n    writers\n    ask\n  }\n  walks {\n    id\n    keeper\n    tools\n    memory\n    review\n    instructions\n  }\n  judges {\n    id\n    order\n    instructions\n  }\n  cables {\n    id\n    fromJack\n    fromJackProduced\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    members\n    review\n    judge\n    lastSubjectKey\n    lastFiredAt\n    passage {\n      undelivered {\n        reason\n        lastAt\n      }\n      recentDeliveries {\n        startsAt\n        deliveredCount\n      }\n      waiting {\n        rowCount\n        oldestAt\n        turns {\n          keeperName\n          startedAt\n        }\n      }\n    }\n  }\n  selfRunningLoop {\n    patchId\n    cableId\n    keeperName\n  }\n}\n"
+    "text": "mutation PatchbayRelaySavePatchMutation(\n  $id: String!\n  $toml: String!\n  $createOnly: Boolean!\n  $expectedRevision: String\n) {\n  savePatch(id: $id, toml: $toml, createOnly: $createOnly, expectedRevision: $expectedRevision) {\n    __typename\n    ... on SavePatchSuccess {\n      patch {\n        ...PatchbayRelayPatch_patch\n      }\n    }\n    ... on PatchAlreadyExists {\n      id\n    }\n    ... on PatchRevisionConflict {\n      id\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n    ... on PatchWalkLawFailure {\n      refusals {\n        law\n        walk\n        keeper\n      }\n    }\n    ... on PatchAuthorityDenied {\n      reason\n    }\n    ... on PatchStorageFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  revision\n  name\n  description\n  enabled\n  authority {\n    __typename\n    editable\n    deletable\n    ... on PatchbayOwnedPatch {\n      owner\n      mine\n    }\n  }\n  archetype\n  cover\n  mounted\n  bays {\n    bayId\n    title\n    modules\n  }\n  layout {\n    bays {\n      index\n      bayId\n      title\n      pinned\n      modules {\n        address\n        kind\n        slotIndex\n      }\n    }\n    cables {\n      cableId\n      geometry\n      fromBay\n      fromSlot\n      toBay\n      toSlot\n    }\n  }\n  toml\n  utilities {\n    id\n    kind\n    panelPreset\n    minAnswered\n    modelSeat {\n      order\n      instructions\n      webTools\n      maxOutputTokens\n      timeoutS\n    }\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n  }\n  outsideText {\n    keeper\n    writers\n    ask\n  }\n  walks {\n    id\n    keeper\n    tools\n    memory\n    review\n    sites\n    runtime\n    instructions\n  }\n  judges {\n    id\n    order\n    instructions\n  }\n  cables {\n    id\n    fromJack\n    fromJackProduced\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    members\n    review\n    judge\n    lastSubjectKey\n    lastFiredAt\n    passage {\n      undelivered {\n        reason\n        lastAt\n      }\n      recentDeliveries {\n        startsAt\n        deliveredCount\n      }\n      waiting {\n        rowCount\n        oldestAt\n        turns {\n          keeperName\n          startedAt\n        }\n      }\n    }\n  }\n  selfRunningLoop {\n    patchId\n    cableId\n    keeperName\n  }\n}\n"
   }
 };
 })();

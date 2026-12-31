@@ -30,14 +30,15 @@ type reading = {
   send :
     cable_ids:string list ->
     happened_at:float ->
-    outcome:string option ->
+    outcome:Keeper_event_queue.work_outcome option ->
     Patchbay_signal.trigger_envelope ->
     ((string * Patch_walk_laws.send_result) list, string) result;
       (** Routes the walk's end through those cables of [patch] in one step
           ({!Patchbay_engine.step_walk_end}) and answers, for each cable, what
           became of it. The step goes by this reading: a patch saved since
-          leads the result to no other receiver. [outcome] is the answer's
-          text, for the Keepers the cables reach. [Error] when nothing can be
+          leads the result to no other receiver. [outcome] is the
+          answer and whose text it was written from, for the Keepers the cables
+          reach. [Error] when nothing can be
           said of any cable: every one is sent again. *)
 }
 
@@ -56,6 +57,7 @@ type ground = {
           only for a walk with [memory = "digest"], a reviewer included. *)
   run :
     patch_id:string ->
+    run_id:string ->
     Patchbay_walks.walk ->
     memory:Keeper_patch_walk_memory.t option ->
     reviewer:Keeper_patch_walk_run.reviewer option ->
@@ -63,7 +65,8 @@ type ground = {
     record_tool_call:(Keeper_patch_walk_tools.call -> unit) ->
     Keeper_patch_walk_run.finished;
       (** The walk, and its review when it names a reviewer and answered
-          ({!Keeper_patch_walk_run.run}). *)
+          ({!Keeper_patch_walk_run.run}). [run_id] is made from the receipt,
+          so a run taken up again after a restart has the same one. *)
   review_connector_answer :
     patch_id:string ->
     reviewer:Keeper_patch_walk_run.reviewer ->

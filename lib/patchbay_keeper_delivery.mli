@@ -46,7 +46,7 @@ val deliver_to_keeper :
   config:Workspace.config ->
   now:float ->
   ?happened_at:float ->
-  ?outcome:string ->
+  ?outcome:Keeper_event_queue.work_outcome ->
   keeper_name:string ->
   wake:Patchbay_first_class.wake_mode ->
   cable_id:string ->
@@ -74,13 +74,14 @@ val deliver_to_keeper :
 
     The row carries the event id and the one sentence the Keeper reads: which
     Task or Goal, what happened to it and who did it. It carries no cable,
-    jack, patch or digest. [outcome] goes with two kinds of end. For a
+    jack, patch or digest. [outcome] goes with three kinds of end. For a
     deliberation the host supplies its subject and ending from the event
     itself. The optional text is what the deliberation concluded, as
     {!Patchbay_panel_host} read it to publish the end: the answer and the
     decision, or why a final answer could not be confirmed
     ({!Panel_evidence_store.selected_text}). For a group check's it is
-    the reason the check ended with ({!Keeper_check_ending.words}). The row
+    the reason the check ended with ({!Keeper_check_ending.words}). For a
+    walk's it is the answer, with whose text the walk had read. The row
     keeps it apart from the sentence ({!Keeper_event_queue.patchbay_event}).
     A deliberation's stored evidence also holds the prompts and every panel
     answer; none of that is in the row, and no Keeper tool reads a cable's
@@ -147,7 +148,7 @@ val keeper_receiver_in :
   string Patchbay_loop_laws.Recipients.receiver
 (** {!keeper_receiver} over one reading of the accounts. *)
 
-val keeper_event_stimulus : now:float -> wake:Patchbay_first_class.wake_mode -> operator_authority:bool -> outcome:string option -> Patchbay_signal.trigger_envelope -> Keeper_event_queue.stimulus
+val keeper_event_stimulus : now:float -> wake:Patchbay_first_class.wake_mode -> operator_authority:bool -> outcome:Keeper_event_queue.work_outcome option -> Patchbay_signal.trigger_envelope -> Keeper_event_queue.stimulus
 
 val receiver_of : Runtime_account_access.engine_keeper_admission -> string Patchbay_loop_laws.Recipients.receiver
 
@@ -179,7 +180,7 @@ val passage_outcome_of : delivery_outcome -> Patchbay_passage.outcome
 
 val settled_delivery_of_passage : Patchbay_passage.outcome -> delivery_outcome
 
-val deliver_to_keeper_classified : config:Workspace.config -> now:float -> ?happened_at:float -> ?outcome:string -> keeper_name:string -> wake:Patchbay_first_class.wake_mode -> cable_id:string -> operator_authority:bool -> ?record:(Patchbay_passage.outcome -> unit) -> Patchbay_signal.trigger_envelope -> delivery_outcome
+val deliver_to_keeper_classified : config:Workspace.config -> now:float -> ?happened_at:float -> ?outcome:Keeper_event_queue.work_outcome -> keeper_name:string -> wake:Patchbay_first_class.wake_mode -> cable_id:string -> operator_authority:bool -> ?record:(Patchbay_passage.outcome -> unit) -> Patchbay_signal.trigger_envelope -> delivery_outcome
 
 val uncancelled : (unit -> 'a) -> 'a
 

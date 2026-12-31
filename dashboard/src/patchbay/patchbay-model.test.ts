@@ -495,9 +495,11 @@ describe('patchbay-model', () => {
           tools: ['masc_web_search'],
           memory: 'none',
           review: 'imp-guest-check',
+          sites: ['docs.example.com', 'news.example.com'],
+          runtime: 'quick',
           instructions: 'Answer "briefly".',
         },
-        { id: 'imp-guest-check', keeper: 'imp', tools: [], memory: 'digest', review: null, instructions: '' },
+        { id: 'imp-guest-check', keeper: 'imp', tools: [], memory: 'digest', review: null, sites: [], runtime: null, instructions: '' },
       ],
       cables: [],
     }

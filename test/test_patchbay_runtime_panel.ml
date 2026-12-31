@@ -520,7 +520,8 @@ let test_a_deliberation_end_tells_the_keeper_its_outcome () =
       }
     in
     match
-      Patchbay_keeper_delivery.deliver_to_keeper ~config ~now:t0 ~outcome
+      Patchbay_keeper_delivery.deliver_to_keeper ~config ~now:t0
+        ~outcome:(Keeper_event_queue.Outcome_text outcome)
         ~keeper_name:"gamma" ~wake:FC.Wake_carry ~cable_id:"c-told"
         ~operator_authority:false envelope
     with

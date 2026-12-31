@@ -38,6 +38,8 @@
   masc.shared_types
   otoml
   masc.otoml_strings
+  ; The sites a walk may look at are read as the browser's addresses are.
+  masc.url_text
   masc.agent_core.digest
   masc.masc_random_id
   masc.patchbay_heard_at_laws

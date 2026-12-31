@@ -47,6 +47,9 @@ export interface WalkDeclaration {
   /** In the order declared. */
   readonly tools: readonly WalkTool[]
   readonly memory: WalkMemory
+  readonly sites: readonly string[]
+  /** Null when the walk runs on its Keeper's model order. */
+  readonly runtime: string | null
   /** Null when the walk has no instructions. */
   readonly instructions: string | null
 }
@@ -69,6 +72,8 @@ function declarationOf(walk: PatchbayWalk): WalkDeclaration {
     keeper: walk.keeper,
     tools: walk.tools.map((name) => ({ name, label: humanToolName(name) })),
     memory: walkMemory(walk.memory),
+    sites: walk.sites,
+    runtime: walk.runtime,
     instructions: walk.instructions.trim() === '' ? null : walk.instructions,
   }
 }
@@ -111,13 +116,21 @@ export const WALK_CARD_TEXT = {
   tools: '도구',
   memory: '기억',
   reviewer: '검토자',
+  sites: '볼 사이트',
+  runtime: '모델 순서',
   instructions: '지시문',
   none: '없음',
   memoryNone: '읽지 않음',
   memoryDigest: '기억 요약을 읽음',
   memoryDigestWarning: '기억 요약에는 Keeper 주인과 나눈 대화에서 나온 사실도 있습니다. 그 사실이 이 walk의 답에 섞일 수 있습니다.',
+  sitesCarryWarning: '이 walk가 한 사이트에서 읽은 글이 다른 사이트의 주소나 검색어에 실려 나갈 수 있습니다.',
   reviewerUndeclared: '이 패치에 그 이름의 walk가 없습니다. 이대로는 패치를 켤 수 없습니다.',
 } as const
+
+/** Whether what a walk read on one site can go out by another way: a second site, or a tool beside the one that reads. */
+export function carriesBetweenSites(walk: { readonly sites: readonly string[]; readonly tools: readonly unknown[] }): boolean {
+  return walk.sites.length > 1 || (walk.sites.length === 1 && walk.tools.length > 1)
+}
 
 export function memoryText(memory: WalkMemory): string {
   switch (memory.kind) {
@@ -151,6 +164,18 @@ function renderDeclaration(walk: WalkDeclaration) {
         <dt>${WALK_CARD_TEXT.memory}</dt>
         <dd data-memory=${walk.memory.kind}>${memoryText(walk.memory)}</dd>
       </div>
+      ${walk.sites.length > 0 && html`
+        <div className="pb-walk-card-row">
+          <dt>${WALK_CARD_TEXT.sites}</dt>
+          <dd>${walk.sites.join(', ')}</dd>
+        </div>
+      `}
+      ${walk.runtime !== null && html`
+        <div className="pb-walk-card-row">
+          <dt>${WALK_CARD_TEXT.runtime}</dt>
+          <dd>${walk.runtime}</dd>
+        </div>
+      `}
       ${walk.instructions === null && html`
         <div className="pb-walk-card-row">
           <dt>${WALK_CARD_TEXT.instructions}</dt>
@@ -161,6 +186,11 @@ function renderDeclaration(walk: WalkDeclaration) {
     ${walk.memory.kind === 'digest' && html`
       <p className="pb-walk-card-warning" role="note" data-testid=${`pb-walk-card-memory-warning-${walk.id}`}>
         ${WALK_CARD_TEXT.memoryDigestWarning}
+      </p>
+    `}
+    ${carriesBetweenSites(walk) && html`
+      <p className="pb-walk-card-warning" role="note" data-testid=${`pb-walk-card-sites-warning-${walk.id}`}>
+        ${WALK_CARD_TEXT.sitesCarryWarning}
       </p>
     `}
     ${walk.instructions !== null && html`

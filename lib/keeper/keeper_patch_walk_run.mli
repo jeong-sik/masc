@@ -25,11 +25,13 @@ type reviewer =
 
 type pool
 (** The runs that may go at once in this server. A run past the bound waits
-    for a running one to end; it does not fail. *)
+    for a running one to end; it does not fail. The walks that open pages
+    ({!Patch_walk_laws.opens_sites}) are counted on their own: they can go on
+    for long, and the review of a guest's answer waits for one of the others. *)
 
 val pool : unit -> pool
-(** Bounded by [runtime.toml] [[patch_walks]] [max_concurrent]
-    ({!Env_config_keeper.KeeperPatchWalks.max_concurrent}). *)
+(** Bounded by [runtime.toml] [[patch_walks]] [max_concurrent] and
+    [browser_max_concurrent] ({!Env_config_keeper.KeeperPatchWalks}). *)
 
 val system_prompt :
   instructions:string ->
@@ -53,6 +55,7 @@ val run :
   pool:pool ->
   config:Workspace.config ->
   patch_id:string ->
+  run_id:string ->
   Patchbay_walks.walk ->
   memory:Keeper_patch_walk_memory.t option ->
   reviewer:reviewer option ->
@@ -61,15 +64,19 @@ val run :
   finished
 (** Runs [walk] once on the text of [event], with [memory] when the walk
     keeps one: the memory read when the walk was taken, never read again
-    here. The walk's [keeper] must be a
+    here. A walk that opens pages does so in a browser task space of its own
+    ({!Keeper_patch_walk_look.session}), named after [run_id] and closed when
+    the walk ends. [run_id] is the same when a new server starts a run again
+    that the stopped one left. The walk runs on the order of models its
+    [runtime] names, or on its host's. The walk's [keeper] must be a
     registered operator Keeper with a runtime; its persona and [always_allow]
     are read the way its own turns read them, once the run has its slot of
     [pool], so a run that waited starts on what they are then. The run's
     ending maps to
     {!Patch_walk_laws.walk_end}:
     - a complete, non-blank visible answer: [Walk_answer];
-    - a host that is not an operator Keeper or has no runtime, and a lane
-      whose every candidate refused the walk
+    - a host that is not an operator Keeper or has no runtime, a [runtime]
+      that is not set up, and a lane whose every candidate refused the walk
       ({!Keeper_patch_walk_ending.of_failure}): [Walk_refused], which
       {!Patch_walk_laws.after_walk} decides as [Failed Runtime_refused];
     - every other ending: [Walk_crashed], decided as [Failed Walk_error].
@@ -140,6 +147,9 @@ module For_testing : sig
     name:string -> runtime_id:string -> persona:string -> keeper_always_allow:bool -> host
 
   val pool : max_concurrent:int -> pool
+  (** [max_concurrent] for either kind of walk. *)
+
+  val space_name : walk:Patchbay_walks.walk -> run_id:string -> string
 
   val run :
     ?drive:
@@ -154,6 +164,7 @@ module For_testing : sig
        goal:string ->
        tools:Agent_core.Tool.t list ->
        (Keeper_patch_walk_ending.review_turn, Keeper_turn_driver.patch_walk_failure) result) ->
+    ?session:Keeper_patch_walk_look.session ->
     ?memory:Keeper_patch_walk_memory.t ->
     ?reviewer:reviewer ->
     ?reviewer_host:(unit -> host) ->

@@ -132,13 +132,7 @@ let blocked_ip ip =
 
    The host and the port read here must also be the ones in the text
    ({!Url_text.read_as_written}): curl is given the text, and the pin is made
-   of what was read. *)
-let host_bytes_are_ascii_name host =
-  String.for_all
-    (function
-      | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '.' | ':' | '-' -> true
-      | _ -> false)
-    host
+   of what was read. {!Url_host.of_uri} makes these checks. *)
 let all_digits label =
   String.length label > 0
   && String.for_all (function '0' .. '9' -> true | _ -> false) label
@@ -155,25 +149,9 @@ let non_canonical_numeric_host host =
   List.exists hex_label labels
   || (match List.rev labels with last :: _ -> all_digits last | [] -> false)
 
-let strip_trailing_dot host =
-  let n = String.length host in
-  if n > 1 && host.[n - 1] = '.' then String.sub host 0 (n - 1) else host
-
 (* A cited source is a name, not permission to connect to its address. *)
-let parsed_host { Http_url.uri; host; text } =
-  match Uri.userinfo uri with
-  | Some _ -> Error "URL userinfo is not fetchable"
-  | None ->
-      let path = Uri.path uri in
-      let lowered = strip_trailing_dot (String.lowercase_ascii host) in
-      if not (String.equal path "" || String.starts_with ~prefix:"/" path)
-      then Error "URL authority was not fully parsed"
-      else if String.equal lowered "." then Error "URL has no host"
-      else if not (host_bytes_are_ascii_name lowered) then
-        Error "host contains bytes outside [A-Za-z0-9.:-]"
-      else if Option.is_none (Url_text.read_as_written text) then
-        Error ("the server is not read as it is written: " ^ Url_text.readable_server)
-      else Ok lowered
+let parsed_host { Http_url.uri; host = (_ : string); text } =
+  Result.map Url_host.to_string (Url_host.of_uri ~text uri)
 
 let source_host text =
   Option.bind (Http_url.of_string text) (fun url -> Result.to_option (parsed_host url))

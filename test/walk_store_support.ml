@@ -122,8 +122,8 @@ let input_rev = R.input_rev input
 let claim ~masc_dir k = ok "claim" (Rc.claim ~masc_dir ~key:k ~policy ~input ~now)
 
 let write_answer ?(input_rev = input_rev) ?(policy = policy) ?(body = "hello")
-    ?(review = A.Unreviewed) ~masc_dir k =
-  ok "write answer" (A.write ~masc_dir ~key:k ~input_rev ~policy ~body ~review)
+    ?(sources = []) ?(review = A.Unreviewed) ~masc_dir k =
+  ok "write answer" (A.write ~masc_dir ~key:k ~input_rev ~policy ~body ~sources ~review)
 
 let settle ~masc_dir k result recipients =
   Rc.settle ~masc_dir ~key:k ~result ~recipients ~wiring_rev:"wiring-1" ~now:(now +. 1.)

@@ -232,7 +232,7 @@ let native_workflow = match Lane.Native_workflow.of_json (`Assoc ["tabId",`Int 2
 (* One verb of each kind the live lane carries. *)
 let live_verbs : Lane.verb list = Lane.[
   Tabs_list;
-  Page_read {tab_id=Some 2; max_chars=None};
+  Page_read {tab_id=Some 2; max_chars=None;links=false};
   Page_document {tab_id=2};
   Page_elements {tab_id=Some 2;filter={within=None;selector=None}};
   Page_capture {tab_id=2;options=None};
@@ -255,7 +255,7 @@ let live_verbs : Lane.verb list = Lane.[
   Page_act (Action.On_tab {tab_id=2;interaction=Action.Close_tab});
   Page_goto {url="https://example.test/next";tab_id=Some 2};
   interact Activate_tab;
-  Page_act (Action.Open_tab "https://example.test/new");
+  Page_act (Action.Open_tab {url="https://example.test/new";reach=Action.Anywhere});
   Page_context {tab_id=2};
   Page_act (Action.On_tab {tab_id=2;interaction=Action.Dismiss_dialog});
   Page_act (Action.Control Action.Hand_off);
@@ -441,7 +441,7 @@ let test_read_activity () =
  let last=List.find (fun (row : Lane.settled_activity) -> row.work.actor=Some "keeper/reader") settled in
  check bool "snapshot has a settled returned receipt" true
    (last.work.action="page.snapshot" && last.work.tab_id=Some 7 && last.outcome=Lane.Activity_returned);
- run "keeper/reader" (Lane.Page_read {tab_id=Some 7;max_chars=Some 1000})
+ run "keeper/reader" (Lane.Page_read {tab_id=Some 7;max_chars=Some 1000;links=false})
    (`Assoc ["ok",`Bool false;"error",`String "uncertain"]);
  let _,settled=Lane.activity_for info in
  let last=List.find (fun (row : Lane.settled_activity) -> row.work.actor=Some "keeper/reader") settled in
@@ -468,7 +468,7 @@ let test_space_identity_cannot_take_queued_work () = with_clients (fun sw _ ->
   let changed={original with space=Some {space with id=52}} in
   let renamed={original with space=Some {space with name="Renamed Space"}} in
   let result=Eio.Fiber.fork_promise ~sw (fun () -> Lane.issue_for_actor ~actor:None
-    ~target:(target original.client_id) ~verb:(Lane.Page_read {tab_id=Some 1;max_chars=None}) ~timeout_sec:1.) in
+    ~target:(target original.client_id) ~verb:(Lane.Page_read {tab_id=Some 1;max_chars=None;links=false}) ~timeout_sec:1.) in
   Eio.Fiber.yield ();
   check bool "another Space cannot register under an existing client UUID" true
     (match Lane.register changed with Error Lane.Client_identity_changed -> true | Ok _ -> false);

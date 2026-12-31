@@ -273,6 +273,10 @@ max_video_bytes = 52428800
 # Walks that run at once in this server, at least 1. One more waits for a
 # running walk to finish; it does not fail.
 max_concurrent = 2
+# Walks with the browser_look tool that run at once, at least 1. They are
+# counted apart from the others: they can take minutes, and the review of an
+# answer to a guest waits for one of the slots above.
+browser_max_concurrent = 2
 # Days a walk's stored answer is kept, at least 1. An answer still waiting to
 # be delivered is kept past this.
 answer_retention_days = 7

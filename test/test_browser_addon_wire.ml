@@ -9,7 +9,8 @@ let decode verb args = W.verb_of_json ~route (`Assoc ["verb",`String verb;"args"
 let roundtrips () =
   let native=ok (B.Native_workflow.of_json (`Assoc ["tabId",`Int 7;"expectedUrl",`String "https://example.org";
     "steps",`List [`Assoc ["method",`String "waitForSelector";"selector",`String "@12";"state",`String "visible"]];"maxChars",`Int 1000])) in
-  let verbs = [B.Page_native_workflow native;B.Tabs_list; Page_read {tab_id=None;max_chars=None};Page_document {tab_id=7};
+  let verbs = [B.Page_native_workflow native;B.Tabs_list; Page_read {tab_id=None;max_chars=None;links=false};
+    Page_read {tab_id=Some 7;max_chars=Some 1000;links=true};Page_document {tab_id=7};
     Page_downloads {tab_id=7};Page_cookies {tab_id=7};Page_network {tab_id=7};Page_console {tab_id=7};Page_capture {tab_id=7;options=None};
     Page_capture {tab_id=7;options=Some (ok (B.Capture.of_json (`Assoc ["fullPage",`Bool true;"raw",`Bool false])))};
     Page_scene {tab_id=7;max_chars=1000;view=B.Regions;scope=Some {document_id="doc";node_id="region"}};
@@ -85,7 +86,14 @@ let rejections () =
     ["tabId",`Int 7;"action",`String "type_text";"text",`String "hello"]));
   let idle action={W.incarnation;command=W.Issue {route;verb=B.Page_act action;actor=None;timeout_sec=3.;only_if_idle=true}} in
   check bool "idle cannot admit input" true
-    (Result.is_error (W.of_json (W.to_json (idle (B.Action.Open_tab "https://example.org")))));
+    (Result.is_error (W.of_json (W.to_json (idle (B.Action.Open_tab {url="https://example.org";reach=B.Action.Anywhere})))));
+  let opening reach={W.incarnation;command=W.Issue {route;verb=B.Page_act (B.Action.Open_tab {url="https://example.org";reach});
+    actor=None;timeout_sec=3.;only_if_idle=false}} in
+  List.iter (fun reach -> check bool "a page keeps the hosts it is kept to on the way to the worker" true
+      (W.of_json (W.to_json (opening reach))=Ok (opening reach)))
+    [B.Action.Anywhere;B.Action.Only_hosts ["example.org";"docs.example.org"]];
+  check bool "no hosts is not a page that goes anywhere" true
+    (Result.is_error (W.of_json (W.to_json (opening (B.Action.Only_hosts [])))));
   let status=idle (B.Action.Control B.Action.Space_status) in
   check bool "idle admits the status of a Space" true (W.of_json (W.to_json status)=Ok status)
 let results () =

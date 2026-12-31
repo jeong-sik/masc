@@ -5817,6 +5817,7 @@
   masc.patchbay_stage
   masc.patch_walk_laws
   masc.tool_cable_laws
+  masc.url_text
   fs_compat
   unix))
 

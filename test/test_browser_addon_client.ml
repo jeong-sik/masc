@@ -103,7 +103,7 @@ let transport_policy () = Eio_main.run (fun env ->
             action=Browser_lane.Click "#send"} in
           let goto=Browser_lane.Page_goto {url="https://fixture.test/";tab_id=Some 1} in
           let reload=Browser_lane.Page_act (Browser_lane.Action.On_tab {tab_id=1;interaction=Browser_lane.Action.Reload}) in
-          let open_tab=Browser_lane.Page_act (Browser_lane.Action.Open_tab "https://fixture.test/") in
+          let open_tab=Browser_lane.Page_act (Browser_lane.Action.Open_tab {url="https://fixture.test/";reach=Browser_lane.Action.Anywhere}) in
           let issue route verb=W.Issue {route;verb;actor=None;timeout_sec=0.001;only_if_idle=false} in
           let refused label command =
             let before= !issues in

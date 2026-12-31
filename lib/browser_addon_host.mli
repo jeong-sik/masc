@@ -59,7 +59,8 @@ type space_failure =
           and so is an installation a caller opened that turns out to be a
           second controller of its Space; the text says when one was removed
           or could not be. ego may hold the Space. *)
-type opened_space = { client : Browser_lane.client_info; already_open : bool; profile : string option }
+type opened_space = { client : Browser_lane.client_info; already_open : bool; profile : string option;
+  installed : Lane_addon_ego_space.opened_ego_space  (** What {!release_space} takes away. *) }
 val open_space : config:Workspace.config -> access:Lane_addon_sources.access ->
   principal:Lane_addon_call_context.principal -> reserved:string list ->
   name:string -> profile:string option -> (opened_space, space_failure) result
@@ -92,6 +93,12 @@ val open_space : config:Workspace.config -> access:Lane_addon_sources.access ->
     open. Where
     no clock bounds that wait, outside the running server, nothing is
     started and the Space is unavailable. *)
+val release_space : config:Workspace.config -> opened_space -> unit
+(** Detaches the installation that serves the Space, when a caller opened it.
+    A Space that a caller finished leaves its worker running until the name is
+    asked for again, so a caller that does not come back to the name releases
+    it. The Space itself is not ended by this. The detach runs on the server's
+    own fiber and is not waited for; a failure is logged. *)
 val act_route : Browser_selection.preference -> Browser_lane.Action.t -> (unit, string) result
 (** Whether a Page action may run on [preference]. Control actions name their
     observed client, and so does open_tab on lane=live; open_tab without a

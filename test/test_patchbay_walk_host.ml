@@ -160,7 +160,7 @@ let ground ?(calls = []) ?(memory = no_memory) ?(recalled = ref [])
     { Host.fork = (fun work -> work ())
     ; memory
     ; run =
-        (fun ~patch_id walk ~memory ~reviewer ~event ~record_tool_call ->
+        (fun ~patch_id ~run_id:_ walk ~memory ~reviewer ~event ~record_tool_call ->
           given := event :: !given;
           recalled := memory :: !recalled;
           reviewers := reviewer :: !reviewers;
@@ -189,7 +189,7 @@ let raising ?memory ~base_path first () =
     (fun (ground : Host.ground) ->
       { ground with
         Host.run =
-          (fun ~patch_id:_ _ ~memory:_ ~reviewer:_ ~event:_ ~record_tool_call:_ ->
+          (fun ~patch_id:_ ~run_id:_ _ ~memory:_ ~reviewer:_ ~event:_ ~record_tool_call:_ ->
             raise_gone ())
       ; review_connector_answer =
           (fun ~patch_id:_ ~reviewer:_ ~event:_ ~draft:_ ~record_tool_call:_ ->
@@ -268,6 +268,8 @@ let rows ~base_path keeper_name =
             (Keeper_event_queue.patchbay_event stimulus))
         (Keeper_event_queue.to_list queue)
 
+let told outcome = Option.bind outcome Keeper_event_queue.work_outcome_text
+
 let check_rows ~base_path label expected keeper_name =
   Alcotest.(check (list (pair string (option string))))
     label expected (rows ~base_path keeper_name)
@@ -279,6 +281,7 @@ let a_search : Tools.call =
   ; result =
       Tool_result.make_ok ~tool_name:"web_search"
         ~start_time:(Tool_timing.start ()) ~data:(`String "found") ()
+  ; sources = [ "search.example.com"; "docs.example.com" ]
   }
 
 let test_a_walk_keeps_only_the_verdict_reason () =
@@ -371,6 +374,23 @@ let test_one_event_runs_one_walk () =
   check_rows ~base_path "the Gate let it through" [ ("immediate", Some "ship it") ]
     "planner";
   check_rows ~base_path "no failure rang" [] "alpha";
+  (match Keeper_event_queue_persistence.load_result ~base_path ~keeper_name:"watcher" with
+  | Error detail -> Alcotest.fail detail
+  | Ok queue ->
+      List.iter
+        (fun (stimulus : Keeper_event_queue.stimulus) ->
+          match Keeper_event_queue.patchbay_event stimulus with
+          | Some { pe_outcome = Some (Keeper_event_queue.Walk_answer { writers; text = _ }); _ } ->
+              Alcotest.(check bool)
+                "the answer says whose text it was written from" true
+                (writers
+                = Outside_text_laws.
+                    [ Unknown_writer
+                    ; Web_domain "docs.example.com"
+                    ; Web_domain "search.example.com"
+                    ])
+          | Some _ | None -> Alcotest.fail "the row carries the walk's answer")
+        (Keeper_event_queue.to_list queue));
   (match
      Fs_compat.load_file
        (List.fold_left Filename.concat
@@ -462,7 +482,7 @@ let test_only_waiting_cables_are_sent_again () =
   let sent = ref [] in
   let answer = ref (fun (_ : string) -> Laws.Send_retry_later) in
   let send ~cable_ids ~happened_at:_ ~outcome (envelope : S.trigger_envelope) =
-    sent := (cable_ids, outcome, envelope.event_id) :: !sent;
+    sent := (cable_ids, told outcome, envelope.event_id) :: !sent;
     Ok (List.map (fun cable_id -> (cable_id, !answer cable_id)) cable_ids)
   in
   let exits ~patch_id:_ =
@@ -600,7 +620,7 @@ let stopped ~memory () =
     { Host.fork = (fun (_ : unit -> unit) -> ())
     ; memory
     ; run =
-        (fun ~patch_id:_ _ ~memory:_ ~reviewer:_ ~event:_ ~record_tool_call:_ ->
+        (fun ~patch_id:_ ~run_id:_ _ ~memory:_ ~reviewer:_ ~event:_ ~record_tool_call:_ ->
           Alcotest.fail "a stopped server runs nothing")
     ; review_connector_answer =
         (fun ~patch_id:_ ~reviewer:_ ~event:_ ~draft:_ ~record_tool_call:_ ->
@@ -624,7 +644,7 @@ let test_a_start_takes_up_left_walks () =
   let wired = ref (Ok taken) in
   let sent = ref [] in
   let send ~cable_ids ~happened_at:_ ~outcome _ =
-    sent := (cable_ids, outcome) :: !sent;
+    sent := (cable_ids, told outcome) :: !sent;
     Ok (List.map (fun cable_id -> (cable_id, Laws.Send_accepted)) cable_ids)
   in
   let exits ~patch_id:_ =
@@ -652,7 +672,7 @@ let test_a_start_takes_up_left_walks () =
        ~masc_dir:(Workspace.masc_dir config)
        ~key:stored.key
        ~input_rev:(R.input_rev stored.claim.input)
-       ~policy:stored.claim.policy ~body:"kept from before"
+       ~policy:stored.claim.policy ~body:"kept from before" ~sources:[]
        ~review:Patch_walk_answer_store.Unreviewed
    with
   | Ok (_ : Patch_walk_answer_store.answer_ref) -> ()
@@ -725,7 +745,7 @@ let test_a_walk_reads_its_host_memory () =
   let walk = walk_named patch "second" in
   let sent = ref [] in
   let send ~cable_ids ~happened_at:_ ~outcome _ =
-    sent := (cable_ids, outcome) :: !sent;
+    sent := (cable_ids, told outcome) :: !sent;
     Ok (List.map (fun cable_id -> (cable_id, Laws.Send_accepted)) cable_ids)
   in
   let exits ~patch_id:_ = Ok { Host.patch = Some patch; send } in
@@ -825,7 +845,7 @@ let test_a_reviewed_walk_sends_only_a_passed_answer () =
   let wired = ref patch in
   let sent = ref [] in
   let send ~cable_ids ~happened_at:_ ~outcome _ =
-    sent := (cable_ids, outcome) :: !sent;
+    sent := (cable_ids, told outcome) :: !sent;
     Ok (List.map (fun cable_id -> (cable_id, Laws.Send_accepted)) cable_ids)
   in
   let exits ~patch_id:_ = Ok { Host.patch = Some !wired; send } in
@@ -910,7 +930,7 @@ let test_a_reviewed_walk_sends_only_a_passed_answer () =
   let kept = leave "ev-kept" in
   (match
      A.write ~masc_dir ~key:kept.key ~input_rev:(R.input_rev kept.claim.input)
-       ~policy:kept.claim.policy ~body:"kept from before" ~review:A.Passed
+       ~policy:kept.claim.policy ~body:"kept from before" ~sources:[] ~review:A.Passed
    with
   | Ok (_ : A.answer_ref) -> ()
   | Error error -> Alcotest.fail (Patch_walk_store_error.to_string error));

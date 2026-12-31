@@ -743,6 +743,17 @@ let all =
       ~range:(int_range ~min:Env_config_keeper.KeeperPatchWalks.value_floor ())
       ~effective:
         (Reader
+           (fun () -> display_int (Env_config_keeper.KeeperPatchWalks.browser_max_concurrent ())))
+      ~env_name:Env_config_keeper.KeeperPatchWalks.browser_max_concurrent_env_key
+      ~toml_key:Env_config_keeper.KeeperPatchWalks.browser_max_concurrent_toml_key
+      ~value_kind:(Integer Number_unit.Count)
+      ~consumers:[ "Keeper_patch_walk_run.pool" ]
+      ~category:Turn
+      "Patch walks that open pages in the browser and run at once, beside the others"
+  ; shipped_file_setting
+      ~range:(int_range ~min:Env_config_keeper.KeeperPatchWalks.value_floor ())
+      ~effective:
+        (Reader
            (fun () -> display_int (Env_config_keeper.KeeperPatchWalks.answer_retention_days ())))
       ~env_name:Env_config_keeper.KeeperPatchWalks.answer_retention_days_env_key
       ~toml_key:Env_config_keeper.KeeperPatchWalks.answer_retention_days_toml_key

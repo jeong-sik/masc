@@ -71,9 +71,13 @@ type work_outcome =
       status : deliberation_status;
       text : string option;
     }
+  | Walk_answer of {
+      text : string;
+      writers : Outside_text_identity.t list;
+    }
 
 let work_outcome_text = function
-  | Outcome_text text -> Some text
+  | Outcome_text text | Walk_answer { text; writers = _ } -> Some text
   | Deliberation { text; _ } -> text
 
 let deliberation_status_name = function

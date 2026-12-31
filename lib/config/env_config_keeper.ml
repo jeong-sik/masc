@@ -570,6 +570,8 @@ end
 module KeeperPatchWalks = struct
   let max_concurrent_env_key = "MASC_PATCH_WALKS_MAX_CONCURRENT"
   let max_concurrent_toml_key = "patch_walks.max_concurrent"
+  let browser_max_concurrent_env_key = "MASC_PATCH_WALKS_BROWSER_MAX_CONCURRENT"
+  let browser_max_concurrent_toml_key = "patch_walks.browser_max_concurrent"
   let answer_retention_days_env_key = "MASC_PATCH_WALKS_ANSWER_RETENTION_DAYS"
   let answer_retention_days_toml_key = "patch_walks.answer_retention_days"
   let value_floor = 1
@@ -584,6 +586,15 @@ module KeeperPatchWalks = struct
 
       @category Limits @ops_class operator *)
   let max_concurrent () = at_least_floor ~toml_key:max_concurrent_toml_key max_concurrent_env_key
+
+  (** How many patch walks that open pages in the browser run at once in this
+      server, beside those of {!max_concurrent}. At least 1. The default is in
+      the runtime.toml this build carries, under [[patch_walks]].
+
+      @category Limits @ops_class operator *)
+  let browser_max_concurrent () =
+    at_least_floor ~toml_key:browser_max_concurrent_toml_key browser_max_concurrent_env_key
+  ;;
 
   (** How many days a walk's stored answer is kept. At least 1.
       The default is in the runtime.toml this build carries, under

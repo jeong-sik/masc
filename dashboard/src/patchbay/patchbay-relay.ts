@@ -360,6 +360,8 @@ const patchbayRelayPatchFragment = graphql`
       tools
       memory
       review
+      sites
+      runtime
       instructions
     }
     judges {
@@ -582,6 +584,7 @@ const patchbayRelayQuery = graphql`
       outsideTextReadable
       outsideTextProblems
       walkToolNames
+      walkSiteToolNames
       walkMemoryNames
       walkHostKeeperNames
       aiCoverAvailable
@@ -1223,6 +1226,8 @@ function mapPatch(p: PatchbayRelayPatch_patch$data): PatchbayPatch {
       tools: [...w.tools],
       memory: w.memory,
       review: w.review ?? null,
+      sites: [...w.sites],
+      runtime: w.runtime ?? null,
       instructions: w.instructions,
     })),
     judges: p.judges.map((judge) => ({ id: judge.id, order: judge.order ?? null, instructions: judge.instructions })),
@@ -1309,6 +1314,7 @@ function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): Pat
     },
     walkVocabulary: {
       tools: [...data.walkToolNames],
+      siteTools: [...data.walkSiteToolNames],
       memories: [...data.walkMemoryNames],
       hostKeepers: [...data.walkHostKeeperNames],
     },

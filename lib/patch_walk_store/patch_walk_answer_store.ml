@@ -27,6 +27,7 @@ type answer =
   ; input_rev : string
   ; policy : K.policy
   ; body : string
+  ; sources : string list
   ; review : review
   }
 
@@ -50,7 +51,7 @@ let answer_path ~masc_dir r =
 
 (* The bytes are the canonical form: the same answer always serialises to
    the same bytes, so its digest names it. *)
-let encode ~key ~input_rev ~policy ~body ~review =
+let encode ~key ~input_rev ~policy ~body ~sources ~review =
   Yojson.Safe.to_string
     (`Assoc
       ((("schema_version", `Int schema_version) :: K.to_fields key)
@@ -58,6 +59,9 @@ let encode ~key ~input_rev ~policy ~body ~review =
          ; ("policy", K.policy_to_yojson policy)
          ; ("body", `String body)
          ]
+       @ (match sources with
+          | [] -> []
+          | _ :: _ -> [ ("sources", `List (List.map (fun host -> `String host) sources)) ])
        @
        match review with
        | Passed -> [ ("review", `String passed_name) ]
@@ -66,7 +70,7 @@ let encode ~key ~input_rev ~policy ~body ~review =
 
 let allowed_keys =
   [ "schema_version"; "patch_id"; "walk_id"; "event_id"; "input_rev"; "policy"
-  ; "body"; "review" ]
+  ; "body"; "sources"; "review" ]
 
 let decode ~path (r : answer_ref) raw =
   let context = "walk_answer" in
@@ -79,6 +83,13 @@ let decode ~path (r : answer_ref) raw =
     let* policy_json = J.field ~context fields "policy" in
     let* policy = K.policy_of_yojson policy_json in
     let* body = J.req_string ~context fields "body" in
+    let* sources =
+      if List.mem_assoc "sources" fields
+      then
+        let* hosts = J.req_list ~context fields "sources" in
+        J.map_result (J.string ~context "sources") hosts
+      else Ok []
+    in
     let* review =
       match List.assoc_opt "review" fields with
       | None -> Ok Unreviewed
@@ -89,7 +100,7 @@ let decode ~path (r : answer_ref) raw =
         else Error (Printf.sprintf "%s.review: unknown verdict %S" context name)
     in
     if review_fits ~policy review
-    then Ok (key, { answer_ref = r; input_rev; policy; body; review })
+    then Ok (key, { answer_ref = r; input_rev; policy; body; sources; review })
     else Error (context ^ ".review: not what the policy's reviewer allows")
   in
   match parsed with
@@ -113,7 +124,7 @@ let read ~masc_dir r =
         then decode ~path r raw
         else Error (E.Digest_mismatch { path; expected = r.digest; actual }))
 
-let write ~masc_dir ~key ~input_rev ~policy ~body ~review =
+let write ~masc_dir ~key ~input_rev ~policy ~body ~sources ~review =
   if String_util.is_blank input_rev
   then Error (E.Bad_input "walk answer input_rev must not be blank")
   else if not (review_fits ~policy review)
@@ -123,7 +134,8 @@ let write ~masc_dir ~key ~input_rev ~policy ~body ~review =
          "walk answer review must be Passed for a walk that names a reviewer \
           and Unreviewed for one that names none")
   else
-    let bytes = encode ~key ~input_rev ~policy ~body ~review in
+    let sources = List.sort_uniq String.compare sources in
+    let bytes = encode ~key ~input_rev ~policy ~body ~sources ~review in
     let r = { key; digest = Agent_core_sha256.hex bytes } in
     let path = answer_path ~masc_dir r in
     let* created = Patch_walk_store_write.create ~path bytes in

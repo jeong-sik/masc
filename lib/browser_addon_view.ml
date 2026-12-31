@@ -27,7 +27,7 @@ let read host json=run (fun () ->
     | None -> Ok None
     | Some tab ->
         let* next=Host.issue host ~preference:(Browser_selection.Exact (Browser_binding.selected first.binding).route)
-          (B.Page_read {tab_id=Some tab.id;max_chars=Some Browser_page_script.default_text_chars}) in
+          (B.Page_read {tab_id=Some tab.id;max_chars=Some Browser_page_script.default_text_chars;links=false}) in
         let* ()=projection (if Browser_binding.same_connection first.binding next.binding then Ok ()
           else Error "browser changed connection during page observation") in
         Ok (Some next.data) in

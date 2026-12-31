@@ -63,6 +63,7 @@ const READ_BODY: Readonly<Record<ReadName, () => unknown>> = {
         passageRecord: { readError: null, unreadQueues: [], oldestAt: null, unreadableLineCount: 0 },
         configuredKeeperNames: [],
         walkToolNames: [],
+        walkSiteToolNames: [],
         walkMemoryNames: [],
         walkHostKeeperNames: [],
         aiCoverAvailable: false,

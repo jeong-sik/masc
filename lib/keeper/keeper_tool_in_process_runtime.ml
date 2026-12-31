@@ -475,7 +475,7 @@ let handle_browser_act_with_outcome ~turn_sandbox_factory ~(config : Workspace.c
          ~class_:Tool_result.Runtime_failure
          ~effect_disposition:Tool_result.Proven_pre_effect
          (Keeper_tool_shared_runtime.error_json message))
-  | Ok (Browser_lane.Action.Open_tab url) ->
+  | Ok (Browser_lane.Action.Open_tab { url; reach = _ }) ->
     record_browser_urls ~config ~meta ~tool_name:"masc_browser_act" ~urls:[ url ]
       (fun () -> invoke ~record_answer:true ())
   | Ok (Browser_lane.Action.On_tab

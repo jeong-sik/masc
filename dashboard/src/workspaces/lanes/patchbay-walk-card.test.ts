@@ -14,6 +14,8 @@ const answers: PatchbayWalk = {
   tools: ['masc_web_search'],
   memory: 'none',
   review: 'imp-guest-check',
+  sites: [],
+  runtime: null,
   instructions: 'Answer briefly.\nName your sources.',
 }
 const checks: PatchbayWalk = {
@@ -22,6 +24,8 @@ const checks: PatchbayWalk = {
   tools: [],
   memory: 'digest',
   review: null,
+  sites: [],
+  runtime: null,
   instructions: '',
 }
 const walks = [answers, checks]

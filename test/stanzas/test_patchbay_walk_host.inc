@@ -13,6 +13,7 @@
   masc
   masc_test_deps
   masc.keeper_runtime
+  masc.outside_text_laws
   masc.patch_walk_laws
   masc.patch_walk_store
   masc.patchbay

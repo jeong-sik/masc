@@ -603,6 +603,8 @@ describe('the rack of a patch', () => {
           tools: [],
           memory: 'none',
           review: null,
+          sites: [],
+          runtime: null,
           instructions: '',
         }],
         cables: [

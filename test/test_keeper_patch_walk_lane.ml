@@ -90,6 +90,8 @@ let walk =
   ; keeper = "walk-host"
   ; tools = [ Laws.Web_search ]
   ; memory = Laws.Memory_none
+  ; sites = []
+  ; runtime = None
   ; review = None
   ; instructions = "WALK INSTRUCTIONS"
   }
@@ -100,6 +102,8 @@ let checker =
   ; keeper = "check-host"
   ; tools = []
   ; memory = Laws.Memory_none
+  ; sites = []
+  ; runtime = None
   ; review = None
   ; instructions = "REVIEW INSTRUCTIONS"
   }

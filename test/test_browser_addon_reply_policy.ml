@@ -82,8 +82,8 @@ let policy_at_the_actual_tool_boundary () =
             (snd (Lane_addon_tool_result.failure result) = Tool_result.Effect_outcome_unknown)
       in
       let goto = B.Page_goto {url="https://example.test/";tab_id=Some 7} in
-      let read = B.Page_read {tab_id=Some 7;max_chars=Some 128} in
-      let open_tab = B.Page_act (B.Action.Open_tab "https://example.test/") in
+      let read = B.Page_read {tab_id=Some 7;max_chars=Some 128;links=false} in
+      let open_tab = B.Page_act (B.Action.Open_tab {url="https://example.test/";reach=B.Action.Anywhere}) in
       List.iter run [
         "goto accepts a 30-second reply", goto, 30., true, 30.;
         "action retains its longer window", open_tab, 30., true, 30.;

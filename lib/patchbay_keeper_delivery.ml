@@ -45,10 +45,15 @@ let keeper_wake_policy = function
 
 (* Use the host's terminal fact even when no text accompanied it. A subject
    is not necessarily a Board post. Preserve the exact key the host supplied. *)
-let work_outcome (envelope : Patchbay_signal.trigger_envelope) text =
+let work_outcome (envelope : Patchbay_signal.trigger_envelope) outcome =
   let module Q = Keeper_event_queue in
   let deliberation status =
-    Some (Q.Deliberation { subject = envelope.subject_key; status; text })
+    Some
+      (Q.Deliberation
+         { subject = envelope.subject_key
+         ; status
+         ; text = Option.bind outcome Q.work_outcome_text
+         })
   in
   let open Patchbay_signal in
   match envelope.fact with
@@ -61,15 +66,16 @@ let work_outcome (envelope : Patchbay_signal.trigger_envelope) text =
   | Group_all_idle | Board_post_published | Board_comment_published
   | Board_upvoted | Walk_ended _ | Check_ended _ | Connector_message _
   | Connector_answer _ | Owner_mentioned _ | Tool_input _ ->
-      Option.map (fun words -> Q.Outcome_text words) text
+      outcome
 
 (* One routed event as a row of a Keeper's queue. The row's id comes from the
    event alone, so the same event delivered to that Keeper again, by another
    cable or a later pass, names the row already there. The urgency records
    the wake. The payload is the sentence and no patchbay structure, and
-   [outcome] for two kinds of end: what a deliberation concluded, as the host
-   that published the end read it ([Patchbay_panel_host.emit]), and the
-   reason a check run ended with ([publish_check_end]). A [steer] cable adds
+   [outcome] for three kinds of end: what a deliberation concluded, as the
+   host that published the end read it ([Patchbay_panel_host.emit]), the
+   reason a check run ended with ([publish_check_end]), and what a walk
+   answered with whose text it had read. A [steer] cable adds
    the add-on output it carried, which a running turn is shown. *)
 let keeper_event_stimulus ~now ~wake ~operator_authority ~outcome
     (envelope : Patchbay_signal.trigger_envelope) : Keeper_event_queue.stimulus

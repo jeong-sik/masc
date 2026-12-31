@@ -54,7 +54,10 @@ let publish_check_end ~config ~happened_at
   in
   route_kept_row ~config ~happened_at
     ~goal_links:(Patchbay_producer.goal_links fact)
-    ?outcome:(Keeper_check_ending.words finish.ending)
+    ?outcome:
+      (Option.map
+         (fun words -> Keeper_event_queue.Outcome_text words)
+         (Keeper_check_ending.words finish.ending))
     ~subject_owner:Patchbay_routing.Owner_in_backlog ~on_refusal:Patchbay_routing.Keep_retryable
     (Patchbay_producer.envelope fact)
 

@@ -1116,6 +1116,22 @@ let make_fields (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (w : Patchbay_walks.walk) ->
               Option.map Patchbay_first_class.slug_to_string w.review)
+        ; Schema.field "sites"
+            ~doc:
+              "The hosts the walk may open in the browser; empty when it names \
+               none. A client that writes the patch back writes them as read."
+            ~typ:string_list_typ
+            ~args:Arg.[]
+            ~resolve:(fun _ (w : Patchbay_walks.walk) ->
+              List.map Url_host.to_string w.sites)
+        ; Schema.field "runtime"
+            ~doc:
+              "The model order the walk runs on, by the name a Keeper is \
+               assigned one; null when it runs on its host's. A client that \
+               writes the patch back writes it as read."
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (w : Patchbay_walks.walk) -> w.runtime)
         ; Schema.field "instructions"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
@@ -1581,6 +1597,14 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
             ~resolve:(fun _ (s : Graphql_patchbay_snapshot.snapshot_view) -> s.Graphql_patchbay_snapshot.walk_tool_names)
+        ; Schema.field "walkSiteToolNames"
+            ~doc:
+              "Those of walkToolNames that open only the sites a walk names. A \
+               walk that has one names at least one site."
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (_ : Graphql_patchbay_snapshot.snapshot_view) ->
+              Patchbay_walks.site_tool_names)
         ; Schema.field "walkMemoryNames"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]

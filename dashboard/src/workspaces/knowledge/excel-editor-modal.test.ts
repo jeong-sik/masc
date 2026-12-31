@@ -75,6 +75,7 @@ async function edited(fetchImpl: typeof fetch, publishEdited?: PublishEditedCopy
   await screen.findByTestId('excel-editor-frame')
   say('ready')
   say('changed', true)
+  say('changed', false)
   return onClose
 }
 const close = () => fireEvent.click(screen.getByTestId('excel-editor-close-btn'))
@@ -150,6 +151,49 @@ describe('<ExcelEditorModal>', () => {
     say('ready')
     close()
     expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the editor until it has sent the last change', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const masc = server()
+      const publish = vi.fn<PublishEditedCopy>(async () => {})
+      const onClose = await edited(masc.fetchImpl, publish)
+      say('changed', true)
+      close()
+      await act(() => vi.advanceTimersByTimeAsync(5_000))
+      expect(screen.queryByTestId('excel-editor-frame')).not.toBeNull()
+
+      say('changed', false)
+      await waitFor(() => expect(screen.queryByTestId('excel-editor-frame')).toBeNull())
+      hearItClose(masc.now, saved('c'.repeat(64), false, START + 9))
+      await act(() => vi.advanceTimersByTimeAsync(5_000))
+      expect(publish).toHaveBeenCalledOnce()
+      expect(onClose).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('lets a person leave an editor that never sends the last change', async () => {
+    const onClose = await edited(server().fetchImpl)
+    say('changed', true)
+    close()
+    expect(screen.queryByTestId('excel-editor-frame')).not.toBeNull()
+    close()
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('shows what the editor complains of while it waits for the last change', async () => {
+    await edited(server().fetchImpl)
+    say('changed', true)
+    say('error', { errorCode: -8, errorDescription: 'The document security token has expired.' })
+    close()
+    expect(screen.getByTestId('excel-editor-trouble').textContent).toContain('token has expired')
+
+    say('error', { errorCode: -20, errorDescription: 'The connection is lost.' })
+    expect(screen.getByTestId('excel-editor-trouble').textContent).toContain('connection is lost')
+    screen.getByTestId('excel-editor-frame')
   })
 
   it('waits for the last save and posts the newest copy once', async () => {

@@ -12,6 +12,7 @@ import { useState, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { validatePatchSlug } from '../../lib/patchbay-slug'
 import { humanToolName, type PatchbayWalk, type PatchbayWalkVocabulary } from '../../patchbay/patchbay-model'
+import { OrderField } from './patchbay-judges'
 import { WALK_CARD_TEXT, memoryText, walkMemory } from './patchbay-walk-card'
 import './patchbay-walk-card.css'
 
@@ -19,11 +20,11 @@ import './patchbay-walk-card.css'
 const NEW_WALK_MEMORY = 'none'
 
 export function newWalk(id: string, keeper: string): PatchbayWalk {
-  return { id, keeper, tools: [], memory: NEW_WALK_MEMORY, review: null, instructions: '' }
+  return { id, keeper, tools: [], memory: NEW_WALK_MEMORY, review: null, sites: [], runtime: null, instructions: '' }
 }
 
 /** The keys of a walk the form writes. The id is not one of them. */
-export type WalkChange = Partial<Pick<PatchbayWalk, 'keeper' | 'tools' | 'memory' | 'review' | 'instructions'>>
+export type WalkChange = Partial<Pick<PatchbayWalk, 'keeper' | 'tools' | 'memory' | 'review' | 'sites' | 'runtime' | 'instructions'>>
 
 export const WALK_FORM_TEXT = {
   newWalk: '새 walk',
@@ -35,6 +36,8 @@ export const WALK_FORM_TEXT = {
   noHostKeeper: 'walk를 맡을 운영 Keeper가 없습니다.',
   keeperNotHost: '운영 Keeper 목록에 없습니다. 운영 Keeper가 아니면 패치를 켤 수 없습니다.',
   reviewerNone: '없음',
+  sitesPlaceholder: 'docs.example.com, news.example.com',
+  runtimeOfKeeper: 'Keeper가 쓰는 순서',
   instructionsPlaceholder: '이 walk가 무엇을 어떻게 답할지 적으세요.',
 } as const
 
@@ -134,6 +137,11 @@ export function WalkCreateForm(props: WalkCreateFormProps) {
   `
 }
 
+/** The host names in `text`, written with commas or spaces between them. The server says which it cannot take. */
+export function sitesIn(text: string): readonly string[] {
+  return text.split(/[\s,]+/).filter((name) => name !== '')
+}
+
 export interface WalkFormProps {
   readonly walk: PatchbayWalk
   /** Every walk of the patch that declares `walk`, `walk` included: the reviewer is chosen among the others. */
@@ -149,6 +157,8 @@ export function WalkForm(props: WalkFormProps) {
   const memories = withValue(vocabulary.memories, walk.memory)
   const others = walks.filter((other) => other.id !== walk.id).map((other) => other.id)
   const reviewers = withValue(others, walk.review)
+  const opensSites = walk.sites.length > 0 || walk.tools.some((name) => vocabulary.siteTools.includes(name))
+  const sites = walk.sites.join(', ')
   const toggleTool = (name: string, held: boolean) =>
     onChange({ tools: held ? [...walk.tools, name] : walk.tools.filter((tool) => tool !== name) })
   const fieldId = (key: string) => `pb-walk-form-${walk.id}-${key}`
@@ -207,6 +217,30 @@ export function WalkForm(props: WalkFormProps) {
             ${reviewers.map((id) => html`<option key=${id} value=${id}>${id}</option>`)}
           </select>
         </label>
+        ${opensSites && html`
+          <label className="pb-walk-form-row">
+            <span>${WALK_CARD_TEXT.sites}</span>
+            <input
+              key=${sites}
+              type="text"
+              className="pb-quiet-input mono"
+              data-testid=${fieldId('sites')}
+              placeholder=${WALK_FORM_TEXT.sitesPlaceholder}
+              defaultValue=${sites}
+              onBlur=${(e: SyntheticEvent<HTMLInputElement>) => {
+                const written = sitesIn(e.currentTarget.value)
+                if (written.join(', ') !== sites) onChange({ sites: written })
+              }}
+            />
+          </label>
+        `}
+        <${OrderField}
+          order=${walk.runtime}
+          unset=${WALK_FORM_TEXT.runtimeOfKeeper}
+          className="pb-walk-form-row"
+          testId=${fieldId('runtime')}
+          onChange=${(runtime: string | null) => onChange({ runtime })}
+        />
       </div>
       ${!vocabulary.hostKeepers.includes(walk.keeper) && html`
         <p className="pb-walk-card-warning" role="note" data-testid=${fieldId('keeper-note')}>

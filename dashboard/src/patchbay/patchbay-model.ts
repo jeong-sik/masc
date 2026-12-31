@@ -456,6 +456,10 @@ export interface PatchbayWalk {
   readonly memory: string
   /** The id of the walk that reviews this walk's answers; `null` when it names none. */
   readonly review: string | null
+  /** The host names of the sites its tools may open. Empty for a walk that opens none. */
+  readonly sites: readonly string[]
+  /** The model order it runs on, by name. Null is that of its Keeper. */
+  readonly runtime: string | null
   readonly instructions: string
 }
 
@@ -634,6 +638,8 @@ export interface PatchbayTemplate {
 export interface PatchbayWalkVocabulary {
   /** Every name a walk's `tools` may hold. */
   readonly tools: readonly string[]
+  /** Those of `tools` that open only the walk's `sites`, and need at least one. */
+  readonly siteTools: readonly string[]
   /** Every value a walk's `memory` may take. */
   readonly memories: readonly string[]
   /** The Keepers a walk may borrow: the Operator Keepers. Empty for a caller who is not an operator. */
@@ -1825,6 +1831,8 @@ export function renderPatchToml(patch: PatchbayPatch): string {
     lines.push(`memory = ${quoteTomlString(walk.memory)}`)
     // A walk saved without this line is no longer reviewed.
     if (walk.review !== null) lines.push(`review = ${quoteTomlString(walk.review)}`)
+    if (walk.sites.length > 0) lines.push(`sites = ${renderTomlStringArray(walk.sites)}`)
+    if (walk.runtime !== null) lines.push(`runtime = ${quoteTomlString(walk.runtime)}`)
     lines.push(`instructions = ${quoteTomlString(walk.instructions)}`)
   }
 

@@ -53,7 +53,7 @@ let round_trip label ~stored ~name ~of_name all =
 
 let test_names () =
   round_trip "walk tool"
-    ~stored:(fun L.Web_search -> "masc_web_search")
+    ~stored:(function L.Web_search -> "masc_web_search" | L.Browser_look -> "browser_look")
     ~name:N.walk_tool_name ~of_name:N.walk_tool_of_name L.all_walk_tools;
   round_trip "memory mode"
     ~stored:(function L.Memory_none -> "none" | L.Memory_digest -> "digest")

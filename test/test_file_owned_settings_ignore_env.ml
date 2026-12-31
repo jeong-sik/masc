@@ -79,6 +79,7 @@ let file_owned_keys =
   ; "turn.provider_call_deadline_sec"
   ; "turn.admission_max_events"
   ; "patch_walks.max_concurrent"
+  ; "patch_walks.browser_max_concurrent"
   ; "patch_walks.answer_retention_days"
   ; "turn.own_board_posts_max"
   ; "turn.fleet_messages_max"

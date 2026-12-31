@@ -20,6 +20,9 @@ let memory_name = Patch_walk_names.memory_name
 let memory_of_name = Patch_walk_names.memory_of_name
 
 let all_tool_names = List.map walk_tool_name Laws.all_walk_tools
+
+let site_tool_names =
+  List.map walk_tool_name (List.filter Laws.opens_sites Laws.all_walk_tools)
 let all_memory_names = List.map memory_name Patch_walk_names.all_memory_modes
 
 type parse_error =

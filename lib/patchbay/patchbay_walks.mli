@@ -48,6 +48,10 @@ val all_tool_names : string list
 (** Every name a [tools] entry may hold: {!walk_tool_name} of each tool the
     laws list. *)
 
+val site_tool_names : string list
+(** Those of {!all_tool_names} that open only the [sites] of their walk, and so
+    need at least one ({!Patch_walk_laws.opens_sites}). *)
+
 val all_memory_names : string list
 (** Every value the [memory] key may take: {!memory_name} of each mode. *)
 

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<26cfef5bdf684908ebf5066ffedb6966>>
+ * @generated SignedSource<<5bd1d04a26ff656a1c8503d382cd5c81>>
  * @lightSyntaxTransform
  */
 
@@ -130,6 +130,8 @@ export type PatchbayRelayPatch_patch$data = {
     readonly keeper: string;
     readonly memory: string;
     readonly review: string | null | undefined;
+    readonly runtime: string | null | undefined;
+    readonly sites: ReadonlyArray<string>;
     readonly tools: ReadonlyArray<string>;
   }>;
   readonly " $fragmentType": "PatchbayRelayPatch_patch";
@@ -144,6 +146,6 @@ const node: ReaderInlineDataFragment = {
   "name": "PatchbayRelayPatch_patch"
 };
 
-(node as any).hash = "db3abf2cc9d8006f9cdfef1e972cacbd";
+(node as any).hash = "9ea5e95a20e14e7c3ac43440144ca8ae";
 
 export default node;

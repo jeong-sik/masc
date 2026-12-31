@@ -162,6 +162,8 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                       tools: ['masc_web_search'],
                       memory: 'digest',
                       review: 'imp-guest-check',
+                      sites: ['docs.example.com', 'news.example.com'],
+                      runtime: 'quick',
                       instructions: 'Answer briefly',
                     },
                     {
@@ -170,6 +172,8 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                       tools: [],
                       memory: 'none',
                       review: null,
+                      sites: [],
+                      runtime: null,
                       instructions: '',
                     },
                   ],
@@ -331,7 +335,8 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
               outsideTextEffects: ['runs_code'],
               outsideTextReadable: true,
               outsideTextProblems: ['b-1의 내장 도구를 확인해 주세요.'],
-              walkToolNames: ['masc_web_search'],
+              walkToolNames: ['masc_web_search', 'look'],
+              walkSiteToolNames: ['look'],
               walkMemoryNames: ['none', 'digest'],
               walkHostKeeperNames: ['b-1'],
               aiCoverAvailable: true,
@@ -375,9 +380,11 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
           tools: ['masc_web_search'],
           memory: 'digest',
           review: 'imp-guest-check',
+          sites: ['docs.example.com', 'news.example.com'],
+          runtime: 'quick',
           instructions: 'Answer briefly',
         },
-        { id: 'imp-guest-check', keeper: 'imp', tools: [], memory: 'none', review: null, instructions: '' },
+        { id: 'imp-guest-check', keeper: 'imp', tools: [], memory: 'none', review: null, sites: [], runtime: null, instructions: '' },
       ],
       [],
     ])
@@ -474,7 +481,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     expect(res.value.shutGuestPaths).toEqual([{ keeperName: 'b-1', reason: 'TURNED_OFF', patchId: 'b-1-guests' }])
     expect(res.value.refusedTemplates).toEqual([{ idOrFile: 'broken.toml', reason: 'invalid_toml', detail: null }])
     expect(res.value.aiCoverAvailable).toBe(true)
-    expect(res.value.walkVocabulary).toEqual({ tools: ['masc_web_search'], memories: ['none', 'digest'], hostKeepers: ['b-1'] })
+    expect(res.value.walkVocabulary).toEqual({ tools: ['masc_web_search', 'look'], siteTools: ['look'], memories: ['none', 'digest'], hostKeepers: ['b-1'] })
     expect(res.value.patches[1]?.cables[0]?.fromJack).toBe('domain:tasks.out.task_submitted')
     expect(res.value.patches.map((patch) => patch.cables[0]?.members)).toEqual([null, ['b-1', 'former']])
   })

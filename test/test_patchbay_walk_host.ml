@@ -160,7 +160,7 @@ let ground ?(calls = []) ?(memory = no_memory) ?(recalled = ref [])
     { Host.fork = (fun work -> work ())
     ; memory
     ; run =
-        (fun ~patch_id walk ~memory ~reviewer ~event ~record_tool_call ->
+        (fun ~patch_id ~run_id:_ walk ~memory ~reviewer ~event ~record_tool_call ->
           given := event :: !given;
           recalled := memory :: !recalled;
           reviewers := reviewer :: !reviewers;
@@ -189,7 +189,7 @@ let raising ?memory ~base_path first () =
     (fun (ground : Host.ground) ->
       { ground with
         Host.run =
-          (fun ~patch_id:_ _ ~memory:_ ~reviewer:_ ~event:_ ~record_tool_call:_ ->
+          (fun ~patch_id:_ ~run_id:_ _ ~memory:_ ~reviewer:_ ~event:_ ~record_tool_call:_ ->
             raise_gone ())
       ; review_connector_answer =
           (fun ~patch_id:_ ~reviewer:_ ~event:_ ~draft:_ ~record_tool_call:_ ->
@@ -600,7 +600,7 @@ let stopped ~memory () =
     { Host.fork = (fun (_ : unit -> unit) -> ())
     ; memory
     ; run =
-        (fun ~patch_id:_ _ ~memory:_ ~reviewer:_ ~event:_ ~record_tool_call:_ ->
+        (fun ~patch_id:_ ~run_id:_ _ ~memory:_ ~reviewer:_ ~event:_ ~record_tool_call:_ ->
           Alcotest.fail "a stopped server runs nothing")
     ; review_connector_answer =
         (fun ~patch_id:_ ~reviewer:_ ~event:_ ~draft:_ ~record_tool_call:_ ->

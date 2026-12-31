@@ -27,6 +27,7 @@ type ground = {
   memory : keeper:string -> (Memory.t, string) result;
   run :
     patch_id:string ->
+    run_id:string ->
     Patchbay_walks.walk ->
     memory:Memory.t option ->
     reviewer:Run.reviewer option ->
@@ -59,8 +60,8 @@ let pool = Eio.Lazy.from_fun ~cancel:`Protect Run.pool
    the server switch and starts with nothing the act has bound: the walk's
    model runs are no children of that tool call. *)
 let live_ground ~config =
-  let run ~patch_id walk ~memory ~reviewer ~event ~record_tool_call =
-    Run.run ~pool:(Eio.Lazy.force pool) ~config ~patch_id walk ~memory
+  let run ~patch_id ~run_id walk ~memory ~reviewer ~event ~record_tool_call =
+    Run.run ~pool:(Eio.Lazy.force pool) ~config ~patch_id ~run_id walk ~memory
       ~reviewer ~event ~record_tool_call
   in
   let review_connector_answer ~patch_id ~reviewer ~event ~draft ~record_tool_call =
@@ -307,7 +308,7 @@ let walked ~masc_dir ~(ground : ground) { walk; memory; reviewer }
   in
   match
     ran (fun () ->
-        ground.run ~patch_id:(patch_id_of key) walk ~memory ~reviewer
+        ground.run ~patch_id:(patch_id_of key) ~run_id:(K.hex key) walk ~memory ~reviewer
           ~event:input.text
           ~record_tool_call:(record_call ~masc_dir ~key))
   with

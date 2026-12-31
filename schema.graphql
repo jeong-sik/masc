@@ -6135,6 +6135,7 @@ type PatchbaySnapshot {
   outsideTextReadable: Boolean!
   outsideTextProblems: [String!]!
   walkToolNames: [String!]!
+  walkSiteToolNames: [String!]!
   walkMemoryNames: [String!]!
   walkHostKeeperNames: [String!]!
   aiCoverAvailable: Boolean!
@@ -6291,6 +6292,8 @@ type PatchbayWalk {
   tools: [String!]!
   memory: String!
   review: String
+  sites: [String!]!
+  runtime: String
   instructions: String!
 }
 
@@ -6303,6 +6306,8 @@ enum PatchbayWalkLaw {
   REVIEWER_HAS_REVIEW
   REVIEWER_SENDS_OUTSIDE
   REVIEWER_WIRED
+  PRIVATE_ANSWER_ELSEWHERE
+  SITES_MISSING
   UNKNOWN_WALK
   CONNECTOR_MESSAGE_ELSEWHERE
   CONNECTOR_TURN_OTHER_INPUT

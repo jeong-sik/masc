@@ -16,6 +16,7 @@ module Ending = Keeper_patch_walk_ending
 module Memory = Keeper_patch_walk_memory
 module Memory_types = Keeper_memory_os_types
 module Verdict = Keeper_patch_walk_verdict
+module Look = Keeper_patch_walk_look
 
 let host_name = "walk-host"
 let patch_id = "patch-a"
@@ -36,6 +37,8 @@ let walk ?(tools = [ Laws.Web_search ]) ?(instructions = "WALK INSTRUCTIONS") ()
   ; keeper = host_name
   ; tools
   ; memory = Laws.Memory_none
+  ; sites = []
+  ; runtime = None
   ; review = None
   ; instructions
   }
@@ -68,10 +71,10 @@ let outcome_label (outcome : Run.outcome) =
   | Laws.Failed Laws.Review_many_verdicts -> "failed review_many_verdicts"
 ;;
 
-let run_case ?(walk = walk ()) ?memory ?reviewer ?review_drive ?reviewer_host
+let run_case ?(walk = walk ()) ?session ?memory ?reviewer ?review_drive ?reviewer_host
     ?(event = "EVENT TEXT") ?(record = ignore) ?(read_host = fun () -> host) ~drive ~pool
     ~base_path () =
-  Run.For_testing.run ~drive ?review_drive ?memory ?reviewer ?reviewer_host ~pool ~base_path
+  Run.For_testing.run ~drive ?review_drive ?session ?memory ?reviewer ?reviewer_host ~pool ~base_path
     ~config_dir:None ~patch_id ~host:read_host walk ~event ~record_tool_call:record
 ;;
 
@@ -418,6 +421,82 @@ let test_the_run_base_is_removed () =
       check string "the slot came back" "answered again" (outcome_label again.Run.outcome)))
 ;;
 
+let looking =
+  match Url_host.of_name "docs.example.com" with
+  | Ok site -> { (walk ~tools:[ Laws.Browser_look ] ()) with sites = [ site ] }
+  | Error detail -> failf "site refused: %s" detail
+;;
+
+(* What a walk opened is closed when it ends, answered or raised. A run that the
+   server's stop cancels leaves it: the run that takes its place has the same
+   task space. *)
+let test_what_a_walk_opened_is_closed () =
+  with_temp_dir "patch-walk-browser-" (fun base_path ->
+    Eio_main.run (fun _env ->
+      let pool = Run.For_testing.pool ~max_concurrent:1 in
+      let closed = ref 0 in
+      let session =
+        { Look.browse = (fun (_ : string) -> fail "this model opens nothing")
+        ; finish = (fun () -> incr closed)
+        }
+      in
+      let run drive = run_case ~walk:looking ~session ~drive ~pool ~base_path () in
+      ignore (run (answering "found") : Run.finished);
+      check int "after an answer" 1 !closed;
+      (match run (fun ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ -> failwith "raised") with
+       | (_ : Run.finished) -> fail "the raise was swallowed"
+       | exception Failure _ -> ());
+      check int "after a raise" 2 !closed;
+      (match
+         Eio.Cancel.sub (fun cancel ->
+           run (fun ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ ->
+             Eio.Cancel.cancel cancel Exit;
+             Eio.Fiber.check ();
+             Ok None))
+       with
+       | (_ : Run.finished) -> fail "the run was not cancelled"
+       | exception Eio.Cancel.Cancelled _ -> ());
+      check int "not after the server's stop" 2 !closed))
+;;
+
+(* A run that is started again has the space of the one it replaces, and no
+   other run has it. *)
+let test_a_run_has_its_own_task_space () =
+  let name run_id = Run.For_testing.space_name ~walk:looking ~run_id in
+  check string "the same run" (name "0123456789abcdef") (name "0123456789abcdef");
+  check bool "another run" false (String.equal (name "0123456789abcdef") (name "fedcba9876543210"))
+;;
+
+(* A walk that opens pages does not take the slot that the review of a guest's
+   answer waits for. *)
+let test_a_looking_walk_leaves_the_other_slots () =
+  with_temp_dir "patch-walk-looking-slot-" (fun base_path ->
+    Eio_main.run (fun env ->
+      let pool = Run.For_testing.pool ~max_concurrent:1 in
+      let looks, set_looks = Eio.Promise.create () in
+      let seen, set_seen = Eio.Promise.create () in
+      let looks_on ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ =
+        Eio.Promise.resolve set_looks ();
+        Eio.Promise.await seen;
+        Ok (Some "found")
+      in
+      Eio.Switch.run (fun sw ->
+        let looking =
+          Eio.Fiber.fork_promise ~sw (fun () ->
+            run_case ~walk:looking ~drive:looks_on ~pool ~base_path ())
+        in
+        Eio.Promise.await looks;
+        let other =
+          Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 10.0 (fun () ->
+            run_case ~drive:(answering "at once") ~pool ~base_path ())
+        in
+        check string "the other walk answered meanwhile" "answered at once"
+          (outcome_label other.Run.outcome);
+        Eio.Promise.resolve set_seen ();
+        check string "and the looking one after" "answered found"
+          (outcome_label (Eio.Promise.await_exn looking).Run.outcome))))
+;;
+
 let required_tools_error reason =
   Keeper_required_tools.to_core_error { Keeper_required_tools.runtime_id = "lane.candidate"; reason }
 ;;
@@ -523,6 +602,8 @@ let checker () =
   ; keeper = review_host_name
   ; tools = []
   ; memory = Laws.Memory_none
+  ; sites = []
+  ; runtime = None
   ; review = None
   ; instructions = "REVIEW INSTRUCTIONS"
   }
@@ -842,6 +923,10 @@ let () =
         ; test_case "owner and input pair" `Quick test_owner_and_input_pair
         ; test_case "a full pool waits" `Quick test_a_full_pool_waits
         ; test_case "the run base is removed" `Quick test_the_run_base_is_removed
+        ; test_case "what a walk opened is closed" `Quick test_what_a_walk_opened_is_closed
+        ; test_case "a run has its own task space" `Quick test_a_run_has_its_own_task_space
+        ; test_case "a looking walk leaves the other slots" `Quick
+            test_a_looking_walk_leaves_the_other_slots
         ; test_case "only a whole lane of refusals is a refusal" `Quick
             test_only_a_whole_lane_of_refusals_is_a_refusal
         ; test_case "refusals end as runtime_refused" `Quick test_refusals_end_as_runtime_refused

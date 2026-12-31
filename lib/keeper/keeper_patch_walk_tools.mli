@@ -3,8 +3,9 @@
     surface, so it raises no Patchbay [tool] event. It writes nothing under a
     Keeper's name: no [Keeper_tool_call_log] row, no approval row and no Gate
     audit receipt. A search returns the engine's results and does not open
-    their pages, so it writes no page text to the blob store either. Each call
-    goes to the caller's [record_tool_call]. *)
+    their pages, and a look hands the page to the model alone, so neither
+    writes page text to the blob store. Each call goes to the caller's
+    [record_tool_call]. *)
 
 (** Why a call ran. *)
 type authority =
@@ -14,6 +15,10 @@ type authority =
       (** The host Keeper's Gate would ask for approval. The walk's
           declaration, which an operator saved, stands for that approval
           (user decision 2026-12-16), so the call runs and nobody is asked. *)
+  | Named_sites
+      (** A look. The Gate is not asked, as it is not when a Keeper opens a
+          page itself. The sites the walk's declaration names are what it may
+          open ({!Keeper_patch_walk_look.look}). *)
 
 (** What the walk does with one call. *)
 type decision =
@@ -32,14 +37,16 @@ type call =
   { tool : Patch_walk_laws.walk_tool
   ; input : Yojson.Safe.t  (** The arguments the model sent. *)
   ; decision : decision
-  ; result : Tool_result.result  (** What the model got back. *)
+  ; result : Tool_result.result
+      (** What the model got back. Of a look, how it ended and the address,
+          without anything of the page. *)
   }
 
 val call_to_yojson : at:float -> call -> Yojson.Safe.t
 (** One line of a walk's call record: [at], [tool], [input], [decision] and
     [result]. [decision] says whether the Gate allowed the call, the walk's
-    declaration stood for the approval the Gate asked for, or the Gate could
-    not answer. *)
+    declaration stood for the approval the Gate asked for, the walk's sites
+    decided, or the Gate could not answer. *)
 
 type context =
   { workspace_base : string
@@ -49,6 +56,9 @@ type context =
       (** The walk's host operator Keeper. Its Gate answers, and its search
           account pays. *)
   ; keeper_always_allow : bool  (** The host Keeper's [always_allow]. *)
+  ; sites : Url_host.t list  (** What the walk's looks may open. *)
+  ; browse : string -> (Keeper_patch_walk_look.page, Keeper_patch_walk_look.failure) result
+      (** The browser of the run ({!Keeper_patch_walk_look.session}). *)
   ; record_tool_call : call -> unit
       (** Called once per call, after the call, with what the model got. *)
   }
@@ -60,7 +70,7 @@ val tools :
 (** One tool for each tool of {!Patch_walk_laws.run_tools} over the declared
     list, in that order and no other. A tool is named by
     {!Patchbay_walks.walk_tool_name}, and described by the walk's own
-    definition under [config/tools]. *)
+    definition under [config/tools]. That of a look also names the sites. *)
 
 module For_testing : sig
   val handler :

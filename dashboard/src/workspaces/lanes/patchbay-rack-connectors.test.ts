@@ -76,7 +76,7 @@ describe('connector paths and walks on the rack', () => {
     ({ id, fromJack, toJack, wake: 'NOW' as const, whenFilter: 'any', excludeActor: false, gate: null })
   // A patch of `imp`: its connector path, a walk its Tasks run, and a second walk that reviews the walk's answers.
   // What the server says a walk may hold, to an operator: one tool, the two memory modes, and `imp` to borrow.
-  const walkVocabulary = { tools: ['masc_web_search'], memories: ['none', 'digest'], hostKeepers: ['imp'] }
+  const walkVocabulary = { tools: ['masc_web_search'], siteTools: [], memories: ['none', 'digest'], hostKeepers: ['imp'] }
   const mountConnectorPatch = async (
     over: Partial<PatchbayPatch> = {},
     as: {
@@ -96,8 +96,8 @@ describe('connector paths and walks on the rack', () => {
       operatorAuthority: true,
       utilities: [],
       walks: [
-        { id: 'imp-guest', keeper: 'imp', tools: ['masc_web_search'], memory: 'none', review: 'imp-guest-check', instructions: 'Answer briefly.' },
-        { id: 'imp-guest-check', keeper: 'imp', tools: [], memory: 'digest', review: null, instructions: '' },
+        { id: 'imp-guest', keeper: 'imp', tools: ['masc_web_search'], memory: 'none', review: 'imp-guest-check', sites: [], runtime: null, instructions: 'Answer briefly.' },
+        { id: 'imp-guest-check', keeper: 'imp', tools: [], memory: 'digest', review: null, sites: [], runtime: null, instructions: '' },
       ],
       cables: [
         connectorCable('walk-in', 'keeper:imp.out.task_created', 'walk:imp-guest.in.run'),
@@ -309,7 +309,7 @@ describe('connector paths and walks on the rack', () => {
     const request = connectorCable('receive', 'keeper:imp.out.connector_message', 'keeper:imp.in.connector_turn')
     const answer = connectorCable('reply', 'keeper:imp.out.connector_answer', 'keeper:imp.in.connector_reply')
     const rack = await mountConnectorPatch({
-      walks: [{ id: 'answer-check', keeper: 'imp', tools: [], memory: 'digest', review: null, instructions: '' }],
+      walks: [{ id: 'answer-check', keeper: 'imp', tools: [], memory: 'digest', review: null, sites: [], runtime: null, instructions: '' }],
       cables: [
         { ...request, whenFilter: 'writer:guest,linked_person' },
         { ...answer, whenFilter: 'writer:guest', review: 'answer-check' },
@@ -905,7 +905,7 @@ describe('connector paths and walks on the rack', () => {
   it('names on the answer cable the walk that checks a channel answer, and keeps that walk off the cables', async () => {
     const saved: Array<{ id: string; toml: string }> = []
     const rack = await mountConnectorPatch({
-      walks: [{ id: 'guest-answer-check', keeper: 'imp', tools: [], memory: 'digest', review: null, instructions: '' }],
+      walks: [{ id: 'guest-answer-check', keeper: 'imp', tools: [], memory: 'digest', review: null, sites: [], runtime: null, instructions: '' }],
       cables: [
         connectorCable('guest-in', 'keeper:imp.out.connector_message', 'keeper:imp.in.connector_turn'),
         { ...connectorCable('guest-out', 'keeper:imp.out.connector_answer', 'keeper:imp.in.connector_reply'), review: 'guest-answer-check' },

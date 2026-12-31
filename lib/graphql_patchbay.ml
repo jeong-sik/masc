@@ -1597,6 +1597,14 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
             ~resolve:(fun _ (s : Graphql_patchbay_snapshot.snapshot_view) -> s.Graphql_patchbay_snapshot.walk_tool_names)
+        ; Schema.field "walkSiteToolNames"
+            ~doc:
+              "Those of walkToolNames that open only the sites a walk names. A \
+               walk that has one names at least one site."
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (_ : Graphql_patchbay_snapshot.snapshot_view) ->
+              Patchbay_walks.site_tool_names)
         ; Schema.field "walkMemoryNames"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]

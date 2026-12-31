@@ -3,10 +3,12 @@
 module Laws = Patch_walk_laws
 module Gate = Keeper_gate
 module Network_read = Keeper_tool_in_process_runtime
+module Look = Keeper_patch_walk_look
 
 type authority =
   | Gate_allowed of Gate.authorization_source
   | Walk_declaration of Gate.deferred_reason
+  | Named_sites
 
 type decision =
   | Run of authority
@@ -44,6 +46,7 @@ let decision_to_yojson decision =
       [ "kind", `String "walk_declaration"
       ; "gate_asked", `String (Keeper_gate_projection.deferred_reason_to_string reason)
       ]
+    | Run Named_sites -> [ "kind", `String "named_sites" ]
     | Refuse reason ->
       [ "kind", `String "refused"
       ; "reason", `String (Gate.unavailable_reason_to_string reason)
@@ -66,6 +69,8 @@ type context =
   { workspace_base : string
   ; host : string
   ; keeper_always_allow : bool
+  ; sites : Url_host.t list
+  ; browse : string -> (Look.page, Look.failure) result
   ; record_tool_call : call -> unit
   }
 
@@ -113,27 +118,117 @@ let web_search context ~tool_name ~start_time args =
     args
 ;;
 
+let names_of sites = String.concat ", " (List.map Url_host.to_string sites)
+
+(* What the model gets back from a look. *)
+let shown context ~tool_name ~start_time outcome =
+  let failed class_ detail =
+    Tool_result.make_err
+      ~tool_name
+      ~class_
+      ~start_time
+      ~effect_disposition:Tool_result.Effect_outcome_unknown
+      detail
+  in
+  match (outcome : Look.outcome) with
+  | Look.Seen { url; title; text; truncated } ->
+    Tool_result.make_ok
+      ~tool_name
+      ~start_time
+      ~data:
+        (`Assoc
+           [ "url", `String url
+           ; "title", `String title
+           ; "text", `String text
+           ; "truncated", `Bool truncated
+           ])
+      ()
+  | Look.Outside_sites address ->
+    failed
+      Tool_result.Workflow_rejection
+      (Printf.sprintf
+         "Nothing of this page is shown: %s is not on a site this walk may open. Those are: %s."
+         address
+         (names_of context.sites))
+  | Look.Failed (Look.No_browser detail) ->
+    failed
+      Tool_result.Dependency_unavailable
+      ("The page was not read: the browser cannot be used now. Say in your answer that you \
+        could not look. " ^ detail)
+  | Look.Failed (Look.Not_loaded detail) ->
+    failed Tool_result.Runtime_failure ("The page was not read. " ^ detail)
+;;
+
+(* What the walk's call record keeps of a look: how it ended and where. The
+   page can be one that only its reader signs in to, so none of its text is
+   kept, nor what the browser said about a page it did not read. *)
+let kept ~tool_name ~start_time ~address outcome =
+  let ended kind at =
+    Tool_result.make_ok
+      ~tool_name
+      ~start_time
+      ~data:(`Assoc [ "outcome", `String kind; "url", `String at ])
+      ()
+  in
+  match (outcome : Look.outcome) with
+  | Look.Seen { url; title = _; text = _; truncated = _ } -> ended "seen" url
+  | Look.Outside_sites at -> ended "outside_sites" at
+  | Look.Failed (Look.No_browser (_ : string)) -> ended "no_browser" address
+  | Look.Failed (Look.Not_loaded (_ : string)) -> ended "not_loaded" address
+;;
+
+let address_of args =
+  match (args : Yojson.Safe.t) with
+  | `Assoc fields ->
+    (match List.assoc_opt "url" fields with
+     | Some (`String address) -> Some address
+     | Some
+         (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _)
+     | None -> None)
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
+;;
+
+let browser_look context ~tool_name ~start_time args =
+  match address_of args with
+  | None ->
+    let refused =
+      Tool_result.make_err
+        ~tool_name
+        ~class_:Tool_result.Workflow_rejection
+        ~start_time
+        ~effect_disposition:Tool_result.Proven_pre_effect
+        "url is required: the http or https address to open."
+    in
+    refused, refused
+  | Some address ->
+    let outcome = Look.look ~sites:context.sites context.browse address in
+    shown context ~tool_name ~start_time outcome, kept ~tool_name ~start_time ~address outcome
+;;
+
 let handler ~web_search context tool args =
   let tool_name = Patchbay_walks.walk_tool_name tool in
   let start_time = Tool_timing.start () in
-  let replay =
+  let decision, result, recorded =
     match tool with
-    | Laws.Web_search -> Network_read.Replay_web_search args
+    | Laws.Web_search ->
+      let decision =
+        decide
+          (Gate.standing
+             ~keeper_always_allow:context.keeper_always_allow
+             (gate_request context (Network_read.Replay_web_search args)))
+      in
+      let result =
+        match decision with
+        | Refuse reason -> refused ~tool_name ~start_time reason
+        | Run (Gate_allowed _ | Walk_declaration _ | Named_sites) ->
+          web_search ~tool_name ~start_time args
+      in
+      decision, result, result
+    | Laws.Browser_look ->
+      let result, recorded = browser_look context ~tool_name ~start_time args in
+      Run Named_sites, result, recorded
   in
-  let decision =
-    decide
-      (Gate.standing
-         ~keeper_always_allow:context.keeper_always_allow
-         (gate_request context replay))
-  in
-  let result =
-    match decision with
-    | Refuse reason -> refused ~tool_name ~start_time reason
-    | Run (Gate_allowed _ | Walk_declaration _) ->
-      (match tool with
-       | Laws.Web_search -> web_search ~tool_name ~start_time args)
-  in
-  context.record_tool_call { tool; input = args; decision; result };
+  context.record_tool_call { tool; input = args; decision; result = recorded };
   result
 ;;
 
@@ -141,13 +236,21 @@ let handler ~web_search context tool args =
    open result pages. Read once at start: a missing file refuses the boot. *)
 let web_search_schema = Tool_definition_embedded.schema "patch_walk_web_search"
 
-let schema = function
+let browser_look_schema = Tool_definition_embedded.schema "patch_walk_browser_look"
+
+let schema context = function
   | Laws.Web_search -> web_search_schema
+  | Laws.Browser_look ->
+    { browser_look_schema with
+      Masc_domain.description =
+        browser_look_schema.Masc_domain.description
+        ^ " The sites it opens: " ^ names_of context.sites ^ "."
+    }
 ;;
 
 let tools_with ~web_search context declared =
   let tool_of tool =
-    let { Masc_domain.description; input_schema; name = _ } = schema tool in
+    let { Masc_domain.description; input_schema; name = _ } = schema context tool in
     Tool_bridge.agent_core_tool_of_masc
       ~name:(Patchbay_walks.walk_tool_name tool)
       ~description

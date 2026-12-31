@@ -321,8 +321,8 @@ describe('PatchbayStageView', () => {
     const patch: PatchbayPatch = {
       ...patchOf('imp-guests', cables, layout),
       walks: [
-        { id: 'imp-guest', keeper: 'imp', tools: ['masc_web_search'], memory: 'digest', review: 'imp-guest-check', instructions: 'Answer briefly.' },
-        { id: 'imp-guest-check', keeper: 'imp', tools: [], memory: 'none', review: null, instructions: '' },
+        { id: 'imp-guest', keeper: 'imp', tools: ['masc_web_search'], memory: 'digest', review: 'imp-guest-check', sites: [], runtime: null, instructions: 'Answer briefly.' },
+        { id: 'imp-guest-check', keeper: 'imp', tools: [], memory: 'none', review: null, sites: [], runtime: null, instructions: '' },
       ],
     }
     await mount({ patch })
@@ -866,8 +866,8 @@ describe('PatchbayStageView', () => {
     const { targetCalls, dockCalls, dock, dockTargets } = deferredDocking()
     const onDocked = vi.fn()
     const walks: PatchbayPatch['walks'] = [
-      { id: 'guest', keeper: 'a', tools: [], memory: 'none', review: 'guest-check', instructions: '' },
-      { id: 'guest-check', keeper: 'a', tools: [], memory: 'none', review: null, instructions: '' },
+      { id: 'guest', keeper: 'a', tools: [], memory: 'none', review: 'guest-check', sites: [], runtime: null, instructions: '' },
+      { id: 'guest-check', keeper: 'a', tools: [], memory: 'none', review: null, sites: [], runtime: null, instructions: '' },
     ]
     const patch: PatchbayPatch = { ...patchOf('diamond', DIAMOND_CABLES, DIAMOND_LAYOUT), walks }
     const view = await mount({ patch, dock, dockTargets, onDocked })

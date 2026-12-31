@@ -692,7 +692,7 @@ let judged_by ?(meanwhile = fun () -> ()) ?(read = ref []) keeper judgement () =
     { Patchbay_walk_host.fork = (fun (_ : unit -> unit) -> fail "an answer waits for its review")
     ; memory = (fun ~keeper:(_ : string) -> fail "this reviewer keeps no memory")
     ; run =
-        (fun ~patch_id:_ _ ~memory:_ ~reviewer:_ ~event:_ ~record_tool_call:_ ->
+        (fun ~patch_id:_ ~run_id:_ _ ~memory:_ ~reviewer:_ ~event:_ ~record_tool_call:_ ->
           fail "an answer starts no walk")
     ; review_connector_answer =
         (fun ~patch_id ~reviewer ~event ~draft ~record_tool_call ->

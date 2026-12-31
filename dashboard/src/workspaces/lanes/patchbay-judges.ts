@@ -46,22 +46,26 @@ export function orderLabel(name: string) {
   return name === name.trim() ? name : quoteTomlString(name)
 }
 
-export function OrderField({ order, onChange }: {
+export function OrderField({ order, unset, className, testId = 'pb-judge-order', onChange }: {
   readonly order: string | null
+  /** What naming no order means. Without it, the default order of the workspace. */
+  readonly unset?: string
+  readonly className?: string
+  readonly testId?: string
   readonly onChange: (order: string | null) => void
 }) {
   useStoreRead(modelsRead)
   const { settings, failure } = modelsHeld.value
   const names = settings?.orders.map(({ name }) => name) ?? []
   const unlisted = order !== null && !names.includes(order)
-  return html`<label>모델 순서
-    <select className="pb-dsl-select" data-testid="pb-judge-order" value=${order ?? ''}
+  return html`<label className=${className}><span>모델 순서</span>
+    <select className="pb-dsl-select" data-testid=${testId} value=${order ?? ''}
       aria-invalid=${unlisted && settings !== null}
       onChange=${(event: SyntheticEvent<HTMLSelectElement>) => {
         const name = event.currentTarget.value
         onChange(name === '' ? null : name)
       }}>
-      <option value="">기본 순서${settings?.defaultOrder ? ` (${orderLabel(settings.defaultOrder)})` : ''}</option>
+      <option value="">${unset ?? `기본 순서${settings?.defaultOrder ? ` (${orderLabel(settings.defaultOrder)})` : ''}`}</option>
       ${names.map((name) => html`<option key=${name} value=${name}>${orderLabel(name)}</option>`)}
       ${unlisted && html`<option value=${order}>${orderLabel(order)}${settings !== null && ' (목록에 없음)'}</option>`}
     </select>

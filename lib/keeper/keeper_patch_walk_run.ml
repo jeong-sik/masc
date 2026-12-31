@@ -3,6 +3,7 @@
 module Laws = Patch_walk_laws
 module Walk = Keeper_isolated_walk
 module Tools = Keeper_patch_walk_tools
+module Look = Keeper_patch_walk_look
 module Ending = Keeper_patch_walk_ending
 module Verdict = Keeper_patch_walk_verdict
 
@@ -27,21 +28,36 @@ type host =
 type host_refusal =
   | Not_an_operator_keeper
   | No_runtime_assigned
+  | Named_runtime_missing of string
   | Authorization_undecided
   | Persona_unreadable of string
 
+(* The models a walk runs on: the order its patch names, or its host's. *)
+let runtime_of (walk : Patchbay_walks.walk) =
+  match walk.runtime with
+  | Some name ->
+    (match Runtime.resolve_assignment name with
+     | `Lane (_ : Runtime_lane.t) -> Ok name
+     | `Missing -> Error (Named_runtime_missing name))
+  | None ->
+    Option.to_result
+      ~none:No_runtime_assigned
+      (Keeper_meta_contract.runtime_route_of_keeper_name walk.keeper)
+;;
+
 (* The host as its own turns read it: the persisted meta with the profile
    laid over it. *)
-let resolve_host ~(config : Workspace.config) name =
+let resolve_host ~(config : Workspace.config) (walk : Patchbay_walks.walk) =
+  let name = walk.keeper in
   match Runtime_account_access.engine_keeper_admission name with
   | Runtime_account_access.Authz_uncertain -> Error Authorization_undecided
   | Runtime_account_access.Active_person_keeper _
   | Runtime_account_access.Owner_disabled _
   | Runtime_account_access.Unregistered_keeper -> Error Not_an_operator_keeper
   | Runtime_account_access.Registered_operator_keeper ->
-    (match Keeper_meta_contract.runtime_route_of_keeper_name name with
-     | None -> Error No_runtime_assigned
-     | Some runtime_id ->
+    (match runtime_of walk with
+     | Error refusal -> Error refusal
+     | Ok runtime_id ->
        (match Keeper_meta_store.read_meta config name with
         | Error detail -> Error (Persona_unreadable detail)
         | Ok None -> Error (Persona_unreadable "the Keeper has no meta")
@@ -66,16 +82,32 @@ let resolve_host ~(config : Workspace.config) name =
                })))
 ;;
 
-type pool = Eio.Semaphore.t
+type pool =
+  { answering : Eio.Semaphore.t
+  ; browsing : Eio.Semaphore.t
+  }
 
-let make_pool ~max_concurrent = Eio.Semaphore.make max_concurrent
-let pool () = make_pool ~max_concurrent:(Env_config_keeper.KeeperPatchWalks.max_concurrent ())
+let make_pool ~max_concurrent ~max_browsing =
+  { answering = Eio.Semaphore.make max_concurrent; browsing = Eio.Semaphore.make max_browsing }
+;;
+
+let pool () =
+  make_pool
+    ~max_concurrent:(Env_config_keeper.KeeperPatchWalks.max_concurrent ())
+    ~max_browsing:(Env_config_keeper.KeeperPatchWalks.browser_max_concurrent ())
+;;
+
+(* A walk that opens pages can go on for long, and a guest's answer waits for
+   its review in the other slots. *)
+let slots pool (walk : Patchbay_walks.walk) =
+  if List.exists Laws.opens_sites walk.tools then pool.browsing else pool.answering
+;;
 
 (* A run past the bound waits here; the slot is given back however the run
    ends, cancellation included. *)
-let with_slot pool f =
-  Eio.Semaphore.acquire pool;
-  Fun.protect ~finally:(fun () -> Eio.Semaphore.release pool) f
+let with_slot slots f =
+  Eio.Semaphore.acquire slots;
+  Fun.protect ~finally:(fun () -> Eio.Semaphore.release slots) f
 ;;
 
 let system_prompt ~instructions ~persona ~memory =
@@ -95,25 +127,26 @@ let system_prompt ~instructions ~persona ~memory =
 ;;
 
 let walk_end_of_host_refusal : host_refusal -> answer Laws.walk_end = function
-  | Not_an_operator_keeper | No_runtime_assigned -> Laws.Walk_refused
+  | Not_an_operator_keeper | No_runtime_assigned | Named_runtime_missing _ -> Laws.Walk_refused
   | Authorization_undecided | Persona_unreadable _ -> Laws.Walk_crashed
 ;;
 
 let review_end_of_host_refusal : host_refusal -> Laws.review_end = function
-  | Not_an_operator_keeper | No_runtime_assigned -> Laws.Review_refused
+  | Not_an_operator_keeper | No_runtime_assigned | Named_runtime_missing _ -> Laws.Review_refused
   | Authorization_undecided | Persona_unreadable _ -> Laws.Review_crashed
 ;;
 
 (* Whether the admission check found the host a registered operator Keeper
    before the refusal. *)
 let admitted_as_operator = function
-  | No_runtime_assigned | Persona_unreadable _ -> true
+  | No_runtime_assigned | Named_runtime_missing _ | Persona_unreadable _ -> true
   | Not_an_operator_keeper | Authorization_undecided -> false
 ;;
 
 let host_refusal_to_string = function
   | Not_an_operator_keeper -> "the host is not a registered operator Keeper"
   | No_runtime_assigned -> "the host has no runtime assigned"
+  | Named_runtime_missing name -> Printf.sprintf "the walk names the runtime %S, which is not set up" name
   | Authorization_undecided -> "the authorization zone is uncertain"
   | Persona_unreadable detail -> "the host's persona is unreadable: " ^ detail
 ;;
@@ -212,20 +245,58 @@ let in_fresh_base ~base_path ~config_dir ~log ~crash use =
        crashed (Walk.cleanup_failure_to_string failure), Error failure)
 ;;
 
-let tool_context ~base_path ~record_tool_call host =
+let tool_context ~base_path ~(walk : Patchbay_walks.walk) ~browse ~record_tool_call host =
   { Tools.workspace_base = base_path
   ; host = host.name
   ; keeper_always_allow = host.keeper_always_allow
+  ; sites = walk.sites
+  ; browse
   ; record_tool_call
   }
 ;;
 
+(* The browser of a run that opens no pages. *)
+let no_browser =
+  { Look.browse = (fun (_ : string) -> Error (Look.No_browser "this run opens no pages"))
+  ; finish = (fun () -> ())
+  }
+;;
+
+let run_id_shown = 8
+
+(* The name a person reads at the tabs: whose walk, which, and which run of it.
+   The run's id is its receipt's, so a run that a new server starts again has
+   the task space the stopped one left, and closes it. *)
+let space_name ~(walk : Patchbay_walks.walk) ~run_id =
+  Printf.sprintf
+    "%s %s %s"
+    walk.keeper
+    (Patchbay_first_class.slug_to_string walk.id)
+    (String.sub run_id 0 (min run_id_shown (String.length run_id)))
+;;
+
+(* A run that the server's stop cancels keeps what it opened for the run that
+   takes its place. *)
+let finishing (session : Look.session) f =
+  match f () with
+  | ended ->
+    session.finish ();
+    ended
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception exn ->
+    session.finish ();
+    raise exn
+;;
+
 (* [host] came from [resolve_host], or from a test standing in for it, so it
    is a registered operator Keeper. *)
-let walk_on_host ~drive ~base_path ~config_dir ~patch_id ~(walk : Patchbay_walks.walk) ~memory
-    ~event ~record_tool_call host =
+let walk_on_host ~drive ~session ~base_path ~config_dir ~patch_id ~(walk : Patchbay_walks.walk)
+    ~memory ~event ~record_tool_call host =
   let log = log_ending ~patch_id ~walk in
-  let context = tool_context ~base_path ~record_tool_call host in
+  finishing session @@ fun () ->
+  let context =
+    tool_context ~base_path ~walk ~browse:session.Look.browse ~record_tool_call host
+  in
   let system_prompt =
     system_prompt ~instructions:walk.instructions ~persona:host.persona ~memory
   in
@@ -284,7 +355,14 @@ let review_on_host ~review_drive ~base_path ~config_dir ~log ~offered ~(reviewer
     crashed ("verdict tool not built: " ^ Tool_bridge.schema_error_to_string error), Ok ()
   | Ok (_ : Verdict.t), Error reason -> crashed ("review message not rendered: " ^ reason), Ok ()
   | Ok verdict, Ok goal ->
-    let context = tool_context ~base_path ~record_tool_call host in
+    let context =
+      tool_context
+        ~base_path
+        ~walk:reviewer.walk
+        ~browse:no_browser.browse
+        ~record_tool_call
+        host
+    in
     let system_prompt =
       system_prompt
         ~instructions:reviewer.walk.instructions
@@ -349,14 +427,14 @@ let both_removed walk_cleanup review_cleanup =
    Every outcome is the laws': [after_walk] decides a walk that names no
    reviewer or did not answer, and [after_review] the rest, so
    [Answered_reviewed] comes only from a review. *)
-let run_with ~resolve ~resolve_reviewer ~drive ~review_drive ~pool ~base_path ~config_dir ~patch_id
-    ~walk ~memory ~reviewer ~event ~record_tool_call =
-  with_slot pool (fun () ->
+let run_with ~resolve ~resolve_reviewer ~drive ~review_drive ~session ~pool ~base_path ~config_dir
+    ~patch_id ~walk ~memory ~reviewer ~event ~record_tool_call =
+  with_slot (slots pool walk) (fun () ->
     let host_is_operator, (walk_end, cleanup) =
       match resolve () with
       | Ok host ->
         ( true
-        , walk_on_host ~drive ~base_path ~config_dir ~patch_id ~walk ~memory ~event
+        , walk_on_host ~drive ~session ~base_path ~config_dir ~patch_id ~walk ~memory ~event
             ~record_tool_call host )
       | Error refusal ->
         log_ending ~patch_id ~walk (host_refusal_to_string refusal);
@@ -391,7 +469,7 @@ let review_connector_answer_with ~resolve_reviewer ~review_drive ~pool ~base_pat
     log_ending ~patch_id ~walk:reviewer.walk ("review of a connector answer: " ^ detail)
   in
   let asked_at = Time_compat.now () in
-  with_slot pool (fun () ->
+  with_slot (slots pool reviewer.walk) (fun () ->
     let began_at = Time_compat.now () in
     let review_end, cleanup =
       match resolve_reviewer reviewer.walk with
@@ -444,13 +522,13 @@ let drive_review ~patch_id ~host ~walk ~workspace ~system_prompt ~goal ~tools =
     (drive_model ~patch_id ~host ~walk ~workspace ~system_prompt ~goal ~tools)
 ;;
 
-let run ~pool ~config ~patch_id walk ~memory ~reviewer ~event ~record_tool_call =
+let run ~pool ~config ~patch_id ~run_id walk ~memory ~reviewer ~event ~record_tool_call =
   run_with
-    ~resolve:(fun () -> resolve_host ~config walk.Patchbay_walks.keeper)
-    ~resolve_reviewer:(fun (reviewer : Patchbay_walks.walk) ->
-      resolve_host ~config reviewer.keeper)
+    ~resolve:(fun () -> resolve_host ~config walk)
+    ~resolve_reviewer:(resolve_host ~config)
     ~drive:(drive_walk ~patch_id)
     ~review_drive:(drive_review ~patch_id)
+    ~session:(Look.session ~config ~keeper:walk.keeper ~space:(space_name ~walk ~run_id))
     ~pool
     ~base_path:config.Workspace.base_path
     ~config_dir:(Env_config_core.masc_config_dir_opt ())
@@ -464,8 +542,7 @@ let run ~pool ~config ~patch_id walk ~memory ~reviewer ~event ~record_tool_call 
 
 let review_connector_answer ~pool ~config ~patch_id ~reviewer ~event ~draft ~record_tool_call =
   review_connector_answer_with
-    ~resolve_reviewer:(fun (reviewer : Patchbay_walks.walk) ->
-      resolve_host ~config reviewer.keeper)
+    ~resolve_reviewer:(resolve_host ~config)
     ~review_drive:(drive_review ~patch_id)
     ~pool
     ~base_path:config.Workspace.base_path
@@ -500,10 +577,12 @@ module For_testing = struct
     { name; runtime_id; persona; keeper_always_allow }
   ;;
 
-  let pool = make_pool
+  let pool ~max_concurrent = make_pool ~max_concurrent ~max_browsing:max_concurrent
 
-  let run ?drive ?review_drive ?memory ?reviewer ?reviewer_host ~pool ~base_path ~config_dir
-      ~patch_id ~host walk ~event ~record_tool_call =
+  let space_name = space_name
+
+  let run ?drive ?review_drive ?(session = no_browser) ?memory ?reviewer ?reviewer_host ~pool
+      ~base_path ~config_dir ~patch_id ~host walk ~event ~record_tool_call =
     let drive =
       match drive with
       | None -> drive_walk ~patch_id
@@ -524,6 +603,7 @@ module For_testing = struct
       ~resolve_reviewer:(fun (_ : Patchbay_walks.walk) -> Ok (reviewer_host ()))
       ~drive
       ~review_drive
+      ~session
       ~pool
       ~base_path
       ~config_dir

@@ -1,8 +1,9 @@
 (** The lookups of a patch walk. Every answer the host Keeper's Gate can give is decided in one
     place, an ask runs on the walk's declaration without an approval row or a
     Keeper tool-call log row, and a Gate that cannot answer refuses only that
-    call. The Gate is the real one, on a workspace in a temporary directory;
-    the search engine is a stand-in. No network. *)
+    call. A look opens only the sites the walk names, and the call record keeps
+    nothing of the page. The Gate is the real one, on a workspace in a temporary
+    directory; the search engine and the browser are stand-ins. No network. *)
 
 open Alcotest
 open Masc
@@ -10,6 +11,7 @@ open Masc
 module Laws = Patch_walk_laws
 module Tools = Keeper_patch_walk_tools
 module Gate = Keeper_gate
+module Look = Keeper_patch_walk_look
 
 let host_name = "walk-host"
 
@@ -28,9 +30,15 @@ let counting_search () =
   calls, search
 ;;
 
-let context ~base_path ~record =
+let site name =
+  match Url_host.of_name name with
+  | Ok host -> host
+  | Error detail -> failf "site %S refused: %s" name detail
+;;
+
+let context ?(browse = fun (_ : string) -> fail "no page is opened here") ~base_path ~record () =
   { Tools.workspace_base = base_path; host = host_name; keeper_always_allow = false
-  ; record_tool_call = record }
+  ; sites = [ site "docs.example.com" ]; browse; record_tool_call = record }
 ;;
 
 let query = `Assoc [ "query", `String "weather" ]
@@ -41,6 +49,7 @@ let test_every_gate_answer_is_decided () =
     match Tools.decide standing with
     | Tools.Run (Tools.Gate_allowed _) -> "gate_allowed"
     | Tools.Run (Tools.Walk_declaration _) -> "walk_declaration"
+    | Tools.Run Tools.Named_sites -> "named_sites"
     | Tools.Refuse (_ : Gate.unavailable_reason) -> "refuse"
   in
   let runs_as expected standing = check string expected expected (decided standing) in
@@ -72,7 +81,7 @@ let test_an_ask_runs_without_an_approval_or_a_keeper_log () =
       let calls, search = counting_search () in
       let result =
         Tools.For_testing.handler ~web_search:search
-          (context ~base_path ~record:(fun call -> recorded := call :: !recorded))
+          (context ~base_path ~record:(fun call -> recorded := call :: !recorded) ())
           Laws.Web_search query
       in
       check bool "the search ran" true (Tool_result.is_success result);
@@ -101,7 +110,7 @@ let test_an_allow_runs_under_the_gates_authority () =
       let calls, search = counting_search () in
       ignore
         (Tools.For_testing.handler ~web_search:search
-           (context ~base_path ~record:(fun call -> recorded := call :: !recorded))
+           (context ~base_path ~record:(fun call -> recorded := call :: !recorded) ())
            Laws.Web_search query);
       check int "the engine was asked once" 1 !calls;
       match !recorded with
@@ -121,7 +130,7 @@ let test_an_unavailable_gate_refuses_only_that_call () =
       (* An empty base path has no canonical form, so the Gate cannot
          answer. *)
       let refused =
-        Tools.For_testing.handler ~web_search:search (context ~base_path:"" ~record)
+        Tools.For_testing.handler ~web_search:search (context ~base_path:"" ~record ())
           Laws.Web_search query
       in
       check bool "the refused call failed" false (Tool_result.is_success refused);
@@ -135,9 +144,88 @@ let test_an_unavailable_gate_refuses_only_that_call () =
       (match Keeper_gate_mode.set config ~actor:"test" Keeper_gate_mode.Always_allow with
        | Ok (_ : Keeper_gate_mode.change) -> ()
        | Error detail -> fail detail);
-      let next = Tools.For_testing.handler ~web_search:search (context ~base_path ~record) Laws.Web_search query in
+      let next = Tools.For_testing.handler ~web_search:search (context ~base_path ~record ()) Laws.Web_search query in
       check bool "the next call runs" true (Tool_result.is_success next);
       check int "two calls recorded" 2 (List.length !recorded)))
+;;
+
+let page url = { Look.url; title = "Start"; text = "PAGE TEXT"; truncated = false }
+
+(* One look at [address] in a browser that ends at [landed]: what the model got,
+   what the record keeps, and the addresses the browser was sent to. *)
+let look_at ?(browse = fun url -> Ok (page url)) address =
+  let opened = ref [] and recorded = ref [] in
+  let browse url =
+    opened := url :: !opened;
+    browse url
+  in
+  let result =
+    Tools.For_testing.handler
+      ~web_search:(fun ~tool_name:_ ~start_time:_ (_ : Yojson.Safe.t) -> fail "a look searches nothing")
+      (context ~browse ~base_path:"" ~record:(fun call -> recorded := call :: !recorded) ())
+      Laws.Browser_look
+      (`Assoc [ "url", `String address ])
+  in
+  match !recorded with
+  | [ ({ Tools.tool = Laws.Browser_look; decision = Tools.Run Tools.Named_sites; _ } as call) ] ->
+    result, Yojson.Safe.to_string (Tools.call_to_yojson ~at:0. call), List.rev !opened
+  | _ -> fail "expected one recorded look"
+;;
+
+let holds text part = Astring.String.is_infix ~affix:part text
+
+(* A page of a site the walk names reaches the model whole. The record says
+   where it was and nothing that was on it. *)
+let test_a_look_shows_the_page_and_records_only_where_it_was () =
+  let result, record, opened = look_at "https://docs.example.com/start" in
+  check bool "the model gets the page" true (holds (Tool_result.message result) "PAGE TEXT");
+  check (list string) "the page was opened" [ "https://docs.example.com/start" ] opened;
+  check bool "the record says where" true (holds record "https://docs.example.com/start");
+  check bool "the record keeps no text" false (holds record "PAGE TEXT")
+;;
+
+(* An address is compared before anything is sent. *)
+let test_a_look_opens_only_the_sites_the_walk_names () =
+  List.iter
+    (fun address ->
+       let result, (_ : string), opened = look_at address in
+       check bool (address ^ " is refused") true
+         (Tool_result.failure_class result = Some Tool_result.Workflow_rejection);
+       check (list string) (address ^ " is not opened") [] opened)
+    [ "https://example.com/start"
+    ; "https://docs.example.com.other.test/"
+    ; "https://docs.example.com@other.test/"
+    ; "https://other.test/?u=https://docs.example.com/"
+    ; "file:///etc/hosts"
+    ; "docs.example.com/start"
+    ];
+  let result, (_ : string), (_ : string list) = look_at "https://DOCS.example.com./start" in
+  check bool "a name written another way is the same site" true (Tool_result.is_success result)
+;;
+
+(* A page can go on to another site by itself. What is there is not shown. *)
+let test_a_page_that_left_the_sites_is_not_shown () =
+  let browse (_ : string) = Ok (page "https://other.test/login") in
+  let result, record, (_ : string list) = look_at ~browse "https://docs.example.com/out" in
+  check bool "the look failed" false (Tool_result.is_success result);
+  check bool "nothing of the page is given" false (holds (Tool_result.message result) "PAGE TEXT");
+  check bool "the model learns where it went" true
+    (holds (Tool_result.message result) "https://other.test/login");
+  check bool "so does the record" true (holds record "https://other.test/login")
+;;
+
+(* A walk whose browser is away goes on, and can say that it did not look. *)
+let test_a_look_without_a_page_says_so () =
+  let ended failure =
+    let result, record, (_ : string list) =
+      look_at ~browse:(fun (_ : string) -> Error failure) "https://docs.example.com/start"
+    in
+    Tool_result.failure_class result, holds record "DETAIL"
+  in
+  check bool "a browser that is away" true
+    (ended (Look.No_browser "DETAIL") = (Some Tool_result.Dependency_unavailable, false));
+  check bool "a page that did not load" true
+    (ended (Look.Not_loaded "DETAIL") = (Some Tool_result.Runtime_failure, false))
 ;;
 
 let () =
@@ -150,6 +238,15 @@ let () =
             test_an_allow_runs_under_the_gates_authority
         ; test_case "an unavailable Gate refuses only that call" `Quick
             test_an_unavailable_gate_refuses_only_that_call
+        ] )
+    ; ( "look"
+      , [ test_case "a look shows the page and records only where it was" `Quick
+            test_a_look_shows_the_page_and_records_only_where_it_was
+        ; test_case "a look opens only the sites the walk names" `Quick
+            test_a_look_opens_only_the_sites_the_walk_names
+        ; test_case "a page that left the sites is not shown" `Quick
+            test_a_page_that_left_the_sites_is_not_shown
+        ; test_case "a look without a page says so" `Quick test_a_look_without_a_page_says_so
         ] )
     ]
 ;;

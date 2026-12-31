@@ -47,6 +47,9 @@ export interface WalkDeclaration {
   /** In the order declared. */
   readonly tools: readonly WalkTool[]
   readonly memory: WalkMemory
+  readonly sites: readonly string[]
+  /** Null when the walk runs on its Keeper's model order. */
+  readonly runtime: string | null
   /** Null when the walk has no instructions. */
   readonly instructions: string | null
 }
@@ -69,6 +72,8 @@ function declarationOf(walk: PatchbayWalk): WalkDeclaration {
     keeper: walk.keeper,
     tools: walk.tools.map((name) => ({ name, label: humanToolName(name) })),
     memory: walkMemory(walk.memory),
+    sites: walk.sites,
+    runtime: walk.runtime,
     instructions: walk.instructions.trim() === '' ? null : walk.instructions,
   }
 }
@@ -111,6 +116,8 @@ export const WALK_CARD_TEXT = {
   tools: '도구',
   memory: '기억',
   reviewer: '검토자',
+  sites: '볼 사이트',
+  runtime: '모델 순서',
   instructions: '지시문',
   none: '없음',
   memoryNone: '읽지 않음',
@@ -151,6 +158,18 @@ function renderDeclaration(walk: WalkDeclaration) {
         <dt>${WALK_CARD_TEXT.memory}</dt>
         <dd data-memory=${walk.memory.kind}>${memoryText(walk.memory)}</dd>
       </div>
+      ${walk.sites.length > 0 && html`
+        <div className="pb-walk-card-row">
+          <dt>${WALK_CARD_TEXT.sites}</dt>
+          <dd>${walk.sites.join(', ')}</dd>
+        </div>
+      `}
+      ${walk.runtime !== null && html`
+        <div className="pb-walk-card-row">
+          <dt>${WALK_CARD_TEXT.runtime}</dt>
+          <dd>${walk.runtime}</dd>
+        </div>
+      `}
       ${walk.instructions === null && html`
         <div className="pb-walk-card-row">
           <dt>${WALK_CARD_TEXT.instructions}</dt>

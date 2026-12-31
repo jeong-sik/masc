@@ -18,6 +18,8 @@ const WALK_LAW_TEXT = {
   REVIEWER_HAS_REVIEW: '검토자로 적힌 walk는 자기 검토자를 둘 수 없습니다.',
   REVIEWER_SENDS_OUTSIDE: '검토자로 적힌 walk는 masc 밖으로 글을 보내는 도구를 가질 수 없습니다.',
   REVIEWER_WIRED: '검토자로 적힌 walk의 잭에는 케이블을 꽂을 수 없습니다.',
+  PRIVATE_ANSWER_ELSEWHERE: '로그인한 화면을 볼 수 있는 walk의 답함 잭은 빌린 Keeper의 받은함에만 꽂을 수 있습니다.',
+  SITES_MISSING: '브라우저로 보는 walk에는 볼 사이트를 하나 이상 적어 주세요.',
   UNKNOWN_WALK: '케이블이 가리키는 이 walk가 패치에 없습니다.',
   CONNECTOR_MESSAGE_ELSEWHERE: '채널 메시지는 같은 Keeper의 채널 턴에 연결하세요.',
   CONNECTOR_TURN_OTHER_INPUT: '채널 턴은 같은 Keeper의 채널 메시지만 받습니다.',

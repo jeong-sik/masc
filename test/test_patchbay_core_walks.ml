@@ -12,6 +12,11 @@ let guest_walk = "[[walks]]\nid = \"imp-guest\"\nkeeper = \"imp\"\n"
 (* A patch that declares a walk is an Operator's and says so. *)
 let walk_head = "[patch]\nname = \"x\"\noperator_authority = true\n"
 
+let site name =
+  match Url_host.of_name name with
+  | Ok host -> host
+  | Error detail -> Alcotest.failf "site %S refused: %s" name detail
+
 let test_walks_round_trip () =
   let toml =
     walk_head ^ "mounted = [\"walk:imp-guest\"]\n\
@@ -21,7 +26,9 @@ let test_walks_round_trip () =
      [[walks]]\nid = \"quiet\"\nkeeper = \"imp\"\n\
      [[walks]]\nid = \"recalls\"\nkeeper = \"imp\"\nmemory = \"digest\"\n\
      [[walks]]\nid = \"checked\"\nkeeper = \"imp\"\nreview = \"checker\"\n\
-     [[walks]]\nid = \"checker\"\nkeeper = \"imp\"\n"
+     [[walks]]\nid = \"checker\"\nkeeper = \"imp\"\n\
+     [[walks]]\nid = \"looks\"\nkeeper = \"imp\"\ntools = [\"browser_look\"]\n\
+     sites = [\"docs.example.com\"]\nruntime = \"quick\"\n"
   in
   let expected : Patchbay_walks.walk list =
     [
@@ -30,6 +37,8 @@ let test_walks_round_trip () =
         keeper = "imp";
         tools = [ Patch_walk_laws.Web_search ];
         memory = Patch_walk_laws.Memory_none;
+        sites = [];
+        runtime = None;
         review = None;
         instructions = "Answer \"briefly\".\nCite the page.";
       };
@@ -38,6 +47,8 @@ let test_walks_round_trip () =
         keeper = "imp";
         tools = [];
         memory = Patch_walk_laws.Memory_none;
+        sites = [];
+        runtime = None;
         review = None;
         instructions = "";
       };
@@ -46,6 +57,8 @@ let test_walks_round_trip () =
         keeper = "imp";
         tools = [];
         memory = Patch_walk_laws.Memory_digest;
+        sites = [];
+        runtime = None;
         review = None;
         instructions = "";
       };
@@ -54,6 +67,8 @@ let test_walks_round_trip () =
         keeper = "imp";
         tools = [];
         memory = Patch_walk_laws.Memory_none;
+        sites = [];
+        runtime = None;
         review = Some (walk_slug "checker");
         instructions = "";
       };
@@ -62,6 +77,18 @@ let test_walks_round_trip () =
         keeper = "imp";
         tools = [];
         memory = Patch_walk_laws.Memory_none;
+        sites = [];
+        runtime = None;
+        review = None;
+        instructions = "";
+      };
+      {
+        id = walk_slug "looks";
+        keeper = "imp";
+        tools = [ Patch_walk_laws.Browser_look ];
+        memory = Patch_walk_laws.Memory_none;
+        sites = [ site "docs.example.com" ];
+        runtime = Some "quick";
         review = None;
         instructions = "";
       };
@@ -198,6 +225,23 @@ let test_a_walk_table_refuses_what_it_does_not_take () =
   expect "a memory that is not a string"
     (base @ [ ("memory", Otoml.TomlBoolean true) ])
     (Patchbay_walks.Not_a_string { key = "memory"; got = "boolean" });
+  let sites names = base @ [ ("sites", Otoml.TomlArray (List.map s names)) ] in
+  List.iter
+    (fun written ->
+      match Patchbay_walks.parse_walk (sites [ written ]) with
+      | Error (Patchbay_walks.Invalid_site _) -> ()
+      | Error other ->
+          Alcotest.failf "a site written %S: %s" written
+            (Patchbay_walks.parse_error_to_string other)
+      | Ok _ -> Alcotest.failf "a site written %S was accepted" written)
+    [ "https://docs.example.com"; "docs.example.com/start"; "docs.example.com:8443";
+      "*.example.com"; "" ];
+  expect "one site written in two ways"
+    (sites [ "docs.example.com"; "DOCS.example.com" ])
+    (Patchbay_walks.Duplicate_site (site "docs.example.com"));
+  expect "models without a name"
+    (base @ [ ("runtime", s "") ])
+    Patchbay_walks.Empty_runtime;
   expect "memory given twice"
     (base @ [ ("memory", s "none"); ("memory", s "digest") ])
     (Patchbay_walks.Duplicate_key "memory");
@@ -437,6 +481,22 @@ let test_saving_runs_the_walk_laws () =
            ^ "[[cables]]\nid = \"sorry\"\nfrom = \"walk:imp-guest.out.failed\"\n\
               to = \"keeper:ana.in.inbox\"\n")
         = []);
+      (* A walk that opens pages names their sites. It can read what only its
+         host's operator signs in to, so it answers only into its host's
+         inbox. *)
+      let looks = walk "imp" ^ "tools = [\"browser_look\"]\n" in
+      let on_a_site = looks ^ "sites = [\"docs.example.com\"]\n" in
+      Alcotest.(check bool) "a looking walk answers its own host" true
+        (save ~id:"looks" (on_a_site ^ answers_to "imp") = []);
+      Alcotest.(check bool) "a looking walk that names no site" true
+        (save ~id:"anywhere" (looks ^ answers_to "imp")
+        = [ Patch_walk_laws.Sites_missing ("anywhere", guest) ]);
+      Alcotest.(check bool) "a looking walk that answers another Keeper" true
+        (save ~id:"shows" (on_a_site ^ answers_to "ana")
+        = [ Patch_walk_laws.Private_answer_elsewhere ("shows", guest) ]);
+      Alcotest.(check bool) "a looking walk with memory" true
+        (save ~id:"remembers" (on_a_site ^ "memory = \"digest\"\n")
+        = [ Patch_walk_laws.Digest_sends_outside ("remembers", guest) ]);
       (* A reviewer is a walk of the same patch that runs only as a step of
          the walks it reviews. *)
       let reviewed = walk "imp" ^ "review = \"check\"\n" in
@@ -1761,6 +1821,8 @@ let test_a_cable_as_the_walk_law_reads_it () =
         keeper = "imp";
         tools = [];
         memory = Patch_walk_laws.Memory_none;
+        sites = [];
+        runtime = None;
         review = None;
         instructions = "";
       };

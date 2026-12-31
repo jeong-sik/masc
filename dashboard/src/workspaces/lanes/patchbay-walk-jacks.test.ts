@@ -176,7 +176,7 @@ describe('patchRequiresOperatorAuthority', () => {
   it('is true of a patch that declares a walk, and of one whose cable runs a walk or ends on the connector path', () => {
     const plain = { operatorAuthority: false, cables: [cable('c-1', answered, inJack(keeper, 'inbox'))] }
     expect(patchRequiresOperatorAuthority(plain)).toBe(false)
-    const declared = { id: 'imp-guest', keeper: 'imp', tools: [], memory: 'none', review: null, instructions: '' }
+    const declared = { id: 'imp-guest', keeper: 'imp', tools: [], memory: 'none', review: null, sites: [], runtime: null, instructions: '' }
     expect(patchRequiresOperatorAuthority({ operatorAuthority: false, cables: [], walks: [declared] })).toBe(true)
     expect(patchRequiresOperatorAuthority({ operatorAuthority: false, cables: [cable('c-1', outJack(keeper, 'task_created'), run)] })).toBe(true)
     expect(patchRequiresOperatorAuthority({ operatorAuthority: false, cables: [cable('c-1', connectorMessage, connectorTurn)] })).toBe(true)

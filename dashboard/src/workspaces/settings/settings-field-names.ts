@@ -89,6 +89,7 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'skills.available-list': ['Keeper에게 보여 주는 스킬 목록'],
   'skills.sources': ['스킬을 찾는 곳', '적은 차례대로 찾습니다.'],
   'patch_walks.max_concurrent': ['동시에 도는 패치 실행 수', '넘으면 앞선 실행이 끝날 때까지 기다립니다.'],
+  'patch_walks.browser_max_concurrent': ['동시에 브라우저를 보는 패치 실행 수', '다른 패치 실행과 따로 셉니다. 넘으면 앞선 실행이 끝날 때까지 기다립니다.'],
   'patch_walks.answer_retention_days': ['패치 실행의 답을 두는 기간', '아직 건네지 않은 답은 더 오래 둡니다.'],
   'heartbeat.snapshot_sec': ['Keeper가 살아 있다고 적는 간격'],
   'heartbeat.work_as_heartbeat': ['일한 것도 살아 있다는 신호로 보기', '턴을 마친 Keeper는 다음 확인을 건너뜁니다.'],

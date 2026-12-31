@@ -6,7 +6,7 @@ import { aDraft, aRound, designStudio, sha256 } from '../src/test-support/design
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { keeperChats } from '../src/test-support/keeper-chats.ts'
 import { FACETS } from '../src/workspaces/design-board/design-answers.ts'
-import { fullyVisible, resizeDashboard, tabKey } from './theme-inspection.mjs'
+import { fullyVisible, isMacWebKit, resizeDashboard, tabKey } from './theme-inspection.mjs'
 
 // 200 characters are the most that `design_show` takes, of a question and of the reason for it.
 const LONGEST_QUESTION = '경기 안내를 동네 게시판에 붙이고 휴대폰으로도 보냅니다. 게시판은 지나가면서 멀리서 보고, '
@@ -74,7 +74,7 @@ export async function drawQuestionSheets(browser) {
   return { files, drafts, boxes }
 }
 
-const inSight = target => target.evaluate(fullyVisible)
+const inSight = (target, foot) => target.evaluate(fullyVisible, foot)
 
 /** The place of a pin is on the pages, also after something opened below them. The browser first makes them smaller, and
  *  scrolls in the same frame. The corner of a pin lets the pointer through, so this compares boxes. */
@@ -227,7 +227,12 @@ export async function checkDesignQuestion({ page, origin, size, capture, sheets 
     const bigger = named('더 크게')
     await bigger.waitFor()
     await settled(board.locator('.db-pin-editor'))
-    for (const target of [bigger, board.locator('.db-clip').first()]) assert(await inSight(target), 'The words about a place and the answers must be in the window together')
+    // The room changes its height here, and a Mac may then show the stage's scrollbar for a while. It takes no room of
+    // its own: its 15px lie on the last 5px of the clip, which ends 10px above the edge of the stage.
+    const underScrollbar = size !== 'phone' && isMacWebKit(page) ? 5 : 0
+    const together = 'The words about a place and the answers must be in the window together'
+    assert(await inSight(bigger), together)
+    assert(await inSight(board.locator('.db-clip').first(), underScrollbar), together)
     const pin = board.locator('.db-pin[data-in-hand]')
     assert(await onStage(pin), 'The place that was pressed must stay in view')
     await keep('place')

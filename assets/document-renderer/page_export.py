@@ -50,6 +50,14 @@ NAME_MISSING_PICTURES = """(() => {
   }
 })()"""
 
+# role="img" makes one picture of a drawing and the names that stand on it. A box
+# of words or a table stays text: a sheet, for one, reads no pictures.
+MARK_PICTURE_BOXES = """(() => {
+  for (const box of document.querySelectorAll('[role="img"]:has(svg, img):not(:has(table))')) {
+    box.setAttribute('data-masc-picture-box', '')
+  }
+})()"""
+
 # A reader of the text cannot see that CSS put two pieces on their own lines, or
 # side by side with nothing written between them.
 SEPARATE_PIECES = """(() => {
@@ -104,7 +112,7 @@ SEPARATE_PIECES = """(() => {
   }
   const apart = [...document.body.querySelectorAll(phrasing)].filter((element) => {
     const display = getComputedStyle(element).display
-    return element.closest('svg, pre, [role="img"]') === null
+    return element.closest('svg, pre, [data-masc-picture-box]') === null
       && !/^(inline|none|contents|ruby)/.test(display)
   })
   // Every place is measured before the first change moves the others.
@@ -164,11 +172,12 @@ KEEP_TABLE_SHAPES = """(() => {
 })()"""
 
 # Mark each drawing with its number and bring it into view, then measure all.
-# role="img" makes one picture of everything inside: lines and the names on them.
+# Nothing may move between the measuring and the last picture, so a stored
+# picture only notes its file here: the browser cannot open that address.
 FIND_DRAWINGS = """((kept) => {
   const drawings = []
-  for (const element of document.body.querySelectorAll('svg, img, [role="img"]')) {
-    if (element.parentElement.closest('svg, [role="img"]') !== null) continue
+  for (const element of document.body.querySelectorAll('svg, img, [data-masc-picture-box]')) {
+    if (element.parentElement.closest('svg, [data-masc-picture-box]') !== null) continue
     if (element.localName === 'img') {
       if (element.naturalWidth === 0) {
         element.remove()
@@ -177,11 +186,7 @@ FIND_DRAWINGS = """((kept) => {
       const address = new URL(element.src)
       const file = kept[address.origin + address.pathname]
       if (file !== undefined) {
-        const width = Math.round(element.getBoundingClientRect().width)
-        if (width > 0) element.setAttribute('width', String(width))
-        element.removeAttribute('height')
-        element.removeAttribute('srcset')
-        element.setAttribute('src', file)
+        element.setAttribute('data-masc-file', file)
         continue
       }
     } else if (element.closest('[aria-hidden="true"]') !== null
@@ -196,8 +201,9 @@ FIND_DRAWINGS = """((kept) => {
   }
   return drawings.map((element, number) => {
     element.setAttribute('data-masc-drawing', String(number))
-    // A name may reach past the box of the picture it stands on.
-    const boxes = [element, ...element.querySelectorAll('*')]
+    // A name may reach past the box of the picture it stands on, unless the box cuts it off.
+    const whole = getComputedStyle(element).overflow !== 'visible'
+    const boxes = [element, ...(whole ? [] : element.querySelectorAll('*'))]
       .filter((piece) => piece === element || piece.parentElement.closest('svg') === null)
       .map((piece) => piece.getBoundingClientRect())
       .filter((box) => box.width > 0 && box.height > 0)
@@ -210,12 +216,27 @@ FIND_DRAWINGS = """((kept) => {
 })(%s)"""
 
 PLACE_DRAWINGS = """((made) => {
+  const stored = [...document.querySelectorAll('img[data-masc-file]')]
+    .map((picture) => [picture, Math.round(picture.getBoundingClientRect().width)])
+  for (const [picture, width] of stored) {
+    if (width > 0) picture.setAttribute('width', String(width))
+    picture.removeAttribute('height')
+    picture.removeAttribute('srcset')
+    picture.setAttribute('src', picture.dataset.mascFile)
+    picture.removeAttribute('data-masc-file')
+  }
+  const said = (drawing) => {
+    const names = (drawing.getAttribute('aria-labelledby') ?? '').split(/\\s+/)
+      .map((id) => document.getElementById(id)?.textContent.trim() ?? '').filter((name) => name !== '')
+    const title = drawing.localName === 'svg' ? drawing.querySelector(':scope > title')?.textContent.trim() : undefined
+    return drawing.getAttribute('alt') ?? drawing.getAttribute('aria-label')
+      ?? (names.length > 0 ? names.join(' ') : title ?? drawing.getAttribute('title') ?? '')
+  }
   made.forEach((drawn, number) => {
     const drawing = document.querySelector(`[data-masc-drawing="${number}"]`)
     if (drawn === null) return drawing.remove()
     const picture = document.createElement('img')
-    const title = drawing.localName === 'svg' ? drawing.querySelector(':scope > title') : null
-    picture.alt = drawing.getAttribute('alt') ?? drawing.getAttribute('aria-label') ?? title?.textContent.trim() ?? ''
+    picture.alt = said(drawing)
     picture.width = drawn.width
     picture.setAttribute('src', drawn.file)
     drawing.replaceWith(picture)
@@ -303,6 +324,7 @@ def readable_page(files: dict[str, str], workdir: str) -> tuple[str, dict[str, s
                 kept[page_browser.ORIGIN + prefix + digest] = name
     with open_page(files, workdir) as browser:
         settle(browser)
+        browser.run(MARK_PICTURE_BOXES)
         browser.run(SEPARATE_PIECES)
         browser.run(MARK_TABLE_HEADS)
         browser.run(KEEP_TABLE_SHAPES)

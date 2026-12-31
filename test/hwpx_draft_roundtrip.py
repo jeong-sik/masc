@@ -116,7 +116,7 @@ class DraftRoundtrip(unittest.TestCase):
             joined = "".join(text.split())
             with self.subTest(name):
                 # Only the table behind the chart has a row for October.
-                for word in ("운영보고", "지점별", "서울", "12월", "접힌설명", "그림을불러오지못했습니다", "월별건수", "10월", "요일별건수"):
+                for word in ("운영보고", "지점별", "서울", "✅", "12월", "접힌설명", "그림을불러오지못했습니다", "월별건수", "10월", "요일별건수"):
                     self.assertIn(word, joined)
                 self.assertNotIn("매출12억", text)
                 lines = ["".join(line.split()) for line in text.splitlines()]
@@ -130,7 +130,7 @@ class DraftRoundtrip(unittest.TestCase):
                 self.assertNotIn("그림위이름", joined, "a name on a picture came out as text too")
                 self.assertNotIn("스크립트", text)
         sheet = (root / "page.xlsx.md").read_text(encoding="utf-8")
-        for word in ("지점", "12월", "서울"):
+        for word in ("지점", "12월", "서울", "✅"):
             self.assertIn(word, sheet)
         pictures = re.findall(r"data:image/png;base64,([A-Za-z0-9+/=]+)", (root / "page.md").read_text(encoding="utf-8"))
         self.assertEqual(len(pictures), 5)

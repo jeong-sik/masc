@@ -112,7 +112,8 @@ let export_long_page ~base_path ~save =
    a column of two lines beside a short one, a table with merged cells, a chart that is
    written as a table, one in half a column of a tab that is not open, a row of
    dots that hides its words, a picture with a name that reaches past it, and
-   one that nobody stored and that has no alternative text. *)
+   one that nobody stored and that has no alternative text. A word with the role
+   of a picture is still a word. *)
 let export_page_in_every_format ~base_path ~picture ~save =
   let page =
     Printf.sprintf
@@ -128,7 +129,7 @@ let export_page_in_every_format ~base_path ~picture ~save =
 <p><img src="/api/v1/attachments/%s?max_px=640" alt="사진" width="200"></p>
 <p><img src="/api/v1/media/%s"></p>
 <h2>지점별</h2><table><tr><th rowspan="2">지점</th><th colspan="2">건수</th></tr>
-<tr><th>11월</th><th>12월</th></tr><tr><td>서울</td><td>10</td><td>12</td></tr></table>
+<tr><th>11월</th><th>12월</th></tr><tr><td>서울 <span role="img" aria-label="지원">✅</span></td><td>10</td><td>12</td></tr></table>
 <h2>채널별</h2><style>.n { text-align: right }</style><table><thead><tr><th>채널</th><th class="n">문의</th><th>메모</th></tr></thead>
 <tbody><tr><td>앱</td><td class="n">1,042</td><td>결제 문의가 가장 많았고 업데이트한 날에 몰렸습니다.</td></tr>
 <tr><td>전화</td><td class="n">311</td><td>0215771234</td></tr></tbody>

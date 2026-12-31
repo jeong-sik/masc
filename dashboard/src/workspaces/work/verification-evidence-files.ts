@@ -3,10 +3,11 @@ import type { TasksTabVerificationEvidenceQuery } from '../../__generated__/Task
 import { triggerBlobDownload } from '../../api/attachments'
 import { MediaLightbox } from '../../components/common/media-lightbox'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
-import { apiReadOnce } from '../../core/transport'
+import { apiReadOnce, isMoot } from '../../core/transport'
 import { html } from '../../lib/html'
 import { asRecord } from '../../lib/json-coerce'
 import { preventRepeatedEnter } from '../../lib/keyboard'
+import { pushShellToast } from '../../shell/shell-state'
 
 type EvidenceAccess = TasksTabVerificationEvidenceQuery['response']['verificationEvidence']['access']
 
@@ -60,15 +61,24 @@ export function VerificationEvidenceFiles({ taskId, verificationId, access }: {
   const [opening, setOpening] = useState<number | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const [picture, setPicture] = useState<{ readonly name: string; readonly src: string } | null>(null)
-  const request = useRef<AbortController | null>(null)
+  const pictureRequest = useRef<AbortController | null>(null)
+  const shown = useRef(true)
 
-  useEffect(() => () => request.current?.abort(), [])
+  useEffect(() => {
+    shown.current = true
+    return () => {
+      shown.current = false
+      pictureRequest.current?.abort()
+    }
+  }, [])
   useEffect(() => () => { if (picture) URL.revokeObjectURL(picture.src) }, [picture])
 
   const open = async (file: EvidenceFile) => {
     if (opening !== null) return
     const controller = new AbortController()
-    request.current = controller
+    // A picture has nowhere to appear once this view is gone. A download was
+    // asked for by the person, so it is saved wherever they go next.
+    if (file.picture !== null) pictureRequest.current = controller
     setOpening(file.index)
     setFailure(null)
     const query = new URLSearchParams({ task_id: taskId, verification_id: verificationId, item_index: String(file.index) })
@@ -79,7 +89,9 @@ export function VerificationEvidenceFiles({ taskId, verificationId, access }: {
     if (controller.signal.aborted) return
     setOpening(null)
     if (!res.ok) {
-      setFailure(`${file.reference} 조회 실패: ${res.error.message}`)
+      const message = `${file.reference} 조회 실패: ${res.error.message}`
+      if (shown.current) setFailure(message)
+      else if (!isMoot(res.error)) pushShellToast(message, 'error')
       return
     }
     const { name, bytes } = res.value

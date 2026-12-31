@@ -17,7 +17,8 @@
 - `selected_client_disconnected` told a Keeper to look for its space among the
   connections, where it is not after a restart. It now says how the space is
   connected again: `BrowserTabs` without `clientId` for a Keeper's own space,
-  `open_space` with the name for another.
+  `open_space` with its name for a space opened that way, and `take_over` with
+  `lane=live` and no `clientId` for a space the operator declared.
 
 ### Removed
 

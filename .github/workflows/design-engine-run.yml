@@ -24,9 +24,7 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: flutter-names }
-          - { os: ubuntu-24.04, what: flutter-names-before }
-          - { os: ubuntu-24.04, what: flutter-pages }
+          - { os: ubuntu-24.04, what: release-any }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

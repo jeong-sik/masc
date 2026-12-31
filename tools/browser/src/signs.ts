@@ -1,12 +1,14 @@
 // Shows a person which window a Keeper works in: a border around the page while
-// a command runs in it, and at the tab the name of the task space, which is that of
-// the Keeper. A site sees neither. The border is what the developer tools draw
-// over a page to mark an element. The name is a tab group, made by an extension
-// that may not enter any site.
+// a command runs in it, a disc in it where the mouse is, and at the tab the name of
+// the task space, which is that of the Keeper. A site sees none of them. The border and
+// the disc are what the developer tools draw over a page, to mark an element and to show
+// the camera of a phone. The name is a tab group, made by an extension that may not
+// enter any site.
 import { mkdir, realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { type Fields, SdkError, reason } from './errors.ts'
+import type { Point } from './pointer.ts'
 import type { Protocol } from './protocol.ts'
 import type { Space, Tab } from './space.ts'
 import { within } from './within.ts'
@@ -23,6 +25,9 @@ const EXTENSION_MS = 5_000
 const LINE = { r: 255, g: 122, b: 0, a: 1 }
 /** The line is two pixels wide, and this is where its middle lies. */
 const INSET = 1
+/** What the mouse is at shows through the disc. */
+const DISC = { ...LINE, a: 0.5 }
+const DISC_RADIUS = 14
 
 type Color = 'orange' | 'grey'
 type Send = (method: string, params?: Fields) => Promise<Fields>
@@ -59,8 +64,8 @@ const EXTENSION = {
   [WORKER]: '// masc-browser sends its work here.\n',
 }
 
-/** Draws the line along the edge of what the page shows. */
-async function draw(send: Send): Promise<void> {
+/** Draws the line along the edge of what the page shows, and says how far a person has zoomed the page. */
+async function draw(send: Send): Promise<number> {
   const { layoutViewport: { clientWidth, clientHeight }, cssLayoutViewport, cssVisualViewport: { zoom = 1 } } = await send('Page.getLayoutMetrics') as unknown as
     Record<'layoutViewport' | 'cssLayoutViewport', { clientWidth: number; clientHeight: number }> & { cssVisualViewport: { zoom?: number } }
   /** The pixels of the screen in one of the window. */
@@ -71,6 +76,16 @@ async function draw(send: Send): Promise<void> {
   await send('DOM.enable')
   await send('Overlay.enable')
   await send('Overlay.highlightQuad', { quad: [near, near, right, near, right, bottom, near, bottom], outlineColor: LINE })
+  return zoom
+}
+
+/** Lays the disc around a point of the page, or takes it away. Chrome takes whole pixels of the window from 0 on, and wants the box around it too. */
+async function mark(send: Send, mouse: Point | undefined, zoom: number): Promise<void> {
+  const [cx, cy] = [mouse?.x ?? 0, mouse?.y ?? 0].map(place => Math.max(0, Math.round(place * zoom))) as [number, number]
+  await send('Overlay.setShowDisplayCutout', mouse === undefined ? {} : { displayCutoutConfig: {
+    shape: 'circle', cx, cy, radius: DISC_RADIUS, contentColor: DISC,
+    rect: { x: Math.max(0, cx - DISC_RADIUS), y: Math.max(0, cy - DISC_RADIUS), width: 2 * DISC_RADIUS, height: 2 * DISC_RADIUS },
+  } })
 }
 
 /** What is shown of one tab. */
@@ -83,7 +98,11 @@ interface Sign {
   readonly pictures: Set<{ script: object }>
   /** Whether it has a border now. It is not known when the page has moved on or has another size. */
   drawn: boolean | undefined
-  /** One thing after the other is done to the border. */
+  /** How far the page was zoomed when the border was drawn. Another zoom is another size. */
+  zoom: number
+  /** Where it has the disc now. It is not known when the border is not. */
+  marked: Point | undefined
+  /** One thing after the other is done to the border and the disc. */
   turn: Promise<void>
   /** The name and the colour that its window was given last. */
   tag: string | undefined
@@ -92,6 +111,7 @@ interface Sign {
 export class Signs {
   readonly #protocol: Protocol
   readonly #folder: string
+  readonly #mouseIn: (tab: Tab) => Point | undefined
   readonly #signs = new WeakMap<Tab, Sign>()
   /** The extension is asked for one thing after the other. */
   #naming: Promise<void> = Promise.resolve()
@@ -99,12 +119,12 @@ export class Signs {
   #extension: Promise<string | undefined> | undefined
 
   /** The extension is put into this folder. */
-  constructor(protocol: Protocol, folder: string) { this.#protocol = protocol; this.#folder = folder }
+  constructor(protocol: Protocol, folder: string, mouseIn: (tab: Tab) => Point | undefined) { this.#protocol = protocol; this.#folder = folder; this.#mouseIn = mouseIn }
 
   #of(tab: Tab): Sign {
     const known = this.#signs.get(tab)
     if (known) return known
-    const sign: Sign = { hands: new Set(), lingers: undefined, pictures: new Set(), drawn: false, turn: Promise.resolve(), tag: undefined }
+    const sign: Sign = { hands: new Set(), lingers: undefined, pictures: new Set(), drawn: false, zoom: 1, marked: undefined, turn: Promise.resolve(), tag: undefined }
     this.#signs.set(tab, sign)
     return sign
   }
@@ -143,7 +163,9 @@ export class Signs {
     sign.turn = sign.turn.then(() => { if (sign.drawn) sign.drawn = undefined })
     void this.#border(tab)
   }
-  /** Takes the border away for a picture, until the picture is said to be taken. */
+  /** The mouse is somewhere else in the page, or has left it. */
+  pointed(tab: Tab): void { void this.#border(tab) }
+  /** Takes the border and the disc away for a picture, until the picture is said to be taken. */
   async bare(tab: Tab, script: object): Promise<() => void> {
     const picture = { script }
     this.#of(tab).pictures.add(picture)
@@ -176,14 +198,19 @@ export class Signs {
   #border(tab: Tab): Promise<void> {
     const sign = this.#of(tab)
     return sign.turn = sign.turn.then(async () => {
-      const wanted = this.#worked(tab) && sign.pictures.size === 0
-      if (wanted === sign.drawn) return
+      const wanted = this.#worked(tab) && sign.pictures.size === 0, mouse = wanted ? this.#mouseIn(tab) : undefined
+      const anew = wanted !== sign.drawn
+      if (!anew && mouse === sign.marked) return
       const sessionId = await tab.watched
       if (sessionId === undefined) return
       const send: Send = (method, params) => this.#protocol.send(method, params, sessionId)
-      if (wanted) await draw(send); else await send('Overlay.hideHighlight')
-      sign.drawn = wanted
-      // A page that closes or moves on meanwhile has no border, and the next change draws it.
+      if (anew) {
+        if (wanted) sign.zoom = await draw(send); else await send('Overlay.hideHighlight')
+        sign.drawn = wanted
+      }
+      await mark(send, mouse, sign.zoom)
+      sign.marked = mouse
+      // A page that closes or moves on meanwhile has neither, and the next change draws them.
     }).catch(() => undefined)
   }
 

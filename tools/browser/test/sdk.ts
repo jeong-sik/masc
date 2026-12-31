@@ -7,7 +7,7 @@ export interface Page {
   readonly label: string
   readonly targetId: string
   readonly openedBy: string
-  readonly mouse: { click(x: number, y: number): Answer }
+  readonly mouse: { click(x: number, y: number): Answer; move(x: number, y: number): Answer }
   readonly keyboard: { press(key: string): Answer; type(text: string): Answer; insertText(text: string): Answer; paste(content: string): Answer }
   title(): Answer
   info(): Answer

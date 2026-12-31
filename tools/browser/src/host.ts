@@ -76,7 +76,7 @@ export class Host {
 
   private constructor(running: Running, place: Home, headless: boolean, program: Program) {
     this.#running = running; this.#place = place; this.#headless = headless; this.#program = program
-    this.#signs = headless ? undefined : new Signs(running.protocol, place.extension)
+    this.#signs = headless ? undefined : new Signs(running.protocol, place.extension, ({ targetId }) => this.#mouse.get(targetId))
   }
   get #protocol() { return this.#running.protocol }
 
@@ -381,7 +381,10 @@ export class Host {
   async #point(caller: Caller, channel: Channel, message: Message, targetId: string, tab: Tab | undefined): Promise<void> {
     const { params = {}, sessionId } = message, { type, x, y, buttons } = params
     if (typeof x !== 'number' || typeof y !== 'number') { channel.send(message); return }
-    const reached = (point: Point | undefined) => { if (point) this.#mouse.set(targetId, point); else this.#mouse.delete(targetId) }
+    const reached = (point: Point | undefined) => {
+      if (point) this.#mouse.set(targetId, point); else this.#mouse.delete(targetId)
+      if (tab) this.#signs?.pointed(tab)
+    }
     // A drag goes the way that the script gave it: what it passes can take what it carries.
     if (type === 'mouseMoved' && !buttons) {
       const dialog = new AbortController(), stop = () => { dialog.abort() }

@@ -44,7 +44,8 @@ val project_partition :
     [Goal_observations], and the Goals in [Verifying] to
     [Goals_awaiting_proof]. After [Direct_task], the shared memory notice
     occupies [Workspace_memory] and the wiki paragraph [Wiki], just as on
-    autonomous turns. The separator before each belongs to [World_frame].
+    autonomous turns. The one separator before them belongs to [World_frame],
+    which a turn carries at most once.
     [Direct_turn] groups the Lane references and approval authority, and is
     present even when empty. Remaining
     pieces are [Direct_conversation], [Direct_host_notes] and

@@ -207,6 +207,8 @@ let test_shared_memory_across_direct_and_autonomous_turns () =
   in
   let partition = direct current offered in
   let request = world_state_turn partition in
+  check bool "a turn with the ledger and the wiki still names every section apart" true
+    (Option.is_some (Keeper_context_assembly.dynamic_context_sections (snd request)));
   let host, outside = Keeper_context_assembly.split_outside_context (snd request) in
   check bool "only the host observation carries the ledger identity" true
     (contains (Option.get host) original && not (contains (Option.get outside) original));

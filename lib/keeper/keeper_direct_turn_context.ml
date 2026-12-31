@@ -63,7 +63,9 @@ let project_partition prepared ~workspace_memory_access =
   (* The direct renderer prefixes each fragment with a separator. The
      autonomous renderer carries the memory notice and the wiki paragraph
      verbatim. Put the separator in the frame so both issue the same layer and
-     digest. *)
+     digest. Each of the two ends with a blank line, so one frame in front of
+     them is enough. A second one would leave two sections with one source, and
+     then {!Keeper_context_assembly.dynamic_context_sections} names none. *)
   let piece fragments = String.concat "" (List.map (fun text -> "\n\n" ^ text) fragments) in
   let append source fragments rendered =
     match fragments with
@@ -85,15 +87,23 @@ let project_partition prepared ~workspace_memory_access =
     | Pending_mentions | Own_board_posts | Board_activity | Own_recent_actions | Recent_work
     | Fleet_messages -> None) in
   let with_task = append Direct_task (Option.to_list prepared.task_context) observations in
-  let append_framed layer content rendered =
-    match content with
-    | Some text when String.trim text <> "" ->
-      let framed = Keeper_context_layers.append_unattributed rendered World_frame "\n\n" in
-      Keeper_context_layers.append_layer framed layer text
-    | Some _ | None -> rendered
+  let shared =
+    List.filter_map
+      (fun (layer, content) ->
+         match content with
+         | Some text when String.trim text <> "" -> Some (layer, text)
+         | Some _ | None -> None)
+      [ Keeper_context_layers.Workspace_memory, memory; Keeper_context_layers.Wiki, wiki ]
   in
   let with_wiki =
-    with_task |> append_framed Workspace_memory memory |> append_framed Wiki wiki in
+    match shared with
+    | [] -> with_task
+    | _ :: _ ->
+      List.fold_left
+        (fun rendered (layer, text) -> Keeper_context_layers.append_layer rendered layer text)
+        (Keeper_context_layers.append_unattributed with_task World_frame "\n\n")
+        shared
+  in
   Keeper_context_layers.append_unattributed with_wiki Direct_turn
     (piece prepared.host_observations)
   |> append Direct_conversation (Option.to_list prepared.conversation)

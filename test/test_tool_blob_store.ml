@@ -1697,7 +1697,9 @@ let test_maintenance_keeps_wire_capture_reference_within_retention () =
         None
         (fetch_ok store ~sha256:dead.sha256))
 
-let test_maintenance_malformed_reference_fails_closed () =
+(* Text that starts like a marker and is none ends the strict scan. The
+   server's scan keeps the stored blobs whose digests the text holds. *)
+let test_maintenance_malformed_reference_ends_the_strict_scan () =
   with_temp_dir (fun base_path ->
       let source =
         Filename.concat
@@ -1706,7 +1708,7 @@ let test_maintenance_malformed_reference_fails_closed () =
       in
       Fs_compat.mkdir_p (Filename.dirname source);
       Fs_compat.save_file source "{\"output\":\"[masc:blob sha256=garbage]\"}\n";
-      (match scan_records ~base_path with
+      (match M.live_references ~base_path ~scope with
        | Error (M.Malformed_artifact_reference { path; line; _ }) ->
          Alcotest.(check string) "exact malformed source" source path;
          Alcotest.(check int) "exact malformed line" 1 line
@@ -1714,7 +1716,11 @@ let test_maintenance_malformed_reference_fails_closed () =
          Alcotest.failf
            "unexpected maintenance error: %s"
            (M.error_to_string error)
-       | Ok () -> Alcotest.fail "the scan passed a malformed reference"))
+       | Ok _ -> Alcotest.fail "the strict scan passed a malformed reference");
+      match scan_records ~base_path with
+      | Ok () -> ()
+      | Error error ->
+        Alcotest.failf "the server's scan stopped: %s" (M.error_to_string error))
 
 (* The bytes a build before #60643 wrote: every byte outside ASCII as \ddd. *)
 let test_maintenance_keeps_a_blob_whose_marker_escapes_its_preview () =
@@ -1735,12 +1741,15 @@ let test_maintenance_keeps_a_blob_whose_marker_escapes_its_preview () =
     Alcotest.(check int) "the blob is referenced" 1 observed.live_digests;
     Alcotest.(check int) "and nothing is left unnamed" 0 observed.unreferenced)
 
-let test_maintenance_marker_with_trailing_text_fails_closed () =
+let test_maintenance_marker_with_trailing_text_keeps_its_blob () =
   with_temp_dir (fun base_path ->
       let store = B.create ~base_path in
       let blob =
         B.put store ~bytes:"named with trailing text" ~mime:"text/plain"
         |> stored_ref_exn
+      in
+      let dead =
+        B.put store ~bytes:"named by nothing" ~mime:"text/plain" |> stored_ref_exn
       in
       let source =
         Filename.concat
@@ -1753,7 +1762,7 @@ let test_maintenance_marker_with_trailing_text_fails_closed () =
         (Yojson.Safe.to_string
            (`String
              (O.encode_for_agent_core (O.Stored blob) ^ " trailing text")));
-      (match scan_records ~base_path with
+      (match M.live_references ~base_path ~scope with
        | Error (M.Malformed_artifact_reference { path; line; offset; _ }) ->
          Alcotest.(check string) "exact noncanonical source" source path;
          Alcotest.(check int) "exact malformed line" 1 line;
@@ -1762,7 +1771,14 @@ let test_maintenance_marker_with_trailing_text_fails_closed () =
          Alcotest.failf
            "unexpected maintenance error: %s"
            (M.error_to_string error)
-       | Ok () -> Alcotest.fail "the scan passed a noncanonical reference"))
+       | Ok _ -> Alcotest.fail "the strict scan passed a noncanonical reference");
+      let _report, swept = sweep_ok ~base_path in
+      Alcotest.(check int) "only the unnamed blob is deleted" 1 swept.deleted;
+      Alcotest.(check (option string)) "the named blob remains readable"
+        (Some "named with trailing text")
+        (fetch_ok store ~sha256:blob.sha256);
+      Alcotest.(check (option string)) "the unnamed blob no longer exists" None
+        (fetch_ok store ~sha256:dead.sha256))
 
 let test_maintenance_ignores_marker_embedded_in_prose () =
   with_temp_dir (fun base_path ->
@@ -2499,6 +2515,7 @@ let test_maintenance_fails_closed_on_an_envelope_without_a_manifest_reference ()
                | M.Pinned_legacy_blob_ref { pinned_sha256 = Some sha256; _ } ->
                  Agent_core_sha256.equal sha256 text.sha256
                | M.Pinned_legacy_blob_ref { pinned_sha256 = None; _ }
+               | M.Names_no_stored_blob _
                | M.Unpinnable_malformed_blob_ref _ -> false)
              warnings));
   with_temp_dir (fun base_path ->
@@ -3096,13 +3113,13 @@ let () =
             `Quick
             test_maintenance_keeps_board_attachment_reference;
           Alcotest.test_case
-            "maintenance malformed reference fails closed"
+            "maintenance malformed reference ends the strict scan"
             `Quick
-            test_maintenance_malformed_reference_fails_closed;
+            test_maintenance_malformed_reference_ends_the_strict_scan;
           Alcotest.test_case
-            "maintenance marker with trailing text fails closed"
+            "maintenance marker with trailing text keeps its blob"
             `Quick
-            test_maintenance_marker_with_trailing_text_fails_closed;
+            test_maintenance_marker_with_trailing_text_keeps_its_blob;
           Alcotest.test_case
             "maintenance keeps a blob whose marker escapes its preview"
             `Quick

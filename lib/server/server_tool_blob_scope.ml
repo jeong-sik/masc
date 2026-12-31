@@ -22,11 +22,14 @@ let execution_file ~root:_ ~path =
   else M.Record
 ;;
 
-let execution_tree name =
+let execution_tree ?(exclude_directory = fun ~root:_ ~path:_ -> None) name =
   M.Store
     { name
     ; classification = M.In_scope (M.Classified_tree
-        { classify_file = execution_file; exclude_directory = (fun ~root:_ ~path:_ -> None) })
+        { databases = []
+        ; classify_file = execution_file
+        ; exclude_directory
+        })
     }
 ;;
 
@@ -152,9 +155,25 @@ let classify entry =
     M.Store
       { name
       ; classification = M.In_scope (M.Classified_tree
-          { classify_file = keeper_file; exclude_directory = keeper_directory })
+          { databases = []; classify_file = keeper_file; exclude_directory = keeper_directory })
       }
-  | Keeper_chat -> tree name
+  (* The Discord inbox keeps its database beside the transcripts. Its rows are
+     the only owner of what an admitted message names until the transcript has
+     that message. *)
+  | Keeper_chat ->
+    M.Store
+      { name
+      ; classification = M.In_scope (M.Classified_tree
+          { databases =
+              [ { M.database_name = Keeper_discord_passive_inbox.database_name
+                ; journal_name = Keeper_discord_passive_inbox.journal_name
+                ; decode = Keeper_discord_passive_inbox.decode_live_blob_references_json
+                }
+              ]
+          ; classify_file = (fun ~root:_ ~path:_ -> M.Record)
+          ; exclude_directory = (fun ~root:_ ~path:_ -> None)
+          })
+      }
   (* The provenance index of each transcript: delivery keys, row ids and
      digests derived from the transcript, never a blob reference. *)
   | Keeper_chat_index -> no_reference name
@@ -273,8 +292,14 @@ let classify entry =
   | Patchbay -> no_reference name
   | Tls -> no_reference name
   (* Completion-review execution checkpoints persist [History.Stored] media
-     references pointing into outer [.masc/tool_blobs]. *)
-  | Verifier_executions -> execution_tree name
+     references pointing into outer [.masc/tool_blobs]. The results of the
+     review's own tool calls are in a store inside its folder: bodies of any
+     type, not records. *)
+  | Verifier_executions ->
+    execution_tree name ~exclude_directory:(fun ~root ~path ->
+      if Verifier_review_execution.is_result_store ~executions_root:root path
+      then Some M.Private_blob_store
+      else None)
   | Web_push -> no_reference name
   | Connectors -> no_reference name
   | Cache -> no_reference name

@@ -136,10 +136,7 @@ val artifact_result_envelope_to_json :
 
 type artifact_result_envelope_decode =
   | Not_artifact_result_envelope
-  | Invalid_artifact_result_envelope of
-      { detail : string
-      ; artifact_manifest_fields : (string * Yojson.Safe.t) list
-      }
+  | Invalid_artifact_result_envelope of { detail : string }
   | Decoded_artifact_result_envelope of
       { structured_content : Yojson.Safe.t
       ; artifact_manifest : artifact_ref
@@ -152,9 +149,9 @@ val artifact_result_envelope_of_json : Yojson.Safe.t -> artifact_result_envelope
     {!artifact_manifest_mime}. An object with other fields is
     [Not_artifact_result_envelope]. An object with exactly those fields whose
     [artifact_manifest] holds a [_blob] that is malformed, or that names a
-    blob of another mime, is [Invalid_artifact_result_envelope] with the
-    fields of that [artifact_manifest] object: a reader that must not lose a
-    reference treats it as it treats a malformed [_blob] anywhere else. *)
+    blob of another mime, is [Invalid_artifact_result_envelope]: a reader
+    that must not lose a reference treats it as it treats a malformed [_blob]
+    anywhere else. *)
 
 (** {1 Wire codec} *)
 
@@ -252,10 +249,7 @@ type structured_reference =
   | Invalid_structured_handle of { detail : string }
   | Structured_handle of artifact_ref
   | Result_envelope_manifest of artifact_ref
-  | Invalid_result_envelope_manifest of
-      { detail : string
-      ; artifact_manifest_fields : (string * Yojson.Safe.t) list
-      }
+  | Invalid_result_envelope_manifest of { detail : string }
 
 val decode_structured_reference : string -> structured_reference
 (** One parse of the string, asked both questions. The readers that keep

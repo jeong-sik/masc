@@ -124,6 +124,16 @@ type malformed_reference_warning =
       ; line : int
       ; detail : string
       }
+  | Names_no_stored_blob of
+      { path : string
+      ; line : int
+      ; detail : string
+      }
+
+let blocks_deletion = function
+  | Unpinnable_malformed_blob_ref _ -> true
+  | Pinned_legacy_blob_ref _ | Names_no_stored_blob _ -> false
+;;
 
 let malformed_reference_warning_to_string = function
   | Pinned_legacy_blob_ref { path; line; detail; pinned_sha256 } ->
@@ -139,10 +149,16 @@ let malformed_reference_warning_to_string = function
       path
       line
       detail
+  | Names_no_stored_blob { path; line; detail } ->
+    Printf.sprintf
+      "malformed blob ref that names no stored blob path=%s line=%d: %s"
+      path
+      line
+      detail
 ;;
 
-(* A digest named without a usable media type, by an old [_blob] or by a file
-   no store wrote. *)
+(* A stored digest found in text: in a reference that does not decode, or in a
+   file no store wrote. *)
 type untyped_blob =
   { sha256 : Agent_core_sha256.t
   ; path : string
@@ -152,115 +168,38 @@ type untyped_blob =
 type resilient_callbacks =
   { warn : malformed_reference_warning -> unit
   ; record_untyped_blob : untyped_blob -> unit
+  ; stored_digests_in_text : string -> Digest_set.t
   }
 
 type structured_mode =
   | Strict_structured
   | Resilient_structured of resilient_callbacks
 
-let sha256_entries fields =
-  List.filter_map
-    (fun (key, value) ->
-       if String.equal key "sha256"
-       then
-         Some
-           (match value with
-            | `String sha256 ->
-              Agent_core_sha256.of_hex sha256
-              |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) -> ())
-            | _ -> Error ())
-       else None)
-    fields
+(* A stored blob has no name but its digest. A reference that does not decode
+   therefore names the stored blobs whose digests its whole text holds, and no
+   other blob: without a digest no reader could find one from it either. People
+   and models write such references by hand, as an example of the form, a
+   shortened address or an argument of a tool call. *)
+let malformed_reference ~mode ~strict_error ~path ~line ~detail references text =
+  match mode with
+  | Strict_structured -> Error strict_error
+  | Resilient_structured callbacks ->
+    let digests = callbacks.stored_digests_in_text text in
+    if Digest_set.is_empty digests
+    then callbacks.warn (Names_no_stored_blob { path; line; detail });
+    Digest_set.iter
+      (fun sha256 ->
+         callbacks.warn
+           (Pinned_legacy_blob_ref { path; line; detail; pinned_sha256 = Some sha256 });
+         callbacks.record_untyped_blob { sha256; path; line })
+      digests;
+    Ok references
 ;;
 
-let defensive_artifact_ref_of_blob_fields blob_fields sha256 =
-  (* A missing, empty, invalid, or duplicate ["mime"] field cannot prove whether
-     the target blob is an artifact manifest whose child blobs must be expanded. *)
-  let mime, mime_needs_manifest_probe =
-    match List.filter (fun (key, _) -> String.equal key "mime") blob_fields with
-    | [ _, `String m ]
-      when (not (String.equal (String.trim m) "")) && Tool_output.mime_is_encodable m ->
-      m, false
-    | _ -> "application/octet-stream", true
+let add_references ?(mode = Strict_structured) ~path ~line references text =
+  let malformed ~strict_error ~detail =
+    malformed_reference ~mode ~strict_error ~path ~line ~detail references text
   in
-  let bytes =
-    match List.assoc_opt "bytes" blob_fields with
-    | Some (`Int n) when n >= 0 -> n
-    | Some _ | None -> 0
-  in
-  let preview =
-    match List.assoc_opt "preview" blob_fields with
-    | Some (`String p) -> p
-    | Some _ | None -> ""
-  in
-  match Tool_output.make_artifact_ref ~sha256 ~bytes ~preview ~mime with
-  | Ok reference -> Some (reference, mime_needs_manifest_probe)
-  | Error _ -> None
-;;
-
-let count_blob_keys fields =
-  List.fold_left (fun n (k, _) -> if String.equal k "_blob" then n + 1 else n) 0 fields
-;;
-
-let pin_malformed_blob_assoc ~callbacks ~path ~line ~detail references fields =
-  let { warn; record_untyped_blob } = callbacks in
-  let blob_entries, siblings =
-    List.partition (fun (key, _) -> String.equal key "_blob") fields
-  in
-  match blob_entries with
-  | [] ->
-    warn (Unpinnable_malformed_blob_ref { path; line; detail });
-    references, fields
-  | _ :: _ ->
-    let references, extra_fields =
-      List.fold_left
-        (fun (refs, extra) (_, value) ->
-           match value with
-           | `Assoc blob_fields ->
-             let refs =
-               match sha256_entries blob_fields with
-               | [] ->
-                 warn (Unpinnable_malformed_blob_ref { path; line; detail });
-                 refs
-               | entries ->
-                 List.fold_left
-                   (fun refs entry ->
-                      match
-                        Option.bind
-                          (Result.to_option entry)
-                          (defensive_artifact_ref_of_blob_fields blob_fields)
-                      with
-                      | Some (pinned, mime_needs_manifest_probe) ->
-                        warn
-                          (Pinned_legacy_blob_ref
-                             { path; line; detail; pinned_sha256 = Some pinned.sha256 });
-                        if mime_needs_manifest_probe
-                        then record_untyped_blob { sha256 = pinned.sha256; path; line };
-                        Live_reference_set.add (Artifact pinned) refs
-                      | None ->
-                        warn (Unpinnable_malformed_blob_ref { path; line; detail });
-                        refs)
-                   refs
-                   entries
-             in
-             refs, List.rev_append blob_fields extra
-           | non_assoc ->
-             warn (Unpinnable_malformed_blob_ref { path; line; detail });
-             refs, ("_blob_value", non_assoc) :: extra)
-        (references, [])
-        blob_entries
-    in
-    references, List.rev extra_fields @ siblings
-;;
-
-let add_references
-      ?(mode = Strict_structured)
-      ?(scan_fields_resilient = fun refs _ -> Ok refs)
-      ~path
-      ~line
-      references
-      text
-  =
   match Tool_output.decode_from_agent_core text with
   | Tool_output.Not_marker ->
     (match Tool_output.decode_structured_reference text with
@@ -270,76 +209,34 @@ let add_references
         manifest expansion reaches the result's artifacts from it. *)
      | Tool_output.Result_envelope_manifest reference ->
        Ok (Live_reference_set.add (Artifact reference) references)
-     (* The envelope's manifest field holds a [_blob] that does not decode.
-        It is handled as that object is handled when a record stores it
-        outside a string. *)
-     | Tool_output.Invalid_result_envelope_manifest { detail; artifact_manifest_fields } ->
-       (match mode with
-        | Strict_structured ->
-          Error (Malformed_structured_artifact_reference { path; line; detail })
-        | Resilient_structured callbacks ->
-          let references, fields_to_scan =
-            pin_malformed_blob_assoc
-              ~callbacks
-              ~path
-              ~line
-              ~detail
-              references
-              artifact_manifest_fields
-          in
-          scan_fields_resilient references fields_to_scan)
+     (* An envelope whose manifest field holds a [_blob] that does not decode
+        leads to no manifest, so the artifacts are looked for in the whole
+        envelope. *)
+     | Tool_output.Invalid_result_envelope_manifest { detail }
      | Tool_output.Invalid_structured_handle { detail } ->
-       (match mode with
-        | Strict_structured ->
-          Error (Malformed_structured_artifact_reference { path; line; detail })
-        | Resilient_structured callbacks ->
-          (match Yojson.Safe.from_string (String.trim text) with
-           | `Assoc fields ->
-             let references, fields_to_scan =
-               pin_malformed_blob_assoc ~callbacks ~path ~line ~detail references fields
-             in
-             scan_fields_resilient references fields_to_scan
-           | _ | exception Yojson.Json_error _ ->
-             callbacks.warn (Unpinnable_malformed_blob_ref { path; line; detail });
-             Ok references))
+       malformed
+         ~strict_error:(Malformed_structured_artifact_reference { path; line; detail })
+         ~detail
      | Tool_output.Structured_handle reference ->
        let canonical =
          Tool_output.encode_structured_handle (Tool_output.Stored reference)
        in
        if String.equal text canonical
        then Ok (Live_reference_set.add (Artifact reference) references)
-       else
-         (match mode with
-          | Strict_structured ->
-            Error
-              (Malformed_structured_artifact_reference
-                 { path
-                 ; line
-                 ; detail = "structured artifact handle is not in canonical JSON form"
-                 })
-          | Resilient_structured callbacks ->
-            let detail = "structured artifact handle is not in canonical JSON form" in
-            (match Yojson.Safe.from_string (String.trim text) with
-             | `Assoc fields ->
-               let references, fields_to_scan =
-                 pin_malformed_blob_assoc ~callbacks ~path ~line ~detail references fields
-               in
-               scan_fields_resilient
-                 (Live_reference_set.add (Artifact reference) references)
-                 fields_to_scan
-             | _ | exception Yojson.Json_error _ ->
-               callbacks.warn
-                 (Pinned_legacy_blob_ref
-                    { path; line; detail; pinned_sha256 = Some reference.sha256 });
-               Ok (Live_reference_set.add (Artifact reference) references))))
+       else (
+         let detail = "structured artifact handle is not in canonical JSON form" in
+         match mode with
+         | Strict_structured ->
+           Error (Malformed_structured_artifact_reference { path; line; detail })
+         | Resilient_structured callbacks ->
+           callbacks.warn
+             (Pinned_legacy_blob_ref
+                { path; line; detail; pinned_sha256 = Some reference.sha256 });
+           Ok (Live_reference_set.add (Artifact reference) references)))
   | Tool_output.Invalid_marker { detail } ->
-    Error
-      (Malformed_artifact_reference
-         { path
-         ; line
-         ; offset = 0
-         ; detail
-         })
+    malformed
+      ~strict_error:(Malformed_artifact_reference { path; line; offset = 0; detail })
+      ~detail
   (* However its preview is escaped: rows written before previews kept their
      UTF-8 (#60643) hold the same reference in other bytes. *)
   | Tool_output.Decoded reference ->
@@ -612,40 +509,22 @@ let rec references_in_json
   in
   function
   | `String text ->
-    add_references
-      ~mode
-      ~scan_fields_resilient:(fun refs fields_to_scan -> scan_fields fields_to_scan [] refs)
-      ~path
-      ~line
-      references
-      text
+    add_references ~mode ~path ~line references text
   | (`Assoc fields as json) ->
-    if count_blob_keys fields > 1
-    then (
-      let detail = "structured artifact reference contains duplicate _blob keys" in
-      match mode with
-      | Strict_structured ->
-        Error (Malformed_structured_artifact_reference { path; line; detail })
-      | Resilient_structured callbacks ->
-        let references, fields_to_scan =
-          pin_malformed_blob_assoc ~callbacks ~path ~line ~detail references fields
-        in
-        scan_fields fields_to_scan [] references)
-    else (
-    match Tool_output.normalized_artifact_ref_of_json json with
+    let malformed detail =
+      malformed_reference
+        ~mode
+        ~strict_error:(Malformed_structured_artifact_reference { path; line; detail })
+        ~path
+        ~line
+        ~detail
+        references
+        (Yojson.Safe.to_string json)
+    in
+    (match Tool_output.normalized_artifact_ref_of_json json with
      | Tool_output.Decoded_normalized_artifact_ref reference ->
        Ok (Live_reference_set.add (Artifact reference) references)
-     | Tool_output.Invalid_normalized_artifact_ref { detail } ->
-       (match mode with
-        | Strict_structured ->
-          Error
-            (Malformed_structured_artifact_reference
-               { path; line; detail })
-        | Resilient_structured callbacks ->
-          let references, fields_to_scan =
-            pin_malformed_blob_assoc ~callbacks ~path ~line ~detail references fields
-          in
-          scan_fields fields_to_scan [] references)
+     | Tool_output.Invalid_normalized_artifact_ref { detail } -> malformed detail
      | Tool_output.Not_normalized_artifact_ref ->
        (match (if context.history_media
                then Agent_core_base.History.stored_source_of_json json
@@ -653,47 +532,7 @@ let rec references_in_json
         | Agent_core_base.History.Decoded_stored_source { stored; media_type = _ } ->
           Ok (Live_reference_set.add (History_media stored) references)
         | Agent_core_base.History.Invalid_stored_source error ->
-          let detail = Agent_core_base.History.decode_error_to_string error in
-          (match mode with
-           | Strict_structured ->
-             Error
-               (Malformed_structured_artifact_reference
-                  { path
-                  ; line
-                  ; detail
-                  })
-           | Resilient_structured { warn; _ } ->
-             let bytes =
-               match List.assoc_opt "bytes" fields with
-               | Some (`Int n) when n >= 0 -> n
-               | Some _ | None -> 0
-             in
-             let references =
-               match sha256_entries fields with
-               | [] ->
-                 warn (Unpinnable_malformed_blob_ref { path; line; detail });
-                 references
-               | entries ->
-                 List.fold_left
-                   (fun refs entry ->
-                      match entry with
-                      | Ok sha256 ->
-                        (match Agent_core_base.History.stored ~sha256 ~bytes with
-                         | Ok stored ->
-                           warn
-                             (Pinned_legacy_blob_ref
-                                { path; line; detail; pinned_sha256 = Some sha256 });
-                           Live_reference_set.add (History_media stored) refs
-                         | Error (_ : Agent_core_base.History.stored_error) ->
-                           warn (Unpinnable_malformed_blob_ref { path; line; detail });
-                           refs)
-                      | Error () ->
-                        warn (Unpinnable_malformed_blob_ref { path; line; detail });
-                        refs)
-                   references
-                   entries
-             in
-             scan_fields fields [] references)
+          malformed (Agent_core_base.History.decode_error_to_string error)
         | Agent_core_base.History.Not_stored_source ->
        let payload_fields =
          if not context.history_media then []
@@ -1076,6 +915,7 @@ let same_directory_snapshot (left : Unix.stats) (right : Unix.stats) =
 
 type exclusion =
   | Blob_store
+  | Private_blob_store
   | Sweep_record
   | Truncated_copies
   | Finder_metadata
@@ -1086,6 +926,8 @@ type exclusion =
   | Unpublished_write
   | Writes_no_reference
   | Repairable_pointer
+
+type file_decoder = string -> (Yojson.Safe.t option, string) result
 
 type tree_file =
   | Record
@@ -1103,8 +945,15 @@ type tree_file =
           ('a, string) result
       }
 
+type tree_database =
+  { database_name : string
+  ; journal_name : string
+  ; decode : file_decoder
+  }
+
 type tree_policy =
-  { classify_file : root:string -> path:string -> tree_file
+  { databases : tree_database list
+  ; classify_file : root:string -> path:string -> tree_file
   ; exclude_directory : root:string -> path:string -> exclusion option
   }
 
@@ -1123,8 +972,6 @@ type classification =
   | In_scope of source
   | Excluded of exclusion
 
-type keeper_file_decoder = string -> (Yojson.Safe.t option, string) result
-
 type entry =
   | Store of
       { name : string
@@ -1136,7 +983,7 @@ type entry =
       }
   | Decoded_keeper_files of
       { suffix : string
-      ; decode : keeper_file_decoder
+      ; decode : file_decoder
       }
   | Names of
       { matches : string -> bool
@@ -1461,7 +1308,9 @@ let scan_live_references ~mode ~on_foreign_file ~base_path ~scope =
       | Unix.S_DIR ->
         (match exclude_directory path with
          | Some _ -> Ok references
-         | None -> scan_directory ~is_foreign ~exclude_directory read_file path references)
+         | None ->
+           scan_directory ~is_foreign ~exclude_directory ~is_read_already:(fun _ -> false)
+             read_file path references)
       | (Unix.S_REG | Unix.S_LNK) when is_foreign path ->
         on_foreign_file path;
         Ok references
@@ -1542,7 +1391,7 @@ let scan_live_references ~mode ~on_foreign_file ~base_path ~scope =
                Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code)
            })
   and scan_directory ?(is_foreign = fun _ -> false) ?(exclude_directory = fun _ -> None)
-      read_file path references =
+      ?(is_read_already = fun _ -> false) read_file path references =
     match read_directory path with
     | Error _ as error -> error
     | Ok None -> Ok references
@@ -1550,10 +1399,12 @@ let scan_live_references ~mode ~on_foreign_file ~base_path ~scope =
       entries
       |> Array.to_list
       |> List.sort String.compare
+      |> List.map (Filename.concat path)
+      |> List.filter (fun entry -> not (is_read_already entry))
       |> List.fold_left
-           (fun result name ->
+           (fun result entry ->
               Result.bind result (fun current ->
-                scan_entry ~is_foreign ~exclude_directory read_file (Filename.concat path name) current))
+                scan_entry ~is_foreign ~exclude_directory read_file entry current))
            (Ok references)
   in
   let context =
@@ -1607,10 +1458,52 @@ let scan_live_references ~mode ~on_foreign_file ~base_path ~scope =
                  { path; line = 1; detail = "invalid receipt signature" })
       in
       let open Result.Syntax in
+      let in_root = Filename.concat root in
+      let is_present path =
+        match Unix.lstat path with
+        | (_ : Unix.stats) -> Ok true
+        | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok false
+        | exception Unix.Unix_error (code, fn, arg) ->
+          Error (Durable_source_stat_failed { path; reason = unix_reason fn arg code })
+      in
+      let read_database references { database_name; journal_name; decode } =
+        let path = in_root database_name in
+        (* SQLite creates a database before its journal, so the database of a
+           journal seen here is there when the next lines look for it. *)
+        let* has_journal = is_present (in_root journal_name) in
+        match decode path with
+        | Error reason -> Error (Durable_source_read_failed { path; reason })
+        | Ok (Some json) -> references_in_json ~mode ~context ~path ~line:1 references json
+        | Ok None ->
+          let* has_database = is_present path in
+          if has_journal && not has_database
+          then
+            Error
+              (Durable_source_read_failed
+                 { path = in_root journal_name
+                 ; reason = "a database journal exists without its database"
+                 })
+          else Ok references
+      in
+      let* references =
+        List.fold_left
+          (fun references database ->
+             let* references = references in
+             read_database references database)
+          (Ok references)
+          policy.databases
+      in
+      let is_read_already path =
+        List.exists
+          (fun { database_name; journal_name; decode = _ } ->
+             String.equal path (in_root database_name)
+             || String.equal path (in_root journal_name))
+          policy.databases
+      in
       let* scanned =
         scan_directory
           ~exclude_directory:(fun path -> policy.exclude_directory ~root ~path)
-          read_file root references
+          ~is_read_already read_file root references
       in
       (match Paths.min_elt_opt !pending with
        | None -> Ok scanned
@@ -1711,12 +1604,7 @@ let expand_artifact_manifests ~untyped_blobs ~on_untyped_warning ~store referenc
       then probe_untyped expanded references rest
       else (
         let expanded = Digest_set.add sha256 expanded in
-        match
-          Tool_blob_store.fetch_bounded
-            store
-            ~sha256
-            ~max_bytes:Tool_blob_store.max_served_bytes
-        with
+        match Tool_blob_store.fetch store ~sha256 with
         | Error error ->
           on_untyped_warning
             (Unpinnable_malformed_blob_ref
@@ -1771,10 +1659,10 @@ let expand_artifact_manifests ~untyped_blobs ~on_untyped_warning ~store referenc
 type live_references =
   { references : Live_reference_set.t
   ; foreign_paths : string list
-  ; foreign_digests : Digest_set.t
-    (* What the files at [foreign_paths] name. Nothing in such a file says
-       whether a digest names an artifact or history media, so it holds
-       both. *)
+  ; digests_in_text : Digest_set.t
+    (* What malformed references and the files at [foreign_paths] name. Nothing
+       in such text says whether a digest names an artifact or history media,
+       so it holds both. *)
   }
 
 let collect_live_references ~mode_of ~base_path ~scope =
@@ -1786,6 +1674,7 @@ let collect_live_references ~mode_of ~base_path ~scope =
   let callbacks =
     { warn = (fun warning -> warnings := warning :: !warnings)
     ; record_untyped_blob = (fun entry -> untyped_blobs := entry :: !untyped_blobs)
+    ; stored_digests_in_text = stored_digests_in ~store
     }
   in
   let* direct_live =
@@ -1796,29 +1685,28 @@ let collect_live_references ~mode_of ~base_path ~scope =
       ~scope
   in
   let foreign_paths = List.rev !foreign_paths in
-  let foreign_digests =
-    List.fold_left
-      (fun found path ->
-         match digests_in_foreign_file ~store ~ownership_root:base_path path with
-         | Ok digests ->
-           Digest_set.iter
-             (fun sha256 -> callbacks.record_untyped_blob { sha256; path; line = 1 })
-             digests;
-           Digest_set.union found digests
-         | Error detail ->
-           callbacks.warn (Unpinnable_malformed_blob_ref { path; line = 1; detail });
-           found)
-      Digest_set.empty
-      foreign_paths
+  List.iter
+    (fun path ->
+       match digests_in_foreign_file ~store ~ownership_root:base_path path with
+       | Ok digests ->
+         Digest_set.iter
+           (fun sha256 -> callbacks.record_untyped_blob { sha256; path; line = 1 })
+           digests
+       | Error detail ->
+         callbacks.warn (Unpinnable_malformed_blob_ref { path; line = 1; detail }))
+    foreign_paths;
+  let untyped_blobs = List.rev !untyped_blobs in
+  let digests_in_text =
+    Digest_set.of_list (List.map (fun { sha256; path = _; line = _ } -> sha256) untyped_blobs)
   in
   let* references =
     expand_artifact_manifests
-      ~untyped_blobs:(List.rev !untyped_blobs)
+      ~untyped_blobs
       ~on_untyped_warning:callbacks.warn
       ~store
       direct_live
   in
-  Ok ({ references; foreign_paths; foreign_digests }, List.rev !warnings)
+  Ok ({ references; foreign_paths; digests_in_text }, List.rev !warnings)
 ;;
 
 let live_references_resilient ~base_path ~scope =
@@ -1840,7 +1728,7 @@ let live_references ~base_path ~scope =
       (function
         | Unpinnable_malformed_blob_ref { path; line; detail } ->
           Some (Durable_source_parse_failed { path; line; detail })
-        | Pinned_legacy_blob_ref _ -> None)
+        | Pinned_legacy_blob_ref _ | Names_no_stored_blob _ -> None)
       warnings
   with
   | Some error -> Error error
@@ -1852,7 +1740,7 @@ let foreign_files live = live.foreign_paths
 let fold_live_sha256 live ~init ~f =
   Digest_set.fold
     (fun sha256 acc -> f acc sha256)
-    live.foreign_digests
+    live.digests_in_text
     (Live_reference_set.fold
        (fun reference acc -> f acc (live_reference_sha256 reference))
        live.references
@@ -1862,7 +1750,7 @@ let fold_live_sha256 live ~init ~f =
 (* History sources sort after every artifact and among themselves by digest,
    so the first element at or past [sha256] is the only one that can match. *)
 let holds_history_media live ~sha256 =
-  Digest_set.mem sha256 live.foreign_digests
+  Digest_set.mem sha256 live.digests_in_text
   ||
   match
     Live_reference_set.find_first_opt

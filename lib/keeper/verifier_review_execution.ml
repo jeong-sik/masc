@@ -27,6 +27,12 @@ let session_root ~base_path original =
   Ok (Filename.concat (Filename.concat
     (Common.masc_dir_from_base_path ~base_path) dirname) digest)
 
+let is_result_store ~executions_root path =
+  let session_root = Filename.dirname (Filename.dirname path) in
+  String.equal (Filename.dirname session_root) executions_root
+  && String_util.is_lowercase_sha256_hex (Filename.basename session_root)
+  && String.equal path (Tool_blob_store.root_dir (Tool_blob_store.create ~base_path:session_root))
+
 let execution_to_json = function
   | Types_core.Native_execution {call_id} ->
     `Assoc ["kind",`String "native";"call_id",`String call_id]

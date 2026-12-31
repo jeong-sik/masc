@@ -37,8 +37,8 @@ type report =
       (** {!Tool_blob_maintenance.foreign_files}: files no day store wrote. The
           digests in them are live. *)
   ; malformed_warnings : Tool_blob_maintenance.malformed_reference_warning list
-      (** Malformed legacy structured [_blob] references encountered during
-          scanning, and foreign files whose digests could not be seen. With a
+      (** References that do not decode, and foreign files whose digests could
+          not be seen. With a
           {!Tool_blob_maintenance.Unpinnable_malformed_blob_ref} among them
           {!delete} has nothing to do. *)
   }

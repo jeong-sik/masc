@@ -1,6 +1,21 @@
 (** Durable local receipt for an admitted passive Discord item, until
     its exact transcript slot has been committed or confirmed. *)
 
+val database_name : string
+(** The inbox's SQLite file, beside the transcripts in
+    {!Keeper_chat_store.chat_dir}. *)
+
+val journal_name : string
+(** SQLite's rollback journal of that file, there while a write runs. *)
+
+val decode_live_blob_references_json : string -> (Yojson.Safe.t option, string) result
+(** The payload of every pending row of the inbox at this path, for
+    {!Tool_blob_maintenance}'s scan. An admitted text is only here until its
+    transcript slot is committed, so a blob it names has no other owner.
+    Opens the file read-only. An absent or not yet initialized file is
+    [Ok None]. A file SQLite cannot read, and a payload that is not JSON, are
+    [Error]. *)
+
 type item = Message | Reaction of { user_id : string; emoji : string }
 
 type scope =

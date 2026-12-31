@@ -317,7 +317,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         execution_tier="local_docker",
         smoke_count=3,
         official_metric="delta_pass_rate_and_cost_per_solved",
-        runner_hint="scripts/bench/suites/run_campaign.py harness-ab",
+        runner_hint="scripts/bench/suites/run_campaign.py harbor-ab",
         evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
     ),
     # --- Multi-Agent Collaboration & Workplace (3) ---
@@ -412,7 +412,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         execution_tier="local_mac",
         smoke_count=5,
         official_metric="recall_and_premise_accuracy",
-        runner_hint="scripts/bench/adapters/memory_long_horizon_driver.py --suite longmemeval",
+        runner_hint="scripts/bench/adapters/memory_long_horizon_driver.py --suite longmemeval-v2",
         evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
         notes="Local memory_smoke_manifest fixture defaults to internal_smoke; official upstream dataset runs set metadata.evidence_tier=official_external.",
     ),
@@ -439,7 +439,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         execution_tier="local_mac",
         smoke_count=4,
         official_metric="causal_memory_accuracy",
-        runner_hint="scripts/bench/adapters/memory_long_horizon_driver.py --suite ama-bench",
+        runner_hint="scripts/bench/adapters/memory_long_horizon_driver.py --suite ama-bench-amemgym",
         evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
     ),
     BenchmarkEntry(

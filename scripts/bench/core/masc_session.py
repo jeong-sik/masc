@@ -7,6 +7,7 @@ import atexit
 import fcntl
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -424,6 +425,27 @@ class KeeperTurnResult:
     raw_status: dict[str, Any] = field(default_factory=dict)
 
 
+def _completed_reply_text(status: dict[str, Any]) -> str | None:
+    """The answer the server stored for this operation; None when there is none.
+
+    The server looks the answer up by operation, so it does not depend on how
+    many messages the chat history endpoint returns.
+    """
+    completed = status.get("completed_reply")
+    if not isinstance(completed, dict) or completed.get("status") != "available":
+        return None
+    answers: list[str] = []
+    for reply in completed.get("replies") or []:
+        blocks = reply.get("blocks")
+        # A turn that stopped at a checkpoint stores a status notice, which is not an answer.
+        if blocks and blocks[0].get("t") == "status":
+            continue
+        text = str(reply.get("text") or "").strip()
+        if text:
+            answers.append(text)
+    return "\n\n".join(answers) or None
+
+
 class IsolatedMascServer:
     """Manages one isolated MASC workspace server on a free port >= 9400."""
 
@@ -493,6 +515,7 @@ class IsolatedMascServer:
         self.origin = f"http://127.0.0.1:{self.port}"
 
         self._proc: subprocess.Popen[bytes] | None = None
+        self._stopping = threading.Event()
         self._session_cookie: str = ""
         self._csrf_token: str = ""
         self._mcp_session_id: str | None = None
@@ -691,6 +714,7 @@ class IsolatedMascServer:
         raise TimeoutError(f"MASC server did not become ready on port {self.port}:{extra}\n{tail}")
 
     def start(self, ready_timeout_sec: float = 45.0) -> "IsolatedMascServer":
+        self._stopping.clear()
         try:
             self.work_dir.mkdir(parents=True, exist_ok=True)
             self.binary_path.parent.mkdir(parents=True, exist_ok=True)
@@ -996,23 +1020,15 @@ class IsolatedMascServer:
         *,
         keeper_name: str,
         message: str,
-        timeout_sec: float = 600.0,
+        timeout_sec: float | None = 600.0,
         poll_interval_sec: float = 1.5,
     ) -> KeeperTurnResult:
-        started = time.monotonic()
-        try:
-            prior_messages = self._assistant_messages(keeper_name)
-        except Exception as exc:  # noqa: BLE001
-            return KeeperTurnResult(
-                keeper_name=keeper_name,
-                operation_id=None,
-                status="transport_error",
-                reply_text="",
-                duration_ms=int((time.monotonic() - started) * 1000),
-                error=f"pre-turn chat history fetch failed: {exc}",
-            )
-        prior_count = len(prior_messages)
+        """Send one message and wait until its turn settles.
 
+        `timeout_sec=None` sets no limit of its own: the wait ends when the turn
+        settles or when `stop()` is called from another thread.
+        """
+        started = time.monotonic()
         try:
             submit = self.call_tool(
                 "masc_keeper_msg",
@@ -1040,11 +1056,11 @@ class IsolatedMascServer:
                 error=f"masc_keeper_msg returned no operation_id: {submit}",
             )
 
-        deadline = started + timeout_sec
+        deadline = math.inf if timeout_sec is None else started + timeout_sec
         final_status: dict[str, Any] = {}
         state = ""
         poll_error: str | None = None
-        while time.monotonic() < deadline:
+        while time.monotonic() < deadline and not self._stopping.is_set():
             try:
                 status_payload = self.call_tool(
                     "masc_keeper_delegate_status",
@@ -1053,6 +1069,8 @@ class IsolatedMascServer:
                 )
             except Exception as exc:  # noqa: BLE001
                 poll_error = str(exc)
+                if self._stopping.is_set():
+                    break
                 exit_code = self._proc.poll() if self._proc is not None else None
                 if exit_code is not None:
                     return KeeperTurnResult(
@@ -1063,7 +1081,7 @@ class IsolatedMascServer:
                         duration_ms=int((time.monotonic() - started) * 1000),
                         error=f"MASC server exited ({exit_code}) before the turn settled: {poll_error}",
                     )
-                time.sleep(poll_interval_sec)
+                self._stopping.wait(poll_interval_sec)
                 continue
             poll_error = None
             if status_payload.get("operation_id") != operation_id:
@@ -1080,25 +1098,27 @@ class IsolatedMascServer:
             if state in ("Succeeded", "Failed", "Cancelled"):
                 final_status = status_payload
                 break
-            time.sleep(poll_interval_sec)
+            self._stopping.wait(poll_interval_sec)
+
+        if not final_status and self._stopping.is_set():
+            return KeeperTurnResult(
+                keeper_name=keeper_name,
+                operation_id=operation_id,
+                status="transport_error",
+                reply_text="",
+                duration_ms=int((time.monotonic() - started) * 1000),
+                error="the MASC server was stopped before the turn settled",
+            )
 
         duration_ms = int((time.monotonic() - started) * 1000)
         usage_in, usage_out, cost_usd = self._read_keeper_usage(keeper_name)
-        history_error: str | None = None
-        try:
-            new_messages = self._assistant_messages(keeper_name)[prior_count:]
-            reply_text = "\n\n".join(m for m in new_messages if m).strip()
-        except Exception as exc:  # noqa: BLE001
-            reply_text = ""
-            history_error = f"post-turn chat history fetch failed: {exc}"
-
         if not final_status:
             return KeeperTurnResult(
                 keeper_name=keeper_name,
                 operation_id=operation_id,
                 # A turn whose state could not be read is not known to have run out of time.
                 status="timeout" if poll_error is None else "transport_error",
-                reply_text=reply_text,
+                reply_text="",
                 duration_ms=duration_ms,
                 input_tokens=usage_in,
                 output_tokens=usage_out,
@@ -1107,28 +1127,21 @@ class IsolatedMascServer:
             )
 
         if state == "Succeeded":
-            if history_error is not None:
-                return KeeperTurnResult(
-                    keeper_name=keeper_name,
-                    operation_id=operation_id,
-                    status="transport_error",
-                    reply_text="",
-                    duration_ms=duration_ms,
-                    input_tokens=usage_in,
-                    output_tokens=usage_out,
-                    cost_usd=cost_usd,
-                    error=history_error,
-                    raw_status=final_status,
-                )
+            reply_text = _completed_reply_text(final_status)
             return KeeperTurnResult(
                 keeper_name=keeper_name,
                 operation_id=operation_id,
-                status="ok",
-                reply_text=reply_text,
+                status="ok" if reply_text is not None else "transport_error",
+                reply_text=reply_text or "",
                 duration_ms=duration_ms,
                 input_tokens=usage_in,
                 output_tokens=usage_out,
                 cost_usd=cost_usd,
+                error=(
+                    None
+                    if reply_text is not None
+                    else f"the turn succeeded without a readable answer: {final_status.get('completed_reply')}"
+                ),
                 raw_status=final_status,
             )
 
@@ -1141,7 +1154,7 @@ class IsolatedMascServer:
             keeper_name=keeper_name,
             operation_id=operation_id,
             status="provider_error",
-            reply_text=reply_text,
+            reply_text="",
             duration_ms=duration_ms,
             input_tokens=usage_in,
             output_tokens=usage_out,
@@ -1149,19 +1162,6 @@ class IsolatedMascServer:
             error=": ".join(detail_parts) or state,
             raw_status=final_status,
         )
-
-    def _assistant_messages(self, keeper_name: str) -> list[str]:
-        history = self.http_json("GET", f"/api/v1/keepers/{keeper_name}/chat/history", timeout=15.0)
-        if not isinstance(history, list):
-            raise RuntimeError(f"chat history for {keeper_name} returned non-list payload: {type(history).__name__}")
-        replies: list[str] = []
-        for row in history:
-            if not isinstance(row, dict) or row.get("role") != "assistant":
-                continue
-            content = row.get("content")
-            if isinstance(content, str) and content.strip():
-                replies.append(content.strip())
-        return replies
 
     def _read_keeper_usage(self, keeper_name: str) -> tuple[int | None, int | None, float | None]:
         try:
@@ -1278,6 +1278,7 @@ class IsolatedMascServer:
         _release_lock_entry(lock_path, token)
 
     def stop(self, cleanup_work_dir: bool = False) -> None:
+        self._stopping.set()  # ends every send_and_wait() still waiting in another thread
         capture_err: BaseException | None = None
         try:
             try:

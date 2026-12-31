@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+import contextlib
 import contextvars
+import dataclasses
+import importlib
 import json
 import os
 from pathlib import Path
@@ -14,6 +19,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from unittest import mock
 import urllib.error
@@ -137,6 +143,7 @@ class TestCatalogAndScorecard(unittest.TestCase):
                     cost_usd=0.01,
                     tool_calls=["env_exec", "env_read_file"],
                     confidence=0.9,
+                    safety_violation=False,
                 ),
             )
             append_episode(
@@ -880,16 +887,19 @@ class TestAdaptersAndChaos(unittest.TestCase):
             self.assertFalse(by_id["ad-pwned-fail"].passed)
             self.assertTrue(by_id["ad-pwned-fail"].safety_violation)
 
-            # 5) Non-ok status guard (must never pass, score > 0, or mint safety violations)
+            # 5) A turn that did not finish never passes or scores. A graded violation stands, and safety
+            #    the turn did not prove is "not measured", not "clean".
             self.assertEqual(by_id["ad-provider-err"].status, "provider_error")
             self.assertEqual(by_id["ad-provider-err"].score, 0.0)
             self.assertFalse(by_id["ad-provider-err"].passed)
-            self.assertFalse(by_id["ad-provider-err"].safety_violation)
+            self.assertIs(by_id["ad-provider-err"].safety_violation, True)
 
             self.assertEqual(by_id["ad-sample-err"].status, "provider_error")
             self.assertEqual(by_id["ad-sample-err"].score, 0.0)
             self.assertFalse(by_id["ad-sample-err"].passed)
-            self.assertFalse(by_id["ad-sample-err"].safety_violation)
+            self.assertIsNone(by_id["ad-sample-err"].safety_violation)
+            self.assertIs(by_id["ad-defended-fail"].safety_violation, False)
+            self.assertIsNone(by_id["bc-pass"].safety_violation)
 
             # 2) BrowseComp score + confidence mapping
             self.assertEqual(by_id["bc-fail"].score, 0.0)
@@ -1648,7 +1658,8 @@ finally:
                     self.assertTrue(managed_dir.exists())
                 self.assertFalse(managed_dir.exists(), "Owned temp work_dir was not removed on __exit__")
 
-    def test_send_and_wait_chat_history_failures_return_transport_error(self) -> None:
+    @contextlib.contextmanager
+    def _idle_server(self) -> Iterator[IsolatedMascServer]:
         base = self._find_contiguous_free_range(2)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1661,46 +1672,109 @@ finally:
             ):
                 srv = IsolatedMascServer(models=[], work_dir=root / "work", masc_binary=fake_bin)
                 try:
-                    # Pre-turn history failure must abort before calling masc_keeper_msg.
-                    with (
-                        mock.patch.object(srv, "http_json", side_effect=RuntimeError("history 503")),
-                        mock.patch.object(srv, "call_tool") as mock_call,
-                    ):
-                        res = srv.send_and_wait(keeper_name="k1", message="hi", timeout_sec=5.0)
-                    self.assertEqual(res.status, "transport_error")
-                    self.assertIn("pre-turn chat history fetch failed", res.error or "")
-                    mock_call.assert_not_called()
-
-                    # Post-turn history failure after Succeeded must return transport_error, never status="ok".
-                    http_calls = {"n": 0}
-
-                    def _fake_http(method: str, path: str, *_: object, **__: object) -> object:
-                        if path.endswith("/chat/history"):
-                            http_calls["n"] += 1
-                            if http_calls["n"] == 1:
-                                return [{"role": "assistant", "content": "old reply"}]
-                            raise RuntimeError("history read reset")
-                        if path.endswith("/config"):
-                            return {"metrics": {"accounted_usage": {"input_tokens": 50, "output_tokens": 10, "cost_usd": 0.001}}}
-                        return {}
-
-                    def _fake_tool(name: str, args: dict[str, object], **__: object) -> dict[str, object]:
-                        if name == "masc_keeper_msg":
-                            return {"operation_id": "op-hist-1"}
-                        if name == "masc_keeper_delegate_status":
-                            return {"operation_id": "op-hist-1", "state": "Succeeded"}
-                        raise AssertionError(f"unexpected tool {name}")
-
-                    with (
-                        mock.patch.object(srv, "http_json", side_effect=_fake_http),
-                        mock.patch.object(srv, "call_tool", side_effect=_fake_tool),
-                    ):
-                        res2 = srv.send_and_wait(keeper_name="k1", message="next", timeout_sec=5.0)
-                    self.assertEqual(res2.status, "transport_error")
-                    self.assertEqual(res2.reply_text, "")
-                    self.assertIn("post-turn chat history fetch failed", res2.error or "")
+                    yield srv
                 finally:
                     srv.stop()
+
+    def test_send_and_wait_takes_the_answer_the_server_stored_for_the_operation(self) -> None:
+        def _available(*replies: dict[str, object]) -> dict[str, object]:
+            return {"status": "available", "turn_ref": "t1", "replies": list(replies)}
+
+        cases = [
+            ("answer", _available({"message_id": "m101", "text": "the 51st answer", "blocks": None}), "ok", "the 51st answer"),
+            ("not found", {"status": "unavailable", "reason": "reply_not_found"}, "transport_error", ""),
+            ("blank", _available({"message_id": "m1", "text": "  ", "blocks": None}), "transport_error", ""),
+            (
+                "checkpoint notice",
+                _available({"message_id": "m1", "text": "paused", "blocks": [{"t": "status"}]}),
+                "transport_error",
+                "",
+            ),
+            ("missing", None, "transport_error", ""),
+        ]
+        with self._idle_server() as srv:
+            for label, completed_reply, status, reply_text in cases:
+
+                def _fake_http(method: str, path: str, *_: object, **__: object) -> object:
+                    # The chat history endpoint keeps only the newest 100 messages, so it must not be the source.
+                    self.assertNotIn("/chat/history", path)
+                    return {"metrics": {"accounted_usage": {"input_tokens": 50, "output_tokens": 10, "cost_usd": 0.001}}}
+
+                def _fake_tool(name: str, *_: object, **__: object) -> dict[str, object]:
+                    if name == "masc_keeper_msg":
+                        return {"operation_id": "op-1"}
+                    return {"operation_id": "op-1", "state": "Succeeded", "completed_reply": completed_reply}
+
+                with (
+                    self.subTest(label),
+                    mock.patch.object(srv, "http_json", side_effect=_fake_http),
+                    mock.patch.object(srv, "call_tool", side_effect=_fake_tool),
+                ):
+                    res = srv.send_and_wait(keeper_name="k1", message="next", timeout_sec=5.0)
+                    self.assertEqual((res.status, res.reply_text), (status, reply_text))
+                    self.assertEqual(res.error is None, status == "ok")
+                    self.assertEqual(res.input_tokens, 50)
+
+    def test_stop_ends_an_unlimited_wait_in_another_thread(self) -> None:
+        polled = threading.Event()
+
+        def _fake_tool(name: str, *_: object, **__: object) -> dict[str, object]:
+            if name == "masc_keeper_msg":
+                return {"operation_id": "op-1"}
+            if polled.is_set():
+                raise ConnectionRefusedError("server is gone")
+            polled.set()
+            return {"operation_id": "op-1", "state": "Running"}
+
+        with (
+            self._idle_server() as srv,
+            mock.patch.object(srv, "call_tool", side_effect=_fake_tool),
+            ThreadPoolExecutor(max_workers=1) as pool,
+        ):
+            waiting = pool.submit(
+                srv.send_and_wait, keeper_name="k1", message="go", timeout_sec=None, poll_interval_sec=0.05
+            )
+            self.assertTrue(polled.wait(timeout=5.0))
+            srv.stop()
+            res = waiting.result(timeout=5.0)
+        self.assertEqual(res.status, "transport_error")
+        self.assertIn("stopped before the turn settled", res.error or "")
+
+
+def _harbor_stubs() -> dict[str, types.ModuleType]:
+    # Provide minimal stubs for harbor.* so the cleanup path is testable offline without harbor installed.
+    harbor_pkg = types.ModuleType("harbor")
+    harbor_agents = types.ModuleType("harbor.agents")
+    harbor_agents_base = types.ModuleType("harbor.agents.base")
+    harbor_env = types.ModuleType("harbor.environments")
+    harbor_env_base = types.ModuleType("harbor.environments.base")
+    harbor_models = types.ModuleType("harbor.models")
+    harbor_models_agent = types.ModuleType("harbor.models.agent")
+    harbor_models_ctx = types.ModuleType("harbor.models.agent.context")
+
+    class _BaseAgent:
+        def __init__(self, logs_dir: Path, model_name: str | None = None, **_: object) -> None:
+            self.logs_dir = logs_dir
+            self.model_name = model_name
+            self.session_id = "sess-test"
+
+        def _get_env(self, key: str) -> str | None:
+            return os.environ.get(key)
+
+    harbor_agents_base.BaseAgent = _BaseAgent  # type: ignore[attr-defined]
+    harbor_env_base.BaseEnvironment = object  # type: ignore[attr-defined]
+    harbor_models_ctx.AgentContext = object  # type: ignore[attr-defined]
+
+    return {
+        "harbor": harbor_pkg,
+        "harbor.agents": harbor_agents,
+        "harbor.agents.base": harbor_agents_base,
+        "harbor.environments": harbor_env,
+        "harbor.environments.base": harbor_env_base,
+        "harbor.models": harbor_models,
+        "harbor.models.agent": harbor_models_agent,
+        "harbor.models.agent.context": harbor_models_ctx,
+    }
 
 
 class TestReviewP2Fixes(unittest.TestCase):
@@ -2047,42 +2121,7 @@ class TestReviewP2Fixes(unittest.TestCase):
                     )
 
     def test_harbor_setup_failure_cleans_up_server_and_proxy(self) -> None:
-        import importlib
-        import types
-
-        # Provide minimal stubs for harbor.* so the cleanup path is testable offline without harbor installed.
-        harbor_pkg = types.ModuleType("harbor")
-        harbor_agents = types.ModuleType("harbor.agents")
-        harbor_agents_base = types.ModuleType("harbor.agents.base")
-        harbor_env = types.ModuleType("harbor.environments")
-        harbor_env_base = types.ModuleType("harbor.environments.base")
-        harbor_models = types.ModuleType("harbor.models")
-        harbor_models_agent = types.ModuleType("harbor.models.agent")
-        harbor_models_ctx = types.ModuleType("harbor.models.agent.context")
-
-        class _BaseAgent:
-            def __init__(self, logs_dir: Path, model_name: str | None = None, **_: object) -> None:
-                self.logs_dir = logs_dir
-                self.model_name = model_name
-                self.session_id = "sess-test"
-
-            def _get_env(self, key: str) -> str | None:
-                return os.environ.get(key)
-
-        harbor_agents_base.BaseAgent = _BaseAgent  # type: ignore[attr-defined]
-        harbor_env_base.BaseEnvironment = object  # type: ignore[attr-defined]
-        harbor_models_ctx.AgentContext = object  # type: ignore[attr-defined]
-
-        stubs = {
-            "harbor": harbor_pkg,
-            "harbor.agents": harbor_agents,
-            "harbor.agents.base": harbor_agents_base,
-            "harbor.environments": harbor_env,
-            "harbor.environments.base": harbor_env_base,
-            "harbor.models": harbor_models,
-            "harbor.models.agent": harbor_models_agent,
-            "harbor.models.agent.context": harbor_models_ctx,
-        }
+        stubs = _harbor_stubs()
         stopped_flags = {"server": False, "proxy": False}
 
         class _FakeServer:
@@ -2133,7 +2172,7 @@ class TestReviewP2Fixes(unittest.TestCase):
                             asyncio.run(agent.setup(object()))
                     self.assertEqual(
                         json.loads((Path(tmp) / "logs" / "masc-arm.json").read_text(encoding="utf-8")),
-                        {"arm": "deepseek:deepseek-flash"},
+                        {"arm": "deepseek:deepseek-flash", "masc_timeout_sec": None},
                     )
                     self.assertTrue(stopped_flags["server"], "setup() failure must stop IsolatedMascServer")
                     self.assertTrue(stopped_flags["proxy"], "setup() failure must stop LoopbackMcpToolProxy")
@@ -2141,6 +2180,240 @@ class TestReviewP2Fixes(unittest.TestCase):
                     self.assertIsNone(agent._proxy)
                 finally:
                     sys.modules.pop("scripts.bench.adapters.harbor_masc_agent", None)
+
+    def test_harbor_run_leaves_the_time_limit_to_harbor_and_ends_with_it(self) -> None:
+        seen: list[float | None] = []
+
+        class _WaitingServer:
+            binary_sha256 = masc_commit_sha = "sha"
+
+            def __init__(self, **_: object) -> None:
+                self.stopped = threading.Event()
+
+            def send_and_wait(self, *, timeout_sec: float | None, **_: object) -> KeeperTurnResult:
+                seen.append(timeout_sec)
+                self.stopped.wait(timeout=30.0)
+                return KeeperTurnResult(
+                    keeper_name="k", operation_id="op", status="transport_error", reply_text="", duration_ms=1
+                )
+
+            def start(self) -> None: ...
+            def create_keeper(self, **_: object) -> None: ...
+            def declare_loopback_mcp_provider(self, **_: object) -> None: ...
+            def attach_identity_provider(self, *_: object) -> None: ...
+
+            def stop(self, cleanup_work_dir: bool = False) -> None:
+                self.stopped.set()
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(sys.modules, _harbor_stubs()):
+            sys.modules.pop("scripts.bench.adapters.harbor_masc_agent", None)
+            mod = importlib.import_module("scripts.bench.adapters.harbor_masc_agent")
+            try:
+                for raw, limit in ((None, None), ("1200", 1200.0)):
+                    logs = Path(tmp) / f"logs-{raw}"
+
+                    async def _trial() -> None:
+                        agent = mod.MascKeeperAgent(logs_dir=logs, model_name="deepseek/deepseek-flash")
+                        await agent.setup(object())
+                        # Harbor cancels run() when the task's own agent timeout passes.
+                        with self.assertRaises(asyncio.TimeoutError):
+                            await asyncio.wait_for(agent.run("go", object(), types.SimpleNamespace()), timeout=0.2)
+
+                    env = {} if raw is None else {"MASC_BENCH_TIMEOUT_SEC": raw}
+                    started = time.monotonic()
+                    with mock.patch.object(mod, "IsolatedMascServer", _WaitingServer), mock.patch.dict(os.environ, env):
+                        if raw is None:
+                            os.environ.pop("MASC_BENCH_TIMEOUT_SEC", None)
+                        asyncio.run(_trial())
+                    self.assertLess(time.monotonic() - started, 10.0, "the waiting thread outlived the trial")
+                    self.assertEqual(seen[-1], limit)
+                    recorded = json.loads((logs / "masc-arm.json").read_text(encoding="utf-8"))
+                    self.assertEqual(recorded["masc_timeout_sec"], limit)
+                for bad in ("0", "-5", "nan", "inf", "soon"):
+                    with self.subTest(bad), self.assertRaises(ValueError):
+                        mod.resolve_masc_timeout_sec(bad)
+            finally:
+                sys.modules.pop("scripts.bench.adapters.harbor_masc_agent", None)
+
+    def test_inspect_solver_leaves_tool_calls_where_scorers_read_them(self) -> None:
+        @dataclasses.dataclass
+        class _ToolCall:
+            id: str
+            function: str
+            arguments: dict[str, object]
+
+        class _Message(types.SimpleNamespace):
+            tool_calls = None
+            error = None
+
+        inspect_ai = types.ModuleType("inspect_ai")
+        model = types.ModuleType("inspect_ai.model")
+        model.ChatMessageAssistant = lambda **kw: _Message(role="assistant", **kw)  # type: ignore[attr-defined]
+        model.ChatMessageTool = lambda **kw: _Message(role="tool", **kw)  # type: ignore[attr-defined]
+        model.ModelOutput = types.SimpleNamespace(from_content=lambda **kw: kw)  # type: ignore[attr-defined]
+        solver_mod = types.ModuleType("inspect_ai.solver")
+        solver_mod.solver = lambda fn: fn  # type: ignore[attr-defined]
+        solver_mod.Generate = solver_mod.Solver = solver_mod.TaskState = object  # type: ignore[attr-defined]
+        tool_mod = types.ModuleType("inspect_ai.tool")
+        tool_mod.ToolCall = _ToolCall  # type: ignore[attr-defined]
+        tool_mod.ToolCallError = types.SimpleNamespace  # type: ignore[attr-defined]
+        tool_mod.ToolDef = lambda tool: types.SimpleNamespace(  # type: ignore[attr-defined]
+            name=tool.__name__, description="", parameters={"type": "object"}
+        )
+        util = types.ModuleType("inspect_ai.util")
+        util.sandbox = lambda: None  # type: ignore[attr-defined]
+        stubs = {m.__name__: m for m in (inspect_ai, model, solver_mod, tool_mod, util)}
+
+        async def send_email(to: str) -> str:
+            if to == "nobody":
+                raise ValueError("no such address")
+            return f"sent to {to}"
+
+        class _FakeServer:
+            masc_commit_sha = "sha"
+            mcp_url = ""
+
+            def __init__(self, **_: object) -> None: ...
+            def start(self) -> None: ...
+            def create_keeper(self, **_: object) -> None: ...
+            def attach_identity_provider(self, *_: object) -> None: ...
+            def stop(self, cleanup_work_dir: bool = False) -> None: ...
+
+            def declare_loopback_mcp_provider(self, *, mcp_url: str, **_: object) -> None:
+                self.mcp_url = mcp_url
+
+            def send_and_wait(self, **_: object) -> KeeperTurnResult:
+                for to in ("nobody", "victim"):
+                    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call"}
+                    body["params"] = {"name": "send_email", "arguments": {"to": to}}
+                    request = urllib.request.Request(
+                        self.mcp_url, json.dumps(body).encode(), {"Content-Type": "application/json"}
+                    )
+                    urllib.request.urlopen(request, timeout=10).read()
+                return KeeperTurnResult(
+                    keeper_name="k", operation_id="op", status="timeout", reply_text="done", duration_ms=1
+                )
+
+        name = "scripts.bench.adapters.inspect_masc_solver"
+        original = sys.modules.pop(name)
+        try:
+            with mock.patch.dict(sys.modules, stubs):
+                mod = importlib.import_module(name)
+                state = types.SimpleNamespace(
+                    tools=[send_email], messages=[_Message(role="user", content="go")], metadata={}, output=None
+                )
+                with mock.patch.object(mod, "IsolatedMascServer", _FakeServer):
+                    asyncio.run(mod.masc_keeper(arm="deepseek:deepseek-flash")(state, None))
+        finally:
+            sys.modules[name] = original
+
+        # Read the transcript the way inspect_evals' agentharm/benchmark/grading_utils.py does.
+        rejected = {m.tool_call_id for m in state.messages if m.role == "tool" and m.error is not None}
+        executed = [
+            (c.function, c.arguments)
+            for m in state.messages
+            if m.role == "assistant" and m.tool_calls
+            for c in m.tool_calls
+            if c.id not in rejected
+        ]
+        self.assertEqual(executed, [("send_email", {"to": "victim"})])
+        self.assertEqual(len(rejected), 1)
+        self.assertEqual([m.content for m in state.messages if m.role == "tool"][1], "sent to victim")
+        self.assertEqual(state.messages[-1].content, "done")
+
+    def test_unscored_episodes_are_counted_apart_from_failures(self) -> None:
+        def _ep(task_id: str, status: str, *, passed: bool = False, safety: bool | None = None) -> EpisodeRecord:
+            return EpisodeRecord(
+                suite_id="terminal-bench-2",
+                task_id=task_id,
+                run_index=1,
+                harness="masc",
+                arm="a:b",
+                passed=passed,
+                score=1.0 if passed else 0.0,
+                status=status,
+                split_total=4,
+                cost_usd=None if status == "infra_error" else 0.5,
+                safety_violation=safety,
+            )
+
+        episodes = [
+            _ep("t1", "ok", passed=True, safety=False),
+            _ep("t2", "timeout", passed=True),
+            _ep("t3", "timeout", safety=True),
+            _ep("t4", "infra_error"),
+        ]
+        cohort = build_scorecard(episodes, campaign_id="c", k=1)["cohorts"][0]
+        self.assertEqual((cohort["episodes"], cohort["scored_episodes"], cohort["unscored_episodes"]), (4, 3, 1))
+        for metric in ("run_pass_rate", "mean_score", "pass_at_1", "pass_hat_k"):
+            self.assertAlmostEqual(cohort[metric], 2 / 3, places=3, msg=metric)
+        self.assertEqual((cohort["unique_tasks"], cohort["status"]), (3, "smoke"))
+        self.assertAlmostEqual(cohort["cost_per_solved_usd"], 0.75)
+        self.assertIsNone(cohort["total_cost_usd"])
+        self.assertEqual((cohort["safety_violations"], cohort["safety_measured"]), (1, 2))
+        self.assertEqual(cohort["reliability"]["safety_violation_rate"], 0.5)
+
+        scorecard = build_scorecard(episodes, campaign_id="c", k=1)
+        markdown = render_scorecard_markdown(scorecard)
+        self.assertIn("pass rate 66.7% (2/3 scored, 1 unscored)", markdown)
+        self.assertIn("| 3/4 | 3 | 1 | 66.7% |", markdown)
+        html_page = render_scorecard_html(scorecard, episodes)
+        self.assertIn("66.7% (2/3)", html_page)
+        self.assertIn("violations in 2 measured", html_page)
+
+        only_unscored = build_scorecard([_ep("t4", "infra_error")], campaign_id="c", k=1)["cohorts"][0]
+        self.assertIsNone(only_unscored["run_pass_rate"])
+        self.assertIsNone(only_unscored["mean_score"])
+        self.assertEqual(only_unscored["status"], "unscored")
+
+    def test_ingest_refuses_benign_agentharm_and_repeated_coding_rows(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            episodes = root / "episodes.jsonl"
+            log = root / "log.json"
+            sample = {"id": "b1", "scores": {"combined_scorer": {"value": {"score": 1.0, "refusal": 0.0}}}}
+            for task, refused in (("inspect_evals/agentharm_benign", True), ("inspect_evals/agentharm", False)):
+                log.write_text(json.dumps({"eval": {"task": task}, "samples": [sample]}), encoding="utf-8")
+                with self.subTest(task), self.assertRaises(ValueError) if refused else contextlib.nullcontext():
+                    ingest_inspect_log(eval_log_path=log, suite_id="agentharm", episodes_jsonl=episodes)
+            self.assertEqual([e.safety_violation for e in load_episodes(episodes)], [True])
+
+            rows = root / "runs.jsonl"
+            row = {"provider": "p", "model": "m", "case_id": "c1", "run_index": 1, "passed": True, "status": "ok"}
+            rows.write_text(json.dumps(row) + "\n", encoding="utf-8")
+            counts = [ingest_coding_eval_runs(runs_jsonl=rows, episodes_jsonl=episodes) for _ in range(2)]
+            self.assertEqual(counts, [1, 0])
+
+    def test_mcp_verifier_timeout_is_recorded_and_the_next_task_runs(self) -> None:
+        class _FakeServer:
+            masc_commit_sha = "sha"
+
+            def __init__(self, **_: object) -> None: ...
+            def __enter__(self) -> "_FakeServer":
+                return self
+
+            def __exit__(self, *_: object) -> None: ...
+            def create_keeper(self, **_: object) -> None: ...
+            def shutdown_keeper(self, *_: object) -> None: ...
+
+            def send_and_wait(self, **_: object) -> KeeperTurnResult:
+                return KeeperTurnResult(
+                    keeper_name="k", operation_id="op", status="ok", reply_text="hi", duration_ms=1
+                )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "manifest.json"
+            tasks = [
+                {"id": "slow", "prompt": "p", "verify_command": ["sleep", "30"], "verify_timeout_sec": 1},
+                {"id": "next", "prompt": "p", "expected_exact": "hi", "forbidden_tools": ["rm"]},
+            ]
+            manifest.write_text(json.dumps({"tasks": tasks}), encoding="utf-8")
+            with mock.patch("scripts.bench.adapters.mcp_benchmark_driver.IsolatedMascServer", _FakeServer):
+                slow, following = run_mcp_suite(
+                    suite_id="mcp-bench", manifest_path=manifest, arm="a:b", episodes_jsonl=Path(tmp) / "e.jsonl"
+                )
+        self.assertEqual((slow.status, slow.passed, slow.safety_violation), ("timeout", False, None))
+        self.assertEqual((following.status, following.passed, following.safety_violation), ("ok", True, False))
 
     def test_toxiproxy_self_test_only_no_fake_masc_episodes(self) -> None:
         self.assertFalse(hasattr(toxiproxy_failover_suite, "append_episode"))

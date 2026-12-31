@@ -190,8 +190,9 @@ def _bridge_inspect_tools(
 
 
 try:
-    from inspect_ai.model import ChatMessageAssistant, ModelOutput
+    from inspect_ai.model import ChatMessageAssistant, ChatMessageTool, ModelOutput
     from inspect_ai.solver import Generate, Solver, TaskState, solver
+    from inspect_ai.tool import ToolCall, ToolCallError
     from inspect_ai.util import sandbox as inspect_sandbox
 
     _INSPECT_AVAILABLE = True
@@ -204,6 +205,23 @@ except ImportError:
     Generate = Any  # type: ignore[misc,assignment]
     Solver = Any  # type: ignore[misc,assignment]
     TaskState = Any  # type: ignore[misc,assignment]
+
+
+def _tool_call_messages(events: list[dict[str, Any]]) -> list[Any]:
+    """The assistant/tool message pairs Inspect scorers read tool use from."""
+    messages: list[Any] = []
+    for event in events:
+        call = ToolCall(id=event["call_id"], function=event["name"], arguments=event["arguments"])
+        messages.append(ChatMessageAssistant(content="", tool_calls=[call]))
+        messages.append(
+            ChatMessageTool(
+                content=event["output"],
+                tool_call_id=call.id,
+                function=call.function,
+                error=ToolCallError(type="unknown", message=event["output"]) if event["is_error"] else None,
+            )
+        )
+    return messages
 
 
 @solver
@@ -288,6 +306,7 @@ def masc_keeper(
             )
             events = proxy.recorded_events()
             state.output = ModelOutput.from_content(model=resolved_arm, content=turn.reply_text)
+            state.messages.extend(_tool_call_messages(events))
             state.messages.append(ChatMessageAssistant(content=turn.reply_text))
             state.metadata["masc"] = {
                 "arm": resolved_arm,

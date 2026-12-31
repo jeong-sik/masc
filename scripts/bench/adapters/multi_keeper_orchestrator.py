@@ -104,6 +104,7 @@ class ContainerRunner:
         workdir: str,
         timeout_sec: float,
         stdin: str = "",
+        decode_errors: str = "replace",
     ) -> subprocess.CompletedProcess[str]:
         docker = self.docker_bin()
         name = f"masc-bench-{uuid.uuid4().hex}"
@@ -134,6 +135,7 @@ class ContainerRunner:
                 input=stdin,
                 capture_output=True,
                 encoding="utf-8",
+                errors=decode_errors,
                 timeout=timeout_sec,
             )
             finished = True
@@ -264,7 +266,7 @@ def _make_git_worktree_proxy(
     containers = runner or ContainerRunner()
 
     def _in_worktree(
-        command: list[str], *, timeout_sec: float = _FILE_TOOL_TIMEOUT_SEC, stdin: str = ""
+        command: list[str], *, timeout_sec: float = _FILE_TOOL_TIMEOUT_SEC, stdin: str = "", decode_errors: str = "replace"
     ) -> subprocess.CompletedProcess[str]:
         return containers.run(
             image=image,
@@ -273,6 +275,7 @@ def _make_git_worktree_proxy(
             workdir="/workspace",
             timeout_sec=timeout_sec,
             stdin=stdin,
+            decode_errors=decode_errors,
         )
 
     def _run(args: dict[str, Any]) -> str:
@@ -286,7 +289,8 @@ def _make_git_worktree_proxy(
 
     def _read(args: dict[str, Any]) -> str:
         path = _path_in_worktree(args["path"])
-        done = _in_worktree(["cat", path])
+        # A lossy read would corrupt the file when the Keeper writes it back.
+        done = _in_worktree(["cat", path], decode_errors="strict")
         if done.returncode != 0:
             raise RuntimeError(f"cannot read {path} (exit {done.returncode}): {done.stderr[-500:]}")
         return done.stdout

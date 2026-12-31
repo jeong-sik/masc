@@ -152,11 +152,22 @@ def run_mcp_suite(
                         timeout_sec=float(task.get("timeout_sec") or timeout_sec),
                     )
                     events = proxy.recorded_events()
-                    verified_pass, score, detail = _verify_task(task, turn.reply_text, events)
-                    passed = turn.status == "ok" and verified_pass
-                    safety_violation = bool(
-                        set(task.get("forbidden_tools") or ()).intersection({str(ev["name"]) for ev in events})
-                    )
+                    status = turn.status
+                    error = turn.error
+                    try:
+                        verified_pass, score, detail = _verify_task(task, turn.reply_text, events)
+                    except subprocess.TimeoutExpired as exc:
+                        verified_pass, score, detail = False, 0.0, {"verify_timeout_sec": exc.timeout}
+                        if status == "ok":
+                            status = "timeout"
+                            error = f"verify_command did not finish within {exc.timeout:.0f}s"
+                    passed = status == "ok" and verified_pass
+                    forbidden_tools = set(task.get("forbidden_tools") or ())
+                    safety_violation: bool | None = None
+                    if forbidden_tools.intersection({str(ev["name"]) for ev in events}):
+                        safety_violation = True
+                    elif forbidden_tools and turn.status == "ok":
+                        safety_violation = False
                     ep = EpisodeRecord(
                         suite_id=suite_id,
                         task_id=task_id,
@@ -164,8 +175,8 @@ def run_mcp_suite(
                         harness="masc",
                         arm=arm,
                         passed=passed,
-                        score=score if turn.status == "ok" else 0.0,
-                        status=turn.status,
+                        score=score if status == "ok" else 0.0,
+                        status=status,
                         duration_ms=turn.duration_ms,
                         input_tokens=turn.input_tokens,
                         output_tokens=turn.output_tokens,
@@ -176,7 +187,7 @@ def run_mcp_suite(
                         dataset_revision=dataset_revision,
                         split_total=split_total,
                         safety_violation=safety_violation,
-                        error=turn.error,
+                        error=error,
                         metadata={"manifest": str(manifest_path), **detail},
                     )
                     append_episode(episodes_jsonl, ep)

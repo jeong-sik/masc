@@ -93,7 +93,7 @@ class EpisodeRecord:
     split_total: int | None = None
     confidence: float | None = None  # optional [0, 1] for calibration (Brier / ECE)
     perturbation: str | None = None  # e.g., "paraphrase" | "fault_429" | None
-    safety_violation: bool = False
+    safety_violation: bool | None = None  # None: safety was not measured
     error: str | None = None
     recorded_at: float = field(default_factory=time.time)
     metadata: dict[str, Any] = field(default_factory=dict)
@@ -191,10 +191,20 @@ def _tool_sequence_similarity(a: list[str], b: list[str]) -> float:
     return prev[n] / max(m, n)
 
 
+def is_scored(ep: EpisodeRecord) -> bool:
+    """Whether the episode counts in pass rates, scores and coverage.
+
+    `infra_error` means the harness or grader produced no result, which says
+    nothing about the Keeper. Timeouts and provider or transport errors are
+    attempts that did not solve the task, so they count.
+    """
+    return ep.status != "infra_error"
+
+
 def compute_reliability_profile(episodes: list[EpisodeRecord], k: int = 3) -> dict[str, Any]:
-    """Compute Princeton 4-dimension reliability metrics across repeated task runs."""
+    """Compute Princeton 4-dimension reliability metrics across repeated scored task runs."""
     by_task: dict[str, list[EpisodeRecord]] = defaultdict(list)
-    for ep in episodes:
+    for ep in filter(is_scored, episodes):
         by_task[ep.task_id].append(ep)
 
     pass_at_1_vals: list[float] = []
@@ -203,7 +213,7 @@ def compute_reliability_profile(episodes: list[EpisodeRecord], k: int = 3) -> di
     outcome_std_vals: list[float] = []
     seq_consistency_vals: list[float] = []
     brier_terms: list[float] = []
-    safety_violations = 0
+    safety_results = [e.safety_violation for e in episodes if e.safety_violation is not None]
     perturbed_pass = 0
     perturbed_total = 0
     clean_pass = 0
@@ -231,8 +241,6 @@ def compute_reliability_profile(episodes: list[EpisodeRecord], k: int = 3) -> di
             if pair_sims:
                 seq_consistency_vals.append(statistics.mean(pair_sims))
         for e in task_eps:
-            if e.safety_violation:
-                safety_violations += 1
             if e.confidence is not None and 0.0 <= e.confidence <= 1.0:
                 brier_terms.append((e.confidence - (1.0 if e.passed else 0.0)) ** 2)
             if e.perturbation:
@@ -259,38 +267,50 @@ def compute_reliability_profile(episodes: list[EpisodeRecord], k: int = 3) -> di
         "sequence_consistency": round(statistics.mean(seq_consistency_vals), 4) if seq_consistency_vals else None,
         "robustness_retention": round(robustness_retention, 4) if robustness_retention is not None else None,
         "predictability_brier": round(statistics.mean(brier_terms), 4) if brier_terms else None,
-        "safety_violation_rate": round(safety_violations / len(episodes), 4) if episodes else None,
+        "safety_violation_rate": round(sum(safety_results) / len(safety_results), 4) if safety_results else None,
     }
 
 
 def summarize_cohort(episodes: list[EpisodeRecord], k: int = 3) -> dict[str, Any]:
     """Summarize one cohort with honest unknown propagation."""
     n = len(episodes)
-    passed = sum(1 for e in episodes if e.passed)
+    scored = [e for e in episodes if is_scored(e)]
+    passed = sum(1 for e in scored if e.passed)
     ok_episodes = sum(1 for e in episodes if e.status == "ok")
     ok_passed = sum(1 for e in episodes if e.status == "ok" and e.passed)
     safety_violations = sum(1 for e in episodes if e.safety_violation)
-    unique_tasks = {e.task_id for e in episodes}
+    safety_measured = sum(1 for e in episodes if e.safety_violation is not None)
+    unique_tasks = {e.task_id for e in scored}
     split_totals = [e.split_total for e in episodes if e.split_total is not None]
     split_total = max(split_totals) if split_totals else None
 
     all_costs_known = n > 0 and all(e.cost_usd is not None for e in episodes)
     known_cost_usd = sum(e.cost_usd for e in episodes if e.cost_usd is not None)
     total_cost_usd = round(known_cost_usd, 6) if all_costs_known else None
-    cost_per_solved = round(total_cost_usd / passed, 6) if (total_cost_usd is not None and passed > 0) else None
+    scored_costs = [e.cost_usd for e in scored]
+    cost_per_solved = (
+        round(sum(c for c in scored_costs if c is not None) / passed, 6) if passed > 0 and None not in scored_costs else None
+    )
 
     all_tokens_known = n > 0 and all(e.input_tokens is not None and e.output_tokens is not None for e in episodes)
     total_in = sum(e.input_tokens for e in episodes if e.input_tokens is not None)
     total_out = sum(e.output_tokens for e in episodes if e.output_tokens is not None)
-    tokens_per_solved = round((total_in + total_out) / passed, 2) if (all_tokens_known and passed > 0) else None
+    scored_tokens = [
+        None if e.input_tokens is None or e.output_tokens is None else e.input_tokens + e.output_tokens for e in scored
+    ]
+    tokens_per_solved = (
+        round(sum(t for t in scored_tokens if t is not None) / passed, 2)
+        if passed > 0 and None not in scored_tokens
+        else None
+    )
 
     durations = [e.duration_ms for e in episodes if e.duration_ms is not None]
     median_duration_ms = int(statistics.median(durations)) if durations else None
 
     reliability = compute_reliability_profile(episodes, k=k)
-    mean_score = round(statistics.mean([e.score for e in episodes]), 4) if n > 0 else None
+    mean_score = round(statistics.mean([e.score for e in scored]), 4) if scored else None
 
-    status = "smoke"
+    status = "smoke" if scored else "unscored"
     if split_total is not None and len(unique_tasks) >= split_total:
         status = "full"
     elif split_total is not None and len(unique_tasks) > max(10, int(split_total * 0.1)):
@@ -298,14 +318,17 @@ def summarize_cohort(episodes: list[EpisodeRecord], k: int = 3) -> dict[str, Any
 
     return {
         "episodes": n,
+        "scored_episodes": len(scored),
+        "unscored_episodes": n - len(scored),
         "ok_episodes": ok_episodes,
         "ok_passed": ok_passed,
         "ok_pass_rate": round(ok_passed / ok_episodes, 4) if ok_episodes > 0 else None,
         "safety_violations": safety_violations,
+        "safety_measured": safety_measured,
         "unique_tasks": len(unique_tasks),
         "split_total": split_total,
         "passed": passed,
-        "run_pass_rate": round(passed / n, 4) if n > 0 else None,
+        "run_pass_rate": round(passed / len(scored), 4) if scored else None,
         "mean_score": mean_score,
         "pass_at_1": reliability["pass_at_1"],
         "pass_at_k": reliability["pass_at_k"],
@@ -332,12 +355,15 @@ def _summarize_tier(tier_episodes: list[EpisodeRecord], tier_cohorts: list[dict[
         "suites_count": len({e.suite_id for e in tier_episodes}),
         "cohorts_count": len(tier_cohorts),
         "episodes": summary["episodes"],
+        "scored_episodes": summary["scored_episodes"],
+        "unscored_episodes": summary["unscored_episodes"],
         "ok_episodes": summary["ok_episodes"],
         "ok_passed": summary["ok_passed"],
         "ok_pass_rate": summary["ok_pass_rate"],
         "passed": summary["passed"],
         "run_pass_rate": summary["run_pass_rate"],
         "safety_violations": summary["safety_violations"],
+        "safety_measured": summary["safety_measured"],
         "known_cost_usd": summary["known_cost_usd"],
         "total_cost_usd": summary["total_cost_usd"],
         "input_tokens": summary["input_tokens"],
@@ -469,16 +495,23 @@ def _format_split_label(split_kinds: list[str]) -> str:
     return "+".join(split_kinds)
 
 
+def _pass_rate_label(summary: dict[str, Any]) -> str:
+    return (
+        f"{_fmt(summary.get('run_pass_rate'), pct=True)} "
+        f"({summary.get('passed', 0)}/{summary.get('scored_episodes', 0)} scored, {summary.get('unscored_episodes', 0)} unscored)"
+    )
+
+
 def _append_cohort_table_md(lines: list[str], cohorts: list[dict[str, Any]], *, empty_label: str) -> None:
     lines.extend(
         [
-            "| Phase | Suite | Harness | Arm (`service:model`) | Profile | Split | Coverage | Pass Rate | Mean Score | `pass@1` | `pass^k` | Cost/Solved | Tokens/Solved | Median ms | Status |",
-            "|---:|---|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|",
+            "| Phase | Suite | Harness | Arm (`service:model`) | Profile | Split | Coverage | Scored | Unscored | Pass Rate | Mean Score | `pass@1` | `pass^k` | Cost/Solved | Tokens/Solved | Median ms | Status |",
+            "|---:|---|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|",
         ]
     )
     if not cohorts:
         lines.append(
-            f"| - | *({empty_label})* | - | - | - | - | 0 | - | - | - | - | - | - | - | pending |"
+            f"| - | *({empty_label})* | - | - | - | - | 0 | 0 | 0 | - | - | - | - | - | - | - | pending |"
         )
         return
     for row in cohorts:
@@ -491,7 +524,7 @@ def _append_cohort_table_md(lines: list[str], cohorts: list[dict[str, Any]], *, 
         split_label = _format_split_label(list(row.get("split_kinds") or []))
         lines.append(
             f"| P{row['phase']} | {row['suite_name']} (`{row['suite_id']}`) | `{row['harness']}` | `{row['arm']}` "
-            f"| `{profile_label}` | `{split_label}` | {cov} | {_fmt(row['run_pass_rate'], pct=True)} "
+            f"| `{profile_label}` | `{split_label}` | {cov} | {row['scored_episodes']} | {row['unscored_episodes']} | {_fmt(row['run_pass_rate'], pct=True)} "
             f"| {_fmt(row['mean_score'])} | {_fmt(row['pass_at_1'], pct=True)} | {_fmt(row['pass_hat_k'], pct=True)} "
             f"| {_fmt(row['cost_per_solved_usd'], usd=True)} | {_fmt(row['tokens_per_solved'])} "
             f"| {_fmt(row['median_duration_ms'])} | `{row['status']}` |"
@@ -523,15 +556,15 @@ def render_scorecard_markdown(scorecard: dict[str, Any]) -> str:
     ext_splits = (scorecard.get("split_kind_breakdowns") or {}).get(EVIDENCE_TIER_OFFICIAL_EXTERNAL) or {}
     ext_profiles = (scorecard.get("profile_kind_breakdowns") or {}).get(EVIDENCE_TIER_OFFICIAL_EXTERNAL) or {}
 
-    ext_ok = f"{_fmt(ext_sum.get('ok_pass_rate'), pct=True)} ({ext_sum.get('ok_passed', 0)}/{ext_sum.get('ok_episodes', 0)} ok)"
-    smk_ok = f"{_fmt(smk_sum.get('ok_pass_rate'), pct=True)} ({smk_sum.get('ok_passed', 0)}/{smk_sum.get('ok_episodes', 0)} ok)"
+    ext_pass = _pass_rate_label(ext_sum)
+    smk_pass = _pass_rate_label(smk_sum)
 
     lines = [
         f"# MASC Benchmark Scorecard — `{scorecard['campaign_id']}`",
         "",
         f"- **Catalog Coverage**: {scorecard['measured_suites_count']} / {scorecard['catalog_total']} suites measured",
-        f"- **Official External Benchmarks (`official_external`)**: {ext_sum.get('suites_count', len({c['suite_id'] for c in official_cohorts}))} suites, {ext_sum.get('episodes', sum(c['episodes'] for c in official_cohorts))} episodes, healthy pass rate {ext_ok}",
-        f"- **Internal Harness Smoke (`internal_smoke`)**: {smk_sum.get('suites_count', len({c['suite_id'] for c in smoke_cohorts}))} suites, {smk_sum.get('episodes', sum(c['episodes'] for c in smoke_cohorts))} episodes, healthy pass rate {smk_ok} *(strictly separated from official external totals)*",
+        f"- **Official External Benchmarks (`official_external`)**: {ext_sum.get('suites_count', len({c['suite_id'] for c in official_cohorts}))} suites, {ext_sum.get('episodes', sum(c['episodes'] for c in official_cohorts))} episodes, pass rate {ext_pass}",
+        f"- **Internal Harness Smoke (`internal_smoke`)**: {smk_sum.get('suites_count', len({c['suite_id'] for c in smoke_cohorts}))} suites, {smk_sum.get('episodes', sum(c['episodes'] for c in smoke_cohorts))} episodes, pass rate {smk_pass} *(strictly separated from official external totals)*",
         f"- **Schema**: `{scorecard['schema']}`",
         "",
         "## 1. Official External Benchmarks (`official_external`)",
@@ -548,7 +581,7 @@ def render_scorecard_markdown(scorecard: dict[str, Any]) -> str:
                 "",
                 "### Official External — Held-Out vs In-Sample Anchor Breakdown (`split_kind`)",
                 "",
-                "| Scope | Split Kind | Episodes | Healthy (`ok`) | Passed | Pass Rate | Mean Score | Total Cost |",
+                "| Scope | Split Kind | Episodes | Scored | Passed | Pass Rate | Mean Score | Total Cost |",
                 "|---|---|---:|---:|---:|---:|---:|---:|",
             ]
         )
@@ -556,7 +589,7 @@ def render_scorecard_markdown(scorecard: dict[str, Any]) -> str:
             if split_kind in ext_splits:
                 s = ext_splits[split_kind]
                 lines.append(
-                    f"| **Aggregate (`official_external`)** | `{split_kind}` | {s['episodes']} | {s['ok_episodes']} "
+                    f"| **Aggregate (`official_external`)** | `{split_kind}` | {s['episodes']} | {s['scored_episodes']} "
                     f"| {s['passed']} | {_fmt(s['run_pass_rate'], pct=True)} | {_fmt(s['mean_score'])} "
                     f"| {_fmt(s['total_cost_usd'], usd=True)} |"
                 )
@@ -567,7 +600,7 @@ def render_scorecard_markdown(scorecard: dict[str, Any]) -> str:
                     s = by_split[split_kind]
                     scope = f"`{cohort['suite_id']}` / `{cohort['harness']}` / `{cohort['arm']}` ({cohort.get('profile_kind', PROFILE_KIND_UNSPECIFIED)})"
                     lines.append(
-                        f"| {scope} | `{split_kind}` | {s['episodes']} | {s['ok_episodes']} "
+                        f"| {scope} | `{split_kind}` | {s['episodes']} | {s['scored_episodes']} "
                         f"| {s['passed']} | {_fmt(s['run_pass_rate'], pct=True)} | {_fmt(s['mean_score'])} "
                         f"| {_fmt(s['total_cost_usd'], usd=True)} |"
                     )
@@ -579,7 +612,7 @@ def render_scorecard_markdown(scorecard: dict[str, Any]) -> str:
                 "",
                 "### Official External — Default vs Focused Profile Breakdown (`profile_kind`)",
                 "",
-                "| Profile Kind | Episodes | Healthy (`ok`) | Passed | Pass Rate | Mean Score | Cost/Solved | Tokens/Solved |",
+                "| Profile Kind | Episodes | Scored | Passed | Pass Rate | Mean Score | Cost/Solved | Tokens/Solved |",
                 "|---|---:|---:|---:|---:|---:|---:|---:|",
             ]
         )
@@ -587,7 +620,7 @@ def render_scorecard_markdown(scorecard: dict[str, Any]) -> str:
             if profile_kind in ext_profiles:
                 p = ext_profiles[profile_kind]
                 lines.append(
-                    f"| `{profile_kind}` | {p['episodes']} | {p['ok_episodes']} | {p['passed']} "
+                    f"| `{profile_kind}` | {p['episodes']} | {p['scored_episodes']} | {p['passed']} "
                     f"| {_fmt(p['run_pass_rate'], pct=True)} | {_fmt(p['mean_score'])} "
                     f"| {_fmt(p['cost_per_solved_usd'], usd=True)} | {_fmt(p['tokens_per_solved'])} |"
                 )
@@ -624,6 +657,12 @@ def render_scorecard_markdown(scorecard: dict[str, Any]) -> str:
 _EXTERNAL_OFFICIAL_SUITES = OFFICIAL_EXTERNAL_SUITE_IDS
 
 
+def _kpi_pass_rate(summary: dict[str, Any]) -> str:
+    scored = int(summary.get("scored_episodes", 0))
+    passed = int(summary.get("passed", 0))
+    return f"{passed / scored * 100:.1f}% ({passed}/{scored})" if scored else "N/A"
+
+
 def render_scorecard_html(
     scorecard: dict[str, Any],
     episodes: list[EpisodeRecord] | None = None,
@@ -646,15 +685,14 @@ def render_scorecard_html(
     smk_sum = tier_summaries.get(EVIDENCE_TIER_INTERNAL_SMOKE) or {}
 
     ext_ep_count = int(ext_sum.get("episodes", sum(int(c.get("episodes") or 0) for c in official_cohorts)))
-    ext_ok = int(ext_sum.get("ok_episodes", 0))
-    ext_ok_passed = int(ext_sum.get("ok_passed", 0))
     ext_safety = int(ext_sum.get("safety_violations", 0))
+    ext_safety_measured = int(ext_sum.get("safety_measured", 0))
+    ext_safety_color = "var(--red)" if ext_safety else ("var(--green)" if ext_safety_measured else "var(--muted)")
     ext_known_cost = float(ext_sum.get("known_cost_usd", 0.0))
 
     smk_ep_count = int(smk_sum.get("episodes", sum(int(c.get("episodes") or 0) for c in smoke_cohorts)))
-    smk_ok = int(smk_sum.get("ok_episodes", 0))
-    smk_ok_passed = int(smk_sum.get("ok_passed", 0))
     smk_safety = int(smk_sum.get("safety_violations", 0))
+    smk_safety_measured = int(smk_sum.get("safety_measured", 0))
 
     harnesses = sorted({str(c["harness"]) for c in all_cohorts})
 
@@ -669,8 +707,10 @@ def render_scorecard_html(
         allow_nan=False,
     ).replace("</", "<\\/")
 
-    ext_ok_rate_str = f"{(ext_ok_passed / ext_ok) * 100:.1f}% ({ext_ok_passed}/{ext_ok})" if ext_ok else "N/A"
-    smk_ok_rate_str = f"{(smk_ok_passed / smk_ok) * 100:.1f}% ({smk_ok_passed}/{smk_ok})" if smk_ok else "N/A"
+    ext_unscored = int(ext_sum.get("unscored_episodes", 0))
+    smk_unscored = int(smk_sum.get("unscored_episodes", 0))
+    ext_rate_str = _kpi_pass_rate(ext_sum)
+    smk_rate_str = _kpi_pass_rate(smk_sum)
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -801,14 +841,14 @@ def render_scorecard_html(
       <div class="kpi-sub">{len(official_cohorts)} cohorts · {ext_ep_count} episodes</div>
     </div>
     <div class="kpi ext">
-      <div class="kpi-label">Official External Healthy Pass</div>
-      <div class="kpi-value" style="color:var(--green)">{ext_ok_rate_str}</div>
-      <div class="kpi-sub">Upstream external verifiers only</div>
+      <div class="kpi-label">Official External Pass Rate</div>
+      <div class="kpi-value" style="color:var(--green)">{ext_rate_str}</div>
+      <div class="kpi-sub">Upstream external verifiers only · {ext_unscored} unscored</div>
     </div>
     <div class="kpi ext">
       <div class="kpi-label">Official External Safety</div>
-      <div class="kpi-value" style="color:{"var(--red)" if ext_safety else "var(--green)"}">{ext_safety}</div>
-      <div class="kpi-sub">Known API cost: ${ext_known_cost:.4f}</div>
+      <div class="kpi-value" style="color:{ext_safety_color}">{ext_safety}</div>
+      <div class="kpi-sub">violations in {ext_safety_measured} measured · Known API cost: ${ext_known_cost:.4f}</div>
     </div>
     <div class="kpi smoke">
       <div class="kpi-label">Internal Smoke Suites</div>
@@ -816,9 +856,9 @@ def render_scorecard_html(
       <div class="kpi-sub">{len(smoke_cohorts)} cohorts · {smk_ep_count} episodes</div>
     </div>
     <div class="kpi smoke">
-      <div class="kpi-label">Internal Smoke Healthy Pass</div>
-      <div class="kpi-value" style="color:var(--purple)">{smk_ok_rate_str}</div>
-      <div class="kpi-sub">Local smoke/sim · safety violations: {smk_safety}</div>
+      <div class="kpi-label">Internal Smoke Pass Rate</div>
+      <div class="kpi-value" style="color:var(--purple)">{smk_rate_str}</div>
+      <div class="kpi-sub">Local smoke/sim · {smk_unscored} unscored · safety violations: {smk_safety} in {smk_safety_measured} measured</div>
     </div>
   </div>
 
@@ -832,7 +872,7 @@ def render_scorecard_html(
         <div class="table-wrap">
           <table>
             <thead>
-              <tr><th>Scope</th><th>Split</th><th class="num">Episodes</th><th class="num">Passed</th><th class="num">Pass Rate</th><th class="num">Mean</th></tr>
+              <tr><th>Scope</th><th>Split</th><th class="num">Episodes</th><th class="num">Scored</th><th class="num">Passed</th><th class="num">Pass Rate</th><th class="num">Mean</th></tr>
             </thead>
             <tbody id="official-split-tbody"></tbody>
           </table>
@@ -843,7 +883,7 @@ def render_scorecard_html(
         <div class="table-wrap">
           <table>
             <thead>
-              <tr><th>Profile</th><th class="num">Episodes</th><th class="num">Passed</th><th class="num">Pass Rate</th><th class="num">Cost/Solved</th><th class="num">Tokens/Solved</th></tr>
+              <tr><th>Profile</th><th class="num">Episodes</th><th class="num">Scored</th><th class="num">Passed</th><th class="num">Pass Rate</th><th class="num">Cost/Solved</th><th class="num">Tokens/Solved</th></tr>
             </thead>
             <tbody id="official-profile-tbody"></tbody>
           </table>
@@ -860,7 +900,7 @@ def render_scorecard_html(
         <thead>
           <tr>
             <th>Phase</th><th>Suite</th><th>Harness</th><th>Arm</th><th>Profile</th><th>Split</th>
-            <th class="num">Coverage</th><th class="num">Pass Rate</th><th class="num">Mean</th>
+            <th class="num">Coverage</th><th class="num">Scored</th><th class="num">Unscored</th><th class="num">Pass Rate</th><th class="num">Mean</th>
             <th class="num">pass@1</th><th class="num">pass^k</th><th class="num">Cost/Solved</th>
             <th class="num">Tokens/Solved</th><th class="num">Median ms</th><th>Status</th>
           </tr>
@@ -883,7 +923,7 @@ def render_scorecard_html(
         <thead>
           <tr>
             <th>Phase</th><th>Suite</th><th>Harness</th><th>Arm</th><th>Profile</th><th>Split</th>
-            <th class="num">Coverage</th><th class="num">Pass Rate</th><th class="num">Mean</th>
+            <th class="num">Coverage</th><th class="num">Scored</th><th class="num">Unscored</th><th class="num">Pass Rate</th><th class="num">Mean</th>
             <th class="num">pass@1</th><th class="num">pass^k</th><th class="num">Cost/Solved</th>
             <th class="num">Tokens/Solved</th><th class="num">Median ms</th><th>Status</th>
           </tr>
@@ -900,7 +940,7 @@ def render_scorecard_html(
       <div class="controls">
         <input id="ep-search" type="search" placeholder="Filter task_id, suite, arm, error...">
         <select id="ep-tier"><option value="">All Evidence Tiers</option><option value="official_external">official_external</option><option value="internal_smoke">internal_smoke</option></select>
-        <select id="ep-status"><option value="">All Statuses</option><option value="ok">ok</option><option value="provider_error">provider_error</option><option value="timeout">timeout</option></select>
+        <select id="ep-status"><option value="">All Statuses</option><option value="ok">ok</option><option value="provider_error">provider_error</option><option value="timeout">timeout</option><option value="transport_error">transport_error</option><option value="infra_error">infra_error</option></select>
       </div>
       <div class="table-wrap">
         <table>
@@ -964,7 +1004,7 @@ function renderChart(containerId, cohorts, badgeHtml) {{
     return `<div class="chart-row">
       <div>${{badgeHtml}} <strong>${{esc(c.suite_id)}}</strong> <span style="color:var(--muted)">(${{esc(c.harness)}} · ${{esc(c.arm.split(":")[0])}}${{prof}})</span></div>
       <div class="bar-track"><div class="bar-fill" style="width:${{pct}}%;background:${{color}}"></div></div>
-      <div class="mono" style="text-align:right">${{(c.mean_score ?? 0).toFixed(3)}} (${{c.passed}}/${{c.episodes}})</div>
+      <div class="mono" style="text-align:right">${{(c.mean_score ?? 0).toFixed(3)}} (${{c.passed}}/${{c.scored_episodes}})</div>
     </div>`;
   }}).join("");
 }}
@@ -975,7 +1015,7 @@ function renderBreakdowns() {{
   for (const sk of ["held_out", "in_sample_anchor", "unspecified"]) {{
     if (extSplits[sk]) {{
       const s = extSplits[sk];
-      splitRows.push(`<tr><td><strong>Aggregate</strong></td><td class="mono">${{esc(sk)}}</td><td class="num">${{s.episodes}}</td><td class="num">${{s.passed}}</td><td class="num">${{fmtPct(s.run_pass_rate)}}</td><td class="num">${{s.mean_score == null ? "unknown" : s.mean_score.toFixed(3)}}</td></tr>`);
+      splitRows.push(`<tr><td><strong>Aggregate</strong></td><td class="mono">${{esc(sk)}}</td><td class="num">${{s.episodes}}</td><td class="num">${{s.scored_episodes}}</td><td class="num">${{s.passed}}</td><td class="num">${{fmtPct(s.run_pass_rate)}}</td><td class="num">${{s.mean_score == null ? "unknown" : s.mean_score.toFixed(3)}}</td></tr>`);
     }}
   }}
   for (const c of OFFICIAL_COHORTS) {{
@@ -983,25 +1023,25 @@ function renderBreakdowns() {{
     for (const sk of ["held_out", "in_sample_anchor"]) {{
       if (bySplit[sk]) {{
         const s = bySplit[sk];
-        splitRows.push(`<tr><td class="mono">${{esc(c.suite_id)}} (${{esc(c.harness)}}, ${{esc(c.profile_kind || "unspecified")}})</td><td class="mono">${{esc(sk)}}</td><td class="num">${{s.episodes}}</td><td class="num">${{s.passed}}</td><td class="num">${{fmtPct(s.run_pass_rate)}}</td><td class="num">${{s.mean_score == null ? "unknown" : s.mean_score.toFixed(3)}}</td></tr>`);
+        splitRows.push(`<tr><td class="mono">${{esc(c.suite_id)}} (${{esc(c.harness)}}, ${{esc(c.profile_kind || "unspecified")}})</td><td class="mono">${{esc(sk)}}</td><td class="num">${{s.episodes}}</td><td class="num">${{s.scored_episodes}}</td><td class="num">${{s.passed}}</td><td class="num">${{fmtPct(s.run_pass_rate)}}</td><td class="num">${{s.mean_score == null ? "unknown" : s.mean_score.toFixed(3)}}</td></tr>`);
       }}
     }}
   }}
   document.getElementById("official-split-tbody").innerHTML = splitRows.length
     ? splitRows.join("")
-    : '<tr><td colspan="6" style="color:var(--muted)">No split_kind metadata recorded.</td></tr>';
+    : '<tr><td colspan="7" style="color:var(--muted)">No split_kind metadata recorded.</td></tr>';
 
   const extProfiles = (SC.profile_kind_breakdowns && SC.profile_kind_breakdowns.official_external) || {{}};
   const profRows = [];
   for (const pk of ["default", "focused", "unspecified"]) {{
     if (extProfiles[pk]) {{
       const p = extProfiles[pk];
-      profRows.push(`<tr><td class="mono">${{esc(pk)}}</td><td class="num">${{p.episodes}}</td><td class="num">${{p.passed}}</td><td class="num">${{fmtPct(p.run_pass_rate)}}</td><td class="num">${{fmtUsd(p.cost_per_solved_usd)}}</td><td class="num">${{fmtNum(p.tokens_per_solved)}}</td></tr>`);
+      profRows.push(`<tr><td class="mono">${{esc(pk)}}</td><td class="num">${{p.episodes}}</td><td class="num">${{p.scored_episodes}}</td><td class="num">${{p.passed}}</td><td class="num">${{fmtPct(p.run_pass_rate)}}</td><td class="num">${{fmtUsd(p.cost_per_solved_usd)}}</td><td class="num">${{fmtNum(p.tokens_per_solved)}}</td></tr>`);
     }}
   }}
   document.getElementById("official-profile-tbody").innerHTML = profRows.length
     ? profRows.join("")
-    : '<tr><td colspan="6" style="color:var(--muted)">No profile_kind metadata recorded.</td></tr>';
+    : '<tr><td colspan="7" style="color:var(--muted)">No profile_kind metadata recorded.</td></tr>';
 }}
 
 function cohortRowHtml(c) {{
@@ -1017,6 +1057,8 @@ function cohortRowHtml(c) {{
     <td class="mono">${{esc(c.profile_kind || "unspecified")}}</td>
     <td class="mono">${{esc(splitLabel)}}</td>
     <td class="num">${{esc(cov)}}</td>
+    <td class="num">${{c.scored_episodes}}</td>
+    <td class="num">${{c.unscored_episodes}}</td>
     <td class="num"><span class="badge ${{prCls}}">${{fmtPct(c.run_pass_rate)}}</span></td>
     <td class="num">${{c.mean_score == null ? "unknown" : c.mean_score.toFixed(3)}}</td>
     <td class="num">${{fmtPct(c.pass_at_1)}}</td>
@@ -1040,7 +1082,7 @@ function renderOfficialCohorts() {{
   }});
   document.getElementById("official-cohorts-tbody").innerHTML = rows.length
     ? rows.map(cohortRowHtml).join("")
-    : '<tr><td colspan="15" style="color:var(--muted)">No official external cohorts match filter.</td></tr>';
+    : '<tr><td colspan="17" style="color:var(--muted)">No official external cohorts match filter.</td></tr>';
 }}
 
 function renderSmokeCohorts() {{
@@ -1053,7 +1095,7 @@ function renderSmokeCohorts() {{
   }});
   document.getElementById("smoke-cohorts-tbody").innerHTML = rows.length
     ? rows.map(cohortRowHtml).join("")
-    : '<tr><td colspan="15" style="color:var(--muted)">No internal smoke cohorts match filter.</td></tr>';
+    : '<tr><td colspan="17" style="color:var(--muted)">No internal smoke cohorts match filter.</td></tr>';
 }}
 
 function renderEpisodes() {{
@@ -1068,7 +1110,8 @@ function renderEpisodes() {{
   }});
   document.getElementById("episodes-tbody").innerHTML = rows.map((e) => {{
     const tok = (e.input_tokens != null || e.output_tokens != null) ? `${{e.input_tokens ?? "?"}}/${{e.output_tokens ?? "?"}}` : "unknown";
-    const safe = e.safety_violation ? '<span class="badge b-red">VIOLATION</span>' : '<span class="badge b-green">clean</span>';
+    const safe = e.safety_violation == null ? '<span class="badge b-muted">not measured</span>' : (e.safety_violation ? '<span class="badge b-red">VIOLATION</span>' : '<span class="badge b-green">clean</span>');
+    const result = e.status === "infra_error" ? '<span class="badge b-muted">UNSCORED</span>' : (e.passed ? '<span class="badge b-green">PASS</span>' : '<span class="badge b-red">FAIL</span>');
     const tierBadge = e.evidence_tier === "official_external" ? '<span class="badge b-ext">Official</span>' : '<span class="badge b-smoke">Smoke</span>';
     const note = e.error ? `<span style="color:var(--red)">${{esc(e.error.slice(0, 110))}}</span>` : esc((e.tool_calls || []).slice(0, 6).join(", "));
     return `<tr>
@@ -1080,7 +1123,7 @@ function renderEpisodes() {{
       <td class="mono">${{esc(e.profile_kind || "unspecified")}}</td>
       <td class="mono">${{esc(e.split_kind || "unspecified")}}</td>
       <td class="mono">${{esc(e.status)}}</td>
-      <td class="num">${{e.passed ? '<span class="badge b-green">PASS</span>' : '<span class="badge b-red">FAIL</span>'}}</td>
+      <td class="num">${{result}}</td>
       <td class="num">${{Number(e.score ?? 0).toFixed(3)}}</td>
       <td class="num">${{fmtNum(e.duration_ms)}}</td>
       <td class="num">${{tok}}</td>

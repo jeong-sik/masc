@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 from pathlib import Path
 import shlex
@@ -59,6 +60,16 @@ def resolve_masc_arm(model_name: str | None, env_override: str | None = None) ->
     raise ValueError(f"Cannot infer MASC service:model from Harbor model_name={model_name!r}")
 
 
+def resolve_masc_timeout_sec(raw: str | None) -> float | None:
+    """Parse MASC_BENCH_TIMEOUT_SEC; None leaves the limit to Harbor's per-task agent timeout."""
+    if not raw:
+        return None
+    seconds = float(raw)
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise ValueError(f"MASC_BENCH_TIMEOUT_SEC must be a positive number of seconds, got {raw!r}")
+    return seconds
+
+
 class MascKeeperAgent(BaseAgent):
     """Harbor BaseAgent bridging Harbor's isolated task container into a real MASC Keeper via loopback MCP."""
 
@@ -73,7 +84,7 @@ class MascKeeperAgent(BaseAgent):
     ) -> None:
         super().__init__(logs_dir=logs_dir, model_name=model_name, *args, **kwargs)
         self._arm = resolve_masc_arm(model_name, self._get_env("MASC_BENCH_ARM"))
-        self._timeout_sec = float(self._get_env("MASC_BENCH_TIMEOUT_SEC") or "900")
+        self._timeout_sec = resolve_masc_timeout_sec(self._get_env("MASC_BENCH_TIMEOUT_SEC"))
         self._proxy: LoopbackMcpToolProxy | None = None
         self._server: IsolatedMascServer | None = None
         self._keeper_name: str = ""
@@ -211,7 +222,9 @@ class MascKeeperAgent(BaseAgent):
         self.logs_dir.mkdir(parents=True, exist_ok=True)
         # masc-turn.json is written only after a finished turn, so record the arm
         # first for trials that Harbor cancels or that fail during setup.
-        (self.logs_dir / "masc-arm.json").write_text(json.dumps({"arm": self._arm}) + "\n", encoding="utf-8")
+        (self.logs_dir / "masc-arm.json").write_text(
+            json.dumps({"arm": self._arm, "masc_timeout_sec": self._timeout_sec}) + "\n", encoding="utf-8"
+        )
         self._proxy = LoopbackMcpToolProxy(server_name="harbor-env-bridge")
         self._register_environment_tools(self._proxy, environment)
         self._proxy.start()
@@ -280,6 +293,7 @@ class MascKeeperAgent(BaseAgent):
                 "masc_operation_id": turn.operation_id,
                 "masc_status": turn.status,
                 "masc_duration_ms": turn.duration_ms,
+                "masc_timeout_sec": self._timeout_sec,
                 "masc_binary_sha256": self._server.binary_sha256,
                 "masc_commit_sha": self._server.masc_commit_sha,
                 "tool_call_count": len(events),

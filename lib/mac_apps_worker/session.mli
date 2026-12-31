@@ -14,12 +14,13 @@ module Make (Mac : S) : sig
   val during : Looks.shared -> Desk.Make(Mac).t -> turns -> front:bool -> longest:float -> (t -> 'a) -> 'a
   (** Waits until no other run has the screen, if it works in front. When it is
       over, each display shows its space again, and the window that somebody was in
-      is in front, with the cursor where it was. *)
+      is in front, with the cursor where it was. Whoever has taken the screen back
+      by then keeps it as it is. *)
 
   val behind_others : t -> (unit -> 'a) -> 'a
   (** What is done here can bring an app to the front, as when it shows an alert or
       opens a link, or a window of the run's app over the one that somebody works
-      in. What was there comes back, unless the run works in front or somebody at
+      in. What was there comes back, unless the run has the screen or somebody at
       the Mac has gone to the other app. macOS does not say who did it. An app of the
       run that has opened a window came up by itself, and any other one while nobody
       used the mouse or the keyboard. An app that another run has is left to that one,
@@ -33,7 +34,8 @@ module Make (Mac : S) : sig
       is free then, and its keyboard is where somebody at the Mac had it. *)
 
   val work_in : t -> window -> (unit, string) result
-  (** From now on in this window. *)
+  (** From now on in this window. An error when it has to come to the front for that and
+      somebody has taken the screen back. *)
 
   val place : t -> window option
   (** The window, as it was when the run came there. *)
@@ -41,9 +43,10 @@ module Make (Mac : S) : sig
   val window : t -> (window, string) result
   (** The window as it is. *)
 
-  val keep_it_listed : t -> window -> unit
+  val keep_it_listed : t -> window -> bool
   (** In another space macOS tells what is in one window of an app, the one that the app
-      works in. This one is it again when a step has opened another one there. *)
+      works in. This one is it again when another one has opened there. False when its app
+      does not go back to it, as when it waits for an answer in the other one. *)
 
   val aim : t -> unchanged:int list -> (Aim.Make(Mac).t, string) result
 

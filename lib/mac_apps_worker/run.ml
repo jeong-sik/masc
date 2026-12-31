@@ -146,11 +146,14 @@ module Make (Mac : S) = struct
 
   let wait_for_text run ~text ~most =
     let holds (item : Mac.element Tree.item) = Words.(contains item.told.name text || contains item.told.value text) in
-    Result.iter (Session_of.keep_it_listed run.session) (window run);
+    let keep_it_listed = Session_of.keep_it_listed run.session in
+    let goes_back = ref (Result.fold (window run) ~ok:keep_it_listed ~error:(Fun.const false)) in
     let unread = ref None in
     let look () = match window run with
       | Error why -> Some (Error why)
       | Ok window ->
+        (* The app can open another one meanwhile. Somebody who goes to one of theirs keeps the keyboard there. *)
+        if !goes_back && Mac.app_in_front () <> Some window.pid then goes_back := keep_it_listed window;
         match Looks_of.elements_of run.shared window with
         | Error why -> unread := Some why; None
         | Ok (seen : Mac.element Tree.seen) ->
@@ -201,7 +204,7 @@ module Make (Mac : S) = struct
   (* A step goes by what the app tells of these elements. *)
   let catch_up run elements =
     let tell (window : window) =
-      Session_of.keep_it_listed run.session window;
+      let (_ : bool) = Session_of.keep_it_listed run.session window in
       let element number = Option.map fst (Desk_of.find run.desk ~pid:window.pid number) in
       Pages_of.catch_up run.shared.pages run.shared.clock window (List.filter_map element elements) in
     Result.iter tell (window run)

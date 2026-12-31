@@ -601,6 +601,7 @@ def somebody_is_in_the_other_window_of_the_app(s: Stage) -> None:
     """The run works in the one behind it, which fills the screen the second time."""
     look = s.look()
     save, name = look.number('button "Save"'), look.number('text field "Name"')
+    sheet = look.number('button "Sheet…"')
     second = s.run(click(look.number('button "Second…"')), step("waitForWindow"))
     detail = second.number('text field "Detail"')
 
@@ -626,7 +627,13 @@ def somebody_is_in_the_other_window_of_the_app(s: Stage) -> None:
                 s.expect(s.texts().get("Name") == run, f"{run}: a field is filled in", s.texts())
                 they_type(f"after {run}")
                 s.expect(s.cover.shows(), "in the space that they were in", s.cover.rows("its space shows"))
-        s.expect(s.target.names("pressed") == ["Save"] * 4, "every press has arrived", s.target.names("pressed"))
+            opened = s.run(click(sheet), step("waitForWindow"))
+            s.went_well(opened)
+            they_type(f"after a run {where} that leaves a sheet open")
+            s.expect(s.cover.shows(), "in the space that they were in", s.cover.rows("its space shows"))
+            s.went_well(s.run(click(opened.number('button "Send"'))))
+        pressed = s.target.names("pressed")
+        s.expect(pressed == ["Save", "Save", "Send"] * 2, "every press has arrived", pressed)
     finally:
         put_up_cover(s.cover)
 
@@ -707,6 +714,28 @@ def a_run_in_front_keeps_the_screen(s: Stage) -> None:
     s.went_well(s.worker.finish(bob))
     moves = [row["what"] for row in s.cover.rows("came to the front", "went to the back")]
     s.expect(moves == ["went to the back", "came to the front"], "and stays there", moves)
+
+
+def whoever_takes_the_screen_back_keeps_it(s: Stage) -> None:
+    """In the app that they were in before the run, which is still at work."""
+    save = s.look().number('button "Save"')
+    before, theirs = pointer(), Spot(77, 77)
+    s.target.forget()
+    s.cover.forget()
+    steps = [step("waitForTimeout", milliseconds=6000), click(save)]
+    call = s.worker.begin("mac_run", {"window": s.window, "front": True, "steps": steps}, "ada")
+    s.expect(wait_for(lambda: not s.cover.is_in_front()), "the run is in front", s.cover.rows())
+    time.sleep(1)
+    type_by_hand(KEY_X)
+    put_up_cover(s.cover)
+    put_pointer(theirs)
+    ran = s.worker.finish(call)
+    s.expect("no longer in front" in str(ran.failure), "the run stops", ran.words)
+    s.expect(not s.target.names("pressed"), "and presses nothing", s.target.rows("pressed"))
+    s.expect(pointer() == theirs, "their cursor stays", pointer())
+    put_pointer(before)
+    moves = [row["what"] for row in s.cover.rows("came to the front", "went to the back")]
+    s.expect(moves == ["went to the back", "came to the front"], "and so does their app", moves)
 
 
 def hover_over_all(s: Stage, name: str, window: int) -> list[str]:
@@ -1153,7 +1182,7 @@ SCENARIOS: tuple[Scenario, ...] = (
     an_app_on_the_desktop_is_used_from_one_that_fills_the_screen, an_app_has_windows_in_two_spaces,
     somebody_is_in_the_other_window_of_the_app,
     keys_by_hand_go_to_the_app_in_front, an_app_hears_when_nobody_uses_it_any_more, a_run_in_front_does_it_by_hand,
-    a_run_in_front_keeps_the_screen, the_pointer_comes_to_what_is_listed,
+    a_run_in_front_keeps_the_screen, whoever_takes_the_screen_back_keeps_it, the_pointer_comes_to_what_is_listed,
     what_is_beyond_the_screen_is_pressed_or_refused, a_french_keyboard_changes_nothing,
     a_korean_keyboard_changes_nothing, nor_does_it_in_front, keepers_take_turns_in_an_app,
     a_run_that_is_called_off_lets_go, text_edit_saves_a_file, a_panel_saves_a_file, files_of_one_name_are_told_apart,

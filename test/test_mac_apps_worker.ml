@@ -543,12 +543,16 @@ let whoever_works_in_front_has_their_window_on_top_again () =
   check int "what lay over it before is left there" 1 (on_top ())
 
 let somebody_in_the_same_app_has_the_keyboard_again () =
-  let module S = Scene () in
-  let (_ : element) = S.Mac.window S.notes ~number:2 ~title:"Recipes" { S.frame with left = 300. } [] in
-  S.Mac.bring_up 10;
-  went_well (S.run [ click (there (10., 10.)) ]);
-  check int "the press has reached the window" 2 (List.length (S.pointer ()));
-  check (option int) "and theirs has the keyboard afterwards" (Some 2) S.notes.main
+  List.iter (fun leaves_a_sheet ->
+      let module S = Scene () in
+      let (_ : element) = S.Mac.window S.notes ~number:2 ~title:"Recipes" { S.frame with left = 300. } [] in
+      S.Mac.bring_up 10;
+      let place = { left = 300.; top = 220.; wide = 400.; high = 300. } in
+      S.Mac.on_press := (fun _ ->
+          if leaves_a_sheet then add S.window (S.Mac.window S.notes ~number:3 ~role:"AXSheet" place []));
+      went_well (S.run [ click (there (10., 10.)) ]);
+      check int "the press has reached the window" 2 (List.length (S.pointer ()));
+      check (option int) "and theirs has the keyboard afterwards" (Some 2) S.notes.main) [ false; true ]
 
 let somebody_in_the_same_app_has_their_window_in_front_again () =
   List.iter (fun is_elsewhere ->
@@ -816,14 +820,21 @@ let what_lies_over_a_thing_in_another_space_has_to_be_known () =
   let by_number = [ on (number_of told "button \"Link\"") ] and by_place = there (place_of told "button \"Link\"") in
   let run ?front step = S.run ?front ~window:(Some 200) [ step ] in
   set inbox "AXChildren" (elements (link :: List.init 20_000 (fun _ -> S.label "Rye" (at 500. 500. 40. 20.))));
-  let presses = List.concat_map (fun where ->
-      [ click where ~more:[ "count", `Int 2 ];
-        step "drag" [ "from", `Assoc where; "to", `Assoc (there (300., 300.)) ] ]) [ by_number; by_place ] in
-  List.iter (fun press -> stops_at 0 (run press)) presses;
+  let presses where =
+    [ click where ~more:[ "count", `Int 2 ];
+      step "drag" [ "from", `Assoc where; "to", `Assoc (there (300., 300.)) ] ] in
+  let scroll where = step "scroll" (("down", `Int 300) :: where) in
+  List.iter (fun press -> stops_at 0 (run press)) (presses by_number);
   S.nothing_is_sent ();
-  List.iter (fun where -> went_well (run (step "scroll" (("down", `Int 300) :: where)))) [ by_number; by_place ];
-  check int "a wheel goes there all the same" 2 (List.length (S.Mac.input ()));
-  List.iter (fun press -> went_well (run ~front:true press)) presses
+  List.iter (fun press -> went_well (run ~front:true press)) (presses by_number @ presses by_place);
+  List.iter (fun use -> went_well (run use)) (scroll by_number :: scroll by_place :: presses by_place);
+  (* A popover takes what comes to its place, and nobody has read that there is one. *)
+  let place = { left = 280.; top = 240.; wide = 100.; high = 60. } in
+  add inbox (S.Mac.window S.mail ~number:201 ~role:"AXPopover" place []);
+  S.Mac.goes_to_another_space 201;
+  let sent = List.length (S.Mac.input ()) in
+  List.iter (fun use -> stops_at 0 (run use)) (scroll by_place :: presses by_place);
+  check int "nothing goes there" sent (List.length (S.Mac.input ()))
 
 (* macOS lists only that one then. *)
 let a_window_in_another_space_is_known_when_another_one_has_opened () =
@@ -831,14 +842,14 @@ let a_window_in_another_space_is_known_when_another_one_has_opened () =
   let answer = S.button "Answer" (at 110. 210. 60. 24.) and delete = S.button "Delete" (at 150. 240. 40. 40.) in
   let save = S.button ~by_app:false "Save" (at 120. 250. 100. 20.) in
   let link = S.button ~by_app:false "Link" (at 300. 250. 60. 20.) in
-  let (_ : element) = S.Mac.window S.mail ~number:200 ~title:"Inbox" S.frame [ answer; delete; save; link ] in
+  let inbox = S.Mac.window S.mail ~number:200 ~title:"Inbox" S.frame [ answer; delete; save; link ] in
   S.Mac.goes_to_another_space 200;
   let opened = ref 200 in
-  answer.does <- [ "AXPress", (fun () ->
-      incr opened;
-      let (_ : element) = S.Mac.window S.mail ~number:!opened ~title:"Re: Rye" S.frame [] in
-      S.Mac.goes_to_another_space !opened;
-      Ok ()) ];
+  let open_another () =
+    incr opened;
+    let (_ : element) = S.Mac.window S.mail ~number:!opened ~title:"Re: Rye" S.frame [] in
+    S.Mac.goes_to_another_space !opened in
+  answer.does <- [ "AXPress", (fun () -> open_another (); Ok ()) ];
   let told = S.look 200 in
   let on_ called = on (number_of told ("button \"" ^ called ^ "\"")) in
   let after_that step = S.run ~window:(Some 200) [ click [ on_ "Answer" ]; step ] in
@@ -846,7 +857,24 @@ let a_window_in_another_space_is_known_when_another_one_has_opened () =
   stops_at 1 (after_that (press_twice "Save"));
   S.nothing_is_sent ();
   went_well (after_that (press_twice "Link"));
-  went_well (after_that (step "waitForText" [ "text", `String "Link" ]))
+  went_well (after_that (step "waitForText" [ "text", `String "Link" ]));
+  S.Mac.after 1. open_another;
+  S.Mac.after 2. (fun () -> add inbox (S.label "Sent" (at 700. 250. 60. 20.)));
+  went_well (S.run ~window:(Some 200) [ step "waitForText" [ "text", `String "Sent" ] ])
+
+(* macOS lists only their window then, and the run can wait. *)
+let somebody_in_the_same_app_keeps_the_keyboard_while_a_run_waits () =
+  let module S = Scene () in
+  let (_ : element) = S.Mac.window S.notes ~number:2 ~title:"Recipes" { S.frame with left = 300. } [] in
+  S.Mac.goes_to_another_space 1;
+  S.Mac.bring_up 10;
+  let has_it = ref [] in
+  S.Mac.after 1. (fun () -> S.Mac.by_hand (); S.Mac.raise_window 2);
+  List.iter (fun later -> S.Mac.after later (fun () -> has_it := S.notes.main :: !has_it)) [ 2.; 3.; 4. ];
+  S.Mac.after 5. (fun () -> S.Mac.by_hand (); S.Mac.bring_up 7);
+  S.Mac.after 6. (fun () -> add S.window (S.label "Baked" (at 700. 250. 60. 20.)));
+  went_well (S.run [ step "waitForText" [ "text", `String "Baked" ] ]);
+  check (list (option int)) "their window has it" [ Some 2; Some 2; Some 2 ] !has_it
 
 (* What a list says is "Delete", a text without a name, a box with a mark: the same words for another thing. *)
 let what_stands_for_another_thing_by_now_is_not_pressed () =
@@ -1728,6 +1756,17 @@ let a_covered_page_that_goes_on_scrolls () =
           check int (Printf.sprintf "it stands there after %d more" down) place !P.scrolled)
         [ 300, 300; 300, P.longest_way; 300, P.longest_way; 200 - P.longest_way, 200 ]) [ false; true ]
 
+(* macOS gives the picture of its window there for one of the sheet. *)
+let a_sheet_in_another_space_scrolls () =
+  let module P = Page () in
+  P.has ~rich:false "";
+  let terms = P.button "Terms" (at 1_050. 250. 400. 300.) in
+  let place = { left = 1_050.; top = 250.; wide = 400.; high = 300. } in
+  add P.window (P.Mac.window P.chat ~number:4 ~role:"AXSheet" place [ terms ]);
+  List.iter P.Mac.goes_to_another_space [ 3; 4 ];
+  went_well (P.run [ scroll 300 ]);
+  check int "its window shows that it does" 300 !P.scrolled
+
 let a_page_with_nothing_in_view_has_come () =
   let module P = Page () in
   P.has_now P.page [ P.label "The end of the page" (at 1_100. 1_400. 200. 20.) ];
@@ -2203,19 +2242,92 @@ let a_window_goes_back_into_the_dock_with_its_app () =
   check bool ("the app does not come to the front: " ^ ran.words) true ran.refused;
   check bool "its window is where it was" true (get S.window "AXMinimized" = Flag true)
 
+(* In another app, or in another window of the one that they were in before. *)
 let whoever_takes_the_screen_keeps_it () =
-  List.iter (fun (last, ends) ->
+  List.iter (fun (window, (last, ends)) ->
+      let module S = Scene () in
+      S.open_mail ();
+      let (_ : element) = S.Mac.window S.terminal ~number:71 ~title:"logs" S.frame [] in
+      S.Mac.raise_window 70;
+      let ({ pid; _ } : window), _ = S.Mac.with_number window in
+      S.Mac.after 1. (fun () ->
+          S.Mac.by_hand ();
+          S.Mac.bring_up pid;
+          S.Mac.raise_window window;
+          S.Mac.pointer := { x = 77.; y = 77. });
+      ends (S.run ~front:true [ wait 2_000; last ]);
+      check int "nothing is clicked in what came up" 0 (List.length (S.pointer ()));
+      check int "it stays in front" pid !S.Mac.front;
+      check int "with the same window on top" window (fst (List.hd !S.Mac.shown)).number;
+      check bool "and the cursor where the person has it" true (!S.Mac.pointer = { x = 77.; y = 77. }))
+    (List.concat_map (fun window -> List.map (fun last -> window, last)
+                         [ click (there (10., 10.)), stops_at 1; wait 5_000, went_well ]) [ 200; 71 ])
+
+(* The app of the run can come up by itself later, or open a window in which the run would go on. *)
+let whoever_has_taken_the_screen_is_left_alone () =
+  let theirs = { x = 77.; y = 77. } in
+  List.iter (fun (steps, opens, ends) ->
       let module S = Scene () in
       S.open_mail ();
       S.Mac.after 1. (fun () ->
           S.Mac.by_hand ();
           S.Mac.bring_up S.mail.pid;
-          S.Mac.pointer := { x = 77.; y = 77. });
-      ends (S.run ~front:true [ wait 2_000; last ]);
-      check int "nothing is clicked in what came up" 0 (List.length (S.pointer ()));
-      check int "it stays in front" S.mail.pid !S.Mac.front;
-      check bool "with the cursor where the person has it" true (!S.Mac.pointer = { x = 77.; y = 77. }))
-    [ click (there (10., 10.)), stops_at 1; wait 5_000, went_well ]
+          S.Mac.pointer := theirs);
+      S.Mac.after 7. (fun () ->
+          if opens then ignore (S.Mac.window S.notes ~number:3 ~title:"Rye" S.frame [] : element)
+          else S.Mac.bring_up S.notes.pid);
+      ends (S.run ~front:true steps);
+      check int "the person has the app that they went to" S.mail.pid !S.Mac.front;
+      check bool "and their cursor" true (!S.Mac.pointer = theirs))
+    [ List.init 6 (fun _ -> wait 2_000), false, went_well;
+      [ step "waitForWindow" [] ], true, stops_at 0;
+      [ wait 2_000; step "waitForWindow" [] ], true, stops_at 1 ]
+
+(* Somebody used the Mac shortly before, so macOS does not tell whether they have gone to it. *)
+let a_run_in_front_goes_on_in_the_app_that_a_step_brings_up () =
+  let module S = Scene () in
+  S.open_mail ();
+  S.Mac.by_hand ();
+  S.Mac.sleep 1.;
+  S.Mac.on_press := (fun _ -> S.Mac.bring_up S.mail.pid);
+  let press = click (there (10., 10.)) in
+  went_well (S.run ~front:true [ press; step "open" [ "app", `String "Mail" ]; press ])
+
+(* What they did last before the run began was in their own app. *)
+let whoever_typed_before_a_run_in_front_has_their_cursor_again () =
+  let module S = Scene () in
+  S.Mac.by_hand ();
+  S.Mac.sleep 1.;
+  S.Mac.on_press := (fun _ -> S.Mac.bring_up 7);
+  went_well (S.run ~front:true [ click (there (10., 10.)); wait 5_000 ]);
+  check int "a link has brought their app up" 7 !S.Mac.front;
+  check bool "the cursor is where it was" true (!S.Mac.pointer = still)
+
+(* An app can take its time to open, and the screen is theirs until it is there. *)
+let whoever_goes_on_while_an_app_opens_comes_back_there () =
+  List.iter (fun (is_in_the_other_space, comes_by_itself) ->
+      let module S = Scene () in
+      let open_logs () = ignore (S.Mac.window S.terminal ~number:71 ~title:"logs" S.frame [] : element) in
+      if is_in_the_other_space then begin
+        open_logs ();
+        S.Mac.goes_to_another_space 71;
+        S.terminal.main <- Some 70
+      end;
+      S.Mac.on_disk := [ { shown_as = "Mail"; file_name = "Mail"; path = "/Applications/Mail.app" } ];
+      S.Mac.starts := (fun _ _ ->
+          S.Mac.after 1. (fun () ->
+              S.Mac.by_hand ();
+              if is_in_the_other_space then S.Mac.raise_window 71 else open_logs ());
+          S.Mac.after 2. (fun () ->
+              let over_theirs = { S.frame with left = 0.; top = 0. } in
+              let (_ : element) = S.Mac.window S.mail ~number:200 ~title:"Inbox" over_theirs [] in
+              if comes_by_itself then S.Mac.bring_up S.mail.pid);
+          S.mail.pid);
+      went_well (S.run ~front:true ~window:None [ step "open" [ "app", `String "Mail" ] ]);
+      check int "the person has their app again" 7 !S.Mac.front;
+      check (option int) "and the window that they went to" (Some 71) S.terminal.main;
+      check bool "in its space" true (fst (S.Mac.with_number 71)).on_screen)
+    [ false, false; false, true; true, false ]
 
 let what_floats_over_the_app_is_not_clicked () =
   let module S = Scene () in
@@ -2721,6 +2833,8 @@ let () =
       case "nor is a thing pressed when that is not known" what_lies_over_a_thing_in_another_space_has_to_be_known;
       case "a window there is known when another one has opened"
         a_window_in_another_space_is_known_when_another_one_has_opened;
+      case "somebody in the same app keeps the keyboard while a run waits"
+        somebody_in_the_same_app_keeps_the_keyboard_while_a_run_waits;
       case "what is in an element or around it does not lie over it" what_is_in_an_element_or_around_it_does_not_lie_over_it;
       case "only what takes a press is in the way" only_what_takes_a_press_is_in_the_way;
       case "a popover is in the way only in front" a_popover_is_in_the_way_only_in_front;
@@ -2776,6 +2890,7 @@ let () =
       case "no line break goes to an app that comes up before it" no_line_break_goes_to_an_app_that_comes_up_before_it;
       case "a page finds out what lies on top" a_page_finds_out_what_lies_on_top;
       case "a covered page that goes on scrolls" a_covered_page_that_goes_on_scrolls;
+      case "so does a sheet in another space" a_sheet_in_another_space_scrolls;
       case "a page with nothing in view has come" a_page_with_nothing_in_view_has_come;
       case "a covered page that goes on comes by itself" a_covered_page_that_goes_on_comes_by_itself;
       case "a page that has not shown comes in front" a_page_that_has_not_shown_comes_in_front;
@@ -2812,6 +2927,10 @@ let () =
       case "what a step in front brings up goes back" what_a_step_in_front_brings_up_goes_back;
       case "a window goes back into the Dock with its app" a_window_goes_back_into_the_dock_with_its_app;
       case "whoever takes the screen keeps it" whoever_takes_the_screen_keeps_it;
+      case "whoever has taken it is left alone" whoever_has_taken_the_screen_is_left_alone;
+      case "a run goes on in the app that a step brings up" a_run_in_front_goes_on_in_the_app_that_a_step_brings_up;
+      case "whoever typed before it has their cursor again" whoever_typed_before_a_run_in_front_has_their_cursor_again;
+      case "whoever goes on while an app opens comes back there" whoever_goes_on_while_an_app_opens_comes_back_there;
       case "what floats over the app is not clicked" what_floats_over_the_app_is_not_clicked;
       case "what is about to be uncovered is waited for" what_is_about_to_be_uncovered_is_waited_for;
       case "the screen goes back when the worker ends" the_screen_goes_back_when_the_worker_ends;

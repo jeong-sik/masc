@@ -233,6 +233,12 @@ module Make (Mac : S) = struct
     | Ok (seen : Mac.element Tree.seen) ->
       List.filter is_there (Tree.from_the_back seen.items), Option.map Tree.why_cut_short seen.cut
 
+  (* What hangs on a window is one of its own, and macOS says where that is, whatever the app says. *)
+  let something_hangs_there (run : t) on_screen =
+    List.exists (fun (part : window) ->
+        not part.on_screen && part.number <> run.window && Tree.holds part.frame on_screen)
+      (Windows_of.of_app run.pid).parts
+
   (* What can get a press in this window that is meant for the element. *)
   let beside window all element =
     List.find_map (fun (other : Mac.element Tree.item) ->
@@ -258,6 +264,8 @@ module Make (Mac : S) = struct
           Option.fold there ~none:window ~some:(own_window ~otherwise:window), there, None
         else
           let all, unread = all_that_is_there run ~every:false ~shown_in:run.window on_screen in
+          (* Whatever is at this place in the window itself is meant. *)
+          let unread = Option.bind unread (fun why -> if something_hangs_there run on_screen then Some why else None) in
           match List.rev all with
           | [] -> window, None, unread
           | last :: _ ->

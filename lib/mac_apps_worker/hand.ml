@@ -200,6 +200,8 @@ module Make (Mac : S) = struct
     else
       let* window = Aim_of.current run in
       let* spot = Aim_of.spot run over in
+      (* A wheel does no harm to what can lie over an element. *)
+      let* () = match over with Steps.At _ -> Aim_of.known spot | Element _ -> Ok () in
       let* () = come_to run spot [] in
       let { View.scale; frame = _ } = View.of_window run.limits window.frame in
       let points distance = Float.to_int (Float.round (Float.of_int distance /. scale)) in
@@ -210,7 +212,9 @@ module Make (Mac : S) = struct
       let+ () =
         if not (Pages_of.may_rest run.pages spot.window) then turn ~right ~down ()
         else
-          let moves = is_seen_to_move run eye spot.window (Option.bind spot.there Tree_of.text_near) in
+          (* A sheet is in the picture of its window, and in another space macOS gives that one for the sheet itself. *)
+          let shown = if spot.shown_in = run.window then window else spot.window in
+          let moves = is_seen_to_move run eye shown (Option.bind spot.there Tree_of.text_near) in
           let first_right = one_point right and first_down = one_point down in
           let* goes_on = moves (turn ~right:first_right ~down:first_down) in
           if goes_on then turn ~right:(right - first_right) ~down:(down - first_down) ()

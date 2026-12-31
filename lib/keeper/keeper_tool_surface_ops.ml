@@ -1131,6 +1131,42 @@ let not_own_operation_data
        @ beginning_fields) )
 ;;
 
+(* The rows of one turn that [select] keeps. The bounded recent tail window is
+   checked first, to avoid scanning the entire multi-MB chat JSONL on every
+   delegate completion lookup; [load_all_result] is read only when the rows
+   predate the tail window. *)
+let rows_of_turn ~base_dir ~keeper_name ~turn_ref ~select =
+  let selected messages =
+    select (Keeper_chat_store.transcript_of_messages messages ~turn_ref).assistant
+  in
+  let whole () =
+    Keeper_chat_store.load_all_result ~base_dir ~keeper_name |> Result.map selected
+  in
+  match Keeper_chat_store.load_result ~base_dir ~keeper_name with
+  | Error _ -> whole ()
+  | Ok tail_messages ->
+    (match selected tail_messages with
+     | [] -> whole ()
+     | _ :: _ as rows -> Ok rows)
+;;
+
+(* Why the turn answered nothing, as its failure row records it. The operation
+   keeps only [Turn_exception] for every such turn. [None] when the row names no
+   kind or cannot be read. *)
+let request_failure_kind ~base_dir ~keeper_name ~delivery_key ~outcome_ref =
+  Executor_pool_ref.submit_or_inline ~name:__FUNCTION__ (fun () ->
+    match Ids.Turn_ref.of_string outcome_ref with
+    | None -> None
+    | Some turn_ref ->
+      (match
+         rows_of_turn ~base_dir ~keeper_name ~turn_ref
+           ~select:(Keeper_delegate_own_operation.request_failures ~delivery_key)
+       with
+       | Error _ -> None
+       | Ok rows ->
+         List.find_map (fun (row : Keeper_chat_store.chat_message) -> row.failure_kind) rows))
+;;
+
 let completed_delegate_reply ~base_dir ~keeper_name ~delivery_key ~outcome_ref =
   Executor_pool_ref.submit_or_inline ~name:__FUNCTION__ (fun () ->
   let unavailable reason =
@@ -1139,40 +1175,23 @@ let completed_delegate_reply ~base_dir ~keeper_name ~delivery_key ~outcome_ref =
   match Ids.Turn_ref.of_string outcome_ref with
   | None -> unavailable "invalid_outcome_ref"
   | Some turn_ref ->
-    let replies_of_messages messages =
-      let transcript = Keeper_chat_store.transcript_of_messages messages ~turn_ref in
-      Keeper_delegate_own_operation.terminal_replies ~delivery_key transcript.assistant
-      |> List.map (fun (message : Keeper_chat_store.chat_message) ->
-        `Assoc [ "message_id", `String message.id
-               ; "text", `String message.content
-               ; "blocks", (match message.blocks with
-                   | None -> `Null
-                   | Some blocks -> Keeper_chat_blocks.blocks_to_yojson blocks) ])
+    let reply_json (message : Keeper_chat_store.chat_message) =
+      `Assoc [ "message_id", `String message.id
+             ; "text", `String message.content
+             ; "blocks", (match message.blocks with
+                 | None -> `Null
+                 | Some blocks -> Keeper_chat_blocks.blocks_to_yojson blocks) ]
     in
-    (* Check the bounded recent tail window first to avoid scanning the entire
-       multi-MB chat JSONL on every delegate completion lookup; only fall back
-       to [load_all_result] when the delegate reply predates the tail window. *)
-    let replies_result =
-      match Keeper_chat_store.load_result ~base_dir ~keeper_name with
-      | Ok tail_messages ->
-        (match replies_of_messages tail_messages with
-         | _ :: _ as replies -> Ok replies
-         | [] ->
-           Keeper_chat_store.load_all_result ~base_dir ~keeper_name
-           |> Result.map replies_of_messages)
-      | Error _ ->
-        Keeper_chat_store.load_all_result ~base_dir ~keeper_name
-        |> Result.map replies_of_messages
-    in
-    (match replies_result with
+    (match
+       rows_of_turn ~base_dir ~keeper_name ~turn_ref
+         ~select:(Keeper_delegate_own_operation.terminal_replies ~delivery_key)
+     with
      | Error _ -> unavailable "chat_store_unavailable"
-     | Ok replies ->
-       match replies with
-       | [] -> unavailable "reply_not_found"
-       | _ ->
-         `Assoc [ "status", `String "available"
-                ; "turn_ref", `String (Ids.Turn_ref.to_string turn_ref)
-                ; "replies", `List replies ]))
+     | Ok [] -> unavailable "reply_not_found"
+     | Ok (_ :: _ as replies) ->
+       `Assoc [ "status", `String "available"
+              ; "turn_ref", `String (Ids.Turn_ref.to_string turn_ref)
+              ; "replies", `List (List.map reply_json replies) ]))
 ;;
 
 let keeper_completion_wake_notice =
@@ -1289,11 +1308,26 @@ let delegate_status_read ~(config : Workspace.config) ~caller (keeper_name, oper
          (* A failed reply and a failed effect are different facts. The
             notice comes only from the recorded issue. In particular, a
             provider diagnostic cannot create or suppress this warning. *)
-         Ok
-           (match failure.issue with
-            | Some ((Connector_laws.Check_effect | Already_done) as issue) ->
-              `Assoc (("effect_notice", `String (Connector_notice.message issue)) :: fields)
-            | Some (Explain _) | None -> operation_json)
+         let notice =
+           match failure.issue with
+           | Some ((Connector_laws.Check_effect | Already_done) as issue) ->
+             [ "effect_notice", `String (Connector_notice.message issue) ]
+           | Some (Explain _) | None -> []
+         in
+         let request_failure =
+           match
+             failure.outcome_ref, Keeper_delegate_own_operation.reply_delivery_key operation
+           with
+           | Some outcome_ref, Some delivery_key ->
+             request_failure_kind ~base_dir:config.base_path ~keeper_name ~delivery_key
+               ~outcome_ref
+             |> Option.map (fun kind ->
+               ( "request_failure_kind"
+               , `String (Keeper_request_failure.Failure_kind.to_wire kind) ))
+             |> Option.to_list
+           | None, _ | _, None -> []
+         in
+         Ok (`Assoc (notice @ fields @ request_failure))
        | ( Keeper_owner.Chat_operation.Queued
          | Keeper_owner.Chat_operation.Running _
          | Keeper_owner.Chat_operation.Cancelled _ ), _ -> Ok operation_json

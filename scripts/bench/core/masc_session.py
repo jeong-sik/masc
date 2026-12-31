@@ -415,7 +415,7 @@ class KeeperTurnResult:
     keeper_name: str
     operation_id: str | None
     # "ok" | "no_answer" | "timeout" | "provider_error" | "transport_error"
-    # "no_answer": the turn succeeded and the server stored no text for it, as after a turn of tool calls only.
+    # "no_answer": the turn ended without text, as after a turn of tool calls only.
     status: str
     reply_text: str
     duration_ms: int
@@ -784,6 +784,7 @@ class IsolatedMascServer:
                     encoding="utf-8",
                 )
 
+            self._refuse_if_stopping()
             subprocess.run(
                 [str(self.binary_path), "login", "--base-path", str(self.base_path), "--port", str(self.port)],
                 env=env,
@@ -796,6 +797,7 @@ class IsolatedMascServer:
             if not self._session_cookie:
                 raise RuntimeError(f"Empty local-operator session file: {session_file}")
 
+            self._refuse_if_stopping()
             with self.server_log.open("wb") as log_fh:
                 self._proc = subprocess.Popen(
                     [str(self.binary_path), "--port", str(self.port), "--base-path", str(self.base_path)],
@@ -803,6 +805,8 @@ class IsolatedMascServer:
                     stdout=log_fh,
                     stderr=subprocess.STDOUT,
                 )
+            # stop() either found the process above or set the flag before this line.
+            self._refuse_if_stopping()
 
             self._wait_until_ready_and_authenticated(ready_timeout_sec=ready_timeout_sec)
             self._mcp_initialize()
@@ -811,6 +815,11 @@ class IsolatedMascServer:
         except BaseException:
             self.stop(cleanup_work_dir=True)
             raise
+
+    def _refuse_if_stopping(self) -> None:
+        """End a start() that stop() overtook in another thread; the caller removes what start() made."""
+        if self._stopping.is_set():
+            raise RuntimeError("the MASC server was stopped while it was starting")
 
     def _read_binary_commit(self) -> str | None:
         """Ask the server for its build stamp. The checkout's HEAD says nothing about MASC_BENCH_BINARY."""
@@ -1152,13 +1161,14 @@ class IsolatedMascServer:
 
         detail_parts = [
             str(final_status.get(k))
-            for k in ("state", "failure_kind", "failure_detail")
+            for k in ("state", "failure_kind", "request_failure_kind", "failure_detail")
             if final_status.get(k)
         ]
         return KeeperTurnResult(
             keeper_name=keeper_name,
             operation_id=operation_id,
-            status="provider_error",
+            # The server fails a turn that ends without a word, and names it apart from other failures.
+            status="no_answer" if final_status.get("request_failure_kind") == "no_visible_reply" else "provider_error",
             reply_text="",
             duration_ms=duration_ms,
             input_tokens=usage_in,
@@ -1331,7 +1341,9 @@ class IsolatedMascServer:
                 finally:
                     self._release_port_reservation()
         if auth_err is not None:
-            raise auth_err from capture_err
+            if capture_err is not None:
+                raise auth_err from capture_err
+            raise auth_err  # keeps the failure that led here, such as that of start(), in the traceback
         if capture_err is not None:
             raise capture_err
 

@@ -256,27 +256,46 @@
 }
 
 :is(.kp-chat-main, .kp-chat-sample)[data-illustration="cloud"] {
-  --chat-corner: 1.25rem;
+  --chat-corner: var(--radius-xl);
   --chat-trim: var(--focus);
-  --chat-rule: linear-gradient(90deg, var(--focus) 0 28%, var(--line-1) 28% 100%);
-  --chat-depth: 0 1px 2px oklch(0.25 0.02 256 / 0.08);
+  --chat-rule: none;
+  --chat-depth: none;
+}
+
+.kp-chat-main[data-illustration="cloud"] .kp-msg[data-role="assistant"] {
+  background-image: none;
+  border-color: var(--line-quiet);
+  box-shadow: none;
 }
 
 .kp-chat-main[data-illustration="cloud"] .kp-msg[data-role="user"] {
-  --card-fill: color-mix(in oklab, var(--focus) 12%, var(--bg-1));
-  border-color: color-mix(in oklab, var(--focus) 24%, var(--line-1));
+  --card-fill: color-mix(in oklab, var(--focus) 10%, var(--bg-1));
+  border-color: transparent;
+  box-shadow: none;
 }
 
 :is(.kp-chat-main, .kp-chat-sample)[data-illustration="carbon"] {
-  --chat-corner: 1.25rem;
+  --chat-corner: var(--radius-xl);
   --chat-trim: var(--focus);
-  --chat-rule: linear-gradient(90deg, var(--focus) 0 28%, var(--line-1) 28% 100%);
-  --chat-depth: 0 1px 2px oklch(0.08 0.005 260 / 0.36);
+  --chat-rule: none;
+  --chat-depth: none;
+}
+
+.kp-chat-main[data-illustration="carbon"] .kp-msg[data-role="assistant"] {
+  background-image: none;
+  border-color: var(--line-quiet);
+  box-shadow: none;
 }
 
 .kp-chat-main[data-illustration="carbon"] .kp-msg[data-role="user"] {
-  --card-fill: color-mix(in oklab, var(--focus) 14%, var(--bg-1));
-  border-color: color-mix(in oklab, var(--focus) 28%, var(--line-1));
+  --card-fill: color-mix(in oklab, var(--focus) 13%, var(--bg-2));
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.kp-chat-main:is([data-illustration="cloud"], [data-illustration="carbon"]) :is(.kp-composer, .kp-ma-composer) .kp-textarea:not(:focus) {
+  border-color: var(--input-edge-border);
+  border-radius: var(--radius-lg);
 }
 
 .kp-chat-pick-intro {
@@ -397,14 +416,46 @@
   border-color: var(--chat-stitch);
 }
 
+.kp-chat-main:is([data-illustration="cloud"], [data-illustration="carbon"]) .kp-chat-jump {
+  border-color: var(--line-quiet);
+}
+
 .kp-chat-main [data-chat-landmark] {
-  outline: 2px solid var(--chat-stitch, var(--focus));
-  outline-offset: 1px;
   scroll-margin-block: var(--sp-3);
 }
 
+.kp-chat-main [data-chat-landmark]:not(:focus-visible) {
+  outline: 1px solid color-mix(in oklab, var(--chat-stitch, var(--focus)) 44%, var(--line-1));
+  outline-offset: -1px;
+}
+
+.kp-chat-main:is([data-illustration="cloud"], [data-illustration="carbon"]) [data-chat-landmark]:not(:focus-visible) {
+  outline: 1px solid color-mix(in oklab, var(--focus) 24%, var(--line-quiet));
+  outline-offset: -1px;
+}
+
+:root[data-contrast="high"] .kp-chat-main [data-chat-landmark]:not(:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: -1px;
+}
+
+@media (prefers-contrast: more) {
+  :root:not([data-contrast="normal"]) .kp-chat-main [data-chat-landmark]:not(:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: -1px;
+  }
+}
+
 .kp-chat-main [data-chat-landmark]:focus-visible {
-  outline-color: var(--focus);
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  :root .kp-chat-main:is([data-illustration], :not([data-illustration])) [data-chat-landmark]:not(:focus-visible) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }
 
 @media (prefers-reduced-transparency: reduce), print {

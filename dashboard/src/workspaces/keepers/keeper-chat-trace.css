@@ -79,7 +79,7 @@
   padding: var(--sp-3);
   border: 1px solid var(--line-quiet);
   border-radius: var(--card-radius);
-  box-shadow: var(--shadow-1), inset var(--card-accent-w) 0 0 0 var(--brass-border);
+  box-shadow: inset var(--card-accent-w) 0 0 0 var(--brass-border);
   --card-fill: var(--card-bg);
   --subbar-underlay: transparent;
   background: var(--card-fill);

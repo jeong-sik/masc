@@ -1067,13 +1067,19 @@ function decodeMemoryOsSnapshot(raw: unknown): MemoryOsTurnRecordSnapshot | null
   const currentById = new Map(
     (factItems ?? []).map(fact => [fact.memory_id, fact] as const),
   )
+  const addedIds = new Set((added ?? []).map(fact => fact.memory_id))
   const addedAreExactCurrent = (added ?? []).every(fact => {
     const current = currentById.get(fact.memory_id)
     return current !== undefined && memoryOsFactPayloadEqual(fact, current)
   })
-  const removedAreNotExactCurrent = (removed ?? []).every(fact => {
+  // OCaml [compute_change] compares full persisted rows including [last_seen]
+  // and [origin], while [memory_os_fact_json] omits those fields. A re-observed
+  // fact whose [last_seen] refreshed therefore lands in both [added] and
+  // [removed] with identical projected fields; only a retained fact (still
+  // current and absent from [added]) is impossible in [removed].
+  const removedAreNotRetainedCurrent = (removed ?? []).every(fact => {
     const current = currentById.get(fact.memory_id)
-    return current === undefined || !memoryOsFactPayloadEqual(fact, current)
+    return current === undefined || addedIds.has(fact.memory_id)
   })
   const supportClosure = memoryOsSupportClosure(factItems ?? [])
   const invalidationsAreExact = (invalidated ?? []).every(invalidation => {
@@ -1105,7 +1111,7 @@ function decodeMemoryOsSnapshot(raw: unknown): MemoryOsTurnRecordSnapshot | null
     || retained === null
     || retained + added.length !== facts.shown
     || !addedAreExactCurrent
-    || !removedAreNotExactCurrent
+    || !removedAreNotRetainedCurrent
     || new Set(added.map(fact => fact.memory_id)).size !== added.length
     || new Set(removed.map(fact => fact.memory_id)).size !== removed.length
     || new Set(invalidated.map(item => item.fact.memory_id)).size !== invalidated.length

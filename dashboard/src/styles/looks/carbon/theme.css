@@ -79,7 +79,7 @@
     oklch(0.865 0.148 86 / 0.90) 18% 24%,
     oklch(0.745 0.145 148 / 0.86) 24% 30%,
     var(--line-1) 30% 100%);
-  --look-shadow: 0 1px 2px oklch(0.08 0.005 260 / 0.36), 0 1px 3px 1px oklch(0.08 0.005 260 / 0.24), inset 0 1px 0 oklch(0.92 0.006 260 / 0.04);
+  --look-shadow: 0 1px 2px oklch(0.08 0.005 260 / 0.28);
 }
 
 /* Soft tonal fills for inputs and selects on dark sheets (outranks
@@ -238,6 +238,20 @@
 :where(:root[data-dashboard-look="carbon"]) .ap-seg-btn[aria-checked="true"]:where(:not(:focus-visible)),
 :where(:root[data-dashboard-look="carbon"]) .ap-viewbtn.on:where(:not(:focus-visible)) {
   box-shadow: none;
+}
+
+:root[data-dashboard-look="carbon"]:not([data-contrast="high"]) .kp-companion button.kp-kv-box:not(.is-selected) {
+  border-color: transparent;
+}
+
+:root[data-dashboard-look="carbon"]:not([data-contrast="high"]) .kp-companion button.kp-kv-box:not(.is-selected):hover:not(:disabled) {
+  border-color: var(--line-quiet);
+}
+
+@media (prefers-contrast: more) {
+  :root[data-dashboard-look="carbon"]:not([data-contrast="normal"]) .kp-companion button.kp-kv-box:not(.is-selected) {
+    border-color: var(--line-2);
+  }
 }
 
 :root[data-dashboard-look="carbon"] :is(.ap-popover, .pm-popover) {

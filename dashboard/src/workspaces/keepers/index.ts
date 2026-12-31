@@ -35,7 +35,7 @@ import {
 import { extractObserverTopics, keeperRosterSources, markViewSynced, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { resourceCache, type Observed } from '../../core/resource-cache'
 import { createPreloadableLazy } from '../../lib/lazy-component'
-import { isKeeperTimeline, keeperScreenCopy, keeperSegmentOf, parseKeeperEntityTab, type KeeperEntityTab } from '../../routes/router'
+import { isKeeperTimeline, keeperScreenCopy, keeperSegmentOf, navigate, parseKeeperEntityTab, type KeeperEntityTab } from '../../routes/router'
 import { isMobileViewport, pushShellToast } from '../../shell/shell-state'
 import { registerSubroutePreloader } from '../subroute-preloaders'
 import type { WorkspaceViewProps } from '../types'
@@ -533,22 +533,25 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     clearPins: clearSplitWallPinsState,
   } = splitWall
   const routeWall = !props.entityId && route.query.view === SPLIT_WALL_VIEW
+  const [localWallOpen, setLocalWallOpen] = useState(routeWall)
   const wallRouteSig = `${route.path}\0${props.entityId ?? ''}\0${props.entityTab ?? ''}\0${route.query.view ?? ''}\0${route.query.scope ?? ''}`
   const prevWallRouteSigRef = useRef(wallRouteSig)
   useEffect(() => {
     if (prevWallRouteSigRef.current === wallRouteSig) return
     prevWallRouteSigRef.current = wallRouteSig
+    setLocalWallOpen(routeWall)
     setSplitWallActiveState(routeWall)
   }, [wallRouteSig, routeWall, setSplitWallActiveState])
   useEffect(() => {
     if (routeWall && splitWall.state.pinned.length < SPLIT_WALL_MIN_PINS && listing.kind === 'value') {
-      props.onNavigate(ROUTE.keepers)
+      setLocalWallOpen(false)
+      navigate(ROUTE.keepers, { replace: true })
     }
-  }, [routeWall, splitWall.state.pinned.length, listing.kind, props])
+  }, [routeWall, splitWall.state.pinned.length, listing.kind])
   const splitWallActive =
     !props.entityId
     && splitWall.state.pinned.length >= SPLIT_WALL_MIN_PINS
-    && (routeWall || splitWall.state.active)
+    && (routeWall || localWallOpen)
 
   /** The Keeper on display while none is chosen: the first of the list at that time. It stays while the list changes. */
   const [unchosenName, setUnchosenName] = useState<string | null>(null)
@@ -597,6 +600,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
 
   const handleSelectKeeper = useCallback(
     (name: string) => {
+      setLocalWallOpen(false)
       setSplitWallActiveState(false)
       setLocalSelectedName(name)
       props.onNavigate(keeperPath(name, activeTab))
@@ -613,9 +617,11 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
         return
       }
       if (outcome === 'pinned' && prevCount < SPLIT_WALL_MIN_PINS && prevCount + 1 >= SPLIT_WALL_MIN_PINS) {
+        setLocalWallOpen(true)
         props.onNavigate(SPLIT_WALL_PATH)
-      } else if (outcome === 'unpinned' && prevCount - 1 < SPLIT_WALL_MIN_PINS && routeWall) {
-        props.onNavigate(ROUTE.keepers)
+      } else if (outcome === 'unpinned' && prevCount - 1 < SPLIT_WALL_MIN_PINS) {
+        setLocalWallOpen(false)
+        if (routeWall) navigate(ROUTE.keepers, { replace: true })
       }
     },
     [splitWall.state.pinned.length, toggleSplitWallPin, props, routeWall],
@@ -625,35 +631,41 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     (name: string) => {
       const remaining = splitWall.state.pinned.filter((item) => item !== name).length
       unpinSplitWallKeeper(name)
-      if (remaining < SPLIT_WALL_MIN_PINS && routeWall) {
-        props.onNavigate(ROUTE.keepers)
+      if (remaining < SPLIT_WALL_MIN_PINS) {
+        setLocalWallOpen(false)
+        if (routeWall) navigate(ROUTE.keepers, { replace: true })
       }
     },
-    [splitWall.state.pinned, unpinSplitWallKeeper, routeWall, props],
+    [splitWall.state.pinned, unpinSplitWallKeeper, routeWall],
   )
 
   const handleToggleSplitWall = useCallback(() => {
     if (splitWallActive) {
+      setLocalWallOpen(false)
       setSplitWallActiveState(false)
       if (routeWall) props.onNavigate(ROUTE.keepers)
     } else if (splitWall.state.pinned.length >= SPLIT_WALL_MIN_PINS) {
+      setLocalWallOpen(true)
       setSplitWallActiveState(true)
       props.onNavigate(SPLIT_WALL_PATH)
     }
   }, [splitWallActive, setSplitWallActiveState, routeWall, props, splitWall.state.pinned.length])
 
   const handleExitSplitWall = useCallback(() => {
+    setLocalWallOpen(false)
     setSplitWallActiveState(false)
     if (routeWall) props.onNavigate(ROUTE.keepers)
   }, [setSplitWallActiveState, routeWall, props])
 
   const handleClearPinnedKeepers = useCallback(() => {
+    setLocalWallOpen(false)
     clearSplitWallPinsState()
-    if (routeWall) props.onNavigate(ROUTE.keepers)
-  }, [clearSplitWallPinsState, routeWall, props])
+    if (routeWall) navigate(ROUTE.keepers, { replace: true })
+  }, [clearSplitWallPinsState, routeWall])
 
   const handleOpenFullChatFromWall = useCallback(
     (name: string) => {
+      setLocalWallOpen(false)
       setSplitWallActiveState(false)
       setLocalSelectedName(name)
       props.onNavigate(keeperPath(name, 'chat'))
@@ -677,6 +689,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
 
   const handleCreatedKeeper = useCallback(
     (name: string) => {
+      setLocalWallOpen(false)
       setSplitWallActiveState(false)
       setLocalSelectedName(name)
       void refreshRoster('manual')

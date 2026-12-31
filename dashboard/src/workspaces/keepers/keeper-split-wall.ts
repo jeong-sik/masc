@@ -27,6 +27,7 @@ import {
   type SyntheticEvent,
 } from 'react'
 import { useComputed, type ReadonlySignal } from '@preact/signals-react'
+import type { ComposerAttachmentItem } from '../../components/attachments'
 import { isKeeperPathResting, KEEPER_RETRYING_LABEL } from '../../api/keeper-diagnostics'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { useToggleToolbar } from '../../components/primitives/use-manual-tabs'
@@ -146,6 +147,8 @@ export function resolveSplitWallSubmitMode(params: {
   return { kind: 'send', mode: { kind: 'queue' } }
 }
 
+const NO_ATTACHMENTS: readonly ComposerAttachmentItem[] = Object.freeze([])
+
 interface TileFeedback {
   readonly tone: 'ok' | 'warn' | 'bad'
   readonly text: string
@@ -217,6 +220,8 @@ export function SplitWallTile(props: SplitWallTileProps) {
   const draftScope = canOperateChat ? keeperChatDraftScope(liveKeeper, session, epoch) : null
   const chatDraft = draftScope !== null ? keeperChatDraft(draftScope) : null
   const draft = chatDraft ? chatDraft.text.value : ''
+  const draftAttachments = chatDraft ? chatDraft.attachments.value : NO_ATTACHMENTS
+  const hasDraftAttachments = draftAttachments.length > 0
 
   const [sending, setSending] = useState(false)
   const [interrupting, setInterrupting] = useState(false)
@@ -226,7 +231,9 @@ export function SplitWallTile(props: SplitWallTileProps) {
   const sendingRef = useRef(false)
   const interruptingRef = useRef(false)
   const mountedRef = useRef(true)
-  const submitAbortRef = useRef<AbortController | null>(null)
+  // Cancels only pre-dispatch steer reads (before POST); once `enqueueKeeperChat`
+  // is dispatched, leaving the tile must let the send settle and clean `activeDraft`.
+  const preDispatchAbortRef = useRef<AbortController | null>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const approvalsRef = useRef<KeeperChatApprovalsHandle | null>(null)
 
@@ -234,8 +241,8 @@ export function SplitWallTile(props: SplitWallTileProps) {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
-      submitAbortRef.current?.abort('tile_unmounted')
-      submitAbortRef.current = null
+      preDispatchAbortRef.current?.abort('tile_unmounted')
+      preDispatchAbortRef.current = null
     }
   }, [])
 
@@ -243,8 +250,8 @@ export function SplitWallTile(props: SplitWallTileProps) {
     setLocalControlToken(null)
     setFeedback(null)
     return () => {
-      submitAbortRef.current?.abort('session_epoch_changed')
-      submitAbortRef.current = null
+      preDispatchAbortRef.current?.abort('session_epoch_changed')
+      preDispatchAbortRef.current = null
     }
   }, [epoch, name])
 
@@ -342,13 +349,23 @@ export function SplitWallTile(props: SplitWallTileProps) {
     }
     const activeDraft = chatDraft
     const submittedText = activeDraft.text.peek()
+    const submittedAttachments = activeDraft.attachments.peek()
     const trimmed = submittedText.trim()
     if (trimmed === '') return
+
+    // Never strip attachments from the shared chat draft or record unsent files in `returned`.
+    if (submittedAttachments.length > 0) {
+      setFeedback({
+        tone: 'warn',
+        text: '첨부 파일이 있는 초안은 「전체 채팅 열기」에서 확인 후 보내세요.',
+      })
+      return
+    }
 
     const approvalCmd = parseApprovalCommand(trimmed)
     if (approvalCmd !== null) {
       const handled = await approvalsRef.current?.run(approvalCmd)
-      if (handled && mountedRef.current && isEpochCurrent(startEpoch) && activeDraft.text.peek() === submittedText) {
+      if (handled && isEpochCurrent(startEpoch) && activeDraft.text.peek() === submittedText && activeDraft.attachments.peek().length === 0) {
         activeDraft.text.value = ''
       }
       return
@@ -358,8 +375,8 @@ export function SplitWallTile(props: SplitWallTileProps) {
     setSending(true)
     setFeedback(null)
 
-    const controller = new AbortController()
-    submitAbortRef.current = controller
+    const preDispatchController = new AbortController()
+    preDispatchAbortRef.current = preDispatchController
 
     try {
       let resolvedControlToken = liveKeeper.chat_control_token ?? localControlToken
@@ -376,7 +393,7 @@ export function SplitWallTile(props: SplitWallTileProps) {
         // Always refresh the turn & control token right before a steer (matching `keeper-chat-send.ts`)
         // so stale tokens never shadow fresh roster state and workspace switches fail closed.
         const fetched = await fetchKeeperChatControl(name)
-        if (!mountedRef.current || !isEpochCurrent(startEpoch) || controller.signal.aborted) return
+        if (!mountedRef.current || !isEpochCurrent(startEpoch) || preDispatchController.signal.aborted) return
         if (!fetched.ok) {
           if (fetched.error === 'workspace_unconfirmed' || resolvedControlToken === null) {
             setFeedback({
@@ -408,6 +425,17 @@ export function SplitWallTile(props: SplitWallTileProps) {
         }
       }
 
+      if (preDispatchAbortRef.current === preDispatchController) preDispatchAbortRef.current = null
+      if (!mountedRef.current || !isEpochCurrent(startEpoch) || preDispatchController.signal.aborted) return
+      // Re-check attachments in case files were added while steer control was resolving.
+      if (activeDraft.attachments.peek().length > 0) {
+        setFeedback({
+          tone: 'warn',
+          text: '첨부 파일이 있는 초안은 「전체 채팅 열기」에서 확인 후 보내세요.',
+        })
+        return
+      }
+
       const resolution = resolveSplitWallSubmitMode({
         intent,
         activeTurn: resolvedTurn,
@@ -420,39 +448,48 @@ export function SplitWallTile(props: SplitWallTileProps) {
       }
 
       const operationId = returnedOperationId(activeDraft) ?? `op-${randomUuid()}`
+      // Stamp `returned` BEFORE dispatching so navigating to full chat while the
+      // POST is still in flight still carries the exact `operationId` for deduplication.
+      if (activeDraft.text.peek() === submittedText && activeDraft.attachments.peek().length === 0) {
+        activeDraft.returned = {
+          operationId,
+          text: submittedText,
+          attachments: submittedAttachments,
+        }
+      }
+
+      // Do NOT pass the unmount AbortController to an already-dispatched send:
+      // `enqueueKeeperChat` aborts on `sessionEpoch` changes internally, and letting
+      // the in-flight ack settle cleans the shared `activeDraft` even after unmount.
       const res = await enqueueKeeperChat({
         keeper: name,
         message: trimmed,
         operationId,
         mode: resolution.mode,
-        signal: controller.signal,
       })
 
-      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-
-      if (res.controlToken !== null) setLocalControlToken(res.controlToken)
+      if (!isEpochCurrent(startEpoch)) return
 
       if (res.accepted) {
-        activeDraft.returned = null
-        // Never wipe text the operator typed while the send was in flight.
-        if (activeDraft.text.peek() === submittedText) {
+        if (activeDraft.returned?.operationId === operationId) {
+          activeDraft.returned = null
+        }
+        // Clean the shared draft even if the tile unmounted while waiting for ack,
+        // without wiping newer text or attachments added while the send was in flight.
+        if (activeDraft.text.peek() === submittedText && activeDraft.attachments.peek().length === 0) {
           activeDraft.text.value = ''
         }
-        setFeedback(splitWallAcceptedFeedback(res.state))
+        if (mountedRef.current) {
+          if (res.controlToken !== null) setLocalControlToken(res.controlToken)
+          setFeedback(splitWallAcceptedFeedback(res.state))
+        }
         onMutated()
         return
       }
 
-      if (res.error === 'session_epoch_changed' || res.error === 'aborted') return
+      if (!mountedRef.current) return
 
-      // Retain operationId so an unchanged retry deduplicates on the server.
-      if (activeDraft.text.peek() === submittedText) {
-        activeDraft.returned = {
-          operationId,
-          text: submittedText,
-          attachments: activeDraft.attachments.peek(),
-        }
-      }
+      if (res.error === 'session_epoch_changed' || res.error === 'aborted') return
 
       if (res.rejected) {
         setFeedback({ tone: 'bad', text: `전송 거절: ${res.error}` })
@@ -464,7 +501,7 @@ export function SplitWallTile(props: SplitWallTileProps) {
         onMutated()
       }
     } finally {
-      if (submitAbortRef.current === controller) submitAbortRef.current = null
+      if (preDispatchAbortRef.current === preDispatchController) preDispatchAbortRef.current = null
       sendingRef.current = false
       if (mountedRef.current && isEpochCurrent(startEpoch)) setSending(false)
     }
@@ -701,6 +738,16 @@ export function SplitWallTile(props: SplitWallTileProps) {
 
       ${canOperateChat && html`
         <div className="kp-wall-tile-composer" data-testid="split-tile-composer">
+          ${hasDraftAttachments && html`
+            <p
+              className="kp-wall-tile-feedback"
+              data-tone="warn"
+              role="status"
+              data-testid="split-tile-attachments-notice"
+            >
+              첨부 파일 ${draftAttachments.length}개가 대기 중입니다. 첨부 확인 및 전송은 「전체 채팅 열기」에서 진행하세요.
+            </p>
+          `}
           ${feedback && html`
             <p
               className="kp-wall-tile-feedback"
@@ -741,7 +788,7 @@ export function SplitWallTile(props: SplitWallTileProps) {
                 type="button"
                 className="btn-ghost"
                 data-testid="split-tile-send-queue"
-                disabled=${readOnly || sending || draft.trim() === ''}
+                disabled=${readOnly || sending || hasDraftAttachments || draft.trim() === ''}
                 aria-busy=${sending}
                 onClick=${() => void handleSubmit('queue')}
               >
@@ -752,7 +799,7 @@ export function SplitWallTile(props: SplitWallTileProps) {
                   type="button"
                   className="btn-primary"
                   data-testid="split-tile-send-steer"
-                  disabled=${readOnly || sending || draft.trim() === '' || !canSteerNow}
+                  disabled=${readOnly || sending || hasDraftAttachments || draft.trim() === '' || !canSteerNow}
                   aria-busy=${sending}
                   title=${observedTurn.lane === 'maintenance'
                     ? '유지보수 턴에는 끼어들 수 없습니다'

@@ -524,6 +524,203 @@ describe('KeeperSplitWall & SplitWallTile', () => {
     expect(chatBodies[3]!.request_id).not.toBe(chatBodies[2]!.request_id)
   })
 
+  it('blocks tile quick-send when shared draft has attachments and never strips or corrupts returned state', () => {
+    const turnPreviews = signal<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL) => Response.json({ ok: true }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const alpha = makeRosterKeeper({
+      name: 'alpha',
+      active_turn: makeTurn({ lane: 'autonomous', interrupt_token: VALID_TURN_UUID }),
+    })
+    const scope = keeperChatDraftScope(alpha, authSession.peek(), sessionEpoch.peek())
+    expect(scope).not.toBeNull()
+    const sharedDraft = keeperChatDraft(scope)
+    sharedDraft.text.value = 'Look at this screenshot'
+    sharedDraft.attachments.value = [{
+      localId: 'att-1',
+      filename: 'shot.png',
+      mimeType: 'image/png',
+      kind: 'image',
+      bytes: 1024,
+      width: null,
+      height: null,
+      file: null,
+      previewUrl: null,
+      status: 'ready',
+      error: null,
+      ref: {
+        id: 'att-1',
+        attachment_id: 'att-1',
+        sha256: 'abc123',
+        url: '/api/v1/attachments/att-1',
+        kind: 'image',
+        filename: 'shot.png',
+        mime_type: 'image/png',
+        bytes: 1024,
+      },
+    }]
+
+    const view = render(html`
+      <${SplitWallTile}
+        keeper=${alpha}
+        turnPreviews=${turnPreviews}
+        turnsObservation=${null}
+        onUnpin=${vi.fn()}
+        onOpenFullChat=${vi.fn()}
+        onMutated=${vi.fn()}
+      />
+    `)
+
+    expect(view.getByTestId('split-tile-attachments-notice').textContent).toContain('첨부 파일 1개')
+    expect((view.getByTestId('split-tile-send-queue') as HTMLButtonElement).disabled).toBe(true)
+    expect((view.getByTestId('split-tile-send-steer') as HTMLButtonElement).disabled).toBe(true)
+
+    const input = view.getByLabelText('alpha 빠른 메시지 입력') as HTMLTextAreaElement
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
+
+    // Zero chat/stream POSTs; draft text, attachments, and returned stay completely intact
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/api/v1/keepers/chat/stream'))).toBe(false)
+    expect(sharedDraft.text.peek()).toBe('Look at this screenshot')
+    expect(sharedDraft.attachments.peek()).toHaveLength(1)
+    expect(sharedDraft.returned).toBeNull()
+  })
+
+  it('stamps operationId before dispatch and cleans shared draft when ack arrives after tile unmounts', async () => {
+    const turnPreviews = signal<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
+    const chatBodies: Record<string, unknown>[] = []
+    let observedSignal: AbortSignal | null | undefined
+    let releaseAck!: () => void
+    const ackGate = new Promise<void>((resolve) => { releaseAck = resolve })
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/api/v1/keepers/chat/stream')) {
+        observedSignal = init?.signal
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        chatBodies.push(body)
+        await ackGate
+        const frame = `data: ${JSON.stringify(runStarted({ operationId: String(body.request_id), state: 'Queued', queuedCount: 1 }))}\n\n`
+        return new Response(frame, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      return Response.json({ ok: true })
+    }))
+
+    const alpha = makeRosterKeeper({ name: 'alpha' })
+    const scope = keeperChatDraftScope(alpha, authSession.peek(), sessionEpoch.peek())
+    expect(scope).not.toBeNull()
+    const sharedDraft = keeperChatDraft(scope)
+
+    const view = render(html`
+      <${SplitWallTile}
+        keeper=${alpha}
+        turnPreviews=${turnPreviews}
+        turnsObservation=${null}
+        onUnpin=${vi.fn()}
+        onOpenFullChat=${vi.fn()}
+        onMutated=${vi.fn()}
+      />
+    `)
+
+    const input = view.getByLabelText('alpha 빠른 메시지 입력') as HTMLTextAreaElement
+    fireEvent.input(input, { target: { value: 'Deploy before leaving wall' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+
+    await waitFor(() => expect(chatBodies).toHaveLength(1))
+    // `returned.operationId` is already stamped BEFORE ack arrives
+    expect(sharedDraft.returned?.operationId).toBe(chatBodies[0]!.request_id)
+
+    // Unmount tile while POST is still in flight (e.g. operator clicked "전체 채팅 열기")
+    view.unmount()
+    expect(observedSignal?.aborted).toBe(false)
+
+    // When ack arrives after unmount, shared draft & returned clear cleanly (no duplicate re-send)
+    await act(async () => { releaseAck() })
+    await waitFor(() => {
+      expect(sharedDraft.text.peek()).toBe('')
+      expect(sharedDraft.returned).toBeNull()
+    })
+  })
+
+  it('replaces history entry when ?view=wall drops below 2 pins (no Back loop) and keeps bare /keepers in normal view', async () => {
+    const names = ['alpha', 'beta']
+    const rosterPayload = {
+      keepers: names.map((name) => ({
+        name,
+        phase: 'running',
+        status: 'running',
+        health: 'healthy',
+        paused: false,
+        keepalive_running: true,
+        ownership: { kind: 'operator' },
+        runtime_id: 'claude-code',
+        activation_mode: 'autonomous',
+        active_turn: null,
+        attention: { state: 'clear' },
+      })),
+    }
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (isKeepersRosterGqlUrl(url, init)) {
+        return Response.json(makeKeepersRosterGqlEnvelope(rosterPayload))
+      }
+      if (isKeepersTurnsGqlUrl(url, init)) {
+        return Response.json(makeKeepersTurnsGqlEnvelope({
+          keepers: names.map((name) => ({ keeper_name: name, status: 'ok', turn: null, chat_control_token: `tok-${name}` })),
+        }))
+      }
+      return Response.json({ data: {}, messages: [], operations: [], has_more: false, next_cursor: null })
+    }))
+
+    resourceCache.clearAll()
+    bumpSessionEpoch()
+    const session = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-replace' })
+    authSession.value = session
+    const key = splitWallStorageKey(session, 'operator')
+    writeSplitWallState(key, { pinned: ['alpha', 'beta'], active: true, layout: '2-pane' })
+
+    // 1. Returning to bare /keepers does NOT resurrect stale Split Wall over the normal roster
+    resetRouterForTests('/keepers')
+    const bareView = render(html`
+      <${RoutedScreen}
+        screen=${KeepersWorkspace}
+        subroute="fleet"
+        onNavigate=${navigate}
+        onInspect=${vi.fn()}
+      />
+    `)
+    await waitFor(() => expect(bareView.getByTestId('keeper-split-wall-toggle')).toBeTruthy())
+    expect(bareView.queryByTestId('keeper-split-wall')).toBeNull()
+    bareView.unmount()
+
+    // 2. Opening /keepers?view=wall and unpinning below 2 replaces history (no Back loop)
+    resetRouterForTests('/observability/pulse')
+    navigate('/keepers?view=wall')
+    const pushSpy = vi.spyOn(window.history, 'pushState')
+    const replaceSpy = vi.spyOn(window.history, 'replaceState')
+
+    const wallView = render(html`
+      <${RoutedScreen}
+        screen=${KeepersWorkspace}
+        subroute="fleet"
+        onNavigate=${navigate}
+        onInspect=${vi.fn()}
+      />
+    `)
+    const betaTile = await waitFor(() => wallView.getByTestId('split-wall-tile-beta'))
+    pushSpy.mockClear()
+    replaceSpy.mockClear()
+
+    fireEvent.click(within(betaTile).getByTestId('split-tile-unpin'))
+
+    await waitFor(() => expect(wallView.queryByTestId('keeper-split-wall')).toBeNull())
+    expect(replaceSpy).toHaveBeenCalled()
+    expect(pushSpy).not.toHaveBeenCalled()
+    expect(window.location.hash).toBe('#/keepers')
+  })
+
   it('shows honest stale/disconnected state ("마지막 확인", stopped open-work clock, disabled interrupt) and real turnSnapshot read failures', () => {
     const turnPreviews = signal<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
 

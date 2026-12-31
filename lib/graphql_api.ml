@@ -448,6 +448,24 @@ let gate_connector_names_query_field =
                              ~after_id ~limit
                        }))))
 
+(* One Keeper's tool calls: the caller's right to the Keeper first, then the
+   read off the serving fiber, then its refusal in the read's own words. *)
+let read_keeper_tool_calls ctx ~field ~keeper ~limit read =
+  let open Result.Syntax in
+  let* live = Graphql_field_permissions.authorize_entry ctx ~parent:"Query" ~field in
+  let limit =
+    Option.value ~default:Keeper_tool_call_view.default_limit limit
+    |> max 1
+    |> min Keeper_tool_call_view.max_limit
+  in
+  let* answer =
+    Graphql_keeper_waits.read_readable_keeper ~name:__FUNCTION__ live keeper (fun () ->
+        read ~config:live.Graphql_request_context.workspace_config ~keeper_name:keeper ~limit)
+  in
+  Result.map_error
+    (fun error -> Gql_field_error.Failed (Keeper_tool_call_view.error_message error))
+    answer
+
 let keeper_tool_calls_query_field =
   Schema.io_field "keeperToolCalls"
     ~typ:(Schema.non_null Graphql_keeper_records.keeper_tool_calls_typ)
@@ -457,27 +475,46 @@ let keeper_tool_calls_query_field =
         ; Arg.arg "limit" ~typ:Arg.int
         ]
     ~resolve:(fun info () keeper limit ->
-      match
-        Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"keeperToolCalls"
-      with
-      | Error msg -> Error msg
-      | Ok live -> (
-          let limit =
-            Option.value ~default:Keeper_tool_call_view.default_limit limit
-            |> max 1
-            |> min Keeper_tool_call_view.max_limit
-          in
-          match
-            Graphql_keeper_waits.read_readable_keeper ~name:__FUNCTION__ live keeper (fun () ->
-                Keeper_tool_call_view.read_page ~config:live.Graphql_request_context.workspace_config
-                  ~keeper_name:keeper ~limit)
-          with
-          | Error msg -> Error msg
-          | Ok (Error error) ->
-              Error
-                (Gql_field_error.Failed
-                   (Keeper_tool_call_view.error_message error))
-          | Ok (Ok page) -> Ok page))
+      read_keeper_tool_calls info.ctx ~field:"keeperToolCalls" ~keeper ~limit
+        Keeper_tool_call_view.read_page)
+
+let keeper_tool_call_window_query_field name read =
+  Schema.io_field name
+    ~typ:(Schema.non_null Graphql_keeper_records.keeper_tool_call_window_typ)
+    ~args:
+      Arg.
+        [ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string)
+        ; Arg.arg "from" ~typ:(Arg.non_null Arg.float)
+        ; Arg.arg "until" ~typ:(Arg.non_null Arg.float)
+        ; Arg.arg "limit" ~typ:Arg.int
+        ]
+    ~resolve:(fun info () keeper from until limit ->
+      read_keeper_tool_calls info.ctx ~field:name ~keeper ~limit
+        (fun ~config ~keeper_name ~limit -> read ~config ~keeper_name ~from ~until ~limit))
+
+let keeper_tool_calls_between_query_field =
+  keeper_tool_call_window_query_field "keeperToolCallsBetween" Keeper_tool_call_window.between
+
+let keeper_connector_failures_query_field =
+  keeper_tool_call_window_query_field "keeperConnectorFailures"
+    Keeper_tool_call_window.connector_failures
+
+let keeper_turn_tool_calls_query_field =
+  Schema.io_field "keeperTurnToolCalls"
+    ~doc:"The calls of one finished turn. Null when the Keeper has no such turn, or it has not ended."
+    ~typ:Graphql_keeper_records.keeper_turn_tool_calls_typ
+    ~args:
+      Arg.
+        [ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string)
+        ; Arg.arg "turnRef" ~typ:(Arg.non_null Arg.string)
+        ; Arg.arg "limit" ~typ:Arg.int
+        ]
+    ~resolve:(fun info () keeper turn_ref limit ->
+      read_keeper_tool_calls info.ctx ~field:"keeperTurnToolCalls" ~keeper ~limit
+        (fun ~config ~keeper_name ~limit ->
+          match Ids.Turn_ref.of_string turn_ref with
+          | None -> Error (Keeper_tool_call_view.Invalid_request "turnRef does not name a turn")
+          | Some turn_ref -> Keeper_tool_call_window.of_turn ~config ~keeper_name ~turn_ref ~limit))
 
 let presets_query_field =
   Schema.io_field "presets"
@@ -1033,6 +1070,9 @@ let execution =
         ; runtime_config_raw_query_field
         ; gate_connector_names_query_field
         ; keeper_tool_calls_query_field
+        ; keeper_tool_calls_between_query_field
+        ; keeper_connector_failures_query_field
+        ; keeper_turn_tool_calls_query_field
         ; presets_query_field
         ; preset_query_field
         ; lane_runs_query_field
@@ -1230,6 +1270,9 @@ let execution =
     ; keeper_waiting_inventory_query_field
     ; keeper_tool_stats_query_field
     ; keeper_tool_calls_query_field
+    ; keeper_tool_calls_between_query_field
+    ; keeper_connector_failures_query_field
+    ; keeper_turn_tool_calls_query_field
     ; keeper_tool_calls_by_execution_ids_query_field
     ; keeper_failed_turns_query_field
     ; Schema.io_field "keeperTurnRecords"

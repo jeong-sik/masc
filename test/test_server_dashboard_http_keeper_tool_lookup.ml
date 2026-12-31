@@ -1,6 +1,5 @@
 open Masc
 module Api = Server_dashboard_http_keeper_api
-module Keeper_tool_calls = Server_dashboard_http_keeper_tool_calls
 open Yojson.Safe.Util
 
 let () = Server_startup_state.mark_state_ready ()
@@ -92,15 +91,6 @@ let get ?router ?(headers = []) ?(see_header = fun _ -> ()) state target =
     in
     status, Yojson.Safe.from_string (body lines))
 
-let target keeper id =
-  Uri.make ~path:("/api/v1/keepers/" ^ keeper ^ "/tool-calls")
-    ~query:[ "execution_id", [ id ] ] () |> Uri.to_string
-
-let batch_target keeper ids =
-  Uri.make ~path:("/api/v1/keepers/" ^ keeper ^ "/tool-calls")
-    ~query:[ "execution_ids", [ Yojson.Safe.to_string (`List (List.map (fun id -> `String id) ids)) ] ] ()
-  |> Uri.to_string
-
 let row ~keeper ~execution_id ~ts ~output =
   let evidence =
     Keeper_file_change_evidence.edit_occurrence
@@ -122,185 +112,6 @@ let row ~keeper ~execution_id ~ts ~output =
 
 let append store row = Dated_jsonl.append store row
 
-let test_old_edit_and_peer_identity () =
-  with_workspace (fun _env _sw state _config store ->
-    let opaque = "old execution/+?&= 한글" in
-    let original = row ~keeper:"editor" ~execution_id:opaque ~ts:1. ~output:"old edit output" in
-    append store original;
-    append store (row ~keeper:"peer" ~execution_id:opaque ~ts:2. ~output:"peer output");
-    List.init 250 (fun i ->
-      row ~keeper:"editor" ~execution_id:(Printf.sprintf "new-%d" i)
-        ~ts:(float_of_int (i + 3)) ~output:"new output")
-    |> List.iter (append store);
-    let recent = match Keeper_tool_call_index.recent_rows ~store ~keeper_name:"editor" ~n:200 () with
-      | Ok rows -> rows | Error e -> Alcotest.fail e in
-    Alcotest.(check bool) "old edit is outside the recent window" false
-      (List.exists (fun r -> r |> member "execution_id" = `String opaque) recent);
-    let status, body = get state (target "editor" opaque) in
-    Alcotest.(check int) "old exact execution HTTP status" 200 status;
-    Alcotest.(check string) "response keeper" "editor" (body |> member "keeper" |> to_string);
-    Alcotest.(check string) "opaque identity retained" opaque (body |> member "execution_id" |> to_string);
-    let entry = body |> member "entry" in
-    List.iter (fun key ->
-      Alcotest.(check string) ("stored " ^ key ^ " retained")
-        (Yojson.Safe.to_string (original |> member key))
-        (Yojson.Safe.to_string (entry |> member key)))
-      [ "keeper"; "execution_id"; "input"; "output"; "file_change_evidence"; "artifact_refs" ];
-    Alcotest.(check string) "the server judges the outcome" "succeeded"
-      (entry |> member "outcome" |> to_string);
-    let peer_status, peer = get state (target "peer" opaque) in
-    Alcotest.(check int) "peer exact execution HTTP status" 200 peer_status;
-    Alcotest.(check string) "peer row stays scoped" "peer output"
-      (peer |> member "entry" |> member "output" |> to_string);
-    let missing, _ = get state (target "absent" opaque) in
-    Alcotest.(check int) "foreign keeper cannot select editor evidence" 404 missing;
-    let unknown, _ = get state (target "editor" "unknown") in
-    Alcotest.(check int) "unknown identity is absent" 404 unknown)
-
-let test_batch_uses_exact_index_and_keeps_ambiguity () =
-  with_workspace (fun _env _sw state _config store ->
-    let opaque = "old Board execution/+?&= 한글" in
-    append store (row ~keeper:"editor" ~execution_id:opaque ~ts:1. ~output:"original");
-    append store (row ~keeper:"peer" ~execution_id:opaque ~ts:2. ~output:"foreign");
-    let duplicate = row ~keeper:"editor" ~execution_id:"ambiguous" ~ts:3. ~output:"duplicate" in
-    append store duplicate;
-    append store duplicate;
-    List.init 250 (fun i -> row ~keeper:"editor" ~execution_id:("new-" ^ string_of_int i)
-      ~ts:(float_of_int (i + 4)) ~output:"new") |> List.iter (append store);
-    let ids = [ "ambiguous"; opaque; "not-retained" ] in
-    let status, body = get state (batch_target "editor" ids) in
-    Alcotest.(check int) "batch is an indexed read outside the tail" 200 status;
-    Alcotest.(check (list string)) "exact requested order echoed" ids
-      (body |> member "requested_execution_ids" |> to_list |> List.map to_string);
-    let entries = body |> member "entries" |> to_list in
-    Alcotest.(check int) "duplicate rows remain, missing rows are not invented" 3 (List.length entries);
-    Alcotest.(check bool) "foreign Keeper row never joins" false
-      (List.exists (fun entry -> entry |> member "output" = `String "foreign") entries);
-    Alcotest.(check int) "ambiguous identity has both rows" 2
-      (List.length (List.filter (fun entry -> entry |> member "execution_id" = `String "ambiguous") entries));
-    Alcotest.(check bool) "old exact row remains visible" true
-      (List.exists (fun entry -> entry |> member "execution_id" = `String opaque) entries);
-    List.iter (fun encoded ->
-      let path = Uri.make ~path:"/api/v1/keepers/editor/tool-calls"
-          ~query:[ "execution_ids", [ encoded ] ] () |> Uri.to_string in
-      let status, _ = get state path in
-      Alcotest.(check int) "invalid batch identity does not select a tail" 400 status)
-      [ "{"; "{}"; "[1]"; "[\"\"]"; "[\" \"]"; "[\"x\",null]"; "[\"x\",\"x\"]" ];
-    List.iter (fun query ->
-      let path = Uri.make ~path:"/api/v1/keepers/editor/tool-calls" ~query () |> Uri.to_string in
-      let status, _ = get state path in
-      Alcotest.(check int) "mixed or repeated batch parameters rejected" 400 status)
-      [ [ "execution_ids", [ "[]"; "[]" ] ]
-      ; [ "execution_id", [ opaque ]; "execution_ids", [ "[]" ] ] ])
-
-let test_ambiguity_and_invalid_query () =
-  with_workspace (fun _env _sw state config store ->
-    let stored = row ~keeper:"editor" ~execution_id:"duplicate" ~ts:1. ~output:"first" in
-    append store stored;
-    let status, _ = get state (target "editor" "duplicate") in
-    Alcotest.(check int) "unique row initially served" 200 status;
-    append store stored;
-    let status, body = get state (target "editor" "duplicate") in
-    Alcotest.(check int) "even identical canonical rows are ambiguous" 409 status;
-    Alcotest.(check string) "ambiguity is explicit" "tool_call_ambiguous"
-      (body |> member "code" |> to_string);
-    List.iter (fun query ->
-      let status, _ = get state ("/api/v1/keepers/editor/tool-calls?" ^ query) in
-      Alcotest.(check int) query 400 status)
-      [ "execution_id"; "execution_id="; "execution_id=%20%09"
-      ; "execution_id=duplicate&execution_id=duplicate"
-      ; "execution_id=&execution_id=duplicate" ];
-    let req = Httpun.Request.create `GET "/api/v1/keepers/editor/tool-calls?limit=200" in
-    Alcotest.(check bool) "absent identity leaves recent route in charge" true
-      (Keeper_tool_calls.keeper_tool_call_lookup_response ~config ~keeper_name:"editor" req = None))
-
-let test_coverage_follows_the_missing_execution () =
-  with_workspace (fun _env _sw state config store ->
-    let now = Time_compat.now () in
-    let masc_root = Workspace.masc_dir config in
-    let gap keeper id at =
-      Telemetry_coverage_gap.record ~masc_root ~source:"tool_call_io"
-        ~producer:"keeper" ~durable_store:"tool_calls"
-        ~dashboard_surface:"/api/v1/keepers/:name/tool-calls" ~stale_reason:"missing_row"
-        ~keeper_name:keeper ~trace_id:"chosen" ~execution_id:id ~row_ts:at () in
-    let add trace execution_id ts =
-      let fields = row ~keeper:"editor" ~execution_id ~ts ~output:"done" |> to_assoc in
-      append store (`Assoc (("trace_id", `String trace) :: fields)) in
-    let read () =
-      let code, body = get state "/api/v1/keepers/editor/tool-calls?limit=1" in
-      Alcotest.(check int) "the call route answers" 200 code;
-      body in
-    let check body health unresolved confirmed =
-      Alcotest.(check string) "coverage" health (member "health" body |> to_string);
-      let summary = member "gap_summary" body in
-      Alcotest.(check int) "outstanding" unresolved (member "unresolved" summary |> to_int);
-      Alcotest.(check int) "confirmed" confirmed (member "confirmed" summary |> to_int) in
-    gap "editor" "lost" (now -. 5.);
-    for i = 1 to 40 do gap "another" (string_of_int i) now done;
-    add "chosen" "different" now;
-    check (read ()) "coverage_gap" 1 0;
-    add "chosen" "lost" (now -. 5.);
-    check (read ()) "ok" 0 1;
-    gap "editor" "other" (now -. 3.);
-    add "wrong-trace" "other" (now -. 3.);
-    check (read ()) "coverage_gap" 1 1;
-    for i = 1 to 40 do gap "editor" ("unverified-" ^ string_of_int i) now done;
-    let last = read () in
-    check last "coverage_gap" 41 1;
-    Alcotest.(check bool) "display limit is explicit" true
-      (last |> member "gap_summary" |> member "truncated" |> to_bool);
-    Alcotest.(check int) "only selected failures in preview" 32
-      (last |> member "coverage_gaps" |> to_list |> List.length))
-
-let test_a_period_reads_its_calls () =
-  with_workspace (fun _env _sw state config store ->
-    List.iter (fun (keeper, id, ts) -> append store (row ~keeper ~execution_id:id ~ts ~output:id))
-      [ "editor", "before", 4.; "editor", "start", 5.; "editor", "inside", 7.
-      ; "peer", "peer", 7.; "editor", "end", 10. ];
-    let read query = get state ("/api/v1/keepers/editor/tool-calls?" ^ query) in
-    let ids body = body |> member "entries" |> to_list |> List.map (fun e -> e |> member "execution_id" |> to_string) in
-    let status, body = read "from=5&until=10" in
-    Alcotest.(check int) "period answered" 200 status;
-    (* The start is in, the end is out, and another Keeper's call is not this Keeper's. *)
-    Alcotest.(check (list string)) "calls of the period, oldest first" [ "start"; "inside" ] (ids body);
-    Alcotest.(check bool) "nothing left out" false (body |> member "window" |> member "truncated" |> to_bool);
-    let status, body = read "from=0&until=11&limit=1" in
-    Alcotest.(check int) "limited period answered" 200 status;
-    Alcotest.(check (list string)) "the newest call is kept" [ "end" ] (ids body);
-    Alcotest.(check bool) "the cut is said" true (body |> member "window" |> member "truncated" |> to_bool);
-    let _, recent = read "limit=50" in
-    Alcotest.(check bool) "the recent list carries no period" true (recent |> member "window" = `Null);
-    (* A gap logged now lost no call of the period [5, 10); a period that
-       holds it still answers the gap. *)
-    Telemetry_coverage_gap.record ~masc_root:(Workspace.masc_dir config)
-      ~source:"tool_call_io" ~producer:"period-test" ~durable_store:"tool-calls"
-      ~dashboard_surface:"/api/v1/keepers/:name/tool-calls" ~stale_reason:"test-gap"
-      ~keeper_name:"editor" ();
-    let health query = read query |> snd |> member "health" |> to_string in
-    Alcotest.(check bool) "a later gap is not the period's" true (health "from=5&until=10" <> "coverage_gap");
-    Alcotest.(check string) "a gap in the period stands" "coverage_gap"
-      (health (Printf.sprintf "from=5&until=%.0f" (Unix.gettimeofday () +. 60.)));
-    List.iter (fun query ->
-      let status, body = read query in
-      Alcotest.(check int) query 400 status;
-      Alcotest.(check string) query "invalid_activity_window" (body |> member "code" |> to_string))
-      [ "from=5"; "until=10"; "from=10&until=5"; "from=-1&until=5"; "from=a&until=5"
-      ; "turn_ref=oops"; "turn_ref=t%231&turn_ref=t%232"; "turn_ref=t%231&from=5&until=10"
-      ; "selection=connector_failures"; "turn_ref=t%231&selection=connector_failures"
-      ; "from=5&until=10&selection=other"
-      ; "from=5&until=10&selection=connector_failures&selection=connector_failures" ];
-    let status, failures = read "from=5&until=10&selection=connector_failures" in
-    Alcotest.(check int) "bounded failure read" 200 status;
-    Alcotest.(check string) "echo selection even on empty" "connector_failures"
-      (failures |> member "window" |> member "scope" |> to_string);
-    Alcotest.(check int) "no failed connector calls" 0 (failures |> member "count" |> to_int);
-    Alcotest.(check int) "do not mix selection and execution" 400
-      (fst (read "from=5&until=10&selection=connector_failures&execution_id=inside"));
-    Alcotest.(check int) "do not mix turn and execution" 400
-      (fst (read "turn_ref=t%231&execution_id=inside"));
-    Alcotest.(check int) "missing turn does not fall through to recent calls" 404
-      (fst (read "turn_ref=missing%231")))
-
 let calls_at_closing config store keeper =
   let trace_id = "trace-a" in
   ignore (Masc_test_deps.write_closed_turn_log ~keepers_dir:(Workspace.keepers_runtime_dir config)
@@ -312,63 +123,6 @@ let calls_at_closing config store keeper =
   call trace_id 1 "wanted";
   call trace_id 2 "next";
   call "trace-b" 1 "recreated"
-
-let test_a_turn_keeps_its_own_calls () =
-  with_workspace (fun _env _sw state config store ->
-    calls_at_closing config store "editor";
-    let status, body = get state "/api/v1/keepers/editor/tool-calls?limit=1&turn_ref=trace-a%231" in
-    Alcotest.(check int) "one finished turn" 200 status;
-    let window = member "window" body in
-    Alcotest.(check string) "turn selection confirmed" "turn" (window |> member "scope" |> to_string);
-    Alcotest.(check bool) "normal clock in workspace" false (window |> member "clock_reversed" |> to_bool);
-    Alcotest.(check bool) "no matching rows left out" false (window |> member "truncated" |> to_bool);
-    Alcotest.(check (list string)) "filter before limiting" [ "wanted" ]
-      (member "entries" body |> to_list |> List.map (fun entry -> member "execution_id" entry |> to_string)))
-
-let test_patchbay_receipt_projection () =
-  with_workspace (fun _env _sw state config store ->
-    let keeper = "editor" in
-    calls_at_closing config store keeper;
-    let raw = Keeper_surface_post.ok_json ~surface:"slack" ~message_id:"private-receipt" () in
-    let fields = row ~keeper ~execution_id:"opaque-call" ~ts:1.5 ~output:raw |> to_assoc in
-    let reference = Agent_core_sha256.hex "one-shot" in
-    append store (`Assoc
-      (["tool", `String "keeper_surface_post"; "trace_id", `String "trace-a"; "keeper_turn_id", `Int 1;
-        "disposition", `String "completed"; "post_approval_ref", `String reference]
-       @ List.remove_assoc "tool" fields));
-    let read suffix = get state ("/api/v1/keepers/editor/tool-calls?projection=patchbay" ^ suffix) in
-    let status, body = read "&turn_ref=trace-a%231" in
-    Alcotest.(check int) "reduced turn read" 200 status;
-    let entries = body |> member "entries" |> to_list in
-    Alcotest.(check int) "the same two calls for this turn" 2 (List.length entries);
-    let post = List.find (fun item -> member "tool" item = `String "keeper_surface_post") entries in
-    Alcotest.(check bool) "connector returned an id for this one-shot"
-      true (member "post_approval_ref" post = `String reference
-            && member "has_receipt" (member "post_observation" post) = `Bool true);
-    let response = Yojson.Safe.to_string body in
-    List.iter (fun private_value ->
-        Alcotest.(check bool) "no original input, output, storage or connector identifiers" false
-          (String_util.contains_substring response private_value))
-      ["private-receipt"; "opaque-call"; "story.md"; "message_id"; "durable_store"; "artifact_refs"];
-    List.iter (fun suffix ->
-        Alcotest.(check int) "malformed projection cannot fall through to a full read" 400 (fst (read suffix)))
-      [""; "&turn_ref=trace-a%231&execution_id=wanted"; "&turn_ref=trace-a%231&projection=patchbay"])
-
-let test_store_failure_is_unavailable () =
-  with_workspace (fun _env _sw state _config store ->
-    let ledger = Dated_jsonl.base_dir store in
-    let parent = Filename.dirname ledger in
-    Fs_compat.mkdir_p parent;
-    if Sys.file_exists ledger then Unix.rmdir ledger;
-    let oc = open_out ledger in
-    output_string oc "not a ledger directory";
-    close_out oc;
-    let status, body = get state (target "editor" "unknown") in
-    Alcotest.(check int) "unreadable ledger is not an empty success" 503 status;
-    Alcotest.(check string) "storage error is explicit" "tool_call_store_unavailable"
-      (body |> member "code" |> to_string);
-    let status, _ = get state (batch_target "editor" [ "unknown" ]) in
-    Alcotest.(check int) "unreadable batch is not an empty success" 503 status)
 
 (* A notice exposes the timing of work even though the browser has to
    request the phase separately. Compare the actual HTTP response with
@@ -552,6 +306,19 @@ let test_raw_io_routes_require_admin () =
         Alcotest.(check (list (list string))) "only summary fields"
           [ [ "duration_ms"; "outcome"; "task_id"; "tool"; "ts" ] ]
           (member "entries" summary |> to_list |> List.map (fun entry -> List.sort String.compare (keys entry)));
+        append store
+          (`Assoc
+              (("failure_class", `String "from-another-version")
+               :: to_assoc (row ~keeper:"worker-editor" ~execution_id:"unread" ~ts:1.6 ~output:"")));
+        let status, own =
+          get ~router:personal ~headers:(Masc_test_rbac_fixture.worker_headers fx) state
+            "/api/v1/external-activity/mine/calls?keeper=worker-editor"
+        in
+        Alcotest.(check int) "one unreadable row does not refuse the owner" 200 status;
+        Alcotest.(check string) "the answer says it has a hole" "coverage_gap"
+          (member "health" own |> to_string);
+        Alcotest.(check int) "the hole is counted among the rows read" 1
+          ((member "scanned" own |> to_int) - List.length (member "entries" own |> to_list));
         let fork headers keeper query =
           get ~router ~headers state ("/api/v1/keepers/" ^ keeper ^ "/forks?" ^ query) in
         let parent = "view=parent&turn_ref=trace-a%231" in
@@ -575,19 +342,6 @@ let test_raw_io_routes_require_admin () =
         let secret = "operator-only retained Read or Shell output" in
         append store (row ~keeper:"editor" ~execution_id:"protected"
           ~ts:(Unix.gettimeofday ()) ~output:secret);
-        List.iter (fun path ->
-          let anonymous, _ = get ~router state path in
-          let denied, denied_body = get ~router ~headers:worker state path in
-          let allowed, body = get ~router ~headers:admin state path in
-          Alcotest.(check int) "anonymous denied" 401 anonymous;
-          Alcotest.(check int) "Worker denied" 403 denied;
-          Alcotest.(check bool) "denied response withholds raw I/O" false
-            (String_util.contains_substring (Yojson.Safe.to_string denied_body) secret);
-          Alcotest.(check int) "Admin allowed" 200 allowed;
-          Alcotest.(check bool) "Admin receives retained raw I/O" true
-            (String_util.contains_substring (Yojson.Safe.to_string body) secret))
-          [ target "editor" "protected"; batch_target "editor" [ "protected" ]
-          ; "/api/v1/keepers/editor/tool-calls?limit=200" ];
         let trace_id="trace-protected-original" in
         let turn_ref=Ids.Turn_ref.make ~trace_id ~absolute_turn:1 in
         append store (`Assoc ["ts",`Float (Unix.gettimeofday ());
@@ -690,16 +444,8 @@ let () =
     [ "GET /workspace-memory-curator",
       [ Alcotest.test_case "status is scoped to each dashboard reader" `Quick
           test_curator_status_follows_the_current_reader ]
-    ; "GET /tool-calls?execution_id",
-      [ Alcotest.test_case "old edit survives tail and peer traffic" `Quick test_old_edit_and_peer_identity
-      ; Alcotest.test_case "batch keeps old exact rows and ambiguity" `Quick test_batch_uses_exact_index_and_keeps_ambiguity
-      ; Alcotest.test_case "ambiguity and invalid query are rejected" `Quick test_ambiguity_and_invalid_query
-      ; Alcotest.test_case "coverage requires the original execution" `Quick test_coverage_follows_the_missing_execution
-      ; Alcotest.test_case "a period reads its calls" `Quick test_a_period_reads_its_calls
-      ; Alcotest.test_case "a turn keeps its own calls" `Quick test_a_turn_keeps_its_own_calls
-      ; Alcotest.test_case "Patchbay reads receipt evidence without raw payloads" `Quick test_patchbay_receipt_projection
-      ; Alcotest.test_case "storage failure remains unavailable" `Quick test_store_failure_is_unavailable
-      ; Alcotest.test_case "raw I/O requires an Admin token" `Quick test_raw_io_routes_require_admin
+    ; "a Keeper's private reads",
+      [ Alcotest.test_case "raw I/O requires an Admin token" `Quick test_raw_io_routes_require_admin
       ; Alcotest.test_case "the chat history body is encoded on the CPU executor" `Quick
           test_chat_history_body_is_encoded_on_the_cpu_executor
       ] ]

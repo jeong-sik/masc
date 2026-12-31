@@ -72,6 +72,11 @@ type row =
   ; record_kind : Keeper_tool_call_row.record_kind
   ; turn_ref : Ids.Turn_ref.t option
   ; input_fingerprint : string option
+  ; task_id : string option
+  ; model : string option
+  ; stored_output : Tool_output.artifact_ref option
+  ; has_mcp_view : bool
+  ; surface_post : Keeper_surface_post_record.t option
   }
 
 (* A key that is absent and a key that is null say the same thing. *)
@@ -157,6 +162,24 @@ let file_target_field json =
   | Some _ -> wrong_type "file_target" "an object"
 ;;
 
+let stored_output_of_json json =
+  match member "output" json with
+  | None -> Ok None
+  | Some value ->
+    (match Tool_output.normalized_artifact_ref_of_json value with
+     | Tool_output.Not_normalized_artifact_ref -> Ok None
+     | Tool_output.Decoded_normalized_artifact_ref reference -> Ok (Some reference)
+     | Tool_output.Invalid_normalized_artifact_ref { detail } ->
+       Error (Printf.sprintf "output: %s" detail))
+;;
+
+let has_mcp_view_of_json json =
+  match member "has_mcp_view" json with
+  | None -> Ok false
+  | Some (`Bool shown) -> Ok shown
+  | Some _ -> wrong_type "has_mcp_view" "a boolean"
+;;
+
 let row_of_json json =
   match json with
   | `Assoc _ ->
@@ -180,6 +203,10 @@ let row_of_json json =
     let* trace_id = string_opt "trace_id" json in
     let* keeper_turn_id = int_opt "keeper_turn_id" json in
     let* input_fingerprint = string_opt "input_fingerprint" json in
+    let* task_id = string_opt "task_id" json in
+    let* model = string_opt "model" json in
+    let* stored_output = stored_output_of_json json in
+    let* has_mcp_view = has_mcp_view_of_json json in
     let turn_ref = Keeper_tool_call_log_context.turn_ref_of_ids ~trace_id ~keeper_turn_id in
     let input_json =
       match member "input" json with
@@ -213,6 +240,11 @@ let row_of_json json =
       ; record_kind
       ; turn_ref
       ; input_fingerprint
+      ; task_id
+      ; model
+      ; stored_output
+      ; has_mcp_view
+      ; surface_post = Keeper_surface_post_record.of_row json
       }
   | _ -> Error "a tool call row must be a JSON object"
 ;;
@@ -255,18 +287,27 @@ let verify_io ~masc_root ~keeper_name requests =
     Execution_map.find_opt proof.execution_id seen = Some (Some (proof.trace_id, proof.recorded_at))
 ;;
 
-let source_status ?period ~masc_root ~keeper_name ~now entries =
+(* A row left out because it cannot be read is a hole in the answer, as a row
+   the ledger lost is. The first one is named in full. *)
+let gap_reason ~recorded ~unreadable =
+  let left_out =
+    match unreadable with
+    | [] -> None
+    | [ row ] -> Some row
+    | row :: others -> Some (Printf.sprintf "%s, and %d more" row (List.length others))
+  in
+  match List.filter_map Fun.id [ recorded; left_out ] with
+  | [] -> None
+  | reasons -> Some (String.concat "; " reasons)
+;;
+
+let source_status ?period ~masc_root ~keeper_name ~now ~unreadable rows =
   let latest_ts =
     List.fold_left
-      (fun acc json ->
-        match Safe_ops.json_float_opt "ts" json with
-        | Some ts ->
-          (match acc with
-           | Some existing when existing >= ts -> acc
-           | Some _ | None -> Some ts)
-        | None -> acc)
+      (fun latest (row : row) ->
+        Some (Option.fold ~none:row.ts ~some:(Float.max row.ts) latest))
       None
-      entries
+      rows
   in
   let latest_age_s =
     match latest_ts with
@@ -276,7 +317,8 @@ let source_status ?period ~masc_root ~keeper_name ~now entries =
   let gaps = Telemetry_coverage_gap.read_tools ~masc_root ~keeper_name ~source:Tool_calls
       ~period ~verify:(verify_io ~masc_root ~keeper_name) in
   let health, stale_reason =
-    Keeper_status_runtime.keeper_tool_call_source_health ~gap:(Telemetry_coverage_gap.reason gaps)
+    Keeper_status_runtime.keeper_tool_call_source_health
+      ~gap:(gap_reason ~recorded:(Telemetry_coverage_gap.reason gaps) ~unreadable)
       ~latest_age_s ~freshness_slo_s:Dashboard_tool_source_freshness.tool_call_freshness_slo_s in
   { latest_ts; latest_age_s; coverage_gaps=gaps.visible; gap_summary=Telemetry_coverage_gap.summary gaps
   ; health; stale_reason }
@@ -312,32 +354,56 @@ let row_refusal json detail =
   Row_unreadable (Printf.sprintf "tool call row %s: %s" (row_label json) detail)
 ;;
 
+let row_of_entry entry =
+  let json = Keeper_tool_definition_source.annotate_row entry in
+  Result.map_error (row_refusal json) (row_of_json json)
+;;
+
 let rows_of_entries entries =
   List.fold_left
-    (fun acc json ->
+    (fun acc entry ->
       let* rows = acc in
-      match row_of_json json with
-      | Ok row -> Ok (row :: rows)
-      | Error detail -> Error (row_refusal json detail))
+      let* row = row_of_entry entry in
+      Ok (row :: rows))
     (Ok [])
     entries
   |> Result.map List.rev
 ;;
 
+let readable_rows entries =
+  List.partition_map
+    (fun entry ->
+      match row_of_entry entry with
+      | Ok row -> Either.Left row
+      | Error error -> Either.Right (error_message error))
+    entries
+;;
+
+(* The workspace's own ledger, not the one {!Keeper_tool_call_log.init} opened.
+   The server answers requests before it gets that far, and a ledger it has not
+   opened yet is not an empty one. *)
+let ledger config =
+  Dated_jsonl.open_store
+    (Dated_jsonl.Store.at (Workspace.dated_store_root config) Dated_jsonl.Store.Root.Tool_calls)
+;;
+
+let unavailable result = Result.map_error (fun detail -> Store_unavailable detail) result
+
 let read_page ~config ~keeper_name ~limit =
-  match Keeper_tool_call_log.read_recent ~keeper_name ~n:limit () with
-  | Error (Keeper_tool_call_log.Index_unavailable detail) -> Error (Store_unavailable detail)
-  | Ok raw ->
-    let entries = List.map Keeper_tool_definition_source.annotate_row raw in
-    let* rows = rows_of_entries entries in
-    let status =
-      source_status
-        ~masc_root:(Workspace.masc_dir config)
-        ~keeper_name
-        ~now:(Time_compat.now ())
-        entries
-    in
-    Ok { keeper = keeper_name; count = List.length rows; status; rows }
+  let* entries =
+    unavailable
+      (Keeper_tool_call_index.recent_rows ~store:(ledger config) ~keeper_name ~n:limit ())
+  in
+  let rows, unreadable = readable_rows entries in
+  let status =
+    source_status
+      ~masc_root:(Workspace.masc_dir config)
+      ~keeper_name
+      ~now:(Time_compat.now ())
+      ~unreadable
+      rows
+  in
+  Ok { keeper = keeper_name; count = List.length entries; status; rows }
 ;;
 
 type window =
@@ -346,14 +412,21 @@ type window =
   ; ledger_from : float option
   }
 
-let read_between ~keeper_name ~from ~until ~limit =
-  if until < from then Error (Invalid_request "the window ends before it starts")
+let entries_between ~config ~keeper_name ~from ~until ~limit =
+  if until < from
+  then Error (Invalid_request "the window ends before it starts")
   else
-    match Keeper_tool_call_log.read_between ~keeper_name ~from ~until ~limit () with
-    | Error (Keeper_tool_call_log.Index_unavailable detail) -> Error (Store_unavailable detail)
-    | Ok { Keeper_tool_call_index.entries; truncated; ledger_from } ->
-      let* entries = rows_of_entries (List.map Keeper_tool_definition_source.annotate_row entries) in
-      Ok { entries; truncated; ledger_from }
+    unavailable
+      (Keeper_tool_call_index.rows_between ~store:(ledger config) ~keeper_name ~from ~until
+         ~limit ())
+;;
+
+let read_between ~config ~keeper_name ~from ~until ~limit =
+  let* { Keeper_tool_call_index.entries; truncated; ledger_from } =
+    entries_between ~config ~keeper_name ~from ~until ~limit
+  in
+  let* entries = rows_of_entries entries in
+  Ok { entries; truncated; ledger_from }
 ;;
 
 let fold_spans ~start ~wants ~f =
@@ -382,14 +455,11 @@ let read_by_execution_ids ~config ~keeper_name ~execution_ids =
          (Printf.sprintf
             "execution ids must be up to %d distinct non-blank strings"
             max_execution_ids))
-  else (
-    let store =
-      Dated_jsonl.open_store
-        (Dated_jsonl.Store.at
-           (Workspace.dated_store_root config)
-           Dated_jsonl.Store.Root.Tool_calls)
+  else
+    let* entries =
+      unavailable
+        (Keeper_tool_call_index.by_execution_ids ~store:(ledger config) ~keeper_name
+           ~execution_ids)
     in
-    match Keeper_tool_call_index.by_execution_ids ~store ~keeper_name ~execution_ids with
-    | Error detail -> Error (Store_unavailable detail)
-    | Ok raw -> rows_of_entries (List.map Keeper_tool_definition_source.annotate_row raw))
+    rows_of_entries entries
 ;;

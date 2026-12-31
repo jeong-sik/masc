@@ -9,6 +9,7 @@ import { html } from '../../lib/html'
 import { NAV_ACCESS_COPY, resolveCopy } from '../../lib/copy'
 import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
+import { turnNumber } from '../../lib/turn-ref'
 import type { ConnectorTimelineTarget } from '../../routes/paths'
 import { changeRecovery, serviceKey, type ConnectorChanges } from './connector-change-feed'
 import { ChangeManager } from './connector-change-panel'
@@ -99,7 +100,7 @@ const empty: TimelineFilters = {}
 
 function periodTitle(period: TimelinePeriod) {
   switch (period.kind) {
-    case 'failure-turn': return `실패가 있었던 턴 #${period.turn}`
+    case 'failure-turn': return `실패가 있었던 턴 #${turnNumber(period.turnRef)}`
     case 'failures': return '커넥터 실패 · ' + periodLabel(period)
     case 'turn': return '이 턴 ' + periodLabel(period)
     case undefined: return periodLabel(period)
@@ -780,9 +781,9 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const turnAction = (row: TimelineRow) => {
     if (failureSearch?.kind !== 'failures' || row.flow !== 'tool' || row.summary || row.outcome !== 'failed'
       || row.entry.keeper !== failureSearch.keeper) return undefined
-    const { trace_id: trace, keeper_turn_id: turn } = row.entry
-    if (!trace || turn === undefined) return undefined
-    return () => explore({ kind: 'failure-turn', keeper: failureSearch.keeper, trace, turn, back: failureSearch })
+    const turnRef = row.entry.turn_ref
+    if (!turnRef) return undefined
+    return () => explore({ kind: 'failure-turn', keeper: failureSearch.keeper, turnRef, back: failureSearch })
   }
   const renderEvent = (row: TimelineRow) => html`<${TimelineEvent} key=${row.id} row=${row}
     cursor=${mode !== 'stream' && cursorRow === row.id}

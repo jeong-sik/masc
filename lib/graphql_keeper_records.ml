@@ -596,6 +596,102 @@ let keeper_tool_call_file_target_typ =
           ~resolve:(fun _ (t : Keeper_tool_call_view.file_target) -> t.lines)
       ]
 
+let keeper_tool_call_record_kind_name = function
+  | Keeper_tool_call_row.Tool_call -> "TOOL_CALL"
+  | Keeper_tool_call_row.Lifecycle_event -> "LIFECYCLE_EVENT"
+
+let keeper_tool_call_record_kind_typ =
+  Schema.enum "KeeperToolCallRecordKind"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (keeper_tool_call_record_kind_name v) ~value:v)
+         Keeper_tool_call_row.[ Tool_call; Lifecycle_event ])
+
+(* The reference a row holds when the result's text is stored elsewhere.
+   [output] is then this reference as JSON text, which a tool can also print
+   by itself: only this field says which it is. *)
+let keeper_tool_call_stored_output_typ =
+  Schema.obj "KeeperToolCallStoredOutput"
+    ~fields:
+      [ Schema.field "sha256"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Tool_output.artifact_ref) -> Agent_core_sha256.to_hex r.sha256)
+      ; Schema.field "bytes"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Tool_output.artifact_ref) -> r.bytes)
+      ; Schema.field "mime"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Tool_output.artifact_ref) -> r.mime)
+      ; Schema.field "preview"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Tool_output.artifact_ref) -> r.preview)
+      ]
+
+(* What a call that posted to Slack or Discord left behind. The service's own
+   identifier of the message stays on the server. *)
+let keeper_surface_post_typ, keeper_surface_post_value =
+  let service_name = function
+    | Keeper_surface_post_record.Slack -> "SLACK"
+    | Keeper_surface_post_record.Discord -> "DISCORD"
+  in
+  let effect_name = function
+    | Tool_result.Proven_pre_effect -> "PROVEN_PRE_EFFECT"
+    | Tool_result.Proven_post_effect -> "PROVEN_POST_EFFECT"
+    | Tool_result.Effect_outcome_unknown -> "EFFECT_OUTCOME_UNKNOWN"
+  in
+  let enum name ~name_of values =
+    Schema.enum name
+      ~values:(List.map (fun v -> Schema.enum_value (name_of v) ~value:v) values)
+  in
+  let typ = Schema.union "KeeperSurfacePost" in
+  let sent =
+    Schema.add_type typ
+      (Schema.obj "KeeperSurfacePostSent"
+         ~fields:
+           [ Schema.field "service"
+               ~typ:
+                 (Schema.non_null
+                    (enum "KeeperSurfacePostService" ~name_of:service_name
+                       Keeper_surface_post_record.all_of_service))
+               ~args:Arg.[]
+               ~resolve:(fun _ (p : Keeper_surface_post_record.posted) -> p.service)
+           ; Schema.field "hasReceipt"
+               ~doc:"The service answered with an identifier of the message."
+               ~typ:(Schema.non_null Schema.bool)
+               ~args:Arg.[]
+               ~resolve:(fun _ (p : Keeper_surface_post_record.posted) -> p.has_receipt)
+           ; Schema.field "approvalRef"
+               ~doc:"The digest of the one-shot approval that let this call through."
+               ~typ:Schema.string
+               ~args:Arg.[]
+               ~resolve:(fun _ (p : Keeper_surface_post_record.posted) ->
+                 Option.map Agent_core_sha256.to_hex p.approval_ref)
+           ])
+  in
+  let failed =
+    Schema.add_type typ
+      (Schema.obj "KeeperSurfacePostFailed"
+         ~fields:
+           [ Schema.field "effect"
+               ~doc:"Whether the message went out before the call failed."
+               ~typ:
+                 (Schema.non_null
+                    (enum "KeeperSurfacePostFailureEffect" ~name_of:effect_name
+                       Tool_result.
+                         [ Proven_pre_effect; Proven_post_effect; Effect_outcome_unknown ]))
+               ~args:Arg.[]
+               ~resolve:(fun _ (effect_ : Tool_result.failure_effect_disposition) -> effect_)
+           ])
+  in
+  ( typ
+  , function
+    | Keeper_surface_post_record.Posted post -> sent post
+    | Keeper_surface_post_record.Failed effect_ -> failed effect_ )
+
 let keeper_tool_call_typ =
   Schema.obj "KeeperToolCall"
     ~fields:
@@ -646,10 +742,47 @@ let keeper_tool_call_typ =
       ; Schema.field "fileTarget" ~typ:keeper_tool_call_file_target_typ
           ~args:Arg.[]
           ~resolve:(fun _ (r : Keeper_tool_call_view.row) -> r.file_target)
+      ; Schema.field "recordKind"
+          ~doc:"Only TOOL_CALL is a call. A LIFECYCLE_EVENT is a step inside one."
+          ~typ:(Schema.non_null keeper_tool_call_record_kind_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_tool_call_view.row) -> r.record_kind)
+      ; Schema.field "turnRef"
+          ~doc:"The turn that made the call. Null when the record names none."
+          ~typ:Schema.string ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_tool_call_view.row) ->
+            Option.map Ids.Turn_ref.to_string r.turn_ref)
+      ; Schema.field "inputFingerprint"
+          ~doc:"Two calls of one tool with the same value sent the same input."
+          ~typ:Schema.string ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_tool_call_view.row) -> r.input_fingerprint)
+      ; Schema.field "taskId"
+          ~doc:"The Task the turn held when it made the call."
+          ~typ:Schema.string ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_tool_call_view.row) -> r.task_id)
+      ; Schema.field "model" ~typ:Schema.string ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_tool_call_view.row) -> r.model)
+      ; Schema.field "storedOutput"
+          ~doc:"The stored result output stands for. Null when output is the result's own text."
+          ~typ:keeper_tool_call_stored_output_typ ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_tool_call_view.row) -> r.stored_output)
+      ; Schema.field "hasMcpView"
+          ~doc:"The tool's own view of this result can be read from its execution."
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_tool_call_view.row) -> r.has_mcp_view)
+      ; Schema.field "surfacePost"
+          ~doc:"What a call that posted to Slack or Discord left behind. Null for every other call, and when the record does not say."
+          ~typ:keeper_surface_post_typ ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_tool_call_view.row) ->
+            Option.map keeper_surface_post_value r.surface_post)
       ]
 
 (* [staleReason] is null when the source is not stale, as in
    [KeeperToolStats]. *)
+let stale_reason_of (status : Keeper_tool_call_view.source_status) =
+  if status.stale_reason = "" then None else Some status.stale_reason
+
 let keeper_tool_calls_typ =
   Schema.obj "KeeperToolCalls"
     ~fields:
@@ -666,15 +799,70 @@ let keeper_tool_calls_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (p : Keeper_tool_call_view.page) -> p.status.health)
       ; Schema.field "staleReason" ~typ:Schema.string ~args:Arg.[]
-          ~resolve:(fun _ (p : Keeper_tool_call_view.page) ->
-            if p.status.stale_reason = "" then None
-            else Some p.status.stale_reason)
+          ~resolve:(fun _ (p : Keeper_tool_call_view.page) -> stale_reason_of p.status)
       ; Schema.field "calls"
           ~typ:
             (Schema.non_null
                (Schema.list (Schema.non_null keeper_tool_call_typ)))
           ~args:Arg.[]
           ~resolve:(fun _ (p : Keeper_tool_call_view.page) -> p.rows)
+      ]
+
+let keeper_tool_call_window_typ =
+  Schema.obj "KeeperToolCallWindow"
+    ~fields:
+      [ Schema.field "keeper"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (w : Keeper_tool_call_window.t) -> w.keeper)
+      ; Schema.field "from"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (w : Keeper_tool_call_window.t) -> w.from)
+      ; Schema.field "until"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (w : Keeper_tool_call_window.t) -> w.until)
+      ; Schema.field "truncated"
+          ~doc:"More calls matched than limit. The oldest were left out."
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (w : Keeper_tool_call_window.t) -> w.truncated)
+      ; Schema.field "ledgerFrom"
+          ~doc:"The oldest call the ledger still holds for any Keeper. A window that starts before it may miss calls."
+          ~typ:Schema.float ~args:Arg.[]
+          ~resolve:(fun _ (w : Keeper_tool_call_window.t) -> w.ledger_from)
+      ; Schema.field "health"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (w : Keeper_tool_call_window.t) -> w.status.health)
+      ; Schema.field "staleReason" ~typ:Schema.string ~args:Arg.[]
+          ~resolve:(fun _ (w : Keeper_tool_call_window.t) -> stale_reason_of w.status)
+      ; Schema.field "calls"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null keeper_tool_call_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (w : Keeper_tool_call_window.t) -> w.rows)
+      ]
+
+let keeper_turn_tool_calls_typ =
+  Schema.obj "KeeperTurnToolCalls"
+    ~fields:
+      [ Schema.field "turnRef"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Keeper_tool_call_window.turn) ->
+            Ids.Turn_ref.to_string t.turn_ref)
+      ; Schema.field "clockReversed"
+          ~doc:"The turn closed before it opened by the log's clock, so calls may be missing."
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Keeper_tool_call_window.turn) -> t.clock_reversed)
+      ; Schema.field "window"
+          ~typ:(Schema.non_null keeper_tool_call_window_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Keeper_tool_call_window.turn) -> t.window)
       ]
 
 (* The failed turns behind a Pulse chip (RFC #60658 §3.5). A cause's name is

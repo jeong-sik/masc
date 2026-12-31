@@ -14,7 +14,6 @@ type keeper_route =
   | Config
   | Tool_stats
   | Tool_result
-  | Tool_calls
   | Activity_summary
   | Waiting_inventory
   | Working_context

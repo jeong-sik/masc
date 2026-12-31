@@ -277,10 +277,10 @@ describe('ConnectorTimeline spatial & keyboard UX', () => {
   })
 
   it('opens both results of the selected turn even when a busy turn pushed one past the raw page', () => {
-    const selected = { ...makeCall(1, 120), keeper_turn_id: 7 }
-    const other = { ...makeCall(2, 180), keeper_turn_id: 8 }
-    const concurrent = Array.from({ length: 38 }, (_, i) => ({ ...makeCall(4 + i, 150 - i), keeper_turn_id: 8 }))
-    const related = { ...makeCall(3, 110), keeper_turn_id: 7 }
+    const selected = { ...makeCall(1, 120), turn_ref: 'trace#7' }
+    const other = { ...makeCall(2, 180), turn_ref: 'trace#8' }
+    const concurrent = Array.from({ length: 38 }, (_, i) => ({ ...makeCall(4 + i, 150 - i), turn_ref: 'trace#8' }))
+    const related = { ...makeCall(3, 110), turn_ref: 'trace#7' }
     const { view, update, press } = keyboardTimeline(connectorCalls(source, [selected]), 'stream')
     press('Home')
     update(connectorCalls(source, [other, selected, ...concurrent, related]))
@@ -301,7 +301,7 @@ describe('ConnectorTimeline spatial & keyboard UX', () => {
     press('Enter')
     expect(view.getByTestId('execution').textContent).toBe(selected.execution_id)
     press('Enter')
-    update(connectorCalls(source, [{ ...selected, trace_id: 'different-lifetime' }]))
+    update(connectorCalls(source, [{ ...selected, turn_ref: 'different-lifetime#7' }]))
     press('Enter')
     expect(view.queryByTestId('execution')).toBeNull()
   })

@@ -214,36 +214,22 @@ let answer scope state _actor request reqd =
 
 (* An explicit projection. No raw arguments, execution references, output,
    file targets or diagnostic text, even if the tool log gains more fields. *)
-let personal_call_json ~task_id (row : Keeper_tool_call_view.row) =
+let personal_call_json (row : Keeper_tool_call_view.row) =
   let outcome = match row.outcome with
     | Succeeded -> "succeeded" | Deferred -> "deferred" | Failed -> "failed"
     | Unsettled -> "unsettled" | Malformed -> "malformed" in
-  `Assoc [ "ts", `Float row.ts; "task_id", (match task_id with None -> `Null | Some id -> `String id);
+  `Assoc [ "ts", `Float row.ts; "task_id", Json_encode.string_opt row.task_id;
            "tool", `String row.tool; "outcome", `String outcome;
-           "duration_ms", (match row.duration_ms with None -> `Null | Some ms -> `Float ms) ]
+           "duration_ms", Json_encode.float_opt row.duration_ms ]
 
-let personal_call_page ~config ~keeper_name (page : Server_keeper_call_window.page) =
-  let open Result.Syntax in
-  let { Server_keeper_call_window.rows; period; window } = page in
-  let rec project acc = function
-    | [] -> Ok (List.rev acc)
-    | row :: rest ->
-        let kind = Option.bind (Safe_ops.json_string_opt "record_kind" row)
-            Keeper_tool_call_row.record_kind_of_string in
-        match kind with
-        | Some Keeper_tool_call_row.Tool_call ->
-            let* call = Keeper_tool_call_view.row_of_json row in
-            let task_id = Safe_ops.json_string_opt "task_id" row in
-            project (personal_call_json ~task_id call :: acc) rest
-        | Some Lifecycle_event -> project acc rest
-        | None -> Error "unrecognised tool activity"
-  in
-  let* entries = project [] rows in
-  let status = Keeper_tool_call_view.source_status ?period ~masc_root:(Workspace.masc_dir config)
-      ~keeper_name ~now:(Time_compat.now ()) rows in
-  Ok (`Assoc ([ "schema", `String "masc.personal_tool_activity.v1";
-                "keeper", `String keeper_name; "health", `String status.health;
-                "scanned", `Int (List.length rows); "entries", `List entries ] @ window))
+let personal_call_page ~keeper_name { Server_keeper_call_window.rows; scanned; health; window } =
+  let entries = List.filter_map (fun (row : Keeper_tool_call_view.row) ->
+    match row.record_kind with
+    | Keeper_tool_call_row.Tool_call -> Some (personal_call_json row)
+    | Lifecycle_event -> None) rows in
+  `Assoc ([ "schema", `String "masc.personal_tool_activity.v1";
+            "keeper", `String keeper_name; "health", `String health;
+            "scanned", `Int scanned; "entries", `List entries ] @ window)
 
 let personal_calls state _actor request reqd =
   let module Calls = Keeper_tool_call_view in
@@ -272,11 +258,8 @@ let personal_calls state _actor request reqd =
                 let config = Mcp_server.workspace_config state in
                 let limit = Option.value limit ~default:Calls.default_limit in
                 let result = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                  let open Result.Syntax in
-                  let* page = Server_keeper_call_window.read ~config ~scope:`Personal
-                      ~keeper_name ~limit selection in
-                  personal_call_page ~config ~keeper_name page
-                  |> Result.map_error (fun detail -> Server_keeper_call_window.Unavailable detail)) in
+                  Server_keeper_call_window.read ~config ~keeper_name ~limit selection
+                  |> Result.map (personal_call_page ~keeper_name)) in
                 match result with
                 | Ok json -> reply request reqd `OK json
                 | Error Missing_turn -> failure request reqd `Not_found "turn unavailable"

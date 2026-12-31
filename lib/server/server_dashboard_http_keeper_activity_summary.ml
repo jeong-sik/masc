@@ -21,7 +21,7 @@ let summary ~config ~keeper_name ~from_ ~until =
   then Error (Rows_setting_below_one limit)
   else
     let* window =
-      ledger (Keeper_tool_call_view.read_between ~keeper_name ~from:from_ ~until ~limit)
+      ledger (Keeper_tool_call_view.read_between ~config ~keeper_name ~from:from_ ~until ~limit)
     in
     Keeper_activity_summary.assemble
       ~keeper:keeper_name
@@ -29,7 +29,8 @@ let summary ~config ~keeper_name ~from_ ~until =
       ~until
       ~window
       ~read_before:(fun ~until:oldest_call ->
-        Keeper_tool_call_view.read_between ~keeper_name ~from:0.0 ~until:oldest_call ~limit
+        Keeper_tool_call_view.read_between ~config ~keeper_name ~from:0.0 ~until:oldest_call
+          ~limit
         |> Result.map (fun (before : Keeper_tool_call_view.window) -> before.entries)
         |> Result.map_error (fun error -> Ledger error))
       ~read_log:(fun ~since ~turns ->

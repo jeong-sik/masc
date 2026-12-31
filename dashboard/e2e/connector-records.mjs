@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { connectorTimelinePath, keeperSlackBotPath } from '../src/routes/paths.ts'
 import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
+import { toolCallsData, toolCallsRead } from '../src/test-support/tool-calls-graphql.ts'
 import { chatFrame, runFinished, runStarted } from '../src/test-support/keeper-run-frames.ts'
 import { resizeDashboard } from './theme-inspection.mjs'
 
@@ -51,11 +52,10 @@ async function withRecords(page, origin) {
     }],
     ['/api/v1/connector-inputs', { pending: [] }],
     ['/api/v1/keepers/oauth/attached-tools', { keeper: 'dawn', providers: [] }],
-    ['/api/v1/keepers/dawn/tool-calls', { keeper: 'dawn', health: 'ok', entries: Array.from({ length: 38 }, (_, i) => 40 + i).map(age => ({
-      record_kind: 'tool_call', keeper: 'dawn', tool: 'github_get_pr_info', ts: at - age,
-      keeper_turn_id: 42, execution_id: 'example-' + age, duration_ms: 80, outcome: 'succeeded', output: null,
-    })) }],
   ])
+  const calls = Array.from({ length: 38 }, (_, i) => 40 + i).map(age => ({
+    tool: 'github_get_pr_info', ts: at - age, turnRef: 'example#42', executionId: 'example-' + age, durationMs: 80,
+  }))
   await page.route(url => url.origin === origin && responses.has(url.pathname), route =>
     route.fulfill({ json: responses.get(new URL(route.request().url()).pathname) }))
   await page.route(url => url.origin === origin && url.pathname === '/api/v1/external-activity'
@@ -82,6 +82,8 @@ async function withRecords(page, origin) {
     const req = route.request()
     const query = parseGraphqlRequest(req.url(), { body: req.postData() })
     const data = value => route.fulfill({ json: { data: value } })
+    const read = toolCallsRead(req.url(), { body: req.postData() })
+    if (read?.kind === 'recent' && read.keeper === 'dawn') return data(toolCallsData(read, { calls }))
     switch (query?.op) {
       case 'KeeperIdentityConnectionsQuery':
         if (github.state === null) return route.fulfill({ status: 503, json: { error: 'temporarily unavailable' } })
@@ -382,7 +384,6 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
 
   // Return from a failed call to all the connector calls of that exact
   // turn, including the success before the start of the summary.
-  const calls = '/api/v1/keepers/dawn/tool-calls'
   let from
   let until
   await page.route(url => url.origin === origin && url.pathname.endsWith('/activity-summary'), route => {
@@ -397,17 +398,14 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
       attention: failed ? [{ kind: 'failed_calls', failure_class: 'runtime_failure', calls: 1 }] : [],
     } })
   })
-  await page.route(url => url.origin === origin && url.pathname === calls, route => {
-    const p = new URL(route.request().url()).searchParams
-    const turn = p.get('turn_ref') === 'example#27'
-    if (!turn && p.get('selection') !== 'connector_failures') return route.fallback()
-    const call = { record_kind: 'tool_call', keeper: 'dawn', tool: 'github_get_pr_info',
-      ts: from, trace_id: 'example', keeper_turn_id: 27, duration_ms: 5004, outcome: 'failed' }
-    return route.fulfill({ json: {
-      keeper: 'dawn', health: 'ok', entries: turn ? [{ ...call, ts: from - 2, outcome: 'succeeded' }, call] : [call],
-      window: turn ? { scope: 'turn', from: from - 3, until: from + 1, clock_reversed: false, truncated: false }
-        : { scope: 'connector_failures', from, until, ledger_from: 0, truncated: false },
-    } })
+  await page.route(url => url.origin === origin && url.pathname === '/graphql', route => {
+    const read = toolCallsRead(route.request().url(), { body: route.request().postData() })
+    const turn = read?.turnRef === 'example#27'
+    if (read?.keeper !== 'dawn' || (!turn && read.kind !== 'failures')) return route.fallback()
+    const call = { tool: 'github_get_pr_info', ts: from, turnRef: 'example#27', durationMs: 5004, outcome: 'FAILED' }
+    return route.fulfill({ json: { data: toolCallsData(read, turn
+      ? { from: from - 3, until: from + 1, calls: [{ ...call, ts: from - 2, outcome: 'SUCCEEDED' }, call] }
+      : { calls: [call] }) } })
   })
   await page.reload()
   await list.locator('.ct-turn-head').waitFor()
@@ -544,15 +542,16 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
       { attributes: { status: 'info', service: 'worker', message: '시작' } }] }],
     ['label', {}],
   ])
-  const record = { record_kind: 'tool_call', keeper: 'dawn', duration_ms: 50, outcome: 'succeeded', output: null }
-  await page.route(url => url.origin === origin && url.pathname === calls, route => route.fulfill({ json: {
-    keeper: 'dawn', health: 'ok', entries: [
-      { ...record, tool: 'railway_railql-query', ts: at + 20, execution_id: 'logs' },
-      { ...record, tool: 'datadog_search_logs', ts: at + 15, execution_id: 'alerts' },
-      { ...record, tool: 'gmail_label_thread', ts: at + 10, execution_id: 'label',
+  await page.route(url => url.origin === origin && url.pathname === '/graphql', route => {
+    const read = toolCallsRead(route.request().url(), { body: route.request().postData() })
+    if (read?.kind !== 'recent' || read.keeper !== 'dawn') return route.fallback()
+    return route.fulfill({ json: { data: toolCallsData(read, { calls: [
+      { tool: 'railway_railql-query', ts: at + 20, executionId: 'logs', durationMs: 50 },
+      { tool: 'datadog_search_logs', ts: at + 15, executionId: 'alerts', durationMs: 50 },
+      { tool: 'gmail_label_thread', ts: at + 10, executionId: 'label', durationMs: 50,
         input: { threadId: 'demo-35', labelIds: ['INBOX', 'Label_5'], token: 'private-value' } },
-    ],
-  } }))
+    ] }) } })
+  })
   await page.route(url => url.origin === origin && url.pathname === '/api/v1/keepers/dawn/tool-result', route => {
     const id = new URL(route.request().url()).searchParams.get('execution_id')
     if (!results.has(id)) return route.fallback()

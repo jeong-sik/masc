@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { isKeeperMemoryInternalsGqlUrl, keeperMemoryInternalsFromLegacy } from '../../test-support/keeper-memory-graphql'
+import { toolCallsRead, toolCallsReply } from '../../test-support/tool-calls-graphql'
 import { KeeperDebugCompanion } from './keeper-debug-companion'
 import { PROMPT_CAPTURE_INDEX_SCHEMA, PROMPT_CAPTURE_SCHEMA } from './prompt-capture-wire'
 
@@ -157,12 +158,13 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
   })
 
   it('drops only the records whose refresh failed and shows them again on a successful read', async () => {
-    let failing: '/tool-calls' | '/raw-traces' | '/checkpoints' | null = null
+    let failing: 'KeeperToolCallsReadRecentQuery' | '/raw-traces' | '/checkpoints' | null = null
     const checkpoint = { snapshot_id: 'snapshot-27', message_count: 27, created_at: 100 }
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (failing && url.includes(failing)) return jsonResponse({ error: 'read failed' }, 500)
-      if (url.includes('/tool-calls')) return jsonResponse({ entries: [{ tool: 'inspect-note', execution_id: 'call-9' }] })
+      const calls = toolCallsRead(url)
+      if (calls) return toolCallsReply(calls, { calls: [{ tool: 'inspect-note', executionId: 'call-9' }] })
       if (url.includes('/raw-traces')) return jsonResponse({ turns: [{ file: 'trace-42.jsonl' }] })
       if (url.includes('/turn-records')) return jsonResponse(emptyTurnRecords())
       if (url.includes('/prompt-captures')) return jsonResponse(makeIndex([]))
@@ -180,7 +182,7 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
     await view.findByRole('button', tool)
     expect(view.getByRole('button', trace)).toBeTruthy()
 
-    failing = '/tool-calls'
+    failing = 'KeeperToolCallsReadRecentQuery'
     fireEvent.click(view.getByRole('button', { name: '새로고침' }))
     await waitFor(() => expect(view.queryByRole('button', tool)).toBeNull())
     expect(view.getByRole('button', trace)).toBeTruthy()

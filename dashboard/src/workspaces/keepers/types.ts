@@ -507,28 +507,19 @@ export interface BtwQueryState {
 
 // ── Turn Records, Tool Calls, Prompt & Provider Input (#36) ──────────────
 
-export type PostObservation =
-  | { readonly kind: 'posted'; readonly service: 'slack' | 'discord'; readonly hasReceipt: boolean
-      readonly approvalRef?: string }
-  | { readonly kind: 'not_sent' | 'applied_with_failure' | 'unconfirmed' }
-
 export interface KeeperToolCallEntry {
-  readonly post?: PostObservation
   /** Display filter hint only. Read the execution page for the actual view. */
   readonly hasMcpView?: boolean
-  readonly ts: number | null
-  readonly record_kind: 'tool_call' | 'lifecycle_event' | 'unknown'
-  /** The Keeper named by the row. The request path cannot identify its source. */
-  readonly keeper: string | null
+  readonly ts: number
+  readonly record_kind: 'tool_call' | 'lifecycle_event'
+  readonly keeper: string
   readonly tool: string
   readonly duration_ms: number | null
   readonly outcome: RecordedToolOutcome
   readonly failure_class?: string
   readonly execution_id?: string
-  readonly trace_id?: string
-  readonly turn?: number
-  /** The Keeper's own turn counter, shared by every call that turn made. */
-  readonly keeper_turn_id?: number
+  /** The turn that made the call. */
+  readonly turn_ref?: string
   /** The server's sha256 of the call input: equal inputs have equal values. */
   readonly input_fingerprint?: string
   readonly task_id?: string
@@ -549,8 +540,11 @@ export interface KeeperToolSource extends TelemetryFreshnessMetadata {
   readonly retained: KeeperRetainedProjection | null
 }
 
-export interface KeeperToolCallsData extends KeeperToolSource {
+export interface KeeperToolCallsData {
   readonly keeper: string
+  readonly health: string
+  readonly stale_reason: string | null
+  // For the newest calls, every row the log answered. Rows it could not read are not in entries.
   readonly count: number
   readonly entries: readonly KeeperToolCallEntry[]
   // Present when a period was asked: whether the period held more rows than came back.

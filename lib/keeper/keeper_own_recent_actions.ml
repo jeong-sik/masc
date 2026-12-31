@@ -9,7 +9,7 @@ type outcome =
       }
   | Delegate_call of Delegation.t
   | Posted_call of
-      { post : Keeper_surface_post.posted
+      { post : Keeper_surface_post_record.posted
       ; recorded_at : string option
       }
   | Failed_call of string option
@@ -190,7 +190,7 @@ let outcome_of_row ~tool json =
        in
        command ~reply_failed result
      | None ->
-       match Keeper_surface_post.recorded_post json with
+       match Keeper_surface_post_record.posted_of_row json with
        | None -> Ok_call
        | Some post ->
          let recorded_at =

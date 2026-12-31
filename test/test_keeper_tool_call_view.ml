@@ -206,6 +206,9 @@ let test_a_row_it_cannot_read_is_refused_naming_the_key () =
   named "keeper_turn_id" (base @ [ "keeper_turn_id", `String "7" ]);
   named "input_fingerprint" (base @ [ "input_fingerprint", `Int 1 ]);
   named "record_kind" (base @ [ "record_kind", `String "mystery" ]);
+  named "task_id" (base @ [ "task_id", `Int 1 ]);
+  named "has_mcp_view" (base @ [ "has_mcp_view", `String "yes" ]);
+  named "output" (base @ [ "output", `Assoc [ "_blob", `Assoc [ "sha256", `String "short" ] ] ]);
   named "failure_class" (base @ [ "failure_class", `String "mystery" ]);
   named "execution_mode" (base @ [ "execution_mode", `String "parallel" ]);
   named "file_target" (base @ [ "file_target", `String "a.ml" ]);
@@ -272,7 +275,7 @@ let test_indexed_reads () =
         Test_file_fixture.append_bytes path (line ^ "\n")
       in
       append "199" [];
-      (match View.read_between ~keeper_name ~from:1700.0 ~until:1701.0 ~limit:5 with
+      (match View.read_between ~config ~keeper_name ~from:1700.0 ~until:1701.0 ~limit:5 with
        | Ok window ->
          check (list (option string)) "the window's row" [ Some "199" ]
            (List.map (fun (row : View.row) -> row.execution_id) window.entries);
@@ -307,9 +310,22 @@ let test_indexed_reads () =
         | Ok _ -> fail "invalid call was accepted or skipped"
       in
       expect_bad_row (lookup [ "199"; "bad" ]);
-      expect_bad_row (View.read_page ~config ~keeper_name ~limit:2);
-      expect_bad_row (View.read_between ~keeper_name ~from:1700.0 ~until:1701.0 ~limit:5);
-      match View.read_between ~keeper_name ~from:1701.0 ~until:1700.0 ~limit:5 with
+      (* A page shows calls, so it keeps the readable one and says what it left
+         out. A read that is counted needs every row. *)
+      (match View.read_page ~config ~keeper_name ~limit:2 with
+       | Ok page ->
+         check (list (option string)) "the readable call stays" [ Some "199" ]
+           (List.map (fun (row : View.row) -> row.execution_id) page.rows);
+         check int "both rows were looked at" 2 page.count;
+         check string "the page has a hole" "coverage_gap" page.status.health;
+         check bool "the hole names the row" true
+           (contains ~sub:"execution_id bad" page.status.stale_reason);
+         check bool "the hole names the field" true
+           (contains ~sub:"failure_class" page.status.stale_reason)
+       | Error error -> fail (View.error_message error));
+      expect_bad_row
+        (View.read_between ~config ~keeper_name ~from:1700.0 ~until:1701.0 ~limit:5);
+      match View.read_between ~config ~keeper_name ~from:1701.0 ~until:1700.0 ~limit:5 with
       | Error (View.Invalid_request _) -> ()
       | Error (View.Store_unavailable detail | View.Row_unreadable detail) -> fail detail
       | Ok _ -> fail "a window that ends before it starts was read")

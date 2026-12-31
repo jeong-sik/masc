@@ -14,21 +14,13 @@ const fingerprint = (n: number) => n.toString(16).padStart(64, '0')
 const call = (ts: number, turn: number | undefined, input: number, extra: Partial<KeeperToolCallEntry> = {}): KeeperToolCallEntry => ({
   ts, keeper: 'digest', tool: 'atlassian_searchJiraIssuesUsingJql', record_kind: 'tool_call', duration_ms: 20, outcome: 'succeeded',
   execution_id: `exec-${ts}`, input: { jql: `q${input}` }, output: null,
-  ...(turn !== undefined && { keeper_turn_id: turn, input_fingerprint: fingerprint(input) }), ...extra,
+  ...(turn !== undefined && { turn_ref: `trace#${turn}`, input_fingerprint: fingerprint(input) }), ...extra,
 })
 const at = new Date(2026, 11, 19, 21, 0, 0).getTime() / 1000
 
 afterEach(() => cleanup())
 
 describe('Connector calls by Keeper turn', () => {
-  it('does not claim the previous turn when time is missing', () => {
-    const uncertain = connectorCalls(source, [
-      call(at, 1, 1), call(at + 1, 2, 2, { ts: null }), call(at + 2, 3, 1),
-    ])
-    expect(uncertain[1]?.instant).toBeNull()
-    expect(repeatedCalls(uncertain).size).toBe(0)
-  })
-
   // Newest first, as the timeline lists them: turn 8 made three calls, turn 7
   // made two, and a call without a recorded turn stays on its own line.
   const rows = connectorCalls(source, [
@@ -55,8 +47,8 @@ describe('Connector calls by Keeper turn', () => {
 
   it('keeps a Keeper recreated under the same name apart by its trace', () => {
     const again = connectorCalls(source, [
-      call(at + 9, 1, 5, { trace_id: 'new' }), call(at + 8, 1, 6, { trace_id: 'new' }),
-      call(at + 1, 1, 5, { trace_id: 'old' }), call(at, 1, 6, { trace_id: 'old' }),
+      call(at + 9, 1, 5, { turn_ref: 'new#1' }), call(at + 8, 1, 6, { turn_ref: 'new#1' }),
+      call(at + 1, 1, 5, { turn_ref: 'old#1' }), call(at, 1, 6, { turn_ref: 'old#1' }),
     ])
     expect(streamItems(again).map(item => item.kind === 'turn' ? item.rows.length : 0)).toEqual([2, 2])
     expect(repeatedCalls(again).size).toBe(2)

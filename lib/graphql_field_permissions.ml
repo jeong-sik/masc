@@ -57,6 +57,9 @@ let field_permissions : (string * string * field_gate) list =
      decides which Keepers the caller sees, as for the REST read of the same
      record. *)
   ; ("Query", "keeperToolCalls", Holds Masc_domain.CanReadState)
+  ; ("Query", "keeperToolCallsBetween", Holds Masc_domain.CanReadState)
+  ; ("Query", "keeperConnectorFailures", Holds Masc_domain.CanReadState)
+  ; ("Query", "keeperTurnToolCalls", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperToolCallsByExecutionIds", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperTurnRecords", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperFailedTurns", Holds Masc_domain.CanReadState)

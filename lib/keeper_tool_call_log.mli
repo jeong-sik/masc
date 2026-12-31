@@ -244,18 +244,6 @@ val read_recent :
     or answered as empty, so there is one read path and its failure is the
     caller's to state. An unconfigured store is [Ok []]. *)
 
-val read_between :
-  ?keeper_name:string ->
-  from:float ->
-  until:float ->
-  limit:int ->
-  unit ->
-  (Keeper_tool_call_index.window, index_error) result
-(** The rows with [ts] in [[from, until)], by
-    {!Keeper_tool_call_index.rows_between} over the same store and index as
-    {!read_recent}, with the same failure. An unconfigured store is a window
-    with no rows and no [ledger_from]. *)
-
 val fold_spans :
   start:(ledger_from:float option -> Keeper_tool_call_index.span list * 'a) ->
   wants:(keeper_name:string -> tool:string -> bool) ->

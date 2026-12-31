@@ -1,12 +1,21 @@
-import { readRunContext, type ReadRunContext } from './run-context'
+import { graphql } from 'relay-runtime'
+import type { PassageEvidenceCallsQuery, PassageEvidenceCallsQuery$data } from '../__generated__/PassageEvidenceCallsQuery.graphql'
 import { readTurnApprovals } from '../api/patchbay-turn-approvals'
-import type { RecordedToolOutcome } from '../lib/recorded-tool-outcome'
-import type { PostObservation } from '../workspaces/keepers/types'
+import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
+import { fetchRelaySnapshot } from '../core/relay-environment'
+import { recordedToolOutcomeOf, type RecordedToolOutcome } from '../lib/recorded-tool-outcome'
 import type { PassageAttempt } from './cable-passages'
+import { readRunContext, type ReadRunContext } from './run-context'
+
+/** What a call that posted to Slack or Discord left behind. */
+export type PostObservation =
+  | { readonly kind: 'posted'; readonly service: 'slack' | 'discord'; readonly hasReceipt: boolean
+      readonly approvalRef?: string }
+  | { readonly kind: 'not_sent' | 'applied_with_failure' | 'unconfirmed' }
 
 export interface RunCall {
   readonly tool: string
-  readonly at: number | null
+  readonly at: number
   readonly outcome: RecordedToolOutcome
   readonly durationMs?: number
   readonly post?: PostObservation
@@ -19,22 +28,72 @@ export interface TurnCalls {
   readonly reversed: boolean
 }
 
-// Share the timeline's exact-turn lookup and window validation. Never carry
-// input/output bodies into the rack. Only a closed attempt has a call span.
+// The rack shows what ran and what a post left behind. It never asks for a
+// call's input or output.
+const callsQuery = graphql`
+  query PassageEvidenceCallsQuery($keeper: String!, $turnRef: String!) {
+    keeperTurnToolCalls(keeper: $keeper, turnRef: $turnRef) {
+      clockReversed
+      window {
+        keeper
+        from
+        until
+        truncated
+        health
+        calls {
+          tool
+          ts
+          outcome
+          durationMs
+          surfacePost {
+            __typename
+            ... on KeeperSurfacePostSent {
+              service
+              hasReceipt
+              approvalRef
+            }
+            ... on KeeperSurfacePostFailed {
+              effect
+            }
+          }
+        }
+      }
+    }
+  }
+`
+
+type Turn = NonNullable<PassageEvidenceCallsQuery$data['keeperTurnToolCalls']>
+type SurfacePost = Turn['window']['calls'][number]['surfacePost']
+
+function postObservation(post: SurfacePost): PostObservation | undefined {
+  if (post?.__typename === 'KeeperSurfacePostSent') {
+    const service = post.service === 'SLACK' ? 'slack' : post.service === 'DISCORD' ? 'discord' : null
+    return service === null ? undefined
+      : { kind: 'posted', service, hasReceipt: post.hasReceipt, approvalRef: post.approvalRef ?? undefined }
+  }
+  if (post?.__typename !== 'KeeperSurfacePostFailed') return undefined
+  switch (post.effect) {
+    case 'PROVEN_PRE_EFFECT': return { kind: 'not_sent' }
+    case 'PROVEN_POST_EFFECT': return { kind: 'applied_with_failure' }
+    case 'EFFECT_OUTCOME_UNKNOWN': return { kind: 'unconfirmed' }
+    default: return undefined
+  }
+}
+
+// Only a closed attempt has a call span, and the log must still give the same one.
 async function readTurnCalls(keeper: string, turn: PassageAttempt, signal: AbortSignal): Promise<TurnCalls | null> {
-  const { fetchKeeperToolCallsApi } = await import('../workspaces/keepers/keeper-turn-evidence-api')
-  if (signal.aborted) return null
-  const response = await fetchKeeperToolCallsApi(keeper, undefined, signal, 'workspace', {
-    kind: 'turn', keeper, turnRef: turn.ref, from: turn.start, until: turn.until,
-  }, 'patchbay')
-  if (!response.ok) return null
-  const { entries, health, retained, window } = response.value
-  if (!window || retained || entries.some(row => row.record_kind !== 'tool_call')) return null
+  const answer = await fetchRelaySnapshot<PassageEvidenceCallsQuery>(
+    callsQuery, { keeper, turnRef: turn.ref }, { signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS, noStore: true })
+  const found = answer.ok ? answer.value.keeperTurnToolCalls : null
+  if (!found || found.window.keeper !== keeper
+    || found.window.from !== turn.start || found.window.until !== turn.until) return null
+  const { calls, health, truncated } = found.window
   return {
-    entries: entries.map(({ tool, ts, outcome, duration_ms, post }) => ({
-      tool, at: ts, outcome, post, durationMs: duration_ms ?? undefined,
+    entries: calls.map(({ tool, ts, outcome, durationMs, surfacePost }) => ({
+      tool, at: ts, outcome: recordedToolOutcomeOf(outcome), post: postObservation(surfacePost),
+      durationMs: durationMs != null && durationMs >= 0 ? durationMs : undefined,
     })),
-    truncated: window.truncated, gap: health === 'coverage_gap', reversed: window.clockReversed === true,
+    truncated, gap: health === 'coverage_gap', reversed: found.clockReversed,
   }
 }
 

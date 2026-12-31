@@ -21,6 +21,7 @@ import type { ReadTimelinePage } from './connector-timeline-read'
 import { connectorPresentation } from './connector-recorded'
 import { connectorTemplate } from './connector-results'
 import { recordedToolOutcomeTone } from '../../lib/recorded-tool-outcome'
+import { turnNumber } from '../../lib/turn-ref'
 import { fetchKeeperToolResultApi } from './keeper-tool-result-read'
 import { StepRunView, useWholeAnswer } from './step-run-view'
 import { mayBeToolRun, toolRun } from './tool-run'
@@ -362,7 +363,8 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
   }
 
   const secondaryMetaSummary: string[] = []
-  if (entry.turn !== undefined) secondaryMetaSummary.push(`Turn #${entry.turn}`)
+  const turn = entry.turn_ref === undefined ? null : `Turn #${turnNumber(entry.turn_ref)}`
+  if (turn) secondaryMetaSummary.push(turn)
   if (entry.record_kind === 'lifecycle_event') secondaryMetaSummary.push(entry.record_kind)
   if (entry.model) secondaryMetaSummary.push(entry.model)
   if (executionId) secondaryMetaSummary.push(`exec: ${executionId.slice(0, 12)}${executionId.length > 12 ? '…' : ''}`)
@@ -376,9 +378,6 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
           ${entry.outcome}
         </span>
         <span className="kp-pill">${toolDurationLabel(entry.duration_ms)}</span>
-        ${entry.keeper === null && html`<span className="kp-pill" data-tone="warn">출처 미확인</span>`}
-        ${entry.record_kind === 'unknown' && html`<span className="kp-pill" data-tone="warn">종류 미확인</span>`}
-        ${entry.ts === null && html`<span className="kp-pill">시각 미보고</span>`}
         ${entry.failure_class && html`
           <span className="kp-pill" data-tone="bad">${entry.failure_class}</span>
         `}
@@ -402,8 +401,8 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
           </summary>
           <div className="ap-disclosure-body">
             <div className="kp-pill-row">
-              ${entry.turn !== undefined && html`
-                <span className="kp-pill">Turn #${entry.turn}</span>
+              ${turn && html`
+                <span className="kp-pill">${turn}</span>
               `}
               ${entry.record_kind === 'lifecycle_event' && html`
                 <span className="kp-pill">${entry.record_kind}</span>

@@ -1,3 +1,5 @@
+import type { KeeperToolCallOutcome } from '../__generated__/KeeperToolCallsRead_call.graphql'
+
 /** How one recorded tool call ended, as the server judged it. The words are
  *  those of Tool_result.recorded_call_outcome_to_string. */
 export type RecordedToolOutcome = 'succeeded' | 'failed' | 'deferred' | 'unsettled' | 'malformed'
@@ -12,6 +14,17 @@ export function readRecordedToolOutcome(raw: unknown): RecordedToolOutcome {
       return raw
     default:
       return 'malformed'
+  }
+}
+
+/** The same outcome as GraphQL names it. A name this build does not know is not a success. */
+export function recordedToolOutcomeOf(outcome: KeeperToolCallOutcome): RecordedToolOutcome {
+  switch (outcome) {
+    case 'SUCCEEDED': return 'succeeded'
+    case 'FAILED': return 'failed'
+    case 'DEFERRED': return 'deferred'
+    case 'UNSETTLED': return 'unsettled'
+    default: return 'malformed'
   }
 }
 

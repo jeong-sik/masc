@@ -262,6 +262,12 @@ let test_player_is_refused_workspace_reads () =
       , "{ keeperToolStats(keeper: \"alpha\") { totalEntries } }" )
     ; ( "keeperToolCalls"
       , "{ keeperToolCalls(keeper: \"alpha\") { count } }" )
+    ; ( "keeperToolCallsBetween"
+      , "{ keeperToolCallsBetween(keeper: \"alpha\", from: 1.0, until: 2.0) { truncated } }" )
+    ; ( "keeperConnectorFailures"
+      , "{ keeperConnectorFailures(keeper: \"alpha\", from: 1.0, until: 2.0) { truncated } }" )
+    ; ( "keeperTurnToolCalls"
+      , "{ keeperTurnToolCalls(keeper: \"alpha\", turnRef: \"trace#1\") { turnRef } }" )
     ; ( "keeperToolCallsByExecutionIds"
       , "{ keeperToolCallsByExecutionIds(keeper: \"alpha\", executionIds: [\"e1\"]) { tool } }" )
     ; ( "keeperTurnRecords"

@@ -3666,6 +3666,23 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
               encoding = "utf-8";
             })
   in
+  let kc_row_left_out =
+    Keeper_context_store.apply_tool_calls ~observed_at:now_mono ~keeper
+      {
+        keeper;
+        count = 2;
+        health = Some "coverage_gap";
+        stale_reason = Some "tool call row execution_id bad";
+        entries = [ call_row ];
+      }
+      kc_calls_only
+  in
+  Alcotest.(check bool) "Keeper_tool_calls names the row it leaves out" true
+    (contains_sub ~needle:"execution_id bad"
+       (grid_all_text
+          (render_to_grid ~cols:160 ~rows:36
+             (Screen_keepers.render_dive ~name:keeper ~tab:Nav.Keeper_trace
+                ~model:{ m0 with keeper_context = kc_row_left_out }))));
   (* P2-6: Keeper_tool_calls right pane keeps page 0 on a continuation 404, a
      continuation failure and a 409 conflict, and carries an initial failure's
      reason *)

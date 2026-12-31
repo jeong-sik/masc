@@ -425,9 +425,6 @@ let test_read_recent_keeper_filter () =
     Alcotest.(check int) "bob gets 1 entry" 1 (List.length bob_entries);
     Alcotest.(check int) "all gets 2 entries" 2 (List.length all_entries))
 
-(* The dashboard /tool-calls handler derives each keeper's slice from one
-   shared fleet read instead of per-keeper [read_recent] calls. The
-   derivation must be observationally equal to [read_recent]. *)
 (* The unfiltered read stops at [n]; the keeper-filtered one still scans past
    it to find [n] matches. Both have to hold at once — dropping the over-scan
    everywhere would silently shorten per-keeper answers, and keeping it
@@ -623,8 +620,9 @@ let test_post_receipt_and_one_shot () =
     let reference = Safe_ops.json_string_opt "post_approval_ref" in
     Alcotest.(check (option string)) "the call retains only the opaque reference"
       (Some (Agent_core_sha256.hex "approved-post")) (reference posted);
-    let confirmation row = Option.map (fun (p : Keeper_surface_post.posted) ->
-        p.service, p.has_receipt) (Keeper_surface_post.recorded_post row) in
+    let confirmation row = Option.map (fun (p : Keeper_surface_post_record.posted) ->
+        Keeper_surface_post_record.service_label p.service, p.has_receipt)
+        (Keeper_surface_post_record.posted_of_row row) in
     Alcotest.(check (option (pair string bool))) "connector issued a receipt"
       (Some ("slack", true)) (confirmation posted);
     let report = send "unbound" tool Keeper_gate.Workspace_always_allow

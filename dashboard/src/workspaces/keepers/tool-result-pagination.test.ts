@@ -8,6 +8,7 @@ import { html } from '../../lib/html'
 import { act, render, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import { authSession, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { toolCallsRead, toolCallsReply, type StubCall } from '../../test-support/tool-calls-graphql'
 import { resetObserverStateForTests } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { releaseAllViewStreams } from '../../core/view-stream-slot'
@@ -1607,17 +1608,14 @@ describe('KeeperToolCallInspector & Work/Debug Companion QuickPeekDrawer Wiring'
   })
 
   it('wires KeeperToolCallInspector from Work & Sandbox and Debug Companion, shows preview while loading, paginates /tool-result, and toggles raw JSON', async () => {
-    const sampleRow: KeeperToolCallEntry = {
+    const sampleRow: StubCall = {
       ts: 1_700_000_200,
-      record_kind: 'tool_call',
-      keeper: 'code-reviewer-sister',
       tool: 'Read',
-      duration_ms: 42,
-      outcome: 'succeeded',
-      execution_id: 'exec-inspect-1',
-      turn: 7,
-      result_bytes: 32_768,
-      truncated_to: 4000,
+      durationMs: 42,
+      executionId: 'exec-inspect-1',
+      turnRef: 'trace-inspect#7',
+      resultBytes: 32_768,
+      truncatedTo: 4000,
       input: { path: 'lib/keeper/keeper_agent_run.ml', start_line: 1 },
       output: 'truncated preview head...',
     }
@@ -1631,14 +1629,8 @@ describe('KeeperToolCallInspector & Work/Debug Companion QuickPeekDrawer Wiring'
 
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.includes('/tool-calls')) {
-        return jsonResponse({
-          keeper: 'code-reviewer-sister',
-          count: 1,
-          health: 'ok',
-          entries: [sampleRow],
-        })
-      }
+      const calls = toolCallsRead(url)
+      if (calls) return toolCallsReply(calls, { calls: [sampleRow] })
       const parsed = new URL(url, 'http://localhost')
       const op = parsed.pathname === '/graphql' ? parsed.searchParams.get('operationName') : null
       if (url.includes('/tool-stats')) {

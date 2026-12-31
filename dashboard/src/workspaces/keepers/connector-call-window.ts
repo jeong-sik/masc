@@ -14,16 +14,15 @@ export type TimelinePeriod =
   | { readonly from: number; readonly until: number; readonly kind?: never }
   | Extract<ConnectorTimelineTarget, { kind: 'turn' }>
   | FailureRange
-  | { readonly kind: 'failure-turn'; readonly keeper: string; readonly trace: string; readonly turn: number; readonly back: FailureRange }
+  | { readonly kind: 'failure-turn'; readonly keeper: string; readonly turnRef: string; readonly back: FailureRange }
 
 export function callWindowParams(keeper: string, period?: TimelinePeriod): Record<string, string> {
   if (!period) return {}
   if (period.kind && keeper !== period.keeper) throw new Error('조회 대상과 Keeper가 일치하지 않습니다.')
-  if (period.kind === 'turn') {
+  if (period.kind === 'turn' || period.kind === 'failure-turn') {
     if (!period.turnRef) throw new Error('턴 식별자가 없습니다.')
     return { turn_ref: period.turnRef }
   }
-  if (period.kind === 'failure-turn') return { turn_ref: `${period.trace}#${period.turn}` }
   return { from: String(period.from), until: String(period.until),
     ...(period.kind === 'failures' && { selection: 'connector_failures' }) }
 }

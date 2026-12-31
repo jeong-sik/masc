@@ -1,3 +1,4 @@
+import { turnNumber } from '../../lib/turn-ref'
 import { newestFirst, type TimelineCall, type TimelineReceipt, type TimelineRow } from './connector-timeline-model'
 
 // One Keeper turn often calls the same connectors several times within a few
@@ -135,16 +136,16 @@ function chatGroups(rows: readonly TimelineRow[]) {
 interface TurnCall {
   readonly call: TimelineCall
   readonly turn: number
-  /** A turn number counts within one Keeper's life; its trace tells apart a
-   *  Keeper recreated under the same name, which counts from 1 again. */
+  /** A turn number counts within one Keeper's life. The whole reference tells
+   *  apart a Keeper recreated under the same name, which counts from 1 again. */
   readonly key: string
 }
 
 function turnOf(row: TimelineRow): TurnCall | undefined {
   if (row.flow !== 'tool' || row.summary) return undefined
-  const turn = row.entry.keeper_turn_id
-  return turn === undefined ? undefined
-    : { call: row, turn, key: JSON.stringify([row.entry.keeper, row.entry.trace_id ?? null, turn]) }
+  const ref = row.entry.turn_ref
+  return ref === undefined ? undefined
+    : { call: row, turn: turnNumber(ref), key: JSON.stringify([row.entry.keeper, ref]) }
 }
 
 function byTurn(rows: readonly TimelineRow[]) {
@@ -232,7 +233,7 @@ export function repeatedCalls(rows: readonly TimelineRow[]): ReadonlyMap<string,
   const byKeeper = new Map<string, { readonly turn: number; readonly calls: Calls; readonly at: number }[]>()
   for (const { turn, calls } of byTurn(rows).values()) {
     const keeper = calls[0].source.name
-    const at = calls.reduce((first, call) => Math.min(first, call.entry.ts ?? Number.NaN), Infinity)
+    const at = calls.reduce((first, call) => Math.min(first, call.entry.ts), Infinity)
     const seen = byKeeper.get(keeper)
     if (seen) seen.push({ turn, calls, at })
     else byKeeper.set(keeper, [{ turn, calls, at }])
@@ -241,8 +242,6 @@ export function repeatedCalls(rows: readonly TimelineRow[]): ReadonlyMap<string,
   const signature = (call: TimelineCall) => call.entry.input_fingerprint === undefined ? undefined
     : JSON.stringify([call.entry.tool, call.entry.input_fingerprint])
   for (const turns of byKeeper.values()) {
-    // Missing time can change which turn was immediately before another.
-    if (turns.some(turn => !Number.isFinite(turn.at))) continue
     const order = [...turns].sort((a, b) => a.at - b.at)
     for (let i = 1; i < order.length; i++) {
       const previous = order[i - 1]!

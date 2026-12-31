@@ -2,7 +2,7 @@
  * Entity Tab 4: `Work & Sandbox` (`/keepers/:name/work-sandbox`)
  *
  * - Linked tasks assigned to this Keeper
- * - Virtualized paginated `tool-calls?limit=50` `<DataTable>` & `tool-stats`
+ * - Virtualized `keeperToolCalls` `<DataTable>`, 50 rows at a time, & `tool-stats`
  * - What the operator says to the next turn (`KeeperNextTurnWords`)
  * - Keeper sandbox and attributed tool usage from Query.keeperSandbox
  */
@@ -42,8 +42,10 @@ import { fetchKeeperSandbox } from '../../api/sandboxes-relay'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { sshInternetWord } from '../../lib/config-choice-words'
 import { recordedToolOutcomeTone } from '../../lib/recorded-tool-outcome'
+import { turnNumber } from '../../lib/turn-ref'
 import { fetchKeeperLinkedTasksApi } from './keeper-linked-tasks-api'
-import { fetchKeeperToolCallsApi, fetchKeeperToolStatsApi } from './keeper-turn-evidence-api'
+import { readKeeperToolCalls } from './keeper-tool-calls-read'
+import { fetchKeeperToolStatsApi } from './keeper-turn-evidence-api'
 import type { KeeperOwnership, KeeperRetainedProjection, KeeperToolCallEntry, KeeperToolSource } from './types'
 import { InternetSwitch } from '../infra/internet-switch'
 import { useInternetAccess } from '../infra/keeper-internet-access'
@@ -77,7 +79,9 @@ function RetainedNotice({ observation }: { observation?: KeeperRetainedProjectio
   </p>`
 }
 
-function toolSourceWarning(source: KeeperToolSource | null): string | null {
+function toolSourceWarning(
+  source: Pick<KeeperToolSource, 'health' | 'stale_reason' | 'coverage_gaps'> | null,
+): string | null {
   if (!source) return null
   if (source.health === 'coverage_gap') {
     const reason = source.stale_reason ?? source.coverage_gaps?.at(-1)?.stale_reason
@@ -395,14 +399,13 @@ function KeeperLocalToolCalls(props: Pick<KeeperWorkSandboxTabProps, 'keeperName
   const { keeperName, ownership } = props
   const [toolLimit, setToolLimit] = useState(50)
   const callsRead = useKeeperRead(useCallback(
-    (signal: AbortSignal) => fetchKeeperToolCallsApi(keeperName, toolLimit, signal), [keeperName, toolLimit],
+    (signal: AbortSignal) => readKeeperToolCalls(keeperName, toolLimit, signal), [keeperName, toolLimit],
   ))
   const { data: toolCalls } = callsRead
 
   const toolCallColumns = useMemo<readonly DataTableColumn<KeeperToolCallEntry>[]>(() => [
     { id: 'tool', header: '도구', width: '16rem', accessor: (r) => r.tool, sortable: true },
-    { id: 'kind', header: '종류', width: '7rem', accessor: (r) => r.record_kind,
-      cell: (r) => [r.record_kind === 'unknown' ? '종류 미확인' : r.record_kind, r.keeper === null ? '출처 미확인' : ''].filter(Boolean).join(' · ') },
+    { id: 'kind', header: '종류', width: '7rem', accessor: (r) => r.record_kind },
     {
       id: 'outcome',
       header: '결과',
@@ -424,11 +427,11 @@ function KeeperLocalToolCalls(props: Pick<KeeperWorkSandboxTabProps, 'keeperName
       numeric: true,
       sortable: true,
     },
-    { id: 'turn', header: '턴', width: '4.5rem', accessor: (r) => r.turn ?? null, numeric: true },
+    { id: 'turn', header: '턴', width: '4.5rem', accessor: (r) => r.turn_ref === undefined ? null : turnNumber(r.turn_ref), numeric: true },
   ], [])
 
   const callsWarning = toolSourceWarning(toolCalls)
-  const callsLimited = callsWarning !== null || toolCalls?.retained != null
+  const callsLimited = callsWarning !== null
 
   return html`
     <!-- Paginated Virtualized Tool Calls -->
@@ -447,7 +450,6 @@ function KeeperLocalToolCalls(props: Pick<KeeperWorkSandboxTabProps, 'keeperName
         </div>
       </div>
       <${KeeperReadNotice} label="도구 호출 내역" read=${callsRead} />
-      <${RetainedNotice} observation=${toolCalls?.retained} />
       ${callsWarning && html`<p className="kp-roster-sub" role="status">${callsWarning}</p>`}
       ${toolCalls && (toolCalls.entries.length > 0 || (callsRead.received && !callsLimited)) && html`
       <${DataTable}

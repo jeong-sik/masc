@@ -161,7 +161,7 @@ val resolve : Keeper_activity_summary.t list -> about -> (counted, mismatch) res
 ### 3.4 정리가 사는 곳과 그리는 곳
 
 - 정리는 그 턴의 `keeper_activity_brief` 호출 행 하나다. 입력이 정리이고, 결과가 센 값이다. 다른 저장소에 다시 쓰지 않는다.
-- 요약 패널은 자기가 맡긴 정리를 따라간다. 「정리 맡기기」 로 보낸 뒤, 그 Keeper 의 호출을 보낸 시각부터 지금까지 기간 읽기(#60871 의 `/tool-calls?from&until`)로 읽는다. 그 가운데 `keeper_activity_brief` 이고 `wire_outcome = ok` 이며, 입력의 `from`·`until` 이 맡긴 기간과 같은 행을 세 칸 위에 보인다.
+- 요약 패널은 자기가 맡긴 정리를 따라간다. 「정리 맡기기」 로 보낸 뒤, 그 Keeper 의 호출을 보낸 시각부터 지금까지 기간 읽기(GraphQL `keeperToolCallsBetween`)로 읽는다. 그 가운데 `keeper_activity_brief` 이고 `wire_outcome = ok` 이며, 입력의 `from`·`until` 이 맡긴 기간과 같은 행을 세 칸 위에 보인다.
 - 정리를 쓴 시각이 아니라 정리 자신의 기간으로 고른다. 그래서 지난 기간을 맡겨도 그 기간의 정리가 나온다. 다른 기간의 정리를 맡긴 정리로 보이지 않는다.
 - 기간 읽기가 행 한도에 걸려(`window.truncated`) 정리 행을 찾지 못했으면, 패널은 「정리를 아직 찾지 못했습니다」가 아니라 「그 사이 호출이 많아 정리를 찾지 못했습니다」라고 말하고 대화를 연다.
 - 원장 색인에는 도구 열이 없다(`lib/keeper_tool_call_index/keeper_tool_call_index.mli`). 그래서 도구 이름으로 고르는 서버 읽기를 만들지 않고, 맡긴 Keeper 하나의 짧은 기간만 읽는다.

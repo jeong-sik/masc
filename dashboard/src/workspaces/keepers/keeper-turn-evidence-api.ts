@@ -1,7 +1,5 @@
-/** What a turn left behind: its records, tool calls, provider input, reply evidence, raw traces and checkpoints. */
+/** What a turn left behind: its records, tool statistics, provider input, reply evidence, raw traces and checkpoints. */
 
-import { callWindowParams, readCallWindow, type TimelinePeriod } from './connector-call-window'
-import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import {
   decodeKeeperReplyEvidence,
   decodeKeeperReplyEvidencePart,
@@ -23,14 +21,10 @@ import {
   type TurnRecordsResponse,
 } from '../../api/dashboard-turn-records'
 import { type ApiError, apiGet, apiReadOnce } from '../../core/transport'
-import { readRecordedToolOutcome } from '../../lib/recorded-tool-outcome'
 import { decodeTelemetryFreshnessMetadata } from '../../api/dashboard-shared'
 import type {
   CheckpointInventoryData,
   KeeperRetainedProjection,
-  KeeperToolCallEntry,
-  PostObservation,
-  KeeperToolCallsData,
   KeeperToolSource,
   KeeperToolStatsData,
   RawTraceTurnItem,
@@ -80,107 +74,9 @@ function decodeToolSource(raw: Record<string, unknown>): KeeperToolSource {
   return { ...freshness, health: freshness.health ?? 'unknown', retained: retainedProjection(raw) }
 }
 
-// Only the workspace route projects a connector receipt. Tool output,
-// input and nearby activity cannot stand in for that projection.
-function postObservation(item: Record<string, unknown>): PostObservation | undefined {
-  if (item.tool !== 'keeper_surface_post' || item.record_kind !== 'tool_call') return undefined
-  if (item.outcome === 'failed') {
-    switch (item.post_failure_effect) {
-      case 'proven_pre_effect': return { kind: 'not_sent' }
-      case 'proven_post_effect': return { kind: 'applied_with_failure' }
-      case 'effect_outcome_unknown': return { kind: 'unconfirmed' }
-      default: return undefined
-    }
-  }
-  const observed = item.post_observation
-  if (item.outcome !== 'succeeded' || !isRecord(observed)
-    || (observed.service !== 'slack' && observed.service !== 'discord')
-    || typeof observed.has_receipt !== 'boolean') return undefined
-  const ref = item.post_approval_ref
-  return { kind: 'posted', service: observed.service, hasReceipt: observed.has_receipt,
-    approvalRef: typeof ref === 'string' && /^[a-f0-9]{64}$/.test(ref) ? ref : undefined }
-}
-
 function recordedDuration(value: unknown): number | null {
   const ms = asFiniteNumber(value)
   return ms !== null && ms >= 0 ? ms : null
-}
-
-export function fetchKeeperToolCallsApi(
-  keeper: string, limit = 50, signal?: AbortSignal, scope: 'single' | 'workspace' = 'single',
-  period?: TimelinePeriod,
-  projection?: 'patchbay',
-): Promise<Result<KeeperToolCallsData, ApiError>> {
-  const query = new URLSearchParams({ limit: String(limit), ...callWindowParams(keeper, period) })
-  if (projection) query.set('projection', projection)
-  return apiGet<KeeperToolCallsData>(
-    `/api/v1/keepers/${encodeURIComponent(keeper)}/tool-calls?${query}`,
-    {
-      signal,
-      ...(period?.kind && { cache: 'no-store' as const }),
-      timeoutMs: DEFAULT_GET_TIMEOUT_MS,
-      decode: (raw) => {
-        if (!isRecord(raw) || !Array.isArray(raw.entries)) throw new Error('도구 호출 응답에 entries가 없습니다.')
-        const rec = raw
-        const list = raw.entries
-        const owner = asNonEmptyString(rec.keeper)
-        if ((owner !== null && rec.keeper !== keeper) || (scope === 'workspace' && owner === null)) {
-          throw new Error('Keeper 또는 도구 기록의 출처가 일치하지 않습니다.')
-        }
-        const entries: KeeperToolCallEntry[] = []
-        for (const item of list) {
-          if (!isRecord(item)) throw new Error('도구 기록 행을 읽을 수 없습니다.')
-          const source = asNonEmptyString(item.keeper)
-          const kind = item.record_kind === 'tool_call' || item.record_kind === 'lifecycle_event'
-            ? item.record_kind : 'unknown'
-          if ((source !== null && item.keeper !== keeper)
-            || (scope === 'workspace' && (source === null || kind === 'unknown'))) {
-            throw new Error('Keeper 또는 도구 기록의 출처가 일치하지 않습니다.')
-          }
-          const post = source === keeper ? postObservation(item) : undefined
-          entries.push({
-            ts: asFiniteNumber(item.ts),
-            record_kind: kind,
-            ...(post && { post }),
-            keeper: source,
-            tool: asNonEmptyString(item.tool) ?? 'unknown',
-            duration_ms: recordedDuration(item.duration_ms),
-            outcome: readRecordedToolOutcome(item.outcome),
-            failure_class: asNonEmptyString(item.failure_class) ?? undefined,
-            execution_id: asNonEmptyString(item.execution_id) ?? undefined,
-            ...(item.has_mcp_view === true && { hasMcpView: true }),
-            trace_id: asNonEmptyString(item.trace_id) ?? undefined,
-            turn: asFiniteNumber(item.turn) ?? undefined,
-            keeper_turn_id: typeof item.keeper_turn_id === 'number' && Number.isSafeInteger(item.keeper_turn_id)
-              ? item.keeper_turn_id : undefined,
-            input_fingerprint: asNonEmptyString(item.input_fingerprint) ?? undefined,
-            task_id: asNonEmptyString(item.task_id) ?? undefined,
-            model: asNonEmptyString(item.model) ?? undefined,
-            result_bytes: asFiniteNumber(item.result_bytes) ?? undefined,
-            truncated_to: asFiniteNumber(item.truncated_to) ?? undefined,
-            input: item.input,
-            output: item.output,
-          })
-        }
-        const window = readCallWindow(rec.window, period)
-        if (period?.kind === 'failures' && entries.some(entry => entry.record_kind !== 'tool_call'
-          || entry.outcome !== 'failed' || entry.ts === null || entry.ts < period.from || entry.ts >= period.until)) {
-          throw new Error('기간 내 실패한 호출과 일치하지 않습니다.')
-        }
-        if (period?.kind === 'failure-turn' && entries.some(entry => entry.record_kind !== 'tool_call'
-          || entry.trace_id !== period.trace || entry.keeper_turn_id !== period.turn)) {
-          throw new Error('실패한 호출과 같은 턴의 기록이 아닙니다.')
-        }
-        return {
-          keeper,
-          count: asFiniteNumber(rec.count) ?? entries.length,
-          ...decodeToolSource(rec),
-          entries,
-          ...(window && { window }),
-        }
-      },
-    },
-  )
 }
 
 export function fetchKeeperToolStatsApi(keeper: string, windowHours = 24, signal?: AbortSignal): Promise<Result<KeeperToolStatsData, ApiError>> {

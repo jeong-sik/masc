@@ -3412,6 +3412,7 @@
    test_graphql_api_fixture
    test_graphql_api_goals
    test_graphql_api_keeper_reads
+   test_graphql_api_keeper_tool_calls
    test_graphql_api_knowledge
    test_graphql_api_patchbay_dock
    test_graphql_api_patchbay_groups
@@ -3428,6 +3429,7 @@
   masc.failure_progress_laws
   masc.panel_core
   masc.goal_measure
+  masc.keeper_identity
   masc.patchbay
   masc.patchbay_stage
   masc.tool_metrics_store

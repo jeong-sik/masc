@@ -50,7 +50,7 @@ function continuations(gate?: TurnApprovals | null) {
   return { byRef, incomplete }
 }
 
-type Entry = { at: number | null; kind: string; tool?: string; label?: string; href?: string; linked?: boolean }
+type Entry = { at: number; kind: string; tool?: string; label?: string; href?: string; linked?: boolean }
 
 function callEvents(calls?: TurnCalls | null, linked = false): Entry[] {
   return (calls?.entries ?? []).map(row => ({
@@ -108,10 +108,7 @@ export function TurnEvents({ gate, calls, turn, read, keeper, selected, onSelect
         href: '#' + connectorTimelinePath({ kind: 'turn', keeper, turnRef: attempt.ref, from: attempt.start, until: attempt.until }) },
     )
   }
-  records.sort((a, b) => {
-    if (a.at === null) return b.at === null ? 0 : 1
-    return b.at === null ? -1 : a.at - b.at
-  })
+  records.sort((a, b) => a.at - b.at)
   return html`
     <section className="pb-last" aria-label="마지막 확인">
       <strong>${proofs.length ? '마지막 확인 · 이 턴의 승인별 기록' : '마지막 확인'}</strong>
@@ -150,8 +147,7 @@ export function TurnEvents({ gate, calls, turn, read, keeper, selected, onSelect
     <ol className="pb-run-events" aria-label="승인과 도구의 시간순 기록">
       ${records.map(({ at, kind, tool, label, href, linked }, i) => html`
         <li key=${href ?? i} data-follow-up=${linked || undefined}>
-          ${at === null ? html`<span>시각 미보고</span>`
-            : html`<time dateTime=${unixSecondsToDate(at).toJSON()}>${formatDateTimeKo(at, true)}</time>`}
+          <time dateTime=${unixSecondsToDate(at).toJSON()}>${formatDateTimeKo(at, true)}</time>
           <span>${kind}</span>
           <code>${tool}</code>
           ${href ? html`<a href=${href}>${label} ↗</a>` : html`<strong>${label}</strong>`}

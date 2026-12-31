@@ -1,5 +1,5 @@
-(** The tool ledger selection shared by the workspace and personal timelines.
-    The enclosing route first authorizes the Keeper and chooses its projection. *)
+(** Which of a Keeper's tool calls a person's own timeline asks for. The
+    enclosing route first authorizes the Keeper and chooses its projection. *)
 
 type t
 
@@ -10,8 +10,9 @@ val parse : Httpun.Request.t -> (t, string) result
     from the Keeper's own log. These selectors cannot be combined. *)
 
 type page =
-  { rows : Yojson.Safe.t list
-  ; period : (float * float) option
+  { rows : Keeper_tool_call_view.row list
+  ; scanned : int  (** The rows the ledger answered, readable or not. *)
+  ; health : string  (** ["coverage_gap"] when some of them could not be read. *)
   ; window : (string * Yojson.Safe.t) list
   }
 
@@ -19,12 +20,11 @@ type error = Missing_turn | Unavailable of string
 
 val read :
   config:Workspace.config ->
-  scope:[ `Workspace | `Personal ] ->
   keeper_name:string ->
   limit:int ->
   t ->
   (page, error) result
-(** Raw rows for an authorized Keeper, oldest first. The route must project
+(** The rows of an authorized Keeper, oldest first. The route must project
     [rows] before answering. The turn window reports [clock_reversed] and
-    [truncated] separately. It never carries a turn reference, and the
-    personal response omits the global retention boundary. *)
+    [truncated] separately. [window] never carries a turn reference or the
+    global retention boundary. *)

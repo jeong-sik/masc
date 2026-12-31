@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { inJack, outJack } from '../src/lib/patchbay-address.ts'
 import { createEmptyPatch, renderPatchToml } from '../src/patchbay/patchbay-model.ts'
 import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
+import { toolCallsData, toolCallsRead } from '../src/test-support/tool-calls-graphql.ts'
 import { resizeDashboard } from './theme-inspection.mjs'
 
 export async function checkRecipientRecovery({ page, origin, size, capture }) {
@@ -34,24 +35,18 @@ export async function checkRecipientRecovery({ page, origin, size, capture }) {
   const calls = []
   const approvals = []
   let fail = false
-  await page.route(url => url.origin === origin && /^\/api\/v1\/keepers\/[^/]+\/tool-calls$/.test(url.pathname), route => {
-    const url = new URL(route.request().url())
-    const ref = url.searchParams.get('turn_ref')
-    if (!ref) return route.fallback()
-    const index = attempts.findIndex(t => t.turnRef === ref)
-    const keeper = names[index]
-    const turn = attempts[index]
-    assert.ok(keeper && url.pathname === '/api/v1/keepers/' + keeper + '/tool-calls')
-    calls.push(keeper)
-    return route.fulfill({ json: {
-      keeper, count: 1, health: 'ok',
-      window: { scope: 'turn', from: turn.openedAt, until: turn.callsUntil, truncated: false, clock_reversed: false },
-      entries: [{ keeper, record_kind: 'tool_call', tool: 'lookup_' + keeper, ts: at + 4, outcome: 'succeeded' }],
-    } })
-  })
   await page.route(url => url.origin === origin && url.pathname === '/graphql', async route => {
     const req = route.request()
     const { op, vars } = parseGraphqlRequest(req.url(), { body: req.postData() }) ?? {}
+    const read = toolCallsRead(req.url(), { body: req.postData() })
+    if (read?.kind === 'turn') {
+      const index = attempts.findIndex(t => t.turnRef === read.turnRef)
+      const turn = attempts[index]
+      assert.ok(turn && read.keeper === names[index])
+      calls.push(read.keeper)
+      return route.fulfill({ json: { data: toolCallsData(read, { from: turn.openedAt, until: turn.callsUntil,
+        calls: [{ tool: 'lookup_' + read.keeper, ts: at + 4 }] }) } })
+    }
     if (op === 'PatchbayRelayQuery') {
       const response = await route.fetch()
       const json = await response.json()

@@ -12,6 +12,7 @@ let () =
        ; Test_graphql_api_work.suites
        ; Test_graphql_api_people.suites
        ; Test_graphql_api_keeper_reads.suites
+       ; Test_graphql_api_keeper_tool_calls.suites
        ; Test_graphql_api_patches.suites
        ; Test_graphql_api_patchbay_view.suites
        ; Test_graphql_api_patchbay_groups.suites

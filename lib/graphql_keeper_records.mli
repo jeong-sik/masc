@@ -34,6 +34,12 @@ val keeper_tool_call_typ :
 val keeper_tool_calls_typ :
   (Graphql_request_context.ctx, Keeper_tool_call_view.page option) Gql_field_error.Schema.typ
 
+val keeper_tool_call_window_typ :
+  (Graphql_request_context.ctx, Keeper_tool_call_window.t option) Gql_field_error.Schema.typ
+
+val keeper_turn_tool_calls_typ :
+  (Graphql_request_context.ctx, Keeper_tool_call_window.turn option) Gql_field_error.Schema.typ
+
 type keeper_failed_turns_answer = {
   failed_turns_window_start : float;
   failed_turns_rows : Keeper_failed_turns.row list;  (** Newest first. *)

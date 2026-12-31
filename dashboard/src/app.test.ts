@@ -25,6 +25,7 @@ import {
   isDashboardGateQueueRead,
   isKeeperAsksOpenRead,
 } from './test-support/gate-graphql'
+import { toolCallsRead } from './test-support/tool-calls-graphql'
 import { musicStudioPath, ROUTE } from './routes/paths'
 import { SCREENS_OF_OTHER_MENUS, SETTINGS_PAGES } from './workspaces/settings/settings-catalog'
 import { addonView } from './workspaces/runtime/addon-route'
@@ -191,7 +192,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     if (path === timelineSetup) {
       const gate = container.querySelector('[data-testid="route-gate-admin-only"]')
       expect(gate?.textContent).toContain('「커넥터 타임라인」')
-      expect(calledUrls.some(url => url.includes('/tool-calls') || url.includes('/tool-result'))).toBe(false)
+      expect(calledUrls.some(url => toolCallsRead(url) !== null || url.includes('/tool-result'))).toBe(false)
     }
     expect(calledUrls.some((u) => u.includes('/api/v1/infra/'))).toBe(false)
     expect(calledUrls).not.toContain('/dashboard/.build-identity.json')

@@ -1,5 +1,6 @@
-/* Crisp white Material 3 sheets over cool mist. Google Blue holds actions,
-   pills, and focus, with a whisper of four-colour geometry in the chrome. */
+/* Crisp white architectural Material 3 sheets over cool mist. Google Blue holds
+   actions, active tonal fills, and focus, with a whisper of four-colour geometry
+   in the chrome. */
 :root[data-dashboard-look="cloud"] {
   --theme-accent: oklch(0.487 0.197 261);
   --bg-0: oklch(0.985 0.004 256);
@@ -30,22 +31,26 @@
   --idle: oklch(0.488 0.009 256);
   --idle-fg: oklch(0.435 0.009 256);
 
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --radius-xl: 24px;
-  --card-radius: 16px;
-  --field-radius: 12px;
-  --chip-radius: 8px;
-  --button-radius: var(--radius-pill);
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --card-radius: 8px;
+  --card-inset-radius: 6px;
+  --field-radius: 6px;
+  --chip-radius: 5px;
+  --button-radius: 6px;
   --card-bg: var(--bg-1);
   --card-bg-quiet: var(--bg-2);
   --card-bg-raised: color-mix(in oklab, var(--focus) 8%, var(--bg-1));
   --card-border: var(--line-quiet);
-  --field-border: var(--line-2);
-  --input-edge-border: var(--line-3);
+  --field-border: transparent;
+  --input-border: var(--line-quiet);
+  --input-edge-border: var(--line-quiet);
+  --selection-border: transparent;
   --button-ghost-border: transparent;
-  --dialog-panel-border: var(--line-1);
+  --dialog-panel-border: var(--line-quiet);
 
   --scroll-shadow: oklch(0.25 0.02 256 / 0.10);
   --shadow-1: 0 1px 2px oklch(0.25 0.02 256 / 0.08), 0 1px 3px 1px oklch(0.25 0.02 256 / 0.04);
@@ -63,6 +68,16 @@
     oklch(0.585 0.155 148 / 0.80) 24% 30%,
     var(--line-1) 30% 100%);
   --look-shadow: 0 1px 2px oklch(0.25 0.02 256 / 0.08), 0 1px 3px 1px oklch(0.25 0.02 256 / 0.04);
+}
+
+/* Soft tonal fills for inputs and selects on white sheets (outranks
+   looks/surfaces.css's generic --field-bg: var(--bg-1) override). */
+:root[data-dashboard-look="cloud"]:not([data-contrast="high"]) {
+  --field-bg: var(--bg-2);
+  --field-bg-hover: var(--bg-3);
+  --input-bg: var(--bg-2);
+  --input-bg-hover: var(--bg-3);
+  --input-bg-focus: var(--bg-1);
 }
 
 :root[data-dashboard-look="cloud"][data-accent="brass"] {
@@ -95,10 +110,10 @@
   letter-spacing: var(--track-heading);
 }
 
-/* Material 3 navigation rail pill. Expanded rows gain generous inset; collapsed
-   rail keeps shell.css's centered 40px icon pill untouched. */
+/* Crisp Google Cloud navigation rail highlight. Expanded rows gain generous
+   inset; collapsed rail keeps shell.css's centered 40px icon box untouched. */
 :root[data-dashboard-look="cloud"] .ap-rail-item {
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-lg);
 }
 
 :root[data-dashboard-look="cloud"] .ap-rail:not([data-expanded="false"]) .ap-rail-item {
@@ -140,26 +155,26 @@
   background: var(--bg-3);
 }
 
-:root[data-dashboard-look="cloud"] .ap-subtab.is-active:not(:focus-visible)::after {
+:root[data-dashboard-look="cloud"] .ap-subtab.is-active::after {
   content: "";
   position: absolute;
   inset-inline: var(--sp-3);
   bottom: 0;
   height: 3px;
-  border-radius: var(--radius-pill) var(--radius-pill) 0 0;
+  border-radius: var(--radius-xs) var(--radius-xs) 0 0;
   background: var(--brass-1);
   pointer-events: none;
 }
 
 :root[data-dashboard-look="cloud"]
   .ap-shell[data-window-focused="false"]
-  .ap-subtab.is-active:not(:focus-visible)::after {
+  .ap-subtab.is-active::after {
   background: var(--line-3);
 }
 
-/* Material 3 mobile bottom navigation pill without inset border noise. */
+/* Crisp mobile bottom navigation highlight without inset border noise. */
 :root[data-dashboard-look="cloud"] .ap-mobile-tab {
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
 }
 
 :root[data-dashboard-look="cloud"]
@@ -184,16 +199,31 @@
   box-shadow: var(--shadow-1);
 }
 
-:root[data-dashboard-look="cloud"] .ap-seg,
-:root[data-dashboard-look="cloud"] .ap-seg-btn {
-  border-radius: var(--radius-pill);
+:root[data-dashboard-look="cloud"] :is(.ap-input, .ap-select, .ap-textarea):hover:not(:disabled, :focus-visible) {
+  border-color: var(--line-2);
 }
 
-:root[data-dashboard-look="cloud"] .ap-seg-btn[aria-checked="true"] {
+:root[data-dashboard-look="cloud"] .ap-top-btn:is(
+  .ap-top-btn--live,
+  .ap-top-btn--synced,
+  .ap-top-btn--gap,
+  .ap-top-btn--warn,
+  .ap-top-btn--err
+) {
+  border-color: transparent;
+}
+
+:root[data-dashboard-look="cloud"] :is(.ap-seg, .ap-viewseg) {
+  border-color: transparent;
+}
+
+:root[data-dashboard-look="cloud"] .ap-seg-btn[aria-checked="true"],
+:root[data-dashboard-look="cloud"] .ap-viewbtn.on {
   background: var(--selection-bg);
 }
 
-:root[data-dashboard-look="cloud"] .ap-seg-btn[aria-checked="true"]:not(:focus-visible) {
+:root[data-dashboard-look="cloud"] .ap-seg-btn[aria-checked="true"]:not(:focus-visible),
+:root[data-dashboard-look="cloud"] .ap-viewbtn.on:not(:focus-visible) {
   box-shadow: none;
 }
 
@@ -201,11 +231,34 @@
   --scroll-bg: var(--bg-1);
   --look-shadow: var(--shadow-2);
   background-color: var(--bg-1);
+  border-color: var(--line-quiet);
   box-shadow: var(--shadow-2);
 }
 
 :root[data-dashboard-look="cloud"] :is(.dl-gallery, .ap-cmdk-dialog, .ap-more-sheet) {
   --look-shadow: var(--shadow-3);
   background-color: var(--bg-1);
+  border-color: var(--line-quiet);
   box-shadow: var(--shadow-3);
+}
+
+@media (forced-colors: active) {
+  :root[data-dashboard-look="cloud"] {
+    --field-border: ButtonBorder;
+    --input-border: ButtonBorder;
+    --input-edge-border: ButtonBorder;
+    --selection-border: Highlight;
+  }
+
+  :root[data-dashboard-look="cloud"] :is(
+    .ap-seg,
+    .ap-viewseg,
+    .ap-top-btn--live,
+    .ap-top-btn--synced,
+    .ap-top-btn--gap,
+    .ap-top-btn--warn,
+    .ap-top-btn--err
+  ) {
+    border-color: ButtonBorder;
+  }
 }

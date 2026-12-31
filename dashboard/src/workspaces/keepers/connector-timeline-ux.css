@@ -6,7 +6,7 @@
   position: sticky;
   top: var(--ct-controls-h, 0px);
   z-index: 2;
-  background: var(--bg-0);
+  background: var(--bg-1);
   padding-block: var(--sp-1);
   margin-block: var(--sp-2);
   scroll-margin-top: var(--ct-controls-h, 0px);
@@ -135,7 +135,7 @@
   font-family: var(--font-mono);
   font-size: var(--fs-11);
   color: var(--fg-3);
-  border: 1px solid var(--line-quiet);
+  background: var(--bg-2);
   border-radius: var(--radius-xs);
   padding-inline: var(--sp-1);
 }

@@ -9,10 +9,13 @@ type http_port = private int
 val http_port : int -> http_port option
 (** [None] outside 1 through 65535. *)
 
-val read_http_port : string -> (http_port option, unit) result
+type unreadable =
+  | Not_toml of string  (** The parser's message. *)
+  | Not_a_port  (** [server] http_port holds anything other than a port. *)
+
+val read_http_port : string -> (http_port option, unreadable) result
 (** [read_http_port text] is [server] http_port in the TOML [text]. [Ok None]
-    when [text] names no port. [Error ()] when [text] is not TOML, or holds
-    anything other than a port there. *)
+    when [text] names no port. *)
 
 val shipped_http_port : unit -> http_port option
 (** [server] http_port in the copy of config/connection.toml this masc build

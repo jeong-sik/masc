@@ -63,10 +63,16 @@ class WorkspacePort(unittest.TestCase):
         self.assertEqual(config.stat().st_mode & 0o777, 0o640)
         broken = '[server]\nhttp_port = "bad"\n'
         config.write_text(broken)
-        self.connection(success=False)
+        refused = self.connection(success=False).stderr
+        self.assertIn(str(config), refused)
+        self.assertIn('server.http_port', refused)
         self.assertEqual(self.connection('--port', '19235')['port'], 19235)
         self.connection('--port', '19235', '--save', success=False)
         self.assertEqual(config.read_text(), broken)
+        config.write_text('[server\nhttp_port = 19231\n')
+        refused = self.connection(success=False).stderr
+        self.assertIn(str(config), refused)
+        self.assertIn('not valid TOML', refused)
         self.connection('--port', '0', success=False)
         self.connection(env=dict(self.env, MASC_HTTP_PORT='invalid'), success=False)
 

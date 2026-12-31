@@ -335,6 +335,7 @@ let reset_thread_view t =
     t with
     Knowledge_state.thread_view = Knowledge_state.Thread_post;
     thread_selected_comment = None;
+    thread_comment_jump = None;
     thread_comment_scroll = 0;
   }
 
@@ -480,10 +481,21 @@ let comment_index selected comments =
 let selected_thread_comment_at ~post_id t =
   match t.Knowledge_state.thread_view with
   | Knowledge_state.Thread_post -> None
-  | Knowledge_state.Thread_comments ->
-      let comments = thread_comments ~post_id t in
-      Option.bind (comment_index t.Knowledge_state.thread_selected_comment comments) (fun i ->
-          Option.map (fun comment -> (i, comment)) (List.nth_opt comments i))
+  | Knowledge_state.Thread_comments -> (
+      match t.Knowledge_state.thread_comment_jump with
+      | Some
+          ( Knowledge_state.Comment_jump_pending { post_id = jp; _ }
+          | Knowledge_state.Comment_jump_missing { post_id = jp; _ } )
+        when String.equal jp post_id ->
+          None
+      | Some
+          ( Knowledge_state.Comment_jump_pending _
+          | Knowledge_state.Comment_jump_missing _ )
+      | None ->
+          let comments = thread_comments ~post_id t in
+          Option.bind (comment_index t.Knowledge_state.thread_selected_comment comments)
+            (fun i ->
+              Option.map (fun comment -> (i, comment)) (List.nth_opt comments i)))
 
 let selected_thread_comment ~post_id t =
   Option.map snd (selected_thread_comment_at ~post_id t)
@@ -505,11 +517,23 @@ let toggle_thread_view t =
     | Knowledge_state.Thread_post -> Knowledge_state.Thread_comments
     | Knowledge_state.Thread_comments -> Knowledge_state.Thread_post
   in
-  { t with thread_view; Knowledge_state.armed_vote = None }
+  {
+    t with
+    thread_view;
+    Knowledge_state.thread_comment_jump = None;
+    armed_vote = None;
+  }
 
 let step_thread_comment ~post_id ~delta t =
   let comments = thread_comments ~post_id t in
-  let next = { t with Knowledge_state.thread_view = Knowledge_state.Thread_comments; armed_vote = None } in
+  let next =
+    {
+      t with
+      Knowledge_state.thread_view = Knowledge_state.Thread_comments;
+      thread_comment_jump = None;
+      armed_vote = None;
+    }
+  in
   if List.is_empty comments then next
   else
     let last = List.length comments - 1 in
@@ -535,22 +559,42 @@ let restore_thread_comment ~post_id ~previous current =
   let same_thread =
     Knowledge_state.targets_post ~post_id previous
   in
-  let thread_selected_comment =
-    if not same_thread then None
+  let loaded_comments = thread_comments ~post_id current in
+  let has_comment id =
+    List.exists
+      (fun tc -> String.equal tc.Knowledge_state.comment.id id)
+      loaded_comments
+  in
+  let thread_selected_comment, thread_comment_jump =
+    if not same_thread then (None, None)
     else
-      match thread_comment_id ~post_id previous with
-      | Some id
-        when List.exists (fun tc -> String.equal tc.Knowledge_state.comment.id id)
-               (thread_comments ~post_id current) ->
-          Some id
-      | Some _ | None -> None
+      match previous.Knowledge_state.thread_comment_jump with
+      | Some
+          ( Knowledge_state.Comment_jump_pending { post_id = jp; comment_id = jc }
+          | Knowledge_state.Comment_jump_missing { post_id = jp; comment_id = jc } )
+        when String.equal jp post_id ->
+          if has_comment jc then (Some jc, None)
+          else (None, Some (Knowledge_state.Comment_jump_missing { post_id = jp; comment_id = jc }))
+      | Some
+          ( Knowledge_state.Comment_jump_pending _
+          | Knowledge_state.Comment_jump_missing _ )
+      | None -> (
+          match thread_comment_id ~post_id previous with
+          | Some id when has_comment id -> (Some id, None)
+          | Some _ | None -> (None, None))
   in
   let thread_comment_scroll =
     if Option.is_some thread_selected_comment then previous.Knowledge_state.thread_comment_scroll
     else 0
   in
   let armed_vote = if same_thread then previous.Knowledge_state.armed_vote else None in
-  { current with Knowledge_state.thread_selected_comment; thread_comment_scroll; armed_vote }
+  {
+    current with
+    Knowledge_state.thread_selected_comment;
+    thread_comment_jump;
+    thread_comment_scroll;
+    armed_vote;
+  }
 
 let equal_vote_dir a b =
   match a, b with
@@ -680,6 +724,7 @@ let apply_thread ~observed_at (((p : Wire_board.board_post), _) as thread) t =
     Knowledge_state.active_thread = Observed.settle (Observed.answer ~observed_at thread) t.Knowledge_state.active_thread;
     active_thread_target = Some (target_for t p.Wire_board.id);
     thread_selected_comment = None;
+    thread_comment_jump = None;
     armed_vote = None;
   }
 
@@ -708,6 +753,8 @@ let mark_thread_loading ?(force = false) ~post_id ~read t =
       active_thread_target = Some (target_for t post_id);
       thread_selected_comment =
         (if same_thread then thread_comment_id ~post_id t else None);
+      thread_comment_jump =
+        (if same_thread then t.Knowledge_state.thread_comment_jump else None);
       thread_comment_scroll = (if same_thread then t.Knowledge_state.thread_comment_scroll else 0);
       armed_vote = None;
     }
@@ -746,6 +793,8 @@ let mark_thread_failed ?target ~at ~reason ~retryable t =
     active_thread;
     Knowledge_state.active_thread_target = Option.map (target_for t) target;
     thread_selected_comment;
+    thread_comment_jump =
+      (if read_again && same then t.Knowledge_state.thread_comment_jump else None);
     Knowledge_state.thread_comment_scroll =
       (if Option.is_some thread_selected_comment then t.Knowledge_state.thread_comment_scroll else 0);
     Knowledge_state.armed_vote = None;

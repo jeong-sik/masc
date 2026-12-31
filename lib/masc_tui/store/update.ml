@@ -1584,6 +1584,53 @@ let reserve_account_reads ~now (m : Model.t) cmds =
       let account = List.fold_left reserve m.account cmds in
       if account == m.account then m else { m with account }
 
+let reconcile_global_search ~(before : Model.t) (after : Model.t) =
+  let palette_commands_open =
+    Option.equal Nav.equal_overlay after.nav.overlay (Some Nav.Palette)
+    && Model.equal_palette_mode after.palette.mode Model.Palette_commands
+  in
+  let auth_or_epoch_recovered =
+    (not (Epoch.equal before.epoch after.epoch))
+    || ((not (Rbac.is_allowed before.auth_session Rbac.Workspace_read))
+        && Rbac.is_allowed after.auth_session Rbac.Workspace_read)
+  in
+  if
+    palette_commands_open
+    && auth_or_epoch_recovered
+    && Rbac.is_allowed after.auth_session Rbac.Workspace_read
+  then
+    match Global_search_store.parse_input after.palette.query with
+    | Global_search_store.Input_search { scope; query } ->
+        if
+          Global_search_store.is_waiting after.global_search
+          || Option.is_some (Global_search_store.active_settled after.global_search)
+        then (after, [])
+        else
+          let global_search, (scope, query, generation) =
+            Global_search_store.start_immediate ~scope ~query after.global_search
+          in
+          ( { after with global_search }
+          , [
+              Cmd.Http_get
+                {
+                  epoch = after.epoch;
+                  req =
+                    Cmd.Get_global_search
+                      {
+                        scope;
+                        query;
+                        limit_per_bucket =
+                          Global_search_store.default_limit_per_bucket;
+                        generation;
+                      };
+                };
+            ] )
+    | Global_search_store.Input_empty
+    | Global_search_store.Input_local_only
+    | Global_search_store.Input_awaiting_term _ ->
+        (after, [])
+  else (after, [])
+
 let step_unguarded ~now (m : Model.t) msg =
   (* A key after an idle interval must plan reads against its own time. *)
   let last_mono = Clock.Mono.max m.freshness.last_mono now in
@@ -1599,6 +1646,13 @@ let step_unguarded ~now (m : Model.t) msg =
   let cmds = if scene_cmds = [] && poll_cmds = [] then cmds else cmds @ scene_cmds @ poll_cmds in
   let unchanged = next0 == m in
   let next0 = if unchanged then next0 else leave_old_epoch ~now ~before:m next0 in
+  let next0, global_search_reconcile_cmds =
+    if unchanged then (next0, []) else reconcile_global_search ~before:m next0
+  in
+  let cmds =
+    if global_search_reconcile_cmds = [] then cmds
+    else cmds @ global_search_reconcile_cmds
+  in
   let next0 =
     if Option.is_some next0.runtime.machine_view
        && Option.is_none (Model.active_machine_view next0)

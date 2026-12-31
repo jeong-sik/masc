@@ -200,6 +200,19 @@ type thread_target = Listed_post of string | Unlisted_jump of string
 (** Only explicit navigation to a post outside the feed can override the row.
     Filtering a listed post out never changes the origin of its read. *)
 
+type comment_jump_state =
+  | Comment_jump_pending of {
+      post_id : string;
+      comment_id : string;
+    }
+  | Comment_jump_missing of {
+      post_id : string;
+      comment_id : string;
+    }
+(** Outcome of jumping directly to a specific comment (e.g. from [Ctrl+K]
+    global search) so an older/truncated or deleted comment is reported
+    honestly instead of silently landing on comment #1 or "No comments". *)
+
 type memory_subview =
   | Mem_diff_flow
   | Mem_health_ledger
@@ -241,6 +254,7 @@ type t = {
   active_thread_target : thread_target option;
   thread_view : thread_view;
   thread_selected_comment : string option;
+  thread_comment_jump : comment_jump_state option;
   thread_comment_scroll : int;
   armed_vote : (vote_target * [ `Up | `Down ]) option;
   wiki_index : Wire_wiki.wiki_index Observed.t;

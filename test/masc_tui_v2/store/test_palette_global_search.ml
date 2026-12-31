@@ -9,6 +9,7 @@ open Masc_tui_ui
 open Masc_tui_protocol
 open Masc_tui_store
 open Masc_tui_screens_core
+open Masc_tui_screens_domain
 
 let mk_key ?(ctrl = false) ?(alt = false) ?(shift = false) key :
     Keymap.Input.key_event =
@@ -465,13 +466,8 @@ let test_id_pinned_selection_across_async_and_backspace () =
 (* ------------------------------------------------------------------------- *)
 
 let notice_texts m =
-  Palette_search.command_rows m
-  |> List.filter_map (function
-       | Palette_search.Row_notice { tone; text } -> Some (tone, text)
-       | Palette_search.Row_header _
-       | Palette_search.Row_overflow _
-       | Palette_search.Row_entry _ ->
-           None)
+  Palette_search.pinned_notices m
+  |> List.map (fun (n : Palette_search.notice) -> (n.tone, n.text))
 
 let test_honest_unsearched_sandbox_and_degraded_rendering () =
   let m0 = base_model ~lang:Say.Lang_ko () in
@@ -1047,6 +1043,534 @@ let test_rbac_demotion_and_identity_switch_purge_global_search () =
   Alcotest.(check bool) "late pre-switch reply cannot repopulate global_search" true
     (Option.is_none (Global_search_store.active_settled m_after_late.global_search))
 
+(* ------------------------------------------------------------------------- *)
+(* 8. Comment dive post-reply & already-open honesty (no wrong comment /     *)
+(*    false "댓글 없음" on truncated or deleted comments)                     *)
+(* ------------------------------------------------------------------------- *)
+
+let mk_board_post ~id ~comment_count : Wire_board.board_post =
+  {
+    id;
+    node_id = "BoardPost:" ^ id;
+    title = "Aurora thread " ^ id;
+    body = "Main post body";
+    author = "alice";
+    hearth = Some "ops";
+    post_kind = None;
+    visibility = None;
+    created_at_unix = 1_700_000_000.0;
+    updated_at_unix = None;
+    score = 5;
+    comment_count;
+    author_karma = Observed.unreported;
+    line = None;
+    extras = None;
+    pinned = false;
+    attachments = [];
+    typed_media = [];
+  }
+
+let mk_board_comment ~id ~body : Wire_board.board_comment =
+  {
+    id;
+    parent_id = None;
+    author = "bob";
+    author_karma = Observed.unreported;
+    body;
+    audience_label = None;
+    created_at_unix = 1_700_000_100.0;
+    score = 2;
+    attachments = [];
+  }
+
+let render_board_text (m : Model.t) =
+  let cols, rows = (120, 32) in
+  let grid = Cell_grid.create ~cols ~rows in
+  let cache = Card.Cache.create () in
+  Knowledge_board_view.render_board ~model:m ~cache
+    ~rect:(Rect.make ~x:0 ~y:0 ~w:cols ~h:rows)
+    ~theme:Theme.default ~bp:Layout.Standard grid;
+  grid_all_text grid
+
+let test_comment_dive_post_reply_and_missing_comment_honesty () =
+  let dive_into_comment ~base_m ~post_id ~comment_id =
+    let m_open, _ = step ~now:t0 base_m (Msg.Key_event (char_key ~ctrl:true "k")) in
+    let m_typed, _ = step ~now:t0 m_open (Msg.Paste_text "#aurora") in
+    let t1 = Clock.Mono.after_ms t0 200 in
+    let m_sent, cmds = tick ~now:t1 m_typed in
+    let epoch, scope, query, _, gen =
+      match global_search_cmds cmds with
+      | [ x ] -> x
+      | [] | _ :: _ :: _ -> Alcotest.fail "expected #aurora search cmd"
+    in
+    let res =
+      make_result ~query
+        ~buckets:
+          [
+            {
+              scope = Wire_global_search.Scope_board_comments;
+              status = Wire_global_search.Bucket_ok;
+              hit_count = 1;
+              truncated = false;
+              searched_root_count = 1;
+              unsearched_sandbox_count = 0;
+              hits =
+                [
+                  Wire_global_search.Hit_board_comment
+                    {
+                      node_id = "BoardComment:" ^ comment_id;
+                      comment_id;
+                      post_id;
+                      post_title = "Aurora thread " ^ post_id;
+                      offset = 0;
+                      author = "bob";
+                      snippet = "Target comment snippet";
+                      created_at = "2026-12-31T01:00:00Z";
+                    };
+                ];
+            };
+          ]
+        ()
+    in
+    let m_ready, _ =
+      step ~now:t1 m_sent
+        (Msg.Http_reply
+           {
+             epoch;
+             reply =
+               Msg.Reply_global_search
+                 { scope; query; generation = gen; result = Ok res };
+           })
+    in
+    let m_jumped, jump_cmds =
+      step ~now:t1 m_ready (Msg.Key_event (mk_key Keymap.Input.Enter))
+    in
+    (t1, m_jumped, jump_cmds)
+  in
+  let c1 = mk_board_comment ~id:"cmt-1" ~body:"FIRST_COMMENT_BODY" in
+  let c2 = mk_board_comment ~id:"cmt-2" ~body:"SECOND_COMMENT_BODY" in
+  (* 8a. Unloaded post -> reply contains target cmt-2 -> renders cmt-2 body *)
+  let t1, m_found_jump, _ =
+    dive_into_comment ~base_m:(base_model ()) ~post_id:"post-1" ~comment_id:"cmt-2"
+  in
+  let post_2 = mk_board_post ~id:"post-1" ~comment_count:2 in
+  let m_found, _ =
+    step ~now:t1 m_found_jump
+      (Msg.Http_reply
+         {
+           epoch = m_found_jump.epoch;
+           reply = Msg.Reply_board_thread { post_id = "post-1"; result = Ok (post_2, [ c1; c2 ]) };
+         })
+  in
+  (match Knowledge_board_store.selected_thread_comment_at ~post_id:"post-1" m_found.knowledge with
+  | Some (_, tc) ->
+      Alcotest.(check string) "post-reply lands on exact cmt-2" "cmt-2" tc.comment.id
+  | None -> Alcotest.fail "expected cmt-2 to be selected after Reply_board_thread");
+  let found_screen = render_board_text m_found in
+  Alcotest.(check bool) "rendered board shows exact cmt-2 body" true
+    (Text_util.contains_ci ~needle:"SECOND_COMMENT_BODY" found_screen);
+  (* 8b. Unloaded post with >100 comments -> target cmt-old absent from reply ->
+     honest notice, NOT comment #1 and NOT "댓글 없음" *)
+  let t1, m_old_jump, _ =
+    dive_into_comment ~base_m:(base_model ()) ~post_id:"post-1" ~comment_id:"cmt-old"
+  in
+  let post_150 = mk_board_post ~id:"post-1" ~comment_count:150 in
+  let m_old_replied, _ =
+    step ~now:t1 m_old_jump
+      (Msg.Http_reply
+         {
+           epoch = m_old_jump.epoch;
+           reply =
+             Msg.Reply_board_thread { post_id = "post-1"; result = Ok (post_150, [ c1; c2 ]) };
+         })
+  in
+  Alcotest.(check bool) "absent older comment does NOT silently select comment #1" true
+    (Option.is_none
+       (Knowledge_board_store.selected_thread_comment_at ~post_id:"post-1"
+          m_old_replied.knowledge));
+  let old_screen = render_board_text m_old_replied in
+  Alcotest.(check bool) "absent older comment renders honest missing notice" true
+    (Text_util.contains_ci ~needle:"찾은 댓글을 불러오지 못했습니다" old_screen);
+  Alcotest.(check bool) "absent older comment does NOT claim 댓글 없음" false
+    (Text_util.contains_ci ~needle:"댓글 없음" old_screen);
+  Alcotest.(check bool) "absent older comment does NOT silently show FIRST_COMMENT_BODY" false
+    (Text_util.contains_ci ~needle:"FIRST_COMMENT_BODY" old_screen);
+  (* Stepping with > clears missing state and browses loaded comments *)
+  let m_stepped =
+    {
+      m_old_replied with
+      knowledge =
+        Knowledge_board_store.step_thread_comment ~post_id:"post-1" ~delta:1
+          m_old_replied.knowledge;
+    }
+  in
+  (match Knowledge_board_store.selected_thread_comment_at ~post_id:"post-1" m_stepped.knowledge with
+  | Some (_, tc) -> Alcotest.(check string) "step clears missing jump and shows cmt-1" "cmt-1" tc.comment.id
+  | None -> Alcotest.fail "expected step_thread_comment to recover into loaded comments");
+  (* 8c. Already freshly open thread lacking deleted cmt-deleted -> re-fetches,
+     shows loading (NOT "댓글 없음"), and after reply renders honest missing notice *)
+  let t1, m_already_jump, already_cmds =
+    dive_into_comment ~base_m:m_found ~post_id:"post-1" ~comment_id:"cmt-deleted"
+  in
+  Alcotest.(check bool) "already-open post re-fetches thread for missing comment" true
+    (has_get_path (Wire_board.board_post_path ~post_id:"post-1") already_cmds);
+  let pending_screen = render_board_text m_already_jump in
+  Alcotest.(check bool) "already-open post shows loading notice instead of 댓글 없음" true
+    (Text_util.contains_ci ~needle:"찾은 댓글을 불러오는 중" pending_screen);
+  Alcotest.(check bool) "already-open post does NOT show 댓글 없음 while fetching" false
+    (Text_util.contains_ci ~needle:"댓글 없음" pending_screen);
+  let m_deleted_replied, _ =
+    step ~now:t1 m_already_jump
+      (Msg.Http_reply
+         {
+           epoch = m_already_jump.epoch;
+           reply = Msg.Reply_board_thread { post_id = "post-1"; result = Ok (post_2, [ c1; c2 ]) };
+         })
+  in
+  let deleted_screen = render_board_text m_deleted_replied in
+  Alcotest.(check bool) "deleted comment renders honest missing notice after reply" true
+    (Text_util.contains_ci ~needle:"찾은 댓글을 불러오지 못했습니다" deleted_screen);
+  Alcotest.(check bool) "deleted comment does NOT claim 댓글 없음" false
+    (Text_util.contains_ci ~needle:"댓글 없음" deleted_screen)
+
+(* ------------------------------------------------------------------------- *)
+(* 9. Pinned notices stay visible above >viewport hits (16 & 36 rows) +      *)
+(*    Enter while waiting keeps palette open                                 *)
+(* ------------------------------------------------------------------------- *)
+
+let test_pinned_notices_visible_when_hits_exceed_viewport () =
+  let m0 = base_model ~lang:Say.Lang_ko () in
+  let m_open, _ = step ~now:t0 m0 (Msg.Key_event (char_key ~ctrl:true "k")) in
+  let m_typed, _ = step ~now:t0 m_open (Msg.Paste_text ":file overflow") in
+  let t1 = Clock.Mono.after_ms t0 200 in
+  let m_sent, cmds = tick ~now:t1 m_typed in
+  (* P3 #2: Enter while waiting keeps palette open and preserves query *)
+  let m_enter_waiting, _ =
+    step ~now:t1 m_sent (Msg.Key_event (mk_key Keymap.Input.Enter))
+  in
+  Alcotest.(check bool) "Enter while scoped search is waiting keeps Palette open" true
+    (Option.equal Nav.equal_overlay m_enter_waiting.nav.overlay (Some Nav.Palette));
+  Alcotest.(check string) "Enter while waiting preserves typed query" ":file overflow"
+    m_enter_waiting.palette.query;
+  let epoch, scope, query, _, gen =
+    match global_search_cmds cmds with
+    | [ x ] -> x
+    | [] | _ :: _ :: _ -> Alcotest.fail "expected :file overflow search cmd"
+  in
+  let eight_files =
+    List.init 8 (fun i ->
+        Wire_global_search.Hit_file
+          {
+            repository_id = "repo-main";
+            repository_name = "MASC";
+            path = Printf.sprintf "lib/file_%02d.ml" (i + 1);
+            matched_line = Some (10 + i);
+            snippet = "let overflow = true";
+            match_kind = Wire_global_search.Match_content;
+          })
+  in
+  let res_8 =
+    make_result ~query
+      ~buckets:
+        [
+          {
+            scope = Wire_global_search.Scope_files;
+            status = Wire_global_search.Bucket_truncated;
+            hit_count = 8;
+            truncated = true;
+            searched_root_count = 1;
+            unsearched_sandbox_count = 1;
+            hits = eight_files;
+          };
+        ]
+      ~degraded_buckets:
+        [
+          {
+            scope = Wire_global_search.Scope_files;
+            reason = Wire_global_search.Reason_file_truncated;
+            message = "truncated";
+          };
+        ]
+      ~unsearched_sandboxes:
+        [
+          {
+            keeper = "microvm-stopped";
+            backend = Wire_global_search.Sandbox_micro_vm;
+            reason = Wire_global_search.Skip_stopped_vm_not_booted;
+            message = "stopped";
+          };
+        ]
+      ()
+  in
+  let m_ready, _ =
+    step ~now:t1 m_sent
+      (Msg.Http_reply
+         {
+           epoch;
+           reply =
+             Msg.Reply_global_search
+               { scope; query; generation = gen; result = Ok res_8 };
+         })
+  in
+  (* 16-row terminal: 8 hits exceed modal list height; notices stay pinned at top
+     both at selection 0 AND after scrolling to the last hit with End! *)
+  let m_16 = { m_ready with viewport = { Model.cols = 96; rows = 16 } } in
+  let m_16_end, _ = step ~now:t1 m_16 (Msg.Key_event (mk_key Keymap.Input.End)) in
+  List.iter
+    (fun (label, m_view) ->
+      let grid = Cell_grid.create ~cols:96 ~rows:16 in
+      let cache = Card.Cache.create () in
+      Overlay_palette.render_palette grid ~cache
+        ~rect:(Rect.make ~x:0 ~y:0 ~w:96 ~h:16)
+        ~theme:Theme.default ~model:m_view;
+      let text = grid_all_text grid in
+      Alcotest.(check bool) (label ^ ": 찾아보지 않음 visible in 16-row terminal") true
+        (Text_util.contains_ci ~needle:"찾아보지 않음" text);
+      Alcotest.(check bool) (label ^ ": microvm-stopped visible in 16-row terminal") true
+        (Text_util.contains_ci ~needle:"microvm-stopped" text);
+      Alcotest.(check bool) (label ^ ": 부분 검색 경고 visible in 16-row terminal") true
+        (Text_util.contains_ci ~needle:"부분 검색 경고" text))
+    [ ("top", m_16); ("end", m_16_end) ];
+  (* 36-row terminal with :work 16 hits (8 tasks + 8 goals) + TIMEOUT warning *)
+  let m_work_typed, _ = step ~now:t1 m_open (Msg.Paste_text ":work sprint") in
+  let t2 = Clock.Mono.after_ms t1 200 in
+  let m_work_sent, work_cmds = tick ~now:t2 m_work_typed in
+  let w_epoch, w_scope, w_query, _, w_gen =
+    match global_search_cmds work_cmds with
+    | [ x ] -> x
+    | [] | _ :: _ :: _ -> Alcotest.fail "expected :work sprint search cmd"
+  in
+  let eight_tasks =
+    List.init 8 (fun i ->
+        Wire_global_search.Hit_task
+          {
+            node_id = Printf.sprintf "Task:t-%d" i;
+            task_id = Printf.sprintf "t-%d" i;
+            title = Printf.sprintf "Sprint task %d" i;
+            snippet = "sprint";
+            status = Wire_global_search.Task_todo;
+            priority = 2;
+            assignee = None;
+            updated_at = "2026-12-31T00:00:00Z";
+          })
+  in
+  let eight_goals =
+    List.init 8 (fun i ->
+        Wire_global_search.Hit_goal
+          {
+            node_id = Printf.sprintf "Goal:g-%d" i;
+            goal_id = Printf.sprintf "g-%d" i;
+            title = Printf.sprintf "Sprint goal %d" i;
+            snippet = "sprint";
+            phase = Wire_global_search.Goal_executing;
+            priority = 1;
+            updated_at = "2026-12-31T00:00:00Z";
+          })
+  in
+  let work_res =
+    make_result ~query:w_query
+      ~buckets:
+        [
+          {
+            scope = Wire_global_search.Scope_tasks;
+            status = Wire_global_search.Bucket_ok;
+            hit_count = 8;
+            truncated = false;
+            searched_root_count = 1;
+            unsearched_sandbox_count = 0;
+            hits = eight_tasks;
+          };
+          {
+            scope = Wire_global_search.Scope_goals;
+            status = Wire_global_search.Bucket_degraded;
+            hit_count = 8;
+            truncated = false;
+            searched_root_count = 1;
+            unsearched_sandbox_count = 0;
+            hits = eight_goals;
+          };
+        ]
+      ~degraded_buckets:
+        [
+          {
+            scope = Wire_global_search.Scope_goals;
+            reason = Wire_global_search.Reason_timeout;
+            message = "timed out";
+          };
+        ]
+      ()
+  in
+  let m_work_ready, _ =
+    step ~now:t2 m_work_sent
+      (Msg.Http_reply
+         {
+           epoch = w_epoch;
+           reply =
+             Msg.Reply_global_search
+               { scope = w_scope; query = w_query; generation = w_gen; result = Ok work_res };
+         })
+  in
+  let grid36 = Cell_grid.create ~cols:110 ~rows:36 in
+  let cache36 = Card.Cache.create () in
+  Overlay_palette.render_palette grid36 ~cache:cache36
+    ~rect:(Rect.make ~x:0 ~y:0 ~w:110 ~h:36)
+    ~theme:Theme.default ~model:m_work_ready;
+  let text36 = grid_all_text grid36 in
+  Alcotest.(check bool) "36-row :work 16-hit palette keeps TIMEOUT warning pinned on screen" true
+    (Text_util.contains_ci ~needle:"부분 검색 경고" text36
+     && Text_util.contains_ci ~needle:"시간 초과" text36)
+
+(* ------------------------------------------------------------------------- *)
+(* 10. Auto-re-dispatch & honest waiting notice on login check, role change, *)
+(*     and epoch bump / workspace mismatch                                   *)
+(* ------------------------------------------------------------------------- *)
+
+let render_palette_text (m : Model.t) =
+  let cols, rows = (104, 26) in
+  let grid = Cell_grid.create ~cols ~rows in
+  let cache = Card.Cache.create () in
+  Overlay_palette.render_palette grid ~cache
+    ~rect:(Rect.make ~x:0 ~y:0 ~w:cols ~h:rows)
+    ~theme:Theme.default ~model:m;
+  grid_all_text grid
+
+let test_auto_redispatch_after_login_check_role_change_and_epoch_bump () =
+  (* 10a. Typing ':file authready' during Probing_identity shows honest session-check
+     notice (never "일치하는 항목이 없습니다.") and auto-dispatches once whoami succeeds *)
+  let probing = Rbac.Probing_identity { auth_methods = Rbac.default_auth_methods } in
+  let m_probe0 = base_model ~auth_session:probing ~lang:Say.Lang_ko () in
+  let m_probe_open, _ = step ~now:t0 m_probe0 (Msg.Key_event (char_key ~ctrl:true "k")) in
+  let m_probe_typed, _ = step ~now:t0 m_probe_open (Msg.Paste_text ":file authready") in
+  let _, probe_tick_cmds = tick ~now:(Clock.Mono.after_ms t0 500) m_probe_typed in
+  Alcotest.(check int) "typing during login check emits 0 search cmds" 0
+    (List.length (global_search_cmds probe_tick_cmds));
+  let probe_screen = render_palette_text m_probe_typed in
+  Alcotest.(check bool) "login check shows session-waiting notice" true
+    (Text_util.contains_ci ~needle:"세션 확인 중" probe_screen);
+  Alcotest.(check bool) "login check does NOT falsely say 일치하는 항목이 없습니다" false
+    (Text_util.contains_ci ~needle:"일치하는 항목이 없습니다" probe_screen);
+  let admin_whoami : Wire_common.auth_whoami =
+    {
+      principal = { kind = Rbac.Human; id = "operator-admin" };
+      role = Rbac.Admin;
+      binding = { kind = Rbac.Session; id = "ses-admin" };
+    }
+  in
+  let m_authed, authed_cmds =
+    step ~now:(Clock.Mono.after_ms t0 600) m_probe_typed
+      (Msg.Http_reply
+         { epoch = m_probe_typed.epoch; reply = Msg.Reply_auth_whoami (Ok admin_whoami) })
+  in
+  (match global_search_cmds authed_cmds with
+  | [ (ep, scope, query, _, _) ] ->
+      Alcotest.(check bool) "auth completion dispatches on current epoch" true
+        (Epoch.equal ep m_authed.epoch);
+      Alcotest.(check bool) "auth completion keeps Filter_files" true
+        (Wire_global_search.equal_scope_filter scope Wire_global_search.Filter_files);
+      Alcotest.(check string) "auth completion keeps query" "authready" query
+  | [] | _ :: _ :: _ ->
+      Alcotest.fail "expected auto-dispatched Get_global_search after login completes");
+  let authed_screen = render_palette_text m_authed in
+  Alcotest.(check bool) "after auth completion palette shows searching notice" true
+    (Text_util.contains_ci ~needle:"서버 통합 검색 중" authed_screen);
+  (* 10b. Role transition Admin -> Worker via Reply_auth_whoami while palette open:
+     purges old results AND auto-re-dispatches under new epoch *)
+  let m_settled, _ =
+    match global_search_cmds authed_cmds with
+    | [ (ep, scope, query, _, gen) ] ->
+        step ~now:(Clock.Mono.after_ms t0 700) m_authed
+          (Msg.Http_reply
+             {
+               epoch = ep;
+               reply =
+                 Msg.Reply_global_search
+                   {
+                     scope;
+                     query;
+                     generation = gen;
+                     result = Ok (sample_all_hits_result ~query ());
+                   };
+             })
+    | [] | _ :: _ :: _ -> Alcotest.fail "unreachable"
+  in
+  let worker_whoami : Wire_common.auth_whoami =
+    {
+      principal = { kind = Rbac.Human; id = "operator-admin" };
+      role = Rbac.Worker;
+      binding = { kind = Rbac.Session; id = "ses-admin" };
+    }
+  in
+  let m_role_changed, role_cmds =
+    step ~now:(Clock.Mono.after_ms t0 800) m_settled
+      (Msg.Http_reply
+         { epoch = m_settled.epoch; reply = Msg.Reply_auth_whoami (Ok worker_whoami) })
+  in
+  Alcotest.(check bool) "role change clears old settled hits" true
+    (Option.is_none (Global_search_store.active_settled m_role_changed.global_search));
+  (match global_search_cmds role_cmds with
+  | [ (ep, scope, query, _, _) ] ->
+      Alcotest.(check bool) "role change re-dispatches under new epoch" true
+        (Epoch.equal ep m_role_changed.epoch
+         && not (Epoch.equal ep m_settled.epoch));
+      Alcotest.(check bool) "role change re-dispatches Filter_files" true
+        (Wire_global_search.equal_scope_filter scope Wire_global_search.Filter_files);
+      Alcotest.(check string) "role change re-dispatches authready" "authready" query
+  | [] | _ :: _ :: _ ->
+      Alcotest.fail "expected auto-re-dispatched Get_global_search on role transition");
+  let role_screen = render_palette_text m_role_changed in
+  Alcotest.(check bool) "role transition shows searching notice (never empty)" true
+    (Text_util.contains_ci ~needle:"서버 통합 검색 중" role_screen);
+  Alcotest.(check bool) "role transition never falsely says 일치하는 항목이 없습니다" false
+    (Text_util.contains_ci ~needle:"일치하는 항목이 없습니다" role_screen);
+  (* 10c. Epoch bump via Workspace_mismatch: shows waiting-for-session notice while
+     re-handshaking (never "일치하는 항목이 없습니다.") and auto-re-dispatches once ready *)
+  let mismatch =
+    Msg.Workspace_mismatch
+      {
+        expected_instance = Some "srv-1";
+        observed_instance = Some "srv-2";
+        observed_workspace_sha256 = None;
+        message = "restarted";
+      }
+  in
+  let ep_before, gen_before =
+    match global_search_cmds role_cmds with
+    | [ (ep, _, _, _, gen) ] -> (ep, gen)
+    | [] | _ :: _ :: _ -> Alcotest.fail "expected role search cmd"
+  in
+  let m_restarting, _ =
+    step ~now:(Clock.Mono.after_ms t0 900) m_role_changed
+      (Msg.Http_reply
+         {
+           epoch = ep_before;
+           reply =
+             Msg.Reply_global_search
+               {
+                 scope = Wire_global_search.Filter_files;
+                 query = "authready";
+                 generation = gen_before;
+                 result = Error mismatch;
+               };
+         })
+  in
+  let restarting_screen = render_palette_text m_restarting in
+  Alcotest.(check bool) "workspace mismatch re-handshake shows session-waiting notice" true
+    (Text_util.contains_ci ~needle:"세션 확인 중" restarting_screen);
+  Alcotest.(check bool) "workspace mismatch never falsely says 일치하는 항목이 없습니다" false
+    (Text_util.contains_ci ~needle:"일치하는 항목이 없습니다" restarting_screen);
+  let m_recovered, recovered_cmds =
+    step ~now:(Clock.Mono.after_ms t0 1000) m_restarting
+      (Msg.Http_reply
+         { epoch = m_restarting.epoch; reply = Msg.Reply_auth_whoami (Ok worker_whoami) })
+  in
+  (match global_search_cmds recovered_cmds with
+  | [ (ep, _, query, _, _) ] ->
+      Alcotest.(check bool) "post-restart recovery re-dispatches on recovered epoch" true
+        (Epoch.equal ep m_recovered.epoch);
+      Alcotest.(check string) "post-restart recovery preserves query" "authready" query
+  | [] | _ :: _ :: _ ->
+      Alcotest.fail "expected auto-re-dispatch after workspace mismatch recovery")
+
 let () =
   Alcotest.run "palette_global_search"
     [
@@ -1066,5 +1590,11 @@ let () =
             `Quick test_unloaded_repositories_default_workspace_fallback_uses_ws_project;
           Alcotest.test_case "RBAC demotion and identity switch purge settled global_search state"
             `Quick test_rbac_demotion_and_identity_switch_purge_global_search;
+          Alcotest.test_case "comment dive post-reply & missing/deleted comment honesty"
+            `Quick test_comment_dive_post_reply_and_missing_comment_honesty;
+          Alcotest.test_case "pinned notices stay visible above >viewport hits (16 & 36 rows)"
+            `Quick test_pinned_notices_visible_when_hits_exceed_viewport;
+          Alcotest.test_case "auto-re-dispatch & honest waiting notice on login/role/epoch transitions"
+            `Quick test_auto_redispatch_after_login_check_role_change_and_epoch_bump;
         ] );
     ]

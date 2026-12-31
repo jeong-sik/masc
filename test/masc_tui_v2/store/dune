@@ -414,4 +414,5 @@
   masc_tui_ui
   masc_tui_store
   masc_tui_screens_core
+  masc_tui_screens_domain
   alcotest))

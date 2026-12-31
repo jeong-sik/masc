@@ -869,13 +869,14 @@ type notice_tone =
   | Notice_warning
   | Notice_error
 
+type notice = {
+  tone : notice_tone;
+  text : string;
+}
+
 type command_row =
   | Row_header of palette_section
   | Row_overflow of int
-  | Row_notice of {
-      tone : notice_tone;
-      text : string;
-    }
   | Row_entry of {
       selectable_idx : int;
       entry : palette_entry;
@@ -894,181 +895,212 @@ let format_sandbox_names ~lang (sandboxes : Wire_global_search.unsearched_sandbo
   let base = String.concat ", " parts in
   if extra > 0 then Printf.sprintf "%s +%d" base extra else base
 
-let global_search_notice_rows (m : Model.t) : command_row list =
-  if not (Rbac.is_allowed m.auth_session Rbac.Workspace_read) then []
+let pinned_notices (m : Model.t) : notice list =
+  if not (Model.equal_palette_mode m.palette.mode Model.Palette_commands) then []
   else
-  let lang = m.lang in
-  let parsed = Global_search_store.parse_input m.palette.query in
-  match parsed with
-  | Global_search_store.Input_empty | Global_search_store.Input_local_only -> []
-  | Global_search_store.Input_awaiting_term scope ->
-      let hint =
-        match scope with
-        | Wire_global_search.Filter_files ->
-            Say.make
-              ~ko:":file <검색어> — 호스트 저장소 파일 경로·내용 검색"
-              ~en:":file <query> — search host checkout file paths & contents"
-        | Wire_global_search.Filter_memos ->
-            Say.make
-              ~ko:"~memo <검색어> — 호스트 저장소 Ide_memo(masc(...)) 검색"
-              ~en:"~memo <query> — search host checkout Ide_memo annotations"
-        | Wire_global_search.Filter_board ->
-            Say.make
-              ~ko:"#<검색어> — 게시판 글·댓글 검색"
-              ~en:"#<query> — search board posts & comments"
-        | Wire_global_search.Filter_wiki ->
-            Say.make
-              ~ko:":wiki <검색어> — 위키 페이지 검색"
-              ~en:":wiki <query> — search wiki pages"
-        | Wire_global_search.Filter_work ->
-            Say.make
-              ~ko:":work <검색어> — Goal·Task 통합 검색"
-              ~en:":work <query> — search Goals & Tasks"
-        | Wire_global_search.Filter_all ->
-            Say.make ~ko:"검색어를 입력하세요" ~en:"Type a search query"
-      in
-      [ Row_notice { tone = Notice_info; text = Say.resolve lang hint } ]
-  | Global_search_store.Input_search _ ->
-      if Global_search_store.is_waiting m.global_search then
-        [
-          Row_notice
-            {
-              tone = Notice_info;
-              text =
-                Say.resolve lang
-                  (Say.make ~ko:"서버 통합 검색 중…" ~en:"Searching server...");
-            };
-        ]
-      else
-        match Global_search_store.active_settled m.global_search with
-        | None -> []
-        | Some { outcome = Global_search_store.Settled_error { message; retryable }; _ } ->
-            let prefix =
-              if retryable then
-                Say.make ~ko:"서버 검색 실패 (재시도 가능): "
-                  ~en:"Server search failed (retryable): "
-              else
-                Say.make ~ko:"서버 검색 실패: " ~en:"Server search failed: "
-            in
-            [
-              Row_notice
+    let lang = m.lang in
+    let parsed = Global_search_store.parse_input m.palette.query in
+    if not (Rbac.is_allowed m.auth_session Rbac.Workspace_read) then
+      match m.auth_session with
+      | Rbac.Probing_health | Rbac.Probing_identity _ -> (
+          match parsed with
+          | Global_search_store.Input_empty | Global_search_store.Input_local_only -> []
+          | Global_search_store.Input_awaiting_term _ ->
+              [
                 {
-                  tone = Notice_error;
-                  text = Say.resolve lang prefix ^ Say.resolve lang message;
+                  tone = Notice_info;
+                  text =
+                    Say.resolve lang
+                      (Say.make ~ko:"세션 확인 중…" ~en:"Checking session...");
                 };
+              ]
+          | Global_search_store.Input_search _ ->
+              [
+                {
+                  tone = Notice_info;
+                  text =
+                    Say.resolve lang
+                      (Say.make
+                         ~ko:"세션 확인 중 — 확인 후 서버 검색이 자동으로 실행됩니다…"
+                         ~en:"Checking session — server search will run once ready...");
+                };
+              ])
+      | Rbac.Signed_out _ | Rbac.Signed_in _ | Rbac.Auth_unavailable _ -> []
+    else
+      match parsed with
+      | Global_search_store.Input_empty | Global_search_store.Input_local_only -> []
+      | Global_search_store.Input_awaiting_term scope ->
+          let hint =
+            match scope with
+            | Wire_global_search.Filter_files ->
+                Say.make
+                  ~ko:":file <검색어> — 호스트 저장소 파일 경로·내용 검색"
+                  ~en:":file <query> — search host checkout file paths & contents"
+            | Wire_global_search.Filter_memos ->
+                Say.make
+                  ~ko:"~memo <검색어> — 호스트 저장소 Ide_memo(masc(...)) 검색"
+                  ~en:"~memo <query> — search host checkout Ide_memo annotations"
+            | Wire_global_search.Filter_board ->
+                Say.make
+                  ~ko:"#<검색어> — 게시판 글·댓글 검색"
+                  ~en:"#<query> — search board posts & comments"
+            | Wire_global_search.Filter_wiki ->
+                Say.make
+                  ~ko:":wiki <검색어> — 위키 페이지 검색"
+                  ~en:":wiki <query> — search wiki pages"
+            | Wire_global_search.Filter_work ->
+                Say.make
+                  ~ko:":work <검색어> — Goal·Task 통합 검색"
+                  ~en:":work <query> — search Goals & Tasks"
+            | Wire_global_search.Filter_all ->
+                Say.make ~ko:"검색어를 입력하세요" ~en:"Type a search query"
+          in
+          [ { tone = Notice_info; text = Say.resolve lang hint } ]
+      | Global_search_store.Input_search _ ->
+          if Global_search_store.is_waiting m.global_search then
+            [
+              {
+                tone = Notice_info;
+                text =
+                  Say.resolve lang
+                    (Say.make ~ko:"서버 통합 검색 중…" ~en:"Searching server...");
+              };
             ]
-        | Some { outcome = Global_search_store.Settled_ok res; _ } ->
-            let has_unsearched_bucket =
-              List.exists
-                (fun (b : Wire_global_search.bucket) ->
-                  Wire_global_search.equal_bucket_status b.status
-                    Wire_global_search.Bucket_unsearched)
-                res.buckets
-            in
-            let sandbox_rows =
-              match res.unsearched_sandboxes with
-              | [] when not has_unsearched_bucket -> []
-              | [] ->
-                  [
-                    Row_notice
-                      {
-                        tone = Notice_warning;
-                        text =
-                          Say.resolve lang
-                            (Say.make
-                               ~ko:"찾아보지 않음: 검색할 호스트 체크아웃이 없어 샌드박스를 조회하지 않았습니다"
-                               ~en:"찾아보지 않음 (Not searched): no host checkouts; sandboxes were not searched");
-                      };
-                  ]
-              | sandboxes ->
-                  let count = List.length sandboxes in
-                  let summary = format_sandbox_names ~lang sandboxes in
-                  let text =
-                    if res.total_hit_count = 0 && has_unsearched_bucket then
-                      Say.resolve lang
-                        (Say.make
-                           ~ko:
-                             (Printf.sprintf
-                                "찾아보지 않음: 샌드박스 %d곳은 검색하지 않았습니다 (%s)"
-                                count summary)
-                           ~en:
-                             (Printf.sprintf
-                                "찾아보지 않음 (Not searched): %d sandbox(es) skipped (%s)"
-                                count summary))
-                    else
-                      Say.resolve lang
-                        (Say.make
-                           ~ko:
-                             (Printf.sprintf
-                                "찾아보지 않음 · 샌드박스 %d곳 미검색 (%s)"
-                                count summary)
-                           ~en:
-                             (Printf.sprintf
-                                "찾아보지 않음 (Not searched) · %d sandbox(es) skipped (%s)"
-                                count summary))
-                  in
-                  [ Row_notice { tone = Notice_warning; text } ]
-            in
-            let other_degraded =
-              List.filter
-                (fun (d : Wire_global_search.degraded_bucket) ->
-                  not
-                    (res.unsearched_sandboxes <> []
-                     && Wire_global_search.equal_degraded_reason d.reason
-                          Wire_global_search.Reason_sandbox_unsearched))
-                res.degraded_buckets
-            in
-            let degraded_rows =
-              match other_degraded with
-              | [] -> []
-              | items ->
-                  let summary =
-                    items
-                    |> List.take 3
-                    |> List.map (fun (d : Wire_global_search.degraded_bucket) ->
-                           Printf.sprintf "%s (%s)"
-                             (Say.resolve lang (Wire_global_search.scope_label d.scope))
-                             (Say.resolve lang
-                                (Wire_global_search.degraded_reason_label d.reason)))
-                    |> String.concat ", "
-                  in
-                  let extra = List.length items - Int.min 3 (List.length items) in
-                  let detail =
-                    if extra > 0 then Printf.sprintf "%s +%d" summary extra
-                    else summary
-                  in
-                  [
-                    Row_notice
-                      {
-                        tone = Notice_warning;
-                        text =
-                          Say.resolve lang
-                            (Say.make
-                               ~ko:("부분 검색 경고: " ^ detail)
-                               ~en:("Partial search warning: " ^ detail));
-                      };
-                  ]
-            in
-            let empty_scoped_rows =
-              if
-                res.total_hit_count = 0
-                && sandbox_rows = []
-                && degraded_rows = []
-                && is_scoped_server_input parsed
-              then
+          else
+            match Global_search_store.active_settled m.global_search with
+            | None ->
                 [
-                  Row_notice
-                    {
-                      tone = Notice_info;
-                      text =
-                        Say.resolve lang
-                          (Say.make ~ko:"일치하는 서버 검색 결과가 없습니다."
-                             ~en:"No server search matches.");
-                    };
+                  {
+                    tone = Notice_info;
+                    text =
+                      Say.resolve lang
+                        (Say.make ~ko:"서버 검색 대기 중…"
+                           ~en:"Waiting for server search...");
+                  };
                 ]
-              else []
-            in
-            sandbox_rows @ degraded_rows @ empty_scoped_rows
+            | Some { outcome = Global_search_store.Settled_error { message; retryable }; _ } ->
+                let prefix =
+                  if retryable then
+                    Say.make ~ko:"서버 검색 실패 (재시도 가능): "
+                      ~en:"Server search failed (retryable): "
+                  else
+                    Say.make ~ko:"서버 검색 실패: " ~en:"Server search failed: "
+                in
+                [
+                  {
+                    tone = Notice_error;
+                    text = Say.resolve lang prefix ^ Say.resolve lang message;
+                  };
+                ]
+            | Some { outcome = Global_search_store.Settled_ok res; _ } ->
+                let has_unsearched_bucket =
+                  List.exists
+                    (fun (b : Wire_global_search.bucket) ->
+                      Wire_global_search.equal_bucket_status b.status
+                        Wire_global_search.Bucket_unsearched)
+                    res.buckets
+                in
+                let sandbox_rows =
+                  match res.unsearched_sandboxes with
+                  | [] when not has_unsearched_bucket -> []
+                  | [] ->
+                      [
+                        {
+                          tone = Notice_warning;
+                          text =
+                            Say.resolve lang
+                              (Say.make
+                                 ~ko:"찾아보지 않음: 검색할 호스트 체크아웃이 없어 샌드박스를 조회하지 않았습니다"
+                                 ~en:"찾아보지 않음 (Not searched): no host checkouts; sandboxes were not searched");
+                        };
+                      ]
+                  | sandboxes ->
+                      let count = List.length sandboxes in
+                      let summary = format_sandbox_names ~lang sandboxes in
+                      let text =
+                        if res.total_hit_count = 0 && has_unsearched_bucket then
+                          Say.resolve lang
+                            (Say.make
+                               ~ko:
+                                 (Printf.sprintf
+                                    "찾아보지 않음: 샌드박스 %d곳은 검색하지 않았습니다 (%s)"
+                                    count summary)
+                               ~en:
+                                 (Printf.sprintf
+                                    "찾아보지 않음 (Not searched): %d sandbox(es) skipped (%s)"
+                                    count summary))
+                        else
+                          Say.resolve lang
+                            (Say.make
+                               ~ko:
+                                 (Printf.sprintf
+                                    "찾아보지 않음 · 샌드박스 %d곳 미검색 (%s)"
+                                    count summary)
+                               ~en:
+                                 (Printf.sprintf
+                                    "찾아보지 않음 (Not searched) · %d sandbox(es) skipped (%s)"
+                                    count summary))
+                      in
+                      [ { tone = Notice_warning; text } ]
+                in
+                let other_degraded =
+                  List.filter
+                    (fun (d : Wire_global_search.degraded_bucket) ->
+                      not
+                        (res.unsearched_sandboxes <> []
+                         && Wire_global_search.equal_degraded_reason d.reason
+                              Wire_global_search.Reason_sandbox_unsearched))
+                    res.degraded_buckets
+                in
+                let degraded_rows =
+                  match other_degraded with
+                  | [] -> []
+                  | items ->
+                      let summary =
+                        items
+                        |> List.take 3
+                        |> List.map (fun (d : Wire_global_search.degraded_bucket) ->
+                               Printf.sprintf "%s (%s)"
+                                 (Say.resolve lang (Wire_global_search.scope_label d.scope))
+                                 (Say.resolve lang
+                                    (Wire_global_search.degraded_reason_label d.reason)))
+                        |> String.concat ", "
+                      in
+                      let extra = List.length items - Int.min 3 (List.length items) in
+                      let detail =
+                        if extra > 0 then Printf.sprintf "%s +%d" summary extra
+                        else summary
+                      in
+                      [
+                        {
+                          tone = Notice_warning;
+                          text =
+                            Say.resolve lang
+                              (Say.make
+                                 ~ko:("부분 검색 경고: " ^ detail)
+                                 ~en:("Partial search warning: " ^ detail));
+                        };
+                      ]
+                in
+                let empty_scoped_rows =
+                  if
+                    res.total_hit_count = 0
+                    && sandbox_rows = []
+                    && degraded_rows = []
+                    && is_scoped_server_input parsed
+                  then
+                    [
+                      {
+                        tone = Notice_info;
+                        text =
+                          Say.resolve lang
+                            (Say.make ~ko:"일치하는 서버 검색 결과가 없습니다."
+                               ~en:"No server search matches.");
+                      };
+                    ]
+                  else []
+                in
+                sandbox_rows @ degraded_rows @ empty_scoped_rows
 
 let command_rows (m : Model.t) =
   let entries, overflow = palette_entries_with_overflow m in
@@ -1079,7 +1111,6 @@ let command_rows (m : Model.t) =
   in
   let rows = ref [] in
   let prev_sec = ref None in
-  let has_global_header = ref false in
   let flush_overflow () =
     match !prev_sec with
     | None -> ()
@@ -1097,20 +1128,12 @@ let command_rows (m : Model.t) =
       in
       if changed then begin
         flush_overflow ();
-        if equal_palette_section entry.section Pal_sec_global_search then
-          has_global_header := true;
         rows := Row_header entry.section :: !rows;
         prev_sec := Some entry.section
       end;
       rows := Row_entry { selectable_idx; entry } :: !rows)
     entries;
   flush_overflow ();
-  let notices = global_search_notice_rows m in
-  if notices <> [] then begin
-    if not !has_global_header then
-      rows := Row_header Pal_sec_global_search :: !rows;
-    List.iter (fun row -> rows := row :: !rows) notices
-  end;
   List.rev !rows
 
 let show_mode_bar ~inner_h (mode : Model.palette_mode) =
@@ -1123,10 +1146,27 @@ let show_mode_bar ~inner_h (mode : Model.palette_mode) =
 let list_height_for_inner ~inner_h (mode : Model.palette_mode) =
   Int.max 0 (inner_h - if show_mode_bar ~inner_h mode then 3 else 2)
 
+let palette_len (m : Model.t) =
+  match m.palette.mode with
+  | Model.Palette_commands -> List.length (palette_entries m)
+  | Model.Palette_keepers -> List.length (palette_filtered_keepers m)
+  | Model.Palette_discord_replies _ -> List.length (palette_discord_sources m)
+
+let pinned_notice_height ~inner_h (m : Model.t) =
+  let notices = pinned_notices m in
+  if notices = [] then 0
+  else
+    let base_h = list_height_for_inner ~inner_h m.palette.mode in
+    let n = List.length notices in
+    if palette_len m > 0 then Int.min n (Int.max 0 (base_h - 1))
+    else Int.min n base_h
+
 let list_height (m : Model.t) =
   let modal_h = Int.min (Int.max 0 (m.viewport.rows - 4)) 22 in
   let inner_h = Int.max 0 (modal_h - 2) in
-  Int.max 1 (list_height_for_inner ~inner_h m.palette.mode)
+  let base_h = list_height_for_inner ~inner_h m.palette.mode in
+  let pinned_h = pinned_notice_height ~inner_h m in
+  Int.max 1 (base_h - pinned_h)
 
 type visual_bounds = {
   selectable_len : int;
@@ -1143,7 +1183,7 @@ let visual_bounds ?selected (m : Model.t) =
         List.fold_left
           (fun acc -> function
             | Row_entry _ -> acc + 1
-            | Row_header _ | Row_overflow _ | Row_notice _ -> acc)
+            | Row_header _ | Row_overflow _ -> acc)
           0 rows
       in
       let total_rows = List.length rows in
@@ -1153,7 +1193,7 @@ let visual_bounds ?selected (m : Model.t) =
         | Row_entry { selectable_idx; _ } :: _
           when selectable_len > 0 && Int.equal selectable_idx clamped_sel ->
             i
-        | (Row_header _ | Row_overflow _ | Row_notice _ | Row_entry _) :: rest ->
+        | (Row_header _ | Row_overflow _ | Row_entry _) :: rest ->
             find (i + 1) rest
       in
       { selectable_len; total_rows; selected_row_pos = find 0 rows }
@@ -1182,12 +1222,6 @@ let compute_scroll_for_selection ~selected (m : Model.t) =
     if clamped_sel = 0 && selected_row_pos = 1 && scroll = 1 && list_h >= 2 then
       0
     else scroll
-
-let palette_len (m : Model.t) =
-  match m.palette.mode with
-  | Model.Palette_commands -> List.length (palette_entries m)
-  | Model.Palette_keepers -> List.length (palette_filtered_keepers m)
-  | Model.Palette_discord_replies _ -> List.length (palette_discord_sources m)
 
 let pin_current_selection ~selected (m : Model.t) =
   let len = palette_len m in

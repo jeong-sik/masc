@@ -187,6 +187,26 @@ let take_due_search ~now ~allowed st =
         ( { st with pending = None; in_flight }
         , Some (p.pending_scope, p.pending_query, st.generation) )
 
+let start_immediate ~scope ~query st =
+  let generation = st.generation + 1 in
+  let next =
+    {
+      st with
+      generation;
+      active_target = Some (scope, query);
+      pending = None;
+      in_flight =
+        Some
+          {
+            in_flight_generation = generation;
+            in_flight_scope = scope;
+            in_flight_query = query;
+          };
+      settled = None;
+    }
+  in
+  (next, (scope, query, generation))
+
 let mark_in_flight ~generation ~scope ~query st =
   if
     Int.equal generation st.generation

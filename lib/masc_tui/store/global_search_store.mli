@@ -95,6 +95,15 @@ val take_due_search :
 (** When a debounced search is due at [now], promote it to [in_flight] and
     return [(scope, query, generation)] to dispatch via [Cmd.Get_global_search]. *)
 
+val start_immediate :
+  scope:Wire_global_search.scope_filter ->
+  query:string ->
+  t ->
+  t * (Wire_global_search.scope_filter * string * int)
+(** Immediately promote [(scope, query)] to [in_flight] at the next monotonic
+    [generation] (used when an open palette recovers from an epoch bump or
+    completes an auth check). *)
+
 val mark_in_flight :
   generation:int ->
   scope:Wire_global_search.scope_filter ->

@@ -170,12 +170,20 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
           H.make_badge ~glyph:Glyph.Delta_up ~tone:Theme.Status_ok
             (entry_scores ~lang p.score p.author_karma)
         in
+        let has_loaded_comments =
+          match Observed.to_option thread with
+          | Some (_, comments) -> comments <> []
+          | None -> false
+        in
         let hotkey =
           match selected with
           | Some _ ->
               with_actions
                 (Say.make ~ko:"[v] 본문 · < / > 댓글 이동"
                    ~en:"[v] Post · < / > Comment")
+          | None when has_loaded_comments ->
+              Say.make ~ko:"[v] 본문 · < / > 댓글 이동"
+                ~en:"[v] Post · < / > Comment"
           | None -> Say.make ~ko:"[v] 본문" ~en:"[v] Post"
         in
         let inner =
@@ -262,12 +270,57 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
               ignore
                 (Markdown.draw grid ~rect:content ~theme ~osc8:true
                    ~scroll:k.thread_comment_scroll comment_md)
-          | None, Some _ ->
+          | None, Some (post, comments) ->
               let content = H.pad_content ~bp inner in
-              ignore
-                (H.put_clipped ~grid ~clip:content ~x:content.x ~y:content.y
-                   ~max_w:content.w ~style:(H.secondary_style ~theme ())
-                   (Say.resolve lang (Say.make ~ko:"댓글 없음" ~en:"No comments")))
+              let is_pending_jump, is_missing_jump =
+                match k.thread_comment_jump with
+                | Some (Knowledge_state.Comment_jump_pending { post_id = jp; _ })
+                  when String.equal jp post_id ->
+                    (true, false)
+                | Some (Knowledge_state.Comment_jump_missing { post_id = jp; _ })
+                  when String.equal jp post_id ->
+                    (false, true)
+                | Some
+                    ( Knowledge_state.Comment_jump_pending _
+                    | Knowledge_state.Comment_jump_missing _ )
+                | None ->
+                    (false, false)
+              in
+              if is_pending_jump then
+                ignore
+                  (H.put_clipped ~grid ~clip:content ~x:content.x ~y:content.y
+                     ~max_w:content.w ~style:(H.secondary_style ~theme ())
+                     (Say.resolve lang
+                        (Say.make ~ko:"찾은 댓글을 불러오는 중…"
+                           ~en:"Loading target comment...")))
+              else if is_missing_jump then
+                let shown = List.length comments in
+                let msg =
+                  if post.comment_count > shown then
+                    Say.make
+                      ~ko:
+                        (Printf.sprintf
+                           "찾은 댓글을 불러오지 못했습니다 (최근 댓글 %d/%d개만 표시 중 — < / > 로 이동)"
+                           shown post.comment_count)
+                      ~en:
+                        (Printf.sprintf
+                           "Target comment could not be loaded (showing latest %d/%d — press < / > to browse)"
+                           shown post.comment_count)
+                  else
+                    Say.make
+                      ~ko:"찾은 댓글을 불러오지 못했습니다 (삭제되었거나 현재 스레드에 없습니다)"
+                      ~en:"Target comment could not be loaded (deleted or absent from thread)"
+                in
+                ignore
+                  (H.put_clipped ~grid ~clip:content ~x:content.x ~y:content.y
+                     ~max_w:content.w
+                     ~style:(H.status_style ~theme Theme.Status_attention)
+                     (Say.resolve lang msg))
+              else
+                ignore
+                  (H.put_clipped ~grid ~clip:content ~x:content.x ~y:content.y
+                     ~max_w:content.w ~style:(H.secondary_style ~theme ())
+                     (Say.resolve lang (Say.make ~ko:"댓글 없음" ~en:"No comments")))
           | (Some _ | None), None ->
               H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp inner)
                 ~theme ~lang thread

@@ -87,13 +87,24 @@ type notice_tone =
   | Notice_warning
   | Notice_error
 
+type notice = {
+  tone : notice_tone;
+  text : string;
+}
+
+val pinned_notices : Model.t -> notice list
+(** Non-scrolling status notices rendered above the scrollable palette list in
+    [Palette_commands] (loading, waiting for auth, unsearched sandboxes
+    ["찾아보지 않음"], degraded-bucket warnings, errors, bare-prefix hints, and
+    genuine empty-scoped notices). Always empty when the palette has an empty
+    query, slash input, or is in keeper/Discord mode. *)
+
+val pinned_notice_height : inner_h:int -> Model.t -> int
+(** Rows reserved at the top of the palette list area for {!pinned_notices}. *)
+
 type command_row =
   | Row_header of palette_section
   | Row_overflow of int
-  | Row_notice of {
-      tone : notice_tone;
-      text : string;
-    }
   | Row_entry of {
       selectable_idx : int;
       entry : palette_entry;
@@ -108,11 +119,13 @@ val show_mode_bar : inner_h:int -> Model.palette_mode -> bool
 (** Whether the palette modal renders the mode switcher bar inside [inner_h]. *)
 
 val list_height_for_inner : inner_h:int -> Model.palette_mode -> int
-(** Visible list row capacity inside a palette card of inner height [inner_h]. *)
+(** Total list-area row capacity inside a palette card of inner height
+    [inner_h], before subtracting {!pinned_notice_height}. *)
 
 val list_height : Model.t -> int
-(** Visible list row capacity derived from [m.viewport.rows] and
-    [m.palette.mode], clamped to at least 1 for viewport scrolling. *)
+(** Scrollable list row capacity derived from [m.viewport.rows],
+    [m.palette.mode], and {!pinned_notice_height}, clamped to at least 1 for
+    viewport scrolling. *)
 
 type visual_bounds = {
   selectable_len : int;

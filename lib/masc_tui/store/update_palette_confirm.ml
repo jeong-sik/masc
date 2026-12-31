@@ -160,15 +160,46 @@ let choose ~now ~press (m : Model.t) : Palette_search.palette_action -> _ = func
   | Pal_dive_thread id -> Nav_jump.jump_to_knowledge_thread ~return_from:m m id
   | Pal_dive_comment { post_id; comment_id } ->
       let next, cmds = Nav_jump.jump_to_knowledge_thread ~return_from:m m post_id in
+      let loaded_comment_status =
+        match next.knowledge.active_thread with
+        | Observed.Value { data = tp, comments; freshness = Observed.Fresh; _ }
+          when String.equal tp.id post_id ->
+            if
+              List.exists
+                (fun (c : Wire_board.board_comment) -> String.equal c.id comment_id)
+                comments
+            then `Loaded_found
+            else `Loaded_fresh_missing
+        | Observed.Value _
+        | Observed.Loading _
+        | Observed.Failed _
+        | Observed.Absent
+        | Observed.Unreported ->
+            `Need_reply
+      in
+      let thread_comment_jump, extra_cmds =
+        match loaded_comment_status with
+        | `Loaded_found -> (None, [])
+        | `Loaded_fresh_missing ->
+            ( Some (Knowledge_state.Comment_jump_pending { post_id; comment_id })
+            , [
+                Cmd.Http_get
+                  { epoch = next.epoch; req = Cmd.Get_board_thread { post_id } };
+              ] )
+        | `Need_reply ->
+            ( Some (Knowledge_state.Comment_jump_pending { post_id; comment_id })
+            , [] )
+      in
       let knowledge =
         {
           next.knowledge with
           thread_view = Knowledge_state.Thread_comments;
           thread_selected_comment = Some comment_id;
+          thread_comment_jump;
           thread_comment_scroll = 0;
         }
       in
-      ({ next with knowledge }, cmds)
+      ({ next with knowledge }, cmds @ extra_cmds)
   | Pal_dive_wiki slug -> Nav_jump.jump_to_knowledge_wiki ~return_from:m m slug
   | Pal_dive_code_location { repository_id; path; line; memo_author = _ } ->
       dive_code_location m ~repository_id ~path ~line
@@ -195,7 +226,9 @@ let confirm ~now ~press (m : Model.t) =
   | Palette_commands -> (
       match highlighted m (Palette_search.palette_entries m) with
       | Some entry -> choose ~now ~press (closed m) entry.action
-      | None -> (closed m, []))
+      | None ->
+          if Global_search_store.is_waiting m.global_search then (m, [])
+          else (closed m, []))
   | Palette_keepers -> (
       match highlighted m (Palette_search.palette_filtered_keepers m) with
       | Some keeper ->

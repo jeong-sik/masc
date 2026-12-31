@@ -80,6 +80,8 @@ let move_selection ?(pane_index = 0) ?viewport_rows ~max_detail_scroll ~delta t 
             Knowledge_state.thread_view = (if same_selection then t.Knowledge_state.thread_view else Knowledge_state.Thread_post);
             Knowledge_state.thread_selected_comment =
               (if same_selection then t.Knowledge_state.thread_selected_comment else None);
+            Knowledge_state.thread_comment_jump =
+              (if same_selection then t.Knowledge_state.thread_comment_jump else None);
             Knowledge_state.thread_comment_scroll =
               (if same_selection then t.Knowledge_state.thread_comment_scroll else 0);
             Knowledge_state.artifact_search_query =

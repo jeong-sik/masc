@@ -447,12 +447,14 @@ class Stage:
             raise Missing("the picture has no red mark")
         return Spot(self.mark.x - 55 + x, self.mark.y - 75 + y)
 
-    def put_away_alerts(self) -> None:
-        """macOS can ask something at any time, and its alert lies over every app until somebody has answered."""
+    def put_away_alerts(self) -> bool:
+        """Whether there was one. macOS can ask something at any time, and its alert lies over every app until somebody
+        has answered."""
         alert = self.worker.call("mac_look", {"app": ALERTS})
         if not alert.refused:
             self.fact("macOS asks", alert.words)
             subprocess.run(["pkill", "-x", ALERTS], check=False)
+        return not alert.refused
 
     def begin(self) -> None:
         self.put_away_alerts()

@@ -51,6 +51,17 @@ sandbox를 보여 준다.
 
 ## 로그인·인증 인계
 
+### MASC의 브라우저에 로그인이 없을 때
+
+`browser`가 `masc_browser`인 연결에서 필요한 사이트가 로그인 화면을 보이면, ego lite로 옮기기 전에
+`masc_ask`로 운영자에게 그 로그인을 더해 달라고 부탁한다. 질문에는 사이트 주소와 하려는 일, 서버 장비에서 할
+순서를 적는다. `masc-browser quit`으로 브라우저를 닫고, `masc-browser login <주소>`로 열린 창에서 로그인한 뒤 그 창을
+닫는다. 그 창이 떠 있는 동안에는 어느 Keeper도 MASC의 브라우저를 쓸 수 없으니, 할 시각은 운영자가 고른다.
+브라우저는 다음 명령에 다시 켜진다. 기다리는 동안은 그 로그인과 무관한 일을 한다. 로그인했다는 답이 오면
+`BrowserTabs {}`부터 다시 부르고, 그 사이트를 읽어 로그인됐는지 확인한다.
+
+### ego lite에서 인계하기
+
 Ego Space는 같은 브라우저 안의 작업 공간이다. 작업할 때마다 새 창을 열거나
 운영자의 현재 화면을 앞으로 가져오지는 않는다. `hand_off`도 창 표시나 로그인
 성공의 증명이 아니라 제어권 인계다.
@@ -124,8 +135,9 @@ lane·clientId·tabId 없이 부르고, 응답의 `clientId`로 이어서 작업
 - 다른 Profile의 로그인이 필요하면 `profile`에 그 Profile의 id를 준다(예: `Profile 1`). 표시 이름이 아니다.
   id는 `list_spaces`의 `profiles`에서 읽는다. MASC의 브라우저에는 `Default` 하나뿐이다. 둘 다 연결돼 있으면 다른 Profile은
   `browser`가 `ego_lite`인 연결에서 읽고, 그 id를 주면 Space가 ego lite에 열린다.
-  `Default`는 두 브라우저에 다 있어서, 둘 다 연결돼 있으면 새 이름은 MASC의 브라우저에 열린다. ego lite의 `Default`
-  로그인이 필요하면 `BrowserTabs mode=connections`에서 `browser`가 `ego_lite`인 연결을 고른다. 그 `clientId`로 부른
+  `Default`는 두 브라우저에 다 있어서, 둘 다 연결돼 있으면 새 이름은 MASC의 브라우저에 열린다. 거기에 로그인이 없으면
+  먼저 위 「MASC의 브라우저에 로그인이 없을 때」대로 부탁한다. ego lite의 `Default` 로그인으로 해야 하는 일이면
+  `BrowserTabs mode=connections`에서 `browser`가 `ego_lite`인 연결을 고른다. 그 `clientId`로 부른
   `list_spaces`에서 `spaceId`와 같은 Space의 `profileId`가 `Default`이면 그 `clientId`로 일한다. 그런 연결이 없으면
   운영자에게 알린다.
   같은 Profile의 Space는 로그인을 같이 쓴다. `spaceIsolatesSiteData`는 false다.

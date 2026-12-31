@@ -15,7 +15,10 @@ your own.
 A client whose `browser` is `masc_browser` is the Chromium that MASC runs itself.
 Everything below holds for it too, wherever it says ego. It has one Profile,
 `Default`, with its own sign-ins: a site that shows a sign-in page there needs
-a person to sign in once (`masc-browser login URL` on the host).
+a person to sign in once. Ask the operator for it with `masc_ask` before you turn
+to ego lite: give the site's address, and the steps on the host, which are
+`masc-browser quit`, then `masc-browser login URL`, and closing that window after
+the sign-in. No Keeper can use masc's own browser while the window is open.
 
 When the selected client's transport is `ego_task_space`, start with
 `BrowserRead` `mode = "snapshot"` (`snapshotScope = "viewport"`, the default),
@@ -145,8 +148,9 @@ browser is connected too, a new name opens there, and in ego lite while that
 browser has no live installation: a Space of the same name in the other browser
 is another one, with other tabs and sign-ins. A `profile` other than `Default`
 opens in ego lite, because masc's own browser has no other. `Default` is an id
-both have, so with both connected a new name with it opens in masc's own browser;
-for the `Default` sign-ins of ego lite, work by its `clientId` in a connected
+both have, so with both connected a new name with it opens in masc's own browser.
+A sign-in missing there is asked for first, as above. For work that needs the
+`Default` sign-ins of ego lite, go on by its `clientId` in a connected
 Space there whose `profileId` in `list_spaces` is `Default`. One name is one
 Space: a name that is already open answers that connection with `alreadyOpen`. Names are shared
 between Keepers, so that Space may be one another Keeper opened: put your own

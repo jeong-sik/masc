@@ -47,6 +47,9 @@ val with_fixture
 (** Attempts to grant this installation's worker the administrator role. *)
 val grant_worker_admin : t -> (Authz_zone.committed, Authz_zone.error) result
 
+(** Stop this installation's log. Its zone cannot be read from then on. *)
+val stop_log : t -> unit
+
 (** Publish a temporary zone whose log has stopped. Restore the caller's
     installation when [f] returns or raises. *)
 val with_unreadable_zone : (unit -> 'a) -> 'a

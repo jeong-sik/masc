@@ -228,7 +228,10 @@ let confirmed ~keeper_name read =
       read
   with
   | Ok answer -> answer
-  | Error (_ : string) ->
+  | Error reason ->
+    (* The reason is about the access records and names no memory. The Keeper
+       can do nothing about it, the operator can. *)
+    Log.Keeper.warn ~keeper_name "shared memory access not confirmed: %s" reason;
     Error
       (failure ~failure_class:Tool_result.Dependency_unavailable
          "Cannot confirm access to this shared memory view.")
@@ -280,7 +283,7 @@ let rows_now ~keeper_name ~base_path (picked : World_memory_types.world_fact lis
 ;;
 
 (* Rights alone. A memory that ended meanwhile is no secret from this Keeper,
-   and [rows_now] leaves it out. *)
+   and [rows_now] leaves it out. Rights that cannot be read count as lost. *)
 let may_send ~keeper_name facts =
   match
     confirmed ~keeper_name (fun ~reads_keeper ->

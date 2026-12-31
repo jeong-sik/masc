@@ -1172,9 +1172,11 @@ a next model or each half of the list adds to that. A provider that caches
 input reads the unchanged start of the list from its cache.
 
 The rights are checked again right before each request leaves, after its wait
-for a seat. When this Keeper may no longer read a memory on the list, nothing
-more is sent and the call fails. A provider keeps what an earlier request gave
-it.
+for a seat. When this Keeper may no longer read a memory that the request
+carries, neither that request nor a later one is sent, and the call fails. When
+the list is read in halves, each request is checked for its own half. Rights
+that cannot be read count as lost, and the server log says why. A provider
+keeps what an earlier request gave it.
 
 The rights and the facts are read again after the answer. A picked fact that
 ended or left this Keeper's reach meanwhile is left out and counted in

@@ -1,9 +1,7 @@
 """Exercise receipts from the real shim binary, with stdin held open as its transport."""
 
 import base64
-import array
 from contextlib import contextmanager
-import fcntl
 import hashlib
 import json
 import os
@@ -15,7 +13,6 @@ import struct
 import subprocess
 import sys
 import tempfile
-import termios
 import time
 
 from linux_task_files import process_state, read_task_file
@@ -261,15 +258,18 @@ def fill_input_pipe(run):
 
 def wait_full_stdout_pipe(run):
     fd = run.process.stdout.fileno()
-    capacity = fcntl.fcntl(fd, fcntl.F_GETPIPE_SZ)
-    pending = array.array("i", [0])
 
+    # A pipe holds pages, so one with a part-empty page refuses writes with
+    # fewer bytes in it than F_GETPIPE_SZ. Ask the kernel, not the byte count.
     def full():
-        fcntl.ioctl(fd, termios.FIONREAD, pending, True)
-        return pending[0] == capacity
+        end = os.open(f"/proc/self/fd/{fd}", os.O_WRONLY | os.O_NONBLOCK)
+        try:
+            return not select.select([], [end], [], 0)[1]
+        finally:
+            os.close(end)
 
     run.until(full, "payload output did not fill the unread host pipe", read_stdout=False)
-    return {"host_stdout_capacity": capacity, "host_stdout_pending": pending[0]}
+    return {"host_stdout_writable": False}
 
 
 def applied_effect(trailer):

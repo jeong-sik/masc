@@ -709,24 +709,28 @@ let test_real_shim_exchanges_interactive_bytes_through_the_relay () =
   | Exec_ssh_protocol.Head_pending | Exec_ssh_protocol.Head_payload ->
     fail "the real interactive shim did not acknowledge the request"
 
-(* The payload never reads stdin and ignores TERM. Its observer records the
-   kernel's actual full pipe(s), without copying the shim/relay queue sizes. *)
+(* The payload never reads stdin and ignores TERM. Its observer asks the
+   kernel whether each pipe still takes a write, without copying the
+   shim/relay queue sizes. Bytes do not answer that: a pipe holds pages, and
+   one whose oldest or newest page is part empty refuses writes with fewer
+   bytes in it than F_GETPIPE_SZ. *)
 let pressure_payload =
-  {|import array, fcntl, os, signal, sys, termios, threading, time
+  {|import os, select, signal, sys, threading, time
 marker, output_pressure = sys.argv[1], sys.argv[2] == "output"
 signal.signal(signal.SIGTERM, signal.SIG_IGN)
-def occupancy(fd):
-    size = fcntl.fcntl(fd, fcntl.F_GETPIPE_SZ)
-    queued = array.array("i", [0])
-    fcntl.ioctl(fd, termios.FIONREAD, queued, True)
-    return queued[0], size
+watched = {"stdin": 0, "stdout": 1} if output_pressure else {"stdin": 0}
+def refuses_writes(fd):
+    end = os.open(f"/proc/self/fd/{fd}", os.O_WRONLY | os.O_NONBLOCK)
+    try:
+        return not select.select([], [end], [], 0)[1]
+    finally:
+        os.close(end)
 def observe():
     while True:
-        incoming, capacity = occupancy(0)
-        outgoing, out_capacity = occupancy(1) if output_pressure else (0, 0)
-        if incoming == capacity and (not output_pressure or outgoing == out_capacity):
+        full = [name for name, fd in watched.items() if refuses_writes(fd)]
+        if len(full) == len(watched):
             with open(marker + ".tmp", "w") as destination:
-                destination.write(f"{incoming} {capacity} {outgoing} {out_capacity}")
+                destination.write(" ".join(full))
             os.rename(marker + ".tmp", marker)
             return
         time.sleep(0.01)
@@ -828,11 +832,8 @@ let test_interactive_half_close_cancels_pressure ~output_pressure () =
   Printf.eprintf "pressure path: %d bytes written, %d refusals, %.3fs to the payload's report (%s)\n%!"
     !written !refusals (Unix.gettimeofday () -. started)
     (if output_pressure then "output" else "input");
-  let incoming, capacity, outgoing, out_capacity =
-    Scanf.sscanf (read_file marker) "%d %d %d %d" (fun a b c d -> a, b, c, d) in
-  check bool "the real payload input pipe is full" true (capacity > 0 && incoming = capacity);
-  if output_pressure then
-    check bool "the real payload output pipe is full" true (out_capacity > 0 && outgoing = out_capacity);
+  check string "the kernel refused more on the payload's own pipes"
+    (if output_pressure then "stdin stdout" else "stdin") (read_file marker);
   Unix.shutdown host Unix.SHUTDOWN_SEND;
   Unix.clear_nonblock host;
   let chunks =

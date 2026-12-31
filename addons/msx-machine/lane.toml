@@ -1,9 +1,9 @@
 id = "msx-machine"
-revision = "0.2.8"
+revision = "0.2.9"
 title = "MSX machine"
 ui_category = "execution_environment"
 contributions = ["observe"]
-image = "masc-lane-msx-machine:0.2.8"
+image = "masc-lane-msx-machine:0.2.9"
 command = ["/usr/local/bin/masc-msx-addon-worker", "--base-path", "/state", "--max-reply-bytes", "{max_reply_bytes}",
   "--max-saved-slots", "100"]
 

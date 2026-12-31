@@ -153,7 +153,8 @@ let failed label expected (execution : Keeper_tool_execution.t) =
 (* What the job itself says, by its type. *)
 let picked base_path text =
   let snapshot = World_memory_snapshot.read ~base_path () |> world in
-  Pick.pick ~keeper_name ~base_path ~question:text
+  Pick.pick ~keeper_name ~base_path ~may_send:(fun (_ : World.world_fact list) -> true)
+    ~question:text
     (World_memory_snapshot.shared_facts ~reads_keeper:(fun (_ : string) -> true) snapshot.facts)
   |> Result.map (List.map (fun (fact : World.world_fact) -> fact.claim))
 ;;
@@ -164,6 +165,7 @@ let outcome =
     | No_model -> Format.pp_print_string formatter "No_model"
     | Every_model_resting -> Format.pp_print_string formatter "Every_model_resting"
     | Too_large -> Format.pp_print_string formatter "Too_large"
+    | Access_changed -> Format.pp_print_string formatter "Access_changed"
     | No_answer -> Format.pp_print_string formatter "No_answer"
     | Instructions_unreadable -> Format.pp_print_string formatter "Instructions_unreadable"
   in
@@ -271,7 +273,11 @@ let test_an_unusable_answer_goes_to_the_next_model () =
     ]
 ;;
 
-let test_only_what_the_keeper_may_read_is_sent_and_shown () =
+let shared = "The harbor closes at ten"
+let withheld = "The worker's own berth is nine"
+
+(* One memory every Keeper reads, and one whose owner decides who does. *)
+let with_an_owner_who_decides f =
   with_fixture @@ fun ~server ~base_path ->
   Rbac.with_fixture ~base_path ~operator_keepers:[ keeper_name; "harbor" ]
   @@ fun people ->
@@ -283,9 +289,13 @@ let test_only_what_the_keeper_may_read_is_sent_and_shown () =
     | Ok () -> ()
     | Error e -> fail (Authz_keeper.error_detail e)
   in
-  let shared = "The harbor closes at ten" and withheld = "The worker's own berth is nine" in
   ignore (remember base_path ~owner:"harbor" 1. shared);
   ignore (remember base_path ~owner:person 2. withheld);
+  f ~server ~base_path ~set_readers
+;;
+
+let test_only_what_the_keeper_may_read_is_sent_and_shown () =
+  with_an_owner_who_decides @@ fun ~server ~base_path ~set_readers ->
   ignore (remember base_path ~scope:("keeper:" ^ keeper_name) 3. "A note of the pilot alone");
   let while_answering = ref (fun () -> ()) in
   let model =
@@ -308,6 +318,30 @@ let test_only_what_the_keeper_may_read_is_sent_and_shown () =
   check (list (list string)) "what each request held"
     [ [ shared ]; [ shared; withheld ]; [ shared; withheld ] ]
     (List.map claims (F.request_bodies model))
+;;
+
+let test_nothing_more_is_sent_once_a_memory_is_taken_back () =
+  with_an_owner_who_decides @@ fun ~server ~base_path ~set_readers ->
+  let outside_the_list = 9 in
+  let is_taken_back = ref false in
+  let first =
+    server (fun _ _ ->
+      if not !is_taken_back
+      then (
+        set_readers Authz_keeper_event.Owner_only;
+        is_taken_back := true);
+      picks [ outside_the_list ])
+  in
+  let next = server (fun _ body -> picks (List.map fst (memories body))) in
+  publish_models base_path [ first; next ];
+  set_readers Authz_keeper_event.Shared_pool;
+  failed "the question ends there" Tool_result.Dependency_unavailable
+    (call base_path (question "Where can we moor?"));
+  check int "the next model gets nothing" 0 (F.post_count next);
+  check (list string) "asked again, it is answered" [ shared ]
+    (bodies (ask base_path "Where can we moor?"));
+  check (list (list string)) "without the memory that was taken back" [ [ shared ] ]
+    (List.map claims (F.request_bodies next))
 ;;
 
 let test_a_memory_that_changed_meanwhile_is_shown_as_it_stands () =
@@ -425,6 +459,8 @@ let () =
             test_an_unusable_answer_goes_to_the_next_model
         ; test_case "only what the Keeper may read is sent and shown" `Quick
             test_only_what_the_keeper_may_read_is_sent_and_shown
+        ; test_case "nothing more is sent once a memory is taken back" `Quick
+            test_nothing_more_is_sent_once_a_memory_is_taken_back
         ; test_case "a memory that changed meanwhile is shown as it stands" `Quick
             test_a_memory_that_changed_meanwhile_is_shown_as_it_stands
         ; test_case "a list no model takes is read in halves" `Quick

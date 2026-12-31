@@ -1167,8 +1167,14 @@ any of these.
 
 The input grows with the shared memory. On 2026-12-31 a workspace with 1,598
 facts sent about 206,000 tokens for each question. Over 182 calls DeepSeek
-`deepseek-flash` took a median of 5.2 seconds, and 58.9 at the longest. Asking a next model or each half of the list adds to that. A provider that
-caches input reads the unchanged start of the list from its cache.
+`deepseek-flash` took a median of 5.2 seconds, and 58.9 at the longest. Asking
+a next model or each half of the list adds to that. A provider that caches
+input reads the unchanged start of the list from its cache.
+
+The rights are checked again right before each request leaves, after its wait
+for a seat. When this Keeper may no longer read a memory on the list, nothing
+more is sent and the call fails. A provider keeps what an earlier request gave
+it.
 
 The rights and the facts are read again after the answer. A picked fact that
 ended or left this Keeper's reach meanwhile is left out and counted in

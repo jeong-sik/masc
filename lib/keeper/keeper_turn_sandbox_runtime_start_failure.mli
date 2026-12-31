@@ -88,6 +88,10 @@ type microvm_start_failure =
 
 val microvm_start_failure_message : microvm_start_failure -> string
 
+val record_microvm_start : t -> ('a, microvm_start_failure) result -> unit
+(** The outcome of one actual start or resume of this Keeper's guest, for
+    {!Keeper_guest_start_failure}. *)
+
 val microvm_start_failure_cause :
   microvm_start_failure -> github_identity_preparation_error
 

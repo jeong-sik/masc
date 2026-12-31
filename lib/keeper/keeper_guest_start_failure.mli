@@ -3,8 +3,8 @@
     A guest that does not start gets no request, so the lane keeps no record
     of it ({!Keeper_sandbox_remote.lane_standing}), and what the lane does
     record is no answer to it: a failed start can leave the previous guest
-    running, and that one still answers a reader. Only a start that succeeds
-    clears it. Kept for the life of this process. *)
+    running, and that one still answers a reader. Kept for the life of this
+    process. *)
 
 type t =
   { at : float
@@ -12,10 +12,12 @@ type t =
   ; detail : string
   }
 
-val record :
-  base_path:string -> keeper_name:string -> endpoint:string -> ('a, string) result -> unit
-(** The outcome of the start a Keeper's command takes: [Error] is kept, [Ok]
-    clears an earlier one. *)
+val keep :
+  base_path:string -> keeper_name:string -> endpoint:string -> detail:string -> unit
+(** The guest did not start. Replaces an earlier failure. *)
+
+val clear : base_path:string -> keeper_name:string -> unit
+(** The guest started, or the Keeper was torn down and wants none. *)
 
 val find : base_path:string -> keeper_name:string -> t option
 (** Reads one in-memory list, so it is safe on every status read. *)

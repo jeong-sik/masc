@@ -159,6 +159,7 @@ let teardown_keeper_sandbox_by_name
       ~timeout_sec
       ()
   | Keeper_sandbox.Micro_vm ->
+    Keeper_guest_start_failure.clear ~base_path:config.base_path ~keeper_name;
     (* Teardown runs after the registry entry is gone, so there is no meta
        left to read the backend from. The caller passes the one the keeper
        declared; shutdown supplies it from the meta it still holds. Without

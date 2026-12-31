@@ -1257,7 +1257,7 @@ let process_step root operation =
           Unix.rename held_snapshot snapshot;
           write guest_path saved_guest;
           Turn.microvm_remote_endpoint ~timeout_sec:10. runtime))
-    | "cleanup-then-turn" ->
+    | ("cleanup-then-turn" | "cleanup-then-execute") as command ->
       let cleanup () =
         Turn.cleanup_attached_builds ~config ~meta:(meta ()) ~retention_sec:0. () in
       let cleaned = cleanup () in
@@ -1271,7 +1271,13 @@ let process_step root operation =
         `Bool (Option.is_some
           (Keeper_status_bridge.sandbox_lane_blocker_observation config (meta ()))) in
       let blocked_by_cleanup = blocked () in
-      let endpoint = Turn.microvm_remote_endpoint ~timeout_sec:10. runtime in
+      let request () = Turn.microvm_remote_endpoint ~timeout_sec:10. runtime in
+      (* An Execute prepares the Keeper's credentials before it asks for the
+         endpoint, and that already starts the guest. *)
+      let endpoint =
+        if command = "cleanup-then-execute"
+        then Result.bind (prepare_identity ()) (fun _ -> request ())
+        else request () in
       (* A start that failed leaves the old guest to the next cleanup. *)
       (match endpoint with
        | Ok _ -> ()
@@ -2230,30 +2236,49 @@ let test_a_persons_read_boots_no_stopped_guest () = with_fixture @@ fun root ->
   check bool "the read gets no answer" true (step root "person-read" <> Unix.WEXITED 0);
   check int "and boots nothing" 1 (count_guest_runs root)
 
+let configure_identity root token =
+  let config = Workspace.default_config root in
+  let keepers = Workspace.keepers_runtime_dir config in
+  if not (Sys.file_exists keepers) then Unix.mkdir keepers 0o700;
+  let directory = value (Keeper_github_identity.ensure_config_dir ~config ~keeper_name:keeper) in
+  let hosts = "github.com:\n    user: fixture\n    oauth_token: " ^ token ^ "\n    git_protocol: https\n" in
+  write (Filename.concat directory "hosts.yml") hosts;
+  Unix.chmod (Filename.concat directory "hosts.yml") 0o600;
+  directory, hosts
+
 (* After an upgrade the hourly build cleanup is the first to ask an idle
    Keeper's guest for anything. It starts no guest, so it gets no answer; the
    Keeper's own command replaces the guest. *)
-let lane_after_upgrade root ~turn =
-  check bool "the Keeper's command" true (step root "cleanup-then-turn" = turn);
+let after_an_upgrade verify =
+  List.iter
+    (fun command ->
+       with_fixture (fun root ->
+         ignore (configure_identity root "first-fixture-token");
+         boot_then_upgrade_the_server root;
+         verify root command))
+    [ "cleanup-then-turn"; "cleanup-then-execute" ]
+
+let blocked_after root command ~ended =
+  check bool (command ^ " ends as expected") true (step root command = ended);
   let seen = json (Filename.concat root "lane-after-upgrade") in
   check bool "the cleanup got no answer" false (field "cleaned" seen = `Bool true);
   check string "because of the guest's build" "other build" (text (field "stands" seen));
   check bool "which does not block the Keeper" true (field "blocked_by_cleanup" seen = `Bool false);
   field "blocked_by_turn" seen = `Bool true
 
-let test_a_guest_of_another_build_does_not_block_its_keeper () = with_fixture @@ fun root ->
-  boot_then_upgrade_the_server root;
-  check bool "an answered command leaves it unblocked" false
-    (lane_after_upgrade root ~turn:(Unix.WEXITED 0));
-  check int "by one new guest" 2 (count_guest_runs root)
+let test_a_guest_of_another_build_does_not_block_its_keeper () =
+  after_an_upgrade (fun root command ->
+    check bool "an answered command leaves it unblocked" false
+      (blocked_after root command ~ended:(Unix.WEXITED 0));
+    check int "by one new guest" 2 (count_guest_runs root))
 
-let test_a_replacement_that_does_not_start_blocks_its_keeper () = with_fixture @@ fun root ->
-  boot_then_upgrade_the_server root;
-  (* The start refuses a provider whose inventory it cannot read. *)
-  write (Filename.concat root "list-override") "[{}]";
-  check bool "a command with no guest blocks it" true
-    (lane_after_upgrade root ~turn:(Unix.WEXITED 2));
-  check int "no other guest was booted" 1 (count_guest_runs root)
+let test_a_replacement_that_does_not_start_blocks_its_keeper () =
+  after_an_upgrade (fun root command ->
+    (* The start refuses a provider whose inventory it cannot read. *)
+    write (Filename.concat root "list-override") "[{}]";
+    check bool "a command with no guest blocks it" true
+      (blocked_after root command ~ended:(Unix.WEXITED 2));
+    check int "no other guest was booted" 1 (count_guest_runs root))
 
 let test_unknown_or_disagreeing_facts_never_churn () =
   List.iter (fun mutation -> with_fixture (fun root ->
@@ -2285,16 +2310,6 @@ let test_unknown_or_disagreeing_facts_never_churn () =
           `Assoc (List.map (fun (key,v) -> if key = "id" then key, `String "foreign" else key,v) config)
           | _ -> v)
         else key,v) fields) | _ -> row]) ]
-
-let configure_identity root token =
-  let config = Workspace.default_config root in
-  let keepers = Workspace.keepers_runtime_dir config in
-  if not (Sys.file_exists keepers) then Unix.mkdir keepers 0o700;
-  let directory = value (Keeper_github_identity.ensure_config_dir ~config ~keeper_name:keeper) in
-  let hosts = "github.com:\n    user: fixture\n    oauth_token: " ^ token ^ "\n    git_protocol: https\n" in
-  write (Filename.concat directory "hosts.yml") hosts;
-  Unix.chmod (Filename.concat directory "hosts.yml") 0o600;
-  directory, hosts
 
 let assert_no_foreign_guest_effects operations =
   check bool "no guest or volume effect followed the foreign observation" true

@@ -24,6 +24,7 @@ let start_microvm_container ?timeout_sec t =
     | Ok (Keeper_microvm_backend.Nerdctl_kata | Keeper_microvm_backend.Microsandbox) ->
       with_microvm_lifecycle_lock ~keeper_name:t.meta.name ~operation:"start_adopt"
         (fun () -> start_process_bound_microvm_container ?timeout_sec t) in
+  record_microvm_start t result;
   Result.map_error microvm_start_failure_cause result
 ;;
 
@@ -387,9 +388,12 @@ let ensure_started_with_cause ?(validate_running = false) ?timeout_sec (t : t) =
     when is_microvm t && t.meta.microvm_backend = Some Keeper_microvm_backend.Firecracker ->
     let timeout_sec = Option.value timeout_sec
         ~default:(Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io ()) in
-    with_microvm_lifecycle_lock ~keeper_name:t.meta.name ~operation:"firecracker_resume"
-      (fun () -> Keeper_turn_sandbox_runtime_firecracker.resume ~timeout_sec t ~container_name)
-    |> Result.map_error microvm_start_failure_cause
+    let resumed =
+      with_microvm_lifecycle_lock ~keeper_name:t.meta.name ~operation:"firecracker_resume"
+        (fun () -> Keeper_turn_sandbox_runtime_firecracker.resume ~timeout_sec t ~container_name)
+    in
+    record_microvm_start t resumed;
+    Result.map_error microvm_start_failure_cause resumed
   | Running { container_name } ->
     if not validate_running
     then Ok container_name

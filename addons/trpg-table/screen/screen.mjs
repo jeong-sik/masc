@@ -51,11 +51,10 @@ import {
 /** @typedef {{ listed: number }} Relisted */
 /** @typedef {{ problem: string }} Problem */
 /**
- * The campaigns the server lists, the last first, the number of the one opened last, and what the live page says
- * of the campaign that opens next. A campaign opened from a proposal says it and why under the deck.
- * The package words each line, as it words each campaign's label.
- * @typedef {{ number: number, label: string, opened: string | null }} Listed
- * @typedef {{ total: number, current: number | null, campaigns: Listed[], designs: string[], listed: number }} Listing
+ * The campaigns the server lists, the last first, and the number of the one opened last. The package words each
+ * campaign's label.
+ * @typedef {{ number: number, label: string }} Listed
+ * @typedef {{ total: number, current: number | null, campaigns: Listed[], listed: number }} Listing
  */
 
 // A letter one column wide takes a monospace font, whose letters are each as
@@ -114,7 +113,6 @@ const where = element('where')
 const scrub = /** @type {HTMLInputElement} */ (element('scrub'))
 const speed = /** @type {HTMLSelectElement} */ (element('speed'))
 const picker = /** @type {HTMLSelectElement} */ (element('campaign'))
-const designed = element('design')
 const buttons = {
   first: /** @type {HTMLButtonElement} */ (element('first')),
   back: /** @type {HTMLButtonElement} */ (element('back')),
@@ -890,7 +888,7 @@ function follow() {
     problem = null
     move(arrived(state, frame.seq))
   })
-  // A campaign ended or opened, or a proposal or a note was written: the list says how, and what opens next.
+  // A campaign ended or opened: the list says how.
   stream.addEventListener('list', (event) =>
     relistFor(/** @type {Relisted} */ (JSON.parse(/** @type {MessageEvent<string>} */ (event).data)).listed))
   stream.addEventListener('problem', (event) => {
@@ -1007,11 +1005,6 @@ async function listCampaigns() {
     picker.replaceChildren(...campaigns.map((campaign) =>
       new Option(campaign.label, String(campaign.number), false, campaign.number === showing)))
     picker.hidden = campaigns.length === 0
-    // The proposal the campaign shown opened from, and on the live page the campaign that opens next.
-    const opened = campaigns.find((campaign) => campaign.number === showing)?.opened ?? null
-    const told = [...(opened === null ? [] : [opened]), ...(CAMPAIGN === null ? listed.designs : [])]
-    designed.textContent = told.join('\n')
-    designed.hidden = told.length === 0
   } catch (error) {
     if (asked !== listings) return
     listedFor = null

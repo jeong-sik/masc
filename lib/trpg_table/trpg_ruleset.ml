@@ -230,7 +230,7 @@ let outcome ruleset scores ~ability ~dice ~dc =
         Option.map (fun (total, success) -> { total; success }) (Laws.check ruleset.numbers dice score dc))
   else None
 
-(* -- A designer's narrowing. -- *)
+(* -- The numbers of one campaign. -- *)
 
 type difficulty = { narrowed : Laws.design; checks : Laws.range }
 

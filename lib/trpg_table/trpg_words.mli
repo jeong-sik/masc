@@ -28,13 +28,11 @@ type t = {
   rounds : string;
   checks : string;
   standing : string;
-  opens : string;
+  opens : string;  (** The next story is asked for. *)
+  drawing : string;  (** It will be, once the picture that is waited for has come. *)
   stops : string;
   playing : string;
-  design : string;
-  next : string;
-  waiting_design : string;
-  note : string;
+  untold : string;  (** The next story opened no campaign, and how to ask for another. *)
   refused : string;  (** Heads the question of a narration that was refused. *)
   retry : string;
   stop : string;

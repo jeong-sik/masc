@@ -180,29 +180,31 @@ let confirm ?writes campaigns current = match last_log campaigns current with
 
 type refused = [ `Not_now of Laws.state ]
 
-type role = Opens | Ends of Trpg_ending.t | Brings_a_picture | Plays
+type role = Opens | Ends of Trpg_ending.t | Brings_a_picture | Follows | Plays
 
 let role = function
   | Event.Campaign_opened _ -> Opens
   | Event.Ended { ending; at = _ } -> Ends ending
   | Event.Picture_drawn _ | Event.Picture_refused _ -> Brings_a_picture
-  | Event.Design_applied _ | Event.Pictures_chosen | Event.Narration_requested _ | Event.Scene_narrated _
+  | Event.Follows_set _ | Event.Next_refused _ -> Follows
+  | Event.Pictures_chosen | Event.Narration_requested _ | Event.Scene_narrated _
   | Event.Epilogue _ | Event.Narration_refused _ | Event.Decision_asked _ | Event.Decision_answered _
   | Event.Decision_written _ | Event.Declared _ | Event.Operator_asked _ | Event.Operator_answered _
-  | Event.Round_closed _ | Event.Seat_joined _ | Event.Follows_set _ | Event.Picture_requested _ -> Plays
+  | Event.Round_closed _ | Event.Seat_joined _ | Event.Picture_requested _ -> Plays
 
 (* A write that opens a campaign may end it too. It asks for the open, and
    the fold takes the end. *)
 let request_of line =
-  let rec go roles ~only_pictures = match roles with
-    | [] -> if only_pictures then Laws.Picture else Laws.Play
-    | Opens :: _ -> Laws.Open
-    | Ends ending :: _ -> Laws.Finish ending
-    | Brings_a_picture :: rest -> go rest ~only_pictures
-    | Plays :: rest -> go rest ~only_pictures:false in
-  match List.map role line with
-  | [] -> Laws.Play
-  | _ :: _ as roles -> go roles ~only_pictures:true
+  let roles = List.map role line in
+  let first = List.find_map (function
+      | Opens -> Some Laws.Open
+      | Ends ending -> Some (Laws.Finish ending)
+      | Brings_a_picture | Follows | Plays -> None) roles in
+  match first, roles with
+  | Some request, _ -> request
+  | None, Brings_a_picture :: rest when List.for_all ((=) Brings_a_picture) rest -> Laws.Picture
+  | None, Follows :: rest when List.for_all ((=) Follows) rest -> Laws.Follow
+  | None, ([] | (Opens | Ends _ | Brings_a_picture | Follows | Plays) :: _) -> Laws.Play
 
 let after current line =
   let request = request_of line in
@@ -211,7 +213,7 @@ let after current line =
   | Some moved ->
     let* table = State.advance (match request with
         | Laws.Open -> None
-        | Laws.Finish _ | Laws.Play | Laws.Picture -> current.table) line in
+        | Laws.Finish _ | Laws.Play | Laws.Picture | Laws.Follow -> current.table) line in
     Ok { state = state_of (Laws.number moved) table; table = Some table }
 
 let write ?writes campaigns line =
@@ -254,7 +256,7 @@ let write_picture ?writes campaigns number line =
   else
     let* _ = match request_of line, Laws.step now.state Laws.Picture with
       | Laws.Picture, Some state -> Ok state
-      | (Laws.Picture | Laws.Open | Laws.Finish _ | Laws.Play), (Some _ | None) -> Error (`Not_now now.state) in
+      | (Laws.Picture | Laws.Open | Laws.Finish _ | Laws.Play | Laws.Follow), (Some _ | None) -> Error (`Not_now now.state) in
     let* closed = close campaigns number in
     match closed.drawing with
     | None -> refuse "campaign %d waits for no picture" number

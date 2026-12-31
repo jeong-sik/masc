@@ -3,8 +3,7 @@ module Laws = Trpg_screen_laws
 
 open Result.Syntax
 
-type entry = { number : int; label : string; opened : string option }
-type listing = { entries : entry list; designs : string list }
+type entry = { number : int; label : string }
 
 type t = {
   flow : Flow.t;
@@ -13,8 +12,8 @@ type t = {
   mutable held : Flow.screened option;
   mutable replaced : int;
   mutable problem : string option;
-  mutable listing : listing;
-  mutable listed : int;  (** How many times the listing changed. *)
+  mutable campaigns : entry list;
+  mutable listed : int;  (** How many times the campaigns changed. *)
 }
 
 let edition frames = Printf.sprintf "%s.%d" frames.reader frames.replaced
@@ -34,11 +33,8 @@ let rec starts_with before now = match before, now with
   | one :: before, other :: now -> one == other && starts_with before now
   | _ :: _, [] -> false
 
-let listing_of (held : Flow.screened) =
-  let designs = Result.to_option held.now.designs in
-  let entry (tally : Tally.t) =
-    { number = tally.number; label = Screen.label tally; opened = Screen.opened_from tally designs } in
-  { entries = List.map entry held.every; designs = Screen.next_designs held.now }
+let campaigns_of (held : Flow.screened) =
+  List.map (fun (tally : Tally.t) -> { number = tally.number; label = Screen.label tally }) held.every
 
 let refresh frames =
   let before = served frames in
@@ -47,9 +43,9 @@ let refresh frames =
    | Ok now ->
      let same held = Int.equal (last_campaign held) (last_campaign now) && starts_with held.Flow.lines now.lines in
      if not (Option.fold ~none:true ~some:same frames.held) then frames.replaced <- frames.replaced + 1;
-     let listing = listing_of now in
-     if listing <> frames.listing then begin
-       frames.listing <- listing;
+     let campaigns = campaigns_of now in
+     if campaigns <> frames.campaigns then begin
+       frames.campaigns <- campaigns;
        frames.listed <- frames.listed + 1
      end;
      frames.held <- Some now;
@@ -58,7 +54,7 @@ let refresh frames =
 
 let create flow ~reader =
   let frames = { flow; reader; changed = Eio.Condition.create (); held = None; replaced = 0; problem = None;
-                 listing = { entries = []; designs = [] }; listed = 0 } in
+                 campaigns = []; listed = 0 } in
   refresh frames;
   frames
 
@@ -122,10 +118,10 @@ let came round found (event : Event.t) =
   | Picture_requested one when of_it one.picture -> Drawing
   | Picture_drawn one when of_it one.picture -> Drawn (Picture.to_json one.shapes)
   | Picture_refused one when of_it one.picture -> Refused one.reason
-  | Picture_requested _ | Picture_drawn _ | Picture_refused _ | Campaign_opened _ | Design_applied _ | Pictures_chosen
+  | Picture_requested _ | Picture_drawn _ | Picture_refused _ | Campaign_opened _ | Pictures_chosen
   | Narration_requested _ | Scene_narrated _ | Epilogue _ | Narration_refused _ | Decision_asked _
   | Decision_answered _ | Decision_written _ | Declared _ | Operator_asked _ | Operator_answered _ | Round_closed _
-  | Seat_joined _ | Follows_set _ | Ended _ -> found
+  | Seat_joined _ | Follows_set _ | Next_refused _ | Ended _ -> found
 
 let picture frames ~edition:asked ~round =
   let came lines = List.fold_left (List.fold_left (came round)) Not_asked lines in
@@ -143,12 +139,9 @@ let listing frames ~before ~most =
   | Some why -> Error (Unreadable why)
   | None ->
     let below entry = Option.fold ~none:true ~some:(fun number -> entry.number < number) before in
-    let named = List.filteri (fun at _ -> at < most) (List.filter below frames.listing.entries) in
-    let entry one : Yojson.Safe.t =
-      `Assoc [ "number", `Int one.number; "label", `String one.label;
-               "opened", Option.fold ~none:`Null ~some:(fun text -> `String text) one.opened ] in
-    Ok (`Assoc [ "total", `Int (List.length frames.listing.entries);
+    let named = List.filteri (fun at _ -> at < most) (List.filter below frames.campaigns) in
+    let entry one : Yojson.Safe.t = `Assoc [ "number", `Int one.number; "label", `String one.label ] in
+    Ok (`Assoc [ "total", `Int (List.length frames.campaigns);
                  "current", (match last frames with 0 -> `Null | number -> `Int number);
                  "campaigns", `List (List.map entry named);
-                 "designs", `List (List.map (fun text -> `String text) frames.listing.designs);
                  "listed", `Int frames.listed ])

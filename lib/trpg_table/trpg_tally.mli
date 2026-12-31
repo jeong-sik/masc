@@ -26,7 +26,6 @@ type t = {
   number : int;
   opened : Trpg_event.opened;
   follows : Trpg_ending.next;
-  design : Trpg_scene_laws.proposal option;
   seats : seat list;
   rounds : int;
   refused : int;

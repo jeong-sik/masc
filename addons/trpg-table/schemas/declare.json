@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "description": "What one character does this round: which of the scene's choices it takes, and how it goes about it.",
+  "additionalProperties": false,
+  "required": [
+    "choice",
+    "how"
+  ],
+  "properties": {
+    "choice": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "The number of the choice, counted from 1 as the scene lists its options."
+    },
+    "how": {
+      "type": "string",
+      "minLength": 1,
+      "description": "How the character goes about that choice, in its own words. The dice say how it turns out."
+    }
+  }
+}

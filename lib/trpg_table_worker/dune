@@ -18,17 +18,13 @@
   http
   masc.addon_records
   masc.addon_worker
-  masc.lane_action_laws
   masc.lane_action_wire
-  masc.lane_addon_call_context
-  masc.lane_addon_tool_result
   masc.lane_worker_manifest
   masc.lane_worker_reply
   masc.lane_worker_server
   masc.page_access_laws
   masc.result_list
   masc.string_util
-  masc.tool_types
   masc.trpg_answer_laws
   masc.trpg_campaigns_laws
   masc.trpg_screen_laws

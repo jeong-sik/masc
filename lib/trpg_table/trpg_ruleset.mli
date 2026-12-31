@@ -64,7 +64,7 @@ type outcome = { total : int; success : bool }
 val outcome : t -> scores -> ability:string -> dice:int list -> dc:int -> outcome option
 (** What the dice come to, or [None] when they are not the dice of a check. *)
 
-(** {1 A designer's narrowing} *)
+(** {1 The numbers of one campaign} *)
 
 type difficulty = { narrowed : Laws.design; checks : Laws.range }
 
@@ -72,7 +72,7 @@ val difficulty_of_json : Yojson.Safe.t -> string -> (difficulty, [> Trpg_json.lo
 val difficulty_to_json : difficulty -> Yojson.Safe.t
 
 val widest : t -> difficulty
-(** The ruleset's own numbers, which a proposal may narrow. *)
+(** The ruleset's own numbers, which a campaign may narrow. *)
 
 val narrow : t -> difficulty -> (t, string) result
 (** The ruleset played by these numbers. They must lie in its own; the error

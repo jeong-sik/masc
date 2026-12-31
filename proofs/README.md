@@ -197,11 +197,11 @@ the product.
 | [`msx_play`](msx_play/) | What the shared MSX machine does with keys and with the disk in its drive. The keys of a call all go down or none does, and none stays down. What a game wrote on a disk is there when that disk comes back. The disk is changed only after the game from before the change was written to the backup. The board hears of a game only when it was not in the machine. Extracted to `lib/msx_play_laws/msx_play_laws.{ml,mli}`; [`lib/msx_lane/msx_lane.ml`](../lib/msx_lane/msx_lane.ml) moves the machine, writes the files, and lets the keys up when a write fails. [Composition.v](msx_play/Composition.v) follows the calls to a shared machine, DOS or MSX, one after the other: a save that a caller made changes only by a call that names it, a look at the list frees no pad, and the board's last word names the game on the screen, unless a disk was changed after it. |
 | [`patchbay_addon_chain`](patchbay_addon_chain/) | `lib/patchbay_addon/patchbay_addon_chain.ml` asks whether a request opens its action ledger, moves the ledger, picks what an open one owes, and records what a reading of the Lane comes to |
 | [`trpg_rules`](trpg_rules/) | The numbers of a TRPG ruleset, what a round of choices comes to, and which rulesets are taken: [TRPG rulesets](#trpg-rulesets). Extracted to `lib/trpg_rules_laws/trpg_rules_laws.{ml,mli}`; [`lib/trpg_table/`](../lib/trpg_table/) asks it. |
-| [`trpg_scenes`](trpg_scenes/) | What a TRPG campaign opens with, what its scenes offer, and its pictures. Every choice of a scene can be rolled and no choice is there twice. A ruleset is taken only if a scene can be told in it. Everybody who sits down can play. A number names one proposal, a note goes on the latest one, and a campaign opens only from a proposal that was made for it. A scene is drawn once. Extracted to `lib/trpg_scene_laws/trpg_scene_laws.{ml,mli}`; [`lib/trpg_table/`](../lib/trpg_table/) keeps the log and folds it. |
+| [`trpg_scenes`](trpg_scenes/) | What a TRPG campaign opens with, what its scenes offer, and its pictures. Every choice of a scene can be rolled and no choice is there twice. A ruleset is taken only if a scene can be told in it. Somebody sits down, everybody who does can play, and no more than the host can be asked for. A scene is drawn once. Extracted to `lib/trpg_scene_laws/trpg_scene_laws.{ml,mli}`; [`lib/trpg_table/`](../lib/trpg_table/) keeps the log and folds it. |
 | [`reasoning_replay`](reasoning_replay/) | [Reasoning replay](#reasoning-replay) through `packages/agent_core/lib/llm_provider/reasoning_replay_decision.ml`: `reasoning_dialect.ml` and `reasoning_history_projection.ml` |
 | [`trpg_campaigns`](trpg_campaigns/) | The campaigns of a TRPG table, one after another, and their points: [TRPG campaigns](#trpg-campaigns). Extracted to `lib/trpg_campaigns_laws/trpg_campaigns_laws.{ml,mli}`; [`lib/trpg_table/`](../lib/trpg_table/) asks it. |
-| [`trpg_turns`](trpg_turns/) | Whose turn it is at a TRPG table. A seat that is told it is its turn can declare, nobody waits for a character that is down, and a campaign that goes on always waits for somebody. What a call writes is read back, a round is counted once, and a campaign ends only as it was decided. Of what was asked last, the turns say what is open. Extracted to `lib/trpg_turn_laws/trpg_turn_laws.{ml,mli}`; [`lib/trpg_table/`](../lib/trpg_table/) folds each line of the log with it. |
-| [`trpg_answers`](trpg_answers/) | What a TRPG table does with an answer of the host. An answer is always kept: as it came, or as what stands for it, or as the end of the campaign, because every write leaves room for the end. A picture that does not fit is refused and ends nothing, because every write leaves room for that too. Nothing that the host does by itself waits behind a question to the operator, and a request leaves out only the rounds that do not fit. [Together with the turns](trpg_answers/Composition.v), whatever a campaign waits for is asked for, its answer is taken, and the end that stands for an answer is one that the log reads. Extracted to `lib/trpg_answer_laws/trpg_answer_laws.{ml,mli}`; [`lib/trpg_table/`](../lib/trpg_table/) measures the lines and writes them. |
+| [`trpg_turns`](trpg_turns/) | Whose turn it is at a TRPG table. Every seat that is waited for is asked, by a number that is its own and never changes, and whatever comes back is a declaration. Nobody waits for a character that is down, and a campaign that goes on always waits for somebody. What a call writes is read back, a round is counted once, and a campaign ends only as it was decided. Of what was asked last, the turns say what is open. Extracted to `lib/trpg_turn_laws/trpg_turn_laws.{ml,mli}`; [`lib/trpg_table/`](../lib/trpg_table/) folds each line of the log with it. |
+| [`trpg_answers`](trpg_answers/) | What a TRPG table does with an answer of the host. An answer is always kept: as it came, or as what stands for it, or as the end of the campaign, because every write leaves room for the end. A picture that does not fit is refused and ends nothing, because every write leaves room for that too, and so it is with the story of the next campaign. Nothing that comes back by itself waits behind a question to the operator, and a request leaves out only the rounds that do not fit. [Together with the turns](trpg_answers/Composition.v), whatever a campaign waits for is on the list for the host, its answer is taken, and the end that stands for an answer is one that the log reads. Extracted to `lib/trpg_answer_laws/trpg_answer_laws.{ml,mli}`; [`lib/trpg_table/`](../lib/trpg_table/) measures the lines and writes them. |
 | [`trpg_screen`](trpg_screen/) | What an open page of a TRPG table is told. A frame is of the log that the page heard the name of last, and the newest one always comes. A page that follows a log is sent every line of it in order; when more come at once than one read brings, or when it connects again, it is sent the newest and reads the rest by itself. A log that cannot be read is said once, and taken back when it can. Extracted to `lib/trpg_screen_laws/trpg_screen_laws.{ml,mli}`; [`lib/trpg_table_worker/`](../lib/trpg_table_worker/) sends what it answers. |
 | [`signal_pulses`](signal_pulses/) | When the signal bridge rings for a schedule. Every minute that it saw and the cron expression names rings, no other does, and each rings once while the clock does not go back. An interval rings once at each of its places, never early, and after a slow delivery at the first place still ahead. Extracted to `lib/signal_pulse_laws/signal_pulse_laws.{ml,mli}`; [`lib/signal_triggers/signal_cron_pulse.ml`](../lib/signal_triggers/signal_cron_pulse.ml) reads the clocks and delivers. |
 | [`signal_knocks`](signal_knocks/) | When knocking at ports in the right order rings. A ring means that one peer itself knocked the whole sequence in its order within the window, and it uses those knocks up. A peer that starts anew and knocks the sequence rings once, with its last knock. Extracted to `lib/signal_knock_laws/signal_knock_laws.{ml,mli}`; [`lib/signal_triggers/signal_knock.ml`](../lib/signal_triggers/signal_knock.ml) names the ports and the peers. |
@@ -3006,34 +3006,32 @@ specifies them. The Add-on is empty, playing campaign `n` or over with
 campaign `n` ended. `step` writes out every pair of a state and a request.
 While a campaign is played a new one is refused; an empty Add-on or one whose
 campaign ended takes one, numbered one past the last. An ended campaign keeps
-its ending and takes no write but a new campaign or a picture of its scenes,
-and an empty Add-on takes nothing but a new campaign. A picture, drawn or
-refused, leaves the state as it was, so the last pictures may come after the
-end. The number never falls, and a campaign opened
+its ending and takes no write but a new campaign, a picture of its scenes or
+what follows it, and an empty Add-on takes nothing but a new campaign. The
+last two play nothing and leave the state as it was, so they may come after
+the end. The number never falls, and a campaign opened
 after any requests takes a number past every campaign before them, so no two
 campaigns share one.
 
-`state_opens_next` decides whether the game master opens the next campaign:
-only when the campaign has ended, asked for the next one and did not break.
+`asks_next` decides whether an ended campaign asks for the story of the next
+one: exactly while one is to follow, it did not break, no picture is waited
+for and no answer was refused.
 Meeting the goal scores at least as much as any other ending, more successes
 or survivors never score less, and a tally stays under the goal plus the
 points of every check a success and every character standing.
 
 The proofs leave four things as assumptions: one line of the log is written
 whole, the worker takes one request at a time, the campaign folder number the
-package reads is the model's number, and the game master opens a campaign
-when `state_opens_next` says so.
+package reads is the model's number, and somebody answers what is asked.
 
 [The round composition](trpg_campaigns/Composition.v) relates supplied
 track totals and surviving seats to the campaign ending and its score.
 A supplied all-down party takes precedence over both tracks. The ruleset
 theorem R5 above explains why a valid round that fills the goal cannot
-also leave everyone down. It also relates the proposals of a scenario designer
-to the numbers of the campaigns: a proposal opens the campaign that it was
-made for and no later one.
+also leave everyone down.
 
 `lib/trpg_table` asks the extraction which campaign a line may follow, what
-an ending scores and whether the next campaign opens. The extraction uses
+an ending scores and whether the next campaign is asked for. The extraction uses
 machine integers for natural numbers: the reader of the log refuses numbers
 that a natural number cannot be.
 

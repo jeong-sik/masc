@@ -1,15 +1,16 @@
 # The server carries this package. Put this file in .masc/config/lane-addons/
 # and run `masc carried-addon-setup --declared`, which writes the package.
-# Bind the models of the scenes and of their pictures in runtime.toml before
-# the first campaign ([runtime.addon_exact_lanes.trpg-table.narrate] and
-# [runtime.addon_exact_lanes.trpg-table.draw], docs/guides/trpg-table.md).
+# The table asks for its scenes, for what each seat does and for the next
+# story. The cables of the preset preset-trpg-table lead each question to
+# whoever answers it, or runtime.toml names a model
+# ([runtime.addon_exact_lanes.trpg-table.narrate], docs/guides/trpg-table.md).
 id = "trpg-table"
 run_id = "trpg-table"
 package = "trpg-table"
 operator_authority = true
-# A picture is asked beside the next scene, so the host runs two model outputs
-# at once: one alone would hold the scene behind each picture.
-max_exact_in_flight = 2
+# Four seats and a picture are asked beside each other, so the host runs five
+# model outputs at once: with fewer, one would hold the others back.
+max_exact_in_flight = 5
 
 [binding]
 sources = []

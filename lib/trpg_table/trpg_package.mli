@@ -15,6 +15,8 @@ type t = private {
   bounds : bounds;
   scene : Yojson.Safe.t;  (** The schema of a narrated scene, in [schemas/narrate.json]. *)
   epilogue : Yojson.Safe.t;
+  declare : Yojson.Safe.t;  (** What a seat answers. *)
+  next : Yojson.Safe.t;  (** The story of the campaign that follows. *)
   rulesets : Trpg_ruleset.catalog;
   themes : string list;
   default_theme : string;
@@ -30,3 +32,6 @@ val here : (t, [> Trpg_json.log_error ]) result
 val covered : bounds -> Trpg_ruleset.t -> (unit, [> Trpg_json.log_error ]) result
 (** That the ruleset stays within the schema. The one a campaign keeps in its
     log is checked by this too. *)
+
+val ruleset : t -> string -> (Trpg_ruleset.t, string) result
+(** The one of this name, or which names there are. *)

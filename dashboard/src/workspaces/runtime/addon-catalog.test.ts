@@ -342,8 +342,8 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     const preset = parseToml(readFileSync(path, 'utf8'))
     const address = `addon:${submitted.run_id}/${submitted.id}`
     expect(preset.cables).toEqual(expect.arrayContaining([
-      expect.objectContaining({ from: `${address}.out.scene` }),
-      expect.objectContaining({ from: `${address}.out.campaigns` }),
+      expect.objectContaining({ from: `${address}.out.exact:narrate` }),
+      expect.objectContaining({ from: `${address}.out.exact:seat_1` }),
     ]))
   })
 

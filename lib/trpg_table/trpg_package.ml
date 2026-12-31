@@ -15,12 +15,16 @@ type t = {
   bounds : bounds;
   scene : Yojson.Safe.t;
   epilogue : Yojson.Safe.t;
+  declare : Yojson.Safe.t;
+  next : Yojson.Safe.t;
   rulesets : Trpg_ruleset.catalog;
   themes : string list;
   default_theme : string;
 }
 
 let schema = "schemas/narrate.json"
+let declare_schema = "schemas/declare.json"
+let next_schema = "schemas/next.json"
 let themes_file = "screen/themes.json"
 let rulesets_folder = "rulesets/"
 let index = rulesets_folder ^ "index.json"
@@ -96,6 +100,10 @@ let read files =
   let* scene = titled "Scene" branches in
   let* epilogue = titled "Epilogue" branches in
   let* bounds = bounds_of scene in
+  let* declare = parsed declare_schema in
+  let* _ = at [ "properties"; "choice" ] declare declare_schema in
+  let* next = parsed next_schema in
+  let* _ = at [ "properties"; "ruleset" ] next next_schema in
   let* index_value = parsed index in
   let* default = at [ "default" ] index_value index in
   let* default = text default (index ^ ".default") in
@@ -107,9 +115,16 @@ let read files =
   let* themes = at [ "themes" ] themes_value themes_file in
   let* themes = obj themes (themes_file ^ ".themes") in
   let themes = List.map fst themes in
-  if List.exists (String.equal default_theme) themes then Ok { bounds; scene; epilogue; rulesets; themes; default_theme }
+  if List.exists (String.equal default_theme) themes then 
+    Ok { bounds; scene; epilogue; declare; next; rulesets; themes; default_theme }
   else refuse "the default theme must be one of %s, not %s" (String.concat ", " themes) default_theme
 
 let here =
   read (List.filter_map (fun name -> Option.map (fun source -> name, source) (Trpg_table_files.read name))
           Trpg_table_files.file_list)
+
+let ruleset package name = match Trpg_ruleset.find package.rulesets name with
+  | Some ruleset -> Ok ruleset
+  | None ->
+    let known = List.map (fun (one : Trpg_ruleset.t) -> one.called) package.rulesets.all in
+    Error (Printf.sprintf "the ruleset is one of %s, not %s" (String.concat ", " known) name)

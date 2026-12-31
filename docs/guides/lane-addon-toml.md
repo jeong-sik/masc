@@ -72,7 +72,7 @@ DOS·MSX의 컨테이너 패키지는 서버가 가진 패키지가 아니어서
 | `camera` | `host_process`, `masc-addon-worker camera` | `addons/camera/lane.toml` |
 | `operator-quiz` | `host_process`, `masc-addon-worker operator-quiz` | `addons/operator-quiz/lane.toml`과 `schemas/` 아래 `.json` 파일 |
 | `signal-triggers` | `host_process`, `masc-addon-worker signal-triggers`. 신호를 듣고 보내는 다리는 운영자가 따로 돌린다([README](../../addons/signal-triggers/README.md)) | `addons/signal-triggers/lane.toml` |
-| `trpg-table` | `host_process`, `masc-addon-worker trpg-table` | `addons/trpg-table/lane.toml`과 `schemas/` 아래 `.json`, `skills/` 아래 `.md` 파일 |
+| `trpg-table` | `host_process`, `masc-addon-worker trpg-table` | `addons/trpg-table/lane.toml`과 `schemas/` 아래 `.json` 파일 |
 | `vst-phrase` | `host_process`, `masc-addon-worker vst-phrase` | `addons/vst-phrase/lane.toml` |
 | `music-studio` | `host_process`, `masc-addon-worker music-studio` | `addons/music-studio/lane.toml` |
 | `design-studio` | `host_process`, `masc-addon-worker design-studio` | `addons/design-studio/lane.toml`, `skills/` 아래 `.md` 파일, `engine/` 아래 파일. `engine/`은 `scripts/build-design-studio.sh`가 빌드 전에 만든다 |

@@ -158,8 +158,14 @@ let test_add_on_cables_start_from_declared_outputs () =
             match Lane_addon_manifest.load ~path with
             | Error error ->
                 Alcotest.fail (Lane_addon_manifest.error_to_string error)
-            | Ok (package : Masc.Lane_addon_types.package) ->
-                List.map fst package.outputs)
+            | Ok (package : Masc.Lane_addon_types.package) -> package)
+      in
+      let starts (template : Patchbay_toml.patch_doc) (cable : S.cable) id output
+          names =
+        Alcotest.(check bool)
+          (Printf.sprintf "%s cable %s: %s declares %s" template.id cable.id
+             (Lane_addon_carried.name id) output)
+          true (List.mem output names)
       in
       List.iter
         (fun (template : Patchbay_toml.patch_doc) ->
@@ -172,14 +178,18 @@ let test_add_on_cables_start_from_declared_outputs () =
               in
               match (Patchbay_jack_rings.source cable.from_jack, carried) with
               | Patchbay_jack_rings.Addon_output output, Some id ->
-                  Alcotest.(check bool)
-                    (Printf.sprintf "%s cable %s: %s declares the output %s"
-                       template.id cable.id (Lane_addon_carried.name id) output)
-                    true
-                    (List.mem output (declared id))
-              | Patchbay_jack_rings.Addon_output (_ : string), None
+                  starts template cable id output
+                    (List.map fst (declared id).outputs)
+              | Patchbay_jack_rings.Addon_exact output, Some id ->
+                  starts template cable id output
+                    (List.map
+                       (fun (one : Masc.Lane_addon_types.exact_output) -> one.name)
+                       (declared id).exact_outputs)
+              | ( ( Patchbay_jack_rings.Addon_output (_ : string)
+                  | Addon_exact (_ : string) ),
+                  None )
               | ( ( Patchbay_jack_rings.Observer | Connector_path | Owner_mention
-                  | Tool_input | Utility_output | Addon_exact _ | Addon_action _
+                  | Tool_input | Utility_output | Addon_action _
                   | Addon_any ),
                   (Some _ | None) ) ->
                   ())

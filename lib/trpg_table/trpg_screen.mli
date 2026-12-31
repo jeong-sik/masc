@@ -22,9 +22,3 @@ val layout : unit -> (string * Yojson.Safe.t) list
 (** {1 What the page says of the campaigns} *)
 
 val label : Trpg_tally.t -> string
-val opened_from : Trpg_tally.t -> Trpg_design.t option -> string option
-(** The proposal that the campaign opened from, and why. *)
-
-val next_designs : Trpg_flow.shown -> string list
-(** The campaign that opens next, its proposals and the notes on them.
-    Nothing when it opens from none and none is there. *)

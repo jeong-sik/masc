@@ -1,6 +1,10 @@
 
 val negb : bool -> bool
 
+val fst : ('a1 * 'a2) -> 'a1
+
+val snd : ('a1 * 'a2) -> 'a2
+
 val app : 'a1 list -> 'a1 list -> 'a1 list
 
 module Nat :
@@ -31,11 +35,10 @@ type telling =
 | The_operator_decides
 
 type ('seat, 'decision) table = { round : int; choices : int;
-                                  party : 'seat member list; whole : 
-                                  bool; declared : 'seat list; closed : 
-                                  bool; counted : int; next : telling;
-                                  question : bool;
-                                  decided : 'decision option;
+                                  party : 'seat member list;
+                                  declared : 'seat list; closed : bool;
+                                  counted : int; next : telling;
+                                  question : bool; decided : 'decision option;
                                   end_told : bool; ended : bool }
 
 type refusal =
@@ -43,11 +46,9 @@ type refusal =
 | Not_over
 | No_scene
 | Another_round
-| Round_closed
 | No_such_choice
 | Not_at_the_table
 | At_the_table_already
-| Answers_its_question
 | The_operator_has_a_seat
 | Is_down
 | Has_declared
@@ -57,12 +58,7 @@ type refusal =
 | Answer_first
 | Nothing_is_asked
 | Nothing_was_refused
-| Only_the_operator_holds_back
 | Another_end
-
-type turn =
-| Takes of bool
-| Refuses of refusal
 
 type line =
 | Sits_down
@@ -97,7 +93,7 @@ type ('seat, 'decision) event =
 | Operator_asked
 | Operator_answered
 | Closed_by_hand_or_all
-| Joined of 'seat member
+| Joined of 'seat
 | Ended of 'decision option
 | Plays_nothing
 
@@ -114,20 +110,17 @@ val member_of :
 
 val owes : ('a1 -> 'a1 -> bool) -> ('a1, 'a2) table -> 'a1 member -> bool
 
-val seat_turn : ('a1 -> 'a1 -> bool) -> ('a1, 'a2) table -> 'a1 -> turn
-
-val turn_of : ('a1 -> 'a1 -> bool) -> ('a1, 'a2) table -> 'a1 -> turn
-
 val offered : ('a1, 'a2) table -> int -> bool
 
-val declare :
-  ('a1 -> 'a1 -> bool) -> ('a1, 'a2) table -> 'a1 -> int -> int -> turn
+val numbered : int -> 'a1 member list -> (int * 'a1 member) list
+
+val asked_seats : ('a1 -> 'a1 -> bool) -> ('a1, 'a2) table -> (int * 'a1) list
 
 val waiting : ('a1 -> 'a1 -> bool) -> ('a1, 'a2) table -> 'a1 list
 
 val operator_up : ('a1, 'a2) table -> 'a1 member option
 
-val joined : ('a1, 'a2) table -> 'a1 member -> ('a1, 'a2) table
+val joined : ('a1, 'a2) table -> 'a1 -> ('a1, 'a2) table
 
 val marked : ('a1, 'a2) table -> 'a1 -> ('a1, 'a2) table
 
@@ -148,9 +141,10 @@ val round_done : ('a1 -> 'a1 -> bool) -> ('a1, 'a2) table -> bool
 
 val goes_on : ('a1 -> 'a1 -> bool) -> ('a1, 'a2) table -> line list
 
+val chosen : ('a1, 'a2) table -> int option -> int option
+
 val declaring :
-  ('a1 -> 'a1 -> bool) -> ('a1, 'a2) table -> 'a1 -> int -> int -> bool ->
-  answer
+  ('a1 -> 'a1 -> bool) -> ('a1, 'a2) table -> 'a1 -> line list option
 
 val operator_takes : ('a1, 'a2) table -> bool -> int option -> taken
 

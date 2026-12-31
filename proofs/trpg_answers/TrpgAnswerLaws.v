@@ -20,7 +20,7 @@ Import ListNotations.
 
 Inductive escape :=
   | The_operator_stops
-  | An_answer_does_not_fit    (** What the operator's seat does, or how to go on. *)
+  | An_answer_does_not_fit    (** What a seat does, or how to go on. *)
   | No_decision_came
   | The_request_does_not_fit
   | The_story_does_not_fit.
@@ -38,10 +38,12 @@ Inductive answered :=
   | A_story
   | A_picture
   | A_declaration
-  | A_decision (what : decides).
+  | A_decision (what : decides)
+  | A_next_story.
 
 (** How the campaign ends when nothing of this answer fits. A picture never ends
-    one: the table leaves room for its refusal too, see Composition.v. *)
+    one, and the story of the next campaign comes after the end: the table
+    leaves room for the refusal of both, see Composition.v. *)
 Definition ends_as (what : answered) : escape :=
   match what with
   | A_story => The_story_does_not_fit
@@ -50,6 +52,7 @@ Definition ends_as (what : answered) : escape :=
   | A_decision Goes_on => An_answer_does_not_fit
   | A_decision Stops => The_operator_stops
   | A_decision Never_came => No_decision_came
+  | A_next_story => The_story_does_not_fit
   end.
 
 Section Answers.
@@ -256,39 +259,44 @@ Definition maybe (one : option request) : list request :=
   end.
 
 (** In this order. The operator may take a day to answer, and the host works
-    through the list from its head. *)
-Definition listed (over : bool) (story picture decision declaration : option request) : list request :=
-  if over then maybe picture
-  else maybe story ++ maybe picture ++ maybe decision ++ maybe declaration.
+    through the list from its head. [seats]: what the other seats are asked.
+    [next]: the story of the next campaign. *)
+Definition listed (over : bool) (story picture : option request) (seats : list request)
+    (decision declaration next : option request) : list request :=
+  if over then maybe picture ++ maybe next
+  else maybe story ++ maybe picture ++ seats ++ maybe decision ++ maybe declaration.
 
-(** Nothing that the host does by itself waits behind a question to the
-    operator, and a picture is still drawn after the campaign ended. *)
-Theorem nothing_waits_behind_the_operator : forall over story picture decision declaration,
+Lemma held_is : forall held one, In one (maybe held) <-> held = Some one.
+Proof.
+  intros [it |] one; cbn [maybe In]; split.
+  - intros [E | []]. subst it. reflexivity.
+  - intros E. injection E as E. left. exact E.
+  - intros [].
+  - discriminate.
+Qed.
+
+(** Nothing that comes back by itself waits behind a question to the operator:
+    a scene, a picture or what another seat does. A picture is still drawn
+    after the campaign ended, and the next campaign is asked for then. *)
+Theorem nothing_waits_behind_the_operator : forall over story picture seats decision declaration next,
   exists by_itself of_the_operator,
-    listed over story picture decision declaration = by_itself ++ of_the_operator /\
-    (forall one, In one by_itself -> story = Some one \/ picture = Some one) /\
+    listed over story picture seats decision declaration next = by_itself ++ of_the_operator /\
     (forall one, In one of_the_operator -> decision = Some one \/ declaration = Some one) /\
     (forall one, picture = Some one -> In one by_itself) /\
-    (over = false -> forall one, story = Some one -> In one by_itself).
+    (over = true -> forall one, next = Some one -> In one by_itself) /\
+    (over = false -> forall one, story = Some one \/ In one seats -> In one by_itself).
 Proof.
-  assert (Held : forall held one, In one (maybe held) <-> held = Some one).
-  { intros [it |] one; cbn [maybe In]; split.
-    - intros [E | []]. subst it. reflexivity.
-    - intros E. injection E as E. left. exact E.
-    - intros [].
-    - discriminate. }
-  intros over story picture decision declaration. unfold listed. destruct over.
-  - exists (maybe picture), []. rewrite app_nil_r. split; [reflexivity |]. split; [| split; [| split]].
-    + intros one I. right. apply Held. exact I.
-    + intros one [].
-    + intros one P. apply Held. exact P.
-    + discriminate.
-  - exists (maybe story ++ maybe picture), (maybe decision ++ maybe declaration).
-    split; [exact (app_assoc _ _ _) |]. split; [| split; [| split]].
-    + intros one I. apply in_app_or in I. destruct I as [I | I]; [left | right]; apply Held; exact I.
-    + intros one I. apply in_app_or in I. destruct I as [I | I]; [left | right]; apply Held; exact I.
-    + intros one P. apply in_or_app. right. apply Held. exact P.
-    + intros _ one P. apply in_or_app. left. apply Held. exact P.
+  intros over story picture seats decision declaration next. unfold listed. destruct over.
+  - exists (maybe picture ++ maybe next), []. rewrite app_nil_r. split; [reflexivity |]. split; [intros one [] |].
+    split; [| split; [| discriminate]].
+    + intros one P. apply in_or_app. left. apply held_is. exact P.
+    + intros _ one P. apply in_or_app. right. apply held_is. exact P.
+  - exists (maybe story ++ maybe picture ++ seats), (maybe decision ++ maybe declaration).
+    split; [rewrite <- !app_assoc; reflexivity |]. split; [| split; [| split; [discriminate |]]].
+    + intros one I. apply in_app_or in I. destruct I as [I | I]; [left | right]; apply held_is; exact I.
+    + intros one P. apply in_or_app. right. apply in_or_app. left. apply held_is. exact P.
+    + intros _ one [P | P]; apply in_or_app; [left; apply held_is; exact P | right].
+      apply in_or_app. right. exact P.
 Qed.
 
 (** ---- How much of the list one answer carries ---- *)
@@ -348,7 +356,7 @@ Fixpoint most_rounds (fits : nat -> bool) (rounds : nat) : nat :=
   | S fewer => if fits rounds then rounds else most_rounds fits fewer
   end.
 
-(** The game master forgets a round only when it does not fit. *)
+(** Whoever is asked is told of every round that fits. *)
 Theorem no_round_is_left_out_that_fits : forall fits rounds,
   most_rounds fits rounds <= rounds /\
   (most_rounds fits rounds = 0 \/ fits (most_rounds fits rounds) = true) /\

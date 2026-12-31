@@ -38,6 +38,7 @@ type answered =
 | A_picture
 | A_declaration
 | A_decision of decides
+| A_next_story
 
 (** val ends_as : answered -> escape **)
 
@@ -50,6 +51,7 @@ let ends_as = function
    | Goes_on -> An_answer_does_not_fit
    | Stops -> The_operator_stops
    | Never_came -> No_decision_came)
+| A_next_story -> The_story_does_not_fit
 
 type 'decision ending =
 | As_decided of 'decision
@@ -91,8 +93,8 @@ let first_misfit end_misfit =
 
 (** val takes :
     ('a1 -> 'a4 option) -> ('a1 -> bool) -> ('a1 -> 'a2 -> ('a1, 'a3)
-    measured) -> ('a1 -> 'a4 ending -> 'a3 option) -> 'a1 -> 'a2 -> ('a1,
-    'a3) measured **)
+    measured) -> ('a1 -> 'a4 ending -> 'a3 option) -> 'a1 -> 'a2 -> ('a1, 'a3)
+    measured **)
 
 let takes decided ended measure end_misfit t one =
   match measure t one with
@@ -106,8 +108,8 @@ let takes decided ended measure end_misfit t one =
 
 (** val written_or_not :
     ('a1 -> 'a4 option) -> ('a1 -> bool) -> ('a1 -> 'a2 -> ('a1, 'a3)
-    measured) -> ('a1 -> 'a4 ending -> 'a3 option) -> 'a1 -> 'a2 -> ('a1,
-    'a2, 'a3) kept **)
+    measured) -> ('a1 -> 'a4 ending -> 'a3 option) -> 'a1 -> 'a2 -> ('a1, 'a2,
+    'a3) kept **)
 
 let written_or_not decided ended measure end_misfit t one =
   match takes decided ended measure end_misfit t one with
@@ -146,13 +148,15 @@ let maybe = function
 | None -> []
 
 (** val listed :
-    bool -> 'a1 option -> 'a1 option -> 'a1 option -> 'a1 option -> 'a1 list **)
+    bool -> 'a1 option -> 'a1 option -> 'a1 list -> 'a1 option -> 'a1 option
+    -> 'a1 option -> 'a1 list **)
 
-let listed over story picture decision declaration =
+let listed over story picture seats decision declaration next =
   if over
-  then maybe picture
+  then app (maybe picture) (maybe next)
   else app (maybe story)
-         (app (maybe picture) (app (maybe decision) (maybe declaration)))
+         (app (maybe picture)
+           (app seats (app (maybe decision) (maybe declaration))))
 
 type 'request listing =
 | Sends of 'request list

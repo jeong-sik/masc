@@ -5,6 +5,16 @@ let negb = function
 | true -> false
 | false -> true
 
+(** val fst : ('a1 * 'a2) -> 'a1 **)
+
+let fst = function
+| (x, _) -> x
+
+(** val snd : ('a1 * 'a2) -> 'a2 **)
+
+let snd = function
+| (_, y) -> y
+
 (** val app : 'a1 list -> 'a1 list -> 'a1 list **)
 
 let app x =
@@ -99,11 +109,10 @@ type telling =
 | The_operator_decides
 
 type ('seat, 'decision) table = { round : int; choices : int;
-                                  party : 'seat member list; whole : 
-                                  bool; declared : 'seat list; closed : 
-                                  bool; counted : int; next : telling;
-                                  question : bool;
-                                  decided : 'decision option;
+                                  party : 'seat member list;
+                                  declared : 'seat list; closed : bool;
+                                  counted : int; next : telling;
+                                  question : bool; decided : 'decision option;
                                   end_told : bool; ended : bool }
 
 type refusal =
@@ -111,11 +120,9 @@ type refusal =
 | Not_over
 | No_scene
 | Another_round
-| Round_closed
 | No_such_choice
 | Not_at_the_table
 | At_the_table_already
-| Answers_its_question
 | The_operator_has_a_seat
 | Is_down
 | Has_declared
@@ -125,12 +132,7 @@ type refusal =
 | Answer_first
 | Nothing_is_asked
 | Nothing_was_refused
-| Only_the_operator_holds_back
 | Another_end
-
-type turn =
-| Takes of bool
-| Refuses of refusal
 
 type line =
 | Sits_down
@@ -165,7 +167,7 @@ type ('seat, 'decision) event =
 | Operator_asked
 | Operator_answered
 | Closed_by_hand_or_all
-| Joined of 'seat member
+| Joined of 'seat
 | Ended of 'decision option
 | Plays_nothing
 
@@ -198,53 +200,39 @@ let member_of same t s =
 let owes same t m =
   (&&) (negb m.down) (negb (has_declared same t m.who))
 
-(** val seat_turn :
-    ('a1 -> 'a1 -> bool) -> ('a1, 'a2) table -> 'a1 -> turn **)
-
-let seat_turn same t s =
-  match member_of same t s with
-  | Some m ->
-    if m.operators
-    then Refuses Answers_its_question
-    else if m.down
-         then Refuses Is_down
-         else if has_declared same t s
-              then Refuses Has_declared
-              else Takes false
-  | None -> if t.whole then Refuses Not_at_the_table else Takes true
-
-(** val turn_of : ('a1 -> 'a1 -> bool) -> ('a1, 'a2) table -> 'a1 -> turn **)
-
-let turn_of same t s =
-  if over t
-  then Refuses Over
-  else ((fun z s n -> if n <= 0 then z () else s (n - 1))
-          (fun _ -> Refuses No_scene)
-          (fun _ ->
-          if t.closed then Refuses Round_closed else seat_turn same t s)
-          t.round)
-
 (** val offered : ('a1, 'a2) table -> int -> bool **)
 
 let offered t choice =
   (&&) (Nat.leb (Stdlib.Int.succ 0) choice) (Nat.leb choice t.choices)
 
-(** val declare :
-    ('a1 -> 'a1 -> bool) -> ('a1, 'a2) table -> 'a1 -> int -> int -> turn **)
+(** val numbered : int -> 'a1 member list -> (int * 'a1 member) list **)
 
-let declare same t s named choice =
-  if over t
-  then Refuses Over
+let numbered from =
+  let rec numbered0 from0 = function
+  | [] -> []
+  | m :: rest ->
+    if m.operators
+    then numbered0 from0 rest
+    else (from0, m) :: (numbered0 (Stdlib.Int.succ from0) rest)
+  in numbered0 from
+
+(** val asked_seats :
+    ('a1 -> 'a1 -> bool) -> ('a1, 'a2) table -> (int * 'a1) list **)
+
+let asked_seats same t =
+  if (||) (over t) t.closed
+  then []
   else ((fun z s n -> if n <= 0 then z () else s (n - 1))
-          (fun _ -> Refuses No_scene)
+          (fun _ -> [])
           (fun _ ->
-          if Nat.eqb named t.round
-          then if t.closed
-               then Refuses Round_closed
-               else if offered t choice
-                    then seat_turn same t s
-                    else Refuses No_such_choice
-          else Refuses Another_round)
+          match t.next with
+          | Nothing_asked ->
+            map (fun one -> ((fst one), (snd one).who))
+              (filter (fun one -> owes same t (snd one))
+                (numbered (Stdlib.Int.succ 0) t.party))
+          | The_host_tells -> []
+          | Told_badly -> []
+          | The_operator_decides -> [])
           t.round)
 
 (** val waiting : ('a1 -> 'a1 -> bool) -> ('a1, 'a2) table -> 'a1 list **)
@@ -271,45 +259,45 @@ let waiting same t =
 let operator_up t =
   find (fun m -> (&&) m.operators (negb m.down)) t.party
 
-(** val joined : ('a1, 'a2) table -> 'a1 member -> ('a1, 'a2) table **)
+(** val joined : ('a1, 'a2) table -> 'a1 -> ('a1, 'a2) table **)
 
-let joined t one =
-  { round = t.round; choices = t.choices; party = (app t.party (one :: []));
-    whole = t.whole; declared = t.declared; closed = t.closed; counted =
-    t.counted; next = t.next; question = t.question; decided = t.decided;
-    end_told = t.end_told; ended = t.ended }
+let joined t the_operator =
+  { round = t.round; choices = t.choices; party =
+    (app t.party ({ who = the_operator; operators = true; down =
+      false } :: []));
+    declared = t.declared; closed = t.closed; counted = t.counted; next =
+    t.next; question = t.question; decided = t.decided; end_told = t.end_told;
+    ended = t.ended }
 
 (** val marked : ('a1, 'a2) table -> 'a1 -> ('a1, 'a2) table **)
 
 let marked t s =
-  { round = t.round; choices = t.choices; party = t.party; whole = t.whole;
-    declared = (s :: t.declared); closed = t.closed; counted = t.counted;
-    next = t.next; question = t.question; decided = t.decided; end_told =
-    t.end_told; ended = t.ended }
+  { round = t.round; choices = t.choices; party = t.party; declared =
+    (s :: t.declared); closed = t.closed; counted = t.counted; next = t.next;
+    question = t.question; decided = t.decided; end_told = t.end_told; ended =
+    t.ended }
 
 (** val shut : ('a1, 'a2) table -> ('a1, 'a2) table **)
 
 let shut t =
-  { round = t.round; choices = t.choices; party = t.party; whole = t.whole;
-    declared = t.declared; closed = true; counted = t.counted; next = t.next;
-    question = t.question; decided = t.decided; end_told = t.end_told;
-    ended = t.ended }
+  { round = t.round; choices = t.choices; party = t.party; declared =
+    t.declared; closed = true; counted = t.counted; next = t.next; question =
+    t.question; decided = t.decided; end_told = t.end_told; ended = t.ended }
 
 (** val with_next : ('a1, 'a2) table -> telling -> ('a1, 'a2) table **)
 
 let with_next t now =
-  { round = t.round; choices = t.choices; party = t.party; whole = t.whole;
-    declared = t.declared; closed = t.closed; counted = t.counted; next =
-    now; question = t.question; decided = t.decided; end_told = t.end_told;
-    ended = t.ended }
+  { round = t.round; choices = t.choices; party = t.party; declared =
+    t.declared; closed = t.closed; counted = t.counted; next = now; question =
+    t.question; decided = t.decided; end_told = t.end_told; ended = t.ended }
 
 (** val with_question : ('a1, 'a2) table -> bool -> ('a1, 'a2) table **)
 
 let with_question t asked =
-  { round = t.round; choices = t.choices; party = t.party; whole = t.whole;
-    declared = t.declared; closed = t.closed; counted = t.counted; next =
-    t.next; question = asked; decided = t.decided; end_told = t.end_told;
-    ended = t.ended }
+  { round = t.round; choices = t.choices; party = t.party; declared =
+    t.declared; closed = t.closed; counted = t.counted; next = t.next;
+    question = asked; decided = t.decided; end_told = t.end_told; ended =
+    t.ended }
 
 (** val falls : ('a1 -> bool) -> 'a1 member -> 'a1 member **)
 
@@ -330,9 +318,9 @@ let counts t target =
 
 let settled t fallen comes_to =
   { round = t.round; choices = t.choices; party =
-    (map (falls fallen) t.party); whole = t.whole; declared = t.declared;
-    closed = t.closed; counted = t.round; next = t.next; question =
-    t.question; decided = comes_to; end_told = t.end_told; ended = t.ended }
+    (map (falls fallen) t.party); declared = t.declared; closed = t.closed;
+    counted = t.round; next = t.next; question = t.question; decided =
+    comes_to; end_told = t.end_told; ended = t.ended }
 
 (** val round_done : ('a1 -> 'a1 -> bool) -> ('a1, 'a2) table -> bool **)
 
@@ -342,7 +330,7 @@ let round_done same t =
     (fun _ ->
     if t.closed
     then forallb (fun m -> negb ((&&) m.operators (owes same t m))) t.party
-    else (&&) t.whole (forallb (fun m -> negb (owes same t m)) t.party))
+    else forallb (fun m -> negb (owes same t m)) t.party)
     t.round
 
 (** val goes_on : ('a1 -> 'a1 -> bool) -> ('a1, 'a2) table -> line list **)
@@ -354,25 +342,19 @@ let goes_on same t =
        else Closes_the_round :: (Asks_next :: [])
   else []
 
-(** val declaring :
-    ('a1 -> 'a1 -> bool) -> ('a1, 'a2) table -> 'a1 -> int -> int -> bool ->
-    answer **)
+(** val chosen : ('a1, 'a2) table -> int option -> int option **)
 
-let declaring same t s named choice says =
-  match declare same t s named choice with
-  | Takes sits ->
-    if says
-    then Write
-           (app (if sits then Sits_down :: [] else [])
-             (Declares :: (goes_on same
-                            (marked
-                              (if sits
-                               then joined t { who = s; operators = false;
-                                      down = false }
-                               else t)
-                              s))))
-    else Refused Says_nothing
-  | Refuses why -> Refused why
+let chosen t = function
+| Some choice -> if offered t choice then Some choice else None
+| None -> None
+
+(** val declaring :
+    ('a1 -> 'a1 -> bool) -> ('a1, 'a2) table -> 'a1 -> line list option **)
+
+let declaring same t s =
+  if existsb (fun one -> same s (snd one)) (asked_seats same t)
+  then Some (Declares :: (goes_on same (marked t s)))
+  else None
 
 (** val operator_takes : ('a1, 'a2) table -> bool -> int option -> taken **)
 
@@ -520,12 +502,9 @@ let when_measured fits lines =
 (** val opened : 'a1 member list -> ('a1, 'a2) table **)
 
 let opened sitting_down =
-  { round = 0; choices = 0; party = sitting_down; whole =
-    (match sitting_down with
-     | [] -> false
-     | _ :: _ -> true);
-    declared = []; closed = false; counted = 0; next = Nothing_asked;
-    question = false; decided = None; end_told = false; ended = false }
+  { round = 0; choices = 0; party = sitting_down; declared = []; closed =
+    false; counted = 0; next = Nothing_asked; question = false; decided =
+    None; end_told = false; ended = false }
 
 (** val read_declaration :
     ('a1 -> 'a1 -> bool) -> ('a1, 'a2) table -> 'a1 -> int option -> ('a1,
@@ -543,19 +522,16 @@ let read_declaration same t s choice =
                  if offered t number
                  then Reads (marked t s)
                  else Misread No_such_choice
-               | None ->
-                 if m.operators
-                 then Reads (marked t s)
-                 else Misread Only_the_operator_holds_back)
+               | None -> Reads (marked t s))
   | None -> Misread Not_at_the_table
 
 (** val finished : ('a1, 'a2) table -> ('a1, 'a2) table **)
 
 let finished t =
-  { round = t.round; choices = t.choices; party = t.party; whole = t.whole;
-    declared = t.declared; closed = t.closed; counted = t.counted; next =
-    Nothing_asked; question = false; decided = t.decided; end_told =
-    t.end_told; ended = true }
+  { round = t.round; choices = t.choices; party = t.party; declared =
+    t.declared; closed = t.closed; counted = t.counted; next = Nothing_asked;
+    question = false; decided = t.decided; end_told = t.end_told; ended =
+    true }
 
 (** val read :
     ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1, 'a2) table -> ('a1,
@@ -577,10 +553,10 @@ let read same same_end t one =
              if Nat.eqb number (Stdlib.Int.succ t.round)
              then if Nat.leb (Stdlib.Int.succ 0) offers
                   then Reads { round = number; choices = offers; party =
-                         t.party; whole = t.whole; declared = []; closed =
-                         false; counted = t.counted; next = Nothing_asked;
-                         question = t.question; decided = None; end_told =
-                         t.end_told; ended = false }
+                         t.party; declared = []; closed = false; counted =
+                         t.counted; next = Nothing_asked; question =
+                         t.question; decided = None; end_told = t.end_told;
+                         ended = false }
                   else Misread No_such_choice
              else Misread Another_round)
         | End_told number ->
@@ -590,10 +566,10 @@ let read same same_end t one =
              then Misread Over
              else if Nat.eqb number (Stdlib.Int.succ t.round)
                   then Reads { round = t.round; choices = t.choices; party =
-                         t.party; whole = t.whole; declared = t.declared;
-                         closed = t.closed; counted = t.counted; next =
-                         Nothing_asked; question = t.question; decided =
-                         t.decided; end_told = true; ended = false }
+                         t.party; declared = t.declared; closed = t.closed;
+                         counted = t.counted; next = Nothing_asked; question =
+                         t.question; decided = t.decided; end_told = true;
+                         ended = false }
                   else Misread Another_round
            | None -> Misread Not_over)
         | Telling_refused -> Reads (with_next t Told_badly)
@@ -626,10 +602,10 @@ let read same same_end t one =
           (match t.decided with
            | Some _ -> Misread Over
            | None -> Reads (shut t))
-        | Joined m ->
+        | Joined s ->
           (match t.decided with
            | Some _ -> Misread Over
-           | None -> Reads (joined t m))
+           | None -> Reads (joined t s))
         | Ended how ->
           (match t.decided with
            | Some truly ->

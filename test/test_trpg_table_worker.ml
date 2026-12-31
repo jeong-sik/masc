@@ -1,12 +1,14 @@
-(* masc.trpg_table_worker: what it says of a write that may not have reached
-   the disk, that nothing is written when the answer to it would not fit, and
-   whose requests its screen answers, over a real socket too. What the table
-   shows to a Keeper, to the lane and on the screen as a round goes by. And
-   that the worker's action form has a name for each choice of the package. *)
+(* masc.trpg_table_worker: that the host takes each question it asks and brings
+   an answer it reads, what it says of a write that may not have reached the
+   disk, that nothing is written when the answer to it would not fit, and whose
+   requests its screen answers, over a real socket too. What the table shows to
+   the lane and on the screen as a round goes by. And that the worker's action
+   form has a name for each choice of the package. *)
 
 module W = Trpg_table_worker
 module S = Mcp_protocol.Mcp_types
 module T = Trpg_table
+module Exact = Masc.Lane_addon_exact
 module Json = Yojson.Safe
 
 let get key value = match value with
@@ -19,6 +21,10 @@ let check = Alcotest.(check string)
 let ok = function Ok value -> value | Error why -> Alcotest.fail why
 let manifest = ok (W.Manifest.load ())
 let site = ok (W.Site.load ())
+
+(* The same package, as the host reads it. *)
+let package = ok (Result.map_error Masc.Lane_addon_manifest.error_to_string
+                    (Masc.Lane_addon_manifest.load ~path:"../addons/trpg-table/lane.toml"))
 
 let with_folder run () =
   let folder = Filename.temp_dir "trpg-worker" "" in
@@ -38,15 +44,67 @@ let act worker request_id action =
   W.State.answer worker "lane_act"
     (Some (`Assoc [ "context", context; "request_id", `String request_id; "action", `Assoc action ]))
 
-let opens worker request_id = act worker request_id (("kind", `String "open") :: ("party", `List []) :: opening)
+let sitter seat : Json.t = `Assoc [ "seat", `String seat; "name", `String seat; "operator", `Bool false ]
 
-let calls ?(caller = "gm") worker tool arguments =
-  W.State.answer worker "lane_call"
-    (Some (`Assoc [ "tool", `String tool; "arguments", `Assoc arguments;
-                    "caller", `Assoc [ "kind", `String "keeper"; "name", `String caller ] ]))
+let opens ?(more = []) ?(party = [ "kiri"; "bram" ]) worker request_id =
+  act worker request_id
+    ([ "kind", `String "open"; "party", `List (List.map sitter party) ] @ opening @ more)
 
 let body (reply : S.tool_result) = Option.value reply.structured_content ~default:`Null
 let status reply = string (get "status" (body reply))
+
+(* -- What the host is asked. -- *)
+
+let asked worker = match get "requests" (body (W.State.answer worker W.Tools.host_requests (Some (`Assoc [])))) with
+  | `List requests -> requests
+  | _ -> Alcotest.fail "the host is told what to ask"
+
+(* The host reads the question, takes an answer that the package's schema and
+   the question's own take, and brings it as it brings one of a patch walk. *)
+let brings worker name output =
+  let request = match List.find_opt (fun one -> get "output" one = `String name) (asked worker) with
+    | Some request -> ok (Exact.request_of_json request)
+    | None -> Alcotest.failf "%s is not asked for" name in
+  let declared = match List.find_opt (fun (one : Masc.Lane_addon_types.exact_output) -> String.equal one.name name)
+                         package.exact_outputs with
+    | Some declared -> declared
+    | None -> Alcotest.failf "the package declares no %s" name in
+  let came = Exact.Answered {
+      output = ok (Exact.validate_answer ~output:declared request output); usage = None;
+      answered_by = Exact.Patch_walk { patch_id = "campaign"; walk_id = "player" } } in
+  let reply = W.State.answer worker W.Tools.host_result
+      (Some (`Assoc [ "request_id", `String request.request_id; "result", Exact.final_to_json (Exact.Call_final came) ])) in
+  Alcotest.(check bool) (name ^ " is taken") true (get "accepted" (body reply) = `Bool true)
+
+let scene : Json.t =
+  let choice text ability : Json.t =
+    `Assoc [ "text", `String text; "ability", `String ability; "dc", `Int 12; "gain", `Int 1; "hp_delta", `Int (-2);
+             "danger", `Int 1 ] in
+  `Assoc [ "narration", `String "The lamp is out."; "situation", `String "The door is shut.";
+           "options", `List [ choice "Force the door." "str"; choice "Call out." "cha" ] ]
+
+let takes number : Json.t = `Assoc [ "choice", `Int number; "how", `String "With the shoulder." ]
+
+let picture : Json.t = Json.from_string
+    {|{"shapes": [{"kind": "rect", "x": 1, "y": 1, "w": 9, "h": 9, "fill": "#102030"}]}|}
+
+let story : Json.t = Json.from_string
+    {|{"premise": "A ship ran aground below the light.", "goal": "Bring its crew ashore.", "ruleset": "basic",
+       "difficulty": {"tracks": {"goal": 4, "danger": 4, "idle": 1}, "dc": {"low": 8, "high": 14},
+                      "scene_hp": {"low": -4, "high": 0},
+                      "option": {"gain": {"low": 1, "high": 2}, "danger": {"low": 1, "high": 2}}}}|}
+
+let every_question folder =
+  let worker = start folder in
+  check "a campaign is open" "confirmed"
+    (status (opens worker "first" ~party:[ "kiri"; "bram"; "ansel"; "wren" ]
+               ~more:[ "pictures", `Bool true; "then", `String "next" ]));
+  brings worker "narrate" scene;
+  brings worker "draw" picture;
+  List.iter (fun seat -> brings worker seat (takes 1)) [ "seat_1"; "seat_2"; "seat_3"; "seat_4" ];
+  check "the campaign ends" "confirmed" (status (act worker "end" [ "kind", `String "end" ]));
+  brings worker "next" story;
+  brings worker "narrate" scene
 
 (* -- A write that may not have reached the disk. -- *)
 
@@ -75,25 +133,10 @@ let unsynced_action fault folder =
   Alcotest.(check int) "the line is there" 1 (List.length (lines (log folder)));
   check "a table that starts again reads it" "confirmed" (status (act (start folder) "end" [ "kind", `String "end" ]))
 
-let disposition (reply : S.tool_result) = match Lane_addon_tool_result.failure reply with
-  | _, disposition -> Tool_result.failure_effect_disposition_to_string disposition
-
-let unsynced_call folder =
-  let fsync, failed = failing File in
-  let worker = start ~fsync folder in
-  let same = Alcotest.(check string) in
-  same "nothing was begun" (Tool_result.failure_effect_disposition_to_string Tool_result.Proven_pre_effect)
-    (disposition (calls worker "trpg_resolve" [ "round", `Int 1 ]));
-  same "the outcome" (Tool_result.failure_effect_disposition_to_string Tool_result.Effect_outcome_unknown)
-    (disposition (calls worker "trpg_open" opening));
-  Alcotest.(check bool) "the sync failed" true !failed
-
-(* No dice, no campaign: neither the operator nor a Keeper opens one. *)
+(* No dice, no campaign. *)
 let without_a_seed folder =
   let worker = start ~seed:(Error "no random number") folder in
-  check "the operator's" "failed_before_effect" (status (opens worker "first"));
-  check "a Keeper's" (Tool_result.failure_effect_disposition_to_string Tool_result.Proven_pre_effect)
-    (disposition (calls worker "trpg_open" opening));
+  check "refused" "failed_before_effect" (status (opens worker "first"));
   Alcotest.(check (list string)) "nothing was written" [] (lines (log folder))
 
 (* -- An answer that would not fit. -- *)
@@ -121,23 +164,6 @@ let an_export_stays folder =
 
 (* -- What the table shows. -- *)
 
-(* A campaign of the fixture whose two seats declare in turn. In each round
-   one seat declares, and the round is closed before the other one does. *)
-let two_seats = 9
-
-(* The worker on the table that the first lines of the campaign leave. *)
-let after count folder =
-  let cases = In_channel.with_open_bin "fixtures/trpg_table/campaigns.jsonl" In_channel.input_lines in
-  let steps = match get "steps" (Json.from_string (List.nth cases two_seats)) with
-    | `List steps -> List.map (fun step -> string (get "line" step)) steps
-    | _ -> Alcotest.fail "a campaign has steps" in
-  let folder = Filename.concat folder (string_of_int count) in
-  List.fold_left (fun above name -> let path = Filename.concat above name in Unix.mkdir path 0o700; path)
-    (Filename.dirname folder) [ Filename.basename folder; "trpg-table"; "campaigns"; "1" ] |> ignore;
-  Out_channel.with_open_bin (log folder) (fun channel ->
-      List.iteri (fun at line -> if at < count then Out_channel.output_string channel (line ^ "\n")) steps);
-  start folder
-
 let shown worker = match T.Flow.shown (W.State.flow worker) with
   | Ok shown -> shown
   | Error (`Log_error why | `Io_error why) -> Alcotest.fail why
@@ -146,42 +172,49 @@ let rows worker = let shown = shown worker in T.Rows.rows shown ~tallies:(T.Rows
 let in_lane lane rows = List.filter (fun row -> get "lane_id" row = `String lane) rows
 
 let as_a_round_goes folder =
-  (* Whom the table waits for, whether the round is closed, and whose turn it is. *)
-  let expect what worker waiting closed turns =
-    let seen caller = body (calls ~caller worker "trpg_table" []) in
+  let seed = 805_306_368_402_653 in
+  let worker = start ~seed:(Ok seed) folder in
+  check "a campaign is open" "confirmed" (status (opens worker "first"));
+  (* Whom the table waits for, and whether the round is closed. *)
+  let seen what waiting closed =
+    let now = rows worker in
+    let fields = match in_lane "trpg/table" now with
+      | [ row ] -> get "fields" row
+      | [] | _ :: _ -> Alcotest.failf "%s: the table has one row" what in
     let same = Alcotest.(check string) in
     let told value = Json.to_string value in
-    let names = `List (List.map (fun seat -> `String seat) waiting) in
-    same (what ^ ": waits for") (told names) (told (get "waiting_for" (seen "seat-0")));
-    same (what ^ ": the round") (told (`Bool closed)) (told (get "round_closed" (seen "seat-0")));
-    List.iter (fun (seat, turn) -> same (what ^ ": the turn of " ^ seat) (told (`Bool turn)) (told (get "your_turn" (seen seat))))
-      [ "seat-0", fst turns; "seat-1", snd turns ];
+    same (what ^ ": waits for") (told (`List (List.map (fun seat -> `String seat) waiting))) (told (get "waiting_for" fields));
+    same (what ^ ": the round") (told (`Bool closed)) (told (get "round_closed" fields));
     let table = Option.get (shown worker).current.table in
     let line = Printf.sprintf "  %s: %s" (T.Words.of_language table.opened.language).waiting_for (String.concat ", " waiting) in
     let on_screen = List.exists (fun one -> get "text" one = `String line) (T.Screen.lines (Some table)) in
-    Alcotest.(check bool) (what ^ ": the screen says so") (waiting <> []) on_screen in
-  let told = after 2 folder and declared = after 3 folder and closed = after 4 folder and over = after 9 folder in
-  expect "a scene is told" told [ "seat-0"; "seat-1" ] false (true, true);
-  expect "a seat declared" declared [ "seat-1" ] false (false, true);
-  expect "the round is closed" closed [] true (false, false);
-  expect "the campaign ended" over [] true (false, false);
+    Alcotest.(check bool) (what ^ ": the screen says so") (waiting <> []) on_screen;
+    now in
+  brings worker "narrate" scene;
+  let told = seen "a scene is told" [ "kiri"; "bram" ] false in
+  let questions = asked worker in
+  brings worker "seat_1" (takes 1);
+  let declared = seen "a seat declared" [ "bram" ] false in
+  brings worker "seat_2" (takes 2);
+  let closed = seen "the round is closed" [] true in
+  check "the campaign ends" "confirmed" (status (act worker "end" [ "kind", `String "end" ]));
+  let over = seen "the campaign ended" [] true in
   Alcotest.(check (list int)) "how many rows each lane has" [ 1; 1; 2; 1; 1 ]
-    (List.map (fun lane -> List.length (in_lane lane (rows declared)))
+    (List.map (fun lane -> List.length (in_lane lane declared))
        [ "trpg/table"; "trpg/scene"; "trpg/characters"; "trpg/declarations"; "trpg/campaigns" ]);
-  let changes lane before now = in_lane lane (rows before) <> in_lane lane (rows now) in
+  let changes lane before now = in_lane lane before <> in_lane lane now in
   let changed = Alcotest.(check bool) in
   changed "a declaration leaves the scene's row" false (changes "trpg/scene" told declared);
   changed "and changes the table's" true (changes "trpg/table" told declared);
   changed "a round leaves the campaign's row" false (changes "trpg/campaigns" told closed);
   changed "and the end changes it" true (changes "trpg/campaigns" closed over);
   (* Who plays could work out each roll from it. *)
-  let seed = string_of_int (Option.get (shown declared).current.table).opened.seed in
-  let holds text = match Str.search_forward (Str.regexp_string seed) text 0 with
+  let holds text = match Str.search_forward (Str.regexp_string (string_of_int seed)) text 0 with
     | _ -> true
     | exception Not_found -> false in
-  Alcotest.(check bool) "the log holds the seed" true (holds (List.hd (lines (log (Filename.concat folder "3")))));
-  Alcotest.(check bool) "no Keeper reads it" false (holds (Json.to_string (body (calls declared "trpg_table" []))));
-  Alcotest.(check bool) "no row holds it" false (holds (Json.to_string (`List (rows declared))))
+  Alcotest.(check bool) "the log holds the seed" true (holds (List.hd (lines (log folder))));
+  Alcotest.(check bool) "no question holds it" false (holds (Json.to_string (`List questions)));
+  Alcotest.(check bool) "no row holds it" false (holds (Json.to_string (`List over)))
 
 (* -- Whose requests the screen answers. -- *)
 
@@ -271,10 +304,10 @@ let form_names_all () = ignore (ok (W.Tools.all manifest.package))
 
 let () = Alcotest.run "trpg_table_worker" [
     "tools", [ Alcotest.test_case "the action form names each theme and ruleset" `Quick form_names_all ];
+    "questions", [ Alcotest.test_case "each is one that the host takes" `Quick (with_folder every_question) ];
     "writes", [
       Alcotest.test_case "an action whose line did not sync" `Quick (with_folder (unsynced_action File));
       Alcotest.test_case "an action whose folder did not sync" `Quick (with_folder (unsynced_action Folder));
-      Alcotest.test_case "a Keeper's call whose line did not sync" `Quick (with_folder unsynced_call);
       Alcotest.test_case "a campaign without a seed" `Quick (with_folder without_a_seed);
       Alcotest.test_case "an answer that would not fit" `Quick (with_folder too_long);
       Alcotest.test_case "an export is marked to stay" `Quick (with_folder an_export_stays);

@@ -7,7 +7,7 @@ type t
 type line = Trpg_event.t list
 
 val table_folder : string
-(** The folder of the worker's state that holds the campaigns and the designs. *)
+(** The folder of the worker's state that holds the campaigns. *)
 
 val create : state:string -> string list -> t
 (** The log in the folder that these names lead to from the worker's state

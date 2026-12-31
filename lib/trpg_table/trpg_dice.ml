@@ -3,10 +3,12 @@ module Ruleset = Trpg_ruleset
 
 (* 62 bits of a digest, so a side comes up no more often than another by
    less than 1 in 2^50. *)
-let die ~sides thrown_for place =
-  let digest = Digestif.SHA256.(to_raw_string (digest_string (String.concat ":" (thrown_for @ [ string_of_int place ])))) in
-  let number = Int64.to_int (Int64.shift_right_logical (String.get_int64_be digest 0) 2) in
-  1 + (number mod sides)
+let number_from parts =
+  let digest = Digestif.SHA256.(to_raw_string (digest_string (String.concat ":" parts))) in
+  Int64.to_int (Int64.shift_right_logical (String.get_int64_be digest 0) 2)
+
+let die ~sides thrown_for place = 1 + (number_from (thrown_for @ [ string_of_int place ]) mod sides)
+let next_seed ~seed request_id = number_from [ string_of_int seed; "next"; request_id ]
 
 let throw ~count ~sides thrown_for = List.init count (die ~sides thrown_for)
 

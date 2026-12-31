@@ -37,11 +37,12 @@ type asks = { story : pending option; decision : asked option; declaration : que
 
 type drawing = { request_id : string; asked_at : float }
 type undrawn = { of_round : int; reason : string; at : float }
+type untold = { reason : string; at : float }
+type next_story = { attempt : int; untold : untold option; waits : bool }
 
 type t = {
   opened : Event.opened;
   follows : Trpg_ending.next;
-  design : Scenes.proposal option;
   draws : bool;
   turns : (string, Trpg_ending.decision) Turns.table;
   party : character list;
@@ -59,8 +60,11 @@ type t = {
   ended : Trpg_ending.t option;
   pictures : drawing Scenes.pictures;
   undrawn : undrawn option;
+  next : next_story;
   at : float;
 }
+
+let most_seats = 4
 
 let scene_of table round = List.find_opt (fun (scene : Event.scene) -> Int.equal scene.round round) table.scenes
 let scene table = scene_of table table.turns.round
@@ -72,6 +76,14 @@ let result_of table round = List.find_opt (fun (result : result) -> Int.equal re
 let pending table = Turns.open_story table.turns table.asks.story
 let decision table = Turns.open_decision table.turns table.asks.decision
 let question table = Turns.open_question table.turns table.asks.declaration
+let party_of_scene table = Option.fold ~none:[] ~some:(fun (asked : pending) -> asked.party) table.asks.story
+
+let next_request table =
+  let drawing = match table.pictures.waited_for with [] -> false | _ :: _ -> true in
+  match table.ended with
+  | Some ending when Trpg_campaigns_laws.asks_next table.follows ending drawing table.next.waits ->
+    Some (Printf.sprintf "next-%s-%d" table.opened.campaign_id table.next.attempt)
+  | Some _ | None -> None
 
 let character ruleset ~seat ~name ~operator abilities =
   Result.map (fun (scores : Ruleset.scores) -> { seat; name; operator; scores; hp = scores.most_hp; items = [] })
@@ -90,12 +102,10 @@ let refusal table = function
   | Turns.Not_over -> "the end of the campaign is not decided"
   | Turns.No_scene -> "no scene has been narrated yet"
   | Turns.Another_round -> Printf.sprintf "the table is at round %d" table.turns.round
-  | Turns.Round_closed -> Printf.sprintf "round %d is closed: declare in the next scene" table.turns.round
   | Turns.No_such_choice ->
     Printf.sprintf "scene %d offers choices 1 to %d" table.turns.round table.turns.choices
   | Turns.Not_at_the_table -> "the seat is not at the table"
   | Turns.At_the_table_already -> "the seat is already at the table"
-  | Turns.Answers_its_question -> "the operator's seat declares by answering its question"
   | Turns.The_operator_has_a_seat -> "the operator takes one seat at most"
   | Turns.Is_down -> "the seat is down and cannot act"
   | Turns.Has_declared -> "the seat already declared this round"
@@ -106,7 +116,6 @@ let refusal table = function
   | Turns.Answer_first -> "the table asks the operator a question: answer that first"
   | Turns.Nothing_is_asked -> "the table waits for no such answer"
   | Turns.Nothing_was_refused -> "no narration was refused that the operator could decide about"
-  | Turns.Only_the_operator_holds_back -> "only the operator's seat holds back"
   | Turns.Another_end -> "the campaign ends as its tracks or its party decided"
 
 (* -- What a scene offers. -- *)
@@ -170,9 +179,11 @@ let opening (opened : Event.opened) =
     Scenes.a_premise = not (blank opened.premise); a_goal = not (blank opened.goal);
     one_line = on_one_line opened.goal; a_language = not (blank opened.language);
     a_known_theme = List.exists (String.equal opened.theme) themes } in
-  match Scenes.opens String.equal sitters says with
+  match Scenes.opens String.equal most_seats sitters says with
   | Some flaw ->
     Error (match flaw with
+        | Scenes.Nobody_sits -> "a campaign opens with somebody at the table"
+        | Scenes.Too_many_sit -> Printf.sprintf "at most %d seats besides the operator's are asked" most_seats
         | Scenes.Shares_a_seat _ -> "two party members share a seat"
         | Scenes.Two_operators -> "the operator takes one seat at most"
         | Scenes.Has_no_name _ -> "each party member has a seat and a name"
@@ -185,11 +196,12 @@ let opening (opened : Event.opened) =
         | Scenes.No_such_theme -> "the theme is one of " ^ String.concat ", " themes)
   | None ->
     let* party = Masc_result_list.map (seated opened.ruleset) opened.party in
-    Ok { opened; follows = opened.follows; design = None; draws = false;
+    Ok { opened; follows = opened.follows; draws = false;
          turns = Turns.opened (List.map turn_member party); party; scenes = []; declarations = []; results = [];
          goal_track = 0; danger_track = 0; asks = { story = None; decision = None; declaration = None }; refusals = 0;
          rounds_closed = 0; narrations_refused = 0; stall = None; told = None; ended = None;
-         pictures = Scenes.no_pictures; undrawn = None; at = opened.at }
+         pictures = Scenes.no_pictures; undrawn = None; next = { attempt = 1; untold = None; waits = false };
+         at = opened.at }
 
 (* -- What the last round came to. -- *)
 
@@ -262,7 +274,7 @@ let declared_act table event (declared : Event.declared) =
 
 let same_drawing one other = String.equal one.request_id other.request_id
 
-(* A picture plays nothing, so it leaves the time of the last play. *)
+(* What plays nothing leaves the time of the last play. *)
 let picture_came table event (picture : Event.picture) =
   match Scenes.picture_came same_drawing table.pictures
           { by_name = { request_id = picture.request_id; asked_at = 0. }; of_round = picture.of_round } with
@@ -272,7 +284,7 @@ let picture_came table event (picture : Event.picture) =
 let step table event =
   let turned = turned table event in
   match event with
-  | Event.Campaign_opened _ | Event.Design_applied _ | Event.Pictures_chosen ->
+  | Event.Campaign_opened _ | Event.Pictures_chosen ->
     out_of_place table event "it belongs to the first line of a log"
   | Event.Picture_drawn { picture; shapes = _; at = _ } -> picture_came table event picture
   | Event.Picture_refused { picture; reason; at } ->
@@ -339,15 +351,20 @@ let step table event =
     let* turns = turned Turns.Closed_by_hand_or_all in
     Ok { table with turns; rounds_closed = table.rounds_closed + 1; at }
   | Event.Seat_joined joined ->
-    (match character table.opened.ruleset ~seat:joined.seat ~name:joined.name ~operator:joined.operator
-             joined.abilities with
+    (match character table.opened.ruleset ~seat:joined.seat ~name:joined.name ~operator:true joined.abilities with
      | Error why -> out_of_place table event (joined.seat ^ ": " ^ why)
      | Ok member ->
-       let* turns = turned (Turns.Joined (turn_member member)) in
+       let* turns = turned (Turns.Joined member.seat) in
        Ok { table with turns; party = table.party @ [ member ]; at = joined.at })
-  | Event.Follows_set { follows; at } ->
-    let* turns = turned Turns.Plays_nothing in
-    Ok { table with turns; follows; at }
+  | Event.Follows_set { follows; at = _ } ->
+    let next =
+      if table.next.waits then { table.next with attempt = table.next.attempt + 1; waits = false } else table.next in
+    Ok { table with follows; next }
+  | Event.Next_refused { request_id; reason; at } ->
+    (match next_request table with
+     | Some asked when String.equal asked request_id ->
+       Ok { table with next = { table.next with untold = Some { reason; at }; waits = true } }
+     | Some _ | None -> out_of_place table event (request_id ^ " asks for no campaign"))
   | Event.Ended { ending; at } ->
     let* turns = turned (Turns.Ended (Trpg_ending.decision ending)) in
     Ok { table with turns; ended = Some ending; stall = None; at }
@@ -356,23 +373,19 @@ let rec steps table = function
   | [] -> Ok table
   | event :: rest -> let* table = step table event in steps table rest
 
-(* The first line: the campaign, the proposal it opened from if there was
-   one, and its pictures if it draws. *)
+(* The first line: the campaign, and its pictures if it draws. *)
 let first_line events =
-  let opens (opened : Event.opened) design draws rest =
+  let opens (opened : Event.opened) draws rest =
     match opening opened with
-    | Ok table -> steps { table with design; draws } rest
+    | Ok table -> steps { table with draws } rest
     | Error why -> refuse "campaign %s cannot be opened: %s" opened.campaign_id why in
   match events with
-  | Event.Campaign_opened opened :: Event.Design_applied design :: Event.Pictures_chosen :: rest ->
-    opens opened (Some design) true rest
-  | Event.Campaign_opened opened :: Event.Design_applied design :: rest -> opens opened (Some design) false rest
-  | Event.Campaign_opened opened :: Event.Pictures_chosen :: rest -> opens opened None true rest
-  | Event.Campaign_opened opened :: rest -> opens opened None false rest
-  | [] | (Event.Design_applied _ | Event.Pictures_chosen | Event.Narration_requested _ | Event.Scene_narrated _
-         | Event.Epilogue _ | Event.Narration_refused _ | Event.Decision_asked _ | Event.Decision_answered _
-         | Event.Decision_written _ | Event.Declared _ | Event.Operator_asked _ | Event.Operator_answered _
-         | Event.Round_closed _ | Event.Seat_joined _ | Event.Follows_set _ | Event.Ended _
+  | Event.Campaign_opened opened :: Event.Pictures_chosen :: rest -> opens opened true rest
+  | Event.Campaign_opened opened :: rest -> opens opened false rest
+  | [] | (Event.Pictures_chosen | Event.Narration_requested _ | Event.Scene_narrated _ | Event.Epilogue _
+         | Event.Narration_refused _ | Event.Decision_asked _ | Event.Decision_answered _ | Event.Decision_written _
+         | Event.Declared _ | Event.Operator_asked _ | Event.Operator_answered _ | Event.Round_closed _
+         | Event.Seat_joined _ | Event.Follows_set _ | Event.Next_refused _ | Event.Ended _
          | Event.Picture_requested _ | Event.Picture_drawn _ | Event.Picture_refused _) :: _ ->
     refuse "the first line of the log does not open a campaign"
 

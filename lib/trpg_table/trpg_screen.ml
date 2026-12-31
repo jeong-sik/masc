@@ -1,12 +1,9 @@
 module State = Trpg_state
 module Event = Trpg_event
 module Turns = Trpg_turn_laws
-module Design = Trpg_design
 module Tally = Trpg_tally
 module Words = Trpg_words
 module Ruleset = Trpg_ruleset
-module Flow = Trpg_flow
-module View = Trpg_view
 
 (* The page leaves a margin of its own beside the lines. *)
 let columns = 78
@@ -145,7 +142,6 @@ let tracks (table : State.t) (words : Words.t) =
 
 let title (table : State.t) (words : Words.t) =
   let parts = [ Some words.title; Some (said_in table table.opened.ruleset.title);
-                Option.map (fun design -> words.design ^ " " ^ Event.proposal_text design) table.design;
                 Option.map (fun _ -> Printf.sprintf "%s %d" words.round table.turns.round) (State.scene table) ] in
   lines_in Cyan (fitting "" (String.concat "  ·  " (List.filter_map Fun.id parts)))
 
@@ -222,7 +218,14 @@ let ended (table : State.t) (words : Words.t) (finished : Tally.finished) =
       (List.length standing) (List.length table.party) in
   lines_in Red (fitting (Printf.sprintf "◆ %s: " words.ended) (words.ending finished.ending))
   @ lines_in Yellow (fitting "  " counted)
-  @ [ line Grey ("  " ^ (if finished.opens_next then words.opens else words.stops)) ]
+  @ (match finished.opens_next, table.next with
+      | false, _ -> [ line Grey ("  " ^ words.stops) ]
+      | true, { waits = true; untold = Some untold; attempt = _ } ->
+        lines_in Red (fitting "  " (words.untold ^ ": " ^ untold.reason))
+      | true, { waits = true | false; untold = Some _ | None; attempt = _ } ->
+        (* The next story is asked for once no picture is waited for. *)
+        let telling = match table.pictures.waited_for with [] -> words.opens | _ :: _ -> words.drawing in
+        [ line Grey ("  " ^ telling) ])
 
 (* What the table waits for now. *)
 let tail (table : State.t) (words : Words.t) =
@@ -237,9 +240,8 @@ let tail (table : State.t) (words : Words.t) =
   | None, None, None, None -> []
 
 let unopened =
-  [ line Cyan Words.english.title; blank; line Grey "No campaign is open. To open one:";
-    line Plain "  - Tell the game master Keeper the premise. It opens it with trpg_open.";
-    line Plain "  - Or choose this table in the Dashboard, Lanes > Add-ons, and run Open."; blank;
+  [ line Cyan Words.english.title; blank; line Grey "No campaign is open.";
+    line Plain "To open one, choose this table in the Dashboard, Lanes > Add-ons, and run 캠페인 시작."; blank;
     line Grey (Printf.sprintf "How to play: %s in the masc repository." guide) ]
 
 let lines = function
@@ -310,41 +312,8 @@ let layout () : (string * Yojson.Safe.t) list =
 
 let label (tally : Tally.t) =
   let words = Words.of_language tally.opened.language in
-  let number = match tally.design with
-    | Some design -> Printf.sprintf "%d (%s %s)" tally.number words.design (Event.proposal_text design)
-    | None -> string_of_int tally.number in
+  let number = string_of_int tally.number in
   match tally.finished with
   | None -> number ^ " · " ^ words.playing
   | Some finished ->
     Printf.sprintf "%s · %s · %s %d" number (words.ending_name finished.ending) words.score finished.score
-
-let opened_from (tally : Tally.t) designs =
-  Option.map (fun design ->
-      let words = Words.of_language tally.opened.language in
-      let proposed (one : Design.proposed) = Trpg_scene_laws.same_proposal one.proposal design in
-      let found = Option.bind designs (fun (designs : Design.t) -> List.find_opt proposed designs.proposals) in
-      let named = words.design ^ " " ^ Event.proposal_text design in
-      Option.fold ~none:named ~some:(fun (one : Design.proposed) -> named ^ " · " ^ one.reason) found) tally.design
-
-let next_designs (shown : Flow.shown) =
-  let words = Option.fold ~none:Words.english ~some:words_of shown.current.table in
-  let opening = Trpg_campaigns.opens shown.current in
-  let designed = Flow.designs_next shown in
-  let waiting, unreadable, proposals, notes = match shown.designs with
-    | Ok designs -> View.waits_for_a_design shown designs, [],
-                    View.last Tally.shown (Design.proposals_for designs opening),
-                    View.last Tally.shown (Design.notes_for designs opening)
-    | Error why -> designed, [ why ], [], [] in
-  match designed, unreadable, proposals, notes with
-  | false, [], [], [] -> []
-  | (true | false), _, _, _ ->
-    let head = Printf.sprintf "%s %d" words.next opening in
-    let proposed (one : Design.proposed) =
-      let narrowed = one.difficulty.narrowed and checks = one.difficulty.checks in
-      Printf.sprintf "%s %s · %s %d %s %d · %s %d~%d · %s" words.design (Event.proposal_text one.proposal) words.goal
-        narrowed.design_goal_track words.danger narrowed.design_danger_track words.difficulty checks.low checks.high
-        one.reason in
-    let noted (one : Design.noted) =
-      Printf.sprintf "%s %s · %s" words.note (Event.proposal_text one.on) one.note in
-    ((if waiting then head ^ " · " ^ words.waiting_design else head) :: unreadable)
-    @ List.map proposed proposals @ List.map noted notes

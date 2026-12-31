@@ -6,7 +6,11 @@
     number. What the dice come to is counted by [proofs/trpg_rules]. *)
 
 val dealt : Trpg_ruleset.t -> seed:int -> string -> (string * int) list
-(** The scores that this seat gets when it sits down by declaring. *)
+(** The scores of a seat that sits down with none. *)
+
+val next_seed : seed:int -> string -> int
+(** The seed of the campaign that opens from this request. It comes from the
+    one before it, so whoever answers the request cannot know its rolls. *)
 
 val rolled : Trpg_state.t -> Trpg_state.character -> Trpg_event.choice -> (Trpg_event.roll, string) result
 (** The roll of this character for a choice of the scene that is played. *)

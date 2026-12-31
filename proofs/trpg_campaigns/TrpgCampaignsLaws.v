@@ -17,7 +17,7 @@ Import ListNotations.
 (** Why an Add-on that could not go on stopped. An ending holds no words, so
     the ends a campaign may still take are a set the package measures. *)
 Inductive cause : Set :=
-| OperatorAnswerUnkeepable
+| AnswerUnkeepable
 | DecisionUnanswered
 | NarrationRequestUnfit
 | NarrationAnswerUnkeepable.
@@ -41,15 +41,17 @@ Inductive state : Set :=
 | Over (n : nat) (e : ending).
 
 (** [Open]: a new campaign. [Finish e]: the campaign ends as [e]. [Play]:
-    any other event, a declaration, a round closed, a narration, an
-    operator's answer or a change of what follows the campaign. [Picture]:
-    the picture of a scene the campaign asked one for, drawn or refused.
-    It comes after the scene, so it may come after the end too. *)
+    any other event, a declaration, a round closed, a narration or an
+    operator's answer. [Picture]: the picture of a scene the campaign asked
+    one for, drawn or refused. [Follow]: what follows the campaign, chosen by
+    the operator, or an answer for the next one that no campaign could open
+    from. Both of these play nothing, so they may come after the end too. *)
 Inductive request : Set :=
 | Open
 | Finish (e : ending)
 | Play
-| Picture.
+| Picture
+| Follow.
 
 (** The state a request leads to, or [None] when the Add-on refuses it. *)
 Definition step (t : state) (r : request) : option state :=
@@ -58,14 +60,17 @@ Definition step (t : state) (r : request) : option state :=
   | Empty, Finish _ => None                  (* no campaign to end *)
   | Empty, Play => None                      (* no campaign to play *)
   | Empty, Picture => None                   (* no scene was asked a picture *)
+  | Empty, Follow => None                    (* no campaign to follow *)
   | Playing _, Open => None                  (* one campaign at a time *)
   | Playing n, Finish e => Some (Over n e)   (* the end is written once *)
   | Playing n, Play => Some (Playing n)      (* the campaign goes on *)
   | Playing n, Picture => Some (Playing n)   (* a picture plays nothing *)
+  | Playing n, Follow => Some (Playing n)    (* it is read once the campaign ends *)
   | Over n _, Open => Some (Playing (S n))   (* the next campaign *)
   | Over _ _, Finish _ => None               (* an ended campaign stays ended *)
   | Over _ _, Play => None                   (* an ended campaign takes no event *)
   | Over n e, Picture => Some (Over n e)     (* the pictures of its scenes *)
+  | Over n e, Follow => Some (Over n e)      (* what comes after it *)
   end.
 
 (** A refused request leaves the state as it was. *)
@@ -83,9 +88,7 @@ Definition number (t : state) : nat :=
   | Over n _ => n
   end.
 
-(** The number the next campaign opens with, the one a scenario designer's
-    proposal is for (RFC: the TRPG game master agrees each campaign with a
-    scenario designer, section 3.3). That an open takes it is
+(** The number the next campaign opens with. That an open takes it is
     [open_takes_the_next_number]. *)
 Definition next_number (t : state) : nat := S (number t).
 
@@ -108,30 +111,32 @@ Proof.
     injection H as <-; reflexivity.
 Qed.
 
-(** C3: an ended campaign keeps its ending. It takes the next campaign,
-    and the pictures of its own scenes, which leave it ended as it was. *)
-Theorem an_ended_campaign_takes_only_open_or_its_pictures :
+(** C3: an ended campaign keeps its ending. It takes the next campaign, and
+    what plays nothing, which leaves it ended as it was. *)
+Theorem an_ended_campaign_takes_only_open_or_what_plays_nothing :
   forall n e r t', step (Over n e) r = Some t' ->
-    (r = Open /\ t' = Playing (S n)) \/ (r = Picture /\ t' = Over n e).
+    (r = Open /\ t' = Playing (S n)) \/ ((r = Picture \/ r = Follow) /\ t' = Over n e).
 Proof.
-  intros n e [| e' | |] t' H; simpl in H; try discriminate.
-  - injection H as <-. left. split; reflexivity.
-  - injection H as <-. right. split; reflexivity.
+  intros n e [| e' | | |] t' H; simpl in H; try discriminate; injection H as <-.
+  - left. split; reflexivity.
+  - right. split; [left|]; reflexivity.
+  - right. split; [right|]; reflexivity.
 Qed.
 
 (** C3: an empty Add-on takes nothing but a new campaign. *)
 Theorem empty_takes_only_open :
   forall r t', step Empty r = Some t' -> r = Open.
-Proof. intros [| e | |] t' H; simpl in H; try discriminate; reflexivity. Qed.
+Proof. intros [| e | | |] t' H; simpl in H; try discriminate; reflexivity. Qed.
 
-(** C3: a picture changes no campaign: it neither opens, ends nor plays one. *)
-Theorem a_picture_leaves_the_state :
-  forall t t', step t Picture = Some t' -> t' = t.
-Proof. intros [| n | n e] t' H; simpl in H; try discriminate; injection H as <-; reflexivity. Qed.
+(** C3: a picture, and what follows a campaign, change none: they neither
+    open, end nor play one. *)
+Theorem what_plays_nothing_leaves_the_state :
+  forall r t t', r = Picture \/ r = Follow -> step t r = Some t' -> t' = t.
+Proof. intros r [| n | n e] t' [-> | ->] H; simpl in H; try discriminate; injection H as <-; reflexivity. Qed.
 
 (** C7: however requests follow one another, the number never falls. *)
 Lemma next_never_lowers : forall t r, number t <= number (next t r).
-Proof. intros [| n | n e] [| e' | |]; simpl; lia. Qed.
+Proof. intros [| n | n e] [| e' | | |]; simpl; lia. Qed.
 
 Theorem numbers_never_fall :
   forall rs t, number t <= number (fold_left next rs t).
@@ -153,12 +158,10 @@ Qed.
 
 (** * The next campaign *)
 
-(** What a campaign asks for once it ends: the next campaign, opened by the
-    game master; the next campaign, opened from a scenario designer's
-    proposal; or a stop. *)
+(** What follows a campaign once it ends: the next campaign, which the table
+    asks for a story, or a stop. *)
 Inductive choice : Set :=
 | Next
-| Design
 | Stop.
 
 Definition broken (e : ending) : bool :=
@@ -170,89 +173,44 @@ Definition broken (e : ending) : bool :=
   | Broken _ => true
   end.
 
-(** Whether the game master opens the next campaign after a campaign that
-    asked for [c] ended as [e]. A broken campaign may break the same way
-    again, so it waits for the operator. *)
+(** Whether another campaign follows one that chose [c] and ended as [e]. A
+    broken campaign may break the same way again, so it waits for the
+    operator. *)
 Definition opens_next (c : choice) (e : ending) : bool :=
   match c with
   | Next => negb (broken e)
-  | Design => negb (broken e)
   | Stop => false
   end.
 
-(** Whether the next campaign waits for a scenario designer's proposal: it
-    opens, and from a design. *)
-Definition designs_next (c : choice) (e : ending) : bool :=
-  match c with
-  | Next => false
-  | Design => negb (broken e)
-  | Stop => false
-  end.
+(** Whether an ended campaign asks for the story of the next one now.
+    [drawing]: a picture of it is waited for, and that comes first. [refused]:
+    no campaign could open from the last answer. The same question would bring
+    the same trouble campaign after campaign, so it waits for the operator to
+    say again what follows. *)
+Definition asks_next (c : choice) (e : ending) (drawing refused : bool) : bool :=
+  opens_next c e && negb drawing && negb refused.
 
 (** C8: a stop, or a broken campaign, never opens the next one. *)
 Theorem a_stop_or_a_break_opens_nothing :
   (forall e, opens_next Stop e = false)
   /\ (forall c k, opens_next c (Broken k) = false).
-Proof. split; [ reflexivity | intros [| |] k; reflexivity ]. Qed.
+Proof. split; [ reflexivity | intros [|] k; reflexivity ]. Qed.
 
 (** C8: asking for the next campaign opens it unless the campaign broke. *)
 Theorem next_opens_unless_broken :
   forall e, opens_next Next e = negb (broken e).
 Proof. reflexivity. Qed.
 
-(** C8: a campaign that asks for a design opens the next one exactly when
-    one that asks for the next would; only who writes it differs. *)
-Theorem a_design_opens_as_next_does :
-  forall e, opens_next Design e = opens_next Next e.
-Proof. reflexivity. Qed.
-
-(** C8: the next campaign waits for a design only when it opens and the
-    campaign asked for one. *)
-Theorem designs_next_is_opening_by_design :
-  forall c e, designs_next c e = true <-> c = Design /\ opens_next c e = true.
+(** C8: the story of the next campaign is asked for exactly while one follows,
+    no picture is waited for and no answer was refused. So a campaign that
+    goes on never ends in silence, and one that does not asks nothing. *)
+Theorem the_next_story_is_asked_while_it_can_come :
+  forall c e drawing refused, asks_next c e drawing refused = true <->
+    c = Next /\ broken e = false /\ drawing = false /\ refused = false.
 Proof.
-  intros [| |] e; simpl; split.
-  - discriminate.
-  - intros [H _]; discriminate H.
-  - intros H; split; [ reflexivity | exact H ].
-  - intros [_ H]; exact H.
-  - discriminate.
-  - intros [H _]; discriminate H.
+  intros [|] e drawing refused; unfold asks_next, opens_next;
+    destruct (broken e), drawing, refused; simpl; intuition discriminate.
 Qed.
-
-(** The same decision read from the Add-on's state: a campaign that has
-    not ended, or no campaign at all, opens nothing. *)
-Definition state_opens_next (c : choice) (t : state) : bool :=
-  match t with
-  | Empty => false               (* no campaign has ended *)
-  | Playing _ => false           (* the campaign has not ended *)
-  | Over _ e => opens_next c e
-  end.
-
-(** C8: the next campaign opens only when the campaign has ended, did not
-    ask for a stop and did not break. *)
-Theorem opens_next_needs_an_ended_campaign :
-  forall c t, state_opens_next c t = true <->
-    exists n e, t = Over n e /\ c <> Stop /\ broken e = false.
-Proof.
-  intros c [| n | n e]; simpl; split.
-  - intros H; discriminate H.
-  - intros (n' & e' & H & _); discriminate H.
-  - intros H; discriminate H.
-  - intros (n' & e' & H & _); discriminate H.
-  - intros H. exists n, e. split; [ reflexivity | ].
-    destruct c; simpl in H; [ | | discriminate H ];
-      (split; [ discriminate | destruct (broken e); [ discriminate H | reflexivity ] ]).
-  - intros (n' & e' & H & Hc & Hb). injection H as Hn He. subst.
-    destruct c; simpl; [ rewrite Hb; reflexivity | rewrite Hb; reflexivity | contradiction Hc; reflexivity ].
-Qed.
-
-(** C10: a campaign that ends keeps the number the next campaign opens
-    with, so a proposal made while it was played is for the campaign that
-    opens after it. *)
-Theorem an_end_keeps_the_next_number :
-  forall n e t', step (Playing n) (Finish e) = Some t' -> next_number t' = next_number (Playing n).
-Proof. intros n e t' H. simpl in H. injection H as <-. reflexivity. Qed.
 
 (** * Points *)
 

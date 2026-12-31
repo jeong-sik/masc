@@ -32,6 +32,7 @@ import {
   isPersonKeeper,
 } from './keeper-access'
 import { KeeperReadNotice, useKeeperRead } from './keeper-read'
+import { KeeperBoardAttentionCard } from './keeper-board-attention-card'
 import { KeeperForks } from './keeper-forks'
 import { KeeperNextTurnWords } from './keeper-next-turn-words'
 import { SandboxToolUsage } from './sandbox-tool-usage'
@@ -111,7 +112,7 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
     if (!canSandbox) return undefined
     const refresh = () => { void refreshSandbox() }
     const frames = subscribeObserverFrames(frame => {
-      if (extractObserverTopics(frame).includes('infra_sandboxes')) refresh()
+      if (extractObserverTopics(frame).includes('keeper_sandbox')) refresh()
     })
     const reconnect = subscribeObserverReconnect(refresh)
     const resync = subscribeObserverResync(refresh)
@@ -328,6 +329,7 @@ function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | '
 
   return html`
     <${Fragment}>
+      <${KeeperBoardAttentionCard} keeperName=${keeperName} ownership=${ownership} />
       <${KeeperNextTurnWords} keeperName=${keeperName} ownership=${ownership} />
 
       <!-- Tool Stats 24h Summary -->

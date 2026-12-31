@@ -1,0 +1,877 @@
+#!/usr/bin/env python3
+"""Uses apps through the mac-apps worker and compares what reached them with what the worker said.
+
+It puts up windows and moves the pointer for some minutes, so it runs on machines of GitHub: mode mac_apps of
+lane-addon-images.yml. What it saw goes into --out: report.json, every answer, every picture and what the apps wrote.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import functools
+import itertools
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import traceback
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import NamedTuple
+
+from stage import (
+    BLUE, GREEN, HERE, KEY_X, RED, Answer, Colour, Diary, Report, Row, Spot, Stage, Worker, build_apps, choose,
+    click, middle_of, place, pointer, press, put_pointer, put_up_cover, row_in, rows_in, step, type_by_hand, wait_for,
+    write,
+)
+
+Scenario = Callable[[Stage], None]
+ELECTRON = "electron@45.8.3"
+MIXED = "Rye & 호밀빵 👩‍🍳 é"
+
+PATIENCE_OF_MASC = 2.0
+"""So long after it has asked a worker to end, in seconds, it does not ask any more."""
+
+PATIENCE_WITH_AN_APP = 30.0
+"""Seconds for bringing the pointer to everything in one of its windows."""
+
+LET_GO = 60.0
+"""An app takes itself for the one in front for so many seconds after a run in it: Active.while_. The worker looks once
+in as long a time."""
+
+
+def behind(scenario: Scenario) -> Scenario:
+    """Whoever works in the app in front goes on working there."""
+
+    def stays(over: tuple[object, object, float | None]) -> bool:
+        _, layer, seconds = over
+        return layer == 0 and seconds is None
+
+    @functools.wraps(scenario)
+    def checked(s: Stage) -> None:
+        before = pointer()
+        scenario(s)
+        moves = s.cover.rows("came to the front", "went to the back")
+        s.expect(not moves, "the app in front stays there", moves)
+        s.expect(not s.cover.rows("input"), "it gets no input", s.cover.rows("input"))
+        # A system can put a window of the other app on top, and the worker sees to it after the step.
+        s.expect(wait_for(lambda: not any(map(stays, s.covers())), 1), "no window stays over it", s.covers())
+        if over := s.covers():
+            s.fact("what comes over it, and for so many seconds", over)
+        s.expect(pointer() == before, "the pointer stays where it is", (before, pointer()))
+
+    return checked
+
+
+def given_back(scenario: Scenario) -> Scenario:
+    """The app in front before is in front afterwards, and the pointer is where it was."""
+
+    @functools.wraps(scenario)
+    def checked(s: Stage) -> None:
+        before = pointer()
+        scenario(s)
+        s.expect(wait_for(s.cover.is_in_front, 5), "the app that was in front is there again", s.cover.rows())
+        moves = [float(str(row["at"])) for row in s.cover.rows("came to the front", "went to the back")]
+        s.fact("away for so many seconds", [round(back - gone, 2) for gone, back in zip(moves[::2], moves[1::2])])
+        s.expect(not s.cover.rows("input"), "it gets no input", s.cover.rows("input"))
+        s.expect(pointer() == before, "the pointer is back", (before, pointer()))
+
+    return checked
+
+
+@contextlib.contextmanager
+def keyboard(s: Stage, name: str) -> Iterator[None]:
+    """The Mac has this keyboard for a while."""
+    look = s.look()
+    s.went_well(s.run(click(look.number(f'button "{name}"'))))
+    s.expect(name in str(s.target.names("input source")), f"the keyboard is a {name} one", s.target.rows("input source"))
+    keys = subprocess.run([s.worker.program, "mac-apps-keyboard"], capture_output=True, text=True, check=False)
+    s.fact(f"its first keys: {name}", keys.stdout.split("\n")[:13])
+    s.target.forget()
+    try:
+        yield
+    finally:
+        s.run(click(look.number('button "American"')))
+
+
+def near(row: Row, x: float, y: float) -> bool:
+    return abs(float(str(row["x"])) - x) <= 1.5 and abs(float(str(row["y"])) - y) <= 1.5
+
+
+def ends_near(rows: list[Row], x: float, y: float) -> bool:
+    return bool(rows) and near(rows[-1], x, y)
+
+
+# -- Behind another app.
+
+
+@behind
+def a_window_tells_what_is_in_it(s: Stage) -> None:
+    look = s.look()
+    for called in ('text field "Name"', 'secure text field "Secret"', 'text area "Notes"', 'button "Save"',
+                   'button "Locked"', 'check box "Loud"', 'pop up button "Size"', 'slider "Volume"',
+                   'table row "Row 5"'):
+        s.expect(look.tells(called), f"it lists {called}")
+    s.expect(not look.tells('table row "Row 250"'), "and no row that is out of view")
+    locked = look.words.partition('button "Locked"')[2].partition("\n")[0]
+    s.expect("disabled" in locked, "Locked is disabled", locked)
+    mark = middle_of(look.pictures[0], RED)
+    s.expect(mark is not None, "the picture shows what is under another window")
+    if mark:
+        part = {"x": round(mark.x) - 40, "y": round(mark.y) - 30, "width": 80, "height": 60}
+        close = middle_of(s.look(region=part).pictures[0], RED)
+        s.expect(close is not None and close.x > 80, "a part is drawn larger", close)
+    s.fact("first look, next look", [round(look.seconds, 2), round(s.look().seconds, 2)])
+    s.fact("windows", round(s.worker.call("mac_windows", {}).seconds, 2))
+
+
+@behind
+def elements_are_pressed(s: Stage) -> None:
+    look = s.look()
+    ran = s.run(click(look.number('check box "Loud"')), click(look.number('button "Save"')),
+                step("waitForText", text="Saved"))
+    s.went_well(ran)
+    s.expect(s.target.names("pressed") == ["Loud", "Save"], "each is pressed once", s.target.rows("pressed"))
+    s.expect('check box "Loud"' in ran.words and '= "on"' in ran.words, "the answer tells what has changed", ran.words)
+    s.expect(s.run(click(look.number('button "Locked"'))).failure is not None, "a disabled one is refused")
+    s.went_well(s.run(step("fill", element=look.number('slider "Volume"'), text="70")))
+    turned = [row["to"] for row in s.target.rows("turned")]
+    s.expect(turned[-1:] == [70], "a slider goes where it is told", turned)
+    s.fact("three steps", round(ran.seconds, 2))
+
+
+@behind
+def what_lies_over_a_button_is_not_pressed_for_it(s: Stage) -> None:
+    look = s.look()
+    below, at = look.number('button "Below"'), look.place("Below")
+    # A single press is one that the app does to the button itself. Two go by the pointer.
+    refused = s.run(click(below, count=2))
+    s.expect('button "Above" lies over' in str(refused.failure), "it is said what lies there", refused.words)
+    s.expect(not s.target.rows("pressed"), "and nothing is pressed", s.target.rows("pressed"))
+    s.went_well(s.run(click(below), click(Spot(at.x - 28, at.y))))
+    s.expect(s.target.names("pressed") == ["Below"] * 2, "its app and a place where it shows both do", s.target.rows())
+
+
+@behind
+def whoever_approves_a_run_reads_what_it_presses(s: Stage) -> None:
+    look = s.look()
+    arguments: Row = {"window": s.window, "steps": [
+        click(look.number('button "Save"')), click(look.place("Loud")),
+        step("drag", **{"from": place(look.place("Save")), "to": place(look.number('table row "Row 5"'))})]}
+    began = time.monotonic()
+    told = s.worker.explain("mac_run", arguments)
+    s.fact("told after so many seconds", round(time.monotonic() - began, 3))
+    save, loud, drag = rows_in(row_in(told["arguments"])["steps"])
+    s.expect('button "Save"' in str(save["element"]), "an element by its name", save)
+    s.expect('check box "Loud"' in str(loud["y"]), "a place by what is there", loud)
+    s.expect("Save" in str(row_in(drag["from"])["y"]) and "Row 5" in str(row_in(drag["to"])["element"]),
+             "and both ends of a drag", drag)
+    s.expect("Target" in str(row_in(told["window"])["app"]), "in the window of its app", told["window"])
+    s.expect(s.worker.explain("mac_run", arguments) == told, "the same call reads the same", told)
+    s.expect(not s.target.rows("pressed", "down", "dragged"), "nothing of it is done", s.target.rows())
+
+
+@behind
+def texts_go_in_as_they_are(s: Stage) -> None:
+    look = s.look()
+    name, notes = look.number('text field "Name"'), look.number('text area "Notes"')
+    lines = f"{MIXED}\nsecond line"
+    s.went_well(s.run(step("fill", element=name, text=MIXED), step("fill", element=notes, text=lines),
+                      step("fill", element=look.number('secure text field "Secret"'), text="s3cret")))
+    s.expect(s.texts() == {"Name": MIXED, "Notes": lines, "Secret": "s3cret"}, "fill replaces what is there", s.texts())
+    s.went_well(s.run(click(notes), press("Meta+ArrowDown"), write(" 셋"), press("Backspace"), write("3")))
+    s.expect(s.texts().get("Notes") == f"{lines} 3", "keys go where the caret is", s.texts())
+    s.went_well(s.run(click(name), press("Meta+a"), write("Oat")))
+    s.expect(s.texts().get("Name") == "Oat", "Meta+a selects all of it", s.texts())
+
+
+@behind
+def the_pointer_reaches_a_canvas(s: Stage) -> None:
+    here, there = s.spot(100, 200), s.spot(200, 300)
+    s.went_well(s.run(click(here), click(there, count=2, modifiers=["Shift", "Meta"]), click(here, button="middle")))
+    downs = [(row["button"], row["clicks"], row["held"], near(row, 100, 200) or near(row, 200, 300))
+             for row in s.target.rows("down")]
+    both = ["Meta", "Shift"]
+    s.expect(downs == [("left", 1, [], True), ("left", 1, both, True), ("left", 2, both, True), ("middle", 1, [], True)],
+             "presses land where and how they were meant", s.target.rows("down"))
+    s.target.forget()
+    s.went_well(s.run(step("drag", **{"from": place(here), "to": place(there)})))
+    way = s.target.rows("down", "dragged", "up")
+    kinds = [row["what"] for row in way]
+    s.expect(kinds[:1] == ["down"] and kinds[-1:] == ["up"] and "dragged" in kinds and ends_near(way, 200, 300),
+             "a drag goes from one place to the other", way)
+    s.target.forget()
+    s.expect(s.run(step("hover", **place(here))).failure is not None, "a pointer that only rests there is refused")
+    s.went_well(s.run(step("scroll", **place(here), right=20, down=50)))
+    turned = s.target.rows("scrolled")
+    s.expect(len(turned) == 1 and (turned[0]["right"], turned[0]["down"]) == (20, 50), "a wheel turns as far", turned)
+
+
+@behind
+def keys_reach_what_takes_no_text(s: Stage) -> None:
+    s.went_well(s.run(click(s.spot(100, 200)), write("aB 한"), press("ArrowDown"), press("F5"), press("Shift+Tab")))
+    keys = [(row["text"], row["code"], row["held"]) for row in s.target.rows("key")]
+    s.expect([text for text, _, _ in keys[:4]] == ["a", "B", " ", "한"], "letters come as they are written", keys)
+    s.expect([code for _, code, _ in keys[4:]] == [125, 96, 48], "and keys by their number", keys)
+
+
+@behind
+def a_list_scrolls_and_opens(s: Stage) -> None:
+    look = s.look()
+    s.went_well(s.run(click(look.number('table row "Row 5"'), count=2)))
+    opened = [row["row"] for row in s.target.rows("opened")]
+    s.expect(opened == [5], "a double click opens the row", opened)
+    ran = s.run(step("scroll", **place(look.number('table "Rows"')), down=2000))
+    s.went_well(ran)
+    rows = [int(row) for row in re.findall(r'table row "Row (\d+)"', ran.words)]
+    s.expect(bool(rows) and min(rows) > 40, "what comes into view is told", ran.words)
+
+
+@behind
+def the_menu_bar_is_chosen_from(s: Stage) -> None:
+    bar = s.look(menu=[])
+    s.expect("Format" in bar.words and "Recent" in bar.words, "the bar is listed", bar.words)
+    s.went_well(s.run(choose("File", "Export..."), choose("Format", "Font", "Bold")))
+    s.expect(s.target.names("chosen") == ["Export…", "Bold"], "items are chosen by their titles", s.target.rows())
+    s.expect("checked" in s.look(menu=["Format", "Font"]).words, "a checked item is told")
+    s.target.forget()
+    s.went_well(s.run(choose("Recent", "Yesterday")))
+    s.expect(s.target.names("chosen") == ["Yesterday"], "also from a menu that is filled when it opens", s.target.rows())
+    s.target.forget()
+    s.went_well(s.run(press("Meta+e")))
+    s.expect(s.target.names("chosen") == ["Export…"], "a shortcut chooses, too", s.target.rows())
+
+
+@behind
+def what_has_no_target_finds_the_window(s: Stage) -> None:
+    """As the buttons of a tool bar and most of a menu bar do. An app in the back has no window for them."""
+    s.went_well(s.run(click(s.look().number('button "Stamp"')), choose("File", "Stamp"), press("Meta+t")))
+    by = [row["by"] for row in s.target.rows("stamped")]
+    s.expect(by == ["button", "menu", "menu"], "a button, a menu item and a shortcut work on it", by)
+
+
+@behind
+def pop_up_menus_open(s: Stage) -> None:
+    look = s.look()
+    s.expect(not look.tells('menu item "Large"'), "a closed one lists no items", look.words)
+    ran = s.run(choose("Large", element=look.number('pop up button "Size"')))
+    s.went_well(ran)
+    s.expect(s.target.names("sized") == ["Large"], "a pop up button takes the choice", s.target.rows("sized"))
+    s.fact("a pop up button takes", round(ran.seconds, 2))
+    subprocess.run(["pbcopy"], input=b"pasted", check=True)
+    s.went_well(s.run(choose("Paste", element=look.number('text area "Notes"'))))
+    s.expect("pasted" in str(s.texts().get("Notes")), "so does the menu of a right click", s.texts())
+    s.target.forget()
+    opened = s.run(click(s.spot(100, 200), button="right"))
+    s.went_well(opened)
+    # The menu is still open when the next run begins.
+    s.went_well(s.run(click(opened.number('menu item "Paint"'))))
+    s.expect(s.target.names("chosen") == ["Paint"], "and one that a canvas opens", s.target.rows())
+
+
+@behind
+def a_combo_box_is_filled_in_and_chosen_from(s: Stage) -> None:
+    look = s.look()
+    box = look.number('combo box "Choices"')
+    ran = s.run(step("fill", element=box, text="Oat"))
+    s.went_well(ran)
+    s.expect('= "Oat"' in ran.words, "it holds what it was given", ran.words)
+    at = re.search(rf"\[{box}\] .*? at (\d+),(\d+)", look.words)
+    if at:
+        opened = s.run(click(Spot(int(at[1]) + 88, int(at[2]))))
+        s.fact("its list", [opened.failure, opened.doubts, opened.words])
+        s.went_well(s.run(click(opened.holding("Spelt"))))
+        now = s.look().words
+        s.expect(f'[{box}] combo box "Choices"' in now and '= "Spelt"' in now, "a choice from its list is taken", now)
+
+
+@behind
+def sheets_and_popovers_belong_to_their_window(s: Stage) -> None:
+    look = s.look()
+
+    def press_as_drawn(ran: Answer, colour: Colour, right: float, down: float) -> None:
+        """A button, by where the picture has the patch of colour that is so far from it."""
+        patch = middle_of(ran.pictures[-1], colour)
+        s.expect(patch is not None, "the picture has it", ran.pictures)
+        if patch:
+            s.went_well(s.run(click(Spot(patch.x + right, patch.y + down))))
+
+    ran = s.run(click(look.number('button "Sheet…"')))
+    s.went_well(s.run(step("fill", element=ran.number('text field "Reason"'), text=MIXED)))
+    press_as_drawn(ran, GREEN, 220, 5)
+    s.expect([row["holds"] for row in s.target.rows("text")][-1:] == [MIXED] and "Send" in s.target.names("pressed"),
+             "a sheet is filled in and sent", s.target.rows())
+    ran = s.run(click(look.number('button "Popover…"')))
+    press_as_drawn(ran, BLUE, 30, -40)
+    s.went_well(s.run(click(ran.number('button "Inside"'))))
+    pressed = s.target.names("pressed")
+    s.expect(pressed[-2:] == ["Inside"] * 2, "what is in a popover is pressed", pressed)
+
+
+@behind
+def a_run_goes_on_in_another_window(s: Stage) -> None:
+    look = s.look()
+    ran = s.run(click(look.number('button "Second…"')), step("waitForWindow"))
+    s.went_well(ran)
+    second = s.worker.look(ran.window)
+    s.expect(second.window != s.window and second.tells('text field "Detail"'), "it ends in the new one", ran.words)
+    detail, name = second.number('text field "Detail"'), look.number('text field "Name"')
+    s.went_well(s.worker.run(second.window, click(detail), write("two")))
+    s.went_well(s.run(click(name), write("one")))
+    s.went_well(s.worker.run(second.window, click(detail), write(" and more")))
+    s.expect(s.texts() == {"Name": "one", "Detail": "two and more"}, "each window gets its own text", s.texts())
+
+
+@behind
+def a_closed_window_is_gone_until_it_opens_again(s: Stage) -> None:
+    open_it = [click(s.look().number('button "Second…"')), step("waitForWindow")]
+    first = s.run(*open_it)
+    s.went_well(first)
+    s.went_well(s.worker.run(first.window, click(first.number("close button"))))
+    gone = s.worker.look(first.window)
+    s.expect(gone.failure is not None, "it is not there", gone.words)
+    named = f'{first.window} "Details"'
+    listed = s.worker.call("mac_windows", {})
+    s.expect(named not in listed.words, "and not among the windows", listed.words)
+    again = s.run(*open_it)
+    s.went_well(again)
+    s.expect(again.window == first.window, "the app shows the one that it kept", (first.window, again.window))
+
+
+@behind
+def tabs_of_a_window_take_turns(s: Stage) -> None:
+    ran = s.run(click(s.look().number('button "Tab…"')), step("waitForWindow"))
+    s.went_well(ran)
+    s.expect(ran.window != s.window and "Other" in ran.words, "a run goes on in the new tab", ran.words)
+    behind_it = s.look()
+    s.expect(behind_it.failure is not None, "the one behind it cannot be used", behind_it.words)
+    back = s.worker.run(ran.window, click(ran.named("Things")))
+    s.went_well(back)
+    s.expect(back.window == s.window, "a press on its tab brings it back", back.words)
+
+
+@given_back
+def an_app_that_comes_up_by_itself_goes_back(s: Stage) -> None:
+    s.went_well(s.run(click(s.look().number('button "Front"'))))
+    s.expect(s.target.names("pressed") == ["Front"], "it is pressed", s.target.rows("pressed"))
+
+
+@given_back
+def a_question_that_stops_the_app_is_answered(s: Stage) -> None:
+    ran = s.run(click(s.look().number('button "Ask…"')), step("waitForWindow"))
+    s.fact("the question", round(ran.seconds, 2))
+    s.went_well(ran)
+    s.went_well(s.worker.run(ran.window, click(ran.number('button "Throw away"'))))
+    s.expect(s.target.names("answered") == ["Throw away"], "it is answered", s.target.rows())
+
+
+@behind
+def what_never_rests_is_named(s: Stage) -> None:
+    ran = s.run(click(s.look().number('button "Spin"')), step("waitForQuiet"))
+    s.went_well(ran)
+    s.expect(len(ran.doubts) == 1, "it says what still moves", ran.words)
+    s.fact("what moves", ran.doubts)
+
+
+def a_window_in_the_dock(s: Stage) -> None:
+    look = s.look()
+    ran = s.run(click(look.number("minimize button")))
+    s.fact("the run that puts it there", [ran.failure, ran.words[-400:]])
+    time.sleep(1)
+    away = s.look()
+    s.expect(away.failure is None, "it is still a window of the app", away.words)
+    s.fact("a look at it", [away.failure, len(away.pictures), away.words[:300]])
+    s.fact("a press in it", s.run(click(look.number('button "Save"'))).failure)
+    s.fact("it is pressed", s.target.names("pressed"))
+    s.target.forget()
+    s.went_well(s.run(click(look.number('button "Save"')), front=True))
+    s.expect(s.target.names("pressed") == ["Save"], "front brings it up", s.target.rows())
+
+
+def keys_by_hand_go_to_the_app_in_front(s: Stage) -> None:
+    """Somebody goes on typing there while a run types in another app."""
+    look = s.look()
+    name, canvas = look.number('text field "Name"'), s.spot(100, 200)
+    steps = [click(name), write("one"), click(canvas), press("a"), choose("Format", "Font", "Bold"), click(name),
+             press("Meta+a"), write("two")]
+    call = s.worker.begin("mac_run", {"window": s.window, "steps": steps}, "ada")
+    by_hand = 25
+    for _ in range(by_hand):
+        type_by_hand(KEY_X)
+        time.sleep(0.1)
+    s.went_well(s.worker.finish(call))
+    came = [row["what"] for row in s.cover.rows("input", "went to the back", "came to the front")]
+    s.expect(came == ["input"] * by_hand, "it gets each key and stays there", came)
+    s.fact("what comes over it, and for so many seconds", s.covers())
+    s.expect(s.texts() == {"Name": "two"} and [row["text"] for row in s.target.rows("key")] == ["a"],
+             "the other app gets only what the run sends", s.target.rows("text", "key"))
+
+
+@behind
+def an_app_hears_when_nobody_uses_it_any_more(s: Stage) -> None:
+    s.went_well(s.run(click(s.look().number('check box "Loud"'))))
+    began = time.monotonic()
+    s.expect(bool(s.target.rows("came to the front")), "it takes itself for the app in front", s.target.rows())
+    s.expect(wait_for(lambda: bool(s.target.rows("went to the back")), 2 * LET_GO + 10), "and after a while not any more")
+    seconds = time.monotonic() - began
+    s.expect(seconds > LET_GO - 10, "which is time enough for the next run", seconds)
+
+
+# -- As if by hand.
+
+
+@given_back
+def a_run_in_front_does_it_by_hand(s: Stage) -> None:
+    here, there = s.spot(100, 200), s.spot(200, 300)
+    look = s.look()
+    # The app takes itself for the one in front already, and has to come there all the same.
+    s.went_well(s.run(click(look.number('check box "Loud"'))))
+    s.target.forget()
+    ran = s.run(click(here), click(there, count=2), step("drag", **{"from": place(here), "to": place(there)}),
+                step("hover", **place(s.spot(50, 400))), step("scroll", **place(here), down=40), press("a"),
+                click(look.number('button "Save"')), front=True)
+    s.went_well(ran)
+    downs = [(row["button"], row["clicks"]) for row in s.target.rows("down")]
+    s.expect(downs == [("left", 1), ("left", 1), ("left", 2), ("left", 1)], "presses arrive", s.target.rows("down"))
+    all_that_came = s.target.rows()
+    s.expect(ends_near(s.target.rows("up"), 200, 300) and bool(s.target.rows("dragged")), "a drag arrives", all_that_came)
+    s.expect(any(near(row, 50, 400) for row in s.target.rows("moved")), "the pointer rests there", s.target.rows("moved"))
+    s.expect(bool(s.target.rows("scrolled")) and bool(s.target.rows("key")), "the wheel and keys arrive", all_that_came)
+    s.expect(s.target.names("pressed") == ["Save"], "a button is pressed", s.target.rows("pressed"))
+    s.fact("seven steps", round(ran.seconds, 2))
+    refused = s.run(click(s.spot(220, 530)), front=True)
+    s.expect("covers this place" in str(refused.failure), "a place under another app is not pressed", refused.failure)
+    refused = s.run(click(look.number('button "Below"')), front=True)
+    s.expect("lies over" in str(refused.failure), "nor a button under another one", refused.failure)
+    s.expect(s.target.names("pressed") == ["Save"], "and neither of the two is", s.target.rows("pressed"))
+
+
+def hover_over_all(s: Stage, name: str, window: int) -> list[str]:
+    """Brings the pointer to all that a look at this window has, and gives why it did not come to some of it."""
+    look = s.worker.look(window)
+    numbers = [int(number) for number in re.findall(r"\[(\d+)\][^\n]* at \d+,\d+", look.words)]
+    left, others, failures = numbers, list[str](), list[str]()
+    until = time.monotonic() + PATIENCE_WITH_AN_APP
+    while left and time.monotonic() < until:
+        ran = s.worker.run(window, *(step("hover", element=number) for number in left[:40]), front=True)
+        came = [str(row["said"]) for row in rows_in(ran.record.get("completed"))]
+        others += [said for said in came if ", on " in said]
+        if ran.failure is not None:
+            failures.append(ran.failure)
+        left = left[len(came) + (ran.failure is not None):]
+    s.fact(f"{name}: elements, and those that nobody tried", [len(numbers), len(left)])
+    s.fact(f"{name}: something else is told to be there", others)
+    s.fact(f"{name}: the pointer does not come to", failures)
+    return failures
+
+
+@given_back
+def the_pointer_comes_to_what_is_listed(s: Stage) -> None:
+    failures = hover_over_all(s, "Target", s.window)
+    s.expect(any('middle of button "Below"' in why for why in failures), "Below is under Above", failures)
+    s.expect(not any(f'button "{name}"' in why for name in ("Save", "Spin", "Stamp") for why in failures),
+             "the others are where they are", failures)
+    for app, file in (("Calculator", None), ("System Settings", None), ("Finder", "/Applications"), ("Safari", None)):
+        ran = s.worker.run(None, step("open", app=app, **({} if file is None else {"file": file})), step("waitForQuiet"))
+        s.went_well(ran)
+        if ran.failure is None:
+            hover_over_all(s, app, ran.window)
+
+
+@given_back
+def what_is_beyond_the_screen_is_pressed_or_refused(s: Stage) -> None:
+    ran = s.run(click(s.look().number('button "Edge…"')), step("waitForWindow"))
+    s.went_well(ran)
+    s.fact("where it is", s.target.rows("edge"))
+    far = click(ran.number('button "Far"'))
+    by_hand = s.worker.run(ran.window, far, front=True)
+    came = s.target.names("pressed")
+    s.expect(came == ([] if by_hand.failure else ["Far"]), "the answer says which", [came, by_hand.words])
+    s.fact("by hand", by_hand.failure)
+    s.target.forget()
+    s.went_well(s.worker.run(ran.window, far))
+    s.expect(s.target.names("pressed") == ["Far"], "the app presses it in the back", s.target.rows("pressed"))
+
+
+def texts_and_shortcuts(s: Stage, *, front: bool) -> None:
+    """Letters are what they are on every keyboard, and a shortcut goes by its letter."""
+    look = s.look()
+    s.went_well(s.run(click(look.number('text area "Notes"')), press("Meta+a"), write("aqz gks 1! 한"), press("Meta+e"),
+                      front=front))
+    s.expect(s.texts() == {"Notes": "aqz gks 1! 한"}, "in a text", s.target.rows("text"))
+    s.expect(s.target.names("chosen") == ["Export…"], "in a shortcut", s.target.rows("chosen"))
+    s.went_well(s.run(click(s.spot(100, 200)), write("gk1"), front=front))
+    keys = [row["text"] for row in s.target.rows("key")]
+    s.expect(keys == ["g", "k", "1"], "and key by key", keys)
+
+
+@behind
+def a_french_keyboard_changes_nothing(s: Stage) -> None:
+    with keyboard(s, "French"):
+        texts_and_shortcuts(s, front=False)
+
+
+@behind
+def a_korean_keyboard_changes_nothing(s: Stage) -> None:
+    with keyboard(s, "Korean"):
+        texts_and_shortcuts(s, front=False)
+
+
+@given_back
+def nor_does_it_in_front(s: Stage) -> None:
+    with keyboard(s, "Korean"):
+        texts_and_shortcuts(s, front=True)
+
+
+@given_back
+def a_run_that_is_called_off_lets_go(s: Stage) -> None:
+    here, there = s.spot(100, 200), s.spot(200, 300)
+    drags = [step("drag", **{"from": place(here), "to": place(there)}) for _ in range(40)]
+    s.worker.begin("mac_run", {"window": s.window, "front": True, "steps": drags}, "ada")
+    wait_for(lambda: len(s.target.rows("down")) >= 2)
+    began = time.monotonic()
+    s.worker.process.send_signal(signal.SIGTERM)
+    code = s.worker.process.wait(timeout=10)
+    seconds = time.monotonic() - began
+    s.expect(seconds < PATIENCE_OF_MASC, "the worker ends before masc would make it", seconds)
+    s.fact("the worker ends with", [code, round(seconds, 2)])
+    time.sleep(0.5)
+    downs, ups = len(s.target.rows("down")), len(s.target.rows("up"))
+    s.expect(0 < downs == ups < len(drags), "no button stays down", (downs, ups))
+    s.worker = Worker(s.worker.program, s.worker.out)
+
+
+# -- Several Keepers.
+
+
+@behind
+def keepers_take_turns_in_an_app(s: Stage) -> None:
+    def steps(look: Answer, text: str) -> list[Row]:
+        name = look.number('text field "Name"')
+        return [step("fill", element=name, text=text), step("waitForTimeout", milliseconds=600),
+                click(look.number('button "Save"'))]
+
+    looks = {keeper: s.worker.call("mac_look", {"window": s.window}, keeper) for keeper in ("ada", "bob")}
+    began = [s.worker.begin("mac_run", {"window": s.window, "steps": steps(look, keeper)}, keeper)
+             for keeper, look in looks.items()]
+    for call in began:
+        s.went_well(s.worker.finish(call))
+    came = [row.get("holds") or row["name"] for row in s.target.rows("text", "pressed")]
+    order = [name for name, _ in itertools.groupby(came)]
+    s.expect(order in (["ada", "Save", "bob", "Save"], ["bob", "Save", "ada", "Save"]), "one after the other", order)
+
+
+# -- Apps that others made.
+
+
+@behind
+def text_edit_saves_a_file(s: Stage) -> None:
+    file = s.worker.out / "bread.txt"
+    file.write_text("Rye\n")
+    # Otherwise TextEdit guesses, and asks when it saves a letter that its guess does not have.
+    subprocess.run(["xattr", "-w", "com.apple.TextEncoding", "utf-8;134217984", file], check=True)
+    ran = s.worker.run(None, step("open", app="TextEdit", file=str(file)), step("waitForQuiet"))
+    s.went_well(ran)
+    area = ran.number("text area")
+    ran = s.worker.run(ran.window, click(area), press("Meta+ArrowDown"), write(MIXED), press("Meta+s"))
+    s.went_well(ran)
+    s.expect(wait_for(lambda: file.read_text() == f"Rye\n{MIXED}", 3), "the shortcut saves it", file.read_text())
+    s.went_well(s.worker.run(ran.window, write(" and oats"), choose("File", "Save")))
+    s.expect(wait_for(lambda: file.read_text() == f"Rye\n{MIXED} and oats", 3), "so does the menu", file.read_text())
+
+
+@behind
+def files_of_one_name_are_told_apart(s: Stage) -> None:
+    def opened(file: Path) -> Answer:
+        ran = s.worker.run(None, step("open", app="TextEdit", file=str(file)))
+        s.went_well(ran)
+        return ran
+
+    files = [s.worker.out / folder / "same.txt" for folder in ("rye", "oat")]
+    for file in files:
+        file.parent.mkdir()
+        file.write_text(f"{file.parent.name}\n")
+    rye, oat = map(opened, files)
+    s.expect('= "rye' in rye.words and '= "oat' in oat.words, "each comes with its own text", [rye.words, oat.words])
+    s.expect(rye.window != oat.window and opened(files[0]).window == rye.window, "and again when it is open already")
+    s.fact("what TextEdit does not say", [rye.doubts, oat.doubts])
+
+
+@behind
+def a_calculator_calculates(s: Stage) -> None:
+    ran = s.worker.run(None, step("open", app="Calculator"), step("waitForQuiet"))
+    s.went_well(ran)
+    s.fact("what it lists", ran.words)
+    keys = [press(key) for key in ("7", "*", "6", "Enter")]
+    s.went_well(s.worker.run(ran.window, *keys, step("waitForText", text="42")))
+
+
+@behind
+def apps_of_macos_are_seen(s: Stage) -> None:
+    for app, file in (("System Settings", None), ("Finder", "/Applications"), ("Safari", None)):
+        more = {} if file is None else {"file": file}
+        ran = s.worker.run(None, step("open", app=app, **more), step("waitForQuiet"))
+        s.went_well(ran)
+        s.fact(app, [ran.doubts, round(ran.seconds, 2), ran.words])
+        if ran.failure is None:
+            look = s.worker.look(ran.window)
+            s.fact(f"{app}, a look", [round(look.seconds, 2), look.words.count("\n"), len(look.pictures)])
+
+
+@behind
+def a_file_is_chosen_by_its_name(s: Stage) -> None:
+    """The name of a file looks like a field. A press on it chooses the file, and the next key is for the list."""
+    folder = s.worker.out / "breads"
+    folder.mkdir()
+    for bread in ("oat", "rye"):
+        (folder / f"{bread}.txt").write_text(bread)
+    ran = s.worker.run(None, step("open", app="Finder", file=str(folder)), step("waitForQuiet"))
+    s.went_well(ran)
+    for bread, view, column in (("oat", "as List", 240), ("rye", "as Columns", None)):
+        s.went_well(s.worker.run(ran.window, choose("View", view), step("waitForQuiet")))
+        look = s.worker.look(ran.window)
+        s.fact(view, look.words)
+        at = look.place(f"{bread}.txt")
+        chosen = s.worker.run(ran.window, click(Spot(column or at.x, at.y)), press("Meta+d"))
+        s.went_well(chosen)
+        s.fact(f"{view}, what a click says", chosen.words)
+        s.expect(wait_for((folder / f"{bread} copy.txt").exists, 5), f"{view}: the file is copied", os.listdir(folder))
+    s.expect({"oat.txt", "rye.txt"} <= set(os.listdir(folder)), "every file has its name", os.listdir(folder))
+
+
+# -- Web pages in an app.
+
+
+class Way(NamedTuple):
+    what: str
+    steps: list[Row]
+    told: str
+    """What the page says afterwards of the last thing that has reached it: a pattern."""
+    is_refused: bool = False
+    """The page does not say so then."""
+
+
+def text_ways(look: Answer) -> list[Way]:
+    message, draft, everything = look.named("Message"), look.named("Draft"), press("Meta+a")
+    return [
+        Way("fills a field", [step("fill", element=message, text=MIXED)], f"text Message {re.escape(MIXED)}"),
+        Way("fills a rich text", [step("fill", element=draft, text=MIXED)], f"text Draft {re.escape(MIXED)}"),
+        Way("fills it again, with two lines", [step("fill", element=draft, text="Rye\n귀리")], "text Draft Rye / 귀리"),
+        Way("types over a field", [click(message), everything, write("Oat 귀리")], "text Message Oat 귀리"),
+        Way("types over a rich text", [click(draft), everything, write("Oat 귀리")], "text Draft Oat 귀리"),
+        Way("empties a rich text", [step("fill", element=draft, text="")], "text Draft[ /]*"),
+        Way("empties a field", [step("fill", element=message, text="")], "text Message ?"),
+    ]
+
+
+def pointer_ways(s: Stage, name: str, look: Answer, *, rests: bool) -> list[Way]:
+    # Some systems of GitHub leave the page out of a picture of Safari. The mark is as far from the first field in all.
+    drawn = middle_of(look.pictures[0], RED) if look.pictures else None
+    s.fact(f"{name}: the picture shows the page", drawn)
+    field = look.place("Message")
+    mark = drawn or Spot(field.x + 256, field.y + 62)
+    ways = [
+        Way("presses a button by its number", [click(look.number('button "Send"'))], "pressed Send"),
+        Way("leaves alone what lies over another button", [click(look.number('button "Below"'), count=2)], "pressed .*",
+            is_refused=True),
+        Way("clicks a canvas", [click(mark)], r"mouseup 5\d 7\d 1"),
+        Way("double clicks a canvas", [click(mark, count=2)], r"dblclick 5\d 7\d 2"),
+        Way("turns the wheel down", [step("scroll", **place(mark), down=300)], "scrolled 300", is_refused=rests),
+    ]
+    # Nothing is left of a wheel that was refused, so the page goes on from its top when it shows again.
+    return ways if rests else [*ways, Way("turns the wheel up", [step("scroll", **place(mark), down=-300)], "scrolled 0")]
+
+
+def use_a_page(s: Stage, name: str, window: int, ways: list[Way], *, front: bool = False) -> None:
+    for way in ways:
+        ran = s.worker.run(window, *way.steps, front=front)
+        said = re.search(r'"last: ([^"]*)"', ran.words)
+        last = said[1] if said else ran.words[-500:]
+        is_told = re.fullmatch(way.told, last) is not None
+        is_done = ran.failure is None and not ran.doubts and is_told
+        s.expect(ran.failure is not None and not is_told if way.is_refused else is_done, f"{name}: {way.what}",
+                 [ran.failure, ran.doubts, last])
+
+
+def rests(s: Stage, name: str, window: int) -> bool:
+    """Whether a page of Chromium does. It says so itself, and the worker has to say that its picture can be old."""
+    time.sleep(2)  # The page waits for a second before it does.
+    says_so = "The page rests" in s.worker.look(window).words
+    picture = s.worker.run(window, step("screenshot"))
+    s.expect(bool(picture.doubts) or not says_so, f"{name}: a page at rest is known to be", [says_so, picture.doubts])
+    return says_so
+
+
+def use_a_page_in_every_way(s: Stage, name: str, window: int, *, of_chromium: bool) -> list[bool]:
+    """Whether the page was at rest each time. Only a page that is does not scroll."""
+    look = s.worker.look(window)
+    s.expect(look.tells('button "Send"'), f"{name}: the first look has what is in the page", look.words)
+    at_rest = []
+    # The app that was in front comes back over the window, so the page can be at rest the second time, too.
+    for where in ("in the back", "in front", "behind the other app") if of_chromium else ("in the back", "in front"):
+        called, front = f"{name}, {where}", where == "in front"
+        at_rest.append(of_chromium and not front and rests(s, called, window))
+        ways = pointer_ways(s, called, look, rests=at_rest[-1]) + text_ways(look)
+        use_a_page(s, called, window, ways, front=front)
+    s.fact(f"{name}: the page was at rest", at_rest)
+    with keyboard(s, "Korean"):
+        for front in (False, True):
+            called = f"{name} with a Korean keyboard, {'in front' if front else 'in the back'}"
+            use_a_page(s, called, window, text_ways(look), front=front)
+    return at_rest
+
+
+@contextlib.contextmanager
+def electron(s: Stage) -> Iterator[Diary]:
+    """An app with the page, in a window that it has just shown."""
+    diary = Diary(s.worker.out / f"{s.report.scenario} - electron.jsonl")
+    env = {**os.environ, "DIARY": str(diary.path)}
+    app = subprocess.Popen(["npx", "--yes", ELECTRON, str(HERE / "electron")], env=env, start_new_session=True)
+    try:
+        s.expect(wait_for(lambda: bool(diary.rows("shown")), 180), "it starts")
+        yield diary
+        s.fact("what has reached it", diary.rows())
+    finally:
+        os.killpg(app.pid, signal.SIGTERM)
+
+
+def shown_over_the_app_in_front(s: Stage) -> Answer:
+    """What a look at the window with the page has. The app is asked for its page while it shows."""
+    look = s.worker.call("mac_look", {"app": "Electron"})
+    put_up_cover(s.cover)
+    s.went_well(s.worker.run(look.window, click(look.number('button "Show"'))))
+    return look
+
+
+def an_electron_app_is_used(s: Stage) -> None:
+    with electron(s):
+        at_rest = use_a_page_in_every_way(s, "Electron", shown_over_the_app_in_front(s).window, of_chromium=True)
+        s.expect(at_rest[-1], "the page rests under another app", at_rest)
+
+
+def a_window_of_the_same_app_lies_over_the_page(s: Stage) -> None:
+    with electron(s):
+        look = shown_over_the_app_in_front(s)
+        for size in ("as large", "larger"):
+            s.went_well(s.worker.run(look.window, click(look.number('button "Cover"'))))
+            s.fact(f"the page rests under one that is {size}", rests(s, f"under one that is {size}", look.window))
+        use_a_page(s, "under a larger one", look.window, text_ways(look))
+
+
+def a_page_that_is_covered_from_the_start_comes_in_front(s: Stage) -> None:
+    with electron(s) as diary:
+        put_up_cover(s.cover)
+        s.expect(wait_for(lambda: bool(diary.rows("rests")), 5), "the page rests", diary.rows())
+        look = s.worker.call("mac_look", {"app": "Electron"})
+        s.fact("the first look has the page", look.tells('button "Send"'))
+        s.fact("the first look", look.words)
+        ran = s.worker.run(look.window, step("waitForText", text="last: started"), front=True)
+        s.went_well(ran)
+        s.fact("in front the page comes after", round(ran.seconds, 2))
+        s.expect(wait_for(lambda: diary.rows("rests", "draws")[-1]["what"] == "rests", 5), "it rests again", diary.rows())
+        look = s.worker.look(look.window)
+        s.expect(look.tells('button "Send"'), "it is still told of", look.words)
+        use_a_page(s, "covered again", look.window, text_ways(look))
+
+
+def browsers_are_used(s: Stage) -> None:
+    fields = {"Safari": "smart search field", "Google Chrome": "Address and search bar"}
+    # Otherwise Chrome begins with questions to whoever has just got it, and macOS with one before it starts.
+    begun = Path.home() / "Library/Application Support/Google/Chrome/First Run"
+    begun.parent.mkdir(parents=True, exist_ok=True)
+    begun.touch()
+    chrome = "/Applications/Google Chrome.app"
+    asked_for = subprocess.run(["xattr", "-p", "com.apple.quarantine", chrome], capture_output=True, text=True, check=False)
+    s.fact("Chrome is asked for", asked_for.stdout)
+    subprocess.run(["xattr", "-dr", "com.apple.quarantine", chrome], check=False)
+    # At its first start it puts a tab with what is new over the one that it was asked for.
+    s.went_well(s.worker.run(None, step("open", app="Google Chrome"), step("waitForQuiet")))
+    # Chrome opens a window of almost the size of the screen. macOS does not take that for covered by one as large as the
+    # screen, so its page goes on in the back.
+    for app, field in fields.items():
+        ran = s.worker.run(None, step("open", app=app, file=str(HERE / "electron" / "page.html")),
+                           step("waitForWindow", title="Chat"),
+                           step("waitForText", text="last: started", milliseconds=10_000))
+        s.fact(app, [ran.doubts, round(ran.seconds, 2), ran.failure, ran.words[:600]])
+        s.went_well(ran)
+        if ran.failure is None:
+            use_a_page_in_every_way(s, app, ran.window, of_chromium=app == "Google Chrome")
+            failures = hover_over_all(s, app, ran.window)
+            s.expect(all('middle of button "Below"' in why for why in failures),
+                     f"{app}: nothing but Below is out of reach", failures)
+            address = s.worker.look(ran.window).number(f'text field "{field}"')
+            typed = s.worker.run(ran.window, click(address), write("rye"), front=True)
+            s.expect(typed.failure is None and re.search(rf'text field "{field}"[^\n]* = "rye', typed.words) is not None,
+                     f"{app}: an address is typed in by hand", typed.words)
+        if ran.failure is None and app == "Google Chrome":
+            # A group without a name lies over its tabs.
+            s.went_well(s.worker.run(ran.window, press("Meta+t"), step("waitForQuiet"), front=True))
+            back = s.worker.run(ran.window, click(s.worker.look(ran.window).number('tab button "Chat')), front=True)
+            s.expect(f'window {ran.window} "Chat"' in back.words, f"{app}: a tab comes up when it is pressed", back.words)
+
+
+SCENARIOS: tuple[Scenario, ...] = (
+    a_window_tells_what_is_in_it, elements_are_pressed, what_lies_over_a_button_is_not_pressed_for_it,
+    whoever_approves_a_run_reads_what_it_presses,
+    texts_go_in_as_they_are, the_pointer_reaches_a_canvas, keys_reach_what_takes_no_text, a_list_scrolls_and_opens,
+    the_menu_bar_is_chosen_from,
+    what_has_no_target_finds_the_window, pop_up_menus_open, a_combo_box_is_filled_in_and_chosen_from,
+    sheets_and_popovers_belong_to_their_window, a_run_goes_on_in_another_window,
+    a_closed_window_is_gone_until_it_opens_again, tabs_of_a_window_take_turns, an_app_that_comes_up_by_itself_goes_back,
+    a_question_that_stops_the_app_is_answered, what_never_rests_is_named, a_window_in_the_dock,
+    keys_by_hand_go_to_the_app_in_front, an_app_hears_when_nobody_uses_it_any_more, a_run_in_front_does_it_by_hand,
+    the_pointer_comes_to_what_is_listed,
+    what_is_beyond_the_screen_is_pressed_or_refused, a_french_keyboard_changes_nothing,
+    a_korean_keyboard_changes_nothing, nor_does_it_in_front, keepers_take_turns_in_an_app,
+    a_run_that_is_called_off_lets_go, text_edit_saves_a_file, files_of_one_name_are_told_apart, a_calculator_calculates,
+    apps_of_macos_are_seen, a_file_is_chosen_by_its_name, an_electron_app_is_used,
+    a_window_of_the_same_app_lies_over_the_page, a_page_that_is_covered_from_the_start_comes_in_front,
+    browsers_are_used,
+)
+
+
+def main() -> None:
+    options = argparse.ArgumentParser(description=__doc__)
+    options.add_argument("--worker", type=Path, required=True, help="masc-addon-worker")
+    options.add_argument("--out", type=Path, required=True)
+    options.add_argument("only", nargs="*", help="names of scenarios")
+    given = options.parse_args()
+    out: Path = given.out.resolve()
+    apps, answers = out / "apps", out / "answers"
+    build_apps(apps)
+    answers.mkdir()
+    report = Report(out)
+    cover = Diary(apps / "Cover.jsonl")
+    worker = Worker(given.worker.resolve(), answers)
+    stage = Stage(worker, report, Diary(apps / "Target.jsonl"), cover)
+    print(json.dumps(worker.tool("lane_observe", {"binding": {"sources": []}, "sources": []}), ensure_ascii=False))
+    put_up_cover(cover)
+    put_pointer(Spot(300, 300))
+    for scenario in SCENARIOS:
+        if given.only and scenario.__name__ not in given.only:
+            continue
+        report.scenario = scenario.__name__.replace("_", " ")
+        before = len(report.failed)
+        print(f"== {report.scenario}", flush=True)
+        try:
+            stage.begin()
+            scenario(stage)
+        except Exception:  # noqa: BLE001  The next scenario begins anew.
+            report.expect(False, "it comes to its end", traceback.format_exc())
+        if len(report.failed) > before:
+            stage.tell_all()
+        if stage.target.path.exists():
+            shutil.copy(stage.target.path, answers / f"{scenario.__name__}.jsonl")
+    stage.worker.end()
+    report.write()
+    print(f"\n{len(report.failed)} were not as expected" + "".join(f"\n  {what}" for what in report.failed))
+    sys.exit(1 if report.failed else 0)
+
+
+if __name__ == "__main__":
+    main()

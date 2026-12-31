@@ -449,7 +449,9 @@ let create ~occurrence_for ~origin ~registry ~late_approvals ~publish ~redact_te
              ; because = Outside.because review }
            in
            match Outside.answerer review with
-           | Outside_text_laws.Asks_judge ->
+           | Outside_text_laws.Asks_judge when Outside.is_every_call review ->
+             on_review ~live:None review
+           | Asks_judge ->
              (* A separate ordinary question still takes precedence. *)
              (match ordinary () with
               | Continue -> on_review ~live:None review

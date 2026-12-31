@@ -61,6 +61,7 @@ type keeper_profile_defaults =
   attached_tool_loading :
     Keeper_types_profile_defaults.attached_tool_loading option;
   tool_allow : string list option;
+  mac_apps : bool option;
   tool_deny : string list;
   mcp_servers : Runtime_external_mcp_server.t list;
   meter : bool option;

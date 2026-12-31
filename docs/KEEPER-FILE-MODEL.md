@@ -59,6 +59,7 @@ Current `[keeper]` fields:
 - `tools.native`
 - `tools.masc_enabled`
 - `tools.attached_allow`
+- `tools.mac_apps`
 - `tools.deny`
 - `tools.mcp_servers.<name>`
 - `skills.names`

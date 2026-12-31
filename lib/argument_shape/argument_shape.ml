@@ -112,10 +112,11 @@ let many ?(least = 0) ?most shape =
          | Some n when List.compare_length_with items n > 0 ->
            Error (Printf.sprintf "%s must hold at most %d" name n)
          | None | Some _ ->
+           let one at item = shape.read (Printf.sprintf "%s #%d" name (at + 1)) item in
            List.fold_right (fun item rest ->
+               let* item = item in
                let* rest = rest in
-               let* item = shape.read name item in
-               Ok (item :: rest)) items (Ok []))
+               Ok (item :: rest)) (List.mapi one items) (Ok []))
       | _ -> Error (name ^ " must be a list") }
 
 let anything = { says = []; read = fun (_ : string) value -> Ok value }

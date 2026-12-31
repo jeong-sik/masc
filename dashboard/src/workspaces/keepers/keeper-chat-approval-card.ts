@@ -74,7 +74,7 @@ function ApprovalChoice({ keeperName, clientToolsUnlimited }: KeeperChatApproval
       <div className="kp-card-head">
         <h3 id="keeper-chat-approval-title">대화 중 승인</h3>
       </div>
-      <p>Add-on 도구, 공유 폴더로 보내는 파일, 코드에 다는 메모, 하는 일을 알 수 없는 도구를 쓰기 전에 대화에서 물을지 정합니다. MASC 도구로 하는 명령 실행과 파일 고치기, 외부 서비스에 쓰기는 위의 「도구 승인 생략」이 정합니다.</p>
+      <p>Add-on 도구, 공유 폴더로 보내는 파일, 코드에 다는 메모, 하는 일을 알 수 없는 도구를 쓰기 전에 대화에서 물을지 정합니다. MASC 도구로 하는 명령 실행과 파일 고치기, 외부 서비스에 쓰기는 위의 「도구 승인 생략」이 정합니다. 맥 앱을 조작하는 일은 여기서 무엇을 골라도 매번 승인을 거칩니다.</p>
       ${clientToolsUnlimited && html`
         <div className="ap-error sev-warn" role="status" data-testid="keeper-chat-approval-frees-client-tools">
           ${mode === 'yolo'

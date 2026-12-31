@@ -48,9 +48,11 @@ let belongs_to owner ~run_id ~installation_id ~package_id =
 let equal_tool_callers left right =
   match left, right with
   | Lane_addon_types.Any_caller, Lane_addon_types.Any_caller
-  | Lane_addon_types.Keeper_only, Lane_addon_types.Keeper_only -> true
-  | Lane_addon_types.Any_caller, Lane_addon_types.Keeper_only
-  | Lane_addon_types.Keeper_only, Lane_addon_types.Any_caller -> false
+  | Keeper_only, Keeper_only
+  | Keeper_with_mac_apps, Keeper_with_mac_apps -> true
+  | Any_caller, (Keeper_only | Keeper_with_mac_apps)
+  | Keeper_only, (Any_caller | Keeper_with_mac_apps)
+  | Keeper_with_mac_apps, (Any_caller | Keeper_only) -> false
 
 let same_installation left right =
   match left.installation, right.installation with
@@ -72,9 +74,13 @@ let effect_kind { owner; instance_id = (_ : string); tool } =
 let tool_callers { owner; instance_id = (_ : string); tool = (_ : Mcp_protocol.Mcp_types.tool) } =
   owner.tool_callers
 
+let is_always_reviewed export = match tool_callers export with
+  | Lane_addon_types.Keeper_with_mac_apps -> Outside_text_laws.outward (effect_kind export)
+  | Any_caller | Keeper_only -> false
+
 let permits_principal (principal : Lane_addon_call_context.principal) = function
   | Lane_addon_types.Any_caller -> true
-  | Lane_addon_types.Keeper_only ->
+  | Lane_addon_types.Keeper_only | Keeper_with_mac_apps ->
       (match principal with
        | Lane_addon_call_context.Keeper _ -> true
        | Authenticated_agent _ | Host_actor _ | Operator | Anonymous -> false)

@@ -15,7 +15,8 @@
   embedded_vst_phrase
   embedded_music_studio
   embedded_design_studio
-  embedded_theme_studio)
+  embedded_theme_studio
+  embedded_mac_apps)
  (wrapped false))
 
 ; The Lane Add-on packages this server carries, written into the binary the
@@ -207,3 +208,17 @@
   (with-stdout-to
    %{target}
    (run ocaml-crunch -m plain ../../addons/design-studio))))
+
+; The Mac Apps package: the manifest and the Skill that tells a Keeper how to
+; use the apps of the Mac.
+
+(rule
+ (target embedded_mac_apps.ml)
+ (deps
+  (sandbox always)
+  ../../addons/mac-apps/lane.toml
+  (glob_files_rec ../../addons/mac-apps/skills/*.md))
+ (action
+  (with-stdout-to
+   %{target}
+   (run ocaml-crunch -m plain ../../addons/mac-apps))))

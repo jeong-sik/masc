@@ -7,6 +7,14 @@ let snapshot ~config ~keeper_name =
     (Lane_addon_tool_export.conflict_to_string conflict)) snapshot.conflicts;
   snapshot
 
+let may_use_mac_apps ~base_path ~keeper_name =
+  match Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path ~base_path keeper_name with
+  | Ok { mac_apps = Some true; _ } -> true
+  | Ok { mac_apps = Some false | None; _ } | Error _ -> false
+
+let withheld_skill_sources ~config ~keeper_name =
+  Lane_addon_exports.withheld_skill_sources ~config ~access:(Lane_addon_sources.Keeper keeper_name)
+
 let still_starting ~config ~keeper_name =
   Lane_addon_configuration_pass.still_starting ~config ~access:(Lane_addon_sources.Keeper keeper_name)
 
@@ -106,9 +114,22 @@ let persist_media_block ~base_path ~keeper_name ~mime_type ~data =
          (Attachment_store.put_error_to_string err);
        None)
 
+(* A worker can say whom a block is for. A picture that is not for the user is
+   what the Keeper looked at. It is stored like any other, so that the Keeper can
+   read it again and the call can show it, but the reply hands over no such file. *)
+let is_for_the_user = function
+  | Some { Mcp_protocol.Mcp_types.audience = Some roles; priority = _ } ->
+    List.mem Mcp_protocol.Mcp_types.User roles
+  | Some { audience = None; priority = _ } | None -> true
+
+type stored_media = { meta : Attachment_store.meta; for_the_user : bool }
+
+let handed_over stored =
+  List.filter_map (fun { meta; for_the_user } -> if for_the_user then Some meta else None) stored
+
 let data_of_worker_result_with_store ?persist_media (result : Mcp_protocol.Mcp_types.tool_result) =
-  let persisted_metas = ref [] in
-  let media ~type_ ~mime_type ~data =
+  let persisted = ref [] in
+  let media ~type_ ~mime_type ~data ~annotations =
     let extra =
       match persist_media with
       | None -> []
@@ -116,11 +137,13 @@ let data_of_worker_result_with_store ?persist_media (result : Mcp_protocol.Mcp_t
         (match persist ~mime_type ~data with
          | None -> []
          | Some (meta : Attachment_store.meta) ->
-           persisted_metas := meta :: !persisted_metas;
+           persisted := { meta; for_the_user = is_for_the_user annotations } :: !persisted;
            [ "attachment_id", `String meta.id
            ; "url", `String (Attachment_store.url_of_id meta.id)
            ; "artifact", `String (Agent_core_sha256.to_hex meta.sha256)
            ; "bytes", `Int meta.bytes
+           ; "width", Json_encode.int_opt meta.width
+           ; "height", Json_encode.int_opt meta.height
            ])
     in
     `Assoc
@@ -132,8 +155,8 @@ let data_of_worker_result_with_store ?persist_media (result : Mcp_protocol.Mcp_t
   in
   let block (content : Mcp_protocol.Mcp_types.tool_content) =
     match content with
-    | ImageContent { type_; data; mime_type; _ } -> media ~type_ ~mime_type ~data
-    | AudioContent { type_; data; mime_type; _ } -> media ~type_ ~mime_type ~data
+    | ImageContent { type_; data; mime_type; annotations } -> media ~type_ ~mime_type ~data ~annotations
+    | AudioContent { type_; data; mime_type; annotations } -> media ~type_ ~mime_type ~data ~annotations
     | TextContent _ | ResourceContent _ | ResourceLinkContent _ ->
         Mcp_protocol.Mcp_types.tool_content_to_yojson content in
   (* A worker returns its value as [structuredContent] and, as MCP asks, once
@@ -160,15 +183,15 @@ let data_of_worker_result_with_store ?persist_media (result : Mcp_protocol.Mcp_t
           | "content", _ -> "content", `List (List.map block kept)
           | field -> field) fields
       in
-      let stored = List.rev !persisted_metas in
+      let stored = List.rev !persisted in
       let attachment_fields =
-        match stored with
+        match handed_over stored with
         | [] -> []
         | metas ->
           [ "attachments", `List (List.map Attachment_store.meta_to_wire_json metas) ]
       in
       `Assoc (updated @ attachment_fields), stored
-  | json -> json, List.rev !persisted_metas
+  | json -> json, List.rev !persisted
 
 let data_of_worker_result (result : Mcp_protocol.Mcp_types.tool_result) =
   fst (data_of_worker_result_with_store result)
@@ -180,7 +203,7 @@ let data_of_worker_result (result : Mcp_protocol.Mcp_types.tool_result) =
 let stored_media_block = function
   | [] -> []
   | stored ->
-    let handle (meta : Attachment_store.meta) =
+    let handle { meta; for_the_user = _ } =
       Printf.sprintf "%s (%s)" meta.id (Attachment_store.mime_type_of_content meta.content)
     in
     [ Llm_provider.Types.Text
@@ -197,6 +220,20 @@ let invoke ~config ~keeper_name ~export ~arguments =
   Machine_addon_host.call ~principal:(Lane_addon_call_context.Keeper keeper_name) ~config
     ~access:(Lane_addon_sources.Keeper keeper_name)
     ~reserved:(Unified_tool_registry.reserved_tool_names ()) ~export ~arguments
+
+let explain ~config ~keeper_name ~export ~arguments =
+  match
+    Lane_addon_tool_call.explain ~principal:(Lane_addon_call_context.Keeper keeper_name) ~config
+      ~access:(Lane_addon_sources.Keeper keeper_name)
+      ~reserved:(Unified_tool_registry.reserved_tool_names ()) ~export ~arguments
+  with
+  | Ok (Some explained) -> Ok explained
+  | Ok None -> Ok { Lane_addon_call_context.in_words = arguments; window = None }
+  | Error
+      ( Lane_addon_exports.Unavailable why | Outcome_unknown why
+      | Host_refusal
+          (Lane_addon_call_context.Rejected why | Unavailable why | Activity_disabled why | Activity_unobserved why) ) ->
+    Error why
 
 let complete ~config ~keeper_name ~tool_name ~start_time
     (result:(Mcp_protocol.Mcp_types.tool_result,Lane_addon_exports.tool_call_error) result) =
@@ -241,7 +278,7 @@ let complete ~config ~keeper_name ~tool_name ~start_time
               ?metadata:result._meta
               ~content_blocks:(List.map content_block result.content @ stored_media_block stored) ()
             |> Keeper_tool_execution.of_tool_result ?already_observed_by
-            |> Keeper_tool_execution.with_made_attachments stored
+            |> Keeper_tool_execution.with_made_attachments (handed_over stored)
             |> Keeper_tool_execution.with_retained_artifacts files
 
 let call ~config ~keeper_name ~(export:Lane_addon_tool_export.t) ~arguments =

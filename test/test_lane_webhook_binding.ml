@@ -678,6 +678,7 @@ let idle_worker_backend : Lane_addon_runtime.For_testing.backend =
         ; exported_tools = (fun () -> [])
         ; call_exported_tool = (fun ~on_result:_ ~on_dispatch:_ ~authorize:_ ~principal:_ ~name:_ ~arguments:_ ->
             Error (Lane_addon_call_context.Transport_error "no exported tools"))
+        ; explain = (fun ~principal:_ ~name:_ ~arguments:_ -> Ok None)
         ; operator_schema = (fun () -> None)
         ; observation_effect = (fun _ -> Lane_addon_call_context.May_change)
         ; call_operator = (fun ~admit:_ ~arguments:_ -> Error Lane_addon_worker_protocol.Operator_unavailable)

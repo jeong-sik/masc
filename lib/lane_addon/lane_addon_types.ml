@@ -57,7 +57,7 @@ type refresh_policy = Every_hint | Source_changes
 type model_access = Model_disabled | Host_sampling
 type state_storage = Ephemeral | Persistent
 type tool_invocation = Direct | Host_context
-type tool_callers = Any_caller | Keeper_only
+type tool_callers = Any_caller | Keeper_only | Keeper_with_mac_apps
 type replacement_check = {
   read_tool : string;
   scope_field : string;
@@ -364,7 +364,10 @@ let package_to_json (p : package) =
              "read", string check.read_tool; "scope", string check.scope_field;
              "revision", string check.revision_field; "tools", strings check.checked_tools]])
     @ (match p.read_tools with [] -> [] | names -> ["read_tools", strings names])
-    @ (match p.tool_callers with Any_caller -> [] | Keeper_only -> ["tool_callers", string "keeper"])
+    @ (match p.tool_callers with
+       | Any_caller -> []
+       | Keeper_only -> ["tool_callers", string "keeper"]
+       | Keeper_with_mac_apps -> ["tool_callers", string "keeper_with_mac_apps"])
     @ ["id", string p.id; "revision", string p.revision; "title", string p.title;
     "contributions", strings (List.map (function Observe -> "observe" | Derive -> "derive" | Act -> "act") p.contributions);
     ] @ image @ ["command", strings p.command; "directory", string p.directory;

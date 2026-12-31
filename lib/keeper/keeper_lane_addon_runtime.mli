@@ -1,6 +1,14 @@
 val snapshot : config:Workspace.config -> keeper_name:string ->
   Lane_addon_exports.export_snapshot
 
+val may_use_mac_apps : base_path:string -> keeper_name:string -> bool
+(** Whether the Keeper's file says [\[keeper.tools\] mac_apps = true] now. A
+    file that cannot be read lets it use none. The server gives this to
+    {!Lane_addon_instance.install_mac_apps_switch}. *)
+
+val withheld_skill_sources : config:Workspace.config -> keeper_name:string -> string list
+(** {!Lane_addon_exports.withheld_skill_sources} for this Keeper. *)
+
 val still_starting : config:Workspace.config -> keeper_name:string -> bool
 (** {!Lane_addon_configuration_pass.still_starting} for what this Keeper reads. A turn
     keeps the tools it opened with, so one that opens now lacks theirs. *)
@@ -41,6 +49,13 @@ val call_admitted :
     If the same installation and package now serve the name from a
     different worker and no such check or read is allowed, the refusal
     explains that a new turn is needed to see the current tools. *)
+
+val explain :
+  config:Workspace.config -> keeper_name:string -> export:Lane_addon_tool_export.t -> arguments:Yojson.Safe.t ->
+  (Lane_addon_call_context.explained, string) result
+(** What this call stands for, for whoever approves it. The call is not made. A
+    worker that does not say leaves the arguments as they are. [Error] says why
+    the call cannot be made: nobody is asked about it. *)
 
 val call_checked_webhook :
   route:Lane_addon_tool_export.webhook_route ->

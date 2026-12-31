@@ -337,6 +337,17 @@ let handle_server_discover_eio ?(profile = Full) id =
 
 let public_tool_help_schemas () = Config.visible_tool_schemas ()
 
+(* As whom the Add-ons read this caller. The managed and operator endpoints
+   have none of their tools. *)
+let addon_access ~profile ~(bearer : Request_principal.t) config =
+  match profile with
+  | Managed_agent | Operator_remote -> Lane_addon_sources.Unauthenticated
+  | Full | Seat ->
+      Mcp_server_eio_caller_identity.lane_access bearer ~owner_keeper:(fun () ->
+        Mcp_server_eio_caller_identity.resolve_owner_keeper_identity config
+          bearer.agent_name)
+;;
+
 (* Which Add-on tools this caller may see and call
    (RFC a-request-reads-its-bearer-once-at-the-door, step 3b). The caller
    [Auth_gate] admitted brings its name and role, so the listing reads
@@ -370,8 +381,11 @@ let addon_exports_for_request ~profile ~(bearer : Request_principal.t) state =
                 ~pat_binding:bearer.caller.pat_binding
                 ~narrowing:bearer.caller.narrowing
                 ~tool_name:permission_tool) in
+      (* A Keeper's turn puts such a call to whoever approves it. This endpoint
+         has nobody to ask. *)
       let exports = List.filter (fun (export : Lane_addon_exports.tool_export) ->
-        permits export.tool.name) reading.exports in
+        permits export.tool.name
+        && not (Lane_addon_tool_export.is_always_reviewed export)) reading.exports in
       (* An installation that cannot serve keeps only the tools this caller
          could have called, so its reason never names a tool it may not see. *)
       let unready = List.filter_map (fun (unready : Lane_addon_unready.t) ->
@@ -383,10 +397,7 @@ let addon_exports_for_request ~profile ~(bearer : Request_principal.t) state =
       access, principal, reserved,
       ({ exports; conflicts; unready } : Lane_addon_exports.export_snapshot) in
   let admitted () =
-    let access =
-      Mcp_server_eio_caller_identity.lane_access bearer ~owner_keeper:(fun () ->
-        Mcp_server_eio_caller_identity.resolve_owner_keeper_identity config
-          bearer.agent_name) in
+    let access = addon_access ~profile ~bearer config in
     let principal = Mcp_server_eio_caller_identity.lane_principal ~access bearer in
     permitted ~principal access in
   match profile with
@@ -1192,7 +1203,10 @@ let handle_request
                    Mcp_error_code.response ~id Mcp_error_code.Method_not_found
                      ("Method not found: " ^ method_name)
                  | Some skill_method ->
-                   Mcp_skill_methods.handle ~base_path ~id skill_method
+                   let config = Mcp_server.workspace_config state in
+                   let access = addon_access ~profile ~bearer:sender config in
+                   let withheld = Lane_addon_exports.withheld_skill_sources ~config ~access in
+                   Mcp_skill_methods.handle ~base_path ~withheld ~id skill_method
                      req.params)
               | method_ ->
                 Mcp_error_code.response

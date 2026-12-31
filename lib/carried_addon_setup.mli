@@ -6,7 +6,8 @@
     folder does not exist ({!Lane_addon_carried.install}).
 
     It writes no declaration and starts nothing. A declaration uses a package
-    with [package = "<name>"]. A package that fails does not stop the others. *)
+    with [package = "<name>"]; {!Mac_apps_addon_setup} writes the one that masc
+    declares itself. A package that fails does not stop the others. *)
 
 type scope =
   | Every_carried
@@ -15,8 +16,8 @@ type scope =
           [package] ({!Lane_addon_config.declared_carried}), and the packages
           [masc-addon-worker] runs (candle-appraiser, webhook, camera,
           operator-quiz, signal-triggers, trpg-table, vst-phrase, music-studio,
-          design-studio), which every install writes so that a module made in
-          the Dashboard finds its folder. A workspace without a config root
+          design-studio, theme-studio, mac-apps), which every install writes so
+          that a module made in the Dashboard finds its folder. A workspace without a config root
           declares none and still gets those. *)
 
 type host_packages =

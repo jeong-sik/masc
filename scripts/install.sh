@@ -1459,7 +1459,8 @@ configure_shell_path
 # declarations name are written and built for this version. The packages
 # masc-addon-worker runs are written whether or not a declaration names them,
 # so a module made in the Dashboard finds its folder; the release carries that
-# worker. A release carries no DOS or MSX worker, so their packages are left
+# worker. On a Mac mac-apps is declared too when no declaration names it.
+# A release carries no DOS or MSX worker, so their packages are left
 # out and named. A package that cannot
 # be installed, for one when Docker is absent, is reported and the install
 # goes on: the server then reports that package as not installed.

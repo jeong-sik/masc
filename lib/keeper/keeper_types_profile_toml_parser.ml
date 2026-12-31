@@ -357,6 +357,7 @@ let parse_profile_fields (doc : Keeper_toml_loader.toml_doc)
       attached_tool_allow;
       attached_tool_loading;
       tool_allow;
+      mac_apps = bool_ Tools_mac_apps;
       tool_deny;
       mcp_servers;
       meter = bool_ Meter;

@@ -631,10 +631,12 @@ let still_starting ~config ~access = Eio_context.run_on_owner_domain (fun () ->
        | None -> first_pass_is_coming ()
        | Some reading ->
            List.exists (fun (d : Lane_addon_config.declaration) ->
-             exports d.package && Lane_addon_binding_visibility.reads_declaration m ~access d.id && between_workers m reading d)
+             exports d.package && Lane_addon_instance.offers m access d.package
+             && Lane_addon_binding_visibility.reads_declaration m ~access d.id && between_workers m reading d)
              reading.Lane_addon_instance.snapshot.declarations)
       || List.exists (fun (e : Lane_addon_instance.entry) ->
-           exports e.Lane_addon_instance.package && Lane_addon_visibility.can_read access e.Lane_addon_instance.visibility
+           exports e.Lane_addon_instance.package && Lane_addon_instance.offers m access e.Lane_addon_instance.package
+           && Lane_addon_visibility.can_read access e.Lane_addon_instance.visibility
            && match Lane_addon_instance.readiness e with
               | Lane_addon_instance.Unready Lane_addon_unready.Starting -> true
               | Lane_addon_instance.Ready _ | Lane_addon_instance.Unready (Lane_addon_unready.Stopping | Detaching | Failed _) | Lane_addon_instance.Gone -> false)

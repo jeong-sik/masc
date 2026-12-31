@@ -78,6 +78,15 @@ val call_exported_tool : config:Workspace.config -> access:Lane_addon_sources.ac
 (** Revalidates the exact installation and schema at invocation. Reattachment
     cannot redirect a handle retained by an earlier Keeper turn. *)
 
+val explain : principal:Lane_addon_call_context.principal ->
+  config:Workspace.config -> access:Lane_addon_sources.access -> reserved:string list ->
+  export:Lane_addon_exports.tool_export -> arguments:Yojson.Safe.t ->
+  (Lane_addon_call_context.explained option, Lane_addon_exports.tool_call_error) result
+(** What this call stands for, in the words of its worker, for whoever approves
+    it. The call itself is not made. [None]: the worker does not say. An error
+    says why the call cannot be made as it is, or why the worker does not
+    answer. *)
+
 val raise_after : undo:(unit -> unit) -> exn -> 'a
 
 val with_tool_call_owner : ?abandoned:(unit -> unit) -> (unit -> 'a) -> 'a

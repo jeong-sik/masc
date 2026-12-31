@@ -563,6 +563,56 @@ sandbox_image = "masc-keeper-sandbox:local"
        (defaults.sandbox_profile = Some Keeper_types_profile_sandbox.Docker))
 ;;
 
+(* [masc_keeper_up] writes the whole file again and has no argument for this switch. *)
+let test_keeper_up_keeps_the_mac_apps_switch () =
+  with_persisting_context @@ fun ctx ->
+  let name = "mac-apps-switch" in
+  ignore
+    (write_keeper_toml ctx name
+       {|[keeper]
+instructions = "Look after the desk."
+sandbox_profile = "docker"
+sandbox_image = "base"
+[keeper.tools]
+mac_apps = true
+|});
+  let instructions = "Look after the door." in
+  let meta =
+    match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String name ]) with
+    | Ok meta -> { meta with instructions }
+    | Error error -> failf "meta fixture: %s" error
+  in
+  let parsed =
+    match
+      parse_stating_a_profile ctx
+        (`Assoc [ "name", `String name; "instructions", `String instructions ])
+    with
+    | Ok parsed -> parsed
+    | Error result -> failf "parse: %s" (Keeper_types_profile.tool_result_body result)
+  in
+  (match
+     Keeper_turn_up_config_persistence.persist
+       ~expected_revision:(current_revision_exn ctx.config name)
+       ~config:ctx.config
+       ~parsed
+       ~meta
+       ()
+   with
+   | Ok _ -> ()
+   | Error error ->
+     failf "persist: %s" (Keeper_turn_up_config_persistence.error_to_string error));
+  match
+    Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
+      ~base_path:ctx.config.base_path
+      name
+  with
+  | Ok defaults ->
+    check (option string) "the file was written" (Some instructions) defaults.instructions;
+    check (option bool) "with its switch" (Some true) defaults.mac_apps
+  | Error error ->
+    failf "read back: %s" (Keeper_types_profile.keeper_toml_load_error_to_string error)
+;;
+
 (* [instructions] is free text, so [parse] checks only its shape. A non-string
    used to read as absent and leave the TOML's instructions in place; it is
    refused now. The empty string still reads as absent. *)
@@ -772,6 +822,8 @@ let suites =
             "groups/native round-trip, clear, and invalid rejection"
             `Quick
             test_tools_patch_round_trips_and_rejects_invalid_values
+      ; test_case "the Mac apps switch stays in the file" `Quick
+            test_keeper_up_keeps_the_mac_apps_switch
       ] )
   ; ( "skills"
     , [ test_case

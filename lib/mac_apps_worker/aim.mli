@@ -1,0 +1,118 @@
+(** What a step is aimed at: an element by its number, or a place in the window.
+    Before anything goes there it is looked at again, because the app may have
+    moved on since the Keeper saw it. *)
+
+open Mac_apps.Mac_port
+
+type landing = { window : int; at : point;  (** In coordinates of that window. *) on : Tree.told option }
+
+type done_ = {
+  said : string;
+  doubt : string option;  (** What may not have become as it was meant. *)
+  landing : landing option;  (** Where the pointer was. *)
+}
+
+val moment : float
+(** What an app wants between two events, in seconds. *)
+
+val not_told : int -> string
+(** Why an element with this number cannot be used: the Keeper has not read of it. *)
+
+module Make (Mac : S) : sig
+  type caret = { field : Mac.element; before : Mac.element option }
+  (** A field that somebody has pressed, and what had the keyboard before that. *)
+
+  type t = {
+    desk : Desk.Make(Mac).t;  (** What the Keeper knew before the run. *)
+    limits : View.limits;
+    clock : Clock.t;
+    ending : Ending.t;
+    active : Active.t;
+    pages : Pages.t;
+    front : bool;  (** As if by hand, with the app in front. *)
+    unchanged : int list;  (** Those of the run that {!is_unchanged} was true of before it did anything. *)
+    pid : int;
+    window : int;
+    touched : (int, unit) Hashtbl.t;
+        (** The elements that the run has used. They can have another name since. *)
+    missing : caret option ref;
+        (** The caret that did not come with the last press on a field. *)
+  }
+
+  val app : t -> Mac.element
+  val current : t -> (window, string) result
+  val until : t -> most:float -> (unit -> bool) -> bool
+
+  val shows : t -> Mac.element -> most:float -> (unit -> bool) -> bool
+  (** The same for something that this element tells of. In a page at rest it does so
+      only when somebody asks for it. *)
+
+  val try_to_write : Mac.element -> string -> Mac.element value -> unit
+  (** What macOS makes of it shows in what is read next. *)
+
+  val try_to : Mac.element -> string -> unit
+  (** The same for an action. *)
+
+  val bring_to_front : t -> (unit, string) result
+  val still_in_front : t -> (unit, string) result
+
+  val attend : t -> window -> string option
+  (** The app takes what comes to this window as it does in front, and the window
+      has its keyboard. What is to doubt when the app does not say so. *)
+
+  val focused : t -> Mac.element option
+  (** What has the keyboard in the app, if it says. *)
+
+  val has_the_keyboard : t -> Mac.element -> bool
+
+  val is_missing : t -> caret -> bool
+  (** The caret stands where it was before the press. It can also have gone to
+      something that the press has opened, and the field can be gone itself, as
+      an item of a list that closes when one is chosen. *)
+
+  val takes_keys : t -> window -> window
+  (** This window of the run, or the sheet or the popover of it that has the
+      keyboard. *)
+
+  val is_unchanged : Desk.Make(Mac).t -> int -> bool
+  (** It has a name, or holds what the Keeper was told. A step can change that for
+      another one, so this is asked before the first of them. *)
+
+  val usable : t -> int -> (Mac.element Tree.item, string) result
+  (** The element with this number, if it is still what the Keeper was told and
+      is not disabled. *)
+
+  val into_view : t -> Mac.element Tree.item -> (Mac.element Tree.item, string) result
+  (** Where it has come to rest, scrolled into view. *)
+
+  type spot = {
+    window : window;  (** The one that gets the events: a sheet has its own. *)
+    shown_in : int;  (** The number of the one whose picture shows it. *)
+    on_screen : point;
+    there : Mac.element option;  (** What of the window is at this place. *)
+    under : Mac.element Tree.item option;  (** The same, or what gives it its name. *)
+  }
+
+  val at_item : t -> Mac.element Tree.item -> (spot, string) result
+  (** Its middle. It scrolls into view if it has to. An error when something else of
+      its window stays over it there. *)
+
+  val at_coordinates : t -> point -> (spot, string) result
+  val spot : t -> Steps.place -> (spot, string) result
+
+  val both : t -> Steps.place -> Steps.place -> (spot * spot, string) result
+  (** In view at the same time. *)
+
+  val reachable : t -> spot -> (unit, string) result
+  (** In front nothing else lies over it. In the back an event names its window. *)
+
+  val towards : t -> window -> towards
+
+  val own_window : Mac.element -> otherwise:window -> window
+  (** A sheet and a popover are windows of their own, and so is a palette. *)
+
+  val landing : t -> Mac.element Tree.item -> landing option
+  (** Where an element is that was used without a pointer. *)
+
+  val done_at : t -> spot -> string -> done_
+end

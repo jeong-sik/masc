@@ -78,14 +78,25 @@ val answerer : review -> Outside_text_laws.answerer
     [No_question] marks a question ordinary policy asked, which a person
     answers. *)
 
+val is_every_call : review -> bool
+(** Whether each call of this tool waits for an answer, whatever the rules of the
+    Keeper and the chat's approval mode say
+    ({!Lane_addon_tool_export.is_always_reviewed}). *)
+
 val shown : review -> Yojson.Safe.t
-(** What whoever answers reads of the call: {!shown_input} of its arguments. *)
+(** What whoever answers reads of the call: {!shown_input} of its arguments, or
+    for a tool {!is_every_call} holds, what its worker says they stand for
+    ({!Keeper_lane_addon_runtime.explain}). *)
 
 val because : review -> string
 val approval_reason : review -> ordinary:string -> string
 val slack_owner_registration : review -> string option
 (** The private owner binding from the same snapshot as the original sender. *)
 val scope : review -> Yojson.Safe.t
+(** What an answer holds for besides the tool and its arguments: the session,
+    its writers and the route, and for a tool {!is_every_call} holds, what is
+    {!shown} of the call. *)
+
 val check_reviewer :
   review -> Outside_text_writer.identity -> Keeper_tool_approval_registry.reviewer_status
 

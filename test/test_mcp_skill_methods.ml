@@ -87,7 +87,7 @@ let call ~base_path meth params =
   match Masc.Mcp_skill_methods.method_of_string meth with
   | None -> Alcotest.failf "not a skill method name: %s" meth
   | Some method_ ->
-    Masc.Mcp_skill_methods.handle ~base_path ~id:(`Int 1) method_ params
+    Masc.Mcp_skill_methods.handle ~base_path ~withheld:[] ~id:(`Int 1) method_ params
 
 let result_fields what json =
   match (json : Yojson.Safe.t) with

@@ -52,6 +52,11 @@ for line in sys.stdin:
             result["tools"].append({"name":"lane_tool_effects","inputSchema":legacy_schema,"outputSchema":schema})
         if mode == "hinted":
             result["tools"][1]["annotations"] = {"readOnlyHint":True}
+        if mode.startswith("explains"):
+            explain_schema = {"type":"object"}
+            if mode != "explains-unmarked":
+                explain_schema["x-io.github.jeong-sik/masc.explained-calls"] = {"version":1}
+            result["tools"].append({"name":"lane_explain","inputSchema":explain_schema})
         if mode == "output-off":
             action["x-io.github.jeong-sik/masc.requires-exact-output"] = "sample"
         if mode.startswith("tickets"):
@@ -76,6 +81,15 @@ for line in sys.stdin:
         if params["name"] == "lane_tool_effects" and mode.startswith("legacy-action"):
             result = {"content":[],"structuredContent":{"status":"confirmed","result":{"applied":1},
                 "output":{"rows":[],"coverage":[]}}}
+            print(json.dumps({"jsonrpc":"2.0","id":request["id"],"result":result}),flush=True)
+            continue
+        if params["name"] == "lane_explain":
+            asked = params["arguments"]
+            assert asked["tool"] == "increment" and asked["caller"] == {"kind":"keeper","name":"ada"}
+            result = {"content":[{"type":"text","text":"there is no seven"}],"isError":True}
+            if asked["arguments"]["value"] != 7:
+                words = {"arguments":{"value":"four"},"window":{"app":"Notes","title":"Bread"}}
+                result = {"content":[],"structuredContent":words}
             print(json.dumps({"jsonrpc":"2.0","id":request["id"],"result":result}),flush=True)
             continue
         if params["name"] == "lane_wait":
@@ -150,6 +164,37 @@ let effect_marker_contract () =
     (C.supports_effects_tool (`Assoc [marker, `Assoc ["version", `Int 1]; marker, `Assoc ["version", `Int 1]]));
   check bool "extra marker fields do not opt in" false
     (C.supports_effects_tool (`Assoc [marker, `Assoc ["version", `Int 1; "extra", `Bool true]]))
+
+(* A worker opts in by the marker, and says why a call cannot be made without
+   the connection ending over it. *)
+let explained_calls mode () = Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
+  let module C = Lane_addon_call_context in
+  let calls = Filename.temp_file "explained-calls-" ".calls" in
+  Fun.protect ~finally:(fun () -> Sys.remove calls) (fun () ->
+    let contract = require (Protocol.contract ~host_requests:false ~action_tool:None
+      ~tool_invocation:Lane_addon_types.Direct ~exported_tools:["increment"] ~tool_hooks:[] ~max_reply_bytes:4096) in
+    let protocol = Protocol.create ~instance_id:"explained-calls" ~contract () in
+    let client = require (Agent_core.Mcp.connect ~sw ~mgr:(Eio.Stdenv.process_mgr env)
+      ~command:"python3" ~args:["-c";server;calls;mode] ~max_response_bytes:4096 ()) in
+    Fun.protect ~finally:(fun () -> Eio.Cancel.protect (fun () -> Protocol.close protocol)) (fun () ->
+      require (Protocol.initialize protocol client);
+      let explain value = Protocol.explain protocol ~principal:(C.Keeper "ada") ~name:"increment"
+        ~arguments:(`Assoc ["value", `Int value]) in
+      check bool "a model never gets the port" true
+        (List.for_all (fun (tool:Mcp_protocol.Mcp_types.tool) -> tool.name <> C.explain_tool)
+          (Protocol.exported_tools protocol));
+      if mode = "explains-unmarked" then (
+        check bool "without the marker nothing is said" true (explain 4 = Ok None);
+        check string "and nothing is asked" "" (In_channel.with_open_bin calls In_channel.input_all))
+      else (
+        check bool "it says what the call stands for" true
+          (explain 4 = Ok (Some { C.in_words = `Assoc ["value", `String "four"];
+            window = Some { app = "Notes"; title = "Bread" } }));
+        check bool "or why it cannot be made" true
+          (explain 7 = Error (Protocol.Host_refusal (C.Rejected "there is no seven")));
+        check bool "and goes on after that" true (Result.is_ok (explain 4));
+        check string "the call itself is never made" "lane_explain\nlane_explain\nlane_explain\n"
+          (In_channel.with_open_bin calls In_channel.input_all))))))
 
 let wide_effect_declaration () =
   let module C = Lane_addon_call_context in
@@ -721,6 +766,8 @@ let () = run "Addon engine-independent MCP admission"
     test_case "an ambiguous port is not called" `Quick
       (negotiated_effects "effects-ambiguous" (Some Lane_addon_call_context.May_change));
     test_case "effect marker requires a single supported version" `Quick effect_marker_contract;
+    test_case "a worker says what a call stands for" `Quick (explained_calls "explains");
+    test_case "an unmarked port for that is not called" `Quick (explained_calls "explains-unmarked");
     test_case "wide effect declarations retain all names" `Quick wide_effect_declaration;
     test_case "a legacy action takes precedence over the effect port" `Quick (legacy_effect_name "legacy-action");
     test_case "a legacy export takes precedence over the effect port" `Quick (legacy_effect_name "legacy-export");

@@ -77,6 +77,7 @@ DOS·MSX의 컨테이너 패키지는 서버가 가진 패키지가 아니어서
 | `music-studio` | `host_process`, `masc-addon-worker music-studio` | `addons/music-studio/lane.toml` |
 | `design-studio` | `host_process`, `masc-addon-worker design-studio` | `addons/design-studio/lane.toml`, `skills/` 아래 `.md` 파일, `engine/` 아래 파일. `engine/`은 `scripts/build-design-studio.sh`가 빌드 전에 만든다 |
 | `theme-studio` | `host_process`, `masc-addon-worker theme-studio` | `addons/theme-studio/lane.toml`, `bases.json`, `prompts/palette.md`와 `schemas/` 아래 `.json` 파일 |
+| `mac-apps` | `host_process`, `masc-addon-worker mac-apps`. 맥에서만 동작한다([맥 앱 쓰기](mac-apps.md)) | `addons/mac-apps/lane.toml`과 `skills/` 아래 `.md` 파일 |
 
 [Theme Studio](../examples/lane-addons/theme-studio.toml)는 `[binding]`에 `sources = []`와
 `records = []`가 모두 있어야 한다. [VST Phrase](../examples/lane-addons/vst-phrase.toml)는
@@ -113,7 +114,10 @@ DOS·MSX의 컨테이너 패키지는 서버가 가진 패키지가 아니어서
 등록 파일을 두지 않은 작업 공간은 기존 패키지 설치만 수행한다.
 
 - 폴더가 없을 때만 쓴다. 이미 있는 폴더는 다시 쓰지 않는다. 파일이 다른 폴더는 그 파일 이름을 적어 알린다.
-- 폴더를 쓰지 못하면 그 package만 실패로 알리고 나머지는 계속한다. 선언은 쓰지 않는다.
+- 폴더를 쓰지 못하면 그 package만 실패로 알리고 나머지는 계속한다.
+- 선언은 운영자가 쓴다. 맥의 `mac-apps`만 명령이 선언한다. 이 package를 부르는 선언이 없을 때
+  `lane-addons/mac-apps.toml`을 쓰고, 이미 있으면 `enabled = false`여도 그대로 둔다.
+  설정 폴더가 아직 없는 workspace에는 쓰지 않는다.
 - DOS·MSX `host_process` 패키지는 `--host-packages`를 줄 때만 쓴다. `scripts/install-local-build.sh`는 DOS·MSX
   worker를 masc 옆에 깐 실행에서만 이 옵션을 준다. 옵션이 없으면 이름만 한 줄 적고 건너뛴다.
   worker를 깔지 않은 설치가 새 패키지를 옛 worker와 짝짓지 않게 하려는 것이다.
@@ -446,6 +450,22 @@ Claude Code에는 기본 도구 검색 정책을 사용한다. 호스트가 클�
 로딩된 도구도 원래 설치와 export 세대에 묶인다. 끄거나 교체한 설치를 이름만으로
 다시 찾아 실행하지 않으며, 새 턴의 도구 검색은 현재 장착된 설치를 반영한다.
 
+### 누가 받나
+
+`callers`는 내보낸 도구를 누가 보고 부르는지 정한다.
+
+```toml
+[world.tools]
+export = ["inbox_read", "inbox_send"]
+callers = "keeper"
+```
+
+| 값 | 받는 쪽 |
+| --- | --- |
+| `any` | 설치를 볼 수 있는 Keeper와 masc MCP 서버에 붙은 에이전트. 적지 않으면 이 값이다. |
+| `keeper` | Keeper만 |
+| `keeper_with_mac_apps` | 설정이 `[keeper.tools] mac_apps = true`인 Keeper만. 다른 Keeper의 턴에는 패키지의 Skill도 들어가지 않는다. `read_tools`에 없는 도구는 부를 때마다 [승인을 거친다](#부를-때마다-승인받는-도구). |
+
 ### 읽기만 하는 도구
 
 남의 글을 읽은 대화에서 Keeper가 도구를 부르면 승인을 물을 수 있다(Patchbay `[[outside_text]]`).
@@ -468,6 +488,31 @@ read_tools = ["inbox_read"]
 - 작업자의 `readOnlyHint`와 `lane_tool_effects` 응답으로는 바뀌지 않는다.
 - 읽은 글의 글쓴이는 그대로 기록된다. 그 뒤에 밖으로 나가는 일은 계속 묻는다.
 - 이 키를 읽는 서버를 먼저 설치한다. 이전 서버는 `[world.tools]`에 모르는 키가 있는 패키지를 거절한다.
+
+### 부를 때마다 승인받는 도구
+
+`callers = "keeper_with_mac_apps"`인 패키지에서 `read_tools`에 없는 도구가 여기에 든다.
+Patchbay 규칙이 없어도, Keeper의 승인 설정이 무엇이어도 부를 때마다 판정 모델이 먼저 보고, 정하지 못하면 사람이 정한다.
+masc MCP 서버에서는 물을 곳이 없어 이 도구를 내주지 않는다.
+
+인자에 작업자만 아는 번호가 들어가면 승인하는 쪽은 무엇을 하는 호출인지 알 수 없다.
+그래서 작업자는 `tools/list`에 `lane_explain` 도구를 넣고 `inputSchema`에
+`"x-io.github.jeong-sik/masc.explained-calls": {"version": 1}`을 선언한다.
+호스트는 승인을 묻기 전에 `lane_call`과 같은 `tool`, `arguments`, `caller`로 이 도구를 부른다.
+작업자는 그 일을 하지 않고, 번호 옆에 뜻을 적은 인자를 `structuredContent`로 답한다.
+
+```json
+{
+  "arguments": {"window": "412, of Notes", "steps": [{"kind": "click", "element": "[17] button \"Save\""}]},
+  "window": {"app": "Notes", "title": "Slow bread"}
+}
+```
+
+- 뜻이 같은 호출에는 늘 같은 `arguments`를 답한다. 승인된 뒤 다시 부를 때 이 값이 다르면 새로 묻는다.
+- 창 제목처럼 저절로 바뀌는 것은 `window`에 적는다. 창이 아직 없으면 `window`를 뺀다.
+- 할 수 없는 호출이면 `isError`와 까닭을 답한다. 그러면 아무에게도 묻지 않고, Keeper가 그 까닭을 읽는다.
+- 이 답을 기다리는 동안 호스트는 같은 작업자에게 다른 호출을 보내지 않는다. 바로 답할 수 있는 것만 담는다.
+- `lane_explain`이 없는 작업자의 호출은 인자를 그대로 보여 준다.
 
 ### 답에 파일 넣기
 
@@ -504,6 +549,8 @@ Keeper는 이 sha256으로 파일을 자기 작업 폴더에 꺼낸다. 그다�
   Keeper는 그 호출이 어떻게 끝났는지 알 수 없다. 가장 큰 파일이 들어가도록 값을 정한다.
 - 실패한 답(`"isError": true`)에 든 파일도 저장한다.
 - 모델이 봐야 하는 그림은 `image` 항목으로 넣는다. `resource`로 넣은 그림은 파일로만 남는다.
+- `image`는 Keeper의 답에 첨부로 붙는다. 창을 찍은 그림처럼 Keeper만 보면 되는 것에는
+  `"annotations": {"audience": ["assistant"]}`를 적는다. 그 그림도 저장되고 도구 호출 화면에 보이지만 답에는 붙지 않는다.
 
 ### 인자로 저장된 파일 받기
 

@@ -29,8 +29,15 @@ type t =
   ; chat_writer : Keeper_chat_writer.t Lazy.t
   }
 
+(* What asks for an answer to a call. *)
+type cause =
+  | Rule (* of a patch. The ordinary policy can ask in a Slack request, too *)
+  | Every_call of Lane_addon_call_context.window option
+      (* of this tool, whatever the rules say, and the window it goes to *)
+
 type review =
   { turn : t
+  ; cause : cause
   ; tool_name : string
   ; input : Yojson.Safe.t
   ; shown : Yojson.Safe.t (** What whoever answers reads of [input]. *)
@@ -274,9 +281,20 @@ let rules_and_effect turn ~asked ~identity_tool_index ~tool_name ~input =
 
 let account_fact facts team user = Writer.account_fact facts ~team ~user
 
-let answerer_of turn ~rules ~writers ~facts kind =
-  Law.answered_by Person.equal String.equal (Writer.managers facts) (judge_on turn)
-    turn.meta.name rules writers (account_fact facts) turn.principal kind
+let answerer_of turn ~every_call ~rules ~writers ~facts kind =
+  let judge_on = judge_on turn in
+  match
+    Law.answered_by Person.equal String.equal (Writer.managers facts) judge_on
+      turn.meta.name rules writers (account_fact facts) turn.principal kind
+  with
+  | Law.No_question when every_call -> if judge_on then Law.Asks_judge else Law.Asks_person
+  | (Law.Asks_judge | Asks_person | No_question) as answerer -> answerer
+;;
+
+let is_every_call review =
+  match review.cause with
+  | Every_call _ -> true
+  | Rule -> false
 ;;
 
 let review_for = function
@@ -303,6 +321,25 @@ let shown_input ~base_path ~keeper_name ~identity_tool_index ~tool_name ~input =
      | Some (Keeper_identity_tool_index.Addon_export export) ->
        Lane_addon_stored_file.shown ~base_path ~keeper_name ~schema:export.tool.input_schema input
      | Some (Service_tool _) | None -> Ok input)
+;;
+
+let reviewed_every_time ~identity_tool_index ~tool_name =
+  match Keeper_identity_tool_index.find identity_tool_index ~tool_name with
+  | Some (Keeper_identity_tool_index.Addon_export export)
+    when Lane_addon_tool_export.is_always_reviewed export -> Some export
+  | Some (Addon_export _ | Service_tool _) | None -> None
+;;
+
+(* The call as whoever answers reads it, and what asks for the answer. *)
+let put_to_answerer turn ~every_call ~identity_tool_index ~tool_name ~input =
+  let keeper_name = turn.meta.name in
+  match every_call with
+  | None ->
+    shown_input ~base_path:turn.config.base_path ~keeper_name ~identity_tool_index ~tool_name ~input
+    |> Result.map (fun shown -> shown, Rule)
+  | Some export ->
+    Keeper_lane_addon_runtime.explain ~config:turn.config ~keeper_name ~export ~arguments:input
+    |> Result.map (fun { Lane_addon_call_context.in_words; window } -> in_words, Every_call window)
 ;;
 
 type decision = Run | Reject of string | Ask of review
@@ -358,7 +395,10 @@ let rec check ?before_review ?(approval_requested = false) turn
   else if schedule_missing_registration turn then
     Reject "This Slack schedule has no saved registration. Cancel it and create it again \
             in the original Slack conversation. The tool did not run."
-  else match rules_and_effect turn ~asked:bind_slack ~identity_tool_index ~tool_name ~input with
+  else
+  let every_call = reviewed_every_time ~identity_tool_index ~tool_name in
+  let asked = bind_slack || Option.is_some every_call in
+  match rules_and_effect turn ~asked ~identity_tool_index ~tool_name ~input with
   | None -> with_sender ~review:false (fun _ _ -> Run)
   | Some (rules, described) ->
     let may_ask kind =
@@ -370,7 +410,7 @@ let rec check ?before_review ?(approval_requested = false) turn
     | Error reason -> Reject reason
     | Ok target ->
       let kind = target.kind in
-      let review = bind_slack || may_ask kind in
+      let review = asked || may_ask kind in
       with_sender ~review (fun turn snapshot ->
         let unread_rules = answers_past_unread_rules turn ~rules kind in
         if not (review || unread_rules) then Run
@@ -379,7 +419,9 @@ let rec check ?before_review ?(approval_requested = false) turn
           let resolve = classify turn ~identity_tool_index ~tool_name ~input in
           let writers = record turn in
           let facts = Lazy.force snapshot in
-          let answerer = answerer_of turn ~rules ~writers ~facts kind in
+          let answerer =
+            answerer_of turn ~every_call:(Option.is_some every_call) ~rules ~writers ~facts kind
+          in
           match answerer with
           | Law.No_question when not (bind_slack || unread_rules) -> Run
           | Law.No_question | Law.Asks_judge | Law.Asks_person ->
@@ -400,13 +442,10 @@ let rec check ?before_review ?(approval_requested = false) turn
                      needs approval is unknown. The tool did not run."
                 | true, [] when not bind_slack -> Run
                 | true, [] | false, _ ->
-                  (match
-                     shown_input ~base_path:turn.config.base_path ~keeper_name:turn.meta.name
-                       ~identity_tool_index ~tool_name ~input
-                   with
+                  (match put_to_answerer turn ~every_call ~identity_tool_index ~tool_name ~input with
                    | Error reason -> Reject reason
-                   | Ok shown ->
-                     Ask { turn; tool_name; input; shown; resolve; target; writers; facts
+                   | Ok (shown, cause) ->
+                     Ask { turn; cause; tool_name; input; shown; resolve; target; writers; facts
                          ; answerer }))))
 ;;
 
@@ -423,8 +462,16 @@ let because review =
       Some (Word.standing standing ^ " " ^ Yojson.Safe.to_string (Writer.identity_to_json identity))
   in
   let sources = String.concat ", " (List.filter_map describe review.writers) in
-  Printf.sprintf "Patchbay requires approval for %s. Sources: %s"
-    (Word.effect_name review.target.kind) sources
+  let reason =
+    match review.cause with
+    | Rule -> Printf.sprintf "Patchbay requires approval for %s." (Word.effect_name review.target.kind)
+    | Every_call window ->
+      "Every run in the apps of this Mac needs approval."
+      ^ Option.fold window ~none:"" ~some:(fun { Lane_addon_call_context.app; title } ->
+          Printf.sprintf " This one goes to %s%s." app
+            (if title = "" then "" else ", " ^ Yojson.Safe.to_string (`String title)))
+  in
+  if sources = "" then reason else reason ^ " Sources: " ^ sources
 ;;
 
 let approval_reason review ~ordinary =
@@ -482,7 +529,10 @@ let scope review =
          | None -> []
          | Some task -> ["task", `String (Keeper_id.Task_id.to_string task)])
       @ (match Target.private_destination review.target with None -> [] | Some at -> ["destination", at])
-      @ (match private_sender review with None -> [] | Some sender -> ["sender", sender]))
+      @ (match private_sender review with None -> [] | Some sender -> ["sender", sender])
+      (* The same arguments can stand for something else by the next call, and
+         an answer given late in a chat finds that call by this scope. *)
+      @ (if is_every_call review then ["shown", review.shown] else []))
   in
   `String (Keeper_approval_request_fingerprint.request_fingerprint private_scope)
 ;;
@@ -531,7 +581,8 @@ let check_judge review =
      accounts must be current when the answer is given. *)
   let rules = rules review.turn in
   still_asked review (fun turn ~record ~facts ->
-    let now = review_for (answerer_of turn ~rules ~writers:record ~facts review.target.kind) in
+    let every_call = is_every_call review in
+    let now = review_for (answerer_of turn ~every_call ~rules ~writers:record ~facts review.target.kind) in
     if Scoped_review_laws.still_answers now Scoped_review_laws.Answered_by_judge
     then Registry.Authorized
     else Registry.Obsolete)
@@ -559,7 +610,9 @@ let as_asked review origin =
       { review with
         turn
       ; writers = asking_writers turn ~facts ids
-      ; answerer = answerer_of turn ~rules:(rules turn) ~writers ~facts review.target.kind
+      ; answerer =
+          answerer_of turn ~every_call:(is_every_call review) ~rules:(rules turn) ~writers ~facts
+            review.target.kind
       }
 ;;
 
@@ -623,8 +676,12 @@ let review_call review ~live ~cycle_grants ~causal_context ~on_deferred =
     | Verification_pending _ -> Gate.Unverified
   in
   let destination =
-    Target.place ~config:turn.config ~meta:turn.meta ~continuation:turn.continuation
-      ~tool_name:review.tool_name ~input:review.input review.target
+    match review.cause with
+    | Every_call (Some { app; title }) ->
+      Keeper_call_destination.mac_app ~app:(redact_text app) ~window:(redact_text title)
+    | Every_call None | Rule ->
+      Target.place ~config:turn.config ~meta:turn.meta ~continuation:turn.continuation
+        ~tool_name:review.tool_name ~input:review.input review.target
   in
   let decide ?cycle_grant facts =
     match sender_status turn facts with

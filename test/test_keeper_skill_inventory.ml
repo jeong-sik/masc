@@ -134,6 +134,7 @@ let capability_surface
       ?(lane_addon_exports = [])
       ?(tool_allow = None)
       ?(tool_deny = [])
+      ?(withheld_skill_sources = [])
       ?(skill_names = None)
       ?(pull_requests_reader = None)
       frozen
@@ -151,6 +152,7 @@ let capability_surface
     ~tool_descriptors
     ~tool_allow
     ~tool_deny
+    ~withheld_skill_sources
     ~skill_names
     ~global_skill_catalog
     ~skill_inventory:(Inventory.of_snapshot frozen)
@@ -586,6 +588,31 @@ let test_empty_selection_makes_valid_skill_operator_only () =
     (capability.availability = Masc.Keeper_capability_surface.Outside_skill_surface);
   check bool "outside Skill is operator-only" true
     (capability.exposure = Masc.Keeper_capability_surface.Operator_only)
+;;
+
+let test_a_withheld_source_is_not_offered () =
+  let config =
+    parse_config
+      (config_text (source_row ~id:"kept" ~path:"kept" ^ source_row ~id:"held-back" ~path:"held-back"))
+  in
+  let document name = Printf.sprintf "---\nname: %s\ndescription: Say how.\n---\nbody\n" name in
+  let frozen =
+    snapshot config
+      [ [ candidate ~directory:"write-notes" (document "write-notes") ]
+      ; [ candidate ~directory:"use-apps" (document "use-apps") ]
+      ]
+  in
+  let availability ?skill_names name =
+    let surface = capability_surface ?skill_names ~withheld_skill_sources:[ "held-back" ] frozen in
+    (exact_capability_by_reference surface (valid_named name (Inventory.of_snapshot frozen)).reference).availability
+  in
+  check bool "a Skill of another source is offered" true
+    (availability "write-notes" = Masc.Keeper_capability_surface.Active);
+  check bool "a Skill of the held back source is not, and says so" true
+    (availability "use-apps" = Masc.Keeper_capability_surface.Denied_by_profile);
+  check bool "naming it does not bring it back" true
+    (availability ~skill_names:(Some [ "use-apps" ]) "use-apps"
+     = Masc.Keeper_capability_surface.Denied_by_profile)
 ;;
 
 let test_shadowed_and_invalid_skills_keep_typed_availability () =
@@ -1246,6 +1273,8 @@ let () =
             test_complete_inventory_preserves_agent_core_surface
         ; test_case "empty Skill selection" `Quick
             test_empty_selection_makes_valid_skill_operator_only
+        ; test_case "a withheld source is not offered" `Quick
+            test_a_withheld_source_is_not_offered
         ; test_case "shadowed and invalid Skill availability" `Quick
             test_shadowed_and_invalid_skills_keep_typed_availability
         ; test_case "duplicate-name search keeps exact refs" `Quick

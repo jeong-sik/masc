@@ -77,6 +77,12 @@ val host_result : ?on_dispatch:(unit -> unit) -> t -> arguments:Yojson.Safe.t ->
 (** Private host request/result ports. Both must be advertised exactly once
     before a model-capable contract becomes Ready. They cannot be exported as
     model-facing tools or called through a contract that disabled them. *)
+val explain : ?on_dispatch:(unit -> unit) -> t -> principal:Lane_addon_call_context.principal ->
+  name:string -> arguments:Yojson.Safe.t -> (Lane_addon_call_context.explained option, error) result
+(** What a call of this export stands for, on the private
+    {!Lane_addon_call_context.explain_tool} port. [None]: the worker has no such
+    port. A worker that says why the call cannot be made refuses it as
+    [Rejected]. *)
 val observe : ?on_dispatch:(unit -> unit) -> t -> binding:Yojson.Safe.t ->
   sources:Yojson.Safe.t -> (Lane_addon_types.output, error) result
 val act : ?on_dispatch:(unit -> unit) -> t -> arguments:Yojson.Safe.t ->

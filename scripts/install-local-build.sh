@@ -1535,7 +1535,8 @@ fi
 # The DOS and MSX packages run on the host, and their workers are found beside
 # masc: --host-packages writes them only when this run put those workers
 # there, so a new package never meets a worker of an older build. The packages
-# masc-addon-worker runs are written every time, as that worker is. It writes no
+# masc-addon-worker runs are written every time, as that worker is. On a Mac it
+# declares mac-apps when no declaration names that package, and it writes no other
 # declaration. A package it cannot install, for one when Docker is absent, is
 # reported and does not fail the install: the server reports that package as
 # not installed.

@@ -3,8 +3,8 @@
    it beside masc, where a carried host package's command is looked up. *)
 
 let usage = "usage: masc-addon-worker webhook | camera | operator-quiz | signal-triggers | trpg-table | \
-             candle-appraiser | vst-phrase | music-studio | music-diagnostic | design-studio | theme-studio | signal-hub | \
-             signal-send | radio-settings | radio-heard [options]"
+             candle-appraiser | vst-phrase | music-studio | music-diagnostic | design-studio | theme-studio | mac-apps | \
+             signal-hub | signal-send | radio-settings | radio-heard [options]"
 
 let () =
   match List.tl (Array.to_list Sys.argv) with
@@ -47,6 +47,12 @@ let () =
     (match Design_studio_worker.options_of_args arguments with
      | Ok options -> Eio_main.run (Design_studio_worker.run options)
      | Error message -> prerr_endline message; exit 2)
+  | "mac-apps" :: arguments ->
+    (match Mac_apps_worker.options_of_args arguments with
+     | Ok options -> Eio_main.run (Mac_apps_worker.run options)
+     | Error message -> prerr_endline message; exit 2)
+  (* The worker for Mac apps starts this one beside itself. *)
+  | [ asked ] when String.equal asked Mac_apps_worker.asks_for_the_keyboard -> Mac_apps_worker.tell_the_keyboard ()
   | [ "signal-triggers" ] ->
     Eio_main.run (fun env ->
       Addon_worker.run (Signal_triggers_worker.server ())

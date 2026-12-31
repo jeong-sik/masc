@@ -1,8 +1,8 @@
 (** The Lane Add-on packages this server carries: the DOS and MSX packages
     (RFC server-carries-its-machine-addon-packages 3.1) and the
     candle-appraiser, webhook, camera, operator-quiz, signal-triggers,
-    trpg-table, vst-phrase, music-studio, design-studio and theme-studio packages, whose
-    worker is [masc-addon-worker] (add-on OCaml RFC #60623 §3). Every one runs
+    trpg-table, vst-phrase, music-studio, design-studio, theme-studio and
+    mac-apps packages, whose worker is [masc-addon-worker] (add-on OCaml RFC #60623 §3). Every one runs
     on the host.
 
     A declaration names one with [package = "<name>"]. The server resolves it
@@ -13,7 +13,7 @@
 
 type id =
   | Candle_appraiser | Dos_machine_host | Msx_machine_host | Webhook | Camera | Operator_quiz
-  | Signal_triggers | Trpg_table | Vst_phrase | Music_studio | Design_studio | Theme_studio
+  | Signal_triggers | Trpg_table | Vst_phrase | Music_studio | Design_studio | Theme_studio | Mac_apps
 
 val all : id list
 
@@ -40,8 +40,8 @@ val package_files : id -> file list
     signal-triggers and vst-phrase packages carry their [lane.toml] alone. The
     candle-appraiser, operator-quiz, theme-studio and trpg-table packages carry their
     [lane.toml] and the exact-output schemas under [schemas], which the
-    manifest names. The trpg-table and design-studio packages carry their Skill
-    under [skills]. The music-studio and design-studio packages carry their
+    manifest names. The trpg-table, design-studio and mac-apps packages carry
+    their Skill under [skills]. The music-studio and design-studio packages carry their
     [lane.toml] and, when the build had them, the files of [studio]
     ([scripts/build-music-studio.sh]) and of [engine]
     ([scripts/build-design-studio.sh]). *)

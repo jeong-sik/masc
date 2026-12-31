@@ -432,6 +432,7 @@ let prepare_agent_setup
       ~tool_descriptors
       ~tool_allow:profile_defaults.Keeper_types_profile.tool_allow
       ~tool_deny:profile_defaults.Keeper_types_profile.tool_deny
+      ~withheld_skill_sources:tool_authority.withheld_skill_sources
       ~skill_names
       ~global_skill_catalog:skill_catalog
       ~skill_inventory:(Keeper_skill_inventory.of_snapshot skill_snapshot)

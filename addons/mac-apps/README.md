@@ -1,0 +1,157 @@
+# Mac Apps
+
+Keepers see and use the apps of the Mac that masc runs on. One call does several
+steps in a window, shows it in between and says what each step did. The app stays
+behind whatever is in front, and the cursor of the person at the Mac does not
+move. An install of masc on a Mac brings the package, and only the Keepers whose
+settings turn it on get its tools.
+
+The Korean guide says how to set it up and what to look out for:
+[맥 앱 쓰기](../../docs/guides/mac-apps.md).
+
+## Give it to a Keeper
+
+An admin turns on `맥 앱 쓰기` in the settings of a Keeper, or writes into
+`.masc/config/keepers/<name>.toml`:
+
+```toml
+[keeper.tools]
+mac_apps = true
+```
+
+A Keeper that has an `allow` list there gets only what it names, so
+`addon:mac_windows`, `addon:mac_look` and `addon:mac_run` go into it too.
+
+No other Keeper has the tools or the Skill, in its turns or from the MCP server of
+masc. The settings of a Keeper that a person has made for themselves do not have
+the switch.
+
+Every `mac_run` of such a Keeper is approved before it starts, whatever its own
+approval settings say. The approval model reads it first, and a person decides what it
+leaves open, or everything where the workspace asks a person each time. They read the
+names of what the run presses, and not only its numbers. The MCP server of masc has
+nobody to ask, so it gives `mac_windows` and `mac_look` and not `mac_run`.
+
+masc brings the worker (`masc-addon-worker mac-apps`), which needs Apple Silicon and
+macOS 26 or newer. On such a Mac an install, `masc init`, `masc setup` and
+`masc carried-addon-setup` write `.masc/config/lane-addons/mac-apps.toml` when no
+declaration names the package. `enabled = false` in that file stops the worker and
+stays. One declaration is enough: two installations with the same tools are both
+left out of what Keepers can call. So nothing is written while another declaration
+cannot be read, and the command names that file.
+
+macOS asks for two permissions, in **System Settings → Privacy & Security**:
+
+| Permission | Without it |
+| --- | --- |
+| Accessibility | No elements, no menus, and no steps. |
+| Screen & System Audio Recording | No pictures, and windows have no titles. |
+
+macOS keeps them for the app that masc was started in, such as a terminal, and not
+for masc. The add-on's card and `mac_windows` name that app. It has to be started
+again after a permission has changed.
+
+`arguments` of the declaration can hold three options. The last of several wins.
+
+| Option | What it says |
+| --- | --- |
+| `--picture-edge` | The longest side of a picture, in pixels. |
+| `--picture-patches` | How many squares of 28 pixels a picture has at most. |
+| `--longest-run` | Seconds after which a run begins no further step. |
+
+The first two are what every Claude model takes without making the picture smaller
+([Resolution and token cost](https://platform.claude.com/docs/en/build-with-claude/vision)).
+Claude 4.7 and later take 2576 and 4784. Those pictures show more of a large
+window and cost up to three times as many tokens.
+
+## What a Keeper calls
+
+| Tool | What it does |
+| --- | --- |
+| `mac_windows` | Lists the apps with open windows and the number of each window. |
+| `mac_look` | Shows a window: a picture, and the elements in view with their numbers, names, values and places. It also shows one element with all of its text, a part of the window as sharp as the screen draws it, and what is in the menu bar. |
+| `mac_run` | Does steps in a window and ends with a picture and with what is new or has changed. |
+
+`mac_run` takes these steps:
+
+| Step | What it does |
+| --- | --- |
+| `open` | Starts an app or finds the one that runs, with a file if it is given one, and goes on in its window. |
+| `click` | Presses an element or a place, with any button, up to three times, with keys held. |
+| `drag`, `hover`, `scroll` | What a hand does with a pointer. |
+| `fill` | Replaces what a field holds, or sets a slider. |
+| `keyboard.type`, `keyboard.press` | Writes where the caret is, or presses one key with others held. |
+| `menu` | Chooses from the menu bar, a pop up button or a right click, by the titles. |
+| `waitForQuiet`, `waitForText`, `waitForWindow`, `waitForTimeout` | Until nothing moves, until a text comes up, until a window opens and then in that one, or for so many milliseconds. |
+| `screenshot` | Shows the window, or a part of it, at that point. |
+
+Runs in one app take turns, also between Keepers. Runs in different apps go on at
+the same time, except those with `front`, of which there is one at a time.
+
+## How a step reaches the app
+
+An element is asked to do what it offers a screen reader: to be pressed, to take a
+text, to open its menu. Where it offers nothing, and for a place, the worker sends
+the app a pointer event that names the window it is meant for. macOS has that field
+and does not document it. When a version of macOS stops taking it, a step says so,
+and `front` still works: there the events are the ordinary ones.
+
+Such an event goes to whatever lies on top at that place. So before one goes out for an
+element, the worker asks the app what is at the middle of it. Where that is something
+else, such as a bar that a page scrolls below, it waits up to a second. Then the step
+fails, says what lies there, and nothing is pressed.
+
+A page knows exactly what is at a place. Other apps also tell of what they only draw over
+something else: Chrome has a group without a name over its tabs, and Safari shows an
+address as a text over the field for it. So outside of a page a text, a picture and a group
+without a name count only when they offer to be pressed. About a page, Chrome answers by
+what it knew and finds out for the next time, so it is asked twice.
+
+An app that is not in front leaves undone much of what a click does there. The first
+press only takes the window to the keyboard, and a tool bar or a menu finds no window
+to work on. So the worker tells the app that it is in front, with the event that macOS
+sends for it, and one minute after the last run in it that it is not any more. Only the
+app hears of it: what is in front on the screen stays there and gets the keys of the
+person at the Mac. An app that comes up by itself, for an alert or for a link, goes back
+behind the one that was there, unless somebody has gone to it by hand. macOS 26 can also
+put a window of the app over the one that somebody works in, and after the step theirs
+is on top again.
+
+A shortcut goes to the key that has its letter on the keyboard that the Mac has at that
+moment, whatever its language. A text says itself which letters it has.
+
+A field takes a text as a whole, but for the rich text of a page in Chromium, as in the
+box for a message in Slack. A text that is put there does not reach the page, so its
+button to send stays off. There the worker types, and a line break is Shift and Enter,
+because Enter alone sends the message.
+
+Chrome and an app built with Electron, such as Slack or VS Code, tell of a page only
+to a screen reader that has made itself known. The worker does so once for every app
+that a Keeper uses. The app
+[waits two seconds](https://github.com/electron/electron/blob/main/shell/browser/mac/electron_application.mm)
+before it begins, so the first look at such an app takes that much longer.
+
+These apps let a page rest when macOS tells them that nothing of its window shows. The
+page then draws nothing and does not scroll, and it tells of what has changed in it only
+when somebody asks what is at a place there. macOS tells that to the app alone, and a
+page can go on under a window of about its own size. So the worker takes a covered page
+for one that may be at rest. It asks, chooses a shortcut from the menu bar, says of a
+picture that it can be an old one, and turns the wheel by one point first to see whether
+the page moves. A page that has not shown since the app was asked tells of nothing at
+all. The Keeper hears that, and that one run with `front` is enough.
+
+The worker reads the window that a Keeper names, and keeps nothing after it stops.
+
+## Check it on macOS
+
+The checks of a pull request run on Linux and play a Mac. This mode uses real apps
+on machines of GitHub, one with macOS 26 and one with macOS 27, and compares what
+reached them with what the worker said:
+
+```sh
+gh workflow run lane-addon-images.yml --ref <branch> -f mode=mac_apps
+```
+
+It keeps every answer and every picture. [check.py](../../tools/mac-apps/check.py)
+moves the pointer and puts up windows for some minutes, so it is not for a Mac that
+somebody works at.

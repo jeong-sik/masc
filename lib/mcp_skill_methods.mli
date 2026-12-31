@@ -32,6 +32,7 @@ val method_of_string : string -> method_ option
 
 val handle :
   base_path:string ->
+  withheld:string list ->
   id:Yojson.Safe.t ->
   method_ ->
   Yojson.Safe.t option ->
@@ -39,4 +40,7 @@ val handle :
 (** The complete JSON-RPC response for one request. Reads the current
     publication from {!Skill_catalog_snapshot_service} — the same registry
     the server's snapshot runtime publishes into — so a refreshed catalog is
-    visible to the next request without a restart. *)
+    visible to the next request without a restart. [withheld] are the sources
+    whose Skills are not for this caller
+    ({!Lane_addon_exports.withheld_skill_sources}): the list leaves them out,
+    and a read of one ends as it does for an unknown name. *)

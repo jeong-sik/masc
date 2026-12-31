@@ -1,0 +1,340 @@
+open Mac_apps.Mac_port
+open Result.Syntax
+
+type record = { index : int; kind : string; said : string; doubt : string option; landing : Aim.landing option }
+type stop = { at : int; kind : string; why : string }
+type answer = { parts : Part.t list; completed : record list; stop : stop option }
+
+(* -- How long, in seconds. -- *)
+
+(* After a step, for the app to draw what came of it. *)
+let still_between = 0.2
+let longest_between = 1.5
+
+(* Before the last look. A sheet or a menu takes some tenths to slide in. *)
+let still_at_the_end = 0.4
+let longest_at_the_end = 3.
+
+let still_when_asked = 0.5
+let between_readings = 0.3
+
+(* For a window that is just opening, before one that was there already is taken for it. *)
+let patience = 2.
+
+(* An app that does not answer is not asked for one element after the other. *)
+let longest_comparison = 1.
+
+module Make (Mac : S) = struct
+  module Windows_of = Windows.Make (Mac)
+  module Apps_of = Apps.Make (Mac)
+  module Looks_of = Looks.Make (Mac)
+  module Session_of = Session.Make (Mac)
+  module Aim_of = Aim.Make (Mac)
+  module Hand_of = Hand.Make (Mac)
+  module Typing_of = Typing.Make (Mac)
+  module Desk_of = Desk.Make (Mac)
+  module Eye_of = Eye.Make (Mac)
+  module Pages_of = Pages.Make (Mac)
+
+  type run = {
+    shared : Looks.shared;
+    eye : Eye_of.t;
+    desk : Desk_of.t;
+    front : bool;
+    session : Session_of.t;
+    elements : int list;  (* that the steps use *)
+    mutable unchanged : int list;  (* of those, the ones that were still the same before the run did anything *)
+    mutable before_the_step : (int * string) list;
+        (* the windows on the screen before the last step that did something, and their titles *)
+    mutable brought_up : int option;  (* the window of an open step, as long as nothing is done or waited for in it *)
+    mutable first_seen : (int * Eye.glimpse) option;
+    mutable last_seen : (int * Eye.glimpse) option;
+    mutable last_picture : Part.picture option;
+    mutable acted : bool;
+  }
+
+  let now run = run.shared.clock.now ()
+  let sleep run = run.shared.clock.sleep
+  let at_work run = now run -. Session_of.waited run.session
+  let wait_for run ~most look = Clock.find run.shared.clock ~every:between_readings ~most look
+  let window run = Session_of.window run.session
+
+  (* Nobody may have looked at its app before. *)
+  let work_in run (window : window) =
+    let+ () = Session_of.work_in run.session window in
+    Pages_of.ask run.shared.pages run.shared.clock window
+  let is_new run = Session_of.is_new run.session
+
+  let note_what_is_open run =
+    run.before_the_step <-
+      List.map (fun (window : window) -> window.number, window.title) (Mac.windows ~on_screen_only:true)
+
+  let watch run ~still ~most = match window run with
+    | Error why -> Eye.Unseen why
+    | Ok window ->
+      let quiet = Eye_of.watch run.eye run.shared.clock window ~still ~most in
+      (match quiet with
+       | Quiet glimpse | Moving { last = glimpse; _ } -> run.last_seen <- Some (window.number, glimpse)
+       | Unseen _ -> sleep run still);
+      quiet
+
+  (* -- The steps. -- *)
+
+  let only ?doubt said = Ok { Aim.said; doubt; landing = None }
+
+  let open_app run ~app ~file =
+    let* path = Apps_of.path_of app in
+    let* file = match file with
+      | None -> Ok None
+      | Some file when Filename.is_relative file -> Error "file needs its whole path, from / on"
+      | Some file ->
+        Result.map Option.some
+          (Option.to_result (Mac.real_path file) ~none:(Printf.sprintf "there is no file %s" (Words.name file))) in
+    (* Another run can be at work in it, and what opens takes the keyboard of the app. *)
+    Option.iter (Session_of.take_turn run.session) (Apps_of.running path);
+    Session_of.note run.session;
+    note_what_is_open run;
+    let* window, doubt = Apps_of.launch run.shared.clock ~path ~called:app ~file in
+    let+ () = work_in run window in
+    run.brought_up <- Some window.number;
+    { Aim.said = Printf.sprintf "opened %s: %s" (Words.name app) (Words.titled window); doubt; landing = None }
+
+  type opened = Another of window | A_part
+
+  let wait_for_window run ~title ~most =
+    let* here = Option.to_result (Session_of.place run.session) ~none:"there is no window to go on from: open an app first" in
+    let began = now run in
+    let has_it (window : window) = Option.fold title ~none:true ~some:(Words.contains window.title) in
+    let look () =
+      let { Windows.own; parts } = Windows_of.of_app here.pid in
+      let is_here (window : window) = window.number = here.number in
+      let has_opened window = is_new run window && not (is_here window) && has_it window in
+      (* One that was there before the last step is not what came of it. *)
+      let has_come (part : window) = has_it part && not (List.mem_assoc part.number run.before_the_step) in
+      (* The run is there already: an open step has brought it up, or a step has given it another title, as a link or a
+         file that is saved does. *)
+      let has_become (window : window) =
+        is_here window && has_it window
+        && (run.brought_up = Some window.number
+            || (Option.is_some title && not (List.mem (window.number, window.title) run.before_the_step))) in
+      let is_late = now run -. began >= Float.min patience most in
+      match List.find_opt has_opened own with
+      | Some window -> Some (Another window)
+      | None when List.exists has_come parts -> Some A_part
+      | None ->
+        let was_there window =
+          is_late && Option.is_some title && has_it window && not (is_here window && has_it here) in
+        Option.map (fun window -> Another window)
+          (List.find_opt (fun window -> has_become window || was_there window) own) in
+    let found = wait_for run ~most look in
+    run.brought_up <- None;
+    match found with
+    | Some A_part ->
+      only (Printf.sprintf "a sheet or a popover has opened. It is a part of window %d, which shows it: goes on there"
+              here.number)
+    | Some (Another window) ->
+      let* () = work_in run window in
+      only ("goes on in " ^ Words.titled window)
+    | None ->
+      let has = match (Windows_of.of_app here.pid).own with
+        | [] -> "The app has none"
+        | own -> "The app has " ^ String.concat ", " (List.map Words.titled own) in
+      Error (Printf.sprintf "no such window has opened in %s. %s" (Words.seconds most) has)
+
+  let wait_for_text run ~text ~most =
+    let holds (item : Mac.element Tree.item) = Words.(contains item.told.name text || contains item.told.value text) in
+    let page_to_come = ref None in
+    let look () = match window run with
+      | Error why -> Some (Error why)
+      | Ok window ->
+        Option.bind (Result.to_option (Looks_of.elements_of run.shared window)) (fun (seen : Mac.element Tree.seen) ->
+            page_to_come := Looks_of.page_to_come run.shared window seen;
+            Option.map (fun item -> Ok (window, item)) (List.find_opt holds seen.items)) in
+    match wait_for run ~most look with
+    | Some (Ok (window, item)) ->
+      let number = Desk_of.number run.desk ~pid:window.pid item.element in
+      Desk_of.tell run.desk number item.told;
+      only (Printf.sprintf "found %s in %s" (Words.name text) (Words.called ~number item.told))
+    | Some (Error why) -> Error why
+    | None ->
+      let why = Option.fold !page_to_come ~none:"" ~some:(fun why -> ". " ^ why) in
+      Error (Printf.sprintf "%s has not come up in %s%s" (Words.name text) (Words.seconds most) why)
+
+  let wait_for_quiet run ~most =
+    let began = now run in
+    let quiet = watch run ~still:(Float.min still_when_asked most) ~most in
+    let* window = window run in
+    match quiet with
+    | Quiet _ ->
+      let doubt = Option.map (fun why -> why ^ ": waitForText goes by its elements")
+          (Pages_of.may_rest run.shared.pages window) in
+      only ?doubt (Printf.sprintf "nothing moves after %s" (Words.seconds (now run -. began)))
+    | Unseen why -> Error ("it cannot be seen whether the window moves: " ^ why)
+    | Moving { where; last = _ } ->
+      let view = View.of_window run.shared.limits window.frame in
+      let on_screen = { where with left = where.left +. window.frame.left; top = where.top +. window.frame.top } in
+      let { View.x; y; width; height } = View.area view on_screen in
+      only ("waited " ^ Words.seconds (now run -. began))
+        ~doubt:(Printf.sprintf "it still moves, in the %dx%d from %d,%d" width height x y)
+
+  let same_picture run (picture : Part.picture) = match run.last_picture with
+    | Some last ->
+      last.window.number = picture.window.number && last.region = picture.region && String.equal last.png picture.png
+    | None -> false
+
+  let take_picture run ~step region =
+    let* window = window run in
+    let* picture = match region with
+      | None -> Looks_of.whole_picture run.shared run.eye ~step window
+      | Some region -> Looks_of.close_up run.shared run.eye ~step window region in
+    let same = same_picture run picture in
+    run.last_picture <- Some picture;
+    let+ done_ =
+      only ?doubt:(Looks_of.as_it_was run.shared window)
+        (if same then "the picture is the same as the one before" else "picture: " ^ Part.caption picture) in
+    done_, if same then [] else [ Part.Picture picture ]
+
+  (* A step goes by what the app tells of these elements. *)
+  let catch_up run elements =
+    let tell (window : window) =
+      let element number = Option.map fst (Desk_of.find run.desk ~pid:window.pid number) in
+      Pages_of.catch_up run.shared.pages run.shared.clock window (List.filter_map element elements) in
+    Result.iter tell (window run)
+
+  let note_what_is_unchanged run =
+    let until = now run +. longest_comparison in
+    run.unchanged <- List.filter (fun number -> now run < until && Aim_of.is_unchanged run.desk number) run.elements
+
+  let act run ~uses step =
+    catch_up run (if run.acted then uses else run.elements);
+    if not run.acted then note_what_is_unchanged run;
+    let* aim = Session_of.aim run.session ~unchanged:run.unchanged in
+    note_what_is_open run;
+    let* done_ = step aim in
+    Session_of.give_way run.session;
+    run.acted <- true;
+    run.brought_up <- None;
+    let (_ : Eye.quiet) = watch run ~still:still_between ~most:longest_between in
+    Ok done_
+
+  let alone = Result.map (fun done_ -> done_, [])
+
+  let perform run ~index step =
+    let act run = act run ~uses:(Steps.elements step) in
+    match step with
+    | Steps.Open { app; file } -> alone (open_app run ~app ~file)
+    | Click { on; press } -> alone (act run (fun aim -> Hand_of.click aim on press))
+    | Drag { from; to_; held } -> alone (act run (fun aim -> Hand_of.drag aim from to_ held))
+    | Hover over -> alone (act run (fun aim -> Hand_of.hover aim over))
+    | Scroll { over; right; down } -> alone (act run (fun aim -> Hand_of.scroll aim run.eye over ~right ~down))
+    | Fill { element; text } -> alone (act run (fun aim -> Typing_of.fill aim element text))
+    | Type text -> alone (act run (fun aim -> Typing_of.text aim text))
+    | Press { key; called; times } -> alone (act run (fun aim -> Typing_of.key aim key ~called ~times))
+    | Menu { path; of_ } -> alone (act run (fun aim -> Hand_of.menu aim path of_))
+    | Wait time -> sleep run time; alone (only ("waited " ^ Words.seconds time))
+    | Wait_for_quiet { most } -> alone (wait_for_quiet run ~most)
+    | Wait_for_text { text; most } -> alone (wait_for_text run ~text ~most)
+    | Wait_for_window { title; most } -> alone (wait_for_window run ~title ~most)
+    | Picture region -> take_picture run ~step:index region
+
+  let go run ~longest steps =
+    let began = at_work run in
+    let rec from index parts completed = function
+      | [] -> parts, completed, None
+      | step :: more ->
+        let kind = Steps.kind step in
+        let stop why = parts, completed, Some { at = index; kind; why } in
+        if at_work run -. began > longest then
+          stop (Printf.sprintf "the run has taken %s, and no step begins after that" (Words.seconds longest))
+        else match Session_of.behind_others run.session (fun () -> perform run ~index step) with
+          | Error why -> stop why
+          | Ok ({ Aim.said; doubt; landing }, shown) ->
+            let doubted = Option.fold doubt ~none:"" ~some:(fun doubt -> " " ^ String.capitalize_ascii doubt ^ ".") in
+            let line = Printf.sprintf "%d %s.%s" (index + 1) said doubted in
+            from (index + 1) (List.rev_append shown (Part.Lines [ line ] :: parts))
+              ({ index; kind; said; doubt; landing } :: completed) more in
+    let parts, completed, stop = from 0 [] [] steps in
+    { parts = List.rev parts; completed = List.rev completed; stop }
+
+  (* -- How it ended. -- *)
+
+  let stopped ~steps { at; kind; why } =
+    let left = steps - at - 1 in
+    Printf.sprintf "Stopped at step %d of %d, %s: %s.%s" (at + 1) steps kind why
+      (if left = 0 then "" else if left = 1 then " The last step was not done."
+       else Printf.sprintf " The last %d steps were not done." left)
+
+  let what_changed run (window : window) =
+    match Looks_of.read run.shared run.desk window with
+    | Error why -> [ Printf.sprintf "No elements: %s." why ], true
+    | Ok seen ->
+      let items = Looks_of.numbered run.desk ~pid:window.pid seen.items in
+      let is_here number = List.exists (fun { Looks_of.number = other; _ } -> other = number) items in
+      let gone = List.filter (fun number -> not (is_here number)) (Desk_of.list run.desk ~window:window.number) in
+      let news, known =
+        List.partition (fun { Looks_of.number; item } -> Desk_of.is_news run.desk number item.told) items in
+      let lines, untold = Looks_of.told run.desk (View.of_window run.shared.limits window.frame) news in
+      Looks_of.tell_list run.desk window items;
+      let title = if known = [] then "Elements in view:" else "New or changed elements:" in
+      (if news = [] then [] else title :: lines)
+      @ (if gone = [] then [] else [ Printf.sprintf "%d of those you knew are not in view any more." (List.length gone) ])
+      @ Looks_of.further run.shared window ~untold seen,
+      news <> [] || gone <> []
+
+  let looks_the_same run (window : window) = match run.first_seen, run.last_seen with
+    | Some (first, before), Some (last, after) ->
+      first = window.number && last = window.number && Option.is_none (Eye.changed before after)
+    | (Some _ | None), _ -> false
+
+  let nothing_changed run =
+    "Nothing has changed in the window since the run began."
+    ^ if run.front then "" else " Some apps take input only when they are in front: front does that."
+
+  let titled title line = function [] -> [] | windows -> title :: List.map line windows
+
+  let last_look run =
+    let (_ : Eye.quiet) = watch run ~still:still_at_the_end ~most:longest_at_the_end in
+    match Session_of.place run.session with
+    | None -> []
+    | Some { pid; number; _ } ->
+      let own = (Windows_of.of_app pid).own and here = Windows_of.find number in
+      let gone = if Option.is_none here then [ String.capitalize_ascii (Windows.has_closed number) ^ "." ] else [] in
+      let line = Looks_of.window_line run.shared.limits in
+      let new_ones ~besides windows =
+        List.filter (fun (other : window) -> is_new run other && other.number <> besides) windows in
+      let in_other_apps =
+        let is_there (other : window) = other.pid <> pid && other.layer = 0 in
+        titled "Windows of other apps that have opened:" (fun (other : window) -> line other ^ " of " ^ other.app)
+          (new_ones ~besides:number (List.filter is_there (Windows_of.on_the_screen ()))) in
+      match (match here with Some _ -> here | None -> List.nth_opt own 0) with
+      | None -> [ Part.Lines (gone @ [ "The app has no other window." ] @ in_other_apps) ]
+      | Some window ->
+        let picture = Looks_of.whole_picture run.shared run.eye window in
+        let shown = match picture with
+          | Ok picture when same_picture run picture -> [ Part.Lines [ "It looks as in the last picture." ] ]
+          | (Ok _ | Error _) as picture -> Looks_of.shown run.shared picture in
+        if Result.is_ok picture then Looks_of.tell_size run.shared run.desk window;
+        let news, changed = what_changed run window in
+        let opened = titled "Other windows that have opened:" line (new_ones ~besides:window.number own) @ in_other_apps in
+        let same = run.acted && not changed && opened = [] && gone = [] && looks_the_same run window in
+        (Part.Lines (gone @ [ "Now " ^ Words.titled window ^ ", " ^ Looks_of.size run.shared.limits window ^ "." ]) :: shown)
+        @ [ Part.Lines (news @ opened @ if same then [ nothing_changed run ] else []) ]
+
+  let start shared eye desk turns ~front ~longest (window : window option) steps =
+    Session_of.during shared desk turns ~front (fun session ->
+        let run =
+          { shared; eye; desk; front; session; elements = List.concat_map Steps.elements steps; unchanged = [];
+            before_the_step = []; brought_up = None; first_seen = None; last_seen = None; last_picture = None;
+            acted = false } in
+        let+ () = match window with
+          | None -> Ok ()
+          | Some window ->
+            let+ () = work_in run window in
+            note_what_is_open run;
+            let glimpse = Result.to_option (Eye_of.glimpse eye window) in
+            run.first_seen <- Option.map (fun glimpse -> window.number, glimpse) glimpse in
+        let answer = go run ~longest steps in
+        let how = Option.fold answer.stop ~none:[] ~some:(fun stop ->
+            [ Part.Lines [ stopped ~steps:(List.length steps) stop ] ]) in
+        { answer with parts = answer.parts @ how @ Session_of.behind_others session (fun () -> last_look run) })
+end

@@ -686,7 +686,7 @@ Gate resolution delivered:
 ```json
 {{reviewed_call}}
 ```
-This call has not run. To run it, call `tool` once in this turn with the same arguments as the held call. `arguments` shows them with secrets masked. The approval covers this call only and ends with this turn, unless a later turn names it again.
+This call has not run. To run it, call `tool` once in this turn with the same arguments as the held call. `arguments` shows them with secrets masked, and can show what a number stands for beside it: send the number alone, as the held call did. The approval covers this call only and ends with this turn, unless a later turn names it again.
 
 ### gate_replay.resolution_without_replay_outcome (vars: approval_id, operation)
 Gate resolution delivered:

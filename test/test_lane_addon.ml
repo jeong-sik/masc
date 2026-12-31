@@ -144,6 +144,7 @@ let make_backend ?observe_step () =
               ~snapshot:(fun () -> match on_dispatch () with
                 | Error _ -> Error "snapshot was not admitted"
                 | Ok () -> Ok !(state.controller)) ~invoke);
+        explain=(fun ~principal:_ ~name:_ ~arguments:_ -> Ok None);
         operator_schema=(fun () -> if package.id = "machine-producer" then
           Some (`Assoc ["type",`String "object"]) else None);
         observation_effect=(fun name -> match List.assoc_opt name declared_effects with
@@ -2443,6 +2444,96 @@ export = [%S]
   detach config live_id;
   await_phase clock config live_id "detached")
 
+(* The settings of a Keeper are read at every listing and every call, so a turn that began with the tools loses
+   them with the switch. Nobody answers for a run over MCP, so that way serves the look alone. *)
+let test_mac_apps_go_to_the_keepers_that_have_the_switch () = with_fixture (fun env sw config dir state ->
+  let clock = Eio.Stdenv.clock env in
+  ignore (Workspace.init config ~agent_name:(Some "fixture-operator"));
+  Lane_addon_instance.install_mac_apps_switch Keeper_lane_addon_runtime.may_use_mac_apps;
+  let keeper name tools =
+    let meta = unwrap (Masc_test_deps.meta_of_json_fixture
+      (`Assoc ["name",`String name;"trace_id",`String ("trace-" ^ name)])) in
+    let record = Keeper_types_profile.keeper_meta_path config name in
+    Fs_compat.mkdir_p (Filename.dirname record);
+    Fs_compat.save_file record (Yojson.Safe.to_string (Keeper_meta_json.meta_to_json meta));
+    let settings = Config_dir_resolver.keeper_toml_path_for_base_path ~base_path:config.base_path name in
+    Fs_compat.mkdir_p (Filename.dirname settings);
+    write settings ("[keeper]\ninstructions = \"Look after the desk.\"\n" ^ tools) in
+  let on = "[keeper.tools]\nmac_apps = true\n" and off = "[keeper.tools]\nmac_apps = false\n" in
+  keeper "with-apps" on; keeper "turned-off" off; keeper "never-asked" "";
+  let look = "fixture_mac_look" and run = "fixture_mac_run" in
+  let path = manifest dir "good" in
+  let original = In_channel.with_open_bin path In_channel.input_all in
+  write path (original ^ Printf.sprintf {|
+[world.tools]
+invocation = "host_context"
+callers = "keeper_with_mac_apps"
+export = [%S, %S]
+read_tools = [%S]
+|} look run look);
+  let directory = Filename.concat dir "declarations" in
+  Unix.mkdir directory 0o700;
+  let declare enabled =
+    write (Filename.concat directory "apps.toml") (Printf.sprintf {|id = "apps"
+operator_authority = true
+enabled = %b
+run_id = "this-mac"
+manifest_path = %S
+[binding]
+sources = []
+|} enabled (Unix.realpath path)) in
+  let in_a_turn name = (Keeper_lane_addon_runtime.snapshot ~config ~keeper_name:name).exports in
+  let settle expected =
+    await clock (fun () ->
+      ignore (unwrap (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory));
+      List.length (in_a_turn "with-apps") = expected) in
+  declare true; settle 2;
+  let server = Mcp_server_eio.For_testing.create_state ~base_path:config.base_path () in
+  let request sender method_ fields =
+    let metadata = `Assoc [
+      "io.modelcontextprotocol/protocolVersion", `String "2026-07-28";
+      "io.modelcontextprotocol/clientCapabilities", `Assoc [];
+      "io.modelcontextprotocol/clientInfo", `Assoc [
+        "name", `String "lane-addon-fixture"; "version", `String "1"]] in
+    Mcp_server_eio.handle_request ~profile:Mcp_server_eio.Full ~clock ~sw ~sender server
+      (Mcp_request_body.Json (`Assoc ["jsonrpc",`String "2.0"; "id",`Int 1;
+        "method",`String method_; "params",`Assoc (("_meta",metadata)::fields)])) in
+  let bearer name = Masc_test_deps.gate_principal ~role:Masc_domain.Worker name in
+  let over_mcp sender = request sender "tools/list" ["names",`List [`String look; `String run]]
+    |> member "result" |> member "tools" |> Yojson.Safe.Util.to_list |> List.map (text "name") in
+  let gets name ~in_turn ~served =
+    check (list string) (name ^ " in a turn") in_turn
+      (List.sort String.compare
+         (List.map (fun (export : Lane_addon_exports.tool_export) -> export.tool.name) (in_a_turn name)));
+    check (list string) (name ^ " over MCP") served (over_mcp (bearer name)) in
+  gets "with-apps" ~in_turn:[look; run] ~served:[look];
+  gets "turned-off" ~in_turn:[] ~served:[]; gets "never-asked" ~in_turn:[] ~served:[];
+  check (list string) "the operator sets it up and has no such tool" [] (over_mcp Masc_test_deps.operator_principal);
+  let reached call =
+    let before = List.length !(state.principals) in
+    let went = call () in
+    went, List.length !(state.principals) - before in
+  let export = List.find (fun (export : Lane_addon_exports.tool_export) -> export.tool.name = look)
+    (in_a_turn "with-apps") in
+  let in_turn name = reached (fun () ->
+    match (Keeper_lane_addon_runtime.call ~config ~keeper_name:name ~export ~arguments:(`Assoc [])).disposition with
+    | Tool_result.Completed () -> true | _ -> false) in
+  let by_name name tool_name = reached (fun () ->
+    let reply = request (bearer name) "tools/call" ["name",`String tool_name;"arguments",`Assoc []] in
+    member "error" reply = `Null && member "isError" (member "result" reply) <> `Bool true) in
+  let outcome = pair bool Alcotest.int in
+  check outcome "the Keeper with the switch uses it" (true, 1) (in_turn "with-apps");
+  check outcome "and over MCP" (true, 1) (by_name "with-apps" look);
+  check outcome "where a run goes nowhere, by its name either" (false, 0) (by_name "with-apps" run);
+  check outcome "a Keeper cannot use what another was handed" (false, 0) (in_turn "never-asked");
+  check outcome "nor by its name" (false, 0) (by_name "never-asked" look);
+  keeper "with-apps" off;
+  gets "with-apps" ~in_turn:[] ~served:[];
+  check outcome "a turn that has the tool loses it with the switch" (false, 0) (in_turn "with-apps");
+  keeper "with-apps" on;
+  gets "with-apps" ~in_turn:[look; run] ~served:[look];
+  declare false; settle 0)
+
 let test_tool_exports_bind_live_incarnations () = with_fixture (fun env sw config dir state ->
   let clock = Eio.Stdenv.clock env in
   let access = Lane_addon_sources.Operator_configuration in
@@ -3081,6 +3172,39 @@ let test_a_file_in_an_answer_is_a_stored_file () = with_fixture (fun env _ confi
   detach config id;
   await_phase clock config id "detached")
 
+(* A worker can say that a picture is for the Keeper alone, as what it saw of a
+   screen is. It is stored and named to the Keeper like any other. The files
+   that the reply hands over leave it out. *)
+let test_a_picture_for_the_keeper_is_no_file_of_the_reply () = with_fixture (fun env _ config dir state ->
+  let clock = Eio.Stdenv.clock env in
+  let keeper_name = "fixture-keeper" in
+  let id = attach_exporting config dir "picture-answer" ["fixture_pictures"] in
+  let exports () = (Keeper_lane_addon_runtime.snapshot ~config ~keeper_name).exports in
+  await clock (fun () -> match exports () with [_] -> true | _ -> false);
+  let picture grey audience =
+    let png = unwrap (Rgb_png.encode ~width:1 ~height:1 ~rgb:(String.make 3 grey)) in
+    `Assoc (["type", `String "image"; "mimeType", `String "image/png"; "data", `String (Base64.encode_string png)]
+      @ (match audience with
+         | [] -> []
+         | roles -> ["annotations", `Assoc ["audience", `List (List.map (fun role -> `String role) roles)]])) in
+  state.reply := Some (unwrap (Mcp_protocol.Mcp_types.tool_result_of_yojson
+    (`Assoc ["content", `List [picture 'a' []; picture 'b' ["assistant"]; picture 'c' ["user"; "assistant"]]])));
+  let execution = Keeper_lane_addon_runtime.call ~config ~keeper_name ~export:(List.hd (exports ()))
+      ~arguments:(`Assoc []) in
+  let data = match execution.data with Some data -> data | None -> fail "the answer has no data" in
+  let stored key = List.map (text key) (Yojson.Safe.Util.to_list (member "content" data)) in
+  let told = Option.value ~default:[] execution.content_blocks
+    |> List.filter_map (function Llm_provider.Types.Text text -> Some text | _ -> None) |> String.concat "\n" in
+  check bool "the Keeper can read each of them again" true
+    (List.for_all (String_util.contains_substring told) (stored "attachment_id"));
+  (match stored "artifact" with
+   | [unmarked; _for_the_keeper; for_both] ->
+       check (list string) "the reply hands over those that the user may see" [unmarked; for_both]
+         (List.map Agent_core_sha256.to_hex execution.made_attachments)
+   | _ -> fail "each picture is stored once");
+  detach config id;
+  await_phase clock config id "detached")
+
 (* The next observation of [id] is held inside the fake worker until the
    returned release runs; the number is the observe call it holds. *)
 let with_holdable_observation f =
@@ -3360,6 +3484,8 @@ let () = run "Lane Add-on runtime" ["optional extension", [
   test_case "a host port still observes after a declared read" `Quick
     test_a_host_port_still_observes_after_a_declared_read;
   test_case "a file in an answer is a stored file" `Quick test_a_file_in_an_answer_is_a_stored_file;
+  test_case "a picture for the Keeper is no file of the reply" `Quick
+    test_a_picture_for_the_keeper_is_no_file_of_the_reply;
   test_case "a consumer refused during a call captures again" `Quick
     test_a_consumer_refused_during_a_call_captures_again;
   test_case "machine notices keep effect order" `Quick test_machine_notices_keep_effect_order;
@@ -3379,6 +3505,8 @@ let () = run "Lane Add-on runtime" ["optional extension", [
     test_only_the_operators_package_names_a_read;
   test_case "keeper-only tool exports stay off non-Keeper MCP callers" `Quick
     test_keeper_only_tool_exports_stay_off_non_keeper_mcp;
+  test_case "Mac apps go to the Keepers that have the switch" `Quick
+    test_mac_apps_go_to_the_keepers_that_have_the_switch;
   test_case "HTTP caller marker stays out of export arguments" `Quick
     test_http_caller_marker_stays_out_of_export_arguments;
   test_case "unreadable retained bindings are isolated" `Quick test_unreadable_retained_bindings_are_isolated;

@@ -174,6 +174,38 @@ let effects_of_json ~listed = function
       read Effect_names.empty [] declared
   | _ -> Error "invalid observation effect declaration"
 
+let explain_tool = "lane_explain"
+let explain_marker = "x-io.github.jeong-sik/masc.explained-calls"
+let explain_input_schema = `Assoc ["type", `String "object"; "additionalProperties", `Bool false;
+  "required", `List (List.map (fun s -> `String s) ["tool";"arguments";"caller"]);
+  "properties", `Assoc [
+    "tool", `Assoc ["type", `String "string"];
+    "arguments", `Assoc ["type", `String "object"];
+    "caller", `Assoc ["type", `String "object"]];
+  first_version explain_marker]
+let supports_explain_tool = has_first_version explain_marker
+
+type window = { app : string; title : string }
+type explained = { in_words : Yojson.Safe.t; window : window option }
+let explained_to_json { in_words; window } =
+  `Assoc (("arguments", in_words) :: match window with
+    | None -> []
+    | Some { app; title } -> ["window", `Assoc ["app", `String app; "title", `String title]])
+let explained_of_json json =
+  let* fields = Json_decode_fields.object_fields ~context:"explained Lane call"
+    ~required:["arguments"] ~optional:["window"] json in
+  let* window = match List.assoc_opt "window" fields with
+    | None -> Ok None
+    | Some value ->
+        let* fields = Json_decode_fields.object_fields ~context:"window of an explained Lane call"
+          ~required:["app";"title"] value in
+        (match List.assoc "app" fields, List.assoc "title" fields with
+         | `String app, `String title -> Ok (Some { app; title })
+         | _ -> Error "a window requires its app and its title as text") in
+  match List.assoc "arguments" fields with
+  | `Assoc _ as in_words -> Ok { in_words; window }
+  | _ -> Error "the arguments of an explained Lane call must be an object"
+
 let wait_tool = "lane_wait"
 let wait_marker = "x-io.github.jeong-sik/masc.unfinished-calls"
 let wait_input_schema = `Assoc ["type", `String "object"; "additionalProperties", `Bool false;

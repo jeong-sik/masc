@@ -63,6 +63,9 @@ type keeper_profile_defaults = {
           keeper admits. [None] admits every model-visible descriptor;
           [Some []] admits none while keeping attached services active.
           [tool_deny] narrows this selection fail-closed. *)
+  mac_apps : bool option;
+      (** Whether this keeper gets the tools and Skills that see and use the
+          apps of the Mac that masc runs on. [None] is no. *)
   tool_deny : string list;
       (** Built-in tools this keeper never offers the model, named by their
           model-visible name (e.g. ["keeper_fork";

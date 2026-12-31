@@ -106,9 +106,14 @@ let entry_metadata_json ~snapshot ~base_path (entry : SS.entry) =
       , `String (Skill_reference.content_revision_to_string entry.content_revision) )
     ]
 
-let handle_list ~base_path ~id snapshot =
+let is_withheld withheld (entry : SS.entry) =
+  List.mem (Skill_source_config.source_id_to_string entry.identity.source_id) withheld
+
+let handle_list ~base_path ~withheld ~id snapshot =
   let skills =
-    List.map (entry_metadata_json ~snapshot ~base_path) (SS.effective_entries snapshot)
+    SS.effective_entries snapshot
+    |> List.filter (fun entry -> not (is_withheld withheld entry))
+    |> List.map (entry_metadata_json ~snapshot ~base_path)
   in
   response ~id
     (`Assoc
@@ -209,8 +214,13 @@ let serve_verified_entry ~id ~path ~expected_sha256 ~expected_size
              ; "body", `String entry.document.body
              ])
 
-let handle_get ~base_path ~id ~name ~expected_sha256 ~expected_size snapshot =
-  match SS.find_effective_by_name snapshot name with
+let handle_get ~base_path ~withheld ~id ~name ~expected_sha256 ~expected_size snapshot =
+  let found =
+    match SS.find_effective_by_name snapshot name with
+    | Some entry when is_withheld withheld entry -> None
+    | (Some _ | None) as found -> found
+  in
+  match found with
   | None ->
     refusal ~id ~reason:Unknown_skill ~data:[ "name", `String name ]
       (Printf.sprintf "Skill '%s' is not in the published skill catalog" name)
@@ -240,7 +250,7 @@ let handle_get ~base_path ~id ~name ~expected_sha256 ~expected_size snapshot =
        | Ok (Some source) ->
          serve_verified_entry ~id ~path ~expected_sha256 ~expected_size entry source)
 
-let handle ~base_path ~id method_ params =
+let handle ~base_path ~withheld ~id method_ params =
   match published_snapshot ~base_path with
   | Invalid_base_path ->
     refusal ~id ~reason:Snapshot_unavailable
@@ -253,9 +263,9 @@ let handle ~base_path ~id method_ params =
       "The skill snapshot for this workspace has not been published yet"
   | Ready { base_path; snapshot } -> (
       match method_ with
-      | List -> handle_list ~base_path ~id snapshot
+      | List -> handle_list ~base_path ~withheld ~id snapshot
       | Get -> (
           match get_params params with
           | Error message -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params message
           | Ok (name, expected_sha256, expected_size) ->
-            handle_get ~base_path ~id ~name ~expected_sha256 ~expected_size snapshot ))
+            handle_get ~base_path ~withheld ~id ~name ~expected_sha256 ~expected_size snapshot ))

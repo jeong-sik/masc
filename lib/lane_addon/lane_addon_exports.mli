@@ -63,6 +63,10 @@ type skill_export = {
 
 val skill_source_id : skill_export_owner -> string
 
+val withheld_skill_sources : config:Workspace.config -> access:Lane_addon_sources.access -> string list
+(** The {!skill_source_id} of every installation whose tools this authority may
+    not have. Its Skills say how to use tools that are not there. *)
+
 val register_skill_export_handler :
   (config:Workspace.config -> skill_export list -> (unit, string) result) -> unit
 (** Server publication bridge for package-declared Skills. The callback receives

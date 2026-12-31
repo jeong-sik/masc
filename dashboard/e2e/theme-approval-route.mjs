@@ -9,7 +9,7 @@ import { patchbayPath } from '../src/routes/paths.ts'
 import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 import { toolCallsData, toolCallsRead } from '../src/test-support/tool-calls-graphql.ts'
 import { gqlDashboardGateData, gqlDashboardGateHitl, gqlDashboardGateResolvedItem } from '../src/test-support/gate-graphql.ts'
-import { resizeDashboard } from './theme-inspection.mjs'
+import { fullyVisible, resizeDashboard } from './theme-inspection.mjs'
 import { checkJudgeNames } from './theme-legibility.mjs'
 import { checkConnectedWireFocus, checkRackThemes, wireContrast } from './theme-rack.mjs'
 
@@ -663,17 +663,28 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose, 
   await newWire.and(page.locator(':focus')).waitFor()
   await newWire.press('Enter')
   const cable = page.getByTestId('patchbay-cable-strip')
-  await cable.getByTestId('pb-cable-gate-kind').selectOption('always_closed')
-  await cable.getByTestId('pb-cable-pulse').click()
-  await cable.locator('[data-result="blocked"]').waitFor()
+  const gate = cable.getByTestId('pb-cable-gate-kind')
+  const preview = cable.getByTestId('pb-cable-pulse')
+  // The comparison puts these two pictures side by side. A phone is too short for
+  // all of the settings, so show the condition and what came of it.
+  const revealPreview = async result => {
+    await reveal(cable)
+    if (phone) await preview.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
+    for (const part of [gate, result]) assert.ok(await part.evaluate(fullyVisible), 'The picture must show the condition and its preview')
+  }
+  await gate.selectOption('always_closed')
+  await preview.click()
+  const blocked = cable.locator('[data-result="blocked"]')
+  await blocked.waitFor()
   const rack = page.getByTestId('patchbay-chassis')
   await wireContrast(rack, 'machine', 'closed')
-  await reveal(cable)
+  await revealPreview(blocked)
   await capture(page, size + '-guided-cable-blocked')
-  await cable.getByTestId('pb-cable-gate-kind').selectOption('always_open')
-  await cable.getByTestId('pb-cable-pulse').click()
-  await cable.locator('[data-result="open"]').waitFor()
-  await reveal(cable)
+  await gate.selectOption('always_open')
+  await preview.click()
+  const open = cable.locator('[data-result="open"]')
+  await open.waitFor()
+  await revealPreview(open)
   await capture(page, size + '-guided-cable-open')
 
   await cable.getByTestId('pb-cable-gate-kind').selectOption('approval_clear')

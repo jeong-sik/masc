@@ -8,6 +8,15 @@ export function tabKey(page, { back = false } = {}) {
   return (option ? 'Alt+' : '') + (back ? 'Shift+Tab' : 'Tab')
 }
 
+/** All of it is in the window, and nothing lies on it or cuts it off. This is asked before a click, since Playwright
+ *  scrolls to what it clicks and a person has to do that by hand. */
+export function fullyVisible(element) {
+  const { left, right, top, bottom } = element.getBoundingClientRect()
+  const [x, y] = [(left + right) / 2, (top + bottom) / 2]
+  return [[x, top + 1], [x, bottom - 1], [left + 1, y], [right - 1, y]]
+    .every(([at, down]) => element.contains(document.elementFromPoint(at, down)))
+}
+
 // WebKit can report the new innerWidth while the shell still paints the
 // previous frame. Read control bounds only after both surfaces have resized.
 export async function resizeDashboard(page, viewport) {

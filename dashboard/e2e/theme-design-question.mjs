@@ -6,7 +6,7 @@ import { aDraft, aRound, designStudio, sha256 } from '../src/test-support/design
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { keeperChats } from '../src/test-support/keeper-chats.ts'
 import { FACETS } from '../src/workspaces/design-board/design-answers.ts'
-import { resizeDashboard, tabKey } from './theme-inspection.mjs'
+import { fullyVisible, resizeDashboard, tabKey } from './theme-inspection.mjs'
 
 // 200 characters are the most that `design_show` takes, of a question and of the reason for it.
 const LONGEST_QUESTION = '경기 안내를 동네 게시판에 붙이고 휴대폰으로도 보냅니다. 게시판은 지나가면서 멀리서 보고, '
@@ -74,14 +74,6 @@ export async function drawQuestionSheets(browser) {
   return { files, drafts, boxes }
 }
 
-/** All of it is in the window, and nothing lies on it or cuts it off. This is asked before a click, since Playwright
- *  scrolls to what it clicks and a person has to do that by hand. */
-function fullyVisible(element) {
-  const { left, right, top, bottom } = element.getBoundingClientRect()
-  const [x, y] = [(left + right) / 2, (top + bottom) / 2]
-  return [[x, top + 1], [x, bottom - 1], [left + 1, y], [right - 1, y]]
-    .every(([at, down]) => element.contains(document.elementFromPoint(at, down)))
-}
 const inSight = target => target.evaluate(fullyVisible)
 
 /** The place of a pin is on the pages, also after something opened below them. The browser first makes them smaller, and

@@ -218,9 +218,9 @@ let run_front_door host requested_port base_path options =
     let opening =
       match Workspace_root.resolve_current ~flag:base_path with
       | Ok workspace ->
-        (match Masc_cli_workspace.choice_of workspace with
-         | Masc_cli_workspace.Named_by_operator -> Masc_cli_onboarding.Resume
-         | Masc_cli_workspace.Current_directory_only -> Masc_cli_onboarding.Resume_once_confirmed)
+        (match Workspace_root.choice_of workspace with
+         | Workspace_root.Named_by_operator -> Masc_cli_onboarding.Resume
+         | Workspace_root.Current_directory_only -> Masc_cli_onboarding.Resume_once_confirmed)
       | Error
           ( Workspace_root.Not_created _ | Workspace_root.No_workspace _
           | Workspace_root.Unanchored _ ) -> Masc_cli_onboarding.Resume

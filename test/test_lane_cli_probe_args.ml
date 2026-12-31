@@ -22,7 +22,10 @@ let full_args_parse () =
   let args = parse_ok [ "--lane"; "hitl"; "--runtime"; "r1"; "--trials"; "5" ] in
   Alcotest.(check string) "lane" "hitl" args.Args.lane;
   Alcotest.(check string) "runtime" "r1" args.Args.runtime;
-  Alcotest.(check int) "trials" 5 args.Args.trials
+  Alcotest.(check int) "trials" 5 args.Args.trials;
+  Alcotest.(check (option string)) "no workspace named" None args.Args.base_path;
+  let args = parse_ok [ "--base-path"; "."; "--lane"; "hitl"; "--runtime"; "r1" ] in
+  Alcotest.(check (option string)) "workspace" (Some ".") args.Args.base_path
 ;;
 
 let trials_default_to_three () =

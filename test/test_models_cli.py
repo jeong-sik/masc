@@ -22,6 +22,8 @@ from setup_cli_fixtures import ModelServer, signed_in_client
 
 MASC = Path(sys.argv.pop(1)).resolve()
 ANNOUNCER = Path(sys.argv.pop(1)).resolve()
+CAPABILITY_PROBE = Path(sys.argv.pop(1)).resolve()
+LANE_PROBE = Path(sys.argv.pop(1)).resolve()
 
 SETTINGS = '''[runtime]
 default = "main"
@@ -534,6 +536,60 @@ steps = [{ service = "own", model = "tiny" }]
             self.assertTrue((new / '.masc/config/runtime.toml').is_file())
         record = self.root / 'config/masc/default-base-path'
         self.assertFalse(record.exists())
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(f'{self.base}\n')
+        asks('the recorded default, from its own folder', self.base)
+        asks('the recorded default, from a folder with no workspace', self.root / 'home')
+
+    def test_the_probes_ask_accounts_only_in_a_workspace_somebody_chose(self):
+        server, _ = self.order_of_two()
+        started, client = self.root / 'started', self.root / 'bin/claude'
+        signed_in = client.rename(self.root / 'signed-in-claude')
+        client.write_text(f'#!/bin/sh\necho started >> "{started}"\nexec "{signed_in}" "$@"\n')
+        client.chmod(0o700)
+
+        def run(cwd, program, *options):
+            server.asked.clear()
+            started.unlink(missing_ok=True)
+            return subprocess.run([str(program), *options], cwd=cwd, env=self.env,
+                                  stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+
+        def files():
+            return {path: path.read_bytes() for path in self.base.rglob('*') if path.is_file()}
+
+        before = files()
+        for program, options, status in (
+                (CAPABILITY_PROBE, ['--tool', 'Read'], 1),
+                (LANE_PROBE, ['--lane', 'hitl', '--runtime', 'any'], 2)):
+            with self.subTest('only the current directory', program=program.name):
+                refused = run(self.base, program, *options)
+                self.assertEqual(refused.returncode, status, refused.stdout + refused.stderr)
+                self.assertIn('--base-path', refused.stderr)
+                self.assertIn('--record-default', refused.stderr)
+                self.assertEqual(files(), before)
+
+        # What calls no model still reads the workspace of the current directory.
+        listed = run(self.base, CAPABILITY_PROBE, '--list-runtimes')
+        self.assertEqual(listed.returncode, 0, listed.stdout + listed.stderr)
+        runtimes = [line.split('\t')[0] for line in listed.stdout.splitlines() if '\t' in line]
+        [own] = [runtime for runtime in runtimes if runtime.startswith('own-server.')]
+        claude = next(runtime for runtime in runtimes if runtime.startswith('claude-code.'))
+        tools = run(self.base, CAPABILITY_PROBE, '--list-tools')
+        self.assertIn('Read', tools.stdout.splitlines())
+        self.assertEqual((server.asked, started.exists()), ([], False))
+
+        def asks(case, cwd, *selection):
+            with self.subTest(case):
+                probed = run(cwd, CAPABILITY_PROBE, '--tool', 'Read', '--runtime', own, *selection)
+                self.assertEqual(probed.returncode, 0, probed.stdout + probed.stderr)
+                self.assertTrue(server.asked, probed.stdout + probed.stderr)
+                probed = run(cwd, LANE_PROBE, '--lane', 'hitl', '--runtime', claude, '--trials', '1',
+                             *selection)
+                self.assertEqual(probed.returncode, 0, probed.stdout + probed.stderr)
+                self.assertTrue(started.exists(), probed.stdout + probed.stderr)
+
+        asks('--base-path', self.base, '--base-path', '.')
+        record = self.root / 'config/masc/default-base-path'
         record.parent.mkdir(parents=True, exist_ok=True)
         record.write_text(f'{self.base}\n')
         asks('the recorded default, from its own folder', self.base)

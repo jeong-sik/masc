@@ -21,7 +21,9 @@ Options:
   --tool NAME        Tool to probe (repeatable; required unless --list-*)
   --repeat N         Probe turns per (runtime, tool) pair (default 1)
   --prompt TEXT      Prompt template; {tool} is replaced by the model-facing name
-  --base-path PATH   Runtime workspace root (default: the workspace masc finds)
+  --base-path PATH   Runtime workspace root (default: the workspace masc finds).
+                     A probe that calls a model needs it, or a workspace
+                     recorded as the default
   --surface-only     Resolve the tool surface offline; send no provider request
   --list-runtimes    Print every runtime id and its lane, then exit
   --list-tools       Print every model-facing tool name, then exit
@@ -342,13 +344,22 @@ let run_doctor () =
     no_descriptor_on_surface
 ;;
 
+let calls_accounts cfg =
+  not (cfg.surface_only || cfg.list_runtimes || cfg.list_tools || cfg.doctor)
+;;
+
 let () =
   let cfg = parse_args Sys.argv 1 initial_config in
   let base_path =
     match Workspace_root.resolve_current ~flag:cfg.base_path with
     | Ok workspace ->
-      Workspace_root.adopt workspace;
-      workspace.Workspace_root.root
+      (match Workspace_root.choice_of workspace with
+       | Workspace_root.Current_directory_only when calls_accounts cfg ->
+         prerr_endline (Workspace_root.unchosen_message workspace);
+         exit 1
+       | Workspace_root.Current_directory_only | Workspace_root.Named_by_operator ->
+         Workspace_root.adopt workspace;
+         workspace.Workspace_root.root)
     | Error failure -> error (Workspace_root.error_message failure)
   in
   Server_runtime_bootstrap.bootstrap_base_path_config_root ~base_path;

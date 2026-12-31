@@ -68,6 +68,20 @@ val observe : flag:string option -> unit -> observation
 val resolve_current : flag:string option -> (t, error) result
 (** [resolve (observe ~flag ())]. *)
 
+type choice =
+  | Named_by_operator  (** By [--base-path] or as the recorded default. *)
+  | Current_directory_only
+      (** Only the current directory led to it: a folder that holds
+          [.masc/config], or no workspace at all. *)
+
+val choice_of : t -> choice
+(** Who chose this workspace. The recorded default is the operator's choice
+    also when the command runs inside it. *)
+
+val unchosen_message : t -> string
+(** What a command that calls the accounts of a workspace says of one that only
+    the current directory led to: how to select it. *)
+
 val adopt : t -> unit
 (** The entry point's choice: the process works in [root] from now on
     ({!Adopted_workspace.adopt}), and {!adopted_source} reports [source]. *)

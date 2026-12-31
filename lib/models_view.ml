@@ -236,7 +236,7 @@ let walk_of_a_job ~now readings (owner : Runtime_schema.exact_lane_owner) ids =
     | Builtin Verifier -> taken
     | Builtin
         ( Librarian | Hitl_auto_judge | Board_attention | Candle_appraiser | Librarian_memory
-        | Workspace_memory_curator )
+        | Workspace_memory_curator | Workspace_memory_reader )
     | Addon (_ : Runtime_schema.addon_lane) ->
       let { Runtime_candidate_standing.walk; held = _ } =
         Runtime_candidate_standing.order_exact ~now ~quota_scope_of ~candidate_backpressure_of taken

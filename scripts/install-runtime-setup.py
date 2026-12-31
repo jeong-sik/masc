@@ -557,6 +557,7 @@ JOBS = {
     'librarian_exact': 'note what a Keeper is doing',
     'librarian_memory': 'pick what a Keeper remembers',
     'workspace_memory_curator': 'tidy the memory every Keeper reads',
+    'workspace_memory_reader': 'pick the shared memories that answer a Keeper',
     'verifier_exact': 'check that finished work is done',
     'hitl_auto_judge': 'decide whether a tool may be used',
     'board_attention_exact': 'pick which Keeper should see a new post',

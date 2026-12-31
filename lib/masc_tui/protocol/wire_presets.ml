@@ -42,6 +42,7 @@ type preset_job_back_to_default =
       Preset_detail_graphql_t.preset_job_back_to_default = {
   job : string;
   on_now : bool;
+  on_after : bool;
   lacks : preset_job_lack option;
 }
 

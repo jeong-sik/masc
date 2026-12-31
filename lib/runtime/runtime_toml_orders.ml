@@ -103,7 +103,7 @@ let values_sent (place : Schema.step_place) (service : Runtime_service.t) =
   | ( Job
         ( Builtin
             ( Librarian | Hitl_auto_judge | Board_attention | Candle_appraiser | Librarian_memory
-            | Workspace_memory_curator )
+            | Workspace_memory_curator | Workspace_memory_reader )
         | Addon _ )
     , Http _ ) -> job_value_keys
   | Job (Builtin _ | Addon _), (Claude_code | Codex | Acp _) -> []

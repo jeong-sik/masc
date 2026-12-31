@@ -115,6 +115,11 @@ export function jobWords(id: string): Named {
         name: { ko: '공유 기억 정리', en: 'Shared memory' },
         about: { ko: '여러 Keeper의 기억을 비교해 일치하거나 어긋나는 내용을 찾습니다.', en: 'Compares memories across Keepers to find where they agree or conflict.' },
       }
+    case 'workspace_memory_reader':
+      return {
+        name: { ko: '공유 기억 질문', en: 'Shared memory questions' },
+        about: { ko: 'Keeper의 질문에 도움이 되는 공유 기억을 골라 줍니다. 질문마다 그 Keeper가 읽을 수 있는 공유 기억을 모두 모델에 보내며, 일부를 빼는 설정은 없습니다.', en: 'Picks the shared memories that help with a Keeper’s question. Each question sends the model every shared memory that Keeper may read, and no setting leaves any out.' },
+      }
     case 'verifier_exact':
       return {
         name: { ko: '작업 검증', en: 'Work verification' },

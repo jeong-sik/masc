@@ -742,9 +742,13 @@ type exact_output_lane_decl =
   }
 [@@deriving show, eq]
 
+val on_by_default : exact_lane_owner -> bool
+(** Whether a job is on while its table does not say [enabled]
+    ({!Standalone_lane.on_by_default}). A job of an add-on is. *)
+
 val unstated_job : Standalone_lane.t -> exact_output_lane_decl
-(** A job of MASC as a file without a word on it leaves it: on, and with no
-    model named. *)
+(** A job of MASC as a file without a word on it leaves it: on or off as
+    {!on_by_default} says, and with no model named. *)
 
 val steps_of_job : exact_output_lane_decl -> answered_step list
 (** Its own, or those of the default order it follows ({!follows_default}). *)

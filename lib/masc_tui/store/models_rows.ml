@@ -229,7 +229,7 @@ let list { unused; off; quiet } (settings : Wire_models.t) =
   let of_job (j : job) =
     let below =
       match j with
-      | { enabled = false; _ } | { steps = No_steps; _ } -> []
+      | { steps = No_steps; _ } -> []
       | { steps = Own own; name; _ } -> steps (In_job name) own
       | { steps = Followed _; name; _ } -> [ Follows_default name ]
     in

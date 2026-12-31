@@ -890,15 +890,17 @@ max_output_tokens = 2048
 ;;
 
 (* What the view of a preset says of the jobs a restore takes out of the file: by
-   name, whether each is on now, and what it goes without then. *)
+   name, whether each is on now and after that, and what it goes without then. *)
 let back_to_default ~base_path snapshot =
   or_fail (Preset.jobs_back_to_default ~base_path snapshot)
-  |> List.map (fun ({ job; on_now; lacks } : Preset.back_to_default) ->
-    Standalone_lane.to_id job, (on_now, Option.map Masc.Graphql_models.job_lack_name lacks))
+  |> List.map (fun ({ job; on_now; on_after; lacks } : Preset.back_to_default) ->
+    ( Standalone_lane.to_id job
+    , ((on_now, on_after), Option.map Masc.Graphql_models.job_lack_name lacks) ))
   |> List.sort compare
 ;;
 
-let back_to_default_rows = Alcotest.(list (pair string (pair bool (option string))))
+let back_to_default_rows =
+  Alcotest.(list (pair string (pair (pair bool bool) (option string))))
 
 (* The job of the add-on is one the undo has no word on either. It stays: a
    preset is not what puts an add-on there. *)
@@ -913,9 +915,9 @@ let test_the_autosave_takes_back_the_jobs_a_restore_wrote () =
     let (_ : Preset.restore_report) = restore_or_fail ~base_path "jobs" in
     let autosave = or_fail (Preset.load ~base_path Preset.autosave_name) in
     Alcotest.check back_to_default_rows "what the undo leaves of each job it takes out"
-      [ "hitl_auto_judge", (true, None)
-      ; "librarian_memory", (true, Some "OUTPUT_LIMIT")
-      ; "verifier_exact", (false, None)
+      [ "hitl_auto_judge", ((true, true), None)
+      ; "librarian_memory", ((true, true), Some "OUTPUT_LIMIT")
+      ; "verifier_exact", ((false, true), None)
       ]
       (back_to_default ~base_path autosave);
     let undo = restore_or_fail ~base_path Preset.autosave_name in
@@ -962,11 +964,16 @@ enabled = false
 
 [runtime.exact_output_lanes.verifier_exact]
 enabled = false
+
+[runtime.exact_output_lanes.workspace_memory_reader]
+enabled = true
 |};
     let now = or_fail (Preset.capture ~base_path ~name:"now" ~description:"") in
-    Alcotest.check back_to_default_rows "nobody the order calls can do either"
-      [ "librarian_exact", (false, Some "ABLE_ACCOUNT")
-      ; "verifier_exact", (false, Some "ABLE_ACCOUNT")
+    Alcotest.check back_to_default_rows
+      "nobody the order calls can do either, and one that runs for its table alone goes off"
+      [ "librarian_exact", ((false, true), Some "ABLE_ACCOUNT")
+      ; "verifier_exact", ((false, true), Some "ABLE_ACCOUNT")
+      ; "workspace_memory_reader", ((true, false), None)
       ]
       (back_to_default ~base_path { now with lanes = [] }))
 ;;

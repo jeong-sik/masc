@@ -182,9 +182,9 @@ let job (settings : Wire_models.t) row (job : job) =
       menu settings row @ [ choose "+" ]
   | true, No_steps, (Some (Model | Able_account | Table) | None) ->
       [ choose ~key:Enter "Enter" ]
-  | true, Own _, _ -> menu settings row @ add settings owner
-  | true, Followed _, _ -> menu settings row @ [ one_model settings job.name ]
-  | true, No_steps, Some Output_limit | false, _, _ -> menu settings row
+  | (true | false), Own _, _ -> menu settings row @ add settings owner
+  | (true | false), Followed _, _ -> menu settings row @ [ one_model settings job.name ]
+  | true, No_steps, Some Output_limit | false, No_steps, _ -> menu settings row
 
 let bindings (store : Models_store.t) (settings : Wire_models.t) (row : Models_rows.t) =
   match row with

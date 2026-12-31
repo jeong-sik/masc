@@ -15,7 +15,17 @@ let selector = function
   | `Assoc [ "id", `String id ] when String.trim id <> "" -> Some (Detail id)
   | _ -> None
 
-(* Both storage backends implement keeper_workspace_memory_read.toml. *)
+(* A question waits for a model, so it is no lookup of one synchronous read. *)
+type request = Look_up of selector | Ask of string
+
+let request = function
+  | `Assoc [ "question", value ] ->
+    Argument_shape.read Argument_shape.text "question" value
+    |> Result.to_option |> Option.map (fun question -> Ask question)
+  | args -> Option.map (fun selection -> Look_up selection) (selector args)
+
+(* Both storage backends implement the lookups of
+   keeper_workspace_memory_read.toml. *)
 let search_limit = World_memory_search.default_limit
 
 (* The Curator has no World Memory briefing. *)
@@ -72,17 +82,27 @@ let source_fields ~reads_keeper ~base_path facts =
     ]
 ;;
 
+(* The version of a shared fact this answer shows. *)
+let version_fields (fact : World_memory_types.world_fact) =
+  [ "revision", `Int fact.revision
+  ; "updated_seq", `Int fact.updated_seq
+  ; "lifecycle", `String (World_memory_types.lifecycle_to_string fact.lifecycle)
+  ]
+;;
+
+let world_data json =
+  Keeper_tool_execution.success_data
+    (`Assoc [ "ok", `Bool true; "backend", `String "sqlite_wal_mvcc"; "workspace_memory", json ])
+;;
+
+let world_error e =
+  failure ~failure_class:Tool_result.Dependency_unavailable (World_memory_db.error_to_string e)
+;;
+
 let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
   let fact_json fact =
     World_memory_types.scrub_fact ~reads_keeper:(String.equal keeper_name) fact
     |> World_memory_types.world_fact_to_json
-  in
-  let ok_data json =
-    Keeper_tool_execution.success_data
-      (`Assoc [ "ok", `Bool true; "backend", `String "sqlite_wal_mvcc"; "workspace_memory", json ])
-  in
-  let err_of e =
-    failure ~failure_class:Tool_result.Dependency_unavailable (World_memory_db.error_to_string e)
   in
   let with_snapshot project =
     match World_memory_snapshot.read ~base_path () with
@@ -90,8 +110,8 @@ let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
       let visible =
         World_memory_snapshot.visible ~reads_keeper ~facts:snapshot.facts ~entries:snapshot.entries
       in
-      ok_data (project visible snapshot.edges)
-    | Error e -> err_of e
+      world_data (project visible snapshot.edges)
+    | Error e -> world_error e
   in
   match selection with
   | Inventory ->
@@ -153,12 +173,10 @@ let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
          | Fact_hit (row, fact) ->
            `Assoc
              (World_memory_types.search_hit_fields row
-              @ [ "revision", `Int fact.revision
-                ; "updated_seq", `Int fact.updated_seq
-                ; "lifecycle", `String (World_memory_types.lifecycle_to_string fact.lifecycle) ]
+              @ version_fields fact
               @ fields fact)
        in
-       ok_data
+       world_data
          (`Assoc
             ([ "status", `String "available"
             ; "query", `String query
@@ -169,23 +187,23 @@ let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
             ; "semantic_verification", `String "not_performed"
             ; "matches", `List (List.map hit_json hits)
             ] @ Workspace_memory_terms.search_fields ~query terms))
-     | Error e -> err_of e)
+     | Error e -> world_error e)
   | Detail id ->
     let reads_fact = World_memory_snapshot.shared ~reads_keeper in
     (match
        World_memory_snapshot.read_fact_with_edges ~reads_fact ~base_path ~fact_id:id ()
      with
-     | Ok None -> ok_data (`Assoc [ "found", `Bool false; "id", `String id ])
+     | Ok None -> world_data (`Assoc [ "found", `Bool false; "id", `String id ])
      | Ok (Some (fact, edges)) ->
        let fields = source_fields ~reads_keeper ~base_path [fact] in
-       ok_data
+       world_data
          (`Assoc
             ([ "found", `Bool true
              ; "fact", fact_json fact
              ; "semantic_verification", `String "not_performed"
              ; "edges", `List (List.map World_memory_types.world_edge_to_json edges)
              ] @ fields fact))
-     | Error e -> err_of e)
+     | Error e -> world_error e)
 
 let handle_curator ~reads_keeper ~base_path selection =
   let module View = Workspace_memory_ledger_view in
@@ -203,23 +221,111 @@ let handle_curator ~reads_keeper ~base_path selection =
       (`Assoc ["ok", `Bool true; "workspace_memory", json])
   | Error detail -> failure ~failure_class:Tool_result.Dependency_unavailable detail
 
+let confirmed ~keeper_name read =
+  match
+    Workspace_memory_visibility.with_confirmed_reader
+      ~resolve:(fun () -> Keeper_access.turn_reader keeper_name)
+      read
+  with
+  | Ok answer -> answer
+  | Error (_ : string) ->
+    Error
+      (failure ~failure_class:Tool_result.Dependency_unavailable
+         "Cannot confirm access to this shared memory view.")
+;;
+
+let shared_facts ~reads_keeper ~base_path =
+  match Workspace_memory_ledger.read_source ~base_path with
+  | Error detail -> Error (failure ~failure_class:Tool_result.Dependency_unavailable detail)
+  | Ok Curator_ledger ->
+    Error
+      (failure ~failure_class:Tool_result.Dependency_unavailable
+         "This workspace has no World Memory to ask about yet. query and view read the Curator ledger.")
+  | Ok World_database ->
+    (match World_memory_snapshot.read ~base_path () with
+     | Ok snapshot -> Ok (World_memory_snapshot.shared_facts ~reads_keeper snapshot.facts)
+     | Error e -> Error (world_error e))
+;;
+
+(* The model takes seconds. A fact can end, change or leave this Keeper's
+   reach meanwhile, so what is shown comes from a second read with the rights
+   of that moment. *)
+let rows_now ~keeper_name ~base_path (picked : World_memory_types.world_fact list) =
+  confirmed ~keeper_name (fun ~reads_keeper ->
+    let open Result.Syntax in
+    let+ facts = shared_facts ~reads_keeper ~base_path in
+    let now =
+      List.fold_left
+        (fun found (fact : World_memory_types.world_fact) ->
+           Set_util.StringMap.add fact.fact_id fact found)
+        Set_util.StringMap.empty facts
+    in
+    let current =
+      List.filter_map
+        (fun (fact : World_memory_types.world_fact) -> Set_util.StringMap.find_opt fact.fact_id now)
+        picked
+    in
+    let fields = source_fields ~reads_keeper ~base_path current in
+    List.map
+      (fun (fact : World_memory_types.world_fact) ->
+         `Assoc
+           ([ ( "entry_type"
+              , `String (World_memory_types.fts_entry_kind_to_string World_memory_types.Fts_world_fact) )
+            ; "target_id", `String fact.fact_id
+            ; "body", `String fact.claim
+            ]
+            @ version_fields fact
+            @ fields fact))
+      current)
+;;
+
+let answer_question ~keeper_name ~base_path question =
+  let open Result.Syntax in
+  let* facts = confirmed ~keeper_name (shared_facts ~base_path) in
+  let* picked =
+    Workspace_memory_reader.pick ~keeper_name ~base_path ~question facts
+    |> Result.map_error (fun refusal ->
+      failure
+        ~failure_class:
+          (match refusal with
+           | Workspace_memory_reader.Too_large -> Tool_result.Policy_rejection
+           | Lane_off | No_model | Every_model_resting | No_answer | Instructions_unreadable ->
+             Tool_result.Dependency_unavailable)
+        (Workspace_memory_reader.refusal_text refusal))
+  in
+  let+ rows =
+    match picked with
+    | [] -> Ok []
+    | _ :: _ -> rows_now ~keeper_name ~base_path picked
+  in
+  world_data
+    (`Assoc
+       [ "status", `String "available"
+       ; "question", `String question
+       ; "read_count", `Int (List.length facts)
+       ; "left_since_count", `Int (List.length picked - List.length rows)
+       ; "semantic_verification", `String "not_performed"
+       ; "matches", `List rows
+       ])
+;;
+
 let handle ~keeper_name ~base_path ~args =
-  match selector args with
+  match request args with
   | None ->
     failure ~failure_class:Tool_result.Policy_rejection
-      "Expected {}, a nonblank query, a nonblank id, or view=conflicts|index|briefing. Use one selector"
-  | Some selection ->
+      "Expected {}, a nonblank question, a nonblank query, a nonblank id, or view=conflicts|index|briefing. Use one selector"
+  | Some (Ask question) ->
+    (match answer_question ~keeper_name ~base_path question with
+     | Ok answer | Error answer -> answer)
+  | Some (Look_up selection) ->
     let read ~reads_keeper =
-      match Workspace_memory_ledger.read_source ~base_path with
-      | Ok World_database -> handle_mvcc ~keeper_name ~reads_keeper ~base_path selection
-      | Ok Curator_ledger -> handle_curator ~reads_keeper ~base_path selection
-      | Error detail -> failure ~failure_class:Tool_result.Dependency_unavailable detail
+      Ok
+        (match Workspace_memory_ledger.read_source ~base_path with
+         | Ok World_database -> handle_mvcc ~keeper_name ~reads_keeper ~base_path selection
+         | Ok Curator_ledger -> handle_curator ~reads_keeper ~base_path selection
+         | Error detail -> failure ~failure_class:Tool_result.Dependency_unavailable detail)
     in
-    match Workspace_memory_visibility.with_confirmed_reader
-            ~resolve:(fun () -> Keeper_access.turn_reader keeper_name) read with
-    | Ok answer -> answer
-    | Error _ -> failure ~failure_class:Tool_result.Dependency_unavailable
-        "Cannot confirm access to this shared memory view."
+    match confirmed ~keeper_name read with Ok answer | Error answer -> answer
 
 type captured_hit =
   { position : int

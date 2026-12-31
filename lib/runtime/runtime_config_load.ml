@@ -17,6 +17,7 @@ type exact_lane = Standalone_lane.t =
   | Candle_appraiser
   | Librarian_memory
   | Workspace_memory_curator
+  | Workspace_memory_reader
 
 (* One [runtime.exact_output_lanes.<lane>].<key> reference, named the way
    every reference-list builder in this file names one. *)

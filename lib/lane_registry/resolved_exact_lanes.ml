@@ -22,7 +22,8 @@ let walked_slots registry (declared : Runtime_schema.exact_output_lane_decl) ~la
          | Runtime_config_load.Board_attention
          | Runtime_config_load.Candle_appraiser
          | Runtime_config_load.Librarian_memory
-         | Runtime_config_load.Workspace_memory_curator )
+         | Runtime_config_load.Workspace_memory_curator
+         | Runtime_config_load.Workspace_memory_reader )
      | None -> Some (List.map Registry.lane_slot_id slots))
   | Error (Registry.No_admitted_lane_slots _) -> Some []
   | Error (Registry.Exact_lane_off _ | Registry.Exact_lane_unconfigured _) -> None

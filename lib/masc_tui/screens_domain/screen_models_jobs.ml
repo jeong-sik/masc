@@ -35,7 +35,10 @@ let follows view (job : job) =
     | None -> []
     | Some order -> [ T.gap 2; T.text Faint order ]
   in
-  let words = say view ~ko:"기본 순서를 따릅니다" ~en:"Follows the default order" in
+  let words =
+    if job.enabled then say view ~ko:"기본 순서를 따릅니다" ~en:"Follows the default order"
+    else say view ~ko:"켜면 기본 순서를 따릅니다" ~en:"Follows the default order once on"
+  in
   selectable view (Follows_default job.name)
     (T.line ([ T.gap indent; T.text Soft words ] @ order))
 
@@ -45,12 +48,14 @@ let job view columns (job : job) =
     else [ T.text Soft (say view ~ko:"꺼 두었습니다" ~en:"Turned off") ]
   in
   let idle =
-    Option.fold ~none:[] ~some:(note view)
-      (Models_headline.idle ~clock:view.clock view.settings job)
+    if job.enabled then
+      Option.fold ~none:[] ~some:(note view)
+        (Models_headline.idle ~clock:view.clock view.settings job)
+    else []
   in
+  (* One that is off shows them too: turning it on is what sends them its work. *)
   let models =
     match job with
-    | { enabled = false; _ } -> []
     | { steps = No_steps; _ } -> idle
     | { steps = Followed _; _ } -> follows view job @ idle
     | { steps = Own steps; answers_now; _ } ->

@@ -249,9 +249,12 @@ val matches_saved_settings : base_path:string -> snapshot -> (bool, string) resu
 type back_to_default =
   { job : Standalone_lane.t
   ; on_now : bool
+  ; on_after : bool
+      (** Whether it is on once the file says nothing of it
+          ({!Runtime_schema.on_by_default}). *)
   ; lacks : Models_view.job_lack option
-      (** What it goes without once the file says nothing of it. [None] for a job
-          that runs then, one that is off now too. *)
+      (** What it goes without then. [None] for a job that runs, and for one
+          that is off. *)
   }
 
 val jobs_back_to_default : base_path:string -> snapshot -> (back_to_default list, string) result

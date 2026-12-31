@@ -17,6 +17,9 @@ type t =
   | Candle_appraiser
   | Librarian_memory
   | Workspace_memory_curator  (** The lane the World Memory curator asks through. *)
+  | Workspace_memory_reader
+      (** The lane a Keeper's question about shared memory goes through
+          ({!Workspace_memory_reader}). *)
 [@@deriving enumerate]
 
 val to_id : t -> string
@@ -34,6 +37,10 @@ val of_id : string -> t option
 val states_output_limit : t -> bool
 (** Whether the lane runs only with [max_output_tokens] in its table. *)
 
+val on_by_default : t -> bool
+(** Whether the lane is on while runtime.toml does not say [enabled] of it,
+    with a table or without one. *)
+
 type obligation =
   | Required
   | Optional
@@ -46,7 +53,7 @@ val obligation : t -> obligation
 
 val admission_class : t -> Llm_provider.Admission_class.t
 (** The queue the lane's requests join while the permits of their account are
-    all held: [Standard] for a verdict other work waits on, [Background] for
+    all held: [Standard] for an answer other work waits on, [Background] for
     memory upkeep. A running request is never preempted. *)
 
 type caller_lane =

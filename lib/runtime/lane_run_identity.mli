@@ -12,6 +12,8 @@ type t =
   | Librarian_memory
   | Workspace_memory_curator
       (** The in-process World Memory curator's lane. *)
+  | Workspace_memory_reader
+      (** The questions Keepers ask about shared memory. *)
 [@@deriving enumerate]
 
 val to_id : t -> string
@@ -25,4 +27,5 @@ val keeps_run_records : t -> bool
     librarian-call-only-proposes: nothing grows per pass), so a screen offers
     no run history for it. [Workspace_memory_curator] keeps none either: the
     in-process curator registers no run, and what it committed is in the
-    World Memory log and ledger. *)
+    World Memory log and ledger. What [Workspace_memory_reader] picked is the
+    result of the Keeper's tool call. *)

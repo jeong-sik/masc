@@ -657,6 +657,7 @@ let test_a_job_that_names_no_model_follows_the_default_order () =
     ; "quiz/grade", true, of_the_default
     ; "verifier_exact", false, [ "own.big-model-1" ]
     ; "workspace_memory_curator", true, of_the_default
+    ; "workspace_memory_reader", true, of_the_default
     ]
     (List.map
        (fun (job : Schema.exact_output_lane_decl) ->
@@ -665,6 +666,17 @@ let test_a_job_that_names_no_model_follows_the_default_order () =
      |> List.sort compare);
   check bool "one turned off stays off" false
     (job config "candle_appraiser").enabled;
+  let reader text =
+    (job (loaded (default_is_main ^ own_server ^ order [ own ] ^ text)) "workspace_memory_reader").enabled
+  in
+  let its_table = "[runtime.exact_output_lanes.workspace_memory_reader]\n" in
+  check (list bool) "the shared memory reader runs for the word of its table alone"
+    [ false; false; false; true ]
+    [ reader ""
+    ; reader its_table
+    ; reader (its_table ^ "enabled = false\n")
+    ; reader (its_table ^ "enabled = true\n")
+    ];
   check (option int) "a limit is the job's own" (Some 8000)
     (job config "librarian_exact").max_output_tokens;
   check

@@ -530,6 +530,36 @@ let test_a_job_and_a_seat_go_back_to_the_same_text () =
     ]
 ;;
 
+(* It is off without a word of the file, so being on is what the file has to say,
+   and being off is what it can leave out. *)
+let test_a_job_that_is_off_by_default () =
+  let reader = "workspace_memory_reader" in
+  let is_on text =
+    List.exists
+      (fun (job : Schema.exact_output_lane_decl) ->
+         String.equal (Schema.exact_lane_key job.owner) reader && job.enabled)
+      (loaded text).exact_output_lane_decls
+  in
+  check bool "off in a file that does not name it" false (is_on file);
+  let on = planned [ set_job reader ~enabled:true ] in
+  check bool "turned on" true (is_on on.text);
+  let off = planned ~text:on.text [ set_job reader ~enabled:false ] in
+  check bool "and off again" false (is_on off.text);
+  check bool "with no table left that a server without the job would refuse" false
+    (Toml_line_editor.has_table off.text ~path:("runtime.exact_output_lanes." ^ reader));
+  let on_again = planned ~text:off.text (Option.get off.undo) in
+  check bool "the undo turns it on" true (is_on on_again.text);
+  let with_a_model =
+    planned [ set_job reader ~steps:(Some [ step "own" "small" ]) ]
+  in
+  check bool "a model alone does not turn it on" false (is_on with_a_model.text);
+  let taken_back = planned ~text:on.text (Option.get on.undo) in
+  check bool "the undo turns it off" false (is_on taken_back.text);
+  check (list string) "a file that is silent on it states no such job" []
+    (Edit.stated_jobs (loaded taken_back.text)
+     |> List.map (fun (job : Edit.job) -> Schema.exact_lane_key job.owner))
+;;
+
 (* Both screens send the JSON, and a save answers with it. *)
 let test_a_change_is_the_same_in_json () =
   let undos =
@@ -2258,6 +2288,10 @@ let () =
             "a job and a seat go back to the same text"
             `Quick
             (with_catalog test_a_job_and_a_seat_go_back_to_the_same_text)
+        ; test_case
+            "a job that is off by default runs for its table alone"
+            `Quick
+            (with_catalog test_a_job_that_is_off_by_default)
         ; test_case
             "a job of an add-on outlives its last word"
             `Quick

@@ -247,10 +247,11 @@ let expected_lane_ids =
     (lane_id :: Standalone_lane.required_ids)
 
 (* The jobs of [runtime_toml] that are on: those it has a table for, and the
-   others, which follow the default order. *)
+   others that are on by default, which follow the default order. *)
 let lane_ids_that_are_on =
   Standalone_lane.all
-  |> List.filter (fun lane -> not (Standalone_lane.states_output_limit lane))
+  |> List.filter (fun lane ->
+    Standalone_lane.on_by_default lane && not (Standalone_lane.states_output_limit lane))
   |> List.map Standalone_lane.to_id
   |> List.sort String.compare
 

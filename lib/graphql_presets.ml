@@ -313,6 +313,10 @@ let preset_job_back_to_default_typ =
           ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]
           ~resolve:(fun _ (r : Prompt_preset.back_to_default) -> r.on_now)
+      ; Schema.field "onAfter"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Prompt_preset.back_to_default) -> r.on_after)
       ; (* As ModelJob.lacks, once the settings of the job are gone. *)
         Schema.field "lacks"
           ~typ:model_job_lack_typ

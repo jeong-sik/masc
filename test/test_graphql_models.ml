@@ -1177,8 +1177,8 @@ steps = [{ service = "own", model = "big/model:1" }]
     (order_of settings "main" |> member "answersNow");
   check
     (list string)
-    "and does no job, those MASC needs among them"
-    (List.map Standalone_lane.to_id Standalone_lane.all)
+    "and does no job that is on, those MASC needs among them"
+    (List.filter Standalone_lane.on_by_default Standalone_lane.all |> List.map Standalone_lane.to_id)
     (settings
      |> member "jobs"
      |> to_list
@@ -1229,6 +1229,7 @@ let test_the_jobs_of_masc_and_of_its_add_ons () =
     ; "candle_appraiser", ((false, true, true), 1)
     ; "librarian_memory", ((false, true, false), 1)
     ; "workspace_memory_curator", ((false, true, true), 1)
+    ; "workspace_memory_reader", ((false, false, true), 1)
     ; "quiz/grade", ((false, true, false), 2)
     ]
     (settings

@@ -46,6 +46,7 @@ const GROUPS: readonly PromptGroupSpec[] = [
       ['librarian.ask', '턴에서 기억 뽑기', 'Librarian이 대화에서 무엇을 기억으로 남길지 정합니다. 고치면 서버를 다시 켠 뒤부터 씁니다.'],
       ['librarian.working_context', '밀린 입력 묶기', 'Librarian이 아직 처리하지 않은 입력을 상황별로 묶습니다.'],
       ['workspace_memory_search', '공유 기억 검색어 고르기', '다른 Keeper가 같은 일을 다르게 표현했을 때 쓸 검색어와 검색어별 조회 건수를 정합니다.'],
+      ['workspace_memory_reader', '질문에 맞는 공유 기억 고르기', 'Keeper의 질문에 도움이 되는 공유 기억을 고릅니다.'],
       ['workspace_memory_curator', '공유 기억 정리', '여러 Keeper의 기억에서 같은 것과 어긋나는 것을 가려냅니다.'],
     ],
   },

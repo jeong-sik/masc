@@ -99,6 +99,7 @@ let librarian_working_context = "librarian.working_context"
 let librarian_working_contexts_rule = "librarian.working_contexts_rule"
 let workspace_memory_curator = "workspace_memory_curator"
 let workspace_memory_search = "workspace_memory_search"
+let workspace_memory_reader = "workspace_memory_reader"
 
 (* Runtime-owned instruction assets.  A caller may supply data to these
    templates, but the instruction wording itself never lives beside the

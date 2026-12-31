@@ -49,6 +49,10 @@ type exact_lane = Standalone_lane.t =
   | Workspace_memory_curator
       (** The lane the World Memory curator asks through. Declaring
           [librarian_memory] does not start the curator. *)
+  | Workspace_memory_reader
+      (** The lane a Keeper's question about shared memory asks through. The
+          only lane that stays off until its table states [enabled = true]
+          ({!Standalone_lane.on_by_default}). *)
 
 val exact_slot_kind_of_runtime : Runtime_instance.t -> Runtime_schema.exact_slot_kind
 

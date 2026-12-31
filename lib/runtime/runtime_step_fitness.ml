@@ -52,7 +52,7 @@ let unfit place runtime : Refusal.unfit option =
   | Job
       ( Builtin
           ( Librarian | Hitl_auto_judge | Board_attention | Candle_appraiser | Librarian_memory
-          | Workspace_memory_curator )
+          | Workspace_memory_curator | Workspace_memory_reader )
       | Addon (_ : addon_lane) ) -> answer_form_unknown runtime
   | Seat Reads_images ->
     if Llm_provider.Capabilities.supports_image_input_of_media (Lazy.force media)

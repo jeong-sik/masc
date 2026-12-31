@@ -209,6 +209,7 @@ MASC does some work outside a Keeper's turn. Each job has a table under
 | `librarian_exact` | notes what a Keeper is doing |
 | `librarian_memory` | picks what a Keeper remembers. Runs only when its table states `max_output_tokens` |
 | `workspace_memory_curator` | tidies the memory all Keepers share. Off in a new workspace |
+| `workspace_memory_reader` | picks the shared memories that help with a Keeper's question. Runs only when its table states `enabled = true`: each question sends its models every shared memory that Keeper may read ([size and time](../spec/12-memory-systems.md#workspace-memory-ledger)) |
 | `verifier_exact` | checks that finished work is done. Its model has to take tools |
 | `hitl_auto_judge` | decides whether a tool may be used. Cannot be turned off |
 | `board_attention_exact` | picks the Keeper that should see a new post. Cannot be turned off |

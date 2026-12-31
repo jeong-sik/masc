@@ -6435,6 +6435,7 @@ type PresetInstruction {
 type PresetJobBackToDefault {
   job: String!
   onNow: Boolean!
+  onAfter: Boolean!
   lacks: ModelJobLack
 }
 

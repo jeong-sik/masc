@@ -1751,7 +1751,13 @@ of the current claim from the digest, a current result or its write receipt.
 A historical match may describe another event or a rule that has changed.
 
 The shared memory notice reports what the Keeper can look up. Use
-`keeper_workspace_memory_read` to search for a decision. Open a World
+`keeper_workspace_memory_read` to search for a decision, or, where the
+operator turned on `workspace_memory_reader`, to ask a `question` in a
+sentence. A separate model then reads every shared memory the Keeper may read
+and picks those that help, also when they use other words. The Keeper's turn
+waits for it, from seconds to a minute or more, and each question costs an
+input as long as all those memories. A search by words is faster and calls no
+model, so it suits a Keeper that knows the words. Open a World
 result by its `target_id` and check scope, revision, source states and
 conflicts. For example, an earlier release approval can help locate the
 review, but the Keeper needs the decision for the revision being released.

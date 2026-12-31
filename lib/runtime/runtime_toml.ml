@@ -185,7 +185,10 @@ let parse_exact_output_lane ~(owner : Runtime_schema.exact_lane_owner) (tbl : Ot
   in
   let* fields = table_fields ~path ~what:"an exact-output lane" tbl in
   let* () = only_keys ~path [ "enabled"; Runtime_toml_orders.steps_key; output_limit_key ] fields in
-  let* enabled = typed_find_or "a boolean" path tbl "enabled" Otoml.get_boolean ~default:true in
+  let* enabled =
+    typed_find_or "a boolean" path tbl "enabled" Otoml.get_boolean
+      ~default:(Runtime_schema.on_by_default owner)
+  in
   let* max_output_tokens = typed_find "an integer" path tbl output_limit_key Otoml.get_integer in
   let* () = no_errors (limit_errors max_output_tokens @ obligation_errors ~enabled ~max_output_tokens) in
   Ok { Runtime_schema.owner; enabled; steps = Own []; slot_ids = []; max_output_tokens }

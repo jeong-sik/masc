@@ -57,7 +57,8 @@ examples and says how to change them on a screen.
 
 MASC's own jobs, the internal jobs of the [glossary](00-glossary.md), are `librarian_exact`,
 `hitl_auto_judge`, `board_attention_exact`, `verifier_exact`,
-`candle_appraiser`, `librarian_memory` and `workspace_memory_curator`. Board Attention and HITL are
+`candle_appraiser`, `librarian_memory`, `workspace_memory_curator` and
+`workspace_memory_reader`. Board Attention and HITL are
 Required; the other jobs are Optional according to `Standalone_lane.obligation`.
 
 `librarian_memory` is the lane the Librarian asks through for one Keeper's
@@ -73,6 +74,14 @@ Without this table the curator asks the models of the default order; declaring
 `librarian_memory` does not start it. Its asks keep no run record: what the
 curator committed is in the workspace memory log and ledger. The curator does
 not read the Addon tables.
+
+`workspace_memory_reader` is the lane a Keeper's `question` to
+`keeper_workspace_memory_read` goes through. It is off until its table says
+`enabled = true` (`Standalone_lane.on_by_default`), and with that alone it
+asks the models of the default order. Every question sends them all shared
+facts the asking Keeper may read, so the choice of models is also the choice
+of who receives that text and what each question costs. It waits in the
+`Standard` class, since a Keeper's turn waits for the answer.
 
 A Keeper names an order in `[runtime.assignments]`, and uses `[runtime].default`
 without a line there. A turn calls the accounts of the first step one after another,

@@ -52,7 +52,7 @@ three request classes (`Slot_scheduler`):
 | Class | MASC callers | Without `admission-priority-run-limit` (default) | With `admission-priority-run-limit = L` |
 | --- | --- | --- | --- |
 | Priority | A Keeper turn that a person's message opened | First | Before Standard, up to `L` consecutive grants while Standard waits |
-| Standard | Every other call: the other Keeper turns, forks, panel, image calls, the judgment lanes (`Verifier`, `Hitl_auto_judge`, `Board_attention`, `Candle_appraiser`) and Lane Add-ons | When no Priority request waits | After `L` Priority grants, or when no Priority request waits |
+| Standard | Every other call: the other Keeper turns, forks, panel, image calls, the judgment lanes (`Verifier`, `Hitl_auto_judge`, `Board_attention`, `Candle_appraiser`), the shared memory questions of Keepers (`Workspace_memory_reader`) and Lane Add-ons | When no Priority request waits | After `L` Priority grants, or when no Priority request waits |
 | Background | `Librarian`, `Librarian_memory` and `Workspace_memory_curator` | When neither of the others waits. It may then use every permit | After `L` consecutive grants of the others, or when neither of them waits |
 
 Keeper turns, lanes and Add-on jobs take their class from `Standalone_lane`, and any call

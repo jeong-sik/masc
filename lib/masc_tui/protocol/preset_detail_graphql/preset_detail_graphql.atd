@@ -72,6 +72,7 @@ type preset_job_lack = [
 type preset_job_back_to_default = {
   job : string;
   on_now <json name="onNow"> : bool;
+  on_after <json name="onAfter"> : bool;
   lacks : preset_job_lack nullable;
 }
 

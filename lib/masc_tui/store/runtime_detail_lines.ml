@@ -278,30 +278,37 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
                              ~ko:"  복원하면 이 프리셋에 없는 작업 설정이 초기화됩니다:"
                              ~en:"  Restoring will reset settings for jobs not included in this preset:")));
                   List.iter
-                    (fun ({ job; on_now; lacks } :
+                    (fun ({ job; on_now; on_after; lacks } :
                            Wire_presets.preset_job_back_to_default) ->
                       let tone, words =
-                        match (lacks, on_now) with
-                        | None, true ->
+                        match (lacks, on_now, on_after) with
+                        | None, true, true ->
                             ( Detail_text.Line_plain
                             , Say.make ~ko:"기본 순서를 따릅니다"
                                 ~en:"follows the default order" )
-                        | None, false ->
+                        | None, true, false ->
+                            ( Detail_text.Line_warn
+                            , Say.make ~ko:"복원하면 꺼집니다"
+                                ~en:"will be disabled on restore" )
+                        | None, false, false ->
+                            ( Detail_text.Line_plain
+                            , Say.make ~ko:"계속 꺼져 있습니다" ~en:"stays disabled" )
+                        | None, false, true ->
                             ( Detail_text.Line_warn
                             , Say.make
                                 ~ko:"지금은 꺼져 있으며, 복원하면 다시 켜집니다"
                                 ~en:"currently disabled; will be enabled on restore" )
-                        | Some Wire_presets.Lacks_output_limit, (true | false) ->
+                        | Some Wire_presets.Lacks_output_limit, (true | false), (true | false) ->
                             ( Detail_text.Line_warn
                             , Say.make
                                 ~ko:"출력 길이 한도가 없어 실행되지 않습니다"
                                 ~en:"will not run without a max output length" )
-                        | Some Wire_presets.Lacks_model, (true | false) ->
+                        | Some Wire_presets.Lacks_model, (true | false), (true | false) ->
                             ( Detail_text.Line_warn
                             , Say.make
                                 ~ko:"따를 기본 순서가 없어 실행되지 않습니다"
                                 ~en:"will not run without a default order to follow" )
-                        | Some Wire_presets.Lacks_able_account, (true | false) ->
+                        | Some Wire_presets.Lacks_able_account, (true | false), (true | false) ->
                             ( Detail_text.Line_warn
                             , Say.make
                                 ~ko:

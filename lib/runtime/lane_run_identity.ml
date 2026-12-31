@@ -6,6 +6,7 @@ type t =
   | Candle_appraiser
   | Librarian_memory
   | Workspace_memory_curator
+  | Workspace_memory_reader
 [@@deriving enumerate]
 
 let to_id = function
@@ -16,6 +17,7 @@ let to_id = function
   | Candle_appraiser -> "candle_appraiser"
   | Librarian_memory -> "librarian_memory"
   | Workspace_memory_curator -> "workspace_memory_curator"
+  | Workspace_memory_reader -> "workspace_memory_reader"
 ;;
 
 let of_id id = List.find_opt (fun lane -> String.equal (to_id lane) id) all
@@ -27,5 +29,5 @@ let keeps_run_records = function
   | Board_attention
   | Verifier
   | Candle_appraiser -> true
-  | Librarian_memory | Workspace_memory_curator -> false
+  | Librarian_memory | Workspace_memory_curator | Workspace_memory_reader -> false
 ;;

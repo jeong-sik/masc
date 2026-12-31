@@ -8,6 +8,7 @@ type t =
   | Candle_appraiser
   | Librarian_memory
   | Workspace_memory_curator
+  | Workspace_memory_reader
 [@@deriving enumerate]
 
 let run_identity = function
@@ -18,6 +19,7 @@ let run_identity = function
   | Candle_appraiser -> Lane_run_identity.Candle_appraiser
   | Librarian_memory -> Lane_run_identity.Librarian_memory
   | Workspace_memory_curator -> Lane_run_identity.Workspace_memory_curator
+  | Workspace_memory_reader -> Lane_run_identity.Workspace_memory_reader
 ;;
 
 let to_id lane = Lane_run_identity.to_id (run_identity lane)
@@ -34,7 +36,16 @@ let of_id id = List.find_opt (fun lane -> String.equal (to_id lane) id) all
 let states_output_limit = function
   | Librarian_memory -> true
   | Librarian | Hitl_auto_judge | Board_attention | Verifier | Candle_appraiser
-  | Workspace_memory_curator -> false
+  | Workspace_memory_curator | Workspace_memory_reader -> false
+;;
+
+(* Each question of the reader carries every shared memory its Keeper may read,
+   hundreds of thousands of tokens in a busy workspace. Which model takes that
+   is the operator's choice, so no default order starts it. *)
+let on_by_default = function
+  | Workspace_memory_reader -> false
+  | Librarian | Hitl_auto_judge | Board_attention | Verifier | Candle_appraiser
+  | Librarian_memory | Workspace_memory_curator -> true
 ;;
 
 type obligation =
@@ -47,12 +58,14 @@ type obligation =
    in the code. *)
 let obligation = function
   | Board_attention | Hitl_auto_judge -> Required
-  | Librarian | Verifier | Candle_appraiser | Librarian_memory | Workspace_memory_curator -> Optional
+  | Librarian | Verifier | Candle_appraiser | Librarian_memory | Workspace_memory_curator
+  | Workspace_memory_reader -> Optional
 ;;
 
 let admission_class : t -> Llm_provider.Admission_class.t = function
   | Librarian | Librarian_memory | Workspace_memory_curator -> Background
-  | Verifier | Hitl_auto_judge | Board_attention | Candle_appraiser -> Standard
+  | Verifier | Hitl_auto_judge | Board_attention | Candle_appraiser
+  | Workspace_memory_reader -> Standard
 ;;
 
 type caller_lane =

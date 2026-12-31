@@ -240,7 +240,7 @@ test('whoever does what the guide says loads files that are there, each after wh
 // The board shows no file of a release that says how to begin with something that it has no name for. Its own test reads this file, too.
 test('the board of the studio knows every kind of code that a release can have', async () => {
   const known = JSON.parse(await readFile(new URL('../../../dashboard/src/api/fixtures/design-studio-answers.json', import.meta.url), 'utf8')) as { release_files: { begin: readonly Start[] } }
-  const { components } = componentsOf([], '<p>1</p>'), all = startsOf({ name: 'loaf', foundation: undefined, components, called: new Map(), apps: new Map(), isTyped: false, files: new Set(), address: () => undefined })
+  const { components } = componentsOf([], '<p>1</p>'), all = startsOf({ name: 'loaf', foundation: undefined, components, called: new Map(), apps: { called: new Map(), widgets: new Map() }, isTyped: false, files: new Set(), address: () => undefined })
   assert.deepEqual(known.release_files.begin.map(({ kit }) => kit), all.map(({ kit }) => kit))
 })
 

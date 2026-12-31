@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process'
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { promisify } from 'node:util'
 import { componentsOf } from '../src/carry/components/part.ts'
 import { inParts } from '../src/carry/native-parts.ts'
@@ -56,26 +56,52 @@ test('a part that no view of its own can draw is written out, and somebody is to
   await stands(hand, html, parts, fromComponents(screen))
 })
 
-test('a part has a file of its own in every app, also one that is called like the page or looks another way by a word of Korean, and the guide leads there', { ...drawing, timeout: 120_000 }, async t => {
+type Read = (file: string) => Promise<string>
+/** Releases a page with these parts under a name, and reads what is in the files of that. */
+async function releasing(t: TestContext, sheet: string, parts: Readonly<Record<string, string>>): Promise<(name: string) => Promise<Read>> {
   const { hello, told, kept, drawn, draft: draftOf } = await start(t), folder = await mkdtemp(join(tmpdir(), 'design-names-'))
   t.after(() => rm(folder, { recursive: true, force: true }))
   await hello()
-  const parts = { 'order-desk-screen': '<p>{name}</p>', 'day-tag': '<style>.tag[data-tone="급함"] { padding: 12px; font-weight: 700 }</style><p class="tag" data-tone="{tone}">오늘</p>' }
-  const draft = { ...await draftOf('<main><order-desk-screen name="식빵"></order-desk-screen><day-tag tone="급함"></day-tag><day-tag tone="보통"></day-tag></main>'), parts: await Promise.all(Object.entries(parts).map(async ([name, html]) => ({ name, text: await kept.put(html) }))) }
+  const draft = { ...await draftOf(sheet), parts: await Promise.all(Object.entries(parts).map(async ([name, html]) => ({ name, text: await kept.put(html) }))) }
   const { page, frames } = await told({ ask: 'draw', draft, frames: ['390'], brief: '' }), pictures = frames.map(({ frame, picture }) => ({ frame, picture }))
+  return async name => {
+    const packed = join(folder, `${name}.tar`)
+    await writeFile(packed, (await drawn.get((await told({ ask: 'carry', draft, page, pictures, name, version: '1.0.0', story: [] })).tar))!)
+    return async file => (await promisify(execFile)('tar', ['-xOf', packed, `${name}/${file}`])).stdout
+  }
+}
+/** The component that the guide names for each app, and the file that it leads to. That one has it. */
+async function ledBy(read: Read): Promise<readonly (readonly [component: string, file: string])[]> {
+  const led = [...(await read('DESIGN.md')).matchAll(/such as `(\w+)` in `([^`]+)`/g)].map(([, component = '', file = '']) => [component, file] as const)
+  for (const [component, file] of led) assert.match(await read(file), new RegExp(`\\b(?:struct|fun|function|class) ${component}\\b`), file)
+  return led
+}
+const componentsIn = async (read: Read): Promise<Screen['components']> => (JSON.parse(await read('screen.json')) as Screen).components
+
+test('a part has a file of its own in every app, also one that is called like the page or looks another way by a word of Korean, and the guide leads there', { ...drawing, timeout: 120_000 }, async t => {
+  const release = await releasing(t, '<main><order-desk-screen name="식빵"></order-desk-screen><day-tag tone="급함"></day-tag><day-tag tone="보통"></day-tag></main>', {
+    'order-desk-screen': '<p>{name}</p>', 'day-tag': '<style>.tag[data-tone="급함"] { padding: 12px; font-weight: 700 }</style><p class="tag" data-tone="{tone}">오늘</p>',
+  })
   // The page of the second differs from the part in one capital, and many disks take the two for one file.
   for (const name of ['order-desk', 'orderdesk']) {
-    const packed = join(folder, `${name}.tar`), read = async (file: string) => (await promisify(execFile)('tar', ['-xOf', packed, `${name}/${file}`])).stdout
-    await writeFile(packed, (await drawn.get((await told({ ask: 'carry', draft, page, pictures, name, version: '1.0.0', story: [] })).tar))!)
-    const { components } = JSON.parse(await read('screen.json')) as Screen
-    assert.deepEqual(components.filter(({ part }) => part === 'day-tag').map(one => one.name), ['DayTag', 'DayTag2'])
-    const led = [...(await read('DESIGN.md')).matchAll(/such as `(\w+)` in `([^`]+)`/g)]
+    const read = await release(name), led = await ledBy(read)
+    assert.deepEqual((await componentsIn(read)).filter(({ part }) => part === 'day-tag').map(one => one.name), ['DayTag', 'DayTag2'])
     assert.ok(led.length > 0)
-    for (const [, component = '', file = ''] of led) {
-      const code = await read(file)
-      assert.match(code, new RegExp(`\\b(?:struct|fun|function|class) ${component}\\b`), file)
-      // The page gives it these words.
-      assert.doesNotMatch(code, /식빵/, file)
-    }
+    // The page gives it these words.
+    for (const [, file] of led) assert.doesNotMatch(await read(file), /식빵/, file)
   }
+})
+
+test('a name that only Flutter has for something itself is another one there, and stays what it is in every other app', { ...drawing, timeout: 120_000 }, async t => {
+  const release = await releasing(t, '<main><progress-indicator percent="40"></progress-indicator></main>', {
+    'progress-indicator': '<style>.bar { appearance: none; display: block; width: 100%; height: 8px; border: 0 } .bar::-webkit-progress-bar { background: #eeeeee } .bar::-webkit-progress-value { background: #b06c34 }</style><progress class="bar" max="100" value="{percent}" aria-label="굽는 중"></progress>',
+  })
+  const read = await release('slow-bread'), inDart = 'lib/src/slow_bread_progress_indicator.dart', code = await read(inDart)
+  assert.deepEqual(await ledBy(read), [['ProgressIndicator', 'swift/ProgressIndicator.swift'], ['ProgressIndicator', 'compose/ProgressIndicator.kt'], ['ProgressIndicator', 'react-native/ProgressIndicator.tsx'], ['SlowBreadProgressIndicator', inDart]])
+  assert.match(await read('lib/src/slow_bread_screen.dart'), /\bSlowBreadProgressIndicator\(/)
+  assert.deepEqual((await componentsIn(read)).flatMap(({ takes }) => takes.map(one => one.name)), ['percent'])
+  // Dart takes a name that a widget has for that, also where the code asks for a function by it.
+  const own = [...code.matchAll(/^ {2}final \w+ (\w+);$/gm)].map(([, name = '']) => name)
+  assert.ok(own.length > 0)
+  for (const name of own) assert.doesNotMatch(code, new RegExp(`\\b${name}\\(`))
 })

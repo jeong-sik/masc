@@ -162,7 +162,7 @@ function patch(p: Paint, place: Hanging, heading: 1 | -1, cloth: Cloth) {
 export function sewing(cloth: Cloth) {
   let sewn: readonly Garland[] | null = null, known = '', pieces: readonly Piece[] = []
   return (p: Paint, quilt: Quilt) => {
-    const { c, width, top: scroll, height, scene } = p
+    const { c, width, top: scroll, scene } = p
     if (quilt.vines !== sewn) {
       sewn = quilt.vines
       const things = [...quilt.vines.flatMap(vine => [vine.source, ...vine.places]), ...quilt.hem]

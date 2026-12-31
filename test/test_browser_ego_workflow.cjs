@@ -214,15 +214,14 @@ test('ordinary error messages never manufacture native diagnostics',async()=>{
  assert.equal(result.effectStarted,true);assert.equal(result.completedEffect,false);
  }
 });
-test('native Page observations, snapshot options and explicit waits retain values',async()=>{
+test('native Page observations and snapshot options retain values',async()=>{
  const f=fixture();let events=[{method:'Page.loadEventFired',params:{timestamp:1}}];
  f.page.info=async()=>({url:initial,title:'Fixture',w:800,h:600});
  f.page.events=async()=>{const result=events;events=[];return result;};
- f.page.waitForTimeout=async milliseconds=>f.calls.push(['waitForTimeout',milliseconds]);
  const options={scope:'subtree',root:'@21',includeActionMarks:false,includeStableLocator:true};
  const result=await run(f.page,request([
   {method:'url'},{method:'title'},{method:'info'},
-  {method:'snapshot',options},{method:'waitForTimeout',milliseconds:0.5},
+  {method:'snapshot',options},
   {method:'events'},{method:'events'},
  ]));
  assert.equal(result.failure,null);
@@ -230,12 +229,10 @@ test('native Page observations, snapshot options and explicit waits retain value
  assert.equal(result.completed[1].receipt,'Fixture');
  assert.equal(result.completed[2].receipt.w,800);
  assert.equal(result.completed[3].receipt,'native result');
- assert.equal(result.completed[4].receipt,null);
- assert.equal(result.completed[5].receipt[0].method,'Page.loadEventFired');
- assert.equal(result.completed[6].receipt.length,0);
+ assert.equal(result.completed[4].receipt[0].method,'Page.loadEventFired');
+ assert.equal(result.completed[5].receipt.length,0);
  assert.equal(result.effectStarted,true);assert.equal(result.completedEffect,true);
  assert.deepEqual(f.calls.find(call=>call[0]==='snapshot')[1],options);
- assert.deepEqual(f.calls.find(call=>call[0]==='waitForTimeout'),['waitForTimeout',0.5]);
 });
 test('a lost event drain stays uncertain and stops following input',async()=>{
  const f=fixture();let drains=0;

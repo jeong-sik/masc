@@ -122,7 +122,6 @@ let roundtrip () =
     step "mouse.wheel" ["x",`Int 0;"y",`Int 120;"options",obj ["label",str "Read next rows"]];
     press_at ["viewport",viewport]]
     @ [step "url" [];step "title" [];step "info" [];step "events" [];
-      step "waitForTimeout" ["milliseconds",`Float 0.5];
       step "waitForQuiet" [];
       step "waitForQuiet" ["milliseconds",`Int 350];
       step "screenshot" [];
@@ -200,9 +199,8 @@ let strict_inputs () =
      obj (base [step "url" ["options",obj []]]);
      obj (base [step "title" ["source",str "document.title"]]);
      obj (base [step "events" ["options",obj ["timeout",`Int 1]]]);
-     obj (base [step "waitForTimeout" ["milliseconds",`Int (-1)]]);
-     obj (base [step "waitForTimeout" ["milliseconds",`Float Float.infinity]]);
-     obj (base [step "waitForTimeout" ["milliseconds",`Int 0;"options",obj []]]);
+     obj (base [step "waitForQuiet" ["milliseconds",`Float Float.infinity]]);
+     obj (base [step "waitForQuiet" ["milliseconds",`Int 0;"options",obj []]]);
      obj (base [step "waitForQuiet" ["milliseconds",`Int (-1)]]);
      obj (base [step "screenshot" ["options",obj ["fullPage",`Bool true]]]);
      obj (base [step "screenshot" ["zoom",`Int 0]]);
@@ -340,7 +338,6 @@ let observations () =
     "title",[],str "Title";"info",[],obj ["url",str "https://example.test/start"];
     "snapshot",["options",obj ["scope",str "subtree";"root",str "@21"]],str "subtree";
     "events",[],`List [obj ["method",str "Page.loadEventFired"]];
-    "waitForTimeout",["milliseconds",`Int 0],`Null;
     "waitForQuiet",["milliseconds",`Int 5000],obj ["quiet",`Bool true;"waitedMs",`Int 620];
     "waitForQuiet",["milliseconds",`Int 5000],obj ["quiet",`Bool false;"waitedMs",`Int 5000;"still",`List [str "log changed"]]] in
   List.iter (fun (method_,arguments,receipt) ->

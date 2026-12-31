@@ -46,7 +46,6 @@ type action =
       (** The viewport, or a [region] of it. [zoom] is picture pixels per CSS
           pixel; without it a picture pixel is a CSS pixel. *)
   | Events
-  | Wait_for_timeout of float
   | Wait_for_quiet of float
       (** Until nothing on the page has moved for [still_ms], for at most this
           many milliseconds. When they are fewer than [still_ms], as long as
@@ -95,12 +94,11 @@ type t = private { tab_id : int; expected_url : string; steps : step list;
     [region] and [zoom] are its own. It observes the page and changes nothing.
     A region that passes an edge of the viewport is cut there when it is taken,
     and one that lies outside the viewport stops the workflow at that step.
-    [waitForTimeout] takes finite,
-    nonnegative milliseconds; elapsed time is not evidence of page readiness.
-    [waitForQuiet] takes optional [milliseconds], 5000 without them. A page
-    that is still moving when they are over does not stop the workflow: the
-    receipt says what moved. [mouse.click] takes an optional [viewport], as a
-    picture of the page reports it.
+    No step sleeps for a fixed time: elapsed time is not evidence of page
+    readiness. [waitForQuiet] takes optional [milliseconds], 5000 without them.
+    A page that is still moving when they are over does not stop the workflow:
+    the receipt says what moved. [mouse.click] takes an optional [viewport], as
+    a picture of the page reports it.
     There is no MASC step-count or cumulative execution-time limit. *)
 val of_json : Yojson.Safe.t -> (t, string) result
 val to_json : t -> Yojson.Safe.t

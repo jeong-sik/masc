@@ -159,7 +159,6 @@ let observation_receipt (step:W.step) value =
     | W.Url|Title|Snapshot -> (match value with `String _ -> true | _ -> false)
     | Info -> (match value with `Assoc _ -> true | _ -> false)
     | Events -> (match value with `List _ -> true | _ -> false)
-    | Wait_for_timeout _ -> value=`Null
     | Wait_for_quiet _ -> quiet_receipt value
     | Cancel_download id ->
       (match Json_decode_fields.object_fields ~context:"download cancel receipt" ~required:["downloadId";"source";"cancelReturned"] value with
@@ -190,7 +189,7 @@ let shot_of_receipt (step:W.step) ~index receipt = match step.action with
   | Click _|Click_and_wait_for_popup _|Double_click _|Hover _|Drag_and_drop _|Mouse_click _|Mouse_move _|Mouse_wheel _
   | Fill _|Press _|Focus _|Reload|Keyboard_type _|Keyboard_insert_text _|Keyboard_paste _|Keyboard_press _
   | Select_option _|Goto _|Wait_for_url _|Wait_for_selector _|Wait_for_load_state _
-  | Evaluate _|Wait_for_function _|Fetch _|Cancel_download _|Url|Title|Info|Snapshot|Events|Wait_for_timeout _
+  | Evaluate _|Wait_for_function _|Fetch _|Cancel_download _|Url|Title|Info|Snapshot|Events
   | Wait_for_quiet _ -> Ok None
 let pixel key fields = let* value=get key fields in match value with
   | `Int value -> Ok (float_of_int value)
@@ -231,7 +230,7 @@ let landed_row (step:W.step) ~index row = match step.action,List.assoc_opt "land
     |Fill _|Press _|Focus _|Reload|Keyboard_type _|Keyboard_insert_text _|Keyboard_paste _|Keyboard_press _
     |Select_option _|Goto _|Wait_for_url _|Wait_for_selector _|Wait_for_load_state _
     |Evaluate _|Wait_for_function _|Fetch _|Cancel_download _|Url|Title|Info|Snapshot|Screenshot _|Events
-    |Wait_for_timeout _|Wait_for_quiet _),Some _ -> Error "a step that does not click claimed a landing"
+    |Wait_for_quiet _),Some _ -> Error "a step that does not click claimed a landing"
 let page_identity_of_json value =
   let* fields=Json_decode_fields.object_fields ~context:"workflow Page" ~required:["spaceId";"label";"targetId";"openedBy"] value in
   let* space_id=integer "spaceId" fields in
@@ -250,7 +249,7 @@ let role (step:W.step) = match step.action with
   | Click _|Double_click _|Hover _|Drag_and_drop _|Mouse_click {viewport=None;_}|Mouse_move _|Mouse_wheel _
   | Fill _|Focus _|Reload|Keyboard_insert_text _|Keyboard_paste _|Keyboard_press _
   | Select_option _|Goto _|Wait_for_url _|Wait_for_selector _|Wait_for_load_state _
-  | Evaluate _|Wait_for_function _|Fetch _|Url|Title|Info|Snapshot|Screenshot _|Events|Wait_for_timeout _
+  | Evaluate _|Wait_for_function _|Fetch _|Url|Title|Info|Snapshot|Screenshot _|Events
   | Wait_for_quiet _ -> Other
 let popup_step step = role step = Popup_trigger
 let raw_step step = role step = Raw_typing
@@ -264,7 +263,7 @@ let refusable_gesture (step:W.step) = match step.action with
   | Hover _|Mouse_click _|Mouse_move _|Mouse_wheel _
   | Fill _|Press _|Focus _|Reload|Keyboard_type _|Keyboard_insert_text _|Keyboard_paste _|Keyboard_press _
   | Select_option _|Goto _|Wait_for_url _|Wait_for_selector _|Wait_for_load_state _
-  | Evaluate _|Wait_for_function _|Fetch _|Cancel_download _|Url|Title|Info|Snapshot|Screenshot _|Events|Wait_for_timeout _
+  | Evaluate _|Wait_for_function _|Fetch _|Cancel_download _|Url|Title|Info|Snapshot|Screenshot _|Events
   | Wait_for_quiet _ -> None
 let window_page (identity:page_identity) =
   {Window.space_id=identity.space_id;native={Browser_surface.label=Some identity.label;

@@ -32,7 +32,6 @@ type action =
   | Url | Title | Info | Snapshot
   | Screenshot of { region : region option; zoom : float option }
   | Events
-  | Wait_for_timeout of float
   | Wait_for_quiet of float
 type step = { action : action; options : native_options option }
 type snapshot_scope = Viewport | Full_page
@@ -176,7 +175,7 @@ let options_of_json action raw =
     | Fetch _ -> Some ["timeout";"saveAs";"method";"headers";"body";"cache";"credentials";"integrity";
         "keepalive";"mode";"redirect";"referrer";"referrerPolicy"]
     | Snapshot -> Some ["scope";"root";"includeActionMarks";"includeStableLocator"]
-    | Keyboard_insert_text _|Keyboard_paste _|Evaluate _|Cancel_download _|Url|Title|Info|Screenshot _|Events|Wait_for_timeout _|Wait_for_quiet _ -> None in
+    | Keyboard_insert_text _|Keyboard_paste _|Evaluate _|Cancel_download _|Url|Title|Info|Screenshot _|Events|Wait_for_quiet _ -> None in
   let* allowed=Option.to_result ~none:"this SDK method accepts no options" allowed in
   let* fields=Json_decode_fields.object_fields ~context:"options" ~required:[] ~optional:allowed raw in
   let strings values=List.for_all (function _,`String _ -> true | _,_ -> false) values in
@@ -217,7 +216,7 @@ let options_of_json action raw =
   | (Click _|Click_and_wait_for_popup _|Double_click _|Hover _|Drag_and_drop _|Mouse_click _|Mouse_move _|Mouse_wheel _
     |Fill _|Press _|Focus _|Reload|Keyboard_type _|Keyboard_insert_text _|Keyboard_paste _|Keyboard_press _
     |Select_option _|Goto _|Wait_for_url _|Wait_for_selector _|Wait_for_load_state _
-    |Evaluate _|Wait_for_function _|Fetch _|Cancel_download _|Url|Title|Info|Screenshot _|Events|Wait_for_timeout _
+    |Evaluate _|Wait_for_function _|Fetch _|Cancel_download _|Url|Title|Info|Screenshot _|Events
     |Wait_for_quiet _),_,_ -> Ok raw
 let fetch_save_name step = match step.action,step.options with
   | Fetch _,Some (`Assoc fields) ->
@@ -225,7 +224,7 @@ let fetch_save_name step = match step.action,step.options with
   | (Click _|Click_and_wait_for_popup _|Double_click _|Hover _|Drag_and_drop _|Mouse_click _|Mouse_move _|Mouse_wheel _
     |Fill _|Press _|Focus _|Reload|Keyboard_type _|Keyboard_insert_text _|Keyboard_paste _|Keyboard_press _
     |Select_option _|Goto _|Wait_for_url _|Wait_for_selector _|Wait_for_load_state _
-    |Evaluate _|Wait_for_function _|Cancel_download _|Url|Title|Info|Snapshot|Screenshot _|Events|Wait_for_timeout _
+    |Evaluate _|Wait_for_function _|Cancel_download _|Url|Title|Info|Snapshot|Screenshot _|Events
     |Wait_for_quiet _),_
   | Fetch _,(None|Some (`Null|`Bool _|`Int _|`Intlit _|`Float _|`String _|`List _)) -> None
 let step_of_json value =
@@ -353,10 +352,6 @@ let step_of_json value =
         | Some _ -> let* zoom=number "zoom" fields in
           if zoom>0. then Ok (Some zoom) else Error "zoom must be above 0" in
       Ok (Screenshot {region;zoom})
-    | "waitForTimeout" ->
-      let* ()=arguments ["milliseconds"] in let* milliseconds=number "milliseconds" fields in
-      if milliseconds>=0. then Ok (Wait_for_timeout milliseconds)
-      else Error "waitForTimeout milliseconds must be nonnegative"
     | "waitForQuiet" ->
       let* ()=arguments ~optional:["milliseconds"] [] in
       let* milliseconds=match List.assoc_opt "milliseconds" fields with
@@ -412,7 +407,7 @@ let step_address = function
   | Keyboard_type _ | Keyboard_insert_text _ | Keyboard_paste _ | Keyboard_press _
   | Select_option _ | Wait_for_url _ | Wait_for_selector _ | Wait_for_load_state _
   | Evaluate _ | Wait_for_function _ | Cancel_download _
-  | Url | Title | Info | Snapshot | Screenshot _ | Events | Wait_for_timeout _ | Wait_for_quiet _ -> None
+  | Url | Title | Info | Snapshot | Screenshot _ | Events | Wait_for_quiet _ -> None
 let addresses workflow =
   workflow.expected_url :: List.filter_map (fun step -> step_address step.action) workflow.steps
 let is_effect = function
@@ -420,7 +415,7 @@ let is_effect = function
   | Fill _ | Press _ | Focus _ | Reload
   | Keyboard_type _ | Keyboard_insert_text _ | Keyboard_paste _ | Keyboard_press _
   | Select_option _ | Goto _ | Evaluate _ | Wait_for_function _ | Fetch _ | Cancel_download _ | Events -> true
-  | Wait_for_url _ | Wait_for_selector _ | Wait_for_load_state _|Url|Title|Info|Snapshot|Screenshot _|Wait_for_timeout _
+  | Wait_for_url _ | Wait_for_selector _ | Wait_for_load_state _|Url|Title|Info|Snapshot|Screenshot _
   | Wait_for_quiet _ -> false
 let takes_picture = function
   | Screenshot _ -> true
@@ -429,7 +424,7 @@ let takes_picture = function
   | Keyboard_type _ | Keyboard_insert_text _ | Keyboard_paste _ | Keyboard_press _
   | Select_option _ | Goto _ | Wait_for_url _ | Wait_for_selector _ | Wait_for_load_state _
   | Evaluate _ | Wait_for_function _ | Fetch _ | Cancel_download _
-  | Url | Title | Info | Snapshot | Events | Wait_for_timeout _ | Wait_for_quiet _ -> false
+  | Url | Title | Info | Snapshot | Events | Wait_for_quiet _ -> false
 let watches_page = function
   | Click _ | Double_click _ | Mouse_click _ | Wait_for_quiet _ -> true
   | Click_and_wait_for_popup _ | Hover _ | Drag_and_drop _ | Mouse_move _ | Mouse_wheel _
@@ -437,7 +432,7 @@ let watches_page = function
   | Keyboard_type _ | Keyboard_insert_text _ | Keyboard_paste _ | Keyboard_press _
   | Select_option _ | Goto _ | Wait_for_url _ | Wait_for_selector _ | Wait_for_load_state _
   | Evaluate _ | Wait_for_function _ | Fetch _ | Cancel_download _
-  | Url | Title | Info | Snapshot | Screenshot _ | Events | Wait_for_timeout _ -> false
+  | Url | Title | Info | Snapshot | Screenshot _ | Events -> false
 module Input_contract = Browser_native_input_contract
 let input_contract = function
   | Click _ | Click_and_wait_for_popup _ -> Input_contract.contract Input_contract.Click
@@ -452,7 +447,7 @@ let input_contract = function
   | Hover _|Mouse_move _|Mouse_wheel _|Fill _|Focus _|Reload
   | Select_option _|Goto _
   | Wait_for_url _|Wait_for_selector _|Wait_for_load_state _|Evaluate _|Wait_for_function _|Fetch _|Cancel_download _
-  | Url|Title|Info|Snapshot|Screenshot _|Events|Wait_for_timeout _|Wait_for_quiet _ -> Input_contract.No_hold
+  | Url|Title|Info|Snapshot|Screenshot _|Events|Wait_for_quiet _ -> Input_contract.No_hold
 let holds_input action = Input_contract.holds (input_contract action)
 let method_name = function
   | Click_and_wait_for_popup _ -> "clickAndWaitForPopup"
@@ -467,7 +462,6 @@ let method_name = function
   | Mouse_click _ -> "mouse.click" | Mouse_move _ -> "mouse.move" | Mouse_wheel _ -> "mouse.wheel"
   | Url -> "url" | Title -> "title" | Info -> "info" | Snapshot -> "snapshot" | Events -> "events"
   | Screenshot _ -> "screenshot"
-  | Wait_for_timeout _ -> "waitForTimeout"
   | Wait_for_quiet _ -> "waitForQuiet"
   | Cancel_download _ -> "download.cancel"
 let string value = `String value
@@ -499,7 +493,7 @@ let step_to_json {action;options} =
     | Screenshot {region;zoom} ->
       Option.to_list (Option.map (fun region -> "region",region_to_json region) region)
       @ Option.to_list (Option.map (fun zoom -> "zoom",`Float zoom) zoom)
-    | Wait_for_timeout milliseconds|Wait_for_quiet milliseconds -> ["milliseconds",`Float milliseconds]
+    | Wait_for_quiet milliseconds -> ["milliseconds",`Float milliseconds]
     | Keyboard_type text | Keyboard_insert_text text -> ["text",string text]
     | Keyboard_paste {text;html} -> ["text",string text]
         @ Option.to_list (Option.map (fun html -> "html",string html) html)

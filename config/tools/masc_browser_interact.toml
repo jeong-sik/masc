@@ -280,7 +280,7 @@ maximum = 4096
 [[params]]
 name = "steps"
 type = "array"
-description = "workflow: SDK Page calls in order; a step may carry only its method's fields. click/dblclick/hover/focus: selector. clickAndWaitForPopup: selector, popupOptions. dragAndDrop: selector, destination (selector). mouse.click: x,y CSS px, optional viewport. The rows of click, dblclick and mouse.click say in landed which element took the click and where. mouse.move: x,y CSS px. mouse.wheel: x,y deltas at the last mouse.move or mouse.click of the same workflow; do one over the scroll container first. fill: selector, text. press: selector, key. selectOption: selector, selectionJson. goto: absolute HTTP(S) url. waitForURL: url glob or urlRegex. waitForSelector: selector, state attached|detached|visible|hidden. waitForLoadState: optional state domcontentloaded|load|networkidle. keyboard.type/insertText: text. keyboard.paste: text, optional html. keyboard.press: key chord such as Meta+b. evaluate/waitForFunction: source, optional argumentJson. fetch: HTTP(S) or relative url; the step receipt is the response. download.cancel: downloadId. screenshot: optional region, zoom; the pictures follow the receipt. waitForQuiet: optional milliseconds; ends once nothing has moved or loaded for 500 ms. waitForTimeout: milliseconds. reload/url/title/info/snapshot/events: none. evaluate, insertText, paste, download.cancel, url, title, info, screenshot, events, waitForQuiet and waitForTimeout take no options. events drains the Page event buffer; network requests are in BrowserRead/masc_browser_read mode=network. No step or time limit."
+description = "workflow: SDK Page calls in order; a step may carry only its method's fields. click/dblclick/hover/focus: selector. clickAndWaitForPopup: selector, popupOptions. dragAndDrop: selector, destination (selector). mouse.click: x,y CSS px, optional viewport. The rows of click, dblclick and mouse.click say in landed which element took the click and where. mouse.move: x,y CSS px. mouse.wheel: x,y deltas at the last mouse.move or mouse.click of the same workflow; do one over the scroll container first. fill: selector, text. press: selector, key. selectOption: selector, selectionJson. goto: absolute HTTP(S) url. waitForURL: url glob or urlRegex. waitForSelector: selector, state attached|detached|visible|hidden. waitForLoadState: optional state domcontentloaded|load|networkidle. keyboard.type/insertText: text. keyboard.paste: text, optional html. keyboard.press: key chord such as Meta+b. evaluate/waitForFunction: source, optional argumentJson. fetch: HTTP(S) or relative url; the step receipt is the response. download.cancel: downloadId. screenshot: optional region, zoom; the pictures follow the receipt. waitForQuiet: optional milliseconds; ends once nothing has moved or loaded for 500 ms. For what a page does on a timer, wait for its result with waitForSelector or waitForFunction. reload/url/title/info/snapshot/events: none. evaluate, insertText, paste, download.cancel, url, title, info, screenshot, events and waitForQuiet take no options. events drains the Page event buffer; network requests are in BrowserRead/masc_browser_read mode=network. No step or time limit."
 
 [params.items]
 type = "object"
@@ -288,7 +288,7 @@ type = "object"
 [[params.items.params]]
 name = "method"
 type = "string"
-enum = ["click", "clickAndWaitForPopup", "dblclick", "hover", "dragAndDrop", "mouse.click", "mouse.move", "mouse.wheel", "fill", "press", "focus", "reload", "keyboard.type", "keyboard.insertText", "keyboard.paste", "keyboard.press", "selectOption", "goto", "waitForURL", "waitForSelector", "waitForLoadState", "evaluate", "waitForFunction", "fetch", "download.cancel", "url", "title", "info", "snapshot", "screenshot", "events", "waitForQuiet", "waitForTimeout"]
+enum = ["click", "clickAndWaitForPopup", "dblclick", "hover", "dragAndDrop", "mouse.click", "mouse.move", "mouse.wheel", "fill", "press", "focus", "reload", "keyboard.type", "keyboard.insertText", "keyboard.paste", "keyboard.press", "selectOption", "goto", "waitForURL", "waitForSelector", "waitForLoadState", "evaluate", "waitForFunction", "fetch", "download.cancel", "url", "title", "info", "snapshot", "screenshot", "events", "waitForQuiet"]
 required = true
 
 [[params.items.params]]
@@ -418,7 +418,7 @@ description = "screenshot: picture px per CSS px, default 1: a pixel of the whol
 name = "milliseconds"
 type = "number"
 minimum = 0.0
-description = "waitForQuiet: the longest to wait, 5000 without it; below 500, so much stillness is enough. A page still moving then does not stop the run; still in the receipt says what moved. waitForTimeout: sleeps all of it, however soon the page is ready; for what a page does on a timer."
+description = "waitForQuiet: the longest to wait, 5000 without it; below 500, so much stillness is enough. A page still moving then does not stop the run; still in the receipt says what moved."
 
 [[params.items.params]]
 name = "html"

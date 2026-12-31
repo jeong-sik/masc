@@ -835,10 +835,10 @@ let resolve_program ?boot ~base_path name =
    So [announce] -- which Dos_lane runs under its lock, in machine order --
    only queues the line, and [flush_announcements] posts the queue after the
    call returns. One Eio mutex lets one fiber drain at a time, so the queue's
-   order is the board's order. A line left behind by a failed drain goes out
-   with the next one. The drain runs with cancellation deferred
-   (~protect:true): a cancelled drain still unlocks the mutex, so
-   cancellation can never leave the queue un-drainable. *)
+   order is the board's order. Each line stays at the head of the queue until
+   [Host.relay] returns, and [Eio.Mutex.use_ro] unlocks [posting] without
+   poisoning it when a relay raises or is cancelled, so a line left behind by
+   a failed drain goes out with the next one. *)
 type announcement = { author : string; content : string }
 let announcements : announcement Queue.t = Queue.create ()
 let announcements_lock = Mutex.create ()
@@ -849,14 +849,16 @@ let announce ~author content () =
 ;;
 
 let flush_announcements () =
-  let next () = Mutex.protect announcements_lock (fun () -> Queue.take_opt announcements) in
+  let peek () = Mutex.protect announcements_lock (fun () -> Queue.peek_opt announcements) in
+  let pop () = Mutex.protect announcements_lock (fun () -> ignore (Queue.take_opt announcements)) in
   try
-    Eio.Mutex.use_rw ~protect:true posting (fun () ->
+    Eio.Mutex.use_ro posting (fun () ->
       let rec drain () =
-        match next () with
+        match peek () with
         | None -> ()
         | Some {author;content} ->
           Host.relay ~author content;
+          pop ();
           drain ()
       in
       drain ())

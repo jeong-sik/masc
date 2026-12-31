@@ -8,6 +8,7 @@ v0.95.1에서 v0.96.0으로 올리기 전에 해당하는 항목을 확인하고
 - API로 `fusion` 채널 권한을 가진 토큰을 발급한 적이 있다면 `<base-path>/.masc/auth/authz.jsonl`에서 해당 발급 기록을 확인합니다. 해당 기록이 있으면 새 서버가 권한 기록 전체를 열지 못하며, 토큰을 폐기해도 발급 기록은 남습니다. 계정과 초대, 권한을 보존해야 한다면 설치를 보류하세요. 이 상태를 초기화하는 절차는 [v0.88→v0.89 안내서의 계정 기록](https://github.com/jeong-sik/masc/blob/1d9f4537986a81433b7772427ab195e6250b59c3/docs/guides/upgrade-0.88-to-0.89.ko.md)을 참고하세요.
 - 오래된 도구 결과를 30일 넘게 보관해야 한다면 새 서버를 시작하기 전에 보관 기간(`[maintenance].jsonl_retention_days`)을 늘립니다.
 - 새 서버가 도구 결과를 하루 한 번 정리하므로 `masc-deployment-preflight-helper tool-blob-maintenance --delete-previous-candidates`는 실행하지 않습니다. 이 명령은 보관 기간을 보지 않아, 기록이 가리키지 않는 결과라면 최근 것도 지울 수 있습니다. v0.95.1에도 있던 명령입니다. (#65291에서 제거, v0.96.0에는 남아 있음)
+- Linux 호스트에 `masc-firecracker`를 직접 만들어 설치했다면 새 서버를 시작하기 전에 v0.96.0 소스에서 [호스트 준비](FIRECRACKER.md#호스트-준비)의 명령으로 다시 만듭니다. 설치 스크립트는 이 파일을 갱신하지 않습니다. v0.95.1에서 만든 파일이 남아 있으면 `network_mode = "policy"`인 Firecracker Keeper가 `invalid or unavailable Firecracker policy listener or proxy environment` 오류로 켜지지 않습니다. v0.95.1로 되돌릴 때는 v0.95.1 소스로 다시 만듭니다. (#65159, #65463)
 
 ## 기존 심의 결과를 전달한 뒤 배선 교체
 

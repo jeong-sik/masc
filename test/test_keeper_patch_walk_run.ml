@@ -506,10 +506,10 @@ let test_the_browser_gets_ready_beside_the_model () =
         List.rev !happened
       in
       let beside = [ "gets ready"; "the model thinks"; "is ready"; "is closed" ] in
-      check (list string) "an answer" beside (happens ~walk:looking (fun () -> Ok (Some "found")));
+      check (list string) "an answer" beside (happens ~walk:looking (fun () -> Ok (Ending.Walk_text "found")));
       check (list string) "a raise" beside (happens ~walk:looking (fun () -> failwith "raised"));
       check (list string) "no pages" [ "the model thinks"; "is closed" ]
-        (happens ~walk:(walk ()) (fun () -> Ok (Some "found")))))
+        (happens ~walk:(walk ()) (fun () -> Ok (Ending.Walk_text "found")))))
 ;;
 
 (* A run that is started again has the space of the one it replaces, and no

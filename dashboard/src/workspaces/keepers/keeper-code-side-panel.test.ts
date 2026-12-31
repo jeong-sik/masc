@@ -163,6 +163,21 @@ describe('KeeperCodeSidePanel and Live Keeper IDE Workbench', () => {
       expect(view.getByRole('button', { name: /Debug 열기/ })).toBeTruthy()
     })
 
+    // The chat toolbar opens and closes the code without going through Debug,
+    // and the two buttons switch between the views of one panel.
+    const codeToggle = view.getByTestId('chat-toggle-code')
+    fireEvent.click(codeToggle)
+    expect(await view.findByTestId('keeper-code-side-panel')).toBeTruthy()
+    expect(codeToggle.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(view.getByRole('button', { name: /Debug 열기/ }))
+    expect(await view.findByRole('tab', { name: '실행 추적' })).toBeTruthy()
+    expect(view.queryByTestId('keeper-code-side-panel')).toBeNull()
+    expect(codeToggle.getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(codeToggle)
+    expect(await view.findByTestId('keeper-code-side-panel')).toBeTruthy()
+    fireEvent.click(codeToggle)
+    expect(view.container.querySelector('.kp-chat-shell')?.getAttribute('data-companion-open')).toBe('false')
+
     // Pre-populate an unsent draft in the live composer to verify preservation
     const composer = view.getByRole('textbox', { name: 'Keeper 대화 입력' }) as HTMLTextAreaElement
     fireEvent.input(composer, { target: { value: '먼저 확인할 사항' } })
@@ -596,7 +611,6 @@ describe('KeeperCodeSidePanel and Live Keeper IDE Workbench', () => {
     await waitFor(() => {
       expect(view.getByTestId('code-panel-retained-note').textContent).toContain(RETAINED_VALUE_NOTE)
     }, { timeout: 2_000 })
-    expect(view.getByTestId('code-panel-live-status').textContent).toBe(RETAINED_VALUE_NOTE)
     expect(view.getByTestId('code-panel-live-status').getAttribute('data-status')).toBe('error')
     expect(view.getByTestId('files-change-lines').textContent).toContain('let b = 1')
     expect(view.container.querySelector('[data-changed-path="repo/b.ml"]')).not.toBeNull()

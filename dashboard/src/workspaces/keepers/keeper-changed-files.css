@@ -18,6 +18,10 @@
 }
 
 .kp-changed-head {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  background: var(--bg-1);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -34,15 +38,86 @@
   font: inherit;
 }
 
-.kp-changed-place {
+/* The panel beside the conversation shows this list without the Files tab, so
+   its rows take nothing from that tab's styles. */
+.kp-changed-group {
+  padding-block: var(--sp-1);
+}
+
+.kp-changed-group + .kp-changed-group,
+.kp-changed-dotted {
+  border-top: 1px solid var(--line-quiet);
+}
+
+.kp-changed-parent {
+  margin: 0;
+  padding: var(--sp-0) var(--sp-2);
+  color: var(--fg-3);
+  font-size: var(--fs-11);
+  overflow-wrap: anywhere;
+}
+
+.kp-changed-folder-row {
   display: grid;
+  grid-template-columns: 1rem minmax(0, 1fr);
+  gap: var(--sp-1);
+  align-items: baseline;
+  width: 100%;
+  padding: var(--sp-1) var(--sp-2);
+  border: 0;
+  background: transparent;
+  color: var(--fg-1);
+  font: inherit;
+  font-size: var(--fs-12);
+  text-align: left;
+  cursor: pointer;
+}
+
+.kp-changed-folder-row:hover {
+  background: color-mix(in oklch, var(--brass-1) 14%, transparent);
+}
+
+.kp-changed-folder-row:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.kp-changed-caret {
+  align-self: start;
+  margin-top: 0.15em;
+  color: var(--fg-3);
+}
+
+.kp-changed-folder-row[aria-expanded='false'] > .kp-changed-caret {
+  rotate: -90deg;
+}
+
+.kp-changed-place {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--sp-2);
+  align-items: baseline;
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
+.kp-changed-name {
+  font-weight: 600;
+}
+
+.kp-changed-headless {
+  color: var(--fg-3);
+}
+
 .kp-changed-branch {
+  flex: 1 0 100%;
   color: var(--fg-3);
   font-size: var(--fs-11);
+}
+
+/* Lined up under the folder's name. */
+.kp-changed-inside {
+  padding-inline-start: calc(1rem + var(--sp-1));
 }
 
 .kp-changed-title {

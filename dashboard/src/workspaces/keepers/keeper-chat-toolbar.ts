@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { PopoverMenu } from '../../components/primitives/popover-menu'
 import { html } from '../../lib/html'
 import { ChatPictureControls, type ChatPictureChoice } from './keeper-chat-picture'
+import type { CompanionSideView } from './keeper-chat-side-panel'
 import type { ChatShortcuts } from './use-chat-landmark'
 import {
   internalModeLabel,
@@ -33,11 +34,17 @@ export function KeeperChatToolbar(props: {
   readonly mobile: boolean
   readonly isBtwOpen: boolean
   readonly onToggleBtw: () => void
-  readonly isCompanionOpen: boolean
-  readonly onToggleCompanion: () => void
+  readonly companionView: CompanionSideView | null
+  readonly onToggleCompanion: (view: CompanionSideView) => void
 }) {
   const { prefs, updatePrefs, mobile } = props
   const [displayOpen, setDisplayOpen] = useState(false)
+  const isCodeOpen = props.companionView === 'code'
+  const isDebugOpen = props.companionView === 'debug'
+  const toggleFromMenu = (view: CompanionSideView) => {
+    setDisplayOpen(false)
+    props.onToggleCompanion(view)
+  }
   const thinking = `추론: ${thinkingModeLabel(prefs.thinking)}`
   const tools = `도구: ${toolsModeLabel(prefs.tools)}`
   const internal = `메모리·내부: ${internalModeLabel(prefs.internal)}`
@@ -90,13 +97,14 @@ export function KeeperChatToolbar(props: {
               onSelect: props.onToggleBroadcasts,
             },
             ...(mobile ? [{
-              id: 'debug',
+              id: 'code',
               separatorBefore: true,
-              label: props.isCompanionOpen ? '디버그 닫기' : '디버그 열기',
-              onSelect: () => {
-                setDisplayOpen(false)
-                props.onToggleCompanion()
-              },
+              label: isCodeOpen ? '코드 · 변경 닫기' : '코드 · 변경 열기',
+              onSelect: () => toggleFromMenu('code'),
+            }, {
+              id: 'debug',
+              label: isDebugOpen ? '디버그 닫기' : '디버그 열기',
+              onSelect: () => toggleFromMenu('debug'),
             }] : []),
           ]}
         />
@@ -120,10 +128,19 @@ export function KeeperChatToolbar(props: {
           <button
             type="button"
             className="btn-ghost"
-            aria-pressed=${props.isCompanionOpen ? 'true' : 'false'}
-            onClick=${props.onToggleCompanion}
+            aria-pressed=${isCodeOpen ? 'true' : 'false'}
+            data-testid="chat-toggle-code"
+            onClick=${() => props.onToggleCompanion('code')}
           >
-            ${props.isCompanionOpen ? 'Debug 닫기 (⌘.)' : 'Debug 열기 (⌘.)'}
+            코드 · 변경
+          </button>
+          <button
+            type="button"
+            className="btn-ghost"
+            aria-pressed=${isDebugOpen ? 'true' : 'false'}
+            onClick=${() => props.onToggleCompanion('debug')}
+          >
+            ${isDebugOpen ? 'Debug 닫기 (⌘.)' : 'Debug 열기 (⌘.)'}
           </button>
         </div>
       `}

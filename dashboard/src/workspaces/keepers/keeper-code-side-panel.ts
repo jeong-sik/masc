@@ -338,7 +338,7 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
     readonly kind: 'live' | 'refreshing' | 'error' | 'snapshot'
     readonly label: string
   } = anyRetainedError
-    ? { kind: 'error', label: RETAINED_VALUE_NOTE }
+    ? { kind: 'error', label: '갱신 실패' }
     : anyHardFailure
       ? { kind: 'error', label: '읽기 실패' }
       : refreshing
@@ -418,7 +418,7 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
         </div>
       </div>
 
-      <div className="kp-companion-body kp-code-panel-body">
+      <div className="kp-companion-body kp-code-panel-body" data-file-open=${selected === null ? 'false' : 'true'}>
         <div className="kp-code-panel-changes">
           ${changesRetainedError && html`
             <div className="kp-code-retained-banner" role="status" data-testid="code-panel-changes-retained-note">

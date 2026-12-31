@@ -180,7 +180,7 @@ let workbook note =
 ;;
 
 (* An editor's server that answers a request by its target and body. *)
-let with_editor env respond use =
+let with_editor ?clock env respond use =
   Eio.Switch.run (fun sw ->
     let net = Eio.Stdenv.net env in
     let socket =
@@ -220,7 +220,7 @@ let with_editor env respond use =
     Eio_context.with_test_env
       ~sw
       ~net
-      ~clock:(Eio.Stdenv.clock env)
+      ~clock:(Option.value clock ~default:(Eio.Stdenv.clock env))
       ~mono_clock:(Eio.Stdenv.mono_clock env)
       (fun () ->
         Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
@@ -296,9 +296,8 @@ let signed payload =
 let masc = "http://masc.internal:8935"
 let original = workbook "original"
 
-(* One edit of [original], and an editor that answers with [answer] when masc
-   comes for the saved file. *)
-let with_edit ?(on_request = fun () -> ()) env answer use =
+(* One edit of [original], and an editor that masc is set up with. *)
+let with_edit_at ?clock env respond use =
   with_base (fun base_path ->
     Fs_compat.set_fs (Eio.Stdenv.fs env);
     Server_auth.publish_server_state (Masc.Mcp_server.For_testing.create_state ~base_path);
@@ -307,11 +306,7 @@ let with_edit ?(on_request = fun () -> ()) env answer use =
         Server_auth.clear_server_state ();
         Fs_compat.clear_fs ())
       (fun () ->
-         let respond ~target:_ ~body:_ =
-           on_request ();
-           answer
-         in
-         with_editor env respond (fun editor ->
+         with_editor ?clock env respond (fun editor ->
            Masc_test_deps.with_process_env Setting.secret_name (Some key) (fun () ->
              Masc_test_deps.with_file_owned_values
                [ Setting.store_name Setting.Editor, editor
@@ -335,6 +330,15 @@ let with_edit ?(on_request = fun () -> ()) env answer use =
                     let ticket = Office_editor.ticket ~secret edit in
                     let table = Server_account_table.make ~seen:ignore Routes.add_routes in
                     use ~base_path ~store ~edit ~ticket ~table)))))
+;;
+
+(* The editor answers with [answer] when masc comes for the saved file. *)
+let with_edit ?clock ?(on_request = fun () -> ()) env answer use =
+  let respond ~target:_ ~body:_ =
+    on_request ();
+    answer
+  in
+  with_edit_at ?clock env respond use
 ;;
 
 let report_a_save ~table ~ticket ~editing status =
@@ -437,6 +441,25 @@ let a_file_that_did_not_come_is_asked_for_again env () =
     same "on record" [ "closed 1 times"; "a failure of 60 from closing" ] (recorded ~base_path ~edit))
 ;;
 
+let an_editor_that_never_answers_is_given_up env () =
+  let clock = Eio_mock.Clock.make () in
+  let on_request () =
+    Eio_mock.Clock.set_time clock Masc_http_client.default_request_timeout_sec;
+    Eio.Fiber.await_cancel ()
+  in
+  with_edit
+    ~clock:(clock :> float Eio.Time.clock_ty Eio.Resource.t)
+    ~on_request
+    env
+    (200, workbook "edited")
+    (fun ~base_path ~store:_ ~edit ~ticket ~table ->
+       Alcotest.(check int)
+         "a server error, so the editor sends it again"
+         503
+         (report_a_save ~table ~ticket ~editing:edit 2);
+       same "on record" [ "closed"; "a failure of 60 from closing" ] (recorded ~base_path ~edit))
+;;
+
 (* What the editor's server sends when a connection is lost and comes back
    before anything is typed, and when it can write the file only the second
    time. *)
@@ -525,92 +548,94 @@ let ordered body =
 
 let path address = Uri.path (Uri.of_string address)
 
+let tried given ~base_path ~(edit : Office_editor.edit) =
+  match Routes.connection () with
+  | Routes.Connected { editor; masc; secret } ->
+    Client.losses
+      ~runner:(comparing given)
+      ~secret
+      ~editor
+      ~masc
+      ~base_path
+      ~document:edit.document
+      ~before:original
+      ()
+  | Routes.Not_set_up | Routes.Misconfigured _ -> Alcotest.fail "an editor is set up"
+;;
+
 let a_trial_saves_the_workbook_unchanged env () =
-  with_edit env (200, "") (fun ~base_path ~store:_ ~edit ~ticket:_ ~table ->
-    let saved = workbook "saved" in
-    let secret = Option.get (Office_editor.Secret.of_string key) in
-    let given = ref [] in
-    let workbook_address = ref "" in
-    let get ?(authorization = "Bearer none") address =
-      dispatch table ~meth:"GET" ~target:(path address) ~authorization
-    in
-    let respond ~target ~body =
-      match path target with
-      | "/docbuilder" ->
-        let script = ordered body in
-        Alcotest.(check int) "the script needs the signature" 403 (fst (get script));
-        let status, answer = get ~authorization:(signed [ "url", `String script ]) script in
-        Alcotest.(check int) "the script" 200 status;
-        let line =
-          String.split_on_char '\n' answer
-          |> List.find (String.starts_with ~prefix:"builder.OpenFile")
-        in
-        workbook_address := Scanf.sscanf line "builder.OpenFile(%S" Fun.id;
-        (* The script opens it, and no signature comes with that. *)
-        let status, answer = get !workbook_address in
-        Alcotest.(check int) "the workbook" 200 status;
-        Alcotest.(check bool) "its bytes" true (String.ends_with ~suffix:original answer);
-        200, {|{"key":"k","urls":{"saved.xlsx":"http://inside/cache/saved.xlsx?md5=1"},"end":true}|}
-      | "/cache/saved.xlsx" -> 200, saved
-      | _ -> 404, ""
-    in
-    with_editor env respond (fun editor ->
-      let server text = Result.get_ok (Public_base_url.parse text) in
-      let told =
-        Client.losses
-          ~runner:(comparing given)
-          ~secret
-          ~editor:(server editor)
-          ~masc:(server masc)
-          ~base_path
-          ~document:edit.document
-          ~before:original
-          ()
+  let saved = workbook "saved" in
+  let given = ref [] in
+  let workbook_address = ref "" in
+  let table = Server_account_table.make ~seen:ignore Routes.add_routes in
+  let get ?(authorization = "Bearer none") address =
+    dispatch table ~meth:"GET" ~target:(path address) ~authorization
+  in
+  let respond ~target ~body =
+    match path target with
+    | "/docbuilder" ->
+      let script = ordered body in
+      Alcotest.(check int) "the script needs the signature" 403 (fst (get script));
+      let status, answer = get ~authorization:(signed [ "url", `String script ]) script in
+      Alcotest.(check int) "the script" 200 status;
+      let line =
+        String.split_on_char '\n' answer
+        |> List.find (String.starts_with ~prefix:"builder.OpenFile")
       in
-      same "what a save loses" [ "1 of 2 names" ] (lost told);
-      Alcotest.(check (list (pair string string)))
-        "the original and the saved one"
-        [ "after.xlsx", saved; "before.xlsx", original ]
-        (List.sort compare !given);
-      Alcotest.(check int)
-        "the address leads nowhere once the trial is over"
-        404
-        (fst (get !workbook_address))))
+      workbook_address := Scanf.sscanf line "builder.OpenFile(%S" Fun.id;
+      (* The script opens it, and no signature comes with that. *)
+      let status, answer = get !workbook_address in
+      Alcotest.(check int) "the workbook" 200 status;
+      Alcotest.(check bool) "its bytes" true (String.ends_with ~suffix:original answer);
+      200, {|{"key":"k","urls":{"saved.xlsx":"http://inside/cache/saved.xlsx?md5=1"},"end":true}|}
+    | "/cache/saved.xlsx" -> 200, saved
+    | _ -> 404, ""
+  in
+  with_edit_at env respond (fun ~base_path ~store:_ ~edit ~ticket:_ ~table:_ ->
+    same "what a save loses" [ "1 of 2 names" ] (lost (tried given ~base_path ~edit));
+    Alcotest.(check (list (pair string string)))
+      "the original and the saved one"
+      [ "after.xlsx", saved; "before.xlsx", original ]
+      (List.sort compare !given);
+    Alcotest.(check int)
+      "the address leads nowhere once the trial is over"
+      404
+      (fst (get !workbook_address)))
 ;;
 
 let a_trial_that_fails_says_so env () =
-  with_edit env (200, "") (fun ~base_path ~store:_ ~edit ~ticket:_ ~table:_ ->
-    let given = ref [] in
-    let trial respond =
-      with_editor env respond (fun editor ->
-        let server text = Result.get_ok (Public_base_url.parse text) in
-        Client.losses
-          ~runner:(comparing given)
-          ~secret:(Option.get (Office_editor.Secret.of_string key))
-          ~editor:(server editor)
-          ~masc:(server masc)
-          ~base_path
-          ~document:edit.document
-          ~before:original
-          ()
-        |> lost)
-    in
-    same
-      "the editor could not"
-      [ "not saved: the editor could not save the file (error -8)" ]
-      (trial (fun ~target:_ ~body:_ -> 200, {|{"error":-8}|}));
-    same
-      "the editor is out of order"
-      [ "not saved: the editor answered 502 when asked to save the file" ]
-      (trial (fun ~target:_ ~body:_ -> 502, "<html/>"));
-    same
-      "the file is not there"
-      [ "not saved: the editor answered 404 for the saved file" ]
-      (trial (fun ~target ~body:_ ->
-         if String.equal target "/docbuilder"
-         then 200, {|{"urls":{"saved.xlsx":"http://inside/cache/saved.xlsx"},"end":true}|}
-         else 404, ""));
-    Alcotest.(check int) "nothing was compared" 0 (List.length !given))
+  let given = ref [] in
+  let says name expected respond =
+    with_edit_at env respond (fun ~base_path ~store:_ ~edit ~ticket:_ ~table:_ ->
+      same name [ "not saved: " ^ expected ] (lost (tried given ~base_path ~edit)))
+  in
+  says "the editor could not" "the editor could not save the file (error -8)" (fun ~target:_ ~body:_ ->
+    200, {|{"error":-8}|});
+  says
+    "the editor is out of order"
+    "the editor answered 502 when asked to save the file"
+    (fun ~target:_ ~body:_ -> 502, "<html/>");
+  says "the file is not there" "the editor answered 404 for the saved file" (fun ~target ~body:_ ->
+    if String.equal target "/docbuilder"
+    then 200, {|{"urls":{"saved.xlsx":"http://inside/cache/saved.xlsx"},"end":true}|}
+    else 404, "");
+  Alcotest.(check int) "nothing was compared" 0 (List.length !given)
+;;
+
+let a_trial_does_not_wait_for_ever env () =
+  let clock = Eio_mock.Clock.make () in
+  let respond ~target:_ ~body:_ =
+    Eio_mock.Clock.set_time clock Client.trial_timeout_sec;
+    Eio.Fiber.await_cancel ()
+  in
+  with_edit_at
+    ~clock:(clock :> float Eio.Time.clock_ty Eio.Resource.t)
+    env
+    respond
+    (fun ~base_path ~store:_ ~edit ~ticket:_ ~table:_ ->
+       match tried (ref []) ~base_path ~edit with
+       | Error (Client.Not_saved _) -> ()
+       | Ok _ | Error (Client.Not_compared _) -> Alcotest.fail "the editor saved nothing")
 ;;
 
 let () =
@@ -641,6 +666,9 @@ let () =
               "a file that did not come is asked for again"
               (a_file_that_did_not_come_is_asked_for_again env)
           ; case
+              "an editor that never answers is given up"
+              (an_editor_that_never_answers_is_given_up env)
+          ; case
               "an edit goes on after a lost connection"
               (an_edit_goes_on_after_a_lost_connection env)
           ] )
@@ -649,6 +677,7 @@ let () =
               "a trial saves the workbook unchanged"
               (a_trial_saves_the_workbook_unchanged env)
           ; case "a trial that fails says so" (a_trial_that_fails_says_so env)
+          ; case "a trial does not wait for ever" (a_trial_does_not_wait_for_ever env)
           ] )
       ])
 ;;

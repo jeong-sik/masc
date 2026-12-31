@@ -1,13 +1,17 @@
+(* A request to the editor keeps its time limit only when it has a clock. *)
+
 let http_ok = 200
 
 let saved_file file =
   match
-    Masc_http_client.get_response_sync
-      ~timeout_sec:Masc_http_client.default_request_timeout_sec
-      ~max_body_bytes:(Attachment_store.max_bytes ())
-      ~url:(Uri.to_string file)
-      ~headers:[]
-      ()
+    Result.bind (Eio_context.get_clock ()) (fun clock ->
+      Masc_http_client.get_response_sync
+        ~clock
+        ~timeout_sec:Masc_http_client.default_request_timeout_sec
+        ~max_body_bytes:(Attachment_store.max_bytes ())
+        ~url:(Uri.to_string file)
+        ~headers:[]
+        ())
   with
   | Error detail -> Error ("the editor did not hand over the file: " ^ detail)
   | Ok { Masc_http_client.status; body = _; headers = _ } when status <> http_ok ->
@@ -38,12 +42,14 @@ let trial_timeout_sec = 60.
 
 let saved_unchanged ~secret ~editor ~masc name =
   match
-    Masc_http_client.post_response_sync
-      ~timeout_sec:trial_timeout_sec
-      ~url:(Office_editor.Trial.service ~editor)
-      ~headers:[ "content-type", "application/json"; "accept", "application/json" ]
-      ~body:(Office_editor.Trial.order ~secret ~masc name)
-      ()
+    Result.bind (Eio_context.get_clock ()) (fun clock ->
+      Masc_http_client.post_response_sync
+        ~clock
+        ~timeout_sec:trial_timeout_sec
+        ~url:(Office_editor.Trial.service ~editor)
+        ~headers:[ "content-type", "application/json"; "accept", "application/json" ]
+        ~body:(Office_editor.Trial.order ~secret ~masc name)
+        ())
   with
   | Error detail -> Error ("the editor did not try to save the file: " ^ detail)
   | Ok { Masc_http_client.status; body = _; headers = _ } when status <> http_ok ->

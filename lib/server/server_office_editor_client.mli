@@ -6,6 +6,9 @@ val saved_file : Uri.t -> (string, string) result
 val workbook_of_trial : string -> Agent_core_sha256.t option
 (** The workbook of a trial that runs now, by the trial's name. *)
 
+val trial_timeout_sec : float
+(** How long a trial waits for the editor. *)
+
 type trial_error =
   | Not_saved of string  (** The editor did not save the workbook. *)
   | Not_compared of Document_renderer.export_error

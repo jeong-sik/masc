@@ -35,7 +35,6 @@ let goal phase : Wire_goals.goal =
     proof = Wire_goals.Proof_idle;
     created_at = None;
     updated_at = None;
-    linked_task_count = Observed.absent;
   }
 
 let task ?(description = long_text) status : Wire_tasks.task =
@@ -148,7 +147,7 @@ let work ?(phase = Wire_goals.Executing) ?description ?(status = Wire_tasks.Todo
     ?(verifications = []) () =
   Work_store.empty
   |> Work_store.apply_planning ~observed_at:at
-       { goals = [ goal phase ]; tasks = [ task ?description status ] }
+       (Tui_planning_fixture.snapshot ~goals:[ goal phase ] ~tasks:[ task ?description status ])
   |> Work_store.apply_verifications ~coverage ~observed_at:at verifications
   |> Work_store.apply_candle_ledger ~observed_at:at (ledger ~events:60)
   |> Work_store.apply_gate_snapshot ~observed_at:at (gate ~decisions:60)
@@ -297,14 +296,14 @@ let test_literal_task_requirements () =
       contract = Some criteria }
   in
   let work =
-    Work_store.apply_planning ~observed_at:at { goals = []; tasks = [ row ] }
+    Work_store.apply_planning ~observed_at:at (Tui_planning_fixture.snapshot ~goals:[] ~tasks:[ row ])
       Work_store.empty
   in
   let m = model Nav.Work_tasks work ~cols:120 ~rows:32 in
   let empty = { Wire_tasks.completion_contract = []; required_evidence = [] } in
   let prose = { row with status = awaiting_verification; contract = Some empty } in
   let prose_work =
-    Work_store.apply_planning ~observed_at:at { goals = []; tasks = [ prose ] }
+    Work_store.apply_planning ~observed_at:at (Tui_planning_fixture.snapshot ~goals:[] ~tasks:[ prose ])
       Work_store.empty
     |> Work_store.apply_verifications ~coverage ~observed_at:at
          [ verification Wire_verification.Review_running ]
@@ -353,7 +352,7 @@ let test_goal_observation_links () =
       measurement = observation; procedure = "[Instructions](" ^ guide ^ ")" }
   in
   let work =
-    Work_store.apply_planning ~observed_at:at { goals = [g]; tasks = [] } Work_store.empty
+    Work_store.apply_planning ~observed_at:at (Tui_planning_fixture.snapshot ~goals:[g] ~tasks:[]) Work_store.empty
   in
   let m = model Nav.Work_pipeline work ~cols:120 ~rows:32 in
   let bp = Surface_frame.ui_bp m and inner = Surface_frame.ui_body_rect m in
@@ -363,10 +362,27 @@ let test_goal_observation_links () =
     Alcotest.(check (list string)) "only the procedure creates a link"
       [guide] (List.map fst (Markdown.link_first_lines lines))
   in
-  let card = Goal_detail_layout.of_goal ~bp ~warn_links:false ~linked:[] ~verifications:[] inner m g in
+  let card = Goal_detail_layout.of_goal ~bp ~warn_links:false ~verifications:[] inner m g in
   let dive = Goal_dive_layout.of_goal ~bp ~lang:m.lang inner work g in
   check card.criteria.body card.criteria_content;
   check dive.criteria dive.criteria_content
+
+let test_goal_progress_is_the_server_count () =
+  let drawn linked_counts =
+    let g = goal Wire_goals.Executing in
+    let row = task Wire_tasks.Todo in
+    model Nav.Work_pipeline ~cols:140 ~rows:40
+      (Work_store.apply_planning ~observed_at:at
+         { goals = [ g ]; tasks = [ row; { row with id = "second" } ]; linked_counts } Work_store.empty)
+  in
+  let shows needle m = Option.is_some (find_text needle m) in
+  let counted =
+    drawn (Ok (Wire_tasks.String_map.singleton "goal" { Wire_tasks.total = 12; done_count = 5 }))
+  in
+  Alcotest.(check bool) "five of twelve, with two rows in the list" true (shows "5/12" counted);
+  let uncounted = drawn (Error "links unread") in
+  Alcotest.(check bool) "the rows are no count" false (shows "0/2" uncounted);
+  Alcotest.(check bool) "the card says why there is none" true (shows "links unread" uncounted)
 
 let test_selected_task_requirements () =
   let criteria : Wire_tasks.task_contract =
@@ -387,7 +403,7 @@ let test_selected_task_requirements () =
   in
   let work =
     Work_store.empty
-    |> Work_store.apply_planning ~observed_at:at { goals = []; tasks = [ first; plain ] }
+    |> Work_store.apply_planning ~observed_at:at (Tui_planning_fixture.snapshot ~goals:[] ~tasks:[ first; plain ])
     |> Work_store.apply_verifications ~coverage ~observed_at:at [ request ]
   in
   let selected m =
@@ -546,7 +562,7 @@ let test_zoomed_goal_lists () =
         let work =
           Work_store.empty
           |> Work_store.apply_planning ~observed_at:at
-               { goals = [ goal Wire_goals.Executing ]; tasks }
+               (Tui_planning_fixture.snapshot ~goals:[ goal Wire_goals.Executing ] ~tasks)
           |> Work_store.apply_verifications ~coverage ~observed_at:at verifications
         in
         let m = focus pane (zoomed (model Nav.Work_pipeline work ~cols ~rows)) in
@@ -576,10 +592,7 @@ let test_zoomed_goal_lists () =
 let test_zoomed_task_leaves () =
   let listed ids =
     Work_store.apply_planning ~observed_at:at
-      {
-        goals = [];
-        tasks = List.map (fun id -> { (task Wire_tasks.Todo) with id; title = id }) ids;
-      }
+      (Tui_planning_fixture.snapshot ~goals:[] ~tasks:(List.map (fun id -> { (task Wire_tasks.Todo) with id; title = id }) ids))
   in
   let m =
     zoomed
@@ -646,7 +659,7 @@ let test_goals_list () =
   check_list Nav.Work_pipeline ~prefix:"goal" (fun ~name ~count ->
       let row i = { (goal Wire_goals.Executing) with id = name i; title = name i } in
       Work_store.apply_planning ~observed_at:at
-        { goals = List.init count row; tasks = [] }
+        (Tui_planning_fixture.snapshot ~goals:(List.init count row) ~tasks:[])
         Work_store.empty)
 
 (* Beside the Goals, under the Tasks of the selected one if there is one. *)
@@ -672,7 +685,7 @@ let test_verifications_list () =
             }
           in
           Work_store.empty
-          |> Work_store.apply_planning ~observed_at:at { goals; tasks }
+          |> Work_store.apply_planning ~observed_at:at (Tui_planning_fixture.snapshot ~goals ~tasks)
           |> Work_store.apply_verifications ~coverage ~observed_at:at
                (List.init count row)))
     (let executing = goal Wire_goals.Executing in
@@ -704,7 +717,7 @@ let test_keys_act_on_what_is_drawn () =
     let work =
       Work_store.empty
       |> Work_store.apply_planning ~observed_at:at
-           { goals = List.init goals (fun _ -> goal Wire_goals.Executing); tasks }
+           (Tui_planning_fixture.snapshot ~goals:(List.init goals (fun _ -> goal Wire_goals.Executing)) ~tasks)
       |> Work_store.apply_verifications
            ~coverage:{ coverage with awaiting_unresolved_total = Some 1 }
            ~observed_at:at (List.init count request)
@@ -755,7 +768,7 @@ let test_keys_act_on_what_is_drawn () =
   let work =
     Work_store.apply_verifications ~observed_at:at (List.init count request)
       (Work_store.apply_planning ~observed_at:at
-         { goals = [ goal Wire_goals.Executing ]; tasks = [] }
+         (Tui_planning_fixture.snapshot ~goals:[ goal Wire_goals.Executing ] ~tasks:[])
          Work_store.empty)
   in
   let m = focus 1 (model Nav.Work_pipeline work ~cols:160 ~rows:45) in
@@ -767,7 +780,7 @@ let test_tasks_list () =
   check_list Nav.Work_tasks ~prefix:"task" (fun ~name ~count ->
       let row i = { (task Wire_tasks.Todo) with id = name i; title = name i } in
       Work_store.apply_planning ~observed_at:at
-        { goals = []; tasks = List.init count row }
+        (Tui_planning_fixture.snapshot ~goals:[] ~tasks:(List.init count row))
         Work_store.empty)
 
 let test_schedules_list () =
@@ -901,6 +914,8 @@ let () =
             test_zoomed_task_leaves;
           Alcotest.test_case "creation requirements follow task selection and stay distinct from submissions"
             `Quick test_selected_task_requirements;
+          Alcotest.test_case "a Goal's progress is what the server counted" `Quick
+            test_goal_progress_is_the_server_count;
           Alcotest.test_case "task requirements stay literal beside a Markdown description"
             `Quick test_literal_task_requirements;
         ] );

@@ -161,7 +161,6 @@ let sample_goal ?(id = "g-1") ?(phase = Wire_goals.Awaiting_confirmation) () :
     proof = Wire_goals.Proof_idle;
     created_at = None;
     updated_at = None;
-    linked_task_count = Observed.known ~observed_at:t0 2;
   }
 
 let has_get_health cmds =

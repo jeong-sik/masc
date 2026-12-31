@@ -406,6 +406,7 @@ let test_planning_retains_completed_tasks_across_refresh () =
                       };
                     ];
                 };
+            goals = Tg_t.GoalsSnapshot { Tg_t.goals = [] };
           }
         in
         ( 200

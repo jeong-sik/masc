@@ -2178,8 +2178,8 @@ let test_goal_confirmation_roundtrip () =
             (Yojson.Safe.from_string response.body)
         with
         | Error e -> Alcotest.fail ("planning decode failed: " ^ e)
-        | Ok (snapshot, _) -> (
-            match snapshot.Wire_planning.goals with
+        | Ok (goals, _) -> (
+            match goals with
             | [ goal ] -> goal
             | goals ->
                 Alcotest.failf "expected the one Goal, got %d"

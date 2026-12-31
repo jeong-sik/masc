@@ -804,7 +804,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
         m0.work
         |> Work_store.set_tab Nav.Work_tasks
         |> Work_store.apply_planning ~observed_at:t0
-             { goals = []; tasks = [ sample_task ] };
+             (Tui_planning_fixture.snapshot ~goals:[] ~tasks:[ sample_task ]);
     }
   in
   Alcotest.(check int) "UX-23 Work_tasks has 2 focusable panes" 2

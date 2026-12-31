@@ -307,8 +307,8 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
       reply (Reply_chat_operation_events { keeper; operation_id; from; result })
   | Get_planning ->
       let planning =
-        Planning_reads.fetch_planning_with_tasks ~observed_at
-          ~fetch_planning:(fun () ->
+        Planning_reads.fetch_planning_with_tasks
+          ~fetch_goals:(fun () ->
             Planning_reads.fetch_planning_graphql ~timeout_sec t ~epoch ~path)
           ~fetch_tasks:(fun () -> Planning_reads.fetch_planning_tasks ~timeout_sec t ~epoch)
       in

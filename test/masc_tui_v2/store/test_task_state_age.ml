@@ -54,7 +54,7 @@ let cancelled_at hour =
     { cancelled_by = "sample-operator"; cancelled_at = hour; reason = None }
 
 let work_of tasks =
-  Work_store.apply_planning ~observed_at:t0 { goals = []; tasks } Work_store.empty
+  Work_store.apply_planning ~observed_at:t0 (Tui_planning_fixture.snapshot ~goals:[] ~tasks) Work_store.empty
 
 let ids tasks = List.map (fun (tk : Wire_tasks.task) -> tk.id) tasks
 
@@ -291,7 +291,7 @@ let selected_id work =
 let on_tasks_tab work = Work_store.set_tab Nav.Work_tasks work
 
 let reply tasks work =
-  Work_store.apply_planning_tasks ~observed_at:t0 { goals = []; tasks } work
+  Work_store.apply_planning_tasks ~observed_at:t0 (Tui_planning_fixture.snapshot ~goals:[] ~tasks) work
 
 let cursor_on id work =
   match Work_store.select_task_by_id ~task_id:id work with

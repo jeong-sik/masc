@@ -185,9 +185,9 @@ let test_live_graphql_roundtrip_all_lifecycles_and_rejections () =
   Alcotest.(check (list string))
     "not ended in backlog order, then recently ended newest first"
     [ "t-todo"; "t-claim"; "t-prog"; "t-verify"; "t-cancel"; "t-done" ]
-    (List.map (fun (t : Wire_tasks.task) -> t.id) decoded);
+    (List.map (fun (t : Wire_tasks.task) -> t.id) decoded.tasks);
   let find tid =
-    List.find (fun (t : Wire_tasks.task) -> String.equal t.id tid) decoded
+    List.find (fun (t : Wire_tasks.task) -> String.equal t.id tid) decoded.tasks
   in
   let r_todo = find "t-todo" in
   (match r_todo.contract with
@@ -294,11 +294,71 @@ let test_live_graphql_roundtrip_all_lifecycles_and_rejections () =
         "mentions tasks backlog unavailable" true
         (contains_substring ~needle:"tasks backlog unavailable" msg)
 
+(* [currentTasks] leaves out a Task that ended days ago, and the archive takes
+   it later. Neither changes how many Tasks the Goal has. *)
+let test_counts_hold_the_tasks_the_list_leaves_out () =
+  with_workspace @@ fun ~config ->
+  let goal_id = "goal-counted" in
+  let measure =
+    Goal_measure.done_when
+      ~condition:(ok_or_fail "cond" (Goal_measure.make_label "Its Tasks are counted"))
+  in
+  (match
+     Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "tester")
+       ~id:goal_id ~title:"Counted Goal" ~measure ~procedure:"Count its Tasks" ~priority:1 ()
+   with
+   | Ok _ -> ()
+   | Error err -> Alcotest.fail (Goal_store.write_error_to_string err));
+  let days_ago days =
+    Masc_domain.iso8601_of_unix_seconds (Unix.gettimeofday () -. (days *. 86_400.0))
+  in
+  let ended = days_ago 3.0 in
+  let current = Workspace_backlog.read_backlog config in
+  Workspace_backlog.write_backlog config
+    { current with
+      tasks =
+        [ make_task ~id:"task-001" ~title:"Open" ~created_at:ended Masc_domain.Todo
+        ; make_task ~id:"task-002" ~title:"Ended days ago" ~created_at:ended
+            (Masc_domain.Done { assignee = "keeper-d"; completed_at = ended; notes = None })
+        ]
+    };
+  Masc_test_deps.write_goal_links config [ goal_id, [ "task-001"; "task-002" ] ];
+  let read () =
+    let resp =
+      Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+        ~allow_mutations:false ~query:Tasks_query.compact_query ()
+    in
+    ok_or_fail "decode_tasks_graphql"
+      (Wire_tasks.decode_tasks_graphql (Yojson.Safe.from_string resp.body))
+  in
+  let check_read label =
+    let read = read () in
+    Alcotest.(check (list string)) (label ^ ": listed") [ "task-001" ]
+      (List.map (fun (t : Wire_tasks.task) -> t.id) read.tasks);
+    match read.linked_counts with
+    | Error reason -> Alcotest.failf "%s: no counts: %s" label reason
+    | Ok counts ->
+        Alcotest.(check (option (pair int int))) (label ^ ": done and total") (Some (1, 2))
+          (Wire_tasks.String_map.find_opt goal_id counts
+           |> Option.map (fun ({ total; done_count } : Wire_tasks.linked_task_counts) ->
+                  done_count, total))
+  in
+  check_read "in the backlog";
+  ignore (Workspace.archive_terminal_tasks config ~days:1 ());
+  Alcotest.(check (list string)) "the ended Task left the backlog" [ "task-001" ]
+    (List.map (fun (t : Masc_domain.task) -> t.id) (Workspace_backlog.read_backlog config).tasks);
+  check_read "in the archive";
+  write_raw (Workspace_utils_paths_backend.archive_path config) "{corrupt";
+  let unread = read () in
+  Alcotest.(check int) "an unreadable archive leaves the list" 1 (List.length unread.tasks);
+  Alcotest.(check bool) "and takes the counts" true (Result.is_error unread.linked_counts)
+
 let test_atd_writer_denormalize_roundtrip () =
   let root : Tasks_t.query_root =
     {
       Tasks_t.tasks =
         Tasks_t.TasksBacklogUnavailable { Tasks_t.detail = "disk offline" };
+      goals = Tasks_t.GoalsSnapshot { Tasks_t.goals = [] };
     }
   in
   let envelope =
@@ -318,6 +378,8 @@ let () =
     [ ( "roundtrip"
       , [ test_case "live Graphql_api tasks decodes all 6 lifecycles, unansweredRejection, and unavailable union"
             `Quick test_live_graphql_roundtrip_all_lifecycles_and_rejections
+        ; test_case "a Goal's counts hold the Tasks the list leaves out" `Quick
+            test_counts_hold_the_tasks_the_list_leaves_out
         ; test_case "atdgen TasksBacklogUnavailable writer round-trips through wrap_graphql_data"
             `Quick test_atd_writer_denormalize_roundtrip
         ] )

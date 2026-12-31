@@ -242,7 +242,7 @@ let make_rich_model ~lang ~cols ~rows =
   in
   let work =
     Work_store.apply_planning ~observed_at:now_mono
-      { goals = []; tasks = [ done_task_1; done_task_2 ] }
+      (Tui_planning_fixture.snapshot ~goals:[] ~tasks:[ done_task_1; done_task_2 ])
       m0.work
   in
   (* Knowledge fixtures *)

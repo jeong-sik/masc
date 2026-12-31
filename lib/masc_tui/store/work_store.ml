@@ -971,23 +971,24 @@ let goal_linked_verifications ~goal_id t =
       List.exists (String.equal v.task_id) linked_ids)
     (verifications_list t)
 
-let task_completion_counts (linked : Wire_tasks.task list) =
-  match linked with
-  | _ :: _ ->
-      let done_count =
-        List.fold_left
-          (fun count (task : Wire_tasks.task) ->
-            if Wire_tasks.is_done task.status then count + 1 else count)
-          0 linked
-      in
-      Some (done_count, List.length linked)
-  | [] -> None
+let linked_task_counts ~goal_id (planning : Wire_planning.planning_snapshot) =
+  match planning.linked_counts with
+  | Ok counts -> Wire_tasks.String_map.find_opt goal_id counts
+  | Error _ -> None
 
-let linked_task_completion t linked =
+let goal_task_counts ~goal_id t =
   match t.planning with
-  | Observed.Value { freshness = Observed.Fresh; _ } -> task_completion_counts linked
+  | Observed.Value { data; freshness = Observed.Fresh; _ } -> linked_task_counts ~goal_id data
   | Observed.Value { freshness = Observed.Stale; _ } | Observed.Failed _ | Observed.Loading _
   | Observed.Unreported | Observed.Absent -> None
+
+let goal_task_counts_failure t =
+  match Observed.to_option t.planning with
+  | Some { Wire_planning.linked_counts = Error reason; _ } -> Some reason
+  | Some { Wire_planning.linked_counts = Ok _; _ } | None -> None
+
+let completion_ratio ({ total; done_count } : Wire_tasks.linked_task_counts) =
+  if total > 0 then Some (Float.of_int done_count /. Float.of_int total) else None
 
 let goal_recency_key (g : Wire_goals.goal) =
   match g.updated_at with
@@ -1028,28 +1029,14 @@ let filtered_goals t =
           if c <> 0 then c else Int.compare a.priority b.priority)
         matched
   | Goal_sort_progress ->
-      let counts : (string, int ref * int ref) Hashtbl.t = Hashtbl.create 16 in
-      List.iter
-        (fun (tk : Wire_tasks.task) ->
-          match tk.goal_link with
-          | Wire_tasks.Unlinked -> ()
-          | Wire_tasks.Linked gid ->
-              let d = if Wire_tasks.is_done tk.status then 1 else 0 in
-              (match Hashtbl.find_opt counts gid with
-              | Some (done_r, tot_r) ->
-                  done_r := !done_r + d;
-                  incr tot_r
-              | None -> Hashtbl.add counts gid (ref d, ref 1)))
-        (tasks t);
+      (* The last answer ranks the rows while a newer read is out, so they do
+         not jump. *)
+      let score (goal : Wire_goals.goal) =
+        Option.bind (Observed.to_option t.planning) (linked_task_counts ~goal_id:goal.id)
+        |> Fun.flip Option.bind completion_ratio
+      in
       matched
-      |> List.map (fun (goal : Wire_goals.goal) ->
-             let score =
-               match Hashtbl.find_opt counts goal.id with
-               | Some (done_r, tot_r) when !tot_r > 0 ->
-                   Some (Float.of_int !done_r /. Float.of_int !tot_r)
-               | Some _ | None -> None
-             in
-             goal, score)
+      |> List.map (fun goal -> goal, score goal)
       |> List.stable_sort
            (fun ((a : Wire_goals.goal), score_a) ((b : Wire_goals.goal), score_b) ->
              let c = Option.compare Float.compare score_b score_a in

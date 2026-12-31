@@ -253,7 +253,6 @@ let populated_model ~cols ~rows ~lang =
         proof = Wire_goals.Proof_idle;
         created_at = None;
         updated_at = None;
-        linked_task_count = obs 0;
       };
       {
         id = "goal-2";
@@ -272,7 +271,6 @@ let populated_model ~cols ~rows ~lang =
         proof = Wire_goals.Proof_idle;
         created_at = None;
         updated_at = None;
-        linked_task_count = obs 2;
       };
       {
         id = "goal-3";
@@ -291,7 +289,6 @@ let populated_model ~cols ~rows ~lang =
         proof = Wire_goals.Proof_idle;
         created_at = None;
         updated_at = None;
-        linked_task_count = obs 0;
       };
     ]
   in
@@ -427,7 +424,7 @@ let populated_model ~cols ~rows ~lang =
   in
   let work =
     Work_store.empty
-    |> Work_store.apply_planning ~observed_at:Clock.Mono.zero { goals; tasks }
+    |> Work_store.apply_planning ~observed_at:Clock.Mono.zero (Tui_planning_fixture.snapshot ~goals ~tasks)
     |> Work_store.apply_asks ~observed_at:Clock.Mono.zero asks
     |> Work_store.apply_tool_approvals ~observed_at:Clock.Mono.zero tool_approvals
     |> Work_store.apply_candle_ledger ~observed_at:Clock.Mono.zero candle_ledger
@@ -1260,7 +1257,7 @@ let test_an_unread_list_is_not_called_empty () =
         |> Work_store.apply_gate_snapshot ~observed_at:Clock.Mono.zero
              empty_gate_snapshot
         |> Work_store.apply_planning ~observed_at:Clock.Mono.zero
-             { goals = []; tasks = [] } }
+             (Tui_planning_fixture.snapshot ~goals:[] ~tasks:[]) }
   in
   assert_contains ~label:"read queue" ~needle:"Action Queue: 0 pending"
     (small all_read);
@@ -2215,7 +2212,6 @@ let test_attention_reserves_an_approval_strip () =
       proof = Wire_goals.Proof_idle;
       created_at = None;
       updated_at = None;
-      linked_task_count = obs 4;
     }
   in
   let long_approval : Wire_approvals.held_tool_approval =
@@ -2835,7 +2831,7 @@ let test_layer2_pulse_honesty_degradation_and_waiting_verifications () =
         |> Work_store.apply_tool_approvals ~observed_at:t0 []
         |> Work_store.apply_gate_snapshot ~observed_at:t0 empty_gate_snapshot
         |> Work_store.apply_planning ~observed_at:t0
-             { Wire_planning.goals = []; tasks = [] };
+             (Tui_planning_fixture.snapshot ~goals:[] ~tasks:[]);
     }
   in
   let _g, _pill_lbl, pill_tone =

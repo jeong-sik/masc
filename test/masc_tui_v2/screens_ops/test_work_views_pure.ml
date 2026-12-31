@@ -37,8 +37,7 @@ let goal ?(verdict = Wire_goals.Criterion_pending) ?(phase = Wire_goals.Executin
   ; last_review_at = None
   ; proof = Wire_goals.Proof_idle
   ; created_at = None
-  ; updated_at = None
-  ; linked_task_count = Observed.absent }
+  ; updated_at = None }
 
 let task ?(status = Wire_tasks.Todo) ?(goal_link = Wire_tasks.Unlinked) () =
   { Wire_tasks.id = "task-4168"

@@ -215,8 +215,7 @@ let test_exit_line_fd_and_local_tz_offset () =
     (fun () ->
       safe_close rd_closed;
       App.write_exit_line_fd wr_broken Exit_reason.Quit_key);
-  (* Planning enrichment propagates execution?light=true errors (never swallows) *)
-  let obs_t0 = Clock.Mono.of_ns 1_000L in
+  (* The planning read says which of its two calls failed. *)
   let sample_goal : Masc_tui_protocol.Wire_goals.goal =
     {
       id = "g-1";
@@ -235,11 +234,7 @@ let test_exit_line_fd_and_local_tz_offset () =
       proof = Masc_tui_protocol.Wire_goals.Proof_idle;
       created_at = None;
       updated_at = None;
-      linked_task_count = Observed.unreported;
     }
-  in
-  let empty_snap : Masc_tui_protocol.Wire_planning.planning_snapshot =
-    { goals = [ sample_goal ]; tasks = [] }
   in
   let mismatch_err =
     Msg.Workspace_mismatch
@@ -251,8 +246,8 @@ let test_exit_line_fd_and_local_tz_offset () =
       }
   in
   (match
-     Planning_reads.fetch_planning_with_tasks ~observed_at:obs_t0
-       ~fetch_planning:(fun () -> Ok empty_snap)
+     Planning_reads.fetch_planning_with_tasks
+       ~fetch_goals:(fun () -> Ok [ sample_goal ])
        ~fetch_tasks:(fun () -> Error mismatch_err)
    with
   | Error (Msg.Planning_tasks_failed
@@ -260,8 +255,8 @@ let test_exit_line_fd_and_local_tz_offset () =
   | Ok _ | Error _ ->
       Alcotest.fail "expected Workspace_mismatch propagated from execution tasks");
   (match
-     Planning_reads.fetch_planning_with_tasks ~observed_at:obs_t0
-       ~fetch_planning:(fun () -> Ok empty_snap)
+     Planning_reads.fetch_planning_with_tasks
+       ~fetch_goals:(fun () -> Ok [ sample_goal ])
        ~fetch_tasks:(fun () -> Error (Msg.Decode_error "drift"))
    with
   | Error (Msg.Planning_tasks_failed (Msg.Decode_error "drift")) -> ()
@@ -281,29 +276,38 @@ let test_exit_line_fd_and_local_tz_offset () =
       unanswered_rejection = None;
     }
   in
+  let linked_counts : Masc_tui_protocol.Wire_tasks.linked_counts =
+    Ok (Masc_tui_protocol.Wire_tasks.String_map.singleton "g-1"
+          { Masc_tui_protocol.Wire_tasks.total = 7; done_count = 6 })
+  in
   (match
-     Planning_reads.fetch_planning_with_tasks ~observed_at:obs_t0
-       ~fetch_planning:(fun () -> Ok empty_snap)
-       ~fetch_tasks:(fun () -> Ok [ task_1 ])
-   with
-  | Ok enriched ->
-      Alcotest.(check int) "enriched tasks count" 1 (List.length enriched.tasks);
-      Alcotest.(check (option int)) "goal linked_task_count enriched" (Some 1)
-        (Observed.to_option (List.hd enriched.goals).linked_task_count)
-  | Error _ -> Alcotest.fail "expected enriched planning snapshot");
-  let fetch_tasks_called = ref false in
-  (match
-     Planning_reads.fetch_planning_with_tasks ~observed_at:obs_t0
-       ~fetch_planning:(fun () -> Ok { goals = [ sample_goal ]; tasks = [ task_1 ] })
-       ~fetch_tasks:(fun () ->
-         fetch_tasks_called := true;
-         Ok [])
+     Planning_reads.fetch_planning_with_tasks
+       ~fetch_goals:(fun () -> Ok [ sample_goal ])
+       ~fetch_tasks:(fun () -> Ok { Masc_tui_protocol.Wire_tasks.tasks = [ task_1 ]; linked_counts })
    with
   | Ok snap ->
-      Alcotest.(check bool) "skip secondary fetch when planning already has tasks"
-        false !fetch_tasks_called;
-      Alcotest.(check int) "preserved tasks" 1 (List.length snap.tasks)
-  | Error _ -> Alcotest.fail "expected direct planning snapshot");
+      Alcotest.(check int) "the Goals of the first read" 1 (List.length snap.goals);
+      Alcotest.(check int) "the Tasks of the second" 1 (List.length snap.tasks);
+      Alcotest.(check bool) "the counts are the server's, not the number of rows" true
+        (match snap.linked_counts with
+         | Ok counts ->
+             (match Masc_tui_protocol.Wire_tasks.String_map.find_opt "g-1" counts with
+              | Some { total; done_count } -> total = 7 && done_count = 6
+              | None -> false)
+         | Error _ -> false)
+  | Error _ -> Alcotest.fail "expected a planning snapshot");
+  let fetch_tasks_called = ref false in
+  (match
+     Planning_reads.fetch_planning_with_tasks
+       ~fetch_goals:(fun () -> Error (Msg.Decode_error "drift"))
+       ~fetch_tasks:(fun () ->
+         fetch_tasks_called := true;
+         Ok { Masc_tui_protocol.Wire_tasks.tasks = []; linked_counts })
+   with
+  | Error (Msg.Planning_goals_failed (Msg.Decode_error "drift")) ->
+      Alcotest.(check bool) "no Tasks call follows a failed Goals read" false
+        !fetch_tasks_called
+  | Ok _ | Error _ -> Alcotest.fail "expected the Goals failure");
   let tz = App.local_tz_offset_sec ~at:1795208760.0 () in
   Alcotest.(check bool) "tz_offset_sec within valid UTC range [-12h..+14h]" true
     (tz >= -43200 && tz <= 50400);

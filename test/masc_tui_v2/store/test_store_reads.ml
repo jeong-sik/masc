@@ -790,7 +790,7 @@ let test_a_write_refresh_turns_the_slots_it_rereads_stale () =
             tool_approvals = fresh [];
             gate_pending = fresh [];
             gate_snapshot = fresh gate;
-            planning = fresh ({ goals = []; tasks = [] } : Wire_planning.planning_snapshot);
+            planning = fresh (Tui_planning_fixture.snapshot ~goals:[] ~tasks:[]);
             planning_goals = fresh [] } }
   in
   let ack m =
@@ -943,7 +943,7 @@ let test_a_goals_failure_ends_the_planning_read () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let tasks =
     Observed.settle
-      (Observed.answer ~observed_at:t0 ({ goals = []; tasks = [] } : Wire_planning.planning_snapshot))
+      (Observed.answer ~observed_at:t0 (Tui_planning_fixture.snapshot ~goals:[] ~tasks:[]))
       Observed.unreported
   in
   let read = Cmd.read_of_get ~epoch:m0.epoch ~now:t1 Cmd.Get_planning in
@@ -988,7 +988,7 @@ let test_notices_turn_the_slots_they_reread_stale () =
           tool_approvals = fresh [];
           gate_pending = fresh [];
           gate_snapshot = fresh gate;
-          planning = fresh ({ goals = []; tasks = [] } : Wire_planning.planning_snapshot);
+          planning = fresh (Tui_planning_fixture.snapshot ~goals:[] ~tasks:[]);
           planning_goals = fresh [] } }
   in
   let notice event =

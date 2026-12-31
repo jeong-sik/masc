@@ -93,6 +93,43 @@ type tasks_result = [
   | TasksBacklogUnavailable <json name="TasksBacklogUnavailable"> of tasks_backlog_unavailable
 ] <ocaml repr="classic">
 
+type linked_task_summary = {
+  total : int;
+  done_count <json name="done"> : int;
+}
+
+type goal_tasks = {
+  goal_id <json name="goalId"> : string;
+  linked_task_summary <json name="linkedTaskSummary"> : linked_task_summary;
+}
+
+type goals_snapshot = {
+  goals : goal_tasks list;
+}
+
+type goal_task_links_unavailable = {
+  detail : string;
+}
+
+type goal_store_unavailable = {
+  file : string;
+}
+
+type approval_queue_unavailable = {
+  operator_detail <json name="operatorDetail"> : string;
+}
+
+type goals_result = [
+  | GoalsSnapshot <json name="GoalsSnapshot"> of goals_snapshot
+  | GoalTaskLinksUnavailable <json name="GoalTaskLinksUnavailable"> of goal_task_links_unavailable
+  | GoalStoreUnavailable <json name="GoalStoreUnavailable"> of goal_store_unavailable
+  | ApprovalQueueUnavailable <json name="ApprovalQueueUnavailable"> of approval_queue_unavailable
+] <ocaml repr="classic">
+
+(* [currentTasks] is what a screen lists: it leaves out Tasks that ended more
+   than a day ago and archived ones. How many Tasks a Goal has comes from
+   [goals], where the server counts them all. *)
 type query_root = {
   tasks : tasks_result;
+  goals : goals_result;
 }

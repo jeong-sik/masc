@@ -1,6 +1,5 @@
 (** Goal wire codecs: goals, their measure, and their transitions. *)
 
-open Masc_tui_core
 
 (** {1 Goals (Strict [goal_phase], Legacy [status] Forbidden)} *)
 
@@ -70,7 +69,6 @@ type goal = {
   proof : goal_proof;
   created_at : string option;
   updated_at : string option;
-  linked_task_count : int Observed.t;
 }
 
 val review_text : goal -> string option

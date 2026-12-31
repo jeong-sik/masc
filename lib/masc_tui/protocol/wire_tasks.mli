@@ -132,7 +132,25 @@ val encode_task_link_goal :
 val decode_task_link_goal :
   task_id:string -> goal_id:string -> Yojson.Safe.t -> (unit, string) result
 
-val decode_tasks_graphql : Yojson.Safe.t -> (task list, string) result
+module String_map : Map.S with type key = string
+
+type linked_task_counts = {
+  total : int;
+  done_count : int;
+}
+(** The Tasks linked to one Goal, as the server counts them: also those that
+    [tasks.currentTasks] leaves out because they ended more than a day ago or
+    are archived. *)
+
+type linked_counts = (linked_task_counts String_map.t, string) result
+(** By Goal id, or why the server could not count. *)
+
+type tasks_read = {
+  tasks : task list;
+  linked_counts : linked_counts;
+}
+
+val decode_tasks_graphql : Yojson.Safe.t -> (tasks_read, string) result
 (** Decode a [GET /graphql?query=...] response for {!Tasks_graphql_query.query}
     via {!Planning_graphql_normalize} and the [atdgen] reader generated from
     [tasks_graphql.atd], returning an explicit error on GraphQL errors or

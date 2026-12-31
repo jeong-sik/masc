@@ -11,7 +11,6 @@ let goal_max_scroll ~bp ~theme rect (m : Model.t) =
       let panes = Work_panes.goals ~bp rect m in
       Goal_detail_layout.of_goal ~bp
         ~warn_links:(Rect.is_empty panes.linked)
-        ~linked:(Work_store.goal_linked_tasks ~goal_id:goal.id m.work)
         ~verifications:(Work_store.goal_linked_verifications ~goal_id:goal.id m.work)
         (Surface_frame.ui_card_inner panes.detail)
         m goal

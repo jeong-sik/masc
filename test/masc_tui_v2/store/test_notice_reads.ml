@@ -898,7 +898,7 @@ let test_work_entry_shares_the_current_planning_read () =
   check "first key after an idle deadline rereads" 1 (snd (work_key ~now:read.deadline_ns goals));
   check "the previous epoch cannot fill the view" 1
     (View_fetches.fetches_for_current_view { tasks with epoch = Epoch.next tasks.epoch });
-  let snapshot : Wire_planning.planning_snapshot = { goals = []; tasks = [] } in
+  let snapshot = Tui_planning_fixture.snapshot ~goals:[] ~tasks:[] in
   let refreshing =
     Observed.known ~observed_at:t0 snapshot |> Observed.invalidate |> Observed.reserve read
   in

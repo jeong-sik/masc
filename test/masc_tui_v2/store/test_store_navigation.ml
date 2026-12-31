@@ -240,7 +240,7 @@ let test_nav_fix7_symmetric_viewport_scrolling_all_stores () =
   let goals15 = List.init 15 (fun i -> sample_goal ~id:(Printf.sprintf "g-%02d" i) ()) in
   let w0 =
     Work_store.empty
-    |> Work_store.apply_planning ~observed_at:t0 { goals = goals15; tasks = [] }
+    |> Work_store.apply_planning ~observed_at:t0 (Tui_planning_fixture.snapshot ~goals:goals15 ~tasks:[])
   in
   let w_deep = Work_store.move_selection ~max_detail_scroll:(lazy 0) ~viewport_rows:vr ~delta:10 w0 in
   Alcotest.(check int) "Work scroll_offset = 10 - 5 + 1 = 6" 6 w_deep.scroll_offset;
@@ -759,7 +759,7 @@ let test_p2_schedules_attention_scroll_and_filter_guard () =
     Work_store.empty
     |> Work_store.set_tab Nav.Work_tasks
     |> Work_store.apply_planning ~observed_at:t0
-         { goals = []; tasks = List.init 10 mk_task }
+         (Tui_planning_fixture.snapshot ~goals:[] ~tasks:(List.init 10 mk_task))
     |> Work_store.apply_schedules ~observed_at:t0
          (List.init 10 mk_sched, None)
   in
@@ -1263,7 +1263,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
         base with
         work =
           Work_store.apply_planning ~observed_at:t0
-            { goals = [ long_goal ]; tasks = [] }
+            (Tui_planning_fixture.snapshot ~goals:[ long_goal ] ~tasks:[])
             base.work;
       }
     in

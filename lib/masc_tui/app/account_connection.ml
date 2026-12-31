@@ -2,7 +2,7 @@ open Masc_tui_core
 open Masc_tui_net
 open Masc_tui_protocol
 
-type planning = Wire_planning.planning_snapshot * Wire_planning.task_backlog_counts
+type planning = Wire_goals.goal list * Wire_planning.task_backlog_counts
 
 type t = {
   mu : Stdlib.Mutex.t;
@@ -11,7 +11,7 @@ type t = {
   mutable credential : Local_operator_login.credential_source;
   mutable auth_methods : Rbac.auth_methods option;
   mutable health_epoch : Epoch.t;
-  mutable task_slot : (Epoch.t * Wire_tasks.task list Http_client.revalidation_slot) option;
+  mutable task_slot : (Epoch.t * Wire_tasks.tasks_read Http_client.revalidation_slot) option;
   mutable planning_slot : (Epoch.t * planning Http_client.revalidation_slot) option;
 }
 

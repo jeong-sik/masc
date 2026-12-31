@@ -104,7 +104,7 @@ SEPARATE_PIECES = """(() => {
   }
   const apart = [...document.body.querySelectorAll(phrasing)].filter((element) => {
     const display = getComputedStyle(element).display
-    return element.closest('svg, pre') === null
+    return element.closest('svg, pre, [role="img"]') === null
       && !/^(inline|none|contents|ruby)/.test(display)
   })
   // Every place is measured before the first change moves the others.
@@ -164,10 +164,11 @@ KEEP_TABLE_SHAPES = """(() => {
 })()"""
 
 # Mark each drawing with its number and bring it into view, then measure all.
+# role="img" makes one picture of everything inside: lines and the names on them.
 FIND_DRAWINGS = """((kept) => {
   const drawings = []
-  for (const element of document.body.querySelectorAll('svg, img')) {
-    if (element.parentElement.closest('svg') !== null) continue
+  for (const element of document.body.querySelectorAll('svg, img, [role="img"]')) {
+    if (element.parentElement.closest('svg, [role="img"]') !== null) continue
     if (element.localName === 'img') {
       if (element.naturalWidth === 0) {
         element.remove()
@@ -195,20 +196,28 @@ FIND_DRAWINGS = """((kept) => {
   }
   return drawings.map((element, number) => {
     element.setAttribute('data-masc-drawing', String(number))
-    const box = element.getBoundingClientRect()
-    return [box.x + scrollX, box.y + scrollY, box.width, box.height]
+    // A name may reach past the box of the picture it stands on.
+    const boxes = [element, ...element.querySelectorAll('*')]
+      .filter((piece) => piece === element || piece.parentElement.closest('svg') === null)
+      .map((piece) => piece.getBoundingClientRect())
+      .filter((box) => box.width > 0 && box.height > 0)
+    if (boxes.length === 0) return [0, 0, 0, 0]
+    const left = Math.min(...boxes.map((box) => box.left))
+    const top = Math.min(...boxes.map((box) => box.top))
+    return [left + scrollX, top + scrollY,
+      Math.max(...boxes.map((box) => box.right)) - left, Math.max(...boxes.map((box) => box.bottom)) - top]
   })
 })(%s)"""
 
-PLACE_DRAWINGS = """((files) => {
-  files.forEach((file, number) => {
+PLACE_DRAWINGS = """((made) => {
+  made.forEach((drawn, number) => {
     const drawing = document.querySelector(`[data-masc-drawing="${number}"]`)
-    if (file === null) return drawing.remove()
+    if (drawn === null) return drawing.remove()
     const picture = document.createElement('img')
     const title = drawing.localName === 'svg' ? drawing.querySelector(':scope > title') : null
     picture.alt = drawing.getAttribute('alt') ?? drawing.getAttribute('aria-label') ?? title?.textContent.trim() ?? ''
-    picture.width = Math.round(drawing.getBoundingClientRect().width)
-    picture.setAttribute('src', file)
+    picture.width = drawn.width
+    picture.setAttribute('src', drawn.file)
     drawing.replaceWith(picture)
   })
   // pandoc would hand on a style sheet inside the body as if it were content.
@@ -301,7 +310,7 @@ def readable_page(files: dict[str, str], workdir: str) -> tuple[str, dict[str, s
         if not isinstance(boxes, list):
             raise page_browser.PageError("the page's drawings could not be measured")
         os.makedirs(os.path.join(workdir, "media"), exist_ok=True)
-        drawn: list[str | None] = []
+        drawn: list[dict[str, str | int] | None] = []
         for number, (x, y, width, height) in enumerate(boxes):
             # A drawing without a size is a store of symbols for the others.
             if width == 0 or height == 0:
@@ -312,7 +321,7 @@ def readable_page(files: dict[str, str], workdir: str) -> tuple[str, dict[str, s
             with open(path, "wb") as picture:
                 picture.write(browser.picture_of(x, y, width, height))
             placed[name] = path
-            drawn.append(name)
+            drawn.append({"file": name, "width": round(width)})
         page = browser.run(PLACE_DRAWINGS % json.dumps(drawn))
     if not isinstance(page, str):
         raise page_browser.PageError("the page could not be read back")

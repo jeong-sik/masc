@@ -110,8 +110,9 @@ let export_long_page ~base_path ~save =
 (* A page with what only a browser can read: a drawing, a folded part, two
    lines that only CSS separates, a line that only CSS puts in one row,
    a column of two lines beside a short one, a table with merged cells, a chart that is
-   written as a table, one in half a column of a tab that is not open, and a
-   picture that nobody stored and that has no alternative text. *)
+   written as a table, one in half a column of a tab that is not open, a row of
+   dots that hides its words, a picture with a name that reaches past it, and
+   one that nobody stored and that has no alternative text. *)
 let export_page_in_every_format ~base_path ~picture ~save =
   let page =
     Printf.sprintf
@@ -139,6 +140,10 @@ let export_page_in_every_format ~base_path ~picture ~save =
 <section class="masc-tab"><p>고른 탭</p></section><input type="radio" name="t" id="t2"><label for="t2">요일</label>
 <section class="masc-tab"><div class="masc-grid"><figure data-masc-chart="column"><figcaption>요일별 건수</figcaption><table>
 <tr><th>요일</th><th>건수</th></tr><tr><td>월</td><td>5</td></tr><tr><td>화</td><td>4</td></tr></table></figure><p>월요일이 많습니다.</p></div></section></div>
+<p class="masc-run"><b>이김</b> <span>비김</span> <b>이김</b></p>
+<div role="img" aria-label="방문 추이" style="position: relative; width: 400px; height: 60px; margin-top: 60px">
+<svg viewBox="0 0 40 6" width="400" height="60"><rect width="40" height="6" fill="#7a1fa2"/></svg>
+<b style="position: absolute; left: 0; top: -40px; padding: 0 40px; background: #0b6b57; color: #fff">그림 위 이름</b></div>
 <script>document.body.textContent = '스크립트'</script></body></html>|}
       picture
       (String.make 64 '0')

@@ -111,6 +111,74 @@ let test_the_same_text () =
      = ("", []))
 ;;
 
+let shown_after after =
+  let shown =
+    fst
+      (Server_dashboard_http_candle_config.compute_unified_diff
+         ~before_label:"here"
+         ~after_label:"coming"
+         ~before:""
+         ~after)
+  in
+  match String.split_on_char '\n' shown with
+  | _ :: _ :: _ :: lines -> lines
+  | short -> Alcotest.failf "no change is shown: %s" (String.concat "\n" short)
+;;
+
+let hidden = {|"[REDACTED]"|}
+
+(* Each text is one a server reads, and each line below it is what is shown. *)
+let test_a_secret_is_hidden_where_it_is_written () =
+  List.iter
+    (fun (where, text, expected) ->
+      let text = String.concat "\n" text ^ "\n" in
+      (match Toml_line_editor.readable_lines text with
+       | Ok (_ : string list) -> ()
+       | Error refusal ->
+         Alcotest.failf "%s: %s" where (Toml_line_editor.refusal_message refusal));
+      Alcotest.(check (list string))
+        where
+        (List.map (fun line -> "+" ^ line) expected)
+        (shown_after text))
+    [ ( "after a string in three quotes"
+      , [ {|a = { note = """x""", api_key = "S1", port = 1 }|}
+        ; {|b = { note = '''it's''', api_key = "S2" }|}
+        ]
+      , [ {|a = { note = """x""", api_key = |} ^ hidden ^ ", port = 1 }"
+        ; {|b = { note = '''it's''', api_key = |} ^ hidden ^ " }"
+        ] )
+    ; ( "a secret in three quotes"
+      , [ {|a = { api_key = """S"1""", port = 1 }|} ]
+      , [ "a = { api_key = " ^ hidden ^ ", port = 1 }" ] )
+    ; ( "after a string that takes more lines"
+      , [ {|a = { note = """x|}; {|y""", api_key = "S1" }|}; "port = 1" ]
+      , [ {|a = { note = """x|}; {|y""", api_key = |} ^ hidden ^ " }"; "port = 1" ] )
+    ; ( "in a list of tables"
+      , [ "rows = ["; {|  { name = "a, b", api_key = "S1" },|}; "]"; "port = 1" ]
+      , [ "rows = ["; {|  { name = "a, b", api_key = |} ^ hidden ^ " },"; "]"; "port = 1" ] )
+    ; ( "a list of secrets"
+      , [ "api_keys = ["; {|  "S1", # S2|}; "]"; "port = 1" ]
+      , [ "api_keys = " ^ hidden; "  " ^ hidden; hidden; "port = 1" ] )
+    ; ( "a setting left in a comment"
+      , [ {|# api_key = "S1"|}; {|port = 1 # was { api_key = "S2" }|}; {|[a] # api_key = "S3"|} ]
+      , [ "# api_key = " ^ hidden
+        ; "port = 1 # was { api_key = " ^ hidden ^ " }"
+        ; "[a] # api_key = " ^ hidden
+        ] )
+    ; ( "what is not a secret"
+      , [ {|a = { note = "api_key = 1, }", port = 1 } # as it is|} ]
+      , [ {|a = { note = "api_key = 1, }", port = 1 } # as it is|} ] )
+    ]
+;;
+
+(* TOML does not read this line. It is shown all the same. *)
+let test_a_secret_after_an_open_table () =
+  Alcotest.(check (list string))
+    "neither value is shown"
+    [ "+a = { password = " ^ hidden ]
+    (shown_after {|a = { password = "S1" # api_key = "S2" }|})
+;;
+
 let () =
   Alcotest.run
     "line diff"
@@ -121,6 +189,14 @@ let () =
             `Quick
             test_a_long_file_changed_at_both_ends
         ; Alcotest.test_case "the same text" `Quick test_the_same_text
+        ; Alcotest.test_case
+            "a secret is hidden where it is written"
+            `Quick
+            test_a_secret_is_hidden_where_it_is_written
+        ; Alcotest.test_case
+            "a secret after an open table"
+            `Quick
+            test_a_secret_after_an_open_table
         ] )
     ]
 ;;

@@ -128,7 +128,7 @@
 (test
  (name test_line_diff)
  (modules test_line_diff)
- (libraries masc_test_deps))
+ (libraries masc_test_deps masc.toml_line_editor))
 
 (test
  (name test_settings_secrets)

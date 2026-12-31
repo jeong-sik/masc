@@ -2558,6 +2558,238 @@ class TestReviewP2Fixes(unittest.TestCase):
             self.assertIn("MASC_BENCH_ATTACHED_LOADING=eager", cmd)
             self.assertIn("MASC_BENCH_DISABLE_SKILLS=1", cmd)
 
+    def test_harbor_plain_exec_truncation_and_env_edit_file(self) -> None:
+        stubs = _harbor_stubs()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            container_fs = root / "container"
+            app_dir = container_fs / "app"
+            app_dir.mkdir(parents=True)
+
+            class _FakeExecResult:
+                def __init__(self, return_code: int, stdout: str = "", stderr: str = "") -> None:
+                    self.return_code = return_code
+                    self.stdout = stdout
+                    self.stderr = stderr
+
+            class _FakeEnv:
+                def _host_path(self, target_path: str) -> Path:
+                    rel = target_path.lstrip("/")
+                    return container_fs / rel
+
+                async def exec(
+                    self,
+                    *,
+                    command: str,
+                    cwd: str | None = None,
+                    timeout_sec: int | None = None,
+                ) -> _FakeExecResult:
+                    if command == "pwd":
+                        return _FakeExecResult(0, "/app\n", "")
+                    if command == "echo ok":
+                        return _FakeExecResult(0, "ok\n", "")
+                    if command == "big_fail":
+                        lines = [f"line-{i:04d} " + ("x" * 60) for i in range(400)]
+                        return _FakeExecResult(1, "\n".join(lines) + "\n", "AssertionError: final boom\n")
+                    if command.startswith("sed -n '"):
+                        return _FakeExecResult(0, "A" * 20000, "")
+                    if command.startswith("ls -la "):
+                        if "missing" in command:
+                            return _FakeExecResult(2, "", "ls: cannot access 'missing': No such file or directory\n")
+                        return _FakeExecResult(0, "total 0\n" + ("entry.txt\n" * 2500), "")
+                    return _FakeExecResult(0, "", "")
+
+                async def upload_file(self, source_path: Path, target_path: str) -> None:
+                    dst = self._host_path(target_path)
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    data = Path(source_path).read_bytes()
+                    mode = Path(source_path).stat().st_mode
+                    if dst.exists() and not (dst.stat().st_mode & 0o200):
+                        dst.chmod(dst.stat().st_mode | 0o200)
+                    dst.write_bytes(data)
+                    dst.chmod(mode)
+
+                async def download_file(self, source_path: str, target_path: Path) -> None:
+                    src = self._host_path(source_path)
+                    if src.is_symlink():
+                        os.symlink(os.readlink(src), target_path)
+                        return
+                    if not src.exists():
+                        raise RuntimeError(f"No such file: {source_path}")
+                    Path(target_path).write_bytes(src.read_bytes())
+                    Path(target_path).chmod(src.stat().st_mode)
+
+            with mock.patch.dict(sys.modules, stubs):
+                sys.modules.pop("scripts.bench.adapters.harbor_masc_agent", None)
+                mod = importlib.import_module("scripts.bench.adapters.harbor_masc_agent")
+                try:
+                    # 1) Pure formatting and UTF-8-safe middle truncation unit checks.
+                    self.assertEqual(mod.format_exec_output(0, "hello\n", ""), "hello\n")
+                    self.assertEqual(mod.format_exec_output(0, "", ""), "(no output)")
+                    self.assertEqual(mod.format_exec_output(0, "out\n", "warn\n"), "out\n[stderr]\nwarn\n")
+                    self.assertEqual(
+                        mod.format_exec_output(2, "", "boom\n"),
+                        "Exit code 2\n[stderr]\nboom\n",
+                    )
+                    with self.assertRaises(ValueError):
+                        mod.truncate_output_middle("abc", max_bytes=0)
+
+                    utf8_blob = "가나다🙂" * 2000  # 26,000 UTF-8 bytes, multi-byte codepoints, no newlines
+                    truncated_utf8 = mod.truncate_output_middle(utf8_blob, max_bytes=1024)
+                    self.assertIn("truncated ", truncated_utf8)
+                    self.assertLess(len(truncated_utf8.encode("utf-8")), 1500)
+                    self.assertTrue(truncated_utf8.startswith("가나다🙂"))
+                    self.assertTrue(truncated_utf8.endswith("가나다🙂"))
+
+                    # 2) Full MCP tool bridge exercise for all 5 harbor_env tools.
+                    async def _exercise() -> None:
+                        logs = root / "logs"
+                        logs.mkdir()
+                        agent = mod.MascKeeperAgent(logs_dir=logs, model_name="deepseek/deepseek-flash")
+                        agent._loop = asyncio.get_running_loop()
+                        env = _FakeEnv()
+                        with LoopbackMcpToolProxy(server_name="test-harbor") as proxy:
+                            agent._register_environment_tools(proxy, env)
+                            self.assertEqual(
+                                proxy.tool_names(),
+                                ["env_edit_file", "env_exec", "env_list_dir", "env_read_file", "env_write_file"],
+                            )
+                            self.assertEqual(proxy.read_only_tool_names(), ["env_list_dir", "env_read_file"])
+
+                            async def _call(tool: str, arguments: dict[str, object]) -> dict[str, object]:
+                                _, _, resp = await asyncio.to_thread(
+                                    _post_json,
+                                    proxy.url,
+                                    {
+                                        "jsonrpc": "2.0",
+                                        "id": 1,
+                                        "method": "tools/call",
+                                        "params": {"name": tool, "arguments": arguments},
+                                    },
+                                )
+                                return resp["result"]
+
+                            # Plain-text env_exec (no JSON wrapper) + truncation preserves exit code and tail stderr.
+                            res_ok = await _call("env_exec", {"command": "echo ok"})
+                            self.assertFalse(res_ok["isError"])
+                            self.assertEqual(res_ok["content"][0]["text"], "ok\n")
+
+                            res_big = await _call("env_exec", {"command": "big_fail"})
+                            self.assertFalse(res_big["isError"])
+                            big_text = res_big["content"][0]["text"]
+                            self.assertTrue(big_text.startswith("Exit code 1\nline-0000"))
+                            self.assertIn("truncated ", big_text)
+                            self.assertIn("AssertionError: final boom", big_text)
+                            self.assertLess(len(big_text.encode("utf-8")), mod.MAX_INLINE_OUTPUT_BYTES + 512)
+
+                            # env_write_file resolves relative path via pwd and returns state-current ack.
+                            res_write = await _call(
+                                "env_write_file",
+                                {"path": "script.sh", "content": "#!/bin/sh\necho alpha\necho alpha\n"},
+                            )
+                            self.assertFalse(res_write["isError"])
+                            self.assertIn("no need to read it back", res_write["content"][0]["text"])
+                            script_path = app_dir / "script.sh"
+                            self.assertTrue(script_path.is_file())
+                            script_path.chmod(0o755)
+
+                            # env_edit_file rejects ambiguous match when replace_all=False without mutating file.
+                            res_ambig = await _call(
+                                "env_edit_file",
+                                {"path": "script.sh", "old_string": "alpha", "new_string": "beta"},
+                            )
+                            self.assertTrue(res_ambig["isError"])
+                            self.assertIn("matched 2 times", res_ambig["content"][0]["text"])
+                            self.assertEqual(script_path.read_text(encoding="utf-8"), "#!/bin/sh\necho alpha\necho alpha\n")
+
+                            # env_edit_file replace_all=True succeeds and preserves 0o755 executable bit.
+                            res_all = await _call(
+                                "env_edit_file",
+                                {
+                                    "path": "script.sh",
+                                    "old_string": "alpha",
+                                    "new_string": "beta",
+                                    "replace_all": True,
+                                },
+                            )
+                            self.assertFalse(res_all["isError"])
+                            self.assertIn("Replaced 2 occurrence(s)", res_all["content"][0]["text"])
+                            self.assertEqual(script_path.read_text(encoding="utf-8"), "#!/bin/sh\necho beta\necho beta\n")
+                            self.assertEqual(script_path.stat().st_mode & 0o777, 0o755)
+
+                            # env_edit_file preserves read-only 0o444 permissions and handles unique absolute-path edit.
+                            ro_path = app_dir / "readonly.txt"
+                            ro_path.write_text("value=1\n", encoding="utf-8")
+                            ro_path.chmod(0o444)
+                            res_ro = await _call(
+                                "env_edit_file",
+                                {"path": "/app/readonly.txt", "old_string": "value=1", "new_string": "value=2"},
+                            )
+                            self.assertFalse(res_ro["isError"])
+                            self.assertEqual(ro_path.read_text(encoding="utf-8"), "value=2\n")
+                            self.assertEqual(ro_path.stat().st_mode & 0o777, 0o444)
+                            ro_path.chmod(0o644)
+
+                            # env_edit_file fails closed on missing text, empty old_string, identical strings, binary, non-bool replace_all.
+                            bin_path = app_dir / "blob.bin"
+                            bin_path.write_bytes(b"\xff\xfe\x00\x01")
+                            for bad_args, expected_err in (
+                                ({"path": "/app/readonly.txt", "old_string": "absent", "new_string": "x"}, "not found"),
+                                ({"path": "/app/readonly.txt", "old_string": "", "new_string": "x"}, "non-empty"),
+                                ({"path": "/app/readonly.txt", "old_string": "value=2", "new_string": "value=2"}, "identical"),
+                                ({"path": "/app/readonly.txt", "old_string": "value=2", "new_string": "value=3", "replace_all": "false"}, "boolean"),
+                                ({"path": "/app/blob.bin", "old_string": "a", "new_string": "b"}, "UTF-8"),
+                            ):
+                                bad_res = await _call("env_edit_file", bad_args)
+                                self.assertTrue(bad_res["isError"], f"expected error for {bad_args}")
+                                self.assertIn(expected_err, bad_res["content"][0]["text"])
+
+                            # env_edit_file refuses downloaded symlinks (file or dir) without touching host targets or leaking tmp links.
+                            host_secret = root / "host_secret.txt"
+                            host_secret.write_text("do-not-touch\n", encoding="utf-8")
+                            host_dir = root / "host_dir"
+                            host_dir.mkdir()
+                            (host_dir / "keep.txt").write_text("intact\n", encoding="utf-8")
+                            os.symlink(str(host_secret), app_dir / "link_to_host_file")
+                            os.symlink(str(host_dir), app_dir / "link_to_host_dir")
+
+                            res_sym_file = await _call(
+                                "env_edit_file",
+                                {"path": "/app/link_to_host_file", "old_string": "do-not-touch", "new_string": "pwned"},
+                            )
+                            self.assertTrue(res_sym_file["isError"])
+                            self.assertIn("not a regular file", res_sym_file["content"][0]["text"])
+                            self.assertEqual(host_secret.read_text(encoding="utf-8"), "do-not-touch\n")
+
+                            res_sym_dir = await _call(
+                                "env_edit_file",
+                                {"path": "/app/link_to_host_dir", "old_string": "a", "new_string": "b"},
+                            )
+                            self.assertTrue(res_sym_dir["isError"])
+                            self.assertIn("not a regular file", res_sym_dir["content"][0]["text"])
+                            self.assertTrue((host_dir / "keep.txt").is_file())
+                            self.assertEqual(list(logs.glob("edit-*.tmp")), [])
+
+                            # env_read_file validates line bounds and middle-truncates oversized reads.
+                            bad_read = await _call("env_read_file", {"path": "/app/x", "start_line": 0})
+                            self.assertTrue(bad_read["isError"])
+                            big_read = await _call("env_read_file", {"path": "/app/big.txt"})
+                            self.assertFalse(big_read["isError"])
+                            self.assertIn("truncated ", big_read["content"][0]["text"])
+
+                            # env_list_dir formats errors and middle-truncates oversized listings.
+                            err_ls = await _call("env_list_dir", {"path": "missing"})
+                            self.assertFalse(err_ls["isError"])
+                            self.assertTrue(err_ls["content"][0]["text"].startswith("Exit code 2\n"))
+                            big_ls = await _call("env_list_dir", {"path": "."})
+                            self.assertFalse(big_ls["isError"])
+                            self.assertIn("truncated ", big_ls["content"][0]["text"])
+
+                    asyncio.run(_exercise())
+                finally:
+                    sys.modules.pop("scripts.bench.adapters.harbor_masc_agent", None)
+
     def test_harbor_run_leaves_the_time_limit_to_harbor_and_ends_with_it(self) -> None:
         seen: list[float | None] = []
 

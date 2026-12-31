@@ -15,7 +15,7 @@
 | 서로 다른 사실 서너 개 | `.masc-tiles` 안에 `.masc-tile`. 크기와 색을 다르게 한다 |
 | 숫자 하나 | `.masc-big`. 단위는 `<small>`. 쉼표와 단위까지 세어 네 글자를 넘기면 넓은 면에 넣는다 |
 | 여러 대상을 한 문장씩 | `.masc-rows` 안에 `.masc-lead` 와 `<data>`. 보고서와 달리 이름과 설명이 한 문장이다 |
-| 차례로 일어난 일(이김과 짐, 성공과 실패) | `.masc-run`. 이룬 것은 `<b>`, 아닌 것은 `<span>` 에 짧은 말로 적는다 |
+| 차례로 일어난 일(이김과 짐, 성공과 실패) | `.masc-run`. 이룬 것은 `<b>`, 아닌 것은 `<span>` 에 짧은 말로 적는다. 화면에는 채운 점과 빈 점만 보이고, 말은 내보낸 문서에 나온다 |
 | 둘이나 셋을 견준다 | `<table class="masc-versus">`. 말하려는 쪽을 첫 값 열에 둔다. 그 열만 진하게 나온다. 칸에는 값 하나만 넣는다. 날짜 여러 개나 설명이 붙으면 `.masc-rows` 로 쓴다 |
 | 순위와 크기 | `<ol class="masc-ranks" data-look="bars">`. `--fill` 은 1위를 100%로 한 비율 |
 
@@ -94,7 +94,7 @@
 | 어디에 | 값 |
 |---|---|
 | `<html data-masc-foundation>` | `on`. 이 종류의 모양이 여기서 온다 |
-| `<section data-tone>` | `soft`, `dark` |
+| `<section data-tone>` | `soft`, `dark`. `dark` 안에서는 `var(--accent)` 와 글자색이 어두운 바탕에 맞게 바뀐다 |
 | `.masc-tile` 의 `data-size` | `wide`, `full`. 없으면 보통 |
 | `.masc-tile` 의 `data-tone` | `accent`, `dark`. 없으면 옅은 면 |
 | `.masc-ranks` 의 `data-look` | `bars`. 없으면 이름과 값을 점선으로 잇는다 |

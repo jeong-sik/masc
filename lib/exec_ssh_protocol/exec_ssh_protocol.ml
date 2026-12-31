@@ -973,6 +973,7 @@ module Relay = struct
             | Kind_stdout -> Ok (Stdout payload)
             | Kind_stderr -> Ok (Stderr payload)
             | Kind_exit -> decode_exit payload
+            | Kind_unsaved -> Ok (Unsaved payload)
           in
           Result.map (fun chunk -> Chunk { chunk; consumed }) chunk
 end

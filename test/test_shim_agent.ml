@@ -703,7 +703,7 @@ let test_real_shim_exchanges_interactive_bytes_through_the_relay () =
         Buffer.add_string first_stdout bytes;
         await_first_response (chunk :: chunks)
       | [ (Relay.Stderr _ as chunk) ] -> await_first_response (chunk :: chunks)
-      | [ Relay.Exit _ ] -> fail "the shim ended before the second input"
+      | [ Relay.Exit _ | Relay.Unsaved _ ] -> fail "the shim ended before the second input"
       | [ Relay.Hello _ ] | [] | _ :: _ :: _ -> fail "unexpected relay chunk"
   in
   let initial_chunks = await_first_response [] in
@@ -808,7 +808,8 @@ let test_interactive_half_close_cancels_pressure ~output_pressure () =
       | [ (Relay.Stdout bytes as chunk) ] ->
         Buffer.add_string initial_stdout bytes; ready (chunk :: chunks)
       | [ (Relay.Stderr _ as chunk) ] -> ready (chunk :: chunks)
-      | [ Relay.Exit _ ] -> fail "payload exited before its pressure handshake"
+      | [ Relay.Exit _ | Relay.Unsaved _ ] ->
+        fail "payload exited before its pressure handshake"
       | [ Relay.Hello _ ] | [] | _ :: _ :: _ -> fail "unexpected pressure handshake chunk"
   in
   let initial = ready [] in

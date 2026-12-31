@@ -301,6 +301,13 @@ end
    back-pressure a slow reader puts on [container exec] today. *)
 let pending_high_water = 4 * Relay.max_payload_bytes
 
+(* How a program's stdin arrives, and what its end means. *)
+type stdin_mode =
+  | Finite  (** Raw bytes that are all delivered before stdin closes. *)
+  | Interactive  (** Raw bytes; the host's half-close cancels what is left. *)
+  | Interactive_blocks
+      (** Length-prefixed blocks; an empty one cancels what is left. *)
+
 (* Firecracker translates EOF at the host socket into a shutdown of both
    directions. A zero-length input block closes only the shim's stdin. Keep
    the two header bytes separate from the relay's reusable payload buffer,
@@ -311,8 +318,8 @@ module Input = struct
   type event = Received of int | Need_more | End_input | Disconnected
 
   let create = function
-    | Relay.Run | Relay.Probe | Relay.Interactive_run -> Raw
-    | Relay.Vsock_interactive_run ->
+    | Finite | Interactive -> Raw
+    | Interactive_blocks ->
       Blocks { header = Bytes.create Relay.input_block_header_bytes; progress = Header 0 }
   ;;
 
@@ -402,8 +409,8 @@ let with_save work_disk ~unopened use =
 
 (* Keep both stream directions nonblocking through terminal delivery. The
    interactive EOF contract is cancellation, not a finite input flush. *)
-let pump ~kind ~conn ~pid ~stdin_w ~outputs ~save ~host_signal_number =
-  let input = Input.create kind in
+let pump ~stdin_mode ~conn ~pid ~stdin_w ~outputs ~save ~host_signal_number =
+  let input = Input.create stdin_mode in
   let to_child = Pending.create () in
   let to_host = Pending.create () in
   let child_stdin = ref (Some stdin_w) in
@@ -431,9 +438,9 @@ let pump ~kind ~conn ~pid ~stdin_w ~outputs ~save ~host_signal_number =
   in
   let host_send_closed () =
     host_sending := false;
-    match kind with
-    | Relay.Interactive_run | Relay.Vsock_interactive_run -> close_child_stdin ()
-    | Relay.Run | Relay.Probe ->
+    match stdin_mode with
+    | Interactive | Interactive_blocks -> close_child_stdin ()
+    | Finite ->
       if Pending.is_empty to_child then close_child_stdin ()
   in
   let poll_peer () =
@@ -441,12 +448,13 @@ let pump ~kind ~conn ~pid ~stdin_w ~outputs ~save ~host_signal_number =
       match Shim_stream.peer_state conn with
       | Shim_stream.Disconnected -> host_gone ()
       | Shim_stream.Send_closed ->
-        (* R/P must read their queued socket bytes before closing stdin.
-           I must cancel even when the input queue cannot accept a read. *)
-        (match kind with
-         | Relay.Interactive_run -> host_send_closed ()
-         | Relay.Vsock_interactive_run -> host_gone ()
-         | Relay.Run | Relay.Probe -> ())
+        (* Finite input must read its queued socket bytes before closing stdin.
+           Interactive input must cancel even when the input queue cannot
+           accept a read. *)
+        (match stdin_mode with
+         | Interactive -> host_send_closed ()
+         | Interactive_blocks -> host_gone ()
+         | Finite -> ())
       | Shim_stream.Connected -> ()
   in
   let poll_child () =
@@ -596,7 +604,7 @@ let read_kind conn =
 
 let report message = prerr_endline ("masc-exec-shim agent: " ^ message)
 
-let run_child ~kind ~conn ~program ~argv ~env ~save ~host_signal_number =
+let run_child ~stdin_mode ~conn ~program ~argv ~env ~save ~host_signal_number =
   let stdin_r, stdin_w = Unix.pipe ~cloexec:true () in
   let stdout_r, stdout_w = Unix.pipe ~cloexec:true () in
   let stderr_r, stderr_w = Unix.pipe ~cloexec:true () in
@@ -614,7 +622,7 @@ let run_child ~kind ~conn ~program ~argv ~env ~save ~host_signal_number =
     report (Printf.sprintf "run %s: %s" program detail);
     List.iter Unix.close [ stdin_w; stdout_r; stderr_r ]
   | Ok pid ->
-    pump ~kind ~conn ~pid ~stdin_w
+    pump ~stdin_mode ~conn ~pid ~stdin_w
       ~outputs:
         [ { fd = stdout_r; chunk = (fun bytes -> Relay.Stdout bytes) }
         ; { fd = stderr_r; chunk = (fun bytes -> Relay.Stderr bytes) }
@@ -632,6 +640,10 @@ let relay ~conn ~program ~env ~work_disk ~host_signal_number =
       | exception Unix.Unix_error ((Unix.EPIPE | Unix.ECONNRESET), _, _) -> ()
     in
     let unopened reason = answer (Relay.Unsaved reason) in
+    let run stdin_mode =
+      with_save work_disk ~unopened (fun save ->
+        run_child ~stdin_mode ~conn ~program ~argv:[| program |] ~env ~save ~host_signal_number)
+    in
     (match read_kind conn with
      | None -> ()
      | Some Relay.Save ->
@@ -639,11 +651,11 @@ let relay ~conn ~program ~env ~work_disk ~host_signal_number =
          match save () with
          | Ok () -> answer (Relay.Exit (Relay.Exited 0))
          | Error reason -> answer (Relay.Unsaved reason))
-     | Some ((Relay.Run | Relay.Interactive_run | Relay.Vsock_interactive_run) as kind) ->
-       with_save work_disk ~unopened (fun save ->
-         run_child ~kind ~conn ~program ~argv:[| program |] ~env ~save ~host_signal_number)
+     | Some Relay.Run -> run Finite
+     | Some Relay.Interactive_run -> run Interactive
+     | Some Relay.Vsock_interactive_run -> run Interactive_blocks
      | Some Relay.Probe ->
-       run_child ~kind:Relay.Probe ~conn ~program ~argv:[| program; "--probe" |]
+       run_child ~stdin_mode:Finite ~conn ~program ~argv:[| program; "--probe" |]
          ~env ~save:no_disk ~host_signal_number)
 ;;
 

@@ -1,9 +1,8 @@
 ### Upgrade notes
 
-- Only if you ran `masc-browser` from a build of `main` before this change: run
-  `masc-browser quit` before you install. The new program cannot end a browser
-  that the older one started, and it does not read the task spaces that one
-  saved. Sign-ins stay. No release has had the older one.
+- If you use `masc-browser` from v0.96.0, run `masc-browser quit` before you
+  install. The new program cannot end a browser that v0.96.0 started, and it
+  does not read the task spaces that one saved. Sign-ins stay.
 
 ### Changed
 

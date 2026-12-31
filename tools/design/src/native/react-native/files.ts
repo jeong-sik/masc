@@ -5,6 +5,7 @@ import type { Loss } from '../../loss.ts'
 import { type Code, indented, typeFor } from '../code.ts'
 import { drawingsBy } from '../drawings.ts'
 import { type Component, type Node, nodesOf } from '../screen.ts'
+import { isHeldWritten, isWritten } from '../seen.ts'
 import { isDark, type Miss } from '../styles.ts'
 import type { Given, Made } from '../writer.ts'
 import { element, nameFor, quoted, returned, valued } from './code.ts'
@@ -56,7 +57,9 @@ export function reactNativeFiles({ name, screen, faces, named, svgs = new Map(),
       ...views, ...(styles.length ? ['', 'const styles = StyleSheet.create({', ...indented(styles), '})'] : []),
     ])
   }
-  for (const one of ['ScrollView', 'StatusBar', 'View']) sheet.use(one)
+  // Only what ends above the keyboard scrolls to the field that somebody writes in. iOS has a word for that, and Android a view.
+  const nodes = nodesOf(screen), isTyped = nodes.some(isWritten), outside = isTyped ? 'KeyboardAvoidingView' : 'View', bars = isHeldWritten(screen) ? 'KeyboardAvoidingView' : 'View'
+  for (const one of ['ScrollView', 'StatusBar', outside, ...(isTyped ? ['Platform'] : []), ...(held.length ? [bars] : []), ...(ends ? ['View'] : [])]) sheet.use(one)
   const own = [
     `screen: { flex: 1, backgroundColor: ${valued(ground)} },`,
     ...(held.length ? ["held: { position: 'absolute', right: 0, left: 0, pointerEvents: 'box-none' },"] : []),
@@ -64,18 +67,18 @@ export function reactNativeFiles({ name, screen, faces, named, svgs = new Map(),
   ]
   const views = [
     `export function ${whole}() {`, ...indented(['const { top, bottom } = useSafeAreaInsets()', ...states, ...returned([
-      '<View style={styles.screen}>', ...indented([
+      ...element(outside, [...(isTyped ? ["enabled={Platform.OS === 'android'}", 'behavior="padding"'] : []), 'style={styles.screen}'], [
         `<StatusBar barStyle="${isDark(screen.ground) ? 'light' : 'dark'}-content" />`, ...(ends ? ['<View style={styles.below} />'] : []),
-        ...element('ScrollView', ['contentContainerStyle={{ paddingTop: top, paddingBottom: bottom }}'], ends ? element('View', ['style={styles.canvas}'], page) : page),
-        ...(held.length ? element('View', ['style={[styles.held, { top, bottom }]}'], held) : []),
-      ]), '</View>',
+        ...element('ScrollView', [isTyped && 'automaticallyAdjustKeyboardInsets', 'contentContainerStyle={{ paddingTop: top, paddingBottom: bottom }}'], ends ? element('View', ['style={styles.canvas}'], page) : page),
+        ...(held.length ? element(bars, [isHeldWritten(screen) && 'behavior="height"', 'style={[styles.held, { top, bottom }]}'], held) : []),
+      ]),
     ])]), '}',
     ...parts.flatMap(part => ['', `function ${part.name}() {`, ...indented([...part.states, ...returned(part.code)]), '}']),
   ]
   const files = new Map<string, string>([[file, filed(sheet, undefined, views, [...own, ...sheet.code()], ["import { useSafeAreaInsets } from 'react-native-safe-area-context'"])]])
   for (const { part, sheet: its, drawn } of groups) files.set(`${homeOf(part)}.tsx`, filed(its, homeOf(part), functionsOf(drawn, tells), its.code()))
 
-  const sheets = [sheet, ...groups.map(one => one.sheet)], uses = (word: string) => sheets.some(one => one.uses.has(word)), drawings = all.all(), nodes = nodesOf(screen)
+  const sheets = [sheet, ...groups.map(one => one.sheet)], uses = (word: string) => sheets.some(one => one.uses.has(word)), drawings = all.all()
   if (uses('Words')) lost.set('Words', { in: file, what: 'Korean words that stay whole at the end of a line', outcome: 'approximated', say: 'They do on iOS, and on Android from React Native 0.89 and Android 14 on, where Korean is the language of the phone. Elsewhere a line can end inside a word.' })
   if (nodes.some(({ means }) => means.link !== undefined)) lost.set('links', { in: file, what: 'where the links lead', outcome: 'dropped', say: 'Each does nothing yet when it is pressed. screen.json has their addresses.' })
   if (nodes.some(node => node.is === 'words' && node.balanced)) lost.set('balanced', { in: file, what: 'lines about as long as each other', outcome: 'approximated', say: 'They are on Android. On iOS a line of theirs ends where there is no more room.' })

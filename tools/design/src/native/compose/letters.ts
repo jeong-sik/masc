@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -45,9 +46,15 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.requireDensity
+import androidx.compose.ui.node.requireLayoutCoordinates
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.relocation.BringIntoViewModifierNode
+import androidx.compose.ui.relocation.bringIntoView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.collapse
@@ -81,6 +88,8 @@ import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** The language of the design. */
@@ -254,7 +263,23 @@ fun AnnotatedString.Builder.append(
 
 // -- What people fill in --
 
-/** A field to write in. \`hint\` shows as long as nothing stands in it, and \`name\` is what it is called for whoever does not see it. */
+/** The line that somebody writes comes into sight with the edge of the box around it. By itself it would stand on the keyboard, with that edge below. */
+private class ShowsItsEdge : Modifier.Node(), BringIntoViewModifierNode {
+  override suspend fun bringIntoView(childCoordinates: LayoutCoordinates, boundsProvider: () -> Rect?) = bringIntoView {
+    val box = requireLayoutCoordinates()
+    val around = with(requireDensity()) { 16.dp.toPx() }
+    boundsProvider()?.translate(box.localPositionOf(childCoordinates, Offset.Zero))?.let { line ->
+      Rect(line.left, max(0f, line.top - around), line.right, min(box.size.height.toFloat(), line.bottom + around))
+    }
+  }
+}
+
+private data object ItsEdge : ModifierNodeElement<ShowsItsEdge>() {
+  override fun create() = ShowsItsEdge()
+  override fun update(node: ShowsItsEdge) = Unit
+}
+
+/** A field to write in. Whoever touches its \`box\` writes there, and the keyboard covers none of that. \`hint\` shows as long as nothing stands in it, and \`name\` is what it is called for whoever does not see it. */
 @Composable
 fun Field(
   state: TextFieldState,
@@ -263,6 +288,7 @@ fun Field(
   line: TextUnit,
   ink: Color,
   modifier: Modifier = Modifier,
+  box: Modifier = Modifier,
   tracking: TextUnit = 0.sp,
   lined: TextDecoration = TextDecoration.None,
   even: Boolean = false,
@@ -275,12 +301,12 @@ fun Field(
   BasicTextField(
     state,
     // A description would be read in place of what somebody wrote.
-    if (name.isEmpty()) modifier else modifier.semantics { hintText = listOf(name, hint).filter { it.isNotEmpty() }.distinct().joinToString() },
+    (if (name.isEmpty()) modifier else modifier.semantics { hintText = listOf(name, hint).filter { it.isNotEmpty() }.distinct().joinToString() }).then(ItsEdge),
     textStyle = lettering(face, size, line, ink, tracking, lined, even, italic),
     lineLimits = if (many) TextFieldLineLimits.Default else TextFieldLineLimits.SingleLine,
     cursorBrush = SolidColor(ink),
     decorator = { field ->
-      Box(contentAlignment = if (many) Alignment.TopStart else Alignment.CenterStart) {
+      Box(box, contentAlignment = if (many) Alignment.TopStart else Alignment.CenterStart) {
         if (state.text.isEmpty() && hint.isNotEmpty()) {
           Words(hint, face, size, line, hintInk, Modifier.clearAndSetSemantics {}, tracking, lined, even, italic, straight = !many)
         }

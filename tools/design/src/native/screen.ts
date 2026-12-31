@@ -13,8 +13,8 @@ export type Size =
   /** All that there is. In a row or a column it is what the others leave, shared by these numbers. `from` is what it has before that, and is never less than what it keeps free inside. */
   | { readonly is: 'fill'; readonly share: number; readonly from?: 'content' | number | Part }
   | Part
-/** So much of what holds it, from 0 to 1, and so many px more or less than that. */
-export interface Part { readonly is: 'part'; readonly of: number; readonly and?: number; /** In a component, the number that says it. */ readonly by?: Share }
+/** So much of what holds it, from 0 to 1, and so many px more or less than that. `gives` is as for one that is fixed. */
+export interface Part { readonly is: 'part'; readonly of: number; readonly and?: number; readonly gives?: true; /** In a component, the number that says it. */ readonly by?: Share }
 /** What somebody gives a component under that name, as a share of `of`. */
 export interface Share { readonly takes: string; readonly of: number }
 /** Words of a component: its own letters, and what somebody gives it under a name. */

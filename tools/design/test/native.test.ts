@@ -77,7 +77,16 @@ const PAGE = `<style>
   .mid { display: grid; place-content: center; min-height: 120px }
   .half { align-content: center; height: 90px }
   button { min-height: 44px; padding: 0 16px; border: 0; font: inherit }
-  :is(.tall, .even, .head, .both, .mid, .half) p, .chip, .tag { background: #fff }
+  .write { padding: 12px; border: 1px solid #dca; font: inherit }
+  .send, .halves, .reel { display: flex; gap: 10px }
+  .send .write { width: 100% }
+  .send button { flex: none }
+  .send i { width: 44px; background: #b06c34 }
+  textarea.write { display: block; width: 100%; resize: none }
+  .halves p { width: 50% }
+  .reel { overflow: hidden }
+  .reel p { flex: 0 0 100% }
+  :is(.tall, .even, .head, .both, .mid, .half, .halves, .reel) p, .chip, .tag { background: #fff }
 </style>
 <main>
   <header><h1>밤새 부푼 빵을 아침 여덟 시에 엽니다</h1><p>오늘은 식빵 마흔 개와 바게트 스무 개를 구웠습니다. 남은 빵은 저녁에 반값으로 팝니다.</p></header>
@@ -106,6 +115,11 @@ const PAGE = `<style>
   <div class="chip">오늘</div><div class="tag">내일</div><button>예약하기</button>
   <div class="mid"><p>가운데</p><p>그 아래</p></div>
   <div class="half"><p>가운데</p><p>그 아래</p></div>
+  <div class="send"><input class="write"><button>보내기</button></div>
+  <div class="send"><input class="write"><i></i></div>
+  <textarea class="write" rows="3"></textarea>
+  <div class="halves"><p>식빵</p><p>바게트</p></div>
+  <div class="reel"><p>오늘</p><p>내일</p></div>
 </main><footer><p>화요일은 쉽니다</p></footer>`
 
 const withoutGrids = (screen: Screen): Screen => {

@@ -57,7 +57,7 @@ function inApps(name: string, parts: readonly Component[], apps: ReadonlyMap<str
     fenced('swift', [`import ${moduleFor(name)}`, '', `${screen}()`]),
     `${own('a view', 'swift', 'swift')}${waits('Button {}', 'action')} A link is one of them, and \`screen.json\` has where it leads.`,
     '### On Android, in Jetpack Compose',
-    `Put this folder into the project of the app, which needs the Android Gradle plugin 9.3.1 or later. In \`settings.gradle.kts\` say \`include(":${name}")\`, and among the dependencies of the app \`implementation(project(":${name}"))\`. It brings its fonts and pictures, and runs from Android 7 on.`,
+    `Put this folder into the project of the app, which needs the Android Gradle plugin 9.3.1 or later. In \`settings.gradle.kts\` say \`include(":${name}")\`, and among the dependencies of the app \`implementation(project(":${name}"))\`. It brings its fonts and pictures, and runs from Android 7 on. What somebody writes in stays above the keyboard where the activity calls \`enableEdgeToEdge()\` and has \`android:windowSoftInputMode="adjustResize"\` in the manifest.`,
     fenced('kotlin', [`import ${packageFor(name)}.${screen}`, '', `${screen}()`]),
     `${own('a function', 'compose', 'kt')}${waits('clickable(role = Role.Button) {}', 'onClick')}`,
     '### In React Native',

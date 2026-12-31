@@ -29,7 +29,7 @@ export function roomOf(node: Node, place: Place): Style {
     const along = !isAlone && isRow === (side === 'width')
     switch (size.is) {
       case 'fixed': return { [side]: size.px, ...(size.gives ? { flexShrink: 1 } : {}) }
-      case 'part': return { [side]: shareOf(size) }
+      case 'part': return { [side]: shareOf(size), ...(size.gives ? { flexShrink: 1 } : {}) }
       // What holds words that go on in the next line gives way to the others.
       case 'hug': return along ? (isRow && !isStill(node) ? { flexShrink: 1 } : {}) : !isAlone && sits === 'stretch' ? { alignSelf: 'flex-start' } : {}
       case 'fill': {

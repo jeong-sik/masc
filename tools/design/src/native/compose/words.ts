@@ -17,7 +17,7 @@ const ALIGNED = { start: undefined, center: 'TextAlign.Center', end: 'TextAlign.
 /** Letters that a line can end after, where nobody says otherwise. */
 const ANYWHERE = /[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u
 
-export interface Writer { readonly says: Says; readonly words: (node: Words) => Draw; readonly field: (node: Field) => Draw; /** `keeps` is what the component around it has that under. */ readonly keptBy: (keeps: string | undefined, of: FieldKind, start: Start) => Kept }
+export interface Writer { readonly says: Says; readonly words: (node: Words) => Draw; /** `box` is what is around what somebody writes. */ readonly field: (node: Field, box?: Links) => Draw; /** `keeps` is what the component around it has that under. */ readonly keptBy: (keeps: string | undefined, of: FieldKind, start: Start) => Kept }
 export function wording({ ink, face, once, takes }: Names, missAt: (node: Node) => Miss): Writer {
   const says = sayingBy(takes)
   /** What is not set by the font and the size of some words. */
@@ -50,7 +50,7 @@ export function wording({ ink, face, once, takes }: Names, missAt: (node: Node) 
     if (isTick(of)) return { before: [`var ${now} by remember { mutableStateOf(${on}) }`], now, change: `{ ${now} = it }` }
     return { before: [`val ${now} = ${of === 'range' ? call('rememberSliderState', [`${number(Number(text) || 0)}f`, ends && `trackRange = ${ends.map(end => `${number(end)}f`).join('..')}`]) : `rememberTextFieldState(${text ? quoted(text) : ''})`}`], now }
   }
-  const field = (node: Field): Draw => {
+  const field = (node: Field, box: Links = []): Draw => {
     const { kind, value, hint, hintInk, type, on: isOn, ends, accent, means, called, keeps, made: hinted } = node, other = (what: string, say: string) => missAt(node)(what, say, 'approximated')
     const label = means.label !== undefined ? says(means.label, means.made) : hint ? says(hint, hinted) : undefined, name = label !== undefined && `name = ${label}`, { before, now, change } = keptBy(keeps, kind, { called: means.label ?? called, text: value, on: isOn, ends })
     if (kind === 'check' || kind === 'one of') return (links, on) => [...before, ...made('Tick', [now, change, kind === 'one of' && 'round = true', name, accent && `tint = ${ink(accent)}`, worn(links, on)])]
@@ -59,7 +59,7 @@ export function wording({ ink, face, once, takes }: Names, missAt: (node: Node) 
       return (links, on) => [...before, ...made('Slider', [now, `{ ${now}.value = it }`, accent && `colors = ${call('SliderDefaults.colors', [`thumbColor = ${ink(accent)}`, `activeTrackColor = ${ink(accent)}`])}`, worn(label === undefined ? links : [...links, `.semantics { contentDescription = ${label} }`], on)])]
     }
     if (kind === 'choice' || kind === 'other') other('a field with a list or a picker', 'It is a field to write in. A menu or a date picker can take its place.')
-    return (links, on) => [...before, ...made('Field', [now, face(type), sp(type.size), `line = ${sp(type.lead)}`, ...apart(letters(type), PLAIN), hint !== '' && `hint = ${says(hint, hinted)}`, hint !== '' && `hintInk = ${ink(hintInk)}`, kind === 'long text' && 'many = true', name, worn(links, on)])]
+    return (links, on) => [...before, ...made('Field', [now, face(type), sp(type.size), `line = ${sp(type.lead)}`, ...apart(letters(type), PLAIN), hint !== '' && `hint = ${says(hint, hinted)}`, hint !== '' && `hintInk = ${ink(hintInk)}`, kind === 'long text' && 'many = true', name, worn(links, on), worn(box, 'Modifier', 'box')])]
   }
   return { says, words, field, keptBy }
 }

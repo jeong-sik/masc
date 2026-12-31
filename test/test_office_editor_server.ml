@@ -160,7 +160,7 @@ let workbook note =
 ;;
 
 (* An editor's server that hands over [body] at any address. *)
-let with_editor ~on_request env (status, body) use =
+let with_editor ?clock ~on_request env (status, body) use =
   Eio.Switch.run (fun sw ->
     let net = Eio.Stdenv.net env in
     let socket =
@@ -195,7 +195,7 @@ let with_editor ~on_request env (status, body) use =
     Eio_context.with_test_env
       ~sw
       ~net
-      ~clock:(Eio.Stdenv.clock env)
+      ~clock:(Option.value clock ~default:(Eio.Stdenv.clock env))
       ~mono_clock:(Eio.Stdenv.mono_clock env)
       (fun () ->
         Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
@@ -273,7 +273,7 @@ let original = workbook "original"
 
 (* One edit of [original], and an editor that answers with [answer] when masc
    comes for the saved file. *)
-let with_edit ?(on_request = fun () -> ()) env answer use =
+let with_edit ?clock ?(on_request = fun () -> ()) env answer use =
   with_base (fun base_path ->
     Fs_compat.set_fs (Eio.Stdenv.fs env);
     Server_auth.publish_server_state (Masc.Mcp_server.For_testing.create_state ~base_path);
@@ -282,7 +282,7 @@ let with_edit ?(on_request = fun () -> ()) env answer use =
         Server_auth.clear_server_state ();
         Fs_compat.clear_fs ())
       (fun () ->
-         with_editor ~on_request env answer (fun editor ->
+         with_editor ?clock ~on_request env answer (fun editor ->
            Masc_test_deps.with_process_env Setting.secret_name (Some key) (fun () ->
              Masc_test_deps.with_file_owned_values
                [ Setting.store_name Setting.Editor, editor
@@ -408,6 +408,25 @@ let a_file_that_did_not_come_is_asked_for_again env () =
     same "on record" [ "closed"; "a failure of 60 from closing" ] (recorded ~base_path ~edit))
 ;;
 
+let an_editor_that_never_answers_is_given_up env () =
+  let clock = Eio_mock.Clock.make () in
+  let on_request () =
+    Eio_mock.Clock.set_time clock Masc_http_client.default_request_timeout_sec;
+    Eio.Fiber.await_cancel ()
+  in
+  with_edit
+    ~clock:(clock :> float Eio.Time.clock_ty Eio.Resource.t)
+    ~on_request
+    env
+    (200, workbook "edited")
+    (fun ~base_path ~store:_ ~edit ~ticket ~table ->
+       Alcotest.(check int)
+         "a server error, so the editor sends it again"
+         503
+         (report_a_save ~table ~ticket ~editing:edit 2);
+       same "on record" [ "closed"; "a failure of 60 from closing" ] (recorded ~base_path ~edit))
+;;
+
 (* What the editor's server sends when a connection is lost and comes back
    before anything is typed, and when it can write the file only the second
    time. *)
@@ -455,6 +474,9 @@ let () =
           ; case
               "a file that did not come is asked for again"
               (a_file_that_did_not_come_is_asked_for_again env)
+          ; case
+              "an editor that never answers is given up"
+              (an_editor_that_never_answers_is_given_up env)
           ; case
               "an edit goes on after a lost connection"
               (an_edit_goes_on_after_a_lost_connection env)

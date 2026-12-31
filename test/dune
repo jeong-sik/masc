@@ -1425,6 +1425,7 @@
   bigstringaf
   digestif
   eio
+  eio.mock
   eio_main
   httpun
   masc.agent_core.digest

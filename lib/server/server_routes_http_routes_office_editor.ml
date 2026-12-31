@@ -256,12 +256,15 @@ let edited_title title =
    person edited it. The original's own bytes are no edited copy. *)
 let taken_from_the_editor ~base_path (edit : Office_editor.edit) file =
   match
-    Masc_http_client.get_response_sync
-      ~timeout_sec:Masc_http_client.default_request_timeout_sec
-      ~max_body_bytes:(Attachment_store.max_bytes ())
-      ~url:(Uri.to_string file)
-      ~headers:[]
-      ()
+    (* The time limit holds only with a clock. *)
+    Result.bind (Eio_context.get_clock ()) (fun clock ->
+      Masc_http_client.get_response_sync
+        ~clock
+        ~timeout_sec:Masc_http_client.default_request_timeout_sec
+        ~max_body_bytes:(Attachment_store.max_bytes ())
+        ~url:(Uri.to_string file)
+        ~headers:[]
+        ())
   with
   | Error detail -> Office_edit_saves.Failed ("the editor did not hand over the file: " ^ detail)
   | Ok { Masc_http_client.status; body = _; headers = _ } when status <> http_ok ->

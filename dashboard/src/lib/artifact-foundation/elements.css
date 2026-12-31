@@ -303,4 +303,7 @@
   :where(figure) {
     break-inside: avoid;
   }
+
+  /* A heading goes to the next page with what it names. */
+  :where(h1, h2, h3, h4, h5, h6) { break-after: avoid; }
 }

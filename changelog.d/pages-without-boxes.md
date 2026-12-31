@@ -5,3 +5,7 @@
 ### Changed
 
 - Tables, figures, charts, `<details>`, key numbers, name–value lists and timeline steps in HTML artifacts no longer stand in rounded boxes. Type size, space and thin lines separate them. Cards, callouts, code and quizzes keep their boxes. Pages already published change the same way unless they set their own styles.
+
+### Fixed
+
+- A heading in an HTML artifact no longer stays alone at the foot of a printed page, and the header of a table shows the line under it.

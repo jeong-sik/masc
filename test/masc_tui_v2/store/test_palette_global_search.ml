@@ -721,6 +721,9 @@ let test_hit_selection_navigates_all_seven_destinations () =
   Alcotest.(check string) "GOAL filters to goal-7" "goal-7"
     m_goal.work.filter_query;
   (* 6. File hit -> Infra > Code with Ws_repo, path, pending_jump_line=26, Get_workspace_file *)
+  let forty_lines =
+    String.concat "\n" (List.init 40 (fun i -> Printf.sprintf "line %d" (i + 1)))
+  in
   let m_file, file_cmds = choose_badge "FILE" in
   Alcotest.(check bool) "FILE navigates to Infra" true
     (Nav.equal_workspace m_file.nav.workspace Nav.Infra);
@@ -731,8 +734,6 @@ let test_hit_selection_navigates_all_seven_destinations () =
        (Wire_infra.Ws_repo "repo-main"));
   Alcotest.(check (option string)) "FILE sets active_file_path"
     (Some "lib/search/global_search.ml") m_file.infra.code.active_file_path;
-  Alcotest.(check int) "FILE sets 0-based cursor line 25" 25
-    m_file.infra.code.file_cursor_line;
   Alcotest.(check (option (pair string int))) "FILE sets pending_jump_line"
     (Some ("lib/search/global_search.ml", 26)) m_file.infra.code.pending_jump_line;
   Alcotest.(check bool) "FILE fetches workspace file" true
@@ -740,21 +741,71 @@ let test_hit_selection_navigates_all_seven_destinations () =
        (Wire_infra.workspace_file_path ~scope:(Wire_infra.Ws_repo "repo-main")
           ~path:"lib/search/global_search.ml" ())
        file_cmds);
+  let m_file_loaded, _ =
+    step ~now:t1 m_file
+      (Msg.Http_reply
+         {
+           epoch = m_file.epoch;
+           reply =
+             Msg.Reply_workspace_file
+               {
+                 scope = Wire_infra.Ws_repo "repo-main";
+                 path = "lib/search/global_search.ml";
+                 result =
+                   Ok
+                     {
+                       Wire_infra.path = "lib/search/global_search.ml";
+                       content = forty_lines;
+                       revision = "r1";
+                     };
+               };
+         })
+  in
+  Alcotest.(check int) "FILE sets 0-based cursor line 25 once file loads" 25
+    m_file_loaded.infra.code.file_cursor_line;
+  Alcotest.(check int) "FILE sets 0-based scroll offset 25 once file loads" 25
+    m_file_loaded.infra.code.file_scroll_offset;
+  Alcotest.(check (option (pair string int))) "FILE clears pending_jump_line after apply"
+    None m_file_loaded.infra.code.pending_jump_line;
   (* 7. Memo hit -> Infra > Code with memo_line=12 *)
   let m_memo, memo_cmds = choose_badge "MEMO" in
   Alcotest.(check bool) "MEMO navigates to Infra" true
     (Nav.equal_workspace m_memo.nav.workspace Nav.Infra);
   Alcotest.(check (option string)) "MEMO sets active_file_path"
     (Some "lib/ide_memo/ide_memo.ml") m_memo.infra.code.active_file_path;
-  Alcotest.(check int) "MEMO sets 0-based cursor line 11" 11
-    m_memo.infra.code.file_cursor_line;
   Alcotest.(check (option (pair string int))) "MEMO sets pending_jump_line"
     (Some ("lib/ide_memo/ide_memo.ml", 12)) m_memo.infra.code.pending_jump_line;
   Alcotest.(check bool) "MEMO fetches workspace file" true
     (has_get_path
        (Wire_infra.workspace_file_path ~scope:(Wire_infra.Ws_repo "repo-main")
           ~path:"lib/ide_memo/ide_memo.ml" ())
-       memo_cmds)
+       memo_cmds);
+  let m_memo_loaded, _ =
+    step ~now:t1 m_memo
+      (Msg.Http_reply
+         {
+           epoch = m_memo.epoch;
+           reply =
+             Msg.Reply_workspace_file
+               {
+                 scope = Wire_infra.Ws_repo "repo-main";
+                 path = "lib/ide_memo/ide_memo.ml";
+                 result =
+                   Ok
+                     {
+                       Wire_infra.path = "lib/ide_memo/ide_memo.ml";
+                       content = forty_lines;
+                       revision = "r1";
+                     };
+               };
+         })
+  in
+  Alcotest.(check int) "MEMO sets 0-based cursor line 11 once file loads" 11
+    m_memo_loaded.infra.code.file_cursor_line;
+  Alcotest.(check int) "MEMO sets 0-based scroll offset 11 once file loads" 11
+    m_memo_loaded.infra.code.file_scroll_offset;
+  Alcotest.(check (option (pair string int))) "MEMO clears pending_jump_line after apply"
+    None m_memo_loaded.infra.code.pending_jump_line
 
 (* ------------------------------------------------------------------------- *)
 (* 6. Default single-repo fallback basename -> Ws_project when unloaded      *)

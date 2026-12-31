@@ -165,6 +165,51 @@ let test_config_float_ends_the_value_stays_inside () =
   Alcotest.(check bool) "0.99 typed in is staged" true
     (Result.is_ok (typed "0.99"))
 
+(* The server sends a search key with its variable and not writable: the file
+   has no key for it. A secret-looking key written into the file by hand has no
+   variable and is writable. *)
+let test_secret_says_where_to_change_it () =
+  let refusals ~env ~writable =
+    let field : Wire_config.schema_field =
+      {
+        table = "web_search";
+        key = "brave_api_key";
+        full_key = "BRAVE_SEARCH_API_KEY";
+        label = "Brave";
+        env;
+        description = None;
+        kind = Wire_config.Field_secret;
+        value =
+          Wire_config.Val_secret
+            { configured = true; source = Wire_config.Secret_inline_redacted };
+        default_value = None;
+        provenance = Wire_config.Prov_default;
+        value_state = Wire_config.Inherited;
+        shipped_value = None;
+        reload_scope = Wire_config.Hot_reload;
+        secret = true;
+        writable;
+      }
+    in
+    let error = function
+      | Ok _ -> Alcotest.fail "a secret was opened for editing"
+      | Error said -> said
+    in
+    [ error (Config_store.begin_edit_field field Config_store.empty)
+    ; error (Config_store.step_field ~delta:1 field Config_store.empty) ]
+  in
+  let says label expected ~env ~writable =
+    Alcotest.(check (list string)) label [ expected; expected ]
+      (refusals ~env ~writable)
+  in
+  says "one with a variable" "Set BRAVE_SEARCH_API_KEY for the server, then restart"
+    ~env:(Some "BRAVE_SEARCH_API_KEY") ~writable:false;
+  says "one written into the file"
+    "Change this secret in the dashboard or the settings file" ~env:None
+    ~writable:true;
+  says "one with neither" "Field BRAVE_SEARCH_API_KEY is read-only" ~env:None
+    ~writable:false
+
 let test_round1_settings_and_overlay_transitions () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   (* P1-5: I -> Esc -> Ctrl+K -> Esc -> ? -> Esc *)
@@ -915,6 +960,8 @@ let suites =
   [ ( "domains"
     , [ Alcotest.test_case "knowledge defaults & config strict patch" `Quick
             test_knowledge_and_config_store
+      ; Alcotest.test_case "a secret says where to change it" `Quick
+          test_secret_says_where_to_change_it
       ; Alcotest.test_case "a float end the value stays inside" `Quick
             test_config_float_ends_the_value_stays_inside
       ; Alcotest.test_case "settings focus mode visibility, ordering & counts" `Quick

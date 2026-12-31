@@ -1440,22 +1440,31 @@ let float_range_miss ~lower ~upper v =
           Some (Printf.sprintf "Value %g must be below %g" v hi)
       | Some (Wire_config.Inclusive _ | Wire_config.Exclusive _) | None -> None)
 
+let read_only (f : Wire_config.schema_field) =
+  Printf.sprintf "Field %s is read-only" f.full_key
+
+(* A secret's value never reaches the terminal, so a change is typed somewhere
+   that does not need to show it. The notice is one line of at most 64 cells,
+   and the row it is about is selected, so it says only where to go. The server
+   reads a variable when it starts. *)
+let secret_not_edited_here (f : Wire_config.schema_field) =
+  match f.env with
+  | Some variable ->
+      Printf.sprintf "Set %s for the server, then restart" variable
+  | None when f.writable ->
+      "Change this secret in the dashboard or the settings file"
+  | None -> read_only f
+
 let step_field ~delta (f : Wire_config.schema_field) t =
   let f = editor_field t f in
-  if not f.writable then
-    Error (Printf.sprintf "Field %s is read-only" f.full_key)
-  else if f.secret then
-    Error
-      (Printf.sprintf
-         "Secret %s cannot be edited inline; set via environment variable"
-         f.full_key)
+  if f.secret then
+    Error (secret_not_edited_here f)
+  else if not f.writable then
+    Error (read_only f)
   else
     match f.kind with
     | Wire_config.Field_secret ->
-        Error
-          (Printf.sprintf
-             "Secret %s cannot be edited inline; set via environment variable"
-             f.full_key)
+        Error (secret_not_edited_here f)
     | Wire_config.Field_structured ->
         Error
           (Printf.sprintf
@@ -1812,7 +1821,7 @@ let begin_edit_new_keeper_name t =
 
 let stage_remove_field (f : Wire_config.schema_field) t =
   if not f.writable then
-    Error (Printf.sprintf "Field %s is read-only" f.full_key)
+    Error (read_only f)
   else
     match String_map.find_opt f.full_key t.dirty_fields with
     | Some (Wire_config.Remove_key _) ->
@@ -1849,20 +1858,14 @@ let stage_remove_keeper_selected ?lang t =
         (stage_remove_field f t)
 
 let begin_edit_field ?(step_enum = true) (f : Wire_config.schema_field) t =
-  if not f.writable then
-    Error (Printf.sprintf "Field %s is read-only" f.full_key)
-  else if f.secret then
-    Error
-      (Printf.sprintf
-         "Secret %s cannot be edited inline; set via environment variable"
-         f.full_key)
+  if f.secret then
+    Error (secret_not_edited_here f)
+  else if not f.writable then
+    Error (read_only f)
   else
     match f.kind with
     | Wire_config.Field_secret ->
-        Error
-          (Printf.sprintf
-             "Secret %s cannot be edited inline; set via environment variable"
-             f.full_key)
+        Error (secret_not_edited_here f)
     | Wire_config.Field_structured ->
         Error
           (Printf.sprintf

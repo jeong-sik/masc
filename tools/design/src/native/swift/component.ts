@@ -36,6 +36,9 @@ const WIDE = 120
 /** `name(…)`, in one line or in one for each thing that is given. */
 const calling = (name: string, given: readonly string[], end = ''): string[] => { const line = `${name}(${given.join(', ')})${end}`; return line.length <= WIDE ? [line] : [`${name}(`, ...indented(given.map((one, i) => (i < given.length - 1 ? `${one},` : one))), `)${end}`] }
 
+/** The views that only the one around them knows. */
+export const privately = (views: readonly Views[]): Code => views.toReversed().flatMap(({ name, code }) => ['', ...block(`private var ${name}: some View`, code)])
+
 export function structOf({ component: { name, part, about, takes, fills }, body, views }: Drawn, tells: boolean): Code {
   const all = inOrder(takes), slots = all.filter(one => one.is === 'nodes'), generic = slots.length ? `<${slots.map(one => `${kindOf(one)}: View`).join(', ')}>` : ''
   const own: readonly Param[] = [
@@ -45,7 +48,7 @@ export function structOf({ component: { name, part, about, takes, fills }, body,
   const said = about.length ? about.flatMap(text => text.split('\n').map(line => `/// ${line.trim()}`.trimEnd())) : [`/// \`${part}\` of the design.`]
   return [...said, ...block(`public struct ${name}${generic}: View`, [
     ...own.map(one => one.kept), ...(own.length ? ['', ...calling('public init', own.map(one => one.asks), ' {'), ...indented(own.map(one => one.sets)), '}', ''] : ['public init() {}', '']),
-    ...block('public var body: some View', body), ...views.toReversed().flatMap(({ name: view, code }) => ['', ...block(`private var ${view}: some View`, code)]),
+    ...block('public var body: some View', body), ...privately(views),
   ])]
 }
 

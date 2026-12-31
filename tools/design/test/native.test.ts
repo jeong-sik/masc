@@ -193,6 +193,9 @@ test('a drawing has with it what it takes from another one of the page', { ...dr
   assert.deepEqual([5, 20, 30, 38].map(x => data[(20 * width + x) * channels]! < 128), [false, true, true, false])
 })
 
+/** The first point at which two pictures are not the same. Node writes out all that differs in what it holds against each other, and of two pictures that is more than a machine has room for. */
+const firstApart = ({ data, channels, width }: Pixels, other: Pixels): readonly number[] | undefined => { const at = Math.floor(data.findIndex((one, i) => one !== other.data[i]) / channels); return at < 0 ? undefined : [at % width, Math.floor(at / width)] }
+
 test('a drawing looks alone as it does on its page, whatever the styles do to its strokes and to those that come again', { ...drawing, timeout: 60_000 }, async t => {
   const eyes = await startBrowser(browser!), frame = frameOf('390'), found: string[] = [], bare = '<style>body { margin: 0 } svg { display: block }</style>'
   t.after(() => eyes.close())
@@ -204,10 +207,28 @@ test('a drawing looks alone as it does on its page, whatever the styles do to it
     <svg x="18" y="2" width="12" height="12" viewBox="0 0 6 6"><path class="hand" d="M0 0H4V2H0z"/></svg></svg>`
   const walk = (box: LayoutBox): void => { if (box.drawing !== undefined) found.push(box.drawing); for (const kid of box.kids) if (!isWords(kid)) walk(kid) }
   walk(await openHand(eyes, noFonts).layout(jobOf(page), frame))
-  const seen = await Promise.all([page, `${bare}${found[0]!}`].map(async html => { const one = await draw(eyes, `<!doctype html>${html}`); await one.wants(frame); return (await one.pixels({ x: 0, y: 0, width: 80, height: 80 })).data }))
-  assert.deepEqual(seen[1], seen[0])
+  const seen = await Promise.all([page, `${bare}${found[0]!}`].map(async html => { const one = await draw(eyes, `<!doctype html>${html}`); await one.wants(frame); return one.pixels({ x: 0, y: 0, width: 80, height: 80 }) }))
+  assert.deepEqual(firstApart(seen[0]!, seen[1]!), undefined)
   // Somebody who reads the file finds a turn as it was written, unless the styles say another.
   assert.deepEqual([...found[0]!.matchAll(/ transform="([^"]+)"/g)].map(m => m[1]!).filter(turn => !turn.startsWith('matrix')).toSorted(), ['rotate(45 24 24)', 'translate(0 12)', 'translate(0 6)'])
+})
+
+test('what is drawn again has the colour of the place where it is drawn, however deep it lies, and nothing is drawn within itself', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), frame = frameOf('390'), found: string[] = [], bare = '<style>body { margin: 0; color: #2b1a10 } svg { display: block }</style>'
+  t.after(() => eyes.close())
+  // A loaf of its own colour among some that have it from a row, one that is seen and drawn again, and one that something is filled with.
+  const page = `${bare}<svg viewBox="0 0 60 60" width="120" height="120"><defs><path id="crust" fill="currentColor" d="M0 0H8V8H0z"/><g id="loaf"><use href="#crust"/><path fill="#faf3e6" d="M3 3H5V5H3z"/></g>
+      <g id="row"><use href="#loaf" color="#b06c34"/><use href="#loaf" x="12" color="#5c7a3d"/><use href="#loaf" x="24"/></g><symbol id="round" viewBox="0 0 8 8"><use href="#loaf"/></symbol>
+      <pattern id="shelf" color="#5c7a3d" width="12" height="12" patternUnits="userSpaceOnUse"><use href="#loaf"/></pattern></defs>
+    <use href="#row"/><use href="#row" y="12" color="#8a3b12"/><g id="seen"><use href="#loaf" y="24"/></g><use href="#seen" x="12" color="#b06c34"/><use href="#round" x="36" width="16" height="16" color="#8a3b12"/>
+    <path color="#8a3b12" fill="url(#shelf)" d="M0 36H60V60H0z"/></svg>`
+  const knot = '<svg viewBox="0 0 9 9" width="9" height="9"><symbol id="knot"><path d="M0 0h1"/><use href="#knot"/><use href="#knot" x="1"/></symbol><use href="#knot"/><g id="braid"><path d="M0 2h1"/><use href="#braid" x="1"/></g></svg>'
+  const walk = (box: LayoutBox): void => { if (box.drawing !== undefined) found.push(box.drawing); for (const kid of box.kids) if (!isWords(kid)) walk(kid) }
+  walk(await openHand(eyes, noFonts).layout(jobOf(`${page}${knot}`), frame))
+  const seen = await Promise.all([page, `${bare}${found[0]!}`].map(async html => { const one = await draw(eyes, `<!doctype html>${html}`); await one.wants(frame); return one.pixels({ x: 0, y: 0, width: 120, height: 120 }) })), { data, channels, width } = seen[0]!
+  assert.deepEqual(firstApart(seen[0]!, seen[1]!), undefined)
+  assert.deepEqual([[2, 2], [26, 2], [50, 2], [2, 26], [50, 26], [2, 50], [26, 50], [74, 2], [2, 74]].map(([x, y]) => `#${Buffer.from(data.subarray((y! * width + x!) * channels, (y! * width + x!) * channels + 3)).toString('hex')}`), ['#b06c34', '#5c7a3d', '#2b1a10', '#b06c34', '#8a3b12', '#2b1a10', '#b06c34', '#8a3b12', '#5c7a3d'])
+  assert.equal(found[1]!.match(/<path/g)!.length, 2)
 })
 
 test('a drawing with what not every phone draws is a picture of what the browser shows, also where a style sheet asks for that', { ...drawing, timeout: 60_000 }, async t => {
@@ -437,7 +458,8 @@ test('the code for apps comes with every file that it asks for, and none of it r
   t.after(() => rm(folder, { recursive: true, force: true }))
   await hello()
   const sheet = `<style>.paper { padding: 20px; background: url(asset:grain.png) } button { border: 0 } .pick { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'%3E%3Cpath d='M1 1h7'/%3E%3C/svg%3E") }</style>
-<main class="paper"><h1>"느린" \\(빵) \${x} {y}</h1><img src="asset:loaf.svg" alt="빵 하나"><img src="asset:oven.png" alt="화덕"><svg width="24" height="24" viewBox="0 0 9 9" id="종"><path d="M1 1h7"/></svg><button class="pick">예약하기</button><label><input type="checkbox">Public</label><label>받는 날<input type="date"></label><p>자세한 것은 <a href="#more">여기</a>에 있어요</p><section class="slow-bread-screen">${'<p>빵</p>'.repeat(45)}</section><loaf-row name="식빵">4,500원</loaf-row><loaf-row name="바게트">3,800원</loaf-row></main>`, row = '<!-- 빵 한 줄이에요 */ stop() /* -->\n<a href="#" style="display: flex"><b>{name}</b><slot></slot></a>'
+<main class="paper"><h1>"느린" \\(빵) \${x} {y}</h1><img src="asset:loaf.svg" alt="빵 하나"><img src="asset:oven.png" alt="화덕"><svg width="24" height="24" viewBox="0 0 9 9" id="종"><path d="M1 1h7"/></svg><button class="pick">예약하기</button>${['Public', 'Internal', 'Name', 'Set name'].map(label => `<label><input type="checkbox">${label}</label>`).join('')}<label><input type="radio" name="bag">봉투</label><label>받는 날<input type="date"></label><p>자세한 것은 <a href="#more">여기</a>에 있어요</p><section class="slow-bread-screen">${'<p>빵</p>'.repeat(45)}</section><loaf-row name="식빵">4,500원</loaf-row><loaf-row name="바게트">3,800원</loaf-row></main>
+<nav class="till" style="position: fixed; right: 0; bottom: 0; left: 0"><input aria-label="Note">${'<p>빵</p>'.repeat(12)}</nav>`, row = '<!-- 빵 한 줄이에요 */ stop() /* -->\n<a href="#" style="display: flex"><b>{name}</b><slot></slot></a>'
   const picture = async (name: string, type: string, data: string | Buffer) => ({ name, type, bytes: await kept.put(data) })
   const draft = { lang: 'ko', order: [], sheet: await kept.put(sheet), parts: [{ name: 'loaf-row', text: await kept.put(row) }], pictures: [await picture('loaf.svg', 'image/svg+xml', LOAF), await picture('grain.png', 'image/png', DOTS[0]), await picture('oven.png', 'image/png', DOTS[1]), await picture('unused.png', 'image/png', DOTS[2])] }
   const { page, frames } = await told({ ask: 'draw', draft, frames: ['390', '1440'], brief: '' })
@@ -460,11 +482,18 @@ test('the code for apps comes with every file that it asks for, and none of it r
   const isCode = (file: string) => /^react-native.*\.tsx?$/.test(file)
   assert.deepEqual(Object.keys(metafile.inputs).filter(isCode).toSorted(), [...files].filter(isCode).toSorted())
   for (const file of files) if (/\.(svg|swift|tsx?|json)$/.test(file) && file !== 'release.json') assert.doesNotMatch(await read(file), /alert\(1\)/, file)
-  // A label that is a word of the language, and a long piece that is called like the page, are other names there. What it has no word for is told.
+  // A label that is a word of the language, or that is called like what changes another, and a long piece that is called like the page, have other names there. What an app cannot do by itself yet is told.
+  assert.match(swift, /@State private var internalView = false/)
   assert.match(native, /const \[publicView, setPublicView\] = useState\(false\)/)
   assert.match(native, /^function SlowBreadScreen2\(\) \{$/m)
-  const { lost } = JSON.parse(await read('release.json')) as { lost: readonly Loss[] }, untold = ['a field with a picker', 'a link among other words'].filter(what => !lost.some(one => one.in === 'react-native/SlowBreadScreen.tsx' && one.what.endsWith(`: ${what}`)))
+  const { lost } = JSON.parse(await read('release.json')) as { lost: readonly Loss[] }, inNative = 'react-native/SlowBreadScreen.tsx'
+  const untold = ([[inNative, 'a field with a picker'], [inNative, 'a link among other words'], ['screen.json', 'one of several to choose from']] as const).filter(([file, what]) => !lost.some(one => one.in === file && one.what.endsWith(`: ${what}`)))
   assert.deepEqual(untold, [])
+  // What stays on the screen while the page moves is in a view of its own, which has all that it shows and keeps.
+  for (const view of swift.split(/^(?=(?:public )?struct )/m).slice(1)) {
+    const has = new Set(all(view, /private var (\w+)/g)), uses = [...all(view, /\$(\w+)/g), ...all(view, /^ +([a-z]\w*)$/gm)]
+    assert.deepEqual([uses.length > 0, uses.filter(one => !has.has(one))], [true, []], view.split('\n', 1)[0])
+  }
   // What is written in the page is a string in the code, whatever its letters mean there.
   assert.ok(swift.includes('"\\"느린\\" \\\\(빵) ${x} {y}"'), 'the title is another in Swift')
 })

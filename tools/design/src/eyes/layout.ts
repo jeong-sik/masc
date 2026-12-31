@@ -160,17 +160,22 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
     if (away.length) { const defs = document.createElementNS(SVG, 'defs'); defs.append(...away); svg.prepend(defs) }
     return away.length > 0
   }
+  /** Those that are seen where they stand, or that something is cut or filled with. The others only stand ready to be drawn elsewhere. */
+  const usesIn = (svg: SVGSVGElement): readonly SVGUseElement[] => [...svg.querySelectorAll('use')].filter(use => !/^(defs|symbol)$/.test(use.parentElement!.closest('defs, symbol, pattern, mask, clipPath, marker')?.localName ?? ''))
   /** What a style sheet says of these by their name, or by their place among others, would reach no group that stands for one. */
-  const dressed = (svg: SVGSVGElement): readonly SVGUseElement[] => {
-    const all = [...svg.querySelectorAll('use')], wear = all.map(use => { const s = getComputedStyle(use); return use.parentElement?.localName === 'clipPath' ? undefined : [...s].map(p => `${p}: ${s.getPropertyValue(p)} !important`).join('; ') })
-    for (const [i, style] of wear.entries()) if (style) all[i]!.setAttribute('style', style)
-    return all
+  const dressed = (uses: readonly SVGUseElement[]): readonly SVGUseElement[] => {
+    const wear = uses.map(use => { const s = getComputedStyle(use); return use.parentElement?.localName === 'clipPath' ? undefined : [...s].map(p => `${p}: ${s.getPropertyValue(p)} !important`).join('; ') })
+    for (const [i, style] of wear.entries()) if (style) uses[i]!.setAttribute('style', style)
+    return uses
   }
-  /** Hardly any toolkit knows how to draw something again that stands elsewhere, so it is written where it is seen. */
-  const written = (svg: SVGSVGElement): void => {
-    for (let deep = 0; deep < 16 && (svg.querySelector('use') || brought(svg)); deep++) for (const use of dressed(svg)) {
-      const id = linkOf(use), of = id ? isIn(svg, id) ?? document.getElementById(id) : null, { x, y, width, height } = use, at = [x, y].map(n => n.baseVal.value), own = Object.fromEntries(use.getAttributeNames().filter(name => !/^(x|y|width|height|href|xlink:href)$/.test(name)).map(name => [name, use.getAttribute(name) ?? '']))
-      if (!of || of.contains(use)) { use.remove(); continue }
+  /** Hardly any toolkit knows how to draw something again that stands elsewhere, so it is written where it is seen: as the page has it, since what draws it says how it looks. */
+  const written = (svg: SVGSVGElement, page: SVGSVGElement): void => {
+    const ofPage = [page, ...page.querySelectorAll('*')], from = new Map<Element, Element>([svg, ...svg.querySelectorAll('*')].map((e, i) => [e, ofPage[i]!]))
+    const isWithin = (e: Element | null, of: Element): boolean => e !== null && (from.get(e) === of || isWithin(e.parentElement, of))
+    for (let deep = 0, uses = usesIn(svg); deep < 16 && (uses.length || brought(svg)); deep++, uses = usesIn(svg)) for (const use of dressed(uses)) {
+      const id = linkOf(use), of = id ? [...document.querySelectorAll(`#${CSS.escape(id)}`)].find(e => !svg.contains(e)) : undefined, { x, y, width, height } = use, at = [x, y].map(n => n.baseVal.value), own = Object.fromEntries(use.getAttributeNames().filter(name => !/^(x|y|width|height|href|xlink:href)$/.test(name)).map(name => [name, use.getAttribute(name) ?? '']))
+      // Nothing is drawn within itself.
+      if (!of || isWithin(use, of)) { use.remove(); continue }
       if (use.parentElement?.localName === 'clipPath') {
         // Shapes cut something, and no group of them does.
         const shape = of.cloneNode(true) as Element, turns = [own['transform'], at.some(Boolean) ? `translate(${at.join(' ')})` : undefined, shape.getAttribute('transform')].filter(Boolean)
@@ -186,7 +191,9 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
         if (its?.width) to = `translate(${at[0]! + (room[0] - its.width * by) / 2} ${at[1]! + (room[1] - its.height * by) / 2}) scale(${by}) translate(${-its.x} ${-its.y})`
         what = [...of.cloneNode(true).childNodes]
       }
-      within(use, [], own).append(...(to === 'translate(0 0)' ? what : (() => { const g = document.createElementNS(SVG, 'g'); g.setAttribute('transform', to); g.append(...what); return [g] })()))
+      const group = within(use, [], own)
+      group.append(...(to === 'translate(0 0)' ? what : (() => { const g = document.createElementNS(SVG, 'g'); g.setAttribute('transform', to); g.append(...what); return [g] })()))
+      from.set(group, of)
     }
     for (const use of svg.querySelectorAll('use')) use.remove()
   }
@@ -207,7 +214,7 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
     // It is taken apart beside itself, where the same styles reach it.
     const twin = svg.cloneNode(true) as SVGSVGElement
     svg.after(twin)
-    written(twin)
+    written(twin, svg)
     const copy = twin.cloneNode(true) as SVGSVGElement, from = [...twin.querySelectorAll('*')], to = [...copy.querySelectorAll('*')]
     /** Not every reader of drawings knows a colour that one sees through, so how much of it is seen stands beside it. */
     const inkOf = (colour: string, share: string): readonly [ink: string, share: string] => { const is = inHex(colour); return /^#[0-9a-f]{8}$/.test(is) ? [is.slice(0, 7), `${hundredth((Number(share) * parseInt(is.slice(7), 16)) / 255)}`] : [is, share] }

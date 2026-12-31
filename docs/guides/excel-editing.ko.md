@@ -34,10 +34,12 @@ masc를 8935가 아닌 포트로 켰다면 `assets/excel-editor/gate.conf`의 `h
      --env PLUGINS_ENABLED=false --env ALLOW_PRIVATE_IP_ADDRESS=true \
      --volume "$PWD/assets/excel-editor/masc.html:/var/www/onlyoffice/documentserver/web-apps/apps/api/documents/masc.html:ro" \
      --volume "$PWD/assets/excel-editor/local-production-linux.json:/etc/onlyoffice/documentserver/local-production-linux.json:ro" \
-     onlyoffice/documentserver:10.0.0.1@sha256:ca17889f10b11141cc6441836aebdd2835cf3e1b49681b2fd6e155c94b7850b3
+     --volume "$PWD/assets/excel-editor/start.sh:/start.sh:ro" --entrypoint bash \
+     onlyoffice/documentserver:10.0.0.1@sha256:ca17889f10b11141cc6441836aebdd2835cf3e1b49681b2fd6e155c94b7850b3 \
+     /start.sh
    ```
 
-   `masc.html`은 대시보드가 띄우는 받침 페이지다. `local-production-linux.json`은 masc가 서명하지 않은 주소를 편집기가 부르지 않게 한다.
+   `masc.html`은 대시보드가 띄우는 받침 페이지다. `local-production-linux.json`은 masc가 서명하지 않은 주소를 편집기가 부르지 않게 한다. `start.sh`는 글꼴 목록을 먼저 만들고 편집기를 연다. 이 파일 없이 켜면 편집기가 먼저 열리고, 목록을 만든 뒤 한 번 재시작한다. 그때 열려 있던 편집은 끊긴다.
 
    그 앞에 중계를 하나 켠다. [`gate.conf`](../../assets/excel-editor/gate.conf)에 적힌 두 길만 잇는다. 브라우저에서 편집기로 가는 길과, 편집기에서 masc로 가는 길이다.
 
@@ -52,7 +54,7 @@ masc를 8935가 아닌 포트로 켰다면 `assets/excel-editor/gate.conf`의 `h
    docker start masc-excel-gate
    ```
 
-   `curl http://127.0.0.1:8936/healthcheck`가 `true`라고 답하면 켜진 것이다. 다음 명령은 실패해야 맞다. 성공하면 편집기에 바깥 길이 열려 있다.
+   컨테이너가 켜질 때마다 글꼴 목록을 만들어서 몇 분 걸린다. `curl http://127.0.0.1:8936/healthcheck`가 `true`라고 답하면 켜진 것이다. 다음 명령은 실패해야 맞다. 성공하면 편집기에 바깥 길이 열려 있다.
 
    ```sh
    docker exec masc-excel-editor curl --max-time 5 https://example.com
@@ -96,7 +98,7 @@ masc를 8935가 아닌 포트로 켰다면 `assets/excel-editor/gate.conf`의 `h
 | --- | --- |
 | 단추가 없다 | `office_editor_url`이 비어 있다. 볼 권한만 있는 계정에도 단추가 없다 |
 | 단추가 흐리다 | 마우스를 올리면 빠졌거나 틀린 설정의 이름이 나온다. `dashboard.office_editor_secret_file`로 시작하면 비밀값 파일을 읽지 못한 것이고, 뒤에 이유가 붙는다. `may be read by other users`면 파일을 `chmod 600`으로 본인만 읽게 한다. `its folder`가 나오면 파일이 든 폴더도 본인 것이고 다른 사용자가 쓸 수 없어야 한다(`chmod go-w`). `has the dashboard's host name`이면 편집기 주소가 대시보드와 호스트 이름이 같은 것이다. 3단계처럼 `localhost`와 `127.0.0.1`로 나눈다 |
-| 「편집기가 응답하지 않습니다」 | 편집기가 켜져 있는지 본다. 방금 켰으면 `healthcheck`가 `true`가 될 때까지 기다린다 |
+| 「편집기가 응답하지 않습니다」 | 편집기가 켜져 있는지 본다. 방금 켰거나 컴퓨터를 다시 켰으면 `healthcheck`가 `true`가 될 때까지 몇 분 기다린다 |
 | 「새로 고친 뒤 다시 열어 주세요」 | 대시보드를 연 뒤에 편집기 주소가 바뀌었다. 새로 고친다 |
 | 「무엇이 달라지는지 확인하지 못했습니다」 | 아래에 이유가 나온다. 변환 이미지가 없으면 `masc document-renderer-setup`을 실행한다 |
 | 편집기는 열리는데 파일이 안 열린다 | 편집기가 `office_editor_masc_url`로 masc에 닿지 못한다. 중계가 켜져 있는지 본다. 비밀값이 서로 달라도 그렇다 |

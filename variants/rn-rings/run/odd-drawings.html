@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>그림 모음</title><style>
+  * { box-sizing: border-box; margin: 0 }
+  body { font: 16px/1.5 "Noto Sans KR", sans-serif; background: #faf3e6; color: #2b1a10 }
+  main { display: grid; gap: 20px; padding: 20px }
+  h1 { font-size: 28px; line-height: 1.3 }
+  .rings { display: flex; gap: 20px; align-items: center }
+  .done { stroke-dasharray: 62 100 }
+  .drawn { stroke-dasharray: 1; stroke-dashoffset: 0 }
+  .wide { display: block; width: 100%; height: auto }
+  .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px }
+  .tiles img { display: block; width: 100%; height: auto }
+</style></head><body><main>
+<h1>그림 모음</h1>
+<div class="rings">
+  <svg width="120" height="120" viewBox="0 0 120 120" fill="none" stroke-width="12"><circle cx="60" cy="60" r="50" stroke="#ddccaa"/><circle class="done" pathLength="100" cx="60" cy="60" r="50" stroke="#b06c34" stroke-linecap="round" transform="rotate(-90 60 60)"/></svg>
+  <svg width="120" height="120" viewBox="0 0 120 120" fill="none" stroke-width="20"><circle pathLength="4" stroke-dasharray="1 3" cx="60" cy="60" r="44" stroke="#2b1a10"/><circle pathLength="4" stroke-dasharray="1 3" stroke-dashoffset="-1" cx="60" cy="60" r="44" stroke="#5c7a3d"/><circle pathLength="4" stroke-dasharray="2 2" stroke-dashoffset="-2" cx="60" cy="60" r="44" stroke="#ddccaa"/></svg>
+</div>
+<svg class="wide" viewBox="0 0 340 80" fill="none"><path class="drawn" pathLength="1" d="M10 60L90 20L180 50L330 12" stroke="#b8472a" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><g stroke="#2b1a10" stroke-width="2" stroke-dasharray="4 6.24"><path pathLength="260" d="M0 75H340"/></g></svg>
+<svg class="wide" viewBox="0 0 340 60" fill="none" stroke="#2b1a10" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"><path pathLength="1" stroke-dasharray="1" stroke-dashoffset="1" d="M10 32L24 46L52 12"/><path pathLength="1" stroke-dasharray="1" stroke-dashoffset="1" d="M70 45A25 25 0 0 1 120 45"/><path pathLength="1" stroke-dasharray="1" stroke="#5c7a3d" d="M140 32L154 46L182 12"/><path pathLength="100" stroke-dasharray="72 28" stroke="#b06c34" d="M200 48A26 26 0 0 1 252 48"/><path stroke-dasharray="0 12" stroke-width="6" d="M270 46H334"/></svg>
+<div class="tiles">
+  <img src="asset:names.svg" alt="이름으로 적은 색">
+  <img src="asset:again.svg" alt="되풀이한 도안">
+  <img src="asset:shares.svg" alt="비율로 적은 크기">
+  <img src="asset:crowd.svg" alt="도형이 아주 많은 그림">
+</div>
+<p>마지막 그림은 도형이 700개입니다.</p>
+</main></body></html>

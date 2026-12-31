@@ -1076,6 +1076,7 @@ let test_the_lane_report_is_what_the_last_dispatch_said () =
    | Some (Keeper_sandbox_remote.Lane_answering _) -> ()
    | Some (Keeper_sandbox_remote.Lane_failed { detail; _ }) ->
      fail ("a finished payload left the lane failed: " ^ detail)
+   | Some (Keeper_sandbox_remote.Lane_other_build _) -> fail "a finished payload was not sent"
    | None -> fail "a finished payload left no standing");
   let cli, _ = make_stub ~dir:base_path ~mode:"shim-error" in
   let state = make_state ~base_path ~cli in
@@ -1084,6 +1085,7 @@ let test_the_lane_report_is_what_the_last_dispatch_said () =
    | Some (Keeper_sandbox_remote.Lane_answering _) -> ()
    | Some (Keeper_sandbox_remote.Lane_failed { detail; _ }) ->
      fail ("a shim refusal is the shim answering, not the lane failing: " ^ detail)
+   | Some (Keeper_sandbox_remote.Lane_other_build _) -> fail "a refused request was not sent"
    | None -> fail "a shim refusal left no standing");
   (match (Keeper_sandbox_remote.report state).last_dispatch with
    | Some (Dispatch_failed { failure = Shim_refused; detail; _ }) ->
@@ -1105,6 +1107,7 @@ let test_the_lane_report_is_what_the_last_dispatch_said () =
        (Keeper_sandbox_remote.name state) endpoint
    | Some (Keeper_sandbox_remote.Lane_answering _) ->
      fail "a transport failure left the lane answering"
+   | Some (Keeper_sandbox_remote.Lane_other_build _) -> fail "a request that was sent was not sent"
    | None -> fail "a transport failure left no standing");
   (* The lane delivering again clears it, with no one resetting anything. *)
   let cli, _ = make_stub ~dir:base_path ~mode:"exit3" in
@@ -1114,6 +1117,7 @@ let test_the_lane_report_is_what_the_last_dispatch_said () =
   | Some (Keeper_sandbox_remote.Lane_answering _) -> ()
   | Some (Keeper_sandbox_remote.Lane_failed { detail; _ }) ->
     fail ("a delivered request left the lane failed: " ^ detail)
+  | Some (Keeper_sandbox_remote.Lane_other_build _) -> fail "a delivered request was not sent"
   | None -> fail "a delivered request left no standing"
 ;;
 

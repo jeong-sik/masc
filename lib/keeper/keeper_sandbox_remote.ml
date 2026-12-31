@@ -154,14 +154,22 @@ type probe_observations =
 type preflight_failure =
   | Preflight_refused of string
   | Preflight_unanswered of string
+  | Preflight_other_build of string
 
 let preflight_failure_text = function
-  | Preflight_refused text | Preflight_unanswered text -> text
+  | Preflight_refused text | Preflight_unanswered text | Preflight_other_build text -> text
+;;
+
+let map_preflight_failure_text f = function
+  | Preflight_refused text -> Preflight_refused (f text)
+  | Preflight_unanswered text -> Preflight_unanswered (f text)
+  | Preflight_other_build text -> Preflight_other_build (f text)
 ;;
 
 let preflight_failure_name = function
   | Preflight_refused _ -> "refused"
   | Preflight_unanswered _ -> "unanswered"
+  | Preflight_other_build _ -> "other_build"
 ;;
 
 type probe_completion =
@@ -1033,6 +1041,24 @@ let agent_not_sent_to_string = function
       connect_budget_sec budget_sec
 ;;
 
+(* A guest that outlived the server that booted it still runs that server's
+   build, and the start a Keeper's command takes replaces it. A server that
+   names no source refuses the replacement too, so there the lane fails. *)
+let agent_not_sent_failure not_sent =
+  let detail = agent_not_sent_to_string not_sent in
+  match not_sent with
+  | Keeper_guest_socket.Refused (Keeper_guest_socket.Other_source { server = Some _; _ }) ->
+    Preflight_other_build detail
+  | Keeper_guest_socket.Refused
+      ( Keeper_guest_socket.Other_source { server = None; _ }
+      | Keeper_guest_socket.Root_writable
+      | Keeper_guest_socket.Other_owner _
+      | Keeper_guest_socket.New_privileges_allowed )
+  | Keeper_guest_socket.Unreachable _
+  | Keeper_guest_socket.Incompatible _
+  | Keeper_guest_socket.Bad_budget _ -> Preflight_unanswered detail
+;;
+
 (* One request to an [Agent_socket] guest. [connect_timeout_sec] bounds the
    wait for the agent's hello and [budget_sec] the whole call. *)
 let run_agent_socket t ?on_request_write ?on_stdout_chunk ?on_stderr_chunk ~budget_sec
@@ -1125,10 +1151,11 @@ let hand_over session =
   fun () -> Eio.Semaphore.release session.counted_by
 ;;
 
-let unreachable t detail =
-  Preflight_unanswered
-    (Printf.sprintf "%s: endpoint %s: %s" (code t "endpoint_unreachable") t.name detail)
+let unreachable_text t detail =
+  Printf.sprintf "%s: endpoint %s: %s" (code t "endpoint_unreachable") t.name detail
 ;;
+
+let unreachable t detail = Preflight_unanswered (unreachable_text t detail)
 
 (* Whether the machine itself ended a command that writes no result trailer. *)
 let ended_by_machine t status =
@@ -1245,7 +1272,7 @@ let ask_shim t =
      | Ok (Keeper_guest_socket.Exited { code; stdout; stderr }) ->
        probe_of_exit t (Child_status (Unix.WEXITED code)) ~stdout ~stderr
      | Ok (Keeper_guest_socket.Not_sent not_sent) ->
-       Error (unreachable t (agent_not_sent_to_string not_sent))
+       Error (map_preflight_failure_text (unreachable_text t) (agent_not_sent_failure not_sent))
      | Ok (Keeper_guest_socket.Timed_out _) -> Error (unreachable t "the probe ran out of time")
      | Ok (Keeper_guest_socket.Broken { reason; _ }) -> Error (unreachable t reason))
 ;;
@@ -1325,6 +1352,10 @@ type lane_standing =
       ; endpoint : string
       ; detail : string
       }
+  | Lane_other_build of
+      { at : float
+      ; endpoint : string
+      }
 
 (* The newest thing this process learned about each Keeper's lane, keyed by
    the workspace and the Keeper. [report] answers the same question per
@@ -1364,7 +1395,13 @@ let lane_standing ~base_path ~keeper_name =
 (* A probe that gives no usable answer leaves this Keeper's Execute refused
    (the preflight stops at it), so it counts as the lane not delivering
    whether the endpoint was unreachable or its shim speaks a protocol this
-   server does not. *)
+   server does not. A guest of another build does not: Execute replaces it. *)
+let lane_standing_of_unsent ~at ~endpoint = function
+  | Preflight_other_build _ -> Lane_other_build { at; endpoint }
+  | Preflight_refused detail | Preflight_unanswered detail ->
+    Lane_failed { at; endpoint; detail }
+;;
+
 (* A lane's standing is a Keeper's: a check run leaves every Keeper's
    standing as it was. *)
 let set_lane_standing_for : type lane. lane remote -> lane_standing -> unit =
@@ -1381,8 +1418,7 @@ let run_probe_recording ~force ~request_number t =
   set_lane_standing_for t
     (match completion.result with
      | Ok _major -> Lane_answering { at }
-     | Error failure ->
-       Lane_failed { at; endpoint = t.name; detail = preflight_failure_text failure });
+     | Error failure -> lane_standing_of_unsent ~at ~endpoint:t.name failure);
   completion
 ;;
 
@@ -1415,16 +1451,30 @@ let lane_standing_of_dispatch ~endpoint = function
 
 (* Attribution can run after another command has already finished. Never
    restore a saved record: a different turn may have used the lane since. *)
-let record_dispatch_for : type lane.
-    ?purpose:dispatch_purpose -> lane remote -> dispatch_record -> unit =
-  fun ?(purpose = Keeper_command) t record ->
+let record_dispatch_standing : type lane.
+    purpose:dispatch_purpose -> lane remote -> dispatch_record -> lane_standing -> unit =
+  fun ~purpose t record standing ->
   (match t.principal with
    | Keeper_principal keeper ->
      (match purpose with
       | Keeper_command -> record_dispatch t.shared ~keeper_name:keeper.keeper_name record
       | File_attribution -> ())
    | Check_principal -> ());
-  set_lane_standing_for t (lane_standing_of_dispatch ~endpoint:t.name record)
+  set_lane_standing_for t standing
+;;
+
+let record_dispatch_for ?(purpose = Keeper_command) (t : _ remote) record =
+  record_dispatch_standing ~purpose t record
+    (lane_standing_of_dispatch ~endpoint:t.name record)
+;;
+
+(* A request that was not sent, with why it was not. The record says only that
+   nothing was sent; the reason decides how the lane stands. *)
+let record_unsent_for ~purpose (t : _ remote) failure =
+  let at = Unix.gettimeofday () in
+  record_dispatch_standing ~purpose t
+    (Dispatch_failed { at; failure = Not_sent; detail = preflight_failure_text failure })
+    (lane_standing_of_unsent ~at ~endpoint:t.name failure)
 ;;
 
 let latest_probe (shared : shared_state) =
@@ -1550,13 +1600,11 @@ let major_of_answer t ~(mode : Exec_ssh_protocol.mode) (answer : probe_answer) =
 ;;
 
 let unsent_without_probe t failure =
-  let text detail =
-    transport_error t
-      ("the command was not sent, because the shim's probe failed: " ^ detail)
-  in
-  match failure with
-  | Preflight_refused detail -> Preflight_refused (text detail)
-  | Preflight_unanswered detail -> Preflight_unanswered (text detail)
+  map_preflight_failure_text
+    (fun detail ->
+       transport_error t
+         ("the command was not sent, because the shim's probe failed: " ^ detail))
+    failure
 ;;
 
 (* {!major_of_answer} for an [Effect] request, by the cached answer. An answer
@@ -2158,7 +2206,7 @@ type wire_end =
   | Wire_broken of string
 
 type wire =
-  | Wire_not_sent of string  (* the guest agent took no request *)
+  | Wire_not_sent of preflight_failure  (* the guest agent took no request *)
   | Wire_not_ready of  (* the ready line never came, so nothing was written *)
       { detail : string
       ; raw_stderr : string
@@ -2189,9 +2237,9 @@ let send_to_agent t agent ~budget ~frame ~on_request_write ~on_stdout_chunk
     run_agent_socket t ~on_request_write ~on_stdout_chunk ~on_stderr_chunk ~budget_sec:budget agent
       (Keeper_guest_socket.Run { frame })
   with
-  | Error detail -> Wire_not_sent detail
+  | Error detail -> Wire_not_sent (Preflight_unanswered detail)
   | Ok (Keeper_guest_socket.Not_sent not_sent) ->
-    Wire_not_sent (agent_not_sent_to_string not_sent)
+    Wire_not_sent (agent_not_sent_failure not_sent)
   | Ok (Keeper_guest_socket.Exited { code; stdout; stderr }) ->
     Wire_answered { ended = Wire_exit_chunk code; stdout; raw_stderr = stderr }
   | Ok (Keeper_guest_socket.Timed_out { stdout; stderr }) ->
@@ -2400,11 +2448,10 @@ let runner_for_root ?(purpose = Keeper_command) ?(stdout_mode = Text_capture)
          them, not beside them. *)
       let major () =
         match mode with
-        | Exec_ssh_protocol.Effect | Exec_ssh_protocol.Terminal ->
-          Result.map_error preflight_failure_text (effect_major t)
+        | Exec_ssh_protocol.Effect | Exec_ssh_protocol.Terminal -> effect_major t
         | Exec_ssh_protocol.Observe | Exec_ssh_protocol.Guest_local -> Ok (wire_major t)
       in
-      let refused detail = Request_not_sent, detail in
+      let refused failure = Request_not_sent, failure in
       (* What the request goes out on, with the shim's answer it is framed by.
          [sw] gives the slot back from the moment it is taken, so a deadline
          that wins the race against the taking cannot keep it. *)
@@ -2428,7 +2475,9 @@ let runner_for_root ?(purpose = Keeper_command) ?(stdout_mode = Text_capture)
               Keeper_ssh_connection.borrow ~sw connection
               |> Result.map_error Keeper_ssh_connection.no_lease_to_string)
             |> Result.map_error (fun detail ->
-              Connection_not_ready, transport_error t ("the request was not sent: " ^ detail))
+              ( Connection_not_ready
+              , Preflight_unanswered
+                  (transport_error t ("the request was not sent: " ^ detail)) ))
           in
           unavailable Request_not_sent;
           let* v, answer =
@@ -2439,13 +2488,9 @@ let runner_for_root ?(purpose = Keeper_command) ?(stdout_mode = Text_capture)
                  Ok (v, Atomic.get t.shared.probe_answer)
                | Some probe ->
                  let* answer =
-                   Result.map_error
-                     (fun failure -> preflight_failure_text (unsent_without_probe t failure))
-                     (answer_of_opening t probe)
+                   Result.map_error (unsent_without_probe t) (answer_of_opening t probe)
                  in
-                 let* v =
-                   Result.map_error preflight_failure_text (major_of_answer t ~mode answer)
-                 in
+                 let* v = major_of_answer t ~mode answer in
                  (* A probe that runs beside this request records its own
                     answer, and may not have done so yet. *)
                  Ok (v, Some answer))
@@ -2466,11 +2511,10 @@ let runner_for_root ?(purpose = Keeper_command) ?(stdout_mode = Text_capture)
            failure is recorded. *)
         unavailable Request_withheld_at_deadline;
         transport_failed ~failure:Not_sent (transport_error t detail)
-      | Start (Error (reason, detail), _) ->
+      | Start (Error (reason, failure), _) ->
         unavailable reason;
-        record_dispatch_for ~purpose t
-          (Dispatch_failed { at = Unix.gettimeofday (); failure = Not_sent; detail });
-        transport_failed ~failure:Not_sent detail
+        record_unsent_for ~purpose t failure;
+        transport_failed ~failure:Not_sent (preflight_failure_text failure)
       | Start (Ok (v, answer, send), timeout_sec) ->
       (* The frame carries the payload time, so it is built once the slot is
          held and that time is known. *)
@@ -2561,23 +2605,22 @@ let runner_for_root ?(purpose = Keeper_command) ?(stdout_mode = Text_capture)
                ~on_stderr_chunk:receive_stderr
            in
            (* No byte of the request was written, so it cannot have run. *)
-           let not_sent ?prefix_stderr detail =
-             let error = transport_error t detail in
-             record_dispatch_for ~purpose t
-               (Dispatch_failed
-                  { at = Unix.gettimeofday (); failure = Not_sent; detail = error });
-             transport_failed ?prefix_stderr ~failure:Not_sent error
+           let not_sent ?prefix_stderr failure =
+             let failure = map_preflight_failure_text (transport_error t) failure in
+             record_unsent_for ~purpose t failure;
+             transport_failed ?prefix_stderr ~failure:Not_sent
+               (preflight_failure_text failure)
            in
            match wire with
-           | Wire_not_sent detail ->
+           | Wire_not_sent failure ->
              unavailable Request_not_sent;
-             not_sent detail
+             not_sent failure
            | Wire_not_ready { detail; raw_stderr } ->
              unavailable Connection_not_ready;
              deliver_stderr_payload (fun () ->
                settle_stderr_head stderr_stream;
                flush_stderr_payload stderr_stream (Stderr.tail stderr_stream));
-             not_sent ~prefix_stderr:raw_stderr detail
+             not_sent ~prefix_stderr:raw_stderr (Preflight_unanswered detail)
            | Wire_answered { ended; stdout; raw_stderr = wire_preview } ->
            deliver_stderr_payload (fun () -> settle_stderr_head stderr_stream);
            (* Process/guest captures are previews, not a control-frame owner.
@@ -2820,7 +2863,8 @@ let cached_preflight ~now ~access ~ttl = function
       | Read_only, Ok () ->
         Some (Float.max ttl (float_of_int (Env_config_sandbox.Preflight.ssh_read_ttl_sec ())))
       | Read_write, Ok () | (Read_only | Read_write), Error (Preflight_refused _) -> Some ttl
-      | (Read_only | Read_write), Error (Preflight_unanswered _) -> None
+      | (Read_only | Read_write), Error (Preflight_unanswered _ | Preflight_other_build _) ->
+        None
     in
     (match reusable_for with
      | Some seconds when now -. entry.checked_at < seconds -> Some entry.verdict
@@ -3029,12 +3073,7 @@ let perform_endpoint_preflight ~purpose ~probe t =
   let* (_ : Exec_ssh_protocol.major) =
     Result.map_error
       (fun failure ->
-         record_dispatch_for ~purpose t
-           (Dispatch_failed
-              { at = Unix.gettimeofday ()
-              ; failure = Not_sent
-              ; detail = preflight_failure_text failure
-              });
+         record_unsent_for ~purpose t failure;
          failure)
       (effect_major t)
   in
@@ -3166,9 +3205,9 @@ let refresh_preflight ~purpose ~force ~request_number t =
      answered, and that dispatch leaves the lane answering. The check has no
      answer all the same, and no call gets past it. *)
   (match verdict.readable with
-   | Error (Preflight_unanswered detail) ->
+   | Error ((Preflight_unanswered _ | Preflight_other_build _) as failure) ->
      set_lane_standing_for t
-       (Lane_failed { at = Unix.gettimeofday (); endpoint = t.name; detail })
+       (lane_standing_of_unsent ~at:(Unix.gettimeofday ()) ~endpoint:t.name failure)
    | Ok () | Error (Preflight_refused _) -> ());
   { checked_at; requests_before_probe = probe.requests_before_start; verdict }
 ;;

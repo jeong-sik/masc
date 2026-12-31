@@ -92,7 +92,9 @@ val sandbox_lane_blocker_observation :
   Workspace_utils.config -> keeper_meta -> runtime_blocker_observation option
 (** [Blocked_by_sandbox_lane] while the Keeper's last probe or dispatch on its
     execution lane was not delivered ({!Keeper_sandbox_remote.lane_standing}),
-    [None] when the lane answered, was never asked in this process, or the
+    or the last start of its microVM failed ({!Keeper_guest_start_failure}),
+    [None] when the lane answered or was never asked in this process, when its
+    guest runs another build, which the next Execute replaces, or when the
     Keeper has no remote lane. A failure on another endpoint that a call named
     is not the Keeper's own lane and gives [None]; when the declaration does
     not read, the failure stays. Reads one in-memory list,

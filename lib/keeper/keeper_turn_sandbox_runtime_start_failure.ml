@@ -142,6 +142,21 @@ let microvm_start_failure_message failure =
          (Keeper_sandbox_runtime.docker_failure_output_for_log output))
 ;;
 
+(* Called where a guest is started, not by those who ask for one: a Keeper's
+   command, its credential preparation and a person's read each start it on
+   their own way. A caller handed a guest that already runs started nothing.
+   Called with the Keeper's lifecycle still held, so of two starts the later
+   one is recorded last. *)
+let record_microvm_start (t : t) started =
+  let base_path = t.config.base_path and keeper_name = t.meta.name in
+  (match started with
+   | Ok _ -> Keeper_guest_start_failure.clear ~base_path ~keeper_name
+   | Error failure ->
+     Keeper_guest_start_failure.keep ~base_path ~keeper_name ~endpoint:(keeper_vm_name t)
+       ~detail:(microvm_start_failure_message failure));
+  started
+;;
+
 (* Only a rejected GitHub identity is the Keeper's login at fault. Every
    constructor is named, so a new failure has to choose a side here. *)
 let microvm_start_failure_cause failure =

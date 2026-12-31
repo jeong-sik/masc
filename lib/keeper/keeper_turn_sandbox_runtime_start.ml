@@ -9,21 +9,23 @@ open Keeper_turn_sandbox_runtime_apple
 
 let start_microvm_container ?timeout_sec t =
   let result = match microvm_backend_of t with
-    | Error detail -> Error (Backend_unresolved detail)
+    | Error detail -> record_microvm_start t (Error (Backend_unresolved detail))
     | Ok Keeper_microvm_backend.Apple_container ->
       let timeout_sec = match timeout_sec with
         | Some seconds -> seconds
         | None -> Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io () in
       with_apple_lifecycle_scope ~keeper_name:t.meta.name ~unavailable:Runtime_context_unavailable
-        (fun ~fs ~scope -> start_apple_microvm_container ~fs ~scope ~timeout_sec t)
+        (fun ~fs ~scope ->
+          record_microvm_start t (start_apple_microvm_container ~fs ~scope ~timeout_sec t))
     | Ok Keeper_microvm_backend.Firecracker ->
       let timeout_sec = Option.value timeout_sec
           ~default:(Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io ()) in
       with_microvm_lifecycle_lock ~keeper_name:t.meta.name ~operation:"firecracker_start"
-        (fun () -> Keeper_turn_sandbox_runtime_firecracker.start ~timeout_sec t)
+        (fun () ->
+          record_microvm_start t (Keeper_turn_sandbox_runtime_firecracker.start ~timeout_sec t))
     | Ok (Keeper_microvm_backend.Nerdctl_kata | Keeper_microvm_backend.Microsandbox) ->
       with_microvm_lifecycle_lock ~keeper_name:t.meta.name ~operation:"start_adopt"
-        (fun () -> start_process_bound_microvm_container ?timeout_sec t) in
+        (fun () -> record_microvm_start t (start_process_bound_microvm_container ?timeout_sec t)) in
   Result.map_error microvm_start_failure_cause result
 ;;
 
@@ -388,7 +390,9 @@ let ensure_started_with_cause ?(validate_running = false) ?timeout_sec (t : t) =
     let timeout_sec = Option.value timeout_sec
         ~default:(Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io ()) in
     with_microvm_lifecycle_lock ~keeper_name:t.meta.name ~operation:"firecracker_resume"
-      (fun () -> Keeper_turn_sandbox_runtime_firecracker.resume ~timeout_sec t ~container_name)
+      (fun () ->
+        record_microvm_start t
+          (Keeper_turn_sandbox_runtime_firecracker.resume ~timeout_sec t ~container_name))
     |> Result.map_error microvm_start_failure_cause
   | Running { container_name } ->
     if not validate_running

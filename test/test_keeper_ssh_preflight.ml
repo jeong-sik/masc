@@ -692,13 +692,17 @@ let test_only_an_answer_is_reused () =
       check bool (mode ^ ": the endpoint answered") answered
         (match first with
          | Keeper_sandbox_remote.Preflight_refused _ -> true
-         | Keeper_sandbox_remote.Preflight_unanswered _ -> false);
+         | Keeper_sandbox_remote.Preflight_unanswered _
+         | Keeper_sandbox_remote.Preflight_other_build _ -> false);
       check bool (mode ^ ": the lane does not count as answering without one") true
         (answered
          ||
          match Keeper_sandbox_remote.lane_standing ~base_path ~keeper_name:"keeper-a" with
          | Some (Keeper_sandbox_remote.Lane_failed _) -> true
-         | Some (Keeper_sandbox_remote.Lane_answering _) | None -> false);
+         | Some
+             ( Keeper_sandbox_remote.Lane_answering _
+             | Keeper_sandbox_remote.Lane_other_build _ )
+         | None -> false);
       ignore (failure mode state);
       check bool (mode ^ ": the next caller is told without asking") answered
         (invocation_count count_path = asked))
@@ -727,7 +731,9 @@ let test_a_client_that_did_not_start_is_asked_again () =
   Unix.rename ssh_bin (ssh_bin ^ ".away");
   (match Keeper_sandbox_remote.check_preflight state with
    | Error (Keeper_sandbox_remote.Preflight_unanswered _) -> ()
-   | Error (Keeper_sandbox_remote.Preflight_refused text) -> fail ("an answer: " ^ text)
+   | Error
+       ( Keeper_sandbox_remote.Preflight_refused text
+       | Keeper_sandbox_remote.Preflight_other_build text ) -> fail ("an answer: " ^ text)
    | Ok () -> fail "there was no client to run");
   Unix.rename (ssh_bin ^ ".away") ssh_bin;
   check (result unit string) "the next caller asks" (Ok ()) (check_preflight state)
@@ -742,7 +748,9 @@ let test_a_probe_that_ran_out_of_time_got_no_answer () =
   Keeper_sandbox_remote.For_testing.clear_preflight_cache ();
   match Keeper_sandbox_remote.check_preflight state with
   | Error (Keeper_sandbox_remote.Preflight_unanswered _) -> ()
-  | Error (Keeper_sandbox_remote.Preflight_refused text) -> fail ("an answer: " ^ text)
+  | Error
+      ( Keeper_sandbox_remote.Preflight_refused text
+      | Keeper_sandbox_remote.Preflight_other_build text ) -> fail ("an answer: " ^ text)
   | Ok () -> fail "the endpoint said nothing"
 ;;
 
@@ -764,6 +772,7 @@ let test_a_shim_without_the_box_fails_the_lane () =
        check string "the lane's reason" refusal detail
      | Some (Keeper_sandbox_remote.Lane_answering _) ->
        fail "the lane reads as answering while it takes no command"
+     | Some (Keeper_sandbox_remote.Lane_other_build _) -> fail "an SSH machine has no guest"
      | None -> fail "the check left no standing");
     check string "the status says nothing was sent" "not_sent"
       (Keeper_tool_lane_status.json_of_report (Keeper_sandbox_remote.report state)

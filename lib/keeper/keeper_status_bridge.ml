@@ -154,7 +154,10 @@ let runtime_blocker_observation_of_entry
    delivers replaces it. A Keeper with no remote lane has no observation to
    read. A call can name another endpoint, and one that did not answer there
    leaves the Keeper's own lane as it was. A failure is left out only when the
-   declaration shows it was elsewhere; one that does not read hides nothing. *)
+   declaration shows it was elsewhere; one that does not read hides nothing.
+   A guest of another build blocks nothing: the Keeper's next Execute replaces
+   it. A guest that did not start comes first, because the one it was to
+   replace can still answer. *)
 let sandbox_lane_blocker_observation
       (config : Workspace_utils.config)
       (meta : keeper_meta)
@@ -166,22 +169,34 @@ let sandbox_lane_blocker_observation
         endpoint
     | Keeper_types_profile_sandbox.Micro_vm | Keeper_types_profile_sandbox.Docker -> false
   in
+  let blocked ~at ~endpoint ~detail =
+    Some
+      { surface = runtime_blocker_surface_of_lane_failure ~endpoint ~detail
+      ; failed_at_unix = Some at
+      }
+  in
+  let last_request () =
+    match
+      Keeper_sandbox_remote.lane_standing ~base_path:config.base_path ~keeper_name:meta.name
+    with
+    | Some (Keeper_sandbox_remote.Lane_failed { at; endpoint; detail })
+      when not (is_elsewhere endpoint) -> blocked ~at ~endpoint ~detail
+    | Some
+        ( Keeper_sandbox_remote.Lane_failed _
+        | Keeper_sandbox_remote.Lane_answering _
+        | Keeper_sandbox_remote.Lane_other_build _ )
+    | None -> None
+  in
   match meta.sandbox_profile with
   | Keeper_types_profile_sandbox.Docker -> None
-  | Keeper_types_profile_sandbox.Remote_ssh | Keeper_types_profile_sandbox.Micro_vm ->
+  | Keeper_types_profile_sandbox.Remote_ssh -> last_request ()
+  | Keeper_types_profile_sandbox.Micro_vm ->
     (match
-       Keeper_sandbox_remote.lane_standing
-         ~base_path:config.base_path
-         ~keeper_name:meta.name
+       Keeper_guest_start_failure.find ~base_path:config.base_path ~keeper_name:meta.name
      with
-     | Some (Keeper_sandbox_remote.Lane_failed { at; endpoint; detail })
-       when not (is_elsewhere endpoint) ->
-       Some
-         { surface = runtime_blocker_surface_of_lane_failure ~endpoint ~detail
-         ; failed_at_unix = Some at
-         }
-     | Some (Keeper_sandbox_remote.Lane_failed _ | Keeper_sandbox_remote.Lane_answering _)
-     | None -> None)
+     | Some { Keeper_guest_start_failure.at; endpoint; detail } ->
+       blocked ~at ~endpoint ~detail
+     | None -> last_request ())
 ;;
 
 module Receipt = Keeper_execution_receipt

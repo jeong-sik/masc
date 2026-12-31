@@ -151,6 +151,24 @@ let process_step root operation =
     match Turn.cleanup_attached_builds ~config ~meta:(meta ()) ~retention_sec:0. () with
     | Ok _ -> exit 0
     | Error detail -> prerr_endline detail; exit 2);
+  let blocked () =
+    Option.is_some (Keeper_status_bridge.sandbox_lane_blocker_observation config (meta ())) in
+  if operation = "failed-read-then-teardown" then (
+    let read () = Turn.replace_guest_of_another_build ~timeout_sec:10. runtime in
+    let teardown () =
+      Turn.teardown_keeper_sandbox_by_name ~timeout_sec:10. ~config ~keeper_name:keeper
+        ~backend:Keeper_sandbox.Micro_vm
+        ~microvm_backend:Keeper_microvm_backend.Apple_container () in
+    let alone = read () in
+    let blocked_by_read = blocked () in
+    (* The second read holds the guest while the teardown waits for it. *)
+    let overlapped, (_ : (unit, string) result) = Eio.Fiber.pair read teardown in
+    save_json (Filename.concat root "lane-after-teardown")
+      (`Assoc
+        [ "read_failed", `Bool (Result.is_error alone && Result.is_error overlapped)
+        ; "blocked_by_read", `Bool blocked_by_read
+        ; "blocked_after_teardown", `Bool (blocked ()) ]);
+    exit 0);
   (* The error text names which side of the typed split failed, so a test
      can tell a guest failure from an identity failure. *)
   let prepare_identity () =
@@ -1257,6 +1275,36 @@ let process_step root operation =
           Unix.rename held_snapshot snapshot;
           write guest_path saved_guest;
           Turn.microvm_remote_endpoint ~timeout_sec:10. runtime))
+    | ("cleanup-then-turn" | "cleanup-then-execute") as command ->
+      let cleanup () =
+        Turn.cleanup_attached_builds ~config ~meta:(meta ()) ~retention_sec:0. () in
+      let cleaned = cleanup () in
+      let stands =
+        match Keeper_sandbox_remote.lane_standing ~base_path:base ~keeper_name:keeper with
+        | Some (Keeper_sandbox_remote.Lane_answering _) -> "answering"
+        | Some (Keeper_sandbox_remote.Lane_failed _) -> "failed"
+        | Some (Keeper_sandbox_remote.Lane_other_build _) -> "other build"
+        | None -> "not asked" in
+      let blocked_by_cleanup = blocked () in
+      let request () = Turn.microvm_remote_endpoint ~timeout_sec:10. runtime in
+      (* An Execute prepares the Keeper's credentials before it asks for the
+         endpoint, and that already starts the guest. *)
+      let endpoint =
+        if command = "cleanup-then-execute"
+        then Result.bind (prepare_identity ()) (fun _ -> request ())
+        else request () in
+      (* A start that failed leaves the old guest to the next cleanup. *)
+      (match endpoint with
+       | Ok _ -> ()
+       | Error _ ->
+         check bool "the next cleanup gets no answer either" true (Result.is_error (cleanup ())));
+      save_json (Filename.concat root "lane-after-upgrade")
+        (`Assoc
+          [ "cleaned", `Bool (Result.is_ok cleaned)
+          ; "stands", `String stands
+          ; "blocked_by_cleanup", `Bool blocked_by_cleanup
+          ; "blocked_by_turn", `Bool (blocked ()) ]);
+      endpoint
     | "turn" | "new-keeper" | "override" -> Turn.microvm_remote_endpoint ~timeout_sec:10. runtime
     | _ -> fail "unknown fixture step" in
   (match endpoint with
@@ -2203,6 +2251,61 @@ let test_a_persons_read_boots_no_stopped_guest () = with_fixture @@ fun root ->
   check bool "the read gets no answer" true (step root "person-read" <> Unix.WEXITED 0);
   check int "and boots nothing" 1 (count_guest_runs root)
 
+let configure_identity root token =
+  let config = Workspace.default_config root in
+  let keepers = Workspace.keepers_runtime_dir config in
+  if not (Sys.file_exists keepers) then Unix.mkdir keepers 0o700;
+  let directory = value (Keeper_github_identity.ensure_config_dir ~config ~keeper_name:keeper) in
+  let hosts = "github.com:\n    user: fixture\n    oauth_token: " ^ token ^ "\n    git_protocol: https\n" in
+  write (Filename.concat directory "hosts.yml") hosts;
+  Unix.chmod (Filename.concat directory "hosts.yml") 0o600;
+  directory, hosts
+
+(* After an upgrade the hourly build cleanup is the first to ask an idle
+   Keeper's guest for anything. It starts no guest, so it gets no answer; the
+   Keeper's own command replaces the guest. *)
+let after_an_upgrade verify =
+  List.iter
+    (fun command ->
+       with_fixture (fun root ->
+         ignore (configure_identity root "first-fixture-token");
+         boot_then_upgrade_the_server root;
+         verify root command))
+    [ "cleanup-then-turn"; "cleanup-then-execute" ]
+
+let blocked_after root command ~ended =
+  check bool (command ^ " ends as expected") true (step root command = ended);
+  let seen = json (Filename.concat root "lane-after-upgrade") in
+  check bool "the cleanup got no answer" false (field "cleaned" seen = `Bool true);
+  check string "because of the guest's build" "other build" (text (field "stands" seen));
+  check bool "which does not block the Keeper" true (field "blocked_by_cleanup" seen = `Bool false);
+  field "blocked_by_turn" seen = `Bool true
+
+let test_a_guest_of_another_build_does_not_block_its_keeper () =
+  after_an_upgrade (fun root command ->
+    check bool "an answered command leaves it unblocked" false
+      (blocked_after root command ~ended:(Unix.WEXITED 0));
+    check int "by one new guest" 2 (count_guest_runs root))
+
+let test_a_replacement_that_does_not_start_blocks_its_keeper () =
+  after_an_upgrade (fun root command ->
+    (* The start refuses a provider whose inventory it cannot read. *)
+    write (Filename.concat root "list-override") "[{}]";
+    check bool "a command with no guest blocks it" true
+      (blocked_after root command ~ended:(Unix.WEXITED 2));
+    check int "no other guest was booted" 1 (count_guest_runs root))
+
+let test_a_teardown_leaves_no_failed_start_behind () = with_fixture @@ fun root ->
+  boot_then_upgrade_the_server root;
+  write (Filename.concat root "list-override") "[{}]";
+  check bool "the reads and the teardown end" true
+    (step root "failed-read-then-teardown" = Unix.WEXITED 0);
+  let seen = json (Filename.concat root "lane-after-teardown") in
+  let is name = field name seen = `Bool true in
+  check bool "no read got a guest" true (is "read_failed");
+  check bool "a person's read that starts none blocks the Keeper" true (is "blocked_by_read");
+  check bool "and a torn down Keeper is not blocked" false (is "blocked_after_teardown")
+
 let test_unknown_or_disagreeing_facts_never_churn () =
   List.iter (fun mutation -> with_fixture (fun root ->
     boot root;
@@ -2233,16 +2336,6 @@ let test_unknown_or_disagreeing_facts_never_churn () =
           `Assoc (List.map (fun (key,v) -> if key = "id" then key, `String "foreign" else key,v) config)
           | _ -> v)
         else key,v) fields) | _ -> row]) ]
-
-let configure_identity root token =
-  let config = Workspace.default_config root in
-  let keepers = Workspace.keepers_runtime_dir config in
-  if not (Sys.file_exists keepers) then Unix.mkdir keepers 0o700;
-  let directory = value (Keeper_github_identity.ensure_config_dir ~config ~keeper_name:keeper) in
-  let hosts = "github.com:\n    user: fixture\n    oauth_token: " ^ token ^ "\n    git_protocol: https\n" in
-  write (Filename.concat directory "hosts.yml") hosts;
-  Unix.chmod (Filename.concat directory "hosts.yml") 0o600;
-  directory, hosts
 
 let assert_no_foreign_guest_effects operations =
   check bool "no guest or volume effect followed the foreign observation" true
@@ -2796,4 +2889,7 @@ let () =
         test_case "a person's read replaces a guest of another build" `Quick test_a_persons_read_replaces_a_guest_of_another_build;
         test_case "a person's read keeps a guest of this build" `Quick test_a_persons_read_keeps_a_guest_of_this_build;
         test_case "a person's read boots no stopped guest" `Quick test_a_persons_read_boots_no_stopped_guest;
+        test_case "a guest of another build does not block its Keeper" `Quick test_a_guest_of_another_build_does_not_block_its_keeper;
+        test_case "a replacement that does not start blocks its Keeper" `Quick test_a_replacement_that_does_not_start_blocks_its_keeper;
+        test_case "a teardown leaves no failed start behind" `Quick test_a_teardown_leaves_no_failed_start_behind;
         test_case "uncertain or disagreeing facts preserve guest repeatedly" `Quick test_unknown_or_disagreeing_facts_never_churn]]

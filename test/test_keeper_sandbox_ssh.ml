@@ -1572,7 +1572,8 @@ let test_only_its_own_machine_blocks_a_keeper () =
     (match Keeper_sandbox_remote.lane_standing ~base_path ~keeper_name:"keeper-a" with
      | Some (Keeper_sandbox_remote.Lane_failed { endpoint = failed; _ }) ->
        check string "on this machine" endpoint.Exec_ssh_endpoint.name failed
-     | Some (Keeper_sandbox_remote.Lane_answering _) | None -> fail "no failure was kept");
+     | Some (Keeper_sandbox_remote.Lane_answering _ | Keeper_sandbox_remote.Lane_other_build _)
+     | None -> fail "no failure was kept");
     Option.is_some
       (Keeper_status_bridge.sandbox_lane_blocker_observation config (remote_ssh_meta "keeper-a"))
   in

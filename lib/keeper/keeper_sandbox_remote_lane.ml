@@ -35,7 +35,8 @@ let ready ~purpose ~access endpoint =
       Keeper_sandbox_remote.check_preflight ~purpose ~access endpoint
       |> Result.map_error (function
         | Keeper_sandbox_remote.Preflight_unanswered detail -> Unanswered detail
-        | Keeper_sandbox_remote.Preflight_refused detail -> Refused detail)
+        | Keeper_sandbox_remote.Preflight_refused detail
+        | Keeper_sandbox_remote.Preflight_other_build detail -> Refused detail)
     else Ok ()
   in
   Ok endpoint

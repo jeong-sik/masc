@@ -268,10 +268,15 @@ let lane_may_answer ~(config : Workspace.config) ~(meta : Keeper_meta_contract.k
   match
     Keeper_sandbox_remote.lane_standing ~base_path:config.base_path ~keeper_name:meta.name
   with
-  | Some (Keeper_sandbox_remote.Lane_failed { endpoint; _ }) when is_asked endpoint ->
-    Error Reason.Checkout_unavailable
-  | Some (Keeper_sandbox_remote.Lane_failed _ | Keeper_sandbox_remote.Lane_answering _) | None ->
-    Ok ()
+  | Some
+      ( Keeper_sandbox_remote.Lane_failed { endpoint; _ }
+      | Keeper_sandbox_remote.Lane_other_build { endpoint; _ } )
+    when is_asked endpoint -> Error Reason.Checkout_unavailable
+  | Some
+      ( Keeper_sandbox_remote.Lane_failed _
+      | Keeper_sandbox_remote.Lane_other_build _
+      | Keeper_sandbox_remote.Lane_answering _ )
+  | None -> Ok ()
 ;;
 
 let resolve_on_endpoint ~config ~meta ~base_dir ~file_path =

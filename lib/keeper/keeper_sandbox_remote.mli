@@ -276,11 +276,16 @@ type preflight_failure =
           out. [ssh] ends with the same exit 255 whether nothing listened, the
           host key did not match or the login was refused, so all three are
           here. *)
+  | Preflight_other_build of string
+      (** The guest's agent answered, and it was built from another source than
+          this server's ([Keeper_guest_socket.Other_source]): the guest
+          outlived the server that booted it. Nothing was sent. The start a
+          Keeper's command takes replaces the guest. *)
 
 val preflight_failure_text : preflight_failure -> string
 
 val preflight_failure_name : preflight_failure -> string
-(** ["refused"] or ["unanswered"]. *)
+(** ["refused"], ["unanswered"] or ["other_build"]. *)
 
 val check_preflight :
   ?purpose:dispatch_purpose ->
@@ -455,13 +460,22 @@ val report : t -> lane_report
     while it holds.
     [Lane_answering] is a probe that answered or a dispatch the shim replied
     to, whether or not the command succeeded. A failure of the payload or the
-    shim's refusal does not make the lane fail. *)
+    shim's refusal does not make the lane fail.
+    [Lane_other_build] is a request that was not sent because the guest runs
+    another build's agent ({!Preflight_other_build}). A request that starts no
+    guest finds this after an upgrade, until the Keeper's next Execute
+    replaces the guest. A replacement that does not start is not a request,
+    so {!Keeper_guest_start_failure} keeps it. *)
 type lane_standing =
   | Lane_answering of { at : float }
   | Lane_failed of
       { at : float
       ; endpoint : string
       ; detail : string
+      }
+  | Lane_other_build of
+      { at : float
+      ; endpoint : string
       }
 
 val lane_standing : base_path:string -> keeper_name:string -> lane_standing option

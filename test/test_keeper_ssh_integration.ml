@@ -258,7 +258,9 @@ let test_preflight_ready_and_unreachable () =
   | Error (Keeper_sandbox_remote.Preflight_unanswered error) ->
     check bool "unreachable is named" true
       (String.starts_with ~prefix:"remote_ssh_endpoint_unreachable:" error)
-  | Error (Keeper_sandbox_remote.Preflight_refused error) ->
+  | Error
+      ( Keeper_sandbox_remote.Preflight_refused error
+      | Keeper_sandbox_remote.Preflight_other_build error ) ->
     fail ("a closed port answered: " ^ error)
   | Ok () -> fail "stopped endpoint passed preflight"
 ;;
@@ -388,7 +390,9 @@ let test_a_refused_login_is_asked_again () =
    | Error (Keeper_sandbox_remote.Preflight_unanswered error) ->
      check bool ("the machine refused the login: " ^ error) true
        (String_util.contains_substring error "Permission denied")
-   | Error (Keeper_sandbox_remote.Preflight_refused error) ->
+   | Error
+       ( Keeper_sandbox_remote.Preflight_refused error
+       | Keeper_sandbox_remote.Preflight_other_build error ) ->
      fail ("a refused login counted as an answer: " ^ error)
    | Ok () -> fail "a key the machine does not know passed");
   Out_channel.with_open_bin key (fun channel ->

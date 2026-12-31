@@ -129,7 +129,7 @@ let sweep_abandoned_microvm_guests
 (* Shutdown finalization retains the typed backend through registry removal.
    A remote-SSH keeper owns no local container, while Docker and
    microVM names project to different runtimes and must not probe each other. *)
-let teardown_keeper_sandbox_by_name
+let remove_keeper_sandbox_by_name
       ?timeout_sec
       ~(config : Workspace.config)
       ~(keeper_name : string)
@@ -239,6 +239,17 @@ let teardown_keeper_sandbox_by_name
                stop_and_delete_microvm_container ~timeout_sec ~backend:microvm_backend guest_name)
              (fun ~network_mode:_ ~guest_name ->
                release_registered_microvm_identity guest_name; Ok ())))
+;;
+
+(* Cleared after the removal, which waits for a start already under way: that
+   start can still fail and be kept. *)
+let teardown_keeper_sandbox_by_name ?timeout_sec ~(config : Workspace.config) ~keeper_name
+      ~backend ?microvm_backend () =
+  let removed =
+    remove_keeper_sandbox_by_name ?timeout_sec ~config ~keeper_name ~backend ?microvm_backend ()
+  in
+  Keeper_guest_start_failure.clear ~base_path:config.base_path ~keeper_name;
+  removed
 ;;
 
 (* Separate from the teardown because a paused keeper is torn down too and

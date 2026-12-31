@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { TurnRecordsResponse } from '../../api/dashboard-turn-records'
 import { subscribeObserverResync } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
-import { fetchKeeperTurnRecordsApi } from './keeper-turn-evidence-api'
+import type { ApiError } from '../../core/transport'
+import { err } from '../../lib/result'
 import { indexTurnCacheHitsByRef, keeperTurnRecordsCacheKey, type TurnCacheHitMetric } from './turn-cache-hit'
 import type { ChatTranscriptEntry } from './types'
 
@@ -72,7 +73,17 @@ export function useTurnCacheHits(
     resourceCache.invalidateKey(cacheKey)
     void resourceCache.fetch(
       cacheKey,
-      signal => fetchKeeperTurnRecordsApi(keeperName, TURN_RECORD_ROWS, signal),
+      (signal) => import('./keeper-turn-evidence-api').then(
+        ({ fetchKeeperTurnRecordsApi }) => fetchKeeperTurnRecordsApi(keeperName, TURN_RECORD_ROWS, signal),
+        (cause: unknown) => err<ApiError, TurnRecordsResponse>({
+          kind: 'network',
+          status: null,
+          code: 'chunk_load_failed',
+          message: cause instanceof Error ? cause.message : String(cause),
+          retryable: true,
+          cause,
+        }),
+      ),
       { ttlMs: 12_000, topics: ['keeper_turn', 'keeper_turns', 'keeper-prompt'], reason: 'mount' },
     )
   }, [canRead, keeperName, epoch, cacheKey, isMissing, latestTurn, retry])

@@ -14,13 +14,13 @@
  */
 
 import { computed, type ReadonlySignal } from '@preact/signals-react'
-import { resourceCache } from '../core'
+import { resourceCache } from '../core/resource-cache'
 import {
   LANE_ADDONS_CACHE_KEY,
   isServingWorker,
   type LaneAddonConfiguration,
   type LaneAddonsPayload,
-} from '../workspaces/runtime/types'
+} from '../workspaces/runtime/lane-addons-types'
 
 /** Mirrors `Lane_addon_category.t` on the server; the wire form is the string. */
 export const LANE_ADDON_CATEGORIES = [

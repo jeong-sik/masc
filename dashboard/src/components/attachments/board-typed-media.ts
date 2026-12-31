@@ -28,7 +28,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useEffect, useRef, useState } from 'react'
+import { Suspense, useEffect, useRef, useState } from 'react'
 import { graphql, useFragment } from 'react-relay'
 import type {
   BoardPostMediaKind,
@@ -38,11 +38,16 @@ import type {
 import { buildAttachmentAuthHeaders } from '../../api/attachments'
 import { authSession, canAccessMemberWorkspace, currentSessionEpoch, resolveWorkspaceUrl, sessionEpoch } from '../../core/auth'
 import { parseYoutubeUrl } from '../../lib/keeper-media'
+import { CodeLoadError, createPreloadableLazy } from '../../lib/lazy-component'
+import { ErrorBoundary } from '../common/error-boundary'
 import { MusicOpenButton } from '../common/music-open'
-import { MidiScorePlayer } from '../common/alphatab-score'
 import { YoutubeEmbedCard } from './attachment-cards'
 import { AudioWaveform, WAVEFORM_MAX_FILE_BYTES, decodeAudioWaveformPeaks } from './audio-waveform'
 import { formatAttachmentBytes } from './validation'
+
+const lazyMidiScorePlayer = createPreloadableLazy(
+  async () => (await import('../common/alphatab-score')).MidiScorePlayer,
+)
 
 const mediaFragment = graphql`
   fragment BoardTypedMedia_media on BoardPostMedia @relay(plural: true) {
@@ -321,7 +326,23 @@ function BoardTypedMediaCard({
           testId="board-typed-waveform"
         />
       `}
-      ${playable && bytes && html`<${MidiScorePlayer} bytes=${bytes} title=${label} />`}
+      ${playable && bytes && html`
+        <${ErrorBoundary}
+          label="MIDI 플레이어"
+          severity="recoverable"
+          resetKey=${label}
+          fallback=${(loadErr: Error, reset: () => void) => html`
+            <div className="ap-error" role="alert" data-testid="board-midi-player-load-error">
+              <span>${loadErr instanceof CodeLoadError ? 'MIDI 플레이어를 불러오지 못했습니다.' : loadErr.message}</span>
+              <button type="button" className="btn-ghost btn-compact" onClick=${reset}>다시 시도</button>
+            </div>
+          `}
+        >
+          <${Suspense} fallback=${html`<div className="rich-code-loading" role="status">MIDI 플레이어를 불러오는 중…</div>`}>
+            <${lazyMidiScorePlayer.Component} bytes=${bytes} title=${label} />
+          <//>
+        <//>
+      `}
     </div>
   `
 }

@@ -5,7 +5,7 @@ import {
   LANE_ADDONS_CACHE_OPTIONS,
   LANE_ADDONS_RETAINED_CACHE_KEY,
   type LaneAddonsPayload,
-} from './types'
+} from './lane-addons-types'
 
 /** Reads `Query.laneAddons(includeRetained)` via Relay into the shared cache entry.
  *  Defaults to live-only (`includeRetained: false`); pass `{ includeRetained: true }`

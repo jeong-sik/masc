@@ -4,7 +4,6 @@ import {
   isEpochCurrent, selectWorkspace, type WorkspaceTarget,
 } from '../core/auth'
 import { startObserverStream } from '../core/observer'
-import { readLaneAddons } from '../workspaces/runtime/addon-address'
 import { refreshShellNotifications } from './notifications/install'
 import { refreshPendingHitl } from './shell-state'
 
@@ -12,7 +11,9 @@ export function startMemberWorkspace(): void {
   void startObserverStream()
   void refreshPendingHitl()
   void refreshShellNotifications('mount')
-  void readLaneAddons('mount')
+  void import('../workspaces/runtime/addon-address')
+    .then(({ readLaneAddons }) => readLaneAddons('mount'))
+    .catch(() => {})
 }
 
 /** Both workspace pickers leave the old role and token behind before

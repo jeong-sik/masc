@@ -15,17 +15,59 @@ function dependencies(graph: Graph, roots: Iterable<string>): Set<string> {
 const workspacePath = '/src/workspaces/'
 const keeperPath = workspacePath + 'keepers/'
 
+function isInitialCoreModule(id: string): boolean {
+  return id.includes('/dashboard/src/core/')
+    || id.includes('/dashboard/src/routes/')
+    || id.includes('/dashboard/src/lib/')
+    || id.includes('/dashboard/src/config/')
+    || id.endsWith('/dashboard/src/api/core.ts')
+    || id.endsWith('/dashboard/src/workspaces/settings/settings-page-titles.ts')
+}
+
+function isKeeperConnectorModule(id: string): boolean {
+  const file = id.slice(id.lastIndexOf('/') + 1)
+  return id.includes(keeperPath)
+    && (file.startsWith('connector-')
+      || file.startsWith('browser-run')
+      || file.startsWith('mac-run')
+      || file.startsWith('step-run')
+      || file.startsWith('tool-run'))
+}
+
 function keeperChunks(graph: Graph): ReadonlyMap<string, string> {
   const ids = [...graph.getModuleIds()]
   const registry = ids.find(id => id.endsWith(workspacePath + 'registry.ts'))
   const routes = registry && graph.getModuleInfo(registry)
   const keeper = routes && routes.dynamicallyImportedIds.find(id => id.endsWith(keeperPath + 'index.ts'))
   if (!routes || !keeper) throw new Error('The workspace registry must provide the Keeper entry')
+  const keeperInfo = graph.getModuleInfo(keeper)
+  const chatTab = keeperInfo?.dynamicallyImportedIds.find(id => id.endsWith(keeperPath + 'keeper-chat-tab.ts'))
+    ?? routes.dynamicallyImportedIds.find(id => id.endsWith(keeperPath + 'keeper-chat-tab.ts'))
 
   const initial = dependencies(graph, ids.filter(id =>
     id.endsWith('/dashboard/src/main.ts') || graph.getModuleInfo(id)?.isEntry))
+  const shared = new Map<string, string>()
+
+  // Split the initial boot closure into strictly acyclic platform `core`
+  // (auth, transport, observer, Relay env, router, pure libs) and shell `app-core`.
+  // Both load in parallel from index.html with zero extra waterfall hops.
+  for (const id of initial) {
+    if (!id.includes('/dashboard/src/') || id.includes('/node_modules/')) continue
+    if (id.endsWith('/dashboard/src/main.ts')) continue
+    if (isInitialCoreModule(id)) {
+      shared.set(id, 'core')
+    } else {
+      shared.set(id, 'app-core')
+    }
+  }
+
+  // Track both the Keepers shell (`keepers/index.ts`) and its default Chat tab
+  // (`keeper-chat-tab.ts`) so shared cross-workspace helpers stay coalesced into
+  // `keeper-shared-*` / `keeper-lazy-*` instead of fragmenting into dozens of tiny chunks.
+  const keeperShell = dependencies(graph, [keeper])
+  const keeperChat = chatTab ? dependencies(graph, [chatTab]) : new Set<string>()
   const pending = new Map<string, Set<string>>()
-  for (const id of dependencies(graph, [keeper])) {
+  for (const id of new Set([...keeperShell, ...keeperChat])) {
     if (!initial.has(id) && id.includes('/dashboard/src/') && !id.includes('/node_modules/')) {
       pending.set(id, new Set())
     }
@@ -33,7 +75,6 @@ function keeperChunks(graph: Graph): ReadonlyMap<string, string> {
 
   // Give a shared dependency to the smallest entry that loads it directly.
   // Putting all of them in the Keeper chunk pulls chat into account settings.
-  const shared = new Map<string, string>()
   const direct = new Set(routes.dynamicallyImportedIds)
   const entries = [...direct].filter(id => !id.includes(keeperPath))
     .map(id => dependencies(graph, [id]))
@@ -52,7 +93,15 @@ function keeperChunks(graph: Graph): ReadonlyMap<string, string> {
     for (const id of dependencies(graph, [root])) pending.get(id)?.add(workspace)
   }
   for (const [id, workspaces] of pending) {
-    shared.set(id, workspaces.size ? 'keeper-lazy-' + workspaces.size : 'keepers')
+    if (workspaces.size) {
+      shared.set(id, 'keeper-lazy-' + workspaces.size)
+    } else if (keeperShell.has(id)) {
+      shared.set(id, 'keepers')
+    } else if (isKeeperConnectorModule(id)) {
+      shared.set(id, 'keeper-chat-connectors')
+    } else {
+      shared.set(id, 'keeper-chat-tab')
+    }
   }
   return shared
 }
@@ -60,7 +109,6 @@ function keeperChunks(graph: Graph): ReadonlyMap<string, string> {
 // Rollup provides one graph per output, including rebuilds in watch mode.
 const buckets = new WeakMap<Graph, ReadonlyMap<string, string>>()
 export const keeperChunk: Rollup.GetManualChunk = (id, graph) => {
-  if (id.endsWith('/dashboard/src/app.ts')) return 'app-core'
   if (!id.includes('/dashboard/src/')) return
   let chunks = buckets.get(graph)
   if (!chunks) {

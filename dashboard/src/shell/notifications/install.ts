@@ -19,7 +19,6 @@ import { listenForWorkerOpens, notificationScope, setPushOpener, syncPushPermiss
 import { clearShellNotifications } from './store'
 import { leadWaitNotices } from './notice-lead'
 import { watchWaitingNotifications } from './waiting'
-import { forgetDroppedSubscription } from './web-push-device'
 import { sharePushLanguage } from './push-language'
 
 type NotificationEngine = typeof import('./engine')
@@ -97,7 +96,17 @@ export function installShellNotifications(): () => void {
     const epoch = sessionEpoch.peek()
     if (devicesChecked === epoch || !canAccessAdmin(authSession.peek()) || !workspaceReceivesPush()) return
     devicesChecked = epoch
-    void forgetDroppedSubscription()
+    const owner = installation
+    void import('./web-push-device').then(
+      ({ forgetDroppedSubscription }) => {
+        if (owner !== installation || epoch !== sessionEpoch.peek()) return
+        return forgetDroppedSubscription()
+      },
+      () => {
+        // Clear checked marker so a later session/focus tick can retry after transient chunk load failure.
+        if (owner === installation && devicesChecked === epoch) devicesChecked = null
+      },
+    )
   }
   const devicesFollows = [authSession, activeWorkspaceId, workspaceTargets, sessionEpoch]
     .map(source => source.subscribe(checkDevices))

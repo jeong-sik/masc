@@ -23,6 +23,8 @@ import {
   useId,
   useRef,
   useState,
+  type FocusEvent as ReactFocusEvent,
+  type RefObject,
 } from 'react'
 import { computed, useSignal, type ReadonlySignal } from '@preact/signals-react'
 import {
@@ -64,8 +66,7 @@ import { useKeeperTurnsObservation } from './turn-elapsed'
 import { KeeperDeletionRecords } from './keeper-deletion-records'
 import { deletionRequests } from './keeper-deletion-drafts'
 import { KeeperHeader, type KeeperHeaderProps } from './keeper-header'
-import { KeeperChatTab } from './keeper-chat-tab'
-import { KeeperSplitWall } from './keeper-split-wall'
+import type { KeeperChatTabProps } from './keeper-chat-tab'
 import {
   SPLIT_WALL_MAX_PINS,
   SPLIT_WALL_MIN_PINS,
@@ -76,7 +77,7 @@ import { keeperChatDraft, keeperChatDraftScope, prepareWardrobeRequest } from '.
 import type { KeeperConfigTabProps } from './keeper-config-tab'
 import type { KeeperMemoryTabProps } from './keeper-memory-tab'
 import type { KeeperPortraitCandleTabProps } from './keeper-portrait-candle-tab'
-import { PersonalKeepersWorkspace } from './personal-keepers-workspace'
+import type { PersonalKeepersWorkspaceProps } from './personal-keepers-workspace'
 import { clampSplitSize, SplitHandle, useSplitSize } from '../../components/primitives/split-handle'
 import { loadCallNames } from '../runtime/model-names'
 import { ModelsFollower } from './model-parts'
@@ -122,6 +123,15 @@ function parseKeepersScope(raw: string | undefined): KeepersScope | null {
   return null
 }
 
+const keeperChatTab = createPreloadableLazy<KeeperChatTabProps>(
+  async () => (await import('./keeper-chat-tab')).KeeperChatTab,
+)
+const personalKeepersWorkspace = createPreloadableLazy<PersonalKeepersWorkspaceProps>(
+  async () => (await import('./personal-keepers-workspace')).PersonalKeepersWorkspace,
+)
+const keeperSplitWall = createPreloadableLazy(
+  async () => (await import('./keeper-split-wall')).KeeperSplitWall,
+)
 const keeperMemoryTab = createPreloadableLazy<KeeperMemoryTabProps>(
   async () => (await import('./keeper-memory-tab')).KeeperMemoryTab,
 )
@@ -145,8 +155,18 @@ const keeperPromptTab = createPreloadableLazy<{
   readonly ownership?: KeeperOwnership
 }>(async () => (await import('./keeper-prompt-tab')).KeeperPromptTab)
 
+export function preloadPersonalKeepersWorkspace(): Promise<void> {
+  return personalKeepersWorkspace.preload()
+}
+
+export function preloadKeeperSplitWall(): Promise<void> {
+  return keeperSplitWall.preload()
+}
+
 export function preloadKeeperEntityTab(tab: KeeperEntityTab | string): Promise<void> {
   switch (parseKeeperEntityTab(tab)) {
+    case 'chat':
+      return keeperChatTab.preload()
     case 'memory':
       return keeperMemoryTab.preload()
     case 'portrait-candle':
@@ -162,6 +182,15 @@ export function preloadKeeperEntityTab(tab: KeeperEntityTab | string): Promise<v
     default:
       return Promise.resolve()
   }
+}
+
+function ScopeFocusRestore({ scopeRef }: { readonly scopeRef: RefObject<HTMLDivElement | null> }) {
+  useLayoutEffect(() => {
+    if (document.activeElement === document.body) {
+      scopeRef.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus()
+    }
+  }, [scopeRef])
+  return null
 }
 
 registerSubroutePreloader('keepers', (tab) => {
@@ -735,6 +764,8 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     `
   }
 
+  const personalToggle = scopeBar.toggle('personal')
+  const preloadPersonal = () => { void personalKeepersWorkspace.preload().catch(() => {}) }
   const scopeSwitcher = html`
     ${!mobile && html`
       <button type="button" className="sr-only"
@@ -756,10 +787,16 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
           </button>
           <button
             type="button"
-            ...${scopeBar.toggle('personal')}
+            ...${personalToggle}
             className="kp-mode-btn"
             data-testid="keepers-scope-personal"
             title="내 계정이 소유한 개인 Keeper"
+            onPointerEnter=${preloadPersonal}
+            onPointerDown=${preloadPersonal}
+            onFocus=${(event: ReactFocusEvent<HTMLButtonElement>) => {
+              personalToggle.onFocus(event)
+              preloadPersonal()
+            }}
             onClick=${() => handleSelectScope('personal')}
           >
             개인 Keeper
@@ -771,19 +808,33 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   if (!timelineOpen && scope === 'personal' && signedInAccount !== null) {
     return html`
       <div className="kp-workspace-shell" data-workspace="keepers" data-keepers-scope="personal">
-        <${PersonalKeepersWorkspace}
-          key=${`ma:${epoch}:${signedInAccount.accountId}`}
-          workspaceRef=${workspaceRef}
-          scopeSlot=${scopeSwitcher}
-          session=${signedInAccount}
-          route=${route}
-          subroute=${props.subroute}
-          entityId=${props.entityId}
-          entityTab=${props.entityTab}
-          onNavigate=${props.onNavigate}
-          onInspect=${props.onInspect}
-          onSwitchToOperatorFleet=${() => handleSelectScope('operator')}
-        />
+        <${Suspense} fallback=${html`
+          <div ref=${workspaceRef} className="kp-root">
+            <aside className="kp-roster">
+              <div className="kp-roster-head">${scopeSwitcher}</div>
+            </aside>
+            <section className="kp-stage" aria-label="개인 Keeper 작업 공간">
+              <div className="kp-scroll-pane">
+                <p className="kp-empty" role="status">개인 Keeper 화면을 여는 중…</p>
+              </div>
+            </section>
+          </div>
+        `}>
+          <${personalKeepersWorkspace.Component}
+            key=${`ma:${epoch}:${signedInAccount.accountId}`}
+            workspaceRef=${workspaceRef}
+            scopeSlot=${scopeSwitcher}
+            session=${signedInAccount}
+            route=${route}
+            subroute=${props.subroute}
+            entityId=${props.entityId}
+            entityTab=${props.entityTab}
+            onNavigate=${props.onNavigate}
+            onInspect=${props.onInspect}
+            onSwitchToOperatorFleet=${() => handleSelectScope('operator')}
+          />
+          <${ScopeFocusRestore} scopeRef=${scopeRef} />
+        <//>
       </div>
     `
   }
@@ -863,6 +914,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
           onTogglePinKeeper=${handleTogglePinKeeper}
           onToggleSplitWall=${handleToggleSplitWall}
           onClearPinnedKeepers=${handleClearPinnedKeepers}
+          onPreloadSplitWall=${() => { void keeperSplitWall.preload().catch(() => {}) }}
         />
 
         <${SplitHandle}
@@ -883,25 +935,27 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
         ${noticeInDetail && readNotice}
         ${splitWallActive
           ? html`
-              <${KeeperSplitWall}
-                pinnedNames=${splitWall.state.pinned}
-                rosterItems=${rosterItems}
-                rosterStatus=${roster.kind}
-                rosterTruncated=${listing.kind === 'value' && listing.data.truncated !== false}
-                rosterError=${rosterReadError ?? null}
-                onRetryRoster=${() => void retryListing()}
-                turnPreviews=${fleetTurnPreviews}
-                turnsObservation=${turnsObservation}
-                turnSnapshot=${turns}
-                layout=${splitWall.state.layout}
-                rosterCollapsed=${!mobile && rosterCollapsed}
-                onToggleRoster=${toggleRosterCollapsed}
-                onLayoutChange=${setSplitWallLayoutState}
-                onUnpinKeeper=${handleUnpinKeeperFromWall}
-                onOpenFullChat=${handleOpenFullChatFromWall}
-                onExitSplitWall=${handleExitSplitWall}
-                onMutated=${() => void refreshRoster('manual')}
-              />
+              <${Suspense} fallback=${html`<div className="kp-scroll-pane"><p className="kp-empty" role="status">분할 월을 여는 중…</p></div>`}>
+                <${keeperSplitWall.Component}
+                  pinnedNames=${splitWall.state.pinned}
+                  rosterItems=${rosterItems}
+                  rosterStatus=${roster.kind}
+                  rosterTruncated=${listing.kind === 'value' && listing.data.truncated !== false}
+                  rosterError=${rosterReadError ?? null}
+                  onRetryRoster=${() => void retryListing()}
+                  turnPreviews=${fleetTurnPreviews}
+                  turnsObservation=${turnsObservation}
+                  turnSnapshot=${turns}
+                  layout=${splitWall.state.layout}
+                  rosterCollapsed=${!mobile && rosterCollapsed}
+                  onToggleRoster=${toggleRosterCollapsed}
+                  onLayoutChange=${setSplitWallLayoutState}
+                  onUnpinKeeper=${handleUnpinKeeperFromWall}
+                  onOpenFullChat=${handleOpenFullChatFromWall}
+                  onExitSplitWall=${handleExitSplitWall}
+                  onMutated=${() => void refreshRoster('manual')}
+                />
+              <//>
             `
           : !activeKeeper
           ? html`
@@ -956,69 +1010,67 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
               <div className="kp-body" id=${panelId} role=${props.entityId ? undefined : 'tabpanel'}
                 aria-labelledby=${props.entityId ? undefined : `${panelId}-tab-${activeTab}`}>
                 <h2 className="sr-only">${resolveCopy(keeperScreenCopy(activeTab, props.route.query))}</h2>
-                ${activeTab === 'chat' && html`
-                  <${KeeperChatTab}
-                    key=${draftScope ?? `chat:${epoch}:${activeKeeper.name}`}
-                    keeper=${activeKeeper}
-                    turnSnapshot=${turns}
-                    picture=${chatPictureChoice(activeKeeper.name, route.query, props.onNavigate)}
-                    onInspect=${props.onInspect}
-                    onSelectKeeper=${handleSelectKeeper}
-                    onMutated=${() => void refreshRoster('manual')}
-                  />
-                `}
-                ${activeTab !== 'chat' && html`
-                  <${Suspense} fallback=${null}>
-                    ${activeTab === 'memory' && html`
-                      <${keeperMemoryTab.Component}
-                        key=${`mem:${epoch}:${activeKeeper.name}`}
-                        route=${route}
-                        keeperName=${activeKeeper.name}
-                        ownership=${activeKeeper.ownership}
-                      />
-                    `}
-                    ${activeTab === 'portrait-candle' && html`
-                      <${keeperPortraitCandleTab.Component}
-                        key=${`pc:${epoch}:${activeKeeper.name}`}
-                        route=${route}
-                        keeper=${activeKeeper}
-                        onOpenChatDraft=${draftScope ? openWardrobeChatDraft : undefined}
-                        onMutated=${() => void refreshRoster('manual')}
-                      />
-                    `}
-                    ${activeTab === 'work-sandbox' && html`
-                      <${keeperWorkSandboxTab.Component}
-                        key=${`ws:${epoch}:${activeKeeper.name}`}
-                        keeperName=${activeKeeper.name}
-                        ownership=${activeKeeper.ownership}
-                        onNavigate=${props.onNavigate}
-                        onInspect=${props.onInspect}
-                      />
-                    `}
-                    ${activeTab === 'files' && html`
-                      <${keeperFilesTab.Component}
-                        key=${`files:${epoch}:${activeKeeper.name}`}
-                        keeperName=${activeKeeper.name}
-                      />
-                    `}
-                    ${activeTab === 'config' && html`
-                      <${keeperConfigTab.Component}
-                        key=${`cfg:${epoch}:${activeKeeper.name}`}
-                        route=${route}
-                        keeperName=${activeKeeper.name}
-                        ownership=${activeKeeper.ownership}
-                        onMutated=${() => void refreshRoster('manual')}
-                      />
-                    `}
-                    ${activeTab === 'prompt' && html`
-                      <${keeperPromptTab.Component}
-                        key=${`prompt:${epoch}:${activeKeeper.name}`}
-                        keeperName=${activeKeeper.name}
-                        ownership=${activeKeeper.ownership}
-                      />
-                    `}
-                  <//>
-                `}
+                <${Suspense} fallback=${null}>
+                  ${activeTab === 'chat' && html`
+                    <${keeperChatTab.Component}
+                      key=${draftScope ?? `chat:${epoch}:${activeKeeper.name}`}
+                      keeper=${activeKeeper}
+                      turnSnapshot=${turns}
+                      picture=${chatPictureChoice(activeKeeper.name, route.query, props.onNavigate)}
+                      onInspect=${props.onInspect}
+                      onSelectKeeper=${handleSelectKeeper}
+                      onMutated=${() => void refreshRoster('manual')}
+                    />
+                  `}
+                  ${activeTab === 'memory' && html`
+                    <${keeperMemoryTab.Component}
+                      key=${`mem:${epoch}:${activeKeeper.name}`}
+                      route=${route}
+                      keeperName=${activeKeeper.name}
+                      ownership=${activeKeeper.ownership}
+                    />
+                  `}
+                  ${activeTab === 'portrait-candle' && html`
+                    <${keeperPortraitCandleTab.Component}
+                      key=${`pc:${epoch}:${activeKeeper.name}`}
+                      route=${route}
+                      keeper=${activeKeeper}
+                      onOpenChatDraft=${draftScope ? openWardrobeChatDraft : undefined}
+                      onMutated=${() => void refreshRoster('manual')}
+                    />
+                  `}
+                  ${activeTab === 'work-sandbox' && html`
+                    <${keeperWorkSandboxTab.Component}
+                      key=${`ws:${epoch}:${activeKeeper.name}`}
+                      keeperName=${activeKeeper.name}
+                      ownership=${activeKeeper.ownership}
+                      onNavigate=${props.onNavigate}
+                      onInspect=${props.onInspect}
+                    />
+                  `}
+                  ${activeTab === 'files' && html`
+                    <${keeperFilesTab.Component}
+                      key=${`files:${epoch}:${activeKeeper.name}`}
+                      keeperName=${activeKeeper.name}
+                    />
+                  `}
+                  ${activeTab === 'config' && html`
+                    <${keeperConfigTab.Component}
+                      key=${`cfg:${epoch}:${activeKeeper.name}`}
+                      route=${route}
+                      keeperName=${activeKeeper.name}
+                      ownership=${activeKeeper.ownership}
+                      onMutated=${() => void refreshRoster('manual')}
+                    />
+                  `}
+                  ${activeTab === 'prompt' && html`
+                    <${keeperPromptTab.Component}
+                      key=${`prompt:${epoch}:${activeKeeper.name}`}
+                      keeperName=${activeKeeper.name}
+                      ownership=${activeKeeper.ownership}
+                    />
+                  `}
+                <//>
               </div>
             `}
       </section>

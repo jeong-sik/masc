@@ -13,6 +13,7 @@ import {
   type ResolvedRoute,
 } from '../../routes/router'
 import { KeeperSegmentBar } from '../../shell/keeper-segment-bar'
+import { preloadRegisteredSubroute } from '../subroute-preloaders'
 import '../../shell/shell-ux.css'
 
 interface DetailTabsProps {
@@ -40,12 +41,22 @@ export function KeeperDetailTabs({ activeTab, query, onSelectTab, panelId }: Det
   return html`
     <div className="kp-detail-nav" onBlur=${keepFocusOnResize}>
       <div className="kp-tabs" ...${tabs.list} aria-label=${resolveCopy(NAV_ACCESS_COPY.keeperDetailTabs, lang)}>
-        ${KEEPER_NAV_GROUPS.map((group) => html`
-          <button key=${group.id} type="button" className="kp-tab" ...${tabs.tab(group.id)}
-            onClick=${() => onSelectTab(group.defaultTab)}>
-            ${resolveCopy(group.labelCopy, lang)}
-          </button>
-        `)}
+        ${KEEPER_NAV_GROUPS.map((group) => {
+          const tabProps = tabs.tab(group.id)
+          const warm = () => preloadRegisteredSubroute('keepers', group.defaultTab)
+          return html`
+            <button key=${group.id} type="button" className="kp-tab" ...${tabProps}
+              onPointerEnter=${warm}
+              onPointerDown=${warm}
+              onFocus=${(event: FocusEvent<HTMLButtonElement>) => {
+                tabProps.onFocus(event)
+                warm()
+              }}
+              onClick=${() => onSelectTab(group.defaultTab)}>
+              ${resolveCopy(group.labelCopy, lang)}
+            </button>
+          `
+        })}
       </div>
       <select className="kp-input" aria-label=${resolveCopy(NAV_ACCESS_COPY.keeperDetailView, lang)} aria-controls=${panelId}
         value=${activeGroup.id}

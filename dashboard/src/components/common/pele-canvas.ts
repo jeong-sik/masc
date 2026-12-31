@@ -24,7 +24,7 @@ import {
   normalizeGraphWheelDelta,
   prefersReducedMotion,
 } from './pan-zoom'
-import { resolveCssColorToRgba } from './alphatab-score'
+import { resolveCssColorToRgba } from './css-color'
 import { paintPeleEdges } from './pele-edges'
 import { injectPeleThemeIntoSvg, isValidSvgDocument, resolvePeleThemeVars } from './rich-code-preview'
 

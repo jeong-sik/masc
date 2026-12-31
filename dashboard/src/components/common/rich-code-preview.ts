@@ -22,18 +22,25 @@
 import { formatByteSize } from '../../workspaces/keepers/tool-result-state'
 import { html } from '../../lib/html'
 import { useThemeRevision } from '../../lib/use-theme-revision'
-import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { Suspense, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { createIsland, type Island } from '../../lib/island'
 import { IDE_MEMO_KIND_LABELS, type IdeMemo } from '../../lib/ide-memo'
+import { CodeLoadError, createPreloadableLazy } from '../../lib/lazy-component'
 import { ChatPreviewModal, previewTrigger } from '../primitives/chat-preview-modal'
 import { wrapWithVirtualRowPin, type VirtualRowPinContextValue } from '../primitives/virtual-row-pin'
-import { AlphaTexScoreView, isLightHost, resolveCssColorToRgba } from './alphatab-score'
+import type { AlphaTexScoreViewProps } from './alphatab-score'
+import { isLightHost, resolveCssColorToRgba } from './css-color'
+import { ErrorBoundary } from './error-boundary'
 import { useCopyFeedback } from './use-copy-feedback'
 import { parseChartFenceJson } from '../../lib/chart-block'
 import { StructuredChartView } from './structured-chart'
 import { codeLineContent, useCodeTokens } from './use-code-tokens'
 import './rich-code-preview.css'
 import diagramFenceTags from '../../lib/diagram-fence-tags.json'
+
+const lazyAlphaTexScoreView = createPreloadableLazy<AlphaTexScoreViewProps>(
+  async () => (await import('./alphatab-score')).AlphaTexScoreView,
+)
 
 export type RichCodeKind = 'diagram' | 'alphatex' | 'chart'
 
@@ -392,7 +399,37 @@ export function RichCodePreviewCard({
   const parsedChart = useMemo(() => (kind === 'chart' ? parseChartFenceJson(source) : null), [kind, source])
 
   if (kind === 'alphatex') {
-    return html`<${AlphaTexScoreView} source=${source} showSourceToggle=${showSourceToggle} />`
+    return html`
+      <${ErrorBoundary}
+        label="AlphaTex 악보"
+        severity="recoverable"
+        resetKey=${source}
+        fallback=${(error: Error, reset: () => void) => html`
+          <div className="rich-code-card is-error" data-kind="alphatex" data-testid="alphatex-load-error-card">
+            <div className="rich-code-toolbar">
+              <span className="rich-code-badge">ALPHATEX · 불러오기 오류</span>
+              <div className="rich-code-toolbar-right">
+                <button type="button" className="rich-code-btn" onClick=${reset}>다시 시도</button>
+              </div>
+            </div>
+            <div className="rich-code-error" role="alert">
+              ${error instanceof CodeLoadError
+                ? '악보 뷰어 코드를 불러오지 못했습니다. 다시 시도하거나 새로고침하세요.'
+                : error.message}
+            </div>
+            <pre className="rich-code-source-fallback" tabIndex=${0} role="region" aria-label="AlphaTex 원본"><code>${source}</code></pre>
+          </div>
+        `}
+      >
+        <${Suspense} fallback=${html`
+          <div className="rich-code-card" data-kind="alphatex">
+            <p className="rich-code-loading" role="status">악보 뷰어를 불러오는 중…</p>
+          </div>
+        `}>
+          <${lazyAlphaTexScoreView.Component} source=${source} showSourceToggle=${showSourceToggle} />
+        <//>
+      <//>
+    `
   }
 
   if (kind === 'chart') {

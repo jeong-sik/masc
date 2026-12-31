@@ -18,7 +18,7 @@ import type {
   LaneAddonDeclaration,
   LaneAddonInstanceRow,
   LaneAddonsPayload,
-} from './types'
+} from './lane-addons-types'
 import { decodeFailed } from '../../core/transport'
 
 const laneAddonsRelayQuery = graphql`

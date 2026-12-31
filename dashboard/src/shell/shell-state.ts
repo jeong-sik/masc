@@ -25,7 +25,7 @@ import {
   sessionEpoch,
 } from '../core/auth'
 import { graphql } from 'relay-runtime'
-import { readDashboardGateQueue } from '../api/dashboard-gate-read'
+import { readDashboardGateQueue } from '../api/dashboard-gate-queue-read'
 import { readOpenKeeperAsks, type OpenKeeperAsk } from '../api/keeper-asks-read'
 import { decisionFailureText, mayBeDecided, readKeeperToolApprovals, type KeeperToolApprovalRow } from '../api/keeper-tool-approvals'
 import { fetchRelayQuery, type FetchRelaySnapshotOptions } from '../core/relay-environment'

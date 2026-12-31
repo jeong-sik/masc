@@ -542,15 +542,16 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
       { attributes: { status: 'info', service: 'worker', message: '시작' } }] }],
     ['label', {}],
   ])
-  const record = { record_kind: 'tool_call', keeper: 'dawn', duration_ms: 50, outcome: 'succeeded', output: null }
-  await page.route(url => url.origin === origin && url.pathname === calls, route => route.fulfill({ json: {
-    keeper: 'dawn', health: 'ok', entries: [
-      { ...record, tool: 'railway_railql-query', ts: at + 20, execution_id: 'logs' },
-      { ...record, tool: 'datadog_search_logs', ts: at + 15, execution_id: 'alerts' },
-      { ...record, tool: 'gmail_label_thread', ts: at + 10, execution_id: 'label',
+  await page.route(url => url.origin === origin && url.pathname === '/graphql', route => {
+    const read = toolCallsRead(route.request().url(), { body: route.request().postData() })
+    if (read?.kind !== 'recent' || read.keeper !== 'dawn') return route.fallback()
+    return route.fulfill({ json: { data: toolCallsData(read, { calls: [
+      { tool: 'railway_railql-query', ts: at + 20, executionId: 'logs', durationMs: 50 },
+      { tool: 'datadog_search_logs', ts: at + 15, executionId: 'alerts', durationMs: 50 },
+      { tool: 'gmail_label_thread', ts: at + 10, executionId: 'label', durationMs: 50,
         input: { threadId: 'demo-35', labelIds: ['INBOX', 'Label_5'], token: 'private-value' } },
-    ],
-  } }))
+    ] }) } })
+  })
   await page.route(url => url.origin === origin && url.pathname === '/api/v1/keepers/dawn/tool-result', route => {
     const id = new URL(route.request().url()).searchParams.get('execution_id')
     if (!results.has(id)) return route.fallback()

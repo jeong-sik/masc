@@ -5,7 +5,7 @@ import type { Element } from '../nodes.ts'
 import type { SheetEdit } from '../protocol.ts'
 import { attributeOf, isElement, isPlain, nodesOf } from '../tree.ts'
 import type { Said } from './said.ts'
-import { BY_HAND, withCopied, withSaid } from './sheet.ts'
+import { BY_HAND, withCopied, withoutGone, withSaid } from './sheet.ts'
 
 export interface Piece { readonly from: number; readonly to: number; readonly text: string }
 /** A text while it is being changed: the sheet, or a part by its name. */
@@ -91,15 +91,15 @@ export function given(texts: ReadonlyMap<string, Text>, name: string, e: Element
   const pieces = new Map<string, Piece[]>(), add = (name: string, all: readonly Piece[]) => { pieces.set(name, [...pieces.get(name) ?? [], ...all]) }
   const asked = every ? e.tag : name, text = texts.get(asked)!, those = every ? rootsOf(text) : [e]
   if (!those.length) return { why: `the part ${e.tag} draws no element of its own around what is given to it` }
-  const others = [...texts.values()].filter(one => one !== text), worn = [...others, text].flatMap(namesIn), groups = groupsOf(text, those, worn), names = [...worn, ...groups.map(({ name }) => name)]
+  const others = [...texts.values()].filter(one => one !== text), worn = [...others, text].flatMap(namesIn), groups = groupsOf(text, those, worn)
   for (const { those, name } of groups) add(asked, those.flatMap(one => hooked(text, one, { name })))
   // What was carried here can have its rules in the text that it came from. What this text says itself counts last.
   const sheets = [...others, text].map(one => sheetOf(one)?.text ?? '').join('\n')
   add(asked, [ruled(text, css => groups.reduce((css, { those: [first], name, had }) => {
     // What stands for a part has a say over what the part gives itself everywhere.
     const selector = `[${BY_HAND}~="${name}"]${texts.has(first!.tag) ? `[${BY_HAND}]` : ''}`
-    return withSaid(had.length ? withCopied(css, sheets, had, selector) : css, selector, said, only, width, names)
-  }, css))])
+    return withSaid(had.length ? withCopied(css, sheets, had, selector) : css, selector, said, only, width)
+  }, withoutGone(css, worn)))])
   // A part can begin with another one, and that hands it on as well.
   const met = new Set<string>()
   for (const { tag } of those) if (texts.has(tag)) met.add(tag)

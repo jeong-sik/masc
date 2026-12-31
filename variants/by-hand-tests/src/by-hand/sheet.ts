@@ -43,19 +43,21 @@ function inSheet(rules: readonly Rule[]): string {
   return `\n${LAYER} {\n${written.map(rule => `  ${inCss(rule)}\n`).join('')}}\n`
 }
 
+const isFor = (names: readonly string[], { selector }: Rule): boolean | undefined => { const name = NAMED.exec(selector)?.[1]; return name === undefined ? undefined : names.includes(name) }
+/** The sheet without what was said for elements that are gone. `names` are those that elements have. */
+export const withoutGone = (css: string, names: readonly string[]): string => inSheet(rulesOf(css).filter(rule => isFor(names, rule) ?? true))
 /** The sheet with all that `sheets` say for these names said for a selector as well. */
 export const withCopied = (css: string, sheets: string, names: readonly string[], selector: string): string =>
-  inSheet([...rulesOf(css), ...rulesOf(sheets).filter(rule => names.includes(NAMED.exec(rule.selector)?.[1] ?? '')).map(rule => ({ ...rule, selector }))])
+  inSheet([...rulesOf(css), ...rulesOf(sheets).filter(rule => isFor(names, rule)).map(rule => ({ ...rule, selector }))])
 
 /**
  * The sheet with this said for a selector: for all screens, or for some widths
  * `only`. What was said for the widths of others stays, but not where it would
- * hide from the person at `width` what they just did for all. `names` are those
- * that elements have. What was said for one that is gone goes as well.
+ * hide from the person at `width` what they just did for all.
  */
-export function withSaid(css: string, selector: string, said: Said, only: Widths | undefined, width: number, names: readonly string[]): string {
+export function withSaid(css: string, selector: string, said: Said, only: Widths | undefined, width: number): string {
   const under = only ? [mediaOf(only)] : [], isIts = (rule: Rule) => rule.selector === selector && rule.under.join() === under.join(), now = Object.entries(said)
-  const all = rulesOf(css).filter(rule => { const name = NAMED.exec(rule.selector)?.[1]; return name === undefined || names.includes(name) })
+  const all = rulesOf(css)
   const left = (rule: Rule): Rule => ({ ...rule, sets: new Map([...rule.sets].filter(([property]) => !Object.hasOwn(said, property))) })
   const its: Rule = { under, selector, sets: new Map([...left(all.find(isIts) ?? { under, selector, sets: new Map() }).sets, ...now.flatMap(([property, value]) => (value === undefined ? [] : [[property, `${value} !important`] as const]))]) }
   // Of two that meet at some width, the one that was said last wins. What is said for all screens has nothing to meet, and stays in its place.

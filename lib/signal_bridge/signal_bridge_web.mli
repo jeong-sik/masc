@@ -30,7 +30,8 @@ val place :
     nearest of them counts. Every address of this computer is as near as
     loopback. It raises when the addresses of this computer could not be read,
     because then nothing tells whether the request stays near. {!get} gives it
-    {!Public_address.own_addresses}. *)
+    {!Public_address.own_addresses}, read at most once for the first request and
+    once more for each redirect. *)
 
 type answer = { status : int; headers : Http.Header.t; body : Eio.Flow.source_ty Eio.Resource.t }
 

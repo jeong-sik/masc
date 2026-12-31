@@ -1151,9 +1151,8 @@ let rows_of_turn ~base_dir ~keeper_name ~turn_ref ~select =
 ;;
 
 (* Why the turn answered nothing, as its failure row records it. The operation
-   keeps only [Turn_exception] for every such turn. [None] when the row names no
-   kind or cannot be read; only the second is logged, so the two can be told
-   apart. *)
+   keeps only [Turn_exception] for every such turn. [None] when the row is
+   missing, names no kind or cannot be read; only the last is logged. *)
 let request_failure_kind ~base_dir ~keeper_name ~delivery_key ~outcome_ref =
   Executor_pool_ref.submit_or_inline ~name:__FUNCTION__ (fun () ->
     match Ids.Turn_ref.of_string outcome_ref with

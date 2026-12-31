@@ -318,7 +318,8 @@
  (libraries yojson masc.config masc.config_dir_resolver masc.dated_jsonl masc.keeper_log_history
   masc.keeper_contract masc.masc_core masc.tool_types))
 
-;; What bare `masc` does: the TUI on a terminal, the server everywhere else.
+;; What bare `masc` does: the TUI on a terminal, the server everywhere else,
+;; and a case of its own on a terminal when masc-tui is not installed.
 ;; Own library, no dependencies, so the rule runs under a test without a TTY,
 ;; a PATH, or an installed masc-tui.
 (library

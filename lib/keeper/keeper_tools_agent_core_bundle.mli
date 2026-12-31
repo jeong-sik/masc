@@ -18,6 +18,7 @@ val make_tool_bundle_for_capability_surface
   -> ?hitl_resolutions:Keeper_hitl_resolution_batch.t
   -> ?on_gate_deferred:(string -> unit)
   -> ?identity_surface:Keeper_tools_agent_core.attached_surface
+  -> ?attached_tool_loading:Keeper_types_profile_defaults.attached_tool_loading
   -> ?turn_ctx_cell:Keeper_tool_call_log.turn_ctx_cell
   -> ?checkpoint_owner:(unit -> Runtime_execution.checkpoint_owner option)
   -> ?tool_result_inline_ceiling_bytes:(unit -> int)

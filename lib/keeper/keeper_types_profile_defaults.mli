@@ -1,5 +1,18 @@
 (** Keeper profile default records and derived AGENT_CORE context. *)
 
+(** How attached-service schemas are presented to the model on a turn.
+    [Attached_deferred] (default) places attached schemas behind
+    [keeper_tool_search] on Agent Core and marks them on-demand for official
+    clients. [Attached_eager] sends attached schemas upfront on every lane. *)
+type attached_tool_loading =
+  | Attached_deferred
+  | Attached_eager
+
+val attached_tool_loading_to_string : attached_tool_loading -> string
+val attached_tool_loading_of_string : string -> attached_tool_loading option
+val all_attached_tool_loadings : attached_tool_loading list
+val valid_attached_tool_loading_strings : string list
+
 type keeper_profile_defaults = {
   id : Ids.Keeper_id.t option;
   manifest_path : string option;
@@ -39,8 +52,17 @@ type keeper_profile_defaults = {
       (** Which of the attached services' tools this keeper takes.
           [None] is the whole offering, which is what a keeper got before
           this field existed; [Some []] is none of them. Attached tools
-          only -- built-ins defer globally through [defer_loading] or per
-          keeper through [tool_deny]. *)
+          only -- built-ins are selected via [tool_allow] / [tool_deny]
+          and deferred globally through [defer_loading]. *)
+  attached_tool_loading : attached_tool_loading option;
+      (** How attached-service schemas load on a turn. [None] keeps the
+          [Attached_deferred] default; [Some Attached_eager] sends attached
+          schemas upfront without requiring [keeper_tool_search]. *)
+  tool_allow : string list option;
+      (** Built-in model-visible tools (and [addon:NAME] selectors) this
+          keeper admits. [None] admits every model-visible descriptor;
+          [Some []] admits none while keeping attached services active.
+          [tool_deny] narrows this selection fail-closed. *)
   tool_deny : string list;
       (** Built-in tools this keeper never offers the model, named by their
           model-visible name (e.g. ["keeper_fork";

@@ -48,7 +48,8 @@ let surface ~config ~exports (meta : Keeper_meta_contract.keeper_meta)
   Surface.create_with_descriptors_policy
     ~masc_tools:(Keeper_meta_contract.masc_tools meta)
     ~pull_requests_reader:Repository_pulls.(resolved_reader (current ()))
-    ~tool_descriptors:frozen.descriptors ~tool_deny:profile.tool_deny
+    ~tool_descriptors:frozen.descriptors
+    ~tool_allow:profile.tool_allow ~tool_deny:profile.tool_deny
     ~skill_names:profile.skill_names
     ~global_skill_catalog ~skill_inventory:(Keeper_skill_inventory.of_snapshot snapshot)
 ;;
@@ -135,6 +136,7 @@ let same_host ~base_path (original : Access.t) (row : Store.row) =
   let* live = Access.recheck ~base_path row.input in
   let* () = check (Keeper_lane.Id.equal live.lane original.lane
                     && live.meta.sandbox_profile = original.meta.sandbox_profile
+                    && live.profile.tool_allow = original.profile.tool_allow
                     && live.profile.tool_deny = original.profile.tool_deny
                     && live.profile.skill_names = original.profile.skill_names)
       "Keeper lane or tool authority changed" in
@@ -163,8 +165,14 @@ let inbox ~(config : Workspace.config) ~keeper ~owner ~tools (reader : Export.t)
       (* A prior lifetime can leave an unresolved destination. Only a
          current reader may observe closure. No draft is recovered here. *)
       let* _, profile = Access.current_profile ~base_path ~keeper in
-      check (not (List.exists (Keeper_tool_deny.matches ~lane_addon:true ~name:reader.tool.name)
-                     profile.tool_deny)) "station inbox access revoked"
+      let matches_reader = Keeper_tool_deny.matches ~lane_addon:true ~name:reader.tool.name in
+      let allowed =
+        match profile.tool_allow with
+        | None -> true
+        | Some allow -> List.exists matches_reader allow
+      in
+      check (allowed && not (List.exists matches_reader profile.tool_deny))
+        "station inbox access revoked"
   in
   let recheck () = verify () |> Result.map_error (fun why -> Lane_addon_call_context.Rejected why) in
   let* payload = call ~config ~keeper ~tools ~recheck ~route:(route d) ~read:true

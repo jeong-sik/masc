@@ -609,12 +609,15 @@ let test_each_keeper_field_kind_rejects_a_wrong_typed_value () =
     ; "max_context_override", "\"128001\"", "integer"
     ; "mention_targets", "true", "string array"
     ; "board_interests", "true", "string array"
+    ; "tools.allow", "true", "string array"
     ; "tools.deny", "true", "string array"
+    ; "tools.attached_loading", "true", "string"
     ]
 
-(* [keeper.tools] now carries three keys ([native], [attached_allow],
-   [deny]). The declared kind list makes any sibling an unknown key, so a
-   typo cannot silently keep the runtime's default posture. *)
+(* [keeper.tools] carries [native], [masc_enabled], [allow], [deny],
+   [attached_allow], and [attached_loading]. The declared kind list makes any
+   sibling an unknown key, so a typo cannot silently keep the runtime's
+   default posture. *)
 let test_profile_parses_tools_native () =
   List.iter
     (fun (raw, expected) ->
@@ -1479,6 +1482,65 @@ let test_unknown_deny_tool_refuses_load () =
   | Ok defaults ->
     check (list string) "a model-visible name loads" [ known ]
       defaults.KTP.tool_deny
+
+let test_tool_allow_and_attached_loading_parse_and_refuse_unknown () =
+  let parse input =
+    match TL.parse_toml input with
+    | Error error -> fail error
+    | Ok doc -> KTP.profile_defaults_of_toml doc
+  in
+  let ok_parse input =
+    match parse input with
+    | Ok defaults -> defaults
+    | Error detail -> fail detail
+  in
+  let absent = ok_parse "[keeper]\ninstructions = \"test\"\n" in
+  check (option (list string)) "absent allow is None" None absent.KTP.tool_allow;
+  check bool "absent attached_loading is None" true
+    (absent.KTP.attached_tool_loading = None);
+  let empty = ok_parse "[keeper.tools]\nallow = []\nattached_loading = \"eager\"\n" in
+  check (option (list string)) "explicit empty allow is Some []" (Some []) empty.KTP.tool_allow;
+  check bool "attached_loading eager parses" true
+    (empty.KTP.attached_tool_loading = Some KTP.Attached_eager);
+  let exact =
+    ok_parse
+      "[keeper.tools]\nallow = [\"Execute\", \"Read\", \"Execute\"]\nattached_loading = \"deferred\"\n"
+  in
+  check (option (list string)) "allow values deduplicate in order"
+    (Some [ "Execute"; "Read" ]) exact.KTP.tool_allow;
+  check bool "attached_loading deferred parses" true
+    (exact.KTP.attached_tool_loading = Some KTP.Attached_deferred);
+  (match parse "[keeper.tools]\nattached_loading = \"auto\"\n" with
+   | Ok _ -> fail "invalid keeper.tools.attached_loading must fail closed"
+   | Error detail ->
+     check bool "invalid attached_loading names field" true
+       (String_util.contains_substring detail "keeper.tools.attached_loading"));
+  with_profile_base @@ fun ~base_path ~config_dir:_ ~keepers_dir ->
+  let path = Filename.concat keepers_dir "allower.toml" in
+  let declaration allow =
+    Printf.sprintf
+      "[keeper]\ninstructions = \"Answer the question.\"\n\n[keeper.tools]\nallow = [%s]\n"
+      (String.concat ", " (List.map (Printf.sprintf "%S") allow))
+  in
+  write_file path (declaration [ "Execute"; "no-such-tool" ]);
+  let error =
+    expect_profile_load_error
+      ~base_path
+      ~keeper_name:"allower"
+      ~kind:(KTP.Unknown_allow_tool [ "no-such-tool" ])
+      ~failing_path:path
+  in
+  check bool "detail names the unknown allow entry" true
+    (String_util.contains_substring error.detail "no-such-tool");
+  check (list string) "addon selector is accepted and empty addon selector rejected"
+    [ "addon:" ]
+    (KTP.unknown_allow_tools (Some [ "addon:machine_press"; "addon:" ]));
+  write_file path (declaration []);
+  match KTP.load_keeper_profile_defaults_result_for_base_path ~base_path "allower" with
+  | Error err -> fail (KTP.keeper_toml_load_error_to_string err)
+  | Ok defaults ->
+    check (option (list string)) "empty allow loads cleanly" (Some []) defaults.KTP.tool_allow
+;;
 
 (* Only a directory that is not there says that no Keeper is declared. A link
    that leads to itself cannot be opened by anyone, so it stands for a
@@ -2569,6 +2631,8 @@ let () =
             test_board_interests_default_off_and_canonical;
           test_case "tool deny parses absent, empty and exact values" `Quick
             test_tool_deny_parses_absent_empty_and_exact_values;
+          test_case "tool allow and attached_loading parse and refuse unknown values" `Quick
+            test_tool_allow_and_attached_loading_parse_and_refuse_unknown;
           test_case "declared MCP servers parse or refuse the load" `Quick
             test_declared_mcp_servers_parse_or_refuse_the_load;
           test_case "materializable helper uses base path" `Quick

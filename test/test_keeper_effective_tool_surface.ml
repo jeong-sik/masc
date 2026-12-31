@@ -101,6 +101,7 @@ let names (surface : Keeper_effective_tool_surface.t) =
 let project
       ?(snapshot = skill_snapshot ())
       ?(skills_left_out = [])
+      ?(tool_allow = None)
       ?(skill_names = None)
       ~native_posture
       ()
@@ -110,6 +111,7 @@ let project
     ~runtime_id:"fixture.runtime"
     ~tool_delivery:Keeper_effective_tool_surface.Tools_delivered
     ~native_posture:(Some native_posture)
+    ~tool_allow
     ~tool_deny:[]
     ~skill_names
     ~current_task_id:(Some "task-001")
@@ -525,6 +527,7 @@ let test_runtime_capability_suppression_is_explicit_and_empty () =
       ~runtime_id:"fixture.runtime"
       ~tool_delivery:
         Keeper_effective_tool_surface.Tools_suppressed_runtime_unsupported
+            ~tool_allow:None
             ~tool_deny:[]
 ~native_posture:None
       ~skill_names:None
@@ -594,7 +597,7 @@ let test_masc_disabled_withholds_all_tools_and_skills () =
         ~masc_tools
         ~keeper_name:"person-keeper" ~runtime_id:"account.claude" ~skills_left_out:[]
         ~tool_delivery:Keeper_effective_tool_surface.Tools_delivered
-        ~native_posture:None ~tool_deny:[]
+        ~native_posture:None ~tool_allow:None ~tool_deny:[]
         ~skill_names:None ~current_task_id:None
         ~tool_authority:None ~skill_snapshot:snapshot
     with
@@ -619,6 +622,46 @@ let test_masc_disabled_withholds_all_tools_and_skills () =
     (List.sort String.compare (names board_surface));
   check int "Board_reads offers no instruction skill" 0
     (List.length board_surface.instruction_skills)
+;;
+
+let test_tool_allow_empty_sheds_all_builtin_schemas_and_bytes () =
+  ignore (Masc_test_deps.init_unified_tool_registry ());
+  let full =
+    match project ~native_posture:Runtime_native_tools.Native_none ~skill_names:(Some []) () with
+    | Ok surface -> surface
+    | Error error -> fail (Keeper_effective_tool_surface.projection_error_to_string error)
+  in
+  let empty =
+    match
+      project
+        ~native_posture:Runtime_native_tools.Native_none
+        ~tool_allow:(Some [])
+        ~skill_names:(Some [])
+        ()
+    with
+    | Ok surface -> surface
+    | Error error -> fail (Keeper_effective_tool_surface.projection_error_to_string error)
+  in
+  check (option (list string)) "tool_allow recorded on effective surface"
+    (Some []) empty.tool_allow;
+  check (list string) "empty tool_allow with empty skills yields zero tools" []
+    (names empty);
+  check int "empty tool_allow sheds all built-in schema bytes" 0 empty.tool_surface_bytes;
+  let focused =
+    match
+      project
+        ~native_posture:Runtime_native_tools.Native_none
+        ~tool_allow:(Some [ "Execute"; "Read" ])
+        ~skill_names:(Some [])
+        ()
+    with
+    | Ok surface -> surface
+    | Error error -> fail (Keeper_effective_tool_surface.projection_error_to_string error)
+  in
+  check (list string) "focused tool_allow exposes only selected tools"
+    [ "Execute"; "Read" ] (names focused);
+  check bool "focused tool_allow reduces tool_surface_bytes" true
+    (focused.tool_surface_bytes > 0 && focused.tool_surface_bytes < full.tool_surface_bytes)
 ;;
 
 let test_lane_approval_posture () =
@@ -686,6 +729,8 @@ let () =
             test_runtime_capability_suppression_is_explicit_and_empty
         ; test_case "masc_enabled false withholds all descriptors and skills" `Quick
             test_masc_disabled_withholds_all_tools_and_skills
+        ; test_case "tool_allow empty sheds all built-in schemas and bytes" `Quick
+            test_tool_allow_empty_sheds_all_builtin_schemas_and_bytes
         
 ] )
     ]

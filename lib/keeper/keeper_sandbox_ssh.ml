@@ -122,6 +122,7 @@ let own_endpoint_claim ~base_path ~keeper_name =
            | Keeper_types_profile.Profile_error _
            | Keeper_types_profile.Invalid_name
            | Keeper_types_profile.Invalid_file_name
+           | Keeper_types_profile.Unknown_allow_tool _
            | Keeper_types_profile.Unknown_deny_tool _ )
        ; _
        } as error) -> Own_declaration_unread (unread_text error)
@@ -431,6 +432,7 @@ let resolve_check_box ~base_path ~runner =
              | Keeper_types_profile.Profile_error _
              | Keeper_types_profile.Invalid_name
              | Keeper_types_profile.Invalid_file_name
+             | Keeper_types_profile.Unknown_allow_tool _
              | Keeper_types_profile.Unknown_deny_tool _ )
          ; _
          } as error) ->

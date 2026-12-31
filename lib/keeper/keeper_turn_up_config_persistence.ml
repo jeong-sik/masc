@@ -426,6 +426,20 @@ let full_fields ~group
       ("tools.attached_allow", Keeper_toml_loader.Toml_string_array names) :: fields
     | None -> fields
   in
+  let fields =
+    match parsed.profile_defaults.attached_tool_loading with
+    | Some loading ->
+      ( "tools.attached_loading"
+      , Keeper_toml_loader.Toml_string (attached_tool_loading_to_string loading) )
+      :: fields
+    | None -> fields
+  in
+  let fields =
+    match parsed.profile_defaults.tool_allow with
+    | Some names ->
+      ("tools.allow", Keeper_toml_loader.Toml_string_array names) :: fields
+    | None -> fields
+  in
   (* Same carry rule as [tools.attached_allow]: no [masc_keeper_up] argument
      names this axis, so the file is its only source and dropping it here
      would silently re-expose tools the operator denied. *)

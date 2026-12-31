@@ -132,6 +132,7 @@ let valid_named name inventory =
 
 let capability_surface
       ?(lane_addon_exports = [])
+      ?(tool_allow = None)
       ?(tool_deny = [])
       ?(skill_names = None)
       ?(pull_requests_reader = None)
@@ -148,6 +149,7 @@ let capability_surface
     ~masc_tools:Masc.Keeper_masc_tools.Full
     ~pull_requests_reader
     ~tool_descriptors
+    ~tool_allow
     ~tool_deny
     ~skill_names
     ~global_skill_catalog
@@ -933,6 +935,44 @@ let test_tool_deny_removes_descriptors_from_surface () =
     (Masc.Keeper_capability_surface.digest noop)
 ;;
 
+let test_tool_allow_narrows_descriptors_and_composes_with_deny () =
+  let config = parse_config (config_text (source_row ~id:"only" ~path:"skills")) in
+  let frozen = snapshot config [ [] ] in
+  let model_names surface =
+    Masc.Keeper_capability_surface.descriptors surface
+    |> List.concat_map Masc.Keeper_tool_descriptor.keeper_model_names
+    |> List.sort String.compare
+  in
+  let empty = capability_surface ~tool_allow:(Some []) frozen in
+  check (list string) "empty tool_allow admits zero built-in descriptors" []
+    (model_names empty);
+  let operator_only_kept =
+    List.exists
+      (fun (cap : Masc.Keeper_capability_surface.tool_capability) ->
+         Masc.Keeper_tool_descriptor.keeper_model_names cap.descriptor = []
+         && cap.availability = Masc.Keeper_capability_surface.Not_model_invocable)
+      (Masc.Keeper_capability_surface.tool_capabilities empty)
+  in
+  check bool "operator-only descriptors remain Not_model_invocable under empty allow" true
+    operator_only_kept;
+  check bool "unallowed model-visible descriptor is marked Denied_by_profile" true
+    (Masc.Keeper_capability_surface.tool_row_availability_for_name empty "Execute"
+     = Some Masc.Keeper_capability_surface.Denied_by_profile);
+  let focused =
+    capability_surface ~tool_allow:(Some [ "Execute"; "Read" ]) frozen
+  in
+  check (list string) "exact allowlist admits only named descriptors"
+    [ "Execute"; "Read" ] (model_names focused);
+  let narrowed =
+    capability_surface
+      ~tool_allow:(Some [ "Execute"; "Read" ])
+      ~tool_deny:[ "Execute" ]
+      frozen
+  in
+  check (list string) "tool_deny narrows tool_allow fail-closed"
+    [ "Read" ] (model_names narrowed)
+;;
+
 (* The list answers only from what the server's own GitHub reader read. *)
 let test_open_pull_request_list_needs_a_github_reader () =
   let module Surface = Masc.Keeper_capability_surface in
@@ -1230,6 +1270,8 @@ let () =
             test_lane_addon_surface_binds_incarnation_and_deny
         ; test_case "tool deny removes descriptors from surface" `Quick
             test_tool_deny_removes_descriptors_from_surface
+        ; test_case "tool allow narrows descriptors and composes with deny" `Quick
+            test_tool_allow_narrows_descriptors_and_composes_with_deny
         ; test_case "the open pull request list needs a GitHub reader" `Quick
             test_open_pull_request_list_needs_a_github_reader
         ; test_case "surface digest is path independent" `Quick

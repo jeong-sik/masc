@@ -98,13 +98,17 @@ val create_with_descriptors_policy
   :  masc_tools:Keeper_masc_tools.t
   -> pull_requests_reader:Repository_pulls.reader option
   -> tool_descriptors:Keeper_tool_descriptor.t list
+  -> tool_allow:string list option
   -> tool_deny:string list
   -> skill_names:string list option
   -> global_skill_catalog:Keeper_skill_catalog.t
   -> skill_inventory:Keeper_skill_inventory.t
   -> t
 (** Use the same frozen descriptor objects that projected the Skill catalog
-    and inventory. Profile denial is applied here.
+    and inventory. Profile allowlist and denial are applied here: when
+    [tool_allow] is [Some names], only matching model-visible descriptors are
+    admitted (and [Some []] admits none while keeping attached services active
+    under [Keeper_masc_tools.Full]); [tool_deny] narrows that selection.
 
     [pull_requests_reader] is the server's GitHub reader as a refresh resolved
     it ({!Repository_pulls.resolved_reader}). While it cannot read,

@@ -10,6 +10,8 @@ type keeper_toml_error_kind =
       (** The file stem is not a Keeper name, so the file declares no Keeper. *)
   | Declaration_not_found of string
       (** The keeper name that has no [keepers/<name>.toml]. *)
+  | Unknown_allow_tool of string list
+      (** [keeper.tools.allow] entries no descriptor offers the model. *)
   | Unknown_deny_tool of string list
       (** [keeper.tools.deny] entries no descriptor offers the model. *)
 
@@ -21,6 +23,11 @@ type keeper_toml_load_error =
   }
 
 val keeper_toml_error_kind_to_string : keeper_toml_error_kind -> string
+
+val unknown_allow_tools : string list option -> string list
+(** The subset of a [keeper.tools.allow] list that names no model-visible
+    descriptor. Loading refuses a profile for which this is non-empty; a
+    later reader may assert on it, never warn. *)
 
 val unknown_deny_tools : string list -> string list
 (** The subset of a [keeper.tools.deny] list that names no model-visible

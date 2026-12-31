@@ -27,6 +27,10 @@ type t =
   ; native_posture : Runtime_native_tools.posture option
   ; skill_names : string list option
         (** [None] means all; [Some []] means the profile explicitly selects none. *)
+  ; tool_allow : string list option
+        (** Model-visible built-in tool names the profile admits; [None]
+            admits all, [Some []] admits none. Non-matching descriptors were
+            dropped from the capability surface. *)
   ; tool_deny : string list
         (** Model-visible built-in tool names the profile refuses; matching
             descriptors were dropped from the capability surface, so they are
@@ -99,6 +103,7 @@ module For_testing : sig
     skills_left_out:string list ->
     tool_delivery:tool_delivery ->
     native_posture:Runtime_native_tools.posture option ->
+    tool_allow:string list option ->
     tool_deny:string list ->
     skill_names:string list option ->
     current_task_id:string option ->
@@ -114,6 +119,7 @@ module For_testing : sig
     skills_left_out:string list ->
     tool_delivery:tool_delivery ->
     native_posture:Runtime_native_tools.posture option ->
+    tool_allow:string list option ->
     tool_deny:string list ->
     skill_names:string list option ->
     current_task_id:string option ->

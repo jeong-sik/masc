@@ -28,9 +28,14 @@ type t =
   | Always_allow
   | Tools_native
   | Tools_masc_enabled
+  | Tools_allow
+      (** Built-in tools this Keeper gets, by model-visible name. Absent
+          admits all model-visible descriptors; explicit [\[\]] admits none. *)
   | Tools_deny
       (** Built-in tools this Keeper does not get, by model-visible name. *)
   | Tools_attached_allow
+  | Tools_attached_loading
+      (** How attached-service schemas load on a turn ([deferred] | [eager]). *)
   | Skills_names
   | Voice_always_allow
   | Telemetry_feedback_enabled

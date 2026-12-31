@@ -1592,6 +1592,12 @@ let keeper_schema_fields ~doc ~is_create ~keeper_name_opt ~runtime ~group_kind ~
     | Tools_masc_enabled ->
       field key ~cat:Cat_sandbox_infra ~kind:Config_field_kind.Boolean
         ~default_value:(Val_bool true) ~description:"Expose MASC workspace tools to this Keeper"
+    | Tools_allow ->
+      field key ~cat:Cat_sandbox_infra ~kind:Config_field_kind.String_list
+        ~default_value:(Val_string_list [])
+        ~description:
+          "Model-visible built-in tool names allowed for this Keeper. Without this setting \
+           all built-in tools are included. An empty list includes none."
     | Tools_deny ->
       field key ~cat:Cat_sandbox_infra ~kind:Config_field_kind.String_list
         ~default_value:(Val_string_list [])
@@ -1602,6 +1608,14 @@ let keeper_schema_fields ~doc ~is_create ~keeper_name_opt ~runtime ~group_kind ~
         ~description:
           "Attached service tools this Keeper may use. Without this setting all available \
            service tools are included. An empty list includes none."
+    | Tools_attached_loading ->
+      field key ~cat:Cat_sandbox_infra
+        ~kind:(enum Keeper_types_profile.valid_attached_tool_loading_strings)
+        ~default_value:
+          (Val_string
+             (Keeper_types_profile.attached_tool_loading_to_string
+                Keeper_types_profile.Attached_deferred))
+        ~description:"How attached-service tool schemas load on a turn (deferred | eager)"
     | Skills_names ->
       field key ~cat:Cat_keepers_autonomy ~kind:Config_field_kind.String_list
         ~default_value:(Val_string_list [])

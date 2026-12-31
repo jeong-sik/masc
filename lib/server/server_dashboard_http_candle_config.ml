@@ -852,6 +852,7 @@ let validate_patched_toml ~target ~after_text ~target_path
            let key =
              match error.kind with
              | Profile_error key -> key
+             | Unknown_allow_tool _ -> Some Keeper_toml_key.Tools_allow
              | Unknown_deny_tool _ -> Some Keeper_toml_key.Tools_deny
              | Invalid_name -> Some Keeper_toml_key.Name
              | Read_error | Parse_error | Invalid_file_name | Declaration_not_found _ -> None

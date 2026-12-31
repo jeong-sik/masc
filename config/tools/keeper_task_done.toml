@@ -1,5 +1,6 @@
 name = "keeper_task_done"
 domain = "work"
+defer_loading = true
 description = """
 Submit your claimed task for verification with a result summary and trusted \
 evidence_refs. The task must be claimed by you. This does not make the task \

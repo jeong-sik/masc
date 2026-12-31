@@ -1,5 +1,6 @@
 name = "masc_board_post"
 domain = "board"
+defer_loading = true
 description = """
 Create a post on the MASC internal board. Pass either `body` or `content` (both \
 accepted — `body` wins if both present). `author` is auto-filled from the \

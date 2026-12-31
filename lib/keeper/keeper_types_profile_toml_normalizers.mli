@@ -22,6 +22,14 @@ val network_mode_of_string : string -> network_mode option
 val all_network_modes : network_mode list
 val valid_network_mode_strings : string list
 val default_network_mode_for_profile : sandbox_profile -> network_mode
+type attached_tool_loading =
+  Keeper_types_profile_defaults.attached_tool_loading =
+    Attached_deferred
+  | Attached_eager
+val attached_tool_loading_to_string : attached_tool_loading -> string
+val attached_tool_loading_of_string : string -> attached_tool_loading option
+val all_attached_tool_loadings : attached_tool_loading list
+val valid_attached_tool_loading_strings : string list
 type keeper_profile_defaults =
   Keeper_types_profile_defaults.keeper_profile_defaults = {
   id : Ids.Keeper_id.t option;
@@ -50,6 +58,9 @@ type keeper_profile_defaults =
   native_tool_posture : Runtime_native_tools.posture option;
   skill_names : string list option;
   attached_tool_allow : string list option;
+  attached_tool_loading :
+    Keeper_types_profile_defaults.attached_tool_loading option;
+  tool_allow : string list option;
   tool_deny : string list;
   mcp_servers : Runtime_external_mcp_server.t list;
   meter : bool option;

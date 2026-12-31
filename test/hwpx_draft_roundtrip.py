@@ -224,6 +224,13 @@ class DraftRoundtrip(unittest.TestCase):
             most = max(picture[color] for picture in held)
             self.assertEqual(most, area * 4, f"#{color.hex()} is not whole on any picture")
         self.assertEqual(told("wide-phone")["wider_than_screen_px"], 700 - 390)
+        self.assertNotIn("formulas", told("wide-phone"))
+        formulas = told("budget-laptop")["formulas"]
+        self.assertEqual((formulas["kept"], formulas["problem_count"]), (4, 2))
+        self.assertEqual(
+            [(one["table"], one["cell"], one.get("gives")) for one in formulas["problems"]],
+            [("틀린 수식", "B2", "6"), ("틀린 수식", "B3", None)],
+        )
 
     def check_workbook(self, path: Path) -> None:
         with zipfile.ZipFile(path) as book:

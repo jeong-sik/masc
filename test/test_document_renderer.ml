@@ -956,8 +956,8 @@ let test_page_export_formats () =
     Page_export_format.all
 ;;
 
-let look_tar ?(screens = 5) pictures =
-  let manifest = Printf.sprintf {|{"screens":%d,"wider_by":12}|} screens in
+let look_tar ?(screens = 5) ?(more = "") pictures =
+  let manifest = Printf.sprintf {|{"screens":%d,"wider_by":12%s}|} screens more in
   Document_renderer_tar.create_tar
     (("manifest.json", manifest)
      :: List.map (fun (n, bytes) -> Printf.sprintf "screen-%d.png" n, bytes) pictures)
@@ -967,7 +967,7 @@ let look_tar ?(screens = 5) pictures =
 let test_a_look_holds_the_screens_that_were_asked_for () =
   let numbers ~first tar =
     Document_renderer.validate_look_tar ~first tar
-    |> Result.map (fun { Document_renderer.pictures; screens; wider_by } ->
+    |> Result.map (fun { Document_renderer.pictures; screens; wider_by; formulas = _ } ->
       List.map fst pictures, screens, wider_by)
     |> Result.to_option
   in
@@ -989,6 +989,40 @@ let test_a_look_holds_the_screens_that_were_asked_for () =
     ];
   Alcotest.(check (list string)) "worker argv" [ "look"; "phone"; "3" ]
     (Document_renderer.worker_command (Look { screen = Phone; first = 3 }))
+;;
+
+let test_a_look_tells_of_the_formulas_of_the_page () =
+  let read more =
+    Document_renderer.validate_look_tar ~first:1
+      (look_tar ~screens:1 ~more [ 1, test_png_1x1 ])
+    |> Result.map (fun look -> look.Document_renderer.formulas)
+    |> Result.to_option
+  in
+  let check name expected actual = Alcotest.(check bool) name true (actual = expected) in
+  check "a page without formulas" (Some None) (read "");
+  check "one that does not hold, and a total that does not follow"
+    (Some
+       (Some
+          { Document_renderer.kept = 2
+          ; problem_count = 9
+          ; problems =
+              [ { Document_renderer.table = "예산"; cell = "B2"; written = Some "=2*3"; why = "다름"; gives = Some "6" }
+              ; { Document_renderer.table = "예산"; cell = "B9"; written = None; why = "그대로"; gives = None }
+              ]
+          }))
+    (read
+       {|,"formulas":{"kept":2,"problem_count":9,"problems":[{"table":"예산","cell":"B2","why":"다름","formula":"=2*3","gives":"6"},{"table":"예산","cell":"B9","why":"그대로"}]}|});
+  List.iter
+    (fun (name, more) -> check name None (read more))
+    [ "no count", {|,"formulas":{"kept":2,"problems":[]}|}
+    ; "a count below zero", {|,"formulas":{"kept":-1,"problem_count":0,"problems":[]}|}
+    ; "a problem without its cell",
+      {|,"formulas":{"kept":0,"problem_count":1,"problems":[{"table":"예산","why":"다름"}]}|}
+    ; "a formula that is no text",
+      {|,"formulas":{"kept":0,"problem_count":1,"problems":[{"table":"예산","cell":"B2","why":"다름","formula":6}]}|}
+    ; "more problems than it counted",
+      {|,"formulas":{"kept":0,"problem_count":0,"problems":[{"table":"예산","cell":"B2","why":"다름"}]}|}
+    ]
 ;;
 
 let losses_tar manifest =
@@ -1066,6 +1100,8 @@ let () =
             test_the_losses_of_a_workbook_are_read
         ; Alcotest.test_case "a look holds the screens that were asked for" `Quick
             test_a_look_holds_the_screens_that_were_asked_for
+        ; Alcotest.test_case "a look tells of the formulas of the page" `Quick
+            test_a_look_tells_of_the_formulas_of_the_page
         ] )
     ]
 ;;

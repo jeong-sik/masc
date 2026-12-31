@@ -130,6 +130,8 @@ class Look:
     screens: int
     # How far the page reaches past the right edge, in CSS pixels.
     wider_by: int
+    # Whether a cell of the page carries a formula for its Excel file.
+    has_formulas: bool
 
 
 def look(files: dict[str, str], workdir: str, screen: page_browser.Screen, first: int) -> Look:
@@ -147,4 +149,5 @@ def look(files: dict[str, str], workdir: str, screen: page_browser.Screen, first
             browser.run(GO_TO % (number - 1))
             browser.run(END_ENTRANCES)
             pictures.append((number, browser.screen_picture()))
-    return Look(tuple(pictures), screens, max(0, wider_by))
+        has_formulas = browser.run("document.querySelector('[data-masc-formula]') !== null") is True
+    return Look(tuple(pictures), screens, max(0, wider_by), has_formulas)

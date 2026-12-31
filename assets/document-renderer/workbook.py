@@ -34,6 +34,8 @@ WIDEST_PORTRAIT_SHEET = 95
 A4 = 9
 WHOLE_WIDTH_ON_ONE_PAGE = (1, 0)
 CHART_SIZE = {"width": 640, "height": 360}
+# The answer to the author of a page holds this many, and says how many there are.
+MOST_PROBLEMS_TOLD = 20
 NOTE_LOOK = {"author": "masc", "font_name": FONT, "font_size": 9, "width": 320, "height": 120}
 
 NUMBER = re.compile(r"(?P<sign>[-+]?)(?P<whole>0|[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d*)(?:\.(?P<part>\d+))?(?P<percent>%?)")
@@ -216,6 +218,70 @@ def read_formulas(sheet: Sheet, values: list[list[Value]]) -> dict[sheet_formula
     return found | {
         place: result for place, result in settled.items()
         if place in named or isinstance(result, sheet_formula.Kept)
+    }
+
+
+@dataclass(frozen=True, slots=True)
+class Problem:
+    """A cell that does not follow the others in the exported workbook."""
+
+    sheet: str
+    cell: str
+    why: str
+    source: str | None = None
+    gives: Decimal | None = None
+
+
+def fixed_totals(
+    sheet: Sheet, values: list[list[Value]], formulas: dict[sheet_formula.Place, sheet_formula.Kept | sheet_formula.Refused]
+) -> list[sheet_formula.Place]:
+    """The numbers of the first total row that stay as they are under a column with formulas."""
+    row = sheet.body.stop
+    if sheet.foot == 0:
+        return []
+    return [
+        (row, column) for column, value in enumerate(values[row])
+        if isinstance(value, Number) and (row, column) not in formulas
+        and any(isinstance(formulas.get((above, column)), sheet_formula.Kept) for above in sheet.body)
+    ]
+
+
+def check_formulas(sheets: list[Sheet]) -> tuple[int, list[Problem]]:
+    """How many formulas the workbook of these tables holds, and every cell that is left without one."""
+    used: set[str] = set()
+    kept = 0
+    problems: list[Problem] = []
+    for index, sheet in enumerate(sheets, start=1):
+        name = sheet_name(sheet.name, index, used)
+        values = read_cells(sheet)
+        formulas = read_formulas(sheet, values)
+        kept += sum(isinstance(formula, sheet_formula.Kept) for formula in formulas.values())
+        for row, column, source in sheet.formulas:
+            match formulas[row, column]:
+                case sheet_formula.Refused(why, gives):
+                    cell = sheet_formula.address(sheet_formula.Cell(row, column))
+                    problems.append(Problem(name, cell, why, sheet_formula.quoted(source), gives))
+                case sheet_formula.Kept():
+                    pass
+        problems += [
+            Problem(name, sheet_formula.address(sheet_formula.Cell(*place)), "위의 수식이 바뀌어도 이 합계는 그대로입니다")
+            for place in fixed_totals(sheet, values, formulas)
+        ]
+    return kept, problems
+
+
+def told(kept: int, problems: list[Problem]) -> dict[str, object]:
+    def one(problem: Problem) -> dict[str, str]:
+        said = {"table": problem.sheet, "cell": problem.cell, "why": problem.why}
+        if problem.source is not None:
+            said["formula"] = problem.source
+        if problem.gives is not None:
+            said["gives"] = f"{problem.gives:,f}"
+        return said
+
+    return {
+        "kept": kept, "problem_count": len(problems),
+        "problems": [one(problem) for problem in problems[:MOST_PROBLEMS_TOLD]],
     }
 
 

@@ -391,6 +391,23 @@ let refused_look = function
       ("The document renderer did not draw the page: "
        ^ Yojson.Safe.to_string (Document_renderer.unavailable_to_json reason))
 
+let formulas_to_json { Document_renderer.kept; problem_count; problems } =
+  let problem { Document_renderer.table; cell; written; why; gives } =
+    let if_any name = function
+      | None -> []
+      | Some text -> [ name, `String text ]
+    in
+    `Assoc
+      ([ "table", `String table; "cell", `String cell; "why", `String why ]
+       @ if_any "formula" written
+       @ if_any "gives" gives)
+  in
+  `Assoc
+    [ "kept", `Int kept
+    ; "problem_count", `Int problem_count
+    ; "problems", `List (List.map problem problems)
+    ]
+
 let look ?renderer ~base_path ~keeper ~start_time ~artifact_id ~revision ~screen ~first () =
   match
     Systhread_host.run ~label:__FUNCTION__ (fun () ->
@@ -417,20 +434,23 @@ let look ?renderer ~base_path ~keeper ~start_time ~artifact_id ~revision ~screen
          ()
      with
      | Error error -> refused_look error
-     | Ok { Document_renderer.pictures = []; screens; wider_by = _ } ->
+     | Ok { Document_renderer.pictures = []; screens; wider_by = _; formulas = _ } ->
        fail Tool_result.Policy_rejection
          (Printf.sprintf "On a %s the page has %d screens, so it has no screen %d."
             (Document_renderer.screen_to_string screen) screens first)
-     | Ok { Document_renderer.pictures; screens; wider_by } ->
+     | Ok { Document_renderer.pictures; screens; wider_by; formulas } ->
        let data =
          `Assoc
-           [ "artifact_id", `String artifact_id
-           ; "revision", `Int revision
-           ; "screen", `String (Document_renderer.screen_to_string screen)
-           ; "shown", `List (List.map (fun (number, _) -> `Int number) pictures)
-           ; "screens", `Int screens
-           ; "wider_than_screen_px", `Int wider_by
-           ]
+           ([ "artifact_id", `String artifact_id
+            ; "revision", `Int revision
+            ; "screen", `String (Document_renderer.screen_to_string screen)
+            ; "shown", `List (List.map (fun (number, _) -> `Int number) pictures)
+            ; "screens", `Int screens
+            ; "wider_than_screen_px", `Int wider_by
+            ]
+            @ (match formulas with
+               | None -> []
+               | Some formulas -> [ "formulas", formulas_to_json formulas ]))
        in
        let picture (_, png) =
          Llm_provider.Types.image_block ~media_type:"image/png"

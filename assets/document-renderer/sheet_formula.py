@@ -433,7 +433,9 @@ def outside(term: Term, held: Mapping[Place, Content]) -> str | None:
 
 def in_order(needs: dict[Place, set[Place]]) -> tuple[list[Place], set[Place]]:
     """The formulas in the order they are worked out, and those that lead back to themselves."""
-    circular: set[Place] = set()
+    # A running sum that takes in its own row would cost a new order for each of its rows.
+    circular = {place for place, named in needs.items() if place in named}
+    needs = {place: named - circular for place, named in needs.items() if place not in circular}
     while True:
         try:
             return list(TopologicalSorter(needs).static_order()), circular
@@ -471,7 +473,8 @@ def settle(terms: Mapping[Place, Term], held: Mapping[Place, Content]) -> dict[P
             # The next formula takes the value whole: a third three times is one.
             whole = number(ready[place], now)
             value = exact(whole)
-            same = isinstance(shown, Decimal) and value.quantize(shown, ROUND_HALF_UP) == shown
+            # Excel shows a small number below zero as -0, which is not the 0 of the page.
+            same = isinstance(shown, Decimal) and value.quantize(shown, ROUND_HALF_UP).compare_total(shown) == 0
         except Unworkable as problem:
             found[place] = Refused(str(problem))
         except DecimalException:

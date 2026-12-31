@@ -351,7 +351,10 @@ let test_a_keeper_looks_at_its_page () =
   let answer ~first =
     let shown = List.filter (fun n -> n <= screens) [ first; first + 1 ] in
     Document_renderer_tar.create_tar
-      (("manifest.json", Printf.sprintf {|{"screens":%d,"wider_by":40}|} screens)
+      (("manifest.json",
+        Printf.sprintf
+          {|{"screens":%d,"wider_by":40,"formulas":{"kept":3,"problem_count":2,"problems":[{"table":"예산","cell":"B2","why":"다름","formula":"=2*3","gives":"6"},{"table":"예산","cell":"B9","why":"그대로"}]}}|}
+          screens)
        :: List.map (fun n -> Printf.sprintf "screen-%d.png" n, png) shown)
     |> require
   in
@@ -390,6 +393,19 @@ let test_a_keeper_looks_at_its_page () =
   Alcotest.(check int) "how many screens the page has" screens (member "screens" data |> int_of);
   Alcotest.(check int) "how far it reaches past the edge" 40
     (member "wider_than_screen_px" data |> int_of);
+  Alcotest.(check bool) "what becomes of its formulas" true
+    (Yojson.Safe.equal (member "formulas" data)
+       (`Assoc
+          [ "kept", `Int 3
+          ; "problem_count", `Int 2
+          ; ( "problems"
+            , `List
+                [ `Assoc
+                    [ "table", `String "예산"; "cell", `String "B2"; "why", `String "다름"
+                    ; "formula", `String "=2*3"; "gives", `String "6" ]
+                ; `Assoc [ "table", `String "예산"; "cell", `String "B9"; "why", `String "그대로" ]
+                ] )
+          ]));
   Alcotest.(check string) "the numbers of the pictures" "[5,6]"
     (member "shown" data |> Yojson.Safe.to_string);
   let pictures =

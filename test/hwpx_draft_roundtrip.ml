@@ -229,9 +229,8 @@ let export_page_that_ends_with_a_table ~base_path ~save =
   save "ended.md" (reopened ~base_path ~format:Document_format.Docx bytes)
 
 (* A budget whose amounts follow its counts, beside two formulas that do not hold. *)
-let export_page_with_formulas ~base_path ~save =
-  let page =
-    {|<!doctype html><html lang="ko"><body><h1>예산</h1>
+let page_with_formulas =
+  {|<!doctype html><html lang="ko"><body><h1>예산</h1>
 <table><caption>워크숍</caption><tr><th>항목</th><th>금액</th><th>수량</th><th>단가</th></tr>
 <tr><td>버스</td><td data-masc-formula="=C2*D2">900,000</td><td>2</td><td>450,000</td></tr>
 <tr><td>점심</td><td data-masc-formula="=C3*D3">288,000</td><td>24</td><td>12,000</td></tr>
@@ -240,9 +239,10 @@ let export_page_with_formulas ~base_path ~save =
 <table><caption>틀린 수식</caption><tr><th>무엇</th><th>값</th></tr>
 <tr><td>다른 값</td><td data-masc-formula="=2*3">7</td></tr>
 <tr><td>링크</td><td data-masc-formula='=HYPERLINK("https://example.org","1")'>1</td></tr></table></body></html>|}
-  in
+
+let export_page_with_formulas ~base_path ~save =
   save "budget.xlsx"
-    (export_page ~base_path ~name:"page with formulas" page
+    (export_page ~base_path ~name:"page with formulas" page_with_formulas
        (Page_export_format.Document Export_format.Xlsx))
 
 (* What a Keeper sees of a page it published. *)
@@ -342,6 +342,7 @@ main section { scroll-snap-align: start } .cards { margin-top: 500px; grid-auto-
 <section style="background: #330000"></section><section style="background: #440000"></section><section style="background: #550000"></section>
 <section style="background: #660000"></section></main><main class="slides"><section style="background: #001100"></section>
 <section style="background: #002200"></section><section style="background: #003300"></section></main></body></html>|};
+  look ~base_path ~save ~name:"budget" ~screens:[ "laptop" ] page_with_formulas;
   look ~base_path ~save ~name:"wide" ~screens:[ "phone" ]
     {|<!doctype html><html lang="ko" data-masc-foundation="off"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"></head>

@@ -785,6 +785,19 @@ def handle_page_export(fmt: str, payload: bytes) -> None:
         emit_export(fmt, "export" + PAGE_EXPORT_EXT[fmt], out_path)
 
 
+def told_formulas(files: dict[str, str], workdir: str) -> dict[str, object]:
+    """What the Excel file of the page makes of its formulas, read from the tables that go into it."""
+    import page_blocks
+    import page_export
+    import workbook
+
+    # The browser that took the pictures left its profile in [workdir].
+    apart = os.path.join(workdir, "tables")
+    os.mkdir(apart)
+    page, _ = page_export.readable_page(files, apart)
+    return workbook.told(*workbook.check_formulas(page_blocks.tables(pandoc_tree(page, PAGE_READER, apart))))
+
+
 def handle_look(screen: str, first: str, payload: bytes) -> None:
     import page_look
     from page_browser import PageError
@@ -803,9 +816,11 @@ def handle_look(screen: str, first: str, payload: bytes) -> None:
             fail_refusal("corrupt", "look input tar missing page.html")
         try:
             seen = page_look.look(files, workdir, page_look.SCREENS[screen], int(first))
+            manifest: dict[str, object] = {"screens": seen.screens, "wider_by": seen.wider_by}
+            if seen.has_formulas:
+                manifest["formulas"] = told_formulas(files, workdir)
         except (PageError, ValueError) as exc:
             fail_refusal("corrupt", str(exc))
-        manifest = {"screens": seen.screens, "wider_by": seen.wider_by}
         emit_tar([
             ("manifest.json", json.dumps(manifest).encode("utf-8")),
             *((f"screen-{number}.png", picture) for number, picture in seen.pictures),

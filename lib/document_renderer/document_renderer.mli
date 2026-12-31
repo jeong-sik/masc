@@ -198,6 +198,22 @@ val validate_page_export_tar :
 (** {!validate_export_tar} for a worker [export-page <fmt>] archive. HTML and
     Markdown are checked to be UTF-8. *)
 
+type formula_problem =
+  { table : string  (** The name of its sheet. *)
+  ; cell : string  (** Its address there, such as [B2]. *)
+  ; written : string option
+    (** The formula that stays out. [None] for a total that holds none and
+        would not follow the formulas above it. *)
+  ; why : string
+  ; gives : string option  (** What the formula gives, when it gives another number. *)
+  }
+
+type formulas =
+  { kept : int  (** How many formulas the Excel file of the page holds. *)
+  ; problem_count : int
+  ; problems : formula_problem list  (** The first of them. *)
+  }
+
 type look =
   { pictures : (int * string) list
     (** PNG bytes of one screen after another, each with its number. Empty when
@@ -205,6 +221,8 @@ type look =
   ; screens : int  (** How many screens the whole page takes. *)
   ; wider_by : int
     (** How far the page reaches past the right edge, in CSS pixels. *)
+  ; formulas : formulas option
+    (** [None] when no cell of the page carries [data-masc-formula]. *)
   }
 
 val validate_look_tar : first:int -> string -> (look, unavailable) result

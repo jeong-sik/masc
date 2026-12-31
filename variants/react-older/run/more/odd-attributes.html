@@ -1,0 +1,26 @@
+<style>
+  * { box-sizing: border-box; margin: 0 }
+  body { font: 16px/1.5 "Noto Sans KR", sans-serif; color: #2b1a10; background: #faf3e6 }
+  main { display: grid; gap: 14px; padding: 20px }
+  img { width: 100%; height: 120px; object-fit: cover }
+</style>
+<main>
+  <h1 translate="no">주문서</h1>
+  <button type="button" popovertarget="more" popovertargetaction="show">더 보기</button>
+  <div id="more" popover>오늘은 여섯 시까지 열어요</div>
+  <section inert aria-hidden="true"><button type="button">지난 주문</button></section>
+  <details name="ask" open><summary>몇 시에 여나요?</summary><p>아침 여덟 시에 열어요.</p></details>
+  <details name="ask"><summary>맡아 두나요?</summary><p>오후 두 시까지 맡아 둬요.</p></details>
+  <form>
+    <fieldset disabled><legend>받는 때</legend><label><input type="radio" name="when" value="am" checked>아침</label><label><input type="radio" name="when" value="pm">저녁</label></fieldset>
+    <label>전화번호 <input type="tel" inputmode="tel" enterkeyhint="next" autocomplete="tel" autocapitalize="off" spellcheck="false" maxlength="13" placeholder="010-0000-0000" required></label>
+    <label>남길 말 <textarea rows="3" minlength="2">문 앞에 두세요</textarea></label>
+    <label>지역 <select><option value="a" selected>서울</option><option value="b">부산</option></select></label>
+    <label>단맛 <input type="range" min="0" max="10" step="1" value="3"></label>
+    <progress max="10" value="4">40%</progress> <meter min="0" max="10" value="6">60%</meter> <output for="x">3개</output>
+  </form>
+  <table><caption>오늘 굽는 빵</caption><thead><tr><th scope="col">빵</th><th scope="col">몇 시</th></tr></thead><tbody><tr><td>식빵</td><td rowspan="2">여덟 시</td></tr><tr><td>바게트</td></tr></tbody></table>
+  <svg viewBox="0 0 24 24" width="48" height="48" fill="none" stroke="#b06c34" stroke-width="2" stroke-linecap="round" role="img" aria-label="시계"><defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="24" y2="24"><stop offset="0" stop-color="#b06c34"/><stop offset="1" stop-color="#2b1a10" stop-opacity=".5"/></linearGradient></defs><circle cx="12" cy="12" r="9" stroke="url(#g)"/><path d="M12 7v5l3 2" fill-rule="evenodd" clip-rule="evenodd"/></svg>
+  <a href="#order" target="_blank" rel="noopener" download="order.txt" hreflang="ko">주문서 받기</a>
+  <time datetime="2027-01-01">1월 1일</time> <data value="3">셋</data> <abbr title="Sourdough">사워도</abbr> <bdi dir="auto">빵</bdi> <kbd>Enter</kbd>
+</main>

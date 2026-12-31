@@ -383,6 +383,96 @@ let test_binary_previews_are_utf8_without_changing_stored_bytes () =
         references))
       payloads)
 
+let find_sub ~needle haystack =
+  let nlen = String.length needle in
+  let hlen = String.length haystack in
+  let rec loop i =
+    if i + nlen > hlen then None
+    else if String.sub haystack i nlen = needle then Some i
+    else loop (i + 1)
+  in
+  loop 0
+
+let parse_head_tail_omitted preview =
+  let prefix = " ... [" in
+  let suffix = " bytes omitted] ... " in
+  match find_sub ~needle:prefix preview with
+  | None -> Alcotest.failf "missing head+tail separator in %S" preview
+  | Some p_idx ->
+    let digits_start = p_idx + String.length prefix in
+    match find_sub ~needle:suffix preview with
+    | None -> Alcotest.failf "missing omitted suffix in %S" preview
+    | Some s_idx ->
+      let omitted =
+        int_of_string (String.sub preview digits_start (s_idx - digits_start))
+      in
+      let head_bytes = p_idx in
+      let tail_start = s_idx + String.length suffix in
+      let tail_bytes = String.length preview - tail_start in
+      head_bytes, omitted, tail_bytes
+
+let test_head_tail_preview_preserves_utf8_boundaries_and_exact_omitted_count () =
+  with_temp_dir (fun dir ->
+    let store = B.create ~base_path:dir in
+    let korean_head = "HEAD:한글시작 " in
+    let korean_tail = " ERROR: 마지막 오류" in
+    let korean_with_markers =
+      korean_head ^ String.concat "" (List.init 2_000 (fun _ -> "한")) ^ korean_tail
+    in
+    let korean_uniform = String.concat "" (List.init 2_000 (fun _ -> "가")) in
+    let emoji_uniform = String.concat "" (List.init 1_500 (fun _ -> "🙂")) in
+    let payloads =
+      [ "korean with head/tail markers", korean_with_markers, Some (korean_head, korean_tail)
+      ; "uniform 3-byte Korean", korean_uniform, None
+      ; "uniform 4-byte emoji", emoji_uniform, None
+      ]
+    in
+    List.iter (fun (label, payload, markers) ->
+      with_temp_dir (fun file_ingest_base ->
+        let file_store = B.create ~base_path:file_ingest_base in
+        let path = Filename.concat dir "utf8-input.txt" in
+        Out_channel.with_open_bin path (fun channel -> output_string channel payload);
+        let references =
+          [ store, (B.put store ~bytes:payload ~mime:"text/plain" |> stored_ref_exn)
+          ; store, B.put_durable store ~bytes:payload ~mime:"text/plain"
+          ; file_store, B.put_file_durable file_store ~path ~mime:"text/plain"
+          ]
+        in
+        let _, first = List.hd references in
+        List.iter (fun (s, (reference : O.artifact_ref)) ->
+          Alcotest.(check bool) (label ^ ": preview is valid UTF-8") true
+            (String.is_valid_utf_8 reference.preview);
+          Alcotest.(check bool) (label ^ ": preview keeps byte ceiling") true
+            (String.length reference.preview <= B.preview_max);
+          Alcotest.(check bool) (label ^ ": no mid-codepoint replacement '?'") false
+            (String.contains reference.preview '?');
+          let head_bytes, omitted, tail_bytes = parse_head_tail_omitted reference.preview in
+          Alcotest.(check int) (label ^ ": head + omitted + tail = total_bytes")
+            (String.length payload) (head_bytes + omitted + tail_bytes);
+          Alcotest.(check string) (label ^ ": file and memory previews agree")
+            first.preview reference.preview;
+          Alcotest.(check (option string)) (label ^ ": stored bytes remain exact")
+            (Some payload) (fetch_ok s ~sha256:reference.sha256);
+          match markers with
+          | None -> ()
+          | Some (expected_head, expected_tail) ->
+            Alcotest.(check bool) (label ^ ": head preserved") true
+              (String.starts_with ~prefix:expected_head reference.preview);
+            Alcotest.(check bool) (label ^ ": trailing error preserved") true
+              (String.ends_with ~suffix:expected_tail reference.preview))
+          references))
+      payloads)
+
+let test_head_tail_preview_omitted_count_exact_across_digit_boundary () =
+  let payload = String.make (B.preview_max + 974) 'a' in
+  let preview = B.make_preview payload in
+  Alcotest.(check bool) "preview keeps byte ceiling" true
+    (String.length preview <= B.preview_max);
+  let head_bytes, omitted, tail_bytes = parse_head_tail_omitted preview in
+  Alcotest.(check int) "omitted count matches exact bytes dropped across 999->1000 boundary"
+    (String.length payload) (head_bytes + omitted + tail_bytes);
+  Alcotest.(check int) "exact 4-digit omitted count" 1004 omitted
+
 let test_put_then_fetch_bounded_ranges () =
   with_temp_dir (fun dir ->
       let store = B.create ~base_path:dir in
@@ -2963,6 +3053,12 @@ let () =
             test_head_preview_is_cut_at_its_bound_and_sanitized;
           Alcotest.test_case "binary previews preserve UTF-8 and stored bytes" `Quick
             test_binary_previews_are_utf8_without_changing_stored_bytes;
+          Alcotest.test_case "head+tail preview preserves UTF-8 boundaries and exact omitted count"
+            `Quick
+            test_head_tail_preview_preserves_utf8_boundaries_and_exact_omitted_count;
+          Alcotest.test_case "head+tail preview omitted count stays exact across digit boundary"
+            `Quick
+            test_head_tail_preview_omitted_count_exact_across_digit_boundary;
           Alcotest.test_case "put then fetch bounded ranges" `Quick
             test_put_then_fetch_bounded_ranges;
           Alcotest.test_case "changed range snapshot revalidates digest" `Quick

@@ -569,6 +569,109 @@ let test_file_change_evidence_crosses_handler_and_hook_on_exact_invocation () =
        | Error (Masc.Keeper_tool_call_log.Index_unavailable detail) ->
          Alcotest.failf "tool-call read index unavailable: %s" detail)
 
+let test_patch_edit_projects_inline_with_manifest_reference () =
+  setup @@ fun ~config ~meta ~playground ~publication_recovery ->
+  let path = Filename.concat playground "projected-edit.ml" in
+  Fs_compat.save_file path "let x = 1\nlet y = 2\n";
+  let descriptor =
+    match Keeper_tool_descriptor.find_id "agent.edit_file" with
+    | Some descriptor -> descriptor
+    | None -> Alcotest.fail "agent.edit_file descriptor is absent"
+  in
+  let handler =
+    Masc.Keeper_tools_agent_core_handler.make_keeper_tool_handler
+      ~principal:None
+      ~release_post:(fun _ ~draft:_ -> Ok ())
+      ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
+      ~name:descriptor.internal_name
+      ~descriptor
+      ~model_name:descriptor.public_name
+      ~input_schema:descriptor.input_schema
+      ~config
+      ~meta
+      ~publication_recovery
+      ~ctx_snapshot:
+        (Masc.Keeper_context_runtime.create ~eio:false ~system_prompt:"test")
+      ~keeper_turn_id:(fun () -> None)
+      ()
+  in
+  let input =
+    `Assoc
+      [ "file_path", `String "projected-edit.ml"
+      ; "old_string", `String "let x = 1"
+      ; "new_string", `String "let x = 99"
+      ]
+  in
+  let result = handler input in
+  let base_path = config.Workspace.base_path in
+  let content =
+    match Masc.Tool_bridge.to_agent_core_typed_result ~base_path result with
+    | Ok output -> output.content
+    | Error error ->
+      Alcotest.failf "projected edit unexpectedly failed: %s" error.message
+  in
+  Alcotest.(check bool)
+    "projected host edit stays inline instead of bare manifest marker"
+    false
+    (Tool_output.is_marker content);
+  let envelope_json = Yojson.Safe.from_string content in
+  match Tool_output.artifact_result_envelope_of_json envelope_json with
+  | Tool_output.Not_artifact_result_envelope ->
+    Alcotest.fail "projected edit did not use canonical inline result envelope"
+  | Tool_output.Invalid_artifact_result_envelope { detail; _ } ->
+    Alcotest.failf "invalid edit result envelope: %s" detail
+  | Tool_output.Decoded_artifact_result_envelope
+      { structured_content; artifact_manifest; content = inline_content } ->
+    Alcotest.(check (option string))
+      "completed edit envelope carries no duplicate message"
+      None
+      inline_content;
+    Alcotest.(check bool) "ok=true inline" true
+      (Json.member "ok" structured_content |> Json.to_bool);
+    Alcotest.(check bool) "changed=true inline" true
+      (Json.member "changed" structured_content |> Json.to_bool);
+    Alcotest.(check int) "occurrences=1 inline" 1
+      (Json.member "occurrences" structured_content |> Json.to_int);
+    Alcotest.(check string) "manifest mime" Tool_output.artifact_manifest_mime
+      artifact_manifest.Tool_output.mime;
+    let store = Tool_blob_store.create ~base_path in
+    let manifest_raw =
+      match Tool_blob_store.fetch store ~sha256:artifact_manifest.Tool_output.sha256 with
+      | Ok (Some bytes) -> bytes
+      | Ok None -> Alcotest.fail "edit artifact manifest blob is absent"
+      | Error error -> Alcotest.fail (Tool_blob_store.fetch_error_to_string error)
+    in
+    (match Tool_output.artifact_manifest_of_json (Yojson.Safe.from_string manifest_raw) with
+     | Tool_output.Decoded_artifact_manifest { artifact_refs; _ } ->
+       Alcotest.(check int) "manifest owns before and after snapshots" 2
+         (List.length artifact_refs)
+     | Tool_output.Not_artifact_manifest ->
+       Alcotest.fail "stored manifest lacks canonical schema"
+     | Tool_output.Invalid_artifact_manifest { detail } ->
+       Alcotest.failf "stored manifest invalid: %s" detail);
+    let tight_ceiling =
+      Tool_output.Inline_up_to { maximum_bytes = String.length content - 1 }
+    in
+    match
+      Masc.Tool_bridge.to_agent_core_typed_result
+        ~base_path
+        ~model_projection:tight_ceiling
+        result
+    with
+    | Error error ->
+      Alcotest.failf "over-ceiling edit fallback failed: %s" error.message
+    | Ok fallback_output ->
+      (match Tool_output.decode_from_agent_core fallback_output.content with
+       | Tool_output.Decoded reference ->
+         Alcotest.(check string)
+           "over-ceiling fallback preserves exact manifest identity"
+           (Agent_core_sha256.to_hex artifact_manifest.Tool_output.sha256)
+           (Agent_core_sha256.to_hex reference.Tool_output.sha256)
+       | Tool_output.Not_marker ->
+         Alcotest.fail "over-ceiling edit envelope escaped its ceiling"
+       | Tool_output.Invalid_marker { detail } ->
+         Alcotest.failf "invalid fallback marker: %s" detail)
+
 let test_patch_no_match_errors () =
   setup @@ fun ~config ~meta ~playground ~publication_recovery ->
   let path = Filename.concat playground "src.ml" in
@@ -1906,6 +2009,9 @@ let () =
           Alcotest.test_case "exact invocation carries evidence through handler and hook"
             `Quick
             test_file_change_evidence_crosses_handler_and_hook_on_exact_invocation;
+          Alcotest.test_case "patch edit projects inline confirmation beside manifest reference"
+            `Quick
+            test_patch_edit_projects_inline_with_manifest_reference;
           Alcotest.test_case "no match returns error" `Quick
             test_patch_no_match_errors;
           Alcotest.test_case "multi match without replace_all rejected"

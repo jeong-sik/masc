@@ -123,6 +123,20 @@ let test_the_board_read_declares_it_and_execute_does_not () =
     (List.exists (String.equal "Execute") model_names)
 ;;
 
+let test_keeper_artifact_read_declares_same_turn_pointer () =
+  check
+    (option same_turn_result)
+    "keeper_artifact_read"
+    (Some Tool_definition_toml.Repeat_sent_as_pointer)
+    (Tool_same_turn_result_declarations.declared "keeper_artifact_read");
+  let model_names = Keeper_tool_descriptor.same_turn_result_pointer_model_names () in
+  check
+    bool
+    "the request assembly is asked about keeper_artifact_read"
+    true
+    (List.exists (String.equal "keeper_artifact_read") model_names)
+;;
+
 let () =
   run
     "tool same-turn result declarations"
@@ -146,6 +160,10 @@ let () =
             "the board read declares it and Execute does not"
             `Quick
             test_the_board_read_declares_it_and_execute_does_not
+        ; test_case
+            "keeper_artifact_read declares same-turn pointer"
+            `Quick
+            test_keeper_artifact_read_declares_same_turn_pointer
         ] )
     ]
 ;;

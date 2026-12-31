@@ -14,7 +14,18 @@ let rec file_write_attempt_to_execution ~config = function
       let result = Tool_result.make_ok ~tool_name:"tool_write_file"
         ~start_time:(Tool_timing.start ()) ~data:payload () in
       Option.iter (fun hook -> hook ()) (Eio.Fiber.get before_result_manifest_key);
-      match Tool_bridge.attach_artifact_manifest ~base_path:config.Workspace.base_path result with
+      (* A patch edit carries compact confirmation fields beside its empty-preview
+         before/after snapshot references. Keep that structured confirmation
+         inline beside the durable manifest reference so the model reads [ok],
+         [changed], [occurrences] and [bytes_written] without an extra
+         [keeper_artifact_read] round trip; results over the lane ceiling still
+         fall back to the manifest marker. *)
+      match
+        Tool_bridge.attach_artifact_manifest
+          ~projection:Tool_output.Inline_with_reference
+          ~base_path:config.Workspace.base_path
+          result
+      with
       | Ok result -> Keeper_tool_execution.of_tool_result result
       | Error error ->
         Log.Keeper.error "applied filesystem change result manifest unavailable: %s" error.message;

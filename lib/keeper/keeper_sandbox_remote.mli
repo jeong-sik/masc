@@ -648,7 +648,7 @@ val dispatch_overhead_sec : t -> float
     endpoint: the time to connect and the shim's bounded drain grace. For an
     OpenSSH endpoint the first is what a connection has to open, five seconds
     more than its connect timeout, since any request may be the one that opens
-    it. *)
+    it. A Firecracker pool also gets the time its guest takes to boot. *)
 
 val runner :
   ?purpose:dispatch_purpose ->

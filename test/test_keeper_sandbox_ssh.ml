@@ -1515,6 +1515,72 @@ let test_lane_status_lists_endpoints_with_their_notes () =
 (* The managed pool is declared without a note. A Keeper that lives on another
    machine still sees which name starts a VM, and that name is one its call
    can give. *)
+let remote_ssh_meta name =
+  match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String name ]) with
+  | Error detail -> fail detail
+  | Ok meta ->
+    { meta with
+      Keeper_meta_contract.sandbox_profile = Keeper_types_profile_sandbox.Remote_ssh
+    }
+;;
+
+(* The result of a call says which network it had. A guest of the pool has
+   none, whatever the Keeper's own setting is. *)
+let test_a_call_in_a_vm_reports_no_network () =
+  with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "false" @@ fun () ->
+  with_eio @@ fun ~clock:_ ->
+  let base_path = call_endpoint_fixture () in
+  let meta =
+    { (remote_ssh_meta "keeper-a") with
+      Keeper_meta_contract.network_mode = Keeper_types_profile_sandbox.Network_inherit
+    }
+  in
+  let reported (endpoint : Exec_ssh_endpoint.t) =
+    Ssh_stand_in.save_keys ~base_path endpoint;
+    match
+      Keeper_tool_execute_route.resolve ~factory:None ~base_path ~meta
+        ~endpoint:(Some endpoint) ~cwd:endpoint.remote_root
+        ~intent:Keeper_tool_execute_typed_input.Auto ~timeout_sec:2.0
+        ~on_receipt:(fun _ -> ())
+    with
+    | Error error -> fail error.message
+    | Ok route -> Yojson.Safe.Util.(member "network_mode" (`Assoc route.conditions) |> to_string)
+  in
+  check string "an account has the network of its machine" "inherit" (reported endpoint);
+  check string "a VM has none" "none"
+    (reported
+       { endpoint with
+         name = "vm-pool"
+       ; remote_root = "/masc-work"
+       ; channel = Exec_ssh_endpoint.Firecracker_pool { default_for_new_keepers = false }
+       })
+;;
+
+(* A Keeper is marked blocked when its own machine did not take a request. One
+   it named for a single call may fail while every other call still runs. *)
+let test_only_its_own_machine_blocks_a_keeper () =
+  with_eio @@ fun ~clock:_ ->
+  let config = Workspace.default_config (call_endpoint_fixture ()) in
+  let base_path = config.base_path in
+  let ssh_bin, _ = make_stub ~dir:base_path ~mode:"connection-lost" in
+  let failed_on endpoint =
+    let _, runner = runner_of ~keeper_name:"keeper-a" ~endpoint ~base_path ~ssh_bin in
+    let status, _, _ = run_request runner () in
+    check status_testable "the request failed" (Unix.WEXITED 1) status;
+    (match Keeper_sandbox_remote.lane_standing ~base_path ~keeper_name:"keeper-a" with
+     | Some (Keeper_sandbox_remote.Lane_failed { endpoint = failed; _ }) ->
+       check string "on this machine" endpoint.Exec_ssh_endpoint.name failed
+     | Some (Keeper_sandbox_remote.Lane_answering _) | None -> fail "no failure was kept");
+    Option.is_some
+      (Keeper_status_bridge.sandbox_lane_blocker_observation config (remote_ssh_meta "keeper-a"))
+  in
+  check bool "another machine leaves it working" false
+    (failed_on { endpoint with name = "mac-builder" });
+  check bool "its own machine blocks it" true (failed_on endpoint);
+  save (Filename.concat base_path ".masc/config/keepers/keeper-a.toml") "[keeper\n";
+  check bool "a declaration that does not read hides no failure" true (failed_on endpoint)
+;;
+
 let test_lane_status_tells_a_vm_from_an_account () =
   with_eio @@ fun ~clock:_ ->
   let base_path = call_endpoint_fixture () in
@@ -1523,14 +1589,7 @@ let test_lane_status_tells_a_vm_from_an_account () =
     (In_channel.with_open_bin runtime In_channel.input_all
      ^ "\n[exec.ssh.endpoints.vm-pool]\nhost = \"127.0.0.1\"\nuser = \"masc-pool\"\n\
         remote_root = \"/masc-work\"\nworkspace_pool = \"firecracker\"\n");
-  let meta =
-    match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String "keeper-a" ]) with
-    | Error detail -> fail detail
-    | Ok meta ->
-      { meta with
-        Keeper_meta_contract.sandbox_profile = Keeper_types_profile_sandbox.Remote_ssh
-      }
-  in
+  let meta = remote_ssh_meta "keeper-a" in
   let kinds =
     Keeper_tool_lane_status.handle ~config:(Workspace.default_config base_path) ~meta
       ~args:(`Assoc [])
@@ -1796,6 +1855,10 @@ let () =
               test_lane_status_lists_endpoints_with_their_notes
           ; test_case "lane status tells a VM from an account" `Quick
               test_lane_status_tells_a_vm_from_an_account
+          ; test_case "a call in a VM reports no network" `Quick
+              test_a_call_in_a_vm_reports_no_network
+          ; test_case "only its own machine blocks a Keeper" `Quick
+              test_only_its_own_machine_blocks_a_keeper
           ; test_case "unsafe typed destination rejected before side effects"
               `Quick test_destination_validation_before_side_effects
           ; test_case "secret env admits only names the endpoint lists" `Quick

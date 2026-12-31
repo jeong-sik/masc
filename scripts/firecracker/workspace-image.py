@@ -8,12 +8,15 @@ import subprocess
 import sys
 import tempfile
 
+# Every program of coreutils goes in as well, so that a script written for any
+# Linux finds uname, cksum or base64.
 PROGRAMS = """
-awk basename bash cat chmod cmp cp curl cut date df diff dirname du echo env expr
-false find flock git grep gzip head id ip ln ls mkdir mktemp mount mv nl od paste
-printf pwd python3 readlink realpath rg rm sed seq sh sha256sum sleep sort stat
-sync tail tar tee test touch tr true uniq wc xargs
+awk bash cmp curl diff find flock git grep gzip ip mount python3 rg sed sh tar xargs
 """.split()
+
+
+def package_files(*names):
+    return map(Path, subprocess.check_output(["dpkg-query", "-L", *names], text=True).splitlines())
 
 
 def copy_program(source, target):
@@ -35,13 +38,11 @@ def populate(tree):
     (tree / "usr/bin").mkdir(parents=True)
     (tree / "bin").symlink_to("usr/bin")
     binaries = [Path("/usr/bin") / name for name in PROGRAMS]
+    binaries += [path for path in package_files("coreutils") if path.parent == Path("/usr/bin")]
     for source in binaries:
         copy_program(source, tree / source.relative_to("/"))
     # Do not import host configuration, homes, credentials, or installed site packages.
-    files = subprocess.check_output(
-        ["dpkg-query", "-L", "libpython3.13-minimal", "libpython3.13-stdlib"], text=True,
-    )
-    for source in map(Path, files.splitlines()):
+    for source in package_files("libpython3.13-minimal", "libpython3.13-stdlib"):
         if (source.is_relative_to("/usr/lib/python3.13") and source.suffix in (".py", ".so")
                 and not source.is_symlink() and source.is_file()):
             copy_program(source, tree / source.relative_to("/"))

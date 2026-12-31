@@ -93,9 +93,12 @@ val sandbox_lane_blocker_observation :
 (** [Blocked_by_sandbox_lane] while the Keeper's last probe or dispatch on its
     execution lane was not delivered ({!Keeper_sandbox_remote.lane_standing}),
     [None] when the lane answered, was never asked in this process, or the
-    Keeper has no remote lane. Reads one in-memory list; [failed_at_unix] is
-    when the lane last failed. A Keeper that stops dispatching keeps this
-    until its next probe or dispatch is delivered. *)
+    Keeper has no remote lane. A failure on another endpoint that a call named
+    is not the Keeper's own lane and gives [None]; when the declaration does
+    not read, the failure stays. Reads one in-memory list,
+    and for a failure the Keeper's declaration too; [failed_at_unix] is when
+    the lane last failed. A Keeper that stops dispatching keeps this until its
+    next probe or dispatch is delivered. *)
 
 (** The blocker one registry entry shows. A turn or fiber cause leads; a
     failing workspace heartbeat shows when there is no cause, or when the

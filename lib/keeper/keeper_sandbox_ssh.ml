@@ -79,6 +79,12 @@ let is_own_endpoint ~base_path ~keeper_name name =
   | Error (_ : string) -> false
 ;;
 
+let is_another_endpoint ~base_path ~keeper_name name =
+  match home_endpoint_name ~base_path ~keeper_name with
+  | Ok home -> not (String.equal home name)
+  | Error (_ : string) -> false
+;;
+
 let resolve_endpoint ~base_path ~keeper_name =
   let* endpoint_name = home_endpoint_name ~base_path ~keeper_name in
   resolve_endpoint_name ~base_path ~name:endpoint_name

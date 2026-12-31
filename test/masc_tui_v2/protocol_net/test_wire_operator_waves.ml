@@ -1470,14 +1470,14 @@ let test_board_receipts () =
      && delete_resp
           (`Assoc
              [ ("__typename", `String "BoardPostDeletionPending")
-             ; ("deletedId", `String "node-p")
+             ; ("goneId", `String "node-p")
              ; ("detail", `String "persisting")
              ])
         = Ok (Delete_outcome Persistence_pending)
      && delete_resp
           (`Assoc
              [ ("__typename", `String "BoardPostDeletionPending")
-             ; ("deletedId", `Null)
+             ; ("goneId", `Null)
              ; ("detail", `String "waiting for confirmation")
              ])
         = Ok (Delete_outcome Decision_pending)
@@ -1491,7 +1491,7 @@ let test_board_receipts () =
           (delete_resp
              (`Assoc
                 [ ("__typename", `String "BoardPostDeletionPending")
-                ; ("deletedId", `String "node-other")
+                ; ("goneId", `String "node-other")
                 ; ("detail", `String "persisting")
                 ]))
      && Result.is_error

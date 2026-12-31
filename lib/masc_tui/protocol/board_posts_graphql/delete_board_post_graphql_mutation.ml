@@ -5,10 +5,10 @@
 let operation_name = "TuiDeleteBoardPostMutation"
 
 let mutation =
-  "mutation TuiDeleteBoardPostMutation($input: DeleteBoardPostInput!) {\n  deleteBoardPost(input: $input) {\n    __typename\n    ... on BoardPostDeleted {\n      deletedId\n    }\n    ... on BoardPostDeletionPending {\n      deletedId\n      detail\n    }\n    ... on BoardWriteFailed {\n      detail\n    }\n  }\n}\n"
+  "mutation TuiDeleteBoardPostMutation($input: DeleteBoardPostInput!) {\n  deleteBoardPost(input: $input) {\n    __typename\n    ... on BoardPostDeleted {\n      deletedId\n    }\n    ... on BoardPostDeletionPending {\n      goneId: deletedId\n      detail\n    }\n    ... on BoardWriteFailed {\n      detail\n    }\n  }\n}\n"
 
 let compact_mutation =
-  "mutation TuiDeleteBoardPostMutation($input:DeleteBoardPostInput!){deleteBoardPost(input:$input){__typename ... on BoardPostDeleted{deletedId}... on BoardPostDeletionPending{deletedId detail}... on BoardWriteFailed{detail}}}"
+  "mutation TuiDeleteBoardPostMutation($input:DeleteBoardPostInput!){deleteBoardPost(input:$input){__typename ... on BoardPostDeleted{deletedId}... on BoardPostDeletionPending{goneId:deletedId detail}... on BoardWriteFailed{detail}}}"
 
 let body_of_input input =
   `Assoc

@@ -405,7 +405,7 @@ type board_post_deleted = {
 }
 
 type board_post_deletion_pending = {
-  deleted_id <json name="deletedId"> : string nullable;
+  gone_id <json name="goneId"> <graphql field="deletedId"> : string nullable;
   detail : string;
 }
 

@@ -121,9 +121,9 @@ let delete ~node_id json =
       if String.equal deleted_id node_id then Ok (Delete_outcome Deleted)
       else Error "Board deletion answered for a different post"
   | Board_posts_graphql_t.BoardPostDeletionPending
-      { deleted_id = Some id; detail = _ } ->
+      { gone_id = Some id; detail = _ } ->
       if String.equal id node_id then Ok (Delete_outcome Persistence_pending)
       else Error "Board deletion answered for a different post"
   | Board_posts_graphql_t.BoardPostDeletionPending
-      { deleted_id = None; detail = _ } ->
+      { gone_id = None; detail = _ } ->
       Ok (Delete_outcome Decision_pending)

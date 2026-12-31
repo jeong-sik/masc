@@ -55,6 +55,11 @@ spread in the document, and the record takes
 A field passes fixed arguments with [comments <graphql args="last: 100"> : ...].
 On the field of [query_root] they come before the query variables.
 
+A field aliases a GraphQL field with
+[gone_id <json name="goneId"> <graphql field="deletedId"> : string nullable],
+emitting [goneId: deletedId] so inline fragments with incompatible field types
+keep distinct response keys under GraphQL [FieldsInSetCanMerge].
+
 A variable whose GraphQL type is ID is an ATD string that says so:
 [id <graphql scalar="ID"> : string]. No other scalar is written that way.
 (ATD keeps the word [type] for itself, so an annotation cannot use it.)
@@ -283,6 +288,8 @@ class Field:
     is_list: bool = False
     # Fixed arguments, from [<graphql args="...">].
     args: str = ""
+    # Aliased GraphQL field name, from [<graphql field="...">].
+    graphql_field: str = ""
     # [<graphql scalar="ID">] on a variable.
     is_id: bool = False
 
@@ -359,7 +366,9 @@ def strip_atd_comments(source: str) -> str:
 
 JSON_NAME_RE = re.compile(r'<json\s+name="([^"]+)"\s*>')
 GRAPHQL_ARGS_RE = re.compile(r'<graphql\s+args="([^"]+)"\s*>')
+GRAPHQL_FIELD_RE = re.compile(r'<graphql\s+field\s*=\s*"([^"]*)"\s*>')
 GRAPHQL_SCALAR_RE = re.compile(r'<graphql\s+scalar\s*=\s*"([^"]*)"\s*>')
+GRAPHQL_IDENT_RE = re.compile(r"[_A-Za-z][_A-Za-z0-9]*")
 ANNOT_RE = re.compile(r"<[^>]*>")
 TYPE_HEAD_RE = re.compile(
     r'\btype\s+([a-z_][a-zA-Z0-9_]*)\s*'
@@ -415,6 +424,15 @@ def parse_record_body(
                 f"ATD record '{name}': '{ocaml_name}' is a '{base_type}' that names the "
                 f"GraphQL scalar '{scalar.group(1)}'; only '{ID_SCALAR}' on a string can be named"
             )
+        graphql_field_match = GRAPHQL_FIELD_RE.search(lhs)
+        graphql_field = ""
+        if graphql_field_match is not None:
+            graphql_field = graphql_field_match.group(1)
+            if wire_name == SPREAD or not GRAPHQL_IDENT_RE.fullmatch(graphql_field):
+                raise ValueError(
+                    f"ATD record '{name}': invalid <graphql field={graphql_field!r}> "
+                    f"on '{ocaml_name}'"
+                )
         fields.append(
             Field(
                 ocaml_name=ocaml_name,
@@ -423,6 +441,7 @@ def parse_record_body(
                 optional=optional,
                 is_list=is_list,
                 args=args.group(1) if args else "",
+                graphql_field=graphql_field,
                 is_id=scalar is not None,
             )
         )
@@ -547,7 +566,11 @@ def render_selection(
                 ))
                 continue
             given = [a for a in (field.args, "" if stack else variable_args) if a]
-            name = field.wire_name + (f"({', '.join(given)})" if given else "")
+            args_suffix = f"({', '.join(given)})" if given else ""
+            if field.graphql_field and field.graphql_field != field.wire_name:
+                name = f"{field.wire_name}: {field.graphql_field}{args_suffix}"
+            else:
+                name = f"{field.wire_name}{args_suffix}"
             if field.base_type in SCALARS:
                 lines.append(f"{pad}{name}")
             else:
@@ -662,7 +685,7 @@ def check_input_fields(
     if not record.fields or record.fragment:
         raise ValueError(f"{atd_path}: expected a nonempty input record '{variables_type}'")
     for field in record.fields:
-        if field.args or field.wire_name == SPREAD:
+        if field.args or field.graphql_field or field.wire_name == SPREAD:
             raise ValueError(
                 f"{atd_path}: '{variables_type}.{field.ocaml_name}' is a selection, not an input"
             )

@@ -135,7 +135,7 @@ let scenario () = Eio_main.run (fun env ->
     let anonymous=invoke ~owner ~principal:Context.Anonymous (arguments hover) in
     check (option bool) "direct model call cannot impersonate host" (Some true) anonymous.is_error;
     let unnamed=invoke ~owner ~principal:(Context.Keeper "browser-tester")
-      (`Assoc ["lane",`String "live";"command",B.verb_json (B.Page_act (B.Action.Open_tab "https://example.org/"))]) in
+      (`Assoc ["lane",`String "live";"command",B.verb_json (B.Page_act (B.Action.Open_tab {url="https://example.org/";reach=B.Action.Anywhere}))]) in
     check (option bool) "a live route names the client the host chose" (Some true) unnamed.is_error;
     let automatic=invoke ~owner ~principal:(Context.Keeper "browser-tester")
       (`Assoc ["command",B.verb_json B.Tabs_list]) in

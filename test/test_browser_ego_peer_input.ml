@@ -21,32 +21,40 @@ let test_effects_answer_what_happened () =
   let opened_page label = answered (obj ["label",str label;"error",`Null;
     "tab",obj ["url",str "https://slack.com/";"title",str "Slack";"active",`Bool true];"downloads",`List []]) in
   reply := (fun _ -> opened_page "p4");
-  (match dispatch peer Live.Page_act (act_args (Lane.Action.Open_tab "https://slack.com/")) with
+  (match dispatch peer Live.Page_act (act_args (Lane.Action.Open_tab {url="https://slack.com/";reach=Lane.Action.Anywhere})) with
    | Ok receipt -> check string "the new tab" {|{"inputReadiness":"command_settled","tabId":4,"action":"open_tab","created":true,"url":"https://slack.com/","title":"Slack","active":true}|}
        (Yojson.Safe.to_string receipt)
    | Error _ -> fail "open_tab failed");
   check string "the url reaches the script" "https://slack.com/" (text (field "url" (last ()).args));
   check (float 0.) "open_tab uses the SDK-owned runner" 0. (last ()).window_s;
+  (* A page that is kept to some hosts and leads to another one is an answer: the host, and nothing of the page. *)
+  reply := (fun _ -> answered (obj ["label",str "p6";"error",str "page.goto failed: net::ERR_BLOCKED_BY_CLIENT";"left",str "login.test";
+    "tab",obj ["url",str "https://login.test/?code=SECRET";"title",str "";"active",`Bool true];"downloads",`List []]));
+  (match dispatch peer Live.Page_act (act_args (Lane.Action.Open_tab {url="https://slack.com/";reach=Lane.Action.Only_hosts ["slack.com"]})) with
+   | Ok receipt -> check string "where the page wanted to go" {|{"inputReadiness":"command_settled","tabId":6,"action":"open_tab","created":true,"leftFor":"login.test"}|}
+       (Yojson.Safe.to_string receipt)
+   | Error _ -> fail "a page that was stopped on its way has an answer");
+  check string "the hosts reach the script" {|["slack.com"]|} (Yojson.Safe.to_string (field "hosts" (last ()).args));
   reply := (fun _ -> answered (obj ["refused",str "the page budget is reached";
     "targetsBefore",`List [str "T1"];"targetsAfter",`List [str "T1"]]));
   check string "a page ego would not create" "before effect"
-    (failure_kind (dispatch peer Live.Page_act (act_args (Lane.Action.Open_tab "https://slack.com/"))));
+    (failure_kind (dispatch peer Live.Page_act (act_args (Lane.Action.Open_tab {url="https://slack.com/";reach=Lane.Action.Anywhere}))));
   reply := (fun _ -> answered (obj ["label",str "p5";"error",str "page.goto failed: net::ERR_NAME_NOT_RESOLVED";
     "tab",obj ["url",str "https://nowhere.test/";"title",str "";"active",`Bool true];"downloads",`List []]));
-  (match dispatch peer Live.Page_act (act_args (Lane.Action.Open_tab "https://nowhere.test/")) with
+  (match dispatch peer Live.Page_act (act_args (Lane.Action.Open_tab {url="https://nowhere.test/";reach=Lane.Action.Anywhere})) with
    | Error (Live.Partial_failure {tab_id; receipt; message}) ->
      check int "the created tab" 5 tab_id;
      check string "its receipt" {|{"inputReadiness":"command_settled","tabId":5,"action":"open_tab","created":true}|} (Yojson.Safe.to_string receipt);
      check bool "says not to open another" true (String_util.contains_substring message "Do not open another tab")
    | other -> failf "a failed load after creation was %s" (failure_kind other));
   reply := (fun _ -> Error Peer.Timed_out);
-  (match dispatch peer Live.Page_act (act_args (Lane.Action.Open_tab "https://slack.com/")) with
+  (match dispatch peer Live.Page_act (act_args (Lane.Action.Open_tab {url="https://slack.com/";reach=Lane.Action.Anywhere})) with
    | Error (Live.Outcome_unknown detail | Live.Observed_failure {disposition=Live.Uncertain;message=detail;_}) ->
      check bool "says to list tabs first" true (String_util.contains_substring detail "list this connection's tabs")
    | other -> failf "a stopped open was %s" (failure_kind other));
   let before = runs () in
   check string "a javascript: URL" "before effect"
-    (failure_kind (dispatch peer Live.Page_act (act_args (Lane.Action.Open_tab "javascript:alert(1)"))));
+    (failure_kind (dispatch peer Live.Page_act (act_args (Lane.Action.Open_tab {url="javascript:alert(1)";reach=Lane.Action.Anywhere}))));
   check string "the operator's tab" "before effect"
     (failure_kind (dispatch peer Live.Page_goto (obj ["tabId",`Int mail;"url",str "https://slack.com/"])));
   check string "a move without a tab" "before effect"

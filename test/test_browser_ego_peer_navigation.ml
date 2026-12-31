@@ -63,7 +63,7 @@ let test_the_scripts_parse_as_modules () =
       Live.Page_network, obj ["tabId",`Int 1];
       Live.Page_console, obj ["tabId",`Int 1];
       Live.Page_capture, obj ["tabId",`Int 1];
-      Live.Page_act, act_args (Lane.Action.Open_tab "https://example.test/");
+      Live.Page_act, act_args (Lane.Action.Open_tab {url="https://example.test/";reach=Lane.Action.Anywhere});
       Live.Page_goto, obj ["tabId",`Int 1;"url",str "https://example.test/"];
       Live.Page_interact, interact_args (Lane.Click_node {document_id="d1";node_id="send"});
       Live.Page_interact, interact_args (Lane.Hover_at {point={x=0.5;y=0.5};viewport});
@@ -213,7 +213,7 @@ let test_the_peer_serves_every_kind_of_work () =
     Page_act (Action.On_tab {tab_id=1;interaction=Action.Back});
     Page_goto {url="https://example.test/next";tab_id=Some 1};
     Page_act (Action.On_tab {tab_id=2;interaction=Action.Close_tab});
-    Page_act (Action.Open_tab "https://example.test/new");
+    Page_act (Action.Open_tab {url="https://example.test/new";reach=Action.Anywhere});
     Page_context {tab_id=1};
     Page_act (Action.On_tab {tab_id=1;interaction=Action.Dismiss_dialog});
     Page_act (Action.Control Action.Hand_off);
@@ -422,7 +422,7 @@ let test_sdk_timed_navigation_waits_the_reply_window () =
   check string "a move waits the command's reply window"
     (waits "goto" (Lane.Page_goto {url="https://b.test/";tab_id=Some 1}))
     (seen Live.Page_goto (obj ["tabId",`Int 1;"url",str "https://b.test/"]));
-  let open_tab = Lane.Action.Open_tab "https://c.test/" in
+  let open_tab = Lane.Action.Open_tab {url="https://c.test/";reach=Lane.Action.Anywhere} in
   check string "a new tab's first move waits the command's reply window"
     (waits "goto" (Lane.Page_act open_tab)) (seen Live.Page_act (act_args open_tab))
 
@@ -436,7 +436,7 @@ let test_a_new_tab_that_threw_is_told_by_the_tabs_there () =
 const rows = [{targetId: "T1"}];
 const taskSpace = async () => ({ownership: "agent", tabs: async () => { %s }, newPage: async () => { %s }});
 |js} tabs new_page;
-    dispatch peer Live.Page_act (act_args (Lane.Action.Open_tab "https://c.test/")) in
+    dispatch peer Live.Page_act (act_args (Lane.Action.Open_tab {url="https://c.test/";reach=Lane.Action.Anywhere})) in
   check string "a refusal that made no tab keeps ego's words" "Page budget reached"
     (before_effect "a refused tab" (opening ~tabs:"return rows;" ~new_page:{|throw new Error("Page budget reached");|}));
   (match opening ~tabs:"return rows;" ~new_page:{|rows.push({targetId: "T2"}); throw new Error("Timeout exceeded");|} with

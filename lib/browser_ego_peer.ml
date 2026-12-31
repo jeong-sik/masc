@@ -687,13 +687,42 @@ let with_tab id = function
   | `Assoc fields -> Ok (obj (("tabId",`Int id) :: fields))
   | _ -> Error "invalid page object"
 
+let call_args ~label body input =
+  obj ["label",label;"fn",str (page_function body);"input",str (Yojson.Safe.to_string input)]
+
 let evaluate t args ~step body input =
   let* label = target t args in
-  let* value = ask t ~step ~args:(obj ["label",label;"fn",str (page_function body);"input",str (Yojson.Safe.to_string input)])
+  let* value = ask t ~step ~args:(call_args ~label body input)
       (on_page "    const answer = await page.evaluate(pageCall(args.fn, args.input));\n    emit({ok: true, value: {label: tab.label, answer}});") in
   match field "label" value, field "answer" value with
   | Some (`String label), Some answer -> let* json = page_json answer in Ok (remember t (Managed label), json)
   | _ -> Error "ego answered a page read without its page label"
+
+(* masc's own browser keeps a page to some hosts and says where the page wanted
+   to go instead (tools/browser/src/own-keys.ts). ego lite has neither. A page
+   that was stopped on its way shows nothing of that host, so the host is all
+   there is to answer. *)
+let keep_to_hosts = "globalThis.ego[Symbol.for(\"masc-browser.keep-to-hosts\")]"
+let left_for tab = "(await globalThis.ego[Symbol.for(\"masc-browser.left-for\")]?.(" ^ tab ^ ".targetId) ?? null)"
+let left_host value = match field "left" value with
+  | Some (`String host) -> Some host
+  | Some _ | None -> None
+
+(* What a page shows with the addresses of its links, or the host it left for.
+   The browser is asked for that after the page was read, also when it could
+   not be, so what is answered as read was there with nothing refused yet. *)
+let read_linked t args ~cap =
+  let* label = target t args in
+  let* value = ask t ~step:"page.read" ~args:(call_args ~label Browser_page_script.linked_text (`Int cap))
+      (on_page (String.concat "\n" [
+        "    const answer = await page.evaluate(pageCall(args.fn, args.input)).catch(error => ({pageError: String(error && error.message || error)}));";
+        "    emit({ok: true, value: {label: tab.label, answer, left: " ^ left_for "tab" ^ "}});" ])) in
+  match field "label" value, left_host value, field "answer" value with
+  | Some (`String label), Some host, (Some _ | None) ->
+    Ok (obj ["tabId",`Int (remember t (Managed label));"leftFor",str host])
+  | Some (`String label), None, Some answer ->
+    let* page = page_json answer in with_tab (remember t (Managed label)) page
+  | (Some _ | None), (Some _ | None), (Some _ | None) -> Error "ego answered a page read without its page label"
 
 let read t args =
   let* cap = match field "maxChars" args with
@@ -702,12 +731,12 @@ let read t args =
     | Some _ -> Error Browser_page_script.text_cap_refused in
   match field "includeHtml" args with
   | None | Some (`Bool false) ->
-    let* script = match field "links" args with
-      | None -> Ok Browser_page_script.text
-      | Some (`Bool true) -> Ok Browser_page_script.linked_text
-      | Some _ -> Error "invalid links" in
-    let* id,page = evaluate t args ~step:"page.read" script (`Int cap) in
-    with_tab id page
+    (match field "links" args with
+     | None ->
+       let* id,page = evaluate t args ~step:"page.read" Browser_page_script.text (`Int cap) in
+       with_tab id page
+     | Some (`Bool true) -> read_linked t args ~cap
+     | Some _ -> Error "invalid links")
   (* The document helper the other connections run: it drops HTML over 1 MiB
      and says so, instead of returning a cut document. *)
   | Some (`Bool true) ->
@@ -1109,17 +1138,22 @@ let tabs_read = function
 (* ego answers a new page with p<n> active. When it throws instead, nothing
    says whether it made the tab first, so the script answers the tabs it saw
    before and after. *)
-let open_tab t url =
+let open_tab t ~reach url =
   let* () = http_url url in
+  let hosts = match reach with
+    | Browser_lane.Action.Anywhere -> `Null
+    | Browser_lane.Action.Only_hosts hosts -> `List (List.map str hosts) in
   let unknown = "a tab may have been opened: list this connection's tabs before opening another" in
-  let timeout = navigation_timeout_ms (Browser_lane.Page_act (Browser_lane.Action.Open_tab url)) in
-  match run_native_step t ~step:"page.open" ~args:(obj ["url",str url;"timeoutMs",`Int timeout]) (String.concat "\n" [
+  let timeout = navigation_timeout_ms (Browser_lane.Page_act (Browser_lane.Action.Open_tab {url;reach})) in
+  match run_native_step t ~step:"page.open" ~args:(obj ["url",str url;"timeoutMs",`Int timeout;"hosts",hosts]) (String.concat "\n" [
       "  const reason = " ^ message ^ ";";
       "  const targets = async () => { try { return (await task.tabs()).map(tab => tab.targetId); } catch (error) { return null; } };";
       "  const targetsBefore = await targets();";
       "  let page;";
       "  let refused = null;";
-      "  try { page = await task.newPage(); } catch (error) { refused = reason(error); }";
+      "  const keepToHosts = " ^ keep_to_hosts ^ ";";
+      "  if (args.hosts !== null && keepToHosts === undefined) refused = \"this browser cannot keep a page to some hosts\";";
+      "  else try { page = await task.newPage(); } catch (error) { refused = reason(error); }";
       download_watch;
       "  if (page === undefined) emit({ok: true, value: {refused, targetsBefore, targetsAfter: await targets()}});";
       "  else {";
@@ -1127,14 +1161,21 @@ let open_tab t url =
       "    watchDownloads(page, args.label);";
       "    const downloadsFrom = globalThis.mascDownloads.rows.length;";
       "    let failure = null;";
-      "    try { await page.goto(args.url, {timeout: args.timeoutMs}); } catch (error) { failure = reason(error); }";
+      "    try {";
+      "      if (args.hosts !== null) await keepToHosts(page.targetId, args.hosts);";
+      "      await page.goto(args.url, {timeout: args.timeoutMs});";
+      "    } catch (error) { failure = reason(error); }";
+      "    let left = null;";
+      "    if (args.hosts !== null) try { left = " ^ left_for "page" ^ "; } catch (error) { failure ??= reason(error); }";
       "    const tab = " ^ row_after ^ ";";
-      "    emit({ok: true, value: {label: page.label, error: failure, tab: tab === undefined ? null : {url: tab.url, title: tab.title, active: tab.active}, downloads: " ^ downloads_gained ^ "}});";
+      "    emit({ok: true, value: {label: page.label, error: failure, left, tab: tab === undefined ? null : {url: tab.url, title: tab.title, active: tab.active}, downloads: " ^ downloads_gained ^ "}});";
       "  }" ]) with
   | Error failure -> Error (effect_failure ~unknown failure)
   | Ok value ->
-    match field "label" value, field "refused" value with
-    | Some (`String label), (None | Some _) ->
+    match field "label" value, left_host value, field "refused" value with
+    | Some (`String label), Some host, (None | Some _) ->
+      Ok (obj ["tabId",`Int (remember t (Managed label));"action",str "open_tab";"created",`Bool true;"leftFor",str host])
+    | Some (`String label), None, (None | Some _) ->
       let id = remember t (Managed label) in
       let created started = ["tabId",`Int id;"action",str "open_tab";"created",`Bool true] @ started_fields started in
       let error = field "error" value and tab = listed_tab value and downloads = started_downloads value in
@@ -1151,12 +1192,12 @@ let open_tab t url =
              Printf.sprintf "New tab was opened as tabId %d on this connection. %s%s. %s" id error (started_note ~listed:(Option.is_some tab) id started) retry
            | Ok _, (None | Some _) ->
              Printf.sprintf "New tab was opened as tabId %d on this connection and was not listed afterwards%s; inspect it with this clientId and tabId." id (started_note ~listed:false id started)}))
-    | (None | Some _), Some (`String refused) ->
+    | (None | Some _), (None | Some _), Some (`String refused) ->
       let refused = head refused in
       (match Outcome.after_a_new_tab_threw (tabs_read (field "targetsBefore" value)) (tabs_read (field "targetsAfter" value)) with
        | Nothing_done -> Error (Live.Before_effect refused)
        | Not_known -> Error (Live.Outcome_unknown (refused ^ "; " ^ unknown)))
-    | (None | Some _), (None | Some _) ->
+    | (None | Some _), (None | Some _), (None | Some _) ->
       Error (Live.Outcome_unknown ("ego answered the new tab without its page label; " ^ unknown))
 
 (* A step that moves a page answers where the page is now. The script catches
@@ -2806,7 +2847,7 @@ let list_spaces t =
 let act ?actor t args =
   match Browser_lane.Action.parse args with
   | Error detail -> Error (Live.Before_effect detail)
-  | Ok (Browser_lane.Action.Open_tab url) -> open_tab t url
+  | Ok (Browser_lane.Action.Open_tab {url;reach}) -> open_tab t ~reach url
   | Ok (Browser_lane.Action.Control Browser_lane.Action.Hand_off) -> hand_off t
   | Ok (Browser_lane.Action.Control Browser_lane.Action.Take_over) -> take_over t
   | Ok (Browser_lane.Action.Control (Browser_lane.Action.Wait_for_control options)) -> wait_for_control t options

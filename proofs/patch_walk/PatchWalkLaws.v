@@ -51,9 +51,9 @@
       stay in the patch store.
     - Whether each [walk_tool] value is what [reads_private],
       [sends_outside] and [opens_sites] say of it, and that a tool which
-      [opens_sites] opens no address outside the sites its walk names. The
-      browser follows a redirect before the host reads where it ended, so
-      such a request may leave; its page does not come back.
+      [opens_sites] opens no address outside the sites its walk names, nor
+      follows a page to one. MASC's browser stops that request before it is
+      sent ([tools/browser/src/host.ts]).
     - What the reviewer of a connector answer reads: the connector message and the
       answer, assembled in OCaml. The order of one originating conversation's
       messages is kept by the Keeper's chat queue.

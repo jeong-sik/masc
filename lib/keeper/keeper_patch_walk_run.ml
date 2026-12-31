@@ -528,7 +528,8 @@ let run ~pool ~config ~patch_id ~run_id (walk : Patchbay_walks.walk) ~memory ~re
     ~resolve_reviewer:(resolve_host ~config)
     ~drive:(drive_walk ~patch_id)
     ~review_drive:(drive_review ~patch_id)
-    ~session:(Look.session ~config ~keeper:walk.keeper ~space:(space_name ~walk ~run_id))
+    ~session:
+      (Look.session ~config ~keeper:walk.keeper ~space:(space_name ~walk ~run_id) ~sites:walk.sites)
     ~pool
     ~base_path:config.Workspace.base_path
     ~config_dir:(Env_config_core.masc_config_dir_opt ())

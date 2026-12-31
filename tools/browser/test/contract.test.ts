@@ -23,6 +23,8 @@ const button = (id: string, script = '', more = '') => `<button id="${id}" oncli
 
 /** The same pages as another site, which another process draws. */
 const abroad = () => pages.at.replace('127.0.0.1', 'localhost')
+/** The host of each request that came to a page which counts them. */
+const reached: string[] = []
 /** Longer than a snapshot waits for a frame. */
 const BUSY_MS = 9_000
 
@@ -47,6 +49,17 @@ before(async () => {
       <pre>if so:\n  indent</pre><table><tr><td>Lee</td><td><a href="/lee">open</a></td></tr></table><div id="host"></div>
       <iframe src="${abroad()}/secret?for=you" width="300" height="80"></iframe><script>document.querySelector('#host').attachShadow({ mode: 'open' }).innerHTML = '<p>in a shadow</p>'</script>`) },
     '/secret': '<p>words of another site</p>',
+    '/sends': (_, response) => { response.writeHead(302, { location: `${abroad()}/reached?for=you` }).end() },
+    '/sends-on': (_, response) => { response.writeHead(302, { location: '/sends' }).end() },
+    '/drifts': (_, response) => { response.setHeader('content-type', 'text/html'); response.end(`<!doctype html><title>drifts</title><p>still here</p><script>setTimeout(() => { location.href = '${abroad()}/reached' }, 200)</script>`) },
+    '/posts': (_, response) => { response.setHeader('content-type', 'text/html'); response.end(`<!doctype html><title>posts</title><form method="post" action="${abroad()}/reached"></form><script>document.forms[0].submit()</script>`) },
+    '/pops': (_, response) => { response.setHeader('content-type', 'text/html'); response.end(`<!doctype html><title>pops</title><script>window.open('${abroad()}/reached')</script>`) },
+    '/sends-home': (_, response) => { response.writeHead(302, { location: `${abroad()}/worker/home` }).end() },
+    '/embeds': (_, response) => { response.setHeader('content-type', 'text/html'); response.end(`<!doctype html><title>embeds</title><iframe src="${abroad()}/reached" width="300" height="80"></iframe>`) },
+    '/reached': ({ headers }, response) => { reached.push(String(headers.host)); response.setHeader('content-type', 'text/html'); response.end('<title>reached</title>') },
+    '/worker/home': ({ headers }, response) => { reached.push(String(headers.host)); response.setHeader('content-type', 'text/html'); response.end(`<!doctype html><title>starting</title><script>
+      navigator.serviceWorker.register('/worker/worker.js').then(() => navigator.serviceWorker.ready).then(() => { document.title = 'serves' })</script>`) },
+    '/worker/worker.js': (_, response) => { response.setHeader('content-type', 'text/javascript'); response.end(`addEventListener('fetch', event => { event.respondWith(fetch('/reached').then(() => new Response('<title>from the worker</title>', { headers: { 'content-type': 'text/html' } }))) })`) },
     '/moves': '<title>moves</title><p>before it moves</p><script>setTimeout(() => { location.replace("/next") }, 150)</script>',
     '/rows': `<title>untouched</title><table>${['Lee', 'Kim', 'Park'].map(name => `<tr><td>${name}</td><td><button onclick="document.title = '${name}'">open</button></td></tr>`).join('')}</table>`,
     '/works': `<title>works</title>${button('more', "fetch('/late').then(answer => answer.text()).then(text => { document.title = text })")}<script>
@@ -799,6 +812,52 @@ test('what is read of a page that moves on is of the document whose address come
   }, await linkedRead(5000))
   assert.ok(reads.some(({ url }) => url === `${pages.at}/next`), 'the page was not read where it went')
   for (const { url, text } of reads) assert.equal(text, url === `${pages.at}/next` ? 'Next page' : 'before it moves')
+})
+
+/** What comes of a path in a page that is kept to this site: where it wanted to go instead, what it shows then, and the requests that came for it. */
+async function keptAt(path: string): Promise<{ left: string | null; title: string; came: string[] }> {
+  reached.length = 0
+  const seen = await browser.script(async ({ taskSpace }, { name, url, hosts }) => {
+    const { ego } = globalThis as unknown as { ego: Record<symbol, (...args: unknown[]) => Promise<unknown>> }
+    const task = await taskSpace(name), page = await task.newPage()
+    await ego[Symbol.for('masc-browser.keep-to-hosts')]?.(page.targetId, hosts)
+    try {
+      await page.goto(url).catch(() => undefined)
+      await new Promise(done => setTimeout(done, 800))
+      return { left: await ego[Symbol.for('masc-browser.left-for')]?.(page.targetId) as string | null, title: String(await page.title()) }
+    } finally { await page.close() }
+  }, { name: SPACE, url: pages.at + path, hosts: ['127.0.0.1'] })
+  return { ...seen, came: [...reached] }
+}
+
+test('a page that is kept to its site sends nothing to another one', async t => {
+  if (!browser.own) { t.skip('ego lite does not keep a page to hosts'); return }
+  // Without that it does, or this would say nothing.
+  reached.length = 0
+  await visit('/sends', async () => undefined, null)
+  assert.deepEqual(reached, [new URL(abroad()).host])
+  for (const path of ['/sends', '/sends-on', '/drifts', '/posts']) {
+    const { left, came } = await keptAt(path)
+    assert.deepEqual({ path, left, came }, { path, left: 'localhost', came: [] })
+  }
+  assert.deepEqual((await keptAt('/pops')).came, [], 'a window that it opened by itself')
+  const own = await keptAt('/next')
+  assert.deepEqual([own.left, own.title], [null, 'Next'])
+  // What it shows in a frame is not kept to its site.
+  const embeds = await keptAt('/embeds')
+  assert.deepEqual([embeds.left, embeds.title, embeds.came], [null, 'embeds', [new URL(abroad()).host]])
+})
+
+test('a worker that another site left in the browser is not asked by a page that is kept to its own', async t => {
+  if (!browser.own) { t.skip('ego lite does not keep a page to hosts'); return }
+  await visit('/sends-home', async page => {
+    for (let tries = 0; tries < 100 && await page.title() !== 'serves'; tries++) await new Promise(done => setTimeout(done, 50))
+    if (await page.title() !== 'serves') throw new Error('the worker did not start')
+  }, null)
+  // It answers for its site now.
+  assert.equal(await visit('/sends-home', page => page.title(), null), 'from the worker')
+  const { left, came } = await keptAt('/sends-home')
+  assert.deepEqual({ left, came }, { left: 'localhost', came: [] })
 })
 
 interface Ran { completed: { index: number; receipt?: unknown; landed?: { outcome: string } }[]; failure?: { index: number } }

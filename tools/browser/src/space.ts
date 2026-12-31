@@ -28,6 +28,8 @@ export interface Tab {
   watched: Promise<string | undefined>
   /** The dialog that is open in it. */
   dialog: Fields | undefined
+  /** The hosts whose documents it may ask for, where a script keeps it to some, and the one it wanted to go to last if that is none of them. */
+  kept: { readonly hosts: ReadonlySet<string>; left: string | undefined } | undefined
 }
 
 export class Space {
@@ -56,6 +58,7 @@ export class Space {
 }
 
 export interface Stored { id: number; name: string; ownership: Ownership; pages: { targetId: string; url: string }[] }
+// A page that is kept to some hosts is not opened again: it would ask for its document before anything keeps it.
 export const stored = ({ id, name, ownership, tabs }: Space): Stored => ({
-  id, name, ownership, pages: [...tabs].map(({ targetId, returning, url }) => ({ targetId, url: returning ?? url })),
+  id, name, ownership, pages: [...tabs].filter(({ kept }) => kept === undefined).map(({ targetId, returning, url }) => ({ targetId, url: returning ?? url })),
 })

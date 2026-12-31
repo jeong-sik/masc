@@ -13,7 +13,7 @@ import { html } from '../../lib/html'
 import { validatePatchSlug } from '../../lib/patchbay-slug'
 import { humanToolName, type PatchbayWalk, type PatchbayWalkVocabulary } from '../../patchbay/patchbay-model'
 import { OrderField } from './patchbay-judges'
-import { WALK_CARD_TEXT, memoryText, walkMemory } from './patchbay-walk-card'
+import { WALK_CARD_TEXT, carriesBetweenSites, memoryText, walkMemory } from './patchbay-walk-card'
 import './patchbay-walk-card.css'
 
 /** A new walk starts reading no memory, so nothing the Keeper remembers reaches an answer until the operator chooses it. */
@@ -250,6 +250,11 @@ export function WalkForm(props: WalkFormProps) {
       ${walkMemory(walk.memory).kind === 'digest' && html`
         <p className="pb-walk-card-warning" role="note" data-testid=${`pb-walk-card-memory-warning-${walk.id}`}>
           ${WALK_CARD_TEXT.memoryDigestWarning}
+        </p>
+      `}
+      ${carriesBetweenSites(walk) && html`
+        <p className="pb-walk-card-warning" role="note" data-testid=${`pb-walk-card-sites-warning-${walk.id}`}>
+          ${WALK_CARD_TEXT.sitesCarryWarning}
         </p>
       `}
       ${walk.review !== null && !walks.some((other) => other.id === walk.review) && html`

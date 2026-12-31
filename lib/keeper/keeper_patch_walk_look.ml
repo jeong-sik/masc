@@ -12,6 +12,10 @@ type page =
   ; truncated : bool
   }
 
+type landing =
+  | Page of page
+  | Elsewhere of Url_host.t
+
 type failure =
   | No_browser of string
   | Not_loaded of string
@@ -30,7 +34,8 @@ let look ~sites browse address =
   | Ok (_ : Url_host.t) ->
     (match browse address with
      | Error failure -> Failed failure
-     | Ok page ->
+     | Ok (Elsewhere host) -> Left_the_sites host
+     | Ok (Page page) ->
        (match Url_host.of_http page.url with
         | Ok host when listed host -> Seen page
         | Ok host -> Left_the_sites host
@@ -38,7 +43,7 @@ let look ~sites browse address =
 ;;
 
 type session =
-  { browse : string -> (page, failure) result
+  { browse : string -> (landing, failure) result
   ; finish : unit -> unit
   }
 
@@ -60,10 +65,19 @@ let field name data =
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
 ;;
 
+(* The host that the browser kept a page from. *)
+let elsewhere data =
+  match field "leftFor" data with
+  | None -> None
+  | Some (`String host) ->
+    Some (Result.map_error (fun detail -> Not_loaded detail) (Url_host.of_name host))
+  | Some _ -> Some (Error (Not_loaded "the browser named no host that the page left for"))
+;;
+
 let page_of_data data =
   match field "url" data, field "title" data, field "text" data, field "truncated" data with
   | Some (`String url), Some (`String title), Some (`String text), Some (`Bool truncated) ->
-    Ok { url; title; text; truncated }
+    Ok (Page { url; title; text; truncated })
   | (None | Some _), (None | Some _), (None | Some _), (None | Some _) ->
     Error (Not_loaded "the browser answered without the page's address, title or text")
 ;;
@@ -74,18 +88,22 @@ let max_chars = Browser_page_script.default_text_chars
    rest. A wait that failed is no reason not to read: the page went on to
    another address, or it still moves. The read is one step in the page, so
    its address and its words are of one document, and a frame of another site
-   is not in them. *)
+   is not in them. By then the page can have wanted to go to another host. *)
 let read command ~tab_id ~url =
   ignore
     (command (B.Page_native_workflow (Workflow.wait_until_quiet ~tab_id ~expected_url:url))
      : (Yojson.Safe.t, failure) result);
   Result.bind
     (command (B.Page_read { tab_id = Some tab_id; max_chars = Some max_chars; links = true }))
-    page_of_data
+    (fun data ->
+       match elsewhere data with
+       | Some host -> Result.map (fun host -> Elsewhere host) host
+       | None -> page_of_data data)
 ;;
 
-let open_and_read command url =
-  Result.bind (command (B.Page_act (Action.Open_tab url))) (fun opened ->
+let open_and_read command ~sites url =
+  let reach = Action.Only_hosts (List.map Url_host.to_string sites) in
+  Result.bind (command (B.Page_act (Action.Open_tab { url; reach }))) (fun opened ->
     match field "tabId" opened, field "url" opened with
     | Some (`Int tab_id), landed ->
       let url =
@@ -93,7 +111,11 @@ let open_and_read command url =
         | Some (`String landed) -> landed
         | Some _ | None -> url
       in
-      let page = read command ~tab_id ~url in
+      let page =
+        match elsewhere opened with
+        | Some host -> Result.map (fun host -> Elsewhere host) host
+        | None -> read command ~tab_id ~url
+      in
       (* One that does not close goes with the task space. *)
       ignore
         (command (B.Page_act (Action.On_tab { tab_id; interaction = Action.Close_tab }))
@@ -127,7 +149,7 @@ let own_browser_serves ~config ~access =
     (Lane_addon_browser_service.browser_services ~config ~access)
 ;;
 
-let session ~config ~keeper ~space =
+let session ~config ~keeper ~space ~sites =
   let access = Lane_addon_sources.Keeper keeper in
   let principal = Lane_addon_call_context.Keeper keeper in
   let reserved =
@@ -194,10 +216,10 @@ let session ~config ~keeper ~space =
   in
   let browse url =
     Result.bind (connection ()) (fun opened ->
-      let answer = open_and_read (command opened) url in
+      let answer = open_and_read (command opened) ~sites url in
       (match answer with
        | Error (No_browser (_ : string)) -> forget opened
-       | Ok (_ : page) | Error (Not_loaded (_ : string)) -> ());
+       | Ok (_ : landing) | Error (Not_loaded (_ : string)) -> ());
       answer)
   in
   let finish () =

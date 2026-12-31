@@ -123,8 +123,14 @@ export const WALK_CARD_TEXT = {
   memoryNone: '읽지 않음',
   memoryDigest: '기억 요약을 읽음',
   memoryDigestWarning: '기억 요약에는 Keeper 주인과 나눈 대화에서 나온 사실도 있습니다. 그 사실이 이 walk의 답에 섞일 수 있습니다.',
+  sitesCarryWarning: '이 walk가 한 사이트에서 읽은 글이 다른 사이트의 주소나 검색어에 실려 나갈 수 있습니다.',
   reviewerUndeclared: '이 패치에 그 이름의 walk가 없습니다. 이대로는 패치를 켤 수 없습니다.',
 } as const
+
+/** Whether what a walk read on one site can go out by another way: a second site, or a tool beside the one that reads. */
+export function carriesBetweenSites(walk: { readonly sites: readonly string[]; readonly tools: readonly unknown[] }): boolean {
+  return walk.sites.length > 1 || (walk.sites.length === 1 && walk.tools.length > 1)
+}
 
 export function memoryText(memory: WalkMemory): string {
   switch (memory.kind) {
@@ -180,6 +186,11 @@ function renderDeclaration(walk: WalkDeclaration) {
     ${walk.memory.kind === 'digest' && html`
       <p className="pb-walk-card-warning" role="note" data-testid=${`pb-walk-card-memory-warning-${walk.id}`}>
         ${WALK_CARD_TEXT.memoryDigestWarning}
+      </p>
+    `}
+    ${carriesBetweenSites(walk) && html`
+      <p className="pb-walk-card-warning" role="note" data-testid=${`pb-walk-card-sites-warning-${walk.id}`}>
+        ${WALK_CARD_TEXT.sitesCarryWarning}
       </p>
     `}
     ${walk.instructions !== null && html`

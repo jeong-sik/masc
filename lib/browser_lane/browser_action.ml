@@ -35,7 +35,8 @@ let keep_pages_to_json = function
 type control = Hand_off | Take_over | Space_status | List_spaces | Finish_space of keep_pages | Wait_for_control of control_wait
   | Adopt_tab of { tab_id : int; expected_url : string }
   | Release_tab of int
-type t = Open_tab of string | Control of control
+type reach = Anywhere | Only_hosts of string list
+type t = Open_tab of { url : string; reach : reach } | Control of control
   | On_tab of { tab_id : int; interaction : interaction }
 (* The one control a live lane answers without a client: reclaiming the ego
    task space whose task ended while the operator held it, or opening again
@@ -109,13 +110,13 @@ let is_host text =
   List.for_all (fun label -> label <> ""
       && String.for_all (fun c -> (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c = '-') label)
     (String.split_on_char '.' text)
-let parse_hosts fields = match List.assoc_opt "hosts" fields with
-  | None -> Error "block_requests needs hosts"
+let parse_hosts ~action ~key fields = match List.assoc_opt key fields with
+  | None -> Error (action ^ " needs " ^ key)
   | Some value ->
-    let* hosts = string_list "hosts" value in
-    if hosts = [] then Error "block_requests needs at least one host"
+    let* hosts = string_list key value in
+    if hosts = [] then Error (action ^ " needs at least one host in " ^ key)
     else match List.find_opt (fun host -> not (is_host host)) hosts with
-      | Some host -> Error ("hosts must be lowercase host names or IPv4 addresses such as ads.example.com, not " ^ host)
+      | Some host -> Error (key ^ " must be lowercase host names or IPv4 addresses such as ads.example.com, not " ^ host)
       | None -> Ok hosts
 (* A cookie name or value is data for the browser, but a control character
    or a semicolon would split it into other cookies in some paths, so they
@@ -181,7 +182,13 @@ let parse = function
       else Ok (On_tab {tab_id;interaction}) in
     let* action = string "action" in
     (match action with
-     | "open_tab" -> let* () = only ["url"] in let* url = string "url" in Ok (Open_tab url)
+     | "open_tab" ->
+       let* () = only ["url";"onlyHosts"] in
+       let* url = string "url" in
+       let* reach = if List.mem_assoc "onlyHosts" fields
+         then Result.map (fun hosts -> Only_hosts hosts) (parse_hosts ~action ~key:"onlyHosts" fields)
+         else Ok Anywhere in
+       Ok (Open_tab {url;reach})
      | "hand_off" -> let* () = only [] in Ok (Control Hand_off)
      | "take_over" -> let* () = only [] in Ok (Control Take_over)
      | "space_status" -> let* () = only [] in Ok (Control Space_status)
@@ -235,7 +242,7 @@ let parse = function
        let* emulation = parse_emulation fields in
        on_tab ["latitude";"longitude";"accuracyMeters";"locale";"timezone"] (Set_emulation emulation)
      | "clear_emulation" -> on_tab [] Clear_emulation
-     | "block_requests" -> let* hosts = parse_hosts fields in on_tab ["hosts"] (Block_requests hosts)
+     | "block_requests" -> let* hosts = parse_hosts ~action ~key:"hosts" fields in on_tab ["hosts"] (Block_requests hosts)
      | "unblock_requests" -> on_tab [] Unblock_requests
      | "dismiss_dialog" -> on_tab [] Dismiss_dialog
      | "back" -> on_tab [] Back | "forward" -> on_tab [] Forward
@@ -244,7 +251,9 @@ let parse = function
      | _ -> Error "unknown browser action")
   | _ -> Error "browser action must be an object"
 let to_json = function
-  | Open_tab url -> `Assoc ["action",`String "open_tab";"url",`String url]
+  | Open_tab {url;reach} -> `Assoc (["action",`String "open_tab";"url",`String url] @ (match reach with
+      | Anywhere -> []
+      | Only_hosts hosts -> ["onlyHosts",`List (List.map (fun host -> `String host) hosts)]))
   | Control Hand_off -> `Assoc ["action",`String "hand_off"]
   | Control Take_over -> `Assoc ["action",`String "take_over"]
   | Control Space_status -> `Assoc ["action",`String "space_status"]

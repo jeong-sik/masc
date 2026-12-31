@@ -1269,7 +1269,7 @@ let test_a_space_that_did_not_open_is_looked_up_once () =
     "the original bound Space is missing from the native inventory; no replacement was opened; this connection ends. open_space with the Space's name opens it again; for a Space the operator declared, take_over with lane=live and no clientId asks its worker to, which works only when the worker names the Space rather than its number" detail;
   check bool "the connection's presence is missing" true (presence ()=Masc.Browser_ego_space_observation.Missing);
   let detail=before_effect "an effect step on a missing Space"
-    (dispatch peer Live.Page_act (act_args (Lane.Action.Open_tab "https://slack.com/"))) in
+    (dispatch peer Live.Page_act (act_args (Lane.Action.Open_tab {url="https://slack.com/";reach=Lane.Action.Anywhere}))) in
   check string "an effect step on it did nothing" "the original bound Space is missing from the native inventory; no replacement was opened; this connection ends. open_space with the Space's name opens it again; for a Space the operator declared, take_over with lane=live and no clientId asks its worker to, which works only when the worker names the Space rather than its number" detail;
   check int "each failed open is looked up once" 4 (List.length !lookups)
 
@@ -1323,7 +1323,7 @@ let test_a_process_that_left_is_followed_by_one_look () =
       | other -> failf "unexpected step %s" other) in
     ignore (dispatch peer Live.Tabs_list (obj []));
     check (list string) (name ^ ": a step that answered is not followed by a look") ["tabs.list"] !steps;
-    (match dispatch peer Live.Page_act (act_args (Lane.Action.Open_tab "https://slack.com/")) with
+    (match dispatch peer Live.Page_act (act_args (Lane.Action.Open_tab {url="https://slack.com/";reach=Lane.Action.Anywhere})) with
      | Error (Live.Outcome_unknown _) -> ()
      | Ok _ | Error (Live.Before_effect _ | Live.Partial_failure _ | Live.Observed_failure _) ->
        fail (name ^ ": what the step did must stay unknown"));

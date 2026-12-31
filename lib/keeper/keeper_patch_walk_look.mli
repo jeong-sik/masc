@@ -12,6 +12,13 @@ type page =
   ; truncated : bool  (** The page has more text than [text]. *)
   }
 
+(** Where an address led. *)
+type landing =
+  | Page of page
+  | Elsewhere of Url_host.t
+      (** The page wanted to go on to this host, which is not a site of the
+          walk. The browser did not send that request. *)
+
 (** Why the browser gave no page. *)
 type failure =
   | No_browser of string  (** MASC's own browser cannot be used now. *)
@@ -21,20 +28,20 @@ type outcome =
   | Seen of page
   | Not_listed  (** The address is not on a site the walk names. It was not opened. *)
   | Left_the_sites of Url_host.t
-      (** The page went on to this host, which is not one of them. The request
-          to it has left; nothing of the page is given. The rest of the address
+      (** The page leads on to this host, which is not one of them. Nothing was
+          sent there, and nothing of the page is given. The rest of the address
           is left out: a sign-in writes codes into it. *)
   | Failed of failure
 
 val look :
-  sites:Url_host.t list -> (string -> (page, failure) result) -> string -> outcome
+  sites:Url_host.t list -> (string -> (landing, failure) result) -> string -> outcome
 (** Opens an address with the given browser. The address is compared with
-    [sites] before anything is sent, and the one the page came to is compared
-    after. *)
+    [sites] before anything is sent, and the one the page was read at is
+    compared after. *)
 
 (** The browser of one run of a walk. *)
 type session =
-  { browse : string -> (page, failure) result
+  { browse : string -> (landing, failure) result
       (** Opens an address in a page of its own, waits until the page is at
           rest, reads it and closes it. Several may run at once. *)
   ; finish : unit -> unit
@@ -43,8 +50,10 @@ type session =
           under its name. *)
   }
 
-val session : config:Workspace.config -> keeper:string -> space:string -> session
+val session :
+  config:Workspace.config -> keeper:string -> space:string -> sites:Url_host.t list -> session
 (** A session in MASC's own browser, never in another one: its task space
     [space] is opened by the first look, for the operator Keeper [keeper]. That
     look takes over a space of this name that an earlier server left, so its
-    pages are closed too. *)
+    pages are closed too. Its pages ask for documents of [sites] and of no
+    other host. *)

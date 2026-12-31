@@ -72,7 +72,7 @@ type context =
   ; host : string
   ; keeper_always_allow : bool
   ; sites : Url_host.t list
-  ; browse : string -> (Look.page, Look.failure) result
+  ; browse : string -> (Look.landing, Look.failure) result
   ; record_tool_call : call -> unit
   }
 
@@ -156,7 +156,7 @@ let shown context ~tool_name ~start_time ~address outcome =
     failed
       Tool_result.Workflow_rejection
       (Printf.sprintf
-         "Nothing of this page is shown: it went on to %s, which is not a site this walk may \
+         "Nothing of this page is shown: it leads on to %s, which is not a site this walk may \
           open. Those are: %s. Say in your answer that you could not read it."
          (Url_host.to_string landed)
          (names_of context.sites))

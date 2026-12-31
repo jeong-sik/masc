@@ -86,7 +86,14 @@ let rejections () =
     ["tabId",`Int 7;"action",`String "type_text";"text",`String "hello"]));
   let idle action={W.incarnation;command=W.Issue {route;verb=B.Page_act action;actor=None;timeout_sec=3.;only_if_idle=true}} in
   check bool "idle cannot admit input" true
-    (Result.is_error (W.of_json (W.to_json (idle (B.Action.Open_tab "https://example.org")))));
+    (Result.is_error (W.of_json (W.to_json (idle (B.Action.Open_tab {url="https://example.org";reach=B.Action.Anywhere})))));
+  let opening reach={W.incarnation;command=W.Issue {route;verb=B.Page_act (B.Action.Open_tab {url="https://example.org";reach});
+    actor=None;timeout_sec=3.;only_if_idle=false}} in
+  List.iter (fun reach -> check bool "a page keeps the hosts it is kept to on the way to the worker" true
+      (W.of_json (W.to_json (opening reach))=Ok (opening reach)))
+    [B.Action.Anywhere;B.Action.Only_hosts ["example.org";"docs.example.org"]];
+  check bool "no hosts is not a page that goes anywhere" true
+    (Result.is_error (W.of_json (W.to_json (opening (B.Action.Only_hosts [])))));
   let status=idle (B.Action.Control B.Action.Space_status) in
   check bool "idle admits the status of a Space" true (W.of_json (W.to_json status)=Ok status)
 let results () =

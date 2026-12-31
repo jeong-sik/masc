@@ -253,7 +253,7 @@ let browser_interaction = function
 
 let browser_act =
   of_input Browser.parse (function
-    | Browser.Open_tab (_ : string) -> known L.Sends_to_network At_handler
+    | Browser.Open_tab { url = (_ : string); reach = (_ : Browser.reach) } -> known L.Sends_to_network At_handler
     | Browser.Control control -> browser_control control
     | Browser.On_tab { tab_id = (_ : int); interaction } -> browser_interaction interaction)
 ;;

@@ -34,6 +34,15 @@ describe('the form of a walk', () => {
     expect(onChange).toHaveBeenCalledExactlyOnceWith({ sites: ['docs.example.com', 'news.example.com'] })
   })
 
+  it('says that what one site shows can go out by another way, when there is one', () => {
+    const walk = { ...newWalk('find', 'imp'), tools: ['look'], sites: ['docs.example.com'] }
+    expect(form(walk).queryByTestId('pb-walk-card-sites-warning-find')).toBeNull()
+    for (const wider of [{ ...walk, sites: [...walk.sites, 'news.example.com'] }, { ...walk, tools: ['look', 'search'] }]) {
+      cleanup()
+      expect(form(wider).queryByTestId('pb-walk-card-sites-warning-find')).not.toBeNull()
+    }
+  })
+
   it('goes back to the models of its Keeper', () => {
     const { getByTestId, onChange } = form({ ...newWalk('find', 'imp'), runtime: 'quick' })
     fireEvent.change(getByTestId('pb-walk-form-find-runtime'), { target: { value: '' } })

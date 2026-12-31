@@ -255,7 +255,7 @@ let live_verbs : Lane.verb list = Lane.[
   Page_act (Action.On_tab {tab_id=2;interaction=Action.Close_tab});
   Page_goto {url="https://example.test/next";tab_id=Some 2};
   interact Activate_tab;
-  Page_act (Action.Open_tab "https://example.test/new");
+  Page_act (Action.Open_tab {url="https://example.test/new";reach=Action.Anywhere});
   Page_context {tab_id=2};
   Page_act (Action.On_tab {tab_id=2;interaction=Action.Dismiss_dialog});
   Page_act (Action.Control Action.Hand_off);

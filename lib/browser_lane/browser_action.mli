@@ -95,7 +95,14 @@ type control = Hand_off | Take_over | Space_status | List_spaces | Finish_space 
     only, so after a reconnection it can be another tab's.
     [Release_tab] returns an unknown-origin managed Page without closing it.
     Neither transfers Space control or changes the Page's origin. *)
-type t = Open_tab of string | Control of control
+type reach =
+  | Anywhere
+  | Only_hosts of string list
+      (** The page asks for no document of another host, whether a redirect or
+          the page itself leads there: nothing is sent. Pictures, scripts and
+          frames in the page are not kept to them. masc's own browser does
+          this; another one does not open the page. *)
+type t = Open_tab of { url : string; reach : reach } | Control of control
   | On_tab of { tab_id : int; interaction : interaction }
 val is_take_over : t -> bool
 (** The one control a live lane answers without a client: reclaiming the ego

@@ -63,7 +63,7 @@ type context =
           account pays. *)
   ; keeper_always_allow : bool  (** The host Keeper's [always_allow]. *)
   ; sites : Url_host.t list  (** What the walk's looks may open. *)
-  ; browse : string -> (Keeper_patch_walk_look.page, Keeper_patch_walk_look.failure) result
+  ; browse : string -> (Keeper_patch_walk_look.landing, Keeper_patch_walk_look.failure) result
       (** The browser of the run ({!Keeper_patch_walk_look.session}). *)
   ; record_tool_call : call -> unit
       (** Called once per call, after the call, with what the model got. *)

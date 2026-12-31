@@ -152,7 +152,7 @@ let test_an_unavailable_gate_refuses_only_that_call () =
       check int "two calls recorded" 2 (List.length !recorded)))
 ;;
 
-let page url = { Look.url; title = "Start"; text = "PAGE TEXT"; truncated = false }
+let page url = Look.Page { url; title = "Start"; text = "PAGE TEXT"; truncated = false }
 
 (* The call a look at [address] leaves, what the model got, and the addresses
    the browser was sent to. *)
@@ -212,19 +212,25 @@ let test_a_look_opens_only_the_sites_the_walk_names () =
   check bool "a name written another way is the same site" true (Tool_result.is_success result)
 ;;
 
-(* A page can go on to another site by itself. What is there is not shown, and
-   of its address only the host is told: a sign-in writes codes into the rest. *)
+(* A page can lead on to another site by itself. The browser stops it there and
+   says the host. A page that was read at another site all the same is not shown
+   either, and of its address only the host is told: a sign-in writes codes into
+   the rest. *)
 let test_a_page_that_left_the_sites_is_not_shown () =
-  let browse (_ : string) = Ok (page "https://other.test/login?code=SECRET") in
-  let result, record, (_ : string list) = look_at ~browse "https://docs.example.com/out" in
-  let told = Tool_result.message result in
-  check bool "the look failed" false (Tool_result.is_success result);
-  check bool "nothing of the page is given" false (holds told "PAGE TEXT");
   List.iter
-    (fun (reader, text) ->
-       check bool (reader ^ " learns where it went") true (holds text "other.test");
-       check bool (reader ^ " gets no code") false (holds text "SECRET"))
-    [ "the model", told; "the record", record ]
+    (fun landing ->
+       let result, record, (_ : string list) =
+         look_at ~browse:(fun (_ : string) -> Ok landing) "https://docs.example.com/out"
+       in
+       let told = Tool_result.message result in
+       check bool "the look failed" false (Tool_result.is_success result);
+       check bool "nothing of the page is given" false (holds told "PAGE TEXT");
+       List.iter
+         (fun (reader, text) ->
+            check bool (reader ^ " learns where it went") true (holds text "other.test");
+            check bool (reader ^ " gets no code") false (holds text "SECRET"))
+         [ "the model", told; "the record", record ])
+    [ Look.Elsewhere (site "other.test"); page "https://other.test/login?code=SECRET" ]
 ;;
 
 (* The record says which page it was. What a query or a fragment holds can be a

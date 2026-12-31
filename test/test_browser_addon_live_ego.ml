@@ -758,7 +758,7 @@ let scenario mode =
             started, Yojson.Safe.to_string (`Assoc ["ok",ok;"data",`Assoc (readiness :: rest)])
           | payload -> failf "%s has no SDK process start time: %s" label (Yojson.Safe.to_string payload) in
         let opened_at, opened = process_and_rest "a new tab"
-            (answered (issue (B.Page_act (B.Action.Open_tab "https://fixture.test/channel")))) in
+            (answered (issue (B.Page_act (B.Action.Open_tab {url="https://fixture.test/channel";reach=B.Action.Anywhere})))) in
         check string "a new tab" {|{"ok":true,"data":{"inputReadiness":"command_settled","tabId":2,"action":"open_tab","created":true,"url":"https://fixture.test/channel","title":"Opened","active":true}}|}
           opened;
         let moved_at, moved = process_and_rest "a move on it"

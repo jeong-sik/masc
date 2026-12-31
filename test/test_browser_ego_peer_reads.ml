@@ -90,6 +90,19 @@ let test_answers_outside_the_frame () =
   check bool "only the end of the output" true (String.length message < 500);
   check bool "cut where a character starts" true (String.is_valid_utf_8 message)
 
+(* A page that is kept to some hosts can want to go on after it opened. What it
+   shows by then is the browser's own page, so the host is the whole answer. *)
+let test_a_read_with_links_says_where_the_page_wanted_to_go () =
+  let peer = opened (fun sent -> match sent.step with
+    | "tabs.list" -> answered tabs
+    | _ -> answered (obj ["label",str "p1";"left",str "login.test";
+        "answer",obj ["answer",str {|{"url":"chrome-error://chromewebdata/","title":"","text":"","chars":0,"truncated":false}|}]])) in
+  ignore (dispatch peer Live.Tabs_list (obj []));
+  match dispatch peer Live.Page_read (obj ["tabId",`Int 1;"links",`Bool true]) with
+  | Ok page -> check string "the host" "login.test" (text (field "leftFor" page));
+    check bool "and no page" true (Yojson.Safe.Util.member "text" page = `Null)
+  | Error _ -> fail "a page that was stopped on its way has an answer"
+
 let test_a_page_script_error_is_answered_from_the_page () =
   let peer = opened (fun sent -> match sent.step with
     | "tabs.list" -> answered tabs
@@ -667,6 +680,7 @@ let suites =
       ; test_case "reads run the shared page scripts" `Quick test_reads_run_the_shared_page_scripts
       ; test_case "refusals run no script" `Quick test_refusals_run_no_script
       ; test_case "answers outside the frame are refused" `Quick test_answers_outside_the_frame
+      ; test_case "a read with links says where the page wanted to go" `Quick test_a_read_with_links_says_where_the_page_wanted_to_go
       ; test_case "a page script error is answered from the page" `Quick test_a_page_script_error_is_answered_from_the_page
       ; test_case "an answer past the limit is refused" `Quick test_an_answer_past_the_limit_is_refused
       ; test_case "a capture reads and removes its file" `Quick test_capture_reads_and_removes_the_file

@@ -58,7 +58,7 @@ let test_a_step_arms_its_download_wait_on_the_handle_it_acts_through () =
     check int (case ^ ": one download wait") 1 (List.length (through "download")) in
   handles_of "a move" Live.Page_goto (obj ["tabId",`Int 1;"url",str "https://a.test/report.csv"]);
   handles_of "a reload" Live.Page_act (act_args (Lane.Action.On_tab {tab_id=1;interaction=Lane.Action.Reload}));
-  handles_of "a new tab" Live.Page_act (act_args (Lane.Action.Open_tab "https://a.test/report.csv"))
+  handles_of "a new tab" Live.Page_act (act_args (Lane.Action.Open_tab {url="https://a.test/report.csv";reach=Lane.Action.Anywhere}))
 
 (* A listing answers ego's rows as Browser_downloads rows. A completed file in
    the connection's folder is published once and carried as its artifact; a
@@ -277,7 +277,7 @@ page.goto = async () => { seen.push("goto"); fire("report.csv", null); await set
   reply := (fun _ -> answered (obj ["label",str "p2";"error",str "page.goto failed: net::ERR_ABORTED";
     "tab",obj ["url",str "about:blank";"title",str "";"active",`Bool true];
     "downloads",`List [obj ["id",str "6f1c1d5e-2b0a-4c3e-9a51-0d2f6d1b7e40";"suggestedFilename",str "report.csv"]]]));
-  (match dispatch peer Live.Page_act (act_args (Lane.Action.Open_tab "https://example.test/report.csv")) with
+  (match dispatch peer Live.Page_act (act_args (Lane.Action.Open_tab {url="https://example.test/report.csv";reach=Lane.Action.Anywhere})) with
   | Error (Live.Partial_failure {receipt; message; _}) ->
     check string "a new tab whose first address is a file names its download"
       {|[{"downloadId":"6f1c1d5e-2b0a-4c3e-9a51-0d2f6d1b7e40","suggestedFilename":"report.csv"}]|}
@@ -286,7 +286,7 @@ page.goto = async () => { seen.push("goto"); fire("report.csv", null); await set
   | other -> failf "a new tab on a file was %s" (failure_kind other));
   reply := (fun _ -> answered (obj ["label",str "p3";"error",str "page.goto failed: net::ERR_ABORTED";"tab",`Null;
     "downloads",`List [obj ["id",str "6f1c1d5e-2b0a-4c3e-9a51-0d2f6d1b7e40";"suggestedFilename",str "report.csv"]]]));
-  match dispatch peer Live.Page_act (act_args (Lane.Action.Open_tab "https://example.test/report.csv")) with
+  match dispatch peer Live.Page_act (act_args (Lane.Action.Open_tab {url="https://example.test/report.csv";reach=Lane.Action.Anywhere})) with
   | Error (Live.Partial_failure {message; _}) ->
     check bool "a new tab not listed afterwards gives no read to do" false (String_util.contains_substring message "read that tab's downloads");
     check bool "and says it was not listed" true (String_util.contains_substring message "not listed afterwards")

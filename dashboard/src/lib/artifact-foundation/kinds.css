@@ -530,9 +530,10 @@ body:has(> .masc-story) { padding: 0; }
 .masc-story [data-masc-chart]:not([data-masc-chart="pie"]) .masc-chart-wrap:not(:has(.masc-chart-legend)) { --brass-1: var(--accent); }
 
 /* What happened, in order: <p class="masc-run"><b>won</b> <span>lost</span></p>. A document keeps the words. */
-.masc-run { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
-.masc-run > * { width: 16px; height: 16px; overflow: hidden; border: 2px solid var(--line-2); border-radius: 50%; color: transparent; font-size: 1px; }
-.masc-run > b { border-color: var(--accent, var(--brass-1)); background: var(--accent, var(--brass-1)); }
+.masc-run { --dot: 16px; display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
+.masc-run > * { width: var(--dot); height: var(--dot); overflow: hidden; border: 2px solid var(--line-2); border-radius: 50%; color: transparent; font-size: 1px; }
+/* The border fills the dot, so it stays full where backgrounds are not drawn: in forced colours and in print. */
+.masc-run > b { border-width: calc(var(--dot) / 2); border-color: var(--accent, var(--brass-1)); background: var(--accent, var(--brass-1)); }
 
 /* Two or three things side by side. The first column of values is the one the page is about. */
 .masc-versus { table-layout: fixed; font-size: inherit; }
@@ -543,8 +544,9 @@ body:has(> .masc-story) { padding: 0; }
 .masc-versus tbody td { color: var(--fg-3); font-size: clamp(1.35rem, 4vw, 2.7rem); font-weight: 600; line-height: 1.1; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
 .masc-versus tbody td:nth-child(2) { color: var(--fg-1); }
 
-/* A ranking whose lengths are drawn: <li style="--fill:79%">. The bar has a line of its own. */
-.masc-ranks[data-look="bars"] > li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px 0.6em; padding: 18px 0; }
+/* A ranking whose lengths are drawn: <li style="--fill:79%">. The bar has a line of its own.
+   The words after a name keep the width of their longest word; a long name wraps instead. */
+.masc-ranks[data-look="bars"] > li { display: grid; grid-template-columns: auto minmax(min-content, 1fr) auto; gap: 8px 0.6em; padding: 18px 0; }
 .masc-ranks[data-look="bars"] > li::before { display: none; }
 .masc-ranks[data-look="bars"] > li > :is(b, data) { font-size: clamp(1.5rem, 4vw, 2.7rem); font-weight: 600; line-height: 1.2; letter-spacing: -0.04em; }
 .masc-ranks[data-look="bars"] > li > data { grid-column: 3; }
@@ -559,13 +561,16 @@ body:has(> .masc-story) { padding: 0; }
 @media (max-width: 680px) {
   .masc-tiles { gap: 14px; }
   .masc-tile:is(*, [data-size]) { grid-column: 1 / -1; min-height: 0; }
-  .masc-run { gap: 5px; }
-  .masc-run > * { width: 13px; height: 13px; }
+  .masc-run { --dot: 13px; gap: 5px; }
 }
 
 @media (max-width: 640px) {
   .masc-paper { padding: 20px 16px; }
   .masc-steps > li { padding-inline-start: 40px; }
+}
+
+@media (forced-colors: active) {
+  .masc-tile { border: 1px solid CanvasText; }
 }
 
 @media print {

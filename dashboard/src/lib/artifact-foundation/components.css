@@ -438,3 +438,12 @@ ol.masc-ranks > li::before { counter-increment: rank; content: counter(rank); mi
   .masc-kv dd { padding-top: 2px; border-top: 0; }
   .masc-kpi + .masc-kpi { border-top: 1px solid var(--line-2); }
 }
+
+/* These are surfaces without an outline. Forced colours take the surface away, so an outline stands in. */
+@media (forced-colors: active) {
+  .masc-card, .masc-callout { border: 1px solid CanvasText; }
+}
+
+@media print {
+  .masc-card, .masc-callout { print-color-adjust: exact; }
+}

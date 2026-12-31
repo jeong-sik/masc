@@ -2401,6 +2401,7 @@ let all =
       ~exposure:(Toml_only Office_editor_setting.secret_file_toml_key)
       ~value_kind:String
       ~default:Setting_display.Unset
+      ~applies:On_save
       ~consumers:[ "Server_routes_http_routes_office_editor" ]
       ~category:Dashboard
       "File holding the secret shared with the ONLYOFFICE Docs server, which calls it JWT_SECRET (at least 32 bytes)"

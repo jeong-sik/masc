@@ -114,6 +114,35 @@ let the_secret_is_a_file_only_its_owner_reads () =
         (Office_editor.ticket ~secret edit))
 ;;
 
+(* The server starts without an editor, and the three keys are saved after. *)
+let a_save_sets_the_editor_up_without_a_restart () =
+  with_base (fun base_path ->
+    let toml = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
+    Fs_compat.mkdir_p (Filename.dirname toml);
+    let write text = Out_channel.with_open_bin toml (fun out -> output_string out text) in
+    let loaded = function
+      | Ok _ -> ()
+      | Error failure -> Alcotest.fail (Keeper_runtime_config.load_failure_to_string failure)
+    in
+    let says name expected =
+      Alcotest.(check string) name expected (described (Routes.connection ~base_path))
+    in
+    Masc_test_deps.with_file_owned_values [] (fun () ->
+      write "";
+      loaded (Keeper_runtime_config.load_and_apply ~base_path);
+      says "at the start" "not set up";
+      let row (key, value) = Printf.sprintf "%s = \"%s\"\n" key value in
+      let dashboard_key toml_key = List.nth (String.split_on_char '.' toml_key) 1 in
+      let address (which, text) = row (dashboard_key (Setting.toml_key which), text) in
+      write
+        ("[dashboard]\n"
+         ^ address editor_address
+         ^ address masc_address
+         ^ row (dashboard_key Setting.secret_file_toml_key, secret_file_in base_path key));
+      loaded (Keeper_runtime_config.apply_saved ~base_path);
+      says "after the save" "http://office.localhost:8080 calls http://host.docker.internal:8935"))
+;;
+
 let the_editors_host_reaches_two_addresses () =
   let allows meth target =
     Ingress.is_office_editor_allowed_request (Httpun.Request.create meth target)
@@ -705,6 +734,9 @@ let () =
           ; case
               "the secret is a file only its owner reads"
               the_secret_is_a_file_only_its_owner_reads
+          ; case
+              "a save sets the editor up without a restart"
+              a_save_sets_the_editor_up_without_a_restart
           ] )
       ; ( "ingress"
         , [ case "the editor's host reaches two addresses" the_editors_host_reaches_two_addresses ]

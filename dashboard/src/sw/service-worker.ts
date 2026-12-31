@@ -241,6 +241,15 @@ export function offlineFallbackResponse(): Response {
   })
 }
 
+function isCacheableAssetResponse(response: Response): boolean {
+  if (!response.ok || response.type !== 'basic' || response.redirected) return false
+  const contentType = response.headers.get('content-type')?.toLowerCase() ?? ''
+  if (contentType.includes('text/html')) return false
+  const cacheControl = response.headers.get('cache-control')?.toLowerCase() ?? ''
+  if (cacheControl.includes('no-store')) return false
+  return true
+}
+
 async function handleHashedAsset(request: Request): Promise<Response> {
   const cacheName = resolveAssetCacheName()
   let cache: Cache | null = null
@@ -256,7 +265,7 @@ async function handleHashedAsset(request: Request): Promise<Response> {
   }
 
   const response = await fetch(request)
-  if (cache !== null && response.ok && response.type === 'basic') {
+  if (cache !== null && isCacheableAssetResponse(response)) {
     try {
       await cache.put(request, response.clone())
     } catch {

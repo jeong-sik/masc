@@ -75,10 +75,18 @@ function makeRequest(
 
 function makeResponse(
   body: string,
-  opts: { readonly status?: number; readonly type?: ResponseType; readonly headers?: Record<string, string> } = {},
+  opts: {
+    readonly status?: number
+    readonly type?: ResponseType
+    readonly redirected?: boolean
+    readonly headers?: Record<string, string>
+  } = {},
 ): Response {
   const res = new Response(body, { status: opts.status ?? 200, headers: opts.headers })
   Object.defineProperty(res, 'type', { value: opts.type ?? 'basic', configurable: true })
+  if (opts.redirected !== undefined) {
+    Object.defineProperty(res, 'redirected', { value: opts.redirected, configurable: true })
+  }
   return res
 }
 
@@ -384,21 +392,24 @@ describe('the dashboard service worker', () => {
     })
 
     it.each([
-      ['404 basic', 404, 'basic' as ResponseType],
-      ['500 basic', 500, 'basic' as ResponseType],
-      ['200 cors', 200, 'cors' as ResponseType],
-      ['200 default', 200, 'default' as ResponseType],
-    ])('does not cache %s responses for hashed assets', async (_label, status, type) => {
+      ['404 basic', { status: 404, type: 'basic' as ResponseType }],
+      ['500 basic', { status: 500, type: 'basic' as ResponseType }],
+      ['200 cors', { status: 200, type: 'cors' as ResponseType }],
+      ['200 default', { status: 200, type: 'default' as ResponseType }],
+      ['200 redirected basic (auth/login redirect)', { status: 200, type: 'basic' as ResponseType, redirected: true, headers: { 'Content-Type': 'application/javascript' } }],
+      ['200 text/html fallback', { status: 200, type: 'basic' as ResponseType, headers: { 'Content-Type': 'text/html; charset=utf-8' } }],
+      ['200 Cache-Control: no-store', { status: 200, type: 'basic' as ResponseType, headers: { 'Content-Type': 'application/javascript', 'Cache-Control': 'private, no-store' } }],
+    ])('does not cache %s responses for hashed assets', async (_label, opts) => {
       vi.stubGlobal('__MASC_SW_CACHE_VERSION__', 'build99')
       const mem = createMemoryCaches()
       vi.stubGlobal('caches', mem.storage)
       const assetUrl = `${ORIGIN}/dashboard/assets/chunk-AbCd1234.js`
-      const fetchSpy = vi.fn(async () => makeResponse('resp', { status, type }))
+      const fetchSpy = vi.fn(async () => makeResponse('resp', opts))
       vi.stubGlobal('fetch', fetchSpy)
 
       const res = await fireFetch(makeRequest(assetUrl))
       expect(res.intercepted).toBe(true)
-      expect(res.response?.status).toBe(status)
+      expect(res.response?.status).toBe(opts.status)
       expect(mem.buckets.get('masc-assets-build99')?.size ?? 0).toBe(0)
     })
 

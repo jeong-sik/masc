@@ -377,9 +377,12 @@ is on, or the one in `accounts`:
 { "steps": [{ "service": "codex", "model": "gpt-6.2-sol", "effort": "medium" }] }
 ```
 
-A question uses a little of the account's limit. `masc setup --base-path <workspace>
---connect <service>` does both for one service without a screen: it connects the
-login or key this computer has and asks it.
+A question uses a little of the account's limit. This command does both for one
+service without a screen. It connects the login or key this computer has and asks it:
+
+```bash
+masc setup --base-path <workspace> --connect <service>
+```
 
 ## What a save refuses
 

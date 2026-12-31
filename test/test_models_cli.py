@@ -478,7 +478,7 @@ steps = [{ service = "own", model = "tiny" }]
                 said = result.stdout + result.stderr
                 self.assertEqual(result.returncode, status, said)
                 self.assertIn('--base-path', said)
-                self.assertIn('--record-default', said)
+                self.assertIn('--record-only', said)
                 self.assertEqual(server.asked, [])
                 self.assertFalse(started.exists())
                 if command[0] == 'runtime-verify':
@@ -517,7 +517,7 @@ steps = [{ service = "own", model = "tiny" }]
                 refused = setup(self.base, *options)
                 self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
                 self.assertIn('--base-path', refused.stderr)
-                self.assertIn('--record-default', refused.stderr)
+                self.assertIn('--record-only', refused.stderr)
                 self.assertEqual(server.asked, [])
                 self.assertFalse(started.exists())
                 self.assertEqual(files(), before)
@@ -565,7 +565,7 @@ steps = [{ service = "own", model = "tiny" }]
                 refused = run(self.base, program, *options)
                 self.assertEqual(refused.returncode, status, refused.stdout + refused.stderr)
                 self.assertIn('--base-path', refused.stderr)
-                self.assertIn('--record-default', refused.stderr)
+                self.assertIn('--record-only', refused.stderr)
                 self.assertEqual(files(), before)
 
         # What calls no model still reads the workspace of the current directory.

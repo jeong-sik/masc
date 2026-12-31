@@ -6,7 +6,9 @@ val cmd : int Cmdliner.Cmd.t
 
 val front_door : int Cmdliner.Term.t
 (** [masc] with no subcommand: the fleet TUI on a terminal, the server
-    everywhere else ({!Masc_front_door.decide}). *)
+    everywhere else ({!Masc_front_door.decide}). On a terminal without
+    [masc-tui] it starts the server only for a workspace the operator named or
+    recorded. *)
 
 val schema_observe_cmd : int Cmdliner.Cmd.t
 (** [masc schema-observe]: a server on a workspace of its own that writes what

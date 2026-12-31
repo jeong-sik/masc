@@ -1671,7 +1671,7 @@ class ConfirmWorkspace(StepByStep):
             (programs / 'masc-tui').unlink()
             code, said = bare(base)
             self.assertEqual(code, 1, said)
-            self.assertIn('--record-default', said)
+            self.assertIn('--record-only', said)
             self.assertIn(str(base), said)
             self.assertEqual(asked, [])
             self.assertFalse(record.exists())

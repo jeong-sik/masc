@@ -163,7 +163,7 @@ let unchosen_message { root; _ } =
     "Only the current directory led to the workspace %s. This command uses the accounts \
      of a workspace you select with --base-path or record as the default workspace. Run \
      it again with --base-path %s, or record the workspace with `masc init --base-path \
-     %s --record-default`."
+     %s --record-only`."
     root root root
 
 (* Only an entry point adopts through here, so this is how the workspace the

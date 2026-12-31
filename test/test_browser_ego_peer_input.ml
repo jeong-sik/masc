@@ -1757,7 +1757,7 @@ let test_loading_recovery_preserves_original_input_hold () =
       answered (obj ["spaceId",`Int 51;"label",str "p1";"targetId",str "T1";
         "openedBy",str "agent";"method",str "Page.stopLoading";"returned",`Bool true])
     | other -> failf "recovery must not require an observation: %s" other) in
-  ignore (dispatch peer Live.Tabs_list (obj []));
+  let mail = tab_number peer "T9" in
   let original = Peer.dispatch ~command_id:"original-lost-drag" peer ~verb:Live.Page_interact
     (interact_args (Lane.Drag_to {source="#source";destination="#destination"})) in
   check string "the original holding input has an unknown outcome" "unknown" (failure_kind original);
@@ -1776,7 +1776,7 @@ let test_loading_recovery_preserves_original_input_hold () =
    | other -> failf "loading recovery did not run: %s" (failure_kind other));
   check bool "recovery leaves the pending generation unchanged" true (Peer.input_status peer=pending);
   List.iter (fun tab_id -> ignore (before_effect "foreign or unmanaged recovery"
-      (dispatch peer Live.Page_act (action tab_id)))) [2;99];
+      (dispatch peer Live.Page_act (action tab_id)))) [mail;99];
   check int "only one native recovery call was sent" 1 !calls;
   check bool "URL and caller CDP arguments cannot enter recovery" true
     (List.for_all (fun (key,value) -> Result.is_error (Lane.Action.parse

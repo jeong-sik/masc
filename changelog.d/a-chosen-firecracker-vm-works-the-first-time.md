@@ -10,6 +10,8 @@
 
 ### Changed
 
-- A Firecracker workspace on a newly set up Mac worker has every coreutils
-  program, such as `uname`, `cksum` and `base64`. A worker that is already set
-  up keeps the guest image it has, also after a worker update.
+- A Firecracker workspace on a Mac has every coreutils program, such as
+  `uname`, `cksum` and `base64`. A worker that is already set up gets them with
+  its next update, which now builds a new guest image when the files that make
+  it changed. If the new guest does not answer, the worker goes back to the
+  image it had.

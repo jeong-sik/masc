@@ -808,6 +808,8 @@ def update_shim(base, files, source, expected_port, *, worker=False):
         payload.writestr("previous", previous)
         payload.writestr("source", source)
         payload.writestr("shim", guest_shim(base, source))
+        for part in ("workspace-image.py", "build-rootfs.sh", "masc-init"):
+            payload.writestr(part, resources.read(part))
         if worker:
             payload.writestr("worker.pyz", resources.read("worker.pyz"))
             payload.writestr("previous_worker", usage["worker_hash"])

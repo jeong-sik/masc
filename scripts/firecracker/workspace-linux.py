@@ -26,7 +26,8 @@ READY_SECONDS = 30
 # What Linux and the workspace service keep for themselves. Guests split the rest.
 LINUX_MIB = 1024
 PATH = f"{ROOT}:/usr/sbin:/usr/bin:/sbin:/bin"
-ASSETS = ("kernel", "firecracker", "worker.pyz", "shim", "workspace-image.py", "masc-init", "build-rootfs.sh")
+IMAGE_FILES = ("workspace-image.py", "masc-init", "build-rootfs.sh")
+ASSETS = ("kernel", "firecracker", "worker.pyz", "shim", *IMAGE_FILES)
 
 
 def run(*argv):
@@ -91,6 +92,13 @@ def identities(bundle):
     return key, source
 
 
+def image_reference(bundle):
+    # Named after the files that make the image. The same files keep their
+    # image, and an update that is tried again finds the one it built.
+    digests = b"".join(sha256(bundle.read(name)).digest() for name in IMAGE_FILES)
+    return f"masc-workspace:arm64-{sha256(digests).hexdigest()}"
+
+
 def shares(memory_mib, guests):
     """All guests together and one of them, in a worker of [memory_mib]."""
     guest = (memory_mib - LINUX_MIB) // guests
@@ -142,7 +150,7 @@ def prepare(bundle, memory_mib):
     if (account.pw_uid == 0 or account.pw_gid == 0 or Path(account.pw_dir) != HOME
             or account.pw_shell != "/bin/sh" or HOME.lstat().st_uid != account.pw_uid):
         raise ValueError("unexpected worker account")
-    reference = f"masc-workspace:arm64-{source.split('/')[0]}"
+    reference = image_reference(bundle)
     progress("Building the offline guest image")
     run("runuser", "-u", USER, "--", "env", f"PATH={PATH}", "/usr/bin/python3", "-I",
         ROOT / "workspace-image.py", reference)
@@ -198,9 +206,9 @@ def protected(path):
     return path.read_bytes()
 
 
-def replacement(before, previous, source, *, worker=False):
-    # The image name identifies the imported root filesystem. Only the two
-    # guest binary fields may change, even on later upgrades.
+def replacement(before, previous, source, image, *, worker=False):
+    # Only the guest binary and the image it runs in may change, even on
+    # later upgrades.
     cfg = tomllib.loads(before.decode())
     first, second = ROOT / "shim-a", ROOT / "shim-b"
     old_path = cfg["shim_path"]
@@ -212,11 +220,12 @@ def replacement(before, previous, source, *, worker=False):
         raise ValueError("workspace service settings changed")
     target = second if old_path == str(first) else first
     text = before.decode()
-    for field, value in (("shim_path", str(target)), ("shim_source", source)):
-        text, matches = re.subn(rf'^{field} = "{re.escape(cfg[field])}"$', f'{field} = "{value}"', text, flags=re.M)
+    for table, field, value in ((cfg, "shim_path", str(target)), (cfg, "shim_source", source),
+                                (cfg["profiles"]["offline"], "image", image)):
+        text, matches = re.subn(rf'^{field} = "{re.escape(table[field])}"$', f'{field} = "{value}"', text, flags=re.M)
         if matches != 1:
             raise ValueError("unexpected managed service layout")
-        cfg[field] = value
+        table[field] = value
     if tomllib.loads(text) != cfg:
         raise ValueError("refusing unrelated service changes")
     return target, text.encode()
@@ -462,6 +471,16 @@ def fit(account, memory_mib, *, keep):
         open_service()
 
 
+def add_image(bundle, reference):
+    """Build the image beside the one in use. The service takes it up when it starts again."""
+    for name in IMAGE_FILES:
+        write_new(ROOT / name, bundle.read(name), 0o644, refresh=True)
+    # The Mac reads stdout for the receipt of a restored service, nothing else.
+    subprocess.run(["runuser", "-u", USER, "--", "env", f"PATH={PATH}", "/usr/bin/python3", "-I",
+                    ROOT / "workspace-image.py", "--image-only", reference],
+                   check=True, stdin=subprocess.DEVNULL, stdout=sys.stderr)
+
+
 def update_shim(bundle, *, worker=False):
     key, source = identities(bundle)
     previous = bundle.read("previous").decode("ascii")
@@ -472,7 +491,8 @@ def update_shim(bundle, *, worker=False):
         raise ValueError("unexpected guest executable")
     config = ROOT / "compute.toml"
     before = protected(config)
-    target, after = replacement(before, previous, source, worker=worker)
+    reference = image_reference(bundle)
+    target, after = replacement(before, previous, source, reference, worker=worker)
     service = None
     if worker:
         old_package = protected(ROOT / "worker.pyz")
@@ -481,6 +501,7 @@ def update_shim(bundle, *, worker=False):
                 or candidate_package == old_package):
             raise ValueError("workspace service changed before update")
         service = old_package, candidate_package
+    add_image(bundle, reference)
     with tempfile.TemporaryDirectory(dir=ROOT) as directory:
         candidate = Path(directory) / "shim"
         stage(candidate, shim, account)

@@ -133,6 +133,7 @@ def run_collaborative_episode(
     all_usage_known = True
     all_cost_known = True
     board_post_id: str | None = None
+    setup_errors: list[str] = []
 
     with IsolatedMascServer(models=[arm]) as server:
         # 1. Seed shared MASC Goal + Board kickoff thread so Keepers coordinate on MASC primitives.
@@ -146,8 +147,8 @@ def run_collaborative_episode(
                 },
             )
             board_post_id = str(post.get("post_id") or post.get("id") or "")
-        except Exception:  # noqa: BLE001
-            board_post_id = None
+        except Exception as exc:  # noqa: BLE001
+            setup_errors.append(f"kickoff Board post: {exc}")
 
         # 2. Spawn each role Keeper in the same workspace and register individual Tasks.
         for idx, role in enumerate(roles):
@@ -163,8 +164,8 @@ def run_collaborative_episode(
                         "description": str(role.get("prompt") or ""),
                     },
                 )
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                setup_errors.append(f"Task for {role_name}: {exc}")
 
             instructions = (
                 f"You are Keeper `{kname}` playing role `{role_name}` in a multi-agent team.\n"
@@ -294,6 +295,7 @@ def run_collaborative_episode(
                 "keeper_count": len(keeper_names),
                 "rounds": rounds,
                 "board_post_id": board_post_id,
+                "setup_errors": setup_errors,
                 **({"manifest": str(manifest_path)} if manifest_path is not None else {}),
                 **verify_meta,
             },

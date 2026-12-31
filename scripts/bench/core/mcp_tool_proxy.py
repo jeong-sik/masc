@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -382,6 +383,9 @@ class StdioMcpSubprocessBridge:
         self._pending: dict[int, queue.Queue[dict[str, Any]]] = {}
         self._lock = threading.Lock()
         self._reader_thread: threading.Thread | None = None
+        self._stderr_thread: threading.Thread | None = None
+        self._stderr_tail: deque[str] = deque(maxlen=20)
+        self._closed: str | None = None  # why no further reply can arrive
 
     def start(self) -> list[dict[str, Any]]:
         merged_env = os.environ.copy()
@@ -395,7 +399,9 @@ class StdioMcpSubprocessBridge:
             env=merged_env,
             cwd=self.cwd,
         )
-        self._reader_thread = threading.Thread(target=self._read_loop, daemon=True)
+        self._stderr_thread = threading.Thread(target=self._drain_stderr, args=(self._proc,), daemon=True)
+        self._stderr_thread.start()
+        self._reader_thread = threading.Thread(target=self._read_loop, args=(self._proc,), daemon=True)
         self._reader_thread.start()
 
         self._rpc(
@@ -436,22 +442,48 @@ class StdioMcpSubprocessBridge:
             mounted.append(exposed_name)
         return mounted
 
-    def _read_loop(self) -> None:
-        assert self._proc is not None and self._proc.stdout is not None
-        for raw_line in self._proc.stdout:
-            line = raw_line.decode("utf-8", errors="replace").strip()
-            if not line:
-                continue
-            try:
-                msg = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            msg_id = msg.get("id")
-            if isinstance(msg_id, int):
-                with self._lock:
-                    box = self._pending.pop(msg_id, None)
-                if box is not None:
-                    box.put(msg)
+    def _drain_stderr(self, proc: subprocess.Popen[bytes]) -> None:
+        # Unread stderr fills its pipe and blocks the server.
+        assert proc.stderr is not None
+        for raw_line in proc.stderr:
+            self._stderr_tail.append(raw_line.decode("utf-8", errors="replace").rstrip())
+
+    def _read_loop(self, proc: subprocess.Popen[bytes]) -> None:
+        assert proc.stdout is not None
+        try:
+            for raw_line in proc.stdout:
+                line = raw_line.decode("utf-8", errors="replace").strip()
+                if not line:
+                    continue
+                try:
+                    msg = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                msg_id = msg.get("id") if isinstance(msg, dict) else None
+                if isinstance(msg_id, int):
+                    with self._lock:
+                        box = self._pending.pop(msg_id, None)
+                    if box is not None:
+                        box.put(msg)
+        finally:
+            self._close_pending(proc)
+
+    def _close_pending(self, proc: subprocess.Popen[bytes]) -> None:
+        """No reply can follow the end of stdout, so answer the waiting requests now."""
+        try:
+            why = f"the server exited ({proc.wait(timeout=1.0)})"
+        except subprocess.TimeoutExpired:
+            why = "the server closed its output"
+        if self._stderr_thread is not None:
+            self._stderr_thread.join(timeout=1.0)
+        if self._stderr_tail:
+            why += "; stderr:\n" + "\n".join(self._stderr_tail)
+        with self._lock:
+            self._closed = why
+            waiting = list(self._pending.values())
+            self._pending.clear()
+        for box in waiting:
+            box.put({"error": why})
 
     def _notify(self, method: str, params: dict[str, Any]) -> None:
         assert self._proc is not None and self._proc.stdin is not None
@@ -462,13 +494,18 @@ class StdioMcpSubprocessBridge:
     def _rpc(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         assert self._proc is not None and self._proc.stdin is not None
         with self._lock:
+            if self._closed is not None:
+                raise RuntimeError(f"stdio MCP {method} not sent: {self._closed}")
             req_id = self._next_id
             self._next_id += 1
             box: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=1)
             self._pending[req_id] = box
         payload = json.dumps({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}) + "\n"
-        self._proc.stdin.write(payload.encode("utf-8"))
-        self._proc.stdin.flush()
+        try:
+            self._proc.stdin.write(payload.encode("utf-8"))
+            self._proc.stdin.flush()
+        except BrokenPipeError:
+            pass  # the reader reports the exit, with stderr, through the box
         try:
             reply = box.get(timeout=self.timeout_sec)
         except queue.Empty as exc:
@@ -488,6 +525,9 @@ class StdioMcpSubprocessBridge:
                 self._proc.kill()
                 self._proc.wait(timeout=2.0)
             finally:
+                for thread in (self._reader_thread, self._stderr_thread):
+                    if thread is not None:
+                        thread.join(timeout=3.0)
                 for stream in (self._proc.stdin, self._proc.stdout, self._proc.stderr):
                     if stream is not None:
                         try:

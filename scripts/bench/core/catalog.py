@@ -344,7 +344,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         execution_tier="local_mac",
         smoke_count=4,
         official_metric="milestone_kpi_by_topology",
-        runner_hint="scripts/bench/adapters/multi_keeper_orchestrator.py --suite marble",
+        runner_hint="scripts/bench/adapters/multi_keeper_orchestrator.py --suite multiagentbench-marble",
         evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
         notes="Local collab_smoke_manifest fixture defaults to internal_smoke; upstream MARBLE dataset runs set metadata.evidence_tier=official_external.",
     ),

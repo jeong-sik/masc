@@ -400,6 +400,15 @@ def _parse_csv_env(name: str) -> list[str]:
     return [item.strip() for item in raw.split(",") if item.strip()]
 
 
+def _toml_string(value: str) -> str:
+    """Quote `value` as a one-line TOML basic string.
+
+    JSON escapes the same characters the same way, except that TOML also forbids a raw DEL
+    and has no surrogate pairs, so non-ASCII text stays as it is.
+    """
+    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
 @dataclass
 class KeeperTurnResult:
     keeper_name: str
@@ -476,7 +485,8 @@ class IsolatedMascServer:
         self.binary_source = resolve_masc_binary(masc_binary)
         self.binary_path = self.work_dir / "bin" / "masc"
         self.binary_sha256: str = ""
-        self.masc_commit_sha = git_head_sha()
+        # The commit the running binary was built from; None until the server reports it.
+        self.masc_commit_sha: str | None = None
         self.port = pick_isolated_port()
         with _OWNED_LOCKS_MU:
             self._port_lock: tuple[Path, str] | None = _OWNED_PORT_LOCKS.get(self.port)
@@ -767,10 +777,21 @@ class IsolatedMascServer:
 
             self._wait_until_ready_and_authenticated(ready_timeout_sec=ready_timeout_sec)
             self._mcp_initialize()
+            self.masc_commit_sha = self._read_binary_commit()
             return self
         except BaseException:
             self.stop()
             raise
+
+    def _read_binary_commit(self) -> str | None:
+        """Ask the server for its build stamp. The checkout's HEAD says nothing about MASC_BENCH_BINARY."""
+        try:
+            health = self.http_json("GET", "/health", timeout=10.0)
+        except Exception:  # noqa: BLE001
+            return None
+        build = health.get("build") if isinstance(health, dict) else None
+        commit = build.get("binary_commit") if isinstance(build, dict) else None
+        return commit if isinstance(commit, str) and commit else None
 
     def _operator_headers(self, *, content_type: str | None = "application/json") -> dict[str, str]:
         headers = self._workspace_precondition_headers()
@@ -867,17 +888,17 @@ class IsolatedMascServer:
         """Write an official no_credential loopback identity override TOML into this isolated workspace."""
         overrides_dir = self.config_dir / "identity-overrides"
         overrides_dir.mkdir(parents=True, exist_ok=True)
-        read_tools_toml = ", ".join(json.dumps(t) for t in (read_tools or []))
+        read_tools_toml = ", ".join(_toml_string(t) for t in (read_tools or []))
         toml_text = (
-            f'id = {json.dumps(provider_id)}\n'
-            f'label = {json.dumps(label)}\n'
+            f'id = {_toml_string(provider_id)}\n'
+            f'label = {_toml_string(label)}\n'
             'category = "development"\n'
             'keywords = ["benchmark", "harness", "eval"]\n'
-            f'mcp_url = {json.dumps(mcp_url)}\n'
+            f'mcp_url = {_toml_string(mcp_url)}\n'
             'credential_source = "no_credential"\n'
-            f'access_token_env = {json.dumps(f"MASC_BENCH_{provider_id.upper()}_TOKEN")}\n'
-            f'expires_at_env = {json.dumps(f"MASC_BENCH_{provider_id.upper()}_EXPIRES_AT")}\n'
-            f'refresh_token_file = {json.dumps(f"/home/keeper/.{provider_id}/refresh_token")}\n'
+            f'access_token_env = {_toml_string(f"MASC_BENCH_{provider_id.upper()}_TOKEN")}\n'
+            f'expires_at_env = {_toml_string(f"MASC_BENCH_{provider_id.upper()}_EXPIRES_AT")}\n'
+            f'refresh_token_file = {_toml_string(f"/home/keeper/.{provider_id}/refresh_token")}\n'
             'renew_before_sec = 600\n'
             f'read_tools = [{read_tools_toml}]\n'
         )
@@ -914,12 +935,12 @@ class IsolatedMascServer:
             "always_allow = true",
             'sandbox_profile = "docker"',
             'sandbox_image = "base"',
-            f"network_mode = {json.dumps(network_mode)}",
+            f"network_mode = {_toml_string(network_mode)}",
         ]
         if disable_native_tools:
             lines.append('tools.native = "none"')
         if attached_allow is not None:
-            lines.append("tools.attached_allow = [" + ", ".join(json.dumps(t) for t in attached_allow) + "]")
+            lines.append("tools.attached_allow = [" + ", ".join(_toml_string(t) for t in attached_allow) + "]")
         deny: list[str] = []
         if disable_web_tools:
             deny.extend(
@@ -938,11 +959,10 @@ class IsolatedMascServer:
             if tool_name not in deny:
                 deny.append(tool_name)
         if deny:
-            lines.append("tools.deny = [" + ", ".join(json.dumps(d) for d in deny) + "]")
+            lines.append("tools.deny = [" + ", ".join(_toml_string(d) for d in deny) + "]")
         if self.disable_skills:
             lines.append("skills.names = []")
-        escaped_instructions = instructions.replace('"""', '\\"\\"\\"')
-        lines.append(f'instructions = """\n{escaped_instructions}\n"""')
+        lines.append(f"instructions = {_toml_string(instructions)}")
         (profile_dir / f"{name}.toml").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
         resp = self.http_json(
@@ -1023,6 +1043,7 @@ class IsolatedMascServer:
         deadline = started + timeout_sec
         final_status: dict[str, Any] = {}
         state = ""
+        poll_error: str | None = None
         while time.monotonic() < deadline:
             try:
                 status_payload = self.call_tool(
@@ -1030,9 +1051,21 @@ class IsolatedMascServer:
                     {"target": keeper_name, "operation_id": operation_id},
                     timeout=20.0,
                 )
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                poll_error = str(exc)
+                exit_code = self._proc.poll() if self._proc is not None else None
+                if exit_code is not None:
+                    return KeeperTurnResult(
+                        keeper_name=keeper_name,
+                        operation_id=operation_id,
+                        status="transport_error",
+                        reply_text="",
+                        duration_ms=int((time.monotonic() - started) * 1000),
+                        error=f"MASC server exited ({exit_code}) before the turn settled: {poll_error}",
+                    )
                 time.sleep(poll_interval_sec)
                 continue
+            poll_error = None
             if status_payload.get("operation_id") != operation_id:
                 return KeeperTurnResult(
                     keeper_name=keeper_name,
@@ -1063,13 +1096,14 @@ class IsolatedMascServer:
             return KeeperTurnResult(
                 keeper_name=keeper_name,
                 operation_id=operation_id,
-                status="timeout",
+                # A turn whose state could not be read is not known to have run out of time.
+                status="timeout" if poll_error is None else "transport_error",
                 reply_text=reply_text,
                 duration_ms=duration_ms,
                 input_tokens=usage_in,
                 output_tokens=usage_out,
                 cost_usd=cost_usd,
-                error=f"timed out after {timeout_sec}s",
+                error=f"timed out after {timeout_sec}s" + (f": {poll_error}" if poll_error else ""),
             )
 
         if state == "Succeeded":

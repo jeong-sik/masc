@@ -189,9 +189,29 @@ type transition = {
     serialise on the lane see distinct transitions: the second one's [before]
     is the first one's [after]. *)
 
+(** Why a load let the core guess a cartridge's mapper from its code *)
+type guess_reason =
+  | No_database  (** the operator put no {!rom_db_file} in place *)
+  | Not_listed  (** the database does not list the image *)
+  | Listed_without_type  (** it lists the image with no type; openMSX guesses too *)
+  | Not_emulated of string  (** it names a type this machine does not have *)
+
+type mapper_source =
+  | Database
+  | Guess of guess_reason
+
+type cartridge_mapper = {
+  mapper : string;  (** the core's name for it ([Msx.mapper_name]) *)
+  source : mapper_source;
+}
+(** The mapper a load plugged a cartridge in with. A guess can be wrong, and
+    then the game breaks or never starts. *)
+
 type loaded = {
   observation : observation;
   transition : transition;
+  cartridge_mapper : cartridge_mapper option;
+      (** [None] with no cartridge: a disk or a bare machine *)
 }
 
 type music_rom
@@ -264,9 +284,20 @@ val read_bios : dir:string -> (bios_roms, error) result
     is [Unreadable] naming the file, on every load, whether or not the load
     asks for the FM-PAC. *)
 
+val rom_db_file : string
+(** [softwaredb.xml], openMSX's software database: the SHA-1 and mapper of the
+    cartridges its authors know. It is theirs and nothing here ships it; the
+    operator copies it from an openMSX install. *)
+
+val read_rom_db : dir:string -> (Rom_db.t option, error) result
+(** Reads {!rom_db_file} from [dir], in the shape of openMSX 22 or an older one.
+    [None] when [dir] has none. One that is there and lists no cartridge is
+    [Unreadable] naming the file. *)
+
 val load :
   ledger_dir:string ->
   bios:bios ->
+  rom_db:Rom_db.t option ->
   image:image ->
   sound_cartridge:sound_cartridge option ->
   (loaded, error) result
@@ -275,6 +306,10 @@ val load :
     ledger. An image needs a C-BIOS to run: with [Absent] the load is refused as
     {!Dependency_unavailable} naming the ROMs it lacks, rather than starting a
     machine that runs blind.
+
+    A [Cartridge_file] gets the mapper [rom_db] names for its SHA-1, else the
+    core's guess; [loaded.cartridge_mapper] says which. A [Disk_file] has no
+    mapper and does not look at [rom_db].
 
     [sound_cartridge] plugs a sound cartridge into slot 1 at power-on, before
     the boot runs; [None] leaves slot 1 empty. [Some Fm_pac] with a BIOS

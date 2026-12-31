@@ -83,7 +83,7 @@ let blank_bios_dir base_path =
 ;;
 
 let load_blank_bios_image ~ledger_dir image =
-  Msx_lane.load ~ledger_dir ~bios:blank_bios ~image ~sound_cartridge:None
+  Msx_lane.load ~ledger_dir ~bios:blank_bios ~rom_db:None ~image ~sound_cartridge:None
 ;;
 
 (* Boot an image with the BIOS that [roms_dir] holds. *)
@@ -91,7 +91,8 @@ let load_image ~ledger_dir ~roms_dir image =
   match Msx_lane.read_bios ~dir:roms_dir with
   | Error e -> Error e
   | Ok triple ->
-    Msx_lane.load ~ledger_dir ~bios:(Msx_lane.Present triple) ~image ~sound_cartridge:None
+    Msx_lane.load ~ledger_dir ~bios:(Msx_lane.Present triple) ~rom_db:None ~image
+      ~sound_cartridge:None
 ;;
 
 (* A machine for the tests that exercise something other than load. The load
@@ -642,6 +643,66 @@ let test_load_plugs_the_fmpac_only_from_a_usable_bios () =
   check string "the restored machine is left alone" restored (incarnation ())
 ;;
 
+(* The mapper of a cartridge comes from the operator's softwaredb.xml when that
+   lists the image and names a mapper the core has, else from the core's guess,
+   and the load says which. A file that is no database refuses a cartridge by its
+   name and leaves the machine alone; a disk has no mapper to look up. *)
+let test_load_picks_the_mapper_from_the_software_database () =
+  with_workspace @@ fun base_path ->
+  let carts = carts_dir base_path in
+  Fs_compat.mkdir_p carts;
+  let rom = String.make 0x20000 '\000' in
+  write_cart carts "hero.rom" rom;
+  write_cart carts "war.dsk" (String.make (720 * 1024) '\xf9');
+  let roms_dir = blank_bios_dir base_path in
+  let write_database = write_cart (Filename.dirname carts) "softwaredb.xml" in
+  let listing entry = "<softwaredb><software title=\"Hero\">" ^ entry ^ "</software></softwaredb>" in
+  let load cart =
+    dispatch ~base_path "masc_msx_load"
+      [ ("roms_dir", `String roms_dir); ("cart", `String cart) ] in
+  let picked r = List.map (fun (name, value) -> name, Yojson.Safe.to_string value)
+    (match member "cartridge_mapper" (Tool_result.data r) with
+     | Some (`Assoc fields) -> fields
+     | Some _ | None -> fail ("no cartridge_mapper in " ^ Tool_result.message r)) in
+  let mapper = list (pair string string) in
+  let guessed reason = [ "name", {|"konami"|}; "source", {|"guess"|}; "reason", reason ] in
+  check mapper "with no database it is a guess" (guessed {|"no_database"|}) (picked (load "hero"));
+  let hash = Sha1.hex rom in
+  write_database (listing (Printf.sprintf {|<rom sha1="%s" type="R-Type"/>|} hash));
+  check mapper "the database names it" [ "name", {|"r-type"|}; "source", {|"database"|} ]
+    (picked (load "hero"));
+  (* openMSX's files before 22 *)
+  write_database
+    (listing
+       (Printf.sprintf "<dump><megarom><type>CrossBlaim</type><hash>%s</hash></megarom></dump>" hash));
+  check mapper "in the older shape too" [ "name", {|"crossblaim"|}; "source", {|"database"|} ]
+    (picked (load "hero"));
+  write_database (listing (Printf.sprintf {|<rom sha1="%s" type="R-Type"/>|} (Sha1.hex "another")));
+  check mapper "an image it does not list is a guess" (guessed {|"not_listed"|})
+    (picked (load "hero"));
+  write_database (listing (Printf.sprintf {|<rom sha1="%s"/>|} hash));
+  check mapper "so is one it lists without a type" (guessed {|"listed_without_type"|})
+    (picked (load "hero"));
+  write_database (listing (Printf.sprintf {|<rom sha1="%s" type="Halnote"/>|} hash));
+  check mapper "and one with a mapper the core does not have"
+    (guessed {|"not_emulated"|} @ [ "database_type", {|"Halnote"|} ])
+    (picked (load "hero"));
+  let running = incarnation () in
+  write_database "not a database";
+  let r = load "hero" in
+  check (option string) "a file that is no database fails the read"
+    (Some (Tool_result.tool_failure_class_to_string Tool_result.Runtime_failure))
+    (Option.map Tool_result.tool_failure_class_to_string (Tool_result.failure_class r));
+  check bool "before anything changed" true (took_no_effect r);
+  check bool "naming the file" true
+    (String_util.contains_substring (Tool_result.message r) "softwaredb.xml");
+  check string "the running machine is left alone" running (incarnation ());
+  let r = load "war.dsk" in
+  check bool "a disk loads without it" true (is_completed r);
+  check bool "and has no mapper" true
+    (member "cartridge_mapper" (Tool_result.data r) = Some `Null)
+;;
+
 (* A cartridge or disk loaded with no C-BIOS used to "succeed": the machine ran
    blind, the screen stayed black, and step and press changed nothing. With no
    BIOS in any source the load is now refused as a missing dependency that names
@@ -686,7 +747,7 @@ let test_lane_boot_needs_a_bios_value () =
   let cart = Filename.concat base_path "hero.rom" in
   Out_channel.with_open_bin cart (fun oc -> output_string oc (String.make 0x4000 '\000'));
   List.iter (fun (label, image) ->
-    match Msx_lane.load ~ledger_dir ~bios:Msx_lane.Absent ~image ~sound_cartridge:None with
+    match Msx_lane.load ~ledger_dir ~bios:Msx_lane.Absent ~rom_db:None ~image ~sound_cartridge:None with
     | Error (Msx_lane.Dependency_unavailable message) ->
       check bool (label ^ " names the main ROM") true
         (let needle = "cbios_main_msx2.rom" in
@@ -1926,7 +1987,7 @@ let test_load_file_failures_are_typed () =
   with_workspace @@ fun base_path ->
   let ledger_dir = Filename.concat base_path "ledger" in
   let load ?(ledger_dir = ledger_dir) image =
-    Msx_lane.load ~ledger_dir ~bios:blank_bios ~image ~sound_cartridge:None in
+    Msx_lane.load ~ledger_dir ~bios:blank_bios ~rom_db:None ~image ~sound_cartridge:None in
   (match Msx_lane.For_testing.load_bare_machine ~ledger_dir with
    | Ok _ -> ()
    | Error e -> fail (Msx_lane.error_to_string e));
@@ -1952,7 +2013,7 @@ let test_load_file_failures_are_typed () =
 let test_missing_media_path_is_the_callers_argument () =
   with_workspace @@ fun base_path ->
   let ledger_dir = Filename.concat base_path "ledger" in
-  let load image = Msx_lane.load ~ledger_dir ~bios:blank_bios ~image ~sound_cartridge:None in
+  let load image = Msx_lane.load ~ledger_dir ~bios:blank_bios ~rom_db:None ~image ~sound_cartridge:None in
   let missing label = function
     | Error (Msx_lane.Invalid_request _) -> ()
     | Error _ -> fail (label ^ ": not Invalid_request")
@@ -2206,6 +2267,8 @@ let () =
         ; test_case "an image without a BIOS is refused" `Quick test_image_without_bios_is_refused
         ; test_case "load plugs the FM-PAC only from a usable BIOS" `Quick
             test_load_plugs_the_fmpac_only_from_a_usable_bios
+        ; test_case "load picks the mapper from the software database" `Quick
+            test_load_picks_the_mapper_from_the_software_database
         ; test_case "the lane boots an image only with a BIOS value" `Quick test_lane_boot_needs_a_bios_value
         ; test_case "arcade relay posts once per medium change" `Quick
             test_arcade_relay_posts_once_per_medium_change

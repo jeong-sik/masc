@@ -245,15 +245,21 @@ readonly WS_DIRECT_SHA="d812d6fec4153efc11235661e0d4b4d0d789c45b"
 # 043355c = ocaml-msx main, #112 squash-merged on c56648d (#110), seven commits
 # after 388ff49, all in the cartridge slot. #92, #95, #96, #99 and #113 add
 # openMSX's generic, battery RAM and one-game mappers; Msx.load_cartridge picks
-# one of them only when it is named, and lib/msx_lane passes the ROM alone, so
-# here the core still guesses among Konami, Konami SCC, ASCII8 and ASCII16.
+# one of them only when it is named, and otherwise guesses among Konami, Konami
+# SCC, ASCII8 and ASCII16.
 # #110 puts a BASIC program of at most 16KB in page 2 alone, and #112 counts a
 # plain ROM's last 8KB bank when the image is cut short. The save-state format
 # stays 19, cartridge-by-name takes the place of cartridge and cartridge-dac is
 # new: a checkpoint written on 388ff49 restores, one written on this pin is
 # refused by a build on 388ff49. The top-level lib source digest moves
 # 2df8d70a92fa10c79f1bb690d3f5f571 -> 07f37b0ab752b3d43a2a89322fe8d0a9.
-readonly OCAML_MSX_SHA="043355ca25c12a80670dc0acff13d5a1e78a6183"
+# a486c9a = ocaml-msx main, #188 squash-merged on 043355c (#112). Rom_db reads
+# the software database of openMSX 22, which names a ROM's hash and type as
+# attributes, beside the older shape, and answers an error for a file that lists
+# no ROM. lib/msx_lane picks a cartridge's mapper with it. Save states do not
+# change. The top-level lib source digest moves
+# 07f37b0ab752b3d43a2a89322fe8d0a9 -> abb8d006433cf8e2d558ce05cfe72e09.
+readonly OCAML_MSX_SHA="a486c9a9e9a989696938d2b3ee5b25a16dd980f8"
 # DOS emulator core (8086 + BIOS/DOS interrupt surface + CGA/EGA/VGA video).
 # Path-pinned locally for core development; SHA-pinned here for CI.
 # d887e45 = ocaml-dos #11: keys have names, so lib/dos_lane can take "up" and

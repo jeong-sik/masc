@@ -9,7 +9,9 @@ this only to start a game, never to look around. Read the inventory with \
 masc_msx_meta (include_inventory=true) and pass one of its names as cart. Runs \
 the boot ahead 45 frames so the first screen is the BIOS logo; a cartridge game \
 reaches its own title after roughly 300 more frames (masc_msx_step). Returns the \
-same observation as masc_msx_screen."""
+same observation as masc_msx_screen, and cartridge_mapper: the bank mapper the \
+cartridge got and whether the operator's software database named it or it was \
+guessed. A wrong guess can break a game."""
 
 # Called once per game session; the schema would otherwise ride every request.
 defer_loading = true
@@ -18,7 +20,7 @@ defer_loading = true
 name = "cart"
 type = "string"
 required = true
-description = "A file name from the inventory (masc_msx_meta with include_inventory=true), with or without its extension; a path is refused. A cartridge is a 16/32KB plain cart or a MegaROM (the mapper is guessed from the image, e.g. KOEI 256KB titles); a name ending in .dsk is a raw floppy image and goes into drive A: instead of the slot."
+description = "A file name from the inventory (masc_msx_meta with include_inventory=true), with or without its extension; a path is refused. A cartridge is a 16/32KB plain cart or a MegaROM (its mapper comes from the operator's softwaredb.xml when that lists the image, else it is guessed); a name ending in .dsk is a raw floppy image and goes into drive A: instead of the slot."
 
 [[params]]
 name = "roms_dir"

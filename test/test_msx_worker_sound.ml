@@ -89,7 +89,7 @@ let with_worker program run =
                  from the boot on. *)
               let bios = require (Msx_lane.read_bios ~dir:base_path) in
               ignore (require (Msx_lane.load ~ledger_dir:(Filename.concat base_path "ledger")
-                ~bios:(Msx_lane.Present bios)
+                ~bios:(Msx_lane.Present bios) ~rom_db:None
                 ~image:(Msx_lane.Cartridge_file (Filename.concat base_path "blank.rom"))
                 ~sound_cartridge:None));
               let raw name arguments = unwrap (Client.call_tool client ~name ~arguments ()) in

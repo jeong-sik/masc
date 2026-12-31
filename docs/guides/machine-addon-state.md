@@ -130,6 +130,7 @@ sources = []
 | --- | --- |
 | `/state/.masc/msx/bios/` | BIOS inventory; automatic inventory selection checks `cbios_main_msx2.rom`. Supply the ROM set required by the chosen machine. |
 | `/state/.masc/msx/carts/` | Cartridge and floppy images selected by inventory name. |
+| `/state/.masc/msx/softwaredb.xml` | Optional: openMSX's software database, which names the mapper of the cartridges it lists. See [MSX cartridges](../operations/msx-carts-runbook.md#which-mapper-a-cartridge-gets). |
 | `/state/.masc/msx/saves/<slot>.json` | Named MSX machine checkpoints. |
 | `/state/.masc/dos/programs/` | COM/EXE files or game directories; select `boot` for a directory containing multiple programs. |
 | `/state/.masc/dos/saves/<program>/` | Files written by the DOS guest, retained separately from whole-machine checkpoints. |

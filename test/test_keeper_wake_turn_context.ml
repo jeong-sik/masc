@@ -1037,14 +1037,14 @@ let test_wiki_contents_come_from_the_pages_not_index_md () =
   let base_path = Filename.temp_dir "keeper-wiki-toc" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
     let ctx = { Wiki.base_path; agent_name = "wiki-fixture" } in
-    List.iter (fun page ->
+    let create page =
       ignore (Wiki.dispatch ctx ~name:"masc_wiki_create"
         ~args:(`Assoc [ "page", `String page; "title", `String (page ^ " title");
                         "summary", `String (page ^ " summary"); "source", `String "research";
                         "body", `String "PAGE_BODY_STAYS_OUT\n\n## Sources\n- url:https://example.org/page\n" ]));
       check bool ("fixture page written: " ^ page) true
-        (Sys.file_exists (Wiki.page_path ~base_path page)))
-      ["pm-setlist"; "rfc-map"];
+        (Sys.file_exists (Wiki.page_path ~base_path page)) in
+    List.iter create ["pm-setlist"; "rfc-map"];
     let wiki_root = Wiki.wiki_root ~base_path in
     (* The live wiki on 2026-10-14: index.md named one page of eleven. *)
     Out_channel.with_open_text (Filename.concat wiki_root Masc.Wiki_journal.index_file)
@@ -1073,9 +1073,22 @@ let test_wiki_contents_come_from_the_pages_not_index_md () =
     check bool "direct reply uses the same wiki renderer" true (contains ~needle:paragraph direct);
     check bool "page count is reported" true
       (contains ~needle:(Printf.sprintf "Wiki files: %d." (List.length entries)) direct);
-    check bool "volatile wiki titles stay out of prompt prefix" false
-      (contains ~needle:"pm-setlist.md" direct);
-    check bool "page bodies stay out" false (contains ~needle:"PAGE_BODY_STAYS_OUT" direct))
+    List.iter (fun page ->
+      check bool ("the turn names " ^ page) true (contains ~needle:page direct))
+      ["pm-setlist"; "rfc-map"; "broken"];
+    check bool "page bodies stay out" false (contains ~needle:"PAGE_BODY_STAYS_OUT" direct);
+    let without_reader =
+      Prompt.format_wiki_observation
+        ~access:(wiki_reader ~offered:[] ~deferred:[] ~loader_alive:false) wiki_contents
+      |> Option.get in
+    check bool "a request without the reader gets no page name" false
+      (contains ~needle:"pm-setlist" without_reader);
+    create "new-page";
+    let next_turn =
+      Prompt.format_wiki_observation ~access:(direct_wiki_reader ())
+        (Masc.Keeper_wiki_contents.observe ~base_path) |> Option.get in
+    check bool "a page made since is named in the next turn" true
+      (contains ~needle:"new-page" next_turn))
 
 let test_wiki_paragraph_needs_pages_and_hides_listing_errors () =
   check (option string) "no page, no paragraph" None
@@ -2116,7 +2129,7 @@ let test_prepared_direct_context_keeps_original_work_and_request_routes () =
        Prompt.format_wiki_observation ~access:direct unavailable_wiki];
     List.iter (fun needle -> check bool "fresh failed sources borrow no old targets or private causes" false
       (contains ~needle failed))
-      ["direct-original-ledger"; "pm-setlist.md"; "PRIVATE_LEDGER_FAILURE";
+      ["direct-original-ledger"; "pm-setlist"; "PRIVATE_LEDGER_FAILURE";
        "PRIVATE_WIKI_FAILURE"; conversation];
     check string "interleaved and failed preparations never mutate the original projection"
       initial (project None))

@@ -1893,10 +1893,10 @@ let format_workspace_memory_observation ?access = function
         "briefing_status", briefing_status;
         "retrieval_route", render_fragment route [] ] ^ "\n\n")
 
-(* Workspace wiki availability and retrieval route only.
-   Keepers learn that the wiki exists and how to retrieve pages on demand via
-   [keeper_wiki_search] / [keeper_wiki_read], without injecting a volatile
-   per-page TOC into [Dynamic_context] on every turn. *)
+(* The wiki's page names and how this request opens one. A name is what
+   [keeper_wiki_read] takes as its topic, so the names go with the route: a
+   request without the reader gets the page count alone. The names change when
+   a page is added or removed, which is when the count changes too. *)
 let format_wiki_observation ?access = function
   | Keeper_wiki_contents.Off | Keeper_wiki_contents.Listed [] -> None
   | Keeper_wiki_contents.Unlisted _ ->
@@ -1909,10 +1909,13 @@ let format_wiki_observation ?access = function
         | Direct -> Prompt_names.keeper_context_wiki_retrieval_direct
         | Discoverable -> Prompt_names.keeper_context_wiki_retrieval_discoverable
         | Unavailable -> Prompt_names.keeper_context_wiki_retrieval_unavailable in
-    let total = List.length entries in
+    let page_name = function
+      | Wiki_journal.Page { file; _ } | Wiki_journal.Unreadable { file; _ } ->
+        Filename.remove_extension file in
+    let page_names = String.concat ", " (List.map page_name entries) in
     Some (render_fragment Prompt_names.keeper_context_wiki_available
-      [ "page_count", string_of_int total;
-        "retrieval_route", render_fragment route [] ] ^ "\n\n")
+      [ "page_count", string_of_int (List.length entries);
+        "retrieval_route", render_fragment route [ "page_names", page_names ] ] ^ "\n\n")
 
 (* Assigned shared storages and request-scoped retrieval route only.
    Emits zero bytes when no storages are granted, when registry discovery

@@ -42,6 +42,7 @@ import {
 import { startObserverStream, stopObserverStream } from './core/observer'
 import { isServerAway, serverBoot } from './core/server-boot'
 import { askServerBoot, startServerBootWatch } from './core/server-boot-watch'
+import { startDashboardServiceWorker } from './core/sw-registration'
 import { releaseAllViewStreams } from './core/view-stream-slot'
 import { isEditableTarget, isImeComposing, isNonEditableKeyCode } from './lib/keyboard'
 import { hasOpenModalDialog } from './lib/list-keyboard-shortcuts'
@@ -784,6 +785,7 @@ export function App(): ReactElement {
     const stopShellObservers = installShellObservers()
     const stopShellNotifications = installShellNotifications()
     const stopServerBootWatch = startServerBootWatch()
+    const stopServiceWorker = startDashboardServiceWorker()
     const unsubEpochObserver = sessionEpoch.subscribe((epoch) => {
       if (disposed || !bootstrapped || epoch === lastObserverEpoch) return
       lastObserverEpoch = epoch
@@ -816,6 +818,7 @@ export function App(): ReactElement {
       stopShellObservers()
       stopShellNotifications()
       stopServerBootWatch()
+      stopServiceWorker()
       stopObserverStream()
       releaseAllViewStreams()
     }

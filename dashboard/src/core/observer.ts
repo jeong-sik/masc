@@ -35,6 +35,9 @@ import {
 } from '../lib/observer-protocol'
 import { resourceCache } from './resource-cache'
 import { confirmDocumentActivity, documentIsLeaving, watchDocumentNavigation } from './document-navigation'
+import { aliasesForObserverTopic, keeperRosterSources } from './observer-topics'
+
+export { keeperRosterSources }
 
 export type ViewProvenance = 'LIVE SSE' | 'SYNCED' | 'SNAPSHOT' | 'STREAM_GAP'
 
@@ -101,74 +104,6 @@ let trackedInstanceEpoch = sessionEpoch.peek()
 let cancelRetry: (() => void) | null = null
 let reconnectAttempt = 0
 let retryDelayMs: number | null = null
-
-// The two HTTP sources joined by the Keeper view. Only wire topics that can
-// change a source invalidate its cache, including while the view is unmounted.
-export const keeperRosterSources = { listing: 'keepers:roster', turns: 'keepers:turns' } as const
-
-const SERVER_TOPIC_ALIASES: Readonly<Record<string, readonly string[]>> = {
-  keeper: [keeperRosterSources.listing, keeperRosterSources.turns],
-  keeper_lifecycle: [keeperRosterSources.listing, keeperRosterSources.turns],
-  keeper_turn: [keeperRosterSources.listing, keeperRosterSources.turns],
-  keeper_row_changed: ['keeper', 'keeper_lifecycle'],
-  keeper_roster_changed: ['keeper', 'keeper_lifecycle', keeperRosterSources.listing, keeperRosterSources.turns],
-  // Preview frames carry one Owner's observation. A lifecycle change invalidates the Fleet slots.
-  keeper_turn_changed: ['keeper', 'keeper_turn', keeperRosterSources.turns],
-  keeper_turn_complete: ['keeper', 'keeper_turn', 'cost', keeperRosterSources.listing, keeperRosterSources.turns],
-  keeper_turn_succeeded: ['keeper', 'keeper_turn', keeperRosterSources.listing, keeperRosterSources.turns],
-  keeper_turns: ['keeper', 'keeper_turn', 'cost', keeperRosterSources.turns],
-  keeper_memory_health: ['keeper', 'memory'],
-  keeper_waiting_inventory_changed: ['keeper', 'keeper_turn', 'tool_approval', 'approval', keeperRosterSources.turns],
-  keeper_tool_approval_waits_changed: ['tool_approval', 'approval', 'keeper_turn', keeperRosterSources.turns],
-  keeper_tool_approval_mode_changed: ['keeper', 'tool_approval', 'approval'],
-  keeper_asks_changed: ['keeper_ask', 'ask'],
-  'approval:pending': ['approval', 'tool_approval'],
-  'approval:resolved': ['approval', 'tool_approval'],
-  'approval:summary_updated': ['approval', 'tool_approval'],
-  pending_confirms_changed: ['goal', 'goals', 'approval'],
-  // A schedule change can accompany a backlog change. Only the latter
-  // invalidates the shared Task reads.
-  schedule_store_changed: ['schedules'],
-  scheduled_automation_changed: ['schedules'],
-  scheduled_automation: ['schedules'],
-  goal_projection_changed: ['goal', 'goals', 'task', 'tasks'],
-  provider_standing: ['provider', 'quota', 'keeper', keeperRosterSources.listing],
-  provider_usage: ['provider', 'quota'],
-  verification_requests: ['verification', 'goal', 'goals', 'task', 'tasks'],
-  board_changed: ['board'],
-  'notifications/board': ['board'],
-  channel_gate: ['approval'],
-  memory: ['memory', 'world_memory'],
-  world_memory: ['memory', 'world_memory'],
-  workspace_memory: ['memory', 'world_memory'],
-  candle: ['candle'],
-  candle_ledger: ['candle'],
-  backlog: ['task', 'tasks', 'goal', 'goals'],
-  tasks: ['task', 'tasks'],
-  goals: ['goal', 'goals'],
-  keepers: ['keeper', 'keeper_lifecycle', keeperRosterSources.listing, keeperRosterSources.turns],
-  // The server sends this observation for a standing change as well as for a
-  // usage report or a config commit, so it reaches only the runtime document.
-  // A usage report also arrives as the raw `provider_usage` dataset.
-  runtime_resolved: ['runtime', 'config'],
-  // Every runtime config commit, from any writer. The raw `runtime_config`
-  // dataset comes only from the candle config routes.
-  runtime_config_changed: ['runtime_config'],
-  // The dataset an observation commit announces is plural; the Add-ons cache
-  // entries listen on `lane_addon`.
-  lane_addons: ['lane_addon'],
-  lane_addon_declarations: ['lane_addon'],
-  lane_addon_asks_changed: ['lane_addon', 'lane_addon_asks'],
-  lane_addon_exports_changed: ['lane_addon'],
-  ide_presence: ['clients', 'ide_presence'],
-  tool_metrics: ['tool_metrics', 'tools'],
-  model_metrics: ['model_metrics', 'keeper_costs', 'keeper_efficiency'],
-  telemetry: ['model_metrics', 'tool_metrics', 'keeper_costs', 'keeper_efficiency'],
-  skill_catalog_published: ['skills'],
-  skill_usage: ['skills', 'tools'],
-  skill_activations: ['skills', 'tools'],
-  async_requests: ['tools'],
-}
 
 sessionEpoch.subscribe((epoch) => {
   if (epoch !== trackedInstanceEpoch) {
@@ -278,7 +213,7 @@ function addTopic(out: string[], candidate: unknown): void {
     const trimmed = candidate.trim()
     if (trimmed.length > 0 && trimmed !== 'message') {
       if (!out.includes(trimmed)) out.push(trimmed)
-      const aliases = SERVER_TOPIC_ALIASES[trimmed]
+      const aliases = aliasesForObserverTopic(trimmed)
       if (aliases) {
         for (let i = 0; i < aliases.length; i++) {
           const alias = aliases[i]!

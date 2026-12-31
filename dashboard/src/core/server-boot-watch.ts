@@ -1,5 +1,5 @@
 /** Track readiness probes for the selected workspace and the mounted shell. */
-import { effect } from '@preact/signals-react'
+import { effect, signal, type ReadonlySignal } from '@preact/signals-react'
 import { authSession, currentSessionEpoch, isEpochCurrent, resolveWorkspaceUrl, sessionEpoch } from './auth'
 import { observerConnected, observerStreamLost } from './observer'
 import { decodeReadiness, serverBoot, setServerBoot, type ServerBoot } from './server-boot'
@@ -10,6 +10,23 @@ export const SERVER_BOOT_PROBE_TIMEOUT_MS = 3_000
 
 const READINESS_PATH = '/health/ready'
 const MAX_TIMEOUT_MS = 2 ** 31 - 1
+
+function readNavigatorOnline(): boolean {
+  return typeof navigator === 'undefined' || typeof navigator.onLine !== 'boolean'
+    ? true
+    : navigator.onLine
+}
+
+const browserOnlineSignal = signal<boolean>(readNavigatorOnline())
+
+/** Honest browser network connectivity signal driven by `navigator.onLine` and `online`/`offline` events. */
+export const browserOnline: ReadonlySignal<boolean> = browserOnlineSignal
+
+export function syncBrowserOnline(): boolean {
+  const online = readNavigatorOnline()
+  browserOnlineSignal.value = online
+  return online
+}
 
 type ServerBootProbe = { boot: ServerBoot; retryAfterMs?: number }
 
@@ -69,6 +86,8 @@ export function startServerBootWatch(): () => void {
   let request: AbortController | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
 
+  syncBrowserOnline()
+
   const cancel = () => {
     request?.abort()
     request = undefined
@@ -77,6 +96,7 @@ export function startServerBootWatch(): () => void {
   }
 
   const probe = () => {
+    if (!browserOnlineSignal.peek()) return
     if (request || timer !== undefined) return
     const requestEpoch = currentSessionEpoch()
     const controller = new AbortController()
@@ -87,11 +107,13 @@ export function startServerBootWatch(): () => void {
       if (request !== controller) return
       request = undefined
       if (boot.kind === 'serving' || boot.kind === 'degraded') return
+      if (!browserOnlineSignal.peek()) return
       scheduleProbe(Math.max(SERVER_BOOT_POLL_MS, retryAfterMs ?? SERVER_BOOT_POLL_MS))
     })
   }
 
   const scheduleProbe = (delayMs: number) => {
+    if (!browserOnlineSignal.peek()) return
     const intervalMs = Math.min(delayMs, MAX_TIMEOUT_MS)
     timer = setTimeout(() => {
       timer = undefined
@@ -100,21 +122,51 @@ export function startServerBootWatch(): () => void {
     }, intervalMs)
   }
 
+  const onOffline = () => {
+    browserOnlineSignal.value = false
+    cancel()
+  }
+
+  const onOnline = () => {
+    browserOnlineSignal.value = true
+    // Cancel any pending backoff delay so recovery probes `/health/ready` immediately.
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      timer = undefined
+    }
+    probe()
+  }
+
+  const hasWindowEvents =
+    typeof window !== 'undefined'
+    && typeof window.addEventListener === 'function'
+    && typeof window.removeEventListener === 'function'
+  if (hasWindowEvents) {
+    window.addEventListener('offline', onOffline)
+    window.addEventListener('online', onOnline)
+  }
+
   const unsubscribe = effect(() => {
     const currentEpoch = sessionEpoch.value
     const boot = serverBoot.value
     const connected = observerConnected.value
     const session = authSession.value
+    const online = browserOnline.value
     const changedEpoch = currentEpoch !== epoch
     const streamDropped = wasConnected && observerStreamLost.value
     epoch = currentEpoch
     wasConnected = connected
     if (changedEpoch) cancel()
+    if (!online) return
     if (changedEpoch || streamDropped || (boot !== null && boot.kind !== 'serving') || session.kind === 'unavailable') {
       probe()
     }
   })
   return () => {
+    if (hasWindowEvents) {
+      window.removeEventListener('offline', onOffline)
+      window.removeEventListener('online', onOnline)
+    }
     unsubscribe()
     cancel()
   }

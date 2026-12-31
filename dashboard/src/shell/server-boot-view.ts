@@ -15,6 +15,7 @@ import {
   type ServerBoot,
   type ServerBootStep,
 } from '../core/server-boot'
+import { browserOnline } from '../core/server-boot-watch'
 
 /** What the server is doing in each boot step, in the words a person would use. */
 const STEP_COPY: Record<ServerBootStep, string> = {
@@ -110,8 +111,22 @@ function pillMeta(boot: Exclude<ServerBoot, { readonly kind: 'serving' }>): Pill
   }
 }
 
-/** Show a boot status the active workspace reported. */
+/** Show a boot or offline status for the active workspace. */
 export function ServerBootPill(): ReactElement | null {
+  if (!browserOnline.value) {
+    return html`
+      <span
+        className="ap-pill ap-pill--err"
+        role="status"
+        title="브라우저 네트워크가 오프라인 상태입니다. 연결이 복구되면 자동으로 서버 상태를 다시 확인합니다"
+        data-testid="server-boot-pill"
+        data-boot="offline"
+      >
+        <span className="ap-boot-glyph" aria-hidden="true">◌</span>
+        <span>오프라인</span>
+      </span>
+    `
+  }
   const boot = serverBoot.value
   if (boot === null || boot.kind === 'serving') return null
   const meta = pillMeta(boot)

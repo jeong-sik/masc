@@ -69,6 +69,7 @@ it('opens with the first Keeper of the list while none is chosen, and stays with
   await waitFor(() => expect(names()).toEqual(['ada', 'moe', 'zoe']))
   expect(shown()).toBe('moe')
 
+  await view.findByRole('button', { name: /^대화 그림/ })
   chooseChatPicture('lodge')
   expect(currentRoute.value.path).toBe('/keepers/moe/chat')
   expect(currentRoute.value.query).toEqual({ scope: 'operator', chatPicture: 'lodge' })

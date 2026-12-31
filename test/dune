@@ -4454,6 +4454,7 @@
  (libraries alcotest eio eio.mock masc.browser_lane masc.time_compat masc.monotonic_deadline))
 
 (include stanzas/test_browser_lane_setup_cli.inc)
+(include stanzas/test_document_renderer_setup_cli.inc)
 
 (test
  (name test_shell_ir_with_sandbox)

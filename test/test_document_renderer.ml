@@ -160,8 +160,9 @@ let test_container_isolation_args () =
 
 (* Apple container as the renderer asks it. The image and each VM are files
    beside this program. A VM boots the image its tag named at create, or the one
-   in [moved-to]. The worker answers with what it was given, and like the real
-   one it needs a /tmp it can write on a read-only root. *)
+   in [moved-to]. With [create-breaks] there, create makes the VM and then
+   fails. The worker answers with what it was given, and like the real one it
+   needs a /tmp it can write on a read-only root. *)
 let apple_container =
   {|#!/usr/bin/env python3
 import json, pathlib, sys
@@ -187,11 +188,15 @@ elif argv[:2] == ['image', 'inspect']:
 elif argv[0] == 'create':
     built, name, moved = json.loads(image.read_text()), after('--name'), root / 'moved-to'
     assert argv[argv.index('--') + 1] == built['tag'], argv
-    vm(name).write_text(json.dumps({'id': name, 'writable': '--tmpfs' in argv, 'configuration': {
+    where, options = after('--tmpfs').split(':', 1)
+    limits = [option for option in options.split(',') if option not in ('rw', 'noexec', 'nosuid', 'nodev')]
+    assert all(option.split('=')[0] in ('size', 'mode') for option in limits), argv
+    vm(name).write_text(json.dumps({'id': name, 'writable': where == '/tmp', 'configuration': {
         'id': name, 'labels': labels(), 'readOnly': '--read-only' in argv, 'networks': [],
         'resources': {'cpus': int(after('--cpus')), 'memoryInBytes': int(after('--memory')[:-1]) * 1048576},
         'image': {'descriptor': {'digest': moved.read_text() if moved.exists() else built['digest']}},
         'capAdd': [], 'capDrop': [after('--cap-drop')], 'publishedPorts': [], 'publishedSockets': []}}))
+    if (root / 'create-breaks').exists(): sys.exit(1)
     print(name, flush=True)
 elif argv[0] == 'inspect':
     emit([json.loads(vm(argv[1]).read_text())])
@@ -295,6 +300,26 @@ let test_an_apple_vm_of_another_image_is_not_started () =
      | Document_renderer.Reply_refused _ ->
        Alcotest.fail "a VM of another image must be refused");
     Alcotest.(check bool) "it never ran" false (Sys.file_exists (Filename.concat dir "started"));
+    Alcotest.(check (list string)) "the VM is gone" [] (vms_in dir))
+;;
+
+let test_an_apple_vm_whose_create_failed_is_removed () =
+  with_apple_container (fun ~dir ~program runner ->
+    ignore (build_apple_image program);
+    let renderer = resolved runner in
+    write_file (Filename.concat dir "create-breaks") "";
+    (match
+       runner.run
+         ~renderer
+         ~base_path:dir
+         ~op:(Document_renderer.Render Document_format.Docx)
+         ~stdin:"document"
+     with
+     | Document_renderer.Reply_unavailable (Document_renderer.Spawn_failed _) -> ()
+     | Document_renderer.Reply_unavailable _
+     | Document_renderer.Reply_tar _
+     | Document_renderer.Reply_refused _ ->
+       Alcotest.fail "a failed create must be told");
     Alcotest.(check (list string)) "the VM is gone" [] (vms_in dir))
 ;;
 
@@ -1211,6 +1236,8 @@ let () =
             test_apple_container_converts_a_document
         ; Alcotest.test_case "a VM of another image is not started" `Quick
             test_an_apple_vm_of_another_image_is_not_started
+        ; Alcotest.test_case "a VM whose create failed is removed" `Quick
+            test_an_apple_vm_whose_create_failed_is_removed
         ; Alcotest.test_case "the sweep leaves other servers alone" `Quick
             test_the_apple_sweep_leaves_other_servers_alone
         ] )

@@ -1965,7 +1965,9 @@ let all =
       ~value_kind:String
       ~consumers:[ "Document_renderer"; "masc document-renderer-setup" ]
       ~category:Sandbox
-      "Container engine that turns documents into pages, text and exported files: docker        or apple_container. After changing it, masc document-renderer-setup builds the        image there"
+      "Container engine that turns documents into pages, text and exported files: docker \
+       or apple_container. After changing it, masc document-renderer-setup builds the \
+       image there"
   ; (* Read at each guest boot. It raises only for a value the operator set,
        like the two rows above. Its unset default is the host's resolver, and
        a host whose resolver a guest cannot use must not stop the config from

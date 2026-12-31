@@ -9,12 +9,8 @@ let container_memory_bytes = Int64.mul 2L (Int64.mul 1024L (Int64.mul 1024L 1024
 let container_cpus = 2.0
 let container_pids = Some 256
 
-(* Apple container takes a size and a mode and no other option. The worker is
-   not root, so the mode lets it write. *)
-let tmpfs_spec = function
-  | Lane_addon_types.Docker -> "/tmp:rw,noexec,nosuid,nodev,size=512m"
-  | Lane_addon_types.Apple_container -> "/tmp:size=512M,mode=1777"
-;;
+(* Both engines hand these to the kernel's mount. *)
+let tmpfs_spec = "/tmp:rw,noexec,nosuid,nodev,size=512m"
 
 let control_timeout_sec = 30.0
 
@@ -572,7 +568,7 @@ let container_create_arguments ~runtime ~name ~instance_id ~scope ~image op =
       ()
   in
   base
-  @ [ "--tmpfs"; tmpfs_spec runtime; "--interactive"; "--"; image ]
+  @ [ "--tmpfs"; tmpfs_spec; "--interactive"; "--"; image ]
   @ worker_command op
 ;;
 
@@ -1329,8 +1325,19 @@ let remove_container ~command runtime container_id =
     (Lane_addon_engine.remove_arguments runtime container_id)
 ;;
 
-let remove_container_best_effort ~command runtime container_id =
-  Eio.Cancel.protect (fun () -> ignore (remove_container ~command runtime container_id))
+(* The next server start removes what this could not. *)
+let remove_finished_container ~command runtime container_id =
+  Eio.Cancel.protect (fun () ->
+    match remove_container ~command runtime container_id with
+    | Ok (_ : string) -> ()
+    | Error detail ->
+      Log.Misc.warn "Document container %s was not removed: %s" container_id detail)
+;;
+
+(* The engine can go on creating after its command failed or was stopped, so
+   the container may or may not be there. The name was chosen before create. *)
+let remove_unfinished_container ~command runtime name =
+  Eio.Cancel.protect (fun () -> ignore (remove_container ~command runtime name))
 ;;
 
 (* Docker creates by the resolved image's immutable ID. Apple container creates
@@ -1406,89 +1413,89 @@ let container_runner ~runtime:configured_runtime ~command:command_of =
                ~requested:Document_renderer_image.image_name)
           op
       in
-      (match run_control ~command ~timeout_sec:control_timeout_sec create_args with
-       | Error detail -> Reply_unavailable (Spawn_failed detail)
-       | Ok created_raw ->
-         let container_id = String.trim created_raw in
-         if not (Lane_addon_engine.valid_id runtime container_id)
-         then
-           Reply_unavailable
-             (Spawn_failed (Printf.sprintf "invalid container id from %s create" command))
-         else (
-           let remove () = remove_container_best_effort ~command runtime container_id in
-           let start_args = Lane_addon_engine.start_arguments runtime container_id in
-           let execute () =
-             Eio.Switch.run (fun sw ->
-               Eio.Switch.on_release sw remove;
-               let stdin_r, stdin_w = Eio.Process.pipe ~sw mgr in
-               let stdout_r, stdout_w = Eio.Process.pipe ~sw mgr in
-               let stderr_r, stderr_w = Eio.Process.pipe ~sw mgr in
-               let child =
-                 Eio.Process.spawn
-                   ~sw
-                   mgr
-                   ~stdin:stdin_r
-                   ~stdout:stdout_w
-                   ~stderr:stderr_w
-                   (command :: start_args)
-               in
-               Eio.Flow.close stdin_r;
-               Eio.Flow.close stdout_w;
-               Eio.Flow.close stderr_w;
-               let write_stdin () =
-                 Fun.protect
-                   ~finally:(fun () ->
-                     try Eio.Flow.close stdin_w with
-                     | Eio.Io _ | Unix.Unix_error _ -> ())
-                   (fun () ->
-                     try Eio.Flow.copy_string stdin stdin_w with
-                     | Eio.Io _ | Unix.Unix_error (Unix.EPIPE, _, _) -> ())
-               in
-               let (), (stdout, (stderr, structured_refusal)) =
-                 Eio.Fiber.pair
-                   write_stdin
-                   (fun () ->
-                      Eio.Fiber.pair
-                        (fun () ->
-                           read_bounded_stream ~max_bytes:render_output_max_bytes stdout_r)
-                        (fun () -> read_stderr_with_refusal stderr_r))
-               in
-               match Eio.Process.await child with
-               | `Exited 0 -> Reply_tar { stdout; stderr }
-               | `Exited code ->
-                 (match structured_refusal with
-                  | Some refusal when code = 2 -> Reply_refused refusal
-                  | Some _ | None ->
-                    Reply_unavailable
-                      (Output_invalid
-                         (Printf.sprintf "worker exited non-zero: %s" (String.trim stderr))))
-               | `Signaled signal ->
-                 Reply_unavailable
-                   (Spawn_failed (Printf.sprintf "worker killed by signal %d" signal)))
-           in
-           try
+      let created =
+        match run_control ~command ~timeout_sec:control_timeout_sec create_args with
+        | Error detail -> Error detail
+        | Ok raw ->
+          let container_id = String.trim raw in
+          if Lane_addon_engine.valid_id runtime container_id
+          then Ok container_id
+          else Error (Printf.sprintf "invalid container id from %s create" command)
+        | exception (Eio.Cancel.Cancelled _ as exn) ->
+          remove_unfinished_container ~command runtime name;
+          raise exn
+      in
+      (match created with
+       | Error detail ->
+         remove_unfinished_container ~command runtime name;
+         Reply_unavailable (Spawn_failed detail)
+       | Ok container_id ->
+         let start_args = Lane_addon_engine.start_arguments runtime container_id in
+         let execute () =
+           Eio.Switch.run (fun sw ->
+             let stdin_r, stdin_w = Eio.Process.pipe ~sw mgr in
+             let stdout_r, stdout_w = Eio.Process.pipe ~sw mgr in
+             let stderr_r, stderr_w = Eio.Process.pipe ~sw mgr in
+             let child =
+               Eio.Process.spawn
+                 ~sw
+                 mgr
+                 ~stdin:stdin_r
+                 ~stdout:stdout_w
+                 ~stderr:stderr_w
+                 (command :: start_args)
+             in
+             Eio.Flow.close stdin_r;
+             Eio.Flow.close stdout_w;
+             Eio.Flow.close stderr_w;
+             let write_stdin () =
+               Fun.protect
+                 ~finally:(fun () ->
+                   try Eio.Flow.close stdin_w with
+                   | Eio.Io _ | Unix.Unix_error _ -> ())
+                 (fun () ->
+                   try Eio.Flow.copy_string stdin stdin_w with
+                   | Eio.Io _ | Unix.Unix_error (Unix.EPIPE, _, _) -> ())
+             in
+             let (), (stdout, (stderr, structured_refusal)) =
+               Eio.Fiber.pair
+                 write_stdin
+                 (fun () ->
+                    Eio.Fiber.pair
+                      (fun () ->
+                         read_bounded_stream ~max_bytes:render_output_max_bytes stdout_r)
+                      (fun () -> read_stderr_with_refusal stderr_r))
+             in
+             match Eio.Process.await child with
+             | `Exited 0 -> Reply_tar { stdout; stderr }
+             | `Exited code ->
+               (match structured_refusal with
+                | Some refusal when code = 2 -> Reply_refused refusal
+                | Some _ | None ->
+                  Reply_unavailable
+                    (Output_invalid
+                       (Printf.sprintf "worker exited non-zero: %s" (String.trim stderr))))
+             | `Signaled signal ->
+               Reply_unavailable
+                 (Spawn_failed (Printf.sprintf "worker killed by signal %d" signal)))
+         in
+         try
+           Eio.Switch.run (fun sw ->
+             Eio.Switch.on_release sw (fun () ->
+               remove_finished_container ~command runtime container_id);
              match verify_created ~command ~runtime ~name ~image container_id with
-             | Error detail ->
-               remove ();
-               Reply_unavailable (Spawn_failed detail)
+             | Error detail -> Reply_unavailable (Spawn_failed detail)
              | Ok () ->
                (match
-                  Eio.Time.with_timeout clock render_wall_clock_bound (fun () -> Ok (execute ()))
+                  Eio.Time.with_timeout clock render_wall_clock_bound (fun () ->
+                    Ok (execute ()))
                 with
                 | Ok reply -> reply
-                | Error `Timeout ->
-                  remove ();
-                  Reply_unavailable Timed_out)
-           with
-           | Stream_limit_exceeded bytes ->
-             remove ();
-             Reply_refused (Output_too_large { bytes })
-           | Eio.Cancel.Cancelled _ as exn ->
-             remove ();
-             raise exn
-           | (Eio.Io _ | Unix.Unix_error _ | Sys_error _) as exn ->
-             remove ();
-             Reply_unavailable (Spawn_failed (Printexc.to_string exn))))
+                | Error `Timeout -> Reply_unavailable Timed_out))
+         with
+         | Stream_limit_exceeded bytes -> Reply_refused (Output_too_large { bytes })
+         | (Eio.Io _ | Unix.Unix_error _ | Sys_error _) as exn ->
+           Reply_unavailable (Spawn_failed (Printexc.to_string exn)))
   in
   let sweep_orphans ~base_path =
     let scope = container_scope ~base_path in

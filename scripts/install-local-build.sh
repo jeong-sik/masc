@@ -1568,7 +1568,12 @@ fi
 if [ "$document_image" = true ]; then
   step "document export image"
   echo "install-local-build: checking the document export image; building a new one takes minutes"
-  document_setup=("$prefix/masc" document-renderer-setup --base-path "$workspace_root")
+  # The workspace names the engine. One without a config root has named none, and
+  # the command refuses it, so the image is built with the shipped settings.
+  document_setup=("$prefix/masc" document-renderer-setup)
+  if [ -d "$workspace_root/.masc/config" ]; then
+    document_setup+=(--base-path "$workspace_root")
+  fi
   if "${document_setup[@]}"; then
     left_to_operator "The document image is shared. A running server from a different build may be unable to export until it restarts with this build."
   else

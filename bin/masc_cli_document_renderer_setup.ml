@@ -2,17 +2,27 @@ module Image = Masc.Document_renderer_image
 
 let failed_exit = 1
 
-(* The settings of the workspace this command runs in. Where there is no
-   workspace yet, nothing is set and the values this build ships apply. *)
+(* The settings of the workspace this command runs in. Without one, nothing is
+   set and the values this build ships apply. A folder named with [--base-path]
+   that is no workspace is refused: its settings were asked for, and the image
+   would go to an engine its server may not use. *)
 let apply_settings requested =
-  match Workspace_root.resolve_current ~flag:requested with
-  | Ok workspace ->
+  let observation = Workspace_root.observe ~flag:requested () in
+  match Workspace_root.resolve observation with
+  | Ok workspace when observation.Workspace_root.is_workspace workspace.Workspace_root.root ->
     Workspace_root.adopt workspace;
     (match Keeper_runtime_config.load_and_apply ~base_path:workspace.Workspace_root.root with
      | Ok (_ : int) -> Ok ()
      | Error failure -> Error (Keeper_runtime_config.load_failure_to_string failure))
-  | Error (Workspace_root.No_workspace _ | Workspace_root.Not_created _) -> Ok ()
-  | Error (Workspace_root.Unanchored _ as error) -> Error (Workspace_root.error_message error)
+  | Ok workspace ->
+    Error
+      (Printf.sprintf
+         "%s is not a workspace: it holds no .masc/config. Check the path, or leave out \
+          --base-path to build with the shipped settings."
+         workspace.Workspace_root.root)
+  | Error (Workspace_root.No_workspace _) -> Ok ()
+  | Error (Workspace_root.Not_created _ | Workspace_root.Unanchored _ as error) ->
+    Error (Workspace_root.error_message error)
 ;;
 
 let run requested =

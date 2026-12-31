@@ -17,10 +17,13 @@ export function stateOf(e: Element): Style {
   // Of all radios with one name a browser lets one be on in every form, and one outside of them.
   const radio = e instanceof HTMLInputElement && e.type === 'radio' ? e : undefined, forms = radio?.name ? [...new Set([...document.querySelectorAll<HTMLInputElement>('input[type="radio" i]')].filter(one => one.name === radio.name).map(one => one.form))] : []
   return {
+    // It can be written in capitals.
+    ...(e instanceof HTMLInputElement && e.hasAttribute('type') ? { type: e.type } : {}),
     // A browser draws nothing of one that has no look, and leaves all of it to the styles of the page.
     ...(e instanceof HTMLInputElement && getComputedStyle(e).appearance === 'none' ? { appearance: 'none' } : {}),
     // A radio whose page gives it no value has the same one as all of these.
     ...(radio && !radio.hasAttribute('value') ? { value: '' } : e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement ? { value: e.value } : e instanceof HTMLSelectElement ? { value: e.selectedOptions[0]?.textContent?.trim() ?? '' } : {}),
+    // Where several radios of one group say that they are on, only the last one is.
     ...(e instanceof HTMLInputElement && e.checked ? { checked: '' } : {}), ...(radio && forms.length ? { among: `${forms.indexOf(radio.form)} ${radio.name}` } : {}), ...(label ? { 'aria-label': label } : {}),
   }
 }

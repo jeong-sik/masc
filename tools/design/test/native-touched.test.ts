@@ -55,12 +55,12 @@ function ticked(touched: number): readonly boolean[] {
 test('what somebody chooses goes on in an app, and what goes off for it on the page goes off there as well', { ...drawing, timeout: 60_000 }, async t => {
   const eyes = await startBrowser(browser!), frame = frameOf('390'), folder = await mkdtemp(join(tmpdir(), 'design-touched-'))
   t.after(async () => { await eyes.close(); await rm(folder, { recursive: true, force: true }) })
-  const radio = (label: string, attributes: string) => `<label><input type="radio" ${attributes}>${label}</label>`, long = '<p>빵</p>'.repeat(60), parts = [{ name: 'pick-one', html: '<label><input type="radio" name="{group}" value="{value}"><slot></slot></label>' }]
-  // Two forms have groups of one name, and one of them says no values. One group has much between its ends, one is of components, and one stays on the screen. Some radios are alone.
+  const radio = (label: string, attributes: string) => `<label><input type="radio" ${attributes}>${label}</label>`, long = '<p>빵</p>'.repeat(60), parts = [{ name: 'pick-one', html: '<label><input type="radio" name="{group}" value="{value}"><slot></slot></label>' }, { name: 'card-box', html: '<div class="card"><slot></slot></div>' }]
+  // Two forms have groups of one name. One of them says of two that they are on, and the other says no values. One group has much between its ends, one is of components, one is all that a component is given, and one stays on the screen. Some radios are alone.
   const html = `<style>* { margin: 0 } nav { position: fixed; right: 0; bottom: 0; left: 0 }</style>
-    <form>${radio('작게', 'name="size" value="small"')}${radio('보통', 'name="size" value="usual" checked')}${radio('크게', 'name="size"')}</form><form>${radio('한 개', 'name="size"')}${radio('두 개', 'name="size" checked')}</form>
+    <form>${radio('작게', 'name="size" value="small" checked')}${radio('보통', 'name="size" value="usual" checked')}${radio('크게', 'name="size"')}</form><form>${radio('한 개', 'name="size"')}${radio('두 개', 'name="size" checked')}</form>
     <section>${radio('아침', 'name="when" value="morning" checked')}${long}</section><section>${long}${radio('저녁', 'name="when" value="evening"')}</section>
-    <pick-one group="where" value="here">가게에서</pick-one><pick-one group="where" value="home">집에서</pick-one>${radio('봉투', 'name="bag"')}${radio('초', '')}<label><input type="checkbox">선물</label><input aria-label="메모"><input type="password" aria-label="비밀번호">
+    <pick-one group="where" value="here">가게에서</pick-one><pick-one group="where" value="home">집에서</pick-one><card-box><section>${radio('데워서', 'name="warm" value="yes"')}${long}${radio('그대로', 'name="warm" value="no" checked')}</section></card-box>${radio('봉투', 'name="bag"')}${radio('초', '')}<label><input type="checkbox">선물</label><input aria-label="메모"><input type="password" aria-label="비밀번호">
     <nav>${radio('카드', 'name="pay" value="card" checked')}${radio('현금', 'name="pay" value="cash"')}</nav>`
   const job = { html, lang: 'ko', foundation: undefined, parts, assets: new Map(), frames: [] }, layout = await openHand(eyes, noFonts).layout(job, frame)
   const { files, lost } = await nativeOf({ name: 'slow-bread', phone: { frame, layout, others: [], fonts: withCustomFound({ find: async () => undefined, licence: async () => undefined }, []) }, source: { sheet: html, lang: 'ko', parts, components: componentsOf(parts, html).components }, values: undefined, pictures: new Map(), svgs: new Map() })
@@ -70,9 +70,12 @@ test('what somebody chooses goes on in an app, and what goes off for it on the p
   await page.wants(frame)
   const inApp = (touched: number) => { (ticks()[touched]?.['onPress'] as (() => void) | undefined)?.(); return ticks().map(one => one['aria-checked']) }
   const begins = await page.run(ticked, -1), each = [...begins.keys()]
-  assert.deepEqual([inApp(-1), begins.filter(Boolean).length], [begins, 4])
+  assert.deepEqual([inApp(-1), begins.filter(Boolean).length], [begins, 5])
   // From the first to the last, and back, so that each is touched again when another one of its group is on.
   for (const one of [...each, ...each.toReversed()]) assert.deepEqual(inApp(one), await page.run(ticked, one), `after ${one} was touched`)
+  // A piece of the page that is a function of its own in Kotlin has which of a group is on, wherever it asks for that.
+  const pieces = (files.get('compose/SlowBreadScreen.kt') as string).split(/^(?=@Composable)/m), keptIn = (code: string) => [...code.matchAll(/^ +var (\w+) by remember/gm)].map(([, name]) => name!), names = keptIn(pieces.join(''))
+  assert.deepEqual(pieces.flatMap(piece => names.filter(name => new RegExp(`\\b${name} ==? "`).test(piece) && !keptIn(piece).includes(name))), [])
   // Both keep what somebody writes, and only one of them shows it.
   const fields = () => screen().filter(props => 'onChangeText' in props)
   for (const i of fields().keys()) (fields()[i]!['onChangeText'] as (words: string) => void)('rye-44')

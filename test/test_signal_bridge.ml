@@ -23,7 +23,10 @@ let listen ~sw env =
   | `Tcp (_, port) -> socket, port
   | `Unix _ -> Alcotest.fail "a port"
 
-let free_port env = Eio.Switch.run (fun sw -> snd (listen ~sw env))
+(* Ports that nothing listens on now. They stay open until [take] has them all,
+   so that no number comes twice. *)
+let free_ports env take = Eio.Switch.run (fun sw -> take (fun () -> snd (listen ~sw env)))
+let free_port env = free_ports env (fun port -> port ())
 
 let serve ~sw env client =
   let socket, port = listen ~sw env in
@@ -90,8 +93,8 @@ let sent env arguments () = let (_ : int) = B.send env arguments in ()
 let test_ports env () =
   Eio.Switch.run (fun sw ->
       let came, port = masc ~sw env in
-      let udp = free_port env and osc = free_port env and tcp = free_port env and midi = free_port env in
-      let websocket = free_port env and knock = free_port env and knock' = free_port env in
+      let udp, osc, tcp, midi, websocket, knock, knock' =
+        free_ports env (fun port -> port (), port (), port (), port (), port (), port (), port ()) in
       let folder = Filename.temp_dir "signal-bridge" "" in
       let socket = Filename.concat folder "made/signal.sock" in
       let at = Printf.sprintf "127.0.0.1:%d" in
@@ -123,7 +126,7 @@ let test_call env () =
       let came, port = masc ~sw env in
       let _, broken = masc ~sw ~answer:(fun _ -> Some "500 Internal Server Error") env in
       let web = B.Web.create env in
-      let door = free_port env and other = free_port env in
+      let door, other = free_ports env (fun port -> port (), port ()) in
       let post port headers body =
         let url = Result.get_ok (B.Web.url (Printf.sprintf "http://127.0.0.1:%d/call?who=me" port)) in
         let rec go () = match B.Web.post web url ~headers body with

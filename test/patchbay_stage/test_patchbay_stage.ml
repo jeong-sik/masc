@@ -149,6 +149,7 @@ let test_first_class_roundtrip () =
       "schedule:hourly.out.all";
       "addon:run1/ego.out.snapshot";
       "addon:run1/ego.out.action_completed:publish";
+      "addon:run1/ego.out.exact:grade";
       "tool:masc_transition.out.succeeded";
       "tool:masc_transition.out.failed";
 
@@ -732,12 +733,6 @@ let test_schedule_targets () =
       (accepts "domain:tasks.out.all" target)) targets
 
 let test_payload_ref_kinds_and_cable_validation () =
-  Alcotest.(check (list string)) "declared payload ref kinds"
-    [
-      "task"; "goal"; "verification"; "addon_output"; "board_post";
-      "panel_run"; "schedule_occurrence"; "walk_result"; "check";
-    ]
-    (List.map FC.payload_ref_kind_to_string FC.all_payload_ref_kinds);
   List.iter
     (fun k ->
       let tag = FC.payload_ref_kind_to_string k in

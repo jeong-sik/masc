@@ -48,6 +48,7 @@ let turn_end (envelope : Patchbay_signal.trigger_envelope) =
   | Patchbay_signal.Goal_measured | Patchbay_signal.Goal_criterion_reviewed
   | Patchbay_signal.Verification_verdict _
   | Patchbay_signal.Addon_output_committed _
+  | Patchbay_signal.Addon_exact_requested _
   | Patchbay_signal.Addon_action_completed _
   | Patchbay_signal.Schedule_tick _
   | Patchbay_signal.Board_post_published
@@ -120,7 +121,10 @@ let read_out_port : FC.out_port -> Laws.out_kind * string option = function
   | FC.Out_group_all_idle -> (Laws.OP_All_idle, None)
   | FC.Out_addon_action_completed action_id ->
       (Laws.OP_Action_completed, Some action_id)
-  | FC.Out_addon_output (_ : string) -> (Laws.OP_Addon_output, None)
+  (* The host asks for an exact output after any work of the add-on, so the
+     request is heard as the end of that work, as an announced output is. *)
+  | FC.Out_addon_output (_ : string) | FC.Out_addon_exact (_ : string) ->
+      (Laws.OP_Addon_output, None)
   | FC.Out_panel_settled -> (Laws.OP_Panel_settled, None)
   | FC.Out_panel_degraded -> (Laws.OP_Panel_degraded, None)
   | FC.Out_approval_requested | FC.Out_approval_approved
@@ -149,12 +153,13 @@ let read_out_port : FC.out_port -> Laws.out_kind * string option = function
   | FC.Out_walk_answered | FC.Out_walk_blocked | FC.Out_walk_failed ->
       (Laws.OP_Walk_end, None)
 
-(* An add-on's event carries one [addon_output] pointer, a panel's end one
+(* An add-on's event carries one pointer to a record of its own, an
+   [addon_output] or an [exact_request], a panel's end one
    [panel_run] pointer and a walk's answer one [walk_result] pointer
    ([Patchbay_producer]); a turn's end and a group falling idle carry none. *)
 let filter_kind : Patchbay_signal.cable_filter -> Laws.filter_kind = function
   | Patchbay_signal.Filter_any -> Laws.FL_None
-  | Patchbay_signal.Filter_has_ref FC.Addon_output_ref ->
+  | Patchbay_signal.Filter_has_ref (FC.Addon_output_ref | FC.Exact_request_ref) ->
       Laws.FL_Addon_output_ref
   | Patchbay_signal.Filter_has_ref FC.Panel_run_ref -> Laws.FL_Panel_run_ref
   | Patchbay_signal.Filter_has_ref FC.Walk_result_ref -> Laws.FL_Walk_result_ref

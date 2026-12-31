@@ -114,6 +114,7 @@ type trigger_fact =
       flaw_progress : Flaw_progress.t option;
     }
   | Addon_output_committed of { output_id : string }
+  | Addon_exact_requested of { output_id : string }
   | Addon_action_completed of { action_id : string }
   | Schedule_tick of { keeper_name : string; message : string }
   | Group_all_idle
@@ -155,6 +156,7 @@ let schedule_tick_of_fact = function
   | Goal_criterion_reviewed
   | Verification_verdict _
   | Addon_output_committed _
+  | Addon_exact_requested _
   | Addon_action_completed _
   | Group_all_idle
   | Board_post_published
@@ -189,6 +191,8 @@ let trigger_fact_to_string = function
       "verification_verdict:" ^ verdict_to_string verdict
   | Addon_output_committed { output_id } ->
       "addon_output_committed:" ^ output_id
+  | Addon_exact_requested { output_id } ->
+      "addon_exact_requested:" ^ output_id
   | Addon_action_completed { action_id } ->
       "addon_action_completed:" ^ action_id
   | Schedule_tick _ -> "schedule_tick"
@@ -392,6 +396,7 @@ let out_ports_of_fact = function
       } ->
       [ FC.Out_verdict_rejected ]
   | Addon_output_committed { output_id } -> [ FC.Out_addon_output output_id ]
+  | Addon_exact_requested { output_id } -> [ FC.Out_addon_exact output_id ]
   | Addon_action_completed { action_id } ->
       [ FC.Out_addon_action_completed action_id ]
   | Schedule_tick _ -> [ FC.Out_schedule_tick ]
@@ -412,6 +417,21 @@ let out_ports_of_fact = function
   | Owner_mentioned _ -> [ FC.Out_owner_mention ]
   | Tool_input _ -> [ FC.Out_tool_input { judge = None } ]
 
+(* An exact request is a question, not something the add-on finished. Its text
+   can hold what only the wired judge may read, such as a quiz's answer key, so
+   the cable from its own jack is the only one that brings it. *)
+let heard_on_all = function
+  | Addon_exact_requested _ -> false
+  | Tool_called _ | Tool_succeeded _ | Tool_failed _ | Turn_closed | Approval _
+  | Task_submitted | Task_created | Task_transitioned _ | Goal_phase_changed _
+  | Goal_measured | Goal_criterion_reviewed | Verification_verdict _
+  | Addon_output_committed _ | Addon_action_completed _ | Schedule_tick _
+  | Group_all_idle | Board_post_published | Board_comment_published
+  | Board_upvoted | Panel_settled | Panel_degraded | Walk_ended _
+  | Check_ended _ | Connector_message _ | Connector_answer _
+  | Owner_mentioned _ | Tool_input _ ->
+      true
+
 (* [out.all] does not hear a fact of a connector jack, of [out.owner_mention]
    or of [out.tool_input], so what comes from a channel and what a call holds
    reach no cable but their own even when someone hands them to the engine. *)
@@ -420,7 +440,9 @@ let out_port_matches_fact port fact =
   let followed_by_the_host = List.exists FC.followed_by_host ports in
   (* The reviewer or the judge that a cable names is no part of its jack. *)
   List.exists (FC.equal_out_port (FC.port_as_written port)) ports
-  || (FC.equal_out_port port FC.Out_all && not followed_by_the_host)
+  || (FC.equal_out_port port FC.Out_all
+      && (not followed_by_the_host)
+      && heard_on_all fact)
 
 let dedup_addrs addrs =
   let rec loop acc = function
@@ -471,7 +493,8 @@ let heard_fact_class = function
   | Check_ended _ -> Patchbay_heard_at_laws.FK_Check_ended
   | Tool_called _ | Tool_succeeded _ | Tool_failed _
   | Task_transitioned _ | Goal_phase_changed _ | Goal_measured | Goal_criterion_reviewed
-  | Addon_output_committed _ | Addon_action_completed _ | Schedule_tick _
+  | Addon_output_committed _ | Addon_exact_requested _
+  | Addon_action_completed _ | Schedule_tick _
   | Group_all_idle | Board_post_published | Board_comment_published
   | Board_upvoted | Panel_settled | Panel_degraded | Walk_ended _
   | Connector_message _ | Connector_answer _ | Owner_mentioned _ | Tool_input _ ->
@@ -488,7 +511,8 @@ let heard_keeper_ref (env : trigger_envelope) =
       | Turn_closed | Approval _ | Task_submitted | Task_created
       | Task_transitioned _
       | Goal_phase_changed _ | Goal_measured | Goal_criterion_reviewed
-      | Addon_output_committed _ | Addon_action_completed _ | Schedule_tick _
+      | Addon_output_committed _
+      | Addon_exact_requested _ | Addon_action_completed _ | Schedule_tick _
       | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
       | Panel_settled | Panel_degraded | Walk_ended _ | Check_ended _
@@ -503,7 +527,8 @@ let heard_keeper_ref (env : trigger_envelope) =
       | Task_transitioned _
       | Goal_phase_changed _ | Goal_measured | Goal_criterion_reviewed
       | Verification_verdict _
-      | Addon_output_committed _ | Addon_action_completed _ | Schedule_tick _
+      | Addon_output_committed _
+      | Addon_exact_requested _ | Addon_action_completed _ | Schedule_tick _
       | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
       | Panel_settled | Panel_degraded | Walk_ended _ | Connector_message _
@@ -572,7 +597,8 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Tool_called _ | Tool_succeeded _ | Tool_failed _
       | Turn_closed | Approval _ | Task_submitted | Task_created
       | Task_transitioned _ | Verification_verdict _
-      | Goal_phase_changed _ | Goal_measured | Goal_criterion_reviewed | Addon_output_committed _
+      | Goal_phase_changed _ | Goal_measured | Goal_criterion_reviewed
+      | Addon_output_committed _ | Addon_exact_requested _
       | Addon_action_completed _ | Schedule_tick _ | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
       | Panel_settled | Panel_degraded | Walk_ended _ | Check_ended _
@@ -584,7 +610,8 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Tool_called _ | Tool_succeeded _ | Tool_failed _
       | Turn_closed | Approval _ | Task_submitted | Task_created
       | Task_transitioned _ | Verification_verdict _
-      | Goal_phase_changed _ | Goal_measured | Goal_criterion_reviewed | Addon_output_committed _
+      | Goal_phase_changed _ | Goal_measured | Goal_criterion_reviewed
+      | Addon_output_committed _ | Addon_exact_requested _
       | Addon_action_completed _ | Schedule_tick _ | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
       | Panel_settled | Panel_degraded | Walk_ended _ | Check_ended _
@@ -595,7 +622,8 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Tool_called _ | Tool_succeeded _ | Tool_failed _
       | Turn_closed | Approval _ | Task_submitted | Task_created
       | Task_transitioned _ | Verification_verdict _
-      | Goal_phase_changed _ | Goal_measured | Goal_criterion_reviewed | Addon_output_committed _
+      | Goal_phase_changed _ | Goal_measured | Goal_criterion_reviewed
+      | Addon_output_committed _ | Addon_exact_requested _
       | Addon_action_completed _ | Schedule_tick _ | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
       | Panel_settled | Panel_degraded | Walk_ended _ | Check_ended _
@@ -607,7 +635,8 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Tool_called _ | Tool_succeeded _ | Tool_failed _
       | Turn_closed | Approval _ | Task_submitted | Task_created
       | Task_transitioned _
-      | Goal_phase_changed _ | Goal_measured | Goal_criterion_reviewed | Addon_output_committed _
+      | Goal_phase_changed _ | Goal_measured | Goal_criterion_reviewed
+      | Addon_output_committed _ | Addon_exact_requested _
       | Addon_action_completed _ | Schedule_tick _ | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
       | Panel_settled | Panel_degraded | Walk_ended _ | Check_ended _
@@ -625,7 +654,8 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Turn_closed | Task_submitted | Task_created
       | Task_transitioned _
       | Goal_phase_changed _ | Goal_measured | Goal_criterion_reviewed | Verification_verdict _
-      | Addon_output_committed _ | Addon_action_completed _ | Schedule_tick _
+      | Addon_output_committed _
+      | Addon_exact_requested _ | Addon_action_completed _ | Schedule_tick _
       | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
       | Panel_settled | Panel_degraded | Walk_ended _ | Check_ended _

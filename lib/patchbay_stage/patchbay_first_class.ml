@@ -310,6 +310,7 @@ type out_port =
   | Out_board_upvoted
   | Out_schedule_tick
   | Out_addon_output of string
+  | Out_addon_exact of string
   | Out_addon_action_completed of string
   | Out_tool_called
   | Out_tool_succeeded
@@ -324,6 +325,10 @@ type out_port =
   | Out_check_stopped
   | Out_check_invalid
 [@@deriving eq]
+
+(* An add-on's exact output and its announced output may share a name, so a
+   request for the first rings a jack of its own. *)
+let exact_prefix = "exact:"
 
 let out_port_to_string = function
   | Out_all -> "all"
@@ -362,6 +367,7 @@ let out_port_to_string = function
   | Out_board_upvoted -> "upvoted"
   | Out_schedule_tick -> "tick"
   | Out_addon_output id -> id
+  | Out_addon_exact id -> exact_prefix ^ id
   | Out_addon_action_completed id -> "action_completed:" ^ id
   | Out_tool_called -> "called"
   | Out_tool_succeeded -> "succeeded"
@@ -381,6 +387,7 @@ type payload_ref_kind =
   | Goal_ref
   | Verification_ref
   | Addon_output_ref
+  | Exact_request_ref
   | Board_post_ref
   | Panel_run_ref
   | Schedule_occurrence_ref
@@ -395,6 +402,7 @@ let all_payload_ref_kinds =
     Verification_ref;
 
     Addon_output_ref;
+    Exact_request_ref;
     Board_post_ref;
 
     Panel_run_ref;
@@ -408,6 +416,7 @@ let payload_ref_kind_to_string = function
   | Goal_ref -> "goal"
   | Verification_ref -> "verification"
   | Addon_output_ref -> "addon_output"
+  | Exact_request_ref -> "exact_request"
   | Board_post_ref -> "board_post"
   | Panel_run_ref -> "panel_run"
   | Schedule_occurrence_ref -> "schedule_occurrence"
@@ -419,6 +428,7 @@ let payload_ref_kind_of_string = function
   | "goal" -> Some Goal_ref
   | "verification" -> Some Verification_ref
   | "addon_output" -> Some Addon_output_ref
+  | "exact_request" -> Some Exact_request_ref
   | "board_post" -> Some Board_post_ref
   | "panel_run" -> Some Panel_run_ref
   | "schedule_occurrence" -> Some Schedule_occurrence_ref
@@ -428,7 +438,12 @@ let payload_ref_kind_of_string = function
 
 let produced_ref_kinds = function
   | Out_group_all_idle -> []
-  | Out_all
+  (* [out.all] does not hear an add-on ask for an exact output
+     ([Patchbay_signal.heard_on_all]). *)
+  | Out_all ->
+      List.filter
+        (fun kind -> not (equal_payload_ref_kind kind Exact_request_ref))
+        all_payload_ref_kinds
   | Out_turn_closed
   | Out_addon_action_completed _
   | Out_tool_called
@@ -464,6 +479,7 @@ let produced_ref_kinds = function
   | Out_board_post_published | Out_board_comment_published | Out_board_upvoted ->
       [ Board_post_ref ]
   | Out_addon_output _ -> [ Addon_output_ref ]
+  | Out_addon_exact _ -> [ Exact_request_ref ]
   (* An answered walk points to its stored answer. A block or a failure
      carries a closed code and no pointer. *)
   | Out_walk_answered -> [ Walk_result_ref ]
@@ -738,10 +754,16 @@ let parse_out_port_for_owner owner port_raw =
               Result.map
                 (fun id -> Out_addon_action_completed id)
                 (validate_plain_ident ~context:"addon action_id" act_id)
-          | None ->
-              Result.map
-                (fun id -> Out_addon_output id)
-                (validate_plain_ident ~context:"addon output_id" port_raw))
+          | None -> (
+              match strip_prefix ~prefix:exact_prefix port_raw with
+              | Some output_id ->
+                  Result.map
+                    (fun id -> Out_addon_exact id)
+                    (validate_plain_ident ~context:"addon exact output" output_id)
+              | None ->
+                  Result.map
+                    (fun id -> Out_addon_output id)
+                    (validate_plain_ident ~context:"addon output_id" port_raw)))
     | Mod_tool _ -> (
         match port_raw with
         | "all" -> Ok Out_all
@@ -937,6 +959,10 @@ let addon_output output_id =
         (Printf.sprintf
            "addon output_id '%s' is reserved; use Out_addon_action_completed"
            output_id))
+  | [] when String.starts_with ~prefix:exact_prefix output_id ->
+      Error (`Reserved
+        (Printf.sprintf "addon output_id '%s' is reserved; use Out_addon_exact"
+           output_id))
   | [] -> Ok (Out_addon_output output_id)
 
 let addon_output_port name = Result.to_option (addon_output name)
@@ -1039,6 +1065,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_board_upvoted
         | Out_schedule_tick
         | Out_addon_output _
+        | Out_addon_exact _
         | Out_addon_action_completed _
         | Out_tool_called
         | Out_tool_succeeded
@@ -1088,6 +1115,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_board_upvoted
         | Out_schedule_tick
         | Out_addon_output _
+        | Out_addon_exact _
         | Out_addon_action_completed _
         | Out_tool_called
         | Out_tool_succeeded
@@ -1137,6 +1165,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_board_upvoted
         | Out_schedule_tick
         | Out_addon_output _
+        | Out_addon_exact _
         | Out_addon_action_completed _
         | Out_tool_called
         | Out_tool_succeeded
@@ -1190,6 +1219,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_board_upvoted
         | Out_schedule_tick
         | Out_addon_output _
+        | Out_addon_exact _
         | Out_addon_action_completed _
         | Out_tool_called
         | Out_tool_succeeded
@@ -1242,6 +1272,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_board_upvoted
         | Out_schedule_tick
         | Out_addon_output _
+        | Out_addon_exact _
         | Out_addon_action_completed _
         | Out_tool_called
         | Out_tool_succeeded
@@ -1293,6 +1324,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_board_upvoted
         | Out_schedule_tick
         | Out_addon_output _
+        | Out_addon_exact _
         | Out_addon_action_completed _
         | Out_tool_called
         | Out_tool_succeeded
@@ -1346,6 +1378,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_panel_degraded
         | Out_schedule_tick
         | Out_addon_output _
+        | Out_addon_exact _
         | Out_addon_action_completed _
         | Out_tool_called
         | Out_tool_succeeded
@@ -1397,6 +1430,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_board_comment_published
         | Out_board_upvoted
         | Out_addon_output _
+        | Out_addon_exact _
         | Out_addon_action_completed _
         | Out_tool_called
         | Out_tool_succeeded
@@ -1423,6 +1457,8 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
             | Error (`Invalid errors) -> errors
             | Error (`Reserved detail) -> incompat j.owner detail
             | Ok _ -> [])
+        | Out_addon_exact output_id ->
+            validate_plain_ident_err ~context:"addon exact output" output_id
         | Out_addon_action_completed action_id -> addon_action_errors action_id
         | Out_turn_closed
         | Out_approval_requested
@@ -1505,6 +1541,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_board_upvoted
         | Out_schedule_tick
         | Out_addon_output _
+        | Out_addon_exact _
         | Out_addon_action_completed _
         | Out_utility_fire
         | Out_switch_branch _
@@ -1559,6 +1596,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
             | Out_board_upvoted
             | Out_schedule_tick
             | Out_addon_output _
+            | Out_addon_exact _
             | Out_addon_action_completed _
             | Out_tool_called
             | Out_tool_succeeded
@@ -1614,6 +1652,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
                 | Out_board_upvoted
                 | Out_schedule_tick
                 | Out_addon_output _
+                | Out_addon_exact _
                 | Out_addon_action_completed _
                 | Out_tool_called
                 | Out_tool_succeeded
@@ -1678,6 +1717,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
                 | Out_board_upvoted
                 | Out_schedule_tick
                 | Out_addon_output _
+                | Out_addon_exact _
                 | Out_addon_action_completed _
                 | Out_tool_called
                 | Out_tool_succeeded
@@ -1737,6 +1777,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_board_upvoted
         | Out_schedule_tick
         | Out_addon_output _
+        | Out_addon_exact _
         | Out_addon_action_completed _
         | Out_tool_called
         | Out_tool_succeeded
@@ -1934,8 +1975,8 @@ let allows_steer (source : out_jack) (destination : in_jack) =
   | Out_goal_paused | Out_goal_dropped | Out_goal_measured | Out_goal_criterion_reviewed
   | Out_panel_settled | Out_panel_degraded | Out_board_post_published
   | Out_board_comment_published | Out_board_upvoted | Out_schedule_tick
-  | Out_addon_action_completed _ | Out_tool_called | Out_tool_succeeded
-  | Out_tool_failed | Out_utility_fire | Out_switch_branch _
+  | Out_addon_exact _ | Out_addon_action_completed _ | Out_tool_called
+  | Out_tool_succeeded | Out_tool_failed | Out_utility_fire | Out_switch_branch _
   | Out_walk_answered | Out_walk_blocked | Out_walk_failed
   | Out_check_passed | Out_check_failed | Out_check_stopped
   | Out_check_invalid | Out_connector_message | Out_owner_mention
@@ -1960,7 +2001,8 @@ let path_source_of_port = function
   | Out_goal_measured
   | Out_goal_criterion_reviewed | Out_panel_settled | Out_panel_degraded
   | Out_board_post_published | Out_board_comment_published | Out_board_upvoted
-  | Out_schedule_tick | Out_addon_output _ | Out_addon_action_completed _
+  | Out_schedule_tick | Out_addon_output _ | Out_addon_exact _
+  | Out_addon_action_completed _
   | Out_tool_called | Out_tool_succeeded | Out_tool_failed | Out_utility_fire
   | Out_switch_branch _ | Out_walk_answered | Out_walk_blocked
   | Out_walk_failed | Out_check_passed | Out_check_failed | Out_check_stopped

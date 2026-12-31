@@ -180,7 +180,8 @@ let example_owner : Producer.t -> string option = function
                 actor; _} -> actor
   | Task_moved {move = (Created | Transitioned (Task_cancelled | Task_released)); _}
   | Check_finished _ | Tool_settled _ | Keeper_turn_closed _ | Approval_moved _
-  | Schedule_due _ | Addon_output_committed _ | Addon_action_completed _
+  | Schedule_due _ | Addon_output_committed _ | Addon_exact_requested _
+  | Addon_action_completed _
   | Group_all_idle _ | Goal_recorded _ | Board_moved _ | Panel_finished _ | Walk_finished _ -> None
 
 (* Keep every other field, including the producer of the work. The Goal
@@ -192,7 +193,8 @@ let without_goal : Producer.t -> Producer.t option = function
   | Approval_moved ({task = Some (task_id, _); _} as approval) ->
       Some (Approval_moved {approval with task = Some (task_id, Goals_linked [])})
   | Tool_settled _ | Keeper_turn_closed _ | Approval_moved {task = None; _} | Schedule_due _
-  | Addon_output_committed _ | Addon_action_completed _ | Group_all_idle _
+  | Addon_output_committed _ | Addon_exact_requested _
+  | Addon_action_completed _ | Group_all_idle _
   | Goal_recorded _ | Board_moved _ | Panel_finished _ | Walk_finished _ -> None
 
 let preview ~config ~(caller : Server_patch_plan_runtime.caller) ~catalog ~draft ~trial input =

@@ -1,4 +1,5 @@
-(** What an [addon_output] pointer names, read back from the Lane store.
+(** What an [addon_output] or [exact_request] pointer names, read back from the
+    Lane store.
 
     A cable carries the pointer and no content. An Add-on's committed
     observation and the result of a finished action are records the Lane
@@ -34,3 +35,18 @@ val read :
     the result the worker confirmed. [Ok None] when [event] is neither.
 
     The read blocks on files and runs off the caller's fiber. *)
+
+type asked = {
+  request : Lane_addon_exact.request;
+  schema : Yojson.Safe.t;  (** What the host checks the answer against. *)
+}
+
+val read_exact_request :
+  config:Workspace.config ->
+  event:Patchbay_signal.trigger_envelope ->
+  Patchbay_first_class.payload_ref ->
+  (asked option, failure) result
+(** The exact request [event] rings for. The record is found by the event's
+    source and subject, and must be the one [pointer] names, digest included.
+    The schema is the running installation's. [Ok None] when [event] is no
+    exact request. Runs off the caller's fiber as {!read} does. *)

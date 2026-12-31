@@ -53,6 +53,9 @@ type source =
           §2.3). *)
   | Utility_output  (** What a utility passes on: [out.fire], a branch. *)
   | Addon_output of string  (** The add-on's observer, for this output. *)
+  | Addon_exact
+      (** [out.exact:<output>]. The host answers every exact request from its
+          lane and routes no event for one, so the jack does not ring. *)
   | Addon_action of string
       (** The add-on's observer, for the action with this id. *)
   | Addon_any  (** The add-on's observer, for any output or action. *)

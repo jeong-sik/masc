@@ -146,6 +146,40 @@ let addon_text ~(pointer : FC.payload_ref) record =
   Printf.sprintf "Add-on output %s:\n%s" pointer.id
     (Yojson.Safe.pretty_to_string record)
 
+(* The question as the add-on asked it. The reader answers in free text, so the
+   schema the host checks the answer against is part of the question. *)
+let exact_request_text ~(pointer : FC.payload_ref)
+    ({ request; schema } : Patchbay_addon_evidence.asked) =
+  let turn = function
+    | Lane_addon_exact.User { text; images = [] } -> Ok ("user:\n" ^ text)
+    | Lane_addon_exact.User { text = _; images = _ :: _ } ->
+        (* A reader given text alone would answer about a picture it never
+           saw. *)
+        Error "a message holds images, and only text is given here"
+    | Lane_addon_exact.Assistant text -> Ok ("assistant:\n" ^ text)
+  in
+  let open Result.Syntax in
+  let+ turns =
+    List.fold_left
+      (fun turns message ->
+        let* turns = turns in
+        let+ turn = turn message in
+        turn :: turns)
+      (Ok []) request.messages
+    |> Result.map List.rev
+  in
+  let system =
+    match request.system with
+    | None -> []
+    | Some system -> [ "system:\n" ^ system ]
+  in
+  String.concat "\n\n"
+    (Printf.sprintf "Exact request %s asks for %s." pointer.id request.output
+     :: system
+    @ turns
+    @ [ "The answer is one JSON value of this schema:\n"
+        ^ Yojson.Safe.pretty_to_string schema ])
+
 let walk_text (answer : Patch_walk_answer_store.answer) =
   Printf.sprintf "Answer of walk %s:\n%s"
     (FC.slug_to_string answer.answer_ref.key.walk_id)
@@ -249,6 +283,22 @@ let read_pointer ~(config : Workspace.config) ~rejection
                 "patchbay_panel_brief: add-on output %s not read: %s"
                 pointer.id detail;
               Error Record_unreadable))
+  | FC.Exact_request_ref -> (
+      let unreadable detail =
+        Log.Keeper.warn "patchbay_panel_brief: exact request %s not read: %s"
+          pointer.id detail;
+        Error Record_unreadable
+      in
+      match
+        Patchbay_addon_evidence.read_exact_request ~config ~event pointer
+      with
+      | Ok (Some asked) -> (
+          match exact_request_text ~pointer asked with
+          | Ok text -> Ok (Text text)
+          | Error detail -> unreadable detail)
+      | Ok None -> Ok Name_only
+      | Error (Patchbay_addon_evidence.Absent _) -> Error Record_absent
+      | Error (Patchbay_addon_evidence.Unreadable detail) -> unreadable detail)
   | FC.Walk_result_ref -> (
       match
         Patch_walk_receipt.read_pointed_answer

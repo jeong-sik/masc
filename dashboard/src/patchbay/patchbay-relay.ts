@@ -983,6 +983,7 @@ function mapSignalFilter(field: RelaySignal['filters'][number] | RelaySignal['re
     case 'GOAL': return 'has_ref_goal'
     case 'VERIFICATION': return 'has_ref_verification'
     case 'ADDON_OUTPUT': return 'has_ref_addon_output'
+    case 'EXACT_REQUEST': return 'has_ref_exact_request'
     case 'BOARD_POST': return 'has_ref_board_post'
     case 'PANEL_RUN': return 'has_ref_panel_run'
     case 'SCHEDULE_OCCURRENCE': return 'has_ref_schedule_occurrence'

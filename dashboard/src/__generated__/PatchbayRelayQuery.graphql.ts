@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<9af28b3dc39582f8a7f3f8aa99776d03>>
+ * @generated SignedSource<<a0e2f25cc4374e399e2649bf95c8dd4b>>
  * @relayHash a1042d33505c74f799fc579173d9b643
  * @lightSyntaxTransform
  */
@@ -16,7 +16,7 @@ export type PatchbayExampleInput = "APPROVAL" | "CHECK" | "FIXED" | "GOAL" | "ME
 export type PatchbayLocalOutput = "PANEL_ALL" | "PANEL_DEGRADED" | "PANEL_SETTLED" | "WALK_ANSWERED" | "WALK_BLOCKED" | "WALK_FAILED" | "%future added value";
 export type PatchbayShutGuestPathReason = "NOT_VOUCHED" | "NOT_WIRED" | "TURNED_OFF" | "WRITER_FILTERED" | "%future added value";
 export type PatchbaySignalFilter = "GOAL_ID" | "TOOL_NAME" | "VERDICT_APPROVED" | "VERDICT_REJECTED" | "%future added value";
-export type PatchbaySignalReference = "ADDON_OUTPUT" | "BOARD_POST" | "CHECK" | "GOAL" | "PANEL_RUN" | "SCHEDULE_OCCURRENCE" | "TASK" | "VERIFICATION" | "WALK_RESULT" | "%future added value";
+export type PatchbaySignalReference = "ADDON_OUTPUT" | "BOARD_POST" | "CHECK" | "EXACT_REQUEST" | "GOAL" | "PANEL_RUN" | "SCHEDULE_OCCURRENCE" | "TASK" | "VERIFICATION" | "WALK_RESULT" | "%future added value";
 export type PatchbayTemplateCategory = "OPERATIONS" | "PIPELINE" | "STARTER" | "TOOLS_ADDONS" | "%future added value";
 export type PatchbayTemplateOutputBinding = "CHOSEN_INSTALLATION" | "%future added value";
 export type PatchbayToolCategory = "AGENT" | "BOARD" | "CODE" | "CONTROL" | "EXTERNAL" | "GOAL" | "INLINE" | "KEEPER" | "KEEPER_TASK" | "MCP" | "MISC" | "OPERATOR" | "PLAN" | "RUN" | "SCHEDULE" | "STATE" | "TASK" | "TIMELINE" | "TOOL" | "WIKI" | "%future added value";

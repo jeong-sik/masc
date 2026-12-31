@@ -86,6 +86,13 @@ type checked
 
 val checked_json : checked -> Yojson.Safe.t
 
+val retained_request :
+  store:Lane_addon_store.t -> declaration_id:string -> request_id:string ->
+  ((request * string) option, string) result
+(** The request the host keeps under [request_id], with its {!digest}. [None]
+    when there is no record. [Error] when the record does not hold the request
+    its id and digest name. Blocks on the file. *)
+
 val schema_for_request : output:Lane_addon_types.exact_output -> request -> (Yojson.Safe.t, string) result
 (** Check the exact output name and its request-schema grant, then return the
     provider requirement. Does not resolve a route or call a provider. *)

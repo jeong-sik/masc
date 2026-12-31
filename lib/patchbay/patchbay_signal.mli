@@ -107,6 +107,10 @@ type trigger_fact =
               [verdict_rejected]. *)
     }
   | Addon_output_committed of { output_id : string }
+  | Addon_exact_requested of { output_id : string }
+      (** The add-on waits for an answer to its exact output [output_id]. The
+          envelope's subject is the request id and its one [exact_request]
+          pointer names the retained request. *)
   | Addon_action_completed of { action_id : string }
   | Schedule_tick of { keeper_name : string; message : string }
       (** An occurrence of a schedule came due for [keeper_name], with the
@@ -287,7 +291,8 @@ val out_ports_of_fact : trigger_fact -> Patchbay_first_class.out_port list
 
 val out_port_matches_fact : Patchbay_first_class.out_port -> trigger_fact -> bool
 (** [Out_all] matches every fact but [Connector_message], [Connector_answer],
-    [Owner_mentioned] and [Tool_input], which the host follows itself. Any other
+    [Owner_mentioned] and [Tool_input], which the host follows itself, and
+    [Addon_exact_requested], which only its own port brings. Any other
     port matches the facts whose
     {!out_ports_of_fact} name it. [Out_switch_branch _] matches none:
     [Patchbay_engine] forwards a switch branch itself. *)

@@ -17,6 +17,7 @@ type source =
   | Tool_input
   | Utility_output
   | Addon_output of string
+  | Addon_exact
   | Addon_action of string
   | Addon_any
 
@@ -27,6 +28,7 @@ let source ({ owner; port } : FC.out_jack) =
   | FC.Out_tool_input _ -> Tool_input
   | FC.Out_utility_fire | FC.Out_switch_branch _ -> Utility_output
   | FC.Out_addon_output output_id -> Addon_output output_id
+  | FC.Out_addon_exact (_ : string) -> Addon_exact
   | FC.Out_addon_action_completed action_id -> Addon_action action_id
   | FC.Out_all -> (
       match owner with
@@ -149,6 +151,7 @@ let rings ~installed ~kinds ~walks ~panels ~asks ~fired (jack : FC.out_jack) =
   | Addon_output output_id ->
       declares ~installed jack (fun addon ->
           List.exists (String.equal output_id) addon.outputs)
+  | Addon_exact -> false
   | Addon_action action_id ->
       declares ~installed jack (fun addon -> match addon.actions with
           | Package_actions -> true
@@ -206,7 +209,7 @@ let utilities_that_fire ~rings_alone ~utilities ~cables =
       | Utility_output, Some utility_id -> Hashtbl.add outgoing utility_id cable
       | Utility_output, None -> ()
       | ( ( Observer | Connector_path | Owner_mention | Tool_input | Addon_output _
-          | Addon_action _ | Addon_any ),
+          | Addon_exact | Addon_action _ | Addon_any ),
           (Some _ | None) ) ->
           if may_open cable.gate && rings_alone cable.from_jack then
             Queue.add cable walk)

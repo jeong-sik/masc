@@ -796,6 +796,24 @@ let proof_store_roots = function
      | Some _ | None -> [])
   | _ -> []
 
+(* The record kept under [request_id], bound to the request it was made for. *)
+let retained_record ~declaration_id ~request_id wire =
+  let* stored = record_of_json wire in
+  let* original = request_of_json stored.request in
+  let* () = if String.equal original.request_id request_id then Ok ()
+    else Error "retained Exact record has a different original request ID" in
+  let* record = bound_record ~declaration_id (Digested.make original) wire in
+  let* () = validate_record record in
+  Ok (original, record)
+
+let retained_request ~store ~declaration_id ~request_id =
+  let* wire = Lane_addon_store.load_exact_request store ~declaration_id ~request_id in
+  match wire with
+  | None -> Ok None
+  | Some wire ->
+    let* request, record = retained_record ~declaration_id ~request_id wire in
+    Ok (Some (request, record.digest))
+
 (* The reads [run] applies to a retained record and its proof link, in the
    order a check beside a running server reads them: the record, the link,
    then the record again. The server writes attempt n to the record before
@@ -976,12 +994,7 @@ let run ~store ~declaration_id ~(package : Lane_addon_types.package) ~runner req
     let* retained = match retained with
       | None -> Ok None
       | Some json ->
-        let* stored = record_of_json json in
-        let* original = request_of_json stored.request in
-        let* () = if String.equal original.request_id request_id then Ok ()
-          else Error "retained Exact record has a different original request ID" in
-        let* stored = bound_record ~declaration_id (Digested.make original) json in
-        let* () = validate_record stored in
+        let* _, stored = retained_record ~declaration_id ~request_id json in
         Ok (Some stored) in
     match retained with
     | Some record when not (String.equal record.digest (Digested.digest bound)) -> Ok (Final Request_id_reused)

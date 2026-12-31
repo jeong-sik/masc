@@ -157,6 +157,18 @@ let live_of_declaration ~config ~run_id ~installation_id =
     | Some owner when String.equal instance.run_id run_id
         && String.equal owner.Lane_addon_retained_binding.id installation_id -> Some instance.instance_id
     | Some _ | None -> None)
+let exact_output_of_declaration ~config ~run_id ~installation_id ~output =
+  Eio_context.run_on_owner_domain (fun () ->
+    match Hashtbl.find_opt Lane_addon_instance.managers (Lane_addon_instance.store_directory config) with
+    | None -> None
+    | Some m ->
+        Lane_addon_instance.entries m |> List.find_map (fun (e : Lane_addon_instance.entry) ->
+          match e.configuration with
+          | Some owner when String.equal e.run_id run_id
+              && String.equal owner.Lane_addon_retained_binding.id installation_id ->
+              List.find_opt (fun (declared : exact_output) -> String.equal declared.name output)
+                e.package.exact_outputs
+          | Some _ | None -> None))
 let jobs_of (declaration : Lane_addon_config.declaration) =
   declaration.package.exact_outputs |> List.filter_map (fun (output : exact_output) ->
     (* A declaration that loaded has an id and names its outputs by the same

@@ -209,6 +209,12 @@ let trigger_fact_to_yojson (f : Patchbay_signal.trigger_fact) : Yojson.Safe.t =
           ("kind", `String "addon_output_committed");
           ("output_id", `String output_id);
         ]
+  | Patchbay_signal.Addon_exact_requested { output_id } ->
+      `Assoc
+        [
+          ("kind", `String "addon_exact_requested");
+          ("output_id", `String output_id);
+        ]
   | Patchbay_signal.Addon_action_completed { action_id } ->
       `Assoc
         [
@@ -396,6 +402,12 @@ let trigger_fact_of_yojson ~ctx j =
       in
       let+ output_id = require_non_blank_string ~ctx fields "output_id" in
       Patchbay_signal.Addon_output_committed { output_id }
+  | "addon_exact_requested" ->
+      let* () =
+        check_allowed_fields ~ctx ~allowed:[ "kind"; "output_id" ] fields
+      in
+      let+ output_id = require_non_blank_string ~ctx fields "output_id" in
+      Patchbay_signal.Addon_exact_requested { output_id }
   | "addon_action_completed" ->
       let* () =
         check_allowed_fields ~ctx ~allowed:[ "kind"; "action_id" ] fields

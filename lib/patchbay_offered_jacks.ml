@@ -93,6 +93,7 @@ let out_jack_authority jack =
   | Patchbay_jack_rings.Observer
   | Patchbay_jack_rings.Utility_output
   | Patchbay_jack_rings.Addon_output (_ : string)
+  | Patchbay_jack_rings.Addon_exact
   | Patchbay_jack_rings.Addon_action (_ : string)
   | Patchbay_jack_rings.Addon_any ->
       Patchbay_first_class.Any_patch

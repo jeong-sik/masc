@@ -852,6 +852,20 @@ let test_walk_scope_and_return () =
   check "open relay" true [relay true S.Filter_any];
   check "closed relay" false [relay false S.Filter_any];
   check "filter after relay" false [relay true (S.Filter_has_ref FC.Panel_run_ref)];
+  (* A judge of the add-on's own question wakes the Keeper whose turn made the
+     add-on ask. The filter behind the Gate reads the add-on's pointer. *)
+  let judged_ask filter =
+    let gate = port (FC.validate_slug "relay") in
+    let asked = wire "asked" "addon:ops/x.out.exact:grade" "utility:relay.in.trigger" in
+    let judge = wire ~filter "judge" "utility:relay.out.fire" "walk:inspect.in.run" in
+    { (patch "p" [start; asked; judge; wake "answered"]) with
+      utilities = [gate, `Gate (S.Gate_const true)] }
+  in
+  check "an exact request comes back through its judge" true [judged_ask S.Filter_any];
+  check "the judge's cable asks for the request's pointer" true
+    [judged_ask (S.Filter_has_ref FC.Exact_request_ref)];
+  check "the judge's cable asks for a pointer the request lacks" false
+    [judged_ask (S.Filter_has_ref FC.Task_ref)];
   let switch filter =
     let selector = port (FC.validate_slug "route") in
     let incoming = wire "branch" "walk:inspect.out.failed" "utility:route.in.trigger" in

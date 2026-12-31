@@ -17,7 +17,7 @@ let of_event (event : S.trigger_envelope) =
   | S.Approval _ | S.Task_submitted | S.Task_created | S.Task_transitioned _
   | S.Goal_phase_changed _ | S.Goal_measured | S.Goal_criterion_reviewed
   | S.Verification_verdict _ | S.Addon_output_committed _
-  | S.Addon_action_completed _ | S.Schedule_tick _ | S.Group_all_idle
+  | S.Addon_exact_requested _ | S.Addon_action_completed _ | S.Schedule_tick _ | S.Group_all_idle
   | S.Board_post_published | S.Board_comment_published | S.Board_upvoted
   | S.Walk_ended _ | S.Check_ended _ | S.Connector_message _ | S.Connector_answer _
   | S.Owner_mentioned _ | S.Tool_input _ ->

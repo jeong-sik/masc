@@ -706,6 +706,8 @@ export type ParsedOutPort =
   | { readonly kind: 'tool_failed' }
   | { readonly kind: 'schedule_tick' }
   | { readonly kind: 'addon_output'; readonly outputId: string }
+  /** The add-on asks for an answer to this exact output. */
+  | { readonly kind: 'addon_exact'; readonly outputId: string }
   | { readonly kind: 'addon_action_completed'; readonly actionId: string }
   | { readonly kind: 'walk_answered' | 'walk_blocked' | 'walk_failed' }
   /** A message reached the Keeper through a connector. */
@@ -863,6 +865,10 @@ function parseOutPort(owner: ParsedModuleAddr, name: string): ParsedOutPort | nu
     if (name.startsWith('action_completed:')) {
       const actionId = name.slice('action_completed:'.length)
       return isBlank(actionId) ? null : { kind: 'addon_action_completed', actionId }
+    }
+    if (name.startsWith('exact:')) {
+      const outputId = name.slice('exact:'.length)
+      return isBlank(outputId) ? null : { kind: 'addon_exact', outputId }
     }
     return { kind: 'addon_output', outputId: name }
   }
@@ -1093,6 +1099,7 @@ function carriesPayloadRef(port: ParsedOutPort): boolean {
     case 'panel_settled':
     case 'panel_degraded':
     case 'addon_output':
+    case 'addon_exact':
     case 'schedule_tick':
     case 'turn_closed':
     case 'all':
@@ -2316,6 +2323,7 @@ export function humanModuleTitle(
 export function outEventLabel(out: ParsedOutJack): string {
   // Add-ons own these identifiers. An output named "task_done" is not a Tasks event.
   if (out.port.kind === 'addon_output') return out.port.outputId
+  if (out.port.kind === 'addon_exact') return `${out.port.outputId} 요청`
   if (out.port.kind === 'addon_action_completed') return `${out.port.actionId} 완료`
   if (out.port.kind !== 'goal_event') return portLabelOn(out.owner.kind, out.portName)
   const event = out.port.event
@@ -2817,6 +2825,7 @@ export const referenceExpressions = {
   has_ref_goal: 'has_ref:goal',
   has_ref_verification: 'has_ref:verification',
   has_ref_addon_output: 'has_ref:addon_output',
+  has_ref_exact_request: 'has_ref:exact_request',
   has_ref_board_post: 'has_ref:board_post',
   has_ref_panel_run: 'has_ref:panel_run',
   has_ref_schedule_occurrence: 'has_ref:schedule_occurrence',
@@ -2831,6 +2840,7 @@ export const referenceLabels: Record<ReferenceFilter, string> = {
   has_ref_goal: '목표 참조 포함',
   has_ref_verification: '검증 참조 포함',
   has_ref_addon_output: 'Add-on 출력 포함',
+  has_ref_exact_request: 'Add-on 요청 포함',
   has_ref_board_post: '게시판 원글 포함',
   has_ref_panel_run: '심의 기록 포함',
   has_ref_schedule_occurrence: '예약 회차 참조 포함',

@@ -51,6 +51,17 @@ val make_observation_output_ref :
   revision_digest:string ->
   Patchbay_first_class.payload_ref
 
+(** The pointer to a retained exact request of the installation:
+    [id = run_id ^ "/" ^ installation_id ^ ":" ^ request_id], with the first two
+    ids written as above. [revision_digest] is [Lane_addon_exact.digest] of the
+    request. *)
+val make_exact_request_ref :
+  run_id:string ->
+  installation_id:string ->
+  request_id:string ->
+  revision_digest:string ->
+  Patchbay_first_class.payload_ref
+
 (** {1 Request identity & colon-free receipt paths} *)
 
 (** ["patchbay:"]. The request id itself is made once, by the engine, as RFC

@@ -65,6 +65,12 @@ let with_checkout f =
        write (file "test/test_a.ml") "let () = print_string (A.alpha 3)\n";
        write (file "-dash.ml") "let gamma = \"--version\"\n";
        write (file "notes.unknown") "alpha\n";
+       write
+         (file "web/shape.ts")
+         "/** A closed figure. */\nexport type Shape = { sides: number }\n\nexport type Pair<T> = [T, T]\n";
+       write
+         (file "web/draw.ts")
+         "import { type Shape } from './shape'\nimport {\n  type Pair,\n} from './shape'\n\nexport function draw(shape: Shape): Pair<Shape> {\n  return [shape, shape]\n}\n";
        (* A place the sandbox has and this host's tree does not hold. *)
        Unix.symlink "/etc" (Filename.concat tree "away");
        f ~config ~meta)
@@ -127,6 +133,26 @@ let test_a_name () =
   in_order (ask [ "symbol", "nowhere_at_all" ]) [ "repos/demo" ]
 ;;
 
+(* Ctags tags a type where a file imports it, as well as where it is
+   defined. *)
+let test_an_imported_type () =
+  with_checkout
+  @@ fun ~config ~meta ->
+  let ask fields = answered (ask ~config ~meta (("cwd", "repos/demo") :: fields)) in
+  in_order
+    (ask [ "symbol", "Shape" ])
+    [ "repos/demo/web/shape.ts:2 export type Shape ="
+    ; "A closed figure."
+    ; "repos/demo/web/draw.ts: 1, 6"
+    ];
+  in_order
+    (ask [ "symbol", "Pair" ])
+    [ "repos/demo/web/shape.ts:4 export type Pair<T> ="; "repos/demo/web/draw.ts: 3, 6" ];
+  in_order
+    (ask [ "symbol", "draw" ])
+    [ "repos/demo/web/draw.ts:6 export function draw(shape: Shape): Pair<Shape> {" ]
+;;
+
 let test_a_file () =
   with_checkout
   @@ fun ~config ~meta ->
@@ -169,6 +195,7 @@ let () =
     "keeper_code_lookup_in_image"
     [ ( "image"
       , [ Alcotest.test_case "a name" `Quick test_a_name
+        ; Alcotest.test_case "an imported type" `Quick test_an_imported_type
         ; Alcotest.test_case "a file" `Quick test_a_file
         ; Alcotest.test_case "a link out of the tree" `Quick test_a_link_out_of_the_tree
         ] )

@@ -158,7 +158,7 @@ let ctags_present =
 
 let ctags_command =
   Printf.sprintf
-    {|ctags --options=NONE --links=no --output-format=json --fields=NnE --extras='+{inputFile}' --filter=yes --filter-terminator='%s
+    {|ctags --options=NONE --links=no --output-format=json --fields=NnKlPE --extras='+{inputFile}' --filter=yes --filter-terminator='%s
 ' 2>/dev/null|}
     file_done
 ;;
@@ -344,7 +344,35 @@ type tagged =
 (* A file Ctags read has a tag of its own, beside its definitions. *)
 type row =
   | Definition of tag
+  | Mention
   | The_file
+
+(* Ctags' TypeScript parser gives a type alias for every name after [type],
+   also in [import { type T }], and for the words that follow it there. An
+   alias is defined where its name is followed by what it stands for, by its
+   parameters, or by the end of the line. [pattern] is the line as Ctags
+   writes it, between [/^] and [$/]. A long line is cut and has no [$]: a name
+   at the cut is one of a long list. *)
+let defines_type_alias ~name ~pattern =
+  let written = "type " ^ name in
+  match String_util.find_substring pattern written with
+  | None -> false
+  | Some at ->
+    let from = at + String.length written in
+    let after = String.trim (String.sub pattern from (String.length pattern - from)) in
+    List.exists (fun prefix -> String.starts_with ~prefix after) [ "="; "<"; "$/" ]
+;;
+
+let row_of_tag json tag =
+  match
+    ( Json_util.assoc_member_opt "language" json
+    , Json_util.assoc_member_opt "kind" json
+    , Json_util.assoc_member_opt "pattern" json )
+  with
+  | Some (`String "TypeScript"), Some (`String "alias"), Some (`String pattern)
+    when not (defines_type_alias ~name:tag.name ~pattern) -> Mention
+  | _ -> Definition tag
+;;
 
 let parse_row row =
   match Yojson.Safe.from_string row with
@@ -356,7 +384,7 @@ let parse_row row =
        , Json_util.assoc_member_opt "line" json )
      with
      | Some (`String "inputFile"), _, _ -> Some The_file
-     | _, Some (`String name), Some (`Int line) -> Some (Definition { name; line })
+     | _, Some (`String name), Some (`Int line) -> Some (row_of_tag json { name; line })
      | _ -> None)
 ;;
 
@@ -369,6 +397,7 @@ let tags_of_rows rows =
       (match parse_row row with
        | Some The_file -> read ~known:true acc rest
        | Some (Definition tag) -> read ~known (tag :: acc) rest
+       | Some Mention -> read ~known acc rest
        | None -> Not_read)
   in
   read ~known:false [] rows

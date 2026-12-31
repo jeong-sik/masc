@@ -93,9 +93,8 @@ let marks_before = [ ocaml_comment; block_comment ]
 (* A line of stars opens a plain comment. *)
 let opens_with mark text =
   let text = String.trim text in
-  let length = String.length mark.opens in
   String.starts_with ~prefix:mark.opens text
-  && not (String.length text > length && text.[length] = '*')
+  && not (String.ends_with ~suffix:"*" mark.opens && String.starts_with ~prefix:(mark.opens ^ "*") text)
 ;;
 
 let opened_by marks text = List.find_opt (fun mark -> opens_with mark text) marks

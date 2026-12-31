@@ -95,7 +95,6 @@ async function takeKeeper({ page, origin, size, capture, lang }) {
     { method: 'goto', url: SHOP },
     { method: 'screenshot', region: LIST },
     { method: 'mouse.click', ...pressed },
-    { method: 'waitForQuiet', milliseconds: 3000 },
   ] }
   const result = JSON.stringify({
     tabId: 7, action: 'workflow',
@@ -104,7 +103,6 @@ async function takeKeeper({ page, origin, size, capture, lang }) {
       { index: 0, method: 'goto', receipt: null },
       { index: 1, method: 'screenshot', receipt: null },
       { index: 2, method: 'mouse.click', receipt: {}, landed: { outcome: 'clicked', element: `button "${words.details}"`, ...pressed } },
-      { index: 3, method: 'waitForQuiet', receipt: { quiet: true, waitedMs: 420 } },
     ],
     failure: null, url: SHOP, title: words.title, snapshot: '',
   })
@@ -141,7 +139,10 @@ async function takeKeeper({ page, origin, size, capture, lang }) {
   await draft.fill(words.draft)
   await draft.blur()
   await chat.locator('.kp-msg[data-role=user]').first().evaluate(message => message.scrollIntoView({ block: 'start' }))
-  await waitForColours(chat.locator('.kp-msg[data-role=assistant]').last())
+  const answer = chat.locator('.kp-msg[data-role=assistant]').last()
+  await waitForColours(answer)
+  const [spoken, composer] = [await answer.boundingBox(), await chat.locator('.kp-composer').boundingBox()]
+  assert(spoken.y + spoken.height <= composer.y, 'The whole answer is in the picture')
   await capture(page, `${size}-readme-keeper-${lang}`)
 }
 
@@ -198,7 +199,8 @@ async function takePatchbay({ page, origin, directory }) {
 }
 
 export async function takeReadmePictures({ page, origin, size, capture, directory }) {
-  if (size === 'desktop') await page.setViewportSize({ width: 1280, height: 1000 })
+  // Tall enough for the question, the whole run and the answer.
+  await page.setViewportSize(size === 'desktop' ? { width: 1280, height: 1000 } : { width: 390, height: 932 })
   for (const lang of ['en', 'ko']) {
     await takeKeeper({ page, origin, size, capture, lang })
     await page.unrouteAll({ behavior: 'wait' })

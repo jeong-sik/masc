@@ -878,6 +878,70 @@ let test_opaque_serve_and_ephemeral_scope () =
       |> split_response
     in
     Alcotest.(check int) "service principal denied member attachment 403" 403 st_service;
+    let st_media_worker_durable, hdrs_media_worker_durable, body_media_worker_durable =
+      dispatch_in_eio
+        ~router
+        ~meth:"GET"
+        ~path:("/api/v1/media/" ^ opaque_meta.id)
+        ~auth_headers:worker
+        ~body:""
+        ()
+      |> split_response
+    in
+    Alcotest.(check int) "worker reads durable attachment via /api/v1/media/<id> 200" 200 st_media_worker_durable;
+    Alcotest.(check string) "media durable bytes match" flac body_media_worker_durable;
+    let has_vary_cookie hdrs =
+      List.exists (fun (k, v) -> String.equal k "vary" && String.equal v "Cookie") hdrs
+    in
+    Alcotest.(check bool)
+      "media durable carries Vary: Cookie"
+      true
+      (has_vary_cookie hdrs_media_worker_durable);
+    let st_media_service_id, _, _ =
+      dispatch_in_eio
+        ~router
+        ~meth:"GET"
+        ~path:("/api/v1/media/" ^ opaque_meta.id)
+        ~auth_headers:service
+        ~body:""
+        ()
+      |> split_response
+    in
+    Alcotest.(check int) "service principal denied durable attachment via /api/v1/media/<id> 403" 403 st_media_service_id;
+    let st_media_service_sha, _, _ =
+      dispatch_in_eio
+        ~router
+        ~meth:"GET"
+        ~path:("/api/v1/media/" ^ hex opaque_meta)
+        ~auth_headers:service
+        ~body:""
+        ()
+      |> split_response
+    in
+    Alcotest.(check int) "service principal denied durable attachment via /api/v1/media/<sha256> 403" 403 st_media_service_sha;
+    let absent_sha = String.make 64 'd' in
+    let st_media_service_absent, _, _ =
+      dispatch_in_eio
+        ~router
+        ~meth:"GET"
+        ~path:("/api/v1/media/" ^ absent_sha)
+        ~auth_headers:service
+        ~body:""
+        ()
+      |> split_response
+    in
+    Alcotest.(check int) "service principal gets uniform 403 on absent /api/v1/media/<sha256>" 403 st_media_service_absent;
+    let st_media_worker_absent, _, _ =
+      dispatch_in_eio
+        ~router
+        ~meth:"GET"
+        ~path:("/api/v1/media/" ^ absent_sha)
+        ~auth_headers:worker
+        ~body:""
+        ()
+      |> split_response
+    in
+    Alcotest.(check int) "member still gets 404 on absent /api/v1/media/<sha256>" 404 st_media_worker_absent;
     (* 2. Ephemeral attachment scope: visible-keeper owners allowed; other members 403 *)
     let frame = make_png ~width:16 ~height:16 ~seed:205 in
     let eph_meta =
@@ -908,11 +972,11 @@ let test_opaque_serve_and_ephemeral_scope () =
            ~methods:[ `GET ]
            Server_routes_http_pages.handle_graphql
     in
-    let node_errors auth_headers =
+    let node_errors ~sha256 auth_headers =
       let query =
         Printf.sprintf
           "{ node(id: %S) { ... on Attachment { attachmentId } } }"
-          Masc.Graphql_node_ref.(encode (Attachment eph_meta.sha256))
+          Masc.Graphql_node_ref.(encode (Attachment sha256))
       in
       let status, _, body =
         dispatch_in_eio
@@ -940,13 +1004,21 @@ let test_opaque_serve_and_ephemeral_scope () =
       messages, attachment_id
     in
     Alcotest.(check (pair (list string) (option string)))
+      "node: worker reads durable attachment"
+      ([], Some opaque_meta.id)
+      (node_errors ~sha256:opaque_meta.sha256 worker);
+    Alcotest.(check (pair (list string) (option string)))
+      "node: service refused durable attachment"
+      ([ "member access requires an active workspace member" ], None)
+      (node_errors ~sha256:opaque_meta.sha256 service);
+    Alcotest.(check (pair (list string) (option string)))
       "node: admin reads operator-keeper ephemeral"
       ([], Some eph_meta.id)
-      (node_errors admin);
+      (node_errors ~sha256:eph_meta.sha256 admin);
     Alcotest.(check (pair (list string) (option string)))
       "node: worker refused operator-keeper ephemeral"
       ([ "ephemeral attachment belongs to another keeper" ], None)
-      (node_errors worker);
+      (node_errors ~sha256:eph_meta.sha256 worker);
     let st_other_meta, _, _ =
       dispatch_in_eio ~router ~meth:"GET" ~path:("/api/v1/attachments/" ^ eph_meta.id ^ "/meta") ~auth_headers:worker ~body:"" ()
       |> split_response
@@ -966,7 +1038,7 @@ let test_opaque_serve_and_ephemeral_scope () =
       |> split_response
     in
     Alcotest.(check int) "worker permitted after own keeper pins identical bytes 200" 200 st_other_after;
-    (* Private Person Keeper ephemeral is readable by owner, refused to admin *)
+    (* Private Person Keeper ephemeral is readable by owner, refused to admin and colliding service *)
     let worker_frame = make_png ~width:16 ~height:16 ~seed:206 in
     let worker_eph =
       Att.put
@@ -976,6 +1048,24 @@ let test_opaque_serve_and_ephemeral_scope () =
         store
         ~bytes:worker_frame
       |> Result.get_ok
+    in
+    let colliding_service =
+      let service_id =
+        match Authz_types.Service_id.of_string "worker-keeper" with
+        | Ok id -> id
+        | Error err ->
+          Alcotest.fail ("service_id rejected: " ^ Authz_id.error_to_string err)
+      in
+      match
+        Authz_service_credential.issue
+          fx.zone
+          ~service_id
+          ~draw:(fun () -> Random_id.hex ~bytes:32)
+      with
+      | Ok cred -> Masc_test_rbac_fixture.service_headers cred
+      | Error err ->
+        Alcotest.fail
+          ("colliding service credential issue failed: " ^ Authz_write.error_to_string err)
     in
     let st_worker_own, _, _ =
       dispatch_in_eio ~router ~meth:"GET" ~path:("/api/v1/attachments/" ^ worker_eph.id) ~auth_headers:worker ~body:"" ()
@@ -987,11 +1077,15 @@ let test_opaque_serve_and_ephemeral_scope () =
       |> split_response
     in
     Alcotest.(check int) "admin refused worker person-keeper ephemeral 403" 403 st_admin_private;
-    let st_media_worker_own, _, _ =
+    let st_media_worker_own, hdrs_media_worker_own, _ =
       dispatch_in_eio ~router ~meth:"GET" ~path:("/api/v1/media/" ^ worker_eph.id) ~auth_headers:worker ~body:"" ()
       |> split_response
     in
     Alcotest.(check int) "worker reads own person-keeper ephemeral via /api/v1/media/ 200" 200 st_media_worker_own;
+    Alcotest.(check bool)
+      "media ephemeral carries Vary: Cookie"
+      true
+      (has_vary_cookie hdrs_media_worker_own);
     let st_media_admin_private, _, _ =
       dispatch_in_eio ~router ~meth:"GET" ~path:("/api/v1/media/" ^ worker_eph.id) ~auth_headers:admin ~body:"" ()
       |> split_response
@@ -1001,7 +1095,39 @@ let test_opaque_serve_and_ephemeral_scope () =
       dispatch_in_eio ~router ~meth:"GET" ~path:("/api/v1/media/" ^ hex worker_eph) ~auth_headers:admin ~body:"" ()
       |> split_response
     in
-    Alcotest.(check int) "admin refused worker person-keeper ephemeral via /api/v1/media/<sha256> 403" 403 st_media_sha_admin_private)
+    Alcotest.(check int) "admin refused worker person-keeper ephemeral via /api/v1/media/<sha256> 403" 403 st_media_sha_admin_private;
+    let st_media_colliding_id, _, _ =
+      dispatch_in_eio ~router ~meth:"GET" ~path:("/api/v1/media/" ^ worker_eph.id) ~auth_headers:colliding_service ~body:"" ()
+      |> split_response
+    in
+    Alcotest.(check int) "service named worker-keeper denied ephemeral via /api/v1/media/<id> 403" 403 st_media_colliding_id;
+    let st_media_colliding_sha, _, _ =
+      dispatch_in_eio ~router ~meth:"GET" ~path:("/api/v1/media/" ^ hex worker_eph) ~auth_headers:colliding_service ~body:"" ()
+      |> split_response
+    in
+    Alcotest.(check int) "service named worker-keeper denied ephemeral via /api/v1/media/<sha256> 403" 403 st_media_colliding_sha;
+    Alcotest.(check (pair (list string) (option string)))
+      "node: worker reads own person-keeper ephemeral"
+      ([], Some worker_eph.id)
+      (node_errors ~sha256:worker_eph.sha256 worker);
+    Alcotest.(check (pair (list string) (option string)))
+      "node: service named worker-keeper refused person-keeper ephemeral"
+      ([ "member access requires an active workspace member" ], None)
+      (node_errors ~sha256:worker_eph.sha256 colliding_service);
+    let authz_state = (Authz_zone.snapshot fx.zone).Authz_zone.state in
+    let colliding_caller = Masc_test_deps.service_caller "worker-keeper" in
+    Alcotest.(check (list string))
+      "service named worker-keeper has no attachment_readers"
+      []
+      (Server_auth_context.attachment_readers ~state:authz_state colliding_caller);
+    Alcotest.(check bool)
+      "may_read_attachment refuses durable for service"
+      true
+      (Server_auth_context.may_read_attachment ~state:authz_state ~caller:colliding_caller store opaque_meta = Ok false);
+    Alcotest.(check bool)
+      "may_read_attachment refuses name-colliding ephemeral for service"
+      true
+      (Server_auth_context.may_read_attachment ~state:authz_state ~caller:colliding_caller store worker_eph = Ok false))
 ;;
 
 let test_mcp_attachment_resource () =

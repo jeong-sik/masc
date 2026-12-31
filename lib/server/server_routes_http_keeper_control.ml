@@ -275,53 +275,75 @@ let handle_keeper_run_next state ~actor request reqd =
         parse [] ids
       | Some _ -> Error "priority_predecessors must be a list of request IDs" in
     let parsed =
-      try match Yojson.Safe.from_string body with
-      | `Assoc fields ->
-        (match List.assoc_opt "name" fields, List.assoc_opt "request_id" fields,
-          List.assoc_opt "interrupt_token" fields,
-          List.assoc_opt "priority_predecessors" fields with
-          | Some (`String name), Some (`String id), token, predecessors
-            when String.trim name <> "" ->
-            let token = match token with
+      Result.bind (Server_json_object_body.fields body) (fun fields ->
+        let open Result.Syntax in
+        let* () =
+          Json_decode_fields.object_members
+            ~context:"run-next request"
+            ~required:[ "name"; "request_id" ]
+            ~optional:[ "interrupt_token"; "priority_predecessors" ]
+            fields
+        in
+        match
+          ( List.assoc_opt "name" fields
+          , List.assoc_opt "request_id" fields
+          , List.assoc_opt "interrupt_token" fields
+          , List.assoc_opt "priority_predecessors" fields )
+        with
+        | Some (`String name), Some (`String id), token, predecessors ->
+          let name = String.trim name in
+          let id = String.trim id in
+          if String.equal name ""
+          then Error "name must be non-blank"
+          else if String.equal id ""
+          then Error "request_id must be non-blank"
+          else (
+            let token =
+              match token with
               | None | Some `Null -> Ok None
-              | Some (`String token) -> Result.map Option.some (Keeper_interrupt_token.of_string token)
-              | Some _ -> Error "interrupt_token must be a UUID or null" in
-            (match Keeper_chat_operation.Operation_id.of_string id, token,
-              parse_predecessors predecessors with
-             | Ok operation_id, Ok token, Ok predecessors ->
-               Ok (name, id, operation_id, token, predecessors)
-             | Error error, _, _ | _, Error error, _ | _, _, Error error -> Error error)
-         | _ -> Error "name and request_id are required")
-      | _ -> Error "JSON object required"
-      with Yojson.Json_error error -> Error error
+              | Some (`String token) ->
+                Result.map Option.some (Keeper_interrupt_token.of_string token)
+              | Some _ -> Error "interrupt_token must be a UUID or null"
+            in
+            let* operation_id = Keeper_chat_operation.Operation_id.of_string id in
+            let* token = token in
+            let* predecessors = parse_predecessors predecessors in
+            Ok (name, id, operation_id, token, predecessors))
+        | Some (`String _), (Some _ | None), _, _ -> Error "request_id (string) is required"
+        | (Some _ | None), _, _, _ -> Error "name (string) is required")
     in
     let respond_error status kind detail = respond_json_value_with_cors ~status request reqd
       (control_error_json kind detail) in
     match parsed with
     | Error error -> respond_error `Bad_request Invalid_input error
     | Ok (name, request_id, operation_id, token, priority_predecessors) ->
-      match Keeper_owner_registry.exact_operation ~base_path ~keeper_name:name operation_id with
-      | Error error -> respond_error `Service_unavailable (Keeper_chat_public_error.of_command_error error)
-          (Keeper_owner_registry.command_error_to_string error)
-      | Ok None -> respond_error `Not_found Unknown_operation "operation not found"
-      | Ok (Some operation) ->
-        match Keeper_chat_operation_payload.source_of_json operation.source with
-        | Error error -> respond_error `Service_unavailable Store_unreadable error
-        | Ok source when not (String.equal actor source.submitted_by) ->
-          respond_error `Forbidden Operation_forbidden "only your own queued message can be prioritized"
-        | Ok _ ->
-          match Keeper_owner_registry.run_next_operation ?priority_predecessors
-            ~base_path ~keeper_name:name ~operation_id ~interrupt_token:token () with
-          | Error error -> respond_error `Conflict (Keeper_chat_public_error.of_command_error error)
+      Server_auth_gate_wrappers.with_keeper_access
+        reqd
+        ~scope:Server_auth_context.Private_mutate
+        ~keeper:name
+        (fun () ->
+          match Keeper_owner_registry.exact_operation ~base_path ~keeper_name:name operation_id with
+          | Error error -> respond_error `Service_unavailable (Keeper_chat_public_error.of_command_error error)
               (Keeper_owner_registry.command_error_to_string error)
-          | Ok Keeper_turn_slot.Run_next_paused -> respond_error `Conflict Keeper_paused "Keeper is explicitly paused; resume it before run-next"
-          | Ok (Keeper_turn_slot.Run_next_applied result) ->
-            let interrupt_error = Option.map
-                (control_public_error Server_keeper_chat_public_error.Interrupt_failed)
-                result.interrupt_error in
-            respond_json_value_with_cors ~status:`OK request reqd
-              (Server_keeper_chat_public_error.prioritized_operation_json
-                 ~keeper_name:name ~request_id ~signalled:result.signalled ~interrupt_error))
+          | Ok None -> respond_error `Not_found Unknown_operation "operation not found"
+          | Ok (Some operation) ->
+            match Keeper_chat_operation_payload.source_of_json operation.source with
+            | Error error -> respond_error `Service_unavailable Store_unreadable error
+            | Ok source when not (String.equal actor source.submitted_by) ->
+              respond_error `Forbidden Operation_forbidden "only your own queued message can be prioritized"
+            | Ok _ ->
+              match Keeper_owner_registry.run_next_operation ?priority_predecessors
+                ~base_path ~keeper_name:name ~operation_id ~interrupt_token:token () with
+              | Error error -> respond_error `Conflict (Keeper_chat_public_error.of_command_error error)
+                  (Keeper_owner_registry.command_error_to_string error)
+              | Ok Keeper_turn_slot.Run_next_paused -> respond_error `Conflict Keeper_paused "Keeper is explicitly paused; resume it before run-next"
+              | Ok (Keeper_turn_slot.Run_next_applied result) ->
+                let interrupt_error = Option.map
+                    (control_public_error Server_keeper_chat_public_error.Interrupt_failed)
+                    result.interrupt_error in
+                respond_json_value_with_cors ~status:`OK request reqd
+                  (Server_keeper_chat_public_error.prioritized_operation_json
+                     ~keeper_name:name ~request_id ~signalled:result.signalled ~interrupt_error)))
 ;;
 
 let handle_keeper_turn_interrupt ~actor state request reqd =

@@ -43,7 +43,9 @@ let is_local_operator_session ~state (caller : Auth_gate.authenticated) =
 let actor_of_principal = Auth_gate.actor_of_principal
 
 let attachment_readers ~state caller =
-  Masc_board_handlers.Board_access.names (Keeper_access.board_reader ~state caller)
+  if Auth_gate.is_human_member caller
+  then Masc_board_handlers.Board_access.names (Keeper_access.board_reader ~state caller)
+  else []
 ;;
 
 let may_read_attachment
@@ -52,12 +54,15 @@ let may_read_attachment
       store
       (meta : Attachment_store.meta)
   =
-  match meta.retention with
-  | Attachment_store.Durable -> Ok true
-  | Attachment_store.Ephemeral _ ->
-    let readers = attachment_readers ~state caller in
-    Systhread_host.run ~label:__FUNCTION__ (fun () ->
-      Attachment_store.readable_by store ~readers meta)
+  if not (Auth_gate.is_human_member caller)
+  then Ok false
+  else (
+    match meta.retention with
+    | Attachment_store.Durable -> Ok true
+    | Attachment_store.Ephemeral _ ->
+      let readers = attachment_readers ~state caller in
+      Systhread_host.run ~label:__FUNCTION__ (fun () ->
+        Attachment_store.readable_by store ~readers meta))
 ;;
 
 type keeper_access_scope = Keeper_access_scope.t =

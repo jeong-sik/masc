@@ -459,7 +459,7 @@ function WorkshopSession(props: Props) {
   function workRecord(id: string) {
     const run = runs.find(item => item.id === id)
     return run ? html`
-      <${HistoryDetails} summary=${html`<summary>작업 기록</summary>`}>
+      <${HistoryDetails} summary=${html`<summary><span className="sr-only">${questionTitle(run.topic)} </span>작업 기록</summary>`}>
         <${OriginalQuestion} topic=${run.topic} />
         <${ProgressCard} progress=${run.progress} target=${workshop} run=${id} subject=${questionTitle(run.topic)} />
       <//>` : null

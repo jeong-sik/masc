@@ -293,24 +293,30 @@ it('lists every page of one\'s own space from the newest, by state, with its pag
   expect(titles()).toEqual(['무지개'])
   expect(own.queryByText('작업 기록')).toBeNull()
 
-  // The last page of a state can leave it while the state is chosen.
+  // What a person chose stays chosen as pages leave that state and come to it.
   view.rerender(form([documents, row, shelf([publicPage, waitingPage])]))
-  expect(titles()).toEqual(['달의 한쪽', '기어'])
+  expect(own.queryAllByRole('listitem')).toHaveLength(0)
+  expect(own.getByRole('button', { name: /^보류/ }).getAttribute('aria-pressed')).toBe('true')
+  view.rerender(form([documents, row, shelf([publicPage, { ...waitingPage, work: 'paused' }])]))
+  expect(titles()).toEqual(['달의 한쪽'])
   expect(posts).toHaveLength(0)
 })
 
-it('does not show a list it could read only in part, and offers none of a worker that sends none', () => {
-  for (const wrong of [{ ...waitingPage, work: 'elsewhere' }, { ...waitingPage, work: undefined }, { ...publicPage, key: undefined }, publicPage]) {
-    expect(shelfOf('studio', [shelf([publicPage, JSON.parse(JSON.stringify(wrong))])])).toBeNull()
+it('tells a list it cannot read from a worker that offers none, also to who opens the workshop then', () => {
+  for (const wrong of [{ ...waitingPage, work: 'elsewhere' }, { ...waitingPage, work: undefined }, { ...waitingPage, work: null }, { ...publicPage, key: undefined }, publicPage]) {
+    expect(shelfOf('studio', [shelf([publicPage, JSON.parse(JSON.stringify(wrong))])])).toBe('unreadable')
   }
+  expect(shelfOf('studio', [shelf([{ ...publicPage, work: null }])])).not.toBe('unreadable')
   expect(shelfOf('other', [shelf([publicPage])])).toBeNull()
   const view = render(form([documents]))
   expect(view.queryByRole('button', { name: '내 페이지' })).toBeNull()
-  view.rerender(form([documents, shelf([publicPage])]))
-  fireEvent.click(view.getByRole('button', { name: '내 페이지' }))
-  view.rerender(form([documents]))
-  fireEvent.click(view.getByRole('button', { name: '목록 다시 불러오기' }))
+  view.unmount()
+  const unreadable = render(form([documents, shelf([{ ...waitingPage, work: 'elsewhere' }])]))
+  fireEvent.click(unreadable.getByRole('button', { name: '내 페이지' }))
+  fireEvent.click(unreadable.getByRole('button', { name: '목록 다시 불러오기' }))
   expect(refresh).toHaveBeenCalledTimes(1)
+  unreadable.rerender(form([documents, shelf([publicPage])]))
+  expect(unreadable.getByRole('link', { name: '기어' })).toBeTruthy()
 })
 
 it('matches an explicit question contract and removes only that branch from the general form', () => {

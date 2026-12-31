@@ -124,6 +124,7 @@ The three-field `ask` variant remains supported for existing workers.
 | Choose an audience and a goal or delegate the choices | Add an optional `brief` property to `ask` and publish one `fields.catalog` with schema `masc.lane.workshop.brief.v1`. The revision binds the choices to the lists that the person saw. |
 | Inspect automation | List `outlets` on the catalogue with each output's `port` and `label`. **연결과 설정 → 연결 확인** traces saved cables from this installation and run. The last signal is for a cable. Check the individual run for delivery. |
 | Read a reference | Set `library.reader` to `masc.lane.workshop.reference.v1`. Resolve an exact key on the worker's public index and return plain text over `workshop_reference_v1`. |
+| List the pages of one's own space | Publish one `fields.shelf` with schema `masc.lane.workshop.shelf.v1`, described below. **내 페이지** appears while the worker publishes it. |
 | Pick an approach before production | In propose mode expose both options with a `plan_id` pointing to a single `approach` question with choices `recommended` and `alternative`. A decision applies only to its own card. The question also works with submission off when `dry` is true and the service and upload are both disabled. |
 | Ask for new approaches after writing feedback | Offer the private replan capability on the paused proposal. A person reviews the text and the cost separately. Reopening an existing pair stays free. |
 | Review a finished page | Associate its `ask_id` and preview revision with the run. Keep a publication question separate from the plan. Display the current checks and submission receipt independently of past findings. |
@@ -135,6 +136,23 @@ The generic action form omits these commands. Use another name for an unrelated 
 
 The private reads use the authenticated operator endpoint and require an administrator in the same origin.
 They are loaded on demand. Keep the first reader's answers, handoff details and image bytes out of shared observation rows.
+
+### The pages of one's own space
+
+`fields.shelf` is `{schema, space, items}`. `space` is the name that the dashboard shows beside the list, such as `@studio`.
+It is the space of the account that the worker uses, whoever is signed in to MASC. The worker decides what belongs to it.
+
+| Field of an item | Value |
+|---|---|
+| `title`, `published` | Required. `published` says whether everyone can open the page. |
+| `key` | Required for a published page. The link comes from the entry of `library` with the same key. |
+| `run` | Required for a page that is not published. The dashboard opens the record of the work while `masc.lane.workshop.v1` rows still have that run. |
+| `work` | Required for a page that is not published: `making`, `waiting` (for this person's answer), `paused`, `stopped`, or `sent` (submitted, and not in the public index). On a published page it tells of a new version. |
+| `headline`, `asked` | Optional text: where the work stands, and what the page was asked for as when its title differs. |
+| `revised`, `worked_at` | Optional `YYYY-MM-DD`, and seconds since 1970. The later of the two days orders the list. |
+
+A key or a run appears once. The dashboard shows the whole list or none of it: an unknown `work` or an item without a
+required field makes it unreadable, and the person is told so. An optional field that has no value can be left out or `null`.
 
 ### A written response to a proposal
 

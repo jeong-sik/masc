@@ -773,7 +773,7 @@ SSE 연결 제한은 [5.5 Connection Guard](#55-connection-guard)의 `[transport
 
 **INV-SERVER-005**: SSE broadcast는 registry에 global write-lock을 잡지 않는다. 발행 순서·replay·enqueue는 `delivery_fanout_mutex`로 직렬화하고, 외부 구독자에게는 mutex를 놓은 뒤 알린다.
 
-**INV-SERVER-006**: `Sse.register`가 `max_clients` (200) 도달 시 oldest client를 evict하고 새 client를 받는다. 토큰·세션 검증에 실패한 등록은 `registration_error`로 거절한다. evict 한 client 와 idle 로 정리한 client 는 자기 `on_disconnect` 가 자기 연결만 닫는다. 같은 session ID 로 다시 붙은 연결은 닫지 않는다.
+**INV-SERVER-006**: `Sse.register`가 `max_clients` (200) 도달 시 client 하나를 evict하고 새 client를 받는다. 새 client까지 세어 가장 많이 연결한 에이전트의 가장 오래된 client가 나가고, 수가 같으면 지금 연결하는 에이전트의 것이 나간다. 그래서 한 에이전트가 연결을 되풀이해도 그보다 많이 연결하지 않은 다른 에이전트의 client는 남는다. 토큰·세션 검증에 실패한 등록은 `registration_error`로 거절한다. evict 한 client 와 idle 로 정리한 client 는 자기 `on_disconnect` 가 자기 연결만 닫는다. 같은 session ID 로 다시 붙은 연결은 닫지 않는다.
 
 **INV-SERVER-007**: SSE event ID는 `Atomic.fetch_and_add`로 단조 증가한다. 동일 ID가 두 번 발급되지 않는다.
 

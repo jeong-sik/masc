@@ -535,6 +535,37 @@ let validate_registration ~(principal : Request_principal.t) session_id =
         Error (Session_owner_mismatch { session_agent; token_agent = principal.agent_name })
       | Some _ | None -> Ok principal
 
+(** The client that gives way to a new one of [agent_name] at the cap: the
+    oldest of the agent that holds the most, the new one counted. On a tie the
+    agent that connects gives up its own, so its connections never end those of
+    an agent that holds no more than it does. *)
+let client_to_evict ~agent_name entries =
+  let count agent held =
+    SMap.update agent (fun n -> Some (1 + Option.value ~default:0 n)) held
+  in
+  let held =
+    SMap.fold (fun _ (client : client) held -> count client.agent_name held) entries
+      (count agent_name SMap.empty)
+  in
+  let gives_way_before (left : client) (right : client) =
+    let holds (client : client) =
+      Option.value ~default:0 (SMap.find_opt client.agent_name held)
+    in
+    let own (client : client) = String.equal client.agent_name agent_name in
+    match Int.compare (holds right) (holds left) with
+    | 0 ->
+      (match Bool.compare (own right) (own left) with
+       | 0 -> left.created_at < right.created_at
+       | order -> order < 0)
+    | order -> order < 0
+  in
+  SMap.fold
+    (fun session_id client chosen ->
+      match chosen with
+      | Some (_, other) when not (gives_way_before client other) -> chosen
+      | Some _ | None -> Some (session_id, client))
+    entries None
+
 let register_validated_client ~kind ~on_disconnect ~may_read
     (principal : Request_principal.t) session_id ~last_event_id =
   let client_id = fresh_client_id () in
@@ -568,18 +599,7 @@ let register_validated_client ~kind ~on_disconnect ~may_read
       | Some _ | None ->
         let evicted =
           if state.count >= max_clients && not (SMap.mem session_id state.entries) then
-            let oldest =
-              SMap.fold
-                (fun sid existing acc ->
-                  match acc with
-                  | None -> Some (sid, existing)
-                  | Some (_, current_oldest) ->
-                      if existing.created_at < current_oldest.created_at
-                      then Some (sid, existing)
-                      else acc)
-                state.entries None
-            in
-            oldest
+            client_to_evict ~agent_name:principal.agent_name state.entries
           else
             None
         in
@@ -624,7 +644,8 @@ let register_validated_client ~kind ~on_disconnect ~may_read
     (match evicted with
      | Some (sid, client) ->
          Transport_metrics.inc_sse_client_evicted ();
-         Log.Server.info "Evicting oldest client %s (at cap %d)" sid max_clients;
+         Log.Server.info "Evicting oldest client %s of %s (at cap %d)" sid
+           client.agent_name max_clients;
          (* Its hook closes only the evicted connection. A successor that
             reconnects under [sid] meanwhile is a different client (#47514). *)
          invoke_disconnect_hook_for sid client Evicted_at_cap

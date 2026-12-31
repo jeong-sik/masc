@@ -432,7 +432,7 @@
 }
 
 .md-split[data-resizable="true"] {
-  grid-template-columns: minmax(220px, min(var(--md-master-w, 420px), 55%, calc(100% - 362px))) 6px minmax(0, 1fr);
+  grid-template-columns: minmax(220px, min(var(--md-master-w, 420px), var(--md-master-share, 100%), calc(100% - var(--md-detail-room, 260px)))) 6px minmax(0, 1fr);
   gap: var(--sp-2);
 }
 

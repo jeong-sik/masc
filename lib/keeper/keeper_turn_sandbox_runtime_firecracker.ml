@@ -103,10 +103,9 @@ let check_guest ~container_name ~keeper_name ~image ~(size : Size.t) ~revision
 ;;
 
 let probe ~timeout_sec (t : t) (guest : Guest.t) =
-  let connect_budget_sec = min timeout_sec (float_of_int Microvm.remote_connect_timeout_sec) in
   Agent.check_firecracker_agent ~host_socket:guest.host_socket
     ~expected:{ Keeper_guest_socket.uid = t.uid; gid = t.gid }
-    ~connect_budget_sec ~budget_sec:timeout_sec
+    ~connect_budget_sec:timeout_sec ~budget_sec:timeout_sec
 ;;
 
 (* Only an agent probe can cause replacement. Never replay a Keeper command.
@@ -248,7 +247,7 @@ let attached ~turn ~config:(config : Workspace.config) ~keeper_name ~container_n
         Ok (Remote.of_firecracker_socket ~base_path ~keeper_name ~container_name
             ~remote_root:Microvm.work_volume_guest_root ~gh_config_dir
             ~injected_env:bound.environment ~env_allowlist:Microvm.remote_env_allowlist
-            ~connect_timeout_sec:Microvm.remote_connect_timeout_sec
+            ~connect_timeout_sec:(Env_config_sandbox.Runtime.microvm_connect_timeout_sec ())
             ~max_concurrent_sessions:Microvm.remote_max_concurrent_sessions
             ~shim_path ~host_socket:current.host_socket ~expected:{ Keeper_guest_socket.uid; gid })
     | Some {state=Guest.Running; _}, (Some _ | None) ->

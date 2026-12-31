@@ -22,9 +22,7 @@ let replace_apple_guest ~timeout_sec ~start_timeout_sec (t : t) =
               (Keeper_microvm_agent_socket.host_path ~base_path:t.config.base_path
                  ~guest_name:container_name)
             ~expected:{ Keeper_guest_socket.uid = t.uid; gid = t.gid }
-            ~connect_budget_sec:
-              (Float.min timeout_sec
-                 (float_of_int Keeper_sandbox_microvm.remote_connect_timeout_sec))
+            ~connect_budget_sec:timeout_sec
             ~budget_sec:timeout_sec
         in
         (match asked with
@@ -47,7 +45,7 @@ let replace_guest_of_another_build ~timeout_sec (t : t) =
   match t.meta.sandbox_profile, t.meta.microvm_backend with
   | Keeper_types_profile_sandbox.Micro_vm, Some Keeper_microvm_backend.Apple_container ->
     replace_apple_guest ~timeout_sec
-      ~start_timeout_sec:(Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io ())
+      ~start_timeout_sec:(Env_config_sandbox.Runtime.answer_timeout_sec ())
       t
     |> Result.map_error microvm_start_failure_message
   (* A Firecracker guest belongs to the server process that booted it, and the

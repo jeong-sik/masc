@@ -10,8 +10,9 @@
     No request bytes are written before a hello is accepted. A connection made before
     the agent listens may end at once or stay silent (one stayed silent for 12
     minutes on 2026-11-03), so a
-    connection that ends or gives no hello within {!hello_wait_sec} is closed
-    and a new one is made, until the connect budget runs out. Giving up on a
+    connection that ends or gives no hello within a second is closed
+    and a new one is made, until the connect budget runs out. Each one after a
+    silent one waits twice as long as that one did. Giving up on a
     connection before the request was written cannot have started anything.
     An agent whose first chunk cannot be read, or is not a hello, is not
     retried: it is there and speaks something else.
@@ -101,9 +102,6 @@ type outcome =
       (** the request started going out and the stream ended or broke
           before an exit chunk, or the exit chunk reports the shim ended on a
           signal *)
-
-val hello_wait_sec : float
-(** How long one connection waits for its hello. *)
 
 val run :
   net:[> 'tag Eio.Net.ty ] Eio.Net.t ->

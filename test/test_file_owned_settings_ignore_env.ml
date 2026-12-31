@@ -212,6 +212,8 @@ let file_owned_keys =
   ; "official_clients.context_rollover_threshold"
   ; "official_clients.compaction_keep_ratio"
   ; "sandbox.microvm_remove_timeout_sec"
+  ; "sandbox.answer_timeout_sec"
+  ; "sandbox.microvm_connect_timeout_sec"
   ; "sandbox.microvm_work_volume_size"
   ; "sandbox.microvm_build_volume_size"
   ; "sandbox.docker_playground_root"

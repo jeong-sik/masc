@@ -34,13 +34,8 @@ type limits =
         [ServerAliveInterval]. This is for a shell or a shim that hangs. *)
   }
 
-val limits : opens_within_sec:float -> limits
-(** The other two as the RFC sets them: 30 minutes (D1) and
-    {!answers_within_sec}. *)
-
-val answers_within_sec : float
-(** A minute, also for a caller that waits for an answer on an open
-    connection. *)
+val limits : opens_within_sec:float -> answers_within_sec:float -> limits
+(** The third as the RFC sets it: 30 minutes (D1). *)
 
 (** Why a connection is over. *)
 type cause =

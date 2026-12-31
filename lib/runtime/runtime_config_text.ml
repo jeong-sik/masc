@@ -222,7 +222,7 @@ let managed_workspace_pool cfg =
   else
     match Runtime_schema.exec_ssh_endpoint cfg workspace_pool_name with
     | None -> Ok No_pool
-    | Some { channel = Firecracker_pool { default_for_new_keepers = selected; internet; _ }
+    | Some { channel = Firecracker_pool { default_for_new_keepers = selected; internet }
            ; host = "127.0.0.1"; user = "masc-pool"; port; identity_file; known_hosts_file; _ }
       when String.equal identity_file pool_key && String.equal known_hosts_file pool_hosts ->
       Ok (Managed_pool { port; selected; internet })
@@ -269,12 +269,7 @@ let set_workspace_pool text ~expected ~port ~selected =
       | No_pool ->
         let endpoint : Exec_ssh_endpoint.t =
           { name = workspace_pool_name
-          ; channel =
-              Firecracker_pool
-                { default_for_new_keepers = true
-                ; internet
-                ; guest_start_timeout_sec = Exec_ssh_endpoint.default_guest_start_timeout_sec
-                }
+          ; channel = Firecracker_pool { default_for_new_keepers = true; internet }
           ; host = "127.0.0.1"; user = "masc-pool"; port
           ; identity_file = pool_key; known_hosts_file = pool_hosts
           ; remote_root = "/masc-work"; tenant = None

@@ -10,11 +10,10 @@ let command = Printf.sprintf "echo %s && exec head -n 1" Keeper_sandbox_remote.r
 let request = "\n"
 
 (* For either half of the command. The endpoint has just answered a preflight,
-   so only one that hangs takes this long. *)
-let within_sec = 60.
+   so only one that hangs takes [within_sec]. *)
 
 (* What went wrong with a command that was not refused. *)
-let trouble = function
+let trouble ~within_sec = function
   | Ssh.Exited { connection = Some ended; _ } | Ssh.Not_ready { connection = Some ended; _ } ->
     Some ("the connection ended: " ^ Ssh.ended_to_string ended)
   | Ssh.Not_ready { connection = None; cause; stderr } ->
@@ -32,6 +31,7 @@ let trouble = function
 ;;
 
 let ask connections ~sessions =
+  let within_sec = Env_config_sandbox.Runtime.answer_timeout_sec () in
   Eio.Switch.run @@ fun sw ->
   match Ssh.borrow ~sw connections with
   | Error no_lease -> Unanswered (Ssh.no_lease_to_string no_lease)
@@ -61,7 +61,7 @@ let ask connections ~sessions =
     in
     let outcomes = Eio.Fiber.List.map run_one (List.init commands ignore) in
     let refused, others = List.partition Ssh.refused outcomes in
-    (match List.find_map trouble others, refused with
+    (match List.find_map (trouble ~within_sec) others, refused with
      | Some detail, _ -> Unanswered detail
      | None, [] -> Enough
      | None, _ :: _ -> Only (sessions - List.length refused))

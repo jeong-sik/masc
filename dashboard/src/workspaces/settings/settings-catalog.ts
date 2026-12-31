@@ -202,7 +202,7 @@ export const SETTINGS_PAGES = [
       { id: 'microvm', title: { ko: 'microVM에서 일하는 Keeper', en: 'Keepers in a microVM' }, note: {
         ko: 'microVM은 Keeper마다 하나씩 띄우는 작은 가상 컴퓨터입니다. 크기는 모두 Keeper 하나의 몫입니다. microVM과 Docker 가운데 어디서 일할지는 그 Keeper의 설정에서 고릅니다.',
         en: 'A microVM is a small virtual computer, one for each Keeper, and every size here is for one Keeper. The settings of each Keeper choose between a microVM and Docker.',
-      }, holds: ['sandbox.microvm_memory', 'sandbox.microvm_cpus', 'sandbox.microvm_work_volume_size', 'sandbox.microvm_build_volume_size', 'sandbox.microvm_dns', 'sandbox.microvm_remove_timeout_sec'] },
+      }, holds: ['sandbox.microvm_memory', 'sandbox.microvm_cpus', 'sandbox.microvm_work_volume_size', 'sandbox.microvm_build_volume_size', 'sandbox.microvm_dns', 'sandbox.microvm_connect_timeout_sec', 'sandbox.microvm_remove_timeout_sec'] },
       { id: 'firecracker', title: { ko: 'Mac의 Firecracker 워커', en: 'Firecracker worker on a Mac' }, note: {
         ko: 'Firecracker VM이 도는 Linux 한 대의 크기입니다. Linux가 1 GiB를 쓰고, VM 두 대가 나머지를 반씩 씁니다.',
         en: 'The size of the one Linux machine that runs the Firecracker VMs. Linux keeps 1 GiB, and two VMs split the rest.',
@@ -215,7 +215,7 @@ export const SETTINGS_PAGES = [
         ko: '첨부한 문서를 페이지로 보여 주고, 산출물을 PDF·한글·엑셀 같은 파일로 내보내는 프로그램이 도는 곳입니다.',
         en: 'Where the program runs that shows attached documents as pages and exports work as PDF, HWP, Excel and other files.',
       }, holds: ['sandbox.document_renderer_runtime'] },
-      { id: 'isolation', title: { ko: '격리와 시작 전 확인', en: 'Isolation and checks before start' }, holds: ['sandbox.preflight_enabled', 'sandbox.require_rootless', 'sandbox.require_userns', 'sandbox.seccomp_profile'] },
+      { id: 'isolation', title: { ko: '격리와 시작', en: 'Isolation and starting' }, holds: ['sandbox.answer_timeout_sec', 'sandbox.preflight_enabled', 'sandbox.require_rootless', 'sandbox.require_userns', 'sandbox.seccomp_profile'] },
       { id: 'ssh', title: { ko: 'SSH 서버', en: 'SSH servers' }, holds: ['exec.ssh', 'exec.ssh.endpoints', 'sandbox.ssh_preflight_disk_free_min_kib', 'sandbox.ssh_preflight_ttl_sec', 'sandbox.ssh_preflight_read_ttl_sec'], closed: true },
       { id: 'cleanup', title: { ko: 'Keeper가 남긴 폴더 정리', en: 'Cleaning up what Keepers leave' }, holds: ['workspace_cleanup'], closed: true },
       { id: 'lsp', title: { ko: '언어 서버 (LSP)', en: 'Language servers (LSP)' }, holds: ['lsp', 'lsp.servers'], closed: true },

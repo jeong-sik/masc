@@ -294,6 +294,13 @@ tmpfs_size = "256m"
 # Seconds to wait for a microVM guest to be removed, 30 or more. Removing one
 # is a VM shutdown, measured at 63 to 67 seconds on container 1.3.0.
 microvm_remove_timeout_sec = 180.0
+# Seconds a sandbox may take to come up or to answer, 1 or more: the boot of a
+# VM, a login to an SSH server, the start of a command. A server that is gone,
+# or a Firecracker VM that ended, is reported without this wait.
+answer_timeout_sec = 120.0
+# Seconds one request may wait for a microVM on this machine to take its
+# connection, 1 or more. An SSH server has its own connect_timeout_sec.
+microvm_connect_timeout_sec = 10
 # Ceiling of the per-Keeper microVM work volume that holds the working tree.
 # The image is sparse.
 microvm_work_volume_size = "256g"

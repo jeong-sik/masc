@@ -660,9 +660,9 @@ type stdout_mode = Text_capture | Binary_bytes
 val dispatch_overhead_sec : t -> float
 (** What a deadline must leave beyond a request's payload time on this
     endpoint: the time to connect and the shim's bounded drain grace. For an
-    OpenSSH endpoint the first is what a connection has to open, five seconds
-    more than its connect timeout, since any request may be the one that opens
-    it. A Firecracker pool also gets the time its guest takes to boot. *)
+    OpenSSH endpoint the first is five seconds more than its connect timeout,
+    since any request may be the one that opens its connection. A machine that
+    needs longer has the rest of the deadline. *)
 
 val runner :
   ?purpose:dispatch_purpose ->
@@ -694,8 +694,8 @@ val runner :
     The local wall-clock budget includes the
     endpoint connect timeout and a bounded drain grace in addition to the
     remote payload timeout. An OpenSSH request starts it at the ready line
-    and has {!Keeper_ssh_connection.answers_within_sec} at least. With a
-    [deadline] it is the payload timeout and the drain grace alone.
+    and has {!Env_config_sandbox.Runtime.answer_timeout_sec} beyond the payload
+    timeout. With a [deadline] it is the payload timeout and the drain grace alone.
 
     With [capture_dir], a delivered result carries [output_files] below it:
     both payload streams as far as the shim sent them, beside the bounded
@@ -709,8 +709,7 @@ val runner :
     ({!Keeper_ssh_connection}): a request takes a session slot, opens the
     connection when there is none, and is written only after the machine
     printed {!ready_line} on it. An open connection has
-    {!Keeper_ssh_connection.answers_within_sec} for that line, and a pool's
-    [guest_start_timeout_sec] more, since its guest may have to boot. With a
+    {!Env_config_sandbox.Runtime.answer_timeout_sec} for that line. With a
     [deadline] the wait also ends once only the payload time and the drain
     grace are left. A request that did not get that far ends
     [Transport_failed] with [Connection_not_ready], and the lane keeps the

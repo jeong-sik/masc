@@ -8,7 +8,9 @@ import http.client
 import json
 import os
 from pathlib import Path
+import signal
 import sys
+from types import FrameType
 from typing import NoReturn
 
 from boot_plan import Refusal, Volume, validate_plan, workspace_hash
@@ -85,6 +87,12 @@ def arguments(argv: Sequence[str]) -> Options:
     return parser.parse_args(argv, namespace=Options())
 
 
+def _leave(_signal: int, _frame: FrameType | None) -> NoReturn:
+    # MASC gave up on this launcher. Leave through the cleanup of whatever it
+    # does, which takes along a VM that has not come up or is being stopped.
+    sys.exit(128 + signal.SIGTERM)
+
+
 def dispatch(args: Options) -> int:
     if args.action == "workspace-pool-request":
         from workspace_ssh import forward_pool
@@ -108,6 +116,8 @@ def dispatch(args: Options) -> int:
         check_host()
         print(json.dumps({"ready": True}))
         return 0
+    if args.action in ("ensure", "stop", "delete"):
+        signal.signal(signal.SIGTERM, _leave)
     if args.action == "ensure":
         command = check_host()
         store = open_store()

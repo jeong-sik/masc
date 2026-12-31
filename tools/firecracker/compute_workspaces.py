@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from enum import Enum, auto
 from http.client import HTTPException
@@ -13,7 +13,7 @@ import time
 from typing import Protocol
 
 from boot_plan import Refusal
-from compute_guest import Cancellation, GuestTransportError, Profile, WorkspaceSyncFailed
+from compute_guest import Cancellation, Cancelled, GuestTransportError, Profile, WorkspaceSyncFailed
 from workspace_history import History
 
 
@@ -26,6 +26,7 @@ class Workspace:
 
 class Backend(Protocol):
     identity: str
+    silence_sec: int
 
     def start_guest(self, name: str, profile: Profile, caller: Cancellation, /) -> dict: ...
     def sync_guest(self, guest: dict, *, starting: Cancellation | None) -> None:
@@ -95,6 +96,41 @@ class Allocation:
     tickets: set[str] = field(default_factory=set)
     last_ticket: str | None = None
     terminal: bool = False
+    # Everyone who waits for the guest while it is STARTING.
+    callers: list[Cancellation] = field(default_factory=list)
+
+    @contextmanager
+    def awaited_by(self, caller: Cancellation) -> Iterator[None]:
+        self.callers.append(caller)
+        try:
+            yield
+        finally:
+            self.callers.remove(caller)
+
+
+class Boot(Cancellation):
+    """Cancelled once nobody waits for the guest any more, or the service stops.
+
+    The request that started the boot can leave first. Another one that waits
+    for the same guest then keeps it."""
+
+    def __init__(self, workspaces: Workspaces, entry: Allocation):
+        super().__init__()
+        self.workspaces = workspaces
+        self.entry = entry
+
+    def check(self):
+        super().check()
+        with self.workspaces.changed:
+            if self.workspaces.stopping:
+                raise Cancelled()
+            for caller in self.entry.callers:
+                try:
+                    caller.check()
+                except Cancelled:
+                    continue
+                return
+        raise Cancelled()
 
 
 class Workspaces:
@@ -221,10 +257,12 @@ class Workspaces:
             self.changed.notify_all()
         return True
 
-    def _take(self, owner: str, spec: Workspace, budget: Budget,
+    def _take(self, owner: str, spec: Workspace, budget: Budget, caller: Cancellation,
               terminal_generation: str | None) -> tuple[Allocation, Profile | None]:
         with self.changed:
             while not self.stopping:
+                # Its client can leave while it waits. Do not boot for nobody.
+                caller.check()
                 entry = self.allocations.get(owner)
                 # The operator confirmed this boot only. Never wait for
                 # another boot, create a guest, or evict a different VM.
@@ -254,11 +292,12 @@ class Workspaces:
                         return entry, profile
                     if not self.make_room(profile.cpus - cpus, profile.memory_mib - memory):
                         raise Refusal("no capacity for a workspace while other work is active")
-                self.changed.wait()
+                with nullcontext() if entry is None else entry.awaited_by(caller):
+                    self.changed.wait()
             raise Refusal("workspace service is stopping")
 
     def _release(self, name: str, entry: Allocation, backend: Backend, *, flush: bool):
-        # Readiness and sync already have their own deadlines. Only repeat
+        # Sync already has its own deadline. Only repeat
         # the generation-pinned teardown if its result was unconfirmed.
         writeback = (flush_workspace(backend, name, entry.guest)
                      if flush and entry.guest is not None else Writeback.NOT_REQUIRED)
@@ -312,13 +351,15 @@ class Workspaces:
     @contextmanager
     def lease(self, name: str, spec: Workspace, budget: Budget, backend: Backend, caller: Cancellation, *,
               terminal_generation: str | None = None) -> Iterator[dict]:
-        entry, boot = self._take(name, spec, budget, terminal_generation)
+        entry, boot = self._take(name, spec, budget, caller, terminal_generation)
         try:
             if boot is not None:
-                guest = backend.start_guest(name, boot, caller)
-                entry.guest = guest
-                # Refuse an image without syncfs before the first write.
-                backend.sync_guest(guest, starting=caller)
+                with entry.awaited_by(caller):
+                    waiting = Boot(self, entry)
+                    guest = backend.start_guest(name, boot, waiting)
+                    entry.guest = guest
+                    # Refuse an image without syncfs before the first write.
+                    backend.sync_guest(guest, starting=waiting)
                 with self.changed:
                     entry.phase = Phase.READY
                     entry.busy_since = time.monotonic()

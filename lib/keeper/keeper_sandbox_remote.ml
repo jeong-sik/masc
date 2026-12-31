@@ -236,18 +236,15 @@ let shared_states : (endpoint_identity, shared_state) Hashtbl.t = Hashtbl.create
 let shared_states_mu = Stdlib.Mutex.create ()
 
 let openssh_identity ~base_path (o : openssh) : endpoint_identity =
-  (* Neither switch of a pool changes a connection parameter. Keep the
+  (* Neither preference of a pool changes a connection parameter. Keep the
      cached observations and admission budget while an operator toggles them. *)
   let o =
     match o.endpoint.channel with
     | Shell -> o
-    | Firecracker_pool pool ->
+    | Firecracker_pool _ ->
       { o with endpoint =
           { o.endpoint with
-            channel =
-              Firecracker_pool { pool with default_for_new_keepers = false; internet = false }
-          }
-      }
+            channel = Firecracker_pool { default_for_new_keepers = false; internet = false } } }
   in
   base_path, Openssh o, Exec_ssh_endpoint.effective_remote_root o.endpoint,
   o.endpoint.env_allowlist,
@@ -746,31 +743,20 @@ let local_wall_budget t timeout_sec =
   float_of_int t.connect_timeout_sec +. finish_allowance_sec +. timeout_sec
 ;;
 
-(* For the login and the start of the remote command. *)
+(* What a caller's deadline sets aside for the login and the start of the
+   remote command, so that they do not eat into the payload's time. *)
 let start_allowance_sec = 5.0
 
-(* A pool may boot the Keeper's guest before a command runs. A worker that is
-   not there fails at ssh's own limit, and one whose guest ended answers, so
-   only a guest that hangs takes all of this. *)
-let guest_start_sec (endpoint : Exec_ssh_endpoint.t) =
-  match endpoint.channel with
-  | Exec_ssh_endpoint.Shell -> 0.
-  | Exec_ssh_endpoint.Firecracker_pool { guest_start_timeout_sec; _ } ->
-    float_of_int guest_start_timeout_sec
-;;
+(* Without a deadline, an endpoint that is up has this long for a login, for
+   the start of a command and for its end. One that is gone fails at ssh's own
+   limits, and a pool whose guest ended says so, so only one that hangs takes
+   all of it. *)
+let answer_sec = Env_config_sandbox.Runtime.answer_timeout_sec
 
 (* How long an endpoint's first answer may take: ssh's own limit for
-   connecting, then those. *)
+   connecting, then that. *)
 let first_answer_sec (endpoint : Exec_ssh_endpoint.t) =
-  float_of_int endpoint.connect_timeout_sec
-  +. start_allowance_sec
-  +. guest_start_sec endpoint
-;;
-
-(* The same for a command on a connection that is open. A pool puts an idle
-   guest away and keeps the connection, so any command may boot the next one. *)
-let answers_within_sec endpoint =
-  Keeper_ssh_connection.answers_within_sec +. guest_start_sec endpoint
+  float_of_int endpoint.connect_timeout_sec +. answer_sec ()
 ;;
 
 let preflight_timeout_sec t =
@@ -783,9 +769,9 @@ let create_ssh_connections ~sw ~clock ~cwd ~on_change ({ endpoint; _ } as o : op
   Keeper_ssh_connection.create ~sw ~clock ~cwd ~on_change
     ~env:(Env_keeper_scrub.filter_environment (Unix.environment ()))
     ~limits:
-      { (Keeper_ssh_connection.limits ~opens_within_sec:(first_answer_sec endpoint)) with
-        Keeper_ssh_connection.answers_within_sec = answers_within_sec endpoint
-      }
+      (Keeper_ssh_connection.limits
+         ~opens_within_sec:(first_answer_sec endpoint)
+         ~answers_within_sec:(answer_sec ()))
     { Keeper_ssh_connection.ssh = (fun ~control -> openssh_prefix ~control o)
     ; open_command = ssh_command o Open_master
     ; identity_file = o.identity_file
@@ -801,9 +787,9 @@ let sessions_on_one_connection (endpoint : Exec_ssh_endpoint.t) =
 let dispatch_overhead_sec t =
   match t.transport with
   (* Any request may be the one that opens the connection, so a deadline
-     leaves the time an opening has. With less, a machine that opens in time
-     could be too slow for every request. *)
-  | Openssh _ -> preflight_timeout_sec t +. finish_allowance_sec
+     leaves time for that. How long a slow machine may take is the deadline's
+     to say here. All of [answer_sec] would leave a short one no payload. *)
+  | Openssh _ -> local_wall_budget t start_allowance_sec
   | Microvm _ | Docker_exec _ -> local_wall_budget t 0.
 ;;
 
@@ -889,12 +875,9 @@ let log_first_dispatch t =
 (* How long a request with a connection of its own waits for {!ready_line},
    connecting included. ssh gives up a connect at the endpoint's own timeout
    and an open connection after 45 silent seconds ([ServerAliveInterval] and
-   its count), so the minute is only reached by a machine that keeps the
-   connection and never starts the shell. An operator who set a longer connect
-   timeout gets that one. *)
-let ready_wait_sec t =
-  Float.max Keeper_ssh_connection.answers_within_sec (preflight_timeout_sec t)
-;;
+   its count), so the whole of this is only reached by a machine that keeps
+   the connection and never starts the shell. *)
+let ready_wait_sec = preflight_timeout_sec
 
 let connection_ended ended =
   "the connection ended: " ^ Keeper_ssh_connection.ended_to_string ended
@@ -1230,7 +1213,7 @@ let ask_shim_over_ssh t (openssh : openssh) =
        (match Keeper_ssh_connection.first_answer lease with
         | Some probe -> Ok probe
         | None ->
-          let waited_sec = answers_within_sec openssh.endpoint in
+          let waited_sec = answer_sec () in
           (match
              Keeper_ssh_connection.run lease
                ~command:(ssh_command openssh Probe_shim)
@@ -2262,13 +2245,12 @@ let send_to_agent t agent ~budget ~frame ~on_request_write ~on_stdout_chunk
 let send_over_ssh (openssh : openssh) lease ~base_path ~trace ~(answer : probe_answer option)
       ~session ~deadline ~budget ~frame ~on_request_write
       ~on_stdout_chunk ~on_stderr_chunk =
-  let answers_within_sec = answers_within_sec openssh.endpoint in
   let ready_within_sec =
     match deadline with
-    | None -> answers_within_sec
+    | None -> answer_sec ()
     | Some deadline ->
       Monotonic_deadline.remaining_seconds deadline -. budget
-      |> Float.min answers_within_sec
+      |> Float.min (answer_sec ())
       |> Float.max 0.
   in
   let send command on_request_write =
@@ -2597,9 +2579,7 @@ let runner_for_root ?(purpose = Keeper_command) ?(stdout_mode = Text_capture)
              | Ssh_client _, Some _ -> finish_allowance_sec +. timeout_sec
              (* A machine that is only slow has as long to say that the
                 payload ended as it has for any other answer. *)
-             | Ssh_client _, None ->
-               Float.max Keeper_ssh_connection.answers_within_sec
-                 (local_wall_budget t timeout_sec)
+             | Ssh_client _, None -> answer_sec () +. timeout_sec
              | (Local_process _ | Guest_agent _), (Some _ | None) ->
                local_wall_budget t timeout_sec
            in

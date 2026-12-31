@@ -74,6 +74,10 @@ def _fake_agent(relay: socket.socket, store: Path, generation: str) -> None:
             connection.sendall(b"OK 1024\n" + frame(1, b"{}"))
             if requests.read(1) != b"S":
                 continue
+            if (store / "mute").exists():
+                (store / "asked").touch()
+                requests.read(1)
+                continue
             refusal = store / "unsaved"
             if refusal.exists():
                 connection.sendall(frame(5, refusal.read_bytes()))
@@ -589,28 +593,27 @@ fcntl.flock = notified
         self.assertNotEqual(old["vsock"], replacement["vsock"])
         self.assertEqual(before, self.disk.stat().st_ino)
 
-    def test_giving_up_on_a_launch_ends_the_vm_that_had_not_come_up(self) -> None:
-        hold = self.store / "hold-api"
-        hold.touch()
+    def launched(self) -> int | None:
+        for record in self.store.glob("guests/*/*/guest.json"):
+            child = json.loads(record.read_text())["child"]
+            if child is not None:
+                return child["pid"]
+        return None
 
-        def launched() -> int | None:
-            for record in self.store.glob("guests/*/*/guest.json"):
-                child = json.loads(record.read_text())["child"]
-                if child is not None:
-                    return child["pid"]
-            return None
-
+    def give_up(self, *args: str, reached: Callable[[], bool], request: dict[str, object] | None = None) -> None:
+        """End a launcher once it has got to [reached]. Its VM must have ended with it."""
         with subprocess.Popen(
             [sys.executable, "-I", "-c", _RUN, str(self.archive), str(self.store),
-             str(Path(__file__).resolve()), "ensure"],
+             str(Path(__file__).resolve()), *args],
             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True,
         ) as launcher:
             assert launcher.stdin is not None
-            launcher.stdin.write(json.dumps(self.request()))
+            launcher.stdin.write("" if request is None else json.dumps(request))
             launcher.stdin.close()
             until = time.monotonic() + 10
-            while (pid := launched()) is None and time.monotonic() < until:
+            while not reached() and time.monotonic() < until:
                 time.sleep(0.02)
+            pid = self.launched()
             assert pid is not None
             vmm = os.pidfd_open(pid)
             try:
@@ -621,7 +624,19 @@ fcntl.flock = notified
                 self.assertTrue(poller.poll(0))
             finally:
                 os.close(vmm)
+
+    def test_giving_up_on_a_launch_ends_the_vm_that_had_not_come_up(self) -> None:
+        hold = self.store / "hold-api"
+        hold.touch()
+        self.give_up("ensure", request=self.request(), reached=lambda: self.launched() is not None)
         hold.unlink()
+        self.assertTrue(self.ensure(self.request())["fresh"])
+
+    def test_giving_up_on_a_delete_ends_a_vm_that_never_says_it_saved(self) -> None:
+        self.ensure(self.request())
+        (self.store / "mute").touch()
+        self.give_up("delete", "--force", _GUEST, reached=(self.store / "asked").exists)
+        self.run_cli("delete", "--force", _GUEST)
         self.assertTrue(self.ensure(self.request())["fresh"])
 
     def test_unreadable_identity_or_missing_volume_cannot_replace_a_guest(self) -> None:

@@ -688,6 +688,7 @@ class ComputeJobsTest(unittest.TestCase):
 
 class WorkspaceFixture(Fixture):
     identity = "a" * 40 + "/clean"
+    silence_sec = 30
 
     def __init__(self, socket_path):
         super().__init__()
@@ -758,7 +759,7 @@ class WorkspaceTest(unittest.TestCase):
     def guest(self):
         # Keep the real socket handoff and admission. Only guest launch
         # and its already-tested vsock handshake are outside this fixture.
-        def grant(_path, _identity, _cancellation, callback, *, starting):
+        def grant(_path, _identity, _cancellation, callback, *, starting, within):
             with socket.socket() as conn:
                 callback(conn, None)
 
@@ -941,6 +942,52 @@ class WorkspaceTest(unittest.TestCase):
         self.backend.can_answer.set()
         self.borrow(self.request("alpha"))
         self.assertEqual(len(self.backend.generations), 2)
+
+    def booting(self, clients):
+        """[clients] requests for one guest that has not answered yet."""
+        self.guest()
+        self.backend.can_start.set()
+        self.backend.can_answer.clear()
+        self.addCleanup(self.backend.can_answer.set)
+        allocations = self.jobs.workspaces.allocations
+        requests = []
+        for _ in range(clients):
+            requests.append(self.request("alpha"))
+            until(lambda: "alpha" in allocations and len(allocations["alpha"].callers) == len(requests))
+        until(lambda: self.backend.generations)
+        return requests
+
+    def test_a_boot_goes_on_for_another_client_that_waits_for_it(self):
+        first, second = self.booting(2)
+        starting = self.jobs.workspaces.allocations["alpha"]
+        first.close()
+        # The boot has looked at its clients since then.
+        checked = Event()
+        waiting = starting.callers[1]
+        look = waiting.check
+        with mock.patch.object(waiting, "check", side_effect=lambda: (look(), checked.set())):
+            self.assertTrue(checked.wait(3))
+        self.backend.can_answer.set()
+        self.borrow(second)
+        self.assertEqual(self.backend.generations, [("alpha", "2g")])
+        self.assertFalse(self.backend.released)
+
+    def test_nothing_boots_for_clients_that_left_while_they_waited(self):
+        with self.assertLogs(level="WARNING"):
+            for client in self.booting(2):
+                client.close()
+            until(lambda: self.capacity() == (2, 1024))
+        # A request that comes after them is the next to boot.
+        self.backend.can_answer.set()
+        self.borrow(self.request("alpha"))
+        self.assertEqual(len(self.backend.generations), 2)
+
+    def test_stopping_the_service_ends_a_boot(self):
+        client, = self.booting(1)
+        with self.assertLogs(level="WARNING"):
+            self.jobs.workspaces.close()
+            self.assertEqual(client.recv(1), b"")
+        until(lambda: "alpha" in self.backend.released)
 
     def test_the_forced_command_stops_waiting_once_ssh_is_gone(self):
         supervisor, worker = socket.socketpair()
@@ -1325,10 +1372,10 @@ class GuestRelayTest(unittest.TestCase):
 
             future = pool.submit(relay)
             workspace_ssh.with_guest(address, self.identity, Cancellation(),
-                                     lambda conn, _: conn.sendall(b"P"), starting=False)
+                                     lambda conn, _: conn.sendall(b"P"), starting=False, within=30)
             self.assertEqual(future.result(timeout=4), b"P")
 
-    def greet_a_guest_still_booting(self, address, **limits):
+    def greet_a_guest_still_booting(self, address, *, within):
         """The first connection finds no agent, and an hour passes at each look at the clock."""
         hours = SimpleNamespace(monotonic=count(step=3600).__next__)
         with (socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, ThreadPoolExecutor() as pool,
@@ -1350,14 +1397,49 @@ class GuestRelayTest(unittest.TestCase):
 
             answered = pool.submit(relay)
             workspace_ssh.with_guest(address, self.identity, Cancellation(),
-                                     lambda conn, _: conn.sendall(b"P"), **limits)
+                                     lambda conn, _: conn.sendall(b"P"), within=within)
             return answered.result(timeout=6)
 
     def test_a_starting_guest_has_as_long_as_its_caller_gives_it(self):
         state = Path(self.enterContext(TemporaryDirectory()))
-        self.assertEqual(self.greet_a_guest_still_booting(str(state / "pool")), b"P")
+        self.assertEqual(self.greet_a_guest_still_booting(str(state / "pool"), within=None), b"P")
         with self.assertRaises(GuestHandshakeTimeout):
             self.greet_a_guest_still_booting(str(state / "job"), within=30)
+
+    def test_a_caller_that_leaves_ends_the_wait_for_a_silent_guest(self):
+        state = Path(self.enterContext(TemporaryDirectory()))
+        address = str(state / "relay")
+        left = []
+
+        class Caller(Cancellation):
+            def check(self):
+                super().check()
+                if left:
+                    raise Cancelled()
+
+        with (socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener,
+              mock.patch.object(compute_guest, "_FIRST_HELLO_SECONDS", 60)):
+            listener.bind(address)
+            listener.listen()
+            with ThreadPoolExecutor() as pool:
+                waiting = pool.submit(workspace_ssh.with_guest, address, self.identity, Caller(),
+                                      lambda *_: None, within=None)
+                silent, _ = listener.accept()
+                with silent:
+                    left.append(True)
+                    with self.assertRaises(Cancelled):
+                        waiting.result(timeout=5)
+
+    def test_a_job_whose_vm_does_not_come_up_fails_at_its_own_limit(self):
+        backend = compute_guest.Firecracker.__new__(compute_guest.Firecracker)
+        unused = Path("/unused")
+        vars(backend).update(
+            workspace="fixture", shim=unused, shim_config=unused, empty_identity=unused, internet=None,
+            launcher=[sys.executable, "-c", "import time; time.sleep(60)"])
+        started = time.monotonic()
+        with self.assertRaises(Refusal):
+            backend.boot("job", Profile("sample:1", 1, 512, "64m", 1), Cancellation())
+        self.assertLess(time.monotonic() - started, 30)
 
     def test_a_vm_that_ended_while_starting_is_reported_at_once(self):
         state = Path(self.enterContext(TemporaryDirectory()))
@@ -1372,7 +1454,7 @@ class GuestRelayTest(unittest.TestCase):
                 super().check()
 
         with self.assertRaises(GuestTransportError) as ended:
-            workspace_ssh.with_guest(address, self.identity, Watched(), lambda *_: None)
+            workspace_ssh.with_guest(address, self.identity, Watched(), lambda *_: None, within=None)
         # Not the error that has a warm guest replaced and asked again.
         self.assertNotIsInstance(ended.exception, workspace_ssh.GuestUnavailable)
         self.assertLessEqual(len(attempts), 2)
@@ -1402,7 +1484,7 @@ class GuestRelayTest(unittest.TestCase):
             future = pool.submit(relay)
             with self.assertRaises(GuestTransportError):
                 run_on_guest(address, self.identity, "/masc-work/fixture", ["cat"],
-                             cancellation=Cancellation(), timeout=1, stdin=b"file")
+                             cancellation=Cancellation(), timeout=1, stdin=b"file", within=30)
             future.result(timeout=4)
         self.assertEqual(len(received), 1)
         self.assertEqual(received[0][-4:], b"file")
@@ -1428,7 +1510,7 @@ class GuestRelayTest(unittest.TestCase):
 
             relay_result = pool.submit(relay)
             command = pool.submit(run_on_guest, address, self.identity, "/masc-work/fixture", ["cat"],
-                                  cancellation=cancellation, timeout=2)
+                                  cancellation=cancellation, timeout=2, within=30)
             self.assertTrue(started.wait(2))
             cancellation.cancel()
             with self.assertRaises(Cancelled):

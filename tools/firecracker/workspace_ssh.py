@@ -174,7 +174,8 @@ class Request(socketserver.StreamRequestHandler):
         generation = command.generation if isinstance(command, Terminal) else None
         with workspaces.lease(owner, spec, server.jobs, server.backend, Caller(self.connection),
                               terminal_generation=generation) as guest:
-            with_guest(guest["vsock"], server.backend.identity, Cancellation(), self.grant, starting=False)
+            with_guest(guest["vsock"], server.backend.identity, Cancellation(), self.grant,
+                       starting=False, within=server.backend.silence_sec)
             delay = time.monotonic() - started
             logging.info("Workspace %s generation %s channel ready in %.3fs", owner, guest["generation"], delay)
             # Operator time holds capacity but it is neither a Keeper
@@ -184,7 +185,6 @@ class Request(socketserver.StreamRequestHandler):
                 try:
                     # The forced command closes its control socket after the
                     # guest channel, including on cancellation or process death.
-                    self.connection.settimeout(None)
                     self.rfile.read(1)
                 finally:
                     self.detach()
@@ -192,7 +192,6 @@ class Request(socketserver.StreamRequestHandler):
     def handle(self):
         server = cast(Server, self.server)
         try:
-            self.connection.settimeout(10)
             # owner (128), verb, optional hex ticket and delimiters
             line = self.rfile.readline(172)
             if not line.endswith(b"\n"):
@@ -223,7 +222,7 @@ class Request(socketserver.StreamRequestHandler):
                 logging.warning("Workspace %s was unreachable before handoff, requesting a fresh guest", owner)
                 self.serve_channel(server, owner, spec, started, command, ticket)
         except Cancelled:
-            logging.warning("Workspace request ended: its client left before the guest answered")
+            logging.warning("Workspace request ended before its guest answered")
         except (OSError, ValueError, GuestTransportError) as error:
             logging.warning("Workspace request failed: %s", error)
 
@@ -349,7 +348,6 @@ def turn_internet(state: Path, wanted: str) -> int:
     1 says that nothing confirmed it. A worker without the switch refuses the command with 2."""
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as supervisor:
-            supervisor.settimeout(10)
             supervisor.connect(str(directory(state) / "pool.sock"))
             supervisor.sendall(f"internet {wanted}\n".encode("ascii"))
             if supervisor.recv(1) == b"+":

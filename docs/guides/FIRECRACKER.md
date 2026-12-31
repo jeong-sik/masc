@@ -368,14 +368,17 @@ masc setup --base-path "$base" --workspace-pool status
 
 쉬던 VM은 Keeper의 다음 명령에서 다시 켜진다. MASC는 VM이 살아 있는 동안
 기다리고, VM이 꺼지면 바로 실패로 답한다. 켜져 있는데 끝내 답하지 않는 VM은
-120초 뒤에 포기한다. 이 시간은 `runtime.toml`에서 바꾼다.
+워커에 접속한 뒤 120초가 지나면 포기한다. 이 시간은 `runtime.toml`에서 바꾼다. 다른 SSH 서버와
+MASC가 직접 켜는 microVM에도 같은 값을 쓴다.
 
 ```toml
-[exec.ssh.endpoints.masc-firecracker]
-guest_start_timeout_sec = 300
+[sandbox]
+answer_timeout_sec = 300.0
 ```
 
-워커에는 따로 정한 시간이 없다. MASC가 포기하면 워커가 뜨다 만 VM을 끈다.
+VM을 켜는 데는 워커가 따로 정한 시간이 없다. MASC가 포기하면 워커가 뜨다 만
+VM을 끈다. 이미 켜진 VM이 조용할 때는 워커의 `compute.toml`에 있는
+`timeout_sec`만큼 기다린다.
 
 ### VM 인터넷 켜고 끄기
 

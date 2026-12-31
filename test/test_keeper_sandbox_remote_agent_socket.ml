@@ -365,12 +365,13 @@ let test_the_payload_budget_is_the_shims () =
 
 (* The probe answers first on connection 0, so the runner reads the shim's
    major from it and does not probe again. The request's next four
-   connections get no hello, so its hello comes about 4.4 s into its 5 s
+   connections get no hello, so its hello comes about 7.3 s into its 8 s
    connect budget. The request still has its own budget and the shim's
    margin after it, so the shim, not the host, stops the payload. *)
 let test_a_late_hello_leaves_the_request_its_budget () =
   need_effect_box ();
-  with_proxy ~mode:(Late_hello { answered_first = 1; silent_connections = 4 })
+  with_proxy ~mode:(Late_hello { answered_first = 1; silent_connections = 3 })
+    ~connect_timeout_sec:8
   @@ fun session ->
   (match Remote.For_testing.run_probe session.endpoint with
    | Ok _ -> ()
@@ -380,7 +381,7 @@ let test_a_late_hello_leaves_the_request_its_budget () =
          { failure = Masc_exec.Sandbox_target.Payload_timed_out; _ }
      , _ ) -> ()
    | outcome, _ -> fail (describe outcome));
-  check int "the probe's connection, four silent ones, then the request's" 6
+  check int "the probe's connection, three silent ones, then the request's" 5
     (session.connections ())
 
 (* No answer reaches the host, so its own budget (connect + T + 4 s) ends the

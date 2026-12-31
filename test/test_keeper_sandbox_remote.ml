@@ -433,7 +433,7 @@ let openssh_stub ~dir ~mode endpoint : Keeper_sandbox_remote.openssh * string =
 let test_pool_follows_the_principal () =
   let base_path = temp_dir () in
   let endpoint = { build_box with remote_root = "/masc-work"
-    ; channel = Firecracker_pool { default_for_new_keepers = true; internet = false; guest_start_timeout_sec = 20 } } in
+    ; channel = Firecracker_pool { default_for_new_keepers = true; internet = false } } in
   let create keeper_name = Keeper_sandbox_ssh.create ~base_path ~keeper_name ~endpoint () in
   let route keeper =
     match create keeper with
@@ -1865,7 +1865,7 @@ let test_pool_limits_and_probes () =
   Ssh_stand_in.as_server ~sw @@ fun () ->
   let base_path = temp_dir () in
   let endpoint = { build_box with remote_root = "/masc-work"
-    ; channel = Firecracker_pool { default_for_new_keepers = true; internet = false; guest_start_timeout_sec = 20 } } in
+    ; channel = Firecracker_pool { default_for_new_keepers = true; internet = false } } in
   let openssh, frame_path = openssh_stub ~dir:base_path ~mode:"hold-until-eof" endpoint in
   let script = Filename.concat base_path "machine-bin/masc-workspace" in
   save script {|#!/bin/sh
@@ -1881,7 +1881,7 @@ esac
   (* Disable the creation default while Keepers remain on this endpoint. *)
   let manual =
     { openssh with endpoint =
-        { endpoint with channel = Firecracker_pool { default_for_new_keepers = false; internet = true; guest_start_timeout_sec = 20 } } }
+        { endpoint with channel = Firecracker_pool { default_for_new_keepers = false; internet = true } } }
   in
   let state = Keeper_sandbox_remote.of_openssh ~base_path ~keeper_name:"second" manual in
   let fleet assigned_keepers = Keeper_sandbox_remote.openssh_probe ~base_path ~assigned_keepers manual in
@@ -1901,20 +1901,19 @@ esac
    | _ -> fail "the latest failure was hidden or crossed into another Keeper")
 ;;
 
-(* The first request to a pool waits for a guest to boot, as long as the
-   endpoint declares. This guest takes longer than a machine that is already
-   up gets to answer. *)
-let test_a_pool_has_time_to_boot_its_guest () =
+(* The first request to a machine waits for it as long as the setting says. This
+   guest takes seven seconds to boot. *)
+let test_a_slow_machine_has_the_time_that_is_set () =
   with_ssh_server @@ fun () ->
-  let first_request ~guest_start_timeout_sec =
+  let first_request () =
     let base_path = temp_dir () in
     let endpoint = { build_box with remote_root = "/masc-work"
-      ; channel = Firecracker_pool { default_for_new_keepers = false; internet = false; guest_start_timeout_sec } } in
+      ; channel = Firecracker_pool { default_for_new_keepers = false; internet = false } } in
     let openssh, _ = openssh_stub ~dir:base_path ~mode:"exit3" endpoint in
     let script = Filename.concat base_path "machine-bin/masc-workspace" in
     save script {|#!/bin/sh
 case "$2" in
-  open) sleep 9; masc-exec-shim --probe && exec cat ;;
+  open) sleep 7; masc-exec-shim --probe && exec cat ;;
   probe) echo ready && exec masc-exec-shim --probe ;;
   run) echo ready && exec masc-exec-shim ;;
   *) exit 1 ;;
@@ -1924,10 +1923,12 @@ esac
     let state = Keeper_sandbox_remote.of_openssh ~base_path ~keeper_name:"keeper-a" openssh in
     run_request (Keeper_sandbox_remote.runner ~timeout_sec:2.0 state) ~env:[||] ()
   in
-  let status, _, stderr = first_request ~guest_start_timeout_sec:20 in
+  let status, _, stderr = first_request () in
   check status_testable ("the command ran in the guest: " ^ stderr) (Unix.WEXITED 3) status;
-  let status, _, _ = first_request ~guest_start_timeout_sec:1 in
-  check status_testable "a guest that outlasts its limit runs nothing" (Unix.WEXITED 1) status
+  Masc_test_deps.with_saved_value Env_config_sandbox.Runtime.answer_timeout_sec_env "1"
+  @@ fun () ->
+  let status, _, _ = first_request () in
+  check status_testable "a machine that needs longer runs nothing" (Unix.WEXITED 1) status
 ;;
 
 let test_trusted_remote_timeout_retains_receipt () =
@@ -2462,8 +2463,8 @@ let () =
           ; test_case "openssh command stays one word" `Quick
               test_openssh_command_stays_one_word
           ; test_case "pool routes follow the Keeper principal" `Quick test_pool_follows_the_principal
-          ; test_case "a pool has time to boot its guest" `Quick
-              test_a_pool_has_time_to_boot_its_guest
+          ; test_case "a slow machine has the time that is set" `Quick
+              test_a_slow_machine_has_the_time_that_is_set
           ; test_case "an outdated shim's repair is the transport's" `Quick
               test_the_outdated_shim_repair_is_the_transports
           ; test_case "the outdated-shim warning names the microVM repair" `Quick

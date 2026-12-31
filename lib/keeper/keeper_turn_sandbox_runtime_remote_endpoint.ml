@@ -46,7 +46,7 @@ let build_microvm_endpoint
              ~gh_config_dir
              ~injected_env
              ~env_allowlist:Keeper_sandbox_microvm.remote_env_allowlist
-             ~connect_timeout_sec:Keeper_sandbox_microvm.remote_connect_timeout_sec
+             ~connect_timeout_sec:(Env_config_sandbox.Runtime.microvm_connect_timeout_sec ())
              ~max_concurrent_sessions:Keeper_sandbox_microvm.remote_max_concurrent_sessions
              ~container_name
              ~shim_path:Keeper_sandbox_microvm.shim_guest_path
@@ -74,7 +74,7 @@ let build_microvm_endpoint
                 ~gh_config_dir
                 ~injected_env
                 ~env_allowlist:Keeper_sandbox_microvm.remote_env_allowlist
-                ~connect_timeout_sec:Keeper_sandbox_microvm.remote_connect_timeout_sec
+                ~connect_timeout_sec:(Env_config_sandbox.Runtime.microvm_connect_timeout_sec ())
                 ~max_concurrent_sessions:
                   Keeper_sandbox_microvm.remote_max_concurrent_sessions
                 { prefix

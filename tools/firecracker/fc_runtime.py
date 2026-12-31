@@ -59,15 +59,17 @@ def _observe(store: Path, guest: Guest) -> Iterator[int | None]:
         yield fd
 
 
-def _stop(run: Path, fd: int, *, force: bool) -> None:
+def _stop(run: Path, fd: int, *, force: bool, save_within: float | None) -> None:
     # The guest gets no shutdown, and a program that a command left behind can
     # have written since the last command ended.
     try:
-        vm.save_work_disk(run / _VSOCK)
+        vm.save_work_disk(run / _VSOCK, save_within)
     except (OSError, Refusal) as error:
-        # An agent that does not answer must not keep its VM running.
         print(f"masc-firecracker: stopping a VM whose work disk was not saved: {error}", file=sys.stderr)
-    vm.terminate(fd, force=force)
+    finally:
+        # An agent that does not answer must not keep its VM running, also
+        # when whoever waits for this process ends it.
+        vm.terminate(fd, force=force)
     vm.verify_absent(run / "api")
     _event(run, "stopped")
 
@@ -152,7 +154,7 @@ def ensure(store: Path, plan: BootPlan, command: tuple[str, ...],
             with _observe(store, old) as fd:
                 _verify_route(plan, staging)
                 if fd is not None:
-                    _stop(old.run_dir(store), fd, force=True)
+                    _stop(old.run_dir(store), fd, force=True, save_within=None)
             _remove(slot, old.run_dir(store))
         # Publish the recovery coordinate before the rename. No child
         # can open a work disk until launch publishes its PID and boot ID.
@@ -215,7 +217,8 @@ def inspect_guests(store: Path, workspace: str | None, name: str | None,
 
 
 def stop(store: Path, workspace: str | None, name: str, generation: str | None,
-         *, keeper: str | None = None, owner_pid: int | None, delete: bool) -> None:
+         *, keeper: str | None = None, owner_pid: int | None, delete: bool,
+         save_within: float | None = None) -> None:
     match = select_guest(store, workspace, name, keeper=keeper)
     if match is None:
         return
@@ -227,7 +230,7 @@ def stop(store: Path, workspace: str | None, name: str, generation: str | None,
         run = guest.run_dir(store)
         with _observe(store, guest) as fd:
             if fd is not None:
-                _stop(run, fd, force=delete)
+                _stop(run, fd, force=delete, save_within=save_within)
         if delete:
             _remove(slot, run)
         elif os.path.lexists(run):

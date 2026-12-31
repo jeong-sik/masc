@@ -256,7 +256,7 @@ type server =
   ; sockets : string list ref  (* one for every ssh, the last one first *)
   }
 
-let limits = Ssh.limits ~opens_within_sec:20.
+let limits = Ssh.limits ~opens_within_sec:20. ~answers_within_sec:60.
 
 let socket_of control =
   List.find_map

@@ -2127,6 +2127,30 @@ let all =
       ~category:Sandbox
       "Seconds to wait for a microVM guest to be removed"
   ; shipped_file_setting
+      ~range:(float_range ~min:1. ())
+      ~effective:
+        (Reader (fun () -> display_file_float (Env_config_sandbox.Runtime.answer_timeout_sec ())))
+      ~env_name:Env_config_sandbox.Runtime.answer_timeout_sec_env
+      ~toml_key:Env_config_sandbox.Runtime.answer_timeout_sec_toml_key
+      ~value_kind:(Float Number_unit.Seconds)
+      ~consumers:
+        [ "Keeper_sandbox_remote"; "Keeper_ssh_session_check"
+        ; "Keeper_turn_sandbox_runtime_start"; "Keeper_turn_sandbox_runtime_outlived_guest"
+        ]
+      ~category:Sandbox
+      "Seconds a sandbox may take to come up, or to answer a login or a command"
+  ; shipped_file_setting
+      ~range:(int_range ~min:1 ())
+      ~effective:
+        (Reader (fun () -> display_int (Env_config_sandbox.Runtime.microvm_connect_timeout_sec ())))
+      ~env_name:Env_config_sandbox.Runtime.microvm_connect_timeout_sec_env
+      ~toml_key:Env_config_sandbox.Runtime.microvm_connect_timeout_sec_toml_key
+      ~value_kind:(Integer Number_unit.Seconds)
+      ~consumers:
+        [ "Keeper_turn_sandbox_runtime_remote_endpoint"; "Keeper_turn_sandbox_runtime_firecracker" ]
+      ~category:Sandbox
+      "Seconds one request may wait for a microVM on this machine to take its connection"
+  ; shipped_file_setting
       ~effective:
         (Reader (fun () -> display_text (Env_config_sandbox.Runtime.microvm_work_volume_size ())))
       ~env_name:Env_config_sandbox.Runtime.microvm_work_volume_size_env

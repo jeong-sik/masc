@@ -15,8 +15,9 @@ type limits =
   ; answers_within_sec : float
   }
 
-let answers_within_sec = 60.
-let limits ~opens_within_sec = { opens_within_sec; serves_for_sec = 1800.; answers_within_sec }
+let limits ~opens_within_sec ~answers_within_sec =
+  { opens_within_sec; serves_for_sec = 1800.; answers_within_sec }
+;;
 
 type cause =
   | Host_failure of string

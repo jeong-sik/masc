@@ -13,13 +13,13 @@ let start_microvm_container ?timeout_sec t =
     | Ok Keeper_microvm_backend.Apple_container ->
       let timeout_sec = match timeout_sec with
         | Some seconds -> seconds
-        | None -> Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io () in
+        | None -> Env_config_sandbox.Runtime.answer_timeout_sec () in
       with_apple_lifecycle_scope ~keeper_name:t.meta.name ~unavailable:Runtime_context_unavailable
         (fun ~fs ~scope ->
           record_microvm_start t (start_apple_microvm_container ~fs ~scope ~timeout_sec t))
     | Ok Keeper_microvm_backend.Firecracker ->
       let timeout_sec = Option.value timeout_sec
-          ~default:(Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io ()) in
+          ~default:(Env_config_sandbox.Runtime.answer_timeout_sec ()) in
       with_microvm_lifecycle_lock ~keeper_name:t.meta.name ~operation:"firecracker_start"
         (fun () ->
           record_microvm_start t (Keeper_turn_sandbox_runtime_firecracker.start ~timeout_sec t))
@@ -388,7 +388,7 @@ let ensure_started_with_cause ?(validate_running = false) ?timeout_sec (t : t) =
   | Running { container_name }
     when is_microvm t && t.meta.microvm_backend = Some Keeper_microvm_backend.Firecracker ->
     let timeout_sec = Option.value timeout_sec
-        ~default:(Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io ()) in
+        ~default:(Env_config_sandbox.Runtime.answer_timeout_sec ()) in
     with_microvm_lifecycle_lock ~keeper_name:t.meta.name ~operation:"firecracker_resume"
       (fun () ->
         record_microvm_start t

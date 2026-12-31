@@ -201,7 +201,7 @@ let exit_status =
 
 (* One relay in a forked child against one end of a socketpair; the test is
    the host on the other end. *)
-let start_relay_with_descriptors ~closed ~program ~env =
+let start_relay_with_descriptors ?work_disk ~closed ~program ~env () =
   let host, agent = Unix.socketpair ~cloexec:true Unix.PF_UNIX Unix.SOCK_STREAM 0 in
   match Unix.fork () with
   | 0 ->
@@ -209,7 +209,7 @@ let start_relay_with_descriptors ~closed ~program ~env =
     (match
        List.iter Unix.close closed;
        Exec_shim.reserve_missing_standard_descriptors ();
-       Shim_agent.relay ~conn:agent ~program ~env
+       Shim_agent.relay ~conn:agent ~program ~env ~work_disk
          ~host_signal_number:Exec_shim.host_signal_number
      with
      | () -> Unix._exit 0
@@ -218,10 +218,10 @@ let start_relay_with_descriptors ~closed ~program ~env =
     Unix.close agent;
     host, pid
 
-let start_relay ~program ~env = start_relay_with_descriptors ~closed:[] ~program ~env
+let start_relay ~program ~env = start_relay_with_descriptors ~closed:[] ~program ~env ()
 
-let relay_to_end ?(closed = []) ~program ~env request =
-  let host, pid = start_relay_with_descriptors ~closed ~program ~env in
+let relay_to_end ?work_disk ?(closed = []) ~program ~env request =
+  let host, pid = start_relay_with_descriptors ?work_disk ~closed ~program ~env () in
   send host request;
   let chunks = decode_all (read_until_eof host) in
   Unix.close host;
@@ -536,6 +536,19 @@ let test_relay_without_a_program_sends_no_exit () =
   let program = Filename.concat dir "absent" in
   let _, rest = split_hello (relay_to_end ~program ~env:base_env (kind_byte Relay.Run)) in
   check int "nothing after the hello" 0 (List.length rest)
+
+let test_relay_saves_the_work_disk () =
+  with_temp_dir @@ fun dir ->
+  let program = write_script dir {|printf written > "$(dirname "$0")/file"|} in
+  let run work_disk =
+    snd (split_hello (relay_to_end ~work_disk ~program ~env:base_env (kind_byte Relay.Run)))
+  in
+  check int "a disk that cannot be opened reports no end" 0
+    (List.length (run (Filename.concat dir "absent")));
+  check bool "and runs nothing" false (Sys.file_exists (Filename.concat dir "file"));
+  let outcome = outcome_of (run dir) in
+  check (list exit_status) "a saved disk reports the end" [ Relay.Exited 0 ] outcome.exits;
+  check bool "the command ran" true (Sys.file_exists (Filename.concat dir "file"))
 
 (* A host that ends its side right after the request: the bytes it sent
    still reach the program, then its stdin closes. *)
@@ -995,6 +1008,7 @@ let () =
         ; test_case "splits long output" `Quick test_relay_splits_long_output
         ; test_case "reports a signal" `Quick test_relay_reports_a_signal
         ; test_case "refuses an unknown kind" `Quick test_relay_refuses_an_unknown_kind
+        ; test_case "saves the work disk before the exit" `Quick test_relay_saves_the_work_disk
         ; test_case "sends no exit without a program" `Quick
             test_relay_without_a_program_sends_no_exit
         ; test_case "bytes before the host's end reach the program" `Quick

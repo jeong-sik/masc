@@ -15,9 +15,9 @@ mkdir /run/masc
 mount -t ext4 -o ro,noload,nosuid,nodev /dev/vdc /run/masc
 mount --bind /run/masc/identity /etc/masc-github
 
-# A VMM stop can occur without a guest shutdown. Keep completed writes on
-# the work disk and allow ext4 to replay its journal on the next boot.
-mount -t ext4 -o rw,sync,nosuid,nodev /dev/vdb /masc-work
+# A VMM stop can occur without a guest shutdown. The agent saves this disk
+# before it reports a command's end, and ext4 replays its journal on the next boot.
+mount -t ext4 -o rw,nosuid,nodev /dev/vdb /masc-work
 cmp /run/masc/.masc-volume-owner /masc-work/.masc-volume-owner
 owner=$(cat /run/masc/owner)
 root=$(cat /run/masc/work-root)

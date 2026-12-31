@@ -29,6 +29,10 @@
  *   runtime left open in the first process then never reaches a relay's
  *   shim or its payload. Raises Unix_error.
  *
+ * ocaml_shim_agent_sync_filesystem : Unix.file_descr -> unit
+ *   syncfs(fd): returns once everything written to the filesystem of fd is
+ *   on its device. Raises Unix_error.
+ *
  * Off Linux the Linux-specific actions raise Unix_error(ENOSYS) and no_new_privs is
  * false: the agent runs only as a Linux guest's first process, and the same
  * source has to build on macOS for development.
@@ -281,5 +285,16 @@ CAMLprim value ocaml_shim_agent_cloexec_inherited(value vunit)
     if ((flags & FD_CLOEXEC) == 0 && fcntl(fd, F_SETFD, flags | FD_CLOEXEC) != 0)
       caml_uerror("fcntl(F_SETFD, FD_CLOEXEC)", Nothing);
   }
+  CAMLreturn(Val_unit);
+}
+
+CAMLprim value ocaml_shim_agent_sync_filesystem(value vfd)
+{
+  CAMLparam1(vfd);
+#ifdef __linux__
+  if (syncfs(Int_val(vfd)) < 0) caml_uerror("syncfs", Nothing);
+#else
+  caml_unix_error(ENOSYS, "syncfs", Nothing);
+#endif
   CAMLreturn(Val_unit);
 }

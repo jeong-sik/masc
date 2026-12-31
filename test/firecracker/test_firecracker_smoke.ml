@@ -107,7 +107,7 @@ let disconnect_agent endpoint =
 type visit = Local_guest | First_ssh | Resumed_ssh
 let edited = "edited on a later boot"
 
-(* Leaves dirty shared pages for the worker to flush, as a linker can do when
+(* Leaves dirty shared pages for the guest to flush, as a linker can do when
    it exits successfully: no msync and no fsync. The size is printed only after
    every byte was written or read back. *)
 let shared_mapping = {|
@@ -365,7 +365,10 @@ let exercise ~base_path ~fs ~net ~clock ~stage =
       (Result.is_error (Turn.microvm_remote_endpoint ~timeout_sec runtime));
     expect "recovery lost the work disk" (require "read after recovery" (read (capture ())) = body);
     report "lost vsock, live VMM recovery, refusal of the old turn";
-    ignore (command recovered ["sh"; "-ec"; "printf alive > /tmp/first-boot"]);
+    (* The stop below ends the VM without a shutdown, so only the agent's own
+       save can keep what the last command wrote. *)
+    ignore (command recovered
+      ["sh"; "-ec"; "printf alive > /tmp/first-boot; mkdir last; printf saved > last/write"]);
     let before_stop = capture () in
     stop ();
     check_inventory ~base_path ~running:None;
@@ -375,6 +378,8 @@ let exercise ~base_path ~fs ~net ~clock ~stage =
     expect "a stale read authority crossed boots" (Result.is_error (read original) && Result.is_error (read before_stop));
     ignore (command ~exit:1 restarted ["test"; "-f"; "/tmp/first-boot"]);
     expect "work data was lost at restart" (require "read after reboot" (read (capture ())) = body);
+    let last, _ = command restarted ["cat"; "last/write"] in
+    expect "the last command's file was lost at restart" (last = "saved");
     check_closed_network restarted;
     report "new boot, loopback only, stale route refusal, empty scratch and retained work bytes";
     tools ~visit:Local_guest ~pool_state:None ~config ~meta

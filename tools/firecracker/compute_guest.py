@@ -365,7 +365,8 @@ class Firecracker:
             delete_volume(self.store, Volume(self.workspace, name))
 
     def sync_guest(self, guest: dict, *, starting: bool):
-        # A synchronous ext4 mount alone does not flush dirty shared mappings.
+        # The agent saves at the end of a command. A program that the command
+        # left running can have written since.
         # Use a program on the read-only root, never one from the work disk.
         result = run_on_guest(guest["vsock"], self.identity, "/masc-work",
                               ["/usr/bin/sync", "-f", "/masc-work"], cancellation=Cancellation(),

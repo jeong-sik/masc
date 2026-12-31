@@ -17,6 +17,7 @@ external mark_inherited_descriptors_close_on_exec : unit -> unit
 external listen_vsock : int -> int -> Unix.file_descr = "ocaml_shim_agent_listen_vsock"
 external accept_vsock : Unix.file_descr -> Unix.file_descr option
   = "ocaml_shim_agent_accept_vsock"
+external sync_filesystem : Unix.file_descr -> unit = "ocaml_shim_agent_sync_filesystem"
 
 type owner =
   { uid : int
@@ -376,9 +377,27 @@ let exit_of_status ~host_signal_number = function
   | Unix.WSTOPPED signal -> Relay.Signaled (host_signal_number signal)
 ;;
 
+let report message = prerr_endline ("masc-exec-shim agent: " ^ message)
+
+(* Runs [use] with the step that saves [work_disk]. *)
+let with_save work_disk use =
+  match work_disk with
+  | None -> use ignore
+  | Some path ->
+    (* Opened before the program starts: the kernel tells a descriptor of the
+       writes that failed since it was opened. *)
+    (match Unix.openfile path [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 with
+     | exception Unix.Unix_error (error, call, argument) ->
+       (* No exit chunk, as for a program that cannot start. *)
+       report (unix_detail error call argument)
+     | disk ->
+       Fun.protect ~finally:(fun () -> Unix.close disk)
+         (fun () -> use (fun () -> sync_filesystem disk)))
+;;
+
 (* Keep both stream directions nonblocking through terminal delivery. The
    interactive EOF contract is cancellation, not a finite input flush. *)
-let pump ~kind ~conn ~pid ~stdin_w ~outputs ~host_signal_number =
+let pump ~kind ~conn ~pid ~stdin_w ~outputs ~save ~host_signal_number =
   let input = Input.create kind in
   let to_child = Pending.create () in
   let to_host = Pending.create () in
@@ -472,9 +491,16 @@ let pump ~kind ~conn ~pid ~stdin_w ~outputs ~host_signal_number =
       (match !status with
        | Some actual when !open_outputs = [] && Pending.is_empty to_host ->
          if !host_reading && not !exit_queued then begin
-           Pending.push to_host
-             (Relay.encode (Relay.Exit (exit_of_status ~host_signal_number actual)));
-           exit_queued := true
+           match save () with
+           | () ->
+             Pending.push to_host
+               (Relay.encode (Relay.Exit (exit_of_status ~host_signal_number actual)));
+             exit_queued := true;
+             (* The host still has its whole grace to read the exit. *)
+             reaped_at := Some (Shim_clock.elapsed_seconds ())
+           | exception Unix.Unix_error (error, call, argument) ->
+             report (unix_detail error call argument);
+             incomplete ()
          end else finished := true
        | Some _ | None -> ());
       (match !reaped_at with
@@ -564,9 +590,7 @@ let read_kind conn =
   read ()
 ;;
 
-let report message = prerr_endline ("masc-exec-shim agent: " ^ message)
-
-let run_child ~kind ~conn ~program ~argv ~env ~host_signal_number =
+let run_child ~kind ~conn ~program ~argv ~env ~save ~host_signal_number =
   let stdin_r, stdin_w = Unix.pipe ~cloexec:true () in
   let stdout_r, stdout_w = Unix.pipe ~cloexec:true () in
   let stderr_r, stderr_w = Unix.pipe ~cloexec:true () in
@@ -589,20 +613,21 @@ let run_child ~kind ~conn ~program ~argv ~env ~host_signal_number =
         [ { fd = stdout_r; chunk = (fun bytes -> Relay.Stdout bytes) }
         ; { fd = stderr_r; chunk = (fun bytes -> Relay.Stderr bytes) }
         ]
-      ~host_signal_number
+      ~save ~host_signal_number
 ;;
 
-let relay ~conn ~program ~env ~host_signal_number =
+let relay ~conn ~program ~env ~work_disk ~host_signal_number =
   match write_all conn (Relay.encode (Relay.Hello (hello ()))) 0 with
   | exception Unix.Unix_error ((Unix.EPIPE | Unix.ECONNRESET), _, _) -> ()
   | () ->
     (match read_kind conn with
      | None -> ()
      | Some ((Relay.Run | Relay.Interactive_run | Relay.Vsock_interactive_run) as kind) ->
-       run_child ~kind ~conn ~program ~argv:[| program |] ~env ~host_signal_number
+       with_save work_disk (fun save ->
+         run_child ~kind ~conn ~program ~argv:[| program |] ~env ~save ~host_signal_number)
      | Some Relay.Probe ->
        run_child ~kind:Relay.Probe ~conn ~program ~argv:[| program; "--probe" |]
-         ~env ~host_signal_number)
+         ~env ~save:ignore ~host_signal_number)
 ;;
 
 (* As the VM's first process the agent inherits every orphan, and it reaps at
@@ -654,9 +679,9 @@ let accept_one ~listeners listener accept handle =
     exit 1
 ;;
 
-let serve_with accept ~listener ~policy ~program ~host_signal_number =
+let serve_with accept ~listener ~policy ~program ~work_disk ~host_signal_number =
   let env = Unix.environment () in
-  let command conn = relay ~conn ~program ~env ~host_signal_number in
+  let command conn = relay ~conn ~program ~env ~work_disk ~host_signal_number in
   let listeners = listener :: List.map fst (Option.to_list policy) in
   let rec loop workers =
     let workers = reap_children workers in
@@ -681,13 +706,16 @@ let serve_with accept ~listener ~policy ~program ~host_signal_number =
 ;;
 
 let serve ~listener ~program ~host_signal_number =
-  serve_with accept_stream ~listener ~policy:None ~program ~host_signal_number
+  serve_with accept_stream ~listener ~policy:None ~program ~work_disk:None ~host_signal_number
 ;;
 
 let fail message =
   report message;
   exit 1
 ;;
+
+(* scripts/firecracker/masc-init mounts it here. *)
+let firecracker_work_disk = "/masc-work"
 
 let run_agent address ~host_signal_number ~argv0 ~owner =
   (* Every EPIPE branch above depends on this: with SIGPIPE at its default, a
@@ -709,8 +737,12 @@ let run_agent address ~host_signal_number ~argv0 ~owner =
       match start_agent address ~owner with
       | Error error -> fail (start_error_to_string error)
       | Ok (listener, policy) ->
-        let accept = match address with Published _ -> accept_stream | Vsock -> accept_vsock in
-        serve_with accept ~listener ~policy ~program:argv0 ~host_signal_number)
+        let accept, work_disk =
+          match address with
+          | Published _ -> accept_stream, None
+          | Vsock -> accept_vsock, Some firecracker_work_disk
+        in
+        serve_with accept ~listener ~policy ~program:argv0 ~work_disk ~host_signal_number)
 ;;
 
 let main ~host_signal_number ~argv0 ~socket ~owner =

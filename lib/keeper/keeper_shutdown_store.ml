@@ -1769,4 +1769,13 @@ module For_testing = struct
     let* operation_path = path ~config ~keeper_name operation_id in
     Ok (with_operation_lock ~access:Write operation_path f)
   ;;
+
+  let operation_lock_users ~config ~keeper_name operation_id =
+    let* operation_path = path ~config ~keeper_name operation_id in
+    Ok
+      (Stdlib.Mutex.protect operation_locks_mutex (fun () ->
+         match Hashtbl.find_opt operation_locks operation_path with
+         | Some lock -> lock.users
+         | None -> 0))
+  ;;
 end

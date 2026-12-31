@@ -870,12 +870,12 @@ describe('parseMascChartTable & zero-JS SVG chart synthesis', () => {
   })
 
   it('truncates Korean bar labels by visual width, wraps multi-series Korean legends, and prevents dense column bar overlap', () => {
-    // 1. Korean bar label truncation by visual width (< 16 chars)
+    // 1. A Korean bar label longer than the most room a name gets
     const koreanBarRaw = `<figure data-masc-chart="bar">
       <figcaption>지역별 처리량</figcaption>
       <table>
         <tr><th>지역</th><th>건수</th></tr>
-        <tr><td>서울특별시강남구테헤란로고객센터지점</td><td>42</td></tr>
+        <tr><td>서울특별시강남구테헤란로고객센터지점야간상담접수창구</td><td>42</td></tr>
       </table>
     </figure>`
     const koreanBarDoc = new DOMParser().parseFromString(prepareArtifactHtmlPreview(koreanBarRaw), 'text/html')
@@ -887,7 +887,8 @@ describe('parseMascChartTable & zero-JS SVG chart synthesis', () => {
       .map((n) => n.textContent ?? '')
       .join('')
     expect(visibleText.endsWith('…')).toBe(true)
-    expect(visibleText.length).toBeLessThan(14)
+    expect('서울특별시강남구테헤란로고객센터지점야간상담접수창구'.startsWith(visibleText.slice(0, -1))).toBe(true)
+    expect(Number(catLabelEl.getAttribute('x')) - estimateTextWidthPx(visibleText, 11.5)).toBeGreaterThanOrEqual(0)
 
     // 2. Multi-series Korean legend wraps to multiple rows without dropping any series
     const seriesHeaders = [

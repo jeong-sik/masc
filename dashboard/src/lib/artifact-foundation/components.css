@@ -348,7 +348,7 @@
   font-family: var(--font-sans);
 }
 
-/* Each chart is drawn for 640 and for 360 pixels. Under 500 the text of the wide
+/* Each chart is drawn for 640 and for 320 pixels. Under 500 the text of the wide
    one is smaller than 9px. The wide one is also what a hidden tab measures. */
 .masc-chart-svg[data-masc-chart-narrow] { display: none; }
 

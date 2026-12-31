@@ -254,12 +254,19 @@ let published_host_sockets row =
   | `List sockets -> List.map (fun socket -> text (field "hostPath" socket)) sockets
   | _ -> fail "fixture guest published sockets are not an array"
 
-(* The facts the production check reads from a hello: this build's source
+(* An agent is the program its guest was booted with, so a guest marked as
+   booted by another build keeps saying so until the next boot. *)
+let agent_source_identity root =
+  if Sys.file_exists (Filename.concat root another_build_agent)
+  then Some { Source_identity.commit = String.make 40 'a'; state = Source_identity.Clean }
+  else Source_identity.current
+
+(* The facts the production check reads from a hello: a build's source
    identity, a read-only root, the Keeper's uid and gid (this host's in the fixture)
    and no_new_privs. *)
-let fixture_agent_hello () : Exec_ssh_protocol.Relay.hello =
+let fixture_agent_hello root : Exec_ssh_protocol.Relay.hello =
   { relay_version = Exec_ssh_protocol.Relay.version;
-    source_identity = Source_identity.current; root_read_only = true;
+    source_identity = agent_source_identity root; root_read_only = true;
     uid = Unix.getuid (); gid = Unix.getgid (); no_new_privs = true }
 
 let rec write_all fd bytes offset =
@@ -275,7 +282,7 @@ let rec write_all fd bytes offset =
 let relay_fixture_agent ~root ~guest conn =
   let module Relay = Exec_ssh_protocol.Relay in
   let send chunk = write_all conn (Relay.encode chunk) 0 in
-  send (Relay.Hello (fixture_agent_hello ()));
+  send (Relay.Hello (fixture_agent_hello root));
   let kind = Bytes.create 1 in
   let request = match Unix.read conn kind 0 1 with
     | 0 -> None
@@ -463,6 +470,7 @@ let rec provider_command root args =
   | "run" :: rest ->
     if List.mem "-d" rest then (
       let row = inspect_from_run root rest in
+      if Sys.file_exists (file another_build_agent) then Sys.remove (file another_build_agent);
       start_fixture_agent ~root row;
       save_json (file "guest.json") row)
     else if fixture_volume_workspaces ~file rest then ()

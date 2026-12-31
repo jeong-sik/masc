@@ -835,6 +835,14 @@ let sandbox_keeper ~state name =
   | Ok (Some meta) -> Some (config, meta)
   | Ok None | Error _ -> None
 
+(* A guest outlives the server, and after an upgrade the one a Keeper left idle
+   answers nothing until it is replaced. The Keeper's next command would do
+   that; a person who opens the files does not wait for it. *)
+let with_answering_guest ~timeout_sec ~config ~meta ~unreadable read =
+  match Keeper_sandbox_remote_lane.replace_guest_of_another_build ~timeout_sec ~config ~meta with
+  | Error detail -> unreadable detail
+  | Ok () -> read ()
+
 (* A place a sandbox read reached is shown only where its name would be:
    the host refuses a path whose resolved components name a secret, and a
    symlink in a sandbox tree must not reach one either. *)
@@ -856,9 +864,12 @@ let nodes_of_listing ~base ~depth ~max_nodes ~dir (listing : Keeper_sandbox_tree
    is logged with the other failures. *)
 let sandbox_children ~config ~meta ~base ~depth ~max_nodes dir =
   let module R = Keeper_sandbox_tree_read in
+  let timeout_sec = sandbox_tree_read_timeout_sec () in
+  with_answering_guest ~timeout_sec ~config ~meta
+    ~unreadable:(fun detail -> Error (`Unreadable detail)) @@ fun () ->
   match
     R.list ~config ~meta ~host_path:dir
-      ~max_bytes:sandbox_listing_max_bytes ~timeout_sec:(sandbox_tree_read_timeout_sec ()) ()
+      ~max_bytes:sandbox_listing_max_bytes ~timeout_sec ()
   with
   | Error (R.Refused (R.Directory_missing | R.Not_a_directory)) -> Ok []
   | Error (R.Refused R.Outside_root) -> Error `Invalid_path
@@ -919,10 +930,12 @@ let respond_sandbox_file ~state ~name ~base ~source file request reqd =
       respond_sandbox_unreadable ~site:"sandbox_file" ~path:file.lexical_path request reqd detail
     in
     let max_bytes = workspace_file_read_max_bytes () in
+    let timeout_sec = sandbox_read_timeout_sec () in
+    with_answering_guest ~timeout_sec ~config ~meta ~unreadable @@ fun () ->
     (match
        R.read_prefix ~config ~meta ~host_path:file.lexical_path
          ~max_bytes:(if max_bytes = Int.max_int then max_bytes else max_bytes + 1)
-         ~timeout_sec:(sandbox_read_timeout_sec ()) ()
+         ~timeout_sec ()
      with
      | Ok opened when not (sandbox_place_shown opened.opened) ->
        json_response ~status:`Bad_request request reqd (json_error "Invalid path")
@@ -1409,7 +1422,10 @@ let sandbox_vetted ?max_bytes ~base ~checkout (file : Keeper_sandbox_tree_search
 let sandbox_keeper_read ~state ~name f =
   match sandbox_keeper ~state name with
   | None -> Error Sandbox_keeper_unavailable
-  | Some (config, meta) -> f ~config ~meta
+  | Some (config, meta) ->
+    with_answering_guest ~timeout_sec:(sandbox_read_timeout_sec ()) ~config ~meta
+      ~unreadable:(fun detail -> Error (Sandbox_unreadable detail))
+      (fun () -> f ~config ~meta)
 
 (* The finder's answer from what the sandbox listed: every file vetted. *)
 let sandbox_catalog_answer ~base (catalog : Keeper_sandbox_tree_search.catalog) =

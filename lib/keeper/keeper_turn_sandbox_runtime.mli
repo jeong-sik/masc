@@ -156,8 +156,20 @@ val microvm_attached_endpoint :
     entire endpoint acquisition. A missing or unreadable host snapshot is
     reported before guest observation. Booting for a reader would spend a VM
     start and write the identity snapshot and work root, which
-    belong to the keeper's turn.
+    belong to the keeper's turn. The one exception is a person's read, through
+    {!replace_guest_of_another_build}.
     Refused for a non-microvm keeper. *)
+
+val replace_guest_of_another_build : timeout_sec:float -> t -> (unit, string) result
+(** Before a person reads the Keeper's files: replace a running Apple guest
+    whose agent another build of masc started, by the start the Keeper's next
+    command would take. The work volume stays; the build volume is made anew.
+
+    [Ok ()] when the guest answers as this build's, when it is absent or
+    stopped (this boots none of those), and for every other sandbox, whose
+    guests need no replacement after an upgrade. [Error] says why a running
+    guest does not answer or could not be replaced. [timeout_sec] bounds each
+    question to the running guest; a replacement has the start's own limits. *)
 
 val with_apple_snapshot_endpoint :
   config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta ->

@@ -404,7 +404,10 @@ Apple Container와 Firecracker의 게스트 agent는 이 디렉터리에서 가�
 `modified` 는 commit 뒤에 고친 내용(추적 파일 diff, 추적하지 않는 파일)의 해시다.
 서버는 게스트를 띄우거나 붙기 전에 shim 의 값을 읽고, 자기 값과 정확히 같지 않거나
 값이 없으면 `microvm_shim_other_source` 로 거절한다. 게스트 agent 의 hello 도 같은
-값을 싣고, 서버는 다르면 그 agent 를 쓰지 않는다. 이 값이 생기기 전에 빌드한
+값을 싣고, 서버는 다르면 그 agent 를 쓰지 않는다. 서버를 올린 뒤 쉬고 있던 Keeper 의
+Apple 게스트가 이 경우다. 그 Keeper 의 다음 명령이 게스트를 바꾸고, 사람이 대시보드에서
+그 Keeper 의 파일을 열 때도 먼저 바꾼다. 한 시간마다 도는 빌드 정리는 바꾸지 않고
+`microvm_shim_other_source` 경고를 남긴다. 이 값이 생기기 전에 빌드한
 shim(0.73.1 이하 릴리즈, 이 변경 전 checkout 빌드)은 값이 없다.
 거절은 멈추거나 지울 게스트가 있는 백엔드(Apple `container`, Firecracker, nerdctl·Kata,
 microsandbox) 모두에서 그 게스트를 건드리기 전에 난다.

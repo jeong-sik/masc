@@ -71,8 +71,16 @@ let publishes_agent ~base_path ~guest_name (facts : Plan.facts) =
 
 type agent_check =
   | Agent_answered
+  | Agent_refused of Keeper_guest_socket.refusal
   | Agent_unusable of string
   | Check_unavailable of string
+
+let agent_check_message = function
+  | Agent_answered -> "the agent answered"
+  | Agent_refused refusal ->
+    "its hello was refused: " ^ Keeper_guest_socket.refusal_to_string refusal
+  | Agent_unusable detail | Check_unavailable detail -> detail
+;;
 
 let check connection ~host_socket ~expected ~connect_budget_sec ~budget_sec =
   match Fs_compat.execution_context (), Eio_context.get_net_opt (), Eio_context.get_clock_opt () with
@@ -92,7 +100,7 @@ let check connection ~host_socket ~expected ~connect_budget_sec ~budget_sec =
        Agent_unusable
          (Printf.sprintf "no hello over %d connections: %s" attempts last)
      | Keeper_guest_socket.Not_sent (Keeper_guest_socket.Refused refusal) ->
-       Agent_unusable ("its hello was refused: " ^ Keeper_guest_socket.refusal_to_string refusal)
+       Agent_refused refusal
      | Keeper_guest_socket.Not_sent (Keeper_guest_socket.Incompatible detail) ->
        Agent_unusable ("it answered in a way this host cannot read: " ^ detail)
      | Keeper_guest_socket.Not_sent (Keeper_guest_socket.Bad_budget { connect_budget_sec; budget_sec }) ->

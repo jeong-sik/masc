@@ -18,6 +18,10 @@ val fixture_maintenance_secret : string
 val fixture_maintenance_refusal : string
 val image_digest : string
 
+val another_build_agent : string
+(** The file in the fixture's root that marks the running guest's agent as
+    another build's. The provider's next boot removes it. *)
+
 val fixture_work_root : string -> string
 val fixture_build_root : string -> string
 val models_build_filesystem : string -> bool

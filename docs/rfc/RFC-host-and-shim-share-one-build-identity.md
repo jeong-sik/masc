@@ -109,6 +109,7 @@ val scan : string -> scan  (* 바이너리 바이트에서 선언을 모두 찾�
 - `Keeper_guest_socket.refusal` 의 `Other_relay_version` 을 `Other_source { server; agent; agent_relay }` 로 바꾼다. 서버와 agent 의 신원이 둘 다 있고 같을 때만 다음 검사(read-only root, owner, no_new_privs)로 간다.
 - 부팅 전: readiness 가 마운트할 shim 바이트를 한 번 읽어 sidecar 해시와 신원 선언을 같이 본다. `Declared t` 이고 `t = current` 일 때만 통과한다. 아니면 `Verification_failed (Shim_from_other_source { shim; server })` 다. 실패는 캐시하지 않는다.
 - 모든 백엔드의 Boot 는 #52973 의 `boot_shim` 으로 기존 게스트를 멈추기 전에 readiness 를 본다. L1 은 이 경로를 바꾸지 않는다. 그래서 `Other_source` 로 교체되는 경우는 「디스크의 shim 은 맞고, 떠 있는 agent 만 옛 바이트로 떠 있던」 경우뿐이다. 교체가 고칠 수 없는 거절은 교체로 가지 않는다.
+- Keeper 의 명령 말고 교체하는 곳은 하나다. 사람이 대시보드에서 Keeper 의 파일·Git 화면을 열거나 코드를 물을 때, 떠 있는 Apple 게스트가 `Other_source` 면 같은 Boot 로 바꾼 뒤 읽는다(`replace_guest_of_another_build`). 그러지 않으면 서버를 올린 뒤 쉬는 Keeper 의 파일은 그 Keeper 가 명령을 쓸 때까지 열리지 않는다. 꺼진 게스트는 켜지 않는다.
 
 ### 3.3 shim 준비는 서버 쪽 일 (D3)
 

@@ -379,3 +379,22 @@ let is_guest_booted ~(config : Workspace.config) ~(meta : keeper_meta) () =
   | Remote_ssh -> true
   | Micro_vm -> Keeper_turn_sandbox_runtime.is_microvm_guest_booted ~config ~meta ()
 ;;
+
+(* A guest this process booted or adopted has answered it already. *)
+let replace_guest_of_another_build ~timeout_sec ~(config : Workspace.config) ~(meta : keeper_meta) =
+  match meta.sandbox_profile with
+  | Docker | Remote_ssh -> Ok ()
+  | Micro_vm when is_guest_booted ~config ~meta () -> Ok ()
+  | Micro_vm ->
+    let factory = Keeper_sandbox_factory.create ~config ~meta () in
+    Fun.protect
+      ~finally:(fun () -> Keeper_sandbox_factory.cleanup factory)
+      (fun () ->
+        let cwd = Keeper_sandbox.host_root_abs_of_meta ~config meta in
+        match Keeper_sandbox_factory.resolve factory ~cwd with
+        | Keeper_sandbox_factory.Runtime { runtime; guest_profile = Micro_vm_guest; _ } ->
+          Keeper_turn_sandbox_runtime.replace_guest_of_another_build ~timeout_sec runtime
+        | Keeper_sandbox_factory.Runtime { guest_profile = Docker_guest; _ }
+        | Keeper_sandbox_factory.Remote_ssh_profile
+        | Keeper_sandbox_factory.No_factory -> Ok ())
+;;

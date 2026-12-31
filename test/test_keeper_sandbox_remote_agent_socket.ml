@@ -521,10 +521,7 @@ let ask_agent host_socket =
   Agent.check_agent ~host_socket ~expected
     ~connect_budget_sec:(float_of_int connect_timeout_sec) ~budget_sec:timeout_sec
 
-let describe_check = function
-  | Agent.Agent_answered -> "answered"
-  | Agent.Agent_unusable reason -> "unusable: " ^ reason
-  | Agent.Check_unavailable detail -> "unavailable: " ^ detail
+let describe_check = Agent.agent_check_message
 
 let test_an_agent_that_answers_is_adopted () =
   with_proxy (fun session ->
@@ -561,8 +558,7 @@ let test_an_agent_whose_hello_is_refused_is_replaced () =
   let { socket; _ } = the_agent () in
   with_eio (fun ~sw:_ ~net:_ ~clock:_ ->
     match ask_agent socket with
-    | Agent.Agent_unusable reason ->
-      check bool "the reason says the hello was refused" true (contains ~needle:"refused" reason)
+    | Agent.Agent_refused (Keeper_guest_socket.Root_writable | Keeper_guest_socket.Other_owner _) -> ()
     | other -> fail (describe_check other))
 
 let test_a_socket_with_no_agent_is_replaced () =

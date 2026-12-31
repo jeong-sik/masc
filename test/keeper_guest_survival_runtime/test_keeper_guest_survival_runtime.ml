@@ -182,6 +182,16 @@ let process_step root operation =
     | _ -> fail "unverified build preparation blocked an attached diagnostic read" in
   let endpoint = match operation with
     | "attached" -> Turn.microvm_attached_endpoint ~config ~meta:(meta ()) ()
+    | "person-read" ->
+      Result.bind (Turn.replace_guest_of_another_build ~timeout_sec:10. runtime)
+        (fun () -> Turn.microvm_attached_endpoint ~config ~meta:(meta ()) ())
+    | "person-reads-at-once" ->
+      let read () =
+        Turn.create ~config ~meta:(meta ()) ~image:(Ok "fixture:image") ~network_mode ()
+        |> Turn.replace_guest_of_another_build ~timeout_sec:10. in
+      let first, second = Eio.Fiber.pair read read in
+      Result.bind first (fun () ->
+        Result.bind second (fun () -> Turn.microvm_attached_endpoint ~config ~meta:(meta ()) ()))
     | "prepare-identity" ->
       Result.bind (prepare_identity ())
         (fun _ -> Turn.microvm_remote_endpoint ~timeout_sec:10. runtime)
@@ -1252,7 +1262,7 @@ let process_step root operation =
   (match endpoint with
    | Error detail -> write (Filename.concat root "step-error") detail; prerr_endline detail; exit 2
    | Ok endpoint ->
-     if operation = "attached" then (
+     if List.mem operation ["attached"; "person-read"; "person-reads-at-once"] then (
        let runner = Keeper_sandbox_remote.runner ~timeout_sec:10. endpoint in
        match runner ~on_stdout_chunk:None ~on_stderr_chunk:None ~stdin_content:None
            ~env:[||] ~cwd:None ~argv:["/bin/true"] with
@@ -2156,6 +2166,43 @@ let test_attached_endpoint_uses_host_snapshot_without_cleanup () = with_fixture 
   check (list string) "reader did not run first-handoff cleanup" ["/bin/true"]
     (match field "argv" last with `List values -> List.map text values | _ -> fail "missing request argv")
 
+(* The server was upgraded while the Keeper was idle: its guest still runs,
+   with the agent of the build that booted it. *)
+let boot_then_upgrade_the_server root =
+  boot root;
+  write (Filename.concat root another_build_agent) ""
+
+let guest_mounts root = json (Filename.concat root "guest.json") |> field "configuration" |> field "mounts"
+
+let test_a_persons_read_replaces_a_guest_of_another_build () =
+  List.iter (fun operation -> with_fixture (fun root ->
+    boot_then_upgrade_the_server root;
+    let mounts = guest_mounts root in
+    check bool "a read that is no person's gets no answer" true
+      (step root "attached" <> Unix.WEXITED 0);
+    check int "and leaves the guest" 1 (count_guest_runs root);
+    check bool "a person's read is answered" true (step root operation = Unix.WEXITED 0);
+    check int "by one new guest" 2 (count_guest_runs root);
+    check string "on the same volumes" (Yojson.Safe.to_string mounts)
+      (Yojson.Safe.to_string (guest_mounts root));
+    check bool "the Keeper's next command is answered" true (step root "turn" = Unix.WEXITED 0);
+    check int "by that same guest" 2 (count_guest_runs root)))
+    [ "person-read"; "person-reads-at-once" ]
+
+let test_a_persons_read_keeps_a_guest_of_this_build () = with_fixture @@ fun root ->
+  boot root;
+  let original = read (Filename.concat root "guest.json") in
+  check bool "the read is answered" true (step root "person-read" = Unix.WEXITED 0);
+  check string "by the guest that was running" original (read (Filename.concat root "guest.json"));
+  check int "no other guest was booted" 1 (count_guest_runs root)
+
+let test_a_persons_read_boots_no_stopped_guest () = with_fixture @@ fun root ->
+  boot_then_upgrade_the_server root;
+  let guest_path = Filename.concat root "guest.json" in
+  save_json guest_path (replace "status" (`Assoc ["state", `String "stopped"]) (json guest_path));
+  check bool "the read gets no answer" true (step root "person-read" <> Unix.WEXITED 0);
+  check int "and boots nothing" 1 (count_guest_runs root)
+
 let test_unknown_or_disagreeing_facts_never_churn () =
   List.iter (fun mutation -> with_fixture (fun root ->
     boot root;
@@ -2746,4 +2793,7 @@ let () =
         test_case "image prefix does not permit command tampering" `Quick test_image_prefix_does_not_permit_command_tampering;
         test_case "unavailable image metadata preserves wrapped guest" `Quick test_unavailable_image_metadata_preserves_wrapped_guest;
         test_case "attached reader never performs handoff cleanup" `Quick test_attached_endpoint_uses_host_snapshot_without_cleanup;
+        test_case "a person's read replaces a guest of another build" `Quick test_a_persons_read_replaces_a_guest_of_another_build;
+        test_case "a person's read keeps a guest of this build" `Quick test_a_persons_read_keeps_a_guest_of_this_build;
+        test_case "a person's read boots no stopped guest" `Quick test_a_persons_read_boots_no_stopped_guest;
         test_case "uncertain or disagreeing facts preserve guest repeatedly" `Quick test_unknown_or_disagreeing_facts_never_churn]]

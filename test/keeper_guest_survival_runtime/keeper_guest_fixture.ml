@@ -19,6 +19,7 @@ let fixture_maintenance_refusal =
   ^ " Authorization: Bearer " ^ fixture_maintenance_secret
 
 let image_digest = "sha256:" ^ String.make 64 'a'
+let another_build_agent = "agent-of-another-build"
 
 (* These directories model the two named volumes. The production cleanup and
    scan scripts run over this test-owned work tree; build effects retain their

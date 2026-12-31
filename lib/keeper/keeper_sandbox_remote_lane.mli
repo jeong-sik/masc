@@ -237,3 +237,12 @@ val is_guest_booted :
   bool
 (** Pure in-memory query: whether the remote endpoint is booted/ready in this process.
     True for Remote_ssh, false for Docker, and reflects the booted state for Micro_vm. *)
+
+val replace_guest_of_another_build :
+  timeout_sec:float ->
+  config:Workspace.config ->
+  meta:Keeper_meta_contract.keeper_meta ->
+  (unit, string) result
+(** Called before a person reads a Keeper's files, where no turn is there to do
+    it: {!Keeper_turn_sandbox_runtime.replace_guest_of_another_build} for the
+    Keeper's guest, unless this process already booted or adopted that guest. *)

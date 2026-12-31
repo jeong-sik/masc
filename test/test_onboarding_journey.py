@@ -9,6 +9,7 @@ import pty
 import re
 from pathlib import Path
 import select
+import shlex
 import signal
 import socket
 import subprocess
@@ -1215,10 +1216,12 @@ class Journey(StepByStep):
         return declared
 
     @contextlib.contextmanager
-    def native_server(self, environment, base, port):
+    def native_server(self, environment, base, port, command=None):
         """The real server of a workspace, ready when the block begins and gone
-        when it ends. Yields its pid and what `masc restart` said."""
-        started = subprocess.run([BINARY, 'restart', '--base-path', str(base), '--port', port, '--host', '127.0.0.1'],
+        when it ends. `command` is a restart of it that names no port. Yields
+        its pid and what `masc restart` said."""
+        started = subprocess.run(command or [BINARY, 'restart', '--base-path', str(base), '--port', port,
+                                             '--host', '127.0.0.1'],
                                  env=environment, capture_output=True, text=True, timeout=180,
                                  stdin=subprocess.DEVNULL)
         named = re.search(r'^Started pid (\d+)\.', started.stdout, re.MULTILINE)
@@ -1288,6 +1291,62 @@ class Journey(StepByStep):
                 os.kill(server, 0)  # It still runs.
             # A lease file nothing holds any more is free.
             self.assertEqual(json.loads(masc('setup-server', '--port', other).stdout)['status'], 'free')
+
+    @unittest.skipUnless(BINARY, 'requires the CI-built native executable')
+    def test_native_server_starts_on_the_port_saved_before_the_installer_ran_again(self):
+        # The installer prints the commands that open the workspace. With no
+        # port chosen for this run, the server of such a command is on the port
+        # that the workspace saved.
+        definitions = (ROOT / 'scripts/install.sh').read_text().split('\nwhile [ $# -gt 0 ]; do', 1)[0]
+        with tempfile.TemporaryDirectory() as home:
+            home = str(Path(home).resolve())
+            base, new, assets = (Path(home, name) for name in ('accounts', 'new', 'assets'))
+            for folder in (base, new, assets):
+                folder.mkdir()
+            environment = {key: value for key, value in os.environ.items()
+                           if not key.startswith(('MASC_', 'AGENT_CORE_'))}
+            environment.update(HOME=home, XDG_CONFIG_HOME=home + '/config', TERM='dumb')
+            with socket.socket() as listener:
+                listener.bind(('127.0.0.1', 0))
+                port = str(listener.getsockname()[1])
+
+            def masc(*arguments):
+                return subprocess.run([BINARY, *arguments, '--base-path', str(base)], env=environment,
+                                      capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL)
+
+            def printed(workspace, *arguments, **chosen):
+                shown = subprocess.run(
+                    ['/bin/bash', '-c', definitions + '\nDEST=' + shlex.quote(BINARY)
+                     + '\nDASHBOARD_ASSETS_DIR=' + shlex.quote(str(assets))
+                     + '\nBASE_PATH=' + shlex.quote(str(workspace))
+                     + '\nprint_workspace_command ' + shlex.join(arguments) + '\n'],
+                    env=dict(environment, **chosen), capture_output=True, text=True, timeout=30,
+                    stdin=subprocess.DEVNULL)
+                self.assertEqual(shown.returncode, 0, shown.stderr)
+                return ['/bin/bash', '-c', shown.stdout]
+
+            def resolved(workspace, **chosen):
+                answer = subprocess.run(printed(workspace, 'workspace-connection', **chosen), env=environment,
+                                        capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+                self.assertEqual(answer.returncode, 0, answer.stderr)
+                return json.loads(answer.stdout)['port']
+
+            self.declare_address(base, port)
+            stored = masc('workspace-connection', '--port', port, '--save')
+            self.assertEqual(stored.returncode, 0, stored.stderr)
+            connection = base / '.masc/config/connection.toml'
+            before = connection.read_bytes()
+            with self.native_server(environment, base, port,
+                                    command=printed(base, 'restart', '--host', '127.0.0.1')) as (server, _):
+                observed = masc('setup-server', '--port', port)
+                self.assertEqual(observed.returncode, 0, observed.stderr)
+                document = json.loads(observed.stdout)
+                self.assertEqual((document['status'], document['server_pid']), ('same_workspace', server))
+            self.assertEqual(connection.read_bytes(), before)
+            # A port chosen for the run comes first, and a new workspace gets
+            # the one that masc ships.
+            self.assertEqual(resolved(base, MASC_HTTP_PORT='9876'), 9876)
+            self.assertEqual(resolved(new), 8935)
 
     @unittest.skipUnless(BINARY, 'requires the CI-built native executable')
     def test_native_purged_workspace_starts_again_as_a_new_one(self):

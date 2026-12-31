@@ -45,7 +45,8 @@
 #   MASC_VERSION   Same as --version
 #   MASC_PREFIX    Same as --prefix
 #   MASC_REPO      Override repo (default: jeong-sik/masc)
-#   MASC_HTTP_PORT Port of the workspace's server (default: 8935)
+#   MASC_HTTP_PORT Port of the workspace's server. When unset, the port saved
+#                  for the workspace, then 8935
 #   MASC_ALLOW_UNVERIFIED=1  Same as --allow-unverified
 #   MASC_RELEASE_BASE_URL  Override the release asset base URL (mirror or
 #                  air-gapped install; file:// works). Defaults to
@@ -69,7 +70,9 @@ REPO="${MASC_REPO:-jeong-sik/masc}"
 RELEASE_BASE_URL="${MASC_RELEASE_BASE_URL:-https://github.com/$REPO/releases/download}"
 VERSION="${MASC_VERSION:-}"
 PREFIX="${MASC_PREFIX:-$HOME/.local/bin}"
-MASC_HTTP_PORT="${MASC_HTTP_PORT:-8935}"
+# Passed on only when it was chosen here: --port comes before the port that the
+# workspace saved, and setup saves the one it is given.
+MASC_HTTP_PORT="${MASC_HTTP_PORT:-}"
 BASE_PATH=""
 SEED_CONFIG=1
 FORCE=0
@@ -120,7 +123,7 @@ print_workspace_command() {
   if [ "${MASC_RUNTIME_EVENTS+x}" = x ]; then
     printf ' %q' "MASC_RUNTIME_EVENTS=$MASC_RUNTIME_EVENTS"
   fi
-  printf ' %q' "$DEST" "$@" --base-path "$BASE_PATH" --port "$MASC_HTTP_PORT"
+  printf ' %q' "$DEST" "$@" --base-path "$BASE_PATH" ${MASC_HTTP_PORT:+--port "$MASC_HTTP_PORT"}
   printf '\n'
 }
 
@@ -173,7 +176,7 @@ connect_model() {
   local service="$WIZARD_PROVIDER" status=0 found called here
   if [ -z "$service" ]; then
     # A refusal is JSON as well, and says why.
-    found=$("$DEST" models found --base-path "$BASE_PATH" --port "$MASC_HTTP_PORT") || true
+    found=$("$DEST" models found --base-path "$BASE_PATH" ${MASC_HTTP_PORT:+--port "$MASC_HTTP_PORT"}) || true
     found=$(printf '%s' "$found" | python3 -I -c '
 import json, sys
 answer = json.load(sys.stdin)
@@ -193,7 +196,7 @@ print(", ".join(row["label"] for row in here) or "no login and no key")') || ret
     if [ -z "$service" ] && [ -n "$called" ]; then
       log "Keepers already call $called; connect another with --provider, or in a terminal with masc setup"
       if [ "${MASC_INSTALL_NO_PING:-}" != 1 ]; then
-        "$DEST" models check-default --base-path "$BASE_PATH" --port "$MASC_HTTP_PORT" </dev/null || return 1
+        "$DEST" models check-default --base-path "$BASE_PATH" ${MASC_HTTP_PORT:+--port "$MASC_HTTP_PORT"} </dev/null || return 1
       fi
       MODEL_STEP=connected
       return 0
@@ -203,7 +206,7 @@ print(", ".join(row["label"] for row in here) or "no login and no key")') || ret
     fi
   fi
   # An installer read from a pipe is this program's standard input.
-  "$DEST" setup --connect "$service" --base-path "$BASE_PATH" --port "$MASC_HTTP_PORT" </dev/null || status=$?
+  "$DEST" setup --connect "$service" --base-path "$BASE_PATH" ${MASC_HTTP_PORT:+--port "$MASC_HTTP_PORT"} </dev/null || status=$?
   if [ "$status" -eq "$MASC_SETUP_NO_ANSWER" ]; then
     warn "$service is connected and gave no answer yet; Keepers ask it again at their first turn"
     status=0
@@ -218,7 +221,7 @@ finish_model_step() {
     # The screens need the terminal the workspace check already borrows: an
     # installer read from a pipe leaves this child reading the pipe, and setup
     # reports a cancellation nobody asked for.
-    screens) if with_terminal_input "$DEST" setup --base-path "$BASE_PATH" --port "$MASC_HTTP_PORT" >&2; then return 0; fi ;;
+    screens) if with_terminal_input "$DEST" setup --base-path "$BASE_PATH" ${MASC_HTTP_PORT:+--port "$MASC_HTTP_PORT"} >&2; then return 0; fi ;;
     connect)
       if connect_model; then return 0; fi
       # Nobody asked this run for a model. The summary names the command that
@@ -1476,7 +1479,7 @@ if [ "$SEED_CONFIG" -eq 1 ]; then
     auto)
       if [ "${PLATFORM_SUFFIX:-}" = macos-arm64 ] && [ "${GUEST_SHIM:-0}" -eq 1 ]; then
         if command -v limactl >/dev/null 2>&1; then
-          if ! "$DEST" setup --base-path "$BASE_PATH" --port "$MASC_HTTP_PORT" --workspace-pool auto; then
+          if ! "$DEST" setup --base-path "$BASE_PATH" ${MASC_HTTP_PORT:+--port "$MASC_HTTP_PORT"} --workspace-pool auto; then
             pool_setup_failed=1
           fi
         else
@@ -1484,7 +1487,7 @@ if [ "$SEED_CONFIG" -eq 1 ]; then
         fi
       fi ;;
     firecracker|off)
-      if ! "$DEST" setup --base-path "$BASE_PATH" --port "$MASC_HTTP_PORT" --workspace-pool "$WORKSPACE_POOL"; then
+      if ! "$DEST" setup --base-path "$BASE_PATH" ${MASC_HTTP_PORT:+--port "$MASC_HTTP_PORT"} --workspace-pool "$WORKSPACE_POOL"; then
         pool_setup_failed=1
       fi ;;
   esac

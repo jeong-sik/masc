@@ -524,6 +524,30 @@ let test_explicit_base_path_execs_from_base_path () =
       check bool "exec cwd matches explicit base path" true
         (String_util.contains_substring captured ("PWD=" ^ expected_root)))
 
+(* The server reads the port saved for its workspace only when no [--port]
+   comes before it. *)
+let test_without_a_port_none_is_passed_to_the_server () =
+  with_temp_dir "start-masc-script" (fun dir ->
+      let script = Filename.concat dir "start-masc.sh" in
+      copy_script (script_path ()) script;
+      make_fake_eio_exe dir;
+      let capture = Filename.concat dir "captured-no-port.txt" in
+      let code, stdout, stderr =
+        run_script ~cwd:dir script
+          ~env:[ ("FAKE_CAPTURE_FILE", capture) ]
+          [ "--http"; "--base-path"; dir ]
+      in
+      if code <> 0 then
+        failf "start script failed (%d)\nstdout:\n%s\nstderr:\n%s" code stdout
+          stderr;
+      let arguments =
+        read_file capture |> String.split_on_char '\n'
+        |> List.filter (String.starts_with ~prefix:"ARGS=")
+      in
+      check (list string) "the server gets no port"
+        [ "ARGS=start --host=127.0.0.1 --base-path=" ^ canonical_path dir ]
+        arguments)
+
 let test_named_folder_is_served_inside_a_git_repository () =
   with_temp_dir "start-masc-script-named-folder" (fun dir ->
       let checkout = Filename.concat dir "checkout" in
@@ -965,6 +989,8 @@ let () =
             test_default_base_path_requires_explicit_base_path;
           test_case "explicit base path execs from base path" `Quick
             test_explicit_base_path_execs_from_base_path;
+          test_case "without a port none is passed to the server" `Quick
+            test_without_a_port_none_is_passed_to_the_server;
           test_case "named folder is served inside a Git repository" `Quick
             test_named_folder_is_served_inside_a_git_repository;
           test_case "stale Dune artifacts are cleaned and retried" `Quick

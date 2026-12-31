@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = (ROOT / "scripts/install.sh").read_text()
@@ -314,6 +315,57 @@ print_install_summary() {{ echo summary; }}
                                                         "--base-path", "/fixture", "--port", "9876"])
                 else:
                     self.assertEqual(resumes, [])
+
+    def test_a_port_reaches_masc_only_when_this_run_chose_one(self):
+        # --port comes before the port that the workspace saved, and setup saves
+        # the one it is given. An installer run again that named a port nobody
+        # chose moved the workspace to it.
+        tail = SCRIPT.rsplit("\nconfigure_shell_path\n", 1)[1]
+        rows = [{'service': name, 'label': name, 'source': 'OWN_LOGIN', 'account': name,
+                 'sameLoginAs': [], 'sameKeyAs': []} for name in ('claude-code', 'codex')]
+        found = {'found': rows, 'accounts': [{'name': row['account'], 'label': row['label']} for row in rows],
+                 'default': {'calls': [{'accounts': [row['account']]} for row in rows]}}
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            receipt, binary = root / 'receipt.jsonl', root / 'masc'
+            binary.write_text('#!' + sys.executable + '\n' + '''
+import json, os, sys
+with open(os.environ['COMMAND_RECEIPT'], 'a') as receipt:
+    receipt.write(json.dumps(sys.argv[1:]) + '\\n')
+if sys.argv[1:3] == ['models', 'found']:
+    print(os.environ['FOUND'])
+''')
+            binary.chmod(0o755)
+            fixture = ('\nDRY_RUN=0\nSEED_CONFIG=1\nPLATFORM_SUFFIX=macos-arm64\nGUEST_SHIM=1\n'
+                       'limactl() { :; }\nDEST=' + shlex.quote(str(binary)) + '\n')
+            for chosen in (None, '', '9876'):
+                port = ['--port', chosen] if chosen else []
+                workspace = ['--base-path', '/fixture', *port]
+                for step, provider, pool, called in (
+                    ('connect', '', 'off',
+                     [['models', 'found', *workspace], ['models', 'check-default', *workspace]]),
+                    ('connect', 'codex', 'firecracker', [['setup', '--connect', 'codex', *workspace]]),
+                    ('screens', '', 'auto', [['setup', *workspace]]),
+                ):
+                    with self.subTest(chosen=chosen, step=step, provider=provider), \
+                            patch.dict(os.environ, COMMAND_RECEIPT=str(receipt), FOUND=json.dumps(found)):
+                        receipt.unlink(missing_ok=True)
+                        os.environ.pop('MASC_HTTP_PORT', None)
+                        if chosen is not None:
+                            os.environ['MASC_HTTP_PORT'] = chosen
+                        result, _ = run_shell(
+                            fixture + 'MODEL_STEP=' + step + '\nWIZARD_PROVIDER=' + provider
+                            + '\nWORKSPACE_POOL=' + pool + '\n' + tail)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        ran = [json.loads(line) for line in receipt.read_text().splitlines()]
+                        self.assertEqual(ran, [
+                            ['carried-addon-setup', '--declared', '--base-path', '/fixture'],
+                            ['setup', *workspace, '--workspace-pool', pool], *called])
+                        printed = [shlex.split(line) for line in result.stdout.splitlines()
+                                   if line.startswith('  env ')]
+                        self.assertEqual(len(printed), 1, result.stdout)
+                        self.assertEqual(printed[0][printed[0].index(str(binary)) + 1:], [
+                            *(['setup'] if step == 'connect' else []), *workspace])
 
     def test_new_workspace_prompts_and_defaults_to_masc_under_home(self):
         with tempfile.TemporaryDirectory() as directory:

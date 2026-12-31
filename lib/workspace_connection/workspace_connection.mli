@@ -1,6 +1,15 @@
 (** Desired HTTP endpoint per workspace, never server or model readiness. *)
 type port = private int
-type error = Invalid_port | Invalid_configuration | Configuration_unavailable | Write_failed | Shipped_port_unavailable
+type error =
+  | Invalid_port
+  | Not_toml of { file : string; reason : string }
+  | Saved_port_invalid of { file : string }
+  | Configuration_unavailable of { file : string }
+  | Write_failed
+  | Shipped_port_unavailable
+(** [file] is the workspace's connection.toml. [reason] is the parser's
+    message. *)
+
 val error_message : error -> string
 val port : int -> (port, error) result
 val to_int : port -> int

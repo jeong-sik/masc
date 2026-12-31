@@ -1,10 +1,21 @@
 type port = int
-type error = Invalid_port | Invalid_configuration | Configuration_unavailable | Write_failed | Shipped_port_unavailable
+type error =
+  | Invalid_port
+  | Not_toml of { file : string; reason : string }
+  | Saved_port_invalid of { file : string }
+  | Configuration_unavailable of { file : string }
+  | Write_failed
+  | Shipped_port_unavailable
 open Result.Syntax
 let error_message = function
   | Invalid_port -> "The HTTP port must be an integer from 1 through 65535."
-  | Invalid_configuration -> "The workspace connection.toml has an invalid server.http_port. Repair it or supply --port."
-  | Configuration_unavailable -> "The workspace connection configuration could not be read safely."
+  | Not_toml { file; reason } ->
+    Printf.sprintf "%s is not valid TOML (%s). Repair it or supply --port." file (String.trim reason)
+  | Saved_port_invalid { file } ->
+    Printf.sprintf
+      "server.http_port in %s must be an integer from 1 through 65535. Repair it or supply --port." file
+  | Configuration_unavailable { file } ->
+    Printf.sprintf "The workspace connection configuration %s could not be read safely. Supply --port." file
   | Write_failed -> "The selected HTTP port could not be saved durably. Supply --port on the next connection."
   | Shipped_port_unavailable -> "This masc build ships no valid server.http_port in config/connection.toml. Supply --port or MASC_HTTP_PORT."
 let port n =
@@ -14,18 +25,19 @@ let port n =
 let to_int n = n
 let path base_path =
   Filename.concat (Filename.concat (Common.masc_dir_from_base_path ~base_path) Masc_entry.(name Config)) Common.workspace_connection_file
-let parse text =
+let parse ~file text =
   match Connection_toml.read_http_port text with
   | Ok None -> Ok None
   | Ok (Some value) -> Ok (Some (value :> int))
-  | Error () -> Error Invalid_configuration
+  | Error (Connection_toml.Not_toml reason) -> Error (Not_toml { file; reason })
+  | Error Connection_toml.Not_a_port -> Error (Saved_port_invalid { file })
 let snapshot file =
   try
     let _ = Unix.lstat file in
     Fs_compat.load_owned_regular_file_with_snapshot ~ownership_root:(Filename.dirname file) file
-    |> Result.map_error (fun _ -> Configuration_unavailable)
+    |> Result.map_error (fun _ -> Configuration_unavailable { file })
   with Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
-     | Unix.Unix_error _ -> Error Configuration_unavailable
+     | Unix.Unix_error _ -> Error (Configuration_unavailable { file })
 (* The copy of config/connection.toml embedded in the binary: the last place
    [resolve] looks, so the port a fresh workspace gets is written in TOML, not
    here. *)
@@ -34,8 +46,9 @@ let shipped () =
   | Some value -> Ok (value :> int)
   | None -> Error Shipped_port_unavailable
 let read ~base_path =
-  let* file = snapshot (path base_path) in
-  match file with None -> Ok None | Some value -> parse value.Fs_compat.content
+  let file = path base_path in
+  let* stored = snapshot file in
+  match stored with None -> Ok None | Some value -> parse ~file value.Fs_compat.content
 let resolve ~base_path ~cli ~environment =
   match cli with
   | Some value -> port value
@@ -54,13 +67,19 @@ let save ~base_path ~port =
       let contents,mode = match original with
         | None -> "",0o600
         | Some value -> value.Fs_compat.content,value.snapshot.permissions in
-      let* _ = parse contents in
+      let* _ = parse ~file contents in
       let* updated =
         Toml_line_editor.edit_table_int contents ~path:"server" ~key:"http_port" ~value:port
-        |> Result.map_error (fun (_ : Toml_line_editor.refusal) -> Invalid_configuration)
+        |> Result.map_error (function
+          | (Toml_line_editor.Unclosed _ | Toml_line_editor.Unparsable _) as refusal ->
+            Not_toml { file; reason = Toml_line_editor.refusal_message refusal }
+          | Toml_line_editor.Key_held_as_table _ -> Saved_port_invalid { file })
       in
-      let* stored = parse updated in
-      let* () = if stored = Some port then Ok () else Error Invalid_configuration in
+      (* The file on disk parsed above, so an edited copy that does not hold the
+         port is a save that failed and says nothing about that file. *)
+      let* () = match parse ~file updated with
+        | Ok (Some stored) when stored = port -> Ok ()
+        | Ok (Some _ | None) | Error _ -> Error Write_failed in
       match Fs_compat.write_file_atomic_strict_staged file ~write:(fun channel ->
         Unix.fchmod (Unix.descr_of_out_channel channel) mode; output_string channel updated) with
       | Ok () -> Ok () | Error _ -> Error Write_failed) with

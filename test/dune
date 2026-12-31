@@ -1421,6 +1421,30 @@
  (libraries alcotest masc_test_deps eio_main h2 ipaddr))
 
 (test
+ (name test_office_editor_server)
+ (modules test_office_editor_server)
+ (libraries
+  alcotest
+  base64
+  bigstringaf
+  digestif
+  eio
+  eio.mock
+  eio_main
+  httpun
+  masc.agent_core.digest
+  masc.attachment_store
+  masc.config
+  masc.fs_compat
+  masc.http_client
+  masc.office_editor
+  masc_test_deps
+  unix
+  uri
+  yojson
+  zipc))
+
+(test
  (name test_server_webhook_tunnel)
  (modules test_server_webhook_tunnel)
  (libraries

@@ -242,6 +242,30 @@ let web_search_address_setting provider =
        (Web_search_provider.label provider))
 ;;
 
+(* An unset address reads as "(none)". A refused one raises, as the web search
+   addresses above do. *)
+let office_editor_address_setting which =
+  setting
+    ~meaning:(fun text ->
+      Result.map (fun (_ : Public_base_url.t) -> ()) (Public_base_url.parse text))
+    ~effective:
+      (Reader
+         (fun () ->
+            match Office_editor_setting.address which with
+            | Ok address ->
+              display_string_option
+                (Option.map (fun (url : Public_base_url.t) -> url.text) address)
+            | Error detail -> raise (Env_config_core.Config_error detail)))
+    ~env_name:(Office_editor_setting.store_name which)
+    ~exposure:(Toml_only (Office_editor_setting.toml_key which))
+    ~value_kind:String
+    ~default:Setting_display.Unset
+    ~applies:On_save
+    ~consumers:[ "Server_routes_http_routes_office_editor"; "Server_request_authority" ]
+    ~category:Dashboard
+    (Office_editor_setting.description which)
+;;
+
 module Keeper_oauth = Env_config_runtime.Keeper_oauth
 
 let oauth_setting ?range ?meaning
@@ -2369,6 +2393,17 @@ let all =
       ~consumers:[ "Server_dashboard_http_keeper_activity_summary.handle_get" ]
       ~category:Dashboard
       "How many tool-call rows one activity summary reads for one Keeper"
+  ; office_editor_address_setting Office_editor_setting.Editor
+  ; office_editor_address_setting Office_editor_setting.Masc_for_the_editor
+  ; setting
+      ~effective:Credential_presence
+      ~env_name:Office_editor_setting.secret_name
+      ~exposure:Env_only
+      ~value_kind:String
+      ~default:Setting_display.Unset
+      ~consumers:[ "Server_routes_http_routes_office_editor" ]
+      ~category:Dashboard
+      "Secret shared with the ONLYOFFICE Docs server, which calls it JWT_SECRET (at least 32 bytes)"
   ; shipped_file_setting
       ~range:(float_range ~min:60.0 ~max:(7.0 *. Masc_time_constants.day) ())
       ~effective:

@@ -84,6 +84,7 @@ type t =
   | Microvm_shim_recovery
   | Msx
   | Music
+  | Office_edits
   | Official_clients
   | Operator
   | Packages

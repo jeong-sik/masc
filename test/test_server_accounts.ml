@@ -1059,6 +1059,29 @@ let with_base_url value f =
   install (Option.map (fun url -> Config_boot_overrides.String url) value);
   Fun.protect ~finally:(fun () -> install previous) f
 
+(* An Excel editor at [address], as a saved runtime.toml and the environment
+   name it, while [f] runs. *)
+let with_excel_editor address f =
+  let module Setting = Office_editor_setting in
+  let saved =
+    [ Setting.store_name Setting.Editor, address
+    ; Setting.store_name Setting.Masc_for_the_editor, "http://host.docker.internal:8935"
+    ]
+  in
+  let previous = List.map (fun (name, _) -> name, Config_boot_overrides.get_typed_opt name) saved in
+  let secret = Sys.getenv_opt Setting.secret_name in
+  List.iter (fun (name, value) -> Config_boot_overrides.set name value) saved;
+  Unix.putenv Setting.secret_name (String.make 32 's');
+  Fun.protect f ~finally:(fun () ->
+    List.iter
+      (function
+        | name, Some value -> Config_boot_overrides.set_typed name value
+        | name, None -> Config_boot_overrides.clear name)
+      previous;
+    match secret with
+    | Some value -> Unix.putenv Setting.secret_name value
+    | None -> Unix.unsetenv Setting.secret_name)
+
 (* A shell variable of the slot's name ([None]: absent), which no reader of the
    base URL consults. What the shell had goes back afterwards. *)
 let with_shell_base_url value f =
@@ -1327,9 +1350,10 @@ let dashboard_directives =
 ;;
 (* The page itself also lets in the sheets that carry the nonce of its
    answer: those of an artifact preview, a srcdoc under the page's policy. *)
-let dashboard_page_directives port =
+let dashboard_page_directives ?editor port =
   let frame =
-    Printf.sprintf "frame-src http://127.0.0.1:%d/dashboard/page-frame" port
+    Printf.sprintf "frame-src http://127.0.0.1:%d/dashboard/page-frame%s" port
+      (Option.fold ~none:"" ~some:(fun address -> " " ^ address) editor)
   in
   List.map
     (function
@@ -1712,6 +1736,22 @@ let test_serves_its_table_alone () =
             "the strict zero-inline-script CSP of the dashboard, with a style nonce"
             (dashboard_page_directives port)
             (directives policy);
+          (let framed address =
+             with_excel_editor address (fun () ->
+               let (_ : int), headers, (_ : string) =
+                 exchange ~net ~port ~meth:"GET" Dashboard_link.root
+               in
+               directives (Option.value ~default:"" (header "content-security-policy" headers)))
+           in
+           let editor = "http://office.localhost:8080" in
+           Alcotest.(check (list string))
+             "the dashboard may also frame the Excel editor that is set up"
+             (dashboard_page_directives ~editor port)
+             (framed editor);
+           Alcotest.(check (list string))
+             "but not one that would receive the dashboard's cookies"
+             (dashboard_page_directives port)
+             (framed "http://127.0.0.1:8080"));
           (let route = "/dashboard/page-frame" in
            let status, headers, document = exchange ~net ~port ~meth:"GET" route in
            Alcotest.(check int) "isolated page frame" 200 status;

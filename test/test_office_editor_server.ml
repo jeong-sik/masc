@@ -1,0 +1,485 @@
+module Routes = Server_routes_http_routes_office_editor
+module Saves = Masc.Office_edit_saves
+module Ingress = Server_http_ingress
+module Setting = Office_editor_setting
+
+let edit : Office_editor.edit =
+  { document = Agent_core_sha256.digest_string "a workbook"
+  ; key = "key-1"
+  ; title = "예산.xlsx"
+  ; editor_name = "Member"
+  }
+;;
+
+let described = function
+  | Routes.Not_set_up -> "not set up"
+  | Routes.Connected { editor; masc; _ } -> editor.text ^ " calls " ^ masc.text
+  | Routes.Misconfigured detail -> "misconfigured: " ^ detail
+;;
+
+(* The secret is an environment variable, the addresses are of runtime.toml. *)
+let connection_with ?secret addresses =
+  Masc_test_deps.with_process_env Setting.secret_name secret (fun () ->
+    Masc_test_deps.with_file_owned_values
+      (List.map (fun (which, text) -> Setting.store_name which, text) addresses)
+      (fun () -> described (Routes.connection ())))
+;;
+
+let an_editor_needs_both_addresses_and_a_secret () =
+  let same = Alcotest.(check string) in
+  let secret = String.make 32 's' in
+  let editor = Setting.Editor, "http://office.localhost:8080" in
+  let masc = Setting.Masc_for_the_editor, "http://host.docker.internal:8935/" in
+  same "nothing set" "not set up" (connection_with []);
+  same "no editor" "not set up" (connection_with ~secret [ masc ]);
+  same
+    "all three"
+    "http://office.localhost:8080 calls http://host.docker.internal:8935"
+    (connection_with ~secret [ editor; masc ]);
+  let misconfigured name addresses secret =
+    Alcotest.(check bool)
+      name
+      true
+      (String.starts_with ~prefix:"misconfigured: " (connection_with ?secret addresses))
+  in
+  misconfigured "no address of masc" [ editor ] (Some secret);
+  misconfigured "no secret" [ editor; masc ] None;
+  misconfigured "a short secret" [ editor; masc ] (Some "short");
+  misconfigured
+    "an address with a path"
+    [ Setting.Editor, "http://office.localhost:8080/web-apps"; masc ]
+    (Some secret)
+;;
+
+let the_editors_host_reaches_two_addresses () =
+  let allows meth target =
+    Ingress.is_office_editor_allowed_request (Httpun.Request.create meth target)
+  in
+  let documents = Office_editor.documents_prefix ^ "abc.DEF-1_2" in
+  let saves = Office_editor.saves_prefix ^ "abc.DEF-1_2" in
+  let check = Alcotest.(check bool) in
+  check "it reads a document" true (allows `GET documents);
+  check "it reports a save" true (allows `POST saves);
+  List.iter
+    (fun (meth, target) ->
+       check (Httpun.Method.to_string meth ^ " " ^ target) false (allows meth target))
+    [ `GET, "/"
+    ; `GET, "/dashboard"
+    ; `POST, "/mcp"
+    ; `POST, "/api/v1/office-editor/edits/" ^ String.make 64 'a'
+    ; `GET, "/api/v1/office-editor"
+    ; `GET, saves
+    ; `POST, documents
+    ; `GET, documents ^ "?download=1"
+    ; `GET, documents ^ "/more"
+    ; `GET, documents ^ "%2e"
+    ; `GET, Office_editor.documents_prefix
+    ]
+;;
+
+let with_base f =
+  let base = Filename.temp_dir "office-edits-" "" |> Unix.realpath in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () -> f base)
+;;
+
+let ok = function
+  | Ok value -> value
+  | Error detail -> Alcotest.fail detail
+;;
+
+let shown ({ being_edited; saves } : Saves.t) =
+  let save ({ edited_at; still_open; outcome } : Saves.save) =
+    Printf.sprintf
+      "%s of %.0f%s"
+      (match outcome with
+       | Saves.Saved _ -> "a copy"
+       | Saves.Failed _ -> "a failure"
+       | Saves.Unchanged -> "the original")
+      edited_at
+      (if still_open then "" else " from closing")
+  in
+  (if being_edited then "being edited" else "closed") :: List.map save saves
+;;
+
+let recorded ~base_path ~edit = shown (ok (Saves.read ~base_path ~edit))
+let same = Alcotest.(check (list string))
+let copy = Saves.Saved (Agent_core_sha256.digest_string "the edited workbook")
+
+(* Each event with the time masc heard of it, in the order masc wrote it. *)
+let after events =
+  with_base (fun base_path ->
+    List.iter
+      (fun (heard_at, event) -> ok (Saves.append ~base_path ~edit ~heard_at event))
+      events;
+    same "another edit has its own" [ "closed" ] (recorded ~base_path ~edit:{ edit with key = "key-2" });
+    recorded ~base_path ~edit)
+;;
+
+let file ?(still_open = true) edited_at outcome = Saves.File { edited_at; still_open; outcome }
+
+let the_newest_save_is_the_one_edited_last () =
+  same "nothing heard yet" [ "closed" ] (after []);
+  same
+    "the closing file arrived before a larger one saved earlier"
+    [ "closed"; "a copy of 5"; "a copy of 9 from closing" ]
+    (after [ 1., Saves.Opened; 4., file ~still_open:false 9. copy; 3., file 5. copy ]);
+  same
+    "saving again after a failure changes nothing in the file"
+    [ "being edited"; "a failure of 5"; "a copy of 5" ]
+    (after [ 1., Saves.Opened; 6., file 5. (Saves.Failed "no file"); 7., file 5. copy ])
+;;
+
+let an_edit_opens_again () =
+  same
+    "the connection was lost before anything was typed"
+    [ "being edited"; "a copy of 5" ]
+    (after [ 1., Saves.Opened; 2., Saves.Closed; 3., Saves.Opened; 6., file 5. copy ]);
+  same
+    "it opened again while masc fetched the closing file"
+    [ "being edited"; "a copy of 5 from closing" ]
+    (after [ 1., Saves.Opened; 7., Saves.Opened; 6., file ~still_open:false 5. copy ])
+;;
+
+(* A workbook as small as the attachment store takes, told apart by [note]. *)
+let workbook note =
+  let member archive (path, text) =
+    let file = Result.get_ok (Zipc.File.stored_of_binary_string text) in
+    Zipc.add (Result.get_ok (Zipc.Member.make ~path (Zipc.Member.File file))) archive
+  in
+  [ ( "_rels/.rels"
+    , {|<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>|}
+    )
+  ; ( "[Content_Types].xml"
+    , {|<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/></Types>|}
+    )
+  ; "xl/workbook.xml", "<root>" ^ note ^ "</root>"
+  ]
+  |> List.fold_left member Zipc.empty
+  |> Zipc.to_binary_string
+  |> Result.get_ok
+;;
+
+(* An editor's server that hands over [body] at any address. *)
+let with_editor ?clock ~on_request env (status, body) use =
+  Eio.Switch.run (fun sw ->
+    let net = Eio.Stdenv.net env in
+    let socket =
+      Eio.Net.listen net ~sw ~backlog:4 ~reuse_addr:true (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
+    in
+    let port =
+      match Eio.Net.listening_addr socket with
+      | `Tcp (_, port) -> port
+      | `Unix _ -> Alcotest.fail "the editor listens on TCP"
+    in
+    let answer flow _ =
+      let request = Eio.Buf_read.of_flow ~max_size:65_536 flow in
+      let rec skip_headers () =
+        if not (String.equal (Eio.Buf_read.line request) "") then skip_headers ()
+      in
+      (* masc's client first opens a connection only to see that it can. *)
+      if not (Eio.Buf_read.at_end_of_input request)
+      then (
+        skip_headers ();
+        on_request ();
+        Eio.Flow.copy_string
+          (Printf.sprintf
+             "HTTP/1.1 %d Answer\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
+             status
+             (String.length body)
+             body)
+          flow)
+    in
+    Eio.Fiber.fork_daemon ~sw (fun () ->
+      Eio.Net.run_server socket answer ~on_error:(fun error ->
+        Alcotest.fail (Printexc.to_string error)));
+    Eio_context.with_test_env
+      ~sw
+      ~net
+      ~clock:(Option.value clock ~default:(Eio.Stdenv.clock env))
+      ~mono_clock:(Eio.Stdenv.mono_clock env)
+      (fun () ->
+        Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
+          use (Printf.sprintf "http://127.0.0.1:%d" port))))
+;;
+
+(* A request as it comes to a running server: admitted by its Host, then given
+   to the table. *)
+let dispatch table ~meth ~target ~authorization =
+  let written = Buffer.create 256 in
+  let trust_policy =
+    Result.get_ok
+      (Server_request_authority.make_trust_policy
+         ~bind_host:"127.0.0.1"
+         ~bind_port:8935
+         ~https_port:None
+         ~explicit_base_url:None)
+  in
+  let connection =
+    Httpun.Server_connection.create (fun reqd ->
+      Ingress.serve_table
+        ~table
+        ~client_addr:(`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
+        (Server_request_authority.classify_http1_request ~trust_policy (Httpun.Reqd.request reqd))
+        (Masc.Http_reqd.of_httpun reqd))
+  in
+  let text =
+    Printf.sprintf
+      "%s %s HTTP/1.1\r\nHost: masc.internal:8935\r\nAuthorization: %s\r\nContent-Length: 0\r\n\r\n"
+      meth
+      target
+      authorization
+  in
+  let length = String.length text in
+  let input = Bigstringaf.of_string ~off:0 ~len:length text in
+  let (_ : int) = Httpun.Server_connection.read_eof connection input ~off:0 ~len:length in
+  let rec flush () =
+    match Httpun.Server_connection.next_write_operation connection with
+    | `Write parts ->
+      let count =
+        List.fold_left
+          (fun count (part : Bigstringaf.t Httpun.IOVec.t) ->
+             Buffer.add_string
+               written
+               (Bigstringaf.substring part.buffer ~off:part.off ~len:part.len);
+             count + part.len)
+          0
+          parts
+      in
+      Httpun.Server_connection.report_write_result connection (`Ok count);
+      flush ()
+    | `Yield | `Close _ -> ()
+  in
+  flush ();
+  match String.split_on_char ' ' (Buffer.contents written) with
+  | _ :: status :: _ -> int_of_string status, Buffer.contents written
+  | _ -> Alcotest.fail "masc wrote no answer"
+;;
+
+let key = String.make 32 's'
+
+(* The way the editor's server signs, without the module under test. *)
+let signed payload =
+  let encoded = Base64.encode_string ~pad:false ~alphabet:Base64.uri_safe_alphabet in
+  let text =
+    encoded {|{"alg":"HS256","typ":"JWT"}|}
+    ^ "."
+    ^ encoded (Yojson.Safe.to_string (`Assoc [ "payload", `Assoc payload ]))
+  in
+  "Bearer " ^ text ^ "." ^ encoded Digestif.SHA256.(to_raw_string (hmac_string ~key text))
+;;
+
+let masc = "http://masc.internal:8935"
+let original = workbook "original"
+
+(* One edit of [original], and an editor that answers with [answer] when masc
+   comes for the saved file. *)
+let with_edit ?clock ?(on_request = fun () -> ()) env answer use =
+  with_base (fun base_path ->
+    Fs_compat.set_fs (Eio.Stdenv.fs env);
+    Server_auth.publish_server_state (Masc.Mcp_server.For_testing.create_state ~base_path);
+    Fun.protect
+      ~finally:(fun () ->
+        Server_auth.clear_server_state ();
+        Fs_compat.clear_fs ())
+      (fun () ->
+         with_editor ?clock ~on_request env answer (fun editor ->
+           Masc_test_deps.with_process_env Setting.secret_name (Some key) (fun () ->
+             Masc_test_deps.with_file_owned_values
+               [ Setting.store_name Setting.Editor, editor
+               ; Setting.store_name Setting.Masc_for_the_editor, masc
+               ]
+               (fun () ->
+                  let store = Attachment_store.create ~base_path in
+                  match
+                    Attachment_store.put
+                      ~filename:edit.title
+                      ~origin:Attachment_store.User_upload
+                      ~created_by:"Member"
+                      ~retention:Attachment_store.Durable
+                      store
+                      ~bytes:original
+                  with
+                  | Error error -> Alcotest.fail (Attachment_store.put_error_to_string error)
+                  | Ok (meta : Attachment_store.meta) ->
+                    let edit = { edit with document = meta.sha256 } in
+                    let secret = Option.get (Office_editor.Secret.of_string key) in
+                    let ticket = Office_editor.ticket ~secret edit in
+                    let table = Server_account_table.make ~seen:ignore Routes.add_routes in
+                    use ~base_path ~store ~edit ~ticket ~table)))))
+;;
+
+let report_a_save ~table ~ticket ~editing status =
+  dispatch
+    table
+    ~meth:"POST"
+    ~target:(Office_editor.saves_prefix ^ ticket)
+    ~authorization:
+      (signed
+         [ "key", `String editing.Office_editor.key
+         ; "status", `Int status
+         ; "url", `String "http://127.0.0.1:1/cache/output.xlsx"
+         ; "lastsave", `String "1970-01-01T00:01:00.000Z"
+         ])
+  |> fst
+;;
+
+let the_editor_reads_the_workbook env () =
+  with_edit env (200, "") (fun ~base_path:_ ~store:_ ~edit:_ ~ticket ~table ->
+    let target = Office_editor.documents_prefix ^ ticket in
+    let status, answer =
+      dispatch table ~meth:"GET" ~target ~authorization:(signed [ "url", `String (masc ^ target) ])
+    in
+    Alcotest.(check int) "read" 200 status;
+    Alcotest.(check bool) "the same bytes" true (String.ends_with ~suffix:original answer);
+    Alcotest.(check int)
+      "without the editor's signature"
+      403
+      (fst (dispatch table ~meth:"GET" ~target ~authorization:"Bearer none"));
+    Alcotest.(check int)
+      "its host reaches nothing else"
+      403
+      (fst (dispatch table ~meth:"GET" ~target:"/api/v1/office-editor" ~authorization:"Bearer none")))
+;;
+
+let a_save_becomes_a_new_attachment env () =
+  let edited = workbook "edited" in
+  with_edit env (200, edited) (fun ~base_path ~store ~edit ~ticket ~table ->
+    Alcotest.(check int) "heard" 200 (report_a_save ~table ~ticket ~editing:edit 6);
+    match (ok (Saves.read ~base_path ~edit)).saves with
+    | [ { still_open = true; outcome = Saves.Saved copy; edited_at = _ } ] ->
+      let bytes sha256 = Result.get_ok (Attachment_store.get_bytes_by_sha256 store ~sha256) in
+      Alcotest.(check (option string)) "the copy" (Some edited) (bytes copy);
+      Alcotest.(check (option string)) "the original" (Some original) (bytes edit.document)
+    | _ -> Alcotest.fail "one save of an editor that stays open")
+;;
+
+let a_save_of_the_original_is_no_copy env () =
+  with_edit env (200, original) (fun ~base_path ~store:_ ~edit ~ticket ~table ->
+    Alcotest.(check int) "heard" 200 (report_a_save ~table ~ticket ~editing:edit 2);
+    same "no copy" [ "closed"; "the original of 60 from closing" ] (recorded ~base_path ~edit))
+;;
+
+let a_file_opens_when_its_copy_has_no_new_readers env () =
+  with_edit env (200, "") (fun ~base_path:_ ~store ~edit:_ ~ticket:_ ~table:_ ->
+    let opens name expected ~retention ~filename bytes =
+      match
+        Attachment_store.put
+          ~filename
+          ~origin:Attachment_store.User_upload
+          ~created_by:"Member"
+          ~retention
+          store
+          ~bytes
+      with
+      | Error error -> Alcotest.fail (Attachment_store.put_error_to_string error)
+      | Ok meta ->
+        Alcotest.(check int)
+          name
+          expected
+          (match Routes.opens_for_editing meta with
+           | Ok () -> 200
+           | Error (status, (_ : string)) -> Httpun.Status.to_code status)
+    in
+    let few = Attachment_store.Ephemeral { keeper = "writer" } in
+    opens "a workbook a few members read" 403 ~retention:few ~filename:"few.xlsx" (workbook "few");
+    opens
+      "the same workbook once it was uploaded for all"
+      200
+      ~retention:Attachment_store.Durable
+      ~filename:"few.xlsx"
+      (workbook "few");
+    opens
+      "a file that is no workbook"
+      415
+      ~retention:Attachment_store.Durable
+      ~filename:"notes.txt"
+      "notes")
+;;
+
+let a_file_that_did_not_come_is_asked_for_again env () =
+  let requests = ref 0 in
+  with_edit ~on_request:(fun () -> incr requests) env (500, "")
+    (fun ~base_path ~store:_ ~edit ~ticket ~table ->
+    Alcotest.(check int)
+      "a server error, so the editor sends it again"
+      503
+      (report_a_save ~table ~ticket ~editing:edit 2);
+    Alcotest.(check bool) "the mock editor received the download" true (!requests > 0);
+    same "on record" [ "closed"; "a failure of 60 from closing" ] (recorded ~base_path ~edit))
+;;
+
+let an_editor_that_never_answers_is_given_up env () =
+  let clock = Eio_mock.Clock.make () in
+  let on_request () =
+    Eio_mock.Clock.set_time clock Masc_http_client.default_request_timeout_sec;
+    Eio.Fiber.await_cancel ()
+  in
+  with_edit
+    ~clock:(clock :> float Eio.Time.clock_ty Eio.Resource.t)
+    ~on_request
+    env
+    (200, workbook "edited")
+    (fun ~base_path ~store:_ ~edit ~ticket ~table ->
+       Alcotest.(check int)
+         "a server error, so the editor sends it again"
+         503
+         (report_a_save ~table ~ticket ~editing:edit 2);
+       same "on record" [ "closed"; "a failure of 60 from closing" ] (recorded ~base_path ~edit))
+;;
+
+(* What the editor's server sends when a connection is lost and comes back
+   before anything is typed, and when it can write the file only the second
+   time. *)
+let an_edit_goes_on_after_a_lost_connection env () =
+  with_edit env (200, workbook "edited") (fun ~base_path ~store:_ ~edit ~ticket ~table ->
+    let report status =
+      Alcotest.(check int)
+        (Printf.sprintf "status %d is heard" status)
+        200
+        (report_a_save ~table ~ticket ~editing:edit status)
+    in
+    List.iter report [ 1; 4 ];
+    same "nobody is there" [ "closed" ] (recorded ~base_path ~edit);
+    List.iter report [ 1; 7; 6 ];
+    same
+      "back, and saved at the second try"
+      [ "being edited"; "a failure of 60"; "a copy of 60" ]
+      (recorded ~base_path ~edit))
+;;
+
+let () =
+  Eio_main.run (fun env ->
+    let case name run = Alcotest.test_case name `Quick run in
+    Alcotest.run
+      "office_editor_server"
+      [ ( "settings"
+        , [ case
+              "an editor needs both addresses and a secret"
+              an_editor_needs_both_addresses_and_a_secret
+          ] )
+      ; ( "ingress"
+        , [ case "the editor's host reaches two addresses" the_editors_host_reaches_two_addresses ]
+        )
+      ; ( "saves"
+        , [ case "the newest save is the one edited last" the_newest_save_is_the_one_edited_last
+          ; case "an edit opens again" an_edit_opens_again
+          ] )
+      ; ( "routes"
+        , [ case "the editor reads the workbook" (the_editor_reads_the_workbook env)
+          ; case "a save becomes a new attachment" (a_save_becomes_a_new_attachment env)
+          ; case "a save of the original is no copy" (a_save_of_the_original_is_no_copy env)
+          ; case
+              "a file opens when its copy has no new readers"
+              (a_file_opens_when_its_copy_has_no_new_readers env)
+          ; case
+              "a file that did not come is asked for again"
+              (a_file_that_did_not_come_is_asked_for_again env)
+          ; case
+              "an editor that never answers is given up"
+              (an_editor_that_never_answers_is_given_up env)
+          ; case
+              "an edit goes on after a lost connection"
+              (an_edit_goes_on_after_a_lost_connection env)
+          ] )
+      ])
+;;

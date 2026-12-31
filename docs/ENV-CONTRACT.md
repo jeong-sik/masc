@@ -279,6 +279,21 @@ Representative code paths:
 - [`env_config_runtime.ml`](../lib/config/env_config_runtime.ml)
 - [`keeper_runtime_config.ml`](../lib/keeper_runtime/keeper_runtime_config.ml)
 
+### 5. The Excel editor (`request_dynamic` addresses, `boot_static` secret)
+
+masc ships no spreadsheet editor. With an ONLYOFFICE Docs server at another host
+name, a member can edit an `.xlsx` attachment; with nothing set, a workbook is
+only shown.
+
+| Key or variable | Default | Effect |
+| --- | --- | --- |
+| `[dashboard] office_editor_url` | `(none)` | Where a browser, and masc, reach the editor. Its host name has to differ from the dashboard's: a browser sends the login cookie to every port of a host. A dashboard that is already open may frame the editor after a reload. |
+| `[dashboard] office_editor_masc_url` | `(none)` | Where the editor's server reaches masc, `http://host.docker.internal:8935` from a container on the same Mac. That host is let in for the file of one edit and for the news of its saves, and for nothing else. |
+| `MASC_OFFICE_EDITOR_SECRET` | `(none)` | Env-only credential of at least 32 bytes, the editor's `JWT_SECRET`. After a change, an edit that is still open can no longer be saved: close them first. |
+
+A build without these two keys refuses a `runtime.toml` that has them. Take them
+out before going back to an earlier build.
+
 ## Rules for New Environment Variables
 
 1. New env vars default to `boot_static`.

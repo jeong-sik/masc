@@ -52,6 +52,11 @@ val serve_table
     405 or the 404 of the router, [OPTIONS] included. It takes the table and
     {!serve} takes a router, so neither is handed the routes of the other.
 
+    The Excel editor's host ({!Server_request_authority.Office_editor_host})
+    reaches here what {!is_office_editor_allowed_request} allows, under a limit
+    of its own. A webhook tunnel's host reaches nothing here: it has
+    {!webhook_http1_handler}.
+
     A handler exception is answered as by {!serve}. Both entries use the same
     request-owner relay when the connection runs on the HTTP serving domain. *)
 
@@ -69,6 +74,12 @@ val is_webhook_tunnel_allowed_request : Httpun.Request.t -> bool
     [POST /api/v1/lane-webhooks/<installation>/<binding>] with no query string,
     no fragment, and two non-empty, traversal-free path segments. Every other
     method or path is refused with [403 webhook_tunnel_scope_refused]. *)
+
+val is_office_editor_allowed_request : Httpun.Request.t -> bool
+(** Whether a request admitted via {!Server_request_authority.Office_editor_host}
+    is one the ONLYOFFICE server makes: [GET] of a document or [POST] of a save,
+    each by a ticket and nothing after it. Every other method or path is refused
+    with [403 office_editor_scope_refused]. *)
 
 val respond_request_authority_bad_request
   :  error_code:string

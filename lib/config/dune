@@ -33,6 +33,7 @@
   http_origin
   masc_time_constants
   nickname_words
+  office_editor_setting
   playground_paths
   public_base_url
   setting_display

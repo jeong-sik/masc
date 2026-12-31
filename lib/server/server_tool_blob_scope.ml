@@ -248,6 +248,7 @@ let classify entry =
      is compared with it by packing its own snapshot again. *)
   | Keeper_check_runs -> no_reference name
   | Artifact_drafts -> no_reference name
+  | Office_edits -> no_reference name
   | Artifacts -> no_reference name
   | Audio -> no_reference name
   | Voice_config -> no_reference name

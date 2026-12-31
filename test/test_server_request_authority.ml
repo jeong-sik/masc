@@ -988,6 +988,32 @@ let test_admitted_cors_headers_reject_foreign_origin () =
            (deps.cors_headers (deps.get_origin foreign_req))))
 ;;
 
+(* The editor's server calls masc by a name masc does not listen on. *)
+let test_office_editor_host_admission () =
+  let setting = Office_editor_setting.store_name in
+  let host = "host.docker.internal:8935" in
+  let with_settings editor f =
+    Masc_test_deps.with_file_owned_values
+      ((setting Office_editor_setting.Masc_for_the_editor, "http://" ^ host) :: editor)
+      f
+  in
+  untrusted_http1 ~policy:loopback_policy host;
+  with_settings [] (fun () -> untrusted_http1 ~policy:loopback_policy host);
+  with_settings
+    [ setting Office_editor_setting.Editor, "http://office.localhost:8080" ]
+    (fun () ->
+       let admitted = admitted_http1 ~policy:loopback_policy [ "host", host ] in
+       check_trust "the editor's server" Authority.Office_editor_host admitted;
+       check bool "no link is built on it" false
+         (Authority.names_this_server (Authority.trust_class admitted));
+       untrusted_http1 ~policy:loopback_policy "host.docker.internal:8936";
+       untrusted_http1 ~policy:loopback_policy "office.localhost:8080";
+       check_trust
+         "masc's own address stays its own"
+         Authority.Configured_bind
+         (admitted_http1 ~policy:loopback_policy [ "host", "127.0.0.1:8935" ]))
+;;
+
 let test_webhook_tunnel_host_admission_and_revocation () =
   Fun.protect ~finally:Authority.clear_webhook_tunnel_origin (fun () ->
     Authority.clear_webhook_tunnel_origin ();
@@ -1182,6 +1208,8 @@ let () =
             `Quick
             test_ipv6_listener_base_url_is_its_own_trusted_identity
         ] )
+    ; ( "Excel editor host"
+      , [ test_case "admitted while the editor is set up" `Quick test_office_editor_host_admission ] )
     ; ( "webhook tunnel host"
       , [ test_case
             "scoped tunnel origin admission and revocation"

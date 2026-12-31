@@ -690,6 +690,14 @@ activity_summary_rows = 2000
 # from 60 to 604800. The dashboard's settings can change it while the server
 # runs.
 agent_stuck_threshold_sec = 900.0
+# An ONLYOFFICE Docs server that opens Excel files for editing. masc ships and
+# runs none, so both addresses are unset and Excel files are only shown. Use a
+# host name other than the dashboard's: a browser sends the dashboard's cookies
+# to every port of its host. The server and masc share one secret of at least 32
+# bytes, MASC_OFFICE_EDITOR_SECRET here and JWT_SECRET there.
+# office_editor_url = "https://office.example.com"
+# Where that server reaches masc, seldom the address a browser uses.
+# office_editor_masc_url = "http://host.docker.internal:8935"
 
 [web_search]
 # Use an HTTP(S) base with an optional port and path prefix. Omit queries and

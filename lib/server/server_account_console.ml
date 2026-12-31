@@ -33,17 +33,23 @@ let policy = policy_with_style_src "'self'"
    those sheets ([prepareArtifactHtmlPreview]); a [<style>] that reaches the
    dashboard itself carries none and stays refused.
 
-   For the one child URL the dashboard needs, use the authority accepted by
-   ingress, never an unparsed header. Without it, keep default-src 'none'. *)
+   The dashboard frames two things: its page frame, under the authority
+   accepted by ingress, never an unparsed header, and the Excel editor while
+   members can open it. Without the authority, keep default-src 'none'. *)
 let page_policy nonce =
   let policy = policy_with_style_src ("'self' " ^ Csp_nonce.source nonce) in
   let module A = Server_request_authority in
   match A.current () with
   | None -> policy
   | Some authority ->
-    Printf.sprintf "%s; frame-src %s://%s%s"
+    let editor =
+      match Server_routes_http_routes_office_editor.editor_for_dashboard () with
+      | Some { Public_base_url.text; origin = _ } -> " " ^ text
+      | None -> ""
+    in
+    Printf.sprintf "%s; frame-src %s://%s%s%s"
       policy (A.scheme_to_string (A.scheme authority)) (A.rendered authority)
-      Server_page_frame.path
+      Server_page_frame.path editor
 ;;
 
 let head_end = "</head>"

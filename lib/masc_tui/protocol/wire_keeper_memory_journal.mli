@@ -86,12 +86,18 @@ type keeper_memory_journal = {
   activity : journal_activity;
 }
 
+type memory_journal_read =
+  | Memory_journal_ready of keeper_memory_journal
+  | Memory_journal_read_error of string
+
 val decode_keeper_memory_journal :
   ?limit:int ->
   ?expect_activity:bool ->
   Yojson.Safe.t ->
-  (keeper_memory_journal, string) result
+  (memory_journal_read, string) result
 (** Decodes the GraphQL [Query.keeperMemoryJournal] answer. A malformed journal
-    fails the read. A server-reported unreadable log line remains visible
-    alongside the committed entries in the same page. The separately read
-    activity stream can fail without hiding those entries. *)
+    fails the read. A server-reported [KeeperMemoryJournalReadError] is returned
+    as [Memory_journal_read_error] so the executor maps it to a retryable HTTP
+    500 error. A server-reported unreadable log line remains visible alongside
+    the committed entries in the same page. The separately read activity stream
+    can fail without hiding those entries. *)

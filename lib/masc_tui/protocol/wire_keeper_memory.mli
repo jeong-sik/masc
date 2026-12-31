@@ -174,5 +174,9 @@ val decode_memory_activity_from_graphql :
   Keeper_memory_journal_graphql_t.memory_activity ->
   (keeper_memory_activity, string) result
 
+type memory_activity_read =
+  | Memory_activity_ready of keeper_memory_activity
+  | Memory_activity_read_error of string
+
 val decode_keeper_memory_activity :
-  ?limit:int -> Yojson.Safe.t -> (keeper_memory_activity, string) result
+  ?limit:int -> Yojson.Safe.t -> (memory_activity_read, string) result

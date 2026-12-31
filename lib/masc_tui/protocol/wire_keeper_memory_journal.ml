@@ -325,6 +325,10 @@ let decode_activity_section ~keeper ~limit ~returned ~undecodable_lines
           | Ok activity -> Activity_read activity
           | Error reason -> Activity_unreadable reason))
 
+type memory_journal_read =
+  | Memory_journal_ready of keeper_memory_journal
+  | Memory_journal_read_error of string
+
 let decode_keeper_memory_journal ?(limit = 50) ?(expect_activity = false) json =
   let* normalized = Planning_graphql_normalize.extract_normalized_data json in
   let scrubbed_data, raw_activity = extract_snapshot_activity normalized in
@@ -342,7 +346,7 @@ let decode_keeper_memory_journal ?(limit = 50) ?(expect_activity = false) json =
   match root.keeper_memory_journal with
   | Keeper_memory_journal_graphql_t.KeeperMemoryJournalReadError
       { keeper = _; read_error } ->
-      Error ("journal read failed: " ^ read_error)
+      Ok (Memory_journal_read_error read_error)
   | Keeper_memory_journal_graphql_t.KeeperMemoryJournalSnapshot snap ->
       let* keeper = required_text ~what:"keeperMemoryJournal keeper" snap.keeper in
       let* returned =
@@ -379,4 +383,6 @@ let decode_keeper_memory_journal ?(limit = 50) ?(expect_activity = false) json =
         decode_activity_section ~keeper ~limit ~returned ~undecodable_lines
           ~expect_activity raw_activity
       in
-      Ok { keeper; returned; undecodable_lines; entries; activity }
+      Ok
+        (Memory_journal_ready
+           { keeper; returned; undecodable_lines; entries; activity })

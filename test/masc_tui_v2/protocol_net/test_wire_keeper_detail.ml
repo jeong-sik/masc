@@ -375,8 +375,13 @@ let test_keeper_memory_facts_and_activity_decoders () =
         |}
   in
   let act =
-    expect_ok "memory activity 8 kinds"
-      (Wire_keeper_memory.decode_keeper_memory_activity act_json)
+    match
+      expect_ok "memory activity 8 kinds"
+        (Wire_keeper_memory.decode_keeper_memory_activity act_json)
+    with
+    | Wire_keeper_memory.Memory_activity_ready act -> act
+    | Wire_keeper_memory.Memory_activity_read_error err ->
+        Alcotest.fail ("unexpected activity read error: " ^ err)
   in
   Alcotest.(check int) "8 events decoded" 8 (List.length act.events);
   Alcotest.(check int) "journal_lines" 8 act.journal_lines;
@@ -447,12 +452,11 @@ let test_keeper_memory_facts_and_activity_decoders () =
           (parse_json
              {|{"data":{"keeperMemoryJournal":{"__typename":"KeeperMemoryJournalSnapshot","keeper":"alpha","returned":0,"undecodableLines":0,"activity":null}}}|}))
       : string);
-  ignore
-    (expect_err "reject KeeperMemoryJournalReadError union member"
-       (Wire_keeper_memory.decode_keeper_memory_activity
-          (parse_json
-             {|{"data":{"keeperMemoryJournal":{"__typename":"KeeperMemoryJournalReadError","keeper":"alpha","readError":"disk unreadable"}}}|}))
-      : string);
+  Alcotest.(check bool) "KeeperMemoryJournalReadError decodes as typed read error" true
+    (Wire_keeper_memory.decode_keeper_memory_activity
+       (parse_json
+          {|{"data":{"keeperMemoryJournal":{"__typename":"KeeperMemoryJournalReadError","keeper":"alpha","readError":"disk unreadable"}}}|})
+     = Ok (Wire_keeper_memory.Memory_activity_read_error "disk unreadable"));
   ignore
     (expect_err "reject GraphQL error envelope"
        (Wire_keeper_memory.decode_keeper_memory_activity

@@ -1285,7 +1285,10 @@ let test_journal_outcomes () =
   Alcotest.(check bool) "memory-journal path uses GraphQL" true
     (String.starts_with ~prefix:"/graphql?query=" journal_path);
   let decode ?(expect_activity = false) json =
-    decode_keeper_memory_journal ~expect_activity json
+    match decode_keeper_memory_journal ~expect_activity json with
+    | Ok (Memory_journal_ready j) -> Ok j
+    | Ok (Memory_journal_read_error e) -> Error ("unexpected read error: " ^ e)
+    | Error _ as err -> err
   in
   let fact = parse_json {|{"memoryId":"m-1","category":"fact"}|} in
   let previous = parse_json {|{"memoryId":"m-0","category":"fact"}|} in
@@ -1381,10 +1384,12 @@ let test_journal_outcomes () =
   reject "missing error"
     (page ~errors:1
        [ parse_json {|{"__typename":"KeeperMemoryJournalUndecodableEntry","structuralId":"j-1"}|} ]);
-  reject "read error union member"
-    (wrap
-       (parse_json
-          {|{"__typename":"KeeperMemoryJournalReadError","keeper":"alpha","readError":"unavailable"}|}));
+  Alcotest.(check bool) "read error union member decodes as typed read error" true
+    (decode_keeper_memory_journal
+       (wrap
+          (parse_json
+             {|{"__typename":"KeeperMemoryJournalReadError","keeper":"alpha","readError":"unavailable"}|}))
+     = Ok (Memory_journal_read_error "unavailable"));
   reject "GraphQL error envelope"
     (parse_json {|{"data":null,"errors":[{"message":"forbidden"}]}|});
   reject "inconsistent returned" (page []);

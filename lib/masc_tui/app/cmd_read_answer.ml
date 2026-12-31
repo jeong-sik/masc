@@ -44,6 +44,16 @@ let sandbox_logs = function
   | Wire_keeper_metrics.Sandbox_logs_backend_failed message ->
       refused 502 message
 
+let memory_activity = function
+  | Wire_keeper_memory.Memory_activity_ready activity -> Ok activity
+  | Wire_keeper_memory.Memory_activity_read_error read_error ->
+      refused 500 ("journal read failed: " ^ read_error)
+
+let memory_journal = function
+  | Wire_keeper_memory_journal.Memory_journal_ready journal -> Ok journal
+  | Wire_keeper_memory_journal.Memory_journal_read_error read_error ->
+      refused 500 ("journal read failed: " ^ read_error)
+
 (* An answer about something else than what was asked cannot be read. *)
 let about asked ~otherwise decode json =
   let* value = decode json in
@@ -389,7 +399,9 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
       reply (Reply_keeper_memory_facts { keeper; result })
   | Get_keeper_memory_activity { keeper; limit } ->
       let result =
-        read (Wire_keeper_memory.decode_keeper_memory_activity ~limit)
+        Result.bind
+          (read (Wire_keeper_memory.decode_keeper_memory_activity ~limit))
+          memory_activity
       in
       reply (Reply_keeper_memory_activity { keeper; result })
   | Get_keeper_memory_health { keeper = None } ->
@@ -636,9 +648,11 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
            (read Wire_workspace_memory.decode_workspace_memory_context))
   | Get_keeper_memory_journal { keeper; limit } ->
       let result =
-        read
-          (Wire_keeper_memory_journal.decode_keeper_memory_journal ?limit
-             ~expect_activity:true)
+        Result.bind
+          (read
+             (Wire_keeper_memory_journal.decode_keeper_memory_journal ?limit
+                ~expect_activity:true))
+          memory_journal
       in
       reply (Reply_keeper_memory_journal { keeper; result })
   | Get_oauth_providers ->

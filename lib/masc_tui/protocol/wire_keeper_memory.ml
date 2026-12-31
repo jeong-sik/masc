@@ -609,6 +609,10 @@ let decode_memory_activity_from_graphql ~keeper ~limit ~returned
   let* () = ensure_unique_activity_identities events in
   Ok { keeper; limit; journal_lines; undecodable_lines; events; notes = act.notes }
 
+type memory_activity_read =
+  | Memory_activity_ready of keeper_memory_activity
+  | Memory_activity_read_error of string
+
 let decode_keeper_memory_activity ?(limit = 50) json =
   let* normalized = Planning_graphql_normalize.extract_normalized_data json in
   let* (root : Keeper_memory_journal_graphql_t.keeper_memory_activity_query_root)
@@ -626,12 +630,14 @@ let decode_keeper_memory_activity ?(limit = 50) json =
   match root.keeper_memory_journal with
   | Keeper_memory_journal_graphql_t.ActivityReadError { keeper = _; read_error }
     ->
-      Error ("journal read failed: " ^ read_error)
+      Ok (Memory_activity_read_error read_error)
   | Keeper_memory_journal_graphql_t.ActivitySnapshot
       { keeper = _; returned = _; undecodable_lines = _; activity = None } ->
       Error "keeperMemoryJournal response missing activity"
   | Keeper_memory_journal_graphql_t.ActivitySnapshot
       { keeper; returned; undecodable_lines; activity = Some act } ->
-      decode_memory_activity_from_graphql ~keeper
-        ~limit:(max 1 (min 500 limit))
-        ~returned ~undecodable_lines act
+      Result.map
+        (fun activity -> Memory_activity_ready activity)
+        (decode_memory_activity_from_graphql ~keeper
+           ~limit:(max 1 (min 500 limit))
+           ~returned ~undecodable_lines act)

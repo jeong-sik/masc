@@ -1219,17 +1219,17 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                             <span className="pulse-pill" data-tone=${g.phase === null ? 'default' : goalPhaseTone(g.phase)} title=${g.phase === null ? '서버가 단계를 보내지 않았습니다' : (parseCanonicalGoalPhase(g.phase) ? GOAL_PHASE_COPY[parseCanonicalGoalPhase(g.phase)!].ko : g.phase)}>
                               ${g.phase === null ? '단계 미확인' : (parseCanonicalGoalPhase(g.phase) ? GOAL_PHASE_COPY[parseCanonicalGoalPhase(g.phase)!].ko : g.phase)}
                             </span>
-                            <span className="pulse-pill">
-                              ${g.task_done_count}/${g.task_count}
-                            </span>
+                            ${g.task_counts.kind === 'counted'
+                              ? html`<span className="pulse-pill">${g.task_counts.done}/${g.task_counts.total}</span>`
+                              : html`<span className="pulse-pill" data-tone="warn" title=${g.task_counts.detail}>Task 집계 실패</span>`}
                             ${g.pending_approval_count > 0 && html`
                               <span className="pulse-pill" data-tone="warn" title=${g.sub_goal_count > 0 ? `하위 Goal ${g.sub_goal_count}개 포함` : '이 Goal의 승인 대기'}>
                                 승인 ${g.pending_approval_count}
                               </span>
                             `}
-                            ${g.awaiting_verification_count > 0 && html`
+                            ${g.task_counts.kind === 'counted' && g.task_counts.awaiting_verification > 0 && html`
                               <span className="pulse-pill" data-tone="warn">
-                                검증 ${g.awaiting_verification_count}
+                                검증 ${g.task_counts.awaiting_verification}
                               </span>
                             `}
                           </div>

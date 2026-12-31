@@ -257,7 +257,7 @@ let test_goals_snapshot_and_linked_tasks () =
             goals {
               goalId
               title
-              linkedTaskSummary { total done awaitingVerification }
+              linkedTaskSummary { ... on GoalLinkedTasksCounted { total done awaitingVerification } }
               tasks {
                 taskId
                 title
@@ -359,7 +359,7 @@ let test_goal_names_the_keepers_that_hold_its_tasks () =
   let read_goal () =
     exec_ok ~config
       {|{ goals { ... on GoalsSnapshot { goals {
-            linkedKeeperNames linkedTaskSummary { total }
+            linkedKeeperNames linkedTaskSummary { ... on GoalLinkedTasksCounted { total } }
             activity { __typename ... on GoalActivityObserved {
               source lastActivityAt } } } } } }|}
     |> member "data" |> member "goals" |> member "goals" |> to_list |> List.hd
@@ -462,14 +462,20 @@ let test_archiving_a_task_changes_no_goal_answer () =
     exec_ok ~config
       {|{ goals { __typename
             ... on GoalsSnapshot { goals {
-              linkedTaskSummary { total done awaitingVerification archived }
+              goalId
+              linkedTaskSummary { __typename
+                ... on GoalLinkedTasksCounted { total done awaitingVerification archived }
+                ... on GoalLinkedTasksUncounted { detail } }
               tasks { taskId }
+              pendingApprovalCount
               linkedKeeperNames
-              activity { __typename ... on GoalActivityObserved { source lastActivityAt } } } }
-            ... on GoalTaskLinksUnavailable { detail goals { goalId } } } }|}
-    |> member "data" |> member "goals"
+              activity { __typename ... on GoalActivityObserved { source lastActivityAt } } } } } }|}
+    |> member "data" |> member "goals" |> member "goals" |> to_list
   in
-  let read_goal () = read_goals () |> member "goals" |> to_list |> List.hd in
+  let goal_in rows id =
+    List.find (fun row -> String.equal id (row |> member "goalId" |> to_string)) rows
+  in
+  let read_goal () = goal_in (read_goals ()) goal_id in
   let summary row field = row |> member "linkedTaskSummary" |> member field |> to_int in
   let listed row =
     row |> member "tasks" |> to_list
@@ -523,14 +529,65 @@ let test_archiving_a_task_changes_no_goal_answer () =
                 fields)))
    | _ -> Alcotest.fail "the link registry is not an object");
   check_answers "with a link to no Task" (read_goal ());
-  (* An archive that cannot be read is not an archive without the Tasks. *)
-  write_raw (Workspace_utils_paths_backend.archive_path config) "{not json";
-  let unread = read_goals () in
-  Alcotest.(check string) "the counts are not known" "GoalTaskLinksUnavailable"
-    (unread |> member "__typename" |> to_string);
-  Alcotest.(check (list string)) "the Goal is still there" [ goal_id ]
-    (unread |> member "goals" |> to_list
-     |> List.map (fun goal -> goal |> member "goalId" |> to_string))
+  (* A Task that cannot be read is not a Task that is not there: its Goal has no
+     count. The Goals without it keep theirs. *)
+  let in_archive = "goal-in-archive" and in_backlog = "goal-in-backlog" in
+  List.iter
+    (fun id ->
+      match
+        Goal_store.upsert_goal_with_events config
+          ~actor:(Goal_event_row.Person "tester") ~id ~title:id ~measure
+          ~procedure:"Count its Tasks" ~priority:1 ()
+      with
+      | Ok _ -> ()
+      | Error err -> Alcotest.fail (Goal_store.write_error_to_string err))
+    [ in_archive; in_backlog ];
+  Masc_test_deps.write_goal_links config
+    [ goal_id, [ finished; waiting ]; in_archive, [ dropped ]; in_backlog, [ waiting ] ];
+  let check_counted label rows expected =
+    Alcotest.(check (list (pair string string))) label expected
+      (List.map
+         (fun id ->
+           ( id
+           , match goal_in rows id |> member "linkedTaskSummary" |> member "total" with
+             | `Int total -> string_of_int total
+             | _ -> "unknown" ))
+         [ goal_id; in_archive; in_backlog ])
+  in
+  check_counted "all are read" (read_goals ())
+    [ goal_id, "2"; in_archive, "1"; in_backlog, "1" ];
+  let archive_path = Workspace_utils_paths_backend.archive_path config in
+  let break_row = function
+    | `Assoc row when List.assoc_opt "id" row = Some (`String finished) ->
+      `Assoc (("completed_at", `String "") :: List.remove_assoc "completed_at" row)
+    | row -> row
+  in
+  (match Yojson.Safe.from_file archive_path with
+   | `Assoc fields ->
+     write_raw archive_path
+       (Yojson.Safe.to_string
+          (`Assoc
+             (List.map
+                (function
+                  | "tasks", `List rows -> "tasks", `List (List.map break_row rows)
+                  | field -> field)
+                fields)))
+   | _ -> Alcotest.fail "the archive is not an object");
+  let one_row = read_goals () in
+  check_counted "one row is not read" one_row
+    [ goal_id, "unknown"; in_archive, "1"; in_backlog, "1" ];
+  let broken = goal_in one_row goal_id in
+  Alcotest.(check bool) "the Goal says which Task" true
+    (Astring.String.is_infix ~affix:finished
+       (broken |> member "linkedTaskSummary" |> member "detail" |> to_string));
+  Alcotest.(check string) "its activity is not known either" "GoalActivityUnavailable"
+    (broken |> member "activity" |> member "__typename" |> to_string);
+  Alcotest.(check (list string)) "its Tasks in the backlog are listed" [ waiting ] (listed broken);
+  Alcotest.(check int) "its approvals are counted" 0
+    (broken |> member "pendingApprovalCount" |> to_int);
+  write_raw archive_path "{not json";
+  check_counted "the archive is not read" (read_goals ())
+    [ goal_id, "unknown"; in_archive, "unknown"; in_backlog, "1" ]
 
 (* 9. Corrupt primary goal_task_links.json yields GoalTaskLinksUnavailable while
       still returning core Goal rows in the same single GraphQL response. *)

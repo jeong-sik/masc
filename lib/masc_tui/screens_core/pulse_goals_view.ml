@@ -99,12 +99,13 @@ let awaits_confirmation (goal : Wire_goals.goal) =
 let progress_text (model : Model.t) (goal : Wire_goals.goal) counts =
   let say ~ko ~en = Say.resolve model.lang (Say.make ~ko ~en) in
   match (counts, goal.phase) with
-  | Some { Wire_tasks.total; done_count }, _ when total > 0 ->
+  | Some (Error _), _ -> say ~ko:"작업 집계 실패" ~en:"tasks not counted"
+  | Some (Ok { Wire_tasks.total; done_count }), _ when total > 0 ->
       let count = Render_util.int_s done_count ^ "/" ^ Render_util.int_s total in
       say ~ko:("작업 " ^ count) ~en:(count ^ " tasks")
-  | (Some _ | None), Wire_goals.Awaiting_confirmation -> say ~ko:"확정 대기" ~en:"confirm"
-  | (Some _ | None), Wire_goals.Verifying -> say ~ko:"검증 단계" ~en:"verification"
-  | ( (Some _ | None),
+  | (Some (Ok _) | None), Wire_goals.Awaiting_confirmation -> say ~ko:"확정 대기" ~en:"confirm"
+  | (Some (Ok _) | None), Wire_goals.Verifying -> say ~ko:"검증 단계" ~en:"verification"
+  | ( (Some (Ok _) | None),
       ( Wire_goals.Executing | Wire_goals.Completed | Wire_goals.Dropped
       | Wire_goals.Paused _ | Wire_goals.Blocked _ ) ) ->
       Glyph.to_utf8 Glyph.Missing_absent
@@ -124,7 +125,9 @@ let draw_goal grid ~(content : Rect.t) ~theme ~(model : Model.t) (row : Pulse_ca
   let progress_w = Grapheme.display_width progress in
   let progress_x = Rect.right content - progress_w in
   let bar =
-    if content.w >= 42 then Option.bind counts Work_store.completion_ratio else None
+    match counts with
+    | Some (Ok counts) when content.w >= 42 -> Work_store.completion_ratio counts
+    | Some (Ok _ | Error _) | None -> None
   in
   let right_x =
     if Option.is_some bar then progress_x - progress_bar_w - 1 else progress_x

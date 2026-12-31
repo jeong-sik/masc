@@ -93,10 +93,19 @@ type tasks_result = [
   | TasksBacklogUnavailable <json name="TasksBacklogUnavailable"> of tasks_backlog_unavailable
 ] <ocaml repr="classic">
 
-type linked_task_summary = {
+type linked_tasks_counted = {
   total : int;
   done_count <json name="done"> : int;
 }
+
+type linked_tasks_uncounted = {
+  detail : string;
+}
+
+type linked_task_summary = [
+  | GoalLinkedTasksCounted <json name="GoalLinkedTasksCounted"> of linked_tasks_counted
+  | GoalLinkedTasksUncounted <json name="GoalLinkedTasksUncounted"> of linked_tasks_uncounted
+] <ocaml repr="classic">
 
 type goal_tasks = {
   goal_id <json name="goalId"> : string;

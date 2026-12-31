@@ -36,7 +36,7 @@ import { fetchDashboardShellPaths } from '../../api/dashboard-shell-paths'
 import { authSession, canAccessMemberWorkspace } from '../../core/auth'
 import { type ApiError, apiMutateText } from '../../core/transport'
 import { noticeNamesFor } from '../../core/observer-notice'
-import { resourceCache, type Observed } from '../../core/resource-cache'
+import { resourceCache } from '../../core/resource-cache'
 import { asNonEmptyString, asString } from '../../lib/json-coerce'
 
 export type { WorkspaceViewProps } from '../types'
@@ -260,6 +260,14 @@ export interface GoalLinkedTaskRef {
   readonly priority: number
 }
 
+/** How many Tasks are linked to a Goal, as the server counts them. */
+export type GoalTaskCounts =
+  /** `total` holds the `archived` ones: Tasks the server moved to the archive after they ended. */
+  | { readonly kind: 'counted'; readonly total: number; readonly archived: number }
+  | { readonly kind: 'uncounted'; readonly detail: string }
+  /** The query did not ask for them. */
+  | { readonly kind: 'not_read' }
+
 export interface GoalItem {
   readonly id: string
   readonly title: string
@@ -274,10 +282,7 @@ export interface GoalItem {
   readonly criterionVerdict: GoalCriterionVerdict
   readonly lastReviewNote: string | null
   readonly verification: GoalProof | null
-  /** Every linked Task, in the backlog or in the archive. */
-  readonly linkedTaskCount: Observed<number>
-  /** The linked Tasks that the server moved to the archive after they ended. */
-  readonly archivedTaskCount: Observed<number>
+  readonly taskCounts: GoalTaskCounts
   /** The linked Tasks in the backlog. */
   readonly linkedTasks: readonly GoalLinkedTaskRef[]
   /** Open Gate approvals linked to this goal. Null when the payload has no

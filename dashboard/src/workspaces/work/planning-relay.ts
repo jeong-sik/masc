@@ -12,7 +12,6 @@ import type { GoalsTabCriterion_criterion$key } from '../../__generated__/GoalsT
 import type { GoalsTabMeasure_measure$key } from '../../__generated__/GoalsTabMeasure_measure.graphql'
 import type { GoalsTabProofVerdict_verdict$key } from '../../__generated__/GoalsTabProofVerdict_verdict.graphql'
 import { goalMeasureText, type GoalMeasure } from '../../api/goal-measure'
-import { observedAbsent, observedValue, type Observed } from '../../core/resource-cache'
 import type {
   GoalConfirmationTiming,
   GoalProof,
@@ -25,6 +24,7 @@ import type {
   GoalCriterionVerdict,
   GoalItem,
   GoalLinkedTaskRef,
+  GoalTaskCounts,
   GoalPhase,
   GoalResumablePhase,
   TaskStatus,
@@ -427,8 +427,7 @@ export function mapRelayGoalToItem(row: RelayGoalFullShape): GoalItem {
     criterionVerdict: mapRelayCriterionVerdict(row.criterionReview),
     lastReviewNote: row.lastReviewNote ?? null,
     verification: mapRelayVerification(row.verification),
-    linkedTaskCount: { kind: 'absent' },
-    archivedTaskCount: { kind: 'absent' },
+    taskCounts: { kind: 'not_read' },
     linkedTasks: [],
     pendingApprovalCount: null,
     activity: { kind: 'unknown' },
@@ -521,15 +520,31 @@ export interface RelayGoalTaskShape {
   }
 }
 
+export type RelayGoalLinkedTaskSummaryShape =
+  | { readonly __typename: 'GoalLinkedTasksCounted'; readonly total: number; readonly archived: number }
+  | { readonly __typename: 'GoalLinkedTasksUncounted'; readonly detail: string }
+  | { readonly __typename: '%other' }
+
 export interface RelayGoalWorkFieldsShape {
-  readonly linkedTaskSummary: { readonly total: number; readonly archived: number }
+  readonly linkedTaskSummary: RelayGoalLinkedTaskSummaryShape
   readonly tasks: readonly RelayGoalTaskShape[]
   readonly pendingApprovalCount: number
   readonly activity: RelayGoalActivityShape
 }
 
-function observedTaskCount(count: number): Observed<number> {
-  return Number.isSafeInteger(count) && count >= 0 ? observedValue(count) : observedAbsent()
+function mapRelayGoalTaskCounts(raw: RelayGoalLinkedTaskSummaryShape): GoalTaskCounts {
+  switch (raw.__typename) {
+    case 'GoalLinkedTasksCounted': {
+      const { total, archived } = raw
+      return Number.isSafeInteger(total) && Number.isSafeInteger(archived) && archived >= 0 && total >= archived
+        ? { kind: 'counted', total, archived }
+        : { kind: 'uncounted', detail: `서버가 보낸 개수가 맞지 않습니다: 전체 ${total}, 보관 ${archived}` }
+    }
+    case 'GoalLinkedTasksUncounted':
+      return { kind: 'uncounted', detail: raw.detail }
+    case '%other':
+      return { kind: 'uncounted', detail: '이 화면이 모르는 응답입니다.' }
+  }
 }
 
 export function mapRelayWorkGoalToItem(
@@ -553,8 +568,7 @@ export function mapRelayWorkGoalToItem(
       : null
   return {
     ...base,
-    linkedTaskCount: observedTaskCount(work.linkedTaskSummary.total),
-    archivedTaskCount: observedTaskCount(work.linkedTaskSummary.archived),
+    taskCounts: mapRelayGoalTaskCounts(work.linkedTaskSummary),
     linkedTasks,
     pendingApprovalCount,
     activity: mapRelayGoalActivity(work.activity),

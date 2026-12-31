@@ -416,12 +416,11 @@ val goal_linked_tasks : goal_id:string -> t -> Wire_tasks.task list
 (** The linked rows a screen can list. The read leaves out Tasks that ended more
     than a day ago, so their number is not how many Tasks the Goal has. *)
 
-val goal_task_counts : goal_id:string -> t -> Wire_tasks.linked_task_counts option
+val goal_task_counts :
+  goal_id:string -> t -> (Wire_tasks.linked_task_counts, string) result option
 (** How many Tasks the Goal has and how many are done, as the server counted
-    them. [None] unless the last read is fresh and holds the count. *)
-
-val goal_task_counts_failure : t -> string option
-(** Why the last Tasks read came without counts. *)
+    them, or why it could not. [None] unless the last read is fresh and names
+    the Goal. *)
 
 val completion_ratio : Wire_tasks.linked_task_counts -> float option
 (** [None] for a Goal without Tasks. *)

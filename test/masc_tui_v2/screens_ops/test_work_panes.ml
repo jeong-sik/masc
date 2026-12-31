@@ -368,21 +368,30 @@ let test_goal_observation_links () =
   check dive.criteria dive.criteria_content
 
 let test_goal_progress_is_the_server_count () =
-  let drawn linked_counts =
+  let drawn ?(listed = true) counts =
     let g = goal Wire_goals.Executing in
     let row = task Wire_tasks.Todo in
     model Nav.Work_pipeline ~cols:140 ~rows:40
       (Work_store.apply_planning ~observed_at:at
-         { goals = [ g ]; tasks = [ row; { row with id = "second" } ]; linked_counts } Work_store.empty)
+         {
+           goals = [ g ];
+           tasks = (if listed then [ row; { row with id = "second" } ] else []);
+           linked_counts = Ok (Wire_tasks.String_map.singleton "goal" counts);
+         }
+         Work_store.empty)
   in
   let shows needle m = Option.is_some (find_text needle m) in
-  let counted =
-    drawn (Ok (Wire_tasks.String_map.singleton "goal" { Wire_tasks.total = 12; done_count = 5 }))
-  in
+  let counted = drawn (Ok { Wire_tasks.total = 12; done_count = 5 }) in
   Alcotest.(check bool) "five of twelve, with two rows in the list" true (shows "5/12" counted);
-  let uncounted = drawn (Error "links unread") in
+  let uncounted = drawn (Error "row unread") in
   Alcotest.(check bool) "the rows are no count" false (shows "0/2" uncounted);
-  Alcotest.(check bool) "the card says why there is none" true (shows "links unread" uncounted)
+  Alcotest.(check bool) "the card says why there is none" true (shows "row unread" uncounted);
+  let left_out = Say.resolve counted.lang (Say.make ~ko:"작업 12개" ~en:"12 ended tasks") in
+  let ended counts = drawn ~listed:false (Ok counts) in
+  Alcotest.(check bool) "an empty list says how many Tasks it leaves out" true
+    (shows left_out (ended { Wire_tasks.total = 12; done_count = 12 }));
+  Alcotest.(check bool) "and nothing of a Goal without Tasks" false
+    (shows left_out (ended { Wire_tasks.total = 0; done_count = 0 }))
 
 let test_selected_task_requirements () =
   let criteria : Wire_tasks.task_contract =

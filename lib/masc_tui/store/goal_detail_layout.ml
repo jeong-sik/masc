@@ -175,20 +175,18 @@ let of_goal ~bp ~warn_links ~verifications (inner : Rect.t) (m : Model.t)
   let stepper, below = take (stepper_rows g.phase) rest in
   let rest = skip (if rest.h >= 12 then 1 else 0) below in
   let progress, rest =
-    match Work_store.goal_task_counts_failure m.work with
-    | Some reason when rest.h > 0 ->
+    match
+      ( Work_store.goal_task_counts ~goal_id:g.id m.work
+      , Observed.observed_at m.work.planning )
+    with
+    | Some (Error reason), (Some _ | None) when rest.h > 0 ->
         let row, rest = take 1 rest in
         (Some (Uncounted { row; reason }), rest)
-    | Some _ | None -> (
-        match
-          ( Work_store.goal_task_counts ~goal_id:g.id m.work
-          , Observed.observed_at m.work.planning )
-        with
-        | Some { Wire_tasks.total; done_count }, Some observed_at
-          when total > 0 && rest.h >= 5 ->
-            let gauge_rect, rest = take 2 rest in
-            (Some (Counted { gauge_rect; done_count; total; observed_at }), rest)
-        | Some _, (Some _ | None) | None, (Some _ | None) -> (None, rest))
+    | Some (Ok { Wire_tasks.total; done_count }), Some observed_at
+      when total > 0 && rest.h >= 5 ->
+        let gauge_rect, rest = take 2 rest in
+        (Some (Counted { gauge_rect; done_count; total; observed_at }), rest)
+    | Some (Ok _ | Error _), (Some _ | None) | None, (Some _ | None) -> (None, rest)
   in
   let note, rest =
     match Wire_goals.review_text g with

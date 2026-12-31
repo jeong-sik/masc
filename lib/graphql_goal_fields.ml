@@ -520,8 +520,8 @@ let goal_verification_result_typ :
     (Graphql_request_context.ctx, [ `GoalVerificationResult ]) Schema.abstract_typ =
   Schema.union "GoalVerificationResult"
 
-let goal_linked_task_summary_typ =
-  Schema.obj "GoalLinkedTaskSummary"
+let goal_linked_tasks_counted_typ =
+  Schema.obj "GoalLinkedTasksCounted"
     ~doc:
       "Every Task linked to the Goal, in the backlog or in the archive. The \
        Goal's tasks lists the ones in the backlog, and archived counts the rest."
@@ -544,6 +544,28 @@ let goal_linked_task_summary_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (s : Graphql_goal_ledgers.goal_linked_task_summary_view) -> s.Graphql_goal_ledgers.archived)
       ]
+
+let goal_linked_tasks_uncounted_typ =
+  Schema.obj "GoalLinkedTasksUncounted"
+    ~doc:
+      "A Task linked to the Goal could not be read, so its Tasks cannot be \
+       counted. The other Goals are not affected."
+    ~fields:
+      [ Schema.field "detail"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ detail -> detail)
+      ]
+
+let goal_linked_task_summary_typ :
+    (Graphql_request_context.ctx, [ `GoalLinkedTaskSummary ]) Schema.abstract_typ =
+  Schema.union "GoalLinkedTaskSummary"
+
+let linked_tasks_as_counted =
+  Schema.add_type goal_linked_task_summary_typ goal_linked_tasks_counted_typ
+
+let linked_tasks_as_uncounted =
+  Schema.add_type goal_linked_task_summary_typ goal_linked_tasks_uncounted_typ
 
 let goal_activity_source_typ =
   Schema.enum "GoalActivitySource"

@@ -61,6 +61,12 @@ type task_inspection =
   | Task_unobserved
   | Task_deletion_recorded of Masc_domain.task_deletion_receipt
 
+val task_inspector : config -> task_id:string -> (task_inspection, string) result
+(** {!read_task_inspection_r} for many ids. However many it is asked about,
+    [task_inspector config] reads the archive at most once and the backlog at
+    most twice, before the archive and after it, so keep it for one request. An
+    id whose own row cannot be read fails alone. *)
+
 val read_task_inspection_r :
   config -> task_id:string -> (task_inspection, string) result
 (** Strict primary, then exact archive, then primary recheck to cover restore.

@@ -140,21 +140,28 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
           let pg, ptok, plbl = Ops_common.goal_phase_badge g.phase in
           let counts = Work_store.goal_task_counts ~goal_id:g.id model.work in
           let progress_cell =
-            match counts, Option.bind counts Work_store.completion_ratio with
-            | Some { total; done_count }, Some ratio ->
-                Table.Gauge
-                  {
-                    ratio;
-                    gradient = Chart.Gradient.Efficiency;
-                    label =
-                      Some (Int.to_string done_count ^ "/" ^ Int.to_string total);
-                  }
-            | (Some _ | None), None | None, Some _ -> dash_cell
+            match counts with
+            | None -> dash_cell
+            | Some (Error _) ->
+                Table.text_cell
+                  ~fg:(Theme.status_color theme Theme.Status_attention)
+                  (Ops_common.say model ~ko:"집계 실패" ~en:"not counted")
+            | Some (Ok ({ total; done_count } as counts)) -> (
+                match Work_store.completion_ratio counts with
+                | None -> dash_cell
+                | Some ratio ->
+                    Table.Gauge
+                      {
+                        ratio;
+                        gradient = Chart.Gradient.Efficiency;
+                        label =
+                          Some (Int.to_string done_count ^ "/" ^ Int.to_string total);
+                      })
           in
           let link_cell =
             match counts with
-            | None -> dash_cell
-            | Some { total; _ } -> Table.text_cell ~fg:sec_fg (Int.to_string total)
+            | None | Some (Error _) -> dash_cell
+            | Some (Ok { total; _ }) -> Table.text_cell ~fg:sec_fg (Int.to_string total)
           in
           {
             Table.id = g.id;

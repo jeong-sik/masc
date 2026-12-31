@@ -142,8 +142,13 @@ type linked_task_counts = {
     [tasks.currentTasks] leaves out because they ended more than a day ago or
     are archived. *)
 
-type linked_counts = (linked_task_counts String_map.t, string) result
-(** By Goal id, or why the server could not count. *)
+type linked_counts = ((linked_task_counts, string) result String_map.t, string) result
+(** By Goal id. An inner [Error] says why the server could not count that Goal,
+    an outer one why it could count none. *)
+
+val goal_counts :
+  goal_id:string -> linked_counts -> (linked_task_counts, string) result option
+(** [None] for a Goal the answer does not name. *)
 
 type tasks_read = {
   tasks : task list;

@@ -335,13 +335,11 @@ let test_counts_hold_the_tasks_the_list_leaves_out () =
     let read = read () in
     Alcotest.(check (list string)) (label ^ ": listed") [ "task-001" ]
       (List.map (fun (t : Wire_tasks.task) -> t.id) read.tasks);
-    match read.linked_counts with
-    | Error reason -> Alcotest.failf "%s: no counts: %s" label reason
-    | Ok counts ->
-        Alcotest.(check (option (pair int int))) (label ^ ": done and total") (Some (1, 2))
-          (Wire_tasks.String_map.find_opt goal_id counts
-           |> Option.map (fun ({ total; done_count } : Wire_tasks.linked_task_counts) ->
-                  done_count, total))
+    match Wire_tasks.goal_counts ~goal_id read.linked_counts with
+    | Some (Ok { Wire_tasks.total; done_count }) ->
+        Alcotest.(check (pair int int)) (label ^ ": done and total") (1, 2) (done_count, total)
+    | Some (Error reason) -> Alcotest.failf "%s: no counts: %s" label reason
+    | None -> Alcotest.failf "%s: the Goal is not in the answer" label
   in
   check_read "in the backlog";
   ignore (Workspace.archive_terminal_tasks config ~days:1 ());
@@ -351,7 +349,11 @@ let test_counts_hold_the_tasks_the_list_leaves_out () =
   write_raw (Workspace_utils_paths_backend.archive_path config) "{corrupt";
   let unread = read () in
   Alcotest.(check int) "an unreadable archive leaves the list" 1 (List.length unread.tasks);
-  Alcotest.(check bool) "and takes the counts" true (Result.is_error unread.linked_counts)
+  match Wire_tasks.goal_counts ~goal_id unread.linked_counts with
+  | Some (Error reason) ->
+      Alcotest.(check bool) "and the reason names the Task" true
+        (contains_substring ~needle:"task-002" reason)
+  | Some (Ok _) | None -> Alcotest.fail "expected why the Goal has no counts"
 
 let test_atd_writer_denormalize_roundtrip () =
   let root : Tasks_t.query_root =

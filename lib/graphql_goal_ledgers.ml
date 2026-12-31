@@ -63,14 +63,18 @@ type goal_linked_task_summary_view = {
   archived : int;
 }
 
-type goal_links_entry = {
-  backlog_tasks : Masc_domain.task list;
-  archived_tasks : Masc_domain.task list;
-  linked_approvals : Yojson.Safe.t list;
+type linked_tasks_view = {
   summary : goal_linked_task_summary_view;
-  pending_approval_count : int;
+  last_transitions : string list;
   linked_keeper_names : string list;
   responsible_keeper_names : string list;
+}
+
+type goal_links_entry = {
+  backlog_tasks : Masc_domain.task list;
+  linked_tasks : (linked_tasks_view, string) result;
+  linked_approvals : Yojson.Safe.t list;
+  pending_approval_count : int;
 }
 
 type goal_links_table = {
@@ -176,12 +180,16 @@ let project_verification config =
 let empty_goal_links_entry =
   {
     backlog_tasks = [];
-    archived_tasks = [];
+    linked_tasks =
+      Ok
+        {
+          summary = { total = 0; done_count = 0; awaiting_verification = 0; archived = 0 };
+          last_transitions = [];
+          linked_keeper_names = [];
+          responsible_keeper_names = [];
+        };
     linked_approvals = [];
-    summary = { total = 0; done_count = 0; awaiting_verification = 0; archived = 0 };
     pending_approval_count = 0;
-    linked_keeper_names = [];
-    responsible_keeper_names = [];
   }
 
 let links_for_goal (table : goal_links_table) (goal_id : string) =
@@ -209,31 +217,30 @@ let summarize_linked_tasks ~backlog_tasks ~archived_tasks :
 type linked_task =
   | In_backlog of Masc_domain.task
   | In_archive of Masc_domain.task
+  | Unread of string
 
 (* The linked Tasks that [by_id], one read of the backlog, does not hold. The
    lookup is the one a Task node uses: it reads the archive after the backlog,
    and the backlog once more when both miss, so a Task on its way between the
    two is found. A link can outlive its Task, or be written just before it.
-   Such a link names no Task, so it adds none. *)
+   Such a link names no Task, so it adds none. A Task that cannot be read is
+   kept as [Unread]: its Goals cannot be counted, and the others still can. *)
 let linked_tasks_not_in config ~by_id goals_by_task =
-  let open Result.Syntax in
+  let inspect = Workspace_query.task_inspector config in
   Workspace_goal_index.Task_id_map.fold
     (fun task_id goal_ids found ->
-      let* found = found in
-      if StringMap.mem task_id by_id then Ok found
+      if StringMap.mem task_id by_id then found
       else
-        let* inspection =
-          Workspace_query.read_task_inspection_r config ~task_id
-          |> Result.map_error (Printf.sprintf "linked task %s: %s" task_id)
-        in
-        match inspection with
-        | Workspace_query.Inspected_task { task; location = Workspace_query.Task_backlog } ->
-            Ok ((In_backlog task, goal_ids) :: found)
-        | Workspace_query.Inspected_task { task; location = Workspace_query.Task_archive } ->
-            Ok ((In_archive task, goal_ids) :: found)
-        | Workspace_query.Task_unobserved | Workspace_query.Task_deletion_recorded _ ->
-            Ok found)
-    goals_by_task (Ok [])
+        match inspect ~task_id with
+        | Ok (Workspace_query.Inspected_task { task; location = Workspace_query.Task_backlog }) ->
+            (In_backlog task, goal_ids) :: found
+        | Ok (Workspace_query.Inspected_task { task; location = Workspace_query.Task_archive }) ->
+            (In_archive task, goal_ids) :: found
+        | Ok (Workspace_query.Task_unobserved | Workspace_query.Task_deletion_recorded _) ->
+            found
+        | Error detail ->
+            (Unread (Printf.sprintf "linked task %s: %s" task_id detail), goal_ids) :: found)
+    goals_by_task []
 
 let by_goal_id goals_of items =
   List.fold_left
@@ -266,8 +273,8 @@ let project_goal_links config pending_approvals_lookup load_tasks =
           let* goals_by_task =
             Workspace_goal_index.read_task_goal_map_authoritative_r config
           in
-          let* (mt : memoized_tasks) = load_tasks () in
-          let+ found_elsewhere =
+          let+ (mt : memoized_tasks) = load_tasks () in
+          let found_elsewhere =
             linked_tasks_not_in config ~by_id:mt.mt_by_id goals_by_task
           in
           let snapshot_tasks =
@@ -303,22 +310,41 @@ let project_goal_links config pending_approvals_lookup load_tasks =
             |> StringSet.elements
           in
           let entry linked linked_approvals =
-            let backlog_tasks, archived_tasks =
-              List.partition_map
-                (function In_backlog task -> Either.Left task | In_archive task -> Either.Right task)
+            let backlog_tasks =
+              List.filter_map
+                (function In_backlog task -> Some task | In_archive _ | Unread _ -> None)
                 linked
             in
-            let tasks = backlog_tasks @ archived_tasks in
+            let archived_tasks =
+              List.filter_map
+                (function In_archive task -> Some task | In_backlog _ | Unread _ -> None)
+                linked
+            in
+            let unread =
+              List.find_map
+                (function Unread detail -> Some detail | In_backlog _ | In_archive _ -> None)
+                linked
+            in
+            let linked_tasks =
+              match unread with
+              | Some detail -> Error detail
+              | None ->
+                  let tasks = backlog_tasks @ archived_tasks in
+                  Ok
+                    {
+                      summary = summarize_linked_tasks ~backlog_tasks ~archived_tasks;
+                      last_transitions = List.map Masc_domain.task_last_transition_at tasks;
+                      linked_keeper_names =
+                        keepers_named_by Masc_domain.task_performer_of_status tasks;
+                      responsible_keeper_names =
+                        keepers_named_by Masc_domain.task_assignee_of_status tasks;
+                    }
+            in
             {
               backlog_tasks;
-              archived_tasks;
+              linked_tasks;
               linked_approvals;
-              summary = summarize_linked_tasks ~backlog_tasks ~archived_tasks;
               pending_approval_count = List.length linked_approvals;
-              linked_keeper_names =
-                keepers_named_by Masc_domain.task_performer_of_status tasks;
-              responsible_keeper_names =
-                keepers_named_by Masc_domain.task_assignee_of_status tasks;
             }
           in
           let entries =
@@ -346,7 +372,10 @@ let project_goal_activity config goal_links_lookup =
       let responsible_keeper_names =
         StringMap.fold
           (fun _ (entry : goal_links_entry) acc ->
-            List.fold_left (fun s k -> StringSet.add k s) acc entry.responsible_keeper_names)
+            match entry.linked_tasks with
+            | Error _ -> acc
+            | Ok linked ->
+                List.fold_left (fun s k -> StringSet.add k s) acc linked.responsible_keeper_names)
           table.entries StringSet.empty
         |> StringSet.elements
       in
@@ -368,16 +397,16 @@ let project_goal_activity config goal_links_lookup =
       in
       let lookup (goal : Goal_store.goal) =
         let entry = links_for_goal table goal.id in
-        let runtime =
-          List.filter_map
-            (fun name -> StringMap.find_opt name activity_by_keeper)
-            entry.responsible_keeper_names
-        in
-        project_activity ~now_ts ~updated_at:goal.updated_at
-          ~tasks:
-            (List.map Masc_domain.task_last_transition_at
-               (entry.backlog_tasks @ entry.archived_tasks))
-          ~approvals:entry.linked_approvals ~runtime
+        match entry.linked_tasks with
+        | Error detail -> Activity_unavailable detail
+        | Ok linked ->
+            let runtime =
+              List.filter_map
+                (fun name -> StringMap.find_opt name activity_by_keeper)
+                linked.responsible_keeper_names
+            in
+            project_activity ~now_ts ~updated_at:goal.updated_at
+              ~tasks:linked.last_transitions ~approvals:entry.linked_approvals ~runtime
       in
       Ok lookup
 

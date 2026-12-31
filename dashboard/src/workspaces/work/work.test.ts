@@ -150,7 +150,7 @@ function gqlGoal(opts: {
       goalId: opts.id,
       completion: { __typename: 'GoalCompletionIdle', idle: true },
     },
-    linkedTaskSummary: { total: linkedTasks.length + archived, archived },
+    linkedTaskSummary: { __typename: 'GoalLinkedTasksCounted', total: linkedTasks.length + archived, archived },
     tasks: linkedTasks.map((t) => ({ id: btoa(`Task:${t.taskId}`), ...t })),
     pendingApprovalCount: opts.pendingApprovalCount ?? 0,
     activity: opts.activity ?? {
@@ -5914,7 +5914,7 @@ describe('workspaces/work', () => {
       ],
       archivedTasks: 3,
     })
-    let answer = goal
+    let answer: object = goal
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isGoalsVerificationRead(url, init)) return gqlVerificationRequests()
@@ -5933,9 +5933,16 @@ describe('workspaces/work', () => {
     expect(linked().querySelector('[role="status"]')).toBeNull()
 
     // One Task is neither in the list nor counted as archived: the list is not whole.
-    answer = { ...goal, linkedTaskSummary: { total: 5, archived: 3 } }
+    answer = { ...goal, linkedTaskSummary: { __typename: 'GoalLinkedTasksCounted', total: 5, archived: 3 } }
     await rereadScreen()
     expect(linked().querySelector('[role="status"]')).not.toBeNull()
+
+    // The server could not count this Goal: the row and the card say so, with the reason, and the list stays.
+    answer = { ...goal, linkedTaskSummary: { __typename: 'GoalLinkedTasksUncounted', detail: 'linked task task-9: row unread' } }
+    await rereadScreen()
+    expect(linked().querySelector('[role="status"]')?.textContent).toContain('linked task task-9: row unread')
+    expect(linked().querySelectorAll('.wk-linked-row')).toHaveLength(1)
+    expect(container.textContent).toContain('Tasks: 집계 실패')
   })
 
   it('Goals says a linked goal is not in the list, and shows no other goal in its place', async () => {

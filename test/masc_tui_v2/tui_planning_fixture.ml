@@ -25,5 +25,5 @@ let snapshot ~goals ~tasks : Wire_planning.planning_snapshot =
     linked_counts =
       Ok
         (Wire_tasks.String_map.of_list
-           (List.map (fun (goal : Wire_goals.goal) -> goal.id, counts_of goal) goals));
+           (List.map (fun (goal : Wire_goals.goal) -> goal.id, Ok (counts_of goal)) goals));
   }

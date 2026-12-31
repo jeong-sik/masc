@@ -1240,7 +1240,7 @@ let test_live_round1_wire_payloads () =
   (* Live GraphQL Query.tasks with the counts of Query.goals *)
   let counted total done_count =
     Printf.sprintf
-      {|{"__typename":"GoalsSnapshot","goals":[{"goalId":"g-count","linkedTaskSummary":{"total":%d,"done":%d}}]}|}
+      {|{"__typename":"GoalsSnapshot","goals":[{"goalId":"g-count","linkedTaskSummary":{"__typename":"GoalLinkedTasksCounted","total":%d,"done":%d}}]}|}
       total done_count
   in
   let live_tasks_graphql_json ?(goals = counted 9 8) contract =
@@ -1315,15 +1315,26 @@ let test_live_round1_wire_payloads () =
           (live_tasks_graphql_json {|{"completionContract":[false],"requiredEvidence":[]}|}))
       : string);
   (* The list holds one row of this Goal. The server counted nine. *)
-  (match read.linked_counts with
-   | Ok counts ->
-       Alcotest.(check (option (pair int int))) "done and total of the Goal" (Some (8, 9))
-         (Wire_tasks.String_map.find_opt "g-count" counts
-          |> Option.map (fun ({ total; done_count } : Wire_tasks.linked_task_counts) ->
-                 done_count, total));
-       Alcotest.(check bool) "a Goal the server did not name has no count" false
-         (Wire_tasks.String_map.mem "g-qty" counts)
-   | Error reason -> Alcotest.failf "expected counts, got %s" reason);
+  let counts goal_id (read : Wire_tasks.tasks_read) =
+    Wire_tasks.goal_counts ~goal_id read.linked_counts
+    |> Option.map
+         (Result.map (fun ({ total; done_count } : Wire_tasks.linked_task_counts) ->
+              done_count, total))
+  in
+  let answer = Alcotest.(option (result (pair int int) string)) in
+  Alcotest.check answer "done and total of the Goal" (Some (Ok (8, 9))) (counts "g-count" read);
+  Alcotest.check answer "a Goal the server did not name has no count" None (counts "g-qty" read);
+  let mixed =
+    {|{"__typename":"GoalsSnapshot","goals":[
+        {"goalId":"g-count","linkedTaskSummary":{"__typename":"GoalLinkedTasksCounted","total":9,"done":8}},
+        {"goalId":"g-qty","linkedTaskSummary":{"__typename":"GoalLinkedTasksUncounted","detail":"row unread"}}]}|}
+  in
+  let read =
+    expect_ok "one Goal uncounted"
+      (Wire_tasks.decode_tasks_graphql (live_tasks_graphql_json ~goals:mixed "null"))
+  in
+  Alcotest.check answer "the other keeps its count" (Some (Ok (8, 9))) (counts "g-count" read);
+  Alcotest.check answer "the one says why" (Some (Error "row unread")) (counts "g-qty" read);
   List.iter
     (fun (label, goals, expected) ->
       let read =

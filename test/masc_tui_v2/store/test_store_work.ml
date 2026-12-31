@@ -1246,9 +1246,9 @@ let suites =
               Alcotest.(check (option string)) "refresh keeps selected goal stable"
                 (Some b.id) (selected stale);
               let ratio work =
-                Option.bind
-                  (Work_store.goal_task_counts ~goal_id:b.id work)
-                  Work_store.completion_ratio
+                match Work_store.goal_task_counts ~goal_id:b.id work with
+                | Some (Ok counts) -> Work_store.completion_ratio counts
+                | Some (Error _) | None -> None
               in
               Alcotest.(check (option (float 0.))) "a fresh read has the count" (Some 1.)
                 (ratio fresh);
@@ -1272,8 +1272,8 @@ let suites =
                     linked_counts =
                       Ok
                         (Wire_tasks.String_map.of_list
-                           [ a.id, { Wire_tasks.total = 10; done_count = 1 };
-                             b.id, { Wire_tasks.total = 10; done_count = 9 } ]) }
+                           [ a.id, Ok { Wire_tasks.total = 10; done_count = 1 };
+                             b.id, Ok { Wire_tasks.total = 10; done_count = 9 } ]) }
                   initial
               in
               let order work =
@@ -1282,18 +1282,32 @@ let suites =
               in
               Alcotest.(check (list string)) "the counts order the Goals, not the rows"
                 [b.id; a.id] (order counted);
-              let uncounted =
+              let read linked_counts =
                 Work_store.apply_planning ~observed_at:t0
-                  { goals = [a; b]; tasks = [a_task; b_task];
-                    linked_counts = Error "archive is not JSON" }
-                  initial
+                  { goals = [a; b]; tasks = [a_task; b_task]; linked_counts } initial
               in
-              Alcotest.(check (option string)) "why there is no count"
-                (Some "archive is not JSON") (Work_store.goal_task_counts_failure uncounted);
-              Alcotest.(check bool) "the rows do not stand in for it" true
-                (Option.is_none (Work_store.goal_task_counts ~goal_id:b.id uncounted));
+              let why_not work (goal : Wire_goals.goal) =
+                match Work_store.goal_task_counts ~goal_id:goal.id work with
+                | Some (Error reason) -> Some reason
+                | Some (Ok _) | None -> None
+              in
+              let uncounted = read (Error "links unread") in
+              Alcotest.(check (list (option string))) "the rows stand in for no count"
+                [ Some "links unread"; Some "links unread" ]
+                (List.map (why_not uncounted) [ a; b ]);
               Alcotest.(check int) "they are still listed" 1
-                (List.length (Work_store.goal_linked_tasks ~goal_id:b.id uncounted)))
+                (List.length (Work_store.goal_linked_tasks ~goal_id:b.id uncounted));
+              let one_unread =
+                read
+                  (Ok
+                     (Wire_tasks.String_map.of_list
+                        [ a.id, Ok { Wire_tasks.total = 10; done_count = 1 };
+                          b.id, Error "a row is unread" ]))
+              in
+              Alcotest.(check (list (option string))) "one Goal's failure is its own"
+                [ None; Some "a row is unread" ] (List.map (why_not one_unread) [ a; b ]);
+              Alcotest.(check (list string)) "and it ranks below the counted one"
+                [ a.id; b.id ] (order one_unread))
       ; Alcotest.test_case "Verification replies belong to the current filter and request"
             `Quick (fun () ->
               let base = Model.initial ~auth_session:Rbac.admin_session ~cols:150 ~rows:44 () in

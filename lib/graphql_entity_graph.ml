@@ -792,7 +792,14 @@ let entity_graph : entity_graph_types =
                 ~resolve:(fun info (g : Goal_store.goal) ->
                   let live = Graphql_request_context.require_live info.ctx in
                   Lazy.force live.Graphql_request_context.goal_links_lookup
-                  |> Result.map (fun table -> (Graphql_goal_ledgers.links_for_goal table g.id).Graphql_goal_ledgers.summary)
+                  |> Result.map (fun table ->
+                         match
+                           (Graphql_goal_ledgers.links_for_goal table g.id).Graphql_goal_ledgers.linked_tasks
+                         with
+                         | Ok linked ->
+                             Graphql_goal_fields.linked_tasks_as_counted
+                               linked.Graphql_goal_ledgers.summary
+                         | Error detail -> Graphql_goal_fields.linked_tasks_as_uncounted detail)
                   |> Result.map_error Gql_field_error.failed)
             ; Schema.io_field "pendingApprovalCount"
                 ~typ:(Schema.non_null Schema.int)
@@ -804,6 +811,9 @@ let entity_graph : entity_graph_types =
                          (Graphql_goal_ledgers.links_for_goal table g.id).Graphql_goal_ledgers.pending_approval_count)
                   |> Result.map_error Gql_field_error.failed)
             ; Schema.io_field "linkedKeeperNames"
+                ~doc:
+                  "The Keepers that do or did a linked Task. Empty when they \
+                   cannot be read; linkedKeepers then says why."
                 ~typ:
                   (Schema.non_null (Schema.list (Schema.non_null Schema.string)))
                 ~args:Arg.[]
@@ -811,7 +821,11 @@ let entity_graph : entity_graph_types =
                   let live = Graphql_request_context.require_live info.ctx in
                   Lazy.force live.Graphql_request_context.goal_links_lookup
                   |> Result.map (fun table ->
-                         (Graphql_goal_ledgers.links_for_goal table g.id).Graphql_goal_ledgers.linked_keeper_names)
+                         match
+                           (Graphql_goal_ledgers.links_for_goal table g.id).Graphql_goal_ledgers.linked_tasks
+                         with
+                         | Ok linked -> linked.Graphql_goal_ledgers.linked_keeper_names
+                         | Error _ -> [])
                   |> Result.map_error Gql_field_error.failed)
             ; Schema.io_field "linkedKeepers"
                 ~doc:
@@ -828,20 +842,25 @@ let entity_graph : entity_graph_types =
                        | Ok { Graphql_goal_ledgers.keeper_names_unread = Some detail; _ } ->
                            Error (Gql_field_error.Keeper_roster_unavailable detail)
                        | Ok ({ Graphql_goal_ledgers.keeper_names_unread = None; _ } as table) ->
-                           let names =
-                             List.filter_map
-                               (fun name ->
-                                 Result.to_option
-                                   (Keeper_id.Keeper_name.of_string name))
-                               (Graphql_goal_ledgers.links_for_goal table g.id).Graphql_goal_ledgers.linked_keeper_names
-                           in
-                           Result.bind
-                             (Graphql_request_context.consume_entity_edge_budget live
-                                (List.length names))
-                             (fun () ->
-                               Graphql_node_ref.answer_each
-                                 (self.eg_keeper.Graphql_nodes.load live) names
-                               |> Result.map Option.some)))
+                           (match
+                              (Graphql_goal_ledgers.links_for_goal table g.id).Graphql_goal_ledgers.linked_tasks
+                            with
+                            | Error detail -> Error (Gql_field_error.Failed detail)
+                            | Ok linked ->
+                                let names =
+                                  List.filter_map
+                                    (fun name ->
+                                      Result.to_option
+                                        (Keeper_id.Keeper_name.of_string name))
+                                    linked.Graphql_goal_ledgers.linked_keeper_names
+                                in
+                                Result.bind
+                                  (Graphql_request_context.consume_entity_edge_budget live
+                                     (List.length names))
+                                  (fun () ->
+                                    Graphql_node_ref.answer_each
+                                      (self.eg_keeper.Graphql_nodes.load live) names
+                                    |> Result.map Option.some))))
             ; Schema.io_field "activity"
                 ~typ:(Schema.non_null Graphql_goal_fields.goal_activity_typ)
                 ~args:Arg.[]

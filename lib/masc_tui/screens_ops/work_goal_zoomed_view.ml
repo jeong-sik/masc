@@ -202,8 +202,7 @@ let draw_tasks pen ({ tasks_heading; task_rows } : Goal_dive_layout.tasks) ~focu
   | [] ->
       Ops_common.draw_observed_empty pen.grid ~rect:task_rows ~theme:pen.theme
         ~lang:pen.model.lang work.planning
-        ~empty_msg:
-          (Say.make ~ko:"표시할 연결 작업이 없습니다" ~en:"No linked tasks in this read")
+        ~empty_msg:(Work_dive_card.no_listed_tasks pen (Some g))
   | _ :: _ ->
       Work_dive_card.draw_rows pen task_rows ~focused ~selected
         ~scroll:work.goal_dive_task_scroll (List.map task_row tasks)

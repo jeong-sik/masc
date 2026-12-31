@@ -51,7 +51,7 @@ import {
 import { markViewSynced } from '../../core/observer'
 import { useLateRead } from '../../core/late-read'
 import {
-  formatObserved, observedAbsent, observedFailed, observedLoading, observedUnreported, observedValue,
+  observedAbsent, observedFailed, observedLoading, observedUnreported, observedValue,
   resourceCache, type FetchReason, type Observed,
 } from '../../core/resource-cache'
 import { mutationOutbox, runOutboxMutation } from '../../core/mutation-outbox'
@@ -80,6 +80,7 @@ import {
   type GoalAction,
   type GoalActivity,
   type GoalItem,
+  type GoalTaskCounts,
   type GoalPhase,
   type VerificationRequestItem,
 } from './types'
@@ -149,8 +150,14 @@ function goalActivityText(activity: GoalActivity) {
 const goalsTabWorkGoalFragment = graphql`
   fragment GoalsTabWorkGoal_goal on Goal @inline {
     linkedTaskSummary {
-      total
-      archived
+      __typename
+      ... on GoalLinkedTasksCounted {
+        total
+        archived
+      }
+      ... on GoalLinkedTasksUncounted {
+        detail
+      }
     }
     tasks {
       id
@@ -204,6 +211,7 @@ const goalsTabGoalsQuery = graphql`
         }
       }
       ... on GoalTaskLinksUnavailable {
+        detail
         goals {
           ...GoalsTabCoreGoal_goal
           ...GoalEvidenceMeasurement_goal
@@ -230,6 +238,17 @@ const goalsTabGoalsQuery = graphql`
   }
 `
 
+function goalTaskCountText(counts: GoalTaskCounts): string {
+  switch (counts.kind) {
+    case 'counted':
+      return String(counts.total)
+    case 'uncounted':
+      return '집계 실패'
+    case 'not_read':
+      return '—'
+  }
+}
+
 function detailRefsOf(
   rows: readonly { readonly goal: GoalItem; readonly ref: GoalDetailRef }[],
 ): ReadonlyMap<string, GoalDetailRef> {
@@ -244,8 +263,9 @@ function goalListFromAnswer(answer: GoalsAnswer): Result<GoalListRead, ApiError>
     if (!goalsAnswerHoldsList(answer)) return err(goalsAnswerWithoutListError(answer))
     switch (answer.__typename) {
       case 'GoalTaskLinksUnavailable': {
+        const taskCounts: GoalTaskCounts = { kind: 'uncounted', detail: answer.detail }
         const rows = answer.goals.map((ref) => ({
-          goal: mapRelayGoalToItem(readGoalsTabCoreGoal(ref)),
+          goal: { ...mapRelayGoalToItem(readGoalsTabCoreGoal(ref)), taskCounts },
           ref,
         }))
         const goals = rows.map((row) => row.goal)
@@ -265,8 +285,8 @@ function goalListFromAnswer(answer: GoalsAnswer): Result<GoalListRead, ApiError>
         const goals = rows.map((row) => row.goal)
         const incompleteTaskLinks = new Set(
           goals
-            .filter((g) => g.linkedTaskCount.kind !== 'value' || g.archivedTaskCount.kind !== 'value'
-              || g.linkedTaskCount.data !== g.linkedTasks.length + g.archivedTaskCount.data)
+            .filter((g) => g.taskCounts.kind !== 'counted'
+              || g.taskCounts.total !== g.linkedTasks.length + g.taskCounts.archived)
             .map((g) => g.id),
         )
         return ok({ goals, rejectedCount: 0, incompleteTaskLinks, detailRefs: detailRefsOf(rows) })
@@ -918,7 +938,7 @@ export function GoalsTab(props: GoalsTabProps) {
                   `}
                   <div className="wk-row-meta">
                     <span className="mono">P${g.priority}</span>
-                    <span className="tnum">Tasks: ${formatObserved(g.linkedTaskCount)}</span>
+                    <span className="tnum">Tasks: ${goalTaskCountText(g.taskCounts)}</span>
                     ${g.pendingApprovalCount !== null && g.pendingApprovalCount > 0 && html`
                       <span className="wk-badge wk-badge--warn tnum">승인 대기 ${g.pendingApprovalCount}</span>
                     `}
@@ -1053,7 +1073,7 @@ export function GoalsTab(props: GoalsTabProps) {
             </div>
             <div className="wk-kv">
               <span className="wk-kv-k">연결 Task</span>
-              <span className="wk-kv-v tnum">${formatObserved(selectedGoal.linkedTaskCount)}</span>
+              <span className="wk-kv-v tnum">${goalTaskCountText(selectedGoal.taskCounts)}</span>
             </div>
             ${observedTiming && html`
               <div className="wk-kv">
@@ -1231,7 +1251,7 @@ export function GoalsTab(props: GoalsTabProps) {
 
           <section className="wk-section" aria-label="연결된 Task">
             <div className="wk-section-head">
-              <h3 className="wk-section-title">연결된 Task (${taskLinksIncomplete || !goalsCurrent ? '—' : formatObserved(selectedGoal.linkedTaskCount)})</h3>
+              <h3 className="wk-section-title">연결된 Task (${taskLinksIncomplete || !goalsCurrent ? '—' : goalTaskCountText(selectedGoal.taskCounts)})</h3>
               <button
                 type="button"
                 className="btn-ghost"
@@ -1241,14 +1261,15 @@ export function GoalsTab(props: GoalsTabProps) {
               </button>
             </div>
             ${taskLinksIncomplete && html`
-              <div className="wk-notice wk-notice--warn" role="status">연결된 Task 목록을 모두 확인하지 못했습니다.</div>
+              <div className="wk-notice wk-notice--warn" role="status">연결된 Task 목록을 모두 확인하지 못했습니다.${
+                selectedGoal.taskCounts.kind === 'uncounted' ? ` ${selectedGoal.taskCounts.detail}` : ''}</div>
             `}
-            ${selectedGoal.archivedTaskCount.kind === 'value' && selectedGoal.archivedTaskCount.data > 0 && html`
-              <div className="wk-muted-sm">끝난 뒤 보관한 Task ${selectedGoal.archivedTaskCount.data}개는 이 목록에 없습니다.</div>
+            ${selectedGoal.taskCounts.kind === 'counted' && selectedGoal.taskCounts.archived > 0 && html`
+              <div className="wk-muted-sm">끝난 뒤 보관한 Task ${selectedGoal.taskCounts.archived}개는 이 목록에 없습니다.</div>
             `}
             ${selectedGoal.linkedTasks.length === 0
-              ? !taskLinksIncomplete && goalsCurrent && selectedGoal.linkedTaskCount.kind === 'value'
-                && selectedGoal.linkedTaskCount.data === 0 && html`<span className="dtable-absent">연결된 Task가 없습니다.</span>`
+              ? !taskLinksIncomplete && goalsCurrent && selectedGoal.taskCounts.kind === 'counted'
+                && selectedGoal.taskCounts.total === 0 && html`<span className="dtable-absent">연결된 Task가 없습니다.</span>`
               : html`
                   <div className="wk-stack-1">
                     ${selectedGoal.linkedTasks.map((t) => html`

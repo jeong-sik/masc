@@ -971,21 +971,12 @@ let goal_linked_verifications ~goal_id t =
       List.exists (String.equal v.task_id) linked_ids)
     (verifications_list t)
 
-let linked_task_counts ~goal_id (planning : Wire_planning.planning_snapshot) =
-  match planning.linked_counts with
-  | Ok counts -> Wire_tasks.String_map.find_opt goal_id counts
-  | Error _ -> None
-
 let goal_task_counts ~goal_id t =
   match t.planning with
-  | Observed.Value { data; freshness = Observed.Fresh; _ } -> linked_task_counts ~goal_id data
+  | Observed.Value { data; freshness = Observed.Fresh; _ } ->
+      Wire_tasks.goal_counts ~goal_id data.linked_counts
   | Observed.Value { freshness = Observed.Stale; _ } | Observed.Failed _ | Observed.Loading _
   | Observed.Unreported | Observed.Absent -> None
-
-let goal_task_counts_failure t =
-  match Observed.to_option t.planning with
-  | Some { Wire_planning.linked_counts = Error reason; _ } -> Some reason
-  | Some { Wire_planning.linked_counts = Ok _; _ } | None -> None
 
 let completion_ratio ({ total; done_count } : Wire_tasks.linked_task_counts) =
   if total > 0 then Some (Float.of_int done_count /. Float.of_int total) else None
@@ -1032,8 +1023,13 @@ let filtered_goals t =
       (* The last answer ranks the rows while a newer read is out, so they do
          not jump. *)
       let score (goal : Wire_goals.goal) =
-        Option.bind (Observed.to_option t.planning) (linked_task_counts ~goal_id:goal.id)
-        |> Fun.flip Option.bind completion_ratio
+        match
+          Option.bind (Observed.to_option t.planning)
+            (fun (planning : Wire_planning.planning_snapshot) ->
+              Wire_tasks.goal_counts ~goal_id:goal.id planning.linked_counts)
+        with
+        | Some (Ok counts) -> completion_ratio counts
+        | Some (Error _) | None -> None
       in
       matched
       |> List.map (fun goal -> goal, score goal)

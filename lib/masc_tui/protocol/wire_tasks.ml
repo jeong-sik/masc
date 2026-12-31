@@ -321,20 +321,28 @@ type linked_task_counts = {
   done_count : int;
 }
 
-type linked_counts = (linked_task_counts String_map.t, string) result
+type linked_counts = ((linked_task_counts, string) result String_map.t, string) result
 
 type tasks_read = {
   tasks : task list;
   linked_counts : linked_counts;
 }
 
+let goal_counts ~goal_id : linked_counts -> (linked_task_counts, string) result option =
+  function
+  | Ok by_goal -> String_map.find_opt goal_id by_goal
+  | Error reason -> Some (Error reason)
+
 let map_goal_tasks (g : Tasks_graphql_t.goal_tasks) =
-  let { Tasks_graphql_t.total; done_count } = g.Tasks_graphql_t.linked_task_summary in
-  if done_count < 0 || done_count > total then
-    Error
-      (Printf.sprintf "goal %s: linkedTaskSummary says %d of %d Tasks are done"
-         g.Tasks_graphql_t.goal_id done_count total)
-  else Ok (g.Tasks_graphql_t.goal_id, { total; done_count })
+  let goal_id = g.Tasks_graphql_t.goal_id in
+  match g.Tasks_graphql_t.linked_task_summary with
+  | Tasks_graphql_t.GoalLinkedTasksUncounted { Tasks_graphql_t.detail } -> Ok (goal_id, Error detail)
+  | Tasks_graphql_t.GoalLinkedTasksCounted { Tasks_graphql_t.total; done_count } ->
+      if done_count < 0 || done_count > total then
+        Error
+          (Printf.sprintf "goal %s: linkedTaskSummary says %d of %d Tasks are done"
+             goal_id done_count total)
+      else Ok (goal_id, Ok { total; done_count })
 
 let map_linked_counts : Tasks_graphql_t.goals_result -> (linked_counts, string) result =
   function

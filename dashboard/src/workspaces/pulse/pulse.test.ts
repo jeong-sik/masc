@@ -978,7 +978,7 @@ describe('PulseWorkspace DOM Integration', () => {
                 title: 'Ship Proposal A+',
                 phase: { kind: 'VERIFYING' },
                 updatedAt: '2026-12-07T00:00:00Z',
-                linkedTaskSummary: { total: 5, done: 4, awaitingVerification: 1 },
+                linkedTaskSummary: { __typename: 'GoalLinkedTasksCounted', total: 5, done: 4, awaitingVerification: 1 },
                 pendingApprovalCount: 0,
                 linkedKeeperNames: [],
               }],
@@ -1112,7 +1112,7 @@ describe('PulseWorkspace DOM Integration', () => {
                 title: `Goal ${revision}`,
                 phase: { kind: 'EXECUTING' },
                 updatedAt: '2026-12-07T00:00:00Z',
-                linkedTaskSummary: { total: 0, done: 0, awaitingVerification: 0 },
+                linkedTaskSummary: { __typename: 'GoalLinkedTasksUncounted', detail: 'row unread' },
                 pendingApprovalCount: 0,
                 linkedKeeperNames: [],
               }],
@@ -1133,6 +1133,7 @@ describe('PulseWorkspace DOM Integration', () => {
       expect(container.textContent).toContain(`Goal ${value}`)
     }
     await waitFor(() => expectLists('first'))
+    expect(container.querySelector('.pulse-goal-row')?.textContent).toContain('Task 집계 실패')
 
     const attention = getByRole('region', { name: '주의할 일' })
     const activeKeepers = container.querySelector('[data-kpi-id="active_keepers"]')

@@ -278,7 +278,7 @@ let test_exit_line_fd_and_local_tz_offset () =
   in
   let linked_counts : Masc_tui_protocol.Wire_tasks.linked_counts =
     Ok (Masc_tui_protocol.Wire_tasks.String_map.singleton "g-1"
-          { Masc_tui_protocol.Wire_tasks.total = 7; done_count = 6 })
+          (Ok { Masc_tui_protocol.Wire_tasks.total = 7; done_count = 6 }))
   in
   (match
      Planning_reads.fetch_planning_with_tasks
@@ -289,12 +289,9 @@ let test_exit_line_fd_and_local_tz_offset () =
       Alcotest.(check int) "the Goals of the first read" 1 (List.length snap.goals);
       Alcotest.(check int) "the Tasks of the second" 1 (List.length snap.tasks);
       Alcotest.(check bool) "the counts are the server's, not the number of rows" true
-        (match snap.linked_counts with
-         | Ok counts ->
-             (match Masc_tui_protocol.Wire_tasks.String_map.find_opt "g-1" counts with
-              | Some { total; done_count } -> total = 7 && done_count = 6
-              | None -> false)
-         | Error _ -> false)
+        (match Masc_tui_protocol.Wire_tasks.goal_counts ~goal_id:"g-1" snap.linked_counts with
+         | Some (Ok { total; done_count }) -> total = 7 && done_count = 6
+         | Some (Error _) | None -> false)
   | Error _ -> Alcotest.fail "expected a planning snapshot");
   let fetch_tasks_called = ref false in
   (match

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<f2eb6459ab8133fba3cb7e98f23e4650>>
+ * @generated SignedSource<<2a0989ae49e5cbb0219a9584d72f22ab>>
  * @lightSyntaxTransform
  */
 
@@ -15,9 +15,17 @@ export type PulseGoalRow_goal$data = {
   readonly goalId: string;
   readonly linkedKeeperNames: ReadonlyArray<string>;
   readonly linkedTaskSummary: {
+    readonly __typename: "GoalLinkedTasksCounted";
     readonly awaitingVerification: number;
     readonly done: number;
     readonly total: number;
+  } | {
+    readonly __typename: "GoalLinkedTasksUncounted";
+    readonly detail: string;
+  } | {
+    // This will never be '%other', but we need some
+    // value in case none of the concrete values match.
+    readonly __typename: "%other";
   };
   readonly pendingApprovalCount: number;
   readonly phase: {
@@ -38,6 +46,6 @@ const node: ReaderInlineDataFragment = {
   "name": "PulseGoalRow_goal"
 };
 
-(node as any).hash = "0554418237a779e89c862f87367884f8";
+(node as any).hash = "379bd548eacb05eb397bb831cfb23006";
 
 export default node;

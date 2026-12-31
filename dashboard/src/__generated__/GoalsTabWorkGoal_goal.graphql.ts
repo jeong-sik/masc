@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<49598a695654e73054607c0c68971375>>
+ * @generated SignedSource<<2ddfb332f37f7c1b7900db2587b10c2f>>
  * @lightSyntaxTransform
  */
 
@@ -26,8 +26,16 @@ export type GoalsTabWorkGoal_goal$data = {
     readonly __typename: "%other";
   };
   readonly linkedTaskSummary: {
+    readonly __typename: "GoalLinkedTasksCounted";
     readonly archived: number;
     readonly total: number;
+  } | {
+    readonly __typename: "GoalLinkedTasksUncounted";
+    readonly detail: string;
+  } | {
+    // This will never be '%other', but we need some
+    // value in case none of the concrete values match.
+    readonly __typename: "%other";
   };
   readonly pendingApprovalCount: number;
   readonly tasks: ReadonlyArray<{
@@ -65,6 +73,6 @@ const node: ReaderInlineDataFragment = {
   "name": "GoalsTabWorkGoal_goal"
 };
 
-(node as any).hash = "c94f2cb63442e152d34c0d7eba42cdca";
+(node as any).hash = "b2d64fff93381879a6e22cb103f47fe0";
 
 export default node;

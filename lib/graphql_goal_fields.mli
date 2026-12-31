@@ -93,7 +93,15 @@ val goal_verification_result_typ :
   (Graphql_request_context.ctx, [ `GoalVerificationResult ]) Gql_field_error.Schema.abstract_typ
 
 val goal_linked_task_summary_typ :
-  (Graphql_request_context.ctx, Graphql_goal_ledgers.goal_linked_task_summary_view option) Gql_field_error.Schema.typ
+  (Graphql_request_context.ctx, [ `GoalLinkedTaskSummary ]) Gql_field_error.Schema.abstract_typ
+
+val linked_tasks_as_counted :
+  Graphql_goal_ledgers.goal_linked_task_summary_view ->
+  (Graphql_request_context.ctx, [ `GoalLinkedTaskSummary ]) Gql_field_error.Schema.abstract_value
+
+val linked_tasks_as_uncounted :
+  string ->
+  (Graphql_request_context.ctx, [ `GoalLinkedTaskSummary ]) Gql_field_error.Schema.abstract_value
 
 val goal_activity_typ :
   (Graphql_request_context.ctx, [ `GoalActivity ]) Gql_field_error.Schema.abstract_typ

@@ -19,6 +19,11 @@
     ({!Patchbay_addon_evidence}): the commit the event is about, whatever the
     Add-on committed after it.
 
+    An exact request an Add-on asks is read as its system text, its messages
+    with their roles, and the schema the host checks the answer against. It can
+    hold what no Keeper may see, such as a quiz's answer key, so only a cable
+    from [out.exact:<output>] brings it here.
+
     A Board post is read as a reader the Board names nowhere, who opens every
     post but a Direct one.
 
@@ -31,8 +36,10 @@ type cause =
           or the Lane store holds no Add-on record at the pointer's
           revision. *)
   | Record_unreadable
-      (** The store could not be read, or the deliberation the pointer names
-          is not at the revision it names. The log has the detail. *)
+      (** The store could not be read, or the deliberation or the exact
+          request the pointer names is not at the revision it names, or that
+          request holds images, which a text prompt cannot show. The log has
+          the detail. *)
   | Kind_unread
       (** Nothing reads this kind of pointer as text, and the event carries
           no pointer of a kind that is. *)

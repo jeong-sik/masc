@@ -62,7 +62,8 @@ let work_outcome (envelope : Patchbay_signal.trigger_envelope) outcome =
   | Tool_called _ | Tool_succeeded _ | Tool_failed _ | Turn_closed
   | Approval _ | Task_submitted | Task_created | Task_transitioned _
   | Goal_phase_changed _ | Goal_measured | Goal_criterion_reviewed | Verification_verdict _
-  | Addon_output_committed _ | Addon_action_completed _ | Schedule_tick _
+  | Addon_output_committed _ | Addon_exact_requested _
+  | Addon_action_completed _ | Schedule_tick _
   | Group_all_idle | Board_post_published | Board_comment_published
   | Board_upvoted | Walk_ended _ | Check_ended _ | Connector_message _
   | Connector_answer _ | Owner_mentioned _ | Tool_input _ ->

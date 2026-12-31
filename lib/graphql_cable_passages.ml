@@ -124,6 +124,7 @@ let passage_line_channel (line : Patchbay_passage.t) =
   | Patchbay_signal.Goal_measured | Patchbay_signal.Goal_criterion_reviewed
   | Patchbay_signal.Verification_verdict _
   | Patchbay_signal.Addon_output_committed _
+  | Patchbay_signal.Addon_exact_requested _
   | Patchbay_signal.Addon_action_completed _
   | Patchbay_signal.Schedule_tick _
   | Patchbay_signal.Group_all_idle

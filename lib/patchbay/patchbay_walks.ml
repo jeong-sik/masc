@@ -379,6 +379,7 @@ let walk_end_of_port = function
   | FC.Out_board_upvoted
   | FC.Out_schedule_tick
   | FC.Out_addon_output _
+  | FC.Out_addon_exact _
   | FC.Out_addon_action_completed _
   | FC.Out_tool_called
   | FC.Out_tool_succeeded

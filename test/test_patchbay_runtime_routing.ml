@@ -414,7 +414,8 @@ let _every_fact_has_a_row : S.trigger_fact -> unit = function
   | S.Task_transitioned _
   | S.Goal_phase_changed _ | S.Goal_measured | S.Goal_criterion_reviewed
   | S.Verification_verdict _
-  | S.Addon_output_committed _ | S.Addon_action_completed _ | S.Schedule_tick _
+  | S.Addon_output_committed _ | S.Addon_exact_requested _
+  | S.Addon_action_completed _ | S.Schedule_tick _
   | S.Group_all_idle
   | S.Board_post_published | S.Board_comment_published | S.Board_upvoted
   | S.Panel_settled | S.Panel_degraded | S.Walk_ended _ | S.Check_ended _

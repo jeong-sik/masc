@@ -163,6 +163,17 @@ type t =
               subject. *)
     }
       (** From [addon:<run_id>/<installation_id>] on [out.<output_id>]. *)
+  | Addon_exact_requested of {
+      event_id : string;
+      run_id : string;
+      installation_id : string;
+      output_id : string;
+      request_id : string;  (** The subject. *)
+      request_ref : Patchbay_first_class.payload_ref;
+          (** The [exact_request] pointer at the retained request. *)
+    }
+      (** From [addon:<run_id>/<installation_id>] on
+          [out.exact:<output_id>]. *)
   | Addon_action_completed of {
       event_id : string;
       run_id : string;

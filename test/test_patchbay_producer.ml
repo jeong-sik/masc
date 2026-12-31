@@ -140,6 +140,15 @@ let producers : P.t list =
           output_id = "rows";
           output_ref = pointer FC.Addon_output_ref "r/i:rows";
         };
+      P.Addon_exact_requested
+        {
+          event_id = "ev-ask";
+          run_id = "r";
+          installation_id = "i";
+          output_id = "grade";
+          request_id = "req-1";
+          request_ref = pointer FC.Exact_request_ref "r/i:req-1";
+        };
       P.Addon_action_completed
         {
           event_id = "ev-act";
@@ -240,6 +249,7 @@ let ports =
       Out_board_upvoted;
       Out_schedule_tick;
       Out_addon_output "rows";
+      Out_addon_exact "grade";
       Out_addon_action_completed "compose";
       Out_tool_called;
       Out_tool_succeeded;

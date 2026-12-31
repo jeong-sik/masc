@@ -47,8 +47,8 @@ let owner_component id =
   then FC.tagged_component id
   else id
 
-let make_ref ~run_id ~installation_id ~name ~revision_digest : FC.payload_ref =
-  { kind = FC.Addon_output_ref
+let make_ref ~kind ~run_id ~installation_id ~name ~revision_digest : FC.payload_ref =
+  { kind
   ; id =
       Printf.sprintf
         "%s/%s:%s"
@@ -61,7 +61,8 @@ let make_ref ~run_id ~installation_id ~name ~revision_digest : FC.payload_ref =
 let action_prefix = "act:"
 
 let make_action_completed_ref ~run_id ~installation_id ~action_id ~revision_digest =
-  make_ref ~run_id ~installation_id ~name:(action_prefix ^ action_id) ~revision_digest
+  make_ref ~kind:FC.Addon_output_ref ~run_id ~installation_id
+    ~name:(action_prefix ^ action_id) ~revision_digest
 
 let make_observation_output_ref ~run_id ~installation_id ~output_id ~revision_digest =
   let name =
@@ -69,7 +70,13 @@ let make_observation_output_ref ~run_id ~installation_id ~output_id ~revision_di
     then FC.tagged_component output_id
     else output_id
   in
-  make_ref ~run_id ~installation_id ~name ~revision_digest
+  make_ref ~kind:FC.Addon_output_ref ~run_id ~installation_id ~name ~revision_digest
+
+(* The two owner parts hold no '/' and no ':', so the request id is the rest of
+   the pointer as the add-on wrote it. *)
+let make_exact_request_ref ~run_id ~installation_id ~request_id ~revision_digest =
+  make_ref ~kind:FC.Exact_request_ref ~run_id ~installation_id ~name:request_id
+    ~revision_digest
 
 (* --- 2. Colon-free receipt paths --- *)
 

@@ -139,6 +139,8 @@ let keeper_note ~event_id ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject
               %s reads it"
              output_id webhook_evidence_tool event_id)
       else seen (Printf.sprintf "Add-on output %s was updated" output_id)
+  | Patchbay_signal.Addon_exact_requested { output_id } ->
+      seen (Printf.sprintf "An add-on asked for an answer to %s" output_id)
   | Patchbay_signal.Addon_action_completed { action_id } ->
       seen
         (Printf.sprintf "Add-on action %s finished for %s" action_id
@@ -353,6 +355,8 @@ let operator_note_sentence_ko (envelope : Patchbay_signal.trigger_envelope) =
         Printf.sprintf "Add-on 출력 %s 웹훅 수신 (%s, 조회 도구: %s)."
           output_id event_id webhook_evidence_tool
       else Printf.sprintf "Add-on 출력 %s 갱신됨." output_id
+  | Patchbay_signal.Addon_exact_requested { output_id } ->
+      Printf.sprintf "Add-on이 %s 답을 요청함." output_id
   | Patchbay_signal.Addon_action_completed { action_id } ->
       Printf.sprintf "%s의 Add-on 동작 %s 완료."
         (named_work_ko ~refs ~subject) action_id

@@ -1029,6 +1029,78 @@ let test_every_committed_output_is_published () =
   check (list string) "no two outputs share a subject"
     (List.sort_uniq String.compare subjects) (List.sort String.compare subjects)
 
+(* What a judge wired to [out.exact:grade] is given: the question the add-on
+   asked and the schema the host checks the answer against. A pointer at
+   another revision, a request nothing keeps and a question with a picture give
+   no text, so no judge answers something else than was asked. *)
+let test_a_judge_is_given_the_question_and_its_schema () =
+  let module Exact = Lane_addon_exact in
+  let module Brief = Patchbay_panel_brief in
+  let world =
+    Printf.sprintf
+      "[world]\nexact_protocol=%d\n[world.exact_outputs.grade]\nschema=\"grade.json\"\n"
+      Lane_addon_types.exact_protocol in
+  let schema = object_schema [ "passed", obj [ "type", str "boolean" ] ] in
+  let with_workspace root f =
+    write (Filename.concat root ".masc/grade.json") (Yojson.Safe.to_string schema);
+    f () in
+  with_chain ~manifest:(package_manifest ~world ~action_tool:"lane_act" ()) ~with_workspace
+    (fun ~clock:_ ~config ~config_root:_ ~worker:_ ~declare:_ ->
+    let turn role text extra = obj ([ "role", str role; "text", str text ] @ extra) in
+    let request ~id messages =
+      Exact.request_of_json
+        (obj [ "kind", str "exact_output"; "request_id", str id; "output", str "grade"
+             ; "system", str "Grade the answer."; "messages", `List messages ])
+      |> unwrap in
+    let keep (request : Exact.request) =
+      let record =
+        obj [ "declaration_id", str "composer"; "request_id", str request.request_id
+            ; "digest", str (Exact.digest request); "request", Exact.request_to_json request
+            ; "attempts", `List []; "final", `Null ] in
+      Lane_addon_store.save_exact_request (Lane_addon_store.of_config config)
+        ~declaration_id:"composer" ~request_id:request.request_id
+        (Lane_addon_action.canonical record |> unwrap)
+      |> unwrap in
+    let brief ~request_id ~revision_digest =
+      let event =
+        Patchbay_producer.envelope
+          (Patchbay_producer.Addon_exact_requested
+             { event_id = "ring-" ^ request_id; run_id = "desk"; installation_id = "composer"
+             ; output_id = "grade"; request_id
+             ; request_ref =
+                 AC.make_exact_request_ref ~run_id:"desk" ~installation_id:"composer" ~request_id
+                   ~revision_digest }) in
+      Brief.read ~config ~headline:"Judge" ~event (List.hd event.refs) [] in
+    let refused label want = function
+      | Ok (_ : string) -> failf "%s: a prompt was given" label
+      | Error ({ cause; _ } : Brief.unread) ->
+          check string label (Brief.cause_to_string want) (Brief.cause_to_string cause) in
+    let asked =
+      request ~id:"r1"
+        [ turn "user" "What is the capital of Peru?" []; turn "assistant" "Lima." []
+        ; turn "user" "The operator answered Cusco." [] ] in
+    keep asked;
+    (match brief ~request_id:"r1" ~revision_digest:(Exact.digest asked) with
+     | Error unread -> fail (Brief.cause_to_string unread.cause)
+     | Ok prompt ->
+         List.iter
+           (fun part -> check bool ("the prompt holds: " ^ part) true (String_util.contains_substring prompt part))
+           [ "Grade the answer."; "What is the capital of Peru?"; "Lima."
+           ; "The operator answered Cusco."; Yojson.Safe.pretty_to_string schema ]);
+    refused "a pointer at another revision" Brief.Record_unreadable
+      (brief ~request_id:"r1" ~revision_digest:"another");
+    refused "a request nothing keeps" Brief.Record_absent
+      (brief ~request_id:"r2" ~revision_digest:(Exact.digest asked));
+    let one_pixel_png =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC" in
+    let pictured =
+      request ~id:"r3"
+        [ turn "user" "Which candle is brighter?"
+            [ "images", `List [ obj [ "media_type", str "image/png"; "data", str one_pixel_png ] ] ] ] in
+    keep pictured;
+    refused "a question with a picture" Brief.Record_unreadable
+      (brief ~request_id:"r3" ~revision_digest:(Exact.digest pictured)))
+
 let () =
   run "Patchbay_addon_act"
     [ ( "in.act",
@@ -1069,4 +1141,7 @@ let () =
         [ test_case "a committed observation reaches the cable from its output" `Quick
             test_a_committed_observation_reaches_the_cable_from_its_output
         ; test_case "every committed output is published under its own subject" `Quick
-            test_every_committed_output_is_published ] ) ]
+            test_every_committed_output_is_published ] )
+    ; ( "out.exact:<output>",
+        [ test_case "a judge is given the question and its schema" `Quick
+            test_a_judge_is_given_the_question_and_its_schema ] ) ]

@@ -179,7 +179,8 @@ let test_add_on_cables_start_from_declared_outputs () =
                     (List.mem output (declared id))
               | Patchbay_jack_rings.Addon_output (_ : string), None
               | ( ( Patchbay_jack_rings.Observer | Connector_path | Owner_mention
-                  | Tool_input | Utility_output | Addon_action _ | Addon_any ),
+                  | Tool_input | Utility_output | Addon_exact | Addon_action _
+                  | Addon_any ),
                   (Some _ | None) ) ->
                   ())
             template.cables)

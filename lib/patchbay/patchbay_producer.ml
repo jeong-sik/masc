@@ -87,6 +87,14 @@ type t =
       output_id : string;
       output_ref : FC.payload_ref;
     }
+  | Addon_exact_requested of {
+      event_id : string;
+      run_id : string;
+      installation_id : string;
+      output_id : string;
+      request_id : string;
+      request_ref : FC.payload_ref;
+    }
   | Addon_action_completed of {
       event_id : string;
       run_id : string;
@@ -168,6 +176,10 @@ let approval_event_id ~approval_id moment =
 let addon_output_voice ~run_id ~installation_id ~output_id =
   ( FC.Mod_addon { run_id; installation_id },
     S.Addon_output_committed { output_id } )
+
+let addon_exact_voice ~run_id ~installation_id ~output_id =
+  ( FC.Mod_addon { run_id; installation_id },
+    S.Addon_exact_requested { output_id } )
 
 let addon_action_voice ~run_id ~installation_id ~action_id =
   ( FC.Mod_addon { run_id; installation_id },
@@ -347,6 +359,17 @@ let envelope : t -> S.trigger_envelope = function
         refs = [ output_ref ];
         actor = None;
       }
+  | Addon_exact_requested
+      { event_id; run_id; installation_id; output_id; request_id; request_ref } ->
+      let source, fact = addon_exact_voice ~run_id ~installation_id ~output_id in
+      {
+        event_id;
+        source;
+        subject_key = request_id;
+        fact;
+        refs = [ request_ref ];
+        actor = None;
+      }
   | Addon_action_completed
       { event_id; run_id; installation_id; action_id; subject_key; output_ref }
     ->
@@ -456,7 +479,8 @@ let goal_links : t -> S.goal_links = function
   | Approval_moved { task = None | Some ((_ : string), Goals_linked _); _ }
   | Check_finished { goals = Goals_linked _; _ }
   | Tool_settled _ | Keeper_turn_closed _
-  | Addon_output_committed _ | Addon_action_completed _ | Group_all_idle _
+  | Addon_output_committed _ | Addon_exact_requested _
+  | Addon_action_completed _ | Group_all_idle _
   | Goal_recorded _ | Board_moved _ | Panel_finished _ | Schedule_due _
   | Walk_finished _ ->
       S.Goal_links_read
@@ -536,10 +560,11 @@ let check_endings : Keeper_check_ending.t list =
     Not_judged "witness-reason";
   ]
 
-(* An add-on has a distinct port per output or action. Both the generic
-   producer witness and a concrete example use this classification. *)
-let on_port ~output ~action ~other : FC.out_port -> _ = function
+(* An add-on has a distinct port per output, exact output or action. Both the
+   generic producer witness and a concrete example use this classification. *)
+let on_port ~output ~exact ~action ~other : FC.out_port -> _ = function
   | FC.Out_addon_output id -> output id
+  | FC.Out_addon_exact id -> exact id
   | FC.Out_addon_action_completed id -> action id
   | ( FC.Out_all | FC.Out_turn_closed | FC.Out_approval_requested
     | FC.Out_approval_approved | FC.Out_approval_rejected
@@ -701,6 +726,10 @@ let example (jack : FC.out_jack) =
       on_port jack.port ~other:(fun _ -> None)
         ~output:(fun output_id ->
           Some (Fixed (Addon_output_committed {event_id; run_id; installation_id; output_id; output_ref})))
+        ~exact:(fun output_id ->
+          Some (Fixed (Addon_exact_requested
+            {event_id; run_id; installation_id; output_id; request_id = event_id;
+             request_ref = pointer FC.Exact_request_ref ~id:event_id ~revision_digest})))
         ~action:(fun action_id ->
           Some (Fixed (Addon_action_completed
             {event_id; run_id; installation_id; action_id; subject_key = event_id; output_ref})))
@@ -894,6 +923,17 @@ let witness_events slug =
                output_id = witness;
                output_ref;
              };
+           Addon_exact_requested
+             {
+               event_id = witness;
+               run_id = witness;
+               installation_id = witness;
+               output_id = witness;
+               request_id = witness;
+               request_ref =
+                 pointer FC.Exact_request_ref ~id:witness
+                   ~revision_digest:witness;
+             };
            Addon_action_completed
              {
                event_id = witness;
@@ -926,11 +966,12 @@ let heard : (kind * S.trigger_envelope) list =
   in
   Result.value heard ~default:[]
 
-(* An add-on's port names an output or an action of its own, and the events
-   above name [witness]. *)
+(* An add-on's port names an output, an exact output or an action of its own,
+   and the events above name [witness]. *)
 let at_witness =
   on_port
     ~output:(fun _ -> FC.Out_addon_output witness)
+    ~exact:(fun _ -> FC.Out_addon_exact witness)
     ~action:(fun _ -> FC.Out_addon_action_completed witness)
     ~other:Fun.id
 
@@ -1040,7 +1081,7 @@ let has_runtime_source ?utilities ?walks (jack : FC.out_jack) =
   | FC.Out_goal_measured | FC.Out_goal_criterion_reviewed | FC.Out_panel_settled
   | FC.Out_panel_degraded | FC.Out_board_post_published
   | FC.Out_board_comment_published | FC.Out_board_upvoted
-  | FC.Out_schedule_tick | FC.Out_addon_output _
+  | FC.Out_schedule_tick | FC.Out_addon_output _ | FC.Out_addon_exact _
   | FC.Out_addon_action_completed _ | FC.Out_tool_called
   | FC.Out_tool_succeeded | FC.Out_tool_failed | FC.Out_check_passed
   | FC.Out_check_failed | FC.Out_check_stopped | FC.Out_check_invalid

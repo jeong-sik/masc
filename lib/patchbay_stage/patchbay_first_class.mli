@@ -135,6 +135,9 @@ type out_port =
   | Out_board_upvoted
   | Out_schedule_tick
   | Out_addon_output of string
+  | Out_addon_exact of string
+      (** [out.exact:<output>]: the add-on asks for an answer to an exact output
+          it declares. {!Out_all} does not hear it. *)
   | Out_addon_action_completed of string
   | Out_tool_called
   | Out_tool_succeeded
@@ -168,6 +171,9 @@ type payload_ref_kind =
   | Goal_ref
   | Verification_ref
   | Addon_output_ref
+  | Exact_request_ref
+      (** A retained exact-output request of an add-on: [revision_digest] is the
+          request's digest ([Lane_addon_exact.digest]). *)
   | Board_post_ref
   | Panel_run_ref
   | Schedule_occurrence_ref

@@ -43,6 +43,13 @@ val live_of_declaration :
 (** The ids of the {!live_instances} that one declaration runs in one world, in
     order. A cable names an add-on this way. *)
 
+val exact_output_of_declaration :
+  config:Workspace.config -> run_id:string -> installation_id:string -> output:string ->
+  Lane_addon_types.exact_output option
+(** The exact output [output] as the package of the declaration's live instance
+    declares it: the declaration the host checks an answer against. [None] when
+    none of the {!live_instances} of the declaration declares it. *)
+
 val described_jobs : config:Workspace.config -> (Runtime_schema.addon_lane * string) list
 (** What the installed add-ons say of the jobs they ask a model for
     ([[world.exact_outputs.<name>] description]). Reads the last reading of the

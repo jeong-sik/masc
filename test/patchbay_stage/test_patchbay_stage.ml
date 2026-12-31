@@ -149,6 +149,7 @@ let test_first_class_roundtrip () =
       "schedule:hourly.out.all";
       "addon:run1/ego.out.snapshot";
       "addon:run1/ego.out.action_completed:publish";
+      "addon:run1/ego.out.exact:grade";
       "tool:masc_transition.out.succeeded";
       "tool:masc_transition.out.failed";
 

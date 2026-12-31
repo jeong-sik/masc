@@ -99,7 +99,8 @@ let relink : P.t -> (P.task_goals -> P.t) option = function
   | Approval_moved ({task = Some (id, _); _} as row) ->
       Some (fun goals -> P.Approval_moved {row with task = Some (id, goals)})
   | Tool_settled _ | Keeper_turn_closed _ | Approval_moved {task = None; _} | Schedule_due _
-  | Addon_output_committed _ | Addon_action_completed _ | Group_all_idle _
+  | Addon_output_committed _ | Addon_exact_requested _
+  | Addon_action_completed _ | Group_all_idle _
   | Goal_recorded _ | Board_moved _ | Panel_finished _ | Walk_finished _ -> None
 
 let observation (decision : Engine.dispatched_effect) =

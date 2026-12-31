@@ -217,19 +217,30 @@ type subject =
       output_id : string;
     }
   | Finished_action
+  | Asked_output of {
+      run_id : string;
+      installation_id : string;
+      output_id : string;
+    }
   | Other_event
+
+let from_addon (event : S.trigger_envelope) subject =
+  match event.source with
+  | FC.Mod_addon { run_id; installation_id } -> subject ~run_id ~installation_id
+  | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
+  | FC.Mod_verifier | FC.Mod_panel _ | FC.Mod_board _ | FC.Mod_schedule _
+  | FC.Mod_tool _ | FC.Mod_utility _ | FC.Mod_walk _ ->
+      Other_event
 
 let subject_of (event : S.trigger_envelope) =
   match event.fact with
   | S.Addon_action_completed { action_id = _ } -> Finished_action
-  | S.Addon_output_committed { output_id } -> (
-      match event.source with
-      | FC.Mod_addon { run_id; installation_id } ->
-          Committed_output { run_id; installation_id; output_id }
-      | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
-      | FC.Mod_verifier | FC.Mod_panel _ | FC.Mod_board _ | FC.Mod_schedule _
-      | FC.Mod_tool _ | FC.Mod_utility _ | FC.Mod_walk _ ->
-          Other_event)
+  | S.Addon_output_committed { output_id } ->
+      from_addon event (fun ~run_id ~installation_id ->
+          Committed_output { run_id; installation_id; output_id })
+  | S.Addon_exact_requested { output_id } ->
+      from_addon event (fun ~run_id ~installation_id ->
+          Asked_output { run_id; installation_id; output_id })
   | S.Tool_called _ | S.Tool_succeeded _ | S.Tool_failed _ | S.Turn_closed
   | S.Approval _ | S.Task_submitted | S.Task_created | S.Task_transitioned _
   | S.Goal_phase_changed _ | S.Goal_measured | S.Goal_criterion_reviewed
@@ -240,12 +251,17 @@ let subject_of (event : S.trigger_envelope) =
   | S.Tool_input _ ->
       Other_event
 
+type asked = {
+  request : Lane_addon_exact.request;
+  schema : Yojson.Safe.t;
+}
+
 let offload read =
   Eio_guard.run_in_systhread ~label:"patchbay-addon-evidence" read
 
 let read ~config ~(event : S.trigger_envelope) pointer =
   match subject_of event with
-  | Other_event -> Ok None
+  | Asked_output _ | Other_event -> Ok None
   | Finished_action ->
       offload (fun () ->
           action_result ~config ~event_id:event.event_id pointer)
@@ -254,3 +270,41 @@ let read ~config ~(event : S.trigger_envelope) pointer =
       offload (fun () ->
           observation ~config ~run_id ~installation_id ~output_id pointer)
       |> Result.map Option.some
+
+let read_exact_request ~config ~(event : S.trigger_envelope)
+    (pointer : FC.payload_ref) =
+  match subject_of event with
+  | Committed_output _ | Finished_action | Other_event -> Ok None
+  | Asked_output { run_id; installation_id; output_id } -> (
+      let request_id = event.subject_key in
+      let* retained =
+        offload (fun () ->
+            unreadable
+              (Lane_addon_exact.retained_request
+                 ~store:(Store.of_config config) ~declaration_id:installation_id
+                 ~request_id))
+      in
+      match retained with
+      | None -> Error (Absent "no request is kept under this id")
+      | Some (request, digest) ->
+          let expected =
+            AC.make_exact_request_ref ~run_id ~installation_id ~request_id
+              ~revision_digest:digest
+          in
+          let* () =
+            if FC.equal_payload_ref expected pointer then Ok ()
+            else Error (Unreadable "the pointer names another request")
+          in
+          let* declared =
+            Lane_addon_inventory.exact_output_of_declaration ~config ~run_id
+              ~installation_id ~output:output_id
+            |> Option.to_result
+                 ~none:
+                   (Unreadable
+                      ("no running instance of the Add-on declares the exact \
+                        output " ^ output_id))
+          in
+          let* schema =
+            unreadable (Lane_addon_exact.schema_for_request ~output:declared request)
+          in
+          Ok (Some { request; schema }))

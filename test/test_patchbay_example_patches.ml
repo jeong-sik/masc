@@ -98,6 +98,7 @@ let addons_the_patch_expects (doc : Toml.patch_doc) :
                  | Patchbay_jack_rings.Owner_mention
                  | Patchbay_jack_rings.Tool_input
                  | Patchbay_jack_rings.Utility_output
+                 | Patchbay_jack_rings.Addon_exact
                  | Patchbay_jack_rings.Addon_action _
                  | Patchbay_jack_rings.Addon_any ->
                      None

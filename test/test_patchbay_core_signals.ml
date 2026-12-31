@@ -157,6 +157,51 @@ let test_signal_rejects_a_filter_ref_the_source_never_produces () =
              | _ -> false)
            errs)
 
+(* An add-on's exact request can hold a quiz's answer key. Only the cable drawn
+   from that request's own jack hears it: neither [out.all] nor the announced
+   output of the same name does. *)
+let test_an_exact_request_is_heard_on_its_own_jack_alone () =
+  let addon =
+    Patchbay_first_class.Mod_addon { run_id = "run1"; installation_id = "quiz" }
+  in
+  let fact = Patchbay_signal.Addon_exact_requested { output_id = "grade" } in
+  List.iter
+    (fun (label, port, heard) ->
+      Alcotest.(check bool) label heard
+        (Patchbay_signal.out_port_matches_fact port fact))
+    [
+      ("its own jack", Patchbay_first_class.Out_addon_exact "grade", true);
+      ("another exact output", Patchbay_first_class.Out_addon_exact "author", false);
+      ("the announced output", Patchbay_first_class.Out_addon_output "grade", false);
+      ("out.all", Patchbay_first_class.Out_all, false);
+    ];
+  let saved from_port =
+    Patchbay_signal.validate_graph ~patch_id:"p" ~utilities:[] ~walks:[]
+      ~cables:
+        [
+          make_cable ~id:"ask" ~from_owner:addon ~from_port
+            ~to_target:(Patchbay_first_class.Mod_keeper "alice")
+            ~to_port:Patchbay_first_class.In_keeper_inbox
+            ~filter:
+              (Patchbay_signal.Filter_has_ref
+                 Patchbay_first_class.Exact_request_ref)
+            ();
+        ]
+  in
+  Alcotest.(check bool) "its own jack brings the request's pointer" true
+    (Result.is_ok (saved (Patchbay_first_class.Out_addon_exact "grade")));
+  match saved Patchbay_first_class.Out_all with
+  | Ok () -> Alcotest.fail "out.all waits for a pointer it never brings"
+  | Error errors ->
+      Alcotest.(check bool) "out.all never brings the request's pointer" true
+        (List.exists
+           (function
+             | Patchbay_signal.Filter_ref_never_produced
+                 { required = Patchbay_first_class.Exact_request_ref; _ } ->
+                 true
+             | _ -> false)
+           errors)
+
 let test_signal_tool_and_bidirectional_addon_jacks () =
   let reviewers = must_id "reviewers" in
   let tool = Patchbay_first_class.Mod_tool "masc_transition" in
@@ -783,6 +828,7 @@ let fact_samples : Patchbay_signal.trigger_fact list =
   @ [
 
       Addon_output_committed { output_id = "rows" };
+      Addon_exact_requested { output_id = "grade" };
       Addon_action_completed { action_id = "compose" };
       Schedule_tick { keeper_name = "radio-dj"; message = "Start the show" };
       Group_all_idle;
@@ -847,8 +893,9 @@ let fact_constructor_rank : Patchbay_signal.trigger_fact -> int = function
   | Patchbay_signal.Owner_mentioned _ -> 24
   | Patchbay_signal.Tool_input _ -> 25
   | Patchbay_signal.Goal_measured -> 26
+  | Patchbay_signal.Addon_exact_requested _ -> 27
 
-let fact_constructor_count = 27
+let fact_constructor_count = 28
 
 let test_every_fact_constructor_has_a_sample () =
   Alcotest.(check (list int))
@@ -936,6 +983,8 @@ let suites =
             test_signal_rejects_bad_branches_quorum_and_refs
       ; Alcotest.test_case "rejects a filter ref the source never produces"
             `Quick test_signal_rejects_a_filter_ref_the_source_never_produces
+      ; Alcotest.test_case "an exact request is heard on its own jack alone"
+            `Quick test_an_exact_request_is_heard_on_its_own_jack_alone
       ; Alcotest.test_case "tool and bidirectional addon jacks" `Quick
             test_signal_tool_and_bidirectional_addon_jacks
       ; Alcotest.test_case "union graph Tarjan SCC cycles" `Quick

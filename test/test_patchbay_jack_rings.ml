@@ -294,6 +294,8 @@ let rows_of_port : FC.out_port -> (string * FC.out_jack * expect) list =
         ("an output named under another add-on's run id", jack (addon ~run_id:(run_of "quiet") "reports") (FC.Out_addon_output "rows"), Silent);
         ("an output of an add-on the server does not run", jack (addon "missing") (FC.Out_addon_output "rows"), Silent);
       ]
+  | FC.Out_addon_exact _ ->
+      [ ("an exact request, which the host answers itself", jack (addon "reports") (FC.Out_addon_exact "rows"), Silent) ]
   | FC.Out_addon_action_completed _ ->
       [
         (* The id is the one an in.act cable sends, not a tool name. *)
@@ -408,6 +410,7 @@ type kind =
   | K_board_upvoted
   | K_schedule_tick
   | K_addon_output
+  | K_addon_exact
   | K_addon_action_completed
   | K_tool_called
   | K_tool_succeeded
@@ -460,6 +463,7 @@ let kind_of_port : FC.out_port -> kind = function
   | FC.Out_board_upvoted -> K_board_upvoted
   | FC.Out_schedule_tick -> K_schedule_tick
   | FC.Out_addon_output _ -> K_addon_output
+  | FC.Out_addon_exact _ -> K_addon_exact
   | FC.Out_addon_action_completed _ -> K_addon_action_completed
   | FC.Out_tool_called -> K_tool_called
   | FC.Out_tool_succeeded -> K_tool_succeeded
@@ -511,6 +515,7 @@ let sample_of_kind : kind -> FC.out_port = function
   | K_board_upvoted -> FC.Out_board_upvoted
   | K_schedule_tick -> FC.Out_schedule_tick
   | K_addon_output -> FC.Out_addon_output "rows"
+  | K_addon_exact -> FC.Out_addon_exact "rows"
   | K_addon_action_completed -> FC.Out_addon_action_completed "publish_card"
   | K_tool_called -> FC.Out_tool_called
   | K_tool_succeeded -> FC.Out_tool_succeeded

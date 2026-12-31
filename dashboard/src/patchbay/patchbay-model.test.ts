@@ -78,10 +78,18 @@ describe('patchbay-model', () => {
     const source = 'addon:show/live.out.return'
     expect(signals(source)).toContain('STEER')
     for (const other of ['addon:show/live.out.all', 'addon:show/live.out.action_completed:send',
+      'addon:show/live.out.exact:return',
       'schedule:alarm.out.tick', 'keeper:producer.out.all']) {
       expect(signals(other)).not.toContain('STEER')
     }
     expect(signals(source, 'group:hosts.in.dispatch_one')).not.toContain('STEER')
+  })
+
+  it('reads an exact request apart from an announced output of the same name', () => {
+    const portOf = (jack: string) => parseOutJack(jack)?.port
+    expect(portOf('addon:show/quiz.out.exact:grade')).toEqual({ kind: 'addon_exact', outputId: 'grade' })
+    expect(portOf('addon:show/quiz.out.grade')).toEqual({ kind: 'addon_output', outputId: 'grade' })
+    expect(parseOutJack('addon:show/quiz.out.exact:')).toBeNull()
   })
 
   it('keeps literal IDs distinct from escaped schedule components in cable endpoints', () => {

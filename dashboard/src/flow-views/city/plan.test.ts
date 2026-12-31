@@ -22,7 +22,7 @@ describe('the city', () => {
       const s = sample(people, routes), view = { width, height }
       const plan = districtOf(s, view)
       checkTargets(s, view, plan)
-      const plots = [...plan.streets.flatMap(a => [a.depot, ...a.homes]), ...plan.edge]
+      const plots = [...plan.streets.flatMap(a => [a.source, ...a.places]), ...plan.edge]
       for (const [i, a] of plots.entries()) {
         expect(plots.slice(i + 1).some(b =>
           a.x + a.width > b.x + 0.01 && b.x + b.width > a.x + 0.01 &&
@@ -46,7 +46,7 @@ describe('the city', () => {
       const box = findRegion(before, target)
       expect(findRegion(after, target)).toMatchObject({ x: box?.x, y: box?.y })
     }
-    const last = after.streets.at(-1)?.homes.at(-1)
+    const last = after.streets.at(-1)?.places.at(-1)
     if (!last) throw new Error('missing terminal')
     expect(last.stop.transfer).toBe(1)
     const hand = canvasGround(after, view, () => last.y)

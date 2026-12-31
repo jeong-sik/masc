@@ -2,12 +2,14 @@ import { bodyOf, spritesOf, type Sprites } from '../kit/candles/sprites'
 import type { Candle } from '../candle'
 import type { Paint } from '../kit/canvas'
 import { activity, census, dim, disk, flowCount, flowTitle, font, inView, label, numberOf, portrait, rect } from '../kit/canvas-words'
-import { bend, between, type Point } from '../kit/rail'
-import { sourceName, type Route } from '../kit/routes'
+import { alongTrail, limbsOf, trailTo, type Garland, type Hanging } from '../kit/garland'
+import type { Point } from '../kit/rail'
+import { sourceName } from '../kit/routes'
 import type { Box, LookStage } from '../look'
 import { isGone, type SceneKeeper } from '../scene'
-import { building, fog, halo, land, quad, tone } from './land'
-import { depotFor, type Avenue, type Destination, type District, type Plot } from './plan'
+import { bay } from './bay'
+import { building, fog, halo, quad, tone } from './land'
+import { depotFor, type District } from './plan'
 
 type Pen = CanvasRenderingContext2D
 const neon = font('look-city-sign, sans-serif', 800), small = font('look-city-words, sans-serif', 600)
@@ -20,121 +22,133 @@ function plaque(c: Pen, box: Box, colour: string, radius = 6) {
   c.fill()
 }
 
-function street(p: Paint, avenue: Avenue, peak: number) {
-  const { c } = p, { homes, depot, route } = avenue, { flow } = route
-  const shade = flow.on ? tone(flow.tint) : '#b0a0ae'
-  const size = 2 + 8 * Math.sqrt((flow.delivered ?? 0) / peak)
-  const path: Point[] = [depot.foot]
-  for (const { port, foot } of homes) path.push({ x: port.x + 12, y: port.y + 12 }, foot)
-  const draw = (colour: string, width: number) => {
-    c.strokeStyle = colour
-    c.lineWidth = width
-    c.beginPath()
-    let from = depot.foot
-    c.moveTo(from.x, from.y)
-    for (const to of path.slice(1)) { bend(c, from, to); from = to }
-    c.stroke()
-  }
+/** One smooth band along a way, drawn at once so that no joint shows. */
+function band(c: Pen, way: readonly Point[], colour: string, width: number) {
+  c.strokeStyle = colour
+  c.lineWidth = width
+  c.beginPath()
+  for (const [i, { x, y }] of way.entries()) { if (i) c.lineTo(x, y); else c.moveTo(x, y) }
+  c.stroke()
+}
+
+/** Bridges of light. All kerbs come before all lanes, so that a fork is one piece. */
+function street(p: Paint, avenue: Garland, peak: number) {
+  const { c } = p, { flow } = avenue.route, limbs = limbsOf(avenue)
+  const shade = flow.on ? tone(flow.tint) : '#b0a0ae', open = flow.on && flow.delivered !== null
+  const lit = ({ stop }: Hanging) => p.light.line(flow.id, stop.receiver.end.keepers)
+  const wide = (n: number) => 2 + 7 * Math.sqrt(Math.min(1, n / peak))
+  const parts = limbs.flatMap(({ place, stem, ahead, branch }) => [
+    { way: stem, bright: ahead.some(lit), size: wide(ahead.reduce((n, { stop }) => n + (stop.receiver.delivered ?? 0), 0)) },
+    { way: [...branch, houseOf(place, avenue.heading)], bright: lit(place), size: wide(place.stop.receiver.delivered ?? 0) },
+  ])
   c.save()
-  c.globalAlpha = p.light.flow(flow.id) ? 1 : 0.23
-  draw('#19152c', size + 11)
-  draw(shade + '77', size + 8)
-  draw('#48283b', size + 4)
-  if (!flow.on || flow.delivered == null) c.setLineDash([5, 4])
-  draw(shade, size)
-  draw(ivory, 1)
+  c.lineCap = c.lineJoin = 'round'
+  for (const [colour, more] of [['#0b1024', 11], [shade + '66', 8], ['#33203a', 4]] as const) for (const { way, bright, size } of parts) {
+    c.globalAlpha = bright ? 1 : 0.23
+    band(c, way, colour, size + more)
+  }
+  if (!open) c.setLineDash([5, 7])
+  for (const { way, bright, size } of parts) {
+    c.globalAlpha = bright ? 1 : 0.23
+    band(c, way, shade, size)
+    if (open) band(c, way, ivory, 1)
+  }
   c.setLineDash([])
-  for (const [i, home] of homes.entries()) {
-    const { port, stop } = home, { receiver } = stop
-    const x = port.x + 12, y = port.y + 12
+  for (const { place } of limbs) {
+    const { port, stop } = place, x = port.x + 12, y = port.y + 12
+    c.globalAlpha = lit(place) ? 1 : 0.23
     halo(c, x, y, 15, shade)
-    disk(c, x, y, 8, dark)
-    disk(c, x, y, 6, shade)
-    if (flow.canChange) disk(c, x, y, 3.5, dark)
-    const arrival = p.arriving.find(a => a.flow === flow.id && a.end === receiver.end.key)
-    if (!arrival) continue
-    const steps = 2 * i + 2, position = p.progress * steps, j = Math.floor(position)
-    const from = path[j], to = path[j + 1]
-    if (!from || !to) continue
-    const point = between(from, to, position - j)
-    halo(c, point.x, point.y, 11, fog)
-    disk(c, point.x, point.y, 3, ivory)
+    disk(c, x, y, 7, dark)
+    disk(c, x, y, 5, shade)
+    if (flow.canChange) disk(c, x, y, 2.5, dark)
+    if (!p.arriving.some(a => a.flow === flow.id && a.end === stop.receiver.end.key)) continue
+    const at = alongTrail(trailTo(avenue, place), p.progress)
+    halo(c, at.x, at.y, 14, fog)
+    disk(c, at.x, at.y, 3.5, ivory)
   }
   c.restore()
 }
 
-function ticket(c: Pen, lot: Plot, title: string, last: string, colour: string, name = false) {
-  const { foot } = lot, width = Math.min(lot.width - 5, 214), x = foot.x - width / 2
-  const box = rect(x, foot.y + 6, width, 33)
-  plaque(c, box, '#110f27e8', 5)
-  label(c, title, rect(x + 4, box.y, width - 8, 17), neon, 14, ivory, 'center', name ? 'name' : 'line')
-  label(c, last, rect(x + 4, box.y + 16, width - 8, 15), small, 12, colour, 'center')
+/** Where the house of a place stands: beside its bridge. */
+const houseOf = ({ centre, port }: Hanging, heading: 1 | -1): Point => ({ x: (centre.x + port.x + 12) / 2 + heading * 30, y: centre.y })
+
+/** Words on the water below a house. They need no board: the water is dark. */
+function ticket(c: Pen, { x, y }: Point, width: number, title: string, last: string, colour: string, name = false) {
+  label(c, title, rect(x - width / 2 + 2, y + 8, width - 4, 18), neon, 15, { fill: ivory, outline: dark }, 'center', name ? 'name' : 'line')
+  label(c, last, rect(x - width / 2 + 2, y + 25, width - 4, 16), small, 13, { fill: colour, outline: dark }, 'center')
 }
 
-function neighbourhood(c: Pen, p: Point, colour: string) {
-  const { x, y } = p
-  quad(c, '#16142a', x, y + 5, -47, -19, 47, -19)
-  quad(c, colour, x, y + 2, -46, -19, 46, -19)
-  quad(c, '#302b45', x, y + 1, -45, -19, 45, -19)
-  for (const side of [-1, 1]) for (let i = 0; i < 6; i++) {
-    c.fillStyle = i % 2 ? fog : colour
-    c.fillRect(x + side * (9 + i * 6), y - 6 - i * 2.5, 2.1, 1.6)
+/** A lit kerb around a house. */
+function square(c: Pen, { x, y }: Point, colour: string, reach = 38) {
+  const rise = reach * 0.42
+  quad(c, '#0d1026', x, y + 7, -reach, -rise, reach, -rise)
+  quad(c, colour, x, y + 3, -reach, -rise, reach, -rise)
+  quad(c, '#2b2944', x, y + 1.5, -reach + 2, -rise + 0.8, reach - 2, -rise + 0.8)
+}
+
+/** The source is the tallest house on its island. A bigger one has sent more. */
+function depot(p: Paint, avenue: Garland, peak: number) {
+  const { c } = p, { route, heart, source: site, continued } = avenue, { flow } = route
+  const { x, y } = heart, hue = flow.on ? tone(flow.tint) : '#bdb1ca'
+  if (continued) {
+    square(c, heart, hue, 28)
+    building(c, x, y - 3, 14, 26, hue, hue, false)
+    ticket(c, heart, site.width, flowTitle(flow), '', hue)
+    return
   }
-}
-
-function depot(p: Paint, site: Plot, route: Route) {
-  const { c } = p, { flow } = route, { x, y } = site.foot
-  const hue = flow.on ? tone(flow.tint) : '#bdb1ca'
-  const source = depotFor(route.sources)
-  neighbourhood(c, site.foot, hue)
-  building(c, x, y - 4, 29, 14, hue, hue, false)
+  const source = depotFor(route.sources), sent = Math.sqrt((flow.delivered ?? 0) / peak)
+  const size = (y - site.y - 40) / 92 * (0.72 + 0.28 * sent)
+  halo(c, x, y - 40 * size, 92 * size, hue)
+  c.save()
+  c.translate(x, y)
+  c.scale(size, size)
+  square(c, { x: 0, y: 0 }, hue, 46)
+  building(c, 0, -4, 29, 14, hue, hue, false)
   if (source.kind === 'antenna') {
+    building(c, 0, -21, 12, 18, hue, hue, false)
     c.lineWidth = 2
     c.strokeStyle = hue
     for (const dir of [-1, 1]) {
       c.beginPath()
-      c.moveTo(x + 11 * dir, y - 31)
-      c.lineTo(x, y - 67)
+      c.moveTo(11 * dir, -31)
+      c.lineTo(0, -67)
       c.stroke()
       for (const r of [10, 16]) {
         c.beginPath()
         const a = dir === 1 ? 0 : Math.PI
-        c.arc(x, y - 62, r, a - 0.67, a + 0.67)
+        c.arc(0, -62, r, a - 0.67, a + 0.67)
         c.stroke()
       }
     }
-    building(c, x, y - 25, 12, 18, hue, hue, false)
-    halo(c, x, y - 67, 18, hue)
-    disk(c, x, y - 67, 3, ivory)
+    disk(c, 0, -67, 3, ivory)
   } else if (source.kind === 'portrait') {
-    building(c, x, y - 21, 15, 19, hue, hue, false)
-    disk(c, x, y - 53, 20, hue)
-    portrait(p, source.name, x, y - 53, 18, dark, ivory)
+    building(c, 0, -21, 15, 19, hue, hue, false)
+    disk(c, 0, -56, 20, hue)
+    portrait(p, source.name, 0, -56, 18, dark, ivory)
   } else {
-    for (const dx of [-16, 16]) building(c, x + dx, y - 24, 9, 20, hue, hue, false)
-    building(c, x, y - 26, 12, 32, hue, hue, false)
-    halo(c, x, y - 65, 18, hue)
-    disk(c, x, y - 65, 3, ivory)
+    for (const dx of [-16, 16]) building(c, dx, -22, 9, 20, hue, hue, false)
+    building(c, 0, -24, 12, 32, hue, hue, false)
+    halo(c, 0, -65, 18, hue)
+    disk(c, 0, -65, 3, ivory)
   }
-  const w = Math.min(112, site.width - 8)
-  const bill = rect(x - w / 2, Math.max(site.y + 2, y - 112), w, 24)
-  plaque(c, bill, hue)
-  label(c, flowCount(flow), rect(bill.x + 3, bill.y - 1, w - 6, 26), neon, 22, dark, 'center', 'figure')
-  ticket(c, site, flowTitle(flow), sourceName(route), hue)
+  c.restore()
+  const big = route.number === 1
+  label(c, flowCount(flow), rect(site.x, y - 84 * size - (big ? 38 : 30), site.width, big ? 40 : 32), neon, big ? 38 : 28, { fill: hue, outline: dark }, 'center', 'figure')
+  ticket(c, heart, site.width, flowTitle(flow), sourceName(route), hue)
 }
 
 /** Portal on a route with no personal address here. The plaque opens the
  * shared flow card; the road terminal is a separate draggable target. */
-function stop(p: Paint, home: Destination, hue: string) {
+function stop(p: Paint, home: Hanging, foot: Point, hue: string) {
   const { c } = p, { receiver, transfer } = home.stop
-  const { x, y } = home.foot
-  neighbourhood(c, home.foot, hue)
+  const { x, y } = foot
+  square(c, foot, hue, 32)
   for (const dx of [-14, 14]) building(c, x + dx, y - 11, 12, 28, hue, hue, true)
   const badge = rect(x - 32, y - 65, 64, 23)
   plaque(c, badge, '#211532')
   label(c, transfer ? '↗ ' + transfer : receiver.end.kind === 'group' ? '그룹' : isGone(receiver.end) ? '없음' : '수신처',
     badge, neon, 15, hue, 'center')
-  ticket(c, home, receiver.end.title, numberOf(receiver.delivered) + '건', hue)
+  ticket(c, foot, 2 * Math.min(x - home.x, home.x + home.width - x), receiver.end.title, numberOf(receiver.delivered) + '건', hue)
 }
 
 function flame(c: Pen, source: Sprites, name: string, x: number, y: number, unit: number) {
@@ -157,16 +171,16 @@ function flame(c: Pen, source: Sprites, name: string, x: number, y: number, unit
   else burn(0, fire.size)
 }
 
-function tower(p: Paint, site: Plot, k: SceneKeeper, sprites: Sprites, tint: string) {
+function tower(p: Paint, site: Box, foot: Point, k: SceneKeeper, sprites: Sprites, tint: string) {
   const { c } = p
   const running = k.activity === 'turning', { name, backlog } = k
   const glow = p.light.near === name ? '#8dffc5' : tint
-  const { x, y } = site.foot
-  const height = y - site.y, body = p.stage.candle(name)
+  const { x, y } = foot
+  const height = Math.min(118, y - site.y), body = p.stage.candle(name)
   const unit = Math.floor(Math.min(running ? 58 : 40, height * (running ? 0.44 : 0.345)))
   const size = bodyOf(body, unit), floors = height * (running ? 0.28 : 0.12)
   const base = y - 9 - floors
-  neighbourhood(c, site.foot, glow)
+  square(c, foot, glow, running ? 38 : 30)
   if (running) halo(c, x, y - height * 0.4, height * 0.7, glow)
   building(c, x, y - 4, size.half + 4, floors, glow, glow, !running)
   if (body) {
@@ -175,17 +189,17 @@ function tower(p: Paint, site: Plot, k: SceneKeeper, sprites: Sprites, tint: str
     c.drawImage(s.canvas, x - s.foot.x, base - s.foot.y, s.width, s.height)
   } else portrait(p, name, x, base - size.tall / 2, size.half, dark, ivory)
   if (backlog !== 0) {
-    const w = Math.min(59, site.width * 0.39)
-    const tag = rect(x + 7, y - 29, w, 24)
+    const w = Math.min(54, site.x + site.width - x - size.half - 6)
+    const tag = rect(x + size.half + 6, y - 34, w, 24)
     halo(c, tag.x + w * 0.5, tag.y + 12, 23, '#f64236')
     plaque(c, tag, backlog === null ? '#443054' : '#b82d31')
     label(c, numberOf(backlog), rect(tag.x + 2, tag.y, w - 4, 24), neon, 20, ivory, 'center', 'figure')
   }
-  ticket(c, site, name, activity(k, p.unix), running ? fog : '#cbc9e2', true)
+  ticket(c, foot, 2 * Math.min(x - site.x, site.x + site.width - x), name, activity(k, p.unix), running ? fog : '#cbc9e2', true)
 }
 
 export function town(stage: LookStage) {
-  const backdrop = land(), sprites = spritesOf(stage.candle)
+  const backdrop = bay(houseOf), sprites = spritesOf(stage.candle)
   let known = new Map<string, Candle | null>()
   return (p: Paint, map: District) => {
     const { c, scene, width } = p
@@ -194,28 +208,28 @@ export function town(stage: LookStage) {
       sprites.forget(2)
       known = new Map(scene.keepers.map(k => [k.name, stage.candle(k.name)]))
     }
-    backdrop(p)
+    backdrop(p, map)
     for (const road of map.streets) {
-      if (!inView(p, { ...road.depot, y: road.depot.y - 18, height: road.depot.height + 36 })) continue
+      if (!inView(p, road)) continue
       street(p, road, map.peak)
       c.save()
       c.globalAlpha = p.light.flow(road.route.flow.id) ? 1 : 0.47
-      depot(p, road.depot, road.route)
+      depot(p, road, map.peak)
       c.restore()
       const tint = tone(road.route.flow.tint)
-      for (const plot of road.homes) {
-        const { keeper } = plot.stop
+      for (const plot of road.places) {
+        const { keeper } = plot.stop, foot = houseOf(plot, road.heading)
         c.save()
         c.globalAlpha = (keeper ? p.light.keeper(keeper.name) : p.light.flow(road.route.flow.id)) ? 1 : 0.48
-        if (keeper) tower(p, plot, keeper, sprites, tint)
-        else stop(p, plot, tint)
+        if (keeper) tower(p, plot, foot, keeper, sprites, tint)
+        else stop(p, plot, foot, tint)
         c.restore()
       }
     }
     for (const plot of map.edge) if (inView(p, plot)) {
       c.save()
       c.globalAlpha = p.light.keeper(plot.keeper.name) ? 1 : 0.49
-      tower(p, plot, plot.keeper, sprites, '#a8c2ff')
+      tower(p, plot, plot.foot, plot.keeper, sprites, '#a8c2ff')
       c.restore()
     }
     if (p.top >= map.sign + 56) return

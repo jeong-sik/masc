@@ -6,6 +6,7 @@ import { disk, font } from '../kit/canvas-words'
 import type { Point } from '../kit/rail'
 import { randomOf } from '../kit/seeds'
 import { sheet } from '../kit/sheets'
+import { stepsAlong } from '../kit/trails'
 
 type Pen = CanvasRenderingContext2D
 export const lacquer = '#140b0f', ivory = '#fbf1dd', gilt = '#e2b56f', amber = '#e59a3c'
@@ -66,29 +67,6 @@ export function toneOf(far: number, hue: number, light: number) {
 const PIECE = 7
 /** So many steps lie between two joints. */
 const JOINT = 6
-/** Points at equal steps along a way. */
-export function stepsAlong(way: readonly Point[], step: number): Point[] {
-  const first = way[0]
-  if (!first) return []
-  const steps = [first]
-  let left = step
-  for (let i = 1; i < way.length; i++) {
-    let from = way[i - 1]
-    const to = way[i]
-    if (!from || !to) continue
-    let length = Math.hypot(to.x - from.x, to.y - from.y)
-    while (length >= left && length > 0) {
-      const t = left / length
-      from = { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t }
-      steps.push(from)
-      length -= left
-      left = step
-    }
-    left -= length
-  }
-  return steps
-}
-
 export interface Ribbon { readonly hue: number; readonly light: number; readonly seed: number; readonly live: boolean }
 /** One smooth band with a hair of lacquer where two strips meet. Where nothing runs, only every other strip is left. */
 export function ribbon(c: Pen, way: readonly Point[], wide: (part: number) => number, { hue, light, seed, live }: Ribbon) {

@@ -2,7 +2,6 @@
 import { font, label, rect } from '../kit/canvas-words'
 import type { Paint } from '../kit/canvas'
 import { initialsOf } from '../kit/faces'
-import { randomOf } from '../kit/seeds'
 import { sheet } from '../kit/sheets'
 import { drawCreature, drawSmall } from '../kit/pixels/creature'
 import type { Colour } from '../kit/pixels/dots'
@@ -75,60 +74,3 @@ export function portraits() {
   }
 }
 export type Portraits = ReturnType<typeof portraits>
-
-const lands = [
-  ['#43672f', '#548241', '#8f9451'], ['#875135', '#9b5733', '#ba814b'],
-  ['#34475e', '#486084', '#79819a'], ['#375c48', '#49785f', '#869650'],
-  ['#5f4359', '#744770', '#945068'], ['#806230', '#a48137', '#b9994b'],
-] as const
-
-function terrain(tint: number) {
-  const { canvas, context: c } = sheet(168, 93)
-  const dice = randomOf('samguk-' + tint)
-  const [ground, hill, high] = lands[tint] ?? lands[0]
-  fill(c, 0, 0, 168, 93, ground)
-  for (let i = 0; i < 1840; i++) {
-    fill(c, dice() * 168, dice() * 93, 1 + dice() * 2, 1, i % 5 ? hill : high)
-  }
-  for (let i = 0; i < 17; i++) {
-    const x = dice() * 168, y = dice() * 92, h = 6 + Math.floor(9 * dice())
-    for (let j = 0; j < h; j++) {
-      fill(c, x - j, y + j, j * 2 + 1, 1, '#4c3933')
-      fill(c, x - j, y + j, j + 1, 1, j <= 2 ? paper : '#906858')
-      if (j % 2) fill(c, x - j + 2, y + j, Math.max(1, j - 2), 1, j > 3 ? high : paper)
-    }
-  }
-  for (let i = 0; i < 78; i++) {
-    const x = dice() * 168, y = dice() * 93
-    fill(c, x, y + 4, 2, 3, '#4a2b2b')
-    fill(c, x - 2, y + 2, 5, 3, '#203a30')
-    fill(c, x - 1, y, 3, 4, '#2d5031')
-    fill(c, x - 1, y + 1, 1, 2, '#94b854')
-  }
-  return canvas
-}
-
-export function provinces() {
-  const tiles = lands.map((_, i) => terrain(i))
-  return (p: Paint, colour: number, x: number, y: number, width: number, height: number) => {
-    const { c } = p, tile = tiles[colour % tiles.length] ?? tiles[0]
-    if (!tile) return
-    c.save()
-    c.beginPath()
-    c.rect(x, y, width, height)
-    c.clip()
-    const a = 2 * tile.width, b = 2 * tile.height
-    for (let j = Math.floor(Math.max(p.top, y) / b) * b; j < Math.min(p.top + p.height, y + height); j += b) {
-      for (let i = Math.floor(x / a) * a; i < x + width; i += a) c.drawImage(tile, i, j, a, b)
-    }
-    for (let i = 0; i < width; i += 2) {
-      const at = y + 3 + Math.round(2 * Math.sin((x + i) / 13))
-      fill(c, x + i, at - 4, 2, 11, '#302449')
-      fill(c, x + i, at - 3, 2, 8, '#275287')
-      fill(c, x + i, at - 2, 2, 2, '#729ac2')
-    }
-    fill(c, x, y, 4, height, '#254173')
-    fill(c, x + 1, y, 1, height, '#72adb6')
-    c.restore()
-  }
-}

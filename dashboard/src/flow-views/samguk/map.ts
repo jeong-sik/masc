@@ -1,8 +1,9 @@
 import type { Paint } from '../kit/canvas'
 import { flowCount, flowTitle, label, numberOf, rect } from '../kit/canvas-words'
-import type { Card, Panel } from '../kit/panels'
+import { alongTrail, limbsOf, trailTo, type Garland, type Hanging } from '../kit/garland'
 import type { Point } from '../kit/rail'
 import { sourceName } from '../kit/routes'
+import { stepsAlong } from '../kit/trails'
 import { isGone } from '../scene'
 import { banner, bevel, fill, gold, heavy, ink, paper, red, regular, shade, soldier, type Pen } from './tiles'
 
@@ -31,102 +32,132 @@ function tower(c: Pen, x: number, y: number, roof: string, pennant: boolean) {
   }
 }
 
-/** The march and the road follow the same elbow at the receiving gate. */
-export function stepAt(from: Point, to: Point, advance: number): Point {
-  const dx = Math.abs(to.x - from.x), dy = Math.abs(to.y - from.y)
-  const d = advance * (dx + dy)
-  return { x: from.x + Math.sign(to.x - from.x) * Math.min(dx, d),
-    y: from.y + Math.sign(to.y - from.y) * Math.min(dy, Math.max(0, d - dx)) }
+/** Several towers with a wall between them. More towers stand where more has been delivered. */
+function castle(c: Pen, { x, y }: Point, towers: number, step: 1 | 2, roof: string) {
+  c.save()
+  c.translate(Math.round(x), Math.round(y))
+  c.scale(step, step)
+  const reach = 17 * (towers - 1) / 2
+  if (towers > 1) {
+    fill(c, -reach, -20, 2 * reach, 21, ink)
+    fill(c, -reach, -18, 2 * reach, 18, '#93604f')
+    for (let i = -reach; i < reach; i += 6) fill(c, i, -22, 3, 3, '#93604f')
+  }
+  // From the outside in, so that the gate stands in front.
+  for (let i = 0; i < towers; i++) {
+    const k = i % 2 ? towers - 1 - (i - 1) / 2 : i / 2
+    tower(c, k * 17 - reach, 0, roof, i < 2)
+  }
+  c.restore()
 }
 
-function march(p: Paint, start: Point, card: Card, peak: number) {
-  const { c } = p, { port, stop: { receiver } } = card, { flow } = port
-  const to = { x: port.x + 12, y: port.y + 12 }
+/** Words on a strip that is only as long as they are. */
+function strip(c: Pen, text: string, middle: number, y: number, most: number, mode: 'line' | 'name' = 'line') {
+  c.font = regular(14)
+  const width = Math.min(most, Math.ceil(c.measureText(text).width) + 14)
+  fill(c, middle - width / 2, y, width, 19, ink)
+  label(c, text, rect(middle - width / 2 + 5, y, width - 10, 19), regular, 14, paper, 'center', mode)
+}
+
+/** Where who receives stands: beside the road, with room for a flag and a queue on the far side. */
+function seatOf({ stop: { keeper }, port, width }: Hanging, heading: 1 | -1) {
+  const middle = (width - 2) / 2
+  return port.x + 12 + heading * (width > 150 ? 52 : middle - 12 - (keeper && keeper.backlog !== 0 ? 20 : 0))
+}
+
+/** Paved roads of one flow. All edges come before all pavements, so that a fork has no seam. */
+function roads(p: Paint, area: Garland, peak: number) {
+  const { c } = p, { flow } = area.route, limbs = limbsOf(area)
   const colour = flow.on ? banner(flow.tint) : '#9a9689'
-  const width = 2 + 2 * Math.round(3 * Math.sqrt((receiver.delivered ?? 0) / peak))
-  const road = (size: number, surface: string) => {
-    fill(c, start.x, start.y - size / 2, to.x - start.x + size / 2, size, surface)
-    fill(c, to.x - size / 2, Math.min(start.y, to.y) - size / 2, size, Math.abs(start.y - to.y) + size, surface)
-  }
+  const lit = ({ stop }: Hanging) => p.light.line(flow.id, stop.receiver.end.keepers)
+  const wide = (n: number) => 2 + 2 * Math.round(3 * Math.sqrt(Math.min(1, n / peak)))
+  const parts = limbs.flatMap(({ place, stem, ahead, branch }) => [
+    { way: stepsAlong(stem, 4), bright: ahead.some(lit), size: wide(ahead.reduce((n, { stop }) => n + (stop.receiver.delivered ?? 0), 0)) },
+    { way: stepsAlong([...branch, { x: seatOf(place, area.heading), y: place.centre.y }], 4), bright: lit(place), size: wide(place.stop.receiver.delivered ?? 0) },
+  ])
   c.save()
-  c.globalAlpha = p.light.line(flow.id, receiver.end.keepers) ? 1 : 0.32
-  road(width + 4, ink)
-  road(width + 2, '#ac7943')
-  road(width, colour)
-  if (flow.on && receiver.delivered != null && receiver.delivered > 0) {
-    for (let i = start.x; i < to.x - 2; i += 10) fill(c, i, start.y - 1, 4, 2, paper)
+  for (const [more, surface] of [[6, ink], [4, '#ac7943'], [0, colour]] as const) for (const { way, bright, size } of parts) {
+    c.globalAlpha = bright ? 1 : 0.32
+    const s = size + more
+    for (const { x, y } of way) fill(c, 2 * Math.round((x - s / 2) / 2), 2 * Math.round((y - s / 2) / 2), s, s, surface)
   }
-  bevel(c, to.x - 7, to.y - 7, 14, 14, flow.canChange ? ink : colour, gold)
-  const arrival = p.arriving.find(a => a.flow === flow.id && a.end === receiver.end.key)
-  if (arrival) {
-    const count = Math.min(arrival.count, Math.floor((to.x - start.x) / 14) + 1)
+  if (flow.on) for (const { way, bright } of parts) {
+    c.globalAlpha = bright ? 1 : 0.32
+    for (let i = 2; i < way.length; i += 5) { const at = way[i]; if (at) fill(c, at.x - 1, at.y - 1, 2, 2, paper) }
+  }
+  for (const { place } of limbs) {
+    const { port, stop } = place, x = port.x + 12, y = port.y + 12
+    c.globalAlpha = lit(place) ? 1 : 0.32
+    bevel(c, x - 7, y - 7, 14, 14, flow.canChange ? ink : colour, gold)
+    const arrival = p.arriving.find(a => a.flow === flow.id && a.end === stop.receiver.end.key)
+    if (!arrival) continue
+    const way = trailTo(area, place), count = Math.min(arrival.count, 5)
     for (let i = 0; i < count; i++) {
-      const point = stepAt(start, to, Math.max(0, p.progress - i / (count + 2)))
-      if (card.stop.keeper) soldier(p, card.stop.keeper.name, point.x, point.y, true, true, 1)
-      else fill(c, point.x - 3, point.y - 3, 6, 6, gold)
+      const at = alongTrail(way, Math.max(0, p.progress - i / (count + 2)))
+      if (stop.keeper) soldier(p, stop.keeper.name, at.x, at.y, true, true, 1)
+      else fill(c, at.x - 3, at.y - 3, 6, 6, gold)
     }
   }
   c.restore()
 }
 
-function camp(p: Paint, site: Card, colour: string) {
-  const { c } = p, { x, y, width, height, stop } = site
-  const { keeper, receiver, transfer } = stop, left = x + 24, span = width - 30
-  const line = y + height - 26, mid = left + span / 2
+function camp(p: Paint, site: Hanging, heading: 1 | -1, colour: string) {
+  const { c } = p, { x, y, width, height, stop, port, centre } = site
+  const { keeper, receiver, transfer } = stop
+  // The road runs along one side. All the rest stands on the other.
+  const left = heading === 1 ? port.x + 26 : x, room = width - 28, middle = left + room / 2, foot = centre.y
   if (!keeper) {
-    tower(c, mid, line - 17, colour, height > 110)
-    bevel(c, left, line - 17, span, 18, ink, colour)
+    tower(c, middle, foot - 14, colour, true)
     const name = transfer ? '↗ ' + transfer : receiver.end.kind === 'group' ? '그룹' : isGone(receiver.end) ? '없음' : '수신처'
-    label(c, name + ' ' + numberOf(receiver.delivered), rect(left + 4, line - 16, span - 8, 16), regular, 12, paper, 'center', 'figure')
-  } else {
-    const waiting = keeper.backlog, full = height >= 151, marker = waiting !== 0
-    const x0 = marker ? left + span * 0.28 : mid
-    const foot = full ? y + height / 2 + 9 : line - 4
-    if (full) {
-      tower(c, x0 - 13, foot + 3, colour, true)
-      tower(c, x0 + 14, foot + 3, colour, false)
-    }
-    soldier(p, keeper.name, x0, foot, keeper.activity === 'turning', false, 2)
-    if (marker) {
-      const start = left + span * 0.54, w = span * 0.46
-      const flag = rect(start, foot - 43, w, 25)
-      bevel(c, flag.x, flag.y, w, 25, waiting === null ? shade : red, gold)
-      label(c, numberOf(waiting), rect(start + 4, flag.y, w - 8, 25), heavy, 21, paper, 'center', 'figure')
-      const across = Math.max(1, Math.floor((span - 4) / 11))
-      const rows = Math.max(0, Math.floor((line - foot - 6) / 14))
-      const shown = Math.min(waiting ?? 0, across * rows)
-      for (let n = 0; n < shown; n++) {
-        soldier(p, keeper.name, left + 8 + n % across * 11, foot + 16 + Math.floor(n / across) * 14, false, true, 1)
-      }
-    }
+    bevel(c, middle - 46, foot - 9, 92, 20, ink, colour)
+    label(c, name + ' ' + numberOf(receiver.delivered), rect(middle - 41, foot - 7, 82, 16), regular, 12, paper, 'center', 'figure')
+    strip(c, receiver.end.title, middle, y + height - 20, room)
+    return
   }
-  fill(c, x + 4, line, width - 8, 19, ink)
-  label(c, keeper?.name ?? receiver.end.title, rect(x + 7, line, width - 14, 19), regular, 14, paper, 'center', keeper ? 'name' : 'line')
+  const waiting = keeper.backlog, wide = width > 150, seat = seatOf(site, heading)
+  if (wide || keeper.activity === 'turning') castle(c, { x: seat, y: foot + 2 }, 2, 1, colour)
+  soldier(p, keeper.name, seat, foot, keeper.activity === 'turning', false, 2)
+  if (waiting !== 0) {
+    const w = wide ? 70 : 40, flag = seat + heading * (wide ? 72 : 44) - w / 2
+    fill(c, flag - 3, foot - 46, 3, 48, ink)
+    bevel(c, flag, foot - 45, w, wide ? 32 : 25, waiting === null ? shade : red, gold)
+    label(c, numberOf(waiting), rect(flag + 4, foot - 44, w - 8, wide ? 30 : 24), heavy, wide ? 28 : 19, paper, 'center', 'figure')
+  }
+  if (wide) {
+    // Those who wait march in two loose files.
+    const files = Math.floor((room - 10) / 17), shown = Math.min(waiting ?? 0, 2 * files - 1)
+    for (let n = 0; n < shown; n++) soldier(p, keeper.name, left + 9 + (n % files) * 17 + (n < files ? 0 : 8), foot + 19 + (n < files ? 0 : 17), false, true, 1)
+  }
+  strip(c, keeper.name, middle, y + height - 20, room, 'name')
 }
 
-export function territory(p: Paint, area: Panel, peak: number) {
-  const { c } = p, { route, source, cards } = area, { flow } = route
-  const { x, y, width, height } = source
+export function territory(p: Paint, area: Garland, peak: number) {
+  const { c } = p, { route, source, places, heart, heading, continued } = area, { flow } = route
   const colour = flow.on ? banner(flow.tint) : '#aca698'
-  const foot = { x: x + width / 2, y: y + height / 2 }
-  for (const site of cards) march(p, foot, site, peak)
+  roads(p, area, peak)
   c.save()
   c.globalAlpha = p.light.flow(flow.id) ? 1 : 0.48
-  const w = Math.min(203, width - 14), start = foot.x - w / 2
-  tower(c, foot.x - 20, foot.y + 18, colour, true)
-  tower(c, foot.x + 20, foot.y + 18, colour, true)
-  tower(c, foot.x, foot.y + 22, colour, false)
-  bevel(c, start, y + 10, w, 43, colour, ink)
-  label(c, flowTitle(flow), rect(start + 6, y + 13, w - 12, 37), heavy, 15, ink, 'center', 'two')
-  bevel(c, start + 7, foot.y + 27, w - 14, 36, ink, colour)
-  label(c, flowCount(flow), rect(start + 12, foot.y + 30, w - 24, 30), heavy, 25, gold, 'center', 'figure')
-  label(c, sourceName(route), rect(start + 4, foot.y + 65, w - 8, 20), regular, 13, paper, 'center')
+  if (continued) {
+    castle(c, { x: heart.x, y: heart.y + 6 }, 1, 1, colour)
+    strip(c, flowTitle(flow), heart.x, heart.y + 9, source.width)
+  } else {
+    const step = route.number === 1 ? 2 : 1, foot = { x: heart.x, y: heart.y + 8 }
+    castle(c, foot, 2 + Math.round(3 * Math.sqrt((flow.delivered ?? 0) / peak)), step, colour)
+    const w = Math.min(200, source.width - 8)
+    bevel(c, heart.x - w / 2, source.y, w, 44, colour, ink)
+    label(c, flowTitle(flow), rect(heart.x - w / 2 + 6, source.y + 2, w - 12, 40), heavy, 16, ink, 'center', 'two')
+    c.font = heavy(step === 2 ? 30 : 24)
+    const span = Math.min(source.width - 8, c.measureText(flowCount(flow)).width + 26), top = foot.y + 5
+    bevel(c, heart.x - span / 2, top, span, 34, ink, colour)
+    label(c, flowCount(flow), rect(heart.x - span / 2 + 5, top + 2, span - 10, 31), heavy, step === 2 ? 30 : 24, gold, 'center', 'figure')
+    label(c, sourceName(route), rect(source.x, top + 34, source.width, 19), regular, 13, { fill: paper, outline: ink }, 'center')
+  }
   c.restore()
-  for (const site of cards) {
+  for (const site of places) {
     const k = site.stop.keeper
     c.save()
     c.globalAlpha = (k ? p.light.keeper(k.name) : p.light.flow(flow.id)) ? 1 : 0.34
-    camp(p, site, colour)
+    camp(p, site, heading, colour)
     c.restore()
   }
 }

@@ -1,8 +1,7 @@
 import type { Box } from '../look'
 import { inside, type Paint } from '../kit/canvas'
 import { activity, census, dim, disk, flowCount, flowTitle, inView, label, numberOf, portrait, rect } from '../kit/canvas-words'
-import { alongTrail, leavesAt, trailTo, waveAt, type Garland, type Hanging } from '../kit/garland'
-import type { Point } from '../kit/rail'
+import { alongTrail, leavesAt, limbsOf, trailTo, waveAt, type Garland, type Hanging } from '../kit/garland'
 import { isGone, isPresent, type SceneAsk, type SceneKeeper } from '../scene'
 import { crown, type Inlay } from './plan'
 import { amber, fine, gilt, ivory, lacquer, leaf, leaning, mother, pearl, type peonies, ribbon, seedOf, sign } from './shell'
@@ -56,25 +55,21 @@ function question(p: Paint, ask: SceneAsk, box: Box) {
 
 /** A stem is as wide as all that still goes along it, and narrower past each branch. */
 function stems(p: Paint, spray: Garland, peak: number, light: number) {
-  const { c } = p, { route: { flow }, places, heart, heading, wave } = spray
+  const { c } = p, { route: { flow }, places, heading, wave } = spray
   const hue = leaning(flow.tint), seed = seedOf(flow.id)
-  const sum = (from: number) => places.slice(from).reduce((n, { stop }) => n + (stop.receiver.delivered ?? 0), 0)
+  const sum = (ahead: readonly Hanging[]) => ahead.reduce((n, { stop }) => n + (stop.receiver.delivered ?? 0), 0)
   const lit = ({ stop }: Hanging) => p.light.line(flow.id, stop.receiver.end.keepers)
   const wideFor = (n: number) => 4 + 6 * Math.sqrt(Math.min(1, n / peak))
   const clear = (x: number, y: number) => !inside(spray.source, x, y)
     && places.every(({ x: left, y: top, width, height }) => !inside({ x: left, y: top + height - 40, width, height: 40 }, x, y))
-  let from = heart.x
-  for (const [i, place] of places.entries()) {
-    const { receiver } = place.stop, live = flow.on && receiver.delivered !== null
-    const to = leavesAt(spray, place), stem: Point[] = []
-    for (let x = from; (to - x) * heading > 0; x += heading * 6) stem.push({ x, y: waveAt(wave, x) })
-    stem.push({ x: to, y: waveAt(wave, to) })
+  for (const [i, { place, stem, ahead, branch }] of limbsOf(spray).entries()) {
+    const { receiver } = place.stop, live = flow.on && receiver.delivered !== null, to = leavesAt(spray, place)
     c.save()
-    c.globalAlpha = places.slice(i).some(lit) ? 1 : 0.24
-    ribbon(c, stem, () => wideFor(sum(i)), { hue, light, seed: seed + i * 40, live: flow.on })
+    c.globalAlpha = ahead.some(lit) ? 1 : 0.24
+    ribbon(c, stem, () => wideFor(sum(ahead)), { hue, light, seed: seed + i * 40, live: flow.on })
     c.globalAlpha = lit(place) ? 1 : 0.24
     // Off the stem, then round the face in one sweep that thins out to nothing.
-    const { centre, radius } = place, way = trailTo(spray, place, to), turn = heading * (place.over ? 1 : -1)
+    const { centre, radius } = place, way = [...branch], turn = heading * (place.over ? 1 : -1)
     const start = heading === 1 ? Math.PI : 0, round = Math.PI * 1.7
     for (let a = 0.08; a <= round; a += 0.08) {
       const r = radius + 3 * a / round
@@ -91,7 +86,6 @@ function stems(p: Paint, spray: Garland, peak: number, light: number) {
       pearl(c, point.x, point.y, 6, ivory)
     }
     c.restore()
-    from = to
   }
 }
 

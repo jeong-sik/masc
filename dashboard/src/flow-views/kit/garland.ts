@@ -173,6 +173,27 @@ export function trailTo({ heart, wave, heading }: Garland, { centre, radius }: H
 /** Where the way to this place leaves the line. */
 export const leavesAt = ({ heading }: Garland, { centre, radius }: Hanging) => centre.x - heading * (radius + 40)
 
+export interface Limb {
+  readonly place: Hanging
+  /** The line from where the last way left it to where this one does, and all who are still ahead on it. */
+  readonly stem: readonly Point[]
+  readonly ahead: readonly Hanging[]
+  /** From there to the port. */
+  readonly branch: readonly Point[]
+}
+/** The line in pieces: it carries less after each way that leaves it. */
+export function limbsOf(garland: Garland): Limb[] {
+  const { heart, wave, heading, places } = garland
+  let from = heart.x
+  return places.map((place, i) => {
+    const to = leavesAt(garland, place), stem: Point[] = []
+    for (let x = from; (to - x) * heading > 0; x += heading * 6) stem.push({ x, y: waveAt(wave, x) })
+    stem.push({ x: to, y: waveAt(wave, to) })
+    from = to
+    return { place, stem, ahead: places.slice(i), branch: trailTo(garland, place, to) }
+  })
+}
+
 /** The point so far along a trail, 0 to 1. */
 export function alongTrail(points: readonly Point[], advance: number): Point {
   const lengths = points.map((p, i) => { const q = points[i - 1]; return q ? Math.hypot(p.x - q.x, p.y - q.y) : 0 })

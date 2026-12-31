@@ -145,15 +145,15 @@ export function UnifiedDiffView(props: {
 }) {
   const { split, setSplit, wrapped, setWrapped } = useDiffLayout()
   const [copied, setCopied] = useState(false)
-  const [memoJump, setMemoJump] = useState<{ readonly rowIndex: number; readonly seq: number } | null>(null)
+  const [memoJump, setMemoJump] = useState<{
+    readonly diffText: string
+    readonly rowIndex: number
+    readonly seq: number
+  } | null>(null)
+  const activeMemoJump = memoJump !== null && memoJump.diffText === props.diffText ? memoJump : null
   const mountedRef = useRef(true)
   const preRef = useRef<HTMLPreElement>(null)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const prevDiffRef = useRef(props.diffText)
-  if (prevDiffRef.current !== props.diffText) {
-    prevDiffRef.current = props.diffText
-    if (memoJump !== null) setMemoJump(null)
-  }
 
   useEffect(() => {
     mountedRef.current = true
@@ -167,12 +167,12 @@ export function UnifiedDiffView(props: {
   }, [])
 
   useEffect(() => {
-    if (memoJump === null) return
-    const row = preRef.current?.querySelector(`[data-diff-row="${memoJump.rowIndex}"]`)
+    if (activeMemoJump === null) return
+    const row = preRef.current?.querySelector(`[data-diff-row="${activeMemoJump.rowIndex}"]`)
     if (row instanceof HTMLElement && typeof row.scrollIntoView === 'function') {
       row.scrollIntoView({ block: 'nearest' })
     }
-  }, [memoJump, split])
+  }, [activeMemoJump, split])
 
   const allRows = useMemo(() => (props.diffText ? parseUnifiedDiffRows(props.diffText) : []), [props.diffText])
   const truncated = props.maxLines !== undefined && allRows.length > props.maxLines
@@ -233,13 +233,15 @@ export function UnifiedDiffView(props: {
     if (index === undefined) return html`<span className="udiff-blank" />`
     const row = rows[index]!
     const entry = props.ideMemos?.get(index)
-    const showMemoHere = entry !== undefined && (row.kind === 'del' ? which === 'oldLine' : which === 'newLine')
-    const isJumped = memoJump?.rowIndex === index
+    // On mobile split view, CSS hides the second ctx cell (`newLine`), so place
+    // ctx memos and jump anchors on `oldLine` (visible on both desktop and mobile).
+    const showMemoHere = entry !== undefined && (row.kind === 'add' ? which === 'newLine' : which === 'oldLine')
+    const isJumped = activeMemoJump?.rowIndex === index
     const cls = `udiff-row${entry !== undefined ? ' is-ide-memo' : ''}${isJumped ? ' is-memo-jumped' : ''}`
     return html`<span
       className=${cls}
       data-kind=${row.kind}
-      data-diff-row=${showMemoHere || row.kind !== 'ctx' || which === 'newLine' ? index : undefined}
+      data-diff-row=${showMemoHere || row.kind !== 'ctx' || which === 'oldLine' ? index : undefined}
       data-ide-memo-kind=${entry?.memo.kind}
     >
       <span className="udiff-gutter" aria-hidden="true">${row[which]}</span>
@@ -309,7 +311,7 @@ export function UnifiedDiffView(props: {
                 data-ide-memo-kind=${entry.memo.kind}
                 data-memo-row=${entry.rowIndex}
                 title=${`${lineLabel} · ${IDE_MEMO_KIND_LABELS[entry.memo.kind]} · @${entry.memo.author}: ${entry.memo.text}`}
-                onClick=${() => setMemoJump((cur) => ({ rowIndex: entry.rowIndex, seq: (cur?.seq ?? 0) + 1 }))}
+                onClick=${() => setMemoJump((cur) => ({ diffText: props.diffText, rowIndex: entry.rowIndex, seq: (cur?.seq ?? 0) + 1 }))}
               >${lineLabel} · ${IDE_MEMO_KIND_LABELS[entry.memo.kind]} · @${entry.memo.author}</button>
             `
           })}
@@ -330,7 +332,7 @@ export function UnifiedDiffView(props: {
             : html`<span key=${i} className="udiff-pair">${side(before, 'oldLine')}${side(after, 'newLine')}</span>`)}
         </span>` : rows.map((row, idx) => {
           const entry = props.ideMemos?.get(idx)
-          const isJumped = memoJump?.rowIndex === idx
+          const isJumped = activeMemoJump?.rowIndex === idx
           const cls = `udiff-row${entry !== undefined ? ' is-ide-memo' : ''}${isJumped ? ' is-memo-jumped' : ''}`
           return html`
             <span

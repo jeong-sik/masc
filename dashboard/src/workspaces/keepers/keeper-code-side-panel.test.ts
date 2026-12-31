@@ -17,8 +17,10 @@ import {
 import { HighlightedCodeBlock } from '../../components/common/rich-code-preview'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { html } from '../../lib/html'
+import { extractDiffIdeMemos, extractIdeMemos, indexDiffIdeMemos, indexLineIdeMemos } from '../../lib/ide-memo'
 import { ok } from '../../lib/result'
 import { currentRoute, navigate } from '../../routes/router'
+import { isMobileViewport, viewportWidth } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { keeperChatDraft, keeperChatDraftScope, typeMessage } from './keeper-chat-draft'
 import { KeeperChatTab } from './keeper-chat-tab'
@@ -213,7 +215,143 @@ describe('KeeperCodeSidePanel and Live Keeper IDE Workbench', () => {
     const sourceMemoBar = view.getByTestId('ide-memo-bar')
     expect(sourceMemoBar.textContent).toContain('L2 · 결정 · @code-reviewer-sister')
     fireEvent.click(within(sourceMemoBar).getByRole('button', { name: /L2 · 결정 · @code-reviewer-sister/ }))
-    expect(view.container.querySelector('.rich-code-row.is-marked[data-row="1"]')).not.toBeNull()
+    expect(view.container.querySelector('.rich-code-row.is-memo-jumped[data-row="1"]')).not.toBeNull()
+  })
+
+  it('closes the full-screen Code Side Panel on mobile steer and focuses the live composer', async () => {
+    viewportWidth.value = 390
+    expect(isMobileViewport.peek()).toBe(true)
+    const keeper = makeRosterKeeper()
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (url.pathname.endsWith('/chat/history/page')) {
+        return jsonResponse({ messages: [], has_more: false, next_cursor: null })
+      }
+      if (url.pathname.endsWith('/chat/operations')) return jsonResponse(queuedOperations())
+      if (url.pathname === '/api/v1/git/checkouts') {
+        return jsonResponse({
+          folders: [{ path: 'repo', state: 'branch', branch: 'feat/mobile' }],
+          complete: true,
+        })
+      }
+      if (url.pathname === '/api/v1/git/changes') {
+        return jsonResponse({
+          root: 'repo',
+          uncommitted: {
+            files: [{ path: 'repo/src/mobile.ts', change: 'modified' }],
+            total: 1,
+            withheld: 0,
+          },
+          committed: { kind: 'since_unknown' },
+        })
+      }
+      if (url.pathname === '/api/v1/git/diff') {
+        return jsonResponse({
+          has_changes: true,
+          unified: [
+            { kind: 'hunk', oldStart: 1, oldCount: 1, newStart: 1, newCount: 2 },
+            { kind: 'add', oldLine: null, newLine: 1, text: '// masc(code-reviewer-sister) question: close panel on tap?' },
+            { kind: 'context', oldLine: 1, newLine: 2, text: 'export const ok = true' },
+          ],
+        })
+      }
+      if (url.pathname === '/api/v1/workspace/file') {
+        return jsonResponse({
+          ok: true,
+          content: '// masc(code-reviewer-sister) question: close panel on tap?\nexport const ok = true\n',
+          revision: 'm1',
+        })
+      }
+      return jsonResponse({})
+    }))
+
+    const view = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    const composer = await view.findByRole('textbox', { name: 'Keeper 대화 입력' }) as HTMLTextAreaElement
+
+    fireEvent.keyDown(window, { key: '.', metaKey: true })
+    expect(await view.findByRole('tab', { name: '실행 추적' })).toBeTruthy()
+    fireEvent.click(view.getByTestId('side-panel-mode-code'))
+    expect(await view.findByTestId('keeper-code-side-panel')).toBeTruthy()
+
+    const changedRow = await waitFor(() => {
+      const el = view.container.querySelector('[data-changed-path="repo/src/mobile.ts"]')
+      expect(el).not.toBeNull()
+      return el!
+    })
+    fireEvent.click(changedRow)
+    const steerBtn = await view.findByTestId('ide-memo-steer-btn')
+    fireEvent.click(steerBtn)
+
+    await waitFor(() => {
+      expect(view.queryByTestId('keeper-code-side-panel')).toBeNull()
+      expect(view.container.querySelector('.kp-chat-shell')?.getAttribute('data-companion-open')).toBe('false')
+      expect(composer.value).toBe('[repo/src/mobile.ts:1] (question · code-reviewer-sister): close panel on tap?\n→ ')
+      expect(document.activeElement).toBe(composer)
+      expect(composer.selectionStart).toBe(composer.value.length)
+      expect(composer.selectionEnd).toBe(composer.value.length)
+    })
+  })
+
+  it('keeps ctx Ide_memo visible on mobile split diff and highlights memo jump alongside highlightLine', () => {
+    // 1. UnifiedDiffView split mode puts ctx memo, steer button, and data-diff-row on the first (oldLine) cell
+    const diffText = [
+      '@@ -1,2 +1,2 @@',
+      ' // masc(alpha) bookmark: context memo',
+      '-const x = 1',
+      '+const x = 2',
+    ].join('\n')
+    const diffMemos = indexDiffIdeMemos(extractDiffIdeMemos(diffText))
+    const onDiffSteer = vi.fn()
+    const diffView = render(html`
+      <${UnifiedDiffView}
+        diffText=${diffText}
+        allowSplit=${true}
+        ideMemos=${diffMemos}
+        onMemoSteer=${onDiffSteer}
+      />
+    `)
+    fireEvent.click(diffView.getByRole('button', { name: '나란히 보기' }))
+    const ctxPair = diffView.container.querySelector('.udiff-pair:not(.udiff-pair-label)')!
+    const ctxCells = ctxPair.querySelectorAll(':scope > .udiff-row[data-kind="ctx"]')
+    expect(ctxCells).toHaveLength(2)
+    expect(ctxCells[0]!.getAttribute('data-diff-row')).toBe('1')
+    expect(ctxCells[0]!.querySelector('[data-testid="ide-memo-inline"]')).not.toBeNull()
+    expect(ctxCells[0]!.querySelector('[data-testid="ide-memo-steer-btn"]')).not.toBeNull()
+    expect(ctxCells[1]!.getAttribute('data-diff-row')).toBeNull()
+    expect(ctxCells[1]!.querySelector('[data-testid="ide-memo-inline"]')).toBeNull()
+    diffView.unmount()
+
+    // 2. HighlightedCodeBlock shows .is-memo-jumped even when highlightLine is already active,
+    // and clears it cleanly when source changes without mutating refs during render
+    const sourceA = 'const a = 1\n// masc(alpha) decision: keep pure\nconst b = 2'
+    const memosA = indexLineIdeMemos(extractIdeMemos(sourceA))
+    const codeView = render(html`
+      <${HighlightedCodeBlock}
+        source=${sourceA}
+        rawLang="ts"
+        highlightLine=${1}
+        fold=${false}
+        ideMemos=${memosA}
+      />
+    `)
+    expect(codeView.container.querySelector('.rich-code-row.is-marked[data-row="0"]')).not.toBeNull()
+    fireEvent.click(within(codeView.getByTestId('ide-memo-bar')).getByRole('button', { name: /L2 · 결정 · @alpha/ }))
+    expect(codeView.container.querySelector('.rich-code-row.is-marked[data-row="0"]')).not.toBeNull()
+    expect(codeView.container.querySelector('.rich-code-row.is-memo-jumped[data-row="1"]')).not.toBeNull()
+
+    const sourceB = 'const c = 3\n// masc(beta) question: changed source?\n'
+    const memosB = indexLineIdeMemos(extractIdeMemos(sourceB))
+    codeView.rerender(html`
+      <${HighlightedCodeBlock}
+        source=${sourceB}
+        rawLang="ts"
+        highlightLine=${1}
+        fold=${false}
+        ideMemos=${memosB}
+      />
+    `)
+    expect(codeView.container.querySelector('.rich-code-row.is-memo-jumped')).toBeNull()
   })
 
   it('auto-refreshes via debounced Observer SSE frames without losing selected file, mode, or scrollTop', async () => {

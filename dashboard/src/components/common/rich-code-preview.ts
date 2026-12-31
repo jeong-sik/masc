@@ -488,12 +488,12 @@ export function HighlightedCodeBlock({
     setRevealedRow(targetRow)
     if (targetRow !== null) setExpanded(true)
   }
-  const [memoJump, setMemoJump] = useState<{ readonly row: number; readonly seq: number } | null>(null)
-  const prevSourceRef = useRef(normalized)
-  if (prevSourceRef.current !== normalized) {
-    prevSourceRef.current = normalized
-    if (memoJump !== null) setMemoJump(null)
-  }
+  const [memoJump, setMemoJump] = useState<{
+    readonly source: string
+    readonly row: number
+    readonly seq: number
+  } | null>(null)
+  const activeMemoJump = memoJump !== null && memoJump.source === normalized ? memoJump : null
   const preRef = useRef<HTMLPreElement>(null)
   // The marked row is brought into view: a DOM position, not app state.
   useEffect(() => {
@@ -504,12 +504,12 @@ export function HighlightedCodeBlock({
     }
   }, [targetRow, expanded])
   useEffect(() => {
-    if (memoJump === null) return
-    const row = preRef.current?.querySelector(`[data-row="${memoJump.row}"]`)
+    if (activeMemoJump === null) return
+    const row = preRef.current?.querySelector(`[data-row="${activeMemoJump.row}"]`)
     if (row instanceof HTMLElement && typeof row.scrollIntoView === 'function') {
       row.scrollIntoView({ block: 'nearest' })
     }
-  }, [memoJump, expanded])
+  }, [activeMemoJump, expanded])
   const memoEntries = useMemo(() => {
     if (!ideMemos || ideMemos.size === 0 || firstLine === null) {
       return [] as readonly (readonly [number, IdeMemo])[]
@@ -527,7 +527,7 @@ export function HighlightedCodeBlock({
     const row = line - firstLine
     if (row < 0 || row >= plainLines.length) return
     if (foldable && !expanded) setExpanded(true)
-    setMemoJump((cur) => ({ row, seq: (cur?.seq ?? 0) + 1 }))
+    setMemoJump((cur) => ({ source: normalized, row, seq: (cur?.seq ?? 0) + 1 }))
   }
   const tokens = useCodeTokens(normalized, rawLang === '' ? null : rawLang)
   const [wrapped, setWrapped] = useState(false)
@@ -597,8 +597,8 @@ export function HighlightedCodeBlock({
         const lineNumber = firstLine === null ? null : idx + firstLine
         const memo = lineNumber !== null ? ideMemos?.get(lineNumber) : undefined
         const base = diffKind ? `rich-code-row is-diff-${diffKind}` : 'rich-code-row'
-        const marked = idx === targetRow || (targetRow === null && idx === memoJump?.row)
-        const cls = `${base}${marked ? ' is-marked' : ''}${memo !== undefined ? ' is-ide-memo' : ''}`
+        const isMemoJumped = activeMemoJump !== null && idx === activeMemoJump.row
+        const cls = `${base}${idx === targetRow ? ' is-marked' : ''}${memo !== undefined ? ' is-ide-memo' : ''}${isMemoJumped ? ' is-memo-jumped' : ''}`
         return html`
           <span key=${idx} className=${cls} data-row=${idx} data-ide-memo-kind=${memo?.kind}>
             <span className="rich-code-gutter" aria-hidden="true">${firstLine === null ? '' : idx + firstLine}</span>

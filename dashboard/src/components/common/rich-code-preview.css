@@ -1412,6 +1412,7 @@
   background: color-mix(in oklch, var(--info-soft) 72%, transparent);
 }
 
+.rich-code-row.is-memo-jumped,
 .udiff-row.is-memo-jumped {
   outline: 1px solid var(--brass-1);
   outline-offset: -1px;
@@ -1532,5 +1533,10 @@
   .udiff-row.is-ide-memo {
     outline: 1px solid Highlight;
     outline-offset: -1px;
+  }
+  .rich-code-row.is-memo-jumped,
+  .udiff-row.is-memo-jumped {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 }

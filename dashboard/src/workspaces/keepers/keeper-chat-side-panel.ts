@@ -4,6 +4,7 @@ import { html } from '../../lib/html'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { ErrorBoundary } from '../../components/common/error-boundary'
 import { SplitHandle, useSplitSize } from '../../components/primitives/split-handle'
+import { isMobileViewport } from '../../shell/shell-state'
 import { findRecordedOperationReply, parseChatMessageBlocks, summarizeCompact } from './chat-blocks'
 import { chatInstant } from './chat-message-labels'
 import type { DebugCompanionFocusTurn } from './keeper-debug-companion'
@@ -132,19 +133,31 @@ export function useChatSidePanel(owner: {
     setCompanionOpen(true)
   }, [])
   const focusComposer = useCallback(() => {
+    const mobile = isMobileViewport.peek()
+    if (mobile) {
+      setCompanionOpen(false)
+      setCompanionTurn(null)
+    }
     const input = composerRef.current
     if (!input) return
-    input.focus()
-    input.setSelectionRange(input.value.length, input.value.length)
-    const moveCaretToEnd = () => {
+    if (!mobile) {
+      input.focus()
+      input.setSelectionRange(input.value.length, input.value.length)
+    }
+    const settleFocus = () => {
       const el = composerRef.current
-      if (!el || !el.isConnected || document.activeElement !== el) return
+      if (!el || !el.isConnected) return
+      if (mobile) {
+        el.focus()
+      } else if (document.activeElement !== el) {
+        return
+      }
       const end = el.value.length
       el.setSelectionRange(end, end)
     }
-    queueMicrotask(moveCaretToEnd)
+    queueMicrotask(settleFocus)
     if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(moveCaretToEnd)
+      requestAnimationFrame(settleFocus)
     }
   }, [composerRef])
 

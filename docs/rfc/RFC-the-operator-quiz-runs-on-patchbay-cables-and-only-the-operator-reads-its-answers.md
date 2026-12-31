@@ -870,7 +870,7 @@ Lane runtime 은 Patchbay 를 모른다. Patchbay 가 함수 둘을 꽂는다. �
   - 관찰자가 쓰는 `fork_for_addon` 은 쓰지 않는다. 그 함수는 취소와 자리 없음을 삼키고 아무것도 돌려주지 않는다(`patchbay_runtime.ml:2625~2626`). walk host 의 `fork` 도 취소를 삼킨다(`patchbay_walk_host.ml:70`). `ring` 은 띄웠는지를 돌려준다. 그래서 칸이 `Ringing` 에 머물지 않는다.
 - fiber 는 패치를 한 번 읽는다(`read_patches`, `patchbay_runtime.ml:1439~1465`).
   - 못 읽은 패치(`unread`)가 있으면 `Unheard Patches_unread` 다. routing pass 도 이때 아무것도 보내지 않는다(`:1595~1596`). 못 읽은 패치에 듣는 케이블이 있을 수 있다. 그래서 「듣는 walk 없음」으로 정하지 않는다.
-  - 켜진 패치에 `out.exact:<출력>` 에서 walk 의 `in.run` 까지 가는 길이 없으면 `No_walk_listens` 다. 길은 Gate·Switch 를 지나 따라간다. `Patchbay_loop.ways_in` 이 따라가는 법과 같다(`lib/patchbay/patchbay_loop.ml:254~309`). 그 함수를 내보내 쓴다. 늘 닫힌 Gate(`gate_never_opens`)는 길이 아니다. Fusion·Keeper·Add-on 만 듣는 출력도 여기에 든다.
+  - 켜진 패치에 `out.exact:<출력>` 에서 walk 의 `in.run` 까지 가는 길이 없으면 `No_walk_listens` 다. 길은 Gate·Switch 를 지나 따라간다. `Patchbay_loop.ways_in` 이 따라가는 법과 같다(`lib/patchbay/patchbay_loop.ml:254~309`). 그 함수를 내보내 쓴다. 늘 닫힌 Gate(`gate_never_opens`)는 길이 아니다. Fusion·Keeper·Add-on 만 듣는 출력도 여기에 든다. 라디오 대본 RFC 3층부터는 Fusion 만 듣는 출력도 길이다.
 - 길이 있으면 routing pass 하나로 울림 사건을 보낸다. `whole_pass`(`patchbay_runtime.ml:1590~1601`)처럼 서버가 멈추는 중이면 `Unheard Server_stopping` 이다. 오류 글을 다시 읽어 까닭을 가르지 않는다.
 - pass 의 결과는 효과와 그 결과의 짝 목록이다(`patchbay_runtime.ml:1516~1525`). 효과가 `Trigger_patch_walk { patch_id; walk; … }` 이고 결과가 `Delivery_delivered` 나 `Delivery_already_held` 인 것을 모은다(`lib/patchbay/patchbay_engine.mli:231~242`, `patchbay_runtime.ml:797~801`). 두 케이블이 같은 walk 에 닿으면 효과가 둘이다. (패치 id, walk id) 로 하나로 친다.
 - 모은 walk 가 있으면 `Reached walks` 를 `on_done` 에 준다. Gate 나 Switch 를 지나 닿은 walk 도 같은 사건으로 잡혔다(`patchbay_engine.mli:312~320`). 그래서 `Reached` 에 든다.
@@ -881,7 +881,7 @@ Lane runtime 은 Patchbay 를 모른다. Patchbay 가 함수 둘을 꽂는다. �
   - `owner_post` 로 보낸 일은 새는 예외를 버린다(`lib/eio_context/eio_context.ml:131~133`). 띄운 길에 따라 다르지 않게 fiber 가 잡는다.
 - 울림은 거절을 지켜 다시 보내는 출처가 아니다. 같은 번호를 다시 보내는 것은 둘뿐이다. `Unheard` 뒤, 그리고 듣는 walk 가 없던 번호를 패치 저장 뒤에 보낼 때다.
   - 그래서 같은 `out.exact` 를 듣는 Keeper·Fusion·Add-on 이 잠깐 거절해도, walk 하나라도 닿았으면 그 번호로 다시 보내지 않는다.
-  - Add-on 동작의 끝 같은 출처는 거절을 지켜 다음 정비 박자에 다시 보낸다(`patchbay_runtime.ml:1778~1785`). 울림은 그렇게 하지 않는다. 호스트가 결과로 읽는 것은 walk 뿐이다. 다른 수신자의 배달은 결과에 들지 않는다.
+  - Add-on 동작의 끝 같은 출처는 거절을 지켜 다음 정비 박자에 다시 보낸다(`patchbay_runtime.ml:1778~1785`). 울림은 그렇게 하지 않는다. 호스트가 결과로 읽는 것은 walk 뿐이다(라디오 대본 RFC 3층부터는 심의도). 다른 수신자의 배달은 결과에 들지 않는다.
 
 `read : ring_request -> patch_walk_ref -> patch_walk_reading`. 그 walk 의 영수증을 읽는다.
 
@@ -1180,7 +1180,7 @@ walk 가 정착해도 호스트를 깨우지 않는다. 호스트는 다음 호�
 - walk 영수증은 입력 글 전체를 싣는다(`lib/patchbay_walk_host.ml:397~412`). 영수증은 지우지 않는다. 같은 사건이 walk 를 다시 돌리지 않게 막는 것이 영수증이다(`lib/patch_walk_store/patch_walk_answer_prune.mli:8~10`).
 - 그래서 요청 하나에 사본이 「울림 번호 수 × 울림을 받은 walk 수」만큼 남는다. 번호는 「다시」 끝이면 박자 둘마다, 「쉼」 끝이면 밝힌 시각, 패치 저장, 서버 재시작, 워커의 다시 attach 마다 하나 는다. 「끝」이면 늘지 않는다.
 - 사본을 읽는 곳은 위 표의 walk 영수증 줄과 같다. exact 기록과 같은 운영자 저장소(`.masc`) 안이다.
-- 운영자가 `out.exact` 를 Fusion 에 그었으면 울림 번호마다 심의 증거 파일 하나가 사본을 싣는다. 같은 번호를 다시 보내도 심의는 다시 돌지 않는다(`lib/patchbay_fusion_host.mli:5~9`). 증거 저장소에는 지우는 함수가 없다(`lib/patchbay_fusion/fusion_evidence_store.ml(i)`).
+- 운영자가 `out.exact` 를 Fusion 에 그었으면 울림 번호마다 심의 증거 파일 하나가 사본을 싣는다. 같은 번호를 다시 보내도 심의는 다시 돌지 않는다(`lib/patchbay_fusion_host.mli:5~9`). 라디오 대본 RFC 3층부터는 심의가 「다시」로 끝나면 walk 처럼 번호를 하나 올려 새로 울린다. 증거 저장소에는 지우는 함수가 없다(`lib/patchbay_fusion/fusion_evidence_store.ml(i)`).
 - walk 답 파일과 도구 기록(`calls.jsonl`)은 `retention_days` 뒤 지워진다(`patch_walk_answer_prune.mli:3~11`).
 - 영수증의 보관 기간을 바꾸는 일은 모든 walk 에 걸린다. 이 RFC 는 하지 않는다. 늘 「다시」로 끝나는 walk 는 위 「한 요청이 끝나지 않는 경우」대로 운영자에게 보인다.
 

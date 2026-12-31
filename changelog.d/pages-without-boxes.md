@@ -1,0 +1,7 @@
+### Added
+
+- HTML artifacts have two lists for items with a value: `.masc-rows` puts a name, a large value and a sentence in each row, and `.masc-ranks` leads the eye from a name to its value with dots.
+
+### Changed
+
+- Tables, figures, charts, `<details>`, key numbers, name–value lists and timeline steps in HTML artifacts no longer stand in rounded boxes. Type size, space and thin lines separate them. Cards, callouts, code and quizzes keep their boxes. Pages already published change the same way unless they set their own styles.

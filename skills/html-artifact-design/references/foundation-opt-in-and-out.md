@@ -22,7 +22,7 @@
 
 대시보드 OKLCH 다크/라이트·프리셋 테마의 실시간 자동 추적은 **별도 색상 지정이 없는 HTML**과 **MASC 옵트인 HTML**(`<html data-masc-foundation="on">`, `.masc-*` 프리미티브 클래스, `@layer masc-fallback`, 또는 작성자가 직접 선언하지 않은 정확한 MASC 색·표면 토큰 `var(--bg-1)` 등)에 적용된다. 옵트인 없이 자체 색상 CSS나 고정색 인라인 SVG를 쓴 HTML은 **색상 보존 모드(color-preserving mode)**로 유지되어 작성자 색을 건드리지 않으며, 자동 합성 차트 카드에는 대비가 짝지어진 라이트 기본 토큰만 제공한다.
 
-- **배경·표면**: `--bg-0` (페이지), `--bg-1` (카드/표), `--bg-2` (보조 표면/헤더), `--bg-3` (상승), `--bg-4` (강조)
+- **배경·표면**: `--bg-0` (페이지), `--bg-1` (카드), `--bg-2` (보조 표면/헤더), `--bg-3` (상승), `--bg-4` (강조)
 - **전경·경계**: `--fg-1` (제목/강조), `--fg-2` (본문), `--fg-3` (보조/라벨), `--fg-4` (비활성), `--line-1`..`--line-3`
 - **의미 색**: `--brass-1` (핵심 액센트), `--ok` / `--ok-fg`, `--warn` / `--warn-fg`, `--err` / `--err-fg`, `--info` / `--info-fg`, `--stalled` / `--stalled-fg` (각 `*-soft`, `*-border` 포함)
 - **다계열 팔레트**: `--k-1`..`--k-12`
@@ -37,15 +37,17 @@
 | `.masc-section` | 섹션 블록 (수직 간격 일관화) | `<h2>` + 본문/카드/표 |
 | `.masc-grid` | 반응형 카드 그리드 | `data-cols="2\|3\|4"` (좁은 화면 자동 축소) |
 | `.masc-split` | 2열 비교 레이아웃 (720px 이하 1열) | 전후 비교·대안 대조 |
-| `.masc-card` | 표면 카드 (`--bg-1` + `--line-1`) | 일반 섹션/비교 블록 |
+| `.masc-card` | 테두리와 바탕이 있는 상자 | 따로 떼어 볼 글, 누르는 곳. 항목을 늘어놓을 때는 `.masc-rows` |
 | `.masc-action` | `data-masc-surfaces`를 켠 문서의 버튼 색과 키보드 포커스 표시 | `<summary class="masc-action">` |
-| `.masc-kpi` | 핵심 지표 타일 | `.masc-kpi-label`, `.masc-kpi-value`, `.masc-kpi-delta[data-tone]` |
+| `.masc-kpi` | 위에 선을 둔 큰 숫자 | `.masc-kpi-label`, `.masc-kpi-value`, `.masc-kpi-delta[data-tone]` |
 | `.masc-badge` | 상태·분류 필 배지 | `data-tone="ok\|warn\|err\|info\|brass\|neutral"` |
 | `.masc-callout` | 결론·경고 박스. 톤은 옅은 바탕색과 테두리로 | `data-tone="ok\|warn\|err\|info\|brass"` |
 | `.masc-bar` / `.masc-bar-fill` | 순수 CSS 가로 비율·진행 막대 | `style="--fill: 82%"` + `data-tone="ok\|warn\|err\|info\|brass"` |
 | `.masc-timeline` / `.masc-step` | 세로 연결 점·레일 타임라인 | `data-tone="ok\|warn\|err\|info"` |
+| `.masc-rows` | 항목마다 큰 값과 설명이 있는 목록 (`<ul>`) | `<li>` 안에 이름(첫 요소), `<data value>` 값, 설명이나 그림 |
+| `.masc-ranks` | 점선이 값까지 이어지는 순위 목록 (`<ol>`) | `<li>` 안에 `<b>` 이름, 덧붙일 말, `<data value>` 값. `<ul>` 이면 번호가 없다 |
 | `.masc-kv` | 2열 키-값 명세표 (`<dl>`) | `<dt>` 라벨 + `<dd>` 값 |
-| `.masc-diagram` | 인라인 `<svg viewBox>` 전용 프레임. 화면보다 넓은 그림은 틀 안에서 옆으로 넘긴다 | 글자가 든 `<svg>` 에 `viewBox` 폭과 같은 `min-width`. 없으면 휴대폰에서 글자가 그림과 함께 줄어든다 |
+| `.masc-diagram` | 인라인 `<svg viewBox>` 가 놓이는 자리. 상자는 없다. 화면보다 넓은 그림은 그 안에서 옆으로 넘긴다 | 글자가 든 `<svg>` 에 `viewBox` 폭과 같은 `min-width`. 없으면 휴대폰에서 글자가 그림과 함께 줄어든다 |
 | `.masc-code-block` | 제목 표시줄이 있는 코드·증명 블록 | `.masc-code-head` + `.masc-code-lang` + `<pre><code>` |
 | `.masc-paper` | 문서지. 인쇄하거나 서명하는 글 | `.masc-paper-head`, `.masc-sign`, `.masc-notes`. `documents-and-sheets.md` |
 | `.masc-sheet` | 머리글과 합계가 남는 표 | `.masc-num`, `.masc-fill`, `<td data-tone>`. `documents-and-sheets.md` |

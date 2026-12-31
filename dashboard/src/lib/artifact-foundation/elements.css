@@ -83,6 +83,10 @@
   margin: 0.28em 0;
 }
 
+:where(li)::marker {
+  color: var(--fg-3);
+}
+
 :where(hr) {
   border: 0;
   border-top: 1px solid var(--line-1);
@@ -91,10 +95,8 @@
 
 :where(blockquote) {
   margin: 14px 0;
-  padding: 10px 16px;
-  border-left: 3px solid var(--brass-1);
-  background: var(--bg-1);
-  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  padding: 2px 0 2px 16px;
+  border-left: 3px solid var(--line-2);
   color: var(--fg-2);
 }
 
@@ -166,24 +168,9 @@
 
 :where(table) {
   width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
+  border-collapse: collapse;
   margin: 14px 0;
-  background: var(--bg-1);
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
   font-size: 0.92em;
-}
-
-:where(thead th) {
-  background: var(--bg-2);
-  color: var(--fg-1);
-  font-weight: 600;
-  text-align: left;
-  font-size: 0.84em;
-  letter-spacing: 0.02em;
-  border-bottom: 1px solid var(--line-2);
 }
 
 :where(th, td) {
@@ -192,9 +179,9 @@
   vertical-align: top;
 }
 
-:where(th, td):not(:last-child) {
-  border-right: 1px solid var(--line-1);
-}
+/* Without a frame the outer columns stand on the edges of the text around the table. */
+:where(th, td):where(:first-child) { padding-inline-start: 0; }
+:where(th, td):where(:last-child) { padding-inline-end: 0; }
 
 :where(th) {
   color: var(--fg-1);
@@ -202,24 +189,26 @@
   text-align: left;
 }
 
-:where(tbody tr:nth-child(even) td) {
-  background: color-mix(in oklch, var(--bg-2) 45%, var(--bg-1));
+:where(thead th) {
+  color: var(--fg-3);
+  font-size: 0.88em;
+  border-bottom-color: var(--fg-2);
 }
 
-:where(tbody tr:last-child td, tbody tr:last-child th, tr:last-child td, tr:last-child th) {
+/* The last row of the table, not of each part: a header keeps its line, and so do the rows above a total. */
+:where(:is(tbody, tfoot):last-child > tr:last-child > *) {
   border-bottom: 0;
 }
 
-:where(tbody tr:hover td) {
-  background: var(--bg-2);
+:where(details) {
+  border-top: 1px solid var(--line-1);
+  padding: 10px 0;
 }
 
-:where(details) {
-  margin: 12px 0;
-  background: var(--bg-1);
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-lg);
-  padding: 10px 14px;
+/* Several in a row share their lines; the last one closes them. */
+:where(details:not(:has(+ details))) {
+  border-bottom: 1px solid var(--line-1);
+  margin-bottom: 14px;
 }
 
 :where(summary) {
@@ -253,11 +242,7 @@
 }
 
 :where(figure) {
-  margin: 16px 0;
-  background: var(--bg-1);
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-lg);
-  padding: 14px 16px;
+  margin: 22px 0;
 }
 
 :where(figcaption) {
@@ -298,21 +283,6 @@
   accent-color: var(--brass-1);
 }
 
-figure[data-masc-chart] > .masc-chart-wrap {
-  border: 0;
-  border-radius: 0;
-  padding: 4px 0;
-}
-
-/* The figure is the card; the table behind the chart needs no second one. */
-figure[data-masc-chart] > .masc-chart-data {
-  margin: 6px 0 0;
-  border: 0;
-  border-radius: 0;
-  padding: 0;
-  font-size: 12.5px;
-}
-
 @media (max-width: 640px) {
   :where(body) {
     padding: 16px;
@@ -329,6 +299,7 @@ figure[data-masc-chart] > .masc-chart-data {
   .masc-card,
   .masc-kpi,
   .masc-step,
+  .masc-rows > li,
   :where(figure) {
     break-inside: avoid;
   }

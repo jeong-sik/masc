@@ -37,24 +37,15 @@
 
 :where(.masc-paper) h3 { margin: 1.6em 0 0.5em; }
 
-:where(.masc-paper) table {
-  background: transparent;
-  border: 0;
-  border-block: 2px solid var(--fg-2);
-  border-radius: 0;
-}
-
-:where(.masc-paper) :where(th, td):not(:last-child) { border-right: 0; }
-:where(.masc-paper tbody tr:nth-child(even)) td { background: transparent; }
+:where(.masc-paper) table { border-block: 2px solid var(--fg-2); }
 
 .masc-paper .masc-kv {
-  padding: 0;
-  border: 0;
-  background: transparent;
   grid-template-columns: max-content minmax(0, 1fr);
   align-items: baseline;
   gap: 4px 24px;
 }
+
+.masc-paper .masc-kv :is(dt, dd) { padding: 0; border: 0; }
 
 /* The approval box: a row of names over a row of empty cells to sign. */
 .masc-sign {
@@ -105,10 +96,9 @@
   width: max-content;
   min-width: 100%;
   margin: 0;
-  border: 0;
-  border-radius: 0;
-  /* A table that clips its own overflow would hold its header back. */
-  overflow: visible;
+  /* Cells that share their borders would leave them behind when the header stays. */
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: 13px;
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
@@ -119,6 +109,10 @@
   padding: 6px 10px;
   overflow-wrap: normal;
 }
+
+:where(.masc-sheet) :where(th, td):not(:last-child) { border-right: 1px solid var(--line-1); }
+:where(.masc-sheet tbody tr:nth-child(even)) td { background: color-mix(in oklch, var(--bg-2) 45%, var(--bg-1)); }
+:where(.masc-sheet tbody tr:hover) td { background: var(--bg-2); }
 
 :where(.masc-sheet) caption {
   padding: 8px 10px;

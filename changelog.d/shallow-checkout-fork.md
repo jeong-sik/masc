@@ -1,3 +1,8 @@
+### Upgrade notes
+
+- Reload an open dashboard and restart an open terminal. An earlier one cannot
+  read the changed files of a shallow checkout whose beginning was not fetched.
+
 ### Fixed
 
 - **Changed files** in a Keeper's **Files** tab lists what was committed also

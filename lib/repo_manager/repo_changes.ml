@@ -95,6 +95,7 @@ type fork =
   | Fork_unknown
   | No_shared_commit of {
       default_branch : string;
+      default_branch_commit : string;
       head : string;
       shallow : bool;
     }
@@ -140,10 +141,11 @@ let fork_of_output output =
   in
   match named with
   | [] -> Ok Fork_unknown
-  | head :: _default_branch_commit :: rest ->
+  | head :: default_branch_commit :: rest ->
     let shared = List.filter_map (after ~prefix:"^") rest in
     (match List.filter_map (after ~prefix:remote_refs) rest, shared with
-     | [ default_branch ], [] -> Ok (No_shared_commit { default_branch; head; shallow })
+     | [ default_branch ], [] ->
+       Ok (No_shared_commit { default_branch; default_branch_commit; head; shallow })
      | [ default_branch ], fork :: _ -> Ok (Forked_at { default_branch; fork; head })
      | ([] | _ :: _ :: _), _ -> Error "git rev-parse did not name the default branch once")
   | [ _ ] -> Error "git rev-parse named one side of the comparison"
@@ -159,8 +161,14 @@ let fetched_fork_of_output output =
   | [ fork ] -> Ok (Some fork)
   | _ :: _ :: _ -> Error "git merge-base --fork-point named more than one commit"
 
-let committed_args ~fork ~head =
-  [ "diff-tree"; "-r"; "-z"; "--name-status"; "--no-renames"; fork; head ]
+let committed_args ~since ~head =
+  [ "diff-tree"; "-r"; "-z"; "--name-status"; "--no-renames"; since; head ]
+
+module Paths = Set.Make (String)
+
+let also_in others rows =
+  let paths = Paths.of_list (List.map (fun other -> other.path) others) in
+  List.filter (fun row -> Paths.mem row.path paths) rows
 
 let committed_of_output output =
   let command = "git diff-tree --name-status -z" in

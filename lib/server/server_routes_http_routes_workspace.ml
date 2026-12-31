@@ -1792,24 +1792,28 @@ let work_changes ~ask ~default_branch_at ~base =
          | None -> Ok recorded
          | Some branch -> read_fork (Repo_changes.Named branch))
     in
-    let committed_since ~default_branch ~fork ~head =
-      let* checkout, rows =
-        read (Repo_changes.committed_args ~fork ~head) Repo_changes.committed_of_output
-      in
-      Ok (Committed_since { default_branch; fork; changes = listed_changes ~base ~checkout rows })
+    let read_changed ~since ~head =
+      read (Repo_changes.committed_args ~since ~head) Repo_changes.committed_of_output
+    in
+    let committed_since ~default_branch ~fork ~checkout rows =
+      Committed_since { default_branch; fork; changes = listed_changes ~base ~checkout rows }
     in
     match fork with
     | Repo_changes.Fork_unknown -> Ok Committed_since_unknown
     | Repo_changes.Forked_at { default_branch; fork; head } ->
-      committed_since ~default_branch ~fork ~head
-    | Repo_changes.No_shared_commit { default_branch; head; shallow } ->
+      let* checkout, rows = read_changed ~since:fork ~head in
+      Ok (committed_since ~default_branch ~fork ~checkout rows)
+    | Repo_changes.No_shared_commit { default_branch; default_branch_commit; head; shallow } ->
       let* _checkout, fetched =
         read ~exit_one:S.Finds_none
           (Repo_changes.fetched_fork_args ~default_branch ~head)
           Repo_changes.fetched_fork_of_output
       in
       (match fetched with
-       | Some fork -> committed_since ~default_branch ~fork ~head
+       | Some fork ->
+         let* checkout, rows = read_changed ~since:fork ~head in
+         let* _checkout, apart = read_changed ~since:default_branch_commit ~head in
+         Ok (committed_since ~default_branch ~fork ~checkout (Repo_changes.also_in apart rows))
        | None when shallow -> Ok (Committed_with_fork_not_fetched { default_branch })
        | None -> Ok (Committed_with_nothing_shared { default_branch }))
   in
@@ -1932,7 +1936,7 @@ module For_testing_sandbox_git = struct
     work_folders_json (worktree_folders ~folder_path ~ask:(fun args -> asked (ask args)))
 
   let work_changes ~ask ~default_branch_at ~base =
-    work_changes ~base ~default_branch_at ~ask:(fun args -> asked (ask args))
+    work_changes ~base ~default_branch_at ~ask:(fun ~exit_one args -> asked (ask ~exit_one args))
     |> Result.map work_changes_json
     |> Result.map_error (fun _ -> "refused")
 

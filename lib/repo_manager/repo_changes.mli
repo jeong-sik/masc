@@ -48,6 +48,7 @@ type fork =
           the one named, or has no commit yet. *)
   | No_shared_commit of {
       default_branch : string;
+      default_branch_commit : string;
       head : string;
       shallow : bool;
           (** The checkout holds only the last commits of a branch, so the one
@@ -63,13 +64,22 @@ val fork_args : default_branch -> string list
 val fork_of_output : string -> (fork, string) result
 
 val fetched_fork_args : default_branch:string -> head:string -> string list
-(** The commit [head] began at, among those the default branch was at when it
+(** The last commit [head] holds of those the default branch was at when it
     was fetched. It needs no commit in between, so it also answers for work
-    begun in a shallow checkout. Git exits 1 where there is none. *)
+    begun in a shallow checkout. Git exits 1 where there is none.
+
+    [head] may have left the default branch later, at a commit no fetch
+    stopped at. What changed since then includes what the default branch
+    changed up to there: {!also_in} takes out the files it still holds as they
+    are in [head]. One it changed again stays, and the checkout does not hold
+    what would tell. *)
 
 val fetched_fork_of_output : string -> (string option, string) result
 
-val committed_args : fork:string -> head:string -> string list
+val committed_args : since:string -> head:string -> string list
 (** Compares two commits, and reads no file's content. *)
 
 val committed_of_output : string -> (change changed_path list, string) result
+
+val also_in : 'other changed_path list -> 'change changed_path list -> 'change changed_path list
+(** [also_in others rows] is the [rows] whose path is one of [others]. *)

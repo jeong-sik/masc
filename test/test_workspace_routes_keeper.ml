@@ -1389,15 +1389,28 @@ let test_work_begun_in_a_shallow_clone () =
     git_in clone [ "worktree"; "add"; "-q"; "-b"; "work"; worktree ];
     commit worktree "work.ml";
     let fetch_last branch = git_in clone [ "fetch"; "-q"; "--depth"; "1"; "origin"; branch ] in
+    let branch_upstream name ~at =
+      git_in upstream [ "checkout"; "-q"; "-b"; name; at ];
+      commit upstream (name ^ ".ml");
+      git_in upstream [ "checkout"; "-q"; "main" ]
+    in
     commit upstream "third.ml";
     fetch_last "main";
     let committed dir = J.member "committed" (changes_in ~root dir) in
     Alcotest.check rows "its own commits, not what the default branch had or got"
       [ "wt/work.ml", "added" ]
       (changed (J.member "changes" (committed worktree)));
-    git_in upstream [ "checkout"; "-q"; "-b"; "theirs"; "main~2" ];
-    commit upstream "theirs.ml";
-    fetch_last "theirs";
+    commit upstream "fourth.ml";
+    branch_upstream "theirs" ~at:"main";
+    commit upstream "fifth.ml";
+    fetch_last "main";
+    git_in clone [ "fetch"; "-q"; "origin"; "theirs" ];
+    git_in clone [ "checkout"; "-q"; "--detach"; "FETCH_HEAD" ];
+    Alcotest.check rows "a branch begun between two fetches, without what the default branch has"
+      [ "clone/theirs.ml", "added" ]
+      (changed (J.member "changes" (committed clone)));
+    branch_upstream "unseen" ~at:"main~4";
+    fetch_last "unseen";
     git_in clone [ "checkout"; "-q"; "--detach"; "FETCH_HEAD" ];
     Alcotest.(check string) "a branch whose beginning was never fetched" "fork_not_fetched"
       J.(member "kind" (committed clone) |> to_string);

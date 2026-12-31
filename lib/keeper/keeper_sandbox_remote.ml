@@ -733,20 +733,36 @@ let local_wall_budget t timeout_sec =
 (* For the login and the start of the remote command. *)
 let start_allowance_sec = 5.0
 
+(* A pool boots the Keeper's guest before that command runs. Its worker gives
+   Firecracker 10 seconds and the guest's agent 25, and prepares the work disk
+   first. Of 56 starts on one Mac from 2026-12-29 to 2026-12-31 the middle one
+   took 4 seconds, and the longest 39, with no CPU idle. A worker that is not
+   there fails at ssh's own limit and does not wait for this. *)
+let guest_start_allowance_sec = 45.0
+
 (* How long an endpoint's first answer may take: ssh's own limit for
-   connecting, then that. *)
-let first_answer_sec ~connect_timeout_sec =
-  float_of_int connect_timeout_sec +. start_allowance_sec
+   connecting, then those. *)
+let first_answer_sec (endpoint : Exec_ssh_endpoint.t) =
+  float_of_int endpoint.connect_timeout_sec
+  +. start_allowance_sec
+  +.
+  match endpoint.channel with
+  | Exec_ssh_endpoint.Shell -> 0.
+  | Exec_ssh_endpoint.Firecracker_pool _ -> guest_start_allowance_sec
 ;;
 
-let preflight_timeout_sec t = first_answer_sec ~connect_timeout_sec:t.connect_timeout_sec
+let preflight_timeout_sec t =
+  match t.transport with
+  | Openssh { endpoint; _ } -> first_answer_sec endpoint
+  | Microvm _ | Docker_exec _ -> float_of_int t.connect_timeout_sec +. start_allowance_sec
+;;
 
 let create_ssh_connections ~sw ~clock ~cwd ~on_change ({ endpoint; _ } as o : openssh) =
   Keeper_ssh_connection.create ~sw ~clock ~cwd ~on_change
     ~env:(Env_keeper_scrub.filter_environment (Unix.environment ()))
     ~limits:
       (Keeper_ssh_connection.limits
-         ~opens_within_sec:(first_answer_sec ~connect_timeout_sec:endpoint.connect_timeout_sec))
+         ~opens_within_sec:(first_answer_sec endpoint))
     { Keeper_ssh_connection.ssh = (fun ~control -> openssh_prefix ~control o)
     ; open_command = ssh_command o Open_master
     ; identity_file = o.identity_file

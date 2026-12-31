@@ -49,12 +49,19 @@ let access_of_intent : Keeper_tool_execute_typed_input.intent -> Keeper_sandbox_
   | Request_effect -> Read_write
 ;;
 
+(* The network a call has is the endpoint's, not the Keeper's own: a guest of
+   the pool has none. *)
 let ssh_route
       ~network_mode
       (endpoint : Exec_ssh_endpoint.t)
       (dispatch : Keeper_sandbox_shell_ir_target.ssh_dispatch)
   =
   let profile = Keeper_types_profile_sandbox.Remote_ssh in
+  let network_mode =
+    match endpoint.channel with
+    | Exec_ssh_endpoint.Shell -> network_mode
+    | Exec_ssh_endpoint.Firecracker_pool _ -> Keeper_types_profile_sandbox.Network_none
+  in
   { target = dispatch.target
   ; endpoint = Some endpoint
   ; profile

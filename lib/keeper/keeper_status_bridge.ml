@@ -152,11 +152,19 @@ let runtime_blocker_observation_of_entry
    registry answers "clear" while nothing runs. It is read from the lane's own
    last observation, not stored: a later probe or dispatch that the lane
    delivers replaces it. A Keeper with no remote lane has no observation to
-   read. *)
+   read. A call can name another endpoint, and one that did not answer there
+   leaves the Keeper's own lane as it was. *)
 let sandbox_lane_blocker_observation
       (config : Workspace_utils.config)
       (meta : keeper_meta)
   =
+  let is_own endpoint =
+    match meta.sandbox_profile with
+    | Keeper_types_profile_sandbox.Remote_ssh ->
+      Keeper_sandbox_ssh.is_own_endpoint ~base_path:config.base_path ~keeper_name:meta.name
+        endpoint
+    | Keeper_types_profile_sandbox.Micro_vm | Keeper_types_profile_sandbox.Docker -> true
+  in
   match meta.sandbox_profile with
   | Keeper_types_profile_sandbox.Docker -> None
   | Keeper_types_profile_sandbox.Remote_ssh | Keeper_types_profile_sandbox.Micro_vm ->
@@ -165,12 +173,13 @@ let sandbox_lane_blocker_observation
          ~base_path:config.base_path
          ~keeper_name:meta.name
      with
-     | Some (Keeper_sandbox_remote.Lane_failed { at; endpoint; detail }) ->
+     | Some (Keeper_sandbox_remote.Lane_failed { at; endpoint; detail }) when is_own endpoint ->
        Some
          { surface = runtime_blocker_surface_of_lane_failure ~endpoint ~detail
          ; failed_at_unix = Some at
          }
-     | Some (Keeper_sandbox_remote.Lane_answering _) | None -> None)
+     | Some (Keeper_sandbox_remote.Lane_failed _ | Keeper_sandbox_remote.Lane_answering _)
+     | None -> None)
 ;;
 
 module Receipt = Keeper_execution_receipt

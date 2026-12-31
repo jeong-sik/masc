@@ -1895,6 +1895,31 @@ esac
    | _ -> fail "the latest failure was hidden or crossed into another Keeper")
 ;;
 
+(* The first request to a pool waits for a guest to boot. This one takes
+   longer than a machine that is already up gets to answer. *)
+let test_a_pool_has_time_to_boot_its_guest () =
+  with_ssh_server @@ fun () ->
+  let base_path = temp_dir () in
+  let endpoint = { build_box with remote_root = "/masc-work"
+    ; channel = Firecracker_pool { default_for_new_keepers = false } } in
+  let openssh, _ = openssh_stub ~dir:base_path ~mode:"exit3" endpoint in
+  let script = Filename.concat base_path "machine-bin/masc-workspace" in
+  save script {|#!/bin/sh
+case "$2" in
+  open) sleep 7; masc-exec-shim --probe && exec cat ;;
+  probe) echo ready && exec masc-exec-shim --probe ;;
+  run) echo ready && exec masc-exec-shim ;;
+  *) exit 1 ;;
+esac
+|};
+  Unix.chmod script 0o700;
+  let state = Keeper_sandbox_remote.of_openssh ~base_path ~keeper_name:"keeper-a" openssh in
+  let status, _, stderr =
+    run_request (Keeper_sandbox_remote.runner ~timeout_sec:2.0 state) ()
+  in
+  check status_testable ("the command ran in the guest: " ^ stderr) (Unix.WEXITED 3) status
+;;
+
 let test_trusted_remote_timeout_retains_receipt () =
   with_eio @@ fun () ->
   let base_path = temp_dir () in
@@ -2427,6 +2452,8 @@ let () =
           ; test_case "openssh command stays one word" `Quick
               test_openssh_command_stays_one_word
           ; test_case "pool routes follow the Keeper principal" `Quick test_pool_follows_the_principal
+          ; test_case "a pool has time to boot its guest" `Quick
+              test_a_pool_has_time_to_boot_its_guest
           ; test_case "an outdated shim's repair is the transport's" `Quick
               test_the_outdated_shim_repair_is_the_transports
           ; test_case "the outdated-shim warning names the microVM repair" `Quick

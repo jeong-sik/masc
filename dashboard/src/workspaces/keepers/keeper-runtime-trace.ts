@@ -3,14 +3,21 @@ import { useEffect, useRef, useState } from 'react'
 import { readKeeperTrace, type TracePage, type TraceTurn } from '../../api/keeper-runtime-trace'
 import { isEpochCurrent } from '../../core/auth'
 import type { ApiError } from '../../core/transport'
+import type { WorkspaceInspectPayload } from '../types'
+import { KeeperRuntimeLensPanel } from './keeper-runtime-lens-panel'
+import type { DebugCompanionTab } from './types'
 
-type Props = TraceTurn & { readonly epoch: number }
+type Props = TraceTurn & {
+  readonly epoch: number
+  readonly onInspect?: (payload: WorkspaceInspectPayload) => void
+  readonly onSelectTab?: (tab: DebugCompanionTab) => void
+}
 
 export function KeeperRuntimeTrace(props: Props) {
   return html`<${TraceHistory} key=${JSON.stringify([props.epoch, props.keeper, props.trace, props.turn])} ...${props} />`
 }
 
-function TraceHistory({ keeper, trace, turn, epoch }: Props) {
+function TraceHistory({ keeper, trace, turn, epoch, onInspect, onSelectTab }: Props) {
   const [trail, setTrail] = useState<readonly (string | null)[]>([null])
   const [attempt, setAttempt] = useState(0)
   const pages = useRef(new Map<string | null, TracePage>())
@@ -55,12 +62,28 @@ function TraceHistory({ keeper, trace, turn, epoch }: Props) {
           setAttempt(n => n + 1)
         }}>${error.status === 409 ? '최신 기록 열기' : '다시 시도'}</button>
       </div>` : !page ? html`<div className="kp-empty" role="status">실행 기록을 불러오는 중…</div>`
-        : page.events.length === 0 ? html`<div className="kp-empty" role="status">
-          ${page.older ? '이 구간에는 선택한 턴의 이벤트가 없습니다. 이전 기록을 확인할 수 있습니다.'
-            : page.health === 'empty' ? '선택한 턴의 실행 이벤트가 없습니다.'
-            : '이 구간에서 선택한 턴의 실행 이벤트를 확인할 수 없습니다.'}
-        </div>` : html`<ol>${page.events.map((row, index) => html`
-          <li key=${index}><time className="kp-roster-sub">${row.ts}</time> · ${row.event} · ${row.status}</li>`)}
-        </ol>`}
+        : html`
+          ${page.runtimeLens !== null && html`
+            <${KeeperRuntimeLensPanel}
+              keeper=${keeper}
+              turn=${turn}
+              health=${page.health}
+              staleReason=${page.staleReason}
+              runtimeLens=${page.runtimeLens}
+              linkedArtifacts=${page.linkedArtifacts}
+              sourceOutcomes=${page.sourceOutcomes}
+              eventBus=${page.eventBus}
+              onInspect=${onInspect}
+              onSelectTab=${onSelectTab}
+            />
+          `}
+          ${page.events.length === 0 ? html`<div className="kp-empty" role="status">
+            ${page.older ? '이 구간에는 선택한 턴의 이벤트가 없습니다. 이전 기록을 확인할 수 있습니다.'
+              : page.health.kind === 'known' && page.health.code === 'empty' ? '선택한 턴의 실행 이벤트가 없습니다.'
+              : '이 구간에서 선택한 턴의 실행 이벤트를 확인할 수 없습니다.'}
+          </div>` : html`<ol>${page.events.map((row, index) => html`
+            <li key=${index}><time className="kp-roster-sub">${row.ts}</time> · ${row.event} · ${row.status}</li>`)}
+          </ol>`}
+        `}
     </section>`
 }

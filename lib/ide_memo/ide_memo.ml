@@ -215,6 +215,17 @@ let default_scan_max_bytes = 262_144
 let default_scan_max_lines = 10_000
 let default_scan_max_entries = 200
 
+let index_nl_bounded s ~pos ~limit =
+  let rec go i =
+    if i >= limit
+    then None
+    else if Char.equal s.[i] '\n'
+    then Some i
+    else go (i + 1)
+  in
+  go pos
+;;
+
 let scan_content
     ?markers
     ?(max_bytes = default_scan_max_bytes)
@@ -228,14 +239,15 @@ let scan_content
   let entry_cap = max 0 max_entries in
   let limit_len = min content_len byte_cap in
   let byte_truncated = content_len > byte_cap in
+  let nl_search_limit = min content_len (limit_len + 1) in
   let rec loop pos line_no count acc =
     if pos >= limit_len
     then { entries = List.rev acc; truncated = byte_truncated }
     else if line_no > line_cap
     then { entries = List.rev acc; truncated = true }
     else (
-      match String.index_from_opt content pos '\n' with
-      | Some nl when nl <= limit_len ->
+      match index_nl_bounded content ~pos ~limit:nl_search_limit with
+      | Some nl ->
         let raw_line = String.sub content pos (nl - pos) in
         let next_pos = nl + 1 in
         (match parse_line ?markers raw_line with
@@ -244,7 +256,7 @@ let scan_content
            if count >= entry_cap
            then { entries = List.rev acc; truncated = true }
            else loop next_pos (line_no + 1) (count + 1) ({ line = line_no; memo } :: acc))
-      | Some _ | None ->
+      | None ->
         if byte_truncated
         then { entries = List.rev acc; truncated = true }
         else (

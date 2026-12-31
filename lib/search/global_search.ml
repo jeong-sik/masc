@@ -1061,12 +1061,14 @@ let read_fd_bounded ~max_bytes fd =
   in
   loop target;
   let raw = Buffer.contents buf in
-  if String.length raw > cap then String.sub raw 0 cap, true else raw, false
+  if String.length raw > cap
+  then String.sub raw 0 cap, Char.equal raw.[cap] '\n', true
+  else raw, false, false
 ;;
 
 let read_regular_file_bounded ~max_bytes path =
   match Fs_compat.with_regular_file_opt path (read_fd_bounded ~max_bytes) with
-  | Ok (Some pair) -> Ok (Some pair)
+  | Ok (Some triple) -> Ok (Some triple)
   | Ok None -> Ok None
   | Error err -> Error (Fs_compat.regular_file_read_error_to_string err)
   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
@@ -1076,6 +1078,15 @@ let read_regular_file_bounded ~max_bytes path =
 ;;
 
 let is_binary_content content = String.contains content '\x00'
+
+let drop_incomplete_trailing_line ~truncated ~next_is_newline content =
+  if (not truncated) || next_is_newline
+  then content
+  else (
+    match String.rindex_opt content '\n' with
+    | Some idx -> String.sub content 0 (idx + 1)
+    | None -> "")
+;;
 
 let scan_content_lines ~query ~max_hits ~on_hit content =
   let len = String.length content in
@@ -1234,7 +1245,7 @@ let search_host_checkouts ~mode ~inventory ~limits ~query ~limit ~now ~deadline 
          match read_regular_file_bounded ~max_bytes:read_cap abs_path with
          | Ok None -> ()
          | Error _ -> incr read_error_count
-         | Ok (Some (content, file_truncated)) ->
+         | Ok (Some (content, next_is_newline, file_truncated)) ->
            bytes_scanned := !bytes_scanned + String.length content;
            let binary = is_binary_content content in
            if
@@ -1243,6 +1254,10 @@ let search_host_checkouts ~mode ~inventory ~limits ~query ~limit ~now ~deadline 
            then byte_cap_reached := true;
            if not binary
            then (
+             let scannable =
+               drop_incomplete_trailing_line ~truncated:file_truncated ~next_is_newline
+                 content
+             in
              match mode with
              | Scan_files ->
                scan_content_lines ~query ~max_hits:limits.max_content_hits_per_file
@@ -1256,12 +1271,12 @@ let search_host_checkouts ~mode ~inventory ~limits ~query ~limit ~now ~deadline 
                         ; fl_snippet = snippet
                         ; fl_match_kind = Match_content
                         }))
-                 content
+                 scannable
              | Scan_memos ->
-               if Ide_memo.contains ~sub:"masc(" content
+               if Ide_memo.contains ~sub:"masc(" scannable
                then (
                  let scan =
-                   Ide_memo.scan_content ~max_bytes:limits.max_single_file_bytes content
+                   Ide_memo.scan_content ~max_bytes:limits.max_single_file_bytes scannable
                  in
                  if scan.Ide_memo.truncated then byte_cap_reached := true;
                  List.iter

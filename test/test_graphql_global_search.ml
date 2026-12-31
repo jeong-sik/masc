@@ -437,8 +437,8 @@ let test_privacy_and_rbac_isolation () =
   @@ fun fx ->
   Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
     ~keeper_id:"alice-keeper" ~engine_name:"alice-keeper";
-  seed_keeper_toml ~base_path ~name:"alice-keeper" ~profile:"micro_vm" ();
-  seed_keeper_toml ~base_path ~name:"op-keeper" ~profile:"micro_vm" ();
+  seed_keeper_toml ~base_path ~name:"alice-keeper" ~profile:"microvm" ();
+  seed_keeper_toml ~base_path ~name:"op-keeper" ~profile:"microvm" ();
   let trusted =
     match Authz_zone.read fx.zone with
     | Ok snapshot -> snapshot
@@ -618,7 +618,8 @@ let test_privacy_and_rbac_isolation () =
 let test_stopped_sandboxes_caps_timeout_and_cancellation () =
   with_search_workspace @@ fun ~base_path ~config ->
   let open Yojson.Safe.Util in
-  seed_keeper_toml ~base_path ~name:"microvm-stopped" ~profile:"micro_vm" ();
+  seed_keeper_toml ~base_path ~name:"bad-profile" ~profile:"bogus_profile" ();
+  seed_keeper_toml ~base_path ~name:"microvm-stopped" ~profile:"microvm" ();
   seed_keeper_toml ~base_path ~name:"ssh-worker" ~profile:"remote_ssh"
     ~remote_endpoint:"gpu-box" ();
   (* No host checkouts registered -> FILES & MEMOS must report UNSEARCHED, not OK *)
@@ -640,7 +641,7 @@ let test_stopped_sandboxes_caps_timeout_and_cancellation () =
         "UNSEARCHED" (bucket |> member "status" |> to_string);
       Alcotest.(check int) (scope_name ^ " searchedRootCount = 0") 0
         (bucket |> member "searchedRootCount" |> to_int);
-      Alcotest.(check int) (scope_name ^ " unsearchedSandboxCount = 2") 2
+      Alcotest.(check int) (scope_name ^ " unsearchedSandboxCount = 3") 3
         (bucket |> member "unsearchedSandboxCount" |> to_int))
     [ "FILES"; "MEMOS" ];
   let sandboxes =
@@ -651,7 +652,8 @@ let test_stopped_sandboxes_caps_timeout_and_cancellation () =
          , s |> member "reason" |> to_string ))
   in
   Alcotest.(check (list (triple string string string))) "unsearchedSandboxes exact"
-    [ "microvm-stopped", "MICRO_VM", "STOPPED_VM_NOT_BOOTED"
+    [ "bad-profile", "UNKNOWN", "PROFILE_UNREADABLE"
+    ; "microvm-stopped", "MICRO_VM", "STOPPED_VM_NOT_BOOTED"
     ; "ssh-worker", "REMOTE_SSH", "ENDPOINT_OWNED_TREE"
     ]
     sandboxes;
@@ -672,6 +674,8 @@ let test_stopped_sandboxes_caps_timeout_and_cancellation () =
     "let needle_b = \"longer content exceeding tiny byte cap\"\n";
   write_file (Filename.concat repo_abs "c.ml")
     "let needle_c = 3\n";
+  write_file (Filename.concat repo_abs "d_cut.ts")
+    "// masc(alpha): needle first line\n// masc(beta): needle second line cut here\n";
   register_repo ~base_path ~id:"host-main" ~name:"Host Main" ~local_path:repo_rel;
   let mixed_gs =
     exec_ok ~config
@@ -687,14 +691,14 @@ let test_stopped_sandboxes_caps_timeout_and_cancellation () =
   let files_b = find_bucket mixed_buckets "FILES" in
   Alcotest.(check int) "host checkout searched" 1
     (files_b |> member "searchedRootCount" |> to_int);
-  Alcotest.(check int) "unsearchedSandboxCount still 2" 2
+  Alcotest.(check int) "unsearchedSandboxCount still 3" 3
     (files_b |> member "unsearchedSandboxCount" |> to_int);
   Alcotest.(check bool) "host file matches found" true
     (files_b |> member "hitCount" |> to_int >= 1);
   let memos_b = find_bucket mixed_buckets "MEMOS" in
-  Alcotest.(check int) "host memo match found" 1
+  Alcotest.(check int) "host memo matches found" 3
     (memos_b |> member "hitCount" |> to_int);
-  (* Direct Global_search.search tests for file cap, byte cap, timeout, store failure, cancellation *)
+  (* Direct Global_search.search tests for file cap, byte cap, mid-line memo cut, timeout, store failure, cancellation *)
   let base_reader : Global_search.reader =
     { base_path
     ; is_human_member = true
@@ -728,6 +732,36 @@ let test_stopped_sandboxes_caps_timeout_and_cancellation () =
        (fun (d : Global_search.degraded_bucket) ->
          d.db_reason = Global_search.Reason_byte_cap_reached)
        byte_cap_res.gs_degraded_buckets);
+  (* Mid-line byte-cap cut on d_cut.ts (line 1 = 34 bytes incl. LF; cut at 58 bytes drops partial line 2) *)
+  let mid_line_memo_res =
+    ok_or_fail "mid-line memo byte cap"
+      (Global_search.search
+         ~limits:{ Global_search.default_limits with max_single_file_bytes = 58 }
+         ~scopes:[ Global_search.Memos ] ~reader:base_reader ~query:"needle" ()
+       |> Result.map_error Global_search.query_error_to_string)
+  in
+  Alcotest.(check bool) "mid-line memo cut reports BYTE_CAP_REACHED" true
+    (List.exists
+       (fun (d : Global_search.degraded_bucket) ->
+         d.db_reason = Global_search.Reason_byte_cap_reached)
+       mid_line_memo_res.gs_degraded_buckets);
+  let d_cut_memo_texts =
+    mid_line_memo_res.gs_buckets
+    |> List.concat_map (fun (b : Global_search.bucket) -> b.bk_hits)
+    |> List.filter_map (function
+         | Global_search.Hit_memo m when String.equal m.mm_path "d_cut.ts" ->
+           Some m.mm_text
+         | Global_search.Hit_memo _
+         | Global_search.Hit_board_post _
+         | Global_search.Hit_board_comment _
+         | Global_search.Hit_wiki _
+         | Global_search.Hit_task _
+         | Global_search.Hit_goal _
+         | Global_search.Hit_file _ ->
+           None)
+  in
+  Alcotest.(check (list string)) "mid-line cut keeps complete line 1 and drops truncated line 2"
+    [ "needle first line" ] d_cut_memo_texts;
   let ticks = ref 0 in
   let advancing_now () =
     incr ticks;

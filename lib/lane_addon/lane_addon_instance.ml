@@ -125,7 +125,7 @@ let exact_retry_at (wait : exact_wait) =
   match wait.reason with
   | Lane_addon_exact.Lane_unavailable (Every_slot_held {until}) -> Some until
   | Lane_unavailable (Lane_unconfigured | Lane_off | No_admitted_slots | Lane_registry_unavailable _)
-  | Provider_refused _ | Attempt_in_progress -> None
+  | Provider_refused _ | Patch_walk_unanswered _ | Attempt_in_progress -> None
 type host_wait_reason =
   | Awaiting_operator
   | Source_unavailable of string

@@ -149,7 +149,7 @@ let receipt_steps receipt =
       | _ -> fail "a step is its constructor and its payload"))
 
 let answered_by = function
-  | Exact.Final (Exact.Call_final (Exact.Answered { output; slot; usage })) -> Some (Exact.checked_json output, slot, usage)
+  | Exact.Final (Exact.Call_final (Exact.Answered { output; answered_by = Exact.Slot slot; usage })) -> Some (Exact.checked_json output, slot, usage)
   | Exact.Final _ | Exact.Not_final _ -> None
 
 let test_an_answer_that_matches_the_schema_is_answered () =
@@ -1529,9 +1529,10 @@ let test_a_conversation_waits_for_its_http_seat_beside_a_free_cli_seat () =
     let result=F.await_within_fixture_budget ~clock
       ~failure:"the waiting call did not finish after the seat freed" finished in
     (match result.outcome with
-     | Exact.Call_ended (Exact.Answered {slot;_}) ->
+     | Exact.Call_ended (Exact.Answered {answered_by=Exact.Slot slot;_}) ->
        check string "the HTTP slot answers once its seat frees" target.target_ref slot
-     | Call_ended (Invalid_output _ | Input_refused _ | Output_limit_reached _)
+     | Call_ended (Answered {answered_by=Patch_walk _;_} | Invalid_output _ | Input_refused _
+       | Output_limit_reached _)
      | Call_refused _ -> fail "a conversation must wait for its HTTP seat");
     check int "one HTTP request" 1 (F.post_count server);
     check int "the CLI slot was never run" 0 !cli_calls)

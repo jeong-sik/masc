@@ -161,7 +161,14 @@ let look_at ~registry ~base_path ~call ~slot_endings ~observe_slots intent =
   | Ok Pending -> Ok (Laws.Unanswered "Candle appraisal is retained and awaiting its original host result")
   | Ok (Finished final) ->
     match final with
-    | Exact.Call_final (Exact.Answered {output;slot;usage=reported_usage}) ->
+    (* A judgment keeps the id of the model slot that gave it
+       (Candle_appraisal), and a patch walk has none. *)
+    | Exact.Call_final (Exact.Answered {output;answered_by=Exact.Patch_walk _;usage=_}) ->
+      Ok (Laws.Lost (A.Invalid_response
+        (receipted ~slot:None ~code:"candle_appraisal_rejected"
+           "a patch walk answered, and a Candle judgment needs the model slot that gave it"
+           (Exact.checked_json output))))
+    | Exact.Call_final (Exact.Answered {output;answered_by=Exact.Slot slot;usage=reported_usage}) ->
       let raw = Exact.checked_json output in
       let usable =
         let* decision = A.decode request raw in

@@ -62,13 +62,23 @@ let of_reason name =
   List.find_opt (fun rejection -> String.equal name (reason rejection)) all
   |> Option.to_result ~none:"unknown stored palette rejection"
 
+(* The host names what answered: the slot of a model, or a patch's walk. *)
+let answerer =
+  let open Shape in
+  let patch_walk = closed (let+ _ = need "patch_id" text and+ _ = need "walk_id" text in ()) in
+  that (function
+      | Some _, None | None, Some () -> Ok ()
+      | Some _, Some () | None, None -> Error "an answer names a slot or a patch walk")
+    (let+ slot = may "slot" text and+ patch_walk = may "patch_walk" patch_walk in
+     slot, patch_walk)
+
 let answered =
   let open Shape in
   let usage =
     closed (let+ _ = need "input_tokens" count and+ _ = need "output_tokens" count in ()) in
   closed (
     let+ () = need "status" (one_of ["answered", ()])
-    and+ _ = need "slot" text
+    and+ () = answerer
     and+ output = need "output" anything
     and+ _ = may "usage" usage in output)
 

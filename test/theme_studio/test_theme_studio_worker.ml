@@ -109,7 +109,7 @@ let replay state =
     [set "css" (`String "body{}") colours; set "base" (`String "unknown") colours];
   let usage = Some { Exact.input_tokens = 100; output_tokens = 40 } in
   let settled = Exact.final_to_json (Exact.Call_final
-      (Exact.Answered {output = unwrap (validate colours); slot = "fixture"; usage})) in
+      (Exact.Answered {output = unwrap (validate colours); answered_by = Exact.Patch_walk {patch_id = "studio"; walk_id = "painter"}; usage})) in
   run state (fun client ->
       (* A rejected first observation also ends the recovery window. *)
       error client "lane_observe" (observation ["sources", `List []]);
@@ -195,6 +195,9 @@ let acceptance state =
       ignore (reject "repeated" "invalid_palette" (answered duplicate));
       ignore (reject "extra" "invalid_result" (set "other" `Null (answered candidate)));
       ignore (reject "missing" "invalid_result" (`Assoc ["status", `String "answered"]));
+      ignore (reject "two answerers" "invalid_result"
+                (set "patch_walk" (`Assoc ["patch_id", `String "studio"; "walk_id", `String "painter"])
+                   (answered candidate)));
       ignore (reject "unrecognized" "invalid_result" (`Assoc ["status", `String "new_status"]));
       ignore (reject "malformed" "invalid_result" `Null);
       ignore (reject "provider" "invalid_palette"

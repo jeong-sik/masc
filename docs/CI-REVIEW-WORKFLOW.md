@@ -179,10 +179,16 @@ A `workflow_dispatch` run targeting a branch other than main executes as a
 proof run without reading or saving a main build receipt or filing a
 main-health issue.
 
+PR type-check calls `firecracker.yml` when a change touches the Firecracker
+launcher, or the server modules, shim or proxy that work with it
+(`FIRECRACKER_PREFIXES` in `scripts/ci/pr_source_changes.py`). It boots a guest
+on KVM and runs a Keeper in it. main tries it once a day as well. For another
+ref, dispatch `firecracker.yml` directly.
+
 The operator-authorized `main-scheduled-checks.yml` tries on main what a pull
 request leaves out: every OCaml suite four times a day, unless the last run
 passed on the same commit, and once a day every dashboard screen in Chromium and
-WebKit and the Swift and ALSA probes of the music terminal. Failures and
+WebKit, the Swift and ALSA probes of the music terminal and a Firecracker guest. Failures and
 cancellations go to the open `main-health` issue. The report for OCaml includes
 a comparison against its last passing commit when available.
 

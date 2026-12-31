@@ -157,6 +157,16 @@ ALPHATEX_NATIVE_DIRS = (
     "tools/alphatex/native/", "tools/alphatex/native-", "tools/alphatex/test/helpers/",
 )
 ALPHATEX_NATIVE_FILES = (".github/workflows/alphatex-native.yml", "scripts/build-alphatex-linux.sh")
+# Both sides of a Firecracker guest: the launcher and its image, the server
+# modules that start it and speak to it, and the shim and proxy inside. No
+# compiler compares the names and arguments they pass one another.
+FIRECRACKER_PREFIXES = (
+    "tools/firecracker/", "scripts/firecracker/", "scripts/tests/test_firecracker", "test/firecracker/",
+    "lib/exec_shim", "lib/exec_ssh_protocol/", "bin/masc_exec_shim", "lib/egress_proxy",
+    "lib/keeper/keeper_egress_lane", "lib/keeper/keeper_firecracker_", "lib/keeper/keeper_guest_socket",
+    "lib/keeper/keeper_microvm_", "lib/keeper/keeper_sandbox_microvm", "lib/keeper/keeper_sandbox_remote",
+    "lib/keeper/keeper_turn_sandbox_runtime", ".github/workflows/firecracker.yml",
+)
 # The Rocq verifier reads the proof sources and its own scripts under proofs/,
 # the committed extractions under lib/ (every base in proofs/suites.tsv ends
 # in `_laws`) and its tests. The workflow that defines the job and this script
@@ -461,6 +471,10 @@ def scope(git_dir: str, remote: str, merge: str, chosen: Plan) -> Scope:
             assert_never(chosen)
 
 
+def needs_firecracker_check(paths: Iterable[str]) -> bool:
+    return any(path.startswith(FIRECRACKER_PREFIXES) for path in paths)
+
+
 def needs_binary_free(paths: Iterable[str]) -> bool:
     return any(
         path in BINARY_FREE_FILES or path.startswith(BINARY_FREE_DIRS)
@@ -517,6 +531,7 @@ class Checks:
     alphatex: bool
     alphatex_native: bool
     design_engine: bool
+    firecracker: bool
     binary_free: bool
     dashboard_since: str | None
     suite_since: str | None
@@ -535,6 +550,7 @@ def checks(found: Scope, *, rocq: bool, rocq_since: str | None, release: bool) -
         # The daily run on main says nothing about a release branch.
         alphatex_native=alphatex and (release or needs_alphatex_native_check(paths)),
         design_engine=needs_design_engine_check(paths),
+        firecracker=needs_firecracker_check(paths),
         binary_free=needs_binary_free(paths),
         dashboard_since=found.since if needs_dashboard_check(paths) else None,
         # Dune rules can name inputs with any extension, including removed files.

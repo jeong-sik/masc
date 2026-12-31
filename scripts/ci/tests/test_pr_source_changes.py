@@ -594,6 +594,16 @@ class PullRequestChecks(unittest.TestCase):
         self.assertIs(plan["src"], False)
         self.assertIs(plan["binary_free"], True)
 
+    def test_a_guest_boots_when_either_side_of_it_changes(self) -> None:
+        # The first two are the sides that #65159 let drift apart.
+        for path in ("lib/keeper/keeper_egress_lane.ml", "tools/firecracker/fc_policy.py",
+                     "lib/exec_shim/shim_agent.ml", "scripts/firecracker/ci-smoke.sh"):
+            with self.subTest(path=path):
+                self.assertIs(self.decision(self.commit(path, "changed\n"))["firecracker"], True)
+        for path in ("lib/keeper/keeper_board.ml", "docs/guides/FIRECRACKER.md"):
+            with self.subTest(path=path):
+                self.assertIs(self.decision(self.commit(path, "changed\n"))["firecracker"], False)
+
     def test_embedded_dashboard_input_keeps_both_checks_across_a_move(self) -> None:
         base = self.run_git("rev-parse", "HEAD")
         embedded = "dashboard/src/lib/artifact-foundation/elements.css"

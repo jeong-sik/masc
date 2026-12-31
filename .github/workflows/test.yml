@@ -11,10 +11,6 @@ on:
         description: 'Comma-separated suites; empty runs the full regression suite'
         type: string
         default: ''
-      firecracker:
-        description: 'Also boot a disposable Firecracker guest and exercise Keeper I/O on Linux/KVM'
-        type: boolean
-        default: false
       patchbay_recipes:
         description: 'Also route the Dashboard recipe catalog through the OCaml engine with synthetic recipients'
         type: boolean
@@ -97,7 +93,7 @@ jobs:
           # dune-project gates alcotest, qcheck-core, qcheck-alcotest and
           # bisect_ppx behind :with-test, and running the suite needs them.
           install-flags: --with-test
-          os-packages: ${{ github.event_name == 'workflow_dispatch' && inputs.firecracker == true && 'jq ripgrep acl' || 'jq ripgrep' }}
+          os-packages: jq ripgrep
 
       # Real PDF, presentation and video inspection run on the host. Keep
       # their dependencies separate from opam and omit optional apt recommends.
@@ -373,24 +369,6 @@ jobs:
           path: ${{ runner.temp }}/recipe-replay.json
           if-no-files-found: error
           retention-days: 14
-
-      - name: Boot Firecracker and verify Keeper execution, file I/O and restart
-        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.firecracker == true && steps.tests.outcome != 'skipped' }}
-        timeout-minutes: 20
-        run: bash scripts/firecracker/ci-smoke.sh
-
-      - name: Check the Firecracker launcher and its failure paths
-        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.firecracker == true }}
-        env:
-          PYTHONDONTWRITEBYTECODE: "1"
-        run: |
-          set -euo pipefail
-          python3 -m unittest discover -s scripts/tests -p 'test_firecracker*.py' -v
-          python3 -m venv "$RUNNER_TEMP/fc-tools"
-          "$RUNNER_TEMP/fc-tools/bin/pip" install --disable-pip-version-check ruff==0.14.8 pyright==1.1.407
-          "$RUNNER_TEMP/fc-tools/bin/ruff" check tools/firecracker scripts/tests/test_firecracker_*.py
-          "$RUNNER_TEMP/fc-tools/bin/pyright" --pythonplatform Linux --pythonversion 3.11 \
-            tools/firecracker scripts/tests/test_firecracker_*.py
 
       # scripts/ci-run-test-suite.sh writes $RUNNER_TEMP/test-suite.log, and
       # that script runs only on the full path: the targeted path

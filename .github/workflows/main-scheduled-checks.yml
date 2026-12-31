@@ -12,6 +12,8 @@ name: Main scheduled checks
 #   screen walks that screen (`dashboard_journeys` of linux-x64-probe.yml).
 # - The Swift and ALSA probes of the music terminal, once a day. A pull request
 #   runs them when it changes the native programs.
+# - A Firecracker guest, booted once a day. A pull request boots one when it
+#   changes the launcher or the server modules that speak to it.
 #
 # A failure goes to the open `main-health` issue, like that of the main build.
 on:
@@ -74,8 +76,12 @@ jobs:
     with:
       native: true
 
+  firecracker:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '13 21 * * *'
+    uses: ./.github/workflows/firecracker.yml
+
   report:
-    needs: [passed, tests, screens, music]
+    needs: [passed, tests, screens, music, firecracker]
     if: >-
       always() && github.ref == 'refs/heads/main' &&
       (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))

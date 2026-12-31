@@ -8,7 +8,7 @@ import type { SceneKeeper } from '../scene'
 import { cssOf, FLAMES, heat, shade } from './colours'
 import { loadShare } from './gauges'
 import type { Plan } from './plan'
-import { alongAt, type Face, type Point, type Thread } from './streams'
+import { alongAt, type Face, type Point, type Spill, type Thread } from './streams'
 
 const SPRITE = 64
 const EMBERS_MOST = 70
@@ -27,6 +27,8 @@ export interface Travel { readonly thread: Thread; readonly at: number }
 export interface MotionState {
   readonly time: number
   readonly plan: Plan
+  /** Where light spills out of a torn line. */
+  readonly spills: readonly Spill[]
   readonly keepers: ReadonlyMap<string, SceneKeeper>
   readonly shine: Lighting
   readonly travels: readonly Travel[]
@@ -91,7 +93,7 @@ export function motionOn(candleOf: (keeper: string) => Candle | null): Motion {
   return {
     canvas,
     resize(width, height) { w = width; h = height; canvas.width = w; canvas.height = h; canvas.style.width = `${w}px`; canvas.style.height = `${h}px` },
-    draw({ time, plan, keepers, shine, travels, loose, past }) {
+    draw({ time, plan, spills, keepers, shine, travels, loose, past }) {
       if (dirty) o.clearRect(0, 0, w, h)
       dirty = true
       for (const { ask, folded, face, x, y } of plan.head.asks) if (shine.whole || shine.ask(ask)) flame(ask.keeper, { x: x + face / 2, y: y + face / 2, r: face / 2 }, time, folded ? 1.4 : 2.6, 1)
@@ -113,7 +115,7 @@ export function motionOn(candleOf: (keeper: string) => Candle | null): Motion {
           o.fillRect(x - 1.5, y - 1.5, 5, 5)
         }
       }
-      if (!past) for (const { flow, x, y } of plan.spills) {
+      if (!past) for (const { flow, x, y } of spills) {
         const lit = shine.flow(flow) ? 1 : 0.1, random = randomOf(`spill of ${flow}`)
         for (let i = 0; i < SPARKS; i++) {
           const start = random(), side = random(), u = (time * (0.4 + 0.3 * random()) + start) % 1, px = x + 2 + side * 26 * u, py = y - 9 * side * u + 62 * u * u

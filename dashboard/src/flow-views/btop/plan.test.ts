@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { flowOf } from '../kit/hand'
+import { lightingOf } from '../kit/lighting'
 import { flow, keeper, mixedQueues, NOW, scene, working } from '../kit/scenes.test-fixture'
 import type { Measure } from '../kit/words'
 import type { Thing } from '../look'
 import { DAY_SLOTS, type FlowScene, type SceneKeeper } from '../scene'
 import { fitCrew, type Crew } from './crew'
-import { drawnAs } from './net'
+import { drawnAs, tornIn } from './net'
 import { reachOf } from './reach'
 import { boxOf, groundOf, planOf, thingAt, type Held, type Plan } from './plan'
 import { skylineOf } from './skyline'
@@ -231,6 +232,30 @@ it('says the same of a line that comes out only when it is pointed at', () => {
   expect(['full', 'broken', 'bare'].map(traffic => seen(traffic, true, false))).toEqual([['light'], ['light'], ['dots']])
   expect(['full', 'broken', 'bare'].map(traffic => seen(traffic, false, false))).toEqual([['nothing'], ['nothing'], ['nothing']])
   expect(['full', 'broken', 'bare'].map(traffic => seen(traffic, true, true))).toEqual([['nothing'], ['nothing'], ['nothing']])
+})
+
+it('tears a flow in one place, also while a line that does not show comes out', () => {
+  const pairs = Array.from({ length: 30 }, (_, i) => ({ id: 'f' + i, near: 'near-' + i, asleep: 'asleep-' + i }))
+  const keepers = pairs.flatMap(({ near, asleep }) => [keeper(near), keeper(asleep)])
+  const before = plan(scene(keepers, pairs.map(({ id, near }) => flow(id, 0, [[near, 100]]))))
+  // Whoever sleeps goes on sleeping when a flow comes to them. The newest event did not get there.
+  const lost = { at: NOW - 60, what: 'mail', why: 'gone' }
+  const facts = scene(keepers, pairs.map(({ id, near, asleep }) => {
+    const made = flow(id, 0, [[near, 100], [asleep, 1]])
+    return { ...made, lost, receivers: made.receivers.map(r => r.end.title === asleep ? { ...r, lost } : r) }
+  }))
+  const { plan: p } = plan(facts, undefined, before.held, NOW + 5)
+  const line = p.threads.find(t => t.shows === 'nothing' && t.breaksAt !== null && p.lost.some(l => l.flow === t.flow))
+  if (line === undefined) throw new Error('A flow with a row must lead to somebody who sleeps')
+  const other = p.lost.find(l => l.flow !== line.flow)?.flow ?? ''
+  const torn = (lit: Thing | null) => {
+    const { spills, stubs } = tornIn(p, lightingOf(facts, lit, null)), own = (one: { flow: string }) => one.flow === line.flow
+    return { spills: spills.filter(own).length, stubs: stubs.filter(own).length }
+  }
+  expect(torn(null)).toEqual({ spills: 1, stubs: 1 })
+  expect(torn({ kind: 'flow', id: line.flow })).toEqual({ spills: 1, stubs: 0 })
+  expect(torn({ kind: 'keeper', id: line.keeper })).toEqual({ spills: 1, stubs: 0 })
+  expect(torn({ kind: 'flow', id: other })).toEqual({ spills: 1, stubs: 1 })
 })
 
 it('keeps a group connection visible without assigning its volume to any member', () => {

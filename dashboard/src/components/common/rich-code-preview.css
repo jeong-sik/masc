@@ -484,7 +484,7 @@
   align-items: center;
   justify-content: center;
   background: var(--dialog-overlay-bg);
-  backdrop-filter: blur(4px);
+  backdrop-filter: blur(8px);
   padding: var(--sp-2);
 }
 

@@ -81,7 +81,7 @@
   gap: var(--sp-2);
   border-radius: var(--radius-sm);
   border: 1px solid transparent;
-  padding: var(--sp-1) var(--sp-3);
+  padding: 0.375rem var(--sp-3);
   font-size: var(--fs-12);
   transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
 }

@@ -2357,7 +2357,7 @@ select:not([multiple]):is(:not([size]), [size=""], [size="0"], [size="1"]) {
   gap: var(--sp-2);
   padding-block: var(--sp-6);
   border-radius: var(--radius-md);
-  font-size: var(--fs-14);
+  font-size: var(--fs-13);
   min-width: 0;
 }
 
@@ -2390,7 +2390,6 @@ select:not([multiple]):is(:not([size]), [size=""], [size="0"], [size="1"]) {
 
 .ap-feedback-mark--loading {
   margin-bottom: var(--sp-3);
-  color: var(--color-fg-accent);
   animation: ap-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
 
@@ -2406,7 +2405,7 @@ select:not([multiple]):is(:not([size]), [size=""], [size="0"], [size="1"]) {
   gap: var(--sp-2);
   padding: var(--sp-3) var(--sp-4);
   border: 1px solid var(--line-1);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   font-size: var(--fs-14);
   min-width: 0;
 }

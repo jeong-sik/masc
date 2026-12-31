@@ -346,7 +346,7 @@ function LightboxBody({
           </div>
         `}
 
-        <div className="media-lightbox-body chat-preview-modal-body" data-image=${isImage || undefined}
+        <div className="media-lightbox-body" data-image=${isImage || undefined}
           onKeyDown=${zoomed ? panImage : undefined}
           tabIndex=${zoomed ? 0 : -1}
           role=${zoomed ? 'region' : undefined}

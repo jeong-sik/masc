@@ -77,6 +77,15 @@ class Screen extends StatelessWidget {
                     : ColoredBox(color: ground, child: page),
               ),
             ),
+            // What moves up ends below the clock, as it ends below the bar of a
+            // browser.
+            Positioned(
+              top: 0,
+              right: 0,
+              left: 0,
+              height: MediaQuery.paddingOf(context).top,
+              child: ColoredBox(color: ground),
+            ),
             if (over.isNotEmpty) staying(over),
           ],
         ),

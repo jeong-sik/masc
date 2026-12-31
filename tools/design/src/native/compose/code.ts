@@ -41,7 +41,7 @@ export const written = (code: Code): string => `${code.join('\n').replace(/^ +/g
 /** Every name that the code of a screen uses, by where it comes from. */
 const FROM: Readonly<Record<string, string>> = {
   'androidx.compose.foundation': 'Image background border clickable horizontalScroll rememberScrollState verticalScroll',
-  'androidx.compose.foundation.layout': 'Arrangement Box BoxScope Column ColumnScope FlexAlignItems FlexAlignSelf FlexBox FlexBoxScope FlexDirection FlexJustifyContent FlexWrap Grid GridScope GridTrackSize IntrinsicSize Row RowScope Spacer aspectRatio displayCutoutPadding fillMaxHeight fillMaxSize fillMaxWidth height heightIn imePadding offset padding safeDrawingPadding size systemBarsPadding width widthIn wrapContentHeight',
+  'androidx.compose.foundation.layout': 'Arrangement Box BoxScope Column ColumnScope FlexAlignItems FlexAlignSelf FlexBox FlexBoxScope FlexDirection FlexJustifyContent FlexWrap Grid GridScope GridTrackSize IntrinsicSize Row RowScope Spacer WindowInsets aspectRatio displayCutoutPadding fillMaxHeight fillMaxSize fillMaxWidth height heightIn imePadding offset padding safeDrawing safeDrawingPadding size systemBarsPadding width widthIn windowInsetsTopHeight wrapContentHeight',
   'androidx.compose.foundation.shape': 'CircleShape RoundedCornerShape',
   'androidx.compose.foundation.text.input': 'TextFieldState rememberTextFieldState',
   'androidx.compose.material3': 'Slider SliderDefaults SliderState rememberSliderState',

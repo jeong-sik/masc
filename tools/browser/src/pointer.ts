@@ -7,8 +7,9 @@ export interface Point { x: number; y: number }
 
 /** One step for each frame that a screen shows. */
 const STEP_MS = 16
-const MS_PER_PIXEL = 0.5
-const LONGEST_MS = 300
+const MS_PER_PIXEL = 0.25
+/** A script waits for all of it at each press. It is as much as leaves a few points on the way. */
+const LONGEST_MS = 100
 /** How long a page may take to say what lies at a point, or to take a step of the mouse. */
 const POINTED_MS = 500
 /** How long a menu may take to close after the mouse has left it. */

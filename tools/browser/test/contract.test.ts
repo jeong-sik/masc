@@ -51,7 +51,7 @@ before(async () => {
       <div id="veil" style="position:absolute;inset:0;background:#eee"></div>`,
     '/way': `<title>untouched</title><style>#menu, button { position: absolute } #list { display: none; position: absolute; left: 0; top: 100%; width: 500px; height: 400px; background: #ddd } #menu:hover #list { display: block }</style>
       <div style="height:3000px"></div><div style="position:absolute;left:0;top:700px">${button('start', '', 'style="left:300px;top:40px"')}<div id="menu" style="left:250px;top:70px;width:300px;height:180px">menu<div id="list"></div></div>
-      ${button('end', "document.title = 'pressed'", 'style="left:350px;top:330px"')}</div><script>
+      ${button('end', "document.title = 'pressed'", 'style="left:350px;top:430px"')}</div><script>
       scrollTo(0, 700)
       window.trail = []; addEventListener('pointermove', event => { for (const { clientX: x, clientY: y } of event.getCoalescedEvents()) trail.push({ x, y, open: getComputedStyle(document.querySelector('#list')).display === 'block' }) }, true)</script>`,
     '/redraws': `<title>untouched</title>${button('start', '', 'style="position:absolute;left:10px;top:10px"')}
@@ -208,7 +208,7 @@ test('the mouse passes what lies between, and what opens on its way does not kee
     await page.click('#end')
     return { title: await page.title(), trail: await page.evaluate('trail') as { x: number; y: number; open: boolean }[] }
   }, null)
-  const down = seen.trail.filter(({ y }) => y > 60 && y < 325), told = JSON.stringify(seen.trail)
+  const down = seen.trail.filter(({ y }) => y > 60 && y < 425), told = JSON.stringify(seen.trail)
   assert.equal(seen.title, 'pressed', told)
   assert.ok(down.length > 2 && down.every(({ y }, place) => place === 0 || y > (down[place - 1]?.y ?? 0)), `not a way down from one to the other: ${told}`)
   assert.ok(down.some(({ open }) => open), `the menu on the way did not open: ${told}`)

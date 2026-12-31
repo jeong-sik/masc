@@ -5,7 +5,7 @@ import { isUuid } from '../src/lib/uuid.ts'
 import { storedLane } from '../src/test-support/lane-schedule.ts'
 import { ROUTE, entityPath } from '../src/routes/paths.ts'
 import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
-import { laneAddonsRelayData } from '../src/test-support/lane-addons-graphql.ts'
+import { laneAddonDeclarationRelayData, laneAddonsRelayData } from '../src/test-support/lane-addons-graphql.ts'
 import { gqlScheduleRequestFromRest, gqlScheduledAutomationPageData } from '../src/test-support/gate-graphql.ts'
 import { makeAccount, makeJob, makeOrder, makeService, makeSettings, makeStep } from '../src/test-support/model-settings.ts'
 import { checkButton, waitForColours } from './theme-inspection.mjs'
@@ -14,7 +14,6 @@ import { checkClosedInstallation } from './installation-settings.mjs'
 const modelSave = '/api/v1/runtime/models'
 const scheduleSave = '/api/v1/tools/masc_schedule_lane_act_create'
 const manual = '/api/v1/lane-addons/actions'
-const declaration = '/api/v1/lane-addons/declaration'
 const impact = '/api/v1/lane-addons/impact'
 
 function studyRack(id, { instance_id, ...study }, askId) {
@@ -53,7 +52,7 @@ function sample(installation, address) {
   const order = makeOrder('study', [makeStep('example', 'morning')])
   const requests = []
   const schedules = []
-  const names = [modelSave, scheduleSave, manual, declaration, impact, '/graphql']
+  const names = [modelSave, scheduleSave, manual, impact, '/graphql']
   const models = makeSettings({
     services: [makeService('example', [makeAccount('a', 0)])], defaultOrder: order.name,
     orders: [order], jobs: jobs.map(job => makeJob(job, [], { lacks: 'TABLE' })),
@@ -66,20 +65,19 @@ function sample(installation, address) {
     if (url.pathname === '/graphql') {
       const read = parseGraphqlRequest(request.url(), { body: request.postData() })
       if (read?.op === 'LaneAddonsRelayQuery') return reply(snapshot)
+      if (read?.op === 'LaneAddonDeclarationRelayQuery' && read.vars.sourcePath === row.source_path) {
+        return reply(laneAddonDeclarationRelayData({
+          file_name: installation + '.toml', source_path: row.source_path, installation_id: installation,
+          source_text: 'id = "' + installation + '"\npackage = "operator-quiz"\n', source_revision: row.source_revision,
+          validation: { valid: true, messages: [] }, enabled: true, run_id: row.run_id, binding: row.binding, webhook_ports: [],
+        }))
+      }
       if (read?.op === 'modelsScreenQuery') return reply({ data: { modelSettings: settings } })
       if (read?.op === 'ScheduledAutomationPageQuery' && read.vars.payloadTarget === 'lane:' + installation) {
         return reply({ data: gqlScheduledAutomationPageData(schedules, {
           activeOnlySelector: read.vars.activeOnly, payloadTargetSelector: read.vars.payloadTarget,
         }) })
       }
-    }
-    if (url.pathname === declaration && url.searchParams.get('source_path') === row.source_path) {
-      return reply({
-        file_name: installation + '.toml', source_path: row.source_path, installation_id: installation,
-        source_text: 'id = "' + installation + '"\npackage = "operator-quiz"\n',
-        source_revision: row.source_revision, desired_revision: row.desired_revision,
-        validation: { valid: true, messages: [] }, enabled: true, run_id: row.run_id, binding: row.binding, webhook_ports: [],
-      })
     }
     if (url.pathname === impact && url.searchParams.get('installation_id') === installation) {
       return reply({ installation_id: installation, source_revision: row.source_revision,

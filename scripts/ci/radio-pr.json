@@ -11,6 +11,7 @@
     "addons/tests/test_radio_studio.py",
     "addons/tests/test_radio_chapter_break.py",
     "addons/tests/test_radio_traffic.py",
+    "addons/tests/test_radio_voice_synthesis.py",
     "addons/tests/test_radio_weather.py"
   ],
   "programs": [
@@ -27,6 +28,7 @@
     "addons/tests/radio_nacre.test.cjs",
     "addons/tests/radio_replay.test.cjs",
     "addons/tests/radio_notes.test.cjs",
+    "addons/tests/radio_broadcast_case.py",
     "addons/tests/radio_ci_requirements.txt",
     "addons/tests/radio_fixture.py",
     "addons/tests/radio_link_receivers.py",

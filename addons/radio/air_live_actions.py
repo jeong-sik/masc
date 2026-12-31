@@ -1566,7 +1566,7 @@ class AirLiveActionsMixin:
                 speaker, words, key=audio_key, language=st.language, kind="promo", mood="bright", **options,
             )
         else:
-            personal = self.speaker_voice(speaker) if actor and kind == NewsroomKind.BULLETIN else None
+            personal = self.speaker_voice(speaker) if kind == NewsroomKind.BULLETIN else None
             audio_file, dur = await self.render_speech(
                 personal or self.voice, speaker, words, key=audio_key, station=st, eligible=eligible,
             )

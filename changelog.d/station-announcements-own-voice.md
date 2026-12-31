@@ -1,5 +1,6 @@
 ### Fixed
 
-- Radio reads every line of its own in the voice chosen for `station` in
-  `station.toml`. Song introductions between chapters, traffic and the national
-  weather kept the default voice, so one station spoke in two voices.
+- Radio reads song introductions, traffic, the national weather and news aired
+  without a presenter in the voice chosen for `station` in `station.toml`. Only
+  the introductions of reserve songs did. The others kept the default voice, so
+  one station spoke in two. Station IDs and spots mixed over music are unchanged.

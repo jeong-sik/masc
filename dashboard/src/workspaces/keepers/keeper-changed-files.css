@@ -59,7 +59,7 @@
 
 .kp-changed-folder-row {
   display: grid;
-  grid-template-columns: 1rem minmax(0, 1fr);
+  grid-template-columns: 1rem minmax(0, 1fr) auto;
   gap: var(--sp-1);
   align-items: baseline;
   width: 100%;
@@ -107,6 +107,12 @@
 
 .kp-changed-headless {
   color: var(--fg-3);
+}
+
+.kp-changed-worked {
+  color: var(--fg-3);
+  font-size: var(--fs-11);
+  white-space: nowrap;
 }
 
 .kp-changed-branch {

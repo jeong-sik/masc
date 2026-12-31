@@ -14,9 +14,10 @@ const none = { files: [], total: 0, withheld: 0 }
 
 describe('decoders', () => {
   it('refuse an answer they cannot read', () => {
-    const folder = { path: 'repo', state: 'branch', branch: 'main' }
+    const folder = { path: 'repo', state: 'branch', branch: 'main', worked_at_ms: null }
     expect(() => decodeWorkFolders({ folders: [{ ...folder, state: 'bare' }], complete: true })).toThrow(/bare/)
     expect(() => decodeWorkFolders({ folders: [{ ...folder, branch: null }], complete: true })).toThrow(/branch/)
+    expect(() => decodeWorkFolders({ folders: [{ ...folder, worked_at_ms: undefined }], complete: true })).toThrow(/worked_at_ms/)
     expect(() => decodeWorkFolders({ folders: [folder] })).toThrow(/complete/)
     const changed = (change: string) => ({ files: [{ path: 'repo/a', change }], total: 1, withheld: 0 })
     const since = (changes: unknown) =>
@@ -44,8 +45,8 @@ describe('the changed files in the Files tab', () => {
   let originalFetch: typeof globalThis.fetch
   const asked: URL[] = []
 
-  const folder = (path: string, branch: string | null) =>
-    ({ path, state: branch === null ? 'detached' : 'branch', branch })
+  const folder = (path: string, branch: string | null, worked_at_ms: number | null = null) =>
+    ({ path, state: branch === null ? 'detached' : 'branch', branch, worked_at_ms })
   const folders = (...listed: readonly ReturnType<typeof folder>[]): Answer =>
     ({ status: 200, body: { folders: listed, complete: true } })
   const modified = {
@@ -272,6 +273,27 @@ describe('the changed files in the Files tab', () => {
     fireEvent.click(view.container.querySelector('[data-folder=".tmp/tmp.A"]')!)
     await waitFor(() => expect(askedOf('/api/v1/git/changes').map((url) => url.searchParams.get('path')))
       .toEqual(['work/repo', '.tmp/tmp.A']))
+  })
+
+  it('starts with the place worked in last, and says when where that is known', async () => {
+    const latest = Date.UTC(2026, 11, 31, 9)
+    serve({
+      '/api/v1/git/checkouts': () => folders(
+        folder('repo/.worktrees/new', 'feat/new', latest),
+        folder('beside', null, latest - 60_000),
+        folder('repo/.worktrees/old', 'feat/old', latest - 120_000),
+        folder('another', 'main'),
+      ),
+    })
+    const view = render(html`<${KeeperFilesTab} keeperName="ocaml-dev" />`)
+    await waitFor(() => expect(view.container.querySelector('[data-folder="another"]')).not.toBeNull())
+    expect([...view.container.querySelectorAll('[data-folder]')].map((node) =>
+      [node.getAttribute('data-folder'), node.querySelector('time')?.getAttribute('datetime') ?? null])).toEqual([
+      ['repo/.worktrees/new', new Date(latest).toISOString()],
+      ['repo/.worktrees/old', new Date(latest - 120_000).toISOString()],
+      ['beside', new Date(latest - 60_000).toISOString()],
+      ['another', null],
+    ])
   })
 
   it('shows the worktrees a checkout at the root keeps in a dot folder', async () => {

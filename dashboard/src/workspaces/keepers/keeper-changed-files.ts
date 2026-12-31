@@ -6,6 +6,7 @@
 
 import { ChevronDown } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { TimeAgo } from '../../components/common/time-ago'
 import { resourceCache } from '../../core'
 import { html } from '../../lib/html'
 import {
@@ -214,6 +215,7 @@ interface FolderGroup {
   readonly folders: readonly WorkFolder[]
 }
 
+/** The groups and what is in them keep the order of the folders: the latest worked in first. */
 function groupByParent(folders: readonly WorkFolder[]): readonly FolderGroup[] {
   const groups = new Map<string, WorkFolder[]>()
   for (const folder of folders) {
@@ -222,9 +224,7 @@ function groupByParent(folders: readonly WorkFolder[]): readonly FolderGroup[] {
     if (group === undefined) groups.set(parent, [folder])
     else group.push(folder)
   }
-  return [...groups]
-    .map(([parent, inside]) => ({ parent, folders: inside }))
-    .sort((a, b) => a.parent.localeCompare(b.parent))
+  return [...groups].map(([parent, inside]) => ({ parent, folders: inside }))
 }
 
 /** A Keeper's tools keep checkouts in dot folders (`.opam`, `.tmp`), often more
@@ -273,7 +273,7 @@ export function ChangedFilesPanel(props: {
     for (const { path } of folders) if (isOpen(path)) void loadFolderChanges(keeper, path, 'manual')
   }
 
-  const folderRow = ({ path, head }: WorkFolder) => html`
+  const folderRow = ({ path, head, workedAtMs }: WorkFolder) => html`
     <div key=${path} className="kp-changed-folder">
       <button
         type="button"
@@ -288,6 +288,7 @@ export function ChangedFilesPanel(props: {
           <span className="kp-changed-name">${path === '' ? '맨 위 폴더' : path.slice(path.lastIndexOf('/') + 1)}</span>
           <${FolderHead} head=${head} />
         </span>
+        ${workedAtMs !== null && html`<${TimeAgo} timestamp=${workedAtMs} class="kp-changed-worked" />`}
       </button>
       ${isOpen(path) && html`
         <div className="kp-changed-inside">

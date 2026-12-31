@@ -420,10 +420,14 @@ module For_testing_sandbox_git : sig
 
   (** The [GET /api/v1/git/checkouts] body for a Keeper with one clone, at
       [folder_path]: [{folders; complete}], a folder being
-      [{path; state; branch}] where [state] is ["branch"], ["detached"] or
-      ["unread"]. [ask] runs Git in the clone. *)
+      [{path; state; branch; worked_at_ms}] where [state] is ["branch"],
+      ["detached"] or ["unread"], and [worked_at_ms] is [null] where the time
+      is not known. The latest worked in is first and the ones without a time
+      are last. [ask] runs Git in the clone, and [last_worked] answers as
+      {!Keeper_sandbox_tree_search.last_worked}. *)
   val work_folders :
     ask:(string list -> Keeper_sandbox_tree_search.git_answer answered) ->
+    last_worked:(string list -> int Set_util.StringMap.t answered) ->
     folder_path:string ->
     Yojson.Safe.t
 

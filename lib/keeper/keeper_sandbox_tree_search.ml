@@ -546,8 +546,73 @@ let git
     ~max_bytes args
 ;;
 
+(* --- When each checkout was last worked in --- *)
+
+(* [$1] the root, then the checkouts, as paths below it. A worktree's [.git]
+   is a file that names its Git directory, from the worktree when it is not
+   absolute. One line per checkout: the second its index was written, or
+   nothing where there is no index to ask. *)
+let worked_script =
+  String.concat
+    "\n"
+    [ "LC_ALL=C; export LC_ALL"
+    ; {|r=$(cd -P -- "$1" && pwd -P) || |} ^ exit_with Unresolved
+    ; {|[ "$r" = "$1" ] || |} ^ exit_with Root_moved
+    ; {|cd -P -- "$1" || |} ^ exit_with Enter_failed
+    ; "shift"
+    ; "for p do"
+    ; {|  g=$p/.git; l=|}
+    ; {|  if [ -f "$g" ]; then { IFS= read -r l < "$g"; } 2>/dev/null; fi|}
+    ; {|  case "$l" in "gitdir: /"*) g=${l#"gitdir: "};; "gitdir: "?*) g=$p/${l#"gitdir: "};; esac|}
+    ; {|  printf '%s\n' "$(stat -c %Y -- "$g/index" 2>/dev/null)"|}
+    ; "done"
+    ]
+;;
+
+(* [./] keeps the root itself, whose path is empty, and a name that starts
+   with a dash. *)
+let worked_argv ~root checkouts =
+  [ "sh"; "-c"; worked_script; "sh"; root ] @ List.map (fun path -> "./" ^ path) checkouts
+;;
+
+let worked_of_lines checkouts output =
+  let rec read worked checkouts lines =
+    match checkouts, lines with
+    | [], [ "" ] -> Ok worked
+    | _ :: checkouts, "" :: lines -> read worked checkouts lines
+    | checkout :: checkouts, line :: lines ->
+      (match int_of_string_opt line with
+       | Some seconds when seconds >= 0 ->
+         read (Set_util.StringMap.add checkout seconds worked) checkouts lines
+       | Some _ | None -> Error (Printf.sprintf "a time is not a count of seconds: %S" line))
+    | [], ([] | _ :: _) | _ :: _, [] -> Error "the times do not match the checkouts asked about"
+  in
+  read Set_util.StringMap.empty checkouts (String.split_on_char '\n' output)
+;;
+
+let last_worked_with ~(run : run) ~root checkouts =
+  let rec ask worked = function
+    | [] -> Ok worked
+    | group :: rest ->
+      let* answer = run (worked_argv ~root group) in
+      let* found =
+        match answer with
+        | 0, output -> worked_of_lines group output |> unreadable
+        | code, _ -> refused code
+      in
+      ask (Set_util.StringMap.union (fun _ first _ -> Some first) worked found) rest
+  in
+  ask Set_util.StringMap.empty (groups checkouts)
+;;
+
+let last_worked ~config ~(meta : Keeper_meta_contract.keeper_meta) ~host_root ~timeout_sec checkouts =
+  let* { Keeper_sandbox_read_backend.path = _; root } = confined ~config ~meta ~host_path:host_root in
+  last_worked_with ~run:(lane_run ~purpose:Keeper_command ~config ~meta ~timeout_sec) ~root checkouts
+;;
+
 module For_testing = struct
   let files_with = files_with
   let search_with = search_with
   let git_with = git_with
+  let last_worked_with = last_worked_with
 end

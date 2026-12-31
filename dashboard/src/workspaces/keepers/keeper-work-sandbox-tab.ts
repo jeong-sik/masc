@@ -112,7 +112,7 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
     if (!canSandbox) return undefined
     const refresh = () => { void refreshSandbox() }
     const frames = subscribeObserverFrames(frame => {
-      if (extractObserverTopics(frame).includes('keeper_sandbox')) refresh()
+      if (extractObserverTopics(frame).includes('infra_sandboxes')) refresh()
     })
     const reconnect = subscribeObserverReconnect(refresh)
     const resync = subscribeObserverResync(refresh)

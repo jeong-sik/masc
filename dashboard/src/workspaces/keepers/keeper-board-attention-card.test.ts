@@ -65,7 +65,6 @@ describe('KeeperBoardAttentionCard', () => {
     readonly label: string
     readonly session: AuthSession
     readonly ownership?: KeeperOwnership
-    readonly canReadTurns?: boolean
   }[] = [
     { label: 'probing', session: { kind: 'probing' }, ownership: { kind: 'operator' } },
     { label: 'signed_out', session: makeSignedOutSession(), ownership: { kind: 'operator' } },
@@ -83,17 +82,11 @@ describe('KeeperBoardAttentionCard', () => {
       session: makeSignedInSession({ accountId: 'acc-bob', role: 'worker' }),
       ownership: { kind: 'person', ownerAccountId: 'acc-alice' },
     },
-    {
-      label: 'authorized session with canReadTurns=false',
-      session: makeSignedInSession({ role: 'admin' }),
-      ownership: { kind: 'operator' },
-      canReadTurns: false,
-    },
   ]
 
   it.each(deniedMatrix)(
     'fails closed with 0 speculative fetches and renders nothing for $label',
-    async ({ session, ownership, canReadTurns }) => {
+    async ({ session, ownership }) => {
       authSession.value = session
       bumpSessionEpoch()
 
@@ -104,7 +97,6 @@ describe('KeeperBoardAttentionCard', () => {
         <${KeeperBoardAttentionCard}
           keeperName="sangsu"
           ownership=${ownership}
-          canReadTurns=${canReadTurns}
         />
       `)
       await act(async () => {
@@ -308,7 +300,7 @@ describe('KeeperBoardAttentionCard', () => {
     expect(staleView.container.querySelectorAll('button')).toHaveLength(0)
   })
 
-  it('mounts inside KeeperWorkSandboxTab and reacts to keeper_sandbox observer frames (not dead infra_sandboxes)', async () => {
+  it('mounts inside KeeperWorkSandboxTab and reacts to infra_sandboxes dataset frames and board observer frames', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     bumpSessionEpoch()
 
@@ -371,10 +363,10 @@ describe('KeeperBoardAttentionCard', () => {
       expect(sandboxFetches).toBe(1)
     })
 
-    // Dead 'infra_sandboxes' topic MUST NOT refresh KeeperSandbox
+    // Unrelated keeper_sandbox notice does not abort/refetch sandbox
     act(() => {
       for (const listener of listeners) {
-        listener(observer.observerFrame('message', JSON.stringify({ kind: 'notice', topic: 'infra_sandboxes' })))
+        listener(observer.observerFrame('message', JSON.stringify({ kind: 'notice', topic: 'keeper_sandbox' })))
       }
     })
     await act(async () => {
@@ -382,10 +374,10 @@ describe('KeeperBoardAttentionCard', () => {
     })
     expect(sandboxFetches).toBe(1)
 
-    // Real 'keeper_sandbox' ATD topic refreshes KeeperSandbox
+    // Real infra_sandboxes dataset change frame refreshes KeeperSandbox
     act(() => {
       for (const listener of listeners) {
-        listener(observer.observerFrame('message', JSON.stringify({ kind: 'notice', topic: 'keeper_sandbox' })))
+        listener(observer.observerFrame('message', JSON.stringify({ type: 'tui_v2_dataset_changed', dataset: 'infra_sandboxes' })))
       }
     })
     await waitFor(() => {

@@ -19,7 +19,6 @@ import {
   observeKeeperBoardAttention,
   type BoardAttentionHeldReason,
   type BoardAttentionLedger,
-  type KeeperBoardAttentionReadError,
 } from '../../api/keeper-board-attention'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { authSession, sessionEpoch } from '../../core/auth'
@@ -55,12 +54,6 @@ export const BOARD_ATTENTION_LEDGER_LABELS: Readonly<Record<BoardAttentionLedger
   partition: '파티션 원장',
 }
 
-export function formatBoardAttentionReadError(error: KeeperBoardAttentionReadError): string {
-  const ledger = BOARD_ATTENTION_LEDGER_LABELS[error.ledger]
-  if (error.kind === 'ledger_unavailable') return `${ledger} · 읽지 못함`
-  return `${ledger} · 풀지 못한 줄 ${error.rows}건`
-}
-
 function formatAbsoluteTimeTooltip(ts: number): string {
   if (!Number.isFinite(ts)) return ''
   return formatDateTimeKo(normalizeTimestampMs(ts) / 1000, true)
@@ -69,14 +62,12 @@ function formatAbsoluteTimeTooltip(ts: number): string {
 export interface KeeperBoardAttentionCardProps {
   readonly keeperName: string
   readonly ownership?: KeeperOwnership
-  readonly canReadTurns?: boolean
 }
 
 export function KeeperBoardAttentionCard(props: KeeperBoardAttentionCardProps) {
   const session = authSession.value
   const epoch = sessionEpoch.value
-  const canRead = (props.canReadTurns ?? true) && canAccessKeeperChat(props.ownership, session)
-  if (!canRead) return null
+  if (!canAccessKeeperChat(props.ownership, session)) return null
   return html`
     <${KeeperBoardAttentionCardView}
       key=${JSON.stringify([epoch, props.keeperName])}

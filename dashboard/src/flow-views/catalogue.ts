@@ -25,6 +25,8 @@ import { evening, paper, pine } from './kit/ambient-colours'
 import lodge from './lodge/small.webp'
 import quiet from './quiet/small.webp'
 import dusk from './dusk/small.webp'
+import cloud from './cloud/small.webp'
+import carbon from './carbon/small.webp'
 
 export type { LookId }
 
@@ -161,5 +163,23 @@ export const LOOKS: Readonly<Record<LookId, LookEntry>> = {
     ...evening,
     small: dusk,
     load: () => import('./dusk/index'),
+  },
+  cloud: {
+    name: PICTURE_NAMES.cloud.ko,
+    order: lineOrders.volume,
+    ground: '#f8faff',
+    ink: '#1f2a3d',
+    accent: '#1a56c4',
+    small: cloud,
+    load: () => import('./cloud/index'),
+  },
+  carbon: {
+    name: PICTURE_NAMES.carbon.ko,
+    order: lineOrders.waiting,
+    ground: '#171a21',
+    ink: '#e8ecf4',
+    accent: '#a9c8ff',
+    small: carbon,
+    load: () => import('./carbon/index'),
   },
 }

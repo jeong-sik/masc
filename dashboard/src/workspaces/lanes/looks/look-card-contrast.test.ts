@@ -33,6 +33,8 @@ const CARD_CSS_FILE: Readonly<Record<LookId, string>> = {
   lodge: 'cards/lodge.css',
   quiet: 'cards/ambient.css',
   dusk: 'cards/ambient.css',
+  cloud: 'cards/cloud.css',
+  carbon: 'cards/carbon.css',
 }
 
 function stripComments(css: string): string {

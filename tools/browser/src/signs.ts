@@ -51,8 +51,8 @@ declare const chrome: {
   debugger: { getTargets: () => Promise<{ id: string; tabId?: number }[]> }
 }
 
-/** The worker of the extension keeps these for `putBack`. `fronts` has the tabs of each window, the one that came to the front last first. */
-declare const fronts: Map<number, number[]>, opened: Set<number>
+/** The worker of the extension keeps these. `fronts` has the tabs of each window, the one that came to the front last first. `made` has the groups of `nameTabs`. */
+declare const fronts: Map<number, number[]>, opened: Set<number>, made: Set<number>
 
 // These five run in the extension. They are sent there as text and see nothing of this file.
 /**
@@ -61,7 +61,7 @@ declare const fronts: Map<number, number[]>, opened: Set<number>
  */
 function follow(): void {
   const fronts = new Map<number, number[]>()
-  Object.assign(globalThis, { fronts, opened: new Set() })
+  Object.assign(globalThis, { fronts, opened: new Set(), made: new Set() })
   const came = ({ tabId, windowId }: { tabId: number; windowId: number }) => { fronts.set(windowId, [tabId, ...(fronts.get(windowId) ?? []).filter(id => id !== tabId)]) }
   chrome.tabs.onActivated.addListener(came)
   chrome.tabs.onRemoved.addListener(tabId => { for (const [windowId, tabs] of fronts) fronts.set(windowId, tabs.filter(id => id !== tabId)) })
@@ -72,12 +72,13 @@ async function nameTabs({ pages, group, title, color }: { pages: string[]; group
   // A window that a page opened as a popup takes no groups.
   const all = await chrome.tabs.query({ windowType: 'normal' }), tabs = all.filter(({ id }) => wanted.has(id)), [first] = tabs
   if (first === undefined) return group
-  // A person may have opened another window. The groups stay together, and take a tab out of that one.
-  const { windowId } = all.find(({ groupId }) => groupId !== -1) ?? first
+  // A person may have opened another window, with groups of their own. These stay together, and take a tab out of that one.
+  const { windowId } = all.find(({ groupId }) => made.has(groupId)) ?? first
   // A group goes with its last tab.
   const known = group !== undefined && await chrome.tabGroups.get(group).then(() => true, () => false) ? group : undefined
   const tabIds = tabs.filter(({ groupId }) => groupId !== known).map(({ id }) => id)
   const now = known !== undefined && tabIds.length === 0 ? known : await chrome.tabs.group({ tabIds, ...(known === undefined ? { createProperties: { windowId } } : { groupId: known }) })
+  made.add(now)
   await chrome.tabGroups.update(now, { title, color })
   return now
 }

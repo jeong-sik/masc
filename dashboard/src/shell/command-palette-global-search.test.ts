@@ -19,8 +19,10 @@ import {
   GLOBAL_SEARCH_DEBOUNCE_MS,
   GLOBAL_SEARCH_SCOPED_LIMIT,
   GLOBAL_SEARCH_UNIFIED_LIMIT,
+  buildGlobalSearchCommands,
   globalSearchBoardCommentPath,
   globalSearchFilePath,
+  mergeGlobalSearchMatches,
   type GlobalSearchPayload,
 } from './command-palette-global-search'
 import { readPaletteMru } from './command-palette-mru'
@@ -999,5 +1001,246 @@ describe('CommandPalette Query.globalSearch integration', () => {
     })
     expect(container.querySelector('[data-testid="cmdk-unsearched-toggle"]')?.getAttribute('aria-expanded')).toBe('false')
     expect(container.querySelector('[data-testid="cmdk-unsearched-list"]')).toBeNull()
+  })
+
+  it('fairly allocates server-only hits round-robin across all 7 categories (and Board comments under Board·Wiki) so no section is starved behind 40 local rows', () => {
+    // 1. 40 local rows + 7 server buckets × 8 hits each = 56 server-only hits
+    const localMatches = Array.from({ length: 40 }, (_, i) => ({
+      item: {
+        id: `keeper:k-${i}`,
+        label: `keeper-match-${i}`,
+        category: 'Keeper',
+        group: 'Keeper' as const,
+        run: () => {},
+      },
+      labelRanges: [] as [number, number][],
+      score: i,
+    }))
+
+    const saturatedPayload: GlobalSearchPayload = {
+      query: 'match',
+      limitPerBucket: 8,
+      scopes: ['BOARD_POSTS', 'BOARD_COMMENTS', 'WIKI', 'TASKS', 'GOALS', 'FILES', 'MEMOS'],
+      totalHitCount: 56,
+      buckets: [
+        {
+          scope: 'BOARD_POSTS',
+          status: 'OK',
+          hitCount: 8,
+          truncated: false,
+          searchedRootCount: 1,
+          unsearchedSandboxCount: 0,
+          hits: Array.from({ length: 8 }, (_, i) => ({
+            __typename: 'GlobalSearchBoardPostHit' as const,
+            nodeId: `BoardPost:p-${i}`,
+            postId: `p-${i}`,
+            title: `Match Post ${i}`,
+            snippet: 'match body',
+            author: 'sangsu',
+            hearth: 'ops',
+            visibility: 'INTERNAL' as const,
+            replyCount: 1,
+            updatedAt: '2026-12-31T00:00:00Z',
+          })),
+        },
+        {
+          scope: 'BOARD_COMMENTS',
+          status: 'OK',
+          hitCount: 8,
+          truncated: false,
+          searchedRootCount: 1,
+          unsearchedSandboxCount: 0,
+          hits: Array.from({ length: 8 }, (_, i) => ({
+            __typename: 'GlobalSearchBoardCommentHit' as const,
+            nodeId: `BoardComment:c-${i}`,
+            commentId: `c-${i}`,
+            postId: `p-${i}`,
+            postTitle: `Match Post ${i}`,
+            offset: i,
+            author: 'dreamer',
+            snippet: `match comment ${i}`,
+            createdAt: '2026-12-31T00:00:00Z',
+          })),
+        },
+        {
+          scope: 'WIKI',
+          status: 'OK',
+          hitCount: 8,
+          truncated: false,
+          searchedRootCount: 1,
+          unsearchedSandboxCount: 0,
+          hits: Array.from({ length: 8 }, (_, i) => ({
+            __typename: 'GlobalSearchWikiHit' as const,
+            nodeId: `WikiPage:w-${i}`,
+            slug: `wiki-match-${i}`,
+            title: `Match Wiki ${i}`,
+            summary: 'match summary',
+            snippet: 'match wiki snippet',
+            snippetLine: 3,
+            score: 0.9,
+            updated: '2026-12-31T00:00:00Z',
+            tags: ['match'],
+          })),
+        },
+        {
+          scope: 'TASKS',
+          status: 'OK',
+          hitCount: 8,
+          truncated: false,
+          searchedRootCount: 1,
+          unsearchedSandboxCount: 0,
+          hits: Array.from({ length: 8 }, (_, i) => ({
+            __typename: 'GlobalSearchTaskHit' as const,
+            nodeId: `Task:t-${i}`,
+            taskId: `t-${i}`,
+            title: `Match Task ${i}`,
+            snippet: 'match task',
+            status: 'IN_PROGRESS' as const,
+            priority: 1,
+            assignee: 'sangsu',
+            updatedAt: '2026-12-31T00:00:00Z',
+          })),
+        },
+        {
+          scope: 'GOALS',
+          status: 'OK',
+          hitCount: 8,
+          truncated: false,
+          searchedRootCount: 1,
+          unsearchedSandboxCount: 0,
+          hits: Array.from({ length: 8 }, (_, i) => ({
+            __typename: 'GlobalSearchGoalHit' as const,
+            nodeId: `Goal:g-${i}`,
+            goalId: `g-${i}`,
+            title: `Match Goal ${i}`,
+            snippet: 'match goal',
+            phase: 'EXECUTING' as const,
+            priority: 1,
+            updatedAt: '2026-12-31T00:00:00Z',
+          })),
+        },
+        {
+          scope: 'FILES',
+          status: 'OK',
+          hitCount: 8,
+          truncated: false,
+          searchedRootCount: 1,
+          unsearchedSandboxCount: 0,
+          hits: Array.from({ length: 8 }, (_, i) => ({
+            __typename: 'GlobalSearchFileHit' as const,
+            repositoryId: 'repo-masc',
+            repositoryName: 'masc',
+            path: `lib/match_${i}.ml`,
+            matchedLine: 10 + i,
+            snippet: `let match_${i} = true`,
+            matchKind: 'CONTENT' as const,
+          })),
+        },
+        {
+          scope: 'MEMOS',
+          status: 'OK',
+          hitCount: 8,
+          truncated: false,
+          searchedRootCount: 1,
+          unsearchedSandboxCount: 0,
+          hits: Array.from({ length: 8 }, (_, i) => ({
+            __typename: 'GlobalSearchMemoHit' as const,
+            repositoryId: 'repo-masc',
+            repositoryName: 'masc',
+            path: `lib/match_${i}.ml`,
+            memoLine: 20 + i,
+            author: 'sangsu',
+            kind: 'DECISION' as const,
+            text: `Memo match decision ${i}`,
+          })),
+        },
+      ],
+      degradedBuckets: [],
+      unsearchedSandboxes: [],
+    }
+
+    const serverCmds = buildGlobalSearchCommands(ADMIN, saturatedPayload)
+    const { matches, extraTotal } = mergeGlobalSearchMatches(localMatches, serverCmds, 'match')
+
+    expect(matches).toHaveLength(60)
+    expect(extraTotal).toBe(56)
+    expect((localMatches.length + extraTotal) - matches.length).toBe(36)
+
+    const ids = matches.map((m) => m.item.id)
+    expect(ids.filter((id) => id.startsWith('board:')).length).toBeGreaterThanOrEqual(2)
+    expect(ids.filter((id) => id.startsWith('board-comment:')).length).toBeGreaterThanOrEqual(2)
+    expect(ids.filter((id) => id.startsWith('wiki:')).length).toBeGreaterThanOrEqual(2)
+    expect(ids.filter((id) => id.startsWith('task:')).length).toBeGreaterThanOrEqual(2)
+    expect(ids.filter((id) => id.startsWith('goal:')).length).toBeGreaterThanOrEqual(2)
+    expect(ids.filter((id) => id.startsWith('file:')).length).toBeGreaterThanOrEqual(2)
+    expect(ids.filter((id) => id.startsWith('memo:')).length).toBeGreaterThanOrEqual(2)
+
+    // 2. Board·Wiki scope with saturated local + server posts MUST NOT starve BoardComment hits
+    const knowledgeLocal = Array.from({ length: 40 }, (_, i) => ({
+      item: {
+        id: `board:local-${i}`,
+        label: `Local Post ${i}`,
+        category: 'Board',
+        group: 'Board' as const,
+        run: () => {},
+      },
+      labelRanges: [] as [number, number][],
+      score: i,
+    }))
+    const knowledgeServer = buildGlobalSearchCommands(ADMIN, {
+      query: 'post',
+      limitPerBucket: 20,
+      scopes: ['BOARD_POSTS', 'BOARD_COMMENTS', 'WIKI'],
+      totalHitCount: 40,
+      buckets: [
+        {
+          scope: 'BOARD_POSTS',
+          status: 'OK',
+          hitCount: 20,
+          truncated: false,
+          searchedRootCount: 1,
+          unsearchedSandboxCount: 0,
+          hits: Array.from({ length: 20 }, (_, i) => ({
+            __typename: 'GlobalSearchBoardPostHit' as const,
+            nodeId: `BoardPost:sp-${i}`,
+            postId: `sp-${i}`,
+            title: `Server Post ${i}`,
+            snippet: 'post body',
+            author: 'sangsu',
+            hearth: null,
+            visibility: 'INTERNAL' as const,
+            replyCount: 0,
+            updatedAt: '2026-12-31T00:00:00Z',
+          })),
+        },
+        {
+          scope: 'BOARD_COMMENTS',
+          status: 'OK',
+          hitCount: 20,
+          truncated: false,
+          searchedRootCount: 1,
+          unsearchedSandboxCount: 0,
+          hits: Array.from({ length: 20 }, (_, i) => ({
+            __typename: 'GlobalSearchBoardCommentHit' as const,
+            nodeId: `BoardComment:sc-${i}`,
+            commentId: `sc-${i}`,
+            postId: `sp-${i}`,
+            postTitle: `Server Post ${i}`,
+            offset: i,
+            author: 'dreamer',
+            snippet: `Server comment ${i}`,
+            createdAt: '2026-12-31T00:00:00Z',
+          })),
+        },
+      ],
+      degradedBuckets: [],
+      unsearchedSandboxes: [],
+    })
+    const knowledgeMerged = mergeGlobalSearchMatches(knowledgeLocal, knowledgeServer, 'post')
+    expect(knowledgeMerged.matches).toHaveLength(60)
+    const commentHits = knowledgeMerged.matches.filter((m) => m.item.id.startsWith('board-comment:'))
+    const postHits = knowledgeMerged.matches.filter((m) => m.item.id.startsWith('board:sp-'))
+    expect(commentHits).toHaveLength(10)
+    expect(postHits).toHaveLength(10)
   })
 })

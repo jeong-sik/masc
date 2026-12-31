@@ -460,7 +460,9 @@ export function ReposTab({ title, actions, linkedLocation, onRefresh, onInspect 
             `}
             ${answer != null && linkedRepo !== null && matchedLinkedRepo === null && html`
               <span className="rp-linked-location-note">
-                등록된 저장소 목록에 없는 작업 공간 체크아웃
+                ${repos.length === 0
+                  ? '등록된 저장소 목록에 없는 작업 공간 체크아웃'
+                  : '등록된 저장소 목록에서 찾지 못했습니다'}
               </span>
             `}
           </div>

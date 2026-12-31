@@ -1056,15 +1056,28 @@ describe('settings: Git repositories', () => {
     expect(nextCallout?.textContent).toContain('검색 위치')
     expect(nextCallout?.textContent).toContain('src/router.ts:7')
 
-    // 5. Unregistered single-repo host checkout fallback renders honestly without breaking selection
+    // 5. Missing repo ID when registered repos exist shows honest "not found in registered list" note
+    act(() => {
+      setLinked({ repo: 'deleted-repo', path: 'README.md', line: '1' })
+    })
+    await settled()
+    const missingCallout = container.querySelector('[data-testid="repos-linked-location"]')
+    expect(missingCallout).not.toBeNull()
+    expect(missingCallout?.textContent).toContain('deleted-repo')
+    expect(missingCallout?.textContent).toContain('README.md:1')
+    expect(missingCallout?.textContent).toContain('등록된 저장소 목록에서 찾지 못했습니다')
+
+    // 6. Unregistered single-repo host checkout fallback when 0 repos are registered
+    stubServer(listAnswers(() => listOf([])))
+    await act(async () => { await reposRead.refresh('manual') })
     act(() => {
       setLinked({ repo: 'masc-workspace', path: 'README.md', line: '1' })
     })
-    await settled()
-    const fallbackCallout = container.querySelector('[data-testid="repos-linked-location"]')
-    expect(fallbackCallout).not.toBeNull()
-    expect(fallbackCallout?.textContent).toContain('masc-workspace')
-    expect(fallbackCallout?.textContent).toContain('README.md:1')
-    expect(fallbackCallout?.textContent).toContain('등록된 저장소 목록에 없는 작업 공간 체크아웃')
+    await vi.waitFor(() => {
+      const fallbackCallout = container.querySelector('[data-testid="repos-linked-location"]')
+      expect(fallbackCallout).not.toBeNull()
+      expect(fallbackCallout?.textContent).toContain('masc-workspace')
+      expect(fallbackCallout?.textContent).toContain('등록된 저장소 목록에 없는 작업 공간 체크아웃')
+    })
   })
 })

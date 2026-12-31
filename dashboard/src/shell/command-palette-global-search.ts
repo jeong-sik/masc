@@ -684,17 +684,44 @@ export function mergeGlobalSearchMatches(
     }
   }
 
+  const unseenByBucket = new Map<string, PaletteCommand[]>()
   let extraTotal = 0
   for (const cmd of serverCommands) {
     if (seen.has(cmd.id)) continue
     seen.add(cmd.id)
     extraTotal += 1
-    if (merged.length < maxRows) {
-      merged.push({
-        item: cmd,
-        labelRanges: findTermRanges(cmd.label, term),
-        score: merged.length,
-      })
+    const bucketKey = cmd.id.startsWith('board-comment:') ? 'board_comment' : cmd.group
+    const list = unseenByBucket.get(bucketKey)
+    if (list) list.push(cmd)
+    else unseenByBucket.set(bucketKey, [cmd])
+  }
+
+  // Allocate remaining slots round-robin across all non-empty server hit kinds
+  // (`Board`, `board_comment`, `Wiki`, `Task`, `Goal`, `File`, `Memo`) so high-volume
+  // local matches or early server buckets can never starve later categories to 0 rows.
+  const remaining = Math.max(0, maxRows - merged.length)
+  if (remaining > 0 && unseenByBucket.size > 0) {
+    const buckets = [...unseenByBucket.values()]
+    const cursors = buckets.map(() => 0)
+    let added = 0
+    while (added < remaining) {
+      let progressed = false
+      for (let b = 0; b < buckets.length && added < remaining; b += 1) {
+        const list = buckets[b]!
+        const idx = cursors[b]!
+        if (idx < list.length) {
+          const cmd = list[idx]!
+          cursors[b] = idx + 1
+          merged.push({
+            item: cmd,
+            labelRanges: findTermRanges(cmd.label, term),
+            score: merged.length,
+          })
+          added += 1
+          progressed = true
+        }
+      }
+      if (!progressed) break
     }
   }
 

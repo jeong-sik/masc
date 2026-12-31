@@ -9,7 +9,6 @@ import platform
 import pwd
 import re
 import select
-import shutil
 import stat
 import subprocess
 import sys
@@ -98,15 +97,19 @@ def identities(bundle):
 def image_reference(bundle):
     # Named after the files that make the image. The same files keep their
     # image, and an update that is tried again finds the one it built.
-    # The kernel and the Debian packages come with the first setup. An update
-    # neither sends nor installs them, so a change to either has to add that
-    # here first: a worker already set up would keep its kernel, or fail to
-    # build an image that names a program it does not have.
+    # The kernel comes with the first setup. An update does not send it, so a
+    # change to it has to add that here first: a worker already set up would
+    # keep its kernel.
     digests = b"".join(sha256(bundle.read(name)).digest() for name in IMAGE_FILES)
     return f"masc-workspace:arm64-{sha256(digests).hexdigest()}"
 
 
 def install_packages():
+    """Bring the worker to PACKAGES, on its first setup and when a later release adds one."""
+    known = subprocess.run(["dpkg-query", "--show", "--showformat=${db:Status-Status}\\n", *PACKAGES],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    if known.returncode == 0 and set(known.stdout.split()) == {"installed"}:
+        return
     # Only this dedicated Debian VM is modified. Use signed Debian packages.
     os.environ["DEBIAN_FRONTEND"] = "noninteractive"
     progress("Getting signed Debian package lists")
@@ -490,9 +493,7 @@ def add_image(bundle, reference):
     """Build the image beside the one in use. The service takes it up when it starts again."""
     for name in IMAGE_FILES:
         write_new(ROOT / name, bundle.read(name), 0o644, refresh=True)
-    # A worker that an earlier release set up does not have the builder.
-    if shutil.which("mmdebstrap") is None:
-        install_packages()
+    install_packages()
     # The Mac reads stdout for the receipt of a restored service, nothing else.
     subprocess.run(["runuser", "-u", USER, "--", "env", f"PATH={PATH}", "/usr/bin/python3", "-I",
                     ROOT / "workspace-image.py", "--image-only", reference],

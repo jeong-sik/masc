@@ -240,7 +240,6 @@ idle_sec = 30
             self.images.setdefault(argv[-1], [(self.root / part).read_bytes() for part in IMAGE])
 
         self.build_image = Mock(side_effect=build_image)
-        self.which = Mock(return_value="/usr/bin/mmdebstrap")
         self.install = Mock()
 
         def advance(seconds):
@@ -263,7 +262,7 @@ idle_sec = 30
             subprocess=Mock(check_output=worker, run=self.build_image, DEVNULL=subprocess.DEVNULL,
                             SubprocessError=subprocess.SubprocessError),
             wait_ready=self.ready, service_state=self.service_state,
-            shutil=Mock(which=self.which), install_packages=self.install,
+            install_packages=self.install,
             time=SimpleNamespace(monotonic=lambda: self.elapsed, sleep=advance),
         ))
         self.unit.write_bytes(linux["service_definition"]())
@@ -344,8 +343,7 @@ idle_sec = 30
         self.assertNotEqual(self.image(), first)
         self.assertEqual(self.images[self.image()][0], b"one more program")
 
-    def test_a_worker_of_an_earlier_release_gets_the_image_builder_first(self):
-        self.which.return_value = None
+    def test_an_update_installs_what_builds_the_image_before_it_touches_the_service(self):
         self.install.side_effect = subprocess.CalledProcessError(100, "apt-get")
         with self.assertRaises(subprocess.CalledProcessError):
             self.update(self.bundle)

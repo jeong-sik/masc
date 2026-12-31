@@ -13,8 +13,8 @@ import type { ReceivingJackInput } from './patchbay-cable-focus'
 import type { JackShelf } from './patchbay-cables-svg'
 import {
   rejectReasonCode,
-  SILENT_JACK_REASON,
   SILENT_JACK_WORD,
+  silentJackReason,
   type JackCompatibility,
 } from '../../patchbay/patchbay-model'
 import { filterBayPorts, foldLabel, jackName, renderPortLabel, type BayPort, type PortTone } from './patchbay-rack-helpers'
@@ -128,7 +128,7 @@ export function outSocket(port: BayPort, shelf: JackShelf, module: string, jacks
   const canWire = jacks.canBeginCable && !inactiveOutput(port.jack, jacks.producedByJack)
   const isSilent = jacks.silent.has(port.jack)
   const previewOnly = jacks.pressPreviews && !isSilent && port.wired
-  const silentNote = isSilent ? ` · ${SILENT_JACK_REASON}` : ''
+  const silentNote = isSilent ? ` · ${silentJackReason(port.jack)}` : ''
   const pulseHint = isSilent ? '' : ', Shift+클릭 또는 더블클릭으로 통과 미리보기'
   const tip = previewOnly
     ? `내보냄 · ${name} · 통과 미리보기`

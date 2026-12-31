@@ -7,6 +7,7 @@ import { useMemo } from 'react'
 import { moduleAddrKey, parseModuleAddr, splitInJack } from '../../lib/patchbay-address'
 import { shownScope } from './patchbay-hidden-modules'
 import {
+  addonRequestPorts,
   DOMAIN_SOURCES,
   isGoalSource,
   isPanelSeat,
@@ -140,7 +141,7 @@ function splitAddons(
     const hasWiredOut = wiredOutPortsFor(key, cables).length > 0
     const hasWiredIn = cables.some((c) => splitInJack(c.toJack)?.module === key)
     if (wiredOnly && !hasWiredOut && !hasWiredIn) continue
-    if (addon.outputs.length > 0 || hasWiredOut) top.push(addon)
+    if (addon.outputs.length > 0 || addonRequestPorts(addon).length > 0 || hasWiredOut) top.push(addon)
     else bot.push(addon)
   }
   return { top, bot }

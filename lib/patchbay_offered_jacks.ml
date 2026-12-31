@@ -93,7 +93,7 @@ let out_jack_authority jack =
   | Patchbay_jack_rings.Observer
   | Patchbay_jack_rings.Utility_output
   | Patchbay_jack_rings.Addon_output (_ : string)
-  | Patchbay_jack_rings.Addon_exact
+  | Patchbay_jack_rings.Addon_exact (_ : string)
   | Patchbay_jack_rings.Addon_action (_ : string)
   | Patchbay_jack_rings.Addon_any ->
       Patchbay_first_class.Any_patch
@@ -328,9 +328,10 @@ type addon_ports = {
 let addon_ports (package : Lane_addon_types.package) webhooks =
   let module F = Patchbay_first_class in
   let dynamic = Lane_webhook_config.is_dynamic_port_package package.id in
-  let output_names =
-    jack_names (announced_outputs package webhooks
-      @ List.map (fun (eo : Lane_addon_types.exact_output) -> eo.name) package.exact_outputs)
+  let output_names = announced_outputs package webhooks in
+  let exact_names =
+    jack_names
+      (List.map (fun (eo : Lane_addon_types.exact_output) -> eo.name) package.exact_outputs)
   in
   let webhook_actions = Lane_webhook_config.outbound_action_ids webhooks in
   let action_names =
@@ -347,6 +348,7 @@ let addon_ports (package : Lane_addon_types.package) webhooks =
   in
   let out_ports =
     List.filter_map F.addon_output_port output_names
+    @ List.filter_map F.addon_exact_port exact_names
     @ List.filter_map (fun id -> Option.map snd (F.addon_action_ports id)) action_names
     @ [F.Out_all]
   in
@@ -377,6 +379,24 @@ let visible_addon_tools { visible_rows = declarations; _ } =
       if decl.enabled then decl.package.exported_tools else [])
     declarations
 
+(* The exact outputs of [decl] the host sends to the Patchbay: it asks the
+   registry the same question ([Server_lane_addon_exact.resolve]). While no
+   registry can be read it sends nothing. *)
+let walk_exact_outputs (decl : Lane_addon_config.declaration) =
+  match Runtime_exact_output_registry.read () with
+  | Error (Runtime_exact_output_registry.Not_published | Being_replaced) -> []
+  | Ok registry ->
+      List.filter_map
+        (fun (exact : Lane_addon_types.exact_output) ->
+          match Runtime_schema.addon_lane ~declaration_id:decl.id ~output:exact.name with
+          | Error (_ : string) -> None
+          | Ok lane ->
+              let lane_id = Runtime_schema.exact_lane_key (Runtime_schema.Addon lane) in
+              (match Runtime_exact_output_registry.resolve_lane registry ~lane_id with
+               | Error (Runtime_exact_output_registry.Exact_lane_unconfigured _) -> Some exact.name
+               | Error (Exact_lane_off _ | No_admitted_lane_slots _) | Ok _ -> None))
+        decl.package.exact_outputs
+
 (* The add-ons the server runs that the reader may see: an enabled visible
    declaration. A disabled one has no worker and refuses its actions, so its
    jacks do not ring. Narrowing to the reader keeps a draft from asking
@@ -394,6 +414,7 @@ let installed_addons { visible_rows = declarations; _ } :
                Patchbay_jack_rings.run_id = decl.run_id;
                installation_id = decl.id;
                outputs = announced_outputs decl.package decl.webhooks;
+               walk_exact = walk_exact_outputs decl;
                actions =
                  if Lane_webhook_config.is_dynamic_port_package decl.package.id then
                    Patchbay_jack_rings.Webhook_actions

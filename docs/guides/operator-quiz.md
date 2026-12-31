@@ -385,8 +385,62 @@ steps = [{ service = "glm-coding", model = "glm-5.3" }]
 max_output_tokens = 2048
 ```
 
-- `author` 표가 없으면 `author` 요청은 `lane_unconfigured` 로 기다린다. 다음 `compose` 가 그 세션을 대체한다.
-- `grade` 표가 없으면 직접 쓴 답의 채점 요청이 같은 이유로 기다린다. 답은 그동안 `awaiting_judgment` 로 보인다. 선택지로 고른 답은 `grade` 없이 채점된다.
+- `author` 표가 없고 답할 패치도 없으면 `author` 요청은 `lane_unconfigured` 로 기다린다. 다음 `compose` 가 그 세션을 대체한다.
+- `grade` 표가 없고 답할 패치도 없으면 직접 쓴 답의 채점 요청이 같은 이유로 기다린다. 답은 그동안 `awaiting_judgment` 로 보인다. 선택지로 고른 답은 `grade` 없이 채점된다.
+
+#### 패치의 walk 에게 맡기기
+
+모델 순서 대신 패치의 walk 가 출제나 채점을 맡을 수 있다.
+walk 는 Patchbay 패치 안에서 Keeper 의 런타임으로 한 번 도는 일이다.
+표가 없는 작업의 요청은 `out.exact:<작업>` 잭에서 나간다. 그 잭을 walk 의 `in.run` 에 잇는다.
+
+```toml
+[patch]
+name = "채점하는 walk"
+description = "직접 쓴 답을 walk 가 채점합니다."
+enabled = true
+operator_authority = true
+
+[[walks]]
+id = "grader"
+keeper = "concierge"
+tools = []
+memory = "none"
+instructions = """
+채점 요청을 읽는다. 요청에 적힌 스키마에 맞는 JSON 하나만 답한다.
+코드 울타리와 다른 글은 쓰지 않는다.
+"""
+
+[[cables]]
+id = "grade-asks"
+from = "addon:operator-study/operator-quiz.out.exact:grade"
+to = "walk:grader.in.run"
+wake = "now"
+```
+
+1. 패치를 저장한다. `keeper` 는 walk 를 돌릴 Keeper 이름이고, `addon:` 뒤는 설치 선언의 `run_id` 와 `id` 다.
+2. `runtime.toml` 에서 그 작업의 표(`[runtime.addon_exact_lanes.<설치 ID>.grade]`)를 지운다. 표가 있는 동안은 표의 모델이 답하고, Patchbay 카드의 `요청: grade` 잭은 「출력 없음」으로 보인다.
+3. 기다리던 요청부터 walk 가 답한다. 다시 모델에게 맡기려면 표를 둔다.
+
+- walk 에서 나가는 케이블은 없어도 된다. 서버가 walk 의 기록을 읽는다. walk 가 끝나고 많아야 60초 뒤에 결과가 적힌다.
+- 채점 요청에는 문항, 정답, 쓴 답이 모두 있다. 그 글은 walk 를 돌리는 Keeper 의 모델 제공자에게 간다. 같은 잭을 심의에 이으면 심의도 그 글을 읽는다. Keeper 의 받은함에 이으면 요청이 왔다는 알림만 간다.
+- 기억을 읽는 walk(`memory = "digest"`)와 로그인한 화면을 보는 walk(`browser_look`)는 이 잭에 이을 수 없다. 그런 walk 의 답은 주인 Keeper 의 받은함으로만 간다. 켜진 패치에 이어 두면 저장되지 않는다.
+- JSON 이 아니거나 스키마와 다른 답은 `invalid_output` 으로 끝난다. 울타리로 감싼 JSON 도 그렇다. 퀴즈는 실패로 읽는다.
+- 모델이 출력 한도에 닿거나 답을 거절해도 다시 묻지 않고 실패로 적는다. 잠깐 난 오류면 다시 묻는다.
+
+요청이 기다리는 까닭은 Add-on 화면의 요청 목록과 상태의 `host_requests` 에 나온다.
+
+| `reason` | 뜻 | 할 일 |
+|---|---|---|
+| `patch_walk_ringing`, `patch_walk_awaited` | walk 를 부르는 중이거나 walk 가 도는 중이다 | 없다 |
+| `patch_walk_unanswered` | walk 가 잠깐 실패했다. 곧 다시 부른다 | 되풀이되면 그 Keeper 의 런타임을 본다 |
+| `patch_walk_unheard` | 이어 둔 케이블의 Gate 가 닫혔거나 걸러내기에 막혔다 | 케이블의 조건을 본다 |
+| `patch_walk_unreadable` | walk 의 기록을 읽지 못했다 | 다음 확인을 기다린다. 되풀이되면 디스크를 본다 |
+| `patch_walk_held` | 제공자가 밝힌 시각까지 쉰다 | 없다. `until` 뒤에 다시 부른다 |
+| `patch_walk_refused` | Keeper 나 리뷰어 설정이 틀려 walk 가 돌 수 없다 | 설정을 고친 뒤 패치를 다시 저장한다 |
+| `lane_unconfigured` | 표도 없고 이어 둔 walk 도 없다 | 표를 두거나 케이블을 잇고 저장한다 |
+
+패치 파일을 손으로 고치면 쉬는 요청이 깨지 않는다. 화면에서 저장하거나 서버를 다시 띄운다.
 
 ### 4. 시간 정하기
 

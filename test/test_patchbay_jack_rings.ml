@@ -69,7 +69,9 @@ let addon ?run_id installation_id =
 let installed : R.installed_addon list =
   List.map
     (fun (installation_id, outputs, actions) ->
-      { R.run_id = run_of installation_id; installation_id; outputs; actions })
+      { R.run_id = run_of installation_id; installation_id; outputs;
+        walk_exact = (if String.equal installation_id "reports" then [ "rows" ] else []);
+        actions })
     [
       ("reports", [ "rows" ], R.Package_actions);
       ("quiet", [ "rows" ], R.Webhook_actions []);
@@ -295,7 +297,11 @@ let rows_of_port : FC.out_port -> (string * FC.out_jack * expect) list =
         ("an output of an add-on the server does not run", jack (addon "missing") (FC.Out_addon_output "rows"), Silent);
       ]
   | FC.Out_addon_exact _ ->
-      [ ("an exact request, which the host answers itself", jack (addon "reports") (FC.Out_addon_exact "rows"), Silent) ]
+      [
+        ("a request no lane table answers", jack (addon "reports") (FC.Out_addon_exact "rows"), Rings);
+        ("a request a lane table answers", jack (addon "quiet") (FC.Out_addon_exact "rows"), Silent);
+        ("a request of an add-on the server does not run", jack (addon "missing") (FC.Out_addon_exact "rows"), Silent);
+      ]
   | FC.Out_addon_action_completed _ ->
       [
         (* The id is the one an in.act cable sends, not a tool name. *)

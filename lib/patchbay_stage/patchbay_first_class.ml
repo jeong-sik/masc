@@ -967,6 +967,13 @@ let addon_output output_id =
 
 let addon_output_port name = Result.to_option (addon_output name)
 
+let addon_exact_errors = validate_plain_ident_err ~context:"addon exact output"
+
+let addon_exact_port name =
+  match addon_exact_errors name with
+  | [] -> Some (Out_addon_exact name)
+  | _ :: _ -> None
+
 let addon_action_errors = validate_plain_ident_err ~context:"addon action_id"
 
 let addon_action_ports name =
@@ -1457,8 +1464,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
             | Error (`Invalid errors) -> errors
             | Error (`Reserved detail) -> incompat j.owner detail
             | Ok _ -> [])
-        | Out_addon_exact output_id ->
-            validate_plain_ident_err ~context:"addon exact output" output_id
+        | Out_addon_exact output_id -> addon_exact_errors output_id
         | Out_addon_action_completed action_id -> addon_action_errors action_id
         | Out_turn_closed
         | Out_approval_requested

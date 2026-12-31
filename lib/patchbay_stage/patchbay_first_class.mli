@@ -295,6 +295,10 @@ val addon_output_port : string -> out_port option
 (** A package output before it has an installation address. An invalid
     identifier or a name reserved for another kind of port yields [None]. *)
 
+val addon_exact_port : string -> out_port option
+(** The port an exact output's requests leave from. An invalid identifier yields
+    [None]. *)
+
 val addon_action_ports : string -> (in_port * out_port) option
 (** The request and completion ports of a valid action name. Which of them
     a package offers depends on its action tool and webhook bindings. *)

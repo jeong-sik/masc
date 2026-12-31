@@ -98,7 +98,7 @@ describe('core/observer-topics SSOT contract', () => {
     }
   })
 
-  it('avoids over-broad aliases on installation_asks and runtime_resolved', () => {
+  it('avoids over-broad aliases on installation_asks, runtime_resolved, and keeper_queue', () => {
     const installAsks = observer.extractObserverTopics(
       observer.observerFrame('message', JSON.stringify(topicPayload('installation_asks'))),
     )
@@ -113,6 +113,19 @@ describe('core/observer-topics SSOT contract', () => {
     expect(runtimeResolved).toContain('runtime')
     expect(runtimeResolved).toContain('config')
     expect(runtimeResolved).not.toContain('provider_accounts')
+
+    const keeperQueue = observer.extractObserverTopics(
+      observer.observerFrame('message', JSON.stringify(topicPayload('keeper_queue'))),
+    )
+    expect(keeperQueue).toContain('keeper_queue')
+    expect(keeperQueue).toContain('cable_queue_membership')
+    expect(keeperQueue).not.toContain('schedules')
+
+    const scheduledAutomation = observer.extractObserverTopics(
+      observer.observerFrame('message', JSON.stringify(topicPayload('scheduled_automation'))),
+    )
+    expect(scheduledAutomation).toContain('scheduled_automation')
+    expect(scheduledAutomation).toContain('schedules')
   })
 
   it('ignores prototype keys in alias lookup', () => {

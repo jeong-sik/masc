@@ -260,7 +260,12 @@ export const SERVER_READ_CACHE_TOPICS: Readonly<Record<ServerRead, readonly stri
   verification_requests: ['verification', 'verification_requests'],
   harness_corrections: ['harness_corrections'],
   tasks: ['task', 'tasks'],
-  schedules: ['schedules'],
+  // Screens that follow per-Keeper queue holds subscribe via `noticeNamesFor(['schedules'])`
+  // (which matches both `scheduled_automation` and `keeper_queue` directly). Keeping
+  // `schedules` empty here ensures `keeper_queue` does not expand to `'schedules'` and
+  // starve/refire ⌘T `QueueContextOverlayBody` or `shell/notifications/install.ts`;
+  // `scheduled_automation` still aliases to `'schedules'` via `ATD_EXTRA_CACHE_ALIASES`.
+  schedules: [],
   pulse_keepers: ['pulse_keepers'],
   shell: ['shell'],
   runtime_resolved: ['runtime', 'config', 'runtime_resolved'],
@@ -298,6 +303,7 @@ export const SERVER_READ_CACHE_TOPICS: Readonly<Record<ServerRead, readonly stri
  * Every key MUST exist in `TOPIC_READS` or `DATASET_READS` (`observer-topics.test.ts`).
  */
 export const ATD_EXTRA_CACHE_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  scheduled_automation: ['schedules'],
   provider_standing: ['provider', 'quota', 'keeper', keeperRosterSources.listing],
   provider_usage: ['provider', 'quota'],
   lane_addons: ['lane_addon'],

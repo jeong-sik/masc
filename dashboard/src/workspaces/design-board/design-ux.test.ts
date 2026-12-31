@@ -405,7 +405,7 @@ describe('design-board UX interactions', () => {
     expect(seen).toEqual([['flour']])
   })
 
-  it('says when the chosen Keeper can give no opinion any more, and sends the request without one', async () => {
+  it.each([['paused', [{ name: 'flour', paused: true }]], ['gone', []]] as const)('says when the chosen Keeper is %s, until the person gives up on its opinion', async (_, now) => {
     const messages: Record<string, unknown>[] = []
     const keepers: { name: string; paused?: boolean }[] = [{ name: 'bakery' }, { name: 'flour' }]
     const { installation } = setupBoard([draftWithReader()], { keepers, onChat: body => messages.push(body) })
@@ -421,9 +421,11 @@ describe('design-board UX interactions', () => {
     expect(request.queryByRole('status')).toBeNull()
     expect(request.queryByRole('alert')).toBeNull()
 
-    keepers[1] = { name: 'flour', paused: true }
+    keepers.splice(1, 1, ...now)
     await act(async () => { await loadKeeperRosterSource('listing', 'manual') })
     expect(request.getByRole('alert').textContent).toContain('flour')
+    fireEvent.change(screen.getByLabelText('의견을 줄 Keeper'), { target: { value: '' } })
+    expect(request.queryByRole('alert')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '수정 요청 보내기' }))
 
     await screen.findByText(/서버가 접수했습니다/)

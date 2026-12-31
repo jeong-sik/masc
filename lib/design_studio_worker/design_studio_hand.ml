@@ -1,4 +1,5 @@
 module Address = Design_studio_address
+module Board = Design_studio_board
 module By_a_person = Design_studio_by_a_person
 module Bytes = Design_studio_bytes
 module Designs = Design_studio_designs
@@ -52,9 +53,11 @@ let message = function
   | Not_applied -> "이 요소에는 그 값을 넣을 수 없습니다. 다른 값으로 바꿔 주세요."
   | Nothing_new -> "바뀐 내용이 없습니다."
   | No_answer (Starting | Not_yet) -> "아직 그리고 있습니다. 잠시 뒤에 다시 시도해 주세요."
-  | No_answer (Another_build _) -> "masc가 새 판으로 바뀌었습니다. 서버를 다시 켠 뒤에 고칠 수 있습니다."
-  | No_answer (Not_here _ | Refused _ | Took_too_long _ | Broke_off _ | Maker_changed) ->
-    "지금은 고친 모습을 그리지 못합니다. 잠시 뒤에 다시 시도해 주세요."
+  | No_answer trouble ->
+    (match Kit.remedy trouble with
+     (* To try again changes nothing. *)
+     | The_operator -> "고친 모습을 그리지 못했습니다. " ^ Board.of_the_engine trouble
+     | Another_try | Another_text _ -> "지금은 고친 모습을 그리지 못합니다. 잠시 뒤에 다시 시도해 주세요.")
   | Records -> "저장된 기록을 읽거나 쓰지 못했습니다."
 
 (* -- What goes wrong. The person reads a sentence, and the log has the rest. -- *)

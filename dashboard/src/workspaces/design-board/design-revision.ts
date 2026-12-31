@@ -139,21 +139,22 @@ export function RevisionRequest({ board, design, draft, reference }: {
               </option>`)}
           </select>
         </label>
-        ${critics.length > 0 && html`
+        ${(critics.length > 0 || missed !== null) && html`
           <label title="고치기 전과 고친 뒤에 시안을 보고 의견을 남깁니다.">
             의견을 줄 Keeper
-            <select value=${critic ?? ''}
+            <select value=${critic ?? missed ?? ''}
               onChange=${({ currentTarget }: ChangeEvent<HTMLSelectElement>) => {
                 request.value = { ...state, critic: currentTarget.value === '' ? null : currentTarget.value }
               }}>
               <option value="">의견 없이</option>
+              ${missed !== null && !critics.some(({ name }) => name === missed) && html`<option value=${missed} disabled>${missed}</option>`}
               ${critics.map(({ name, paused }) => html`
                 <option key=${name} value=${name} disabled=${paused}>${paused ? `${name} · 일시정지` : name}</option>`)}
             </select>
           </label>`}
       </div>
       ${missed !== null && html`
-        <p role="alert">${missed}에게는 지금 의견을 부탁할 수 없습니다. 다른 Keeper를 고르거나 의견 없이 보내 주세요.</p>`}
+        <p role="alert">${missed}에게는 지금 의견을 부탁할 수 없습니다. 이대로 보내면 의견을 듣지 않고 고칩니다.</p>`}
       ${guest !== null && html`
         <p className="db-quiet" role="status">보내면 ${guest}도 이 디자인을 고칠 수 있습니다. 빼는 곳은 내력의 「고칠 수 있는 Keeper」입니다.</p>`}
       ${pins.map(pin => html`

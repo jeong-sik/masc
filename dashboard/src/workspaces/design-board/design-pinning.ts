@@ -103,11 +103,7 @@ export function usePinning(board: Board, lot: Lot, frame: string, stage: Stand['
     else before.current = undefined
     setAt(next)
   }, [remember])
-  const reveal = useCallback((target: HTMLElement | null) => {
-    const from = before.current
-    before.current = undefined
-    return revealAfterLayout(target, from)
-  }, [])
+  const reveal = useCallback((target: HTMLElement | null) => revealAfterLayout(target, before), [])
   useEffect(() => { void pins.send(design) }, [pins, design])
   const left = pins.of(design)
   const words = lot.unanswered ? left.filter(({ by }) => by === undefined) : left
@@ -422,7 +418,7 @@ function NewWord({ pinning, inspection, arrangement, tap, cancelPending, hearer,
     </div>`
 }
 
-function LeftWord({ pinning: { board, design, tool, takeBack: onTakeBack, send: onSend }, word, inspection, onClose }: {
+function LeftWord({ pinning: { board, design, tool, reveal, takeBack: onTakeBack, send: onSend }, word, inspection, onClose }: {
   pinning: Pinning; word: Left; inspection: Inspection; onClose: () => void
 }) {
   const { say, by, way } = word
@@ -455,7 +451,7 @@ function LeftWord({ pinning: { board, design, tool, takeBack: onTakeBack, send: 
   }, [])
   // This takes its room from the page, and more of it once the element is known. The word at its place stays in sight.
   const isMeasured = inspection?.kind === 'found'
-  useEffect(() => revealAfterLayout(pointedPin()), [isMeasured])
+  useEffect(() => reveal(pointedPin()), [isMeasured, reveal])
   const takeBack = async () => {
     setLeaving(true)
     setStayed(await onTakeBack(word))

@@ -55,19 +55,22 @@ interface Grip {
 export type Reveal = (target: HTMLElement | null) => (() => void) | undefined
 
 /** Opening the editor resizes the stage. Keep keyboard focus immediate, and
- *  let the browser finish that layout before bringing the target into view. */
-export function revealAfterLayout(target: HTMLElement | null, from?: Point) {
+ *  let the browser finish that layout before bringing the target into view.
+ *  `stood` is where the stage was left. From there only the person scrolls. */
+export function revealAfterLayout(target: HTMLElement | null, stood: { current: Point | undefined } = { current: undefined }) {
   if (!target) return
   const focused = target.ownerDocument.activeElement
   const stage = target.closest('.db-stage')
+  const here = (): Point => ({ x: stage?.scrollLeft ?? 0, y: stage?.scrollTop ?? 0 })
   // The last edge-scroll event may arrive after the drop. Only the
   // difference from where the stage was at release is a new scroll.
-  const top = from?.y ?? stage?.scrollTop, left = from?.x ?? stage?.scrollLeft
+  const from = stood.current ??= here()
   const observer = new ResizeObserver(() => {
     stop()
-    if (target.isConnected && target.ownerDocument.activeElement === focused
-      && stage?.scrollTop === top && stage?.scrollLeft === left) {
+    const now = here()
+    if (target.isConnected && target.ownerDocument.activeElement === focused && now.x === from.x && now.y === from.y) {
       target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      stood.current = here()
     }
   })
   // A new drag or scroll takes precedence even if the pin still has focus.

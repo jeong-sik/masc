@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# Only this opt-in job on a disposable hosted runner prepares KVM and a test TAP.
+# Only a disposable hosted runner prepares KVM and a test TAP (firecracker.yml).
 set -euo pipefail
-if [[ "${RUNNER_ENVIRONMENT:-}" != github-hosted || "${GITHUB_EVENT_NAME:-}" != workflow_dispatch ||
-      "$(uname -sm)" != 'Linux x86_64' ]]; then
-    echo 'expected a manual dispatch on a GitHub-hosted x86_64 Linux runner' >&2
+if [[ "${RUNNER_ENVIRONMENT:-}" != github-hosted || "$(uname -sm)" != 'Linux x86_64' ]]; then
+    echo 'expected a GitHub-hosted x86_64 Linux runner' >&2
     exit 2
 fi
 if [[ ! -c /dev/kvm ]]; then

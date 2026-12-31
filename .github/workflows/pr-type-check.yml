@@ -221,6 +221,7 @@ jobs:
             (steps.share.outcome != 'success' || steps.share.outputs.alphatex_elsewhere != 'true') }}
       alphatex_native: ${{ steps.filter.outputs.alphatex_native }}
       design_engine: ${{ steps.filter.outputs.design_engine }}
+      firecracker: ${{ steps.filter.outputs.firecracker }}
       design_engine_elsewhere: ${{ steps.share.outcome == 'success' && steps.share.outputs.design_engine_elsewhere == 'true' }}
       binary_free: >-
         ${{ steps.filter.outputs.binary_free == 'true' &&
@@ -311,6 +312,8 @@ jobs:
             echo "alphatex_native=false" >> "$GITHUB_OUTPUT"
             # Design Studio engine has its own manual dispatch input in pr-check.yml.
             echo "design_engine=false" >> "$GITHUB_OUTPUT"
+            # firecracker.yml has its own manual dispatch.
+            echo "firecracker=false" >> "$GITHUB_OUTPUT"
             echo "binary_free=false" >> "$GITHUB_OUTPUT"
             echo "suite_since=" >> "$GITHUB_OUTPUT"
             case "${DISPATCH_DASHBOARD_SINCE:-}" in
@@ -384,6 +387,7 @@ jobs:
               "alphatex=\(.alphatex|flag)",
               "alphatex_native=\(.alphatex_native|flag)",
               "design_engine=\(.design_engine|flag)",
+              "firecracker=\(.firecracker|flag)",
               "binary_free=\(.binary_free|flag)",
               "dashboard_since=\(.dashboard_since|base)",
               "suite_since=\(.suite_since|base)"
@@ -700,6 +704,11 @@ jobs:
     uses: ./.github/workflows/alphatex-native.yml
     with:
       native: ${{ needs.changes.outputs.alphatex_native == 'true' }}
+
+  firecracker:
+    needs: changes
+    if: needs.changes.outputs.opening_run == '' && needs.changes.outputs.firecracker == 'true'
+    uses: ./.github/workflows/firecracker.yml
 
   binary-free:
     needs: changes

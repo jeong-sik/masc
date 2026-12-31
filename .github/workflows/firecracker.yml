@@ -1,0 +1,84 @@
+name: Firecracker
+
+# Boots a disposable Firecracker guest on KVM and runs Keeper commands, file
+# I/O, a restart and the `policy` network in it, and tries the launcher's
+# failure paths. The server and the launcher it starts agree on names and
+# arguments that no compiler sees: #65159 renamed the proxy socket on the
+# server's side only, passed every check of its pull request, and no `policy`
+# guest booted until #65293. In the 14 boots started by hand on 2026-12-30 and
+# 2026-12-31, seven failed.
+#
+# A pull request runs this when it changes one of the two sides
+# (scripts/ci/pr_source_changes.py), 108 of the 4,723 merged in the two weeks
+# before. main runs it once a day for what that list leaves out
+# (main-scheduled-checks.yml).
+on:
+  workflow_dispatch: {}
+  workflow_call: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  # Cancelling a caller on the same head can cancel required PR checks.
+  # Only independent manual runs can replace one another.
+  group: firecracker-${{ github.event_name == 'workflow_dispatch' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+
+jobs:
+  boot:
+    name: Boot a guest and run a Keeper in it
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ocaml-toolchain
+      - uses: ./.github/actions/pin-ocaml-deps
+      - uses: ./.github/actions/install-ocaml-deps
+        with:
+          install-flags: --with-test
+          os-packages: jq ripgrep acl
+
+      # The entry main-minimal-build.yml saves holds the server's objects.
+      # Restore only: pr-type-check.yml says why a pull request saves none.
+      - name: Dune build cache location
+        id: dune-cache
+        run: |
+          echo "DUNE_CACHE=enabled" >> "$GITHUB_ENV"
+          echo "DUNE_CACHE_ROOT=$RUNNER_TEMP/masc-dune-cache" >> "$GITHUB_ENV"
+          echo "prefix=main-dune-v2-${ImageOS}-${ImageVersion}" >> "$GITHUB_OUTPUT"
+      - name: Reuse Dune build artifacts from main
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/masc-dune-cache
+          key: ${{ steps.dune-cache.outputs.prefix }}-${{ github.event.pull_request.base.sha || github.sha }}
+          restore-keys: |
+            ${{ steps.dune-cache.outputs.prefix }}-
+
+      - name: Boot Firecracker and verify Keeper execution, file I/O and restart
+        timeout-minutes: 30
+        run: bash scripts/firecracker/ci-smoke.sh
+
+  launcher:
+    name: Check the launcher and its failure paths
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the Python tests of the launcher and the Mac worker
+        run: python3 -m unittest discover -s scripts/tests -p 'test_firecracker*.py' -v
+      - name: Check their types
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/fc-tools"
+          "$RUNNER_TEMP/fc-tools/bin/pip" install --disable-pip-version-check ruff==0.14.8 pyright==1.1.407
+          "$RUNNER_TEMP/fc-tools/bin/ruff" check tools/firecracker scripts/tests/test_firecracker_*.py
+          "$RUNNER_TEMP/fc-tools/bin/pyright" --pythonplatform Linux --pythonversion 3.11 \
+            tools/firecracker scripts/tests/test_firecracker_*.py

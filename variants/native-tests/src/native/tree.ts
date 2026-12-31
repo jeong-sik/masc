@@ -262,7 +262,7 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [], uses 
     if (drawing !== undefined && still !== undefined) { missAt(box)(`a drawing with a ${/<(mask|pattern|marker)\b/.exec(drawing)?.[1] ?? 'filter'}`, 'It is a picture here, since not every toolkit draws all of that.', 'approximated'); return { is: 'picture', picture: pictureAt(still, 'drawing'), fit: lyingAsPicture(drawing) } }
     if (drawing !== undefined) return { is: 'drawing', svg: drawing }
     if (tag === 'img') return { is: 'picture', picture: pictureAt(attributes['src'] ?? ''), fit: fitOf(style['object-fit']) }
-    if (tag === 'input' && /^(submit|button|reset)$/.test(attributes['type'] ?? '')) return { ...wordsFrom([{ text: attributes['value'] ?? '', type: typeOf(style, undefined) }], box, 1, inside.w), down: 'center' } as Inner
+    if (tag === 'input' && /^(submit|button|reset)$/.test(attributes['type'] ?? '')) return { ...wordsFrom([{ text: attributes['value'] ?? '', type: typeOf(style, box.tall) }], box, 1, inside.w), down: 'center' } as Inner
     // The styles of the page have another look for one of these that is ticked.
     if (tag === 'input' && attributes['appearance'] === 'none' && /^(checkbox|radio)$/.test(attributes['type'] ?? '')) { missAt(box)('a box to tick that the page draws itself', 'It looks as it did in this drawing, and nothing changes when it is pressed.', 'approximated'); return EMPTY }
     if (isField(box)) return fieldOf(box, missAt(box))
@@ -290,9 +290,7 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [], uses 
     const came = (side: Size, px: number): Size => (inner.is === 'field' && inner.kind === 'range' && side.is === 'hug' ? { is: 'fixed', px } : side)
     // A field for many lines is as high as its rows say, and grows with what somebody writes in it. One that fills a higher row has that height from there.
     const least = inner.is === 'field' && inner.kind === 'long text' && placed.height.is !== 'fixed' ? { ...placed.least, height: placed.height.is === 'hug' ? area.h : Math.max(placed.least.height ?? 0, tenth(Math.min(area.h, rowsHigh(box)))) } : placed.least
-    // Nobody can ask a browser for the line that the words of a list stand in. It is all that is left inside of one that is as high as they are.
-    const { top, bottom } = placed.pad, held: Inner = inner.is === 'field' && inner.kind === 'choice' && placed.height.is === 'hug' && area.h > (placed.least.height ?? 0) ? { ...inner, type: { ...inner.type, lead: tenth(area.h - top - bottom) } } : inner
-    return { ...placed, width: came(placed.width, area.w), height: came(placed.height, area.h), least, over: [...hung.over, ...(arrow ? [arrow] : []), ...(ring && !placed.look.cuts ? [ring] : [])], under: [...placed.under, ...hung.under], ...held }
+    return { ...placed, width: came(placed.width, area.w), height: came(placed.height, area.h), least, over: [...hung.over, ...(arrow ? [arrow] : []), ...(ring && !placed.look.cuts ? [ring] : [])], under: [...placed.under, ...hung.under], ...inner }
   }
 
   const [first] = root.kids, body = first && !isWords(first) ? first : root, top = nodeOf(body, FLOW), WHITE: Hex = '#ffffff'

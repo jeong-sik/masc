@@ -1,8 +1,8 @@
 // What a browser knows of a control and shows nobody: what is in it now, what else
 // a list offers, the name that a label gives it, which others go off when it goes
-// on, whether anybody can use it, the colour of the words in an empty field, and the
-// parts of a progress bar. Runs inside the laid-out page, so it holds everything it
-// uses.
+// on, whether anybody can use it, how high a line in it is, the colour of the words
+// in an empty field, and the parts of a progress bar. Runs inside the laid-out page,
+// so it holds everything it uses.
 import type { Area, LayoutBox, Style } from './layout.ts'
 
 /** What is in a control now, where its attributes say what it began with, and what an element is called by others: by those that it names, or by the label around it or for it. `MARK` is the attribute that holds the mark of an element. */
@@ -58,6 +58,17 @@ export function asWorn<T>(e: HTMLElement, css: string, sets: readonly Sets[], re
   if (before === null) e.removeAttribute('style'); else e.setAttribute('style', before)
   return is
 }
+
+/** How high a line of the words in a control is, where no style says it. That hangs on the fonts that draw them, and nobody can ask for it. So the control is as high as it makes itself for as long as it is read, with nothing around its words. */
+export function lineOf(e: Element): number | undefined {
+  const isList = e instanceof HTMLSelectElement && !e.multiple && e.size <= 1, isWritten = e instanceof HTMLTextAreaElement || (e instanceof HTMLInputElement && !/^(checkbox|radio|range|color|file|image|hidden)$/.test(e.type))
+  if (!(isList || isWritten) || getComputedStyle(e).lineHeight !== 'normal') return undefined
+  // A list that a browser draws keeps 1 px free above its words and below them, whatever the styles say.
+  const rows = e instanceof HTMLTextAreaElement ? e.rows : 1, room = isList && getComputedStyle(e).appearance !== 'none' ? 2 : 0
+  const high = asWorn(e, `${e.getAttribute('style') ?? ''}; height: max-content !important; min-height: 0 !important; max-height: none !important; flex: none !important; field-sizing: fixed !important; padding: 0 !important; border: 0 !important`, [], () => (e.getBoundingClientRect().height - room) / rows)
+  return high > 0 ? high : undefined
+}
+lineOf.uses = [asWorn]
 
 /** The colour of the words that show in an empty field. `sets` is what the page has for them. */
 export function hintOf(e: HTMLElement, sets: readonly Sets[], hex: (css: string) => string): string {

@@ -22,9 +22,9 @@ const BLUE = '#0075ff'
 /** How many lines a browser keeps free in a field for many, where its page does not say so. */
 const ROWS = 2
 /** How high a field for many lines is before anybody writes in it. A toolkit makes one as high as what stands in it. */
-export function rowsHigh({ attributes, style }: Pick<LayoutBox, 'attributes' | 'style'>): number {
+export function rowsHigh({ attributes, style, tall }: Pick<LayoutBox, 'attributes' | 'style' | 'tall'>): number {
   const { top, bottom } = padOf(style), asked = Math.floor(numberIn(attributes['rows'], ROWS))
-  return typeOf(style, undefined).lead * (asked > 0 ? asked : ROWS) + top + bottom
+  return typeOf(style, tall).lead * (asked > 0 ? asked : ROWS) + top + bottom
 }
 
 /** A browser draws a list itself, unless the page says that it has no look. It keeps so much more free in it, with its arrow in the room at the right. */
@@ -45,9 +45,9 @@ export function arrowOf(box: LayoutBox): Free | undefined {
 }
 
 export const isField = ({ tag }: Pick<LayoutBox, 'tag'>): boolean => /^(input|select|textarea)$/.test(tag)
-export function fieldOf({ tag, attributes, style, offers }: LayoutBox, miss: Miss): Omit<Field, keyof Placed> {
+export function fieldOf({ tag, attributes, style, offers, tall }: LayoutBox, miss: Miss): Omit<Field, keyof Placed> {
   const { min, max, step, value = '', placeholder = '' } = attributes, kind: FieldKind = tag === 'textarea' ? 'long text' : tag === 'select' ? (offers ? 'choice' : 'other') : KINDS[attributes['type'] ?? 'text'] ?? 'text', from = numberIn(min, FROM), to = numberIn(max, TO)
   if (kind === 'range' && step !== undefined && step !== 'any') miss('the steps of a slider', `On the page it moves by ${step} at a time, and here it stops anywhere.`, 'approximated')
-  const among = kind === 'one of' ? attributes['among'] : undefined, type = typeOf(style, undefined), accent = kind === 'check' || kind === 'one of' ? colourOf(attributes['accent-color']) : kind === 'range' ? colourOf(attributes['accent-color']) ?? BLUE : undefined
+  const among = kind === 'one of' ? attributes['among'] : undefined, type = typeOf(style, tall), accent = kind === 'check' || kind === 'one of' ? colourOf(attributes['accent-color']) : kind === 'range' ? colourOf(attributes['accent-color']) ?? BLUE : undefined
   return { is: 'field', kind, type, value, hint: placeholder, hintInk: colourOf(attributes['placeholder-color']) ?? type.ink, on: attributes['checked'] !== undefined, ...(among === undefined ? {} : { among }), ...(kind === 'range' && to > from ? { ends: [from, to] as const } : {}), ...(accent ? { accent } : {}), ...(offers ? { offers: offers.map(text => ({ text })) } : {}) }
 }

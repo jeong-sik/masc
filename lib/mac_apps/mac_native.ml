@@ -12,7 +12,8 @@ external screen : unit -> screen = "masc_mac_screen"
 external displays : unit -> frame array = "masc_mac_displays"
 external windows : bool -> window array = "masc_mac_windows"
 external numbered : int -> window option = "masc_mac_numbered"
-external is_anywhere : int -> bool = "masc_mac_is_anywhere"
+external spaces_of : int -> int array option = "masc_mac_spaces_of"
+external spaces_shown : unit -> int array = "masc_mac_spaces_shown"
 external app_in_front : unit -> int = "masc_mac_app_in_front"
 external untouched_for : unit -> float = "masc_mac_untouched_for"
 external program : int -> program option = "masc_mac_program"
@@ -77,6 +78,8 @@ let start () = start longest_answer
 
 let displays () = Array.to_list (displays ())
 let windows ~on_screen_only = Array.to_list (windows on_screen_only)
+let spaces_of number = Option.map Array.to_list (spaces_of number)
+let spaces_shown () = Array.to_list (spaces_shown ())
 let launch ~app ~file = launch app file
 
 let said = function 0 -> None | number -> Some number

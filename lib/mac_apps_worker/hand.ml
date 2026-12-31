@@ -105,6 +105,8 @@ module Make (Mac : S) = struct
       comes caret || is_only_chosen caret
       || (Aim_of.try_to_write caret.Aim_of.field "AXFocused" (Flag true); comes caret) in
     run.missing := Option.bind caret (fun caret -> if has_it caret then None else Some caret);
+    if Option.is_none !(run.missing) then
+      Option.iter (fun { Aim_of.field; before = _ } -> run.pressed := Some field) caret;
     if Option.is_some !(run.missing) && Option.is_some (Aim_of.focused run) then
       { done_ with Aim.said = done_.said ^ ", and the caret is not in it" }
     else done_

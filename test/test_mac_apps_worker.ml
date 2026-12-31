@@ -244,11 +244,42 @@ let windows_have_the_numbers_that_the_tools_take () =
   let _, window, _, _ = drawn (List.hd (S.call "mac_look" [ "app", `String "notes" ]).pictures) in
   check int "an app stands for the window that it has in front" 1 window
 
+(* macOS does not list its window there. *)
+let an_app_that_fills_the_screen_is_used_from_another_one () =
+  let module S = Scene () in
+  let (_ : element) = S.Mac.window S.mail ~number:200 ~title:"Inbox" S.frame [ S.button "Reply" (at 110. 210. 60. 24.) ] in
+  S.Mac.goes_to_another_space 200;
+  let told = S.look 200 in
+  went_well (S.run ~window:(Some 200) [ click [ on (number_of told "button \"Reply\"") ] ]);
+  check (list string) "it is pressed where it is" [ "Reply" ] !S.pressed
+
+(* macOS lists one window of an app there: the one that the app works in. *)
+let each_window_in_another_space_has_its_turn () =
+  List.iter (fun elsewhere ->
+      let module S = Scene () in
+      let archive = S.button "Archive" (at 110. 210. 60. 24.) in
+      let (_ : element) = S.Mac.window S.mail ~number:200 ~title:"Inbox" S.frame [ archive ] in
+      let (_ : element) = S.Mac.window S.mail ~number:201 ~title:"Drafts" { S.frame with left = 1_000. } [] in
+      List.iter S.Mac.goes_to_another_space elsewhere;
+      went_well (S.run ~window:(Some 200) [ wait 1 ]);
+      check bool "a run in it is enough for its elements" true (tells (S.look 200) "button \"Archive\"");
+      let click_in front number =
+        let ran = S.run ~front ~window:(Some number) [ click (there (10., 10.)) ] in
+        went_well ran;
+        check bool "that is in no doubt" true (member "doubt" (List.hd (rows "completed" ran)) = `Null);
+        check int "the person has their app" 7 !S.Mac.front in
+      List.iter (click_in false) [ 201; 200; 201 ];
+      List.iter (click_in true) [ 200; 201; 200 ];
+      let down (_, motion, on_screen, _, _, _) = if motion = Down Left then Some on_screen.x else None in
+      check (list (Alcotest.float 0.)) "each click comes to its window" [ 1_010.; 110.; 1_010.; 110.; 1_010.; 110. ]
+        (List.filter_map down (S.pointer ())))
+    [ [ 200; 201 ]; [ 200 ] ]
+
 (* One that is built with Electron begins to tell of its page two seconds after it was asked to for the last time.
    Chrome goes by what a screen reader does, and says all the same that it has no such thing. Both are busy when they
    are asked first. *)
 let an_app_made_of_web_pages_tells_of_them () =
-  List.iter (fun (question, answer) ->
+  List.iter (fun (question, answer, is_here) ->
       let module S = Scene () in
       let chat = S.Mac.new_app ~pid:30 "Chat" in
       let tabs = element "AXGroup" [ "ChromeAXNodeId", Text "1" ] in
@@ -256,6 +287,7 @@ let an_app_made_of_web_pages_tells_of_them () =
       let page = element "AXWebArea" (("AXTitle", Text "Chat") :: at 1_000. 200. 800. 600.) in
       add page (S.button "Send" (at 1_300. 210. 60. 20.));
       chat.itself.takes <- [ question ];
+      if not is_here then S.Mac.goes_to_another_space 3;
       let asked = ref 0 in
       S.Mac.on_write := (fun _ _ ->
           incr asked;
@@ -269,7 +301,8 @@ let an_app_made_of_web_pages_tells_of_them () =
       let told = S.look 3 in
       went_well (S.run ~window:(Some 3) [ click [ on (number_of told "button \"Send\"") ] ]);
       check (list string) "what is in the page can be used" [ "Send" ] !S.pressed)
-    [ "AXManualAccessibility", Ok (); "AXEnhancedUserInterface", Error Not_offered ]
+    [ "AXManualAccessibility", Ok (), true; "AXEnhancedUserInterface", Error Not_offered, true;
+      "AXEnhancedUserInterface", Error Not_offered, false ]
 
 (* A thread that comes here first stands still until it may go on. *)
 type gate = { stand : unit -> unit; until_somebody_stands : unit -> unit; go_on : unit -> unit }
@@ -339,6 +372,39 @@ let an_app_in_the_back_does_what_it_does_in_front () =
   S.notes.active <- false;
   let ran = S.run [ click (there (10., 10.)) ] in
   check bool "one that minds nothing of it is in doubt" true (member "doubt" (List.hd (rows "completed" ran)) <> `Null)
+
+(* What is in the Dock or hidden cannot have the keyboard. *)
+let an_app_in_another_space_does_what_it_does_in_front () =
+  List.iter (fun (where, goes_there, pressed) ->
+      let module S = Scene () in
+      let share = S.button "Share" (at 110. 210. 60. 24.) in
+      share.does <- [ "AXPress", (fun () -> if S.mail.active && S.mail.key then S.note "Share" () else Ok ()) ];
+      let window = S.Mac.window S.mail ~number:200 ~title:"Inbox" S.frame [ share ] in
+      S.Mac.goes_to_another_space 200;
+      goes_there S.mail.itself window;
+      went_well (S.run ~window:(Some 200) [ click [ on (number_of (S.look 200) "button \"Share\"") ] ]);
+      check (list string) where pressed !S.pressed;
+      check int "what is in front stays there" 7 !S.Mac.front)
+    [ "in a space of its own", (fun _ _ -> ()), [ "Share" ];
+      "in the Dock", (fun _ window -> set window "AXMinimized" (Flag true)), [];
+      "with its app hidden", (fun app _ -> set app "AXHidden" (Flag true)), [] ]
+
+(* The app says that it uses the window there, and nothing of the popover. *)
+let a_popover_in_another_space_is_pressed () =
+  let module S = Scene () in
+  let inbox = S.Mac.window S.mail ~number:200 ~title:"Inbox" S.frame [] in
+  let later = S.button "Later" (at 310. 310. 60. 20.) in
+  add inbox (S.Mac.window S.mail ~number:201 ~listed:false { left = 300.; top = 300.; wide = 150.; high = 90. } [ later ]);
+  List.iter S.Mac.goes_to_another_space [ 200; 201 ];
+  let told = S.look 200 in
+  let ran = S.run ~window:(Some 200) [ click [ on (number_of told "button \"Later\"") ] ] in
+  went_well ran;
+  check (list string) "its button does its work" [ "Later" ] !S.pressed;
+  check bool "and that is in no doubt" true (member "doubt" (List.hd (rows "completed" ran)) = `Null);
+  went_well (S.run ~window:(Some 200) [ click (there (place_of told "button \"Later\"")) ]);
+  let popover = In_the_back { pid = S.mail.pid; window = 201 } in
+  check (list bool) "a press at its place goes to the popover, and not below it" [ true; true ]
+    (List.map (fun (towards, _, _, _, _, _) -> towards = popover) (S.pointer ()))
 
 let an_app_is_in_the_back_again_after_a_while () =
   let module S = Scene () in
@@ -419,6 +485,21 @@ let an_app_that_a_run_starts_goes_back () =
       if has_a_window then went_well ran else stops_at 0 ran;
       check int "the person has their app again" 7 !S.Mac.front) [ true; false ]
 
+(* macOS can take somebody to the space of the app before there is a window in it. *)
+let an_app_that_comes_up_before_its_window_goes_back_at_once () =
+  let module S = Scene () in
+  let back = ref infinity in
+  S.Mac.on_sleep := S.Mac.by_hand;
+  S.Mac.on_front := (fun pid -> if pid = S.terminal.pid then back := !S.Mac.time);
+  S.Mac.on_disk := [ { shown_as = "Mail"; file_name = "Mail"; path = "/Applications/Mail.app" } ];
+  S.Mac.starts := (fun _ _ ->
+      S.Mac.bring_up S.mail.pid;
+      S.Mac.after 1. S.open_mail;
+      S.mail.pid);
+  went_well (S.run ~window:None [ step "open" [ "app", `String "Mail" ] ]);
+  check int "the person has their app again" 7 !S.Mac.front;
+  check bool "before the window is there" true (!back < 1.)
+
 (* A system can put a window of an app in the back over the one that somebody works in. *)
 let whoever_works_in_front_has_their_window_on_top_again () =
   let module S = Scene () in
@@ -430,11 +511,9 @@ let whoever_works_in_front_has_their_window_on_top_again () =
   let number = number_of (S.look 1) "button \"New\"" in
   S.new_note.does <- [ "AXPress", (fun () -> S.Mac.after 0.1 (fun () -> come_up 1); Ok ()) ];
   let press () = went_well (S.run [ click [ on number ] ]) in
-  let theirs = snd (S.Mac.with_number 70) in
-  theirs.does <- [ "AXRaise", (fun () -> come_up 70; Ok ()) ];
   press ();
   check int "it comes up again" 70 (on_top ());
-  theirs.does <- [];
+  (snd (S.Mac.with_number 70)).does <- [ "AXRaise", (fun () -> Error Not_offered) ];
   press ();
   check int "with its app, if it does not by itself" 70 (on_top ());
   come_up 1;
@@ -448,6 +527,77 @@ let somebody_in_the_same_app_has_the_keyboard_again () =
   went_well (S.run [ click (there (10., 10.)) ]);
   check int "the press has reached the window" 2 (List.length (S.pointer ()));
   check (option int) "and theirs has the keyboard afterwards" (Some 2) S.notes.main
+
+let somebody_in_the_same_app_has_their_window_in_front_again () =
+  List.iter (fun is_elsewhere ->
+      let module S = Scene () in
+      let (_ : element) = S.Mac.window S.notes ~number:2 ~title:"Recipes" { S.frame with left = 1_000. } [] in
+      S.Mac.bring_up 10;
+      if is_elsewhere then S.Mac.goes_to_another_space 1;
+      went_well (S.run ~front:true [ click (there (10., 10.)) ]);
+      check bool "the press has reached the window" true
+        (List.exists (fun (_, motion, on_screen, _, _, _) -> motion = Down Left && on_screen.x = 110.) (S.pointer ()));
+      check (option int) "and theirs has the keyboard afterwards" (Some 2) S.notes.main;
+      check bool "in its space" true (fst (S.Mac.with_number 2)).on_screen) [ false; true ]
+
+(* macOS stays in the space that it is in when the app that comes to the front has a window there, too. *)
+let somebody_with_a_window_in_each_space_has_the_same_one_again () =
+  List.iter (fun front ->
+      let module S = Scene () in
+      S.open_mail ();
+      let (_ : element) = S.Mac.window S.terminal ~number:71 ~title:"logs" { S.frame with left = 1_000. } [] in
+      S.terminal.main <- Some 70;
+      List.iter S.Mac.goes_to_another_space [ 71; 200 ];
+      if front then went_well (S.run ~front ~window:(Some 200) [ click (there (10., 10.)) ])
+      else begin
+        let number = number_of (S.look 1) "button \"New\"" in
+        S.new_note.does <- [ "AXPress", (fun () -> S.Mac.after 0.1 (fun () -> S.Mac.bring_up S.mail.pid); Ok ()) ];
+        went_well (S.run [ click [ on number ] ])
+      end;
+      check int "the person has their app again" 7 !S.Mac.front;
+      check (option int) "the keyboard is in their window" (Some 70) S.terminal.main;
+      check bool "and its space shows" true (fst (S.Mac.with_number 70)).on_screen;
+      let is_for_them (towards, _, _, _, _, _) = match towards with
+        | In_the_back { pid; window = _ } -> pid = S.terminal.pid
+        | In_front -> false in
+      check bool "without a press in it" false (List.exists is_for_them (S.pointer ()))) [ true; false ]
+
+(* Finder is in front of the bare desktop, and the window that it works in can be in another space. *)
+let somebody_at_the_bare_desktop_stays_there () =
+  let module S = Scene () in
+  let (_ : element) = S.Mac.window S.terminal ~number:71 ~layer:(-1) ~listed:false S.frame [] in
+  S.terminal.main <- Some 70;
+  S.Mac.goes_to_another_space 70;
+  went_well (S.run ~front:true [ click (there (10., 10.)) ]);
+  check int "the person has their app again" 7 !S.Mac.front;
+  check bool "and no other space comes" true (fst (S.Mac.with_number 71)).on_screen
+
+let what_a_run_puts_into_the_dock_stays_there () =
+  let module S = Scene () in
+  S.Mac.bring_up 10;
+  S.window.takes <- "AXMinimized" :: S.window.takes;
+  S.Mac.on_press := (fun _ ->
+      set S.window "AXMinimized" (Flag true);
+      S.Mac.change 1 (fun window -> { window with on_screen = false }));
+  went_well (S.run ~front:true [ click (there (10., 10.)) ]);
+  check bool "also when somebody was in this window" true (get S.window "AXMinimized" = Flag true)
+
+(* They work on one display. On the other one the run takes them to another space, or puts its window over theirs. *)
+let each_display_shows_again_what_it_did () =
+  List.iter (fun is_elsewhere ->
+      let module S = Scene () in
+      S.Mac.edge := { x = 2_000.; y = 2_000. };
+      S.Mac.second_display := Some { left = 2_000.; top = 0.; wide = 2_000.; high = 2_000. };
+      let (_ : element) = S.Mac.window S.terminal ~number:71 ~title:"logs" { S.frame with left = 2_100. } [] in
+      S.Mac.close 70;
+      S.open_mail ();
+      if is_elsewhere then S.Mac.goes_to_another_space 200;
+      went_well (S.run ~front:true ~window:(Some 200) [ click (there (10., 10.)) ]);
+      let of_others = List.filter (fun (window : window) -> window.pid <> 7) (S.Mac.windows ~on_screen_only:true) in
+      check int "the same window is on top" 1 (List.hd of_others).number;
+      check int "the person has their app again" 7 !S.Mac.front;
+      check (option int) "and their window" (Some 71) S.terminal.main;
+      check bool "and their cursor" true (!S.Mac.pointer = still)) [ true; false ]
 
 let what_only_rests_on_a_thing_needs_the_front () =
   let module S = Scene () in
@@ -609,6 +759,30 @@ let a_popover_is_in_the_way_only_in_front () =
     (List.map (fun (towards, _, _, _, _, _) -> towards = In_the_back { pid = 10; window = 1 }) ways);
   stops_at 0 (S.run ~front:true [ click [ on number ] ]);
   check int "and nothing gets the other one" (List.length ways) (List.length (S.pointer ()))
+
+(* macOS asks no app about a window in another space, and the elements in it do not say which of two is on top. *)
+let of_two_things_in_one_place_only_front_presses_one () =
+  List.iter (fun (role, has, does) ->
+      let module S = Scene () in
+      let below = element role (has @ at 150. 240. 40. 40.) ~does:(List.map (fun action -> action, S.note "below") does) in
+      let save = S.button ~by_app:false "Save" (at 120. 250. 100. 20.) in
+      let link = S.button ~by_app:false "Link" (at 300. 250. 60. 20.) in
+      let (_ : element) = S.Mac.window S.mail ~number:200 ~title:"Inbox" S.frame [ below; save; link ] in
+      S.Mac.goes_to_another_space 200;
+      let told = S.look 200 in
+      let twice ?front called =
+        S.run ?front ~window:(Some 200) [ click [ on (number_of told called) ] ~more:[ "count", `Int 2 ] ] in
+      let are_pressed label places =
+        check bool label true
+          (List.for_all (fun (_, _, on_screen, _, _, _) -> List.mem on_screen places) (S.pointer ())
+           && List.for_all (fun place -> List.exists (fun (_, _, it, _, _, _) -> it = place) (S.pointer ())) places) in
+      stops_at 0 (twice "button \"Save\"");
+      S.nothing_is_sent ();
+      went_well (twice "button \"Link\"");
+      are_pressed "what has its place for itself is pressed there" [ { x = 330.; y = 260. } ];
+      went_well (twice ~front:true "button \"Save\"");
+      are_pressed "and the upper one of the two in front" [ { x = 330.; y = 260. }; { x = 170.; y = 260. } ])
+    [ "AXButton", [ "AXTitle", Text "Delete" ], []; "AXGroup", [], [ "AXPress" ] ]
 
 (* What a list says is "Delete", a text without a name, a box with a mark: the same words for another thing. *)
 let what_stands_for_another_thing_by_now_is_not_pressed () =
@@ -1258,7 +1432,7 @@ module Page () = struct
         if name = "AXFocused" then begin
           set draft name value;
           Mac.caret_stays := true;
-          Mac.after 0.4 (fun () -> Mac.caret_stays := false; telling () ())
+          Mac.after 0.25 (fun () -> Mac.caret_stays := false; Mac.after 0.15 (telling ()))
         end;
         keeps name value)
 
@@ -1266,6 +1440,11 @@ module Page () = struct
   let run ?front steps = run ?front ~window:(Some 3) steps
   let draft_in told = on (number_of told "text area \"Draft\"")
   let fill now = run [ step "fill" [ draft_in (look ()); "text", `String now ] ]
+
+  let with_so_many_seconds seconds =
+    let worker = start ~limits:{ limits with longest_run = seconds } () in
+    let use tool more = call ~worker tool (("window", `Int 3) :: more) in
+    draft_in (use "mac_look" []), fun steps -> use "mac_run" [ "steps", `List steps ]
 end
 
 let doubts answer = List.map (fun row -> member "doubt" row <> `Null) (rows "completed" answer)
@@ -1337,6 +1516,40 @@ let lines_are_typed_beside_what_is_there () =
   P.Mac.sleep 1.;
   check string "the lines stand before the rest" (text ^ " and bread") !P.heard
 
+(* A page at rest can take long to say that. *)
+let lines_go_to_the_field_that_was_pressed_when_nobody_says_where_the_caret_is () =
+  let module P = Page () in
+  P.has ~rich:false "";
+  P.Mac.names_the_caret := false;
+  let ran = P.run [ click [ P.draft_in (P.look ()) ]; write "Rye\nOat" ] in
+  went_well ran;
+  check bool "the answer says that nobody knows" true (last (doubts ran));
+  P.Mac.sleep 1.;
+  check string "both lines are there" "Rye\nOat" !P.heard
+
+(* What has the keyboard there only the field says. *)
+let safari_in_another_space_gets_every_line () =
+  let module P = Page () in
+  P.is_of_safari ();
+  P.has ~rich:true "";
+  let draft = P.draft_in (P.look ()) in
+  P.Mac.goes_to_another_space 3;
+  P.Mac.names_the_caret := false;
+  let ran = P.run [ click [ draft ]; write "Rye\n귀리" ] in
+  went_well ran;
+  no_doubt ran;
+  P.Mac.sleep 1.;
+  check string "the lines stand as they were typed" "Rye\n귀리" !P.heard
+
+let what_is_typed_is_told_when_the_page_has_it () =
+  let module P = Page () in
+  P.has ~rich:true "";
+  let takes = !P.Mac.on_key in
+  P.Mac.on_key := (fun ~code ~text held -> P.Mac.after 0.8 (fun () -> takes ~code ~text held));
+  let ran = P.run [ click [ P.draft_in (P.look ()) ]; write "Rye" ] in
+  went_well ran;
+  check bool "the answer has it" true (has (line_of ran "text area \"Draft\"") "= \"Rye")
+
 let a_page_may_change_a_line () =
   let module P = Page () in
   P.is_of_safari ();
@@ -1358,7 +1571,6 @@ let a_field_that_shows_nothing_is_waited_for_once () =
 (* It leaves out what is typed, and a clock goes on in it. *)
 let a_field_that_never_rests_is_left_in_time () =
   let module P = Page () in
-  let worker = P.start ~limits:{ limits with longest_run = 3. } () in
   P.is_of_safari ();
   P.has ~rich:true "1:00";
   P.writes := Fun.const "";
@@ -1366,10 +1578,18 @@ let a_field_that_never_rests_is_left_in_time () =
     P.changes (fun () -> P.text := if !P.text = "1:00" then "1:01" else "1:00");
     P.Mac.after 0.5 goes_on in
   goes_on ();
-  let use tool more = P.call ~worker tool (("window", `Int 3) :: more) in
-  let draft = P.draft_in (use "mac_look" []) in
-  stops_at 1 (use "mac_run" [ "steps", `List [ click [ draft ]; write (String.make 60 'a' ^ "\nOat") ] ]);
+  let draft, run = P.with_so_many_seconds 3. in
+  stops_at 1 (run [ click [ draft ]; write (String.make 60 'a' ^ "\nOat") ]);
   check bool "soon after the longest time" true (!P.Mac.time < 8.)
+
+(* The page has a second and a half of letters still to come. *)
+let a_field_gets_no_value_while_letters_are_on_their_way () =
+  let module P = Page () in
+  P.is_of_safari ~seconds_for_a_key:0.06 ();
+  P.has ~rich:false "";
+  let draft, run = P.with_so_many_seconds 2. in
+  stops_at 0 (run [ step "fill" [ draft; "text", `String (String.make 60 'a') ] ]);
+  check int "no value is put into it" 0 !P.values
 
 (* The line shows 0.15 seconds after its last letter, and the line break waits for that. *)
 let no_line_break_goes_to_an_app_that_comes_up_before_it () =
@@ -1655,6 +1875,23 @@ let a_run_goes_on_in_the_window_that_opens () =
   let went_to = member "goes_on_in" (List.nth (rows "completed" ran) 1) in
   check string "a program learns where it went on" "Notes" (Yojson.Safe.Util.to_string (member "app" went_to))
 
+let what_opens_in_another_space_is_gone_on_in () =
+  let module S = Scene () in
+  let answer = S.button "Answer" (at 110. 210. 60. 24.) and send = S.button "Send" (at 310. 310. 60. 20.) in
+  let (_ : element) = S.Mac.window S.mail ~number:200 ~title:"Inbox" S.frame [ answer ] in
+  S.Mac.goes_to_another_space 200;
+  answer.does <- [ "AXPress", (fun () ->
+      S.Mac.after 0.5 (fun () ->
+          let place = { left = 300.; top = 300.; wide = 400.; high = 300. } in
+          let (_ : element) = S.Mac.window S.mail ~number:201 ~title:"Re: Rye" place [ send ] in
+          S.Mac.goes_to_another_space 201);
+      Ok ()) ];
+  let number = number_of (S.look 200) "button \"Answer\"" in
+  let ran = S.run ~window:(Some 200) [ click [ on number ]; step "waitForWindow" [] ] in
+  went_well ran;
+  went_well (S.run ~window:(Some 201) [ click [ on (number_of ran "button \"Send\"") ] ]);
+  check (list string) "what is in it can be used" [ "Send" ] !S.pressed
+
 (* Whoever opens a file, or a page in a browser, often waits for its title next. *)
 let the_window_that_a_step_has_opened_need_not_open_again () =
   let module S = Scene () in
@@ -1768,12 +2005,60 @@ let an_app_that_does_not_come_up_is_asked_again () =
   check int "it is in front when it gets the press" 10 !in_front;
   check int "and the one that was there is so again" 7 !S.Mac.front
 
+(* macOS slides from one space to the other, and what is pressed on the way gets lost. *)
+let a_press_in_front_waits_for_the_space_of_its_app () =
+  let module S = Scene () in
+  let browser = S.Mac.new_app ~pid:30 "Browser" in
+  S.open_mail ();
+  let (_ : element) = S.Mac.window browser ~number:300 ~title:"Rye" S.frame [] in
+  List.iter S.Mac.goes_to_another_space [ 200; 300 ];
+  S.Mac.sliding_takes := 0.7;
+  List.iter (fun presses ->
+      let ran = S.run ~front:true ~window:(Some 200) [ click (there (10., 10.)) ] in
+      went_well ran;
+      let downs = List.filter (fun (_, motion, _, _, _, _) -> motion = Down Left) (S.pointer ()) in
+      check int "it arrives" presses (List.length downs);
+      check bool "what was there before has not opened" false (has ran.words "\"Rye\"");
+      check int "the person has their app again" 7 !S.Mac.front;
+      check bool "and its space" true (List.exists (fun (window : window) -> window.pid = 7) (S.Mac.windows ~on_screen_only:true)))
+    [ 1; 2 ]
+
+let a_window_that_stays_in_another_space_is_not_pressed_in_front () =
+  let module S = Scene () in
+  S.open_mail ();
+  S.Mac.goes_to_another_space 200;
+  S.Mac.follows_apps := false;
+  let ran = S.run ~front:true ~window:(Some 200) [ click (there (10., 10.)) ] in
+  check bool ("the window does not come: " ^ ran.words) true ran.refused;
+  S.nothing_is_sent ();
+  check int "the person has their app again" 7 !S.Mac.front
+
 let an_app_that_comes_up_as_it_opens_goes_back () =
   let module S = Scene () in
-  S.Mac.on_disk := [ { shown_as = "Notes"; file_name = "Notes"; path = "/Applications/Notes.app" } ];
-  S.Mac.starts := (fun _ _ -> S.Mac.bring_up 10; 10);
-  went_well (S.run ~front:true ~window:None [ step "open" [ "app", `String "Notes" ]; click (there (10., 10.)) ]);
+  S.Mac.on_disk := [ { shown_as = "Mail"; file_name = "Mail"; path = "/Applications/Mail.app" } ];
+  S.Mac.starts := (fun _ _ -> S.open_mail (); S.Mac.bring_up S.mail.pid; S.mail.pid);
+  went_well (S.run ~front:true ~window:None [ step "open" [ "app", `String "Mail" ]; click (there (10., 10.)) ]);
   check int "the person has their app again" 7 !S.Mac.front
+
+(* An app that is told to come to the front while it is there holds that place for the next one that opens. *)
+let what_opens_after_a_run_in_front_stays_behind () =
+  List.iter (fun window ->
+      let module S = Scene () in
+      let left = ref 0 in
+      let (_ : element) = S.Mac.window S.terminal ~number:71 ~title:"logs" { S.frame with left = 1_000. } [] in
+      S.terminal.main <- Some 70;
+      List.iter S.Mac.goes_to_another_space [ 71; 1 ];
+      S.Mac.on_disk := [ { shown_as = "Mail"; file_name = "Mail"; path = "/Applications/Mail.app" } ];
+      S.Mac.starts := (fun _ _ ->
+          S.open_mail ();
+          if !S.Mac.holds_the_front then S.Mac.bring_up S.mail.pid;
+          S.mail.pid);
+      went_well (S.run ~front:true ~window:(Some window) [ click (there (10., 10.)) ]);
+      S.Mac.on_front := (fun _ -> incr left);
+      went_well (S.run ~window:None [ step "open" [ "app", `String "Mail" ] ]);
+      check int "nobody loses the app that they are in" 0 !left)
+    (* In another app, and in theirs. *)
+    [ 1; 70 ]
 
 let the_screen_goes_back_when_the_window_has_closed () =
   let module S = Scene () in
@@ -2035,22 +2320,21 @@ let mail_on_disk = { shown_as = "Mail"; file_name = "Mail"; path = "/Application
 (* It comes up by itself while another run looks at the screen, and goes back before that one looks again. *)
 let what_one_run_opens_nobody_has_gone_to_for_another () =
   let module S = Scene () in
+  let first = gate () and second = gate () and has_looked = ref false in
   S.Mac.on_disk := [ mail_on_disk ];
   S.Mac.starts := (fun _ _ ->
-      S.Mac.after 1. (fun () -> S.Mac.bring_up S.mail.pid);
+      S.Mac.after 1. (fun () ->
+          S.Mac.bring_up S.mail.pid;
+          first.go_on ();
+          second.until_somebody_stands ();
+          has_looked := true);
       S.Mac.after 2. S.open_mail;
       S.mail.pid);
-  let first = gate () and second = gate () and has_seen_it = ref false in
-  beside S.Mac.on_sleep [ first; second ] ~mine:(fun () ->
-      if !S.Mac.front = S.mail.pid && not !has_seen_it then begin
-        has_seen_it := true;
-        first.go_on ();
-        second.until_somebody_stands ()
-      end);
+  beside S.Mac.on_sleep [ first; second ] ~mine:ignore;
   let bob = Thread.create (fun () -> went_well (S.run ~keeper:"bob" [ wait 300; wait 300 ])) () in
   first.until_somebody_stands ();
   went_well (S.run ~keeper:"ada" ~window:None [ step "open" [ "app", `String "Mail" ] ]);
-  check bool "the other one has looked in the meantime" true !has_seen_it;
+  check bool "the other one has looked in the meantime" true !has_looked;
   second.go_on ();
   Thread.join bob;
   check int "the person keeps their app" 7 !S.Mac.front
@@ -2101,6 +2385,27 @@ let an_app_is_opened_by_any_of_its_names () =
       check int "with the next step" 1 (List.length (S.keys ())))
     [ "메모"; "notes"; "Notes.app"; "com.example.notes"; "/Applications/Notes.app"; "/Links/Notes.app" ]
 
+let an_app_with_a_window_is_not_opened_again () =
+  let module S = Scene () in
+  let goes_on_there () =
+    let ran = S.run ~window:None [ step "open" [ "app", `String "Notes" ] ] in
+    went_well ran;
+    let _, window, _, _ = drawn (last ran.pictures) in
+    check int "the run goes on in the window that it has" 1 window in
+  S.Mac.on_disk := [ { shown_as = "Notes"; file_name = "Notes"; path = "/Applications/Notes.app" } ];
+  S.Mac.starts := (fun _ _ -> Alcotest.fail "macOS is asked to open it");
+  goes_on_there ();
+  S.Mac.goes_to_another_space 1;
+  goes_on_there ();
+  (* macOS gets one out of the Dock. *)
+  set S.window "AXMinimized" (Flag true);
+  S.Mac.starts := (fun _ _ ->
+      set S.window "AXMinimized" (Flag false);
+      S.Mac.in_the_other_space := [];
+      S.Mac.show_again 1;
+      10);
+  goes_on_there ()
+
 let an_app_that_nobody_can_mean_is_not_started () =
   let module S = Scene () in
   S.Mac.starts := (fun _ _ -> Alcotest.fail "an app is started");
@@ -2140,6 +2445,21 @@ let a_file_opens_in_the_window_that_shows_it () =
       None, Some ("my notes.txt", None), Some (5, true);
       None, Some ("Page 1", None), Some (1, false);
       Some another, Some ("Page 1", None), Some (5, false) ]
+
+let a_file_that_opens_in_another_space_is_found () =
+  let module S = Scene () in
+  S.Mac.on_disk := [ mail_on_disk ];
+  S.open_mail ();
+  S.Mac.goes_to_another_space 200;
+  S.Mac.starts := (fun _ _ ->
+      S.Mac.after 1. (fun () ->
+          set (S.Mac.window S.mail ~number:201 ~title:"Rye" S.frame []) "AXDocument" (Text "file:///b/rye.eml");
+          S.Mac.goes_to_another_space 201);
+      S.mail.pid);
+  let ran = S.run ~window:None [ step "open" [ "app", `String "Mail"; "file", `String "/b/rye.eml" ] ] in
+  went_well ran;
+  let _, window, _, _ = drawn (last ran.pictures) in
+  check int "the run goes on in its window" 201 window
 
 (* -- What the answer says to a program. -- *)
 
@@ -2257,20 +2577,31 @@ let () =
       case "a part is as sharp as the screen" a_part_is_as_sharp_as_the_screen;
       case "a long text can be read to its end" a_long_text_can_be_read_to_its_end;
       case "windows have the numbers that the tools take" windows_have_the_numbers_that_the_tools_take;
+      case "an app that fills the screen is used from another one" an_app_that_fills_the_screen_is_used_from_another_one;
+      case "each window in another space has its turn" each_window_in_another_space_has_its_turn;
       case "an app made of web pages tells of them" an_app_made_of_web_pages_tells_of_them;
       case "an app that hangs holds up nobody elsewhere" an_app_that_hangs_holds_up_nobody_elsewhere ];
     "pressing", [
       case "an app presses its own elements" an_app_presses_its_own_elements;
       case "what an app cannot press gets the pointer" what_an_app_cannot_press_gets_the_pointer;
       case "an app in the back does what it does in front" an_app_in_the_back_does_what_it_does_in_front;
+      case "an app in another space does what it does in front" an_app_in_another_space_does_what_it_does_in_front;
+      case "a popover in another space is pressed" a_popover_in_another_space_is_pressed;
       case "an app is in the back again after a while" an_app_is_in_the_back_again_after_a_while;
       case "what comes up by itself goes back" what_comes_up_by_itself_goes_back;
       case "an alert goes back while somebody types" an_alert_goes_back_while_somebody_types;
       case "whoever goes to another app stays there" whoever_goes_to_another_app_stays_there;
       case "whoever starts an app stays in it" whoever_starts_an_app_stays_in_it;
       case "an app that a run starts goes back" an_app_that_a_run_starts_goes_back;
+      case "an app that comes up before its window goes back at once"
+        an_app_that_comes_up_before_its_window_goes_back_at_once;
       case "whoever works in front has their window on top again" whoever_works_in_front_has_their_window_on_top_again;
       case "somebody in the same app has the keyboard again" somebody_in_the_same_app_has_the_keyboard_again;
+      case "somebody in the same app has their window in front again" somebody_in_the_same_app_has_their_window_in_front_again;
+      case "somebody with a window in each space has the same one again" somebody_with_a_window_in_each_space_has_the_same_one_again;
+      case "somebody at the bare desktop stays there" somebody_at_the_bare_desktop_stays_there;
+      case "what a run puts into the Dock stays there" what_a_run_puts_into_the_dock_stays_there;
+      case "each display shows again what it did" each_display_shows_again_what_it_did;
       case "what only rests on a thing needs the front" what_only_rests_on_a_thing_needs_the_front;
       case "what an app may have done is not done again" what_an_app_may_have_done_is_not_done_again;
       case "an element that is another by now is not pressed" an_element_that_is_another_by_now_is_not_pressed;
@@ -2279,6 +2610,7 @@ let () =
       case "one element has the focus" one_element_has_the_focus;
       case "what is out of view in a page comes into view first" what_is_out_of_view_in_a_page_comes_into_view_first;
       case "what lies over an element does not get its press" what_lies_over_an_element_does_not_get_its_press;
+      case "of two things in one place only front presses one" of_two_things_in_one_place_only_front_presses_one;
       case "what is in an element or around it does not lie over it" what_is_in_an_element_or_around_it_does_not_lie_over_it;
       case "only what takes a press is in the way" only_what_takes_a_press_is_in_the_way;
       case "a popover is in the way only in front" a_popover_is_in_the_way_only_in_front;
@@ -2323,9 +2655,14 @@ let () =
       case "a page at rest is told of as it is now" a_page_at_rest_is_told_of_as_it_is_now;
       case "Safari gets every line in its turn" safari_gets_every_line_in_its_turn;
       case "lines are typed beside what is there" lines_are_typed_beside_what_is_there;
+      case "lines go to the field that was pressed when nobody says where the caret is"
+        lines_go_to_the_field_that_was_pressed_when_nobody_says_where_the_caret_is;
+      case "Safari in another space gets every line" safari_in_another_space_gets_every_line;
+      case "what is typed is told when the page has it" what_is_typed_is_told_when_the_page_has_it;
       case "a page may change a line" a_page_may_change_a_line;
       case "a field that shows nothing is waited for once" a_field_that_shows_nothing_is_waited_for_once;
       case "a field that never rests is left in time" a_field_that_never_rests_is_left_in_time;
+      case "a field gets no value while letters are on their way" a_field_gets_no_value_while_letters_are_on_their_way;
       case "no line break goes to an app that comes up before it" no_line_break_goes_to_an_app_that_comes_up_before_it;
       case "a page finds out what lies on top" a_page_finds_out_what_lies_on_top;
       case "a covered page that goes on scrolls" a_covered_page_that_goes_on_scrolls;
@@ -2343,6 +2680,7 @@ let () =
     "waiting", [
       case "a text that comes later is waited for" a_text_that_comes_later_is_waited_for;
       case "a run goes on in the window that opens" a_run_goes_on_in_the_window_that_opens;
+      case "what opens in another space is gone on in" what_opens_in_another_space_is_gone_on_in;
       case "the window that a step has opened need not open again" the_window_that_a_step_has_opened_need_not_open_again;
       case "a sheet belongs to its window" a_sheet_belongs_to_its_window;
       case "an app with a sheet is seen as a whole" an_app_with_a_sheet_is_seen_as_a_whole;
@@ -2354,7 +2692,10 @@ let () =
       case "a step that fails gives the screen back" a_step_that_fails_gives_the_screen_back;
       case "the screen goes back when the window has closed" the_screen_goes_back_when_the_window_has_closed;
       case "an app that does not come up is asked again" an_app_that_does_not_come_up_is_asked_again;
+      case "a press waits for the space of its app" a_press_in_front_waits_for_the_space_of_its_app;
+      case "a window that stays in another space is not pressed" a_window_that_stays_in_another_space_is_not_pressed_in_front;
       case "an app that comes up as it opens goes back" an_app_that_comes_up_as_it_opens_goes_back;
+      case "what opens after a run in front stays behind" what_opens_after_a_run_in_front_stays_behind;
       case "what is beyond the screen is not clicked" what_is_beyond_the_screen_is_not_clicked;
       case "what a step in front brings up goes back" what_a_step_in_front_brings_up_goes_back;
       case "a window goes back into the Dock with its app" a_window_goes_back_into_the_dock_with_its_app;
@@ -2377,8 +2718,10 @@ let () =
       case "nor to one that was started just before" nor_to_one_that_was_started_just_before ];
     "opening", [
       case "an app is opened by any of its names" an_app_is_opened_by_any_of_its_names;
+      case "an app with a window is not opened again" an_app_with_a_window_is_not_opened_again;
       case "an app that nobody can mean is not started" an_app_that_nobody_can_mean_is_not_started;
-      case "a file opens in the window that shows it" a_file_opens_in_the_window_that_shows_it ];
+      case "a file opens in the window that shows it" a_file_opens_in_the_window_that_shows_it;
+      case "a file that opens in another space is found" a_file_that_opens_in_another_space_is_found ];
     "the answer", [
       case "a picture bears the presses that led to it" a_picture_bears_the_presses_that_led_to_it;
       case "a look says what its picture shows" a_look_says_what_its_picture_shows;

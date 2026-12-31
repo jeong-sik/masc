@@ -98,6 +98,12 @@ module Make (Mac : S) = struct
   let further shared window ~untold seen =
     left_out ~untold seen @ Option.to_list (Option.map (fun why -> why ^ ".") (page_to_come shared window seen))
 
+  let not_listed (window : window) =
+    if window.on_screen then "macOS lists none for this window: it is a part of another one"
+    else
+      "in another space macOS lists those of one window of an app, the one that the app works in. A run in this window \
+       makes it that one, also when it only waits"
+
   let rec elements_of shared (window : window) =
     Pages_of.ask shared.pages shared.clock window;
     let* element = match Windows_of.elements ~pid:window.pid with
@@ -105,9 +111,7 @@ module Make (Mac : S) = struct
       | Error (Gone | Not_offered | Code _) ->
         Error (if Mac.may_control () then "this app tells of none"
                else "macOS does not let masc read other apps, and mac_windows says who can change that")
-      | Ok listed ->
-        Option.to_result (List.assoc_opt window.number listed)
-          ~none:"macOS lists none for this window. It is in another space, or a part of another window" in
+      | Ok listed -> Option.to_result (List.assoc_opt window.number listed) ~none:(not_listed window) in
     let read ~pages =
       Pages_of.catch_up shared.pages shared.clock window pages;
       Tree_of.in_window window element in

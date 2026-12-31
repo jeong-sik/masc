@@ -87,6 +87,14 @@ module Make () = struct
   let links : (string * string) list ref = ref []  (* paths, and where they lead *)
   let nothing_at : string list ref = ref []
   let put_away : int list ref = ref []  (* windows that are in no space *)
+  let spaces = ref (1, 2)  (* the one that shows, or comes, and the other one *)
+  let in_the_other_space : int list ref = ref []
+  let second_display : frame option ref = ref None  (* beside the first one, with a space of its own *)
+  let of_the_second_display = 3
+  let follows_apps = ref true  (* to the space of the one that comes to the front: people can turn that off *)
+  let sliding_takes = ref 0.  (* seconds, from one space to the other *)
+  let slides_until = ref 0.
+  let names_the_caret = ref true  (* Safari does not, while its window is in the other space *)
   let hangs : int list ref = ref []  (* apps that do not say what is where *)
   let edge = ref { x = infinity; y = infinity }  (* of the screen, and the cursor goes no further *)
   let takes_text_after = ref 0.  (* seconds *)
@@ -108,6 +116,7 @@ module Make () = struct
   let has_keys = ref american
   let hands : float list ref = ref []  (* when somebody at the Mac used the mouse or the keyboard, the last time first *)
   let unheard = ref 0  (* so many times that an app is to come to the front, macOS lets it go by *)
+  let holds_the_front = ref false  (* the app in front, for the next one that opens *)
   let arrives = ref false  (* the press that goes on *)
   let caret_stays = ref false  (* whatever is pressed *)
 
@@ -120,7 +129,7 @@ module Make () = struct
     let rec go () =
       match List.stable_sort (fun (one, _) (other, _) -> Float.compare one other) !later with
       | (when_, what) :: more when when_ <= until -> later := more; time := Float.max !time when_; what (); go ()
-      | _ -> time := until in
+      | _ -> time := Float.max !time until in
     go ()
 
   let clock = { Mac_apps_worker.Clock.now = (fun () -> !time); sleep }
@@ -133,6 +142,12 @@ module Make () = struct
     if is_first then front := pid;
     app
 
+  (* From the front to the back. What belongs to the desktop, as its picture does, lies under all windows. *)
+  let put them =
+    let is_of_the_desktop ((window : window), _) = window.layer < 0 in
+    let below, windows = List.partition is_of_the_desktop them in
+    shown := windows @ below
+
   (* Comes up before the others of its app, and before all of them when the app is in front. *)
   let window app ~number ?(title = "") ?(layer = 0) ?(on_screen = true) ?(listed = true) (frame : frame) children =
     let itself = element ~window:number (if listed then "AXWindow" else "AXSheet")
@@ -141,7 +156,7 @@ module Make () = struct
     if listed then add app.itself itself;
     let window = { number; pid = app.pid; layer; on_screen; app = app.name; title; frame } in
     let ours, theirs = List.partition (fun ((other : window), _) -> other.pid = app.pid) !shown in
-    shown := if !front = app.pid then (window, itself) :: ours @ theirs else theirs @ ((window, itself) :: ours);
+    put (if !front = app.pid then (window, itself) :: ours @ theirs else theirs @ ((window, itself) :: ours));
     if app.active then begin
       app.main <- Some number;
       app.key <- true
@@ -156,11 +171,13 @@ module Make () = struct
   let with_number number = List.find (fun ((window : window), _) -> window.number = number) !shown
   let is_shown number = List.exists (fun ((window : window), _) -> window.number = number) !shown
 
-  let main_window app = match app.main with
-    | Some number when is_shown number -> Some number
-    | Some _ | None ->
-      Option.map (fun ((window : window), _) -> window.number)
-        (List.find_opt (fun ((window : window), _) -> window.pid = app.pid) !shown)
+  (* One that it has closed is not it any more, also when it keeps that. *)
+  let main_window app =
+    let is_open ((window : window), _) = window.pid = app.pid && not (List.mem window.number !put_away) in
+    let open_ = List.map (fun ((window : window), _) -> window.number) (List.filter is_open !shown) in
+    match app.main with
+    | Some number when List.mem number open_ -> Some number
+    | Some _ | None -> List.nth_opt open_ 0
 
   let rec window_of it = match it.window, get it "AXParent" with
     | (Some _ as number), _ -> number
@@ -198,6 +215,26 @@ module Make () = struct
     put_away := List.filter (fun other -> other <> number) !put_away;
     change number (fun window -> { window with on_screen = true })
 
+  (* As when it fills the screen and somebody goes on to another app. *)
+  let goes_to_another_space number =
+    no_longer_listed number;
+    in_the_other_space := number :: !in_the_other_space;
+    change number (fun window -> { window with on_screen = false })
+
+  let is_on_the_second_display (window : window) =
+    let is_on display = holds display (Mac_apps_worker.Tree.middle window.frame) in
+    Option.fold !second_display ~none:false ~some:is_on
+
+  (* It comes with its windows, and those of this one go with it. *)
+  let turn_to_the_other_space () =
+    let come = !in_the_other_space in
+    let go = List.filter (fun ((window : window), _) -> window.on_screen && not (is_on_the_second_display window)) !shown in
+    spaces := (snd !spaces, fst !spaces);
+    in_the_other_space := [];
+    List.iter (fun ((window : window), _) -> goes_to_another_space window.number) go;
+    List.iter show_again come;
+    slides_until := !time +. !sliding_takes
+
   let input () = List.rev !sent
 
   (* -- What macOS says and does. -- *)
@@ -209,13 +246,20 @@ module Make () = struct
   let may_control () = !may_use
   let holder () = Some "Ghostty"
   let screen () = !screen_is
-  let displays () = [ { left = 0.; top = 0.; wide = !edge.x; high = !edge.y } ]
+  let displays () = { left = 0.; top = 0.; wide = !edge.x; high = !edge.y } :: Option.to_list !second_display
 
   let windows ~on_screen_only =
     List.filter (fun (window : window) -> window.on_screen || not on_screen_only) (List.map fst !shown)
 
   let numbered number = List.find_opt (fun (window : window) -> window.number = number) (List.map fst !shown)
-  let is_anywhere number = not (List.mem number !put_away)
+  let is_sliding () = !time < !slides_until
+  let spaces_of number =
+    if List.mem number !put_away then Some []
+    else if Option.fold (numbered number) ~none:false ~some:is_on_the_second_display then Some [ of_the_second_display ]
+    else Some [ (if List.mem number !in_the_other_space then snd else fst) !spaces ]
+  let spaces_shown () =
+    (if is_sliding () then snd else fst) !spaces
+    :: (if Option.is_some !second_display then [ of_the_second_display ] else [])
   let app_in_front () = Some !front
 
   (* macOS counts them in half seconds. *)
@@ -277,10 +321,10 @@ module Make () = struct
       let one name = match app_with it, name with
         | Some _, "AXWindows" -> elements (List.filter is_a_window (inside it))
         | Some app, "AXFrontmost" -> Flag app.active
-        | Some app, "AXFocusedWindow" ->
+        | Some app, ("AXMainWindow" | "AXFocusedWindow") ->
           Option.fold (main_window app) ~none:Nothing ~some:(fun number -> listed_window (snd (with_number number)))
         (* As Safari has it. *)
-        | Some _, "AXFocusedUIElement" when List.length names > 1 -> Nothing
+        | Some _, "AXFocusedUIElement" when List.length names > 1 || not !names_the_caret -> Nothing
         | Some app, "AXFocusedUIElement" ->
           let caret = Option.bind (main_window app) (fun number -> List.assoc_opt number app.carets) in
           Option.fold caret ~none:Nothing ~some:(fun it -> Element it)
@@ -290,9 +334,30 @@ module Make () = struct
   let text_in _ ~from:_ ~length:_ = Error Not_offered
   let place_of_text it ~from:_ ~length:_ = Option.to_result (!text_is_at it) ~none:Not_offered
   let actions it = Ok (List.map fst it.does)
+
+  (* Over the others of its app, and over all of them when the app is in front. That one also takes the keyboard there,
+     and macOS goes to its space. *)
+  let raise_window number =
+    let is_it ((window : window), _) = window.number = number in
+    let it, others = List.partition is_it !shown in
+    let ({ pid; _ } : window), _ = List.hd it in
+    let is_in_front = !front = pid in
+    let rec put_in = function
+      | ((other : window), _) :: _ as below when other.pid = pid || (is_in_front && other.layer = 0) -> it @ below
+      | over :: below -> over :: put_in below
+      | [] -> it in
+    put (put_in others);
+    if is_in_front then begin
+      Option.iter (fun app -> app.main <- Some number; app.key <- true) (app_of pid);
+      if !follows_apps && List.mem number !in_the_other_space then turn_to_the_other_space ()
+    end
+
   let perform it action =
     if it.gone then Error Gone
-    else match List.assoc_opt action it.does with Some what -> what () | None -> Error Not_offered
+    else match List.assoc_opt action it.does, it.window with
+      | Some what, _ -> what ()
+      | None, Some number when action = "AXRaise" && is_a_window it -> raise_window number; Ok ()
+      | None, (Some _ | None) -> Error Not_offered
 
   let may_write it name = List.mem name it.takes
 
@@ -318,14 +383,22 @@ module Make () = struct
     let floats ((window : window), _) = window.layer > 0 && window.pid <> pid in
     let floating, others = List.partition floats !shown in
     let ours, theirs = List.partition (fun ((window : window), _) -> window.pid = pid) others in
-    shown := floating @ ours @ theirs;
+    put (floating @ ours @ theirs);
+    (* macOS stays where the app has a window, whichever one it works in. *)
+    let has_one_here = List.exists (fun ((window : window), _) -> window.pid = pid && window.on_screen) !shown in
+    let is_there number = List.mem number !in_the_other_space in
+    let works_there = Option.fold (Option.bind (app_of pid) main_window) ~none:false ~some:is_there in
+    if !follows_apps && works_there && not has_one_here then turn_to_the_other_space ();
     if is_another then !on_front pid
 
   let write it name value =
     if it.gone then Error Gone
     else match app_with it, name, value with
       | Some _, "AXFrontmost", Flag true when !unheard > 0 -> decr unheard; Ok ()
-      | Some app, "AXFrontmost", Flag true -> bring_up app.pid; Ok ()
+      | Some app, "AXFrontmost", Flag true ->
+        holds_the_front := !front = app.pid;
+        bring_up app.pid;
+        Ok ()
       | None, "AXSelectedText", Text text when may_write it name && Option.is_none it.keeps ->
         if !takes_text_after = 0. then write_over it text else after !takes_text_after (fun () -> write_over it text);
         Ok ()
@@ -393,7 +466,7 @@ module Make () = struct
   let mouse towards motion ~on_screen ~in_window ~clicks held =
     (match towards, motion with
      | In_front, _ ->
-       arrives := true;
+       arrives := not (is_sliding ());
        pointer := { x = Float.min on_screen.x !edge.x; y = Float.min on_screen.y !edge.y }
      | In_the_back { pid; window }, Down Left -> arrives := begins_in ~pid window && is_in window on_screen
      | In_the_back _, (Up Left | Drag Left) -> ()
@@ -424,7 +497,7 @@ module Make () = struct
   let key towards ~code ~text ~pressed held =
     if pressed then
       if code = Mac_apps_worker.Keys.command then !on_command ()
-      else begin
+      else if not (towards = In_front && is_sliding ()) then begin
         send (Key { towards; code; text; held });
         !on_key ~code ~text held
       end;

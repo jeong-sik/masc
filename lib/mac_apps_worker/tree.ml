@@ -216,7 +216,7 @@ module Make (Mac : S) = struct
 
   type walk =
     { mutable left : int; mutable beyond : int; mutable has_a_page : bool; mutable stuck : bool;
-      focus : Mac.element option }
+      focus : Mac.element option; every : bool }
 
   let has_focus walk element = Option.fold walk.focus ~none:false ~some:(Mac.same element)
 
@@ -251,7 +251,8 @@ module Make (Mac : S) = struct
     let name = name_of node and value = value_of element node in
     let by_text = name = "" && List.mem node.role named_by_text in
     let worth_a_line =
-      if node.role = scroll_bar then node.enabled && value <> ""
+      walk.every
+      || if node.role = scroll_bar then node.enabled && value <> ""
       (* Without a name and without a place there is nothing to know of it. *)
       else name <> "" || value <> "" || has_focus || (Option.is_some place && not (List.mem node.role silent)) in
     (* The text that names a row is in a cell of it, and can be deeper. *)
@@ -281,18 +282,18 @@ module Make (Mac : S) = struct
                  turns = List.mem node.role turned; marks = marks_of ~has_focus node; row = "" } } :: inside
     else inside
 
-  let walked ~focus read =
-    let walk = { left = most_read; beyond = 0; has_a_page = false; stuck = false; focus } in
+  let walked ?(every = false) ~focus read =
+    let walk = { left = most_read; beyond = 0; has_a_page = false; stuck = false; focus; every } in
     let items = read walk in
     if walk.stuck && items = [] then Error no_answer
     else Ok { items; beyond = walk.beyond; has_a_page = walk.has_a_page; cut = walk.left = 0 || walk.stuck }
 
-  let in_window (window : window) element =
+  let in_window ?every (window : window) element =
     match node element with
     | Error No_answer -> Error no_answer
     | Error (Gone | Not_offered | Code _) -> Error "the window has closed"
     | Ok node ->
-      walked ~focus:(focused window.pid) (fun walk ->
+      walked ?every ~focus:(focused window.pid) (fun walk ->
           List.concat_map (under walk ~whole:true ~within:window.frame ~depth:0) node.inside)
 
   (* -- One element. -- *)

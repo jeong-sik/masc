@@ -87,8 +87,8 @@ def middle_of(picture: Path, colour: Colour) -> Spot | None:
     subprocess.run(["sips", "-s", "format", "bmp", picture, "--out", bitmap], check=True, stdout=subprocess.DEVNULL)
     data = bitmap.read_bytes()
     bitmap.unlink()
-    (start,) = struct.unpack_from("<I", data, 10)
-    width, height, _, bits = struct.unpack_from("<iiHH", data, 18)
+    start, *_ = cast("tuple[int]", struct.unpack_from("<I", data, 10))
+    width, height, _, bits = cast("tuple[int, int, int, int]", struct.unpack_from("<iiHH", data, 18))
     line, pixel = (width * bits + 31) // 32 * 4, bits // 8
     red, green, blue = colour
     found = [
@@ -293,18 +293,23 @@ class Diary:
     def forget(self) -> None:
         self.known = len(self.lines())
 
+    def shows(self) -> bool:
+        """Whether its window is in the space that shows."""
+        told = [row["now"] for row in self.lines() if row["what"] == "its space shows"]
+        return told[-1:] == [True]
+
     def is_in_front(self) -> bool:
         moves = [row["what"] for row in self.lines() if row["what"] in ("came to the front", "went to the back")]
         return moves[-1:] == ["came to the front"]
 
 
 def build_apps(folder: Path) -> None:
-    """Target.app and Cover.app. A program tells by the name of its app which one it is."""
+    """Target.app, Cover.app and Movie.app. A program tells by the name of its app which one it is."""
     folder.mkdir(parents=True)
     program = folder / "program"
     subprocess.run(["xcrun", "swiftc", "-parse-as-library", "-swift-version", "5", HERE / "Target.swift", "-o", program],
                    check=True)
-    for name in ("Target", "Cover"):
+    for name in ("Target", "Cover", "Movie"):
         contents = folder / f"{name}.app" / "Contents"
         (contents / "MacOS").mkdir(parents=True)
         shutil.copy2(program, contents / "MacOS" / name)

@@ -74,6 +74,8 @@ the person that you work for.
   list says that the page is not in it yet, do one run with `"front": true`, such as a single `waitForQuiet`. Later runs
   can do without.
 - **`hover`** always needs `"front": true`: no app minds a pointer that only rests on something in the back.
+- **A window is not on the screen now.** It can fill the screen or be on another desktop. Use it like any other: the
+  person stays where they are. When a look has no elements of it, a run in it brings them, such as one `waitForQuiet`.
 - **A window or a dialog has opened.** The answer names it. `waitForWindow` goes on in it within the same run. A
   sheet or a popover belongs to its window, which shows it and lists its elements.
 - **No picture or no elements.** `mac_windows` says which permission of macOS is missing, and in which app somebody at

@@ -1,6 +1,6 @@
-// Two small apps for check.py, from one program. Target has one of each thing that a step can meet. Cover lies over
-// the whole screen, as the app does that somebody works in. Both write down what reaches them, and Cover also what
-// comes over it.
+// Three small apps for check.py, from one program. Target has one of each thing that a step can meet. Cover lies over
+// the whole screen, as the app does that somebody works in. Movie does so in a space of its own, and has another window
+// on the desktop. All of them write down what reaches them, and the last two also what comes over them.
 
 import AppKit
 import Carbon
@@ -115,6 +115,12 @@ func patch(_ colour: NSColor, _ frame: NSRect) -> NSView {
     box.borderWidth = 0
     box.fillColor = colour
     return box
+}
+
+func noteWhenItFillsTheScreen() {
+    NotificationCenter.default.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: nil, queue: .main) {
+        _ in MainActor.assumeIsolated { Diary.note("fills the screen") }
+    }
 }
 
 @MainActor
@@ -394,6 +400,7 @@ final class Things: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSText
     func applicationDidFinishLaunching(_ start: Notification) {
         fillBoard()
         window("Things", board)
+        noteWhenItFillsTheScreen()
         Diary.note("started")
     }
 
@@ -403,16 +410,24 @@ final class Things: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSText
 
 @MainActor
 final class Cover: NSObject, NSApplicationDelegate {
+    private let fillsTheScreen = Bundle.main.bundleURL.lastPathComponent == "Movie.app"
     private var windows: [NSWindow] = []
     private var over: [Int: TimeInterval] = [:]
+    private var shows = false
 
-    /// Each window of another app that comes over the screen of whoever works here, and when it is gone again.
+    /// Whether the space of whoever works here shows, and each window of another app that comes over their screen, and
+    /// when it is gone again.
     @objc func look() {
+        if windows[0].isOnActiveSpace != shows {
+            shows.toggle()
+            Diary.note("its space shows", ["now": shows])
+        }
         let above = CGWindowListCopyWindowInfo(.optionOnScreenAboveWindow, CGWindowID(windows[0].windowNumber))
         let now = ProcessInfo.processInfo.systemUptime
         var seen: Set<Int> = []
         for window in above as? [[String: Any]] ?? [] {
-            guard let number = window[kCGWindowNumber as String] as? Int else { continue }
+            guard let number = window[kCGWindowNumber as String] as? Int,
+                  window[kCGWindowOwnerPID as String] as? pid_t != getpid() else { continue }
             seen.insert(number)
             guard over[number] == nil else { continue }
             over[number] = now
@@ -425,12 +440,14 @@ final class Cover: NSObject, NSApplicationDelegate {
         }
     }
 
+    @objc func anotherSpace(_ change: Notification) { Diary.note("another space") }
+
     func applicationDidFinishLaunching(_ start: Notification) {
         let screen = NSScreen.main!.frame
         let field = NSTextField(frame: NSRect(x: 40, y: 40, width: 300, height: 24))
-        // Lies over a corner of the canvas of Target, also when Target is in front.
+        // Lies over a corner of the canvas of Target, that of Cover also when Target is in front.
         let corner = NSRect(x: 60 + 590 + 190, y: 60 + 20, width: 60, height: 60)
-        for (frame, level) in [(screen, NSWindow.Level.normal), (corner, .floating)] {
+        for (frame, level) in [(screen, NSWindow.Level.normal), (corner, fillsTheScreen ? .normal : .floating)] {
             let window = NSWindow(contentRect: frame, styleMask: .titled, backing: .buffered, defer: false)
             window.backgroundColor = NSColor(srgbRed: 0.3, green: 0.3, blue: 0.4, alpha: 1)
             window.level = level
@@ -444,14 +461,23 @@ final class Cover: NSObject, NSApplicationDelegate {
             Diary.note("input", ["type": Int(event.type.rawValue)])
             return event
         }
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(anotherSpace), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
         NSApp.activate()
         Timer.scheduledTimer(timeInterval: 0.03, target: self, selector: #selector(look), userInfo: nil, repeats: true)
         Diary.note("put up")
+        noteWhenItFillsTheScreen()
+        if fillsTheScreen {
+            windows[0].styleMask.insert(.resizable)
+            windows[0].collectionBehavior = .fullScreenPrimary
+            windows[0].toggleFullScreen(nil)
+        }
     }
 
-    /// Whoever opens it again wants it over everything, also when it is in front already.
+    /// Whoever opens it again wants it over everything, also when it is in front already. The other window of Movie
+    /// would bring the desktop.
     func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        windows.forEach { $0.orderFrontRegardless() }
+        windows.prefix(fillsTheScreen ? 1 : windows.count).forEach { $0.orderFrontRegardless() }
         Diary.note("put up")
         return false
     }
@@ -465,8 +491,8 @@ enum Program {
     @MainActor static func main() {
         // The first that asks for the app says of which class it is, so nothing comes before this.
         let app = App.shared
-        let isCover = Bundle.main.bundleURL.lastPathComponent == "Cover.app"
-        let owner: any NSApplicationDelegate = isCover ? Cover() : Things()
+        let isTarget = Bundle.main.bundleURL.lastPathComponent == "Target.app"
+        let owner: any NSApplicationDelegate = isTarget ? Things() : Cover()
         app.delegate = owner
         app.setActivationPolicy(.regular)
         withExtendedLifetime(owner) { app.run() }

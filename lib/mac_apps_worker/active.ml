@@ -24,16 +24,29 @@ let nowhere = { x = -10_000.; y = -10_000. }
 let level_of_menus = 101
 
 module Make (Mac : S) = struct
+  module Windows_of = Windows.Make (Mac)
+
   let ask pid name kind = Value.only kind (Mac.read (Mac.app pid) [ name ])
 
   let says_so pid = ask pid "AXFrontmost" Value.flag = Some true
 
-  let window_of_the pid name = Option.bind (ask pid name Value.element) Mac.window_of
-  let focused_window pid = window_of_the pid "AXFocusedWindow"
+  let window_in_use pid =
+    Option.bind (ask pid "AXFocusedWindow" Value.element) (fun itself ->
+        Option.map (fun number -> number, itself) (Mac.window_of itself))
+
+  let focused_window pid = Option.map fst (window_in_use pid)
 
   (* A sheet has the keyboard in place of its window, and only what is in the sheet tells that. *)
   let has_the_keyboard ({ pid; number; _ } : window) =
-    focused_window pid = Some number || window_of_the pid "AXFocusedUIElement" = Some number
+    focused_window pid = Some number
+    || Option.bind (ask pid "AXFocusedUIElement" Value.element) Mac.window_of = Some number
+
+  (* A window in the Dock cannot have the keyboard, nor can any of a hidden app. *)
+  let shows_in_another_space ({ pid; number; _ } as window : window) =
+    let is_in_the_dock window = Value.only Value.flag (Mac.read window [ "AXMinimized" ]) = Some true in
+    let itself () = List.assoc_opt number (Result.value (Windows_of.elements ~pid) ~default:[]) in
+    Windows_of.is_in_a_space window && ask pid "AXHidden" Value.flag <> Some true
+    && not (Option.fold (itself ()) ~none:false ~some:is_in_the_dock)
 
   let shows_a_menu pid =
     List.exists (fun (window : window) -> window.pid = pid && window.layer = level_of_menus)
@@ -49,7 +62,7 @@ module Make (Mac : S) = struct
 
   let give_keyboard ending window = Ending.movement ending (fun () -> press_nowhere window)
 
-  let go_to active (clock : Clock.t) ending ({ pid; number; on_screen; _ } as window : window) =
+  let go_to active (clock : Clock.t) ending ~part_of ({ pid; number; on_screen; _ } as window : window) =
     (* An open menu has the keyboard, and any press beside it would close it. *)
     let has_it knows = shows_a_menu pid || (knows && has_the_keyboard window) in
     let take_it knows =
@@ -63,7 +76,7 @@ module Make (Mac : S) = struct
       (* The app takes the press after the news. *)
       clock.sleep moment;
       hears in
-    on_screen && (let knows = says_so pid in has_it knows || take_it knows)
+    (on_screen || shows_in_another_space part_of) && (let knows = says_so pid in has_it knows || take_it knows)
 
   let rest active (clock : Clock.t) pid =
     let now = clock.now () in

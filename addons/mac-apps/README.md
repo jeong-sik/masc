@@ -115,13 +115,27 @@ app hears of it: what is in front on the screen stays there and gets the keys of
 person at the Mac. macOS 26 can put a window of the app over the one that somebody works
 in, and after the step theirs is on top again.
 
+An app in another space, such as one that fills the screen, is used there in the same way,
+and the space that shows stays. Less can be known of it:
+
+- macOS lists one window of such an app, the one that the app works in. A run makes the
+  window that it is for that one. A look at another window of the app shows it without its
+  elements, and says so.
+- macOS asks an app what is at a place only where its window shows. In another space the
+  worker goes by the places that the elements of the window have. When something else is at
+  the middle of an element, too, nobody says which of them is on top. Then the step fails
+  and names both, and `front` does it.
+
+With `front` macOS goes to the space of the window. When the run is over, each display shows
+again what it did, and the window that somebody was in has the keyboard.
+
 An app can come to the front by itself, as with an alert, or when a link opens in the
 browser. Then it goes back behind the one that was there. An app that somebody at the Mac
 has gone to stays. macOS does not say which of the two it was, so the worker goes by
 what it sees:
 
-- When the app that the run uses has opened a window, in that step or up to three seconds
-  before it, it came by itself.
+- When the app that the run uses has opened a window, or was asked to open something, in
+  that step or up to three seconds before it, it came by itself.
 - When another app has started since the run began, somebody wants it.
 - Otherwise it goes by the mouse and the keyboard. When somebody used one of them, or
   swiped to another space, in the step or up to three seconds before it, the app stays.

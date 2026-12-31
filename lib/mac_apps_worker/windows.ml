@@ -29,10 +29,17 @@ let beside (over : frame) (it : frame) = match Tree.cut over it with
 type mine = { own : window list; parts : window list }
 
 module Make (Mac : S) = struct
-  let elements ~pid = match Mac.read (Mac.app pid) [ "AXWindows" ] with
-    | Ok [ windows ] ->
+  (* macOS lists those of the space that shows, and names the ones in use wherever they are. An app that fills the screen
+     has a space of its own. *)
+  let elements ~pid = match Mac.read (Mac.app pid) [ "AXWindows"; "AXMainWindow"; "AXFocusedWindow" ] with
+    | Ok [ windows; main; focused ] ->
       let numbered window = Option.map (fun number -> number, window) (Mac.window_of window) in
-      Ok (List.filter_map numbered (Value.elements windows))
+      let listed = List.filter_map numbered (Value.elements windows) in
+      (* What shows and is not listed is a part of another window. *)
+      let is_elsewhere (number, _) =
+        Option.fold (Mac.numbered number) ~none:false ~some:(fun (window : window) -> not window.on_screen) in
+      let in_use = List.filter_map numbered (List.filter_map Value.element [ main; focused ]) in
+      Ok (listed @ List.filter is_elsewhere in_use)
     | Ok _ -> Ok []
     | Error trouble -> Error trouble
 
@@ -40,8 +47,11 @@ module Make (Mac : S) = struct
     | Ok listed -> List.mem_assoc window.number listed
     | Error _ -> false
 
+  (* Where macOS does not say, all of them count as open. *)
+  let is_in_a_space (window : window) = Mac.spaces_of window.number <> Some []
+
   let is_open ~listed (window : window) =
-    window.on_screen || Mac.is_anywhere window.number || is_among (Lazy.force listed) window
+    window.on_screen || is_in_a_space window || is_among (Lazy.force listed) window
 
   let find number = match Mac.numbered number with
     | Some window when is_open ~listed:(lazy (elements ~pid:window.pid)) window -> Some window
@@ -49,6 +59,18 @@ module Make (Mac : S) = struct
 
   let on_the_screen () =
     List.filter (fun (window : window) -> window.on_screen && worth_naming window) (Mac.windows ~on_screen_only:true)
+
+  (* Those of another space come on the screen as soon as somebody goes there. *)
+  let in_every_space () =
+    let is_there (window : window) = window.on_screen || (worth_naming window && is_in_a_space window) in
+    List.filter is_there (Mac.windows ~on_screen_only:false)
+
+  (* On the way from one space to another the windows of both are on the screen. *)
+  let has_arrived (window : window) =
+    let is_shown = match Mac.spaces_of window.number, Mac.spaces_shown () with
+      | Some (_ :: _ as its), (_ :: _ as shown) -> List.exists (fun space -> List.mem space shown) its
+      | (Some _ | None), _ -> true in
+    window.on_screen && is_shown
 
   (* What an app has above the windows of documents is small, or lets see through it, as the Dock does. *)
   let is_out_of_sight (window : window) =

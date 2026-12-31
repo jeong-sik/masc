@@ -4,6 +4,9 @@ open Result.Syntax
 let longest_opening = 15.
 let between_readings = 0.3
 
+(* An app that comes up while it opens can take somebody to another space with it. *)
+let between_glances = 0.03
+
 (* An app that was started has its windows on the screen by then, or has said which file is in them. *)
 let patience = 3.
 
@@ -19,6 +22,7 @@ type document = This | Another | Unsaid
 
 module Make (Mac : S) = struct
   module Windows_of = Windows.Make (Mac)
+  module Active_of = Active.Make (Mac)
 
   (* macOS shows an app under a name of the language of the Mac, and its file has another. *)
   let is_called app (window : window) =
@@ -91,21 +95,32 @@ module Make (Mac : S) = struct
         is_named, Some Doubt.Open_before;
         has_come, Some Doubt.File_unsaid ]
 
-  let launch (clock : Clock.t) ~path ~called ~file ~started =
-    let titles pid = List.map (fun (window : window) -> window.number, window.title) (Windows_of.of_app pid).own in
+  let launch (clock : Clock.t) ~path ~called ~file ~started ~meanwhile =
+    let titled = List.map (fun (window : window) -> window.number, window.title) in
+    let titles pid = titled (Windows_of.of_app pid).own in
     let before = Option.fold (running path) ~none:[] ~some:titles in
     let* pid = Mac.launch ~app:path ~file in
     started pid;
     let began = clock.now () in
-    let look () =
+    let due = ref began and last = ref [] in
+    let read () =
       let own = (Windows_of.of_app pid).own and late = clock.now () -. began >= patience in
+      let stay = titled own = !last in
+      last := titled own;
       let shown = List.filter (fun (window : window) -> window.on_screen) own in
       match file, shown with
-      | Some file, _ -> that_shows file ~pid ~before ~late shown
+      | Some file, _ -> that_shows file ~pid ~before ~late own
       | None, window :: _ -> Some (window, None)
       (* It has some in another space. *)
-      | None, [] -> if late then Option.map (fun window -> window, None) (List.nth_opt own 0) else None in
-    match Clock.find clock ~every:between_readings ~most:longest_opening look, file with
+      | None, [] -> if stay || late then Option.map (fun window -> window, None) (List.nth_opt own 0) else None in
+    let look () =
+      meanwhile ();
+      if clock.now () < !due then None
+      else begin
+        due := clock.now () +. between_readings;
+        read ()
+      end in
+    match Clock.find clock ~every:between_glances ~most:longest_opening look, file with
     | Some found, _ -> Ok found
     | None, None ->
       Error (Printf.sprintf "%s runs and has opened no window in %s" (Words.name called) (Words.seconds longest_opening))
@@ -115,4 +130,16 @@ module Make (Mac : S) = struct
         | own -> "It has " ^ String.concat ", " (List.map Words.titled own) in
       Error (Printf.sprintf "%s was given the file, and no window shows %s after %s. %s" (Words.name called)
                (Words.name (Filename.basename file)) (Words.seconds longest_opening) has)
+
+  (* One that has no window but in the Dock gets it out of there when macOS opens it again. *)
+  let window_at_hand path =
+    let is_at_hand (window : window) = window.on_screen || Active_of.shows_in_another_space window in
+    Option.bind (running path) (fun pid -> List.find_opt is_at_hand (Windows_of.of_app pid).own)
+
+  (* macOS can bring up an app that it opens again, so one with a window is left as it is. *)
+  let opened clock ~path ~called ~file ~started ~meanwhile =
+    let at_hand = match file with None -> window_at_hand path | Some _ -> None in
+    match at_hand with
+    | Some window -> Ok (window, None)
+    | None -> launch clock ~path ~called ~file ~started ~meanwhile
 end

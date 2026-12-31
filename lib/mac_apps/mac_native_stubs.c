@@ -251,22 +251,55 @@ CAMLprim value masc_mac_numbered(value number) {
 
 enum { every_kind_of_space = 7 };
 
+static value ml_numbers(NSArray<NSNumber *> *numbers) {
+  value all = caml_alloc(numbers.count, 0);
+  for (NSUInteger i = 0; i < numbers.count; i++) Store_field(all, i, Val_long(numbers[i].longValue));
+  return all;
+}
+
 /* A window that its app has closed and keeps is in no space, nor is that of a tab behind another one. No published
- * call tells them from a window in another space. Without this one all of them count as open. */
-CAMLprim value masc_mac_is_anywhere(value number) {
-  bool is = true;
+ * call tells them from a window in another space. */
+CAMLprim value masc_mac_spaces_of(value number) {
+  CAMLparam1(number);
+  CAMLlocal1(spaces);
   int (*connection)(void) = dlsym(RTLD_DEFAULT, "CGSMainConnectionID");
   CFArrayRef (*spaces_of)(int, int, CFArrayRef) = dlsym(RTLD_DEFAULT, "CGSCopySpacesForWindows");
+  spaces = Val_none;
   @autoreleasepool {
     NSArray *window = @[ @(Long_val(number)) ];
     if (connection && spaces_of) {
       caml_enter_blocking_section();
-      NSArray *spaces = CFBridgingRelease(spaces_of(connection(), every_kind_of_space, (__bridge CFArrayRef)window));
+      NSArray<NSNumber *> *found =
+        CFBridgingRelease(spaces_of(connection(), every_kind_of_space, (__bridge CFArrayRef)window));
       caml_leave_blocking_section();
-      is = spaces.count > 0;
+      spaces = ml_numbers(found);
+      spaces = caml_alloc_some(spaces);
     }
   }
-  return Val_bool(is);
+  CAMLreturn(spaces);
+}
+
+/* No published call says this either. */
+CAMLprim value masc_mac_spaces_shown(value unit) {
+  CAMLparam1(unit);
+  CAMLlocal1(spaces);
+  int (*connection)(void) = dlsym(RTLD_DEFAULT, "CGSMainConnectionID");
+  CFArrayRef (*displays_and_spaces)(int) = dlsym(RTLD_DEFAULT, "CGSCopyManagedDisplaySpaces");
+  @autoreleasepool {
+    NSMutableArray<NSNumber *> *shown = [NSMutableArray array];
+    if (connection && displays_and_spaces) {
+      caml_enter_blocking_section();
+      NSArray<NSDictionary<NSString *, NSDictionary *> *> *displays =
+        CFBridgingRelease(displays_and_spaces(connection()));
+      caml_leave_blocking_section();
+      for (NSDictionary<NSString *, NSDictionary *> *display in displays) {
+        NSNumber *space = display[@"Current Space"][@"id64"];
+        if (space) [shown addObject:space];
+      }
+    }
+    spaces = ml_numbers(shown);
+  }
+  CAMLreturn(spaces);
 }
 
 /* 0 when macOS does not say. NSWorkspace hears of a change on a run loop, which this program has none of. The Process
@@ -1072,7 +1105,8 @@ ONLY_ON_MACOS(masc_mac_screen, value a)
 ONLY_ON_MACOS(masc_mac_displays, value a)
 ONLY_ON_MACOS(masc_mac_windows, value a)
 ONLY_ON_MACOS(masc_mac_numbered, value a)
-ONLY_ON_MACOS(masc_mac_is_anywhere, value a)
+ONLY_ON_MACOS(masc_mac_spaces_of, value a)
+ONLY_ON_MACOS(masc_mac_spaces_shown, value a)
 ONLY_ON_MACOS(masc_mac_app_in_front, value a)
 ONLY_ON_MACOS(masc_mac_untouched_for, value a)
 ONLY_ON_MACOS(masc_mac_program, value a)

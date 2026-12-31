@@ -25,17 +25,27 @@ module Make (Mac : S) : sig
   val says_so : int -> bool
   (** The app with this pid takes itself for the one in front. *)
 
+  val window_in_use : int -> (int * Mac.element) option
+  (** The window that has the keyboard, by what the app with this pid says: its
+      number, and the window itself. That goes on to serve when somebody has left the
+      space of the window, and macOS does not list it any more. *)
+
   val focused_window : int -> int option
-  (** The number of the window that has the keyboard, by what the app with this pid
-      says. *)
+  (** Its number. *)
+
+  val shows_in_another_space : window -> bool
+  (** Whether this one shows as soon as somebody goes to its space. It does not from
+      the Dock, nor if its app is hidden. *)
 
   val give_keyboard : Ending.t -> window -> unit
   (** This window has it from now on, if its app takes itself for the one in front. *)
 
-  val go_to : t -> Clock.t -> Ending.t -> window -> bool
+  val go_to : t -> Clock.t -> Ending.t -> part_of:window -> window -> bool
   (** From now on the app takes what comes to this window as if the app were in
-      front and the window had the keyboard. False when the app does not say that it
-      does, and for a window that is not on the screen. An open menu stays open. *)
+      front and the window had the keyboard. A popover is a part of another window,
+      and any other one is its own part. False when the app does not say that it
+      does, and for a window in the Dock or of a hidden app. An open menu stays
+      open. *)
 
   val rest : t -> Clock.t -> int -> unit
   (** A run in the app with this pid is over. *)

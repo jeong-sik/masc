@@ -18,7 +18,11 @@ type mine = {
 module Make (Mac : S) : sig
   val elements : pid:int -> ((int * Mac.element) list, trouble) result
   (** The windows that an app lists, by their numbers. It lists none that is a
-      part of another, and macOS leaves out those in another space. *)
+      part of another, and of those in another space only the one that it uses
+      there. *)
+
+  val is_in_a_space : window -> bool
+  (** Of this display or that one, shown or not. *)
 
   val find : int -> window option
   (** The open window with this number. An app keeps windows that it has closed,
@@ -26,6 +30,13 @@ module Make (Mac : S) : sig
 
   val on_the_screen : unit -> window list
   (** Of every app, from the front to the back. *)
+
+  val in_every_space : unit -> window list
+  (** And those that come up when somebody goes to another space. *)
+
+  val has_arrived : window -> bool
+  (** It is on the screen, and so is the space that it is in: what a hand does in it
+      does not get lost on the way there. *)
 
   val is_out_of_sight : window -> bool
   (** Nothing of it shows: it is not on the screen, others lie over all of it, or the

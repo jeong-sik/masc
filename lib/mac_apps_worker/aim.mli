@@ -40,6 +40,7 @@ module Make (Mac : S) : sig
         (** The elements that the run has used. They can have another name since. *)
     missing : caret option ref;
         (** The caret that did not come with the last press on a field. *)
+    pressed : Mac.element option ref;  (** The last field to which it did come. *)
     in_time : unit -> (unit, string) result;  (** An error says that nothing more begins in this run. *)
   }
 
@@ -57,7 +58,14 @@ module Make (Mac : S) : sig
   val try_to : Mac.element -> string -> unit
   (** The same for an action. *)
 
-  val bring_to_front : t -> (unit, string) result
+  val call_to_the_front : int -> (unit, trouble) result
+  (** The app with this pid. It comes a moment later, in the space that shows if it
+      has a window there. *)
+
+  val bring_to_front : ?itself:Mac.element -> t -> (unit, string) result
+  (** The app, and the space that the window is in. [itself] is the window, for one
+      that macOS need not list. *)
+
   val still_in_front : t -> (unit, string) result
 
   val attend : t -> window -> Doubt.t option

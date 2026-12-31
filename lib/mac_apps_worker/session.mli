@@ -13,7 +13,8 @@ module Make (Mac : S) : sig
 
   val during : Looks.shared -> Desk.Make(Mac).t -> turns -> front:bool -> longest:float -> (t -> 'a) -> 'a
   (** Waits until no other run has the screen, if it works in front. When it is
-      over, the app that was in front comes back, and so does the cursor. *)
+      over, each display shows its space again, and the window that somebody was in
+      is in front, with the cursor where it was. *)
 
   val behind_others : t -> (unit -> 'a) -> 'a
   (** What is done here can bring an app to the front, as when it shows an alert or
@@ -43,14 +44,14 @@ module Make (Mac : S) : sig
   val aim : t -> unchanged:int list -> (Aim.Make(Mac).t, string) result
 
   val note : t -> unit
-  (** What is on the screen now is not new to the run. Only the first time counts,
-      and to have a turn does it, too. *)
+  (** What is open now is not new to the run, in whatever space it is. Only the
+      first time counts, and to have a turn does it, too. *)
 
   val is_new : t -> window -> bool
-  (** It has come up on the screen since. *)
+  (** It has opened since. *)
 
   val has_started : t -> int -> unit
-  (** The app with this pid, which the run opens. *)
+  (** The app with this pid, which macOS starts for the run, or gives a file to. *)
 
   val in_time : t -> (unit, string) result
   (** An error when its [longest] seconds are over. Those that it waits for its turns

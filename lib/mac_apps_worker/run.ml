@@ -94,7 +94,8 @@ module Make (Mac : S) = struct
     Session_of.note run.session;
     note_what_is_open run;
     let* window, doubt =
-      Apps_of.launch run.shared.clock ~path ~called:app ~file ~started:(Session_of.has_started run.session) in
+      Apps_of.opened run.shared.clock ~path ~called:app ~file ~started:(Session_of.has_started run.session)
+        ~meanwhile:(fun () -> Session_of.give_way run.session) in
     let+ () = work_in run window in
     run.brought_up <- Some window.number;
     { Aim.said = Printf.sprintf "opened %s: %s" (Words.name app) (Words.titled window); doubt;

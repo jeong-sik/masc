@@ -66,9 +66,10 @@ val no_answer : string
 (** Why there is nothing to tell: the app does not answer. *)
 
 module Make (Mac : S) : sig
-  val in_window : window -> Mac.element -> (Mac.element seen, string) result
+  val in_window : ?every:bool -> window -> Mac.element -> (Mac.element seen, string) result
   (** Everything in view in this window. A row, a button and the like is named by
-      the text in it, and that text has no line of its own. *)
+      the text in it, and that text has no line of its own. With [every] there is
+      also what says nothing of itself, such as a group without a name. *)
 
   val whole : pid:int -> Mac.element -> (Mac.element seen, string) result
   (** An element of this app and everything in view in it. *)

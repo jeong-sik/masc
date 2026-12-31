@@ -921,6 +921,9 @@ rows in each turn. See [Skill selection and discovery](SKILLS.md).
 
 ## Upgrade and recovery
 
+To go from `v0.95.1` to `v0.96.0`, follow
+[the ordered upgrade guide (Korean)](guides/upgrade-0.95-to-0.96.ko.md).
+
 Before upgrading to a build that reads `[system_one]`, check the
 [decision settings](#moving-decision-settings-to-system-one) in
 `<base-path>/.masc/config/runtime.toml`.

@@ -11,6 +11,7 @@
     "dev": "MASC_DASHBOARD_PROXY_TARGET=http://127.0.0.1:8935 vite",
     "build": "vite build",
     "build:report": "BUNDLE_REPORT=1 vite build",
+    "bundle:report": "node scripts/check-bundle-budget.mjs",
     "lint": "oxlint src",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.sw.json",
     "check:unreached": "node scripts/check-unreached-modules.mjs",

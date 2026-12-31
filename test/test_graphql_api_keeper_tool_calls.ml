@@ -34,6 +34,9 @@ let row ?(keeper = keeper) ?(output = `String "done") ?(extra = []) ~ts id =
 
 let of_turn trace_id turn = [ "trace_id", `String trace_id; "keeper_turn_id", `Int turn ]
 
+let ask ~config ?variables_json query =
+  exec_ok ~config ~reads_keeper:(String.equal keeper) ?variables_json query
+
 let data field json =
   match Json.member "errors" json with
   | `Null -> json |> Json.member "data" |> Json.member field
@@ -69,12 +72,12 @@ let test_exact_ids_reach_past_the_recent_calls () =
   append (row ~ts:3. "twice");
   for i = 1 to 250 do append (row ~ts:(float_of_int (i + 3)) (Printf.sprintf "new-%d" i)) done;
   let recent =
-    exec_ok ~config "{ keeperToolCalls(keeper: \"editor\", limit: 200) { calls { executionId } } }"
+    ask ~config "{ keeperToolCalls(keeper: \"editor\", limit: 200) { calls { executionId } } }"
     |> data "keeperToolCalls" |> calls |> ids
   in
   Alcotest.(check bool) "the old call is outside the recent ones" false (List.mem opaque recent);
   let exact requested =
-    exec_ok ~config
+    ask ~config
       ~variables_json:(`Assoc [ "ids", `List (List.map (fun id -> `String id) requested) ])
       "query($ids: [String!]!) { keeperToolCallsByExecutionIds(keeper: \"editor\", executionIds: \
        $ids) { executionId input output } }"
@@ -104,7 +107,7 @@ let test_health_follows_the_missing_execution () =
   let add trace_id id ts = append (row ~ts ~extra:[ "trace_id", `String trace_id ] id) in
   let check label health stale_reason =
     let page =
-      exec_ok ~config "{ keeperToolCalls(keeper: \"editor\", limit: 1) { health staleReason } }"
+      ask ~config "{ keeperToolCalls(keeper: \"editor\", limit: 1) { health staleReason } }"
       |> data "keeperToolCalls"
     in
     Alcotest.(check (pair string (option string))) label (health, stale_reason)
@@ -128,7 +131,7 @@ let test_a_period_reads_its_calls () =
     [ keeper, "before", 4.; keeper, "start", 5.; keeper, "inside", 7.; "peer", "peer", 7.
     ; keeper, "end", 10. ];
   let read ?limit from until =
-    exec_ok ~config (window_query "keeperToolCallsBetween" ?limit ~from ~until ())
+    ask ~config (window_query "keeperToolCallsBetween" ?limit ~from ~until ())
   in
   let window json = data "keeperToolCallsBetween" json in
   let truncated window = Json.(member "truncated" window |> to_bool) in
@@ -159,7 +162,7 @@ let test_connector_failures_leave_out_other_failures () =
   with_ledger @@ fun ~config ~append ->
   append (row ~ts:7. ~extra:[ "wire_outcome", `String "error" ] "own-tool-failed");
   let read from until =
-    exec_ok ~config (window_query "keeperConnectorFailures" ~from ~until ())
+    ask ~config (window_query "keeperConnectorFailures" ~from ~until ())
   in
   let window = data "keeperConnectorFailures" (read 5. 10.) in
   Alcotest.(check string_list) "no connector call failed" [] (ids (calls window));
@@ -178,7 +181,7 @@ let test_a_turn_keeps_its_own_calls () =
   append (row ~ts:1.5 ~extra:(of_turn "trace-a" 1) "wanted");
   append (row ~ts:1.5 ~extra:(of_turn "trace-a" 2) "next");
   append (row ~ts:1.5 ~extra:(of_turn "trace-b" 1) "recreated");
-  let turn = exec_ok ~config (turn_query ~limit:1 "trace-a#1") |> data "keeperTurnToolCalls" in
+  let turn = ask ~config (turn_query ~limit:1 "trace-a#1") |> data "keeperTurnToolCalls" in
   Alcotest.(check string) "the turn that was asked" "trace-a#1" Json.(member "turnRef" turn |> to_string);
   Alcotest.(check bool) "its clock ran forwards" false Json.(member "clockReversed" turn |> to_bool);
   let window = Json.member "window" turn in
@@ -188,9 +191,9 @@ let test_a_turn_keeps_its_own_calls () =
   Alcotest.(check string_list) "which names the turn" [ "trace-a#1" ]
     Json.(calls window |> to_list |> List.map (fun call -> member "turnRef" call |> to_string));
   Alcotest.(check bool) "a turn that never ended has no answer" true
-    (exec_ok ~config (turn_query "missing#1") |> data "keeperTurnToolCalls" = `Null);
+    (ask ~config (turn_query "missing#1") |> data "keeperTurnToolCalls" = `Null);
   Alcotest.(check bool) "a reference that names no turn is refused" true
-    (refused (exec_ok ~config (turn_query "oops")))
+    (refused (ask ~config (turn_query "oops")))
 
 (* A post's receipt is told without the service's own message identifier. *)
 let test_a_post_says_what_it_left_behind () =
@@ -211,7 +214,7 @@ let test_a_post_says_what_it_left_behind () =
          ; "post_failure_effect", `String "proven_pre_effect" ]
        "failed");
   append (row ~ts:1.5 ~extra:(of_turn "trace-a" 1) "edit");
-  let body = exec_ok ~config (turn_query "trace-a#1") in
+  let body = ask ~config (turn_query "trace-a#1") in
   let posts =
     data "keeperTurnToolCalls" body |> Json.member "window" |> calls |> Json.to_list
     |> List.map (fun call -> Json.(member "executionId" call |> to_string, member "surfacePost" call))
@@ -243,7 +246,7 @@ let test_a_stored_result_is_a_reference () =
   append (row ~ts:1. ~output:reference "stored");
   append (row ~ts:2. ~output:(`String (Yojson.Safe.to_string reference)) "printed");
   let stored =
-    exec_ok ~config
+    ask ~config
       "{ keeperToolCalls(keeper: \"editor\") { calls { executionId storedOutput { sha256 bytes mime \
        preview } } } }"
     |> data "keeperToolCalls" |> calls |> Json.to_list
@@ -268,7 +271,7 @@ let test_an_unreadable_ledger_is_an_error () =
   finished_turn config;
   List.iter
     (fun (field, query) ->
-      Alcotest.(check bool) (field ^ " is not an empty success") true (refused (exec_ok ~config query)))
+      Alcotest.(check bool) (field ^ " is not an empty success") true (refused (ask ~config query)))
     [ "keeperToolCalls", "{ keeperToolCalls(keeper: \"editor\") { count } }"
     ; "keeperToolCallsBetween", window_query "keeperToolCallsBetween" ~from:0. ~until:5. ()
     ; "keeperTurnToolCalls", turn_query "trace-a#1"

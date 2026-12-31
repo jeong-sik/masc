@@ -126,9 +126,10 @@
   .ct-output-title > bdi { flex-basis: 100%; order: 1; }
 }
 /* Three view buttons still fit beside the column select on a 375px or 390px phone.
-   Give them their own row only below that, so the feed starts no lower than it must. */
+   Below that the buttons take their own row, which also leaves both selects of a
+   column view their width. */
 @container connector-feed (max-width: 21.5rem) {
-  .ct-display .ct-density:has(> :nth-child(3)) { grid-column: 1 / -1; }
+  .ct-display .ct-density { grid-column: 1 / -1; }
 }
 :root[data-mobile="true"] .ct-output-shell > :is(header,footer) button {
   min-width: var(--mobile-touch-target-min);

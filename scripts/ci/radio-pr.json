@@ -12,7 +12,9 @@
     "addons/tests/test_radio_chapter_break.py",
     "addons/tests/test_radio_traffic.py",
     "addons/tests/test_radio_voice_synthesis.py",
-    "addons/tests/test_radio_weather.py"
+    "addons/tests/test_radio_weather.py",
+    "addons/tests/test_radio_opening.py",
+    "addons/tests/test_radio_desk_recording.py"
   ],
   "programs": [
     "addons/tests/test_radio_source_paths.py",

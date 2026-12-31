@@ -201,6 +201,8 @@ def status_payload(
             booking_status=booking["status"] if booking else None,
             invited_host=booking["host"] if booking and booking["status"] == ShiftStatus.INVITED else None,
         )
+        if host and actor == host:
+            next_show.update(air.scripts.next_opening(ch, host, next_show["start"]))
 
     upcoming_shifts = [
         row for row in air.store.list_shifts(channel=ch.id, since=now, limit=100)

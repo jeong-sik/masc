@@ -4079,6 +4079,21 @@ A pending offer does not replace the scheduled host. An accepted cover gets
 its own cue. The station waits for other live appearances and for the same
 return wire, then drops any unsent preparation at the start of the slot.
 The usual `radio_shift_start` remains separate.
+
+The presenter of the next show can send its first words early, during the
+cue above or any earlier song, with `radio_speak(opens_next_show=true, channel=…)`.
+They take a `text` and optionally the first song (`track_id`, `listen_for`,
+`break_note`, `allow_station_music`) and a `script_source`. Each show has
+one opening. The editor reviews it at once. `radio_scripts` gives its start
+as `opens_at`. After approval the station records it, and
+`next_show.opening.recorded` tells its presenter that it is ready. It joins
+the queue when the show starts, after any booked spot or instrumental
+opening. Until then it leaves the presenter on air alone: it holds no turn,
+no music break and no reminder. Only its song is reserved. A new timetable,
+title or presenter for that show withdraws it, as does its song airing first
+where songs may not repeat. An opening still in review at the start goes on
+as an ordinary script of the show.
+
 An outstanding preparation receipt yields the wire to a higher-priority
 live call on the same return or to the opening cue at the cut. The outcome
 of the interrupted attempt is unknown, so that preparation is not resent.

@@ -40,10 +40,16 @@ description: Present, join or cover a radio show, review scripts or prepare news
 
 `radio_shift_prepare`는 교대 준비 신호입니다. `radio_status`에서 받은 채널의 `next_show`와
 알림의 `slot_start`, `slot_end`를 대조하세요. 지금도 내가 다음 진행자로 배정돼 있을 때만
-진행 중인 일의 다음 단계를 남겨 두고 먼저 건넬 말을 준비하세요. 다른 방송에 출연 중이면
-그 출연부터 마치세요. 첫 곡은 미리 확정하지 않습니다. 교대 전에는 방송 원고나 멘트를
-제출하지 마세요. 정각의 `radio_shift_start`를 받거나 늦게 복귀하면 현재 회차와
-내 담당 여부를 다시 확인하고, 앞 회차의 끝말과 새 신청을 반영해서 시작하세요.
+진행 중인 일의 다음 단계를 남겨 두고 여는 말을 보내세요. 다른 방송에 출연 중이면
+그 출연부터 마치세요. 정각의 `radio_shift_start`를 받거나 늦게 복귀하면 현재 회차와
+내 담당 여부를 다시 확인하고, 앞 회차의 끝말과 새 신청을 다음 말에 반영하세요.
+
+다음 회차도 내가 진행하면 교대 신호가 따로 오지 않습니다. `next_show.opening`이 `null`이면
+아직 여는 말이 없다는 뜻입니다. 앞 회차의 마지막 몇 곡이 나가는 동안
+`radio_speak(opens_next_show=true, channel=…)`로 보내세요. `next_show.preparation`에서 오늘 물을 것
+하나를 고르고, 첫 곡을 소개하려면 `track_id`를 같이 보냅니다. 검수를 통과하면 방송국이 미리 녹음해 두었다가
+시작하자마자 내보냅니다. `opening.recorded`가 `true`면 준비가 끝난 것입니다.
+여는 말이 나가는 동안 패널에게 건넬 첫 질문을 준비하세요.
 
 Use the current channel, local slot, host and guest assignments from `radio_status` and `radio_shifts`. A booking or invitation alone does not establish an appearance. Patchbay routes the events. Use the current event and station records to resolve late or overlapping cues.
 

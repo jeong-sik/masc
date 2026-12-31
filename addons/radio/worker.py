@@ -47,7 +47,7 @@ from panel_inbox import inbox_payload, panel_delivery
 from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, stable_id, validate_json
 from radio_mcp import after_send, closed, requests, tool_description, tool_result
 from radio_tools import (
-    CALL, CONFIGURE_ACTIONS, NAME, OPERATOR, OPERATOR_ONLY_TOOLS, PANEL_REPORT, READ_TOOLS,
+    CALL, CONFIGURE_ACTIONS, NAME, OPENING_FIELDS, OPERATOR, OPERATOR_ONLY_TOOLS, PANEL_REPORT, READ_TOOLS,
     RECIPIENT_TOOLS, SCRIPT_SOURCE, SELF_REVIEW, TOOL_SPECS, export_tool,
 )
 from receiver_version import ReceiverWatch
@@ -531,6 +531,17 @@ class RadioWorker:
                 question = require_str(args["question"], "question", max_len=240) if "question" in args else None
                 thread_id = token(require_str(args["thread_id"], "thread_id", max_len=64)) if "thread_id" in args else None
                 request_id = token(require_str(args["request_id"], "request_id", max_len=64)) if "request_id" in args else None
+                if require_bool(args.get("opens_next_show", False), "opens_next_show"):
+                    if args.keys() - OPENING_FIELDS or args.get("delivery", Delivery.SCRIPTED) != Delivery.SCRIPTED:
+                        raise ValueError("With opens_next_show send only a scripted text, consent, channel, track_id, "
+                                         "listen_for, break_note, allow_station_music and script_source")
+                    result = self.air.submit_opening(
+                        actor=actor, text=text, consent=consent, channel=ch_id, track_id=track_id,
+                        listen_for=listen_for, break_note=break_note, allow_station_music=allow_station_music,
+                        script_source=script_source,
+                    )
+                    mark_effect()
+                    return result
                 if actor is None and ch_id is None:
                     ch_id = st.channels[0].id
                 return await self.air.speak(

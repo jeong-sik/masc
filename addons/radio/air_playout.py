@@ -1164,7 +1164,7 @@ class AirPlayoutMixin(StationTiming):
         buffer = self._buffer(ch.id)
         ended = None
         reviewing_host = self.scripts.reconcile(ch.id, now)
-        self.scripts.record_approved(ch.id, now)
+        opening_ready = self.scripts.record_approved(ch.id, now)
         tz = st.tz()
         show, slot_start, slot_end = ch.current_show(now, tz)
         stage_active = self.stage_active_fn is not None and self.stage_active_fn(ch.id, now)
@@ -1450,12 +1450,14 @@ class AirPlayoutMixin(StationTiming):
             self._clear_host_deadlines(ch.id)
         stopped = self.store.stopped_at(ch.id) if cur is None else None
         stop_grace = self._stop_grace(stopped, st, now)
+        # The recorded opening is queued as soon as this tick ends. Only an hourly spot goes ahead of it.
+        opening_next = opening_ready and not self._timed_spot_due(ch, st, now, slot_end, key)
         started_fill = False
         notice_wait = False
         books = self._reading_books(ch, st, show, slot_start, key, now)
         # Reading in a presenter's silence breaks only for a song. A reading programme has the whole break.
         full_break = show is not None and show.format is SlotFormat.READING
-        if (books and not has_queued and cur is None and not stop_grace and not has_open_panel
+        if (books and not has_queued and cur is None and not stop_grace and not opening_next and not has_open_panel
                 and not self._timed_spot_due(ch, st, now, slot_end, key)):
             cur = (self._start_break(ch, st, now, key, slot_end, books, ended, full=full_break)
                    or self._start_reading(ch, st, now, key, slot_end, books, ended))
@@ -1471,7 +1473,7 @@ class AirPlayoutMixin(StationTiming):
                 self.notify_change(ch.id, "segment_start")
                 if ch.id == self.local_channel:
                     local_action = ("play", cur)
-        if self.uses_station_breaks and not has_queued and cur is None and not stop_grace:
+        if self.uses_station_breaks and not has_queued and cur is None and not stop_grace and not opening_next:
             # Boot can finish the last clip before the first tick. Only the
             # actual last start can carry a declined question across that gap.
             if not missed_answer and (after := self.store.get_meta(f"missed_answer:{ch.id}")):
@@ -1500,7 +1502,7 @@ class AirPlayoutMixin(StationTiming):
             automatic = (st.auto_dj_enabled and active_host is not None and not has_open_panel
                          and not self.pickup_holds_floor(ch.id, key, now))
             buffer.prepare(cur, st, now, automatic=automatic)
-            if cur is None:
+            if cur is None and not opening_next:
                 # Only this presenter's wait contributes to missed breaks.
                 # A prior STOP controls playout independently across handoffs.
                 idle_start = self._idle_since.setdefault(ch.id, now)

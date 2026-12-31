@@ -205,6 +205,7 @@ class AirLiveActionsMixin:
         now: float | None = None,
         mark_effect=None,
         turn: _Booth | None = None,
+        take: tuple[str, float] | None = None,
     ) -> dict:
         ts = float(self.clock()) if now is None else now
         cid = self._resolve_channel(channel, actor, ts).id
@@ -216,8 +217,54 @@ class AirLiveActionsMixin:
                 break_note=break_note, report=report, allow_station_music=allow_station_music,
                 track_id=track_id, listen_for=listen_for, ask_guest=ask_guest, no_reply=no_reply,
                 question=question, thread_id=thread_id, panel_reply_id=panel_reply_id, request_id=request_id,
-                queue_revision=queue_revision, now=now, mark_effect=mark_effect,
+                queue_revision=queue_revision, now=now, mark_effect=mark_effect, take=take,
             )
+
+    def submit_opening(self, *, actor: str | None, text: str, consent: bool, channel: str | None,
+                       track_id: str | None = None, listen_for: str | None = None, break_note: str | None = None,
+                       allow_station_music: bool | None = None, script_source: dict | None = None) -> dict:
+        """Send the first words of the next programme to the desk while the current one is on air."""
+        if consent is not True:
+            raise ValueError("Explicit consent=true is required to broadcast spoken audio")
+        if actor is None or channel is None:
+            raise ValueError("Only the presenter of the next programme can open it. Name its channel.")
+        now = float(self.clock())
+        st = self.config.station
+        ch = st.channel(channel)
+        upcoming = ch.next_show(now, st.tz(), st.credits, for_keeper=True)
+        if upcoming is None:
+            raise ValueError("This channel has no scheduled programme to open")
+        if "{previous_song}" in text:
+            raise ValueError("An opening cannot name the song before it. Another programme plays that one.")
+        words, track, cue, _ = self._prepare_intro(ch.id, text, track_id, listen_for, now=now)
+        if track is None and (break_note is not None or allow_station_music is not None):
+            raise ValueError("break_note and allow_station_music belong to an opening with a track_id")
+        if track and upcoming.get("review_music_breaks") and break_note is None:
+            raise ValueError("The next show reviews music breaks. "
+                             "Explain in a private break_note why it opens with music.")
+        if script_source is not None:
+            today = datetime.fromtimestamp(now, st.tz()).date()
+            script_source = checked_reference(script_source, today, "checked_on")
+        copy = {
+            "text": words, "track_id": track_id, "listen_for": cue,
+            "ask_guest": None, "question": None, "thread_id": None, "request_id": None,
+            **({"script_source": script_source} if script_source else {}),
+            **({"allow_station_music": allow_station_music} if allow_station_music is not None else {}),
+            **({"break_note": plain(break_note, PRIVATE_NOTE_MAX)} if break_note is not None else {}),
+        }
+        if self.store.mode() == PlaybackMode.REHEARSAL:
+            return {"rehearsal": True, "channel": ch.id, "speaker": actor, "text": words, "track": keeper_track(track)}
+        return self.scripts.submit_opening(actor, ch.id, copy, track, upcoming["start"], now)
+
+    async def record_opening(self, speaker: str, words: str, eligible: Callable[[], bool]) -> tuple[str, float]:
+        """The audio of an approved opening, before its programme can queue it."""
+        audio_file, seconds = await self.render_speech(
+            self.speaker_voice(speaker) or self.voice, speaker, words,
+            key=f"opening:{speaker}:{os.urandom(12).hex()}", station=self.config.station, eligible=eligible,
+        )
+        if not audio_file:
+            raise SpeechUnavailable("Speech synthesis unavailable. The opening has no recording yet.")
+        return audio_file, seconds
 
     def _notify_track_queued(self, track_id: str) -> None:
         if self._shutting_down or self._on_track_queued is None:
@@ -330,6 +377,7 @@ class AirLiveActionsMixin:
         now: float | None = None,
         mark_effect=None,
         queue_revision: str | None = None,
+        take: tuple[str, float] | None = None,
     ) -> dict:
         if consent is not True:
             raise ValueError("Explicit consent=true is required to broadcast spoken audio")
@@ -573,7 +621,7 @@ class AirLiveActionsMixin:
 
         if approval is None and delivery == Delivery.AD_LIB:
             turn.ad_lib_programme = issued
-        audio_file, dur = await self.render_speech(
+        audio_file, dur = take or await self.render_speech(
             renderer or self.voice, speaker, words, key=audio_key, station=st, timing=timing, eligible=eligible,
         )
         post_ts = float(self.clock()) if now is None else now

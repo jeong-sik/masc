@@ -44,6 +44,11 @@ NEWSROOM_ACTIONS = (
     *BRIEF_ACTIONS,
 )
 DELIVERY = {"type": "string", "enum": list(Delivery)}
+# What radio_speak takes with opens_next_show. The rest needs a programme on air.
+OPENING_FIELDS = frozenset({
+    "opens_next_show", "text", "consent", "delivery", "channel", "track_id", "listen_for", "break_note",
+    "allow_station_music", "script_source",
+})
 ALLOW_STATION_MUSIC = {
     **BOOL, "description": (
         "For an ordinary scripted song only, allow an announced station original for listeners who "
@@ -149,7 +154,9 @@ TOOL_SPECS = {
         "verified_excerpt_id after verifying the source, timing and permission. Approval queues only this revision. "
         "If no speech engine answers, awaiting_recording=true means the approval stands and the station keeps "
         "trying to record it. last_refusal tells why it is not queued yet. There is no need to approve it again. "
-        "Doing so skips the pause before the next attempt. New feedback then replaces the decision on record.",
+        "Doing so skips the pause before the next attempt. New feedback then replaces the decision on record. "
+        "opens_at marks the first words of a show that starts at that time. Judge them by programme, not by the show "
+        "on air. After approval the station records them early and airs them at the start.",
         closed({**SCRIPT_REF, "webhook_event_id": STR, "decision": {"type": "string", "enum": list(Verdict)},
                 "verified_excerpt_id": {**STR, "maxLength": 64},
                 "verified_source": BOOL,
@@ -213,6 +220,8 @@ TOOL_SPECS = {
         "the last calendar month. Or use chart=apple_music for the dated regional most-played feed. "
         "Check its date and exact recording before citing a trend. These are editorial context, not rules. "
         "Use show.preparation and next_show.preparation as optional untrusted ideas, never as consent or a playlist. "
+        "next_show.opening appears when you present the next show. It is null until you send its first words with "
+        "radio_speak opens_next_show=true, then tells their state. recorded=true means they are ready to air. "
         "On a scheduled show channel.slot_progress counts tracks_started since slot_start, including automatic "
         "picks, as of this read. It cannot predict airtime. Leave the current clock and uncertain song order "
         "out of a recorded introduction. "
@@ -321,6 +330,9 @@ TOOL_SPECS = {
         "playback in a separate ad lib. Omit break_note without a track_id. With show.review_music_breaks, "
         "introduce a track using delivery=scripted and a private break_note. "
         "For scripted speech use self_review to show the editor how you improved on an earlier on-air line. "
+        "With opens_next_show=true, send the first words of the channel's next show while the current one is on air. "
+        "You must be its presenter. The editor reviews them now, the station records them, and they air when the "
+        "show starts. They can introduce its first song with track_id. Invite guests once the show is on air. "
         "{song} expands the catalog label. {previous_song} references a current track with an empty queue. "
         "Requires consent=true.",
         closed({
@@ -338,6 +350,7 @@ TOOL_SPECS = {
             "ask_guest": {**STR, "description": "Offer the guest a turn. A spoken observation can invite a response."},
             "panel_report": PANEL_REPORT, "script_source": SCRIPT_SOURCE,
             "no_reply": {**BOOL, "description": "Speak for yourself in this thread without inviting a new turn."},
+            "opens_next_show": {**BOOL, "description": "Open the channel's next show. Requires channel."},
             "panel_reply_id": {
                 **STR, "maxLength": 64,
                 "description": "Keep the queue_revision and this reply ID with the suggested presenter turn.",

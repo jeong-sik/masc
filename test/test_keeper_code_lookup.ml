@@ -142,6 +142,57 @@ let test_a_comment_above_is_read () =
   silent_on text "return value"
 ;;
 
+(* What is told of [alpha], defined on this line of a file that reads so. *)
+let told_of ~file ~line lines =
+  let run, _ =
+    sandbox
+      [ finished (found [ file, line ])
+      ; finished (folder ^ read_file [ "alpha", line ])
+      ; finished (folder ^ window lines)
+      ]
+  in
+  by_name run
+;;
+
+let test_another_definitions_comment_is_not_borrowed () =
+  let others = "Not this one." in
+  let borrowed ~file ~line lines = silent_on (told_of ~file ~line lines) others in
+  (* A plain comment is all that stands above it. *)
+  borrowed ~file:"a.ml" ~line:4
+    [ "(** Not this one. *)"; "let other n = n"; "(* A helper. *)"; "let alpha n = n" ];
+  borrowed ~file:"a.ts" ~line:4
+    [ "/** Not this one. */"; "function other() {}"; "/* A helper. */"; "function alpha() {" ];
+  borrowed ~file:"a.ts" ~line:2
+    [ "/** Not this one. */ function other() {} /* A helper. */"; "function alpha() {" ];
+  borrowed ~file:"a.ml" ~line:3
+    [ "(** Not this one. *)"; "let other = 1 (* A helper. *)"; "let alpha = 2" ];
+  (* A comment between two definitions, with no blank line to say whose. *)
+  borrowed ~file:"a.ml" ~line:1 [ "let alpha = 1"; "(** Not this one. *)"; "let other = 2" ];
+  borrowed ~file:"a.mli" ~line:3 [ "val other : int"; "(** Not this one. *)"; "val alpha : int" ]
+;;
+
+let test_its_own_comment_is_told () =
+  let own ~file ~line lines = says (told_of ~file ~line lines) "This one." in
+  own ~file:"a.ml" ~line:3 [ "let other = 1"; "(** This one. *)"; "let alpha = 2" ];
+  own ~file:"a.mli" ~line:4 [ "val other : int"; ""; "(** This one. *)"; "val alpha : int" ];
+  own ~file:"a.py" ~line:1 [ "def alpha(n):"; {|    """This one."""|}; "    return n" ];
+  (* Set deeper than the fields, a comment is about the one above it. *)
+  let field =
+    told_of ~file:"a.mli" ~line:4
+      [ "type t ="
+      ; "  { other : int"
+      ; "      (** The other. *)"
+      ; "  ; alpha : int"
+      ; "      (** This one. *)"
+      ; "  ; last : int"
+      ; "  }"
+      ]
+  in
+  says field "This one.";
+  silent_on field "The other.";
+  silent_on (told_of ~file:"a.ml" ~line:2 [ "(*******)"; "let alpha = 1" ]) "***"
+;;
+
 let test_an_unrecognised_definition_is_not_denied () =
   let run, _ =
     sandbox [ finished (found [ "a.ml", 4; "notes.txt", 1 ]); finished (folder ^ read_file [] ^ unread_file) ]
@@ -155,6 +206,17 @@ let test_no_text_asks_nothing_more () =
   let run, asked = sandbox [ finished folder ] in
   says (by_name run) "repo";
   Alcotest.(check int) "one command" 1 (List.length !asked)
+;;
+
+(* Nothing found so far is not nothing there. *)
+let test_a_stopped_search_does_not_deny () =
+  let whole, _ = sandbox [ finished folder ] in
+  let partial, _ = sandbox [ stopped folder ] in
+  let first_line text = List.hd (String.split_on_char '\n' text) in
+  Alcotest.(check bool)
+    "the answer starts otherwise"
+    false
+    (String.equal (first_line (by_name whole)) (first_line (by_name partial)))
 ;;
 
 let test_many_files_are_told_apart_in_part () =
@@ -271,8 +333,11 @@ let () =
     [ ( "name"
       , [ case "definitions come before uses" test_definitions_come_before_uses
         ; case "a comment above is read" test_a_comment_above_is_read
+        ; case "another definition's comment is not borrowed" test_another_definitions_comment_is_not_borrowed
+        ; case "its own comment is told" test_its_own_comment_is_told
         ; case "an unrecognised definition is not denied" test_an_unrecognised_definition_is_not_denied
         ; case "no text asks nothing more" test_no_text_asks_nothing_more
+        ; case "a stopped search does not deny" test_a_stopped_search_does_not_deny
         ; case "many files are told apart in part" test_many_files_are_told_apart_in_part
         ; case "a cut search gives a lower bound" test_a_cut_search_gives_a_lower_bound
         ; case "a stopped listing keeps what it read" test_a_stopped_listing_keeps_what_it_read

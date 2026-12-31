@@ -61,6 +61,8 @@ let indent text =
   count 0
 ;;
 
+let is_blank text = String.equal (String.trim text) ""
+
 let cut ~max_bytes text =
   if String.length text <= max_bytes then text else String_util.utf8_prefix ~max_bytes text ^ "…"
 ;;
@@ -75,21 +77,36 @@ let one_line pieces =
   |> String.concat " "
 ;;
 
-(* The comments a tool of the language shows for a definition. The last one
-   is a string, and only ever follows the line it is about. *)
+(* The comments a tool of the language shows for a definition. *)
 type comment_marks =
   { opens : string
   ; closes : string
+  ; may_be_for_the_next : bool  (** The language also reads it as about what comes after it. *)
   }
 
-let marks_after = [ { opens = "(**"; closes = "*)" }; { opens = {|"""|}; closes = {|"""|} } ]
-let marks_before = [ { opens = "(**"; closes = "*)" }; { opens = "/**"; closes = "*/" } ]
+let ocaml_comment = { opens = "(**"; closes = "*)"; may_be_for_the_next = true }
+let docstring = { opens = {|"""|}; closes = {|"""|}; may_be_for_the_next = false }
+let block_comment = { opens = "/**"; closes = "*/"; may_be_for_the_next = true }
+let marks_after = [ ocaml_comment; docstring ]
+let marks_before = [ ocaml_comment; block_comment ]
 
-let opened_by marks text =
-  List.find_opt (fun { opens; closes = _ } -> String.starts_with ~prefix:opens (String.trim text)) marks
+(* A line of stars opens a plain comment. *)
+let opens_with mark text =
+  let text = String.trim text in
+  let length = String.length mark.opens in
+  String.starts_with ~prefix:mark.opens text
+  && not (String.length text > length && text.[length] = '*')
 ;;
 
-let comment_text ~mark:{ opens; closes } lines =
+let opened_by marks text = List.find_opt (fun mark -> opens_with mark text) marks
+
+let without_open mark text =
+  let text = String.trim text in
+  let length = String.length mark.opens in
+  String.sub text length (String.length text - length)
+;;
+
+let comment_text lines =
   let without_star line =
     let line = String.trim line in
     if String.starts_with ~prefix:"* " line
@@ -98,15 +115,9 @@ let comment_text ~mark:{ opens; closes } lines =
     then ""
     else line
   in
-  let text = one_line (List.map without_star lines) in
-  let start = String.length opens in
-  let text = String.sub text start (String.length text - start) in
-  let text =
-    match String_util.find_substring text closes with
-    | Some at -> String.sub text 0 at
-    | None -> text
-  in
-  String_util.trim_nonempty text |> Option.map (cut ~max_bytes:comment_max_bytes)
+  one_line (List.map without_star lines)
+  |> String_util.trim_nonempty
+  |> Option.map (cut ~max_bytes:comment_max_bytes)
 ;;
 
 (* An [=] outside every bracket: what follows it is the body, or what a
@@ -146,7 +157,7 @@ let declaration ~file = function
   | [] -> "", []
   | first :: rest ->
     let continues text =
-      String.trim text <> ""
+      (not (is_blank text))
       && Option.is_none (opened_by (marks_after @ marks_before) text)
       && (indent text > indent first || String.starts_with ~prefix:")" (String.trim text))
     in
@@ -160,29 +171,71 @@ let declaration ~file = function
     take (one_line [ first ]) rest
 ;;
 
-(* The comment right after the declaration, or else the one that ends on the
-   line before it. *)
-let comment ~before ~after =
-  let following =
-    match after with
-    | first :: _ -> Option.bind (opened_by marks_after first) (fun mark -> comment_text ~mark after)
-    | [] -> None
+(* The lines up to the one that closes the comment, and the lines after it.
+   A comment longer than what was read ends where that ends. *)
+let until_close mark lines =
+  let rec take acc = function
+    | [] -> List.rev acc, []
+    | text :: rest ->
+      (match String_util.find_substring text mark.closes with
+       | Some at -> List.rev (String.sub text 0 at :: acc), rest
+       | None -> take (text :: acc) rest)
   in
-  match following, List.rev before with
-  | Some _, _ -> following
-  | None, last :: _
-    when List.exists
-           (fun { opens = _; closes } -> String.ends_with ~suffix:closes (String.trim last))
-           marks_before ->
-    let rec back acc = function
-      | [] -> None
-      | text :: earlier ->
-        (match opened_by marks_before text with
-         | Some mark -> comment_text ~mark (text :: acc)
-         | None -> back (text :: acc) earlier)
-    in
-    back [] (List.rev before)
-  | None, _ -> None
+  take [] lines
+;;
+
+(* The comment that starts right after a declaration indented by [level]. One
+   that also touches the next declaration may be about that one, unless it is
+   set deeper than both. *)
+let comment_after ~level = function
+  | [] -> None
+  | first :: rest ->
+    (match opened_by marks_after first with
+     | None -> None
+     | Some mark ->
+       let text, below = until_close mark (without_open mark first :: rest) in
+       let stands_alone =
+         match below with
+         | [] -> true
+         | next :: _ -> is_blank next
+       in
+       if (not mark.may_be_for_the_next) || indent first > level || stands_alone
+       then comment_text text
+       else None)
+;;
+
+(* The comment that ends right before a declaration indented by [level]. Going
+   back from its end, another comment's end means this one was not opened as
+   a documentation comment. *)
+let comment_before ~file ~level before =
+  match List.rev before with
+  | [] -> None
+  | last :: earlier ->
+    let ends_with mark = String.ends_with ~suffix:mark.closes (String.trim last) in
+    (match List.find_opt ends_with marks_before with
+     | None -> None
+     | Some mark ->
+       (* In an interface a comment that touches both sides is as likely
+          about the declaration above it. *)
+       let touches_above = function
+         | above :: _ -> String.ends_with ~suffix:".mli" file && not (is_blank above)
+         | [] -> false
+       in
+       let rec back acc = function
+         | [] -> None
+         | text :: _ when String_util.contains_substring text mark.closes -> None
+         | text :: earlier when opens_with mark text ->
+           if indent text > level || touches_above earlier
+           then None
+           else comment_text (without_open mark text :: acc)
+         | text :: earlier -> back (text :: acc) earlier
+       in
+       let last =
+         match String_util.rfind_substring last mark.closes with
+         | Some at -> String.sub last 0 at
+         | None -> last
+       in
+       back [] (last :: earlier))
 ;;
 
 let first_line_around line = max 1 (line - lines_around)
@@ -193,8 +246,18 @@ let written { file; line } lines =
   let before = List.take at lines
   and from = List.drop at lines in
   let text, after = declaration ~file from in
+  let level =
+    match from with
+    | first :: _ -> indent first
+    | [] -> 0
+  in
+  let comment =
+    match comment_after ~level after with
+    | Some _ as comment -> comment
+    | None -> comment_before ~file ~level before
+  in
   Option.map
-    (fun text -> cut ~max_bytes:declaration_max_bytes text, comment ~before ~after)
+    (fun text -> cut ~max_bytes:declaration_max_bytes text, comment)
     (String_util.trim_nonempty text)
 ;;
 
@@ -418,12 +481,19 @@ let by_name ~run ~budget_sec ~root ~path ~symbol =
   match search.hits, search.ending with
   | [], Lookup.Ended_badly -> Error Search_failed
   | [], (Lookup.Finished | Lookup.Out_of_time) ->
+    let place = place_name place in
     Ok
       (answer
          (Printf.sprintf
-            "%s was not found as a whole word under %s. Hidden and ignored files are not searched."
+            (if at_least
+             then
+               "The search of %s stopped before it found %s. Hidden and ignored files are not \
+                searched."
+             else
+               "Nothing under %s holds %s as a whole word. Hidden and ignored files are not \
+                searched.")
+            place
             symbol
-            (place_name place)
           :: search_notes search))
   | (_ :: _ as hits), (Lookup.Finished | Lookup.Out_of_time | Lookup.Ended_badly) ->
     let by_file =

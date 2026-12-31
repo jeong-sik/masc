@@ -12,7 +12,10 @@ masc_keeper_delegate_status_many.
 For a failed operation, check issue and effect_notice before handing off \
 work. With check_effect, verify changes with the original target or the \
 authoritative destination first. With effect_committed, preserve completed \
-changes. Failure to get a reply does not show that nothing happened.
+changes. Failure to get a reply does not show that nothing happened. \
+request_failure_kind, when present, says why the turn gave no answer: \
+no_visible_reply is a turn that ended without text, such as one that only \
+called tools. failure_kind is the kind of the operation's own failure.
 
 For a succeeded operation, completed_reply returns the original full assistant \
 reply for its exact outcome_ref, or an explicit unavailable reason. Do not \

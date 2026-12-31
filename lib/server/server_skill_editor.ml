@@ -569,7 +569,7 @@ let shadow_winner snapshot identity =
     (Skill_catalog_snapshot.shadows snapshot)
 ;;
 
-let save ~base_path ~reference ~source_text ~refresh =
+let save_with ~after_archive ~base_path ~reference ~source_text ~refresh =
   let* initial = resolve_target ~base_path reference in
   let checked_source () =
     let* target = resolve_target ~base_path reference in
@@ -602,8 +602,11 @@ let save ~base_path ~reference ~source_text ~refresh =
             ~revision:actual current
           |> Result.map_error (fun problem -> Previous_body_not_saved problem)
         in
-        (* An external editor can change the file while the archive is being
-           synced. Check the same locked target again before replacing it. *)
+        after_archive ();
+        (* An external editor can change or remove the file while the archive is
+           being synced. Check the same locked target again before replacing it.
+           The archive stays after any refusal here: it can be the only copy
+           left of the text that was there. *)
         let* target, _, _ = checked_source () in
         let* () =
           Keeper_fs.save_bytes_durable_atomic
@@ -626,6 +629,10 @@ let save ~base_path ~reference ~source_text ~refresh =
                   ; previous
                   ; snapshot_revision = Skill_catalog_snapshot.snapshot_revision snapshot
                   }))))
+;;
+
+let save ~base_path ~reference ~source_text ~refresh =
+  save_with ~after_archive:(fun () -> ()) ~base_path ~reference ~source_text ~refresh
 ;;
 
 let ready_source_root source_scan =
@@ -1287,6 +1294,10 @@ module For_testing = struct
     Filename.concat
       source_root
       (Filename.concat recovery_root_name (Filename.concat recovery_id "SKILL.md"))
+  ;;
+
+  let save ~after_archive ~base_path ~reference ~source_text ~refresh =
+    save_with ~after_archive ~base_path ~reference ~source_text ~refresh
   ;;
 
   let delete

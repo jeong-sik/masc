@@ -722,6 +722,48 @@ let test_history_refuses_a_linked_root_before_mkdir () =
   check int "no subfolder created through a link" 0 (Array.length (Sys.readdir elsewhere))
 ;;
 
+(* The kept text is then the only copy of what was there before the change. *)
+let save_changed_while_the_original_is_kept change check_result =
+  with_workspace @@ fun base_path ->
+  let skill_path, original, reference, refresh = setup base_path ~access:"read-write" in
+  let source_text = skill_text "TUI edit." "# TUI" in
+  let archive =
+    Filename.concat (workspace_history base_path)
+      (Skill_reference.content_revision_to_string reference.content_revision ^ ".md")
+  in
+  let result =
+    Editor.For_testing.save
+      ~after_archive:(fun () ->
+        check string "the original is kept before the change" original (read_file archive);
+        change skill_path)
+      ~base_path ~reference ~source_text ~refresh
+  in
+  check_result skill_path result;
+  check string "the text before it is still kept" original (read_file archive);
+  check int "nothing else was kept" 1 (Array.length (Sys.readdir (workspace_history base_path)))
+;;
+
+let test_external_edit_while_the_original_is_kept () =
+  let external_text = skill_text "External edit." "# External" in
+  save_changed_while_the_original_is_kept
+    (fun skill_path -> write_file skill_path external_text)
+    (fun skill_path result ->
+      (match result with
+       | Error (Editor.Revision_conflict _) -> ()
+       | Error error -> fail ("wrong error: " ^ Editor.error_to_string error)
+       | Ok _ -> fail "the save replaced an edit made while the original was kept");
+      check string "external edit survives" external_text (read_file skill_path))
+;;
+
+let test_removal_while_the_original_is_kept () =
+  save_changed_while_the_original_is_kept Sys.remove (fun skill_path result ->
+    (match result with
+     | Error Editor.Source_file_missing -> ()
+     | Error error -> fail ("wrong error: " ^ Editor.error_to_string error)
+     | Ok _ -> fail "the save brought back a file removed while the original was kept");
+    check bool "the file stays removed" false (Sys.file_exists skill_path))
+;;
+
 let test_two_edits_from_same_revision () =
   with_workspace @@ fun base_path ->
   let skill_path, original, reference, refresh = setup base_path ~access:"read-write" in
@@ -1463,6 +1505,10 @@ let () =
             test_retry_unconfirmed_archive
         ; test_case "no directory creation under a linked root" `Quick
             test_history_refuses_a_linked_root_before_mkdir
+        ; test_case "external edit while the original is kept" `Quick
+            test_external_edit_while_the_original_is_kept
+        ; test_case "removal while the original is kept" `Quick
+            test_removal_while_the_original_is_kept
         ; test_case "two edits from one revision" `Quick test_two_edits_from_same_revision
         ; test_case "source changes while waiting for the lock" `Quick test_source_rebound_under_lock
         ; test_case "invalid candidate is never written" `Quick test_invalid_candidate_is_never_written

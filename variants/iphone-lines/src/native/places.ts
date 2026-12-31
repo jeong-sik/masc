@@ -15,8 +15,6 @@ export interface Described {
   /** Those of its holes that name how it looks, such as a class, and those that go into a length or a picture. */
   readonly looks: ReadonlySet<string>
   readonly shapes: ReadonlySet<string>
-  /** Those that turn something in it off. */
-  readonly shuts: ReadonlySet<string>
 }
 /** The screen once more with signs in it, and what these stand for. */
 export interface Signing extends Omit<Signed, 'layout'> { readonly screen: Screen; readonly read: (words: string) => Pieces }
@@ -70,6 +68,8 @@ export interface Placed {
   readonly names: ReadonlyMap<string, string>
   /** What became of the nodes of the page. */
   readonly became: ReadonlyMap<Node, Node>
+  /** What it was given that names how it looks. */
+  readonly kind: string
   /** Why it is written out there, if it is. */
   readonly why: string | undefined
 }
@@ -99,7 +99,7 @@ export const isMade = (made: Made): boolean => made.some(piece => typeof piece !
 export interface Reads { readonly woven: Woven; readonly signing: Signing; readonly built: Built; readonly parts: ReadonlyMap<string, Described>; /** The name of something that a component is given. */ readonly valueFor: (called: string) => string }
 /** `withNodes` are the slots that have more than words in them at another place, by their keys. */
 export function readAt(root: Node, { at, part }: { readonly at: string; readonly part: string }, { woven: { pieces, shares }, signing, built, parts, valueFor }: Reads, withNodes: ReadonlySet<string>): Placed {
-  const inside = `${at}/`, { slots, shapes } = parts.get(part)!, { given, fills } = built.places[at]!, whys = new Set<string>(), holds = new Map<string, Held>(), names = new Map<string, string>(), became = new Map<Node, Node>(), once = naming()
+  const inside = `${at}/`, { slots, looks, shapes } = parts.get(part)!, { given, fills } = built.places[at]!, whys = new Set<string>(), holds = new Map<string, Held>(), names = new Map<string, string>(), became = new Map<Node, Node>(), once = naming()
   const hold = (key: string, wanted: string, raw: Raw): string => {
     const known = holds.get(key), name = known?.name ?? once(valueFor(wanted))
     if (known && !('words' in raw && 'words' in known.raw && wordsOf(raw.words) === wordsOf(known.raw.words))) whys.add(WHY.twice)
@@ -162,8 +162,7 @@ export function readAt(root: Node, { at, part }: { readonly at: string; readonly
   }
   const meant = ({ mark = '', called, means }: Node): Means => {
     const made = means.label === undefined ? undefined : madeOf(pieces.get(means)), by = means.done === undefined ? undefined : shareOf(mark)
-    // One that nobody can press waits for nothing.
-    const does = !means.disabled && (means.button || means.link !== undefined) ? hold(`does ${mark}`, called ?? 'action', { is: 'action', mark }) : undefined
+    const does = means.button || means.link !== undefined ? hold(`does ${mark}`, called ?? 'action', { is: 'action', mark }) : undefined
     if (does !== undefined) names.set(mark, does)
     return { ...means, ...(means.link === undefined ? {} : { link: '' }), ...(made ? { made } : {}), ...(by ? { by } : {}), ...(does === undefined ? {} : { does }) }
   }
@@ -196,5 +195,5 @@ export function readAt(root: Node, { at, part }: { readonly at: string; readonly
   // What part of its room it has belongs to the place. There it takes all of what it is given.
   const body = own(root), sized = (side: 'width' | 'height') => (/^(fill|part)$/.test(body[side].is) ? { [side]: FILLS } : {})
   if ([...shapes].some(name => given[name] !== undefined)) whys.add(WHY.shaped)
-  return { at, part, body: { ...body, ...sized('width'), ...sized('height') }, holds, names, became, why: [...whys][0] }
+  return { at, part, body: { ...body, ...sized('width'), ...sized('height') }, holds, names, became, kind: [...looks].flatMap(name => (given[name] === undefined ? [] : [given[name] || name])).join(' '), why: [...whys][0] }
 }

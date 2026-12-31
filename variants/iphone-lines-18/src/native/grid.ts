@@ -34,11 +34,8 @@ function rowsOf({ style, asked }: LayoutBox): readonly Row[] | undefined {
   const rows = came.map((h, i) => rowOf(said[i] ?? more[(i - said.length) % more.length] ?? 'auto', h))
   return rows.some(row => row.is !== 'hug' || row.least !== undefined) ? rows : undefined
 }
-/** Of a fieldset a browser does not tell how large its tracks came to be. */
-export const hasTracks = ({ style }: LayoutBox): boolean => style['grid-template-rows'] !== undefined
 /** The columns as they were asked for, and the rows. */
 export function tracksOf(box: LayoutBox): Pick<Grid, 'columns' | 'came' | 'rows'> {
-  if (!hasTracks(box)) return { came: [], columns: [{ is: 'fill', share: 0, from: 'content' }] }
   const { style, asked } = box, came = cameTo(style['grid-template-columns']), said = saidIn(asked['grid-template-columns'], came.length), rows = rowsOf(box)
   // Columns that nobody asked for hold what found no other, and share what is left.
   const tracks = came.map((w, i): Track => (said[i] === undefined ? { is: 'fill', share: 0, from: 'content' } : trackOf(said[i], w)))

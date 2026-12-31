@@ -26,9 +26,7 @@ jobs:
         include:
           - { os: macos-26, what: iphone-lines }
           - { os: macos-26, what: iphone-lines-18 }
-          - { os: ubuntu-24.04, what: close-android }
-          - { os: ubuntu-24.04, what: close-flutter }
-          - { os: ubuntu-24.04, what: close-rn }
+          - { os: macos-26, what: phone-script }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

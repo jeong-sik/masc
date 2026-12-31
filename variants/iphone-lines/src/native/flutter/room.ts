@@ -78,8 +78,6 @@ export function softIn({ kids, gap, scrolls }: Stack, least: number): Node | und
   const widest = kids.filter(canBreak).toSorted((a, b) => (b.at?.w ?? 0) - (a.at?.w ?? 0)).toSorted((a, b) => Number(isBroken(b)) - Number(isBroken(a)))[0]
   return widest && (isBroken(widest) || widthOf(kids) + gap * (kids.length - 1) > least) ? widest : undefined
 }
-/** What all the others of a row leave free of it on the narrowest phone, for the one that waits for them. */
-export const leftFor = (soft: Node, { kids, gap }: Stack, least: number): number => least - widthOf(kids.filter(kid => kid !== soft)) - gap * (kids.length - 1)
 /** What waits for nothing has no room there, so all of them have to give way, or go beyond the end. A Row of Flutter asks nobody for that, and takes it for a mistake. */
 export function isCrowded(row: Stack, least: number): boolean {
   const { kids, gap, scrolls } = row, soft = softIn(row, least), pushed = kids.filter(({ pushes }) => pushes.left || pushes.right).length

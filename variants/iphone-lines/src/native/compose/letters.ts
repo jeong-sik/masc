@@ -45,8 +45,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.DrawStyle
-import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -304,7 +303,6 @@ fun Field(
   hintInk: Color = ink,
   many: Boolean = false,
   secret: Boolean = false,
-  enabled: Boolean = true,
   name: String = "",
 ) {
   // A description would be read in place of what somebody wrote.
@@ -319,12 +317,11 @@ fun Field(
     }
   }
   if (secret) {
-    BasicSecureTextField(state, called, enabled, textStyle = style, cursorBrush = SolidColor(ink), decorator = hinted)
+    BasicSecureTextField(state, called, textStyle = style, cursorBrush = SolidColor(ink), decorator = hinted)
   } else {
     BasicTextField(
       state,
       called,
-      enabled,
       textStyle = style,
       lineLimits = if (many) TextFieldLineLimits.Default else TextFieldLineLimits.SingleLine,
       cursorBrush = SolidColor(ink),
@@ -333,10 +330,10 @@ fun Field(
   }
 }
 
-/** A box to tick, or a \`round\` one of several, as a browser draws them. One that is not \`enabled\` is grey, and shows what is behind it. */
+/** A box to tick, or a \`round\` one of several, as a browser draws them. */
 @Composable
-fun Tick(isOn: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier, round: Boolean = false, name: String = "", tint: Color = Color(0xFF0075FF), enabled: Boolean = true) {
-  val pressed = if (round) Modifier.selectable(isOn, enabled, Role.RadioButton) { onChange(true) } else Modifier.toggleable(isOn, enabled, Role.Checkbox, onValueChange = onChange)
+fun Tick(isOn: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier, round: Boolean = false, name: String = "", tint: Color = Color(0xFF0075FF)) {
+  val pressed = if (round) Modifier.selectable(isOn, role = Role.RadioButton) { onChange(true) } else Modifier.toggleable(isOn, role = Role.Checkbox, onValueChange = onChange)
   Box(
     modifier
       .then(pressed)
@@ -345,23 +342,32 @@ fun Tick(isOn: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifi
       .drawBehind {
         val side = size.minDimension
         val line = 1.dp.toPx()
-        val ink = if (!enabled) Color(0x4D767676) else if (isOn) tint else Color(0xFF767676)
-        fun box(color: Color, inset: Float, style: DrawStyle = Fill) =
-          drawRoundRect(color, Offset(inset, inset), Size(side - 2 * inset, side - 2 * inset), CornerRadius(if (round) side / 2 else 2 * line), style)
+        val edge = Color(0xFF767676)
         translate((size.width - side) / 2, (size.height - side) / 2) {
-          box(if (enabled) Color.White else Color(0xADF5F5F5), 0.2f * line)
-          if (isOn && !round) {
-            box(ink, 0f)
-            val hook = Path().apply { moveTo(0.2f * side, 0.5f * side); lineTo(0.4f * side, 0.7f * side); lineTo(0.8f * side, 0.2f * side) }
-            drawPath(hook, Color.White, if (enabled) 1f else 0.6f, Stroke(0.16f * side, cap = StrokeCap.Butt, join = StrokeJoin.Miter))
-          } else {
-            box(ink, line / 2, Stroke(line))
-            if (isOn) box(ink, 0.2f * side)
+          val middle = Offset(side / 2, side / 2)
+          when {
+            round -> {
+              drawCircle(Color.White, side / 2 - 0.2f * line, middle)
+              drawCircle(if (isOn) tint else edge, (side - line) / 2, middle, style = Stroke(line))
+              if (isOn) drawCircle(tint, 0.3f * side, middle)
+            }
+            isOn -> {
+              drawBox(tint, 0f, side, 2 * line)
+              val hook = Path().apply { moveTo(0.2f * side, 0.5f * side); lineTo(0.4f * side, 0.7f * side); lineTo(0.8f * side, 0.2f * side) }
+              drawPath(hook, Color.White, style = Stroke(0.16f * side, cap = StrokeCap.Butt, join = StrokeJoin.Miter))
+            }
+            else -> {
+              drawBox(edge, 0f, side, 2.5f * line)
+              drawBox(Color.White, line, side - 2 * line, 1.5f * line)
+            }
           }
         }
       },
   )
 }
+
+private fun DrawScope.drawBox(color: Color, from: Float, side: Float, corner: Float) =
+  drawRoundRect(color, Offset(from, from), Size(side, side), CornerRadius(corner))
 
 /** A part of the screen that its title opens and closes. */
 @Composable

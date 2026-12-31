@@ -15,7 +15,7 @@ import { callingsOf, callOf, type Drawn, isShown, type Kept, nameIn, sayingBy, t
 import { areaOf, freely } from './free.ts'
 import { ALONG, flexed, isWrap, lineSit, needsLine, sitsIn, usualIn } from './lines.ts'
 import { drawnFit, fitOf, type Paints, wornBy } from './looks.ts'
-import { fills, insets, isApart, isEven, isHugging, isLoose, isReached, isSameWide, leastIn, leftFor, partOf, type Place, type Room, roomIn, type Said, type Sized, sizesOf, softIn, wholeBy } from './room.ts'
+import { fills, insets, isApart, isEven, isHugging, isLoose, isReached, isSameWide, leastIn, partOf, type Place, type Room, roomIn, type Said, type Sized, sizesOf, softIn, wholeBy } from './room.ts'
 import type { Theme } from './theme.ts'
 import { wording } from './words.ts'
 
@@ -77,12 +77,11 @@ function writing({ names: { face, drawing, paints, tells }, choices, wide: frame
     return [isGrown ? { ...place, high: 'at most' } : place, view => around(alignedAt(x, isGrown ? 'start' : 'center', view))]
   }
   const rowOf = (row: Stack, { wide, high, room, least }: Inside): Dart => {
-    // Where nobody says how wide it can be, each has what it asks for, and nothing is left to share.
-    const { kids, gap, along, across, width } = row, soft = wide === 'nothing' ? undefined : softIn(row, least), isFull = kids.some(kid => isFill(kid.width)), isTall = high === 'exactly' && kids.every(kid => fills(kid, 'height')), sits = isTall ? 'stretch' : sitsIn(row) ?? 'start'
+    const { kids, gap, along, across, width } = row, soft = softIn(row, least), isFull = kids.some(kid => isFill(kid.width)), isTall = high === 'exactly' && kids.every(kid => fills(kid, 'height')), sits = isTall ? 'stretch' : sitsIn(row) ?? 'start'
     const shares = isFull && wide !== 'nothing' ? { shares: wholeBy(kids.flatMap(kid => (isFill(kid.width) ? [kid.width.share] : []))) } : {}
     let before = 0
     const held = kids.flatMap(kid => {
-      const { left, right } = isFull || wide === 'nothing' ? {} as Node['pushes'] : kid.pushes, place: Place = { in: 'row', across, wide: 'nothing', high: isTall ? 'exactly' : high === 'nothing' ? high : 'at most', ...shares, ...(room ? { room: { ...room, w: room.w - before, least: kid === soft ? leftFor(kid, row, room.least) : room.least - before } } : {}) }
+      const { left, right } = isFull || wide === 'nothing' ? {} as Node['pushes'] : kid.pushes, place: Place = { in: 'row', across, wide: 'nothing', high: isTall ? 'exactly' : high === 'nothing' ? high : 'at most', ...shares, ...(room ? { room: { ...room, w: room.w - before, least: room.least - before } } : {}) }
       before += (kid.at?.w ?? 0) + kid.apart.left + kid.apart.right + gap
       return [...(left ? [REST] : []), viewOf(kid, place, kid === soft), ...(right ? [REST] : [])]
     })
@@ -169,8 +168,8 @@ function writing({ names: { face, drawing, paints, tells }, choices, wide: frame
   }
   /** What it is for whoever does not see it, and what a tap on it does. */
   const meant = (node: Node, view: Dart): Dart => {
-    const { is, means: { heading, label, made: its, whole, done, by, silent, link, does, disabled } } = node, isPicture = is === 'picture' || is === 'drawing', name = label === undefined || isPicture || is === 'field' ? undefined : says(label, its)
-    if (isPressed(node)) return made('Press', { onTap: does !== undefined && live(nameOf(does)), isLink: link !== undefined && 'true', isEnabled: disabled && 'false', label: name, child: view })
+    const { is, means: { heading, label, made: its, whole, done, by, silent, link, does } } = node, isPicture = is === 'picture' || is === 'drawing', name = label === undefined || isPicture || is === 'field' ? undefined : says(label, its)
+    if (isPressed(node)) return made('Press', { onTap: does !== undefined && live(nameOf(does)), isLink: link !== undefined && 'true', label: name, child: view })
     if (silent) return isPicture ? view : made('ExcludeSemantics', { child: view })
     const isHeading = heading !== undefined && !(is === 'words' && label === undefined), value = done !== undefined && live(`percent(${by ? `share(${nameOf(by.takes)}, ${number(by.of)})` : fine(done)})`)
     if (!name && !isHeading && !value) return view

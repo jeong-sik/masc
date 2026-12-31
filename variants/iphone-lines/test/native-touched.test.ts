@@ -11,10 +11,8 @@ import { componentsOf } from '../src/carry/components/part.ts'
 import { nativeOf } from '../src/carry/native.ts'
 import { compose } from '../src/compose.ts'
 import { startBrowser } from '../src/eyes/browser.ts'
-import type { LayoutBox } from '../src/eyes/layout.ts'
 import { draw } from '../src/eyes/look.ts'
 import { withCustomFound } from '../src/fonts.ts'
-import { displayOf, isWords } from '../src/native/words.ts'
 import { frameOf } from '../src/serve/draft.ts'
 import { openHand } from '../src/studio.ts'
 import { browser, drawing, noFonts } from './program.ts'
@@ -47,13 +45,6 @@ async function running(file: string, screen: string): Promise<() => readonly Pro
   return () => shown(make(module.exports[screen]!, {}), '')
 }
 
-/** All that is on a page, and the page with one of it turned on. */
-const boxesIn = (box: LayoutBox): readonly LayoutBox[] => [box, ...box.kids.flatMap(kid => (isWords(kid) ? [] : boxesIn(kid)))]
-function turnedOn(box: LayoutBox, one: LayoutBox): LayoutBox {
-  const { disabled, ...others } = box.attributes
-  return { ...box, attributes: box === one ? others : box.attributes, kids: box.kids.map(kid => (isWords(kid) ? kid : turnedOn(kid, one))) }
-}
-
 /** Which of all that one can tick are on, after somebody has touched this one of them. */
 function ticked(touched: number): readonly boolean[] {
   const all = [...document.querySelectorAll<HTMLInputElement>('input[type="radio"], input[type="checkbox"]')]
@@ -64,43 +55,29 @@ function ticked(touched: number): readonly boolean[] {
 test('what somebody chooses goes on in an app, and what goes off for it on the page goes off there as well', { ...drawing, timeout: 60_000 }, async t => {
   const eyes = await startBrowser(browser!), frame = frameOf('390'), folder = await mkdtemp(join(tmpdir(), 'design-touched-'))
   t.after(async () => { await eyes.close(); await rm(folder, { recursive: true, force: true }) })
-  const radio = (label: string, attributes: string) => `<label><input type="radio" ${attributes}>${label}</label>`, long = '<p>빵</p>'.repeat(60), parts = [{ name: 'pick-one', html: '<label><input type="radio" name="{group}" value="{value}"><slot></slot></label>' }, { name: 'card-box', html: '<div class="card"><slot></slot></div>' }, { name: 'time-chip', html: '<button><slot></slot></button>' }]
-  // What a fieldset turns off is off as a whole, with a component that is on elsewhere, but for what stands in its legend. Two forms have groups of one name. One of them says of two that they are on, and the other says no values. One group has much between its ends, one is of components, one is all that a component is given, and one stays on the screen. Some radios are alone.
-  const html = `<style>* { margin: 0 } div { display: flex; gap: 8px } nav { position: fixed; right: 0; bottom: 0; left: 0 }</style>
+  const radio = (label: string, attributes: string) => `<label><input type="radio" ${attributes}>${label}</label>`, long = '<p>빵</p>'.repeat(60), parts = [{ name: 'pick-one', html: '<label><input type="radio" name="{group}" value="{value}"><slot></slot></label>' }, { name: 'card-box', html: '<div class="card"><slot></slot></div>' }]
+  // Two forms have groups of one name. One of them says of two that they are on, and the other says no values. One group has much between its ends, one is of components, one is all that a component is given, and one stays on the screen. Some radios are alone.
+  const html = `<style>* { margin: 0 } nav { position: fixed; right: 0; bottom: 0; left: 0 }</style>
     <form>${radio('작게', 'name="size" value="small" checked')}${radio('보통', 'name="size" value="usual" checked')}${radio('크게', 'name="size"')}</form><form>${radio('한 개', 'name="size"')}${radio('두 개', 'name="size" checked')}</form>
     <section>${radio('아침', 'name="when" value="morning" checked')}${long}</section><section>${long}${radio('저녁', 'name="when" value="evening"')}</section>
-    <pick-one group="where" value="here">가게에서</pick-one><pick-one group="where" value="home">집에서</pick-one><card-box><section>${radio('데워서', 'name="warm" value="yes"')}${long}${radio('그대로', 'name="warm" value="no" checked')}</section></card-box>${radio('봉투', 'name="bag"')}${radio('초', '')}<label><input type="checkbox">선물</label><input aria-label="메모"><input type="PASSWORD" aria-label="비밀번호">
-    <button>담기</button><button disabled>품절</button><div><a href="#map">지도</a><a href="#way" aria-disabled="true">길찾기</a></div><p>자세한 것은 <a href="#more" aria-disabled="true">여기</a>에 있어요</p><p aria-disabled="true"><button>닫힘</button></p><time-chip>10시</time-chip>
-    <fieldset disabled><legend><button>접기</button></legend><time-chip>12시</time-chip>${radio('어제', 'name="was" value="one" checked')}${radio('그제', 'name="was" value="two"')}<label><input type="checkbox">포장</label><input aria-label="지난 메모"></fieldset>
+    <pick-one group="where" value="here">가게에서</pick-one><pick-one group="where" value="home">집에서</pick-one><card-box><section>${radio('데워서', 'name="warm" value="yes"')}${long}${radio('그대로', 'name="warm" value="no" checked')}</section></card-box>${radio('봉투', 'name="bag"')}${radio('초', '')}<label><input type="checkbox">선물</label><input aria-label="메모"><input type="password" aria-label="비밀번호">
     <nav>${radio('카드', 'name="pay" value="card" checked')}${radio('현금', 'name="pay" value="cash"')}</nav>`
   const job = { html, lang: 'ko', foundation: undefined, parts, assets: new Map(), frames: [] }, layout = await openHand(eyes, noFonts).layout(job, frame)
-  const codeOf = (layout: LayoutBox) => nativeOf({ name: 'slow-bread', phone: { frame, layout, others: [], fonts: withCustomFound({ find: async () => undefined, licence: async () => undefined }, []) }, source: { sheet: html, lang: 'ko', parts, components: componentsOf(parts, html).components }, values: undefined, pictures: new Map(), svgs: new Map() })
-  const { files, lost } = await codeOf(layout)
+  const { files, lost } = await nativeOf({ name: 'slow-bread', phone: { frame, layout, others: [], fonts: withCustomFound({ find: async () => undefined, licence: async () => undefined }, []) }, source: { sheet: html, lang: 'ko', parts, components: componentsOf(parts, html).components }, values: undefined, pictures: new Map(), svgs: new Map() })
   assert.deepEqual(lost.filter(({ what }) => what.includes('one of several')), [])
   for (const [file, data] of files) if (file.startsWith('react-native/')) { await mkdir(dirname(join(folder, file)), { recursive: true }); await writeFile(join(folder, file), data) }
   const page = await draw(eyes, compose({ ...job, css: '' }).leaving('')), screen = await running(join(folder, 'react-native/SlowBreadScreen.tsx'), 'SlowBreadScreen'), ticks = () => screen().filter(({ role }) => role === 'radio' || role === 'checkbox')
   await page.wants(frame)
-  const isOff = ({ disabled, editable }: Props) => disabled === true || editable === false
-  const inApp = (touched: number) => { const one = ticks()[touched]; if (one && !isOff(one)) (one['onPress'] as () => void)(); return ticks().map(one => one['aria-checked']) }
+  const inApp = (touched: number) => { (ticks()[touched]?.['onPress'] as (() => void) | undefined)?.(); return ticks().map(one => one['aria-checked']) }
   const begins = await page.run(ticked, -1), each = [...begins.keys()]
-  assert.deepEqual([inApp(-1), begins.filter(Boolean).length], [begins, 6])
+  assert.deepEqual([inApp(-1), begins.filter(Boolean).length], [begins, 5])
   // From the first to the last, and back, so that each is touched again when another one of its group is on.
   for (const one of [...each, ...each.toReversed()]) assert.deepEqual(inApp(one), await page.run(ticked, one), `after ${one} was touched`)
-  // Nobody can use there what the page has turned off, and everything else. A link among words that is off is words alone.
-  assert.deepEqual(screen().filter(({ role, onChangeText }) => onChangeText !== undefined || /^(?:button|link|radio|checkbox)$/.test(String(role))).map(isOff),
-    await page.run(() => [...document.querySelectorAll('button, div > a, input')].map(e => e.matches(':disabled') || e.closest('[aria-disabled="true"]') !== null)))
-  // Every toolkit says so of each of them: its code is another one where that is on.
-  const off = boxesIn(layout).filter(box => box.attributes['disabled'] !== undefined && /^(?:a|button|input)$/.test(box.tag) && displayOf(box) !== 'inline'), ofKit = (all: typeof files, kit: string) => [...all].filter(([file]) => file.startsWith(kit))
-  assert.equal(off.length, screen().filter(isOff).length)
-  for (const one of off) {
-    const { files: others } = await codeOf(turnedOn(layout, one))
-    for (const kit of ['swift/', 'compose/', 'react-native/', 'lib/']) assert.notDeepEqual(ofKit(others, kit), ofKit(files, kit), `${kit}: ${one.tag} ${one.mark}`)
-  }
   // A piece of the page that is a function of its own in Kotlin has which of a group is on, wherever it asks for that.
   const pieces = (files.get('compose/SlowBreadScreen.kt') as string).split(/^(?=@Composable)/m), keptIn = (code: string) => [...code.matchAll(/^ +var (\w+) by remember/gm)].map(([, name]) => name!), names = keptIn(pieces.join(''))
   assert.deepEqual(pieces.flatMap(piece => names.filter(name => new RegExp(`\\b${name} ==? "`).test(piece) && !keptIn(piece).includes(name))), [])
   // Both keep what somebody writes, and only one of them shows it.
-  const fields = () => screen().filter(props => 'onChangeText' in props && !isOff(props))
+  const fields = () => screen().filter(props => 'onChangeText' in props)
   for (const i of fields().keys()) (fields()[i]!['onChangeText'] as (words: string) => void)('rye-44')
   assert.deepEqual(fields().map(({ value, secureTextEntry }) => [value, secureTextEntry === true]), [['rye-44', false], ['rye-44', true]])
 })

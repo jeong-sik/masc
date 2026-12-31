@@ -11,7 +11,7 @@ import { componentsOf } from '../src/carry/components/part.ts'
 import { inParts } from '../src/carry/native-parts.ts'
 import type { Part } from '../src/expand.ts'
 import { startBrowser } from '../src/eyes/browser.ts'
-import { type Node, nodesIn, nodesOf, type Screen } from '../src/native/screen.ts'
+import { type Node, nodesOf, type Screen } from '../src/native/screen.ts'
 import { screenOf } from '../src/native/tree.ts'
 import { frameOf } from '../src/serve/draft.ts'
 import { type Hand, openHand } from '../src/studio.ts'
@@ -54,44 +54,6 @@ test('a part that no view of its own can draw is written out, and somebody is to
   assert.deepEqual([...drawn], ['plain-line'])
   assert.deepEqual(new Set(lost.map(({ what }) => what.split(' ')[0])), new Set(Object.keys(odd)))
   await stands(hand, html, parts, fromComponents(screen))
-})
-
-test('a part that is off because of what is around it says so in its name, and one that turns itself off does not', { ...drawing, timeout: 60_000 }, async t => {
-  const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts)
-  t.after(() => eyes.close())
-  const parts = Object.entries({
-    // This is on only where it is given a look, and the next has the name that this one would have where it is off.
-    'time-chip': '<button class="{tone}"><slot></slot></button>', 'time-chip-off': '<p>{name}</p>',
-    // These are given what turns them off. A browser does not ask what `disabled` says.
-    'order-button': '<button disabled="{disabled}"><slot></slot></button>', 'order-card': '<fieldset disabled="{closed}"><time-chip tone="picked">15시</time-chip></fieldset>',
-    // These stand nowhere but where they are off, and the last of them is never on.
-    'day-tag': '<button>오늘</button>', 'pick-one': '<button aria-disabled="{closed}">고르기</button>', 'run-button': '<button disabled>멈춤</button>',
-    // What this is given cannot stand in the name of a file.
-    'bread-note': '<button class="{tone}">빵</button>',
-  }).map(([name, html]) => ({ name, html }))
-  const html = `<style>body { font: 16px/1.5 Pretendard, sans-serif } * { margin: 0 } .late { padding: 4px } .picked { padding: 8px }</style><fieldset disabled><time-chip>12시</time-chip><time-chip>13시</time-chip><time-chip tone="late">14시</time-chip>
-    <run-button></run-button><day-tag></day-tag><bread-note tone="급함"></bread-note></fieldset><time-chip tone="picked">10시</time-chip><order-button>담기</order-button><order-button disabled>품절</order-button><run-button></run-button>
-    <order-card></order-card><order-card closed="false"></order-card><pick-one closed="true"></pick-one><time-chip-off name="쉬는 시간"></time-chip-off><bread-note tone="느긋함"></bread-note>`
-  const { screen } = await readFrom(hand, html, parts)
-  assert.deepEqual(screen.components.map(({ name, part, body }) => [name, part, nodesIn(body).some(({ means }) => means.disabled)]), [
-    ['BreadNoteOff', 'bread-note', true], ['BreadNote느긋함', 'bread-note', false], ['DayTagOff', 'day-tag', true], ['OrderButton', 'order-button', false], ['OrderButtonDisabled', 'order-button', true],
-    ['OrderCard', 'order-card', false], ['OrderCardClosed', 'order-card', true], ['PickOneClosed', 'pick-one', true], ['RunButton', 'run-button', true],
-    ['TimeChipLateOff', 'time-chip', true], ['TimeChipOff', 'time-chip-off', false], ['TimeChipOff2', 'time-chip', true], ['TimeChipPicked', 'time-chip', false], ['TimeChipPickedOff', 'time-chip', true],
-  ])
-})
-
-test('what a part is called does not hang on how many of it are off', { ...drawing, timeout: 60_000 }, async t => {
-  const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts)
-  t.after(() => eyes.close())
-  // The button is off twice by what it is given and once by the fieldset. Two of the three chips have a radio that is off, and since nobody sees that, all of them look the same.
-  const parts = [
-    { name: 'gift-button', html: '<button disabled="{disabled}">포장</button>' },
-    { name: 'pick-chip', html: '<label style="display: inline-block; position: relative; padding: 8px 12px; border: 1px solid #333"><input type="radio" style="position: absolute; inset: 0; opacity: 0">10시</label>' },
-  ]
-  const html = `<style>body { font: 16px/1.5 Pretendard, sans-serif } * { margin: 0 }</style><fieldset disabled><gift-button></gift-button><pick-chip></pick-chip><pick-chip></pick-chip></fieldset>
-    <gift-button disabled></gift-button><gift-button disabled></gift-button><pick-chip></pick-chip>`
-  const { screen } = await readFrom(hand, html, parts)
-  assert.deepEqual(screen.components.map(({ name }) => name), ['GiftButtonOff', 'PickChip'])
 })
 
 type Read = (file: string) => Promise<string>

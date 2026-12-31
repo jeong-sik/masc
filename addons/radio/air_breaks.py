@@ -387,7 +387,7 @@ class AirBreaksMixin(StationTiming):
             return self._reading_songs.get(channel) is pick
 
         try:
-            name, seconds = await self.voice.synthesize(
+            name, seconds = await self.station_voice().synthesize(
                 "station", pick.words, key=f"reading-song:{pick.track_id}", language="ko", eligible=wanted,
             )
         except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as exc:

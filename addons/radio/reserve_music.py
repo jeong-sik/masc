@@ -560,7 +560,7 @@ class MusicReserve:
                         and at + song.seconds + AIR_TICK_SECONDS < deadline)
 
             name, duration = await air.render_speech(
-                air.speaker_voice("station") or air.voice, "station", text, station=st,
+                air.station_voice(), "station", text, station=st,
                 key=f"reserve:{ch.id}:{song.script}:{day}", eligible=eligible,
             )
             if (not name or not math.isfinite(duration) or duration <= 0 or not eligible()

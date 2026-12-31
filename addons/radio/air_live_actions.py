@@ -242,6 +242,10 @@ class AirLiveActionsMixin:
             return renderer
         return None
 
+    def station_voice(self):
+        """Whoever reads the station's own lines: the models its handle names, or the default voice."""
+        return self.speaker_voice("station") or self.voice
+
     async def render_speech(
         self, renderer: DialogueVoices | VoiceSynthesizer, speaker: str, words: str, *,
         station: StationConfig, key: str, eligible: Callable[[], bool], timing: SpeechTiming | None = None,
@@ -1562,7 +1566,7 @@ class AirLiveActionsMixin:
                 speaker, words, key=audio_key, language=st.language, kind="promo", mood="bright", **options,
             )
         else:
-            personal = self.speaker_voice(speaker) if actor and kind == NewsroomKind.BULLETIN else None
+            personal = self.speaker_voice(speaker) if kind == NewsroomKind.BULLETIN else None
             audio_file, dur = await self.render_speech(
                 personal or self.voice, speaker, words, key=audio_key, station=st, eligible=eligible,
             )

@@ -191,7 +191,7 @@ class WeatherDesk:
         if not eligible():
             return True
         if render is None:
-            audio = await prepare(air.voice, report, eligible, publish=publish)
+            audio = await prepare(air.voice, report, eligible, reader=air.station_voice(), publish=publish)
         else:
             audio = await render(air.voice, report, eligible)
         publish(audio)

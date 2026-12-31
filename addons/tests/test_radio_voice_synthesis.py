@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 import sys
 import threading
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -382,6 +382,22 @@ models = ["runtime", "eleven_flash_v2_5"]
                 self.assertFalse(self.store.queued_segments("main"))
                 self.assertEqual(self.store.get_newsroom_item(item["id"])["status"], NewsroomStatus.PENDING)
                 self.assertFalse(list(self.store.audio_dir.glob("*.mp3")))
+
+    async def test_the_voice_the_station_chose_reads_anonymous_news(self):
+        from models import NewsroomKind
+
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML + """
+[participants.speech.station]
+models = ["supertonic"]
+""", encoding="utf-8")
+        self.config.reload_strict()
+        self.air.dialogue_voice = Mock(synthesize=AsyncMock(side_effect=self.voice.synthesize))
+        self.air.voice = Mock(synthesize=AsyncMock())
+        item = self.store.create_newsroom_item(kind=NewsroomKind.BULLETIN, author="host-a",
+                                               title="소식", body="공연은 내일입니다.", now=self.now)
+        await self.air.air_newsroom_item(item=item, actor=None, consent=True)
+        self.air.dialogue_voice.synthesize.assert_awaited_once()
+        self.air.voice.synthesize.assert_not_awaited()
 
     async def test_stop_blocks_fallback_for_anonymous_news_and_station_spots(self):
         from models import NewsroomKind, NewsroomStatus

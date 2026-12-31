@@ -197,7 +197,7 @@ class TrafficDesk:
         if not eligible():
             return
         words = report.words()
-        name, duration = await air.voice.synthesize(
+        name, duration = await air.station_voice().synthesize(
             "station", words, language="ko", key=f"traffic-topis-{int(report.checked)}", eligible=eligible,
         )
         if (not name or not eligible() or not duration or not 0 < duration <= expires - air.clock()

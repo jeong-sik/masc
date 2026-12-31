@@ -3641,6 +3641,14 @@ to a paid service can incur charges even when its audio is discarded.
 Only the speaker sees the wording guidance via `my_speech`. The renderer
 receives the actual line. Audition each voice for the intended accent.
 
+The handle `station` is the station itself. Its `models` read the song
+introductions, traffic, the national weather and news aired without a
+presenter. The short regional weather endings always use the installed
+Supertonic voice. Station IDs and the spots mixed over music keep the default
+voice. The national weather is the longest of these lines: give a local model
+enough `timeout_seconds` for it and end the list with a voice that always
+works. A line that no listed voice could read is not aired.
+
 A local model and its named presets belong to the station's private
 `station.toml`. The following replaces the DJ's speech table. Use
 `backchannel_models` for short overlapping reactions. Omitting that key

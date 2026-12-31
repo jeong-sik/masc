@@ -335,6 +335,9 @@ class Air:
             voice_python=station.program("preset"), voice_model_dir=station.model)
         self.weather, self.traffic = weather_desk.WeatherDesk(), traffic.TrafficDesk()
 
+    def station_voice(self) -> SimpleNamespace:
+        return self.voice
+
     def kept(self, name: str) -> Json:
         return json.loads((self.station.files / name).read_text())
 

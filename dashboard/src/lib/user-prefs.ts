@@ -304,6 +304,7 @@ export const activeContrast = computed<ContrastId | null>(() => {
 })
 
 let lookLoadVersion = 0
+let lookLoadErrorHandler: ((look: PictureId) => void) | null = null
 
 function applyDocumentPrefs(): void {
   if (typeof document === 'undefined') return
@@ -356,6 +357,7 @@ function applyDocumentPrefs(): void {
         // Keep base theme tokens if the look stylesheet chunk fails to arrive.
         if (lookLoadVersion === loadVersion) {
           delete root.dataset.dashboardLookLoading
+          lookLoadErrorHandler?.(picture)
         }
       },
     )
@@ -467,8 +469,11 @@ export function stepUiScale(delta: number): number {
   return updated.uiScale
 }
 
-export function initUserPrefs(): () => void {
+export function initUserPrefs(options?: {
+  readonly onLookLoadError?: (look: PictureId) => void
+}): () => void {
   if (typeof window === 'undefined') return () => {}
+  lookLoadErrorHandler = options?.onLookLoadError ?? null
   refreshLibrary()
   window.addEventListener('storage', receivePreferences)
   const params = new URLSearchParams(window.location.search)
@@ -501,6 +506,7 @@ export function initUserPrefs(): () => void {
   window.addEventListener('load', syncBrowserBar)
   return () => {
     lookLoadVersion += 1
+    lookLoadErrorHandler = null
     if (typeof document !== 'undefined') delete document.documentElement.dataset.dashboardLookLoading
     disposeEffect()
     window.removeEventListener('load', syncBrowserBar)

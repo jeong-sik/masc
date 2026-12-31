@@ -9,16 +9,15 @@ import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { isDismissEscape } from '../../lib/keyboard'
 import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
 import { updateUserPrefs, userPrefs } from '../../lib/user-prefs'
-import { Suspense, type ReactNode, type RefObject, type SyntheticEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Component, Suspense, type ReactNode, type RefObject, type SyntheticEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { computed, useSignal } from '@preact/signals-react'
 import { RelayEnvironmentProvider, usePreloadedQuery, useRelayEnvironment } from 'react-relay'
 import type { WorkflowsTabQuery } from '../../__generated__/WorkflowsTabQuery.graphql'
 import { relayGoalStoreUnavailableError } from '../../api/dashboard-goals'
-import { ErrorBoundary } from '../../components/common/error-boundary'
 import { refreshIcon } from '../../components/common/list-head-buttons'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import type { LookId } from '../../lib/flow-view-ids'
-import { createPreloadableLazy } from '../../lib/lazy-component'
+import { CodeLoadError, createPreloadableLazy, loadFailureShown } from '../../lib/lazy-component'
 import { PICTURE_NAMES } from '../../lib/picture-names'
 import { isMobileViewport } from '../../shell/shell-state'
 import {
@@ -125,6 +124,42 @@ export function preloadPatchbayRack(): Promise<void> {
 
 export function preloadPatchbayManualPage(): Promise<void> {
   return lazyPatchbayManualPage.preload()
+}
+
+/**
+ * Routes only lazy chunk-load failures (`CodeLoadError`) for `LookRoom` to the
+ * inline picture-unavailable notice; any other render exception bubbles to the
+ * workspace error boundary so it is logged as an incident.
+ */
+export class LookRoomLoadBoundary extends Component<
+  { readonly look: LookId; readonly onCodeLoadError: () => void; readonly children?: ReactNode },
+  { readonly error: Error | null }
+> {
+  override state: { readonly error: Error | null } = { error: null }
+
+  static getDerivedStateFromError(error: Error): { readonly error: Error } {
+    return { error }
+  }
+
+  override componentDidUpdate(prevProps: { readonly look: LookId }): void {
+    if (this.state.error !== null && prevProps.look !== this.props.look) {
+      this.setState({ error: null })
+    }
+  }
+
+  override componentDidCatch(error: Error): void {
+    if (!(error instanceof CodeLoadError)) return
+    loadFailureShown(error)
+    this.props.onCodeLoadError()
+  }
+
+  override render() {
+    if (this.state.error !== null) {
+      if (!(this.state.error instanceof CodeLoadError)) throw this.state.error
+      return null
+    }
+    return this.props.children
+  }
 }
 
 const RELEVANT_TOPICS = new Set([
@@ -506,28 +541,26 @@ function WorkflowsTabPatchbayHost(props: {
   const personalKeepers = useMemo(() => new Set(owners.keys()), [owners])
 
   return html`
-    <${ErrorBoundary} label="패치베이" severity="recoverable" resetKey=${props.practice ?? props.requestedPatchId}>
-      <${Suspense} fallback=${html`<p className="ln-empty" role="status">패치베이를 여는 중입니다.</p>`}>
-        <${lazyPatchbayRack.Component}
-          practice=${props.practice}
-          isAdmin=${props.isAdmin}
-          canWrite=${props.canWrite}
-          goals=${graphql.goals}
-          keeperNames=${keeperNames}
-          personalKeepers=${personalKeepers}
-          refreshToken=${props.refreshToken}
-          refreshPatchbay=${props.refreshPatchbay}
-          transport=${props.transport}
-          requestedPatchId=${props.requestedPatchId}
-          requestedRecipe=${props.requestedRecipe}
-          requestedTriggers=${props.requestedTriggers}
-          onConsumeRequestedTriggers=${props.onConsumeRequestedTriggers}
-          onShownPatchChange=${props.onShownPatchChange}
-          keeperNow=${keeperNow}
-          turnsObservation=${turnsObservation}
-          onSnapshotChange=${props.onSnapshotChange}
-        />
-      <//>
+    <${Suspense} fallback=${html`<p className="ln-empty" role="status">패치베이를 여는 중입니다.</p>`}>
+      <${lazyPatchbayRack.Component}
+        practice=${props.practice}
+        isAdmin=${props.isAdmin}
+        canWrite=${props.canWrite}
+        goals=${graphql.goals}
+        keeperNames=${keeperNames}
+        personalKeepers=${personalKeepers}
+        refreshToken=${props.refreshToken}
+        refreshPatchbay=${props.refreshPatchbay}
+        transport=${props.transport}
+        requestedPatchId=${props.requestedPatchId}
+        requestedRecipe=${props.requestedRecipe}
+        requestedTriggers=${props.requestedTriggers}
+        onConsumeRequestedTriggers=${props.onConsumeRequestedTriggers}
+        onShownPatchChange=${props.onShownPatchChange}
+        keeperNow=${keeperNow}
+        turnsObservation=${turnsObservation}
+        onSnapshotChange=${props.onSnapshotChange}
+      />
     <//>
   `
 }
@@ -565,12 +598,9 @@ function WorkflowsTabLookHost(props: {
 }) {
   const { execTasksObs, listingObs, turnsObs, turnView, mergedKeepers, tasks } = useKeeperReads(props.turnPreviews)
   return html`
-    <${ErrorBoundary}
-      label="Lanes 그림"
-      severity="recoverable"
-      resetKey=${props.look}
-      fallback=${() => null}
-      onError=${() => props.onFail('files')}
+    <${LookRoomLoadBoundary}
+      look=${props.look}
+      onCodeLoadError=${() => props.onFail('files')}
     >
       <${Suspense} fallback=${null}>
         <${lazyLookRoom.Component}
@@ -1074,10 +1104,8 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
           <p><span role="alert">올바르지 않은 실습 주소입니다.</span> <a href=${`#${patchbayPracticePath('course-1')}`}>코스 1 열기</a></p>
         `}
         ${practice === 'manual' && html`
-          <${ErrorBoundary} label="패치베이 매뉴얼" severity="recoverable" resetKey=${routeQuery[LANES_CHAPTER_QUERY]}>
-            <${Suspense} fallback=${html`<p className="ln-empty" role="status">매뉴얼을 여는 중입니다.</p>`}>
-              <${lazyPatchbayManualPage.Component} chapter=${routeQuery[LANES_CHAPTER_QUERY]} onNavigate=${onNavigate} />
-            <//>
+          <${Suspense} fallback=${html`<p className="ln-empty" role="status">매뉴얼을 여는 중입니다.</p>`}>
+            <${lazyPatchbayManualPage.Component} chapter=${routeQuery[LANES_CHAPTER_QUERY]} onNavigate=${onNavigate} />
           <//>
         `}
         ${isPatchbayView && practice !== 'invalid' && practice !== 'manual' && html`

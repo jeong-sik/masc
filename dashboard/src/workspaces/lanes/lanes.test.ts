@@ -8,7 +8,10 @@ import {
   makeKeepersRosterGqlEnvelope,
   makeKeepersTurnsGqlEnvelope,
 } from '../../test-support/keepers-graphql'
+import { Component, type ReactNode } from 'react'
 import { render, act, fireEvent, waitFor, within } from '@testing-library/react'
+import { h } from '../../lib/html'
+import { CodeLoadError } from '../../lib/lazy-component'
 import { commitLocalUpdate } from 'relay-runtime'
 import { authSession, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
 import { forgetUnsavedPatch, keepUnsavedPatch, unsavedPatch } from '../../patchbay/patchbay-drafts'
@@ -41,7 +44,7 @@ import type {
   PatchbaySnapshot,
 } from '../../patchbay/patchbay-model'
 import * as workflowsTabModule from './workflows-tab'
-import { WorkflowsTab } from './workflows-tab'
+import { LookRoomLoadBoundary, WorkflowsTab } from './workflows-tab'
 import {
   WORKFLOWS_GRAPHQL_KEY,
   resetWorkflowsTabReadsForTest,
@@ -2489,5 +2492,72 @@ describe('WorkflowsTab DOM integration', () => {
     })
     expect(currentRoute.value.path).toBe(ROUTE.lanes)
     expect(currentRoute.value.query).toEqual({ view: 'patchbay', patch: 'handoff' })
+  })
+})
+
+describe('LookRoomLoadBoundary', () => {
+  class ParentBoundary extends Component<
+    { readonly onCatch: (error: Error) => void; readonly children?: ReactNode },
+    { readonly error: Error | null }
+  > {
+    override state: { readonly error: Error | null } = { error: null }
+    static getDerivedStateFromError(error: Error): { readonly error: Error } {
+      return { error }
+    }
+    override componentDidCatch(error: Error): void {
+      this.props.onCatch(error)
+    }
+    override render() {
+      if (this.state.error) return h('div', { 'data-testid': 'parent-caught' }, this.state.error.message)
+      return this.props.children
+    }
+  }
+
+  it('routes CodeLoadError to onCodeLoadError without tripping the parent workspace boundary', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const onCodeLoadError = vi.fn()
+    const onParentCatch = vi.fn()
+    const BrokenChunk = (): never => {
+      throw new CodeLoadError(new Error('404 look-room.js'))
+    }
+    const { queryByTestId, unmount } = render(
+      h(
+        ParentBoundary,
+        { onCatch: onParentCatch },
+        h(LookRoomLoadBoundary, { look: 'glass', onCodeLoadError }, h(BrokenChunk, null)),
+      ),
+    )
+    try {
+      expect(onCodeLoadError).toHaveBeenCalledTimes(1)
+      expect(onParentCatch).not.toHaveBeenCalled()
+      expect(queryByTestId('parent-caught')).toBeNull()
+    } finally {
+      unmount()
+      consoleError.mockRestore()
+    }
+  })
+
+  it('propagates non-load render exceptions to the parent workspace boundary instead of mapping them to files failure', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const onCodeLoadError = vi.fn()
+    const onParentCatch = vi.fn()
+    const BrokenRender = (): never => {
+      throw new Error('unexpected render failure')
+    }
+    const { getByTestId, unmount } = render(
+      h(
+        ParentBoundary,
+        { onCatch: onParentCatch },
+        h(LookRoomLoadBoundary, { look: 'glass', onCodeLoadError }, h(BrokenRender, null)),
+      ),
+    )
+    try {
+      expect(onCodeLoadError).not.toHaveBeenCalled()
+      expect(onParentCatch).toHaveBeenCalledTimes(1)
+      expect(getByTestId('parent-caught').textContent).toBe('unexpected render failure')
+    } finally {
+      unmount()
+      consoleError.mockRestore()
+    }
   })
 })

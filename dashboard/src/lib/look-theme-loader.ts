@@ -1,3 +1,4 @@
+import { createStylesheetRetryTracker, type StylesheetRetryTracker } from './lazy-component'
 import type { PictureId } from './picture-names'
 
 type LookThemeImporter = (look: PictureId) => Promise<unknown>
@@ -51,6 +52,16 @@ function importLookThemeCss(look: PictureId): Promise<unknown> {
 let activeImporter: LookThemeImporter = importLookThemeCss
 const loadedLooks = new Set<PictureId>()
 const inFlightLooks = new Map<PictureId, Promise<void>>()
+const lookTrackers = new Map<PictureId, StylesheetRetryTracker>()
+
+function trackerFor(look: PictureId): StylesheetRetryTracker {
+  let tracker = lookTrackers.get(look)
+  if (!tracker) {
+    tracker = createStylesheetRetryTracker()
+    lookTrackers.set(look, tracker)
+  }
+  return tracker
+}
 
 export function isLookThemeLoaded(look: PictureId): boolean {
   return loadedLooks.has(look)
@@ -58,14 +69,14 @@ export function isLookThemeLoaded(look: PictureId): boolean {
 
 /**
  * Loads the stylesheet for `look` on demand, deduplicating concurrent requests
- * and clearing failed flights so subsequent retries can recover.
+ * and re-requesting failed Vite `<link>` elements so retries recover cleanly.
  */
 export function ensureLookThemeLoaded(look: PictureId): Promise<void> {
   if (loadedLooks.has(look)) return Promise.resolve()
   const existing = inFlightLooks.get(look)
   if (existing !== undefined) return existing
 
-  const flight = activeImporter(look).then(
+  const flight = trackerFor(look).run(() => activeImporter(look)).then(
     () => {
       loadedLooks.add(look)
       if (inFlightLooks.get(look) === flight) inFlightLooks.delete(look)
@@ -92,4 +103,6 @@ export function resetLookThemeLoaderForTests(): void {
   activeImporter = importLookThemeCss
   loadedLooks.clear()
   inFlightLooks.clear()
+  for (const tracker of lookTrackers.values()) tracker.clear()
+  lookTrackers.clear()
 }

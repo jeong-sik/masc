@@ -165,7 +165,9 @@ FIRECRACKER_PREFIXES = (
     "lib/exec_shim", "lib/exec_ssh_protocol/", "bin/masc_exec_shim", "lib/egress_proxy",
     "lib/keeper/keeper_egress_lane", "lib/keeper/keeper_firecracker_", "lib/keeper/keeper_guest_socket",
     "lib/keeper/keeper_microvm_", "lib/keeper/keeper_sandbox_microvm", "lib/keeper/keeper_sandbox_remote",
-    "lib/keeper/keeper_turn_sandbox_runtime", ".github/workflows/firecracker.yml",
+    "lib/keeper/keeper_turn_sandbox_runtime", "lib/server/server_workspace_pool",
+    "lib/server/server_workspace_requests", "lib/server/server_workspace_terminal",
+    "lib/runtime/exec_ssh_endpoint", ".github/workflows/firecracker.yml",
 )
 # The Rocq verifier reads the proof sources and its own scripts under proofs/,
 # the committed extractions under lib/ (every base in proofs/suites.tsv ends

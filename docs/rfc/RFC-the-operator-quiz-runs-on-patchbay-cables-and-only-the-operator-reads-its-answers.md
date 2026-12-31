@@ -27,7 +27,7 @@ related: ["operator-quiz-lane", "a-patch-cable-connects-named-jacks-across-modul
 - walk 가 `author`·`grade` 를 채운다(§3.4 C4). 사용자 결정(2026-12-20)이다.
   - `runtime.toml` 에 표가 없는 exact output 의 요청이 `out.exact:<출력>` 으로 울린다. 운영자는 그 잭에서 walk 의 `in.run` 으로 케이블 하나를 긋는다.
   - 호스트가 그 walk 의 영수증을 읽는다. 답이 스키마에 맞으면 요청의 결과로 적는다. walk 가 Add-on 으로 답을 보내는 케이블은 없다. 그래서 새 고리가 없고, 고리 법칙과 Rocq 고리 모델을 고치지 않는다.
-  - 같은 attach 는 같은 번호를 한 번 보낸다. 받은 walk 가 없던 번호만 다시 보낸다. 호스트는 정비 박자(60초)나 다른 호스트 사건에 영수증을 읽는다.
+  - 같은 attach 는 같은 번호를 한 번 보낸다. 받은 walk 가 없던 번호만 다시 보낸다. 호스트는 walk 가 끝날 때, 정비 박자(60초)에, 다른 호스트 사건에 영수증을 읽는다.
   - 답이 없으면 walk 의 끝으로 정한다. 리뷰가 막았거나, 답이 틀렸거나, 요청이 너무 크거나, 모델이 출력 한도나 거절로 멈췄으면 결과로 적는다. 다시 돌아 지날 수 있는 끝이면 번호가 하나 늘고 다시 울린다.
   - provider 가 밝힌 시각이나 운영자의 바꿈을 기다려야 하는 끝이면 그때까지 쉰다. 쉬는 동안 다시 울리지 않는다. 패치를 저장하면 쉼을 버리고 한 번 더 울린다.
   - 이 RFC 의 C4 층은 walk 만 다룬다. 심의(panel)도 채울 수 있게 하는 일은 라디오 대본 RFC 의 3층이 한다(운영자 결정 2026-12-31, §3.4 C4 「심의도 채운다」).
@@ -770,7 +770,7 @@ OCaml.
 - 모델의 멈춤을 가른다. `Keeper_patch_walk_ending` 에 `turn_stop = Window_full | Model_stop of Patch_walk_laws.model_stop | Unfinished` 를 둔다. `ended_text` 가 `None` 을 주던 자리(`keeper_patch_walk_ending.ml:7~19`)를 이렇게 나눈다.
   - 요청을 마친 실행(`Completed _`)에서 provider 의 멈춤이 `ContextWindowExceeded` 면 `Window_full` 이다. `MaxTokens` 면 `Model_stop Stop_output_limit`, `Refusal`·`ContentFilter` 면 `Model_stop Stop_withheld`, `RepetitionTruncation` 이면 `Model_stop Stop_repeating` 이다.
   - 그 밖은 `Unfinished` 다. 빈 답, 읽지 못한 도구 사용, `StopToolUse`·`PauseTurn` 같은 멈춤, 요청을 마치지 못한 실행이다. provider 가 밝힌 마지막 멈춤이 아니다. agent_core 도 빈 응답을 재시도 분류기에 넘긴다(`complete_common.ml:199~201`, `:211~213`). 같은 입력에 같은 끝이 난다는 근거가 없다.
-  - slot 길은 이것들도 쓸 수 없는 출력으로 끝낸다(`exact_lane_failure.ml:87~89`). walk 는 「다시」로 둔다. 도구 없는 walk 에서도 그렇다. 채점 walk 는 `tools = []` 다. 이 끝이 되풀이되면 박자 둘마다 모델 호출 하나다(「한 요청이 끝나지 않는 경우」).
+  - slot 길은 이것들도 쓸 수 없는 출력으로 끝낸다(`exact_lane_failure.ml:87~89`). walk 는 「다시」로 둔다. 도구 없는 walk 에서도 그렇다. 채점 walk 는 `tools = []` 다. 이 끝이 되풀이되면 박자마다 모델 호출 하나다(「한 요청이 끝나지 않는 경우」).
   - `answer` 는 `walk_turn = Walk_text of string | Walk_cut of turn_stop` 을, `review_turn` 은 `Turn_ended | Turn_cut of turn_stop` 을 준다(`keeper_patch_walk_ending.mli:5~19`).
   - `walk_end_of_result`(`keeper_patch_walk_run.ml:154~161`)는 `Window_full` 을 `Walk_too_large Size_context_overflow` 로, `Model_stop m` 을 `Walk_stopped m` 으로, `Unfinished` 를 `Walk_crashed` 로 옮긴다.
   - `review_end_of_result`(`:175~191`)는 `Window_full` 만 `Review_too_large Size_context_overflow` 로 옮긴다. `Model_stop _` 과 `Unfinished` 는 지금처럼 `Review_crashed` 다. 판정을 적고 빈 글로 턴을 끝낸 리뷰는 `Turn_ended` 라 판정대로다(`keeper_patch_walk_ending.ml:33~37`).
@@ -947,7 +947,7 @@ Lane runtime 은 Patchbay 를 모른다. Patchbay 가 함수 둘(`ring`, `read`)
   - 경로 세대는 관리자에 있다. 호스트 사이클이 `fun () -> Atomic.get m.routes_generation` 을 넘긴다.
 - 요청마다 칸이 하나다. 칸은 `{ ring : int; generation : int; stage : stage }` 다. 번호가 다른 칸은 없는 칸으로 본다.
   - `stage = Sent | Rang of ring_result | Rests of rest` 다.
-  - `rest = Held_until of { until : float } | Walks_refused | Nothing_listens` 다.
+  - `rest = Until_beat of { patch_walks : patch_walk_ref list } | Held_until of { until : float } | Walks_refused | Nothing_listens` 다.
   - `generation` 은 그 칸의 울림을 보낼 때의 경로 세대다(아래 「패치 저장은 호스트 사건이다」).
 - `on_done` 은 `ring_result` 만 받는다. `Sent` 나 `Rests` 를 결과로 받는 일은 타입이 막는다.
 - 표는 `Stdlib.Mutex.protect` 하나로 지킨다. 잠근 안에서는 표를 읽고 바꾸는 순수한 연산만 한다. walk host 의 정착 표와 같다(`lib/patchbay_walk_host.ml:89~95`).
@@ -975,13 +975,14 @@ runner 가 `Error Lane_unconfigured` 를 주고, 인스턴스에 선언이 있�
 
 | 표의 칸 | 하는 일 | 기록 |
 |---|---|---|
-| 없음 | 기록이 저장소에 없으면 지금 모양(`attempts = []`, `final = None`)으로 먼저 저장한다. brief 가 그 기록을 읽는다. 잠근 채 `Sent` 를 적고, 잠금 밖에서 `ring` 을 부른다. `Ok` 면 `Awaiting Ringing` 이다. `Error u` 면 다시 잠가 칸을 지우고 `Awaiting (Not_heard u)` 다 | 새 요청일 때만 한 번 쓴다 |
+| 없음 | 기록이 저장소에 없으면 지금 모양(`attempts = []`, `final = None`)으로 먼저 저장한다. brief 가 그 기록을 읽는다. 잠근 채 `Sent` 를 적고, 잠금 밖에서 `ring` 을 부른다. `Ok` 면 `Awaiting Ringing` 이다. `Error u` 면 다시 잠가 `Rang (Unheard u)` 를 적고 `Awaiting (Not_heard u)` 다 | 새 요청일 때만 한 번 쓴다 |
 | `Sent` | `Awaiting Ringing` | 쓰지 않는다 |
-| `Rang (Unheard u)` | 칸을 지우고 `Awaiting (Not_heard u)` 다. 다음 `run` 이 같은 번호를 다시 보낸다 | 쓰지 않는다 |
+| `Rang (Unheard u)`, 지금 세대 | `Awaiting (Not_heard u)` 다. 정비 박자가 칸을 지우면(`release_for_beat`) 다음 `run` 이 같은 번호를 다시 보낸다 | 쓰지 않는다 |
 | `Rang No_walk_listens`, 지금 세대 | 표가 없을 때의 지금 동작이다. 기다리는 요청은 `Deferred (Lane_unavailable Lane_unconfigured)` 를 덧붙이고 `Not_final` 로 돌아간다. 칸을 같은 세대의 `Rests Nothing_listens` 로 바꾼다. 표가 없으면 거절해 달라고 한 요청(`Refuse_when_unconfigured`)은 `Not_allowed` 로 끝나고 칸을 지운다 | 한 번 쓴다 |
-| `Rang No_walk_listens`, 옛 세대 | 칸을 지우고 「없음」처럼 같은 번호를 울린다. 저장한 패치에는 듣는 walk 가 있을 수 있다 | 쓰지 않는다 |
+| `Rang No_walk_listens`·`Rang (Unheard u)`, 옛 세대 | 칸을 지우고 「없음」처럼 같은 번호를 울린다. 저장한 패치에는 듣는 walk 가 있을 수 있다 | 쓰지 않는다 |
 | `Rang (Reached walks)` | 세대와 상관없이 walk 마다 `read` 하고 아래대로 정한다. 닿은 walk 는 이미 돌았다 | 정할 때만 쓴다 |
 | `Rests r`, 옛 세대 | 칸을 지우고 「없음」처럼 울린다. 쉼의 까닭은 저장 전 패치의 것이다 | 쓰지 않는다 |
+| `Rests (Until_beat { patch_walks })`, 지금 세대 | `Awaiting (Resting r)` 다. 정비 박자가 칸을 지우면 다음 `run` 이 다음 번호를 보낸다 | 쓰지 않는다 |
 | `Rests (Held_until { until })`, 지금 세대 | 지금이 `until` 앞이면 `Awaiting (Resting r)` 다. 지났으면 칸을 지우고 「없음」처럼 울린다 | 쓰지 않는다 |
 | `Rests Walks_refused`, `Rests Nothing_listens`, 지금 세대 | `Awaiting (Resting r)` | 쓰지 않는다 |
 
@@ -991,10 +992,10 @@ runner 가 `Error Lane_unconfigured` 를 주고, 인스턴스에 선언이 있�
 2. 아니고 `Still_running` 이 하나라도 있으면 `Awaiting Awaited` 다.
 3. 아니고 `Unreadable_now e` 가 있으면 처음 것으로 `Awaiting (Unreadable { walk; error = e })` 다.
 4. 아니면 모든 walk 가 끝났다. 「다시」나 「쉼」이 하나라도 있으면 `Deferred (Patch_walk_unanswered { patch_walks })` 를 덧붙이고 `Not_final` 로 돌아간다. 이 번호의 칸을 지운다. 다음 번호의 칸은 이렇게 둔다.
-   - 「다시」가 하나라도 있으면 두지 않는다. 다음 `run` 이 다음 번호를 보낸다.
+   - 「다시」가 하나라도 있으면 `Rests (Until_beat { patch_walks })` 이다. 다음 정비 박자까지 쉰다. 읽을 때 이미 지난 `Held` 도 「다시」로 본다.
    - 아니고 `Held` 가 있으면 `Rests (Held_until { until })` 이다. `until` 은 가장 이른 시각이다.
    - 아니면 `Rests Walks_refused` 다.
-   - 두 쉼은 이 번호 칸의 세대를 받는다. 지금 세대가 아니다. 울림과 이 판정 사이에 저장했으면 그 쉼은 옛 세대라 다음 `run` 이 바로 울린다.
+   - 세 쉼은 이 번호 칸의 세대를 받는다. 지금 세대가 아니다. 울림과 이 판정 사이에 저장했으면 그 쉼은 옛 세대라 다음 `run` 이 바로 울린다.
 5. 아니면 모든 끝이 「끝」이다. 결과를 적고 그 요청의 칸을 지운다. 고르는 순서는 slot 길과 같다(`lib/server/server_lane_addon_exact.ml:50~54`).
    - `Too_large` 가 하나라도 있으면 `Filled { patch_walks; final = Input_refused 종류 }` 다. 종류는 처음 `Too_large` 의 것이다. 퀴즈는 이것을 받아 재료를 줄인다.
    - 아니고 `Unusable (Stopped Stop_output_limit)` 이 있으면 `Filled { patch_walks; final = Output_limit_reached { detail } }` 다.
@@ -1024,21 +1025,22 @@ walk 둘이 받은 경우. walk A 가 2초에 실패하고 B 가 60초에 답한
 
 ###### 호스트가 끝을 아는 때
 
-울림의 결과가 오면 호스트를 깨운다. walk 가 정착할 때는 깨우지 않는다. 호스트는 다음 호스트 사이클에 영수증을 읽는다. 따로 도는 고리를 두지 않는다.
+울림의 결과가 오면 호스트를 깨운다. 울림이 닿은 walk 가 정착해도 깨운다. 깨운 사이클이 영수증을 읽는다. 따로 도는 고리를 두지 않는다.
 
-- `on_done` 이 그 항목의 호스트를 깨운다. 울림은 routing pass 하나라 곧 끝난다. 깨우지 않으면 표가 없을 때 바로 거절하던 요청이 박자 하나(60초)를 기다린다. 깨운 사이클은 많아야 하나를 한다. 듣는 walk 가 없음을 적거나, 닿은 walk 를 한 번 읽거나, `Not_heard` 를 보이고 칸을 지운다. 그 사이클은 다시 울리지 않는다. 그래서 뜨겁게 도는 고리가 없다.
+- `on_done` 이 그 항목의 호스트를 깨운다. 울림은 routing pass 하나라 곧 끝난다. 깨우지 않으면 표가 없을 때 바로 거절하던 요청이 박자 하나(60초)를 기다린다. 깨운 사이클은 요청마다 많아야 하나를 한다. 듣는 walk 가 없음을 적거나, 닿은 walk 를 한 번 읽거나, `Not_heard` 를 보인다.
+- 다시 묻는 것은 정비 박자뿐이다. 사이클 하나는 열린 요청을 모두 본다. 그래서 실패한 요청의 칸을 바로 지우면, 다른 요청의 walk 가 끝나 깨운 사이클이 그 요청을 박자 없이 다시 울린다. 두 요청이 늘 실패하면 서로를 계속 울린다. 실패한 요청의 칸은 `Until_beat` 로, 아무도 받지 않은 울림은 `Rang (Unheard u)` 로 남는다. 박자가 `release_for_beat` 로 지운다.
 
 - 정비 박자가 깨운다. 지금 `wake_expired_exact_waits` 가 박자마다 호스트의 기다림을 보고 깨운다(`lane_addon_runtime.ml:6680~6699`, `:6708~6717`). 박자는 `config/runtime.toml:299` 의 60초다.
-  - `Ringing`, `Awaited`, `Unreadable _`, `Not_heard _`: 깨운다. 다음 `run` 이 표를 보고 읽거나 다시 보낸다.
-  - 기록의 까닭 `Patch_walk_unanswered`: 깨운다. 다음 `run` 이 다음 번호를 보내거나, 쉬는 칸을 보고 `Resting` 을 준다. 헌법은 잠깐 실패한 일을 정해진 박자 간격으로 다시 묻는다(`docs/constitution.xml:84~87`, `:165~167`).
+  - `Ringing`, `Awaited`, `Unreadable _`, `Not_heard _`, `Resting (Until_beat _)`: 깨운다. 깨우기 전에 `release_for_beat` 를 부른다. 다음 `run` 이 표를 보고 읽거나 다시 보낸다.
+  - 기록의 까닭 `Patch_walk_unanswered`: 위와 같이 깨운다. 다음 `run` 이 다음 번호를 보내거나, 다른 쉼의 칸을 보고 `Resting` 을 준다. 헌법은 잠깐 실패한 일을 정해진 박자 간격으로 다시 묻는다(`docs/constitution.xml:84~87`, `:165~167`).
   - `Resting (Held_until { until })`: `until` 이 지났을 때만 깨운다. `Every_slot_held` 와 같은 규칙이다(`exact_retry_at`).
   - `Resting (Walks_refused | Nothing_listens)`: 깨우지 않는다. 패치 저장이 깨운다.
   - `Lane_unconfigured`: 지금처럼 깨우지 않는다.
 - 다른 호스트 사건도 같다. 워커의 답, 동작, 새로 읽기, lane 바뀜이 오면 그 사이클의 `run` 이 표를 본다.
-- walk 가 끝나고 결과가 적히기까지 많아야 박자 하나다.
-- walk 의 정착이 호스트를 깨우는 길은 두지 않는다. 만들 수는 있다. walk host 는 사건의 출처(`Mod_addon { run_id; installation_id }`)와 포인터 종류(`Exact_request_ref`)를 타입으로 안다. 두지 않는 까닭은 둘이다.
-  - 박자 길은 어차피 있어야 한다. 서버가 다시 뜬 뒤 `recover_walks` 가 돌리는 walk 는 사건의 출처를 모른다. 영수증의 claim 은 주제와 글만 싣는다(`lib/patch_walk_store/patch_walk_receipt_record.mli:11~25`). 쉼과 `Unheard` 도 박자가 깨운다.
-  - 같은 사실을 두 길로 나르면 시험할 길도 둘이다. 두 번째 길로 줄어드는 것은 많아야 박자 하나(60초)의 늦음이다.
+- walk 의 정착이 깨운다. walk host 는 영수증에 끝을 적은 바로 뒤, 케이블로 내보내기 전에 `settled` 로 알린다. 그 walk 에 닿은 울림을 가진 호스트만 깨어난다(`Lane_addon_exact_rings.awaits`).
+  - 알림은 결과를 싣지 않는다. 끝은 영수증에서만 읽는다. 사실이 오는 길은 하나이고, 알림은 읽을 때만 정한다.
+  - 사건의 출처를 묻지 않는다. 그래서 서버가 다시 뜬 뒤 `recover_walks` 가 돌린 walk 도 같은 길로 알린다. 알림이 울림의 결과보다 먼저 오면 `on_done` 이 깨운 사이클이 읽는다.
+  - 박자는 그대로 둔다. `Unheard`, `Unreadable`, 쉼은 walk 의 끝으로 풀리지 않는다.
 
 ###### 패치 저장은 호스트 사건이다
 
@@ -1073,14 +1075,14 @@ walk 둘이 받은 경우. walk A 가 2초에 실패하고 B 가 60초에 답한
   - 쉬는 요청은 표만 본다. 쓰지 않는다.
   - 듣는 walk 가 없는 요청은 `Deferred (Lane_unconfigured)` 를 한 번 적고 쉰다. 패치를 저장하면 한 번 더 적는다. 지금은 호스트 사건마다 적는다(`lane_addon_exact.ml:1509~1512`).
 - 기다리는 요청 하나가 박자마다 끝없이 도는 경우와 그 값.
-  - walk 가 늘 「다시」로 끝난다: 박자 둘에 울림 하나다. 울림마다 듣는 walk 가 저마다 실행 하나와 walk 영수증 하나(채점 글 사본)를 낸다. 그리고 `Deferred` 한 줄, passage 한 줄이다.
+  - walk 가 늘 「다시」로 끝난다: 박자마다 울림 하나다. walk 의 끝을 바로 읽으므로 다음 박자가 다음 번호를 보낸다. walk 가 박자보다 오래 돌면 그 끝 뒤의 박자다. 울림마다 듣는 walk 가 저마다 실행 하나와 walk 영수증 하나(채점 글 사본)를 낸다. 그리고 `Deferred` 한 줄, passage 한 줄이다.
   - 아무 walk 도 받지 않는다(`Unheard`): 박자마다 routing pass 하나와 passage 한 줄이다. 기록과 영수증은 쓰지 않는다.
   - walk 가 오래 돈다(`Awaited`): 박자마다 영수증 읽기 하나다. 쓰지 않는다.
 - 다시 묻는 박자는 slot 길과 다르다.
   - slot 길의 `Provider_refused` 는 박자가 깨우지 않는다(`lane_addon_runtime.ml:6694~6697`). 다음 호스트 사건에 runner 를 다시 부른다.
-  - walk 의 「다시」는 박자가 깨운다(`Patch_walk_unanswered`). walk 가 끝나도 호스트 사건이 오지 않는다. 박자가 깨우지 않으면 그 요청은 상관없는 사건이 올 때까지 멈춘다.
+  - walk 의 「다시」는 박자만 다시 묻는다(`Until_beat`). walk 의 끝도 호스트를 깨우지만, 그 사이클은 끝을 읽어 적기만 한다.
   - 울림 하나는 듣는 walk 를 모두 다시 돌린다. 앞 번호에서 「끝」으로 끝난 walk 도 돈다. 번호가 바뀌면 열쇠가 새것이다.
-  - 예: walk A 는 늘 판정 없이 답하고(「다시」), walk B 는 늘 리뷰에 막힌다(「끝」). 박자 둘(120초)마다 A 의 walk·리뷰와 B 의 walk·리뷰로 모델 호출이 넷이다. 운영자가 바꿀 때까지 이어진다.
+  - 예: walk A 는 늘 판정 없이 답하고(「다시」), walk B 는 늘 리뷰에 막힌다(「끝」). 박자(60초)마다 A 의 walk·리뷰와 B 의 walk·리뷰로 모델 호출이 넷이다. 운영자가 바꿀 때까지 이어진다.
   - A 를 다시 묻는 것은 헌법대로다(`docs/constitution.xml:92~94`). B 를 다시 돌리지 않으려면 울림을 walk 마다 나눠야 한다. 울림은 Patchbay 사건 하나라 듣는 walk 가 모두 받는다. 이 RFC 는 나누지 않는다.
 
 ###### 한 요청이 끝나지 않는 경우
@@ -1146,7 +1148,7 @@ walk 둘이 받은 경우. walk A 가 2초에 실패하고 B 가 60초에 답한
   - walk 의 끝은 긋지 않아도 된다.
   - 케이블을 먼저 긋고 저장한 뒤 `runtime.toml` 표를 지운다(§5 「C4 뒤」).
   - walk 지시문에 「코드 울타리 없이 JSON 하나만」을 적는다. 울타리로 감싼 답은 `invalid_output` 이다(C4d).
-  - walk 가 끝난 뒤 결과가 적히기까지 많아야 박자 하나(60초)다.
+  - walk 가 끝나면 바로 결과가 적힌다.
   - 호스트 상태의 `patch_walk_held`·`patch_walk_refused`·`patch_walk_unheard` 가 뜻하는 것. 대시보드의 요청 대기 줄도 울림의 기다림을 말로 보인다(`dashboard/src/workspaces/runtime/addon-host-wait.ts`). walk 주인 런타임·페르소나나 리뷰 설정을 고친 뒤에는 패치를 다시 저장한다. 손으로 고친 패치 파일은 요청을 깨우지 않는다.
   - 모델이 출력 한도에 닿거나 답을 거절하면 다시 울리지 않고 결과로 적는다. 퀴즈는 실패로 읽는다.
 - `docs/guides/lane-addon-toml.md` 의 exact lane 절에 「표가 없으면 울린다」를 적는다.
@@ -1175,7 +1177,7 @@ walk 둘이 받은 경우. walk A 가 2초에 실패하고 B 가 60초에 답한
 채점 글의 사본.
 
 - walk 영수증은 입력 글 전체를 싣는다(`lib/patchbay_walk_host.ml:397~412`). 영수증은 지우지 않는다. 같은 사건이 walk 를 다시 돌리지 않게 막는 것이 영수증이다(`lib/patch_walk_store/patch_walk_answer_prune.mli:8~10`).
-- 그래서 요청 하나에 사본이 「울림 번호 수 × 울림을 받은 walk 수」만큼 남는다. 번호는 「다시」 끝이면 박자 둘마다, 「쉼」 끝이면 밝힌 시각, 패치 저장, 서버 재시작, 워커의 다시 attach 마다 하나 는다. 「끝」이면 늘지 않는다.
+- 그래서 요청 하나에 사본이 「울림 번호 수 × 울림을 받은 walk 수」만큼 남는다. 번호는 「다시」 끝이면 박자마다, 「쉼」 끝이면 밝힌 시각, 패치 저장, 서버 재시작, 워커의 다시 attach 마다 하나 는다. 「끝」이면 늘지 않는다.
 - 사본을 읽는 곳은 위 표의 walk 영수증 줄과 같다. exact 기록과 같은 운영자 저장소(`.masc`) 안이다.
 - 운영자가 `out.exact` 를 Fusion 에 그었으면 울림 번호마다 심의 증거 파일 하나가 사본을 싣는다. 같은 번호를 다시 보내도 심의는 다시 돌지 않는다(`lib/patchbay_fusion_host.mli:5~9`). 라디오 대본 RFC 3층부터는 심의가 「다시」로 끝나면 walk 처럼 번호를 하나 올려 새로 울린다. 증거 저장소에는 지우는 함수가 없다(`lib/patchbay_fusion/fusion_evidence_store.ml(i)`).
 - walk 답 파일과 도구 기록(`calls.jsonl`)은 `retention_days` 뒤 지워진다(`patch_walk_answer_prune.mli:3~11`).
@@ -1333,7 +1335,7 @@ RFC #60514 의 규칙은 둘로 나뉜다. Lane 영수증 규칙 L1~L7 은 모�
   - 순서를 바꿔도 멈추지는 않는다. 듣는 walk 가 없던 요청은 쉬다가, 케이블을 그은 패치를 저장할 때 울린다.
   - 손으로 고친 패치 파일은 저장 사건을 내지 않는다. 그때는 서버 재시작, 워커의 다시 attach, 어느 패치든 화면이나 설정 가져오기로 저장하거나 지운 때 울린다.
 - walk 지시문에 「코드 울타리 없이 JSON 하나만」을 적는다. 울타리로 감싼 답은 `invalid_output` 이다.
-- walk 가 끝나면 많아야 정비 박자 하나(60초) 뒤에 결과가 적힌다.
+- walk 가 끝나면 바로 결과가 적힌다.
 - 리뷰가 막거나 답이 틀리면 그 요청은 `invalid_output` 으로 끝난다. 요청이 너무 크면 `input_refused` 이고 퀴즈가 재료를 줄인다.
 - 모델이 출력 한도에 닿으면 `output_limit_reached`, 답을 거절하거나 걸러 내거나 되풀이로 자르면 `invalid_output` 이다. 퀴즈는 둘 다 실패로 읽는다.
 - walk 가 잠깐 실패하면 다음 번호로 다시 울린다. 계속 실패하면 exact 기록에 `Patch_walk_unanswered` 가, walk 영수증이 번호마다 하나씩 쌓인다. 그때 walk 의 주인 런타임을 고치거나 slot 표를 둔다.

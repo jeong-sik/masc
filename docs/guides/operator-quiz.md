@@ -422,7 +422,7 @@ wake = "now"
 2. `runtime.toml` 에서 그 작업의 표(`[runtime.addon_exact_lanes.<설치 ID>.grade]`)를 지운다. 표가 있는 동안은 표의 모델이 답하고, Patchbay 카드의 `요청: grade` 잭은 「출력 없음」으로 보인다.
 3. 기다리던 요청부터 walk 가 답한다. 다시 모델에게 맡기려면 표를 둔다.
 
-- walk 에서 나가는 케이블은 없어도 된다. 서버가 walk 의 기록을 읽는다. walk 가 끝나고 많아야 60초 뒤에 결과가 적힌다.
+- walk 에서 나가는 케이블은 없어도 된다. 서버가 walk 의 기록을 읽는다. walk 가 끝나면 바로 결과가 적힌다.
 - 채점 요청에는 문항, 정답, 쓴 답이 모두 있다. 그 글은 walk 를 돌리는 Keeper 의 모델 제공자에게 간다. 같은 잭을 심의에 이으면 심의도 그 글을 읽는다. Keeper 의 받은함에 이으면 요청이 왔다는 알림만 간다.
 - 기억을 읽는 walk(`memory = "digest"`)와 로그인한 화면을 보는 walk(`browser_look`)는 이 잭에 이을 수 없다. 그런 walk 의 답은 주인 Keeper 의 받은함으로만 간다. 켜진 패치에 이어 두면 저장되지 않는다.
 - JSON 이 아니거나 스키마와 다른 답은 `invalid_output` 으로 끝난다. 울타리로 감싼 JSON 도 그렇다. 퀴즈는 실패로 읽는다.
@@ -433,7 +433,7 @@ wake = "now"
 | `reason` | 뜻 | 할 일 |
 |---|---|---|
 | `patch_walk_ringing`, `patch_walk_awaited` | walk 를 부르는 중이거나 walk 가 도는 중이다 | 없다 |
-| `patch_walk_unanswered` | walk 가 잠깐 실패했다. 곧 다시 부른다 | 되풀이되면 그 Keeper 의 런타임을 본다 |
+| `patch_walk_unanswered` | walk 가 잠깐 실패했다. 다음 정비 박자(60초)에 다시 부른다 | 되풀이되면 그 Keeper 의 런타임을 본다 |
 | `patch_walk_unheard`, `cause` 가 `no_walk_took` | 이어 둔 케이블의 Gate 가 닫혔거나 걸러내기에 막혔다 | 케이블의 조건을 본다 |
 | `patch_walk_unheard`, `cause` 가 `walk_refused` | 요청이 walk 까지 갔지만 walk 가 시작되지 못했다 | `patch_walk` 와 `detail` 을 본다 |
 | `patch_walk_unheard`, `cause` 가 `patches_unread` | 읽지 못한 패치 파일이 있다 | 그 파일을 고친다 |

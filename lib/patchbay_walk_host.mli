@@ -40,6 +40,10 @@ type reading = {
           answer and whose text it was written from, for the Keepers the cables
           reach. [Error] when nothing can be
           said of any cable: every one is sent again. *)
+  settled : Patch_walk_key.t -> unit;
+      (** Tells whoever waits for this walk that its receipt now says how it
+          ended. Called once for each end, before the result goes out on the
+          cables. It carries no result: the receipt is read for that. *)
 }
 
 (** How a result leaves. Reads the patches once; [Error] when they could not

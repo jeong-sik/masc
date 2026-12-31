@@ -567,23 +567,35 @@ let wake_expired_exact_waits m ~now =
               (fun wait -> Option.exists (fun until -> Float.compare until now <= 0)
                   (Lane_addon_instance.exact_retry_at wait))
               e.Lane_addon_instance.host_status.Lane_addon_instance.exact_waiting
-      then Lane_addon_instance.wake_host e))
+      then begin
+        Lane_addon_exact_rings.release_for_beat e.Lane_addon_instance.exact_rings;
+        Lane_addon_instance.wake_host e
+      end))
+
+(* A patch is written in a pool job, and a walk ends on a fiber of its own.
+   Neither waits for the owner. *)
+let post_to_manager ~config change =
+  let run () =
+    Option.iter change
+      (Hashtbl.find_opt Lane_addon_instance.managers (Lane_addon_instance.store_directory config)) in
+  match Eio_context.owner_post () with
+  | Some post -> post run
+  | None -> run ()
+
+let wake_rung m ~rung =
+  Lane_addon_instance.entries m
+  |> List.iter (fun e ->
+    if (not e.Lane_addon_instance.stopping) && rung e.Lane_addon_instance.exact_rings
+    then Lane_addon_instance.wake_host e)
 
 let routes_changed ~config =
-  let wake_rung () =
-    match Hashtbl.find_opt Lane_addon_instance.managers (Lane_addon_instance.store_directory config) with
-    | None -> ()
-    | Some m ->
-        Atomic.incr m.Lane_addon_instance.routes_generation;
-        Lane_addon_instance.entries m
-        |> List.iter (fun e ->
-          if (not e.Lane_addon_instance.stopping)
-             && Lane_addon_exact_rings.any e.Lane_addon_instance.exact_rings
-          then Lane_addon_instance.wake_host e) in
-  (* A patch is written in a pool job, which does not wait for the owner. *)
-  match Eio_context.owner_post () with
-  | Some post -> post wake_rung
-  | None -> wake_rung ()
+  post_to_manager ~config (fun m ->
+    Atomic.incr m.Lane_addon_instance.routes_generation;
+    wake_rung m ~rung:Lane_addon_exact_rings.any)
+
+let walk_settled ~config walk =
+  post_to_manager ~config (fun m ->
+    wake_rung m ~rung:(fun rings -> Lane_addon_exact_rings.awaits rings walk))
 
 (* [Expected]: the server has announced the service and not started it yet. *)
 type configuration_service = Expected | Running of { stop : unit -> unit }

@@ -488,7 +488,7 @@ let test_only_waiting_cables_are_sent_again () =
     Ok (List.map (fun cable_id -> (cable_id, !answer cable_id)) cable_ids)
   in
   let exits ~patch_id:_ =
-    Result.map (fun patch -> { Host.patch = Some patch; send }) !wired
+    Result.map (fun patch -> { Host.patch = Some patch; send; settled = ignore }) !wired
   in
   let walk = walk_named first "lookup" in
   let task_id = create_task config "Ship the importer" in
@@ -633,7 +633,8 @@ let stopped ~memory () =
    was stored settles with it, one with no answer runs again with the text
    its receipt keeps, and one whose walk the patch now declares otherwise
    ends failed without a run. While the patches do not read, nothing is
-   taken. *)
+   taken. Whoever waits for a walk is told of its end once its receipt says it,
+   before a cable has the result. *)
 let test_a_start_takes_up_left_walks () =
   with_workspace @@ fun ~base_path ~config ->
   let cables =
@@ -649,8 +650,15 @@ let test_a_start_takes_up_left_walks () =
     sent := (cable_ids, told outcome) :: !sent;
     Ok (List.map (fun cable_id -> (cable_id, Laws.Send_accepted)) cable_ids)
   in
+  let ended = ref [] in
+  let settled (key : K.t) =
+    match Rc.read ~masc_dir:(Workspace.masc_dir config) key with
+    | Ok (Some receipt) -> ended := (key.event_id, statuses receipt) :: !ended
+    | Ok None -> Alcotest.failf "no receipt for %s" key.event_id
+    | Error error -> Alcotest.fail (Patch_walk_store_error.to_string error)
+  in
   let exits ~patch_id:_ =
-    Result.map (fun patch -> { Host.patch = Some patch; send }) !wired
+    Result.map (fun patch -> { Host.patch = Some patch; send; settled }) !wired
   in
   let lookup = walk_named taken "lookup" and second = walk_named taken "second" in
   let task_id = create_task config "Ship the importer" in
@@ -710,10 +718,21 @@ let test_a_start_takes_up_left_walks () =
     ; ([ "tell" ], Some "ship it")
     ]
     (List.sort compare !sent);
+  let told_of_each_end label =
+    Alcotest.(check (list (pair string (pair string (list (pair string string))))))
+      label
+      [ ("ev-changed", ("settled", [ ("second-sorry", "pending") ]))
+      ; ("ev-left", ("settled", [ ("tell", "pending") ]))
+      ; ("ev-stored", ("settled", [ ("tell", "pending") ]))
+      ]
+      (List.sort compare !ended)
+  in
+  told_of_each_end "each end is told once, before its cable has it";
   Host.recover ~ground ~config ~exits;
   Host.publish_owed ~ground ~config ~exits;
   Alcotest.(check int) "a second start runs nothing" 1 (List.length !given);
-  Alcotest.(check int) "a second start sends nothing" 3 (List.length !sent)
+  Alcotest.(check int) "a second start sends nothing" 3 (List.length !sent);
+  told_of_each_end "a second start tells nobody again"
 
 let memory_fact claim : Memory_types.fact =
   Memory_types.observed ~claim ~category:Memory_types.Constraint ~now:100.0
@@ -750,7 +769,7 @@ let test_a_walk_reads_its_host_memory () =
     sent := (cable_ids, told outcome) :: !sent;
     Ok (List.map (fun cable_id -> (cable_id, Laws.Send_accepted)) cable_ids)
   in
-  let exits ~patch_id:_ = Ok { Host.patch = Some patch; send } in
+  let exits ~patch_id:_ = Ok { Host.patch = Some patch; send; settled = ignore } in
   let task_id = create_task config "Ship the importer" in
   let friday = Memory.render ~facts:[ memory_fact "the launch is on Friday" ] in
   let monday = Memory.render ~facts:[ memory_fact "the launch is on Monday" ] in
@@ -850,7 +869,7 @@ let test_a_reviewed_walk_sends_only_a_passed_answer () =
     sent := (cable_ids, told outcome) :: !sent;
     Ok (List.map (fun cable_id -> (cable_id, Laws.Send_accepted)) cable_ids)
   in
-  let exits ~patch_id:_ = Ok { Host.patch = Some !wired; send } in
+  let exits ~patch_id:_ = Ok { Host.patch = Some !wired; send; settled = ignore } in
   let task_id = create_task config "Ship the importer" in
   let event event_id = task_event ~event_id ~task_id in
   let note = Memory.render ~facts:[ memory_fact "answers name no customer" ] in
@@ -1033,7 +1052,7 @@ let test_a_walk_that_raises_at_a_stop_has_no_end () =
     incr sent;
     Ok (List.map (fun cable_id -> (cable_id, Laws.Send_accepted)) cable_ids)
   in
-  let exits ~patch_id:_ = Ok { Host.patch = Some patch; send } in
+  let exits ~patch_id:_ = Ok { Host.patch = Some patch; send; settled = ignore } in
   while_stopping ~base_path (fun ground ->
       match
         Host.connector_answer ~ground ~config ~patch_id

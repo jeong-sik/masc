@@ -183,7 +183,9 @@ val exact_retry_at : exact_wait -> float option
 (** The time from which a maintenance beat asks for the request again, or [None]
     if only a new event can help. A stated time is a slot's or a walk's. A
     request whose patch walks still run, ended without an answer, or did not hear
-    the ring is asked for on the next beat: the time is then before every other. *)
+    the ring is asked for on the next beat: the time is then before every other.
+    The end of a walk wakes its host before that
+    ({!Lane_addon_configuration_pass.walk_settled}). *)
 
 type host_wait_reason =
   | Awaiting_operator

@@ -130,7 +130,7 @@ let exact_retry_at (wait : exact_wait) =
   | Waiting_not_final (Lane_addon_exact.Lane_unavailable (Every_slot_held {until}))
   | Waiting_ring (Lane_addon_exact_rings.Resting (Held_until {until})) -> Some until
   | Waiting_not_final (Patch_walk_unanswered _)
-  | Waiting_ring (Ringing | Awaited | Unreadable _ | Not_heard _) -> Some next_beat
+  | Waiting_ring (Ringing | Awaited | Unreadable _ | Not_heard _ | Resting (Until_beat _)) -> Some next_beat
   | Waiting_not_final
       (Lane_unavailable (Lane_unconfigured | Lane_off | No_admitted_slots | Lane_registry_unavailable _)
       | Provider_refused _ | Attempt_in_progress)

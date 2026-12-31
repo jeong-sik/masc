@@ -877,21 +877,24 @@ The current ledger is unavailable. Continue work using the evidence already avai
 ### context.wiki.available (vars: page_count, retrieval_route)
 ## Workspace wiki
 Wiki files: {{page_count}}. The operator and Keepers wrote these pages; a page is what its writer recorded.
-Pages are retrieved on demand (not inlined here). When a question or task may be covered by workspace notes, search or read the wiki before answering from memory alone or saying you do not know.
+Page bodies are retrieved on demand (not inlined here). When a question or task may be covered by workspace notes, search or read the wiki before answering from memory alone or saying you do not know.
 When you confirm something anybody who checks would find the same, and can say where to check it, the wiki is where it goes: `masc_wiki_update` on the page that covers the subject, or `masc_wiki_create`. What you went through yourself goes to your memory.
 {{retrieval_route}}
 
-### context.wiki.retrieval_direct
-To read a page, call `keeper_wiki_read` with `{"topic":"<file name without .md>"}`.
+### context.wiki.retrieval_direct (vars: page_names)
+To read a page, call `keeper_wiki_read` with `{"topic":"<page name>"}`. Page names:
+{{page_names}}
 
-### context.wiki.retrieval_discoverable
-The wiki reader is available through deferred tool discovery. Use `keeper_tool_search` to find and load `keeper_wiki_read`, then call it with `{"topic":"<file name without .md>"}`.
+### context.wiki.retrieval_discoverable (vars: page_names)
+The wiki reader is available through deferred tool discovery. Use `keeper_tool_search` to find and load `keeper_wiki_read`, then call it with `{"topic":"<page name>"}`. Page names:
+{{page_names}}
 
 ### context.wiki.retrieval_unavailable
 This request has no callable or loadable wiki reader.
 
-### context.wiki.retrieval_preview
-This operator preview has no final request tool surface. The actual request determines whether `keeper_wiki_read` can be called directly, loaded through tool discovery, or is unavailable.
+### context.wiki.retrieval_preview (vars: page_names)
+This operator preview has no final request tool surface. The actual request determines whether `keeper_wiki_read` can be called directly, loaded through tool discovery, or is unavailable. A request that can reach it carries these page names:
+{{page_names}}
 
 ### context.wiki.unavailable
 ## Workspace wiki

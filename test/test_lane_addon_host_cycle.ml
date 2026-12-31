@@ -925,7 +925,7 @@ let test_a_request_that_is_not_final_waits_for_the_next_event () =
 
 (* No lane table answers and the Patchbay is there. The host looks at a ring's
    result as soon as it comes, at the patches when one is saved, and at a walk
-   that still runs on the maintenance beat. *)
+   when it ends. The maintenance beat looks at a walk that still runs. *)
 let test_a_walk_answers_where_no_lane_table_does () =
   let module Rings = Lane_addon_exact_rings in
   let sent = ref [] and hears = ref Rings.No_walk_listens and stands = ref Rings.Still_running in
@@ -971,9 +971,18 @@ exclude_actor = false
     save config "quiz-room";
     waits_for "patch_walk_awaited";
     check rung "the saved patch rings the same number" [ first; first ] !sent;
-    stands := Rings.Ended (Rings.Answer {|{"question":"Q?"}|});
+    let looked = cycles config in
     Lane_addon_configuration_pass.wake_expired_exact_waits (Lane_addon_instance.manager config)
       ~now:(Eio.Time.now clock);
+    await clock (fun () -> cycles config > looked);
+    waits_for "patch_walk_awaited";
+    stands := Rings.Ended (Rings.Answer {|{"question":"Q?"}|});
+    (match
+       ( Patchbay_routing.walk_exits ~config ~patch_id:"quiz-room"
+       , Patch_walk_key.of_strings ~patch_id:"quiz-room" ~walk_id:"author" ~event_id:"ring" )
+     with
+     | Ok reading, Ok key -> reading.Patchbay_walk_host.settled key
+     | Error detail, _ | _, Error detail -> fail detail);
     await clock (fun () -> List.length !(worker.delivered) = 1);
     check (list string) "the walk's answer reaches the worker" [ "answered" ]
       (List.map delivered_status !(worker.delivered));

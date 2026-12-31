@@ -137,6 +137,23 @@ let test_a_walk_answers_the_request () = with_host (fun host ->
   rung host [ 1; 1 ];
   check int "one attempt filled it" 1 (attempts host original))
 
+(* The host is woken by the end of a walk its request still waits for, and by no
+   other: not before the ring has reached it, and not once the request is over. *)
+let test_a_reached_walk_is_awaited_until_the_request_ends () = with_host (fun host ->
+  let original = request "awaited" in
+  let awaited label expected =
+    check (list bool) label expected
+      (List.map (fun id -> Rings.awaits host.rings (walk id)) [ "first"; "second"; "elsewhere" ]) in
+  runs host original [ "patch_walk_ringing" ];
+  awaited "the ring has reached no walk yet" [ false; false; false ];
+  host.rings <- Rings.create ();
+  walks host [ "first", stopped Laws.Stop_withheld; "second", Rings.Still_running ];
+  runs host original [ "patch_walk_ringing"; "patch_walk_awaited" ];
+  awaited "both walks it reached, also the one that ended" [ true; true; false ];
+  walks host [ "first", stopped Laws.Stop_withheld; "second", good ];
+  runs host original [ "answered" ];
+  awaited "nothing once the request has its answer" [ false; false; false ])
+
 (* Each case is every walk of one ring and what the request ends with. *)
 let test_ends_that_the_same_input_repeats_end_the_request () = with_host (fun host ->
   List.iteri (fun i (label, stands, expected) ->
@@ -295,6 +312,8 @@ let () =
   Alcotest.run "lane add-on exact rings"
     [ ( "rings",
         [ test_case "a walk answers the request" `Quick test_a_walk_answers_the_request
+        ; test_case "a reached walk is awaited until the request ends" `Quick
+            test_a_reached_walk_is_awaited_until_the_request_ends
         ; test_case "ends that the same input repeats end the request" `Quick
             test_ends_that_the_same_input_repeats_end_the_request
         ; test_case "one of two answers is taken by name" `Quick test_one_of_two_answers_is_taken_by_name

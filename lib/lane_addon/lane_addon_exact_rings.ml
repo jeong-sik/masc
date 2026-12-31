@@ -129,6 +129,15 @@ let create () = { mutex = Stdlib.Mutex.create (); cells = Hashtbl.create 4 }
 let locked t f = Stdlib.Mutex.protect t.mutex (fun () -> f t.cells)
 let any t = locked t (fun cells -> Hashtbl.length cells > 0)
 
+let same_walk (a : Exact.patch_walk_ref) (b : Exact.patch_walk_ref) =
+  String.equal a.patch_id b.patch_id && String.equal a.walk_id b.walk_id
+
+let awaits t walk =
+  let reached cell = match cell.stage with
+    | Rang (Reached (first, others)) -> List.exists (same_walk walk) (first :: others)
+    | Rang (No_walk_listens | Unheard _) | Sent | Rests _ -> false in
+  locked t (fun cells -> Hashtbl.fold (fun _ cell found -> found || reached cell) cells false)
+
 let keep_only t request_ids =
   locked t (fun cells ->
     Hashtbl.filter_map_inplace (fun request_id cell ->

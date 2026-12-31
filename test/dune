@@ -5286,7 +5286,7 @@
  (name test_lane_addon_host_cycle)
  (modules test_lane_addon_host_cycle)
  (deps (source_tree %{workspace_root}/config/prompts))
- (libraries masc_test_deps masc.patchbay masc.server exact_output_fixture goal_measure_fixture masc.goal_measure masc_candle mcp_protocol eio eio_main yojson unix base64))
+ (libraries masc_test_deps masc.patchbay masc.patch_walk_store masc.server exact_output_fixture goal_measure_fixture masc.goal_measure masc_candle mcp_protocol eio eio_main yojson unix base64))
 
 (test
  (name test_lane_addon_host_request)

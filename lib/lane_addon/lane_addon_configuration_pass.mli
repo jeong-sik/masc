@@ -57,6 +57,13 @@ val routes_changed : config:Workspace.config -> unit
     ({!Lane_addon_exact_rings.run}). Which patch changed is not asked: a resting
     request of any worker rings once more. *)
 
+val walk_settled : config:Workspace.config -> Lane_addon_exact.patch_walk_ref -> unit
+(** This walk ended for one of its events, after its receipt said how. Every live
+    worker with an open request that rang the walk
+    ({!Lane_addon_exact_rings.awaits}) runs a host request cycle, which reads the
+    end from the receipt. Which event ended is not asked: a request whose own walk
+    still runs reads that and waits on. *)
+
 val nudge_configuration : config:Workspace.config -> unit
 (** Request an immediate configuration reconciliation pass on the workspace's
     existing maintenance owner, e.g. after a Keeper owner provisions a webhook

@@ -2,9 +2,10 @@
     [runtime.toml] table answers, and reads how those walks ended.
 
     A ring sends one Patchbay event, [out.exact:<output>], for one request. The
-    walks the event reaches run beside the host, and nobody tells the host when
-    one ends: the next {!run} of the request reads their receipts. The host asks
-    again on its maintenance beat ({!Lane_addon_instance.exact_retry_at}).
+    walks the event reaches run beside the host. How one ended is read from its
+    receipt by the next {!run} of the request. The host runs it when a walk the
+    ring reached ends ({!Lane_addon_configuration_pass.walk_settled}), and on its
+    maintenance beat ({!Lane_addon_instance.exact_retry_at}).
 
     Rings are numbered by the request's record
     ({!Lane_addon_exact.without_table}). The event's id comes from the number,
@@ -119,6 +120,10 @@ val create : unit -> t
 
 val any : t -> bool
 (** Whether any request of this worker has been rung and is still open. *)
+
+val awaits : t -> Exact.patch_walk_ref -> bool
+(** Whether a ring of an open request reached this walk. A ring whose result has
+    not come reached none yet: [heard] tells of it when it does ({!run}). *)
 
 val keep_only : t -> string list -> unit
 (** Forgets every request but these. For a cycle that read the whole listing: a

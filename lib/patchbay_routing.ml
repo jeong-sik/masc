@@ -917,7 +917,13 @@ and walk_exits ~config : Patchbay_walk_host.exits =
                    (cable_id, walk_send_result ~patch routed cable_id))
                  cable_ids)
       in
-      Ok { patch; send }
+      let settled (key : Patch_walk_key.t) =
+        Lane_addon_configuration_pass.walk_settled ~config
+          { Lane_addon_exact.patch_id = Patchbay_first_class.slug_to_string key.patch_id
+          ; walk_id = Patchbay_first_class.slug_to_string key.walk_id
+          }
+      in
+      Ok { patch; send; settled }
 
 let route_trigger ~config ?now ?goal_links ~subject_owner envelope =
   List.map fst (route ~config ?now ?goal_links ~subject_owner envelope)

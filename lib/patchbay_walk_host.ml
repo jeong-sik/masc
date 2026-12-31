@@ -18,6 +18,7 @@ type reading = {
     outcome:Keeper_event_queue.work_outcome option ->
     Patchbay_signal.trigger_envelope ->
     ((string * Laws.send_result) list, string) result;
+  settled : K.t -> unit;
 }
 
 type exits = patch_id:string -> (reading, string) result
@@ -147,20 +148,26 @@ let outcome_of ~masc_dir result =
               }))
 
 (* The cables the result goes out on are fixed here, from the patch as it
-   stands when the walk ends. One added later gets no past answer. *)
+   stands when the walk ends. One added later gets no past answer. Whoever asked
+   for the walk reads the receipt, so it is told once the receipt says the end,
+   and does not wait for the cables. *)
 let settle ~masc_dir ~(exits : exits) (receipt : R.t) result =
-  let* { patch; send = _ } = exits ~patch_id:(patch_id_of receipt.key) in
-  stored
-    (Rc.settle ~masc_dir ~key:receipt.key ~result
-       ~recipients:(end_cables patch (end_envelope receipt result))
-       ~wiring_rev:(wiring_rev patch) ~now:(Time_compat.now ()))
+  let* { patch; send = _; settled } = exits ~patch_id:(patch_id_of receipt.key) in
+  let+ ended =
+    stored
+      (Rc.settle ~masc_dir ~key:receipt.key ~result
+         ~recipients:(end_cables patch (end_envelope receipt result))
+         ~wiring_rev:(wiring_rev patch) ~now:(Time_compat.now ()))
+  in
+  settled receipt.key;
+  ended
 
 (* Sends what a settled receipt owes and closes it once no cable waits. *)
 let publish_settled ~masc_dir ~(exits : exits) (receipt : R.t)
     (settlement : R.settlement) =
   let key = receipt.key in
   let envelope = end_envelope receipt settlement.result in
-  let* { patch; send } = exits ~patch_id:(patch_id_of key) in
+  let* { patch; send; settled = _ } = exits ~patch_id:(patch_id_of key) in
   (* A cable waits only on the wiring it settled with. Once the patch is
      edited the same cable may lead to another receiver, and a past answer
      goes to no new one. [send] goes by the patch compared here. *)
@@ -554,7 +561,7 @@ let resume_claim ~masc_dir ~ground ~(exits : exits) hex =
   match receipt with
   | None | Some { R.stage = R.Settled _ | R.Emitted _; _ } -> Ok ()
   | Some { R.stage = R.Claimed _; key; claim = _ } -> (
-      let* { patch; send = _ } = exits ~patch_id:(patch_id_of key) in
+      let* { patch; send = _; settled = _ } = exits ~patch_id:(patch_id_of key) in
       let* ground = ground () in
       let* declared = declared_now ~ground patch key in
       let* restart = stored (Rs.on_restart ~masc_dir key) in

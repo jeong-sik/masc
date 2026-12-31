@@ -32,8 +32,6 @@ export interface Board {
   readonly cells: readonly Cell[]
   readonly studs: readonly Stud[]
   readonly channels: readonly Channel[]
-  /** The holes of the shelf, `step` apart, whether or not a stud sits in them. */
-  readonly shelf: Rect & { readonly step: number; readonly line: number; readonly size: number }
 }
 
 export interface HeldBoard {
@@ -327,5 +325,5 @@ export function boardOf(scene: FlowScene, flows: readonly SceneFlow[], region: R
     keeper, w: shelf.size, h: shelf.size,
     x: region.x + (i % shelf.across) * step + (step - shelf.size) / 2, y: y + Math.floor(i / shelf.across) * (shelf.size + 3),
   }])
-  return { board: { cells, studs, channels, shelf: { x: region.x, y, w: region.w, h: lines * (shelf.size + 3), step, line: shelf.size + 3, size: shelf.size } }, held }
+  return { board: { cells, studs, channels }, held }
 }

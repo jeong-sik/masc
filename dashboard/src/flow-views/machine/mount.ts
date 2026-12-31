@@ -38,10 +38,10 @@ export function mount(stage: LookStage): Drawing {
   wires.className = 'wires'
   light.className = 'light'
   const display = el('div', 'display unit'), glass = el('div', 'glass'), screen = document.createElement('canvas')
-  const rackBody = el('div', 'unit'), boardBody = el('div', 'unit'), say = el('div', 'flow-caption say'), noFlow = el('div', 'nothing'), noKeeper = el('div', 'nothing'), holes = el('div', 'holes')
+  const rackBody = el('div', 'unit'), boardBody = el('div', 'unit'), say = el('div', 'flow-caption say'), noFlow = el('div', 'nothing'), noKeeper = el('div', 'nothing')
   glass.append(screen)
   say.hidden = true
-  layer.append(el('div', 'grain'), rackBody, boardBody, holes, display, glass, wires, light)
+  layer.append(el('div', 'grain'), rackBody, boardBody, display, glass, wires, light)
   stage.root.append(layer)
   const wire = wires.getContext('2d'), bright = light.getContext('2d'), onGlass = screen.getContext('2d')
   if (wire === null || bright === null || onGlass === null) throw new Error('no 2d context')
@@ -73,8 +73,7 @@ export function mount(stage: LookStage): Drawing {
     }
     if (resized || plan === null || plan.glass.w !== made.glass.w) { dots = dotsOf(made.glass.w / DOT, made.glass.h / DOT); fit(screen, made.glass.w, made.glass.h, scale) }
     seats = seatsOf(next, made.glass, unix, seats)
-    place(rackBody, made.rack); place(boardBody, made.boardBody); place(display, made.display); place(holes, made.board.shelf)
-    holes.style.backgroundSize = `${made.board.shelf.step}px ${made.board.shelf.line}px`
+    place(rackBody, made.rack); place(boardBody, made.boardBody); place(display, made.display)
     for (const [name, value] of [['left', made.glass.x], ['top', made.glass.y], ['width', made.glass.w], ['height', made.glass.h]] as const) glass.style.setProperty(name, `${value}px`)
     channels.sync(made.board.channels.map((c, i) => ({ ...c, i })))
     modules.place(made.rack, unix, room.dpr)

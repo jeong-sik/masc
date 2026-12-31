@@ -1,9 +1,11 @@
 import type { Paint } from '../kit/canvas'
 import { age, census, disk, flowCount, flowTitle, inView, label, portrait, rect } from '../kit/canvas-words'
-import { bend, between, type Point } from '../kit/rail'
-import { sourceName, type Route } from '../kit/routes'
+import { byHour } from '../kit/day'
+import { alongTrail } from '../kit/garland'
+import type { Point } from '../kit/rail'
+import type { Route } from '../kit/routes'
 import type { Box } from '../look'
-import { DAY_SLOTS, type SceneAsk } from '../scene'
+import type { SceneAsk } from '../scene'
 import type { MapPage, Strip } from './plan'
 import { digits, freeStop, ink, lines, normal, sheet, stop, title, yellow } from './stations'
 
@@ -37,96 +39,83 @@ function timetable(p: Paint, box: Box, track: Route) {
   const h = first ? 32 : 20
   label(c, flowTitle(flow), rect(left, y + 2, length - countW - 4, h), title, first ? 20 : 15, ink)
   label(c, flowCount(flow), rect(x + width - countW - 5, y + 1, countW, h), digits, first ? 31 : 21, ink, 'right', 'figure')
-  c.fillStyle = '#25221c30'
-  c.fillRect(left, y + height - 1, length, 1)
+  c.fillStyle = '#25221c24'
+  c.fillRect(left, y + height - 9, length, 1)
   if (!flow.on) return
   if (flow.day === null) {
     label(c, '전달 기록 미확인', rect(left, y + h, length, height - h), normal, 12, ink)
     return
   }
-  const peak = Math.max(1, ...flow.day.map(n => n ?? 0)), step = length / DAY_SLOTS
-  for (const [i, n] of flow.day.entries()) {
-    const tall = n === null ? height - h - 6 : n === 0 ? 1 : (height - h - 6) * n / peak
+  const hours = byHour(flow.day), most = height - h - 14, peak = Math.max(1, ...hours.map(n => n ?? 0)), step = length / hours.length
+  for (const [i, n] of hours.entries()) {
+    if (n === 0) continue
+    const tall = n === null ? most : Math.max(2, most * n / peak)
     c.fillStyle = n === null ? '#bebfb7' : colour
-    c.fillRect(left + i * step, y + height - 2 - tall, Math.max(1, step - 1), tall)
+    c.fillRect(left + i * step, y + height - 9 - tall, step * 0.6, tall)
   }
 }
 
-/** The curve and the moving train share their exact control points. */
+/** The corners of a line: level, then at 45 degrees halfway between two stops, then level again. */
+export function cornersOf(stops: readonly Point[]): Point[] {
+  const corners: Point[] = []
+  for (const [i, to] of stops.entries()) {
+    const from = stops[i - 1], dy = from ? Math.abs(to.y - from.y) : 0
+    if (from && dy > 0) {
+      const middle = (from.x + to.x) / 2, half = Math.sign(to.x - from.x) * dy / 2
+      corners.push({ x: middle - half, y: from.y }, { x: middle + half, y: to.y })
+    }
+    corners.push(to)
+  }
+  return corners
+}
+
+/** Through all corners, each of them round. */
+function trace(c: CanvasRenderingContext2D, corners: readonly Point[], radius: number) {
+  const [first] = corners, last = corners.at(-1)
+  if (!first || !last) return
+  c.beginPath()
+  c.moveTo(first.x, first.y)
+  for (let i = 1; i < corners.length - 1; i++) {
+    const at = corners[i], to = corners[i + 1]
+    if (at && to) c.arcTo(at.x, at.y, to.x, to.y, radius)
+  }
+  c.lineTo(last.x, last.y)
+  c.stroke()
+}
+
 function rails(p: Paint, s: Strip, max: number) {
   const { c } = p, { flow, number } = s.route
-  const sign = s.reverse ? -1 : 1, colour = routeColour(s.route)
-  const weight = flow.delivered === null || !flow.on ? 4 : 4 + 22 * Math.sqrt(flow.delivered / max)
+  const colour = routeColour(s.route)
+  // A line whose day is not known is thin and dotted, however much is said to go along it.
+  const dotted = !flow.on || flow.day === null
+  const weight = dotted || flow.delivered === null ? 5 : 5 + 13 * Math.sqrt(flow.delivered / max)
   const end = s.stations.at(-1)?.point
   if (!end) return
-  const tint = lines[flow.tint] ?? ink
-  c.fillStyle = tint + '12'
-  c.beginPath()
-  c.roundRect(s.x + 2, s.y + 1, s.width - 4, s.height - 2, 19)
-  c.fill()
+  const stops = [s.start, ...s.stations.map(({ point }) => point)], corners = cornersOf(stops)
+  if (s.next) {
+    const edge = s.reverse ? s.x + 6 : s.x + s.width - 6
+    corners.push({ x: edge, y: end.y }, { x: edge, y: s.next.y }, s.next)
+  }
   c.save()
   c.globalAlpha = p.light.flow(flow.id) ? 1 : 0.24
-  const last = { x: s.x + (s.reverse ? 14 : s.width - 14), y: end.y }
-  const loop = s.first && s.last && s.stations.length > 1 && number !== 1
-  const draw = () => {
-    c.beginPath()
-    c.moveTo(s.start.x, s.start.y)
-    let point = s.start
-    for (const station of s.stations) {
-      bend(c, point, station.point)
-      point = station.point
-    }
-    c.lineTo(last.x, last.y)
-    if (loop) {
-      const top = s.y + 10
-      c.bezierCurveTo(last.x + sign * 13, last.y, last.x + sign * 13, top, last.x - sign * 14, top)
-      c.lineTo(s.start.x + sign * 22, top)
-      c.bezierCurveTo(s.start.x, top, s.start.x, top, s.start.x, s.start.y)
-    }
-    c.stroke()
-  }
   c.lineCap = 'round'
   c.lineJoin = 'round'
-  if (!flow.on || flow.day === null) c.setLineDash([6, 6])
-  c.strokeStyle = '#fffdf5'
-  c.lineWidth = weight + 5
-  draw()
+  if (dotted) c.setLineDash([2, 11])
+  c.strokeStyle = sheet
+  c.lineWidth = weight + 8
+  trace(c, corners, 26)
   c.lineWidth = weight
   c.strokeStyle = colour
-  draw()
-  if (flow.on && flow.delivered !== null && weight >= 8) {
-    c.lineWidth = 2
-    c.strokeStyle = '#ffffffd4'
-    c.setLineDash([15, 13])
-    draw()
-  }
+  trace(c, corners, 26)
   c.setLineDash([])
-  if (!s.last) {
-    c.beginPath()
-    c.moveTo(last.x, last.y)
-    c.lineTo(last.x, s.y + s.height)
-    c.lineWidth = 5
-    c.strokeStyle = colour
-    c.stroke()
-  }
-  const radius = s.first && s.route.number === 1 ? 24 : 17
-  badge(p, number, colour, s.start, radius)
-  if (s.first) {
-    const width = (s.stations[0]?.box.x ?? s.x) - s.x - 8
-    if (width > 84) {
-      label(c, sourceName(s.route), rect(s.x + 8, s.y + 59, width, 20), normal, 14, ink)
-      label(c, flow.name, rect(s.x + 8, s.y + 80, width, s.height - 84), title, 24, ink, 'left', 'two')
-    }
-  }
+  const big = s.first && number === 1
+  badge(p, number, colour, s.start, big ? 27 : 20)
+  label(c, flowTitle(flow), rect(s.start.x - 60, s.start.y + (big ? 31 : 24), 120, 40), title, big ? 19 : 15, { fill: ink, outline: sheet }, 'center', 'two')
   for (const arrival of p.arriving) {
     if (arrival.flow !== flow.id) continue
     const destination = s.stations.findIndex(site => site.stop.receiver.end.key === arrival.end)
     if (destination < 0) continue
-    const t = p.progress * (destination + 1), i = Math.floor(t)
-    const to = s.stations[i]?.point
-    if (!to) continue
-    const from = s.stations[i - 1]?.point ?? s.start
-    const at = between(from, to, t - i)
+    const at = alongTrail(cornersOf(stops.slice(0, destination + 2)), p.progress)
     c.fillStyle = '#ffce16'
     c.strokeStyle = ink
     c.lineWidth = 1.6
@@ -141,16 +130,42 @@ function rails(p: Paint, s: Strip, max: number) {
     const { stop: { keeper, receiver } } = station
     c.save()
     c.globalAlpha = p.light.line(flow.id, receiver.end.keepers) || (keeper && p.light.keeper(keeper.name)) ? 1 : 0.28
-    stop(p, station, colour, s.reverse)
+    stop(p, station, colour)
     c.restore()
   }
+}
+
+/** A river and its park. They stand for nothing: they give the lines a place to cross. */
+function river(p: Paint, { x, y, width, height }: Box) {
+  const { c } = p, bends: Point[] = [{ x: x + width * 0.78, y: y - 60 }]
+  for (let i = 0; y + i * 560 < y + height; i++) {
+    const near = x + width * (i % 2 ? 0.8 : 0.24), top = y + 150 + i * 560, last = bends.at(-1)
+    if (!last) break
+    const reach = Math.abs(near - last.x) * 0.45
+    bends.push({ x: last.x, y: top - reach / 2 }, { x: near, y: top + reach / 2 })
+  }
+  const last = bends.at(-1)
+  if (last) bends.push({ x: last.x, y: y + height + 80 })
+  c.save()
+  c.beginPath()
+  c.rect(x - 6, y, width + 24, height)
+  c.clip()
+  c.lineCap = c.lineJoin = 'round'
+  c.strokeStyle = '#dfe9cf'
+  c.lineWidth = 118
+  trace(c, bends, 150)
+  c.strokeStyle = '#c4dfe9'
+  c.lineWidth = 66
+  trace(c, bends, 150)
+  c.restore()
 }
 
 export function drawMap(p: Paint, page: MapPage) {
   const { c, scene, width, height, top } = p, { legend, routes } = page
   c.fillStyle = sheet
   c.fillRect(0, top, width, height)
-  c.fillStyle = '#e3e7d8'
+  river(p, page.paper)
+  c.fillStyle = '#e9ecdf'
   c.fillRect(0, top, legend.x + legend.width + 6, height)
   label(c, '촛불노선도', rect(legend.x, 8, legend.width, 39), title, 34, ink)
   label(c, census(scene), rect(legend.x, 48, legend.width, 19), normal, 14, ink)
@@ -169,10 +184,13 @@ export function drawMap(p: Paint, page: MapPage) {
     c.restore()
   }
   const max = Math.max(1, ...routes.lines.map(l => l.flow.delivered ?? 0))
-  for (const strip of page.strips) if (inView(p, strip)) rails(p, strip, max)
+  for (const strip of page.strips) {
+    const bottom = Math.max(strip.y + strip.height, strip.next?.y ?? 0)
+    if (inView(p, { ...strip, height: bottom - strip.y })) rails(p, strip, max)
+  }
   const first = page.free[0]
   if (first) {
-    label(c, scene.flows === null ? 'Keeper' : '그룹 수신과 그 밖의 Keeper', rect(first.x, first.y - 30, width - first.x - 15, 30), title, 15, ink)
+    label(c, scene.flows === null ? 'Keeper' : '그룹 수신과 그 밖의 Keeper', rect(first.x + 6, first.y - 32, width - first.x - 15, 30), title, 15, ink)
     for (const site of page.free) if (inView(p, site)) {
       c.save()
       c.globalAlpha = p.light.keeper(site.keeper.name) ? 1 : 0.26

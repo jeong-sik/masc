@@ -1,5 +1,6 @@
 import type { Paint } from '../kit/canvas'
 import { activity, disk, font, label, numberOf, portrait, rect } from '../kit/canvas-words'
+import { needsQueueSpace } from '../kit/places'
 import { waitingText } from '../waiting'
 import type { Box } from '../look'
 import { isGone, isPresent, type SceneKeeper } from '../scene'
@@ -12,81 +13,64 @@ export const ink = '#151c20', sheet = '#f4f5e9', yellow = '#ffcf22'
 export const lines = ['#e4192e', '#2039c3', '#8226c1', '#00835b', '#0076a0', '#627813', '#c81772', '#dc6109',
   '#864121', '#007072', '#6850ad', '#866809', '#96385b', '#285d77', '#9d3224', '#455452']
 
-/** One small passenger per waiting item where they fit. The figure is always the full count. */
-function queue(p: Paint, keeper: SceneKeeper, x: number, y: number, w: number, h: number) {
-  const { c } = p, n = keeper.backlog
-  if (n === 0) return
-  const across = Math.max(0, Math.floor((w - 4) / 7)), rows = Math.max(0, Math.floor((h - 24) / 12))
-  const people = Math.min(n ?? 0, rows * across)
-  label(c, numberOf(n), rect(x, y, w, h - Math.ceil(people / Math.max(1, across)) * 12), digits, 34, ink, 'center', 'figure')
-  for (let i = 0; i < people; i++) {
-    const px = x + 2 + i % across * 7, py = y + h - 10 - Math.floor(i / across) * 12
-    c.fillStyle = ink
-    c.fillRect(px, py + 2, 5, 7)
-    disk(c, px + 2.5, py, 1.85, '#e8481f')
-    c.fillStyle = sheet
-    c.fillRect(px + 1, py + 4, 1, 1)
-    c.fillRect(px + 3, py + 4, 1, 1)
-  }
+/** A board over the station. It is red and larger when many wait. */
+function board(p: Paint, waiting: number | null, x: number, y: number, many: boolean) {
+  const { c } = p, text = numberOf(waiting), size = many ? 27 : 20
+  c.font = digits(size)
+  const w = Math.min(60, c.measureText(text).width + 16), h = many ? 32 : 24
+  c.fillStyle = many ? '#d92a1c' : ink
+  c.beginPath()
+  c.roundRect(x, y - h, w, h, 6)
+  c.fill()
+  label(c, text, rect(x + 5, y - h, w - 10, h), digits, size, many ? '#fff' : yellow, 'center', 'figure')
 }
 
-export function stop(p: Paint, station: Station, colour: string, reversed: boolean) {
-  const { c } = p, { box, point, port, stop } = station
+export function stop(p: Paint, station: Station, colour: string) {
+  const { c } = p, { box, point: { x, y }, port, stop } = station
   const { keeper, receiver, transfer } = stop, { end } = receiver
-  const x = point.x, y = point.y
-  const socketX = port.x + port.width / 2, socketY = port.y + port.height / 2
-  disk(c, socketX, socketY, 8, ink)
-  disk(c, socketX, socketY, 5, port.flow.canChange ? sheet : colour)
-  const start = box.x + (reversed ? 0 : port.width), w = box.width - port.width
-  const below = box.y + box.height - 35
+  const px = port.x + 12, py = port.y + 12, on = { fill: ink, outline: sheet }
+  disk(c, px, py, 7, ink)
+  disk(c, px, py, 4.5, port.flow.canChange ? sheet : colour)
+  const wait = receiver.waiting && receiver.waiting.count ? waitingText(receiver, p.unix) : null
   if (!keeper) {
-    disk(c, x, y, 19, ink)
-    disk(c, x, y, 15, sheet)
+    disk(c, x, y, 21, ink)
+    disk(c, x, y, 17, sheet)
     const sign = transfer !== null ? String(transfer) : end.kind === 'group' ? '그룹' : isGone(end) ? '없음' : '역'
-    label(c, sign, rect(x - 14, y - 14, 28, 28), title, 13, ink, 'center')
-    label(c, end.title, rect(box.x + 2, below, box.width - 4, 18), normal, 14, ink, 'center')
-    label(c, numberOf(receiver.delivered) + '건', rect(box.x + 3, below + 18, box.width - 6, 16), digits, 14, ink, 'center', 'figure')
+    label(c, sign, rect(x - 15, y - 15, 30, 30), title, 15, ink, 'center')
+    label(c, end.title, rect(box.x + 2, y + 33, box.width - 4, 19), normal, 15, on, 'center')
+    label(c, numberOf(receiver.delivered) + '건', rect(box.x + 3, y + 52, box.width - 6, 17), digits, 14, on, 'center', 'figure')
     return
   }
   const open = isPresent(keeper) || p.light.near === keeper.name
-  const crowd = keeper.backlog !== 0
-  const radius = Math.min(below - y - 2, crowd ? w * 0.27 : w * 0.38, 42)
-  const cx = crowd ? start + (reversed ? w - radius - 2 : radius + 2) : start + w / 2
   if (open) {
-    disk(c, cx, y, radius + 2, ink)
-    disk(c, cx, y, radius, sheet)
-    disk(c, cx, y, radius - 3, colour)
-    portrait(p, keeper.name, cx, y, radius - 6, ink, sheet)
+    disk(c, x, y, 32, ink)
+    disk(c, x, y, 29.5, sheet)
+    disk(c, x, y, 27, colour)
+    portrait(p, keeper.name, x, y, 24, ink, sheet)
   } else {
-    disk(c, cx, y, 12, ink)
-    disk(c, cx, y, 8, keeper.activity === 'down' ? '#979a98' : sheet)
-    if (keeper.activity === 'unobserved') label(c, '?', rect(cx - 8, y - 8, 16, 16), normal, 13, ink, 'center')
+    disk(c, x, y, 13, ink)
+    disk(c, x, y, 8.5, keeper.activity === 'down' ? '#979a98' : sheet)
+    if (keeper.activity === 'unobserved') label(c, '?', rect(x - 8, y - 8, 16, 16), normal, 13, ink, 'center')
   }
-  if (crowd) {
-    const size = w - 2 * radius - 7, at = reversed ? start : start + w - size
-    c.fillStyle = sheet
-    c.fillRect(at, y - radius, size, 2 * radius)
-    queue(p, keeper, at, y - radius, size, radius * 2)
-  }
-  c.fillStyle = sheet
-  c.fillRect(box.x + 2, below, box.width - 4, 33)
-  label(c, keeper.name, rect(box.x + 4, below, box.width - 8, 17), normal, 14, ink, 'center', 'name')
-  const wait = receiver.waiting && receiver.waiting.count ? waitingText(receiver, p.unix) : null
+  const under = y + (open ? 34 : 20)
+  if (keeper.backlog !== 0) board(p, keeper.backlog, x + (open ? 17 : 8), y - (open ? 14 : 8), needsQueueSpace(keeper))
+  label(c, keeper.name, rect(box.x + 4, under, box.width - 8, 19), normal, 15, on, 'center', 'name')
+  const doing = rect(box.x + 9, under + 19, box.width - 18, 17)
   if (wait) {
     c.fillStyle = ink
     c.beginPath()
-    c.roundRect(box.x + 6, below + 17, box.width - 12, 17, 9)
+    c.roundRect(doing.x - 3, doing.y, doing.width + 6, 18, 9)
     c.fill()
-  }
-  label(c, wait ?? activity(keeper, p.unix), rect(box.x + 9, below + 17, box.width - 18, 17), normal, 12, wait ? sheet : ink, 'center')
+    label(c, wait, doing, normal, 12, sheet, 'center')
+  } else if (open) label(c, activity(keeper, p.unix), doing, normal, 13, on, 'center')
 }
 
 export function freeStop(p: Paint, r: Box & { readonly keeper: SceneKeeper }, incoming: ReadonlySet<number> | undefined) {
   const { keeper, width, x, y } = r, active = isPresent(keeper)
   const colour = active ? ink : '#505657'
-  portrait(p, keeper.name, x + 23, y + 32, 17, colour, sheet)
+  portrait(p, keeper.name, x + 25, y + 32, 19, colour, sheet)
   const group = incoming ? [...incoming].join('·') + '호선' : activity(keeper, p.unix)
-  label(p.c, group, rect(x + 46, y + 5, width - 50, 17), normal, 12, colour)
-  label(p.c, keeper.name, rect(x + 46, y + 23, width - 50, 20), title, 13, colour, 'left', 'name')
-  if (keeper.backlog !== 0) label(p.c, '대기 ' + numberOf(keeper.backlog), rect(x + 46, y + 44, width - 50, 19), normal, 13, ink, 'left', 'figure')
+  label(p.c, group, rect(x + 50, y + 5, width - 54, 17), normal, 12, colour)
+  label(p.c, keeper.name, rect(x + 50, y + 23, width - 54, 20), title, 13, colour, 'left', 'name')
+  if (keeper.backlog !== 0) label(p.c, '대기 ' + numberOf(keeper.backlog), rect(x + 50, y + 44, width - 54, 19), normal, 13, ink, 'left', 'figure')
 }

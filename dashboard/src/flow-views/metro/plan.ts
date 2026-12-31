@@ -1,9 +1,10 @@
-/** A map of addresses. Rails reserve the same space for a quiet and a busy
- * station. The route bends at the paper edge when its stations span rows. */
+/** A map of addresses, drawn as transit maps are: lines run level or at 45 degrees, and the paper around them stays
+ * empty. Rails reserve the same space for a quiet and a busy station. A line that is too long goes on below. */
 import type { Layout, Terminal, View } from '../kit/canvas'
 import { rect } from '../kit/canvas-words'
 import { notices, type Point } from '../kit/rail'
 import { routesOf, type Route, type Routes, type Stop } from '../kit/routes'
+import { skylineIn } from '../kit/skyline'
 import type { Box } from '../look'
 import type { FlowScene, SceneKeeper } from '../scene'
 
@@ -19,6 +20,8 @@ export interface Strip extends Box {
   readonly last: boolean
   readonly reverse: boolean
   readonly start: Point
+  /** Where the line goes on, when this is not its end. */
+  readonly next: Point | null
   readonly stations: readonly Station[]
 }
 
@@ -30,10 +33,22 @@ export interface MapPage extends Layout {
   readonly terminals: readonly Terminal[]
   readonly free: readonly (Box & { readonly keeper: SceneKeeper })[]
   readonly above: number
+  /** What the lines are drawn on. */
+  readonly paper: Box
 }
 
-const PAD = 12, LINE = 44, LEAD = 74
-const CELL = 116, SOURCE = 58, ROW = 100, BEND = 42
+const PAD = 12, LINE = 50, LEAD_ROW = 78
+/** Across: the name of a line, one station, and what is left behind the last. */
+const NAME = 124, CELL = 144, TAIL = 22
+/** Down: what one step of a line rises, and a station over and under its line. */
+const RISE = 46, OVER = 50, UNDER = 74
+/** From the middle of a station to the port on the line before it. */
+const PORT = 49
+/** How high each stop of a line lies, from its number on. Lines with neighbouring numbers never run alike. */
+const SHAPES = [[1, 1, 0, 0, 1, 1, 2], [0, 1, 1, 2, 2, 1, 1], [2, 2, 1, 0, 0, 1, 1], [0, 0, 1, 1, 0, 0, 1], [1, 0, 0, 1, 2, 2, 1]] as const
+/** How much of the empty room of a row stands before its first line. */
+const INDENTS = [0, 0.8, 0.35, 1, 0.15] as const
+
 interface Section {
   readonly route: Route
   readonly first: boolean
@@ -43,22 +58,17 @@ interface Section {
   readonly stops: readonly Stop[]
 }
 
-/** Split only at station boundaries. A long route owns every row it crosses. */
-function rowsOf(lines: readonly Route[], room: number): readonly Section[][] {
+const widthOf = (stations: number) => NAME + stations * CELL + TAIL
+
+/** Split only at station boundaries. */
+function rowsOf(lines: readonly Route[], room: number, capacity: number): readonly Section[][] {
   const rows: Section[][] = []
-  const capacity = Math.max(1, Math.floor((room - SOURCE) / CELL))
-  for (const route of lines) {
-    if (!route.stops.length) continue
-    for (let i = 0; i < route.stops.length; i += capacity) {
-      const stops = route.stops.slice(i, i + capacity)
-      const first = i === 0, last = i + capacity >= route.stops.length
-      const alone = route.number === 1 || !first || !last
-      const width = alone ? room : SOURCE + stops.length * CELL
-      const section = { route, first, last, width, stops, reverse: i / capacity % 2 === 1 }
-      const row = rows.at(-1)
-      if (row && row.reduce((total, part) => total + part.width, 0) + width <= room) row.push(section)
-      else rows.push([section])
-    }
+  let left = 0
+  for (const route of lines) for (let i = 0; i < route.stops.length; i += capacity) {
+    const stops = route.stops.slice(i, i + capacity), width = Math.min(room, widthOf(stops.length))
+    if (width > left) { rows.push([]); left = room }
+    rows.at(-1)?.push({ route, first: i === 0, last: i + capacity >= route.stops.length, width, stops, reverse: i / capacity % 2 === 1 })
+    left -= width
   }
   return rows
 }
@@ -70,61 +80,67 @@ export function mapOf(scene: FlowScene, view: View, before: MapPage | null = nul
   const asks = notices(scene.asks, rect(left, PAD, width, 54), 352, 8)
   const regions = [...asks.regions], terminals: Terminal[] = []
   const above = 2 * PAD + Math.max(54, asks.height)
-  const rows = rowsOf(routes.lines, width)
-  const across = Math.max(1, Math.floor(width / CELL))
-  const lastRows = Math.ceil(routes.others.length / across)
-  const otherSpace = lastRows ? lastRows * 68 + 30 : 0
-  const base = rows.length && rows[0]?.[0]?.route.number === 1 ? BEND : 0
-  const step = Math.max(ROW, Math.min(150, (view.height - PAD - above - otherSpace - base) / Math.max(rows.length, 1)))
-  const chartH = base + rows.length * step + otherSpace
-  const listH = Math.max(chartH, view.height - above - PAD)
-  const lineH = Math.max(34, Math.min(LINE + 9, (listH - LEAD) / Math.max(1, routes.lines.length - 1)))
-  const legend = rect(PAD, above, legendW, routes.lines.length ? LEAD + lineH * (routes.lines.length - 1) : 0)
+  const lineH = Math.max(48, Math.min(LINE + 6, (view.height - above - PAD - LEAD_ROW) / Math.max(1, routes.lines.length - 1)))
+  const legend = rect(PAD, above, legendW, routes.lines.length ? LEAD_ROW + lineH * (routes.lines.length - 1) : 0)
   const key = routes.lines.map((route, i) => {
-    const y = i === 0 ? above : above + LEAD + (i - 1) * lineH
-    const box = rect(PAD, y, legendW, i === 0 ? LEAD : lineH)
+    const y = i === 0 ? above : above + LEAD_ROW + (i - 1) * lineH
+    const box = rect(PAD, y, legendW, i === 0 ? LEAD_ROW : lineH)
     regions.push({ kind: 'flow', flow: route.flow, ...box })
     return { box, route }
   })
 
-  const strips: Strip[] = []
-  let y = above
-  for (const [index, row] of rows.entries()) {
-    const h = step + (index === 0 ? base : 0)
-    const total = row.reduce((n, line) => n + line.width, 0)
-    let x = left
-    for (const part of row) {
-      const { route, first, last, reverse, stops } = part
-      const long = first && route.number === 1
-      const column = width * part.width / total
-      const label = long ? Math.max(SOURCE, Math.min(207, column - stops.length * CELL)) : SOURCE
-      const cell = (column - label) / stops.length
-      const bx = (d: number) => x + (reverse ? column - d : d)
-      const start = { x: bx(29), y: y + (long ? 30 : h * 0.4) }
-      const stations = stops.map((stop, i): Station => {
-        const sx = bx(label + (i + 0.5) * cell)
-        const top = y + (long ? BEND * (i + 1) / stops.length : 0)
-        const span = Math.min(cell, 270)
-        const box = rect(sx - span / 2, top, span, step)
-        const point = { x: sx, y: top + step * 0.4 }
+  const strips: Strip[] = [], paper = rect(left, above, width, view.height - above), skyline = skylineIn(paper, 14)
+  const capacity = Math.max(1, Math.floor((width - NAME - TAIL) / CELL)), full = Math.min(width, widthOf(capacity))
+  for (const [number, sections] of rowsOf(routes.lines, width, capacity).entries()) {
+    // The parts of one long line stand under each other, so that it turns at the edge and goes straight down.
+    const long = sections.find(part => !part.first || !part.last), row = long?.reverse ? [...sections].reverse() : sections
+    const free = Math.max(0, (long ? full : width) - row.reduce((sum, part) => sum + part.width, 0))
+    const between = row.length > 1 ? free / 2 / (row.length - 1) : 0, before = free - between * (row.length - 1)
+    let x = left + before * (long ? long.reverse ? 1 : 0 : INDENTS[number % INDENTS.length] ?? 0)
+    // First as if the row began at 0, then down until it stands clear of the lines above.
+    const draft = row.map(part => {
+      const { route, reverse, stops, width: wide } = part, from = x, cell = Math.min(CELL, (wide - NAME - TAIL) / stops.length)
+      const shape = SHAPES[route.number % SHAPES.length] ?? SHAPES[0], level = (i: number) => (shape[i % shape.length] ?? 0) * RISE
+      const at = (d: number) => from + (reverse ? wide - d : d)
+      x += wide + between
+      const start = { x: at(NAME / 2), y: level(0) }
+      const name = rect(start.x - NAME / 2, start.y - 30, NAME, 30 + UNDER)
+      const stations = stops.map((stop, i) => {
+        const point = { x: at(NAME + (i + 0.5) * cell), y: level(i + 1) }
+        return { stop, point, box: rect(point.x - cell / 2, point.y - OVER, cell, OVER + UNDER) }
+      })
+      return { ...part, x: from, start, name, stations }
+    })
+    const down = skyline.drop(draft.flatMap(({ name, stations }) => [name, ...stations.map(s => s.box)]))
+    const lower = <T extends { readonly y: number }>(thing: T): T => ({ ...thing, y: thing.y + down })
+    for (const { route, first, last, reverse, x: from, width: wide, ...part } of draft) {
+      const start = lower(part.start), name = lower(part.name)
+      const stations = part.stations.map(({ stop, ...site }): Station => {
+        const box = lower(site.box), point = lower(site.point)
         const port = { flow: route.flow, end: stop.receiver.end.key,
-          ...rect(reverse ? box.x + span - 24 : box.x, point.y - 12, 24, 24) }
+          ...rect(point.x + (reverse ? PORT : -PORT) * Math.min(1, box.width / CELL) - 12, point.y - 12, 24, 24) }
         terminals.push(port)
-        if (stop.keeper) regions.push({ kind: 'keeper', keeper: stop.keeper, ...box })
-        else regions.push({ kind: 'flow', flow: route.flow, ...box })
+        regions.push(stop.keeper ? { kind: 'keeper', keeper: stop.keeper, ...box } : { kind: 'flow', flow: route.flow, ...box })
         return { box, point, port, stop }
       })
-      regions.push({ kind: 'flow', flow: route.flow, ...rect(reverse ? x + column - label : x, y, label, h) })
-      strips.push({ x, y, width: column, height: h, route, first, last, reverse, start, stations })
-      x += column
+      regions.push({ kind: 'flow', flow: route.flow, ...name })
+      const boxes = [name, ...stations.map(s => s.box)], top = Math.min(...boxes.map(b => b.y))
+      skyline.put(boxes)
+      strips.push({ route, first, last, reverse, start, stations, next: null,
+        ...rect(from, top, wide, Math.max(...boxes.map(b => b.y + b.height)) - top) })
     }
-    y += h
   }
+  const linked = strips.map((strip, i) => {
+    const after = strips.find((s, n) => n > i && s.route === strip.route)
+    return after ? { ...strip, next: after.start } : strip
+  })
+  const across = Math.max(1, Math.floor(width / 132)), pitch = width / across, y = skyline.bottom() + (strips.length ? 44 : 30)
   const free = routes.others.map((keeper, i) => {
-    const pitch = width / across
-    const box = rect(left + i % across * pitch, y + 30 + Math.floor(i / across) * 68, pitch, 68)
+    const box = rect(left + i % across * pitch, y + Math.floor(i / across) * 78, pitch, 70)
     regions.push({ kind: 'keeper', keeper, ...box })
     return { keeper, ...box }
   })
-  return { routes, legend, key, strips, regions, terminals, above, free, height: Math.max(view.height, above + chartH + PAD, above + legend.height + PAD) }
+  const end = Math.max(skyline.bottom(), ...free.map(b => b.y + b.height))
+  return { routes, legend, key, strips: linked, regions, terminals, above, free, paper: { ...paper, height: Math.max(view.height, end + PAD) - above },
+    height: Math.max(view.height, end + PAD, above + legend.height + PAD) }
 }

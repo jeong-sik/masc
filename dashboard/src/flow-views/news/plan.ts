@@ -27,7 +27,11 @@ export interface Page extends Layout {
   readonly quotes: ReadonlySet<string>
 }
 
-const PAD = 14, HEAD = 28, RULE = 4, ROW = 27, FACE = 32
+const PAD = 14, HEAD = 28, RULE = 4, ROW = 30
+/** Those with nothing to do stand apart, each over a name. */
+const FACE = { width: 92, height: 66 } as const
+/** The day is the lead of the front page. It keeps this height, and the rest goes on below the fold. */
+const CHART = 330
 const PHOTO_COLUMNS = 3, FRONT_PAGE = 6
 
 /** The left margin is always the click target. Within the graph each slot
@@ -90,12 +94,12 @@ export function pageOf(s: FlowScene, view: View, previous: Page | null = null): 
   const onPeople = span - onFlow
   const cols = Math.max(1, Math.min(Math.ceil(active.length / 8), Math.floor(onPeople / 292)))
   const tableRows = Math.max(Math.ceil(others.length / Math.max(1, flowCols)), Math.ceil(active.length / cols))
-  const across = Math.max(1, Math.floor(span / FACE))
+  const across = Math.max(1, Math.floor(span / FACE.width))
   // Reserve the first row while people are active. The first person to
   // finish can return to it without moving every article above the fold.
-  const footer = Math.max(s.keepers.length ? 1 : 0, Math.ceil(waiting.length / across)) * FACE
+  const footer = Math.max(s.keepers.length ? 1 : 0, Math.ceil(waiting.length / across)) * FACE.height
   const lines = tableRows === 0 ? 0 : HEAD + tableRows * ROW
-  const chartH = Math.max(249, height - PAD - section - lines - footer - HEAD)
+  const chartH = Math.max(CHART, height - PAD - section - lines - Math.min(footer, FACE.height) - HEAD)
   const aside = printed.length > 0 ? Math.round(span * 0.215) : 0
   const legend = Math.round((span - aside) * 0.275)
   const names = Math.min(182, span * 0.13)
@@ -129,9 +133,9 @@ export function pageOf(s: FlowScene, view: View, previous: Page | null = null): 
     regions.push({ kind: 'keeper', keeper, ...box })
   }
   const faces = rect(PAD, bottom + lines, span, footer)
-  const pitch = Math.min(42, span / across)
+  const pitch = span / across
   for (const [i, keeper] of waiting.entries()) {
-    regions.push({ kind: 'keeper', keeper, ...rect(PAD + i % across * pitch, faces.y + Math.floor(i / across) * FACE, pitch, FACE) })
+    regions.push({ kind: 'keeper', keeper, ...rect(PAD + i % across * pitch, faces.y + Math.floor(i / across) * FACE.height, pitch, FACE.height) })
   }
   return { regions, mast, chart, endpoints, bands, terminals, photos, ledger, directory, active, faces, quotes,
     height: Math.max(height, faces.y + faces.height + PAD) }

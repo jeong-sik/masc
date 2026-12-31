@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { canvasGround, findRegion } from '../kit/canvas'
 import { flow, keeper, sample, scene, working } from '../kit/scenes.test-fixture'
 import { checkTargets } from '../kit/targets.test-fixture'
+import { cornersOf } from './map'
 import { mapOf } from './plan'
 
 describe('the route map', () => {
@@ -36,6 +37,32 @@ describe('the route map', () => {
       if (!port || !reverse) continue
       const hand = canvasGround(layout, view, () => port.y)
       expect(hand.gripAt(port.x + 12, 12)).toEqual({ kind: 'end', flow: f.id, end: port.end })
+    }
+  })
+
+  it('runs level or at 45 degrees, and joins a line that goes on below to where it goes on', () => {
+    const facts = sample(140, 45), layout = mapOf(facts, { width: 1040, height: 504 })
+    for (const strip of layout.strips) {
+      const stops = [strip.start, ...strip.stations.map(s => s.point)], corners = cornersOf(stops)
+      for (const stop of stops) expect(corners).toContainEqual(stop)
+      for (const [n, to] of corners.entries()) {
+        const from = corners[n - 1]
+        if (!from || Math.abs(to.y - from.y) < 0.01) continue
+        expect(Math.abs(to.x - from.x)).toBeCloseTo(Math.abs(to.y - from.y))
+      }
+    }
+  })
+
+  it('goes straight down where a long line turns at the edge', () => {
+    const people = Array.from({ length: 23 }, (_, i) => keeper(`name-${i}`))
+    const facts = scene(people, [flow('long', 0, people.map(k => [k.name, 3])), flow('short', 1, [['name-0', 2]])])
+    const parts = mapOf(facts, { width: 1040, height: 504 }).strips.filter(s => s.route.flow.id === 'long')
+    expect(parts.length).toBeGreaterThan(2)
+    for (const [i, part] of parts.entries()) {
+      const after = parts[i + 1], end = part.stations.at(-1)?.point
+      expect(part.next).toEqual(after?.start ?? null)
+      if (!after || !end) continue
+      expect(Math.abs(after.start.x - end.x)).toBeLessThan(Math.abs(end.x - (part.stations.at(-2)?.point.x ?? Infinity)))
     }
   })
 })

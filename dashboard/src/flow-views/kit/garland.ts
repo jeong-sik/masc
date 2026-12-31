@@ -9,6 +9,7 @@ import { rect } from './canvas-words'
 import { needsQueueSpace } from './places'
 import type { Point } from './rail'
 import type { Route, Routes, Stop } from './routes'
+import { skylineIn } from './skyline'
 
 export interface Wave { readonly y: number; readonly swing: number; readonly phase: number; readonly length: number }
 export const waveAt = (wave: Wave, x: number) => wave.y + wave.swing * Math.sin(2 * Math.PI * x / wave.length + wave.phase)
@@ -53,7 +54,6 @@ export interface Measures {
 interface Word { readonly route: Route; readonly stops: readonly Stop[]; readonly width: number; readonly continued: boolean }
 /** The next one on the other side of the line begins when so much of this one has passed. */
 const OVERTAKE = 0.5
-const SKYLINE = 8
 /** How much of the empty room of a line stands before its first flow. */
 const INDENTS = [0.12, 0.88, 0.45, 0.7, 0.25]
 const roomOf = (stop: Stop, size: Measures) => needsQueueSpace(stop.keeper) ? size.wide : size.place
@@ -102,11 +102,7 @@ function linesOf(routes: Routes, size: Measures, width: number): Word[][] {
  * a narrower window shows the list instead (`look-size.ts`). */
 export function garlandsIn(routes: Routes, room: Pick<Box, 'x' | 'y' | 'width'>, size: Measures) {
   const garlands: Garland[] = [], regions: Region[] = [], terminals: Terminal[] = []
-  const skyline = new Array<number>(Math.ceil(room.width / SKYLINE) + 1).fill(room.y - size.apart)
-  const along = (box: Box, each: (at: number) => void) => {
-    const last = Math.min(skyline.length - 1, Math.floor((box.x + box.width - room.x) / SKYLINE))
-    for (let i = Math.max(0, Math.floor((box.x - room.x) / SKYLINE)); i <= last; i++) each(i)
-  }
+  const skyline = skylineIn(room, size.apart)
   for (const [number, words] of linesOf(routes, size, room.width).entries()) {
     const free = room.width - words.reduce((sum, word) => sum + word.width, 0) - (words.length - 1) * size.between
     const wave = { y: 0, swing: size.swing, phase: number * 2.4, length: size.length }
@@ -130,10 +126,7 @@ export function garlandsIn(routes: Routes, room: Pick<Box, 'x' | 'y' | 'width'>,
       x += width + gap
       return { route, continued, heading, heart, source, places }
     })
-    let drop = -Infinity
-    for (const { source, places } of draft) for (const box of [source, ...places]) {
-      along(box, i => { drop = Math.max(drop, (skyline[i] ?? 0) + size.apart - box.y) })
-    }
+    const drop = skyline.drop(draft.flatMap(({ source, places }) => [source, ...places]))
     const lower = <T extends { readonly y: number }>(thing: T): T => ({ ...thing, y: thing.y + drop })
     for (const { route, continued, heading, ...rest } of draft) {
       const source = lower(rest.source), { flow } = route
@@ -143,7 +136,7 @@ export function garlandsIn(routes: Routes, room: Pick<Box, 'x' | 'y' | 'width'>,
         return { ...box, centre, port: { flow, end: stop.receiver.end.key,
           ...rect(centre.x - heading * box.radius - 12, centre.y - 12, 24, 24) } }
       })
-      for (const box of [source, ...places]) along(box, i => { skyline[i] = Math.max(skyline[i] ?? 0, box.y + box.height) })
+      skyline.put([source, ...places])
       regions.push({ ...source, kind: 'flow', flow })
       for (const { x: left, y, width, height, stop, port } of places) {
         terminals.push(port)
@@ -155,7 +148,7 @@ export function garlandsIn(routes: Routes, room: Pick<Box, 'x' | 'y' | 'width'>,
         ...rect(left, top, Math.max(...all.map(b => b.x + b.width)) - left, Math.max(...all.map(b => b.y + b.height)) - top) })
     }
   }
-  return { garlands, regions, terminals, bottom: garlands.length ? Math.max(...skyline) : room.y }
+  return { garlands, regions, terminals, bottom: skyline.bottom() }
 }
 
 /** From the heart along the line, then off it in a curl that comes to the port along the edge of who hangs there. */

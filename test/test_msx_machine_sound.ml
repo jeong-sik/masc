@@ -50,7 +50,7 @@ let with_loaded ?(roms = roms) ?music ?fmpac ?sound_cartridge ?(cartridge = cart
     Fs_compat.remove_tree directory) (fun () ->
     let bios = require (Msx_lane.read_bios ~dir:directory) in
     ignore (require (Msx_lane.load ~ledger_dir:(Filename.concat directory "ledger")
-      ~bios:(Msx_lane.Present bios) ~image:(Msx_lane.Cartridge_file (Filename.concat directory "blank.rom"))
+      ~bios:(Msx_lane.Present bios) ~rom_db:None ~image:(Msx_lane.Cartridge_file (Filename.concat directory "blank.rom"))
       ~sound_cartridge));
     run directory)
 

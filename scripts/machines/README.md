@@ -14,7 +14,8 @@ directory; an installed worker's state directory is not your workspace.
 - MSX: `.masc/msx/bios/` and `.masc/msx/carts/`. Optionally add `cbios_music.rom`
   from C-BIOS 0.29a (`roms/cbios_music.rom`, BSD-licensed) to `bios/` to mount MSX-MUSIC,
   and your own FM-PAC BIOS image as `bios/fmpac.rom` to load with
-  `"sound_cartridge":"fmpac"`.
+  `"sound_cartridge":"fmpac"`. openMSX's `softwaredb.xml` beside the two folders
+  picks the mapper of the cartridges it lists.
 - DOS: `.masc/dos/programs/<game>/` containing the executable and game data.
 
 Do not point this at a shared live workspace. Checkpoints and guest writes go

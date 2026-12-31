@@ -72,12 +72,40 @@ The SCC and SCC+ sound cartridges are not offered. The core keeps them in
 slot 2, where a game cartridge goes. A disk game leaves slot 2 empty, but a
 load has no way to ask for one there.
 
+## Which mapper a cartridge gets
+
+A cartridge larger than its slot switches banks through a mapper, and the image
+does not say which one. The machine can look it up by the image's SHA-1 in
+openMSX's software database. Copy `softwaredb.xml` from an openMSX install
+(`share/softwaredb.xml`, on macOS inside `openMSX.app/Contents/Resources/`) to
+`/state/.masc/msx/softwaredb.xml`. openMSX 22 and older versions write it in
+two shapes, and both are read. The file belongs to the openMSX and blueMSX
+teams; nothing in the install ships or fetches it.
+
+`masc_msx_load` returns `cartridge_mapper` with the mapper's `name` and its
+`source`:
+
+- `database`: the database names it.
+- `guess`: the core guessed it from the code. A guess is only ever a plain
+  layout, Konami, Konami SCC, ASCII8 with Koei's battery RAM or ASCII16, so it
+  is wrong for a game with any other mapper. `reason` says why there was a
+  guess: `no_database`, `not_listed`, `listed_without_type`, or `not_emulated`
+  with the database's name for the mapper in `database_type`.
+
+The file is read on every cartridge load, so a new one counts from the next
+load. One that is there and is no software database refuses the load by name;
+the load never falls back to a guess for it. Remove or replace the file. A disk
+has no mapper and loads either way. A checkpoint keeps the mapper its cartridge
+had.
+
 ## What the machine accepts
 
-The core maps plain cartridges and supports ASCII8, ASCII16, Konami,
-Konami-SCC banking and Koei ASCII8 SRAM variants. Mapper detection is not
-a compatibility guarantee: loading an image and seeing a title do not prove
-that menus, gameplay, sound or persistent saves work.
+The core has the plain layouts, Konami, Konami SCC, ASCII8 and ASCII16 with and
+without battery RAM, the generic 8 KB and 16 KB mappers, NEO-8 and NEO-16, and
+the mappers of R-Type, Harry Fox, Cross Blaim, Wonder Kid, Super Lode Runner and
+Hai no Majutsushi. The right mapper is not a compatibility guarantee: loading an
+image and seeing a title do not prove that menus, gameplay, sound or persistent
+saves work.
 
 ## Disk images (.dsk)
 

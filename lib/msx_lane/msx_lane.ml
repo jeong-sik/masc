@@ -459,10 +459,9 @@ let music_rom_max_bytes = 16384
 
 let bios_path ~dir file = Filename.concat dir (bios_file_name file)
 
-(* An optional BIOS file that is not there is [None]: a machine without it,
-   as before the lane read it. A link that points nowhere is there too: it
-   fails the read. *)
-let read_optional_bios_file path =
+(* An optional file that is not there is [None]: a machine without it. A link
+   that points nowhere is there too: it fails the read. *)
+let read_optional_file path =
   let present =
     match Unix.lstat path with
     | (_ : Unix.stats) -> true
@@ -477,7 +476,7 @@ let read_optional_bios_file path =
    machine without it; the core asks nothing of the ROM but its size. *)
 let read_music ~dir =
   let path = bios_path ~dir Music_rom_file in
-  let* bytes = read_optional_bios_file path in
+  let* bytes = read_optional_file path in
   match bytes with
   | None -> Ok No_music_rom
   | Some bytes ->
@@ -497,7 +496,7 @@ let read_music ~dir =
    refused; the cartridge each load plugs is made afresh from the bytes. *)
 let read_fmpac ~dir =
   let path = bios_path ~dir Fmpac_rom_file in
-  let* bytes = read_optional_bios_file path in
+  let* bytes = read_optional_file path in
   match bytes with
   | None -> Ok No_fmpac_rom
   | Some bytes ->
@@ -523,6 +522,54 @@ let read_bios ~dir =
     let* music = read_music ~dir in
     let* fmpac = read_fmpac ~dir in
     Ok { main; logo; sub; music; fmpac }
+;;
+
+let rom_db_file = "softwaredb.xml"
+
+(* A file that is there and is no software database is refused, never a load
+   that guesses as if there were none. *)
+let read_rom_db ~dir =
+  let path = Filename.concat dir rom_db_file in
+  let* bytes = read_optional_file path in
+  match bytes with
+  | None -> Ok None
+  | Some xml ->
+    (match Rom_db.parse xml with
+     | Ok db -> Ok (Some db)
+     | Error message ->
+       Error (Unreadable (Printf.sprintf "%s is not a software database: %s" path message)))
+;;
+
+type guess_reason =
+  | No_database
+  | Not_listed
+  | Listed_without_type
+  | Not_emulated of string
+
+type mapper_source =
+  | Database
+  | Guess of guess_reason
+
+type cartridge_mapper = {
+  mapper : string;
+  source : mapper_source;
+}
+
+(* openMSX's order: the software database names the mapper of a ROM it lists,
+   and the core guesses the others from their code. *)
+let plug_cartridge m ~rom_db bytes =
+  let mapper, source =
+    match rom_db with
+    | None -> None, Guess No_database
+    | Some db ->
+      (match Rom_db.find db bytes with
+       | Some (Rom_db.Mapper mapper) -> Some mapper, Database
+       | Some (Rom_db.Not_emulated name) -> None, Guess (Not_emulated name)
+       | Some Rom_db.Untyped -> None, Guess Listed_without_type
+       | None -> None, Guess Not_listed)
+  in
+  Msx.load_cartridge ?mapper m bytes;
+  { mapper = Msx.mapper_name (Msx.cart_mapper m); source }
 ;;
 
 let load_cart = function
@@ -581,6 +628,7 @@ type transition = {
 type loaded = {
   observation : observation;
   transition : transition;
+  cartridge_mapper : cartridge_mapper option;
 }
 
 (* [load] empties the slot when a disk is in the drive, so the drive is asked
@@ -654,7 +702,7 @@ let fmpac_cartridge rom =
    machine), at most one image in slot 2 or the drive, and at most an FM-PAC
    in slot 1. A disk wins over a cartridge in the old call shape; the image
    type carries only one, so that rule is gone. *)
-let install ~ledger_dir ~roms ~fmpac ~cart_path ~disk_path =
+let install ~ledger_dir ~roms ~fmpac ~rom_db ~cart_path ~disk_path =
   locked (fun () ->
     (* Read under the lock the load commits under: two loads that serialise
        here see the machine each one replaced, not the one both started
@@ -680,15 +728,14 @@ let install ~ledger_dir ~roms ~fmpac ~cart_path ~disk_path =
           Msx.load_disk ~interface_rom:false m bytes;
           Msx.step m ~frames:disk_boot_frames;
           (match Msx.boot_disk m with
-           | Ok () -> Ok (disk_boot_frames + boot_frames)
+           | Ok () -> Ok (disk_boot_frames + boot_frames, None)
            | Error message -> Error (Invalid_request ("disk boot failed: " ^ message)))
         | None ->
-          Option.iter (fun (_, bytes) -> Msx.load_cartridge m bytes) cart;
-          Ok boot_frames
+          Ok (boot_frames, Option.map (fun (_, bytes) -> plug_cartridge m ~rom_db bytes) cart)
       in
       match boot_result with
       | Error e -> Error e
-      | Ok pre_frames ->
+      | Ok (pre_frames, cartridge_mapper) ->
         Msx.step m ~frames:boot_frames;
         record_sound m sound;
         match fresh_ledger ledger_dir with
@@ -714,7 +761,8 @@ let install ~ledger_dir ~roms ~fmpac ~cart_path ~disk_path =
         state := Some st;
         mark_change ();
         Ok { observation = observe st
-           ; transition = { before; after = medium_of (Some st) } })
+           ; transition = { before; after = medium_of (Some st) }
+           ; cartridge_mapper })
 ;;
 
 let image_name = function Cartridge_file path | Disk_file path -> Filename.basename path
@@ -732,7 +780,7 @@ let fmpac_missing_message image =
     (image_name image) (bios_file_name Fmpac_rom_file)
 ;;
 
-let load ~ledger_dir ~bios ~image ~sound_cartridge =
+let load ~ledger_dir ~bios ~rom_db ~image ~sound_cartridge =
   let* () = require_activity () in
   match bios with
   | Absent -> Error (Dependency_unavailable (bios_missing_message image))
@@ -753,14 +801,15 @@ let load ~ledger_dir ~bios ~image ~sound_cartridge =
     let* fmpac = slot1 in
     (match image with
      | Cartridge_file path ->
-       install ~ledger_dir ~roms ~fmpac ~cart_path:(Some path) ~disk_path:None
-     | Disk_file path -> install ~ledger_dir ~roms ~fmpac ~cart_path:None ~disk_path:(Some path))
+       install ~ledger_dir ~roms ~fmpac ~rom_db ~cart_path:(Some path) ~disk_path:None
+     | Disk_file path ->
+       install ~ledger_dir ~roms ~fmpac ~rom_db ~cart_path:None ~disk_path:(Some path))
 ;;
 
 module For_testing = struct
   let load_bare_machine ~ledger_dir =
     let* () = require_activity () in
-    install ~ledger_dir ~roms:[] ~fmpac:None ~cart_path:None ~disk_path:None
+    install ~ledger_dir ~roms:[] ~fmpac:None ~rom_db:None ~cart_path:None ~disk_path:None
   ;;
 end
 
@@ -1381,7 +1430,7 @@ let change_disk ~path ~backup_path =
    _build/default/lib/identity/msx_core_identity.ml. The digest covers only
    lib/ top-level (dune plus *.ml/*.mli, by base name), so an additive-only
    core change in a subdirectory keeps the value. *)
-let pinned_core_source_digest = "07f37b0ab752b3d43a2a89322fe8d0a9"
+let pinned_core_source_digest = "abb8d006433cf8e2d558ce05cfe72e09"
 
 (* The Git commit [scripts/opam-pin-external-deps.sh] pins as OCAML_MSX_SHA.
    This is the build-time identity of the core a pinned build links, recorded
@@ -1389,7 +1438,7 @@ let pinned_core_source_digest = "07f37b0ab752b3d43a2a89322fe8d0a9"
    still names the exact commit. Bump together with the script and with
    [pinned_core_source_digest]; nothing checks that this constant matches the
    script. *)
-let pinned_core_commit = "043355ca25c12a80670dc0acff13d5a1e78a6183"
+let pinned_core_commit = "a486c9a9e9a989696938d2b3ee5b25a16dd980f8"
 
 (* The exact commit of the linked core, when this build can establish it:
    the pinned commit when the running core's digest matches the pin, else

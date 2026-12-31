@@ -105,10 +105,11 @@ let of_lane ?(extra = []) ?sprites ?metadata ~tool_name ~start_time
 ;;
 
 (* The lane's files live under <.masc>/msx of the worker's own base path:
-   the ledger, and the two inventories an operator fills by hand — bios/
-   with the C-BIOS triple (and MSX-MUSIC's ROM and the FM-PAC's BIOS when
-   the operator has them) and carts/ with game images. Names in [cart]
-   resolve in carts/, so a Keeper never needs a host path. *)
+   the ledger, and what an operator puts there by hand — bios/ with the
+   C-BIOS triple (and MSX-MUSIC's ROM and the FM-PAC's BIOS when the operator
+   has them), carts/ with game images, and openMSX's software database
+   ([Msx_lane.rom_db_file]) to pick their mappers. Names in [cart] resolve in
+   carts/, so a Keeper never needs a host path. *)
 let msx_dir ~base_path = Filename.concat (Common.masc_dir_from_base_path ~base_path) Common.msx_dirname
 let carts_dir ~base_path = Filename.concat (msx_dir ~base_path) "carts"
 let bios_dir ~base_path = Filename.concat (msx_dir ~base_path) "bios"
@@ -339,6 +340,25 @@ let arcade_announcement ~agent_name
          agent_name name kind)
 ;;
 
+let cartridge_mapper_json : Msx_lane.cartridge_mapper option -> Yojson.Safe.t = function
+  | None -> `Null
+  | Some { Msx_lane.mapper; source } ->
+    let source =
+      match source with
+      | Msx_lane.Database -> [ ("source", `String "database") ]
+      | Msx_lane.Guess reason ->
+        ("source", `String "guess")
+        ::
+        (match reason with
+         | Msx_lane.No_database -> [ ("reason", `String "no_database") ]
+         | Msx_lane.Not_listed -> [ ("reason", `String "not_listed") ]
+         | Msx_lane.Listed_without_type -> [ ("reason", `String "listed_without_type") ]
+         | Msx_lane.Not_emulated name ->
+           [ ("reason", `String "not_emulated"); ("database_type", `String name) ])
+    in
+    `Assoc (("name", `String mapper) :: source)
+;;
+
 let handle_load ?(after_load = fun () -> ()) ~relay ~tool_name
     ~start_time ~base_path ~agent_name args =
   let media =
@@ -357,7 +377,7 @@ let handle_load ?(after_load = fun () -> ()) ~relay ~tool_name
        Option.iter (relay ~author:agent_name)
          (arcade_announcement ~agent_name transition)
      | Error _ -> ());
-    Result.map (fun (l : Msx_lane.loaded) -> l.Msx_lane.observation) loaded
+    loaded
   in
   (* The lane names the ROM it lacks; this adds where an operator puts it.
      With no source at all, the C-BIOS can come from any of three places.
@@ -379,13 +399,25 @@ let handle_load ?(after_load = fun () -> ()) ~relay ~tool_name
   in
   let boot ~sound_cartridge image =
     let source = resolve_roms_dir ~base_path args in
-    match bios_of_source ~base_path source with
-    | Error e -> of_lane ~tool_name ~start_time (Error e)
-    | Ok bios ->
-      of_lane ~tool_name ~start_time
-        (relayed
+    let rom_db =
+      match image with
+      | Msx_lane.Cartridge_file _ -> Msx_lane.read_rom_db ~dir:(msx_dir ~base_path)
+      | Msx_lane.Disk_file _ -> Ok None
+    in
+    match bios_of_source ~base_path source, rom_db with
+    | Error e, _ | _, Error e -> of_lane ~tool_name ~start_time (Error e)
+    | Ok bios, Ok rom_db ->
+      (match
+         relayed
            (explain_missing_bios source
-              (Msx_lane.load ~ledger_dir:(msx_dir ~base_path) ~bios ~image ~sound_cartridge)))
+              (Msx_lane.load ~ledger_dir:(msx_dir ~base_path) ~bios ~rom_db ~image
+                 ~sound_cartridge))
+       with
+       | Error e -> of_lane ~tool_name ~start_time (Error e)
+       | Ok { Msx_lane.observation; cartridge_mapper; transition = _ } ->
+         of_lane ~tool_name ~start_time
+           ~extra:[ ("cartridge_mapper", cartridge_mapper_json cartridge_mapper) ]
+           (Ok observation))
   in
   (* The closed choice goes past this point; the text stops here. *)
   let sound_cartridge =

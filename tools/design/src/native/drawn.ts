@@ -4,7 +4,7 @@ import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { fromHex, type Hex, toHex } from '../colour.ts'
 import { attributeOf, isElement, nodesOf, partOf } from '../tree.ts'
 import type { Stop } from './screen.ts'
-import { by, dashedSteps, growsBy, type Matrix, movedBy, movedSteps, type Point, roomOf, STAYS, type Step, stepsOf, writtenPath } from './strokes.ts'
+import { by, dashedSteps, growsBy, lengthOf, type Matrix, movedBy, movedSteps, type Point, roomOf, STAYS, type Step, stepsOf, writtenPath } from './strokes.ts'
 
 export type Shine =
   | { readonly is: 'colour'; readonly colour: Hex }
@@ -12,8 +12,8 @@ export type Shine =
   | { readonly is: 'radial'; readonly about: Point; readonly far: number; readonly stops: readonly Stop[] }
 export interface Line { readonly shine: Shine; readonly width: number; readonly cap: 'butt' | 'round' | 'square'; readonly join: 'miter' | 'round' | 'bevel'; readonly miter: number }
 export interface Shape { readonly path: string; readonly evenOdd: boolean; readonly fill?: Shine; readonly stroke?: Line; /** It is seen only where it lies in all of these. */ readonly clips: readonly string[] }
-/** `width` and `height` are how large it is by itself, and `across` and `down` how many of its units that is. They begin at 0. */
-export interface Drawn { readonly width: number; readonly height: number; readonly across: number; readonly down: number; readonly shapes: readonly Shape[]; readonly lost: readonly string[] }
+/** `width` and `height` are how large it is by itself, and `across` and `down` how many of its units that is. They begin at 0. `isLeftOut` is one that is too much to take apart: it has its size and no shapes. */
+export interface Drawn { readonly width: number; readonly height: number; readonly across: number; readonly down: number; readonly shapes: readonly Shape[]; readonly isLeftOut: boolean; readonly lost: readonly string[] }
 
 /** Where a drawing stands in a room of another shape, as `xMidYMid meet` says it: how far over the room is to each side, and how much of that is before it. */
 function fitIn(said: string | undefined, across: number, down: number, width: number, height: number): { readonly across: number; readonly down: number; readonly x: number; readonly y: number } {
@@ -67,15 +67,20 @@ function shapeOf(tag: string, all: Said): string | undefined {
   }
 }
 
-interface Around { readonly says: Said; readonly to: Matrix; readonly opacity: number; readonly clips: readonly string[] }
+/** `inside` are the parts that this one is drawn within. */
+interface Around { readonly says: Said; readonly to: Matrix; readonly opacity: number; readonly clips: readonly string[]; readonly inside: readonly Tree.Element[] }
+/** A drawing can ask for its parts again and again, and a few lines of it can stand for millions of strokes. All shapes of one go into a single function of an app, and the JVM takes none above 64 KB. */
+const MOST_SHAPES = 1_000, MOST_STEPS = 200_000, MOST_DASHES = 20_000, DEEPEST = 64
 /** Without its styles, which a page has already written on every stroke. */
 export function drawnFrom(svg: string): Drawn {
   const root = [...nodesOf(partOf(svg))].find((node): node is Tree.Element => isElement(node) && node.tagName === 'svg'), shapes: Shape[] = [], lost = new Set<string>()
-  if (!root) return { width: 0, height: 0, across: 0, down: 0, shapes, lost: ['a drawing that nobody can read'] }
+  if (!root) return { width: 0, height: 0, across: 0, down: 0, shapes, isLeftOut: false, lost: ['a drawing that nobody can read'] }
   const byId = new Map([...nodesOf(root)].flatMap(node => (isElement(node) ? [[attributeOf(node, 'id') ?? '', node] as const] : []))), top = saidBy(root), view = numbersIn(top.get('viewBox'))
   const isSized = (name: string) => numberIn(top, name) > 0 && !top.get(name)!.endsWith('%'), [left = 0, above = 0, across = isSized('width') ? numberIn(top, 'width') : 300, down = isSized('height') ? numberIn(top, 'height') : 150] = view
   const width = isSized('width') ? numberIn(top, 'width') : isSized('height') ? (numberIn(top, 'height') * across) / down : across, height = isSized('height') ? numberIn(top, 'height') : (width * down) / across
   const room = fitIn(top.get('preserveAspectRatio'), across, down, width, height)
+  let spent = 0, dashesLeft = MOST_DASHES
+  const isTooMuch = () => shapes.length > MOST_SHAPES || spent > MOST_STEPS
 
   const colourIn = (value: string, says: Said): Hex | undefined => {
     if (value === 'none' || value === 'transparent') return undefined
@@ -120,30 +125,43 @@ export function drawnFrom(svg: string): Drawn {
     const its = saidBy(clip), room = its.get('clipPathUnits') === 'objectBoundingBox' ? roomOf(steps) : undefined, whole = by(by(to, turnIn(its.get('transform'))), room ? [room.w, 0, 0, room.h, room.x, room.y] : STAYS)
     const kids = clip.childNodes.filter(node => isElement(node)).filter(node => !NOT_SEEN.test(node.tagName)), shapes = kids.map(node => { const own = saidBy(node); return { own, path: shapeOf(node.tagName, own) } })
     if (shapes.some(({ path }) => path === undefined)) { lost.add('a clip that is no shape'); return undefined }
-    return shapes.map(({ own, path }) => (path ? writtenPath(movedSteps(stepsOf(path), by(whole, turnIn(own.get('transform'))))) : '')).join('') || 'M0 0'
+    return shapes.map(({ own, path = '' }) => { const edge = stepsOf(path); spent += edge.length; return writtenPath(movedSteps(edge, by(whole, turnIn(own.get('transform'))))) }).join('') || 'M0 0'
   }
 
   const go = (e: Tree.Element, around: Around, deep: number): void => {
     const own = saidBy(e), tag = e.tagName
-    if (NOT_SEEN.test(tag) || own.get('display') === 'none' || deep > 64) return
+    if (NOT_SEEN.test(tag) || own.get('display') === 'none' || isTooMuch()) return
+    if (deep > DEEPEST) { lost.add('what lies too deep in it'); return }
     const says: Said = new Map([...around.says, ...HANDED_ON.flatMap(name => { const value = own.get(name); return value === undefined || value === 'inherit' ? [] : [[name, value] as const] })]), to = by(around.to, turnIn(own.get('transform'))), opacity = around.opacity * shares(own, 'opacity'), path = shapeOf(tag, own)
     for (const what of ['mask', 'filter', 'marker-start', 'marker-mid', 'marker-end']) if ((own.get(what) ?? 'none') !== 'none') lost.add(`a ${what.split('-')[0]}`)
-    const steps = path === undefined ? [] : stepsOf(path), clip = named(own.get('clip-path')), cut = clip === undefined ? undefined : clipAt(clip, to, steps), clips = cut === undefined ? around.clips : [...around.clips, cut]
+    const steps = path === undefined ? [] : stepsOf(path), inside = [...around.inside, e], clip = named(own.get('clip-path')), cut = clip === undefined ? undefined : clipAt(clip, to, steps), clips = cut === undefined ? around.clips : [...around.clips, cut]
+    spent += 1 + steps.length
     if (path === undefined) {
-      if (tag === 'use') { const of = byId.get((own.get('href') ?? own.get('xlink:href') ?? '').slice(1)); if (of && of !== e) go(of, { says, to: by(to, [1, 0, 0, 1, numberIn(own, 'x'), numberIn(own, 'y')]), opacity, clips }, deep + 1); return }
+      if (tag === 'use') {
+        const of = byId.get((own.get('href') ?? own.get('xlink:href') ?? '').slice(1))
+        // No browser draws a part within itself.
+        if (of && inside.includes(of)) lost.add('a part that is drawn within itself')
+        else if (of?.tagName === 'symbol') lost.add('a part of it called symbol')
+        else if (of) go(of, { says, to: by(to, [1, 0, 0, 1, numberIn(own, 'x'), numberIn(own, 'y')]), opacity, clips, inside }, deep + 1)
+        return
+      }
       if (!/^(g|a|svg|switch)$/.test(tag)) { lost.add(tag === 'text' ? 'words' : tag === 'style' ? 'styles' : `a part of it called ${tag}`); return }
-      for (const kid of e.childNodes) if (isElement(kid)) go(kid, { says, to, opacity, clips }, deep + 1)
+      for (const kid of e.childNodes) if (isElement(kid)) go(kid, { says, to, opacity, clips, inside }, deep + 1)
       return
     }
     if (!steps.length) return
     const fill = shineOf(says.get('fill') ?? '#000000', says, opacity * shares(says, 'fill-opacity'), () => steps, to), stroke = shineOf(says.get('stroke') ?? 'none', says, opacity * shares(says, 'stroke-opacity'), () => steps, to)
-    const width = numberIn(says, 'stroke-width', 1) * growsBy(to), dashes = numbersIn(says.get('stroke-dasharray')), stays = to.every((n, i) => n === STAYS[i]), moved = stays && tag === 'path' ? path.trim() : writtenPath(movedSteps(steps, to)), evenOdd = says.get('fill-rule') === 'evenodd'
+    const width = numberIn(says, 'stroke-width', 1) * growsBy(to), dashes = numbersIn(says.get('stroke-dasharray')), long = numberIn(own, 'pathLength'), stays = to.every((n, i) => n === STAYS[i]), moved = stays && tag === 'path' ? path.trim() : writtenPath(movedSteps(steps, to)), evenOdd = says.get('fill-rule') === 'evenodd'
     const line: Line | undefined = stroke && width > 0 ? { shine: stroke, width, cap: (says.get('stroke-linecap') ?? 'butt') as Line['cap'], join: (/^(round|bevel)$/.exec(says.get('stroke-linejoin') ?? '')?.[0] ?? 'miter') as Line['join'], miter: numberIn(says, 'stroke-miterlimit', 4) } : undefined
-    if (line && dashes.length) {
+    // An author can say how long the strokes are, and then the dashes are parts of that.
+    const share = line && dashes.length && long > 0 ? lengthOf(steps) / long : 1, pieces = line && dashes.length ? dashedSteps(steps, dashes.map(n => n * share), numberIn(says, 'stroke-dashoffset') * share, dashesLeft) : undefined
+    if (line && dashes.length && !pieces) lost.add('dashes that are too fine to count, and are one line here')
+    if (line && pieces) {
+      dashesLeft -= pieces.length
       if (fill) shapes.push({ path: moved, evenOdd, fill, clips })
-      shapes.push({ path: writtenPath(movedSteps(dashedSteps(steps, dashes, numberIn(says, 'stroke-dashoffset')), to)), evenOdd, stroke: line, clips })
+      shapes.push({ path: writtenPath(movedSteps(pieces, to)), evenOdd, stroke: line, clips })
     } else if (fill || line) shapes.push({ path: moved, evenOdd, ...(fill ? { fill } : {}), ...(line ? { stroke: line } : {}), clips })
   }
-  go(root, { says: new Map(), to: [1, 0, 0, 1, room.x - left, room.y - above], opacity: 1, clips: [] }, 0)
-  return { width, height, across: room.across, down: room.down, shapes, lost: [...lost] }
+  go(root, { says: new Map(), to: [1, 0, 0, 1, room.x - left, room.y - above], opacity: 1, clips: [], inside: [] }, 0)
+  return { width, height, across: room.across, down: room.down, ...(isTooMuch() ? { shapes: [], isLeftOut: true, lost: [] } : { shapes, isLeftOut: false, lost: [...lost] }) }
 }

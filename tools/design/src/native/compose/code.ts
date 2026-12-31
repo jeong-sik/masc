@@ -70,12 +70,12 @@ export function importsOf(code: Code): string[] {
 }
 
 /** Neither Kotlin nor Java has these for a name of ours. */
-const JAVA = new Set('abstract assert boolean break byte case catch char class const continue default do double else enum extends final finally float for fun goto if implements import in instanceof int interface is long native new null object package private protected public return short static strictfp super switch synchronized this throw throws transient true false try typealias typeof val var void volatile when while'.split(' '))
+const JAVA = new Set('abstract as assert boolean break byte case catch char class const continue default do double else enum extends final finally float for fun goto if implements import in instanceof int interface is long native new null object package private protected public return short static strictfp super switch synchronized this throw throws transient true false try typealias typeof val var void volatile when while'.split(' '))
 /** The package that the code of a design is in. */
 export function packageFor(design: string): string { const own = design.toLowerCase().replace(/[^a-z\d]/g, ''); return `design.${/^[a-z]/.test(own) && !JAVA.has(own) ? own : `_${own}`}` }
 
 /** Words of Kotlin, and what the code of a view sets or calls by its bare name, which a value of the same name would stand in front of. */
-export const WORDS: ReadonlySet<string> = new Set('as break class continue do else false for fun if in interface is null object package return super this throw true try typealias typeof val var when while alpha compositingStrategy contentDescription heading progressBarRangeInfo'.split(' '))
+export const WORDS: ReadonlySet<string> = new Set('as break class continue do else false for fun if in interface is it null object package return super this throw true try typealias typeof val var when while alpha compositingStrategy contentDescription heading progressBarRangeInfo'.split(' '))
 /** What an author called something, as the name of a value. */
 export const nameFor = (called: string): string | undefined => { const name = camel(called); return name !== undefined && WORDS.has(name) ? `${name}One` : name }
 /** These are taken by what every file has before it says a word, and by DesignWords.kt and DesignViews.kt. */

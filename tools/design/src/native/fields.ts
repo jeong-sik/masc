@@ -22,6 +22,7 @@ export function fieldOf({ tag, attributes, style }: LayoutBox, miss: Miss): Omit
   const { min, max, step, value = '', placeholder = '' } = attributes, kind: FieldKind = tag === 'textarea' ? 'long text' : tag === 'select' ? 'choice' : KINDS[attributes['type'] ?? 'text'] ?? 'text', from = numberIn(min, FROM), to = numberIn(max, TO)
   if (kind === 'range' && step !== undefined && step !== 'any') miss('the steps of a slider', `On the page it moves by ${step} at a time, and here it stops anywhere.`, 'approximated')
   if (kind === 'one of') miss('one of several to choose from', 'Each of them keeps by itself whether it is chosen. When one goes on, the others stay as they are.', 'approximated')
+  if (attributes['type'] === 'password') miss('a field for a password', 'Everybody sees its letters while they are written. Each toolkit has a field of its own that hides them.', 'approximated')
   const type = typeOf(style, undefined), accent = kind === 'check' || kind === 'one of' ? colourOf(attributes['accent-color']) : kind === 'range' ? colourOf(attributes['accent-color']) ?? BLUE : undefined
   return { is: 'field', kind, type, value, hint: placeholder, hintInk: colourOf(attributes['placeholder-color']) ?? type.ink, on: attributes['checked'] !== undefined, ...(kind === 'range' && to > from ? { ends: [from, to] as const } : {}), ...(accent ? { accent } : {}) }
 }

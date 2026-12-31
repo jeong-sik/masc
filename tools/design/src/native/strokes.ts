@@ -98,13 +98,20 @@ function flat(steps: readonly Step[]): readonly (readonly Point[])[] {
 }
 /** The room that the strokes take, without how wide they are. */
 export function roomOf(steps: readonly Step[]): Area {
-  const all = flat(steps).flat(), xs = all.map(p => p.x), ys = all.map(p => p.y), [x, y] = [Math.min(...xs), Math.min(...ys)]
-  return all.length ? { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y } : { x: 0, y: 0, w: 0, h: 0 }
+  let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity]
+  // A path can have more points than a function takes arguments.
+  for (const line of flat(steps)) for (const { x, y } of line) { left = Math.min(left, x); top = Math.min(top, y); right = Math.max(right, x); bottom = Math.max(bottom, y) }
+  return left <= right ? { x: left, y: top, w: right - left, h: bottom - top } : { x: 0, y: 0, w: 0, h: 0 }
 }
-/** The pieces that are left of strokes that are dashed: so far drawn, so far not, and again. */
-export function dashedSteps(steps: readonly Step[], dashes: readonly number[], begins: number): readonly Step[] {
+const longOf = (line: readonly Point[]): number => line.reduce((sum, to, i) => (i ? sum + Math.hypot(to.x - line[i - 1]!.x, to.y - line[i - 1]!.y) : 0), 0)
+/** How long all of the strokes are together. */
+export const lengthOf = (steps: readonly Step[]): number => flat(steps).reduce((sum, line) => sum + longOf(line), 0)
+/** The pieces that are left of strokes that are dashed: so far drawn, so far not, and again. None where that would be more pieces than `most`. */
+export function dashedSteps(steps: readonly Step[], dashes: readonly number[], begins: number, most: number): readonly Step[] | undefined {
   const pattern = dashes.length % 2 ? [...dashes, ...dashes] : dashes, whole = pattern.reduce((a, b) => a + b, 0), made: Step[] = []
   if (!(whole > 0) || pattern.some(n => n < 0)) return steps
+  // Asked for the other way round, so that a length without an end is too long as well.
+  if (!((lengthOf(steps) / whole) * pattern.length <= most)) return undefined
   for (const line of flat(steps)) {
     let i = 0, left = ((begins % whole) + whole) % whole, isOn = false
     while (left >= pattern[i]!) { left -= pattern[i]!; i = (i + 1) % pattern.length }

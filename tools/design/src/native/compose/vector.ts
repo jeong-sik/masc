@@ -59,7 +59,7 @@ private fun ImageVector.Builder.within(line: String, parts: ImageVector.Builder.
   parts()
   clearGroup()
 }`.split('\n')
-export function vectorOf(name: string, svg: string): { readonly code: Code; readonly lost: Drawn['lost'] } {
-  const { width, height, across, down, shapes, lost } = drawnFrom(svg)
-  return { lost, code: made(`val ${name} by lazy`, [], made('drawing', [dp(width), dp(height), float(across), float(down)], within(shapes))) }
+export function vectorOf(name: string, svg: string): { readonly code: Code; readonly isLeftOut: boolean; readonly lost: Drawn['lost'] } {
+  const { width, height, across, down, shapes, isLeftOut, lost } = drawnFrom(svg)
+  return { isLeftOut, lost, code: made(`val ${name} by lazy`, [], made('drawing', [dp(width), dp(height), float(across), float(down)], within(shapes))) }
 }

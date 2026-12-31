@@ -11,7 +11,9 @@ export function stateOf(e: Element): Style {
     for (const own of copy?.querySelectorAll('input, select, textarea, button, style, script') ?? []) own.remove()
     return copy?.textContent ?? []
   }).join(' ').replace(/\s+/g, ' ').trim()
-  const named = words((e.getAttribute('aria-labelledby') ?? '').split(/\s+/).filter(Boolean).map(id => document.getElementById(id))), label = named || e.getAttribute('aria-label') || words((e as Partial<HTMLInputElement>).labels ?? [])
+  // A button is called by its words before its title, and a field has none of its own.
+  const isFilled = e.matches('select, textarea, input:not([type=submit], [type=button], [type=reset], [type=image])')
+  const named = words((e.getAttribute('aria-labelledby') ?? '').split(/\s+/).filter(Boolean).map(id => document.getElementById(id))), label = named || e.getAttribute('aria-label') || words((e as Partial<HTMLInputElement>).labels ?? []) || (isFilled && e.getAttribute('title'))
   return {
     // A browser draws nothing of one that has no look, and leaves all of it to the styles of the page.
     ...(e instanceof HTMLInputElement && getComputedStyle(e).appearance === 'none' ? { appearance: 'none' } : {}),

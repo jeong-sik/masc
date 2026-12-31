@@ -25,6 +25,7 @@ class Screen extends StatelessWidget {
     this.isDark = false,
     this.under = const [],
     this.over = const [],
+    this.risesWithKeyboard = false,
     required this.child,
   });
 
@@ -37,13 +38,19 @@ class Screen extends StatelessWidget {
   final bool isDark;
   final List<Widget> under;
   final List<Widget> over;
+
+  /// Whether [under] and [over] come up with the keyboard: somebody writes in
+  /// them.
+  final bool risesWithKeyboard;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
     final ends = this.ends;
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     final page = SafeArea(child: child);
     Widget staying(List<Widget> all) => Positioned.fill(
+      bottom: risesWithKeyboard ? keyboard : 0,
       child: SafeArea(
         child: Stack(clipBehavior: Clip.none, children: all),
       ),
@@ -63,9 +70,7 @@ class Screen extends StatelessWidget {
               ),
             if (under.isNotEmpty) staying(under),
             Padding(
-              padding: EdgeInsets.only(
-                bottom: MediaQuery.viewInsetsOf(context).bottom,
-              ),
+              padding: EdgeInsets.only(bottom: keyboard),
               child: SingleChildScrollView(
                 child: ends == null
                     ? page

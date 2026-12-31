@@ -6,6 +6,7 @@ import { type Code, indented, naming, typeFor } from '../code.ts'
 import { drawingsBy } from '../drawings.ts'
 import { plainSvg } from '../plain-svg.ts'
 import { type Component, type Node, nodesOf } from '../screen.ts'
+import { isHeldWritten } from '../seen.ts'
 import { isDark, type Miss } from '../styles.ts'
 import type { Given, Made } from '../writer.ts'
 import { type Dart, filed, listed, made, nameFor, packageFor, quoted, snaked, written } from './code.ts'
@@ -69,7 +70,7 @@ export function flutterFiles({ name, screen, faces, named, svgs = new Map(), tel
   const names = { screen: `${type}Screen`, content: `${type}Content` }
   const { page, kept, parts, held, groups } = writeScreen(screen, { face: theme.face, drawing: one => `Drawings.${drawings.nameOf(one)}`, paints: { ink: theme.ink, picture, drawing, svgs }, tells }, missAt, Object.values(names).flatMap(one => [one, `_${one}State`]))
   if (nodesOf(screen).some(({ means }) => means.link !== undefined)) lose('links', { in: INSIDE + file, what: 'where the links lead', outcome: 'dropped', say: 'Each does nothing yet when it is pressed. screen.json has their addresses.' })
-  const whole = made('Screen', { ground: theme.ink(screen.ground), ends: screen.ends && theme.ink(screen.ends), isDark: isDark(screen.ground) && 'true', under: held.under.length > 0 && listed(held.under), over: held.over.length > 0 && listed(held.over), child: made(names.content, {}) })
+  const whole = made('Screen', { ground: theme.ink(screen.ground), ends: screen.ends && theme.ink(screen.ends), isDark: isDark(screen.ground) && 'true', under: held.under.length > 0 && listed(held.under), over: held.over.length > 0 && listed(held.over), risesWithKeyboard: isHeldWritten(screen) && 'true', child: made(names.content, {}) })
   const code: Code = [
     ...classOf({ name: names.screen, about: ['/// The page as a whole screen, which scrolls and keeps clear of the bars of the phone.'], body: whole, kept: held.kept }), '',
     ...classOf({ name: names.content, about: ['/// The page by itself, for a screen that has a scroll and bars of its own.'], body: page, kept }),

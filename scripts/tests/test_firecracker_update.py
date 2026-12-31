@@ -240,6 +240,8 @@ idle_sec = 30
             self.images.setdefault(argv[-1], [(self.root / part).read_bytes() for part in IMAGE])
 
         self.build_image = Mock(side_effect=build_image)
+        self.which = Mock(return_value="/usr/bin/mmdebstrap")
+        self.install = Mock()
 
         def advance(seconds):
             self.elapsed += seconds
@@ -261,6 +263,7 @@ idle_sec = 30
             subprocess=Mock(check_output=worker, run=self.build_image, DEVNULL=subprocess.DEVNULL,
                             SubprocessError=subprocess.SubprocessError),
             wait_ready=self.ready, service_state=self.service_state,
+            shutil=Mock(which=self.which), install_packages=self.install,
             time=SimpleNamespace(monotonic=lambda: self.elapsed, sleep=advance),
         ))
         self.unit.write_bytes(linux["service_definition"]())
@@ -340,6 +343,18 @@ idle_sec = 30
         self.update(self.bundle)
         self.assertNotEqual(self.image(), first)
         self.assertEqual(self.images[self.image()][0], b"one more program")
+
+    def test_a_worker_of_an_earlier_release_gets_the_image_builder_first(self):
+        self.which.return_value = None
+        self.install.side_effect = subprocess.CalledProcessError(100, "apt-get")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.update(self.bundle)
+        self.build_image.assert_not_called()
+        self.drain.assert_not_called()
+        self.assertEqual(self.config.read_bytes(), self.before)
+        self.install.side_effect = lambda: self.build_image.assert_not_called()
+        self.update(self.bundle)
+        self.build_image.assert_called_once()
 
     def test_an_image_that_does_not_build_leaves_the_service_running(self):
         self.build_image.side_effect = subprocess.CalledProcessError(1, "workspace-image.py")

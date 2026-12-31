@@ -39,7 +39,7 @@ jobs:
       - uses: ./.github/actions/install-ocaml-deps
         with:
           install-flags: --with-test
-          os-packages: jq ripgrep acl
+          os-packages: jq ripgrep acl mmdebstrap uidmap debian-archive-keyring
 
       # The entry main-minimal-build.yml saves holds the server's objects.
       # Restore only: pr-type-check.yml says why a pull request saves none.

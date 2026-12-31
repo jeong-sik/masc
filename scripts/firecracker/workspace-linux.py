@@ -9,6 +9,7 @@ import platform
 import pwd
 import re
 import select
+import shutil
 import stat
 import subprocess
 import sys
@@ -28,6 +29,8 @@ LINUX_MIB = 1024
 PATH = f"{ROOT}:/usr/sbin:/usr/bin:/sbin:/bin"
 IMAGE_FILES = ("workspace-image.py", "masc-init", "build-rootfs.sh")
 ASSETS = ("kernel", "firecracker", "worker.pyz", "shim", *IMAGE_FILES)
+# What the worker itself runs. workspace-image.py names what a guest has.
+PACKAGES = ("e2fsprogs", "kmod", "mmdebstrap", "python3", "uidmap")
 
 
 def run(*argv):
@@ -103,6 +106,21 @@ def image_reference(bundle):
     return f"masc-workspace:arm64-{sha256(digests).hexdigest()}"
 
 
+def install_packages():
+    # Only this dedicated Debian VM is modified. Use signed Debian packages.
+    os.environ["DEBIAN_FRONTEND"] = "noninteractive"
+    progress("Getting signed Debian package lists")
+    # Do not fetch source indexes or translated descriptions on the operator's
+    # first installation.
+    apt = ("apt-get", "-q", "-o", "Acquire::Retries=3", "-o", "Acquire::Languages=none",
+           "-o", "Acquire::IndexTargets::deb-src::Sources::DefaultEnabled=false")
+    # stdout belongs to the receipt that the Mac reads. Errors go to stderr.
+    quiet = dict(check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+    subprocess.run([*apt, "update", "-o", "APT::Update::Error-Mode=any"], **quiet)
+    progress("Installing the tools that build a guest image")
+    subprocess.run([*apt, "-y", "install", "--no-install-recommends", *PACKAGES], **quiet)
+
+
 def shares(memory_mib, guests):
     """All guests together and one of them, in a worker of [memory_mib]."""
     guest = (memory_mib - LINUX_MIB) // guests
@@ -134,19 +152,7 @@ def prepare(bundle, memory_mib):
     for name in ASSETS:
         write_new(ROOT / name, bundle.read(name), 0o755 if name == "firecracker" else 0o644,
                   refresh=True)
-    # Only this dedicated Debian VM is modified. Use signed Debian packages.
-    os.environ["DEBIAN_FRONTEND"] = "noninteractive"
-    # The last four come with the Debian image, so a worker that is only updated has them too.
-    packages = ["git", "ripgrep", "iproute2", "e2fsprogs", "curl", "python3", "kmod",
-                "ca-certificates", "libstdc++6", "libgcc-s1", "libatomic1"]
-    progress("Getting signed Debian package lists")
-    # The guest needs only binary packages. Do not fetch source indexes or
-    # translated descriptions on the operator's first installation.
-    apt = ("apt-get", "-q", "-o", "Acquire::Retries=3", "-o", "Acquire::Languages=none",
-           "-o", "Acquire::IndexTargets::deb-src::Sources::DefaultEnabled=false")
-    run(*apt, "update", "-o", "APT::Update::Error-Mode=any")
-    progress("Installing guest tools including Git, ripgrep and Python")
-    run(*apt, "-y", "install", "--no-install-recommends", *packages)
+    install_packages()
     try:
         pwd.getpwnam(USER)
     except KeyError:
@@ -484,6 +490,9 @@ def add_image(bundle, reference):
     """Build the image beside the one in use. The service takes it up when it starts again."""
     for name in IMAGE_FILES:
         write_new(ROOT / name, bundle.read(name), 0o644, refresh=True)
+    # A worker that an earlier release set up does not have the builder.
+    if shutil.which("mmdebstrap") is None:
+        install_packages()
     # The Mac reads stdout for the receipt of a restored service, nothing else.
     subprocess.run(["runuser", "-u", USER, "--", "env", f"PATH={PATH}", "/usr/bin/python3", "-I",
                     ROOT / "workspace-image.py", "--image-only", reference],

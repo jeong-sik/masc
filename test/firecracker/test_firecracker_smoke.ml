@@ -107,6 +107,25 @@ let disconnect_agent endpoint =
 type visit = Local_guest | First_ssh | Resumed_ssh
 let edited = "edited on a later boot"
 
+(* Leaves dirty shared pages for the worker to flush, as a linker can do when
+   it exits successfully: no msync and no fsync. The size is printed only after
+   every byte was written or read back. *)
+let shared_mapping = {|
+import mmap, os, sys
+size, marker = 1024 * 1024, "/tmp/masc-first-boot"
+content = bytes(i % 251 + 1 for i in range(size))
+if sys.argv[1] == "write":
+    open(marker, "x").close()
+    with open("files/result.map", "x+b") as file:
+        file.truncate(size)
+        mmap.mmap(file.fileno(), size)[:] = content
+else:
+    assert not os.path.exists(marker), "the scratch folder outlived its boot"
+    with open("files/result.map", "rb") as file:
+        assert mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ)[:] == content
+print(size, end="")
+|}
+
 let tools ~visit ~pool_state ~(config : Workspace.config) ~(meta : Keeper_meta_contract.keeper_meta) =
   let open Yojson.Safe.Util in
   Prompt_defaults.init ();
@@ -166,7 +185,7 @@ let tools ~visit ~pool_state ~(config : Workspace.config) ~(meta : Keeper_meta_c
        expect "Execute did not run in the workspace guest root"
          (member "playground_root" location = `String ("/masc-work/" ^ meta.name));
        let action = if visit = First_ssh then "write" else "verify" in
-       let mapped = execute ["workspace-map"; action] in
+       let mapped = execute ["python3"; "-c"; shared_mapping; action] in
        expect "workspace mapping or temporary directory did not match the boot"
          (member "output" mapped = `String "1048576");
        report ("workspace shared mapping " ^ action ^ " and scratch lifecycle"));
@@ -218,8 +237,8 @@ let disconnect_terminal ~sw ~clock ~base_path ~generation =
     | Ping -> offer T.Pong; next ()
     | Output chunk ->
       Buffer.add_string bytes chunk;
-      if String.split_on_char '\n' (Buffer.contents bytes)
-         |> List.exists (fun row -> String.trim row = edited) then
+      (* The shell puts its own control codes on the row of the first output. *)
+      if String_util.contains_substring (Buffer.contents bytes) edited then
         (* Browser closes before acknowledging the last output. *)
         offer T.Disconnect
       else offer (T.Control {|{"type":"ack"}|});

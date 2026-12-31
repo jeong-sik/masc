@@ -1,71 +1,40 @@
-"""Build the Keeper image as the Linux worker, using only Debian program files."""
+"""Build the Keeper guest's image. A dedicated Linux worker keeps it, and CI boots the same one."""
 
 import os
 from pathlib import Path
-import re
-import shutil
 import subprocess
 import sys
 import tempfile
 
-# Every program of coreutils goes in as well, so that a script written for any
-# Linux finds uname, cksum or base64.
-PROGRAMS = """
-awk bash cmp curl diff find flock git grep gzip ip mount python3 rg sed sh tar xargs
-""".split()
-# What https needs once the operator opens the internet: git's transport and
-# the certificate authorities, under the two names that OpenSSL and GnuTLS read.
-GIT_HTTPS = Path("/usr/lib/git-core/git-remote-https")
-CERTIFICATES = Path("/etc/ssl/certs/ca-certificates.crt")
-# Programs published for any Linux, Node among them, bring everything but these.
-RUNTIMES = ("libstdc++6", "libgcc-s1", "libatomic1")
+# A whole minimal Debian, not a choice of its files: a choice has to foresee
+# every name that a script or a downloaded program looks up. Debian adds what
+# these packages need. Published builds of Node.js need the two libraries.
+DEBIAN = "trixie"
+PACKAGES = ("ca-certificates", "curl", "git", "iproute2", "libatomic1", "libstdc++6", "python3", "ripgrep")
+# What Debian's own installer adds: the machine's name for itself, and its user.
+HOSTS = "printf '127.0.0.1 localhost\\n::1 localhost\\n' > \"$1/etc/hosts\""
+ACCOUNT = ('chroot "$1" groupadd --gid {gid} keeper && '
+           'chroot "$1" useradd --uid {uid} --gid {gid} --no-create-home --home-dir /tmp --shell /bin/bash keeper')
 
 
-def package_files(*names):
-    return map(Path, subprocess.check_output(["dpkg-query", "-L", *names], text=True).splitlines())
-
-
-def copy_program(source, target):
-    original = source.resolve(strict=True)
-    info = original.stat()
-    if (not original.is_file() or info.st_uid != 0 or info.st_mode & 0o022
-            or not (original.is_relative_to("/usr/bin") or original.is_relative_to("/usr/lib")
-                    or original == CERTIFICATES)):
-        raise ValueError("untrusted image input")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if target.exists():
-        if target.read_bytes() != original.read_bytes():
-            raise ValueError("image program collision")
-        return
-    shutil.copyfile(original, target)
-    target.chmod(0o755 if os.access(original, os.X_OK) else 0o644)
-
-
-def populate(tree):
-    (tree / "usr/bin").mkdir(parents=True)
-    (tree / "bin").symlink_to("usr/bin")
-    binaries = [Path("/usr/bin") / name for name in PROGRAMS]
-    binaries += [path for path in package_files("coreutils") if path.parent == Path("/usr/bin")]
-    binaries.append(GIT_HTTPS)
-    binaries += [path for path in package_files(*RUNTIMES) if re.search(r"\.so\.\d+$", path.name)]
-    for source in binaries:
-        copy_program(source, tree / source.relative_to("/"))
-    copy_program(CERTIFICATES, tree / CERTIFICATES.relative_to("/"))
-    (tree / "usr/lib/ssl").mkdir()
-    (tree / "usr/lib/ssl/cert.pem").symlink_to(CERTIFICATES)
-    # Do not import host configuration, homes, credentials, or installed site packages.
-    for source in package_files("libpython3.13-minimal", "libpython3.13-stdlib"):
-        if (source.is_relative_to("/usr/lib/python3.13") and source.suffix in (".py", ".so")
-                and not source.is_symlink() and source.is_file()):
-            copy_program(source, tree / source.relative_to("/"))
-            if source.suffix == ".so":
-                binaries.append(source)
-    for source in binaries:
-        libraries = subprocess.check_output(["ldd", source.resolve()], text=True)
-        if "not found" in libraries:
-            raise ValueError("a guest program is missing a dependency")
-        for library in re.findall(r"(?:=>\s+|^\s*)(/(?:usr/)?lib/\S+)\s+\(", libraries, re.M):
-            copy_program(Path(library), tree / library[1:])
+def rootfs(files, disk):
+    # /tmp can be in memory, and a whole system is unpacked here.
+    scratch = "/var/tmp"
+    with tempfile.TemporaryDirectory(dir=scratch) as directory:
+        archive, tree = Path(directory) / "root.tar", Path(directory) / "root"
+        # The guest's kernel provides /dev.
+        subprocess.run(["mmdebstrap", "--quiet", "--mode=unshare", "--variant=minbase",
+                        "--skip=output/dev", "--include=" + ",".join(PACKAGES), "--customize-hook=" + HOSTS,
+                        "--customize-hook=" + ACCOUNT.format(uid=os.getuid(), gid=os.getgid()),
+                        DEBIAN, archive],
+                       env={**os.environ, "TMPDIR": scratch}, umask=0o022, check=True)
+        tree.mkdir()
+        subprocess.run(["tar", "--extract", "--preserve-permissions", "--no-same-owner",
+                        "--file", archive, "--directory", tree], check=True)
+        # The files belong to the Keeper's account here, so a set-user-ID mount
+        # would give up root while the guest starts.
+        subprocess.run(["chmod", "--recursive", "ug-s", tree], check=True)
+        subprocess.run(["/bin/sh", files / "build-rootfs.sh", "--tree", tree, disk], check=True)
 
 
 def install_shim(files, command):
@@ -85,11 +54,9 @@ def install_shim(files, command):
 def build(files, command, reference):
     if subprocess.run([*command, "image", "inspect", reference]).returncode == 0:
         return
-    with tempfile.TemporaryDirectory() as directory:
-        tree = Path(directory) / "root"
+    with tempfile.TemporaryDirectory(dir="/var/tmp") as directory:
         disk = Path(directory) / "rootfs.ext4"
-        populate(tree)
-        subprocess.run(["/bin/sh", files / "build-rootfs.sh", "--tree", tree, disk], check=True)
+        rootfs(files, disk)
         subprocess.run([*command, "image", "import", reference,
                         "--kernel", files / "kernel", "--rootfs", disk], check=True)
 
@@ -101,6 +68,8 @@ def main():
     files = Path(__file__).resolve().parent
     command = ["/usr/bin/python3", "-I", files / "worker.pyz"]
     match sys.argv[1:]:
+        case ["--rootfs", disk]:
+            rootfs(files, Path(disk))
         case ["--image-only", reference]:
             build(files, command, reference)
         case [reference]:

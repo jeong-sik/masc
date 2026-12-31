@@ -117,10 +117,10 @@ function moonWords(plan: Plan): Word[] {
     lines: [{ text: a.title, size: 21, face: 'name', colour: mix(waxOf(plan.moons.find((m) => m.flow.id === a.flows[0])?.flow.tint ?? 0).light, '#c9a8d8', 0.45) }],
   }])
   return [...titles, ...plan.moons.flatMap((moon): Word[] => {
-    const { flow, x, name, number, source, r } = moon, wax = waxFor(flow.tint, flow.on, 1), lit = (light: Lighting) => light.flow(flow.id), found: Word[] = []
-    if (!flow.on) { if (saysOff(moon)) found.push({ key: `n ${flow.id}`, x, y: number?.y ?? moon.y, hold: 'middle', lines: [{ text: '꺼짐', size: Math.max(12, Math.min(34, r * 0.46)), face: 'small', colour: INK }], lit }) }
-    else if (number !== null) found.push({ key: `n ${flow.id}`, x, y: number.y, hold: 'middle', lines: [{ text: number.text, size: number.size, face: 'number', colour: INK }], lit })
-    else if (moon.unknown && moon.as !== 'listed') found.push({ key: `n ${flow.id}`, x, y: moon.y, hold: 'middle', lines: [{ text: '모름', size: Math.max(12, Math.min(20, r * 0.5)), face: 'small', colour: INK }], lit: r < 14 ? () => false : lit })
+    const { flow, x, name, number, countY, source, r } = moon, wax = waxFor(flow.tint, flow.on, 1), lit = (light: Lighting) => light.flow(flow.id), found: Word[] = []
+    if (!flow.on) { if (saysOff(moon)) found.push({ key: `n ${flow.id}`, x, y: countY, hold: 'middle', lines: [{ text: '꺼짐', size: Math.max(12, Math.min(34, r * 0.46)), face: 'small', colour: INK }], lit }) }
+    else if (number !== null) found.push({ key: `n ${flow.id}`, x, y: countY, hold: 'middle', lines: [{ text: number.text, size: number.size, face: 'number', colour: INK }], lit })
+    else if (moon.unknown && moon.as !== 'listed') found.push({ key: `n ${flow.id}`, x, y: countY, hold: 'middle', lines: [{ text: '모름', size: Math.max(12, Math.min(20, r * 0.5)), face: 'small', colour: INK }], lit: r < 14 ? () => false : lit })
     if (source !== null) found.push({ key: `s ${flow.id}`, x, y: source.y, hold: 'middle', lines: [{ text: source.text, size: source.size, face: 'small', colour: mix(wax.deep, INK, 0.42) }], lit })
     if (name !== null) {
       const quiet = flow.delivered === 0, colour = name.inside ? INK : quiet || !flow.on ? '#b893a4' : mix(wax.light, wax.main, 0.3)

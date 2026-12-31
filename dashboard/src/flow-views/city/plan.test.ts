@@ -5,6 +5,12 @@ import { checkTargets } from '../kit/targets.test-fixture'
 import { depotFor, districtOf } from './plan'
 
 describe('the city', () => {
+  it('measures by what could be read when no flow was read in full', () => {
+    const flows = [flow('much', 0, [['a', 900], ['b', null]]), flow('little', 1, [['a', 9]])]
+    const facts = scene([keeper('a'), keeper('b')], flows.map(f => ({ ...f, delivered: null })))
+    expect(districtOf(facts, { width: 1600, height: 900 }).peak).toBe(900)
+  })
+
   it('uses the supplied source role, never the first member or a parsed address', () => {
     const individual = end('ada')
     const group = { ...individual, kind: 'group' as const }

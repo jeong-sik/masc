@@ -82,6 +82,35 @@ describe('a hall of any size', () => {
   })
 })
 
+describe('a day on which a flow was read in part', () => {
+  const full = Array.from({ length: 12 }, (_, i) => flow(`full${i}`, i, [[`k${i}`, 100]]))
+  const part = { ...flow('part', 12, [['k20', 900], ['k21', null]]), delivered: null }
+  const shown = plan(scene(Array.from({ length: 40 }, (_, i) => i < 3 ? working(`k${i}`) : keeper(`k${i}`)), [...full, part]))
+
+  it('hangs its moons beside each other', () => {
+    const hung = shown.moons.filter(({ as }) => as === 'vault').sort((a, b) => a.x - b.x)
+    expect(hung.map(({ flow: { id } }) => id)).toContain('part')
+    for (const [i, moon] of hung.entries()) {
+      const next = hung[i + 1]
+      if (next !== undefined) expect(next.x - moon.x, `${moon.flow.id} and ${next.flow.id}`).toBeGreaterThanOrEqual(moon.r + next.r)
+    }
+  })
+
+  it('lets no wax out of a moon narrower than the wax', () => {
+    const { moons, runs } = plan(scene([working('k0'), working('k20'), working('k21')], [...full.slice(0, 1), part]))
+    const radius = new Map(moons.map(({ flow: { id }, r }) => [id, r])), falling = runs.filter(({ far }) => !far)
+    expect(falling.map((run) => run.flow)).toContain('part')
+    for (const run of falling) expect(run.w, run.id).toBeLessThan(2 * (radius.get(run.flow) ?? 0))
+  })
+
+  it('says that the count is not known above the name in the moon', () => {
+    const moon = shown.moons.find(({ flow: { id } }) => id === 'part')
+    if (moon?.name?.inside !== true) throw new Error('expected the name in the moon')
+    expect(moon.unknown).toBe(true)
+    expect(moon.countY).toBeLessThan(moon.name.top)
+  })
+})
+
 describe('a Keeper', () => {
   const alone = (more: Partial<SceneKeeper>) => scene([keeper('one', more), ...Array.from({ length: 30 }, (_, i) => working(`k${i}`, 3))], [])
   it('is drawn again when it stops', () => {

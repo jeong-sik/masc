@@ -117,6 +117,8 @@ let () =
             test_the_program_gets_the_filter_and_the_whole_result
         ; test_case "a text the caller holds is filtered" `Quick
             test_a_text_the_caller_holds_is_filtered
+        ; test_case "a running filter leaves no file directly below .masc" `Quick
+            test_a_running_filter_leaves_no_file_directly_below_masc
         ; test_case "a refusal and a fault are told apart" `Quick
             test_a_refusal_and_a_fault_are_told_apart
         ] )

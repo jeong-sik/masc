@@ -71,7 +71,7 @@ export function messageOf(
 ): string {
   return [
     `Design Studio의 ${design}/${draft}에서 출발해 새 시안을 만들어 주세요.`,
-    critic === null ? '' : `고치기 전에 한 번, 고친 뒤에 한 번 ${critic}에게 시안을 보여 주고 의견을 들어 주세요. ${critic} Keeper는 이 디자인에 이미 들어와 있습니다.`,
+    critic === null ? '' : `고치기 전에 한 번, 고친 뒤에 한 번 ${critic}에게 시안을 보여 주고 의견을 들어 주세요. ${critic} Keeper는 이 디자인에 이미 들어와 있습니다. 의견이 오지 않으면 의견 없이 고치고, 그렇게 했다고 알려 주세요.`,
     '원본과 수정안을 보드에 함께 올려 제가 고르게 해 주세요. 내보내거나 프로젝트 코드를 바꾸지 마세요.',
     ...pins.map(pin => {
       const context = pinContext(pin)
@@ -101,6 +101,10 @@ export function RevisionRequest({ board, design, draft, reference }: {
     const recipient = reachable.find(one => one.name === state.recipient)
     const critics = recipient !== undefined && roster.kind === 'value' ? guestsFor(roster.data.rows, [recipient.name]) : []
     const critic = critics.find(({ name, paused }) => name === state.critic && !paused)?.name ?? null
+    /** Chosen, and since then paused or gone. */
+    const missed = critic === null && recipient !== undefined && roster.kind === 'value' ? state.critic : null
+    /** Comes in with the request, to look at the draft, and stays. */
+    const guest = critic !== null && critic !== owner && !readers.includes(critic) ? critic : null
     const words = board.pins.of(design.design).filter(one => one.draft === draft)
     const pins = words.flatMap(({ way }) => way.kind === 'kept' ? [way.pin] : [])
     const selected = pins.filter(pin => isTicked(state, pin))
@@ -109,9 +113,8 @@ export function RevisionRequest({ board, design, draft, reference }: {
     const submitRevision = () => {
       if (!ready) return
       const message = messageOf(design.design, draft, selected, state.text, include, critic)
-      const isGuest = critic !== null && critic !== owner && !readers.includes(critic)
       void send(request, state, recipient.name, message, include?.image?.file,
-        isGuest ? () => admit(board, design.design, critic, true) : undefined)
+        guest === null ? undefined : () => admit(board, design.design, guest, true))
     }
     return html`
       <div className="db-revision-who">
@@ -149,6 +152,10 @@ export function RevisionRequest({ board, design, draft, reference }: {
             </select>
           </label>`}
       </div>
+      ${missed !== null && html`
+        <p role="alert">${missed}에게는 지금 의견을 부탁할 수 없습니다. 다른 Keeper를 고르거나 의견 없이 보내 주세요.</p>`}
+      ${guest !== null && html`
+        <p className="db-quiet" role="status">보내면 ${guest}도 이 디자인을 고칠 수 있습니다. 빼는 곳은 내력의 「고칠 수 있는 Keeper」입니다.</p>`}
       ${pins.map(pin => html`
         <label key=${pin.id}>
           <input type="checkbox" checked=${isTicked(state, pin)}

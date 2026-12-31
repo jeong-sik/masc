@@ -4,6 +4,7 @@ import { devices } from 'playwright'
 import { designQuestionLink } from '../src/routes/paths.ts'
 import { aDraft, aRound, designStudio, sha256 } from '../src/test-support/design-worker.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
+import { keeperChats } from '../src/test-support/keeper-chats.ts'
 import { FACETS } from '../src/workspaces/design-board/design-answers.ts'
 import { resizeDashboard } from './theme-inspection.mjs'
 
@@ -82,6 +83,14 @@ function fullyVisible(element) {
     .every(([at, down]) => element.contains(document.elementFromPoint(at, down)))
 }
 const inSight = target => target.evaluate(fullyVisible)
+
+/** The place of a pin is on the pages, also after something opened below them. The browser first makes them smaller, and
+ *  scrolls in the same frame. The corner of a pin lets the pointer through, so this compares boxes. */
+const onStage = pin => pin.evaluate(async pin => {
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  const { top, bottom } = pin.getBoundingClientRect(), stage = pin.closest('.db-stage').getBoundingClientRect()
+  return top >= stage.top && bottom <= stage.bottom
+})
 
 /** A panel takes nothing while it comes up, and neither do the ready words in it. */
 const settled = panel => panel.evaluate(async element => {
@@ -183,6 +192,12 @@ export async function checkDesignQuestion({ page, origin, size, capture, sheets 
     if (answer === undefined) return route.fallback()
     return route.fulfill({ status: answer.status, json: await answer.json() })
   })
+  // A word that is opened asks what became of its message. On a question it leaves with the answer, so there is none.
+  const chats = keeperChats()
+  await page.route(url => url.origin === origin && url.pathname.startsWith(`/api/v1/keepers/${owner}/chat/operations/`), async route => {
+    const answer = chats.fetch(route.request().url())
+    return route.fulfill({ status: answer.status, json: await answer.json() })
+  })
 
   const board = page.locator('.db-room')
   const named = name => board.getByRole('button', { name, exact: true })
@@ -223,16 +238,34 @@ export async function checkDesignQuestion({ page, origin, size, capture, sheets 
     await bigger.waitFor()
     await settled(board.locator('.db-pin-editor'))
     for (const target of [bigger, board.locator('.db-clip').first()]) assert(await inSight(target), 'The words about a place and the answers must be in the window together')
-    // The corner of a pin lets the pointer through to the page.
-    const pin = await board.locator('.db-pin[data-in-hand]').boundingBox(), stage = await board.locator('.db-stage').boundingBox()
-    assert(pin.y >= stage.y && pin.y + pin.height <= stage.y + stage.height, 'The place that was pressed must stay in view')
+    const pin = board.locator('.db-pin[data-in-hand]')
+    assert(await onStage(pin), 'The place that was pressed must stay in view')
     await keep('place')
     await press(named('요소 속성'))
     await board.getByRole('region', { name: '요소 속성' }).waitFor()
     await keep('properties')
+    assert(await onStage(pin), 'What the numbers are of must stay in view')
     await press(named('요소 속성'))
     await press(named('그만두기'))
     await bigger.waitFor({ state: 'detached' })
+
+    // A word at the lower end of the view is not lost under what opens about it.
+    const lower = { x: 40 * lies.scale, y: 500 * lies.scale }
+    await (size === 'phone' ? drawn.tap({ position: lower }) : drawn.click({ position: lower }))
+    await bigger.waitFor()
+    await settled(board.locator('.db-pin-editor'))
+    await press(bigger)
+    const left = named('남긴 말: 더 크게')
+    await left.evaluate(pin => {
+      const stage = pin.closest('.db-stage')
+      stage.scrollTop += pin.getBoundingClientRect().bottom + 8 - stage.getBoundingClientRect().bottom
+    })
+    await press(left)
+    await named('요소 속성').waitFor()
+    await keep('left')
+    assert(await onStage(left), 'The word that is open must stay in view')
+    await press(named('빼기'))
+    await left.waitFor({ state: 'detached' })
     await press(named('쓰는 법'))
     const help = board.getByRole('region', { name: '쓰는 법', exact: true })
     assert(await inSight(help.getByRole('listitem').last()), 'What to do on this screen must be in the window')

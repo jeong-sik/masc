@@ -103,6 +103,8 @@
 .db-pin[aria-expanded="true"] {
   color: #ffffff;
   background: var(--db-metal);
+  /* The clip lies over the end of the view. */
+  scroll-margin-block: 64px 100px;
 }
 
 /* A word that was left on the draft before. It is not on this one, so only its outline is here. */

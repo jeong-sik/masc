@@ -67,3 +67,53 @@ val to_body : t -> string
 val kind_word : Agent_observation.annotation_kind -> string option
 (** The grammar's word for a kind, and [None] for the plain comment, which
     the grammar spells by leaving the word out. *)
+
+val known_markers : markers list
+(** Comment syntaxes accepted when scanning source lines without an explicit
+    language marker: [//], [#], [--], [(* ... *)], [<!-- ... -->], and
+    [/* ... */]. *)
+
+val parse_body : string -> t option
+(** Parse a comment body produced by {!to_body} (or written with the explicit
+    [comment] kind word). Returns [None] for any text outside the exact
+    grammar, including unknown kind words, invalid author characters, blank
+    text, or line-breaking control characters. *)
+
+val parse_line : ?markers:markers -> string -> t option
+(** Parse one source line as a memo comment. Leading and trailing horizontal
+    whitespace and a trailing CR are stripped; multi-line inputs return [None].
+    When [markers] is omitted, every syntax in {!known_markers} is tried.
+    Block comments whose body fails {!breaks_comment} are rejected. *)
+
+type located =
+  { line : int  (** 1-based line number in the scanned text. *)
+  ; memo : t
+  }
+
+type scan_result =
+  { entries : located list  (** Matched memos in ascending line order. *)
+  ; truncated : bool
+      (** [true] when scanning stopped early because [max_bytes],
+          [max_lines], or [max_entries] was reached before the end of input. *)
+  }
+
+val default_scan_max_bytes : int
+(** Default byte cap for {!scan_content} (256 KiB). *)
+
+val default_scan_max_lines : int
+(** Default line cap for {!scan_content} (10,000 lines). *)
+
+val default_scan_max_entries : int
+(** Default memo count cap for {!scan_content} (200 entries). *)
+
+val scan_content
+  :  ?markers:markers
+  -> ?max_bytes:int
+  -> ?max_lines:int
+  -> ?max_entries:int
+  -> string
+  -> scan_result
+(** Bounded line-by-line scan of file content using {!parse_line}. Never splits
+    past [max_bytes], never parses a trailing partial line cut off by
+    [max_bytes], and sets [truncated = true] whenever any cap cuts off
+    remaining input or memos. *)

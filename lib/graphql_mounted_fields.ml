@@ -256,6 +256,27 @@ let web_push_query_fields, web_push_mutation_fields =
     ~start_mutation:(fun ctx ~field ->
       Result.map authorized (Graphql_field_permissions.start_mutation ctx ~field))
 
+let global_search_query_fields =
+  Graphql_global_search.make_fields ~authorize:(fun ctx ~parent ~field ->
+    Result.map
+      (fun (live : Graphql_request_context.live_ctx) ->
+        { Global_search.base_path = live.workspace_config.base_path
+        ; is_human_member = Auth_gate.is_human_member live.caller
+        ; board_reader = live.sources.board_reader
+        ; reads_keeper = live.sources.reads_keeper
+        ; load_tasks =
+            (fun () ->
+              Result.map
+                (fun (mt : Graphql_goal_ledgers.memoized_tasks) -> mt.mt_tasks)
+                (Graphql_request_context.load_tasks_memoized live))
+        ; load_goals =
+            (fun () ->
+              Result.map
+                (fun (mg : Graphql_request_context.memoized_goals) -> mg.mg_goals)
+                (Graphql_request_context.load_goals_memoized live))
+        })
+      (Graphql_field_permissions.authorize_entry ctx ~parent ~field))
+
 (* What a Board field asks after its permission row: that the caller is an
    active workspace member. *)
 let board_access (live : Graphql_request_context.live_ctx) =

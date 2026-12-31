@@ -74,27 +74,27 @@ let every_source_reaches_its_own_worker () =
       List.iter (fun backend -> check bool (B.Backend.to_wire backend ^ " is observed on its own worker") true
         (Result.is_ok (Browser_addon_host.snapshot host ~backend))) B.Backend.all)
 
-(* ego lite has the operator's sign-ins, so it is chosen while it has a
-   connection. Whatever becomes of one browser stays with it. *)
-let mascs_own_browser_stands_in_for_ego () =
-  run_with [one Masc [own];one Ego [ego]]
+(* masc's own browser is chosen while it has a connection. Whatever becomes of
+   one browser stays with it. *)
+let ego_stands_in_for_mascs_own_browser () =
+  run_with [one Ego [ego];one Masc [own]]
     (fun ~config:_ ~host ~issue ~attached ->
-      let own_worker=List.nth attached 0 and ego_worker=List.nth attached 1 in
+      let ego_worker=List.nth attached 0 and own_worker=List.nth attached 1 in
       let unnamed name intended client=
         reaches_instance name attached intended (live client) B.Tabs_list
           (fun () -> Browser_addon_host.issue host ~preference:Browser_selection.Automatic B.Tabs_list) in
-      unnamed "ego lite is chosen while it has a connection" ego_worker ego;
-      own_worker.F.set_snapshot F.Snapshot_unavailable;
-      unnamed "ego lite serves while masc's own browser cannot be read" ego_worker ego;
-      own_worker.F.set_snapshot (F.Snapshot_clients [own]);
-      ego_worker.F.set_snapshot (F.Snapshot_clients []);
-      unnamed "masc's own browser is chosen when ego lite has no connection" own_worker own;
+      unnamed "masc's own browser is chosen while it has a connection" own_worker own;
       ego_worker.F.set_snapshot F.Snapshot_unavailable;
+      unnamed "masc's own browser serves while ego lite cannot be read" own_worker own;
+      ego_worker.F.set_snapshot (F.Snapshot_clients [ego]);
+      own_worker.F.set_snapshot (F.Snapshot_clients []);
+      unnamed "ego lite is chosen when masc's own browser has no connection" ego_worker ego;
+      own_worker.F.set_snapshot F.Snapshot_unavailable;
       (* The other worker is still live. Its inventory cannot establish
          that the connection on the unread worker has gone away. *)
       let before = ledger attached in
       (match Browser_addon_view.read host
-          (`Assoc ["lane", `String "live"; "clientId", `String (B.client_id_to_string ego.client_id)]) with
+          (`Assoc ["lane", `String "live"; "clientId", `String (B.client_id_to_string own.client_id)]) with
        | Tool_result.Failed failure as result ->
          check bool "the exact route is unconfirmed before dispatch" true
            (failure.class_ = Tool_result.Dependency_unavailable
@@ -103,7 +103,7 @@ let mascs_own_browser_stands_in_for_ego () =
          let open Yojson.Safe.Util in
          check bool "a partial snapshot cannot retire this client" true
            (member "inventoryComplete" data = `Bool false
-            && member "clientId" data = `String (B.client_id_to_string ego.client_id)
+            && member "clientId" data = `String (B.client_id_to_string own.client_id)
             && Result.is_error (Browser_addon_wire.selection_error_of_json data))
        | Completed _ | Deferred _ -> fail "a missing observation must not authorize a command");
       let observed = ref None in
@@ -114,12 +114,12 @@ let mascs_own_browser_stands_in_for_ego () =
       refuses_before_dispatch "the caller receives an unconfirmed connection" attached
         Tool_result.Dependency_unavailable (fun () ->
           Browser_addon_host.issue ~selection_message host
-            ~preference:(Browser_selection.Exact (live ego)) B.Tabs_list);
+            ~preference:(Browser_selection.Exact (live own)) B.Tabs_list);
       check bool "the caller can distinguish the requested client from a disconnect" true
-        (!observed = Some (Browser_addon_host.Unconfirmed_client ego.client_id));
+        (!observed = Some (Browser_addon_host.Unconfirmed_client own.client_id));
       check bool "no command reached either service" true (ledger attached = before);
-      unnamed "masc's own browser is chosen when ego lite cannot be read" own_worker own;
-      reaches "and is reached by its name" ~issue (live own) B.Backend.Masc)
+      unnamed "ego lite is chosen when masc's own browser cannot be read" ego_worker ego;
+      reaches "and is reached by its name" ~issue (live ego) B.Backend.Ego)
 
 let a_user_owned_refusal_routes_its_reclaim () =
   run_with [one Ego []]
@@ -864,7 +864,7 @@ let a_space_that_cannot_be_confirmed_is_not_kept () =
    is refused before any worker. *)
 let () = run "browser backend routes" ["one worker per source",[
   test_case "every source reaches its own worker" `Slow every_source_reaches_its_own_worker;
-  test_case "masc's own browser stands in for ego lite" `Slow mascs_own_browser_stands_in_for_ego;
+  test_case "ego lite stands in for masc's own browser" `Slow ego_stands_in_for_mascs_own_browser;
   test_case "a stale client requires fresh discovery" `Slow a_stale_client_requires_fresh_discovery;
   test_case "a user-owned refusal routes its reclaim" `Slow a_user_owned_refusal_routes_its_reclaim;
   test_case "independent Ego Spaces route exact clients and reject duplicate controllers" `Slow independent_ego_spaces_route_exact_clients;

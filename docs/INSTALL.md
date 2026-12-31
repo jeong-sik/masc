@@ -680,8 +680,8 @@ below; run it after setup, once a Keeper needs the tool.
   already running needs a restart, and the command says so.
 
 - **masc's own browser.** `masc browser-lane-setup --mode masc` connects a Chromium
-  that MASC starts itself, for a machine without ego lite or for when ego lite does
-  not answer. Its program, `masc-browser`, is installed beside masc and needs
+  that MASC starts itself. Where both are connected, a Keeper uses this one first and
+  ego lite when it has no connection. Its program, `masc-browser`, is installed beside masc and needs
   Node.js 22.18 or newer and Google Chrome or Chromium. The command writes
   `[browser.live.masc]` with a Space of its own, so nothing else is to be declared.
   The browser has its own profile. Sign in to a site once with
@@ -691,8 +691,8 @@ below; run it after setup, once a Keeper needs the tool.
   says `HeadlessChrome`. A site whose terms forbid automation can restrict
   the account. A profile is open in one browser at a time: while
   the Keepers' browser runs, close it with `masc-browser quit` first. The next
-  browser command starts it again with its pages. A Keeper is given ego lite while
-  that has a connection, and this browser otherwise. A window that a Keeper works in
+  browser command starts it again with its pages. It does not start while the sign-in
+  window is open, so sign in while the Keepers need no browser. A window that a Keeper works in
   has an orange border, and the Keeper's name at its tab. The browser goes on when the
   MASC server ends. An installed update reaches it at the next browser command, once
   no script runs in it and no person has one of its windows. A page that a Keeper

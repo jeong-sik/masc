@@ -59,11 +59,11 @@ let of_preferred_browser clients =
     | _ :: _ as theirs -> Some theirs) Lane.Backend.all
   |> Option.value ~default:[]
 let enabled = function Lane.Enabled -> true | Lane.Disabled | Lane.Unobserved -> false
-(* The browsers take turns, ego lite first: it has the operator's own sign-ins.
-   The turn passes on only from a browser that has no ready connection and
-   none that may be on its way. Every Space that a Keeper opens or ends leaves
-   an installation that is not settled for a moment, and the other Keepers
-   would be sent to a browser without those sign-ins meanwhile. *)
+(* The browsers take turns, masc's own first. The turn passes on only from a
+   browser that has no ready connection and none that may be on its way. Every
+   Space that a Keeper opens or ends leaves an installation that is not settled
+   for a moment, and the other Keepers would be sent to a browser with other
+   sign-ins and other tabs meanwhile. *)
 let turn ~doubts clients =
   let rec from = function
     | [] -> (match doubts with [] -> Nobody | _ :: _ -> Unsettled)

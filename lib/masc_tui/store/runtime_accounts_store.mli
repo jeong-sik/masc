@@ -70,6 +70,15 @@ val is_current_setup_login_attempt : attempt:int -> Runtime_state.t -> bool
 val active_setup_login_id : Runtime_state.t -> string option
 (** The [login_id] of the latest receipt while that login still runs. *)
 
+val detach_setup_login : Runtime_state.t -> Runtime_state.t
+(** Mark an active Host CLI login's stream as lost when its epoch ends and
+    clear in-flight input/cancel flags so the operator can poll or cancel in
+    the new epoch. *)
+
+val forget_setup_login : Runtime_state.t -> Runtime_state.t
+(** Drop the Host CLI login with its address, code and output. The number of
+    the last start stays, so a reply to it is still told from the next one's. *)
+
 val account_usability : Runtime_state.t -> Wire_account_usage.account_usage -> account_usability
 (** Whether the server's standing holds the account back; for one it does
     not, the account's kind from its reported windows and how it signs in.

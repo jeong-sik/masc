@@ -577,8 +577,12 @@ let finish_turn_ok ~keeper_id ~message (answer : Wire_personal_keepers.turn_answ
   in
   let requested_conversation_id =
     match answer.recording with
-    | Wire_personal_keepers.Turn_recorded _ -> None
-    | Wire_personal_keepers.Turn_ephemeral -> t.requested_conversation_id
+    | Wire_personal_keepers.Turn_recorded _
+      when Option.equal String.equal (selected_keeper_id t) (Some keeper_id) ->
+        None
+    | Wire_personal_keepers.Turn_recorded _
+    | Wire_personal_keepers.Turn_ephemeral ->
+        t.requested_conversation_id
   in
   {
     t with

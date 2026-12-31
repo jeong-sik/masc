@@ -35,7 +35,7 @@ let verification_evidence_matches_active (m : Model.t) verification_id =
       | Nav.Skill_inspector _
       | Nav.Exact_run_inspector _ | Nav.File_inspector _ )
   | None ->
-      true
+      false
 
 let on_work f (m : Model.t) = { m with work = f m.work }
 

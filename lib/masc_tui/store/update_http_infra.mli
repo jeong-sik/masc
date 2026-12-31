@@ -90,6 +90,8 @@ val workspace_files :
 val workspace_search :
   now:Clock.Mono.t ->
   scope:Wire_infra.workspace_scope ->
+  query:string ->
+  generation:int ->
   (Wire_infra.workspace_search_result, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list

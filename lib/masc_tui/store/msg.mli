@@ -691,6 +691,8 @@ type http_reply =
     }
   | Reply_workspace_search of {
       scope : Wire_infra.workspace_scope;
+      query : string;
+      generation : int;
       result : (Wire_infra.workspace_search_result, http_error) result;
     }
   | Reply_workspace_file of {

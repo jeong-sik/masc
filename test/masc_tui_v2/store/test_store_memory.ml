@@ -1263,5 +1263,191 @@ let suites =
                 (Rbac.Denied Rbac.Human_credential_required)
                 (Rbac_policy.decide_get Rbac.service_worker keeper_diff);
               check_batch "service worker" Rbac.service_worker 2)
+      ; Alcotest.test_case
+            "epoch advance settles Turn_loading memory reading, clears pending memory acts, and re-fetches image inspector"
+            `Quick
+            (fun () ->
+              let admin_whoami : Wire_common.auth_whoami =
+                match Rbac.admin_session with
+                | Rbac.Signed_in { principal; role; binding; _ } ->
+                    { principal; role; binding }
+                | Rbac.Probing_health | Rbac.Probing_identity _
+                | Rbac.Signed_out _ | Rbac.Auth_unavailable _ ->
+                    Alcotest.fail "admin_session must be Signed_in"
+              in
+              let complete_handshake ~now (m : Model.t) =
+                let m1, _ =
+                  Update.step ~now m
+                    (Msg.Server_health_result
+                       { epoch = m.epoch; result = Ok (sample_health ()) })
+                in
+                Update.step ~now m1
+                  (Msg.Http_reply
+                     {
+                       epoch = m1.epoch;
+                       reply = Msg.Reply_auth_whoami (Ok admin_whoami);
+                     })
+              in
+              let m_base =
+                Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ()
+                |> complete_handshake ~now:t0 |> fst
+              in
+              let fact : Wire_keeper_memory.keeper_ordinary_fact =
+                {
+                  memory_id = "f-loading";
+                  claim = "Fact awaiting turn transcript";
+                  category = Wire_keeper_memory.Cat_fact;
+                  origin = Wire_keeper_memory.Origin_authored;
+                  basis = Wire_keeper_memory.Basis_observed;
+                  first_seen_unix = 1795251000.0;
+                  last_seen_unix = 1795252000.0;
+                  merged_from = [];
+                  events =
+                    {
+                      retrieval = Wire_keeper_memory.Never_retrieved;
+                      search_turns = [];
+                      retracted_count = 0;
+                      revised_from = [];
+                    };
+                }
+              in
+              let turn : Memory_turns.t =
+                {
+                  turn_ref = "tr-1";
+                  number = 1;
+                  at_unix = 1795252000.0;
+                  included = true;
+                  searches = 0;
+                }
+              in
+              let reading =
+                Knowledge_state.Reading_ordinary_fact
+                  {
+                    keeper = "alpha";
+                    revision = 3;
+                    fact;
+                    turns = [ turn ];
+                    turn_index = 0;
+                    transcript = Knowledge_state.Turn_loading;
+                  }
+              in
+              let img : Wire_chat_history.retained_image =
+                {
+                  media_path = "/api/v1/attachments/img-epoch-1";
+                  caption = None;
+                  mime_type = Some "image/png";
+                  attachment_id = Some "img-epoch-1";
+                  width = Some 64;
+                  height = Some 64;
+                  bytes = Some 128;
+                  filename = Some "shot.png";
+                  kind = Wire_attachment.Kind_image;
+                }
+              in
+              let knowledge =
+                m_base.knowledge
+                |> Knowledge_memory_store.open_memory_reading reading
+                |> fun k ->
+                {
+                  k with
+                  pending_memory_acts =
+                    Knowledge_state.String_map.singleton "alpha" 42;
+                }
+              in
+              let m_e1 =
+                Image_inspector_model.open_image_inspector
+                  ~read:(Cmd.read_of_inspector_image ~epoch:m_base.epoch ~now:t0)
+                  ~images:[ img ]
+                  {
+                    m_base with
+                    knowledge;
+                    nav =
+                      {
+                        m_base.nav with
+                        overlay = Some (Nav.System_gate Nav.Media_viewer);
+                      };
+                  }
+              in
+              let e1 = m_e1.epoch in
+              Alcotest.(check bool) "E1 image_inspector starts Loading" true
+                (match m_e1.image_inspector with
+                | Some st -> Observed.is_loading st.fetched
+                | None -> false);
+              let m_probe, _ =
+                Update.step ~now:t1 m_e1 (Msg.Server_start_result (Ok ()))
+              in
+              Alcotest.(check bool) "epoch advanced E1 -> E2" false
+                (Epoch.equal e1 m_probe.epoch);
+              Alcotest.(check bool) "memory_reading leaves Turn_loading on epoch advance" true
+                (match m_probe.knowledge.memory_reading with
+                | Some (Knowledge_state.Reading_ordinary_fact { transcript = Knowledge_state.Turn_failed _; _ }) ->
+                    true
+                | _ -> false);
+              Alcotest.(check bool) "pending_memory_acts cleared on epoch advance" true
+                (Knowledge_state.String_map.is_empty m_probe.knowledge.pending_memory_acts);
+              Alcotest.(check bool) "image_inspector.fetched resets from Loading to Unreported" true
+                (match m_probe.image_inspector with
+                | Some { fetched = Observed.Unreported; _ } -> true
+                | _ -> false);
+              let m_e2, cmds_e2 = complete_handshake ~now:t2 m_probe in
+              Alcotest.(check bool) "fresh E2 Fetch_inspector_image emitted after same-identity reconnect"
+                true
+                (List.exists
+                   (function
+                     | Cmd.Fetch_inspector_image { epoch; url; format_png = true } ->
+                         Epoch.equal epoch m_e2.epoch
+                         && String.equal url img.media_path
+                     | _ -> false)
+                   cmds_e2);
+              Alcotest.(check bool) "image_inspector reserves fresh E2 Loading read" true
+                (match m_e2.image_inspector with
+                | Some { fetched = Observed.Loading read; _ } ->
+                    Epoch.equal read.epoch m_e2.epoch
+                | _ -> false);
+              Alcotest.(check bool) "memory_reading remains settled out of Turn_loading after E2 reconnect"
+                true
+                (match m_e2.knowledge.memory_reading with
+                | Some (Knowledge_state.Reading_ordinary_fact { transcript = Knowledge_state.Turn_failed _; _ }) ->
+                    true
+                | _ -> false);
+              let has_inspector_image_fetch cmds =
+                List.exists
+                  (function Cmd.Fetch_inspector_image _ -> true | _ -> false)
+                  cmds
+              in
+              let m_img_ok, _ =
+                Update.step ~now:t2 m_e2
+                  (Msg.Inspector_image_fetched
+                     {
+                       epoch = m_e2.epoch;
+                       url = img.media_path;
+                       result = Ok ("png", Some (64, 64), Some (Error "synthetic"));
+                     })
+              in
+              Alcotest.(check bool) "loaded image does not re-fetch on fetches_for_current_view"
+                false
+                (has_inspector_image_fetch
+                   (View_fetches.fetches_for_current_view ~force:false m_img_ok));
+              Alcotest.(check bool) "loaded image does not re-fetch on bootstrap_fetches"
+                false
+                (has_inspector_image_fetch
+                   (View_fetches.bootstrap_fetches m_img_ok));
+              let m_img_err, _ =
+                Update.step ~now:t2 m_e2
+                  (Msg.Inspector_image_fetched
+                     {
+                       epoch = m_e2.epoch;
+                       url = img.media_path;
+                       result = Error "image route failed";
+                     })
+              in
+              Alcotest.(check bool) "failed image does not re-fetch on fetches_for_current_view"
+                false
+                (has_inspector_image_fetch
+                   (View_fetches.fetches_for_current_view ~force:false m_img_err));
+              Alcotest.(check bool) "failed image does not re-fetch on bootstrap_fetches"
+                false
+                (has_inspector_image_fetch
+                   (View_fetches.bootstrap_fetches m_img_err)))
       ] )
   ]

@@ -1396,7 +1396,7 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
       ("Get_tools_catalog", Cmd.Get_tools_catalog { keeper = None });
       ("Get_sandboxes", Cmd.Get_sandboxes);
       ( "Get_workspace_search"
-      , Cmd.Get_workspace_search { scope = ws_scope; query = "timeout" } );
+      , Cmd.Get_workspace_search { scope = ws_scope; query = "timeout"; generation = 1 } );
       ("Get_workspace_files", Cmd.Get_workspace_files { scope = ws_scope });
       ( "Get_workspace_file"
       , Cmd.Get_workspace_file { scope = ws_scope; path = "dune" } );

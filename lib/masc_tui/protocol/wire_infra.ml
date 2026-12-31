@@ -1793,11 +1793,7 @@ let decode_workspace_search json =
     | Ok (Some s) -> s
     | Ok None | Error _ -> "."
   in
-  let query =
-    match optional_string_field body "query" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
-  in
+  let* query = required_string_field body "query" in
   let* items = required_list_field body "matches" in
   let* matches = decode_list "matches" decode_workspace_search_match items in
   let truncated =

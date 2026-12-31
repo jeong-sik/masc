@@ -166,6 +166,7 @@ type get_request =
   | Get_workspace_search of {
       scope : Wire_infra.workspace_scope;
       query : string;
+      generation : int;  (** {!Infra_store.t.search_generation}. *)
     }
   | Get_workspace_file of {
       scope : Wire_infra.workspace_scope;

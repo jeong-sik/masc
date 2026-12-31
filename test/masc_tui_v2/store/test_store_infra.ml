@@ -1,4 +1,5 @@
 open Masc_tui_core
+open Masc_tui_keymap
 open Masc_tui_protocol
 open Masc_tui_store
 open Test_store_fixture
@@ -1232,5 +1233,403 @@ let suites =
                 s_on.Infra_store.log_keeper_filter;
               Alcotest.(check (list int))
                 "visible_logs reflects synced @bob filter" [ 3 ] (seqs s_on))
+      ; Alcotest.test_case
+            "workspace_search ignores stale query replies and errors"
+            `Quick
+            (fun () ->
+              let base =
+                Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ()
+              in
+              let m0 =
+                {
+                  base with
+                  nav = { base.nav with workspace = Nav.Infra; pane_index = 0 };
+                  infra =
+                    base.infra
+                    |> Infra_store.set_tab Nav.Infra_code
+                    |> Infra_store.set_code_scope Wire_infra.Ws_project;
+                }
+              in
+              let submit_search ~now query (m : Model.t) =
+                let m_open, _ =
+                  Nav_forms.open_inline_modal m Nav.Code_search_form
+                in
+                let m_filled =
+                  match m_open.inline_modal with
+                  | None -> Alcotest.fail "Code_search_form modal missing"
+                  | Some md ->
+                      let fields =
+                        List.map
+                          (fun (f : Model.modal_form_field) ->
+                            if String.equal f.key "query" then { f with value = query }
+                            else f)
+                          md.fields
+                      in
+                      { m_open with inline_modal = Some { md with fields } }
+                in
+                Update.step ~now m_filled (Msg.Key_event (key Keymap.Input.Enter))
+              in
+              let m_foo, cmds_foo = submit_search ~now:t0 "foo" m0 in
+              Alcotest.(check (option string)) "submitting foo records active_search_query"
+                (Some "foo") m_foo.infra.code.active_search_query;
+              Alcotest.(check bool) "submitting foo emits Get_workspace_search" true
+                (List.exists
+                   (function
+                     | Cmd.Http_get
+                         {
+                           req =
+                             Cmd.Get_workspace_search
+                               { scope = Wire_infra.Ws_project; query = "foo"; generation = 1 };
+                           _;
+                         } ->
+                         true
+                     | _ -> false)
+                   cmds_foo);
+              let m_bar, cmds_bar = submit_search ~now:t1 "bar" m_foo in
+              Alcotest.(check (option string)) "submitting bar updates active_search_query"
+                (Some "bar") m_bar.infra.code.active_search_query;
+              Alcotest.(check bool) "submitting bar emits Get_workspace_search" true
+                (List.exists
+                   (function
+                     | Cmd.Http_get
+                         {
+                           req =
+                             Cmd.Get_workspace_search
+                               { scope = Wire_infra.Ws_project; query = "bar"; generation = 2 };
+                           _;
+                         } ->
+                         true
+                     | _ -> false)
+                   cmds_bar);
+              let mk_res query : Wire_infra.workspace_search_result =
+                {
+                  root = ".";
+                  query;
+                  truncated = false;
+                  matches =
+                    [
+                      { path = "lib/a.ml"; line = 10; text = query ^ " 1" };
+                      { path = "lib/b.ml"; line = 20; text = query ^ " 2" };
+                    ];
+                }
+              in
+              let err_500 =
+                Msg.Http_error { status = 500; body = "search failed"; api_error = None }
+              in
+              (* Stale foo Error arriving while bar is STILL in flight leaves bar Loading
+                 and preserves active_search_query = Some "bar" so bar's Ok still lands. *)
+              let m_foo_err_during_bar, _ =
+                Update.step ~now:t1 { m_bar with toast = None }
+                  (Msg.Http_reply
+                     {
+                       epoch = m_bar.epoch;
+                       reply =
+                         Msg.Reply_workspace_search
+                           { scope = Wire_infra.Ws_project; query = "foo"; generation = 1; result = Error err_500 };
+                     })
+              in
+              Alcotest.(check (option string))
+                "stale foo Error during in-flight bar keeps active_search_query = Some bar"
+                (Some "bar") m_foo_err_during_bar.infra.code.active_search_query;
+              Alcotest.(check bool)
+                "stale foo Error during in-flight bar keeps search_result Loading" true
+                (Observed.is_loading m_foo_err_during_bar.infra.code.search_result);
+              Alcotest.(check bool)
+                "stale foo Error during in-flight bar emits no toast" true
+                (Option.is_none m_foo_err_during_bar.toast);
+              let m_bar_ok, _ =
+                Update.step ~now:t1 m_foo_err_during_bar
+                  (Msg.Http_reply
+                     {
+                       epoch = m_foo_err_during_bar.epoch;
+                       reply =
+                         Msg.Reply_workspace_search
+                           { scope = Wire_infra.Ws_project; query = "bar"; generation = 2; result = Ok (mk_res "bar") };
+                     })
+              in
+              let stored_query (m : Model.t) =
+                Option.map
+                  (fun (r : Wire_infra.workspace_search_result) -> r.query)
+                  (Infra_store.code_answer m.infra m.infra.code.search_result)
+              in
+              Alcotest.(check (option string)) "bar reply populates search_result"
+                (Some "bar") (stored_query m_bar_ok);
+              let m_user_moved =
+                {
+                  m_bar_ok with
+                  nav = { m_bar_ok.nav with pane_index = 0 };
+                  infra =
+                    {
+                      m_bar_ok.infra with
+                      code = { m_bar_ok.infra.code with search_selected_index = 1 };
+                    };
+                  toast = None;
+                }
+              in
+              let m_late_foo, _ =
+                Update.step ~now:t2 m_user_moved
+                  (Msg.Http_reply
+                     {
+                       epoch = m_user_moved.epoch;
+                       reply =
+                         Msg.Reply_workspace_search
+                           { scope = Wire_infra.Ws_project; query = "foo"; generation = 1; result = Ok (mk_res "foo") };
+                     })
+              in
+              Alcotest.(check (option string)) "late foo Ok leaves bar search_result intact"
+                (Some "bar") (stored_query m_late_foo);
+              Alcotest.(check int) "late foo Ok leaves search_selected_index untouched"
+                1 m_late_foo.infra.code.search_selected_index;
+              Alcotest.(check int) "late foo Ok leaves pane_index untouched"
+                0 m_late_foo.nav.pane_index;
+              let m_late_err, _ =
+                Update.step ~now:t2 m_user_moved
+                  (Msg.Http_reply
+                     {
+                       epoch = m_user_moved.epoch;
+                       reply =
+                         Msg.Reply_workspace_search
+                           { scope = Wire_infra.Ws_project; query = "foo"; generation = 1; result = Error err_500 };
+                     })
+              in
+              Alcotest.(check (option string)) "late foo Error leaves bar search_result intact"
+                (Some "bar") (stored_query m_late_err);
+              Alcotest.(check bool) "late foo Error does not mark bar search_result stale or failed"
+                true
+                (match m_late_err.infra.code.search_result with
+                | Observed.Value { freshness = Observed.Fresh; reading = Observed.Idle; _ } ->
+                    true
+                | _ -> false);
+              Alcotest.(check int) "late foo Error leaves pane_index untouched"
+                0 m_late_err.nav.pane_index;
+              Alcotest.(check bool) "late foo Error emits no error toast" true
+                (Option.is_none m_late_err.toast);
+              (* Matching Error for the active query settles Failed and clears active_search_query. *)
+              let m_bar_err, _ =
+                Update.step ~now:t2 m_bar
+                  (Msg.Http_reply
+                     {
+                       epoch = m_bar.epoch;
+                       reply =
+                         Msg.Reply_workspace_search
+                           { scope = Wire_infra.Ws_project; query = "bar"; generation = 2; result = Error err_500 };
+                     })
+              in
+              Alcotest.(check (option string)) "matching bar Error clears active_search_query"
+                None m_bar_err.infra.code.active_search_query;
+              Alcotest.(check bool) "matching bar Error settles search_result to Failed" true
+                (Observed.is_failed m_bar_err.infra.code.search_result);
+              (* Stale Workspace_mismatch still bumps epoch without dropping workspace guard recovery. *)
+              let ws_mismatch_err =
+                Msg.Workspace_mismatch
+                  {
+                    expected_instance = Some "inst-1";
+                    observed_instance = Some "inst-2";
+                    observed_workspace_sha256 = None;
+                    message = "instance changed";
+                  }
+              in
+              let m_stale_ws, _ =
+                Update.step ~now:t2 m_bar
+                  (Msg.Http_reply
+                     {
+                       epoch = m_bar.epoch;
+                       reply =
+                         Msg.Reply_workspace_search
+                           {
+                             scope = Wire_infra.Ws_project;
+                             query = "foo";
+                             generation = 1;
+                             result = Error ws_mismatch_err;
+                           };
+                     })
+              in
+              Alcotest.(check bool) "stale query Workspace_mismatch still bumps epoch" true
+                (not (Epoch.equal m_stale_ws.epoch m_bar.epoch));
+              (* Leaving search pane to file view clears active_search_query so
+                 a pending search reply cannot yank right_mode or pane_index. *)
+              let m_baz, _ = submit_search ~now:t2 "baz" m_user_moved in
+              let m_file_view =
+                {
+                  m_baz with
+                  nav = { m_baz.nav with pane_index = 0 };
+                  infra =
+                    Infra_store.set_code_right_mode Infra_store.Code_file
+                      m_baz.infra;
+                }
+              in
+              let m_late_baz, _ =
+                Update.step ~now:t2 m_file_view
+                  (Msg.Http_reply
+                     {
+                       epoch = m_file_view.epoch;
+                       reply =
+                         Msg.Reply_workspace_search
+                           { scope = Wire_infra.Ws_project; query = "baz"; generation = 3; result = Ok (mk_res "baz") };
+                     })
+              in
+              Alcotest.(check bool) "late baz Ok does not hijack right_mode after leaving search"
+                true
+                (Infra_store.equal_code_right_mode m_late_baz.infra.code.right_mode
+                   Infra_store.Code_file);
+              Alcotest.(check int) "late baz Ok does not hijack pane_index after leaving search"
+                0 m_late_baz.nav.pane_index;
+              (* The same words asked again are another search: only the reply to
+                 the last one counts, whatever the earlier one says. *)
+              let deliver ~generation result (m : Model.t) =
+                fst
+                  (Update.step ~now:t2 m
+                     (Msg.Http_reply
+                        {
+                          epoch = m.epoch;
+                          reply =
+                            Msg.Reply_workspace_search
+                              { scope = Wire_infra.Ws_project; query = "foo"; generation; result };
+                        }))
+              in
+              let found marker = { (mk_res "foo") with root = marker } in
+              let stored_root (m : Model.t) =
+                Option.map
+                  (fun (r : Wire_infra.workspace_search_result) -> r.root)
+                  (Infra_store.code_answer m.infra m.infra.code.search_result)
+              in
+              let m_foo_foo, _ = submit_search ~now:t1 "foo" m_foo in
+              let m_foo_bar_foo, _ = submit_search ~now:t1 "foo" m_bar in
+              List.iter
+                (fun (label, (m : Model.t)) ->
+                  let last = m.infra.search_generation in
+                  List.iter
+                    (fun (what, first) ->
+                      let waiting = deliver ~generation:1 first m in
+                      Alcotest.(check bool) (label ^ ": the first " ^ what ^ " leaves the last waiting")
+                        true
+                        (Observed.is_loading waiting.infra.code.search_result);
+                      Alcotest.(check (option string)) (label ^ ": the last answers after the first " ^ what)
+                        (Some "last")
+                        (stored_root (deliver ~generation:last (Ok (found "last")) waiting)))
+                    [ "Ok", Ok (found "first"); "Error", Error err_500 ])
+                [ "foo, foo", m_foo_foo; "foo, bar, foo", m_foo_bar_foo ];
+              (* A scope left and entered again starts its code state over. *)
+              let m_back =
+                {
+                  m_foo with
+                  infra =
+                    m_foo.infra
+                    |> Infra_store.set_code_scope (Wire_infra.Ws_repo "other")
+                    |> Infra_store.set_code_scope Wire_infra.Ws_project;
+                }
+              in
+              let m_back_foo, _ = submit_search ~now:t1 "foo" m_back in
+              Alcotest.(check bool) "a reply from before the scope changed is not the last one's" true
+                (Observed.is_loading
+                   (deliver ~generation:1 (Ok (found "first")) m_back_foo).infra.code.search_result);
+              let m_mismatch = deliver ~generation:1 (Ok (mk_res "bar")) m_foo in
+              Alcotest.(check bool) "an answer to another query ends the wait as a failure" true
+                (Observed.is_failed m_mismatch.infra.code.search_result
+                 && Option.is_none m_mismatch.infra.code.active_search_query))
+      ; Alcotest.test_case
+            "runtime_trace ignores stale replies after leaving Keeper_trace tab"
+            `Quick
+            (fun () ->
+              let base =
+                Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ()
+              in
+              let sample_trace keeper : Wire_infra.runtime_trace_snapshot =
+                {
+                  keeper;
+                  trace_id = "trace-" ^ keeper;
+                  turn_id = Some 1;
+                  health = "ok";
+                  stale_reason = None;
+                  manifest_returned_rows = 1;
+                  receipt_returned_rows = 1;
+                  raw = `Assoc [];
+                }
+              in
+              let m_alpha =
+                {
+                  base with
+                  nav = { base.nav with workspace = Nav.Keepers; zoomed = true };
+                  fleet =
+                    base.fleet
+                    |> Fleet_roster.apply_roster ~observed_at:t0
+                         (roster_of [ sample_keeper "alpha"; sample_keeper "beta" ])
+                    |> Fleet_roster.select_keeper "alpha"
+                    |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_trace;
+                  keeper_context =
+                    base.keeper_context
+                    |> Keeper_context_store.set_trace_section ~keeper:"alpha"
+                         Keeper_context_store.Trace_runtime
+                    |> Keeper_context_store.set_trace_section ~keeper:"beta"
+                         Keeper_context_store.Trace_runtime;
+                }
+              in
+              Alcotest.(check bool) "alpha in Trace_runtime requests alpha trace" true
+                (List.exists
+                   (function
+                     | Cmd.Http_get
+                         { req = Cmd.Get_keeper_runtime_trace { keeper = "alpha"; _ }; _ } ->
+                         true
+                     | _ -> false)
+                   (View_fetches.fetches_for_current_view ~force:false m_alpha));
+              let m_beta =
+                {
+                  m_alpha with
+                  fleet = Fleet_roster.select_keeper "beta" m_alpha.fleet;
+                  infra = Infra_store.sync_runtime_trace_keeper ~keeper:"beta" m_alpha.infra;
+                }
+              in
+              let trace_beta = sample_trace "beta" in
+              let m_beta_loaded, _ =
+                Update.step ~now:t1 m_beta
+                  (Msg.Http_reply
+                     {
+                       epoch = m_beta.epoch;
+                       reply =
+                         Msg.Reply_keeper_runtime_trace
+                           { keeper = "beta"; result = Ok trace_beta };
+                     })
+              in
+              Alcotest.(check bool) "in-tab beta trace loads normally" true
+                (Option.is_some
+                   (Infra_store.runtime_trace_for ~keeper:"beta" m_beta_loaded.infra));
+              let m_left_tab =
+                {
+                  m_beta_loaded with
+                  nav = { m_beta_loaded.nav with workspace = Nav.Work; zoomed = false };
+                }
+              in
+              let m_after_stale_ok, _ =
+                Update.step ~now:t2 m_left_tab
+                  (Msg.Http_reply
+                     {
+                       epoch = m_left_tab.epoch;
+                       reply =
+                         Msg.Reply_keeper_runtime_trace
+                           { keeper = "alpha"; result = Ok (sample_trace "alpha") };
+                     })
+              in
+              Alcotest.(check bool) "stale alpha Ok does not overwrite beta trace after leaving tab"
+                true
+                (Option.is_some
+                   (Infra_store.runtime_trace_for ~keeper:"beta" m_after_stale_ok.infra));
+              let err_403 =
+                Msg.Http_error { status = 403; body = "forbidden"; api_error = None }
+              in
+              let m_after_stale_403, _ =
+                Update.step ~now:t2 m_left_tab
+                  (Msg.Http_reply
+                     {
+                       epoch = m_left_tab.epoch;
+                       reply =
+                         Msg.Reply_keeper_runtime_trace
+                           { keeper = "alpha"; result = Error err_403 };
+                     })
+              in
+              Alcotest.(check bool) "stale alpha 403 does not fail beta trace after leaving tab"
+                true
+                (Option.is_some
+                   (Infra_store.runtime_trace_for ~keeper:"beta" m_after_stale_403.infra)
+                 && not (Observed.is_failed m_after_stale_403.infra.runtime_trace)))
       ] )
   ]

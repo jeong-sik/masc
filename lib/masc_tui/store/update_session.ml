@@ -2,15 +2,21 @@ open Masc_tui_core
 
 let close_setup_login_input ~login_id (m : Model.t) =
   let form = Nav.Setup_login_input_form { login_id } in
-  match m.inline_modal with
-  | Some modal when Nav.equal_inline_action_kind modal.kind form ->
-      let nav =
-        if Option.equal Nav.equal_overlay m.nav.overlay (Some (Nav.Inline_action form))
-        then { m.nav with overlay = m.nav.return_overlay; return_overlay = None }
-        else m.nav
-      in
-      { m with nav; inline_modal = None }
-  | Some _ | None -> m
+  let target = Some (Nav.Inline_action form) in
+  let nav =
+    if Option.equal Nav.equal_overlay m.nav.overlay target then
+      { m.nav with overlay = m.nav.return_overlay; return_overlay = None }
+    else if Option.equal Nav.equal_overlay m.nav.return_overlay target then
+      { m.nav with return_overlay = None }
+    else m.nav
+  in
+  let inline_modal =
+    match m.inline_modal with
+    | Some modal when Nav.equal_inline_action_kind modal.kind form -> None
+    | (Some _ | None) as modal -> modal
+  in
+  if nav == m.nav && inline_modal == m.inline_modal then m
+  else { m with nav; inline_modal }
 
 let auth_recheck_cooldown_s = 5.0
 
@@ -94,7 +100,8 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
     let allow_read = Rbac.is_allowed session Rbac.Workspace_read in
     if not allow_read then
       { Infra_store.empty with active_tab = m.infra.active_tab;
-        lsp_generation = m.infra.lsp_generation }
+        lsp_generation = m.infra.lsp_generation;
+        search_generation = m.infra.search_generation }
     else
       let infra =
         if Rbac.is_allowed session Rbac.Infra_operator_read then m.infra
@@ -193,17 +200,7 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
     in
     if keep_setup_login then r2
     else
-      {
-        r2 with
-        setup_login = None;
-        setup_login_auth_url = None;
-        setup_login_device_code = None;
-        setup_login_stream_lost = false;
-        setup_login_pending_input = None;
-        setup_login_cancelling = false;
-        setup_login_input_ready = false;
-        setup_login_output_lines = [];
-      }
+      Runtime_accounts_store.forget_setup_login r2
   in
   let keeper_context =
     if Rbac.can_admin session then m.keeper_context
@@ -428,6 +425,9 @@ let purge_session_scoped_state (m : Model.t) : Model.t =
     account;
     personal_keepers;
     ask_drafts = Model.Ask_draft_map.empty;
+    (* The next person may hold the same permission, and the address, the code
+       and the output are of the login that the last one started. *)
+    runtime = Runtime_accounts_store.forget_setup_login m.runtime;
   }
 
 let apply_runtime_token_swap ~now ~(token : string option) (m : Model.t) =

@@ -1476,10 +1476,26 @@ let test_work_folders_are_the_latest_worked_in_first () =
     Alcotest.check places "a clone, and worktrees that name their Git directory either way"
       [ "repo/.worktrees/x", Some 300_000; "beside", Some 200_000; "repo", Some 100_000 ]
       (folders read);
-    Sys.remove (index_of ".git/worktrees/beside");
-    Alcotest.check places "one without a time is last, and the others keep their own"
+    let without_beside =
       [ "repo/.worktrees/x", Some 300_000; "repo", Some 100_000; "beside", None ]
-      (folders read);
+    in
+    (* The loop has seen the index when the [stat] fails, and it is gone after. *)
+    let reads = ref 0 in
+    let removed_during_the_first_read =
+      S.For_testing.last_worked_with ~root ~run:(fun argv ->
+        incr reads;
+        match argv with
+        | "sh" :: "-c" :: script :: rest when !reads = 1 ->
+          let answer = local_run ("sh" :: "-c" :: ("stat() { return 1; }\n" ^ script) :: rest) in
+          Sys.remove (index_of ".git/worktrees/beside");
+          answer
+        | argv -> local_run argv)
+    in
+    Alcotest.check places "a checkout removed during the read costs the others nothing"
+      without_beside (folders removed_during_the_first_read);
+    Alcotest.(check int) "its group is asked about once more" 2 !reads;
+    Alcotest.check places "one without a time is last, and the others keep their own"
+      without_beside (folders read);
     Alcotest.check places "without the times they stay as Git lists them"
       [ "repo", None; "beside", None; "repo/.worktrees/x", None ]
       (folders (fun _ -> Error (Masc.Keeper_sandbox_tree_read.Unreadable "the read timed out"))))

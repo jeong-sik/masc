@@ -557,7 +557,7 @@ let worked_script =
     ; {|  case "$l" in "gitdir: /"*) g=${l#"gitdir: "};; "gitdir: "?*) g=$p/${l#"gitdir: "};; esac|}
     ; {|  if [ -f "$g/index" ]; then echo index; set -- "$@" "$g/index"; else echo none; fi|}
     ; "done"
-    ; {|[ $# -eq 0 ] || stat -c %Y -- "$@"|}
+    ; {|[ $# -eq 0 ] || stat -c %Y -- "$@" || |} ^ exit_with Check_failed
     ]
 ;;
 
@@ -591,15 +591,29 @@ let worked_of_lines checkouts output =
   dated Set_util.StringMap.empty held times
 ;;
 
+(* A checkout removed between the loop and the [stat] fails the [stat] of its
+   whole group. Asked again, the loop finds that checkout without an index. *)
 let last_worked_with ~(run : run) ~root checkouts =
+  let read group =
+    let* answer = run (worked_argv ~root group) in
+    match answer with
+    | 0, output -> worked_of_lines group output |> unreadable
+    | code, _ -> refused code
+  in
   let rec ask worked = function
     | [] -> Ok worked
     | group :: rest ->
-      let* answer = run (worked_argv ~root group) in
       let* found =
-        match answer with
-        | 0, output -> worked_of_lines group output |> unreadable
-        | code, _ -> refused code
+        match read group with
+        | Error (Keeper_sandbox_tree_read.Refused Check_failed) -> read group
+        | ( Ok _
+          | Error
+              ( Keeper_sandbox_tree_read.Refused
+                  ( Directory_missing | Not_a_directory | Enter_failed | Outside_root | Unresolved
+                  | Root_moved | Git_missing | No_repository | Git_failed | Repository_unreadable
+                  | File_missing )
+              | Keeper_sandbox_tree_read.Not_running _ | Keeper_sandbox_tree_read.Unreadable _ ) )
+          as answer -> answer
       in
       ask (Set_util.StringMap.union (fun _ first _ -> Some first) worked found) rest
   in

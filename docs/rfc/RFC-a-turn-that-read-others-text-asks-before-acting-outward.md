@@ -244,7 +244,7 @@ type standing =
   - Keeper의 브라우저 도구도 같은 원칙으로 출처를 남긴다.
     - `masc_browser_goto`와 `masc_browser_act`(`open_tab`)는 이동 요청을 보내기 전에 입력 URL의 호스트를 `Web_domain`으로 기록한다. 기록에 실패하면 요청을 보내지 않는다(`Proven_pre_effect`).
     - 완료된 `masc_browser_read`·`masc_browser_interact`와 `masc_browser_goto`·`masc_browser_act`(`open_tab`·`back`·`forward`·`reload`·`accept_dialog`), 그리고 열린 탭이 있는 `masc_browser_tabs`는 응답의 최상위 페이지·탭 주소 필드(`url`·`finalUrl`·`currentUrl`·`pageUrl`, 최상위 `page`/`tab` 객체, 최상위 `tabs` 항목)에서만 정규화된 호스트를 `Web_domain`으로 뽑아 `Addon_output ("browser", tool_name)`·`Unknown`과 함께 기록한다. 본문 DOM·요소·링크 안의 주소는 적지 않는다.
-    - `masc_browser_tabs`의 `mode = "connections"`·빈 탭 목록과 `Proven_pre_effect` 실패는 외부 글쓴이를 더하지 않는다. 완료 뒤 기록에 실패하면 결과를 돌려주지 않는다(`Proven_post_effect`).
+    - `masc_browser_tabs`의 `mode = "connections"`·빈 탭 목록은 외부 글쓴이를 더하지 않는다. 완료 뒤 기록에 실패하면 결과를 돌려주지 않는다(`Proven_post_effect`).
   - `Keeper_tool_runtime.handle` 을 지나지 않는 Skill 읽기는 결과에 글쓴이를 적을 자리가 없다. 돌기 전에 `{Unknown}` 을 적는다.
   - 기록 파일을 읽지 못하면 그 호출은 돌지 않는다. 다음에 읽힐 때 그 글쓴이 없는 기록이 보이기 때문이다.
   - 줄은 읽히지만 시작 줄로 시작하지 않거나 읽지 못하는 줄이 있는 기록에는 줄을 더하지 않는다. 그 기록은 계속 누구의 글이든 들었다고 읽힌다.
@@ -345,7 +345,8 @@ type effect_kind =
 
 - 큐 줄: 위임, Keeper 메시지, 위임 완료(B 의 결과가 A 에게 돌아갈 때 B 의 세션 기록).
   - 지금은 위임 완료만 기록을 싣는다(`delegate_completion` 의 `dc_writers`). 줄을 만들 때 B 의 기록을 읽는다. A 는 자율 턴에서 받으므로 주인공은 싣지 않는다.
-  - `masc_keeper_delegate_status`·`masc_keeper_delegate_status_many`로 끝난 위임의 답(`completed_reply`)을 동기 조회할 때도 `Outside_text_writer.handed`로 같은 기록을 호출한 Keeper A 의 세션 기록에 옮긴 뒤 답을 돌려준다. 기록에 실패하면 답을 돌려주지 않는다. Keeper 가 아닌 호출자는 그대로 통과한다.
+    - 읽기(`masc_browser_read`·`masc_browser_tabs`)는 페이지를 받은 뒤에도 실패할 수 있다. 예를 들어 `expectedUrl`과 다른 주소로 넘어가면 받은 페이지가 실패 결과에 실린다. `Proven_pre_effect`는 브라우저를 바꾸지 않았다는 뜻이지 읽은 글이 없다는 뜻이 아니다. 받은 답이 있는 실패는 완료와 같은 글쓴이를 적는다. 실은 데이터가 없는 `Proven_pre_effect` 실패는 외부 글쓴이를 더하지 않고, 나머지 실패는 `Unknown`을 남긴다.
+  - `masc_keeper_delegate_status`·`masc_keeper_delegate_status_many`로 끝난 위임의 답(`completed_reply`)을 동기 조회할 때도 `Outside_text_writer.handed`로 같은 기록을 호출한 Keeper A 의 세션 기록에 옮긴 뒤 답을 돌려준다. 답은 위임받은 Keeper 의 기록을 지운 뒤에도 조회된다. 답을 쓴 턴이 그 Keeper 의 지금 대화에 속하지 않으면 앞 대화들의 글쓴이도 함께 옮긴다. 기록에 실패하면 답을 돌려주지 않는다. Keeper 가 아닌 호출자는 그대로 통과한다.
   - B 의 답이 돌아올 때만 싣는다. 답 없이 끝났거나 실패했다는 줄은 호스트의 말이라 글쓴이가 없다.
   - 사람의 Slack 계정은 그 사람(`Masc_person`)으로 바꿔 싣는다(`Outside_text_writer.handed`). 누구의 계정인지는 B 의 등록과 연결로 정한다(§3.2). B 의 앱이 지금 붙어 있는지는 보지 않는다. 그 밖의 계정은 적힌 대로 싣는다.
     - 까닭: A 는 계정을 자기 앱과 등록으로 본다. A 에 앱이 없거나 같은 사람이 다른 계정으로 등록했으면, 운영자의 글을 확인하지 못한 글이나 모르는 사람의 글로 보고 묻는다.

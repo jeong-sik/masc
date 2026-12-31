@@ -326,16 +326,28 @@ let browser_tool ?upload_paths ~(config:Workspace.config) ~(meta:keeper_meta) ~t
     ~reserved:(List.map (fun (schema:Masc_domain.tool_schema) -> schema.name) Config.raw_all_tool_schemas)
     ~keeper_name:(Some meta.name) ~tool ~tool_name ~start_time:(Tool_timing.start ()) args
 
+(* [Proven_pre_effect] says the browser changed nothing, not that no text came
+   back: a page the host then refuses is in the failure's data. *)
 let with_browser_read_writers ~extract (result : Tool_result.result) execution =
   match result with
   | Tool_result.Completed { data; _ } ->
     Keeper_tool_execution.with_read_writers (extract data) execution
-  | Tool_result.Failed { effect_disposition = Tool_result.Proven_pre_effect; _ } ->
+  | Tool_result.Failed
+      { effect_disposition = Tool_result.Proven_pre_effect
+      ; data_source = (Tool_result.Message_as_data | Tool_result.Explicit_data `Null)
+      ; _
+      } ->
     Keeper_tool_execution.with_read_writers [] execution
+  | Tool_result.Failed { data_source = Tool_result.Explicit_data data; _ } ->
+    (match Option.map extract (Browser_addon_host.answered_page data) with
+     | Some ((_ : Outside_text_writer.identity) :: _ as writers) ->
+       Keeper_tool_execution.with_read_writers writers execution
+     | Some [] | None -> execution)
   | Tool_result.Deferred _
   | Tool_result.Failed
       { effect_disposition =
           (Tool_result.Proven_post_effect | Tool_result.Effect_outcome_unknown)
+      ; data_source = Tool_result.Message_as_data
       ; _
       } ->
     execution
@@ -383,16 +395,17 @@ let handle_browser_tabs_with_outcome ~config ~meta ~args =
 
 let handle_browser_read_with_outcome ~(config:Workspace.config) ~meta ~args =
   let start_time=Tool_timing.start () in
-  let result, made = browser_tool ~config ~meta ~tool:Browser_capabilities.Read ~tool_name:"masc_browser_read" args in
+  let observed, made = browser_tool ~config ~meta ~tool:Browser_capabilities.Read ~tool_name:"masc_browser_read" args in
   let result = Browser_addon_tools.retain_read_result ~base_path:config.base_path
-      ~tool_name:"masc_browser_read" ~start_time args result in
+      ~tool_name:"masc_browser_read" ~start_time args observed in
   match Tool_bridge.attach_artifact_manifest ~base_path:config.base_path result with
   | Ok result ->
     Keeper_tool_execution.of_tool_result result
     |> Keeper_tool_execution.with_made_attachments made
     |> with_browser_read_writers
          ~extract:(Keeper_tool_effect.browser_result_writers ~tool_name:"masc_browser_read")
-         result
+         (* What the browser returned, also when it could not be retained. *)
+         observed
   | Error error ->
       Log.Misc.error "browser result manifest persistence failed: %s" error.message;
       Keeper_tool_execution.failure

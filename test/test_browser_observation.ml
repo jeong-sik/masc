@@ -88,6 +88,22 @@ let test_runtime_retains_inline_scene_and_log_roots () = with_base (fun base ->
       check string "retention does not force a model artifact round trip" original provider.content;
       check bool "composition serialization does not inject model artifact references" true
         (Tool_output.normalized_artifact_refs_in_json (Tool_result.to_json result)=[]);
+      check bool "a completed scene names its page" true
+        (Option.fold ~none:false ~some:(List.mem (Masc.Outside_text_laws.Web_domain "example.org"))
+           execution.read_writers);
+      (* The page came back and the host refused it. The failure carries it to
+         the model, so it names the same writers as a completed read. *)
+      let elsewhere = match args with
+        | `Assoc fields -> `Assoc (fields @ ["expectedUrl",`String "https://destination.example/"])
+        | _ -> fail "read arguments must be an object" in
+      let refused = Runtime.handle_browser_read_with_outcome ~config ~meta ~args:elsewhere in
+      check bool "a page at another address is a failure" false
+        (refused.disposition=Tool_result.Completed ());
+      check bool "the refused page names its writers" true
+        (refused.read_writers = Some
+          [ Masc.Outside_text_laws.Unknown_writer
+          ; Masc.Outside_text_laws.Addon_output ("browser", "masc_browser_read")
+          ; Masc.Outside_text_laws.Web_domain "example.org" ]);
       let generic_read mode =
         let args = read_args mode in
         match Masc.Tool_misc.dispatch ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn

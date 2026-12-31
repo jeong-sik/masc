@@ -311,6 +311,19 @@ let late_writers ~trace_id lines made_in =
 
 let holds held writer = Laws.mem_identity Authz_types.User_id.equal String.equal held writer
 
+let record_with_row place ~trace_id written =
+  match Result.map whole (read_lines place) with
+  | Ok (Some lines) ->
+    let behind_row =
+      match trace_id with
+      | Some trace_id -> writers_back ~trace_id lines written
+      (* Nobody can say whether the row is of the running conversation. *)
+      | None -> writers_before lines
+    in
+    Laws.Recorded (writers_here lines @ behind_row)
+  | Ok None | Error (_ : string) -> Laws.Unrecorded
+;;
+
 (* One line with the writers the record does not name yet, or none. *)
 let enter_missing ~path lines writers =
   let held = writers_here lines in

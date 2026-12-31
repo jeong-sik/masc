@@ -1381,6 +1381,27 @@ ask = ["runs_code"]
          (Keeper_outside_text.check asker_turn ~identity_tool_index:Keeper_identity_tool_index.empty
             ~tool_name:"Read" ~input:(`Assoc [ "file_path", `String "a.ml" ])
           = Keeper_outside_text.Run);
+       (* The reply stays readable after both histories are cleared. The turn
+          that wrote it is of the delegate's earlier conversation, so that
+          conversation's writers come with it. *)
+       Masc_test_deps.clear_session_record delegate_place ~chat_end:0
+         ~next_turn:(Ids.Turn_ref.make ~trace_id:"delegate-taint-trace" ~absolute_turn:2);
+       Masc_test_deps.clear_session_record asker_place ~chat_end:0
+         ~next_turn:(Ids.Turn_ref.make ~trace_id:"asker-trace" ~absolute_turn:1);
+       let names_the_domain place =
+         match Keeper_session_record.record place with
+         | Outside_text_laws.Recorded writers ->
+           List.mem (Outside_text_laws.Web_domain "evil.delegate.example") writers
+         | Outside_text_laws.Unrecorded -> fail "a cleared session record must still read"
+       in
+       check bool "the clears left neither record naming the domain" false
+         (names_the_domain delegate_place || names_the_domain asker_place);
+       check bool "the old reply is still returned" true
+         (Tool_result.is_success
+            (Keeper_tool_surface_ops.keeper_delegate_status_body
+               ~config ~caller:asker_meta.name reference));
+       check bool "the old reply brings its own conversation's writers" true
+         (names_the_domain asker_place);
        (* Fail-closed when asker's session record lock is unwritable: reply is withheld. *)
        let lock_path =
          Filename.concat

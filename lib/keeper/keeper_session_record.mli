@@ -105,6 +105,17 @@ type written_at =
   }
 (** What a stored row says of when it was written, as {!holds_row} takes it. *)
 
+val record_with_row :
+  place ->
+  trace_id:Keeper_id.Trace_id.t option ->
+  written_at ->
+  (Outside_text_writer.person, string) Outside_text_laws.record_state
+(** {!record} for a stored row of this Keeper that is handed to somebody else.
+    A row that is not of the running conversation adds everybody of the earlier
+    ones, as {!enter_read_back} does for the Keeper's own reads. [trace_id] is
+    the running trace; with [None] the row counts as one of an earlier
+    conversation. *)
+
 val tool_turn_range : conversation -> Keeper_tool_call_index.turn_range
 (** A lower bound for the reverse tool ledger read. Membership still comes
     from {!holds_row} for every selected turn. *)

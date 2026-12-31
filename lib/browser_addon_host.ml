@@ -651,6 +651,22 @@ let reply_error = function
   | Issue_result (Ok Timed_out) -> Failure_detail "The browser did not answer in time."
   | Issue_result (Error selection) -> Selection_failure selection
   | Receipt|Snapshot_result _|Download_reply _|Poll_result _ -> Failure_detail "The browser worker answered another request."
+(* The worker's reply inside a receipt that {!stamp} added the chosen browser to. *)
+let reply_of_receipt value =
+  let* _=Lane_addon_action.canonical value in
+  let* fields=match value with `Assoc fields -> Ok fields|_ -> Error "browser command receipt must be an object" in
+  let identity_keys=["browserSelection";"browserConnection"] in
+  Browser_addon_wire.reply_of_json (`Assoc (List.filter (fun (key,_) -> not (List.mem key identity_keys)) fields))
+let answered_page data =
+  let receipt=match Mcp_protocol.Mcp_types.tool_result_of_yojson data with
+    | Ok {structured_content=Some receipt;_} -> receipt
+    | Ok {structured_content=None;_}|Error _ -> data in
+  match reply_of_receipt receipt with
+  | Ok (Browser_addon_wire.Issue_result (Ok (Browser_lane.Answered (`Assoc payload)))) ->
+      Some (Option.value (List.assoc_opt "data" payload) ~default:(`Assoc payload))
+  | Ok (Issue_result (Ok (Answered _|Lane_absent|Timed_out|Refused _|Rejected_before_effect _)|Error _)
+       |Service_refusal _|Receipt|Snapshot_result _|Download_reply _|Poll_result _)
+  | Error _ -> None
 let issue ?(selection_message=view_selection_message) ?goal_space ?upload_paths ?(required_actions=[])
     ?(store_picture=fun _ -> Error "this caller has no Keeper to keep it for") t ~preference verb =
   let start_time=Tool_timing.start () in
@@ -714,10 +730,7 @@ let issue ?(selection_message=view_selection_message) ?goal_space ?upload_paths 
   let raw=Mcp_protocol.Mcp_types.tool_result_to_yojson result in
   let reply=
     let* value=Option.to_result ~none:"browser command lacks structured content" result.structured_content in
-    let* _=Lane_addon_action.canonical value in
-    let* fields=match value with `Assoc fields -> Ok fields|_ -> Error "browser command receipt must be an object" in
-    let identity_keys=["browserSelection";"browserConnection"] in
-    Browser_addon_wire.reply_of_json (`Assoc (List.filter (fun (key,_) -> not (List.mem key identity_keys)) fields)) in
+    reply_of_receipt value in
   if result.is_error=Some true then
     let class_,effect_disposition=Lane_addon_tool_result.failure result in
     let lead=match effect_disposition with

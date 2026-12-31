@@ -4,6 +4,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AutomaticMemoryDigest, AutomaticWorldRecall, ProviderInputPart, ProviderInputSnapshot } from '../../api/dashboard-provider-input'
 import { KeeperInputPartContent } from './keeper-input-part-content'
 import { KeeperProviderInputParts } from './keeper-provider-input-parts'
+import {
+  parseProviderInputPartGql,
+  parseTurnTranscriptGql,
+  providerInputPartRelayData,
+  turnTranscriptRelayData,
+} from '../../test-support/turn-diagnostics-graphql'
 import { KeeperCapturedAutomaticMemory } from './keeper-reply-evidence'
 import { KeeperAutomaticMemoryFormation } from './keeper-reply-memory-formation'
 import { KeeperAutomaticWorldRecall } from './keeper-reply-world-memory'
@@ -434,17 +440,17 @@ describe('captured World Memory input evidence', () => {
   })
 
   it('requests only the authorized promotion and opens its pinned source turn on the contributing Keeper', async () => {
-    const request = vi.fn(async (input: string) => {
-      if (input.includes('view=history')) return worldHistoryProof({ events: visiblePromotionEvents })
-      if (input.includes('view=source')) return worldPromotionProof()
-      if (input.includes('/turn-transcript')) {
-        return Response.json({
-          schema: 'masc.keeper.turn-transcript.v2', keeper: 'ember', turn_ref: promotionTurn,
-          source: 'keeper_chat_store', found: true,
+    const request = vi.fn(async (input: string, init?: RequestInit) => {
+      const trGql = parseTurnTranscriptGql(input, init)
+      if (trGql) {
+        return Response.json(turnTranscriptRelayData(trGql.keeper, trGql.turnRef, {
+          found: true,
           user: [{ role: 'user', ts: 200, content: '원자료의 현장 수치는 8197µs입니다.' }],
           assistant: [{ role: 'assistant', ts: 201, content: '현장 수치를 확인했습니다.' }],
-        })
+        }))
       }
+      if (input.includes('view=history')) return worldHistoryProof({ events: visiblePromotionEvents })
+      if (input.includes('view=source')) return worldPromotionProof()
       return worldProof()
     })
     vi.stubGlobal('fetch', request)
@@ -464,7 +470,10 @@ describe('captured World Memory input evidence', () => {
     fireEvent.click(sourceTurn)
     const transcript = await view.findByRole('region', { name: '원자료 대화 · ember' })
     expect(await within(transcript).findByText('원자료의 현장 수치는 8197µs입니다.')).toBeTruthy()
-    expect(request.mock.calls[3]![0]).toBe('/api/v1/keepers/ember/turn-transcript?turn_ref=observed%237')
+    expect(parseTurnTranscriptGql(request.mock.calls[3]![0], request.mock.calls[3]?.[1])).toEqual({
+      keeper: 'ember',
+      turnRef: 'observed#7',
+    })
     fireEvent.click(within(transcript).getByRole('button', { name: '대화 닫기' }))
     expect(view.queryByRole('region', { name: '원자료 대화 · ember' })).toBeNull()
     expect(view.getByText(worldFact.claim)).toBeTruthy()
@@ -620,17 +629,21 @@ describe('automatic World Memory recall in a captured reply', () => {
       ],
       replyRequest: { nodeId: 'provider-48' }, automaticMemoryDigest: null, automaticWorldRecall: worldRecall,
     }
-    const request = vi.fn<(input: string) => Promise<Response>>().mockImplementation(async (input) => {
+    const request = vi.fn<(input: string, init?: RequestInit) => Promise<Response>>().mockImplementation(async (input, init) => {
       if (input.includes('view=history')) return worldHistoryProof({
         index: worldRecall.partIndex, fact_id: secondWorldFact.fact_id, revision: secondWorldFact.revision,
         updated_seq: secondWorldFact.updated_seq, status: 'partial',
         events: [{ ...worldHistoryEvents[0], seq: secondWorldFact.updated_seq, claim: null }],
       })
       if (input.includes('/memory-formation?')) return Response.json(worldRecallProof())
-      return Response.json({
-        dashboard_surface: '/api/v1/keepers/:name/provider-input/part', schema: 'masc.provider-input-part.v1',
-        keeper: capturedReply.keeper, turn_ref: capturedReply.turnRef, part, text: context,
-      })
+      const partGql = parseProviderInputPartGql(input, init)
+      if (partGql) {
+        return Response.json(providerInputPartRelayData(partGql.keeper, partGql.turnRef, {
+          schema: 'masc.provider-input-part.v1',
+          keeper: capturedReply.keeper, turn_ref: capturedReply.turnRef, part, text: context,
+        }))
+      }
+      return Response.json({})
     })
     vi.stubGlobal('fetch', request)
     const view = render(html`<${KeeperProviderInputParts} snapshot=${snapshot} />`)
@@ -689,7 +702,12 @@ describe('automatic World Memory recall in a captured reply', () => {
     rawContext.open = true
     await waitFor(() => expect(rawContext.querySelector('pre')?.textContent).toBe(context))
     expect(request).toHaveBeenCalledTimes(3)
-    expect(request.mock.calls[2]?.[0]).toContain('/provider-input/part?')
+    expect(parseProviderInputPartGql(request.mock.calls[2]![0], request.mock.calls[2]?.[1])).toEqual({
+      keeper: capturedReply.keeper,
+      turnRef: capturedReply.turnRef,
+      index: 1,
+      includeReplyEvidence: false,
+    })
     rawContext.open = false
     await waitFor(() => expect(rawContext.querySelector('pre')).toBeNull())
     rawContext.open = true
@@ -1000,15 +1018,18 @@ describe('captured memory input evidence', () => {
           formationSignal?.addEventListener('abort', () => reject(formationSignal?.reason), { once: true })
         })
       }
-      return Response.json({
-        dashboard_surface: '/api/v1/keepers/:name/provider-input/part',
-        schema: 'masc.provider-input-part.v1',
-        keeper: capturedReply.keeper,
-        turn_ref: capturedReply.turnRef,
-        part: capture.part,
-        text: capture.text,
-        memory_search_tool_use_id: searchToolUseId,
-      })
+      const partGql = parseProviderInputPartGql(input, init)
+      if (partGql) {
+        return Response.json(providerInputPartRelayData(partGql.keeper, partGql.turnRef, {
+          schema: 'masc.provider-input-part.v1',
+          keeper: capturedReply.keeper,
+          turn_ref: capturedReply.turnRef,
+          part: capture.part,
+          text: capture.text,
+          memory_search_tool_use_id: searchToolUseId,
+        }))
+      }
+      return Response.json({})
     })
     vi.stubGlobal('fetch', request)
     const view = render(html`<${KeeperProviderInputParts} snapshot=${snapshot} showReplyEvidence=${true} />`)
@@ -1016,7 +1037,12 @@ describe('captured memory input evidence', () => {
     part.open = true
     expect((await view.findByText('검색어')).nextElementSibling?.textContent).toBe('공차')
     expect(request).toHaveBeenCalledTimes(1)
-    expect(request.mock.calls[0]?.[0]).toContain('&index=4&reply_evidence=1')
+    expect(parseProviderInputPartGql(request.mock.calls[0]![0], request.mock.calls[0]?.[1])).toEqual({
+      keeper: capturedReply.keeper,
+      turnRef: capturedReply.turnRef,
+      index: 4,
+      includeReplyEvidence: true,
+    })
     fireEvent.click(await view.findByRole('button', { name: '형성 기록' }))
     await waitFor(() => expect(formationSignal).not.toBeNull())
     part.open = false

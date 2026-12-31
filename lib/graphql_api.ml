@@ -1045,6 +1045,7 @@ let execution =
       @ Graphql_mounted_fields.memory_diff_query_fields
       @ Graphql_mounted_fields.ops_core_query_fields
       @ Graphql_mounted_fields.global_search_query_fields
+      @ Graphql_mounted_fields.turn_diagnostics_query_fields
       @ [ Graphql_mounted_fields.world_memory_and_skills_fields.world_memory_field
         ; Graphql_mounted_fields.world_constitution_field
         ; Graphql_mounted_fields.keeper_cleanup_field
@@ -1657,7 +1658,8 @@ let execution =
     @ Graphql_mounted_fields.merged_activity_query_fields
     @ Graphql_mounted_fields.connector_turns_bundle.query_fields
     @ Graphql_mounted_fields.web_push_query_fields
-    @ Graphql_mounted_fields.global_search_query_fields)
+    @ Graphql_mounted_fields.global_search_query_fields
+    @ Graphql_mounted_fields.turn_diagnostics_query_fields)
 
 (* ------------------------------------------------------------------------- *)
 (* Introspection-driven schema index, SDL printer, and upfront validator     *)

@@ -2838,6 +2838,23 @@ type KeeperBriefMeta {
   sandboxProfile: String!
 }
 
+type KeeperCacheOutcomeError {
+  code: KeeperCacheOutcomeErrorCode!
+  message: String!
+}
+
+enum KeeperCacheOutcomeErrorCode {
+  UNKNOWN_KEEPER
+  META_UNAVAILABLE
+  LEDGER_UNREADABLE
+}
+
+type KeeperCacheOutcomeReady {
+  readingJson: String!
+}
+
+union KeeperCacheOutcomeResult = KeeperCacheOutcomeError | KeeperCacheOutcomeReady
+
 type KeeperCandleDisabled {
   status: String!
   reason: String!
@@ -3883,6 +3900,38 @@ type KeeperProfileNotFound {
   keeperName: String!
 }
 
+type KeeperProviderInputManifestNotFound {
+  notFoundDetail: String!
+}
+
+type KeeperProviderInputManifestReady {
+  manifestJson: String!
+}
+
+union KeeperProviderInputManifestResult = KeeperProviderInputManifestNotFound | KeeperProviderInputManifestReady | KeeperProviderInputManifestUnavailable
+
+type KeeperProviderInputManifestUnavailable {
+  unavailableDetail: String!
+}
+
+type KeeperProviderInputPartInvalidIndex {
+  invalidDetail: String!
+}
+
+type KeeperProviderInputPartNotFound {
+  notFoundDetail: String!
+}
+
+type KeeperProviderInputPartReady {
+  partJson: String!
+}
+
+union KeeperProviderInputPartResult = KeeperProviderInputPartInvalidIndex | KeeperProviderInputPartNotFound | KeeperProviderInputPartReady | KeeperProviderInputPartUnavailable
+
+type KeeperProviderInputPartUnavailable {
+  unavailableDetail: String!
+}
+
 type KeeperReceiptDisposition {
   kind: KeeperReceiptDispositionKind!
   reason: KeeperReceiptDispositionReason!
@@ -4357,6 +4406,16 @@ enum KeeperTurnCollaborationState {
   UNKNOWN
 }
 
+type KeeperTurnDiagnostics {
+  keeper: String!
+  turnRef: String!
+  turnRecord: KeeperTurnRecordDiagnosticResult!
+  turnTranscript: KeeperTurnTranscriptResult!
+  cacheOutcome: KeeperCacheOutcomeResult!
+  providerInputManifest(includeReplyEvidence: Boolean): KeeperProviderInputManifestResult!
+  providerInputPart(includeReplyEvidence: Boolean, index: Int!): KeeperProviderInputPartResult!
+}
+
 union KeeperTurnEntry = KeeperTurnReady | KeeperTurnRefused | KeeperTurnUnavailable
 
 enum KeeperTurnFailureCause {
@@ -4494,6 +4553,17 @@ type KeeperTurnReady {
   waiting: KeeperTurnWaiting
 }
 
+type KeeperTurnRecordDiagnosticReady {
+  skippedRows: Int!
+  recordJson: String!
+}
+
+union KeeperTurnRecordDiagnosticResult = KeeperTurnRecordDiagnosticReady | KeeperTurnRecordNotFound | KeeperTurnRecordUnavailable
+
+type KeeperTurnRecordNotFound {
+  notFoundDetail: String!
+}
+
 type KeeperTurnRecordRow {
   absoluteTurn: Int!
   inputTokens: Int
@@ -4501,6 +4571,10 @@ type KeeperTurnRecordRow {
   inputProvenance: TurnInputProvenance
   contextWindow: Int
   providerContextWindow: Int
+}
+
+type KeeperTurnRecordUnavailable {
+  unavailableDetail: String!
 }
 
 type KeeperTurnRecords {
@@ -4561,6 +4635,30 @@ type KeeperTurnToolCohort {
 enum KeeperTurnToolStage {
   REQUESTED
   EXECUTING
+}
+
+type KeeperTurnTranscriptLine {
+  role: KeeperTurnTranscriptRole!
+  content: String!
+  ts: Float!
+}
+
+type KeeperTurnTranscriptReady {
+  found: Boolean!
+  user: [KeeperTurnTranscriptLine!]!
+  assistant: [KeeperTurnTranscriptLine!]!
+}
+
+union KeeperTurnTranscriptResult = KeeperTurnTranscriptReady | KeeperTurnTranscriptUnavailable
+
+enum KeeperTurnTranscriptRole {
+  USER
+  ASSISTANT
+  REQUEST_FAILURE
+}
+
+type KeeperTurnTranscriptUnavailable {
+  detail: String!
 }
 
 type KeeperTurnUnavailable {
@@ -7252,6 +7350,7 @@ type Query {
   webPushKey: String!
   webPushSubscriptions: [WebPushSubscription!]!
   globalSearch(limitPerBucket: Int, query: String!, scopes: [GlobalSearchScope!]): GlobalSearchResult!
+  keeperTurnDiagnostics(keeper: String!, turnRef: String!): KeeperTurnDiagnostics!
 }
 
 input ReopenBoardPostInput {

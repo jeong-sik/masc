@@ -1953,9 +1953,23 @@ let test_keeper_prompt_read_identity () =
       | Msg.Reply_keeper_next_request {result; _} -> decoded result
       | Msg.Reply_keeper_provider_input {result; _} -> decoded result
       | Msg.Reply_keeper_provider_input_part {result; _} -> decoded result
+      | Msg.Reply_keeper_turn_transcript {result; _} -> decoded result
       | _ -> Alcotest.fail "unexpected command reply" in
     Alcotest.(check bool) label expected accepted in
   let keeper = "alpha" and turn_ref = "trace-1#2" and other = "trace-1#1" in
+  let diag_envelope ~owner ~turn field value =
+    `Assoc
+      [ ( "data"
+        , `Assoc
+            [ ( "keeperTurnDiagnostics"
+              , `Assoc
+                  [ ("keeper", `String owner)
+                  ; ("turnRef", `String turn)
+                  ; (field, value)
+                  ] )
+            ] )
+      ]
+  in
   let compare_owners req make =
     check "the selected Keeper" req true (make keeper);
     check "same response from another Keeper" req false (make "beta") in
@@ -1967,10 +1981,20 @@ let test_keeper_prompt_read_identity () =
   compare_owners (Cmd.Get_keeper_next_request {keeper}) (fun owner -> `Assoc [
     "keeper", `String owner; "trace_id", `String "trace-1"; "checkpoint_messages", `Int 0;
     "wake_line_bytes", `Int 14; "walk", `Assoc ["refusal", `String "unavailable"]]);
-  compare_turns (Cmd.Get_keeper_cache_outcome {keeper;turn_ref}) (fun owner turn _ -> `Assoc [
-    "schema", `String "masc.keeper-cache-outcome.v1"; "keeper", `String owner;
-    "turn_ref", `String turn; "unattributed_rows", `Int 0;
-    "outcome", `Assoc ["kind", `String "turn_not_in_ledger"]]);
+  compare_turns (Cmd.Get_keeper_cache_outcome {keeper;turn_ref}) (fun owner turn _ ->
+    let payload = `Assoc [
+      "schema", `String "masc.keeper-cache-outcome.v1"; "keeper", `String owner;
+      "turn_ref", `String turn; "unattributed_rows", `Int 0;
+      "outcome", `Assoc ["kind", `String "turn_not_in_ledger"]] in
+    diag_envelope ~owner ~turn "cacheOutcome"
+      (`Assoc [ "__typename", `String "KeeperCacheOutcomeReady"
+              ; "readingJson", `String (Yojson.Safe.to_string payload) ]));
+  compare_turns (Cmd.Get_keeper_turn_transcript {keeper; turn_ref}) (fun owner turn _ ->
+    diag_envelope ~owner ~turn "turnTranscript"
+      (`Assoc [ "__typename", `String "KeeperTurnTranscriptReady"
+              ; "found", `Bool true
+              ; "user", `List [ `Assoc [ "role", `String "USER"; "content", `String "hi"; "ts", `Float 1. ] ]
+              ; "assistant", `List [] ]));
   let identity owner turn number =
     ["keeper", `String owner; "turn_ref", `String turn; "trace_id", `String "trace-1";
      "absolute_turn", `Int number; "captured_at", `Float 1.] in
@@ -1996,21 +2020,29 @@ let test_keeper_prompt_read_identity () =
   let meta ?(index=0) ?(role="user") ?(bytes=String.length text) ?(sha=digest) () =
     `Assoc ["index", `Int index; "kind", `String "message"; "role", `String role;
             "bytes", `Int bytes; "sha256", `String sha] in
-  let manifest parts owner turn number =
+  let manifest_raw parts owner turn number =
     `Assoc (identity owner turn number @ [
       "schema", `String "masc.provider-input-manifest.v1"; "parts", `List parts;
       "runtime_profile", `String "test"]) in
+  let manifest parts owner turn number =
+    diag_envelope ~owner ~turn "providerInputManifest"
+      (`Assoc [ "__typename", `String "KeeperProviderInputManifestReady"
+              ; "manifestJson", `String (Yojson.Safe.to_string (manifest_raw parts owner turn number)) ]) in
   let request = Cmd.Get_keeper_provider_input {keeper;turn_ref} in
   let selected = manifest [meta ()] in
   compare_turns request selected;
   check "inconsistent turn number" request false (selected keeper turn_ref 3);
   check "duplicate part number" request false (manifest [meta ();meta ()] keeper turn_ref 2);
-  let part = match W.decode_provider_input_manifest (selected keeper turn_ref 2) with
+  let part = match W.decode_provider_input_manifest (manifest_raw [meta ()] keeper turn_ref 2) with
     | Ok {parts=[part];_} -> part
     | Ok _ | Error _ -> Alcotest.fail "missing part" in
-  let content item payload owner turn _ = `Assoc [
-    "schema", `String "masc.provider-input-part.v1"; "keeper", `String owner;
-    "turn_ref", `String turn; "part", item; "text", `String payload] in
+  let content item payload owner turn _ =
+    let raw = `Assoc [
+      "schema", `String "masc.provider-input-part.v1"; "keeper", `String owner;
+      "turn_ref", `String turn; "part", item; "text", `String payload] in
+    diag_envelope ~owner ~turn "providerInputPart"
+      (`Assoc [ "__typename", `String "KeeperProviderInputPartReady"
+              ; "partJson", `String (Yojson.Safe.to_string raw) ]) in
   let request = Cmd.Get_keeper_provider_input_part {keeper;turn_ref;part} in
   compare_turns request (content (meta ()) text);
   List.iter (fun (item,payload) ->
@@ -2018,6 +2050,78 @@ let test_keeper_prompt_read_identity () =
       (content item payload keeper turn_ref 2))
     [meta ~index:1 (), text; meta ~role:"assistant" (), text; meta ~bytes:2 (), text;
      meta (), "다름"; meta ~sha:"88664882bd6c94940f6094540b103ca61c77cb80261c836b0beb01e18c8ad08f" (), "다름"]
+
+let test_turn_diagnostics_graphql_error_policy () =
+  let module W = Masc_tui_protocol.Wire_turn_records in
+  let answer = ref (`Null : Yojson.Safe.t) in
+  with_loopback_executor ~respond:(fun ~meth:_ ~path:_ -> 200, !answer)
+  @@ fun clock bus exec ->
+  let rec next_error () =
+    match Ui_bus.drain bus with
+    | [] -> Eio.Time.sleep clock 0.001; next_error ()
+    | [ Ui_bus.Snapshot (_, Msg.Http_reply { reply = Msg.Reply_keeper_provider_input { result = Error e; _ }; _ }) ]
+    | [ Ui_bus.Snapshot (_, Msg.Http_reply { reply = Msg.Reply_keeper_provider_input_part { result = Error e; _ }; _ }) ]
+    | [ Ui_bus.Snapshot (_, Msg.Http_reply { reply = Msg.Reply_keeper_cache_outcome { result = Error e; _ }; _ }) ]
+    | [ Ui_bus.Snapshot (_, Msg.Http_reply { reply = Msg.Reply_keeper_turn_transcript { result = Error e; _ }; _ }) ] ->
+        e
+    | _ -> Alcotest.fail "expected a turn diagnostics read error"
+  in
+  let check_status label req body expected_status retry =
+    answer := Yojson.Safe.from_string body;
+    Cmd_executor.execute exec (Cmd.Http_get { epoch = Epoch.initial; req });
+    let err = next_error () in
+    Alcotest.(check bool) (label ^ " status") true
+      (match err with
+       | Msg.Http_error { status; _ } -> status = expected_status
+       | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _ ->
+           false);
+    Alcotest.(check bool) (label ^ " retryable") retry
+      (Msg.http_error_retryable err)
+  in
+  let keeper = "alpha" and turn_ref = "trace-1#2" in
+  let part : W.provider_input_part =
+    { part_index = 0
+    ; part_kind = W.Part_system_prompt
+    ; part_bytes = 2
+    ; part_sha256 = Agent_core_sha256.digest_string "ok"
+    }
+  in
+  check_status "providerInputManifest not_found"
+    (Cmd.Get_keeper_provider_input { keeper; turn_ref })
+    {|{"data":{"keeperTurnDiagnostics":{"keeper":"alpha","turnRef":"trace-1#2","providerInputManifest":{"__typename":"KeeperProviderInputManifestNotFound","notFoundDetail":"absent"}}}}|}
+    404 false;
+  check_status "providerInputManifest unavailable"
+    (Cmd.Get_keeper_provider_input { keeper; turn_ref })
+    {|{"data":{"keeperTurnDiagnostics":{"keeper":"alpha","turnRef":"trace-1#2","providerInputManifest":{"__typename":"KeeperProviderInputManifestUnavailable","unavailableDetail":"io error"}}}}|}
+    503 true;
+  check_status "providerInputPart invalid_index"
+    (Cmd.Get_keeper_provider_input_part { keeper; turn_ref; part })
+    {|{"data":{"keeperTurnDiagnostics":{"keeper":"alpha","turnRef":"trace-1#2","providerInputPart":{"__typename":"KeeperProviderInputPartInvalidIndex","invalidDetail":"invalid index: -1"}}}}|}
+    400 false;
+  check_status "providerInputPart not_found"
+    (Cmd.Get_keeper_provider_input_part { keeper; turn_ref; part })
+    {|{"data":{"keeperTurnDiagnostics":{"keeper":"alpha","turnRef":"trace-1#2","providerInputPart":{"__typename":"KeeperProviderInputPartNotFound","notFoundDetail":"part absent"}}}}|}
+    404 false;
+  check_status "providerInputPart unavailable"
+    (Cmd.Get_keeper_provider_input_part { keeper; turn_ref; part })
+    {|{"data":{"keeperTurnDiagnostics":{"keeper":"alpha","turnRef":"trace-1#2","providerInputPart":{"__typename":"KeeperProviderInputPartUnavailable","unavailableDetail":"blob unreadable"}}}}|}
+    503 true;
+  check_status "cacheOutcome UNKNOWN_KEEPER"
+    (Cmd.Get_keeper_cache_outcome { keeper; turn_ref })
+    {|{"data":{"keeperTurnDiagnostics":{"keeper":"alpha","turnRef":"trace-1#2","cacheOutcome":{"__typename":"KeeperCacheOutcomeError","code":"UNKNOWN_KEEPER","message":"unknown keeper"}}}}|}
+    404 false;
+  check_status "cacheOutcome META_UNAVAILABLE"
+    (Cmd.Get_keeper_cache_outcome { keeper; turn_ref })
+    {|{"data":{"keeperTurnDiagnostics":{"keeper":"alpha","turnRef":"trace-1#2","cacheOutcome":{"__typename":"KeeperCacheOutcomeError","code":"META_UNAVAILABLE","message":"meta busy"}}}}|}
+    503 true;
+  check_status "cacheOutcome LEDGER_UNREADABLE"
+    (Cmd.Get_keeper_cache_outcome { keeper; turn_ref })
+    {|{"data":{"keeperTurnDiagnostics":{"keeper":"alpha","turnRef":"trace-1#2","cacheOutcome":{"__typename":"KeeperCacheOutcomeError","code":"LEDGER_UNREADABLE","message":"ledger broken"}}}}|}
+    503 true;
+  check_status "turnTranscript unavailable"
+    (Cmd.Get_keeper_turn_transcript { keeper; turn_ref })
+    {|{"data":{"keeperTurnDiagnostics":{"keeper":"alpha","turnRef":"trace-1#2","turnTranscript":{"__typename":"KeeperTurnTranscriptUnavailable","detail":"chat io"}}}}|}
+    503 true
 
 let suites =
   [ ( "reads_across_refreshes"
@@ -2051,6 +2155,8 @@ let suites =
             `Quick test_lane_addons_and_declaration_graphql_error_policy
       ; Alcotest.test_case "Global search GraphQL errors preserve HTTP retryability"
             `Quick test_global_search_graphql_error_retryability
+      ; Alcotest.test_case "Keeper turn diagnostics GraphQL error unions preserve HTTP retry policy"
+            `Quick test_turn_diagnostics_graphql_error_policy
       ; Alcotest.test_case "Artifact list keeps invalidations during an admitted GET"
             `Quick test_artifact_list_respects_invalidation_during_read
       ; Alcotest.test_case "queue drawer follows HTTP keysets across overlapping refreshes"

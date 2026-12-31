@@ -12,20 +12,17 @@ let keeper_turn_records_path ~keeper ?(limit = 50) ?turn_ref () =
   | Some _ | None -> Printf.sprintf "%s?limit=%d" base (max 1 limit)
 
 let keeper_provider_input_path ~keeper ~turn_ref =
-  Printf.sprintf "/api/v1/keepers/%s/provider-input?turn_ref=%s"
-    (percent_encode keeper) (percent_encode turn_ref)
+  Keeper_provider_input_manifest_graphql_query.get_path ~keeper ~turn_ref
 
 let keeper_provider_input_part_path ~keeper ~turn_ref ~index =
-  Printf.sprintf "/api/v1/keepers/%s/provider-input/part?turn_ref=%s&index=%d"
-    (percent_encode keeper) (percent_encode turn_ref) (max 0 index)
+  Keeper_provider_input_part_graphql_query.get_path ~keeper ~turn_ref
+    ~index:(max 0 index)
 
 let keeper_cache_outcome_path ~keeper ~turn_ref =
-  Printf.sprintf "/api/v1/keepers/%s/cache-outcome?turn_ref=%s"
-    (percent_encode keeper) (percent_encode turn_ref)
+  Keeper_cache_outcome_graphql_query.get_path ~keeper ~turn_ref
 
 let keeper_turn_transcript_path ~keeper ~turn_ref =
-  Printf.sprintf "/api/v1/keepers/%s/turn-transcript?turn_ref=%s"
-    (percent_encode keeper) (percent_encode turn_ref)
+  Keeper_turn_transcript_graphql_query.get_path ~keeper ~turn_ref
 
 (* --- Turn Records --- *)
 
@@ -410,11 +407,156 @@ let decode_provider_input_part json =
   then Error "provider-input text differs from the reported part"
   else Ok { keeper; turn_ref; part; text }
 
+(* --- GraphQL Query.keeperTurnDiagnostics Decoders --- *)
+
+let check_diagnostics_scope ~what ?keeper ?turn_ref ~got_keeper ~got_turn_ref () =
+  let* env_keeper = required_text ~what:(what ^ " keeper") got_keeper in
+  let* env_turn_ref = required_text ~what:(what ^ " turnRef") got_turn_ref in
+  let* () =
+    match keeper with
+    | Some expected when not (String.equal env_keeper expected) ->
+        Error (what ^ " keeper differs from request")
+    | Some _ | None -> Ok ()
+  in
+  let* () =
+    match turn_ref with
+    | Some expected when not (String.equal env_turn_ref expected) ->
+        Error (what ^ " turnRef differs from request")
+    | Some _ | None -> Ok ()
+  in
+  Ok (env_keeper, env_turn_ref)
+
+let decode_graphql_root ~what parse json =
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  try Ok (parse (Yojson.Safe.to_string normalized)) with
+  | Atdgen_runtime.Oj_run.Error msg ->
+      Error (what ^ " GraphQL decode failed: " ^ msg)
+  | Yojson.Json_error msg -> Error (what ^ " GraphQL JSON error: " ^ msg)
+
+type provider_input_manifest_read =
+  | Provider_input_manifest_ready of provider_input_manifest
+  | Provider_input_manifest_not_found of string
+  | Provider_input_manifest_unavailable of string
+
+let decode_provider_input_manifest_read ?keeper ?turn_ref json =
+  let* (root : Keeper_turn_diagnostics_graphql_t.keeper_provider_input_manifest_query_root) =
+    decode_graphql_root ~what:"providerInputManifest"
+      Keeper_turn_diagnostics_graphql_j.keeper_provider_input_manifest_query_root_of_string
+      json
+  in
+  let diag = root.pim_diagnostics in
+  let* env_keeper, env_turn_ref =
+    check_diagnostics_scope ~what:"providerInputManifest" ?keeper ?turn_ref
+      ~got_keeper:diag.pim_keeper ~got_turn_ref:diag.pim_turn_ref ()
+  in
+  match diag.pim_result with
+  | Keeper_turn_diagnostics_graphql_t.KeeperProviderInputManifestNotFound
+      { pim_not_found_detail } ->
+      Ok (Provider_input_manifest_not_found pim_not_found_detail)
+  | Keeper_turn_diagnostics_graphql_t.KeeperProviderInputManifestUnavailable
+      { pim_unavailable_detail } ->
+      Ok (Provider_input_manifest_unavailable pim_unavailable_detail)
+  | Keeper_turn_diagnostics_graphql_t.KeeperProviderInputManifestReady
+      { pim_manifest_json } ->
+      let* raw = parse_response_json pim_manifest_json in
+      let* manifest = decode_provider_input_manifest raw in
+      if
+        String.equal manifest.keeper env_keeper
+        && String.equal manifest.turn_ref env_turn_ref
+      then Ok (Provider_input_manifest_ready manifest)
+      else Error "provider input manifest payload differs from GraphQL envelope"
+
+type provider_input_part_read =
+  | Provider_input_part_ready of provider_input_part_content
+  | Provider_input_part_invalid_index of string
+  | Provider_input_part_not_found of string
+  | Provider_input_part_unavailable of string
+
+let decode_provider_input_part_read ?keeper ?turn_ref json =
+  let* (root : Keeper_turn_diagnostics_graphql_t.keeper_provider_input_part_query_root) =
+    decode_graphql_root ~what:"providerInputPart"
+      Keeper_turn_diagnostics_graphql_j.keeper_provider_input_part_query_root_of_string
+      json
+  in
+  let diag = root.pip_diagnostics in
+  let* env_keeper, env_turn_ref =
+    check_diagnostics_scope ~what:"providerInputPart" ?keeper ?turn_ref
+      ~got_keeper:diag.pip_keeper ~got_turn_ref:diag.pip_turn_ref ()
+  in
+  match diag.pip_result with
+  | Keeper_turn_diagnostics_graphql_t.KeeperProviderInputPartInvalidIndex
+      { pip_invalid_detail } ->
+      Ok (Provider_input_part_invalid_index pip_invalid_detail)
+  | Keeper_turn_diagnostics_graphql_t.KeeperProviderInputPartNotFound
+      { pip_not_found_detail } ->
+      Ok (Provider_input_part_not_found pip_not_found_detail)
+  | Keeper_turn_diagnostics_graphql_t.KeeperProviderInputPartUnavailable
+      { pip_unavailable_detail } ->
+      Ok (Provider_input_part_unavailable pip_unavailable_detail)
+  | Keeper_turn_diagnostics_graphql_t.KeeperProviderInputPartReady
+      { pip_part_json } ->
+      let* raw = parse_response_json pip_part_json in
+      let* content = decode_provider_input_part raw in
+      if
+        String.equal content.keeper env_keeper
+        && String.equal content.turn_ref env_turn_ref
+      then Ok (Provider_input_part_ready content)
+      else Error "provider input part payload differs from GraphQL envelope"
+
 (* --- Cache Outcome --- *)
 
 let decode_cache_outcome json =
   let* _, body = unwrap_v2_or_raw json in
   Keeper_cache_outcome_reading.of_json body
+
+type cache_outcome_error_code =
+  | Cache_outcome_unknown_keeper
+  | Cache_outcome_meta_unavailable
+  | Cache_outcome_ledger_unreadable
+
+type cache_outcome_read =
+  | Cache_outcome_ready of Keeper_cache_outcome_reading.reading
+  | Cache_outcome_error of {
+      code : cache_outcome_error_code;
+      message : string;
+    }
+
+let cache_outcome_error_code_of_graphql :
+    Keeper_turn_diagnostics_graphql_t.cache_outcome_error_code ->
+    cache_outcome_error_code = function
+  | Coe_unknown_keeper -> Cache_outcome_unknown_keeper
+  | Coe_meta_unavailable -> Cache_outcome_meta_unavailable
+  | Coe_ledger_unreadable -> Cache_outcome_ledger_unreadable
+
+let decode_cache_outcome_read ?keeper ?turn_ref json =
+  let* (root : Keeper_turn_diagnostics_graphql_t.keeper_cache_outcome_query_root) =
+    decode_graphql_root ~what:"cacheOutcome"
+      Keeper_turn_diagnostics_graphql_j.keeper_cache_outcome_query_root_of_string
+      json
+  in
+  let diag = root.co_diagnostics in
+  let* env_keeper, env_turn_ref =
+    check_diagnostics_scope ~what:"cacheOutcome" ?keeper ?turn_ref
+      ~got_keeper:diag.co_keeper ~got_turn_ref:diag.co_turn_ref ()
+  in
+  match diag.co_result with
+  | Keeper_turn_diagnostics_graphql_t.KeeperCacheOutcomeError
+      { coe_code; coe_message } ->
+      Ok
+        (Cache_outcome_error
+           {
+             code = cache_outcome_error_code_of_graphql coe_code;
+             message = coe_message;
+           })
+  | Keeper_turn_diagnostics_graphql_t.KeeperCacheOutcomeReady
+      { cor_reading_json } ->
+      let* raw = parse_response_json cor_reading_json in
+      let* reading = Keeper_cache_outcome_reading.of_json raw in
+      if
+        String.equal reading.keeper env_keeper
+        && String.equal (Ids.Turn_ref.to_string reading.turn_ref) env_turn_ref
+      then Ok (Cache_outcome_ready reading)
+      else Error "cache outcome payload differs from GraphQL envelope"
 
 (* --- Turn Transcript --- *)
 
@@ -450,6 +592,61 @@ let decode_turn_transcript json =
   let* user = decode_list "user" decode_transcript_line user_raw in
   let* assistant = decode_list "assistant" decode_transcript_line asst_raw in
   Ok { keeper; turn_ref; found; user; assistant }
+
+type turn_transcript_read =
+  | Turn_transcript_ready of turn_transcript
+  | Turn_transcript_unavailable of string
+
+let transcript_role_to_string :
+    Keeper_turn_diagnostics_graphql_t.transcript_role -> string = function
+  | Tr_user -> "user"
+  | Tr_assistant -> "assistant"
+  | Tr_request_failure -> "request_failure"
+
+let decode_graphql_transcript_line
+    (line : Keeper_turn_diagnostics_graphql_t.transcript_line) =
+  if Float.is_finite line.tl_ts then
+    Ok
+      {
+        role = transcript_role_to_string line.tl_role;
+        content = line.tl_content;
+        ts_unix = line.tl_ts;
+      }
+  else Error "turnTranscript line timestamp must be finite"
+
+let decode_turn_transcript_read ?keeper ?turn_ref json =
+  let* (root : Keeper_turn_diagnostics_graphql_t.keeper_turn_transcript_query_root) =
+    decode_graphql_root ~what:"turnTranscript"
+      Keeper_turn_diagnostics_graphql_j.keeper_turn_transcript_query_root_of_string
+      json
+  in
+  let diag = root.tt_diagnostics in
+  let* env_keeper, env_turn_ref =
+    check_diagnostics_scope ~what:"turnTranscript" ?keeper ?turn_ref
+      ~got_keeper:diag.tt_keeper ~got_turn_ref:diag.tt_turn_ref ()
+  in
+  match diag.tt_result with
+  | Keeper_turn_diagnostics_graphql_t.KeeperTurnTranscriptUnavailable
+      { ttu_detail } ->
+      Ok (Turn_transcript_unavailable ttu_detail)
+  | Keeper_turn_diagnostics_graphql_t.KeeperTurnTranscriptReady
+      { ttr_found; ttr_user; ttr_assistant } ->
+      let* user = decode_list "user" decode_graphql_transcript_line ttr_user in
+      let* assistant =
+        decode_list "assistant" decode_graphql_transcript_line ttr_assistant
+      in
+      let has_rows = user <> [] || assistant <> [] in
+      if Bool.equal ttr_found has_rows then
+        Ok
+          (Turn_transcript_ready
+             {
+               keeper = env_keeper;
+               turn_ref = env_turn_ref;
+               found = ttr_found;
+               user;
+               assistant;
+             })
+      else Error "turnTranscript found flag disagrees with transcript lines"
 
 (* --- The flow of one turn --- *)
 

@@ -4132,6 +4132,7 @@
 (include stanzas/test_graphql_query_limits.inc)
 (include stanzas/test_graphql_board.inc)
 (include stanzas/test_graphql_global_search.inc)
+(include stanzas/test_graphql_turn_diagnostics.inc)
 (include stanzas/test_graphql_published_artifacts.inc)
 (include stanzas/test_graphql_candle.inc)
 (include stanzas/test_graphql_runtime_tools_usage.inc)

@@ -80,6 +80,41 @@ let global_search_read = function
       refused 400 message
   | Wire_global_search.Search_refused { kind = Error_server_transient; message } ->
       refused 503 message
+
+let provider_input_manifest_answer = function
+  | Wire_turn_records.Provider_input_manifest_ready manifest -> Ok manifest
+  | Wire_turn_records.Provider_input_manifest_not_found detail ->
+      refused 404 detail
+  | Wire_turn_records.Provider_input_manifest_unavailable detail ->
+      refused 503 detail
+
+let provider_input_part_answer ~part = function
+  | Wire_turn_records.Provider_input_part_ready content ->
+      if Wire_turn_records.equal_provider_input_part part content.part then
+        Ok content
+      else Error (Msg.Decode_error "provider input part differs from selection")
+  | Wire_turn_records.Provider_input_part_invalid_index detail ->
+      refused 400 detail
+  | Wire_turn_records.Provider_input_part_not_found detail ->
+      refused 404 detail
+  | Wire_turn_records.Provider_input_part_unavailable detail ->
+      refused 503 detail
+
+let cache_outcome_answer = function
+  | Wire_turn_records.Cache_outcome_ready reading -> Ok reading
+  | Wire_turn_records.Cache_outcome_error { code; message } ->
+      let status =
+        match code with
+        | Wire_turn_records.Cache_outcome_unknown_keeper -> 404
+        | Wire_turn_records.Cache_outcome_meta_unavailable
+        | Wire_turn_records.Cache_outcome_ledger_unreadable ->
+            503
+      in
+      refused status message
+
+let turn_transcript_answer = function
+  | Wire_turn_records.Turn_transcript_ready transcript -> Ok transcript
+  | Wire_turn_records.Turn_transcript_unavailable detail -> refused 503 detail
 (* An answer about something else than what was asked cannot be read. *)
 let about asked ~otherwise decode json =
   let* value = decode json in
@@ -450,24 +485,29 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
         |> about asked ~otherwise:"turn records differ from request" |> read in
       reply (Reply_keeper_context_turn_records { keeper; result })
   | Get_keeper_provider_input { keeper; turn_ref } ->
-      let asked (manifest : Wire_turn_records.provider_input_manifest) =
-        String.equal manifest.keeper keeper && String.equal manifest.turn_ref turn_ref in
-      let result = Wire_turn_records.decode_provider_input_manifest
-        |> about asked ~otherwise:"provider input differs from request" |> read in
+      let result =
+        Result.bind
+          (read
+             (Wire_turn_records.decode_provider_input_manifest_read ~keeper
+                ~turn_ref))
+          provider_input_manifest_answer
+      in
       reply (Reply_keeper_provider_input { keeper; turn_ref; result })
   | Get_keeper_provider_input_part { keeper; turn_ref; part } ->
-      let asked (content : Wire_turn_records.provider_input_part_content) =
-        String.equal content.keeper keeper && String.equal content.turn_ref turn_ref
-        && Wire_turn_records.equal_provider_input_part part content.part in
-      let result = Wire_turn_records.decode_provider_input_part
-        |> about asked ~otherwise:"provider input part differs from selection" |> read in
+      let result =
+        Result.bind
+          (read
+             (Wire_turn_records.decode_provider_input_part_read ~keeper
+                ~turn_ref))
+          (provider_input_part_answer ~part)
+      in
       reply (Reply_keeper_provider_input_part { keeper; turn_ref; part; result })
   | Get_keeper_cache_outcome { keeper; turn_ref } ->
-      let asked (reading : Keeper_cache_outcome_reading.reading) =
-        String.equal reading.keeper keeper
-        && String.equal (Ids.Turn_ref.to_string reading.turn_ref) turn_ref in
-      let result = Wire_turn_records.decode_cache_outcome
-        |> about asked ~otherwise:"cache outcome differs from request" |> read in
+      let result =
+        Result.bind
+          (read (Wire_turn_records.decode_cache_outcome_read ~keeper ~turn_ref))
+          cache_outcome_answer
+      in
       reply (Reply_keeper_cache_outcome { keeper; turn_ref; result })
   | Get_keeper_next_request { keeper } ->
       let asked (forecast : Wire_turn_forecast.next_request_forecast) =
@@ -499,13 +539,11 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
         |> about asked ~otherwise:"prompt comparison differs from request" |> read in
       reply (Reply_keeper_prompt_diff { keeper; from_ref; to_ref; result })
   | Get_keeper_turn_transcript { keeper; turn_ref } ->
-      let asked (transcript : Wire_turn_records.turn_transcript) =
-        String.equal transcript.keeper keeper && String.equal transcript.turn_ref turn_ref
-      in
       let result =
-        Wire_turn_records.decode_turn_transcript
-        |> about asked ~otherwise:"turn transcript response identity differs from request"
-        |> read
+        Result.bind
+          (read
+             (Wire_turn_records.decode_turn_transcript_read ~keeper ~turn_ref))
+          turn_transcript_answer
       in
       reply (Reply_keeper_turn_transcript { keeper; turn_ref; result })
   | Get_keeper_tool_stats { keeper; _ } ->

@@ -58,7 +58,7 @@ const patchbay = {
   outJacks: [], localSignals: [], goalThroughput: { linkedGoalIds: [] }, configuredKeeperNames: names,
   passageRecord: { readError: null, unreadQueues: [], oldestAt: null, unreadableLineCount: 0 },
   outsideTextWriters: [], outsideTextEffects: [], outsideTextReadable: true, outsideTextProblems: [],
-  walkToolNames: [], walkMemoryNames: [], walkHostKeeperNames: [], aiCoverAvailable: false,
+  walkToolNames: [], walkSiteToolNames: [], walkMemoryNames: [], walkHostKeeperNames: [], aiCoverAvailable: false,
 }
 
 export const searchTerm = '오늘'

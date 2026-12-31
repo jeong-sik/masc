@@ -9,6 +9,15 @@ import {
   KEEPER_MEMORY_FACTS_GQL_OP, KEEPER_MEMORY_JOURNAL_GQL_OP,
   keeperMemoryFactsFromLegacy, keeperMemoryJournalFromLegacy,
 } from '../src/test-support/keeper-memory-graphql.ts'
+import {
+  parseProviderInputManifestGql,
+  parseProviderInputPartGql,
+  parseTurnTranscriptGql,
+  providerInputManifestRelayData,
+  providerInputManifestRelayNotFound,
+  providerInputPartRelayData,
+  turnTranscriptRelayData,
+} from '../src/test-support/turn-diagnostics-graphql.ts'
 
 const keeper = 'dawn'
 const turns = measuredTurns(keeper)
@@ -182,9 +191,16 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
         }
         return route.fulfill({ json: diff })
       }
-      case 'provider-input': return route.fulfill({ status: 404, json: { error: 'No provider snapshot' } })
       default: return route.fallback()
     }
+  })
+  await page.route(url => url.origin === origin && url.pathname === '/graphql', route => {
+    const req = route.request()
+    const pi = parseProviderInputManifestGql(req.url(), { body: req.postData() })
+    if (pi && pi.keeper === keeper) {
+      return route.fulfill({ json: providerInputManifestRelayNotFound(keeper, pi.turnRef, 'No provider snapshot') })
+    }
+    return route.fallback()
   })
   await page.goto(origin + '/dashboard/#' + keeperPath(keeper, 'prompt'))
   const panel = page.getByTestId('keeper-cache-panel')
@@ -497,7 +513,18 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   entries.splice(0, entries.length, ...samples.map(({ index }) => ({ ...index, ordinary_memory_ids: [id] })))
   await page.route(url => url.origin === origin && url.pathname === '/graphql', route => {
     const req = route.request()
-    switch (graphqlOperation(req.url(), { body: req.postData() })) {
+    const init = { body: req.postData() }
+    const transcriptReq = parseTurnTranscriptGql(req.url(), init)
+    if (transcriptReq && transcriptReq.keeper === keeper) {
+      const turn_ref = transcriptReq.turnRef
+      const at = samples.find(s => s.index.turn_ref === turn_ref).index.captured_at
+      return route.fulfill({ json: turnTranscriptRelayData(keeper, turn_ref, {
+        found: true,
+        user: [{ role: 'user', content: '무엇을 기록하면 될까요?', ts: at - 60 }],
+        assistant: [{ role: 'assistant', content: '관측 일지를 확인해 볼게요.', ts: at + 30 }],
+      }) })
+    }
+    switch (graphqlOperation(req.url(), init)) {
       case KEEPER_MEMORY_FACTS_GQL_OP:
         return route.fulfill({ json: keeperMemoryFactsFromLegacy({ ordinary: { present: true, facts: [
           { memory_id: id, claim: samples[0].body.blocks[0].text, category: 'lesson', first_seen: first, last_seen: latest },
@@ -506,13 +533,6 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
         return route.fulfill({ json: keeperMemoryJournalFromLegacy({ entries: [], activity: { events: [] } }, keeper) })
       default: return route.fallback()
     }
-  })
-  await page.route(url => url.origin === origin && url.pathname === base + 'turn-transcript', route => {
-    const turn_ref = new URL(route.request().url()).searchParams.get('turn_ref')
-    const at = samples.find(s => s.index.turn_ref === turn_ref).index.captured_at
-    return route.fulfill({ json: { schema: 'masc.keeper.turn-transcript.v2', keeper, turn_ref,
-      source: 'keeper_chat_store', found: true, user: [{ role: 'user', content: '무엇을 기록하면 될까요?', ts: at - 60 }],
-      assistant: [{ role: 'assistant', content: '관측 일지를 확인해 볼게요.', ts: at + 30 }] } })
   })
   await page.goto(origin + '/dashboard/#' + keeperPath(keeper, 'memory'))
   const reader = page.locator('.km-reading')
@@ -614,16 +634,6 @@ async function checkWorldTerms({ page, origin, base, capture, size }) {
     }
     if (url.searchParams.get('turn_ref') !== turn_ref) return route.fallback()
     switch (url.pathname.slice(base.length)) {
-      case 'provider-input':
-        return send({ dashboard_surface: '/api/v1/keepers/:name/provider-input',
-          schema: 'masc.provider-input-manifest.v1', keeper, turn_ref, absolute_turn: 7, trace_id: 'trace-one',
-          runtime_profile: 'local', captured_at: now - 70, reply_request: { node_id: 'weather-request' },
-          wire: { phase: 'Pre_dispatch_serialization', capture_id: 'weather', provider: 'openai-compatible',
-            model: 'example-model', http_codec: 'responses', stream: true, body_bytes: 8192,
-            body_sha256: 'a'.repeat(64) }, parts: [part] })
-      case 'provider-input/part':
-        return send({ dashboard_surface: '/api/v1/keepers/:name/provider-input/part',
-          schema: 'masc.provider-input-part.v1', keeper, turn_ref, part, text })
       case 'provider-input/memory-formation':
         assert.equal(url.searchParams.get('origin'), 'world_search')
         assert.equal(url.searchParams.get('index'), '0')
@@ -631,6 +641,27 @@ async function checkWorldTerms({ page, origin, base, capture, size }) {
         return send({ schema: 'masc.reply-world-search.v1', turn_ref, index: 0, query, all_terms_count: 0, facts })
       default: return route.fallback()
     }
+  })
+  await page.route(url => url.origin === origin && url.pathname === '/graphql', route => {
+    const req = route.request()
+    const init = { body: req.postData() }
+    const pi = parseProviderInputManifestGql(req.url(), init)
+    if (pi && pi.keeper === keeper && pi.turnRef === turn_ref) {
+      return route.fulfill({ json: providerInputManifestRelayData(keeper, turn_ref, {
+        schema: 'masc.provider-input-manifest.v1', keeper, turn_ref, absolute_turn: 7, trace_id: 'trace-one',
+        runtime_profile: 'local', captured_at: now - 70, reply_request: { node_id: 'weather-request' },
+        wire: { phase: 'Pre_dispatch_serialization', capture_id: 'weather', provider: 'openai-compatible',
+          model: 'example-model', http_codec: 'responses', stream: true, body_bytes: 8192,
+          body_sha256: 'a'.repeat(64) }, parts: [part],
+      }) })
+    }
+    const partReq = parseProviderInputPartGql(req.url(), init)
+    if (partReq && partReq.keeper === keeper && partReq.turnRef === turn_ref) {
+      return route.fulfill({ json: providerInputPartRelayData(keeper, turn_ref, {
+        schema: 'masc.provider-input-part.v1', keeper, turn_ref, part, text,
+      }) })
+    }
+    return route.fallback()
   })
   await page.goto(origin + '/dashboard/#' + keeperPath(keeper, 'chat'))
   await page.getByTestId('chat-reply-evidence').click()

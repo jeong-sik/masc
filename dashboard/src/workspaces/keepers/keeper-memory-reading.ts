@@ -10,10 +10,13 @@ import {
   useState,
   type SyntheticEvent,
 } from 'react'
-import { apiGet, type ApiError } from '../../core/transport'
+import { type ApiError } from '../../core/transport'
 import { currentUiLang } from '../../lib/copy'
 import type { Result } from '../../lib/result'
-import { decodeTurnTranscript, type TurnTranscriptLine } from '../../api/dashboard-turn-records'
+import {
+  fetchKeeperTurnTranscriptRelay,
+  type TurnTranscriptLine,
+} from '../../api/dashboard-turn-records'
 import { boardMemorySourceHref, labelForActivityKind, type KeeperGraphEvent } from '../knowledge/memory-graph-model'
 import { KeeperReadNotice, useKeeperRead } from './keeper-read'
 import { fetchKeeperPromptCaptureApi } from './keeper-prompt-api'
@@ -24,13 +27,7 @@ import { memoryReadingRows, orderMemoryRows, type MemoryDelivery, type MemoryRea
 import './keeper-memory-reading.css'
 
 function fetchTranscript(keeper: string, turnRef: string, signal: AbortSignal) {
-  return apiGet(`/api/v1/keepers/${encodeURIComponent(keeper)}/turn-transcript?turn_ref=${encodeURIComponent(turnRef)}`, {
-    signal, decode: raw => {
-      const transcript = decodeTurnTranscript(raw, keeper, turnRef)
-      if (!transcript) throw new Error('선택한 Keeper와 턴의 발화 원문을 확인할 수 없습니다.')
-      return transcript
-    },
-  })
+  return fetchKeeperTurnTranscriptRelay(keeper, turnRef, signal)
 }
 
 function isRecallBlock(block: PromptCaptureIndexBlock) {

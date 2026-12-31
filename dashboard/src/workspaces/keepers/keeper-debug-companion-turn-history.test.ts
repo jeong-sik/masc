@@ -10,6 +10,14 @@ import { authSession, resetAuthStateForTests } from '../../core'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { isKeeperMemoryInternalsGqlUrl, keeperMemoryInternalsFromLegacy } from '../../test-support/keeper-memory-graphql'
 import { toolCallsRead, toolCallsReply } from '../../test-support/tool-calls-graphql'
+import {
+  parseProviderInputManifestGql,
+  parseTurnRecordGql,
+  providerInputManifestRelayData,
+  providerInputManifestRelayUnavailable,
+  turnRecordRelayData,
+  turnRecordRelayNotFound,
+} from '../../test-support/turn-diagnostics-graphql'
 import { KeeperDebugCompanion } from './keeper-debug-companion'
 import { PROMPT_CAPTURE_INDEX_SCHEMA, PROMPT_CAPTURE_SCHEMA } from './prompt-capture-wire'
 
@@ -92,14 +100,15 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
 
   it('loads /prompt-captures + /prompt-capture instead of /last-prompt and switches historical turns', async () => {
     const requested: string[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       requested.push(url)
       if (url.includes('/prompt-captures')) return jsonResponse(makeIndex([9, 8]))
       if (url.includes('/prompt-capture?turn_ref=trace-cmp%239')) return jsonResponse(makeCapture(9, 'turn-9-ctx'))
       if (url.includes('/prompt-capture?turn_ref=trace-cmp%238')) return jsonResponse(makeCapture(8, 'turn-8-ctx'))
-      if (url.includes('/provider-input?turn_ref=trace-cmp%239')) return jsonResponse(makeProviderManifest(9))
-      if (url.includes('/provider-input?turn_ref=trace-cmp%238')) return jsonResponse(makeProviderManifest(8))
+      const pi = parseProviderInputManifestGql(input, init)
+      if (pi?.turnRef === 'trace-cmp#9') return jsonResponse(providerInputManifestRelayData('albini', pi.turnRef, makeProviderManifest(9)))
+      if (pi?.turnRef === 'trace-cmp#8') return jsonResponse(providerInputManifestRelayData('albini', pi.turnRef, makeProviderManifest(8)))
       if (url.includes('/turn-records')) return jsonResponse(emptyTurnRecords())
       if (url.includes('/checkpoints')) return jsonResponse({ current: null, current_status: 'missing', current_error: null, history: [], history_errors: [] })
       if (isKeeperMemoryInternalsGqlUrl(url)) return jsonResponse(keeperMemoryInternalsFromLegacy({ compaction: { epoch_count: 1 } }, 'albini'))
@@ -218,25 +227,25 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
     const lookups: string[] = []
     let windowFailed = false
     let preparedAgain = false
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), 'http://localhost')
       const captured = windowFailed ? 11 : 9
+      const pi = parseProviderInputManifestGql(input, init)
+      if (pi) return jsonResponse(providerInputManifestRelayData(pi.keeper, pi.turnRef, makeProviderManifest(captured)))
+      const tr = parseTurnRecordGql(input, init)
+      if (tr) {
+        lookups.push(tr.turnRef)
+        return tr.turnRef === 'trace-cmp#9'
+          ? jsonResponse(turnRecordRelayData('albini', tr.turnRef, row(9, 35).record))
+          : jsonResponse(turnRecordRelayNotFound('albini', tr.turnRef, 'absent'))
+      }
       if (url.pathname.endsWith('/prompt-captures')) {
         const page = makeIndex([captured])
         if (preparedAgain && !windowFailed) page.entries[0]!.captured_at = recent.record.ts + 1
         return jsonResponse(page)
       }
       if (url.pathname.endsWith('/prompt-capture')) return jsonResponse(makeCapture(captured, 'context'))
-      if (url.pathname.endsWith('/provider-input')) return jsonResponse(makeProviderManifest(captured))
       if (url.pathname.endsWith('/turn-records')) {
-        const ref = url.searchParams.get('turn_ref')
-        if (ref) {
-          lookups.push(ref)
-          return ref === 'trace-cmp#9' ? jsonResponse({
-            keeper: 'albini', turn_ref: ref, source: 'turn_record',
-            count: 1, skipped_rows: 0, entries: [row(9, 35)],
-          }) : jsonResponse({ error: { message: 'absent' } }, 404)
-        }
         if (windowFailed) return jsonResponse({ error: { message: 'unavailable' } }, 503)
         return jsonResponse({
           ...emptyTurnRecords(), count: 1, health: 'ok', stale_reason: null,
@@ -278,7 +287,7 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
 
   it('auto-follows a newer turn when returning to Context without an explicit user selection', async () => {
     let availableTurns: number[] = [9, 8]
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url.includes('/prompt-captures')) return jsonResponse(makeIndex(availableTurns))
       const capMatch = url.match(/prompt-capture\?turn_ref=trace-cmp%23(\d+)/)
@@ -286,8 +295,11 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
         const n = Number(capMatch[1])
         return jsonResponse(makeCapture(n, `turn-${n}-ctx`))
       }
-      const piMatch = url.match(/provider-input\?turn_ref=trace-cmp%23(\d+)/)
-      if (piMatch) return jsonResponse(makeProviderManifest(Number(piMatch[1])))
+      const pi = parseProviderInputManifestGql(input, init)
+      if (pi) {
+        const m = pi.turnRef.match(/^trace-cmp#(\d+)$/)
+        if (m) return jsonResponse(providerInputManifestRelayData(pi.keeper, pi.turnRef, makeProviderManifest(Number(m[1]))))
+      }
       if (url.includes('/turn-records')) return jsonResponse(emptyTurnRecords())
       if (url.includes('/checkpoints')) return jsonResponse({ current: null, current_status: 'missing', current_error: null, history: [], history_errors: [] })
       if (isKeeperMemoryInternalsGqlUrl(url)) return jsonResponse(keeperMemoryInternalsFromLegacy({ compaction: { epoch_count: 1 } }, 'albini'))
@@ -311,13 +323,14 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
   })
 
   it('clears previous turn prompt and provider summaries when switching to a turn whose read fails with 500', async () => {
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url.includes('/prompt-captures')) return jsonResponse(makeIndex([9, 8]))
       if (url.includes('/prompt-capture?turn_ref=trace-cmp%239')) return jsonResponse(makeCapture(9, 'turn-9-ctx'))
       if (url.includes('/prompt-capture?turn_ref=trace-cmp%238')) return jsonResponse({ error: 'store unavailable' }, 503)
-      if (url.includes('/provider-input?turn_ref=trace-cmp%239')) return jsonResponse(makeProviderManifest(9))
-      if (url.includes('/provider-input?turn_ref=trace-cmp%238')) return jsonResponse({ error: 'internal error' }, 500)
+      const pi = parseProviderInputManifestGql(input, init)
+      if (pi?.turnRef === 'trace-cmp#9') return jsonResponse(providerInputManifestRelayData(pi.keeper, pi.turnRef, makeProviderManifest(9)))
+      if (pi?.turnRef === 'trace-cmp#8') return jsonResponse(providerInputManifestRelayUnavailable(pi.keeper, pi.turnRef, 'internal error'))
       if (url.includes('/turn-records')) return jsonResponse(emptyTurnRecords())
       if (url.includes('/checkpoints')) return jsonResponse({ current: null, current_status: 'missing', current_error: null, history: [], history_errors: [] })
       if (isKeeperMemoryInternalsGqlUrl(url)) return jsonResponse(keeperMemoryInternalsFromLegacy({ compaction: { epoch_count: 1 } }, 'albini'))

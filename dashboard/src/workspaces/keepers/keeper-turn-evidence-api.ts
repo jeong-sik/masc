@@ -3,11 +3,6 @@
 import {
   decodeKeeperReplyEvidence,
   decodeKeeperReplyEvidencePart,
-  decodeProviderInputPart,
-  decodeProviderInputSnapshot,
-  decodeReplyProviderInputPart,
-  keeperProviderInputManifestPath,
-  keeperProviderInputPartPath,
   type ProviderInputPart,
   type ProviderInputSnapshot,
   type ReplyEvidence,
@@ -15,12 +10,16 @@ import {
 } from '../../api/dashboard-provider-input'
 import type { Result } from '../../lib/result'
 import {
-  decodeTurnRecordLookup,
   decodeTurnRecordsResponse,
   type TurnRecordEntry,
   type TurnRecordsResponse,
 } from '../../api/dashboard-turn-records'
-import { type ApiError, apiGet, apiReadOnce } from '../../core/transport'
+import { type ApiError, apiGet } from '../../core/transport'
+import {
+  fetchKeeperProviderInputPartRelay,
+  fetchKeeperProviderInputRelay,
+  fetchKeeperTurnRecordRelay,
+} from './keeper-turn-diagnostics-relay'
 import { decodeTelemetryFreshnessMetadata } from '../../api/dashboard-shared'
 import type {
   CheckpointInventoryData,
@@ -49,18 +48,7 @@ export function fetchKeeperTurnRecordsApi(keeper: string, limit = 60, signal?: A
 }
 
 export function fetchKeeperTurnRecordApi(keeper: string, turnRef: string, signal?: AbortSignal): Promise<Result<TurnRecordEntry, ApiError>> {
-  return apiGet<TurnRecordEntry>(
-    `/api/v1/keepers/${encodeURIComponent(keeper)}/turn-records?turn_ref=${encodeURIComponent(turnRef)}`,
-    {
-      signal,
-      cache: 'no-store',
-      decode: (raw) => {
-        const record = decodeTurnRecordLookup(raw, keeper, turnRef)
-        if (!record) throw new Error('유효하지 않은 keeper turn record lookup payload')
-        return record
-      },
-    },
-  )
+  return fetchKeeperTurnRecordRelay(keeper, turnRef, signal)
 }
 
 function retainedProjection(raw: Record<string, unknown>): KeeperRetainedProjection | null {
@@ -129,20 +117,9 @@ export function fetchKeeperProviderInputApi(
   turnRef: string,
   signal?: AbortSignal,
 ): Promise<Result<ProviderInputSnapshot, ApiError>> {
-  // The same turn URL can now name a later tool round or a new attempt.
-  return apiReadOnce<ProviderInputSnapshot>(
-    { method: 'GET', path: keeperProviderInputManifestPath(keeper, turnRef), cache: 'no-store' },
-    {
-      signal,
-      decode: (raw) => {
-        const snapshot = decodeProviderInputSnapshot(raw)
-        if (snapshot === null || snapshot.keeper !== keeper || snapshot.turnRef !== turnRef) {
-          throw new Error('provider-input manifest does not match the requested keeper and turn')
-        }
-        return snapshot
-      },
-    },
-  )
+  // The same turn identity can name a later tool round or a new attempt, so the
+  // Relay snapshot runs with noStore: true.
+  return fetchKeeperProviderInputRelay(keeper, turnRef, signal)
 }
 
 const replyMessageOriginHeaders = {
@@ -212,18 +189,7 @@ export function fetchKeeperProviderInputPartApi(
   signal?: AbortSignal,
   replyEvidence = false,
 ): Promise<Result<string | ReplyProviderInputPart, ApiError>> {
-  return apiGet<string | ReplyProviderInputPart>(
-    keeperProviderInputPartPath(keeper, turnRef, part.index, replyEvidence),
-    {
-      signal,
-      decode: (raw) => {
-        const expected = { keeper, turnRef, part }
-        const content = replyEvidence ? decodeReplyProviderInputPart(raw, expected) : decodeProviderInputPart(raw, expected)
-        if (content === null) throw new Error(`provider-input part ${part.index} does not match the manifest`)
-        return content
-      },
-    },
-  )
+  return fetchKeeperProviderInputPartRelay(keeper, turnRef, part, signal, replyEvidence)
 }
 
 export function fetchKeeperRawTracesApi(keeper: string, limit = 15): Promise<Result<readonly RawTraceTurnItem[], ApiError>> {

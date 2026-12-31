@@ -119,10 +119,51 @@ val decode_provider_input_manifest :
 val decode_provider_input_part :
   Yojson.Safe.t -> (provider_input_part_content, string) result
 
+type provider_input_manifest_read =
+  | Provider_input_manifest_ready of provider_input_manifest
+  | Provider_input_manifest_not_found of string
+  | Provider_input_manifest_unavailable of string
+
+val decode_provider_input_manifest_read :
+  ?keeper:string ->
+  ?turn_ref:string ->
+  Yojson.Safe.t ->
+  (provider_input_manifest_read, string) result
+
+type provider_input_part_read =
+  | Provider_input_part_ready of provider_input_part_content
+  | Provider_input_part_invalid_index of string
+  | Provider_input_part_not_found of string
+  | Provider_input_part_unavailable of string
+
+val decode_provider_input_part_read :
+  ?keeper:string ->
+  ?turn_ref:string ->
+  Yojson.Safe.t ->
+  (provider_input_part_read, string) result
+
 (** {1 Cache Outcome ([/cache-outcome])} *)
 
 val decode_cache_outcome :
   Yojson.Safe.t -> (Keeper_cache_outcome_reading.reading, string) result
+
+type cache_outcome_error_code =
+  | Cache_outcome_unknown_keeper
+  | Cache_outcome_meta_unavailable
+  | Cache_outcome_ledger_unreadable
+
+type cache_outcome_read =
+  | Cache_outcome_ready of Keeper_cache_outcome_reading.reading
+  | Cache_outcome_error of {
+      code : cache_outcome_error_code;
+      message : string;
+    }
+
+val decode_cache_outcome_read :
+  ?keeper:string ->
+  ?turn_ref:string ->
+  Yojson.Safe.t ->
+  (cache_outcome_read, string) result
 
 (** {1 Turn Transcript ([/turn-transcript])} *)
 
@@ -141,6 +182,16 @@ type turn_transcript = {
 }
 
 val decode_turn_transcript : Yojson.Safe.t -> (turn_transcript, string) result
+
+type turn_transcript_read =
+  | Turn_transcript_ready of turn_transcript
+  | Turn_transcript_unavailable of string
+
+val decode_turn_transcript_read :
+  ?keeper:string ->
+  ?turn_ref:string ->
+  Yojson.Safe.t ->
+  (turn_transcript_read, string) result
 
 (** {1 The flow of one turn} *)
 

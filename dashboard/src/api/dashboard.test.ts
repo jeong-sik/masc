@@ -7,6 +7,10 @@ import {
   setGateMode,
 } from './dashboard-gate'
 import {
+  parseTurnTranscriptGql,
+  turnTranscriptRelayData,
+} from '../test-support/turn-diagnostics-graphql'
+import {
   decodeTurnRecordsResponse,
   fetchKeeperTurnTranscript,
   parseMemoryOsFactCategory,
@@ -345,29 +349,23 @@ describe('decodeMemoryOsFact via decodeTurnRecordsResponse', () => {
 })
 
 describe('fetchKeeperTurnTranscript', () => {
-  it('encodes the turn_ref join key and decodes operator/keeper lines (RFC-0233 §7)', async () => {
+  it('queries Query.keeperTurnDiagnostics.turnTranscript and decodes operator/keeper lines', async () => {
     const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(
-      new Response(JSON.stringify({
-        keeper: 'keeper-alpha',
-        turn_ref: 'trace-xyz#3',
+      new Response(JSON.stringify(turnTranscriptRelayData('keeper-alpha', 'trace-xyz#3', {
         found: true,
-        source: 'keeper_chat_store',
-        schema: 'masc.keeper.turn-transcript.v2',
         user: [{ role: 'user', content: 'request A', ts: 10 }],
         assistant: [
           { role: 'assistant', content: 'reply A', ts: 11 },
           { role: 'request_failure', content: 'failed', ts: 12 },
         ],
-      }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      })), { status: 200, headers: { 'Content-Type': 'application/json' } }),
     ))
     vi.stubGlobal('fetch', fetchMock)
 
     const result = await fetchKeeperTurnTranscript('keeper-alpha', 'trace-xyz#3')
 
-    // The '#' must be percent-encoded so it reaches the server as a query value.
-    expect(fetchMock.mock.calls[0]?.[0]).toBe(
-      '/api/v1/keepers/keeper-alpha/turn-transcript?turn_ref=trace-xyz%233',
-    )
+    const parsed = parseTurnTranscriptGql(fetchMock.mock.calls[0]![0] as RequestInfo | URL, fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)
+    expect(parsed).toEqual({ keeper: 'keeper-alpha', turnRef: 'trace-xyz#3' })
     expect(result.found).toBe(true)
     expect(result.user[0]?.content).toBe('request A')
     expect(result.assistant[0]?.content).toBe('reply A')
@@ -376,15 +374,11 @@ describe('fetchKeeperTurnTranscript', () => {
 
   it('decodes explicit absence (found=false) without fabricating lines', async () => {
     const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(
-      new Response(JSON.stringify({
-        keeper: 'keeper-alpha',
-        turn_ref: 'trace-xyz#99',
+      new Response(JSON.stringify(turnTranscriptRelayData('keeper-alpha', 'trace-xyz#99', {
         found: false,
-        source: 'keeper_chat_store',
-        schema: 'masc.keeper.turn-transcript.v2',
         user: [],
         assistant: [],
-      }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      })), { status: 200, headers: { 'Content-Type': 'application/json' } }),
     ))
     vi.stubGlobal('fetch', fetchMock)
 
@@ -395,23 +389,32 @@ describe('fetchKeeperTurnTranscript', () => {
     expect(result.assistant).toEqual([])
   })
   const invalidTranscripts: Array<[string, Record<string, unknown>]> = [
-    ['unversioned history', { schema: undefined }],
     ['foreign keeper', { keeper: 'another-keeper' }],
-    ['foreign turn', { turn_ref: 'another-trace#3' }],
+    ['foreign turn', { turnRef: 'another-trace#3' }],
     ['contradictory absence', { found: true }],
-    ['malformed line', { found: true, assistant: [{ role: 'assistant', content: 12, ts: 1 }] }],
-    ['wrong-side line', { found: true, user: [{ role: 'assistant', content: 'wrong side', ts: 1 }] }],
-    ['non-numeric timestamp', { found: true, assistant: [{ role: 'assistant', content: 'text', ts: '1' }] }],
+    ['malformed line', { found: true, assistant: [{ role: 'ASSISTANT', content: 12, ts: 1 }] }],
+    ['wrong-side line', { found: true, user: [{ role: 'ASSISTANT', content: 'wrong side', ts: 1 }] }],
+    ['non-numeric timestamp', { found: true, assistant: [{ role: 'ASSISTANT', content: 'text', ts: '1' }] }],
   ]
   it.each(invalidTranscripts)('refuses %s instead of returning a repaired transcript', async (_label, overrides) => {
+    const keeper = typeof overrides.keeper === 'string' ? overrides.keeper : 'keeper-alpha'
+    const turnRef = typeof overrides.turnRef === 'string' ? overrides.turnRef : 'trace-xyz#3'
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
-      schema: 'masc.keeper.turn-transcript.v2', keeper: 'keeper-alpha', turn_ref: 'trace-xyz#3',
-      source: 'keeper_chat_store', found: false, user: [], assistant: [], ...overrides,
+      data: {
+        keeperTurnDiagnostics: {
+          keeper,
+          turnRef,
+          turnTranscript: {
+            __typename: 'KeeperTurnTranscriptReady',
+            found: overrides.found ?? false,
+            user: overrides.user ?? [],
+            assistant: overrides.assistant ?? [],
+          },
+        },
+      },
     }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
     vi.stubGlobal('fetch', fetchMock)
-    await expect(fetchKeeperTurnTranscript('keeper-alpha', 'trace-xyz#3')).rejects.toThrow(
-      '유효하지 않은 keeper turn transcript payload',
-    )
+    await expect(fetchKeeperTurnTranscript('keeper-alpha', 'trace-xyz#3')).rejects.toThrow()
   })
 })
 

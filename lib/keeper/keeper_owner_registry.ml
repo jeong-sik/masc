@@ -1347,6 +1347,20 @@ let cancel_queued_operation ~base_path ~keeper_name operation_id =
     Keeper_owner.cancel_queued_operation owner operation_id)
 ;;
 
+(* A meta that this build does not decode reads as absent (#29610), so a Create
+   can arrive while that file still holds the Keeper's counters. On 2026-08-29
+   a schema cut zeroed nine Keepers that way. An Owner that has a meta refuses
+   the Create, and its file is not touched for one. *)
+let free_path_for_first_snapshot pool owner keeper_name =
+  match (Keeper_owner.projection owner).Keeper_owner_reducer.meta with
+  | Some _ -> Ok ()
+  | None ->
+    Keeper_meta_commit.set_aside_undecodable
+      ~now:(Time_compat.now ())
+      pool.config
+      ~keeper_name
+;;
+
 let create_meta_unfenced ?initial_input ~base_path meta =
   match find_pool ~purpose:Admission base_path with
   | Error error -> Error (Command_lookup_failed error)
@@ -1366,13 +1380,16 @@ let create_meta_unfenced ?initial_input ~base_path meta =
            (match ensure_empty_in_pool pool meta.name with
             | Error error -> Error (Command_lookup_failed error)
             | Ok owner ->
-              (match
-                 (match initial_input with
-                  | None -> Keeper_owner.apply_meta owner (Keeper_owner_reducer.Create meta)
-                  | Some seed -> Keeper_owner.create_from_input_birth owner meta seed)
-               with
-               | Error error -> Error (Command_rejected error)
-               | Ok committed -> Ok committed)))
+              (match free_path_for_first_snapshot pool owner meta.name with
+               | Error detail -> Error (Command_rejected (Keeper_owner_error.Store_fenced detail))
+               | Ok () ->
+                 (match
+                    (match initial_input with
+                     | None -> Keeper_owner.apply_meta owner (Keeper_owner_reducer.Create meta)
+                     | Some seed -> Keeper_owner.create_from_input_birth owner meta seed)
+                  with
+                  | Error error -> Error (Command_rejected error)
+                  | Ok committed -> Ok committed))))
 ;;
 
 let create_meta ?intake_token ?initial_input ~base_path meta =

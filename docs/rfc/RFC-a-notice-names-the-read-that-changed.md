@@ -640,7 +640,7 @@ L3 뒤에 알림 없이 낡는 것은 넷이다. L3 전에는 TTL 이 지난 ⑤
   - 런타임 문서는 Keeper 이름마다 lane 을 적는다(`lib/runtime_resolved_view.ml:149-161`). 지금은 Shell 재빌드의 `runtime_resolved` 가 이 변경을 우연히 덮는다.
   - 이 입력은 Keeper 가 등록되거나 빠질 때(`Keeper_registry_setup`), 선언을 쓴 뒤, 그리고 Keeper 의 meta 가 생기거나 없어질 때 온다. #60646 부터 meta 를 바꾸는 세 길이 모두 `keeper_roster_changed` 를 낸다.
     - Owner 가 meta 를 만들거나 지우는 commit(`Keeper_owner.apply_transition`).
-    - 읽을 수 없는 meta 를 실행 중에 옆으로 옮길 때(`Keeper_runtime.park_unreadable_meta_before_rematerialization`)와 부팅 때 옮길 때(`Keeper_store_boot_reconcile.move_aside`).
+    - 읽을 수 없는 meta 를 실행 중에 옆으로 옮길 때(`Keeper_meta_commit.set_aside_undecodable`)와 부팅 때 옮길 때(`Keeper_store_boot_reconcile.move_aside`).
     - runtime 없이 `/up` 으로 만든 Keeper 는 runtime.toml 을 바꾸지 않는다. 그래서 Owner 알림만 온다.
   - runtime 목록이 바뀔 때(`lib/server/server_runtime_assignment_broadcast.ml`)와 Candle 반감기를 바꿀 때(`lib/server/server_candle_broadcast.ml:6`)도 온다. 모두 드물다.
   - 처음 안은 대시보드가 `keeper_row`(W)를 따르는 것이었다. 이름 표는 scope 를 가리지 않는다. `keeper_row` 행에 런타임 문서를 적으면 Keeper 마다 오는 행 알림에도 그 문서를 읽는다.

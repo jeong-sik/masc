@@ -14,8 +14,9 @@ type error =
   | Store_unavailable of string
       (** A store call failed; it may have committed before it failed. *)
   | Store_fenced of string
-      (** A fence raised by an earlier fault refused the command before it
-          touched the store, so the command wrote nothing. *)
+      (** The command wrote nothing: a fence raised by an earlier fault
+          refused it before it touched the store, or a Create found a stored
+          meta that it could not set aside. *)
   | Owner_stopping
   | Owner_closed
 

@@ -15,7 +15,7 @@
 - 모델 화면이 꺼 둔 작업에도 켜면 어느 순서나 모델을 부르는지 보여 줍니다.
   켜기 전에 모델을 따로 정할 수 있습니다. 대시보드와 터미널이 같습니다.
 
-### Upgrade
+### Upgrade notes
 
 - 「공유 기억 질문」을 켜거나 모델을 정한 뒤 이전 서버로 되돌리려면, 먼저 `runtime.toml`에서
   `[runtime.exact_output_lanes.workspace_memory_reader]` 표를 지우세요. 이전 서버는 모르는

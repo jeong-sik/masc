@@ -13,8 +13,8 @@ export type Shine =
   | { readonly is: 'radial'; readonly about: Point; readonly far: number; readonly stops: readonly Stop[] }
 export interface Line { readonly shine: Shine; readonly width: number; readonly cap: 'butt' | 'round' | 'square'; readonly join: 'miter' | 'round' | 'bevel'; readonly miter: number }
 export interface Shape { readonly path: string; readonly evenOdd: boolean; readonly fill?: Shine; readonly stroke?: Line; /** It is seen only where it lies in all of these. */ readonly clips: readonly string[] }
-/** `width` and `height` are how large it is by itself, and `across` and `down` how many of its units that is. They begin at 0. `isLeftOut` is one that is too much to take apart: it has its size and no shapes. */
-export interface Drawn { readonly width: number; readonly height: number; readonly across: number; readonly down: number; readonly shapes: readonly Shape[]; readonly isLeftOut: boolean; readonly lost: readonly string[] }
+/** `width` and `height` are how large it is by itself, and `across` and `down` how many of its units that is. They begin at 0, and `begins` is where its own units do. `isLeftOut` is one that is too much to take apart: it has its size and no shapes. */
+export interface Drawn { readonly width: number; readonly height: number; readonly across: number; readonly down: number; readonly begins: Point; readonly shapes: readonly Shape[]; readonly isLeftOut: boolean; readonly lost: readonly string[] }
 
 /** Where a drawing stands in a room of another shape, as `xMidYMid meet` says it: how far over the room is to each side, and how much of that is before it. */
 function fitIn(said: string | undefined, across: number, down: number, width: number, height: number): { readonly across: number; readonly down: number; readonly x: number; readonly y: number } {
@@ -76,11 +76,11 @@ const MOST_SHAPES = 1_000, MOST_STEPS = 200_000, MOST_DASHES = 20_000, DEEPEST =
 /** Without its styles, which a page has already written on every stroke. */
 export function drawnFrom(svg: string): Drawn {
   const root = [...nodesOf(partOf(svg))].find((node): node is Tree.Element => isElement(node) && node.tagName === 'svg'), shapes: Shape[] = [], lost = new Set<string>()
-  if (!root) return { width: 0, height: 0, across: 0, down: 0, shapes, isLeftOut: false, lost: ['a drawing that nobody can read'] }
+  if (!root) return { width: 0, height: 0, across: 0, down: 0, begins: { x: 0, y: 0 }, shapes, isLeftOut: false, lost: ['a drawing that nobody can read'] }
   const byId = new Map([...nodesOf(root)].flatMap(node => (isElement(node) ? [[attributeOf(node, 'id') ?? '', node] as const] : []))), top = saidBy(root), view = numbersIn(top.get('viewBox'))
   const isSized = (name: string) => numberIn(top, name) > 0 && !top.get(name)!.endsWith('%'), [left = 0, above = 0, across = isSized('width') ? numberIn(top, 'width') : 300, down = isSized('height') ? numberIn(top, 'height') : 150] = view
   const width = isSized('width') ? numberIn(top, 'width') : isSized('height') ? (numberIn(top, 'height') * across) / down : across, height = isSized('height') ? numberIn(top, 'height') : (width * down) / across
-  const room = fitIn(top.get('preserveAspectRatio'), across, down, width, height)
+  const room = fitIn(top.get('preserveAspectRatio'), across, down, width, height), begins = { x: room.x - left, y: room.y - above }
   let spent = 0, dashesLeft = MOST_DASHES
   const isTooMuch = () => shapes.length > MOST_SHAPES || spent > MOST_STEPS
 
@@ -112,6 +112,8 @@ export function drawnFrom(svg: string): Drawn {
     if (stops.length === 1 || !(room.w && room.h)) return { is: 'colour', colour: last.colour }
     const at = (name: string, otherwise: number, whole: number) => { const text = its.get(name); return text === undefined ? otherwise * (isWhole ? 1 : whole) : text.endsWith('%') ? (parseFloat(text) / 100) * (isWhole ? 1 : whole) : parseFloat(text) || 0 }
     const goes = by(by(to, isWhole ? [room.w, 0, 0, room.h, room.x, room.y] : STAYS), turnIn(its.get('gradientTransform')))
+    if (/^(reflect|repeat)$/.test(its.get('spreadMethod') ?? '')) lost.add('a gradient that begins anew where it ends, and ends once here')
+    if (tag === 'radialGradient' && ['x', 'y'].some(side => { const shines = its.get(`f${side}`); return shines !== undefined && shines !== (its.get(`c${side}`) ?? '50%') })) lost.add('a gradient that shines from beside its middle, and from the middle here')
     // One that is wider than high would need a turn of its own, which not every toolkit has.
     if (tag === 'radialGradient' && isWhole && Math.abs(room.w - room.h) > 0.05 * Math.max(room.w, room.h)) lost.add('a gradient that is wider than it is high, and is round here')
     if (tag === 'radialGradient') return { is: 'radial', about: movedBy(goes, { x: at('cx', 0.5, across), y: at('cy', 0.5, down) }), far: at('r', 0.5, Math.hypot(across, down) / Math.SQRT2) * growsBy(goes), stops }
@@ -134,6 +136,12 @@ export function drawnFrom(svg: string): Drawn {
   }
 
   const go = (e: Tree.Element, around: Around, deep: number): void => {
+    const before = shapes.length
+    goIn(e, around, deep)
+    // Where one of them lies on another, that shows through here.
+    if (shapes.length > before && shares(saidBy(e), 'opacity') < 1 && shapes.slice(before).flatMap(({ fill, stroke }) => [fill, stroke]).filter(Boolean).length > 1) lost.add('parts that one sees through together, and through each by itself here')
+  }
+  const goIn = (e: Tree.Element, around: Around, deep: number): void => {
     // What is not seen takes a visit as well.
     spent += 1
     const own = saidBy(e), tag = e.tagName
@@ -169,6 +177,6 @@ export function drawnFrom(svg: string): Drawn {
       if (pieces.length) shapes.push({ path: writtenPath(movedSteps(pieces, to)), evenOdd, stroke: line, clips })
     } else if (fill || line) shapes.push({ path: moved, evenOdd, ...(fill ? { fill } : {}), ...(line ? { stroke: line } : {}), clips })
   }
-  go(root, { says: new Map(), to: [1, 0, 0, 1, room.x - left, room.y - above], opacity: 1, clips: [], inside: [] }, 0)
-  return { width, height, across: room.across, down: room.down, ...(isTooMuch() ? { shapes: [], isLeftOut: true, lost: [] } : { shapes, isLeftOut: false, lost: [...lost] }) }
+  go(root, { says: new Map(), to: [1, 0, 0, 1, begins.x, begins.y], opacity: 1, clips: [], inside: [] }, 0)
+  return { width, height, across: room.across, down: room.down, begins, ...(isTooMuch() ? { shapes: [], isLeftOut: true, lost: [] } : { shapes, isLeftOut: false, lost: [...lost] }) }
 }

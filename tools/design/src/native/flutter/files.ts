@@ -4,6 +4,7 @@
 import type { Loss } from '../../loss.ts'
 import { type Code, indented, naming, typeFor } from '../code.ts'
 import { drawingsBy } from '../drawings.ts'
+import { plainSvg } from '../plain-svg.ts'
 import { type Component, type Node, nodesOf } from '../screen.ts'
 import { isDark, type Miss } from '../styles.ts'
 import type { Given, Made } from '../writer.ts'
@@ -39,6 +40,8 @@ const PACKAGES: Readonly<Record<string, readonly string[]>> = {
 
 /** A filter that has one of these is left out as a whole. */
 const UNDRAWN = /<(fe(?!(?:GaussianBlur|Offset|Merge|MergeNode)\b)\w+)/
+/** flutter_svg begins the line of a ring at its top, and takes every line for one that begins with a dash. */
+const DASHED = /\sstroke-dasharray="(?!none)/
 const REMARK = /^\s*\/\//, STRING = /'(?:[^'\\]|\\.)*'/g, NAME = /[A-Za-z_]\w*/g
 /** What stands in a string by its name. A sign that is only a letter there has another before it. */
 const PUT_IN = /(?<=(?:^|[^\\])(?:\\\\)*)\$(?:\{([^}]*)\}|(\w+))/g
@@ -79,7 +82,12 @@ export function flutterFiles({ name, screen, faces, named, svgs = new Map(), tel
   if (themed.length) inside.set('theme.dart', themed)
   if (pictures.size) inside.set('pictures.dart', holding('The pictures of this design.', 'Pictures', [...pictures].map(([file, name]) => [name, made('AssetImage', { package: quoted(pack) }, [quoted(`pictures/${file}`)])])))
   for (const { name, svg } of drawn) { const what = UNDRAWN.exec(svg)?.[1]; if (what) lose(`${name}: a filter`, { in: `${INSIDE}drawings.dart`, what: `${name}: a filter`, outcome: 'dropped', say: `flutter_svg has no ${what}, and draws it without the filter.` }) }
-  if (drawn.length) inside.set('drawings.dart', holding('The drawings of this design.', 'Drawings', drawn.map(({ name, svg }) => [name, made('SvgStringLoader', {}, [quoted(svg)])])))
+  const lines = ({ name, svg }: { readonly name: string; readonly svg: string }): string => {
+    const plain = DASHED.test(svg) ? plainSvg(svg) : svg
+    if (plain === undefined) lose(`${name}: dashes`, { in: `${INSIDE}drawings.dart`, what: `${name}: where the dashes begin`, outcome: 'approximated', say: 'flutter_svg begins a ring at its top, and every line with a dash.' })
+    return plain ?? svg
+  }
+  if (drawn.length) inside.set('drawings.dart', holding('The drawings of this design.', 'Drawings', drawn.map(one => [one.name, made('SvgStringLoader', {}, [quoted(lines(one))])])))
   const own = Object.fromEntries(groups.map(({ part, drawn }) => [homeOf(part), drawn.map(one => one.component.name)])), used = new Set<string>()
   const withImports = (file: string, code: Code): string => {
     const names = namesIn(code), needs = (homes: Readonly<Record<string, readonly string[]>>) => Object.entries(homes).filter(([home, its]) => home !== file && its.some(one => names.has(one))).map(([home]) => home).toSorted(), ours = needs({ ...HOMES, ...own })

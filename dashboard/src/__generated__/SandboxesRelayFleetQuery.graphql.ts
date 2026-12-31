@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<9286aac492a264445cf0804c3bb03a14>>
- * @relayHash 2032443424f2394fc07cbffdc4ff81f7
+ * @generated SignedSource<<d70d9bf3005f8a513f0e2020f5e43203>>
+ * @relayHash 9e06c644b8f7e0345d90e3c8eac5fef6
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 32cb5a613de04605d721f92c08b831ec503c24abf2253747709d3fe22e75bd9e
+// @relayRequestID 09ef4851890bfa00c6784e8a3105375f9ada50f2a951eb704a9d8794317e4ba1
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperCleanupOutcome = "DEFERRED" | "FAILED" | "NOT_RUNNING" | "RECLAIMED" | "%future added value";
@@ -24,6 +24,8 @@ export type SandboxesRelayFleetQuery$variables = Record<PropertyKey, never>;
 export type SandboxesRelayFleetQuery$data = {
   readonly keeperCleanup: {
     readonly pass: {
+      readonly noStep: number;
+      readonly notTheOperators: number;
       readonly owners: number;
       readonly scheduled: number;
       readonly startedAt: number;
@@ -33,10 +35,12 @@ export type SandboxesRelayFleetQuery$data = {
         readonly step: KeeperCleanupStep;
       }>;
       readonly stillRunning: ReadonlyArray<string>;
+      readonly switchedOff: number;
       readonly unreadable: ReadonlyArray<{
         readonly keeper: string;
         readonly reason: string;
       }>;
+      readonly withoutMeta: number;
     } | null | undefined;
     readonly results: ReadonlyArray<{
       readonly availableBytes: string | null | undefined;
@@ -900,6 +904,34 @@ v10 = [
             "alias": null,
             "args": null,
             "kind": "ScalarField",
+            "name": "notTheOperators",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "noStep",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "switchedOff",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "withoutMeta",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
             "name": "stillRunning",
             "storageKey": null
           },
@@ -1044,16 +1076,16 @@ return {
     "selections": (v10/*:: as any*/)
   },
   "params": {
-    "cacheID": "2032443424f2394fc07cbffdc4ff81f7",
-    "id": "32cb5a613de04605d721f92c08b831ec503c24abf2253747709d3fe22e75bd9e",
+    "cacheID": "9e06c644b8f7e0345d90e3c8eac5fef6",
+    "id": "09ef4851890bfa00c6784e8a3105375f9ada50f2a951eb704a9d8794317e4ba1",
     "metadata": {},
     "name": "SandboxesRelayFleetQuery",
     "operationKind": "query",
-    "text": "query SandboxesRelayFleetQuery {\n  sandboxes {\n    __typename\n    ... on SandboxFleetPending {\n      pending\n    }\n    ... on SandboxFleetUnavailable {\n      message\n    }\n    ... on SandboxFleetSnapshot {\n      probeState {\n        kind\n        measuredAtUnix\n        error\n      }\n      shimParity {\n        __typename\n        ... on SandboxShimMatched {\n          buildIdentity\n        }\n        ... on SandboxShimMismatch {\n          shimIdentity\n          serverIdentity\n        }\n        ... on SandboxShimUndeclared {\n          undeclared\n        }\n        ... on SandboxShimUnavailable {\n          detail\n        }\n      }\n      microvmGuests {\n        keeper\n        guestName\n        presence\n        backend\n        networkMode\n        guestSize {\n          cpus\n          memoryMib\n        }\n        agentSocket {\n          __typename\n          ... on SandboxSocketPresent {\n            pathBasename\n          }\n          ... on SandboxSocketAbsent {\n            pathBasename\n          }\n          ... on SandboxSocketNonSocket {\n            fileKind\n          }\n          ... on SandboxSocketUnreadable {\n            unreadable\n          }\n        }\n        shimParity {\n          __typename\n          ... on SandboxShimMatched {\n            buildIdentity\n          }\n          ... on SandboxShimMismatch {\n            shimIdentity\n            serverIdentity\n          }\n          ... on SandboxShimUndeclared {\n            undeclared\n          }\n          ... on SandboxShimUnavailable {\n            detail\n          }\n        }\n      }\n      sshPools {\n        poolName\n        channel\n        host\n        port\n        unixUser\n        remoteRoot\n        note\n        maxSessions\n        reachability {\n          __typename\n          ... on SandboxSshProbePending {\n            pending\n          }\n          ... on SandboxSshReachable {\n            rttMs\n          }\n          ... on SandboxSshUnreachable {\n            detail\n          }\n        }\n        shimProbe {\n          __typename\n          ... on SandboxShimProbeAnswered {\n            observedAtUnix\n            shimParity {\n              __typename\n              ... on SandboxShimMatched {\n                buildIdentity\n              }\n              ... on SandboxShimMismatch {\n                shimIdentity\n                serverIdentity\n              }\n              ... on SandboxShimUndeclared {\n                undeclared\n              }\n              ... on SandboxShimUnavailable {\n                detail\n              }\n            }\n          }\n          ... on SandboxShimProbeFailed {\n            detail\n          }\n          ... on SandboxShimProbeNotAsked {\n            notAsked\n          }\n        }\n        keeperSessions {\n          keeper\n          lastDispatch {\n            __typename\n            ... on SandboxPayloadFinished {\n              atUnix\n              processStatus\n              code\n            }\n            ... on SandboxDispatchFailed {\n              atUnix\n              failure\n            }\n          }\n        }\n      }\n      sshShimsNotPlaced {\n        folder\n        reason\n      }\n      sshUnboundKeepers {\n        keeper\n        bindingState\n        remoteEndpoint\n      }\n      dockerKeepers {\n        keeper\n        networkMode\n      }\n      volumeGcReportJson\n      hostStorageJson\n      unobservedReasons {\n        scope\n        reason\n      }\n    }\n  }\n  keeperCleanup {\n    pass {\n      startedAt\n      owners\n      scheduled\n      stillRunning\n      unreadable {\n        keeper\n        reason\n      }\n      steps {\n        step\n        enabled\n        selected\n      }\n    }\n    results {\n      keeper\n      step\n      outcome\n      reason\n      needsLook\n      removed\n      notRemoved\n      kept\n      freedBytes\n      availableBytes\n      finishedAt\n      reclaimedAt\n    }\n  }\n}\n"
+    "text": "query SandboxesRelayFleetQuery {\n  sandboxes {\n    __typename\n    ... on SandboxFleetPending {\n      pending\n    }\n    ... on SandboxFleetUnavailable {\n      message\n    }\n    ... on SandboxFleetSnapshot {\n      probeState {\n        kind\n        measuredAtUnix\n        error\n      }\n      shimParity {\n        __typename\n        ... on SandboxShimMatched {\n          buildIdentity\n        }\n        ... on SandboxShimMismatch {\n          shimIdentity\n          serverIdentity\n        }\n        ... on SandboxShimUndeclared {\n          undeclared\n        }\n        ... on SandboxShimUnavailable {\n          detail\n        }\n      }\n      microvmGuests {\n        keeper\n        guestName\n        presence\n        backend\n        networkMode\n        guestSize {\n          cpus\n          memoryMib\n        }\n        agentSocket {\n          __typename\n          ... on SandboxSocketPresent {\n            pathBasename\n          }\n          ... on SandboxSocketAbsent {\n            pathBasename\n          }\n          ... on SandboxSocketNonSocket {\n            fileKind\n          }\n          ... on SandboxSocketUnreadable {\n            unreadable\n          }\n        }\n        shimParity {\n          __typename\n          ... on SandboxShimMatched {\n            buildIdentity\n          }\n          ... on SandboxShimMismatch {\n            shimIdentity\n            serverIdentity\n          }\n          ... on SandboxShimUndeclared {\n            undeclared\n          }\n          ... on SandboxShimUnavailable {\n            detail\n          }\n        }\n      }\n      sshPools {\n        poolName\n        channel\n        host\n        port\n        unixUser\n        remoteRoot\n        note\n        maxSessions\n        reachability {\n          __typename\n          ... on SandboxSshProbePending {\n            pending\n          }\n          ... on SandboxSshReachable {\n            rttMs\n          }\n          ... on SandboxSshUnreachable {\n            detail\n          }\n        }\n        shimProbe {\n          __typename\n          ... on SandboxShimProbeAnswered {\n            observedAtUnix\n            shimParity {\n              __typename\n              ... on SandboxShimMatched {\n                buildIdentity\n              }\n              ... on SandboxShimMismatch {\n                shimIdentity\n                serverIdentity\n              }\n              ... on SandboxShimUndeclared {\n                undeclared\n              }\n              ... on SandboxShimUnavailable {\n                detail\n              }\n            }\n          }\n          ... on SandboxShimProbeFailed {\n            detail\n          }\n          ... on SandboxShimProbeNotAsked {\n            notAsked\n          }\n        }\n        keeperSessions {\n          keeper\n          lastDispatch {\n            __typename\n            ... on SandboxPayloadFinished {\n              atUnix\n              processStatus\n              code\n            }\n            ... on SandboxDispatchFailed {\n              atUnix\n              failure\n            }\n          }\n        }\n      }\n      sshShimsNotPlaced {\n        folder\n        reason\n      }\n      sshUnboundKeepers {\n        keeper\n        bindingState\n        remoteEndpoint\n      }\n      dockerKeepers {\n        keeper\n        networkMode\n      }\n      volumeGcReportJson\n      hostStorageJson\n      unobservedReasons {\n        scope\n        reason\n      }\n    }\n  }\n  keeperCleanup {\n    pass {\n      startedAt\n      owners\n      scheduled\n      notTheOperators\n      noStep\n      switchedOff\n      withoutMeta\n      stillRunning\n      unreadable {\n        keeper\n        reason\n      }\n      steps {\n        step\n        enabled\n        selected\n      }\n    }\n    results {\n      keeper\n      step\n      outcome\n      reason\n      needsLook\n      removed\n      notRemoved\n      kept\n      freedBytes\n      availableBytes\n      finishedAt\n      reclaimedAt\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "70ce0e6ab1f71f1294366005cfa3c735";
+(node as any).hash = "cdfe6311888518beab6ae5589371d233";
 
 export default node;

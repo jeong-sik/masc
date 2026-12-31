@@ -2761,6 +2761,10 @@ type KeeperCleanupPass {
   startedAt: Float!
   owners: Int!
   scheduled: Int!
+  notTheOperators: Int!
+  noStep: Int!
+  switchedOff: Int!
+  withoutMeta: Int!
   stillRunning: [String!]!
   unreadable: [KeeperCleanupUnreadable!]!
   steps: [KeeperCleanupStepPass!]!

@@ -1,0 +1,23 @@
+name: Touched
+options: { bundleIdPrefix: design.try }
+packages:
+  TouchedDesign: { path: touched }
+targets:
+  Touched:
+    type: application
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources: [app]
+    dependencies: [{ package: TouchedDesign }]
+    info: { path: Info.plist, properties: { UILaunchScreen: {} } }
+  TouchedTests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources: [tests]
+    dependencies: [{ target: Touched }]
+    info: { path: Tests.plist, properties: {} }
+schemes:
+  Touched:
+    build: { targets: { Touched: all, TouchedTests: [test] } }
+    test: { targets: [TouchedTests] }

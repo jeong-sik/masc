@@ -630,6 +630,87 @@ describe('connector feed', () => {
     await view.findByRole('alert')
     expect(view.queryByText('post 100')).toBeNull()
   })
+
+  it('virtualizes a 500-thread feed while keeping off-screen SeenMark (lineAt) connected for IntersectionObserver', async () => {
+    const total = 500
+    // Newest turn at 1000 down to oldest at 501; last seen at 600 puts lineAt at index 400 (far off-screen).
+    seenAt(600)
+    const turns = Array.from({ length: total }, (_, index) => ({ at: 1000 - index }))
+    serve(() => ({ turns }))
+    const bring = watchScreen()
+    const view = feed()
+    await view.findByText('post 1000')
+
+    const masterPane = view.container.querySelector<HTMLElement>('.md-master')!
+    const initialCards = masterPane.querySelectorAll('[data-card]')
+    expect(initialCards.length).toBeGreaterThan(0)
+    expect(initialCards.length).toBeLessThan(35)
+    expect(list(view).queryByText('post 750')).toBeNull()
+
+    // Even at index 400, SeenMark's divider is pinned by rangeExtractor and observed.
+    const unreadLine = line(view)
+    expect(unreadLine).not.toBeNull()
+    expect(unreadLine?.isConnected).toBe(true)
+    bring(unreadLine!)
+    expect(seen()).toBe(1000)
+
+    // Scrolling deep into the feed mounts threads around index 250 without mounting all 500.
+    Object.defineProperty(masterPane, 'clientHeight', { value: 600, configurable: true })
+    Object.defineProperty(masterPane, 'scrollHeight', { value: total * 210, configurable: true })
+    masterPane.scrollTop = 250 * 210
+    fireEvent.scroll(masterPane)
+
+    await waitFor(() => {
+      expect(list(view).queryByText('post 750')).toBeTruthy()
+    })
+    expect(masterPane.querySelectorAll('[data-card]').length).toBeLessThan(35)
+  })
+
+  it('restores useKeptPlace into a deep 500-thread feed by pinning the saved card anchor on remount', async () => {
+    const total = 500
+    const turns = Array.from({ length: total }, (_, index) => ({ at: 1000 - index }))
+    serve(({ before }) => (before != null ? { turns: [] } : { turns }))
+    const ROW_H = 210
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const pane = this.closest('.md-master')
+      if (this === pane) return { top: 0, bottom: 600, height: 600 } as DOMRect
+      if (this.hasAttribute('data-card')) {
+        const index = Number(this.getAttribute('data-index') ?? '0')
+        const top = index * ROW_H - (pane?.scrollTop ?? 0)
+        return { top, bottom: top + ROW_H, height: ROW_H } as DOMRect
+      }
+      return { top: 0, bottom: 0, height: 0 } as DOMRect
+    })
+
+    const first = feed()
+    await first.findByText('post 1000')
+    const firstPane = first.container.querySelector<HTMLElement>('.md-master')!
+    Object.defineProperty(firstPane, 'clientHeight', { value: 600, configurable: true })
+    Object.defineProperty(firstPane, 'scrollHeight', { value: total * ROW_H, configurable: true })
+    // Scroll down to thread index 250 (offset 25px below viewport top) and unmount.
+    const savedTop = 250 * ROW_H + 25
+    firstPane.scrollTop = savedTop
+    fireEvent.scroll(firstPane)
+    await waitFor(() => expect(firstPane.querySelector('[data-index="250"]')).not.toBeNull())
+    const savedCardKey = firstPane.querySelector<HTMLElement>('[data-index="250"]')!.dataset.card!
+    first.unmount()
+
+    // Remount: rangeExtractor pins index 250 even before scrolling so useKeptPlace restores scrollTop immediately.
+    let aboveAnswered = false
+    serve(({ before }) => {
+      if (before != null) {
+        aboveAnswered = true
+        return { turns: [] }
+      }
+      return { turns }
+    })
+    const second = feed()
+    const secondPane = second.container.querySelector<HTMLElement>('.md-master')!
+    expect(secondPane.querySelector(`[data-card="${savedCardKey}"]`)).not.toBeNull()
+    expect(secondPane.scrollTop).toBe(savedTop)
+    expect(secondPane.querySelectorAll('[data-card]').length).toBeLessThan(35)
+    await waitFor(() => expect(aboveAnswered).toBe(true))
+  })
 })
 
 describe('connector timeline links', () => {

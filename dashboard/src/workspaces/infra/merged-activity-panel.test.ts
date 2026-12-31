@@ -330,4 +330,67 @@ describe('MergedActivityPanel', () => {
     expect(view.queryByText('row tail')).toBeNull()
     expect(view.getAllByTestId('merged-activity-row')).toHaveLength(1)
   })
+
+  it('virtualizes a 500-entry activity feed to visible rows plus overscan while preserving detail expansion and scrolling', async () => {
+    const total = 500
+    const edges = Array.from({ length: total }, (_, index) => ({
+      cursor: `cur-${index}`,
+      node: {
+        __typename: 'MergedActivityEntry',
+        entryId: `entry-${index}`,
+        source: 'CONNECTOR',
+        severity: 'INFO',
+        observedAt: 1_760_000_000 - index,
+        keeper: 'sangsu',
+        title: `Activity row ${index}`,
+        detailCode: null,
+        correlationId: null,
+        routeHref: null,
+        fieldsJson: JSON.stringify({ index, state: 'ok' }),
+      },
+    }))
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (!url.includes('MergedActivityRelay')) return jsonResponse({})
+      return jsonResponse({
+        data: {
+          mergedActivityConnection: {
+            generatedAt: 1_760_000_100,
+            totalLoaded: total,
+            edges,
+            pageInfo: { hasNextPage: false, endCursor: `cur-${total - 1}` },
+            sourceCounts: [{ source: 'CONNECTOR', count: total }],
+            degradedSources: [],
+          },
+        },
+      })
+    })
+
+    const view = renderInShell(h(MergedActivityPanel, {}))
+    await view.findByText('Activity row 0')
+
+    const initialRows = view.getAllByTestId('merged-activity-row')
+    expect(initialRows.length).toBeGreaterThan(0)
+    expect(initialRows.length).toBeLessThan(40)
+    expect(view.queryByText('Activity row 300')).toBeNull()
+
+    // Expand row 0 and scroll deep into the 500-row feed.
+    fireEvent.click(view.getAllByRole('button', { name: '세부' })[0]!)
+    expect(view.getByTestId('merged-activity-detail-payload')).toBeTruthy()
+
+    const scroller = view.getByTestId('merged-activity-list').querySelector<HTMLElement>('.vlist')!
+    Object.defineProperty(scroller, 'clientHeight', { value: 480, configurable: true })
+    Object.defineProperty(scroller, 'scrollHeight', { value: total * 52, configurable: true })
+    scroller.scrollTop = 300 * 52
+    fireEvent.scroll(scroller)
+
+    await waitFor(() => {
+      expect(view.queryByText('Activity row 300')).toBeTruthy()
+    })
+    const scrolledRows = view.getAllByTestId('merged-activity-row')
+    expect(scrolledRows.length).toBeLessThan(40)
+    // Expanded row 0 stays mounted via VirtualList selectedKey while scrolled away.
+    expect(view.getByTestId('merged-activity-detail-payload')).toBeTruthy()
+  })
 })

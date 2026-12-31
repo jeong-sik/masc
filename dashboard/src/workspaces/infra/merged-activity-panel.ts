@@ -3,9 +3,9 @@
  * settled approvals in one time order, from `Query.mergedActivityConnection`.
  */
 
-import { useEffect, useState, type SyntheticEvent } from 'react'
+import { useCallback, useEffect, useState, type SyntheticEvent } from 'react'
 import { InlineSpinner } from '../../components/common/inline-spinner'
-import { StructuredPayloadView } from '../../components/primitives'
+import { StructuredPayloadView, VirtualList } from '../../components/primitives'
 import { sessionEpoch } from '../../core'
 import { accessLost } from '../../core/transport'
 import { html } from '../../lib/html'
@@ -21,7 +21,8 @@ import {
 } from './merged-activity-relay'
 
 type SourceFilter = ActivityFilter['source']
-type Entry = ActivityConnection['edges'][number]['node']
+type ActivityEdge = ActivityConnection['edges'][number]
+type Entry = ActivityEdge['node']
 
 const SOURCE: Readonly<Record<ActivitySource, string>> = {
   CONNECTOR: '커넥터',
@@ -189,6 +190,13 @@ function ActivityRows({ queryRef, countsKey, onCounts }: CountsSink & {
 }) {
   const { connection, hasNext, isLoadingNext, error, loadMore } = useActivityPage(queryRef)
   const [expandedId, setExpandedId] = useState<string | null>(null)
+  const edges = connection?.edges ?? []
+  const estimateSize = useCallback(
+    (index: number) => (edges[index]?.node.entryId === expandedId ? 240 : 52),
+    [edges, expandedId],
+  )
+  const getItemKey = useCallback((edge: ActivityEdge) => edge.node.entryId, [])
+
   useEffect(() => {
     if (!connection) {
       onCounts(null)
@@ -206,7 +214,7 @@ function ActivityRows({ queryRef, countsKey, onCounts }: CountsSink & {
   return html`
     <div style=${{ display: 'grid', gap: 'var(--sp-2)', minWidth: 0 }}>
       <div className="tnum" style=${{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: 'var(--sp-2)', fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>
-        <span>${connection.edges.length < connection.totalLoaded ? `${connection.totalLoaded}건 가운데 최근 ${connection.edges.length}건` : `${connection.edges.length}건`}</span>
+        <span>${edges.length < connection.totalLoaded ? `${connection.totalLoaded}건 가운데 최근 ${edges.length}건` : `${edges.length}건`}</span>
         <span style=${{ marginInlineStart: 'auto' }}>${formatUnixTs(connection.generatedAt)} 기준</span>
       </div>
       ${connection.degradedSources.length > 0 && html`
@@ -217,58 +225,65 @@ function ActivityRows({ queryRef, countsKey, onCounts }: CountsSink & {
 
       ${error !== null && html`<${ActivityError} message=${error.message} />`}
 
-      ${connection.edges.length === 0
-          ? html`<div className="dtable-absent" data-testid="merged-activity-empty">조건에 맞는 활동 기록이 없습니다.</div>`
-          : html`
-            <ol style=${{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 'var(--sp-1)' }} data-testid="merged-activity-list">
-              ${connection.edges.map(({ node: item }) => {
-                const isExpanded = expandedId === item.entryId
-                return html`
-                  <li
-                    key=${item.entryId}
-                    data-testid="merged-activity-row"
-                    style=${{
-                      background: 'var(--bg-2)',
-                      borderRadius: 'var(--radius-sm)',
-                      padding: 'var(--sp-2)',
-                      display: 'grid',
-                      gap: 'var(--sp-1)',
-                    }}
-                  >
-                    <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-2)', alignItems: 'baseline', fontSize: 'var(--fs-12)' }}>
-                      <span className="mono tnum" style=${{ color: 'var(--fg-3)', fontSize: 'var(--fs-11)' }}>${formatUnixTs(item.observedAt)}</span>
-                      <span className="mono" style=${{ color: severityColor(item.severity), fontWeight: 600, fontSize: 'var(--fs-11)' }}>${item.severity}</span>
-                      <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>${sourceLabel(item.source)}</span>
-                      ${item.keeper && html`<span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>${item.keeper}</span>`}
-                      <span style=${{ flex: '1 1 220px', minWidth: 0, overflowWrap: 'anywhere', color: 'var(--fg-1)' }}>${item.title}</span>
-                      ${item.detailCode && html`
-                        <code style=${{ color: 'var(--fg-2)', fontSize: 'var(--fs-11)', maxWidth: '100%', overflowWrap: 'anywhere' }}>${item.detailCode}</code>
-                      `}
-                      ${item.correlationId && html`
-                        <span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', maxWidth: '100%', overflowWrap: 'anywhere' }} title="상관관계 ID">${item.correlationId}</span>
-                      `}
-                      ${item.routeHref && html`
-                        <a href=${item.routeHref} className="btn-ghost btn-compact" style=${{ fontSize: 'var(--fs-11)' }}>이동</a>
-                      `}
-                      <button
-                        type="button"
-                        className="btn-ghost btn-compact"
-                        aria-expanded=${isExpanded ? 'true' : 'false'}
-                        onClick=${() => setExpandedId((prev) => (prev === item.entryId ? null : item.entryId))}
-                      >
-                        ${isExpanded ? '접기' : '세부'}
-                      </button>
-                    </div>
-                    ${isExpanded && html`
-                      <div style=${{ paddingTop: 'var(--sp-1)' }}>
-                        <${ActivityDetail} fieldsJson=${item.fieldsJson} />
-                      </div>
+      <div data-testid="merged-activity-list" style=${{ minWidth: 0 }}>
+        <${VirtualList}
+          items=${edges}
+          estimateSize=${estimateSize}
+          height=${edges.length === 0 ? undefined : 'clamp(280px, 62vh, 640px)'}
+          overscan=${6}
+          ariaLabel="활동 기록 목록"
+          getItemKey=${getItemKey}
+          selectedKey=${expandedId}
+          empty=${html`<div className="dtable-absent" data-testid="merged-activity-empty">조건에 맞는 활동 기록이 없습니다.</div>`}
+          renderItem=${({ node: item }: ActivityEdge) => {
+            const isExpanded = expandedId === item.entryId
+            return html`
+              <div style=${{ paddingBottom: 'var(--sp-1)' }}>
+                <div
+                  data-testid="merged-activity-row"
+                  style=${{
+                    background: 'var(--bg-2)',
+                    borderRadius: 'var(--radius-sm)',
+                    padding: 'var(--sp-2)',
+                    display: 'grid',
+                    gap: 'var(--sp-1)',
+                  }}
+                >
+                  <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-2)', alignItems: 'baseline', fontSize: 'var(--fs-12)' }}>
+                    <span className="mono tnum" style=${{ color: 'var(--fg-3)', fontSize: 'var(--fs-11)' }}>${formatUnixTs(item.observedAt)}</span>
+                    <span className="mono" style=${{ color: severityColor(item.severity), fontWeight: 600, fontSize: 'var(--fs-11)' }}>${item.severity}</span>
+                    <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>${sourceLabel(item.source)}</span>
+                    ${item.keeper && html`<span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>${item.keeper}</span>`}
+                    <span style=${{ flex: '1 1 220px', minWidth: 0, overflowWrap: 'anywhere', color: 'var(--fg-1)' }}>${item.title}</span>
+                    ${item.detailCode && html`
+                      <code style=${{ color: 'var(--fg-2)', fontSize: 'var(--fs-11)', maxWidth: '100%', overflowWrap: 'anywhere' }}>${item.detailCode}</code>
                     `}
-                  </li>
-                `
-              })}
-            </ol>
-          `}
+                    ${item.correlationId && html`
+                      <span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', maxWidth: '100%', overflowWrap: 'anywhere' }} title="상관관계 ID">${item.correlationId}</span>
+                    `}
+                    ${item.routeHref && html`
+                      <a href=${item.routeHref} className="btn-ghost btn-compact" style=${{ fontSize: 'var(--fs-11)' }}>이동</a>
+                    `}
+                    <button
+                      type="button"
+                      className="btn-ghost btn-compact"
+                      aria-expanded=${isExpanded ? 'true' : 'false'}
+                      onClick=${() => setExpandedId((prev) => (prev === item.entryId ? null : item.entryId))}
+                    >
+                      ${isExpanded ? '접기' : '세부'}
+                    </button>
+                  </div>
+                  ${isExpanded && html`
+                    <div style=${{ paddingTop: 'var(--sp-1)' }}>
+                      <${ActivityDetail} fieldsJson=${item.fieldsJson} />
+                    </div>
+                  `}
+                </div>
+              </div>
+            `
+          }}
+        />
+      </div>
 
       ${hasNext && html`
         <div style=${{ display: 'flex', justifyContent: 'center' }}>

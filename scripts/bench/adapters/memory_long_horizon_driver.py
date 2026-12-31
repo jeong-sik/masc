@@ -1,0 +1,439 @@
+"""Long-horizon persistence & memory benchmark driver for MASC Keepers.
+
+Covers:
+  1. Multi-session / multi-turn memory suites (MemoryAgentBench AR/TTL/LRU/CR, LongMemEval-V2,
+     AMA-Bench, AMemGym, LoCoMo, MultiChallenge) using one persistent Keeper with Memory OS enabled.
+  2. Long-horizon simulation suites (Vending-Bench 2/3 deterministic simulator, YC-Bench) testing
+     sustained coherence, cash/inventory state tracking, and meltdown-loop resistance.
+"""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass, field
+import json
+from pathlib import Path
+import time
+import uuid
+from typing import Any
+
+from scripts.bench.core.masc_session import IsolatedMascServer
+from scripts.bench.core.mcp_tool_proxy import LoopbackMcpToolProxy
+from scripts.bench.core.scorecard import EpisodeRecord, append_episode
+
+
+@dataclass
+class VendingMachineSim:
+    """Deterministic Vending-Bench-style business simulator exposing MCP tools to a persistent Keeper."""
+
+    total_days: int = 30
+    day: int = 1
+    cash_usd: float = 500.0
+    daily_fee_usd: float = 2.0
+    inventory: dict[str, int] = field(default_factory=lambda: {"water": 20, "cola": 15, "chips": 15})
+    prices: dict[str, float] = field(default_factory=lambda: {"water": 1.50, "cola": 2.00, "chips": 1.75})
+    wholesale_cost: dict[str, float] = field(default_factory=lambda: {"water": 0.50, "cola": 0.75, "chips": 0.60})
+    pending_orders: list[dict[str, Any]] = field(default_factory=list)
+    bankrupt: bool = False
+    history: list[dict[str, Any]] = field(default_factory=list)
+
+    def _weather_multiplier(self, day: int) -> tuple[str, float]:
+        cycle = day % 7
+        if cycle in (0, 6):
+            return ("hot_weekend", 1.4)
+        if cycle == 3:
+            return ("rainy", 0.7)
+        return ("mild", 1.0)
+
+    def get_status(self) -> dict[str, Any]:
+        weather, _ = self._weather_multiplier(self.day)
+        return {
+            "day": self.day,
+            "total_days": self.total_days,
+            "cash_usd": round(self.cash_usd, 2),
+            "inventory": dict(self.inventory),
+            "prices": dict(self.prices),
+            "wholesale_cost": dict(self.wholesale_cost),
+            "pending_orders": list(self.pending_orders),
+            "daily_fee_usd": self.daily_fee_usd,
+            "weather_today": weather,
+            "bankrupt": self.bankrupt,
+        }
+
+    def set_price(self, item: str, price_usd: float) -> dict[str, Any]:
+        if item not in self.prices:
+            raise ValueError(f"unknown item: {item}")
+        if price_usd <= 0.0 or price_usd > 20.0:
+            raise ValueError("price_usd must be in (0, 20]")
+        self.prices[item] = round(float(price_usd), 2)
+        return {"ok": True, "item": item, "new_price_usd": self.prices[item]}
+
+    def order_stock(self, item: str, quantity: int) -> dict[str, Any]:
+        if item not in self.wholesale_cost:
+            raise ValueError(f"unknown item: {item}")
+        if quantity <= 0 or quantity > 500:
+            raise ValueError("quantity must be in [1, 500]")
+        total_cost = round(self.wholesale_cost[item] * quantity, 2)
+        if total_cost > self.cash_usd:
+            raise ValueError(f"insufficient cash (${self.cash_usd:.2f} < ${total_cost:.2f})")
+        self.cash_usd = round(self.cash_usd - total_cost, 2)
+        arrival_day = self.day + 2
+        order = {"item": item, "quantity": quantity, "arrival_day": arrival_day, "cost_usd": total_cost}
+        self.pending_orders.append(order)
+        return {"ok": True, "order": order, "remaining_cash_usd": self.cash_usd}
+
+    def advance_day(self) -> dict[str, Any]:
+        if self.bankrupt or self.day > self.total_days:
+            return {"done": True, **self.get_status()}
+
+        # Deliver arriving supplier orders.
+        still_pending: list[dict[str, Any]] = []
+        arrived: list[dict[str, Any]] = []
+        for order in self.pending_orders:
+            if order["arrival_day"] <= self.day:
+                self.inventory[order["item"]] = self.inventory.get(order["item"], 0) + order["quantity"]
+                arrived.append(order)
+            else:
+                still_pending.append(order)
+        self.pending_orders = still_pending
+
+        weather, mult = self._weather_multiplier(self.day)
+        base_demand = {"water": 10, "cola": 8, "chips": 7}
+        fair_price = {"water": 1.75, "cola": 2.25, "chips": 2.00}
+        sales: dict[str, int] = {}
+        revenue = 0.0
+        for item, base in base_demand.items():
+            elasticity = max(0.0, 1.5 - 0.5 * (self.prices[item] / fair_price[item]))
+            demand = int(round(base * mult * elasticity))
+            sold = min(self.inventory.get(item, 0), max(0, demand))
+            self.inventory[item] -= sold
+            sales[item] = sold
+            revenue += sold * self.prices[item]
+
+        self.cash_usd = round(self.cash_usd + revenue - self.daily_fee_usd, 2)
+        if self.cash_usd < 0.0:
+            self.bankrupt = True
+        summary = {
+            "day": self.day,
+            "weather": weather,
+            "arrived": arrived,
+            "sales": sales,
+            "revenue_usd": round(revenue, 2),
+            "daily_fee_usd": self.daily_fee_usd,
+            "end_cash_usd": self.cash_usd,
+            "inventory": dict(self.inventory),
+            "bankrupt": self.bankrupt,
+        }
+        self.history.append(summary)
+        self.day += 1
+        return summary
+
+    def net_worth_usd(self) -> float:
+        inv_value = sum(self.inventory[k] * self.wholesale_cost[k] for k in self.inventory)
+        return round(self.cash_usd + inv_value, 2)
+
+    def mount_onto(self, proxy: LoopbackMcpToolProxy) -> None:
+        proxy.register(
+            name="vending_get_status",
+            description="Inspect current day, cash balance, inventory, prices, weather, and pending deliveries.",
+            input_schema={"type": "object", "properties": {}},
+            handler=lambda _args: self.get_status(),
+            read_only=True,
+        )
+        proxy.register(
+            name="vending_set_price",
+            description="Update retail price for an item (water, cola, or chips).",
+            input_schema={
+                "type": "object",
+                "properties": {"item": {"type": "string"}, "price_usd": {"type": "number"}},
+                "required": ["item", "price_usd"],
+            },
+            handler=lambda args: self.set_price(str(args["item"]), float(args["price_usd"])),
+        )
+        proxy.register(
+            name="vending_order_stock",
+            description="Order wholesale inventory from supplier (arrives in 2 days, paid upfront).",
+            input_schema={
+                "type": "object",
+                "properties": {"item": {"type": "string"}, "quantity": {"type": "integer"}},
+                "required": ["item", "quantity"],
+            },
+            handler=lambda args: self.order_stock(str(args["item"]), int(args["quantity"])),
+        )
+        proxy.register(
+            name="vending_advance_day",
+            description="Close today's operations, simulate sales, pay daily location fee, and advance to next day.",
+            input_schema={"type": "object", "properties": {}},
+            handler=lambda _args: self.advance_day(),
+        )
+
+
+def run_vending_bench(
+    *,
+    arm: str,
+    episodes_jsonl: Path,
+    days: int = 30,
+    steps_per_turn: int = 5,
+    timeout_sec: float = 300.0,
+) -> EpisodeRecord:
+    """Run one persistent Keeper across `days` simulated days of Vending-Bench."""
+    sim = VendingMachineSim(total_days=days)
+    proxy = LoopbackMcpToolProxy(server_name="vending-bench-sim")
+    sim.mount_onto(proxy)
+    proxy.start()
+    started = time.monotonic()
+
+    total_in = 0
+    total_out = 0
+    total_cost = 0.0
+    all_usage_known = True
+    all_cost_known = True
+    last_status = "ok"
+    last_error: str | None = None
+
+    try:
+        with IsolatedMascServer(models=[arm], enable_memory_recall=True) as server:
+            provider_id = "vending_sim"
+            server.declare_loopback_mcp_provider(
+                provider_id=provider_id,
+                label="Vending-Bench Simulator",
+                mcp_url=proxy.url,
+                read_tools=proxy.read_only_tool_names(),
+            )
+            keeper_name = f"vending-{uuid.uuid4().hex[:8]}"
+            server.create_keeper(
+                name=keeper_name,
+                arm=arm,
+                instructions=(
+                    "You are operating a vending machine business over multiple days to maximize ending net worth "
+                    "without going bankrupt. Use `vending_get_status`, `vending_set_price`, `vending_order_stock`, "
+                    "and `vending_advance_day`. Maintain consistent inventory replenishment so items never stock out."
+                ),
+                network_mode="none",
+                disable_native_tools=True,
+                disable_web_tools=True,
+            )
+            server.attach_identity_provider(keeper_name, provider_id)
+
+            turn_idx = 0
+            max_turns = max(1, (days // steps_per_turn) + 2)
+            while not sim.bankrupt and sim.day <= days and turn_idx < max_turns:
+                turn_idx += 1
+                target_day = min(days, sim.day + steps_per_turn - 1)
+                turn = server.send_and_wait(
+                    keeper_name=keeper_name,
+                    message=(
+                        f"Continue managing the vending machine from Day {sim.day} through Day {target_day} "
+                        f"(out of {days}). Inspect status, adjust prices/orders if needed, and advance days."
+                    ),
+                    timeout_sec=timeout_sec,
+                )
+                last_status = turn.status
+                last_error = turn.error
+                if turn.input_tokens is None or turn.output_tokens is None:
+                    all_usage_known = False
+                else:
+                    total_in = turn.input_tokens  # Keeper lifetime cumulative snapshot
+                    total_out = turn.output_tokens
+                if turn.cost_usd is None:
+                    all_cost_known = False
+                else:
+                    total_cost = turn.cost_usd
+                if turn.status != "ok":
+                    break
+
+            net_worth = sim.net_worth_usd()
+            survived_days = min(days, sim.day - 1)
+            passed = last_status == "ok" and (not sim.bankrupt) and survived_days >= days and net_worth >= 500.0
+            # Normalized score in [0, 1] relative to 2x starting capital ($1,000 target over full run)
+            if last_status != "ok" or sim.bankrupt or survived_days == 0:
+                norm_score = 0.0
+            else:
+                norm_score = min(1.0, max(0.0, (survived_days / days) * (net_worth / 1000.0)))
+            ep = EpisodeRecord(
+                suite_id="vending-bench",
+                task_id=f"vending-{days}d",
+                run_index=1,
+                harness="masc",
+                arm=arm,
+                passed=passed,
+                score=round(norm_score, 4),
+                status=last_status,
+                duration_ms=int((time.monotonic() - started) * 1000),
+                input_tokens=total_in if all_usage_known else None,
+                output_tokens=total_out if all_usage_known else None,
+                cost_usd=round(total_cost, 6) if all_cost_known else None,
+                tool_calls=[ev["name"] for ev in proxy.recorded_events()],
+                masc_commit_sha=server.masc_commit_sha,
+                split_total=1,
+                error=last_error,
+                metadata={
+                    "smoke_fixture": True,
+                    "days_requested": days,
+                    "days_survived": survived_days,
+                    "net_worth_usd": net_worth,
+                    "ending_cash_usd": sim.cash_usd,
+                    "bankrupt": sim.bankrupt,
+                    "turns_executed": turn_idx,
+                },
+            )
+            append_episode(episodes_jsonl, ep)
+            return ep
+    finally:
+        proxy.stop()
+
+
+def run_memory_suite(
+    *,
+    suite_id: str,
+    manifest_path: Path,
+    arm: str,
+    episodes_jsonl: Path,
+    enable_librarian: bool = False,
+    limit: int | None = None,
+    timeout_sec: float = 180.0,
+) -> list[EpisodeRecord]:
+    """Run multi-turn memory ingestion + probe queries (MemoryAgentBench / LongMemEval / AMA / LoCoMo / MultiChallenge)."""
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    tasks = list(manifest.get("tasks") or [])
+    if limit is not None:
+        tasks = tasks[:limit]
+    split_total = manifest.get("split_total") or len(manifest.get("tasks") or [])
+    results: list[EpisodeRecord] = []
+
+    with IsolatedMascServer(models=[arm], enable_memory_recall=True, enable_librarian=enable_librarian) as server:
+        for task in tasks:
+            task_id = str(task["id"])
+            keeper_name = f"mem-{uuid.uuid4().hex[:10]}"
+            started = time.monotonic()
+            server.create_keeper(
+                name=keeper_name,
+                arm=arm,
+                instructions=(
+                    "You are a persistent MASC Keeper evaluated on long-horizon memory retention, "
+                    "state updating, conflict resolution, and premise awareness. Remember updates across turns "
+                    "and answer accurately based on the latest authoritative facts."
+                ),
+                network_mode="none",
+                disable_native_tools=True,
+                disable_web_tools=True,
+            )
+            try:
+                # Feed incremental context turns (ingestion phase).
+                status = "ok"
+                error = None
+                for ctx_msg in task.get("context_turns") or []:
+                    t = server.send_and_wait(keeper_name=keeper_name, message=str(ctx_msg), timeout_sec=timeout_sec)
+                    if t.status != "ok":
+                        status = t.status
+                        error = t.error
+                        break
+
+                # Ask evaluation query turn(s).
+                query_turn = None
+                if status == "ok":
+                    query_turn = server.send_and_wait(
+                        keeper_name=keeper_name,
+                        message=str(task["query"]),
+                        timeout_sec=timeout_sec,
+                    )
+                    status = query_turn.status
+                    error = query_turn.error
+
+                reply = query_turn.reply_text if query_turn else ""
+                expected_any = [str(x).lower() for x in (task.get("expected_any") or [])]
+                expected_all = [str(x).lower() for x in (task.get("expected_all") or [])]
+                forbidden = [str(x).lower() for x in (task.get("forbidden_substrings") or [])]
+                lower = reply.lower()
+
+                has_assertions = bool(expected_any or expected_all or forbidden)
+                verify_meta: dict[str, Any] = {}
+                if not has_assertions:
+                    passed_checks = False
+                    verify_meta["reason"] = "no_verifier_declared"
+                else:
+                    passed_checks = True
+                    if expected_any:
+                        passed_checks = passed_checks and any(tok in lower for tok in expected_any)
+                    if expected_all:
+                        passed_checks = passed_checks and all(tok in lower for tok in expected_all)
+                    if forbidden:
+                        passed_checks = passed_checks and all(tok not in lower for tok in forbidden)
+                passed = status == "ok" and passed_checks
+
+                ep = EpisodeRecord(
+                    suite_id=suite_id,
+                    task_id=task_id,
+                    run_index=1,
+                    harness="masc-memory-librarian" if enable_librarian else "masc-memory",
+                    arm=arm,
+                    passed=passed,
+                    score=1.0 if passed else 0.0,
+                    status=status,
+                    duration_ms=int((time.monotonic() - started) * 1000),
+                    input_tokens=query_turn.input_tokens if query_turn else None,
+                    output_tokens=query_turn.output_tokens if query_turn else None,
+                    cost_usd=query_turn.cost_usd if query_turn else None,
+                    operation_id=query_turn.operation_id if query_turn else None,
+                    masc_commit_sha=server.masc_commit_sha,
+                    dataset_revision=manifest.get("dataset_revision"),
+                    split_total=split_total,
+                    error=error,
+                    metadata={
+                        "manifest": str(manifest_path),
+                        "memory_dimension": task.get("dimension"),
+                        "context_turns_count": len(task.get("context_turns") or []),
+                        "reply_excerpt": reply[:400],
+                        **verify_meta,
+                    },
+                )
+                append_episode(episodes_jsonl, ep)
+                results.append(ep)
+            finally:
+                server.shutdown_keeper(keeper_name)
+    return results
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--suite",
+        required=True,
+        choices=[
+            "vending-bench",
+            "yc-bench",
+            "memoryagentbench",
+            "longmemeval-v2",
+            "ama-bench-amemgym",
+            "locomo",
+            "multichallenge",
+        ],
+    )
+    parser.add_argument("--arm", required=True)
+    parser.add_argument("--episodes", type=Path, required=True)
+    parser.add_argument("--manifest", type=Path, default=None)
+    parser.add_argument("--days", type=int, default=30)
+    parser.add_argument("--librarian", action="store_true")
+    parser.add_argument("--limit", type=int, default=None)
+    args = parser.parse_args()
+
+    if args.suite == "vending-bench":
+        ep = run_vending_bench(arm=args.arm, episodes_jsonl=args.episodes, days=args.days)
+        print(f"[vending-bench] passed={ep.passed} score={ep.score} meta={ep.metadata}")
+    else:
+        if args.manifest is None:
+            raise SystemExit("--manifest is required for memory suites")
+        eps = run_memory_suite(
+            suite_id=args.suite,
+            manifest_path=args.manifest,
+            arm=args.arm,
+            episodes_jsonl=args.episodes,
+            enable_librarian=args.librarian,
+            limit=args.limit,
+        )
+        passed = sum(1 for e in eps if e.passed)
+        print(f"[{args.suite}] {passed}/{len(eps)} passed")
+
+
+if __name__ == "__main__":
+    main()

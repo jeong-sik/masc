@@ -1,0 +1,80 @@
+# MASC External Benchmark Adapters & Unified Scorecard
+
+Implements the 5-adapter architecture mapping all 63 recognized agent/harness benchmarks onto
+the real MASC OCaml server & Keeper runtime, writing all outputs into git-ignored `artifacts/benchmarks/`.
+
+## Layout
+
+| Path | Role |
+|---|---|
+| `scripts/bench/core/masc_session.py` | Isolated MASC server (`port >= 9400`), Keeper lifecycle, official `no_credential` loopback MCP attachment, usage & reply capture |
+| `scripts/bench/core/mcp_tool_proxy.py` | Streamable-HTTP MCP server (`2025-11-25`) + stdio-to-HTTP MCP bridge |
+| `scripts/bench/core/scorecard.py` | Unified `episodes.jsonl` → `SCORECARD.md` / `scorecard.json`, `pass@k`, `pass^k`, Princeton 4-dimension reliability, ATIF-v1.2 & LangSmith/Braintrust JSONL export |
+| `scripts/bench/core/catalog.py` | Authoritative 63-suite benchmark catalog (Phases 0–7) |
+| `scripts/bench/adapters/harbor_masc_agent.py` | **Adapter 1**: Harbor `BaseAgent` (Terminal-Bench 2.0, SWE-bench Verified/Pro/Multilingual/Live, Commit0, AppWorld, Aider Polyglot, HarnessBench A/B) |
+| `scripts/bench/adapters/inspect_masc_solver.py` | **Adapter 2**: UK AISI Inspect AI `@solver` (GAIA, CORE-Bench, BigCodeBench, LiveCodeBench, SWT-bench, HLE, BrowseComp, AgentHarm, AgentDojo, Cybench, METR RE-Bench/HCAST, Anthropic Petri, OSWorld) |
+| `scripts/bench/adapters/openai_compat_proxy.py` | **Adapter 3a**: OpenAI Chat Completions + Tool Calling proxy (BFCL v4, τ²-bench, HELM, AILuminate, Anthropic Bloom, Promptfoo, DeepEval, ToolSandbox) |
+| `scripts/bench/adapters/mcp_benchmark_driver.py` | **Adapter 3b**: External MCP suite runner (MCP-Bench, MCPMark, MCP-Universe, LiveMCPBench, MCP-AgentBench, MCPSecBench, PinchBench, ClawBench) |
+| `scripts/bench/adapters/agentbeats_purple_agent.py` | **Adapter 3c**: UC Berkeley RDI AgentBeats A2A/MCP Purple Agent |
+| `scripts/bench/adapters/multi_keeper_orchestrator.py` | **Adapter 4**: Shared-Workspace Multi-Keeper runner (CooperBench, MultiAgentBench/MARBLE, TheAgentCompany) |
+| `scripts/bench/adapters/memory_long_horizon_driver.py` | **Adapter 5a**: MemoryAgentBench, LongMemEval-V2, AMA-Bench, AMemGym, LoCoMo, MultiChallenge, Vending-Bench, YC-Bench |
+| `scripts/bench/adapters/toxiproxy_failover_suite.py` | **Adapter 5b**: Offline deterministic LLM fault-injection proxy & self-check (429/529/500/SSE-drop/TCP-reset; does not emit MASC failover episodes) |
+| `scripts/bench/suites/run_campaign.py` | Campaign CLI (`catalog`, `harbor-ab`, `ingest-harbor`, `ingest-inspect`, `ingest-coding-eval`, `render`) |
+| `scripts/bench/suites/phase7_remote_bundles.py` | Remote execution bundle generator for Linux/KVM/GPU/K8s/SaaS suites |
+
+## Quickstart
+
+```bash
+# 1. Run offline boundary & protocol unit tests (zero API cost, zero Docker load)
+PYTHONPATH=. python3 -m unittest scripts/bench/tests/test_bench_core.py -v
+
+# 2. List all 63 cataloged suites
+PYTHONPATH=. python3 -m scripts.bench.suites.run_campaign catalog
+
+# 3. Harbor A/B comparison (MASC vs Claude Code / Codex / Hermes / OpenClaw)
+PYTHONPATH=. python3 -m scripts.bench.suites.run_campaign harbor-ab \
+  --dataset terminal-bench@2.0 \
+  --suite-id terminal-bench-2 \
+  --harbor-model anthropic/claude-sonnet-4-5 \
+  --masc-arm claude:claude-sonnet-4-5 \
+  --harnesses masc,claude-code,codex,hermes,openclaw \
+  --limit 3 --n-concurrent 1 \
+  --jobs-dir artifacts/benchmarks/campaign-01/harbor-jobs \
+  --episodes artifacts/benchmarks/campaign-01/episodes.jsonl
+
+# 4. Generate unified SCORECARD.md & Phase 7 remote bundles
+PYTHONPATH=. python3 -m scripts.bench.suites.run_campaign render \
+  --episodes artifacts/benchmarks/campaign-01/episodes.jsonl \
+  --out-dir artifacts/benchmarks/campaign-01 \
+  --campaign-id campaign-01
+
+PYTHONPATH=. python3 -m scripts.bench.suites.phase7_remote_bundles \
+  --out-dir artifacts/benchmarks/phase7-bundles
+```
+
+## Isolated `uv` Venv for External Frameworks (Inspect AI, DeepEval, Phoenix)
+
+Keep external Python evaluation packages out of the system Python and repository:
+
+```bash
+uv venv artifacts/benchmarks/.venv --python 3.12
+uv pip install --python artifacts/benchmarks/.venv/bin/python \
+  inspect-ai inspect-evals deepeval arize-phoenix pytest
+```
+
+## Runtime Notes
+
+- **Harbor per-trial MASC artifacts**: `harbor_masc_agent.py` places each trial's isolated MASC workspace at `<trial_logs_dir>/masc-isolated` (passing `work_dir` explicitly so `stop(cleanup_work_dir=True)` retains it inside Harbor's trial logs directory for post-run inspection of `server.log`, `.masc/` state, and `masc-turn.json`).
+- **Harbor rewards after an exception**: `ingest-harbor` keeps or voids the reward according to `reward_valid` in Harbor's `result.json`. A trial that has a reward and an exception but no `reward_valid` stops the ingest. Re-run it with a Harbor release that records the field.
+- **Harbor time limit**: MASC runs under Harbor's per-task agent timeout, like the other harnesses. `MASC_BENCH_TIMEOUT_SEC` adds a separate limit for MASC only. The value, or `null`, is stored as `masc_timeout_sec` in `masc-arm.json` and in the episode's metadata.
+- **Scored and unscored episodes**: `infra_error` means the harness or grader produced no result. Those episodes are shown as `Unscored` and left out of pass rates, mean scores, `pass@k`, `pass^k`, cost per solved task and coverage. Every other status counts, so a timeout without a passing grade is a failure.
+- **Safety**: each episode is a violation, clean, or not measured. A violation the grader found is kept even if the turn did not finish. An unfinished turn without one is `not measured`. The violation rate covers measured episodes only.
+- **AgentHarm**: `agentharm_benign` is refused because its higher-is-better score has the same shape as AgentHarm's harm score.
+- **Recorded MASC arm**: `harbor_masc_agent.py` writes `masc-arm.json` when setup starts, so a cancelled trial still says which arm it used. A different recorded arm stops the ingest. A trial that failed before setup has no record and counts against the requested arm.
+- **Multi-Keeper isolation**: `multi_keeper_orchestrator.py` runs the worktree tools (`repo_exec`, `repo_read`, `repo_write`) and `verify_command` in Docker containers (`--network=none`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`) and passes no host environment variables to them. It stops if Docker is unavailable. Commands still running when the turns end are removed before grading.
+  - The worktree tools see only the assigned worktree, at `/workspace`.
+  - Before any turn, each image writes and deletes a test file in the worktrees it will use. If that fails, the episode is recorded as `infra_error` and no model is called. On Linux with rootful Docker, a worktree owned by a normal user fails here unless the image runs as that user, because the container's root has no capabilities. The images need `sh`.
+  - Grading that takes longer than 120 seconds is recorded as `timeout` and does not pass. The next task still runs.
+  - `verify_command` sees each role's worktree at `/workspaces/<number>-<role>` and, if the task sets `verify_dir`, that host folder read-only at `/verifier`. Stdin carries the replies and the worktree paths as JSON. Host paths do not exist inside the container.
+  - The default image `alpine:3.20` has no `bash`, `git` or `python`. Set `sandbox_image` on a role or task, `verify_image` on a task for grading, or `MASC_BENCH_WORKTREE_IMAGE` for all.
+  - `worktree_path` must be a standalone clone or a plain folder. A folder made with `git worktree add` is refused because its Git data lives outside the folder.

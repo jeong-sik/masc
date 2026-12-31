@@ -1732,13 +1732,17 @@ type work_changes = {
 (* The files one list names. The rest are counted. *)
 let changed_files_max = 1000
 
+(* A name that is not UTF-8 is counted and not listed: JSON would change it,
+   and the name asked for would then be of no file. *)
 let listed_changes ~base ~checkout rows =
   let shown =
     List.filter_map
       (fun (row : _ Repo_changes.changed_path) ->
-        Option.map
-          (fun path -> { row with Repo_changes.path })
-          (sandbox_spelled ~base ~checkout row.path))
+        if String.is_valid_utf_8 row.path then
+          Option.map
+            (fun path -> { row with Repo_changes.path })
+            (sandbox_spelled ~base ~checkout row.path)
+        else None)
       rows
   in
   { listed = List.take changed_files_max shown

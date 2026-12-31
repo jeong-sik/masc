@@ -15,7 +15,7 @@
    repository and the work tree itself ([GIT_DIR], [GIT_WORK_TREE], which
    win over [core.worktree] and stop the search for a repository above the
    checkout), reads no system or global configuration, and turns off what
-   these two commands could run or reshape: the fsmonitor hook, lazy
+   its commands could run or reshape: the fsmonitor hook, lazy
    fetch, textconv, submodule recursion, the pager, and grep's column and
    full-name output. The threat model is in the interface. *)
 

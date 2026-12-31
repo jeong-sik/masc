@@ -778,25 +778,34 @@ let test_worktree_rows_read_every_state () =
 (* A list cut short, or with a row nobody can read, is an error: shown, it
    would say the Keeper changed less than it did. *)
 let test_changed_files_refuse_what_they_cannot_read () =
-  let path (row : _ Repo_changes.changed_path) = row.path in
-  let uncommitted rows = Repo_changes.uncommitted_of_output rows in
-  let committed rows = Repo_changes.committed_of_output rows in
-  (match uncommitted "UU both.ml\000 T now a link\000T  staged link\000AM new.ml\000" with
+  let status ?(oid = worktree_head) ?(head = "main") rows =
+    Repo_changes.uncommitted_of_output
+      ("# branch.oid " ^ oid ^ "\000# branch.head " ^ head ^ "\000" ^ rows)
+  in
+  let tracked modes path = "1 .M N... " ^ modes ^ " 1f46463a 1f46463a " ^ path in
+  let conflict = "u UU N... 100644 100644 100644 100644 1f46463a 4dcf63b0 5b402782 both sides.ml" in
+  let committed = Repo_changes.committed_of_output in
+  (match status (conflict ^ "\000" ^ tracked "100644 100644 100755" "a  b.sh" ^ "\000") with
    | Error detail -> Alcotest.fail detail
    | Ok rows ->
-     Alcotest.(check (list string)) "every row, by its own name"
-       [ "both.ml"; "now a link"; "staged link"; "new.ml" ] (List.map path rows);
-     Alcotest.(check bool) "a conflict, two changes of type and an addition" true
-       (List.map (fun (row : _ Repo_changes.changed_path) -> row.change) rows
-        = Repo_changes.[ Unmerged; Tracked Type_changed; Tracked Type_changed; Tracked Added ]));
-  Alcotest.(check bool) "nothing changed" true (uncommitted "" = Ok [] && committed "" = Ok []);
+     Alcotest.(check bool) "a conflict and a file, by their own names" true
+       (rows
+        = Repo_changes.
+            [ { path = "both sides.ml"; change = Unmerged }
+            ; { path = "a  b.sh"; change = Tracked Modified } ]));
+  Alcotest.(check bool) "nothing changed" true (status "" = Ok [] && committed "" = Ok []);
   let refused what answer = Alcotest.(check bool) what true (Result.is_error answer) in
-  refused "a status row cut short" (uncommitted " M a.ml\000 M b.m");
-  refused "a renamed pair" (uncommitted "R  new.ml\000old.ml\000");
-  refused "a row without a path" (uncommitted " M \000");
+  refused "a status row cut short"
+    (status (tracked "100644 100644 100644" "a.ml" ^ "\000? b.m"));
+  refused "a renamed file"
+    (status "2 R. N... 100644 100644 100644 1f46463a 1f46463a R100 new.ml\000old.ml\000");
+  refused "a row without a path" (status "? \000");
+  refused "a branch whose ref names no commit"
+    (status ~oid:"(initial)" ~head:"(unknown)" "? a.ml\000");
+  refused "no headers" (Repo_changes.uncommitted_of_output "? a.ml\000");
   refused "a commit's row cut short" (committed "M\000a.ml\000A\000b.m");
   refused "a status without a path" (committed "M\000a.ml\000A\000");
-  refused "a renamed file" (committed "R100\000old.ml\000new.ml\000")
+  refused "a renamed file in a commit" (committed "R100\000old.ml\000new.ml\000")
 
 let test_worktree_rows_refuse_what_they_cannot_read () =
   let head = "HEAD " ^ worktree_head in

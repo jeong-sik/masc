@@ -15,7 +15,9 @@ type change =
 (** How a path differs from the last commit. *)
 type uncommitted =
   | Tracked of change
-  | New_file  (** A file Git does not track. [git diff] never shows it. *)
+  | New_file
+      (** A file with no committed side: Git does not track it, or nothing is
+          committed yet. [git diff HEAD] does not show it. *)
   | Unmerged
   | Nested_repository
       (** A folder that is a repository of its own. Git does not look inside. *)
@@ -30,7 +32,9 @@ val uncommitted_args : string list
 
 val uncommitted_of_output : string -> (uncommitted changed_path list, string) result
 (** Reads what {!uncommitted_args} printed. A file taken out of the index and
-    left in place is two rows of one path: [Tracked Deleted] and [New_file]. *)
+    left in place is two rows of one path: [Tracked Deleted] and [New_file].
+    A branch whose ref holds no commit name is an error, not one without a
+    commit. *)
 
 (** Where [HEAD] parted from the default branch of [origin], as last fetched. *)
 type fork =

@@ -172,6 +172,32 @@ describe('the changed files in the Files tab', () => {
     expect(view.queryByTestId('files-committed')).toBeNull()
   })
 
+  it('keeps the folder being read open when another one appears', async () => {
+    let listed = [folder('repo', 'main')]
+    serve({
+      '/api/v1/git/checkouts': () => folders(...listed),
+      '/api/v1/git/changes': () => ({
+        status: 200,
+        body: {
+          root: 'repo',
+          uncommitted: { files: [{ path: 'repo/a.py', change: 'modified' }], total: 1, withheld: 0 },
+          committed: { kind: 'since_unknown' },
+        },
+      }),
+    })
+    const view = render(html`<${KeeperFilesTab} keeperName="ocaml-dev" />`)
+    await waitFor(() => expect(row(view, 'repo/a.py', 'uncommitted')).not.toBeNull())
+    listed = [folder('repo', 'main'), folder('repo/.worktrees/x', 'feat/x')]
+    fireEvent.click(view.getByRole('button', { name: '새로 읽기' }))
+    const added = await waitFor(() => {
+      const found = view.container.querySelector('[data-folder="repo/.worktrees/x"]')
+      expect(found).not.toBeNull()
+      return found!
+    })
+    expect(added.getAttribute('aria-expanded')).toBe('false')
+    await waitFor(() => expect(row(view, 'repo/a.py', 'uncommitted')).not.toBeNull())
+  })
+
   it('leaves the file tree alone when the folders cannot be read, and reads them again when asked', async () => {
     let running = false
     serve({

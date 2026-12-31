@@ -48,8 +48,8 @@ const CHANGE_KINDS = ['added', 'modified', 'deleted', 'type_changed'] as const
 const UNCOMMITTED_KINDS = [...CHANGE_KINDS, 'new', 'unmerged', 'repository'] as const
 
 export type ChangeKind = (typeof CHANGE_KINDS)[number]
-/** `new` is a file git does not track, `repository` a folder with a git
- *  repository of its own. */
+/** `new` is a file with no committed side: git does not track it, or nothing
+ *  is committed yet. `repository` is a folder with a git repository of its own. */
 export type UncommittedKind = (typeof UNCOMMITTED_KINDS)[number]
 
 export interface ChangedFile<K extends string> {

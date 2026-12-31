@@ -710,16 +710,29 @@ let no_commit_yet_args =
   ; "--untracked-files=no"; "--ignore-submodules=all"
   ]
 
+type last_commit =
+  | Commit_recorded
+  | No_commit_yet
+  | Commit_unreadable
+
 (* Git prints "(initial)" as [branch.oid] both for a branch without a commit
    and for one whose ref holds no commit name. The second has "(unknown)" as
    its [branch.head]. *)
-let no_commit_yet_of_porcelain_v2_z output =
+let last_commit_of_porcelain_v2_z output =
   let find = porcelain_v2_headers output in
   match find "branch.oid", find "branch.head" with
   | Some oid, Some head ->
-      Stdlib.Ok (String.equal oid "(initial)" && not (String.equal head "(unknown)"))
+      Stdlib.Ok
+        (if not (String.equal oid "(initial)") then Commit_recorded
+         else if String.equal head "(unknown)" then Commit_unreadable
+         else No_commit_yet)
   | None, _ -> Stdlib.Error "git status --branch printed no branch.oid header"
   | _, None -> Stdlib.Error no_branch_head
+
+let no_commit_yet_of_porcelain_v2_z output =
+  Result.map
+    (function No_commit_yet -> true | Commit_recorded | Commit_unreadable -> false)
+    (last_commit_of_porcelain_v2_z output)
 
 let no_commit_yet_at ?(timeout_sec = inspection_timeout_sec) ~local_path () =
   match run_git_raw ~cwd:local_path ~env:read_only_git_env ~timeout_sec no_commit_yet_args with

@@ -1,6 +1,6 @@
 /**
  * The files a Keeper changed, by the folder it works in. A folder's changes
- * are read when it is opened; the only folder is open from the start.
+ * are read when it is opened. Where there is one folder, it starts open.
  * The reads are in keeper-changed-files-api.ts.
  */
 
@@ -209,8 +209,9 @@ export function ChangedFilesPanel(props: {
   readonly onOpen: OnOpenChange
 }) {
   const { keeper } = props
-  // The folders the reader opened or closed against how they start.
-  const [flipped, setFlipped] = useState<ReadonlySet<string>>(() => new Set())
+  // `null` until the folders are first known. A folder found later opens none
+  // and closes none.
+  const [opened, setOpened] = useState<ReadonlySet<string> | null>(null)
   useEffect(() => {
     void loadWorkFolders(keeper, 'mount')
   }, [keeper])
@@ -220,11 +221,14 @@ export function ChangedFilesPanel(props: {
   if (observed.kind === 'absent') return null
 
   const folders: readonly WorkFolder[] = observed.kind === 'value' ? observed.data.folders : []
-  const isOpen = (path: string): boolean => flipped.has(path) !== (folders.length === 1)
+  if (opened === null && folders.length > 0) {
+    setOpened(new Set(folders.length === 1 ? folders.map(({ path }) => path) : []))
+  }
+  const isOpen = (path: string): boolean => opened !== null && opened.has(path)
   const toggle = (path: string) => {
-    const next = new Set(flipped)
+    const next = new Set(opened)
     if (!next.delete(path)) next.add(path)
-    setFlipped(next)
+    setOpened(next)
   }
   const reread = () => {
     void loadWorkFolders(keeper, 'manual')

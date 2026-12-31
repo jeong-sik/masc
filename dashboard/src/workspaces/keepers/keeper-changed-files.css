@@ -117,4 +117,5 @@ button.kp-changed-row:focus-visible {
 
 :root[data-mobile='true'] .kp-changed button {
   min-height: var(--mobile-touch-target-min);
+  align-items: center;
 }

@@ -225,6 +225,15 @@ val no_commit_yet_args : string list
 val no_commit_yet_of_porcelain_v2_z : string -> (bool, string) result
 (** Reads what {!no_commit_yet_args} printed. *)
 
+(** The commit the checked-out branch is at. *)
+type last_commit =
+  | Commit_recorded
+  | No_commit_yet
+  | Commit_unreadable  (** The branch's ref holds no commit name. *)
+
+val last_commit_of_porcelain_v2_z : string -> (last_commit, string) result
+(** Reads the headers of [git status --porcelain=v2 --branch -z]. *)
+
 val file_paths_at :
   ?timeout_sec:float -> local_path:string -> unit -> (string list, string) result
 (** Enumerate tracked and nonignored untracked paths relative to the checkout

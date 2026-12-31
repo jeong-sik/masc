@@ -1303,6 +1303,8 @@ let write path text = Out_channel.with_open_bin path (fun oc -> output_string oc
 let test_changes_since_the_branch_parted () =
   let module J = Yojson.Safe.Util in
   with_git_fixture (fun ~root ~repo ~outside:_ ->
+    Alcotest.(check (option string)) "before the first commit, a file is all new" (Some "new")
+      (List.assoc_opt "repo/a.ml" (changed (J.member "uncommitted" (changes_in ~root repo))));
     git_in repo [ "commit"; "-q"; "--no-verify"; "-m"; "first" ];
     let committed () = J.member "committed" (changes_in ~root repo) in
     let kind json = J.(member "kind" json |> to_string) in
@@ -1320,13 +1322,28 @@ let test_changes_since_the_branch_parted () =
     write (Filename.concat repo "lib/c.ml") "let gamma = 4\n";
     Unix.mkdir (Filename.concat repo "fresh") 0o700;
     write (Filename.concat repo "fresh/d e.ml") "let delta = 4\n";
+    (* Deleted and written again, for Git "deleted" and "added" at once. *)
+    git_in repo [ "rm"; "-q"; "a.ml" ];
+    write (Filename.concat repo "a.ml") "let alpha = 3\n";
+    git_in repo [ "add"; "-N"; "a.ml" ];
+    let passing = Filename.concat repo "passing.ml" in
+    write passing "";
+    git_in repo [ "add"; "passing.ml" ];
+    Unix.unlink passing;
+    let link = Filename.concat repo "link_out" in
+    Unix.unlink link;
+    write link "a file now\n";
+    write (Filename.concat repo "\xff.ml") "";
     let answer = changes_in ~root repo in
     let uncommitted = J.member "uncommitted" answer in
     Alcotest.(check string) "the checkout" "repo" J.(member "root" answer |> to_string);
     Alcotest.check rows "not committed"
-      [ "repo/fresh/d e.ml", "new"; "repo/inner", "repository"; "repo/lib/c.ml", "modified"
-      ; "repo/sub/b.ml", "deleted"; "repo/untracked.txt", "new" ]
+      [ "repo/a.ml", "modified"; "repo/fresh/d e.ml", "new"; "repo/inner", "repository"
+      ; "repo/lib/c.ml", "modified"; "repo/link_out", "type_changed"; "repo/sub/b.ml", "deleted"
+      ; "repo/untracked.txt", "new" ]
       (changed uncommitted);
+    Alcotest.(check int) "a name JSON cannot carry is counted" 1
+      J.(member "withheld" uncommitted |> to_int);
     let since = J.member "committed" answer in
     Alcotest.(check string) "the branch it parted from" "origin/main"
       J.(member "default_branch" since |> to_string);

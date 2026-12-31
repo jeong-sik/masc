@@ -25,40 +25,69 @@ let nul_fields ~command output =
   | [] | _ :: _ -> Error (command ^ " ended inside a record")
 
 let uncommitted_args =
-  [ "--no-optional-locks"; "status"; "--porcelain=v1"; "-z"; "--no-renames"
+  [ "--no-optional-locks"; "status"; "--porcelain=v2"; "--branch"; "-z"; "--no-renames"
   ; "--untracked-files=all" ]
 
-(* Porcelain v1's two letters: the index against HEAD, then the work tree
-   against the index. The answer is the work tree against HEAD. *)
-let uncommitted_of_letters ~folder index work_tree =
-  match index, work_tree with
-  | '?', '?' -> Some (if folder then Nested_repository else New_file)
-  | 'D', 'D' | 'A', 'U' | 'U', 'D' | 'U', 'A' | 'D', 'U' | 'A', 'A' | 'U', 'U' -> Some Unmerged
-  | (' ' | 'M' | 'T' | 'A'), 'D' | 'D', ' ' -> Some (Tracked Deleted)
-  | 'A', (' ' | 'M' | 'T') | ' ', 'A' -> Some (Tracked Added)
-  | 'T', (' ' | 'M' | 'T') | (' ' | 'M'), 'T' -> Some (Tracked Type_changed)
-  | 'M', (' ' | 'M') | ' ', 'M' -> Some (Tracked Modified)
-  | _ -> None
+(* The mode of a side that has no file. *)
+let no_file = "000000"
 
-let uncommitted_of_record record =
-  let unreadable = Error "git status --porcelain=v1 -z printed an unreadable row" in
-  if String.length record < 4 || not (Char.equal record.[2] ' ') then unreadable
-  else
-    let path = String.sub record 3 (String.length record - 3) in
+(* A mode without its permissions: a regular file, a link or a submodule. *)
+let file_type mode = String.sub mode 0 3
+
+(* How the work tree differs from the last commit, by the file's mode in each,
+   or [None] where neither has it: a file added to the index and deleted. *)
+let tracked_change ~committed ~present =
+  match String.equal committed no_file, String.equal present no_file with
+  | true, true -> None
+  | true, false -> Some Added
+  | false, true -> Some Deleted
+  | false, false ->
+    Some
+      (if String.equal (file_type committed) (file_type present) then Modified else Type_changed)
+
+(* One record of porcelain v2. The two letters after its kind compare with the
+   index, and are not read. *)
+let uncommitted_of_record ~(last_commit : Repo_git.last_commit) record =
+  let unreadable = Error "git status --porcelain=v2 -z printed an unreadable row" in
+  let row words change =
+    match String.concat " " words with
+    | "" -> unreadable
+    | path -> Ok (Option.map (fun change -> { path; change }) change)
+  in
+  match String.split_on_char ' ' record with
+  | "#" :: _ -> Ok None
+  | "?" :: words ->
+    let path = String.concat " " words in
     (* With every new file listed, a folder is named only where Git stops. *)
-    let folder = String.ends_with ~suffix:"/" path in
-    match uncommitted_of_letters ~folder record.[0] record.[1] with
-    | None -> unreadable
-    | Some change ->
-      Ok { path = (if folder then String.sub path 0 (String.length path - 1) else path); change }
+    if String.ends_with ~suffix:"/" path then
+      row [ String.sub path 0 (String.length path - 1) ] (Some Nested_repository)
+    else row words (Some New_file)
+  | "1" :: _letters :: _submodule :: committed :: _staged :: present :: _oid :: _staged_oid :: words
+    when String.length committed = String.length no_file
+         && String.length present = String.length no_file ->
+    (match tracked_change ~committed ~present, last_commit with
+     | None, _ -> row words None
+     | Some _, Repo_git.No_commit_yet -> row words (Some New_file)
+     | Some change, (Repo_git.Commit_recorded | Repo_git.Commit_unreadable) ->
+       row words (Some (Tracked change)))
+  | "u" :: _letters :: _submodule :: _base :: _ours :: _theirs :: _present
+    :: _base_oid :: _our_oid :: _their_oid :: words ->
+    row words (Some Unmerged)
+  | _ -> unreadable
 
 let uncommitted_of_output output =
-  let* records = nul_fields ~command:"git status --porcelain=v1 -z" output in
+  let* records = nul_fields ~command:"git status --porcelain=v2 -z" output in
+  let* last_commit = Repo_git.last_commit_of_porcelain_v2_z output in
+  let* () =
+    match last_commit with
+    | Repo_git.Commit_recorded | Repo_git.No_commit_yet -> Ok ()
+    | Repo_git.Commit_unreadable -> Error "git status found no commit where the branch names one"
+  in
   List.fold_left
     (fun rows record ->
       let* rows in
-      let* row = uncommitted_of_record record in
-      Ok (row :: rows))
+      let* row = uncommitted_of_record ~last_commit record in
+      Ok (match row with None -> rows | Some row -> row :: rows))
     (Ok []) records
   |> Result.map List.rev
 

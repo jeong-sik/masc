@@ -43,7 +43,7 @@ export type GitComparison =
   | { readonly kind: 'uncommitted' }
   | { readonly kind: 'since_fork'; readonly fork: string }
 
-/** A file git does not track has no other side: all of it is added. */
+/** A new file has no other side: all of it is added. */
 export type FileComparison = GitComparison | { readonly kind: 'new_file' }
 
 export type FileChange =
@@ -130,7 +130,7 @@ export function decodeFileChange(raw: unknown): FileChange {
   return { kind: 'lines', diffText: rows.map(diffLine).join('\n') }
 }
 
-/** A file git does not track, as the change that adds it. */
+/** A new file, as the change that adds it. */
 export function newFileChange(content: string): FileChange {
   if (content === '') return { kind: 'whole', what: { kind: 'file_added' } }
   const ended = content.endsWith('\n')

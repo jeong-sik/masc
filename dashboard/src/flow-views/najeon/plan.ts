@@ -1,7 +1,7 @@
 import type { Layout, View } from '../kit/canvas'
 import { rect } from '../kit/canvas-words'
 import { withDrawers } from '../kit/drawers'
-import { garlandsIn, strandsIn, type Garland } from '../kit/garland'
+import { garlandsIn, mostCarried, strandsIn, type Garland } from '../kit/garland'
 import { routesOf, type Routes } from '../kit/routes'
 import { turnSeconds, type FlowScene, type SceneKeeper } from '../scene'
 
@@ -37,7 +37,7 @@ export function inlayOf(scene: FlowScene, view: View, held: Inlay | null = null)
     return { front, edge: edge.regions, bottom: edge.bottom, start }
   }, 77, 392, 9)
   const { front, start, edge } = content
-  const peak = Math.max(1, ...routes.lines.map(l => l.flow.delivered ?? 0))
+  const peak = mostCarried(routes.lines.map(l => l.flow))
   return { routes, height, sprays: front.garlands, peak, edge, start,
     regions: [...front.regions, ...edge, ...drawers], terminals: front.terminals }
 }

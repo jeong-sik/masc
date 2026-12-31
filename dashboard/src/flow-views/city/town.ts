@@ -2,7 +2,7 @@ import { bodyOf, spritesOf, type Sprites } from '../kit/candles/sprites'
 import type { Candle } from '../candle'
 import type { Paint } from '../kit/canvas'
 import { activity, census, dim, disk, flowCount, flowTitle, font, inView, label, numberOf, portrait, rect } from '../kit/canvas-words'
-import { alongTrail, limbsOf, trafficOf, trailTo, type Garland, type Hanging } from '../kit/garland'
+import { alongTrail, carriedBy, limbsOf, trafficOf, trailTo, type Garland, type Hanging } from '../kit/garland'
 import type { Point } from '../kit/rail'
 import { sourceName } from '../kit/routes'
 import type { Box, LookStage } from '../look'
@@ -97,7 +97,7 @@ function depot(p: Paint, avenue: Garland, peak: number) {
     ticket(c, heart, site.width, flowTitle(flow), '', hue)
     return
   }
-  const source = depotFor(route.sources), sent = Math.sqrt((flow.delivered ?? 0) / peak)
+  const source = depotFor(route.sources), sent = Math.sqrt(carriedBy(flow) / peak)
   const size = (y - site.y - 40) / 92 * (0.72 + 0.28 * sent)
   halo(c, x, y - 40 * size, 92 * size, hue)
   c.save()

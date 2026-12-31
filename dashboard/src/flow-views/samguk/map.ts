@@ -1,6 +1,6 @@
 import type { Paint } from '../kit/canvas'
 import { flowCount, flowTitle, label, numberOf, rect } from '../kit/canvas-words'
-import { alongTrail, limbsOf, trafficOf, trailTo, type Garland, type Hanging } from '../kit/garland'
+import { alongTrail, carriedBy, limbsOf, trafficOf, trailTo, type Garland, type Hanging } from '../kit/garland'
 import type { Point } from '../kit/rail'
 import { sourceName } from '../kit/routes'
 import { stepsAlong } from '../kit/trails'
@@ -144,7 +144,7 @@ export function territory(p: Paint, area: Garland, peak: number) {
     strip(c, flowTitle(flow), heart.x, heart.y + 9, source.width)
   } else {
     const step = route.number === 1 ? 2 : 1, foot = { x: heart.x, y: heart.y + 8 }
-    castle(c, foot, 2 + Math.round(3 * Math.sqrt((flow.delivered ?? 0) / peak)), step, colour)
+    castle(c, foot, 2 + Math.round(3 * Math.sqrt(carriedBy(flow) / peak)), step, colour)
     const w = Math.min(200, source.width - 8)
     bevel(c, heart.x - w / 2, source.y, w, 44, colour, ink)
     label(c, flowTitle(flow), rect(heart.x - w / 2 + 6, source.y + 2, w - 12, 40), heavy, 16, ink, 'center', 'two')

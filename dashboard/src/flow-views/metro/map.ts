@@ -1,7 +1,7 @@
 import type { Paint } from '../kit/canvas'
 import { age, census, disk, flowCount, flowTitle, inView, label, portrait, rect } from '../kit/canvas-words'
 import { byHour } from '../kit/day'
-import { alongTrail, trafficOf, type Traffic } from '../kit/garland'
+import { alongTrail, carriedBy, mostCarried, trafficOf, type Traffic } from '../kit/garland'
 import type { Point } from '../kit/rail'
 import type { Route, Stop } from '../kit/routes'
 import type { Box } from '../look'
@@ -113,9 +113,8 @@ function trace(c: CanvasRenderingContext2D, corners: readonly Point[], radius: n
 /** How wide the line of each flow is. When not all of a day could be read, a line is as wide as what was, also when
  * the others are measured by it. */
 export function widthsOf(flows: readonly SceneFlow[]): ReadonlyMap<string, number> {
-  const known = flows.map(flow => ({ id: flow.id, sum: flow.delivered ?? flow.receivers.reduce((sum, { delivered }) => sum + (delivered ?? 0), 0) }))
-  const most = Math.max(1, ...known.map(({ sum }) => sum))
-  return new Map(known.map(({ id, sum }) => [id, THIN + 13 * Math.sqrt(sum / most)]))
+  const most = mostCarried(flows)
+  return new Map(flows.map(flow => [flow.id, THIN + 13 * Math.sqrt(carriedBy(flow) / most)]))
 }
 
 function rails(p: Paint, s: Strip, weight: number) {

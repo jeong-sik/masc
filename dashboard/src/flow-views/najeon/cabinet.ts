@@ -1,7 +1,7 @@
 import type { Box } from '../look'
 import { inside, type Paint } from '../kit/canvas'
 import { activity, census, dim, disk, flowCount, flowTitle, inView, label, numberOf, portrait, rect } from '../kit/canvas-words'
-import { alongTrail, leavesAt, limbsOf, trafficOf, trailTo, waveAt, type Garland, type Hanging } from '../kit/garland'
+import { alongTrail, carriedBy, leavesAt, limbsOf, trafficOf, trailTo, waveAt, type Garland, type Hanging } from '../kit/garland'
 import { isGone, isPresent, type SceneAsk, type SceneKeeper } from '../scene'
 import { crown, type Inlay } from './plan'
 import { amber, fine, gilt, ivory, lacquer, leaf, leaning, mother, pearl, type peonies, ribbon, seedOf, sign } from './shell'
@@ -158,7 +158,7 @@ function branch(p: Paint, spray: Garland, flowers: Flowers, max: number, light: 
   const { source, heart, route, places, continued } = spray, { x, y, width } = source
   const { flow } = route, { c } = p
   const full = Math.min(heart.y - y - (continued ? 20 : 38), width * 0.56)
-  const high = full * (0.62 + 0.38 * Math.sqrt((flow.delivered ?? 0) / max))
+  const high = full * (0.62 + 0.38 * Math.sqrt(carriedBy(flow) / max))
   stems(p, spray, max, light)
   for (const place of places) socket(p, place)
   c.save()

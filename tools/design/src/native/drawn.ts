@@ -53,7 +53,8 @@ function turnIn(text: string | undefined): Matrix {
 /** The path that a shape is. None for what is no shape. */
 function shapeOf(tag: string, all: Said): string | undefined {
   const [x, y, w, h, cx, cy, r] = ['x', 'y', 'width', 'height', 'cx', 'cy', 'r'].map(name => numberIn(all, name)) as [number, number, number, number, number, number, number]
-  const round = (a: number, b: number) => (a > 0 && b > 0 ? `M${cx - a} ${cy}a${a} ${b} 0 1 1 ${2 * a} 0a${a} ${b} 0 1 1 ${-2 * a} 0z` : '')
+  // Its line begins at the right and goes down from there, and so do its dashes.
+  const round = (a: number, b: number) => (a > 0 && b > 0 ? `M${cx + a} ${cy}a${a} ${b} 0 1 1 ${-2 * a} 0a${a} ${b} 0 1 1 ${2 * a} 0z` : '')
   switch (tag) {
     case 'path': return all.get('d') ?? ''
     case 'circle': return round(r, r)
@@ -165,7 +166,7 @@ export function drawnFrom(svg: string): Drawn {
     if (line && pieces) {
       dashesLeft -= pieces.length
       if (fill) shapes.push({ path: moved, evenOdd, fill, clips })
-      shapes.push({ path: writtenPath(movedSteps(pieces, to)), evenOdd, stroke: line, clips })
+      if (pieces.length) shapes.push({ path: writtenPath(movedSteps(pieces, to)), evenOdd, stroke: line, clips })
     } else if (fill || line) shapes.push({ path: moved, evenOdd, ...(fill ? { fill } : {}), ...(line ? { stroke: line } : {}), clips })
   }
   go(root, { says: new Map(), to: [1, 0, 0, 1, room.x - left, room.y - above], opacity: 1, clips: [], inside: [] }, 0)

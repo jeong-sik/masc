@@ -351,16 +351,29 @@ const StartShape = Schema.Struct({
   opens: ReleasedPath,
   writes: Schema.Array(Schema.Struct({
     /** The file that the lines are for, or else where they go or run. */
-    at: Schema.Union(Schema.Struct({ file: Schema.NonEmptyString }), Schema.Literal('start', 'page', 'shell', 'shell-without-expo')),
+    at: Schema.Union(
+      Schema.Struct({ file: Schema.NonEmptyString }),
+      Schema.Literal('start', 'page', 'address', 'part', 'shell', 'shell-without-expo'),
+    ),
     language: Schema.NonEmptyString, code: Schema.NonEmptyString,
   })),
+  /** The files that it needs. */
+  takes: Schema.NonEmptyArray(ReleasedPath),
 })
 export type Start = typeof StartShape.Type
-/** What a tar has in it. A release that went out before that was written down does not say how to begin. */
-const CodeShape = Schema.Struct({
-  tar: Sha, bytes: FromOne, files: Schema.NonEmptyArray(ReleasedFileShape), begin: Schema.optional(Schema.Array(StartShape)),
-})
+const StartsShape = Schema.Array(StartShape)
+const packed = { tar: Sha, bytes: FromOne, files: Schema.NonEmptyArray(ReleasedFileShape) }
+/** What a tar has in it, and how to begin with that. */
+const CodeShape = Schema.Struct({ ...packed, begin: Schema.optional(StartsShape) })
 export type Code = typeof CodeShape.Type
+const readReleased = Schema.decodeUnknownSync(Schema.Struct({ ...packed, begin: Schema.optional(Schema.Unknown) }))
+const readStarts = Schema.decodeUnknownResult(StartsShape)
+/** A release stays as it went out. One of another time says how to begin in words that are not known here, or not at all. */
+function readRelease(raw: unknown): Code {
+  const { begin, ...code } = readReleased(raw)
+  const starts = readStarts(begin)
+  return starts.ok ? { ...code, begin: starts.value } : code
+}
 /** There is none yet while the studio packs it. */
 const DraftCodeShape = Schema.Struct({ code: Schema.NullOr(CodeShape) })
 
@@ -528,7 +541,7 @@ export const readers: { readonly [K in keyof Results]: (raw: unknown) => Results
   save_flow: readFlowSaved,
   board: Schema.decodeUnknownSync(FrontShape),
   design: Schema.decodeUnknownSync(DesignShape),
-  release_files: Schema.decodeUnknownSync(CodeShape),
+  release_files: readRelease,
   code: Schema.decodeUnknownSync(DraftCodeShape),
   pictures: Schema.decodeUnknownSync(Schema.Struct({ pictures: Schema.Array(Schema.Union(PieceShape, UnreadShape)) })),
   page: Schema.decodeUnknownSync(PieceShape),

@@ -81,7 +81,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.db-code-panel .db-code-main[aria-disabled="true"] {
+.db-code-panel button[aria-disabled="true"] {
   cursor: progress;
 }
 
@@ -193,6 +193,10 @@
   border-radius: var(--radius-md);
   font-size: var(--fs-16);
   cursor: pointer;
+}
+
+.db-code-file > [role="alert"] {
+  flex-basis: 100%;
 }
 
 .db-code-file > a:not([href]) {

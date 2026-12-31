@@ -761,7 +761,7 @@ describe('design-board UX interactions', () => {
   it('scopes role="alert" to error text and keeps retry buttons outside in TakeCode and SourceButton', async () => {
     const release: Release = {
       version: '1.0.0', draft: 1, kind: 'web', at: START, who: 'bakery',
-      chosen: null, tar: 'a'.repeat(64), bytes: 100,
+      chosen: null, tar: 'a'.repeat(64), bytes: 2048,
     }
     let releaseReadCount = 0
     const releaseLine = {
@@ -771,7 +771,7 @@ describe('design-board UX interactions', () => {
           if (releaseReadCount === 1) return err('파일 목록을 읽지 못했습니다.')
           return ok({
             tar: release.tar, bytes: release.bytes,
-            files: [{ path: 'index.html', from: 1, bytes: 10, sha: 'b'.repeat(64), text: true }],
+            files: [{ path: 'index.html', from: 512, bytes: 10, sha: 'b'.repeat(64), text: true }],
             begin: [],
           })
         }
@@ -779,7 +779,7 @@ describe('design-board UX interactions', () => {
       }),
     } as unknown as Line
 
-    const board = { line: releaseLine, shelf: { picture: () => signal({ kind: 'coming', share: 0 }) } } as unknown as Board
+    const board = { line: releaseLine } as unknown as Board
     render(html`<${TakeCode} board=${board} design="slow-bread" draft=${1} release=${release} className="db-key" />`)
     fireEvent.click(screen.getByRole('button', { name: '코드 받기' }))
     const listAlert = await screen.findByRole('alert')

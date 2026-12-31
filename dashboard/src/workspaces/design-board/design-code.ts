@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useId, useRef, useState, type ChangeEvent, type MouseEvent } from 'react'
 import { createPortal } from 'react-dom'
 import './design-code.css'
+import { triggerBlobDownload } from '../../api/attachments'
 import { DialogOverlay } from '../../components/common/dialog'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { HighlightedCodeBlock } from '../../components/common/rich-code-preview'
@@ -16,9 +17,8 @@ import { err } from '../../lib/result'
 import { formatBytes } from '../settings/settings-number-format'
 import type { Code, Release, ReleasedFile, Start } from './design-answers'
 import type { Board } from './design-board'
-import type { Reply } from './design-line'
-import type { Shelf } from './design-pictures'
-import { codeOf, filesOf, readFile, type Content } from './design-release-content'
+import type { Line, Reply } from './design-line'
+import { allOf, codeOf, filesOf, readFile, readTar, someOf, type Content, type Cut } from './design-release-content'
 
 type Kit = Start['kit']
 type Lines = Start['writes'][number]
@@ -36,6 +36,8 @@ const KITS: Readonly<Record<Kit, { readonly name: string; readonly folder: strin
 const PLACES: Readonly<Record<Extract<Lines['at'], string>, string>> = {
   'start': '앱이 시작하는 파일에 한 번만 적습니다.',
   'page': '디자인을 보여 줄 곳에 적습니다.',
+  'address': '화면 전체는 이 주소로 열립니다.',
+  'part': '부품 하나만 쓸 때는 보여 줄 곳에 적습니다.',
   'shell': '터미널을 열고 앱 폴더에서 실행합니다.',
   'shell-without-expo': 'Expo 없이 만든 앱이면 앱 폴더에서 먼저 실행합니다.',
 }
@@ -51,33 +53,43 @@ const languageOf = (path: string) => (path.endsWith('.html') ? 'html' : path.end
 /** The folder of a file, or none for one that lies beside the folders. */
 const folderOf = (path: string) => (path.includes('/') ? path.slice(0, path.indexOf('/')) : '')
 
-/** Fetches the whole tar when it is asked for, and saves it as soon as it is here. */
-function Download({ shelf, tar, name, bytes }: { shelf: Shelf; tar: string; name: string; bytes: number }) {
-  const [tries, setTries] = useState(0)
-  const link = useRef<HTMLAnchorElement>(null)
-  const file = shelf.picture(tar).value
-  const here = file.kind === 'here'
-  useEffect(() => {
-    if (tries === 0) return
-    const drop = shelf.want([tar])
-    shelf.retry()
-    return drop
-  }, [shelf, tar, tries])
-  useEffect(() => {
-    if (tries === 0 || !here) return
-    // The button that asked for it is gone, and the focus went to the window or to the page.
-    if (document.activeElement?.contains(link.current)) link.current?.focus({ preventScroll: true })
-    link.current?.click()
-  }, [tries, here])
+/** Why nothing was read, where no answer says so. */
+const unread = () => err(globalThis.isSecureContext === false ? 'HTTPS 또는 localhost에서만 열 수 있습니다.' : '코드를 읽지 못했습니다.')
 
-  const say = `내려받기 · ${formatBytes(bytes)}`
-  if (here) return html`<a ref=${link} className="db-code-main" href=${file.url} download=${name}>${say}</a>`
-  const coming = tries > 0 && file.kind === 'coming'
+interface Tar {
+  readonly line: Line
+  readonly code: Code
+  readonly cut: Cut
+  readonly name: string
+}
+type Saving =
+  | { readonly kind: 'ready' }
+  /** `share` is how much of it is here, from 0 to 1. */
+  | { readonly kind: 'coming'; readonly share: number }
+  | { readonly kind: 'failed'; readonly say: string }
+
+/** Fetches a tar at one press, and saves it. */
+function Download({ line, code, cut, name, say, className }: Tar & { say: string; className?: string }) {
+  const [saving, set] = useState<Saving>({ kind: 'ready' })
+  const request = useRef(0)
+  useEffect(() => () => { request.current += 1 }, [])
+
+  async function save() {
+    const turn = ++request.current
+    const current = () => turn === request.current
+    const come = (share: number) => set({ kind: 'coming', share })
+    come(0)
+    const reply = await readTar(line, code, cut, current, come).catch(unread)
+    if (!reply || !current()) return
+    set(reply.ok ? { kind: 'ready' } : { kind: 'failed', say: reply.error })
+    if (reply.ok) triggerBlobDownload(reply.value, name)
+  }
   return html`
-    <button type="button" className="db-code-main" aria-disabled=${coming} onClick=${() => { if (!coming) setTries(tries + 1) }}>
-      ${coming ? `내려받는 중 ${Math.floor(file.share * 100)}%` : say}
+    <button type="button" className=${className} aria-disabled=${saving.kind === 'coming'}
+      onClick=${() => { if (saving.kind !== 'coming') void save() }}>
+      ${saving.kind === 'coming' ? `내려받는 중 ${Math.floor(saving.share * 100)}%` : `${say} · ${formatBytes(cut.bytes)}`}
     </button>
-    ${file.kind === 'failed' && html`<p role="alert">${file.say}</p>`}`
+    ${saving.kind === 'failed' && html`<p role="alert">${saving.say}</p>`}`
 }
 
 /** Where some lines go, and the lines to copy. */
@@ -123,13 +135,14 @@ function FileText({ path, text }: { path: string; text: string | undefined }) {
 /** Code to take: that of a draft as the studio makes it now, or that of a release as it went out. */
 interface Source {
   readonly called: string
+  /** The name of a file with it, without what stands after that. */
   readonly saves: string
   readonly code: Code
 }
 const ofDraft = (design: string, draft: number, code: Code): Source =>
-  ({ called: `시안 ${draft}`, saves: `${design}-draft-${draft}.tar`, code })
+  ({ called: `시안 ${draft}`, saves: `${design}-draft-${draft}`, code })
 const ofRelease = (design: string, { version }: Release, code: Code): Source =>
-  ({ called: version, saves: `${design}-${version}.tar`, code })
+  ({ called: version, saves: `${design}-${version}`, code })
 
 interface Choice {
   readonly source: Source
@@ -145,7 +158,8 @@ interface Shown extends Choice {
   readonly content: Reply<Content> | null
 }
 type Panel =
-  | { readonly kind: 'waiting'; readonly say: string }
+  /** Whoever waits for the draft of a release can look at that release. */
+  | { readonly kind: 'waiting'; readonly say: string; readonly old?: Source }
   | { readonly kind: 'failed'; readonly say: string }
   | { readonly kind: 'open'; readonly shown: Shown }
 
@@ -158,7 +172,7 @@ interface Props {
   readonly className: string
 }
 
-export function TakeCode({ board: { line, shelf }, design, draft, release, className }: Props) {
+export function TakeCode({ board: { line }, design, draft, release, className }: Props) {
   const [panel, set] = useState<Panel | null>(null)
   const title = useId()
   const request = useRef(0)
@@ -173,11 +187,8 @@ export function TakeCode({ board: { line, shelf }, design, draft, release, class
   function load<T>(ask: (current: () => boolean) => Promise<Reply<T> | null>, show: (reply: Reply<T>) => void) {
     const turn = ++request.current
     const current = () => turn === request.current
-    void ask(current).then(reply => {
+    void ask(current).catch(unread).then(reply => {
       if (reply && current()) show(reply)
-    }).catch(() => {
-      if (current()) show(err(globalThis.isSecureContext === false
-        ? 'HTTPS 또는 localhost에서만 열 수 있습니다.' : '코드를 읽지 못했습니다.'))
     })
   }
 
@@ -194,7 +205,7 @@ export function TakeCode({ board: { line, shelf }, design, draft, release, class
 
   /** A release that is there already still shows where its draft cannot be made anew. */
   function pack(old?: Source) {
-    set({ kind: 'waiting', say: '코드를 묶고 있습니다.' })
+    set({ kind: 'waiting', say: '코드를 묶고 있습니다.', old })
     load(current => codeOf(line, design, draft, current), reply => {
       if (reply.ok) begin({ source: ofDraft(design, draft, reply.value), other: old })
       else if (old) begin({ source: old, missed: reply.error })
@@ -213,25 +224,26 @@ export function TakeCode({ board: { line, shelf }, design, draft, release, class
     })
   }
 
+  const asItWentOut = (old: Source, other?: Source) =>
+    html`<button type="button" onClick=${() => begin({ source: old, other })}>${old.called} 그대로 보기</button>`
   /** Which of the two it is, and the way to the other one. */
   function said({ source, other, missed }: Choice) {
-    if (missed !== undefined) {
-      return html`<p><span role="alert">전에 내보낸 판을 보여 드립니다. 새로 묶지 못했습니다. ${missed}</span> <button type="button" onClick=${() => pack(source)}>다시 묶기</button></p>`
+    if (source.code.begin) {
+      return other && html`<p>${other.called}에서는 넣는 방법을 보여 드릴 수 없어 ${source.called}에서 새로 묶었습니다. ${asItWentOut(other, source)}</p>`
     }
-    if (other === undefined) return null
-    const [say, way] = source.code.begin
-      ? [`${other.called}에는 넣는 방법이 적혀 있지 않아 ${source.called}에서 새로 묶었습니다.`, `${other.called} 그대로 보기`]
-      : ['내보낸 그대로입니다.', `${other.called}에서 새로 묶은 코드 보기`]
-    return html`<p>${say} <button type="button" onClick=${() => begin({ source: other, other: source })}>${way}</button></p>`
+    const anew = other ? () => begin({ source: other, other: source }) : () => pack(source)
+    return missed === undefined
+      ? html`<p>내보낸 그대로입니다. <button type="button" onClick=${anew}>시안 ${draft}에서 새로 묶은 코드 보기</button></p>`
+      : html`<p><span role="alert">전에 내보낸 판을 보여 드립니다. 새로 묶지 못했습니다. ${missed}</span> <button type="button" onClick=${anew}>다시 묶기</button></p>`
   }
 
   function whole(shown: Shown) {
     const { source: { code, saves }, start, file, content } = shown, { files } = code, kit = start && KITS[start.kit]
     const folders = [...new Set([folderOf(start?.opens ?? ''), ...files.map(({ path }) => folderOf(path))])]
-    const download = html`<${Download} key=${code.tar} shelf=${shelf} tar=${code.tar} name=${saves} bytes=${code.bytes} />`
+    const all: Tar = { line, code, cut: allOf(code), name: `${saves}.tar` }
     return html`
       ${said(shown)}
-      ${start === undefined || kit === undefined ? html`<div>${download}</div>` : html`
+      ${start === undefined || kit === undefined ? html`<div><${Download} key=${code.tar} className="db-code-main" say="내려받기" ...${all} /></div>` : html`
         <${SegmentedControl} className="db-code-kits" ariaLabel="플랫폼" value=${start.kit}
           options=${(code.begin ?? []).map(({ kit: value }) => ({ value, label: KITS[value].name }))}
           onChange=${(next: Kit) => { lastKit.value = next; begin(shown) }} />
@@ -239,7 +251,8 @@ export function TakeCode({ board: { line, shelf }, design, draft, release, class
         <ol className="db-code-steps" role="list">
           <li>
             <p>내려받은 묶음을 풀고, <code>${design}</code> 폴더를 ${kit.folder}</p>
-            ${download}
+            <${Download} key=${`${code.tar} ${start.kit}`} className="db-code-main" say="내려받기"
+              ...${{ ...all, cut: someOf(code, start.takes), name: `${saves}-${start.kit}.tar` }} />
           </li>
           ${start.writes.map((lines, index) => html`<${Step} key=${`${start.kit} ${index}`} ...${lines} />`)}
         </ol>`}
@@ -256,6 +269,7 @@ export function TakeCode({ board: { line, shelf }, design, draft, release, class
             })}
           </select>
           <${Save} file=${file} blob=${content?.ok ? content.value.blob : undefined} />
+          ${start && html`<${Download} key=${code.tar} say="모든 파일 받기" ...${all} />`}
         </div>
         ${content === null ? html`<p role="status">파일을 읽고 있습니다.</p>`
           : content.ok ? html`<${FileText} key=${file.sha} path=${file.path} text=${content.value.text} />`
@@ -271,7 +285,9 @@ export function TakeCode({ board: { line, shelf }, design, draft, release, class
           <h2 id=${title}>${design} ${panel.kind === 'open' ? panel.shown.source.called : '코드'}</h2>
           <button type="button" onClick=${close}>닫기</button>
         </header>
-        ${panel.kind === 'waiting' ? html`<p className="db-code-waiting" role="status"><${InlineSpinner} size="md" /> ${panel.say}</p>`
+        ${panel.kind === 'waiting' ? html`
+            <p className="db-code-waiting" role="status"><${InlineSpinner} size="md" /> ${panel.say}</p>
+            ${panel.old && html`<p>${asItWentOut(panel.old)}</p>`}`
           : panel.kind === 'failed' ? html`<p><span role="alert">${panel.say}</span> <button type="button" onClick=${open}>다시 시도</button></p>`
           : whole(panel.shown)}
       <//>`, document.body)}

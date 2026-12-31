@@ -158,6 +158,197 @@ let test_container_isolation_args () =
   Alcotest.(check bool) "no volume flag" false (List.mem "-v" args)
 ;;
 
+(* Apple container as the renderer asks it. The image and each VM are files
+   beside this program. A VM boots the image its tag named at create, or the one
+   in [moved-to]. With [create-breaks] there, create makes the VM and then
+   fails. The worker answers with what it was given, and like the real one it
+   needs a /tmp it can write on a read-only root. *)
+let apple_container =
+  {|#!/usr/bin/env python3
+import json, pathlib, sys
+root = pathlib.Path(__file__).parent
+argv = sys.argv[1:]
+image = root / 'image.json'
+def emit(value): print(json.dumps(value), flush=True)
+def after(flag): return argv[argv.index(flag) + 1]
+def labels(): return dict(pair.split('=', 1) for flag, pair in zip(argv, argv[1:]) if flag == '--label')
+def vm(name): return root / (name + '.vm')
+if argv[:2] == ['system', 'status']:
+    emit({'status': 'running', 'paths': {'appRoot': '/fixture'}})
+elif argv[0] == 'build':
+    assert (pathlib.Path(argv[-1]) / 'Dockerfile').is_file(), argv
+    image.write_text(json.dumps({'tag': after('--tag'), 'digest': 'sha256:' + 'a' * 64, 'labels': labels()}))
+elif argv[:2] == ['image', 'inspect']:
+    if not image.exists(): sys.exit(1)
+    built = json.loads(image.read_text())
+    assert argv[2] == built['tag'], argv
+    emit([{'configuration': {'descriptor': {'digest': built['digest']}}, 'variants': [
+        {'platform': {'os': 'linux', 'architecture': 'amd64'}, 'config': {'config': {}}},
+        {'platform': {'os': 'linux', 'architecture': 'arm64'}, 'config': {'config': {'Labels': built['labels']}}}]}])
+elif argv[0] == 'create':
+    built, name, moved = json.loads(image.read_text()), after('--name'), root / 'moved-to'
+    assert argv[argv.index('--') + 1] == built['tag'], argv
+    where, options = after('--tmpfs').split(':', 1)
+    limits = [option for option in options.split(',') if option not in ('rw', 'noexec', 'nosuid', 'nodev')]
+    assert all(option.split('=')[0] in ('size', 'mode') for option in limits), argv
+    vm(name).write_text(json.dumps({'id': name, 'writable': where == '/tmp', 'configuration': {
+        'id': name, 'labels': labels(), 'readOnly': '--read-only' in argv, 'networks': [],
+        'resources': {'cpus': int(after('--cpus')), 'memoryInBytes': int(after('--memory')[:-1]) * 1048576},
+        'image': {'descriptor': {'digest': moved.read_text() if moved.exists() else built['digest']}},
+        'capAdd': [], 'capDrop': [after('--cap-drop')], 'publishedPorts': [], 'publishedSockets': []}}))
+    if (root / 'create-breaks').exists(): sys.exit(1)
+    print(name, flush=True)
+elif argv[0] == 'inspect':
+    emit([json.loads(vm(argv[1]).read_text())])
+elif argv[0] == 'start':
+    (root / 'started').touch()
+    given = sys.stdin.buffer.read()
+    if not json.loads(vm(argv[-1]).read_text())['writable']: sys.exit(1)
+    sys.stdout.buffer.write(given)
+elif argv[0] == 'list':
+    emit([json.loads(path.read_text()) for path in root.glob('*.vm')])
+elif argv[0] == 'delete':
+    vm(argv[-1]).unlink()
+else: sys.exit(2)
+|}
+;;
+
+let write_file path contents =
+  Out_channel.with_open_bin path (fun ch -> Out_channel.output_string ch contents)
+;;
+
+let vms_in dir =
+  Sys.readdir dir |> Array.to_list |> List.filter (fun name -> Filename.check_suffix name ".vm")
+;;
+
+let with_apple_container fn =
+  with_temp_base (fun dir ->
+    let program = Filename.concat dir "container" in
+    write_file program apple_container;
+    Unix.chmod program 0o700;
+    Eio_main.run (fun env ->
+      Process_eio.init
+        ~cwd_default:Eio.Path.(Eio.Stdenv.fs env / Sys.getcwd ())
+        ~proc_mgr:(Eio.Stdenv.process_mgr env)
+        ~clock:(Eio.Stdenv.clock env);
+      Fun.protect ~finally:Process_eio.reset_for_testing (fun () ->
+        let runner =
+          Document_renderer.container_runner
+            ~runtime:(fun () -> Ok Lane_addon_types.Apple_container)
+            ~command:(fun (_ : Lane_addon_types.runtime) -> program)
+        in
+        fn ~dir ~program runner)))
+;;
+
+let build_apple_image program =
+  Document_renderer_image.setup
+    ~command:program
+    ~runtime:Lane_addon_types.Apple_container
+    ()
+;;
+
+let resolved (runner : Document_renderer.runner) =
+  match runner.resolve_renderer () with
+  | Ok renderer -> renderer
+  | Error _ -> Alcotest.fail "the image that was just built must be found"
+;;
+
+let test_apple_container_converts_a_document () =
+  with_apple_container (fun ~dir ~program runner ->
+    (match runner.resolve_renderer () with
+     | Error Document_renderer.Image_missing -> ()
+     | Ok _ | Error _ -> Alcotest.fail "nothing is built yet");
+    (match build_apple_image program with
+     | Ok Document_renderer_image.Built -> ()
+     | Ok Document_renderer_image.Already_built | Error _ ->
+       Alcotest.fail "the first setup must build the image");
+    (match build_apple_image program with
+     | Ok Document_renderer_image.Already_built -> ()
+     | Ok Document_renderer_image.Built | Error _ ->
+       Alcotest.fail "the image this binary built must not be built again");
+    let document = "PK\x03\x04\x00\r\n\xff" ^ String.make 200_000 '\x00' in
+    (match
+       runner.run
+         ~renderer:(resolved runner)
+         ~base_path:dir
+         ~op:(Document_renderer.Render Document_format.Docx)
+         ~stdin:document
+     with
+     | Document_renderer.Reply_tar { stdout; stderr = _ } ->
+       Alcotest.(check bool) "the worker got and gave every byte" true
+         (String.equal document stdout)
+     | Document_renderer.Reply_refused _ | Document_renderer.Reply_unavailable _ ->
+       Alcotest.fail "the worker must answer");
+    Alcotest.(check (list string)) "the VM is gone" [] (vms_in dir))
+;;
+
+let test_an_apple_vm_of_another_image_is_not_started () =
+  with_apple_container (fun ~dir ~program runner ->
+    ignore (build_apple_image program);
+    let renderer = resolved runner in
+    write_file (Filename.concat dir "moved-to") ("sha256:" ^ String.make 64 'b');
+    (match
+       runner.run
+         ~renderer
+         ~base_path:dir
+         ~op:(Document_renderer.Render Document_format.Docx)
+         ~stdin:"document"
+     with
+     | Document_renderer.Reply_unavailable (Document_renderer.Spawn_failed _) -> ()
+     | Document_renderer.Reply_unavailable _
+     | Document_renderer.Reply_tar _
+     | Document_renderer.Reply_refused _ ->
+       Alcotest.fail "a VM of another image must be refused");
+    Alcotest.(check bool) "it never ran" false (Sys.file_exists (Filename.concat dir "started"));
+    Alcotest.(check (list string)) "the VM is gone" [] (vms_in dir))
+;;
+
+let test_an_apple_vm_whose_create_failed_is_removed () =
+  with_apple_container (fun ~dir ~program runner ->
+    ignore (build_apple_image program);
+    let renderer = resolved runner in
+    write_file (Filename.concat dir "create-breaks") "";
+    (match
+       runner.run
+         ~renderer
+         ~base_path:dir
+         ~op:(Document_renderer.Render Document_format.Docx)
+         ~stdin:"document"
+     with
+     | Document_renderer.Reply_unavailable (Document_renderer.Spawn_failed _) -> ()
+     | Document_renderer.Reply_unavailable _
+     | Document_renderer.Reply_tar _
+     | Document_renderer.Reply_refused _ ->
+       Alcotest.fail "a failed create must be told");
+    Alcotest.(check (list string)) "the VM is gone" [] (vms_in dir))
+;;
+
+let test_the_apple_sweep_leaves_other_servers_alone () =
+  with_apple_container (fun ~dir ~program:_ runner ->
+    let vm name base_path =
+      write_file
+        (Filename.concat dir (name ^ ".vm"))
+        (Yojson.Safe.to_string
+           (`Assoc
+             [ "id", `String name
+             ; ( "configuration"
+               , `Assoc
+                   [ "id", `String name
+                   ; ( "labels"
+                     , `Assoc
+                         [ ( Lane_addon_engine.scope_label
+                           , `String (Document_renderer.container_scope ~base_path) )
+                         ] )
+                   ] )
+             ]))
+    in
+    vm "left-behind" dir;
+    vm "another-server" "/another/workspace";
+    Alcotest.(check (result int string)) "one was left behind" (Ok 1)
+      (runner.sweep_orphans ~base_path:dir);
+    Alcotest.(check (list string)) "the other server's stays" [ "another-server.vm" ] (vms_in dir))
+;;
+
 let test_rendition_invariants_and_etag () =
   let r1 = make_renderer ~rev:"1" () in
   let r2 = make_renderer ~rev:"2" () in
@@ -1075,6 +1266,16 @@ let () =
       , [ Alcotest.test_case "closed extraction and security rejections" `Quick test_tar_security ] )
     ; ( "isolation"
       , [ Alcotest.test_case "shared container isolation arguments" `Quick test_container_isolation_args
+        ] )
+    ; ( "apple_container"
+      , [ Alcotest.test_case "a document is converted in a VM" `Quick
+            test_apple_container_converts_a_document
+        ; Alcotest.test_case "a VM of another image is not started" `Quick
+            test_an_apple_vm_of_another_image_is_not_started
+        ; Alcotest.test_case "a VM whose create failed is removed" `Quick
+            test_an_apple_vm_whose_create_failed_is_removed
+        ; Alcotest.test_case "the sweep leaves other servers alone" `Quick
+            test_the_apple_sweep_leaves_other_servers_alone
         ] )
     ; ( "invariants"
       , [ Alcotest.test_case "closed rendition invariants and ETag" `Quick test_rendition_invariants_and_etag

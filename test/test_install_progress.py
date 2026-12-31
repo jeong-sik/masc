@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """A local install on a terminal shows its steps, and what they printed is in a log."""
+import json
 import os
 from pathlib import Path
 import pty
@@ -62,6 +63,10 @@ class Install:
         return list(self.temporary.glob("masc-install-*.log"))
 
 
+def document_calls(install):
+    return [json.loads(line) for line in (install.prefix / "document-calls").read_text().splitlines()]
+
+
 class InstallOnATerminal(unittest.TestCase):
     def install(self, **helper):
         temporary = tempfile.TemporaryDirectory()
@@ -73,7 +78,8 @@ class InstallOnATerminal(unittest.TestCase):
         status, shown = on_terminal(install.command(), install.env)
         self.assertEqual(status, 0, shown)
         self.assertTrue((install.prefix / "masc").is_file())
-        self.assertEqual((install.prefix / "document-calls").read_text().splitlines(), ["called"])
+        # This workspace has no settings yet, so the image is built with the shipped ones.
+        self.assertEqual(document_calls(install), [["document-renderer-setup"]])
         [log] = install.logs()
         self.assertIn(str(log), shown)
         self.assertIn(PRINTED_BY_A_STEP, log.read_text())
@@ -135,6 +141,14 @@ class InstallOnATerminal(unittest.TestCase):
         self.assertEqual(status, plain.returncode)
         self.assertIn(PRINTED_BY_A_STEP, shown)
         self.assertFalse((install.prefix / "masc").exists())
+
+    def test_the_image_is_built_with_the_settings_of_the_workspace(self):
+        install = self.install()
+        (install.base / ".masc/config").mkdir(parents=True)
+        result = subprocess.run(install.command(), env=install.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(document_calls(install),
+                         [["document-renderer-setup", "--base-path", str(install.base)]])
 
     def test_an_image_that_was_not_built_is_told_and_the_install_goes_on(self):
         install = self.install()

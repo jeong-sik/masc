@@ -400,7 +400,8 @@ let run base_path =
 let () =
   match Sys.argv, Sys.getenv_opt "RUNNER_ENVIRONMENT" with
   | [| _; base_path |], Some "github-hosted" ->
-    Image.setup () |> or_fail Image.setup_error_to_string |> Image.setup_outcome_to_string
+    let runtime = Image.configured_runtime () |> or_fail Fun.id in
+    Image.setup ~runtime () |> or_fail Image.setup_error_to_string |> Image.setup_outcome_to_string
     |> Printf.printf "Document renderer %s\n%!";
     Eio_main.run @@ fun env ->
     Fs_compat.set_fs (Eio.Stdenv.fs env);

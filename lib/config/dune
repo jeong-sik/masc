@@ -8,6 +8,7 @@
   config_boot_overrides
   connection_toml
   connector_config
+  document_renderer_setting
   env_config
   env_config_core
   h2_response_limits

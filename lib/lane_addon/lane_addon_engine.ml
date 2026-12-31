@@ -286,9 +286,14 @@ let engine_of_info runtime raw : (Lane_addon_lifecycle.engine, Lane_addon_lifecy
 let image_arguments runtime image = match runtime with
   | Docker -> ["image"; "inspect"; "--format"; "{{.Id}}"; image]
   | Apple_container -> ["image"; "inspect"; image]
+let sha256 value = String.length value = 71
+  && String.starts_with ~prefix:"sha256:" value && hex sha256_hex_length (String.sub value 7 sha256_hex_length)
+let image_identity runtime digest =
+  if not (sha256 digest) then Error "image digest is not a SHA-256 digest"
+  else Ok (match runtime with
+    | Docker -> Docker_image_id digest
+    | Apple_container -> Apple_manifest_digest digest)
 let image_of_inspect runtime raw =
-  let sha256 value = String.length value = 71
-    && String.starts_with ~prefix:"sha256:" value && hex sha256_hex_length (String.sub value 7 sha256_hex_length) in
   match runtime with
   | Docker -> let value = String.trim raw in
       if sha256 value then Ok (Docker_image_id value)
@@ -299,15 +304,35 @@ let image_of_inspect runtime raw =
        | Some (`String digest) when sha256 digest -> Ok (Apple_manifest_digest digest)
        | _ -> Error "local Apple image has no SHA-256 descriptor")
 
-(* The labels are read from the resolved image by its immutable ID, so the
-   image whose labels are checked is the image the container is created from.
-   An Apple image's labels are not read. *)
-let image_label_arguments = function
-  | Docker_image_id id -> Ok ["image"; "inspect"; "--format"; "{{json .Config.Labels}}"; id]
-  | Apple_manifest_digest _ ->
-      Error "an Apple image's labels are not read, so an image whose label is checked runs on Docker"
-let image_label_of_inspect ~name raw =
-  let* labels = parse raw in
+(* Docker reads the labels by the resolved image's immutable ID. Apple
+   container finds a local image by its reference, so its answer counts only
+   when it still names the resolved manifest digest. *)
+let image_label_arguments image ~requested = match image with
+  | Docker_image_id id -> ["image"; "inspect"; "--format"; "{{json .Config.Labels}}"; id]
+  | Apple_manifest_digest _ -> ["image"; "inspect"; requested]
+
+(* An image index lists one variant for each platform. Apple container runs
+   on Apple silicon alone and boots the variant for it. *)
+let runs_on_apple_silicon variant =
+  path ["platform"; "os"] variant = Some (`String "linux")
+  && path ["platform"; "architecture"] variant = Some (`String "arm64")
+
+let apple_image_labels ~digest raw =
+  let* entry = one raw in
+  if path ["configuration"; "descriptor"; "digest"] entry <> Some (`String digest)
+  then Error "the Apple image reference names another image than the resolved one"
+  else match member "variants" entry with
+    | Some (`List variants) ->
+        (match List.filter runs_on_apple_silicon variants with
+         | [variant] -> Ok (Option.value ~default:`Null (path ["config"; "config"; "Labels"] variant))
+         | [] -> Error "the Apple image has no variant for Apple silicon"
+         | _ :: _ :: _ -> Error "the Apple image has more than one variant for Apple silicon")
+    | Some _ | None -> Error "the Apple image lists no variants"
+
+let image_label_of_inspect image ~name raw =
+  let* labels = match image with
+    | Docker_image_id _ -> parse raw
+    | Apple_manifest_digest digest -> apple_image_labels ~digest raw in
   match labels with
   | `Null -> Ok None
   | `Assoc labels ->

@@ -9,4 +9,5 @@
   ../assets/document-renderer/worker.py
   ../dashboard/src/lib/artifact-masc-charts.ts
   fixtures/document_renderer/rhwp.hwp)
- (libraries alcotest masc masc.agent_core.digest masc.attachment_store masc.fs_compat masc.media_format unix yojson zipc))
+ (libraries alcotest eio eio_main masc masc.agent_core.digest masc.attachment_store masc.fs_compat masc.masc_process
+  masc.media_format unix yojson zipc))

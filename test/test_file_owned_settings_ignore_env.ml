@@ -198,6 +198,7 @@ let file_owned_keys =
   ; "sandbox.microvm_memory"
   ; "sandbox.microvm_cpus"
   ; "sandbox.firecracker_worker_memory"
+  ; "sandbox.document_renderer_runtime"
   ; "sandbox.microvm_dns"
   ; "sandbox.pids_limit"
   ; "sandbox.nofile_limit"
@@ -465,6 +466,7 @@ let refused_meanings =
         (String.make (Env_config_keeper.KeeperAutonomous.max_wake_prompt_bytes + 1) 'a') )
   ; "sandbox.microvm_memory", "[sandbox]\nmicrovm_memory = \"8\"\n"
   ; "sandbox.firecracker_worker_memory", "[sandbox]\nfirecracker_worker_memory = \"1g\"\n"
+  ; "sandbox.document_renderer_runtime", "[sandbox]\ndocument_renderer_runtime = \"podman\"\n"
   ; "heartbeat.turn_tick_sec", "[heartbeat]\nturn_tick_sec = \"0\"\n"
   ; "sandbox.microvm_dns", "[sandbox]\nmicrovm_dns = \"127.0.0.1\"\n"
   ; "web_search.provider_order", "[web_search]\nprovider_order = \"auto\"\n"

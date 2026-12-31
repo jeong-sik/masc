@@ -12,7 +12,7 @@ type file =
   }
 
 val image_name : string
-(** Docker image tag built and run by MASC: ["masc-document-renderer:latest"]. *)
+(** Image tag built and run by MASC: ["masc-document-renderer:latest"]. *)
 
 val image_label : string
 (** Image label holding {!image_digest}:
@@ -41,6 +41,25 @@ type setup_error =
 val setup_outcome_to_string : setup_outcome -> string
 val setup_error_to_string : setup_error -> string
 
-val setup : ?docker:string -> unit -> (setup_outcome, setup_error) result
-(** Ensure {!image_name} is built locally with {!image_label} = {!image_digest}.
-    Does not run if the local image already carries the matching digest label. *)
+val command : Lane_addon_types.runtime -> string
+(** The engine's own program. *)
+
+val configured_runtime : unit -> (Lane_addon_types.runtime, string) result
+(** The engine that [[sandbox] document_renderer_runtime] of runtime.toml names
+    ({!Document_renderer_setting}). Each engine keeps its images apart, so the
+    image is built into the one that runs it. *)
+
+val installed :
+  run:(string list -> (string, string) result) ->
+  Lane_addon_types.runtime ->
+  (Lane_addon_engine.image_identity, string) result
+(** The local {!image_name} when its {!image_label} is {!image_digest}. [run]
+    gives the engine's program these arguments and answers its stdout. *)
+
+val setup :
+  ?command:string ->
+  runtime:Lane_addon_types.runtime ->
+  unit ->
+  (setup_outcome, setup_error) result
+(** Build {!image_name} into [runtime]'s image store, unless {!installed}
+    already finds it there. [command] stands in for {!command}. *)

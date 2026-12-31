@@ -278,10 +278,20 @@ type runner =
   ; sweep_orphans : base_path:string -> (int, string) result
   }
 
-val default_docker_runner : ?docker:string -> unit -> runner
-(** Production runner executing {!Document_renderer_image.image_name} under
-    Docker with [--pull never], [--network none], [--read-only],
-    [--cap-drop ALL], bounded tmpfs [/tmp], and hard output/time ceilings. *)
+val container_runner :
+  runtime:(unit -> (Lane_addon_types.runtime, string) result) ->
+  command:(Lane_addon_types.runtime -> string) ->
+  runner
+(** Runs {!Document_renderer_image.image_name} in one container for each
+    operation, with [--network none], [--read-only], [--cap-drop ALL], a bounded
+    tmpfs [/tmp], and hard output/time ceilings. [runtime] is asked at each
+    resolution, so a saved setting takes effect on the next document; [command]
+    is the engine's program. An Apple container is started only after its
+    inspection shows the resolved image. *)
+
+val default_runner : unit -> runner
+(** {!container_runner} on the engine that runtime.toml names
+    ({!Document_renderer_image.configured_runtime}). *)
 
 val sweep_orphan_containers :
   ?runner:runner -> base_path:string -> unit -> (int, string) result

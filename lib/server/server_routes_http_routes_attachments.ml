@@ -1141,7 +1141,7 @@ let serve_document_rendition
        let effective_runner =
          match runner with
          | Some r -> r
-         | None -> Document_renderer.default_docker_runner ()
+         | None -> Document_renderer.default_runner ()
        in
        let resolve_cached, wrapped_runner = resolve_once effective_runner in
        let outcome =

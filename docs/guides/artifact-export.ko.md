@@ -43,10 +43,29 @@
 ## 만들 수 없을 때
 
 변환기가 설치되지 않았다는 안내가 나오면 서버를 실행하는 컴퓨터에서
-`masc document-renderer-setup`을 실행한다. Docker가 필요하다.
+`masc document-renderer-setup`을 실행한다. 기본값에서는 Docker가 필요하다.
 변환 코드가 바뀐 MASC로 갱신하면 변환 이미지도 다시 만들어야 한다.
 소스에서 `scripts/install-local-build.sh`로 설치하면 이 이미지까지 만든다. 이미 맞는 이미지가 있으면 그대로 둔다.
 배포판으로 갱신했다면 같은 명령을 한 번 실행한다.
+
+### Docker 없이 변환하기
+
+Apple Silicon Mac에서는 Docker 대신 Apple Container로 변환할 수 있다. 변환할 때마다 작은 VM을 하나 켜고, 끝나면 지운다.
+
+1. 이 설정을 아는 버전의 masc를 먼저 켠다. 이전 버전은 이 키가 든 `runtime.toml`을 거절한다.
+2. 설정을 바꾼다. 서버를 다시 켜지 않아도 된다.
+
+   ```sh
+   masc config set sandbox.document_renderer_runtime=apple_container
+   ```
+
+3. 변환 이미지를 만든다. 이미지는 Docker와 따로 보관하므로 Docker에 있던 것을 쓰지 않는다. 다 만들 때까지는 변환기가 없다는 안내가 나온다.
+
+   ```sh
+   masc document-renderer-setup
+   ```
+
+되돌리려면 `docker`로 바꾸고 3번을 다시 실행한다.
 
 프로그램에서는 `GET /api/v1/published-artifact-exports/<id>?format=<형식>&revision=<번호>`를 부른다.
 형식은 `pdf`, `hwpx`, `hwp`, `docx`, `pptx`, `xlsx`, `markdown`, `html` 중 하나다.

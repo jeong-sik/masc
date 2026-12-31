@@ -8,8 +8,19 @@ let page_input_max_bytes = render_output_max_bytes
 let container_memory_bytes = Int64.mul 2L (Int64.mul 1024L (Int64.mul 1024L 1024L))
 let container_cpus = 2.0
 let container_pids = Some 256
+
+(* Both engines hand these to the kernel's mount. *)
 let tmpfs_spec = "/tmp:rw,noexec,nosuid,nodev,size=512m"
+
 let control_timeout_sec = 30.0
+
+(* Removing an Apple container that still runs shuts a VM down. *)
+let removal_timeout_sec = function
+  | Lane_addon_types.Docker -> control_timeout_sec
+  | Lane_addon_types.Apple_container ->
+    Env_config_sandbox.Runtime.microvm_remove_timeout_sec ()
+;;
+
 let control_output_max_bytes = Common.max_process_capture_head_bytes
 let stderr_evidence_max_bytes = 4096
 
@@ -556,12 +567,16 @@ let container_create_arguments ~runtime ~name ~instance_id ~scope ~image op =
       ~scope:(Some scope)
       ()
   in
-  let tmpfs_args =
-    match runtime with
-    | Lane_addon_types.Docker -> [ "--tmpfs"; tmpfs_spec ]
-    | Lane_addon_types.Apple_container -> []
-  in
-  base @ tmpfs_args @ [ "--interactive"; "--"; image ] @ worker_command op
+  base
+  @ [ "--tmpfs"; tmpfs_spec; "--interactive"; "--"; image ]
+  @ worker_command op
+;;
+
+let container_name runtime ~instance_id =
+  match runtime with
+  | Lane_addon_types.Docker ->
+    "masc-doc-" ^ String.sub (Agent_core_sha256.hex instance_id) 0 24
+  | Lane_addon_types.Apple_container -> Lane_addon_engine.apple_container_name instance_id
 ;;
 
 (* --- Host-side output verification --------------------------------------- *)
@@ -1306,7 +1321,7 @@ let read_stderr_with_refusal flow =
 
 let read_stderr_preview flow = fst (read_stderr_with_refusal flow)
 
-let run_docker_control ~docker ~timeout_sec args =
+let run_control ~command ~timeout_sec args =
   match Process_eio.get_proc_mgr (), Process_eio.get_clock () with
   | Ok mgr, Ok clock ->
     let run () =
@@ -1321,7 +1336,7 @@ let run_docker_control ~docker ~timeout_sec args =
               ~stdin:(Eio.Flow.string_source "")
               ~stdout:stdout_w
               ~stderr:stderr_w
-              (docker :: args)
+              (command :: args)
           in
           Eio.Flow.close stdout_w;
           Eio.Flow.close stderr_w;
@@ -1336,179 +1351,212 @@ let run_docker_control ~docker ~timeout_sec args =
           | `Signaled signal -> Error (Printf.sprintf "signal %d" signal))
       with
       | Stream_limit_exceeded n ->
-        Error (Printf.sprintf "docker control output exceeded limit (%d bytes)" n)
+        Error (Printf.sprintf "%s control output exceeded limit (%d bytes)" command n)
       | (Eio.Io _ | Unix.Unix_error _ | Sys_error _) as exn -> Error (Printexc.to_string exn)
     in
     (match Eio.Time.with_timeout clock timeout_sec (fun () -> Ok (run ())) with
      | Ok res -> res
-     | Error `Timeout -> Error (Printf.sprintf "docker command timed out after %.1fs" timeout_sec))
+     | Error `Timeout ->
+       Error (Printf.sprintf "%s command timed out after %.1fs" command timeout_sec))
   | Error _, (Ok _ | Error _) | Ok _, Error _ ->
     (match
        With_process.with_process_args_in
-         docker
-         (Array.of_list (docker :: args))
+         command
+         (Array.of_list (command :: args))
          In_channel.input_all
      with
      | out, Unix.WEXITED 0 -> Ok out
      | _, ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status) ->
-       Error ("docker " ^ With_process.status_to_string status)
+       Error (command ^ " " ^ With_process.status_to_string status)
      | exception (Unix.Unix_error _ | Sys_error _ as exn) -> Error (Printexc.to_string exn))
 ;;
 
-let remove_container_best_effort ~docker container_id =
-  Eio.Cancel.protect (fun () ->
-    ignore
-      (run_docker_control
-         ~docker
-         ~timeout_sec:control_timeout_sec
-         (Lane_addon_engine.remove_arguments Lane_addon_types.Docker container_id)))
+let remove_container ~command runtime container_id =
+  run_control
+    ~command
+    ~timeout_sec:(removal_timeout_sec runtime)
+    (Lane_addon_engine.remove_arguments runtime container_id)
 ;;
 
-let default_docker_runner ?(docker = "docker") () =
-  let runtime = Lane_addon_types.Docker in
-  let resolve_renderer () =
-    match
-      run_docker_control
-        ~docker
+(* The next server start removes what this could not. *)
+let remove_finished_container ~command runtime container_id =
+  Eio.Cancel.protect (fun () ->
+    match remove_container ~command runtime container_id with
+    | Ok (_ : string) -> ()
+    | Error detail ->
+      Log.Misc.warn "Document container %s was not removed: %s" container_id detail)
+;;
+
+(* The engine can go on creating after its command failed or was stopped, so
+   the container may or may not be there. The name was chosen before create. *)
+let remove_unfinished_container ~command runtime name =
+  Eio.Cancel.protect (fun () -> ignore (remove_container ~command runtime name))
+;;
+
+(* Docker creates by the resolved image's immutable ID. Apple container creates
+   by the tag, so nothing is started before the VM is seen to hold the resolved
+   image and the isolation that was asked for. *)
+let verify_created ~command ~runtime ~name ~image container_id =
+  match runtime with
+  | Lane_addon_types.Docker -> Ok ()
+  | Lane_addon_types.Apple_container ->
+    let* raw =
+      run_control
+        ~command
         ~timeout_sec:control_timeout_sec
-        (Lane_addon_engine.info_arguments runtime)
-    with
-    | Error detail -> Error (Engine_unreachable (Lane_addon_lifecycle.Unreachable detail))
-    | Ok info_raw ->
-      (match Lane_addon_engine.engine_of_info runtime info_raw with
-       | Error fault -> Error (Engine_unreachable fault)
-       | Ok _engine ->
-         (match
-            run_docker_control
-              ~docker
-              ~timeout_sec:control_timeout_sec
-              (Lane_addon_engine.image_arguments runtime Document_renderer_image.image_name)
-          with
-          | Error _ -> Error Image_missing
-          | Ok img_raw ->
-            (match Lane_addon_engine.image_of_inspect runtime img_raw with
+        (Lane_addon_engine.inspect_arguments runtime container_id)
+    in
+    let* inspected_id =
+      Lane_addon_engine.verify_container
+        runtime
+        ~name
+        ~resources:(container_resources runtime)
+        ~image
+        raw
+    in
+    if String.equal inspected_id container_id
+    then Ok ()
+    else Error "container id changed after create"
+;;
+
+let container_runner ~runtime:configured_runtime ~command:command_of =
+  let resolve_renderer () =
+    match configured_runtime () with
+    | Error detail -> Error (Spawn_failed detail)
+    | Ok runtime ->
+      let run = run_control ~command:(command_of runtime) ~timeout_sec:control_timeout_sec in
+      (match run (Lane_addon_engine.info_arguments runtime) with
+       | Error detail -> Error (Engine_unreachable (Lane_addon_lifecycle.Unreachable detail))
+       | Ok info_raw ->
+         (match Lane_addon_engine.engine_of_info runtime info_raw with
+          | Error fault -> Error (Engine_unreachable fault)
+          | Ok _engine ->
+            (match Document_renderer_image.installed ~run runtime with
              | Error _ -> Error Image_missing
-             | Ok image_id ->
-               (match Lane_addon_engine.image_label_arguments image_id with
-                | Error _ -> Error Image_missing
-                | Ok label_args ->
-                  (match
-                     run_docker_control ~docker ~timeout_sec:control_timeout_sec label_args
-                   with
-                   | Error _ -> Error Image_missing
-                   | Ok label_raw ->
-                     (match
-                        Lane_addon_engine.image_label_of_inspect
-                          ~name:Document_renderer_image.image_label
-                          label_raw
-                      with
-                      | Ok (Some digest)
-                        when String.equal digest Document_renderer_image.image_digest ->
-                        Ok
-                          { runtime
-                          ; image_digest = Lane_addon_engine.image_digest image_id
-                          ; revision = Document_renderer_image.contract_revision
-                          }
-                      | Ok (Some _ | None) | Error _ -> Error Image_missing))))))
+             | Ok image ->
+               Ok
+                 { runtime
+                 ; image_digest = Lane_addon_engine.image_digest image
+                 ; revision = Document_renderer_image.contract_revision
+                 })))
   in
   let run ~renderer ~base_path ~op ~stdin =
-    match Process_eio.get_proc_mgr (), Process_eio.get_clock () with
-    | Error msg, (Ok _ | Error _) | Ok _, Error msg -> Reply_unavailable (Spawn_failed msg)
-    | Ok mgr, Ok clock ->
+    let runtime = renderer.runtime in
+    let command = command_of runtime in
+    match
+      ( Process_eio.get_proc_mgr ()
+      , Process_eio.get_clock ()
+      , Lane_addon_engine.image_identity runtime renderer.image_digest )
+    with
+    | Error detail, _, _ | _, Error detail, _ | _, _, Error detail ->
+      Reply_unavailable (Spawn_failed detail)
+    | Ok mgr, Ok clock, Ok image ->
       let instance_id = Random_id.uuid_v7 () in
-      let name = "masc-doc-" ^ String.sub (Agent_core_sha256.hex instance_id) 0 24 in
+      let name = container_name runtime ~instance_id in
       let scope = container_scope ~base_path in
       let create_args =
         container_create_arguments
-          ~runtime:renderer.runtime
+          ~runtime
           ~name
           ~instance_id
           ~scope
-          ~image:renderer.image_digest
+          ~image:
+            (Lane_addon_engine.image_create_reference
+               image
+               ~requested:Document_renderer_image.image_name)
           op
       in
-      (match run_docker_control ~docker ~timeout_sec:control_timeout_sec create_args with
-       | Error detail -> Reply_unavailable (Spawn_failed detail)
-       | Ok created_raw ->
-         let container_id = String.trim created_raw in
-         if not (Lane_addon_engine.valid_id renderer.runtime container_id)
-         then Reply_unavailable (Spawn_failed "invalid container id from docker create")
-         else (
-           let start_args = Lane_addon_engine.start_arguments renderer.runtime container_id in
-           let execute () =
-             Eio.Switch.run (fun sw ->
-               Eio.Switch.on_release sw (fun () ->
-                 remove_container_best_effort ~docker container_id);
-               let stdin_r, stdin_w = Eio.Process.pipe ~sw mgr in
-               let stdout_r, stdout_w = Eio.Process.pipe ~sw mgr in
-               let stderr_r, stderr_w = Eio.Process.pipe ~sw mgr in
-               let child =
-                 Eio.Process.spawn
-                   ~sw
-                   mgr
-                   ~stdin:stdin_r
-                   ~stdout:stdout_w
-                   ~stderr:stderr_w
-                   (docker :: start_args)
-               in
-               Eio.Flow.close stdin_r;
-               Eio.Flow.close stdout_w;
-               Eio.Flow.close stderr_w;
-               let write_stdin () =
-                 Fun.protect
-                   ~finally:(fun () ->
-                     try Eio.Flow.close stdin_w with
-                     | Eio.Io _ | Unix.Unix_error _ -> ())
-                   (fun () ->
-                     try Eio.Flow.copy_string stdin stdin_w with
-                     | Eio.Io _ | Unix.Unix_error (Unix.EPIPE, _, _) -> ())
-               in
-               let (), (stdout, (stderr, structured_refusal)) =
-                 Eio.Fiber.pair
-                   write_stdin
-                   (fun () ->
-                      Eio.Fiber.pair
-                        (fun () ->
-                           read_bounded_stream ~max_bytes:render_output_max_bytes stdout_r)
-                        (fun () -> read_stderr_with_refusal stderr_r))
-               in
-               match Eio.Process.await child with
-               | `Exited 0 -> Reply_tar { stdout; stderr }
-               | `Exited code ->
-                 (match structured_refusal with
-                  | Some refusal when code = 2 -> Reply_refused refusal
-                  | Some _ | None ->
-                    Reply_unavailable
-                      (Output_invalid
-                         (Printf.sprintf "worker exited non-zero: %s" (String.trim stderr))))
-               | `Signaled signal ->
-                 Reply_unavailable
-                   (Spawn_failed (Printf.sprintf "worker killed by signal %d" signal)))
-           in
-           try
-             match
-               Eio.Time.with_timeout clock render_wall_clock_bound (fun () -> Ok (execute ()))
-             with
-             | Ok reply -> reply
-             | Error `Timeout ->
-               remove_container_best_effort ~docker container_id;
-               Reply_unavailable Timed_out
-           with
-           | Stream_limit_exceeded bytes ->
-             remove_container_best_effort ~docker container_id;
-             Reply_refused (Output_too_large { bytes })
-           | Eio.Cancel.Cancelled _ as exn ->
-             remove_container_best_effort ~docker container_id;
-             raise exn
-           | (Eio.Io _ | Unix.Unix_error _ | Sys_error _) as exn ->
-             remove_container_best_effort ~docker container_id;
-             Reply_unavailable (Spawn_failed (Printexc.to_string exn))))
+      let created =
+        match run_control ~command ~timeout_sec:control_timeout_sec create_args with
+        | Error detail -> Error detail
+        | Ok raw ->
+          let container_id = String.trim raw in
+          if Lane_addon_engine.valid_id runtime container_id
+          then Ok container_id
+          else Error (Printf.sprintf "invalid container id from %s create" command)
+        | exception (Eio.Cancel.Cancelled _ as exn) ->
+          remove_unfinished_container ~command runtime name;
+          raise exn
+      in
+      (match created with
+       | Error detail ->
+         remove_unfinished_container ~command runtime name;
+         Reply_unavailable (Spawn_failed detail)
+       | Ok container_id ->
+         let start_args = Lane_addon_engine.start_arguments runtime container_id in
+         let execute () =
+           Eio.Switch.run (fun sw ->
+             let stdin_r, stdin_w = Eio.Process.pipe ~sw mgr in
+             let stdout_r, stdout_w = Eio.Process.pipe ~sw mgr in
+             let stderr_r, stderr_w = Eio.Process.pipe ~sw mgr in
+             let child =
+               Eio.Process.spawn
+                 ~sw
+                 mgr
+                 ~stdin:stdin_r
+                 ~stdout:stdout_w
+                 ~stderr:stderr_w
+                 (command :: start_args)
+             in
+             Eio.Flow.close stdin_r;
+             Eio.Flow.close stdout_w;
+             Eio.Flow.close stderr_w;
+             let write_stdin () =
+               Fun.protect
+                 ~finally:(fun () ->
+                   try Eio.Flow.close stdin_w with
+                   | Eio.Io _ | Unix.Unix_error _ -> ())
+                 (fun () ->
+                   try Eio.Flow.copy_string stdin stdin_w with
+                   | Eio.Io _ | Unix.Unix_error (Unix.EPIPE, _, _) -> ())
+             in
+             let (), (stdout, (stderr, structured_refusal)) =
+               Eio.Fiber.pair
+                 write_stdin
+                 (fun () ->
+                    Eio.Fiber.pair
+                      (fun () ->
+                         read_bounded_stream ~max_bytes:render_output_max_bytes stdout_r)
+                      (fun () -> read_stderr_with_refusal stderr_r))
+             in
+             match Eio.Process.await child with
+             | `Exited 0 -> Reply_tar { stdout; stderr }
+             | `Exited code ->
+               (match structured_refusal with
+                | Some refusal when code = 2 -> Reply_refused refusal
+                | Some _ | None ->
+                  Reply_unavailable
+                    (Output_invalid
+                       (Printf.sprintf "worker exited non-zero: %s" (String.trim stderr))))
+             | `Signaled signal ->
+               Reply_unavailable
+                 (Spawn_failed (Printf.sprintf "worker killed by signal %d" signal)))
+         in
+         try
+           Eio.Switch.run (fun sw ->
+             Eio.Switch.on_release sw (fun () ->
+               remove_finished_container ~command runtime container_id);
+             match verify_created ~command ~runtime ~name ~image container_id with
+             | Error detail -> Reply_unavailable (Spawn_failed detail)
+             | Ok () ->
+               (match
+                  Eio.Time.with_timeout clock render_wall_clock_bound (fun () ->
+                    Ok (execute ()))
+                with
+                | Ok reply -> reply
+                | Error `Timeout -> Reply_unavailable Timed_out))
+         with
+         | Stream_limit_exceeded bytes -> Reply_refused (Output_too_large { bytes })
+         | (Eio.Io _ | Unix.Unix_error _ | Sys_error _) as exn ->
+           Reply_unavailable (Spawn_failed (Printexc.to_string exn)))
   in
   let sweep_orphans ~base_path =
     let scope = container_scope ~base_path in
+    let* runtime = configured_runtime () in
+    let command = command_of runtime in
     let* raw =
-      run_docker_control
-        ~docker
+      run_control
+        ~command
         ~timeout_sec:control_timeout_sec
         (Lane_addon_engine.scoped_list_arguments runtime scope)
     in
@@ -1516,12 +1564,7 @@ let default_docker_runner ?(docker = "docker") () =
     let removed =
       List.fold_left
         (fun count id ->
-           match
-             run_docker_control
-               ~docker
-               ~timeout_sec:control_timeout_sec
-               (Lane_addon_engine.remove_arguments runtime id)
-           with
+           match remove_container ~command runtime id with
            | Ok _ -> count + 1
            | Error _ -> count)
         0
@@ -1532,7 +1575,13 @@ let default_docker_runner ?(docker = "docker") () =
   { resolve_renderer; run; sweep_orphans }
 ;;
 
-let sweep_orphan_containers ?(runner = default_docker_runner ()) ~base_path () =
+let default_runner () =
+  container_runner
+    ~runtime:Document_renderer_image.configured_runtime
+    ~command:Document_renderer_image.command
+;;
+
+let sweep_orphan_containers ?(runner = default_runner ()) ~base_path () =
   runner.sweep_orphans ~base_path
 ;;
 
@@ -1822,7 +1871,7 @@ let persist_refused ~base_path ~source_sha256 ~renderer refusal =
 ;;
 
 let ensure_rendition
-      ?(runner = default_docker_runner ())
+      ?(runner = default_runner ())
       ~base_path
       ~source_sha256
       ~format
@@ -1869,7 +1918,7 @@ type page_error =
   | Page_unavailable of unavailable
 
 let get_page_png
-      ?(runner = default_docker_runner ())
+      ?(runner = default_runner ())
       ~base_path
       ~source_sha256
       ~format
@@ -1961,7 +2010,7 @@ type pdf_error =
   | Pdf_unavailable of unavailable
 
 let get_rendition_pdf
-      ?(runner = default_docker_runner ())
+      ?(runner = default_runner ())
       ~base_path
       ~source_sha256
       ~format
@@ -2039,7 +2088,7 @@ type text_error =
   | Text_unavailable of unavailable
 
 let get_extracted_text
-      ?(runner = default_docker_runner ())
+      ?(runner = default_runner ())
       ~base_path
       ~source_sha256
       ~format
@@ -2086,7 +2135,7 @@ let run_validated ~runner ~renderer ~base_path ~op ~validate input_tar =
     validate stdout |> Result.map_error (fun reason -> Export_unavailable reason)
 ;;
 
-let export_document ?(runner = default_docker_runner ()) ~base_path ~format ~input_tar () =
+let export_document ?(runner = default_runner ()) ~base_path ~format ~input_tar () =
   match runner.resolve_renderer () with
   | Error reason -> Error (Export_unavailable reason)
   | Ok renderer ->
@@ -2120,7 +2169,7 @@ let with_page ~runner ~base_path ~op ~validate ~input_tar =
       answer, renderer)
 ;;
 
-let export_page ?(runner = default_docker_runner ()) ~base_path ~format ~input_tar () =
+let export_page ?(runner = default_runner ()) ~base_path ~format ~input_tar () =
   let+ (bytes, sha), renderer =
     with_page ~runner ~base_path ~op:(Export_page format)
       ~validate:(validate_page_export_tar ~format) ~input_tar
@@ -2128,7 +2177,7 @@ let export_page ?(runner = default_docker_runner ()) ~base_path ~format ~input_t
   bytes, sha, renderer
 ;;
 
-let workbook_losses ?(runner = default_docker_runner ()) ~base_path ~before ~after () =
+let workbook_losses ?(runner = default_runner ()) ~base_path ~before ~after () =
   let* renderer =
     runner.resolve_renderer () |> Result.map_error (fun reason -> Export_unavailable reason)
   in
@@ -2146,7 +2195,7 @@ let workbook_losses ?(runner = default_docker_runner ()) ~base_path ~before ~aft
       input_tar)
 ;;
 
-let look_at_page ?(runner = default_docker_runner ()) ~base_path ~screen ~first ~input_tar () =
+let look_at_page ?(runner = default_runner ()) ~base_path ~screen ~first ~input_tar () =
   let+ look, _ =
     with_page ~runner ~base_path ~op:(Look { screen; first })
       ~validate:(validate_look_tar ~first) ~input_tar

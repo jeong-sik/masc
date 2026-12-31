@@ -211,6 +211,10 @@ export const SETTINGS_PAGES = [
         ko: '컨테이너 한 개에 적용할 기본값입니다. Keeper 설정에서 따로 정한 항목은 그 값을 씁니다.',
         en: 'These are defaults for each container. An individual Docker Keeper can override any of them.',
       }, holds: ['sandbox.memory', 'sandbox.tmpfs_size', 'sandbox.pids_limit', 'sandbox.nofile_limit'] },
+      { id: 'documents', title: { ko: '문서 변환', en: 'Document conversion' }, note: {
+        ko: '첨부한 문서를 페이지로 보여 주고, 산출물을 PDF·한글·엑셀 같은 파일로 내보내는 프로그램이 도는 곳입니다.',
+        en: 'Where the program runs that shows attached documents as pages and exports work as PDF, HWP, Excel and other files.',
+      }, holds: ['sandbox.document_renderer_runtime'] },
       { id: 'isolation', title: { ko: '격리와 시작 전 확인', en: 'Isolation and checks before start' }, holds: ['sandbox.preflight_enabled', 'sandbox.require_rootless', 'sandbox.require_userns', 'sandbox.seccomp_profile'] },
       { id: 'ssh', title: { ko: 'SSH 서버', en: 'SSH servers' }, holds: ['exec.ssh', 'exec.ssh.endpoints', 'sandbox.ssh_preflight_disk_free_min_kib', 'sandbox.ssh_preflight_ttl_sec', 'sandbox.ssh_preflight_read_ttl_sec'], closed: true },
       { id: 'cleanup', title: { ko: 'Keeper가 남긴 폴더 정리', en: 'Cleaning up what Keepers leave' }, holds: ['workspace_cleanup'], closed: true },

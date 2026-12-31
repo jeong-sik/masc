@@ -1403,7 +1403,10 @@ def workspace_port(binary, base_path, requested=None, save=False):
             raise ValueError('invalid connection')
         return observed['port']
     except (KeyError, TypeError, ValueError):
-        raise SetupError('The workspace HTTP port could not be resolved or saved. Check connection.toml or supply --port.')
+        # A refusal says which file and what is wrong with it.
+        refusal = terminal_text(response.stderr.strip()) if response.returncode else ''
+        raise SetupError(refusal or 'The workspace HTTP port could not be resolved or saved. '
+                                    'Check connection.toml or supply --port.')
 
 
 class ServerUnread(ValueError):

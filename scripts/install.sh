@@ -175,8 +175,10 @@ plan_model_step() {
 connect_model() {
   local service="$WIZARD_PROVIDER" status=0 found called here
   if [ -z "$service" ]; then
-    # A refusal is JSON as well, and says why.
-    found=$("$DEST" models found --base-path "$BASE_PATH" ${MASC_HTTP_PORT:+--port "$MASC_HTTP_PORT"}) || true
+    # A refusal is JSON as well, and says why. A run that never got to look
+    # prints none: its reason is on the screen already.
+    found=$("$DEST" models found --base-path "$BASE_PATH" ${MASC_HTTP_PORT:+--port "$MASC_HTTP_PORT"}) \
+      || [ -n "$found" ] || return 1
     found=$(printf '%s' "$found" | python3 -I -c '
 import json, sys
 answer = json.load(sys.stdin)

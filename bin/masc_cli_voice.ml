@@ -220,7 +220,7 @@ let voice_access_published () =
     ~config_dir:(Env_config_core.masc_config_dir_opt ())
   |> Result.map_error (fun (first, rest) -> String.concat "; " (first :: rest))
 
-let voice_verify_cmd_exit message audio agent as_json () =
+let voice_verify_cmd_exit message audio agent as_json choice =
   (* The keeper whose voice is being checked, when one is named. A voice is
      resolved per keeper and per endpoint, so "does this configuration work"
      and "does this keeper have the voice I gave it" are different questions
@@ -235,19 +235,24 @@ let voice_verify_cmd_exit message audio agent as_json () =
   (* A command the operator runs: it asks as the operator, as the voice probe of
      a running server does. *)
   let account_request = Runtime_account_access.Operator_call in
+  let settings =
+    match (choice : Masc_cli_workspace.workspace_choice) with
+    | Masc_cli_workspace.Named_by_operator -> Masc.Voice_bridge.Operator_workspace
+    | Masc_cli_workspace.Current_directory_only -> Masc.Voice_bridge.Unnamed_folder
+  in
   let tts, stt =
     with_voice_context (fun () ->
           let access = voice_access_published () in
           let tts =
             Result.bind access (fun () ->
-              Masc.Voice_bridge.probe_tts ~account_request ?agent_id:agent ~message ())
+              Masc.Voice_bridge.probe_tts ~account_request ~settings ?agent_id:agent ~message ())
           in
           let stt =
             Option.map
               (fun audio_file ->
                 ( audio_file
                 , Result.bind access (fun () ->
-                    Masc.Voice_bridge.probe_stt ~account_request ~audio_file ()) ))
+                    Masc.Voice_bridge.probe_stt ~account_request ~settings ~audio_file ()) ))
               audio
           in
           tts, stt)
@@ -347,6 +352,10 @@ let voice_verify_cmd =
          ; `P
              "Exit status is 0 when at least one endpoint answered, 1 when none did. A \
               configuration that does not load is reported as the loader's own sentence."
+         ; `P
+             "command and api_key_env are accepted only from a workspace named with --base-path or \
+              recorded as the default. Settings found only in the current directory that use them \
+              are refused."
          ])
     (* [workspace_published] comes last. A repeated option, a flag given a value
        and an option missing its value are rejected when that option's term runs,

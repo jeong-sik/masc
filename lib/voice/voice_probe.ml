@@ -391,7 +391,43 @@ let list_voices ~account_request (endpoint : Voice_config.endpoint) =
          endpoint.Voice_config.id)
 ;;
 
-let probe_stt ~account_request ~audio_file () =
+type settings_source =
+  | Operator_workspace
+  | Unnamed_folder
+
+(* The key is looked up the way the request looks it up, so a kind that reads
+   one without [api_key_env] is covered too. *)
+let admit_endpoint settings (endpoint : Voice_config.endpoint) =
+  match settings with
+  | Operator_workspace -> Ok ()
+  | Unnamed_folder ->
+    let command =
+      match endpoint.Voice_config.command with
+      | Some _ -> [ "command" ]
+      | None -> []
+    in
+    let key =
+      match
+        endpoint.Voice_config.api_key_env, Voice_runtime_overlay.endpoint_auth_env_name endpoint
+      with
+      | Some _, _ -> [ "api_key_env" ]
+      | None, Some env_name ->
+        [ Printf.sprintf "%s, the key %s reads without api_key_env" env_name
+            (Voice_config.string_of_endpoint_kind endpoint.Voice_config.kind)
+        ]
+      | None, None -> []
+    in
+    (match command @ key with
+     | [] -> Ok ()
+     | refused ->
+       Error
+         (Printf.sprintf
+            "not accepted from the current directory: %s. Set it in [voice] of runtime.toml in \
+             your workspace, or name the workspace with --base-path"
+            (String.concat "; " refused)))
+;;
+
+let probe_stt ~account_request ~settings ~audio_file () =
   match Voice_config.load_detailed () with
   | Error error -> Error (Voice_config.load_error_to_string error)
   | Ok config ->
@@ -405,6 +441,9 @@ let probe_stt ~account_request ~audio_file () =
                 if not endpoint.Voice_config.enabled
                 then Skipped "disabled in the configuration"
                 else (
+                  match admit_endpoint settings endpoint with
+                  | Error reason -> Refused reason
+                  | Ok () ->
                   (* A transcript is read by a person deciding whether the
                      endpoint heard them. %S escapes UTF-8 into byte numbers,
                      which for any language but English is unreadable --

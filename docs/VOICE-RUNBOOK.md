@@ -97,9 +97,8 @@ masc voice-verify --base-path ~/work --audio utterance.wav
 ```
 
 Every command names the workspace. The voice loader finds `runtime.toml`
-through the workspace the command adopted, and a directory is not taken as a
-workspace just because the command runs inside it: with no `--base-path` and no
-recorded default, `voice-verify` answers
+through the workspace the command adopted. With no `--base-path`, no recorded
+default and no `.masc/config` in the current directory, `voice-verify` answers
 
 ```
 voice config missing: no workspace is resolved (no --base-path, no recorded default), and no <cwd>/.masc/voice_config.json
@@ -899,6 +898,13 @@ masc voice-verify --base-path ~/work       # a workspace other than the recorded
 Exit status is 0 when at least one endpoint answered, 1 when none did. A
 configuration that does not load is reported as the loader's own sentence, the
 same one the speak and transcribe paths would have refused with.
+
+`command` and `api_key_env` are accepted only from a workspace you named, with
+`--base-path` or as the recorded default. When the settings come from the
+current directory alone, an endpoint that sets either one, or an
+`elevenlabs_direct` endpoint, which uses `ELEVENLABS_API_KEY` without naming
+it, is refused and not asked. Set it in `[voice]` of your workspace's
+`runtime.toml`, or name the directory with `--base-path`.
 
 Each TTS probe is a real synthesis request. On a metered provider that costs
 what one short sentence costs; the audio is discarded once its size is counted.

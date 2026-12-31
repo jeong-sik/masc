@@ -80,6 +80,10 @@ let probe_outcome_to_string = Voice_probe.probe_outcome_to_string
 let probe_attempt_json = Voice_probe.probe_attempt_json
 let catalogue_voices_of_json = Voice_probe.catalogue_voices_of_json
 let list_voices = Voice_probe.list_voices
+type settings_source = Voice_probe.settings_source =
+  | Operator_workspace
+  | Unnamed_folder
+
 let probe_stt = Voice_probe.probe_stt
 let public_config_json = Voice_probe.public_config_json
 

@@ -16,13 +16,32 @@ let requested_base_path =
   Arg.(value & opt (some string) None & info ["base-path"] ~docv:"PATH"
     ~doc:"Workspace root; runtime state lives under its .masc directory.")
 
+type workspace_choice =
+  | Named_by_operator
+  | Current_directory_only
+
+(* The recorded default is still the operator's choice when the command also
+   runs inside it, and then the current directory is what found it. *)
+let choice_of workspace =
+  match workspace.Workspace_root.source with
+  | Workspace_root.Flag | Workspace_root.Recorded _ -> Named_by_operator
+  | Workspace_root.Current_directory ->
+    let elsewhere =
+      { (Workspace_root.observe ~flag:None ()) with Workspace_root.cwd = None }
+    in
+    (match Workspace_root.resolve elsewhere with
+     | Ok recorded
+       when String.equal recorded.Workspace_root.root workspace.Workspace_root.root ->
+       Named_by_operator
+     | Ok _ | Error _ -> Current_directory_only)
+
 (* voice-verify can run without a workspace. When one is available, its
    runtime.toml must come from the same workspace as voice-local-setup. *)
 let requested_workspace_published =
   Term.(ret (const (fun requested ->
     match Workspace_root.resolve_current ~flag:requested with
-    | Ok workspace -> Workspace_root.adopt workspace; `Ok ()
-    | Error (Workspace_root.No_workspace _) -> `Ok ()
+    | Ok workspace -> Workspace_root.adopt workspace; `Ok (choice_of workspace)
+    | Error (Workspace_root.No_workspace _) -> `Ok Current_directory_only
     | Error (Workspace_root.Unanchored _ | Workspace_root.Not_created _ as error) ->
       `Error (false, Workspace_root.error_message error)) $ requested_base_path))
 

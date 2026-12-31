@@ -679,9 +679,8 @@ base_url = "https://voice.fixture.invalid/v1"
             server.server_close()
 
     # Every endpoint that names a key was refused before a request left the
-    # machine, because the command never said whose accounts it may use. With
-    # and without a workspace the key goes out and each endpoint's own answer
-    # is reported.
+    # machine, because the command never said whose accounts it may use. The key
+    # goes out and each endpoint's own answer is reported.
     def test_a_voice_service_is_asked_with_the_key_of_the_host(self):
         assert BINARY is not None
         env = {key: value for key, value in os.environ.items()
@@ -690,34 +689,103 @@ base_url = "https://voice.fixture.invalid/v1"
         endpoints = (('good', 'VOICE_GOOD_KEY'), ('old', 'VOICE_OLD_KEY'))
         command = [BINARY, 'voice-verify', '--json', '--message', 'check']
 
-        def check(keys, result):
+        with tempfile.TemporaryDirectory(prefix='voice-verify-elsewhere-') as elsewhere, \
+                tempfile.TemporaryDirectory(prefix='voice-verify-home-') as home, \
+                self.speech_server() as (url, keys):
+            env |= {'HOME': home}
+            env.pop('XDG_CONFIG_HOME', None)
+            voice = '\n[voice.tts]\ndefault_voice = "alloy"\ndefault_model = "fixture-model"\n' + ''.join(
+                f'[[voice.tts.endpoints]]\nid = "{name}"\nkind = "openai_compat"\n'
+                f'base_url = "{url}"\napi_key_env = "{key}"\n' for name, key in endpoints)
+            with self.workspace(voice) as (base, _runtime):
+                result = subprocess.run(
+                    command + ['--base-path', str(base)], capture_output=True, text=True,
+                    env=env, cwd=elsewhere, check=False)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             answers = [(row['endpoint_id'], row['state']) for row in json.loads(result.stdout)['tts']]
             self.assertEqual(answers, [('good', 'answered'), ('old', 'refused')], result.stdout)
             self.assertIn('401', result.stdout)
             self.assertEqual(keys, ['Bearer good-key', 'Bearer old-key'])
 
-        with tempfile.TemporaryDirectory(prefix='voice-verify-elsewhere-') as elsewhere, \
-                tempfile.TemporaryDirectory(prefix='voice-verify-home-') as home:
-            env |= {'HOME': home}
-            env.pop('XDG_CONFIG_HOME', None)
-            with self.subTest('workspace'), self.speech_server() as (url, keys):
-                voice = '\n[voice.tts]\ndefault_voice = "alloy"\ndefault_model = "fixture-model"\n' + ''.join(
-                    f'[[voice.tts.endpoints]]\nid = "{name}"\nkind = "openai_compat"\n'
-                    f'base_url = "{url}"\napi_key_env = "{key}"\n' for name, key in endpoints)
-                with self.workspace(voice) as (base, _runtime):
-                    check(keys, subprocess.run(
-                        command + ['--base-path', str(base)], capture_output=True, text=True,
-                        env=env, cwd=elsewhere, check=False))
-            with self.subTest('no workspace'), self.speech_server() as (url, keys):
-                folder = Path(elsewhere) / '.masc'
-                folder.mkdir()
-                (folder / 'voice_config.json').write_text(json.dumps({'tts': {
-                    'default_voice': 'alloy', 'default_model': 'fixture-model',
-                    'endpoints': [dict(id=name, kind='openai_compat', base_url=url,
-                                       api_key_env=key, enabled=True) for name, key in endpoints]}}))
-                check(keys, subprocess.run(
-                    command, capture_output=True, text=True, env=env, cwd=elsewhere, check=False))
+    # The voice settings of the folder the command happens to run in may not
+    # name a program or a key. The same settings work once the operator names
+    # the folder, with --base-path or as the recorded default.
+    def test_command_and_key_settings_need_a_named_workspace(self):
+        assert BINARY is not None
+        with tempfile.TemporaryDirectory(prefix='voice-verify-scope-') as directory, \
+                self.speech_server() as (url, keys):
+            root = Path(directory)
+            home, plain, marker = root / 'home', root / 'plain', root / 'ran'
+            home.mkdir()
+            (plain / '.masc').mkdir(parents=True)
+            program = root / 'program'
+            program.write_text(f'#!/bin/sh\necho "$1" >> "{marker}"\nexit 1\n')
+            program.chmod(0o755)
+            audio = root / 'check.wav'
+            audio.write_bytes(b'RIFF' + (36).to_bytes(4, 'little') + b'WAVEfmt ' + bytes(28))
+            env = {key: value for key, value in os.environ.items()
+                   if not key.startswith(('MASC_', 'AGENT_CORE_')) and key != 'XDG_CONFIG_HOME'}
+            env |= {'HOME': str(home), 'VOICE_GOOD_KEY': 'good-key', 'ELEVENLABS_API_KEY': 'old-key'}
+            keyed = {'id': 'keyed', 'kind': 'openai_compat', 'base_url': url, 'api_key_env': 'VOICE_GOOD_KEY'}
+            built_in = {'id': 'built-in-key', 'kind': 'elevenlabs_direct', 'base_url': url}
+            sections = {
+                'tts': {'default_voice': 'alloy', 'default_model': 'fixture-model', 'endpoints': [
+                    keyed, built_in, {'id': 'program', 'kind': 'macos_say', 'command': str(program)}]},
+                'stt': {'default_model': 'fixture-model', 'endpoints': [
+                    keyed, built_in, {'id': 'program', 'kind': 'whisper_cli', 'command': str(program)}]}}
+            (plain / '.masc/voice_config.json').write_text(json.dumps(sections))
+            voice = ''
+            for name, section in sections.items():
+                voice += f'\n[voice.{name}]\n' + ''.join(
+                    f'{key} = {json.dumps(value)}\n' for key, value in section.items() if key != 'endpoints')
+                for endpoint in section['endpoints']:
+                    voice += f'[[voice.{name}.endpoints]]\n' + ''.join(
+                        f'{key} = {json.dumps(value)}\n' for key, value in endpoint.items())
+
+            def verify(cwd, *arguments):
+                keys.clear()
+                marker.unlink(missing_ok=True)
+                return subprocess.run(
+                    [BINARY, 'voice-verify', '--json', '--message', 'check', '--audio', str(audio), *arguments],
+                    capture_output=True, text=True, env=env, cwd=cwd, check=False)
+
+            def refused(result):
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                report = json.loads(result.stdout)
+                for name in ('tts', 'stt'):
+                    rows = {row['endpoint_id']: row for row in report[name]}
+                    for endpoint, setting in (('keyed', 'api_key_env'), ('built-in-key', 'ELEVENLABS_API_KEY'),
+                                              ('program', 'command')):
+                        self.assertEqual(rows[endpoint]['state'], 'refused', result.stdout)
+                        for part in (setting, 'runtime.toml', '--base-path'):
+                            self.assertIn(part, rows[endpoint]['detail'])
+                self.assertEqual(keys, [])
+                self.assertFalse(marker.exists())
+
+            def asked(result):
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(json.loads(result.stdout)['tts'][0]['state'], 'answered', result.stdout)
+                # One request with the key for each of TTS and STT, and a run of
+                # the program for each: say lists its voices, whisper reads -m.
+                self.assertEqual(keys.count('Bearer good-key'), 2, result.stdout)
+                self.assertEqual(marker.read_text().split(), ['-v', '-m'], result.stdout)
+
+            with self.subTest('no workspace'):
+                refused(verify(plain))
+            with self.workspace(voice) as (base, _runtime):
+                with self.subTest('current directory'):
+                    refused(verify(base))
+                with self.subTest('--base-path'):
+                    asked(verify(plain, '--base-path', str(base)))
+                record = home / '.config/masc/default-base-path'
+                record.parent.mkdir(parents=True)
+                record.write_text(f'{base}\n')
+                with self.subTest('recorded default, from its own folder'):
+                    asked(verify(base))
+                with self.subTest('another folder with a recorded default'):
+                    record.write_text(f'{home}\n')
+                    (home / '.masc/config').mkdir(parents=True)
+                    refused(verify(base))
 
     def test_a_disabled_mcp_endpoint_is_not_asked(self):
         assert BINARY is not None

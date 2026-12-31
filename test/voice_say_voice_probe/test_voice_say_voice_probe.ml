@@ -125,6 +125,7 @@ let probe ?agent_id ~lists () =
       match
         Voice_bridge.probe_tts
           ~account_request:Runtime_account_access.Operator_call
+          ~settings:Voice_bridge.Operator_workspace
           ?agent_id
           ~message:"목소리 확인입니다."
           ()

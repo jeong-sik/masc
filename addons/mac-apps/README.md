@@ -120,7 +120,8 @@ browser. Then it goes back behind the one that was there. An app that somebody a
 has gone to stays. macOS does not say which of the two it was, so the worker goes by
 what it sees:
 
-- When the app that the run uses has opened a window in that step, it came by itself.
+- When the app that the run uses has opened a window, in that step or up to three seconds
+  before it, it came by itself.
 - When another app has started since the run began, somebody wants it.
 - Otherwise it goes by the mouse and the keyboard. When somebody used one of them, or
   swiped to another space, in the step or up to three seconds before it, the app stays.

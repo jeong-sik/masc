@@ -372,18 +372,23 @@ let what_comes_up_by_itself_goes_back () =
       went_well (S.run [ click [ on number ] ]);
       check int "the person has their app again" 7 !S.Mac.front) [ 10; S.mail.pid ]
 
+(* The app can come up with it, or while the run is already at another step. *)
 let an_alert_goes_back_while_somebody_types () =
-  let module S = Scene () in
-  let number = number_of (S.look 1) "button \"New\"" in
-  S.new_note.does <- [ "AXPress", (fun () ->
-      S.Mac.after 0.1 (fun () ->
-          let ok = S.button "OK" (at 310. 310. 60. 20.) in
-          let (_ : element) = S.Mac.window S.notes ~number:3 { left = 300.; top = 300.; wide = 300.; high = 100. } [ ok ] in
-          S.Mac.bring_up S.notes.pid);
-      Ok ()) ];
-  S.Mac.on_sleep := S.Mac.by_hand;
-  went_well (S.run [ click [ on number ] ]);
-  check int "the person has their app again" 7 !S.Mac.front
+  List.iter (fun later ->
+      let module S = Scene () in
+      let number = number_of (S.look 1) "button \"New\"" in
+      let has_come_up = ref false in
+      S.new_note.does <- [ "AXPress", (fun () ->
+          S.Mac.after 0.1 (fun () ->
+              let ok = S.button "OK" (at 310. 310. 60. 20.) in
+              let (_ : element) =
+                S.Mac.window S.notes ~number:3 { left = 300.; top = 300.; wide = 300.; high = 100. } [ ok ] in
+              S.Mac.after later (fun () -> has_come_up := true; S.Mac.bring_up S.notes.pid));
+          Ok ()) ];
+      S.Mac.on_sleep := S.Mac.by_hand;
+      went_well (S.run (click [ on number ] :: List.init 12 (fun _ -> wait 300)));
+      check bool "the app came up during the run" true !has_come_up;
+      check int "the person has their app again" 7 !S.Mac.front) [ 0.; 2. ]
 
 (* To the one that the run works in, or to another one. It can come up at once, or while the run is already at another
    step. *)

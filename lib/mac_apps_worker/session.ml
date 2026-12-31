@@ -59,6 +59,7 @@ module Make (Mac : S) = struct
     mutable started : int list;  (* and those that it has started *)
     running : int list;  (* the apps that had a window when it began *)
     mutable before : before;
+    mutable opened : (int * float) list;  (* the windows that have opened lately, and when that was seen *)
   }
 
   let place run = run.place
@@ -129,6 +130,15 @@ module Make (Mac : S) = struct
     { in_front; over_it = Option.fold in_front ~none:[] ~some:(fun pid -> numbers (over pid));
       windows = Mac.windows ~on_screen_only:false; since = clock.now () }
 
+  (* An app can open a window in one step and come up in the next one. *)
+  let see run =
+    let now = as_it_is run.shared.clock in
+    let were = numbers run.before.windows in
+    let new_ = List.filter (fun number -> not (List.mem number were)) (numbers now.windows) in
+    let is_recent (_, seen) = now.since -. seen <= longest_way_to_an_app in
+    run.opened <- List.map (fun number -> number, now.since) new_ @ List.filter is_recent run.opened;
+    now
+
   let is_of_the_run run pid =
     List.mem pid run.started || List.mem pid run.brought
     || Option.fold run.place ~none:false ~some:(fun (place : window) -> place.pid = pid)
@@ -139,21 +149,22 @@ module Make (Mac : S) = struct
         clock.now () -. Mac.untouched_for () >= since)
 
   (* Whether somebody at the Mac has gone to the app that is in front now. The app of the run comes up by itself when it
-     has something to show, so then it has opened a window. Another one can also be one that somebody has started, which
-     comes up when it is ready. *)
+     has something to show, so then it has opened a window, in this step or shortly before it. Another one can also be
+     one that somebody has started, which comes up when it is ready. *)
   let is_theirs run pid =
     let of_it windows = numbers (List.filter (fun (window : window) -> window.pid = pid) windows) in
     let were = of_it run.before.windows in
     let has_opened_one () =
       List.is_empty were
-      || List.exists (fun number -> not (List.mem number were)) (of_it (Windows_of.on_the_screen ())) in
+      || List.exists (fun number -> not (List.mem number were) || List.mem_assoc number run.opened)
+        (of_it (Windows_of.on_the_screen ())) in
     if is_of_the_run run pid then not (run.front || has_opened_one ()) && is_by_hand run
     else not (List.mem pid run.running) || is_by_hand run
 
   let look_around run =
     let has_gone_on = Option.fold (Mac.app_in_front ()) ~none:false ~some:(fun pid ->
         run.before.in_front <> Some pid && is_theirs run pid) in
-    let now = as_it_is run.shared.clock in
+    let now = see run in
     run.before <- if has_gone_on then now else { run.before with windows = now.windows; since = now.since }
 
   let bring_back pid = Aim_of.try_to_write (Mac.app pid) "AXFrontmost" (Flag true)
@@ -170,7 +181,7 @@ module Make (Mac : S) = struct
     match in_front, Mac.app_in_front () with
     | Some _, _ when run.front -> ()
     | Some was, Some now when was <> now ->
-      if is_theirs run now then run.before <- as_it_is run.shared.clock else bring_back was
+      if is_theirs run now then run.before <- see run else bring_back was
     | Some was, (Some _ | None) ->
       let has_come (window : window) = is_of_the_run run window.pid && not (List.mem window.number over_it) in
       let is_under () = not (List.exists has_come (over was)) in
@@ -212,7 +223,7 @@ module Make (Mac : S) = struct
       let run =
         { shared; desk; turns; front; touched = Hashtbl.create 8; missing = ref None; known = None; place = None;
           turn = None; waited = 0.; brought = []; started = [];
-          running = List.map (fun (window : window) -> window.pid) before.windows; before } in
+          running = List.map (fun (window : window) -> window.pid) before.windows; before; opened = [] } in
       Fun.protect ~finally:(fun () -> end_turn run) (fun () ->
           Fun.protect ~finally:(fun () -> if front then Ending.give_back shared.ending) (fun () -> work run)) in
     if front then Mutex.protect turns.screen all else all ()

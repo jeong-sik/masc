@@ -930,7 +930,7 @@ let test_a_reviewed_walk_sends_only_a_passed_answer () =
   let kept = leave "ev-kept" in
   (match
      A.write ~masc_dir ~key:kept.key ~input_rev:(R.input_rev kept.claim.input)
-       ~policy:kept.claim.policy ~body:"kept from before" ~review:A.Passed
+       ~policy:kept.claim.policy ~body:"kept from before" ~sources:[] ~review:A.Passed
    with
   | Ok (_ : A.answer_ref) -> ()
   | Error error -> Alcotest.fail (Patch_walk_store_error.to_string error));

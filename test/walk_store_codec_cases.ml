@@ -108,6 +108,19 @@ let test_strict_reader () =
         (`String (String.make 64 'a'));
       corrupt "unknown block reason" blocked [ "stage"; "result"; "reason" ] (`String "rude"))
 
+(* The Keeper that gets the answer later is told whose text it came from. *)
+let test_an_answer_keeps_the_hosts_it_was_written_from () =
+  with_masc_dir (fun masc_dir ->
+      let read_back r = (ok "read" (A.read ~masc_dir r)).sources in
+      let looked =
+        write_answer ~sources:[ "news.example.com"; "docs.example.com"; "news.example.com" ]
+          ~masc_dir (key ())
+      in
+      Alcotest.(check (list string)) "each host once"
+        [ "docs.example.com"; "news.example.com" ] (read_back looked);
+      let from_memory = write_answer ~masc_dir (key ~event:"no-lookup" ()) in
+      Alcotest.(check (list string)) "an answer without a lookup" [] (read_back from_memory))
+
 (* Several whole answers for one claim: every reader takes the least
    digest, and a restart recovers with it. *)
 let test_least_digest_answer () =
@@ -156,6 +169,8 @@ let test_times_must_be_finite () =
 let cases =
   [ Alcotest.test_case "names read back as the value they name" `Quick test_names
   ; Alcotest.test_case "readers are strict" `Quick test_strict_reader
+  ; Alcotest.test_case "an answer keeps the hosts it was written from" `Quick
+      test_an_answer_keeps_the_hosts_it_was_written_from
   ; Alcotest.test_case "of several answers, the least digest" `Quick test_least_digest_answer
   ; Alcotest.test_case "times must be finite" `Quick test_times_must_be_finite
   ]

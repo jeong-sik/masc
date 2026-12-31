@@ -97,7 +97,8 @@ let test_tampered_answer () =
       expect_error "restart" "digest_mismatch" (Rs.on_restart ~masc_dir k);
       expect_error "settle" "digest_mismatch" (settle ~masc_dir k (R.Answered r) []);
       expect_error "rewrite over other bytes" "answer_conflict"
-        (A.write ~masc_dir ~key:k ~input_rev ~policy ~body:"hello" ~review:A.Unreviewed))
+        (A.write ~masc_dir ~key:k ~input_rev ~policy ~body:"hello" ~sources:[]
+           ~review:A.Unreviewed))
 
 (* A walk that names a reviewer has an answer stored only with its pass, and
    a walk that names none never has one stored as passed. The receipt says
@@ -124,9 +125,10 @@ let test_a_reviewed_answer_is_stored_with_its_pass () =
       let k = key () in
       ignore (ok "claim" (Rc.claim ~masc_dir ~key:k ~policy:reviewed ~input ~now));
       expect_error "a draft is not stored" "bad_input"
-        (A.write ~masc_dir ~key:k ~input_rev ~policy:reviewed ~body:"hello" ~review:A.Unreviewed);
+        (A.write ~masc_dir ~key:k ~input_rev ~policy:reviewed ~body:"hello" ~sources:[]
+           ~review:A.Unreviewed);
       expect_error "a pass needs a reviewer" "bad_input"
-        (A.write ~masc_dir ~key:k ~input_rev ~policy ~body:"hello" ~review:A.Passed);
+        (A.write ~masc_dir ~key:k ~input_rev ~policy ~body:"hello" ~sources:[] ~review:A.Passed);
       Alcotest.(check bool) "nothing is stored yet" true
         (Option.is_none (ok "find" (A.find_complete ~masc_dir ~key:k ~input_rev ~policy:reviewed)));
       let passed = write_answer ~policy:reviewed ~review:A.Passed ~masc_dir k in

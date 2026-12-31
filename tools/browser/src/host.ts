@@ -31,8 +31,6 @@ const END_MS = 10_000
 const FIRST_FRAME_MS = 10_000
 /** Less than the SDK waits for an answer of the browser, so that the reason reaches it. */
 const SNAPSHOT_MS = 14_000
-/** How long a page may take to say whether it is shown. One that a dialog stops does not say it. */
-const SHOWN_MS = 500
 /** The protocol's number for a message that was not carried out. */
 const REFUSED = -32000
 const BLANK = 'about:blank'
@@ -94,7 +92,7 @@ export class Host {
   #heard(method: string, params: Fields): void {
     const info = params['targetInfo'] as { targetId: string; type: string; url: string; title: string; openerId?: string } | undefined
     if (method === 'Target.targetCreated' && info?.type === 'page') {
-      const tab: Tab = { targetId: info.targetId, opener: info.openerId, space: undefined, url: info.url, title: info.title, returning: undefined, used: false, spare: false, closing: false, alone: false, watched: Promise.resolve(undefined), dialog: undefined }
+      const tab: Tab = { targetId: info.targetId, opener: info.openerId, space: undefined, url: info.url, title: info.title, returning: undefined, used: false, spare: false, closing: false, awake: false, watched: Promise.resolve(undefined), dialog: undefined }
       this.#tabs.set(tab.targetId, tab)
       tab.watched = this.#watch(tab).catch(() => undefined)
       const opener = info.openerId === undefined ? undefined : this.#tabs.get(info.openerId)
@@ -158,17 +156,31 @@ export class Host {
   }
 
   #windowOf(tab: Tab): Promise<Json | undefined> { return this.#protocol.send('Browser.getWindowForTarget', { targetId: tab.targetId }).then(found => found['windowId'], () => undefined) }
-  /** The space whose window a person opened this tab in. */
+  /** The space that a person has in hand in the window they opened this tab in. With two there it is not known which one the tab is for. */
   async #sharing(tab: Tab): Promise<Space | undefined> {
-    const here = await this.#windowOf(tab)
-    if (here !== undefined) for (const other of [...this.#tabs.values()]) if (other !== tab && other.space && await this.#windowOf(other) === here) return other.space
-    return undefined
+    const here = await this.#windowOf(tab), there: Space[] = []
+    if (here === undefined) return undefined
+    for (const space of [...this.#spaces.values()].filter(({ ownership }) => ownership === 'agentDelegatedToUser'))
+      if ((await Promise.all([...space.tabs].map(other => this.#windowOf(other)))).includes(here)) there.push(space)
+    return there.length === 1 ? there[0] : undefined
+  }
+  /**
+   * A tab with another one in front of it stops drawing, and a click waits for a frame. The pages of a Keeper go on,
+   * and are told that somebody looks at them. Those of a person are not: their site may count what it shows as read.
+   */
+  #wake(space: Space): void {
+    const awake = space.ownership === 'agent'
+    for (const tab of space.tabs) {
+      if (tab.awake === awake) continue
+      tab.awake = awake
+      void tab.watched.then(sessionId => sessionId === undefined ? undefined : this.#protocol.send('Emulation.setFocusEmulationEnabled', { enabled: awake }, sessionId)).catch(() => undefined)
+    }
   }
 
   #save(): void {
     if (this.#held) return
-    // What is to be written down is also what the windows show.
-    for (const space of this.#spaces.values()) this.#signs?.changed(space)
+    // What is to be written down is also what the window shows.
+    for (const space of this.#spaces.values()) { this.#wake(space); this.#signs?.changed(space) }
     this.#saving = this.#saving.then(async () => {
       const draft = `${this.#place.spaces}.new`
       await writeFile(draft, JSON.stringify({ numbering: this.#numbering, nextSpace: this.#nextSpace, spaces: [...this.#spaces.values()].map(stored) }), { mode: 0o600 })
@@ -205,14 +217,13 @@ export class Host {
     }
   }
 
-  /** Every page of a space has a window, so that showing one to a person does not hide what another keeper reads. */
+  /** The pages of all spaces are tabs of one window. Chrome puts a new tab into the window that was used last, and the name of its space brings it to the others (signs.ts). */
   async #open(space: Space, url: string): Promise<Tab> {
-    const { targetId } = await this.#protocol.send('Target.createTarget', { url, newWindow: true, background: true })
+    const { targetId } = await this.#protocol.send('Target.createTarget', { url, background: true, ...(this.#tabs.size === 0 ? { newWindow: true } : {}) })
     // The browser tells of a new tab before it answers.
     const tab = this.#tabs.get(String(targetId))
     if (tab === undefined) throw new SdkError('the new tab closed before it could be used', 'EGO_WEB_CONTENTS_UNAVAILABLE')
     if (tab.space !== space) { tab.space?.leave(tab); space.join(tab) }
-    tab.alone = true
     await tab.watched
     // Chromium starts the process that draws with its first window. On a machine
     // that has not run it lately that takes seconds, and no page has a frame before
@@ -362,11 +373,10 @@ export class Host {
       if (tab && method === 'Target.closeTarget') { tab.closing = true; await this.#signs?.release([...(tab.space?.tabs ?? [tab])].filter(({ closing }) => closing)) }
       if (tab && method === 'Target.activateTarget') {
         if (tab.space === space) space.active = tab
-        // The SDK does this before each step. Chromium would raise the window
-        // over what the person works in, and a tab that is shown in its window
-        // needs nothing. A popup can lie over the tab that opened it.
-        const covered = [...space.tabs].some(other => !other.alone) && await within(SHOWN_MS, this.#ask(tab, 'document.visibilityState').catch(() => undefined), () => undefined) === 'hidden'
-        if (!covered) { channel.answer(message, { result: {} }); return }
+        // The SDK does this before each step. Chromium would bring the tab before
+        // the one that a person looks at, and a page of a Keeper needs no such thing.
+        channel.answer(message, { result: {} })
+        return
       }
       if (page && this.#signs && method === 'Page.captureScreenshot') {
         const taken = await this.#signs.bare(page, caller)

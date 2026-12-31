@@ -22,8 +22,8 @@ export interface Tab {
   spare: boolean
   /** A script asked to close it. */
   closing: boolean
-  /** It was opened in a window of its own, and not beside another by a page or a person. */
-  alone: boolean
+  /** It goes on drawing while another tab is in front of it. */
+  awake: boolean
   /** This process's own session in it, which hears of its dialogs. */
   watched: Promise<string | undefined>
   /** The dialog that is open in it. */

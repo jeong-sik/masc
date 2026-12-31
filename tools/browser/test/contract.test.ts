@@ -122,7 +122,7 @@ test('a space, its pages and their labels are there for the next script', async 
     await page.close()
     return { name: task.name, title: await task.tabs().then(() => mine?.title), target: mine?.targetId, left: (await task.tabs()).length, before: rows.length }
   }, { id: first.id, label: first.labels[1] ?? '' })
-  // The empty page that a space starts with is a window here, and makes way for the first that is used.
+  // The empty page that a space starts with is a tab here, and makes way for the first that is used.
   assert.deepEqual(later, { name: SPACE, title: 'Next', target: first.target, left: later.before - 1, before: browser.own ? 2 : 3 })
 })
 
@@ -430,8 +430,8 @@ test('a border marks the page that a script works in and a disc its mouse, and n
   assert.deepEqual(seen, { first: all, taken: '', after: all, moved: all, dense: all, takenDense: '' })
 })
 
-/** The colours of the windows that have the name at their tab, read where the browser makes them. Works in a space of its own, on this process's own line to the browser. */
-async function tags(name: string): Promise<{ until: (wanted: string) => Promise<unknown>; now: () => Promise<unknown>; send: (method: string, params: Fields) => Promise<Fields>; close: () => Promise<void> }> {
+/** The colours of the tab groups that have the name, read where the browser makes them. Works in a space of its own, on this process's own line to the browser. */
+async function tags(name: string): Promise<{ until: (wanted: string) => Promise<unknown>; now: () => Promise<unknown>; send: (method: string, params: Fields, sessionId?: string) => Promise<Fields>; close: () => Promise<void> }> {
   const line = over(await reach(join(browser.folder, 'home', 's')) ?? assert.fail('no browser runs'))
   const waiting = new Map<number, (answer: Message) => void>()
   line.hear(told => { if ('cdp' in told) waiting.get(told.cdp.id ?? 0)?.(told.cdp) })
@@ -453,12 +453,13 @@ async function tags(name: string): Promise<{ until: (wanted: string) => Promise<
   }
 }
 
-test('a window has the name of its space, in another colour while a script works in it', async t => {
+test('the tabs of a space are one group with its name, in another colour while a script works in them', async t => {
   if (!browser.own || !browser.shown) { t.skip('looks at the windows of the Keepers'); return }
   const name = `${SPACE} named`, { until, send, close } = await tags(name)
   try {
     const working = browser.script(async ({ taskSpace }, { name, at }) => {
-      const page = await (await taskSpace(name)).newPage()
+      const task = await taskSpace(name), page = await task.newPage(), second = await task.newPage()
+      await second.goto(`${at}/form`)
       await page.goto(`${at}/next`)
       await page.waitForFunction('window.finish')
     }, { name, at: pages.at }).catch((error: unknown) => error)
@@ -470,6 +471,51 @@ test('a window has the name of its space, in another colour while a script works
     await browser.script(async ({ taskSpace }, name) => { await (await taskSpace(name)).finish({ keep: [] }) }, name)
     assert.equal(await until(''), '')
   } finally { await close() }
+})
+
+test('spaces are tabs of one window, and scripts work in all of them at once', async t => {
+  if (!browser.own) { t.skip('looks at the window of the Keepers'); return }
+  const names = [`${SPACE} left`, `${SPACE} right`]
+  const seen = await Promise.all(names.map(name => browser.script(async ({ taskSpace }, { name, at }) => {
+    const page = await (await taskSpace(name)).newPage()
+    await page.goto(`${at}/form`)
+    // Until the other one is there too, and then for a while beside it.
+    const frames = Number(await page.evaluate('new Promise(done => { let drawn = 0; const next = () => { drawn++; requestAnimationFrame(next) }; next(); setTimeout(() => { done(drawn) }, 3000) })'))
+    await page.fill('#name', name)
+    await page.click('#one')
+    const { windowId } = await page.cdp('Browser.getWindowForTarget', {}) as { windowId: number }
+    return { windowId, drew: frames > 30, state: await page.evaluate('document.visibilityState'), typed: await page.evaluate("document.querySelector('#name').value"), title: await page.title() }
+  }, { name, at: pages.at })))
+  const [left, right] = seen
+  assert.equal(left?.windowId, right?.windowId)
+  assert.deepEqual(seen.map(({ drew, state, typed }) => ({ drew, state, typed })), names.map(typed => ({ drew: true, state: 'visible', typed })))
+  assert.deepEqual([left?.title, right?.title], ['one', 'one'])
+  await browser.script(async ({ taskSpace }, names) => { for (const name of names) await (await taskSpace(name)).finish({ keep: [] }) }, names)
+})
+
+test('the pages that a person has rest behind one another, as their tabs do', async t => {
+  if (!browser.own || !browser.shown) { t.skip('looks at the window of the Keepers'); return }
+  const names = [`${SPACE} first`, `${SPACE} second`], { send, close } = await tags(SPACE)
+  try {
+    const kept = await browser.script(async ({ taskSpace }, { names, at }) => {
+      const pages: string[] = []
+      for (const name of names) {
+        const task = await taskSpace(name), page = await task.newPage()
+        await page.goto(`${at}/next`)
+        pages.push(page.targetId)
+        await task.finish({ keep: [page.label] })
+      }
+      return pages
+    }, { names, at: pages.at })
+    const sessions = await Promise.all(kept.map(async targetId => String((await send('Target.attachToTarget', { targetId, flatten: true }))['sessionId'])))
+    const shown = async () => (await Promise.all(sessions.map(sessionId => send('Runtime.evaluate', { returnByValue: true, expression: 'document.visibilityState' }, sessionId)))).filter(({ result }) => (result as Fields)['value'] === 'visible').length
+    let seen = await shown()
+    for (let tries = 0; tries < 50 && seen > 1; tries++) { await pause(100); seen = await shown() }
+    assert.ok(seen <= 1, 'a window shows one tab, and both are told that they are shown')
+  } finally {
+    await browser.script(async ({ claimTaskSpace }, names) => { for (const name of names) await (await claimTaskSpace(name)).finish({ keep: [] }) }, names)
+    await close()
+  }
 })
 
 test('the commands that masc sends to one process mark the window while they run, and not between them', async t => {

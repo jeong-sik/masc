@@ -289,10 +289,42 @@ let test_failed_input_names_the_page_it_reached () = with_base (fun base ->
       check bool "and the tool that brought it" true
         (holds (Outside_text_laws.Addon_output ("browser", "masc_browser_interact"))))))
 
+(* A workflow that stopped answers what its steps read, without the address of
+   the page. *)
+let test_stopped_workflow_names_the_pages_it_was_sent_to () = with_base (fun base ->
+  Eio_main.run (fun env ->
+    Time_compat.set_clock (Eio.Stdenv.clock env);
+    let respond ~route:_ = function
+      | Browser_lane.Page_native_workflow _ ->
+        Browser_lane.Answered (`Assoc ["ok",`Bool false;"error",`String "the button is gone";
+          "effectPhase",`String "partial";"data",`Assoc ["tabId",`Int 7;"completed",`List []]])
+      | _ -> fail "only the workflow is sent" in
+    let config = Masc.Workspace.default_config base in
+    Browser_addon_fixture.with_worker ~clients:[client] ~env ~config ~respond (fun _browser ->
+      let meta = Masc_test_deps.meta_of_json_fixture (`Assoc ["name",`String "reader"]) |> ok in
+      let place = Masc.Keeper_session_record.place ~base_path:base ~keeper_name:"reader" in
+      Masc_test_deps.start_session_record place;
+      let step name fields = `Assoc (("method",`String name) :: fields) in
+      let result = Runtime.handle_browser_interact_with_outcome ~config ~meta
+        ~args:(`Assoc ["clientId",`String client_wire;"tabId",`Int 7;"action",`String "workflow";
+          "expectedUrl",`String "https://start.example/";
+          "steps",`List [step "goto" ["url",`String "https://next.example/list"];
+            step "fetch" ["url",`String "https://data.example/rows"];
+            step "click" ["selector",`String "#go"]]]) in
+      check bool "a stopped workflow is a failure" false
+        (result.disposition=Tool_result.Completed ());
+      let holds host = match Masc.Keeper_session_record.record place with
+        | Outside_text_laws.Recorded writers ->
+          List.mem (Outside_text_laws.Web_domain host) writers
+        | Outside_text_laws.Unrecorded -> fail "the session record must read" in
+      List.iter (fun host -> check bool host true (holds host))
+        ["start.example";"next.example";"data.example"])))
+
 let () = run "browser observation retention" ["shared scene",[
   test_case "duplicate fields are rejected before durable storage" `Quick test_duplicate_fields_never_enter_blobstore;
   test_case "external read creates no hidden blob" `Quick test_external_read_creates_no_hidden_blob;
   test_case "actual Keeper read stays inline and survives through the log" `Quick test_runtime_retains_inline_scene_and_log_roots;
   test_case "a failed input names the page it reached" `Quick test_failed_input_names_the_page_it_reached;
+  test_case "a stopped workflow names the pages it was sent to" `Quick test_stopped_workflow_names_the_pages_it_was_sent_to;
   test_case "generic retention failure preserves read receipt" `Quick test_generic_retention_failure_preserves_read_receipt;
   test_case "invalid identity and storage failure publish no reference" `Quick test_invalid_or_unpersisted_scene_has_no_reference]]

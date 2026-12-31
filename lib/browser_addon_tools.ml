@@ -210,27 +210,37 @@ let prepare_read json =
       let* ()=match cap with None -> Ok () | Some _ -> Error "maxChars applies to text; html returns the document source uncut, or none when the reply would pass 1 MiB" in
       let* tab_id=tab request in prepared request Raw (B.Page_document {tab_id})
   | `Elements -> prepared request elements_projection (B.Page_elements {tab_id=request.tab_id;filter})
+let asks_workflow = function
+  | `Assoc supplied -> List.assoc_opt "action" supplied = Some (`String "workflow")
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false
+let workflow_request json =
+  let* fields=fields ["clientId";"tabId";"action";"expectedUrl";"steps";"snapshotScope";"maxChars"] json in
+  let* request=surface fields in
+  let* ()=bound request in
+  let* cap=optional_int "maxChars" fields in
+  let* max_chars=Browser_page_script.text_cap cap in
+  let input=`Assoc (("maxChars",`Int max_chars)::List.filter (fun (key,_)->
+    not (List.mem key ["clientId";"action";"maxChars"])) fields) in
+  let* workflow=B.Native_workflow.of_json input in
+  Ok (request.route,workflow)
+let workflow_addresses json =
+  if not (asks_workflow json) then []
+  else match workflow_request json with
+    | Ok ((_ : Browser_selection.preference),workflow) -> B.Native_workflow.addresses workflow
+    | Error (_ : string) -> []
 let prepare ~upload_paths tool json =
   let* _=Lane_addon_action.canonical json in
   match tool with
   | C.Read -> prepare_read json
   | Interact ->
-    (match json with
-     | `Assoc supplied when List.assoc_opt "action" supplied = Some (`String "workflow") ->
-      let* fields=fields ["clientId";"tabId";"action";"expectedUrl";"steps";"snapshotScope";"maxChars"] json in
-      let* request=surface fields in
-      let* ()=bound request in
-      let* cap=optional_int "maxChars" fields in
-      let* max_chars=Browser_page_script.text_cap cap in
-      let input=`Assoc (("maxChars",`Int max_chars)::List.filter (fun (key,_)->
-        not (List.mem key ["clientId";"action";"maxChars"])) fields) in
-      let* workflow=B.Native_workflow.of_json input in
-      Ok {preference=request.route;required_actions=[];projection=Workflow;verb=B.Page_native_workflow workflow}
-     | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ | `Assoc _) ->
+    if asks_workflow json then
+      let* preference,workflow=workflow_request json in
+      Ok {preference;required_actions=[];projection=Workflow;verb=B.Page_native_workflow workflow}
+    else
       let* _=fields (Browser_interaction.route_names @ Browser_interaction.wire_fields) json in
       let* request=Browser_interaction.parse json in
       Ok {preference=request.route;required_actions=[];projection=Raw;
-        verb=B.Page_interact {tab_id=request.tab_id;expected_url=request.expected_url;action=request.action}})
+        verb=B.Page_interact {tab_id=request.tab_id;expected_url=request.expected_url;action=request.action}}
   | Act ->
       let* action=B.Action.parse json in
       let* action=match action,upload_paths with

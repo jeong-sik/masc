@@ -32,6 +32,7 @@ import {
   isPersonKeeper,
 } from './keeper-access'
 import { KeeperReadNotice, useKeeperRead } from './keeper-read'
+import { KeeperBoardAttentionCard } from './keeper-board-attention-card'
 import { KeeperForks } from './keeper-forks'
 import { KeeperNextTurnWords } from './keeper-next-turn-words'
 import { SandboxToolUsage } from './sandbox-tool-usage'
@@ -328,6 +329,7 @@ function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | '
 
   return html`
     <${Fragment}>
+      <${KeeperBoardAttentionCard} keeperName=${keeperName} ownership=${ownership} />
       <${KeeperNextTurnWords} keeperName=${keeperName} ownership=${ownership} />
 
       <!-- Tool Stats 24h Summary -->

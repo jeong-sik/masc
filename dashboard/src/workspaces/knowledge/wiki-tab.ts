@@ -62,7 +62,20 @@ import { WikiPageDetail, wikiPageDetailQuery } from './wiki-page-detail'
 import { WikiSearchResults } from './wiki-search-results'
 import { rereadWiki, useWikiRead, type WikiRead } from './wiki-read'
 import { WikiLogPanel } from './wiki-log-panel'
-import { DocumentTabs, UnsavedRowMark, reorderDocumentTabs, type DocumentTabItem } from './document-tabs'
+import {
+  DocumentTabs,
+  UnsavedRowMark,
+  documentTabScopeFromSession,
+  documentTabsStorageKey,
+  nextActiveTabAfterClose,
+  normalizeDocumentTabIds,
+  pruneDocumentTabIds,
+  readPersistedDocumentTabs,
+  reorderDocumentTabs,
+  writePersistedDocumentTabs,
+  type DocumentTabItem,
+  type DocumentTabScope,
+} from './document-tabs'
 import {
   acceptWikiSave,
   forgetWikiDrafts,
@@ -169,6 +182,27 @@ function WikiTabContent(props: WikiTabContentProps) {
 
 const NO_PAGES: readonly WikiPageListNode[] = []
 
+function stringListsEqual(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
+}
+
+function buildInitialWikiOpenSlugs(
+  scope: DocumentTabScope | null,
+  draftedSlugs: readonly string[],
+  entityId?: string,
+): readonly string[] {
+  const persisted = readPersistedDocumentTabs(scope)
+  return normalizeDocumentTabIds([
+    ...persisted,
+    ...draftedSlugs,
+    ...(entityId ? [entityId] : []),
+  ])
+}
+
 function WikiTabContentBody(props: WikiTabContentProps) {
   const indexData = useWikiPageList(props.index.queryRef)
   const drawnPages = indexData?.pages.length
@@ -178,6 +212,12 @@ function WikiTabContentBody(props: WikiTabContentProps) {
   const session = authSession.value
   const epoch = sessionEpoch.value
   const canReadMember = canAccessMemberWorkspace(session)
+  const tabScope = useMemo<DocumentTabScope | null>(
+    () => documentTabScopeFromSession(session, 'wiki'),
+    [session],
+  )
+  const storageKey = tabScope ? documentTabsStorageKey(tabScope) : null
+  const tabScopeKey = JSON.stringify([epoch, storageKey])
   const canReadDiagnostics = canReadMember && !isSharedWorkspaceReadOnly(session)
   const editLocked = !canManageWorkspaceContent(session)
   const canUploadAttachments = !editLocked
@@ -210,10 +250,35 @@ function WikiTabContentBody(props: WikiTabContentProps) {
   const [selectedSlug, setSelectedSlug] = useState<string | null>(
     () => props.entityId ?? [...draftsBySlug.keys()].at(-1) ?? null,
   )
-  const [openSlugs, setOpenSlugs] = useState<readonly string[]>(() => {
-    const drafted = [...draftsBySlug.keys()]
-    return props.entityId && !draftsBySlug.has(props.entityId) ? [...drafted, props.entityId] : drafted
-  })
+  const [scopedOpenSlugs, setScopedOpenSlugs] = useState<{
+    readonly scopeKey: string
+    readonly ids: readonly string[]
+  }>(() => ({
+    scopeKey: tabScopeKey,
+    ids: buildInitialWikiOpenSlugs(tabScope, [...draftsBySlug.keys()], props.entityId),
+  }))
+  if (scopedOpenSlugs.scopeKey !== tabScopeKey) {
+    setScopedOpenSlugs({
+      scopeKey: tabScopeKey,
+      ids: buildInitialWikiOpenSlugs(tabScope, [...draftsBySlug.keys()], props.entityId),
+    })
+  }
+  const openSlugs = scopedOpenSlugs.scopeKey === tabScopeKey ? scopedOpenSlugs.ids : []
+  const openSlugsRef = useRef<readonly string[]>(openSlugs)
+  openSlugsRef.current = openSlugs
+
+  const setOpenSlugs = useCallback(
+    (updater: readonly string[] | ((prev: readonly string[]) => readonly string[])) => {
+      setScopedOpenSlugs((current) => {
+        const base = current.scopeKey === tabScopeKey ? current.ids : []
+        const rawNext = typeof updater === 'function' ? updater(base) : updater
+        const next = normalizeDocumentTabIds(rawNext)
+        if (current.scopeKey === tabScopeKey && stringListsEqual(current.ids, next)) return current
+        return { scopeKey: tabScopeKey, ids: next }
+      })
+    },
+    [tabScopeKey],
+  )
 
   const [newPageOpen, setCreatingNew] = useState(() => !props.entityId && newPageDraft !== null)
   // The save may finish after the editor was reopened. Follow the move
@@ -379,15 +444,17 @@ function WikiTabContentBody(props: WikiTabContentProps) {
     return () => clearTimeout(timer)
   }, [editing, editorViewMode, editBody])
 
-  // The screen opens on the page changed last. From then on the reader opens and closes pages: a list that is read
-  // again, or narrowed, moves nobody.
+  // The screen opens on a surviving restored tab when one exists, otherwise on the page changed last.
+  // From then on the reader opens and closes pages: a list that is read again, or narrowed, moves nobody.
   const openedOnRef = useRef(false)
   const changedLast = displayedPages[0]?.slug
   useEffect(() => {
     if (openedOnRef.current || changedLast === undefined) return
     openedOnRef.current = true
-    setSelectedSlug((prev) => prev ?? changedLast)
-  }, [changedLast])
+    const existingSlugs = new Set(displayedPages.map((p) => p.slug))
+    const restoredSlug = openSlugsRef.current.find((slug) => existingSlugs.has(slug))
+    setSelectedSlug((prev) => prev ?? restoredSlug ?? changedLast)
+  }, [changedLast, displayedPages])
 
   const rereadIndex = props.index.reread
   const loadPickerPages = useCallback((reason: 'mount' | 'manual') => {
@@ -405,7 +472,54 @@ function WikiTabContentBody(props: WikiTabContentProps) {
   useEffect(() => {
     if (!selectedSlug) return
     setOpenSlugs((prev) => (prev.includes(selectedSlug) ? prev : [...prev, selectedSlug]))
-  }, [selectedSlug])
+  }, [selectedSlug, setOpenSlugs])
+
+  useEffect(() => {
+    if (!tabScope || scopedOpenSlugs.scopeKey !== tabScopeKey) return
+    const keepIds = new Set<string>(draftsBySlug.keys())
+    if (selectedSlug) keepIds.add(selectedSlug)
+    writePersistedDocumentTabs(tabScope, scopedOpenSlugs.ids, { keepIds })
+  }, [tabScope, tabScopeKey, scopedOpenSlugs, draftsBySlug, selectedSlug])
+
+  const wikiIndexAuthoritative =
+    props.index.state.observation.kind === 'value'
+    && !props.index.state.observation.stale
+    && wikiIndex !== null
+    && !hasNext
+    && indexData?.pageFailure === null
+    && tagFilter.trim() === ''
+    && sourceFilter === null
+    && wikiIndex.pagesUnreadable === 0
+    && displayedPages.length >= wikiIndex.pagesTotal
+  const lastPrunedWikiRef = useRef<{
+    readonly scopeKey: string
+    readonly pages: readonly WikiPageListNode[]
+  } | null>(null)
+  useEffect(() => {
+    if (!wikiIndexAuthoritative) return
+    if (
+      lastPrunedWikiRef.current !== null
+      && lastPrunedWikiRef.current.scopeKey === tabScopeKey
+      && lastPrunedWikiRef.current.pages === displayedPages
+    ) {
+      return
+    }
+    lastPrunedWikiRef.current = { scopeKey: tabScopeKey, pages: displayedPages }
+    const existingSlugs = new Set(displayedPages.map((p) => p.slug))
+    const preserveSlugs = new Set<string>(draftsBySlugRef.current.keys())
+    if (props.entityId) preserveSlugs.add(props.entityId)
+    const active = selectedSlugRef.current
+    const activeMissing = active !== null && !existingSlugs.has(active) && !preserveSlugs.has(active)
+    const fallbackSlug = activeMissing
+      ? (pruneDocumentTabIds(openSlugsRef.current, existingSlugs, preserveSlugs).at(-1)
+        ?? displayedPages[0]?.slug
+        ?? null)
+      : undefined
+    setOpenSlugs((prev) => pruneDocumentTabIds(prev, existingSlugs, preserveSlugs))
+    if (activeMissing) {
+      setSelectedSlug(fallbackSlug ?? null)
+    }
+  }, [wikiIndexAuthoritative, tabScopeKey, displayedPages, props.entityId, setOpenSlugs])
 
   const wikiTabItems = useMemo<readonly DocumentTabItem[]>(() => {
     const bySlug = new Map(displayedPages.map((p) => [p.slug, p]))
@@ -459,14 +573,14 @@ function WikiTabContentBody(props: WikiTabContentProps) {
       }
       updateWikiDraft(slug, () => null)
     }
-    setOpenSlugs((prev) => {
-      const next = prev.filter((s) => s !== slug)
-      if (selectedSlugRef.current === slug) {
-        setSelectedSlug(next[next.length - 1] ?? null)
-      }
-      return next
-    })
-  }, [resetUploadUi])
+    const nextSelected = selectedSlugRef.current === slug
+      ? nextActiveTabAfterClose(openSlugsRef.current, slug)
+      : selectedSlugRef.current
+    setOpenSlugs((prev) => prev.filter((s) => s !== slug))
+    if (selectedSlugRef.current === slug) {
+      setSelectedSlug(nextSelected)
+    }
+  }, [resetUploadUi, setOpenSlugs])
 
   const applySlashCommand = useCallback((cmd: SlashCommandOption) => {
     const trigger = slashTriggerRef.current
@@ -1296,11 +1410,14 @@ function WikiTabReader(props: WorkspaceViewProps) {
 }
 
 export function WikiTab(props: WorkspaceViewProps) {
+  const session = authSession.value
+  const tabScope = documentTabScopeFromSession(session, 'wiki')
+  const readerKey = JSON.stringify([sessionEpoch.value, tabScope ? documentTabsStorageKey(tabScope) : null])
   return html`
     <${RelayEnvironmentProvider} environment=${getRelayEnvironment()}>
       <h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.wiki)}</h1>
-      ${canAccessMemberWorkspace(authSession.value)
-        ? html`<${WikiTabReader} key=${sessionEpoch.value} ...${props} />`
+      ${canAccessMemberWorkspace(session)
+        ? html`<${WikiTabReader} key=${readerKey} ...${props} />`
         : html`<div className="kn-detail-pad"><span className="dtable-absent">Wiki 목록을 읽을 권한이 없습니다.</span></div>`}
     <//>
   `

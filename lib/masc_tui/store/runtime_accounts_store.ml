@@ -86,6 +86,18 @@ let active_setup_login_id t =
       Some receipt.login_id
   | Some _ | None -> None
 
+let detach_setup_login t =
+  match active_setup_login_id t with
+  | Some _ ->
+      {
+        t with
+        Runtime_state.setup_login_stream_lost = true;
+        setup_login_input_ready = false;
+        setup_login_pending_input = None;
+        setup_login_cancelling = false;
+      }
+  | None -> t
+
 let setup_login_page t =
   if Option.is_none (active_setup_login_id t) || t.setup_login_stream_lost || t.setup_login_cancelling
   then None

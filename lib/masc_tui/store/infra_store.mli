@@ -103,6 +103,10 @@ type code_state = {
   search_result :
     (Wire_infra.workspace_scope * Wire_infra.workspace_search_result) Observed.t;
   search_selected_index : int;
+  active_search_query : string option;
+      (** The query last submitted in this scope's search pane; [None] when
+          no search is awaiting a reply (cleared on settlement, leaving the
+          search pane, or changing scope). *)
   lsp_asked : Wire_infra.lsp_ask option;
       (** The question or outline last asked. Only its answer fills
           [lsp_answer]: one that arrives for an earlier ask is dropped. *)
@@ -455,6 +459,9 @@ val apply_workspace_files :
   Wire_infra.workspace_files_catalog ->
   t ->
   t
+val begin_workspace_search : query:string -> t -> t
+(** Record [query] as the active code search and switch the right panel to
+    [Code_search_results] while awaiting its reply. *)
 val apply_workspace_search :
   observed_at:Clock.Mono.t ->
   scope:Wire_infra.workspace_scope ->

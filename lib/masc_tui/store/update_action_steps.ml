@@ -12,11 +12,17 @@ let open_file_peek_in_code (m : Model.t) (peek : Nav.file_peek) =
   let infra =
     m.infra |> Infra_store.set_tab Nav.Infra_code |> Infra_store.set_code_scope scope
   in
+  let search_result =
+    if Observed.is_loading infra.code.search_result then Observed.unreported
+    else infra.code.search_result
+  in
   let code =
     {
       infra.code with
       active_file_path = Some peek.path;
       right_mode = Infra_store.Code_file;
+      active_search_query = None;
+      search_result;
       file_scroll_offset = max 0 (peek.line - 1);
       file_cursor_line = max 0 (peek.line - 1);
       pending_jump_line = Some (peek.path, peek.line);

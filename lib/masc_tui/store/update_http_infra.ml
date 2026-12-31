@@ -4,18 +4,17 @@ open Masc_tui_protocol
 let runtime_trace_matches_active (m : Model.t) keeper =
   match Model.active_inspector m with
   | None
-    when Nav.equal_workspace m.nav.workspace Nav.Keepers
+    when (not (Model.is_personal_keepers_mode m))
+         && Nav.equal_workspace m.nav.workspace Nav.Keepers
          && Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_trace -> (
       match Model.selected_keeper_name m with
       | Some k ->
           let ks = Keeper_context_store.get_keeper ~keeper:k m.keeper_context in
-          if
-            Keeper_context_store.equal_trace_section ks.trace_section
-              Keeper_context_store.Trace_runtime
-          then String.equal k keeper
-          else true
-      | None -> true)
-  | Some _ | None -> true
+          Keeper_context_store.equal_trace_section ks.trace_section
+            Keeper_context_store.Trace_runtime
+          && String.equal k keeper
+      | None -> false)
+  | Some _ | None -> false
 
 let sandbox_read_can_retain = function
   | Msg.Http_error { status = (401 | 403); _ } | Msg.Workspace_mismatch _ ->
@@ -380,25 +379,32 @@ let workspace_files ~now
 
 let workspace_search ~now
     ~(scope : Wire_infra.workspace_scope)
+    ~(query : string)
     (result : (Wire_infra.workspace_search_result, Msg.http_error) result)
     (m : Model.t) =
+  let matches_active =
+    Wire_infra.equal_workspace_scope scope m.infra.code.scope
+    && Option.equal String.equal m.infra.code.active_search_query (Some query)
+  in
   match result with
   | Ok res ->
-      let infra =
-        Infra_store.apply_workspace_search ~observed_at:now ~scope res m.infra
-      in
-      let focus_results =
-        Option.is_none (Model.active_inspector m)
-        && Nav.equal_workspace m.nav.workspace Nav.Infra
-        && Nav.equal_infra_tab m.infra.active_tab Nav.Infra_code
-        && Wire_infra.equal_workspace_scope scope m.infra.code.scope
-      in
-      let nav =
-        if focus_results then { m.nav with pane_index = 1 } else m.nav
-      in
-      ({ m with infra; nav }, [])
+      if (not matches_active) || not (String.equal res.query query) then (m, [])
+      else
+        let infra =
+          Infra_store.apply_workspace_search ~observed_at:now ~scope res m.infra
+        in
+        let focus_results =
+          Option.is_none (Model.active_inspector m)
+          && Nav.equal_workspace m.nav.workspace Nav.Infra
+          && Nav.equal_infra_tab m.infra.active_tab Nav.Infra_code
+          && Wire_infra.equal_workspace_scope scope m.infra.code.scope
+        in
+        let nav =
+          if focus_results then { m.nav with pane_index = 1 } else m.nav
+        in
+        ({ m with infra; nav }, [])
   | Error err ->
-      if not (Wire_infra.equal_workspace_scope scope m.infra.code.scope) then
+      if not matches_active then
         Update_reply_failure.stale_err_reply ~now ~source:Health.Source_client_http
           ~ko:"코드 검색" ~en:"Code search" err m
       else
@@ -411,6 +417,7 @@ let workspace_search ~now
                    code =
                      {
                        x.code with
+                       active_search_query = None;
                        search_result = settle_failed_read x.code.search_result;
                      };
                  })))

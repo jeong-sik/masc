@@ -1,6 +1,11 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
+let keeper_is_selected ~keeper_id (m : Model.t) =
+  Option.equal String.equal
+    (Personal_keepers_store.selected_keeper_id m.personal_keepers)
+    (Some keeper_id)
+
 let api_error_code_is target = function
   | Msg.Http_error { api_error = Some err; _ } ->
       Wire_common.equal_api_error_code err.Wire_common.code target
@@ -174,21 +179,28 @@ let auth_keeper_assign ~now ~keeper_id
                 (Printf.sprintf "Model already connected: %s -> %s"
                    assigned.keeper_id assigned.runtime_id)
       in
+      let reload = keeper_is_selected ~keeper_id:assigned.keeper_id m in
       let personal_keepers =
-        Personal_keepers_store.set_requested_conversation None m.personal_keepers
+        if reload then
+          Personal_keepers_store.set_requested_conversation None m.personal_keepers
+        else m.personal_keepers
+      in
+      let conv_cmds =
+        if reload then
+          [
+            Cmd.Http_get
+              {
+                epoch = m.epoch;
+                req =
+                  Cmd.Get_auth_keeper_conversation
+                    { keeper_id = assigned.keeper_id; conversation_id = None };
+              };
+          ]
+        else []
       in
       ( Model.with_toast ~now ~level:Model.Toast_success toast
           { m with personal_keepers }
-      , [
-          Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_auth_keepers };
-          Cmd.Http_get
-            {
-              epoch = m.epoch;
-              req =
-                Cmd.Get_auth_keeper_conversation
-                  { keeper_id = assigned.keeper_id; conversation_id = None };
-            };
-        ] )
+      , Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_auth_keepers } :: conv_cmds )
   | Error (Msg.Http_error { status = 403; _ } as err) ->
       handle_ma_own_keeper_forbidden ~now
         ~source:(Health.Source_runtime "personal_keepers")
@@ -401,8 +413,11 @@ let auth_keeper_conversation_start ~now ~keeper_id
     (result : (Wire_personal_keepers.started_conversation, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok started ->
+      let reload = keeper_is_selected ~keeper_id:started.keeper_id m in
       let personal_keepers =
-        Personal_keepers_store.set_requested_conversation None m.personal_keepers
+        if reload then
+          Personal_keepers_store.set_requested_conversation None m.personal_keepers
+        else m.personal_keepers
       in
       let next =
         Model.with_toast ~now ~level:Model.Toast_success
@@ -411,16 +426,20 @@ let auth_keeper_conversation_start ~now ~keeper_id
              ~en:("Started new conversation: " ^ started.conversation_id))
           { m with personal_keepers }
       in
-      ( next
-      , [
-          Cmd.Http_get
-            {
-              epoch = m.epoch;
-              req =
-                Cmd.Get_auth_keeper_conversation
-                  { keeper_id = started.keeper_id; conversation_id = None };
-            };
-        ] )
+      let refresh_cmds =
+        if reload then
+          [
+            Cmd.Http_get
+              {
+                epoch = m.epoch;
+                req =
+                  Cmd.Get_auth_keeper_conversation
+                    { keeper_id = started.keeper_id; conversation_id = None };
+              };
+          ]
+        else []
+      in
+      (next, refresh_cmds)
   | Error (Msg.Http_error { status = 403; _ } as err) ->
       handle_ma_own_keeper_forbidden ~now
         ~source:(Health.Source_runtime "personal_keepers")
@@ -431,16 +450,22 @@ let auth_keeper_conversation_start ~now ~keeper_id
         ~toast:(Some (Model.Toast_error, Msg.http_error_summary err))
         err m
   | Error ((Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _) as err) ->
-      let next0 =
+      let should_reload_conv =
+        keeper_is_selected ~keeper_id m
+        &&
         match err with
-        | Msg.Decode_error _ ->
-            {
-              m with
-              personal_keepers =
-                Personal_keepers_store.set_requested_conversation None
-                  m.personal_keepers;
-            }
-        | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Http_error _ -> m
+        | Msg.Decode_error _ -> true
+        | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Http_error _ -> false
+      in
+      let next0 =
+        if should_reload_conv then
+          {
+            m with
+            personal_keepers =
+              Personal_keepers_store.set_requested_conversation None
+                m.personal_keepers;
+          }
+        else m
       in
       let next, cmds =
         Update_incident.record_http_incident ~now
@@ -452,18 +477,17 @@ let auth_keeper_conversation_start ~now ~keeper_id
           err next0
       in
       let refresh_cmds =
-        match err with
-        | Msg.Decode_error _ ->
-            [
-              Cmd.Http_get
-                {
-                  epoch = m.epoch;
-                  req =
-                    Cmd.Get_auth_keeper_conversation
-                      { keeper_id; conversation_id = None };
-                };
-            ]
-        | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Http_error _ -> []
+        if should_reload_conv then
+          [
+            Cmd.Http_get
+              {
+                epoch = m.epoch;
+                req =
+                  Cmd.Get_auth_keeper_conversation
+                    { keeper_id; conversation_id = None };
+              };
+          ]
+        else []
       in
       ( Model.with_toast ~now ~level:Model.Toast_error
           (Msg.http_error_summary err) next
@@ -481,6 +505,19 @@ let auth_keeper_turn ~now ~keeper_id ~message
         match ans.recording with
         | Wire_personal_keepers.Turn_recorded { conversation_id; continued } ->
             let mode = if continued then "continued" else "new" in
+            let reload_cmds =
+              if keeper_is_selected ~keeper_id m then
+                [
+                  Cmd.Http_get
+                    {
+                      epoch = m.epoch;
+                      req =
+                        Cmd.Get_auth_keeper_conversation
+                          { keeper_id; conversation_id = None };
+                    };
+                ]
+              else []
+            in
             ( Model.Toast_success
             , Say.make
                 ~ko:
@@ -488,15 +525,7 @@ let auth_keeper_turn ~now ~keeper_id ~message
                 ~en:
                   (Printf.sprintf "Turn answered (%s · %s · %s)" ans.model
                      conversation_id mode)
-            , [
-                Cmd.Http_get
-                  {
-                    epoch = m.epoch;
-                    req =
-                      Cmd.Get_auth_keeper_conversation
-                        { keeper_id; conversation_id = None };
-                  };
-              ] )
+            , reload_cmds )
         | Wire_personal_keepers.Turn_ephemeral ->
             ( Model.Toast_warning
             , Say.make
@@ -562,9 +591,7 @@ let auth_keeper_turn ~now ~keeper_id ~message
         else Chat_secrets.scrub_secrets_in_text (Msg.http_error_detail err)
       in
       let should_reload_conv =
-        Option.equal String.equal
-          (Personal_keepers_store.selected_keeper_id m.personal_keepers)
-          (Some keeper_id)
+        keeper_is_selected ~keeper_id m
         && (match err with
            | Msg.Decode_error _ | Msg.Transport _ -> true
            | Msg.Http_error { status; _ }
@@ -625,12 +652,18 @@ let auth_keeper_conversation_delete ~now ~keeper_id ~conversation_id
         Printf.sprintf "%s · %s" del.conversation_id
           (Say.resolve m.lang vendor_say)
       in
+      let reload = keeper_is_selected ~keeper_id m in
       let personal_keepers =
-        m.personal_keepers
-        |> Personal_keepers_store.disarm_delete
-        |> Personal_keepers_store.finish_delete_in_flight
-        |> Personal_keepers_store.set_delete_notice (Some notice)
-        |> Personal_keepers_store.set_requested_conversation None
+        let pk0 =
+          m.personal_keepers
+          |> Personal_keepers_store.disarm_delete
+          |> Personal_keepers_store.finish_delete_in_flight
+        in
+        if reload then
+          pk0
+          |> Personal_keepers_store.set_delete_notice (Some notice)
+          |> Personal_keepers_store.set_requested_conversation None
+        else pk0
       in
       let level =
         match del.vendor_copy with
@@ -648,16 +681,21 @@ let auth_keeper_conversation_delete ~now ~keeper_id ~conversation_id
             (Printf.sprintf "Conversation deleted (%s) · %s" del.conversation_id
                (Say.resolve Say.Lang_en vendor_say))
       in
+      let refresh_cmds =
+        if reload then
+          [
+            Cmd.Http_get
+              {
+                epoch = m.epoch;
+                req =
+                  Cmd.Get_auth_keeper_conversation
+                    { keeper_id; conversation_id = None };
+              };
+          ]
+        else []
+      in
       ( Model.with_toast ~now ~level toast { m with personal_keepers }
-      , [
-          Cmd.Http_get
-            {
-              epoch = m.epoch;
-              req =
-                Cmd.Get_auth_keeper_conversation
-                  { keeper_id; conversation_id = None };
-            };
-        ] )
+      , refresh_cmds )
   | Error (Msg.Http_error { status = 503; _ } as err) when api_error_code_is Wire_common.Conversation_not_deleted err ->
       let notice =
         Say.resolve m.lang
@@ -671,12 +709,18 @@ let auth_keeper_conversation_delete ~now ~keeper_id ~conversation_id
                   "Deletion failed (%s · 503 conversation_not_deleted) · press [d] to retry"
                   conversation_id))
       in
+      let reload = keeper_is_selected ~keeper_id m in
       let personal_keepers =
-        m.personal_keepers
-        |> Personal_keepers_store.disarm_delete
-        |> Personal_keepers_store.finish_delete_in_flight
-        |> Personal_keepers_store.set_delete_notice (Some notice)
-        |> Personal_keepers_store.set_requested_conversation None
+        let pk0 =
+          m.personal_keepers
+          |> Personal_keepers_store.disarm_delete
+          |> Personal_keepers_store.finish_delete_in_flight
+        in
+        if reload then
+          pk0
+          |> Personal_keepers_store.set_delete_notice (Some notice)
+          |> Personal_keepers_store.set_requested_conversation None
+        else pk0
       in
       let next, cmds =
         Update_incident.record_http_incident ~now
@@ -689,14 +733,18 @@ let auth_keeper_conversation_delete ~now ~keeper_id ~conversation_id
       in
       (* CRITICAL: reload WITHOUT conversation_id because a deletion-failed
          conversation returns 404 when queried directly by conversation_id. *)
-      let reload_cmd =
-        Cmd.Http_get
-          {
-            epoch = m.epoch;
-            req =
-              Cmd.Get_auth_keeper_conversation
-                { keeper_id; conversation_id = None };
-          }
+      let reload_cmds =
+        if reload then
+          [
+            Cmd.Http_get
+              {
+                epoch = m.epoch;
+                req =
+                  Cmd.Get_auth_keeper_conversation
+                    { keeper_id; conversation_id = None };
+              };
+          ]
+        else []
       in
       ( Model.with_toast ~now ~level:Model.Toast_warning
           (Say.make
@@ -709,7 +757,7 @@ let auth_keeper_conversation_delete ~now ~keeper_id ~conversation_id
                   "Conversation deletion failed (%s): reloading keeper conversations"
                   conversation_id))
           next
-      , cmds @ [ reload_cmd ] )
+      , cmds @ reload_cmds )
   | Error (Msg.Http_error { status = 403; _ } as err) ->
       let personal_keepers =
         m.personal_keepers
@@ -741,9 +789,7 @@ let auth_keeper_conversation_delete ~now ~keeper_id ~conversation_id
           err m1
   | Error ((Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _) as err) ->
       let should_reload_conv =
-        Option.equal String.equal
-          (Personal_keepers_store.selected_keeper_id m.personal_keepers)
-          (Some keeper_id)
+        keeper_is_selected ~keeper_id m
         && (match err with
            | Msg.Decode_error _ | Msg.Transport _ -> true
            | Msg.Workspace_mismatch _ | Msg.Http_error _ -> false)

@@ -825,6 +825,11 @@ let clear_work_reads (work : Work_store.t) =
 let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
   if Epoch.equal before.epoch after.epoch then after
   else
+    let after =
+      match Runtime_accounts_store.active_setup_login_id after.runtime with
+      | Some login_id -> Update_session.close_setup_login_input ~login_id after
+      | None -> after
+    in
     let close_dialog_of_old_process =
       (function
         (* An installation ID can name a different package after a new
@@ -907,6 +912,10 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
               (* The next server may hold another preset of that name. *)
               None);
       }
+      |> Runtime_accounts_store.detach_setup_login
+    in
+    let memory_acts_interrupted =
+      not (Knowledge_state.String_map.is_empty after.knowledge.pending_memory_acts)
     in
     let knowledge =
       let k0 =
@@ -919,19 +928,72 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
               _ }
         | None -> after.knowledge
       in
-      k0
+      let memory_reading =
+        match k0.memory_reading with
+        | Some
+            (Knowledge_state.Reading_ordinary_fact
+               ({ transcript = Knowledge_state.Turn_loading; _ } as row)) ->
+            let reason =
+              Say.resolve after.lang
+                (Say.make
+                   ~ko:"연결이 바뀌어 턴 원문을 받지 못했습니다."
+                   ~en:"Session changed before the turn transcript arrived.")
+            in
+            Some
+              (Knowledge_state.Reading_ordinary_fact
+                 { row with transcript = Knowledge_state.Turn_failed reason })
+        | Some
+            ( Knowledge_state.Reading_ordinary_fact
+                {
+                  transcript =
+                    Knowledge_state.Turn_absent | Turn_failed _ | Turn_read _;
+                  _;
+                }
+            | Knowledge_state.Reading_activity _
+            | Knowledge_state.Reading_source_fact _
+            | Knowledge_state.Reading_source_invalidation _
+            | Knowledge_state.Reading_diff_item _ )
+        | None ->
+            k0.memory_reading
+      in
+      {
+        k0 with
+        memory_reading;
+        pending_memory_acts = Knowledge_state.String_map.empty;
+      }
       |> Knowledge_documents_store.clear_pending_wiki_edit
       |> Knowledge_documents_store.clear_pending_artifact_revision
     in
+    let image_inspector =
+      Option.map
+        (fun (st : Model.image_inspector_state) ->
+          if Observed.is_loading st.fetched then
+            { st with fetched = Observed.unreported }
+          else st)
+        after.image_inspector
+    in
     let infra = Infra_store.forget_log_cursor after.infra in
     let code = infra.code in
-    let infra =
+    let code =
       if Observed.is_loading code.open_file then
-        { infra with
-          code = { code with open_file = Observed.unreported; pending_jump_line = None }
-        }
-      else infra
+        { code with open_file = Observed.unreported; pending_jump_line = None }
+      else code
     in
+    let code =
+      if
+        Option.is_some code.active_search_query
+        || Observed.is_loading code.search_result
+      then
+        {
+          code with
+          active_search_query = None;
+          search_result =
+            (if Observed.is_loading code.search_result then Observed.unreported
+             else code.search_result);
+        }
+      else code
+    in
+    let infra = if code == infra.code then infra else { infra with code } in
     let pk = after.personal_keepers in
     let outcome_unknown =
       Option.is_some pk.turn_in_flight || Option.is_some pk.delete_in_flight
@@ -959,6 +1021,7 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
         inline_modal;
         direct_attempt = Option.map Model.interrupt_direct after.direct_attempt;
         ask_modal;
+        image_inspector;
         config = Config_store.clear_in_flight after.config;
         knowledge;
         runtime;
@@ -983,6 +1046,11 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
          [ Say.make
              ~ko:"개인 Keeper 요청의 결과를 확인하지 못했습니다. 세션을 다시 확인한 뒤 대화를 확인하세요."
              ~en:"A Personal Keeper request has an unconfirmed outcome. Check the conversation after reconnecting." ]
+       else [])
+      @ (if memory_acts_interrupted then
+         [ Say.make
+             ~ko:"연결이 바뀌어 사서 기억 복구 요청의 결과를 확인하지 못했습니다."
+             ~en:"Session changed before a librarian recovery request was answered." ]
        else [])
       @
       if board_uploads_interrupted then
@@ -1376,7 +1444,30 @@ let reserve_first_reads ~now (m : Model.t) cmds =
          | Cmd.Get_repository_activity { repo_id } ->
              let infra = Infra_store.reserve_repo_activity ~read ~repo_id m.infra in
              if infra == m.infra then m else { m with infra }
+         | Cmd.Get_workspace_search { scope; query }
+           when Wire_infra.equal_workspace_scope scope m.infra.code.scope
+                && Option.equal String.equal m.infra.code.active_search_query
+                     (Some query) ->
+             let code =
+               {
+                 m.infra.code with
+                 search_result =
+                   Observed.supersede read
+                     (Observed.without_value m.infra.code.search_result);
+               }
+             in
+             { m with infra = { m.infra with code } }
          | _ -> m)
+     | Cmd.Fetch_inspector_image { epoch; url; _ } when Epoch.equal epoch m.epoch -> (
+         match m.image_inspector with
+         | Some st -> (
+             match Image_inspector_model.current_inspected_image st with
+             | Some img when String.equal img.media_path url ->
+                 let read = Cmd.read_of_inspector_image ~epoch ~now in
+                 let fetched = Observed.reserve read st.fetched in
+                 { m with image_inspector = Some { st with fetched } }
+             | Some _ | None -> m)
+         | None -> m)
      | _ -> m) [@warning "-4"]
   in
   List.fold_left reserve m cmds

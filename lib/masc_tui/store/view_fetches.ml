@@ -1810,6 +1810,40 @@ let attention_reads =
     Cmd.Get_planning;
   ]
 
+let image_inspector_cmds (m : Model.t) =
+  match m.nav.overlay with
+  | Some (Nav.System_gate Nav.Media_viewer) -> (
+      match m.image_inspector with
+      | Some st -> (
+          match st.fetched with
+          | Observed.Unreported -> (
+              match Image_inspector_model.current_inspected_image st with
+              | Some img ->
+                  [
+                    Cmd.Fetch_inspector_image
+                      { epoch = m.epoch; url = img.media_path; format_png = true };
+                  ]
+              | None -> [])
+          | Observed.Loading _
+          | Observed.Value _
+          | Observed.Absent
+          | Observed.Failed _ ->
+              [])
+      | None -> [])
+  | Some
+      ( Nav.System_gate
+          (Nav.Auth_gate | Nav.Server_offline | Nav.Micro_viewport)
+      | Nav.Palette
+      | Nav.Account
+      | Nav.Settings _
+      | Nav.Incidents
+      | Nav.Queue_context _
+      | Nav.Inline_action _
+      | Nav.Ask_answer
+      | Nav.Help )
+  | None ->
+      []
+
 let plan_view ~force ~also (m : Model.t) =
   let reqs =
     fetches_for_workspace ~force m
@@ -1913,7 +1947,7 @@ let plan_view ~force ~also (m : Model.t) =
         []
   in
   Rbac_policy.filter_cmds m.auth_session
-    (get_cmds @ mcp_schema_cmds @ skill_read_cmds)
+    (get_cmds @ mcp_schema_cmds @ skill_read_cmds @ image_inspector_cmds m)
 
 let fetches_for_current_view ?(force = false) m = plan_view ~force ~also:[] m
 
@@ -2130,11 +2164,14 @@ let bootstrap_fetches (m : Model.t) =
   let needs_turns =
     Option.is_some m.fleet.turns_scope_since && needs_fetch ~force:false m.fleet.turns
   in
-  dedup_reqs
-    (add_if needs_turns Cmd.Get_keeper_turns
-       (core_reqs @ view_reqs @ confirming_message_reads m.drafts.pending_txs))
-  |> List.map (fun req -> Cmd.Http_get { epoch = m.epoch; req })
-  |> Rbac_policy.filter_cmds m.auth_session
+  let get_cmds =
+    dedup_reqs
+      (add_if needs_turns Cmd.Get_keeper_turns
+         (core_reqs @ view_reqs @ confirming_message_reads m.drafts.pending_txs))
+    |> List.map (fun req -> Cmd.Http_get { epoch = m.epoch; req })
+  in
+  Rbac_policy.filter_cmds m.auth_session
+    (get_cmds @ image_inspector_cmds m)
 
 let keeper_lifecycle_refresh_fetches ?(refresh_context = false) ~name (m : Model.t) =
   let selected =

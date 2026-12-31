@@ -1826,6 +1826,162 @@ let test_keeper_turn_failure_streak () =
   check_streak "a reading left on a healthy keeper names nothing" None "recovered";
   check_streak "a keeper not in the roster names nothing" None "absent"
 
+let test_personal_keeper_replies_for_unselected_keeper_preserve_requested_conversation () =
+  let mk_pk keeper_id : Wire_personal_keepers.personal_keeper =
+    { keeper_id; engine_name = "pk-" ^ keeper_id; runtime_id = Some "rt-1" }
+  in
+  let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
+  let pk =
+    Personal_keepers_store.empty
+    |> Personal_keepers_store.apply_keepers ~observed_at:t0
+         [ mk_pk "keeper-A"; mk_pk "keeper-B" ]
+    |> Personal_keepers_store.select_keeper_by_id "keeper-B"
+    |> Personal_keepers_store.set_requested_conversation (Some "conv_old")
+  in
+  let m0 =
+    {
+      base with
+      nav = { base.nav with workspace = Nav.Keepers };
+      fleet = Fleet_roster.set_fleet_mode Nav.Fleet_personal base.fleet;
+      personal_keepers = pk;
+    }
+  in
+  let has_conv_get ~keeper_id cmds =
+    List.exists
+      (function
+        | Cmd.Http_get
+            { req = Cmd.Get_auth_keeper_conversation { keeper_id = k; _ }; _ } ->
+            String.equal k keeper_id
+        | _ -> false)
+      cmds
+  in
+  let err_503_not_deleted =
+    Msg.Http_error
+      {
+        status = 503;
+        body = "";
+        api_error =
+          Some
+            {
+              code = Wire_common.Conversation_not_deleted;
+              message = "retry delete";
+              field = None;
+              expected_instance = None;
+              observed_instance = None;
+              observed_workspace_sha256 = None;
+            };
+      }
+  in
+  let keeper_a_replies : (string * Msg.http_reply) list =
+    [
+      ( "assign Ok"
+      , Msg.Reply_auth_keeper_assign
+          {
+            keeper_id = "keeper-A";
+            runtime_id = "rt-2";
+            result =
+              Ok
+                {
+                  keeper_id = "keeper-A";
+                  runtime_id = "rt-2";
+                  record = Wire_personal_keepers.Record_assigned;
+                };
+          } );
+      ( "conversation_start Ok"
+      , Msg.Reply_auth_keeper_conversation_start
+          {
+            keeper_id = "keeper-A";
+            result =
+              Ok { keeper_id = "keeper-A"; conversation_id = "conv-a-new" };
+          } );
+      ( "conversation_start Decode_error"
+      , Msg.Reply_auth_keeper_conversation_start
+          {
+            keeper_id = "keeper-A";
+            result = Error (Msg.Decode_error "malformed json");
+          } );
+      ( "turn Ok Turn_recorded"
+      , Msg.Reply_auth_keeper_turn
+          {
+            keeper_id = "keeper-A";
+            message = "hello";
+            result =
+              Ok
+                {
+                  keeper_id = "keeper-A";
+                  runtime_id = "rt-1";
+                  model = "m";
+                  text = "world";
+                  recording =
+                    Wire_personal_keepers.Turn_recorded
+                      { conversation_id = "conv-a-1"; continued = true };
+                };
+          } );
+      ( "conversation_delete Ok"
+      , Msg.Reply_auth_keeper_conversation_delete
+          {
+            keeper_id = "keeper-A";
+            conversation_id = "conv-a-1";
+            result =
+              Ok
+                {
+                  conversation_id = "conv-a-1";
+                  vendor_copy = Wire_personal_keepers.Vendor_copy_removed;
+                };
+          } );
+      ( "conversation_delete 503 conversation_not_deleted"
+      , Msg.Reply_auth_keeper_conversation_delete
+          {
+            keeper_id = "keeper-A";
+            conversation_id = "conv-a-1";
+            result = Error err_503_not_deleted;
+          } );
+    ]
+  in
+  List.iter
+    (fun (label, reply) ->
+      let m_after, cmds =
+        Update.step ~now:t1 m0 (Msg.Http_reply { epoch = m0.epoch; reply })
+      in
+      Alcotest.(check (option string))
+        (label ^ ": preserves keeper-B requested_conversation_id")
+        (Some "conv_old") m_after.personal_keepers.requested_conversation_id;
+      Alcotest.(check bool)
+        (label ^ ": emits no Get_auth_keeper_conversation for unselected keeper-A")
+        false (has_conv_get ~keeper_id:"keeper-A" cmds))
+    keeper_a_replies;
+  (* Positive check: when keeper-A IS selected, its reply still resets
+     requested_conversation_id and reloads keeper-A's conversation. *)
+  let m_sel_a =
+    {
+      m0 with
+      personal_keepers =
+        m0.personal_keepers
+        |> Personal_keepers_store.select_keeper_by_id "keeper-A"
+        |> Personal_keepers_store.set_requested_conversation (Some "conv_a_old");
+    }
+  in
+  let m_sel_a_after, cmds_sel_a =
+    Update.step ~now:t1 m_sel_a
+      (Msg.Http_reply
+         {
+           epoch = m_sel_a.epoch;
+           reply =
+             Msg.Reply_auth_keeper_conversation_start
+               {
+                 keeper_id = "keeper-A";
+                 result =
+                   Ok { keeper_id = "keeper-A"; conversation_id = "conv-a-new" };
+               };
+         })
+  in
+  Alcotest.(check (option string))
+    "selected keeper-A start clears requested_conversation_id" None
+    m_sel_a_after.personal_keepers.requested_conversation_id;
+  Alcotest.(check bool)
+    "selected keeper-A start reloads keeper-A conversation" true
+    (has_conv_get ~keeper_id:"keeper-A" cmds_sel_a)
+
 let suites =
   [ ( "keeper_failing_since"
     , [ Alcotest.test_case "failing_since only while the keeper is unhealthy" `Quick
@@ -1859,5 +2015,8 @@ let suites =
             test_keepers_views_request_active_schedules
       ; Alcotest.test_case "a Keeper's work tab reads the Board" `Quick
             test_work_tab_reads_the_board
+      ; Alcotest.test_case "unselected personal keeper replies preserve selected requested_conversation_id"
+            `Quick
+            test_personal_keeper_replies_for_unselected_keeper_preserve_requested_conversation
       ] )
   ]

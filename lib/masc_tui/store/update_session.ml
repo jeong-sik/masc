@@ -2,15 +2,21 @@ open Masc_tui_core
 
 let close_setup_login_input ~login_id (m : Model.t) =
   let form = Nav.Setup_login_input_form { login_id } in
-  match m.inline_modal with
-  | Some modal when Nav.equal_inline_action_kind modal.kind form ->
-      let nav =
-        if Option.equal Nav.equal_overlay m.nav.overlay (Some (Nav.Inline_action form))
-        then { m.nav with overlay = m.nav.return_overlay; return_overlay = None }
-        else m.nav
-      in
-      { m with nav; inline_modal = None }
-  | Some _ | None -> m
+  let target = Some (Nav.Inline_action form) in
+  let nav =
+    if Option.equal Nav.equal_overlay m.nav.overlay target then
+      { m.nav with overlay = m.nav.return_overlay; return_overlay = None }
+    else if Option.equal Nav.equal_overlay m.nav.return_overlay target then
+      { m.nav with return_overlay = None }
+    else m.nav
+  in
+  let inline_modal =
+    match m.inline_modal with
+    | Some modal when Nav.equal_inline_action_kind modal.kind form -> None
+    | (Some _ | None) as modal -> modal
+  in
+  if nav == m.nav && inline_modal == m.inline_modal then m
+  else { m with nav; inline_modal }
 
 let auth_recheck_cooldown_s = 5.0
 

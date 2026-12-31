@@ -43,6 +43,5 @@ let search_code (form : Form.t) =
       "Query must be between 2 and 200 bytes"
   in
   read_into_right_panel form
-    (Infra_store.set_code_right_mode Infra_store.Code_search_results
-       form.m.infra)
+    (Infra_store.begin_workspace_search ~query form.m.infra)
     (Cmd.Get_workspace_search { scope = form.m.infra.code.scope; query })

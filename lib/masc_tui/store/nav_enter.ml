@@ -778,11 +778,18 @@ let dive_selected (m : Model.t) =
             { epoch = m.epoch; req = Cmd.Get_workspace_file { scope; path } };
         ] )
   | Enter_code_jump_match { scope; path; line } ->
+      let search_result =
+        if Observed.is_loading m.infra.code.search_result then
+          Observed.unreported
+        else m.infra.code.search_result
+      in
       let code =
         {
           m.infra.code with
           active_file_path = Some path;
           right_mode = Infra_store.Code_file;
+          active_search_query = None;
+          search_result;
           file_scroll_offset = max 0 (line - 1);
           file_cursor_line = max 0 (line - 1);
           pending_jump_line = Some (path, line);

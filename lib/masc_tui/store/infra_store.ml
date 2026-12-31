@@ -85,6 +85,7 @@ type code_state = {
   search_result :
     (Wire_infra.workspace_scope * Wire_infra.workspace_search_result) Observed.t;
   search_selected_index : int;
+  active_search_query : string option;
   lsp_asked : Wire_infra.lsp_ask option;
   lsp_answer : Wire_infra.lsp_answer Observed.t;
   lsp_selected_index : int;
@@ -124,6 +125,7 @@ let empty_code_state =
     files_catalog = Observed.unreported;
     search_result = Observed.absent;
     search_selected_index = 0;
+    active_search_query = None;
     lsp_asked = None;
     lsp_answer = Observed.absent;
     lsp_selected_index = 0;
@@ -1922,8 +1924,30 @@ let lsp_hover_lines t =
       []
 
 let set_code_right_mode right_mode t =
+  let leaving_search =
+    not (equal_code_right_mode right_mode Code_search_results)
+  in
+  let active_search_query =
+    if leaving_search then None else t.code.active_search_query
+  in
+  let search_result =
+    if leaving_search && Observed.is_loading t.code.search_result then
+      Observed.unreported
+    else t.code.search_result
+  in
   keep_a_review_selection
-    { t with code = { t.code with right_mode; git_scroll_offset = 0; name_picker = None } }
+    {
+      t with
+      code =
+        {
+          t.code with
+          right_mode;
+          active_search_query;
+          search_result;
+          git_scroll_offset = 0;
+          name_picker = None;
+        };
+    }
 
 let cycle_code_git_mode t =
   let next =
@@ -1972,14 +1996,35 @@ let apply_workspace_files ~observed_at ~scope catalog t =
         };
     }
 
-let apply_workspace_search ~observed_at ~scope result t =
-  if not (Wire_infra.equal_workspace_scope scope t.code.scope) then t
+let begin_workspace_search ~query t =
+  {
+    t with
+    code =
+      {
+        t.code with
+        active_search_query = Some query;
+        right_mode = Code_search_results;
+        search_selected_index = 0;
+        git_scroll_offset = 0;
+        name_picker = None;
+      };
+  }
+
+let apply_workspace_search ~observed_at ~scope
+    (result : Wire_infra.workspace_search_result) t =
+  if
+    (not (Wire_infra.equal_workspace_scope scope t.code.scope))
+    || not
+         (Option.equal String.equal t.code.active_search_query
+            (Some result.query))
+  then t
   else
     {
       t with
       code =
         {
           t.code with
+          active_search_query = None;
           search_result =
             Observed.settle
               (Observed.answer ~observed_at (scope, result))
@@ -2267,10 +2312,16 @@ let apply_git_worktrees ~observed_at ~scope wts t =
    for this question, and no earlier one, fills it. *)
 let ask_lsp request t =
   let generation = t.lsp_generation + 1 in
+  let search_result =
+    if Observed.is_loading t.code.search_result then Observed.unreported
+    else t.code.search_result
+  in
   let code =
     {
       t.code with
       right_mode = Code_lsp_results;
+      active_search_query = None;
+      search_result;
       lsp_asked = Some request;
       lsp_answer = Observed.unreported;
       lsp_selected_index = 0;

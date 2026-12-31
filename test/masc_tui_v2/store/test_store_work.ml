@@ -1514,5 +1514,126 @@ let suites =
                     (Pane_layout.focusable_pane_count m)
                     (List.length (Pane_layout.pane_rects m)))
                 zoomed_views)
+      ; Alcotest.test_case
+            "verification_evidence ignores stale replies after closing inspector"
+            `Quick
+            (fun () ->
+              let mk_verif request_id task_id : Wire_verification.verification_request =
+                {
+                  request_id;
+                  task_id;
+                  task_title = "Verify " ^ task_id;
+                  submitted_by = "alpha";
+                  created_at_unix = None;
+                  completion_contract = [];
+                  required_artifacts = [];
+                  submitted_evidence = Wire_verification.Submitted [];
+                  evidence_projection_error = None;
+                  review_observation = None;
+                }
+              in
+              let mk_bundle task_id verification_id :
+                  Wire_verification.verification_evidence_bundle =
+                {
+                  task_id;
+                  verification_id;
+                  producer = Some "alpha";
+                  authority_kind = "verifier";
+                  authority_actor = "judge";
+                  available = true;
+                  unavailable_reason = None;
+                  items = [];
+                }
+              in
+              let base =
+                Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ()
+              in
+              let m0 =
+                {
+                  base with
+                  work =
+                    Work_store.apply_verifications ~observed_at:t0
+                      [ mk_verif "verif-A" "task-A"; mk_verif "verif-B" "task-B" ]
+                      base.work;
+                }
+              in
+              let m_a, cmds_a =
+                Nav_open.open_inspector m0 (Nav.Verification_inspector "verif-A")
+              in
+              Alcotest.(check bool) "opening verif-A requests evidence for verif-A" true
+                (List.exists
+                   (function
+                     | Cmd.Http_get
+                         {
+                           req =
+                             Cmd.Get_verification_evidence
+                               { verification_id = "verif-A"; _ };
+                           _;
+                         } ->
+                         true
+                     | _ -> false)
+                   cmds_a);
+              let m_b, _ =
+                Nav_open.open_inspector m_a (Nav.Verification_inspector "verif-B")
+              in
+              let bundle_b = mk_bundle "task-B" "verif-B" in
+              let m_b_loaded, _ =
+                Update.step ~now:t1 m_b
+                  (Msg.Http_reply
+                     {
+                       epoch = m_b.epoch;
+                       reply =
+                         Msg.Reply_verification_evidence
+                           { verification_id = "verif-B"; result = Ok bundle_b };
+                     })
+              in
+              let stored_vid (m : Model.t) =
+                Option.map fst (Observed.to_option m.work.verification_evidence)
+              in
+              Alcotest.(check (option string)) "in-inspector verif-B loads normally"
+                (Some "verif-B") (stored_vid m_b_loaded);
+              Alcotest.(check bool) "verif-B load keeps auth_denied false" false
+                m_b_loaded.work.verification_evidence_auth_denied;
+              let m_closed, _ =
+                Update.step ~now:t1 m_b_loaded
+                  (Msg.Key_event (key Keymap.Input.Escape))
+              in
+              Alcotest.(check bool) "Esc closes verification inspector" true
+                (Option.is_none (Model.active_inspector m_closed));
+              let m_after_stale_ok, _ =
+                Update.step ~now:t2 m_closed
+                  (Msg.Http_reply
+                     {
+                       epoch = m_closed.epoch;
+                       reply =
+                         Msg.Reply_verification_evidence
+                           {
+                             verification_id = "verif-A";
+                             result = Ok (mk_bundle "task-A" "verif-A");
+                           };
+                     })
+              in
+              Alcotest.(check (option string))
+                "stale verif-A Ok does not overwrite verif-B when inspector is closed"
+                (Some "verif-B") (stored_vid m_after_stale_ok);
+              let err_403 =
+                Msg.Http_error { status = 403; body = "forbidden"; api_error = None }
+              in
+              let m_after_stale_403, _ =
+                Update.step ~now:t2 m_closed
+                  (Msg.Http_reply
+                     {
+                       epoch = m_closed.epoch;
+                       reply =
+                         Msg.Reply_verification_evidence
+                           { verification_id = "verif-A"; result = Error err_403 };
+                     })
+              in
+              Alcotest.(check (option string))
+                "stale verif-A 403 does not overwrite verif-B when inspector is closed"
+                (Some "verif-B") (stored_vid m_after_stale_403);
+              Alcotest.(check bool)
+                "stale verif-A 403 keeps verification_evidence_auth_denied false"
+                false m_after_stale_403.work.verification_evidence_auth_denied)
       ] )
   ]

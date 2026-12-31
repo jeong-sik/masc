@@ -448,7 +448,8 @@ let test_code_error_scope_and_path_guards () =
         base.infra
         |> Infra_store.set_tab Nav.Infra_code
         |> Infra_store.set_code_scope scope_b
-        |> Infra_store.set_code_active_file (Some path_b);
+        |> Infra_store.set_code_active_file (Some path_b)
+        |> Infra_store.begin_workspace_search ~query:"needle";
     }
   in
   let deliver reply m =
@@ -461,6 +462,7 @@ let test_code_error_scope_and_path_guards () =
       Msg.Reply_workspace_search
         {
           scope = scope_b;
+          query = "needle";
           result = Ok { root = "beta"; query = "needle"; matches = []; truncated = false };
         };
       Msg.Reply_git_branches
@@ -565,7 +567,7 @@ let test_code_error_scope_and_path_guards () =
       ( "workspace_files scope A"
       , Msg.Reply_workspace_files { scope = scope_a; result = Error err_500 } );
       ( "workspace_search scope A"
-      , Msg.Reply_workspace_search { scope = scope_a; result = Error err_500 } );
+      , Msg.Reply_workspace_search { scope = scope_a; query = "needle"; result = Error err_500 } );
       ( "git_branches scope A"
       , Msg.Reply_git_branches { scope = scope_a; result = Error err_500 } );
       ( "git_worktrees scope A"

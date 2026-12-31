@@ -1029,6 +1029,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
      <= Infra_store.max_activity);
   let inf_code_full =
     inf_code
+    |> Infra_store.begin_workspace_search ~query:"demo"
     |> Infra_store.apply_workspace_search ~observed_at:t0 ~scope:Wire_infra.Ws_project
          { root = "."; query = "demo"; truncated = false; matches = [] }
     |> Infra_store.apply_git_blame ~observed_at:t0 ~scope:Wire_infra.Ws_project
@@ -1184,6 +1185,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
       infra =
         Infra_store.empty
         |> Infra_store.set_tab Nav.Infra_code
+        |> Infra_store.begin_workspace_search ~query:"target"
         |> Infra_store.apply_workspace_search ~observed_at:t0
              ~scope:Wire_infra.Ws_project
              {
@@ -1281,7 +1283,11 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
     { root = "."; query = "foo"; truncated = false; matches = [] }
   in
   let m_on_work =
-    { base with nav = { base.nav with workspace = Nav.Work; pane_index = 0 } }
+    {
+      base with
+      nav = { base.nav with workspace = Nav.Work; pane_index = 0 };
+      infra = base.infra |> Infra_store.begin_workspace_search ~query:"foo";
+    }
   in
   let m_work_after_srch, _ =
     Update.step ~now:t0 m_on_work
@@ -1290,7 +1296,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
            epoch = m_on_work.epoch;
            reply =
              Msg.Reply_workspace_search
-               { scope = Wire_infra.Ws_project; result = Ok search_res };
+               { scope = Wire_infra.Ws_project; query = "foo"; result = Ok search_res };
          })
   in
   Alcotest.(check int) "Reply_workspace_search does not hijack pane_index on Work" 0
@@ -1299,7 +1305,10 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
     {
       base with
       nav = { base.nav with workspace = Nav.Infra; pane_index = 0 };
-      infra = Infra_store.empty |> Infra_store.set_tab Nav.Infra_code;
+      infra =
+        Infra_store.empty
+        |> Infra_store.set_tab Nav.Infra_code
+        |> Infra_store.begin_workspace_search ~query:"foo";
     }
   in
   let m_code_stale_scope, _ =
@@ -1309,7 +1318,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
            epoch = m_code_p0.epoch;
            reply =
              Msg.Reply_workspace_search
-               { scope = Wire_infra.Ws_repo "other"; result = Ok search_res };
+               { scope = Wire_infra.Ws_repo "other"; query = "foo"; result = Ok search_res };
          })
   in
   Alcotest.(check int) "Reply_workspace_search stale scope does not hijack pane_index" 0
@@ -1321,7 +1330,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
            epoch = m_code_p0.epoch;
            reply =
              Msg.Reply_workspace_search
-               { scope = Wire_infra.Ws_project; result = Ok search_res };
+               { scope = Wire_infra.Ws_project; query = "foo"; result = Ok search_res };
          })
   in
   Alcotest.(check int) "Reply_workspace_search matching Infra_code focuses pane_index=1" 1

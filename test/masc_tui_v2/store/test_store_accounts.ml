@@ -1572,6 +1572,140 @@ let test_account_standing_wire () =
   Alcotest.(check bool) "an account without standing is refused" true
     (Result.is_error (decode []))
 
+let test_setup_login_epoch_advance_clears_pending_and_allows_cancel () =
+  let t0 = Clock.Mono.of_ns 10_000_000_000L in
+  let t1 = Clock.Mono.after_s t0 1.0 in
+  let t2 = Clock.Mono.after_s t0 2.0 in
+  let t3 = Clock.Mono.after_s t2 5.0 in
+  let admin_whoami : Wire_common.auth_whoami =
+    match Rbac.admin_session with
+    | Rbac.Signed_in { principal; role; binding; _ } ->
+        { principal; role; binding }
+    | Rbac.Probing_health | Rbac.Probing_identity _
+    | Rbac.Signed_out _ | Rbac.Auth_unavailable _ ->
+        Alcotest.fail "admin_session must be Signed_in"
+  in
+  let complete_handshake ~now (m : Model.t) =
+    let m1, _ =
+      Update.step ~now m
+        (Msg.Server_health_result
+           { epoch = m.epoch; result = Ok (sample_health ()) })
+    in
+    Update.step ~now m1
+      (Msg.Http_reply
+         { epoch = m1.epoch; reply = Msg.Reply_auth_whoami (Ok admin_whoami) })
+  in
+  let has_cancel ~epoch ~login_id cmds =
+    List.exists
+      (function
+        | Cmd.Http_post
+            { epoch = cmd_epoch; req = Cmd.Post_setup_login_cancel { login_id = lid } } ->
+            Epoch.equal cmd_epoch epoch && String.equal lid login_id
+        | _ -> false)
+      cmds
+  in
+  let m0 =
+    Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ()
+    |> complete_handshake ~now:t0 |> fst
+  in
+  let m_account, _ = Update.step ~now:t0 m0 (Msg.Key_event (char_key "@")) in
+  let attempt, runtime =
+    Runtime_accounts_store.begin_setup_login m_account.runtime
+  in
+  let receipt : Wire_setup_login.setup_login_receipt =
+    {
+      login_id = "login-e1";
+      integration_id = "codex_cli";
+      status = "pending";
+      account = None;
+      account_ref = None;
+      authentication = None;
+    }
+  in
+  let m_started, _ =
+    Update.step ~now:t0 { m_account with runtime }
+      (Msg.Http_reply
+         {
+           epoch = m_account.epoch;
+           reply =
+             Msg.Reply_setup_login_receipt
+               { origin = Msg.Login_stream { attempt }; result = Ok receipt };
+         })
+  in
+  (* Flow 1: open Setup_login_input_form with pending input + cancelling flag,
+     advance epoch E1 -> E2 via handshake as the same Admin. *)
+  let m_form, _ = Update.step ~now:t0 m_started (Msg.Key_event (char_key "e")) in
+  let m_submitted, _ =
+    Update.step ~now:t0 m_form (Msg.Key_event (key Keymap.Input.Enter))
+  in
+  Alcotest.(check bool) "E1 input submission marks pending_input" true
+    (Option.is_some m_submitted.runtime.setup_login_pending_input);
+  Alcotest.(check bool) "E1 Setup_login_input_form stays open while awaiting ack" true
+    (Option.is_some m_submitted.inline_modal);
+  let m_e1_stuck =
+    {
+      m_submitted with
+      runtime =
+        {
+          m_submitted.runtime with
+          setup_login_input_ready = true;
+          setup_login_cancelling = true;
+        };
+    }
+  in
+  let e1 = m_e1_stuck.epoch in
+  let m_e2_probe, _ =
+    Update.step ~now:t1 m_e1_stuck (Msg.Server_start_result (Ok ()))
+  in
+  let m_e2, _ = complete_handshake ~now:t2 m_e2_probe in
+  Alcotest.(check bool) "epoch advanced E1 -> E2" false
+    (Epoch.equal e1 m_e2.epoch);
+  Alcotest.(check bool) "Setup_login_input_form modal closed on epoch advance" true
+    (Option.is_none m_e2.inline_modal);
+  Alcotest.(check bool) "Account overlay restored after Setup_login_input_form closes" true
+    (Option.equal Nav.equal_overlay m_e2.nav.overlay (Some Nav.Account));
+  Alcotest.(check bool) "setup_login_stream_lost marked true on epoch advance" true
+    m_e2.runtime.setup_login_stream_lost;
+  Alcotest.(check bool) "setup_login_input_ready cleared on epoch advance" false
+    m_e2.runtime.setup_login_input_ready;
+  Alcotest.(check (option int)) "setup_login_pending_input cleared on epoch advance"
+    None m_e2.runtime.setup_login_pending_input;
+  Alcotest.(check bool) "setup_login_cancelling cleared on epoch advance" false
+    m_e2.runtime.setup_login_cancelling;
+  let m_after_x, cmds_x = Update.step ~now:t3 m_e2 (Msg.Key_event (char_key "x")) in
+  Alcotest.(check bool) "[x] dispatches fresh E2 cancel command after epoch advance" true
+    (has_cancel ~epoch:m_e2.epoch ~login_id:"login-e1" cmds_x);
+  Alcotest.(check bool) "[x] re-arms setup_login_cancelling for the new E2 request" true
+    m_after_x.runtime.setup_login_cancelling;
+
+  (* Flow 2: pressing [x] then [r] on Account overlay advances epoch and clears
+     cancelling deadlock once the same Admin reconnects. *)
+  let m_e1_cancelling, cmds_cancel_e1 =
+    Update.step ~now:t0 m_started (Msg.Key_event (char_key "x"))
+  in
+  Alcotest.(check bool) "E1 [x] dispatches cancel in E1" true
+    (has_cancel ~epoch:m_started.epoch ~login_id:"login-e1" cmds_cancel_e1);
+  Alcotest.(check bool) "E1 [x] sets setup_login_cancelling" true
+    m_e1_cancelling.runtime.setup_login_cancelling;
+  let m_r_probe, _ =
+    Update.step ~now:t1 m_e1_cancelling (Msg.Key_event (char_key "r"))
+  in
+  let m_r_e2, _ = complete_handshake ~now:t2 m_r_probe in
+  Alcotest.(check bool) "[r] on Account overlay advances epoch" false
+    (Epoch.equal m_started.epoch m_r_e2.epoch);
+  Alcotest.(check bool) "[r] marks login stream lost" true
+    m_r_e2.runtime.setup_login_stream_lost;
+  Alcotest.(check bool) "[r] clears stale setup_login_cancelling" false
+    m_r_e2.runtime.setup_login_cancelling;
+  let m_after_e, _ = Update.step ~now:t3 m_r_e2 (Msg.Key_event (char_key "e")) in
+  Alcotest.(check bool) "[e] refuses to open input form on disconnected stream" true
+    (Option.is_none m_after_e.inline_modal);
+  let _, cmds_cancel_e2 =
+    Update.step ~now:t3 m_r_e2 (Msg.Key_event (char_key "x"))
+  in
+  Alcotest.(check bool) "[x] after [r] dispatches fresh E2 cancel command" true
+    (has_cancel ~epoch:m_r_e2.epoch ~login_id:"login-e1" cmds_cancel_e2)
+
 let suites =
   [ ( "runtime_usability"
     , [ Alcotest.test_case "usability partition, credential state & currency totals"
@@ -1595,6 +1729,8 @@ let suites =
             `Quick test_oauth_auto_open_input_and_event_reads
       ; Alcotest.test_case "attempt ownership, terminal receipts and bounded retry"
             `Quick test_oauth_read_lifecycle
+      ; Alcotest.test_case "epoch advance detaches active setup login and clears pending input/cancel"
+            `Quick test_setup_login_epoch_advance_clears_pending_and_allows_cancel
       ] )
   ; ( "runtime_setup"
     , [ Alcotest.test_case "Memory OS internals fetch + Runtime assignment/key/login setup cmds"

@@ -5,7 +5,7 @@ import type { Element } from '../nodes.ts'
 import type { SheetEdit } from '../protocol.ts'
 import { attributeOf, isElement, isPlain, nodesOf } from '../tree.ts'
 import type { Said } from './said.ts'
-import { BY_HAND, withSaid } from './sheet.ts'
+import { BY_HAND, withCopied, withoutGone, withSaid } from './sheet.ts'
 
 export interface Piece { readonly from: number; readonly to: number; readonly text: string }
 /** A text while it is being changed: the sheet, or a part by its name. */
@@ -16,24 +16,40 @@ const HOLE = `{${BY_HAND}}`
 const wordsIn = (node: Tree.Element): string[] => (attributeOf(node, BY_HAND) ?? '').split(/\s+/).filter(Boolean)
 const nodeOf = ({ tree }: Text, { from }: Element): Tree.Element | undefined => [...nodesOf(tree)].find((n): n is Tree.Element => isElement(n) && n.sourceCodeLocation?.startOffset === from)
 
-/** Writes a word into the attribute of an element, if it is not there. */
-function hooked(text: Text, e: Element, word: string): Piece[] {
-  const node = nodeOf(text, e)!, words = wordsIn(node), at = node.sourceCodeLocation?.attrs?.[BY_HAND]
-  if (words.includes(word)) return []
-  const said = `${BY_HAND}="${[...words, word].sort((a, b) => Number(a === HOLE) - Number(b === HOLE)).join(' ')}"`, after = e.from + '<'.length + e.tag.length
+/** What names rules on an element. The hole there hands on the names of a place. */
+const namesOn = (node: Tree.Element): string[] => wordsIn(node).filter(word => word !== HOLE)
+
+/** Writes into the attribute of an element which name its rules have, or that it hands on those of a place. What is not said of the two stays. */
+function hooked(text: Text, e: Element, { name, hands }: { readonly name: string; readonly hands?: undefined } | { readonly name?: undefined; readonly hands: true }): Piece[] {
+  const node = nodeOf(text, e)!, before = wordsIn(node), words = [...(name === undefined ? namesOn(node) : [name]), ...(hands || before.includes(HOLE) ? [HOLE] : [])].join(' ')
+  if (words === before.join(' ')) return []
+  const at = node.sourceCodeLocation?.attrs?.[BY_HAND], said = `${BY_HAND}="${words}"`, after = e.from + '<'.length + e.tag.length
   return [at ? { from: at.startOffset, to: at.endOffset, text: said } : { from: after, to: after, text: ` ${said}` }]
 }
 
 /** The outermost elements that a part draws itself. A slot draws what is given to it. */
 const rootsOf = ({ left }: Text): readonly Element[] => left.filter(e => e.holder === undefined && e.tag !== 'slot')
 
-const namesIn = ({ tree }: Text): string[] => [...nodesOf(tree)].flatMap(n => (isElement(n) ? wordsIn(n) : []))
+const namesIn = ({ tree }: Text): string[] => [...nodesOf(tree)].flatMap(n => (isElement(n) ? namesOn(n) : []))
 
-/** The name of the rules that an element has in the sheet of its text, or a new one. */
-function nameOf(text: Text, e: Element): string {
-  const before = text.part === undefined ? '' : `${text.part}-`, own = (word: string) => (word.startsWith(before) && /^\d+$/.test(word.slice(before.length)) ? Number(word.slice(before.length)) : undefined)
-  const mine = wordsIn(nodeOf(text, e)!).find(word => own(word) !== undefined)
-  return mine ?? `${before}${1 + Math.max(0, ...namesIn(text).map(word => own(word) ?? 0))}`
+/** Elements that one rule speaks for. Under its new name it says as well what was said under those that they `had`. */
+interface Group { readonly those: readonly Element[]; readonly name: string; readonly had: readonly string[] }
+
+/**
+ * Only those that a rule speaks for have its name. A copy of an element brings
+ * the name along, though, and so does what is carried into another text: there
+ * these get a name of their own. `worn` has the names of all texts, each as
+ * often as an element has it.
+ */
+function groupsOf(text: Text, those: readonly Element[], worn: readonly string[]): Group[] {
+  const before = text.part === undefined ? '' : `${text.part}-`, numberOf = (name: string) => (name.startsWith(before) && /^\d+$/.test(name.slice(before.length)) ? Number(name.slice(before.length)) : undefined)
+  let last = Math.max(0, ...worn.map(name => numberOf(name) ?? 0))
+  return [...Map.groupBy(those, e => namesOn(nodeOf(text, e)!).join(' '))].map(([names, those]) => {
+    const had = names.split(' ').filter(Boolean), [name] = had
+    if (name !== undefined && had.length === 1 && numberOf(name) !== undefined && worn.filter(one => one === name).length === those.length) return { those, name, had: [] }
+    last += 1
+    return { those, name: `${before}${last}`, had }
+  })
 }
 
 /**
@@ -50,11 +66,18 @@ function topOf({ source, tree, part, left }: Text): number {
 }
 
 /** The rules by hand of a text are in one sheet. */
+function sheetOf({ source, tree }: Text): Piece | undefined {
+  const at = [...nodesOf(tree)].find((n): n is Tree.Element => isPlain(n) && n.tagName === 'style' && attributeOf(n, BY_HAND) !== undefined)?.sourceCodeLocation
+  if (!at?.startTag) return undefined
+  const from = at.startTag.endOffset, to = at.endTag?.startOffset ?? at.endOffset
+  return { from, to, text: source.slice(from, to) }
+}
+
 function ruled(text: Text, change: (css: string) => string): Piece {
-  const { source, tree } = text, at = [...nodesOf(tree)].find((n): n is Tree.Element => isPlain(n) && n.tagName === 'style' && attributeOf(n, BY_HAND) !== undefined)?.sourceCodeLocation
-  if (at?.startTag) { const from = at.startTag.endOffset, to = at.endTag?.startOffset ?? at.endOffset; return { from, to, text: change(source.slice(from, to)) } }
+  const sheet = sheetOf(text)
+  if (sheet) return { ...sheet, text: change(sheet.text) }
   // On a line of its own where nothing else stands before it. Beside a word the end of a line would be a space.
-  const from = topOf(text), indent = /(?:^|\n)([ \t]*)$/.exec(source.slice(0, from))?.[1]
+  const from = topOf(text), indent = /(?:^|\n)([ \t]*)$/.exec(text.source.slice(0, from))?.[1]
   return { from, to: from, text: `<style ${BY_HAND}>${change('')}</style>${indent === undefined ? '' : `\n${indent}`}` }
 }
 
@@ -68,18 +91,22 @@ export function given(texts: ReadonlyMap<string, Text>, name: string, e: Element
   const pieces = new Map<string, Piece[]>(), add = (name: string, all: readonly Piece[]) => { pieces.set(name, [...pieces.get(name) ?? [], ...all]) }
   const asked = every ? e.tag : name, text = texts.get(asked)!, those = every ? rootsOf(text) : [e]
   if (!those.length) return { why: `the part ${e.tag} draws no element of its own around what is given to it` }
-  // One rule speaks for all the outermost elements of a part.
-  const word = nameOf(text, those[0]!)
-  add(asked, those.flatMap(one => hooked(text, one, word)))
-  // What stands for a part has a say over what the part gives itself everywhere.
-  add(asked, [ruled(text, css => withSaid(css, `[${BY_HAND}~="${word}"]${texts.has(those[0]!.tag) ? `[${BY_HAND}]` : ''}`, said, only, width, namesIn(text)))])
+  const others = [...texts.values()].filter(one => one !== text), worn = [...others, text].flatMap(namesIn), groups = groupsOf(text, those, worn)
+  for (const { those, name } of groups) add(asked, those.flatMap(one => hooked(text, one, { name })))
+  // What was carried here can have its rules in the text that it came from. What this text says itself counts last.
+  const sheets = [...others, text].map(one => sheetOf(one)?.text ?? '').join('\n')
+  add(asked, [ruled(text, css => groups.reduce((css, { those: [first], name, had }) => {
+    // What stands for a part has a say over what the part gives itself everywhere.
+    const selector = `[${BY_HAND}~="${name}"]${texts.has(first!.tag) ? `[${BY_HAND}]` : ''}`
+    return withSaid(had.length ? withCopied(css, sheets, had, selector) : css, selector, said, only, width)
+  }, withoutGone(css, worn)))])
   // A part can begin with another one, and that hands it on as well.
   const met = new Set<string>()
   for (const { tag } of those) if (texts.has(tag)) met.add(tag)
   for (const part of met) {
     const inner = texts.get(part)!, roots = rootsOf(inner)
     if (!roots.length) return { why: `the part ${part} draws no element of its own around what is given to it` }
-    add(part, roots.flatMap(one => hooked(inner, one, HOLE)))
+    add(part, roots.flatMap(one => hooked(inner, one, { hands: true })))
     for (const { tag } of roots) if (texts.has(tag)) met.add(tag)
   }
   return pieces

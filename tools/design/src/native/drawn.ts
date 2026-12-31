@@ -3,6 +3,7 @@
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { fromHex, type Hex, toHex } from '../colour.ts'
 import { attributeOf, isElement, nodesOf, partOf } from '../tree.ts'
+import { colourFrom } from './colours.ts'
 import type { Stop } from './screen.ts'
 import { by, dashedSteps, growsBy, lengthOf, type Matrix, movedBy, movedSteps, type Point, roomOf, STAYS, type Step, stepsOf, writtenPath } from './strokes.ts'
 
@@ -84,7 +85,7 @@ export function drawnFrom(svg: string): Drawn {
 
   const colourIn = (value: string, says: Said): Hex | undefined => {
     if (value === 'none' || value === 'transparent') return undefined
-    const known = fromHex(value === 'currentColor' ? says.get('color') ?? '#000000' : value)
+    const known = colourFrom(/^currentcolor$/i.test(value) ? says.get('color') ?? '#000000' : value)
     if (!known) lost.add(`the colour ${value.slice(0, 40)}`)
     return known ? toHex(known) as Hex : '#000000'
   }
@@ -122,6 +123,7 @@ export function drawnFrom(svg: string): Drawn {
   const clipAt = (id: string, to: Matrix, steps: readonly Step[]): string | undefined => {
     const clip = byId.get(id)
     if (clip?.tagName !== 'clipPath') return undefined
+    spent += clip.childNodes.length
     const its = saidBy(clip), room = its.get('clipPathUnits') === 'objectBoundingBox' ? roomOf(steps) : undefined, whole = by(by(to, turnIn(its.get('transform'))), room ? [room.w, 0, 0, room.h, room.x, room.y] : STAYS)
     const kids = clip.childNodes.filter(node => isElement(node)).filter(node => !NOT_SEEN.test(node.tagName)), shapes = kids.map(node => { const own = saidBy(node); return { own, path: shapeOf(node.tagName, own) } })
     if (shapes.some(({ path }) => path === undefined)) { lost.add('a clip that is no shape'); return undefined }
@@ -129,13 +131,15 @@ export function drawnFrom(svg: string): Drawn {
   }
 
   const go = (e: Tree.Element, around: Around, deep: number): void => {
+    // What is not seen takes a visit as well.
+    spent += 1
     const own = saidBy(e), tag = e.tagName
     if (NOT_SEEN.test(tag) || own.get('display') === 'none' || isTooMuch()) return
     if (deep > DEEPEST) { lost.add('what lies too deep in it'); return }
     const says: Said = new Map([...around.says, ...HANDED_ON.flatMap(name => { const value = own.get(name); return value === undefined || value === 'inherit' ? [] : [[name, value] as const] })]), to = by(around.to, turnIn(own.get('transform'))), opacity = around.opacity * shares(own, 'opacity'), path = shapeOf(tag, own)
     for (const what of ['mask', 'filter', 'marker-start', 'marker-mid', 'marker-end']) if ((own.get(what) ?? 'none') !== 'none') lost.add(`a ${what.split('-')[0]}`)
     const steps = path === undefined ? [] : stepsOf(path), inside = [...around.inside, e], clip = named(own.get('clip-path')), cut = clip === undefined ? undefined : clipAt(clip, to, steps), clips = cut === undefined ? around.clips : [...around.clips, cut]
-    spent += 1 + steps.length
+    spent += steps.length
     if (path === undefined) {
       if (tag === 'use') {
         const of = byId.get((own.get('href') ?? own.get('xlink:href') ?? '').slice(1))

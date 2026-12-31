@@ -590,6 +590,69 @@ let comment_count content =
   !count
 ;;
 
+(* ── values to hide ───────────────────────────────────────────────────── *)
+
+(* [hidden] is the depth of the assignment whose value is being left out. Its
+   value ends at the comma or the closing brace of that depth. One at depth 0
+   has neither, so it runs until a line starts outside every value. *)
+let rec mask_line ~secret ~mask (state, hidden) line =
+  let length = String.length line in
+  let text first last = String.sub line first (last - first) in
+  let alone text = snd (mask_line ~secret ~mask (outside, None) text) in
+  let header_comment = if is_structural state then header_trailing_comment line else None in
+  match header_comment with
+  | Some comment -> (state, None), text 0 (length - String.length comment) ^ alone comment
+  | None ->
+    let hidden = if is_structural state then None else hidden in
+    let tokens = ref [] in
+    let next =
+      scan_line
+        ~on_inline_token:(fun index depth token -> tokens := (index, depth, token) :: !tokens)
+        state
+        line
+    in
+    let blank index = Char.equal line.[index] ' ' || Char.equal line.[index] '\t' in
+    let rec value_end index =
+      if index > 0 && blank (index - 1) then value_end (index - 1) else index
+    in
+    let out = Buffer.create length in
+    (* [shown] is the first byte not written yet, [key] where a key may start. *)
+    let rec walk ~shown ~key hidden = function
+      | [] ->
+        if Option.is_none hidden then Buffer.add_string out (text shown length);
+        hidden
+      | (index, depth, token) :: rest ->
+        (match hidden, token with
+         | Some opened, (Comma | Close_inline) when opened > 0 && depth = opened ->
+           walk ~shown:(value_end index) ~key:(index + 1) None rest
+         | Some _, (Open_inline | Close_inline | Comma | Equal | Comment) ->
+           walk ~shown ~key hidden rest
+         | None, Equal when secret (String.trim (text key index)) ->
+           Buffer.add_string out (text shown (index + 1));
+           Buffer.add_string out (" " ^ mask);
+           walk ~shown ~key (Some depth) rest
+         | None, Comment ->
+           Buffer.add_string out (text shown (index + 1));
+           Buffer.add_string out (alone (text (index + 1) length));
+           None
+         | None, (Open_inline | Close_inline | Comma | Equal) ->
+           walk ~shown ~key:(index + 1) None rest)
+    in
+    (match hidden with
+     | None -> ()
+     | Some (_ : int) ->
+       let rec indent index =
+         if index < length && blank index then indent (index + 1) else index
+       in
+       Buffer.add_string out (text 0 (indent 0) ^ mask));
+    let hidden = walk ~shown:0 ~key:0 hidden (List.rev !tokens) in
+    (next, hidden), Buffer.contents out
+;;
+
+let mask_values ~secret ~mask lines =
+  snd (List.fold_left_map (mask_line ~secret ~mask) (outside, None) lines)
+;;
+
 (* ── values left open ─────────────────────────────────────────────────── *)
 
 (* A value whose opening the scanner saw and whose end it never reached. Every

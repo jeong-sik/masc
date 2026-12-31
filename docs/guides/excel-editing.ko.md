@@ -7,12 +7,16 @@ masc에는 편집기가 들어 있지 않다. [ONLYOFFICE Docs](https://github.c
 ## 켜기 전에
 
 - Docker가 필요하다. 편집기 이미지는 받을 때 약 950MB이고, 메모리는 4GB 이상을 준다.
-- 편집기 주소는 대시보드와 **호스트 이름이 달라야** 한다. 브라우저는 로그인 쿠키를 같은 호스트의 모든 포트로 보낸다. 대시보드를 `localhost`로 연다면 편집기는 `127.0.0.1`로 적는다.
+- 편집기 주소는 대시보드와 **호스트 이름이 달라야** 한다. 브라우저는 로그인 쿠키를 같은 호스트의 모든 포트로 보낸다. `masc dashboard`는 대시보드를 `127.0.0.1`로 여니 편집기는 `localhost`로 적는다. 대시보드를 `localhost`로 연다면 반대로 `127.0.0.1`로 적는다.
 - 대시보드를 `https`로 연다면 편집기도 `https`여야 한다. 브라우저가 `https` 화면 안에 `http` 화면을 띄우지 않는다. 편집기 앞에 다른 호스트 이름으로 `https`를 받는 서버를 둔다. 이 구성은 아직 시험하지 않았다.
 
 ## 켜기
 
-masc와 편집기가 같은 컴퓨터에 있고 Docker Desktop을 쓸 때의 순서다. masc 저장소의 맨 위 폴더에서 실행한다.
+masc와 편집기가 같은 컴퓨터에 있고 Docker Desktop을 쓸 때의 순서다. macOS에서만 해 봤다. Linux의 Docker Engine에서는 `host.docker.internal`이 다른 주소를 가리켜서, `127.0.0.1`에서만 듣는 masc에 닿지 않는다.
+
+masc 저장소의 맨 위 폴더에서 실행한다. 컨테이너가 이 폴더의 `assets/excel-editor`를 계속 읽으니, 켠 뒤에 폴더를 옮기거나 지우지 않는다.
+
+masc를 8935가 아닌 포트로 켰다면 `assets/excel-editor/gate.conf`의 `host.docker.internal:8935`에서 포트만 그 번호로 바꾼다. 4단계의 주소는 그대로 둔다.
 
 1. 둘이 같이 쓸 비밀값을 만든다. 32바이트보다 짧으면 masc가 받지 않는다.
 
@@ -64,8 +68,16 @@ masc와 편집기가 같은 컴퓨터에 있고 Docker Desktop을 쓸 때의 순
 4. 두 주소를 적는다. 첫째는 브라우저가 편집기를 여는 주소이고, 둘째는 편집기가 중계를 거쳐 masc를 부르는 주소다. 이 두 키를 모르는 이전 버전의 masc는 거절하니, 새 버전을 켠 뒤에 적는다.
 
    ```sh
-   masc config set dashboard.office_editor_url=http://127.0.0.1:8936 \
+   masc config set dashboard.office_editor_url=http://localhost:8936 \
      dashboard.office_editor_masc_url=http://masc.internal:8935
+   ```
+
+   대시보드를 `localhost`로 연다면 첫째 주소를 `http://127.0.0.1:8936`으로 적는다.
+
+   편집기가 masc에 닿는지 본다. `office_editor_scope_refused`가 든 답이 와야 맞다. masc에 닿았고, 정해진 요청이 아니라서 거절됐다는 뜻이다. 아무 답이 없으면 중계가 이어지지 않은 것이다.
+
+   ```sh
+   docker exec masc-excel-editor curl --silent --max-time 5 http://masc.internal:8935/
    ```
 
 5. 문서 변환 이미지가 없으면 `masc document-renderer-setup`을 실행한다. 저장하면 무엇이 사라지는지 비교하는 일을 이 이미지가 한다. 없어도 편집은 되지만 미리 알려 주지 못한다.
@@ -89,7 +101,7 @@ masc와 편집기가 같은 컴퓨터에 있고 Docker Desktop을 쓸 때의 순
 | 보이는 것 | 할 일 |
 | --- | --- |
 | 단추가 없다 | `office_editor_url`이 비어 있다. 볼 권한만 있는 계정에도 단추가 없다 |
-| 단추가 흐리다 | 마우스를 올리면 빠졌거나 틀린 설정의 이름이 나온다. `MASC_OFFICE_EDITOR_SECRET is not set`이면 비밀값이 없는 터미널에서 masc를 켠 것이다. 새 터미널에서 `masc restart`를 실행한다 |
+| 단추가 흐리다 | 마우스를 올리면 빠졌거나 틀린 설정의 이름이 나온다. `MASC_OFFICE_EDITOR_SECRET is not set`이면 비밀값이 없는 터미널에서 masc를 켠 것이다. 새 터미널에서 `masc restart`를 실행한다. `has the dashboard's host name`이면 편집기 주소가 대시보드와 호스트 이름이 같은 것이다. 4단계처럼 `localhost`와 `127.0.0.1`로 나눈다 |
 | 「편집기가 응답하지 않습니다」 | 편집기가 켜져 있는지 본다. 방금 켰으면 `healthcheck`가 `true`가 될 때까지 기다린다 |
 | 「새로 고친 뒤 다시 열어 주세요」 | 대시보드를 연 뒤에 편집기 주소가 바뀌었다. 새로 고친다 |
 | 「무엇이 달라지는지 확인하지 못했습니다」 | 아래에 이유가 나온다. 변환 이미지가 없으면 `masc document-renderer-setup`을 실행한다 |
@@ -99,4 +111,8 @@ masc와 편집기가 같은 컴퓨터에 있고 Docker Desktop을 쓸 때의 순
 
 편집한 파일의 사본은 편집기 컨테이너 안에 기본 24시간 남는다.
 
-끌 때는 `docker rm --force --volumes masc-excel-gate masc-excel-editor`와 `docker network rm masc-excel-inside`를 실행하고, `runtime.toml`의 두 줄을 지운다.
+끌 때는 `docker rm --force --volumes masc-excel-gate masc-excel-editor`와 `docker network rm masc-excel-inside`를 실행하고 다음을 지운다.
+
+- `<작업 폴더>/.masc/config/runtime.toml`의 `office_editor_url`과 `office_editor_masc_url` 두 줄
+- 셸 설정 파일에 넣은 `export MASC_OFFICE_EDITOR_SECRET=…` 줄. 이 줄을 남기고 비밀값 파일만 지우면 터미널을 열 때마다 오류가 난다
+- `~/.masc-office-editor-secret`

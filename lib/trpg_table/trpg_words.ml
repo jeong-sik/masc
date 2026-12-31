@@ -5,7 +5,7 @@ type t = {
   danger : string; party : string; down : string; operator : string; items : string; declarations : string;
   history : string; waiting : string; narrating : string; opening : string; closing : string; ended : string;
   success : string; failure : string; waiting_for : string; result : string; score : string; rounds : string;
-  checks : string; standing : string; opens : string; stops : string; playing : string; untold : string;
+  checks : string; standing : string; opens : string; drawing : string; stops : string; playing : string; untold : string;
   refused : string; retry : string; stop : string;
   which : string; ending : Trpg_ending.t -> string; ending_name : Trpg_ending.t -> string;
 }
@@ -33,7 +33,7 @@ let korean =
     narrating = "다음 장면을 낭독하는 중"; opening = "첫 장면을 낭독하는 중"; closing = "마지막 이야기를 낭독하는 중";
     ended = "끝"; success = "성공"; failure = "실패"; waiting_for = "선언을 기다리는 자리"; result = "결과";
     score = "점수"; rounds = "닫은 라운드"; checks = "성공한 판정"; standing = "버틴 캐릭터";
-    opens = "다음 이야기를 청하는 중"; stops = "다음 캠페인은 열지 않음"; playing = "진행 중";
+    opens = "다음 이야기를 청하는 중"; drawing = "그림이 오면 다음 이야기를 청합니다"; stops = "다음 캠페인은 열지 않음"; playing = "진행 중";
     untold = "다음 이야기를 열지 못했습니다. 종료 후 진행 설정을 다시 고르면 또 청합니다"; refused = "낭독이 거절됐습니다";
     retry = "다시 낭독을 청합니다"; stop = "캠페인을 끝냅니다"; which = "어느 길을 고릅니까"; ending; ending_name }
 
@@ -54,6 +54,7 @@ let english =
     closing = "The ending is being narrated"; ended = "ended"; success = "success"; failure = "failure";
     waiting_for = "Still to declare"; result = "Result"; score = "Score"; rounds = "rounds closed";
     checks = "checks succeeded"; standing = "characters standing"; opens = "The next story is being asked for";
+    drawing = "The next story is asked for once the picture has come";
     stops = "No campaign is to be opened next"; playing = "being played";
     untold = "The next story opened no campaign. Say again what follows the campaign to ask for another"; refused = "The narration was refused";
     retry = "Ask for the narration again"; stop = "End the campaign"; which = "Which choice do you take?";

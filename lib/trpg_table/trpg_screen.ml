@@ -222,7 +222,10 @@ let ended (table : State.t) (words : Words.t) (finished : Tally.finished) =
       | false, _ -> [ line Grey ("  " ^ words.stops) ]
       | true, { waits = true; untold = Some untold; attempt = _ } ->
         lines_in Red (fitting "  " (words.untold ^ ": " ^ untold.reason))
-      | true, { waits = true | false; untold = Some _ | None; attempt = _ } -> [ line Grey ("  " ^ words.opens) ])
+      | true, { waits = true | false; untold = Some _ | None; attempt = _ } ->
+        (* The next story is asked for once no picture is waited for. *)
+        let telling = match table.pictures.waited_for with [] -> words.opens | _ :: _ -> words.drawing in
+        [ line Grey ("  " ^ telling) ])
 
 (* What the table waits for now. *)
 let tail (table : State.t) (words : Words.t) =
@@ -238,7 +241,7 @@ let tail (table : State.t) (words : Words.t) =
 
 let unopened =
   [ line Cyan Words.english.title; blank; line Grey "No campaign is open.";
-    line Plain "To open one, choose this table in the Dashboard, Lanes > Add-ons, and run Open."; blank;
+    line Plain "To open one, choose this table in the Dashboard, Lanes > Add-ons, and run 캠페인 시작."; blank;
     line Grey (Printf.sprintf "How to play: %s in the masc repository." guide) ]
 
 let lines = function

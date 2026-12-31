@@ -29,6 +29,7 @@ type t = {
   checks : string;
   standing : string;
   opens : string;  (** The next story is asked for. *)
+  drawing : string;  (** It will be, once the picture that is waited for has come. *)
   stops : string;
   playing : string;
   untold : string;  (** The next story opened no campaign, and how to ask for another. *)

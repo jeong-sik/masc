@@ -210,6 +210,31 @@ let test_a_look_says_the_page_was_still_loading () =
   check bool "a page that arrived" false (told false)
 ;;
 
+(* The browser says so only of a page still arriving. What it says in another
+   way is not taken for a page that arrived. *)
+let test_the_answer_of_the_browser_says_whether_the_page_arrived () =
+  let read loading =
+    Look.For_testing.page_of_data
+      (`Assoc
+         ([ "url", `String "https://docs.example.com/start"
+          ; "title", `String "Start"
+          ; "text", `String "PAGE TEXT"
+          ; "truncated", `Bool false
+          ]
+          @ loading))
+  in
+  let still_loading loading =
+    match read loading with
+    | Ok (Look.Page page) -> Some page.still_loading
+    | Ok (Look.Elsewhere _) | Error (Look.No_browser _ | Look.Not_loaded _) -> None
+  in
+  check (option bool) "it says the page is still arriving" (Some true)
+    (still_loading [ "documentLoading", `Bool true ]);
+  check (option bool) "it says nothing" (Some false) (still_loading []);
+  check (option bool) "it says something else" None
+    (still_loading [ "documentLoading", `String "true" ])
+;;
+
 (* An address is compared before anything is sent. *)
 let test_a_look_opens_only_the_sites_the_walk_names () =
   List.iter
@@ -316,6 +341,8 @@ let () =
             test_a_look_shows_the_page_and_records_only_where_it_was
         ; test_case "a page still loading is told" `Quick
             test_a_look_says_the_page_was_still_loading
+        ; test_case "the answer of the browser says whether the page arrived" `Quick
+            test_the_answer_of_the_browser_says_whether_the_page_arrived
         ; test_case "a look opens only the sites the walk names" `Quick
             test_a_look_opens_only_the_sites_the_walk_names
         ; test_case "a page that left the sites is not shown" `Quick

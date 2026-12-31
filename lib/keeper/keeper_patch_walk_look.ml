@@ -251,3 +251,7 @@ let session ~config ~keeper ~space ~sites =
   in
   { ready; browse; finish }
 ;;
+
+module For_testing = struct
+  let page_of_data = page_of_data
+end

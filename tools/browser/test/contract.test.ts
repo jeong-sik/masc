@@ -815,7 +815,11 @@ async function commands() {
   let id = 0, answered: (said: string[]) => void = () => undefined
   lines(socket, line => { answered((JSON.parse(line) as { lines: string[] }).lines) })
   return {
-    run: (script: string) => new Promise<string[]>(resolve => { answered = resolve; socket.write(JSON.stringify({ id: ++id, script, leftMs: null }) + '\n') }),
+    run: (script: string) => new Promise<string[]>((resolve, reject) => {
+      answered = resolve
+      session.then(({ output }) => { reject(new Error(`the process ended before it answered: ${output}`)) }, reject)
+      socket.write(JSON.stringify({ id: ++id, script, leftMs: null }) + '\n')
+    }),
     leave: () => { socket.end() },
     session,
     stop: () => { socket.destroy(); server.close() },

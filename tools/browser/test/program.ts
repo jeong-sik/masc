@@ -18,7 +18,8 @@ import type { Sdk } from './sdk.ts'
 
 const BUILT = fileURLToPath(new URL('../dist/masc-browser', import.meta.url))
 const MARK = 'answer of the script '
-const LIMIT_MS = 60_000
+/** Longer than the longest test keeps one process at work. */
+const LIMIT_MS = 150_000
 
 export interface Program {
   own: boolean

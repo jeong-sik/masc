@@ -152,6 +152,8 @@
 /* A look says how much of a post shows before it is opened. Its own `max-height` would win over the open post. */
 .cf-text { min-width: 0; max-height: var(--cf-text-most, 9.6em); overflow: hidden; }
 .cf-text[data-open="true"] { max-height: none; }
+/* The height falls anywhere in a line, so what it cuts fades out instead of ending in half a letter. */
+.cf-text:has(+ .ct-clamp-toggle[aria-expanded="false"]) { mask-image: linear-gradient(#000 calc(100% - 2.4em), transparent); }
 .cf-text .cp-prose { line-height: 1.6; }
 .cf-text .cp-prose p { margin: .4em 0; }
 .cf-text .cp-prose .cp-heading { margin: .7em 0 .2em; font-weight: 660; }

@@ -22,7 +22,7 @@ phone() {
     sleep 2
   done
   # As many points as the drawing has, three pixels each.
-  adb shell wm size 1170x2532; adb shell wm density 480; adb shell settings put secure navigation_mode 2
+  adb shell settings put global hide_error_dialogs 1; adb shell wm size 1170x2532; adb shell wm density 480; adb shell settings put secure navigation_mode 2
   adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural
   adb reverse tcp:9099 tcp:9099
   log "phone is up: Android $(adb shell getprop ro.build.version.release | tr -d '\r') in $(adb shell getprop persist.sys.locale | tr -d '\r')"

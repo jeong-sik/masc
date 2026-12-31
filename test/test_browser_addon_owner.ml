@@ -159,7 +159,7 @@ let scenario () = Eio_main.run (fun env ->
          including when an assertion or the test's liveness guard fails. *)
       ignore (Eio.Promise.try_resolve finish_close ())) (fun () ->
     let live_cleanups=ref 0 in
-    ok (Owner.attach_live owner ~client_id:id
+    ok (Owner.attach_live owner ~client
       ~cleanup:(fun () -> incr live_cleanups;ignore (Eio.Promise.try_resolve begin_close ());
         Eio.Promise.await settled;Ok ()));
     let retired=Eio.Fiber.fork_promise ~sw (fun () -> send W.Retire) in
@@ -170,7 +170,7 @@ let scenario () = Eio_main.run (fun env ->
       (pre_effect (send (W.Issue {route=B.Live_route (Some id);verb=B.Tabs_list;actor=None;timeout_sec=2.;only_if_idle=false})));
     check bool "retirement turns the lane off" true (B.activity B.Lane_name.Live=B.Disabled);
     check bool "retired owner refuses a new live connection" true
-      (Result.is_error (Owner.attach_live owner ~client_id:id
+      (Result.is_error (Owner.attach_live owner ~client
         ~cleanup:(fun () -> fail "retired owner must not acquire")));
     Eio.Promise.resolve finish_close ();
     check bool "retirement receipt follows the cleanup" true (receipt (Eio.Promise.await_exn retired));

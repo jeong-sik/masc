@@ -37,10 +37,12 @@ type ego_space = {
   space_presence : unit -> Browser_ego_space_observation.presence;
 }
 (** The ego connection's dated Space reads, published with its client row. *)
-val attach_live : ?ego_space:ego_space -> t -> client_id:Browser_lane.client_id ->
+val attach_live : ?ego_space:ego_space -> t -> client:Browser_lane.client_info ->
   cleanup:(unit -> (unit, string) result) -> (unit, string) result
-(** Bind cleanup of an already registered exact live client this worker runs,
-    a BiDi or an ego connection, one of each at most. Retire revokes its input
+(** List a live client this worker runs, and bind its cleanup, in one step: a
+    caller that already has the number of the Space can ask as soon as the
+    client is listed, so none is listed that is not served. One of each
+    transport at most. Retire revokes its input
     before joining its connection: the original BiDi peer and child, or the ego
     task space. Existing extension clients grant no browser-process ownership.
     Once attached, the lane holds the client instead of timing its polls; it

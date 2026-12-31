@@ -9,6 +9,12 @@
   the tab's new `tabId`. So does `release_tab`. A tab that no agent manages still
   has a number of one connection only.
 
+### Fixed
+
+- A browser command that came in the moment a space was listed ended the new
+  connection ("received input before attachment"). A space is now listed only
+  once its worker serves it.
+
 ### Removed
 
 - `pageLabel` of `adopt_tab`. The browser names the page, and the number in that

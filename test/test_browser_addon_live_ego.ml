@@ -1020,13 +1020,23 @@ let restarted_worker worker ~root ~temporary =
     let owner = ok (Owner.create ~incarnation:"0b000000-0000-4000-8000-000000000073") in
     ok (Owner.attach_downloads owner (ok (Broker.create ~directory)));
     let dispatch command = Owner.dispatch owner {W.incarnation=Owner.incarnation owner;command} in
-    Ego.run ~backend:Browser_lane.Backend.Ego ~env ~owner ~downloads:(Broker.downloads_directory ~directory)
-      {Browser_configuration.executable=Filename.concat root "ego-browser"; admission=declared_space "restarted"} (fun () ->
-        let client = match B.connected_clients () with [client] -> client.client_id | _ -> fail "expected one ego client" in
-        work client (fun client_id verb -> dispatch (W.Issue {route=B.Live_route (Some client_id);verb;
+    Eio.Switch.run (fun sw ->
+      let asked, settle = Eio.Promise.create () in
+      (* A Keeper that has the numbers can ask the moment the Space is listed. *)
+      Eio.Fiber.fork_daemon ~sw (fun () ->
+        let rec listed () = match B.connected_clients () with
+          | [client] -> client.client_id
+          | [] -> Eio.Fiber.yield (); listed ()
+          | _ :: _ -> fail "expected one ego client" in
+        work (listed ()) (fun client_id verb -> dispatch (W.Issue {route=B.Live_route (Some client_id);verb;
           actor=Some "keeper/live-fixture";timeout_sec=B.default_timeout_sec;only_if_idle=false}));
-        worked := true;
-        ignore (dispatch W.Retire)));
+        Eio.Promise.resolve settle ();
+        `Stop_daemon);
+      Ego.run ~backend:Browser_lane.Backend.Ego ~env ~owner ~downloads:(Broker.downloads_directory ~directory)
+        {Browser_configuration.executable=Filename.concat root "ego-browser"; admission=declared_space "restarted"} (fun () ->
+          Eio.Promise.await asked;
+          worked := true;
+          ignore (dispatch W.Retire))));
   check bool "the worker did its work" true !worked
 
 let restarted () =

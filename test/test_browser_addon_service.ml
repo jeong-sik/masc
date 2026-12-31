@@ -188,9 +188,7 @@ let rec normalized = function
   | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _) as scalar -> scalar
 
 let exercise_departure ~connect owner =
-  (match Owner.poll_live owner ~client ~window_sec:0.001 with
-   | Ok None -> () | Ok (Some _) -> fail "unexpected initial work" | Error detail -> fail detail);
-  ok (Owner.attach_live owner ~client_id ~cleanup:(fun () -> Ok ()));
+  ok (Owner.attach_live owner ~client ~cleanup:(fun () -> Ok ()));
   let start terminator =
     let flow=connect () in
     Eio.Flow.copy_string (raw_request ^ terminator) flow;

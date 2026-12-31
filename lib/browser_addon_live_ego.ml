@@ -448,12 +448,9 @@ let run ?(on_lane_ended=fun () -> ()) ~backend ~env ~owner ~downloads (served : 
     let cycle_stopping, stop_cycle = Eio.Promise.create ()
     and cycle_stopped, settle_cycle = Eio.Promise.create () in
     let poll window_sec = Browser_addon_owner.poll_live owner ~client ~window_sec in
-    let attached =
-      let* first = poll 0. in
-      let* () = if Option.is_none first then Ok () else Error "the ego connection received input before attachment" in
-      Browser_addon_owner.attach_live ~ego_space:{Browser_addon_owner.space_observation=(fun () -> Peer.space_observation peer);
+    let attached = Browser_addon_owner.attach_live ~ego_space:{Browser_addon_owner.space_observation=(fun () -> Peer.space_observation peer);
         space_presence=(fun () -> Peer.space_presence peer)}
-        owner ~client_id ~cleanup:(fun () ->
+        owner ~client ~cleanup:(fun () ->
         ignore (Eio.Promise.try_resolve stop_cycle ());
         let* () = Eio.Promise.await cycle_stopped in
         Peer.retirement_settlement peer) in

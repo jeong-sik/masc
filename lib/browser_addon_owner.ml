@@ -108,33 +108,33 @@ let owned_cleanup backend cleanup =
     | result -> result
     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
     | exception _ -> Error (backend ^ " backend cleanup raised; settlement is unconfirmed"))
-let attach_live ?ego_space t ~client_id ~cleanup =
+let attach_live ?ego_space t ~(client : B.client_info) ~cleanup =
   Eio.Mutex.use_rw ~protect:true t.gate (fun () -> match t.phase with
     | Retired -> Error "browser owner is retired"
     | Serving ->
-      if not (List.mem client_id t.clients) then Error "live client was not registered by this owner"
-      else match List.find_opt (fun (client:B.client_info) -> client.client_id=client_id) (B.active_clients ()) with
-        | Some {transport=B.Ego_task_space as transport;_} ->
-          let name = "live " ^ B.live_transport_to_string transport in
-          (* One connection per transport at a time. One that ended, as a
-             connection whose ego Space went missing does, keeps its cleanup
-             here so retirement still settles it, and lets the next attach. *)
-          let serving (other:B.client_info) = other.client_id <> client_id
-            && other.transport = transport && List.mem other.client_id t.clients in
-          if List.exists serving (B.active_clients ()) then Error ("an owned " ^ name ^ " connection is already attached")
-          else
-            (* This worker disconnects its own connection when it ends, so
-               the lane stops timing it. *)
-            (match transport,ego_space with
-             | B.Ego_task_space,(None | Some _) ->
-               Result.map (fun () ->
-                 t.live <- (transport, owned_cleanup name cleanup) :: t.live;
-                 t.ego_space <- (match ego_space with None -> t.ego_space | Some ego_space -> Some (client_id,ego_space));
-                 (* A live connection serving again ends every refusal this
-                    owner published about the lane. *)
-                 t.unavailable <- [])
-               (B.hold_client ~client_id))
-        | None -> Error "owned live client is not an active connection this worker runs")
+      let client_id = client.client_id and transport = client.transport in
+      let name = "live " ^ B.live_transport_to_string transport in
+      (* One connection per transport at a time. One that ended, as a
+         connection whose ego Space went missing does, keeps its cleanup
+         here so retirement still settles it, and lets the next attach. *)
+      let serving (other:B.client_info) = other.client_id <> client_id
+        && other.transport = transport && List.mem other.client_id t.clients in
+      if List.exists serving (B.active_clients ()) then Error ("an owned " ^ name ^ " connection is already attached")
+      else
+        let ( let* ) = Result.bind in
+        let* (_ : B.client) = B.register client |> Result.map_error B.registration_refusal_to_wire in
+        if not (List.mem client_id t.clients) then t.clients <- client_id :: t.clients;
+        (* This worker disconnects its own connection when it ends, so
+           the lane stops timing it. *)
+        (match transport with
+         | B.Ego_task_space ->
+           Result.map (fun () ->
+             t.live <- (transport, owned_cleanup name cleanup) :: t.live;
+             t.ego_space <- (match ego_space with None -> t.ego_space | Some ego_space -> Some (client_id,ego_space));
+             (* A live connection serving again ends every refusal this
+                owner published about the lane. *)
+             t.unavailable <- [])
+           (B.hold_client ~client_id)))
 let revoke t =
   Eio.Mutex.use_rw ~protect:true t.gate (fun () ->
     match t.phase with

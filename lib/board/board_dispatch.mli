@@ -139,7 +139,7 @@ type board_sse_event =
 
 val set_board_signal_hook : (addressed_board_signal -> unit) -> unit
 (** Replace the in-process hook invoked from {!create_post}, {!add_comment},
-    {!toggle_reaction}, {!vote}, and {!vote_comment}. *)
+    {!toggle_reaction}, {!set_reaction}, {!vote}, and {!vote_comment}. *)
 
 val set_board_sse_hook : (board_sse_event -> unit) -> unit
 (** Replace the in-process SSE hook invoked from every mutating
@@ -584,6 +584,16 @@ val toggle_reaction : reader:Board_access.reader ->
   user_id:string ->
   emoji:string ->
   (reaction_write, Board.board_error) Result.t
+
+val set_reaction : reader:Board_access.reader ->
+  target_type:Board.reaction_target_type ->
+  target_id:string ->
+  user_id:string ->
+  emoji:string ->
+  active:bool ->
+  (reaction_write, Board.board_error) Result.t
+(** Idempotent desired-state reaction write. Emits Keeper and SSE reaction
+    signals only when the stored reaction state changes. *)
 
 val list_reactions_batch : reader:Board_access.reader ->
   targets:(Board.reaction_target_type * string) list ->

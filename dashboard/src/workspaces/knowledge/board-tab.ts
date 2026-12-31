@@ -81,9 +81,9 @@ function BoardScreen({ entityId, route, onDenied }: WorkspaceViewProps & { reado
   })
   const { reread: readList } = list
   const { reread: readPost } = post
-  const onUncertain = useCallback((postId: string) => {
+  const onUncertain = useCallback(async (postId: string): Promise<void> => {
     void readList('notice')
-    if (selection.peek()?.postId === postId) void readPost('uncertain-write')
+    if (selection.peek()?.postId === postId) await readPost('uncertain-write')
   }, [readList, readPost, selection])
 
   return html`

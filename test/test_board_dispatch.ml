@@ -1687,6 +1687,114 @@ let test_reaction_toggle_and_summary () =
            Alcotest.(check int) "summary empty after untoggle" 0
              (List.length result.summary))
 
+let test_reaction_set_idempotent () =
+  let post =
+    match
+      Board_dispatch.create_post ~author:"reaction-author"
+        ~content:"desired-state reaction post" ~visibility:Board.Public
+        ~post_kind:Board.Human_post ()
+    with
+    | Ok post -> post
+    | Error e -> Alcotest.fail (Board.Post_publication_failure.to_string e)
+  in
+  let post_id = Board.Post_id.to_string post.id in
+  let comment_id =
+    match
+      Board_dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator
+        ~post_id ~author:"commenter" ~content:"desired-state reaction comment" ()
+    with
+    | Ok comment -> Board.Comment_id.to_string comment.id
+    | Error e -> Alcotest.fail (Board.show_board_error e)
+  in
+  let keeper_signals = ref 0 in
+  let sse_reactions = ref 0 in
+  Board_dispatch.set_board_signal_hook (fun _ -> incr keeper_signals);
+  Board_dispatch.set_board_sse_hook (function
+    | Board_dispatch.Reaction_changed _ -> incr sse_reactions
+    | _ -> ());
+  let set_ok ~target_type ~target_id ~user_id ~emoji ~active =
+    match
+      Board_dispatch.set_reaction
+        ~reader:Masc_board_handlers.Board_access.Operator
+        ~target_type ~target_id ~user_id ~emoji ~active
+    with
+    | Ok (receipt : Board_dispatch.reaction_write) -> receipt.reaction
+    | Error e -> Alcotest.fail (Board.show_board_error e)
+  in
+  let check_count label expected_reacted expected_count (res : Board.reaction_toggle_result) =
+    Alcotest.(check bool) (label ^ " reacted") expected_reacted res.reacted;
+    let actual_count =
+      match
+        List.find_opt
+          (fun (s : Board.reaction_summary) -> String.equal s.emoji res.emoji)
+          res.summary
+      with
+      | Some s -> s.count
+      | None -> 0
+    in
+    Alcotest.(check int) (label ^ " count") expected_count actual_count
+  in
+  (* Post: active=true twice stays reacted with count=1 and emits signals once. *)
+  check_count "post set true #1" true 1
+    (set_ok ~target_type:Board.Reaction_post ~target_id:post_id
+       ~user_id:"alice" ~emoji:"👍" ~active:true);
+  Alcotest.(check int) "signal emitted on first add" 1 !keeper_signals;
+  Alcotest.(check int) "SSE emitted on first add" 1 !sse_reactions;
+  check_count "post set true #2 (idempotent)" true 1
+    (set_ok ~target_type:Board.Reaction_post ~target_id:post_id
+       ~user_id:"alice" ~emoji:"👍" ~active:true);
+  Alcotest.(check int) "no duplicate signal on idempotent add" 1 !keeper_signals;
+  Alcotest.(check int) "no duplicate SSE on idempotent add" 1 !sse_reactions;
+  (* Second user increments count to 2; removing alice leaves bob intact. *)
+  check_count "post bob set true" true 2
+    (set_ok ~target_type:Board.Reaction_post ~target_id:post_id
+       ~user_id:"bob" ~emoji:"👍" ~active:true);
+  check_count "post alice set false #1" false 1
+    (set_ok ~target_type:Board.Reaction_post ~target_id:post_id
+       ~user_id:"alice" ~emoji:"👍" ~active:false);
+  Alcotest.(check int) "signal emitted on removal" 3 !keeper_signals;
+  Alcotest.(check int) "SSE emitted on removal" 3 !sse_reactions;
+  check_count "post alice set false #2 (idempotent)" false 1
+    (set_ok ~target_type:Board.Reaction_post ~target_id:post_id
+       ~user_id:"alice" ~emoji:"👍" ~active:false);
+  Alcotest.(check int) "no duplicate signal on idempotent remove" 3 !keeper_signals;
+  Alcotest.(check int) "no duplicate SSE on idempotent remove" 3 !sse_reactions;
+  check_count "post bob set false" false 0
+    (set_ok ~target_type:Board.Reaction_post ~target_id:post_id
+       ~user_id:"bob" ~emoji:"👍" ~active:false);
+  check_count "post bob set false again on empty" false 0
+    (set_ok ~target_type:Board.Reaction_post ~target_id:post_id
+       ~user_id:"bob" ~emoji:"👍" ~active:false);
+  (* Comment: active=true twice stays reacted and survives restart. *)
+  check_count "comment set true #1" true 1
+    (set_ok ~target_type:Board.Reaction_comment ~target_id:comment_id
+       ~user_id:"alice" ~emoji:"🔥" ~active:true);
+  check_count "comment set true #2 (idempotent)" true 1
+    (set_ok ~target_type:Board.Reaction_comment ~target_id:comment_id
+       ~user_id:"alice" ~emoji:"🔥" ~active:true);
+  (match
+     Board_dispatch.set_reaction
+       ~reader:Masc_board_handlers.Board_access.Operator
+       ~target_type:Board.Reaction_post ~target_id:post_id
+       ~user_id:"alice" ~emoji:"🦀" ~active:true
+   with
+   | Error (Board.Validation_error _) -> ()
+   | Error e -> Alcotest.fail (Board.show_board_error e)
+   | Ok _ -> Alcotest.fail "unsupported emoji must be rejected");
+  Board.reset_global_for_test ();
+  Board_dispatch.reset_for_test ();
+  Result.get_ok (Board_dispatch.init_jsonl
+    ~base_path:(Env_config_core.base_path ())
+    ~recipient_lookup:every_name_declared ());
+  match reactions_on ~user_id:"alice" Board.Reaction_comment comment_id with
+  | Error e -> Alcotest.fail (Board.show_board_error e)
+  | Ok [ summary ] ->
+      Alcotest.(check string) "restored comment emoji" "🔥" summary.emoji;
+      Alcotest.(check int) "restored comment count" 1 summary.count;
+      Alcotest.(check bool) "restored comment reacted" true summary.reacted
+  | Ok other ->
+      Alcotest.failf "expected 1 restored comment reaction, got %d" (List.length other)
+
 let test_reaction_persistence_failure_returns_error_without_publish () =
   let post =
     match
@@ -3891,6 +3999,8 @@ let () =
     "reactions", [
       Alcotest.test_case "toggle and summary" `Quick
         (with_eio test_reaction_toggle_and_summary);
+      Alcotest.test_case "desired-state set is idempotent" `Quick
+        (with_eio test_reaction_set_idempotent);
       Alcotest.test_case "persistence failure returns error without publish" `Quick
         (with_eio test_reaction_persistence_failure_returns_error_without_publish);
       Alcotest.test_case "comment reaction survives restart" `Quick

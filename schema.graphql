@@ -5432,6 +5432,7 @@ type Mutation {
   addBoardComment(input: AddBoardCommentInput!): AddBoardCommentResult!
   castBoardVote(input: CastBoardVoteInput!): BoardEntryWriteResult!
   toggleBoardReaction(input: ToggleBoardReactionInput!): BoardEntryWriteResult!
+  setBoardReaction(input: SetBoardReactionInput!): BoardEntryWriteResult!
   closeBoardPost(input: CloseBoardPostInput!): BoardEntryWriteResult!
   reopenBoardPost(input: ReopenBoardPostInput!): BoardEntryWriteResult!
   setBoardPostPinned(input: SetBoardPostPinnedInput!): BoardEntryWriteResult!
@@ -8109,6 +8110,12 @@ type ScheduledAutomationUnavailable {
 input SetBoardPostPinnedInput {
   pinned: Boolean!
   postId: ID!
+}
+
+input SetBoardReactionInput {
+  active: Boolean!
+  emoji: String!
+  targetId: ID!
 }
 
 union SetKeeperGroupResult = KeeperGroupNotFound | KeeperGroupValidationFailure | KeeperProfileNotFound | SetKeeperGroupSuccess

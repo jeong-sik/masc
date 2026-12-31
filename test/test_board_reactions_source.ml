@@ -385,6 +385,47 @@ let test_known_rewrite_publishes_before_reserved_cleanup base_path =
   Alcotest.(check int) "accepted write and subsequent toggle survive a fresh store" 2
     (List.length (summaries restarted parent "cleanup-reactor"))
 
+let test_stale_noop_set_reaction_refuses_without_claiming_ok base_path =
+  let stale = fresh_store base_path in
+  let parent = post stale "an idempotent no-op set_reaction still guards current file snapshots" in
+  let post_id = Board.Post_id.to_string parent.id in
+  let reader = Masc_board_handlers.Board_access.Operator in
+  (match
+     require
+       (Board.set_reaction stale ~reader ~target_type:Board.Reaction_post
+          ~target_id:post_id ~user_id:"first-reactor" ~emoji:"👍" ~active:true)
+   with
+   | Board.Reaction_updated result ->
+     Alcotest.(check bool) "initial set_reaction persisted" true result.reacted
+   | Board.Reaction_unchanged _ ->
+     Alcotest.fail "initial set_reaction should report Reaction_updated");
+  let cursor_before_noop = reaction_cursor stale in
+  (match
+     require
+       (Board.set_reaction stale ~reader ~target_type:Board.Reaction_post
+          ~target_id:post_id ~user_id:"first-reactor" ~emoji:"👍" ~active:true)
+   with
+   | Board.Reaction_unchanged result ->
+     Alcotest.(check bool) "repeat set_reaction stays reacted" true result.reacted
+   | Board.Reaction_updated _ ->
+     Alcotest.fail "repeat set_reaction should report Reaction_unchanged");
+  Alcotest.(check string) "current no-op does not rewrite reactions file"
+    cursor_before_noop (reaction_cursor stale);
+  (* Another writer removes the reaction on disk; stale store must not claim Ok. *)
+  let other = fresh_store base_path in
+  (match
+     require
+       (Board.set_reaction other ~reader ~target_type:Board.Reaction_post
+          ~target_id:post_id ~user_id:"first-reactor" ~emoji:"👍" ~active:false)
+   with
+   | Board.Reaction_updated result ->
+     Alcotest.(check bool) "other writer removed reaction" false result.reacted
+   | Board.Reaction_unchanged _ ->
+     Alcotest.fail "other writer should have observed existing reaction");
+  require_io_error
+    (Board.set_reaction stale ~reader ~target_type:Board.Reaction_post
+       ~target_id:post_id ~user_id:"first-reactor" ~emoji:"👍" ~active:true)
+
 let () =
   Alcotest.run "board_reactions_source"
     ["actual writers and fresh loads",
@@ -410,4 +451,6 @@ let () =
        Alcotest.test_case "unknown rewrite retains exact bytes without replay" `Quick
          (with_fixture test_unknown_rewrite_retains_exact_bytes_without_replay);
        Alcotest.test_case "known rewrite publishes before reserved cleanup escapes" `Quick
-         (with_fixture test_known_rewrite_publishes_before_reserved_cleanup)]]
+         (with_fixture test_known_rewrite_publishes_before_reserved_cleanup);
+       Alcotest.test_case "stale no-op set_reaction refuses via read-only admission check" `Quick
+         (with_fixture test_stale_noop_set_reaction_refuses_without_claiming_ok)]]

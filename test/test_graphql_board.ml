@@ -1789,6 +1789,10 @@ let test_votes_and_reactions_come_back () =
     on_entry "castBoardVote" target ("direction: " ^ direction)
   in
   let react target = on_entry "toggleBoardReaction" target {|emoji: "👍"|} in
+  let set_react target active =
+    on_entry "setBoardReaction" target
+      (Printf.sprintf {|emoji: "👍", active: %b|} active)
+  in
   List.iter
     (fun (label, target) ->
       let voted direction =
@@ -1809,13 +1813,30 @@ let test_votes_and_reactions_come_back () =
                , number "count" reaction
                , flag "reacted" reaction ))
       in
+      let set_reactions active =
+        rows "reactions" (member "entry" (set_react target active))
+        |> List.map (fun reaction ->
+               ( text "emoji" reaction
+               , number "count" reaction
+               , flag "reacted" reaction ))
+      in
       let shown = Alcotest.(list (triple string int bool)) in
       Alcotest.check shown (label ^ ": a reaction") [ ("👍", 1, true) ]
         (reactions ());
-      Alcotest.check shown (label ^ ": taken back") [] (reactions ()))
+      Alcotest.check shown (label ^ ": taken back") [] (reactions ());
+      Alcotest.check shown (label ^ ": set active=true") [ ("👍", 1, true) ]
+        (set_reactions true);
+      Alcotest.check shown (label ^ ": set active=true again is idempotent")
+        [ ("👍", 1, true) ] (set_reactions true);
+      Alcotest.check shown (label ^ ": set active=false") []
+        (set_reactions false);
+      Alcotest.check shown (label ^ ": set active=false again is idempotent") []
+        (set_reactions false))
     [ ("a post", post_ref post_id); ("a comment", comment_ref comment_id) ];
   fails "an emoji the Board does not have"
     (on_entry "toggleBoardReaction" (post_ref post_id) {|emoji: "🦀"|});
+  fails "setBoardReaction rejects an emoji the Board does not have"
+    (on_entry "setBoardReaction" (post_ref post_id) {|emoji: "🦀", active: true|});
   fails "a vote on one's own post"
     (vote
        (post_ref (create_post ~author:"user-board-1" ~title:"Mine" "a thought"))
@@ -1823,6 +1844,10 @@ let test_votes_and_reactions_come_back () =
   let hidden = post_ref (a_direct_post ()) in
   fails "a vote on a post the caller cannot see" (vote hidden "UP");
   fails "a reaction to it" (react hidden);
+  fails "setBoardReaction active=true on a post the caller cannot see"
+    (set_react hidden true);
+  fails "setBoardReaction active=false on a post the caller cannot see"
+    (set_react hidden false);
   let sub_board = create_sub_board ~slug:"general" ~access:Board.Open in
   ignore
     (refusal ~config
@@ -2043,6 +2068,7 @@ let test_who_may_ask () =
     ; on_post "editBoardPost" "postId" {|, expectedAuthorRevision: "r", title: "t", body: "b"|}
     ; on_post "castBoardVote" "targetId" ", direction: UP"
     ; on_post "toggleBoardReaction" "targetId" {|, emoji: "👍"|}
+    ; on_post "setBoardReaction" "targetId" {|, emoji: "👍", active: true|}
     ; on_post "closeBoardPost" "postId" {|, expectedAuthorRevision: "r", summary: "done"|}
     ; on_post "reopenBoardPost" "postId" {|, expectedAuthorRevision: "r"|}
     ]

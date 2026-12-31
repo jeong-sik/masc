@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<703201faaf710a08b539abaa089583b1>>
+ * @generated SignedSource<<b58d45850fb5340b6626f19448d54295>>
  * @lightSyntaxTransform
  */
 
@@ -11,6 +11,7 @@ import { ReaderFragment } from 'relay-runtime';
 export type BoardCurrentVote = "DOWN" | "NONE" | "UP" | "%future added value";
 import { FragmentRefs } from "relay-runtime";
 export type BoardVotes_entry$data = {
+  readonly __typename: string;
   readonly currentVote: BoardCurrentVote | null | undefined;
   readonly id: string;
   readonly votes: number;
@@ -27,6 +28,13 @@ const node: ReaderFragment = {
   "metadata": null,
   "name": "BoardVotes_entry",
   "selections": [
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "__typename",
+      "storageKey": null
+    },
     {
       "alias": null,
       "args": null,
@@ -53,6 +61,6 @@ const node: ReaderFragment = {
   "abstractKey": "__isBoardEntry"
 };
 
-(node as any).hash = "61455a7c4e07d00bb0cb07802cf7203d";
+(node as any).hash = "6eca5780043492d26624a9158e6d4930";
 
 export default node;

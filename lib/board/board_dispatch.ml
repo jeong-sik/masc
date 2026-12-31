@@ -1204,6 +1204,23 @@ type reaction_write =
   ; reaction : Board.reaction_toggle_result
   }
 
+let emit_reaction_write_effects store (toggled : Board.reaction_toggle_result) =
+  emit_reaction_board_signal store toggled;
+  let store = backend () in
+  let visibility = match Board.read_post store ~post_id:(Board.Post_id.to_string toggled.post_id) with
+    | Ok post -> Some post.visibility
+    | Error _ -> None in
+  emit_board_sse_event ~visibility
+    (Reaction_changed
+       {
+         target_type =
+           Board.reaction_target_type_of_target toggled.target;
+         target_id = Board.reaction_target_id_to_string toggled.target;
+         user_id = Board.Agent_id.to_string toggled.user_id;
+         emoji = toggled.emoji;
+         reacted = toggled.reacted;
+       })
+
 let toggle_reaction ~reader ~target_type ~target_id ~user_id ~emoji =
   let open Result.Syntax in
   let store = backend () in
@@ -1211,35 +1228,37 @@ let toggle_reaction ~reader ~target_type ~target_id ~user_id ~emoji =
   match readable_reaction_target ~reader ~target_type ~target_id with
   | Error _ as error -> error
   | Ok _ ->
-  let result =
-        (match Board.toggle_reaction store ~reader ~target_type ~target_id ~user_id ~emoji with
-         | Ok toggled as ok ->
-             emit_reaction_board_signal store toggled;
-             ok
-         | Error _ as err -> err)
-  in
-  (match result with
-   | Ok toggled ->
-       let store = backend () in
-       let visibility = match Board.read_post store ~post_id:(Board.Post_id.to_string toggled.post_id) with
-         | Ok post -> Some post.visibility
-         | Error _ -> None in
-       emit_board_sse_event ~visibility
-         (Reaction_changed
-            {
-              target_type =
-                Board.reaction_target_type_of_target toggled.target;
-              target_id = Board.reaction_target_id_to_string toggled.target;
-              user_id = Board.Agent_id.to_string toggled.user_id;
-              emoji = toggled.emoji;
-              reacted = toggled.reacted;
-            })
-   | Error e ->
-       log_board_error ~op:"reaction"
-         ~ids:(Printf.sprintf "target=%s:%s user=%s emoji=%s"
-           (Board.reaction_target_type_to_string target_type)
-           target_id user_id emoji) e);
-  Result.map (fun (reaction : Board.reaction_toggle_result) -> { post_id = reaction.post_id; reaction }) result
+    let result =
+      Board.toggle_reaction store ~reader ~target_type ~target_id ~user_id ~emoji
+    in
+    (match result with
+     | Ok toggled -> emit_reaction_write_effects store toggled
+     | Error e ->
+         log_board_error ~op:"reaction"
+           ~ids:(Printf.sprintf "target=%s:%s user=%s emoji=%s"
+             (Board.reaction_target_type_to_string target_type)
+             target_id user_id emoji) e);
+    Result.map (fun (reaction : Board.reaction_toggle_result) -> { post_id = reaction.post_id; reaction }) result
+
+let set_reaction ~reader ~target_type ~target_id ~user_id ~emoji ~active =
+  let open Result.Syntax in
+  let store = backend () in
+  let* () = prepare_reaction_target store ~target_type ~target_id in
+  match readable_reaction_target ~reader ~target_type ~target_id with
+  | Error _ as error -> error
+  | Ok _ ->
+    (match Board.set_reaction store ~reader ~target_type ~target_id ~user_id ~emoji ~active with
+     | Ok (Board.Reaction_updated reaction) ->
+         emit_reaction_write_effects store reaction;
+         Ok { post_id = reaction.post_id; reaction }
+     | Ok (Board.Reaction_unchanged reaction) ->
+         Ok { post_id = reaction.post_id; reaction }
+     | Error e ->
+         log_board_error ~op:"reaction"
+           ~ids:(Printf.sprintf "target=%s:%s user=%s emoji=%s active=%b"
+             (Board.reaction_target_type_to_string target_type)
+             target_id user_id emoji active) e;
+         Error e)
 
 let list_reactions_batch ~reader ~targets ?user_id () =
   let store = backend () in

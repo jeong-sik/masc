@@ -217,7 +217,9 @@ async function takeWorld(page, save) {
   const row = world.getByRole('group', { name: '활동 중인 Keeper' })
   await waitForColours(row)
   const [all, last] = [await world.boundingBox(), await row.boundingBox()]
-  await save(page, 'desktop-world', { x: all.x, y: all.y, width: all.width, height: last.y + last.height - all.y })
+  const edge = 16
+  await save(page, 'desktop-world', { x: all.x - edge, y: all.y - edge,
+    width: all.width + 2 * edge, height: last.y + last.height - all.y + 2 * edge })
   await resize(walk)
 }
 
@@ -240,7 +242,7 @@ export async function takeReadmePictures({ page, origin, size, directory, ...wal
     await page.unrouteAll({ behavior: 'wait' })
   }
   // Tall enough for the question, the whole run and the answer.
-  await page.setViewportSize(size === 'desktop' ? { width: 1180, height: 1000 } : { width: 390, height: 932 })
+  await page.setViewportSize(size === 'desktop' ? { width: 1180, height: 1040 } : { width: 390, height: 932 })
   for (const lang of ['en', 'ko']) {
     await takeKeeper({ page, origin, size, save, lang })
     await page.unrouteAll({ behavior: 'wait' })

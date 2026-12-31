@@ -1,5 +1,4 @@
-/* MASC Dashboard — Base layer (Tailwind v4 + Preflight-replacement reset + Local JetBrains Mono + Hangul & Flex/Grid safety) */
-@import "tailwindcss";
+/* MASC Dashboard — Base layer (Explicit base reset + Local JetBrains Mono + Hangul & Flex/Grid safety) */
 @import "./reset.css";
 
 @font-face {

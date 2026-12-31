@@ -1,0 +1,35 @@
+/* MASC Dashboard — Internal Job Runs Tab (lazy-loaded with job-runs-tab.ts) */
+
+.jr-detail {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.jr-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+}
+
+.jr-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.jr-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+.jr-pager {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}

@@ -1,3 +1,4 @@
+import '../../../styles/features/knowledge-prose.css'
 import { graphql, readInlineData } from 'relay-runtime'
 import type { BoardAuthorKarma_entry$key } from '../../../__generated__/BoardAuthorKarma_entry.graphql'
 import type { ApiError } from '../../../core/transport'
@@ -28,7 +29,7 @@ export function BoardAuthorKarma({ total }: { readonly total: AuthorKarma }) {
   if (total.kind === 'unavailable') {
     return html`
       <details className="kn-karma-note">
-        <summary className="cursor-pointer underline decoration-dotted underline-offset-2">추천 합계 확인 불가</summary>
+        <summary className="kn-karma-summary">추천 합계 확인 불가</summary>
         <p>${total.reason}</p>
       </details>
     `

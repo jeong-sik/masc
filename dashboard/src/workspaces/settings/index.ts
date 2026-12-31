@@ -952,7 +952,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         ${!adminLocked && readsFields && schemaObs.kind === 'failed' && html`
           <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
             <${ErrorState}
-              class="flex-1 min-w-0"
+              class="ap-feedback-grow"
               message=${schemaObs.error.kind === 'forbidden'
                 ? '관리자만 이 설정을 볼 수 있습니다 (HTTP 403).'
                 : `설정을 읽지 못했습니다 · ${readFailureMessage(schemaObs.error)}`}

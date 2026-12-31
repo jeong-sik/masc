@@ -35,7 +35,7 @@
 - The Appearance panel, command palette and shell shortcuts update the stored preference. The system preset follows the OS theme.
 - Runtime CSS loads 9 lean stylesheets from `dashboard/src/main.ts`:
   1. `src/styles/tokens.generated.css` (generated from `tokens/source.ts`)
-  2. `src/styles/base.css` (Tailwind v4, local JetBrains Mono, Hangul & flex/grid `min-width: 0` safety, focus & invalid rules)
+  2. `src/styles/base.css` (explicit base reset, local JetBrains Mono, Hangul & flex/grid `min-width: 0` safety, focus & invalid rules)
   3. `src/styles/primitives.css` (KeeperBadge, VirtualList, DataTable, MasterDetail, QuickPeekDrawer, TargetLockedAction, Buttons, PopoverMenu, Disclosure, Attachments, Pattern Atlas primitives)
   4. `src/styles/shell.css` (6-trunk collapsible rail, topbar, fast-path strip, mobile nav, command palette, toasts, 44px mobile contract)
   5. `src/styles/server-boot.css` (Top-bar pill and gate card shown while the server starts)
@@ -69,4 +69,4 @@ dashboard/design-system/
 
 Consuming generated CSS artifact:
 
-- `dashboard/src/styles/tokens.generated.css` (`:root`, theme/high-contrast overrides, Tailwind v4 `@theme inline`)
+- `dashboard/src/styles/tokens.generated.css` (`:root` and theme/high-contrast overrides)

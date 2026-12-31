@@ -2,7 +2,7 @@
  * MASC Dashboard Design System — Single OKLCH Token Codegen Driver
  *
  * Emits:
- *   1. dashboard/src/styles/tokens.generated.css (sole runtime CSS token SSOT + Tailwind v4 @theme)
+ *   1. dashboard/src/styles/tokens.generated.css (sole runtime CSS token SSOT)
  *   2. dashboard/design-system/tokens/build/tokens.json (DTCG 2025.10)
  *
  * Run: pnpm --dir dashboard tokens:build
@@ -66,29 +66,11 @@ function buildRuntimeCss(): string {
   const all = [...source.raw, ...source.semantic]
   const rootBody = all.map(renderLine).join('\n')
 
-  // Expose concise Tailwind v4 @theme bindings (avoid emitting duplicate alias families)
-  const twLines: string[] = []
-  const seenTw = new Set<string>()
-  for (const tok of all) {
-    if (tok.kind === 'color') {
-      if (/^(kp\d|color-keeper-|k-\d+-(soft|border)|ok-|warn-|bad-|accent-|white-)/.test(tok.name)) continue
-      const twName = tok.name.startsWith('color-') ? tok.name : `color-${tok.name}`
-      if (seenTw.has(twName)) continue
-      seenTw.add(twName)
-      twLines.push(`  --${twName}: var(--${tok.name});`)
-    } else if (tok.name.startsWith('font-size-')) {
-      twLines.push(`  --text-${tok.name.slice('font-size-'.length)}: var(--${tok.name});`)
-    } else if (tok.name.startsWith('radius-')) {
-      twLines.push(`  --${tok.name}: var(--${tok.name});`)
-    }
-  }
-
   return [
     HEADER,
     `:root {\n  color-scheme: dark;\n${rootBody}\n}\n\n`,
     renderThemeBlocks(),
     '\n' + renderSamples(),
-    `\n@theme inline {\n${twLines.join('\n')}\n}\n`,
   ].join('')
 }
 

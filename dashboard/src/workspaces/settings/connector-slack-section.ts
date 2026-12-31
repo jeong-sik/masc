@@ -6,6 +6,7 @@
 //         longer exist.
 // Step 2: Live trigger policy editor (ConnectorPolicyEditor)
 
+import '../../styles/features/settings-surface.css'
 import {
   configInvalidReason as slackConfigInvalidReason, everySlackAppListed, isConnectorDisabled as isSlackDisabled, slackConnectionSummary,
 } from './connector-status'
@@ -243,7 +244,7 @@ export function SlackConnectorSection({
             <ol className="conn-step-list">
               <li className="kp-wrap-text">
                 Slack 앱의 <strong>Redirect URLs</strong>에 이 주소를 넣으세요. HTTPS 포트가 443이 아니면 포트도 붙입니다.
-                <code className="block text-xs">${`https://<MASC에 접속하는 주소>${SLACK_LINK_CALLBACK_PATH}`}</code>
+                <code className="set-code-block">${`https://<MASC에 접속하는 주소>${SLACK_LINK_CALLBACK_PATH}`}</code>
               </li>
               <li className="kp-wrap-text">
                 계정 서버의 <code>slack_apps</code>에 이 앱의 OAuth 설정을 추가하고, <code>redirect_uri</code>에 같은 주소를 적으세요.

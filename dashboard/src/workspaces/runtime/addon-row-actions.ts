@@ -257,7 +257,7 @@ export function AddonRowActions({ instance, schema, rows, unavailable, send }: {
       `}
       ${form !== null && html`
         <${DialogOverlay} labelledBy=${titleId} onClose=${close} initialFocusRef=${firstField}
-          overlayClass="fixed inset-0 z-[var(--z-modal)] grid place-items-center bg-black/60 p-4"
+          overlayClass="ap-modal-backdrop"
           panelClass="la-row-form">
           <h2 id=${titleId}>${form.title}</h2>
           <p>${form.subject}</p>

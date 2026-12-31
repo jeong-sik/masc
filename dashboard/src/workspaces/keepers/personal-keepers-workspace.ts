@@ -12,6 +12,7 @@
  * - Shared Observer SSE (`GET /api/v1/auth/events`) via `core/observer`
  */
 
+import '../../styles/features/keeper-form-helpers.css'
 import { KeeperDetailTabs } from './keeper-detail-tabs'
 import { useKeeperCreateFocus } from './use-keeper-create-focus'
 import { useBackdropPress } from '../../lib/backdrop-press'
@@ -1226,9 +1227,9 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
           <fieldset className="kp-kv-box kp-personal-activation" disabled=${busy}
             aria-describedby=${`${id}-activation-hint`}>
             <legend className="kp-kv-k">${resolveCopy({ ko: '실행 방식', en: 'When to run' })}</legend>
-            <div className="flex flex-wrap gap-x-4">
+            <div className="kp-radio-row">
               ${(['on_demand', 'autonomous'] as const).map(mode => html`
-                <label key=${mode} className="inline-flex items-center gap-2 py-2">
+                <label key=${mode} className="kp-radio-option">
                   <input type="radio" name=${`${id}-activation`} value=${mode}
                     checked=${activation === mode}
                     onChange=${() => { setActivation(mode); setError(null) }} />
@@ -1247,7 +1248,7 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
           </fieldset>
 
           <label className="kp-kv-box kp-personal-instructions">
-            <span className="kp-kv-k flex flex-wrap items-baseline justify-between gap-x-2">
+            <span className="kp-kv-k kp-kv-k--split">
               <span>${resolveCopy({ ko: '개별 지시문 (선택)', en: 'Instructions (optional)' })}</span>
               <span id=${`${id}-instructions-size`} className="tnum" data-testid="ma-instructions-size">
                 ${resolveCopy({ ko: `${size} / ${limit}바이트`, en: `${size} / ${limit} bytes` })}

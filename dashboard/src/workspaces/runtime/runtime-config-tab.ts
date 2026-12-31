@@ -1,3 +1,4 @@
+import '../../styles/features/runtime-config.css'
 import { createTwoFilesPatch } from 'diff'
 import { html } from '../../lib/html'
 import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
@@ -180,14 +181,14 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
   }
 
   return html`
-    <section className="flex min-w-0 flex-col gap-2 px-4 py-4 sm:px-6" aria-labelledby="runtime-config-title">
-      <h2 className="text-base font-semibold" id="runtime-config-title">runtime.toml</h2>
+    <section className="rt-cfg-root" aria-labelledby="runtime-config-title">
+      <h2 className="rt-cfg-title" id="runtime-config-title">runtime.toml</h2>
       <p className="ap-muted">설정 화면의 값이 적힌 파일입니다. 글로 고치고 「변경 미리보기」로 확인한 뒤 저장합니다. 저장한 값은 대부분 <code>masc restart</code> 뒤에 적용됩니다. 모델 순서도 이 파일에 있지만, 모델 화면에서 고치면 다음 턴부터 바로 씁니다.</p>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="rt-cfg-bar">
         <button type="button" className="btn-ghost" disabled=${busy !== null} onClick=${() => void load()}>
           파일 다시 불러오기
         </button>
-        ${base && html`<code className="min-w-0">${base.source_path}</code>`}
+        ${base && html`<code className="rt-cfg-path">${base.source_path}</code>`}
         ${dirty && html`<span className="ap-muted">다시 읽어도 고치던 글은 남습니다.</span>`}
       </div>
       ${busy && html`<p role="status">${{ read: '원문 읽는 중…', preview: '변경 검증 중…', save: '설정 저장 중…' }[busy]}</p>`}
@@ -203,12 +204,12 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
       `}
       ${base && html`
         <label className="sr-only" htmlFor="runtime-config-source">runtime.toml 원문</label>
-        <textarea id="runtime-config-source" className="ap-textarea mono w-full" rows="18" wrap="off" spellCheck=${false}
+        <textarea id="runtime-config-source" className="ap-textarea mono rt-cfg-source" rows="18" wrap="off" spellCheck=${false}
           value=${draft} readOnly=${busy !== null} onInput=${(event: SyntheticEvent) => {
             runtimeTomlDraft.value = { base, text: (event.currentTarget as HTMLTextAreaElement).value }
             setPreview(null)
           }} />
-        <div className="flex flex-wrap gap-2">
+        <div className="rt-cfg-actions">
           <button type="button" className="btn-ghost" disabled=${busy !== null || !fresh || !dirty || incoming !== null} onClick=${validate}>변경 미리보기</button>
           <button type="button" className="btn-primary" disabled=${busy !== null || !fresh || incoming !== null || !preview?.ok || !preview.can_save} onClick=${save}>설정 저장</button>
         </div>

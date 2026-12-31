@@ -66,14 +66,14 @@ export function EmptyState({
 
   return html`
     <div
-      className="ap-feedback flex flex-col items-center justify-center gap-2 text-center ${compact ? 'ap-feedback--compact py-4' : 'py-8'} text-sm text-[var(--color-fg-muted)] ${cx ?? ''}"
+      className="ap-feedback ap-feedback--empty${compact ? ' ap-feedback--compact' : ''}${cx ? ` ${cx}` : ''}"
       role="status"
       ...${feedbackStateAttrs(summary)}
     >
       ${icon
         ? html`
             <span
-              className="ap-feedback-mark inline-flex h-6 min-w-6 items-center justify-center rounded-[var(--radius-sm)] border border-[var(--color-border-subtle)] bg-[var(--bg-2)] px-1 font-mono"
+              className="ap-feedback-mark"
               aria-hidden="true"
               data-feedback-icon
             >
@@ -81,7 +81,7 @@ export function EmptyState({
             </span>
           `
         : null}
-      <span className="max-w-[46ch] leading-relaxed [text-wrap:pretty]">${fallback}</span>
+      <span className="ap-feedback-text">${fallback}</span>
       ${action ?? null}
     </div>
   `
@@ -97,13 +97,13 @@ export function LoadingState({ class: cx, children }: LoadingStateProps) {
   const summary = summarizeFeedbackState('loading', { icon: true })
   return html`
     <div
-      className="loading-state ap-feedback flex flex-col items-center py-8 text-sm ${cx ?? ''}"
+      className="loading-state ap-feedback${cx ? ` ${cx}` : ''}"
       role="status"
       aria-live="polite"
       ...${feedbackStateAttrs(summary)}
     >
       <span
-        className="ap-feedback-mark mb-3 inline-flex h-6 min-w-6 animate-pulse items-center justify-center rounded-[var(--radius-sm)] border border-[var(--color-border-subtle)] bg-[var(--bg-2)] px-1 font-mono text-[var(--color-fg-accent)]"
+        className="ap-feedback-mark ap-feedback-mark--loading"
         aria-hidden="true"
         data-feedback-icon
       >
@@ -123,14 +123,14 @@ export function ErrorState({ message, class: cx }: ErrorStateProps) {
   const summary = summarizeFeedbackState('error', { icon: true })
   return html`
     <div
-      className="ap-feedback-alert ap-feedback-alert--err flex items-start gap-2 rounded-[var(--radius-md)] border border-[var(--err-border)] bg-[var(--err-soft)] px-4 py-3 text-sm text-[var(--err-fg)] ${cx ?? ''}"
+      className="ap-feedback-alert ap-feedback-alert--err${cx ? ` ${cx}` : ''}"
       role="alert"
       ...${feedbackStateAttrs(summary)}
     >
-      <span className="mt-0.5 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-[var(--radius-sm)] border border-[var(--err-border)] px-1 font-mono text-(length:--fs-10)" aria-hidden="true" data-feedback-icon>
+      <span className="ap-feedback-alert-mark" aria-hidden="true" data-feedback-icon>
         ER
       </span>
-      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">${message || tCommon('errorOccurred')}</span>
+      <span className="ap-feedback-alert-msg">${message || tCommon('errorOccurred')}</span>
     </div>
   `
 }

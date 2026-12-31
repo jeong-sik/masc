@@ -1,0 +1,113 @@
+/* MASC Dashboard — ChatPreviewModal (semantic OKLCH tokens) */
+
+.chat-preview-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-4);
+  background: var(--dialog-overlay-bg);
+  backdrop-filter: blur(8px);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .chat-preview-overlay {
+    backdrop-filter: none;
+    background: var(--bg-0);
+  }
+}
+
+.chat-preview-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  max-height: 92dvh;
+  max-width: 92vw;
+  min-width: 0;
+  overflow: auto;
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--dialog-panel-border);
+  background: var(--dialog-panel-bg);
+  padding: var(--sp-4);
+  box-shadow: var(--shadow-3);
+}
+
+.chat-preview-contents {
+  display: contents;
+}
+
+.chat-preview-head {
+  margin-bottom: var(--sp-3);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  border-bottom: 1px solid var(--line-1);
+  padding-bottom: var(--sp-3);
+}
+
+.chat-preview-titles {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.chat-preview-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-14);
+  font-weight: 600;
+  color: var(--color-fg-primary);
+}
+
+.chat-preview-subtitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-12);
+  color: var(--color-fg-secondary);
+}
+
+.chat-preview-actions {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.chat-preview-close {
+  flex-shrink: 0;
+  border-radius: var(--button-radius);
+  padding: var(--sp-1) var(--sp-2);
+  font-size: var(--fs-12);
+  color: var(--color-fg-secondary);
+  cursor: pointer;
+}
+
+.chat-preview-close:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-fg-primary);
+}
+
+.chat-preview-modal-body {
+  min-height: 0;
+  flex: 1 1 0%;
+  overflow: auto;
+}
+
+.chat-preview-modal-footer {
+  margin-top: var(--sp-3);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  border-top: 1px solid var(--line-1);
+  padding-top: var(--sp-2);
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+}

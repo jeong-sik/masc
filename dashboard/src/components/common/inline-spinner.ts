@@ -8,11 +8,8 @@
 // LivePulseDot (an animate-pulse state marker). This primitive is the
 // spin-in-the-middle-of-a-sentence variant.
 //
-// Pre-change the dashboard had 5+ call sites with near-identical
-// Tailwind strings:
-//   inline-block h-3 w-3 rounded-full border-2
-//     border-[var(--color-accent-fg)] border-t-transparent animate-spin
-// This primitive pins the canonical 3 sizes + 2 tones.
+// This primitive pins the canonical 3 sizes + 2 tones via semantic
+// `.ap-spinner` classes defined in `src/styles/primitives.css`.
 
 import { html } from '../../lib/html'
 
@@ -30,27 +27,25 @@ export interface InlineSpinnerSummary {
   readonly testIdLength: number
 }
 
-/** Pure: Tailwind size tokens for each variant. Exposed so a hot-path
+/** Pure: semantic size class for each variant. Exposed so a hot-path
     render (timeline rows, log tail, iterating progress lists) can
     compose the class once without mounting N components. */
 export function inlineSpinnerSizeClass(size: InlineSpinnerSize = 'sm'): string {
   switch (size) {
-    case 'xs': return 'h-2.5 w-2.5 border-2'
-    case 'sm': return 'h-3 w-3 border-2'
-    case 'md': return 'h-4 w-4 border-2'
+    case 'xs': return 'ap-spinner--xs'
+    case 'sm': return 'ap-spinner--sm'
+    case 'md': return 'ap-spinner--md'
   }
 }
 
-/** Pure: Tailwind tone classes. Accent is the default (\"I'm working
+/** Pure: semantic tone class. Accent is the default (\"I'm working
     on it\" confirmation); muted is the subtle \"background sync\"
     variant for when the spinner is secondary to the row it lives in. */
 export function inlineSpinnerToneClass(tone: InlineSpinnerTone = 'accent'): string {
-  return tone === 'accent'
-    ? 'border-[var(--color-accent-fg)] border-t-transparent'
-    : 'border-[var(--color-fg-disabled)] border-t-transparent'
+  return tone === 'accent' ? 'ap-spinner--accent' : 'ap-spinner--muted'
 }
 
-const BASE = 'inline-block rounded-full animate-spin shrink-0'
+const BASE = 'ap-spinner'
 
 /** Pure: full class string. Exposed so callers that wrap their own
     span (e.g. conditionally-rendered inside a denser flex row) stay

@@ -342,7 +342,7 @@ function ScopedConnectorPanel({
 
       ${loadState.kind === 'error' && html`
         <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-          <${ErrorState} class="flex-1 min-w-0" message=${`커넥터 상태를 불러오지 못했습니다: ${loadState.error}`} />
+          <${ErrorState} class="ap-feedback-grow" message=${`커넥터 상태를 불러오지 못했습니다: ${loadState.error}`} />
           <button
             type="button"
             className="btn-ghost"

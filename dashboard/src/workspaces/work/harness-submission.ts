@@ -1,3 +1,4 @@
+import '../../styles/features/work-modals.css'
 import { useId, useState, type ChangeEvent } from 'react'
 import { graphql } from 'react-relay'
 import type { HarnessSubmissionQuery } from '../../__generated__/HarnessSubmissionQuery.graphql'
@@ -78,7 +79,7 @@ export function SubmissionNote({ note, onOpen, disabled, previouslyShared }: Not
   const expanded = preview.kind === 'open'
   return html`
     <div className="wk-field">
-      <div className="wk-actions justify-between">
+      <div className="wk-actions wk-actions--between">
         ${note.loading && html`<span role="status">제출문을 읽고 있습니다.</span>`}
         ${expanded && html`<strong>제출문 일부</strong>`}
         <button type="button" className="btn-ghost" disabled=${disabled} aria-expanded=${expanded}
@@ -87,8 +88,8 @@ export function SubmissionNote({ note, onOpen, disabled, previouslyShared }: Not
       ${preview.kind === 'absent' && html`<p className="wk-muted-sm" role="status">이 판정에는 읽을 수 있는 제출 노트가 없습니다.</p>`}
       ${preview.kind === 'failed' && html`<p role="alert">제출문을 읽지 못했습니다. 판정만 기록할 수 있습니다.</p>`}
       ${expanded && html`
-        <blockquote id=${quoteId} className="whitespace-pre-wrap rounded-[var(--r-2)] border p-2" dir="auto">${preview.text}</blockquote>
-        <label className="inline-flex items-center gap-2 py-2">
+        <blockquote id=${quoteId} className="wk-submission-quote" dir="auto">${preview.text}</blockquote>
+        <label className="wk-choice-label">
           <input type="checkbox" tabIndex=${0} checked=${preview.shared} disabled=${disabled}
             aria-describedby=${quoteId + ' ' + hintId}
             onChange=${(event: ChangeEvent<HTMLInputElement>) => note.choose(event.currentTarget.checked)} />

@@ -5,6 +5,7 @@
  * runs of that job alone.
  */
 
+import '../../styles/features/job-runs.css'
 import { useEffect, useState } from 'react'
 import type {
   ExactLanePayloadAvailability,
@@ -134,12 +135,12 @@ function RunDetail({ run }: { readonly run: LaneRunSummary }) {
   const exact = shown.runKind === 'exact_output' ? shown : null
   const note = jobRunNote(shown)
   return html`
-    <div className="flex min-w-0 flex-col gap-3">
+    <div className="jr-detail">
       <div className="wka-card">
         <p><${Outcome} run=${shown} /></p>
         ${note !== null && html`<p style=${{ overflowWrap: 'anywhere' }}>${note}</p>`}
         ${typeof shown.selectedSlot === 'string' && html`<p className="ap-muted">${say('답한 모델', 'Answered by')} <span className="mono">${shown.selectedSlot}</span></p>`}
-        <p className="flex flex-wrap gap-3">
+        <p className="jr-links">
           <a href=${`#${modelJobPath(shown.lane)}`}>${say('이 작업의 모델 바꾸기 →', 'Change the model of this job →')}</a>
           <a href=${`#${jobRunsPath(shown.lane)}`}>${say('이 작업의 기록만 보기', 'Only the runs of this job')}</a>
         </p>
@@ -224,10 +225,10 @@ function JobRuns({ job, onInspect }: Pick<WorkspaceViewProps, 'onInspect'> & {
       ${!canRead
         ? html`<p className="ap-muted" role="status">${say('관리자만 볼 수 있습니다.', 'Only an admin can see this.')}</p>`
         : html`
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="jr-toolbar">
             ${job !== null
               ? html`
-                <p className="flex flex-wrap items-center gap-3">
+                <p className="jr-filter-bar">
                   <strong>${say(`「${jobWords(job).name.ko}」 기록만`, `Only the runs of “${jobWords(job).name.en}”`)}</strong>
                   <a href=${`#${ROUTE.jobRuns}`}>${say('모든 기록 보기', 'See every run')}</a>
                 </p>
@@ -242,7 +243,7 @@ function JobRuns({ job, onInspect }: Pick<WorkspaceViewProps, 'onInspect'> & {
                   }}
                 />
               `}
-            <div className="flex items-center gap-2">
+            <div className="jr-pager">
               ${page && html`<span className="ap-muted tnum">${say(`모두 ${page.total}건`, counted(page.total, 'run'))}</span>`}
               <button type="button" className="btn-ghost" disabled=${behind.length === 0} onClick=${() => setBehind(behind.slice(0, -1))}>${say('더 최근', 'Newer')}</button>
               <button

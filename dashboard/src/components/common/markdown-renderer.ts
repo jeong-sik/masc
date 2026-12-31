@@ -601,7 +601,7 @@ const thinkBlock = {
     return { type: 'thinkBlock', raw: match[0], text: (match[1] ?? '').trim() }
   },
   renderer(token: { type: string; raw: string; text?: string }) {
-    return `<details class="think-block rounded-[var(--r-1)]"><summary>생각 중...</summary><div>${chatMarkdown.parse(token.text ?? '')}</div></details>`
+    return `<details class="think-block"><summary>생각 중...</summary><div>${chatMarkdown.parse(token.text ?? '')}</div></details>`
   },
 }
 

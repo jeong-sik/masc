@@ -1,3 +1,4 @@
+import '../../styles/features/work-modals.css'
 import { useEffect, useState, type SyntheticEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { graphql } from 'react-relay'
@@ -195,14 +196,14 @@ function CorrectionDialog({ epoch }: { epoch: number }) {
 
   if (!allowed()) return null
   return html`
-    <button type="button" className="btn-ghost self-start" aria-haspopup="dialog"
+    <button type="button" className="btn-ghost wk-self-start" aria-haspopup="dialog"
       onClick=${() => load()}>모델 판정 바로잡기</button>
     ${panel && createPortal(html`
       <${DialogOverlay} labelledBy="correction-title" onClose=${close}
-        overlayClass="fixed inset-0 z-[var(--z-modal)] grid grid-cols-1 grid-rows-1 place-items-center bg-black/60 p-4"
-        panelClass="min-h-0 max-h-full min-w-0 w-full max-w-xl overflow-auto rounded-[var(--r-2)] bg-[var(--dialog-panel-bg)] shadow-[var(--shadow-3)]">
-        <form className="wk-form [overflow-wrap:anywhere]" onSubmit=${submit}>
-          <div className="wk-actions justify-between">
+        overlayClass="ap-modal-backdrop ap-modal-backdrop--fit"
+        panelClass="ap-modal-panel ap-modal-panel--xl ap-modal-panel--fit">
+        <form className="wk-form wk-form--wrap" onSubmit=${submit}>
+          <div className="wk-actions wk-actions--between">
             <h2 className="wk-heading" id="correction-title">모델 판정 바로잡기</h2>
             <button type="button" className="btn-ghost" onClick=${close} disabled=${busy}>닫기</button>
           </div>
@@ -235,7 +236,7 @@ function CorrectionDialog({ epoch }: { epoch: number }) {
           ${history && history.recent.length > 0 && html`
             <div className="wk-field">
               <label htmlFor="correction-target">최근 모델 판정</label>
-              <select id="correction-target" className="wk-select w-full" disabled=${busy || needsRead}
+              <select id="correction-target" className="wk-select wk-select--full" disabled=${busy || needsRead}
                 value=${selected} onChange=${chooseTarget}>
                 ${!selected && html`<option value="" disabled>다른 제출을 선택하세요</option>`}
                 ${history.recent.map(({ verdict: item }) => html`
@@ -252,7 +253,7 @@ function CorrectionDialog({ epoch }: { epoch: number }) {
               <p className="wk-muted-sm">${verdict.taskId} · ${verdict.agentName} · ${formatDateTimeKo(verdict.timestamp)}</p>
               <details className="wk-muted-sm"><summary>제출 식별자</summary><code>${verdict.notesHash}</code></details>
               <p>모델 판정 · <strong>${decisionText(verdict.decision)}</strong> · ${verdict.evaluatorRuntime}</p>
-              <p className="whitespace-pre-wrap">${verdict.reason || '모델이 이유를 남기지 않았습니다.'}</p>
+              <p className="wk-pre-wrap">${verdict.reason || '모델이 이유를 남기지 않았습니다.'}</p>
               <p>마지막으로 읽은 관리자 판정 · ${label
                 ? `${decisionText(label.decision)} · ${formatDateTimeKo(label.timestamp)}`
                 : '최근 1,000줄에 읽을 수 있는 판정 없음'}</p>
@@ -265,7 +266,7 @@ function CorrectionDialog({ epoch }: { epoch: number }) {
             <fieldset disabled=${busy || needsRead} className="wk-actions">
               <legend className="wk-section-title">이 제출에 맞는 판정</legend>
               ${(['approve', 'reject'] as const).map(value => html`
-                <label key=${value} className="inline-flex items-center gap-2 py-2">
+                <label key=${value} className="wk-choice-label">
                   <input type="radio" name="correction" required value=${value} checked=${choice === value}
                     onChange=${() => setChoice(value)} />
                   ${value === 'approve' ? '승인' : '반려'}
@@ -283,7 +284,7 @@ function CorrectionDialog({ epoch }: { epoch: number }) {
               ? '선택한 글과 제출문이 일치하지 않아 기록하지 않았습니다. 판정을 다시 읽어 주세요.'
               : failure === 'uncertain' ? '저장 결과를 확인할 수 없습니다. 다시 보내기 전에 최근 판정을 확인하세요.'
               : '판정이 거절됐습니다. 입력 내용과 로그인 상태를 확인하세요.'}</p>`}
-            <div className="wk-actions justify-end">
+            <div className="wk-actions wk-actions--end">
               ${needsRead ? html`
                 <button type="button" className="btn-ghost"
                   onClick=${() => load({ kind: failure === 'changed' ? 'refresh' : 'uncertain', hash: verdict.notesHash, reason })}>판정 다시 읽기</button>

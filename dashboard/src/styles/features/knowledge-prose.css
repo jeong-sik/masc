@@ -1,0 +1,19 @@
+/* MASC Dashboard — Knowledge Prose & Job Links (lazy-loaded with knowledge/*.ts) */
+
+.kn-pre-wrap {
+  white-space: pre-wrap;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.kn-job-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+}
+
+.kn-karma-summary {
+  cursor: pointer;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+}

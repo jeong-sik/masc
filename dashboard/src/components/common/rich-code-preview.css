@@ -477,6 +477,14 @@
 /* ─── Unified Media Lightbox, Hotspots & YouTube Card (100% OKLCH tokens) ─── */
 
 .media-lightbox-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--dialog-overlay-bg);
+  backdrop-filter: blur(8px);
   padding: var(--sp-2);
 }
 
@@ -488,6 +496,14 @@
 }
 
 .media-lightbox-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--dialog-panel-border);
+  background: var(--dialog-panel-bg);
+  box-shadow: var(--shadow-3);
   max-width: min(100%, 92vw);
   max-height: 92dvh;
   min-width: 0;
@@ -497,6 +513,23 @@
     max(var(--sp-3), env(safe-area-inset-right))
     max(var(--sp-3), env(safe-area-inset-bottom))
     max(var(--sp-3), env(safe-area-inset-left));
+}
+
+.media-lightbox-contents {
+  display: contents;
+}
+
+.media-lightbox-files--end {
+  justify-content: flex-end;
+}
+
+.media-lightbox-thumb-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-12);
 }
 
 .media-lightbox-actions,

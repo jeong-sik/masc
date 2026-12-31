@@ -9,6 +9,7 @@
  * the save still belongs to the session and its answer comes as a toast.
  */
 
+import '../../styles/features/keeper-form-helpers.css'
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { DialogOverlay } from '../../components/common/dialog'
@@ -151,7 +152,7 @@ export function KeeperMemoryCorrection({ keeper, fact, facts, onChanged, onClose
       ${resting.length > 0 && html`
         <div className="ap-error sev-warn">
           <p>이 기억을 근거로 한 기억 ${resting.length}건도 함께 빠집니다.</p>
-          <ul className="list-disc pl-4">${resting.map(({ memory_id, claim: lost }) => html`<li key=${memory_id} className="kp-wrap-text">${lost}</li>`)}</ul>
+          <ul className="kp-disc-list">${resting.map(({ memory_id, claim: lost }) => html`<li key=${memory_id} className="kp-wrap-text">${lost}</li>`)}</ul>
         </div>
       `}
       ${problem && html`<div id=${errId} className="ap-error" role="alert">${problem}</div>`}

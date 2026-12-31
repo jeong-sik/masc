@@ -1,0 +1,58 @@
+/* MASC Dashboard — Work Modals & Proof Helpers (lazy-loaded with work/*.ts) */
+
+.wk-self-start {
+  align-self: flex-start;
+}
+
+.wk-form--wrap {
+  overflow-wrap: anywhere;
+}
+
+.wk-actions--between {
+  justify-content: space-between;
+}
+
+.wk-actions--end {
+  justify-content: flex-end;
+}
+
+.wk-select--full {
+  width: 100%;
+}
+
+.wk-pre-wrap {
+  white-space: pre-wrap;
+}
+
+.wk-choice-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding-block: var(--sp-2);
+}
+
+.wk-submission-quote {
+  white-space: pre-wrap;
+  border-radius: var(--r-2);
+  border: 1px solid currentColor;
+  padding: var(--sp-2);
+}
+
+.wk-fieldset-stack {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.wk-review-list {
+  margin-block: var(--sp-2);
+  white-space: pre-wrap;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.wk-wrap-list {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}

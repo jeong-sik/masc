@@ -421,17 +421,41 @@
 }
 
 .kp-chat-main [data-chat-landmark] {
-  border-color: color-mix(in oklab, var(--chat-stitch, var(--focus)) 44%, var(--line-1));
   scroll-margin-block: var(--sp-3);
 }
 
-.kp-chat-main:is([data-illustration="cloud"], [data-illustration="carbon"]) .kp-msg[data-chat-landmark] {
-  border-color: color-mix(in oklab, var(--focus) 20%, var(--line-quiet));
+.kp-chat-main [data-chat-landmark]:not(:focus-visible) {
+  outline: 1px solid color-mix(in oklab, var(--chat-stitch, var(--focus)) 44%, var(--line-1));
+  outline-offset: -1px;
+}
+
+.kp-chat-main:is([data-illustration="cloud"], [data-illustration="carbon"]) [data-chat-landmark]:not(:focus-visible) {
+  outline: 1px solid color-mix(in oklab, var(--focus) 24%, var(--line-quiet));
+  outline-offset: -1px;
+}
+
+:root[data-contrast="high"] .kp-chat-main [data-chat-landmark]:not(:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: -1px;
+}
+
+@media (prefers-contrast: more) {
+  :root:not([data-contrast="normal"]) .kp-chat-main [data-chat-landmark]:not(:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: -1px;
+  }
 }
 
 .kp-chat-main [data-chat-landmark]:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  .kp-chat-main [data-chat-landmark] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }
 
 @media (prefers-reduced-transparency: reduce), print {

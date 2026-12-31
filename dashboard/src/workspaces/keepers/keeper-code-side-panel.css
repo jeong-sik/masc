@@ -51,6 +51,12 @@
   border-color: var(--line-2);
 }
 
+@media (prefers-contrast: more) {
+  :root:not([data-contrast="normal"]) .kp-side-dock-mode-btn[aria-pressed="true"] {
+    border-color: var(--line-2);
+  }
+}
+
 .kp-side-dock-mode-btn:focus-visible {
   outline: 2px solid transparent;
   outline-offset: -2px;

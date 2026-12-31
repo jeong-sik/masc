@@ -235,6 +235,12 @@
   border-color: var(--line-quiet);
 }
 
+@media (prefers-contrast: more) {
+  :root[data-dashboard-look="cloud"]:not([data-contrast="normal"]) .kp-companion button.kp-kv-box:not(.is-selected) {
+    border-color: var(--line-2);
+  }
+}
+
 :root[data-dashboard-look="cloud"] :is(.ap-popover, .pm-popover) {
   --scroll-bg: var(--bg-1);
   --look-shadow: var(--shadow-2);

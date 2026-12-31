@@ -248,6 +248,12 @@
   border-color: var(--line-quiet);
 }
 
+@media (prefers-contrast: more) {
+  :root[data-dashboard-look="carbon"]:not([data-contrast="normal"]) .kp-companion button.kp-kv-box:not(.is-selected) {
+    border-color: var(--line-2);
+  }
+}
+
 :root[data-dashboard-look="carbon"] :is(.ap-popover, .pm-popover) {
   --scroll-bg: var(--bg-2);
   --look-shadow: var(--shadow-2);

@@ -177,6 +177,12 @@
   border-color: var(--line-2);
 }
 
+@media (prefers-contrast: more) {
+  :root:not([data-contrast="normal"]) .kp-companion .kpt-companion-turn-btn.is-selected {
+    border-color: var(--line-2);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .kp-companion button.kp-kv-box {
     transition: none;

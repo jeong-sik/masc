@@ -9,6 +9,6 @@
  (public_name masc.egress_proxy_net)
  (wrapped false)
  (libraries eio eio.unix unix cstruct ipaddr masc.egress_host masc.egress_proxy_decision
-  masc.exec_ssh_protocol masc.watched_work)
+  masc.exec_ssh_protocol masc.masc_log masc.watched_work)
  (modules egress_proxy_net own_addresses public_address)
  (foreign_stubs (language c) (names own_addresses_stubs)))

@@ -741,6 +741,28 @@ let test_production_serve_refuses_loopback_upstream () =
   check bool "recorded as a refusal" true (single_refusal (List.rev !events))
 ;;
 
+(* Not knowing the addresses of this computer is not the same as the
+   destination having a forbidden one. *)
+let test_an_address_that_cannot_be_judged_is_not_called_private () =
+  let answer own =
+    let refusal = Public_address.refusal_given ~own:(fun () -> own) in
+    Egress_proxy_net.address_refusal ~refusal ~host:"site.example"
+      (`Tcp (Eio.Net.Ipaddr.of_raw "\008\008\008\008", 443))
+    |> Option.map (fun refusal ->
+      Egress_proxy_decision.(response_of_decision (Refused refusal)))
+  in
+  check (option string) "a public address is admitted" None (answer (Ok []));
+  match answer (Error ()) with
+  | None -> fail "an address nobody could judge was admitted"
+  | Some answer ->
+    let says = String_util.contains_substring answer in
+    check bool "the proxy is at fault" true
+      (String.starts_with ~prefix:"HTTP/1.1 503 " answer);
+    check bool "it says what it could not do" true
+      (says "cannot tell whether site.example is at a public address");
+    check bool "it does not call the address non-public" false (says "non-public")
+;;
+
 let test_special_purpose_addresses_refused_and_public_admitted () =
   let check_refused ip =
     check bool (ip ^ " is refused") true
@@ -861,6 +883,8 @@ let () =
             test_production_serve_refuses_loopback_upstream
         ; test_case "special-purpose addresses refused and public admitted" `Quick
             test_special_purpose_addresses_refused_and_public_admitted
+        ; test_case "an address that cannot be judged is not called private" `Quick
+            test_an_address_that_cannot_be_judged_is_not_called_private
         ; test_case "proxy auth blocks unauthenticated and admits matching token" `Quick
             test_proxy_auth_blocks_unauthenticated_and_admits_matching_token
         ] )

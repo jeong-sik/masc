@@ -135,7 +135,7 @@ let place ~refusal url ips =
     else match (refusal (Public_address.of_eio ip) : Public_address.refusal option) with
       | None -> Laws.Everyone
       | Some This_computer -> Laws.This_computer
-      | Some (Own_addresses_unread _ as unread) -> failwith (Public_address.refusal_to_string unread)
+      | Some (Own_addresses_unread as unread) -> failwith (Public_address.refusal_to_string unread)
       | Some
           ( Loopback | Unspecified | Private_network | Shared_address_space | Link_local | Multicast | Reserved
           | Attached_network ) -> Laws.Inside in

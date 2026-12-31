@@ -535,8 +535,8 @@ let test_a_redirect_comes_no_nearer () =
   Alcotest.(check bool) "not followed" true
     (Signal_follow_laws.follow String.equal request next = Signal_follow_laws.(Refuse Comes_nearer));
   Alcotest.check_raises "own addresses unread"
-    (Failure "the addresses of this computer could not be read: fixture")
-    (fun () -> ignore (first (Error "fixture") : string Signal_follow_laws.place));
+    (Failure "the addresses of this computer could not be read")
+    (fun () -> ignore (first (Error ()) : string Signal_follow_laws.place));
   let own = Ok [ Own_addresses.V4 (Ipaddr.V4.of_string_exn "8.8.4.4") ] in
   Alcotest.(check bool) "nor from inside to a public address of this computer" true
     (Signal_follow_laws.follow String.equal { request with at_place = next }

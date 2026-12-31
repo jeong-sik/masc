@@ -72,10 +72,13 @@ type event =
     being unobserved, and an allowlist that only records its refusals still
     cannot answer "where did this keeper go". *)
 
-val sockaddr_refusal : Eio.Net.Sockaddr.stream -> string option
-(** [None] for a public global unicast address beyond this computer and its
-    IPv6 networks, else why it is not one. See
-    {!For_testing.ip_refusal_of_string}. *)
+val address_refusal :
+  refusal:(Ipaddr.t -> Public_address.refusal option) ->
+  host:string ->
+  Eio.Net.Sockaddr.stream ->
+  Egress_proxy_decision.refusal option
+(** Why the proxy does not connect to this address of [host]. [None] admits it.
+    The proxy gives it {!Public_address.ip_refusal}. *)
 
 (** How a client's bytes arrive. The reply is raw in both. *)
 type client_stream =

@@ -157,11 +157,20 @@ let address_failed_to_answer = function
   | _ -> false
 ;;
 
-let sockaddr_refusal (addr : Eio.Net.Sockaddr.stream) =
+let address_refusal ~refusal ~host (addr : Eio.Net.Sockaddr.stream) =
+  let forbidden detail = Egress_proxy_decision.Forbidden_address { host; detail } in
   match addr with
-  | `Unix _ -> Some "non-IP socket address"
+  | `Unix _ -> Some (forbidden "non-IP socket address")
   | `Tcp (ip, _) ->
-    Option.map Public_address.refusal_to_string Public_address.(ip_refusal (of_eio ip))
+    Option.map
+      (function
+        | Public_address.Own_addresses_unread as unread ->
+          Egress_proxy_decision.Address_not_judged
+            { host; detail = Public_address.refusal_to_string unread }
+        | ( Loopback | Unspecified | Private_network | Shared_address_space | Link_local
+          | Multicast | Reserved | This_computer | Attached_network ) as refusal ->
+          forbidden (Public_address.refusal_to_string refusal))
+      (refusal (Public_address.of_eio ip))
 ;;
 
 (* Try them in order and report the last failure. Reporting the first would
@@ -376,13 +385,12 @@ let handle_connection
              (match
                 if allow_private_ips
                 then None
-                else List.find_map sockaddr_refusal addresses
+                else
+                  List.find_map
+                    (address_refusal ~refusal:Public_address.ip_refusal ~host:host_text)
+                    addresses
               with
-              | Some reason ->
-                let refusal =
-                  Egress_proxy_decision.Forbidden_address
-                    { host = host_text; detail = reason }
-                in
+              | Some refusal ->
                 emit (Refused { detail = Egress_proxy_decision.refusal_to_string refusal });
                 ignore_flow_error (fun () ->
                   write_all

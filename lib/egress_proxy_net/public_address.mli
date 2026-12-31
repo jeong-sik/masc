@@ -20,9 +20,10 @@ type refusal =
   | This_computer  (** On one of this computer's network interfaces. *)
   | Attached_network
       (** In the IPv6 prefix of one of this computer's network interfaces. *)
-  | Own_addresses_unread of string
-      (** The system did not say which addresses this computer has. The detail
-          is for display. *)
+  | Own_addresses_unread
+      (** The system did not say which addresses this computer has. {!ip_refusal}
+          writes why to the log and gives no detail here, because a refusal is
+          shown to whoever asked for the address. *)
 
 val refusal_to_string : refusal -> string
 (** A phrase for a reply a model or an operator reads, such as
@@ -35,7 +36,7 @@ val ip_refusal : Ipaddr.t -> refusal option
     carry. Reads this computer's addresses each time. *)
 
 val refusal_given :
-  own:(unit -> (Own_addresses.t list, string) result) -> Ipaddr.t -> refusal option
+  own:(unit -> (Own_addresses.t list, unit) result) -> Ipaddr.t -> refusal option
 (** {!ip_refusal} with the reading of this computer's addresses given. It is
     read only for an address that no special-purpose range refuses. *)
 

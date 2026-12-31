@@ -437,8 +437,7 @@ let test_own_addresses_unread_is_runtime_failure () =
     (fun ~timeout_sec:_ ~headers:_ ~max_response_bytes:_ _url ->
       Error
         (Masc.Tool_misc_web_fetch.Destination_refused
-           (Outbound_address.Refused_address
-              (Public_address.Own_addresses_unread "fixture"))))
+           (Outbound_address.Refused_address Public_address.Own_addresses_unread)))
     (fun () ->
       check (option string) "failure class" (Some "runtime_failure")
         (Tool_result.failure_class (handle "https://example.com/own-unread")

@@ -24,8 +24,10 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: drawn-again }
-          - { os: ubuntu-24.04, what: drawn-again-fixed }
+          - { os: macos-26, what: phone-held-before }
+          - { os: macos-26, what: phone-held }
+          - { os: ubuntu-24.04, what: native-tests }
+          - { os: ubuntu-24.04, what: native-before }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

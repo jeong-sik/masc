@@ -1,0 +1,28 @@
+<style>
+  * { box-sizing: border-box; margin: 0 }
+  body { background: #fbf6ee; color: #2b1a10; font: 16px/24px "Pretendard", sans-serif; padding: 24px 20px 260px }
+  h1 { font-size: 26px; line-height: 34px; font-weight: 700 }
+  .sizes { display: flex; gap: 16px; margin-top: 12px; padding: 12px 0; border-bottom: 1px solid #e4d8c6 }
+  .sizes label { display: flex; align-items: center; gap: 6px }
+  .loaves { list-style: none; padding: 0; margin-top: 12px }
+  .loaves li { display: flex; justify-content: space-between; padding: 14px 0; border-bottom: 1px solid #e4d8c6 }
+  .till { position: fixed; right: 0; bottom: 0; left: 0; padding: 14px 20px 20px; background: #ffffff; border-top: 1px solid #e4d8c6; display: flex; flex-direction: column; gap: 10px }
+  .till p { display: flex; justify-content: space-between }
+  .till .all { font-weight: 700 }
+  .till input[type=text] { height: 40px; padding: 0 12px; border: 1px solid #cbb89c; border-radius: 8px; font: inherit; color: inherit; background: #fffdf8 }
+  .till label { display: flex; align-items: center; gap: 8px }
+  .till button { height: 48px; border: 0; border-radius: 10px; background: #b06c34; color: #ffffff; font: inherit; font-weight: 700 }
+</style>
+<main>
+  <h1>오늘의 빵</h1>
+  <div class="sizes"><label><input type="radio" name="size" value="small">작게</label><label><input type="radio" name="size" value="usual" checked>보통</label><label><input type="radio" name="size" value="large">크게</label></div>
+  <ul class="loaves"><li><span>식빵</span><b>4,500원</b></li><li><span>바게트</span><b>3,800원</b></li><li><span>단팥빵</span><b>2,500원</b></li><li><span>호밀빵</span><b>6,000원</b></li></ul>
+</main>
+<nav class="till">
+  <p><span>빵 4개</span><span>16,800원</span></p>
+  <p><span>배송</span><span>3,000원</span></p>
+  <p class="all"><span>모두</span><span>19,800원</span></p>
+  <input type="text" aria-label="남길 말" placeholder="문 앞에 놓아 주세요">
+  <label><input type="checkbox" checked>종이봉투에 담기</label>
+  <button type="button">주문하기</button>
+</nav>

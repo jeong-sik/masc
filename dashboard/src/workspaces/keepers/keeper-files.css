@@ -258,6 +258,11 @@
   .kp-files {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  /* Without this room the page cannot move the pane's heading to the top. */
+  .kp-files-file-pane[aria-busy="true"] {
+    min-height: 100dvh;
+  }
 }
 
 :root[data-mobile="true"] .kp-files {

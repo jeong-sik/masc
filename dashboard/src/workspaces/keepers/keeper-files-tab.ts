@@ -486,11 +486,10 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
     else void loadFileChange(keeperName, path, asked, reason)
   }
 
-  // On a narrow screen the file pane is above or below what was clicked.
   const compare = (path: string, next: FileComparison) => {
-    setComparison(next)
+    // A new object, so that picking the same one again moves the page again.
+    setComparison({ ...next })
     readChange(path, next, 'mount')
-    filePane.current?.firstElementChild?.scrollIntoView?.({ block: 'nearest' })
   }
 
   const openChange = (path: string, next: FileComparison) => {
@@ -585,6 +584,18 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
       : resourceCache.observe<SharedStorageFileRead>(
           sharedStorageFileKey(keeperName, openShared.storage, openShared.directory, openShared.name),
         ).value
+  const change =
+    openPath !== null && comparison !== null && file !== null
+      ? { path: openPath, comparison, observed: observedChange(keeperName, openPath, comparison, file) }
+      : null
+  const readingChange = change !== null && change.observed.kind === 'loading'
+  // On a narrow screen the file pane is above or below what was clicked. The
+  // page moves to it once: while busy it has the room its change will take.
+  useEffect(() => {
+    if (comparison === null || filePane.current === null) return
+    filePane.current.scrollTop = 0
+    filePane.current.scrollIntoView?.({ block: 'nearest' })
+  }, [comparison])
   const lines = file?.kind === 'value' ? fileLines(file.data.content) : null
   const cursorText = lines !== null && cursorLine !== null ? lines[cursorLine - 1] ?? null : null
   const names = cursorText === null ? [] : namesOnLine(cursorText)
@@ -639,7 +650,13 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
         </nav>
       </div>
 
-      <section ref=${filePane} tabIndex=${-1} className="kp-files-pane kp-files-file-pane" aria-label="열린 파일">
+      <section
+        ref=${filePane}
+        tabIndex=${-1}
+        className="kp-files-pane kp-files-file-pane"
+        aria-label="열린 파일"
+        aria-busy=${readingChange ? 'true' : 'false'}
+      >
         ${openTarget === null || (openTarget.kind === 'shared' && !isOperator)
           ? html`<p className="kp-files-note">왼쪽에서 파일을 고르세요.</p>`
           : openShared !== null && openSharedRevoked
@@ -700,17 +717,17 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
               `
             : file === null
               ? html`<p className="kp-files-note">왼쪽에서 파일을 고르세요.</p>`
-              : comparison !== null
+              : change !== null
               ? html`
               <header className="kp-files-file-head kp-shared-file-head">
-                <span className="mono" data-testid="files-open-path">${openPath}</span>
+                <span className="mono" data-testid="files-open-path">${change.path}</span>
                 <button type="button" className="rich-code-btn" onClick=${showFile}>지금 내용 보기</button>
               </header>
               <${FileChangeView}
-                observed=${observedChange(keeperName, openPath!, comparison, file)}
-                path=${openPath!}
-                comparison=${comparison}
-                onRetry=${() => readChange(openPath!, comparison, 'manual')}
+                observed=${change.observed}
+                path=${change.path}
+                comparison=${change.comparison}
+                onRetry=${() => readChange(change.path, change.comparison, 'manual')}
               />
             `
               : html`

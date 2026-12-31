@@ -157,7 +157,7 @@ export function groundOf({ style, files = [] }: Pick<LayoutBox, 'style' | 'files
     if (across || down) {
       // One of them begins there, and all of them go on under the edges as well.
       const begins = (place: number, edge: number, side: number, goes: boolean) => tenth(goes ? (((place + edge) % side) + side) % side : place + edge)
-      return [{ paint: { is: 'tiles', of: paint, ...(isOwn && across && down ? {} : { size: { width: sizeOf(wide), height: sizeOf(high) } }), x: begins(from.x, edges.left, w, across), y: begins(from.y, edges.top, h, down), across, down } }]
+      return [{ paint: { is: 'tiles', of: paint, ...(isOwn && across && down ? {} : { size: { width: sizeOf(wide), height: sizeOf(high) } }), ...(file?.w && file.h ? { file } : {}), x: begins(from.x, edges.left, w, across), y: begins(from.y, edges.top, h, down), across, down } }]
     }
     const beside = endOf(left, room.w - w), below = endOf(top, room.h - h), [before, after] = heldOff(beside.end, beside.off), [above, under] = heldOff(below.end, below.off)
     const one = { ...PLAINLY, ...shown(paint), width: sizeOf(wide), height: sizeOf(high), apart: { top: above, right: after, bottom: under, left: before } } as Node

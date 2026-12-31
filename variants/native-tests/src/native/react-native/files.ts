@@ -14,6 +14,7 @@ import type { Shown } from './layers.ts'
 import type { Sheet } from './sheet.ts'
 import { theming } from './theme.ts'
 import { TICKS } from './tick.ts'
+import { TILES } from './tiles.ts'
 import { type Names, writeScreen } from './view.ts'
 
 const written = (code: Code) => `${code.join('\n')}\n`
@@ -23,7 +24,7 @@ const themedIn = (code: Code): readonly string[] => THEMED.filter(([, says]) => 
 /** The filters of an SVG that react-native-svg knows by name, and draws nothing of. */
 const UNDRAWN = /<(fe(?:ComponentTransfer|ConvolveMatrix|DiffuseLighting|DisplacementMap|Image|Morphology|SpecularLighting|Tile|Turbulence))\b/
 /** What a view can use that is in a file of the design. */
-const OURS: ReadonlyMap<string, string> = new Map([['Folds', './folds'], ['Tick', './tick']])
+const OURS: ReadonlyMap<string, string> = new Map([['Folds', './folds'], ['Tick', './tick'], ['Tiles', './tiles']])
 /** Styles that the file of every page has. */
 const SHARED = ['screen', 'canvas', 'below', 'held'] as const
 
@@ -81,6 +82,7 @@ export function reactNativeFiles({ name, screen, faces, named, svgs = new Map(),
   files.set('theme.tsx', written(theme.code([...themed])))
   if (uses('Folds')) files.set('folds.tsx', FOLDS)
   if (uses('Tick')) files.set('tick.tsx', TICKS)
+  if (uses('Tiles')) files.set('tiles.tsx', TILES)
   for (const { name: own, svg } of drawings) { const what = UNDRAWN.exec(svg)?.[1]; if (what) lost.set(`${own}: a filter`, { in: 'drawings.ts', what: `${own}: a filter`, outcome: 'dropped', say: `react-native-svg has no ${what}, and draws it without.` }) }
   if (drawings.length) files.set('drawings.ts', written(['/** The drawings of this design, as SVG. */', 'export const drawings = {', ...indented(drawings.map(one => `${one.name}: ${quoted(one.svg)},`)), '} as const']))
   return { files, fonts: theme.worn(), pictures: [...pictures], lost: [...lost.values()] }

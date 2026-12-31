@@ -15,10 +15,10 @@ export function Tick({ isOn, onChange, round = false, size = 13, tint = BLUE, st
   readonly tint?: string
   readonly style?: StyleProp<ViewStyle>
 }) {
-  const unit = size / 13, white = '#ffffff'
-  const box: ViewStyle = { width: size, height: size, borderWidth: unit, borderColor: isOn ? tint : RIM, borderRadius: round ? size / 2 : 2 * unit, backgroundColor: isOn && !round ? tint : white }
-  const dot: ViewStyle = { margin: 1.5 * unit, flex: 1, borderRadius: size / 2, backgroundColor: tint }
-  const hook: ViewStyle = { position: 'absolute', left: 3.35 * unit, top: 0.91 * unit, width: 4.5 * unit, height: 8.2 * unit, borderColor: white, borderRightWidth: 1.9 * unit, borderBottomWidth: 1.9 * unit, transform: [{ rotate: '43deg' }] }
+  const white = '#ffffff'
+  const box: ViewStyle = { width: size, height: size, borderWidth: 1, borderColor: isOn ? tint : RIM, borderRadius: round ? size / 2 : isOn ? 2 : 2.5, backgroundColor: isOn && !round ? tint : white }
+  const dot: ViewStyle = { margin: 0.2 * size - 1, flex: 1, borderRadius: size / 2, backgroundColor: tint }
+  const hook: ViewStyle = { position: 'absolute', left: 0.32 * size - 1, top: 0.1 * size - 1, width: 0.35 * size, height: 0.66 * size, borderColor: white, borderRightWidth: 0.16 * size, borderBottomWidth: 0.16 * size, transform: [{ rotate: '38.6deg' }] }
   return (
     // A finger needs more room than it takes.
     <Pressable role={round ? 'radio' : 'checkbox'} aria-checked={isOn} hitSlop={Math.max(0, (44 - size) / 2)} {...given} onPress={() => onChange(round || !isOn)} style={[{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }, style]}>

@@ -298,24 +298,25 @@ fun Tick(isOn: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifi
       .then(if (name.isEmpty()) Modifier else Modifier.semantics { contentDescription = name })
       .defaultMinSize(13.dp, 13.dp)
       .drawBehind {
-        val unit = size.minDimension / 13
+        val side = size.minDimension
+        val line = 1.dp.toPx()
         val edge = Color(0xFF767676)
-        translate((size.width - 13 * unit) / 2, (size.height - 13 * unit) / 2) {
-          val middle = Offset(6.5f * unit, 6.5f * unit)
+        translate((size.width - side) / 2, (size.height - side) / 2) {
+          val middle = Offset(side / 2, side / 2)
           when {
             round -> {
-              drawCircle(Color.White, 6.5f * unit, middle)
-              drawCircle(if (isOn) tint else edge, 6 * unit, middle, style = Stroke(unit))
-              if (isOn) drawCircle(tint, 4 * unit, middle)
+              drawCircle(Color.White, side / 2 - 0.2f * line, middle)
+              drawCircle(if (isOn) tint else edge, (side - line) / 2, middle, style = Stroke(line))
+              if (isOn) drawCircle(tint, 0.3f * side, middle)
             }
             isOn -> {
-              drawBox(tint, 0f, 13 * unit, 2 * unit)
-              val hook = Path().apply { moveTo(2.9f * unit, 6.7f * unit); lineTo(5.4f * unit, 9.2f * unit); lineTo(10.2f * unit, 3.8f * unit) }
-              drawPath(hook, Color.White, style = Stroke(1.9f * unit, cap = StrokeCap.Butt, join = StrokeJoin.Miter))
+              drawBox(tint, 0f, side, 2 * line)
+              val hook = Path().apply { moveTo(0.2f * side, 0.5f * side); lineTo(0.4f * side, 0.7f * side); lineTo(0.8f * side, 0.2f * side) }
+              drawPath(hook, Color.White, style = Stroke(0.16f * side, cap = StrokeCap.Butt, join = StrokeJoin.Miter))
             }
             else -> {
-              drawBox(edge, 0f, 13 * unit, 2 * unit)
-              drawBox(Color.White, unit, 11 * unit, unit)
+              drawBox(edge, 0f, side, 2.5f * line)
+              drawBox(Color.White, line, side - 2 * line, 1.5f * line)
             }
           }
         }

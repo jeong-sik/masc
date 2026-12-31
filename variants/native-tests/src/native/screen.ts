@@ -33,8 +33,8 @@ export type Paint =
   /** From a point as far as the farthest corner, as wide for its height as the box unless it is a circle. */
   | { readonly is: 'radial'; readonly x: number; readonly y: number; readonly stops: readonly Stop[]; readonly circle?: true }
   | { readonly is: 'picture'; readonly picture: string; readonly fit: Fit }
-  /** The same piece again to the side, below, or both, one of them so far from the corner. A picture without a size is as large as its file. */
-  | { readonly is: 'tiles'; readonly of: Paint; readonly size?: { readonly width: Size; readonly height: Size }; readonly x: number; readonly y: number; readonly across: boolean; readonly down: boolean }
+  /** The same piece again to the side, below, or both, one of them so far from the corner. A picture without a size is as large as its `file`. */
+  | { readonly is: 'tiles'; readonly of: Paint; readonly size?: { readonly width: Size; readonly height: Size }; readonly file?: { readonly w: number; readonly h: number }; readonly x: number; readonly y: number; readonly across: boolean; readonly down: boolean }
 export type Fit = 'cover' | 'contain' | 'fill' | 'none'
 
 export interface Edge { readonly width: number; readonly colour: Hex; readonly dashed: boolean }

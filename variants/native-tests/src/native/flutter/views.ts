@@ -203,40 +203,36 @@ class _TickPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final unit = size.shortestSide / 13;
-    canvas.translate(
-      (size.width - 13 * unit) / 2,
-      (size.height - 13 * unit) / 2,
-    );
-    canvas.scale(unit);
+    final side = size.shortestSide;
+    canvas.translate((size.width - side) / 2, (size.height - side) / 2);
     final ink = Paint()..color = isOn ? tint : const Color(0xFF767676);
     final white = Paint()..color = const Color(0xFFFFFFFF);
     if (isRound) {
-      const middle = Offset(6.5, 6.5);
-      canvas.drawCircle(middle, 6.5, ink);
-      canvas.drawCircle(middle, 5.5, white);
-      if (isOn) canvas.drawCircle(middle, 4, ink);
+      final middle = Offset(side / 2, side / 2);
+      canvas.drawCircle(middle, side / 2, ink);
+      canvas.drawCircle(middle, side / 2 - 1, white);
+      if (isOn) canvas.drawCircle(middle, 0.3 * side, ink);
       return;
     }
-    RRect box(double from, double side, double corner) =>
-        RRect.fromRectAndRadius(
-          Rect.fromLTWH(from, from, side, side),
-          Radius.circular(corner),
-        );
-    canvas.drawRRect(box(0, 13, 2), ink);
+    RRect box(double from, double corner) => RRect.fromRectAndRadius(
+      Rect.fromLTWH(from, from, side - 2 * from, side - 2 * from),
+      Radius.circular(corner),
+    );
     if (isOn) {
       final hook = Path()
-        ..moveTo(2.9, 6.7)
-        ..lineTo(5.4, 9.2)
-        ..lineTo(10.2, 3.8);
+        ..moveTo(0.2 * side, 0.5 * side)
+        ..lineTo(0.4 * side, 0.7 * side)
+        ..lineTo(0.8 * side, 0.2 * side);
+      canvas.drawRRect(box(0, 2), ink);
       canvas.drawPath(
         hook,
         white
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.9,
+          ..strokeWidth = 0.16 * side,
       );
     } else {
-      canvas.drawRRect(box(1, 11, 1), white);
+      canvas.drawRRect(box(0, 2.5), ink);
+      canvas.drawRRect(box(1, 1.5), white);
     }
   }
 

@@ -113,19 +113,21 @@ export function drawnFrom(svg: string): Drawn {
     const side = { x: along.y / long, y: -along.x / long }, far = (end.x - from.x) * side.x + (end.y - from.y) * side.y
     return { is: 'linear', from, to: { x: from.x + side.x * far, y: from.y + side.y * far }, stops }
   }
-  /** Where the shapes of a clip are, in the units of the drawing. */
+  /** Where the shapes of a clip are, in the units of the drawing. What nobody can cut with cuts nothing. */
   const clipAt = (id: string, to: Matrix, steps: readonly Step[]): string | undefined => {
     const clip = byId.get(id)
     if (clip?.tagName !== 'clipPath') return undefined
     const its = saidBy(clip), room = its.get('clipPathUnits') === 'objectBoundingBox' ? roomOf(steps) : undefined, whole = by(by(to, turnIn(its.get('transform'))), room ? [room.w, 0, 0, room.h, room.x, room.y] : STAYS)
-    return clip.childNodes.flatMap(node => { if (!isElement(node)) return []; const own = saidBy(node), path = shapeOf(node.tagName, own); return path ? [writtenPath(movedSteps(stepsOf(path), by(whole, turnIn(own.get('transform')))))] : [] }).join('') || 'M0 0'
+    const kids = clip.childNodes.filter(node => isElement(node)).filter(node => !NOT_SEEN.test(node.tagName)), shapes = kids.map(node => { const own = saidBy(node); return { own, path: shapeOf(node.tagName, own) } })
+    if (shapes.some(({ path }) => path === undefined)) { lost.add('a clip that is no shape'); return undefined }
+    return shapes.map(({ own, path }) => (path ? writtenPath(movedSteps(stepsOf(path), by(whole, turnIn(own.get('transform'))))) : '')).join('') || 'M0 0'
   }
 
   const go = (e: Tree.Element, around: Around, deep: number): void => {
     const own = saidBy(e), tag = e.tagName
     if (NOT_SEEN.test(tag) || own.get('display') === 'none' || deep > 64) return
     const says: Said = new Map([...around.says, ...HANDED_ON.flatMap(name => { const value = own.get(name); return value === undefined || value === 'inherit' ? [] : [[name, value] as const] })]), to = by(around.to, turnIn(own.get('transform'))), opacity = around.opacity * shares(own, 'opacity'), path = shapeOf(tag, own)
-    for (const what of ['mask', 'filter']) if ((own.get(what) ?? 'none') !== 'none') lost.add(`a ${what}`)
+    for (const what of ['mask', 'filter', 'marker-start', 'marker-mid', 'marker-end']) if ((own.get(what) ?? 'none') !== 'none') lost.add(`a ${what.split('-')[0]}`)
     const steps = path === undefined ? [] : stepsOf(path), clip = named(own.get('clip-path')), cut = clip === undefined ? undefined : clipAt(clip, to, steps), clips = cut === undefined ? around.clips : [...around.clips, cut]
     if (path === undefined) {
       if (tag === 'use') { const of = byId.get((own.get('href') ?? own.get('xlink:href') ?? '').slice(1)); if (of && of !== e) go(of, { says, to: by(to, [1, 0, 0, 1, numberIn(own, 'x'), numberIn(own, 'y')]), opacity, clips }, deep + 1); return }

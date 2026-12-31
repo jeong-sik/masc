@@ -1,0 +1,51 @@
+<!doctype html><html lang="ko"><title>Oven Note</title><style>
+  * { box-sizing: border-box; margin: 0 }
+  body { font: 16px/1.5 Pretendard, sans-serif; color: #2b1a10; background: #faf3e6 }
+  main { display: grid; gap: 20px; padding: 24px 20px 40px }
+  h1 { font: 400 32px/1.1 Rye, Pretendard, serif; letter-spacing: -.01em }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px }
+  .chip { display: grid; place-items: center; height: 44px; padding: 0 16px; border-radius: 22px; background: #fff }
+  .on { background: #2b1a10; color: #faf3e6 }
+  .tag { display: grid; place-items: center; min-width: 72px; min-height: 44px; border: 1px solid #b06c34 }
+  .tick { display: flex; align-items: center; gap: 10px }
+  .box { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; font-size: 14px; line-height: 1; color: #fff; background: #b06c34 }
+  .field { display: grid; gap: 6px; font-weight: 600 }
+  .field input { width: 100%; height: 48px; padding: 0 12px; border: 1px solid #b06c34; border-radius: 8px; font: inherit; font-weight: 400; background: #fff }
+  .field input[type=range] { height: 28px; padding: 0; border: 0; background: none; accent-color: #b06c34 }
+  .rows, .even { display: grid; grid-template-columns: 1fr 1fr; gap: 8px }
+  .rows { grid-auto-rows: minmax(64px, auto) }
+  .even { grid-auto-rows: 1fr }
+  .rows p, .even p { padding: 8px 12px; background: #fff }
+  .bar { appearance: none; width: 100%; height: 12px; border-radius: 6px; overflow: hidden }
+  .bar::-webkit-progress-bar { background: #ecd9b8 }
+  .bar::-webkit-progress-value { border-radius: 6px; background: linear-gradient(90deg, #e0a458, #b06c34) }
+  .none { display: grid; place-content: center; justify-items: center; gap: 4px; min-height: 140px; border: 1px dashed #b06c34 }
+  .both { display: grid; gap: 4px; height: 120px }
+  .both p { padding: 0 12px; background: #fff }
+  .half { align-content: center; height: 96px; padding: 0 12px; background: #fff }
+  button { width: 100%; min-height: 52px; border: 0; border-radius: 10px; font: 600 17px/1.4 Pretendard, sans-serif; color: #faf3e6; background: #2b1a10 }
+  .sum { display: flex; justify-content: space-between }
+  .sum b { font-variant-numeric: tabular-nums }
+  .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  img { display: block; width: 96px; height: 64px }
+</style>
+<main>
+  <h1>Oven Note</h1>
+  <div class="chips"><span class="chip on">오늘</span><span class="chip">내일</span><span class="tag">모레</span></div>
+  <p class="tick"><span class="box">✓</span>포장해 주세요</p>
+  <p class="tick"><input type="checkbox" checked aria-label="보냉 상자"><span>보냉 상자 4*6*8cm, _깨지기 쉬움_</span></p>
+  <label class="field">받는 분<input placeholder="*이름을 적어 주세요*"></label>
+  <label class="field">개수<input type="range" min="1" max="24" step="1" value="6"></label>
+  <div class="rows"><p>호밀빵</p><p>식빵</p><p>바게트</p></div>
+  <div class="even"><p>하나</p><p>둘<br>셋</p><p>넷<br>다섯<br>여섯</p></div>
+  <progress class="bar" max="40" value="28"></progress>
+  <progress max="40" value="28" style="width: 100%"></progress>
+  <div class="none"><b>아직 없어요</b><span>첫 빵을 적어 보세요</span></div>
+  <div class="both"><p>하나</p><p>둘</p></div>
+  <div class="half"><p>가운데</p><p>그 아래</p></div>
+  <div><p class="sum">합계 <b>12,340원</b></p><p class="sum">배송 <b>1,111원</b></p></div>
+  <h2 class="unseen">화덕</h2>
+  <img src="asset:loaf.svg" alt="빵 하나">
+  <button>예약하기</button>
+  <p>다른 빵은 <a href="https://bread.example/list">빵 목록</a>에 있어요.</p>
+</main></html>

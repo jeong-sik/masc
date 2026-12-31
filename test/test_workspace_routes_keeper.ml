@@ -1476,9 +1476,9 @@ let test_work_folders_are_the_latest_worked_in_first () =
     Alcotest.check places "a clone, and worktrees that name their Git directory either way"
       [ "repo/.worktrees/x", Some 300_000; "beside", Some 200_000; "repo", Some 100_000 ]
       (folders read);
-    Sys.remove (index_of ".git/worktrees/x");
-    Alcotest.check places "one without a time is last"
-      [ "beside", Some 200_000; "repo", Some 100_000; "repo/.worktrees/x", None ]
+    Sys.remove (index_of ".git/worktrees/beside");
+    Alcotest.check places "one without a time is last, and the others keep their own"
+      [ "repo/.worktrees/x", Some 300_000; "repo", Some 100_000; "beside", None ]
       (folders read);
     Alcotest.check places "without the times they stay as Git lists them"
       [ "repo", None; "beside", None; "repo/.worktrees/x", None ]

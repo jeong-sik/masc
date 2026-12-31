@@ -23,7 +23,12 @@ from harbor.agents.base import BaseAgent
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 
-from scripts.bench.core.masc_session import IsolatedMascServer, git_head_sha
+from scripts.bench.core.masc_session import (
+    IsolatedMascServer,
+    git_head_sha,
+    parse_attached_loading,
+    parse_optional_csv,
+)
 from scripts.bench.core.mcp_tool_proxy import LoopbackMcpToolProxy
 from scripts.bench.core.scorecard import export_atif_trajectory
 
@@ -230,12 +235,43 @@ class MascKeeperAgent(BaseAgent):
         self._proxy.start()
 
         try:
+            raw_binary = self._get_env("MASC_BENCH_BINARY")
+            masc_binary = Path(raw_binary) if raw_binary and raw_binary.strip() else None
+            raw_prompt_override = self._get_env("MASC_BENCH_PROMPT_OVERRIDE")
+            prompt_override_path = (
+                Path(raw_prompt_override) if raw_prompt_override and raw_prompt_override.strip() else None
+            )
+            tools_allow = parse_optional_csv(self._get_env("MASC_BENCH_TOOLS_ALLOW"))
+            raw_deny = self._get_env("MASC_BENCH_TOOLS_DENY")
+            extra_deny_tools = parse_optional_csv(raw_deny) if raw_deny is not None else None
+            attached_loading = parse_attached_loading(
+                self._get_env("MASC_BENCH_ATTACHED_LOADING"),
+                allow_blank=True,
+            )
+            raw_disable_skills = self._get_env("MASC_BENCH_DISABLE_SKILLS")
+            disable_skills = (
+                raw_disable_skills.strip().lower() in ("1", "true", "yes")
+                if raw_disable_skills is not None
+                else None
+            )
+            raw_capture_dir = self._get_env("MASC_BENCH_CAPTURE_PROVIDER_INPUTS_DIR")
+            capture_provider_inputs_dir = (
+                Path(raw_capture_dir) if raw_capture_dir and raw_capture_dir.strip() else None
+            )
+
             enable_otel = bool(self._get_env("MASC_BENCH_OTEL_ENDPOINT"))
             self._server = IsolatedMascServer(
                 models=[self._arm],
                 work_dir=self.logs_dir / "masc-isolated",
+                masc_binary=masc_binary,
                 enable_otel=enable_otel,
                 otel_endpoint=self._get_env("MASC_BENCH_OTEL_ENDPOINT"),
+                prompt_override_path=prompt_override_path,
+                tools_allow=tools_allow,
+                extra_deny_tools=extra_deny_tools,
+                attached_loading=attached_loading,
+                disable_skills=disable_skills,
+                capture_provider_inputs_dir=capture_provider_inputs_dir,
             )
             await asyncio.to_thread(self._server.start)
 

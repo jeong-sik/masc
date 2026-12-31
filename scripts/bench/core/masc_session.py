@@ -394,11 +394,45 @@ def build_prompt_overrides_payload(
     return {"schema_version": 2, "overrides": entries}
 
 
+_VALID_ATTACHED_LOADING = frozenset({"deferred", "eager"})
+
+
+def _parse_csv_list(raw: str) -> list[str]:
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
 def _parse_csv_env(name: str) -> list[str]:
     raw = os.environ.get(name)
     if not raw:
         return []
-    return [item.strip() for item in raw.split(",") if item.strip()]
+    return _parse_csv_list(raw)
+
+
+def parse_optional_csv(raw: str | None) -> list[str] | None:
+    """Parse an optional CSV value where None means absent and '' means an explicit empty list."""
+    if raw is None:
+        return None
+    return _parse_csv_list(raw)
+
+
+def parse_attached_loading(raw: str | None, *, allow_blank: bool = True) -> str | None:
+    """Validate keeper tools.attached_loading against MASC's closed vocabulary (deferred | eager)."""
+    if raw is None:
+        return None
+    value = raw.strip()
+    if not value:
+        if allow_blank:
+            return None
+        raise ValueError(
+            "Invalid attached_loading ''; expected one of: "
+            + ", ".join(sorted(_VALID_ATTACHED_LOADING))
+        )
+    if value not in _VALID_ATTACHED_LOADING:
+        raise ValueError(
+            f"Invalid attached_loading {raw!r}; expected one of: "
+            + ", ".join(sorted(_VALID_ATTACHED_LOADING))
+        )
+    return value
 
 
 def _toml_string(value: str) -> str:
@@ -468,7 +502,9 @@ class IsolatedMascServer:
         extra_env: dict[str, str] | None = None,
         autonomous_enabled: bool = False,
         prompt_override_path: Path | None = None,
+        tools_allow: list[str] | None = None,
         extra_deny_tools: list[str] | None = None,
+        attached_loading: str | None = None,
         disable_skills: bool | None = None,
         capture_provider_inputs_dir: Path | None = None,
     ) -> None:
@@ -487,10 +523,20 @@ class IsolatedMascServer:
             if prompt_override_path is not None
             else (Path(env_prompt).resolve() if env_prompt and env_prompt.strip() else None)
         )
+        self.tools_allow: list[str] | None = (
+            list(tools_allow)
+            if tools_allow is not None
+            else parse_optional_csv(os.environ.get("MASC_BENCH_TOOLS_ALLOW"))
+        )
         self.extra_deny_tools: list[str] = (
             list(extra_deny_tools)
             if extra_deny_tools is not None
             else _parse_csv_env("MASC_BENCH_TOOLS_DENY")
+        )
+        self.attached_loading: str | None = (
+            parse_attached_loading(attached_loading, allow_blank=False)
+            if attached_loading is not None
+            else parse_attached_loading(os.environ.get("MASC_BENCH_ATTACHED_LOADING"), allow_blank=True)
         )
         if disable_skills is not None:
             self.disable_skills = disable_skills
@@ -961,10 +1007,19 @@ class IsolatedMascServer:
         network_mode: str = "none",
         disable_native_tools: bool = False,
         disable_web_tools: bool = True,
+        tools_allow: list[str] | None = None,
         attached_allow: list[str] | None = None,
+        attached_loading: str | None = None,
     ) -> dict[str, Any]:
         service, model = arm.split(":", 1)
         runtime_id = order_name_for(service, model)
+
+        effective_tools_allow = self.tools_allow if tools_allow is None else list(tools_allow)
+        effective_attached_loading = (
+            parse_attached_loading(attached_loading, allow_blank=False)
+            if attached_loading is not None
+            else self.attached_loading
+        )
 
         profile_dir = self.config_dir / "keepers"
         profile_dir.mkdir(parents=True, exist_ok=True)
@@ -977,8 +1032,14 @@ class IsolatedMascServer:
         ]
         if disable_native_tools:
             lines.append('tools.native = "none"')
+        if effective_tools_allow is not None:
+            lines.append(
+                "tools.allow = [" + ", ".join(_toml_string(t) for t in effective_tools_allow) + "]"
+            )
         if attached_allow is not None:
             lines.append("tools.attached_allow = [" + ", ".join(_toml_string(t) for t in attached_allow) + "]")
+        if effective_attached_loading is not None:
+            lines.append(f"tools.attached_loading = {_toml_string(effective_attached_loading)}")
         deny: list[str] = []
         if disable_web_tools:
             deny.extend(
@@ -1256,7 +1317,10 @@ class IsolatedMascServer:
                     "tool_schema_bytes": tool_bytes,
                     "tool_names": tool_names,
                     "prompt_override_path": str(self.prompt_override_path) if self.prompt_override_path else None,
+                    "tools_allow": self.tools_allow,
                     "extra_deny_tools": self.extra_deny_tools,
+                    "attached_loading": self.attached_loading,
+                    "disable_skills": self.disable_skills,
                 }
                 (dest / "summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 

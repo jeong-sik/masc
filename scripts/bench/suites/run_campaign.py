@@ -612,8 +612,17 @@ def run_harbor_ab_matrix(
         if harness == "masc":
             cmd.extend(["--agent", "scripts.bench.adapters.harbor_masc_agent:MascKeeperAgent"])
             cmd.extend(["--ae", f"MASC_BENCH_ARM={masc_arm}"])
-            if os.environ.get("MASC_BENCH_BINARY"):
-                cmd.extend(["--ae", f"MASC_BENCH_BINARY={os.environ['MASC_BENCH_BINARY']}"])
+            for env_key in (
+                "MASC_BENCH_BINARY",
+                "MASC_BENCH_TOOLS_ALLOW",
+                "MASC_BENCH_TOOLS_DENY",
+                "MASC_BENCH_ATTACHED_LOADING",
+                "MASC_BENCH_DISABLE_SKILLS",
+                "MASC_BENCH_PROMPT_OVERRIDE",
+                "MASC_BENCH_CAPTURE_PROVIDER_INPUTS_DIR",
+            ):
+                if env_key in os.environ and (env_key == "MASC_BENCH_TOOLS_ALLOW" or os.environ[env_key]):
+                    cmd.extend(["--ae", f"{env_key}={os.environ[env_key]}"])
         else:
             cmd.extend(["--agent", harness])
 

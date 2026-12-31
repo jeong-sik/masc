@@ -61,7 +61,9 @@ from scripts.bench.core.masc_session import (
     KeeperTurnResult,
     _is_pid_alive,
     build_prompt_overrides_payload,
+    parse_attached_loading,
     parse_keeper_md_slots,
+    parse_optional_csv,
     pick_isolated_port,
     release_isolated_port,
 )
@@ -1634,9 +1636,128 @@ finally:
                 self.assertEqual(summary["system_prompt_sha256"], sha)
                 self.assertEqual(summary["tool_schema_count"], 1)
                 self.assertEqual(summary["tool_schema_bytes"], 495)
+                self.assertIsNone(summary["tools_allow"])
+                self.assertIsNone(summary["attached_loading"])
+                self.assertTrue(summary["disable_skills"])
                 self.assertIn("New upgraded preamble.", (cap_dir / "k1" / f"system_prompt_{sha[:12]}.txt").read_text(encoding="utf-8"))
             finally:
                 srv.stop()
+
+    def test_tools_allow_and_attached_loading_toml_and_env_parsing(self) -> None:
+        self.assertIsNone(parse_optional_csv(None))
+        self.assertEqual(parse_optional_csv(""), [])
+        self.assertEqual(parse_optional_csv("  , "), [])
+        self.assertEqual(parse_optional_csv("Execute, Read "), ["Execute", "Read"])
+
+        self.assertIsNone(parse_attached_loading(None))
+        self.assertIsNone(parse_attached_loading("   ", allow_blank=True))
+        with self.assertRaises(ValueError):
+            parse_attached_loading("", allow_blank=False)
+        self.assertEqual(parse_attached_loading("eager"), "eager")
+        self.assertEqual(parse_attached_loading(" deferred "), "deferred")
+        with self.assertRaises(ValueError):
+            parse_attached_loading("auto")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_bin = root / "fake_masc"
+            fake_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            fake_bin.chmod(0o755)
+
+            clean_env = {
+                k: v
+                for k, v in os.environ.items()
+                if k
+                not in (
+                    "MASC_BENCH_TOOLS_ALLOW",
+                    "MASC_BENCH_TOOLS_DENY",
+                    "MASC_BENCH_ATTACHED_LOADING",
+                    "MASC_BENCH_DISABLE_SKILLS",
+                )
+            }
+
+            # 1) Unset env leaves tools_allow/attached_loading None and omits both TOML keys.
+            with mock.patch.dict(os.environ, clean_env, clear=True):
+                srv_default = IsolatedMascServer(models=[], work_dir=root / "w_default", masc_binary=fake_bin)
+                try:
+                    self.assertIsNone(srv_default.tools_allow)
+                    self.assertIsNone(srv_default.attached_loading)
+                    self.assertEqual(srv_default.extra_deny_tools, [])
+                    self.assertFalse(srv_default.disable_skills)
+                    with mock.patch.object(srv_default, "http_json", return_value={"ok": True}):
+                        srv_default.create_keeper(
+                            name="k-default",
+                            arm="deepseek:deepseek-flash",
+                            instructions="hi",
+                            disable_native_tools=True,
+                            disable_web_tools=True,
+                        )
+                    toml_default = (srv_default.config_dir / "keepers" / "k-default.toml").read_text(encoding="utf-8")
+                    self.assertNotIn("tools.allow =", toml_default)
+                    self.assertNotIn("tools.attached_loading =", toml_default)
+                    self.assertNotIn("skills.names =", toml_default)
+                finally:
+                    srv_default.stop()
+
+            # 2) Env MASC_BENCH_TOOLS_ALLOW="" + MASC_BENCH_ATTACHED_LOADING=eager + deny + disable_skills.
+            eager_env = dict(clean_env)
+            eager_env.update(
+                {
+                    "MASC_BENCH_TOOLS_ALLOW": "",
+                    "MASC_BENCH_ATTACHED_LOADING": "eager",
+                    "MASC_BENCH_TOOLS_DENY": "Execute",
+                    "MASC_BENCH_DISABLE_SKILLS": "1",
+                }
+            )
+            with mock.patch.dict(os.environ, eager_env, clear=True):
+                srv_eager = IsolatedMascServer(models=[], work_dir=root / "w_eager", masc_binary=fake_bin)
+                try:
+                    self.assertEqual(srv_eager.tools_allow, [])
+                    self.assertEqual(srv_eager.attached_loading, "eager")
+                    self.assertEqual(srv_eager.extra_deny_tools, ["Execute"])
+                    self.assertTrue(srv_eager.disable_skills)
+                    with mock.patch.object(srv_eager, "http_json", return_value={"ok": True}):
+                        srv_eager.create_keeper(
+                            name="k-eager",
+                            arm="deepseek:deepseek-flash",
+                            instructions="hi",
+                            disable_native_tools=True,
+                            disable_web_tools=True,
+                        )
+                        # Per-keeper overrides supersede server defaults.
+                        srv_eager.create_keeper(
+                            name="k-override",
+                            arm="deepseek:deepseek-flash",
+                            instructions="hi",
+                            tools_allow=["Read", "Edit"],
+                            attached_loading="deferred",
+                        )
+                        with self.assertRaises(ValueError):
+                            srv_eager.create_keeper(
+                                name="k-bad",
+                                arm="deepseek:deepseek-flash",
+                                instructions="hi",
+                                attached_loading="invalid",
+                            )
+                    toml_eager = (srv_eager.config_dir / "keepers" / "k-eager.toml").read_text(encoding="utf-8")
+                    self.assertIn("tools.allow = []", toml_eager)
+                    self.assertIn('tools.attached_loading = "eager"', toml_eager)
+                    self.assertIn("skills.names = []", toml_eager)
+                    self.assertIn('"Execute"', toml_eager)
+                    self.assertIn('"WebSearch"', toml_eager)
+
+                    toml_override = (srv_eager.config_dir / "keepers" / "k-override.toml").read_text(encoding="utf-8")
+                    self.assertIn('tools.allow = ["Read", "Edit"]', toml_override)
+                    self.assertIn('tools.attached_loading = "deferred"', toml_override)
+                finally:
+                    srv_eager.stop()
+
+            # 3) Invalid MASC_BENCH_ATTACHED_LOADING fails closed before reserving a server process.
+            bad_env = dict(clean_env)
+            bad_env["MASC_BENCH_ATTACHED_LOADING"] = "bogus"
+            with mock.patch.dict(os.environ, bad_env, clear=True):
+                with self.assertRaises(ValueError):
+                    IsolatedMascServer(models=[], work_dir=root / "w_bad", masc_binary=fake_bin)
 
     def test_stop_kills_process_and_releases_lock_when_capture_fails_and_context_cleans_workdir(self) -> None:
         base = self._find_contiguous_free_range(4)
@@ -1878,12 +1999,21 @@ def _harbor_stubs() -> dict[str, types.ModuleType]:
     harbor_models_ctx = types.ModuleType("harbor.models.agent.context")
 
     class _BaseAgent:
-        def __init__(self, logs_dir: Path, model_name: str | None = None, **_: object) -> None:
+        def __init__(
+            self,
+            logs_dir: Path,
+            model_name: str | None = None,
+            extra_env: dict[str, str] | None = None,
+            **_: object,
+        ) -> None:
             self.logs_dir = logs_dir
             self.model_name = model_name
             self.session_id = "sess-test"
+            self._extra_env: dict[str, str] = dict(extra_env) if extra_env else {}
 
         def _get_env(self, key: str) -> str | None:
+            if key in self._extra_env:
+                return self._extra_env[key]
             return os.environ.get(key)
 
     harbor_agents_base.BaseAgent = _BaseAgent  # type: ignore[attr-defined]
@@ -2304,6 +2434,129 @@ class TestReviewP2Fixes(unittest.TestCase):
                     self.assertIsNone(agent._proxy)
                 finally:
                     sys.modules.pop("scripts.bench.adapters.harbor_masc_agent", None)
+
+    def test_harbor_forwards_native_tools_allow_attached_loading_and_ae_env(self) -> None:
+        stubs = _harbor_stubs()
+        captured_kwargs: list[dict[str, object]] = []
+        proxy_stopped = {"count": 0}
+
+        class _CapturingServer:
+            def __init__(self, **kwargs: object) -> None:
+                captured_kwargs.append(dict(kwargs))
+
+            def start(self) -> None:
+                return None
+
+            def declare_loopback_mcp_provider(self, **_: object) -> None:
+                return None
+
+            def create_keeper(self, **_: object) -> None:
+                return None
+
+            def attach_identity_provider(self, *_: object) -> None:
+                return None
+
+            def stop(self, cleanup_work_dir: bool = False) -> None:
+                return None
+
+        class _FakeProxy:
+            url = "http://127.0.0.1:19998/mcp"
+
+            def __init__(self, **_: object) -> None:
+                pass
+
+            def register(self, **_: object) -> None:
+                return None
+
+            def read_only_tool_names(self) -> list[str]:
+                return []
+
+            def start(self) -> None:
+                return None
+
+            def stop(self) -> None:
+                proxy_stopped["count"] += 1
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with mock.patch.dict(sys.modules, stubs):
+                sys.modules.pop("scripts.bench.adapters.harbor_masc_agent", None)
+                mod = importlib.import_module("scripts.bench.adapters.harbor_masc_agent")
+                try:
+                    with (
+                        mock.patch.object(mod, "IsolatedMascServer", _CapturingServer),
+                        mock.patch.object(mod, "LoopbackMcpToolProxy", _FakeProxy),
+                    ):
+                        # Harbor --ae (extra_env) overrides os.environ and preserves empty MASC_BENCH_TOOLS_ALLOW="".
+                        agent = mod.MascKeeperAgent(
+                            logs_dir=root / "logs-eager",
+                            model_name="deepseek/deepseek-flash",
+                            extra_env={
+                                "MASC_BENCH_BINARY": str(root / "masc"),
+                                "MASC_BENCH_TOOLS_ALLOW": "",
+                                "MASC_BENCH_ATTACHED_LOADING": "eager",
+                                "MASC_BENCH_DISABLE_SKILLS": "1",
+                                "MASC_BENCH_TOOLS_DENY": "Execute",
+                                "MASC_BENCH_CAPTURE_PROVIDER_INPUTS_DIR": str(root / "pi"),
+                            },
+                        )
+                        asyncio.run(agent.setup(object()))
+                        self.assertEqual(len(captured_kwargs), 1)
+                        kw = captured_kwargs[0]
+                        self.assertEqual(kw["masc_binary"], root / "masc")
+                        self.assertEqual(kw["tools_allow"], [])
+                        self.assertEqual(kw["attached_loading"], "eager")
+                        self.assertTrue(kw["disable_skills"])
+                        self.assertEqual(kw["extra_deny_tools"], ["Execute"])
+                        self.assertEqual(kw["capture_provider_inputs_dir"], root / "pi")
+
+                        # Invalid MASC_BENCH_ATTACHED_LOADING fails closed and cleans up the proxy.
+                        bad_agent = mod.MascKeeperAgent(
+                            logs_dir=root / "logs-bad",
+                            model_name="deepseek/deepseek-flash",
+                            extra_env={"MASC_BENCH_ATTACHED_LOADING": "unknown"},
+                        )
+                        with self.assertRaises(ValueError):
+                            asyncio.run(bad_agent.setup(object()))
+                        self.assertEqual(proxy_stopped["count"], 1)
+                finally:
+                    sys.modules.pop("scripts.bench.adapters.harbor_masc_agent", None)
+
+            # run_harbor_ab_matrix forwards empty MASC_BENCH_TOOLS_ALLOW="" + eager + disable_skills via --ae.
+            recorded_cmds: list[list[str]] = []
+
+            def _fake_run(cmd: list[str], **_: object) -> subprocess.CompletedProcess[bytes]:
+                recorded_cmds.append(list(cmd))
+                return subprocess.CompletedProcess(cmd, 0)
+
+            with (
+                mock.patch.dict(
+                    os.environ,
+                    {
+                        "MASC_BENCH_TOOLS_ALLOW": "",
+                        "MASC_BENCH_ATTACHED_LOADING": "eager",
+                        "MASC_BENCH_DISABLE_SKILLS": "1",
+                    },
+                ),
+                mock.patch("scripts.bench.suites.run_campaign.subprocess.run", side_effect=_fake_run),
+            ):
+                run_harbor_ab_matrix(
+                    dataset="terminal-bench@2.0",
+                    suite_id="terminal-bench-2",
+                    harbor_model="deepseek/deepseek-flash",
+                    masc_arm="deepseek:deepseek-flash",
+                    harnesses=["masc"],
+                    jobs_dir=root / "jobs",
+                    episodes_jsonl=root / "episodes.jsonl",
+                    limit=1,
+                    n_concurrent=1,
+                    n_attempts=1,
+                )
+            self.assertEqual(len(recorded_cmds), 1)
+            cmd = recorded_cmds[0]
+            self.assertIn("MASC_BENCH_TOOLS_ALLOW=", cmd)
+            self.assertIn("MASC_BENCH_ATTACHED_LOADING=eager", cmd)
+            self.assertIn("MASC_BENCH_DISABLE_SKILLS=1", cmd)
 
     def test_harbor_run_leaves_the_time_limit_to_harbor_and_ends_with_it(self) -> None:
         seen: list[float | None] = []

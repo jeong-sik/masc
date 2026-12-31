@@ -1351,6 +1351,23 @@ let a_field_that_shows_nothing_is_waited_for_once () =
   went_well (P.run [ click [ draft ]; write "Rye\n귀리\nOat\nSpelt\nBarley" ]);
   check bool "not with every line" true (!P.Mac.time -. began < 4.)
 
+(* The line shows 0.15 seconds after its last letter, and the line break waits for that. *)
+let no_line_break_goes_to_an_app_that_comes_up_before_it () =
+  let module P = Page () in
+  P.is_of_safari ();
+  P.has ~rich:true "";
+  let takes = !P.Mac.on_key and breaks = ref 0 in
+  P.Mac.on_key := (fun ~code ~text held ->
+      if code = Keys.line_break.code then incr breaks;
+      if text = "e" then P.Mac.after 0.05 (fun () -> P.Mac.bring_up P.terminal.pid);
+      takes ~code ~text held);
+  let draft = P.draft_in (P.look ()) in
+  let ran = P.run ~front:true [ step "fill" [ draft; "text", `String "Rye\nSpelt" ] ] in
+  stops_at 0 ran;
+  check bool ("it says why: " ^ ran.words) true (has ran.words "no longer in front");
+  check int "no line break goes out" 0 !breaks;
+  check string "the first line is there" "Rye" !P.heard
+
 let a_page_finds_out_what_lies_on_top () =
   let module P = Page () in
   P.has ~rich:false "Slow bread";
@@ -2288,6 +2305,7 @@ let () =
       case "lines are typed beside what is there" lines_are_typed_beside_what_is_there;
       case "a page may change a line" a_page_may_change_a_line;
       case "a field that shows nothing is waited for once" a_field_that_shows_nothing_is_waited_for_once;
+      case "no line break goes to an app that comes up before it" no_line_break_goes_to_an_app_that_comes_up_before_it;
       case "a page finds out what lies on top" a_page_finds_out_what_lies_on_top;
       case "a covered page that goes on scrolls" a_covered_page_that_goes_on_scrolls;
       case "a page with nothing in view has come" a_page_with_nothing_in_view_has_come;

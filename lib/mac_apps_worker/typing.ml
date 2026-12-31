@@ -188,12 +188,14 @@ module Make (Mac : S) = struct
 
   let type_all (run : Aim_of.t) window ~break strokes =
     let layout = Mac.keyboard () in
-    one_by_one strokes ~what:"letters" (fun stroke ->
-        let* () = run.in_time () in
-        let* () = Aim_of.still_in_front run in
-        match stroke with
-        | Press key -> tap run window layout key
-        | Break { behind } -> break ~behind (fun () -> tap run window layout Keys.line_break))
+    (* A line break waits for its line first, and somebody can bring up another app in the meantime. *)
+    let press key =
+      let* () = run.in_time () in
+      let* () = Aim_of.still_in_front run in
+      tap run window layout key in
+    one_by_one strokes ~what:"letters" (function
+        | Press key -> press key
+        | Break { behind } -> break ~behind (fun () -> press Keys.line_break))
 
   let text run text =
     let* unsaid = find_the_caret run in

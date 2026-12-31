@@ -21,8 +21,11 @@ export TINKER_API_KEY="tml-..."
 ### Step 2: Connect the account
 
 ```bash
-masc setup --connect tinker
+masc setup --base-path "$HOME/masc-workspace" --connect tinker
 ```
+
+`--base-path` names your workspace. Without it, the command uses the workspace
+recorded as the default.
 
 The account takes its key from the variable, and Inkling-2-Small goes behind the steps of the default order. Setup then asks it one short question, which is billed. The **Models** screen connects it too. There you can paste the key instead, and it is kept in a private file. `runtime.toml` then holds the account and a step that calls it:
 

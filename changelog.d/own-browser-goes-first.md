@@ -9,5 +9,5 @@
   A Space opened with a `profile` other than `Default` still opens in ego lite, which
   has those sign-ins. A Keeper that finds a sign-in missing in MASC's browser asks you
   to add it there. For work that needs the `Default` sign-ins of ego lite, declare a
-  Space there: a new Space with `Default` opens in MASC's browser.
+  Space there in `[browser.live.ego.space]`: a new Space with `Default` opens in MASC's browser.
   Without `[browser.live.masc]` nothing changes.

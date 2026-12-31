@@ -16,9 +16,11 @@ A client whose `browser` is `masc_browser` is the Chromium that MASC runs itself
 Everything below holds for it too, wherever it says ego. It has one Profile,
 `Default`, with its own sign-ins: a site that shows a sign-in page there needs
 a person to sign in once. Ask the operator for it with `masc_ask` before you turn
-to ego lite: give the site's address, and the steps on the host, which are
-`masc-browser quit`, then `masc-browser login URL`, and closing that window after
-the sign-in. No Keeper can use masc's own browser while the window is open.
+to ego lite: give the site's address, and the steps on the host. They are to run
+`masc-browser quit && masc-browser login URL` as one line, and again when `login`
+says that the browser runs; to sign in and quit that Chrome, which on macOS goes
+on after its window is closed; and to see that the `login` command has ended. No
+Keeper can use masc's own browser until then.
 
 When the selected client's transport is `ego_task_space`, start with
 `BrowserRead` `mode = "snapshot"` (`snapshotScope = "viewport"`, the default),

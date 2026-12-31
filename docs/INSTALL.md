@@ -359,10 +359,10 @@ bash ~/masc-install.sh --version "$TAG" \
 `<service>` is a name that `masc models found` prints, such as `claude-code` or
 `deepseek`. A service that takes a key reads it from the variable its own tools
 use, such as `DEEPSEEK_API_KEY`. If it is not set, the install ends in an error
-once the files are in place; set it and run `masc setup --connect <service>`,
-which does this step alone. The same happens with an official client that is not
-installed, or whose login MASC can read and does not find; no other account
-leaves the order then. `--dry-run` says what would be connected, and
+once the files are in place; set it and run
+`masc setup --base-path <workspace> --connect <service>`, which does this step alone.
+The same happens with an official client that is not installed, or whose login MASC can
+read and does not find; no other account leaves the order then. `--dry-run` says what would be connected, and
 `MASC_INSTALL_NO_PING=1` leaves out the question, for an install that reaches no
 model. `--sandbox` is used with `--team` to configure the new team's Keepers.
 
@@ -692,13 +692,17 @@ below; run it after setup, once a Keeper needs the tool.
   `[browser.live.masc]` with a Space of its own, so nothing else is to be declared.
   The browser has its own profile. Sign in to a site once with
   `masc-browser login <url>`, which opens that profile in an ordinary window, and
-  close the window afterwards. What a Keeper does there is done by your account, and
+  quit that Chrome afterwards. On macOS it goes on after its window is closed, so
+  press Cmd+Q with that window in front. The sign-in is over when the `login` command
+  ends. What a Keeper does there is done by your account, and
   the site sees an ordinary Chrome. On a machine without a screen its user agent still
   says `HeadlessChrome`. A site whose terms forbid automation can restrict
   the account. A profile is open in one browser at a time: while
-  the Keepers' browser runs, close it with `masc-browser quit` first. The next
-  browser command starts it again with its pages. It does not start while the sign-in
-  window is open, so sign in while the Keepers need no browser. A window that a Keeper works in
+  the Keepers' browser runs, `login` refuses. Run
+  `masc-browser quit && masc-browser login <url>` then, and again if a Keeper started
+  the browser in between. The next browser command after the sign-in starts it again
+  with its pages. It does not start before `login` ends, so sign in while the Keepers
+  need no browser. A window that a Keeper works in
   has an orange border, an orange disc where the Keeper's mouse is, and the Keeper's
   name at its tab. The browser goes on when the
   MASC server ends. An installed update reaches it at the next browser command, once

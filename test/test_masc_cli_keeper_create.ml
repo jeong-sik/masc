@@ -447,7 +447,9 @@ let fill_in_stem entries =
 (* A form with no name has nothing to address the route with, and the route
    puts the name in the path. *)
 let test_form_without_a_name_is_refused () =
-  let fields = [ "network_mode", "none"; "instructions", "Read the release." ] in
+  let fields =
+    [ "sandbox_profile", "microvm"; "network_mode", "none"; "instructions", "Read the release." ]
+  in
   check bool "the template cannot pick an existing Keeper" true
     (Result.is_error (C.declaration_of_form (fill_in_stem fields)));
   (match C.declaration_of_form (fill_in_stem (("name", "scout") :: fields)) with
@@ -493,6 +495,16 @@ let test_form_without_a_network_mode_is_refused () =
       , {json|{"name":"scout","sandbox_profile":"docker"}|json} )
     ; "a named Keeper still needs an explicit network choice", fill_in_stem [ "name", "scout" ]
     ]
+;;
+
+(* The stem leaves the sandbox blank. Without this the refusal came from the
+   server, after a session was opened, and the text in the form was lost. *)
+let test_form_with_a_blank_sandbox_is_refused () =
+  let named = [ "name", "scout"; "network_mode", "none" ] in
+  check bool "the stem's own blank is refused" true
+    (Result.is_error (C.declaration_of_form (fill_in_stem named)));
+  check bool "a deleted line keeps what an existing Keeper has" true
+    (Result.is_ok (C.declaration_of_form {json|{"name":"scout","network_mode":"none"}|json}))
 ;;
 
 let test_target_origin_enforces_loopback_only () =
@@ -598,6 +610,10 @@ let () =
             "a form without a network_mode is refused"
             `Quick
             test_form_without_a_network_mode_is_refused
+        ; test_case
+            "a form with a blank sandbox is refused"
+            `Quick
+            test_form_with_a_blank_sandbox_is_refused
         ] )
     ]
 ;;

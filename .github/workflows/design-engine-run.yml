@@ -24,8 +24,11 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: flaky }
-          - { os: ubuntu-24.04, what: flaky-before }
+          - { os: macos-26, what: phone-touched }
+          - { os: ubuntu-24.04, what: compose-touched }
+          - { os: ubuntu-24.04, what: flutter-touched }
+          - { os: ubuntu-24.04, what: rn-touched }
+          - { os: ubuntu-24.04, what: whole-tests }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

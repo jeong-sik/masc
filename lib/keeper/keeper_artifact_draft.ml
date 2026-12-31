@@ -103,7 +103,7 @@ let parse ~is_keeper json =
         | Some (`String name) -> Document_renderer.screen_of_string name
         | _ -> None
       in
-      Option.to_result named ~none:"look requires screen, phone or laptop"
+      Option.to_result named ~none:"look requires screen: phone, laptop or desktop"
     in
     let* first = opt_safe_int ~min:1 "first_screen" fields in
     Ok (Look { artifact_id; revision; screen; first = Option.value first ~default:1 })

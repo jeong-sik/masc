@@ -63,7 +63,7 @@ test('a part that is called like the page has a file of its own in every app, an
   const draft = { ...await draftOf('<main><order-desk-screen name="식빵"></order-desk-screen></main>'), parts: [{ name: 'order-desk-screen', text: await kept.put('<p>{name}</p>') }] }
   const { page, frames } = await told({ ask: 'draw', draft, frames: ['390'], brief: '' }), pictures = frames.map(({ frame, picture }) => ({ frame, picture }))
   // The page of the second differs from the part in one capital, and many disks take the two for one file.
-  for (const name of ['order-desk', 'orderdesk']) {
+  for (const name of ['orderdesk', 'order-desk']) {
     const packed = join(folder, `${name}.tar`), read = async (file: string) => (await promisify(execFile)('tar', ['-xOf', packed, `${name}/${file}`])).stdout
     await writeFile(packed, (await drawn.get((await told({ ask: 'carry', draft, page, pictures, name, version: '1.0.0', story: [] })).tar))!)
     const led = [...(await read('DESIGN.md')).matchAll(/such as `(\w+)` in `([^`]+)`/g)]

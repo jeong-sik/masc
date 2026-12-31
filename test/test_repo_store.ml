@@ -718,14 +718,17 @@ let test_a_folder_that_is_no_checkout_says_no_default_branch () =
       init_git_repo (Filename.concat base_path "around") "https://github.com/test/around";
       record_default_branch (Filename.concat base_path "around") "develop";
       mkdir "around/inside";
+      mkdir "around/broken";
+      mkdir "around/broken/.git";
       mkdir "alone";
       let row id local_path = { (sample_repo id) with local_path } in
       let added = Repo_store.add ~base_path (row "moved" "around") |> get in
       ignore (Repo_store.add ~base_path (row "added" "around/inside") |> get);
-      in_store "registered" [ "added", None; "moved", Some "develop" ] ~base_path;
+      ignore (Repo_store.add ~base_path (row "broken" "around/broken") |> get);
+      in_store "registered" [ "added", None; "broken", None; "moved", Some "develop" ] ~base_path;
       ignore
         (Repo_store.update ~base_path "moved" { added with local_path = "around/inside" } |> get);
-      in_store "moved into it" [ "added", None; "moved", None ] ~base_path;
+      in_store "moved into it" [ "added", None; "broken", None; "moved", None ] ~base_path;
       Repo_store.save_all ~base_path [ row "alone" "alone"; row "inside" "around/inside" ] |> get;
       in_store "listed wrongly" [ "alone", Some "main"; "inside", Some "main" ] ~base_path;
       Repo_store.refresh_default_branches ~base_path |> get;

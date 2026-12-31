@@ -78,7 +78,11 @@ type bounded_read_error =
       (** Git printed more than one process capture keeps. *)
 
 val run_git_within :
-  timeout_sec:float -> cwd:string -> string list -> (string list, bounded_read_error) result
+  ?env:(string * string) list ->
+  timeout_sec:float ->
+  cwd:string ->
+  string list ->
+  (string list, bounded_read_error) result
 (** [run_git] for a reader that takes no lock ([GIT_OPTIONAL_LOCKS=0]) and must
     not wait on a git that hangs: git is ended after [timeout_sec]. The error
     says whether it ran out of time or printed too much, so a reader can tell

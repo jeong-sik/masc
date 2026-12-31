@@ -297,10 +297,10 @@ type bounded_read_error =
   | Read_failed of string
   | Read_too_large of string
 
-let run_git_within ~timeout_sec ~cwd args =
+let run_git_within ?(env = []) ~timeout_sec ~cwd args =
   let status, stdout, stderr =
     Process_eio.run_argv_with_status_split_captured_stdout
-      ~env:(git_env read_only_git_env)
+      ~env:(git_env (env @ read_only_git_env))
       ~timeout_sec
       (git_argv ~cwd args)
   in
@@ -321,12 +321,15 @@ let origin_branch_refs = "refs/remotes/origin/"
    branches does not. [for-each-ref] prints nothing where it is not recorded,
    and nothing where the branch it names was not fetched or is gone.
 
-   In a folder that is no checkout git answers for the one around it. *)
+   In a folder that is no checkout git answers for the one around it. The
+   ceiling keeps it from that where the folder has a [.git] that is not a
+   repository. *)
 let default_branch ?(timeout_sec = inspection_timeout_sec) ~local_path () =
   if not (Sys.file_exists (Filename.concat local_path ".git")) then Stdlib.Ok None
   else
     match
       run_git_within ~timeout_sec ~cwd:local_path
+        ~env:[ "GIT_CEILING_DIRECTORIES", Filename.dirname local_path ]
         [ "for-each-ref"; "--format=%(symref)"; origin_branch_refs ^ "HEAD" ]
     with
     | Stdlib.Error (Read_timed_out detail | Read_failed detail | Read_too_large detail) ->

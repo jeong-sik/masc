@@ -533,11 +533,11 @@ let update_if_current ~base_path id ~matches (repo : repository) =
   let* catalog = load_all ~base_path in
   let* found = find_row catalog id in
   match found with
-  | Some stored when matches stored ->
+  | None -> Ok None
+  | Some stored ->
     let in_folder = in_folder_of ~base_path ~stored repo in
     update_with ~base_path id ~in_folder (fun current ->
       if matches current then Some { repo with status = current.status } else None)
-  | Some _ | None -> Ok None
 
 (* A row whose folder changed since it was read keeps what it has. *)
 let record_default_branches ~base_path read =

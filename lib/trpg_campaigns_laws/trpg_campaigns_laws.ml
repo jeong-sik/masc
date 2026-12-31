@@ -30,7 +30,7 @@ let filter f =
   in filter0
 
 type cause =
-| OperatorAnswerUnkeepable
+| AnswerUnkeepable
 | DecisionUnanswered
 | NarrationRequestUnfit
 | NarrationAnswerUnkeepable
@@ -52,6 +52,7 @@ type request =
 | Finish of ending
 | Play
 | Picture
+| Follow
 
 (** val step : state -> request -> state option **)
 
@@ -62,19 +63,22 @@ let step t r =
      | Open -> Some (Playing (Stdlib.Int.succ 0))
      | Finish _ -> None
      | Play -> None
-     | Picture -> None)
+     | Picture -> None
+     | Follow -> None)
   | Playing n ->
     (match r with
      | Open -> None
      | Finish e -> Some (Over (n, e))
      | Play -> Some (Playing n)
-     | Picture -> Some (Playing n))
+     | Picture -> Some (Playing n)
+     | Follow -> Some (Playing n))
   | Over (n, e) ->
     (match r with
      | Open -> Some (Playing (Stdlib.Int.succ n))
      | Finish _ -> None
      | Play -> None
-     | Picture -> Some (Over (n, e)))
+     | Picture -> Some (Over (n, e))
+     | Follow -> Some (Over (n, e)))
 
 (** val number : state -> int **)
 
@@ -90,7 +94,6 @@ let next_number t =
 
 type choice =
 | Next
-| Design
 | Stop
 
 (** val broken : ending -> bool **)
@@ -107,23 +110,12 @@ let broken = function
 let opens_next c e =
   match c with
   | Next -> negb (broken e)
-  | Design -> negb (broken e)
   | Stop -> false
 
-(** val designs_next : choice -> ending -> bool **)
+(** val asks_next : choice -> ending -> bool -> bool -> bool **)
 
-let designs_next c e =
-  match c with
-  | Next -> false
-  | Design -> negb (broken e)
-  | Stop -> false
-
-(** val state_opens_next : choice -> state -> bool **)
-
-let state_opens_next c = function
-| Empty -> false
-| Playing _ -> false
-| Over (_, e) -> opens_next c e
+let asks_next c e drawing refused =
+  (&&) ((&&) (opens_next c e) (negb drawing)) (negb refused)
 
 type points = { goal : int; success : int; survivor : int }
 

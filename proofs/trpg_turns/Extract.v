@@ -12,10 +12,11 @@ Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "trpg_turn_laws.ml"
-  turn_of
   waiting
+  asked_seats
   has_declared
   operator_up
+  chosen
   declaring
   operator_takes
   operator_declaring

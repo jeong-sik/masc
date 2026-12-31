@@ -8,4 +8,4 @@ From MascTrpgCampaigns Require Import TrpgCampaignsLaws.
 Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
-Extraction "trpg_campaigns_laws.ml" step number next_number opens_next designs_next state_opens_next count score.
+Extraction "trpg_campaigns_laws.ml" step number next_number opens_next asks_next count score.

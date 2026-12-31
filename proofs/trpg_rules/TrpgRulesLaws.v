@@ -844,13 +844,12 @@ Qed.
 
 (** * Designs
 
-    A scenario designer narrows a ruleset for the next campaign (RFC "the
-    TRPG game master agrees each campaign with a scenario designer",
-    sections 3.2 and 6.1): the length of each track, and the ranges of a
-    choice's gain, a choice's danger and a failure's hit point change. The
-    difficulty class is narrowed too, but no law reads it, so its check
-    stays with the reader. A design is taken only within the ruleset it
-    narrows; how hard it makes the campaign is the designer's to judge. *)
+    A campaign may be played by a ruleset that was narrowed for it: the length
+    of each track, and the ranges of a choice's gain, a choice's danger and a
+    failure's hit point change. The difficulty class is narrowed too, but no
+    law reads it, so its check stays with the reader. A design is taken only
+    within the ruleset it narrows; how hard it makes the campaign is for
+    whoever writes it to judge. *)
 
 Record design := Design {
   design_goal_track : Z;

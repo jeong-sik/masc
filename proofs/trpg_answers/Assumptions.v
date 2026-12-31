@@ -17,3 +17,4 @@ Print Assumptions Composition.every_end_that_may_come_is_read.
 Print Assumptions Composition.a_broken_campaign_opens_no_other.
 Print Assumptions Composition.an_answer_is_always_kept.
 Print Assumptions Composition.a_picture_is_always_kept.
+Print Assumptions Composition.a_next_story_is_always_kept.

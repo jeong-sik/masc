@@ -18,8 +18,6 @@ val existsb : ('a1 -> bool) -> 'a1 list -> bool
 
 val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
 
-val find : ('a1 -> bool) -> 'a1 list -> 'a1 option
-
 type 'choice scene_flaw =
 | Too_few_or_too_many
 | Rolls_no_ability of 'choice
@@ -48,13 +46,15 @@ val flaw_of :
 
 val can_be_told : int -> bool
 
-type 'seat sitter = { sits : 'seat; for_the_operator : bool;
-                      has_names : bool; scores_fit : bool }
+type 'seat sitter = { sits : 'seat; for_the_operator : bool; has_names : 
+                      bool; scores_fit : bool }
 
 type says = { a_premise : bool; a_goal : bool; one_line : bool;
               a_language : bool; a_known_theme : bool }
 
 type 'seat opening_flaw =
+| Nobody_sits
+| Too_many_sit
 | Shares_a_seat of 'seat sitter
 | Two_operators
 | Has_no_name of 'seat sitter
@@ -65,43 +65,17 @@ type 'seat opening_flaw =
 | No_language
 | No_such_theme
 
+val asked_as_seats : 'a1 sitter list -> int
+
 val party_flaw :
   ('a1 -> 'a1 -> bool) -> 'a1 sitter list -> 'a1 opening_flaw option
 
+val seating_flaw :
+  ('a1 -> 'a1 -> bool) -> int -> 'a1 sitter list -> 'a1 opening_flaw option
+
 val opens :
-  ('a1 -> 'a1 -> bool) -> 'a1 sitter list -> says -> 'a1 opening_flaw option
-
-type proposal = { for_campaign : int; place : int }
-
-type design_line =
-| Proposes of proposal
-| Notes_on of proposal
-
-type design_flaw =
-| Never_proposed
-| For_another_campaign
-| Followed_by of proposal
-| Note_says_nothing
-| Ruleset_is_gone
-| Outside_the_ruleset
-
-val same_proposal : proposal -> proposal -> bool
-
-val latest_for : proposal list -> int -> proposal option
-
-val next_proposal : proposal list -> int -> proposal
-
-val is_latest : proposal list -> proposal -> bool
-
-val design_read : proposal list -> design_line -> proposal list option
-
-val note_flaw : proposal list -> int -> proposal -> bool -> design_flaw option
-
-val opens_from :
-  proposal list -> int -> proposal -> bool -> bool -> design_flaw option
-
-val waits_for_a_design :
-  bool -> proposal list -> int -> proposal option -> bool
+  ('a1 -> 'a1 -> bool) -> int -> 'a1 sitter list -> says -> 'a1 opening_flaw
+  option
 
 type 'request asked = { by_name : 'request; of_round : int }
 

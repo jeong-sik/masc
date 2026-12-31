@@ -22,6 +22,7 @@ type answered =
 | A_picture
 | A_declaration
 | A_decision of decides
+| A_next_story
 
 val ends_as : answered -> escape
 
@@ -65,7 +66,8 @@ val keep :
 val maybe : 'a1 option -> 'a1 list
 
 val listed :
-  bool -> 'a1 option -> 'a1 option -> 'a1 option -> 'a1 option -> 'a1 list
+  bool -> 'a1 option -> 'a1 option -> 'a1 list -> 'a1 option -> 'a1 option ->
+  'a1 option -> 'a1 list
 
 type 'request listing =
 | Sends of 'request list

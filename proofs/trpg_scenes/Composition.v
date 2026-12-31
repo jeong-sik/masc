@@ -104,8 +104,8 @@ Proof.
     unfold S.two_abilities. cbn [existsb]. rewrite Other. reflexivity.
 Qed.
 
-(** A scenario designer narrows the numbers of a ruleset and none of its
-    abilities, so a campaign that opens from a proposal can be told too. *)
+(** A campaign narrows the numbers of a ruleset and none of its abilities, so
+    one that was narrowed can be told too. *)
 Theorem a_designed_campaign_can_be_told : forall d rs checks least most,
   S.can_be_told (length (R.abilities rs)) = true -> R.design_within d rs = true -> R.upright checks = true ->
   least <= 2 <= most ->

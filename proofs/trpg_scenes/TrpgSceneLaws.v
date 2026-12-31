@@ -1,9 +1,9 @@
 (** What a TRPG campaign opens with, what its scenes offer, and its pictures.
 
-    A model writes the scenes, and a scenario designer writes proposals. Both
-    write things that cannot be played now and then: a choice on an ability
-    that nobody has, or twice the same choice. The operator pays for that with
-    a scene that asks nothing, so it is refused before anybody reads it.
+    A model writes the scenes, and now and then one that cannot be played: a
+    choice on an ability that nobody has, or twice the same choice. The operator
+    pays for that with a scene that asks nothing, so it is refused before
+    anybody reads it.
 
     What a text says and what the numbers of a ruleset allow enter here as
     measured facts: proofs/trpg_rules counts the numbers.
@@ -163,6 +163,8 @@ Arguments scores_fit {seat} _.
 Record says := Says { a_premise : bool; a_goal : bool; one_line : bool; a_language : bool; a_known_theme : bool }.
 
 Inductive opening_flaw (seat : Type) :=
+  | Nobody_sits
+  | Too_many_sit
   | Shares_a_seat (one : sitter seat)
   | Two_operators
   | Has_no_name (one : sitter seat)
@@ -172,6 +174,8 @@ Inductive opening_flaw (seat : Type) :=
   | Goal_of_many_lines
   | No_language
   | No_such_theme.
+Arguments Nobody_sits {seat}.
+Arguments Too_many_sit {seat}.
 Arguments Shares_a_seat {seat} _.
 Arguments Two_operators {seat}.
 Arguments Has_no_name {seat} _.
@@ -185,6 +189,12 @@ Arguments No_such_theme {seat}.
 Section Opening.
 Context {seat : Type}.
 Variable same : seat -> seat -> bool.
+(** How many seats the table can ask, each on a line of its own to the host.
+    The operator's seat is asked as the operator. *)
+Variable most : nat.
+
+Definition asked_as_seats (party : list (sitter seat)) : nat :=
+  length (filter (fun one => negb (for_the_operator one)) party).
 
 Fixpoint party_flaw (party : list (sitter seat)) : option (opening_flaw seat) :=
   match party with
@@ -196,8 +206,16 @@ Fixpoint party_flaw (party : list (sitter seat)) : option (opening_flaw seat) :=
     else Some (Has_no_name one)
   end.
 
+(** Everybody sits down before the first scene, so an empty table would wait
+    for nobody. *)
+Definition seating_flaw (party : list (sitter seat)) : option (opening_flaw seat) :=
+  match party with
+  | [] => Some Nobody_sits
+  | _ :: _ => if asked_as_seats party <=? most then party_flaw party else Some Too_many_sit
+  end.
+
 Definition opens (party : list (sitter seat)) (call : says) : option (opening_flaw seat) :=
-  match party_flaw party with
+  match seating_flaw party with
   | Some flaw => Some flaw
   | None =>
     if a_premise call then
@@ -240,16 +258,22 @@ Proof.
       * exact (O one another I I' P P').
 Qed.
 
-(** A campaign opens with a party that can play it: every seat is somebody's
-    own, with scores that the ruleset rolls, and the operator has one at most. *)
+(** A campaign opens with a party that can play it: somebody sits, every seat
+    is somebody's own, with scores that the ruleset rolls, the operator has one
+    at most, and the host can be asked for each of the others. *)
 Theorem a_campaign_opens_with_what_it_needs : forall party call, opens party call = None ->
+  party <> [] /\ asked_as_seats party <= most /\
   NoDup (map sits party) /\
   (forall one, In one party -> has_names one = true /\ scores_fit one = true) /\
   (forall one another, In one party -> In another party ->
      for_the_operator one = true -> for_the_operator another = true -> sits one = sits another) /\
   a_premise call = true /\ a_goal call = true /\ one_line call = true /\ a_language call = true /\ a_known_theme call = true.
 Proof.
-  intros party call F. unfold opens in F. destruct (party_flaw party) eqn:P; [discriminate F |].
+  intros party call F. unfold opens in F. destruct (seating_flaw party) eqn:Q; [discriminate F |].
+  assert (Seated : party <> [] /\ asked_as_seats party <= most /\ party_flaw party = None).
+  { destruct party as [| one rest]; [discriminate Q |]. unfold seating_flaw in Q. split; [discriminate |].
+    destruct (asked_as_seats (one :: rest) <=? most) eqn:L; [| discriminate Q]. apply Nat.leb_le in L. split; [exact L | exact Q]. }
+  destruct Seated as [B [L P]]. split; [exact B |]. split; [exact L |].
   destruct (party_fits party P) as [D [W O]]. split; [exact D | split; [exact W | split; [exact O |]]].
   destruct (a_premise call); [| discriminate F]. destruct (a_goal call); [| discriminate F].
   destruct (one_line call); [| discriminate F]. destruct (a_language call); [| discriminate F].
@@ -257,179 +281,6 @@ Proof.
 Qed.
 
 End Opening.
-
-(** ---- What a scenario designer proposes ---- *)
-
-(** The number of the campaign that it is for, and its place among the
-    proposals for that campaign. *)
-Record proposal := Proposal { for_campaign : nat; place : nat }.
-
-Inductive design_line :=
-  | Proposes (one : proposal)
-  | Notes_on (one : proposal).
-
-Inductive design_flaw :=
-  | Never_proposed
-  | For_another_campaign
-  | Followed_by (later : proposal)
-  | Note_says_nothing
-  | Ruleset_is_gone
-  | Outside_the_ruleset.
-
-Definition same_proposal (one another : proposal) : bool :=
-  (for_campaign one =? for_campaign another) && (place one =? place another).
-
-(** [said]: the proposals so far, newest first. *)
-Definition latest_for (said : list proposal) (campaign : nat) : option proposal :=
-  find (fun one => for_campaign one =? campaign) said.
-
-Definition next_proposal (said : list proposal) (campaign : nat) : proposal :=
-  Proposal campaign (match latest_for said campaign with Some one => S (place one) | None => 1 end).
-
-Definition is_latest (said : list proposal) (one : proposal) : bool :=
-  match latest_for said (for_campaign one) with
-  | Some latest => same_proposal latest one
-  | None => false
-  end.
-
-(** The proposals after one more line of the log, unless the line is out of place. *)
-Definition design_read (said : list proposal) (line : design_line) : option (list proposal) :=
-  match line with
-  | Proposes one => if same_proposal (next_proposal said (for_campaign one)) one then Some (one :: said) else None
-  | Notes_on one => if is_latest said one then Some said else None
-  end.
-
-(** [opening]: the campaign that opens next. *)
-Definition note_flaw (said : list proposal) (opening : nat) (one : proposal) (says_something : bool)
-    : option design_flaw :=
-  if existsb (same_proposal one) said then
-    if for_campaign one =? opening then
-      match latest_for said opening with
-      | None => Some Never_proposed
-      | Some latest =>
-        if same_proposal latest one then if says_something then None else Some Note_says_nothing
-        else Some (Followed_by latest)
-      end
-    else Some For_another_campaign
-  else Some Never_proposed.
-
-(** [kept]: the package still holds the ruleset. [within]: the proposal
-    narrows it, as trpg_rules decides. *)
-Definition opens_from (said : list proposal) (opening : nat) (one : proposal) (kept within : bool)
-    : option design_flaw :=
-  if existsb (same_proposal one) said then
-    if for_campaign one =? opening then
-      if kept then if within then None else Some Outside_the_ruleset else Some Ruleset_is_gone
-    else Some For_another_campaign
-  else Some Never_proposed.
-
-Lemma same_proposal_is_equal : forall a b, same_proposal a b = true <-> a = b.
-Proof.
-  intros [c p] [d q]. unfold same_proposal. cbn. rewrite andb_true_iff, !Nat.eqb_eq. split.
-  - intros [E F]. subst. reflexivity.
-  - intros E. injection E as E F. split; assumption.
-Qed.
-
-(** The proposals that a log holds, read from its first line on. *)
-Inductive designs_read : list proposal -> Prop :=
-  | Nothing_proposed : designs_read []
-  | One_more_line : forall said line after, designs_read said -> design_read said line = Some after -> designs_read after.
-
-Lemma latest_is_highest : forall said, designs_read said -> forall one, In one said ->
-  exists latest, latest_for said (for_campaign one) = Some latest /\ place one <= place latest.
-Proof.
-  intros said R. induction R as [| said line after R IH E]; intros one I; [destruct I |].
-  destruct line as [new | noted]; cbn [design_read] in E.
-  - destruct (same_proposal (next_proposal said (for_campaign new)) new) eqn:S; [| discriminate E].
-    injection E as E. subst after. unfold latest_for. cbn [find].
-    destruct (for_campaign new =? for_campaign one) eqn:C.
-    + exists new. split; [reflexivity |]. destruct I as [I | I]; [subst one; apply Nat.le_refl |].
-      apply Nat.eqb_eq in C. destruct (IH one I) as [latest [F L]]. apply same_proposal_is_equal in S.
-      rewrite <- S. unfold next_proposal. cbn [place]. rewrite C, F. lia.
-    + destruct I as [I | I]; [subst one; rewrite Nat.eqb_refl in C; discriminate C | exact (IH one I)].
-  - destruct (is_latest said noted); [| discriminate E]. injection E as E. subst after. exact (IH one I).
-Qed.
-
-(** A number names one proposal. The next one can always be written, and it
-    never takes the number of another. *)
-Theorem two_proposals_never_share_a_number : forall said, designs_read said ->
-  NoDup said /\
-  (forall campaign, ~ In (next_proposal said campaign) said /\
-     design_read said (Proposes (next_proposal said campaign)) = Some (next_proposal said campaign :: said)).
-Proof.
-  intros said R.
-  assert (Fresh : forall known, designs_read known -> forall campaign, ~ In (next_proposal known campaign) known).
-  { intros known K campaign I. destruct (latest_is_highest known K _ I) as [latest [F L]].
-    unfold next_proposal in F, L. cbn [for_campaign place] in F, L. rewrite F in L. lia. }
-  split.
-  - induction R as [| said line after R IH E]; [constructor |]. destruct line as [new | noted]; cbn [design_read] in E.
-    + destruct (same_proposal (next_proposal said (for_campaign new)) new) eqn:S; [| discriminate E].
-      injection E as E. subst after. apply same_proposal_is_equal in S. constructor; [| exact IH].
-      rewrite <- S. exact (Fresh said R (for_campaign new)).
-    + destruct (is_latest said noted); [| discriminate E]. injection E as E. subst after. exact IH.
-  - intros campaign. split; [exact (Fresh said R campaign) |]. cbn [design_read].
-    replace (for_campaign (next_proposal said campaign)) with campaign by reflexivity.
-    replace (same_proposal (next_proposal said campaign) (next_proposal said campaign)) with true; [reflexivity |].
-    symmetry. apply same_proposal_is_equal. reflexivity.
-Qed.
-
-(** The designer reads a note as said about its last proposal, so a note goes
-    on no other. The log takes it. *)
-Theorem a_note_is_on_the_latest_proposal : forall said opening one says_something,
-  note_flaw said opening one says_something = None ->
-  latest_for said opening = Some one /\ says_something = true /\ design_read said (Notes_on one) = Some said.
-Proof.
-  intros said opening one says_something F. unfold note_flaw in F.
-  destruct (existsb (same_proposal one) said); [| discriminate F].
-  destruct (for_campaign one =? opening) eqn:C; [| discriminate F]. apply Nat.eqb_eq in C.
-  destruct (latest_for said opening) as [latest |] eqn:L; [| discriminate F].
-  destruct (same_proposal latest one) eqn:S; [| discriminate F]. destruct says_something; [| discriminate F].
-  assert (E : latest = one) by (apply same_proposal_is_equal; exact S). subst latest.
-  split; [reflexivity | split; [reflexivity |]]. cbn [design_read]. unfold is_latest. rewrite C, L, S. reflexivity.
-Qed.
-
-(** A campaign opens from a proposal that was made for it, and that the
-    ruleset still allows. *)
-Theorem a_campaign_opens_only_from_its_own_proposal : forall said opening one kept within,
-  opens_from said opening one kept within = None ->
-  In one said /\ for_campaign one = opening /\ kept = true /\ within = true.
-Proof.
-  intros said opening one kept within F. unfold opens_from in F.
-  destruct (existsb (same_proposal one) said) eqn:X; [| discriminate F].
-  destruct (for_campaign one =? opening) eqn:C; [| discriminate F]. destruct kept; [| discriminate F].
-  destruct within; [| discriminate F]. apply existsb_exists in X. destruct X as [found [I S]].
-  apply same_proposal_is_equal in S. subst found. apply Nat.eqb_eq in C. repeat split; assumption.
-Qed.
-
-(** Whether the campaign that opens next still waits for its designer.
-    [designed]: it opens from a proposal. [noted]: the proposal that the last
-    note for it is on. *)
-Definition waits_for_a_design (designed : bool) (said : list proposal) (opening : nat) (noted : option proposal)
-    : bool :=
-  if designed then
-    match latest_for said opening with
-    | None => true
-    | Some latest => match noted with Some one => same_proposal latest one | None => false end
-    end
-  else false.
-
-(** When the designer is not waited for, the game master has a proposal that
-    it can open from and that it did not answer yet. *)
-Theorem the_designer_or_the_game_master_can_go_on : forall said opening noted,
-  waits_for_a_design true said opening noted = false ->
-  exists one, latest_for said opening = Some one /\ noted <> Some one /\
-    opens_from said opening one true true = None /\ note_flaw said opening one true = None.
-Proof.
-  intros said opening noted W. unfold waits_for_a_design in W.
-  destruct (latest_for said opening) as [one |] eqn:L; [| discriminate W]. exists one.
-  assert (Same : same_proposal one one = true) by (apply same_proposal_is_equal; reflexivity).
-  pose proof L as F. unfold latest_for in F. apply find_some in F. destruct F as [I C].
-  assert (X : existsb (same_proposal one) said = true) by (apply existsb_exists; exists one; split; assumption).
-  split; [reflexivity |]. split; [| split].
-  - intros N. subst noted. change (same_proposal one one = false) in W. rewrite Same in W. discriminate W.
-  - unfold opens_from. rewrite X, C. reflexivity.
-  - unfold note_flaw. rewrite X, C, L. cbn iota beta. rewrite Same. reflexivity.
-Qed.
 
 (** ---- The pictures of the scenes ---- *)
 

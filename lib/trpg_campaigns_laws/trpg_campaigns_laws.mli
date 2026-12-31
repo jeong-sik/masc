@@ -10,7 +10,7 @@ val mul : int -> int -> int
 val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
 
 type cause =
-| OperatorAnswerUnkeepable
+| AnswerUnkeepable
 | DecisionUnanswered
 | NarrationRequestUnfit
 | NarrationAnswerUnkeepable
@@ -32,6 +32,7 @@ type request =
 | Finish of ending
 | Play
 | Picture
+| Follow
 
 val step : state -> request -> state option
 
@@ -41,16 +42,13 @@ val next_number : state -> int
 
 type choice =
 | Next
-| Design
 | Stop
 
 val broken : ending -> bool
 
 val opens_next : choice -> ending -> bool
 
-val designs_next : choice -> ending -> bool
-
-val state_opens_next : choice -> state -> bool
+val asks_next : choice -> ending -> bool -> bool -> bool
 
 type points = { goal : int; success : int; survivor : int }
 

@@ -50,6 +50,8 @@ Variable rs : R.ruleset.
 (** How hard a check may be, and how many choices a scene offers. *)
 Variable checks : R.range.
 Variables least many : nat.
+(** How many seats the host can be asked for: trpg_seats.ml, [most]. *)
+Variable most_seats : nat.
 
 (** The package and the log take no other ruleset: lib/trpg_table/trpg_ruleset.ml,
     [keeps_every_assumption]. *)
@@ -81,12 +83,13 @@ Definition sitter (named : character -> bool) (one : character) : S.sitter seat 
   S.Sitter (at_seat one) (plays_for_the_operator one) (named one) (R.seated rs (scores one)).
 
 Lemma the_first_party_is_seated_well : forall named party says,
-  S.opens same (map (sitter named) party) says = None -> Forall sits_down party -> T.seated_well (map member party).
+  S.opens same most_seats (map (sitter named) party) says = None -> Forall sits_down party -> T.seated_well (map member party).
 Proof.
   intros named party says O F. unfold R.kept_assumptions in kept.
   injection kept as Covers _ Named Floor _ _ _ _ _.
-  destruct (S.a_campaign_opens_with_what_it_needs same same_is_equal _ _ O) as [D [W [One _]]].
+  destruct (S.a_campaign_opens_with_what_it_needs same most_seats same_is_equal _ _ O) as [B [_ [D [W [One _]]]]].
   constructor.
+  - intros E. apply B. apply map_eq_nil in E. rewrite E. reflexivity.
   - rewrite map_map in *. exact D.
   - intros m n Hm Hn Om On. apply in_map_iff in Hm. destruct Hm as [a [Ea Ha]].
     apply in_map_iff in Hn. destruct Hn as [b [Eb Hb]]. subst m n.
@@ -231,7 +234,7 @@ Qed.
     sheet of a table. *)
 Inductive played : T.table seat R.decision -> Prop :=
   | Opens : forall named first says beside newcomer declarer choice offered fits after,
-      S.opens same (map (sitter named) first) says = None -> Forall sits_down first ->
+      S.opens same most_seats (map (sitter named) first) says = None -> Forall sits_down first ->
       (forall t, is_of t (beside t)) ->
       T.read_all same same_end (T.Details newcomer declarer choice offered (fun t => comes_to (beside t)))
         (T.opened (map member first)) (T.when_measured fits [T.Asks_next]) = Some after ->
@@ -255,6 +258,53 @@ Proof.
     + exact (a_round_is_counted_fairly beside A).
   - apply (T.Goes_on same same_end stand_in t a (fun u => comes_to (beside u)) fits lines after IH O); [| exact W | exact E].
     exact (a_round_is_counted_fairly beside A).
+Qed.
+
+(** ---- Whom the host is asked for ---- *)
+
+Lemma the_first_numbers : forall named party says,
+  S.opens same most_seats (map (sitter named) party) says = None ->
+  length (T.numbers (T.opened (decision := R.decision) (map member party))) <= most_seats.
+Proof.
+  intros named party says O.
+  destruct (S.a_campaign_opens_with_what_it_needs same most_seats same_is_equal _ _ O) as [_ [L _]].
+  replace (length (T.numbers (T.opened (decision := R.decision) (map member party))))
+    with (S.asked_as_seats (map (sitter named) party)); [exact L |].
+  unfold S.asked_as_seats, T.numbers. rewrite length_map. cbn [T.party T.opened]. generalize 1. clear.
+  induction party as [| one rest IH]; intros from; [reflexivity |]. cbn [map filter T.numbered].
+  change (S.for_the_operator (sitter named one)) with (plays_for_the_operator one).
+  change (T.operators (member one)) with (plays_for_the_operator one).
+  destruct (plays_for_the_operator one); cbn [negb]; [exact (IH from) |]. cbn [length]. rewrite (IH (S from)). reflexivity.
+Qed.
+
+Lemma the_numbers_stay : forall d lines t after, T.read_all same same_end d t lines = Some after ->
+  T.numbers after = T.numbers t.
+Proof.
+  intros d lines. induction lines as [| one rest IH]; intros t after E; cbn [T.read_all] in E; [injection E as E; subst; reflexivity |].
+  destruct (T.read same same_end t (T.event_of d t one)) as [next | why] eqn:R; [| discriminate E].
+  rewrite (IH next after E). exact (T.a_seat_keeps_its_number same same_end t _ next R).
+Qed.
+
+Lemma few_enough_numbers : forall t, played t -> length (T.numbers t) <= most_seats.
+Proof.
+  intros t P. induction P as [named first says beside newcomer declarer choice offered fits after O F A E
+                             | stand_in t a beside fits lines after P IH O A W E];
+    rewrite (the_numbers_stay _ _ _ _ E); [exact (the_first_numbers named first says O) | exact IH].
+Qed.
+
+(** The add-on declares one output for each number that a seat may have, and a
+    patch plugs a walk in there. So whoever is asked can be answered, from the
+    first round to the last. *)
+Theorem every_seat_that_is_asked_has_an_output : forall t n s, played t -> In (n, s) (T.asked_seats same t) ->
+  1 <= n <= most_seats.
+Proof.
+  intros t n s P I. pose proof (few_enough_numbers t P) as L.
+  assert (C : forall (all : list (T.member seat)) from,
+    length (T.numbered from all) = length (filter (fun one => negb (T.operators one)) all)).
+  { induction all as [| x all IH]; intros from; [reflexivity |]. cbn [T.numbered filter].
+    destruct (T.operators x); cbn [negb]; [exact (IH from) |]. cbn [length]. rewrite (IH (S from)). reflexivity. }
+  unfold T.numbers in L. rewrite length_map, C in L.
+  destruct (T.each_asked_seat_has_its_own_number same t most_seats L) as [_ Within]. exact (Within n s I).
 Qed.
 
 (** ---- A scene ---- *)

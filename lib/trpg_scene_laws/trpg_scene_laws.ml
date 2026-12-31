@@ -74,14 +74,6 @@ let filter f =
   | x :: l0 -> if f x then x :: (filter0 l0) else filter0 l0
   in filter0
 
-(** val find : ('a1 -> bool) -> 'a1 list -> 'a1 option **)
-
-let find f =
-  let rec find0 = function
-  | [] -> None
-  | x :: tl -> if f x then Some x else find0 tl
-  in find0
-
 type 'choice scene_flaw =
 | Too_few_or_too_many
 | Rolls_no_ability of 'choice
@@ -160,13 +152,15 @@ let flaw_of ability difficulty_fits stakes_fit alike least most offered =
 let can_be_told abilities =
   Nat.leb (Stdlib.Int.succ (Stdlib.Int.succ 0)) abilities
 
-type 'seat sitter = { sits : 'seat; for_the_operator : bool;
-                      has_names : bool; scores_fit : bool }
+type 'seat sitter = { sits : 'seat; for_the_operator : bool; has_names : 
+                      bool; scores_fit : bool }
 
 type says = { a_premise : bool; a_goal : bool; one_line : bool;
               a_language : bool; a_known_theme : bool }
 
 type 'seat opening_flaw =
+| Nobody_sits
+| Too_many_sit
 | Shares_a_seat of 'seat sitter
 | Two_operators
 | Has_no_name of 'seat sitter
@@ -176,6 +170,11 @@ type 'seat opening_flaw =
 | Goal_of_many_lines
 | No_language
 | No_such_theme
+
+(** val asked_as_seats : 'a1 sitter list -> int **)
+
+let asked_as_seats party =
+  length (filter (fun one -> negb one.for_the_operator) party)
 
 (** val party_flaw :
     ('a1 -> 'a1 -> bool) -> 'a1 sitter list -> 'a1 opening_flaw option **)
@@ -196,11 +195,22 @@ let party_flaw same =
               else Some (Has_no_name one)
   in party_flaw0
 
-(** val opens :
-    ('a1 -> 'a1 -> bool) -> 'a1 sitter list -> says -> 'a1 opening_flaw option **)
+(** val seating_flaw :
+    ('a1 -> 'a1 -> bool) -> int -> 'a1 sitter list -> 'a1 opening_flaw option **)
 
-let opens same party call =
-  match party_flaw same party with
+let seating_flaw same most party = match party with
+| [] -> Some Nobody_sits
+| _ :: _ ->
+  if Nat.leb (asked_as_seats party) most
+  then party_flaw same party
+  else Some Too_many_sit
+
+(** val opens :
+    ('a1 -> 'a1 -> bool) -> int -> 'a1 sitter list -> says -> 'a1 opening_flaw
+    option **)
+
+let opens same most party call =
+  match seating_flaw same most party with
   | Some flaw -> Some flaw
   | None ->
     if call.a_premise
@@ -214,95 +224,6 @@ let opens same party call =
               else Some Goal_of_many_lines
          else Some No_goal
     else Some No_premise
-
-type proposal = { for_campaign : int; place : int }
-
-type design_line =
-| Proposes of proposal
-| Notes_on of proposal
-
-type design_flaw =
-| Never_proposed
-| For_another_campaign
-| Followed_by of proposal
-| Note_says_nothing
-| Ruleset_is_gone
-| Outside_the_ruleset
-
-(** val same_proposal : proposal -> proposal -> bool **)
-
-let same_proposal one another =
-  (&&) (Nat.eqb one.for_campaign another.for_campaign)
-    (Nat.eqb one.place another.place)
-
-(** val latest_for : proposal list -> int -> proposal option **)
-
-let latest_for said campaign =
-  find (fun one -> Nat.eqb one.for_campaign campaign) said
-
-(** val next_proposal : proposal list -> int -> proposal **)
-
-let next_proposal said campaign =
-  { for_campaign = campaign; place =
-    (match latest_for said campaign with
-     | Some one -> Stdlib.Int.succ one.place
-     | None -> Stdlib.Int.succ 0) }
-
-(** val is_latest : proposal list -> proposal -> bool **)
-
-let is_latest said one =
-  match latest_for said one.for_campaign with
-  | Some latest -> same_proposal latest one
-  | None -> false
-
-(** val design_read : proposal list -> design_line -> proposal list option **)
-
-let design_read said = function
-| Proposes one ->
-  if same_proposal (next_proposal said one.for_campaign) one
-  then Some (one :: said)
-  else None
-| Notes_on one -> if is_latest said one then Some said else None
-
-(** val note_flaw :
-    proposal list -> int -> proposal -> bool -> design_flaw option **)
-
-let note_flaw said opening one says_something =
-  if existsb (same_proposal one) said
-  then if Nat.eqb one.for_campaign opening
-       then (match latest_for said opening with
-             | Some latest ->
-               if same_proposal latest one
-               then if says_something then None else Some Note_says_nothing
-               else Some (Followed_by latest)
-             | None -> Some Never_proposed)
-       else Some For_another_campaign
-  else Some Never_proposed
-
-(** val opens_from :
-    proposal list -> int -> proposal -> bool -> bool -> design_flaw option **)
-
-let opens_from said opening one kept within =
-  if existsb (same_proposal one) said
-  then if Nat.eqb one.for_campaign opening
-       then if kept
-            then if within then None else Some Outside_the_ruleset
-            else Some Ruleset_is_gone
-       else Some For_another_campaign
-  else Some Never_proposed
-
-(** val waits_for_a_design :
-    bool -> proposal list -> int -> proposal option -> bool **)
-
-let waits_for_a_design designed said opening noted =
-  if designed
-  then (match latest_for said opening with
-        | Some latest ->
-          (match noted with
-           | Some one -> same_proposal latest one
-           | None -> false)
-        | None -> true)
-  else false
 
 type 'request asked = { by_name : 'request; of_round : int }
 

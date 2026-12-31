@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 import { build } from 'esbuild'
@@ -208,6 +208,24 @@ test('a drawing looks alone as it does on its page, whatever the styles do to it
   assert.deepEqual(seen[1], seen[0])
   // Somebody who reads the file finds a turn as it was written, unless the styles say another.
   assert.deepEqual([...found[0]!.matchAll(/ transform="([^"]+)"/g)].map(m => m[1]!).filter(turn => !turn.startsWith('matrix')).toSorted(), ['rotate(45 24 24)', 'translate(0 12)', 'translate(0 6)'])
+})
+
+test('what is drawn again has the colour of the place where it is drawn, however deep it lies, and nothing is drawn within itself', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), frame = frameOf('390'), found: string[] = [], bare = '<style>body { margin: 0; color: #2b1a10 } svg { display: block }</style>'
+  t.after(() => eyes.close())
+  // A loaf of its own colour among some that have it from a row, one that is seen and drawn again, and one that something is filled with.
+  const page = `${bare}<svg viewBox="0 0 60 60" width="120" height="120"><defs><path id="crust" fill="currentColor" d="M0 0H8V8H0z"/><g id="loaf"><use href="#crust"/><path fill="#faf3e6" d="M3 3H5V5H3z"/></g>
+      <g id="row"><use href="#loaf" color="#b06c34"/><use href="#loaf" x="12" color="#5c7a3d"/><use href="#loaf" x="24"/></g><symbol id="round" viewBox="0 0 8 8"><use href="#loaf"/></symbol>
+      <pattern id="shelf" color="#5c7a3d" width="12" height="12" patternUnits="userSpaceOnUse"><use href="#loaf"/></pattern></defs>
+    <use href="#row"/><use href="#row" y="12" color="#8a3b12"/><g id="seen"><use href="#loaf" y="24"/></g><use href="#seen" x="12" color="#b06c34"/><use href="#round" x="36" width="16" height="16" color="#8a3b12"/>
+    <path color="#8a3b12" fill="url(#shelf)" d="M0 36H60V60H0z"/></svg>`
+  const knot = '<svg viewBox="0 0 9 9" width="9" height="9"><symbol id="knot"><path d="M0 0h1"/><use href="#knot"/><use href="#knot" x="1"/></symbol><use href="#knot"/><g id="braid"><path d="M0 2h1"/><use href="#braid" x="1"/></g></svg>'
+  const walk = (box: LayoutBox): void => { if (box.drawing !== undefined) found.push(box.drawing); for (const kid of box.kids) if (!isWords(kid)) walk(kid) }
+  walk(await openHand(eyes, noFonts).layout(jobOf(`${page}${knot}`), frame))
+  const seen = await Promise.all([page, `${bare}${found[0]!}`].map(async html => { const one = await draw(eyes, `<!doctype html>${html}`); await one.wants(frame); return one.pixels({ x: 0, y: 0, width: 120, height: 120 }) })), { data, channels, width } = seen[0]!
+  assert.deepEqual(seen[1]!.data, data)
+  assert.deepEqual([[2, 2], [26, 2], [50, 2], [2, 26], [50, 26], [2, 50], [26, 50], [74, 2], [2, 74]].map(([x, y]) => `#${Buffer.from(data.subarray((y! * width + x!) * channels, (y! * width + x!) * channels + 3)).toString('hex')}`), ['#b06c34', '#5c7a3d', '#2b1a10', '#b06c34', '#8a3b12', '#2b1a10', '#b06c34', '#8a3b12', '#5c7a3d'])
+  assert.equal(found[1]!.match(/<path/g)!.length, 2)
 })
 
 test('a drawing with what not every phone draws is a picture of what the browser shows, also where a style sheet asks for that', { ...drawing, timeout: 60_000 }, async t => {
@@ -445,7 +463,7 @@ test('the code for apps comes with every file that it asks for, and none of it r
   await writeFile(join(folder, 'release.tar'), (await drawn.get(tar))!)
   await promisify(execFile)('tar', ['-xf', join(folder, 'release.tar'), '-C', folder])
   const release = join(folder, 'slow-bread'), files = new Set(await readdir(release, { recursive: true })), read = (file: string) => readFile(join(release, file), 'utf8'), all = (text: string, what: RegExp) => [...text.matchAll(what)].map(([, one]) => one!)
-  const manifest = await read('Package.swift'), swift = await read('swift/SlowBreadScreen.swift'), compose = await read('compose/SlowBreadScreen.kt'), native = await read('react-native/SlowBreadScreen.tsx')
+  const manifest = await read('Package.swift'), swift = await read('swift/SlowBreadScreen.swift'), compose = await read('compose/SlowBreadScreen.kt'), native = await read('react-native/SlowBreadScreen.tsx'), flutter = await read('lib/src/slow_bread_screen.dart')
   // The package takes each file or leaves it out by name, and says nothing of one that is not there.
   const taken = all(manifest, /\.process\("([^"]+)"\)/g), left = all(manifest.slice(manifest.indexOf('exclude'), manifest.indexOf('resources')), /"([^"]+)"/g)
   assert.deepEqual([...taken, ...left].filter(file => !files.has(file)), [])
@@ -458,12 +476,18 @@ test('the code for apps comes with every file that it asks for, and none of it r
   assert.deepEqual([laid.toSorted(), laid.filter(file => !files.has(file))], [[...new Set(opens)].toSorted(), []])
   for (const file of all(native, /require\('\.\.\/([^']+)'\)/g)) assert.ok(files.has(file), `${file} is not in the release`)
   assert.ok(taken.includes('pictures/oven.png') && taken.includes('pictures/grain.png') && !taken.includes('pictures/unused.png'))
+  // Flutter has the pictures and the fonts of a package that are named there, and no others.
+  const pubspec = await read('pubspec.yaml'), given = new Map([...pubspec.matchAll(/- family: (\S+)\s+fonts:\s+- asset: (\S+)/g)].map(([, family, file]) => [family!, file!] as const)), pictured = all(pubspec, /^ +- (pictures\/\S+)$/gm)
+  assert.deepEqual([[...given.keys()].toSorted(), pictured.toSorted(), [...given.values(), ...pictured].filter(file => !files.has(file))], [[...new Set(files.has('lib/src/theme.dart') ? all(await read('lib/src/theme.dart'), /'([\w-]+)'/g) : [])].toSorted(), all(await read('lib/src/pictures.dart'), /AssetImage\('([^']+)'/g).toSorted(), []])
   // An app that takes what the guide tells it to has every file of ours, and each of them finds what it takes from the others.
   const taking = all(await read('DESIGN.md'), /^import (\{ \w+ \} from '\.\/slow-bread\/react-native\/\w+')$/gm)
   const { metafile } = await build({ absWorkingDir: release, stdin: { contents: taking.map(one => `export ${one}`).join('\n'), resolveDir: folder }, bundle: true, write: false, metafile: true, packages: 'external', jsx: 'automatic', loader: { '.ttf': 'empty', '.png': 'empty' }, logLevel: 'silent' })
   const isCode = (file: string) => /^react-native.*\.tsx?$/.test(file)
   assert.deepEqual(Object.keys(metafile.inputs).filter(isCode).toSorted(), [...files].filter(isCode).toSorted())
-  for (const file of files) if (/\.(svg|swift|kts?|tsx?|json)$/.test(file) && file !== 'release.json') assert.doesNotMatch(await read(file), /alert\(1\)/, file)
+  const reached = new Set(['lib/slow_bread.dart'])
+  for (const file of reached) for (const next of all(await read(file), /^(?:import|export) '(?!\w+:)([^']+)'/gm)) reached.add(join(dirname(file), next))
+  assert.deepEqual([...reached].toSorted(), [...files].filter(file => file.endsWith('.dart')).toSorted())
+  for (const file of files) if (/\.(svg|swift|kts?|tsx?|dart|json)$/.test(file) && file !== 'release.json') assert.doesNotMatch(await read(file), /alert\(1\)/, file)
   // A label that is a word of the language, or that is called like what changes another, and a long piece that is called like the page, have other names there. What an app cannot do by itself yet is told.
   assert.match(swift, /@State private var internalView = false/)
   assert.match(native, /const \[publicView, setPublicView\] = useState\(false\)/)
@@ -474,4 +498,5 @@ test('the code for apps comes with every file that it asks for, and none of it r
   // What is written in the page is a string in the code, whatever its letters mean there.
   assert.ok(swift.includes('"\\"느린\\" \\\\(빵) ${x} {y}"'), 'the title is another in Swift')
   assert.ok(compose.includes('"\\"느린\\" \\\\(빵) \\${x} {y}"'), 'the title is another in Kotlin')
+  assert.ok(flutter.includes('\'"느린" \\\\(빵) \\${x} {y}\''), 'the title is another in Dart')
 })

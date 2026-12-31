@@ -24,11 +24,12 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: follow-web }
-          - { os: ubuntu-24.04, what: follow-android }
+          - { os: ubuntu-24.04, what: flutter-own-names }
+          - { os: ubuntu-24.04, what: flutter-own-names-before }
+          - { os: ubuntu-24.04, what: native-tests }
           - { os: ubuntu-24.04, what: follow-flutter }
-          - { os: macos-26, what: follow-iphone }
-          - { os: ubuntu-24.04, what: follow-bare }
+          - { os: ubuntu-24.04, what: flutter-pages }
+          - { os: ubuntu-24.04, what: typing-flutter }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

@@ -104,9 +104,7 @@ export const templated = (pieces: readonly (string | { readonly is: string })[])
 export const px = number
 
 /** Words that Dart keeps for itself, and what every widget has by that name already. */
-export const WORDS: ReadonlySet<string> = new Set('assert break build case catch class const context continue default do else enum extends false final finally for hashCode if in is key new null rethrow return runtimeType super switch this throw toString true try var void while with'.split(' '))
-/** What the files of a design give each other by such a name. */
-export const SHARED = ['percent', 'plain', 'share'] as const
+const WORDS: ReadonlySet<string> = new Set('assert break build case catch class const context continue default do else enum extends false final finally for hashCode if in is key new null rethrow return runtimeType super switch this throw toString true try var void while with'.split(' '))
 /** Dart takes no other letters for a name. */
 const PLAIN = /^[A-Za-z]\w*$/
 /** What an author called something, as the name of a value. None for one that Dart has no letters for. */

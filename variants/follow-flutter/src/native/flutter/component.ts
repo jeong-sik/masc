@@ -10,13 +10,16 @@ export const TOLD = 'told'
 /** Whoever has one of these says what it shows, and hears what somebody makes of that. What people write is in a controller that goes from hand to hand. */
 export const isShown = (of: FieldKind): boolean => of === 'check' || of === 'one of' || of === 'range'
 
+/** What the files of a design give each other. A component that called something of its own so could not ask for that any more. */
+const SHARED: ReadonlySet<string> = new Set(['percent', 'plain', 'share'])
+const ownFor = (called: string): string | undefined => { const name = nameFor(called); return name !== undefined && SHARED.has(name) ? `${name}One` : name }
 /** What a component calls something that it is given, and what hears of a change of that. */
 export interface Calling { readonly its: string; readonly change?: string }
 /** The names by which Dart knows what a component takes. An author can use letters that no name has there, so some get one that such things usually have. */
 export function callingsOf(takes: readonly Taken[]): ReadonlyMap<string, Calling> {
   const once = naming(), states = takes.flatMap(one => (one.is === 'state' ? [one] : [])), shown = states.filter(one => isShown(one.of)).length, isOneText = states.length - shown === 1
   return new Map(takes.map(one => {
-    const own = nameFor(one.name), called = (wanted: string, change?: string): readonly [string, Calling] => [one.name, { its: once(wanted), ...(change ? { change: once(change) } : {}) }]
+    const own = ownFor(one.name), called = (wanted: string, change?: string): readonly [string, Calling] => [one.name, { its: once(wanted), ...(change ? { change: once(change) } : {}) }]
     switch (one.is) {
       case 'words': return called(own ?? 'text')
       case 'number': return called(own ?? 'value')

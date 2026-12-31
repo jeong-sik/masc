@@ -123,7 +123,7 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
   const list = 'release.json'
   files.set(VERIFY, verifyFile())
   if (native) files.set(PACKAGE, packageFile({ design: name, code: SWIFT, asks: native.asks, files: [...files.keys(), GUIDE, list] }))
-  const begins = { name, foundation: foundation?.read.name, components, called: react.called, apps: native?.called, isTyped: native?.isTyped ?? false, files: new Set([...files.keys(), list]), address: from(`${name}/pictures/`) }, starts = startsOf(begins)
+  const begins = { name, foundation: foundation?.read.name, components, called: react.called, apps: native, isTyped: native?.isTyped ?? false, files: new Set([...files.keys(), list]), address: from(`${name}/pictures/`) }, starts = startsOf(begins)
   files.set(GUIDE, guide({ ...begins, version, decided: foundation, starts, fonts: worn.levelled, lost }))
   const parcels = [...files].map(([file, data]) => ({ name: file, data: typeof data === 'string' ? Buffer.from(data) : data })).sort((a, b) => (a.name < b.name ? -1 : 1))
   const hashes = Object.fromEntries(parcels.map(({ name: file, data }) => [file, { sha256: createHash('sha256').update(data).digest('hex'), bytes: data.length }]))

@@ -46,8 +46,8 @@ export interface Begins {
   readonly components: Components
   /** What each of them is called in React. */
   readonly called: ReadonlyMap<string, string>
-  /** What each part is called in the code for apps, where there is any. */
-  readonly apps: ReadonlyMap<string, string> | undefined
+  /** What each part is called in the code for apps, where there is any, and what its widget is in Flutter. */
+  readonly apps: { readonly called: ReadonlyMap<string, string>; readonly widgets: ReadonlyMap<string, string> } | undefined
   /** Whether somebody writes in the page, so that the keyboard of a phone comes up over it. */
   readonly isTyped: boolean
   readonly files: ReadonlySet<string>

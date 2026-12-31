@@ -23,7 +23,6 @@ type t =
   | Board_reactions
   | Board_sub_boards
   | Board_votes
-  | Browser_goal_spaces
   | Cache
   | Candle_ledger
   | Config

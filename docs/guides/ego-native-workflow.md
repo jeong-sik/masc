@@ -629,42 +629,6 @@ The contract data itself supplies no input-release authority. This one popup flo
 not general conditional execution or arbitrary multi-Page scripting. Source,
 component SDK execution and installed MASC acceptance remain separate evidence.
 
-## Goal-bound Space
-
-Goal Space binding is experimental: no installed Keeper has run Goal discovery
-through a binding yet.
-
-After `masc_browser_tabs` reports a live Ego connection, bind its observed
-client to an existing shared Goal with `masc_browser_session`:
-
-```json
-{"action":"bind_goal","goalId":"<existing-goal-id>","lane":"live","clientId":"<observed-client-uuid>"}
-```
-
-This records the original installation and numeric Space without taking control
-or creating a replacement. Repeating the same binding is idempotent; a different
-assignment or sharing the Space across Goals is refused. To read the stored
-binding, call:
-
-```json
-{"action":"goal_status","goalId":"<existing-goal-id>"}
-```
-
-The status is stored metadata and does not prove that the browser is connected.
-If the bound connection is unavailable, initial Goal discovery refuses instead
-of selecting another browser.
-
-To remove a wrong binding, or to stop Goal discovery from using one, call:
-
-```json
-{"action":"unbind_goal","goalId":"<existing-goal-id>"}
-```
-
-The reply names the removed binding (`removed`, `null` when the Goal had none)
-and the `actor` who removed it. Unbinding changes no browser, Space or Page.
-Afterwards initial discovery chooses a browser as it does without a binding,
-and `bind_goal` can record a different Space for the Goal.
-
 ## Space control wait
 
 `masc_browser_act` with `action: "wait_for_control"`, the observed live

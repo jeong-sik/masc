@@ -18,6 +18,16 @@ val connect : config:Workspace.config -> access:Lane_addon_sources.access ->
     browser installations that cannot serve now, then what
     {!Lane_addon_browser_service.browser_unapplied_reading} lists for [access]. *)
 val error_result : start_time:Tool_timing.started -> Lane_addon_exports.tool_call_error -> Tool_result.result
+val run_call : config:Workspace.config -> access:Lane_addon_sources.access ->
+  principal:Lane_addon_call_context.principal -> reserved:string list -> start_time:Tool_timing.started ->
+  (t -> Tool_result.result) -> Tool_result.result
+(** Run one tool call on a handle acquired for it. When the call is refused as
+    unavailable before any effect, wait until no browser installation is coming
+    up or leaving, and run it again on a new handle if the installations
+    changed since. So a Space that one Keeper opens does not refuse the calls of
+    the others, and a call that can be answered never waits. The wait ends after
+    {!Browser_lane.default_timeout_sec}. In a process with no Eio clock the
+    first answer stands. *)
 val snapshot : t -> backend:Browser_lane.Backend.t -> (Yojson.Safe.t, Browser_addon_client.error) result
 (** Read-only observation on the service of [backend]. This is not a tool
     invocation and does not select, start or replace a browser. *)
@@ -103,15 +113,6 @@ val answered_page : Yojson.Safe.t -> Yojson.Safe.t option
     answer from the browser, such as a selection refusal or a worker that never
     asked it. A read can fail on the host after the page came back, and that
     failure still carries the page. *)
-val goal_space : t -> goal_id:string -> (Browser_goal_space.t option, Browser_goal_space.error) result
-val bind_goal_space : t -> goal_id:string -> client_id:Browser_lane.client_id ->
-  (Browser_goal_space.commit, Browser_goal_space.error) result
-(** Bind only the Space metadata of an observed Ego connection on this exact
-    installation, with one current publishing service. A configured declaration
-    retains its typed installation identity across worker reattachment; a manual
-    installation retains its instance. No browser command, claim, takeover or
-    Page read is issued. *)
-
 type selection_problem =
   | Unconfirmed_client of Browser_lane.client_id
   | Refused_selection of Browser_lane.selection_error
@@ -119,7 +120,7 @@ type selection_problem =
     Only [Refused_selection] carries a definite host or worker refusal. *)
 
 val issue : ?selection_message:(selection_problem -> string) ->
-  ?goal_space:Browser_goal_space.t -> ?upload_paths:string list -> ?required_actions:Browser_capabilities.operation list ->
+  ?reason:Browser_selection.reason -> ?upload_paths:string list -> ?required_actions:Browser_capabilities.operation list ->
   ?store_picture:(string -> (Attachment_store.meta, string) result) ->
   t -> preference:Browser_selection.preference -> Browser_lane.verb ->
   (receipt, Tool_result.result) result
@@ -127,11 +128,9 @@ val issue : ?selection_message:(selection_problem -> string) ->
     Views use the operator's connection list. Both receive the same typed
     selection failure, before dispatch or in a refusal from the worker.
 
-    [goal_space] applies only to initial automatic discovery/open. Its original
-    installation and numeric Space ID must resolve in the dispatch snapshot;
-    missing or duplicate installation publishers never fall back. Its current
-    instance and export owner still authorize dispatch. It cannot redirect an explicit route
-    or a bound Page command.
+    [reason] is why the caller named the route of [preference], when it is not
+    that a browser was asked for by its connection. The receipt repeats it; it
+    changes no choice.
 
     Choose the browser from the services' snapshots, invoke the advertised
     tool of the service that serves it once on that route, and decode its
@@ -143,7 +142,7 @@ val issue : ?selection_message:(selection_problem -> string) ->
     not serialize lifecycle changes after admission with command dispatch.
     An automatic choice follows {!Browser_selection.choose}: what is not known
     of one browser does not hold back another. Incomplete observations of a
-    browser never authorize a route to it (including an exact or Goal-bound
+    browser never authorize a route to it (including an exact
     route), because an unreadable live publisher may still control the same
     native Space. A missing client ID only proves a disconnect when every
     publisher could be observed. Otherwise the refusal carries the requested

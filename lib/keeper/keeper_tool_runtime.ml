@@ -155,7 +155,6 @@ let handle_filesystem ?prepared_file ctx descriptor args =
   | Tool_web_fetch
   | Tool_browser_tabs
   | Tool_browser_read
-  | Tool_browser_session
   | Tool_browser_goto
   | Tool_browser_act
   | Tool_browser_interact
@@ -252,7 +251,6 @@ let handle_shell_ir ctx ~(dispatch : Keeper_shell_tool_command.dispatch) ~defer 
   | Tool_web_fetch
   | Tool_browser_tabs
   | Tool_browser_read
-  | Tool_browser_session
   | Tool_browser_goto
   | Tool_browser_act
   | Tool_browser_interact
@@ -580,8 +578,6 @@ let handle_in_process ctx descriptor args =
     Some (Keeper_tool_in_process_runtime.handle_browser_tabs_with_outcome ~config:ctx.config ~meta:ctx.meta ~args)
   | Tool_browser_read ->
     Some (Keeper_tool_in_process_runtime.handle_browser_read_with_outcome ~config:ctx.config ~meta:ctx.meta ~args)
-  | Tool_browser_session ->
-    Some (Keeper_tool_in_process_runtime.handle_browser_session_with_outcome ~config:ctx.config ~meta:ctx.meta ~args)
   | Tool_browser_goto ->
     Some (Keeper_tool_in_process_runtime.handle_browser_goto_with_outcome ~config:ctx.config ~meta:ctx.meta ~args)
   | Tool_browser_act ->

@@ -134,27 +134,17 @@ let a_user_owned_refusal_routes_its_reclaim () =
         attached worker (B.Live_route None) verb call)
 
 let independent_ego_spaces_route_exact_clients () =
-  let first={ego with space=Some {B.id=51;name="First Goal"}} in
+  let first={ego with space=Some {B.id=51;name="First Space"}} in
   let second={ego with client_id=(client 5 B.Ego_lite B.Ego_task_space).client_id;
-    space=Some {B.id=52;name="Second Goal"}} in
+    space=Some {B.id=52;name="Second Space"}} in
   run_with [one Ego [first];one Ego [second]]
-    (fun ~config ~host ~issue ~attached ->
+    (fun ~config:_ ~host ~issue ~attached ->
       reaches_instance "first Space reaches exactly its publisher" attached (List.nth attached 0) (live first) B.Tabs_list
         (fun () -> fst (issue (live first)));
       reaches_instance "second Space reaches exactly its publisher" attached (List.nth attached 1) (live second) B.Tabs_list
         (fun () -> fst (issue (live second)));
       check (list string) "all distinct live clients remain visible" (ids [first;second]) (ids (snapshot host).clients);
-      let goal=match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"Second Space routing" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"verified" () with
-        | Ok (goal, _, _) -> goal.id | Error error -> fail (Goal_store.write_error_to_string error) in
-      let bound=match Browser_addon_host.bind_goal_space host ~goal_id:goal ~client_id:second.client_id with
-        | Ok commit -> commit.binding | Error error -> fail (Browser_goal_space.error_message error) in
-      let second_instance=(List.nth attached 1).F.instance_id in
-      check bool "Goal pin records the actual manual publisher" true
-        (bound.installation=Lane_addon_tool_request_owner.Manual second_instance);
-      reaches_instance "a bound initial browse dispatches on that exact Space" attached (List.nth attached 1)
-        (live second) B.Tabs_list
-        (fun () -> Browser_addon_host.issue ~goal_space:bound host ~preference:Browser_selection.Automatic B.Tabs_list);
-      check bool "unbound automatic browse never guesses among clients" true
+      check bool "automatic browse never guesses among clients" true
         (Result.is_error (Browser_addon_host.issue host ~preference:Browser_selection.Automatic B.Tabs_list)));
   let conflicting={second with space=first.space} in
   run_with [one Ego [first];one Ego [conflicting]]
@@ -164,58 +154,27 @@ let independent_ego_spaces_route_exact_clients () =
       check (list string) "duplicate native controllers are excluded from choices" [] (ids (snapshot host).clients))
 
 let unreadable_live_controller_never_authorizes_ego_input () =
-  let first={ego with space=Some {B.id=51;name="First Goal"}} in
+  let first={ego with space=Some {B.id=51;name="First Space"}} in
   let second={ego with client_id=(client 5 B.Ego_lite B.Ego_task_space).client_id;
-    space=Some {B.id=52;name="Second Goal"}} in
+    space=Some {B.id=52;name="Second Space"}} in
   run_with [one Ego [first];one Ego [second]]
-    (fun ~config ~host ~issue:_ ~attached ->
+    (fun ~config:_ ~host ~issue:_ ~attached ->
       let first_worker=List.nth attached 0 and second_worker=List.nth attached 1 in
-      let bind title client =
-        let goal=match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"verified" () with
-          | Ok (goal, _, _) -> goal.id | Error error -> fail (Goal_store.write_error_to_string error) in
-        match Browser_addon_host.bind_goal_space host ~goal_id:goal ~client_id:client.B.client_id with
-        | Ok commit -> commit.binding | Error error -> fail (Browser_goal_space.error_message error) in
-      let first_goal=bind "First owned Space" first and second_goal=bind "Second owned Space" second in
-      let goto=B.Page_goto {url="https://fixture.invalid/owned";tab_id=Some 1}
-      and discover=B.Tabs_list in
+      let goto=B.Page_goto {url="https://fixture.invalid/owned";tab_id=Some 1} in
       let exact client verb ()=Browser_addon_host.issue host ~preference:(Browser_selection.Exact (live client)) verb in
-      let goal binding verb ()=Browser_addon_host.issue ~goal_space:binding host ~preference:Browser_selection.Automatic verb in
       second_worker.set_snapshot (F.Snapshot_clients [{second with space=first.space}]);
       refuses_before_dispatch "known duplicate Space refuses exact Page navigation" attached Tool_result.Workflow_rejection
         (exact first goto);
-      refuses_before_dispatch "known duplicate Space refuses stored Goal discovery" attached Tool_result.Workflow_rejection
-        (goal first_goal discover);
       second_worker.set_snapshot F.Snapshot_unavailable;
       refuses_before_dispatch "unreadable sibling cannot authorize exact Ego Page navigation" attached Tool_result.Dependency_unavailable
         (exact first goto);
-      refuses_before_dispatch "unreadable sibling cannot authorize stored Goal discovery" attached Tool_result.Dependency_unavailable
-        (goal first_goal discover);
       refuses_before_dispatch "unreadable sibling cannot authorize exact Ego document read" attached Tool_result.Dependency_unavailable
         (exact first (B.Page_document {tab_id=1}));
-      let unbound_goal=match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"Unknown controller pin" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"verified" () with
-        | Ok (goal, _, _) -> goal.id | Error error -> fail (Goal_store.write_error_to_string error) in
-      check bool "unknown controller prevents a new Goal pin" true
-        (match Browser_addon_host.bind_goal_space host ~goal_id:unbound_goal ~client_id:first.client_id with
-         | Error (Browser_goal_space.Unavailable _) -> true
-         | Ok _
-         | Error
-             ( Invalid _
-             | Doc_error _
-             | Lock_failed _
-             | Conflict _
-             | Goal_reference _ ) -> false);
-      check bool "refused Goal pin wrote no binding" true (Browser_goal_space.find config ~goal_id:unbound_goal=Ok None);
       second_worker.set_snapshot (F.Snapshot_clients [second]);
       reaches_instance "a readable sibling admits exact Ego input again" attached first_worker (live first) goto
         (exact first goto);
-      reaches_instance "and a stored Goal again" attached first_worker (live first) discover
-        (goal first_goal discover);
       reaches_instance "second distinct Space reaches its exact instance" attached second_worker (live second) goto
-        (exact second goto);
-      let reconnected={second with client_id=(client 6 B.Ego_lite B.Ego_task_space).client_id} in
-      second_worker.set_snapshot (F.Snapshot_clients [reconnected]);
-      reaches_instance "Goal re-resolves its own Space after client reconnect" attached second_worker (live reconnected) B.Tabs_list
-        (goal second_goal B.Tabs_list))
+        (exact second goto))
 
 (* RFC-browser-ego-spaces 4.3: a caller opens an ego Space by name, served
    by one more installation of the ego package that already runs. *)
@@ -718,6 +677,112 @@ let a_space_opens_in_the_operators_profile_when_none_is_named () =
         (open_space_in_declared_profile ~config ~name:"Third space");
       check (list string) "and nothing was started for it" before (installations ~config))
 
+(* RFC-a-keeper-keeps-its-browser-space 3.1. A browser tool call as its
+   handler receives it, from a Keeper of that name or from a caller that is
+   none. *)
+let call_browser ~config ~principal ~tool ~tool_name fields=
+  let access,keeper_name=match principal with
+    | Lane_addon_call_context.Keeper name -> Lane_addon_sources.Keeper name,Some name
+    | Authenticated_agent _|Host_actor _|Operator|Anonymous -> Lane_addon_sources.Operator_configuration,None in
+  fst (Browser_addon_tools.handle ~config ~access ~principal ~reserved:[] ~keeper_name ~tool ~tool_name
+    ~start_time:(Tool_timing.start ()) (`Assoc fields))
+let list_tabs ~config ~principal fields=
+  call_browser ~config ~principal ~tool:Browser_capabilities.Tabs ~tool_name:"BrowserTabs" fields
+let open_tab ~config ~principal=
+  call_browser ~config ~principal ~tool:Browser_capabilities.Act ~tool_name:"BrowserAct"
+    ["action",`String "open_tab";"url",`String "https://fixture.invalid/page"]
+(* The connection a completed call says it went to, and why that one. *)
+let went_to result=
+  if not (Tool_result.is_success result) then fail (Tool_result.message result);
+  let open Yojson.Safe.Util in
+  let selection=Tool_result.data result |> member "browserSelection" in
+  member "clientId" selection |> to_string,member "reason" selection |> to_string
+let goes_to name (client:B.client_info) reason result=
+  check (pair string string) name (B.client_id_to_string client.client_id,reason) (went_to result)
+let declare_a_space ~config (source:F.attached)=
+  let serves=source.declare_space ~name:"Declared space" ~profile:"Default" in
+  eventually "the operator's installation serves" (fun () -> List.mem serves (serving ~config))
+
+(* With two connections there already, a call that names none was refused as
+   ambiguous. Each Keeper's goes to the Space of its own name instead. *)
+let keepers_that_name_no_browser_work_in_their_own_spaces () =
+  let reader=opened_client 7 "reader" and writer=opened_client 8 "writer" in
+  run_opening ~opened:[{F.name="Declared space";profile="Default";client=opened_client 6 "Declared space"};
+      {F.name="reader";profile="Default";client=reader};
+      {F.name="writer";profile="Default";client=writer}] [one Ego [ego]]
+    (fun ~config ~own:_ ~attached ->
+      let source=only_worker attached in
+      declare_a_space ~config source;
+      let before=List.length (installations ~config) in
+      let as_reader=Lane_addon_call_context.Keeper "reader" and as_writer=Lane_addon_call_context.Keeper "writer" in
+      goes_to "the first call opens the Keeper's Space and is answered there" reader "own_space"
+        (list_tabs ~config ~principal:as_reader []);
+      goes_to "a page can be the first thing another Keeper opens" writer "own_space"
+        (open_tab ~config ~principal:as_writer);
+      goes_to "a page opens in the Space that is already open" reader "own_space"
+        (open_tab ~config ~principal:as_reader);
+      goes_to "the active tab is read there" reader "own_space"
+        (call_browser ~config ~principal:as_reader ~tool:Browser_capabilities.Read ~tool_name:"BrowserRead" []);
+      goes_to "the lane alone names no browser" writer "own_space"
+        (list_tabs ~config ~principal:as_writer ["lane",`String "live"]);
+      check int "each Keeper has one installation" (before+2) (List.length (installations ~config));
+      check bool "the operator's connection received none of it" true (source.commands ()=[]))
+
+(* Until an installation that is coming up settles, nobody can say who controls
+   which Space, so a command to any Space of that browser is refused. A call
+   waits for it instead, also one that names its connection. The other browser
+   is not in doubt, and a call to it does not wait. *)
+let a_call_waits_while_another_keepers_space_opens () =
+  let writer=opened_client 8 "writer" in
+  run_opening ~opened:[{F.name="Declared space";profile="Default";client=opened_client 6 "Declared space"};
+      {F.name="writer";profile="Default";client=writer}] [one Masc [own];one Ego [ego]]
+    (fun ~config ~own:_ ~attached ->
+      let source=List.nth attached 1 in
+      declare_a_space ~config source;
+      let before=List.length (installations ~config) in
+      let ask_as_reader (client:B.client_info)=list_tabs ~config ~principal:(Lane_addon_call_context.Keeper "reader")
+        ["clientId",`String (B.client_id_to_string client.client_id)] in
+      source.F.hold_space "writer";
+      let opened,(answered,())=Eio.Fiber.pair
+        (fun () -> list_tabs ~config ~principal:(Lane_addon_call_context.Keeper "writer") [])
+        (fun () ->
+          eventually "the other Keeper's worker is coming up" (fun () -> List.length (installations ~config)=before+1);
+          goes_to "the other browser answers while the Space is still opening" own "explicit_browser"
+            (Eio.Fiber.first (fun () -> ask_as_reader own)
+              (fun () -> eventually "the other browser's answer" (fun () -> false);assert false));
+          Eio.Fiber.pair
+            (fun () -> ask_as_reader ego)
+            (fun () -> Eio_unix.sleep 0.05;source.F.release_space "writer")) in
+      goes_to "the call that names its connection reaches it" ego "explicit_browser" answered;
+      goes_to "and the Space that was opening answers its Keeper" writer "own_space" opened;
+      check bool "the command was sent once" true (source.commands ()=[live ego,B.Tabs_list]))
+
+(* The Space is what a Keeper gets for naming none. It takes no call that
+   names a connection, belongs to no other caller, and one that cannot open
+   does not send the Keeper to a browser it did not ask for. *)
+let a_keepers_own_space_stands_in_for_nothing_else () =
+  let as_reader=Lane_addon_call_context.Keeper "reader" in
+  run_opening ~opened:[{F.name="Declared space";profile="Default";client=opened_client 6 "Declared space"};
+      {F.name="reader";profile="Default";client=opened_client 7 "reader"}] [one Ego [ego]]
+    (fun ~config ~own ~attached ->
+      let source=only_worker attached in
+      (* The operator's one connection is there, and no Profile is declared. *)
+      (match list_tabs ~config ~principal:as_reader [] with
+       | Tool_result.Failed (failure:Tool_result.failure_payload) ->
+           check bool "a Space that has no Profile to open in is a refusal before any effect" true
+             (failure.class_=Tool_result.Workflow_rejection
+              && failure.effect_disposition=Tool_result.Proven_pre_effect)
+       | Completed _|Deferred _ -> fail "the Keeper's Space cannot open, so its call must be refused");
+      check bool "no worker received the command" true (source.commands ()=[]);
+      check (list string) "and nothing was started" own (installations ~config);
+      declare_a_space ~config source;
+      let before=installations ~config in
+      goes_to "a call that names a connection goes to it" ego "explicit_browser"
+        (list_tabs ~config ~principal:as_reader ["clientId",`String (B.client_id_to_string ego.client_id)]);
+      check bool "a caller that is no Keeper is asked to choose" true
+        (Tool_result.is_failed (list_tabs ~config ~principal:host_actor []));
+      check (list string) "neither opened a Space" before (installations ~config))
+
 (* An installation told to serve a Space by its number is not known by the
    Space's name, and a caller that does not read it sees no second
    connection. Its declaration says the Space is taken. *)
@@ -803,6 +868,12 @@ let () = run "browser backend routes" ["one worker per source",[
   test_case "an operator's installation is left to the operator" `Slow an_operators_installation_is_left_to_the_operator;
   test_case "a Space opens in the operator's Profile when none is named" `Slow
     a_space_opens_in_the_operators_profile_when_none_is_named;
+  test_case "Keepers that name no browser work in their own Spaces" `Slow
+    keepers_that_name_no_browser_work_in_their_own_spaces;
+  test_case "a call waits while another Keeper's Space opens" `Slow
+    a_call_waits_while_another_keepers_space_opens;
+  test_case "a Keeper's own Space stands in for nothing else" `Slow
+    a_keepers_own_space_stands_in_for_nothing_else;
   test_case "a Space declared by number gets no second controller" `Slow
     a_space_declared_by_number_gets_no_second_controller;
   test_case "a Space that gains a second controller is given up" `Slow a_space_that_gains_a_second_controller_is_given_up;

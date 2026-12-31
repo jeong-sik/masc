@@ -14,7 +14,6 @@ type t =
   | Board_reactions
   | Board_sub_boards
   | Board_votes
-  | Browser_goal_spaces
   | Cache
   | Candle_ledger
   | Config
@@ -150,7 +149,6 @@ let name = function
   | Board_reactions -> "board_reactions.jsonl"
   | Board_sub_boards -> "board_sub_boards.jsonl"
   | Board_votes -> "board_votes.jsonl"
-  | Browser_goal_spaces -> "browser_goal_spaces.json"
   | Cache -> "cache"
   | Candle_ledger -> "candle-ledger.jsonl"
   | Config -> "config"

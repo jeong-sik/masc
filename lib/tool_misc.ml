@@ -472,7 +472,7 @@ let dispatch ?ask_source_turn_ref ?ask_continuation_channel ?ask_discord_origin 
         | Tool_schemas_misc.Misc_keeper_waiting_inventory | Tool_schemas_misc.Misc_tool_help
         | Tool_schemas_misc.Misc_web_fetch | Tool_schemas_misc.Misc_web_search
         | Tool_schemas_misc.Misc_browser_tabs | Tool_schemas_misc.Misc_browser_read
-        | Tool_schemas_misc.Misc_browser_session | Tool_schemas_misc.Misc_browser_goto
+        | Tool_schemas_misc.Misc_browser_goto
         | Tool_schemas_misc.Misc_browser_act | Tool_schemas_misc.Misc_browser_interact
         | Tool_schemas_misc.Misc_msx _
         | Tool_schemas_misc.Misc_candle_balance | Tool_schemas_misc.Misc_candle_catalog
@@ -579,8 +579,6 @@ let dispatch ?ask_source_turn_ref ?ask_continuation_channel ?ask_discord_origin 
       Some (browser Browser_capabilities.Tabs)
   | Some Tool_schemas_misc.Misc_browser_read ->
       Some (browser Browser_capabilities.Read)
-  | Some Tool_schemas_misc.Misc_browser_session ->
-      Some (browser Browser_capabilities.Session)
   | Some Tool_schemas_misc.Misc_browser_interact ->
       Some (browser Browser_capabilities.Interact)
   | Some Tool_schemas_misc.Misc_browser_goto ->

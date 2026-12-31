@@ -81,10 +81,6 @@ let owned_active_tasks_snapshot_for_meta ~(config : Workspace.config)
       message;
     Error message
 
-let owned_active_tasks_for_meta ~config ~meta =
-  owned_active_tasks_snapshot_for_meta ~config ~meta
-  |> Result.map (fun snapshot -> snapshot.tasks)
-
 let owned_active_tasks_snapshot_for_meta_strict ~(config : Workspace.config)
     ~(meta : Keeper_meta_contract.keeper_meta) =
   owned_active_tasks_snapshot_for_meta ~config ~meta
@@ -123,17 +119,6 @@ let compare_owned_active_task ~(meta : Keeper_meta_contract.keeper_meta) a b =
           String.compare
             (Keeper_id.Task_id.to_string a.task_id)
             (Keeper_id.Task_id.to_string b.task_id))))
-
-let owned_active_task_id_result_for_meta ~(config : Workspace.config)
-    ~(meta : Keeper_meta_contract.keeper_meta) =
-  match owned_active_tasks_for_meta ~config ~meta with
-  | Error _ as err -> err
-  | Ok [ { task_id; _ } ] -> Ok (Some task_id)
-  | Ok [] -> Ok None
-  | Ok tasks ->
-    (match List.sort (compare_owned_active_task ~meta) tasks with
-     | selected :: _ -> Ok (Some selected.task_id)
-     | [] -> Ok None)
 
 let select_owned_active_task_id ~(meta : Keeper_meta_contract.keeper_meta)
     (tasks : owned_active_task list) =

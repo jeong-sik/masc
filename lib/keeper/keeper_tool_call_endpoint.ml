@@ -243,7 +243,6 @@ let handler_settles_endpoint = function
   | Descriptor.Tool_web_fetch
   | Descriptor.Tool_browser_tabs
   | Descriptor.Tool_browser_read
-  | Descriptor.Tool_browser_session
   | Descriptor.Tool_browser_goto
   | Descriptor.Tool_browser_act
   | Descriptor.Tool_browser_interact

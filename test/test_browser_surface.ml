@@ -369,7 +369,6 @@ let test_malformed_arguments_reach_no_browser () =
     ; "a malformed scene URL", read ["mode",`String "scene";"expectedUrl",`Int 1]
     ; "a scene with no tab", addon_tool Cap.Read (live ["mode",`String "scene"])
     ; "a malformed act", addon_tool Cap.Act []
-    ; "an unknown session action", addon_tool Cap.Session ["action",`String "unknown"]
     ; "a malformed navigation URL", addon_tool Cap.Goto ["url",`Int 1]
     ; "a navigation URL the uri library raises on",
       addon_tool Cap.Goto ["url",`String "https://99999999999999999999.example.test/"]

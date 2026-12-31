@@ -1,6 +1,6 @@
 module Lane = Browser_lane
 type preference = Automatic | Exact of Lane.route
-type reason = Explicit_browser | Existing_login
+type reason = Explicit_browser | Existing_login | Own_space
 [@@deriving enumerate]
 type selected = { route : Lane.route; reason : reason }
 type error = Binding_required | No_available_browser | Observations_incomplete | Ambiguous_browsers of Lane.route list
@@ -18,6 +18,7 @@ type snapshot = { live_activity : Lane.activity; live_clients : Lane.client_info
 
 let reason_to_wire = function
   | Explicit_browser -> "explicit_browser" | Existing_login -> "existing_login"
+  | Own_space -> "own_space"
 let route_fields = function
   | Lane.Live_route client -> ["lane",`String "live";"clientId",(match client with
       | Some id -> `String (Lane.client_id_to_string id) | None -> `Null)]

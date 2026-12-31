@@ -75,7 +75,6 @@ let producer_authorizes descriptor ~input =
   | Descriptor.Tool_masc_misc_dispatch
   | Descriptor.Tool_browser_tabs
   | Descriptor.Tool_browser_read
-  | Descriptor.Tool_browser_session
   | Descriptor.Tool_browser_goto
   | Descriptor.Tool_browser_act
   | Descriptor.Tool_browser_interact

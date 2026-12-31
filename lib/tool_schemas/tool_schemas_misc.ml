@@ -24,7 +24,6 @@ let web_schemas = [ web_search_schema; web_fetch_schema ]
 let browser_tabs_schema : tool_schema = schema_of_name "masc_browser_tabs"
 let browser_read_schema : tool_schema = schema_of_name "masc_browser_read"
 
-let browser_session_schema : tool_schema = schema_of_name "masc_browser_session"
 let browser_goto_schema : tool_schema = schema_of_name "masc_browser_goto"
 let browser_act_schema : tool_schema = schema_of_name "masc_browser_act"
 let browser_interact_schema : tool_schema = schema_of_name "masc_browser_interact"
@@ -32,7 +31,6 @@ let browser_interact_schema : tool_schema = schema_of_name "masc_browser_interac
 let browser_lane_schemas =
   [ browser_tabs_schema
   ; browser_read_schema
-  ; browser_session_schema
   ; browser_goto_schema
   ; browser_act_schema
   ; browser_interact_schema
@@ -163,7 +161,6 @@ type misc_operation =
   | Misc_web_search
   | Misc_browser_tabs
   | Misc_browser_read
-  | Misc_browser_session
   | Misc_browser_goto
   | Misc_browser_act
   | Misc_browser_interact
@@ -222,7 +219,7 @@ let dos_tool_of_operation : misc_operation -> Machine_controller_contract.dos_to
   | Misc_keeper_waiting_inventory
   | Misc_tool_help | Misc_web_fetch
   | Misc_web_search | Misc_browser_tabs | Misc_browser_read
-  | Misc_browser_session | Misc_browser_goto | Misc_browser_act
+  | Misc_browser_goto | Misc_browser_act
   | Misc_browser_interact | Misc_msx _
   | Misc_candle_balance | Misc_candle_catalog
   | Misc_candle_purchase | Misc_candle_equip | Misc_candle_gift
@@ -267,7 +264,6 @@ let misc_tool_name = function
   | Misc_web_search -> "masc_web_search"
   | Misc_browser_tabs -> "masc_browser_tabs"
   | Misc_browser_read -> "masc_browser_read"
-  | Misc_browser_session -> "masc_browser_session"
   | Misc_browser_goto -> "masc_browser_goto"
   | Misc_browser_act -> "masc_browser_act"
   | Misc_browser_interact -> "masc_browser_interact"
@@ -341,7 +337,6 @@ let misc_registered_schema operation : tool_schema option =
   | Misc_web_search
   | Misc_browser_tabs
   | Misc_browser_read
-  | Misc_browser_session
   | Misc_browser_goto | Misc_browser_act | Misc_browser_interact -> None
   | Misc_lane_declaration_read
   | Misc_lane_declaration_save

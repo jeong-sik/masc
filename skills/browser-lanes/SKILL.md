@@ -19,10 +19,10 @@ description: "Reads and operates web pages in a connected browser: lists tabs, r
 
 **방법**
 
-- 고르기: lane을 생략한 `BrowserTabs`로 시작한다. 서버가 현재 연결을 확인해 고른다.
-  응답 `browserSelection`의 clientId를 이후 모든 호출에 쓴다. 명시한 clientId는 자동 선택보다 우선한다.
+- 시작: `BrowserTabs {}`나 `open_tab`을 clientId 없이 부른다. 내 이름의 Space로 가고, 없으면 먼저 열린다.
+  응답 `browserSelection`의 clientId를 이후 모든 호출에 쓴다. clientId를 준 호출은 그 연결로만 간다.
   `lane`은 넣지 않는다. BrowserInteract와 BrowserGoto는 `lane`이 있으면 인자 오류로 거절한다.
-- 내 Space: BrowserAct `{"action":"open_space","name":"<이름>"}`를 부르고 응답의 clientId로 이어 간다.
+- Space 더 열기: 다른 로그인이 필요하거나 여러 일을 동시에 하면 BrowserAct `{"action":"open_space","name":"<이름>"}`를 부르고 응답의 clientId로 이어 간다.
   자세한 것은 [연결과 소유권](references/connection.md)의 「이름으로 Space 열기」에 있다.
 - 신원: Profile은 로그인(신원) 묶음이고 Space는 한 Profile 안의 탭 묶음이다.
   BrowserAct `list_spaces`(ego 연결의 clientId)에서 그 Profile을 찾아 `open_space`의 `profile`에 그 id를 준다.
@@ -149,7 +149,7 @@ description: "Reads and operates web pages in a connected browser: lists tabs, r
 
 - `workflow`와 snapshot `target`에는 관측한 탭 URL을 `expectedUrl`로 전달한다. Native `type_text`·`press_key`에는 같은 탭에서 새로 읽은 scene의 `documentId`도 전달한다.
 - 실행 전 거절이면 명시된 입력이나 전제 조건을 고친다. 일부 실행 또는 효과 불명이면 영수증의 `completed`, `pendingAction` 등 반환된 상태를 읽고 현재 화면을 확인한다. `pendingAction`은 이미 실행한 팝업 트리거이므로 다시 보내지 않는다. 남았음이 확인된 동작부터 잇고 전체 workflow를 다시 보내지 않는다.
-- `ambiguous_browsers`에서는 `BrowserTabs mode=connections`로 작업 Space의 연결을 확인하고 그 clientId로 다시 호출한다. `selected_client_disconnected`에서는 `BrowserTabs mode=connections`로 새 연결을 찾고 탭과 참조를 다시 관측한다.
+- `ambiguous_browsers`에서는 `BrowserTabs mode=connections`로 작업 Space의 연결을 확인하고 그 clientId로 다시 호출한다. `selected_client_disconnected`에서는 내 이름의 Space면 clientId 없이 `BrowserTabs {}`를, 다른 Space면 그 이름으로 `open_space`를 부르고 탭과 참조를 다시 관측한다.
 - URL·문서·영역이 바뀌었으면 같은 연결·탭에서 [읽기와 관측 복구](references/observation.md)를 읽고
   현재 관측으로 참조를 갱신한다. 받은 navigationSource는 후속 scene/regions 읽기에서도 유지한다.
 - 탭이 사라졌으면 같은 연결의 탭 목록으로, 연결이 사라졌으면 연결 선택으로 돌아간다.

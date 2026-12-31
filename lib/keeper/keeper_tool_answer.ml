@@ -50,7 +50,6 @@ let reader (handler : Keeper_tool_descriptor.runtime_handler) =
   | Tool_web_fetch
   | Tool_browser_tabs
   | Tool_browser_read
-  | Tool_browser_session
   | Tool_browser_goto
   | Tool_browser_act
   | Tool_browser_interact

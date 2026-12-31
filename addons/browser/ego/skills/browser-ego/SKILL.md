@@ -3,14 +3,14 @@ name: browser-ego
 description: "Operates a task space of ego lite or of masc's own browser: reads pages through snapshots and refs, fills, types and runs several native steps as one workflow, uploads and downloads files, answers dialogs and stops a stuck navigation. Also covers the space itself: opening a task space of the Keeper's own in a chosen Profile, listing the browser's Profiles and spaces, reading who controls a space, handing a step to a person and taking the space back. Use whenever the selected browser connection's transport is ego_task_space."
 ---
 
-For assigned Task work, first call `BrowserTabs {}` without `mode`, `lane` or
-`clientId`. Automatic initial discovery consults the current Task's Goal binding
-when present. Retain the returned `browserSelection.clientId` for subsequent
-calls and leave `lane` out; BrowserInteract and BrowserGoto refuse it. Preserve `browserGoal` when returned. `BrowserTabs`
-`mode = "connections"` is global connection diagnostics; it does not select the
-current Task's Goal. Never pick its first listed client as a substitute for
-Task-aware discovery. An intentional `clientId` override selects
-that browser instead of consulting the Task's Goal.
+First call `BrowserTabs {}` without `mode`, `lane` or `clientId`. It answers from
+the Space named after you, and opens that Space when it is not open;
+`browserSelection.reason` is `own_space`. `open_tab` without a `clientId` goes
+there too. Retain the returned `browserSelection.clientId` for subsequent calls
+and leave `lane` out; BrowserInteract and BrowserGoto refuse it. A call that
+names a `clientId` goes to that connection and to no other. `BrowserTabs`
+`mode = "connections"` lists every connection, for finding a Space other than
+your own.
 
 A client whose `browser` is `masc_browser` is the Chromium that MASC runs itself.
 Everything below holds for it too, wherever it says ego. It has one Profile,
@@ -129,7 +129,8 @@ also while the operator holds that client's Space. It answers `profiles`
 client that was asked. When the name is a Profile, open a Space of your own
 with that Profile's `id`.
 
-For work of your own, open a Space of your own by name and work there:
+The Space of your own name opens by itself. Open another by name for a
+different Profile's sign-ins or for work that runs at the same time:
 BrowserAct `{"action":"open_space","name":"<name>"}` with no lane, `clientId`
 or `tabId`. In a Space other Keepers use, they close and move tabs under you.
 Do the same to go on while the operator holds a Space. `profile`, the id of a

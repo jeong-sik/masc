@@ -152,7 +152,7 @@ let activity_of_misc_operation : Tool_schemas_misc.misc_operation -> activity = 
   | Misc_dos_pass
   (* A restore replaces the machine a watcher shows. *)
   | Misc_dos_restore -> Machine_changed Machine_lane.Dos
-  | Misc_browser_session | Misc_browser_goto | Misc_browser_act
+  | Misc_browser_goto | Misc_browser_act
   | Misc_browser_interact -> Browser_changed
   | Misc_browser_tabs | Misc_browser_read
   | Misc_dos_meta | Misc_dos_inventory | Misc_dos_screen | Misc_dos_peek | Misc_dos_save | Misc_dos_delete

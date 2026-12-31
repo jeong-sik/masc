@@ -2,6 +2,7 @@
     grants no authority: the selected route is rechecked at normal admission. *)
 type preference = Automatic | Exact of Browser_lane.route
 type reason = Explicit_browser | Existing_login
+  | Own_space  (** The request named no browser, so it went to its Keeper's own Space. *)
 type selected = { route : Browser_lane.route; reason : reason }
 type error = Binding_required | No_available_browser | Observations_incomplete
   | Ambiguous_browsers of Browser_lane.route list

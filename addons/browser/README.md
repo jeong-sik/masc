@@ -80,25 +80,23 @@ executable. The declaration participates in the installation revision.
 Declaration save and manual attach validate it before worker allocation.
 
 Discover the resulting live clients and retain the exact client UUID/Space.
-Distinct Spaces on distinct workers remain visible; an automatic ambiguous
-choice is refused. A UUID advertised by multiple controllers, or two controllers
+Distinct Spaces on distinct workers remain visible; a caller that is not a
+Keeper is refused an automatic choice among them. A UUID advertised by multiple controllers, or two controllers
 of the same native Space ID, is refused before Page dispatch. Space IDs are
 interpreted inside one browser source, and a workspace serves one ego lite and one
 masc browser.
 
-`masc_browser_session action=bind_goal` can select an already observed Space for
-an existing Goal. It is selection metadata, not an ACL or a provisioning receipt.
-Keeper initial automatic discovery uses its current Task's Goal; later calls
-retain the selected lane/client. A reconnect may change the client UUID but must
-resolve the same installation and numeric Space. Replacement installations do
-not inherit a binding silently. Task completion requires a confirmed native
-`finish_space` receipt for only the owned Space before detaching that installation;
-retirement alone preserves an active Space, and an unknown finish is never replayed.
+A Keeper's call that names no connection goes to the Space of the Keeper's own
+name, in the Profile the operator declared, and opens it when it is not open.
+A connection may come back with another client UUID. Task completion requires a
+confirmed native `finish_space` receipt for only the owned Space before
+detaching that installation; retirement alone preserves an active Space, and an
+unknown finish is never replayed.
 
 An unreadable or unready live-source publisher can hide another controller of
 the same native Space. Until the identity of every live publisher of a source is
-observed, that source's commands and Goal pins are refused before dispatch, including exact-client and
-stored Goal routes. Cached
+observed, that source's commands are refused before dispatch, including exact-client
+routes. Cached
 `browser_document` reads preserve the same unknown-identity refusal.
 The host rechecks topology after snapshot I/O; this admission observation does
 not provide an atomic native-Space lease against later lifecycle changes.

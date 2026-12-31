@@ -300,7 +300,6 @@ let classify entry =
   | Metrics -> no_reference name
   | Operator -> no_reference name
   | Packages -> no_reference name
-  | Browser_goal_spaces -> no_reference name
   | Play -> no_reference name
   | Presets -> no_reference name
   | Presets_staging -> no_reference name
@@ -355,6 +354,8 @@ let others =
   ; no_reference "trajectory-summary-cache.json"
     (* Nor the line counts of the dated stores. *)
   ; no_reference "dated-jsonl-count-cache.json"
+    (* Nor which browser Space a Goal was bound to. *)
+  ; no_reference "browser_goal_spaces.json"
     (* Nor these copies of the tool-call rows. *)
   ; no_reference "tool_usage"
   ; no_reference "tool-events"

@@ -35,7 +35,7 @@ let test_the_split_over_the_real_catalogue () =
      their own resolved filesystem authorization. *)
   check (slist string String.compare) "public tools with no additional chat approval"
     [ "Execute"; "Edit"; "Write"; "Grep"; "Read"; "WebFetch"; "WebSearch"
-    ; "BrowserTabs"; "BrowserRead"; "BrowserSession"; "BrowserGoto"
+    ; "BrowserTabs"; "BrowserRead"; "BrowserGoto"
     ; "BrowserAct"; "BrowserInteract" ] ran
 
 let test_reading_is_never_asked_about () =

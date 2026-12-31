@@ -2,12 +2,15 @@
 
 ## 자동 선택과 고정된 작업
 
-처음 BrowserTabs에서 lane을 생략하면 서버가 사용 가능한
-브라우저를 선택한다. browserSelection의 clientId를 이후 호출에 복사한다.
+`clientId` 없이 `BrowserTabs {}`나 `open_tab`을 부르면 Keeper 이름의 Space로 간다.
+그 Space가 열려 있지 않으면 MASC가 먼저 연다. 이때 browserSelection의 reason은 `own_space`다.
+browserSelection의 clientId를 이후 호출에 복사한다. clientId를 준 호출은 그 연결로만 간다.
+내 Space를 열지 못하면 브라우저 명령은 나가지 않고, 답이 Space 이름과 이유를 말한다. Profile을
+정할 수 없다는 답이면 그 이름과 `profile`로 `open_space`를 한 번 부른다. 그 뒤로는 다시 clientId 없이 된다.
 browser_binding_required는 tabId가 어느 브라우저의 것인지 빠졌다는 뜻이다.
-원래 관측의 clientId를 넣어 고친다. ambiguous_browsers이면 browsers 목록에서
-작업 대상을 확인해 명시한다. no_available_browser이면 브라우저 연결이
-필요하다. 이 오류들은 브라우저 명령을 보내기 전에 반환된다.
+원래 관측의 clientId를 넣어 고친다. Keeper가 아닌 호출자는 연결이 여럿이면
+ambiguous_browsers를 받는다. browsers 목록에서 작업 대상을 확인해 명시한다.
+no_available_browser이면 브라우저 연결이 필요하다. 이 오류들은 브라우저 명령을 보내기 전에 반환된다.
 
 선택 거절이나 특정 탭의 실패가 나도 다른 연결과 탭은 쓸 수 있다. 원래 작업은 반환된 live 연결 중
 요청 대상과 로그인이 있는 연결에서 탭 목록과 읽기로 계속할 수 있는지 먼저 확인한다.
@@ -20,7 +23,8 @@ sandbox를 보여 준다.
   발생할 수 있다. 결과의 `error`가 경우를 나눈다.
   - `ambiguous_browser_clients`: `BrowserTabs mode=connections`의 `clients`에서 하나를 골라 그 clientId로 다시 부른다.
   - `selected_client_disconnected`: 호출에 넣은 clientId의 연결이 끊겼다. `finish_space`로 끝낸 연결도 이렇게 답한다.
-    내가 이름으로 연 Space면 같은 이름으로 `open_space`를 부른다. 그 밖에는 남은 연결이 있으면
+    내 이름의 Space였으면 clientId 없이 다시 부르고, 내가 다른 이름으로 연 Space면 그 이름으로
+    `open_space`를 부른다. 그 밖에는 남은 연결이 있으면
     그 연결의 탭 목록부터 다시 읽고, 없으면 `no_live_client`와 같이 한다.
   - `no_live_client`: 이 lane에 연결된 브라우저가 없다. `BrowserTabs mode=connections`의 `inventoryIssues`에 보이는
     `ego_space_missing`은 ego에 이제 없는 Space다. 누가 `finish_space`로 끝낸 Space도 이렇게 남는다. 고장이 아니니
@@ -103,7 +107,8 @@ Profile은 로그인 묶음이고, Space는 한 Profile 안에 있는 탭 묶음
 
 ## 이름으로 Space 열기
 
-내 작업에는 내 Space를 이름으로 열어 거기서 한다. 여러 Keeper가 같이 쓰는 Space에서는
+내 이름의 Space는 clientId 없이 부르면 저절로 열린다. 다른 Profile의 로그인이 필요하거나
+여러 일을 동시에 할 때는 Space를 이름으로 하나 더 연다. 여러 Keeper가 같이 쓰는 Space에서는
 다른 Keeper가 탭을 닫거나 옮긴다. BrowserAct `{"action":"open_space","name":"<이름>"}`를
 lane·clientId·tabId 없이 부르고, 응답의 `clientId`로 이어서 작업한다. 운영자가 쥔 Space라서
 거절됐는데 내 일이 그 인계와 무관할 때도 기다리지 않고 이렇게 한다.
@@ -129,7 +134,7 @@ lane·clientId·tabId 없이 부르고, 응답의 `clientId`로 이어서 작업
   `open_tab`이 `Page budget reached`로 거절되면 그 답에 한도가 적혀 있다. 열린 페이지 목록은
   중간에 잘릴 수 있고 `tabId`가 없으니, 닫을 탭의 `tabId`는 `BrowserTabs`로 확인한다.
   내가 연 탭 가운데 다 쓴 것을 닫은 뒤 다시 연다. 닫지 않고 다시 부르면 또 거절된다.
-  닫을 수 있는 내 탭이 없으면 `open_space`로 내 Space를 열어 거기서 이어 간다.
+  닫을 수 있는 내 탭이 없으면 `clientId` 없이 `open_tab`을 불러 내 이름의 Space에서 이어 간다.
 - Space는 만든 Profile에 남는다. 다른 Profile을 주면 열리지 않는다.
 - 운영자가 ego에서 직접 만든 Space의 이름은 쓸 수 없다. 운영자가 MASC에 설정한 작업용 Space의
   기존 연결은 반환될 수 있다. 운영자가 제어 중이라면 별도 업무에는 다른 이름을 고른다.

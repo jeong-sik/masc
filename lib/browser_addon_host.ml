@@ -207,6 +207,44 @@ let served_for gathered (client:Browser_lane.client_info) =
   | [served] -> Ok served
   | [] -> Error "no attached browser Add-on lists that browser client"
   | _::_::_ -> Error "more than one attached browser Add-on lists that browser client, so it is not used"
+(* The installations that serve and those that do not, to tell whether they
+   changed since a reading. *)
+let installations ~config ~access =
+  let reading=Lane_addon_browser_service.browser_service_reading ~config ~access in
+  List.sort String.compare (List.map (fun (service:Lane_addon_browser_service.browser_service) -> service.instance_id) reading.services),
+  List.sort String.compare (List.map (fun (unready:Lane_addon_unready.t) -> unready.instance_id) reading.unready)
+(* Every Space a Keeper opens or ends leaves an installation on its way for a
+   moment, and until it settles nobody can say who controls which Space of that
+   browser: a command to any of them is refused as unavailable. A call refused
+   that way before any effect waits for the installations to settle and is
+   taken again when they changed. A call that is answered waits for nothing, so
+   an installation that never settles holds up no other browser. The wait is as
+   long as a read may take. Where no clock runs, the first answer stands. *)
+let run_call ~config ~access ~principal ~reserved ~start_time run =
+  let call ()=match connect ~config ~access ~principal ~reserved with
+    | Error error -> error_result ~start_time error
+    | Ok host -> run host in
+  let unavailable : Tool_result.result -> bool = function
+    | Tool_result.Failed failure -> failure.class_=Tool_result.Dependency_unavailable
+        && failure.effect_disposition=Tool_result.Proven_pre_effect
+    | Completed _|Deferred _ -> false in
+  match Eio_context.get_clock_opt () with
+  | None -> call ()
+  | Some clock ->
+    let until=Eio.Time.now clock +. Browser_lane.default_timeout_sec in
+    let rec take ()=
+      let before=installations ~config ~access in
+      let answer=call () in
+      let left=until -. Eio.Time.now clock in
+      if left<=0. || not (unavailable answer) then answer else begin
+        (match Eio.Time.with_timeout clock left (fun () ->
+            Lane_addon_ego_space.await_ego_installations_settled ~config;Ok ()) with
+         | Ok ()|Error `Timeout -> ());
+        if installations ~config ~access=before then answer else take ()
+      end in
+    take ()
+type space_failure = Space_refused of string | Space_unavailable of string | Space_failed of string
+type opened_space = { client : Browser_lane.client_info; already_open : bool; profile : string option }
 (* RFC-browser-ego-spaces 4.3. The runtime attaches the installation and
    waits for its worker; the connection it lists is read here, on a handle
    acquired after the attach so it holds the new service. A connection is
@@ -219,16 +257,11 @@ let served_for gathered (client:Browser_lane.client_info) =
    caller opening another Space, a declaration applied. The reading waits
    for them to settle, and is taken again each time the installations are
    found changed after a reading that could not be answered. *)
-type space_failure = Space_refused of string | Space_unavailable of string | Space_failed of string
-type opened_space = { client : Browser_lane.client_info; already_open : bool; profile : string option }
 let open_space ~config ~access ~principal ~reserved ~name ~profile =
   match principal with
   | Lane_addon_call_context.Anonymous -> Error (Space_refused "browser calls require verified host authority")
   | Keeper _|Authenticated_agent _|Host_actor _|Operator ->
-  let installations ()=
-    let reading=Lane_addon_browser_service.browser_service_reading ~config ~access in
-    List.sort String.compare (List.map (fun (service:Lane_addon_browser_service.browser_service) -> service.instance_id) reading.services),
-    List.sort String.compare (List.map (fun (unready:Lane_addon_unready.t) -> unready.instance_id) reading.unready) in
+  let installations ()=installations ~config ~access in
   let rec attempt ~replacing =
   let* opened=Lane_addon_ego_space.open_ego_space ~replacing ~config ~access ~name ~profile |> Result.map_error (function
     | Lane_addon_ego_space.Ego_space_not_started (Lane_addon_operation.Request_rejected detail | Lane_addon_operation.Policy_rejected detail) -> Space_refused detail
@@ -366,40 +399,6 @@ let open_space ~config ~access ~principal ~reserved ~name ~profile =
 type receipt = {binding:Browser_binding.t;data:Yojson.Safe.t;
   pictures:Llm_provider.Types.content_block list;
   raw_result:Mcp_protocol.Mcp_types.tool_result}
-let goal_space t ~goal_id = Browser_goal_space.find t.config ~goal_id
-let goal_space_service t installation =
-  match List.filter (fun (served:served) -> served.service.installation=installation) t.services with
-  | [served] -> Ok served
-  | [] -> Error (Browser_goal_space.Unavailable
-      "the browser Add-on that published the Goal's Ego Space is not attached; no browser command was dispatched")
-  | _::_::_ -> Error (Browser_goal_space.Conflict
-      "multiple browser Add-ons publish the Goal's installation; no browser command was dispatched")
-(* The binding names the installation whose service lists the connection, so
-   a Space is bound only through the one service that serves it. *)
-let bind_goal_space t ~goal_id ~client_id =
-  let* gathered = gather t ~reach:(fun _ -> true) |> Result.map_error (function
-    | Snapshot_unavailable detail -> Browser_goal_space.Unavailable detail
-    | Snapshot_unreadable detail -> Browser_goal_space.Invalid detail) in
-  let id=Browser_lane.client_id_to_string client_id in
-  let holders=List.filter_map (fun (holder,(served:served)) ->
-    if String.equal holder id then Some served else None) gathered.holders in
-  let* ()=match client_conflict gathered client_id with
-    | Some conflict -> Error (Browser_goal_space.Conflict (Browser_addon_observation.conflict_message conflict))
-    | None -> Ok () in
-  match List.find_opt (fun (client:Browser_lane.client_info) -> client.client_id=client_id) gathered.published.clients with
-  | None -> Error (Browser_goal_space.Unavailable "clientId is not an observed browser connection")
-  | Some {transport=Ego_task_space;space=None;_} ->
-      Error (Browser_goal_space.Invalid "Goal Space binding requires an observed Ego Space connection")
-  | Some ({transport=Browser_lane.Ego_task_space;space=Some space;_} as client) ->
-    let* ()=Browser_addon_observation.check_ego_identity gathered.ego_identities client
-      |> Result.map_error (fun detail -> Browser_goal_space.Unavailable detail) in
-    match holders with
-      | [served] ->
-          let* _ = goal_space_service t served.service.installation in
-          Browser_goal_space.bind t.config ~goal_id ~installation:served.service.installation
-            ~space ~actor:(Lane_addon_call_context.actor_label t.principal)
-      | [] -> Error (Browser_goal_space.Unavailable "no attached browser Add-on lists that browser client")
-      | _::_::_ -> Error (Browser_goal_space.Conflict "more than one attached browser Add-on lists that browser client, so it is not used")
 let route_arguments = function
   | Browser_lane.Live_route client -> ["lane",`String "live"] @
       (match client with None -> []|Some id -> ["clientId",`String (Browser_lane.client_id_to_string id)])
@@ -464,7 +463,7 @@ let act_route preference (action : Browser_lane.Action.t) =
 (* Choose from the worker's snapshot, then run the command once on the chosen
    route. A refusal after the snapshot is returned as the worker gave it; the
    host never sends the command to another browser. *)
-let resolve ?goal_space ~selection_message ~required_actions t ~preference verb ~start_time =
+let resolve ?reason ~selection_message ~required_actions t ~preference verb ~start_time =
   let fail ?metadata ?(data=`Null) ~class_ ~effect_disposition message =
     Error (Tool_result.make_err ~tool_name:Browser_addon_tool.definition.name ~start_time
       ?metadata ~data ~class_ ~effect_disposition message) in
@@ -536,25 +535,6 @@ let resolve ?goal_space ~selection_message ~required_actions t ~preference verb 
             ~effect_disposition:Tool_result.Proven_pre_effect
             ("browser snapshot is unreadable; no browser command was dispatched: " ^ detail) in
       let published=gathered.published and snapshot=gathered.selection in
-      (* A Goal Space resolves only among the connections the service of its
-         own installation lists; the chosen client then meets the same
-         native identity conflict refusal as an explicit one. *)
-      let* preference=match goal_space with
-        | None -> Ok preference
-        | Some (binding:Browser_goal_space.t) ->
-          (let* owner=goal_space_service t binding.installation in
-           let listed=List.filter (fun (client:Browser_lane.client_info) ->
-             let id=Browser_lane.client_id_to_string client.client_id in
-             List.exists (fun (holder,(served:served)) -> String.equal holder id
-               && String.equal served.service.instance_id owner.service.instance_id
-               && Lane_addon_tool_export.equal_owner served.service.owner owner.service.owner)
-               gathered.holders) gathered.listed in
-           Browser_goal_space.resolve binding ~installation:owner.service.installation listed)
-          |> Result.map (fun client_id -> Browser_selection.Exact (Browser_lane.Live_route (Some client_id)))
-          |> Result.map_error (fun error -> Tool_result.make_err
-              ~tool_name:Browser_addon_tool.definition.name ~start_time
-              ~class_:Tool_result.Workflow_rejection ~effect_disposition:Tool_result.Proven_pre_effect
-              (Browser_goal_space.error_message error)) in
       let* ()=match preference with
         | Exact (Browser_lane.Live_route (Some id)) ->
             (match client_conflict gathered id with
@@ -573,6 +553,7 @@ let resolve ?goal_space ~selection_message ~required_actions t ~preference verb 
               (Browser_selection.error_message error)
           | (Binding_required|No_available_browser|Ambiguous_browsers _|Required_actions_unavailable _|Unsupported_required_actions _),_ ->
               unchosen ~clients:published.clients error) in
+      let selected=match reason with None -> selected | Some reason -> {selected with Browser_selection.reason=reason} in
       let* client=Browser_selection.target ~verb ~snapshot selected.route
         |> Result.fold ~ok:Result.ok ~error:(fun error ->
             let class_,effect_disposition=Browser_addon_tool.selection_failure error in
@@ -667,24 +648,12 @@ let answered_page data =
   | Ok (Issue_result (Ok (Answered _|Lane_absent|Timed_out|Refused _|Rejected_before_effect _)|Error _)
        |Service_refusal _|Receipt|Snapshot_result _|Download_reply _|Poll_result _)
   | Error _ -> None
-let issue ?(selection_message=view_selection_message) ?goal_space ?upload_paths ?(required_actions=[])
+let issue ?(selection_message=view_selection_message) ?reason ?upload_paths ?(required_actions=[])
     ?(store_picture=fun _ -> Error "this caller has no Keeper to keep it for") t ~preference verb =
   let start_time=Tool_timing.start () in
   let fail ?metadata ?(data=`Null) ~class_ ~effect_disposition message =
     Error (Tool_result.make_err ~tool_name:Browser_addon_tool.definition.name ~start_time
       ?metadata ~data ~class_ ~effect_disposition message) in
-  let initial=match preference,verb with
-    | Browser_selection.Automatic,Browser_lane.Tabs_list -> true
-    | (Automatic|Exact (Live_route _)),
-      (Tabs_list|Page_read _|Page_document _|Page_downloads _|Page_cookies _|Page_network _|Page_console _
-      | Page_capture _|Page_scene _|Page_snapshot _
-      |Page_native_workflow _|Page_interact _|Page_goto _|Page_elements _|Page_act _|Page_context _) -> false in
-  let* ()=match goal_space with
-    | None -> Ok ()
-    | Some _ when initial -> Ok ()
-    | Some _ -> fail ~class_:Tool_result.Workflow_rejection
-        ~effect_disposition:Tool_result.Proven_pre_effect
-        "Goal Space defaults apply only to initial automatic discovery" in
   let upload=match verb with
     | Browser_lane.Page_act (Browser_lane.Action.On_tab {interaction=Upload {paths;_};_}) -> Some paths
     | Tabs_list|Page_read _|Page_document _|Page_downloads _|Page_cookies _|Page_network _|Page_console _|Page_capture _|Page_scene _|Page_snapshot _|Page_interact _|Page_native_workflow _
@@ -705,7 +674,7 @@ let issue ?(selection_message=view_selection_message) ?goal_space ?upload_paths 
         ~effect_disposition:Tool_result.Proven_pre_effect detail in
   (* The browser is chosen first, so the grant is staged on, and discarded
      from, the service the command then goes to. *)
-  let* binding,served=resolve ?goal_space ~selection_message ~required_actions t ~preference verb ~start_time in
+  let* binding,served=resolve ?reason ~selection_message ~required_actions t ~preference verb ~start_time in
   let discard ()=Option.iter (fun (id,_) -> Eio.Cancel.protect (fun () ->
     ignore (Lane_addon_browser_service.call_browser_service ~config:t.config ~access:t.access ~service:served.service
       ~command:(Browser_addon_wire.Upload_discard id)))) upload_id in

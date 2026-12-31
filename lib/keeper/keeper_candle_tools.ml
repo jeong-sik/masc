@@ -44,7 +44,6 @@ let operation_of_misc : Tool_schemas_misc.misc_operation -> operation option = f
   | Tool_schemas_misc.Misc_web_search
   | Tool_schemas_misc.Misc_browser_tabs
   | Tool_schemas_misc.Misc_browser_read
-  | Tool_schemas_misc.Misc_browser_session
   | Tool_schemas_misc.Misc_browser_goto
   | Tool_schemas_misc.Misc_browser_act
   | Tool_schemas_misc.Misc_browser_interact

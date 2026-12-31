@@ -30,15 +30,19 @@ val retain_read_result :
     Arguments cannot select an installation or supply caller authority. Each
     call retains one original host; failures never replay or use builtin queues. *)
 val handle :
-  ?initial_goal_ids:(unit -> (string list, string) result) ->
   ?upload_paths:string list ->
   config:Workspace.config -> access:Lane_addon_sources.access ->
   principal:Lane_addon_call_context.principal -> reserved:string list ->
   keeper_name:string option -> tool:Browser_capabilities.tool ->
   tool_name:string -> start_time:Tool_timing.started -> Yojson.Safe.t ->
   Tool_result.result * Attachment_store.meta list
-(** The host-only Goal callback is evaluated solely for identity-free initial
-    discovery/open. Explicit browser identities never consult or use it.
+(** A Keeper's call that names no browser goes to the Space of the Keeper's own
+    name, which is opened first when it is not open
+    (RFC-a-keeper-keeps-its-browser-space 3.1): the tab list, a text or element
+    read of the active tab, and [open_tab]. When it does not open, no browser
+    command is sent and the failure says which Space it was. The receipt gives
+    [own_space] as the reason of its [browserSelection]. For every other
+    [principal] the host chooses the browser ({!Browser_addon_host.issue}).
 
     An [open_space] receipt reports the resolved [profile] and whether it
     came from an already attached installation serving that name, the

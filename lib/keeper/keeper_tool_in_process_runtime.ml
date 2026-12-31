@@ -313,15 +313,7 @@ let handle_memory_retract_with_outcome
 (* Browser calls retain the installation's advertised tool and verified owner.
    Scene retention and result manifests stay with this producer. *)
 let browser_tool ?upload_paths ~(config:Workspace.config) ~(meta:keeper_meta) ~tool ~tool_name args =
-  let initial_goal_ids () =
-    let open Result.Syntax in
-    let* task_id=Keeper_current_task_reconcile.owned_active_task_id_result_for_meta ~config ~meta in
-    match task_id with
-    | None -> Ok []
-    | Some task_id ->
-      let+ goals_by_task=Workspace_goal_index.read_task_goal_map_authoritative_r config in
-      Workspace_goal_index.goals_for_task goals_by_task ~task_id:(Keeper_id.Task_id.to_string task_id) in
-  Browser_addon_tools.handle ~initial_goal_ids ?upload_paths ~config ~access:(Lane_addon_sources.Keeper meta.name)
+  Browser_addon_tools.handle ?upload_paths ~config ~access:(Lane_addon_sources.Keeper meta.name)
     ~principal:(Lane_addon_call_context.Keeper meta.name)
     ~reserved:(List.map (fun (schema:Masc_domain.tool_schema) -> schema.name) Config.raw_all_tool_schemas)
     ~keeper_name:(Some meta.name) ~tool ~tool_name ~start_time:(Tool_timing.start ()) args
@@ -411,10 +403,6 @@ let handle_browser_read_with_outcome ~(config:Workspace.config) ~meta ~args =
       Keeper_tool_execution.failure
         ~class_:Tool_result.Runtime_failure ~effect_disposition:Tool_result.Proven_post_effect
         "Browser read completed, but its result manifest could not be preserved. Do not repeat the download."
-;;
-
-let handle_browser_session_with_outcome ~config ~meta ~args =
-  browser_execution ~config ~meta ~tool:Browser_capabilities.Session ~tool_name:"masc_browser_session" args
 ;;
 
 let handle_browser_interact_with_outcome ~config ~meta ~args =
@@ -739,7 +727,6 @@ let handle_masc_misc_with_outcome ~(config : Workspace.config) ~(meta : keeper_m
    | (Some (Tool_schemas_misc.Misc_web_search), None)
    | (Some (Tool_schemas_misc.Misc_browser_tabs), None)
    | (Some (Tool_schemas_misc.Misc_browser_read), None)
-   | (Some (Tool_schemas_misc.Misc_browser_session), None)
    | (Some (Tool_schemas_misc.Misc_browser_goto), None)
    | (Some (Tool_schemas_misc.Misc_browser_act), None)
    | (Some (Tool_schemas_misc.Misc_browser_interact), None)

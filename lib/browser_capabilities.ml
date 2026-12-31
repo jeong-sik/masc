@@ -12,7 +12,7 @@ type operation =
   | Read_clipboard | Write_clipboard | Emulate_environment | Intercept_network | Read_storage | Read_network | Read_console
   | Write_storage
 [@@deriving enumerate]
-type tool = Tabs | Read | Interact | Act | Session | Goto
+type tool = Tabs | Read | Interact | Act | Goto
 type invocation = { tool : tool; action : string option; mode : string option }
 type support = Available of invocation
   | Conditional of { invocation : invocation; constraints : string list }
@@ -240,7 +240,7 @@ let parse_required_actions = function
 let missing_operations transport operations = List.filter (fun operation -> match support transport operation with
   | Available _ | Conditional _ -> false | Unsupported _ -> true) operations
 let tool_name = function Tabs -> "masc_browser_tabs" | Read -> "masc_browser_read"
-  | Interact -> "masc_browser_interact" | Act -> "masc_browser_act" | Session -> "masc_browser_session"
+  | Interact -> "masc_browser_interact" | Act -> "masc_browser_act"
   | Goto -> "masc_browser_goto"
 let invocation_fields invocation = ["tool",`String (tool_name invocation.tool)]
   @ (match invocation.action with None -> [] | Some value -> ["action",`String value])

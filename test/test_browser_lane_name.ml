@@ -33,7 +33,6 @@ let browser_tools = [
   "masc_browser_tabs", Tool_schemas_misc.browser_tabs_schema;
   "masc_browser_read", Tool_schemas_misc.browser_read_schema;
   "masc_browser_act", Tool_schemas_misc.browser_act_schema;
-  "masc_browser_session", Tool_schemas_misc.browser_session_schema;
 ]
 
 (* Omission now selects from observed browser state. Schemas must leave it

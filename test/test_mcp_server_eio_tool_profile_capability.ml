@@ -144,7 +144,7 @@ let test_descriptor_resolution_capabilities_for_public_names () =
     (fun name ->
       check bool (name ^ " lifecycle is not a read-only capability") false
         (capability_has Tool_capability.Read_only name))
-    [ "BrowserSession"; "masc_browser_session"; "mcp__masc__BrowserSession" ]
+    [ "BrowserAct"; "masc_browser_act"; "mcp__masc__BrowserAct" ]
 ;;
 
 let test_full_profile_admission_uses_catalog_direct_call_policy () =
@@ -231,7 +231,7 @@ let test_full_profile_lists_the_browser_host_tools () =
   in
   List.iter
     (fun name -> check bool (name ^ " is listed without include_hidden") true (List.mem name listed))
-    [ "masc_browser_tabs"; "masc_browser_read"; "masc_browser_session"; "masc_browser_goto"
+    [ "masc_browser_tabs"; "masc_browser_read"; "masc_browser_goto"
     ; "masc_browser_act"; "masc_browser_interact" ]
 ;;
 

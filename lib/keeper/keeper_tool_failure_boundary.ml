@@ -96,7 +96,6 @@ let of_handler (handler : Keeper_tool_descriptor.runtime_handler) =
     | Keeper_tool_descriptor.Tool_web_fetch
     | Keeper_tool_descriptor.Tool_browser_tabs
     | Keeper_tool_descriptor.Tool_browser_read
-    | Keeper_tool_descriptor.Tool_browser_session
     | Keeper_tool_descriptor.Tool_browser_goto
     | Keeper_tool_descriptor.Tool_browser_interact
     | Keeper_tool_descriptor.Tool_masc_agent_timeline_dispatch

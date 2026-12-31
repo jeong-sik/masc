@@ -29,7 +29,8 @@ for template_id, path in sorted(files):
                 timeoutS=utility.get('timeout_s'))
         utilities.append(row)
     walks = [dict(id=w['id'], keeper=w['keeper'], tools=w.get('tools', []),
-        memory=w.get('memory', 'none'), instructions=w.get('instructions', ''), review=w.get('review') or None) for w in data.get('walks', [])]
+        memory=w.get('memory', 'none'), instructions=w.get('instructions', ''), review=w.get('review') or None,
+        sites=w.get('sites', []), runtime=w.get('runtime')) for w in data.get('walks', [])]
     cables = [dict(id=c['id'], fromJack=c['from'], toJack=c['to'],
         wake=c.get('wake','now').upper(), whenFilter=c.get('when','any'),
         excludeActor=c.get('exclude_actor',False), gate=c.get('gate'), review=c.get('review') or None)

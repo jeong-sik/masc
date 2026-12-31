@@ -6,4 +6,5 @@
 (library
  (name url_text)
  (public_name masc.url_text)
+ (wrapped false)
  (libraries uri))

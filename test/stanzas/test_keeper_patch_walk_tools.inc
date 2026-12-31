@@ -6,4 +6,4 @@
 (test
  (name test_keeper_patch_walk_tools)
  (modules test_keeper_patch_walk_tools)
- (libraries masc masc_test_deps masc.patch_walk_laws))
+ (libraries masc masc_test_deps masc.patch_walk_laws masc.url_text))

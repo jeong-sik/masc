@@ -522,7 +522,7 @@ let drive_review ~patch_id ~host ~walk ~workspace ~system_prompt ~goal ~tools =
     (drive_model ~patch_id ~host ~walk ~workspace ~system_prompt ~goal ~tools)
 ;;
 
-let run ~pool ~config ~patch_id ~run_id walk ~memory ~reviewer ~event ~record_tool_call =
+let run ~pool ~config ~patch_id ~run_id (walk : Patchbay_walks.walk) ~memory ~reviewer ~event ~record_tool_call =
   run_with
     ~resolve:(fun () -> resolve_host ~config walk)
     ~resolve_reviewer:(resolve_host ~config)

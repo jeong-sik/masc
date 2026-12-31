@@ -238,7 +238,7 @@ let test_a_walk_table_refuses_what_it_does_not_take () =
       "*.example.com"; "" ];
   expect "one site written in two ways"
     (sites [ "docs.example.com"; "DOCS.example.com" ])
-    (Patchbay_walks.Duplicate_site (site "docs.example.com"));
+    (Patchbay_walks.Duplicate_site "docs.example.com");
   expect "models without a name"
     (base @ [ ("runtime", s "") ])
     Patchbay_walks.Empty_runtime;

@@ -16,6 +16,7 @@ type event =
 
 type t =
   { being_edited : bool
+  ; closings : int
   ; saves : save list
   }
 
@@ -116,14 +117,14 @@ let of_rows rows =
     List.stable_sort (fun (earlier, _) (later, _) -> Float.compare earlier later) rows
     |> List.map snd
   in
-  let being_edited =
+  let being_edited, closings =
     List.fold_left
-      (fun before event ->
+      (fun (being_edited, closings) event ->
          match event with
-         | Opened -> true
-         | Closed | File { still_open = false; _ } -> false
-         | File { still_open = true; _ } -> before)
-      false
+         | Opened -> true, closings
+         | Closed | File { still_open = false; _ } -> false, closings + 1
+         | File { still_open = true; _ } -> being_edited, closings)
+      (false, 0)
       events
   in
   let saves =
@@ -134,7 +135,7 @@ let of_rows rows =
       events
     |> List.stable_sort (fun earlier later -> Float.compare earlier.edited_at later.edited_at)
   in
-  { being_edited; saves }
+  { being_edited; closings; saves }
 ;;
 
 let read ~base_path ~edit =

@@ -8,9 +8,10 @@
       and returns its [ticket], the [editor] and the signed [configuration] to
       open it with.
     - [GET /api/v1/office-editor/saves/<ticket>] ([CanReadState]):
-      {!Office_edit_saves.t} as [{ "being_edited": <bool>, "saves": [...] }]. A
-      save has the fields of {!Office_edit_saves.save_fields}, and the new
-      [attachment] or the [attachment_error] that keeps it from being shown.
+      {!Office_edit_saves.t} as [{ "being_edited": <bool>, "closings": <int>,
+      "saves": [...] }]. A save has the fields of {!Office_edit_saves.save_fields},
+      and the new [attachment] or the [attachment_error] that keeps it from being
+      shown.
     - [GET /api/v1/office-editor/documents/<ticket>]: the workbook, for the
       editor's server alone.
     - [POST /api/v1/office-editor/saves/<ticket>]: what the editor's server says

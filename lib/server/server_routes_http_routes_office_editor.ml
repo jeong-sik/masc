@@ -215,10 +215,11 @@ let described_save store (save : Office_edit_saves.save) =
 
 let described ~base_path edit =
   Office_edit_saves.read ~base_path ~edit
-  |> Result.map (fun ({ being_edited; saves } : Office_edit_saves.t) ->
+  |> Result.map (fun ({ being_edited; closings; saves } : Office_edit_saves.t) ->
     let store = Attachment_store.create ~base_path in
     `Assoc
       [ "being_edited", `Bool being_edited
+      ; "closings", `Int closings
       ; "saves", `List (List.map (described_save store) saves)
       ])
 ;;

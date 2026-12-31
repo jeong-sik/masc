@@ -459,10 +459,43 @@ let test_execute_ran_command_reports_its_network_mode () =
         (parse_string_field raw "network_mode");
       Alcotest.(check bool) (program ^ " Docker result invents no microVM backend")
         true
-        (parse_field raw "microvm_backend" = `Null))
+        (parse_field raw "microvm_backend" = `Null);
+      let payload_fields =
+        match Yojson.Safe.from_string raw with
+        | `Assoc fields -> fields
+        | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+          Alcotest.fail (program ^ " Docker Execute payload must be a JSON object")
+      in
+      Alcotest.(check bool)
+        (program ^ " Docker payload omits empty shim_execution_evidence")
+        false
+        (List.mem_assoc "shim_execution_evidence" payload_fields);
+      match Masc.Keeper_tool_call_log.execution_evidence_of_metadata outcome.metadata with
+      | None -> Alcotest.fail (program ^ " Docker ledger metadata lost execution_evidence")
+      | Some evidence ->
+        Alcotest.(check (option string))
+          (program ^ " Docker ledger retains shim_execution_evidence status")
+          (Some "not_observed")
+          (Json.member "shim_execution_evidence" evidence
+           |> Json.member "status"
+           |> Json.to_string_option))
     [ Keeper_types_profile_sandbox.Network_none, "gh", [ "auth"; "status" ], 1
     ; Keeper_types_profile_sandbox.Network_inherit, "echo", [ "hello" ], 0
     ]
+;;
+
+let test_shim_route_model_fields () =
+  let module Receipts = Masc.Keeper_tool_execute_receipts in
+  Alcotest.(check bool) "No_shim omits empty shim_execution_evidence" true
+    (Receipts.model_fields ~shim_route:Receipts.No_shim [] = []);
+  match Receipts.model_fields ~shim_route:Receipts.Shim_backed [] with
+  | [ "shim_execution_evidence", evidence ] ->
+    Alcotest.(check (option string))
+      "Shim_backed keeps unexpected empty receipts visible"
+      (Some "not_observed")
+      (Json.member "status" evidence |> Json.to_string_option)
+  | [] | [ _ ] | _ :: _ :: _ ->
+    Alcotest.fail "Shim_backed with empty receipts must emit shim_execution_evidence"
 ;;
 
 (* The hook rereads the keeper's meta on every tool call, so a TOML edit can
@@ -802,6 +835,9 @@ let suites =
       ; Alcotest.test_case
             "Execute that ran names its network mode"
             `Quick test_execute_ran_command_reports_its_network_mode
+      ; Alcotest.test_case
+            "shim route decides empty shim_execution_evidence visibility"
+            `Quick test_shim_route_model_fields
       ; Alcotest.test_case
             "Execute names the microVM backend its factory froze"
             `Quick test_execute_names_the_frozen_microvm_backend

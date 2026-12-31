@@ -28,6 +28,7 @@ type ran =
   ; started : Tool_timing.started
   ; elapsed_ms : int
   ; observed : Receipts.command_observation
+  ; shim_route : Receipts.shim_route
   ; receipts : Keeper_sandbox_remote.execution_observation list
   ; exit : Exit_report.t
   ; redaction : Keeper_secret_redaction.t
@@ -141,7 +142,7 @@ let result_with ran (publication : Files.publication) completeness_evidence =
   let data =
     `Assoc
       ([ "ok", `Bool (Option.is_none failure && ran.exit.ok); "status", status ran ]
-       @ Receipts.model_fields ran.receipts
+       @ Receipts.model_fields ~shim_route:ran.shim_route ran.receipts
        @ ran.location
        @ ran.conditions
        @ ran.advice
@@ -205,12 +206,18 @@ let publish_text ran (placement : Files.placement) =
     try
       let store = Tool_blob_store.create ~base_path:ran.base_path in
       let stored bytes = Tool_blob_store.put_durable store ~bytes ~mime:"text/plain" in
+      let output = stored ran.output in
+      let stdout =
+        if String.equal ran.stdout ran.output then output else stored ran.stdout
+      in
+      let stderr =
+        if String.equal ran.stderr ran.output then output
+        else if String.equal ran.stderr ran.stdout then stdout
+        else stored ran.stderr
+      in
       publication
         Files.Stored_as_artifacts
-        (Files.stream_artifact_fields
-           ~output:(stored ran.output)
-           ~stdout:(stored ran.stdout)
-           ~stderr:(stored ran.stderr))
+        (Files.stream_artifact_fields ~output ~stdout ~stderr)
     with
     | Eio.Cancel.Cancelled _ as exn -> raise exn
     | exn -> Error (Files.Persistence_failed (Printexc.to_string exn)))

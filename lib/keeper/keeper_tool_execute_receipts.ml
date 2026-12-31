@@ -103,8 +103,14 @@ let is_ordinary_effect = function
     ran_as_effect && applied && Option.is_none trailer.Exec_ssh_protocol.shim_error
 ;;
 
-let model_fields receipts =
-  match receipts with
-  | [ receipt ] when is_ordinary_effect receipt -> []
-  | [] | [ _ ] | _ :: _ :: _ -> [ evidence_field receipts ]
+type shim_route =
+  | No_shim
+  | Shim_backed
+
+let model_fields ~shim_route receipts =
+  match shim_route, receipts with
+  | No_shim, [] -> []
+  | (No_shim | Shim_backed), [ receipt ] when is_ordinary_effect receipt -> []
+  | Shim_backed, [] -> [ evidence_field receipts ]
+  | (No_shim | Shim_backed), ([ _ ] | _ :: _ :: _) -> [ evidence_field receipts ]
 ;;

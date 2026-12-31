@@ -89,15 +89,21 @@ let location_json
     | Outside_playground -> `Null
     | Playground_root | Playground_subpath | Repo_root | Repo_subpath -> `String (relative_path_of_segments relative_segments)
   in
+  let repo_fields =
+    match repo_name, repo_root with
+    | Some name, Some root -> [ "repo_name", `String name; "repo_root", `String root ]
+    | Some name, None -> [ "repo_name", `String name ]
+    | None, Some root -> [ "repo_root", `String root ]
+    | None, None -> []
+  in
   `Assoc
-    [ "cwd", `String cwd
-    ; "cwd_source", `String cwd_source
-    ; "scope", `String (string_of_execution_location_scope scope)
-    ; "playground_root", `String playground
-    ; "relative_cwd", relative_cwd
-    ; "repo_name", Json_encode.string_opt repo_name
-    ; "repo_root", Json_encode.string_opt repo_root
-    ]
+    ([ "cwd", `String cwd
+     ; "cwd_source", `String cwd_source
+     ; "scope", `String (string_of_execution_location_scope scope)
+     ; "playground_root", `String playground
+     ; "relative_cwd", relative_cwd
+     ]
+     @ repo_fields)
 
 (* An ssh endpoint or a microVM guest runs the command in the Keeper's root
    there, so the location names that root: the model reuses a name the

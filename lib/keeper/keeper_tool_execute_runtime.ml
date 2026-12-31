@@ -729,6 +729,12 @@ let run_command attempt command ~source ~redaction ~projection =
          let stdout, stderr, output =
            Redaction.output redaction ~stdout:result.stdout ~stderr:result.stderr
          in
+         let shim_route =
+           match route.profile with
+           | Keeper_types_profile_sandbox.Docker -> Receipts.No_shim
+           | Keeper_types_profile_sandbox.Micro_vm
+           | Keeper_types_profile_sandbox.Remote_ssh -> Receipts.Shim_backed
+         in
          let ran : Answer.ran =
            { base_path = call.config.base_path
            ; keeper_name
@@ -736,6 +742,7 @@ let run_command attempt command ~source ~redaction ~projection =
            ; elapsed_ms
            ; observed =
                Receipts.command_observation (receipts_of_dispatch receipts ~before source)
+           ; shim_route
            ; receipts = Receipts.all receipts
            ; exit =
                Keeper_tool_execute_exit_report.of_completion

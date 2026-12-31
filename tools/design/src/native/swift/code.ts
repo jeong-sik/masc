@@ -6,7 +6,7 @@ export const changed = (view: Code, changes: Code): string[] => [...view, ...(vi
 export const quoted = (text: string): string => `"${text.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('\n', '\\n').replace(UNSEEN, space => `\\u{${space.codePointAt(0)!.toString(16).toUpperCase()}}`)}"`
 
 /** Words of Swift, and what every view has. */
-export const WORDS: ReadonlySet<string> = new Set(('as break case catch class continue default defer do else enum extension fallthrough false for func guard if import in init inout is let nil operator private protocol public repeat rethrows return self static struct subscript super switch throw throws true try typealias var where while'
+export const WORDS: ReadonlySet<string> = new Set(('as associatedtype await break case catch class continue default defer deinit do else enum extension fallthrough false fileprivate for func guard if import in init inout internal is let nil operator precedencegroup private protocol public repeat rethrows return self static struct subscript super switch throw throws true try typealias var where while'
   + ' body').split(' '))
 /** What an author called something, as a name in Swift. */
 export const nameFor = (called: string): string | undefined => { const name = camel(called); return name !== undefined && WORDS.has(name) ? `${name}View` : name }

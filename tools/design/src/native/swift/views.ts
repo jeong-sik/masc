@@ -126,7 +126,7 @@ extension View {
 
 // MARK: - What somebody ticks
 
-/// A box to tick as a browser draws it, or a round one that goes off when another of them goes on.
+/// A box to tick as a browser draws it, or a round one of several.
 struct Tick: ToggleStyle {
   var isRound = false, side: CGFloat = 13, tint = Color(red: 0, green: 117 / 255, blue: 1)
   func makeBody(configuration: Configuration) -> some View {

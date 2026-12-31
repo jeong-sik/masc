@@ -437,7 +437,7 @@ test('the code for apps comes with every file that it asks for, and none of it r
   t.after(() => rm(folder, { recursive: true, force: true }))
   await hello()
   const sheet = `<style>.paper { padding: 20px; background: url(asset:grain.png) } button { border: 0 } .pick { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'%3E%3Cpath d='M1 1h7'/%3E%3C/svg%3E") }</style>
-<main class="paper"><h1>"느린" \\(빵) \${x} {y}</h1><img src="asset:loaf.svg" alt="빵 하나"><img src="asset:oven.png" alt="화덕"><svg width="24" height="24" viewBox="0 0 9 9" id="종"><path d="M1 1h7"/></svg><button class="pick">예약하기</button><label><input type="checkbox">Public</label><label>받는 날<input type="date"></label><p>자세한 것은 <a href="#more">여기</a>에 있어요</p><section class="slow-bread-screen">${'<p>빵</p>'.repeat(45)}</section><loaf-row name="식빵">4,500원</loaf-row><loaf-row name="바게트">3,800원</loaf-row></main>`, row = '<!-- 빵 한 줄이에요 */ stop() /* -->\n<a href="#" style="display: flex"><b>{name}</b><slot></slot></a>'
+<main class="paper"><h1>"느린" \\(빵) \${x} {y}</h1><img src="asset:loaf.svg" alt="빵 하나"><img src="asset:oven.png" alt="화덕"><svg width="24" height="24" viewBox="0 0 9 9" id="종"><path d="M1 1h7"/></svg><button class="pick">예약하기</button>${['Public', 'Internal', 'Name', 'Set name'].map(label => `<label><input type="checkbox">${label}</label>`).join('')}<label><input type="radio" name="bag">봉투</label><label>받는 날<input type="date"></label><p>자세한 것은 <a href="#more">여기</a>에 있어요</p><section class="slow-bread-screen">${'<p>빵</p>'.repeat(45)}</section><loaf-row name="식빵">4,500원</loaf-row><loaf-row name="바게트">3,800원</loaf-row></main>`, row = '<!-- 빵 한 줄이에요 */ stop() /* -->\n<a href="#" style="display: flex"><b>{name}</b><slot></slot></a>'
   const picture = async (name: string, type: string, data: string | Buffer) => ({ name, type, bytes: await kept.put(data) })
   const draft = { lang: 'ko', order: [], sheet: await kept.put(sheet), parts: [{ name: 'loaf-row', text: await kept.put(row) }], pictures: [await picture('loaf.svg', 'image/svg+xml', LOAF), await picture('grain.png', 'image/png', DOTS[0]), await picture('oven.png', 'image/png', DOTS[1]), await picture('unused.png', 'image/png', DOTS[2])] }
   const { page, frames } = await told({ ask: 'draw', draft, frames: ['390', '1440'], brief: '' })
@@ -460,10 +460,12 @@ test('the code for apps comes with every file that it asks for, and none of it r
   const isCode = (file: string) => /^react-native.*\.tsx?$/.test(file)
   assert.deepEqual(Object.keys(metafile.inputs).filter(isCode).toSorted(), [...files].filter(isCode).toSorted())
   for (const file of files) if (/\.(svg|swift|tsx?|json)$/.test(file) && file !== 'release.json') assert.doesNotMatch(await read(file), /alert\(1\)/, file)
-  // A label that is a word of the language, and a long piece that is called like the page, are other names there. What it has no word for is told.
+  // A label that is a word of the language, or that is called like what changes another, and a long piece that is called like the page, have other names there. What an app cannot do by itself yet is told.
+  assert.match(swift, /@State private var internalView = false/)
   assert.match(native, /const \[publicView, setPublicView\] = useState\(false\)/)
   assert.match(native, /^function SlowBreadScreen2\(\) \{$/m)
-  const { lost } = JSON.parse(await read('release.json')) as { lost: readonly Loss[] }, untold = ['a field with a picker', 'a link among other words'].filter(what => !lost.some(one => one.in === 'react-native/SlowBreadScreen.tsx' && one.what.endsWith(`: ${what}`)))
+  const { lost } = JSON.parse(await read('release.json')) as { lost: readonly Loss[] }, inNative = 'react-native/SlowBreadScreen.tsx'
+  const untold = ([[inNative, 'a field with a picker'], [inNative, 'a link among other words'], ['screen.json', 'one of several to choose from']] as const).filter(([file, what]) => !lost.some(one => one.in === file && one.what.endsWith(`: ${what}`)))
   assert.deepEqual(untold, [])
   // What is written in the page is a string in the code, whatever its letters mean there.
   assert.ok(swift.includes('"\\"느린\\" \\\\(빵) ${x} {y}"'), 'the title is another in Swift')

@@ -126,7 +126,7 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, sheet, c
   // -- What people fill in --
   /** What keeps something that somebody types or chooses, and what changes it. */
   const keeping = (called: string | undefined, of: FieldKind, value: string, on: boolean): { readonly now: string; readonly change: string } => {
-    const now = free(nameFor(called ?? '') ?? 'field'), change = `set${capped(now)}`
+    const now = free(nameFor(called ?? '') ?? 'field'), change = free(`set${capped(now)}`)
     states = [...states, `const [${now}, ${change}] = useState(${of === 'check' || of === 'one of' ? on : quoted(value)})`]
     return { now, change }
   }

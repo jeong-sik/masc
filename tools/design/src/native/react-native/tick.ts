@@ -6,7 +6,7 @@ import { Pressable, type PressableProps, type StyleProp, View, type ViewStyle } 
 
 const BLUE = '#0075ff', RIM = '#767676'
 
-/** A box to tick as a browser draws it, or a round one that goes off when another of them goes on. */
+/** A box to tick as a browser draws it, or a round one of several. */
 export function Tick({ isOn, onChange, round = false, size = 13, tint = BLUE, style, ...given }: Omit<PressableProps, 'style' | 'onPress' | 'children'> & {
   readonly isOn: boolean
   readonly onChange: (isOn: boolean) => void

@@ -537,6 +537,7 @@ return loaded ? <SlowBreadScreen /> : null
 #### 어느 앱에서나 같은 것
 
 버튼과 링크는 눌러도 아직 아무 일도 하지 않습니다. 링크가 가던 주소는 `screen.json`에 있습니다.
+라디오 단추는 저마다 따로 켜집니다. 하나를 켜도 나머지가 꺼지지 않으니 앱에서 하나로 묶습니다.
 
 - 부품에 무엇을 넘겨야 하는지는 그 부품 파일(`swift/OrderButton.swift`, `react-native/OrderButton.tsx`)에 있습니다. 화면에 놓인 모습은 `SlowBreadScreen`에서 봅니다.
 - 모습이 여럿인 부품은 `DayChip`, `DayChipOn`처럼 나뉩니다.

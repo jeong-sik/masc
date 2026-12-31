@@ -1,6 +1,6 @@
 // Does in an app what the window of the board says for one kind of code, line by line, and nothing else.
 // follow.mjs <kit> <app> [--without-expo]
-// The app gets the files that the board saves for that kind of code. With WHOLE=1 it gets all of them.
+// The app gets the files that the board saves for that kind of code. With WHOLE=1 it gets all of them, as from a release that does not say which.
 import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -40,7 +40,7 @@ const KITS = {
 }[kit]
 console.log(`${kit} needs ${JSON.stringify(needs)}`)
 const folder = join(app, KITS.folder, 'slow-bread')
-if (process.env.WHOLE === '1') { cpSync(released, folder, { recursive: true }); console.log('takes all files') }
+if (process.env.WHOLE === '1' || !takes) { cpSync(released, folder, { recursive: true }); console.log('takes all files') }
 else {
   for (const file of takes) { mkdirSync(dirname(join(folder, file)), { recursive: true }); cpSync(join(released, file), join(folder, file)) }
   console.log(`takes ${takes.length} files, ${(takes.reduce((sum, file) => sum + statSync(join(released, file)).size, 0) / 1e6).toFixed(1)} MB:\n${takes.join('\n')}`)

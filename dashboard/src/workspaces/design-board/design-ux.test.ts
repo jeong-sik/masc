@@ -21,12 +21,12 @@ import { loadKeeperRosterSource } from '../keepers/keeper-roster-read'
 import type { Card, Pin, Release, Shot } from './design-answers'
 import { DesignBoard, type Board } from './design-board'
 import { DesignCases } from './design-cases'
+import { TakeCode } from './design-code'
 import { ImplementationEditor } from './design-implementation'
 import { revisionScrollTop, scaleFor, zoomIn, zoomOut } from './design-lie'
 import type { Line } from './design-line'
 import { frameLabel, frameName, zoomLabel } from './design-look'
 import { DesignReaders } from './design-readers'
-import { ReleaseFiles } from './design-release-files'
 import { messageOf as revisionMessageOf, pinContext, pinLabel, revisionRecipients } from './design-revision'
 import { SourceButton } from './design-sources'
 import { stageHotkeyOf } from './design-stand'
@@ -758,7 +758,7 @@ describe('design-board UX interactions', () => {
     expect(removeButton.disabled).toBe(false)
   })
 
-  it('scopes role="alert" to error text and keeps retry buttons outside in ReleaseFiles and SourceButton', async () => {
+  it('scopes role="alert" to error text and keeps retry buttons outside in TakeCode and SourceButton', async () => {
     const release: Release = {
       version: '1.0.0', draft: 1, kind: 'web', at: START, who: 'bakery',
       chosen: null, tar: 'a'.repeat(64), bytes: 100,
@@ -770,27 +770,27 @@ describe('design-board UX interactions', () => {
           releaseReadCount += 1
           if (releaseReadCount === 1) return err('파일 목록을 읽지 못했습니다.')
           return ok({
-            tar: release.tar,
-            files: [{ path: 'index.html', from: 0, bytes: 10, sha: 'b'.repeat(64), text: true }],
+            tar: release.tar, bytes: release.bytes,
+            files: [{ path: 'index.html', from: 1, bytes: 10, sha: 'b'.repeat(64), text: true }],
+            begin: [],
           })
         }
         return err('파일 본문을 읽지 못했습니다.')
       }),
     } as unknown as Line
 
-    render(html`<${ReleaseFiles} line=${releaseLine} design="slow-bread" release=${release} />`)
-    fireEvent.click(screen.getByRole('button', { name: '파일 보기' }))
+    const board = { line: releaseLine, shelf: { picture: () => signal({ kind: 'coming', share: 0 }) } } as unknown as Board
+    render(html`<${TakeCode} board=${board} design="slow-bread" draft=${1} release=${release} className="db-key" />`)
+    fireEvent.click(screen.getByRole('button', { name: '코드 받기' }))
     const listAlert = await screen.findByRole('alert')
-    const listRetry = screen.getByRole('button', { name: '다시 읽기' })
+    const listRetry = screen.getByRole('button', { name: '다시 시도' })
     expect(listAlert.textContent).toBe('파일 목록을 읽지 못했습니다.')
     expect(listAlert.contains(listRetry)).toBe(false)
 
-    // Retry loads file list; selecting a file whose read fails also keeps retry button outside role="alert".
+    // Retry loads the list and reads its first file; one that fails also keeps its retry button outside role="alert".
     fireEvent.click(listRetry)
-    const picker = await screen.findByRole('combobox', { name: '파일 선택' })
-    fireEvent.change(picker, { target: { value: 'index.html' } })
-    const fileAlert = await screen.findByRole('alert')
-    const fileRetry = screen.getByRole('button', { name: '다시 읽기' })
+    const fileRetry = await screen.findByRole('button', { name: '다시 읽기' })
+    const fileAlert = screen.getByRole('alert')
     expect(fileAlert.textContent).toBe('파일 본문을 읽지 못했습니다.')
     expect(fileAlert.contains(fileRetry)).toBe(false)
     fireEvent.click(screen.getByRole('button', { name: '닫기' }))

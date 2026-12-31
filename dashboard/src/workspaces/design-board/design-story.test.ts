@@ -7,7 +7,7 @@ import { html } from '../../lib/html'
 import { designBoardPath, designDraftLink, designQuestionLink, designStoryLink } from '../../routes/paths'
 import { navigate, resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { aDraft, aRound, designStudio, sha256, type Between, type KeptDesign, type KeptFile } from '../../test-support/design-worker'
+import { aDraft, aRound, designStudio, type Between, type KeptDesign } from '../../test-support/design-worker'
 import { isKeepersRosterGqlUrl, makeKeepersRosterGqlEnvelope } from '../../test-support/keepers-graphql'
 import { isLaneAddonsRelayUrl } from '../../test-support/lane-addons-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
@@ -23,19 +23,17 @@ let board: string
 let count = 0
 let bread: KeptDesign
 let between: Between
-const files = new Map<string, KeptFile>()
 const keepers = [{ name: 'bakery' }, { name: 'flour' }, { name: 'minas-own', ownership: { kind: 'person', owner_account_id: 'acct-mina' } }]
 
 beforeEach(() => {
   // The board stays open while the page is. Each test has a studio of its own.
   board = `story-${count += 1}`
-  files.clear()
   between = () => undefined
   bread = {
     design: 'slow-bread', brief: '동네 빵집', owner: 'bakery', frames: ['390'],
     drafts: [aDraft(2, shot(2), { from: 1, at: START + 60 }), aDraft(1, shot(1), { at: START })], rounds: [],
   }
-  const studio = designStudio({ designs: [bread], files, installation: board, piece: 40, between: (path, body) => between(path, body) })
+  const studio = designStudio({ designs: [bread], installation: board, between: (path, body) => between(path, body) })
   const reply = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
@@ -258,129 +256,6 @@ it('takes to the next draft only the words that the studio has', async () => {
   await screen.findByRole('button', { name: /^앞 시안에 남긴 말: 더 크게/ })
   expect(screen.queryByRole('button', { name: /^앞 시안에 남긴 말: 빼 주세요/ })).toBeNull()
   expect(screen.getByRole('button', { name: '남긴 말: 빼 주세요' }).dataset.way).toBe('refused')
-})
-
-it('saves a release under its name when all of its bytes are here', async () => {
-  const bytes = Uint8Array.from({ length: 100 }, (_, index) => index)
-  const tar = await sha256(bytes)
-  files.set(tar, { type: 'application/x-tar', bytes })
-  bread.releases = [{ version: '1.0.0', draft: 2, kind: 'first', at: START + 90, who: 'bakery', chosen: null, tar, bytes: bytes.length }]
-  const kept: Blob[] = []
-  const saved: string[] = []
-  vi.spyOn(URL, 'createObjectURL').mockImplementation((file) => { kept.push(file as Blob); return 'blob:release' })
-  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { saved.push(this.download) })
-  await openStory()
-  fireEvent.click(screen.getByRole('button', { name: '전체 내려받기' }))
-
-  await waitFor(() => expect(saved).toEqual(['slow-bread-1.0.0.tar']))
-  expect([...new Uint8Array(await kept[0]!.arrayBuffer())]).toEqual([...bytes])
-  act(() => { navigate(designDraftLink(board, bread.design, 2)) })
-  await screen.findByRole('link', { name: '내력으로 돌아가기' })
-  act(() => { navigate(designStoryLink(board, bread.design)) })
-  await screen.findByRole('link', { name: '전체 내려받기' })
-  expect(saved).toHaveLength(1)
-})
-
-const markup = '<img src="https://example.org/tracker" alt="불러오지 않음"><h1>새벽 vs 노을</h1>'
-async function publish(version: string, draft: number, title: string) {
-  const html = new TextEncoder().encode(title)
-  const binary = Uint8Array.of(0, 255, 2)
-  const bytes = Uint8Array.of(9, ...html, 0, ...binary, 0)
-  const tar = await sha256(bytes)
-  const entries = [
-    { path: 'components/Title.html', from: 1, bytes: html.length, sha: await sha256(html), text: true },
-    { path: 'icon.png', from: html.length + 2, bytes: binary.length, sha: await sha256(binary), text: false },
-  ]
-  files.set(tar, { type: 'application/x-tar', bytes, entries })
-  const release = { version, draft, kind: draft === 1 ? 'first' : 'patch', at: START + 90 + draft, who: 'bakery', chosen: null, tar, bytes: bytes.length }
-  bread.releases = [release, ...(bread.releases ?? [])]
-  return { tar, bytes, binary }
-}
-
-async function openFiles() {
-  const old = await publish('1.0.0', 1, markup)
-  await openStory()
-  openVersion('1.0.0')
-  const dialog = within(await screen.findByRole('dialog', { name: '1.0.0 파일' }))
-  const select = await dialog.findByRole('combobox', { name: '파일 선택' })
-  const choose = (value: string) => fireEvent.change(select, { target: { value } })
-  return { ...old, dialog, choose }
-}
-
-function openVersion(name: string) {
-  const release = screen.getByRole('heading', { name }).closest('li')
-  if (!release) throw new Error('Missing release in design history')
-  fireEvent.click(within(release).getByRole('button', { name: '파일 보기' }))
-}
-
-it('shows multipart markup as text, saves binary bytes on their own and retires both links', async () => {
-  const blobs: Blob[] = []
-  vi.spyOn(URL, 'createObjectURL').mockImplementation(file => 'blob:file' + blobs.push(file as Blob))
-  const revoke = vi.spyOn(URL, 'revokeObjectURL')
-  const { dialog, choose, binary } = await openFiles()
-  expect(blobs).toHaveLength(0)
-  choose('components/Title.html')
-  expect((await dialog.findByRole('link')).getAttribute('download')).toBe('Title.html')
-  expect(dialog.getByText(markup).textContent).toBe(markup)
-  expect(dialog.queryByRole('img')).toBeNull()
-  choose('icon.png')
-  expect((await dialog.findByRole('link')).getAttribute('download')).toBe('icon.png')
-  expect(dialog.queryByText(markup)).toBeNull()
-  expect(revoke).toHaveBeenCalledWith('blob:file1')
-  expect([...new Uint8Array(await blobs[1]!.arrayBuffer())]).toEqual([...binary])
-  fireEvent.click(dialog.getByRole('button', { name: '닫기' }))
-  expect(revoke).toHaveBeenCalledWith('blob:file2')
-})
-
-function pauseFirstPiece(tar: string) {
-  let resume: (() => void) | undefined
-  between = (path, body) => {
-    if (path !== '/api/v1/lane-addons/operator') return
-    const { action } = body.arguments as { action: { of?: readonly { sha: string; from: number }[] } }
-    if (!action.of?.some(({ sha, from }) => sha === tar && from === 1)) return
-    return new Promise(resolve => { resume = () => resolve(undefined) })
-  }
-  return async () => {
-    await waitFor(() => expect(resume).toBeDefined())
-    if (!resume) throw new Error('The file was not requested')
-    return resume
-  }
-}
-
-it('keeps the same path in another release independent of a late reply after closing', async () => {
-  const latest = '<h1>새 일정</h1>'
-  await publish('1.0.1', 2, latest)
-  const { dialog, choose, tar } = await openFiles()
-  const paused = pauseFirstPiece(tar)
-  const make = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:file')
-  choose('components/Title.html')
-  const resume = await paused()
-  fireEvent.click(dialog.getByRole('button', { name: '닫기' }))
-  openVersion('1.0.1')
-  const next = within(await screen.findByRole('dialog', { name: '1.0.1 파일' }))
-  resume()
-  fireEvent.change(await next.findByRole('combobox'), { target: { value: 'components/Title.html' } })
-  await next.findByRole('link')
-  expect(next.getByText(latest).textContent).toBe(latest)
-  expect(make).toHaveBeenCalledTimes(1)
-  expect(await (make.mock.calls[0]![0] as Blob).text()).toBe(latest)
-})
-
-it('discards a superseded read and refuses changed contents before showing a link', async () => {
-  const { dialog, choose, bytes, tar } = await openFiles()
-  const paused = pauseFirstPiece(tar)
-  const make = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:file')
-  choose('components/Title.html')
-  const resume = await paused()
-  bytes[bytes.length - 2] = 9
-  choose('icon.png')
-  resume()
-  await dialog.findByRole('alert')
-  expect(dialog.queryByRole('link')).toBeNull()
-  expect(make).not.toHaveBeenCalled()
-  bytes[bytes.length - 2] = 2
-  fireEvent.click(dialog.getByRole('button', { name: '다시 읽기' }))
-  expect((await dialog.findByRole('link')).getAttribute('download')).toBe('icon.png')
 })
 
 it('lets another Keeper in, and out again, and names no personal one', async () => {

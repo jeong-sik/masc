@@ -49,7 +49,9 @@ let create ~sw ~state ~folder ~browser ~start ~now ~chance ~sleep =
   let hello = Protocol.hello ~kept:(Bytes.folder kept) ~drawn:(Bytes.folder drawn) ~fonts:(inside "fonts") ~browser in
   let engine = Engine.create ~sw ~sleep ~start ~hello and names = Names.create (inside "names") in
   let drawings = Drawings.create ~sw store ~kept ~drawn engine ~now in
-  let looks = Jobs.create ~sw ~is_final:Engine.is_final and tars = Jobs.create ~sw ~is_final:Engine.is_final in
+  let looks = Jobs.create ~sw ~is_final:Engine.is_final in
+  (* A tar stays where the engine laid it, so whoever asks for the same one again has it at once. *)
+  let tars = Jobs.create ~sw ~is_final:(fun answer -> Result.is_ok answer || Engine.is_final answer) in
   let lifts = Jobs.create ~sw ~is_final:Engine.is_final and colours = Jobs.create ~sw ~is_final:Engine.is_final in
   let places = Jobs.create ~sw ~is_final:(Fun.const false) in
   fun () ->
@@ -199,11 +201,15 @@ let refusal trouble =
 
 let ask kit question = Result.map_error refusal (Engine.ask kit.engine ~until:kit.until question)
 
+let name_of question = Bytes.name (Protocol.text question)
+
 let ask_for_long kit jobs question =
-  let name = Bytes.name (Protocol.text question) in
+  let name = name_of question in
   let answer = Jobs.ask jobs name ~until:kit.until (fun () -> Engine.answered kit.engine question) in
-  Option.iter (fun answer -> if not (Engine.is_final answer) then Jobs.forget jobs name) answer;
+  Option.iter (fun answer -> if not (Jobs.is_final jobs answer) then Jobs.forget jobs name) answer;
   answer
+
+let forget jobs question = Jobs.forget jobs (name_of question)
 
 let frames kit ~known given =
   if List.for_all (fun frame -> List.mem frame known) given then Ok given

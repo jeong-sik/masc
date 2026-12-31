@@ -292,8 +292,8 @@ let carry draft ({ page; shown; _ } : drawn) ~name ~version ~story =
   let picture ({ frame; picture; _ } : shown) : Yojson.Safe.t =
     `Assoc [ "frame", string frame; "picture", string picture ] in
   question Drawing "carry"
-    [ "draft", draft_json draft; "page", string page; "pictures", `List (List.map picture shown);
-      "name", string name; "version", string version; "story", strings story ]
+    ([ "draft", draft_json draft; "page", string page; "pictures", `List (List.map picture shown);
+       "name", string name; "story", strings story ] @ optional "version" version string)
     Shape.(closed (
         let+ tar = need "tar" sha and+ (_ : int) = need "bytes" size and+ (_ : Yojson.Safe.t) = need "files" anything
         and+ (_ : Yojson.Safe.t) = need "lost" anything in

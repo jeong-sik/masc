@@ -37,14 +37,15 @@ if (
   typeof manifest !== 'object' ||
   typeof manifest.name !== 'string' ||
   !manifest.name ||
-  typeof manifest.version !== 'string' ||
-  !manifest.version ||
+  ('version' in manifest && (typeof manifest.version !== 'string' || !manifest.version)) ||
   !manifest.files ||
   typeof manifest.files !== 'object' ||
   Array.isArray(manifest.files)
 ) {
-  fail(MANIFEST + ' must contain non-empty string "name", string "version", and object "files"')
+  fail(MANIFEST + ' must contain non-empty string "name" and object "files", and "version" only as a non-empty string')
 }
+// A draft that somebody took without giving it out has no version.
+const called = 'version' in manifest ? manifest.name + '@' + manifest.version : manifest.name
 
 const entries = Object.entries(manifest.files).filter(([file]) => file !== MANIFEST)
 if (!entries.length) problems.push(MANIFEST + ' lists no files')
@@ -170,12 +171,12 @@ if (listed.has('tokens.json')) {
 }
 
 if (problems.length) {
-  process.stderr.write('FAIL ' + manifest.name + '@' + manifest.version + ': ' + problems.length + ' problem(s)\n')
+  process.stderr.write('FAIL ' + called + ': ' + problems.length + ' problem(s)\n')
   for (const problem of problems) process.stderr.write('  - ' + problem + '\n')
   process.exit(1)
 }
 process.stdout.write(
-  'OK ' + manifest.name + '@' + manifest.version + ': ' + entries.length + ' files verified' + (tokenCount ? ', ' + tokenCount + ' tokens' : '') + '\n'
+  'OK ' + called + ': ' + entries.length + ' files verified' + (tokenCount ? ', ' + tokenCount + ' tokens' : '') + '\n'
 )
 `
 

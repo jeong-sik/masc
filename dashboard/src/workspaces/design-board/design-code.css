@@ -1,0 +1,260 @@
+/* The window of 「코드 받기」 lies over the whole dashboard, and wears the dashboard rather than the board. */
+
+.db-code-overlay {
+  position: fixed;
+  z-index: var(--z-modal);
+  inset: 0;
+  display: grid;
+  /* It hangs from the top. What somebody presses in it stays where it is, however long the rest becomes. */
+  place-items: start center;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  padding: clamp(var(--sp-4), 6dvh, 4rem) var(--sp-4) var(--sp-4);
+  background: var(--dialog-overlay-bg);
+}
+
+.db-code-panel {
+  --edge: max(clamp(var(--sp-4), 3vw, var(--sp-6)), env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+  width: min(100%, 54rem);
+  max-height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-top: 5rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--sp-4);
+  padding: 0 var(--edge) max(var(--edge), env(safe-area-inset-bottom, 0px));
+  background: var(--dialog-panel-bg);
+  color: var(--fg-1);
+  border: 1px solid var(--dialog-panel-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-3);
+  font-size: var(--fs-14);
+  line-height: 1.6;
+}
+
+.db-code-panel :is(h2, p, ol, pre) {
+  margin: 0;
+}
+
+.db-code-panel h2 {
+  font-size: var(--fs-20);
+  overflow-wrap: anywhere;
+}
+
+.db-code-panel > header {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  margin-inline: calc(-1 * var(--edge));
+  padding: var(--sp-3) var(--edge);
+  background: inherit;
+  border-bottom: 1px solid var(--line-quiet);
+}
+
+.db-code-panel :is(header, p, li, .db-code-file) > :is(button, a),
+.db-code-main {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding-inline: var(--sp-3);
+  background: var(--button-ghost-bg);
+  color: var(--fg-1);
+  border: 1px solid var(--line-quiet);
+  border-radius: var(--radius-md);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.db-code-panel :is(li, div) > .db-code-main {
+  justify-self: start;
+  padding-inline: var(--sp-5);
+  background: var(--fg-1);
+  color: var(--bg-1);
+  border-color: transparent;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.db-code-panel .db-code-main[aria-disabled="true"] {
+  cursor: progress;
+}
+
+.db-code-panel [role="alert"] {
+  color: var(--err-fg);
+}
+
+.db-code-waiting {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+/* ── Which kind of code ── */
+
+.db-code-kits {
+  flex-wrap: wrap;
+  justify-self: start;
+}
+
+.db-code-kits .ap-seg-btn {
+  min-height: 44px;
+  font-size: var(--fs-14);
+}
+
+.db-code-needs {
+  color: var(--fg-2);
+}
+
+/* ── What to do with it ── */
+
+.db-code-steps {
+  display: grid;
+  gap: var(--sp-4);
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.db-code-steps > li {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+  counter-increment: step;
+}
+
+.db-code-steps > li::before {
+  content: counter(step);
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--bg-3);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.db-code-steps > li > p {
+  overflow-wrap: anywhere;
+}
+
+.db-code-steps > li > :is(.db-code-main, [role="alert"]) {
+  grid-column: 2 / -1;
+}
+
+.db-code-steps p > code {
+  padding: 1px var(--sp-1);
+  background: var(--bg-3);
+  border-radius: var(--radius-xs);
+  font-family: var(--font-mono);
+}
+
+/* The button stands beside what the step says, and the lines have the whole width below both. */
+.db-code-steps pre {
+  grid-column: 2 / -1;
+  padding: var(--sp-3);
+  overflow-x: auto;
+  background: var(--bg-0);
+  border: 1px solid var(--line-quiet);
+  border-radius: var(--radius-md);
+  font-family: var(--font-mono);
+}
+
+/* ── What stands in it ── */
+
+.db-code-read {
+  --tallest: 56dvh;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-3);
+  padding-top: var(--sp-4);
+  border-top: 1px solid var(--line-quiet);
+}
+
+.db-code-file {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.db-code-file > select {
+  flex: 1 1 16rem;
+  min-height: 44px;
+  /* The colour alone: the arrow that every select has is a background too. */
+  background-color: var(--bg-1);
+  border: 1px solid var(--input-edge-border);
+  border-radius: var(--radius-md);
+  font-size: var(--fs-16);
+  cursor: pointer;
+}
+
+.db-code-file > a:not([href]) {
+  color: var(--fg-3);
+  cursor: default;
+}
+
+/* As tall as a long file, so that nothing above it jumps while the next one is read. */
+.db-code-read > [role="status"] {
+  min-height: var(--tallest);
+}
+
+.db-code-read .rich-code-pre,
+.db-code-plain {
+  max-height: var(--tallest);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.db-code-plain {
+  padding: var(--sp-4);
+  background: var(--bg-0);
+  border: 1px solid var(--line-quiet);
+  border-radius: var(--radius-md);
+  font-family: var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+}
+
+/* ── On a phone, where it is the whole screen ── */
+
+:root[data-mobile="true"] .db-code-overlay {
+  padding: 0;
+}
+
+:root[data-mobile="true"] .db-code-panel {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+}
+
+:root[data-mobile="true"] .db-code-panel > header {
+  padding-top: max(var(--sp-3), env(safe-area-inset-top, 0px));
+}
+
+:root[data-mobile="true"] .db-code-kits {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr));
+  justify-self: stretch;
+}
+
+:root[data-mobile="true"] .db-code-kits .ap-seg-btn {
+  padding-inline: var(--sp-1);
+}
+
+:root[data-mobile="true"] .db-code-steps pre {
+  grid-column: 1 / -1;
+}
+
+:root[data-mobile="true"] .db-code-read .rich-code-btn {
+  min-height: 44px;
+  min-width: 44px;
+}

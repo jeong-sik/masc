@@ -1,5 +1,5 @@
 import type {
-  Answer, Card, Draft, ElementSources, Facet, Piece, Pin, Release, Round, Shot, SourceSnapshot, Unread,
+  Answer, Card, Code, Draft, ElementSources, Facet, Piece, Pin, Release, ReleasedFile, Round, Shot, SourceSnapshot, Start, Unread,
 } from '../workspaces/design-board/design-answers'
 import { isRecord } from '../lib/type-guards'
 import { readFlowFile, type FlowFile } from '../workspaces/design-board/design-flow'
@@ -22,7 +22,9 @@ export interface KeptDesign {
 export interface KeptFile {
   readonly type: string
   readonly bytes: Uint8Array
-  readonly entries?: readonly import('../workspaces/design-board/design-answers').ReleasedFile[]
+  readonly entries?: readonly ReleasedFile[]
+  /** How to begin with them. A release that went out before that was written down does not say. */
+  readonly begin?: readonly Start[]
 }
 
 /** Words of a question that the host shows, by facet. */
@@ -104,7 +106,7 @@ export type Between = (path: string, body: Record<string, unknown>) => Promise<R
  * the contract between the board and the worker. `calls` lists what the worker was asked and `answers` what the host was
  * told, oldest first.
  */
-export function designStudio({ designs, files = new Map(), installation = 'design-studio', piece = 48 * 1024, between = () => undefined, pinTarget }: {
+export function designStudio({ designs, files = new Map(), installation = 'design-studio', piece = 48 * 1024, between = () => undefined, pinTarget, pack = () => undefined }: {
   readonly designs: readonly KeptDesign[]
   readonly files?: ReadonlyMap<string, KeptFile>
   readonly installation?: string
@@ -112,6 +114,8 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
   readonly piece?: number
   between?: Between
   pinTarget?: (shot: Shot, x: number, y: number) => Pick<Pin, 'mark' | 'on'>
+  /** The tar that the studio makes of a draft, which is one of the files. It is still packing while there is none. */
+  pack?: (design: KeptDesign, draft: number) => string | undefined
 }) {
   const calls: Readonly<Record<string, unknown>>[] = []
   const sources = new Map<string, SourceSnapshot>()
@@ -156,6 +160,12 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
       sha: String(sha), type: file.type, bytes: file.bytes.length, from, base64: base64(part),
       ...(next < file.bytes.length ? { next } : {}),
     }
+  }
+
+  function codeIn(tar: string): Code {
+    const file = files.get(tar), [first, ...rest] = file?.entries ?? []
+    if (file === undefined || first === undefined) throw new Refused('파일 목록을 읽지 못했습니다.')
+    return { tar, bytes: file.bytes.length, files: [first, ...rest], begin: file.begin }
   }
 
   /** Those that have room together, as the worker gives them. The first always has. */
@@ -282,9 +292,12 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
       }
       case 'release_files': {
         const release = designOf(action.design).releases?.find(entry => entry.tar === action.tar)
-        const entries = release && files.get(release.tar)?.entries
-        if (!entries) throw new Refused('발행한 파일 목록을 읽지 못했습니다.')
-        return { tar: action.tar, files: entries }
+        if (!release) throw new Refused('그런 판이 없습니다.')
+        return codeIn(release.tar)
+      }
+      case 'code': {
+        const tar = pack(designOf(action.design), Number(action.draft))
+        return { code: tar === undefined ? null : codeIn(tar) }
       }
       case 'pictures': return { pictures: picturesOf(action.of as Readings['pictures']['of']) }
       case 'page': {

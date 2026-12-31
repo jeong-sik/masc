@@ -1,4 +1,4 @@
-// A release: a design as files that live anywhere, without the studio.
+// A design as files that live anywhere, without the studio.
 import { createHash } from 'node:crypto'
 import { type Asset, assetsIn, compose, dataUrl, withPictures } from '../compose.ts'
 import { write } from '../cross.ts'
@@ -20,6 +20,7 @@ import { nativeOf, type Phone, SWIFT } from './native.ts'
 import { handed, picturesOf, SVG } from './pictures.ts'
 import { scopedCss } from './scope.ts'
 import { SHEET, sheetFile } from './sheet.ts'
+import { startsOf } from './starts.ts'
 import { FOUNDATION_CSS, foundationCss, GROUND_CSS, groundCss } from './styles.ts'
 import { TAILWIND, tailwind } from './tailwind.ts'
 import { inPath, type Parcel } from './tar.ts'
@@ -30,7 +31,8 @@ export type { Parcel } from './tar.ts'
 
 export interface Release {
   readonly name: string
-  readonly version: string
+  /** None for a draft that somebody takes without giving it out. */
+  readonly version: string | undefined
   /** Where it came from and when somebody chose it, a line each. */
   readonly story: readonly string[]
   readonly lang: string
@@ -51,9 +53,9 @@ export const NAME = /^[a-z][a-z\d]*(-[a-z\d]+)*$/, VERSION = /^\d+\.\d+\.\d+$/
 
 /** Every file of a release stands in a folder of its name. A newer version takes the place of that folder, and what a site says of the files stays right. */
 export async function carry(release: Release, fonts: WholeFonts): Promise<{ readonly files: readonly Parcel[]; readonly lost: readonly Loss[] }> {
-  const { name, version, foundation, sheet = '', parts, page, lang } = release, design = `${name} ${version}`, isPage = release.sheet !== undefined, drawn = isPage ? 'page.html' : 'specimen.html'
+  const { name, version, foundation, sheet = '', parts, page, lang } = release, design = version === undefined ? name : `${name} ${version}`, isPage = release.sheet !== undefined, drawn = isPage ? 'page.html' : 'specimen.html'
   if (!NAME.test(name)) throw new Error(`"${name}" cannot name a release; write it like slow-bread`)
-  if (!VERSION.test(version)) throw new Error(`"${version}" is not a version; write it like 1.0.0`)
+  if (version !== undefined && !VERSION.test(version)) throw new Error(`"${version}" is not a version; write it like 1.0.0`)
   for (const part of parts) if (!NAME.test(part.name)) throw new Error(`"${part.name}" cannot name a part; write it like day-row`)
   const files = new Map<string, string | Buffer>(), lost: Loss[] = [], story = release.story.map(line => line.replace(/\s+/g, ' ').trim())
 
@@ -121,9 +123,10 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
   const list = 'release.json'
   files.set(VERIFY, verifyFile())
   if (native) files.set(PACKAGE, packageFile({ design: name, code: SWIFT, asks: native.asks, files: [...files.keys(), GUIDE, list] }))
-  files.set(GUIDE, guide({ name, version, decided: foundation, components, called: react.called, apps: native?.called, files: new Set([...files.keys(), list]), fonts: worn.levelled, address: from(`${name}/pictures/`), lost }))
+  const begins = { name, foundation: foundation?.read.name, components, called: react.called, apps: native?.called, isTyped: native?.isTyped ?? false, files: new Set([...files.keys(), list]), address: from(`${name}/pictures/`) }, starts = startsOf(begins)
+  files.set(GUIDE, guide({ ...begins, version, decided: foundation, starts, fonts: worn.levelled, lost }))
   const parcels = [...files].map(([file, data]) => ({ name: file, data: typeof data === 'string' ? Buffer.from(data) : data })).sort((a, b) => (a.name < b.name ? -1 : 1))
   const hashes = Object.fromEntries(parcels.map(({ name: file, data }) => [file, { sha256: createHash('sha256').update(data).digest('hex'), bytes: data.length }]))
-  const whole = [...parcels, { name: list, data: Buffer.from(`${JSON.stringify({ name, version, story, files: hashes, lost }, null, 2)}\n`) }]
+  const whole = [...parcels, { name: list, data: Buffer.from(`${JSON.stringify({ name, version, story, begin: starts, files: hashes, lost }, null, 2)}\n`) }]
   return { files: whole.map(({ name: file, data }) => ({ name: `${name}/${file}`, data })), lost }
 }

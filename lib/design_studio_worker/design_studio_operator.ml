@@ -14,6 +14,7 @@ module Hand = Design_studio_hand
 module Kit = Design_studio_kit
 module Links = Design_studio_links
 module Mix = Design_studio_mix
+module Pack = Design_studio_pack
 module Pins = Design_studio_pins
 module Places = Design_studio_places
 module Ports = Design_studio_ports
@@ -31,8 +32,8 @@ open Result.Syntax
 
 type comparison_side = { draft : int; render : string }
 
-(* A picture or the archive of a release, by the name of its bytes. [most] is
-   for one file out of an archive. *)
+(* A picture or the archive of a release or of a draft, by the name of its bytes.
+   [most] is for one file out of an archive. *)
 type wanted = { sha : string; from : int; most : int option }
 
 type reading =
@@ -41,6 +42,7 @@ type reading =
   | Front of { from : int }
   | Design of { design : string; from : int }
   | Release_files of { design : string; tar : string }
+  | Code of { design : string; draft : int }
   | Pictures of wanted list
   | Page of { design : string; draft : int; from : int }
   | Elements of { design : string; draft : int; frame : string; picture : string }
@@ -116,6 +118,7 @@ let kinds = Argument_shape.(
                     Flow { design; draft; name; revision });
       "save_flow", does (let+ change = Flows.fields in Save_flow change);
       "release_files", reads (let+ design = design and+ tar = need "tar" Words.sha in Release_files { design; tar });
+      "code", reads (let+ design = design and+ draft = need "draft" from_one in Code { design; draft });
       "pictures", reads (
           let wanted = closed (
               let+ sha = need "sha" Words.sha and+ from = from "from" and+ most = may "most" from_one in
@@ -192,7 +195,7 @@ let found (kit : Kit.t) find ~none =
 
 let design_called kit name = found kit (fun db -> Designs.find db name) ~none:"그런 디자인이 없습니다."
 
-(* -- Pictures, the page that they show, and the files of a release. -- *)
+(* -- Pictures, the page that they show, and the files for whoever builds with a design. -- *)
 
 (* Four letters of base64 are three bytes. *)
 let longest_piece = 1024 * 1024
@@ -233,32 +236,58 @@ let picture (kit : Kit.t) sha ~from =
   | None -> refused Invalid "그림이 아닙니다."
   | Some format -> piece_of sha (Image_format.wire_mime format) bytes ~from
 
-(* Only the index request reads the entire archive. File names never become
-   paths on the host. The board checks the selected bytes against this index. *)
+(* Only the two requests that answer this read the entire archive. File names
+   never become paths on the host. The board checks the selected bytes against
+   this index. *)
+let listed tar bytes ({ files; begins; story = _; lost = _ } : Carried.t) : Yojson.Safe.t =
+  let describe ({ path; offset; contents } : Carried.file) =
+    `Assoc [ "path", `String path; "from", `Int offset; "bytes", `Int (String.length contents);
+             "sha", `String (Bytes.name contents); "text", `Bool (Carried.is_text contents) ] in
+  `Assoc ([ "tar", `String tar; "bytes", `Int (String.length bytes); "files", `List (List.map describe files) ]
+          @ Option.to_list (Option.map (fun begins -> "begin", begins) begins))
+
 let release_files (kit : Kit.t) ~design ~tar =
   let* went_out = was_read (Store.read kit.store (fun db -> Releases.has_tar ~design db tar)) in
   if not went_out then refused Missing "이 디자인에서 내보낸 파일 묶음이 아닙니다."
   else
     let* bytes = shown tar ~none:"내보낸 파일을 읽지 못했습니다." (Bytes.get kit.kept tar) in
-    let+ files = shown tar ~none:"발행한 파일 목록을 읽지 못했습니다." (Carried.index ~design bytes) in
-    let describe ({ path; offset; contents } : Carried.member) =
-      `Assoc [ "path", `String path; "from", `Int offset; "bytes", `Int (String.length contents);
-               "sha", `String (Bytes.name contents); "text", `Bool (Carried.is_text contents) ] in
-    `Assoc [ "tar", `String tar; "files", `List (List.map describe files) ]
+    let+ carried = shown tar ~none:"발행한 파일 목록을 읽지 못했습니다." (Carried.read ~design bytes) in
+    listed tar bytes carried
+
+(* This only reads: nobody else is to hear that a person takes the code of a
+   draft, so it goes out as no release. While it is packed there is none yet, and
+   the board asks again. *)
+let code (kit : Kit.t) name n : (Yojson.Safe.t, refusal) result =
+  let* design = design_called kit name in
+  let* draft = found kit (fun db -> Drafts.find db ~design:name n) ~none:"그런 시안이 없습니다." in
+  let* chosen = was_read (Store.read kit.store (fun db -> Rounds.choice db ~design:name n)) in
+  let answer code = Ok (`Assoc [ "code", code ]) in
+  match Pack.packed kit design draft ~version:None ~chosen with
+  | Ok { tar; bytes; carried } -> answer (listed tar bytes carried)
+  | Error why when Pack.goes_on why -> answer `Null
+  | Error why -> refused Unavailable (Pack.message why)
+
+(* The files of a release are kept. Those of a draft can be packed again, so they
+   lie among the drawings. *)
+let archive (kit : Kit.t) sha =
+  let+ went_out = was_read (Store.read kit.store (fun db -> Releases.has_tar db sha)) in
+  if went_out then Some (Bytes.part kit.kept sha)
+  else match Drawings.part kit.drawings sha ~from:0 ~most:Carried.block with
+    | Ok (start, (_ : int)) when Carried.is_one start -> Some (Drawings.part kit.drawings sha)
+    | Ok _ | Error (_ : string) -> None
 
 (* The last piece of a single file ends before the padding in the archive. *)
-let tar (kit : Kit.t) sha ~from ~most =
+let tar sha part ~from ~most =
   let most = Int.min bytes_of_a_piece (Option.value most ~default:bytes_of_a_piece) in
-  let* bytes, whole =
-    shown sha ~none:"내보낸 파일을 읽지 못했습니다." (Bytes.part kit.kept sha ~from ~most) in
+  let* bytes, whole = shown sha ~none:"내보낸 파일을 읽지 못했습니다." (part ~from ~most) in
   piece sha Carried.media bytes ~from ~whole
 
 let file (kit : Kit.t) sha ~from ~most =
-  let* went_out = was_read (Store.read kit.store (fun db -> Releases.has_tar db sha)) in
-  match went_out, most with
-  | true, _ -> tar kit sha ~from ~most
-  | false, None -> picture kit sha ~from
-  | false, Some _ -> refused Invalid "발행한 파일만 읽을 범위를 지정할 수 있습니다."
+  let* archive = archive kit sha in
+  match archive, most with
+  | Some part, _ -> tar sha part ~from ~most
+  | None, None -> picture kit sha ~from
+  | None, Some _ -> refused Invalid "발행한 파일만 읽을 범위를 지정할 수 있습니다."
 
 (* In the order asked, as many as have room together. The first always has, so
    whoever asks again for the others comes to an end. One that cannot be read
@@ -462,6 +491,7 @@ let read kit ~max_reply_bytes = function
     Engine.wake kit.engine;
     was_read (Board.design kit design ~from)
   | Release_files { design; tar } -> release_files kit ~design ~tar
+  | Code { design; draft } -> code kit design draft
   | Pictures asked -> Ok (files kit asked)
   | Page { design; draft; from } -> Result.map piece_json (page kit design draft ~from)
   | Elements { design; draft; frame; picture } -> Result.map snd (elements kit design ~draft ~frame picture)

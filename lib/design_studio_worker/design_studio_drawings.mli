@@ -80,4 +80,7 @@ val by_engine : t -> asked -> engine:string -> until:unit Eio.Promise.t Lazy.t -
     its measurements needs new ones. *)
 
 val file : t -> string -> (string, string) result
-(** The bytes of something that a drawing names. *)
+(** The bytes of something that a drawing names, or of a tar that the engine packed. *)
+
+val part : t -> string -> from:int -> most:int -> (string * int, string) result
+(** Some of them, as {!Design_studio_bytes.part} reads them. *)

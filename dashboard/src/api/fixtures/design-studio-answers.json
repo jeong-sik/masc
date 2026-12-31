@@ -281,5 +281,45 @@
   "colours": [{ "name": "paper", "is": "#fafafa" }, { "name": "ink", "is": "#26384d" }],
   "sizes": [{ "name": "title.size", "px": 28 }] },
   "hand_apply": { "draft": 5, "from": 4, "state": "drawing" },
-  "reader": { "readers": ["sign-painter"] }
+  "reader": { "readers": ["sign-painter"] },
+  "code": {
+    "code": {
+      "tar": "3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e",
+      "bytes": 4096,
+      "files": [{ "path": "DESIGN.md", "from": 512, "bytes": 2048, "sha": "4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d", "text": true }],
+      "begin": [{ "kit": "web", "needs": [], "opens": "specimen.html", "writes": [] }]
+    }
+  },
+  "release_files": {
+    "tar": "3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d",
+    "bytes": 18432,
+    "files": [
+      { "path": "DESIGN.md", "from": 512, "bytes": 3120, "sha": "4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a", "text": true },
+      { "path": "pictures/loaf.webp", "from": 4608, "bytes": 2048, "sha": "4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b", "text": false },
+      { "path": "swift/SlowBreadScreen.swift", "from": 7168, "bytes": 640, "sha": "4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c", "text": true }
+    ],
+    "begin": [
+      { "kit": "web", "needs": [], "opens": "sheet.html", "writes": [
+        { "at": "page", "language": "html", "code": "<link rel=\"stylesheet\" href=\"slow-bread/ground.css\">\n<link rel=\"stylesheet\" href=\"slow-bread/foundation.css\">\n<link rel=\"stylesheet\" href=\"slow-bread/components/day-row.scoped.css\">\n<script src=\"slow-bread/components/day-row.js\" defer></script>\n\n<div data-wear=\"bread\">\n<day-row only=\"one\">목요일</day-row>\n</div>" }
+      ] },
+      { "kit": "react", "needs": [{ "name": "React", "from": "19" }], "opens": "components/Page.tsx", "writes": [
+        { "at": "start", "language": "tsx", "code": "import './slow-bread/ground.css'\nimport './slow-bread/foundation.css'\nimport './slow-bread/components/day-row.css'" },
+        { "at": "page", "language": "tsx", "code": "import { Page } from './slow-bread/components/Page'\n\n<Page />" }
+      ] },
+      { "kit": "swiftui", "needs": [{ "name": "Xcode", "from": "26" }, { "name": "iOS", "from": "18" }], "opens": "swift/SlowBreadScreen.swift", "writes": [
+        { "at": "page", "language": "swift", "code": "import SlowBreadDesign\n\nSlowBreadScreen()" }
+      ] },
+      { "kit": "compose", "needs": [{ "name": "Android Gradle plugin", "from": "9.3.1" }, { "name": "Android", "from": "7" }], "opens": "compose/SlowBreadScreen.kt", "writes": [
+        { "at": { "file": "settings.gradle.kts" }, "language": "kotlin", "code": "include(\":slow-bread\")" },
+        { "at": { "file": "app/build.gradle.kts" }, "language": "kotlin", "code": "dependencies {\n    implementation(project(\":slow-bread\"))\n}" },
+        { "at": { "file": "app/src/main/AndroidManifest.xml" }, "language": "xml", "code": "<activity\n    android:name=\".MainActivity\"\n    android:windowSoftInputMode=\"adjustResize\">" },
+        { "at": { "file": "MainActivity.kt" }, "language": "kotlin", "code": "import androidx.activity.compose.setContent\nimport androidx.activity.enableEdgeToEdge\nimport design.slowbread.SlowBreadScreen\n\noverride fun onCreate(savedInstanceState: Bundle?) {\n    super.onCreate(savedInstanceState)\n    enableEdgeToEdge()\n    setContent { SlowBreadScreen() }\n}" }
+      ] },
+      { "kit": "react-native", "needs": [{ "name": "React Native", "from": "0.87", "or": { "name": "Expo SDK", "from": "58" } }], "opens": "react-native/SlowBreadScreen.tsx", "writes": [
+        { "at": "shell-without-expo", "language": "sh", "code": "npx install-expo-modules@latest" },
+        { "at": "shell", "language": "sh", "code": "npx expo install expo-font react-native-safe-area-context react-native-svg" },
+        { "at": "start", "language": "tsx", "code": "import { useFonts } from 'expo-font'\nimport { SafeAreaProvider } from 'react-native-safe-area-context'\nimport { SlowBreadScreen } from './slow-bread/react-native/SlowBreadScreen'\nimport { fontFiles } from './slow-bread/react-native/theme'\n\nexport default function App() {\n  const [loaded] = useFonts(fontFiles)\n  return <SafeAreaProvider>{loaded && <SlowBreadScreen />}</SafeAreaProvider>\n}" }
+      ] }
+    ]
+  }
 }

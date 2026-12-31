@@ -278,16 +278,12 @@
   line-height: 1.5;
 }
 
-.db-version, .db-file-actions {
+.db-version {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   max-width: 100%;
-  gap: var(--sp-2);
-}
-
-.db-version {
-  column-gap: var(--sp-4);
+  gap: var(--sp-2) var(--sp-4);
 }
 
 .db-version a {
@@ -316,22 +312,10 @@
   font-weight: 400;
 }
 
-.db-file-actions {
+.db-swing > .db-take {
   margin-top: var(--sp-3);
-}
-
-.db-file-actions .db-key {
-  flex-grow: 1;
-  padding-inline: var(--sp-3);
   color: #ffffff;
   background: var(--db-metal);
-  font-variant-numeric: tabular-nums;
-}
-
-.db-file-actions .db-whole {
-  color: inherit;
-  background: transparent;
-  border: 1px solid currentColor;
 }
 
 /* ── Every design there is, below the questions ── */

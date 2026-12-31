@@ -15,6 +15,9 @@ module Pins = Design_studio_pins
 val of_the_engine : Design_studio_engine.trouble -> string
 (** Why it drew nothing, for a person to read. *)
 
+val why_not : Design_studio_drawings.trouble -> string
+(** Why a draft has no drawing, in the same way. *)
+
 val at_once : int
 (** Maximum number of entries from one list per board read. *)
 

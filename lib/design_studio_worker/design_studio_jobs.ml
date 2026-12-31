@@ -31,4 +31,5 @@ let state jobs name =
       | Some ending -> Ended ending
       | None -> Goes_on) (Hashtbl.find_opt jobs.all name)
 
+let is_final jobs ending = jobs.is_final ending
 let forget jobs name = Hashtbl.remove jobs.all name

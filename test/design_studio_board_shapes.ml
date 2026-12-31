@@ -116,13 +116,21 @@ let release = closed (
     let chosen = Option.value chosen ~default:"nobody" in
     Printf.sprintf "%s %s, draft %d by %s, chosen by %s" version kind draft who chosen, (tar, bytes))
 
+type code = {
+  tar : string; bytes : int; files : (string * (int * int * string * bool)) list; begins : Yojson.Safe.t option }
+
+(* How to begin with it is for the board alone, whose test reads that in the example. *)
 let release_files = closed (
     let file = closed (
         let+ path = need "path" text and+ offset = need "from" from_one and+ length = need "bytes" count
         and+ sha = need "sha" Words.sha and+ plain = need "text" flag in
         path, (offset, length, sha, plain)) in
-    let+ tar = need "tar" Words.sha and+ files = need "files" (many file) in
-    tar, files)
+    let+ tar = need "tar" Words.sha and+ bytes = need "bytes" from_one and+ files = need "files" (many file)
+    and+ begins = may "begin" anything in
+    { tar; bytes; files; begins })
+
+(* The files of a draft. There are none yet while they are packed. *)
+let code = closed (need "code" (or_null release_files))
 
 let readers = need "readers" (many any_text)
 

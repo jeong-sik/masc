@@ -1,9 +1,9 @@
 # 디자인 스튜디오 사용법
 
 Keeper가 웹 페이지, 카드, 포스터, 슬라이드를 그리고, 운영자가 그림을 견주어 고릅니다.
-고른 시안은 파일 묶음으로 내보내서, masc가 없는 저장소에서도 씁니다.
+고른 시안은 웹과 앱의 코드로 받아서, masc가 없는 저장소에서도 씁니다.
 
-이 문서는 처음 켜서 시안 하나를 고르고 내보내는 법을 다룹니다.
+이 문서는 처음 켜서 시안 하나를 고르고 코드로 받는 법을 다룹니다.
 이미 켜져 있으면 [쓰는 법](../../dashboard/docs/design-studio.md)부터 읽습니다.
 부탁하고, 고르고, 부품을 다음 화면에 쓰는 순서가 한 장에 있습니다. 보드의 **쓰는 법**을 눌러도 나옵니다.
 도구 하나하나와 저장 형식은 [패키지 README](../../addons/design-studio/README.md)에 있습니다.
@@ -467,119 +467,81 @@ Keeper는 `design_read`로 그 시안을 읽을 때 주소를 확인합니다.
 | `slow-bread/4#e12` | 그 시안의 요소 하나 |
 | `slow-bread@1.0.0` | 밖으로 내보낸 판 |
 
-## 내보내기
+## 코드 받기
 
-Keeper에게 「slow-bread/4를 내보내 줘」라고 합니다. tar 하나가 생깁니다.
-보드의 **볼 것**에서 디자인을 누르면 **내력**이 열립니다.
-원하는 판 번호 아래에서 고릅니다.
+시안을 열고 **코드 받기**를 누릅니다. Keeper에게 부탁하지 않아도 됩니다.
+처음에는 코드를 묶는 동안 기다립니다.
 
-- **파일 보기**를 누르고 파일을 고릅니다. `DESIGN.md`부터 읽으면 부품을 쓰는 방법이 나옵니다.
-  `components/` 아래에 있는 React 코드나 CSS, `tokens.json`도 그 판에 들어 있다면 열 수 있습니다.
-  HTML과 스크립트는 글자로 보여 줍니다. 그림과 글꼴은 내려받아 엽니다.
-- **이 파일 받기**는 고른 파일 하나를 원래 이름으로 저장합니다.
-  원본과 바이트가 다르면 내용과 받기 링크를 표시하지 않습니다.
-- **전체 내려받기**는 판 전체를 받습니다. 여러 파일이 서로 참조하면 묶음째 받아 폴더 구조를 유지하세요.
+1. **웹**, **React**, **iOS**, **Android**, **React Native** 가운데 하나를 고릅니다. 다음에 열면 고른 것이 그대로 있습니다.
+2. 적힌 순서대로 합니다. **내려받기**로 묶음을 받아 풀고, 나오는 줄을 **복사**해 적힌 곳에 넣습니다.
+3. 받기 전에 코드를 보려면 아래에서 파일을 고릅니다. **이 파일 받기**는 그 파일 하나를 원래 이름으로 저장합니다.
+
+HTML과 스크립트는 글자로 보여 줍니다. 그림과 글꼴은 내려받아 엽니다.
+원본과 바이트가 다르면 내용과 받기 링크를 표시하지 않습니다.
+여러 파일이 서로 참조하면 묶음째 받아 폴더 구조를 유지하세요.
+
+코드를 받아도 판은 생기지 않고, 깨어나는 Keeper도 없습니다.
+번호를 붙여 남기려면 [판으로 내보냅니다](#판으로-내보내기).
 
 페이지, CSS 변수, Tailwind 테마, 디자인 토큰, 웹 요소, React 컴포넌트, 글꼴과 라이선스가 그 디자인에 있는 만큼 들어 있습니다.
+부품마다 쓰는 법은 `DESIGN.md`에 있습니다.
 
 ### 앱에 넣기
 
-묶음에는 페이지를 앱 화면으로 옮긴 코드도 들어 있습니다. SwiftUI, Jetpack Compose, React Native가 있습니다. 포스터, 카드, 슬라이드에는 없습니다.
+페이지를 앱 화면으로 옮긴 코드도 들어 있습니다. 포스터, 카드, 슬라이드에는 없습니다.
+글꼴과 그림도 함께 들어옵니다.
 
-#### iPhone 앱(SwiftUI)
+| 앱 | 필요한 것 | 화면 파일 |
+| --- | --- | --- |
+| **iOS** (SwiftUI) | iOS 18 이상. 빌드하려면 Xcode 26 이상 | `swift/SlowBreadScreen.swift` |
+| **Android** (Jetpack Compose) | Android 7 이상, Android Gradle plugin 9.3.1 이상 | `compose/SlowBreadScreen.kt` |
+| **React Native** | React Native 0.87 이상, Expo를 쓰면 SDK 58 이상 | `react-native/SlowBreadScreen.tsx` |
 
-iOS 18부터 되고, 빌드하려면 Xcode 26 이상이 필요합니다.
+버튼과 링크는 눌러도 아직 아무 일도 하지 않습니다. 할 일은 화면 파일에 적습니다.
+iOS는 `Button {}` 안, Android는 `clickable(role = Role.Button) {}` 안, React Native는 `onPress`입니다.
+링크가 가던 주소는 `screen.json`에 있습니다.
+라디오 단추는 저마다 따로 켜집니다. 하나를 켜도 나머지가 꺼지지 않으니 앱에서 하나로 묶습니다.
 
-1. **전체 내려받기**로 받은 묶음을 풉니다.
-2. Xcode에서 **File → Add Package Dependencies… → Add Local…**을 누르고 그 폴더를 고릅니다. 글꼴과 그림도 함께 들어옵니다.
-3. 화면을 놓을 곳에 이렇게 적습니다.
-
-```swift
-import SlowBreadDesign
-
-SlowBreadScreen()
-```
-
-버튼과 링크가 할 일은 `swift/SlowBreadScreen.swift`의 `Button {}` 안에 적습니다. 시안의 부품은 다른 화면에도 이름으로 놓습니다.
+시안의 부품은 다른 화면에도 이름으로 놓습니다.
 
 ```swift
 OrderButton(label: "호밀빵 주문") { order() }
 ```
 
-글자 크기는 시안의 크기 그대로입니다. 휴대폰에서 글자를 크게 해 두어도 커지지 않습니다.
-
-#### Android 앱(Jetpack Compose)
-
-Android 7부터 되고, Android Gradle plugin 9.3.1 이상이 필요합니다.
-
-1. 푼 폴더를 앱 프로젝트 안에 넣습니다.
-2. `settings.gradle.kts`에 `include(":slow-bread")`를 적습니다.
-3. 앱의 `dependencies`에 `implementation(project(":slow-bread"))`를 적습니다. 글꼴과 그림도 함께 들어옵니다.
-4. 화면을 놓을 곳에 이렇게 적습니다.
-
-```kotlin
-import design.slowbread.SlowBreadScreen
-
-SlowBreadScreen()
-```
-
-입력칸이 있는 시안이면 화면을 여는 Activity의 `onCreate`에서 `enableEdgeToEdge()`를 부르고, `AndroidManifest.xml`의 그 Activity에
-`android:windowSoftInputMode="adjustResize"`를 적습니다. 그래야 자판이 올라와도 적고 있는 칸이 보입니다.
-
-버튼과 링크가 할 일은 `compose/SlowBreadScreen.kt`의 `clickable(role = Role.Button) {}` 안에 적습니다. 부품은 이렇게 놓습니다.
-
 ```kotlin
 OrderButton(label = "호밀빵 주문", onClick = { order() })
 ```
-
-한국어 낱말이 줄 끝에서 갈라지지 않는 것은 Android 14부터입니다.
-휴대폰에서 글자를 크게 해 두면 글자가 따라 커집니다. 높이가 정해진 곳에서는 커진 글자가 잘릴 수 있습니다.
-
-#### React Native 앱
-
-React Native 0.87과 Expo SDK 58부터 됩니다.
-
-1. 푼 폴더를 앱의 소스 폴더에 넣습니다.
-2. `react-native-safe-area-context`를 넣고, 앱을 `SafeAreaProvider`로 감쌉니다. `react-native/drawings.ts`가 있으면 `react-native-svg`도 넣습니다.
-3. 첫 화면보다 먼저 글꼴을 읽습니다.
-
-```tsx
-import { useFonts } from 'expo-font'
-import { SlowBreadScreen } from './slow-bread/react-native/SlowBreadScreen'
-import { fontFiles } from './slow-bread/react-native/theme'
-
-const [loaded] = useFonts(fontFiles)
-return loaded ? <SlowBreadScreen /> : null
-```
-
-버튼과 링크가 할 일은 `react-native/SlowBreadScreen.tsx`의 `onPress`에 적습니다. 부품은 이렇게 놓습니다.
 
 ```tsx
 <OrderButton label="호밀빵 주문" onPress={order} />
 ```
 
-슬라이더는 React Native에 없어서 자리만 비어 있습니다. Android에서는 한국어 낱말이 줄 끝에서 갈라질 수 있습니다.
-휴대폰에서 글자를 크게 해 두면 글자가 따라 커집니다. 입력칸처럼 높이가 정해진 곳에서는 커진 글자가 잘릴 수 있습니다.
-
-#### 어느 앱에서나 같은 것
-
-버튼과 링크는 눌러도 아직 아무 일도 하지 않습니다. 링크가 가던 주소는 `screen.json`에 있습니다.
-라디오 단추는 저마다 따로 켜집니다. 하나를 켜도 나머지가 꺼지지 않으니 앱에서 하나로 묶습니다.
-
 - 부품에 무엇을 넘겨야 하는지는 그 부품 파일(`swift/OrderButton.swift`, `compose/OrderButton.kt`, `react-native/OrderButton.tsx`)에 있습니다. 화면에 놓인 모습은 `SlowBreadScreen`에서 봅니다.
 - 모습이 여럿인 부품은 `DayChip`, `DayChipOn`처럼 나뉩니다.
 - 부품 하나로 그릴 수 없는 자리에서는 부품이 풀려 나옵니다. 어디가 왜 그런지는 `DESIGN.md` 맨 끝에 있습니다.
 
-밝은 화면의 색만 들어 있어서, 어두운 모드인 휴대폰에서도 밝게 보입니다.
-페이지와 다르게 나오는 곳은 `DESIGN.md` 맨 끝에 적혀 있습니다.
+페이지와 다르게 나오는 곳도 `DESIGN.md` 맨 끝에 적혀 있습니다. 어느 디자인에서나 같은 것은 이렇습니다.
 
-이미 한 번 내보낸 시안은 그때의 묶음이 그대로 나옵니다. 그 묶음에 앱 화면이 없으면 시안을 새로 그려서 내보냅니다.
+- 밝은 화면의 색만 들어 있어서, 어두운 모드인 휴대폰에서도 밝게 보입니다.
+- 휴대폰에서 글자를 크게 해 두면 Android와 React Native에서는 글자가 따라 커집니다. 높이가 정해진 곳에서는 커진 글자가 잘릴 수 있습니다. SwiftUI에서는 시안의 크기 그대로입니다.
+- 한국어 낱말이 줄 끝에서 갈라지지 않는 것은 Android 14부터입니다. React Native로 만든 Android 앱에서는 그 뒤에도 갈라질 수 있습니다.
+- 슬라이더는 React Native에 없어서 자리만 비어 있습니다.
+
 앱에는 자르지 않은 글꼴이 굵기마다 하나씩 들어갑니다. 한글 글꼴은 하나에 2~14MB라서, 굵기를 여럿 쓴 디자인은 묶음도 큽니다.
 
 다른 플랫폼의 코드를 쓸 때는 `screen.json`을 봅니다. 화면이 행과 열로 어떻게 놓이는지, 크기와 색과 글꼴이 무엇인지 적혀 있습니다.
 
+### 판으로 내보내기
+
+Keeper에게 「slow-bread/4를 내보내 줘」라고 합니다.
+**내력**에 `slow-bread@1.0.0` 같은 판이 생기고, 모든 Keeper가 그 판을 읽습니다.
+그 판의 **코드 받기**를 누르면 그때 나간 묶음이 나옵니다.
+
+예전에 나간 판에는 넣는 방법이 적혀 있지 않습니다. 그런 판에서는 시안에서 새로 묶은 코드를 보여 줍니다.
+그때 나간 묶음은 **1.0.0 그대로 보기**로 받습니다.
+
 한 번 내보낸 판은 바뀌지 않습니다.
-같은 시안을 다시 내보내면 같은 파일을 받습니다.
+같은 시안을 다시 내보내면 같은 파일을 받습니다. 앱 코드가 없던 때에 나간 시안이면 다시 내보내도 앱 코드가 없으니 **코드 받기**로 받습니다.
 그 사이에 운영자가 그 시안을 새로 골랐다면 선택 기록을 담은 새 판이 나옵니다.
 
 번호를 예약한 뒤 저장에 실패하면 그 번호는 비워 둡니다.
@@ -596,7 +558,7 @@ return loaded ? <SlowBreadScreen /> : null
 - 디자인을 읽고 고치는 것은 그것을 만든 Keeper와 들어온 Keeper만 합니다. 들이려면 그 디자인의 내력에서 **Keeper 들이기**를 누릅니다. 만든 Keeper도 다른 Keeper를 들일 수 있습니다. 운영자가 뺀 Keeper는 운영자만 다시 들입니다.
 - 그린 Keeper가 다른 Keeper에게 시안을 보여 주고 고치게 할 수 있습니다. **수정 요청**에서 **의견을 줄 Keeper**를 고르면 그 Keeper를 디자인에 들이고 함께 부탁합니다. 대화창에서는 「slow-bread/4를 다른 Keeper에게도 보여 주고 고쳐 줘」처럼 부탁합니다. 불려 온 Keeper가 본 것은 시안의 그 자리에 이름과 함께 남습니다. 고르는 것은 그대로 운영자가 합니다.
 - 물음과 답, 내보낸 판은 모든 Keeper가 읽습니다.
-- 사람이 고른 시안은 어느 Keeper나 내보낼 수 있습니다. 고르지 않은 시안은 그 디자인을 고칠 수 있는 Keeper만 내보냅니다.
+- 사람이 고른 시안은 어느 Keeper나 내보낼 수 있습니다. 고르지 않은 시안은 그 디자인을 고칠 수 있는 Keeper만 내보냅니다. 운영자는 보드에서 어느 시안이나 코드로 받습니다.
 
 ## 잘 안 될 때
 

@@ -11,7 +11,7 @@ let guide = "# slow-bread\n\n천천히 구운 빵"
 let font = "wOF2\000\001\255"
 let long = String.concat "\n" (List.init 900 (fun n -> Printf.sprintf "<p>%d번째 줄</p>" n))
 let tar =
-  packed "slow-bread" ~story:[ "Made for a proof." ]
+  packed "slow-bread" ~version:(string "1.0.0") ~story:[ "Made for a proof." ]
     [ "DESIGN.md", guide; "fonts/bread.woff2", font; "page.html", long ]
 
 (* slow-bread@1.0.0, made of the first draft. *)
@@ -64,8 +64,8 @@ let what_cannot_be_read_is_refused () =
   refused "another design" (packed "ferry" [ "DESIGN.md", guide ]);
   refused "a tar without a list" (Design_studio_called.tar [ "slow-bread/DESIGN.md", guide ]);
   (* Everything as it is, its list too, and this for the font. *)
-  let with_a_font said = Design_studio_called.tar (List.filter_map (fun (path, bytes) ->
-      let bytes = if String.equal path "fonts/bread.woff2" then said bytes else Some bytes in
+  let with_a_font said = Design_studio_called.tar (List.filter_map (fun { Carried.path; contents; offset = _ } ->
+      let bytes = if String.equal path "fonts/bread.woff2" then said contents else Some contents in
       Option.map (fun bytes -> "slow-bread/" ^ path, bytes) bytes)
       (ok (Carried.read ~design:"slow-bread" tar)).files) in
   ignore (ok (Carried.read ~design:"slow-bread" (with_a_font Option.some)) : Carried.t);

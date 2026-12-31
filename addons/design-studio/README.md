@@ -207,6 +207,10 @@ the promises are not the same ones any more, the second when a name or a part is
 new, and the third for everything else. A version whose release could not be
 saved stays empty. The same call goes out under the next one.
 
+The board gives the operator the same files of any draft, packed when it is asked
+for them. No release is made of that and no cable carries it, so nobody wakes up
+because somebody looked at some code. Their `release.json` has no `version`.
+
 ## Where it is kept
 
 Everything lies in the state folder of the installation.

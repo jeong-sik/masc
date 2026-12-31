@@ -18,6 +18,9 @@ type 'a state =
 val state : 'a t -> string -> 'a state option
 (** Without waiting, and without counting as somebody who heard it. *)
 
+val is_final : 'a t -> 'a -> bool
+(** Whether it stays, once heard. *)
+
 val forget : 'a t -> string -> unit
 (** For work whose result is written down somewhere else. Whoever waits for it
     hears it all the same. *)

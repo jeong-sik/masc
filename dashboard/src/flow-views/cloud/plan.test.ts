@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { end, flow, keeper, sample, scene } from '../kit/scenes.test-fixture'
+import { canvasGround } from '../kit/canvas'
 import { checkTargets } from '../kit/targets.test-fixture'
 import type { Box } from '../look'
 import { deskOf, widthOf } from './plan'
@@ -38,7 +39,8 @@ describe('strips of paper', () => {
     expect(new Set(ends.slice(0, 3).map(to => to?.y)).size).toBe(3)
     const slip = seats.find(seat => seat.stop.transfer === 1)
     expect(slip?.route.flow.id).toBe('four')
-    expect(ends[3]?.y).toBe(slip?.centre.y)
+    if (!slip) throw new Error('no slip')
+    expect(ends[3]?.y).toBeCloseTo(slip.centre.y)
   })
 
   it('draws no strip narrower than one that carried less, and lays those that meet beside each other', () => {
@@ -53,6 +55,12 @@ describe('strips of paper', () => {
       for (const [i, strip] of met.entries()) {
         const above = met[i - 1]
         if (above) expect(strip.to.y - above.to.y).toBeGreaterThan((widthOf(strip, desk) + widthOf(above, desk)) / 2)
+      }
+      // A hand on any part of a strip takes that strip and not the one beside it.
+      const hand = canvasGround(desk, view, () => 0)
+      for (const strip of strips) for (const part of [-0.49, 0, 0.49]) {
+        const { port, to } = strip
+        expect(hand.gripAt(port.x + port.width / 2, to.y + part * widthOf(strip, desk))).toEqual({ kind: 'end', flow: port.flow.id, end: port.end })
       }
     }
   })

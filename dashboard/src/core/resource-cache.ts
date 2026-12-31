@@ -32,7 +32,7 @@ import {
   sessionEpoch,
   type AuthSession,
 } from './auth'
-import { currentPermissionRevision, type ApiError } from './transport'
+import { currentPermissionRevision, permissionRevision, type ApiError } from './transport'
 
 export type Observed<T> =
   | { readonly kind: 'loading' }
@@ -237,25 +237,41 @@ export class ResourceCache {
   private readonly entriesByTopic = new Map<string, Set<CacheEntry<unknown>>>()
   private readonly unsubs: Array<() => void> = []
   private readonly now: () => number
-  private lastCallerScope = cacheCallerScopeKey()
+  private lastEpoch = sessionEpoch.peek()
+  private lastCommittedSession: AuthSession = authSession.peek()
+  private lastCallerScope = cacheCallerScopeKey(this.lastCommittedSession)
 
   constructor(now: () => number = () => Date.now()) {
     this.now = now
     this.unsubs.push(
-      sessionEpoch.subscribe(() => {
-        this.lastCallerScope = cacheCallerScopeKey()
+      sessionEpoch.subscribe((epoch) => {
+        this.lastEpoch = epoch
+        this.lastCommittedSession = authSession.peek()
+        this.lastCallerScope = cacheCallerScopeKey(this.lastCommittedSession)
         this.clearAll()
       }),
     )
     let authInit = false
     this.unsubs.push(
       authSession.subscribe((session) => {
-        const nextScope = cacheCallerScopeKey(session)
         if (!authInit) {
           authInit = true
-          this.lastCallerScope = nextScope
+          this.lastCommittedSession = session
+          this.lastCallerScope = cacheCallerScopeKey(session)
           return
         }
+        // Preserve cached observations across transient same-epoch 503 probes
+        // (`signed_in -> unavailable`). Any subsequent return to a different
+        // caller/role/workspace, sign-out, access denial, or epoch bump clears.
+        if (
+          session.kind === 'unavailable'
+          && sessionEpoch.peek() === this.lastEpoch
+          && this.lastCommittedSession.kind === 'signed_in'
+        ) {
+          return
+        }
+        this.lastCommittedSession = session
+        const nextScope = cacheCallerScopeKey(session)
         if (nextScope !== this.lastCallerScope || session.kind === 'probing') {
           this.lastCallerScope = nextScope
           this.clearAll()
@@ -265,18 +281,45 @@ export class ResourceCache {
     let workspaceInit = false
     this.unsubs.push(
       activeWorkspaceId.subscribe(() => {
-        const nextScope = cacheCallerScopeKey()
         if (!workspaceInit) {
           workspaceInit = true
-          this.lastCallerScope = nextScope
+          this.lastCallerScope = this.currentCallerScope()
           return
         }
+        const nextScope = this.currentCallerScope()
         if (nextScope !== this.lastCallerScope) {
           this.lastCallerScope = nextScope
           this.clearAll()
         }
       }),
     )
+    let permInit = false
+    this.unsubs.push(
+      permissionRevision.subscribe(() => {
+        if (!permInit) {
+          permInit = true
+          this.lastCallerScope = this.currentCallerScope()
+          return
+        }
+        this.lastCallerScope = this.currentCallerScope()
+        this.clearAll()
+      }),
+    )
+  }
+
+  private effectiveSession(session: AuthSession = authSession.peek()): AuthSession {
+    if (
+      session.kind === 'unavailable'
+      && sessionEpoch.peek() === this.lastEpoch
+      && this.lastCommittedSession.kind === 'signed_in'
+    ) {
+      return this.lastCommittedSession
+    }
+    return session
+  }
+
+  private currentCallerScope(): string {
+    return cacheCallerScopeKey(this.effectiveSession())
   }
 
   private indexTopic(topic: string, entry: CacheEntry<unknown>): void {
@@ -405,7 +448,7 @@ export class ResourceCache {
    * started after. Access denials always take precedence. */
   acceptFrame<T>(key: string, epoch: number, value: T, observedAt?: (value: T) => number): boolean {
     const entry = this.entries.get(key) as CacheEntry<T> | undefined
-    const callerScope = cacheCallerScopeKey()
+    const callerScope = this.currentCallerScope()
     if (!entry || epoch !== entry.epoch || entry.callerScope !== callerScope || !isEpochCurrent(epoch)) return false
     if (entry.denied || value == null || (entry.observedAt !== null && !observedAt)) return false
     return this.publish(entry, value, !entry.invalidated, 'frame', observedAt) !== null
@@ -484,7 +527,7 @@ export class ResourceCache {
     const reason: FetchReason = opts.reason ?? 'mount'
     const entry = this.getOrCreate<T>(key, ttlMs, topics)
     const startEpoch = currentSessionEpoch()
-    const startCallerScope = cacheCallerScopeKey()
+    const startCallerScope = this.currentCallerScope()
     if (startCallerScope !== this.lastCallerScope) {
       this.lastCallerScope = startCallerScope
       this.clearAll()
@@ -598,7 +641,7 @@ export class ResourceCache {
         }
         if (
           !isEpochCurrent(startEpoch)
-          || cacheCallerScopeKey() !== startCallerScope
+          || this.currentCallerScope() !== startCallerScope
           || controller.signal.aborted
           || entry.abortController !== controller
         ) {

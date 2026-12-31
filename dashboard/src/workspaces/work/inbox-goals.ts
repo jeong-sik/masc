@@ -146,7 +146,9 @@ effect(() => {
   const { environment } = held
   const follow = ({ data, isMissingData }: Snapshot): void => {
     const read = isMissingData ? partialAnswer : awaitingGoalsIn(data as InboxGoalsAwaiting_query$data)
-    if (read.problem === null) mutationOutbox.reconcileDomain('goal', 'not_applied')
+    if (read.problem === null) {
+      mutationOutbox.reconcileDomain('goal', 'not_applied', { actionKinds: ['goal_confirm'] })
+    }
     followed.value = read.problem === null ? read : { goals: followed.peek().goals, problem: read.problem }
   }
   const root = environment.lookup(inboxGoalsRead.operation.fragment).data

@@ -230,10 +230,20 @@ describe('304 ETag & read-cache caller/permission/sessionEpoch isolation', () =>
       expect(cache.peek('work:goals')).toEqual({ kind: 'loading' })
 
       await cache.fetch('work:goals', async () => ok({ owner: 'acct-b-worker' }), { ttlMs: 60_000 })
-      // Permission revision bump forces miss on next fetch (does not return stale cached value)
+      // Transient same-epoch 503 outage (`unavailable`) preserves cached value for same session
+      authSession.value = { kind: 'unavailable', reason: 'HTTP 503' }
+      expect(cache.peek('work:goals')).toMatchObject({ kind: 'value', data: { owner: 'acct-b-worker' } })
+
+      // Returning from `unavailable` as a DIFFERENT account clears immediately
+      authSession.value = makeSignedInSession({ accountId: 'acct-c', role: 'worker' })
+      expect(cache.peek('work:goals')).toEqual({ kind: 'loading' })
+
+      await cache.fetch('work:goals', async () => ok({ owner: 'acct-c-worker' }), { ttlMs: 60_000 })
+      // Permission revision bump clears cached value reactively (peek() is immediately loading)
       bumpPermissionRevision()
-      const afterPerm = await cache.fetch('work:goals', async () => ok({ owner: 'acct-b-perm-v2' }), { ttlMs: 60_000 })
-      expect(afterPerm).toMatchObject({ kind: 'value', data: { owner: 'acct-b-perm-v2' } })
+      expect(cache.peek('work:goals')).toEqual({ kind: 'loading' })
+      const afterPerm = await cache.fetch('work:goals', async () => ok({ owner: 'acct-c-perm-v2' }), { ttlMs: 60_000 })
+      expect(afterPerm).toMatchObject({ kind: 'value', data: { owner: 'acct-c-perm-v2' } })
 
       // Workspace switch clears immediately
       registerWorkspaceTargets([

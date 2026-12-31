@@ -175,7 +175,9 @@ function ScheduleLedger({ scope, link, onNavigate }: {
   }, [loadSchedules, epoch, canReadMember, lateWrite])
   useEffect(() => {
     if (schedulesCurrent) {
-      mutationOutbox.reconcileDomain('schedule', 'not_applied')
+      mutationOutbox.reconcileDomain('schedule', 'not_applied', {
+        actionKinds: ['schedule_create', 'schedule_edit', 'schedule_cancel', 'schedule_prune'],
+      })
       markViewSynced()
     }
   }, [scheduleObs, schedulesCurrent])

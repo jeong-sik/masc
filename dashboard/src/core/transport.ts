@@ -8,6 +8,7 @@
  * - Typed wire envelope unwrappers matching live OCaml serializers (V2, `{ ok, data }`, flat).
  */
 
+import { signal, type ReadonlySignal } from '@preact/signals-react'
 import { parseUniqueJson } from '../lib/json-unique'
 import { OBSERVER_INSTANCE_HEADER } from '../lib/observer-protocol'
 import { ok, err, type Result } from '../lib/result'
@@ -167,7 +168,7 @@ function currentPageOrigin(): string {
 }
 
 let etagScopeGen = 0
-let permissionRevision = 0
+const permissionRevisionState = signal<number>(0)
 let lastObservedEpoch = sessionEpoch.peek()
 let lastObservedWorkspaceId = activeWorkspaceId.peek()
 let lastObservedBaseUrl = activeWorkspaceBaseUrl()
@@ -179,16 +180,22 @@ function resetEtagCaches(): void {
   etagCacheByFetch = new WeakMap()
 }
 
+/** Reactive client-side permission/role revision signal bound into 304 ETag,
+ *  ResourceCache, and MutationOutbox isolation scopes. */
+export const permissionRevision: ReadonlySignal<number> = permissionRevisionState
+
 /** Current client-side permission/role revision counter bound into 304 ETag keys. */
 export function currentPermissionRevision(): number {
-  return permissionRevision
+  return permissionRevisionState.peek()
 }
 
-/** Explicitly invalidates client 304 ETag entries on in-session permission/role revision updates. */
+/** Explicitly invalidates client 304 ETag entries, read caches, and outbox
+ *  state on in-session permission/role revision updates. */
 export function bumpPermissionRevision(): number {
-  permissionRevision += 1
+  const next = permissionRevisionState.peek() + 1
+  permissionRevisionState.value = next
   resetEtagCaches()
-  return permissionRevision
+  return next
 }
 
 function hasNoStoreDirective(headers: Headers): boolean {
@@ -583,7 +590,7 @@ async function executeRequest<T>(opts: Transfer<T>): Promise<Result<T, ApiError>
 
     const startScopeGen = syncOriginScope()
     const startAuthScope = authSessionScopeKey(authSession.peek())
-    const startPermRev = permissionRevision
+    const startPermRev = currentPermissionRevision()
     const baseHeaders = buildHeaders('GET', false, opts.headers)
     const resolvedUrl = resolveWorkspaceUrl(opts.path)
     const hdrSig = getBodyFormat + '\0' + headerSignature(baseHeaders)
@@ -650,7 +657,7 @@ async function executeRequest<T>(opts: Transfer<T>): Promise<Result<T, ApiError>
             })
           }
 
-          if (!isEpochCurrent(startEpoch) || syncOriginScope() !== startScopeGen || permissionRevision !== startPermRev) {
+          if (!isEpochCurrent(startEpoch) || syncOriginScope() !== startScopeGen || currentPermissionRevision() !== startPermRev) {
             return err({ kind: 'epoch_stale', status: null, code: 'epoch_stale', message: 'Dropped stale response after epoch change', retryable: false })
           }
 
@@ -674,7 +681,7 @@ async function executeRequest<T>(opts: Transfer<T>): Promise<Result<T, ApiError>
             } else if (
               currentMutationGen(fetchImpl) === flightGen
               && syncOriginScope() === startScopeGen
-              && permissionRevision === startPermRev
+              && currentPermissionRevision() === startPermRev
             ) {
               putEtagEntry(fetchImpl, etagKey, validCachedEtag)
             }
@@ -724,7 +731,7 @@ async function executeRequest<T>(opts: Transfer<T>): Promise<Result<T, ApiError>
             && etagEligible
             && currentMutationGen(fetchImpl) === flightGen
             && syncOriginScope() === startScopeGen
-            && permissionRevision === startPermRev
+            && currentPermissionRevision() === startPermRev
           ) {
             const responseEtag = response.headers.get('etag')
             if (

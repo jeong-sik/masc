@@ -70,14 +70,18 @@ interface Submission {
   readonly body: string
 }
 
-export function addScheduleNote(input: Submission) {
+export function addScheduleNote(
+  input: Submission,
+  options?: { readonly confirmRetry?: boolean },
+) {
   return runOutboxMutation<unknown>(
     {
       domain: 'schedule',
       actionKind: 'schedule_note_add',
-      targetId: input.schedule_id,
+      targetId: `${input.schedule_id}:${input.submission_id}`,
       expectedRevision: input.expected_schedule_instance_id,
       payload: input,
+      confirmRetry: options?.confirmRetry,
       classifyError: (error) => (refusedScheduleNote(error) ? 'rejected' : 'reconciling'),
     },
     () => apiMutate<unknown>('POST', '/api/v1/tools/' + noteTool, input),

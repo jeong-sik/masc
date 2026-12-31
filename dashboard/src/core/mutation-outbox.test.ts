@@ -17,7 +17,7 @@ import {
   type OutboxMutationDomain,
 } from './mutation-outbox'
 import { SERVER_BOOTING_CODE } from './server-boot'
-import type { ApiError } from './transport'
+import { bumpPermissionRevision, type ApiError } from './transport'
 import { resolveGateApproval } from '../api/dashboard-gate'
 import { pruneSchedules } from '../api/dashboard-schedule'
 import { err, ok, type Result } from '../lib/result'
@@ -440,6 +440,37 @@ describe('core/mutation-outbox', () => {
       async () => err(makeError({ kind: 'network' })),
     )
     expect(outbox.hasReconciling('board_pin')).toBe(true)
+    // Transient same-epoch 503 (`unavailable`) MUST preserve active reconciling locks
+    authSession.value = { kind: 'unavailable', reason: 'HTTP 503' }
+    expect(outbox.hasReconciling('board_pin')).toBe(true)
+    expect(outbox.isTargetReconciling('board_pin', 'p-1')).toBe(true)
+
+    // Returning from `unavailable` to a different account clears immediately
+    authSession.value = makeSignedInSession({ accountId: 'acct-c', role: 'worker', csrfToken: 'csrf-c' })
+    expect(outbox.entries.value).toHaveLength(0)
+
+    // Permission revision bump clears outbox reactively
+    await outbox.submit(
+      { domain: 'approval', actionKind: 'gate_resolve', targetId: 'gate-perm', payload: { decision: 'approve' } },
+      async () => err(makeError({ kind: 'network' })),
+    )
+    expect(outbox.hasReconciling('approval')).toBe(true)
+    bumpPermissionRevision()
+    expect(outbox.entries.value).toHaveLength(0)
+
+    // Action-kind-scoped reconcileDomain does NOT over-clear sibling sources sharing a domain
+    await outbox.submit(
+      { domain: 'approval', actionKind: 'gate_resolve', targetId: 'gate-only', payload: { decision: 'approve' } },
+      async () => err(makeError({ kind: 'network' })),
+    )
+    await outbox.submit(
+      { domain: 'approval', actionKind: 'ask_answer', targetId: 'ask-only', payload: { answers: [] } },
+      async () => err(makeError({ kind: 'network' })),
+    )
+    expect(outbox.reconcileDomain('approval', 'not_applied', { actionKinds: ['ask_answer'] })).toBe(1)
+    expect(outbox.isTargetReconciling('approval', 'ask-only')).toBe(false)
+    expect(outbox.isTargetReconciling('approval', 'gate-only')).toBe(true)
+
     selectWorkspace('ws-2')
     expect(outbox.entries.value).toHaveLength(0)
   })
@@ -555,7 +586,7 @@ describe('core/mutation-outbox', () => {
       body: 'memo',
     })
     expect(noteRes.ok).toBe(false)
-    expect(mutationOutbox.entryForTarget('schedule', 's-1')?.state.kind).toBe('rejected')
+    expect(mutationOutbox.entryForTarget('schedule', 's-1:sub-1')?.state.kind).toBe('rejected')
 
     await expect(pruneSchedules({ kind: 'selected', scheduleId: 's-2', instanceId: 'inst-2' })).rejects.toThrow()
     expect(mutationOutbox.isTargetReconciling('schedule', 's-2')).toBe(true)

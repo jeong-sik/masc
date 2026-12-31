@@ -1401,7 +1401,7 @@ function fetchSingleHitlSource(
             resourceCache.acceptFrame(INBOX_TOOL_APPROVALS_KEY, startEpoch, inboxToolWaits(approvalsRes.value))
             finishToolReads(startEpoch)
           }
-          mutationOutbox.reconcileDomain('approval', 'not_applied')
+          mutationOutbox.reconcileDomain('approval', 'not_applied', { actionKinds: ['tool_approval'] })
           setHitlSourceState('approvals', { kind: 'ok' })
         } else {
           if (checkingToolDecisions(startEpoch)) {
@@ -1424,7 +1424,7 @@ function fetchSingleHitlSource(
             prompt: promptSummary ?? 'Keeper awaiting operator answer',
             workspaceId,
           }))
-          mutationOutbox.reconcileDomain('approval', 'not_applied')
+          mutationOutbox.reconcileDomain('approval', 'not_applied', { actionKinds: ['ask_answer'] })
           setHitlSourceState('asks', { kind: 'ok' })
         } else {
           recordHitlReadFailure('asks', 'Keeper asks queue', asksRes.error, startEpoch, reqOpts.fetchImpl)
@@ -1438,7 +1438,7 @@ function fetchSingleHitlSource(
       if (read.kind === 'value' && !read.stale) {
         acceptHitlAnswer('addon_asks')
         clearHitlIncident('addon_asks')
-        mutationOutbox.reconcileDomain('approval', 'not_applied')
+        mutationOutbox.reconcileDomain('approval', 'not_applied', { actionKinds: ['addon_ask_answer'] })
         setHitlSourceState('addon_asks', { kind: 'ok' })
       } else if (read.kind === 'failed') {
         recordHitlReadFailure('addon_asks', 'Add-on asks queue', read.error, startEpoch, reqOpts.fetchImpl)
@@ -1464,7 +1464,9 @@ function fetchSingleHitlSource(
             return
           }
           clearHitlIncident('gate')
-          mutationOutbox.reconcileDomain('approval', 'not_applied')
+          mutationOutbox.reconcileDomain('approval', 'not_applied', {
+            actionKinds: ['gate_resolve', 'gate_retry', 'gate_rule_delete', 'gate_mode', 'gate_external_mode'],
+          })
           setHitlSourceState('gate', { kind: 'ok' })
           pendingGateApprovals.value = decoded.rows.map((row) => ({
             id: row.id,

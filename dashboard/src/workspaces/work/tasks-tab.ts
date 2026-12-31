@@ -510,7 +510,9 @@ export function TasksTab(props: TasksTabProps) {
   }, [props.readsOwnedByWorkspace, epoch])
   useEffect(() => {
     if (tasksCurrent && !partial) {
-      mutationOutbox.reconcileDomain('task', 'not_applied')
+      mutationOutbox.reconcileDomain('task', 'not_applied', {
+        actionKinds: ['task_create', 'task_claim', 'task_start', 'task_release', 'task_cancel', 'task_delete', 'task_link_goal'],
+      })
       markViewSynced()
     }
   }, [planningObs, executionObs, tasksCurrent, partial])
@@ -602,6 +604,7 @@ export function TasksTab(props: TasksTabProps) {
     void fetchTaskVerifications(selectedTaskKey, controller.signal).then((res) => {
       if (controller.signal.aborted || !isEpochCurrent(epoch)) return
       if (res.ok) {
+        mutationOutbox.reconcileDomain('task', 'not_applied', { actionKinds: ['verification_verdict'] })
         setTaskVerificationRead({ ...scope, kind: 'ready', report: res.value })
       } else if (
         res.error.kind !== 'aborted'

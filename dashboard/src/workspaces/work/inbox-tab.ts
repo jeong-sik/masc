@@ -946,12 +946,22 @@ export function InboxTab(props: WorkspaceViewProps) {
       if (result.kind === 'failed' && result.error.status === 401) rejected.set(source, epoch)
       if (result.kind === 'value') {
         rejected.delete(source)
-        if (source === 'channel_gate' || source === 'tool_approval' || source === 'keeper_ask' || source === 'addon_ask') {
-          mutationOutbox.reconcileDomain('approval', 'not_applied')
+        if (source === 'channel_gate') {
+          mutationOutbox.reconcileDomain('approval', 'not_applied', {
+            actionKinds: ['gate_resolve', 'gate_retry', 'gate_rule_delete', 'gate_mode', 'gate_external_mode'],
+          })
+        } else if (source === 'tool_approval') {
+          mutationOutbox.reconcileDomain('approval', 'not_applied', { actionKinds: ['tool_approval'] })
+        } else if (source === 'keeper_ask') {
+          mutationOutbox.reconcileDomain('approval', 'not_applied', { actionKinds: ['ask_answer'] })
+        } else if (source === 'addon_ask') {
+          mutationOutbox.reconcileDomain('approval', 'not_applied', { actionKinds: ['addon_ask_answer'] })
         } else if (source === 'goal_confirmation') {
-          mutationOutbox.reconcileDomain('goal', 'not_applied')
+          mutationOutbox.reconcileDomain('goal', 'not_applied', { actionKinds: ['goal_confirm'] })
         } else if (source === 'schedule_failure') {
-          mutationOutbox.reconcileDomain('schedule', 'not_applied')
+          mutationOutbox.reconcileDomain('schedule', 'not_applied', {
+            actionKinds: ['schedule_create', 'schedule_edit', 'schedule_cancel', 'schedule_prune'],
+          })
         }
       }
       return result

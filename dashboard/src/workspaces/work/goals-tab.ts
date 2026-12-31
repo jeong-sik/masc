@@ -527,6 +527,10 @@ export function GoalsTab(props: GoalsTabProps) {
         if (current?.kind === 'value' && !current.stale && !current.refreshError) {
           mutationOutbox.reconcileDomain('goal', 'not_applied')
         }
+        const currentVerif = resourceCache.peek(verificationListKey)
+        if (currentVerif?.kind === 'value' && !currentVerif.stale && !currentVerif.refreshError) {
+          mutationOutbox.reconcileDomain('task', 'not_applied', { actionKinds: ['verification_verdict'] })
+        }
       }
       return result
     })

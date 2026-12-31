@@ -133,7 +133,7 @@ export function ScheduleNotesPanel({ epoch, scheduleId, instance, current, canWr
         ? outstanding.peek().map(entry => entry === retry ? send : entry)
         : [...outstanding.peek(), send]
       const input = { ...target, body, submission_id: send.id }
-      const result = await addScheduleNote(input)
+      const result = await addScheduleNote(input, { confirmRetry: retry !== undefined })
       let outcome: SaveNotice
       if (!result.ok) {
         // A refusal on a retry says nothing about the first write.

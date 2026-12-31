@@ -33,7 +33,7 @@ import {
   type AuthSession,
 } from './auth'
 import { SERVER_BOOTING_CODE } from './server-boot'
-import type { ApiError } from './transport'
+import { currentPermissionRevision, permissionRevision, type ApiError } from './transport'
 
 export type OutboxMutationDomain =
   | 'approval'
@@ -189,23 +189,24 @@ function activeWorkspaceBaseUrl(): string {
   return workspaceTargets.peek().find((t) => t.id === activeId)?.baseUrl?.trim() ?? ''
 }
 
-/** Derives a strict isolation key for the active caller, role, and workspace. */
+/** Derives a strict isolation key for the active caller, role, permission revision, and workspace. */
 export function currentOutboxAccountKey(
   session: AuthSession = authSession.peek(),
   workspaceId: string = activeWorkspaceId.peek(),
 ): string {
   const baseUrl = activeWorkspaceBaseUrl()
+  const permRev = currentPermissionRevision()
   switch (session.kind) {
     case 'signed_in':
-      return `signed_in:${session.accountId}:${session.role}:${session.workspaceId}:${session.reportedWorkspaceId ?? ''}:${session.contentAccess ?? ''}:${baseUrl}`
+      return `signed_in:${session.accountId}:${session.role}:${session.workspaceId}:${session.reportedWorkspaceId ?? ''}:${session.contentAccess ?? ''}:${baseUrl}:p=${permRev}`
     case 'account_changed':
-      return `account_changed:${session.previousAccountId ?? ''}:${session.nextAccountId}:${workspaceId}:${baseUrl}`
+      return `account_changed:${session.previousAccountId ?? ''}:${session.nextAccountId}:${workspaceId}:${baseUrl}:p=${permRev}`
     case 'access_denied':
-      return `access_denied:${session.lastAccountId}:${workspaceId}:${baseUrl}`
+      return `access_denied:${session.lastAccountId}:${workspaceId}:${baseUrl}:p=${permRev}`
     case 'probing':
     case 'signed_out':
     case 'unavailable':
-      return `${session.kind}:${workspaceId}:${baseUrl}`
+      return `${session.kind}:${workspaceId}:${baseUrl}:p=${permRev}`
   }
 }
 
@@ -280,7 +281,8 @@ export class MutationOutbox {
   private readonly unsubs: Array<() => void> = []
   private scopeGen = 0
   private lastEpoch = sessionEpoch.peek()
-  private lastAccountKey = currentOutboxAccountKey()
+  private lastCommittedSession: AuthSession = authSession.peek()
+  private lastAccountKey = currentOutboxAccountKey(this.lastCommittedSession)
 
   readonly entries: ReadonlySignal<readonly OutboxEntry[]>
   readonly reconcilingEntries: ReadonlySignal<readonly OutboxEntry[]>
@@ -306,7 +308,8 @@ export class MutationOutbox {
         }
         if (epoch !== this.lastEpoch) {
           this.lastEpoch = epoch
-          this.lastAccountKey = currentOutboxAccountKey()
+          this.lastCommittedSession = authSession.peek()
+          this.lastAccountKey = currentOutboxAccountKey(this.lastCommittedSession)
           this.resetScope()
         }
       }),
@@ -315,12 +318,25 @@ export class MutationOutbox {
     let authInit = false
     this.unsubs.push(
       authSession.subscribe((session) => {
-        const nextAccountKey = currentOutboxAccountKey(session)
         if (!authInit) {
           authInit = true
-          this.lastAccountKey = nextAccountKey
+          this.lastCommittedSession = session
+          this.lastAccountKey = currentOutboxAccountKey(session)
           return
         }
+        // Preserve active reconciling/in-flight guards across transient
+        // same-epoch 503 probes (`signed_in -> unavailable`). Any subsequent
+        // caller/role/workspace change, sign-out, access denial, or epoch bump
+        // drops all prior entries immediately.
+        if (
+          session.kind === 'unavailable'
+          && sessionEpoch.peek() === this.lastEpoch
+          && this.lastCommittedSession.kind === 'signed_in'
+        ) {
+          return
+        }
+        this.lastCommittedSession = session
+        const nextAccountKey = currentOutboxAccountKey(session)
         if (nextAccountKey !== this.lastAccountKey || session.kind === 'probing') {
           this.lastAccountKey = nextAccountKey
           this.resetScope()
@@ -331,12 +347,12 @@ export class MutationOutbox {
     let workspaceInit = false
     this.unsubs.push(
       activeWorkspaceId.subscribe(() => {
-        const nextAccountKey = currentOutboxAccountKey()
         if (!workspaceInit) {
           workspaceInit = true
-          this.lastAccountKey = nextAccountKey
+          this.lastAccountKey = this.effectiveAccountKey()
           return
         }
+        const nextAccountKey = this.effectiveAccountKey()
         if (nextAccountKey !== this.lastAccountKey) {
           this.lastAccountKey = nextAccountKey
           this.resetScope()
@@ -347,18 +363,46 @@ export class MutationOutbox {
     let targetsInit = false
     this.unsubs.push(
       workspaceTargets.subscribe(() => {
-        const nextAccountKey = currentOutboxAccountKey()
         if (!targetsInit) {
           targetsInit = true
-          this.lastAccountKey = nextAccountKey
+          this.lastAccountKey = this.effectiveAccountKey()
           return
         }
+        const nextAccountKey = this.effectiveAccountKey()
         if (nextAccountKey !== this.lastAccountKey) {
           this.lastAccountKey = nextAccountKey
           this.resetScope()
         }
       }),
     )
+
+    let permInit = false
+    this.unsubs.push(
+      permissionRevision.subscribe(() => {
+        if (!permInit) {
+          permInit = true
+          this.lastAccountKey = this.effectiveAccountKey()
+          return
+        }
+        this.lastAccountKey = this.effectiveAccountKey()
+        this.resetScope()
+      }),
+    )
+  }
+
+  private effectiveSession(session: AuthSession = authSession.peek()): AuthSession {
+    if (
+      session.kind === 'unavailable'
+      && sessionEpoch.peek() === this.lastEpoch
+      && this.lastCommittedSession.kind === 'signed_in'
+    ) {
+      return this.lastCommittedSession
+    }
+    return session
+  }
+
+  private effectiveAccountKey(): string {
+    return currentOutboxAccountKey(this.effectiveSession())
   }
 
   private resetScope(): void {
@@ -372,7 +416,14 @@ export class MutationOutbox {
 
   private syncScope(): { readonly epoch: number; readonly accountKey: string; readonly scopeGen: number } {
     const epoch = currentSessionEpoch()
-    const accountKey = currentOutboxAccountKey()
+    const rawSession = authSession.peek()
+    if (
+      epoch !== this.lastEpoch
+      || !(rawSession.kind === 'unavailable' && this.lastCommittedSession.kind === 'signed_in')
+    ) {
+      this.lastCommittedSession = rawSession
+    }
+    const accountKey = currentOutboxAccountKey(this.lastCommittedSession)
     if (epoch !== this.lastEpoch || accountKey !== this.lastAccountKey) {
       this.lastEpoch = epoch
       this.lastAccountKey = accountKey
@@ -385,7 +436,7 @@ export class MutationOutbox {
     return (
       this.scopeGen === scopeGen
       && isEpochCurrent(epoch)
-      && currentOutboxAccountKey() === accountKey
+      && this.effectiveAccountKey() === accountKey
     )
   }
 
@@ -756,17 +807,21 @@ export class MutationOutbox {
     return count
   }
 
-  /** Resolves all `reconciling` entries for a domain after an authoritative list refresh. */
+  /** Resolves matching `reconciling` entries for a domain after an authoritative list refresh.
+   *  Pass `actionKinds` to avoid clearing unrelated sources that share a domain. */
   reconcileDomain(
     domain: OutboxMutationDomain,
     resolution: OutboxReconcileResolution,
+    options?: { readonly actionKinds?: readonly string[] },
   ): number {
     this.syncScope()
     const ts = this.now()
+    const allowedKinds = options?.actionKinds ? new Set(options.actionKinds) : null
     let count = 0
     batch(() => {
       for (const [key, entry] of [...this.entriesByFingerprint]) {
         if (entry.domain !== domain || entry.state.kind !== 'reconciling') continue
+        if (allowedKinds !== null && !allowedKinds.has(entry.actionKind)) continue
         count += 1
         if (resolution === 'confirmed') {
           this.entriesByFingerprint.set(key, {

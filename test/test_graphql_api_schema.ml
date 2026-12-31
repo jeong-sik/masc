@@ -156,6 +156,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("wikiPage", "{ wikiPage(slug: \"ops\") { slug } }")
     ; ("wikiPages", "{ wikiPages(slugs: []) { id } }")
     ; ("wikiSearch", "{ wikiSearch(query: \"ops\") { query } }")
+    ; ("globalSearch", "{ globalSearch(query: \"ops\") { query } }")
     ; ("worldMemory", "{ worldMemory { state } }")
     ; ("worldConstitution", "{ worldConstitution { current } }")
     ; ("dashboardGate", "{ dashboardGate { generatedAt } }")
@@ -312,6 +313,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; "wikiPage"
     ; "wikiPages"
     ; "wikiSearch"
+    ; "globalSearch"
     ; "worldMemory"
     ; "keeperAsks"
     ; "scheduledAutomation"

@@ -297,7 +297,10 @@ type bounded_read_error =
   | Read_failed of string
   | Read_too_large of string
 
-let run_git_within ?(env = []) ~timeout_sec ~cwd args =
+let bounded_read_error_detail = function
+  | Read_timed_out detail | Read_failed detail | Read_too_large detail -> detail
+
+let run_git_raw_within ?(env = []) ~timeout_sec ~cwd args =
   let status, stdout, stderr =
     Process_eio.run_argv_with_status_split_captured_stdout
       ~env:(git_env (env @ read_only_git_env))
@@ -307,12 +310,15 @@ let run_git_within ?(env = []) ~timeout_sec ~cwd args =
   match Process_eio.exit_reason_of_status status with
   | Process_eio.Completed 0 ->
     (match whole_stdout args stdout with
-     | Stdlib.Ok output -> Stdlib.Ok (split_lines output)
+     | Stdlib.Ok output -> Stdlib.Ok output
      | Stdlib.Error detail -> Stdlib.Error (Read_too_large detail))
   | Process_eio.Timed_out ->
     Stdlib.Error (Read_timed_out (git_failure_detail args status ~stderr))
   | Process_eio.Completed _ | Process_eio.Signaled _ | Process_eio.Stopped _ ->
     Stdlib.Error (Read_failed (git_failure_detail args status ~stderr))
+
+let run_git_within ?(env = []) ~timeout_sec ~cwd args =
+  Result.map split_lines (run_git_raw_within ~env ~timeout_sec ~cwd args)
 
 let origin_branch_refs = "refs/remotes/origin/"
 
@@ -1085,20 +1091,24 @@ let worktrees_at ?(timeout_sec = inspection_timeout_sec) ~local_path ~max_entrie
   | Stdlib.Error msg -> Stdlib.Error msg
   | Stdlib.Ok output -> worktree_list_of_porcelain ~max_entries output
 
-let file_paths_at ?(timeout_sec = inspection_timeout_sec) ~local_path () =
+let file_paths_at_bounded ?(timeout_sec = inspection_timeout_sec) ~local_path () =
   match
-    run_git_raw ~cwd:local_path ~env:read_only_git_env ~timeout_sec
+    run_git_raw_within ~timeout_sec ~cwd:local_path
       [ "--no-optional-locks"; "ls-files"; "--cached"; "--others"
       ; "--exclude-standard"; "--full-name"; "-z"; "--"
       ]
   with
-  | Stdlib.Error detail -> Stdlib.Error detail
+  | Stdlib.Error _ as err -> err
   | Stdlib.Ok "" -> Stdlib.Ok []
   | Stdlib.Ok output ->
       (match List.rev (String.split_on_char '\000' output) with
        | "" :: records when not (List.exists (String.equal "") records) ->
            Stdlib.Ok (List.sort_uniq String.compare records)
-       | _ -> Stdlib.Error "git ls-files returned malformed NUL-delimited paths")
+       | _ -> Stdlib.Error (Read_failed "git ls-files returned malformed NUL-delimited paths"))
+
+let file_paths_at ?(timeout_sec = inspection_timeout_sec) ~local_path () =
+  file_paths_at_bounded ~timeout_sec ~local_path ()
+  |> Result.map_error bounded_read_error_detail
 
 let status_snapshot_at ?timeout_sec ~local_path () =
   match
@@ -1190,14 +1200,19 @@ let grep_scope_args = function
   | Tracked -> []
   | Untracked_not_ignored -> [ "--untracked"; "--exclude-standard" ]
 
-let grep_in_scope ~timeout_sec ~local_path ~pathspec ~pattern ~ignore_case ~max_matches scope =
+let rec grep_and_pattern_args = function
+  | [] -> []
+  | [ pattern ] -> [ "-e"; pattern ]
+  | pattern :: rest -> "-e" :: pattern :: "--and" :: grep_and_pattern_args rest
+
+let grep_in_scope ~timeout_sec ~local_path ~pathspec ~patterns ~ignore_case ~max_matches scope =
   let args =
     [ "--no-optional-locks"; "--literal-pathspecs"; "grep"; "-n"; "-I"; "-z"
     ; "-F"; "--no-color" ]
     @ grep_scope_args scope
     @ [ "-m"; string_of_int grep_max_matches_per_file ]
     @ (if ignore_case then [ "-i" ] else [])
-    @ [ "-e"; pattern ]
+    @ grep_and_pattern_args patterns
     @ (if String.equal pathspec "" then [] else [ "--"; pathspec ])
   in
   let status, stdout, stderr =
@@ -1206,18 +1221,22 @@ let grep_in_scope ~timeout_sec ~local_path ~pathspec ~pattern ~ignore_case ~max_
       ~timeout_sec
       (git_argv ~cwd:local_path args)
   in
-  match status with
-  | Unix.WEXITED 0 ->
+  match Process_eio.exit_reason_of_status status with
+  | Process_eio.Completed 0 ->
       (match stdout with
        | Process_eio.Untruncated_stdout output ->
-           grep_result_of_z_output ~max_matches output
+           (match grep_result_of_z_output ~max_matches output with
+            | Stdlib.Ok res -> Stdlib.Ok res
+            | Stdlib.Error detail -> Stdlib.Error (Read_failed detail))
        | Process_eio.Truncated_stdout _ ->
-           Stdlib.Error "git grep output exceeded the process capture limit")
-  | Unix.WEXITED 1 when String.equal (String.trim stderr) "" ->
+           Stdlib.Error (Read_too_large "git grep output exceeded the process capture limit"))
+  | Process_eio.Completed 1 when String.equal (String.trim stderr) "" ->
       (* git grep exits 1 when nothing matched; that is an answer. *)
       Stdlib.Ok { gr_matches = []; gr_truncated = false }
-  | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
-      Stdlib.Error (git_failure_detail args status ~stderr)
+  | Process_eio.Timed_out ->
+      Stdlib.Error (Read_timed_out (git_failure_detail args status ~stderr))
+  | Process_eio.Completed _ | Process_eio.Signaled _ | Process_eio.Stopped _ ->
+      Stdlib.Error (Read_failed (git_failure_detail args status ~stderr))
 
 (* A tracked, non-ignored file is in both runs with the same rows; one copy of
    each path and line is kept. *)
@@ -1233,6 +1252,61 @@ let join_grep_results ~max_matches (tracked : grep_result) (untracked : grep_res
       tracked.gr_truncated || untracked.gr_truncated || List.length joined > max_matches
   }
 
+let grep_all_at_bounded
+    ?(timeout_sec = inspection_timeout_sec)
+    ~local_path
+    ~pathspec
+    ~patterns
+    ~ignore_case
+    ~max_matches
+    ()
+  =
+  if patterns = [] || List.exists (String.equal "") patterns then
+    Stdlib.Error (Read_failed "git grep needs non-empty patterns")
+  else
+    let started_at = Mtime_clock.now () in
+    let remaining_sec () =
+      let elapsed =
+        Mtime.Span.to_float_ns (Mtime.span started_at (Mtime_clock.now ())) /. 1e9
+      in
+      timeout_sec -. elapsed
+    in
+    let first_timeout = remaining_sec () in
+    if Float.compare first_timeout 0.0 <= 0 then
+      Stdlib.Error (Read_timed_out "git grep time budget exhausted before scanning tracked files")
+    else
+      match
+        grep_in_scope ~timeout_sec:first_timeout ~local_path ~pathspec ~patterns
+          ~ignore_case ~max_matches Tracked
+      with
+      | Stdlib.Error _ as failure -> failure
+      | Stdlib.Ok tracked ->
+          let second_timeout = remaining_sec () in
+          if Float.compare second_timeout 0.0 <= 0 then
+            Stdlib.Error (Read_timed_out "git grep time budget exhausted before scanning untracked files")
+          else
+            (match
+               grep_in_scope ~timeout_sec:second_timeout ~local_path ~pathspec ~patterns
+                 ~ignore_case ~max_matches Untracked_not_ignored
+             with
+             | Stdlib.Error _ as failure -> failure
+             | Stdlib.Ok untracked ->
+                 Stdlib.Ok (join_grep_results ~max_matches tracked untracked))
+
+let grep_at_bounded
+    ?(timeout_sec = inspection_timeout_sec)
+    ~local_path
+    ~pathspec
+    ~pattern
+    ~ignore_case
+    ~max_matches
+    ()
+  =
+  if String.equal pattern "" then Stdlib.Error (Read_failed "git grep needs a non-empty pattern")
+  else
+    grep_all_at_bounded ~timeout_sec ~local_path ~pathspec ~patterns:[ pattern ]
+      ~ignore_case ~max_matches ()
+
 let grep_at
     ?(timeout_sec = inspection_timeout_sec)
     ~local_path
@@ -1242,12 +1316,5 @@ let grep_at
     ~max_matches
     ()
   =
-  if String.equal pattern "" then Stdlib.Error "git grep needs a non-empty pattern"
-  else
-    let search = grep_in_scope ~timeout_sec ~local_path ~pathspec ~pattern ~ignore_case ~max_matches in
-    match search Tracked with
-    | Stdlib.Error _ as failure -> failure
-    | Stdlib.Ok tracked ->
-        (match search Untracked_not_ignored with
-         | Stdlib.Error _ as failure -> failure
-         | Stdlib.Ok untracked -> Stdlib.Ok (join_grep_results ~max_matches tracked untracked))
+  grep_at_bounded ~timeout_sec ~local_path ~pathspec ~pattern ~ignore_case ~max_matches ()
+  |> Result.map_error bounded_read_error_detail

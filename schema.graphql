@@ -1738,6 +1738,198 @@ type GenerateLaneCoverSuccess {
   runtimeId: String!
 }
 
+type GlobalSearchBoardCommentHit {
+  nodeId: ID!
+  commentId: String!
+  postId: String!
+  postTitle: String!
+  offset: Int!
+  author: String!
+  snippet: String!
+  createdAt: String!
+}
+
+type GlobalSearchBoardPostHit {
+  nodeId: ID!
+  postId: String!
+  title: String!
+  snippet: String!
+  author: String!
+  hearth: String
+  visibility: GlobalSearchBoardVisibility!
+  replyCount: Int!
+  updatedAt: String!
+}
+
+enum GlobalSearchBoardVisibility {
+  PUBLIC
+  UNLISTED
+  INTERNAL
+  DIRECT
+}
+
+type GlobalSearchBucket {
+  scope: GlobalSearchScope!
+  status: GlobalSearchBucketStatus!
+  hitCount: Int!
+  truncated: Boolean!
+  searchedRootCount: Int!
+  unsearchedSandboxCount: Int!
+  hits: [GlobalSearchHit!]!
+}
+
+enum GlobalSearchBucketStatus {
+  OK
+  TRUNCATED
+  UNSEARCHED
+  UNAUTHORIZED
+  DEGRADED
+}
+
+type GlobalSearchDegradedBucket {
+  scope: GlobalSearchScope!
+  reason: GlobalSearchDegradedReason!
+  message: String!
+}
+
+enum GlobalSearchDegradedReason {
+  UNAUTHORIZED
+  TRUNCATED
+  FILE_CAP_REACHED
+  BYTE_CAP_REACHED
+  FILE_TRUNCATED
+  TIMEOUT
+  STORE_UNAVAILABLE
+  PARTIAL_CHECKOUT_READ
+  SANDBOX_UNSEARCHED
+}
+
+type GlobalSearchFileHit {
+  repositoryId: String!
+  repositoryName: String!
+  path: String!
+  matchedLine: Int
+  snippet: String!
+  matchKind: GlobalSearchFileMatchKind!
+}
+
+enum GlobalSearchFileMatchKind {
+  PATH
+  CONTENT
+}
+
+type GlobalSearchGoalHit {
+  nodeId: ID!
+  goalId: String!
+  title: String!
+  snippet: String!
+  phase: GlobalSearchGoalPhase!
+  priority: Int!
+  updatedAt: String!
+}
+
+enum GlobalSearchGoalPhase {
+  EXECUTING
+  VERIFYING
+  AWAITING_CONFIRMATION
+  COMPLETED
+  DROPPED
+  PAUSED
+  BLOCKED
+}
+
+union GlobalSearchHit = GlobalSearchBoardCommentHit | GlobalSearchBoardPostHit | GlobalSearchFileHit | GlobalSearchGoalHit | GlobalSearchMemoHit | GlobalSearchTaskHit | GlobalSearchWikiHit
+
+type GlobalSearchMemoHit {
+  repositoryId: String!
+  repositoryName: String!
+  path: String!
+  memoLine: Int!
+  author: String!
+  kind: GlobalSearchMemoKind!
+  text: String!
+}
+
+enum GlobalSearchMemoKind {
+  COMMENT
+  DECISION
+  QUESTION
+  BOOKMARK
+}
+
+type GlobalSearchResult {
+  query: String!
+  limitPerBucket: Int!
+  scopes: [GlobalSearchScope!]!
+  totalHitCount: Int!
+  buckets: [GlobalSearchBucket!]!
+  degradedBuckets: [GlobalSearchDegradedBucket!]!
+  unsearchedSandboxes: [GlobalSearchUnsearchedSandbox!]!
+}
+
+enum GlobalSearchSandboxBackend {
+  DOCKER
+  MICRO_VM
+  REMOTE_SSH
+  UNKNOWN
+}
+
+enum GlobalSearchSandboxSkipReason {
+  HOST_ONLY_MODE
+  STOPPED_VM_NOT_BOOTED
+  ENDPOINT_OWNED_TREE
+  PROFILE_UNREADABLE
+}
+
+enum GlobalSearchScope {
+  BOARD_POSTS
+  BOARD_COMMENTS
+  WIKI
+  TASKS
+  GOALS
+  FILES
+  MEMOS
+}
+
+type GlobalSearchTaskHit {
+  nodeId: ID!
+  taskId: String!
+  title: String!
+  snippet: String!
+  status: GlobalSearchTaskStatus!
+  priority: Int!
+  assignee: String
+  updatedAt: String!
+}
+
+enum GlobalSearchTaskStatus {
+  TODO
+  CLAIMED
+  IN_PROGRESS
+  AWAITING_VERIFICATION
+  DONE
+  CANCELLED
+}
+
+type GlobalSearchUnsearchedSandbox {
+  keeper: String!
+  backend: GlobalSearchSandboxBackend!
+  reason: GlobalSearchSandboxSkipReason!
+  message: String!
+}
+
+type GlobalSearchWikiHit {
+  nodeId: ID!
+  slug: String!
+  title: String!
+  summary: String!
+  snippet: String!
+  snippetLine: Int
+  score: Float!
+  updated: String!
+  tags: [String!]!
+}
+
 type Goal implements Node {
   id: ID!
   goalId: String!
@@ -7059,6 +7251,7 @@ type Query {
   keeperTurnCollaboration(keeperName: String!, turnRef: String!): KeeperTurnCollaboration
   webPushKey: String!
   webPushSubscriptions: [WebPushSubscription!]!
+  globalSearch(limitPerBucket: Int, query: String!, scopes: [GlobalSearchScope!]): GlobalSearchResult!
 }
 
 input ReopenBoardPostInput {

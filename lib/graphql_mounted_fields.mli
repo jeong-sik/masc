@@ -53,6 +53,9 @@ val web_push_mutation_fields :
 val web_push_query_fields :
   (Graphql_request_context.ctx, unit) Gql_field_error.Schema.field list
 
+val global_search_query_fields :
+  (Graphql_request_context.ctx, unit) Gql_field_error.Schema.field list
+
 val board_bundle : Graphql_request_context.ctx Graphql_board.bundle
 
 val board_mutation_fields :

@@ -215,55 +215,16 @@ let respond_work_with_source ~source ?(extra_headers = []) req reqd work =
 
 (* --- Safe path --- *)
 
-(* Confidentiality SSOT (task-1734). A single path component is
-   confidential when serving or listing it leaks secrets (.env,
-   credentials, .ssh) or the agent's internal state (.git config URLs,
-   .masc*/ stores). Both guards read this one list so they cannot drift:
-   the file read routes reject any request whose path contains a
-   confidential component (see [resolve_workspace_file]) and the tree
-   listing hides the same components (see [tree_entry_shown]). Anything blocked
-   from reads is therefore also hidden from the tree.
-
-   The [.masc] prefix rule below covers the runtime root, including the
-   connector bindings, binding audit and cursors under [.masc/connectors/],
-   and siblings such as the owner lease directory [.masc-owner]. *)
-type confidential_rule =
-  | Name_equals of string
-  | Name_prefix of string
-  | Name_contains of string
-
-let confidential_rules =
-  [ Name_equals ".git"
-  ; Name_prefix Common.masc_dirname (* ".masc" — SSOT #9571; also .masc-owner *)
-  ; Name_prefix ".env"
-  ; Name_equals ".ssh"
-    (* [Name_contains] over-blocks names such as [credentials_guide.md];
-       for a secret denylist over-blocking is the safe direction, since a
-       false negative would serve a real credentials file. *)
-  ; Name_contains "credentials"
-  ]
-
-(* Case-insensitive matching: a case-insensitive filesystem (APFS,
-   default macOS) resolves [.ENV] to [.env], so a case-sensitive denylist
-   would be bypassable by varying case. On a case-sensitive filesystem
-   this over-blocks a distinctly-cased non-secret, which is the safe
-   direction for a secret denylist. Rule literals are already lowercase. *)
-let component_is_confidential component =
-  List.exists
-    (fun rule ->
-      match rule with
-      | Name_equals s -> String.equal (String.lowercase_ascii component) s
-      | Name_prefix s -> String_util.starts_with_ci ~prefix:s component
-      | Name_contains s -> String_util.contains_substring_ci component s)
-    confidential_rules
+(* Confidentiality SSOT lives in {!Workspace_confidential_path} (task-1734),
+   shared by the workspace file/tree routes and {!Global_search} so reads,
+   tree listings, and search cannot drift. *)
+let component_is_confidential = Workspace_confidential_path.component_is_confidential
 
 (* Directories excluded from the tree only to reduce noise. These are
    NOT confidential — reads under them are allowed. Confidential entries
    are hidden separately via [component_is_confidential] so the read
    guard and the tree stay in sync from the single SSOT above. *)
-let tree_noise_dirs =
-  [ "node_modules"; "_build"; ".obsidian"; "__pycache__";
-    ".worktrees"; ".cache"; ".tmp"; "dist"; "build" ]
+let tree_noise_dirs = Workspace_confidential_path.tree_noise_dirs
 
 let default_tree_node_limit = 750
 let max_tree_node_limit = 2000

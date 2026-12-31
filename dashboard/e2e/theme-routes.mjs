@@ -6,6 +6,7 @@ import { PICTURE_THEMES } from '../src/lib/appearance-names.ts'
 import { entityPath, patchbayPath, ROUTE } from '../src/routes/paths.ts'
 import { ROUTE_MANIFEST } from '../src/routes/router.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
+import { laneAddonDeclarationRelayData, laneAddonDeclarationSourcePath } from '../src/test-support/lane-addons-graphql.ts'
 import { boardSearch, missingPortraits, reviewedSubmission, searchTerm } from './theme-fixtures.mjs'
 import { waitForColours } from './theme-inspection.mjs'
 import { checkDefaultCard } from './theme-chooser.mjs'
@@ -507,13 +508,14 @@ export async function checkWebhookConditions({ page, size, capture, visit }) {
       ...source, package_id: 'webhook', operator_authority: true, forbids_binding_sources: true,
       forbids_binding_records: true, available_outputs: ['paid'], available_actions: [], bindings: [binding],
     }] } }))
-  await page.route(url => url.pathname === '/api/v1/lane-addons/declaration', route => {
-    assert.equal(route.request().method(), 'GET')
-    return route.fulfill({ json: {
+  await page.route(url => url.pathname === '/graphql', route => {
+    const request = route.request()
+    if (laneAddonDeclarationSourcePath(request.url(), { body: request.postData() }) !== source.source_path) return route.fallback()
+    return route.fulfill({ json: laneAddonDeclarationRelayData({
       ...source, source_text: 'id = "orders"\npackage = "webhook"\n',
       validation: { valid: true, messages: [] }, binding: {},
       webhook_ports: [{ id: binding.id, direction: binding.direction, port: binding.port }],
-    } })
+    }) })
   })
   await visit(patchbayPath(), '[data-testid=patchbay-rack-root] .pb-chassis[data-loading=false]')
   await page.getByTestId('pb-webhooks-btn').click(wait)

@@ -4,7 +4,7 @@ import { skillCatalog } from './theme-skill-editor.mjs'
 import { constitutionFixture } from './theme-constitution.mjs'
 import { readJournal, workshopConnections, workshopRack } from './theme-workshop.mjs'
 import { browserScheduleRack } from '../fixtures/browser-schedules/requests.ts'
-import { laneAddonsRelayData } from '../src/test-support/lane-addons-graphql.ts'
+import { laneAddonDeclarationRelayData, laneAddonsRelayData } from '../src/test-support/lane-addons-graphql.ts'
 import { gqlCandleLedgerReady } from '../src/test-support/candle-graphql.ts'
 import { gqlDashboardGateData } from '../src/test-support/gate-graphql.ts'
 import { logsReadData } from '../src/test-support/logs-read-graphql.ts'
@@ -57,6 +57,16 @@ export function routeQuery(request) {
   const data = fields => Response.json({ data: fields })
   switch (op) {
     case 'LaneAddonsRelayQuery': return Response.json(laneAddonsRelayData(installations()))
+    case 'LaneAddonDeclarationRelayQuery': {
+      const row = installations().configuration.declarations.find(d => d.source_path === vars.sourcePath)
+      if (!row) return null
+      return Response.json(laneAddonDeclarationRelayData({
+        file_name: row.id + '.toml', source_path: row.source_path, installation_id: row.id,
+        source_text: 'id = "' + row.id + '"\npackage = "' + (row.package.service === 'browser' ? 'browser-ego' : 'lab') + '"\n',
+        source_revision: row.source_revision, validation: { valid: true, messages: [] }, enabled: row.enabled,
+        run_id: row.run_id, binding: row.binding, webhook_ports: [],
+      }))
+    }
     case 'GoalsTabGoalsQuery':
       return data({ goals: { __typename: 'GoalsSnapshot', goals: [] } })
     case 'GoalsTabReadsVerificationRequestsQuery':
@@ -203,18 +213,6 @@ export function routeResponse(url, init, instance) {
         keeper: 'dawn', next_before_seq: null,
         receipts: [{ seq: 7, item: 'crown', amount_milli: '2450', at: '2026-12-20T21:00:00Z' }],
       })
-    case '/api/v1/lane-addons/declaration': {
-      const path = url.searchParams.get('source_path')
-      const row = installations().configuration.declarations.find(d => d.source_path === path)
-      if (!row) return null
-      return Response.json({
-        file_name: row.id + '.toml', source_path: row.source_path, installation_id: row.id,
-        source_text: 'id = "' + row.id + '"\npackage = "' + (row.package.service === 'browser' ? 'browser-ego' : 'lab') + '"\n',
-        source_revision: row.source_revision, desired_revision: row.desired_revision,
-        validation: { valid: true, messages: [] }, enabled: row.enabled,
-        run_id: row.run_id, binding: row.binding, webhook_ports: [],
-      })
-    }
     case '/api/v1/lane-addons/impact': {
       const id = url.searchParams.get('installation_id')
       const row = installations().configuration.declarations.find(d => d.id === id)

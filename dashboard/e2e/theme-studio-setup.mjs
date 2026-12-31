@@ -5,7 +5,7 @@ import { storedLane } from '../src/test-support/lane-schedule.ts'
 import { isUuid } from '../src/lib/uuid.ts'
 import { ROUTE } from '../src/routes/paths.ts'
 import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
-import { laneAddonsRelayData } from '../src/test-support/lane-addons-graphql.ts'
+import { laneAddonDeclarationRelayData, laneAddonsRelayData } from '../src/test-support/lane-addons-graphql.ts'
 import { gqlScheduleRequestFromRest, gqlScheduledAutomationPageData } from '../src/test-support/gate-graphql.ts'
 import { makeAccount, makeJob, makeOrder, makeService, makeSettings, makeStep } from '../src/test-support/model-settings.ts'
 import { waitForColours } from './theme-inspection.mjs'
@@ -95,6 +95,9 @@ function sample(notify) {
     if (path === '/graphql') {
       const read = parseGraphqlRequest(request.url(), { body: request.postData() })
       if (read?.op === 'LaneAddonsRelayQuery') return reply(snapshot(pkg, file, rows, sequence))
+      if (file && read?.op === 'LaneAddonDeclarationRelayQuery' && read.vars.sourcePath === file.source_path) {
+        return reply(laneAddonDeclarationRelayData(file))
+      }
       if (read?.op === 'modelsScreenQuery') return reply({ data: { modelSettings: settings } })
       if (read?.op === 'ScheduledAutomationPageQuery' && read.vars.payloadTarget === 'lane:' + installation) {
         return reply({ data: gqlScheduledAutomationPageData(schedules, {
@@ -112,7 +115,6 @@ function sample(notify) {
       if (path === addons + 'package-preview' && url.searchParams.get('manifest_path') === manifest_path) {
         return reply({ manifest_path, execution_revision: 'build', package: pkg, execution: { kind: pkg.runtime }, impact })
       }
-      if (file && path === declaration && url.searchParams.get('source_path') === file.source_path) return reply(file)
       if (file && path === addons + 'impact' && url.searchParams.get('installation_id') === installation) {
         return reply({ ...impact, installation_id: installation,
           source_revision: file.source_revision, desired_revision: file.desired_revision })

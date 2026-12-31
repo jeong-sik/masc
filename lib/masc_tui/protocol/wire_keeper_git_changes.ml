@@ -56,6 +56,7 @@ type committed_changes =
       changes : change_kind changed_files;
     }
   | Nothing_shared of { default_branch : string }
+  | Fork_not_fetched of { default_branch : string }
   | Since_unknown
 
 type folder_changes = {
@@ -176,6 +177,9 @@ let decode_committed json =
   | "nothing_shared" ->
       let* default_branch = required_nonblank_string json "default_branch" in
       Ok (Nothing_shared { default_branch })
+  | "fork_not_fetched" ->
+      let* default_branch = required_nonblank_string json "default_branch" in
+      Ok (Fork_not_fetched { default_branch })
   | "since_unknown" -> Ok Since_unknown
   | other -> Error (Printf.sprintf "git changes: unknown committed kind %S" other)
 

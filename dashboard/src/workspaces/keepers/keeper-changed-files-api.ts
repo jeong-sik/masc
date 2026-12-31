@@ -74,6 +74,8 @@ export type CommittedChanges =
     readonly changes: ChangedFiles<ChangeKind>
   }
   | { readonly kind: 'nothing_shared'; readonly defaultBranch: string }
+  /** The checkout is shallow and does not hold where the two parted. */
+  | { readonly kind: 'fork_not_fetched'; readonly defaultBranch: string }
   | { readonly kind: 'since_unknown' }
 
 export interface FolderChanges {
@@ -140,6 +142,7 @@ function decodeCommitted(rec: Record<string, unknown>): CommittedChanges {
         changes: decodeChangedFiles(expectRequiredRecordField(rec, 'changes', CHANGES_CONTEXT), CHANGE_KINDS),
       }
     case 'nothing_shared':
+    case 'fork_not_fetched':
       return { kind, defaultBranch: defaultBranch() }
     case 'since_unknown':
       return { kind }

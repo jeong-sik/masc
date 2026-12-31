@@ -57,6 +57,8 @@ type committed_changes =
       changes : change_kind changed_files;
     }
   | Nothing_shared of { default_branch : string }
+  | Fork_not_fetched of { default_branch : string }
+      (** The checkout is shallow and does not hold where the two parted. *)
   | Since_unknown
 
 type folder_changes = {

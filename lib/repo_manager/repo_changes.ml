@@ -93,7 +93,12 @@ let uncommitted_of_output output =
 
 type fork =
   | Fork_unknown
-  | No_shared_commit of { default_branch : string }
+  | No_shared_commit of {
+      default_branch : string;
+      default_branch_commit : string;
+      head : string;
+      shallow : bool;
+    }
   | Forked_at of {
       default_branch : string;
       fork : string;
@@ -104,9 +109,11 @@ type default_branch =
   | Recorded
   | Named of Repo_manager_types.Branch.t
 
+let remote_refs = "refs/remotes/"
+
 let default_branch_ref = function
-  | Recorded -> "refs/remotes/origin/HEAD"
-  | Named branch -> "refs/remotes/" ^ Repo_git.origin_ref branch
+  | Recorded -> remote_refs ^ "origin/HEAD"
+  | Named branch -> remote_refs ^ Repo_git.origin_ref branch
 
 (* [A...B] prints B, A, then each commit they last shared after a [^], and
    exits 0 with none. [--revs-only] prints nothing, and stops, at a revision
@@ -114,26 +121,54 @@ let default_branch_ref = function
    where it cannot read the repository. *)
 let fork_args default_branch =
   let ref_name = default_branch_ref default_branch in
-  [ "rev-parse"; "--revs-only"; ref_name ^ "...HEAD"; "--symbolic-full-name"; ref_name ]
+  [ "rev-parse"; "--is-shallow-repository"; "--revs-only"; ref_name ^ "...HEAD"
+  ; "--symbolic-full-name"; ref_name ]
 
 let after ~prefix text =
   if String.starts_with ~prefix text then
     Some (String.sub text (String.length prefix) (String.length text - String.length prefix))
   else None
 
+let lines output =
+  String.split_on_char '\n' output |> List.filter (fun line -> not (String.equal line ""))
+
 let fork_of_output output =
-  match String.split_on_char '\n' output |> List.filter (fun line -> not (String.equal line "")) with
+  let* shallow, named =
+    match lines output with
+    | "true" :: named -> Ok (true, named)
+    | "false" :: named -> Ok (false, named)
+    | [] | _ :: _ -> Error "git rev-parse did not say whether the checkout is shallow"
+  in
+  match named with
   | [] -> Ok Fork_unknown
-  | head :: _default_branch_commit :: rest ->
+  | head :: default_branch_commit :: rest ->
     let shared = List.filter_map (after ~prefix:"^") rest in
-    (match List.filter_map (after ~prefix:"refs/remotes/") rest, shared with
-     | [ default_branch ], [] -> Ok (No_shared_commit { default_branch })
+    (match List.filter_map (after ~prefix:remote_refs) rest, shared with
+     | [ default_branch ], [] ->
+       Ok (No_shared_commit { default_branch; default_branch_commit; head; shallow })
      | [ default_branch ], fork :: _ -> Ok (Forked_at { default_branch; fork; head })
      | ([] | _ :: _ :: _), _ -> Error "git rev-parse did not name the default branch once")
   | [ _ ] -> Error "git rev-parse named one side of the comparison"
 
-let committed_args ~fork ~head =
-  [ "diff-tree"; "-r"; "-z"; "--name-status"; "--no-renames"; fork; head ]
+(* Git keeps each commit a fetch moved the default branch from and to, in the
+   checkout's reflog. *)
+let fetched_fork_args ~default_branch ~head =
+  [ "merge-base"; "--fork-point"; remote_refs ^ default_branch; head ]
+
+let fetched_fork_of_output output =
+  match lines output with
+  | [] -> Ok None
+  | [ fork ] -> Ok (Some fork)
+  | _ :: _ :: _ -> Error "git merge-base --fork-point named more than one commit"
+
+let committed_args ~since ~head =
+  [ "diff-tree"; "-r"; "-z"; "--name-status"; "--no-renames"; since; head ]
+
+module Paths = Set.Make (String)
+
+let also_in others rows =
+  let paths = Paths.of_list (List.map (fun other -> other.path) others) in
+  List.filter (fun row -> Paths.mem row.path paths) rows
 
 let committed_of_output output =
   let command = "git diff-tree --name-status -z" in

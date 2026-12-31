@@ -156,6 +156,13 @@ type pathspec =
       (** [name] is a path below the directory. With [must_exist], a missing
           file is {!File_missing} rather than Git's own answer. *)
 
+(** What a question means by Git's exit 1. *)
+type exit_one =
+  | Fails  (** {!Git_failed}, as any other exit but 0. *)
+  | Finds_none
+      (** There is none, as [git merge-base] says it: an answer whose output
+          is empty. *)
+
 type git_answer = {
   git_root : string;
       (** The Keeper's root as the sandbox spells it, for an absolute path in
@@ -172,14 +179,22 @@ type git_answer = {
     physical path and a NUL, the directory's and a NUL, then Git's standard
     output, stopped at [max_bytes]. *)
 val git_argv :
-  root:string -> dir:string -> pathspec:pathspec -> max_bytes:int -> string list -> string list
+  root:string ->
+  dir:string ->
+  pathspec:pathspec ->
+  exit_one:exit_one ->
+  max_bytes:int ->
+  string list ->
+  string list
 
 (** Ask Git in the checkout owning [host_path], a directory under the
     Keeper's playground. Output that reaches [max_bytes] fails: a cut log or
     diff reads as a complete one. Only the automatic lookup after a tool
-    result uses [File_attribution]. Ordinary Git calls are Keeper commands. *)
+    result uses [File_attribution]. Ordinary Git calls are Keeper commands.
+    [exit_one] is {!Fails} unless given. *)
 val git :
   ?purpose:Keeper_sandbox_remote.dispatch_purpose ->
+  ?exit_one:exit_one ->
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->
   host_path:string ->
@@ -214,6 +229,7 @@ module For_testing : sig
     (found, refusal Keeper_sandbox_tree_read.error) result
 
   val git_with :
+    ?exit_one:exit_one ->
     run:run ->
     root:string ->
     dir:string ->

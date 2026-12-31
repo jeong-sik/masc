@@ -2181,6 +2181,20 @@ let a_page_that_finds_out_late_has_nothing_else_pressed () =
       P.nothing_is_sent ();
       went_well (P.run [ press_twice "button \"Send\"" ])) [ false; true ]
 
+(* It says nothing of a popover that nobody has read, and its picture has it. *)
+let a_popover_over_a_page_at_rest_has_to_be_known () =
+  let module P = Page () in
+  let much = element "AXGroup" (at 1_100. 500. 40. 20.) in
+  set much "AXChildren" (elements (List.init 6_000 (fun _ -> P.label "Rye" (at 1_100. 500. 40. 20.))));
+  P.others := [ much ];
+  P.has ~rich:false "";
+  P.cover 7;
+  let press = click (there (100., 100.)) in
+  went_well (P.run [ press ]);
+  let place = { left = 1_050.; top = 250.; wide = 400.; high = 300. } in
+  add P.window (P.Mac.window P.chat ~number:4 ~role:"AXPopover" place []);
+  stops_at 0 (P.run [ press ])
+
 let scroll down = step "scroll" (("down", `Int down) :: there (100., 100.))
 
 (* Of a page that draws nothing macOS has the last picture. *)
@@ -3492,6 +3506,7 @@ let () =
       case "no line break goes to an app that comes up before it" no_line_break_goes_to_an_app_that_comes_up_before_it;
       case "a page finds out what lies on top" a_page_finds_out_what_lies_on_top;
       case "and nothing else is pressed when that comes late" a_page_that_finds_out_late_has_nothing_else_pressed;
+      case "nor is a place when a popover hangs there" a_popover_over_a_page_at_rest_has_to_be_known;
       case "a covered page that goes on scrolls" a_covered_page_that_goes_on_scrolls;
       case "so does a sheet in another space" a_sheet_in_another_space_scrolls;
       case "a page with nothing in view has come" a_page_with_nothing_in_view_has_come;

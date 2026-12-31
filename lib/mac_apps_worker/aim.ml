@@ -267,7 +267,7 @@ module Make (Mac : S) = struct
   (* What hangs on a window is one of its own, and macOS says where that is, whatever the app says. *)
   let something_hangs_there (run : t) ~besides:(window : window) on_screen =
     List.exists (fun (part : window) ->
-        not (part.on_screen || part.number = run.window || part.number = window.number)
+        part.on_screen = window.on_screen && not (part.number = run.window || part.number = window.number)
         && Tree.holds part.frame on_screen) (Windows_of.of_app run.pid).parts
 
   (* What can get a press in this window that is meant for the element. *)

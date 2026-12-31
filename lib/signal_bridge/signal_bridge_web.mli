@@ -24,12 +24,13 @@ val secured : t -> host:string -> connection -> connection
     certificate of this host. It raises when it does not. *)
 
 val place :
-  refusal:(Ipaddr.t -> Public_address.refusal option) -> url -> Signal_bridge_address.ip list -> string Signal_follow_laws.place
+  own:(unit -> (Own_addresses.t list, unit) result) -> url -> Signal_bridge_address.ip list ->
+  string Signal_follow_laws.place
 (** What the law compares, of the addresses that a request may go to: the
-    nearest of them counts. An address of this computer is as near as loopback,
-    also when it is a public one. It raises when the addresses of this computer
-    could not be read, because then nothing tells whether the request stays
-    near. {!get} gives it {!Public_address.ip_refusal}. *)
+    nearest of them counts. Every address of this computer is as near as
+    loopback. It raises when the addresses of this computer could not be read,
+    because then nothing tells whether the request stays near. {!get} gives it
+    {!Public_address.own_addresses}. *)
 
 type answer = { status : int; headers : Http.Header.t; body : Eio.Flow.source_ty Eio.Resource.t }
 
@@ -43,4 +44,6 @@ val get : t -> url -> headers:(string * string) list -> own:(string * string) li
 (** Hands over the first answer that does not send the request on. The headers
     [own] go to the origin of the URL alone. A redirect may lead as near as the
     address that the redirecting server was reached at, whatever else its name
-    stands for. The connection closes when the function returns. *)
+    stands for. When the name in the redirect stands for nearer addresses too,
+    the request goes only to the others. The connection closes when the function
+    returns. *)

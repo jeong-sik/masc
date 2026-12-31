@@ -82,6 +82,11 @@ let valid_url url =
   | Some ("http" | "https") -> true
   | Some _ | None -> false
 
+(* See the interface. *)
+type rejection =
+  | Rejected of string
+  | Address_unjudged
+
 (* Boundary: web content decides what gets fetched next, so a request
    must not reach the loopback surface (MASC's own API included), the
    private network, link-local metadata addresses, or any other range
@@ -91,8 +96,16 @@ let valid_url url =
    is fetched, and curl is pinned to exactly those addresses
    ({!pinned_resolution}). Both apply to the initial URL and to every
    redirect hop. *)
-let blocked_ip_reason ip =
-  Option.map Public_address.refusal_to_string (Public_address.ip_refusal ip)
+let blocked_ip ip =
+  match Public_address.ip_refusal ip with
+  | None -> None
+  | Some Public_address.Own_addresses_unread -> Some Address_unjudged
+  | Some
+      Public_address.(
+        ( Loopback | Unspecified | Private_network | Shared_address_space
+        | Link_local | Multicast | Reserved | This_computer | Attached_network ) as
+        refusal) ->
+      Some (Rejected (Public_address.refusal_to_string refusal))
 
 (* A host is fetchable as a canonical IP literal or as a DNS name, and
    nothing in between. curl also accepts what inet_aton does — a decimal,
@@ -165,18 +178,18 @@ let parsed_host { Http_url.uri; host; text } =
 let source_host text =
   Option.bind (Http_url.of_string text) (fun url -> Result.to_option (parsed_host url))
 
-let blocked_destination_reason url =
+let blocked_destination url =
   match parsed_host url with
-  | Error reason -> Some reason
+  | Error reason -> Some (Rejected reason)
   | Ok host ->
     if String.equal host "localhost" || String.ends_with ~suffix:".localhost" host
-    then Some "localhost is not fetchable"
+    then Some (Rejected "localhost is not fetchable")
     else (
       match Ipaddr.of_string host with
-      | Ok ip -> blocked_ip_reason ip
+      | Ok ip -> blocked_ip ip
       | Error _ ->
         if non_canonical_numeric_host host then
-          Some "numeric host is not a canonical IP literal"
+          Some (Rejected "numeric host is not a canonical IP literal")
         else None (* DNS name; admitted by its resolved addresses *))
 
 (* A URL that passed the literal check above. The call's URL and every
@@ -185,16 +198,17 @@ let blocked_destination_reason url =
 module Destination : sig
   type t = private Http_url.t
 
-  val of_string : what:string -> string -> (t, string) result
+  val of_string : what:string -> string -> (t, rejection) result
 end = struct
   type t = Http_url.t
 
   let of_string ~what text =
     match Http_url.of_string text with
-    | None -> Error (what ^ " must be a valid http or https URL")
+    | None -> Error (Rejected (what ^ " must be a valid http or https URL"))
     | Some url -> (
-        match blocked_destination_reason url with
-        | Some reason -> Error (what ^ " rejected: " ^ reason)
+        match blocked_destination url with
+        | Some (Rejected reason) -> Error (Rejected (what ^ " rejected: " ^ reason))
+        | Some Address_unjudged -> Error Address_unjudged
         | None -> Ok url)
 end
 
@@ -996,6 +1010,10 @@ let http_failure_guidance = function
        before deciding whether another request is useful."
   | _ -> "The upstream did not return a successful representation. Check its HTTP status."
 
+let address_unjudged =
+  Destination_refused
+    (Outbound_address.Refused_address Public_address.Own_addresses_unread)
+
 let fetch_failure_to_string = function
   | Transport_error detail -> Printf.sprintf "fetch failed: %s" detail
   | Http_status status ->
@@ -1128,11 +1146,12 @@ let default_http_fetch ~timeout_sec ~headers ~max_response_bytes destination =
             else
               let next =
                 match Url_text.resolve ~base:request_url.Http_url.uri redirect_url with
-                | None -> Error "redirect target cannot be read"
+                | None -> Error (Rejected "redirect target cannot be read")
                 | Some target -> validate_redirect_target (Uri.to_string target)
               in
               match next with
-              | Error reason -> Error (Invalid_redirect reason)
+              | Error (Rejected reason) -> Error (Invalid_redirect reason)
+              | Error Address_unjudged -> Error address_unjudged
               | Ok next -> loop ~redirect_count:(redirect_count + 1) next)
     | Ok response ->
         Ok (fetch_response_of_http_response ~request_url ~redirect_count response)
@@ -1230,8 +1249,9 @@ let fetch_impl ~base_path ~destination ~timeout_sec ~extract_mode ~max_chars ~fe
    - [Dependency_unavailable]: transport failure or an upstream HTTP response
                            without the requested representation. The class
                            does not establish that retry will succeed.
-   - [Runtime_failure]: missing status, too many redirects, or no network
-                        context to resolve the host.
+   - [Runtime_failure]: missing status, too many redirects, no network
+                        context to resolve the host, or an address that this
+                        server could not judge.
 
    Note: no substring classifier downstream. Each [fetch_failure]
    variant carries its own [fetch_failure_class], assigned at the
@@ -1256,7 +1276,14 @@ let fetch ?base_path ~tool_name ~start_time args : (fetched prepared, Tool_resul
          message)
   in
   match Destination.of_string ~what:"url" url with
-  | Error reason -> make_workflow_err reason
+  | Error (Rejected reason) -> make_workflow_err reason
+  | Error Address_unjudged ->
+    Error
+      (Tool_result.make_err
+         ~tool_name
+         ~class_:(fetch_failure_class address_unjudged)
+         ~start_time
+         (fetch_failure_to_string address_unjudged))
   | Ok destination ->
     match extract_mode_of_string extract_mode_raw with
     | None -> make_workflow_err "extractMode must be one of: markdown, text"

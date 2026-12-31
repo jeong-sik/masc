@@ -528,7 +528,7 @@ let test_a_redirect_comes_no_nearer () =
     match B.Web.url text with
     | Error why -> Alcotest.fail why
     | Ok url ->
-      B.Web.place ~refusal:(Public_address.refusal_given ~own:(fun () -> own)) url [ Eio.Net.Ipaddr.of_raw ip ] in
+      B.Web.place ~own:(fun () -> own) url [ Eio.Net.Ipaddr.of_raw ip ] in
   let first own = place own "https://page.example/" "\008\008\008\008" in
   let request = { Signal_follow_laws.at_place = first (Ok []); carries = true; hops = 5 } in
   let next = place (Ok []) "https://inside.example/" "\010\000\000\001" in
@@ -540,7 +540,16 @@ let test_a_redirect_comes_no_nearer () =
   let own = Ok [ Own_addresses.V4 (Ipaddr.V4.of_string_exn "8.8.4.4") ] in
   Alcotest.(check bool) "nor from inside to a public address of this computer" true
     (Signal_follow_laws.follow String.equal { request with at_place = next }
-       (place own "https://own.example/" "\008\008\004\004") = Signal_follow_laws.(Refuse Comes_nearer))
+       (place own "https://own.example/" "\008\008\004\004") = Signal_follow_laws.(Refuse Comes_nearer));
+  let own = Ok [ Own_addresses.V4 (Ipaddr.V4.of_string_exn "10.0.0.9") ] in
+  let from_inside ip =
+    Signal_follow_laws.follow String.equal { request with at_place = next } (place own "https://lan.example/" ip) in
+  Alcotest.(check bool) "nor to a private one" true
+    (from_inside "\010\000\000\009" = Signal_follow_laws.(Refuse Comes_nearer));
+  Alcotest.(check bool) "but to a neighbour" true
+    (match from_inside "\010\000\000\002" with
+     | Signal_follow_laws.Follow _ -> true
+     | Signal_follow_laws.Refuse _ -> false)
 
 (* The network of this computer, but a name stands for what [names] says and an
    address leads to the port here that [ports] says, or refuses. *)
@@ -613,6 +622,34 @@ let test_a_redirect_from_the_address_reached env () =
         (fun () -> ignore (get [ outside; inside ] : int));
       Alcotest.(check int) "reached inside, it may stay inside" 200 (get [ inside ]))
 
+(* The server sends / on to [location] and answers 200 to /next. What stands at the
+   private address of the same name answers 500. *)
+let test_a_redirect_leaves_out_the_nearer_address env () =
+  let outside = Eio.Net.Ipaddr.of_raw "\008\008\008\008" and inside = Eio.Net.Ipaddr.of_raw "\010\000\000\001" in
+  Eio.Switch.run (fun sw ->
+      let answers answer = serve ~sw env (fun flow reader ->
+          Eio.Flow.copy_string
+            (Printf.sprintf "HTTP/1.1 %s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n" (answer (head reader)))
+            flow) in
+      let get ~location ~private_one first =
+        let public = answers (fun (head : B.Doors.head) ->
+            if String.equal head.target "/next" then "200 OK" else "302 Found\r\nLocation: " ^ location) in
+        let ports = (outside, public)
+                    :: (if private_one then [ inside, answers (fun _ -> "500 Internal Server Error") ] else []) in
+        let net = Eio.Resource.T
+            ({ Arranged_net.here = env#net; ports;
+               names = [ "both.example", [ inside; outside ]; "outside.example", [ outside ] ] },
+             Eio.Net.Pi.network (module Arranged_net)) in
+        match B.Web.url first with
+        | Error why -> Alcotest.fail why
+        | Ok url ->
+          B.Web.get (B.Web.create (with_net env net)) url ~headers:[] ~own:[]
+            (fun (answer : B.Web.answer) -> answer.status) in
+      Alcotest.(check int) "within the server that was reached outside" 200
+        (get ~location:"/next" ~private_one:false "http://both.example/");
+      Alcotest.(check int) "to another name, at its public address alone" 200
+        (get ~location:"http://both.example/next" ~private_one:true "http://outside.example/"))
+
 let () =
   Unix.putenv "MASC_TEST_SECRET" secret;
   Unix.putenv "MASC_TEST_TOKEN" token;
@@ -631,7 +668,9 @@ let () =
                        case "a login to a broker" (test_a_login_to_a_broker env);
                        case "events and a redirect" (test_sse env);
                        case "a redirect comes no nearer" test_a_redirect_comes_no_nearer;
-                       case "a redirect from the address reached" (test_a_redirect_from_the_address_reached env) ];
+                       case "a redirect from the address reached" (test_a_redirect_from_the_address_reached env);
+                       case "a redirect leaves out the nearer address"
+                         (test_a_redirect_leaves_out_the_nearer_address env) ];
           "watching", [ case "a page" (test_http env); case "a commit" (test_git env);
                         case "no repository" (test_no_repository env);
                         case "a silent device" (test_a_silent_device_does_not_hold_the_bridge env);

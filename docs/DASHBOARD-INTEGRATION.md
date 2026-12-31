@@ -53,9 +53,10 @@ status: reference
   - runtime config inspector read models
 - `GET /graphql?query=...` (`Query.laneRunsPage`, `Query.laneRun`)
   - Admin-protected (`CanAdmin`) run history of MASC's own jobs. `laneRunsPage` lists the
-    runs without their input and output: the job, its status and times, and who
-    it ran for (`actor`, most often the name of a Keeper). `laneRun` returns the recorded
-    input and output of one run as they were. A Librarian run's input can quote the Keeper's conversation,
+    runs without their input and output: the job, its status and times, and
+    `actor`: for a check of a Task or Goal who judged it, and for most other jobs the
+    Keeper it ran for. `laneRun` returns the recorded input and output of one run as they
+    were. A Librarian run's input can quote the Keeper's conversation,
     and every Admin reads it, for a person's own Keeper too
 - [Patchbay](guides/patchbay-walkthrough.md) provides multi-model panel deliberation presets and cable wiring.
 - `GET /api/v1/lane-addons`, `GET /api/v1/dashboard/browser-lane/clients`

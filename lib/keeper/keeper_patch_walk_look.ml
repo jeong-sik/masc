@@ -10,6 +10,7 @@ type page =
   ; title : string
   ; text : string
   ; truncated : bool
+  ; still_loading : bool
   }
 
 type landing =
@@ -78,7 +79,12 @@ let elsewhere data =
 let page_of_data data =
   match field "url" data, field "title" data, field "text" data, field "truncated" data with
   | Some (`String url), Some (`String title), Some (`String text), Some (`Bool truncated) ->
-    Ok (Page { url; title; text; truncated })
+    (* A page that has arrived says nothing of it. *)
+    (match field "documentLoading" data with
+     | None -> Ok (Page { url; title; text; truncated; still_loading = false })
+     | Some (`Bool still_loading) -> Ok (Page { url; title; text; truncated; still_loading })
+     | Some _ ->
+       Error (Not_loaded "the browser did not say readably whether the page was still loading"))
   | (None | Some _), (None | Some _), (None | Some _), (None | Some _) ->
     Error (Not_loaded "the browser answered without the page's address, title or text")
 ;;

@@ -133,17 +133,18 @@ let shown context ~tool_name ~start_time ~address outcome =
       detail
   in
   match (outcome : Look.outcome) with
-  | Look.Seen { url; title; text; truncated } ->
+  | Look.Seen { url; title; text; truncated; still_loading } ->
     Tool_result.make_ok
       ~tool_name
       ~start_time
       ~data:
         (`Assoc
-           [ "url", `String url
-           ; "title", `String title
-           ; "text", `String text
-           ; "truncated", `Bool truncated
-           ])
+           ([ "url", `String url
+            ; "title", `String title
+            ; "text", `String text
+            ; "truncated", `Bool truncated
+            ]
+            @ if still_loading then [ "documentLoading", `Bool true ] else []))
       ()
   | Look.Not_listed ->
     failed
@@ -190,7 +191,7 @@ let kept ~tool_name ~start_time ~address outcome =
       ()
   in
   match (outcome : Look.outcome) with
-  | Look.Seen { url; title = _; text = _; truncated = _ } -> ended "seen" (place url)
+  | Look.Seen { url; title = _; text = _; truncated = _; still_loading = _ } -> ended "seen" (place url)
   | Look.Not_listed -> ended "not_listed" (place address)
   | Look.Left_the_sites landed -> ended "left_the_sites" (Url_host.to_string landed)
   | Look.Failed (Look.No_browser (_ : string)) -> ended "no_browser" (place address)

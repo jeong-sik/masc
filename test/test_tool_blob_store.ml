@@ -2425,6 +2425,7 @@ let test_maintenance_fails_closed_on_an_envelope_without_a_manifest_reference ()
                | M.Pinned_legacy_blob_ref { pinned_sha256 = Some sha256; _ } ->
                  Agent_core_sha256.equal sha256 text.sha256
                | M.Pinned_legacy_blob_ref { pinned_sha256 = None; _ }
+               | M.Names_no_stored_blob _
                | M.Unpinnable_malformed_blob_ref _ -> false)
              warnings));
   with_temp_dir (fun base_path ->

@@ -13,12 +13,16 @@ let warn_report_issues (report : Tool_blob_sweep.report) =
   (match report.malformed_warnings with
    | [] -> ()
    | warnings ->
-     let pinned, unpinnable =
+     let pinned, unpinnable, naming_none =
        List.fold_left
-         (fun (p, u) -> function
-           | Tool_blob_maintenance.Pinned_legacy_blob_ref _ -> p + 1, u
-           | Tool_blob_maintenance.Unpinnable_malformed_blob_ref _ -> p, u + 1)
-         (0, 0)
+         (fun (pinned, unpinnable, naming_none) -> function
+           | Tool_blob_maintenance.Pinned_legacy_blob_ref _ ->
+             pinned + 1, unpinnable, naming_none
+           | Tool_blob_maintenance.Unpinnable_malformed_blob_ref _ ->
+             pinned, unpinnable + 1, naming_none
+           | Tool_blob_maintenance.Names_no_stored_blob _ ->
+             pinned, unpinnable, naming_none + 1)
+         (0, 0, 0)
          warnings
      in
      let sample =
@@ -28,9 +32,10 @@ let warn_report_issues (report : Tool_blob_sweep.report) =
        |> String.concat "; "
      in
      Log.Server.warn
-       "tool blob sweep: %d malformed legacy blob ref(s) (pinned=%d unpinnable=%d%s): %s"
+       "tool blob sweep: %d malformed legacy blob ref(s) (pinned=%d naming_no_stored_blob=%d unpinnable=%d%s): %s"
        (List.length warnings)
        pinned
+       naming_none
        unpinnable
        (if unpinnable > 0 then ", nothing deleted" else "")
        sample)

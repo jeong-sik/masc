@@ -75,6 +75,16 @@ let sweep_ok ~base_path =
 
 let on_disk store reference = Sys.file_exists (blob_path store reference)
 
+let names_no_stored_blob = function
+  | Tool_blob_maintenance.Names_no_stored_blob _ -> true
+  | Tool_blob_maintenance.Pinned_legacy_blob_ref _
+  | Tool_blob_maintenance.Unpinnable_malformed_blob_ref _ -> false
+
+let blocks_deletion = function
+  | Tool_blob_maintenance.Unpinnable_malformed_blob_ref _ -> true
+  | Tool_blob_maintenance.Pinned_legacy_blob_ref _
+  | Tool_blob_maintenance.Names_no_stored_blob _ -> false
+
 let fetch_exists store (reference : O.artifact_ref) =
   match B.fetch store ~sha256:reference.sha256 with
   | Ok value -> Option.is_some value
@@ -389,9 +399,12 @@ let test_text_that_is_no_whole_marker_keeps_the_digests_it_holds () =
            (function
              | Tool_blob_maintenance.Pinned_legacy_blob_ref { pinned_sha256; _ } ->
                Option.map Agent_core_sha256.to_hex pinned_sha256
+             | Tool_blob_maintenance.Names_no_stored_blob _ -> None
              | Tool_blob_maintenance.Unpinnable_malformed_blob_ref { detail; _ } ->
                Alcotest.failf "blocked by %s" detail)
-           report.malformed_warnings))
+           report.malformed_warnings);
+      Alcotest.(check int) "so is the example of the form" 1
+        (List.length (List.filter names_no_stored_blob report.malformed_warnings)))
 
 module Inbox = Masc.Keeper_discord_passive_inbox
 
@@ -970,6 +983,8 @@ let test_lane_addon_raw_evidence_keeps_tool_blobs_live () =
            ("raw packet\n" ^ O.marker_prefix ^ "sha256=garbage]"));
       let report, deletion = sweep_ok ~base_path in
       Alcotest.(check int) "a malformed marker leaves the three live" 3 report.live_digests;
+      Alcotest.(check int) "the report counts it" 1
+        (List.length (List.filter names_no_stored_blob report.malformed_warnings));
       Alcotest.(check int) "and nothing is deleted" 0 deletion.deleted;
       Alcotest.(check (list bool)) "all three stay" [ true; true; true ]
         (List.map (on_disk store) [ direct; recovery; structured ]))
@@ -1059,27 +1074,33 @@ let test_malformed_legacy_blob_pins_valid_sha256_and_allows_reclaim () =
       Alcotest.(check bool) "pinned legacy _blob preserved" true (fetch_exists store pinned);
       Alcotest.(check bool) "sibling live blob preserved" true (fetch_exists store sibling_live))
 
-let test_unpinnable_malformed_blob_blocks_deletion_fail_closed () =
+(* People and models write such objects by hand: a schema of the form, a
+   shortened address, an argument of a tool call. A blob has no name but its
+   digest, so none of these can name one. *)
+let test_malformed_blob_without_a_digest_names_nothing () =
   with_temp_dir (fun base_path ->
       let store = B.create ~base_path in
-      let dead_old = put store "aged blob next to unpinnable malformed _blob" in
-      set_mtime store dead_old (long_ago ());
+      let named = put store "aged blob a _blob holding text names" in
+      let dead_old = put store "aged blob next to malformed _blob objects" in
+      List.iter (fun r -> set_mtime store r (long_ago ())) [ named; dead_old ];
       let history =
         Filename.concat
           (Common.masc_dir_from_base_path ~base_path)
           "keepers/keeper-bad/sessions/history.jsonl"
       in
       Fs_compat.mkdir_p (Filename.dirname history);
-      Fs_compat.save_file history "{\"_blob\":{\"sha256\":\"corrupt-not-64-hex\"}}\n";
+      let reference_as_text = Yojson.Safe.to_string (O.normalized_artifact_ref_to_json named) in
+      let row value = Yojson.Safe.to_string (`Assoc [ "input", value ]) ^ "\n" in
+      Fs_compat.save_file history
+        (row (`Assoc [ "_blob", `Assoc [ "sha256", `String "corrupt-not-64-hex" ] ])
+         ^ row (`Assoc [ "_blob", `Assoc [ "type", `String "object" ] ])
+         ^ row (`Assoc [ "_blob", `String reference_as_text ]));
       let report, deletion = sweep_ok ~base_path in
-      Alcotest.(check bool) "unpinnable warning recorded" true
-        (List.exists
-           (function
-             | Tool_blob_maintenance.Unpinnable_malformed_blob_ref _ -> true
-             | Tool_blob_maintenance.Pinned_legacy_blob_ref _ -> false)
-           report.malformed_warnings);
-      Alcotest.(check int) "unpinnable ref deletes nothing fail-closed" 0 deletion.deleted;
-      Alcotest.(check bool) "blob stays on disk" true (fetch_exists store dead_old))
+      Alcotest.(check int) "two objects name no blob" 2
+        (List.length (List.filter names_no_stored_blob report.malformed_warnings));
+      Alcotest.(check int) "one result is deleted" 1 deletion.deleted;
+      Alcotest.(check (list bool)) "the one no digest names" [ true; false ]
+        (List.map (on_disk store) [ named; dead_old ]))
 
 let test_stringified_malformed_blob_siblings_and_duplicate_blob_keys () =
   with_temp_dir (fun base_path ->
@@ -1130,9 +1151,9 @@ let test_stringified_malformed_blob_siblings_and_duplicate_blob_keys () =
         (Sys.file_exists (blob_path store blob_c));
       Alcotest.(check bool) "duplicate _blob second key D preserved" true
         (Sys.file_exists (blob_path store blob_d));
-      (* Duplicate _blob keys where second key is unpinnable must fail closed. *)
-      let dead_fail_closed = put store "aged blob next to unpinnable duplicate _blob" in
-      set_mtime store dead_fail_closed (long_ago ());
+      (* A second _blob key without a digest adds no name to the first. *)
+      let unnamed = put store "aged blob next to a duplicate _blob without a digest" in
+      set_mtime store unnamed (long_ago ());
       let line3 =
         Printf.sprintf
           "{\"_blob\":{\"sha256\":\"%s\",\"bytes\":%d},\"_blob\":{\"sha256\":\"not-hex\"}}"
@@ -1140,9 +1161,9 @@ let test_stringified_malformed_blob_siblings_and_duplicate_blob_keys () =
       in
       Fs_compat.save_file history (line1 ^ "\n" ^ line2 ^ "\n" ^ line3 ^ "\n");
       let _report, third = sweep_ok ~base_path in
-      Alcotest.(check int) "unpinnable duplicate _blob blocks deletion fail-closed" 0 third.deleted;
-      Alcotest.(check bool) "aged blob preserved fail-closed" true
-        (Sys.file_exists (blob_path store dead_fail_closed)))
+      Alcotest.(check int) "one result is deleted" 1 third.deleted;
+      Alcotest.(check (list bool)) "the unnamed one" [ true; true; true; true; false ]
+        (List.map (on_disk store) [ blob_a; blob_b; blob_c; blob_d; unnamed ]))
 
 let test_legacy_untyped_blob_manifest_expands_children_and_unreadable_fails_closed () =
   with_temp_dir (fun base_path ->
@@ -1280,11 +1301,7 @@ let test_legacy_untyped_blob_manifest_expands_children_and_unreadable_fails_clos
       Fs_compat.save_file history (row_corrupt ^ "\n");
       let blocked_corrupt, kept_corrupt = sweep_ok ~base_path in
       Alcotest.(check bool) "corrupt untyped legacy _blob emits unpinnable warning" true
-        (List.exists
-           (function
-             | Tool_blob_maintenance.Unpinnable_malformed_blob_ref _ -> true
-             | Tool_blob_maintenance.Pinned_legacy_blob_ref _ -> false)
-           blocked_corrupt.malformed_warnings);
+        (List.exists blocks_deletion blocked_corrupt.malformed_warnings);
       Alcotest.(check int) "corrupt untyped legacy _blob deletes nothing" 0
         kept_corrupt.deleted;
       Alcotest.(check bool) "dead blob preserved when untyped ref is corrupt" true
@@ -1335,7 +1352,7 @@ let test_hand_saved_capture_keeps_the_bodies_it_names () =
       Alcotest.(check bool) "the doubtful body stays" true
         (Sys.file_exists (blob_path store doubtful)))
 
-let test_duplicate_sha256_keys_in_malformed_blob_pin_all_or_fail_closed () =
+let test_duplicate_sha256_keys_in_malformed_blob_pin_all () =
   with_temp_dir (fun base_path ->
       let store = B.create ~base_path in
       let blob_a = put store "duplicate sha256 first blob A" in
@@ -1374,37 +1391,76 @@ let test_duplicate_sha256_keys_in_malformed_blob_pin_all_or_fail_closed () =
         (Sys.file_exists (blob_path store media_c));
       Alcotest.(check bool) "second duplicate stored-media sha256 preserved" true
         (Sys.file_exists (blob_path store media_d));
-      (* Valid first sha256 paired with invalid second sha256 must fail closed. *)
-      let dead_fail_closed = put store "aged blob beside valid+invalid duplicate sha256" in
-      set_mtime store dead_fail_closed (long_ago ());
-      let bad_dup_blob_row =
+      (* An invalid second sha256 takes nothing from the valid first one. *)
+      let unnamed = put store "aged blob beside valid and invalid duplicate sha256" in
+      set_mtime store unnamed (long_ago ());
+      let half_valid_blob_row =
         Printf.sprintf
           "{\"_blob\":{\"sha256\":\"%s\",\"sha256\":\"not-hex\",\"bytes\":10,\"mime\":\"text/plain\",\"preview\":\"\"}}"
           (hex blob_a)
       in
-      Fs_compat.save_file history (bad_dup_blob_row ^ "\n");
-      let blocked, kept = sweep_ok ~base_path in
-      Alcotest.(check bool) "invalid duplicate sha256 emits unpinnable warning" true
-        (List.exists
-           (function
-             | Tool_blob_maintenance.Unpinnable_malformed_blob_ref _ -> true
-             | Tool_blob_maintenance.Pinned_legacy_blob_ref _ -> false)
-           blocked.malformed_warnings);
-      Alcotest.(check int) "invalid duplicate sha256 deletes nothing" 0 kept.deleted;
-      Alcotest.(check bool) "dead blob preserved fail-closed" true
-        (Sys.file_exists (blob_path store dead_fail_closed));
-      (* Same fail-closed check for Invalid_stored_source with valid + invalid sha256. *)
-      let bad_dup_media_row =
+      let half_valid_media_row =
         Printf.sprintf
           "{\"type\":\"stored\",\"sha256\":\"%s\",\"sha256\":\"not-hex\",\"media_type\":123}"
           (hex media_c)
       in
-      Fs_compat.save_file history (bad_dup_media_row ^ "\n");
-      let _report, blocked_media = sweep_ok ~base_path in
-      Alcotest.(check int) "invalid duplicate stored-media sha256 deletes nothing" 0
-        blocked_media.deleted;
-      Alcotest.(check bool) "dead blob still preserved fail-closed" true
-        (Sys.file_exists (blob_path store dead_fail_closed)))
+      Fs_compat.save_file history (half_valid_blob_row ^ "\n" ^ half_valid_media_row ^ "\n");
+      let _report, third = sweep_ok ~base_path in
+      Alcotest.(check int) "three results are deleted" 3 third.deleted;
+      Alcotest.(check (list bool)) "the ones no row names now"
+        [ true; false; true; false; false ]
+        (List.map (on_disk store) [ blob_a; blob_b; media_c; media_d; unnamed ]))
+
+(* An owner moves a row out of its database into a record of the same store.
+   The record sorts before the database here and is written while the database
+   is read, so a scan that read the records first would miss the name in both. *)
+let test_a_stores_database_is_read_before_its_records () =
+  with_temp_dir (fun base_path ->
+      let store = B.create ~base_path in
+      let moved = put store "output a row names while it moves" in
+      let name = "rows-and-records" in
+      let root = Filename.concat (Common.masc_dir_from_base_path ~base_path) name in
+      Fs_compat.mkdir_p root;
+      Fs_compat.save_file (Filename.concat root "a-record.jsonl") "{}\n";
+      Fs_compat.save_file (Filename.concat root "rows.sqlite3") "";
+      let row =
+        Yojson.Safe.to_string
+          (`Assoc [ "output", `String (O.encode_for_agent_core (O.Stored moved)) ])
+        ^ "\n"
+      in
+      let move_the_row (_database : string) =
+        Fs_compat.save_file (Filename.concat root "a-record.jsonl") row;
+        Ok None
+      in
+      let policy =
+        { Tool_blob_maintenance.databases =
+            [ { Tool_blob_maintenance.database_name = "rows.sqlite3"
+              ; journal_name = "rows.sqlite3-journal"
+              ; decode = move_the_row
+              }
+            ]
+        ; classify_file = (fun ~root:_ ~path:_ -> Tool_blob_maintenance.Record)
+        ; exclude_directory = (fun ~root:_ ~path:_ -> None)
+        }
+      in
+      let scope =
+        { scope with
+          Tool_blob_maintenance.workspace =
+            [ Tool_blob_maintenance.Store
+                { name
+                ; classification =
+                    Tool_blob_maintenance.In_scope
+                      (Tool_blob_maintenance.Classified_tree policy)
+                }
+            ]
+        }
+      in
+      match Tool_blob_maintenance.live_references ~base_path ~scope with
+      | Error error -> Alcotest.fail (Tool_blob_maintenance.error_to_string error)
+      | Ok live ->
+        Alcotest.(check bool) "the scan sees the name where it went" true
+          (Tool_blob_maintenance.fold_live_sha256 live ~init:false ~f:(fun found sha256 ->
+             found || Agent_core_sha256.equal sha256 moved.sha256)))
 
 (* One pass of the server's own loop, with the days the configuration gives. *)
 let test_the_server_deletes_unused_results () =
@@ -1466,16 +1522,18 @@ let () =
             test_the_server_deletes_unused_results
         ; Alcotest.test_case "malformed legacy _blob pins valid sha256 and allows gated reclaim" `Quick
             test_malformed_legacy_blob_pins_valid_sha256_and_allows_reclaim
-        ; Alcotest.test_case "unpinnable malformed _blob blocks deletion fail-closed" `Quick
-            test_unpinnable_malformed_blob_blocks_deletion_fail_closed
+        ; Alcotest.test_case "a malformed _blob without a digest names nothing" `Quick
+            test_malformed_blob_without_a_digest_names_nothing
         ; Alcotest.test_case "stringified malformed _blob siblings and duplicate _blob keys protect all blobs" `Quick
             test_stringified_malformed_blob_siblings_and_duplicate_blob_keys
         ; Alcotest.test_case "legacy untyped _blob manifest expands children and unreadable fails closed" `Quick
             test_legacy_untyped_blob_manifest_expands_children_and_unreadable_fails_closed
         ; Alcotest.test_case "a hand-saved capture keeps the bodies it names" `Quick
             test_hand_saved_capture_keeps_the_bodies_it_names
-        ; Alcotest.test_case "duplicate sha256 keys in malformed _blob pin all or fail closed" `Quick
-            test_duplicate_sha256_keys_in_malformed_blob_pin_all_or_fail_closed
+        ; Alcotest.test_case "duplicate sha256 keys in malformed _blob pin all" `Quick
+            test_duplicate_sha256_keys_in_malformed_blob_pin_all
+        ; Alcotest.test_case "a store's database is read before its records" `Quick
+            test_a_stores_database_is_read_before_its_records
         ; Alcotest.test_case "a finished MCP request keeps only what it names" `Quick
             test_finished_mcp_request_keeps_only_what_it_names
         ; Alcotest.test_case "text that is no whole marker keeps the digests it holds" `Quick

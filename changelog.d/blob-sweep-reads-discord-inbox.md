@@ -5,7 +5,8 @@
   messages, a SQLite file, as JSON text, failed, and deleted nothing. The inbox
   now reads its own rows for the cleanup, so a result that a waiting message
   names is kept.
-- A chat line or a piece of evidence that starts like the address of a stored
-  result and is none, such as a shortened address or an example of the form, no
-  longer stops that cleanup. A stored result whose digest the text holds is
-  kept.
+- A record that writes the address of a stored result in a wrong form no longer
+  stops that cleanup. Keepers write such text as a shortened address, an example
+  of the form or an argument of a tool call. A stored result whose digest the
+  text holds is kept, and the server log counts the ones that name no stored
+  result.

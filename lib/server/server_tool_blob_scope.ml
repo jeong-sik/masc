@@ -26,7 +26,10 @@ let execution_tree name =
   M.Store
     { name
     ; classification = M.In_scope (M.Classified_tree
-        { classify_file = execution_file; exclude_directory = (fun ~root:_ ~path:_ -> None) })
+        { databases = []
+        ; classify_file = execution_file
+        ; exclude_directory = (fun ~root:_ ~path:_ -> None)
+        })
     }
 ;;
 
@@ -55,20 +58,6 @@ let keeper_directory ~root ~path =
   if Keeper_official_client_paths.is_legacy_muse_storage ~keepers_root:root ~path
   then Some M.Vendor_client_home
   else None
-;;
-
-(* The Discord inbox keeps its database beside the transcripts. Its rows are
-   the only owner of what an admitted message names until the transcript has
-   that message, so its owner reads them for the scan. *)
-let chat_file ~root ~path =
-  let is name = String.equal path (Filename.concat root name) in
-  if is Keeper_discord_passive_inbox.database_name
-  then M.Database Keeper_discord_passive_inbox.decode_live_blob_references_json
-  else if is Keeper_discord_passive_inbox.journal_name
-  then
-    M.Database_journal
-      { database = Filename.concat root Keeper_discord_passive_inbox.database_name }
-  else M.Record
 ;;
 
 let request_records name =
@@ -166,13 +155,24 @@ let classify entry =
     M.Store
       { name
       ; classification = M.In_scope (M.Classified_tree
-          { classify_file = keeper_file; exclude_directory = keeper_directory })
+          { databases = []; classify_file = keeper_file; exclude_directory = keeper_directory })
       }
+  (* The Discord inbox keeps its database beside the transcripts. Its rows are
+     the only owner of what an admitted message names until the transcript has
+     that message. *)
   | Keeper_chat ->
     M.Store
       { name
       ; classification = M.In_scope (M.Classified_tree
-          { classify_file = chat_file; exclude_directory = (fun ~root:_ ~path:_ -> None) })
+          { databases =
+              [ { M.database_name = Keeper_discord_passive_inbox.database_name
+                ; journal_name = Keeper_discord_passive_inbox.journal_name
+                ; decode = Keeper_discord_passive_inbox.decode_live_blob_references_json
+                }
+              ]
+          ; classify_file = (fun ~root:_ ~path:_ -> M.Record)
+          ; exclude_directory = (fun ~root:_ ~path:_ -> None)
+          })
       }
   (* The provenance index of each transcript: delivery keys, row ids and
      digests derived from the transcript, never a blob reference. *)

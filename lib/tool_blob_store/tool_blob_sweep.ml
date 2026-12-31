@@ -124,7 +124,8 @@ let has_unpinnable_warning warnings =
   List.exists
     (function
       | Tool_blob_maintenance.Unpinnable_malformed_blob_ref _ -> true
-      | Tool_blob_maintenance.Pinned_legacy_blob_ref _ -> false)
+      | Tool_blob_maintenance.Pinned_legacy_blob_ref _
+      | Tool_blob_maintenance.Names_no_stored_blob _ -> false)
     warnings
 ;;
 

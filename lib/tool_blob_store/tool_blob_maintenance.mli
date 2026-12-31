@@ -43,7 +43,8 @@
     is not read. Nor is a Finder file ({!finder_metadata_name}) below one.
     A scan that cannot read a record ends in an [Error]. A malformed marker or
     reference object ends {!live_references}; {!live_references_resilient}
-    keeps the blob it may name and warns.
+    keeps every stored blob whose digest it holds and warns. Without such a
+    digest it names no blob, since a blob has no other name.
 
     The blob store is one per BasePath and the consumers write under the same
     BasePath's [<base>/.masc]; a hash is live when any consumer there
@@ -147,14 +148,28 @@ type tree_file =
           f:('a -> seq:int -> Yojson.Safe.t -> 'a) ->
           ('a, string) result
       }
-  | Database of file_decoder
-  | Database_journal of { database : string }
+
+(** A SQLite file the owner of a store keeps directly in the store's folder,
+    and the rollback journal SQLite keeps beside it while a write runs. *)
+type tree_database =
+  { database_name : string
+  ; journal_name : string
+  ; decode : file_decoder
+  }
 
 type tree_policy =
-  { classify_file : root:string -> path:string -> tree_file
+  { databases : tree_database list
+  ; classify_file : root:string -> path:string -> tree_file
   ; exclude_directory : root:string -> path:string -> exclusion option
   }
-(** The classified store can contain a private tree belonging to a different
+(** [databases] are read through their owner's decoder, before the folder is
+    listed: an owner moves a row into a record of the same store, so a row that
+    has left the database is in a record the scan has yet to read. A database
+    the owner cannot read stops the scan, and so does a journal without its
+    database. SQLite reads a journal when the owner opens the database; the
+    scan does not.
+
+    The classified store can contain a private tree belonging to a different
     writer. [exclude_directory] is consulted only for directories below the
     store after lstat. Neither a file nor a link can claim the exemption. *)
 
@@ -167,12 +182,7 @@ type source =
           fails. Both the log and the adjacent authority are [Journal].
           They must occur in the same directory listing. The scan reads
           the pair once through the owned-file boundary, then folds over
-          the owner's checked JSON records. A [Database] is read only through
-          its owner's decoder; one the owner cannot read stops the scan. A
-          [Database_journal] is the rollback journal SQLite keeps beside
-          [database] while a write runs. SQLite reads it when the owner opens
-          the database, so the scan does not; without that database it stops
-          the scan. Excluded directories are never entered. Symbolic links encountered in the scan remain errors. *)
+          the owner's checked JSON records. Excluded directories are never entered. Symbolic links encountered in the scan remain errors. *)
   | Dated_tree of
       { is_day_file : month:string -> file:string -> bool
       ; is_side_file : string -> bool
@@ -309,18 +319,24 @@ type malformed_reference_warning =
           [sha256] (if any) was defensively pinned live and whose sibling
           fields were scanned so observation and safe reclamation of unrelated
           unreferenced blobs can continue. The same for a stored blob whose
-          digest is in text that starts like a marker and is none. *)
+          digest is anywhere in a reference that does not decode. *)
   | Unpinnable_malformed_blob_ref of
       { path : string
       ; line : int
       ; detail : string
       }
-      (** A malformed structured [_blob]/history stored object whose [sha256]
-          was missing or invalid and therefore could not be pinned. Callers
-          must treat this as fail-closed and refuse blob deletion while still
-          recording observation telemetry. The same holds for a file no store
-          wrote whose digests cannot be seen, and for a blob named without a
-          media type that cannot be checked for being a manifest. *)
+      (** Something that may name blobs the scan cannot tell: a file no store
+          wrote whose digests cannot be seen, or a blob named without a media
+          type that cannot be checked for being a manifest. Callers must treat
+          this as fail-closed and refuse blob deletion while still recording
+          observation telemetry. *)
+  | Names_no_stored_blob of
+      { path : string
+      ; line : int
+      ; detail : string
+      }
+      (** A reference that does not decode and holds no digest of a stored
+          blob. It keeps nothing and does not stop a deletion. *)
 
 val malformed_reference_warning_to_string : malformed_reference_warning -> string
 
@@ -336,13 +352,11 @@ val live_references_resilient :
   scope:scope ->
   (live_references * malformed_reference_warning list, error) result
 (** Resilient variant used by the in-server sweep ({!Tool_blob_sweep}).
-    Malformed legacy structured [_blob] wrappers are defensively pinned when
-    they carry a valid [sha256] (and reported as warnings rather than aborting
-    the scan), while unpinnable malformed [_blob] objects emit
-    {!Unpinnable_malformed_blob_ref} so the caller blocks deletion fail-closed.
-    Text that starts like a [[masc:blob ...]] marker and is none keeps every
-    stored blob whose digest it holds. Without such a digest it names no blob:
-    a blob has no other name. Unreadable stores still return [Error]. *)
+    A reference that does not decode, as a [_blob] object, a history stored
+    source or text that starts like a marker, pins the stored blobs whose
+    digests it holds and is reported as a warning rather than ending the scan.
+    What the scan cannot see is {!Unpinnable_malformed_blob_ref}, so the caller
+    blocks deletion fail-closed. Unreadable stores still return [Error]. *)
 
 val foreign_files : live_references -> string list
 (** The path of every file in a {!Dated_tree} that no store wrote, in the order

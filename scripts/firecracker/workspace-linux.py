@@ -95,6 +95,10 @@ def identities(bundle):
 def image_reference(bundle):
     # Named after the files that make the image. The same files keep their
     # image, and an update that is tried again finds the one it built.
+    # The kernel and the Debian packages come with the first setup. An update
+    # neither sends nor installs them, so a change to either has to add that
+    # here first: a worker already set up would keep its kernel, or fail to
+    # build an image that names a program it does not have.
     digests = b"".join(sha256(bundle.read(name)).digest() for name in IMAGE_FILES)
     return f"masc-workspace:arm64-{sha256(digests).hexdigest()}"
 

@@ -8,7 +8,7 @@ import { authSession } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { fetchKeeperPromptCaptureApi } from './keeper-prompt-api'
 import { fetchKeeperProviderInputApi, fetchKeeperTurnRecordsApi } from './keeper-turn-evidence-api'
-import { buildContextFillSeries } from './keeper-debug-companion'
+import { buildContextFillSeries, KeeperDebugCompanion } from './keeper-debug-companion'
 import { buildTurnCacheHitSeries } from './turn-cache-hit'
 import { KeeperChatTab } from './keeper-chat-tab'
 import type { TurnRecordEntry } from '../../api/dashboard-turn-records'
@@ -713,5 +713,90 @@ describe('the debug companion', () => {
       expect(workerChat.queryByTestId('keeper-cache-panel')).toBeNull()
     })
     workerChat.unmount()
+  })
+
+  it('aborts superseded raw trace loads and ignores late responses across clicks and tab switches', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const rawTraceRequests: Array<{
+      readonly file: string
+      readonly signal: AbortSignal | undefined
+      readonly resolve: (res: Response) => void
+    }> = []
+    const json = (data: unknown, status = 200) =>
+      new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), window.location.href)
+      if (url.pathname.endsWith('/raw-traces')) {
+        return json({
+          turns: [
+            { file: 'trace-a.jsonl', trace_id: 'tr-a', bytes: 2048, census: { state: 'whole_file', records: 12 }, modified_at: 100 },
+            { file: 'trace-b.jsonl', trace_id: 'tr-b', bytes: 4096, census: { state: 'whole_file', records: 24 }, modified_at: 200 },
+          ],
+        })
+      }
+      if (url.pathname.endsWith('/raw-trace')) {
+        const file = url.searchParams.get('file') ?? ''
+        return new Promise<Response>((resolve) => {
+          rawTraceRequests.push({ file, signal: init?.signal ?? undefined, resolve })
+        })
+      }
+      if (url.pathname.endsWith('/turn-records')) {
+        return json({
+          keeper: 'sangsu', count: 0, skipped_rows: 0, source: 'turn_record',
+          live_turn_in_progress: false, health: 'ok', entries: [],
+        })
+      }
+      if (url.pathname.endsWith('/tool-calls')) return json({ count: 0, entries: [] })
+      if (url.pathname.endsWith('/prompt-captures')) return json({ entries: [] })
+      if (url.pathname.endsWith('/checkpoints')) {
+        return json({ keeper: 'sangsu', trace_id: '', current_status: 'missing', current_error: null, current: null, history: [], history_errors: [] })
+      }
+      return json({})
+    }))
+
+    const onInspect = vi.fn()
+    const view = render(html`
+      <${KeeperDebugCompanion}
+        keeperName="sangsu"
+        ownership=${{ kind: 'operator' }}
+        onClose=${vi.fn()}
+        onInspect=${onInspect}
+      />
+    `)
+
+    const btnA = await view.findByRole('button', { name: /trace-a\.jsonl/ })
+    const btnB = view.getByRole('button', { name: /trace-b\.jsonl/ })
+
+    // 1. Click slow trace-a.jsonl, then click fast trace-b.jsonl -> trace-a aborted & late A does not hijack drawer
+    fireEvent.click(btnA)
+    await waitFor(() => expect(rawTraceRequests).toHaveLength(1))
+    expect(rawTraceRequests[0]!.file).toBe('trace-a.jsonl')
+
+    fireEvent.click(btnB)
+    await waitFor(() => expect(rawTraceRequests).toHaveLength(2))
+    expect(rawTraceRequests[1]!.file).toBe('trace-b.jsonl')
+    expect(rawTraceRequests[0]!.signal?.aborted).toBe(true)
+
+    rawTraceRequests[1]!.resolve(json({ file: 'trace-b.jsonl', lines: ['b1'] }))
+    await waitFor(() => expect(onInspect).toHaveBeenCalledTimes(1))
+    expect(onInspect).toHaveBeenLastCalledWith(expect.objectContaining({
+      title: 'Raw Trace · trace-b.jsonl',
+      kind: 'raw_trace',
+    }))
+
+    rawTraceRequests[0]!.resolve(json({ file: 'trace-a.jsonl', lines: ['a1'] }))
+    await new Promise((r) => setTimeout(r, 0))
+    expect(onInspect).toHaveBeenCalledTimes(1)
+
+    // 2. Click trace-a.jsonl, then switch to Context tab before it resolves -> aborted & onInspect not called
+    fireEvent.click(btnA)
+    await waitFor(() => expect(rawTraceRequests).toHaveLength(3))
+    fireEvent.click(view.getByRole('tab', { name: '컨텍스트' }))
+    await waitFor(() => expect(rawTraceRequests[2]!.signal?.aborted).toBe(true))
+
+    rawTraceRequests[2]!.resolve(json({ file: 'trace-a.jsonl', lines: ['a2'] }))
+    await new Promise((r) => setTimeout(r, 0))
+    expect(onInspect).toHaveBeenCalledTimes(1)
   })
 })

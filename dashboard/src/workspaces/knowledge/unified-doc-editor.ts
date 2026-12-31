@@ -84,6 +84,7 @@ import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { ConfirmButton } from '../../components/primitives/confirm-button'
 import { PopoverMenu } from '../../components/primitives/popover-menu'
 import { subscribeObserverFrames } from '../../core/observer'
+import { isAbortError } from '../../lib/async-state'
 import { formatRelativeTime } from '../../lib/format-time'
 import { attachmentUrlForId } from '../../lib/keeper-media'
 import {
@@ -543,7 +544,8 @@ export function ArtifactDraftEditor({
   // Export state (DOCX / PPTX / PDF / XLSX / HWPX / HWP)
   const [exportingFormat, setExportingFormat] = useState<DraftExportFormat | null>(null)
   const [exportNotice, setExportNotice] = useState<ExportNoticeState>(null)
-  const [downloadingExportId, setDownloadingExportId] = useState<string | null>(null)
+  const [downloadingExportIds, setDownloadingExportIds] = useState<ReadonlySet<string>>(() => new Set())
+  const downloadExportControllersRef = useRef<Map<string, AbortController>>(new Map())
   const [copiedSetupCmd, setCopiedSetupCmd] = useState(false)
   const exportInFlight = useRef(false)
 
@@ -602,6 +604,10 @@ export function ArtifactDraftEditor({
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      for (const controller of downloadExportControllersRef.current.values()) {
+        controller.abort()
+      }
+      downloadExportControllersRef.current.clear()
     }
   }, [])
 
@@ -1438,6 +1444,7 @@ export function ArtifactDraftEditor({
   }, [artifactId, applyDraftView, loadOrOpen])
 
   const handleDownloadExportReceipt = useCallback(async (receipt: DraftExportReceipt) => {
+    if (downloadExportControllersRef.current.has(receipt.attachment)) return
     // Deduplicated content can still carry another upload's original filename.
     const targetRef = {
       id: receipt.attachment,
@@ -1445,15 +1452,30 @@ export function ArtifactDraftEditor({
       mime_type: DOCUMENT_FORMAT_WIRE_MIME[receipt.format],
       filename: `${sanitizeExportBaseName(artifactTitle, artifactId)}-r${receipt.draft_revision}${DOCUMENT_FORMAT_EXTENSIONS[receipt.format]}`,
     }
-    setDownloadingExportId(receipt.attachment)
+    const controller = new AbortController()
+    downloadExportControllersRef.current.set(receipt.attachment, controller)
+    setDownloadingExportIds((prev) => new Set(prev).add(receipt.attachment))
     try {
-      const res = await downloadAttachment(targetRef)
-      if (!mountedRef.current) return
-      if (!res.ok) {
+      const res = await downloadAttachment(targetRef, { signal: controller.signal })
+      if (!mountedRef.current || controller.signal.aborted) return
+      if (!res.ok && res.error.kind !== 'aborted' && res.error.kind !== 'epoch_stale') {
         pushShellToast(res.error.message, 'error')
       }
+    } catch (e) {
+      if (!mountedRef.current || controller.signal.aborted || isAbortError(e)) return
+      pushShellToast(e instanceof Error ? e.message : '내보낸 파일을 내려받지 못했습니다.', 'error')
     } finally {
-      if (mountedRef.current) setDownloadingExportId(null)
+      if (downloadExportControllersRef.current.get(receipt.attachment) === controller) {
+        downloadExportControllersRef.current.delete(receipt.attachment)
+        if (mountedRef.current) {
+          setDownloadingExportIds((prev) => {
+            if (!prev.has(receipt.attachment)) return prev
+            const next = new Set(prev)
+            next.delete(receipt.attachment)
+            return next
+          })
+        }
+      }
     }
   }, [artifactId, artifactTitle])
 
@@ -1697,11 +1719,11 @@ export function ArtifactDraftEditor({
                 <button
                   type="button"
                   className="btn-ghost kn-btn-compact"
-                  disabled=${downloadingExportId === receipt.attachment}
+                  disabled=${downloadingExportIds.has(receipt.attachment)}
                   data-testid=${`draft-export-download-${receipt.format}-${idx}`}
                   onClick=${() => void handleDownloadExportReceipt(receipt)}
                 >
-                  ${downloadingExportId === receipt.attachment ? '받는 중…' : '다운로드'}
+                  ${downloadingExportIds.has(receipt.attachment) ? '받는 중…' : '다운로드'}
                 </button>
               </div>
             `)}

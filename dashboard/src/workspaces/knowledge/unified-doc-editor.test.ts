@@ -3362,4 +3362,134 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
       expect(draft.saves[1]).toEqual({ expected: 0, text: `${edited}, longer` })
     })
   })
+
+  it('tracks export receipt downloads per attachment ID, guards same-tick double-click, and aborts in-flight downloads on unmount', async () => {
+    const gen = generateUuidV7()
+    const b1 = generateUuidV7()
+    const attA = `att_${'a'.repeat(64)}`
+    const attB = `att_${'b'.repeat(64)}`
+    const seedDraft = {
+      mode: 'full' as const,
+      target: { artifact_id: ART_ID, generation: gen },
+      base_publication: 1,
+      base_sha256: 'a'.repeat(64),
+      rev: 4,
+      blocks: [
+        {
+          id: b1,
+          parent: null,
+          body: { kind: 'paragraph' as const, text: [{ kind: 'text' as const, text: 'Body' }] },
+          rev: 4,
+          edited_by: 'operator',
+          edited_at: '2026-12-01T00:00:00Z',
+        },
+      ],
+      content: 'Body',
+      threads: [],
+      exports: [
+        {
+          export_id: 'exp-a',
+          format: 'docx' as const,
+          draft_revision: 4,
+          attachment: attA,
+          actor: 'operator',
+          at: '2026-12-01T00:01:00Z',
+        },
+        {
+          export_id: 'exp-b',
+          format: 'pdf' as const,
+          draft_revision: 4,
+          attachment: attB,
+          actor: 'operator',
+          at: '2026-12-01T00:02:00Z',
+        },
+      ],
+      next_request_id: generateUuidV7(),
+    }
+
+    const fetchCalls = new Map<string, number>()
+    const resolvers = new Map<string, (res: Response) => void>()
+    const signals = new Map<string, AbortSignal | undefined>()
+    const createObjectURL = vi.fn(() => 'blob:receipt')
+    const revokeObjectURL = vi.fn()
+    const origCreateObjectURL = URL.createObjectURL
+    const origRevokeObjectURL = URL.revokeObjectURL
+    URL.createObjectURL = createObjectURL
+    URL.revokeObjectURL = revokeObjectURL
+    const anchorClickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof globalThis.fetch>((input, init) => {
+        const url = String(input)
+        const id = url.includes(attA) ? attA : url.includes(attB) ? attB : null
+        if (id) {
+          fetchCalls.set(id, (fetchCalls.get(id) ?? 0) + 1)
+          signals.set(id, init?.signal ?? undefined)
+          return new Promise<Response>((resolve) => {
+            resolvers.set(id, resolve)
+          })
+        }
+        return Promise.resolve(jsonResponse(seedDraft))
+      }),
+    )
+
+    try {
+      const view = render(html`
+        <${ArtifactDraftEditor}
+          artifactId=${ART_ID}
+          artifactTitle="Receipt Report"
+          artifactRevision=${1}
+          initialDraft=${seedDraft}
+          onClose=${vi.fn()}
+          onNavigate=${vi.fn()}
+        />
+      `)
+
+      const btnA = await view.findByTestId('draft-export-download-docx-0') as HTMLButtonElement
+      const btnB = view.getByTestId('draft-export-download-pdf-1') as HTMLButtonElement
+
+      // 1. Same-tick double-click on receipt A issues exactly 1 download request
+      act(() => {
+        btnA.click()
+        btnA.click()
+      })
+      await waitFor(() => expect(resolvers.has(attA)).toBe(true))
+      expect(fetchCalls.get(attA)).toBe(1)
+      expect(btnA.disabled).toBe(true)
+
+      // 2. Start receipt B concurrently, then resolve A -> B must remain disabled
+      fireEvent.click(btnB)
+      await waitFor(() => expect(resolvers.has(attB)).toBe(true))
+      expect(btnB.disabled).toBe(true)
+
+      await act(async () => {
+        resolvers.get(attA)!(new Response(new Uint8Array([0x50, 0x4b]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
+        }))
+        await Promise.resolve()
+      })
+      await waitFor(() => expect(btnA.disabled).toBe(false))
+      expect(btnB.disabled).toBe(true)
+      expect(createObjectURL).toHaveBeenCalledTimes(1)
+
+      // 3. Unmount while receipt B is pending -> B's signal is aborted and late response does not trigger download
+      view.unmount()
+      expect(signals.get(attB)?.aborted).toBe(true)
+
+      await act(async () => {
+        resolvers.get(attB)!(new Response(new Uint8Array([0x25, 0x50]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/pdf' },
+        }))
+        await Promise.resolve()
+      })
+      expect(createObjectURL).toHaveBeenCalledTimes(1)
+    } finally {
+      URL.createObjectURL = origCreateObjectURL
+      URL.revokeObjectURL = origRevokeObjectURL
+      anchorClickSpy.mockRestore()
+    }
+  })
 })

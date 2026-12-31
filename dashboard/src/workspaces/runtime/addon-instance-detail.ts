@@ -308,13 +308,6 @@ export function buildAction(variant: Json, draft: Readonly<Record<string, string
   return Object.fromEntries(action)
 }
 
-export const inputStyle = {
-  padding: 'var(--sp-1) var(--sp-2)',
-  background: 'var(--input-bg)',
-  border: '1px solid var(--input-edge-border)',
-  borderRadius: 'var(--radius-sm)',
-}
-
 /** One row action being filled: `schema` is its one alternative, and the `locked` members are not offered for editing. */
 export interface RowForm {
   readonly locked: Json
@@ -389,7 +382,7 @@ export function LaneAddonActionForm({ schema, unavailable, row, onSubmit, onInva
     if (required && command?.name === name) return null
     const control = choices
       ? required && choices.length === 1
-        ? html`<input ref=${ref} name=${name} className="mono" readOnly value=${choices[0]!.label} style=${inputStyle} />`
+        ? html`<input ref=${ref} name=${name} className="ap-input mono" readOnly value=${choices[0]!.label} />`
         : html`
             <select ref=${ref} className="ap-select" name=${name} value=${value} onChange=${onInput}>
               <option value="">${required ? '선택…' : '(보내지 않음)'}</option>
@@ -397,8 +390,8 @@ export function LaneAddonActionForm({ schema, unavailable, row, onSubmit, onInva
             </select>
           `
       : property.type === 'string' || property.type === 'integer' || property.type === 'number'
-        ? html`<input ref=${ref} name=${name} type="text" inputMode=${property.type === 'string' ? 'text' : 'decimal'} value=${value} onInput=${onInput} style=${inputStyle} />`
-        : html`<textarea ref=${ref} name=${name} rows=${2} className="mono" placeholder="JSON" value=${value} onInput=${onInput} style=${inputStyle} />`
+        ? html`<input ref=${ref} name=${name} className="ap-input" type="text" inputMode=${property.type === 'string' ? 'text' : 'decimal'} value=${value} onInput=${onInput} />`
+        : html`<textarea ref=${ref} name=${name} rows=${2} className="ap-input mono" placeholder="JSON" value=${value} onInput=${onInput} />`
     return html`
       <label key=${`${variantIndex}-${name}`}>
         <span>${memberTitle(name, property)} <small>${required ? choices?.length === 1 ? '자동' : '필수' : '선택'}${format && ` · ${format}`}</small></span>
@@ -430,7 +423,7 @@ export function LaneAddonActionForm({ schema, unavailable, row, onSubmit, onInva
             <label>
               <span>요청 내용 직접 입력</span>
               <small>아래 입력 형식에 맞춰 JSON 객체 한 개를 작성하세요. 이 내용으로 실행됩니다.</small>
-              <textarea rows=${3} className="mono" value=${rawJson} style=${inputStyle}
+              <textarea rows=${3} className="ap-input mono" value=${rawJson}
                 onInput=${(e: SyntheticEvent) => setRawJson((e.target as HTMLTextAreaElement).value)} />
             </label>
           `

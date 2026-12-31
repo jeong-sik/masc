@@ -13,7 +13,7 @@
  * card follows the runs without a timer of its own.
  */
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ApiError } from '../../core/transport'
 import { html } from '../../lib/html'
 import type { Result } from '../../lib/result'
@@ -183,38 +183,53 @@ export interface PatchbayGroupChecksProps {
 
 export function PatchbayGroupChecks(props: PatchbayGroupChecksProps) {
   const [requests, setRequests] = useState<ReadonlyMap<string, StopRequest>>(new Map())
-  const setRequest = (runId: string, request: StopRequest) =>
-    setRequests((prev) => new Map(prev).set(runId, request))
+  const sendingRunsRef = useRef<Set<string>>(new Set())
+  const mountedRef = useRef(true)
 
-  const stop = (runId: string) => {
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  const setRequest = (runId: string, request: StopRequest) => {
+    if (!mountedRef.current) return
+    setRequests((prev) => new Map(prev).set(runId, request))
+  }
+
+  const stop = async (runId: string) => {
     const cancel = props.cancel
-    if (cancel === null) return
+    if (cancel === null || sendingRunsRef.current.has(runId)) return
+    sendingRunsRef.current.add(runId)
     setRequest(runId, { phase: 'sending' })
-    void cancel(runId).then(
-      (res) => {
-        if (!res.ok) {
-          setRequest(runId, { phase: 'failed', note: cancelFailedText(res.error.message) })
+    try {
+      const res = await cancel(runId)
+      if (!mountedRef.current) return
+      if (!res.ok) {
+        setRequest(runId, { phase: 'failed', note: cancelFailedText(res.error.message) })
+        return
+      }
+      switch (res.value) {
+        case 'stop_requested':
+          setRequest(runId, { phase: 'sent' })
           return
-        }
-        switch (res.value) {
-          case 'stop_requested':
-            setRequest(runId, { phase: 'sent' })
-            return
-          case 'already_ended':
-            setRequest(runId, { phase: 'answered', note: GROUP_CHECKS_TEXT.alreadyEnded })
-            return
-          case 'unknown_run':
-            setRequest(runId, { phase: 'answered', note: GROUP_CHECKS_TEXT.unknownRun })
-            return
-        }
-      },
-      (error: unknown) => {
-        setRequest(runId, {
-          phase: 'failed',
-          note: cancelFailedText(error instanceof Error ? error.message : String(error)),
-        })
-      },
-    )
+        case 'already_ended':
+          setRequest(runId, { phase: 'answered', note: GROUP_CHECKS_TEXT.alreadyEnded })
+          return
+        case 'unknown_run':
+          setRequest(runId, { phase: 'answered', note: GROUP_CHECKS_TEXT.unknownRun })
+          return
+      }
+    } catch (error: unknown) {
+      if (!mountedRef.current) return
+      setRequest(runId, {
+        phase: 'failed',
+        note: cancelFailedText(error instanceof Error ? error.message : String(error)),
+      })
+    } finally {
+      sendingRunsRef.current.delete(runId)
+    }
   }
 
   const definitions = props.checks.map((check) => {
@@ -293,7 +308,7 @@ export function PatchbayGroupChecks(props: PatchbayGroupChecksProps) {
                           className="pb-btn pb-btn--sm"
                           data-testid=${`pb-group-check-run-stop-${run.id}`}
                           aria-label=${`${props.groupTitle}의 ${run.check} 검사 끊기 · ${run.keeper} · ${run.task}`}
-                          onClick=${() => stop(run.id)}
+                          onClick=${() => { void stop(run.id) }}
                         >
                           ${GROUP_CHECKS_TEXT.stop}
                         </button>

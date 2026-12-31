@@ -106,6 +106,7 @@ describe('workspaces/settings', () => {
     container.remove()
     resourceCache.clearAll()
     globalThis.fetch = originalFetch
+    vi.useRealTimers()
     vi.restoreAllMocks()
   })
 
@@ -792,6 +793,10 @@ describe('workspaces/settings', () => {
   it('reads what somebody else saved while a save of its own ran and failed', async () => {
     let logLevel = 'info'
     let events!: ReadableStreamDefaultController<Uint8Array>
+    let markNoticeHeard!: () => void
+    const noticeHeard = new Promise<void>((resolve) => { markNoticeHeard = resolve })
+    let releaseSave!: () => void
+    const savePending = new Promise<void>((resolve) => { releaseSave = resolve })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input) === '/api/v1/config/patch' && init?.method === 'POST') {
         const heard = new Promise<void>((resolve) => { const off = subscribeObserverFrames(() => { off(); resolve() }) })
@@ -799,7 +804,8 @@ describe('workspaces/settings', () => {
         events.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type: 'runtime_config_changed', ts_unix: 1_700_000_100 })}\n\n`))
         await heard
         // The notice is taken up, and passed over, while the save still runs.
-        await flushUi(WORK_READ_COALESCE_MS + 50)
+        markNoticeHeard()
+        await savePending
         return jsonResponse({ error: { code: 'internal', message: 'disk full' } }, 500)
       }
       if (!String(input).startsWith('/api/v1/config/schema')) return jsonResponse({})
@@ -816,6 +822,7 @@ describe('workspaces/settings', () => {
     const stream = startObserverStream({ autoReconnect: false, fetchImpl: async () =>
       new Response(new ReadableStream<Uint8Array>({ start: (c) => { events = c } }), { headers: observerHeaders }) })
     try {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
       await vi.waitFor(() => expect(observerConnected.value).toBe(true))
       render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       const select = await vi.waitFor(() => {
@@ -826,11 +833,21 @@ describe('workspaces/settings', () => {
       fireEvent.change(select, { target: { value: 'debug' } })
       fireEvent.click(Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="settings-save-bar"] button'))
         .find((button) => button.textContent?.trim() === '저장')!)
+      await noticeHeard
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(WORK_READ_COALESCE_MS + 50)
+      })
+      await act(async () => {
+        releaseSave()
+        await Promise.resolve()
+      })
       // The bar names the edit whose value has changed in the file.
       await vi.waitFor(() => expect(container.querySelector('.set-save-bar-notices li')).not.toBeNull(), { timeout: 3000 })
     } finally {
+      releaseSave()
       stopObserverStream()
       await stream
+      vi.useRealTimers()
     }
   })
 

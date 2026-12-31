@@ -482,4 +482,107 @@ describe('CandleTab UX & keyboard navigation', () => {
     await pressWindowKey('Enter')
     expect(onNavigate).toHaveBeenLastCalledWith(keeperPath(keeperOrder2[0]!, 'portrait-candle'))
   })
+
+  it('guards same-tick double Hold Release and keeps goal-b observation intact when goal-a settles after route switch', async () => {
+    const goalInspectCalls: string[] = []
+    const releaseResolvers: Array<(res: Response) => void> = []
+    const releasePayloads: Record<string, unknown>[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/dashboard/goals/candle/hold/release' && init?.method === 'POST') {
+        releasePayloads.push(JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>)
+        return new Promise<Response>((resolve) => { releaseResolvers.push(resolve) })
+      }
+      if (isCandleTabLedgerRead(input, init)) {
+        return jsonResponse({
+          data: gqlCandleLedgerReady({
+            diagnostics: {
+              unattributedCount: 0,
+              backlogFencedCount: 0,
+              zeroLinkedTasksGoals: 0,
+              heldWindowsCount: 1,
+              items: [],
+            },
+          }),
+        })
+      }
+      if (isWorkspacePathsRead(input, init)) return workspacePathsReply('/work')
+      if (isGoalCandleObservationRead(input, init)) {
+        const parsed = parseGraphqlRequest(input, init)
+        const goalId = String(parsed?.vars.goalId ?? '')
+        goalInspectCalls.push(goalId)
+        return jsonResponse({ data: gqlGoalCandleObserved({ goalId }) })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const onNavigate = vi.fn()
+    const onInspect = vi.fn()
+    render(
+      html`<${CandleTab} onNavigate=${onNavigate} onInspect=${onInspect} entityId="goal-a" />`,
+      { container },
+    )
+    await flushUi(8)
+
+    const holdReleaseBtn = () => [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((b) => b.textContent?.trim() === 'Hold Release')
+    expect(holdReleaseBtn()).toBeTruthy()
+    expect(goalInspectCalls).toEqual(['goal-a'])
+
+    // 1. Two synchronous Hold Release clicks fire exactly 1 POST
+    const btn = holdReleaseBtn()!
+    act(() => {
+      btn.click()
+      btn.click()
+    })
+    await flushUi()
+    expect(releasePayloads).toHaveLength(1)
+    expect(releasePayloads[0]).toMatchObject({ goal_id: 'goal-a' })
+
+    // 2. Switch entityId="goal-b" while goal-a's release is still pending
+    render(
+      html`<${CandleTab} onNavigate=${onNavigate} onInspect=${onInspect} entityId="goal-b" />`,
+      { container },
+    )
+    await flushUi(8)
+    expect(goalInspectCalls).toEqual(['goal-a', 'goal-b'])
+    expect(container.querySelector('[data-testid="candle-observation-payload"]')).not.toBeNull()
+
+    // 3. Settle goal-a with failure -> goal-b observation stays intact, no error banner, no re-inspect of goal-a
+    await act(async () => {
+      releaseResolvers[0]!(jsonResponse({ error: 'hold already expired on goal-a' }, 409))
+      await Promise.resolve()
+    })
+    await flushUi(8)
+
+    expect(goalInspectCalls).toEqual(['goal-a', 'goal-b'])
+    expect(container.querySelector('[data-testid="candle-observation-payload"]')).not.toBeNull()
+    expect(container.querySelector('.wk-notice--err')).toBeNull()
+    expect(container.textContent).toContain('goal-b')
+
+    // 4. Start release on goal-b, switch to goal-c, settle goal-b with success -> goal-c stays intact, no re-inspect of goal-b
+    const btnB = holdReleaseBtn()!
+    fireEvent.click(btnB)
+    await flushUi()
+    expect(releasePayloads).toHaveLength(2)
+
+    render(
+      html`<${CandleTab} onNavigate=${onNavigate} onInspect=${onInspect} entityId="goal-c" />`,
+      { container },
+    )
+    await flushUi(8)
+    expect(goalInspectCalls).toEqual(['goal-a', 'goal-b', 'goal-c'])
+
+    await act(async () => {
+      releaseResolvers[1]!(jsonResponse({ outcome: 'released', goal_id: 'goal-b' }))
+      await Promise.resolve()
+    })
+    await flushUi(8)
+
+    expect(goalInspectCalls).toEqual(['goal-a', 'goal-b', 'goal-c'])
+    expect(container.querySelector('[data-testid="candle-observation-payload"]')).not.toBeNull()
+    expect(container.textContent).toContain('goal-c')
+  })
 })

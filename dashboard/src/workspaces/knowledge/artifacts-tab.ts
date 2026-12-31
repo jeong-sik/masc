@@ -55,6 +55,7 @@ import {
   authSession,
   canAccessMemberWorkspace,
   canManageWorkspaceContent,
+  currentSessionEpoch,
   isEpochCurrent,
   sessionEpoch,
 } from '../../core/auth'
@@ -216,7 +217,8 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
 
   // What the last read of the checks answered, or why it did not. `null` until one ended.
   const [checksList, setChecksList] = useState<Result<ArtifactCheckList, string> | null>(null)
-  const [togglingCheckId, setTogglingCheckId] = useState<string | null>(null)
+  const [togglingCheckIds, setTogglingCheckIds] = useState<ReadonlySet<string>>(() => new Set())
+  const togglingCheckIdsRef = useRef<Set<string>>(new Set())
 
   const [loadedDoc, setLoadedDoc] = useState<ArtifactDocumentData | null>(null)
   const doc = loadedDoc?.artifact.id === selectedId ? loadedDoc : null
@@ -247,6 +249,11 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       checksAbortRef.current?.abort()
     }
   }, [])
+
+  useEffect(() => {
+    togglingCheckIdsRef.current.clear()
+    setTogglingCheckIds((prev) => (prev.size === 0 ? prev : new Set()))
+  }, [epoch])
 
   const openArtifactTab = useCallback((id: string) => {
     setSelectedId(id)
@@ -504,16 +511,19 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
 
   const toggleCheck = useCallback(async (item: PublishedArtifactItem) => {
     if (!canManageWorkspaceContent(authSession.peek()) || !checksList?.ok || !item.sha256) return
+    if (togglingCheckIdsRef.current.has(item.id)) return
     const state = resolveArtifactCheck(item, checksList.value)
     if (state.kind !== 'known') {
       pushShellToast(state.message, 'warning')
       return
     }
+    const startEpoch = currentSessionEpoch()
     const nextChecked = !(state.check?.checked ?? false)
-    setTogglingCheckId(item.id)
+    togglingCheckIdsRef.current.add(item.id)
+    setTogglingCheckIds((prev) => new Set(prev).add(item.id))
     try {
       const updated = await setArtifactCheck(item, state.check, nextChecked)
-      if (!mountedRef.current) return
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       setChecksList((prev) => {
         if (!prev?.ok) return prev
         const rest = prev.value.checks.filter((c) => !(c.id === updated.id && c.revision === updated.revision))
@@ -521,10 +531,20 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       })
       pushShellToast(updated.checked ? '문서를 확인 완료로 표시했습니다.' : '문서 확인 표시를 해제했습니다.', 'success')
     } catch (e) {
-      if (!mountedRef.current) return
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       pushShellToast(e instanceof Error ? e.message : '확인 상태를 변경하지 못했습니다.', 'error')
     } finally {
-      if (mountedRef.current) setTogglingCheckId(null)
+      if (isEpochCurrent(startEpoch)) {
+        togglingCheckIdsRef.current.delete(item.id)
+        if (mountedRef.current) {
+          setTogglingCheckIds((prev) => {
+            if (!prev.has(item.id)) return prev
+            const next = new Set(prev)
+            next.delete(item.id)
+            return next
+          })
+        }
+      }
     }
   }, [checksList])
 
@@ -1185,7 +1205,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
                     type="button"
                     className=${`kn-check-btn ${activeCheckState.check?.checked ? 'kn-check-btn--checked' : 'btn-ghost'}`}
                     aria-pressed=${activeCheckState.check?.checked ? 'true' : 'false'}
-                    disabled=${togglingCheckId === doc.artifact.id}
+                    disabled=${togglingCheckIds.has(doc.artifact.id)}
                     data-testid="artifact-check-toggle"
                     onClick=${() => void toggleCheck(doc.artifact)}
                   >

@@ -148,13 +148,37 @@ export function CandleTab(props: WorkspaceViewProps) {
     sortedBalancesRef.current = rows
   }, [])
 
+  const epoch = sessionEpoch.value
   const [inspectGoalId, setInspectGoalId] = useState(props.entityId ?? '')
+  const inspectGoalIdRef = useRef(props.entityId ?? '')
+  const updateInspectGoalId = useCallback((next: string) => {
+    inspectGoalIdRef.current = next
+    setInspectGoalId(next)
+  }, [])
   const [observation, setObservation] = useState<GoalCandleObservation | null>(null)
   const [goalCandleLoading, setGoalCandleLoading] = useState(false)
   const [goalCandleError, setGoalCandleError] = useState<string | null>(null)
   const [releaseBusy, setReleaseBusy] = useState<string | null>(null)
+  const releaseBusyRef = useRef(false)
+  const mountedRef = useRef(true)
+  const prevEpochRef = useRef(epoch)
   const [releaseFeedback, setReleaseFeedback] = useState<{ kind: 'err'; message: string } | null>(null)
   const inspectAbortRef = useRef<AbortController | null>(null)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    if (prevEpochRef.current === epoch) return
+    prevEpochRef.current = epoch
+    releaseBusyRef.current = false
+    setReleaseBusy(null)
+    setReleaseFeedback(null)
+  }, [epoch])
 
   const loadLedger = useCallback(async (reason: FetchReason) => {
     if (!canAccessMemberWorkspace(authSession.peek())) return
@@ -193,7 +217,7 @@ export function CandleTab(props: WorkspaceViewProps) {
     setGoalCandleError(null)
     setObservation(null)
     const wsRes = await readWorkspacePrecondition(signal)
-    if (signal.aborted) return
+    if (signal.aborted || !mountedRef.current) return
     if (sessionEpoch.peek() !== epoch) {
       setGoalCandleLoading(false)
       return
@@ -210,7 +234,7 @@ export function CandleTab(props: WorkspaceViewProps) {
       expectedMascRoot: workspace.masc_root,
       signal,
     })
-    if (signal.aborted) return
+    if (signal.aborted || !mountedRef.current) return
     setGoalCandleLoading(false)
     if (sessionEpoch.peek() !== epoch) return
     if (!res.ok) {
@@ -229,16 +253,18 @@ export function CandleTab(props: WorkspaceViewProps) {
 
   useEffect(() => {
     if (props.entityId && canInspectGoalCandle) {
-      setInspectGoalId(props.entityId)
+      updateInspectGoalId(props.entityId)
+      setReleaseFeedback(null)
       void inspectGoalCandle(props.entityId)
     } else if (!canInspectGoalCandle) {
       inspectAbortRef.current?.abort()
       setObservation(null)
       setGoalCandleLoading(false)
       setGoalCandleError(null)
+      setReleaseFeedback(null)
     }
     return () => inspectAbortRef.current?.abort()
-  }, [props.entityId, canInspectGoalCandle, inspectGoalCandle])
+  }, [props.entityId, canInspectGoalCandle, inspectGoalCandle, updateInspectGoalId])
 
   const currentObservation = observation?.goalId === inspectGoalId.trim() ? observation : null
   const heldRequestId = currentObservation?.held?.requestId ?? null
@@ -246,32 +272,47 @@ export function CandleTab(props: WorkspaceViewProps) {
 
   const handleReleaseHold = async (target: GoalCandleObservation, requestId: string, verificationRunId: string) => {
     if (!canAccessAdmin(authSession.peek())) return
-    if (releaseBusy !== null || sessionEpoch.peek() !== target.epoch
+    if (releaseBusyRef.current || releaseBusy !== null || sessionEpoch.peek() !== target.epoch
         || activeWorkspaceId.peek() !== target.workspaceId || currentObservation !== target) return
     const { goalId } = target
+    releaseBusyRef.current = true
     setReleaseBusy(goalId)
     setReleaseFeedback(null)
-    const res = await apiMutate<Record<string, unknown>>(
-      'POST',
-      '/api/v1/dashboard/goals/candle/hold/release',
-      {
-        goal_id: goalId,
-        expected_workspace: target.workspace,
-        expected_hold: { request_id: requestId, verification_run_id: verificationRunId },
-      },
-    )
-    setReleaseBusy(null)
-    if (sessionEpoch.peek() !== target.epoch) return
+    let res: Awaited<ReturnType<typeof apiMutate<Record<string, unknown>>>>
+    try {
+      res = await apiMutate<Record<string, unknown>>(
+        'POST',
+        '/api/v1/dashboard/goals/candle/hold/release',
+        {
+          goal_id: goalId,
+          expected_workspace: target.workspace,
+          expected_hold: { request_id: requestId, verification_run_id: verificationRunId },
+        },
+      )
+    } finally {
+      if (sessionEpoch.peek() === target.epoch) {
+        releaseBusyRef.current = false
+        if (mountedRef.current) setReleaseBusy(null)
+      }
+    }
+    if (!mountedRef.current || sessionEpoch.peek() !== target.epoch) return
+    const stillInspectingGoal = inspectGoalIdRef.current.trim() === goalId
     if (!res.ok || !isRecord(res.value) || res.value.outcome !== 'released' || res.value.goal_id !== goalId) {
       const detail = res.ok ? '서버가 보류 해제를 확인하지 않았습니다.' : res.error.message
-      setReleaseFeedback({ kind: 'err', message: `보류 해제 실패 (${goalId}): ${detail}` })
-      await inspectGoalCandle(goalId)
+      if (stillInspectingGoal) {
+        setReleaseFeedback({ kind: 'err', message: `보류 해제 실패 (${goalId}): ${detail}` })
+        await inspectGoalCandle(goalId)
+      }
       return
     }
-    setReleaseFeedback(null)
+    if (stillInspectingGoal) setReleaseFeedback(null)
     pushShellToast(`Goal ${goalId} Candle 지급 보류 해제됨`, 'success')
     resourceCache.invalidateTopic('candle')
-    await Promise.all([loadLedger('manual'), inspectGoalCandle(goalId)])
+    if (stillInspectingGoal) {
+      await Promise.all([loadLedger('manual'), inspectGoalCandle(goalId)])
+    } else {
+      await loadLedger('manual')
+    }
   }
 
   const chartData = useMemo<uPlot.AlignedData>(() => {
@@ -603,10 +644,11 @@ export function CandleTab(props: WorkspaceViewProps) {
                       disabled=${releaseBusy !== null}
                       onInput=${(e: SyntheticEvent) => {
                         inspectAbortRef.current?.abort()
-                        setInspectGoalId((e.target as HTMLInputElement).value)
+                        updateInspectGoalId((e.target as HTMLInputElement).value)
                         setObservation(null)
                         setGoalCandleLoading(false)
                         setGoalCandleError(null)
+                        setReleaseFeedback(null)
                       }}
                       onKeyDown=${(e: ReactKeyboardEvent<HTMLInputElement>) => {
                         if (
@@ -708,7 +750,8 @@ export function CandleTab(props: WorkspaceViewProps) {
                               className="btn-ghost"
                               disabled=${releaseBusy !== null}
                               onClick=${() => {
-                                setInspectGoalId(item.goalId)
+                                updateInspectGoalId(item.goalId)
+                                setReleaseFeedback(null)
                                 void inspectGoalCandle(item.goalId)
                               }}
                             >

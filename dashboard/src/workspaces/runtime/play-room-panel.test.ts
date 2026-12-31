@@ -206,3 +206,60 @@ it('retries a send on the machine it was first sent from after the viewer switch
   expect(posts.map(post => post.machine)).toEqual(['dos', 'dos'])
   expect(posts[1]!.message_id).toBe(posts[0]!.message_id)
 })
+
+it('blocks same-tick double send/readOlder, aborts pending readOlder on unmount, and avoids post-unmount state writes', async () => {
+  let resolvePost!: (res: Response) => void
+  let resolveOlder!: (res: Response) => void
+  let olderSignal: AbortSignal | undefined
+  let postCount = 0
+  let olderCount = 0
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+  vi.stubGlobal('fetch', (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    const method = init?.method ?? 'GET'
+    if (method === 'POST') {
+      postCount += 1
+      return new Promise<Response>((resolve) => { resolvePost = resolve })
+    }
+    if (url.includes('?before=')) {
+      olderCount += 1
+      olderSignal = init?.signal ?? undefined
+      return new Promise<Response>((resolve) => { resolveOlder = resolve })
+    }
+    return json(page([message(10, 'kim', '최신 글')], true))
+  }) satisfies typeof fetch)
+
+  try {
+    const view = renderPanel()
+    const olderBtn = await view.findByRole('button', { name: '이전 대화' })
+    const input = view.getByLabelText('DOS 대화 입력') as HTMLTextAreaElement
+    fireEvent.change(input, { target: { value: '동시 전송' } })
+    const sendBtn = view.getByRole('button', { name: '대화 보내기' })
+
+    // Same-tick double-clicks on Send and Read Older each send only 1 request
+    act(() => {
+      sendBtn.click()
+      sendBtn.click()
+      olderBtn.click()
+      olderBtn.click()
+    })
+    await waitFor(() => {
+      expect(postCount).toBe(1)
+      expect(olderCount).toBe(1)
+    })
+
+    // Unmounting while both requests are pending aborts readOlder and settles cleanly
+    view.unmount()
+    expect(olderSignal?.aborted).toBe(true)
+
+    await act(async () => {
+      resolveOlder(json(page([message(9, 'kim', '이전 글')], false)))
+      resolvePost(json(page([message(10, 'kim', '최신 글'), message(11, 'operator', '동시 전송')], false)))
+      await Promise.resolve()
+    })
+    expect(errorSpy).not.toHaveBeenCalled()
+  } finally {
+    errorSpy.mockRestore()
+  }
+})

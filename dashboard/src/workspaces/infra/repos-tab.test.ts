@@ -950,6 +950,69 @@ describe('settings: Git repositories', () => {
       expect(document.activeElement).toBe(searchInput)
     })
   })
+
+  it('blocks same-tick double-submit on scan and remove and drops post-unmount settlement', async () => {
+    let resolveDiscover!: (res: Response) => void
+    let resolveRemove!: (res: Response) => void
+    let discoverCount = 0
+    let removeCount = 0
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    stubServer((url, method) => {
+      if (method === 'POST' && url.pathname === '/api/v1/repositories/discover') {
+        discoverCount += 1
+        return new Promise<Response>((resolve) => { resolveDiscover = resolve })
+      }
+      if (method === 'DELETE' && url.pathname === '/api/v1/repositories/beta') {
+        removeCount += 1
+        return new Promise<Response>((resolve) => { resolveRemove = resolve })
+      }
+      return undefined
+    })
+
+    try {
+      mount()
+      await settled()
+
+      // 1. Same-tick double-click on Scan fires 1 POST /api/v1/repositories/discover
+      const scanBtn = buttonNamed('작업 공간 폴더에서 저장소 모두 찾아 등록')!
+      act(() => {
+        scanBtn.click()
+        scanBtn.click()
+      })
+      await vi.waitFor(() => expect(discoverCount).toBe(1))
+      await act(async () => {
+        resolveDiscover(jsonResponse({ discovered: 0, registered: 0 }))
+        await Promise.resolve()
+      })
+      await vi.waitFor(() => expect(buttonNamed('작업 공간 폴더에서 저장소 모두 찾아 등록')?.disabled).toBe(false))
+
+      // 2. Same-tick double-click on Remove Confirm fires 1 DELETE /api/v1/repositories/beta
+      act(() => { buttonNamed('beta')!.click() })
+      await settled()
+      act(() => { buttonNamed('등록 해제')!.click() })
+      await vi.waitFor(() => expect(buttonNamed('해제 확인')).toBeDefined())
+      const confirmBtn = buttonNamed('해제 확인')!
+      act(() => {
+        confirmBtn.click()
+        confirmBtn.click()
+      })
+      await vi.waitFor(() => expect(removeCount).toBe(1))
+
+      // 3. Unmount while DELETE is pending -> settling emits no toast and no post-unmount error
+      const toastsBeforeUnmount = toasts().length
+      errorSpy.mockClear()
+      render(null, { container })
+      await act(async () => {
+        resolveRemove(jsonResponse({ id: 'beta', removed: true }))
+        await Promise.resolve()
+      })
+      expect(toasts().length).toBe(toastsBeforeUnmount)
+      expect(errorSpy).not.toHaveBeenCalled()
+    } finally {
+      errorSpy.mockRestore()
+    }
+  })
 })
 
 describe('RepoTable when its status column folds', () => {

@@ -351,10 +351,11 @@ export function fetchKeeperRawTracesApi(keeper: string, limit = 15): Promise<Res
   )
 }
 
-export function fetchKeeperRawTracePageApi(keeper: string, file: string, limit = 30) {
+export function fetchKeeperRawTracePageApi(keeper: string, file: string, limit = 30, signal?: AbortSignal) {
   const qs = new URLSearchParams({ file, limit: String(limit) })
   return apiGet<Record<string, unknown>>(
     `/api/v1/keepers/${encodeURIComponent(keeper)}/raw-trace?${qs.toString()}`,
+    signal ? { signal } : undefined,
   )
 }
 

@@ -354,6 +354,116 @@ describe('ArtifactsTab check toggle and Markdown collaborative draft entrypoint'
     expect(view.queryByTestId('artifact-check-toggle')).toBeNull()
   })
 
+  it('tracks toggleCheck busy state per artifact ID and blocks same-tick double-submit', async () => {
+    const artA = `artifact-${'a'.repeat(32)}`
+    const artB = `artifact-${'b'.repeat(32)}`
+    const sha = 'a'.repeat(64)
+    const pendingById = new Map<string, Array<(res: Response) => void>>()
+    const postCounts = new Map<string, number>()
+
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>((input, init) => {
+      const url = String(input)
+      if (isPublishedArtifactsListGqlUrl(url)) {
+        return Promise.resolve(jsonResponse(makePublishedArtifactsListingGqlEnvelope({
+          artifacts: [
+            makeArtifactSummary(artA, 'Artifact Alpha', 'markdown'),
+            makeArtifactSummary(artB, 'Artifact Beta', 'markdown'),
+          ],
+          diagnostics: [],
+        })))
+      }
+      if (isPublishedArtifactDetailGqlUrl(url)) {
+        const id = String(parseGqlVariables(url).artifactId ?? '')
+        const title = id === artA ? 'Artifact Alpha' : 'Artifact Beta'
+        return Promise.resolve(jsonResponse(makePublishedArtifactDocumentGqlEnvelope({
+          artifact: makeArtifactSummary(id, title, 'markdown'),
+          content: `# ${title}\n`,
+          revisions: [],
+        })))
+      }
+      if (graphqlOperation(url, init) === 'PublishedArtifactChecksQuery') {
+        return Promise.resolve(jsonResponse({
+          data: { publishedArtifactChecks: { __typename: 'ArtifactChecksListing', checks: [], diagnostics: [] } },
+        }))
+      }
+      if (url.endsWith('/api/v1/published-artifact-checks') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body ?? '{}')) as { id?: string }
+        const id = body.id ?? ''
+        postCounts.set(id, (postCounts.get(id) ?? 0) + 1)
+        return new Promise<Response>((resolve) => {
+          const list = pendingById.get(id) ?? []
+          list.push(resolve)
+          pendingById.set(id, list)
+        })
+      }
+      return Promise.resolve(new Response(null, { status: 404 }))
+    }))
+
+    const view = render(html`
+      <${RoutedScreen} screen=${ArtifactsTab} subroute="artifacts" entityId=${artA} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+    `)
+
+    const toggleA = await view.findByTestId('artifact-check-toggle') as HTMLButtonElement
+    // 1. Same-tick double-click on A sends only 1 POST
+    act(() => {
+      toggleA.click()
+      toggleA.click()
+    })
+    await waitFor(() => expect(pendingById.get(artA)?.length).toBe(1))
+    expect(postCounts.get(artA)).toBe(1)
+    expect(toggleA.disabled).toBe(true)
+
+    // 2. Switch to Artifact B and toggle B while A is still pending
+    const rowB = await view.findByText('Artifact Beta')
+    fireEvent.click(rowB.closest('button')!)
+    await waitFor(() => {
+      const toggleB = view.getByTestId('artifact-check-toggle') as HTMLButtonElement
+      expect(view.container.textContent).toContain(artB)
+      expect(toggleB.disabled).toBe(false)
+    })
+    fireEvent.click(view.getByTestId('artifact-check-toggle'))
+    await waitFor(() => expect(pendingById.get(artB)?.length).toBe(1))
+    expect((view.getByTestId('artifact-check-toggle') as HTMLButtonElement).disabled).toBe(true)
+
+    // 3. Resolve A first -> B must stay disabled until B settles
+    await act(async () => {
+      pendingById.get(artA)![0]!(jsonResponse({
+        check: {
+          id: artA,
+          revision: 1,
+          body_sha256: sha,
+          checked: true,
+          change_id: `check-${'1'.repeat(32)}`,
+          changed_by: 'operator',
+          changed_at: '2026-12-01T00:00:00Z',
+        },
+      }))
+      await Promise.resolve()
+    })
+    expect((view.getByTestId('artifact-check-toggle') as HTMLButtonElement).disabled).toBe(true)
+
+    // 4. Resolve B -> B becomes enabled and marked checked
+    await act(async () => {
+      pendingById.get(artB)![0]!(jsonResponse({
+        check: {
+          id: artB,
+          revision: 1,
+          body_sha256: sha,
+          checked: true,
+          change_id: `check-${'2'.repeat(32)}`,
+          changed_by: 'operator',
+          changed_at: '2026-12-01T00:00:00Z',
+        },
+      }))
+      await Promise.resolve()
+    })
+    await waitFor(() => {
+      const toggleB = view.getByTestId('artifact-check-toggle') as HTMLButtonElement
+      expect(toggleB.disabled).toBe(false)
+      expect(toggleB.getAttribute('aria-pressed')).toBe('true')
+    })
+  })
+
   it('opens draft editor without render loop and preserves unsaved edits across tab switches and other screens', async () => {
     const artA = 'artifact-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
     const artB = 'artifact-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'

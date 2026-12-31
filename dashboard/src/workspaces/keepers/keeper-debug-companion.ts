@@ -38,6 +38,7 @@ import {
   keeperOwnershipKey,
 } from './keeper-access'
 import { KeeperRuntimeTrace } from './keeper-runtime-trace'
+import { KeeperAutonomyRecoveryStrip } from './keeper-runtime-lens-panel'
 import { KeeperToolCallInspector, toolDurationLabel } from './keeper-tool-call-inspector'
 import type { TurnRecordEntry, TurnRecordsResponse } from '../../api/dashboard-turn-records'
 import type { Result } from '../../lib/result'
@@ -694,11 +695,19 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     : checkpoints
       ? `${checkpoints.current_status}${checkpoints.current_error ? ` (${checkpoints.current_error})` : ''}`
       : countText(contextUnread)
+  const handleSelectCompanionTab = useCallback((nextTab: DebugCompanionTab) => {
+    tabRef.current = nextTab
+    if (nextTab !== 'trace') cancelRawTrace()
+    setTab(nextTab)
+  }, [cancelRawTrace])
+
   const tracePane = canTokenReadDebug && selectedTurnRecord?.keeper === keeperName
     && selectedTurnRecord.turn_ref === effectiveTurnRef
     ? html`<${KeeperRuntimeTrace}
         key=${JSON.stringify([ownershipKey, tab])}
         keeper=${keeperName} trace=${selectedTurnRecord.trace_id} turn=${selectedTurnRecord.absolute_turn} epoch=${epoch}
+        onInspect=${props.onInspect}
+        onSelectTab=${handleSelectCompanionTab}
       />` : null
 
   return html`
@@ -734,6 +743,8 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
       <div ref=${bodyRef} className="kp-companion-body" ...${debugTabs.panel}>
         ${tab === 'trace' && html`
           ${traceError && html`<div className="ap-error" role="alert">${traceError}</div>`}
+
+          <${KeeperAutonomyRecoveryStrip} keeperName=${keeperName} canReadTurns=${canReadTurns} />
 
           <div className="kp-card">
             <div className="kp-card-head">

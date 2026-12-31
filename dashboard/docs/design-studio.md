@@ -85,9 +85,10 @@ import { OrderButton } from './slow-bread/components/OrderButton'
 React를 쓰지 않으면 `components/order-button.js`를 불러오고 `<order-button>`을 그대로 씁니다.
 
 iPhone 앱에서는 받은 폴더를 Xcode에 패키지로 더하고, `import SlowBreadDesign`을 적은 파일에 `SlowBreadScreen()`을 놓습니다. 글꼴과 그림도 함께 들어옵니다. iOS 18부터 되고, Xcode 26 이상이 필요합니다.
+Android 앱에서는 받은 폴더를 프로젝트에 넣고 `settings.gradle.kts`에 `include(":slow-bread")`를, 앱의 `dependencies`에 `implementation(project(":slow-bread"))`를 적습니다. 그다음 `SlowBreadScreen()`을 놓습니다. Android 7부터 되고, Android Gradle plugin 9.3.1 이상이 필요합니다.
 React Native 앱에서는 받은 폴더를 소스 폴더에 넣고 `react-native/SlowBreadScreen`을 불러옵니다. 글꼴은 `react-native/theme`의 `fontFiles`를 `expo-font`로 먼저 읽습니다. `react-native-safe-area-context`가 필요합니다.
-부품도 저마다 들어 있어서 다른 화면에 놓을 수 있습니다. SwiftUI에서는 `OrderButton(label: "호밀빵 주문") { … }`, React Native에서는 `<OrderButton label="호밀빵 주문" onPress={…} />`처럼 적습니다.
-버튼과 링크가 할 일은 `swift/SlowBreadScreen.swift`나 `react-native/SlowBreadScreen.tsx`에 적습니다. 포스터, 카드, 슬라이드에는 앱 화면이 없습니다.
+부품도 저마다 들어 있어서 다른 화면에 놓을 수 있습니다. SwiftUI에서는 `OrderButton(label: "호밀빵 주문") { … }`, Compose에서는 `OrderButton(label = "호밀빵 주문", onClick = { … })`, React Native에서는 `<OrderButton label="호밀빵 주문" onPress={…} />`처럼 적습니다.
+버튼과 링크가 할 일은 그 플랫폼 폴더의 `SlowBreadScreen`에 적습니다. 포스터, 카드, 슬라이드에는 앱 화면이 없습니다.
 이미 한 번 내보낸 시안은 그때의 묶음이 그대로 나옵니다. 앱 화면은 새 시안을 내보내면 들어옵니다.
 
 색, 글꼴, 간격은 `foundation.css`, `tailwind.css`, `tokens.json`에 있습니다.

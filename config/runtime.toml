@@ -318,6 +318,11 @@ microvm_cpus = 4
 # Remove the line to leave that worker as it is. Written in MiB, as the
 # settings surface shows the size in effect; 3072m is 3 GiB.
 firecracker_worker_memory = "3072m"
+# The container engine that turns documents into pages, text and exported
+# files: "docker", or "apple_container" for one small VM a conversion on an
+# Apple silicon Mac. Each engine keeps its own images, so run
+# `masc document-renderer-setup` after changing it.
+document_renderer_runtime = "docker"
 # Container-side root under which Keeper playground bundles are mounted:
 # <base_path>/.masc/playground/<keeper>/ on the host is
 # <docker_playground_root>/<keeper>/ inside the container.

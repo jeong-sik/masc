@@ -1702,7 +1702,7 @@ let start_post_ready_owner_lanes
 
   let startup_sweep_document_renderer (state : Mcp_server.server_state) =
     let base_path = (Mcp_server.workspace_config state).base_path in
-    let runner = Document_renderer.default_docker_runner () in
+    let runner = Document_renderer.default_runner () in
     (match Document_renderer.sweep_orphan_containers ~runner ~base_path () with
      | Ok 0 -> ()
      | Ok removed ->

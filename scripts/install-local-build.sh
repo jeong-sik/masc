@@ -1567,11 +1567,12 @@ fi
 # that is this build's is left as it is, so most installs only look at it.
 if [ "$document_image" = true ]; then
   step "document export image"
-  echo "install-local-build: checking the document export image; a new one is built with Docker, which takes minutes"
-  if "$prefix/masc" document-renderer-setup; then
+  echo "install-local-build: checking the document export image; building a new one takes minutes"
+  document_setup=("$prefix/masc" document-renderer-setup --base-path "$workspace_root")
+  if "${document_setup[@]}"; then
     left_to_operator "The document image is shared. A running server from a different build may be unable to export until it restarts with this build."
   else
-    warn "documents cannot be exported yet; the lines above say why, and $prefix/masc document-renderer-setup, which needs Docker, tries again"
+    warn "documents cannot be exported yet; the lines above say why, and ${document_setup[*]} tries again. It needs the container engine that document_renderer_runtime in runtime.toml names, Docker unless it was changed"
   fi
   step_done
 else

@@ -345,7 +345,7 @@ let production_readers_with_runner ~document_runner ~base_path ~account_request 
 
 let production_readers ~base_path ~account_request ~kind ~media_type =
   production_readers_with_runner
-    ~document_runner:(Document_renderer.default_docker_runner ())
+    ~document_runner:(Document_renderer.default_runner ())
     ~base_path
     ~account_request
     ~kind

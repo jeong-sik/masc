@@ -62,19 +62,42 @@ let setup_error_to_string = function
     Printf.sprintf "image %s was not built: %s" image reason
 ;;
 
-let holds_label ~docker ~image digest =
+let command = function
+  | Lane_addon_types.Docker -> "docker"
+  | Lane_addon_types.Apple_container -> "container"
+;;
+
+let configured_runtime () =
+  Document_renderer_setting.runtime ()
+  |> Result.map (function
+    | Document_renderer_setting.Docker -> Lane_addon_types.Docker
+    | Document_renderer_setting.Apple_container -> Lane_addon_types.Apple_container)
+;;
+
+let installed ~run runtime =
+  let open Result.Syntax in
+  let* raw = run (Lane_addon_engine.image_arguments runtime image_name) in
+  let* image = Lane_addon_engine.image_of_inspect runtime raw in
+  let* raw_labels =
+    run (Lane_addon_engine.image_label_arguments image ~requested:image_name)
+  in
+  let* label = Lane_addon_engine.image_label_of_inspect image ~name:image_label raw_labels in
+  if Option.equal String.equal label (Some image_digest)
+  then Ok image
+  else Error (Printf.sprintf "%s was not built from this binary's inputs" image_name)
+;;
+
+let run_command command args =
   match
     With_process.with_process_args_in
-      docker
-      [| docker; "image"; "inspect"; "--format"; "{{json .Config.Labels}}"; image |]
+      command
+      (Array.of_list (command :: args))
       In_channel.input_all
   with
-  | raw, Unix.WEXITED 0 ->
-    (match Lane_addon_engine.image_label_of_inspect ~name:image_label raw with
-     | Ok (Some value) -> String.equal value digest
-     | Ok None | Error _ -> false)
-  | _, (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) -> false
-  | exception (Unix.Unix_error _ | Sys_error _) -> false
+  | raw, Unix.WEXITED 0 -> Ok raw
+  | _, ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status) ->
+    Error (Process_exit_text.of_status status)
+  | exception ((Unix.Unix_error _ | Sys_error _) as exn) -> Error (Local_io_failure.detail exn)
 ;;
 
 let write_context context files =
@@ -86,39 +109,36 @@ let write_context context files =
     files
 ;;
 
-let setup ?(docker = "docker") () =
-  if holds_label ~docker ~image:image_name image_digest
-  then Ok Already_built
-  else (
-    match Runtime_process_folder.create ~purpose:"doc-renderer-image" with
-    | exception Sys_error reason -> Error (Image_not_built { image = image_name; reason })
-    | context ->
-      let result =
-        match
-          write_context context image_inputs;
-          With_process.with_process_args_in
-            docker
-            [| docker
-             ; "build"
+let setup ?command:engine_command ~runtime () =
+  let engine_command = Option.value engine_command ~default:(command runtime) in
+  let run = run_command engine_command in
+  match installed ~run runtime with
+  | Ok _ -> Ok Already_built
+  | Error _ ->
+    let not_built reason = Error (Image_not_built { image = image_name; reason }) in
+    (match Runtime_process_folder.create ~purpose:"doc-renderer-image" with
+     | exception Sys_error reason -> not_built reason
+     | context ->
+       let built =
+         match write_context context image_inputs with
+         | exception ((Unix.Unix_error _ | Sys_error _) as exn) ->
+           Error (Local_io_failure.detail exn)
+         | () ->
+           run
+             [ "build"
              ; "--quiet"
              ; "--label"
              ; image_label ^ "=" ^ image_digest
              ; "--tag"
              ; image_name
              ; context
-            |]
-            In_channel.input_all
-        with
-        | _, Unix.WEXITED 0 -> Ok Built
-        | _, ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status) ->
-          Error
-            (Image_not_built
-               { image = image_name; reason = "docker build " ^ Process_exit_text.of_status status })
-        | exception ((Unix.Unix_error _ | Sys_error _) as exn) ->
-          Error (Image_not_built { image = image_name; reason = Local_io_failure.detail exn })
-      in
-      (match Fs_compat.remove_tree context with
-       | () -> ()
-       | exception (Unix.Unix_error _ | Sys_error _) -> ());
-      result)
+             ]
+           |> Result.map_error (fun detail -> engine_command ^ " build " ^ detail)
+       in
+       (match Fs_compat.remove_tree context with
+        | () -> ()
+        | exception (Unix.Unix_error _ | Sys_error _) -> ());
+       (match built with
+        | Ok _ -> Ok Built
+        | Error reason -> not_built reason))
 ;;

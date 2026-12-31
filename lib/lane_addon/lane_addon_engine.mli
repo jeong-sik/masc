@@ -6,6 +6,8 @@ type image_identity
     runtime. This observation belongs to one start, not to a mutable tag. *)
 val image_of_inspect : Lane_addon_types.runtime -> string -> (image_identity, string) result
 val image_digest : image_identity -> string
+val image_identity : Lane_addon_types.runtime -> string -> (image_identity, string) result
+(** The identity a digest that {!image_digest} gave stands for. *)
 val image_identity_to_json : image_identity -> Yojson.Safe.t
 (** Runtime and immutable digest observed during image resolution. This is not
     evidence that the container passed verification or started. *)
@@ -70,13 +72,14 @@ val engine_of_info :
   Lane_addon_types.runtime -> string ->
   (Lane_addon_lifecycle.engine, Lane_addon_lifecycle.engine_fault) result
 val image_arguments : Lane_addon_types.runtime -> string -> string list
-val image_label_arguments : image_identity -> (string list, string) result
-(** Reads the labels of the resolved image itself, by its immutable ID. An
-    Apple image's labels are not read, so it is an error. *)
-val image_label_of_inspect : name:string -> string -> (string option, string) result
-(** The value of label [name] in Docker's [{{json .Config.Labels}}] answer:
-    [None] when the image has no such label, an error when the answer is not
-    a label object or the label is not a string. *)
+val image_label_arguments : image_identity -> requested:string -> string list
+(** Reads the labels of the resolved image: by its immutable ID on Docker, by
+    the requested reference on Apple container. *)
+val image_label_of_inspect : image_identity -> name:string -> string -> (string option, string) result
+(** The value of label [name] in the engine's answer to
+    {!image_label_arguments}: [None] when the image has no such label. An
+    error when the answer holds no labels to read, when the label is not a
+    string, or when the Apple reference no longer names the resolved image. *)
 val volume_list_arguments : Lane_addon_types.runtime -> string -> string list
 val listed_volume : Lane_addon_types.runtime -> name:string -> string -> (bool, string) result
 val verify_volume :

@@ -1947,6 +1947,25 @@ let all =
       ~category:Sandbox
       "Memory of the Linux worker that runs Firecracker guests on a Mac: a whole number \
        followed by m or g, 2g or more"
+  ; shipped_file_setting
+      ~meaning:
+        (fun text ->
+           Result.map
+             (fun (_ : Document_renderer_setting.runtime) -> ())
+             (Document_renderer_setting.parse text))
+      ~applies:On_save
+      ~effective:
+        (Reader
+           (fun () ->
+              (match Document_renderer_setting.runtime () with
+              | Ok runtime -> display_text (Document_renderer_setting.to_string runtime)
+              | Error detail -> raise (Env_config_core.Config_error detail))))
+      ~env_name:Document_renderer_setting.store_name
+      ~toml_key:Document_renderer_setting.toml_key
+      ~value_kind:String
+      ~consumers:[ "Document_renderer"; "masc document-renderer-setup" ]
+      ~category:Sandbox
+      "Container engine that turns documents into pages, text and exported files: docker        or apple_container. After changing it, masc document-renderer-setup builds the        image there"
   ; (* Read at each guest boot. It raises only for a value the operator set,
        like the two rows above. Its unset default is the host's resolver, and
        a host whose resolver a guest cannot use must not stop the config from

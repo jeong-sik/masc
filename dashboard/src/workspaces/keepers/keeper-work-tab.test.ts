@@ -221,7 +221,8 @@ describe('the Work tab', () => {
           sampled_at: 1, first_waiting_at: null, turn_log: 'not_needed', rows: [], next_before: null,
         })
       }
-      return json({ entries: [], tools: [] })
+      const calls = toolCallsRead(input, init)
+      return calls ? toolCallsReply(calls) : json({ tools: [] })
     })
     vi.stubGlobal('fetch', mockFetch)
     const view = render(html`<${KeeperWorkSandboxTab} keeperName=${keeper} ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)

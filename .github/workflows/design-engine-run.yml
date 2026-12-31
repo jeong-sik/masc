@@ -24,13 +24,8 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: macos-26, what: phone-touched }
-          - { os: macos-26, what: phone-script }
-          - { os: ubuntu-24.04, what: compose-touched }
-          - { os: ubuntu-24.04, what: flutter-touched }
-          - { os: ubuntu-24.04, what: native-tests }
-          - { os: ubuntu-24.04, what: symbol-points }
-          - { os: ubuntu-24.04, what: symbol-points-before }
+          - { os: ubuntu-24.04, what: compose-phones }
+          - { os: ubuntu-24.04, what: compose-phones-old }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

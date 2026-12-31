@@ -103,6 +103,8 @@ export function drawnFrom(svg: string): Drawn {
       const colour = colourIn(id === undefined ? value : value.replace(/^url\([^)]*\)\s*/, '') || 'none', says)
       return colour && share > 0 ? { is: 'colour', colour: faded(colour, share) } : undefined
     }
+    // Every shape writes all of them out again.
+    spent += gradient.stops.length
     const { tag, says: its } = gradient, stops = gradient.stops.map((stop): Stop => { const own = saidBy(stop); return { at: shares(new Map([['offset', own.get('offset') ?? '0']]), 'offset'), colour: faded(colourIn(own.get('stop-color') ?? '#000000', own) ?? '#00000000', shares(own, 'stop-opacity') * share) } })
     const last = stops.at(-1), isWhole = its.get('gradientUnits') !== 'userSpaceOnUse', room = isWhole ? roomOf(steps()) : { x: 0, y: 0, w: across, h: down }
     if (!last) return undefined

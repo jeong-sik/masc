@@ -24,7 +24,7 @@ const NAMED: ReadonlyMap<string, string> = new Map([...`
   whitesmoke f5f5f5 yellow ffff00 yellowgreen 9acd32
 `.matchAll(/(\w+) (\w+)/g)].map(([, name, digits]) => [name!, `#${digits}`]))
 
-const PART = String.raw`([-+]?(?:\d+\.?\d*|\.\d+))(%?)`
+const PART = String.raw`([-+]?(?:\d+(?:\.\d*)?|\.\d+))(%?)`
 const RGB = new RegExp(String.raw`^rgba?\(\s*${PART}[\s,]+${PART}[\s,]+${PART}\s*(?:[,/]\s*${PART}\s*)?\)$`, 'i')
 
 /** A colour in digits, by its name or as `rgb()`. None for any other. */

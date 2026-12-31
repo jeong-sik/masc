@@ -10,7 +10,9 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import time
 import uuid
@@ -41,15 +43,47 @@ TOPOLOGY_INSTRUCTIONS: dict[str, str] = {
 }
 
 
-def _make_git_worktree_proxy(repo_path: Path, keeper_label: str) -> LoopbackMcpToolProxy:
-    """Expose controlled repo read/edit/exec tools scoped to a Keeper's CooperBench worktree."""
+_DEFAULT_WORKTREE_SANDBOX_IMAGE = "alpine:3.20"
+_DOCKER_CLI_ENV_KEYS: tuple[str, ...] = ("PATH", "HOME", "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH")
+
+
+def _make_git_worktree_proxy(
+    repo_path: Path,
+    keeper_label: str,
+    *,
+    sandbox_image: str | None = None,
+) -> LoopbackMcpToolProxy:
+    """Expose container-isolated exec and worktree-scoped read/write tools for a CooperBench worktree."""
     proxy = LoopbackMcpToolProxy(server_name=f"cooperbench-{keeper_label}")
+    resolved_repo = repo_path.resolve()
+    image = sandbox_image or os.environ.get("MASC_BENCH_WORKTREE_IMAGE") or _DEFAULT_WORKTREE_SANDBOX_IMAGE
 
     def _run(args: dict[str, Any]) -> str:
         cmd = str(args.get("command", ""))
+        docker_bin = shutil.which("docker")
+        if not docker_bin:
+            raise RuntimeError(
+                "repo_exec requires Docker container isolation; unsandboxed host execution is refused"
+            )
+        cli_env = {k: os.environ[k] for k in _DOCKER_CLI_ENV_KEYS if k in os.environ}
         done = subprocess.run(
-            ["bash", "-lc", cmd],
-            cwd=str(repo_path),
+            [
+                docker_bin,
+                "run",
+                "--rm",
+                "--network=none",
+                "--cap-drop=ALL",
+                "--security-opt=no-new-privileges",
+                "--mount",
+                f"type=bind,src={resolved_repo},dst=/workspace",
+                "--workdir",
+                "/workspace",
+                image,
+                "sh",
+                "-lc",
+                cmd,
+            ],
+            env=cli_env,
             capture_output=True,
             text=True,
             timeout=int(args.get("timeout_sec") or 90),
@@ -61,15 +95,15 @@ def _make_git_worktree_proxy(repo_path: Path, keeper_label: str) -> LoopbackMcpT
 
     def _read(args: dict[str, Any]) -> str:
         rel = Path(str(args["path"]))
-        target = (repo_path / rel).resolve()
-        if not target.is_relative_to(repo_path.resolve()):
+        target = (resolved_repo / rel).resolve()
+        if not target.is_relative_to(resolved_repo):
             raise ValueError("path escapes assigned worktree")
         return target.read_text(encoding="utf-8")
 
     def _write(args: dict[str, Any]) -> str:
         rel = Path(str(args["path"]))
-        target = (repo_path / rel).resolve()
-        if not target.is_relative_to(repo_path.resolve()):
+        target = (resolved_repo / rel).resolve()
+        if not target.is_relative_to(resolved_repo):
             raise ValueError("path escapes assigned worktree")
         target.parent.mkdir(parents=True, exist_ok=True)
         content = str(args["content"])
@@ -78,7 +112,7 @@ def _make_git_worktree_proxy(repo_path: Path, keeper_label: str) -> LoopbackMcpT
 
     proxy.register(
         name="repo_exec",
-        description="Run a shell command inside your assigned Git worktree.",
+        description="Run a shell command inside a network-isolated container mounting only your assigned Git worktree at /workspace.",
         input_schema={
             "type": "object",
             "properties": {"command": {"type": "string"}, "timeout_sec": {"type": "integer"}},
@@ -185,7 +219,11 @@ def run_collaborative_episode(
 
             worktree_path = role.get("worktree_path")
             if worktree_path:
-                proxy = _make_git_worktree_proxy(Path(worktree_path), role_name)
+                proxy = _make_git_worktree_proxy(
+                    Path(worktree_path),
+                    role_name,
+                    sandbox_image=role.get("sandbox_image") or task.get("sandbox_image"),
+                )
                 proxy.start()
                 proxies.append(proxy)
                 pid = f"wt_{idx}_{uuid.uuid4().hex[:6]}"
@@ -273,6 +311,15 @@ def run_collaborative_episode(
 
         duration_ms = int((time.monotonic() - started) * 1000)
         errors = [f"{t.keeper_name}: {t.error}" for t in turns if t.error]
+        non_ok_statuses = [t.status for t in turns if t.status != "ok"]
+        if not non_ok_statuses:
+            episode_status = "ok"
+        elif "timeout" in non_ok_statuses:
+            episode_status = "timeout"
+        elif "transport_error" in non_ok_statuses:
+            episode_status = "transport_error"
+        else:
+            episode_status = non_ok_statuses[0]
         return EpisodeRecord(
             suite_id=suite_id,
             task_id=f"{task_id}:{topology}",
@@ -281,7 +328,7 @@ def run_collaborative_episode(
             arm=arm,
             passed=all_ok and verified_pass,
             score=score if all_ok else 0.0,
-            status="ok" if all_ok else "provider_error",
+            status=episode_status,
             duration_ms=duration_ms,
             input_tokens=total_in if all_usage_known else None,
             output_tokens=total_out if all_usage_known else None,

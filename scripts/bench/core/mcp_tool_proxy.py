@@ -387,8 +387,24 @@ class StdioMcpSubprocessBridge:
         self._stderr_tail: deque[str] = deque(maxlen=20)
         self._closed: str | None = None  # why no further reply can arrive
 
+    # Minimal allowlist of non-secret process variables passed to child stdio MCP
+    # servers; everything else must be declared explicitly in the manifest `env`.
+    _MINIMAL_ENV_KEYS: tuple[str, ...] = (
+        "PATH",
+        "HOME",
+        "LANG",
+        "LC_ALL",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "TERM",
+        "USER",
+        "LOGNAME",
+        "SYSTEMROOT",
+    )
+
     def start(self) -> list[dict[str, Any]]:
-        merged_env = os.environ.copy()
+        merged_env = {k: os.environ[k] for k in self._MINIMAL_ENV_KEYS if k in os.environ}
         if self.env:
             merged_env.update(self.env)
         self._proc = subprocess.Popen(

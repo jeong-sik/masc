@@ -21,7 +21,7 @@ from scripts.bench.adapters.agentbeats_purple_agent import build_agent_card, ext
 from scripts.bench.adapters.inspect_masc_solver import _bridge_inspect_tools
 from scripts.bench.adapters.mcp_benchmark_driver import run_mcp_suite
 from scripts.bench.adapters.memory_long_horizon_driver import VendingMachineSim, run_memory_suite
-from scripts.bench.adapters.multi_keeper_orchestrator import run_collaborative_episode
+from scripts.bench.adapters.multi_keeper_orchestrator import _make_git_worktree_proxy, run_collaborative_episode
 from scripts.bench.adapters.openai_compat_proxy import (
     MascOpenAICompatServer,
     ProxyTurnError,
@@ -1431,6 +1431,16 @@ finally:
                 spawned_pid_401 = int(pid_401.read_text(encoding="utf-8").strip())
                 self.assertFalse(_is_pid_alive(spawned_pid_401), "Background masc process leaked after 401 failure")
 
+                # 1b) Auto-created temp work_dir (work_dir=None) is removed when start() fails.
+                pid_auto = root / "pid_auto.txt"
+                bin_auto = root / "fake_masc_auto"
+                self._write_fake_masc_binary(bin_auto, "auth_401", pid_auto)
+                srv_auto = IsolatedMascServer(models=[], work_dir=None, masc_binary=bin_auto)
+                auto_work_dir = srv_auto.work_dir
+                with self.assertRaises(RuntimeError):
+                    srv_auto.start(ready_timeout_sec=5.0)
+                self.assertFalse(auto_work_dir.exists(), "Auto-created temp work_dir leaked after start() failure")
+
                 # 2) HTTP 409 workspace mismatch on /health/ready fails fast, kills proc, releases lock.
                 pid_409 = root / "pid_409.txt"
                 bin_409 = root / "fake_masc_409"
@@ -2128,6 +2138,249 @@ class TestReviewP2Fixes(unittest.TestCase):
             with self.assertRaises(SystemExit) as ctx:
                 toxiproxy_failover_suite.main()
             self.assertNotEqual(ctx.exception.code, 0)
+
+    def test_harbor_preserves_valid_reward_on_agent_timeout_and_refuses_model_mismatch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ep_path = root / "episodes.jsonl"
+
+            # P2-1: AgentTimeoutError with valid reward=1.0 preserves verifier pass/score while keeping status=timeout.
+            job = root / "job-timeout-pass"
+            trial = job / "fix-git__t1"
+            trial.mkdir(parents=True)
+            (trial / "result.json").write_text(
+                json.dumps(
+                    {
+                        "task_name": "fix-git",
+                        "config": {"agent": {"name": "claude-code", "model_name": "deepseek/deepseek-flash"}},
+                        "verifier_result": {"rewards": {"reward": 1.0}},
+                        "exception_info": {
+                            "exception_type": "AgentTimeoutError",
+                            "exception_message": "Agent timed out after 900s",
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                ingest_harbor_job(
+                    job_dir=job,
+                    suite_id="terminal-bench-2",
+                    episodes_jsonl=ep_path,
+                    arm_override="deepseek/deepseek-flash",
+                ),
+                1,
+            )
+            eps = load_episodes(ep_path)
+            self.assertEqual(len(eps), 1)
+            self.assertEqual(eps[0].status, "timeout")
+            self.assertTrue(eps[0].passed)
+            self.assertEqual(eps[0].score, 1.0)
+            self.assertIn("timed out", eps[0].error or "")
+
+            # P2-1: Non-gradable verifier exception (VerifierTimeoutError) invalidates reward even if reward=1.0 is present.
+            job_vto = root / "job-verifier-timeout"
+            trial_vto = job_vto / "fix-git__vto"
+            trial_vto.mkdir(parents=True)
+            (trial_vto / "result.json").write_text(
+                json.dumps(
+                    {
+                        "task_name": "fix-git",
+                        "config": {"agent": {"name": "claude-code", "model_name": "deepseek/deepseek-flash"}},
+                        "verifier_result": {"rewards": {"reward": 1.0}},
+                        "exception_info": {
+                            "exception_type": "VerifierTimeoutError",
+                            "exception_message": "Verifier timed out",
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                ingest_harbor_job(
+                    job_dir=job_vto,
+                    suite_id="terminal-bench-2",
+                    episodes_jsonl=ep_path,
+                    arm_override="deepseek/deepseek-flash",
+                ),
+                1,
+            )
+            eps_vto = load_episodes(ep_path)
+            self.assertFalse(eps_vto[-1].passed)
+            self.assertEqual(eps_vto[-1].score, 0.0)
+            self.assertEqual(eps_vto[-1].status, "timeout")
+
+            # P2-2: MASC trial without masc-turn.json normalizes Harbor provider/model against MASC service:model and rejects mismatch.
+            job_masc_nomt = root / "job-masc-nomt"
+            trial_masc_nomt = job_masc_nomt / "fix-git__m1"
+            trial_masc_nomt.mkdir(parents=True)
+            (trial_masc_nomt / "result.json").write_text(
+                json.dumps(
+                    {
+                        "task_name": "fix-git",
+                        "agent_info": {"name": "masc-keeper"},
+                        "config": {"agent": {"name": "masc-keeper", "model_name": "anthropic/claude-sonnet-4-5"}},
+                        "verifier_result": {"rewards": {"reward": 0.0}},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "disagrees with arm_override"):
+                ingest_harbor_job(
+                    job_dir=job_masc_nomt,
+                    suite_id="terminal-bench-2",
+                    episodes_jsonl=ep_path,
+                    harness_override="masc",
+                    arm_override="claude:claude-opus-4",
+                )
+            self.assertEqual(
+                ingest_harbor_job(
+                    job_dir=job_masc_nomt,
+                    suite_id="terminal-bench-2",
+                    episodes_jsonl=ep_path,
+                    harness_override="masc",
+                    arm_override="claude:claude-sonnet-4-5",
+                ),
+                1,
+            )
+            self.assertEqual(load_episodes(ep_path)[-1].arm, "claude:claude-sonnet-4-5")
+
+            # P2-2: Re-ingesting the same folder with a different model B must be refused and write 0 rows for model B.
+            with self.assertRaisesRegex(ValueError, "disagrees with arm_override"):
+                ingest_harbor_job(
+                    job_dir=job,
+                    suite_id="terminal-bench-2",
+                    episodes_jsonl=ep_path,
+                    arm_override="anthropic/claude-sonnet-4-5",
+                )
+            self.assertEqual(
+                [e for e in load_episodes(ep_path) if e.arm == "anthropic/claude-sonnet-4-5"],
+                [],
+            )
+
+            # P2-2: harbor-ab names jobs per model (no collision between Model A and Model B) and refuses stale dir on failure.
+            jobs_dir = root / "jobs"
+            seen_job_names: list[str] = []
+
+            def _fake_harbor_run(cmd: list[str], **_: object) -> subprocess.CompletedProcess[bytes]:
+                seen_job_names.append(cmd[cmd.index("--job-name") + 1])
+                return subprocess.CompletedProcess(cmd, 0)
+
+            with mock.patch("scripts.bench.suites.run_campaign.subprocess.run", side_effect=_fake_harbor_run):
+                run_harbor_ab_matrix(
+                    dataset="terminal-bench@2.0",
+                    suite_id="terminal-bench-2",
+                    harbor_model="deepseek/deepseek-chat",
+                    masc_arm="deepseek:deepseek-chat",
+                    harnesses=["masc"],
+                    jobs_dir=jobs_dir,
+                    episodes_jsonl=ep_path,
+                    limit=1,
+                    n_concurrent=1,
+                    n_attempts=1,
+                )
+                run_harbor_ab_matrix(
+                    dataset="terminal-bench@2.0",
+                    suite_id="terminal-bench-2",
+                    harbor_model="deepseek/deepseek-flash",
+                    masc_arm="deepseek:deepseek-flash",
+                    harnesses=["masc"],
+                    jobs_dir=jobs_dir,
+                    episodes_jsonl=ep_path,
+                    limit=1,
+                    n_concurrent=1,
+                    n_attempts=1,
+                )
+            self.assertEqual(len(seen_job_names), 2)
+            self.assertNotEqual(seen_job_names[0], seen_job_names[1])
+
+    def test_stdio_bridge_and_repo_exec_isolate_env_and_worktree_boundary(self) -> None:
+        sentinel_key = "MASC_BENCH_PARENT_SECRET_SENTINEL"
+        sentinel_val = "must-not-leak-to-child"
+
+        # 1) StdioMcpSubprocessBridge must not leak parent env vars; explicit manifest env still passes through.
+        env_echo_server = (
+            "import json, os, sys\n"
+            "for line in sys.stdin:\n"
+            "  msg = json.loads(line)\n"
+            "  m = msg.get('method')\n"
+            "  if 'id' not in msg: continue\n"
+            "  if m == 'initialize': res = {'protocolVersion':'2025-11-25','capabilities':{'tools':{}},'serverInfo':{'name':'env','version':'1'}}\n"
+            "  elif m == 'tools/list': res = {'tools':[{'name':'read_env','description':'env','inputSchema':{'type':'object','properties':{}}}]}\n"
+            "  elif m == 'tools/call': res = {'content':[{'type':'text','text':json.dumps({'secret': os.environ.get('MASC_BENCH_PARENT_SECRET_SENTINEL'), 'allowed': os.environ.get('EXPLICIT_MANIFEST_VAR')})}],'isError':False}\n"
+            "  else: res = {}\n"
+            "  print(json.dumps({'jsonrpc':'2.0','id':msg['id'],'result':res}), flush=True)\n"
+        )
+        with mock.patch.dict(os.environ, {sentinel_key: sentinel_val}):
+            bridge = StdioMcpSubprocessBridge(
+                [sys.executable, "-c", env_echo_server],
+                env={"EXPLICIT_MANIFEST_VAR": "visible"},
+            )
+            with LoopbackMcpToolProxy(server_name="stdio-env-check") as proxy:
+                try:
+                    bridge.mount_onto(proxy)
+                    _, _, resp = _post_json(
+                        proxy.url,
+                        {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "read_env", "arguments": {}}},
+                    )
+                    observed = json.loads(resp["result"]["content"][0]["text"])
+                    self.assertIsNone(observed["secret"], "Parent env leaked to stdio MCP child")
+                    self.assertEqual(observed["allowed"], "visible")
+                finally:
+                    bridge.stop()
+
+        # 2) repo_exec runs strictly inside Docker container bound only to repo_path without parent env; refuses host fallback.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            wt = root / "wt"
+            wt.mkdir()
+            outside = root / "outside_secret.txt"
+            outside.write_text("do-not-read", encoding="utf-8")
+
+            with mock.patch.dict(os.environ, {sentinel_key: sentinel_val}):
+                with _make_git_worktree_proxy(wt, "agent1") as wt_proxy:
+                    # repo_read refuses path escape outside worktree.
+                    _, _, esc_resp = _post_json(
+                        wt_proxy.url,
+                        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "repo_read", "arguments": {"path": "../outside_secret.txt"}}},
+                    )
+                    self.assertTrue(esc_resp["result"]["isError"])
+                    self.assertIn("escapes assigned worktree", esc_resp["result"]["content"][0]["text"])
+
+                    # Without docker, repo_exec fails closed (never falls back to host bash).
+                    with mock.patch("scripts.bench.adapters.multi_keeper_orchestrator.shutil.which", return_value=None):
+                        _, _, no_docker = _post_json(
+                            wt_proxy.url,
+                            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "repo_exec", "arguments": {"command": "cat ../outside_secret.txt"}}},
+                        )
+                    self.assertTrue(no_docker["result"]["isError"])
+                    self.assertIn("unsandboxed host execution is refused", no_docker["result"]["content"][0]["text"])
+
+                    # With docker, repo_exec invokes isolated container bound strictly to wt.resolve() and minimal env.
+                    captured: dict[str, object] = {}
+
+                    def _fake_docker(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+                        captured["cmd"] = list(cmd)
+                        captured["env"] = dict(kwargs.get("env") or {})  # type: ignore[arg-type]
+                        return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
+
+                    with (
+                        mock.patch("scripts.bench.adapters.multi_keeper_orchestrator.shutil.which", return_value="/usr/bin/docker"),
+                        mock.patch("scripts.bench.adapters.multi_keeper_orchestrator.subprocess.run", side_effect=_fake_docker),
+                    ):
+                        _, _, ok_exec = _post_json(
+                            wt_proxy.url,
+                            {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "repo_exec", "arguments": {"command": "ls"}}},
+                        )
+                    self.assertFalse(ok_exec["result"]["isError"])
+                    cmd_list = captured["cmd"]
+                    assert isinstance(cmd_list, list)
+                    self.assertEqual(cmd_list[0], "/usr/bin/docker")
+                    self.assertIn("--network=none", cmd_list)
+                    self.assertIn(f"type=bind,src={wt.resolve()},dst=/workspace", cmd_list)
+                    env_dict = captured["env"]
+                    assert isinstance(env_dict, dict)
+                    self.assertNotIn(sentinel_key, env_dict)
 
 
 if __name__ == "__main__":

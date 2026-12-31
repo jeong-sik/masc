@@ -61,3 +61,8 @@ uv venv artifacts/benchmarks/.venv --python 3.12
 uv pip install --python artifacts/benchmarks/.venv/bin/python \
   inspect-ai inspect-evals deepeval arize-phoenix pytest
 ```
+
+## Runtime Notes
+
+- **Harbor per-trial MASC artifacts**: `harbor_masc_agent.py` places each trial's isolated MASC workspace at `<trial_logs_dir>/masc-isolated` (passing `work_dir` explicitly so `stop(cleanup_work_dir=True)` retains it inside Harbor's trial logs directory for post-run inspection of `server.log`, `.masc/` state, and `masc-turn.json`).
+- **Multi-Keeper `repo_exec` isolation**: `multi_keeper_orchestrator.py` executes `repo_exec` commands strictly inside a network-isolated Docker container (`--network=none`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`) mounting only the assigned worktree at `/workspace`; unsandboxed host execution is refused if Docker is unavailable.

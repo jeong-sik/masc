@@ -8,6 +8,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import zipfile
@@ -265,7 +266,7 @@ def ingest_harbor_job(
         tkey = (prev.suite_id, prev.task_id, prev.harness, prev.arm)
         max_run_by_task[tkey] = max(max_run_by_task.get(tkey, 0), prev.run_index)
 
-    count = 0
+    pending_episodes: list[EpisodeRecord] = []
     for trial_result_path in sorted(job_dir.glob("*/result.json")):
         trial_dir = trial_result_path.parent
         result = _read_json(trial_result_path)
@@ -305,16 +306,67 @@ def ingest_harbor_job(
             score = 0.0
             passed = False
 
+        # Harbor error_policy.py (commit 974b8743) grades only AgentTimeoutError and
+        # NonZeroAgentExitCodeError when the verifier still produced a valid reward;
+        # all other exceptions invalidate the reward.
+        gradable_harbor_exceptions = frozenset(
+            {
+                "AgentTimeoutError",
+                "NonZeroAgentExitCodeError",
+            }
+        )
+        harbor_provider_to_masc = {
+            "anthropic": "claude",
+            "claude": "claude",
+            "openai": "openai-responses",
+            "openai-responses": "openai-responses",
+            "google": "gemini",
+            "gemini": "gemini",
+            "openrouter": "openrouter",
+            "xai": "xai",
+            "zai": "glm-coding",
+            "glm-coding": "glm-coding",
+            "kimi": "kimi_coding",
+            "ollama": "ollama_cloud",
+        }
+
+        def _recorded_matches_override(recorded: str, override: str, *, is_masc: bool, from_masc_turn: bool) -> bool:
+            if recorded == override:
+                return True
+            if is_masc and not from_masc_turn and "/" in recorded and ":" in override:
+                provider, model = recorded.split("/", 1)
+                service = harbor_provider_to_masc.get(provider.lower(), provider.lower())
+                return f"{service}:{model}" == override
+            return False
+
         # Check optional MASC turn artifact for exact MASC arm & operation_id.
         masc_turn_path = trial_dir / "agent" / "masc-turn.json"
         masc_turn = _read_json(masc_turn_path) if masc_turn_path.is_file() else {}
 
         raw_agent_name = str(agent_info.get("name") or agent_cfg.get("name") or "unknown")
         harness = harness_override or ("masc" if raw_agent_name == "masc-keeper" else raw_agent_name)
+        masc_turn_arm = masc_turn.get("arm")
+        recorded_arm = masc_turn_arm or agent_cfg.get("model_name")
+        if (
+            arm_override is not None
+            and isinstance(recorded_arm, str)
+            and recorded_arm.strip()
+            and not _recorded_matches_override(
+                recorded_arm.strip(),
+                arm_override,
+                is_masc=(harness == "masc"),
+                from_masc_turn=bool(masc_turn_arm),
+            )
+        ):
+            raise ValueError(
+                f"Harbor trial {trial_dir} recorded model/arm {recorded_arm!r}, "
+                f"which disagrees with arm_override={arm_override!r}"
+            )
         arm = str(
-            arm_override
-            or masc_turn.get("arm")
-            or agent_cfg.get("model_name")
+            masc_turn_arm
+            or (arm_override if harness == "masc" and arm_override else None)
+            or recorded_arm
+            or arm_override
             or "unknown"
         )
         dedupe_key = (suite_id, harness, arm, str(trial_dir.resolve()))
@@ -328,11 +380,12 @@ def ingest_harbor_job(
         max_run_by_task[tkey] = run_idx
 
         exc_info = result.get("exception_info")
+        exc_type = str(exc_info.get("exception_type", "")) if isinstance(exc_info, dict) else ""
         status = "ok"
         error_msg = None
         if exc_info:
-            status = "timeout" if "Timeout" in str(exc_info.get("exception_type", "")) else "provider_error"
-            error_msg = str(exc_info.get("exception_message") or exc_info.get("exception_type"))
+            status = "timeout" if "Timeout" in exc_type else "provider_error"
+            error_msg = str(exc_info.get("exception_message") or exc_type)
         elif masc_turn.get("status") and masc_turn["status"] != "ok":
             status = str(masc_turn["status"])
             error_msg = masc_turn.get("error")
@@ -340,7 +393,7 @@ def ingest_harbor_job(
             status = "infra_error"
             error_msg = "missing_or_unreadable_harbor_rewards"
 
-        if status != "ok":
+        if not has_valid_reward or (exc_info and exc_type not in gradable_harbor_exceptions):
             passed = False
             score = 0.0
 
@@ -371,9 +424,10 @@ def ingest_harbor_job(
             error=error_msg,
             metadata={"harbor_trial_dir": str(trial_dir), "rewards": rewards},
         )
+        pending_episodes.append(ep)
+    for ep in pending_episodes:
         append_episode(episodes_jsonl, ep)
-        count += 1
-    return count
+    return len(pending_episodes)
 
 
 def ingest_inspect_log(
@@ -507,7 +561,11 @@ def run_harbor_ab_matrix(
     """Run Harbor across MASC + baseline harnesses (claude-code/codex/hermes/openclaw) on identical tasks."""
     jobs_dir.mkdir(parents=True, exist_ok=True)
     for harness in harnesses:
-        job_name = f"{suite_id}-{harness}".replace("/", "_").replace("@", "_")
+        selected_arm = masc_arm if harness == "masc" else harbor_model
+        arm_slug = re.sub(r"[^A-Za-z0-9._-]+", "_", selected_arm).strip("_") or "unknown"
+        job_name = f"{suite_id}-{harness}-{arm_slug}".replace("/", "_").replace("@", "_")
+        job_path = jobs_dir / job_name
+        job_existed_before = job_path.exists()
         cmd = [
             "harbor",
             "run",
@@ -540,14 +598,18 @@ def run_harbor_ab_matrix(
             env["MASC_BENCH_ARM"] = masc_arm
         print(f"[campaign] running Harbor harness={harness} dataset={dataset} model={harbor_model}", flush=True)
         done = subprocess.run(cmd, env=env, check=False)
-        job_path = jobs_dir / job_name
+        if done.returncode != 0 and job_existed_before:
+            raise RuntimeError(
+                f"harbor run failed with exit code {done.returncode} on existing job directory {job_path} "
+                f"(refusing to ingest stale trials)"
+            )
         if job_path.is_dir():
             ingested = ingest_harbor_job(
                 job_dir=job_path,
                 suite_id=suite_id,
                 episodes_jsonl=episodes_jsonl,
                 harness_override=harness,
-                arm_override=masc_arm if harness == "masc" else harbor_model,
+                arm_override=selected_arm,
             )
             print(f"[campaign] ingested {ingested} Harbor trials for harness={harness}", flush=True)
         if done.returncode != 0:

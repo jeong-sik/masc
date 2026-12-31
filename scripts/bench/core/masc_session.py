@@ -780,7 +780,7 @@ class IsolatedMascServer:
             self.masc_commit_sha = self._read_binary_commit()
             return self
         except BaseException:
-            self.stop()
+            self.stop(cleanup_work_dir=True)
             raise
 
     def _read_binary_commit(self) -> str | None:

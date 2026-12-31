@@ -13,6 +13,7 @@ import page_export
 SCREENS = {
     "phone": page_browser.Screen(width=390, height=844, scale=2, mobile=True, motion=True),
     "laptop": page_browser.Screen(width=1280, height=800, scale=1, mobile=False, motion=True),
+    "desktop": page_browser.Screen(width=1920, height=1080, scale=1, mobile=False, motion=True),
 }
 # One answer holds this many pictures; the reader asks for the next ones.
 PICTURES_IN_ONE_LOOK = 4

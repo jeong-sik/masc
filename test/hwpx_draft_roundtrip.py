@@ -165,7 +165,7 @@ class DraftRoundtrip(unittest.TestCase):
             return json.loads((root / f"{name}.json").read_text(encoding="utf-8"))
 
         bar, scenes = b"\x7a\x1f\xa2", (b"\xc6\x28\x28", b"\x2e\x7d\x32", b"\x15\x65\xc0")
-        for screen, size in (("phone", (780, 1688)), ("laptop", (1280, 800))):
+        for screen, size in (("phone", (780, 1688)), ("laptop", (1280, 800)), ("desktop", (1920, 1080))):
             with self.subTest(screen):
                 answer = told(f"scenes-{screen}")
                 self.assertEqual(

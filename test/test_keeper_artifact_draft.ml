@@ -419,9 +419,12 @@ let test_a_keeper_looks_at_its_page () =
     Alcotest.(check bool) (name ^ ": " ^ exec.Keeper_tool_execution.raw_output) true
       (String_util.contains_substring exec.raw_output expected)
   in
+  ignore (success (look [ "screen", `String "desktop" ]));
+  Alcotest.(check (list string)) "on a large screen, from its first one" [ "look"; "desktop"; "1" ]
+    (Document_renderer.worker_command (fst (List.hd !asked)));
   refused "past the end" "6 screens" (look [ phone; "first_screen", `Int 7 ]);
   let drawn = List.length !asked in
-  refused "no such screen" "phone or laptop" (look [ "screen", `String "watch" ]);
+  refused "no such screen" "phone, laptop or desktop" (look [ "screen", `String "watch" ]);
   refused "a screen before the first" "first_screen" (look [ phone; "first_screen", `Int 0 ]);
   refused "Markdown has no page of its own" "Markdown" (look ~id:(publish "markdown" "# A\n") [ phone ]);
   Alcotest.(check int) "a refused look draws nothing" drawn (List.length !asked);

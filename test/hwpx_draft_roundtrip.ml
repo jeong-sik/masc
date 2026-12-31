@@ -240,7 +240,7 @@ body { margin: 0 } section { height: 100vh } header { position: sticky; top: 0; 
 <section style="background: #1565c0"></section><div class="veil"></div>
 <script>document.body.style.filter = 'brightness(0)'</script></body></html>|}
     picture
-  |> look ~base_path ~save ~name:"scenes" ~screens:[ "phone"; "laptop" ];
+  |> look ~base_path ~save ~name:"scenes" ~screens:[ "phone"; "laptop"; "desktop" ];
   (* The slides scroll in a box of their own, and the second one holds another
      box that scrolls. *)
   look ~base_path ~save ~name:"slides" ~screens:[ "laptop" ]

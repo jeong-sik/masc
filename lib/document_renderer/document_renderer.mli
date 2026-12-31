@@ -124,6 +124,7 @@ val rendition_etag : renderer:renderer -> content_digest:Agent_core_sha256.t -> 
 type screen =
   | Phone
   | Laptop
+  | Desktop
 
 val screen_to_string : screen -> string
 val screen_of_string : string -> screen option

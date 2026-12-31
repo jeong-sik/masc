@@ -497,15 +497,18 @@ let rendition_etag ~renderer ~content_digest =
 type screen =
   | Phone
   | Laptop
+  | Desktop
 
 let screen_to_string = function
   | Phone -> "phone"
   | Laptop -> "laptop"
+  | Desktop -> "desktop"
 ;;
 
 let screen_of_string = function
   | "phone" -> Some Phone
   | "laptop" -> Some Laptop
+  | "desktop" -> Some Desktop
   | _ -> None
 ;;
 

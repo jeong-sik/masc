@@ -65,7 +65,9 @@ interface QuickPeekSchedule {
 }
 
 const SHELL_CACHE_KEY = 'shell:queue-context'
-const SCHEDULE_TOPICS: readonly string[] = ['schedules', ...noticeNamesFor(['schedules'])]
+// Subscribe only to schedule topics here: `keeper_queue` fires on every busy
+// Keeper turn/queue update and would repeatedly abort in-flight schedule reads.
+const SCHEDULE_TOPICS: readonly string[] = ['schedules', 'scheduled_automation']
 
 interface QuickPeekAvailableSchedules {
   readonly state: 'available'

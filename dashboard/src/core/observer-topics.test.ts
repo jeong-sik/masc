@@ -1,5 +1,5 @@
-import { readdirSync, readFileSync } from 'node:fs'
-import { join, relative, resolve, sep } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ok } from '../lib/result'
 import * as observer from './observer'
@@ -34,40 +34,33 @@ function atdWireNames(typeName: string): string[] {
 }
 
 /**
- * Walks server-side OCaml implementation files under `lib/` (excluding the TUI
- * client under `lib/masc_tui/`), returning source texts of modules that emit or
- * declare SSE/broadcast wire events.
+ * Exact OCaml event-declaration modules for the non-ATD wire names in
+ * `LEGACY_EVENT_ALIASES`. Note that `server_account_dashboard_bridge.ml`
+ * (`observer_event_visible_to`) still filters `Workspace`-scoped non-ATD events
+ * on `/api/v1/auth/events`; this map only pins each legacy name to its real
+ * OCaml declaration so invented/renamed strings cannot creep in.
  */
-const SERVER_EMITTER_MARKERS = [
-  'Sse.broadcast',
-  'Sse_announcement',
-  'event_type =',
-  'changed_event =',
-  'asks_changed_event =',
-  'row_changed_event =',
-  'roster_changed_event =',
-  'waits_changed_event =',
-  'mode_changed_event =',
-  'sse_turn_complete =',
-  'approval_sse_',
-  'notifications/board',
-  'Board_event',
-] as const
-
-function loadServerEmitterSources(): readonly { readonly path: string; readonly source: string }[] {
-  const entries = readdirSync(LIB_ROOT, { recursive: true, withFileTypes: true })
-  const emitters: Array<{ readonly path: string; readonly source: string }> = []
-  for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith('.ml')) continue
-    const fullPath = join(entry.parentPath, entry.name)
-    const relPath = relative(LIB_ROOT, fullPath).split(sep).join('/')
-    if (relPath.startsWith('masc_tui/')) continue
-    const source = readFileSync(fullPath, 'utf8')
-    if (SERVER_EMITTER_MARKERS.some((marker) => source.includes(marker))) {
-      emitters.push({ path: `lib/${relPath}`, source })
-    }
-  }
-  return emitters
+const LEGACY_EVENT_DECLARATION_FILES: Readonly<Record<string, string>> = {
+  keeper_row_changed: 'keeper/keeper_row_broadcast.ml',
+  keeper_roster_changed: 'keeper/keeper_row_broadcast.ml',
+  keeper_turn_changed: 'keeper/keeper_turn_broadcast.ml',
+  keeper_turn_succeeded: 'keeper/keeper_turn_broadcast.ml',
+  keeper_turn_complete: 'keeper/keeper_hooks_agent_core.ml',
+  keeper_waiting_inventory_changed: 'keeper/keeper_waiting_inventory_broadcast.ml',
+  keeper_tool_approval_waits_changed: 'keeper/keeper_tool_approval_broadcast.ml',
+  keeper_tool_approval_mode_changed: 'keeper/keeper_tool_approval_broadcast.ml',
+  keeper_asks_changed: 'keeper/keeper_ask_broadcast.ml',
+  'approval:pending': 'keeper/keeper_approval_queue_projection.ml',
+  'approval:resolved': 'keeper/keeper_approval_queue_projection.ml',
+  'approval:summary_updated': 'keeper/keeper_approval_queue_projection.ml',
+  operator_pending_confirm_invalidated: 'pending_confirm_invalidation_event.ml',
+  goal_projection_changed: 'goal_projection_broadcast.ml',
+  board_changed: 'server/server_bootstrap_loops.ml',
+  'notifications/board': 'server/server_bootstrap_loops.ml',
+  runtime_config_changed: 'runtime_config_changed_event.ml',
+  lane_addon_asks_changed: 'lane_addon/lane_addon_ask_broadcast.ml',
+  lane_addon_exports_changed: 'lane_addon/lane_addon_exports_broadcast.ml',
+  skill_catalog_published: 'skill_catalog_published_event.ml',
 }
 
 const topicPayload = (topic: string) => ({
@@ -86,17 +79,40 @@ describe('core/observer-topics SSOT contract', () => {
   const atdDatasets = atdWireNames('workspace_dataset_named')
   const allAtdNames = new Set([...atdTopics, ...atdDatasets])
 
-  it('keeps ATD extra aliases strictly inside ATD names and legacy aliases strictly outside ATD names', () => {
+  it('keeps ATD extra aliases strictly inside ATD names and excludes dead or filtered names from legacy aliases', () => {
     for (const key of Object.keys(ATD_EXTRA_CACHE_ALIASES)) {
       expect(allAtdNames.has(key), `ATD_EXTRA_CACHE_ALIASES.${key} must exist in sse_event.atd`).toBe(true)
     }
     for (const key of Object.keys(LEGACY_EVENT_ALIASES)) {
       expect(allAtdNames.has(key), `LEGACY_EVENT_ALIASES.${key} duplicates an ATD topic/dataset`).toBe(false)
     }
-    // Known dead names removed in PR 7 must not reappear in LEGACY_EVENT_ALIASES.
-    for (const dead of ['pending_confirms_changed', 'schedule_store_changed', 'scheduled_automation_changed', 'keeper_heartbeat']) {
+    // Dead or bridge-filtered names must not appear in LEGACY_EVENT_ALIASES.
+    for (const dead of [
+      'pending_confirms_changed',
+      'schedule_store_changed',
+      'scheduled_automation_changed',
+      'schedule_store_invalidated',
+      'keeper_heartbeat',
+    ]) {
       expect(Object.hasOwn(LEGACY_EVENT_ALIASES, dead)).toBe(false)
     }
+  })
+
+  it('avoids over-broad aliases on installation_asks and runtime_resolved', () => {
+    const installAsks = observer.extractObserverTopics(
+      observer.observerFrame('message', JSON.stringify(topicPayload('installation_asks'))),
+    )
+    expect(installAsks).toContain('installation_asks')
+    expect(installAsks).toContain('lane_addon_asks')
+    expect(installAsks).not.toContain('lane_addon')
+
+    const runtimeResolved = observer.extractObserverTopics(
+      observer.observerFrame('message', JSON.stringify(topicPayload('runtime_resolved'))),
+    )
+    expect(runtimeResolved).toContain('runtime_resolved')
+    expect(runtimeResolved).toContain('runtime')
+    expect(runtimeResolved).toContain('config')
+    expect(runtimeResolved).not.toContain('provider_accounts')
   })
 
   it('ignores prototype keys in alias lookup', () => {
@@ -165,27 +181,30 @@ describe('core/observer-topics SSOT contract', () => {
 
             if (!followedFired) continue
 
-            // Every cache topic associated with `read` must be extracted for `resourceCache.invalidateTopics`.
-            for (const cacheTopic of SERVER_READ_CACHE_TOPICS[read]) {
+            const cacheTopics = SERVER_READ_CACHE_TOPICS[read]
+            for (const cacheTopic of cacheTopics) {
               expect(
                 extracted,
                 `${notice.label} triggers followReads(${read}) but extractObserverTopics omitted '${cacheTopic}'`,
               ).toContain(cacheTopic)
             }
 
-            // Verify actual ResourceCache invalidation for both noticeNamesFor([read]) and canonical cache topics.
+            // Verify actual ResourceCache invalidation for noticeNamesFor([read]) and any canonical cache topics.
             const byNoticeKey = `ssot:notice:${notice.label}:${read}`
-            const byAliasKey = `ssot:alias:${notice.label}:${read}`
             await cache.fetch(byNoticeKey, async () => ok('fresh'), {
               ttlMs: 60_000,
               topics: noticeNamesFor([read]),
               reason: 'manual',
             })
-            await cache.fetch(byAliasKey, async () => ok('fresh'), {
-              ttlMs: 60_000,
-              topics: SERVER_READ_CACHE_TOPICS[read],
-              reason: 'manual',
-            })
+
+            const byAliasKey = `ssot:alias:${notice.label}:${read}`
+            if (cacheTopics.length > 0) {
+              await cache.fetch(byAliasKey, async () => ok('fresh'), {
+                ttlMs: 60_000,
+                topics: cacheTopics,
+                reason: 'manual',
+              })
+            }
 
             cache.invalidateTopics(extracted)
 
@@ -193,10 +212,12 @@ describe('core/observer-topics SSOT contract', () => {
               cache.peek(byNoticeKey),
               `${notice.label} must invalidate noticeNamesFor(['${read}'])`,
             ).toMatchObject({ kind: 'value', stale: true })
-            expect(
-              cache.peek(byAliasKey),
-              `${notice.label} must invalidate SERVER_READ_CACHE_TOPICS['${read}']`,
-            ).toMatchObject({ kind: 'value', stale: true })
+            if (cacheTopics.length > 0) {
+              expect(
+                cache.peek(byAliasKey),
+                `${notice.label} must invalidate SERVER_READ_CACHE_TOPICS['${read}']`,
+              ).toMatchObject({ kind: 'value', stale: true })
+            }
           }
         }
       } finally {
@@ -235,32 +256,28 @@ describe('core/observer-topics SSOT contract', () => {
     })
   })
 
-  it('verifies every key in LEGACY_EVENT_ALIASES exists in an actual OCaml server emitter under lib/', () => {
-    const emitters = loadServerEmitterSources()
-    expect(emitters.length).toBeGreaterThan(0)
+  it('pins every LEGACY_EVENT_ALIASES key to its named OCaml declaration module in lib/', () => {
+    expect(Object.keys(LEGACY_EVENT_DECLARATION_FILES).sort()).toEqual(
+      Object.keys(LEGACY_EVENT_ALIASES).sort(),
+    )
 
-    const missing: string[] = []
-    for (const legacyKey of Object.keys(LEGACY_EVENT_ALIASES)) {
-      const quotedLiteral = `"${legacyKey}"`
-      const found = emitters.some((emitter) => emitter.source.includes(quotedLiteral))
-      if (!found) missing.push(legacyKey)
+    for (const [legacyKey, relPath] of Object.entries(LEGACY_EVENT_DECLARATION_FILES)) {
+      const source = readFileSync(resolve(LIB_ROOT, relPath), 'utf8')
+      expect(
+        source.includes(`"${legacyKey}"`),
+        `LEGACY_EVENT_ALIASES.${legacyKey} not declared in lib/${relPath}`,
+      ).toBe(true)
     }
-
-    expect(
-      missing,
-      `LEGACY_EVENT_ALIASES keys missing from OCaml server emitters in lib/: ${missing.join(', ')}`,
-    ).toEqual([])
   })
 
-  it('maps real server schedule and pending-confirm invalidation events to their cache topics', () => {
+  it('derives alias entries for ATD notices with cache topics and keeps operator pending-confirm invalidation', () => {
     const table = buildServerTopicAliases()
-    expect(table['schedule_store_invalidated']).toContain('schedules')
     expect(table['operator_pending_confirm_invalidated']).toEqual(
       expect.arrayContaining(['goal', 'goals', 'approval']),
     )
-    // Verify ATD topics & datasets with reads are present in the derived alias table.
     for (const [name, reads] of [...Object.entries(TOPIC_READS), ...Object.entries(DATASET_READS)]) {
-      if (reads.length === 0) continue
+      const expectedCacheTopics = reads.flatMap((read) => SERVER_READ_CACHE_TOPICS[read])
+      if (expectedCacheTopics.length === 0) continue
       expect(table[name]?.length ?? 0, `derived alias entry missing for ${name}`).toBeGreaterThan(0)
     }
   })

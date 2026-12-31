@@ -253,7 +253,7 @@ export const SERVER_READ_CACHE_TOPICS: Readonly<Record<ServerRead, readonly stri
   gate_queue: ['approval', 'gate_queue'],
   gate_policy: ['gate_policy'],
   gate_connectors: ['gate_connectors'],
-  lane_addon_asks: ['lane_addon', 'lane_addon_asks'],
+  lane_addon_asks: ['lane_addon_asks'],
   lane_addon_workers: ['lane_addon', 'lane_addon_workers'],
   lane_addon_impact: ['lane_addon_impact'],
   goals: ['goal', 'goals'],
@@ -266,7 +266,10 @@ export const SERVER_READ_CACHE_TOPICS: Readonly<Record<ServerRead, readonly stri
   runtime_resolved: ['runtime', 'config', 'runtime_resolved'],
   settings: ['settings'],
   model_settings: ['model_settings'],
-  provider_accounts: ['provider_accounts'],
+  // `noticeNamesFor(['provider_accounts'])` subscribes directly to both
+  // `'provider_accounts'` and `'runtime_resolved'`; emitting `'provider_accounts'`
+  // as an alias on `runtime_resolved` would over-trigger `quotas-tab` listeners.
+  provider_accounts: [],
   personal_keepers: ['personal_keepers'],
   candle_ledger: ['candle', 'candle_ledger'],
   candle_shop_receipts: ['candle_shop_receipts'],
@@ -306,10 +309,14 @@ export const ATD_EXTRA_CACHE_ALIASES: Readonly<Record<string, readonly string[]>
 }
 
 /**
- * Legacy non-ATD wire events emitted directly by OCaml server broadcasters in `lib/`.
+ * Legacy non-ATD wire event aliases mapped by `extractObserverTopics`.
  *
- * Every key MUST exist in an active OCaml server emitter under `lib/` (excluding
- * `lib/masc_tui/`), enforced by `observer-topics.test.ts`.
+ * Note: `lib/server/server_account_dashboard_bridge.ml` (`observer_event_visible_to`)
+ * forwards Keeper-, Operator-, and opaque Board-scoped events to `/api/v1/auth/events`
+ * while filtering out `Workspace`-scoped non-ATD events (such as
+ * `schedule_store_invalidated`, whose updates arrive via ATD `scheduled_automation`).
+ * Entries here are strictly non-ATD event names declared in OCaml `lib/` modules
+ * that active dashboard readers or legacy test paths still handle.
  */
 export const LEGACY_EVENT_ALIASES: Readonly<Record<string, readonly string[]>> = {
   // lib/keeper/keeper_row_broadcast.ml
@@ -331,22 +338,20 @@ export const LEGACY_EVENT_ALIASES: Readonly<Record<string, readonly string[]>> =
   'approval:pending': ['approval', 'tool_approval'],
   'approval:resolved': ['approval', 'tool_approval'],
   'approval:summary_updated': ['approval', 'tool_approval'],
-  // lib/pending_confirm_invalidation_event.ml (broadcast in lib/server/server_pending_confirm_expiry.ml)
+  // lib/pending_confirm_invalidation_event.ml (Operator-scoped on /api/v1/auth/events)
   operator_pending_confirm_invalidated: ['goal', 'goals', 'approval'],
-  // lib/schedule_invalidation_event.ml (broadcast in lib/server/server_schedule_invalidation.ml)
-  schedule_store_invalidated: ['schedules'],
   // lib/goal_projection_broadcast.ml
   goal_projection_changed: ['goal', 'goals', 'task', 'tasks'],
   // lib/server/server_bootstrap_loops.ml & lib/sse_event/sse_event.ml
   board_changed: ['board'],
   'notifications/board': ['board'],
-  // lib/runtime_config_changed_event.ml (broadcast in lib/server/server_runtime_config_broadcast.ml)
+  // lib/runtime_config_changed_event.ml
   runtime_config_changed: ['runtime_config'],
   // lib/lane_addon/lane_addon_ask_broadcast.ml
   lane_addon_asks_changed: ['lane_addon', 'lane_addon_asks'],
   // lib/lane_addon/lane_addon_exports_broadcast.ml
   lane_addon_exports_changed: ['lane_addon'],
-  // lib/skill_catalog_published_event.ml (broadcast in lib/server/server_skill_catalog_broadcast.ml)
+  // lib/skill_catalog_published_event.ml
   skill_catalog_published: ['skills'],
 }
 

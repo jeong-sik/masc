@@ -330,4 +330,100 @@ describe('MergedActivityPanel', () => {
     expect(view.queryByText('row tail')).toBeNull()
     expect(view.getAllByTestId('merged-activity-row')).toHaveLength(1)
   })
+
+  it('virtualizes a 500-entry activity feed to visible rows plus overscan while preserving detail expansion and scrolling', async () => {
+    const total = 500
+    const edges = Array.from({ length: total }, (_, index) => ({
+      cursor: `cur-${index}`,
+      node: {
+        __typename: 'MergedActivityEntry',
+        entryId: `entry-${index}`,
+        source: 'CONNECTOR',
+        severity: 'INFO',
+        observedAt: 1_760_000_000 - index,
+        keeper: 'sangsu',
+        title: `Activity row ${index}`,
+        detailCode: null,
+        correlationId: null,
+        routeHref: null,
+        fieldsJson: JSON.stringify({ index, state: 'ok' }),
+      },
+    }))
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (!url.includes('MergedActivityRelay')) return jsonResponse({})
+      return jsonResponse({
+        data: {
+          mergedActivityConnection: {
+            generatedAt: 1_760_000_100,
+            totalLoaded: total,
+            edges,
+            pageInfo: { hasNextPage: false, endCursor: `cur-${total - 1}` },
+            sourceCounts: [{ source: 'CONNECTOR', count: total }],
+            degradedSources: [],
+          },
+        },
+      })
+    })
+
+    const view = renderInShell(
+      h('div', { className: 'ap-main' }, h(MergedActivityPanel, {})),
+    )
+    await view.findByText('Activity row 0')
+
+    const scroller = view.getByTestId('merged-activity-list').querySelector<HTMLElement>('.vlist')!
+    const outerMain = view.container.querySelector<HTMLElement>('.ap-main')!
+    expect(scroller.getAttribute('data-scroll-parent')).toBe('true')
+    expect(scroller.style.height).toBe('')
+    expect(scroller.querySelector('.vlist-inner')?.getAttribute('role')).toBe('presentation')
+
+    const initialRows = view.getAllByTestId('merged-activity-row')
+    expect(initialRows.length).toBeGreaterThan(0)
+    expect(initialRows.length).toBeLessThan(40)
+    expect(view.queryByText('Activity row 300')).toBeNull()
+    const firstListItem = scroller.querySelector<HTMLElement>('[role="listitem"][data-index="0"]')!
+    expect(firstListItem.getAttribute('aria-setsize')).toBe('500')
+    expect(firstListItem.getAttribute('aria-posinset')).toBe('1')
+
+    // Focus row 0's button and expand row 1, then scroll deep via outer `.ap-main` (no nested scroll).
+    const row0Btn = firstListItem.querySelector<HTMLButtonElement>('button')!
+    row0Btn.focus()
+    fireEvent.focus(row0Btn)
+    const row1Btn = scroller.querySelector<HTMLButtonElement>('[role="listitem"][data-index="1"] button')!
+    fireEvent.click(row1Btn)
+    expect(view.getByTestId('merged-activity-detail-payload')).toBeTruthy()
+
+    Object.defineProperty(outerMain, 'clientHeight', { value: 480, configurable: true })
+    Object.defineProperty(outerMain, 'scrollHeight', { value: total * 52, configurable: true })
+    outerMain.scrollTop = 300 * 52
+    fireEvent.scroll(outerMain)
+
+    await waitFor(() => {
+      expect(view.queryByText('Activity row 300')).toBeTruthy()
+    })
+    const scrolledRows = view.getAllByTestId('merged-activity-row')
+    expect(scrolledRows.length).toBeLessThan(40)
+    const row300 = scroller.querySelector<HTMLElement>('[role="listitem"][data-index="300"]')!
+    expect(row300.getAttribute('aria-setsize')).toBe('500')
+    expect(row300.getAttribute('aria-posinset')).toBe('301')
+    // Focused row 0 and expanded row 1 stay mounted via VirtualList rangeExtractor while scrolled away.
+    expect(scroller.querySelector('[role="listitem"][data-index="0"]')).not.toBeNull()
+    expect(view.getByTestId('merged-activity-detail-payload')).toBeTruthy()
+  })
+
+  it('uses outer scrollParent with natural non-clipping height for short and expanded activity lists', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => activityPage('single', { next: false, total: 1 }))
+    const view = renderInShell(h('div', { className: 'ap-main' }, h(MergedActivityPanel, {})))
+    await view.findByText('row single')
+
+    const scroller = view.getByTestId('merged-activity-list').querySelector<HTMLElement>('.vlist')!
+    expect(scroller.getAttribute('data-scroll-parent')).toBe('true')
+    expect(scroller.style.height).toBe('')
+
+    // Expanding detail never clips inside a fixed inner height box.
+    fireEvent.click(view.getByRole('button', { name: '세부' }))
+    expect(scroller.style.height).toBe('')
+    expect(view.getByTestId('merged-activity-detail-payload')).toBeTruthy()
+  })
 })

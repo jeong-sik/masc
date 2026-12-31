@@ -26,6 +26,7 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEven
 import { createIsland, type Island } from '../../lib/island'
 import { IDE_MEMO_KIND_LABELS, type IdeMemo } from '../../lib/ide-memo'
 import { ChatPreviewModal, previewTrigger } from '../primitives/chat-preview-modal'
+import { wrapWithVirtualRowPin, type VirtualRowPinContextValue } from '../primitives/virtual-row-pin'
 import { AlphaTexScoreView, isLightHost, resolveCssColorToRgba } from './alphatab-score'
 import { useCopyFeedback } from './use-copy-feedback'
 import { parseChartFenceJson } from '../../lib/chart-block'
@@ -645,9 +646,10 @@ export function HighlightedCodeBlock({
  */
 export function enhanceRichCode(
   root: HTMLElement,
-  options?: { readonly document?: boolean },
+  options?: { readonly document?: boolean; readonly rowPin?: VirtualRowPinContextValue | null },
 ): () => void {
   const isDocument = options?.document ?? false
+  const rowPin = options?.rowPin ?? null
   const mounted: Array<{ readonly host: HTMLElement; readonly pre: HTMLElement; readonly island: Island }> = []
 
   const codes = root.querySelectorAll('pre > code')
@@ -673,7 +675,10 @@ export function enhanceRichCode(
       pre.insertAdjacentElement('beforebegin', host)
       const island = createIsland(host)
       island.render(
-        html`<${RichCodePreviewCard} kind=${kind} source=${source} lang=${lang} showSourceToggle=${true} />`,
+        wrapWithVirtualRowPin(
+          rowPin,
+          html`<${RichCodePreviewCard} kind=${kind} source=${source} lang=${lang} showSourceToggle=${true} />`,
+        ),
       )
       mounted.push({ host, pre, island })
       continue
@@ -688,7 +693,12 @@ export function enhanceRichCode(
     host.dataset.kind = 'code'
     pre.insertAdjacentElement('beforebegin', host)
     const island = createIsland(host)
-    island.render(html`<${HighlightedCodeBlock} source=${rawText} rawLang=${lang} document=${isDocument} />`)
+    island.render(
+      wrapWithVirtualRowPin(
+        rowPin,
+        html`<${HighlightedCodeBlock} source=${rawText} rawLang=${lang} document=${isDocument} />`,
+      ),
+    )
     mounted.push({ host, pre, island })
   }
 

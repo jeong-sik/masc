@@ -13,7 +13,19 @@
  * far the reader got.
  */
 
-import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FocusEvent as ReactFocusEvent,
+  type ReactNode,
+  type Ref,
+  type RefObject,
+} from 'react'
+import { defaultRangeExtractor, type Range } from '@tanstack/virtual-core'
 import { useFragment, usePreloadedQuery, useRelayEnvironment } from 'react-relay'
 import { graphql } from 'relay-runtime'
 import { RefreshCw } from 'lucide-react'
@@ -22,6 +34,7 @@ import type { ConnectorFeedReadQuery } from '../../__generated__/ConnectorFeedRe
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { MasterDetail } from '../../components/primitives/master-detail'
+import { useVirtualList } from '../../components/primitives/virtual-list'
 import { html } from '../../lib/html'
 import { NAV_ACCESS_COPY, resolveCopy } from '../../lib/copy'
 import { causeOf, continuingSubjects, postTime, readSeen, threadsOf, writeSeen, type FeedTurn } from './connector-feed-model'
@@ -250,6 +263,41 @@ interface Opened {
 const CONTINUING = 'continuing'
 /** Keepers shown on the button that brings the waiting posts. */
 const FACES_WAITING = 3
+const THREAD_CARD_ESTIMATE_PX = 210
+const THREAD_LINE_EXTRA_PX = 50
+
+function useMasterScrollMargin(listRef: RefObject<HTMLDivElement | null>, enabled: boolean): number {
+  const [offset, setOffset] = useState(0)
+  useLayoutEffect(() => {
+    const list = listRef.current
+    const parent = list?.closest<HTMLElement>('.md-master') ?? list?.parentElement ?? null
+    if (!enabled || !list || !parent) return
+    const measure = () => {
+      const raw = Math.round(
+        list.getBoundingClientRect().top - parent.getBoundingClientRect().top - parent.clientTop + parent.scrollTop,
+      )
+      setOffset(Math.max(0, raw))
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined' || typeof MutationObserver === 'undefined') return
+    const sizes = new ResizeObserver(measure)
+    const watchSiblings = () => {
+      sizes.disconnect()
+      for (const child of parent.children) if (child !== list) sizes.observe(child)
+    }
+    const siblings = new MutationObserver(() => {
+      watchSiblings()
+      measure()
+    })
+    watchSiblings()
+    siblings.observe(parent, { childList: true })
+    return () => {
+      siblings.disconnect()
+      sizes.disconnect()
+    }
+  }, [enabled, listRef])
+  return enabled ? offset : 0
+}
 
 function LoadedFeed({ held, only, read, missed, reread, readOlder, showNewer, ...props }: OpenFeedProps & {
   readonly held: HeldFeed
@@ -274,8 +322,7 @@ function LoadedFeed({ held, only, read, missed, reread, readOlder, showNewer, ..
     [loaded, top, only],
   )
   const bar = useRef<HTMLDivElement>(null)
-  useKeptPlace(bar, only === null ? held.place : null)
-  const goUp = useGoUp(bar, held.top)
+  const threadListRef = useRef<HTMLDivElement>(null)
   const threads = useMemo(() => threadsOf(turns), [turns])
   const subjects = useMemo(() => continuingSubjects(turns), [turns])
   const [opened, setOpened] = useState<Opened | null>(null)
@@ -289,6 +336,87 @@ function LoadedFeed({ held, only, read, missed, reread, readOlder, showNewer, ..
   // Threads are in the order of their last post, so the ones with news come
   // first. The line goes below them, and below the last card when all have news.
   const lineAt = unseen.length > 0 && reached ? threads.filter(thread => isNew(thread.latest)).length : null
+  const [expandedPosts, setExpandedPosts] = useState<ReadonlySet<string>>(() => new Set())
+  const [expandedSubjects, setExpandedSubjects] = useState<ReadonlySet<string>>(() => new Set())
+  const [focusedCardKey, setFocusedCardKey] = useState<string | null>(null)
+  const [heldCardKey, setHeldCardKey] = useState<string | null>(() => (only === null ? held.place.current?.card ?? null : null))
+
+  // Reset hoisted card expansion and focus when switching between stand-in and own feed.
+  useEffect(() => {
+    setExpandedPosts(new Set())
+    setExpandedSubjects(new Set())
+    setFocusedCardKey(null)
+    setHeldCardKey(only === null ? held.place.current?.card ?? null : null)
+  }, [only, held.place])
+
+  // Release the initial `held.place` pin once `useKeptPlace` finishes its restore frame.
+  useEffect(() => {
+    if (heldCardKey === null) return
+    let cancelled = false
+    const frame = requestAnimationFrame(() => {
+      if (!cancelled) setHeldCardKey(null)
+    })
+    return () => {
+      cancelled = true
+      cancelAnimationFrame(frame)
+    }
+  }, [heldCardKey])
+
+  const togglePostExpanded = useCallback((cardKey: string, open: boolean) => {
+    setExpandedPosts(prev => {
+      if (prev.has(cardKey) === open) return prev
+      const next = new Set(prev)
+      if (open) next.add(cardKey)
+      else next.delete(cardKey)
+      return next
+    })
+  }, [])
+
+  const expandCardSubjects = useCallback((cardKey: string) => {
+    setExpandedSubjects(prev => {
+      if (prev.has(cardKey)) return prev
+      const next = new Set(prev)
+      next.add(cardKey)
+      return next
+    })
+  }, [])
+
+  const hasThreads = threads.length > 0
+  const scrollMargin = useMasterScrollMargin(threadListRef, hasThreads)
+  const getScrollElement = useCallback(
+    () => (hasThreads
+      ? (threadListRef.current?.closest<HTMLElement>('.md-master') ?? threadListRef.current?.parentElement ?? null)
+      : null),
+    [hasThreads],
+  )
+  const pinnedLineIndex = lineAt !== null && lineAt >= 0 && lineAt < threads.length ? lineAt : -1
+  const heldPlaceIndex = heldCardKey !== null ? threads.findIndex(item => item.key === heldCardKey) : -1
+  const focusedCardIndex = focusedCardKey !== null ? threads.findIndex(item => item.key === focusedCardKey) : -1
+  const rangeExtractor = useCallback((range: Range) => {
+    const indices = defaultRangeExtractor(range)
+    const pinned = [pinnedLineIndex, heldPlaceIndex, focusedCardIndex].filter(
+      index => index >= 0 && index < range.count && !indices.includes(index),
+    )
+    return pinned.length === 0 ? indices : [...new Set([...indices, ...pinned])].sort((a, b) => a - b)
+  }, [pinnedLineIndex, heldPlaceIndex, focusedCardIndex])
+  const getItemKey = useCallback((index: number) => threads[index]?.key ?? index, [threads])
+  const estimateSize = useCallback(
+    (index: number) => (index === pinnedLineIndex ? THREAD_CARD_ESTIMATE_PX + THREAD_LINE_EXTRA_PX : THREAD_CARD_ESTIMATE_PX),
+    [pinnedLineIndex],
+  )
+  const virtual = useVirtualList({
+    count: threads.length,
+    getScrollElement,
+    estimateSize,
+    overscan: 6,
+    initialHeight: 600,
+    getItemKey,
+    rangeExtractor,
+    scrollMargin,
+  })
+  // Run after `useVirtualList` so restoring `held.place` is never clobbered on mount.
+  useKeptPlace(bar, only === null ? held.place : null)
+  const goUp = useGoUp(bar, held.top)
   const atEnd = !page.pageInfo.hasNextPage
   const seen = (above: ReactNode) => picked || newest === undefined ? above
     : html`<${SeenMark} key=${newest} detailShown=${detailShown} onSeen=${() => reading.passed(newest)}>${above}<//>`
@@ -317,8 +445,15 @@ function LoadedFeed({ held, only, read, missed, reread, readOlder, showNewer, ..
     && html`<${Older} page=${page} lookedBackTo=${held.lookedBackTo} read=${read} now=${now} readOlder=${readOlder} onNear=${onNear} />`
   const older = olderPosts()
   const listEnd = olderPosts(readOn)
-  const subjectRows = (from: Opened['from']) => (turn: FeedTurn) =>
-    html`<${Subjects} subjects=${turn.subjects} counts=${counts} onOpen=${open('subject', from)} />`
+  const subjectRows = (from: Opened['from'], cardKey?: string) => (turn: FeedTurn) => html`
+    <${Subjects}
+      subjects=${turn.subjects}
+      counts=${counts}
+      onOpen=${open('subject', from)}
+      expanded=${cardKey ? expandedSubjects.has(cardKey) : undefined}
+      onExpand=${cardKey ? () => expandCardSubjects(cardKey) : undefined}
+    />
+  `
 
   const thread = opened?.kind === 'thread' ? threads.find(({ key }) => key === opened.key) : undefined
   const subject = opened?.kind === 'subject' ? subjects.find(({ key }) => key === opened.key) : undefined
@@ -354,22 +489,59 @@ function LoadedFeed({ held, only, read, missed, reread, readOlder, showNewer, ..
       ${turns.length === 0 && only === null && html`<p className="cf-empty">
         ${atEnd ? 'Keeper가 연결된 서비스를 쓰고 턴을 끝내면 여기에 글이 올라옵니다.' : '살펴본 턴에는 연결된 서비스를 쓴 것이 없습니다.'}
       </p>`}
-      ${threads.map((item, index) => {
-        const count = item.turns.length
-        const newPosts = item.turns.filter(isNew).length
-        return html`<div key=${item.key} data-card=${item.key}>
-          ${index === lineAt && line}
-          <${FeedPost} ...${post} turn=${item.latest}
-            fresh=${newPosts > 0 && html`<span className="cf-news">새 글 ${newPosts}개</span>`}
-            lead=${html`<${CauseLine} turn=${item.latest} onOpen=${open('thread', 'list')} />`}>
-            ${subjectRows('list')(item.latest)}
-            ${count > 1 && html`
-              <button type="button" className="cf-thread" data-opens-detail="true" onClick=${() => open('thread', 'list')(item.key)}>
-                <${Strip} turns=${item.turns} ...${span} />타래 보기 · 글 ${count}개
-              </button>`}
-          <//>
-        </div>`
-      })}
+      ${threads.length > 0 && html`
+        <div
+          ref=${threadListRef}
+          className="vlist"
+          data-scroll-parent="true"
+          data-testid="connector-feed-virtual-list"
+          onFocus=${(e: ReactFocusEvent) => {
+            const target = e.target instanceof Element ? e.target : null
+            const card = target?.closest<HTMLElement>('[data-card]')?.dataset.card ?? null
+            setFocusedCardKey(prev => (prev === card ? prev : card))
+          }}
+          onBlur=${(e: ReactFocusEvent) => {
+            const next = e.relatedTarget instanceof Node ? e.relatedTarget : null
+            if (next && e.currentTarget.contains(next)) return
+            setFocusedCardKey(null)
+          }}
+        >
+          <div className="vlist-inner" role="presentation" style=${{ height: `${virtual.totalSize}px` }}>
+            ${virtual.virtualItems.map((vItem) => {
+              const item = threads[vItem.index]
+              if (!item) return null
+              const count = item.turns.length
+              const newPosts = item.turns.filter(isNew).length
+              return html`
+                <div
+                  key=${String(vItem.key)}
+                  ref=${virtual.measureElement}
+                  className="vlist-row"
+                  data-index=${vItem.index}
+                  data-card=${item.key}
+                  style=${{ transform: `translateY(${vItem.start - scrollMargin}px)` }}
+                >
+                  ${vItem.index === lineAt && line}
+                  <${FeedPost}
+                    ...${post}
+                    turn=${item.latest}
+                    expanded=${expandedPosts.has(item.key)}
+                    cardKey=${item.key}
+                    onToggleExpanded=${togglePostExpanded}
+                    fresh=${newPosts > 0 && html`<span className="cf-news">새 글 ${newPosts}개</span>`}
+                    lead=${html`<${CauseLine} turn=${item.latest} onOpen=${open('thread', 'list')} />`}>
+                    ${subjectRows('list', item.key)(item.latest)}
+                    ${count > 1 && html`
+                      <button type="button" className="cf-thread" data-opens-detail="true" onClick=${() => open('thread', 'list')(item.key)}>
+                        <${Strip} turns=${item.turns} ...${span} />타래 보기 · 글 ${count}개
+                      </button>`}
+                  <//>
+                </div>
+              `
+            })}
+          </div>
+        </div>
+      `}
       ${lineAt === threads.length && line}
       ${unseen.length > 0 && !reached && atEnd ? seen(listEnd) : listEnd}
       ${only !== null && read.kind === 'reading_first' && html`<p className="cf-empty" role="status"><${InlineSpinner} /> 글을 불러오는 중…</p>`}

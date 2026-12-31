@@ -7,6 +7,7 @@ import { ok } from '../../lib/result'
 import type { ParsedTranscriptEntry } from './chat-blocks'
 import { canShowEvidence } from './chat-message-visibility'
 import { waitingWordsTurn } from './chat-receipts'
+import type { TranscriptExpansion } from './keeper-chat-expansion'
 import { keeperEvent, parseKeeperLiveObserverEvent } from './keeper-observer-events'
 import { useKeeperRead } from './keeper-read'
 import type { ChatTranscriptEntry } from './types'
@@ -62,6 +63,8 @@ export interface DelegationSource {
   readonly epoch: number
   readonly followApproval?: boolean
   readonly openTurn: (turn: string) => void
+  /** Hoisted disclosure state so virtualized row remounts preserve expanded panels. */
+  readonly expansion?: Pick<TranscriptExpansion, 'details' | 'setDetail'>
 }
 
 function Reply({ selection }: { readonly selection: DelegatedReply }) {
@@ -91,9 +94,15 @@ function awaitingReturn({ state, returns }: CollaborationBranch) {
 }
 
 function Dispatch({ source, branch }: { readonly source: DelegationSource; readonly branch: CollaborationBranch }) {
-  const [expanded, expand] = useState(false)
+  const [localExpanded, setLocalExpanded] = useState(false)
   const [label, tone] = phases[branch.state]
   const { peer, operationRef, execution, returns } = branch
+  const toggleKey = `delegation:reply:${JSON.stringify([source.epoch, source.keeper, source.turn, peer, operationRef, execution?.turnRef ?? ''])}`
+  const expanded = source.expansion ? (source.expansion.details[toggleKey] ?? false) : localExpanded
+  const expand = (next: boolean) => {
+    if (source.expansion) source.expansion.setDetail(toggleKey, next)
+    else setLocalExpanded(next)
+  }
   const reply = execution && branch.state === 'SUCCEEDED' ? {
     keeper: source.keeper, turn: source.turn, peer, operation: operationRef, execution: execution.turnRef,
   } : null
@@ -121,7 +130,13 @@ function Dispatch({ source, branch }: { readonly source: DelegationSource; reado
 // A turn may take several decisions and do unrelated work. Keep its own
 // evidence under that turn, and only look it up when the operator opens it.
 function ApprovalTurn({ source, turn }: { readonly source: DelegationSource; readonly turn: string }) {
-  const [expanded, expand] = useState(false)
+  const [localExpanded, setLocalExpanded] = useState(false)
+  const toggleKey = `delegation:turn:${JSON.stringify([source.epoch, source.keeper, source.turn, turn])}`
+  const expanded = source.expansion ? (source.expansion.details[toggleKey] ?? false) : localExpanded
+  const expand = (next: boolean) => {
+    if (source.expansion) source.expansion.setDetail(toggleKey, next)
+    else setLocalExpanded(next)
+  }
   const label = turn.slice(turn.lastIndexOf('#'))
   return html`
     <div>
@@ -201,15 +216,24 @@ function Evidence({ source, successor = false }: { readonly source: DelegationSo
 /** Opening an old conversation does not scan every historical delegation. */
 export function KeeperChatDelegations({ source }: { readonly source: DelegationSource }) {
   const anchor = useRef<HTMLDivElement>(null)
-  const [seen, setSeen] = useState(() => typeof IntersectionObserver !== 'function')
+  const seenKey = `delegation:seen:${JSON.stringify([source.epoch, source.keeper, source.turn, Boolean(source.followApproval)])}`
+  const defaultSeen = typeof IntersectionObserver !== 'function'
+  const [localSeen, setLocalSeen] = useState(defaultSeen)
+  const seen = source.expansion ? (source.expansion.details[seenKey] ?? defaultSeen) : localSeen
+  const markSeen = useCallback(() => {
+    if (source.expansion) source.expansion.setDetail(seenKey, true)
+    else setLocalSeen(true)
+  }, [seenKey, source.expansion])
   useEffect(() => {
-    if (seen || !anchor.current) return
+    if (seen || !anchor.current || typeof IntersectionObserver !== 'function') return
     const observer = new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting)) setSeen(true)
+      if (entries.some(entry => entry.isIntersecting)) markSeen()
     })
     observer.observe(anchor.current)
-    return () => observer.disconnect()
-  }, [seen])
+    return () => {
+      if (typeof observer.disconnect === 'function') observer.disconnect()
+    }
+  }, [seen, markSeen])
   return html`<div ref=${anchor} className="kp-chat-delegations">
     ${seen && html`<${Evidence}
       key=${JSON.stringify([source.epoch, source.keeper, source.turn, source.followApproval])}

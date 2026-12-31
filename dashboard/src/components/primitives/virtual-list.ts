@@ -120,6 +120,22 @@ function captureWindowSnapshot(totalSize: number, items: readonly VirtualItem[])
 }
 
 /**
+ * Avoids a redundant mount-time `scrollTo({ top: 0 })` when the scroll element
+ * is already at the target offset and no explicit scroll behavior was asked for.
+ */
+function safeElementScroll<TScrollElement extends Element>(
+  offset: number,
+  options: { adjustments?: number; behavior?: ScrollBehavior },
+  instance: Virtualizer<TScrollElement, Element>,
+): void {
+  const el = instance.scrollElement
+  if (!el) return
+  const adjusted = offset + (options.adjustments ?? 0)
+  if (options.behavior === undefined && el.scrollTop === adjusted) return
+  elementScroll(offset, options, instance)
+}
+
+/**
  * Windows a long list over `getScrollElement()`. To have a row measured, give
  * its element `data-index` and `ref=${measureElement}`; a row drawn without them
  * keeps `estimateSize`.
@@ -151,7 +167,7 @@ export function useVirtualList<TScrollElement extends Element = HTMLDivElement>(
     initialRect: { width: 0, height: opts.initialHeight ?? 480 },
     rangeExtractor: opts.rangeExtractor ?? defaultRangeExtractor,
     scrollMargin: opts.scrollMargin ?? 0,
-    scrollToFn: elementScroll,
+    scrollToFn: safeElementScroll,
     measureElement: measureRow,
     observeElementRect: observeViewportRect,
     observeElementOffset,
@@ -238,37 +254,63 @@ export interface VirtualListProps<T> {
    * another. The parent must be a scroll container. `height` is not used.
    */
   readonly scrollParent?: boolean
+  /**
+   * Optional custom scroll ancestor resolver when `scrollParent` is true and
+   * the scroll container is higher than `parentElement` (e.g. `.ap-main`).
+   */
+  readonly getScrollParent?: (list: HTMLDivElement) => HTMLElement | null
 }
 
-/** Where a list starts in its parent's scrolled content. */
+/** Where a list starts in its scroll ancestor's scrolled content. */
 function offsetInParent(list: HTMLElement, parent: HTMLElement): number {
-  return Math.round(list.getBoundingClientRect().top - parent.getBoundingClientRect().top - parent.clientTop + parent.scrollTop)
+  return Math.max(0, Math.round(list.getBoundingClientRect().top - parent.getBoundingClientRect().top - parent.clientTop + parent.scrollTop))
 }
 
 /**
  * `offsetInParent`, kept current as what sits above the list changes size
  * or comes and goes.
  */
-function useOffsetInParent(listRef: { readonly current: HTMLDivElement | null }, enabled: boolean): number {
+function useOffsetInParent(
+  listRef: { readonly current: HTMLDivElement | null },
+  enabled: boolean,
+  getScrollParent?: (list: HTMLDivElement) => HTMLElement | null,
+): number {
   const [offset, setOffset] = useState(0)
+  const resolverRef = useRef(getScrollParent)
+  resolverRef.current = getScrollParent
   useLayoutEffect(() => {
     const list = listRef.current
-    const parent = list?.parentElement
+    const parent = list ? (resolverRef.current ? resolverRef.current(list) : list.parentElement) : null
     if (!enabled || !list || !parent) return
     const measure = () => setOffset(offsetInParent(list, parent))
+    measure()
+    if (typeof ResizeObserver === 'undefined' || typeof MutationObserver === 'undefined') return
     const sizes = new ResizeObserver(measure)
-    const watchSiblings = () => {
+    const watchAncestors = () => {
       sizes.disconnect()
-      for (const child of parent.children) if (child !== list) sizes.observe(child)
+      sizes.observe(parent)
+      // Observe every sibling branch between `list` and `parent` so header/filter
+      // panels resizing above a nested list update `scrollMargin`.
+      let node: HTMLElement | null = list
+      while (node && node !== parent) {
+        const container: HTMLElement | null = node.parentElement
+        if (!container) break
+        for (const child of container.children) if (child !== node) sizes.observe(child)
+        node = container
+      }
     }
     // A sibling that comes or goes moves the list without resizing a watched one.
     const siblings = new MutationObserver(() => {
-      watchSiblings()
+      watchAncestors()
       measure()
     })
-    measure()
-    watchSiblings()
-    siblings.observe(parent, { childList: true })
+    watchAncestors()
+    let ancestor: HTMLElement | null = list.parentElement
+    while (ancestor) {
+      siblings.observe(ancestor, { childList: true })
+      if (ancestor === parent) break
+      ancestor = ancestor.parentElement
+    }
     return () => {
       siblings.disconnect()
       sizes.disconnect()
@@ -302,6 +344,13 @@ function listRowButton(button: EventTarget | null, list: HTMLDivElement | null):
   return button
 }
 
+function listRowElement(target: EventTarget | null, list: HTMLDivElement | null): HTMLElement | null {
+  if (!(target instanceof Element) || !list) return null
+  const row = target.closest<HTMLElement>('.vlist-row')
+  if (!row || row.parentElement?.parentElement !== list) return null
+  return row
+}
+
 export function VirtualList<T>(props: VirtualListProps<T>) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const [focusedRow, setFocusedRow] = useState<RowLocation | null>(null)
@@ -310,13 +359,20 @@ export function VirtualList<T>(props: VirtualListProps<T>) {
   estimateRef.current = props.estimateSize
   const getItemKeyRef = useRef(props.getItemKey)
   getItemKeyRef.current = props.getItemKey
+  const getScrollParentRef = useRef(props.getScrollParent)
+  getScrollParentRef.current = props.getScrollParent
 
-  const scrollParent = props.scrollParent === true
+  const scrollParent = props.scrollParent === true || props.getScrollParent !== undefined
   const getScrollElement = useCallback(
-    () => (scrollParent ? scrollRef.current?.parentElement ?? null : scrollRef.current),
+    () => {
+      const list = scrollRef.current
+      if (!list) return null
+      if (!scrollParent) return list
+      return getScrollParentRef.current ? getScrollParentRef.current(list) : list.parentElement
+    },
     [scrollParent],
   )
-  const scrollMargin = useOffsetInParent(scrollRef, scrollParent)
+  const scrollMargin = useOffsetInParent(scrollRef, scrollParent, props.getScrollParent)
   const estimateSize = useCallback(
     (index: number) => {
       const est = estimateRef.current
@@ -332,20 +388,20 @@ export function VirtualList<T>(props: VirtualListProps<T>) {
   )
 
   const indexOfRow = (row: RowLocation | null): number => {
-    if (!props.keyboardNavigation || row === null) return -1
+    if (row === null) return -1
     if (row.index < props.items.length && getItemKey(row.index) === row.key) return row.index
     return props.items.findIndex((_, index) => getItemKey(index) === row.key)
   }
   const focusedIndex = indexOfRow(focusedRow)
-  const moveIndex = indexOfRow(focusMove)
+  const moveIndex = props.keyboardNavigation ? indexOfRow(focusMove) : -1
   const selectedIndex = props.selectedKey !== undefined && props.selectedKey !== null && props.items.length > 0
     ? props.items.findIndex((_, index) => getItemKey(index) === props.selectedKey)
     : -1
-  // Keep the focused button mounted while the viewport scrolls, and mount an
+  // Keep any focused row mounted while the viewport scrolls, and mount an
   // offscreen keyboard destination or external selected item before scrolling to it.
   const rangeExtractor = useCallback((range: Range) => {
     const indices = defaultRangeExtractor(range)
-    const extra = [focusedIndex, moveIndex, selectedIndex].filter(index => index >= 0 && !indices.includes(index))
+    const extra = [focusedIndex, moveIndex, selectedIndex].filter(index => index >= 0 && index < range.count && !indices.includes(index))
     return extra.length === 0 ? indices : [...new Set([...indices, ...extra])].sort((a, b) => a - b)
   }, [focusedIndex, moveIndex, selectedIndex])
 
@@ -356,7 +412,7 @@ export function VirtualList<T>(props: VirtualListProps<T>) {
     overscan: props.overscan,
     initialHeight: typeof props.height === 'number' ? props.height : 480,
     getItemKey: props.getItemKey ? getItemKey : undefined,
-    rangeExtractor: (props.keyboardNavigation || props.selectedKey !== undefined) ? rangeExtractor : undefined,
+    rangeExtractor: (props.keyboardNavigation || props.selectedKey !== undefined || focusedRow !== null) ? rangeExtractor : undefined,
     scrollMargin,
   })
 
@@ -383,7 +439,7 @@ export function VirtualList<T>(props: VirtualListProps<T>) {
     const last = lastModeRef.current
     lastModeRef.current = { scrollParent, margin: scrollMargin }
     const list = scrollRef.current
-    const parent = list?.parentElement
+    const parent = list ? (getScrollParentRef.current ? getScrollParentRef.current(list) : list.parentElement) : null
     if (last.scrollParent === scrollParent || !list || !parent) return
     const carried = getScrollOffset()
     if (scrollParent) {
@@ -447,10 +503,17 @@ export function VirtualList<T>(props: VirtualListProps<T>) {
   }
 
   const onRowFocusIn = (event: ReactFocusEvent) => {
-    const button = listRowButton(event.target, scrollRef.current)
-    if (button === null) return
-    const index = Number(button.parentElement?.dataset.index)
+    const row = listRowElement(event.target, scrollRef.current)
+    if (row === null) return
+    const index = Number(row.dataset.index)
+    if (!Number.isInteger(index) || index < 0 || index >= props.items.length) return
     setFocusedRow({ index, key: getItemKey(index) })
+  }
+
+  const onRowFocusOut = (event: ReactFocusEvent) => {
+    const next = event.relatedTarget instanceof Node ? event.relatedTarget : null
+    if (next && scrollRef.current?.contains(next)) return
+    setFocusedRow(null)
   }
 
   const containerStyle = scrollParent
@@ -477,13 +540,13 @@ export function VirtualList<T>(props: VirtualListProps<T>) {
       data-empty=${showEmpty ? 'true' : undefined}
       style=${containerStyle}
       onKeyDown=${props.keyboardNavigation ? onRowKeyDown : undefined}
-      onFocus=${props.keyboardNavigation ? onRowFocusIn : undefined}
-      onBlur=${props.keyboardNavigation ? () => setFocusedRow(null) : undefined}
+      onFocus=${onRowFocusIn}
+      onBlur=${onRowFocusOut}
     >
       ${showEmpty
         ? props.empty
         : html`
-            <div className="vlist-inner" style=${{ height: `${totalSize}px` }}>
+            <div className="vlist-inner" role="presentation" style=${{ height: `${totalSize}px` }}>
               ${virtualItems.map((vItem) => {
                 const item = props.items[vItem.index]
                 if (item === undefined) return null
@@ -492,6 +555,8 @@ export function VirtualList<T>(props: VirtualListProps<T>) {
                     key=${String(vItem.key)}
                     ref=${measureRowElement}
                     role="listitem"
+                    aria-setsize=${props.items.length}
+                    aria-posinset=${vItem.index + 1}
                     className="vlist-row"
                     data-index=${vItem.index}
                     style=${{ transform: `translateY(${vItem.start - scrollMargin}px)` }}

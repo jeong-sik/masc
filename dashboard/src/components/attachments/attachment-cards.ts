@@ -40,6 +40,7 @@ import { MidiScorePlayer, formatPlaybackTime } from '../common/alphatab-score'
 import { useCopyFeedback } from '../common/use-copy-feedback'
 import { preventRepeatedEnter } from '../../lib/keyboard'
 import { previewTrigger } from '../primitives/chat-preview-modal'
+import { usePinVirtualRow } from '../primitives/virtual-row-pin'
 import { MediaLightbox } from '../common/media-lightbox'
 import { useWorkspacePlayback } from '../common/use-workspace-playback'
 import { isWorkspaceAttachmentPath } from '../../lib/keeper-media'
@@ -822,6 +823,7 @@ export function YoutubeEmbedCard({
   label = null,
 }: YoutubeEmbedCardProps) {
   const [activated, setActivated] = useState(false)
+  usePinVirtualRow(activated)
   const embedUrl = buildYoutubeEmbedUrl(videoId, startSec)
   const watchUrl = buildYoutubeWatchUrl(videoId, startSec)
   if (!embedUrl || !watchUrl) return null

@@ -630,6 +630,179 @@ describe('connector feed', () => {
     await view.findByRole('alert')
     expect(view.queryByText('post 100')).toBeNull()
   })
+
+  it('virtualizes a 500-thread feed while keeping off-screen SeenMark (lineAt) connected for IntersectionObserver', async () => {
+    const total = 500
+    // Newest turn at 1000 down to oldest at 501; last seen at 600 puts lineAt at index 400 (far off-screen).
+    seenAt(600)
+    const turns = Array.from({ length: total }, (_, index) => ({ at: 1000 - index }))
+    serve(() => ({ turns }))
+    const bring = watchScreen()
+    const view = feed()
+    await view.findByText('post 1000')
+
+    const masterPane = view.container.querySelector<HTMLElement>('.md-master')!
+    const initialCards = masterPane.querySelectorAll('[data-card]')
+    expect(initialCards.length).toBeGreaterThan(0)
+    expect(initialCards.length).toBeLessThan(35)
+    expect(list(view).queryByText('post 750')).toBeNull()
+
+    // Even at index 400, SeenMark's divider is pinned by rangeExtractor and observed.
+    const unreadLine = line(view)
+    expect(unreadLine).not.toBeNull()
+    expect(unreadLine?.isConnected).toBe(true)
+    bring(unreadLine!)
+    expect(seen()).toBe(1000)
+
+    // Scrolling deep into the feed mounts threads around index 250 without mounting all 500.
+    Object.defineProperty(masterPane, 'clientHeight', { value: 600, configurable: true })
+    Object.defineProperty(masterPane, 'scrollHeight', { value: total * 210, configurable: true })
+    masterPane.scrollTop = 250 * 210
+    fireEvent.scroll(masterPane)
+
+    await waitFor(() => {
+      expect(list(view).queryByText('post 750')).toBeTruthy()
+    })
+    expect(masterPane.querySelectorAll('[data-card]').length).toBeLessThan(35)
+  })
+
+  it('restores useKeptPlace into a deep 500-thread feed by pinning the saved card anchor on remount', async () => {
+    const total = 500
+    const turns = Array.from({ length: total }, (_, index) => ({ at: 1000 - index }))
+    serve(({ before }) => (before != null ? { turns: [] } : { turns }))
+    const ROW_H = 210
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const pane = this.closest('.md-master')
+      if (this === pane) return { top: 0, bottom: 600, height: 600 } as DOMRect
+      if (this.hasAttribute('data-card')) {
+        const index = Number(this.getAttribute('data-index') ?? '0')
+        const top = index * ROW_H - (pane?.scrollTop ?? 0)
+        return { top, bottom: top + ROW_H, height: ROW_H } as DOMRect
+      }
+      return { top: 0, bottom: 0, height: 0 } as DOMRect
+    })
+
+    const first = feed()
+    await first.findByText('post 1000')
+    const firstPane = first.container.querySelector<HTMLElement>('.md-master')!
+    Object.defineProperty(firstPane, 'clientHeight', { value: 600, configurable: true })
+    Object.defineProperty(firstPane, 'scrollHeight', { value: total * ROW_H, configurable: true })
+    // Scroll down to thread index 250 (offset 25px below viewport top) and unmount.
+    const savedTop = 250 * ROW_H + 25
+    firstPane.scrollTop = savedTop
+    fireEvent.scroll(firstPane)
+    await waitFor(() => expect(firstPane.querySelector('[data-index="250"]')).not.toBeNull())
+    const savedCardKey = firstPane.querySelector<HTMLElement>('[data-index="250"]')!.dataset.card!
+    first.unmount()
+
+    // Remount: rangeExtractor pins index 250 even before scrolling so useKeptPlace restores scrollTop immediately.
+    let aboveAnswered = false
+    serve(({ before }) => {
+      if (before != null) {
+        aboveAnswered = true
+        return { turns: [] }
+      }
+      return { turns }
+    })
+    const second = feed()
+    const secondPane = second.container.querySelector<HTMLElement>('.md-master')!
+    expect(secondPane.querySelector(`[data-card="${savedCardKey}"]`)).not.toBeNull()
+    expect(secondPane.scrollTop).toBe(savedTop)
+    expect(secondPane.querySelectorAll('[data-card]').length).toBeLessThan(35)
+    await waitFor(() => expect(aboveAnswered).toBe(true))
+  })
+
+  it('keeps cards mounted without wrapper swap or scroll jump across 19 -> 29 threads', async () => {
+    const firstPage = Array.from({ length: 19 }, (_, index) => ({ at: 1000 - index }))
+    const secondPage = Array.from({ length: 10 }, (_, index) => ({ at: 981 - index }))
+    serve(({ after }) => (after == null ? { turns: firstPage, next: 'page-2' } : { turns: secondPage }))
+
+    vi.spyOn(Element.prototype, 'scrollTo').mockImplementation(function (
+      this: Element,
+      optionsOrX?: ScrollToOptions | number,
+      y?: number,
+    ) {
+      const top = typeof optionsOrX === 'number' ? (y ?? 0) : (optionsOrX?.top ?? 0)
+      this.scrollTop = top
+    })
+
+    const view = feed()
+    await view.findByText('post 1000')
+    const masterPane = view.container.querySelector<HTMLElement>('.md-master')!
+    Object.defineProperty(masterPane, 'clientHeight', { value: 600, configurable: true })
+    Object.defineProperty(masterPane, 'scrollHeight', { value: 29 * 210, configurable: true })
+
+    // Virtualized container is mounted from the start — no DOM wrapper swap at 19 -> 20.
+    const virtualListBefore = view.getByTestId('connector-feed-virtual-list')
+    const firstCardBefore = masterPane.querySelector('[data-index="0"]')
+    expect(firstCardBefore).not.toBeNull()
+
+    masterPane.scrollTop = 1200
+    fireEvent.click(await older(view))
+    await waitFor(() => expect(view.queryByRole('button', { name: '이전 글 더 보기' })).toBeNull())
+    expect(view.getByTestId('connector-feed-virtual-list')).toBe(virtualListBefore)
+    expect(masterPane.scrollTop).toBe(1200)
+  })
+
+  it('preserves Clamped/Subjects expansion across offscreen unmount + return and pins focused cards', async () => {
+    const turns = Array.from({ length: 60 }, (_, index) => index === 0
+      ? { at: 1000, text: 'Long post 1000', subjects: ['T-1', 'T-2', 'T-3', 'T-4', 'T-5'] }
+      : { at: 1000 - index })
+    serve(() => ({ turns }))
+
+    // Make Clamped measure overflow on `.cf-text` so "더 보기" button renders.
+    const origScrollHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight')
+    const origClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('cf-text')) return 400
+      if (this.classList.contains('md-master')) return 60 * 210
+      return origScrollHeight?.get?.call(this) ?? 0
+    })
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('cf-text')) return 100
+      if (this.classList.contains('md-master')) return 600
+      return origClientHeight?.get?.call(this) ?? 0
+    })
+
+    const view = feed()
+    await view.findByText('Long post 1000')
+    const masterPane = view.container.querySelector<HTMLElement>('.md-master')!
+
+    // Expand both Clamped text ("더 보기") and Subjects ("Ticket 2개 더 보기") on card 0.
+    const card0 = () => masterPane.querySelector<HTMLElement>('[data-index="0"]')
+    const clampBtn = within(card0()!).getByRole('button', { name: '더 보기' })
+    fireEvent.click(clampBtn)
+    expect(within(card0()!).getByRole('button', { name: '접기' }).getAttribute('aria-expanded')).toBe('true')
+
+    const moreSubjectsBtn = within(card0()!).getByRole('button', { name: /2개 더 보기/ })
+    fireEvent.click(moreSubjectsBtn)
+    expect(within(card0()!).queryByText('T-5')).not.toBeNull()
+
+    // Move focus OUTSIDE card 0 (to refresh button), scroll far down so card 0 unmounts, then scroll back.
+    const refreshBtn = view.getByRole('button', { name: '새로고침' })
+    refreshBtn.focus()
+    fireEvent.blur(view.getByTestId('connector-feed-virtual-list'), { relatedTarget: refreshBtn })
+
+    masterPane.scrollTop = 45 * 210
+    fireEvent.scroll(masterPane)
+    await waitFor(() => expect(card0()).toBeNull())
+
+    masterPane.scrollTop = 0
+    fireEvent.scroll(masterPane)
+    await waitFor(() => expect(card0()).not.toBeNull())
+    expect(within(card0()!).getByRole('button', { name: '접기' }).getAttribute('aria-expanded')).toBe('true')
+    expect(within(card0()!).queryByText('T-5')).not.toBeNull()
+
+    // Focusing a control inside card 0 pins card 0 in rangeExtractor while scrolled far down.
+    const card0NameBtn = within(card0()!).getByRole('button', { name: 'alpha' })
+    card0NameBtn.focus()
+    fireEvent.focus(card0NameBtn)
+    masterPane.scrollTop = 45 * 210
+    fireEvent.scroll(masterPane)
+    await waitFor(() => expect(list(view).queryByText('post 955')).not.toBeNull())
+    expect(card0()).not.toBeNull()
+    expect(masterPane.querySelectorAll('[data-card]').length).toBeLessThan(35)
+  })
 })
 
 describe('connector timeline links', () => {

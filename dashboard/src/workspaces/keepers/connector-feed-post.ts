@@ -61,10 +61,22 @@ function absenceWords(reason: Extract<Turn['closing'], { readonly __typename: 'K
 }
 
 /** Drawn once for each post: a page that joins the list would measure every folded text in it again. */
-const Closing = memo(function Closing({ closing }: Pick<Turn, 'closing'>) {
+const Closing = memo(function Closing({ closing, expanded, cardKey, onToggleExpanded }: Pick<Turn, 'closing'> & {
+  readonly expanded?: boolean
+  readonly cardKey?: string
+  readonly onToggleExpanded?: (cardKey: string, open: boolean) => void
+}) {
   switch (closing.__typename) {
     case 'KeeperTurnClosingText':
-      return html`<${Clamped} className="cf-text"><${ConnectorProse} source=${closing.text} outline=${false} /><//>`
+      return html`
+        <${Clamped}
+          className="cf-text"
+          open=${expanded}
+          onOpenChange=${cardKey && onToggleExpanded ? (open: boolean) => onToggleExpanded(cardKey, open) : undefined}
+        >
+          <${ConnectorProse} source=${closing.text} outline=${false} />
+        <//>
+      `
     case 'KeeperTurnClosingAbsent':
       return html`<p className="cf-quiet">${absenceWords(closing.reason)}</p>`
     case 'KeeperTurnClosingUnavailable':
@@ -76,7 +88,7 @@ const Closing = memo(function Closing({ closing }: Pick<Turn, 'closing'>) {
   }
 })
 
-export function FeedPost({ turn, now, personal, nameOf, onKeeper, lead, fresh, children }: {
+export function FeedPost({ turn, now, personal, nameOf, onKeeper, lead, fresh, expanded, cardKey, onToggleExpanded, children }: {
   readonly turn: ConnectorFeedPost_turn$key
   readonly now: Date
   readonly personal: boolean
@@ -86,6 +98,10 @@ export function FeedPost({ turn, now, personal, nameOf, onKeeper, lead, fresh, c
   readonly lead?: ReactNode
   /** What is new to the reader, beside the time. */
   readonly fresh?: ReactNode
+  /** Hoisted `Clamped` expansion state so virtualized row remounts keep text expanded. */
+  readonly expanded?: boolean
+  readonly cardKey?: string
+  readonly onToggleExpanded?: (cardKey: string, open: boolean) => void
   /** What the post leads to, below its words. */
   readonly children?: ReactNode
 }) {
@@ -103,7 +119,7 @@ export function FeedPost({ turn, now, personal, nameOf, onKeeper, lead, fresh, c
           ${fresh}
         </div>
         ${lead}
-        <${Closing} closing=${closing} />
+        <${Closing} closing=${closing} expanded=${expanded} cardKey=${cardKey} onToggleExpanded=${onToggleExpanded} />
         ${children}
         <div className="cf-foot">
           ${services.map(({ providerId, label, calls, failed, held }) => html`

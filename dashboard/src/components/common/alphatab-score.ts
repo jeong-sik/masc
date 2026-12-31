@@ -19,6 +19,7 @@ import soundFontUrl from '@coderline/alphatab/soundfont/sonivox.sf2?url'
 import { MusicOpenButton } from './music-open'
 import { sessionEpoch } from '../../core/auth'
 import { ChatPreviewModal, previewTrigger } from '../primitives/chat-preview-modal'
+import { usePinVirtualRow } from '../primitives/virtual-row-pin'
 import { useCopyFeedback } from './use-copy-feedback'
 import { sanitizeHtml } from '../../lib/dompurify'
 import { isUnmodifiedKeyDown } from '../../lib/keyboard'
@@ -1168,6 +1169,8 @@ function useMidiSynthPlayer(
       synthRef.current.playbackSpeed = speed
     }
   }, [])
+
+  usePinVirtualRow(status === 'playing' || status === 'loading')
 
   return {
     status,

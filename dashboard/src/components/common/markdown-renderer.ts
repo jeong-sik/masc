@@ -20,6 +20,7 @@ import {
 } from './markdown-embed-runtime'
 import { hydrateLinkPreviewSlots } from './link-preview-runtime'
 import { MediaLightbox, type MediaLightboxContent } from './media-lightbox'
+import { useVirtualRowPinContext } from '../primitives/virtual-row-pin'
 import { authSession, canWriteWorkspaceContent, sessionEpoch } from '../../core/auth'
 import { sanitizeHtml } from '../../lib/dompurify'
 import { escapeHtml } from '../../lib/html-escape'
@@ -757,6 +758,7 @@ export function MarkdownContent({
 }) {
   const root = useRef<HTMLDivElement>(null)
   const epoch = sessionEpoch.value
+  const rowPin = useVirtualRowPinContext()
   const previewLinks = document && !streaming && canWriteWorkspaceContent(authSession.value)
   const lightboxLeaseRef = useRef<WorkspaceMediaObjectUrlLease | null>(null)
   // The request whose answer the lightbox may still show; a newer open or a
@@ -817,10 +819,10 @@ export function MarkdownContent({
     if (!element) return undefined
     const restoreImages = htmlStr.includes('<img ') ? linkUnloadedImages(element) : undefined
     const restoreMedia = htmlStr.includes('masc-media-slot')
-      ? hydrateWorkspaceMediaSlots(element, epoch, openLightbox)
+      ? hydrateWorkspaceMediaSlots(element, epoch, openLightbox, rowPin)
       : undefined
     const restoreYoutube = !streaming && htmlStr.includes('masc-youtube-slot')
-      ? hydrateYoutubeSlots(element)
+      ? hydrateYoutubeSlots(element, rowPin)
       : undefined
     const restoreMath = htmlStr.includes('masc-math-slot')
       ? hydrateMathSlots(element)
@@ -832,7 +834,7 @@ export function MarkdownContent({
       ? hydrateLinkPreviewSlots(element)
       : undefined
     const restoreFences = !streaming && htmlStr.includes('<pre')
-      ? enhanceRichCode(element, { document })
+      ? enhanceRichCode(element, rowPin ? { document, rowPin } : { document })
       : undefined
     const restoreColors = decorateColorLiterals(element)
     return () => {
@@ -845,7 +847,7 @@ export function MarkdownContent({
       restoreFences?.()
       restoreColors()
     }
-  }, [document, epoch, htmlStr, openLightbox, streaming])
+  }, [document, epoch, htmlStr, openLightbox, rowPin, streaming])
   // Apart from the enhancers, so a new rewrite map does not rebuild diagrams;
   // before paint, so no click reaches a link that is not rewritten yet.
   useLayoutEffect(() => {

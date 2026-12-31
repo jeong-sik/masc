@@ -26,6 +26,7 @@ import {
 import { createIsland, type Island } from '../../lib/island'
 import { isMobileViewport } from '../../shell/shell-state'
 import { DialogOverlay } from './dialog'
+import { usePinVirtualRow } from '../primitives/virtual-row-pin'
 import { useWorkspacePlayback } from './use-workspace-playback'
 import './rich-code-preview.css'
 
@@ -467,6 +468,7 @@ function LightboxBody({
 }
 
 export function MediaLightbox(props: MediaLightboxProps) {
+  usePinVirtualRow(true)
   const mobile = isMobileViewport.value
   const titleIdRef = useRef<string | null>(null)
   if (titleIdRef.current === null) {

@@ -179,6 +179,8 @@ function MessageTrace({ entry, prefs, cards }: Pick<MessageProps, 'entry' | 'pre
   const { showsThinking, showsTools, showsMemory, showsAutonomous } = visibleTrace(entry, prefs)
   if (!showsThinking && !showsTools && !showsMemory && !showsAutonomous) return null
   const thinkingKey = `${msg.id}:thinking`
+  const memoryKey = `${msg.id}:memory`
+  const autonomousKey = `${msg.id}:autonomous`
   const thinkingPreview = showsThinking ? summarizeCompact(blocks.thinkingText, 80) : ''
   const memoryPreview = showsMemory ? summarizeCompact(blocks.memoryItems[0], 90) : ''
   return html`
@@ -201,7 +203,14 @@ function MessageTrace({ entry, prefs, cards }: Pick<MessageProps, 'entry' | 'pre
       `}
       ${showsTools && html`<${MessageTools} entry=${entry} cards=${cards} />`}
       ${showsMemory && html`
-        <details className="kp-block-card kp-block-card--memory" data-testid="chat-memory-card">
+        <${KeptDetails}
+          detailsKey=${memoryKey}
+          open=${expansion.details[memoryKey] ?? false}
+          expansion=${expansion}
+          onToggled=${(open: boolean) => expansion.setDetail(memoryKey, open)}
+          className="kp-block-card kp-block-card--memory"
+          testId="chat-memory-card"
+        >
           <summary className="kp-block-summary">
             <span className="kp-pill" data-tone="brass">메모리 회상 (${blocks.memoryItems.length})</span>
             <span className="kp-block-preview" title=${memoryPreview}>${memoryPreview}</span>
@@ -209,10 +218,17 @@ function MessageTrace({ entry, prefs, cards }: Pick<MessageProps, 'entry' | 'pre
           <ul className="kp-block-list">
             ${blocks.memoryItems.map((item, idx) => html`<li key=${idx}><${MarkdownContent} text=${item} /></li>`)}
           </ul>
-        </details>
+        <//>
       `}
       ${showsAutonomous && html`
-        <details className="kp-block-card kp-block-card--auto" data-testid="chat-autonomous-card">
+        <${KeptDetails}
+          detailsKey=${autonomousKey}
+          open=${expansion.details[autonomousKey] ?? false}
+          expansion=${expansion}
+          onToggled=${(open: boolean) => expansion.setDetail(autonomousKey, open)}
+          className="kp-block-card kp-block-card--auto"
+          testId="chat-autonomous-card"
+        >
           <summary className="kp-block-summary">
             <span className="kp-pill" data-tone="warn">자율 턴 (Autonomous)</span>
             <span className="kp-block-preview" title=${blocks.autonomousSummary}>${blocks.autonomousSummary}</span>
@@ -224,7 +240,7 @@ function MessageTrace({ entry, prefs, cards }: Pick<MessageProps, 'entry' | 'pre
               testId="chat-autonomous-details"
             />
           `}
-        </details>
+        <//>
       `}
     </div>
   `

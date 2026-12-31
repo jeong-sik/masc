@@ -32,6 +32,9 @@ export interface TranscriptExpansion {
   readonly isGroupAutoOpen: (groupKey: string) => boolean
   readonly thinking: OpenByKey
   readonly setThinking: (key: string, open: boolean) => void
+  /** Hoisted open/closed state for memory recall, autonomous turn, and delegation disclosures. */
+  readonly details: OpenByKey
+  readonly setDetail: (key: string, open: boolean) => void
 
   readonly sections: Readonly<Record<string, ToolSectionView>>
   readonly setSection: (sectionKey: string, change: ToolSectionView) => void
@@ -52,6 +55,7 @@ export function useTranscriptExpansion({ isMounted }: ChatScope): TranscriptExpa
   const [prefs, setPrefs] = useState<ChatBlockPrefs>(() => loadChatBlockPrefs())
   const [cards, setCards] = useState<OpenByKey>({})
   const [thinking, setThinkingKeys] = useState<OpenByKey>({})
+  const [details, setDetailKeys] = useState<OpenByKey>({})
   const [sections, setSections] = useState<Readonly<Record<string, ToolSectionView>>>({})
   const [copiedSection, setCopiedSection] = useState<string | null>(null)
   const prefsRef = useRef(prefs)
@@ -105,6 +109,10 @@ export function useTranscriptExpansion({ isMounted }: ChatScope): TranscriptExpa
     setThinkingKeys((prev) => (prev[key] === open ? prev : { ...prev, [key]: open }))
   }, [])
 
+  const setDetail = useCallback((key: string, open: boolean) => {
+    setDetailKeys((prev) => (prev[key] === open ? prev : { ...prev, [key]: open }))
+  }, [])
+
   const setSection = useCallback((sectionKey: string, change: ToolSectionView) => {
     setSections((prev) => ({ ...prev, [sectionKey]: { ...prev[sectionKey], ...change } }))
   }, [])
@@ -123,6 +131,7 @@ export function useTranscriptExpansion({ isMounted }: ChatScope): TranscriptExpa
   const reset = useCallback(() => {
     forgetCards()
     setThinkingKeys({})
+    setDetailKeys({})
     setSections({})
     setCopiedSection(null)
     clearCopyTimer()
@@ -141,6 +150,8 @@ export function useTranscriptExpansion({ isMounted }: ChatScope): TranscriptExpa
     isGroupAutoOpen: useCallback((groupKey: string) => autoOpenGroups.current.has(groupKey), []),
     thinking,
     setThinking,
+    details,
+    setDetail,
     sections,
     setSection,
     copiedSection,

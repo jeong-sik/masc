@@ -110,7 +110,6 @@ let test_health_follows_the_missing_execution () =
     Alcotest.(check (pair string (option string))) label (health, stale_reason)
       Json.(member "health" page |> to_string, member "staleReason" page |> to_string_option)
   in
-  let gapped = "coverage_gap", Some "missing_row" in
   add "chosen" "different" now;
   gap "another" "lost" (now -. 5.);
   check "another Keeper's gap is not this one's" "ok" None;

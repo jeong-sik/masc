@@ -446,7 +446,7 @@ let test_posts_reach_the_keeper_as_distinct_redacted_observations () =
   let observation (call : Actions.call) =
     match call.outcome with
     | Actions.Posted_call { post; recorded_at } ->
-      Some (Keeper_surface_post_record.service_label post.service, post.has_receipt, recorded_at)
+      Some (Masc.Keeper_surface_post_record.service_label post.service, post.has_receipt, recorded_at)
     | Actions.Ok_call | Command_call _ | Delegate_call _ | Deferred_call
     | Failed_call _ | Unrecorded_call -> None
   in

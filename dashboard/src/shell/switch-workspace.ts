@@ -8,11 +8,17 @@ import { refreshShellNotifications } from './notifications/install'
 import { refreshPendingHitl } from './shell-state'
 
 export function startMemberWorkspace(): void {
+  const epoch = currentSessionEpoch()
   void startObserverStream()
   void refreshPendingHitl()
   void refreshShellNotifications('mount')
   void import('../workspaces/runtime/addon-address')
-    .then(({ readLaneAddons }) => readLaneAddons('mount'))
+    .then(({ readLaneAddons }) => {
+      if (isEpochCurrent(epoch) && canAccessMemberWorkspace(authSession.peek())) {
+        return readLaneAddons('mount')
+      }
+      return undefined
+    })
     .catch(() => {})
 }
 

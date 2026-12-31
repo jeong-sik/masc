@@ -328,12 +328,26 @@ describe('CommandPalette Query.globalSearch integration', () => {
     fireEvent.input(input, { target: { value: '~memo ' } })
     await act(async () => { vi.advanceTimersByTime(400) })
     expect(fetchSpy).not.toHaveBeenCalled()
-    expect(container.querySelector('.ap-cmdk-empty')?.textContent).toContain('파일 메모(@memo)')
+    expect(container.querySelector('.ap-cmdk-empty')?.textContent).toContain('파일 메모(~memo)')
 
     // Clicking :file chip with empty term: 0 fetches
     fireEvent.click(container.querySelector('[data-palette-scope="files"]')!)
     await act(async () => { vi.advanceTimersByTime(400) })
     expect(fetchSpy).not.toHaveBeenCalled()
+
+    // Typing a `:file` or `~memo` term immediately enters loading during the 140ms debounce
+    // (zero fetches before debounce AND zero false "일치하는 명령이 없습니다." flash!)
+    fireEvent.input(input, { target: { value: ':file auth.ml' } })
+    await act(async () => { vi.advanceTimersByTime(GLOBAL_SEARCH_DEBOUNCE_MS - 40) })
+    expect(fetchSpy).not.toHaveBeenCalled()
+    expect(container.querySelector('.ap-cmdk-loading')).not.toBeNull()
+    expect(container.querySelector('.ap-cmdk-empty')?.textContent).toBe('항목을 불러오는 중…')
+
+    fireEvent.input(input, { target: { value: '~memo retry' } })
+    await act(async () => { vi.advanceTimersByTime(GLOBAL_SEARCH_DEBOUNCE_MS - 40) })
+    expect(fetchSpy).not.toHaveBeenCalled()
+    expect(container.querySelector('.ap-cmdk-loading')).not.toBeNull()
+    expect(container.querySelector('.ap-cmdk-empty')?.textContent).toBe('항목을 불러오는 중…')
 
     // Non-member player typing :file query: 0 fetches
     await act(async () => { authSession.value = PLAYER })

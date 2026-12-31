@@ -1216,7 +1216,7 @@ function CommandPaletteDialog({ dialogRef }: { readonly dialogRef: RefObject<HTM
                   ${!hasTerm && effectiveScope === 'files'
                     ? '파일 이름이나 코드 내용을 입력해 검색하세요.'
                     : !hasTerm && effectiveScope === 'memos'
-                      ? '파일 메모(@memo) 내용이나 작성자를 입력해 검색하세요.'
+                      ? '파일 메모(~memo) 내용이나 작성자를 입력해 검색하세요.'
                       : combinedLoading
                         ? '항목을 불러오는 중…'
                         : combinedErrors.length > 0

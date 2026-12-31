@@ -90,22 +90,57 @@ function OldestRead(props: { readonly detailKeys: readonly string[] }) {
   return html`<${Ago} atSec=${oldestMs / MS_PER_SECOND} what="조회" />`
 }
 
+export interface LinkedRepoLocation {
+  readonly repo?: string
+  readonly path?: string
+  readonly line?: string
+  readonly memo?: string
+}
+
+function parseLinkedLine(raw: string | undefined): number | null {
+  if (!raw) return null
+  const trimmed = raw.trim()
+  if (!/^[1-9]\d*$/.test(trimmed)) return null
+  const n = Number(trimmed)
+  return Number.isSafeInteger(n) ? n : null
+}
+
+function formatLinkedMemoKind(raw: string | undefined): string | null {
+  switch (raw?.trim().toLowerCase()) {
+    case 'comment': return '코멘트'
+    case 'decision': return '결정'
+    case 'question': return '질문'
+    case 'bookmark': return '북마크'
+    default: return null
+  }
+}
+
 interface ReposTabProps {
   /** The heading of the settings page. The actions sit beside it. */
   readonly title: ReactNode
   /** What the page adds beside them for the settings under the list, and how it reads those again. */
   readonly actions?: ReactNode
+  readonly linkedLocation?: LinkedRepoLocation
   readonly onRefresh?: () => Promise<unknown>
   readonly onInspect: WorkspaceViewProps['onInspect']
 }
 
-export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps) {
+export function ReposTab({ title, actions, linkedLocation, onRefresh, onInspect }: ReposTabProps) {
   const admin = canAdminRepos(authSession.value)
   const opening = useStoreRead(reposRead)
   const readable = opening.kind !== 'not_permitted'
   const root: ReposTab_query$key | null = answerRoot(reposRead, opening)
   const answer = useFragment(reposTabFragment, root)
-  const [selectedRepoId, setSelectedRepoId] = useState<string | null>(null)
+  const linkedRepo = linkedLocation?.repo?.trim() || null
+  const linkedPath = linkedLocation?.path?.trim() || null
+  const linkedLine = parseLinkedLine(linkedLocation?.line)
+  const linkedMemoLabel = formatLinkedMemoKind(linkedLocation?.memo)
+  const linkKey = linkedRepo !== null || linkedPath !== null
+    ? `${linkedRepo ?? ''}|${linkedPath ?? ''}|${linkedLine ?? ''}|${linkedMemoLabel ?? ''}`
+    : null
+  const [selectedRepoId, setSelectedRepoId] = useState<string | null>(() => linkedRepo)
+  const [dismissedLinkKey, setDismissedLinkKey] = useState<string | null>(null)
+  const appliedLinkRef = useRef<string | null>(null)
   const selectionRevision = useRef(0)
   const selectRepo = (id: string) => {
     selectionRevision.current += 1
@@ -134,6 +169,13 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
   }, [])
 
   const repos = answer?.repositories ?? NO_REPOS
+  const matchedLinkedRepo = useMemo(() => {
+    if (linkedRepo === null || repos.length === 0) return null
+    return repos.find((repo) => repo.repositoryId === linkedRepo)
+      ?? repos.find((repo) => repo.name === linkedRepo)
+      ?? null
+  }, [repos, linkedRepo])
+
   const filteredRepos = useMemo(() => {
     const needle = query.trim().toLowerCase()
     if (needle === '') return repos
@@ -142,7 +184,36 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
       || repo.repositoryId.toLowerCase().includes(needle)
       || repo.resolvedLocalPath.toLowerCase().includes(needle))
   }, [repos, query])
-  const selectedRepo = repos.find((repo) => repo.repositoryId === selectedRepoId) ?? firstByName(repos)
+
+  // Apply `?repo=` navigation links even when already viewing another repository
+  // on `/settings/repositories`, while letting subsequent manual row clicks stick.
+  useEffect(() => {
+    if (linkKey === null) {
+      appliedLinkRef.current = null
+      return
+    }
+    if (appliedLinkRef.current === linkKey) return
+    if (answer == null) return
+    appliedLinkRef.current = linkKey
+    if (matchedLinkedRepo !== null) {
+      selectionRevision.current += 1
+      setSelectedRepoId(matchedLinkedRepo.repositoryId)
+      const needle = query.trim().toLowerCase()
+      if (
+        needle !== ''
+        && !matchedLinkedRepo.name.toLowerCase().includes(needle)
+        && !matchedLinkedRepo.repositoryId.toLowerCase().includes(needle)
+        && !matchedLinkedRepo.resolvedLocalPath.toLowerCase().includes(needle)
+      ) {
+        setQuery('')
+      }
+    }
+  }, [linkKey, answer, matchedLinkedRepo, query])
+
+  const effectiveSelectedId = linkKey !== null && appliedLinkRef.current !== linkKey && matchedLinkedRepo !== null
+    ? matchedLinkedRepo.repositoryId
+    : selectedRepoId
+  const selectedRepo = repos.find((repo) => repo.repositoryId === effectiveSelectedId) ?? firstByName(repos)
   const scanningRef = useRef(false)
   const removingRef = useRef(false)
   const syncingRef = useRef<Set<string>>(new Set())
@@ -372,6 +443,38 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
           `}
         </div>
       </header>
+
+      ${linkKey !== null && dismissedLinkKey !== linkKey && html`
+        <div className="rp-linked-location" role="status" data-testid="repos-linked-location">
+          <div className="rp-linked-location-main">
+            <span className="rp-linked-location-badge">
+              ${linkedMemoLabel ? `메모 · ${linkedMemoLabel}` : '검색 위치'}
+            </span>
+            ${(matchedLinkedRepo?.name || linkedRepo) && html`
+              <span className="rp-linked-location-repo">${matchedLinkedRepo?.name ?? linkedRepo}</span>
+            `}
+            ${linkedPath && html`
+              <code className="rp-linked-location-path">
+                ${linkedLine !== null ? `${linkedPath}:${linkedLine}` : linkedPath}
+              </code>
+            `}
+            ${answer != null && linkedRepo !== null && matchedLinkedRepo === null && html`
+              <span className="rp-linked-location-note">
+                등록된 저장소 목록에 없는 작업 공간 체크아웃
+              </span>
+            `}
+          </div>
+          <button
+            type="button"
+            className="btn-ghost btn-compact"
+            data-testid="repos-linked-location-dismiss"
+            aria-label="검색 위치 닫기"
+            onClick=${() => setDismissedLinkKey(linkKey)}
+          >
+            닫기
+          </button>
+        </div>
+      `}
 
       ${none && html`<div className="rp-empty">등록된 저장소가 없습니다.</div>`}
       ${admin && (none || showAddForm) && html`<${RepoAddForm}

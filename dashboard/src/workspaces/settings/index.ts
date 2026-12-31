@@ -812,8 +812,17 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   // The reads this page draws. One that fails is offered again beside the heading.
   const reads = [...(readsFields || searching ? [schemaObs] : []), ...(showsHive ? [readGraphqlHiveStatus()] : [])]
   const showsKeys = searching || openFields.length > 0 || (isFront && allFields.some(isChanged))
+  const linkedRepoLocation = routeQuery.repo || routeQuery.path
+    ? {
+        repo: routeQuery.repo,
+        path: routeQuery.path,
+        line: routeQuery.line,
+        memo: routeQuery.memo,
+      }
+    : undefined
   const panel = pageId === 'repositories' ? html`
       <${ReposTab} title=${pageTitle} actions=${openFields.length > 0 && !searching && keyPathToggle}
+        linkedLocation=${linkedRepoLocation}
         onRefresh=${() => loadSchema('manual')} onInspect=${props.onInspect} />`
     : pageId === 'prompts' ? html`
         <${PromptsTab} key=${routeQuery.prompt ?? ''} title=${pageTitle} linkedPrompt=${routeQuery.prompt} />

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { html } from '../../lib/html'
 import { render, act } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -14,7 +15,7 @@ import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { renderInShell } from '../../test-support/relay-shell'
 import { gqlRepositories, gqlRepository, isRepositoriesRead } from '../../test-support/repositories-graphql'
-import { ReposTab } from './repos-tab'
+import { ReposTab, type LinkedRepoLocation } from './repos-tab'
 import { reposRead } from './repos-reads'
 
 const NOW_SEC = Math.floor(Date.now() / 1000)
@@ -1006,5 +1007,64 @@ describe('settings: Git repositories', () => {
     } finally {
       errorSpy.mockRestore()
     }
+  })
+
+  it('consumes linked ?repo=&path=&line=&memo= search targets, selects the matching repo even when switching live, and handles unregistered fallback checkouts', async () => {
+    stubServer()
+    const onInspect = vi.fn()
+    let setLinked!: (next: LinkedRepoLocation | undefined) => void
+
+    function LinkedReposHarness() {
+      const [linked, setLinkedState] = useState<LinkedRepoLocation | undefined>({
+        repo: 'beta',
+        path: 'lib/search/global_search.ml',
+        line: '42',
+        memo: 'decision',
+      })
+      setLinked = setLinkedState
+      return html`<${ReposTab} title="Git 저장소" linkedLocation=${linked} onInspect=${onInspect} />`
+    }
+
+    // 1. Initial mount linked directly to `beta` (second alphabetically after `alpha`): selects `beta` immediately
+    renderInShell(html`<${LinkedReposHarness} />`, { container })
+    await settled()
+
+    expect(buttonNamed('beta')?.getAttribute('aria-pressed')).toBe('true')
+    const callout = container.querySelector('[data-testid="repos-linked-location"]')
+    expect(callout).not.toBeNull()
+    expect(callout?.textContent).toContain('메모 · 결정')
+    expect(callout?.textContent).toContain('beta')
+    expect(callout?.textContent).toContain('lib/search/global_search.ml:42')
+
+    // 2. Manual repo click is NOT overridden by the already-applied link
+    act(() => { buttonNamed('alpha')!.click() })
+    await settled()
+    expect(buttonNamed('alpha')?.getAttribute('aria-pressed')).toBe('true')
+
+    // 3. Dismissing hides the callout until a new linkedLocation arrives
+    act(() => { container.querySelector<HTMLButtonElement>('[data-testid="repos-linked-location-dismiss"]')?.click() })
+    expect(container.querySelector('[data-testid="repos-linked-location"]')).toBeNull()
+
+    // 4. Live re-link to `beta` with a new path re-selects `beta` and re-opens the callout
+    act(() => {
+      setLinked({ repo: 'beta', path: 'src/router.ts', line: '7' })
+    })
+    await settled()
+    expect(buttonNamed('beta')?.getAttribute('aria-pressed')).toBe('true')
+    const nextCallout = container.querySelector('[data-testid="repos-linked-location"]')
+    expect(nextCallout).not.toBeNull()
+    expect(nextCallout?.textContent).toContain('검색 위치')
+    expect(nextCallout?.textContent).toContain('src/router.ts:7')
+
+    // 5. Unregistered single-repo host checkout fallback renders honestly without breaking selection
+    act(() => {
+      setLinked({ repo: 'masc-workspace', path: 'README.md', line: '1' })
+    })
+    await settled()
+    const fallbackCallout = container.querySelector('[data-testid="repos-linked-location"]')
+    expect(fallbackCallout).not.toBeNull()
+    expect(fallbackCallout?.textContent).toContain('masc-workspace')
+    expect(fallbackCallout?.textContent).toContain('README.md:1')
+    expect(fallbackCallout?.textContent).toContain('등록된 저장소 목록에 없는 작업 공간 체크아웃')
   })
 })

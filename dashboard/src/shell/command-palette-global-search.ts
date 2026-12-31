@@ -850,6 +850,7 @@ export function useGlobalPaletteSearch(opts: {
     : null
   const payload = currentStored?.payload ?? null
   const error = currentStored?.error ?? null
+  const isPending = active && (loading || currentStored === null)
 
   const commands = useMemo(
     () => buildGlobalSearchCommands(session, payload),
@@ -863,12 +864,13 @@ export function useGlobalPaletteSearch(opts: {
   const retry = () => {
     if (!active) return
     immediateRetryRef.current = true
+    setLoading(true)
     setRetryNonce((n) => n + 1)
   }
 
   return {
     commands,
-    loading: active && loading,
+    loading: isPending,
     error,
     degradedBuckets: diagnostics.degradedBuckets,
     unsearchedSandboxes: diagnostics.unsearchedSandboxes,

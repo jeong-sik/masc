@@ -8,16 +8,23 @@
 
     Keeper output is not bounded by a MASC request-token budget. *)
 
-val load_profile_defaults :
+(** Why a Keeper's settings gave no turn meta. *)
+type profile_refusal =
+  | Profile_not_loaded of Keeper_types_profile.keeper_toml_load_error
+      (** Its [kind] tells a file that could not be read from one that is
+          wrong. *)
+  | Profile_not_overlaid of string
+      (** The file loaded, and its settings do not make a meta. *)
+
+val profile_and_meta :
      base_path:string
-  -> keeper_name:string
+  -> entry_meta:Keeper_meta_contract.keeper_meta
   -> ( Keeper_types_profile.keeper_profile_defaults
-     , Agent_core.Error.t )
+       * Keeper_meta_contract.keeper_meta
+     , profile_refusal )
      result
-(** Load one immutable profile snapshot at the pre-dispatch boundary. Every
-    load error returns [Config InvalidConfig] on field [keeper.profile]: a
-    keeper with no declaration, invalid child or inherited base TOML, and a
-    [tools.deny] entry that names no model-visible tool. *)
+(** {!turn_profile_and_meta} with the refusal still typed, for a caller that
+    does something else when the file could not be read. *)
 
 val turn_profile_and_meta :
      base_path:string
@@ -27,7 +34,10 @@ val turn_profile_and_meta :
      , Agent_core.Error.t )
      result
 (** The profile snapshot plus the meta a turn runs with: the registry entry's
-    meta with that snapshot overlaid.
+    meta with that snapshot overlaid. Every load error returns
+    [Config InvalidConfig] on field [keeper.profile]: a keeper with no
+    declaration, a TOML that cannot be read or is invalid, and a [tools.deny]
+    entry that names no model-visible tool.
 
     Durable keeper JSON carries no config fields, so [entry_meta] always holds
     the decoder's placeholder [sandbox_profile] and the keeper TOML is the only

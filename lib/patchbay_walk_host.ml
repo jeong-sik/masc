@@ -330,7 +330,7 @@ let walked ~masc_dir ~(ground : ground) { walk; memory; reviewer }
   | Error detail -> failed detail
   | Ok { Run.outcome; cleanup } -> (
       report_cleanup ~receipt_id:(K.receipt_id key) cleanup;
-      match (outcome :> Run.answer Laws.outcome) with
+      match (outcome :> (Run.answer, float) Laws.outcome) with
       | Laws.Answered body ->
           store ~review:Patch_walk_answer_store.Unreviewed
             ~result:(fun answer_ref -> R.Answered answer_ref)
@@ -454,7 +454,7 @@ let review_connector_answer ~ground ~(config : Workspace.config) ~patch_id
           ~record_tool_call:(record_call ~masc_dir ~key))
   in
   report_cleanup ~receipt_id:(K.receipt_id key) cleanup;
-  Ok (outcome :> Run.answer Laws.outcome)
+  Ok (outcome :> (Run.answer, float) Laws.outcome)
 
 (* The laws decide an answer nobody reviews too. They ask such a cable for no
    review, so the end given here is never read. *)

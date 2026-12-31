@@ -2,49 +2,64 @@
 
 module Laws = Patch_walk_laws
 
+type turn_stop =
+  | Window_full
+  | Model_stop of Laws.model_stop
+  | Unfinished
+
 (* The visible text of a run that finished its request, whose provider ended
-   its turn with no tool use left unread. It may be blank. *)
+   its turn with no tool use left unread. It may be blank. A stop is named
+   only when the provider stated it as its last word on this input. *)
 let ended_text (named : Keeper_turn_driver.named_run_result) =
   let run = named.run_result in
   let response = run.response in
   match run.stop_reason with
-  | Yielded_to_durable_stimulus _ | Rolled_over _ | InputRequired _ -> None
+  | Yielded_to_durable_stimulus _ | Rolled_over _ | InputRequired _ -> Error Unfinished
   | Completed _ ->
     (match response.stop_reason with
      | EndTurn | StopSequence ->
        if response.unreadable_tool_uses <> []
-       then None
-       else Some (String.trim (Agent_core.Types.visible_text_of_response response))
-     | StopToolUse | MaxTokens | Refusal | ContentFilter | RepetitionTruncation | PauseTurn
-     | Compaction | ContextWindowExceeded | UnmatchedToolCalls | Unknown _ -> None)
+       then Error Unfinished
+       else Ok (String.trim (Agent_core.Types.visible_text_of_response response))
+     | ContextWindowExceeded -> Error Window_full
+     | MaxTokens -> Error (Model_stop Laws.Stop_output_limit)
+     | Refusal | ContentFilter -> Error (Model_stop Laws.Stop_withheld)
+     | RepetitionTruncation -> Error (Model_stop Laws.Stop_repeating)
+     | StopToolUse | PauseTurn | Compaction | UnmatchedToolCalls | Unknown _ -> Error Unfinished)
 ;;
+
+type walk_turn =
+  | Walk_text of string
+  | Walk_cut of turn_stop
 
 (* A complete visible answer, as a fork reads one. *)
 let answer named =
   match ended_text named with
-  | None | Some "" -> None
-  | Some text -> Some text
+  | Ok "" -> Walk_cut Unfinished
+  | Ok text -> Walk_text text
+  | Error stop -> Walk_cut stop
 ;;
 
 type review_turn =
   | Turn_ended
-  | Turn_cut
+  | Turn_cut of turn_stop
 
 let review_turn named =
   match ended_text named with
-  | Some (_ : string) -> Turn_ended
-  | None -> Turn_cut
+  | Ok (_ : string) -> Turn_ended
+  | Error stop -> Turn_cut stop
 ;;
 
 let ended_saying_nothing { Keeper_turn_driver.error; attempt_errors = _; held = _ } =
   Keeper_turn_driver_try_provider.is_end_turn_empty_completion error
 ;;
 
-(* Whether one error says the walk may not run where it was tried. An account
-   check that could not decide, a busy account and a request too large for the
-   lane say nothing of the kind. *)
+(* Whether one error says the walk may not run where it was tried, or that
+   its input was too large there. An account check that could not decide and a
+   busy account say neither. *)
 type verdict =
   | Refusal
+  | Too_large of Laws.size_refusal
   | Other_failure
 
 let account_verdict error =
@@ -69,10 +84,11 @@ let account_verdict error =
 ;;
 
 let verdict error =
-  if Keeper_context_overflow.is_size_refusal error
-  then Other_failure
-  else (
-    match Keeper_provider_refusal.of_core_error error with
+  match Keeper_context_overflow.size_refusal error with
+  | Some Keeper_context_overflow.Context_overflow -> Too_large Laws.Size_context_overflow
+  | Some Keeper_context_overflow.Body_refused -> Too_large Laws.Size_body_refused
+  | None ->
+    (match Keeper_provider_refusal.of_core_error error with
     | Some (Keeper_provider_refusal.Account_busy _) -> Other_failure
     | Some (Keeper_provider_refusal.Key_refused _ | Keeper_provider_refusal.Spawn_refused _)
     | None ->
@@ -86,33 +102,68 @@ let verdict error =
        | Some { runtime_id = _; reason = No_tools_supplied } | None -> account_verdict error))
 ;;
 
-let refused error =
-  match verdict error with
-  | Refusal -> true
-  | Other_failure -> false
+(* The candidates that were called, read together. One that could run the
+   same input later leaves nothing to say of the rest. *)
+type called =
+  | Any_could_run_later
+  | None_can of Laws.size_refusal option  (* The first size refusal among them. *)
+
+let called errors =
+  List.fold_left
+    (fun so_far error ->
+       match so_far, verdict error with
+       | Any_could_run_later, (Refusal | Too_large _ | Other_failure)
+       | None_can _, Other_failure -> Any_could_run_later
+       | None_can _, Refusal | None_can (Some _), Too_large _ -> so_far
+       | None_can None, Too_large size -> None_can (Some size))
+    (None_can None)
+    errors
 ;;
 
-(* The lane returns one candidate's error, so the others are read too: a
-   candidate that was rate limited before the last one refused, or one still
-   waiting for its provider, could have run the walk later. *)
 type lane_end =
   | Lane_refused
+  | Lane_too_large of Laws.size_refusal
+  | Lane_held of { until : float }
   | Lane_crashed
 
+(* The lane returns one candidate's error, so the others are read too, in the
+   order they were called. While a candidate waits for its provider, [error]
+   may be the lane's own word that every path waits, so only the called
+   candidates' errors are read then. A time that is not finite has no moment
+   to ask again at. *)
 let lane_end { Keeper_turn_driver.error; attempt_errors; held } =
   match held with
-  | _ :: _ -> Lane_crashed
-  | [] -> if List.for_all refused (error :: attempt_errors) then Lane_refused else Lane_crashed
+  | [] ->
+    (match called (attempt_errors @ [ error ]) with
+     | Any_could_run_later -> Lane_crashed
+     | None_can None -> Lane_refused
+     | None_can (Some size) -> Lane_too_large size)
+  | first :: rest ->
+    let until (held : Keeper_runtime_walk_evidence.held) = held.until in
+    if List.for_all (fun held -> Float.is_finite (until held)) (first :: rest)
+    then (
+      match called attempt_errors with
+      | Any_could_run_later -> Lane_crashed
+      | None_can _ ->
+        Lane_held
+          { until =
+              List.fold_left (fun soonest held -> Float.min soonest (until held)) (until first) rest
+          })
+    else Lane_crashed
 ;;
 
-let of_failure failure : string Laws.walk_end =
+let of_failure failure : (string, float) Laws.walk_end =
   match lane_end failure with
   | Lane_refused -> Laws.Walk_refused
+  | Lane_too_large size -> Laws.Walk_too_large size
+  | Lane_held { until } -> Laws.Walk_held until
   | Lane_crashed -> Laws.Walk_crashed
 ;;
 
-let review_of_failure failure : Laws.review_end =
+let review_of_failure failure : float Laws.review_end =
   match lane_end failure with
   | Lane_refused -> Laws.Review_refused
+  | Lane_too_large size -> Laws.Review_too_large size
+  | Lane_held { until } -> Laws.Review_held until
   | Lane_crashed -> Laws.Review_crashed
 ;;

@@ -116,8 +116,10 @@ type model_runs =
   | Blocked of string
       (** The walk answers, and its reviewer blocks that for this reason. *)
 
-let answers text ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ = Ok (Some text)
-let no_answer ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ = Ok None
+let answers text ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ =
+  Ok (Masc.Keeper_patch_walk_ending.Walk_text text)
+let no_answer ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ =
+  Ok Masc.Keeper_patch_walk_ending.(Walk_cut Unfinished)
 
 (* A reviewer's model run that sends [input] to the verdict tool it was
    given, once. *)
@@ -1041,7 +1043,7 @@ let test_a_walk_that_raises_at_a_stop_has_no_end () =
       | exception Failure raised ->
           Alcotest.(check string) "a review raises on to the caller" "the lane is gone"
             raised
-      | (_ : string Laws.outcome) -> Alcotest.fail "the review was given an end");
+      | (_ : (string, float) Laws.outcome) -> Alcotest.fail "the review was given an end");
   let task_id = create_task config "Ship the importer" in
   while_stopping ~base_path (fun ground ->
       ignore

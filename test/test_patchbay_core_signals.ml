@@ -840,6 +840,13 @@ let fact_samples : Patchbay_signal.trigger_fact list =
       Walk_ended Walk_answered;
       Walk_ended (Walk_blocked Patch_walk_laws.Secret);
       Walk_ended (Walk_failed Patch_walk_laws.Walk_error);
+      Walk_ended
+        (Walk_failed Patch_walk_laws.(Input_too_large Size_context_overflow));
+      Walk_ended (Walk_failed Patch_walk_laws.(Input_too_large Size_body_refused));
+      Walk_ended (Walk_failed (Patch_walk_laws.Provider_held ()));
+      Walk_ended (Walk_failed Patch_walk_laws.(Model_stopped Stop_output_limit));
+      Walk_ended (Walk_failed Patch_walk_laws.(Model_stopped Stop_withheld));
+      Walk_ended (Walk_failed Patch_walk_laws.(Model_stopped Stop_repeating));
       Connector_message Guest;
       Connector_answer Guest;
       Owner_mentioned { channel_id = "C0123456789" };
@@ -937,7 +944,8 @@ let refused_fact label fields =
   | Ok _ -> Alcotest.failf "%s was read" label
 
 (* A stored walk end names its ending, a block its reason and a failure its
-   kind, each as one of the walk laws' names. *)
+   kind, each as one of the walk laws' names, and nothing that kind does not
+   carry. *)
 let test_a_walk_end_refuses_a_name_the_laws_do_not_have () =
   let refused = refused_fact in
   let s v = `String v in
@@ -946,6 +954,13 @@ let test_a_walk_end_refuses_a_name_the_laws_do_not_have () =
     [ ("kind", s "walk_ended"); ("ending", s "blocked"); ("reason", s "rude") ];
   refused "a failure with no kind"
     [ ("kind", s "walk_ended"); ("ending", s "failed") ];
+  let failed name fields =
+    ("kind", s "walk_ended") :: ("ending", s "failed") :: ("failure", s name) :: fields
+  in
+  refused "an unknown failure" (failed "bored" []);
+  refused "a size refusal with no size" (failed "input_too_large" []);
+  refused "an unknown stop" (failed "model_stopped" [ ("stop", s "bored") ]);
+  refused "a time beside a stated wait" (failed "provider_held" [ ("until", `Float 1.) ]);
   refused "an answer with a reason"
     [ ("kind", s "walk_ended"); ("ending", s "answered"); ("reason", s "secret") ]
 

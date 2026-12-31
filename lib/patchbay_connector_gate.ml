@@ -228,7 +228,7 @@ type connector_answer_held =
   | Connector_answer_path_shut of connector_path_shut
   | Connector_answer_stays of {
       patch_id : string;
-      why : Patchbay_passage.not_delivered Patch_walk_laws.held_answer;
+      why : (Patchbay_passage.not_delivered, float) Patch_walk_laws.held_answer;
     }
 
 (* What the cable's passage line says of an answer that stays, in the words the
@@ -236,7 +236,7 @@ type connector_answer_held =
    workspace reads the line. *)
 let held_answer_outcome why : Patchbay_passage.outcome =
   let refused detail = Patchbay_passage.Refused { detail } in
-  match (why : Patchbay_passage.not_delivered Patch_walk_laws.held_answer) with
+  match (why : (Patchbay_passage.not_delivered, float) Patch_walk_laws.held_answer) with
   | Held_closed reason -> Patchbay_passage.Not_delivered reason
   | Held_blocked reason -> refused ("검토 차단: " ^ Patchbay_event_words.walk_block_reason_ko reason)
   | Held_failed failure -> refused ("검토 실패: " ^ Patchbay_event_words.walk_failure_ko failure)

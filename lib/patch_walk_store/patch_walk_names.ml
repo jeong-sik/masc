@@ -45,14 +45,57 @@ let failure_name = function
   | L.Review_error -> "review_error"
   | L.Review_no_verdict -> "review_no_verdict"
   | L.Review_many_verdicts -> "review_many_verdicts"
+  | L.Input_too_large _ -> "input_too_large"
+  | L.Provider_held _ -> "provider_held"
+  | L.Model_stopped _ -> "model_stopped"
+
+type 't named_failure =
+  | Complete of 't L.failure
+  | Needs_size of (L.size_refusal -> 't L.failure)
+  | Needs_time of ('t -> 't L.failure)
+  | Needs_stop of (L.model_stop -> 't L.failure)
 
 let failure_of_name = function
-  | "runtime_refused" -> Some L.Runtime_refused
-  | "walk_error" -> Some L.Walk_error
-  | "review_runtime_refused" -> Some L.Review_runtime_refused
-  | "review_error" -> Some L.Review_error
-  | "review_no_verdict" -> Some L.Review_no_verdict
-  | "review_many_verdicts" -> Some L.Review_many_verdicts
+  | "runtime_refused" -> Some (Complete L.Runtime_refused)
+  | "walk_error" -> Some (Complete L.Walk_error)
+  | "review_runtime_refused" -> Some (Complete L.Review_runtime_refused)
+  | "review_error" -> Some (Complete L.Review_error)
+  | "review_no_verdict" -> Some (Complete L.Review_no_verdict)
+  | "review_many_verdicts" -> Some (Complete L.Review_many_verdicts)
+  | "input_too_large" -> Some (Needs_size (fun size -> L.Input_too_large size))
+  | "provider_held" -> Some (Needs_time (fun until -> L.Provider_held until))
+  | "model_stopped" -> Some (Needs_stop (fun stop -> L.Model_stopped stop))
+  | _ -> None
+
+let without_time = function
+  | L.Runtime_refused -> L.Runtime_refused
+  | L.Walk_error -> L.Walk_error
+  | L.Review_runtime_refused -> L.Review_runtime_refused
+  | L.Review_error -> L.Review_error
+  | L.Review_no_verdict -> L.Review_no_verdict
+  | L.Review_many_verdicts -> L.Review_many_verdicts
+  | L.Input_too_large size -> L.Input_too_large size
+  | L.Provider_held _ -> L.Provider_held ()
+  | L.Model_stopped stop -> L.Model_stopped stop
+
+let size_refusal_name = function
+  | L.Size_context_overflow -> "context_overflow"
+  | L.Size_body_refused -> "body_refused"
+
+let size_refusal_of_name = function
+  | "context_overflow" -> Some L.Size_context_overflow
+  | "body_refused" -> Some L.Size_body_refused
+  | _ -> None
+
+let model_stop_name = function
+  | L.Stop_output_limit -> "output_limit"
+  | L.Stop_withheld -> "withheld"
+  | L.Stop_repeating -> "repeating"
+
+let model_stop_of_name = function
+  | "output_limit" -> Some L.Stop_output_limit
+  | "withheld" -> Some L.Stop_withheld
+  | "repeating" -> Some L.Stop_repeating
   | _ -> None
 
 let recipient_status_name = function

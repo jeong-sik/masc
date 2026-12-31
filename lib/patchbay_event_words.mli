@@ -18,4 +18,4 @@ val envelope_note : Patchbay_signal.trigger_envelope -> keeper_note
 
 val walk_block_reason_ko : Patch_walk_laws.block_reason -> string
 
-val walk_failure_ko : Patch_walk_laws.failure -> string
+val walk_failure_ko : _ Patch_walk_laws.failure -> string

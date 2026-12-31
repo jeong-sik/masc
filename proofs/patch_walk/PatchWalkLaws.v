@@ -1395,51 +1395,96 @@ Inductive verdict :=
 | Pass
 | Block (r : block_reason).
 
-Inductive failure :=
+(** Which refusal said the input was too large. *)
+Inductive size_refusal :=
+| Size_context_overflow
+| Size_body_refused.
+
+(** Why a provider ended the model's turn with no answer that can be used:
+    the output limit was reached, the answer was declined or filtered, or
+    output that repeated itself was cut. The same input ends the same way. *)
+Inductive model_stop :=
+| Stop_output_limit
+| Stop_withheld
+| Stop_repeating.
+
+(** [T] is the time a provider stated. The laws carry it and never read it.
+    A size or a stated wait is the same failure in either stage, because what
+    the host does next is the same. *)
+Inductive failure (T : Type) :=
 | Runtime_refused
 | Walk_error
 | Review_runtime_refused
 | Review_error
 | Review_no_verdict
-| Review_many_verdicts.
+| Review_many_verdicts
+| Input_too_large (s : size_refusal)
+| Provider_held (until : T)
+| Model_stopped (m : model_stop).
+Arguments Runtime_refused {T}.
+Arguments Walk_error {T}.
+Arguments Review_runtime_refused {T}.
+Arguments Review_error {T}.
+Arguments Review_no_verdict {T}.
+Arguments Review_many_verdicts {T}.
+Arguments Input_too_large {T}.
+Arguments Provider_held {T}.
+Arguments Model_stopped {T}.
 
-(** How a walk's run ended. [Walk_refused] is every runtime candidate
-    refusing to run without its own tools. *)
-Inductive walk_end (D : Type) :=
+(** How a walk's run ended. [Walk_refused] is a run its settings do not
+    allow: every runtime candidate refused it, or its host or its tools could
+    not be set up as they are written. *)
+Inductive walk_end (D T : Type) :=
 | Walk_answer (d : D)
 | Walk_refused
+| Walk_too_large (s : size_refusal)
+| Walk_held (until : T)
+| Walk_stopped (m : model_stop)
 | Walk_crashed.
-Arguments Walk_answer {D}.
-Arguments Walk_refused {D}.
-Arguments Walk_crashed {D}.
+Arguments Walk_answer {D T}.
+Arguments Walk_refused {D T}.
+Arguments Walk_too_large {D T}.
+Arguments Walk_held {D T}.
+Arguments Walk_stopped {D T}.
+Arguments Walk_crashed {D T}.
 
-(** How the reviewer's run ended: the verdicts it submitted, in order. *)
-Inductive review_end :=
+(** How the reviewer's run ended: the verdicts it submitted, in order. A
+    reviewer whose model stopped is [Review_crashed]: the next review reads
+    another draft, so the same end is not to be expected. *)
+Inductive review_end (T : Type) :=
 | Review_verdicts (vs : list verdict)
 | Review_refused
+| Review_too_large (s : size_refusal)
+| Review_held (until : T)
 | Review_crashed.
+Arguments Review_verdicts {T}.
+Arguments Review_refused {T}.
+Arguments Review_too_large {T}.
+Arguments Review_held {T}.
+Arguments Review_crashed {T}.
 
 (** What one event's walk, or the review of one connector answer, decided.
     Only [after_review] makes [Answered_reviewed]. *)
-Inductive outcome (D : Type) :=
+Inductive outcome (D T : Type) :=
 | Answered (d : D)
 | Answered_reviewed (d : D)
 | Blocked (r : block_reason)
-| Failed (f : failure).
-Arguments Answered {D}.
-Arguments Answered_reviewed {D}.
-Arguments Blocked {D}.
-Arguments Failed {D}.
+| Failed (f : failure T).
+Arguments Answered {D T}.
+Arguments Answered_reviewed {D T}.
+Arguments Blocked {D T}.
+Arguments Failed {D T}.
 
 (** After the walk stage: decided, or a draft that waits for the review the
     declaration names. The draft is stored before the review runs. *)
-Inductive walk_step (D : Type) :=
-| Decided (o : outcome D)
+Inductive walk_step (D T : Type) :=
+| Decided (o : outcome D T)
 | Needs_review (d : D).
-Arguments Decided {D}.
-Arguments Needs_review {D}.
+Arguments Decided {D T}.
+Arguments Needs_review {D T}.
 
-Definition after_walk {W A D : Type} (decl : walk_decl W A) (e : walk_end D) : walk_step D :=
+Definition after_walk {W A D T : Type} (decl : walk_decl W A) (e : walk_end D T)
+    : walk_step D T :=
   match e with
   | Walk_answer d =>
       match wd_review decl with
@@ -1447,12 +1492,15 @@ Definition after_walk {W A D : Type} (decl : walk_decl W A) (e : walk_end D) : w
       | None => Decided (Answered d)
       end
   | Walk_refused => Decided (Failed Runtime_refused)
+  | Walk_too_large s => Decided (Failed (Input_too_large s))
+  | Walk_held t => Decided (Failed (Provider_held t))
+  | Walk_stopped m => Decided (Failed (Model_stopped m))
   | Walk_crashed => Decided (Failed Walk_error)
   end.
 
 (** Exactly one verdict decides. A second verdict fails the review even
     when the first was [Pass]. *)
-Definition verdict_outcome {D : Type} (d : D) (vs : list verdict) : outcome D :=
+Definition verdict_outcome {D T : Type} (d : D) (vs : list verdict) : outcome D T :=
   match vs with
   | [] => Failed Review_no_verdict
   | [Pass] => Answered_reviewed d
@@ -1460,28 +1508,30 @@ Definition verdict_outcome {D : Type} (d : D) (vs : list verdict) : outcome D :=
   | _ :: _ :: _ => Failed Review_many_verdicts
   end.
 
-Definition after_review {D : Type} (d : D) (r : review_end) : outcome D :=
+Definition after_review {D T : Type} (d : D) (r : review_end T) : outcome D T :=
   match r with
   | Review_verdicts vs => verdict_outcome d vs
   | Review_refused => Failed Review_runtime_refused
+  | Review_too_large s => Failed (Input_too_large s)
+  | Review_held t => Failed (Provider_held t)
   | Review_crashed => Failed Review_error
   end.
 
 (** The two stages put together, with [review] standing for the reviewer's
     run on a draft. [review_step] is [after_review]; the bug part puts wrong
     versions in its place. *)
-Definition decide_with {W A D : Type} (review_step : D -> review_end -> outcome D)
-    (decl : walk_decl W A) (e : walk_end D) (review : D -> review_end) : outcome D :=
+Definition decide_with {W A D T : Type} (review_step : D -> review_end T -> outcome D T)
+    (decl : walk_decl W A) (e : walk_end D T) (review : D -> review_end T) : outcome D T :=
   match after_walk decl e with
   | Decided o => o
   | Needs_review d => review_step d (review d)
   end.
 
-Definition decide_outcome {W A D : Type} (decl : walk_decl W A) (e : walk_end D)
-    (review : D -> review_end) : outcome D :=
+Definition decide_outcome {W A D T : Type} (decl : walk_decl W A) (e : walk_end D T)
+    (review : D -> review_end T) : outcome D T :=
   decide_with after_review decl e review.
 
-Definition outcome_port {D : Type} (o : outcome D) : walk_out :=
+Definition outcome_port {D T : Type} (o : outcome D T) : walk_out :=
   match o with
   | Answered _ => Walk_answered
   | Answered_reviewed _ => Walk_answered
@@ -1489,7 +1539,7 @@ Definition outcome_port {D : Type} (o : outcome D) : walk_out :=
   | Failed _ => Walk_failed
   end.
 
-Definition outcome_draft {D : Type} (o : outcome D) : option D :=
+Definition outcome_draft {D T : Type} (o : outcome D T) : option D :=
   match o with
   | Answered d => Some d
   | Answered_reviewed d => Some d
@@ -1502,66 +1552,78 @@ Definition outcome_draft {D : Type} (o : outcome D) : option D :=
     cable that names a reviewer sends it only as [after_review] decides on
     the reviewer's run, which [review] stands for. A [Blocked] or [Failed]
     outcome sends nothing. *)
-Definition connector_answer_outcome {W D : Type} (reviewer : option W) (d : D)
-    (review : D -> review_end) : outcome D :=
+Definition connector_answer_outcome {W D T : Type} (reviewer : option W) (d : D)
+    (review : D -> review_end T) : outcome D T :=
   match reviewer with
   | Some _ => after_review d (review d)
   | None => Answered d
   end.
 
-Lemma decide_outcome_cases : forall (W A D : Type) (decl : walk_decl W A) (e : walk_end D) review o,
+Lemma decide_outcome_cases : forall (W A D T : Type) (decl : walk_decl W A) (e : walk_end D T)
+    review o,
     decide_outcome decl e review = o ->
     (exists d, e = Walk_answer d /\ wd_review decl = None /\ o = Answered d)
     \/ (exists d r, e = Walk_answer d /\ wd_review decl = Some r /\ o = after_review d (review d))
     \/ (e = Walk_refused /\ o = Failed Runtime_refused)
+    \/ (exists s, e = Walk_too_large s /\ o = Failed (Input_too_large s))
+    \/ (exists t, e = Walk_held t /\ o = Failed (Provider_held t))
+    \/ (exists m, e = Walk_stopped m /\ o = Failed (Model_stopped m))
     \/ (e = Walk_crashed /\ o = Failed Walk_error).
 Proof.
-  intros W A D decl e review o H. unfold decide_outcome, decide_with, after_walk in H.
-  destruct e as [d | |].
+  intros W A D T decl e review o H. unfold decide_outcome, decide_with, after_walk in H.
+  destruct e as [d | | s | t | m |].
   - revert H. destruct (wd_review decl) as [r|] eqn:Er; intros H; cbn in H.
     + right; left. exists d, r. split; [reflexivity|]. split; [reflexivity | symmetry; exact H].
     + left. exists d. split; [reflexivity|]. split; [reflexivity | symmetry; exact H].
   - right; right; left. cbn in H. split; [reflexivity | symmetry; exact H].
-  - right; right; right. cbn in H. split; [reflexivity | symmetry; exact H].
+  - right; right; right; left. exists s. cbn in H. split; [reflexivity | symmetry; exact H].
+  - right; right; right; right; left. exists t. cbn in H.
+    split; [reflexivity | symmetry; exact H].
+  - right; right; right; right; right; left. exists m. cbn in H.
+    split; [reflexivity | symmetry; exact H].
+  - right; right; right; right; right; right. cbn in H.
+    split; [reflexivity | symmetry; exact H].
 Qed.
 
-Lemma after_review_pass : forall (D : Type) (d0 d : D) r,
+Lemma after_review_pass : forall (D T : Type) (d0 d : D) (r : review_end T),
     after_review d0 r = Answered_reviewed d <-> d = d0 /\ r = Review_verdicts [Pass].
 Proof.
-  intros D d0 d r. split.
-  - intros H. destruct r as [vs | |]; cbn in H; try discriminate H.
+  intros D T d0 d r. split.
+  - intros H. destruct r as [vs | | s | t |]; cbn in H; try discriminate H.
     destruct vs as [|v vs]; cbn in H; [discriminate H|].
     destruct v as [|b]; destruct vs as [|v' vs]; cbn in H; try discriminate H.
     injection H as H. split; [symmetry; exact H | reflexivity].
   - intros [Hd Hr]. subst. reflexivity.
 Qed.
 
-Lemma after_review_block : forall (D : Type) (d0 : D) r b,
+Lemma after_review_block : forall (D T : Type) (d0 : D) (r : review_end T) b,
     after_review d0 r = Blocked b <-> r = Review_verdicts [Block b].
 Proof.
-  intros D d0 r b. split.
-  - intros H. destruct r as [vs | |]; cbn in H; try discriminate H.
+  intros D T d0 r b. split.
+  - intros H. destruct r as [vs | | s | t |]; cbn in H; try discriminate H.
     destruct vs as [|v vs]; cbn in H; [discriminate H|].
     destruct v as [|b']; destruct vs as [|v' vs]; cbn in H; try discriminate H.
     injection H as H. subst b'. reflexivity.
   - intros Hr. subst. reflexivity.
 Qed.
 
-Lemma after_review_not_plain : forall (D : Type) (d0 d : D) r, after_review d0 r <> Answered d.
+Lemma after_review_not_plain : forall (D T : Type) (d0 d : D) (r : review_end T),
+    after_review d0 r <> Answered d.
 Proof.
-  intros D d0 d r H. destruct r as [vs | |]; cbn in H; try discriminate H.
+  intros D T d0 d r H. destruct r as [vs | | s | t |]; cbn in H; try discriminate H.
   destruct vs as [|v vs]; cbn in H; [discriminate H|].
   destruct v; destruct vs; cbn in H; discriminate H.
 Qed.
 
 Theorem reviewed_answer_needs_one_pass :
-  forall (W A D : Type) (decl : walk_decl W A) e review (d : D),
+  forall (W A D T : Type) (decl : walk_decl W A) (e : walk_end D T) review (d : D),
     decide_outcome decl e review = Answered_reviewed d <->
     (exists r, wd_review decl = Some r) /\ e = Walk_answer d /\ review d = Review_verdicts [Pass].
 Proof.
-  intros W A D decl e review d. split.
-  - intros H. destruct (decide_outcome_cases W A D decl e review _ H)
-      as [[d0 [He [Hr Ho]]] | [[d0 [r [He [Hr Ho]]]] | [[He Ho] | [He Ho]]]];
+  intros W A D T decl e review d. split.
+  - intros H. destruct (decide_outcome_cases W A D T decl e review _ H)
+      as [[d0 [He [Hr Ho]]] | [[d0 [r [He [Hr Ho]]]]
+        | [[He Ho] | [[s [He Ho]] | [[t [He Ho]] | [[m [He Ho]] | [He Ho]]]]]]];
       try discriminate Ho.
     symmetry in Ho. apply after_review_pass in Ho. destruct Ho as [Hd Hv]. subst d0.
     split; [exists r; exact Hr | split; [exact He | exact Hv]].
@@ -1570,14 +1632,15 @@ Proof.
 Qed.
 
 Theorem blocked_needs_one_block :
-  forall (W A D : Type) (decl : walk_decl W A) (e : walk_end D) review b,
+  forall (W A D T : Type) (decl : walk_decl W A) (e : walk_end D T) review b,
     decide_outcome decl e review = Blocked b <->
     exists d r, wd_review decl = Some r /\ e = Walk_answer d
                 /\ review d = Review_verdicts [Block b].
 Proof.
-  intros W A D decl e review b. split.
-  - intros H. destruct (decide_outcome_cases W A D decl e review _ H)
-      as [[d0 [He [Hr Ho]]] | [[d0 [r [He [Hr Ho]]]] | [[He Ho] | [He Ho]]]];
+  intros W A D T decl e review b. split.
+  - intros H. destruct (decide_outcome_cases W A D T decl e review _ H)
+      as [[d0 [He [Hr Ho]]] | [[d0 [r [He [Hr Ho]]]]
+        | [[He Ho] | [[s [He Ho]] | [[t [He Ho]] | [[m [He Ho]] | [He Ho]]]]]]];
       try discriminate Ho.
     symmetry in Ho. apply after_review_block in Ho.
     exists d0, r. split; [exact Hr | split; [exact He | exact Ho]].
@@ -1586,41 +1649,53 @@ Proof.
 Qed.
 
 Theorem plain_answers_come_only_from_unreviewed_walks :
-  forall (W A D : Type) (decl : walk_decl W A) e review (d : D),
+  forall (W A D T : Type) (decl : walk_decl W A) (e : walk_end D T) review (d : D),
     decide_outcome decl e review = Answered d <-> wd_review decl = None /\ e = Walk_answer d.
 Proof.
-  intros W A D decl e review d. split.
-  - intros H. destruct (decide_outcome_cases W A D decl e review _ H)
-      as [[d0 [He [Hr Ho]]] | [[d0 [r [He [Hr Ho]]]] | [[He Ho] | [He Ho]]]];
+  intros W A D T decl e review d. split.
+  - intros H. destruct (decide_outcome_cases W A D T decl e review _ H)
+      as [[d0 [He [Hr Ho]]] | [[d0 [r [He [Hr Ho]]]]
+        | [[He Ho] | [[s [He Ho]] | [[t [He Ho]] | [[m [He Ho]] | [He Ho]]]]]]];
       try discriminate Ho.
     + injection Ho as Ho. subst. split; [exact Hr | reflexivity].
-    + exfalso. symmetry in Ho. exact (after_review_not_plain D d0 d (review d0) Ho).
+    + exfalso. symmetry in Ho. exact (after_review_not_plain D T d0 d (review d0) Ho).
   - intros [Hr He]. subst e. unfold decide_outcome, decide_with, after_walk.
     rewrite Hr. reflexivity.
 Qed.
 
-Theorem a_second_verdict_fails_the_review : forall (D : Type) (d : D) v1 v2 vs,
-    after_review d (Review_verdicts (v1 :: v2 :: vs)) = Failed Review_many_verdicts.
-Proof. intros D d [|b] v2 vs; reflexivity. Qed.
+Theorem a_second_verdict_fails_the_review : forall (D T : Type) (d : D) v1 v2 vs,
+    after_review (T := T) d (Review_verdicts (v1 :: v2 :: vs)) = Failed Review_many_verdicts.
+Proof. intros D T d [|b] v2 vs; reflexivity. Qed.
 
-Theorem only_answers_carry_drafts : forall (D : Type) (o : outcome D),
+(** The time a provider stated leaves as it came, whichever stage it stopped.
+    The type alone only keeps the laws from making one up. *)
+Theorem walk_held_time_is_carried :
+  forall (W A D T : Type) (decl : walk_decl W A) (t : T) (review : D -> review_end T),
+    decide_outcome decl (Walk_held t) review = Failed (Provider_held t).
+Proof. reflexivity. Qed.
+
+Theorem review_held_time_is_carried : forall (D T : Type) (d : D) (t : T),
+    after_review d (Review_held t) = Failed (Provider_held t).
+Proof. reflexivity. Qed.
+
+Theorem only_answers_carry_drafts : forall (D T : Type) (o : outcome D T),
     outcome_draft o = None <-> outcome_port o <> Walk_answered.
 Proof.
-  intros D [d | d | b | f]; simpl; split; intros H;
+  intros D T [d | d | b | f]; simpl; split; intros H;
     first [ discriminate H | discriminate | reflexivity | (exfalso; apply H; reflexivity) ].
 Qed.
 
 (** What reaches a guest is what the turn wrote: a review passes or stops
     an answer and never rewrites it. *)
 Theorem connector_answers_go_as_the_turn_wrote_them :
-  forall (W D : Type) (reviewer : option W) (d d' : D) review,
+  forall (W D T : Type) (reviewer : option W) (d d' : D) (review : D -> review_end T),
     outcome_draft (connector_answer_outcome reviewer d review) = Some d' -> d' = d.
 Proof.
-  intros W D reviewer d d' review H. unfold connector_answer_outcome in H.
+  intros W D T reviewer d d' review H. unfold connector_answer_outcome in H.
   destruct reviewer as [r|]; cbv beta iota in H.
   - destruct (after_review d (review d)) as [x | x | b | f] eqn:E; cbn in H;
       try discriminate H.
-    + exfalso. exact (after_review_not_plain D d x (review d) E).
+    + exfalso. exact (after_review_not_plain D T d x (review d) E).
     + injection H as H. subst d'. apply after_review_pass in E. exact (proj1 E).
   - cbn in H. injection H as H. symmetry. exact H.
 Qed.
@@ -1628,19 +1703,19 @@ Qed.
 (** On a reviewed connector path an answer goes only after exactly one
     [Pass]. *)
 Theorem reviewed_connector_answers_need_one_pass :
-  forall (W D : Type) (r : W) (d d' : D) review,
+  forall (W D T : Type) (r : W) (d d' : D) (review : D -> review_end T),
     outcome_draft (connector_answer_outcome (Some r) d review) = Some d' ->
     review d = Review_verdicts [Pass].
 Proof.
-  intros W D r d d' review H. unfold connector_answer_outcome in H. cbv beta iota in H.
+  intros W D T r d d' review H. unfold connector_answer_outcome in H. cbv beta iota in H.
   destruct (after_review d (review d)) as [x | x | b | f] eqn:E; cbn in H;
     try discriminate H.
-  - exfalso. exact (after_review_not_plain D d x (review d) E).
+  - exfalso. exact (after_review_not_plain D T d x (review d) E).
   - apply after_review_pass in E. exact (proj2 E).
 Qed.
 
 Theorem unreviewed_connector_answers_go_unchanged :
-  forall (W D : Type) (d : D) review,
+  forall (W D T : Type) (d : D) (review : D -> review_end T),
     connector_answer_outcome (None : option W) d review = Answered d.
 Proof. reflexivity. Qed.
 
@@ -1673,32 +1748,32 @@ Arguments ac_reviewer {C W B}.
 Arguments ac_closed {C W B}.
 
 (** Why an answer stays. *)
-Inductive held_answer (B : Type) :=
+Inductive held_answer (B T : Type) :=
 | Held_closed (why : B)
 | Held_blocked (r : block_reason)
-| Held_failed (f : failure)
+| Held_failed (f : failure T)
 | Held_path_changed
 | Held_let_out
 | Held_access_unread.
-Arguments Held_closed {B}.
-Arguments Held_blocked {B}.
-Arguments Held_failed {B}.
-Arguments Held_path_changed {B}.
-Arguments Held_let_out {B}.
-Arguments Held_access_unread {B}.
+Arguments Held_closed {B T}.
+Arguments Held_blocked {B T}.
+Arguments Held_failed {B T}.
+Arguments Held_path_changed {B T}.
+Arguments Held_let_out {B T}.
+Arguments Held_access_unread {B T}.
 
-Inductive release_decision (D B : Type) :=
+Inductive release_decision (D B T : Type) :=
 | Goes_out (d : D)
-| Stays (why : held_answer B).
-Arguments Goes_out {D B}.
-Arguments Stays {D B}.
+| Stays (why : held_answer B T).
+Arguments Goes_out {D B T}.
+Arguments Stays {D B T}.
 
 Section Release.
-  Context {C W B D : Type}.
+  Context {C W B D T : Type}.
   Variable same_cable : C -> C -> bool.
   Variable same_reviewer : W -> W -> bool.
 
-  Definition held_by_access (now : writer_access) : option (held_answer B) :=
+  Definition held_by_access (now : writer_access) : option (held_answer B T) :=
     match now with
     | Let_in => None
     | Let_out => Some Held_let_out
@@ -1708,7 +1783,7 @@ Section Release.
   (** Whether the draft stays before its reviewer is asked. The reviewer is a
       model: it reads only an answer that could still go. *)
   Definition held_before_review (first : answer_cable C W B)
-      (now : unit -> writer_access) : option (held_answer B) :=
+      (now : unit -> writer_access) : option (held_answer B T) :=
     match ac_closed first with
     | Some why => Some (Held_closed why)
     | None =>
@@ -1721,7 +1796,7 @@ Section Release.
   (** Why the reading after the review of [reviewer] does not carry the
       answer that review passed. *)
   Definition held_by_second_reading (first : answer_cable C W B) (reviewer : W)
-      (second : option (answer_cable C W B)) : option (held_answer B) :=
+      (second : option (answer_cable C W B)) : option (held_answer B T) :=
     match second with
     | None => Some Held_path_changed
     | Some again =>
@@ -1740,9 +1815,9 @@ Section Release.
   (** Whether the answer [o] of [connector_answer_outcome] goes out. An
       outcome that does not fit the cable, a plain answer where a reviewer is
       named or a passed one where none is, stays. *)
-  Definition release (first : answer_cable C W B) (o : outcome D)
+  Definition release (first : answer_cable C W B) (o : outcome D T)
       (second : unit -> option (answer_cable C W B)) (now : unit -> writer_access)
-      : release_decision D B :=
+      : release_decision D B T :=
     let to_the_writer d :=
       match held_by_access (now tt) with
       | None => Goes_out d
@@ -1830,7 +1905,7 @@ Section Release.
         rewrite Passed. cbn. rewrite Same.
         match goal with
         | |- context [held_by_second_reading ?f ?r ?s] =>
-            replace (held_by_second_reading f r s) with (@None (held_answer B))
+            replace (held_by_second_reading f r s) with (@None (held_answer B T))
               by (symmetry; apply held_by_second_reading_exact; reflexivity)
         end.
         rewrite Now. reflexivity.
@@ -2493,16 +2568,19 @@ Proof.
     eexists. eexists. split; [exact H1 | exact H2].
 Qed.
 
-Definition after_review_no_verdict_passes {D : Type} (d : D) (r : review_end) : outcome D :=
+Definition after_review_no_verdict_passes {D T : Type} (d : D) (r : review_end T)
+    : outcome D T :=
   match r with
   | Review_verdicts [] => Answered_reviewed d
   | Review_verdicts (_ :: _) => after_review d r
   | Review_refused => after_review d r
+  | Review_too_large _ => after_review d r
+  | Review_held _ => after_review d r
   | Review_crashed => after_review d r
   end.
 
 Theorem bug_a_missing_verdict_sends_the_draft :
-  ~ (forall (decl : walk_decl nat nat) (e : walk_end nat) review d,
+  ~ (forall (decl : walk_decl nat nat) (e : walk_end nat unit) review d,
        decide_with after_review_no_verdict_passes decl e review = Answered_reviewed d ->
        review d = Review_verdicts [Pass]).
 Proof.
@@ -2511,18 +2589,21 @@ Proof.
   discriminate Hv.
 Qed.
 
-Definition after_review_block_sends_draft {D : Type} (d : D) (r : review_end) : outcome D :=
+Definition after_review_block_sends_draft {D T : Type} (d : D) (r : review_end T)
+    : outcome D T :=
   match r with
   | Review_verdicts [Block _] => Answered_reviewed d
   | Review_verdicts [] => after_review d r
   | Review_verdicts [Pass] => after_review d r
   | Review_verdicts (_ :: _ :: _) => after_review d r
   | Review_refused => after_review d r
+  | Review_too_large _ => after_review d r
+  | Review_held _ => after_review d r
   | Review_crashed => after_review d r
   end.
 
 Theorem bug_a_blocked_draft_is_sent :
-  ~ (forall (decl : walk_decl nat nat) (e : walk_end nat) review d,
+  ~ (forall (decl : walk_decl nat nat) (e : walk_end nat unit) review d,
        decide_with after_review_block_sends_draft decl e review = Answered_reviewed d ->
        review d = Review_verdicts [Pass]).
 Proof.
@@ -2532,12 +2613,12 @@ Proof.
   discriminate Hv.
 Qed.
 
-Definition connector_answer_skipping_review {W D : Type} (reviewer : option W) (d : D)
-    (review : D -> review_end) : outcome D :=
+Definition connector_answer_skipping_review {W D T : Type} (reviewer : option W) (d : D)
+    (review : D -> review_end T) : outcome D T :=
   Answered d.
 
 Theorem bug_a_connector_answer_that_skips_its_review_sends_a_blocked_answer :
-  ~ (forall (r d d' : nat) review,
+  ~ (forall (r d d' : nat) (review : nat -> review_end unit),
        outcome_draft (connector_answer_skipping_review (Some r) d review) = Some d' ->
        review d = Review_verdicts [Pass]).
 Proof.
@@ -2555,19 +2636,19 @@ Definition reviewed_cable (patch reviewer : nat) : answer_cable (nat * nat) nat 
 
 Example a_passed_answer_goes_out :
   release same_pair Nat.eqb (reviewed_cable 0 1)
-    (connector_answer_outcome (Some 1) 7 (fun _ => Review_verdicts [Pass]))
+    (connector_answer_outcome (Some 1) 7 (fun _ => (Review_verdicts [Pass] : review_end unit)))
     (fun _ => Some (reviewed_cable 0 1)) (fun _ => Let_in) = Goes_out 7.
 Proof. reflexivity. Qed.
 
 (** The cable is read once, before the review. *)
 Definition release_on_one_reading (first : answer_cable (nat * nat) nat unit)
-    (o : outcome nat) (now : unit -> writer_access) : release_decision nat unit :=
+    (o : outcome nat unit) (now : unit -> writer_access) : release_decision nat unit unit :=
   release same_pair Nat.eqb first o (fun _ => Some first) now.
 
 Theorem bug_one_reading_sends_what_the_new_reviewer_never_read :
   release_on_one_reading (reviewed_cable 0 1) (Answered_reviewed 7) (fun _ => Let_in)
     = Goes_out 7 /\
-  release same_pair Nat.eqb (reviewed_cable 0 1) (Answered_reviewed 7)
+  release same_pair Nat.eqb (reviewed_cable 0 1) (Answered_reviewed 7 : outcome nat unit)
     (fun _ => Some (reviewed_cable 0 2)) (fun _ => Let_in) = Stays Held_path_changed.
 Proof. split; reflexivity. Qed.
 
@@ -2576,9 +2657,9 @@ Proof. split; reflexivity. Qed.
 Definition same_id_only (a b : nat * nat) : bool := Nat.eqb (snd a) (snd b).
 
 Theorem bug_a_cable_id_without_its_patch_takes_another_patchs_cable :
-  release same_id_only Nat.eqb (reviewed_cable 0 1) (Answered_reviewed 7)
+  release same_id_only Nat.eqb (reviewed_cable 0 1) (Answered_reviewed 7 : outcome nat unit)
     (fun _ => Some (reviewed_cable 1 1)) (fun _ => Let_in) = Goes_out 7 /\
-  release same_pair Nat.eqb (reviewed_cable 0 1) (Answered_reviewed 7)
+  release same_pair Nat.eqb (reviewed_cable 0 1) (Answered_reviewed 7 : outcome nat unit)
     (fun _ => Some (reviewed_cable 1 1)) (fun _ => Let_in) = Stays Held_path_changed.
 Proof. split; reflexivity. Qed.
 

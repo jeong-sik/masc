@@ -439,7 +439,8 @@ let envelope : t -> S.trigger_envelope = function
                   ~revision_digest:answer.digest;
               ] )
         | Patch_walk_receipt_record.Blocked reason -> (S.Walk_blocked reason, [])
-        | Patch_walk_receipt_record.Failed failure -> (S.Walk_failed failure, [])
+        | Patch_walk_receipt_record.Failed failure ->
+            (S.Walk_failed (Patch_walk_names.without_time failure), [])
       in
       {
         event_id = Patch_walk_key.output_event_id key;

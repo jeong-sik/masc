@@ -250,12 +250,22 @@ let trigger_fact_to_yojson (f : Patchbay_signal.trigger_fact) : Yojson.Safe.t =
           ("reason", `String (Patch_walk_names.block_reason_name reason));
         ]
   | Patchbay_signal.Walk_ended (Patchbay_signal.Walk_failed failure) ->
+      let carried =
+        match failure with
+        | Patch_walk_laws.Runtime_refused | Walk_error | Review_runtime_refused
+        | Review_error | Review_no_verdict | Review_many_verdicts
+        | Provider_held () ->
+            []
+        | Input_too_large size ->
+            [ ("size", `String (Patch_walk_names.size_refusal_name size)) ]
+        | Model_stopped stop ->
+            [ ("stop", `String (Patch_walk_names.model_stop_name stop)) ]
+      in
       `Assoc
-        [
-          ("kind", `String "walk_ended");
-          ("ending", `String "failed");
-          ("failure", `String (Patch_walk_names.failure_name failure));
-        ]
+        (("kind", `String "walk_ended")
+        :: ("ending", `String "failed")
+        :: ("failure", `String (Patch_walk_names.failure_name failure))
+        :: carried)
   | Patchbay_signal.Check_ended { check; ending } ->
       `Assoc
         [
@@ -435,25 +445,41 @@ let trigger_fact_of_yojson ~ctx j =
   | "panel_degraded" -> only_kind fields Patchbay_signal.Panel_degraded
   | "walk_ended" -> (
       let* ending = require_string ~ctx fields "ending" in
+      let only names =
+        check_allowed_fields ~ctx ~allowed:("kind" :: "ending" :: names) fields
+      in
       let named field of_name =
-        let* () =
-          check_allowed_fields ~ctx ~allowed:[ "kind"; "ending"; field ] fields
-        in
         let* raw = require_string ~ctx fields field in
         Option.to_result (of_name raw)
           ~none:(Printf.sprintf "%s.%s: unknown %s '%s'" ctx field field raw)
       in
       match ending with
       | "answered" ->
-          let+ () =
-            check_allowed_fields ~ctx ~allowed:[ "kind"; "ending" ] fields
-          in
+          let+ () = only [] in
           Patchbay_signal.Walk_ended Patchbay_signal.Walk_answered
       | "blocked" ->
+          let* () = only [ "reason" ] in
           let+ reason = named "reason" Patch_walk_names.block_reason_of_name in
           Patchbay_signal.Walk_ended (Patchbay_signal.Walk_blocked reason)
       | "failed" ->
-          let+ failure = named "failure" Patch_walk_names.failure_of_name in
+          let* read = named "failure" Patch_walk_names.failure_of_name in
+          let+ failure =
+            match read with
+            | Patch_walk_names.Complete failure ->
+                let+ () = only [ "failure" ] in
+                failure
+            | Needs_time with_time ->
+                let+ () = only [ "failure" ] in
+                with_time ()
+            | Needs_size with_size ->
+                let* () = only [ "failure"; "size" ] in
+                let+ size = named "size" Patch_walk_names.size_refusal_of_name in
+                with_size size
+            | Needs_stop with_stop ->
+                let* () = only [ "failure"; "stop" ] in
+                let+ stop = named "stop" Patch_walk_names.model_stop_of_name in
+                with_stop stop
+          in
           Patchbay_signal.Walk_ended (Patchbay_signal.Walk_failed failure)
       | other ->
           Error (Printf.sprintf "%s.ending: unknown walk ending '%s'" ctx other))

@@ -638,35 +638,53 @@ type verdict =
 | Pass
 | Block of block_reason
 
-type failure =
+type size_refusal =
+| Size_context_overflow
+| Size_body_refused
+
+type model_stop =
+| Stop_output_limit
+| Stop_withheld
+| Stop_repeating
+
+type 't failure =
 | Runtime_refused
 | Walk_error
 | Review_runtime_refused
 | Review_error
 | Review_no_verdict
 | Review_many_verdicts
+| Input_too_large of size_refusal
+| Provider_held of 't
+| Model_stopped of model_stop
 
-type 'd walk_end =
+type ('d, 't) walk_end =
 | Walk_answer of 'd
 | Walk_refused
+| Walk_too_large of size_refusal
+| Walk_held of 't
+| Walk_stopped of model_stop
 | Walk_crashed
 
-type review_end =
+type 't review_end =
 | Review_verdicts of verdict list
 | Review_refused
+| Review_too_large of size_refusal
+| Review_held of 't
 | Review_crashed
 
-type 'd outcome =
+type ('d, 't) outcome =
 | Answered of 'd
 | Answered_reviewed of 'd
 | Blocked of block_reason
-| Failed of failure
+| Failed of 't failure
 
-type 'd walk_step =
-| Decided of 'd outcome
+type ('d, 't) walk_step =
+| Decided of ('d, 't) outcome
 | Needs_review of 'd
 
-(** val after_walk : ('a1, 'a2) walk_decl -> 'a3 walk_end -> 'a3 walk_step **)
+(** val after_walk :
+    ('a1, 'a2) walk_decl -> ('a3, 'a4) walk_end -> ('a3, 'a4) walk_step **)
 
 let after_walk decl = function
 | Walk_answer d ->
@@ -674,9 +692,12 @@ let after_walk decl = function
    | Some _ -> Needs_review d
    | None -> Decided (Answered d))
 | Walk_refused -> Decided (Failed Runtime_refused)
+| Walk_too_large s -> Decided (Failed (Input_too_large s))
+| Walk_held t -> Decided (Failed (Provider_held t))
+| Walk_stopped m -> Decided (Failed (Model_stopped m))
 | Walk_crashed -> Decided (Failed Walk_error)
 
-(** val verdict_outcome : 'a1 -> verdict list -> 'a1 outcome **)
+(** val verdict_outcome : 'a1 -> verdict list -> ('a1, 'a2) outcome **)
 
 let verdict_outcome d = function
 | [] -> Failed Review_no_verdict
@@ -691,14 +712,16 @@ let verdict_outcome d = function
       | [] -> Blocked b
       | _ :: _ -> Failed Review_many_verdicts))
 
-(** val after_review : 'a1 -> review_end -> 'a1 outcome **)
+(** val after_review : 'a1 -> 'a2 review_end -> ('a1, 'a2) outcome **)
 
 let after_review d = function
 | Review_verdicts vs -> verdict_outcome d vs
 | Review_refused -> Failed Review_runtime_refused
+| Review_too_large s -> Failed (Input_too_large s)
+| Review_held t -> Failed (Provider_held t)
 | Review_crashed -> Failed Review_error
 
-(** val outcome_port : 'a1 outcome -> walk_out **)
+(** val outcome_port : ('a1, 'a2) outcome -> walk_out **)
 
 let outcome_port = function
 | Answered _ -> Walk_answered
@@ -706,7 +729,7 @@ let outcome_port = function
 | Blocked _ -> Walk_blocked
 | Failed _ -> Walk_failed
 
-(** val outcome_draft : 'a1 outcome -> 'a1 option **)
+(** val outcome_draft : ('a1, 'a2) outcome -> 'a1 option **)
 
 let outcome_draft = function
 | Answered d -> Some d
@@ -715,7 +738,7 @@ let outcome_draft = function
 | Failed _ -> None
 
 (** val connector_answer_outcome :
-    'a1 option -> 'a2 -> ('a2 -> review_end) -> 'a2 outcome **)
+    'a1 option -> 'a2 -> ('a2 -> 'a3 review_end) -> ('a2, 'a3) outcome **)
 
 let connector_answer_outcome reviewer d review =
   match reviewer with
@@ -730,19 +753,19 @@ type writer_access =
 type ('c, 'w, 'b) answer_cable = { ac_id : 'c; ac_reviewer : 'w option;
                                    ac_closed : 'b option }
 
-type 'b held_answer =
+type ('b, 't) held_answer =
 | Held_closed of 'b
 | Held_blocked of block_reason
-| Held_failed of failure
+| Held_failed of 't failure
 | Held_path_changed
 | Held_let_out
 | Held_access_unread
 
-type ('d, 'b) release_decision =
+type ('d, 'b, 't) release_decision =
 | Goes_out of 'd
-| Stays of 'b held_answer
+| Stays of ('b, 't) held_answer
 
-(** val held_by_access : writer_access -> 'a1 held_answer option **)
+(** val held_by_access : writer_access -> ('a1, 'a2) held_answer option **)
 
 let held_by_access = function
 | Let_in -> None
@@ -750,7 +773,7 @@ let held_by_access = function
 | Access_unread -> Some Held_access_unread
 
 (** val held_before_review :
-    ('a1, 'a2, 'a3) answer_cable -> (unit -> writer_access) -> 'a3
+    ('a1, 'a2, 'a3) answer_cable -> (unit -> writer_access) -> ('a3, 'a4)
     held_answer option **)
 
 let held_before_review first now =
@@ -763,7 +786,7 @@ let held_before_review first now =
 
 (** val held_by_second_reading :
     ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1, 'a2, 'a3)
-    answer_cable -> 'a2 -> ('a1, 'a2, 'a3) answer_cable option -> 'a3
+    answer_cable -> 'a2 -> ('a1, 'a2, 'a3) answer_cable option -> ('a3, 'a4)
     held_answer option **)
 
 let held_by_second_reading same_cable same_reviewer first reviewer = function
@@ -782,8 +805,9 @@ let held_by_second_reading same_cable same_reviewer first reviewer = function
 
 (** val release :
     ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1, 'a2, 'a3)
-    answer_cable -> 'a4 outcome -> (unit -> ('a1, 'a2, 'a3) answer_cable
-    option) -> (unit -> writer_access) -> ('a4, 'a3) release_decision **)
+    answer_cable -> ('a4, 'a5) outcome -> (unit -> ('a1, 'a2, 'a3)
+    answer_cable option) -> (unit -> writer_access) -> ('a4, 'a3, 'a5)
+    release_decision **)
 
 let release same_cable same_reviewer first o second now =
   let to_the_writer = fun d ->

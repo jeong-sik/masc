@@ -17,12 +17,6 @@ let profile_load_error ~keeper_name error =
              (Keeper_types_profile.keeper_toml_load_error_to_string error)
        })
 
-let load_profile_defaults ~base_path ~keeper_name =
-  Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
-    ~base_path
-    keeper_name
-  |> Result.map_error (profile_load_error ~keeper_name)
-
 (* [effective_meta_of_profile_defaults] already names the keeper and the
    allowed values in its message, so this only picks the field the operator
    has to edit. *)
@@ -30,6 +24,10 @@ let profile_overlay_error detail =
   Agent_core.Error.Config
     (Agent_core.Error.InvalidConfig
        { field = "keeper.sandbox_profile"; detail })
+
+type profile_refusal =
+  | Profile_not_loaded of Keeper_types_profile.keeper_toml_load_error
+  | Profile_not_overlaid of string
 
 (* The meta a turn runs with is the registry entry's meta with the keeper TOML
    overlaid. Durable keeper JSON does not carry the config half of
@@ -41,19 +39,24 @@ let profile_overlay_error detail =
    Returning both halves together means a caller cannot hold the profile
    defaults without the meta they belong to, so no turn entry point can load
    the defaults and then run the turn on the un-overlaid [entry.meta]. *)
+let profile_and_meta ~base_path ~(entry_meta : keeper_meta) =
+  match
+    Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
+      ~base_path
+      entry_meta.name
+  with
+  | Error error -> Error (Profile_not_loaded error)
+  | Ok profile_defaults ->
+    Keeper_meta_contract.effective_meta_of_profile_defaults profile_defaults entry_meta
+    |> Result.map (fun meta -> profile_defaults, meta)
+    |> Result.map_error (fun detail -> Profile_not_overlaid detail)
+
 let turn_profile_and_meta ~base_path ~(entry_meta : keeper_meta) :
     (Keeper_types_profile.keeper_profile_defaults * keeper_meta, Agent_core.Error.t) result =
-  match load_profile_defaults ~base_path ~keeper_name:entry_meta.name with
-  | Error _ as error -> error
-  | Ok profile_defaults ->
-    (match
-       Keeper_meta_contract.effective_meta_of_profile_defaults
-         profile_defaults
-         entry_meta
-     with
-     | Ok meta -> Ok (profile_defaults, meta)
-     | Error detail ->
-       Error (profile_overlay_error detail))
+  profile_and_meta ~base_path ~entry_meta
+  |> Result.map_error (function
+    | Profile_not_loaded error -> profile_load_error ~keeper_name:entry_meta.name error
+    | Profile_not_overlaid detail -> profile_overlay_error detail)
 
 let turn_route ~keeper_name =
   Keeper_meta_contract.runtime_route ~keeper_name

@@ -107,7 +107,7 @@ type connector_answer_held =
       (** No cable carries it, so no passage line was written. *)
   | Connector_answer_stays of {
       patch_id : string;
-      why : Patchbay_passage.not_delivered Patch_walk_laws.held_answer;
+      why : (Patchbay_passage.not_delivered, float) Patch_walk_laws.held_answer;
     }  (** The cable of this patch did not release it. *)
 
 val follow_connector_answer :

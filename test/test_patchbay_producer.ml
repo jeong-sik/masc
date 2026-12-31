@@ -955,8 +955,8 @@ let test_a_walks_end_is_the_event_of_its_receipt () =
         S.Walk_blocked Patch_walk_laws.Secret,
         [] );
       ( "a failure carries its kind and no pointer",
-        Patch_walk_receipt_record.Failed Patch_walk_laws.Walk_error,
-        S.Walk_failed Patch_walk_laws.Walk_error,
+        Patch_walk_receipt_record.Failed (Patch_walk_laws.Provider_held 1_765_800_000.),
+        S.Walk_failed (Patch_walk_laws.Provider_held ()),
         [] );
     ]
 

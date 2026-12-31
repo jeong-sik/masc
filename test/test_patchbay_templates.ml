@@ -133,7 +133,9 @@ let test_every_cable_starts_from_a_ringing_jack () =
                template.id cable.id
                (FC.out_jack_to_string cable.from_jack))
             true
-            (P.produces cable.from_jack
+            (P.produces
+               ~walks:(List.map (fun (w : Patchbay_walks.walk) -> w.id) template.walks)
+               cable.from_jack
              (* The host follows its connector cables for each message and answer. *)
              || FC.is_connector_source cable.from_jack.port
              || List.exists (fun (id, _) ->

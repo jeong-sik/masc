@@ -414,7 +414,9 @@ def _toml_string(value: str) -> str:
 class KeeperTurnResult:
     keeper_name: str
     operation_id: str | None
-    status: str  # "ok" | "timeout" | "provider_error" | "transport_error"
+    # "ok" | "no_answer" | "timeout" | "provider_error" | "transport_error"
+    # "no_answer": the turn succeeded and the server stored no text for it, as after a turn of tool calls only.
+    status: str
     reply_text: str
     duration_ms: int
     input_tokens: int | None = None
@@ -425,15 +427,18 @@ class KeeperTurnResult:
     raw_status: dict[str, Any] = field(default_factory=dict)
 
 
-def _completed_reply_text(status: dict[str, Any]) -> str | None:
-    """The answer the server stored for this operation; None when there is none.
+def _completed_reply(status: dict[str, Any]) -> tuple[str, str]:
+    """The turn status and the answer the server stored for an operation that succeeded.
 
     The server looks the answer up by operation, so it does not depend on how
     many messages the chat history endpoint returns.
     """
     completed = status.get("completed_reply")
-    if not isinstance(completed, dict) or completed.get("status") != "available":
-        return None
+    if not isinstance(completed, dict):
+        return "transport_error", ""
+    if completed.get("status") != "available":
+        # Every other reason says that the server could not look the answer up.
+        return ("no_answer" if completed.get("reason") == "reply_not_found" else "transport_error"), ""
     answers: list[str] = []
     for reply in completed.get("replies") or []:
         blocks = reply.get("blocks")
@@ -443,7 +448,7 @@ def _completed_reply_text(status: dict[str, Any]) -> str | None:
         text = str(reply.get("text") or "").strip()
         if text:
             answers.append(text)
-    return "\n\n".join(answers) or None
+    return ("ok" if answers else "no_answer"), "\n\n".join(answers)
 
 
 class IsolatedMascServer:
@@ -1127,19 +1132,19 @@ class IsolatedMascServer:
             )
 
         if state == "Succeeded":
-            reply_text = _completed_reply_text(final_status)
+            status, reply_text = _completed_reply(final_status)
             return KeeperTurnResult(
                 keeper_name=keeper_name,
                 operation_id=operation_id,
-                status="ok" if reply_text is not None else "transport_error",
-                reply_text=reply_text or "",
+                status=status,
+                reply_text=reply_text,
                 duration_ms=duration_ms,
                 input_tokens=usage_in,
                 output_tokens=usage_out,
                 cost_usd=cost_usd,
                 error=(
                     None
-                    if reply_text is not None
+                    if status == "ok"
                     else f"the turn succeeded without a readable answer: {final_status.get('completed_reply')}"
                 ),
                 raw_status=final_status,
@@ -1277,9 +1282,16 @@ class IsolatedMascServer:
                 _OWNED_PORT_LOCKS.pop(self.port, None)
         _release_lock_entry(lock_path, token)
 
+    def _remove_auth(self) -> None:
+        """Remove the sign-in of this server. A work_dir that the caller keeps is kept without it."""
+        auth_dir = self.base_path / ".masc" / "auth"
+        if os.path.lexists(auth_dir):
+            shutil.rmtree(auth_dir)
+
     def stop(self, cleanup_work_dir: bool = False) -> None:
         self._stopping.set()  # ends every send_and_wait() still waiting in another thread
         capture_err: BaseException | None = None
+        auth_err: OSError | None = None
         try:
             try:
                 self._capture_provider_inputs()
@@ -1308,10 +1320,18 @@ class IsolatedMascServer:
                             proc.wait(timeout=5.0)
                         except Exception:  # noqa: BLE001
                             pass
-                if cleanup_work_dir and self._owns_work_dir and self.work_dir.exists():
-                    shutil.rmtree(self.work_dir, ignore_errors=True)
             finally:
-                self._release_port_reservation()
+                try:
+                    self._remove_auth()
+                except OSError as exc:
+                    auth_err = exc
+                try:
+                    if cleanup_work_dir and self._owns_work_dir and self.work_dir.exists():
+                        shutil.rmtree(self.work_dir, ignore_errors=True)
+                finally:
+                    self._release_port_reservation()
+        if auth_err is not None:
+            raise auth_err from capture_err
         if capture_err is not None:
             raise capture_err
 

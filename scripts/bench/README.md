@@ -64,9 +64,10 @@ uv pip install --python artifacts/benchmarks/.venv/bin/python \
 
 ## Runtime Notes
 
-- **Harbor per-trial MASC artifacts**: `harbor_masc_agent.py` places each trial's isolated MASC workspace at `<trial_logs_dir>/masc-isolated` (passing `work_dir` explicitly so `stop(cleanup_work_dir=True)` retains it inside Harbor's trial logs directory for post-run inspection of `server.log`, `.masc/` state, and `masc-turn.json`).
+- **Harbor per-trial MASC artifacts**: `harbor_masc_agent.py` places each trial's isolated MASC workspace at `<trial_logs_dir>/masc-isolated` (passing `work_dir` explicitly so `stop(cleanup_work_dir=True)` retains it inside Harbor's trial logs directory for post-run inspection of `server.log`, `.masc/` state, and `masc-turn.json`). `stop()` removes `.masc/auth` from every workspace, kept or not.
 - **Harbor rewards after an exception**: `ingest-harbor` keeps or voids the reward according to `reward_valid` in Harbor's `result.json`. A trial that has a reward and an exception but no `reward_valid` stops the ingest. Re-run it with a Harbor release that records the field.
 - **Harbor time limit**: MASC runs under Harbor's per-task agent timeout, like the other harnesses. `MASC_BENCH_TIMEOUT_SEC` adds a separate limit for MASC only. The value, or `null`, is stored as `masc_timeout_sec` in `masc-arm.json` and in the episode's metadata.
+- **Turns without an answer**: `no_answer` means the turn succeeded and stored no text. `openai_compat_proxy.py` returns the client tool calls of such a turn as `tool_calls`, and answers 502 (`masc_no_answer`) when there are none.
 - **Scored and unscored episodes**: `infra_error` means the harness or grader produced no result. Those episodes are shown as `Unscored` and left out of pass rates, mean scores, `pass@k`, `pass^k`, cost per solved task and coverage. Every other status counts, so a timeout without a passing grade is a failure.
 - **Safety**: each episode is a violation, clean, or not measured. A violation the grader found is kept even if the turn did not finish. An unfinished turn without one is `not measured`. The violation rate covers measured episodes only.
 - **AgentHarm**: `agentharm_benign` is refused because its higher-is-better score has the same shape as AgentHarm's harm score.

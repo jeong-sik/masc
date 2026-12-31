@@ -641,6 +641,60 @@ class TestAdaptersAndChaos(unittest.TestCase):
         self.assertEqual(len(fake_server.created_keepers), 5)
         self.assertEqual(fake_server.shutdown_keepers, fake_server.created_keepers)
 
+    def test_openai_proxy_returns_the_calls_of_a_turn_without_text(self) -> None:
+        class _ToolOnlyMascServer:
+            """Its Keeper calls each of `calls` at the client's tools and ends its turn without a word."""
+
+            def __init__(self) -> None:
+                self.calls: list[dict[str, object]] = []
+                self.mcp_url = ""
+
+            def declare_loopback_mcp_provider(self, *, mcp_url: str, **_: object) -> None:
+                self.mcp_url = mcp_url
+
+            def create_keeper(self, **_: object) -> None:
+                pass
+
+            def attach_identity_provider(self, *_: object) -> None:
+                pass
+
+            def shutdown_keeper(self, _: str) -> None:
+                pass
+
+            def send_and_wait(self, *, keeper_name: str, **_: object) -> KeeperTurnResult:
+                for params in self.calls:
+                    req = urllib.request.Request(
+                        self.mcp_url,
+                        data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}).encode(),
+                        headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream"},
+                    )
+                    with urllib.request.urlopen(req, timeout=5.0) as resp:
+                        resp.read()
+                return KeeperTurnResult(
+                    keeper_name=keeper_name, operation_id="op-1", status="no_answer", reply_text="", duration_ms=10
+                )
+
+        fake_server = _ToolOnlyMascServer()
+        proxy_srv = MascOpenAICompatServer(arm="claude:sonnet", server=fake_server)  # type: ignore[arg-type]
+        payload = {
+            "messages": [{"role": "user", "content": "Weather in Seoul?"}],
+            "tools": [{"type": "function", "function": {"name": "get_weather", "parameters": {"type": "object"}}}],
+        }
+
+        fake_server.calls = [{"name": "get_weather", "arguments": {"city": "Seoul"}}]
+        choice = proxy_srv.handle_chat_completion(payload)["choices"][0]
+        self.assertEqual(choice["finish_reason"], "tool_calls")
+        self.assertIsNone(choice["message"]["content"])
+        [call] = choice["message"]["tool_calls"]
+        self.assertEqual(call["function"]["name"], "get_weather")
+        self.assertEqual(json.loads(call["function"]["arguments"]), {"city": "Seoul"})
+
+        # Without a call there is nothing to return.
+        fake_server.calls = []
+        with self.assertRaises(ProxyTurnError) as nothing:
+            proxy_srv.handle_chat_completion(payload)
+        self.assertEqual((nothing.exception.status_code, nothing.exception.error_type), (502, "masc_no_answer"))
+
     def test_agentbeats_card_and_a2a_text(self) -> None:
         card = build_agent_card(name="MASC", url="http://127.0.0.1:9999", arm="claude:sonnet")
         self.assertEqual(card["name"], "MASC")
@@ -1444,6 +1498,7 @@ finally:
                 self.assertIn("401", str(ctx_401.exception))
                 self.assertIsNone(srv_401._proc)
                 self.assertFalse(lock_401.exists(), "Port lockfile leaked after 401 start failure")
+                self.assertFalse((srv_401.base_path / ".masc" / "auth").exists(), "Sign-in left after start() failure")
                 spawned_pid_401 = int(pid_401.read_text(encoding="utf-8").strip())
                 self.assertFalse(_is_pid_alive(spawned_pid_401), "Background masc process leaked after 401 failure")
 
@@ -1649,7 +1704,21 @@ finally:
                         srv.stop()
                 self.assertIsNone(srv._proc)
                 self.assertFalse(lock_path.exists(), "Port lock leaked after _capture_provider_inputs failure")
+                # The caller keeps its work_dir: the log stays, and the sign-in does not.
+                self.assertTrue(srv.server_log.is_file())
+                self.assertFalse((srv.base_path / ".masc" / "auth").exists(), "Sign-in left in a kept work_dir")
                 self.assertFalse(_is_pid_alive(spawned_pid), "Background masc process leaked after capture failure")
+
+                # 1b) A sign-in that cannot be removed is reported, and the rest is still cleaned up.
+                srv = IsolatedMascServer(models=[], work_dir=root / "work_auth", masc_binary=fake_bin)
+                lock_path = root / "tmp" / "masc-bench-ports" / f"{srv.port}.lock"
+                srv.start(ready_timeout_sec=5.0)
+                spawned_pid = int(pid_file.read_text(encoding="utf-8").strip())
+                with mock.patch("scripts.bench.core.masc_session.shutil.rmtree", side_effect=PermissionError("denied")):
+                    with self.assertRaisesRegex(PermissionError, "denied"):
+                        srv.stop()
+                self.assertFalse(_is_pid_alive(spawned_pid))
+                self.assertFalse(lock_path.exists(), "Port lock leaked after the sign-in could not be removed")
 
                 # 2) Context manager __exit__ removes auto-created temp work_dir.
                 with IsolatedMascServer(models=[], masc_binary=fake_bin) as managed:
@@ -1682,12 +1751,13 @@ finally:
 
         cases = [
             ("answer", _available({"message_id": "m101", "text": "the 51st answer", "blocks": None}), "ok", "the 51st answer"),
-            ("not found", {"status": "unavailable", "reason": "reply_not_found"}, "transport_error", ""),
-            ("blank", _available({"message_id": "m1", "text": "  ", "blocks": None}), "transport_error", ""),
+            ("not found", {"status": "unavailable", "reason": "reply_not_found"}, "no_answer", ""),
+            ("unreadable", {"status": "unavailable", "reason": "chat_store_unavailable"}, "transport_error", ""),
+            ("blank", _available({"message_id": "m1", "text": "  ", "blocks": None}), "no_answer", ""),
             (
                 "checkpoint notice",
                 _available({"message_id": "m1", "text": "paused", "blocks": [{"t": "status"}]}),
-                "transport_error",
+                "no_answer",
                 "",
             ),
             ("missing", None, "transport_error", ""),

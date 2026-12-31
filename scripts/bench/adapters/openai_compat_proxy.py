@@ -92,6 +92,7 @@ def build_openai_completion_response(
 
 
 _TURN_STATUS_HTTP_CODES: dict[str, tuple[int, str]] = {
+    "no_answer": (502, "masc_no_answer"),
     "timeout": (504, "masc_timeout"),
     "provider_error": (502, "masc_provider_error"),
     "transport_error": (502, "masc_transport_error"),
@@ -233,7 +234,8 @@ class MascOpenAICompatServer:
                 message=prompt_text,
                 timeout_sec=self.timeout_sec,
             )
-            if turn.status != "ok":
+            # A turn that only called the client's tools has no text, and its calls are the answer.
+            if turn.status != "ok" and not (turn.status == "no_answer" and captured_calls):
                 status_code, error_type = _TURN_STATUS_HTTP_CODES.get(
                     turn.status, (502, "masc_turn_error")
                 )

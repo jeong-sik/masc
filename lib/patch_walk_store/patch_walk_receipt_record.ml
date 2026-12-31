@@ -26,7 +26,7 @@ type walk_result =
   | Answered of A.answer_ref
   | Answered_reviewed of A.answer_ref
   | Blocked of L.block_reason
-  | Failed of L.failure
+  | Failed of float L.failure
 
 type recipient =
   { recipient : string

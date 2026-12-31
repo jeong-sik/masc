@@ -110,13 +110,13 @@ export const raw: ReadonlyArray<TokenBase> = (() => {
   out.push(t('warn', 'oklch(0.830 0.150 95)', 'raw', 'color', 'degraded / attention (95°)'))
   out.push(t('warn-fg', 'oklch(0.860 0.140 95)', 'raw', 'color', 'warn text foreground'))
   out.push(t('err', 'oklch(0.670 0.165 24)', 'raw', 'color', 'error / failed (24°)'))
-  out.push(t('err-fg', 'oklch(0.730 0.160 24)', 'raw', 'color', 'error text foreground (24°)'))
+  out.push(t('err-fg', 'oklch(0.745 0.160 24)', 'raw', 'color', 'error text foreground (24°)'))
   out.push(t('info', 'oklch(0.740 0.120 238)', 'raw', 'color', 'informational / pending (238°)'))
   out.push(t('info-fg', 'oklch(0.800 0.110 238)', 'raw', 'color', 'info text foreground'))
   out.push(t('stalled', 'oklch(0.720 0.120 310)', 'raw', 'color', 'stalled / drift (310°)'))
   out.push(t('stalled-fg', 'oklch(0.790 0.110 310)', 'raw', 'color', 'stalled text foreground'))
   out.push(t('idle', 'oklch(0.620 0.008 72)', 'raw', 'color', 'idle / silent'))
-  out.push(t('idle-fg', 'oklch(0.700 0.008 72)', 'raw', 'color', 'idle text foreground'))
+  out.push(t('idle-fg', 'oklch(0.730 0.008 72)', 'raw', 'color', 'idle text foreground'))
 
   // Keeper 12-slot perceptual OKLCH spectrum (30° hue stride, uniform L=0.73 C=0.105)
   for (let i = 1; i <= 12; i++) {

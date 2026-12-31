@@ -27,13 +27,13 @@
   --warn: oklch(0.830 0.150 95);
   --warn-fg: oklch(0.860 0.140 95);
   --err: oklch(0.670 0.165 24);
-  --err-fg: oklch(0.730 0.160 24);
+  --err-fg: oklch(0.745 0.160 24);
   --info: oklch(0.740 0.120 238);
   --info-fg: oklch(0.800 0.110 238);
   --stalled: oklch(0.720 0.120 310);
   --stalled-fg: oklch(0.790 0.110 310);
   --idle: oklch(0.620 0.008 72);
-  --idle-fg: oklch(0.700 0.008 72);
+  --idle-fg: oklch(0.730 0.008 72);
   --k-1: oklch(0.730 0.105 0);
   --k-2: oklch(0.730 0.105 30);
   --k-3: oklch(0.730 0.105 60);

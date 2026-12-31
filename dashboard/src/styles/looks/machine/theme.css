@@ -1,6 +1,6 @@
 /* The rack sits on a pink desk. Light hits the top edge of each key. */
 :root[data-dashboard-look="machine"] {
-  --theme-accent: oklch(0.474 0.181 33);
+  --theme-accent: oklch(0.468 0.179 33);
   --bg-0: oklch(0.929 0.038 5);
   --bg-1: oklch(0.974 0.014 89);
   --bg-2: oklch(0.947 0.019 85);

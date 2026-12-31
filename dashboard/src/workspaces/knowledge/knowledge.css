@@ -499,6 +499,11 @@
   color: var(--fg-3);
 }
 
+/* A pressed button is lighter than the page the grey was made for. */
+[aria-pressed="true"] > :is(.kn-count, .mg-seg-count) {
+  color: inherit;
+}
+
 .kn-pane-head {
   display: flex;
   flex-wrap: wrap;

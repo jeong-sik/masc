@@ -368,13 +368,8 @@
   transition: opacity var(--t-fast) var(--ease);
 }
 
-.cmsg.is-dim .cmsg-name,
-.cmsg.is-dim .cmsg-text {
+.cmsg.is-dim :is(.cmsg-name, .cmsg-text, .cmsg-av) {
   color: var(--fg-3);
-}
-
-.cmsg.is-dim .cmsg-av {
-  opacity: 0.65;
 }
 
 .cmsg-av {

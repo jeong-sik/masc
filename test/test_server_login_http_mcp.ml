@@ -1579,10 +1579,37 @@ let startup_mcp_initialize_session_handoff_to_ready_engine () =
                 404
                 startup_unknown.status;
               (* Transition the same router to engine_ready = true. *)
-              Alcotest.(check bool)
+              (* Another asks with a PAT that is revoked while the request waits. *)
+              let revoked_id, revoked_token =
+                issue_pat router worker2 ~csrf:worker2_csrf {|["read_state"]|}
+              in
+              let revoked_list, set_revoked_list = Eio.Promise.create () in
+              Eio.Fiber.fork ~sw (fun () ->
+                Eio.Promise.resolve
+                  set_revoked_list
+                  (send_async
+                     ~clock
+                     (fresh_browser ())
+                     router
+                     ~meth:"POST"
+                     ~path:"/mcp"
+                     ~headers:(mcp_headers @ [ "Authorization", "Bearer " ^ revoked_token ])
+                     ~body:(rpc ~id:8 "tools/list")
+                     ()));
+              Alcotest.(check int)
+                "the PAT is revoked"
+                204
+                (send
+                   worker2
+                   router
+                   ~meth:"DELETE"
+                   ~path:("/api/v1/auth/pats/" ^ revoked_id)
+                   ~headers:(changing ~csrf:worker2_csrf ()))
+                  .status;
+              Alcotest.(check (pair bool bool))
                 "a tool list has no answer before the engine is ready"
-                false
-                (Eio.Promise.is_resolved startup_list);
+                (false, false)
+                (Eio.Promise.is_resolved startup_list, Eio.Promise.is_resolved revoked_list);
               Server_auth.publish_server_state state;
               Masc.Server_startup_state.mark_state_ready ();
               let waited_list = Eio.Promise.await startup_list in
@@ -1597,6 +1624,11 @@ let startup_mcp_initialize_session_handoff_to_ready_engine () =
                     true
                     (contains ~sub:(Printf.sprintf "%S" name) waited_list.body))
                 [ "masc_whoami"; "masc_status" ];
+              let refused_list = Eio.Promise.await revoked_list in
+              Alcotest.(check int)
+                ("the tool list whose PAT was revoked: " ^ refused_list.body)
+                401
+                refused_list.status;
               let ready_list =
                 send_async
                   ~clock

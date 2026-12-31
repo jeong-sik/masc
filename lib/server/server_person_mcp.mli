@@ -25,7 +25,8 @@
       engine is ready it carries [notifications/tools/list_changed], so a
       client that stopped waiting lists the tools again without reconnecting.
       A client of an earlier revision has no such stream here: its [GET]
-      stream waits for the engine.
+      stream waits for the engine. If it stops waiting for its first list, it
+      has no tools until it connects again.
 
     The methods are [server/discover], [initialize], [ping], [tools/list],
     [tools/call] and [subscriptions/listen]. A tool calls the function that the person's route

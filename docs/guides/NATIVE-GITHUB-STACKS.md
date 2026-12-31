@@ -319,7 +319,9 @@ group, as described in the official API contract.
 
 When a native stack conflicts with its base, run `gh stack rebase` over the whole
 stack and push every layer once (`gh stack push`, or one atomic push with
-`--force-with-lease` per branch). For a standalone feature branch, use
+`--force-with-lease` per branch). `gh stack push` is not atomic: if it refuses a
+branch, fix that branch, push again and check the head of every layer. For a
+standalone feature branch, use
 `git fetch origin main && git rebase origin/main && git push --force-with-lease`.
 
 Rebasing and pushing **your own feature or stack branch** with

@@ -19,10 +19,10 @@ let target ?(kind = "server") ?(keeper = owner) ?(trigger = "mention_only") () =
   `Assoc [ "target_kind", `String kind; "target_id", `String channel; "keeper_name", `String keeper
          ; "trigger", `String trigger; "unmentioned", `String "ignore" ]
 
-let status ?(connector = "discord") ?(readable = true) ?(extra = []) change rows =
+let status ?(connector = "discord") ?(readable = true) ?(diagnostic = `String "gateway offline") ?(extra = []) change rows =
   let key = if String.equal connector "discord" then "configured_targets" else "configured_bindings" in
   `Assoc ([ "binding_change", change; "channel", `String connector; "available", `Bool false
-          ; "connected", `Bool false; "status", `String "offline"; "error", `String "gateway offline"
+          ; "connected", `Bool false; "status", `String "offline"; "error", diagnostic
           ; "binding_source", `String "persisted"; "binding_store_read_ok", `Bool readable
           ; "binding_store_error", `String (if readable then "" else "unavailable")
           ; key, `List rows ] @ extra)
@@ -59,12 +59,16 @@ let bindings () =
   let saved = committed () in
   let row = target () in
   check pending bind (status saved [ row ]) (Some Binding_as_written) Model.Toast_success false;
+  check pending bind (status ~diagnostic:`Null saved [ row ]) (Some Binding_as_written) Model.Toast_success false;
   check pending bind (status saved [ target ~keeper:"other" () ]) (Some Binding_now_different) Model.Toast_warning false;
   check pending bind (status saved [ target ~trigger:"all" () ]) (Some Binding_now_different) Model.Toast_warning false;
   check pending bind (status ~readable:false saved []) (Some Binding_read_unconfirmed) Model.Toast_warning false;
   check pending bind (status saved [ row; row ]) (Some Binding_read_unconfirmed) Model.Toast_warning false;
   List.iter (fun response -> check pending bind response None Model.Toast_warning true)
-    [ `Null; `Assoc [ "ok", `Bool true ]; status ~extra:[ "success", `Bool false ] saved [ row ]
+    [ `Null; `Assoc [ "ok", `Bool true ]
+    ; `Assoc [ "channel", `String "discord"; "status", `String "connected"; "error", `Null ]
+    ; status ~extra:[ "binding_change", committed ~keeper:"other" () ] saved [ row ]
+    ; status ~extra:[ "success", `Bool false ] saved [ row ]
     ; status (committed ~keeper:"other" ()) [ row ]; status (committed ~id:"other" ()) [ row ]
     ; status (committed ~action:"unbind" ()) []; status (committed ~kind:"channel" ()) [ row ]
     ; status (committed ~trigger:"all" ()) [ row ]; status (committed ~unmentioned:"passive" ()) [ row ] ];
@@ -74,6 +78,7 @@ let bindings () =
     (late.inline_modal = next.inline_modal);
   let removed = committed ~action:"unbind" () in
   check base unbind (status removed [ target ~kind:"channel" () ]) (Some Binding_as_written) Model.Toast_success false;
+  check base unbind (status ~diagnostic:`Null removed []) (Some Binding_as_written) Model.Toast_success false;
   check base unbind (status removed [ row ]) (Some Binding_now_different) Model.Toast_warning false;
   check base unbind (status ~readable:false removed []) (Some Binding_read_unconfirmed) Model.Toast_warning false;
   check base unbind (status saved []) None Model.Toast_warning false;

@@ -9,6 +9,14 @@ open Masc_tui_core
 val max_error_json_parse_bytes : int
 (** Shared decoding bound for TUI HTTP error envelopes. *)
 
+val validate_response_json : Yojson.Safe.t -> (unit, string) result
+(** Check the parsed response before any field lookup. Reject repeated
+    keys within an object, including inside lists, and non-finite numbers.
+    The failure message contains no response keys or values. *)
+
+val parse_response_json : string -> (Yojson.Safe.t, string) result
+(** Parse and validate without normalizing, copying or reordering fields. *)
+
 type envelope_meta = {
   schema_version : int;
   instance_id : string;

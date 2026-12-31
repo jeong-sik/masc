@@ -14,7 +14,7 @@ val decode_raw_json_body :
   decode:(Yojson.Safe.t -> ('a, string) result) ->
   string ->
   ('a, Msg.http_error) result
-(** Parse [raw_body] and decode it. When [is_graphql] is [true] and the JSON
+(** Reject invalid or ambiguous JSON before handing it to [decode]. When [is_graphql] is [true] and the JSON
     body carries an [errors] entry with [extensions.code = "FORBIDDEN"],
     return [Error (Msg.Http_error { status = 403; body = <message>; api_error = None })]
     before running [decode], discarding any partial [data]. *)
@@ -57,5 +57,3 @@ val post_with_refusals :
     status, or [None] when that status is only an error. *)
 
 val post_mcp_and_decode : wait:Masc_tui_store.Cmd.post_wait -> Executor_state.t -> method_:string -> tool_name:string option -> path:string -> body:Yojson.Safe.t -> decode:(Yojson.Safe.t -> ('a, string) result) -> ('a, Masc_tui_store.Msg.http_error) result
-
-val post_ack : wait:Masc_tui_store.Cmd.post_wait -> Executor_state.t -> path:string -> body:Yojson.Safe.t -> (unit, Masc_tui_store.Msg.http_error) result

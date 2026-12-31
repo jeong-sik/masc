@@ -192,6 +192,15 @@ let test_sse_hub_and_http_client () =
   check_retry 503 boot_body (Some 4.0);
   check_retry 429 "" (Some 4.0);
   check_retry 503 accounts_body None;
+  check_retry 503 {|{"code":"server_booting","code":"forbidden"}|} None;
+  List.iter
+    (fun body ->
+      match Http_client.classify_response ep ~status:409 ~body with
+      | Error (Http_client.Http_error { api_error = None; status = 409; _ }) -> ()
+      | Error _ | Ok _ -> Alcotest.fail "ambiguous refusal must not change the workspace")
+    [ {|{"code":"workspace_mismatch","code":"other","message":"moved"}|}
+    ; {|{"error":{"code":"workspace_mismatch","observed_instance":"old","observed_instance":"other"}}|}
+    ];
   match Http_client.classify_response ep ~status:409 ~body:body_409 with
   | Error
       (Http_client.Workspace_mismatch

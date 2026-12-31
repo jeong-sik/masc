@@ -165,9 +165,99 @@ let test_a_secret_is_hidden_where_it_is_written () =
         ; "port = 1 # was { api_key = " ^ hidden ^ " }"
         ; "[a] # api_key = " ^ hidden
         ] )
+    ; ( "the key of an account"
+      , [ "[providers.a.credentials] # mine"
+        ; {|type = "inline"|}
+        ; {|value = "S1"|}
+        ; {|# value = "S2"|}
+        ; "[providers.b]"
+        ; {|credentials.type = "inline"|}
+        ; {|credentials . "value" = "S3"|}
+        ]
+      , [ "[providers.a.credentials] # mine"
+        ; {|type = "inline"|}
+        ; "value = " ^ hidden
+        ; "# value = " ^ hidden
+        ; "[providers.b]"
+        ; {|credentials.type = "inline"|}
+        ; {|credentials . "value" = |} ^ hidden
+        ] )
+    ; ( "an account left in comments"
+      , [ "[a]"
+        ; "# [providers.a.credentials]"
+        ; {|# type = "inline"|}
+        ; {|# value = "S1"|}
+        ; {|value = "shown"|}
+        ; "[b]"
+        ; {|# value = "shown"|}
+        ]
+      , [ "[a]"
+        ; "# [providers.a.credentials]"
+        ; {|# type = "inline"|}
+        ; "# value = " ^ hidden
+        ; {|value = "shown"|}
+        ; "[b]"
+        ; {|# value = "shown"|}
+        ] )
+    ; ( "a note in brackets between an account and its key"
+      , [ "# [providers.a.credentials]"
+        ; "# [optional]"
+        ; {|# value = "S1"|}
+        ; ""
+        ; {|# value = "shown"|}
+        ]
+      , [ "# [providers.a.credentials]"
+        ; "# [optional]"
+        ; "# value = " ^ hidden
+        ; ""
+        ; {|# value = "shown"|}
+        ] )
+    ; ( "what an account sends in its headers"
+      , [ "[providers]"
+        ; {|c = { headers = { X-Custom = "S4" }, display-name = "shown" }|}
+        ; "[providers.a.headers]"
+        ; {|X-Custom = "S1"|}
+        ; "[providers.b]"
+        ; {|headers = { X-Custom = "S2", "X.Other" = "S3" }|}
+        ; {|display-name = "shown"|}
+        ]
+      , [ "[providers]"
+        ; "c = { headers = { X-Custom = " ^ hidden ^ {| }, display-name = "shown" }|}
+        ; "[providers.a.headers]"
+        ; "X-Custom = " ^ hidden
+        ; "[providers.b]"
+        ; "headers = { X-Custom = " ^ hidden ^ {|, "X.Other" = |} ^ hidden ^ " }"
+        ; {|display-name = "shown"|}
+        ] )
+    ; ( "tables in a list, one after the other"
+      , [ "rows = ["; {|  { credentials.value = "S1" }, { value = "shown" },|}; "]" ]
+      , [ "rows = ["; "  { credentials.value = " ^ hidden ^ {| }, { value = "shown" },|}; "]" ] )
+    ; ( "the rest of the table a key is in"
+      , [ "[providers.a.credentials]"; {|type = "file"|}; {|path = "~/a.json"|} ]
+      , [ "[providers.a.credentials]"; {|type = "file"|}; {|path = "~/a.json"|} ] )
     ; ( "what is not a secret"
       , [ {|a = { note = "api_key = 1, }", port = 1 } # as it is|} ]
       , [ {|a = { note = "api_key = 1, }", port = 1 } # as it is|} ] )
+    ]
+;;
+
+(* The settings screen asks with the whole key. *)
+let test_a_whole_key () =
+  List.iter
+    (fun (key, expected) ->
+      Alcotest.(check bool)
+        key
+        expected
+        (Masc.Config_schema_projection.is_secret_key ~table:[] key))
+    [ "providers.a.credentials.value", true
+    ; {|providers."a.b".credentials.value|}, true
+    ; "providers.a.credentials.type", false
+    ; "providers.a.credentials.path", false
+    ; "providers.a.value", false
+    ; "providers.a.headers.X-Custom", true
+    ; "providers.a.headers", false
+    ; "tui.headers.X-Custom", false
+    ; "providers.a.api_key", true
     ]
 ;;
 
@@ -193,6 +283,7 @@ let () =
             "a secret is hidden where it is written"
             `Quick
             test_a_secret_is_hidden_where_it_is_written
+        ; Alcotest.test_case "a whole key" `Quick test_a_whole_key
         ; Alcotest.test_case
             "a secret after an open table"
             `Quick

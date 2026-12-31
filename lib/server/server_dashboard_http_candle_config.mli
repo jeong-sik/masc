@@ -31,11 +31,6 @@ val classify_runtime_key_reload_scope : string -> reload_scope
     {!Config_schema_projection.classify_runtime_key_reload_scope} classifies
     each table and each connector key. *)
 
-val is_secret_key : string -> bool
-(** True for keys whose raw values must always be masked (API keys, auth
-    headers, cookies, sessions, HMAC/signing keys, tokens, passwords, secrets,
-    private keys). *)
-
 val redact_value_secrets : string -> string
 (** Redact secret patterns, URL userinfo ([user:pass@]), and sensitive URL
     query parameters ([?key=], [?token=], [?api_key=], etc.) from a scalar

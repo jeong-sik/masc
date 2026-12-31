@@ -13,5 +13,5 @@
 
 ### Upgrade notes
 
-- `/tool-calls`를 직접 부르는 앱은 업그레이드하기 전에 GraphQL 필드로 바꿉니다. `limit`은 `keeperToolCalls`, `execution_id`와 `execution_ids`는 `keeperToolCallsByExecutionIds`, `from`과 `until`은 `keeperToolCallsBetween`, 여기에 `selection=connector_failures`를 더한 요청은 `keeperConnectorFailures`, `turn_ref`는 `keeperTurnToolCalls`입니다.
+- `/tool-calls`를 직접 부르는 앱은 서버를 업그레이드할 때 함께 GraphQL로 바꿉니다. 새 서버에는 이 주소가 없고, v0.96.0에는 대신 쓸 필드 `keeperToolCallsBetween`, `keeperConnectorFailures`, `keeperTurnToolCalls`와 답의 `turnRef`, `storedOutput`이 없어서 미리 바꿔 둘 수 없습니다. `limit`은 `keeperToolCalls`, `execution_id`와 `execution_ids`는 `keeperToolCallsByExecutionIds`, `from`과 `until`은 `keeperToolCallsBetween`, 여기에 `selection=connector_failures`를 더한 요청은 `keeperConnectorFailures`, `turn_ref`는 `keeperTurnToolCalls`입니다.
 - 답의 모양도 다릅니다. `trace_id`와 `keeper_turn_id`는 `turnRef` 하나로 오고, `input`은 JSON 글자로 옵니다. 따로 저장한 결과는 `storedOutput`이 가리킵니다. 파일 변경 내용(`file_change_evidence`)과 첨부 목록(`artifact_refs`)은 오지 않습니다.

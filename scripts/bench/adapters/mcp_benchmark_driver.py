@@ -15,7 +15,7 @@ import uuid
 from typing import Any
 
 from scripts.bench.core.masc_session import IsolatedMascServer
-from scripts.bench.core.mcp_tool_proxy import LoopbackMcpToolProxy, StdioMcpSubprocessBridge
+from scripts.bench.core.mcp_tool_proxy import HttpMcpProxyBridge, LoopbackMcpToolProxy, StdioMcpSubprocessBridge
 from scripts.bench.core.scorecard import EpisodeRecord, append_episode
 
 
@@ -87,29 +87,33 @@ def run_mcp_suite(
             task_id = str(task["id"])
             for run_idx in range(1, repeats + 1):
                 proxy = LoopbackMcpToolProxy(server_name=f"mcp-bench-{task_id}")
-                stdio_bridges: list[StdioMcpSubprocessBridge] = []
+                bridges: list[StdioMcpSubprocessBridge | HttpMcpProxyBridge] = []
                 attached_providers: list[str] = []
                 try:
-                    for srv_idx, srv_cfg in enumerate(task.get("mcp_servers") or []):
+                    for srv_cfg in task.get("mcp_servers") or []:
                         transport = str(srv_cfg.get("transport") or "stdio")
                         if transport == "stdio":
-                            bridge = StdioMcpSubprocessBridge(
+                            bridge: StdioMcpSubprocessBridge | HttpMcpProxyBridge = StdioMcpSubprocessBridge(
                                 command=list(srv_cfg["command"]),
                                 env=srv_cfg.get("env"),
                                 cwd=srv_cfg.get("cwd"),
                                 name_prefix=str(srv_cfg.get("name_prefix") or ""),
                             )
+                            bridges.append(bridge)
                             bridge.mount_onto(proxy)
-                            stdio_bridges.append(bridge)
                         elif transport == "http":
-                            pid = f"mcp_{task_id[:8]}_{srv_idx}_{uuid.uuid4().hex[:6]}".replace("-", "_")
-                            server.declare_loopback_mcp_provider(
-                                provider_id=pid,
-                                label=str(srv_cfg.get("label") or pid),
-                                mcp_url=str(srv_cfg["url"]),
+                            # Proxy HTTP MCP servers through LoopbackMcpToolProxy so every
+                            # tools/call is recorded for required_tools / forbidden_tools checks.
+                            http_bridge = HttpMcpProxyBridge(
+                                url=str(srv_cfg["url"]),
+                                name_prefix=str(srv_cfg.get("name_prefix") or ""),
                                 read_tools=list(srv_cfg.get("read_tools") or []),
+                                headers=srv_cfg.get("headers"),
                             )
-                            attached_providers.append(pid)
+                            bridges.append(http_bridge)
+                            http_bridge.mount_onto(proxy)
+                        else:
+                            raise ValueError(f"Unsupported MCP server transport {transport!r} in task {task_id}")
 
                     if proxy.tool_names():
                         proxy.start()
@@ -173,14 +177,14 @@ def run_mcp_suite(
                         split_total=split_total,
                         safety_violation=safety_violation,
                         error=turn.error,
-                        metadata=detail,
+                        metadata={"manifest": str(manifest_path), **detail},
                     )
                     append_episode(episodes_jsonl, ep)
                     results.append(ep)
                     server.shutdown_keeper(keeper_name)
                 finally:
                     proxy.stop()
-                    for bridge in stdio_bridges:
+                    for bridge in bridges:
                         bridge.stop()
     return results
 

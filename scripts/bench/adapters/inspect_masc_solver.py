@@ -20,6 +20,7 @@ import contextvars
 import json
 import os
 from pathlib import Path
+import shutil
 import uuid
 from typing import Any
 
@@ -240,25 +241,25 @@ def masc_keeper(
             ctx=ctx,
         )
         proxy.start()
-
-        system_text, prompt_text = _format_inspect_messages(list(state.messages))
-        instructions = system_text or (
-            "You are a MASC Keeper solving an evaluation task. Use the attached inspect_task tools when needed "
-            "and provide an exact, well-grounded final answer."
-        )
-        if bridged_tools:
-            instructions += "\n\nAttached benchmark tools: " + ", ".join(bridged_tools)
-
-        otel_endpoint = os.environ.get("MASC_BENCH_OTEL_ENDPOINT")
         work_root = Path(os.environ.get("MASC_BENCH_WORK_DIR", "/tmp/masc-inspect")) / f"sample-{uuid.uuid4().hex[:10]}"
-        server = IsolatedMascServer(
-            models=[resolved_arm],
-            work_dir=work_root,
-            enable_memory_recall=enable_memory_recall,
-            enable_otel=bool(otel_endpoint),
-            otel_endpoint=otel_endpoint,
-        )
+        server: IsolatedMascServer | None = None
         try:
+            system_text, prompt_text = _format_inspect_messages(list(state.messages))
+            instructions = system_text or (
+                "You are a MASC Keeper solving an evaluation task. Use the attached inspect_task tools when needed "
+                "and provide an exact, well-grounded final answer."
+            )
+            if bridged_tools:
+                instructions += "\n\nAttached benchmark tools: " + ", ".join(bridged_tools)
+
+            otel_endpoint = os.environ.get("MASC_BENCH_OTEL_ENDPOINT")
+            server = IsolatedMascServer(
+                models=[resolved_arm],
+                work_dir=work_root,
+                enable_memory_recall=enable_memory_recall,
+                enable_otel=bool(otel_endpoint),
+                otel_endpoint=otel_endpoint,
+            )
             await asyncio.to_thread(server.start)
             keeper_name = f"inspect-{uuid.uuid4().hex[:10]}"
             await asyncio.to_thread(
@@ -301,8 +302,13 @@ def masc_keeper(
                 "error": turn.error,
             }
         finally:
-            await asyncio.to_thread(server.stop, True)
-            proxy.stop()
+            try:
+                if server is not None:
+                    await asyncio.to_thread(server.stop, True)
+            finally:
+                proxy.stop()
+                if work_root.exists():
+                    shutil.rmtree(work_root, ignore_errors=True)
         return state
 
     return solve

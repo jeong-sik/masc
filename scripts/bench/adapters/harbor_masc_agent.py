@@ -194,6 +194,18 @@ class MascKeeperAgent(BaseAgent):
             read_only=True,
         )
 
+    async def _cleanup_runtime(self) -> None:
+        server = self._server
+        proxy = self._proxy
+        self._server = None
+        self._proxy = None
+        try:
+            if server is not None:
+                await asyncio.to_thread(server.stop, True)
+        finally:
+            if proxy is not None:
+                proxy.stop()
+
     async def setup(self, environment: BaseEnvironment) -> None:
         self._loop = asyncio.get_running_loop()
         self.logs_dir.mkdir(parents=True, exist_ok=True)
@@ -201,41 +213,45 @@ class MascKeeperAgent(BaseAgent):
         self._register_environment_tools(self._proxy, environment)
         self._proxy.start()
 
-        enable_otel = bool(self._get_env("MASC_BENCH_OTEL_ENDPOINT"))
-        self._server = IsolatedMascServer(
-            models=[self._arm],
-            work_dir=self.logs_dir / "masc-isolated",
-            enable_otel=enable_otel,
-            otel_endpoint=self._get_env("MASC_BENCH_OTEL_ENDPOINT"),
-        )
-        await asyncio.to_thread(self._server.start)
+        try:
+            enable_otel = bool(self._get_env("MASC_BENCH_OTEL_ENDPOINT"))
+            self._server = IsolatedMascServer(
+                models=[self._arm],
+                work_dir=self.logs_dir / "masc-isolated",
+                enable_otel=enable_otel,
+                otel_endpoint=self._get_env("MASC_BENCH_OTEL_ENDPOINT"),
+            )
+            await asyncio.to_thread(self._server.start)
 
-        provider_id = "harbor_env"
-        self._server.declare_loopback_mcp_provider(
-            provider_id=provider_id,
-            label="Harbor Target Environment",
-            mcp_url=self._proxy.url,
-            read_tools=self._proxy.read_only_tool_names(),
-        )
+            provider_id = "harbor_env"
+            self._server.declare_loopback_mcp_provider(
+                provider_id=provider_id,
+                label="Harbor Target Environment",
+                mcp_url=self._proxy.url,
+                read_tools=self._proxy.read_only_tool_names(),
+            )
 
-        self._keeper_name = f"harbor-{uuid.uuid4().hex[:10]}"
-        instructions = (
-            "You are a MASC Keeper solving an autonomous software engineering / terminal task inside an isolated "
-            "benchmark container. Use the attached harbor_env tools (`env_exec`, `env_read_file`, `env_write_file`, "
-            "`env_list_dir`) to inspect the container, apply changes, and run verification checks until the task is "
-            "completely solved. Verify your work inside the container before giving your final summary."
-        )
-        await asyncio.to_thread(
-            self._server.create_keeper,
-            name=self._keeper_name,
-            arm=self._arm,
-            instructions=instructions,
-            network_mode="none",
-            disable_native_tools=True,
-            disable_web_tools=True,
-            attached_allow=None,
-        )
-        await asyncio.to_thread(self._server.attach_identity_provider, self._keeper_name, provider_id)
+            self._keeper_name = f"harbor-{uuid.uuid4().hex[:10]}"
+            instructions = (
+                "You are a MASC Keeper solving an autonomous software engineering / terminal task inside an isolated "
+                "benchmark container. Use the attached harbor_env tools (`env_exec`, `env_read_file`, `env_write_file`, "
+                "`env_list_dir`) to inspect the container, apply changes, and run verification checks until the task is "
+                "completely solved. Verify your work inside the container before giving your final summary."
+            )
+            await asyncio.to_thread(
+                self._server.create_keeper,
+                name=self._keeper_name,
+                arm=self._arm,
+                instructions=instructions,
+                network_mode="none",
+                disable_native_tools=True,
+                disable_web_tools=True,
+                attached_allow=None,
+            )
+            await asyncio.to_thread(self._server.attach_identity_provider, self._keeper_name, provider_id)
+        except BaseException:
+            await self._cleanup_runtime()
+            raise
 
     async def run(
         self,
@@ -305,5 +321,4 @@ class MascKeeperAgent(BaseAgent):
                 encoding="utf-8",
             )
         finally:
-            await asyncio.to_thread(self._server.stop)
-            self._proxy.stop()
+            await self._cleanup_runtime()

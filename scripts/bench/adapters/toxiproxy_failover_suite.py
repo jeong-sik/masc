@@ -1,13 +1,16 @@
-"""Deterministic LLM provider fault-injection chaos suite (Toxiproxy-compatible) for MASC Multi-LLM Failover.
+"""Offline deterministic LLM fault-injection proxy and boundary self-check.
 
-Tests MASC's core promise from docs/constitution.xml:
-  - Provider/Model-Free automatic Multi-LLM Runtime Failover across provider failures:
-      1. http_429_retry_after  : Primary returns HTTP 429 + Retry-After -> failover to backup step
-      2. http_529_overload     : Primary returns HTTP 529 overloaded    -> failover to backup step
-      3. http_500_internal     : Primary returns HTTP 500 server error  -> failover to backup step
-      4. sse_midstream_drop    : Primary truncates SSE stream mid-reply -> stall retry / failover
-      5. connection_reset      : Primary closes TCP socket immediately  -> failover without losing turn
-  - Zero silent failure, valid settled operation_id, and intact output verification.
+Provides loopback OpenAI-compatible mock LLM endpoints (`DeterministicLlmFaultProxy`) that inject
+deterministic transport/HTTP fault modes for offline proxy boundary verification:
+  1. http_429_retry_after  : returns HTTP 429 + Retry-After
+  2. http_529_overload     : returns HTTP 529 overloaded
+  3. http_500_internal     : returns HTTP 500 server error
+  4. sse_midstream_drop    : truncates SSE stream mid-reply and closes socket
+  5. connection_reset      : closes TCP socket immediately
+
+NOTE: `verify_proxy_fault_injection()` checks the mock fault proxy itself (direct HTTP client ->
+fault proxy -> healthy mock proxy). It does NOT route through a MASC server and therefore does NOT
+emit MASC failover benchmark episodes.
 """
 
 from __future__ import annotations
@@ -16,13 +19,9 @@ import argparse
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
-from pathlib import Path
-import socket
 import threading
 import time
 from typing import Any
-
-from scripts.bench.core.scorecard import EpisodeRecord, append_episode
 
 
 FAULT_MODES = (
@@ -218,35 +217,18 @@ def verify_proxy_fault_injection() -> dict[str, dict[str, Any]]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--self-test", action="store_true", help="Verify deterministic fault injection proxy modes")
-    parser.add_argument("--episodes", type=Path, default=None, help="Optional episodes.jsonl to record chaos results")
+    parser.add_argument(
+        "--self-test",
+        action="store_true",
+        help="Run the offline fault-proxy self-check (does not invoke MASC or emit scorecard episodes)",
+    )
     args = parser.parse_args()
 
     if args.self_test:
         rep = verify_proxy_fault_injection()
         print(json.dumps(rep, indent=2))
-        if args.episodes:
-            for mode, row in rep.items():
-                ok = bool(row["primary_fault_injected"] and row["backup_recovered"])
-                append_episode(
-                    args.episodes,
-                    EpisodeRecord(
-                        suite_id="toxiproxy-failover",
-                        task_id=f"proxy-boundary-{mode}",
-                        run_index=1,
-                        harness="masc-chaos-proxy",
-                        arm="deterministic:mock",
-                        passed=ok,
-                        score=1.0 if ok else 0.0,
-                        status="ok" if ok else "transport_error",
-                        duration_ms=row["duration_ms"],
-                        perturbation=mode,
-                        split_total=len(FAULT_MODES),
-                        metadata=row,
-                    ),
-                )
         return
-    parser.error("Pass --self-test (or invoke via scripts/bench/suites/run_campaign.py failover-live)")
+    parser.error("Pass --self-test to run the offline deterministic fault-proxy self-check")
 
 
 if __name__ == "__main__":

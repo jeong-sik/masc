@@ -114,6 +114,7 @@ def run_collaborative_episode(
     topology: str,
     rounds: int = 2,
     timeout_sec: float = 300.0,
+    manifest_path: Path | None = None,
 ) -> EpisodeRecord:
     """Execute one multi-Keeper episode (CooperBench or MARBLE) in an isolated MASC Workspace."""
     task_id = str(task["id"])
@@ -221,7 +222,12 @@ def run_collaborative_episode(
             for proxy in proxies:
                 proxy.stop()
 
+        # Each Keeper's accounted_usage is a lifetime cumulative snapshot, so sum
+        # only the final turn observed per Keeper (never sum earlier rounds).
+        latest_by_keeper: dict[str, KeeperTurnResult] = {}
         for t in turns:
+            latest_by_keeper[t.keeper_name] = t
+        for t in latest_by_keeper.values():
             if t.input_tokens is None or t.output_tokens is None:
                 all_usage_known = False
             else:
@@ -288,6 +294,7 @@ def run_collaborative_episode(
                 "keeper_count": len(keeper_names),
                 "rounds": rounds,
                 "board_post_id": board_post_id,
+                **({"manifest": str(manifest_path)} if manifest_path is not None else {}),
                 **verify_meta,
             },
         )
@@ -315,6 +322,7 @@ def main() -> None:
             arm=args.arm,
             topology=args.topology,
             rounds=args.rounds,
+            manifest_path=args.manifest,
         )
         append_episode(args.episodes, ep)
         print(f"[{args.suite}] {ep.task_id}: passed={ep.passed} score={ep.score:.2f} duration_ms={ep.duration_ms}")

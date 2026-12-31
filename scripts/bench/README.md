@@ -18,7 +18,7 @@ the real MASC OCaml server & Keeper runtime, writing all outputs into git-ignore
 | `scripts/bench/adapters/agentbeats_purple_agent.py` | **Adapter 3c**: UC Berkeley RDI AgentBeats A2A/MCP Purple Agent |
 | `scripts/bench/adapters/multi_keeper_orchestrator.py` | **Adapter 4**: Shared-Workspace Multi-Keeper runner (CooperBench, MultiAgentBench/MARBLE, TheAgentCompany) |
 | `scripts/bench/adapters/memory_long_horizon_driver.py` | **Adapter 5a**: MemoryAgentBench, LongMemEval-V2, AMA-Bench, AMemGym, LoCoMo, MultiChallenge, Vending-Bench, YC-Bench |
-| `scripts/bench/adapters/toxiproxy_failover_suite.py` | **Adapter 5b**: Deterministic LLM fault-injection chaos suite (429/529/500/SSE-drop/TCP-reset) |
+| `scripts/bench/adapters/toxiproxy_failover_suite.py` | **Adapter 5b**: Offline deterministic LLM fault-injection proxy & self-check (429/529/500/SSE-drop/TCP-reset; does not emit MASC failover episodes) |
 | `scripts/bench/suites/run_campaign.py` | Campaign CLI (`catalog`, `harbor-ab`, `ingest-harbor`, `ingest-inspect`, `ingest-coding-eval`, `render`) |
 | `scripts/bench/suites/phase7_remote_bundles.py` | Remote execution bundle generator for Linux/KVM/GPU/K8s/SaaS suites |
 

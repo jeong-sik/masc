@@ -980,7 +980,17 @@ class IsolatedMascServer:
         poll_interval_sec: float = 1.5,
     ) -> KeeperTurnResult:
         started = time.monotonic()
-        prior_messages = self._assistant_messages(keeper_name)
+        try:
+            prior_messages = self._assistant_messages(keeper_name)
+        except Exception as exc:  # noqa: BLE001
+            return KeeperTurnResult(
+                keeper_name=keeper_name,
+                operation_id=None,
+                status="transport_error",
+                reply_text="",
+                duration_ms=int((time.monotonic() - started) * 1000),
+                error=f"pre-turn chat history fetch failed: {exc}",
+            )
         prior_count = len(prior_messages)
 
         try:
@@ -1041,8 +1051,13 @@ class IsolatedMascServer:
 
         duration_ms = int((time.monotonic() - started) * 1000)
         usage_in, usage_out, cost_usd = self._read_keeper_usage(keeper_name)
-        new_messages = self._assistant_messages(keeper_name)[prior_count:]
-        reply_text = "\n\n".join(m for m in new_messages if m).strip()
+        history_error: str | None = None
+        try:
+            new_messages = self._assistant_messages(keeper_name)[prior_count:]
+            reply_text = "\n\n".join(m for m in new_messages if m).strip()
+        except Exception as exc:  # noqa: BLE001
+            reply_text = ""
+            history_error = f"post-turn chat history fetch failed: {exc}"
 
         if not final_status:
             return KeeperTurnResult(
@@ -1058,6 +1073,19 @@ class IsolatedMascServer:
             )
 
         if state == "Succeeded":
+            if history_error is not None:
+                return KeeperTurnResult(
+                    keeper_name=keeper_name,
+                    operation_id=operation_id,
+                    status="transport_error",
+                    reply_text="",
+                    duration_ms=duration_ms,
+                    input_tokens=usage_in,
+                    output_tokens=usage_out,
+                    cost_usd=cost_usd,
+                    error=history_error,
+                    raw_status=final_status,
+                )
             return KeeperTurnResult(
                 keeper_name=keeper_name,
                 operation_id=operation_id,
@@ -1089,12 +1117,9 @@ class IsolatedMascServer:
         )
 
     def _assistant_messages(self, keeper_name: str) -> list[str]:
-        try:
-            history = self.http_json("GET", f"/api/v1/keepers/{keeper_name}/chat/history", timeout=15.0)
-        except Exception:  # noqa: BLE001
-            return []
+        history = self.http_json("GET", f"/api/v1/keepers/{keeper_name}/chat/history", timeout=15.0)
         if not isinstance(history, list):
-            return []
+            raise RuntimeError(f"chat history for {keeper_name} returned non-list payload: {type(history).__name__}")
         replies: list[str] = []
         for row in history:
             if not isinstance(row, dict) or row.get("role") != "assistant":
@@ -1188,7 +1213,11 @@ class IsolatedMascServer:
                 (dest / "summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
     def shutdown_keeper(self, keeper_name: str) -> None:
-        self._capture_provider_inputs(keeper_name)
+        capture_err: BaseException | None = None
+        try:
+            self._capture_provider_inputs(keeper_name)
+        except Exception as exc:  # noqa: BLE001
+            capture_err = exc
         try:
             self.http_json(
                 "POST",
@@ -1199,6 +1228,8 @@ class IsolatedMascServer:
             pass
         if keeper_name in self._active_keepers:
             self._active_keepers.remove(keeper_name)
+        if capture_err is not None:
+            raise capture_err
 
     def _release_port_reservation(self) -> None:
         lock_info = self._port_lock
@@ -1213,32 +1244,44 @@ class IsolatedMascServer:
         _release_lock_entry(lock_path, token)
 
     def stop(self, cleanup_work_dir: bool = False) -> None:
+        capture_err: BaseException | None = None
         try:
-            self._capture_provider_inputs()
+            try:
+                self._capture_provider_inputs()
+            except Exception as exc:  # noqa: BLE001
+                capture_err = exc
             for keeper in list(self._active_keepers):
-                self.shutdown_keeper(keeper)
-            if self._proc is not None:
-                proc = self._proc
-                self._proc = None
                 try:
-                    if proc.poll() is None:
-                        proc.terminate()
-                        proc.wait(timeout=10.0)
-                    else:
-                        proc.wait()
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    try:
-                        proc.wait(timeout=5.0)
-                    except Exception:  # noqa: BLE001
-                        pass
-            if cleanup_work_dir and self._owns_work_dir and self.work_dir.exists():
-                shutil.rmtree(self.work_dir, ignore_errors=True)
+                    self.shutdown_keeper(keeper)
+                except Exception as exc:  # noqa: BLE001
+                    if capture_err is None:
+                        capture_err = exc
         finally:
-            self._release_port_reservation()
+            try:
+                if self._proc is not None:
+                    proc = self._proc
+                    self._proc = None
+                    try:
+                        if proc.poll() is None:
+                            proc.terminate()
+                            proc.wait(timeout=10.0)
+                        else:
+                            proc.wait()
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        try:
+                            proc.wait(timeout=5.0)
+                        except Exception:  # noqa: BLE001
+                            pass
+                if cleanup_work_dir and self._owns_work_dir and self.work_dir.exists():
+                    shutil.rmtree(self.work_dir, ignore_errors=True)
+            finally:
+                self._release_port_reservation()
+        if capture_err is not None:
+            raise capture_err
 
     def __enter__(self) -> "IsolatedMascServer":
         return self.start()
 
     def __exit__(self, *_: Any) -> None:
-        self.stop()
+        self.stop(cleanup_work_dir=True)

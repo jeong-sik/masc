@@ -12,6 +12,7 @@ import subprocess
 import threading
 import time
 from typing import Any, Callable
+import urllib.request
 import uuid
 
 
@@ -494,3 +495,126 @@ class StdioMcpSubprocessBridge:
                         except Exception:  # noqa: BLE001
                             pass
                 self._proc = None
+
+
+class HttpMcpProxyBridge:
+    """Bridges an external Streamable-HTTP MCP server into LoopbackMcpToolProxy so all calls are recorded."""
+
+    def __init__(
+        self,
+        url: str,
+        *,
+        timeout_sec: float = 60.0,
+        name_prefix: str = "",
+        read_tools: list[str] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        self.url = url
+        self.timeout_sec = timeout_sec
+        self.name_prefix = name_prefix
+        self.read_tools = set(read_tools or [])
+        self.headers = dict(headers or {})
+        self._session_id: str | None = None
+        self._next_id = 1
+        self._lock = threading.Lock()
+
+    def _post(self, payload: dict[str, Any]) -> tuple[int, dict[str, str], dict[str, Any]]:
+        req_headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+            **self.headers,
+        }
+        if self._session_id:
+            req_headers["Mcp-Session-Id"] = self._session_id
+        req = urllib.request.Request(
+            self.url,
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers=req_headers,
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
+            status = int(resp.status)
+            resp_headers = {k.lower(): v for k, v in resp.headers.items()}
+            raw = resp.read().decode("utf-8", errors="replace").strip()
+            if not raw:
+                return status, resp_headers, {}
+            # Support plain JSON or single-event SSE framing (`data: {...}`).
+            if raw.startswith("data:") or "\ndata:" in raw:
+                data_lines = [line[5:].strip() for line in raw.splitlines() if line.startswith("data:")]
+                for candidate in reversed(data_lines):
+                    if candidate and candidate != "[DONE]":
+                        return status, resp_headers, json.loads(candidate)
+                return status, resp_headers, {}
+            return status, resp_headers, json.loads(raw)
+
+    def _rpc(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            req_id = self._next_id
+            self._next_id += 1
+        _, resp_headers, body = self._post(
+            {"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}
+        )
+        if not self._session_id and resp_headers.get("mcp-session-id"):
+            self._session_id = resp_headers["mcp-session-id"]
+        if "error" in body:
+            raise RuntimeError(f"HTTP MCP {method} error: {body['error']}")
+        return dict(body.get("result") or {})
+
+    def start(self) -> list[dict[str, Any]]:
+        self._rpc(
+            "initialize",
+            {
+                "protocolVersion": PROTOCOL_VERSION,
+                "capabilities": {},
+                "clientInfo": {"name": "masc-bench-http-bridge", "version": "1.0.0"},
+            },
+        )
+        self._post({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}})
+        listed = self._rpc("tools/list", {})
+        return list(listed.get("tools", []))
+
+    def mount_onto(self, proxy: LoopbackMcpToolProxy) -> list[str]:
+        tools = self.start()
+        mounted: list[str] = []
+        for tool in tools:
+            raw_name = str(tool["name"])
+            exposed_name = f"{self.name_prefix}{raw_name}" if self.name_prefix else raw_name
+            schema = tool.get("inputSchema") or {"type": "object", "properties": {}}
+            desc = str(tool.get("description") or raw_name)
+            read_only = (
+                raw_name in self.read_tools
+                or exposed_name in self.read_tools
+                or bool((tool.get("annotations") or {}).get("readOnlyHint", False))
+            )
+
+            def _make_handler(target: str) -> Callable[[dict[str, Any]], Any]:
+                def _invoke(args: dict[str, Any]) -> Any:
+                    return self._rpc("tools/call", {"name": target, "arguments": args})
+
+                return _invoke
+
+            proxy.register(
+                name=exposed_name,
+                description=desc,
+                input_schema=schema,
+                handler=_make_handler(raw_name),
+                read_only=read_only,
+            )
+            mounted.append(exposed_name)
+        return mounted
+
+    def stop(self) -> None:
+        if not self._session_id:
+            return
+        sid = self._session_id
+        self._session_id = None
+        try:
+            req = urllib.request.Request(
+                self.url,
+                headers={"Mcp-Session-Id": sid, **self.headers},
+                method="DELETE",
+            )
+            with urllib.request.urlopen(req, timeout=5.0):
+                pass
+        except Exception:  # noqa: BLE001
+            pass

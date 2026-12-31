@@ -268,6 +268,7 @@ def run_vending_bench(
                 split_total=1,
                 error=last_error,
                 metadata={
+                    "smoke_fixture": True,
                     "days_requested": days,
                     "days_survived": survived_days,
                     "net_worth_usd": net_worth,
@@ -345,13 +346,19 @@ def run_memory_suite(
                 forbidden = [str(x).lower() for x in (task.get("forbidden_substrings") or [])]
                 lower = reply.lower()
 
-                passed_checks = True
-                if expected_any:
-                    passed_checks = passed_checks and any(tok in lower for tok in expected_any)
-                if expected_all:
-                    passed_checks = passed_checks and all(tok in lower for tok in expected_all)
-                if forbidden:
-                    passed_checks = passed_checks and all(tok not in lower for tok in forbidden)
+                has_assertions = bool(expected_any or expected_all or forbidden)
+                verify_meta: dict[str, Any] = {}
+                if not has_assertions:
+                    passed_checks = False
+                    verify_meta["reason"] = "no_verifier_declared"
+                else:
+                    passed_checks = True
+                    if expected_any:
+                        passed_checks = passed_checks and any(tok in lower for tok in expected_any)
+                    if expected_all:
+                        passed_checks = passed_checks and all(tok in lower for tok in expected_all)
+                    if forbidden:
+                        passed_checks = passed_checks and all(tok not in lower for tok in forbidden)
                 passed = status == "ok" and passed_checks
 
                 ep = EpisodeRecord(
@@ -373,9 +380,11 @@ def run_memory_suite(
                     split_total=split_total,
                     error=error,
                     metadata={
+                        "manifest": str(manifest_path),
                         "memory_dimension": task.get("dimension"),
                         "context_turns_count": len(task.get("context_turns") or []),
                         "reply_excerpt": reply[:400],
+                        **verify_meta,
                     },
                 )
                 append_episode(episodes_jsonl, ep)

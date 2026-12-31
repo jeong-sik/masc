@@ -2,6 +2,7 @@ import './keeper-runtime-lens-panel.css'
 import { useEffect } from 'react'
 import { html } from '../../lib/html'
 import { sessionEpoch } from '../../core/auth'
+import { readRecordedToolOutcome, recordedToolOutcomeTone } from '../../lib/recorded-tool-outcome'
 import type { SentCode } from '../../lib/wire-decode'
 import {
   boardAttentionEntryFor,
@@ -172,20 +173,18 @@ function parseTimestampMs(raw: string | null): number | null {
   return Number.isFinite(ms) ? ms : null
 }
 
-function edgeTone(status: string): 'ok' | 'warn' | 'bad' | 'info' {
+function edgeTone({ event, status }: RuntimeLensClockEdge): 'ok' | 'warn' | 'bad' | 'info' {
+  if (event === 'tool_call_recorded') return recordedToolOutcomeTone(readRecordedToolOutcome(status))
   switch (status) {
     case 'failed':
     case 'error':
     case 'blocked':
-    case 'malformed':
-    case 'unsettled':
       return 'bad'
-    case 'deferred':
     case 'partial':
     case 'open':
       return 'warn'
     case 'ok':
-    case 'succeeded':
+    case 'completed':
     case 'finished':
     case 'settled':
     case 'resolved':
@@ -249,7 +248,7 @@ function buildTimelineWindow(clockEdges: readonly RuntimeLensClockEdge[]): Timel
   }
 
   for (const item of parsed) {
-    const tone = edgeTone(item.edge.status)
+    const tone = edgeTone(item.edge)
     if (spanMs !== null && item.startMs !== null) {
       const endMs = item.endMs ?? item.startMs
       const rawLeft = ((item.startMs - minMs) / spanMs) * 100
@@ -354,9 +353,34 @@ function formatShortIso(raw: string | null): string | null {
   })
 }
 
+/** How much of the selected turn's record the gap list was derived from. */
+type GapBasis = 'whole_turn' | 'part' | 'none'
+
+function gapBasis(rowsRead: number, rowsExact: boolean): GapBasis {
+  if (rowsRead === 0) return 'none'
+  return rowsExact ? 'whole_turn' : 'part'
+}
+
+const GAP_BASIS_NOTES: Readonly<Record<GapBasis, string | null>> = {
+  whole_turn: null,
+  part: '실행 기록의 일부만 읽었습니다. 다른 구간에 있는 단계도 누락으로 보일 수 있습니다.',
+  none: '이 구간에서 읽은 실행 기록이 없습니다. 아래는 설정과 도구 기록에서 찾은 항목입니다.',
+}
+
+function emptyGapsText(basis: GapBasis, health: SentCode<TraceHealth>): { readonly clean: boolean; readonly text: string } {
+  if (basis === 'part') return { clean: false, text: '이 구간만 확인함 · 읽은 기록에서는 누락을 찾지 못했습니다' }
+  if (basis === 'whole_turn' && health.kind === 'known' && health.code === 'ok') {
+    return { clean: true, text: '누락된 실행 단계 없음' }
+  }
+  return { clean: false, text: '실행 단계 누락 여부를 확인하지 못함' }
+}
+
 export interface KeeperRuntimeLensPanelProps {
   readonly keeper: string
   readonly turn: number
+  /** Rows of the selected turn on this page. */
+  readonly rowsRead: number
+  readonly rowsExact: boolean
   readonly health: SentCode<TraceHealth>
   readonly staleReason: SentCode<TraceStaleReason> | null
   readonly runtimeLens: RuntimeLens
@@ -371,6 +395,8 @@ export function KeeperRuntimeLensPanel(props: KeeperRuntimeLensPanelProps) {
   const {
     keeper,
     turn,
+    rowsRead,
+    rowsExact,
     health,
     staleReason,
     runtimeLens,
@@ -384,6 +410,9 @@ export function KeeperRuntimeLensPanel(props: KeeperRuntimeLensPanelProps) {
   const healthMeta = health.kind === 'known'
     ? HEALTH_META[health.code]
     : { label: health.raw, tone: 'warn' }
+  const basis = gapBasis(rowsRead, rowsExact)
+  const gapNote = GAP_BASIS_NOTES[basis]
+  const emptyGaps = emptyGapsText(basis, health)
   const timeline = buildTimelineWindow(runtimeLens.clockEdges)
   const { providerLane, configDrift } = runtimeLens.axes
   const hasConfigDriftNotice = configDrift.runtimeOverride || configDrift.hasLiveOverride || configDrift.status !== 'ok'
@@ -456,7 +485,7 @@ export function KeeperRuntimeLensPanel(props: KeeperRuntimeLensPanelProps) {
           <h4 className="krl-section-title">실행 레인 (5개)</h4>
           ${timeline.spanMs !== null && html`
             <span className="krl-span-badge" data-testid="runtime-lens-clock-span">
-              전체 구간 ${formatDurationMs(timeline.spanMs)}
+              표시 구간 ${formatDurationMs(timeline.spanMs)}
             </span>
           `}
         </div>
@@ -488,9 +517,9 @@ export function KeeperRuntimeLensPanel(props: KeeperRuntimeLensPanelProps) {
                     />
                   `}
                   ${segments.length > 0
-                    ? segments.map((seg) => html`
+                    ? segments.map((seg, index) => html`
                         <span
-                          key=${seg.edge.edgeId}
+                          key=${`${seg.edge.edgeId}:${index}`}
                           className="krl-track-bar"
                           data-tone=${seg.tone}
                           title=${edgeTooltip(seg.edge)}
@@ -515,11 +544,16 @@ export function KeeperRuntimeLensPanel(props: KeeperRuntimeLensPanelProps) {
       <section className="krl-section" aria-label="실행 단계 누락 진단" data-testid="runtime-lens-gaps">
         <div className="krl-section-head">
           <h4 className="krl-section-title">실행 누락 진단</h4>
-          <span className="krl-span-badge">${runtimeLens.gaps.length}건</span>
+          ${(runtimeLens.gaps.length > 0 || emptyGaps.clean) && html`
+            <span className="krl-span-badge">${runtimeLens.gaps.length}건</span>
+          `}
         </div>
         ${runtimeLens.gaps.length === 0
-          ? html`<div className="krl-gaps-clean" data-testid="runtime-lens-gaps-clean" role="status">누락된 실행 단계 없음</div>`
+          ? emptyGaps.clean
+            ? html`<div className="krl-gaps-clean" data-testid="runtime-lens-gaps-clean" role="status">${emptyGaps.text}</div>`
+            : html`<div className="krl-muted" data-testid="runtime-lens-gaps-unconfirmed" role="status">${emptyGaps.text}</div>`
           : html`
+              ${gapNote && html`<p className="krl-gap-detail" data-testid="runtime-lens-gaps-basis">${gapNote}</p>`}
               <ul className="krl-gap-list">
                 ${runtimeLens.gaps.map((gap, index) => {
                   const sev = GAP_SEVERITY_META[gap.severity]
@@ -838,7 +872,15 @@ export function KeeperAutonomyRecoveryStrip(props: KeeperAutonomyRecoveryStripPr
         <span className="krl-span-badge">읽기 전용</span>
       </div>
 
-      ${rosterRow && renderRosterAutonomySummary(rosterRow, waitingSummary)}
+      ${rosterRow
+        ? renderRosterAutonomySummary(rosterRow, waitingSummary)
+        : html`
+            <div className="krl-strip-meta" data-testid="autonomy-roster-unconfirmed">
+              ${roster.kind === 'loading'
+                ? html`<span className="kp-pill">실행 상태 확인 중…</span>`
+                : html`<span className="kp-pill" data-tone="warn" role="status">실행 상태 미확인</span>`}
+            </div>
+          `}
 
       ${canReadTurns && html`
         <div className="krl-strip-meta" data-testid="autonomy-board-attention" aria-label="보드 주의 상태 (읽기 전용)">

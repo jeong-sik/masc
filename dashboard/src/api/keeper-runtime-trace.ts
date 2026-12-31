@@ -324,6 +324,8 @@ export interface TurnIdentitySummary {
 export interface TracePage {
   readonly events: readonly { readonly ts: string; readonly event: string; readonly status: string }[]
   readonly older: string | null
+  /** True only when the server read every retained row and could decode them all. */
+  readonly rowsExact: boolean
   readonly health: SentCode<TraceHealth>
   readonly staleReason: SentCode<TraceStaleReason> | null
   readonly turnIdentity: TurnIdentitySummary | null
@@ -861,6 +863,8 @@ export function decodeKeeperTraceResponse(
     return { ts: row.ts, event: row.event, status: row.status }
   })
 
+  const rowsExact = raw.manifest_total_rows_exact !== undefined
+    && expectBooleanField(raw, 'manifest_total_rows_exact', 'runtime_trace')
   const health = expectSentCode(raw.health, TRACE_HEALTH_CODES, 'runtime_trace.health')
   const staleReason = raw.stale_reason === undefined || raw.stale_reason === null
     ? null
@@ -874,6 +878,7 @@ export function decodeKeeperTraceResponse(
   return {
     events,
     older: older ?? null,
+    rowsExact,
     health,
     staleReason,
     turnIdentity,

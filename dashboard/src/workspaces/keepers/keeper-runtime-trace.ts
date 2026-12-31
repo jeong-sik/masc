@@ -67,6 +67,8 @@ function TraceHistory({ keeper, trace, turn, epoch, onInspect, onSelectTab }: Pr
             <${KeeperRuntimeLensPanel}
               keeper=${keeper}
               turn=${turn}
+              rowsRead=${page.events.length}
+              rowsExact=${page.rowsExact}
               health=${page.health}
               staleReason=${page.staleReason}
               runtimeLens=${page.runtimeLens}

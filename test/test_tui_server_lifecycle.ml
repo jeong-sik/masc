@@ -181,7 +181,8 @@ let test_a_process_with_domains_starts_a_server () =
 (* A server finishes its Keepers' turns after SIGTERM and then exits 0. A
    shell runs a trap only between commands, and a signal sent while it is
    starting one does not reach that command. So the fake waits in short sleeps:
-   in one long sleep it can miss the signal until the stop kills it. *)
+   in one long sleep it can miss the signal until the stop kills it. The sleeps
+   are counted, so a test that fails before the stop leaves no server behind. *)
 let test_stop_waits_for_the_servers_own_shutdown () =
   let base_path = temp_dir "tui-lifecycle-shutdown" in
   let script =
@@ -189,7 +190,8 @@ let test_stop_waits_for_the_servers_own_shutdown () =
       "#!/bin/sh\n\
        trap 'sleep 1; echo stored > turns; exit 0' TERM\n\
        echo up > up\n\
-       while :; do sleep 0.1; done\n"
+       i=0\n\
+       while [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done\n"
   in
   let owned = start_fake ~script ~base_path ~port:18992 in
   let rec await_up tries =

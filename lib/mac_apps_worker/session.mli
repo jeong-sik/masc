@@ -20,8 +20,9 @@ module Make (Mac : S) : sig
   val behind_others : t -> (unit -> 'a) -> 'a
   (** What is done here can bring an app to the front, as when it shows an alert or
       opens a link, or a window of the run's app over the one that somebody works
-      in. What was there comes back, unless the run has the screen or somebody at
-      the Mac has gone to the other app. macOS does not say who did it. An app of the
+      in. When they are in another window of that app, it can take the screen to
+      another space. What was there comes back, unless the run has the screen or
+      somebody at the Mac has gone there. macOS does not say who did it. An app of the
       run that has opened a window came up by itself, and any other one while nobody
       used the mouse or the keyboard. An app that another run has is left to that one,
       in front, too. *)

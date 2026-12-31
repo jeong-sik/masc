@@ -280,7 +280,17 @@ final class Things: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSText
         return window("Details", content, at: NSPoint(x: 300, y: 300))
     }()
     /// The same window every time. While it is closed the app keeps it.
-    @objc func openSecond(_ sender: NSButton) { details.makeKeyAndOrderFront(nil) }
+    @objc func openSecond(_ sender: NSButton) {
+        details.makeKeyAndOrderFront(nil)
+        [windows[0], details].forEach(noteBar)
+    }
+
+    /// Where somebody can click to go to the window, in points from the top left of the screen.
+    private func noteBar(_ window: NSWindow) {
+        let screen = NSScreen.screens[0].frame
+        let right = min(window.frame.maxX, screen.maxX) - 60, top = screen.maxY - window.frame.maxY + 14
+        Diary.note("bar", ["name": window.title, "x": Double(right), "y": Double(top)])
+    }
 
     @objc func openTab(_ sender: NSButton) {
         let content = Board(frame: board.frame)
@@ -297,6 +307,7 @@ final class Things: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSText
         let screen = NSScreen.main!.frame
         let edge = window("Edge", content, at: NSPoint(x: screen.maxX - 200, y: 200))
         Diary.note("edge", ["window": NSStringFromRect(edge.frame), "screen": NSStringFromRect(screen)])
+        noteBar(edge)
     }
 
     /// As an app does that wants to be looked at.

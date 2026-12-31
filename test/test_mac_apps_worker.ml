@@ -151,6 +151,7 @@ module Scene () = struct
   let keys () =
     List.filter_map (function Key { text; code; held; towards } -> Some (towards, code, text, held) | _ -> None) (Mac.input ())
   let nothing_is_sent () = check int "nothing reaches an app" 0 (List.length (Mac.input ()) + List.length !pressed)
+  let on_top () = (fst (List.hd !Mac.shown)).number
 end
 
 let held it = match get it "AXValue" with Text text -> text | _ -> ""
@@ -526,7 +527,6 @@ let an_app_that_comes_up_before_its_window_goes_back_at_once () =
 (* A system can put a window of an app in the back over the one that somebody works in. *)
 let whoever_works_in_front_has_their_window_on_top_again () =
   let module S = Scene () in
-  let on_top () = (fst (List.hd !S.Mac.shown)).number in
   let come_up number =
     let is_it ((window : window), _) = window.number = number in
     let it, others = List.partition is_it !S.Mac.shown in
@@ -535,13 +535,13 @@ let whoever_works_in_front_has_their_window_on_top_again () =
   S.new_note.does <- [ "AXPress", (fun () -> S.Mac.after 0.1 (fun () -> come_up 1); Ok ()) ];
   let press () = went_well (S.run [ click [ on number ] ]) in
   press ();
-  check int "it comes up again" 70 (on_top ());
+  check int "it comes up again" 70 (S.on_top ());
   (snd (S.Mac.with_number 70)).does <- [ "AXRaise", (fun () -> Error Not_offered) ];
   press ();
-  check int "with its app, if it does not by itself" 70 (on_top ());
+  check int "with its app, if it does not by itself" 70 (S.on_top ());
   come_up 1;
   press ();
-  check int "what lay over it before is left there" 1 (on_top ())
+  check int "what lay over it before is left there" 1 (S.on_top ())
 
 let somebody_in_the_same_app_has_the_keyboard_again () =
   List.iter (fun leaves_a_sheet ->
@@ -566,6 +566,175 @@ let somebody_in_the_same_app_has_their_window_in_front_again () =
         (List.exists (fun (_, motion, on_screen, _, _, _) -> motion = Down Left && on_screen.x = 110.) (S.pointer ()));
       check (option int) "and theirs has the keyboard afterwards" (Some 2) S.notes.main;
       check bool "in its space" true (fst (S.Mac.with_number 2)).on_screen) [ false; true ]
+
+(* What a step opens can take the screen to its space: a sheet, because its app is in front, or another app. *)
+type what_a_press_does = Opens_a_sheet | Closes_the_sheet | Brings_another_app
+
+let somebody_in_the_same_app_stays_in_their_space () =
+  List.iter (fun (does, they_go_on) ->
+      let module S = Scene () in
+      S.open_mail ();
+      let (_ : element) = S.Mac.window S.notes ~number:2 ~title:"Recipes" { S.frame with left = 1_000. } [] in
+      let (_ : element) = S.Mac.window S.notes ~number:4 ~title:"Shopping" { S.frame with left = 1_100. } [] in
+      S.Mac.bring_up S.notes.pid;
+      let open_a_sheet () =
+        let place = { left = 300.; top = 300.; wide = 400.; high = 300. } in
+        add S.window (S.Mac.window S.notes ~number:3 ~role:"AXSheet" place []);
+        S.Mac.goes_to_another_space 3 in
+      (match does with
+       | Closes_the_sheet -> open_a_sheet ()
+       | Opens_a_sheet | Brings_another_app -> ());
+      let number = number_of (S.look 1) "button \"New\"" in
+      S.notes.main <- Some (if they_go_on then 4 else 2);
+      List.iter S.Mac.goes_to_another_space [ 1; 200 ];
+      S.Mac.sliding_takes := 0.7;
+      S.new_note.does <- [ "AXPress", (fun () ->
+          add S.window (S.label "Baked" (at 700. 250. 60. 20.));
+          (match does with
+           | Opens_a_sheet -> open_a_sheet (); S.Mac.raise_window 3
+           | Closes_the_sheet -> S.Mac.close 3; S.Mac.raise_window 1
+           | Brings_another_app -> S.Mac.after 1. (fun () -> S.Mac.bring_up S.mail.pid));
+          Ok ()) ];
+      (* Somebody who writes in their window has not gone anywhere. *)
+      (match does with
+       | Opens_a_sheet | Closes_the_sheet -> S.Mac.by_hand ()
+       | Brings_another_app -> ());
+      S.Mac.sleep 1.;
+      if they_go_on then S.Mac.after 1. (fun () -> S.Mac.by_hand (); S.Mac.raise_window 2);
+      let ran = S.run ((if they_go_on then [ wait 5_000 ] else []) @ [ click [ on number ]; wait 2_000 ]) in
+      went_well ran;
+      check bool "the run goes on in its own window" true (tells ran "static text \"Baked\"");
+      check int "their app is in front" S.notes.pid !S.Mac.front;
+      check (option int) "the keyboard is in their window" (Some 2) S.notes.main;
+      check bool "and its space shows" true (fst (S.Mac.with_number 2)).on_screen)
+    (List.concat_map (fun does -> [ does, false; does, true ]) [ Opens_a_sheet; Closes_the_sheet; Brings_another_app ])
+
+(* A window comes up together with the sheet that opens in it, and by itself when that one closes. *)
+type what_comes_up = With_a_sheet | Without_the_sheet | Another_window
+
+let what_comes_up_in_a_run_does_not_stay_over_theirs () =
+  List.iter (fun comes ->
+      let module S = Scene () in
+      let one_more ?title ?role number place = S.Mac.window S.notes ~number ?title ?role place [] in
+      let (_ : element) = one_more 2 ~title:"Recipes" { S.frame with left = 300. } in
+      let open_a_sheet () =
+        S.Mac.raise_window 1;
+        add S.window (one_more 3 ~role:"AXSheet" { left = 300.; top = 300.; wide = 400.; high = 300. }) in
+      S.Mac.bring_up S.notes.pid;
+      if comes = Without_the_sheet then open_a_sheet ();
+      let number = number_of (S.look 1) "button \"New\"" in
+      S.Mac.raise_window 2;
+      S.new_note.does <- [ "AXPress", (fun () ->
+          (match comes with
+           | With_a_sheet -> open_a_sheet ()
+           | Without_the_sheet -> S.Mac.close 3; S.Mac.raise_window 1
+           | Another_window -> ignore (one_more 3 ~title:"Drafts" S.frame : element));
+          Ok ()) ];
+      (* Somebody who writes in their window has not gone anywhere. *)
+      S.Mac.by_hand ();
+      S.Mac.sleep 1.;
+      went_well (S.run (click [ on number ] :: if comes = Another_window then [ step "waitForWindow" [] ] else []));
+      check int "theirs is on top" 2 (S.on_top ());
+      check (option int) "and has the keyboard" (Some 2) S.notes.main)
+    [ With_a_sheet; Without_the_sheet; Another_window ]
+
+(* As it is for somebody with a tool that gives the keyboard to the window below the cursor. *)
+let what_lay_over_their_window_stays_there () =
+  let module S = Scene () in
+  let (_ : element) = S.Mac.window S.notes ~number:2 ~title:"Recipes" { S.frame with left = 300. } [] in
+  S.Mac.bring_up S.notes.pid;
+  S.Mac.raise_window 1;
+  S.notes.main <- Some 2;
+  went_well (S.run [ click (there (10., 10.)) ]);
+  check int "the same one is on top" 1 (S.on_top ());
+  check (option int) "and theirs has the keyboard" (Some 2) S.notes.main
+
+let whoever_goes_to_the_window_of_a_run_stays_there () =
+  List.iter (fun is_elsewhere ->
+      let module S = Scene () in
+      let (_ : element) = S.Mac.window S.notes ~number:2 ~title:"Recipes" { S.frame with left = 300. } [] in
+      S.Mac.bring_up S.notes.pid;
+      S.notes.main <- Some 2;
+      if is_elsewhere then S.Mac.goes_to_another_space 1;
+      S.Mac.after 1. (fun () -> S.Mac.by_hand (); S.Mac.raise_window 1);
+      went_well (S.run [ wait 2_000; wait 4_000; wait 1_000 ]);
+      check (option int) "the keyboard is in that one" (Some 1) S.notes.main;
+      check int "which is on top" 1 (S.on_top ());
+      check bool "in the space that shows" true (fst (S.Mac.with_number 1)).on_screen) [ false; true ]
+
+(* While a run has the keyboard in its own window, and the app comes back with that one. *)
+type way_to_a_window = From_another_app | From_another_window | Back_from_another_app
+
+let whoever_goes_to_a_window_of_the_app_has_the_keyboard_there_again () =
+  List.iter (fun way ->
+      let module S = Scene () in
+      let their_window number left =
+        ignore (S.Mac.window S.notes ~number ~title:"Recipes" { S.frame with left } [] : element) in
+      their_window 2 1_000.;
+      their_window 4 1_100.;
+      let by_hand seconds what = S.Mac.after seconds (fun () -> S.Mac.by_hand (); what ()) in
+      (match way with
+       | From_another_app -> by_hand 2. (fun () -> S.Mac.bring_up S.notes.pid; S.Mac.raise_window 2)
+       | From_another_window ->
+         S.Mac.bring_up S.notes.pid;
+         S.Mac.raise_window 4;
+         by_hand 2. (fun () -> S.Mac.raise_window 2)
+       | Back_from_another_app ->
+         S.Mac.bring_up S.notes.pid;
+         S.Mac.raise_window 2;
+         by_hand 2. (fun () -> S.Mac.bring_up S.terminal.pid);
+         by_hand 5. (fun () -> S.Mac.bring_up S.notes.pid));
+      let press = click (there (10., 10.)) in
+      went_well (S.run [ press; wait 3_000; wait 3_000; press ]);
+      check int "each press has reached the window of the run" 4 (List.length (S.pointer ()));
+      check (option int) "and theirs has the keyboard afterwards" (Some 2) S.notes.main)
+    [ From_another_app; From_another_window; Back_from_another_app ]
+
+(* What a step brings up has the keyboard before the run goes on there, whether or not it was open. *)
+let a_run_that_goes_on_in_another_window_has_not_taken_theirs () =
+  List.iter (fun was_open ->
+      let module S = Scene () in
+      let one_more number title left =
+        ignore (S.Mac.window S.notes ~number ~title { S.frame with left } [] : element) in
+      let drafts () = one_more 3 "Drafts" 1_100. in
+      if was_open then drafts ();
+      one_more 2 "Recipes" 1_000.;
+      S.Mac.bring_up S.notes.pid;
+      let number = number_of (S.look 1) "button \"New\"" in
+      S.notes.main <- Some 2;
+      S.new_note.does <- [ "AXPress", (fun () -> if was_open then S.Mac.raise_window 3 else drafts (); Ok ()) ];
+      let goes_on = step "waitForWindow" [ "title", `String "Drafts" ] in
+      went_well (S.run [ click [ on number ]; goes_on; click (there (10., 10.)) ]);
+      check (list bool) "it has gone on there" [ true; true ]
+        (List.map (fun (towards, _, _, _, _, _) -> towards = In_the_back { pid = 10; window = 3 }) (S.pointer ()));
+      check (option int) "and theirs has the keyboard afterwards" (Some 2) S.notes.main) [ false; true ]
+
+(* A window can be there without a colour, as the bar over one that fills the screen, and theirs can close. *)
+type beside_theirs = Nothing_more | One_without_a_colour | One_that_closes
+
+let no_step_waits_for_a_window_that_nobody_sees () =
+  let seconds_with beside =
+    let module S = Scene () in
+    let (_ : element) = S.Mac.window S.notes ~number:2 ~title:"Recipes" { S.frame with left = 1_000. } [] in
+    S.Mac.bring_up S.notes.pid;
+    let number = number_of (S.look 1) "button \"New\"" in
+    let one_more ~on_screen =
+      ignore (S.Mac.window S.notes ~number:3 ~title:"Tip" ~on_screen { S.frame with left = 1_000. } [] : element) in
+    (match beside with
+     | Nothing_more -> ()
+     | One_without_a_colour -> one_more ~on_screen:false; S.Mac.without_colour := [ 3 ]
+     | One_that_closes -> one_more ~on_screen:true);
+    S.notes.main <- Some (if beside = One_that_closes then 3 else 2);
+    S.new_note.does <- [ "AXPress", (fun () ->
+        if beside = One_that_closes && S.Mac.is_shown 3 then S.Mac.close 3;
+        Ok ()) ];
+    let began = !S.Mac.time in
+    let press = click [ on number ] in
+    went_well (S.run [ press; wait 4_000; press; press ]);
+    !S.Mac.time -. began in
+  let alone = seconds_with Nothing_more in
+  List.iter (fun beside -> check bool "the run takes no longer" true (seconds_with beside -. alone < 0.5))
+    [ One_without_a_colour; One_that_closes ]
 
 (* macOS stays in the space that it is in when the app that comes to the front has a window there, too. *)
 let somebody_with_a_window_in_each_space_has_the_same_one_again () =
@@ -2468,6 +2637,29 @@ let runs_in_one_app_take_turns () =
   join ();
   check (list string) "the second begins after the first" [ "New"; "New"; "Other" ] !S.pressed
 
+(* The keyboard is in the window of the first run, which is in the same space as the app that comes up. *)
+let somebody_in_the_app_of_another_run_has_their_window_again () =
+  let module S = Scene () in
+  let comes_up () = S.Mac.after 0.1 (fun () -> S.Mac.bring_up S.mail.pid); Ok () in
+  let reply = S.button "Reply" (at 110. 210. 60. 24.) ~does:comes_up in
+  let (_ : element) = S.Mac.window S.mail ~number:200 ~title:"Inbox" S.frame [ reply ] in
+  let (_ : element) = S.Mac.window S.notes ~number:2 ~title:"Recipes" { S.frame with left = 1_000. } [] in
+  S.Mac.bring_up S.notes.pid;
+  let number = number_of (S.look ~keeper:"bob" 200) "button \"Reply\"" in
+  S.notes.main <- Some 2;
+  List.iter S.Mac.goes_to_another_space [ 1; 200 ];
+  let answered = ref false and had_it = ref None and after = ref (None, false) in
+  let other () =
+    had_it := S.notes.main;
+    went_well (S.run ~keeper:"bob" ~window:(Some 200) [ click [ on number ] ]);
+    after := (S.notes.main, (fst (S.Mac.with_number 2)).on_screen);
+    answered := true in
+  let join = in_the_middle S.Mac.on_sleep other (fun () -> ignore (comes_true answered : bool)) in
+  went_well (S.run ~keeper:"ada" [ click (there (10., 10.)) ]);
+  join ();
+  check (option int) "the first run has the keyboard" (Some 1) !had_it;
+  check (Alcotest.pair (option int) bool) "their window has it when the app comes back" (Some 2, true) !after
+
 let runs_in_two_apps_go_on_together () =
   let module S = Scene () in
   let (_ : element) = S.Mac.window S.mail ~number:200 ~title:"Inbox" S.frame [ S.button "Reply" (at 110. 210. 60. 24.) ] in
@@ -2889,6 +3081,15 @@ let () =
       case "whoever works in front has their window on top again" whoever_works_in_front_has_their_window_on_top_again;
       case "somebody in the same app has the keyboard again" somebody_in_the_same_app_has_the_keyboard_again;
       case "somebody in the same app has their window in front again" somebody_in_the_same_app_has_their_window_in_front_again;
+      case "somebody in the same app stays in their space" somebody_in_the_same_app_stays_in_their_space;
+      case "what comes up in a run does not stay over theirs" what_comes_up_in_a_run_does_not_stay_over_theirs;
+      case "what lay over their window stays there" what_lay_over_their_window_stays_there;
+      case "whoever goes to the window of a run stays there" whoever_goes_to_the_window_of_a_run_stays_there;
+      case "whoever goes to a window of the app has the keyboard there again"
+        whoever_goes_to_a_window_of_the_app_has_the_keyboard_there_again;
+      case "a run that goes on in another window has not taken theirs"
+        a_run_that_goes_on_in_another_window_has_not_taken_theirs;
+      case "no step waits for a window that nobody sees" no_step_waits_for_a_window_that_nobody_sees;
       case "somebody with a window in each space has the same one again" somebody_with_a_window_in_each_space_has_the_same_one_again;
       case "somebody at the bare desktop stays there" somebody_at_the_bare_desktop_stays_there;
       case "what a run puts into the Dock stays there" what_a_run_puts_into_the_dock_stays_there;
@@ -3013,6 +3214,8 @@ let () =
       case "a button comes up before the worker ends" a_button_comes_up_before_the_worker_ends ];
     "several Keepers", [
       case "runs in one app take turns" runs_in_one_app_take_turns;
+      case "somebody in the app of another run has their window again"
+        somebody_in_the_app_of_another_run_has_their_window_again;
       case "runs in two apps go on together" runs_in_two_apps_go_on_together;
       case "a run in front keeps the screen" a_run_in_front_keeps_the_screen;
       case "a run that begins beside one in front knows who was there"

@@ -342,6 +342,9 @@ _graphics.CGEventSourceSecondsSinceLastEventType.restype = ctypes.c_double
 _graphics.CGEventSourceSecondsSinceLastEventType.argtypes = [ctypes.c_int32, ctypes.c_uint32]
 _graphics.CGEventCreateKeyboardEvent.restype = ctypes.c_void_p
 _graphics.CGEventCreateKeyboardEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint16, ctypes.c_bool]
+_graphics.CGEventSetFlags.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
+_graphics.CGEventCreateMouseEvent.restype = ctypes.c_void_p
+_graphics.CGEventCreateMouseEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint32, _Point, ctypes.c_uint32]
 _graphics.CGEventPost.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
 
 
@@ -354,15 +357,27 @@ def put_pointer(at: Spot) -> None:
     _graphics.CGWarpMouseCursorPosition(_Point(at.x, at.y))
 
 
-KEY_X = 7
-_FROM_THE_KEYBOARD, _HARDWARE, _LEFT_DOWN, _KEY_DOWN = 0, 1, 1, 10
+KEY_X, ARROW_RIGHT = 7, 124
+CONTROL_AND_ARROW = 0x40000 | 0x800000 | 0x200000
+"""Of CGEventFlags: Control, and the two that an arrow key has by itself."""
+_FROM_A_HAND, _HARDWARE, _LEFT_DOWN, _LEFT_UP, _KEY_DOWN = 0, 1, 1, 2, 10
 _HAND = _graphics.CGEventSourceCreate(_HARDWARE)
 
 
-def type_by_hand(key: int) -> None:
+def type_by_hand(key: int, held: int = 0) -> None:
     """As if somebody at the Mac pressed it: macOS decides which app it goes to, and counts it as a key of the hardware."""
     for pressed in (True, False):
-        _graphics.CGEventPost(_FROM_THE_KEYBOARD, _graphics.CGEventCreateKeyboardEvent(_HAND, key, pressed))
+        event = _graphics.CGEventCreateKeyboardEvent(_HAND, key, pressed)
+        if held:
+            _graphics.CGEventSetFlags(event, held)
+        _graphics.CGEventPost(_FROM_A_HAND, event)
+        time.sleep(0.01)
+
+
+def click_by_hand(at: Spot) -> None:
+    """The pointer goes there, too."""
+    for kind in (_LEFT_DOWN, _LEFT_UP):
+        _graphics.CGEventPost(_FROM_A_HAND, _graphics.CGEventCreateMouseEvent(_HAND, kind, _Point(at.x, at.y), 0))
         time.sleep(0.01)
 
 

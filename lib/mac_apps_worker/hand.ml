@@ -112,9 +112,9 @@ module Make (Mac : S) = struct
     run.missing := Option.bind caret (fun caret -> if has_it caret then None else Some caret);
     match caret, !(run.missing) with
     | Some { Aim_of.goal = In_field field; before = _ }, None -> run.pressed := Some field; done_
-    | Some _, Some _ when Option.is_some (Aim_of.focused run) ->
+    | Some { goal = In_field _ | At_place _; before = _ }, Some _ when Option.is_some (Aim_of.focused run) ->
       { done_ with Aim.said = done_.said ^ ", and the caret is not there" }
-    | (Some _ | None), (Some _ | None) -> done_
+    | Some { goal = In_field _ | At_place _; before = _ }, (Some _ | None) | None, (Some _ | None) -> done_
 
   (* What an app does for a person with a screen reader, or the mouse where it offers no such thing. *)
   let click_item (run : Aim_of.t) number how =

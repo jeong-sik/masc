@@ -36,6 +36,9 @@ module Make (Mac : S) : sig
   val all_of : int -> window list
   (** All that this app has open in every space, also what is only a part of a window. *)
 
+  val in_the_space_of : window -> window list
+  (** All that its app has in the same space, and the window itself while it is open. *)
+
   val has_arrived : window -> bool
   (** It is on the screen, and so is the space that it is in: what a hand does in it
       does not get lost on the way there. *)

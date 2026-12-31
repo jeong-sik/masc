@@ -75,6 +75,12 @@ module Make (Mac : S) = struct
       window.pid = pid && (window.on_screen || (is_for_somebody window && is_in_a_space window)) in
     List.filter is_there (Mac.windows ~on_screen_only:false)
 
+  (* Not what comes and goes with the space, such as the bar over a window that fills the screen. *)
+  let in_the_space_of (window : window) =
+    let space = Mac.spaces_of window.number in
+    let is_there (other : window) = is_for_somebody other && Mac.spaces_of other.number = space in
+    List.filter is_there (all_of window.pid)
+
   (* On the way from one space to another the windows of both are on the screen. *)
   let has_arrived (window : window) =
     let is_shown = match Mac.spaces_of window.number, Mac.spaces_shown () with

@@ -18,6 +18,9 @@ type done_ = { said : string;  (** For the Keeper. *) doubt : Doubt.t option; ou
 val moment : float
 (** What an app wants between two events, in seconds. *)
 
+val longest_slide : float
+(** From one space to another. *)
+
 val not_told : int -> string
 (** Why an element with this number cannot be used: the Keeper has not read of it. *)
 

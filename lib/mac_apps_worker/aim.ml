@@ -11,7 +11,6 @@ let moment = 0.03
 let longest_way_to_the_front = 1.
 let most_requests = 3
 
-(* From one space to another. *)
 let longest_slide = 2.
 
 let longest_to_hear = 0.5

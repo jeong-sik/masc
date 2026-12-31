@@ -26,9 +26,9 @@ from pathlib import Path
 from typing import NamedTuple
 
 from stage import (
-    BLUE, GREEN, HERE, KEY_X, RED, Answer, Colour, Diary, Report, Row, Spot, Stage, Worker, build_apps, choose,
-    click, middle_of, place, pointer, press, put_pointer, put_up_cover, row_in, rows_in, runs, seconds_since_a_hand,
-    step, type_by_hand, wait_for, write,
+    ARROW_RIGHT, BLUE, CONTROL_AND_ARROW, GREEN, HERE, KEY_X, RED, Answer, Colour, Diary, Report, Row, Spot, Stage,
+    Worker, build_apps, choose, click, click_by_hand, middle_of, place, pointer, press, put_pointer, put_up_cover,
+    row_in, rows_in, runs, seconds_since_a_hand, step, type_by_hand, wait_for, write,
 )
 
 Scenario = Callable[[Stage], None]
@@ -79,6 +79,11 @@ def is_in_front_again(s: Stage) -> bool:
     return wait_for(s.cover.is_in_front, 5) or (s.put_away_alerts() and wait_for(s.cover.is_in_front, 5))
 
 
+def seconds_away(turns: list[Row]) -> list[float]:
+    times = [float(str(row["at"])) for row in turns]
+    return [round(back - gone, 2) for gone, back in zip(times[::2], times[1::2])]
+
+
 def given_back(scenario: Scenario) -> Scenario:
     """The app in front before is in front afterwards, and the pointer is where it was."""
 
@@ -88,8 +93,7 @@ def given_back(scenario: Scenario) -> Scenario:
         scenario(s)
         s.expect(is_in_front_again(s), "the app that was in front is there again", s.cover.rows())
         s.expect(wait_for(s.cover.shows, 3), "and so is its window", s.cover.rows("its space shows"))
-        moves = [float(str(row["at"])) for row in s.cover.rows("came to the front", "went to the back")]
-        s.fact("away for so many seconds", [round(back - gone, 2) for gone, back in zip(moves[::2], moves[1::2])])
+        s.fact("away for so many seconds", seconds_away(s.cover.rows("came to the front", "went to the back")))
         s.expect(not s.cover.rows("input"), "it gets no input", s.cover.rows("input"))
         s.expect(pointer() == before, "the pointer is back", (before, pointer()))
 
@@ -602,14 +606,46 @@ def somebody_is_in_the_other_window_of_the_app(s: Stage) -> None:
     look = s.look()
     save, name = look.number('button "Save"'), look.number('text field "Name"')
     sheet = look.number('button "Sheet…"')
+    s.went_well(s.run(click(look.number('button "Edge…"'))))
     second = s.run(click(look.number('button "Second…"')), step("waitForWindow"))
     detail = second.number('text field "Detail"')
+    bars = {str(row["name"]): Spot(float(str(row["x"])), float(str(row["y"]))) for row in s.target.rows("bar")}
+    pointed = pointer()
 
-    def they_type(when: str) -> None:
+    def while_they(*do: Callable[[], None]) -> None:
+        """The run has the keyboard in its window first, and takes it there again at the end."""
+        waits = [step("waitForTimeout", milliseconds=1000)] * 3 * (len(do) + 1)
+        steps = [click(save), *waits, click(save)]
+        call = s.worker.begin("mac_run", {"window": s.window, "steps": steps}, "ada")
+        for it in do:
+            time.sleep(2)
+            it()
+        s.went_well(s.worker.finish(call))
+
+    def go_to_another_app() -> None:
+        type_by_hand(ARROW_RIGHT)
+        put_up_cover(s.cover)
+
+    def come_back() -> None:
+        type_by_hand(ARROW_RIGHT)
+        subprocess.run(["open", s.app], check=True)
+
+    def on_top() -> str:
+        return s.worker.call("mac_windows", {"app": "Target"}).words.splitlines()[1]
+
+    def they_go_on(when: str) -> None:
         before = str(s.texts().get("Detail", ""))
+        s.expect(wait_for(lambda: '"Details"' in on_top(), 2), f"their window is on top {when}", on_top())
         type_by_hand(KEY_X)
-        s.expect(wait_for(lambda: s.texts().get("Detail") == f"{before}x", 2), f"their key comes to their window {when}",
-                 s.texts())
+        s.expect(wait_for(lambda: s.texts().get("Detail") == f"{before}x", 2), f"their key comes to it {when}", s.texts())
+        s.expect(s.cover.shows(), "in the space that they were in", s.cover.rows("its space shows"))
+
+    def they_have_left(what: str) -> None:
+        time.sleep(0.5)
+        before = s.texts().get("Detail")
+        type_by_hand(KEY_X)
+        time.sleep(0.5)
+        s.expect(s.texts().get("Detail") == before, f"they have left it {what}", s.texts())
 
     try:
         for where in ("behind theirs", "in another space"):
@@ -620,22 +656,45 @@ def somebody_is_in_the_other_window_of_the_app(s: Stage) -> None:
             subprocess.run(["open", s.app], check=True)
             s.expect(wait_for(lambda: not s.cover.is_in_front()), "they go to the app", s.cover.rows())
             time.sleep(1)
-            they_type(f"before, with the other one {where}")
+            s.cover.forget()
+            they_go_on(f"before, with the other one {where}")
             for front in (False, True):
                 run = f"a run {where}, with front {front}"
                 s.went_well(s.run(click(save), step("fill", element=name, text=run), front=front))
                 s.expect(s.texts().get("Name") == run, f"{run}: a field is filled in", s.texts())
-                they_type(f"after {run}")
-                s.expect(s.cover.shows(), "in the space that they were in", s.cover.rows("its space shows"))
+                they_go_on(f"after {run}")
             opened = s.run(click(sheet), step("waitForWindow"))
             s.went_well(opened)
-            they_type(f"after a run {where} that leaves a sheet open")
-            s.expect(s.cover.shows(), "in the space that they were in", s.cover.rows("its space shows"))
+            they_go_on(f"after a run {where} that leaves a sheet open")
             s.went_well(s.run(click(opened.number('button "Send"'))))
+            they_go_on(f"after a run {where} that closes the sheet")
+            click_by_hand(bars["Edge"])
+            they_have_left("for a third window")
+            while_they(lambda: click_by_hand(bars["Details"]))
+            they_go_on(f"after a run {where} while they went there")
+            while_they(go_to_another_app, come_back)
+            they_go_on(f"after a run {where} while they were in another app")
+            if where == "behind theirs":
+                while_they(lambda: click_by_hand(bars["Things"]))
+                s.expect('"Things"' in on_top(), "whoever goes to the window of the run stays there", on_top())
+                they_have_left("for that one")
+                click_by_hand(bars["Details"])
+                they_go_on("when they have come back")
+            s.fact("their space is away for so many seconds", seconds_away(s.cover.rows("its space shows")))
         pressed = s.target.names("pressed")
-        s.expect(pressed == ["Save", "Save", "Send"] * 2, "every press has arrived", pressed)
+        s.expect(pressed == ["Save", "Save", "Send", *["Save"] * 6, "Save", "Save", "Send", *["Save"] * 4],
+                 "every press has arrived", pressed)
+        s.cover.forget()
+        steps = [step("waitForTimeout", milliseconds=1000)] * 5
+        call = s.worker.begin("mac_run", {"window": s.window, "steps": steps}, "ada")
+        time.sleep(1.5)
+        type_by_hand(ARROW_RIGHT, held=CONTROL_AND_ARROW)
+        s.went_well(s.worker.finish(call))
+        moves = [row["now"] for row in s.cover.rows("its space shows")]
+        s.expect(moves == [False], "whoever goes to the window of the run stays there", moves)
     finally:
         put_up_cover(s.cover)
+        put_pointer(pointed)
 
 
 def keys_by_hand_go_to_the_app_in_front(s: Stage) -> None:

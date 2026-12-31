@@ -87,6 +87,7 @@ module Make () = struct
   let links : (string * string) list ref = ref []  (* paths, and where they lead *)
   let nothing_at : string list ref = ref []
   let put_away : int list ref = ref []  (* windows that are in no space *)
+  let without_colour : int list ref = ref []  (* on the screen for macOS, and for nobody else *)
   let spaces = ref (1, 2)  (* the one that shows, or comes, and the other one *)
   let in_the_other_space : int list ref = ref []
   let second_display : frame option ref = ref None  (* beside the first one, with a space of its own *)
@@ -201,6 +202,7 @@ module Make () = struct
 
   let close number =
     no_longer_listed number;
+    in_the_other_space := List.filter (fun other -> other <> number) !in_the_other_space;
     (snd (with_number number)).gone <- true;
     shown := List.filter (fun ((window : window), _) -> window.number <> number) !shown
 
@@ -212,7 +214,7 @@ module Make () = struct
 
   let show_again number =
     let ({ pid; _ } : window), it = with_number number in
-    add (itself pid) it;
+    if get it "AXRole" = Text "AXWindow" then add (itself pid) it;
     put_away := List.filter (fun other -> other <> number) !put_away;
     change number (fun window -> { window with on_screen = true })
 
@@ -250,7 +252,9 @@ module Make () = struct
   let displays () = { left = 0.; top = 0.; wide = !edge.x; high = !edge.y } :: Option.to_list !second_display
 
   let windows ~on_screen_only =
-    List.filter (fun (window : window) -> window.on_screen || not on_screen_only) (List.map fst !shown)
+    let is_told (window : window) =
+      window.on_screen || not on_screen_only || List.mem window.number !without_colour in
+    List.filter is_told (List.map fst !shown)
 
   let numbered number = List.find_opt (fun (window : window) -> window.number = number) (List.map fst !shown)
   let is_sliding () = !time < !slides_until

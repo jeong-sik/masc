@@ -136,6 +136,12 @@ and the space that shows stays. Less can be known of it:
   or the tool bar when the window fills the screen. So the worker takes one of each, and lays
   them over each other.
 
+Somebody can work in another window of the same app. An app has the keyboard in one window at
+a time, so what they type while the run goes on comes into the window of the run. When a sheet
+opens or closes, the window that it hangs from comes up over theirs, or macOS goes to its
+space. After such a step their window is on top again, in the space that they were in. When
+the run is over, the last window that they went to has the keyboard again.
+
 With `front` macOS goes to the space of the window. When the run is over, each display shows
 again what it did, and the window that somebody was in has the keyboard. Somebody who has
 gone on to another app by then, or to another window of theirs, stays there, and a step that

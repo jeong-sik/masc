@@ -6,14 +6,18 @@
  *   synchronously (`0` network requests).
  * - Lazy background fill runs with `AbortController` + `isEpochCurrent(startEpoch)`
  *   ONLY when the user enters a prefix (`@`, `#`, `!`), types a non-empty search
- *   query (120ms debounce), or clicks a live-entity scope chip.
+ *   query (40ms debounce), or clicks a live-entity scope chip (`0ms`).
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createOperationDescriptor, getFragment, getRequest, getSingularSelector } from 'relay-runtime'
 import WikiPageListFragment, { type WikiPageList_query$data } from '../__generated__/WikiPageList_query.graphql'
 import type { WikiTabIndexQuery } from '../__generated__/WikiTabIndexQuery.graphql'
-import type { CommandSearchMatch } from '../components/primitives/command-search'
+import {
+  createCommandSearcher,
+  type CommandSearcher,
+  type CommandSearchMatch,
+} from '../components/primitives/command-search'
 import {
   authSession,
   canAccessAdmin,
@@ -99,6 +103,8 @@ export interface PaletteSectionGroup {
   readonly id: PaletteSectionId
   readonly label: string
   readonly matches: readonly CommandSearchMatch<PaletteCommand>[]
+  /** Total available items in this section before display capping (when truncated). */
+  readonly totalCount?: number
 }
 
 export type LiveEntityBucket =
@@ -160,7 +166,190 @@ interface BoardFeedCache {
 }
 
 const BOARD_FEED_CACHE_KEY = 'shell:notifications:board'
-const UNPREFIXED_FILL_DEBOUNCE_MS = 120
+export const UNPREFIXED_FILL_DEBOUNCE_MS = 40
+const HANGUL_RE = /[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7AF]/
+
+export interface PreIndexedPaletteCommand {
+  readonly item: PaletteCommand
+  readonly titleLower: string
+  readonly subLower: string
+  readonly categoryLower: string
+  readonly keywordsLower: string
+  readonly haystackLower: string
+}
+
+export interface PaletteSearchResult {
+  readonly matches: readonly CommandSearchMatch<PaletteCommand>[]
+  readonly totalMatched: number
+}
+
+export interface PaletteSearchIndex {
+  readonly size: number
+  search(query: string, limit?: number): PaletteSearchResult
+}
+
+function findPreLoweredRanges(
+  textLower: string,
+  tokens: readonly string[],
+): [number, number][] {
+  const ranges: [number, number][] = []
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = tokens[i]!
+    if (!tok) continue
+    const idx = textLower.indexOf(tok)
+    if (idx !== -1) {
+      ranges.push([idx, idx + tok.length])
+    }
+  }
+  if (ranges.length > 1) {
+    ranges.sort((a, b) => a[0] - b[0])
+  }
+  return ranges
+}
+
+function isWordBoundaryMatch(textLower: string, token: string): boolean {
+  const idx = textLower.indexOf(token)
+  if (idx <= 0) return idx === 0
+  const prev = textLower.charCodeAt(idx - 1)
+  return prev === 32 || prev === 45 || prev === 95 || prev === 47 || prev === 46 || prev === 183
+}
+
+/**
+ * Pure: pre-normalize lowercase search fields ONCE per catalog snapshot so every
+ * keystroke avoids `.toLowerCase()` allocations and haystack string concatenation.
+ * Falls back lazily to `@leeoniya/ufuzzy` ONLY for Latin fuzzy queries that do not
+ * fill `limit` via exact/substring tokens.
+ */
+export function createPaletteSearchIndex(
+  items: readonly PaletteCommand[],
+): PaletteSearchIndex {
+  const entries: PreIndexedPaletteCommand[] = new Array(items.length)
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!
+    const titleLower = item.label.toLowerCase()
+    const subLower = item.subtitle ? item.subtitle.toLowerCase() : ''
+    const categoryLower = item.category ? item.category.toLowerCase() : ''
+    const keywordsLower = item.keywords && item.keywords.length > 0
+      ? item.keywords.join(' ').toLowerCase()
+      : ''
+    let haystackLower = titleLower
+    if (categoryLower) haystackLower += ` ${categoryLower}`
+    if (subLower) haystackLower += ` ${subLower}`
+    if (keywordsLower) haystackLower += ` ${keywordsLower}`
+    entries[i] = {
+      item,
+      titleLower,
+      subLower,
+      categoryLower,
+      keywordsLower,
+      haystackLower,
+    }
+  }
+
+  let lazyFuzzy: CommandSearcher<PaletteCommand> | null = null
+  const getFuzzy = () => {
+    if (lazyFuzzy === null) {
+      lazyFuzzy = createCommandSearcher(items)
+    }
+    return lazyFuzzy
+  }
+
+  return {
+    size: entries.length,
+    search(query: string, limit = 40): PaletteSearchResult {
+      const trimmed = query.trim()
+      if (trimmed === '') {
+        const sliceLen = Math.min(items.length, limit)
+        const matches: CommandSearchMatch<PaletteCommand>[] = new Array(sliceLen)
+        for (let i = 0; i < sliceLen; i += 1) {
+          matches[i] = { item: items[i]!, labelRanges: [], score: i }
+        }
+        return { matches, totalMatched: items.length }
+      }
+
+      const queryLower = trimmed.toLowerCase()
+      const tokens = queryLower.split(/\s+/).filter(Boolean)
+      const firstToken = tokens[0]!
+      const multiToken = tokens.length > 1
+
+      const scored: { readonly entry: PreIndexedPaletteCommand; readonly rank: number; readonly index: number }[] = []
+      for (let i = 0; i < entries.length; i += 1) {
+        const entry = entries[i]!
+        const hay = entry.haystackLower
+        if (!hay.includes(firstToken)) continue
+        if (multiToken) {
+          let allMatch = true
+          for (let t = 1; t < tokens.length; t += 1) {
+            if (!hay.includes(tokens[t]!)) {
+              allMatch = false
+              break
+            }
+          }
+          if (!allMatch) continue
+        }
+
+        let rank: number
+        if (entry.titleLower === queryLower) {
+          rank = 0
+        } else if (entry.titleLower.startsWith(queryLower)) {
+          rank = 1
+        } else if (isWordBoundaryMatch(entry.titleLower, firstToken)) {
+          rank = 2
+        } else if (entry.titleLower.includes(firstToken)) {
+          rank = 3
+        } else if (entry.keywordsLower.includes(firstToken) || entry.categoryLower.includes(firstToken)) {
+          rank = 4
+        } else {
+          rank = 5
+        }
+        scored.push({ entry, rank, index: i })
+      }
+
+      if (scored.length > 1) {
+        scored.sort((a, b) => {
+          if (a.rank !== b.rank) return a.rank - b.rank
+          const lenDiff = a.entry.titleLower.length - b.entry.titleLower.length
+          if (lenDiff !== 0) return lenDiff
+          return a.index - b.index
+        })
+      }
+
+      const out: CommandSearchMatch<PaletteCommand>[] = []
+      const take = Math.min(scored.length, limit)
+      for (let i = 0; i < take; i += 1) {
+        const hit = scored[i]!
+        out.push({
+          item: hit.entry.item,
+          labelRanges: findPreLoweredRanges(hit.entry.titleLower, tokens),
+          score: i,
+        })
+      }
+      let totalMatched = scored.length
+
+      // Lazy uFuzzy fallback for non-Hangul fuzzy / acronym / typo queries.
+      if (!HANGUL_RE.test(trimmed) && out.length < limit) {
+        const fuzzyHits = getFuzzy().search(trimmed, limit)
+        if (fuzzyHits.length > 0) {
+          const seen = new Set(out.map((m) => m.item.id))
+          for (const hit of fuzzyHits) {
+            if (seen.has(hit.item.id)) continue
+            seen.add(hit.item.id)
+            totalMatched += 1
+            if (out.length < limit) {
+              out.push({
+                item: hit.item,
+                labelRanges: hit.labelRanges,
+                score: out.length,
+              })
+            }
+          }
+        }
+      }
+
+      return { matches: out, totalMatched }
+    },
+  }
+}
 
 export const PALETTE_SCOPE_CHIPS: readonly PaletteScopeChip[] = [
   { scope: 'all', label: { ko: '전체', en: 'All' } },
@@ -277,6 +466,7 @@ export function groupPaletteMatches(
   opts: {
     readonly recentMatches?: readonly CommandSearchMatch<PaletteCommand>[]
     readonly orderByBestScore?: boolean
+    readonly sectionTotals?: Readonly<Partial<Record<PaletteSectionId, number>>>
   } = {},
 ): readonly PaletteSectionGroup[] {
   const sections: PaletteSectionGroup[] = []
@@ -302,6 +492,7 @@ export function groupPaletteMatches(
     id,
     label: paletteSectionLabel(id),
     matches: items,
+    totalCount: opts.sectionTotals?.[id],
     bestScore: items[0]?.score ?? Number.MAX_SAFE_INTEGER,
     order: canonicalIndex.get(id) ?? Number.MAX_SAFE_INTEGER,
   }))
@@ -312,7 +503,12 @@ export function groupPaletteMatches(
   })
 
   for (const group of populated) {
-    sections.push({ id: group.id, label: group.label, matches: group.matches })
+    sections.push({
+      id: group.id,
+      label: group.label,
+      matches: group.matches,
+      ...(group.totalCount !== undefined ? { totalCount: group.totalCount } : {}),
+    })
   }
   return sections
 }
@@ -372,24 +568,16 @@ export interface LiveEntityCommandSet {
   readonly primary: readonly PaletteCommand[]
 }
 
-/**
- * Pure: convert a warm live entity snapshot into RBAC-gated `PaletteCommand` items.
- * Performs zero network calls.
- */
-export function buildLiveEntityCommands(
-  session: AuthSession,
-  snapshot: LiveEntitySnapshot,
-): LiveEntityCommandSet {
-  if (!canAccessMemberWorkspace(session)) {
-    return { all: [], primary: [] }
-  }
+const EMPTY_ENTITY_COMMAND_SET: LiveEntityCommandSet = { all: [], primary: [] }
 
+function buildKeeperEntityCommands(
+  session: AuthSession,
+  keepers: readonly KeeperRosterItem[],
+): LiveEntityCommandSet {
+  if (keepers.length === 0) return EMPTY_ENTITY_COMMAND_SET
   const all: PaletteCommand[] = []
   const primary: PaletteCommand[] = []
-  const memberLocked = isRouteLockedForSession('member', session)
-
-  // 1. Keepers + instant actions
-  for (const k of snapshot.keepers) {
+  for (const k of keepers) {
     const canChat = canAccessKeeperChat(k.ownership, session)
     const canPrivate = canAccessKeeperPrivateContent(k.ownership, session)
     const canLifecycle = canAdminOperatorKeeper(k.ownership, session)
@@ -471,11 +659,19 @@ export function buildLiveEntityCommands(
       }
     }
   }
+  return { all, primary }
+}
 
-  // 2. Goals (`!`)
-  for (const g of snapshot.goals) {
+function buildGoalEntityCommands(
+  goals: readonly Pick<GoalItem, 'id' | 'title' | 'phase'>[],
+  memberLocked: boolean,
+): readonly PaletteCommand[] {
+  if (goals.length === 0) return []
+  const out: PaletteCommand[] = new Array(goals.length)
+  for (let i = 0; i < goals.length; i += 1) {
+    const g = goals[i]!
     const dest = entityPath(ROUTE.workGoals, g.id)
-    const cmd: PaletteCommand = {
+    out[i] = {
       id: `goal:${g.id}`,
       label: g.title || g.id,
       category: 'Goal',
@@ -486,16 +682,22 @@ export function buildLiveEntityCommands(
       locked: memberLocked,
       run: () => navigate(dest),
     }
-    all.push(cmd)
-    primary.push(cmd)
   }
+  return out
+}
 
-  // 3. Tasks (`#`)
-  for (const t of snapshot.tasks) {
+function buildTaskEntityCommands(
+  tasks: readonly TaskItem[],
+  memberLocked: boolean,
+): readonly PaletteCommand[] {
+  if (tasks.length === 0) return []
+  const out: PaletteCommand[] = new Array(tasks.length)
+  for (let i = 0; i < tasks.length; i += 1) {
+    const t = tasks[i]!
     const dest = entityPath(ROUTE.workTasks, t.id)
     const subtitleParts = [t.id, t.status]
     if (t.assignee) subtitleParts.push(`@${t.assignee}`)
-    const cmd: PaletteCommand = {
+    out[i] = {
       id: `task:${t.id}`,
       label: t.title || t.id,
       category: 'Task',
@@ -510,14 +712,20 @@ export function buildLiveEntityCommands(
       locked: memberLocked,
       run: () => navigate(dest),
     }
-    all.push(cmd)
-    primary.push(cmd)
   }
+  return out
+}
 
-  // 4. Board / Wiki / Artifacts
-  for (const p of snapshot.boardPosts) {
+function buildBoardEntityCommands(
+  posts: readonly BoardFeedPost[],
+  memberLocked: boolean,
+): readonly PaletteCommand[] {
+  if (posts.length === 0) return []
+  const out: PaletteCommand[] = new Array(posts.length)
+  for (let i = 0; i < posts.length; i += 1) {
+    const p = posts[i]!
     const dest = entityPath(ROUTE.knowledgeBoard, p.postId)
-    const cmd: PaletteCommand = {
+    out[i] = {
       id: `board:${p.postId}`,
       label: p.title || p.postId,
       category: 'Board',
@@ -528,13 +736,20 @@ export function buildLiveEntityCommands(
       locked: memberLocked,
       run: () => navigate(dest),
     }
-    all.push(cmd)
-    primary.push(cmd)
   }
+  return out
+}
 
-  for (const w of snapshot.wikiPages) {
+function buildWikiEntityCommands(
+  pages: readonly WikiPageListNode[],
+  memberLocked: boolean,
+): readonly PaletteCommand[] {
+  if (pages.length === 0) return []
+  const out: PaletteCommand[] = new Array(pages.length)
+  for (let i = 0; i < pages.length; i += 1) {
+    const w = pages[i]!
     const dest = entityPath(ROUTE.knowledgeWiki, w.slug)
-    const cmd: PaletteCommand = {
+    out[i] = {
       id: `wiki:${w.slug}`,
       label: w.title || w.slug,
       category: 'Wiki',
@@ -545,13 +760,20 @@ export function buildLiveEntityCommands(
       locked: memberLocked,
       run: () => navigate(dest),
     }
-    all.push(cmd)
-    primary.push(cmd)
   }
+  return out
+}
 
-  for (const a of snapshot.artifacts) {
+function buildArtifactEntityCommands(
+  artifacts: readonly PublishedArtifactItem[],
+  memberLocked: boolean,
+): readonly PaletteCommand[] {
+  if (artifacts.length === 0) return []
+  const out: PaletteCommand[] = new Array(artifacts.length)
+  for (let i = 0; i < artifacts.length; i += 1) {
+    const a = artifacts[i]!
     const dest = entityPath(ROUTE.knowledgeArtifacts, a.id)
-    const cmd: PaletteCommand = {
+    out[i] = {
       id: `artifact:${a.id}`,
       label: a.title || a.id,
       category: 'Artifact',
@@ -562,83 +784,110 @@ export function buildLiveEntityCommands(
       locked: memberLocked,
       run: () => navigate(dest),
     }
-    all.push(cmd)
-    primary.push(cmd)
+  }
+  return out
+}
+
+function buildSandboxEntityCommands(
+  fleet: SandboxFleet | null,
+): readonly PaletteCommand[] {
+  if (!fleet) return []
+  const out: PaletteCommand[] = []
+  const seenIds = new Set<string>()
+  const addSandbox = (cmd: PaletteCommand) => {
+    if (seenIds.has(cmd.id)) return
+    seenIds.add(cmd.id)
+    out.push(cmd)
   }
 
-  // 5. Sandboxes (Admin-only)
-  if (canAccessAdmin(session) && snapshot.sandboxFleet) {
-    const fleet = snapshot.sandboxFleet
-    const seenIds = new Set<string>()
-    const addSandbox = (cmd: PaletteCommand) => {
-      if (seenIds.has(cmd.id)) return
-      seenIds.add(cmd.id)
-      all.push(cmd)
-      primary.push(cmd)
-    }
-
-    for (let i = 0; i < fleet.guests.length; i += 1) {
-      const g = fleet.guests[i]!
-      const key = g.guestName ?? g.keeper ?? `guest-${i}`
-      const dest = g.keeper ? keeperPath(g.keeper, 'work-sandbox') : ROUTE.infraSandboxes
-      addSandbox({
-        id: `sandbox:guest:${key}`,
-        label: g.keeper && g.guestName && g.guestName !== g.keeper
-          ? `${g.keeper} (${g.guestName})`
-          : (g.keeper ?? g.guestName ?? 'microVM'),
-        category: '샌드박스',
-        group: 'Sandbox',
-        subtitle: `${codeReadText(g.backend)} · ${codeReadText(g.presence)}`,
-        keywords: [
-          'sandbox', '샌드박스', 'microvm',
-          ...(g.keeper ? [g.keeper] : []),
-          ...(g.guestName ? [g.guestName] : []),
-        ],
-        destination: dest,
-        locked: false,
-        run: () => navigate(dest),
-      })
-    }
-
-    for (let i = 0; i < fleet.pools.length; i += 1) {
-      const pool = fleet.pools[i]!
-      const name = pool.name ?? pool.host ?? `ssh-pool-${i}`
-      const reach = pool.reachability ? ` · ${codeReadText(pool.reachability.status)}` : ''
-      addSandbox({
-        id: `sandbox:pool:${name}`,
-        label: name,
-        category: '샌드박스',
-        group: 'Sandbox',
-        subtitle: `${pool.host ?? 'SSH'}${reach}`,
-        keywords: [
-          'sandbox', '샌드박스', 'ssh', 'pool', name,
-          ...(pool.host ? [pool.host] : []),
-          ...(pool.keepers ?? []),
-        ],
-        destination: ROUTE.infraSandboxes,
-        locked: false,
-        run: () => navigate(ROUTE.infraSandboxes),
-      })
-    }
-
-    for (const d of fleet.docker) {
-      if (!d.keeper) continue
-      const dest = keeperPath(d.keeper, 'work-sandbox')
-      addSandbox({
-        id: `sandbox:docker:${d.keeper}`,
-        label: `${d.keeper} (Docker)`,
-        category: '샌드박스',
-        group: 'Sandbox',
-        subtitle: `Docker · ${codeReadText(d.network)}`,
-        keywords: ['sandbox', '샌드박스', 'docker', d.keeper],
-        destination: dest,
-        locked: false,
-        run: () => navigate(dest),
-      })
-    }
+  for (let i = 0; i < fleet.guests.length; i += 1) {
+    const g = fleet.guests[i]!
+    const key = g.guestName ?? g.keeper ?? `guest-${i}`
+    const dest = g.keeper ? keeperPath(g.keeper, 'work-sandbox') : ROUTE.infraSandboxes
+    addSandbox({
+      id: `sandbox:guest:${key}`,
+      label: g.keeper && g.guestName && g.guestName !== g.keeper
+        ? `${g.keeper} (${g.guestName})`
+        : (g.keeper ?? g.guestName ?? 'microVM'),
+      category: '샌드박스',
+      group: 'Sandbox',
+      subtitle: `${codeReadText(g.backend)} · ${codeReadText(g.presence)}`,
+      keywords: [
+        'sandbox', '샌드박스', 'microvm',
+        ...(g.keeper ? [g.keeper] : []),
+        ...(g.guestName ? [g.guestName] : []),
+      ],
+      destination: dest,
+      locked: false,
+      run: () => navigate(dest),
+    })
   }
 
-  return { all, primary }
+  for (let i = 0; i < fleet.pools.length; i += 1) {
+    const pool = fleet.pools[i]!
+    const name = pool.name ?? pool.host ?? `ssh-pool-${i}`
+    const reach = pool.reachability ? ` · ${codeReadText(pool.reachability.status)}` : ''
+    addSandbox({
+      id: `sandbox:pool:${name}`,
+      label: name,
+      category: '샌드박스',
+      group: 'Sandbox',
+      subtitle: `${pool.host ?? 'SSH'}${reach}`,
+      keywords: [
+        'sandbox', '샌드박스', 'ssh', 'pool', name,
+        ...(pool.host ? [pool.host] : []),
+        ...(pool.keepers ?? []),
+      ],
+      destination: ROUTE.infraSandboxes,
+      locked: false,
+      run: () => navigate(ROUTE.infraSandboxes),
+    })
+  }
+
+  for (const d of fleet.docker) {
+    if (!d.keeper) continue
+    const dest = keeperPath(d.keeper, 'work-sandbox')
+    addSandbox({
+      id: `sandbox:docker:${d.keeper}`,
+      label: `${d.keeper} (Docker)`,
+      category: '샌드박스',
+      group: 'Sandbox',
+      subtitle: `Docker · ${codeReadText(d.network)}`,
+      keywords: ['sandbox', '샌드박스', 'docker', d.keeper],
+      destination: dest,
+      locked: false,
+      run: () => navigate(dest),
+    })
+  }
+
+  return out
+}
+
+/**
+ * Pure: convert a warm live entity snapshot into RBAC-gated `PaletteCommand` items.
+ * Performs zero network calls.
+ */
+export function buildLiveEntityCommands(
+  session: AuthSession,
+  snapshot: LiveEntitySnapshot,
+): LiveEntityCommandSet {
+  if (!canAccessMemberWorkspace(session)) {
+    return EMPTY_ENTITY_COMMAND_SET
+  }
+
+  const memberLocked = isRouteLockedForSession('member', session)
+  const keepers = buildKeeperEntityCommands(session, snapshot.keepers)
+  const goals = buildGoalEntityCommands(snapshot.goals, memberLocked)
+  const tasks = buildTaskEntityCommands(snapshot.tasks, memberLocked)
+  const board = buildBoardEntityCommands(snapshot.boardPosts, memberLocked)
+  const wiki = buildWikiEntityCommands(snapshot.wikiPages, memberLocked)
+  const artifacts = buildArtifactEntityCommands(snapshot.artifacts, memberLocked)
+  const sandboxes = canAccessAdmin(session) ? buildSandboxEntityCommands(snapshot.sandboxFleet) : []
+
+  return {
+    all: [...keepers.all, ...goals, ...tasks, ...board, ...wiki, ...artifacts, ...sandboxes],
+    primary: [...keepers.primary, ...goals, ...tasks, ...board, ...wiki, ...artifacts, ...sandboxes],
+  }
 }
 
 /** Synchronous, zero-fetch lookup of already-warm Wiki pages in the Relay store. */
@@ -735,20 +984,44 @@ export function useLivePaletteEntities(opts: {
     [open, isMember, epoch, wikiRev],
   )
 
-  const snapshot = useMemo<LiveEntitySnapshot>(() => {
-    const sandboxData = isAdmin && sandboxObs.kind === 'value' && !('observation' in sandboxObs.data)
-      ? sandboxObs.data
-      : null
-    return {
-      keepers: isMember && rosterObs.kind === 'value' ? rosterObs.data.rows : [],
-      tasks: isMember && execObs.kind === 'value' ? execObs.data.tasks : [],
-      goals: isMember && planObs.kind === 'value' ? planObs.data.goals : [],
-      boardPosts: isMember && boardObs.kind === 'value' ? boardObs.data.posts : [],
-      artifacts: isMember && artifactsObs.kind === 'value' ? artifactsObs.data.artifacts : [],
-      wikiPages,
-      sandboxFleet: sandboxData,
-    }
-  }, [isMember, isAdmin, rosterObs, execObs, planObs, boardObs, artifactsObs, sandboxObs, wikiPages])
+  const memberLocked = isRouteLockedForSession('member', session)
+  const keepersRaw = open && isMember && rosterObs.kind === 'value' ? rosterObs.data.rows : null
+  const tasksRaw = open && isMember && execObs.kind === 'value' ? execObs.data.tasks : null
+  const goalsRaw = open && isMember && planObs.kind === 'value' ? planObs.data.goals : null
+  const boardRaw = open && isMember && boardObs.kind === 'value' ? boardObs.data.posts : null
+  const artifactsRaw = open && isMember && artifactsObs.kind === 'value' ? artifactsObs.data.artifacts : null
+  const sandboxRaw = open && isAdmin && sandboxObs.kind === 'value' && !('observation' in sandboxObs.data)
+    ? sandboxObs.data
+    : null
+
+  const keeperCmds = useMemo(
+    () => (keepersRaw ? buildKeeperEntityCommands(session, keepersRaw) : EMPTY_ENTITY_COMMAND_SET),
+    [session, keepersRaw],
+  )
+  const goalCmds = useMemo(
+    () => (goalsRaw ? buildGoalEntityCommands(goalsRaw, memberLocked) : []),
+    [goalsRaw, memberLocked],
+  )
+  const taskCmds = useMemo(
+    () => (tasksRaw ? buildTaskEntityCommands(tasksRaw, memberLocked) : []),
+    [tasksRaw, memberLocked],
+  )
+  const boardCmds = useMemo(
+    () => (boardRaw ? buildBoardEntityCommands(boardRaw, memberLocked) : []),
+    [boardRaw, memberLocked],
+  )
+  const wikiCmds = useMemo(
+    () => (open && isMember ? buildWikiEntityCommands(wikiPages, memberLocked) : []),
+    [open, isMember, wikiPages, memberLocked],
+  )
+  const artifactCmds = useMemo(
+    () => (artifactsRaw ? buildArtifactEntityCommands(artifactsRaw, memberLocked) : []),
+    [artifactsRaw, memberLocked],
+  )
+  const sandboxCmds = useMemo(
+    () => (sandboxRaw ? buildSandboxEntityCommands(sandboxRaw) : []),
+    [sandboxRaw],
+  )
 
   const allFailures = useMemo<readonly LiveEntityFailure[]>(() => {
     if (!open || !isMember) return []
@@ -799,10 +1072,29 @@ export function useLivePaletteEntities(opts: {
     [allFailures, effectiveScope],
   )
 
-  const entities = useMemo(
-    () => buildLiveEntityCommands(session, snapshot),
-    [session, snapshot],
-  )
+  const entities = useMemo<LiveEntityCommandSet>(() => {
+    if (!open || !isMember) return EMPTY_ENTITY_COMMAND_SET
+    return {
+      all: [
+        ...keeperCmds.all,
+        ...goalCmds,
+        ...taskCmds,
+        ...boardCmds,
+        ...wikiCmds,
+        ...artifactCmds,
+        ...sandboxCmds,
+      ],
+      primary: [
+        ...keeperCmds.primary,
+        ...goalCmds,
+        ...taskCmds,
+        ...boardCmds,
+        ...wikiCmds,
+        ...artifactCmds,
+        ...sandboxCmds,
+      ],
+    }
+  }, [open, isMember, keeperCmds, goalCmds, taskCmds, boardCmds, wikiCmds, artifactCmds, sandboxCmds])
 
   const runBuckets = (
     buckets: readonly ('keepers' | 'work' | 'board' | 'artifacts' | 'wiki' | 'sandboxes')[],
@@ -870,15 +1162,22 @@ export function useLivePaletteEntities(opts: {
         })
     }
 
+    const isWarm = (key: string): boolean => {
+      const obs = resourceCache.peek(key)
+      return obs?.kind === 'value' && !obs.stale
+    }
+
     for (const bucket of buckets) {
       switch (bucket) {
         case 'keepers':
+          if (reason !== 'manual' && isWarm(keeperRosterSources.listing)) break
           launch('keepers', ['keepers'], async () => {
             await loadKeeperRoster(reason)
             return resourceCache.peek<KeeperListing>(keeperRosterSources.listing)?.kind === 'value'
           })
           break
         case 'work':
+          if (reason !== 'manual' && isWarm(executionKey) && isWarm(planningKey)) break
           launch('work', ['tasks', 'goals'], async () => {
             await loadTaskSources(reason)
             return resourceCache.peek<ExecutionTasks>(executionKey)?.kind === 'value'
@@ -886,12 +1185,14 @@ export function useLivePaletteEntities(opts: {
           })
           break
         case 'board':
+          if (reason !== 'manual' && isWarm(BOARD_FEED_CACHE_KEY)) break
           launch('knowledge:board', ['board'], async () => {
             const res = await readBoardFeed(reason)
             return res !== null && resourceCache.peek<BoardFeedCache>(BOARD_FEED_CACHE_KEY)?.kind === 'value'
           })
           break
         case 'artifacts':
+          if (reason !== 'manual' && isWarm(PUBLISHED_ARTIFACTS_LIST_KEY)) break
           launch('knowledge:artifacts', ['artifacts'], async () => {
             const res = await readPublishedArtifactsList(reason)
             return res.kind === 'value'
@@ -919,6 +1220,7 @@ export function useLivePaletteEntities(opts: {
           break
         case 'sandboxes':
           if (!isAdmin) break
+          if (reason !== 'manual' && isWarm(SANDBOXES_KEY)) break
           launch('sandboxes', ['sandboxes'], async () => {
             await loadSandboxFleet(reason)
             const obs = resourceCache.peek<SandboxFleetRead>(SANDBOXES_KEY)

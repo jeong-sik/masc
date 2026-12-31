@@ -19,9 +19,10 @@ import { GUIDE, guide } from './guide.ts'
 import { nativeOf, type Phone, SWIFT } from './native.ts'
 import { pageCss } from './page.ts'
 import { handed, picturesOf, SVG } from './pictures.ts'
-import { inPixels, remIn } from './pixels.ts'
+import { inPixels } from './pixels.ts'
 import { scopedCss } from './scope.ts'
 import { SHEET, sheetFile } from './sheet.ts'
+import { remIn } from './standing.ts'
 import { type Kit, pageIn, startsOf } from './starts.ts'
 import { FOUNDATION_CSS, foundationCss, GROUND_CSS, groundCss } from './styles.ts'
 import { TAILWIND, tailwind } from './tailwind.ts'
@@ -95,7 +96,7 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
     add('fonts.css', `${worn.rules('').join('\n')}\n`, 'web', 'react')
   }
 
-  const { components, lost: undone } = componentsOf(parts, release.sheet, { design: name, lang }), rem = remIn([...components.values()].map(one => one.css).join('\n')), react = reactFiles(components, design, pictures, rem)
+  const { components, lost: undone } = componentsOf(parts, release.sheet, { design: name, lang }), rem = remIn(components), react = reactFiles(components, design, pictures, rem)
   // What is left out of them is told for their components.
   for (const part of parts) add(`parts/${part.name}.html`, stillText(part.html, partOf, asksIn(components)).text)
   for (const component of components.values()) {

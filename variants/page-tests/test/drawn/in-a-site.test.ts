@@ -30,12 +30,23 @@ const STYLES = [
   ':root:not(.y) .x { order: 1 } body:has(.list) h1 { order: 2 } [lang] li { order: 3 } :lang(ko) b { order: 4 } :scope .y { order: 5 }',
   // Of two that find the same, the one that says more of it wins, wherever it stands.
   ':root h1 { order: 1 } body h1 { order: 2 } h1 { order: 3 } html body p { order: 4 } body p { order: 5 } p { order: 6 } :where(body) b { order: 7 } b { order: 8 }',
+  // What is said of body wins over what is said of html, wherever it stands and however heavy that is.
+  'body { order: 1 } html { order: 2 }', 'body { order: 1 } html.day:root { order: 2 !important }', '* { order: 1 } :root { order: 2 }', 'html { order: 1 } body { order: inherit }', ':root { order: 1 } html { order: 2 }', '.night { order: 1 } html.day { order: 2 } .day { order: 3 }',
+  // What stands in body is not body, though both can be anything.
+  'body > * { order: 1 } .night > p { order: 2 }', 'body * { order: 1 } .night * b { order: 2 }', '.night > * { order: 1 }', '.night * { order: 1 } body > :not(h1) { order: 2 }', 'html > * > * { order: 1 } html * * b { order: 2 }', '* > :first-child { order: 1 } :not(:last-child) { order: 2 }',
   '@media (min-width: 1px) { body { order: 1 } @supports (order: 1) { h1 { order: 2 } } } @media (max-width: 1px) { p { order: 3 } }',
   '.list { order: 1; h1 { order: 2 } .night & { order: 3 } & > p { order: 4 } @media (min-width: 1px) { li { order: 5 } } }',
   '@keyframes rise { from { order: 1 } } h1 { animation: rise 1s paused both }',
   // A browser drops the first two of these.
   '> h1 { order: 1 } .x, > li { order: 2 } .y { order: 3 } /* and } */ li { order: 4 }',
 ]
+/** What is said of the size of words. In a site they stand in others than in a drawing. */
+const SIZES = [
+  'h1 { font-size: 1.5em }', 'html { font-size: 100% }', 'html { font-size: 62.5% } body { font-size: 1.6em } h1 { font-size: 2.4rem } b { font-size: 50% }', 'body { font-size: 90% } .day { font-size: 1.5rem } li { font-size: 1.5em }',
+  'html { font: 500 1.1em/1.4 serif } .night { font: 120%/150% serif }', ':root { font-size: calc(1em + 2px) } body { font-size: inherit }', '* { font-size: 15px } body { font-size: 2em }', 'html, body { font-size: 1.25em }',
+]
+/** A name that nobody wears yet can come there later, as that of a theme does, and here `dark` comes to that one. */
+const LATER = [['body.dark { order: 1 } body.dark h1 { order: 2 } body.dark > * > b { order: 3 }', { dark: 'body' }], ['html.dark { order: 1 } :root.dark .y { order: 2 } .dark body > p { order: 3 }', { dark: 'html' }]] as const
 /** What a site says of every element, and of what has the names of the design. */
 const OWN = '*, ::before, ::after { order: 100 } h1, main h1, main article h1 { order: 101 } p { order: 102 } body, html { order: 103 }'
 
@@ -43,28 +54,45 @@ test('the page of a design wears in a site what it was drawn in, and nothing of 
   const eyes = await startBrowser(browser!), page = await eyes.open()
   t.after(() => eyes.close())
   type Shown = { readonly page: readonly string[]; readonly held: readonly string[]; readonly around: readonly string[] }
-  const shown = (css: string, stands?: string): Promise<Shown> => page.run((css: string, held: string, stands: string) => {
+  const shown = (css: string, { stands = '', property = 'order', dark = '' } = {}): Promise<Shown> => page.run((css: string, held: string, stands: string, property: string, dark: string) => {
     const root = document.documentElement, { body } = document, isDrawn = stands === ''
     root.lang = isDrawn ? 'ko' : 'de'
     root.className = isDrawn ? 'day' : ''
     body.className = isDrawn ? 'night' : ''
     document.head.innerHTML = `<style>${css}</style>`
-    body.innerHTML = isDrawn ? held : `<main><article><h1>A site</h1><p class="x">Its words</p></article><div id="root">${stands}</div><p class="y">More</p></main>`
-    const of = (all: readonly Element[]) => all.flatMap(e => ['', '::before', '::after'].map(which => getComputedStyle(e, which).order)), box = document.querySelector('#root > *') ?? body
-    return { page: of(isDrawn ? [root, body] : [box]), held: of([...box.querySelectorAll('*')]), around: of([root, body, ...document.querySelectorAll('main, article, article *, #root, #root + p')]) }
-  }, css, HELD, stands ?? '')
+    body.innerHTML = isDrawn ? held : `<main><article><h1>A site</h1><p class="x">Its words</p></article><div id="root"><i></i>${stands}<i></i></div><p class="y">More</p></main>`
+    const of = (all: readonly Element[]) => all.flatMap(e => ['', '::before', '::after'].map(which => getComputedStyle(e, which).getPropertyValue(property))), box = document.querySelector('#root > div') ?? body
+    if (dark) (isDrawn && dark === 'html' ? root : box).classList.add('dark')
+    return { page: of(isDrawn ? [root, body] : [box]), held: of([...box.querySelectorAll('*')]), around: of([root, body, ...document.querySelectorAll('main, article, article *, #root, #root > i, #root + p')]) }
+  }, css, HELD, stands, property, dark)
+  /** Of the two it wears what body says, and what html says where body says nothing. */
+  const worn = ({ page, held }: Shown) => ({ page: page.slice(3).map((of, i) => (of === '0' ? page[i] : of)), held })
 
   const plain = await shown('')
   for (const css of STYLES) {
-    const drawn = await shown(css), { stands, css: sheet } = inSite(css), bare = await shown(OWN, stands)
+    const drawn = await shown(css), { stands, css: sheet } = inSite(css), { around } = await shown(OWN, { stands })
     assert.notDeepEqual([drawn.page, drawn.held], [plain.page, plain.held], css)
-    // Of the two it wears what body says, and what html says where body says nothing.
-    const both = drawn.page.slice(3).map((of, i) => (of === '0' ? drawn.page[i] : of))
-    for (const all of [`${sheet}${OWN}`, `${OWN}${sheet}`]) assert.deepEqual(await shown(all, stands), { page: both, held: drawn.held, around: bare.around }, `${css}\n\nin a site comes from\n\n${sheet}`)
+    for (const all of [`${sheet}${OWN}`, `${OWN}${sheet}`]) assert.deepEqual(await shown(all, { stands }), { ...worn(drawn), around }, `${css}\n\nin a site comes from\n\n${sheet}`)
+  }
+  for (const [css, asked] of [...SIZES.map(css => [css, { property: 'font-size' }] as const), ...LATER]) {
+    const { stands, css: sheet } = inSite(css), { page, held } = await shown(`:root { font-size: 20px } body { font: 18px serif }${sheet}`, { ...asked, stands })
+    assert.deepEqual({ page, held }, worn(await shown(css, asked)), `${css}\n\nin a site comes from\n\n${sheet}`)
   }
   // Whoever builds the site can still say how one thing there looks.
   const { stands, css } = inSite('h1 { order: 1 }'), mine = '.mine { order: 50 }'
-  for (const all of [`${mine}${css}`, `${css}${mine}`]) assert.deepEqual((await shown(all, stands)).held.filter(of => of !== '0'), ['50', '1'])
+  for (const all of [`${mine}${css}`, `${css}${mine}`]) assert.deepEqual((await shown(all, { stands })).held.filter(of => of !== '0'), ['50', '1'])
+})
+
+test('what sticks to the screen does so in a site as well, also where the page cuts off what is wider', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), page = await eyes.open()
+  t.after(() => eyes.close())
+  const { stands, css } = inSite('body { overflow-x: hidden } h1 { position: sticky; top: 0; margin: 0 } section { height: 3000px }')
+  assert.equal(await page.run((css: string, stands: string) => {
+    document.head.innerHTML = `<style>${css}</style>`
+    document.body.innerHTML = stands
+    scrollTo(0, 500)
+    return document.querySelector('.mine')!.getBoundingClientRect().top
+  }, css, stands), 0)
 })
 
 test('what goes into a site is as large as it was drawn, whatever size html has there', () => {
@@ -73,7 +101,7 @@ test('what goes into a site is as large as it was drawn, whatever size html has 
   assert.deepEqual(sizes('html { font-size: 62.5% } h1 { gap: 1.6rem }'), [['16px'], []])
   assert.deepEqual(sizes('html, body { font: 15px/1.4 serif } h1 { gap: 2rem }'), [['30px'], []])
   // It is not one size, so it cannot be a number of pixels.
-  assert.deepEqual(sizes('@media (min-width: 40rem) { html { font-size: 18px } } h1 { gap: 1rem }'), [['1rem'], ['rem']])
+  assert.deepEqual(sizes('@media (min-width: 40rem) { html { font-size: 18px } } h1 { gap: 1rem }'), [['1rem'], ['the size of html']])
   assert.match(inSite('@media (min-width: 40rem) { h1 { gap: 1rem } }').css, /@media \(min-width: 40rem\) \{\n& h1 \{ gap: 16px \}/)
 })
 
@@ -81,6 +109,10 @@ test('what one element cannot be in the place of two is told', () => {
   const lost = (css: string) => inSite(css).lost
   assert.deepEqual(lost('html { height: 100%; margin: 0 } body { margin: 0 auto; min-height: 100vh; overflow-wrap: anywhere } h1 { margin: 20px; overflow: hidden }'), [])
   assert.deepEqual(lost('body { margin: 24px; max-width: 70ch } html { overflow-x: hidden }'), ['margin of body', 'max-width of body', 'overflow-x of html'])
+  // A drawing shows these of both. One that only one of them has is there.
+  assert.deepEqual(lost('html, body { padding: 0; background: none } html { padding: 8px; background: #eee; border-top: 1px solid } body { background: #fff }'), ['padding of html', 'background of html'])
+  // It would place all that body holds, each beside the other.
+  assert.deepEqual(lost('html { display: flex; justify-content: center } body { display: grid }'), ['display of html', 'justify-content of html'])
   assert.deepEqual(lost('@layer base { h1 { color: red } }'), ['@layer base'])
   assert.deepEqual(lost('h1 { body.night & { color: red } }'), ['body.night &'])
 })

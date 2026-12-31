@@ -80,7 +80,7 @@ function reachOf(components: Components): string | undefined {
   }
   const listed = (what: string, names: ReadonlySet<string>) => (names.size ? [`${what} ${[...names].map(code).join(', ')}`] : []), named = [...listed('classes', classes), ...listed('animations', animations)]
   return [
-    ...(scoped ? [`In a site, the styles of a part are in a sheet such as ${code(`components/${scoped}.scoped.css`)}. Its rules hold inside that part alone: in its element, and in what has ${code(`data-part="${scoped}"`)}, as its component of React has. What is named for a whole page, such as an animation, and what is said of ${code(':root')}, ${code('html')} and ${code('body')} still hold everywhere. The sheet of the same name without ${code('.scoped')} holds for the whole page that loads it.`] : []),
+    ...(scoped ? [`In a site, the styles of a part are in a sheet such as ${code(`components/${scoped}.scoped.css`)}. Its rules hold inside that part alone: in its element, and in what has ${code(`data-part="${scoped}"`)}, as its component of React has. What is named for a whole page, such as an animation, and what is said of ${code(':root')}, ${code('html')} and ${code('body')} still hold everywhere. Where there is a sheet of the same name without ${code('.scoped')}, that one holds for the whole page that loads it.`] : []),
     ...listed('What is said for a part holds for the whole site, as it did for the whole page in the drawings, for', new Set(open.map(c => c.name))).map(say => `${say}.`),
     ...listed('It is about every', kinds).map(say => `${say} there.`),
     ...(named.length ? [`Where the site has one of these names for something else, one of the two has to change: ${named.join('; ')}.`] : []),

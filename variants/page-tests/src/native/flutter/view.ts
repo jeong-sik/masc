@@ -1,5 +1,6 @@
 // Writes the code of a screen in Flutter from its tree, and that of the
 // components that it is made of.
+import { type Choices, choicesOf } from '../choices.ts'
 import { fine, naming, number, thousandth } from '../code.ts'
 import { lying } from '../drawings.ts'
 import { alongEnd, endOf, pushedBy } from '../ends.ts'
@@ -54,12 +55,12 @@ interface Held { readonly view?: Dart; readonly at?: readonly [x: End, y: End] }
 /** A component with where in it things stand that it is given. */
 interface Slotted extends Drawn { readonly slots: ReadonlyMap<string, Place> }
 interface Known extends Group { readonly drawn: readonly Slotted[] }
-interface Around { readonly names: Names; /** The width of the frame. */ readonly wide: number; readonly componentAt: (name: string) => Slotted; readonly missAt: (node: Node) => Miss; /** The component that this is the view of. */ readonly own?: Component; /** Names that its pieces cannot have. */ readonly taken?: readonly string[] }
+interface Around { readonly names: Names; readonly choices: Choices; /** The width of the frame. */ readonly wide: number; readonly componentAt: (name: string) => Slotted; readonly missAt: (node: Node) => Miss; /** The component that this is the view of. */ readonly own?: Component; /** Names that its pieces cannot have. */ readonly taken?: readonly string[] }
 interface Writing { readonly rootOf: (node: Node, place: Place) => Dart; readonly freeOf: (one: Free) => Dart; readonly slots: ReadonlyMap<string, Place>; readonly parts: readonly Part[]; readonly kept: readonly Kept[] }
 
-function writing({ names: { face, drawing, paints, tells }, wide: frame, componentAt, missAt, own, taken = [] }: Around): Writing {
+function writing({ names: { face, drawing, paints, tells }, choices, wide: frame, componentAt, missAt, own, taken = [] }: Around): Writing {
   const parts: Part[] = [], kept: Kept[] = [], oncePart = naming(), slots = new Map<string, Place>(), takes: Takes = { takes: own?.takes ?? [], callings: callingsOf(own?.takes ?? []) }, says = sayingBy(takes), nameOf = (name: string) => nameIn(takes, name), narrow = NARROWEST / frame, freeOf = freely((node, place) => viewOf(node, place), nameOf)
-  const { words, field, keptBy } = wording({ ink: paints.ink, face, says, own: takes, once: naming(), keep: one => kept.push(one) }, missAt)
+  const { words, field, keptBy } = wording({ ink: paints.ink, face, says, own: takes, choices, once: naming(), keep: one => kept.push(one) }, missAt)
   for (const name of taken) oncePart(name)
 
   // -- Rows and columns --
@@ -266,7 +267,8 @@ function writing({ names: { face, drawing, paints, tells }, wide: frame, compone
     const alone = isUse || isApart(node.apart) || node.over.length || node.under.length ? undefined : aloneIn(node, its)
     if (alone) return viewOf(alone, place, isSoft)
     const from = kept.length, body = rootOf(node, its)
-    if (own || linesIn(body) <= LONG) return around(apartBy(node.apart, body))
+    // What keeps which one of a group is on is where all of them are.
+    if (own || linesIn(body) <= LONG || choices.isTorn(whole)) return around(apartBy(node.apart, body))
     const name = oncePart(`_${widgetFor(node.called ?? '') ?? 'Section'}`)
     parts.push({ name, body, kept: kept.splice(from) })
     return around(apartBy(node.apart, made(name, {})))
@@ -275,20 +277,20 @@ function writing({ names: { face, drawing, paints, tells }, wide: frame, compone
 }
 
 /** `taken` are the names that the file of the screen has already. */
-export function writeScreen({ frame, body, over, under, components }: Screen, names: Names, missAt: (node: Node, own?: Component) => Miss, taken: readonly string[]): Written {
-  const groups = new Map<string, Known>()
+export function writeScreen(screen: Screen, names: Names, missAt: (node: Node, own?: Component) => Miss, taken: readonly string[]): Written {
+  const { frame, body, over, under, components } = screen, choices = choicesOf(screen), groups = new Map<string, Known>()
   /** Whoever uses one has to know where in it things stand, so it is written before that, with all the ways that its part looks. */
   const componentAt = (name: string): Slotted => {
     const { part } = components.find(one => one.name === name)!, known = groups.get(part)
     if (known) return known.drawn.find(one => one.component.name === name)!
     const drawn = components.filter(one => one.part === part).toSorted((a, b) => (a.name < b.name ? -1 : 1)).map((own): Slotted => {
-      const { rootOf, slots, kept } = writing({ names, wide: frame.width, componentAt, missAt: node => missAt(node, own), own })
+      const { rootOf, slots, kept } = writing({ names, choices, wide: frame.width, componentAt, missAt: node => missAt(node, own), own })
       return { component: own, body: rootOf(roomy(own), OWN), slots, kept }
     })
     groups.set(part, { part, drawn })
     return componentAt(name)
   }
-  const { rootOf, freeOf, parts, kept } = writing({ names, wide: frame.width, componentAt, missAt, taken: [...taken, ...components.map(one => one.name)] })
+  const { rootOf, freeOf, parts, kept } = writing({ names, choices, wide: frame.width, componentAt, missAt, taken: [...taken, ...components.map(one => one.name)] })
   const free = (all: readonly Free[], isHeld: boolean) => all.filter(one => one.held === isHeld).map(one => freeOf(one)), behind = free(under, false), above = free(over, false), { pushes, apart, most, width } = body
   const main = apartBy(apart, rootOf(body, { in: 'box', across: 'start', wide: 'at most', high: 'nothing', room: { w: frame.width, least: NARROWEST } }))
   // On a wider screen a page that is only so wide stands where its margins send it.

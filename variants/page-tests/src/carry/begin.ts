@@ -24,7 +24,7 @@ function inReact({ name, foundation, components, called, apps, files }: Begins, 
     `### In React ${SINCE.React}`,
     `The page is a component${parts.length ? `, and so is each part. \`${page}.tsx\` shows them in use` : ''}.${apps ? ` Of the ${WHOLE}, leave \`react-native/\` out of the site: TypeScript reads whatever lies there, and that is for an app.` : ''} Where the page is to be:`,
     ...lines,
-    `It stands in an element with \`${PAGE_OF}="${name}"\`, which is as wide as its place. \`${page}.css\` has all that it wears and holds in there alone, so what the site says of every \`h1\` does not reach the page, and what the page says does not reach the site. A class of the site does, where the page has one of that name.`,
+    `It stands in an element with \`${PAGE_OF}="${name}"\`, which is as wide as its place. \`${page}.css\` has all that it wears and holds in there alone, so what the site says of every \`h1\` does not reach the page, and what the page says does not reach the site. A class of the site does, where the page has one of that name. So does what the site says of a state, such as \`a:hover\`, that the design has nothing for.`,
     `In the pages router of Next.js, the line that loads the styles goes into \`pages/_app\`. In a site with Tailwind v4 it can stand in the style sheet of the site as \`@import "./${name}/${page}.css" layer(components);\`. Then a class of Tailwind wins on an element of the page.`,
     ...(one ? [`For a part alone, such as \`<${called.get(one.name)}>\`, ${inOrder ? `load ${inOrder}, where the site begins${foundation ? `, and give an element around it \`${wearing(foundation)}\`` : ''}` : 'nothing else is needed'}.`] : []),
   ]

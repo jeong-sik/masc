@@ -13,7 +13,7 @@ const HOLDS_RULES = /^@(?:media|supports|container|layer|starting-style)(?![\w-]
 export const COMMENTS = /\/\*[^]*?\*\//g
 const BEFORE = /^(?:\s|\/\*[^]*?\*\/)*/, COMBINATORS = '>+~'
 /** Those that can be written with one colon. */
-const PSEUDO_ELEMENT = /^(?:before|after|first-line|first-letter)$/i
+export const PSEUDO_ELEMENT = /^(?:before|after|first-line|first-letter)$/i
 
 export const isMark = (term: Term | undefined, marks: string): boolean => term?.kind === 'mark' && marks.includes(term.text)
 export const isWord = (term: Term | undefined, words: RegExp): boolean => term?.kind === 'word' && words.test(term.text)
@@ -34,17 +34,21 @@ export function elementsOf(selector: string): readonly (readonly Term[])[] {
 /** The rules that stand around a part or a page, and those that hold inside of it. */
 const HALVES = ['around', 'inside'] as const
 type Half = (typeof HALVES)[number]
-/** How a selector is written where its rules go. */
-export type Put = Readonly<Partial<Record<Half, readonly string[]>>>
-/** The two elements that a page has around everything, and what else finds the outer one. */
-export const PAGE_ELEMENT = /^(?:html|body)$/i, PAGE_ROOT = /^(?:root|scope)$/i
+/** How a selector is written where its rules go, and what they say there where that is something else. */
+export interface Said { readonly selector: string; readonly block?: string }
+export type Put = Readonly<Partial<Record<Half, readonly Said[]>>>
+/** The two elements that a page has around everything. */
+const PAGE_ELEMENT = /^(?:html|body)$/i
+/** What else finds the outer one. */
+export const PAGE_ROOT = /^(?:root|scope)$/i
 /** Whether what is said of an element says that it is one of those. */
 export const isOfPage = (element: readonly Term[]): boolean => isWord(element[0], PAGE_ELEMENT) || element.some((term, i) => isMark(term, ':') && isWord(element[i + 1], PAGE_ROOT))
+/** Where what is said of an element goes on to a piece of it, such as `::before`. */
+export const pieceIn = (element: readonly Term[]): number => element.findIndex((term, i) => isMark(term, ':') && (isMark(element[i + 1], ':') || isWord(element[i + 1], PSEUDO_ELEMENT)))
 /** The page itself is around every part. */
 function putInPart(selector: string): Put {
-  const named = elementsOf(selector).at(-1)!, after = named.findIndex((term, i) => isMark(term, ':') && (isMark(named[i + 1], ':') || isWord(named[i + 1], PSEUDO_ELEMENT)))
-  const element = after < 0 ? named : named.slice(0, after), end = named[after]?.from ?? named.at(-1)!.to
-  return isOfPage(element) ? { around: [selector] } : { inside: [`${selector.slice(0, end)}${INSIDE}${selector.slice(end)}`] }
+  const named = elementsOf(selector).at(-1)!, after = pieceIn(named), element = after < 0 ? named : named.slice(0, after), end = named[after]?.from ?? named.at(-1)!.to
+  return isOfPage(element) ? { around: [{ selector }] } : { inside: [{ selector: `${selector.slice(0, end)}${INSIDE}${selector.slice(end)}` }] }
 }
 
 /** The selectors of a list. One that a browser drops takes the others with it. In a scope, or inside another rule, it would take one that begins with `>`. */
@@ -59,7 +63,7 @@ interface Open extends Record<Half, string[]> { readonly head: string; readonly 
 const opened = (head: string, css: string): Open => ({ head, left: rulesIn(css).reverse(), around: [], inside: [] })
 
 /** By a list, since rules can nest deeper than a function can call itself. */
-export function halvesOf(css: string, put: (selector: string) => Put): Readonly<Record<Half, readonly string[]>> {
+export function halvesOf(css: string, put: (selector: string, block: string) => Put): Readonly<Record<Half, readonly string[]>> {
   const whole = opened('', css), open = [whole]
   for (let now = open.at(-1); now; now = open.at(-1)) {
     const { around, inside } = now, rule = now.left.pop()
@@ -74,15 +78,12 @@ export function halvesOf(css: string, put: (selector: string) => Put): Readonly<
     else if (HOLDS_RULES.test(kind)) open.push(opened(head, block))
     else if (OWN_SCOPE.test(kind)) {
       // It can begin at the outermost element of the part as well.
-      const start = termsOf(head)[1], roots = start?.kind === 'block' ? selectorsOf(head.slice(start.from + 1, start.to - 1)).map(put) : [], begins = HALVES.flatMap(half => roots.flatMap(one => one[half] ?? [])).join(', ')
+      const start = termsOf(head)[1], roots = start?.kind === 'block' ? selectorsOf(head.slice(start.from + 1, start.to - 1)).map(one => put(one, '')) : [], begins = HALVES.flatMap(half => roots.flatMap(one => one[half] ?? [])).map(({ selector }) => selector).join(', ')
       inside.push(`${start && begins ? `${head.slice(0, start.from)}(${begins})${head.slice(start.to)}` : head} {${block}}`)
     } else if (kind.startsWith('@')) around.push(`${head} {${block}}`)
     else {
-      const [before] = BEFORE.exec(head)!, all = selectorsOf(head.slice(before.length)).map(put)
-      for (const half of HALVES) {
-        const selectors = new Set(all.flatMap(one => one[half] ?? []))
-        if (selectors.size) now[half].push(`${before}${[...selectors].join(', ')} {${block}}`)
-      }
+      const [before] = BEFORE.exec(head)!, all = selectorsOf(head.slice(before.length)).map(one => put(one, block))
+      for (const half of HALVES) for (const [says, same] of Map.groupBy(all.flatMap(one => one[half] ?? []), one => one.block ?? block)) now[half].push(`${before}${[...new Set(same.map(({ selector }) => selector))].join(', ')} {${says}}`)
     }
   }
   return whole

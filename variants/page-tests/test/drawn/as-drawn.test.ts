@@ -27,7 +27,7 @@ const DESIGNS: Readonly<Record<string, Design>> = {
     parts: { 'day-card': '<style>.card { margin: 10px; padding: 24px } h2 { font-size: 20px; margin-bottom: 8px }</style><article class="card"><h2>{day}</h2><p><slot></slot></p></article>' },
   },
   'what a page says of elements beside each other, and right inside of another, means those of its parts as well': {
-    sheet: `<style>body { margin: 0 } .list > * { border-left: 4px solid } .list > article + article { margin-top: 40px; border-top: 2px solid } .list > :first-child { padding-top: 12px }
+    sheet: `<style>html { display: grid; gap: 4rem; font-size: 62.5%; background: rgb(250, 240, 220) } body { margin: 0; font-size: 1.6em } .list > * { border-left: 0.4rem solid } .list > article + article { margin-top: 40px; border-top: 2px solid } .list > :first-child { padding-top: 12px }
       .row { display: flex } .row > * { flex: 1 } .card > :last-child { color: rgb(200, 0, 0) } h2 + p { letter-spacing: 2px }</style>
       <div class="list"><day-card day="Thursday">Rye <b slot="more">and <more-link>oats</more-link></b></day-card><day-card day="Friday">Oats</day-card><more-link>Next week</more-link></div>
       <div class="row"><day-card day="Saturday">Barley</day-card><more-link>All the days of a month</more-link></div>`,
@@ -37,7 +37,8 @@ const DESIGNS: Readonly<Record<string, Design>> = {
     },
   },
   'what a part says of the page around it holds': {
-    sheet: '<style>body { margin: 0 }</style><main class="night"><day-card day="Thursday">Rye</day-card><day-card day="Friday">Oats</day-card></main>',
+    // An empty page is white behind its ground, and what is behind it in a site is not.
+    sheet: '<style>body { margin: 0; background: linear-gradient(90deg, rgb(0 120 0 / 30%), transparent) }</style><main class="night"><day-card day="Thursday">Rye</day-card><day-card day="Friday">Oats</day-card></main>',
     parts: { 'day-card': '<style>:root { --row: 48px } .card { min-height: var(--row) } .night .card { background: rgb(20, 20, 40) } .card + .card { border-top: 2px solid } .card + .card::before { content: "and then" }</style><article class="card"><h2>{day}</h2><slot></slot></article>' },
   },
   'a page has the sizes, the colours and the pictures of its foundation and of its attributes': {

@@ -26,6 +26,7 @@ jobs:
         include:
           - { os: ubuntu-24.04, what: page-tests }
           - { os: ubuntu-24.04, what: page-looks }
+          - { os: ubuntu-24.04, what: page-tests-was }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

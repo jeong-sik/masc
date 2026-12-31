@@ -77,15 +77,6 @@ class Screen extends StatelessWidget {
                     : ColoredBox(color: ground, child: page),
               ),
             ),
-            // What moves up ends below the clock, as it ends below the bar of a
-            // browser.
-            Positioned(
-              top: 0,
-              right: 0,
-              left: 0,
-              height: MediaQuery.paddingOf(context).top,
-              child: ColoredBox(color: ground),
-            ),
             if (over.isNotEmpty) staying(over),
           ],
         ),
@@ -100,12 +91,16 @@ class Press extends StatelessWidget {
     super.key,
     this.onTap,
     this.isLink = false,
+    this.isEnabled = true,
     this.label,
     required this.child,
   });
 
   final VoidCallback? onTap;
   final bool isLink;
+
+  /// Whether anybody can press it.
+  final bool isEnabled;
 
   /// What it is called for whoever does not see it, where its words do not say that.
   final String? label;
@@ -116,12 +111,13 @@ class Press extends StatelessWidget {
     container: true,
     button: !isLink,
     link: isLink,
+    enabled: isEnabled,
     label: label,
     excludeSemantics: label != null,
-    onTap: label == null ? null : onTap,
+    onTap: label == null || !isEnabled ? null : onTap,
     child: GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: onTap,
+      onTap: isEnabled ? onTap : null,
       child: child,
     ),
   );
@@ -177,6 +173,7 @@ class Tick extends StatelessWidget {
     required this.isOn,
     required this.onChanged,
     this.isRound = false,
+    this.isEnabled = true,
     this.tint = const Color(0xFF0075FF),
     this.label,
   });
@@ -184,6 +181,9 @@ class Tick extends StatelessWidget {
   final bool isOn;
   final ValueChanged<bool> onChanged;
   final bool isRound;
+
+  /// Whether anybody can tick it. One that is off is grey, and shows what is behind it.
+  final bool isEnabled;
   final Color tint;
   final String? label;
 
@@ -191,15 +191,21 @@ class Tick extends StatelessWidget {
   Widget build(BuildContext context) => _Near(
     child: Semantics(
       container: true,
+      enabled: isEnabled,
       checked: isOn,
       inMutuallyExclusiveGroup: isRound,
       label: label,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: () => onChanged(isRound || !isOn),
+        onTap: isEnabled ? () => onChanged(isRound || !isOn) : null,
         child: CustomPaint(
           size: const Size.square(13),
-          painter: _TickPainter(isOn: isOn, isRound: isRound, tint: tint),
+          painter: _TickPainter(
+            isOn: isOn,
+            isRound: isRound,
+            isEnabled: isEnabled,
+            tint: tint,
+          ),
         ),
       ),
     ),
@@ -235,45 +241,50 @@ class _TickPainter extends CustomPainter {
   const _TickPainter({
     required this.isOn,
     required this.isRound,
+    required this.isEnabled,
     required this.tint,
   });
 
   final bool isOn;
   final bool isRound;
+  final bool isEnabled;
   final Color tint;
 
   @override
   void paint(Canvas canvas, Size size) {
     final side = size.shortestSide;
     canvas.translate((size.width - side) / 2, (size.height - side) / 2);
-    final ink = Paint()..color = isOn ? tint : const Color(0xFF767676);
-    final white = Paint()..color = const Color(0xFFFFFFFF);
-    if (isRound) {
-      final middle = Offset(side / 2, side / 2);
-      canvas.drawCircle(middle, side / 2, ink);
-      canvas.drawCircle(middle, side / 2 - 1, white);
-      if (isOn) canvas.drawCircle(middle, 0.3 * side, ink);
-      return;
-    }
-    RRect box(double from, double corner) => RRect.fromRectAndRadius(
-      Rect.fromLTWH(from, from, side - 2 * from, side - 2 * from),
-      Radius.circular(corner),
+    RRect box(double inset) => RRect.fromRectAndRadius(
+      Rect.fromLTWH(inset, inset, side - 2 * inset, side - 2 * inset),
+      Radius.circular(isRound ? side / 2 : 2),
     );
-    if (isOn) {
+    final ink = !isEnabled
+        ? const Color(0x4D767676)
+        : isOn
+        ? tint
+        : const Color(0xFF767676);
+    final full = Paint()..color = ink;
+    Paint line(Color color, double width) => Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = width;
+    final ground = isEnabled
+        ? const Color(0xFFFFFFFF)
+        : const Color(0xADF5F5F5);
+    canvas.drawRRect(box(0.2), Paint()..color = ground);
+    if (isOn && !isRound) {
       final hook = Path()
         ..moveTo(0.2 * side, 0.5 * side)
         ..lineTo(0.4 * side, 0.7 * side)
         ..lineTo(0.8 * side, 0.2 * side);
-      canvas.drawRRect(box(0, 2), ink);
+      canvas.drawRRect(box(0), full);
       canvas.drawPath(
         hook,
-        white
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 0.16 * side,
+        line(Color(isEnabled ? 0xFFFFFFFF : 0x99FFFFFF), 0.16 * side),
       );
     } else {
-      canvas.drawRRect(box(0, 2.5), ink);
-      canvas.drawRRect(box(1, 1.5), white);
+      canvas.drawRRect(box(0.5), line(ink, 1));
+      if (isOn) canvas.drawRRect(box(0.2 * side), full);
     }
   }
 
@@ -281,6 +292,7 @@ class _TickPainter extends CustomPainter {
   bool shouldRepaint(_TickPainter oldDelegate) =>
       oldDelegate.isOn != isOn ||
       oldDelegate.isRound != isRound ||
+      oldDelegate.isEnabled != isEnabled ||
       oldDelegate.tint != tint;
 }
 

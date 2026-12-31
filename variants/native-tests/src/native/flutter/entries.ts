@@ -47,6 +47,7 @@ class Field extends StatelessWidget {
     this.hintInk,
     this.isLong = false,
     this.isSecret = false,
+    this.isEnabled = true,
     this.label,
     this.padding = EdgeInsets.zero,
   });
@@ -69,6 +70,9 @@ class Field extends StatelessWidget {
 
   /// Whether what somebody writes shows as dots.
   final bool isSecret;
+
+  /// Whether anybody can write in it.
+  final bool isEnabled;
   final String? label;
 
   /// What it keeps free around its words. A tap there is one on the field.
@@ -93,6 +97,7 @@ class Field extends StatelessWidget {
         child: _OnMaterial(
           child: TextField(
             controller: controller,
+            enabled: isEnabled,
             style: style,
             cursorColor: ink,
             obscureText: isSecret,
@@ -105,6 +110,7 @@ class Field extends StatelessWidget {
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
+              disabledBorder: InputBorder.none,
               contentPadding: padding,
               hintText: hint,
               hintStyle: style.copyWith(color: hintInk),
@@ -125,6 +131,7 @@ class Slide extends StatelessWidget {
     required this.onChanged,
     this.from = 0,
     this.to = 100,
+    this.isEnabled = true,
     this.tint = const Color(0xFF0075FF),
     this.label,
   });
@@ -133,6 +140,9 @@ class Slide extends StatelessWidget {
   final ValueChanged<double> onChanged;
   final double from;
   final double to;
+
+  /// Whether anybody can move it.
+  final bool isEnabled;
   final Color tint;
   final String? label;
 
@@ -150,7 +160,7 @@ class Slide extends StatelessWidget {
           ),
           child: Slider(
             value: value.clamp(from, to).toDouble(),
-            onChanged: onChanged,
+            onChanged: isEnabled ? onChanged : null,
             min: from,
             max: to,
             activeColor: tint,

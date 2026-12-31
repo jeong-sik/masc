@@ -86,9 +86,9 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, choices,
   const testOf = (mark: string | undefined): string | false => tells && mark !== undefined && (!own ? `testID="${mark}"` : mark ? `testID={\`\${testID}/${mark}\`}` : 'testID={testID}')
   /** What it is for whoever does not see it. */
   const toldBy = (node: Node): Given => {
-    const { is, means: { button, label, made, whole: isWhole, done, by, silent }, mark } = node, role = button ? 'button' : isPressed(node) ? 'link' : done !== undefined ? 'progressbar' : label !== undefined && (is === 'drawing' || is === 'picture') ? 'img' : undefined
+    const { is, means: { button, label, made, whole: isWhole, done, by, silent, disabled }, mark } = node, role = button ? 'button' : isPressed(node) ? 'link' : done !== undefined ? 'progressbar' : label !== undefined && (is === 'drawing' || is === 'picture') ? 'img' : undefined
     // Without that nobody hears the name of a picture. On a view that holds others it hides them.
-    return [(role === 'img' || isWhole || done !== undefined) && 'accessible', role && `role="${role}"`, label !== undefined && says.given('aria-label', label, made), ...(done === undefined ? [] : ['aria-valuemin={0}', `aria-valuemax={${by?.of ?? 100}}`, `aria-valuenow={${by ? says.named(by.takes) : Math.round(done * 100)}}`]), silent && 'aria-hidden', testOf(mark)]
+    return [(role === 'img' || isWhole || done !== undefined) && 'accessible', role && `role="${role}"`, disabled && 'disabled', label !== undefined && says.given('aria-label', label, made), ...(done === undefined ? [] : ['aria-valuemin={0}', `aria-valuemax={${by?.of ?? 100}}`, `aria-valuenow={${by ? says.named(by.takes) : Math.round(done * 100)}}`]), silent && 'aria-hidden', testOf(mark)]
   }
   const pressedBy = ({ means: { does } }: Node): string | false => does !== undefined && `onPress={${says.named(does)}}`
 
@@ -144,29 +144,29 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, choices,
   }
   const fieldOf = (field: Field, place: Place, room: Style, beside: Beside | undefined): Code => {
     const { kind, value, hint, hintInk, type, on, among, ends, accent, means, at, look, keeps, made } = field, called = calledOf(field, kind === 'choice' || kind === 'range' ? kind : 'field'), test = testOf(field.mark), miss = missAt(field)
-    const saying = [means.label !== undefined ? says.given('aria-label', means.label, means.made) : hint !== '' && says.given('aria-label', hint, made), test]
+    const saying = [means.label !== undefined ? says.given('aria-label', means.label, means.made) : hint !== '' && says.given('aria-label', hint, made), test], isOff = means.disabled
     const around = (inside: Code): Code => (beside ? [...beside.behind(), ...inside, ...beside.above()] : inside), kept = () => (keeps === undefined ? keeping({ called: means.label ?? field.called, text: value, on, among }, kind) : { now: keeps, change: changeOf(keeps, takes) })
     if (kind === 'check' || kind === 'one of') {
       const { now, change } = kept(), side = sideOf(field)
-      return element(use('Tick'), [kind === 'one of' && 'round', side !== TICK && `size={${number(side)}}`, accent && giving('tint', ink(accent)), wearsAt(place, calledOf(field, 'tick'), room), ...saying, `isOn={${now}}`, `onChange={${change}}`])
+      return element(use('Tick'), [kind === 'one of' && 'round', side !== TICK && `size={${number(side)}}`, accent && giving('tint', ink(accent)), wearsAt(place, calledOf(field, 'tick'), room), ...saying, isOff && 'disabled', `isOn={${now}}`, `onChange={${change}}`])
     }
     // The system puts the words of a field in the middle of its height, and has another height for a line of them. One for many lines has its least height, and grows.
     const isLine = at !== undefined && kind !== 'long text', { height, least, pad } = field
     const box: Style = { ...room, ...wornBy(look, ink), ...(isLine && height.is === 'hug' ? { height: at.h } : isLine && height.is === 'fill' ? { minHeight: Math.max(least.height ?? 0, Math.min(at.h, type.lead + pad.top + pad.bottom)) } : {}) }
     if (kind === 'range') {
       miss('a slider', 'React Native has none of its own. Only its place is here.')
-      return element(use('View'), [wearsAt(place, called, { ...box, ...padded(field) }), 'role="slider"', ...saying, ...(ends ? [`aria-valuemin={${number(ends[0])}}`, `aria-valuemax={${number(ends[1])}}`] : []), `aria-valuenow={${keeps ?? number(Number(value) || 0)}}`], around([]))
+      return element(use('View'), [wearsAt(place, called, { ...box, ...padded(field) }), 'role="slider"', ...saying, isOff && 'aria-disabled', ...(ends ? [`aria-valuemin={${number(ends[0])}}`, `aria-valuemax={${number(ends[1])}}`] : []), `aria-valuenow={${keeps ?? number(Number(value) || 0)}}`], around([]))
     }
     const { set, style } = setBy(type), words: Style = { ...style, ...letters(type, ink) }
     if (kind === 'choice') {
       miss('a list to choose from', 'React Native has none of its own. What is chosen stands here, and a press does nothing yet.', 'approximated')
-      const head = [wearsAt(place, called, { ...box, ...padded(field), justifyContent: 'center' }), 'role="combobox"', ...saying, keeps !== undefined && `onPress={${openOf(keeps, takes)}}`]
+      const head = [wearsAt(place, called, { ...box, ...padded(field), justifyContent: 'center' }), 'role="combobox"', ...saying, isOff && 'disabled', keeps !== undefined && `onPress={${openOf(keeps, takes)}}`]
       return element(use('Pressable'), head, around(element(use('Text'), [wears('chosen', words, set)], [keeps === undefined ? says.shown(value || hint || ' ') : `{${keeps}}`])))
     }
     if (kind === 'other') miss('a field with a picker', 'It is a field to write in. React Native has no picker of its own.', 'approximated')
     // Android keeps room free in a field and around its letters by itself, and a browser does not make one narrower than it would have it.
     const inside: Style = { padding: 0, includeFontPadding: new Said('false'), ...padded(field), ...(kind === 'long text' ? { textAlignVertical: 'top' } : {}) }, frame: Style = 'flex' in room || 'flexGrow' in room ? { ...box, minWidth: 0 } : box, { now, change } = kept()
-    const input = (its: string | undefined, given: Given): Code => element(use('TextInput'), [its, ...given, `value={${now}}`, `onChangeText={${change}}`, ...(hint ? [says.given('placeholder', hint, made), giving('placeholderTextColor', ink(hintInk))] : []), kind === 'long text' && 'multiline', kind === 'password' && 'secureTextEntry'])
+    const input = (its: string | undefined, given: Given): Code => element(use('TextInput'), [its, ...given, isOff && 'aria-disabled', isOff && 'editable={false}', `value={${now}}`, `onChangeText={${change}}`, ...(hint ? [says.given('placeholder', hint, made), giving('placeholderTextColor', ink(hintInk))] : []), kind === 'long text' && 'multiline', kind === 'password' && 'secureTextEntry'])
     if (!beside) return input(wearsAt(place, called, { ...words, ...frame, ...inside }, set), saying)
     const head = [wearsAt(place, called, frame), test]
     return element(use('View'), head, around(input(wears(`${called}Words`, { ...words, flex: 1, ...inside }, set), saying.slice(0, 1))))

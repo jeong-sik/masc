@@ -44,8 +44,6 @@ export function composeFiles({ name, screen, faces, named, svgs = new Map(), tel
         ...staying(held.under),
         // Only what ends above the keyboard scrolls to the field that somebody writes in.
         `${names.content}(Modifier${isTyped ? '.imePadding()' : ''}.verticalScroll(rememberScrollState()).safeDrawingPadding()${ends ? `.background(${ground})` : ''})`,
-        '// What moves up ends below the clock, as it ends below the bar of a browser.',
-        `Spacer(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.safeDrawing).background(${ground}))`,
         ...staying(held.over),
       ]),
     ]), '}', '',

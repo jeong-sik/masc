@@ -36,8 +36,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.focus.FocusProperties
-import androidx.compose.ui.focus.FocusPropertiesModifierNode
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -47,7 +45,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.DrawStyle
+import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -267,22 +266,14 @@ fun AnnotatedString.Builder.append(
 
 // -- What people fill in --
 
-/** The line that somebody writes stays in sight with the edge of the box around it. By itself it would stand on the keyboard, with that edge below. */
-private class ShowsItsEdge : Modifier.Node(), BringIntoViewModifierNode, FocusPropertiesModifierNode {
-  private fun withEdge(line: Rect): Rect {
-    val around = with(requireDensity()) { 16.dp.toPx() }
-    return Rect(line.left, max(0f, line.top - around), line.right, min(requireLayoutCoordinates().size.height.toFloat(), line.bottom + around))
-  }
-
-  /** While somebody writes. */
+/** The line that somebody writes comes into sight with the edge of the box around it. By itself it would stand on the keyboard, with that edge below. */
+private class ShowsItsEdge : Modifier.Node(), BringIntoViewModifierNode {
   override suspend fun bringIntoView(childCoordinates: LayoutCoordinates, boundsProvider: () -> Rect?) = bringIntoView {
-    boundsProvider()?.translate(requireLayoutCoordinates().localPositionOf(childCoordinates, Offset.Zero))?.let(::withEdge)
-  }
-
-  /** While the keyboard rises. */
-  override fun applyFocusProperties(focusProperties: FocusProperties) {
-    val line = focusProperties.focusRect
-    if (line !== FocusProperties.UnsetFocusRect) focusProperties.focusRect = withEdge(line)
+    val box = requireLayoutCoordinates()
+    val around = with(requireDensity()) { 16.dp.toPx() }
+    boundsProvider()?.translate(box.localPositionOf(childCoordinates, Offset.Zero))?.let { line ->
+      Rect(line.left, max(0f, line.top - around), line.right, min(box.size.height.toFloat(), line.bottom + around))
+    }
   }
 }
 
@@ -313,6 +304,7 @@ fun Field(
   hintInk: Color = ink,
   many: Boolean = false,
   secret: Boolean = false,
+  enabled: Boolean = true,
   name: String = "",
 ) {
   // A description would be read in place of what somebody wrote.
@@ -327,11 +319,12 @@ fun Field(
     }
   }
   if (secret) {
-    BasicSecureTextField(state, called, textStyle = style, cursorBrush = SolidColor(ink), decorator = hinted)
+    BasicSecureTextField(state, called, enabled, textStyle = style, cursorBrush = SolidColor(ink), decorator = hinted)
   } else {
     BasicTextField(
       state,
       called,
+      enabled,
       textStyle = style,
       lineLimits = if (many) TextFieldLineLimits.Default else TextFieldLineLimits.SingleLine,
       cursorBrush = SolidColor(ink),
@@ -340,10 +333,10 @@ fun Field(
   }
 }
 
-/** A box to tick, or a \`round\` one of several, as a browser draws them. */
+/** A box to tick, or a \`round\` one of several, as a browser draws them. One that is not \`enabled\` is grey, and shows what is behind it. */
 @Composable
-fun Tick(isOn: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier, round: Boolean = false, name: String = "", tint: Color = Color(0xFF0075FF)) {
-  val pressed = if (round) Modifier.selectable(isOn, role = Role.RadioButton) { onChange(true) } else Modifier.toggleable(isOn, role = Role.Checkbox, onValueChange = onChange)
+fun Tick(isOn: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier, round: Boolean = false, name: String = "", tint: Color = Color(0xFF0075FF), enabled: Boolean = true) {
+  val pressed = if (round) Modifier.selectable(isOn, enabled, Role.RadioButton) { onChange(true) } else Modifier.toggleable(isOn, enabled, Role.Checkbox, onValueChange = onChange)
   Box(
     modifier
       .then(pressed)
@@ -352,32 +345,23 @@ fun Tick(isOn: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifi
       .drawBehind {
         val side = size.minDimension
         val line = 1.dp.toPx()
-        val edge = Color(0xFF767676)
+        val ink = if (!enabled) Color(0x4D767676) else if (isOn) tint else Color(0xFF767676)
+        fun box(color: Color, inset: Float, style: DrawStyle = Fill) =
+          drawRoundRect(color, Offset(inset, inset), Size(side - 2 * inset, side - 2 * inset), CornerRadius(if (round) side / 2 else 2 * line), style)
         translate((size.width - side) / 2, (size.height - side) / 2) {
-          val middle = Offset(side / 2, side / 2)
-          when {
-            round -> {
-              drawCircle(Color.White, side / 2 - 0.2f * line, middle)
-              drawCircle(if (isOn) tint else edge, (side - line) / 2, middle, style = Stroke(line))
-              if (isOn) drawCircle(tint, 0.3f * side, middle)
-            }
-            isOn -> {
-              drawBox(tint, 0f, side, 2 * line)
-              val hook = Path().apply { moveTo(0.2f * side, 0.5f * side); lineTo(0.4f * side, 0.7f * side); lineTo(0.8f * side, 0.2f * side) }
-              drawPath(hook, Color.White, style = Stroke(0.16f * side, cap = StrokeCap.Butt, join = StrokeJoin.Miter))
-            }
-            else -> {
-              drawBox(edge, 0f, side, 2.5f * line)
-              drawBox(Color.White, line, side - 2 * line, 1.5f * line)
-            }
+          box(if (enabled) Color.White else Color(0xADF5F5F5), 0.2f * line)
+          if (isOn && !round) {
+            box(ink, 0f)
+            val hook = Path().apply { moveTo(0.2f * side, 0.5f * side); lineTo(0.4f * side, 0.7f * side); lineTo(0.8f * side, 0.2f * side) }
+            drawPath(hook, Color.White, if (enabled) 1f else 0.6f, Stroke(0.16f * side, cap = StrokeCap.Butt, join = StrokeJoin.Miter))
+          } else {
+            box(ink, line / 2, Stroke(line))
+            if (isOn) box(ink, 0.2f * side)
           }
         }
       },
   )
 }
-
-private fun DrawScope.drawBox(color: Color, from: Float, side: Float, corner: Float) =
-  drawRoundRect(color, Offset(from, from), Size(side, side), CornerRadius(corner))
 
 /** A part of the screen that its title opens and closes. */
 @Composable

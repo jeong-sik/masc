@@ -1,7 +1,7 @@
 // What a browser knows of a control and shows nobody: what is in it now, the
-// name that a label gives it, which others go off when it goes on, the colour of
-// the words in an empty field, and the parts of a progress bar. Runs inside the
-// laid-out page, so it holds everything it uses.
+// name that a label gives it, which others go off when it goes on, whether anybody
+// can use it, the colour of the words in an empty field, and the parts of a progress
+// bar. Runs inside the laid-out page, so it holds everything it uses.
 import type { Area, LayoutBox, Style } from './layout.ts'
 
 /** What is in a control now, where its attributes say what it began with, and what an element is called by others: by those that it names, or by the label around it or for it. */
@@ -25,6 +25,8 @@ export function stateOf(e: Element): Style {
     ...(radio && !radio.hasAttribute('value') ? { value: '' } : e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement ? { value: e.value } : e instanceof HTMLSelectElement ? { value: e.selectedOptions[0]?.textContent?.trim() ?? '' } : {}),
     // Where several radios of one group say that they are on, only the last one is.
     ...(e instanceof HTMLInputElement && e.checked ? { checked: '' } : {}), ...(radio && forms.length ? { among: `${forms.indexOf(radio.form)} ${radio.name}` } : {}), ...(label ? { 'aria-label': label } : {}),
+    // What is around a control can take it away from people as well: a fieldset for a browser, and any element for those who do not see the page.
+    ...(e.matches(':disabled') || e.closest('[aria-disabled="true"]') ? { disabled: '' } : {}),
   }
 }
 

@@ -36,7 +36,7 @@ import { extractObserverTopics, keeperRosterSources, markViewSynced, subscribeOb
 import { resourceCache, type Observed } from '../../core/resource-cache'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { isKeeperTimeline, keeperScreenCopy, keeperSegmentOf, parseKeeperEntityTab, type KeeperEntityTab } from '../../routes/router'
-import { isMobileViewport } from '../../shell/shell-state'
+import { isMobileViewport, pushShellToast } from '../../shell/shell-state'
 import { registerSubroutePreloader } from '../subroute-preloaders'
 import type { WorkspaceViewProps } from '../types'
 import { canAccessKeeperPrivateContent, isSignedInAccountMember } from './keeper-access'
@@ -65,6 +65,13 @@ import { KeeperDeletionRecords } from './keeper-deletion-records'
 import { deletionRequests } from './keeper-deletion-drafts'
 import { KeeperHeader, type KeeperHeaderProps } from './keeper-header'
 import { KeeperChatTab } from './keeper-chat-tab'
+import { KeeperSplitWall } from './keeper-split-wall'
+import {
+  SPLIT_WALL_MAX_PINS,
+  SPLIT_WALL_MIN_PINS,
+  splitWallStorageKey,
+  useSplitWallState,
+} from './keeper-split-wall-state'
 import { keeperChatDraft, keeperChatDraftScope, prepareWardrobeRequest } from './keeper-chat-draft'
 import type { KeeperConfigTabProps } from './keeper-config-tab'
 import type { KeeperMemoryTabProps } from './keeper-memory-tab'
@@ -510,6 +517,14 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
 
   const rosterItems: readonly KeeperRosterItem[] = roster.kind === 'value' ? roster.data : []
 
+  const splitWallKey = splitWallStorageKey(session, scope, epoch)
+  const authoritativeNames = useMemo<ReadonlySet<string> | null>(() => {
+    if (listing.kind !== 'value' || listing.data.truncated === true) return null
+    return new Set(listing.data.rows.map((k) => k.name))
+  }, [listing])
+  const splitWall = useSplitWallState(splitWallKey, authoritativeNames)
+  const splitWallActive = splitWall.state.active && splitWall.state.pinned.length >= SPLIT_WALL_MIN_PINS
+
   /** The Keeper on display while none is chosen: the first of the list at that time. It stays while the list changes. */
   const [unchosenName, setUnchosenName] = useState<string | null>(null)
   const activeKeeper = useMemo<KeeperRosterItem | null>(() => {
@@ -528,7 +543,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   }
 
   const activeSegment = keeperSegmentOf(activeTab, route.query)
-  const stageScrollKey = `${activeKeeper?.name ?? ''}\0${activeTab}\0${activeSegment ?? ''}`
+  const stageScrollKey = `${splitWallActive ? 'wall' : activeKeeper?.name ?? ''}\0${activeTab}\0${activeSegment ?? ''}`
   const prevStageScrollKeyRef = useRef(stageScrollKey)
   useLayoutEffect(() => {
     if (prevStageScrollKeyRef.current === stageScrollKey) return
@@ -557,10 +572,30 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
 
   const handleSelectKeeper = useCallback(
     (name: string) => {
+      splitWall.setActive(false)
       setLocalSelectedName(name)
       props.onNavigate(keeperPath(name, activeTab))
     },
-    [props, activeTab],
+    [splitWall, props, activeTab],
+  )
+
+  const handleTogglePinKeeper = useCallback(
+    (name: string) => {
+      const outcome = splitWall.togglePin(name)
+      if (outcome === 'limit_reached') {
+        pushShellToast(`분할 월은 최대 ${SPLIT_WALL_MAX_PINS}개의 Keeper까지 고정할 수 있습니다.`, 'info')
+      }
+    },
+    [splitWall],
+  )
+
+  const handleOpenFullChatFromWall = useCallback(
+    (name: string) => {
+      splitWall.setActive(false)
+      setLocalSelectedName(name)
+      props.onNavigate(keeperPath(name, 'chat'))
+    },
+    [splitWall, props],
   )
 
   const handleSelectTab = useCallback(
@@ -698,7 +733,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   }
 
   // One announcement and retry action in a pane the operator can reach.
-  const noticeInDetail = mobile ? Boolean(props.entityId) : activeKeeper === null
+  const noticeInDetail = mobile ? (splitWallActive || Boolean(props.entityId)) : (!splitWallActive && activeKeeper === null)
   const turnUnavailable = (keeper: KeeperRosterItem) => turnRows !== null
     && (turnRows.get(keeper.name)?.status === 'unavailable' || missingTurn(keeper, turnRows))
   const selectedUnavailable = activeKeeper !== null && turnUnavailable(activeKeeper)
@@ -712,14 +747,14 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   const readNotice = html`<${KeeperRosterNotice} roster=${roster} turns=${turns}
     unavailable=${visibleUnavailable} retryRoster=${retryListing} retryTurns=${() => refreshSource('turns', 'manual')} />`
   const awaitingDeletion = deletionRequests.value.some(item => item.keeper === props.entityId)
-  const deletionsInDetail = mobile ? !!props.entityId : rosterCollapsed
+  const deletionsInDetail = mobile ? (splitWallActive || Boolean(props.entityId)) : rosterCollapsed
   const deletions = canAccessAdmin(session) && html`
     <${KeeperDeletionRecords} key=${`deletions:${epoch}`}
       roster=${roster.kind === 'value' ? rosterItems : undefined}
       onCompleted=${handleDeletedKeeper} />
   `
   return html`
-    <div ref=${workspaceRef} className="kp-workspace-shell" data-workspace="keepers" data-keepers-scope="operator" data-keeper-pane=${props.entityId ? 'detail' : 'list'}>
+    <div ref=${workspaceRef} className="kp-workspace-shell" data-workspace="keepers" data-keepers-scope="operator" data-keeper-pane=${splitWallActive || props.entityId ? 'detail' : 'list'}>
       ${followsModels && html`<${ModelsFollower} />`}
       <div
         ref=${kpRootRef}
@@ -744,6 +779,11 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
           }}
           collapsed=${!mobile && rosterCollapsed}
           onCollapseRoster=${!mobile ? toggleRosterCollapsed : undefined}
+          pinnedKeepers=${splitWall.state.pinned}
+          splitWallActive=${splitWallActive}
+          onTogglePinKeeper=${handleTogglePinKeeper}
+          onToggleSplitWall=${() => splitWall.setActive(!splitWallActive)}
+          onClearPinnedKeepers=${splitWall.clearPins}
         />
 
         <${SplitHandle}
@@ -762,7 +802,24 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
         <section ref=${stageRef} className="kp-stage" aria-label="Keeper 작업 공간" tabIndex="-1">
         ${deletionsInDetail && deletions}
         ${noticeInDetail && readNotice}
-        ${!activeKeeper
+        ${splitWallActive
+          ? html`
+              <${KeeperSplitWall}
+                pinnedNames=${splitWall.state.pinned}
+                rosterItems=${rosterItems}
+                turnPreviews=${fleetTurnPreviews}
+                turnsObservation=${turnsObservation}
+                layout=${splitWall.state.layout}
+                rosterCollapsed=${!mobile && rosterCollapsed}
+                onToggleRoster=${toggleRosterCollapsed}
+                onLayoutChange=${splitWall.setLayout}
+                onUnpinKeeper=${splitWall.unpin}
+                onOpenFullChat=${handleOpenFullChatFromWall}
+                onExitSplitWall=${() => splitWall.setActive(false)}
+                onMutated=${() => void refreshRoster('manual')}
+              />
+            `
+          : !activeKeeper
           ? html`
               <div className="kp-scroll-pane">
                 ${!mobile && rosterCollapsed && html`

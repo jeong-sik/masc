@@ -16,7 +16,7 @@ import {
   useState,
   type SyntheticEvent,
 } from 'react'
-import { PanelLeftClose, Settings } from 'lucide-react'
+import { Columns2, PanelLeftClose, Pin, PinOff, Settings, X } from 'lucide-react'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { kSlot } from '../../components/keeper-badge'
 import { RefreshButton } from '../../components/primitives/refresh-button'
@@ -67,6 +67,7 @@ import { KeeperGroupSettings } from './keeper-group-settings'
 import { KeeperGroupHeading } from './keeper-roster-heading'
 import { KeeperRosterRow } from './keeper-roster-row'
 import { filterAndSortRoster } from './keeper-roster-view'
+import { SPLIT_WALL_MAX_PINS, SPLIT_WALL_MIN_PINS } from './keeper-split-wall-state'
 import type { KeeperTurnsObservation } from './turn-elapsed'
 import type { KeeperRosterItem, RosterMode } from './types'
 
@@ -92,6 +93,11 @@ export interface KeeperRosterProps {
   readonly moveTransport?: GroupMoveTransport
   readonly collapsed?: boolean
   readonly onCollapseRoster?: () => void
+  readonly pinnedKeepers?: readonly string[]
+  readonly splitWallActive?: boolean
+  readonly onTogglePinKeeper?: (name: string) => void
+  readonly onToggleSplitWall?: () => void
+  readonly onClearPinnedKeepers?: () => void
 }
 
 const ROSTER_MODES: readonly { readonly mode: RosterMode; readonly label: string }[] = [
@@ -173,6 +179,9 @@ export function KeeperRoster(props: KeeperRosterProps) {
     () => filterAndSortRoster(items, mode, query),
     [items, mode, query],
   )
+  const pinnedSet = useMemo(() => new Set(props.pinnedKeepers ?? []), [props.pinnedKeepers])
+  const pinnedCount = pinnedSet.size
+  const pinLimitReached = pinnedCount >= SPLIT_WALL_MAX_PINS
   const closed = closedRosterGroups.value
   const isSearching = query.trim() !== ''
   const lines = useMemo(() => mode === 'companies' && !mobile
@@ -433,6 +442,44 @@ export function KeeperRoster(props: KeeperRosterProps) {
             `}
           </div>
         `}
+        ${props.onToggleSplitWall && pinnedCount > 0 && html`
+          <div className="kp-roster-wall-bar" data-testid="keeper-split-wall-bar">
+            <button
+              type="button"
+              className=${props.splitWallActive ? 'btn-primary btn-sm kp-roster-wall-toggle' : 'btn-ghost btn-sm kp-roster-wall-toggle'}
+              data-testid="keeper-split-wall-toggle"
+              aria-pressed=${Boolean(props.splitWallActive)}
+              disabled=${pinnedCount < SPLIT_WALL_MIN_PINS}
+              title=${pinnedCount < SPLIT_WALL_MIN_PINS
+                ? `Keeper를 ${SPLIT_WALL_MIN_PINS}개 이상 고정하면 분할 월이 열립니다`
+                : props.splitWallActive
+                  ? '단일 Keeper 화면으로 돌아가기'
+                  : '고정한 Keeper를 분할 월로 보기'}
+              onClick=${props.onToggleSplitWall}
+            >
+              <${Columns2} size=${14} aria-hidden="true" />
+              <span>
+                ${props.splitWallActive
+                  ? `분할 월 종료 (${pinnedCount})`
+                  : pinnedCount >= SPLIT_WALL_MIN_PINS
+                    ? `분할 월 열기 (${pinnedCount})`
+                    : `분할 고정 ${pinnedCount}/${SPLIT_WALL_MAX_PINS} · 1개 더 고정`}
+              </span>
+            </button>
+            ${props.onClearPinnedKeepers && html`
+              <button
+                type="button"
+                className="btn-ghost btn-sm btn-icon kp-roster-wall-clear"
+                data-testid="keeper-split-wall-clear"
+                aria-label="분할 고정 모두 해제"
+                title="분할 고정 모두 해제"
+                onClick=${props.onClearPinnedKeepers}
+              >
+                <${X} size=${13} aria-hidden="true" />
+              </button>
+            `}
+          </div>
+        `}
         ${matchCount}
         ${held !== undefined && html`<${GroupDropPlaces} over=${over} takesNone=${held.group !== null} />`}
         ${naming !== null && html`
@@ -504,6 +551,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
             const isMoving = bound.has(keeper.name)
             const mayMove = mode === 'companies' && !mobile && !isMoving && canAdminOperatorKeeper(keeper.ownership, session)
             const drag = dragProps({ kind: 'keeper', name: keeper.name }, keeper.name, mayMove)
+            const isPinned = pinnedSet.has(keeper.name)
             return html`
               <${KeeperRosterRow}
                 ...${inGroup(line.groupKey, keeper.group)}
@@ -528,6 +576,27 @@ export function KeeperRoster(props: KeeperRosterProps) {
                   onPick=${(group: KeeperGroupName) => moveFromMenu(keeper.name, { kind: 'existing', group })}
                   onNewGroup=${() => setNaming(keeper.name)}
                 />
+              `}
+              ${props.onTogglePinKeeper && html`
+                <span className="kp-roster-pin-wrap" data-pinned=${isPinned ? 'true' : 'false'}>
+                  <button
+                    type="button"
+                    className="kp-roster-pin"
+                    data-testid=${`keeper-pin-btn-${keeper.name}`}
+                    data-pin-keeper=${keeper.name}
+                    aria-pressed=${isPinned}
+                    aria-label=${isPinned ? `${keeper.name} 분할 고정 해제` : `${keeper.name} 분할 월에 고정`}
+                    title=${isPinned
+                      ? '분할 고정 해제'
+                      : pinLimitReached
+                        ? `최대 ${SPLIT_WALL_MAX_PINS}개까지 고정할 수 있습니다`
+                        : '분할 월에 고정 (2~4개)'}
+                    disabled=${!isPinned && pinLimitReached}
+                    onClick=${() => props.onTogglePinKeeper?.(keeper.name)}
+                  >
+                    <${isPinned ? PinOff : Pin} size=${13} aria-hidden="true" />
+                  </button>
+                </span>
               `}
             `
           }}

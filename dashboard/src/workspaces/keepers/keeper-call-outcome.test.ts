@@ -37,6 +37,13 @@ it('keeps a measured zero apart from a duration nobody measured', async () => {
   ])
 })
 
+it('answers a failed read, and does not throw, when a call input is not JSON', async () => {
+  authSession.value = makeSignedInSession({ role: 'admin' })
+  vi.stubGlobal('fetch', async (url: string) => toolCallsReply(toolCallsRead(url)!, { calls: [{ inputJson: '{' }] }))
+  expect((await readKeeperToolCalls('studio', 50)).ok).toBe(false)
+  expect((await readKeeperToolCalls('studio', 50, undefined, { from: 1, until: 2 })).ok).toBe(false)
+})
+
 it('does not invent the returned window or round fractional measurements into missing counters', async () => {
   authSession.value = makeSignedInSession({ role: 'admin' })
   vi.stubGlobal('fetch', async () => Response.json({

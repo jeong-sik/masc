@@ -306,6 +306,19 @@ let test_raw_io_routes_require_admin () =
         Alcotest.(check (list (list string))) "only summary fields"
           [ [ "duration_ms"; "outcome"; "task_id"; "tool"; "ts" ] ]
           (member "entries" summary |> to_list |> List.map (fun entry -> List.sort String.compare (keys entry)));
+        append store
+          (`Assoc
+              (("failure_class", `String "from-another-version")
+               :: to_assoc (row ~keeper:"worker-editor" ~execution_id:"unread" ~ts:1.6 ~output:"")));
+        let status, own =
+          get ~router:personal ~headers:(Masc_test_rbac_fixture.worker_headers fx) state
+            "/api/v1/external-activity/mine/calls?keeper=worker-editor"
+        in
+        Alcotest.(check int) "one unreadable row does not refuse the owner" 200 status;
+        Alcotest.(check string) "the answer says it has a hole" "coverage_gap"
+          (member "health" own |> to_string);
+        Alcotest.(check int) "the hole is counted among the rows read" 1
+          ((member "scanned" own |> to_int) - List.length (member "entries" own |> to_list));
         let fork headers keeper query =
           get ~router ~headers state ("/api/v1/keepers/" ^ keeper ^ "/forks?" ^ query) in
         let parent = "view=parent&turn_ref=trace-a%231" in

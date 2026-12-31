@@ -544,6 +544,7 @@ export interface KeeperToolCallsData {
   readonly keeper: string
   readonly health: string
   readonly stale_reason: string | null
+  // For the newest calls, every row the log answered. Rows it could not read are not in entries.
   readonly count: number
   readonly entries: readonly KeeperToolCallEntry[]
   // Present when a period was asked: whether the period held more rows than came back.

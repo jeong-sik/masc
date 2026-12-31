@@ -3429,6 +3429,7 @@
   masc.failure_progress_laws
   masc.panel_core
   masc.goal_measure
+  masc.keeper_identity
   masc.patchbay
   masc.patchbay_stage
   masc.tool_metrics_store

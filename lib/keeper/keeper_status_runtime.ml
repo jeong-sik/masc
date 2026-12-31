@@ -46,7 +46,8 @@ let keeper_turn_record_source_health
 (* The tool-call sources answer the same question one rung higher up. A
    telemetry coverage gap is a fact about the pipeline that wrote the rows,
    so it outranks how fresh the newest row is: a store can be perfectly
-   current about the window it did record and still be missing an hour.
+   current about the window it did record and still be missing an hour. A row
+   the reader had to leave out is a hole of the same kind.
 
    A gap the store has since caught up past is history, not a verdict. That
    test is [source_ts >= gap_ts], and it is here rather than left to callers

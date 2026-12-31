@@ -132,12 +132,23 @@ function entryOf(keeper: string, ref: KeeperToolCallsRead_call$key): KeeperToolC
   }
 }
 
+/** An input that is not JSON fails the read, as any answer that cannot be decoded. */
+function entriesOf(keeper: string, calls: readonly KeeperToolCallsRead_call$key[]): Result<KeeperToolCallEntry[], ApiError> {
+  try {
+    return ok(calls.map(call => entryOf(keeper, call)))
+  } catch {
+    return err(decodeFailed('도구 호출의 입력을 읽을 수 없습니다.'))
+  }
+}
+
 function windowOf(
   keeper: string, page: KeeperToolCallsRead_window$data, window: KeeperToolCallsData['window'],
 ): Result<KeeperToolCallsData, ApiError> {
-  return page.keeper !== keeper ? unmatched() : ok({
+  if (page.keeper !== keeper) return unmatched()
+  const entries = entriesOf(keeper, page.calls)
+  return !entries.ok ? entries : ok({
     keeper, count: page.calls.length, health: page.health, stale_reason: page.staleReason ?? null,
-    entries: page.calls.map(call => entryOf(keeper, call)), window,
+    entries: entries.value, window,
   })
 }
 
@@ -152,9 +163,11 @@ async function readRecent(keeper: string, limit: number, options: ReadOptions): 
   const answer = await fetchRelaySnapshot<KeeperToolCallsReadRecentQuery>(recentQuery, { keeper, limit }, options)
   if (!answer.ok) return answer
   const page = answer.value.keeperToolCalls
-  return page.keeper !== keeper ? unmatched() : ok({
+  if (page.keeper !== keeper) return unmatched()
+  const entries = entriesOf(keeper, page.calls)
+  return !entries.ok ? entries : ok({
     keeper, count: page.count, health: page.health, stale_reason: page.staleReason ?? null,
-    entries: page.calls.map(call => entryOf(keeper, call)),
+    entries: entries.value,
   })
 }
 

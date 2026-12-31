@@ -20,6 +20,7 @@ let parse req =
 
 type page =
   { rows : Keeper_tool_call_view.row list
+  ; scanned : int
   ; health : string
   ; window : (string * Yojson.Safe.t) list
   }
@@ -35,7 +36,9 @@ let page ?(fields = []) (found : Keeper_tool_call_window.t) =
        ]
        @ fields)
   in
-  { rows = found.rows; health = found.status.health; window = [ "window", window ] }
+  { rows = found.rows; scanned = found.count; health = found.status.health
+  ; window = [ "window", window ]
+  }
 ;;
 
 let read ~config ~keeper_name ~limit selection =
@@ -48,7 +51,8 @@ let read ~config ~keeper_name ~limit selection =
   match selection with
   | Recent ->
     let* recent = available (Keeper_tool_call_view.read_page ~config ~keeper_name ~limit) in
-    Ok { rows = recent.rows; health = recent.status.health; window = [] }
+    Ok
+      { rows = recent.rows; scanned = recent.count; health = recent.status.health; window = [] }
   | Between (from, until, All) ->
     let* found =
       available (Keeper_tool_call_window.between ~config ~keeper_name ~from ~until ~limit)

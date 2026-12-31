@@ -222,14 +222,14 @@ let personal_call_json (row : Keeper_tool_call_view.row) =
            "tool", `String row.tool; "outcome", `String outcome;
            "duration_ms", Json_encode.float_opt row.duration_ms ]
 
-let personal_call_page ~keeper_name { Server_keeper_call_window.rows; health; window } =
+let personal_call_page ~keeper_name { Server_keeper_call_window.rows; scanned; health; window } =
   let entries = List.filter_map (fun (row : Keeper_tool_call_view.row) ->
     match row.record_kind with
     | Keeper_tool_call_row.Tool_call -> Some (personal_call_json row)
     | Lifecycle_event -> None) rows in
   `Assoc ([ "schema", `String "masc.personal_tool_activity.v1";
             "keeper", `String keeper_name; "health", `String health;
-            "scanned", `Int (List.length rows); "entries", `List entries ] @ window)
+            "scanned", `Int scanned; "entries", `List entries ] @ window)
 
 let personal_calls state _actor request reqd =
   let module Calls = Keeper_tool_call_view in

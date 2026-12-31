@@ -1740,6 +1740,17 @@ let draw_tool_calls_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
           ~w:(Int.max 0 (rect.w - (2 * pad_x)))
           ~h:1
       in
+      let calls_reason =
+        Option.bind (Observed.to_option st.tool_calls)
+          (fun (page : Wire_keeper_tool_calls.keeper_tool_calls_page) ->
+            page.stale_reason)
+      in
+      let coverage reasons =
+        List.filter_map Fun.id reasons
+        |> List.sort_uniq String.compare
+        |> List.map (( ^ ) " · ")
+        |> String.concat ""
+      in
       (match Observed.to_option st.tool_stats with
       | Some stats ->
           let failed, unresolved =
@@ -1752,11 +1763,7 @@ let draw_tool_calls_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
             if unresolved = 0 then ""
             else Printf.sprintf " · %d pending/unknown" unresolved
           in
-          let coverage =
-            match stats.stale_reason with
-            | Some detail -> " · " ^ detail
-            | None -> ""
-          in
+          let coverage = coverage [ stats.stale_reason; calls_reason ] in
           let top_str =
             stats.tools |> List.take 3
             |> List.map (fun (t : Wire_keeper_tool_calls.keeper_tool_stat_row) ->
@@ -1801,7 +1808,8 @@ let draw_tool_calls_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
                ~max_w:hdr_r.w ~style:(Typography.whisper ~bg theme)
                (Ops_common.say model
                   ~ko:"도구 호출 통계 · [Enter/Space] 결과 조회/더보기"
-                  ~en:"Tool Calls · [Enter/Space] Fetch / More")));
+                  ~en:"Tool Calls · [Enter/Space] Fetch / More"
+                ^ coverage [ calls_reason ])));
       incr y
     end;
     if !y < bot && rect.h >= 6 then begin

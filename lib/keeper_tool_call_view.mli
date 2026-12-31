@@ -111,10 +111,12 @@ val source_status :
   -> masc_root:string
   -> keeper_name:string
   -> now:float
+  -> unreadable:string list
   -> row list
   -> source_status
 (** How current the tool-call source is for [keeper_name], from the rows just
-    read. With [period] [(from, until)] the rows are that period's, and only
+    read. [unreadable] says why each row left out of them could not be read: with
+    any, [health] is ["coverage_gap"] and [stale_reason] names the first. With [period] [(from, until)] the rows are that period's, and only
     coverage gaps logged in [[from, until)] (or with no timestamp) count. *)
 
 type error =
@@ -122,7 +124,7 @@ type error =
       (** The read index could not be built or read. Not answered as an empty
           list: a Keeper that made no calls is a different fact. *)
   | Row_unreadable of string
-      (** One unreadable indexed row fails the entire query. The error
+      (** A row that cannot be read, in an answer that needs every row. The error
           identifies the row and the field that failed decoding. *)
   | Invalid_request of string
 
@@ -132,16 +134,22 @@ val rows_of_entries : Yojson.Safe.t list -> (row list, error) result
 (** Read the rows an index answered, with each tool's definition file looked
     up. One unreadable row is [Row_unreadable]. *)
 
+val readable_rows : Yojson.Safe.t list -> row list * string list
+(** As {!rows_of_entries}, but the rows that can be read stay, and the second
+    list says why each other one could not. The caller states it, by
+    {!source_status}. *)
+
 type page =
   { keeper : string
-  ; count : int
+  ; count : int  (** The rows the ledger answered, readable or not. *)
   ; status : source_status
-  ; rows : row list  (** Oldest first, as the log answers them. *)
+  ; rows : row list  (** Those that can be read, oldest first. *)
   }
 
 val read_page :
   config:Workspace.config -> keeper_name:string -> limit:int -> (page, error) result
-(** The [limit] most recent rows of one Keeper. [limit] is not clamped here. *)
+(** The [limit] most recent rows of one Keeper. [limit] is not clamped here. A
+    row that cannot be read does not cost the others theirs: [status] says it. *)
 
 type window =
   { entries : row list  (** Oldest first, every record kind. *)
@@ -150,11 +158,25 @@ type window =
         (** The oldest row the ledger still holds for any Keeper. *)
   }
 
+val entries_between :
+  config:Workspace.config
+  -> keeper_name:string
+  -> from:float
+  -> until:float
+  -> limit:int
+  -> (Keeper_tool_call_index.window, error) result
+(** One Keeper's rows with [ts] in [[from, until)], not yet decoded. A window
+    that ends before it starts is [Invalid_request]. *)
+
 val read_between :
-  keeper_name:string -> from:float -> until:float -> limit:int -> (window, error) result
-(** One Keeper's rows with [ts] in [[from, until)], decoded like
-    {!read_page}: an unreadable row fails the read with [Row_unreadable]. A
-    window that ends before it starts is [Invalid_request]. *)
+  config:Workspace.config
+  -> keeper_name:string
+  -> from:float
+  -> until:float
+  -> limit:int
+  -> (window, error) result
+(** {!entries_between} for a reader that counts: an unreadable row fails the
+    read with [Row_unreadable]. *)
 
 val fold_spans :
   start:(ledger_from:float option -> Keeper_tool_call_index.span list * 'a)

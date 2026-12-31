@@ -685,13 +685,6 @@ let read_recent_turn_rows ~keeper_name ~max_turns ~range ~holds =
     |> Result.map_error (fun detail -> Index_unavailable detail)
 ;;
 
-let read_between ?keeper_name ~from ~until ~limit () =
-  match store () with
-  | None -> Ok { Keeper_tool_call_index.entries = []; truncated = false; ledger_from = None }
-  | Some store ->
-    Keeper_tool_call_index.rows_between ~store ?keeper_name ~from ~until ~limit ()
-    |> Result.map_error (fun detail -> Index_unavailable detail)
-
 let fold_spans ~start ~wants ~f =
   match store () with
   | None ->

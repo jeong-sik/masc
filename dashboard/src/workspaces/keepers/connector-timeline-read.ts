@@ -68,7 +68,7 @@ export async function readConnectorCalls(
         const response = await read(name, limit, signal)
         if (!active()) return
         if (response.ok && response.value.keeper === name) {
-          const { entries, health } = response.value
+          const { entries, health, count } = response.value
           // 'stale' reports only the age of this Keeper's newest row; rows the log
           // lost arrive as 'coverage_gap'. Age alone does not make a read partial.
           const rows = connectorCalls(source, entries)
@@ -76,7 +76,7 @@ export async function readConnectorCalls(
             : response.value.window?.partial ? '기간 시작부터 보관된 기록이 없습니다.'
               : response.value.window?.scope === 'connector_failures' && rows.length !== entries.length ? '연결 정보 불일치' : undefined
           // A period read says itself whether the period held more rows.
-          const full = response.value.window ? response.value.window.truncated : entries.length >= limit
+          const full = response.value.window ? response.value.window.truncated : count >= limit
           page = { name, rows, full, warning, clockReversed: response.value.window?.clockReversed }
         }
       } catch {

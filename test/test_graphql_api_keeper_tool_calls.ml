@@ -9,13 +9,14 @@ let keeper = "editor"
    puts one row at the ledger's end. *)
 let with_ledger f =
   with_workspace @@ fun ~base_path ~config ->
+  Log.init ~base_path ();
+  let ledger_dir = Log.store_dir () in
   Fun.protect
     ~finally:(fun () ->
       Option.iter (fun ledger_dir -> Keeper_tool_call_index.forget_for_ledger ~ledger_dir)
-        (Log.store_dir ());
+        ledger_dir;
       Log.reset_for_testing ())
   @@ fun () ->
-  Log.init ~base_path ();
   let path =
     match Log.current_log_path () with
     | Some path -> path
@@ -49,7 +50,7 @@ let calls json = Json.member "calls" json
 let window_query field ?limit ~from ~until () =
   Printf.sprintf
     "{ %s(keeper: \"%s\", from: %f, until: %f%s) { keeper from until truncated ledgerFrom health \
-     calls { executionId } } }"
+     staleReason calls { executionId } } }"
     field keeper from until
     (Option.fold ~none:"" ~some:(Printf.sprintf ", limit: %d") limit)
 
@@ -157,15 +158,87 @@ let test_a_period_reads_its_calls () =
     (health (window (read 5. (Unix.gettimeofday () +. 60.))));
   Alcotest.(check bool) "a period that ends before it starts" true (refused (read 10. 5.))
 
+(* The server answers requests before it opens the ledger it writes to. *)
+let test_a_ledger_not_opened_yet_is_read () =
+  with_ledger @@ fun ~config ~append ->
+  append (row ~ts:7. "kept");
+  Log.reset_for_testing ();
+  List.iter
+    (fun (field, query) ->
+      Alcotest.(check string_list) (field ^ " reads the ledger itself") [ "kept" ]
+        (ask ~config query |> data field |> calls |> ids))
+    [ ( "keeperToolCalls"
+      , "{ keeperToolCalls(keeper: \"editor\") { calls { executionId } } }" )
+    ; "keeperToolCallsBetween", window_query "keeperToolCallsBetween" ~from:5. ~until:10. ()
+    ]
+
+let test_an_unreadable_row_costs_no_other () =
+  with_ledger @@ fun ~config ~append ->
+  append (row ~ts:6. "good");
+  append (row ~ts:7. ~extra:[ "failure_class", `String "from-another-version" ] "bad");
+  let recent =
+    ask ~config
+      "{ keeperToolCalls(keeper: \"editor\") { count health staleReason calls { executionId } } }"
+    |> data "keeperToolCalls"
+  in
+  let between from until =
+    ask ~config (window_query "keeperToolCallsBetween" ~from ~until ())
+    |> data "keeperToolCallsBetween"
+  in
+  let health answer = Json.(member "health" answer |> to_string) in
+  List.iter
+    (fun (label, answer) ->
+      Alcotest.(check string_list) (label ^ " keeps the readable call") [ "good" ] (ids (calls answer));
+      Alcotest.(check string) (label ^ " says it has a hole") "coverage_gap" (health answer);
+      Alcotest.(check bool) (label ^ " names the row") true
+        (String_util.contains_substring Json.(member "staleReason" answer |> to_string)
+           "execution_id bad"))
+    [ "the newest calls", recent; "a period", between 5. 10. ];
+  Alcotest.(check int) "both rows were looked at" 2 Json.(member "count" recent |> to_int);
+  Alcotest.(check bool) "a period without that row has no hole" true
+    (health (between 5. 7.) <> "coverage_gap")
+
+(* Attaches a shipped service by the catalog of tools it answered, and gives
+   the name one of them is called by. *)
+let attach_service ~(config : Workspace.config) remote_name =
+  let provider_id = "github" in
+  let provider =
+    match Keeper_oauth_declarations.find provider_id with
+    | Some (Keeper_oauth_declarations.Declared provider) -> provider
+    | Some (Keeper_oauth_declarations.Unreadable _) | None ->
+      Alcotest.failf "%s is not declared" provider_id
+  in
+  let path =
+    Masc.Keeper_identity_tools.catalog_path ~base_path:config.base_path ~keeper_name:keeper
+      ~provider_id ~account:Keeper_oauth_account.default
+  in
+  mkdir_p (Filename.dirname path);
+  write_raw path
+    (Yojson.Safe.to_string
+       (`Assoc
+           [ "provider_id", `String provider_id; "provider_label", `String "GitHub"
+           ; "discovered_at", `Float 1.
+           ; ( "tools"
+             , `List
+                 [ `Assoc
+                     [ "name", `String remote_name; "description", `String "reads one"
+                     ; "input_schema", `Assoc [ "type", `String "object" ] ] ] ) ]));
+  Masc.Keeper_identity_tools.model_tool_name ~provider ~remote_name
+
 (* A failed call of a tool no attached service owns is not a connector's. *)
 let test_connector_failures_leave_out_other_failures () =
   with_ledger @@ fun ~config ~append ->
-  append (row ~ts:7. ~extra:[ "wire_outcome", `String "error" ] "own-tool-failed");
+  let service_tool = "tool", `String (attach_service ~config "get_issue") in
+  let failed = "wire_outcome", `String "error" in
+  append (row ~ts:6. ~extra:[ service_tool; failed ] "service-failed");
+  append (row ~ts:7. ~extra:[ service_tool ] "service-answered");
+  append (row ~ts:7. ~extra:[ failed ] "own-tool-failed");
   let read from until =
     ask ~config (window_query "keeperConnectorFailures" ~from ~until ())
   in
   let window = data "keeperConnectorFailures" (read 5. 10.) in
-  Alcotest.(check string_list) "no connector call failed" [] (ids (calls window));
+  Alcotest.(check string_list) "only the service's failed call" [ "service-failed" ]
+    (ids (calls window));
   Alcotest.(check (pair (float 0.) (float 0.))) "the period it read" (5., 10.)
     Json.(member "from" window |> to_number, member "until" window |> to_number);
   Alcotest.(check bool) "a period that ends before it starts" true (refused (read 10. 5.))
@@ -195,7 +268,8 @@ let test_a_turn_keeps_its_own_calls () =
   Alcotest.(check bool) "a reference that names no turn is refused" true
     (refused (ask ~config (turn_query "oops")))
 
-(* A post's receipt is told without the service's own message identifier. *)
+(* What [surfacePost] tells of a post leaves out the service's own message
+   identifier. The call's [output] still holds it. *)
 let test_a_post_says_what_it_left_behind () =
   with_ledger @@ fun ~config ~append ->
   finished_turn config;
@@ -228,7 +302,7 @@ let test_a_post_says_what_it_left_behind () =
   check "a post that did not" "failed"
     (`Assoc [ "__typename", `String "KeeperSurfacePostFailed"; "effect", `String "PROVEN_PRE_EFFECT" ]);
   check "a call that is no post" "edit" `Null;
-  Alcotest.(check bool) "the service's identifier stays on the server" false
+  Alcotest.(check bool) "surfacePost does not hold the service's identifier" false
     (String_util.contains_substring (Yojson.Safe.to_string body) "private-receipt")
 
 (* A result kept elsewhere is told apart from a tool that printed the same
@@ -274,6 +348,8 @@ let test_an_unreadable_ledger_is_an_error () =
       Alcotest.(check bool) (field ^ " is not an empty success") true (refused (ask ~config query)))
     [ "keeperToolCalls", "{ keeperToolCalls(keeper: \"editor\") { count } }"
     ; "keeperToolCallsBetween", window_query "keeperToolCallsBetween" ~from:0. ~until:5. ()
+    ; ( "keeperConnectorFailures"
+      , window_query "keeperConnectorFailures" ~from:0. ~until:5. () )
     ; "keeperTurnToolCalls", turn_query "trace-a#1"
     ; ( "keeperToolCallsByExecutionIds"
       , "{ keeperToolCallsByExecutionIds(keeper: \"editor\", executionIds: [\"x\"]) { tool } }" )
@@ -289,6 +365,10 @@ let suites =
       ; test_case "a stored result is a reference, printed text is not" `Quick
           test_a_stored_result_is_a_reference
       ; test_case "an unreadable ledger is an error" `Quick test_an_unreadable_ledger_is_an_error
+      ; test_case "a ledger the server has not opened yet is read" `Quick
+          test_a_ledger_not_opened_yet_is_read
+      ; test_case "an unreadable row is told and costs no other" `Quick
+          test_an_unreadable_row_costs_no_other
       ] )
   ; ( "keeperToolCallWindow"
     , [ test_case "a period reads its calls" `Quick test_a_period_reads_its_calls

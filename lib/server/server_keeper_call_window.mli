@@ -11,7 +11,8 @@ val parse : Httpun.Request.t -> (t, string) result
 
 type page =
   { rows : Keeper_tool_call_view.row list
-  ; health : string
+  ; scanned : int  (** The rows the ledger answered, readable or not. *)
+  ; health : string  (** ["coverage_gap"] when some of them could not be read. *)
   ; window : (string * Yojson.Safe.t) list
   }
 

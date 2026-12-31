@@ -9,27 +9,31 @@ type t =
   ; until : float
   ; truncated : bool
   ; ledger_from : float option
+  ; count : int
   ; status : View.source_status
   ; rows : View.row list
   }
 
-let window ~config ~keeper_name ~from ~until ~truncated ~ledger_from rows =
+let window ~config ~keeper_name ~from ~until ~truncated ~ledger_from ?(unreadable = []) rows =
   let status =
     View.source_status
       ~period:(from, until)
       ~masc_root:(Workspace.masc_dir config)
       ~keeper_name
       ~now:(Time_compat.now ())
+      ~unreadable
       rows
   in
-  { keeper = keeper_name; from; until; truncated; ledger_from; status; rows }
+  let count = List.length rows + List.length unreadable in
+  { keeper = keeper_name; from; until; truncated; ledger_from; count; status; rows }
 ;;
 
 let between ~config ~keeper_name ~from ~until ~limit =
-  let* { View.entries; truncated; ledger_from } =
-    View.read_between ~keeper_name ~from ~until ~limit
+  let* { Keeper_tool_call_index.entries; truncated; ledger_from } =
+    View.entries_between ~config ~keeper_name ~from ~until ~limit
   in
-  Ok (window ~config ~keeper_name ~from ~until ~truncated ~ledger_from entries)
+  let rows, unreadable = View.readable_rows entries in
+  Ok (window ~config ~keeper_name ~from ~until ~truncated ~ledger_from ~unreadable rows)
 ;;
 
 let unavailable result = Result.map_error (fun detail -> View.Store_unavailable detail) result

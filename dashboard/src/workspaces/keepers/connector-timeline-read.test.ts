@@ -59,6 +59,14 @@ describe('Progressive connector reads', () => {
     })
   })
 
+  it('says there may be older calls when a full page left out one it could not read', async () => {
+    const full: Record<string, boolean | undefined> = {}
+    await readConnectorCalls(sources.slice(0, 2), 50, new AbortController().signal,
+      page => { full[page.name] = page.full },
+      async keeper => ok({ ...calls(keeper), count: keeper === 'art' ? 50 : 49 }))
+    expect(full).toEqual({ art: true, audio: false })
+  })
+
   it('moves a newly selected Keeper to the next free slot and still reads the roster once', async () => {
     const selected: { current: TimelineFilters } = { current: {} }
     const visits: string[] = []

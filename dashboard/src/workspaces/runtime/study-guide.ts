@@ -71,6 +71,15 @@ function scene(look: PictureId) {
       <circle cx="80" cy="26" r="4" fill="var(--ok-fg)" stroke="none" />
       <circle cx="72" cy="14" r="3.5" fill="var(--warn-fg)" stroke="none" />
       <circle cx="26" cy="13" r="3" fill="var(--err-fg)" stroke="none" />`
+    case 'carbon': return html`
+      <path stroke="var(--focus)" strokeWidth="2" opacity=".55" d="M10 60a38 38 0 0 1 76 0" />
+      <rect x="5" y="40" width="24" height="16" rx="8" fill="var(--bg-3)" stroke="var(--focus)" strokeWidth="1.8" />
+      <rect x="67" y="40" width="24" height="16" rx="8" fill="var(--bg-3)" stroke="var(--focus)" strokeWidth="1.8" />
+      <path fill="var(--focus)" stroke="none" d="m77 10 2 7 7 2-7 2-2 7-2-7-7-2 7-2z" />
+      <circle cx="18" cy="24" r="4.5" fill="var(--info-fg)" stroke="none" />
+      <circle cx="28" cy="14" r="3.2" fill="var(--err-fg)" stroke="none" />
+      <circle cx="14" cy="13" r="3" fill="var(--warn-fg)" stroke="none" />
+      <circle cx="84" cy="29" r="3.5" fill="var(--ok-fg)" stroke="none" />`
   }
 }
 

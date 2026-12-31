@@ -267,6 +267,18 @@
   border-color: color-mix(in oklab, var(--focus) 24%, var(--line-1));
 }
 
+:is(.kp-chat-main, .kp-chat-sample)[data-illustration="carbon"] {
+  --chat-corner: 1.25rem;
+  --chat-trim: var(--focus);
+  --chat-rule: linear-gradient(90deg, var(--focus) 0 28%, var(--line-1) 28% 100%);
+  --chat-depth: 0 1px 2px oklch(0.08 0.005 260 / 0.36);
+}
+
+.kp-chat-main[data-illustration="carbon"] .kp-msg[data-role="user"] {
+  --card-fill: color-mix(in oklab, var(--focus) 14%, var(--bg-1));
+  border-color: color-mix(in oklab, var(--focus) 28%, var(--line-1));
+}
+
 .kp-chat-pick-intro {
   display: flex;
   align-items: center;

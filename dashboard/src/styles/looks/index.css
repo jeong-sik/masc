@@ -15,6 +15,7 @@
 @import './quiet/theme.css';
 @import './dusk/theme.css';
 @import './cloud/theme.css';
+@import './carbon/theme.css';
 @import './palettes.css';
 @import './surfaces.css';
 @import './motion.css';
@@ -109,4 +110,10 @@
   --look-panorama: url('./cloud/panorama.svg?no-inline');
   --look-vignette: url('./cloud/vignette.svg?no-inline');
   --look-arrival: dl-glide;
+}
+
+:root[data-dashboard-look="carbon"], [data-theme-option="carbon"], [data-illustration="carbon"] {
+  --look-panorama: url('./carbon/panorama.svg?no-inline');
+  --look-vignette: url('./carbon/vignette.svg?no-inline');
+  --look-arrival: dl-settle;
 }

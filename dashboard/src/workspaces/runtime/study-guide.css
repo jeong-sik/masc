@@ -44,6 +44,10 @@
   --guide-wax: color-mix(in oklab, var(--focus) 16%, white);
   --guide-flame: var(--focus);
 }
+.study-guide[data-picture="carbon"] {
+  --guide-wax: color-mix(in oklab, var(--focus) 22%, #edf3ff);
+  --guide-flame: var(--focus);
+}
 
 /* Only the space left by the title and close button belongs to the picture. */
 .study-panel > header:has(> .study-landscape) {

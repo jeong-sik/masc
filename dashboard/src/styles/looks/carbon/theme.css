@@ -1,0 +1,231 @@
+/* Clean cool-charcoal Material 3 Dark sheets inspired by Google Gemini.
+   Sky Google Blue leads actions, pills, and focus, with luminous four-colour
+   accents restrained to the chrome. */
+:root[data-dashboard-look="carbon"] {
+  --theme-accent: oklch(0.785 0.115 256);
+  --bg-0: oklch(0.186 0.004 260);
+  --bg-1: oklch(0.238 0.005 260);
+  --bg-2: oklch(0.278 0.007 260);
+  --bg-3: oklch(0.316 0.009 260);
+  --bg-4: oklch(0.354 0.011 260);
+  --line-1: oklch(0.358 0.008 260);
+  --line-2: oklch(0.456 0.010 260);
+  --line-3: oklch(0.592 0.011 260);
+  --fg-1: oklch(0.924 0.005 260);
+  --fg-2: oklch(0.832 0.008 260);
+  --fg-3: oklch(0.752 0.010 260);
+  --fg-4: oklch(0.665 0.009 260);
+  --cta-bg: oklch(0.815 0.100 256);
+  --cta-bg-hover: oklch(0.860 0.085 256);
+  --cta-fg: oklch(0.245 0.088 261);
+  --ok: oklch(0.775 0.130 148);
+  --ok-fg: oklch(0.825 0.120 148);
+  --warn: oklch(0.840 0.138 82);
+  --warn-fg: oklch(0.875 0.128 82);
+  --err: oklch(0.715 0.158 24);
+  --err-fg: oklch(0.785 0.145 24);
+  --info: oklch(0.785 0.115 256);
+  --info-fg: oklch(0.835 0.100 256);
+  --stalled: oklch(0.765 0.128 303);
+  --stalled-fg: oklch(0.815 0.118 303);
+  --idle: oklch(0.680 0.009 260);
+  --idle-fg: oklch(0.755 0.009 260);
+  --k-1: oklch(0.775 0.105 0);
+  --k-2: oklch(0.775 0.105 30);
+  --k-3: oklch(0.775 0.105 60);
+  --k-4: oklch(0.775 0.105 90);
+  --k-5: oklch(0.775 0.105 120);
+  --k-6: oklch(0.775 0.105 150);
+  --k-7: oklch(0.775 0.105 180);
+  --k-8: oklch(0.775 0.105 210);
+  --k-9: oklch(0.775 0.105 240);
+  --k-10: oklch(0.775 0.105 270);
+  --k-11: oklch(0.775 0.105 300);
+  --k-12: oklch(0.775 0.105 330);
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+  --card-radius: 16px;
+  --field-radius: 12px;
+  --chip-radius: 8px;
+  --button-radius: var(--radius-pill);
+  --card-bg: var(--bg-1);
+  --card-bg-quiet: var(--bg-2);
+  --card-bg-raised: color-mix(in oklab, var(--focus) 12%, var(--bg-1));
+  --card-border: var(--line-quiet);
+  --field-border: var(--line-2);
+  --input-edge-border: var(--line-3);
+  --button-ghost-border: transparent;
+  --dialog-panel-border: var(--line-1);
+
+  --scroll-shadow: oklch(0.08 0.005 260 / 0.44);
+  --shadow-1: 0 1px 2px oklch(0.08 0.005 260 / 0.36), 0 1px 3px 1px oklch(0.08 0.005 260 / 0.24);
+  --shadow-2: 0 2px 6px oklch(0.08 0.005 260 / 0.40), 0 8px 22px 2px oklch(0.08 0.005 260 / 0.48), inset 0 1px 0 oklch(0.92 0.006 260 / 0.05);
+  --shadow-3: 0 4px 12px oklch(0.08 0.005 260 / 0.46), 0 18px 42px 4px oklch(0.08 0.005 260 / 0.60), inset 0 1px 0 oklch(0.92 0.006 260 / 0.06);
+
+  --look-heading: var(--font-sans);
+  --look-paper: radial-gradient(ellipse at 68% 0%, oklch(0.785 0.115 256 / 0.075), transparent 58%);
+  --look-panel: linear-gradient(180deg, oklch(0.92 0.006 260 / 0.032), transparent 64%);
+  --look-active: linear-gradient(180deg, color-mix(in oklab, var(--focus) 22%, var(--bg-1)), color-mix(in oklab, var(--focus) 28%, var(--bg-1)));
+  --look-rule: linear-gradient(90deg,
+    oklch(0.735 0.145 258 / 0.90) 0 12%,
+    oklch(0.715 0.175 26 / 0.86) 12% 18%,
+    oklch(0.865 0.148 86 / 0.90) 18% 24%,
+    oklch(0.745 0.145 148 / 0.86) 24% 30%,
+    var(--line-1) 30% 100%);
+  --look-shadow: 0 1px 2px oklch(0.08 0.005 260 / 0.36), 0 1px 3px 1px oklch(0.08 0.005 260 / 0.24), inset 0 1px 0 oklch(0.92 0.006 260 / 0.04);
+}
+
+:root[data-dashboard-look="carbon"][data-accent="brass"] {
+  --brass-2: oklch(0.765 0.108 256);
+  --brass-3: oklch(0.625 0.095 256);
+  --focus: oklch(0.785 0.115 256);
+}
+
+:root[data-dashboard-look="carbon"] .ap-brand-mark {
+  color: var(--cta-bg);
+  border-radius: var(--radius-circle);
+  border-color: transparent;
+  background:
+    radial-gradient(closest-side, var(--bg-1) 80%, transparent 82%),
+    conic-gradient(
+      from -45deg,
+      oklch(0.735 0.145 258) 0 32%,
+      oklch(0.745 0.145 148) 32% 58%,
+      oklch(0.865 0.148 86) 58% 76%,
+      oklch(0.715 0.175 26) 76% 100%
+    );
+  box-shadow: none;
+  font-family: var(--look-heading);
+  font-weight: 700;
+}
+
+:root[data-dashboard-look="carbon"] .ap-brand-name {
+  font-family: var(--look-heading);
+  font-weight: 600;
+  letter-spacing: var(--track-heading);
+}
+
+/* Material 3 Dark navigation rail pill. Expanded rows gain generous inset;
+   collapsed rail keeps shell.css's centered 40px icon pill untouched. */
+:root[data-dashboard-look="carbon"] .ap-rail-item {
+  border-radius: var(--radius-pill);
+}
+
+:root[data-dashboard-look="carbon"] .ap-rail:not([data-expanded="false"]) .ap-rail-item {
+  padding-inline: var(--sp-3);
+}
+
+:root[data-dashboard-look="carbon"][data-accent="brass"]:not([data-local-palette])
+  .ap-shell:not([data-window-focused="false"])
+  .ap-rail .ap-rail-item.is-active {
+  color: oklch(0.935 0.036 256);
+}
+
+:root[data-dashboard-look="carbon"]
+  .ap-shell:not([data-window-focused="false"])
+  .ap-rail .ap-rail-item.is-active .ap-rail-icon {
+  color: var(--brass-1);
+}
+
+/* Material 3 Dark primary sub-tabs: transparent surface, accent ink, crisp 3px
+   indicator bar that stays visible on keyboard focus and never clips on mobile. */
+:root[data-dashboard-look="carbon"] .ap-subtab {
+  border-radius: var(--radius-md);
+}
+
+:root[data-dashboard-look="carbon"] .ap-subtab.is-active {
+  position: relative;
+}
+
+:root[data-dashboard-look="carbon"]
+  .ap-shell:not([data-window-focused="false"])
+  :is(.ap-subtabs, .ap-mobile-subtabs) .ap-subtab.is-active {
+  background: transparent;
+  background-image: none;
+  color: var(--brass-1);
+}
+
+:root[data-dashboard-look="carbon"]
+  .ap-shell:not([data-window-focused="false"])
+  :is(.ap-subtabs, .ap-mobile-subtabs) .ap-subtab.is-active:hover {
+  background: var(--bg-3);
+}
+
+:root[data-dashboard-look="carbon"] .ap-subtab.is-active::after {
+  content: "";
+  position: absolute;
+  inset-inline: var(--sp-3);
+  bottom: 0;
+  height: 3px;
+  border-radius: var(--radius-pill) var(--radius-pill) 0 0;
+  background: var(--brass-1);
+  pointer-events: none;
+}
+
+:root[data-dashboard-look="carbon"]
+  .ap-shell[data-window-focused="false"]
+  .ap-subtab.is-active::after {
+  background: var(--line-3);
+}
+
+/* Material 3 Dark mobile bottom navigation pill without inset border noise. */
+:root[data-dashboard-look="carbon"] .ap-mobile-tab {
+  border-radius: var(--radius-pill);
+}
+
+:root[data-dashboard-look="carbon"]
+  .ap-shell:not([data-window-focused="false"])
+  .ap-mobile-bar .ap-mobile-tab.is-active {
+  box-shadow: none;
+}
+
+:root[data-dashboard-look="carbon"][data-accent="brass"]:not([data-local-palette])
+  .ap-shell:not([data-window-focused="false"])
+  .ap-mobile-bar .ap-mobile-tab.is-active {
+  color: oklch(0.935 0.036 256);
+}
+
+:root[data-dashboard-look="carbon"]
+  .ap-shell:not([data-window-focused="false"])
+  .ap-mobile-bar .ap-mobile-tab.is-active .ap-icon {
+  color: var(--brass-1);
+}
+
+:root[data-dashboard-look="carbon"] .btn-primary:not(.ap-danger-solid, :disabled, :focus-visible):hover {
+  box-shadow: var(--shadow-1);
+}
+
+/* Single-row segmented controls form a full pill at 32px height (--radius-lg = 16px)
+   while wrapping multi-line groups stay cleanly rounded, and :where() yields to
+   more specific workspace chip groups without naming feature selectors. */
+:where(:root[data-dashboard-look="carbon"]) .ap-seg {
+  border-radius: var(--radius-lg);
+}
+
+:where(:root[data-dashboard-look="carbon"]) .ap-seg-btn {
+  border-radius: var(--radius-pill);
+}
+
+:where(:root[data-dashboard-look="carbon"]) .ap-seg-btn[aria-checked="true"] {
+  background: var(--selection-bg);
+}
+
+:where(:root[data-dashboard-look="carbon"]) .ap-seg-btn[aria-checked="true"]:where(:not(:focus-visible)) {
+  box-shadow: none;
+}
+
+:root[data-dashboard-look="carbon"] :is(.ap-popover, .pm-popover) {
+  --scroll-bg: var(--bg-2);
+  --look-shadow: var(--shadow-2);
+  background-color: var(--bg-2);
+  box-shadow: var(--shadow-2);
+}
+
+:root[data-dashboard-look="carbon"] :is(.dl-gallery, .ap-cmdk-dialog, .ap-more-sheet) {
+  --look-shadow: var(--shadow-3);
+  background-color: var(--bg-2);
+  box-shadow: var(--shadow-3);
+}

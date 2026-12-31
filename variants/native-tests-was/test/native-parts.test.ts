@@ -64,7 +64,7 @@ test('a part that is off because of what is around it says so in its name, and o
     'time-chip': '<button class="{tone}"><slot></slot></button>', 'order-button': '<button disabled="{disabled}"><slot></slot></button>', 'run-button': '<button disabled>멈춤</button>', 'day-tag': '<button>오늘</button>',
     'order-card': '<fieldset disabled="{closed}"><time-chip tone="picked">15시</time-chip></fieldset>', 'time-chip-off': '<p>{name}</p>', 'bread-note': '<button class="{tone}">빵</button>',
   }).map(([name, html]) => ({ name, html }))
-  const html = `<style>body { font: 16px/1.5 Pretendard, sans-serif } * { margin: 0 } .late { padding: 4px }</style><fieldset disabled><time-chip>12시</time-chip><time-chip>13시</time-chip><time-chip tone="late">14시</time-chip>
+  const html = `<style>body { font: 16px/1.5 Pretendard, sans-serif } * { margin: 0 } .late { padding: 4px } .picked { padding: 8px }</style><fieldset disabled><time-chip>12시</time-chip><time-chip>13시</time-chip><time-chip tone="late">14시</time-chip>
     <run-button></run-button><day-tag></day-tag><bread-note tone="급함"></bread-note></fieldset><time-chip tone="picked">10시</time-chip><order-button>담기</order-button><order-button disabled>품절</order-button><run-button></run-button>
     <order-card></order-card><order-card closed></order-card><time-chip-off name="쉬는 시간"></time-chip-off><bread-note tone="느긋함"></bread-note>`
   const { screen } = await readFrom(hand, html, parts)

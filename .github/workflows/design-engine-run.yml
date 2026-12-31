@@ -24,7 +24,7 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: cut-tests }
+          - { os: ubuntu-24.04, what: react-older }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

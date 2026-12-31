@@ -36,6 +36,6 @@
   & .cf-post[data-news="true"] .cf-who::before { background: radial-gradient(circle at 40% 35%, oklch(0.940 0.090 60), oklch(0.640 0.220 30) 60%); box-shadow: 0 0 9px oklch(0.660 0.220 32); }
   & .cf-name { font-family: var(--look-heading); font-size: 1.12em; letter-spacing: 0.01em; }
   & .cf-line { padding-block: var(--sp-4) var(--sp-2); color: var(--fg-1); }
-  & .cf-line::before { flex: none; width: 74px; height: 28px; border: 0; margin-inline-end: calc(-1 * var(--sp-3)); background: url('./machine-plug.svg?no-inline') center / contain no-repeat; order: 1; transform: scaleX(1); }
+  & .cf-line::before { flex: none; width: 74px; height: 28px; border: 0; margin-inline-end: calc(-1 * var(--sp-3)); background: url('./machine-plug.svg?no-inline') center / contain no-repeat; order: 1; }
   & .cf-line::after { order: 2; height: 8px; border: 0; background: linear-gradient(oklch(0.690 0.150 32) 0 2px, oklch(0.530 0.180 30) 2px); }
 }

@@ -70,7 +70,8 @@ val disable_current :
 type web_task = Check_guest | Replace_shim | Replace_worker
 type helper =
   | Prepare | Resume | Inspect | Console of web_task * worker_record
-  | Terminal of { worker : string; keeper : string; generation : string; record : worker_record }
+  | Terminal of
+      { worker : string; keeper : string; generation : string; record : worker_record; internet : bool }
 
 val with_command :
   base_path:string -> expected_port:int -> helper ->

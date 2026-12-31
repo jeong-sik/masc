@@ -1,7 +1,7 @@
 // Pieces of code in any language, a line each.
 export type Code = readonly string[]
 
-export const STEP = '  '
+const STEP = '  '
 export const indented = (code: Code): string[] => code.map(line => (line ? STEP + line : line))
 /** `HStack {`, what stands in it, and its end. */
 export const block = (head: string, held: Code, end = '}'): string[] => [`${head} {`, ...indented(held), end]
@@ -15,9 +15,9 @@ export const thousandth = (n: number): string => String(Math.round(n * 1000) / 1
 /** `padding(.leading, 4)`, without what says nothing. */
 export const call = (name: string, given: readonly (string | false | undefined)[]): string => `${name}(${given.filter(Boolean).join(', ')})`
 
-/** What an author called something, as a name that begins small. None for one that has no letter in it. */
+/** What an author called something, as a name that begins small, without what no language has in one, such as a raised 2. None for one that has no letter in it. */
 export function camel(called: string): string | undefined {
-  const words = called.normalize('NFC').split(/[^\p{L}\p{N}]+/u).filter(Boolean), [first = '', ...more] = words
+  const words = called.normalize('NFC').split(/[^\p{L}\p{Nd}]+/u).filter(Boolean), [first = '', ...more] = words
   const name = (first[0] ?? '').toLowerCase() + first.slice(1) + more.map(w => w[0]!.toUpperCase() + w.slice(1)).join('')
   return /^\p{L}/u.test(name) ? name : undefined
 }
@@ -26,8 +26,7 @@ export const typeFor = (called: string): string => { const name = camel(called) 
 export const capped = (name: string): string => name[0]!.toUpperCase() + name.slice(1)
 /** What stands above a component in a language that has remarks between signs: what its author says of it. */
 export function remark(about: readonly string[], part: string): Code {
-  // Kotlin takes the beginning of a remark inside of another for one more, which nothing ends.
-  const [only = `\`${part}\` of the design.`, ...more] = about.flatMap(text => text.replaceAll('/*', '/ *').replaceAll('*/', '* /').split('\n').map(line => line.trim()))
+  const [only = `\`${part}\` of the design.`, ...more] = about.flatMap(text => text.replaceAll('*/', '* /').split('\n').map(line => line.trim()))
   return more.length ? ['/**', ...[only, ...more].map(line => ` * ${line}`.trimEnd()), ' */'] : [`/** ${only} */`]
 }
 /** Gives every name once, and a number to those that come again. Many disks take Loaf and loaf for one file. */

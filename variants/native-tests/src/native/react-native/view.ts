@@ -1,6 +1,5 @@
 // Writes the code of a screen for React Native from its tree, and that of the
 // components that it is made of.
-import { type Choices, choicesOf } from '../choices.ts'
 import { camel, capped, type Code, naming, number, typeFor } from '../code.ts'
 import { sideOf, TICK } from '../fields.ts'
 import { ungridded } from '../plain.ts'
@@ -42,10 +41,6 @@ const USUAL: Readonly<Record<Exclude<Node, { is: 'grid' | 'field' | 'slot' }>['i
 /** Where a component stands is for whoever uses it to say. */
 const OWN: Place = { in: 'own', across: 'start', hugs: false }
 type Given = readonly (string | false | undefined)[]
-/** What is in a field to begin with. */
-interface Start { readonly called?: string | undefined; readonly text: string; readonly on: boolean; readonly among?: string | undefined }
-/** What keeps something that somebody types or chooses, and what changes it. */
-interface Kept { readonly now: string; readonly change: string }
 /** What lies in something beside what it holds. */
 interface Beside { readonly behind: () => Code; readonly above: () => Code }
 
@@ -69,10 +64,10 @@ function roomier(room: Style, by: number, isTold: boolean): Style {
 /** A component with where in it things stand that it is given. */
 interface Slotted extends Drawn { readonly slots: ReadonlyMap<string, Place> }
 interface Known extends Group { readonly drawn: readonly Slotted[] }
-interface Around { readonly names: Names; readonly choices: Choices; readonly sheet: Sheet; readonly componentAt: (name: string) => Slotted; readonly missAt: (node: Node) => Miss; /** The component that this is the view of, or else what of a page needs no name of its own. */ readonly own?: Component; readonly page?: readonly Node[]; /** Names that its pieces cannot have. */ readonly taken?: readonly string[] }
+interface Around { readonly names: Names; readonly sheet: Sheet; readonly componentAt: (name: string) => Slotted; readonly missAt: (node: Node) => Miss; /** The component that this is the view of, or else what of a page needs no name of its own. */ readonly own?: Component; readonly page?: readonly Node[]; /** Names that its pieces cannot have. */ readonly taken?: readonly string[] }
 interface Writing { readonly viewOf: (node: Node, place: Place) => Code; readonly freeOf: (one: Free, around: Pick<Node, 'look'>) => Code; readonly slots: ReadonlyMap<string, Place>; readonly parts: readonly Part[]; readonly states: () => Code }
 
-function writing({ names: { ink, face, tall, drawing, picture, tells }, choices, sheet, componentAt, missAt, own, page = [], taken = [] }: Around): Writing {
+function writing({ names: { ink, face, tall, drawing, picture, tells }, sheet, componentAt, missAt, own, page = [], taken = [] }: Around): Writing {
   const { styled, use } = sheet, { shown, parted, layersOf } = layering(sheet, { ink, drawing, picture }, missAt), takes = own?.takes ?? [], says = sayingBy(takes), slots = new Map<string, Place>(), parts: Part[] = [], once = naming(), free = naming()
   for (const name of [...NAMES, ...taken]) once(name)
   for (const name of [...SHARED, 'top', 'bottom']) free(name)
@@ -129,23 +124,16 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, choices,
   const faceOf = (type: Type): string => face(type) ?? `${type.weight}`
 
   // -- What people fill in --
-  const keptAs = (name: string, first: string): Kept => {
-    const now = free(name), change = free(`set${capped(now)}`)
-    states = [...states, `const [${now}, ${change}] = useState(${first})`]
+  /** What keeps something that somebody types or chooses, and what changes it. */
+  const keeping = (called: string | undefined, of: FieldKind, value: string, on: boolean): { readonly now: string; readonly change: string } => {
+    const now = free(nameFor(called ?? '') ?? 'field'), change = free(`set${capped(now)}`)
+    states = [...states, `const [${now}, ${change}] = useState(${of === 'check' || of === 'one of' ? on : quoted(value)})`]
     return { now, change }
   }
-  /** What keeps which one of a group is on. */
-  const chosen = new Map<string, Kept>()
-  const keeping = ({ called, text, on, among }: Start, of: FieldKind): Kept => {
-    if (among === undefined) return keptAs(nameFor(called ?? '') ?? 'field', of === 'check' || of === 'one of' ? String(on) : quoted(text))
-    const { now, change } = chosen.get(among) ?? keptAs(nameFor(among) ?? 'choice', quoted(choices.first(among)))
-    chosen.set(among, { now, change })
-    return { now: `${now} === ${quoted(text)}`, change: `() => ${change}(${quoted(text)})` }
-  }
   const fieldOf = (field: Field, place: Place, room: Style, beside: Beside | undefined): Code => {
-    const { kind, value, hint, hintInk, type, on, among, ends, accent, means, at, look, keeps, made } = field, called = calledOf(field, kind === 'choice' || kind === 'range' ? kind : 'field'), test = testOf(field.mark), miss = missAt(field)
+    const { kind, value, hint, hintInk, type, on, ends, accent, means, at, look, keeps, made } = field, called = calledOf(field, kind === 'choice' || kind === 'range' ? kind : 'field'), test = testOf(field.mark), miss = missAt(field)
     const saying = [means.label !== undefined ? says.given('aria-label', means.label, means.made) : hint !== '' && says.given('aria-label', hint, made), test]
-    const around = (inside: Code): Code => (beside ? [...beside.behind(), ...inside, ...beside.above()] : inside), kept = () => (keeps === undefined ? keeping({ called: means.label ?? field.called, text: value, on, among }, kind) : { now: keeps, change: changeOf(keeps, takes) })
+    const around = (inside: Code): Code => (beside ? [...beside.behind(), ...inside, ...beside.above()] : inside), kept = () => (keeps === undefined ? keeping(means.label ?? field.called, kind, value, on) : { now: keeps, change: changeOf(keeps, takes) })
     if (kind === 'check' || kind === 'one of') {
       const { now, change } = kept(), side = sideOf(field)
       return element(use('Tick'), [kind === 'one of' && 'round', side !== TICK && `size={${number(side)}}`, accent && giving('tint', ink(accent)), wearsAt(place, calledOf(field, 'tick'), room), ...saying, `isOn={${now}}`, `onChange={${change}}`])
@@ -186,12 +174,12 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, choices,
     return viewOf(node, { in: 'free', across: 'start', hugs: false }, { position: 'absolute', ...at, ...Object.fromEntries(whole) })
   }
 
-  /** So much of a page as is easier to read under a name of its own has one. The fields that are in it are kept there, so all of a group have to be. */
+  /** So much of a page as is easier to read under a name of its own has one. The fields that are in it are kept there. */
   const apartly = (node: Node, made: () => Code): Code => {
     const before = states
     states = []
     const code = made()
-    if (own || code.length <= LONG || page.includes(node) || choices.isTorn(node)) { states = [...before, ...states]; return code }
+    if (own || code.length <= LONG || page.includes(node)) { states = [...before, ...states]; return code }
     const name = once(typeFor(node.called ?? node.is))
     parts.push({ name, states, code })
     states = before
@@ -205,7 +193,7 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, choices,
   /** A component has its look from its own view. Only its room there, and what it is given, is said of it. */
   const calledAt = (node: Node, its: Use, { component, slots: inside }: Slotted, place: Place, at: Style): Code => apartly(node, () => callOf(component, {
     use: its, says, takes, style: wears(calledOf(node, camel(component.name) ?? 'part'), { ...at, ...apartFrom(roomOf(node, place), roomOf(component.body, OWN)) }), test: testOf(its.at),
-    keeps: ({ keeps, ...start }, of) => (keeps === undefined ? keeping(start, of) : { now: keeps, change: changeOf(keeps, takes) }),
+    keeps: ({ keeps, called, text, on }, of) => (keeps === undefined ? keeping(called, of, text, on) : { now: keeps, change: changeOf(keeps, takes) }),
     shows: (slot, { nodes }) => nodes.flatMap(one => viewOf(one, inside.get(slot)!)),
   }))
   /** `whole` is what the tree has there. */
@@ -246,21 +234,21 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, choices,
 
 const OUTER: Readonly<Record<string, Drawn['wears']>> = { Text: 'TextStyle', Words: 'TextStyle', TextInput: 'TextStyle', Image: 'ImageStyle' }
 /** `shared` are the names of styles that the file of the page has beside those of its views. */
-export function writeScreen(screen: Screen, names: Names, missAt: (node: Node, own?: Component) => Miss, shared: readonly string[]): Written {
-  const { body, over, under, components } = screen, choices = choicesOf(screen), groups = new Map<string, Known>()
+export function writeScreen({ body, over, under, components }: Screen, names: Names, missAt: (node: Node, own?: Component) => Miss, shared: readonly string[]): Written {
+  const groups = new Map<string, Known>()
   /** Whoever uses one has to know where in it things stand, so it is written before that, with all the ways that its part looks. */
   const componentAt = (name: string): Slotted => {
     const { part } = components.find(one => one.name === name)!, known = groups.get(part)
     if (known) return known.drawn.find(one => one.component.name === name)!
     const sheet = sheeting(), drawn = components.filter(one => one.part === part).toSorted((a, b) => (a.name < b.name ? -1 : 1)).map((own): Slotted => {
-      const { viewOf, slots } = writing({ names, choices, sheet, componentAt, missAt: node => missAt(node, own), own }), code = viewOf(own.body, OWN)
+      const { viewOf, slots } = writing({ names, sheet, componentAt, missAt: node => missAt(node, own), own }), code = viewOf(own.body, OWN)
       return { component: own, code, wears: OUTER[/^<(\w+)/.exec(code[0]!)?.[1] ?? ''] ?? 'ViewStyle', slots }
     })
     groups.set(part, { part, sheet, drawn })
     return componentAt(name)
   }
   // All of the page, and the one thing that it can be in, need no name of their own.
-  const sheet = sheeting(shared), { viewOf, freeOf, parts, states } = writing({ names, choices, sheet, componentAt, missAt, page: [body, ...(isStack(body) && body.kids.length === 1 ? body.kids : [])], taken: [names.whole, ...components.map(one => one.name)] })
+  const sheet = sheeting(shared), { viewOf, freeOf, parts, states } = writing({ names, sheet, componentAt, missAt, page: [body, ...(isStack(body) && body.kids.length === 1 ? body.kids : [])], taken: [names.whole, ...components.map(one => one.name)] })
   const free = (all: readonly Free[], isHeld: boolean) => all.filter(one => one.held === isHeld).flatMap(one => freeOf(one, { look: BARE }))
   const main = viewOf(body, { in: 'column', across: 'stretch', hugs: true }), loose = [free(under, false), free(over, false)] as const
   const page = loose.some(code => code.length) ? element(sheet.use('View'), [], [...loose[0], ...main, ...loose[1]]) : main, held = [...free(under, true), ...free(over, true)]

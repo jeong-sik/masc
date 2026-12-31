@@ -7,8 +7,6 @@ import type { LayoutBox } from '../eyes/layout.ts'
 import type { Part } from '../expand.ts'
 import type { Loss } from '../loss.ts'
 import { camel, typeFor } from '../native/code.ts'
-import * as COMPOSE from '../native/compose/code.ts'
-import * as FLUTTER from '../native/flutter/code.ts'
 import { openGifts, signedIn } from '../native/gifts.ts'
 import { ACTION, type Named, parted, usesIn } from '../native/parts.ts'
 import type { Described } from '../native/places.ts'
@@ -38,7 +36,7 @@ function describedIn(component: Component, components: Components): Described {
 }
 
 /** What a component cannot be called, and what it cannot call something that it is given: one name serves in every language. */
-const TAKEN = new Set([...SWIFT.NAMES, ...REACT_NATIVE.NAMES, ...COMPOSE.NAMES, ...FLUTTER.NAMES]), WORDS = new Set([...SWIFT_WORDS, ...REACT_NATIVE.WORDS, ...REACT_NATIVE.SHARED, ...COMPOSE.WORDS, ...FLUTTER.WORDS, ...FLUTTER.SHARED, ACTION, ...'children isTall isWide key modifier onChange onClick onPress ref style testID told'.split(' ')])
+const TAKEN = new Set([...SWIFT.NAMES, ...REACT_NATIVE.NAMES]), WORDS = new Set([...SWIFT_WORDS, ...REACT_NATIVE.WORDS, ...REACT_NATIVE.SHARED, ACTION, ...'children isTall isWide key onChange onPress ref style testID told'.split(' ')])
 const namedIn = (design: string): Named => {
   // Each has a file, and no release takes two whose names differ in nothing but a capital.
   const own = new Set(['Screen', 'Content', 'Preview'].map(what => `${typeFor(design)}${what}`.toLowerCase()))

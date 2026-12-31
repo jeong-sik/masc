@@ -172,28 +172,35 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
   const written = (svg: SVGSVGElement, page: SVGSVGElement): void => {
     const ofPage = [page, ...page.querySelectorAll('*')], from = new Map<Element, Element>([svg, ...svg.querySelectorAll('*')].map((e, i) => [e, ofPage[i]!]))
     const isWithin = (e: Element | null, of: Element): boolean => e !== null && (from.get(e) === of || isWithin(e.parentElement, of))
+    const copied = (of: Element): Element => { const copy = of.cloneNode(true) as Element, its = [of, ...of.querySelectorAll('*')]; for (const [i, e] of [copy, ...copy.querySelectorAll('*')].entries()) from.set(e, its[i]!); return copy }
     for (let deep = 0, uses = usesIn(svg); deep < 16 && (uses.length || brought(svg)); deep++, uses = usesIn(svg)) for (const use of dressed(uses)) {
       const id = linkOf(use), of = id ? [...document.querySelectorAll(`#${CSS.escape(id)}`)].find(e => !svg.contains(e)) : undefined, { x, y, width, height } = use, at = [x, y].map(n => n.baseVal.value), own = Object.fromEntries(use.getAttributeNames().filter(name => !/^(x|y|width|height|href|xlink:href)$/.test(name)).map(name => [name, use.getAttribute(name) ?? '']))
       // Nothing is drawn within itself.
       if (!of || isWithin(use, of)) { use.remove(); continue }
       if (use.parentElement?.localName === 'clipPath') {
         // Shapes cut something, and no group of them does.
-        const shape = of.cloneNode(true) as Element, turns = [own['transform'], at.some(Boolean) ? `translate(${at.join(' ')})` : undefined, shape.getAttribute('transform')].filter(Boolean)
+        const shape = copied(of), turns = [own['transform'], at.some(Boolean) ? `translate(${at.join(' ')})` : undefined, shape.getAttribute('transform')].filter(Boolean)
         for (const [name, value] of Object.entries(own)) if (!shape.hasAttribute(name)) shape.setAttribute(name, value)
         if (turns.length) shape.setAttribute('transform', turns.join(' '))
         use.replaceWith(shape)
         continue
       }
-      let to = `translate(${at.join(' ')})`, what: readonly Node[] = [of.cloneNode(true)]
+      let to = `translate(${at.join(' ')})`, what = copied(of)
       if (of instanceof SVGSymbolElement || of instanceof SVGSVGElement) {
         const view = use.viewportElement as SVGSVGElement, all = view.viewBox.baseVal?.width ? view.viewBox.baseVal : view.getBoundingClientRect(), its = of.viewBox.baseVal
         const room = [use.hasAttribute('width') ? width.baseVal.value : all.width, use.hasAttribute('height') ? height.baseVal.value : all.height] as const, by = its?.width ? Math.min(room[0] / its.width, room[1] / its.height) : 1
         if (its?.width) to = `translate(${at[0]! + (room[0] - its.width * by) / 2} ${at[1]! + (room[1] - its.height * by) / 2}) scale(${by}) translate(${-its.x} ${-its.y})`
-        what = [...of.cloneNode(true).childNodes]
+        // It is a group here, with what it says of itself, by which a style sheet finds what is in it.
+        const plain = within(what, [...what.childNodes], Object.fromEntries(of.getAttributeNames().filter(name => !/^(x|y|width|height|viewBox|preserveAspectRatio|refX|refY|xmlns.*)$/.test(name)).map(name => [name, of.getAttribute(name) ?? ''])))
+        from.set(plain, of)
+        what = plain
       }
       const group = within(use, [], own)
-      group.append(...(to === 'translate(0 0)' ? what : (() => { const g = document.createElementNS(SVG, 'g'); g.setAttribute('transform', to); g.append(...what); return [g] })()))
-      from.set(group, of)
+      if (to === 'translate(0 0)') { group.append(what); continue }
+      const moved = document.createElementNS(SVG, 'g')
+      moved.setAttribute('transform', to)
+      moved.append(what)
+      group.append(moved)
     }
     for (const use of svg.querySelectorAll('use')) use.remove()
   }

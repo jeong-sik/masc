@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 import { build } from 'esbuild'
@@ -216,18 +216,21 @@ test('a drawing looks alone as it does on its page, whatever the styles do to it
 test('what is drawn again has the colour of the place where it is drawn, however deep it lies, and nothing is drawn within itself', { ...drawing, timeout: 60_000 }, async t => {
   const eyes = await startBrowser(browser!), frame = frameOf('390'), found: string[] = [], bare = '<style>body { margin: 0; color: #2b1a10 } svg { display: block }</style>'
   t.after(() => eyes.close())
-  // A loaf of its own colour among some that have it from a row, one that is seen and drawn again, and one that something is filled with.
-  const page = `${bare}<svg viewBox="0 0 60 60" width="120" height="120"><defs><path id="crust" fill="currentColor" d="M0 0H8V8H0z"/><g id="loaf"><use href="#crust"/><path fill="#faf3e6" d="M3 3H5V5H3z"/></g>
+  // A loaf of its own colour among some that have it from a row, one that is seen and drawn again, and one that something is filled with. A symbol says itself how it is drawn, and the page by its name what is in it.
+  const page = `${bare}<style>#lined > use { color: #5c7a3d }</style><svg viewBox="0 0 60 60" width="120" height="120"><defs><path id="crust" fill="currentColor" d="M0 0H8V8H0z"/><g id="loaf"><use href="#crust"/><path fill="#faf3e6" d="M3 3H5V5H3z"/></g>
       <g id="row"><use href="#loaf" color="#b06c34"/><use href="#loaf" x="12" color="#5c7a3d"/><use href="#loaf" x="24"/></g><symbol id="round" viewBox="0 0 8 8"><use href="#loaf"/></symbol>
-      <pattern id="shelf" color="#5c7a3d" width="12" height="12" patternUnits="userSpaceOnUse"><use href="#loaf"/></pattern></defs>
+      <pattern id="shelf" color="#5c7a3d" width="12" height="12" patternUnits="userSpaceOnUse"><use href="#loaf"/></pattern>
+      <path id="dot" fill="currentColor" d="M0 0H2V2H0z"/><symbol id="lined" viewBox="0 0 8 8" fill="none" stroke="currentColor"><path d="M1 1H7V7H1z"/><use href="#dot" x="3" y="3"/></symbol>
+      <symbol id="nest" viewBox="0 0 8 8"><g id="egg"><path fill="#8a3b12" d="M0 0H2V2H0z"/><use href="#egg" x="4"/></g></symbol></defs>
     <use href="#row"/><use href="#row" y="12" color="#8a3b12"/><g id="seen"><use href="#loaf" y="24"/></g><use href="#seen" x="12" color="#b06c34"/><use href="#round" x="36" width="16" height="16" color="#8a3b12"/>
+    <use href="#lined" x="30" y="20" width="12" height="12" color="#b06c34"/><use href="#nest" x="44" y="20" width="12" height="12"/>
     <path color="#8a3b12" fill="url(#shelf)" d="M0 36H60V60H0z"/></svg>`
   const knot = '<svg viewBox="0 0 9 9" width="9" height="9"><symbol id="knot"><path d="M0 0h1"/><use href="#knot"/><use href="#knot" x="1"/></symbol><use href="#knot"/><g id="braid"><path d="M0 2h1"/><use href="#braid" x="1"/></g></svg>'
   const walk = (box: LayoutBox): void => { if (box.drawing !== undefined) found.push(box.drawing); for (const kid of box.kids) if (!isWords(kid)) walk(kid) }
   walk(await openHand(eyes, noFonts).layout(jobOf(`${page}${knot}`), frame))
   const seen = await Promise.all([page, `${bare}${found[0]!}`].map(async html => { const one = await draw(eyes, `<!doctype html>${html}`); await one.wants(frame); return one.pixels({ x: 0, y: 0, width: 120, height: 120 }) })), { data, channels, width } = seen[0]!
   assert.deepEqual(firstApart(seen[0]!, seen[1]!), undefined)
-  assert.deepEqual([[2, 2], [26, 2], [50, 2], [2, 26], [50, 26], [2, 50], [26, 50], [74, 2], [2, 74]].map(([x, y]) => `#${Buffer.from(data.subarray((y! * width + x!) * channels, (y! * width + x!) * channels + 3)).toString('hex')}`), ['#b06c34', '#5c7a3d', '#2b1a10', '#b06c34', '#8a3b12', '#2b1a10', '#b06c34', '#8a3b12', '#5c7a3d'])
+  assert.deepEqual([[2, 2], [26, 2], [50, 2], [2, 26], [50, 26], [2, 50], [26, 50], [74, 2], [2, 74], [72, 43], [72, 52], [90, 42], [102, 42]].map(([x, y]) => `#${Buffer.from(data.subarray((y! * width + x!) * channels, (y! * width + x!) * channels + 3)).toString('hex')}`), ['#b06c34', '#5c7a3d', '#2b1a10', '#b06c34', '#8a3b12', '#2b1a10', '#b06c34', '#8a3b12', '#5c7a3d', '#b06c34', '#5c7a3d', '#8a3b12', '#ffffff'])
   assert.equal(found[1]!.match(/<path/g)!.length, 2)
 })
 
@@ -458,8 +461,8 @@ test('the code for apps comes with every file that it asks for, and none of it r
   t.after(() => rm(folder, { recursive: true, force: true }))
   await hello()
   const sheet = `<style>.paper { padding: 20px; background: url(asset:grain.png) } button { border: 0 } .pick { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'%3E%3Cpath d='M1 1h7'/%3E%3C/svg%3E") }</style>
-<main class="paper"><h1>"느린" \\(빵) \${x} {y}</h1><img src="asset:loaf.svg" alt="빵 하나"><img src="asset:oven.png" alt="화덕"><svg width="24" height="24" viewBox="0 0 9 9" id="종"><path d="M1 1h7"/></svg><button class="pick">예약하기</button>${['Public', 'Internal', 'Name', 'Set name'].map(label => `<label><input type="checkbox">${label}</label>`).join('')}<label><input type="radio" name="bag">봉투</label><label>받는 날<input type="date"></label><p>자세한 것은 <a href="#more">여기</a>에 있어요</p><section class="slow-bread-screen">${'<p>빵</p>'.repeat(45)}</section><loaf-row name="식빵">4,500원</loaf-row><loaf-row name="바게트">3,800원</loaf-row></main>
-<nav class="till" style="position: fixed; right: 0; bottom: 0; left: 0"><input aria-label="Note"><label><input type="radio" name="bag">상자</label>${'<p>빵</p>'.repeat(12)}</nav>`, row = '<!-- 빵 한 줄이에요 */ stop() /* -->\n<a href="#" style="display: flex"><b>{name}</b><slot></slot></a>'
+<main class="paper"><h1>"느린" \\(빵) \${x} {y}</h1><img src="asset:loaf.svg" alt="빵 하나"><img src="asset:oven.png" alt="화덕"><svg width="24" height="24" viewBox="0 0 9 9" id="종"><path d="M1 1h7"/></svg><button class="pick">예약하기</button>${['Public', 'Internal', 'Name', 'Set name', '면적(m²)'].map(label => `<label><input type="checkbox">${label}</label>`).join('')}<label><input type="radio" name="bag">봉투</label><label>받는 날<input type="date"></label><p>자세한 것은 <a href="#more">여기</a>에 있어요</p><section class="slow-bread-screen">${'<p>빵</p>'.repeat(45)}</section><loaf-row name="식빵">4,500원</loaf-row><loaf-row name="바게트">3,800원</loaf-row></main>
+<nav class="till" style="position: fixed; right: 0; bottom: 0; left: 0"><input aria-label="Note">${'<p>빵</p>'.repeat(12)}</nav>`, row = '<!-- 빵 한 줄이에요 */ stop() /* -->\n<a href="#" style="display: flex"><b>{name}</b><slot></slot></a>'
   const picture = async (name: string, type: string, data: string | Buffer) => ({ name, type, bytes: await kept.put(data) })
   const draft = { lang: 'ko', order: [], sheet: await kept.put(sheet), parts: [{ name: 'loaf-row', text: await kept.put(row) }], pictures: [await picture('loaf.svg', 'image/svg+xml', LOAF), await picture('grain.png', 'image/png', DOTS[0]), await picture('oven.png', 'image/png', DOTS[1]), await picture('unused.png', 'image/png', DOTS[2])] }
   const { page, frames } = await told({ ask: 'draw', draft, frames: ['390', '1440'], brief: '' })
@@ -467,31 +470,21 @@ test('the code for apps comes with every file that it asks for, and none of it r
   await writeFile(join(folder, 'release.tar'), (await drawn.get(tar))!)
   await promisify(execFile)('tar', ['-xf', join(folder, 'release.tar'), '-C', folder])
   const release = join(folder, 'slow-bread'), files = new Set(await readdir(release, { recursive: true })), read = (file: string) => readFile(join(release, file), 'utf8'), all = (text: string, what: RegExp) => [...text.matchAll(what)].map(([, one]) => one!)
-  const manifest = await read('Package.swift'), swift = await read('swift/SlowBreadScreen.swift'), compose = await read('compose/SlowBreadScreen.kt'), native = await read('react-native/SlowBreadScreen.tsx'), flutter = await read('lib/src/slow_bread_screen.dart')
+  const manifest = await read('Package.swift'), swift = await read('swift/SlowBreadScreen.swift'), native = await read('react-native/SlowBreadScreen.tsx')
   // The package takes each file or leaves it out by name, and says nothing of one that is not there.
   const taken = all(manifest, /\.process\("([^"]+)"\)/g), left = all(manifest.slice(manifest.indexOf('exclude'), manifest.indexOf('resources')), /"([^"]+)"/g)
   assert.deepEqual([...taken, ...left].filter(file => !files.has(file)), [])
   assert.deepEqual([...files].filter(file => file.includes('.') && !file.startsWith('swift/') && !file.startsWith('Package') && ![...taken, ...left].some(one => file === one || file.startsWith(`${one}/`))), [])
   for (const file of all(swift, /Image\(file: "([^"]+)"/g)) assert.ok(taken.includes(`pictures/${file}`), `${file} is not in the package`)
   for (const name of all(swift, /Image\("([^"]+)", bundle/g)) assert.ok(files.has(`swift/Design.xcassets/${name}.imageset/${name}.svg`), `${name} is not in the catalog`)
-  // The module lays every file that its code opens where the code looks for it.
-  const module = await read('build.gradle.kts'), laid = [...module.matchAll(/from\("(\w+)"\) \{\s+include\(([^)]*)\)/g)].flatMap(([, from, some]) => all(some!, /"([^"]+)"/g).map(file => `${from}/${file}`))
-  const opens = [...all(compose, /\bpicture\("([^"]+)"\)/g).map(file => `pictures/${file}`), ...all(await read('compose/Theme.kt'), /\bFace\("([^"]+)"/g).map(file => `fonts/${file}`)]
-  assert.deepEqual([laid.toSorted(), laid.filter(file => !files.has(file))], [[...new Set(opens)].toSorted(), []])
   for (const file of all(native, /require\('\.\.\/([^']+)'\)/g)) assert.ok(files.has(file), `${file} is not in the release`)
   assert.ok(taken.includes('pictures/oven.png') && taken.includes('pictures/grain.png') && !taken.includes('pictures/unused.png'))
-  // Flutter has the pictures and the fonts of a package that are named there, and no others.
-  const pubspec = await read('pubspec.yaml'), given = new Map([...pubspec.matchAll(/- family: (\S+)\s+fonts:\s+- asset: (\S+)/g)].map(([, family, file]) => [family!, file!] as const)), pictured = all(pubspec, /^ +- (pictures\/\S+)$/gm)
-  assert.deepEqual([[...given.keys()].toSorted(), pictured.toSorted(), [...given.values(), ...pictured].filter(file => !files.has(file))], [[...new Set(files.has('lib/src/theme.dart') ? all(await read('lib/src/theme.dart'), /'([\w-]+)'/g) : [])].toSorted(), all(await read('lib/src/pictures.dart'), /AssetImage\('([^']+)'/g).toSorted(), []])
   // An app that takes what the guide tells it to has every file of ours, and each of them finds what it takes from the others.
   const taking = all(await read('DESIGN.md'), /^import (\{ \w+ \} from '\.\/slow-bread\/react-native\/\w+')$/gm)
   const { metafile } = await build({ absWorkingDir: release, stdin: { contents: taking.map(one => `export ${one}`).join('\n'), resolveDir: folder }, bundle: true, write: false, metafile: true, packages: 'external', jsx: 'automatic', loader: { '.ttf': 'empty', '.png': 'empty' }, logLevel: 'silent' })
   const isCode = (file: string) => /^react-native.*\.tsx?$/.test(file)
   assert.deepEqual(Object.keys(metafile.inputs).filter(isCode).toSorted(), [...files].filter(isCode).toSorted())
-  const reached = new Set(['lib/slow_bread.dart'])
-  for (const file of reached) for (const next of all(await read(file), /^(?:import|export) '(?!\w+:)([^']+)'/gm)) reached.add(join(dirname(file), next))
-  assert.deepEqual([...reached].toSorted(), [...files].filter(file => file.endsWith('.dart')).toSorted())
-  for (const file of files) if (/\.(svg|swift|kts?|tsx?|dart|json)$/.test(file) && file !== 'release.json') assert.doesNotMatch(await read(file), /alert\(1\)/, file)
+  for (const file of files) if (/\.(svg|swift|tsx?|json)$/.test(file) && file !== 'release.json') assert.doesNotMatch(await read(file), /alert\(1\)/, file)
   // A label that is a word of the language, or that is called like what changes another, and a long piece that is called like the page, have other names there. What an app cannot do by itself yet is told.
   assert.match(swift, /@State private var internalView = false/)
   assert.match(native, /const \[publicView, setPublicView\] = useState\(false\)/)
@@ -506,6 +499,4 @@ test('the code for apps comes with every file that it asks for, and none of it r
   }
   // What is written in the page is a string in the code, whatever its letters mean there.
   assert.ok(swift.includes('"\\"느린\\" \\\\(빵) ${x} {y}"'), 'the title is another in Swift')
-  assert.ok(compose.includes('"\\"느린\\" \\\\(빵) \\${x} {y}"'), 'the title is another in Kotlin')
-  assert.ok(flutter.includes('\'"느린" \\\\(빵) \\${x} {y}\''), 'the title is another in Dart')
 })

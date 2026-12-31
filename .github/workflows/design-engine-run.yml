@@ -24,12 +24,10 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: native-tests }
-          - { os: ubuntu-24.04, what: native-tests-was }
-          - { os: ubuntu-24.04, what: compose-off }
-          - { os: ubuntu-24.04, what: flutter-off }
-          - { os: ubuntu-24.04, what: off-flutter }
-          - { os: macos-26, what: phone-off }
+          - { os: ubuntu-24.04, what: follow-web }
+          - { os: ubuntu-24.04, what: follow-next }
+          - { os: ubuntu-24.04, what: page-tests }
+          - { os: ubuntu-24.04, what: page-looks }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

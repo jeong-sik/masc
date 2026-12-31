@@ -48,7 +48,7 @@ type EditorState =
   /** `trouble` is what the editor last complained of. */
   | { readonly kind: 'open'; readonly trouble: string | null }
   | { readonly kind: 'failed'; readonly title: string; readonly detail: string }
-  /** The frame stays until masc says how often the editor has closed so far. */
+  /** The frame stays until the editor has sent every change and masc says how often it has closed so far. */
   | { readonly kind: 'leaving' }
   /** The frame is gone; masc has yet to hear the editor close once more than `before`. */
   | { readonly kind: 'closing'; readonly before: number }
@@ -100,6 +100,8 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
   const [edit, setEdit] = useState<OfficeEdit | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [changed, setChanged] = useState(false)
+  /** The last change is still in the frame, so it is lost if the frame goes now. */
+  const [unsent, setUnsent] = useState(false)
   const [news, setNews] = useState(NO_NEWS)
   const [newsError, setNewsError] = useState<string | null>(null)
   const [post, setPost] = useState<OriginPost>({ kind: 'none' })
@@ -200,7 +202,9 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
           setState((now) => now.kind === 'opening' ? { kind: 'open', trouble: null } : now)
           return
         case 'changed':
-          if (data.detail === true) setChanged(true)
+          if (typeof data.detail !== 'boolean') return
+          setUnsent(data.detail)
+          if (data.detail) setChanged(true)
           return
         case 'error':
           setState((now) => {
@@ -255,7 +259,7 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
       if (answer.ok) {
         setNews(answer.value)
         const { beingEdited, closings, saves } = answer.value
-        if (leaving) {
+        if (leaving && !unsent) {
           setState({ kind: 'closing', before: closings })
           return
         }
@@ -274,7 +278,7 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
       controller.abort()
       window.clearTimeout(timer)
     }
-  }, [before, changed, closing, edit, fetchImpl, isCurrent, leaving, state.kind])
+  }, [before, changed, closing, edit, fetchImpl, isCurrent, leaving, state.kind, unsent])
 
   const leave = () => {
     if (post.kind === 'posting') return
@@ -300,6 +304,7 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
   const retry = () => {
     setEdit(null)
     setChanged(false)
+    setUnsent(false)
     setNews(NO_NEWS)
     setNewsError(null)
     setState({ kind: accepted ? 'starting' : 'trying' })
@@ -445,7 +450,10 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
                     ${copy ? '마지막으로 고친 내용은 아직 저장되지 않았습니다. 위의 편집본은 그 전 내용입니다.' : '고친 내용이 아직 저장되지 않았습니다.'}
                   </div>
                 `}
-                ${closing && !closingFailed && publishEdited && html`
+                ${leaving && unsent && html`
+                  <div className="hem-banner-detail">지금 닫으면 마지막에 고친 내용이 사라집니다.</div>
+                `}
+                ${closing && !(leaving && unsent) && !closingFailed && publishEdited && html`
                   <div className="hem-banner-detail">지금 닫으면 새 첨부는 저장되지만 원글에는 올라가지 않습니다.</div>
                 `}
               </div>

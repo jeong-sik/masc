@@ -75,6 +75,7 @@ async function edited(fetchImpl: typeof fetch, publishEdited?: PublishEditedCopy
   await screen.findByTestId('excel-editor-frame')
   say('ready')
   say('changed', true)
+  say('changed', false)
   return onClose
 }
 const close = () => fireEvent.click(screen.getByTestId('excel-editor-close-btn'))
@@ -148,6 +149,37 @@ describe('<ExcelEditorModal>', () => {
     const onClose = open(fetchImpl)
     await screen.findByTestId('excel-editor-frame')
     say('ready')
+    close()
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the editor until it has sent the last change', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const masc = server()
+      const publish = vi.fn<PublishEditedCopy>(async () => {})
+      const onClose = await edited(masc.fetchImpl, publish)
+      say('changed', true)
+      close()
+      await act(() => vi.advanceTimersByTimeAsync(5_000))
+      expect(screen.queryByTestId('excel-editor-frame')).not.toBeNull()
+
+      say('changed', false)
+      await waitFor(() => expect(screen.queryByTestId('excel-editor-frame')).toBeNull())
+      hearItClose(masc.now, saved('c'.repeat(64), false, START + 9))
+      await act(() => vi.advanceTimersByTimeAsync(5_000))
+      expect(publish).toHaveBeenCalledOnce()
+      expect(onClose).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('lets a person leave an editor that never sends the last change', async () => {
+    const onClose = await edited(server().fetchImpl)
+    say('changed', true)
+    close()
+    expect(screen.queryByTestId('excel-editor-frame')).not.toBeNull()
     close()
     expect(onClose).toHaveBeenCalledOnce()
   })

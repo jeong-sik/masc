@@ -1030,6 +1030,7 @@ let test_board_attachment_image_placement () =
   let post : Wire_board.board_post =
     {
       id = "p-att";
+      node_id = "node-p-att";
       title = "Visual Report";
       body = "See screenshot below.";
       author = "alpha";

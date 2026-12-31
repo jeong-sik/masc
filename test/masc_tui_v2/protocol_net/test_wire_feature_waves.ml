@@ -1279,36 +1279,63 @@ let test_browser_tab_inventory () =
 
 let test_journal_outcomes () =
   let open Wire_keeper_memory_journal in
-  let decode = decode_keeper_memory_journal in
-  let fact = parse_json {|{"claim":"use result types","category":"fact"}|} in
-  let previous = parse_json {|{"claim":"old fact","category":"fact"}|} in
+  let journal_path =
+    keeper_memory_journal_path ~keeper:"alpha" ~limit:50 ~activity:true ()
+  in
+  Alcotest.(check bool) "memory-journal path uses GraphQL" true
+    (String.starts_with ~prefix:"/graphql?query=" journal_path);
+  let decode ?(expect_activity = false) json =
+    match decode_keeper_memory_journal ~expect_activity json with
+    | Ok (Memory_journal_ready j) -> Ok j
+    | Ok (Memory_journal_read_error e) -> Error ("unexpected read error: " ^ e)
+    | Error _ as err -> err
+  in
+  let fact = parse_json {|{"memoryId":"m-1","category":"fact"}|} in
+  let previous = parse_json {|{"memoryId":"m-0","category":"fact"}|} in
   let change =
-    [ "added", `List [ fact ]; "removed", `List [ previous ]; "retained", `Null;
-      "invalidated", `List [ `Assoc [ "fact", previous; "missing_premise_ids", `List [ `String "p" ] ] ] ]
+    [ ("added", `List [ fact ])
+    ; ("removed", `List [ previous ])
+    ; ("retained", `Null)
+    ; ( "invalidated"
+      , `List [ `Assoc [ ("missingPremiseIds", `List [ `String "p" ]) ] ] )
+    ]
   in
-  let fields =
-    [ "structural_id", `String "j-1"; "outcome", `String "committed";
-      "recorded_at", `Float 1795253900.; "revision", `Int 5;
-      "source", parse_json {|{"kind":"explicit_write","trace_id":"tr-1"}|} ]
+  let good =
+    [ ("__typename", `String "KeeperMemoryJournalCommittedEntry")
+    ; ("structuralId", `String "j-1")
+    ; ("recordedAt", `Float 1795253900.)
+    ; ("revision", `Int 5)
+    ; ("source", parse_json {|{"kind":"EXPLICIT_WRITE"}|})
+    ; ("change", `Assoc change)
+    ]
   in
-  let good = ("ok", `Bool true) :: ("change", `Assoc change) :: fields in
-  let bad = parse_json {|{"structural_id":"j-2","ok":false,"error":"invalid JSON"}|} in
-  let page ?(returned = 1) ?(errors = 0) ?(extra = []) entries =
-    `Assoc
-      (("keeper", `String "alpha") :: ("returned", `Int returned)
-       :: ("undecodable_lines", `Int errors) :: ("entries", `List entries) :: extra)
+  let bad =
+    parse_json
+      {|{"__typename":"KeeperMemoryJournalUndecodableEntry","structuralId":"j-2","error":"invalid JSON"}|}
+  in
+  let wrap payload = `Assoc [ ("data", `Assoc [ ("keeperMemoryJournal", payload) ]) ] in
+  let page ?(returned = 1) ?(errors = 0) ?(activity = `Null) entries =
+    wrap
+      (`Assoc
+         [ ("__typename", `String "KeeperMemoryJournalSnapshot")
+         ; ("keeper", `String "alpha")
+         ; ("returned", `Int returned)
+         ; ("undecodableLines", `Int errors)
+         ; ("entries", `List entries)
+         ; ("activity", activity)
+         ])
   in
   let activity =
     parse_json
-      {|{"limit":50,"journal_lines":2,"events":[
-        {"identity":"ev-1","recorded_at":1795253900,"revision":5,
-         "kind":"relation_unavailable","before":[{"memory_id":"a","claim":"previous"}],
-         "after":[{"memory_id":"b","claim":null}],"reason":"successor unavailable"}
+      {|{"events":[
+        {"identity":"ev-1","recordedAt":1795253900,"revision":5,
+         "kind":"RELATION_UNAVAILABLE","before":[{"memoryId":"a","claim":"previous"}],
+         "after":[{"memoryId":"b","claim":null}],"reason":"successor unavailable"}
       ],"notes":["unreadable commit"]}|}
   in
   let j =
     expect_ok "a log can report unreadable lines alongside committed ones"
-      (decode (page ~returned:2 ~errors:1 ~extra:[ "activity", activity ] [ `Assoc good; bad ]))
+      (decode ~expect_activity:true (page ~returned:2 ~errors:1 ~activity [ `Assoc good; bad ]))
   in
   (match j.entries, j.activity with
    | [ Committed c; Undecodable u ], Activity_read a ->
@@ -1333,38 +1360,55 @@ let test_journal_outcomes () =
   let replace key v xs = (key, v) :: List.remove_assoc key xs in
   List.iter
     (fun (name, row) -> reject name (page [ `Assoc row ]))
-    [ "missing outcome flag", List.remove_assoc "ok" good;
-      "untyped outcome flag", replace "ok" (`String "true") good;
-      "unconfirmed commit", replace "outcome" (`String "pending") good;
-      "success with error", ("error", `String "failure") :: good;
-      "unreadable row with commit fields", ("error", `String "failure") :: replace "ok" (`Bool false) good;
-      "missing ID", List.remove_assoc "structural_id" good;
-      "missing source", List.remove_assoc "source" good;
-      "no revision", List.remove_assoc "revision" good;
-      "invalid clock", replace "recorded_at" (`Float Float.nan) good;
-      "no change evidence", List.remove_assoc "change" good;
-      "missing list", replace "change" (`Assoc (List.remove_assoc "added" change)) good;
-      "numeric count", replace "change" (`Assoc (replace "added" (`Float 1.7) change)) good;
-      "invalid fact", replace "change" (`Assoc (replace "added" (`List [ `Null ]) change)) good;
-      "negative retained", replace "change" (`Assoc (replace "retained" (`Int (-1)) change)) good ];
-  reject "missing error" (page ~errors:1 [ parse_json {|{"structural_id":"j-1","ok":false}|} ]);
-  reject "invented empty page" (parse_json {|{"keeper":"alpha","read_error":"unavailable"}|});
+    [ ("missing __typename", List.remove_assoc "__typename" good)
+    ; ("unknown __typename", replace "__typename" (`String "KeeperMemoryJournalPendingEntry") good)
+    ; ("missing ID", List.remove_assoc "structuralId" good)
+    ; ("missing source", List.remove_assoc "source" good)
+    ; ("unknown source kind", replace "source" (`Assoc [ ("kind", `String "UNKNOWN") ]) good)
+    ; ("no revision", List.remove_assoc "revision" good)
+    ; ("negative revision", replace "revision" (`Int (-1)) good)
+    ; ("invalid clock", replace "recordedAt" (`Float Float.nan) good)
+    ; ("no change evidence", List.remove_assoc "change" good)
+    ; ("missing list", replace "change" (`Assoc (List.remove_assoc "added" change)) good)
+    ; ("numeric count", replace "change" (`Assoc (replace "added" (`Float 1.7) change)) good)
+    ; ("invalid fact", replace "change" (`Assoc (replace "added" (`List [ `Null ]) change)) good)
+    ; ("negative retained", replace "change" (`Assoc (replace "retained" (`Int (-1)) change)) good)
+    ; ("empty missingPremiseIds",
+       replace "change"
+         (`Assoc
+            (replace "invalidated"
+               (`List [ `Assoc [ ("missingPremiseIds", `List []) ] ])
+               change))
+         good)
+    ];
+  reject "missing error"
+    (page ~errors:1
+       [ parse_json {|{"__typename":"KeeperMemoryJournalUndecodableEntry","structuralId":"j-1"}|} ]);
+  Alcotest.(check bool) "read error union member decodes as typed read error" true
+    (decode_keeper_memory_journal
+       (wrap
+          (parse_json
+             {|{"__typename":"KeeperMemoryJournalReadError","keeper":"alpha","readError":"unavailable"}|}))
+     = Ok (Memory_journal_read_error "unavailable"));
+  reject "GraphQL error envelope"
+    (parse_json {|{"data":null,"errors":[{"message":"forbidden"}]}|});
   reject "inconsistent returned" (page []);
   reject "unreported damage" (page [ bad ]);
   reject "duplicate entry" (page ~returned:2 [ `Assoc good; `Assoc good ]);
-  let old = replace "recorded_at" (`Float (-1.)) good in
+  let old = replace "recordedAt" (`Float (-1.)) good in
   let historical =
     parse_json
-      {|{"limit":50,"journal_lines":1,"events":[
-        {"identity":"ev-2","recorded_at":2,"revision":5,"kind":"removed",
-         "before":[{"memory_id":"b","claim":"old fact"}],"after":[],"reason":""}
+      {|{"events":[
+        {"identity":"ev-2","recordedAt":2,"revision":5,"kind":"REMOVED",
+         "before":[{"memoryId":"b","claim":"old fact"}],"after":[],"reason":""}
       ],"notes":[]}|}
   in
   List.iter
     (fun stream ->
       let page =
         expect_ok "separate activity failure"
-          (decode (page ~returned:2 ~errors:1 ~extra:[ "activity", stream ] [ `Assoc old; bad ]))
+          (decode ~expect_activity:true
+             (page ~returned:2 ~errors:1 ~activity:stream [ `Assoc old; bad ]))
       in
       Alcotest.(check bool) "malformed activity does not hide the original rows or change their clocks" true
         (page.entries =
@@ -1376,15 +1420,15 @@ let test_journal_outcomes () =
             | Activity_unreadable reason -> String.length reason > 0
             | Activity_read _ | Activity_unreported -> false))
     [ `Null; `Assoc []; historical ];
-  let stream = parse_json {|{"limit":50,"journal_lines":0,"events":[],"notes":[]}|} in
+  let stream = parse_json {|{"events":[],"notes":[]}|} in
   let reported = expect_ok "verified empty activity"
-      (decode (page ~returned:0 ~extra:[ "activity", stream ] [])) in
+      (decode ~expect_activity:true (page ~returned:0 ~activity:stream [])) in
   Alcotest.(check bool) "reported zero activity differs from omitted and unreadable" true
     (match reported.activity with
      | Activity_read a -> a.events = [] && a.journal_lines = 0
      | Activity_unreadable _ | Activity_unreported -> false);
   reject "valid activity cannot repair an invalid journal"
-    (page ~extra:[ "activity", stream ] [ `Assoc (List.remove_assoc "ok" good) ])
+    (page ~activity:stream [ `Assoc (List.remove_assoc "structuralId" good) ])
 
 let test_wave3_live_wire_codecs () =
   (* Surface 2: Harness health + strict 64-hex notes_hash + Verification Evidence/Summary/Rocq + Activity + Runtime Trace + Keeper Logs *)
@@ -1601,12 +1645,41 @@ let test_wave3_live_wire_codecs () =
          (parse_json {|{ "keeper": "alpha", "trace_id": "tr-9", "turn_id": 42, "health": "healthy", "manifest_returned_rows": 5, "receipt_returned_rows": 2 }|}))
   in
   Alcotest.(check string) "runtime trace id" "tr-9" rtrace.trace_id;
-  let kslog =
-    expect_ok "decode_keeper_sandbox_logs"
-      (Wire_keeper_metrics.decode_keeper_sandbox_logs
-         (parse_json {|{ "keeper": "alpha", "backend": "microvm", "state": "ok", "tail": 200, "instances": [{ "instance_id": "vm-1", "instance_name": "alpha-vm", "running": true, "stdout": "ready\n", "stderr": "" }] }|}))
+  Alcotest.(check bool) "keeper_sandbox_logs_path uses GraphQL" true
+    (String.starts_with ~prefix:"/graphql?query="
+       (Wire_keeper_metrics.keeper_sandbox_logs_path ~keeper:"alpha" ~tail:200 ()));
+  let kslog_read =
+    expect_ok "decode_keeper_sandbox_logs_read (snapshot)"
+      (Wire_keeper_metrics.decode_keeper_sandbox_logs_read ~keeper:"alpha"
+         ~tail:200
+         (parse_json
+            {|{"data":{"keeperSandboxLogs":{"__typename":"KeeperSandboxLogsSnapshot","backend":"microvm","state":"AVAILABLE","reason":null,"instances":[{"instanceId":"vm-1","instanceName":"alpha-vm","running":true,"stdout":"ready\n","stderr":"","error":null}]}}}|}))
   in
-  Alcotest.(check int) "1 sandbox log instance" 1 (List.length kslog.instances);
+  (match kslog_read with
+   | Wire_keeper_metrics.Sandbox_logs_ready kslog ->
+       Alcotest.(check string) "sandbox logs keeper" "alpha" kslog.keeper;
+       Alcotest.(check string) "sandbox logs state" "available" kslog.state;
+       Alcotest.(check int) "sandbox logs tail" 200 kslog.tail;
+       Alcotest.(check int) "1 sandbox log instance" 1 (List.length kslog.instances)
+   | Sandbox_logs_not_found _ | Sandbox_logs_meta_read_failed _
+   | Sandbox_logs_backend_failed _ ->
+       Alcotest.fail "expected Sandbox_logs_ready");
+  Alcotest.(check bool) "sandbox logs union errors keep typed distinctions" true
+    (Wire_keeper_metrics.decode_keeper_sandbox_logs_read ~keeper:"alpha"
+       (parse_json
+          {|{"data":{"keeperSandboxLogs":{"__typename":"KeeperSandboxLogsNotFound","message":"unknown keeper"}}}|})
+     = Ok (Wire_keeper_metrics.Sandbox_logs_not_found "unknown keeper")
+     && Wire_keeper_metrics.decode_keeper_sandbox_logs_read ~keeper:"alpha"
+          (parse_json
+             {|{"data":{"keeperSandboxLogs":{"__typename":"KeeperSandboxLogsMetaReadFailed","message":"corrupt meta"}}}|})
+        = Ok (Wire_keeper_metrics.Sandbox_logs_meta_read_failed "corrupt meta")
+     && Wire_keeper_metrics.decode_keeper_sandbox_logs_read ~keeper:"alpha"
+          (parse_json
+             {|{"data":{"keeperSandboxLogs":{"__typename":"KeeperSandboxLogsBackendFailed","message":"docker down"}}}|})
+        = Ok (Wire_keeper_metrics.Sandbox_logs_backend_failed "docker down")
+     && Result.is_error
+          (Wire_keeper_metrics.decode_keeper_sandbox_logs_read ~keeper:"alpha"
+             (parse_json {|{"data":null,"errors":[{"message":"forbidden"}]}|})));
 
   (* Surface 3: Workspace Code Browser + Git (100% live shapes + required ?path=) *)
   Alcotest.(check string) "workspace_files_path always emits path="

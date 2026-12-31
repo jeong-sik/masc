@@ -436,6 +436,7 @@ let populated_model ~cols ~rows ~lang =
         [
           {
             id = "p-1";
+            node_id = "node-p-1";
             title = "WKBL coordination thread";
             body = "Campaign progress update";
             author = "wkbl-web-leader";
@@ -455,6 +456,7 @@ let populated_model ~cols ~rows ~lang =
           };
           {
             id = "p-2";
+            node_id = "node-p-2";
             title = "3-Stack Native Overhaul kickoff";
             body = "Clockwork / ACP / Living Memory";
             author = "codex-mcp-client";
@@ -474,6 +476,7 @@ let populated_model ~cols ~rows ~lang =
           };
           {
             id = "p-noise";
+            node_id = "node-p-noise";
             title = "Verify: automated noise post MUST_BE_HIDDEN";
             body = "Automated verification spam";
             author = "verifier-bot";

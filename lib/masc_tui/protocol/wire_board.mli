@@ -40,8 +40,6 @@ val board_hearths_path : string
 val board_comment_path : string
 val board_vote_path : string
 val board_comment_vote_path : string
-val board_pin_path : string
-val board_delete_path : string
 
 (** {1 Board Posts & Comments} *)
 
@@ -100,6 +98,8 @@ type board_post_extras = {
 
 type board_post = {
   id : string;
+  node_id : string;
+      (** GraphQL [BoardPost.id], the opaque node id mutations take. *)
   title : string;
   body : string;
   author : string;
@@ -224,8 +224,11 @@ val encode_board_vote :
 val encode_board_comment_vote :
   comment_id:string -> direction:[ `Up | `Down ] -> Yojson.Safe.t
 
-val encode_board_pin : post_id:string -> pinned:bool -> Yojson.Safe.t
-val encode_board_delete : post_id:string -> Yojson.Safe.t
+val pin_body : node_id:string -> pinned:bool -> Yojson.Safe.t
+(** JSON body of [POST /graphql] for [Mutation.setBoardPostPinned]. *)
+
+val delete_body : node_id:string -> Yojson.Safe.t
+(** JSON body of [POST /graphql] for [Mutation.deleteBoardPost]. *)
 
 type memory_board_ref = {
   post_id : string;

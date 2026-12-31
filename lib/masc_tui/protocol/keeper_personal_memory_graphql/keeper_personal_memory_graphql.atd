@@ -1,0 +1,61 @@
+(* Keeper personal memory read in the TUI.
+
+   Source of truth for the fields TUI selects from [schema.graphql]
+   ([Query.keeperPersonalMemory]). Run [python3 scripts/gen_tui_graphql_query.py]
+   after editing this file to regenerate the query module beside it. *)
+
+type personal_memory_account = {
+  kind : string;
+  version : int;
+  user_id <json name="userId"> : string;
+}
+
+type personal_memory_conversation = {
+  kind : string;
+  guild_id <json name="guildId"> : string nullable;
+  channel_id <json name="channelId"> : string;
+}
+
+type personal_memory_fact = {
+  memory_id <json name="memoryId"> : string;
+  account : personal_memory_account;
+  account_name <json name="accountName"> : string nullable;
+  conversation : personal_memory_conversation;
+  server_name <json name="serverName"> : string nullable;
+  channel_name <json name="channelName"> : string nullable;
+  claim : string;
+  first_seen <json name="firstSeen"> : float;
+  last_seen <json name="lastSeen"> : float;
+  evidence_message_ids <json name="evidenceMessageIds"> : string list;
+}
+
+type personal_memory_absent = {
+  keeper : string;
+  present : bool;
+}
+
+type personal_memory_present = {
+  keeper : string;
+  present : bool;
+  revision : int;
+  facts : personal_memory_fact list;
+}
+
+type personal_memory_read_error = {
+  keeper : string;
+  read_error <json name="readError"> : string;
+}
+
+type personal_memory_result = [
+  | KeeperPersonalMemoryAbsent <json name="KeeperPersonalMemoryAbsent"> of personal_memory_absent
+  | KeeperPersonalMemoryPresent <json name="KeeperPersonalMemoryPresent"> of personal_memory_present
+  | KeeperPersonalMemoryReadError <json name="KeeperPersonalMemoryReadError"> of personal_memory_read_error
+] <ocaml repr="classic">
+
+type query_variables = {
+  keeper : string;
+}
+
+type query_root = {
+  keeper_personal_memory <json name="keeperPersonalMemory"> : personal_memory_result;
+}

@@ -128,6 +128,51 @@ let test_artifact_store_outages_are_retryable () =
   check "forbidden" detail
     {|{"errors":[{"message":"denied","extensions":{"code":"FORBIDDEN"}}]}|} false
 
+let test_memory_journal_read_errors_are_retryable () =
+  let answer = ref (`Null : Yojson.Safe.t) in
+  with_loopback_executor ~respond:(fun ~meth:_ ~path:_ -> 200, !answer)
+  @@ fun clock bus exec ->
+  let rec next_error () =
+    match Ui_bus.drain bus with
+    | [] -> Eio.Time.sleep clock 0.001; next_error ()
+    | [ Ui_bus.Snapshot (_, Msg.Http_reply { reply = Msg.Reply_keeper_memory_journal { result = Error e; _ }; _ }) ]
+    | [ Ui_bus.Snapshot (_, Msg.Http_reply { reply = Msg.Reply_keeper_memory_activity { result = Error e; _ }; _ }) ] ->
+        e
+    | _ -> Alcotest.fail "expected a memory journal/activity read error"
+  in
+  let check_read_error label req body =
+    answer := Yojson.Safe.from_string body;
+    Cmd_executor.execute exec (Cmd.Http_get { epoch = Epoch.initial; req });
+    let err = next_error () in
+    Alcotest.(check bool) (label ^ " maps to HTTP 500") true
+      (match err with
+       | Msg.Http_error { status = 500; _ } -> true
+       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
+       | Msg.Decode_error _ ->
+           false);
+    Alcotest.(check bool) (label ^ " is retryable") true
+      (Msg.http_error_retryable err)
+  in
+  let check_non_retryable label req body =
+    answer := Yojson.Safe.from_string body;
+    Cmd_executor.execute exec (Cmd.Http_get { epoch = Epoch.initial; req });
+    Alcotest.(check bool) (label ^ " is not retryable") false
+      (Msg.http_error_retryable (next_error ()))
+  in
+  let journal = Cmd.Get_keeper_memory_journal { keeper = "alpha"; limit = Some 50 } in
+  let activity = Cmd.Get_keeper_memory_activity { keeper = "alpha"; limit = 50 } in
+  let read_err =
+    {|{"data":{"keeperMemoryJournal":{"__typename":"KeeperMemoryJournalReadError","keeper":"alpha","readError":"disk busy"}}}|}
+  in
+  check_read_error "journal read error" journal read_err;
+  check_read_error "activity read error" activity read_err;
+  check_non_retryable "malformed journal" journal
+    {|{"data":{"keeperMemoryJournal":{"__typename":"KeeperMemoryJournalReadError"}}}|};
+  check_non_retryable "missing activity" activity
+    {|{"data":{"keeperMemoryJournal":{"__typename":"KeeperMemoryJournalSnapshot","keeper":"alpha","returned":0,"undecodableLines":0,"activity":null}}}|};
+  check_non_retryable "forbidden journal" journal
+    {|{"errors":[{"message":"denied","extensions":{"code":"FORBIDDEN"}}]}|}
+
 let test_artifact_list_respects_invalidation_during_read () =
   let module Wire_artifacts = Masc_tui_protocol.Wire_artifacts in
   let first, first_started = Eio.Promise.create () in
@@ -1882,6 +1927,8 @@ let suites =
             `Quick test_rocq_refresh_keeps_the_request_generation
       ; Alcotest.test_case "Artifact reads retain the store outage retry policy"
             `Quick test_artifact_store_outages_are_retryable
+      ; Alcotest.test_case "Keeper memory journal/activity read errors map to retryable HTTP 500"
+            `Quick test_memory_journal_read_errors_are_retryable
       ; Alcotest.test_case "Artifact list keeps invalidations during an admitted GET"
             `Quick test_artifact_list_respects_invalidation_during_read
       ; Alcotest.test_case "queue drawer follows HTTP keysets across overlapping refreshes"

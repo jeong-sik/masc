@@ -10,6 +10,10 @@ type vote = Recorded | Already_voted
 
 type deletion = Deleted | Persistence_pending | Decision_pending
 
+type pin_reply = Pin_confirmed | Pin_refused of string
+
+type delete_reply = Delete_outcome of deletion | Delete_refused of string
+
 val post :
   title:string -> body:string -> hearth:string option -> attachment_ids:string list ->
   Yojson.Safe.t -> (publication, string) result
@@ -25,5 +29,11 @@ val vote :
   target:[ `Post of string | `Comment of string ] -> direction:[ `Up | `Down ] ->
   Yojson.Safe.t -> (vote, string) result
 
-val pin : post_id:string -> pinned:bool -> Yojson.Safe.t -> (unit, string) result
-val delete : post_id:string -> Yojson.Safe.t -> (deletion, string) result
+val pin :
+  post_id:string ->
+  node_id:string ->
+  pinned:bool ->
+  Yojson.Safe.t ->
+  (pin_reply, string) result
+
+val delete : node_id:string -> Yojson.Safe.t -> (delete_reply, string) result

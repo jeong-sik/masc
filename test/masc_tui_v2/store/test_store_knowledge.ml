@@ -9,6 +9,7 @@ let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
   let mk_post ?line id title ts : Wire_board.board_post =
     {
       id;
+      node_id = "node-" ^ id;
       title;
       body = "body " ^ id;
       author = "alpha-1";

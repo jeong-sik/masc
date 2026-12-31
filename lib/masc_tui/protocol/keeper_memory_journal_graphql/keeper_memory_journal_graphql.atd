@@ -1,0 +1,129 @@
+(* Keeper memory journal and activity stream reads in the TUI.
+
+   Source of truth for the fields TUI selects from [schema.graphql]
+   ([Query.keeperMemoryJournal]). Run [python3 scripts/gen_tui_graphql_query.py]
+   after editing this file to regenerate the query modules beside it. *)
+
+type memory_source_kind = [
+  | Source_librarian <json name="LIBRARIAN">
+  | Source_explicit_write <json name="EXPLICIT_WRITE">
+  | Source_explicit_retract <json name="EXPLICIT_RETRACT">
+] <ocaml repr="classic">
+
+type memory_update_source = {
+  kind : memory_source_kind;
+}
+
+type memory_snapshot_fact = {
+  memory_id <json name="memoryId"> : string;
+  category : string;
+}
+
+type journal_invalidation = {
+  missing_premise_ids <json name="missingPremiseIds"> : string list;
+}
+
+type journal_change = {
+  added : memory_snapshot_fact list;
+  removed : memory_snapshot_fact list;
+  retained : int nullable;
+  invalidated : journal_invalidation list;
+}
+
+type journal_committed_entry = {
+  structural_id <json name="structuralId"> : string;
+  recorded_at <json name="recordedAt"> : float;
+  revision : int;
+  source : memory_update_source;
+  change : journal_change;
+}
+
+type journal_undecodable_entry = {
+  structural_id <json name="structuralId"> : string;
+  error : string;
+}
+
+type journal_entry = [
+  | KeeperMemoryJournalCommittedEntry <json name="KeeperMemoryJournalCommittedEntry"> of journal_committed_entry
+  | KeeperMemoryJournalUndecodableEntry <json name="KeeperMemoryJournalUndecodableEntry"> of journal_undecodable_entry
+] <ocaml repr="classic">
+
+type memory_activity_kind = [
+  | Kind_created <json name="CREATED">
+  | Kind_reobserved <json name="REOBSERVED">
+  | Kind_revised <json name="REVISED">
+  | Kind_absorbed <json name="ABSORBED">
+  | Kind_retracted <json name="RETRACTED">
+  | Kind_removed <json name="REMOVED">
+  | Kind_invalidated <json name="INVALIDATED">
+  | Kind_relation_unavailable <json name="RELATION_UNAVAILABLE">
+] <ocaml repr="classic">
+
+type memory_activity_fact = {
+  memory_id <json name="memoryId"> : string;
+  claim : string nullable;
+}
+
+type memory_activity_event = {
+  identity : string;
+  recorded_at <json name="recordedAt"> : float;
+  revision : int;
+  kind : memory_activity_kind;
+  before : memory_activity_fact list;
+  after : memory_activity_fact list;
+  reason : string nullable;
+}
+
+type memory_activity = {
+  events : memory_activity_event list;
+  notes : string list;
+}
+
+type journal_snapshot = {
+  keeper : string;
+  returned : int;
+  undecodable_lines <json name="undecodableLines"> : int;
+  entries : journal_entry list;
+  activity : memory_activity nullable;
+}
+
+type journal_read_error = {
+  keeper : string;
+  read_error <json name="readError"> : string;
+}
+
+type journal_result = [
+  | KeeperMemoryJournalSnapshot <json name="KeeperMemoryJournalSnapshot"> of journal_snapshot
+  | KeeperMemoryJournalReadError <json name="KeeperMemoryJournalReadError"> of journal_read_error
+] <ocaml repr="classic">
+
+type query_variables = {
+  keeper : string;
+  limit : int nullable;
+  include_activity <json name="includeActivity"> : bool nullable;
+}
+
+type query_root = {
+  keeper_memory_journal <json name="keeperMemoryJournal"> : journal_result;
+}
+
+type activity_snapshot = {
+  keeper : string;
+  returned : int;
+  undecodable_lines <json name="undecodableLines"> : int;
+  activity : memory_activity nullable;
+}
+
+type activity_result = [
+  | ActivitySnapshot <json name="KeeperMemoryJournalSnapshot"> of activity_snapshot
+  | ActivityReadError <json name="KeeperMemoryJournalReadError"> of journal_read_error
+] <ocaml repr="classic">
+
+type keeper_memory_activity_query_variables = {
+  keeper : string;
+  limit : int nullable;
+}
+
+type keeper_memory_activity_query_root = {
+  keeper_memory_journal <json name="keeperMemoryJournal"> <graphql args="includeActivity: true"> : activity_result;
+}

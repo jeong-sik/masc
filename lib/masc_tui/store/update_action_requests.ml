@@ -1226,7 +1226,8 @@ let delete_selected ~now (m : Model.t) =
     match selected_board_post_for_crud m with
     | Some p ->
         Nav_forms.open_inline_modal m
-          (Nav.Board_delete_post { post_id = p.id; title = p.title })
+          (Nav.Board_delete_post
+             { post_id = p.id; node_id = p.node_id; title = p.title })
     | None -> (
         if
           Option.is_none (Model.active_inspector m)

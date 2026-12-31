@@ -6,8 +6,8 @@ let keeper_metrics_path ~keeper =
   Keeper_metrics_graphql_query.get_path ~keeper:(String.trim keeper)
 
 let keeper_sandbox_logs_path ~keeper ?(tail = 200) () =
-  Printf.sprintf "/api/v1/gate/keeper-sandbox-logs?name=%s&tail=%d"
-    (percent_encode keeper) (max 1 tail)
+  Keeper_sandbox_logs_graphql_query.get_path ~keeper:(String.trim keeper)
+    ~tail:(Some (max 1 tail))
 
 type keeper_metrics_point = {
   ts_unix : float;
@@ -146,44 +146,66 @@ let decode_keeper_metrics json =
       series;
     }
 
-let decode_sandbox_log_instance json =
-  let instance_id =
-    match optional_string_field json "instance_id" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
-  in
-  let instance_name =
-    match optional_string_field json "instance_name" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> instance_id
-  in
-  let* running = optional_bool_field json "running" in
-  let stdout =
-    match optional_string_field json "stdout" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
-  in
-  let stderr =
-    match optional_string_field json "stderr" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
-  in
-  let* error = optional_nonblank_string json "error" in
-  Ok { instance_id; instance_name; running; stdout; stderr; error }
+type sandbox_logs_read =
+  | Sandbox_logs_ready of keeper_sandbox_logs
+  | Sandbox_logs_not_found of string
+  | Sandbox_logs_meta_read_failed of string
+  | Sandbox_logs_backend_failed of string
 
-let decode_keeper_sandbox_logs json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* keeper = required_nonblank_string body "keeper" in
-  let* backend = optional_nonblank_string body "backend" in
-  let state =
-    match optional_nonblank_string body "state" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> "no_instance"
+let sandbox_logs_state_token :
+    Keeper_sandbox_logs_graphql_t.sandbox_logs_state -> string = function
+  | State_available -> "available"
+  | State_no_instance -> "no_instance"
+  | State_no_local_stream -> "no_local_stream"
+
+let sandbox_log_instance_of_graphql
+    (inst : Keeper_sandbox_logs_graphql_t.sandbox_log_instance) :
+    sandbox_log_instance =
+  let instance_id = inst.instance_id in
+  let instance_name =
+    match nonblank_opt_str (Some inst.instance_name) with
+    | Some s -> s
+    | None -> instance_id
   in
-  let* reason = optional_nonblank_string body "reason" in
-  let tail = int_or_0_kc body "tail" in
-  let* inst_items = optional_list_field body "instances" in
-  let* instances =
-    decode_list "instances" decode_sandbox_log_instance inst_items
+  {
+    instance_id;
+    instance_name;
+    running = inst.running;
+    stdout = inst.stdout;
+    stderr = inst.stderr;
+    error = nonblank_opt_str inst.error;
+  }
+
+let decode_keeper_sandbox_logs_read ~keeper ?(tail = 200) json =
+  let* keeper = required_text ~what:"keeperSandboxLogs keeper" keeper in
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Keeper_sandbox_logs_graphql_t.query_root) =
+    try
+      Ok
+        (Keeper_sandbox_logs_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string normalized))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("keeper sandbox logs GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("keeper sandbox logs GraphQL JSON error: " ^ msg)
   in
-  Ok { keeper; backend; state; reason; tail; instances }
+  match root.keeper_sandbox_logs with
+  | Keeper_sandbox_logs_graphql_t.KeeperSandboxLogsNotFound { message } ->
+      Ok (Sandbox_logs_not_found message)
+  | Keeper_sandbox_logs_graphql_t.KeeperSandboxLogsMetaReadFailed { message } ->
+      Ok (Sandbox_logs_meta_read_failed message)
+  | Keeper_sandbox_logs_graphql_t.KeeperSandboxLogsBackendFailed { message } ->
+      Ok (Sandbox_logs_backend_failed message)
+  | Keeper_sandbox_logs_graphql_t.KeeperSandboxLogsSnapshot snap ->
+      Ok
+        (Sandbox_logs_ready
+           {
+             keeper;
+             backend = nonblank_opt_str snap.backend;
+             state = sandbox_logs_state_token snap.state;
+             reason = nonblank_opt_str snap.reason;
+             tail = max 1 tail;
+             instances =
+               List.map sandbox_log_instance_of_graphql snap.instances;
+           })

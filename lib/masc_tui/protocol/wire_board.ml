@@ -73,8 +73,6 @@ let board_hearths_path = Board_hearths_graphql_query.get_path
 let board_comment_path = "/api/v1/tools/masc_board_comment"
 let board_vote_path = "/api/v1/tools/masc_board_vote"
 let board_comment_vote_path = "/api/v1/tools/masc_board_comment_vote"
-let board_pin_path = "/api/v1/dashboard/board/pin"
-let board_delete_path = "/api/v1/dashboard/board/delete"
 
 type post_kind =
   | Human_post
@@ -125,6 +123,7 @@ type board_post_extras = {
 
 type board_post = {
   id : string;
+  node_id : string;
   title : string;
   body : string;
   author : string;
@@ -370,6 +369,7 @@ let author_karma ~observed_at credits = function
 
 let decode_post ~observed_at ~line ?closed_successor ?author_version (row : G.board_post) =
   let* id = board_nonblank_str ~field:"postId" row.post_id in
+  let* node_id = board_nonblank_str ~field:"id" row.id in
   let* author = board_nonblank_str ~field:"author" row.author in
   let* created_at_unix =
     board_finite_float ~field:"createdAt" row.created_at
@@ -398,6 +398,7 @@ let decode_post ~observed_at ~line ?closed_successor ?author_version (row : G.bo
   Ok
     {
       id;
+      node_id;
       title = row.title;
       body = row.body;
       author;
@@ -500,13 +501,13 @@ let decode_board_thread ~observed_at json =
       Error (Printf.sprintf "board post %S not found" post_id)
   | G.BoardPostUnavailable { detail } ->
       Error ("board post unavailable: " ^ detail)
-  | G.BoardPost { post; id; author_revision; predecessors; successor; comments } ->
+  | G.BoardPost { post; author_revision; predecessors; successor; comments } ->
       let* author_version =
         match author_revision with
         | None -> Ok None
         | Some revision ->
             let* revision = board_nonblank_str ~field:"authorRevision" revision in
-            let* node_id = board_nonblank_str ~field:"id" id in
+            let* node_id = board_nonblank_str ~field:"id" post.id in
             Ok (Some { node_id; revision })
       in
       (* The answer counts the posts before this one. Where another follows it,
@@ -694,11 +695,11 @@ let encode_board_comment_vote ~comment_id ~direction =
       ("direction", `String (vote_dir_str direction));
     ]
 
-let encode_board_pin ~post_id ~pinned =
-  `Assoc [ ("post_id", `String (String.trim post_id)); ("pinned", `Bool pinned) ]
+let pin_body ~node_id ~pinned =
+  Set_board_post_pinned_graphql_mutation.post_body ~pinned ~post_id:node_id
 
-let encode_board_delete ~post_id =
-  `Assoc [ ("post_id", `String (String.trim post_id)) ]
+let delete_body ~node_id =
+  Delete_board_post_graphql_mutation.post_body ~post_id:node_id
 
 type memory_board_ref = {
   post_id : string;

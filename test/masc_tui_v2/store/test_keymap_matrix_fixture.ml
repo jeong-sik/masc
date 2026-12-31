@@ -185,6 +185,7 @@ let mk_schedule ~id ~name ~keeper : Wire_schedules.schedule_row =
 let mk_post ~id ~title ~author ~signal : Wire_board.board_post =
   {
     id;
+    node_id = "node-" ^ id;
     title;
     body =
       "Body line 1\nBody line 2\nBody line 3\nBody line 4\nBody line 5\nBody \

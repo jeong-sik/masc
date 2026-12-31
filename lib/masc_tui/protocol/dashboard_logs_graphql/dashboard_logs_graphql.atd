@@ -1,0 +1,49 @@
+(* Installation-scoped dashboard logs read in the TUI.
+
+   Source of truth for the fields TUI selects from [schema.graphql]
+   ([Query.dashboardLogs]). Run [python3 scripts/gen_tui_graphql_query.py]
+   after editing this file to regenerate the query module beside it. *)
+
+type dashboard_log_level = [
+  | Level_debug <json name="DEBUG">
+  | Level_info <json name="INFO">
+  | Level_warn <json name="WARN">
+  | Level_error <json name="ERROR">
+] <ocaml repr="classic">
+
+type dashboard_logs_source = [
+  | Source_masc_log_ring <json name="MASC_LOG_RING">
+  | Source_system_log_daily_files <json name="SYSTEM_LOG_DAILY_FILES">
+] <ocaml repr="classic">
+
+type dashboard_logs_query = {
+  installation : string nullable;
+  unreadable_rows <json name="unreadableRows"> : int nullable;
+}
+
+type dashboard_log_entry = {
+  seq : int;
+  ts : string;
+  level : dashboard_log_level;
+  source : string;
+  module_name <json name="module"> : string;
+  keeper_name <json name="keeperName"> : string;
+  turn_id <json name="turnId"> : int nullable;
+  message : string;
+  details_json <json name="detailsJson"> : string;
+}
+
+type dashboard_logs = {
+  source : dashboard_logs_source;
+  query : dashboard_logs_query;
+  entries : dashboard_log_entry list;
+}
+
+type query_variables = {
+  limit : int nullable;
+  installation : string nullable;
+}
+
+type query_root = {
+  dashboard_logs <json name="dashboardLogs"> : dashboard_logs;
+}

@@ -527,6 +527,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
   let solo_chain_post : Wire_board.board_post =
     {
       id = "p-solo";
+      node_id = "node-p-solo";
       author = "alpha";
       title = "Solo chain";
       body = "Only member";
@@ -952,6 +953,7 @@ let suites =
               let p1 : Wire_board.board_post =
                 {
                   id = "w3-p1";
+                  node_id = "node-w3-p1";
                   title = "W3 Post";
                   body = "Body line 1";
                   author = "alpha";

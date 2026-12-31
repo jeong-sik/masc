@@ -36,6 +36,24 @@ let lane_run_detail = function
   | Wire_lane_runs.Lane_run_detail_ambiguous { run_id; reason } ->
       refused 409 (Printf.sprintf "lane run %S ambiguous: %s" run_id reason)
 
+let sandbox_logs = function
+  | Wire_keeper_metrics.Sandbox_logs_ready logs -> Ok logs
+  | Wire_keeper_metrics.Sandbox_logs_not_found message -> refused 404 message
+  | Wire_keeper_metrics.Sandbox_logs_meta_read_failed message ->
+      refused 503 message
+  | Wire_keeper_metrics.Sandbox_logs_backend_failed message ->
+      refused 502 message
+
+let memory_activity = function
+  | Wire_keeper_memory.Memory_activity_ready activity -> Ok activity
+  | Wire_keeper_memory.Memory_activity_read_error read_error ->
+      refused 500 ("journal read failed: " ^ read_error)
+
+let memory_journal = function
+  | Wire_keeper_memory_journal.Memory_journal_ready journal -> Ok journal
+  | Wire_keeper_memory_journal.Memory_journal_read_error read_error ->
+      refused 500 ("journal read failed: " ^ read_error)
+
 (* An answer about something else than what was asked cannot be read. *)
 let about asked ~otherwise decode json =
   let* value = decode json in
@@ -379,8 +397,12 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
   | Get_keeper_memory_facts { keeper } ->
       let result = read Wire_keeper_memory.decode_keeper_memory_facts in
       reply (Reply_keeper_memory_facts { keeper; result })
-  | Get_keeper_memory_activity { keeper; _ } ->
-      let result = read Wire_keeper_memory.decode_keeper_memory_activity in
+  | Get_keeper_memory_activity { keeper; limit } ->
+      let result =
+        Result.bind
+          (read (Wire_keeper_memory.decode_keeper_memory_activity ~limit))
+          memory_activity
+      in
       reply (Reply_keeper_memory_activity { keeper; result })
   | Get_keeper_memory_health { keeper = None } ->
       reply
@@ -583,8 +605,13 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
   | Get_keeper_metrics { keeper } ->
       let result = read Wire_keeper_metrics.decode_keeper_metrics in
       reply (Reply_keeper_metrics { keeper; result })
-  | Get_keeper_sandbox_logs { keeper; _ } ->
-      let result = read Wire_keeper_metrics.decode_keeper_sandbox_logs in
+  | Get_keeper_sandbox_logs { keeper; tail } ->
+      let result =
+        Result.bind
+          (read
+             (Wire_keeper_metrics.decode_keeper_sandbox_logs_read ~keeper ?tail))
+          sandbox_logs
+      in
       reply (Reply_keeper_sandbox_logs { keeper; result })
   | Get_workspace_children { scope; dir } ->
       let result = read Wire_infra.decode_workspace_children in
@@ -619,8 +646,14 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
       reply
         (Reply_workspace_memory_context
            (read Wire_workspace_memory.decode_workspace_memory_context))
-  | Get_keeper_memory_journal { keeper; _ } ->
-      let result = read Wire_keeper_memory_journal.decode_keeper_memory_journal in
+  | Get_keeper_memory_journal { keeper; limit } ->
+      let result =
+        Result.bind
+          (read
+             (Wire_keeper_memory_journal.decode_keeper_memory_journal ?limit
+                ~expect_activity:true))
+          memory_journal
+      in
       reply (Reply_keeper_memory_journal { keeper; result })
   | Get_oauth_providers ->
       reply (Reply_oauth_providers (read Wire_keeper_oauth.decode_oauth_providers))
@@ -634,7 +667,7 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
       let result = read Wire_keeper_oauth.decode_oauth_attempt_status in
       reply (Reply_oauth_attempt_status { keeper; provider; attempt_id; result })
   | Get_keeper_personal_memory { keeper; generation } ->
-      let answer = Personal_memory_requests.personal_memory_read ~timeout_sec t ~keeper ~path in
+      let answer = Personal_memory_requests.personal_memory_read ~timeout_sec t ~keeper in
       reply (Reply_personal_memory { keeper; generation; answer })
   | Get_github_identity { keeper } ->
       let result = read Wire_keeper_oauth.decode_github_identity in

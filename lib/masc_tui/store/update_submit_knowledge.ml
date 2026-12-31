@@ -146,7 +146,7 @@ let author_change (form : Form.t) ~post_id ~node_id ~revision ~action =
       Form.post_numbered form (fun modal_submission_id ->
         Cmd.Post_board_author { post_id; version; change; modal_submission_id })
 
-let delete_post form ~post_id =
+let delete_post form ~post_id ~node_id =
   let typed = Form.text form "confirm_post_delete" in
   let* () =
     Form.require
@@ -156,7 +156,7 @@ let delete_post form ~post_id =
          "Type 'delete' or exact post ID '%s' to confirm deletion" post_id)
   in
   Form.post_numbered form (fun modal_submission_id ->
-      Cmd.Post_board_delete { post_id; modal_submission_id })
+      Cmd.Post_board_delete { post_id; node_id; modal_submission_id })
 
 let skipped_item arg =
   match String.rindex_opt arg ':' with

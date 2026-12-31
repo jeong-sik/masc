@@ -11,6 +11,7 @@ module Board_access = Masc_board_handlers.Board_access
 module Clock = Masc_tui_core.Clock
 module Observed = Masc_tui_core.Observed
 module Wire_board = Masc_tui_protocol.Wire_board
+module Wire_board_mutation = Masc_tui_protocol.Wire_board_mutation
 module Wire_attachment = Masc_tui_protocol.Wire_attachment
 
 let observed_at = Clock.Mono.of_ns 1_000_000_000L
@@ -608,6 +609,58 @@ let test_a_thread_that_is_not_there_is_an_error () =
     {|{"data":{"boardPost":{"__typename":"BoardPostUnavailable","detail":"disk error"}}}|};
   refused "a refused request" {|{"data":null,"errors":[{"message":"denied"}]}|}
 
+let test_pin_and_delete_roundtrip () =
+  with_board_workspace @@ fun ~base_path:_ ~config ->
+  let operator = Masc_test_deps.operator_caller () in
+  let author = Masc.Auth_gate.actor_of_principal operator.principal in
+  let post_id = create_post ~author ~title:"Pin and delete" "roundtrip body" in
+  let feed_post =
+    match (feed ~config ()).posts with
+    | [ p ] -> p
+    | [] | _ :: _ :: _ -> Alcotest.fail "expected one post in feed"
+  in
+  let thread_post, _ = expect_ok "read thread" (thread ~config post_id) in
+  Alcotest.(check bool) "feed exposes opaque GraphQL node_id" true
+    (String.length feed_post.node_id > 0);
+  Alcotest.(check string) "feed and thread expose the same node_id"
+    feed_post.node_id thread_post.node_id;
+  let node_id = thread_post.node_id in
+  let send_pin pinned =
+    Wire_board.pin_body ~node_id ~pinned
+    |> ask_body ~config ~caller:operator ~allow_mutations:true
+    |> Wire_board_mutation.pin ~post_id ~node_id ~pinned
+    |> expect_ok "decode setBoardPostPinned"
+  in
+  Alcotest.(check bool) "pin confirms" true
+    (send_pin true = Wire_board_mutation.Pin_confirmed);
+  let pinned_post, _ = expect_ok "read pinned thread" (thread ~config post_id) in
+  Alcotest.(check bool) "post is pinned" true pinned_post.pinned;
+  Alcotest.(check bool) "unpin confirms" true
+    (send_pin false = Wire_board_mutation.Pin_confirmed);
+  let unpinned_post, _ =
+    expect_ok "read unpinned thread" (thread ~config post_id)
+  in
+  Alcotest.(check bool) "post is unpinned" false unpinned_post.pinned;
+  let send_delete () =
+    Wire_board.delete_body ~node_id
+    |> ask_body ~config ~caller:operator ~allow_mutations:true
+    |> Wire_board_mutation.delete ~node_id
+    |> expect_ok "decode deleteBoardPost"
+  in
+  Alcotest.(check bool) "delete confirms durable deletion" true
+    (send_delete ()
+     = Wire_board_mutation.Delete_outcome Wire_board_mutation.Deleted);
+  Alcotest.(check (list string)) "deleted post leaves the feed" []
+    (ids (feed ~config ()));
+  Alcotest.(check bool) "deleting the same post again is refused" true
+    (match send_delete () with
+     | Wire_board_mutation.Delete_refused _ -> true
+     | Wire_board_mutation.Delete_outcome _ -> false);
+  Alcotest.(check bool) "pinning a deleted post is refused" true
+    (match send_pin true with
+     | Wire_board_mutation.Pin_refused _ -> true
+     | Wire_board_mutation.Pin_confirmed -> false)
+
 let () =
   let quick name test = Alcotest.test_case name `Quick test in
   Alcotest.run "TUI Board"
@@ -628,6 +681,7 @@ let () =
         ; quick "confirm readers before sending a Direct post" test_confirmed_readers
         ; quick "author write round trip and stale closure" test_writing_the_thread_we_read
         ; quick "partial and mismatched write receipts" test_board_write_receipts
+        ; quick "pin and delete mutation round trip" test_pin_and_delete_roundtrip
         ; quick "a thread that is not there"
             test_a_thread_that_is_not_there_is_an_error
         ] )

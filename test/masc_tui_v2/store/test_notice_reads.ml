@@ -2171,6 +2171,7 @@ let board_changed = Wire_observer.Board_changed { post_id = None }
 let open_post : Wire_board.board_post =
   {
     id = "p-1";
+    node_id = "node-p-1";
     title = "Release";
     body = "What is left to do";
     author = "alpha";

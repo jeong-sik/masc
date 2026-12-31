@@ -500,6 +500,7 @@ let board_feed ~unreadable_sources : Wire_board.board_feed =
   let post i : Wire_board.board_post =
     {
       id = post_name i;
+      node_id = "node-" ^ post_name i;
       title = post_name i;
       body = "";
       author = "alpha";

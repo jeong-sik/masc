@@ -319,9 +319,10 @@ export async function checkDesignNear({ page, origin, size, journey, capture, de
     await capture(page, label + '-fitting')
   }
   if (sideBySide) {
-    // At half size the two drawings just fit without a scrollbar. If zoom
-    // changes the vertical gutter, the stage can keep switching between
-    // fitting and panning, moving the seam under a stationary pointer.
+    // At half size the two drawings just fit across, and end in view. Below
+    // them is only the mat. If zoom changes the vertical gutter, the stage can
+    // keep switching between fitting and panning, moving the seam under a
+    // stationary pointer.
     const viewport = page.viewportSize()
     const shell = viewport.width - (await stage.boundingBox()).width
     await page.setViewportSize({ width: shell + width + 4, height: Math.ceil(height / 2) + 600 })
@@ -336,10 +337,11 @@ export async function checkDesignNear({ page, origin, size, journey, capture, de
         await new Promise(requestAnimationFrame)
         positions.push(pages.map(image => image.getBoundingClientRect().left))
       }
-      return { width: node.offsetWidth, overflow: node.scrollHeight - node.clientHeight, positions }
+      const { bottom } = node.getBoundingClientRect()
+      return { width: node.offsetWidth, below: pages.map(image => Math.round(image.getBoundingClientRect().bottom - bottom)), positions }
     })
     assert.equal(observed.width, width + 4)
-    assert.equal(observed.overflow, 0)
+    assert(observed.below.every(by => by <= 0), `Both drawings must end in view, and go on for ${observed.below} pixels`)
     assert.equal(observed.positions[0].length, 2)
     for (const pair of observed.positions) {
       assert.deepEqual(pair, observed.positions[0], 'The drawings must stay still at the zoom boundary')

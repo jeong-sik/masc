@@ -2,6 +2,7 @@
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { tar as tarOf } from '../../../../tools/design/src/carry/tar.ts'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
 import { ok } from '../../lib/result'
@@ -11,7 +12,7 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { aDraft, designStudio, sha256, type Between, type KeptDesign, type KeptFile } from '../../test-support/design-worker'
 import { isLaneAddonsRelayUrl } from '../../test-support/lane-addons-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
-import type { Release, Shot, Start } from './design-answers'
+import type { Release, ReleasedFile, Shot, Start } from './design-answers'
 import { DesignBoard } from './design-board'
 import { openLine } from './design-line'
 import { codeOf } from './design-release-content'
@@ -63,26 +64,36 @@ afterEach(() => {
 })
 
 const swift = 'import SwiftUI\npublic struct SlowBreadScreen: View {}'
-const page: Start = { kit: 'web', needs: [], opens: 'sheet.html', writes: [] }
+const page: Start = { kit: 'web', needs: [], opens: 'sheet.html', writes: [], takes: ['sheet.html'] }
 const begins: readonly Start[] = [
   page,
   {
     kit: 'swiftui', needs: [{ name: 'Xcode', from: '26' }, { name: 'iOS', from: '18' }], opens: 'swift/SlowBreadScreen.swift',
     writes: [{ at: 'page', language: 'swift', code: 'import SlowBreadDesign\n\nSlowBreadScreen()' }],
+    takes: ['swift/SlowBreadScreen.swift'],
   },
-  { kit: 'compose', needs: [], opens: 'DESIGN.md', writes: [{ at: { file: 'settings.gradle.kts' }, language: 'kotlin', code: 'include(":slow-bread")' }] },
+  {
+    kit: 'compose', needs: [], opens: 'DESIGN.md', takes: ['DESIGN.md'],
+    writes: [{ at: { file: 'settings.gradle.kts' }, language: 'kotlin', code: 'include(":slow-bread")' }],
+  },
 ]
 
 type Contents = Readonly<Record<string, string | Uint8Array>>
 
-/** Files as the engine packs them: they lie one after the other among other bytes. */
+/** What the engine writes of these files. */
+const tarred = (contents: Contents) =>
+  tarOf(Object.entries(contents).map(([path, content]) => ({ name: `slow-bread/${path}`, data: Buffer.from(content) })))
+const BLOCK = 512
+
 async function packed(contents: Contents, begin?: readonly Start[]) {
-  const parts = Object.entries(contents).map(([path, content]) =>
-    ({ path, text: typeof content === 'string', data: typeof content === 'string' ? new TextEncoder().encode(content) : content }))
-  const bytes = Uint8Array.of(9, ...parts.flatMap(({ data }) => [...data, 0]))
-  const starts = parts.map((_, index) => 1 + parts.slice(0, index).reduce((sum, { data }) => sum + data.length + 1, 0))
-  const entries = await Promise.all(parts.map(async ({ path, text, data }, index) =>
-    ({ path, from: starts[index]!, bytes: data.length, sha: await sha256(data), text })))
+  const bytes = tarred(contents)
+  const entries: ReleasedFile[] = []
+  let at = 0
+  for (const path of Object.keys(contents).sort()) {
+    const data = Buffer.from(contents[path]!)
+    entries.push({ path, from: at + BLOCK, bytes: data.length, sha: await sha256(data), text: typeof contents[path] === 'string' })
+    at += BLOCK + Math.ceil(data.length / BLOCK) * BLOCK
+  }
   const tar = await sha256(bytes)
   files.set(tar, { type: 'application/x-tar', bytes, entries, begin })
   return { tar, bytes }
@@ -134,23 +145,31 @@ it('hands over a draft at one press, tells what an app needs and where its lines
   expect((await opened('시안 2')).getByRole('radio', { name: 'Android' }).getAttribute('aria-checked')).toBe('true')
 })
 
-it('makes the code of a draft anew for a release that does not say how to begin, and keeps that release in reach', async () => {
-  const old = await released('1.0.0', 2, { 'DESIGN.md': '# 그때 나간 그대로' })
+it.each([
+  ['does not say how to begin', undefined],
+  ['says how to begin in words of another time', [{ kit: 'web', opens: 'sheet.html' }] as unknown as readonly Start[]],
+])('makes the code of a draft anew for a release that %s, and keeps that release in reach', async (_, begin) => {
+  const old = await released('1.0.0', 2, { 'DESIGN.md': '# 그때 나간 그대로' }, begin)
   const next = await packed({ 'DESIGN.md': '# slow-bread', 'sheet.html': '<h1>느린빵</h1>' }, [page])
   bread.releases = [old.release]
-  pack = () => next.tar
-  const cannot = { status: 'failed_before_effect', result: { code: 'unavailable', message: '글꼴을 받지 못했습니다.' } }
-  between = (_, body) => (JSON.stringify(body).includes('"kind":"code"') ? Promise.resolve(Response.json(cannot)) : undefined)
   openAt(designStoryLink(board, 'slow-bread'))
   await openVersion('1.0.0')
+  // The studio packs its draft, and nobody has to wait for that to look at what is there.
+  fireEvent.click(await screen.findByRole('button', { name: '1.0.0 그대로 보기' }))
   const dialog = await opened('1.0.0')
-
-  expect(dialog.getByRole('alert').textContent).toContain('글꼴을 받지 못했습니다.')
   await dialog.findByRole('link', save)
   expect(shown()).toBe('# 그때 나간 그대로')
   expect(dialog.getByRole('button', { name: /^내려받기/ })).toBeTruthy()
 
+  const cannot = { status: 'failed_before_effect', result: { code: 'unavailable', message: '글꼴을 받지 못했습니다.' } }
+  between = (_, body) => (JSON.stringify(body).includes('"kind":"code"') ? Promise.resolve(Response.json(cannot)) : undefined)
+  fireEvent.click(dialog.getByRole('button', { name: /^시안 2/ }))
+  expect((await dialog.findByRole('alert')).textContent).toContain('글꼴을 받지 못했습니다.')
+  await dialog.findByRole('link', save)
+  expect(shown()).toBe('# 그때 나간 그대로')
+
   between = () => undefined
+  pack = () => next.tar
   fireEvent.click(dialog.getByRole('button', { name: '다시 묶기' }))
   const anew = await opened('시안 2')
   await anew.findByRole('link', save)
@@ -195,32 +214,57 @@ it('asks again while the studio packs, holds up nothing else meanwhile, and asks
   expect(asked).toBe(4)
 })
 
-it('saves the whole release under its name when all of its bytes are here', async () => {
-  const { release, bytes } = await released('1.0.0', 2, { 'sheet.html': '<h1>느린빵</h1>' }, [page])
+it('saves the files that one kind of code takes as a tar of their own, and all of them as they went out', async () => {
+  const taken = { 'DESIGN.md': '# slow-bread', 'components/Page.tsx': 'export const Page = 1', 'fonts/bread.woff2': new Uint8Array(700).fill(7) }
+  const forOthers = { 'fonts/bread.ttf': 'for phones', 'react-native/SlowBreadScreen.tsx': "import 'react-native'" }
+  const react: Start = {
+    kit: 'react', needs: [], opens: 'components/Page.tsx', writes: [], takes: ['DESIGN.md', 'components/Page.tsx', 'fonts/bread.woff2'],
+  }
+  const { release, bytes, tar } = await released('1.0.0', 2, { ...taken, ...forOthers }, [react])
   bread.releases = [release]
-  const kept: Blob[] = []
+  const tars: Blob[] = []
   const saved: string[] = []
-  vi.spyOn(URL, 'createObjectURL').mockImplementation((file) => { kept.push(file as Blob); return 'blob:release' })
+  vi.spyOn(URL, 'createObjectURL').mockImplementation((file) => {
+    if ((file as Blob).type === 'application/x-tar') tars.push(file as Blob)
+    return 'blob:file'
+  })
   vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { saved.push(this.download) })
   openAt(designStoryLink(board, 'slow-bread'))
   await openVersion('1.0.0')
   const dialog = await opened('1.0.0')
   await dialog.findByRole('link', save)
-  fireEvent.click(dialog.getByRole('button', { name: /^내려받기/ }))
+  const press = (name: RegExp) => fireEvent.click(dialog.getByRole('button', { name }))
 
-  await waitFor(() => expect(saved).toEqual(['slow-bread-1.0.0.tar']))
-  const tar = kept.find(({ type }) => type === 'application/x-tar')!
-  expect([...new Uint8Array(await tar.arrayBuffer())]).toEqual([...bytes])
+  const font = files.get(tar)!.entries!.find(({ path }) => path === 'fonts/bread.woff2')!.from
+  bytes[font] = 8
+  press(/^내려받기/)
+  await dialog.findByRole('alert')
+  expect(saved).toEqual([])
+  bytes[font] = 7
+  press(/^내려받기/)
+  await waitFor(() => expect(saved).toEqual(['slow-bread-1.0.0-react.tar']))
+  press(/^모든 파일 받기/)
+  await waitFor(() => expect(saved.slice(1)).toEqual(['slow-bread-1.0.0.tar']))
+  const [some, all] = await Promise.all(tars.map(async one => Buffer.from(await one.arrayBuffer())))
+  expect(some!.equals(tarred(taken))).toBe(true)
+  expect(all!.equals(bytes)).toBe(true)
+
+  // Whoever closes the window does not want it any more.
+  const paused = pausePieceAt(tar, 0)
+  press(/^내려받기/)
+  const resume = await paused()
   close(dialog)
+  resume()
   await openVersion('1.0.0')
-  await (await opened('1.0.0')).findByRole('link', { name: /^내려받기/ })
-  expect(saved).toHaveLength(1)
+  await (await opened('1.0.0')).findByRole('link', save)
+  expect(saved).toHaveLength(2)
 })
 
 const markup = '<img src="https://example.org/tracker" alt="불러오지 않음"><h1>새벽 vs 노을</h1>'
 const binary = Uint8Array.of(0, 255, 2)
 const publish = (version: string, draft: number, title: string) =>
-  released(version, draft, { 'components/Title.html': title, 'icon.png': binary }, [{ ...page, opens: 'components/Title.html' }])
+  released(version, draft, { 'components/Title.html': title, 'icon.png': binary },
+    [{ ...page, opens: 'components/Title.html', takes: ['components/Title.html'] }])
 
 it('shows markup as text, saves binary bytes on their own and retires both links', async () => {
   const blobs: Blob[] = []
@@ -242,12 +286,13 @@ it('shows markup as text, saves binary bytes on their own and retires both links
   expect(revoke).toHaveBeenCalledWith('blob:file2')
 })
 
-function pauseFirstPiece(tar: string) {
+/** Holds the answer up that begins at this byte of a tar. */
+function pausePieceAt(tar: string, at: number) {
   let resume: (() => void) | undefined
   between = (path, body) => {
     if (path !== '/api/v1/lane-addons/operator') return
     const { action } = body.arguments as { action: { of?: readonly { sha: string; from: number }[] } }
-    if (!action.of?.some(({ sha, from }) => sha === tar && from === 1)) return
+    if (!action.of?.some(({ sha, from }) => sha === tar && from === at)) return
     return new Promise(resolve => { resume = () => resolve(undefined) })
   }
   return async () => {
@@ -261,7 +306,7 @@ it('keeps the same path in another release independent of a late reply after clo
   const latest = '<h1>새 일정</h1>'
   const old = await publish('1.0.0', 1, markup)
   bread.releases = [(await publish('1.0.1', 2, latest)).release, old.release]
-  const paused = pauseFirstPiece(old.tar)
+  const paused = pausePieceAt(old.tar, BLOCK)
   const make = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:file')
   openAt(designStoryLink(board, 'slow-bread'))
   await openVersion('1.0.0')
@@ -278,19 +323,20 @@ it('keeps the same path in another release independent of a late reply after clo
 it('discards a superseded read and refuses changed contents before showing a link', async () => {
   const { release, bytes, tar } = await publish('1.0.0', 1, markup)
   bread.releases = [release]
-  const paused = pauseFirstPiece(tar)
+  const paused = pausePieceAt(tar, BLOCK)
   const make = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:file')
   openAt(designStoryLink(board, 'slow-bread'))
   await openVersion('1.0.0')
   const resume = await paused()
   const dialog = await opened('1.0.0')
-  bytes[bytes.length - 2] = 9
+  const last = files.get(tar)!.entries!.at(-1)!.from + binary.length - 1
+  bytes[last] = 9
   choose(dialog, 'icon.png')
   resume()
   await dialog.findByRole('alert')
   expect(dialog.queryByRole('link')).toBeNull()
   expect(make).not.toHaveBeenCalled()
-  bytes[bytes.length - 2] = 2
+  bytes[last] = 2
   fireEvent.click(dialog.getByRole('button', { name: '다시 읽기' }))
   expect((await dialog.findByRole('link', save)).getAttribute('download')).toBe('icon.png')
 })

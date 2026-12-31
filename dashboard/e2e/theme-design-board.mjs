@@ -207,8 +207,8 @@ export function Page() {
   }
   const old = await packed(design, web, files)
   const begin = await beginsWith(design)
-  const apps = begin.filter(({ opens }) => !(opens in web)).map(({ opens }) => [opens, '// ' + opens + '\n\nshow("새벽 vs 노을")\n'])
-  const sources = { ...web, ...Object.fromEntries(apps) }
+  const others = begin.flatMap(({ takes }) => takes).filter(path => !(path in web)).map(path => [path, '// ' + path + '\n\nshow("새벽 vs 노을")\n'])
+  const sources = { ...web, ...Object.fromEntries(others) }
   const next = await packed(design, sources, files, begin)
   kept.releases = [{ version: '1.0.0', draft: 1, kind: 'first', at: kept.drafts[0].at + 1, who: kept.owner, chosen: null, ...old }]
   await page.reload()
@@ -232,19 +232,19 @@ export function Page() {
     await closeAndReopen(page, page.getByRole('dialog', { name: new RegExp('^' + design) }), '닫기', take)
     await kits.waitFor()
   }
-  const saves = async (from, name, { tar }) => {
+  const saves = async (from, button, name, bytes) => {
     const saved = page.waitForEvent('download')
-    await from.getByRole('button', { name: /^내려받기 · / }).click()
+    await from.getByRole('button', { name: button }).click()
     const archive = await saved
     assert.equal(archive.suggestedFilename(), name)
-    assert.deepEqual(await buffer(await archive.createReadStream()), Buffer.from(files.get(tar).bytes))
+    assert((await buffer(await archive.createReadStream())).equals(bytes), name)
   }
   // The release itself stays in reach, and is what went out byte by byte.
   await dialog.getByRole('button', { name: '1.0.0 그대로 보기', exact: true }).click()
   const asItWent = page.getByRole('dialog', { name: design + ' 1.0.0' })
   await asItWent.locator('.rich-code-line').first().waitFor()
   await capture(page, size + '-design-code-as-it-went-out')
-  await saves(asItWent, design + '-1.0.0.tar', old)
+  await saves(asItWent, /^내려받기 · /, design + '-1.0.0.tar', files.get(old.tar).bytes)
   await asItWent.getByRole('button', { name: '시안 1에서 새로 묶은 코드 보기', exact: true }).click()
   await kits.waitFor()
 
@@ -259,7 +259,7 @@ export function Page() {
   const fits = async what => assert(await dialog.evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1), what + ' must fit into the window')
   const names = { 'web': '웹', 'react': 'React', 'swiftui': 'iOS', 'compose': 'Android', 'react-native': 'React Native', 'flutter': 'Flutter' }
   const stand = new Set()
-  for (const { kit, needs, opens, writes } of begin) {
+  for (const { kit, needs, opens, writes, takes } of begin) {
     await kits.getByRole('radio', { name: names[kit], exact: true }).click()
     assert.equal(await select.inputValue(), opens)
     await reads(opens)
@@ -272,6 +272,8 @@ export function Page() {
     }
     const told = await dialog.innerText()
     for (const { name, from } of needs.flatMap(need => (need.or ? [need, need.or] : [need]))) assert(told.includes(`${name} ${from}`))
+    // What somebody unpacks is what the engine would write of these files alone.
+    await saves(dialog, /^내려받기 · /, design + '-draft-1-' + kit + '.tar', tar(takes.map(path => ({ name: design + '/' + path, data: Buffer.from(sources[path]) }))))
     await fits(names[kit])
     await dialog.evaluate(panel => panel.scrollTo(0, 0))
     stand.add((await kits.boundingBox()).y)
@@ -295,7 +297,7 @@ export function Page() {
     return document.elementFromPoint(x + width / 2, y + height / 2) === node
   }), 'the window must be closed from its end too')
   await capture(page, size + '-design-release-files')
-  await saves(dialog, design + '-draft-1.tar', next)
+  await saves(dialog, /^모든 파일 받기 · /, design + '-draft-1.tar', files.get(next.tar).bytes)
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'hidden' })
 
@@ -306,7 +308,7 @@ export function Page() {
   assert.equal(await kits.getByRole('radio', { checked: true }).innerText(), names[begin.at(-1).kit])
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'hidden' })
-  console.info(size, 'the code of a draft for five kinds of app or site, and an old release as it went out, were read and saved byte by byte')
+  console.info(size, 'the code of a draft for every kind of app or site, and an old release as it went out, were read and saved byte by byte')
 }
 
 // Expand an offscreen draft after a return. Its neighbours must follow

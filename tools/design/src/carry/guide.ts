@@ -9,7 +9,7 @@ import type { Loss } from '../loss.ts'
 import { declarations } from '../syntax.ts'
 import { attributeOf, isElement, nodesOf } from '../tree.ts'
 import { madeFor } from '../values.ts'
-import { beginning } from './begin.ts'
+import { beginning, WHOLE } from './begin.ts'
 import { GIVES_WAY } from './components/element.ts'
 import { type Component, type Components, elementOf, PAGE, scopeRootOf, withNeeds } from './components/part.ts'
 import { type Decided, hasDark, valueOf, writtenOf } from './decided.ts'
@@ -130,8 +130,8 @@ export interface Told extends Begins {
 }
 
 export function guide(whole: Told): string {
-  const { name, version, decided, components, called, files, starts, fonts, address, lost } = whole
-  const has = (start: string) => [...files].some(f => f.startsWith(start)), about = decided?.read.about, isPage = components.has(PAGE)
+  const { name, version, decided, components, called, files, takes, starts, fonts, address, lost } = whole
+  const has = (start: string) => [...files].some(f => f.startsWith(start)), isTaken = (start: string) => [...takes.values()].some(all => [...all].some(f => f.startsWith(start))), about = decided?.read.about, isPage = components.has(PAGE)
   const asComponents = [
     ...(isPage ? ['the page as a component of React 19'] : []),
     ...([...components.keys()].some(c => c !== PAGE) ? [`the parts as custom elements and as components of React${isPage ? '' : ' 19'}, with the same style sheets. An element stays where it is put, so React can change its attributes and what stands inside it. Where a server sends the page that React wakes up, take the components of React, since an element can draw itself before that and React then finds other children than it sent. With ${code(GIVES_WAY)} on its script${isPage ? `, as in ${code('sheet.html')},` : ''} what the part draws takes the place of the element`] : []),
@@ -140,7 +140,8 @@ export function guide(whole: Told): string {
     ['page.html', 'is the page as it was drawn. It opens alone, with its fonts and pictures inside.'],
     ['specimen.html', 'is no page, since nobody had written one yet. It shows what is decided, in use and in the amounts that it is meant for. It opens alone, with its fonts inside.'],
     ['sheet.html', 'is the page as it was written, with the files beside it.'],
-    ['foundation.css', `has every name as a custom property, with what it is made of still in it, and the fonts with their measures. It goes before the styles of the site.${sizes(fonts)} ${code('foundation.txt')} says the same for Design Studio, which drew this.`],
+    ['foundation.css', `has every name as a custom property, with what it is made of still in it, and the fonts with their measures. It goes before the styles of the site.${sizes(fonts)}`],
+    ['foundation.txt', `says the same as ${code('foundation.css')} for Design Studio, which drew this.`],
     ['fonts.css', `has the fonts of the page with their measures.${sizes(fonts)}`],
     ['ground.css', `takes away the look of the browser from whatever wears the foundation, and sets the page in its paper, ink and text. The parts were drawn on it. Everything else wins over it, so what a site says of every ${code('p')} or ${code('a')} shows in them too.`],
     ['tailwind.css', 'makes the names a theme of Tailwind v4. Its first lines say how to load it.'],
@@ -156,9 +157,11 @@ export function guide(whole: Told): string {
     ['screen.json', 'says how that page is laid out, as rows and columns with their sizes, colours and fonts, and has each part of the design once, with what it takes. It is there for whoever writes the page for another toolkit.'],
     ['drawings/', isPage ? 'shows how it has to look.' : `has pictures of ${code('specimen.html')}.`],
     ['story.txt', 'tells where the design came from, and when somebody chose it or that nobody did.'],
-    ['release.json', 'names every file with its SHA-256, and tells a program how to begin with each kind of code, as it stands above.'],
+    ['release.json', 'names every file with its SHA-256, and tells a program how to begin with each kind of code, as it stands above, and which of the files that takes.'],
     ['verify.mjs', `checks every file in ${code('release.json')} against its SHA-256 and verifies token completeness; run ${code('node verify.mjs')} in CI.`],
   ] as const
+  /** What the files are that some kind of code takes, or those that none does. */
+  const listed = (isFor: boolean): string => uses.filter(([file]) => has(file) && isTaken(file) === isFor).map(([file, say]) => `- ${code(file)} ${say}`).join('\n'), apart = listed(false)
   return `${[
     `# ${name}`,
     `${version === undefined ? 'For' : `Version ${version}, for`} whoever builds with it next.${about ? ` ${prose(about)}` : ''}`,
@@ -166,7 +169,9 @@ export function guide(whole: Told): string {
     ...(decided ? decisions(decided, isPage) : []),
     ...componentsIn(components, called, address),
     '## Files',
-    uses.filter(([file]) => has(file)).map(([file, say]) => `- ${code(file)} ${say}`).join('\n'),
+    'Whoever takes the files for one kind of code has those that it needs, and none that are only for another.',
+    listed(true),
+    ...(apart ? [`### Only in the ${WHOLE}`, apart] : []),
     ...(lost.length ? ['### What did not come along', losses(lost)] : []),
   ].join('\n\n')}\n`
 }

@@ -287,7 +287,9 @@ let file (kit : Kit.t) sha ~from ~most =
   match archive, most with
   | Some part, _ -> tar sha part ~from ~most
   | None, None -> picture kit sha ~from
-  | None, Some _ -> refused Invalid "발행한 파일만 읽을 범위를 지정할 수 있습니다."
+  (* Only a tar is read by ranges. That of a draft can be thrown away while
+     somebody still has its list of files open. *)
+  | None, Some _ -> refused Missing "코드 묶음이 지워졌습니다. 「코드 받기」를 닫고 다시 열어 주세요."
 
 (* In the order asked, as many as have room together. The first always has, so
    whoever asks again for the others comes to an end. One that cannot be read

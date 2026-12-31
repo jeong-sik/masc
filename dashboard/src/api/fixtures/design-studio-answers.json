@@ -287,7 +287,7 @@
       "tar": "3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e",
       "bytes": 4096,
       "files": [{ "path": "DESIGN.md", "from": 512, "bytes": 2048, "sha": "4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d", "text": true }],
-      "begin": [{ "kit": "web", "needs": [], "opens": "specimen.html", "writes": [] }]
+      "begin": [{ "kit": "web", "needs": [], "opens": "specimen.html", "writes": [], "takes": ["DESIGN.md", "specimen.html"] }]
     }
   },
   "release_files": {
@@ -300,30 +300,31 @@
     ],
     "begin": [
       { "kit": "web", "needs": [], "opens": "sheet.html", "writes": [
-        { "at": "page", "language": "html", "code": "<link rel=\"stylesheet\" href=\"slow-bread/ground.css\">\n<link rel=\"stylesheet\" href=\"slow-bread/foundation.css\">\n<link rel=\"stylesheet\" href=\"slow-bread/components/day-row.scoped.css\">\n<script src=\"slow-bread/components/day-row.js\" defer></script>\n\n<div data-wear=\"bread\">\n<day-row only=\"one\">목요일</day-row>\n</div>" }
-      ] },
+        { "at": "address", "language": "text", "code": "slow-bread/sheet.html" },
+        { "at": "part", "language": "html", "code": "<link rel=\"stylesheet\" href=\"slow-bread/ground.css\">\n<link rel=\"stylesheet\" href=\"slow-bread/foundation.css\">\n<link rel=\"stylesheet\" href=\"slow-bread/components/day-row.scoped.css\">\n<script src=\"slow-bread/components/day-row.js\" defer></script>\n\n<div data-wear=\"bread\">\n<day-row only=\"one\">목요일</day-row>\n</div>" }
+      ], "takes": ["DESIGN.md", "components/Page.css", "components/day-row.css", "components/day-row.js", "components/day-row.scoped.css", "foundation.css", "ground.css", "page.html", "pictures/loaf.webp", "sheet.html"] },
       { "kit": "react", "needs": [{ "name": "React", "from": "19" }], "opens": "components/Page.tsx", "writes": [
         { "at": "start", "language": "tsx", "code": "import './slow-bread/ground.css'\nimport './slow-bread/foundation.css'\nimport './slow-bread/components/day-row.css'" },
         { "at": "page", "language": "tsx", "code": "import { Page } from './slow-bread/components/Page'\n\n<Page />" }
-      ] },
+      ], "takes": ["DESIGN.md", "components/DayRow.tsx", "components/Page.css", "components/Page.tsx", "components/day-row.css", "components/day-row.scoped.css", "foundation.css", "ground.css", "page.html", "pictures/loaf.webp"] },
       { "kit": "swiftui", "needs": [{ "name": "Xcode", "from": "26" }, { "name": "iOS", "from": "18" }], "opens": "swift/SlowBreadScreen.swift", "writes": [
         { "at": "page", "language": "swift", "code": "import SlowBreadDesign\n\nSlowBreadScreen()" }
-      ] },
+      ], "takes": ["DESIGN.md", "Package.swift", "page.html", "pictures/loaf.webp", "screen.json", "swift/DayRow.swift", "swift/DesignLayouts.swift", "swift/DesignViews.swift", "swift/SlowBreadScreen.swift", "swift/Theme.swift"] },
       { "kit": "compose", "needs": [{ "name": "Android Gradle plugin", "from": "9.3.1" }, { "name": "Android", "from": "7" }], "opens": "compose/SlowBreadScreen.kt", "writes": [
         { "at": { "file": "settings.gradle.kts" }, "language": "kotlin", "code": "include(\":slow-bread\")" },
         { "at": { "file": "app/build.gradle.kts" }, "language": "kotlin", "code": "dependencies {\n    implementation(project(\":slow-bread\"))\n}" },
         { "at": { "file": "app/src/main/AndroidManifest.xml" }, "language": "xml", "code": "<activity\n    android:name=\".MainActivity\"\n    android:windowSoftInputMode=\"adjustResize\">" },
         { "at": { "file": "MainActivity.kt" }, "language": "kotlin", "code": "import androidx.activity.compose.setContent\nimport androidx.activity.enableEdgeToEdge\nimport design.slowbread.SlowBreadScreen\n\noverride fun onCreate(savedInstanceState: Bundle?) {\n    super.onCreate(savedInstanceState)\n    enableEdgeToEdge()\n    setContent { SlowBreadScreen() }\n}" }
-      ] },
+      ], "takes": ["DESIGN.md", "build.gradle.kts", "compose/DayRow.kt", "compose/DesignViews.kt", "compose/DesignWords.kt", "compose/SlowBreadScreen.kt", "compose/Theme.kt", "page.html", "pictures/loaf.webp", "screen.json"] },
       { "kit": "react-native", "needs": [{ "name": "React Native", "from": "0.87", "or": { "name": "Expo SDK", "from": "58" } }], "opens": "react-native/SlowBreadScreen.tsx", "writes": [
-        { "at": "shell-without-expo", "language": "sh", "code": "npx install-expo-modules@latest" },
-        { "at": "shell", "language": "sh", "code": "npx expo install expo-font react-native-safe-area-context react-native-svg" },
+        { "at": "shell-without-expo", "language": "sh", "code": "npx install-expo-modules@latest --non-interactive" },
+        { "at": "shell", "language": "sh", "code": "npx expo install expo-asset expo-font react-native-safe-area-context react-native-svg" },
         { "at": "start", "language": "tsx", "code": "import { useFonts } from 'expo-font'\nimport { SafeAreaProvider } from 'react-native-safe-area-context'\nimport { SlowBreadScreen } from './slow-bread/react-native/SlowBreadScreen'\nimport { fontFiles } from './slow-bread/react-native/theme'\n\nexport default function App() {\n  const [loaded] = useFonts(fontFiles)\n  return <SafeAreaProvider>{loaded && <SlowBreadScreen />}</SafeAreaProvider>\n}" }
-      ] },
+      ], "takes": ["DESIGN.md", "page.html", "pictures/loaf.webp", "react-native/DayRow.tsx", "react-native/SlowBreadScreen.tsx", "react-native/drawings.ts", "react-native/theme.tsx", "screen.json"] },
       { "kit": "flutter", "needs": [{ "name": "Flutter", "from": "3.47" }], "opens": "lib/src/slow_bread_screen.dart", "writes": [
         { "at": "shell", "language": "sh", "code": "flutter pub add \"slow_bread_design@{path: slow-bread}\"" },
         { "at": "page", "language": "dart", "code": "import 'package:slow_bread_design/slow_bread_design.dart';\n\nconst SlowBreadScreen()" }
-      ] }
+      ], "takes": ["DESIGN.md", "lib/slow_bread_design.dart", "lib/src/day_row.dart", "lib/src/design_views.dart", "lib/src/design_words.dart", "lib/src/drawings.dart", "lib/src/slow_bread_screen.dart", "lib/src/theme.dart", "page.html", "pictures/loaf.webp", "pubspec.yaml", "screen.json"] }
     ]
   }
 }

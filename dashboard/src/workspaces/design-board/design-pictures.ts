@@ -1,4 +1,4 @@
-/** The pictures and the pages of the drafts, and the files of the releases: fetched in pieces, checked, and kept while the board is open. */
+/** The pictures and the pages of the drafts: fetched in pieces, checked, and kept while the board is open. */
 
 import { signal, type ReadonlySignal, type Signal } from '@preact/signals-react'
 import type { Piece } from './design-answers'
@@ -23,7 +23,7 @@ export type Picture =
 export interface DraftPage { readonly sha: string; readonly design: string; readonly draft: number }
 
 export interface Shelf {
-  /** The file whose bytes have this SHA-256, most often a picture. Looking at it does not fetch it: `want` does. */
+  /** The picture or the page whose bytes have this SHA-256. Looking at it does not fetch it: `want` does. */
   picture(sha: string): ReadonlySignal<Picture>
   /**
    * Fetches these, in this order, until the returned function is called. What was wanted last goes first, so the
@@ -84,7 +84,6 @@ export async function sha256(file: Blob): Promise<string> {
 async function decoded(file: Blob): Promise<Opened & { readonly element?: HTMLImageElement }> {
   const url = URL.createObjectURL(file)
   if (file.type === WORDS) return { url, text: await file.text() }
-  if (!file.type.startsWith('image/')) return { url }
   const element = new Image()
   element.src = url
   try {

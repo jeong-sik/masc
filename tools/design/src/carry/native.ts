@@ -16,6 +16,7 @@ import { reactNativeFiles } from '../native/react-native/files.ts'
 import { nodesOf, type Screen } from '../native/screen.ts'
 import { isWritten } from '../native/seen.ts'
 import { swiftFiles } from '../native/swift/files.ts'
+import { PACKAGE } from '../native/swift/package.ts'
 import { SCREEN_JSON, screenOf } from '../native/tree.ts'
 import { dressed, type Names } from '../native/typeface.ts'
 import { OTHER_WIDTHS } from '../native/widths.ts'
@@ -24,6 +25,7 @@ import type { Values } from '../values.ts'
 import { licenceFile } from './fonts.ts'
 import { forFlutter, inParts, type Source } from './native-parts.ts'
 import { endingsOf, handed, SVG } from './pictures.ts'
+import type { Kit } from './starts.ts'
 
 export const SWIFT = 'swift/', REACT_NATIVE = 'react-native/', COMPOSE = 'compose/'
 /** The page as it came out on a phone and on narrower and wider ones, and where its fonts are found. */
@@ -93,8 +95,10 @@ interface Given {
 const asksOf = ({ fonts, pictures }: Made): readonly string[] => [...new Set([...fonts.map(face => `fonts/${face.file}`), ...pictures.map(file => `pictures/${file}`)])]
 /** The name of the first component of each part, whose file has the others too. */
 const calledIn = ({ components }: Screen): ReadonlyMap<string, string> => new Map(components.toReversed().map(({ part, name }) => [part, name]))
-/** `asks` are those of the code for iOS. `called` says what each part is called, and `widgets` what it is in Flutter. `isTyped` says whether somebody writes in the page. */
-export interface Native { readonly files: ReadonlyMap<string, string | Buffer>; readonly asks: readonly string[]; readonly called: ReadonlyMap<string, string>; readonly widgets: ReadonlyMap<string, string>; readonly isTyped: boolean; readonly lost: readonly Loss[] }
+/** The files of one toolkit: its code, what that asks for, the licences of its fonts, and where the links of the page lead. */
+const takenBy = (code: readonly string[], made: Made): ReadonlySet<string> => new Set([...code, ...asksOf(made), ...made.fonts.map(face => licenceFile(face.family)), SCREEN_JSON])
+/** `takes` has the files that each toolkit needs. `asks` are those of the code for iOS. `called` says what each part is called, and `widgets` what it is in Flutter. `isTyped` says whether somebody writes in the page. */
+export interface Native { readonly files: ReadonlyMap<string, string | Buffer>; readonly takes: ReadonlyMap<Kit, ReadonlySet<string>>; readonly asks: readonly string[]; readonly called: ReadonlyMap<string, string>; readonly widgets: ReadonlyMap<string, string>; readonly isTyped: boolean; readonly lost: readonly Loss[] }
 export async function nativeOf({ name, phone: { frame, layout, others, fonts }, source, values, pictures, svgs: own, tells = false }: Given): Promise<Native> {
   const known = new Map(pictures), svgs = new Map(own), files = new Map<string, string | Buffer>(), found: Loss[] = []
   const pictureAt: PictureAt = (address, called = 'styles') => {
@@ -113,21 +117,22 @@ export async function nativeOf({ name, phone: { frame, layout, others, fonts }, 
   const readAs = (boxes: LayoutBox, uses: ReadonlyMap<string, string>) => screenOf(boxes, { frame, pictureAt, others, uses }), { screen: read, lost } = source?.parts.length ? inParts(source, layout, name, readAs) : readAs(layout, new Map())
   const { screen, faces, lost: unset } = await dressed(read, fonts, namesFor(name))
   const given = { name, screen, faces, named: values ? namedIn(screen, values) : new Map<Hex, string>(), svgs, tells }, swift = swiftFiles(given), native = reactNativeFiles(given), compose = composeFiles(given), dart = forFlutter(screen, name), flutter = flutterFiles({ ...given, screen: dart })
-  files.set(SCREEN_JSON, `${JSON.stringify(screen, null, 1)}\n`)
-  for (const [file, data] of swift.files) files.set(`${SWIFT}${file}`, data)
-  for (const [file, data] of native.files) files.set(`${REACT_NATIVE}${file}`, data)
-  for (const [file, data] of compose.files) files.set(`${COMPOSE}${file}`, data)
-  files.set(GRADLE, gradleFile({ design: name, code: COMPOSE, files: compose.files, asks: asksOf(compose) }))
-  // Flutter has its code where it wants it, and in no folder that we name.
-  for (const [file, data] of flutter.files) files.set(file, data)
-  files.set(PUBSPEC, pubspecFile(name, flutter))
+  const put = (all: Made['files'], folder = ''): readonly string[] => [...all].map(([file, data]) => { files.set(`${folder}${file}`, data); return `${folder}${file}` })
+  files.set(SCREEN_JSON, `${JSON.stringify(screen, null, 1)}\n`).set(GRADLE, gradleFile({ design: name, code: COMPOSE, files: compose.files, asks: asksOf(compose) })).set(PUBSPEC, pubspecFile(name, flutter))
+  const takes = new Map<Kit, ReadonlySet<string>>([
+    ['swiftui', takenBy([PACKAGE, ...put(swift.files, SWIFT)], swift)],
+    ['compose', takenBy([GRADLE, ...put(compose.files, COMPOSE)], compose)],
+    ['react-native', takenBy(put(native.files, REACT_NATIVE), native)],
+    // Flutter has its code where it wants it, and in no folder that we name.
+    ['flutter', takenBy([PUBSPEC, ...put(flutter.files)], flutter)],
+  ])
   const made = new Map([...faces.values()].map(face => [`fonts/${face.file}`, face]))
   for (const [file, { family, font, licence }] of made) files.set(file, font.bytes).set(licenceFile(family), licence)
   const at = (folder: string) => (one: Loss): Loss => (one.in.includes('/') ? one : { ...one, in: `${folder}${one.in}` })
   const renamed = [...made].flatMap(([file, { family, called }]): Loss[] => (called === family ? [] : [{ in: file, what: family, outcome: 'approximated', say: `This file was made of that font and is called ${called}. A licence can keep the name of a font for the font as it was.` }]))
   const night: Loss[] = values && !frame.dark && [...values.values()].some(value => value.dark) ? [{ in: SCREEN_JSON, what: 'the colours of a dark screen', outcome: 'dropped', say: 'The code for apps has those of a light one, and shows them on a dark phone as well.' }] : []
   return {
-    files, asks: asksOf(swift), called: calledIn(screen), widgets: calledIn(dart), isTyped: nodesOf(screen).some(isWritten),
+    files, takes, asks: asksOf(swift), called: calledIn(screen), widgets: calledIn(dart), isTyped: nodesOf(screen).some(isWritten),
     lost: [...found, ...lost, ...night, ...unset, ...renamed, ...swift.lost.map(at(SWIFT)), ...native.lost.map(at(REACT_NATIVE)), ...compose.lost.map(at(COMPOSE)), ...flutter.lost],
   }
 }

@@ -179,8 +179,8 @@ describe('connector feed', () => {
     ] }))
     const view = feed()
     await view.findByText('post 160')
-    const news = (scope: ReturnType<typeof within>, text: string) =>
-      scope.getByText(text).closest<HTMLElement>('article')?.dataset.news
+    const news = (scope: ReturnType<typeof list>, text: string) =>
+      scope.getByText(text).closest('article')?.dataset.news
     expect(news(list(view), 'post 160')).toBe('true')
     expect(news(list(view), 'post 90')).toBe('false')
     fireEvent.click(list(view).getByRole('button', { name: /타래 보기/ }))

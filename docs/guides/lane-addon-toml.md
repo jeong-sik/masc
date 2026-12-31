@@ -712,6 +712,7 @@ max_output_tokens = 8192
 - 출력 스키마를 따로 받지 못하는 ACP 클라이언트도 부를 수 있다. 스키마 안내문을 프롬프트 끝에 붙이고 답의 JSON 을 엄격하게 읽는다.
 - add-on lane 은 필수가 아니다. `enabled = false` 로 꺼도 서버는 시작하고, 그 lane 은 `Exact_lane_off` 로 답한다.
 - `runtime.toml` 은 설치 선언보다 먼저 읽힌다. 그래서 선언에 없는 이름의 표도 로드된다. 선언된 출력에 표가 없으면 그 lane 은 `Exact_lane_unconfigured` 로 답한다.
+- 표가 없는 출력의 요청은 Patchbay 로 나간다. `out.exact:<출력>` 잭에 이어 둔 walk 가 스키마에 맞는 JSON 으로 답하면 그 답이 결과다. 이어 둔 walk 가 없으면 요청은 `lane_unconfigured` 로 기다린다. `enabled = false` 인 표나 부를 모델이 없는 표가 있으면 나가지 않는다. 예시와 기다리는 까닭은 [운영자 퀴즈](operator-quiz.md#패치의-walk-에게-맡기기)에 있다.
 - 계정 연결을 끊으면 이 표의 칸에서도 그 계정이 빠지고, 그 계정만 부르던 칸은 칸째 빠진다. 화면은 같이 빠질 칸을 보여 주고 한 번 묻는다. 칸이 하나도 안 남은 표는 기본 순서를 따른다. prompt preset 은 이 표의 `steps`, `enabled`, `max_output_tokens` 를 저장하고 되돌린다.
 
 ### host 에게 요청하기

@@ -12,7 +12,7 @@ import type { ParsedModuleAddr } from '../../lib/patchbay-address'
 import {
   cableDelivery,
   cableFlowStateLabel,
-  SILENT_JACK_REASON,
+  silentJackReason,
   describeCableFlow,
   formatLastActivityKo,
   formatUndeliveredKo,
@@ -631,7 +631,7 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
         const humanLabel = describeCableFlow(item.cable, props.groupNameById, utilById)
         const delivery = cableDelivery(item.cable)
         const wake = delivery?.kind === 'keeper' ? wakeModeText(item.cable.wake) : null
-        const silentReason = flowState === 'silent' ? SILENT_JACK_REASON : null
+        const silentReason = flowState === 'silent' ? silentJackReason(item.cable.fromJack) : null
         const work = props.workByCable.get(item.cable.id) ?? null
         const previewReason = previewStop === undefined ? null : previewStopLabel[previewStop]
         // The human label already includes the destination operation.

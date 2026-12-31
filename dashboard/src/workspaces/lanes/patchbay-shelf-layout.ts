@@ -38,7 +38,7 @@ export function shelfLayoutSignature(input: {
     input.armedOutJack ?? '',
     JSON.stringify((draft?.utilities ?? []).map((u) => [u.id, u.branches])),
     input.groups.map((g) => `${g.id}:${g.members.length}:${view.quorumOf(g.id)}`).join(','),
-    JSON.stringify(shelf.allAddons.map((a) => [a.runId, a.installationId, a.outputs, a.actions])),
+    JSON.stringify(shelf.allAddons.map((a) => [a.runId, a.installationId, a.outputs, a.outPorts, a.actions])),
     input.selectedCableId ?? '',
   ].join('|')
 }

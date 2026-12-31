@@ -29,6 +29,9 @@ type installed_addon = {
   outputs : string list;
       (** The outputs whose commits the add-on announces: its package's
           outputs. An exact output is not announced. *)
+  walk_exact : string list;
+      (** The exact outputs whose requests ring: the ones without a table in
+          runtime.toml, so that no model slot answers them. *)
   actions : action_ports;
       (** An ordinary package action tool accepts the action ID in its cable.
           An installation without that tool accepts only its declared host
@@ -53,9 +56,9 @@ type source =
           §2.3). *)
   | Utility_output  (** What a utility passes on: [out.fire], a branch. *)
   | Addon_output of string  (** The add-on's observer, for this output. *)
-  | Addon_exact
-      (** [out.exact:<output>]. The host answers every exact request from its
-          lane and routes no event for one, so the jack does not ring. *)
+  | Addon_exact of string
+      (** [out.exact:<output>]. The host sends an event for a request of this
+          output when no lane table answers it. *)
   | Addon_action of string
       (** The add-on's observer, for the action with this id. *)
   | Addon_any  (** The add-on's observer, for any output or action. *)

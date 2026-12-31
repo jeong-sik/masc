@@ -30,6 +30,13 @@ function modelReason(value: unknown, attempt: RawModelAttempt | null) {
     case 'provider_auth_refused': return '계정 인증 확인 필요'
     case 'provider_configuration_refused': return '모델 설정 확인 필요'
     case 'attempt_in_progress': return '기존 요청 처리 중'
+    case 'patch_walk_ringing':
+    case 'patch_walk_awaited': return '패치의 답 대기'
+    case 'patch_walk_unanswered': return '패치에 다시 묻기 대기'
+    case 'patch_walk_unheard': return '요청을 받은 패치 없음'
+    case 'patch_walk_unreadable': return '패치 실행 기록 확인 필요'
+    case 'patch_walk_held': return '패치가 쓰는 모델 대기'
+    case 'patch_walk_refused': return '패치 실행 설정 확인 필요'
     default: return null
   }
 }
@@ -70,7 +77,7 @@ export function hostWaits(instance: LaneAddonInstanceRow): HostWait[] {
       id: typeof item.request_id === 'string' && item.request_id.trim() ? item.request_id : null,
       ...status, job: status.kind === 'model' ? job : null,
       onNextEvent: reason?.reason === 'provider_unavailable',
-      until: reason?.reason === 'every_slot_held' ? seconds(reason.until) : null,
+      until: reason?.reason === 'every_slot_held' || reason?.reason === 'patch_walk_held' ? seconds(reason.until) : null,
     }
   })
 }

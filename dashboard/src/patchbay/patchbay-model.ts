@@ -551,6 +551,12 @@ export interface PatchbayToolPort {
 
 /** The two ways a tool call ends. They are the ports drawn for a tool the server's list does not name. */
 export const TOOL_RESULT_PORTS: readonly string[] = ['succeeded', 'failed']
+/** How the port of an Add-on's requests for a model's answer begins. The output's name follows. */
+export const ADDON_REQUEST_PORT = 'exact:'
+
+/** The jacks the Add-on's requests for a model's answer leave from. */
+export const addonRequestPorts = (addon: PatchbayAddonPort) =>
+  addon.outPorts.filter((port) => port.startsWith(ADDON_REQUEST_PORT))
 
 export interface PatchbayAddonPort {
   readonly runId: string
@@ -866,8 +872,8 @@ function parseOutPort(owner: ParsedModuleAddr, name: string): ParsedOutPort | nu
       const actionId = name.slice('action_completed:'.length)
       return isBlank(actionId) ? null : { kind: 'addon_action_completed', actionId }
     }
-    if (name.startsWith('exact:')) {
-      const outputId = name.slice('exact:'.length)
+    if (name.startsWith(ADDON_REQUEST_PORT)) {
+      const outputId = name.slice(ADDON_REQUEST_PORT.length)
       return isBlank(outputId) ? null : { kind: 'addon_exact', outputId }
     }
     return { kind: 'addon_output', outputId: name }
@@ -2261,6 +2267,7 @@ export function shortPortLabel(port: string): string {
       if (port.startsWith('branch:')) return humanTokenLabel(port.slice('branch:'.length))
       if (port.startsWith('act:')) return `실행: ${port.slice('act:'.length)}`
       if (port.startsWith('action_completed:')) return `완료: ${port.slice('action_completed:'.length)}`
+      if (port.startsWith(ADDON_REQUEST_PORT)) return `요청: ${port.slice(ADDON_REQUEST_PORT.length)}`
       return humanTokenLabel(port)
   }
 }
@@ -2652,6 +2659,11 @@ export const UNDELIVERED_WORD = '전하지 않음'
 export const SILENT_JACK_WORD = '출력 없음'
 /** Why such a cable waits for nothing, in a sentence. */
 export const SILENT_JACK_REASON = '이 잭에서는 지금 출력이 발생하지 않습니다'
+const SILENT_REQUEST_REASON = '답할 모델이 따로 정해져 있거나 Add-on이 꺼져 있어 요청이 패치로 오지 않습니다'
+
+export function silentJackReason(jack: string): string {
+  return parseOutJack(jack)?.port.kind === 'addon_exact' ? SILENT_REQUEST_REASON : SILENT_JACK_REASON
+}
 /** What a cable is called when the server could not read the passage record. */
 export const PASSAGE_UNREAD_WORD = '통과 기록 모름'
 

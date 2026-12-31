@@ -849,8 +849,8 @@ manifest_path = %S
      an action tool is offered as one that can complete. *)
   let acting_rows =
     [
-      (FC.Out_addon_output "grade", false);
       (FC.Out_addon_output "report", true);
+      (FC.Out_addon_exact "grade", false);
       (FC.Out_addon_action_completed "lane_act", true);
       (FC.Out_addon_action_completed "lookup", true);
       (FC.Out_all, true);

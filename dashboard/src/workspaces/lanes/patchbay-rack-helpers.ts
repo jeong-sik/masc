@@ -6,6 +6,7 @@ import { LaneHeadTile, type LaneHeadSize } from './lane-head-tile'
 import { LANE_ARCHETYPE_META, resolvePatchIdentity } from './lane-identity'
 import { moduleAddrKey, splitOutJack } from '../../lib/patchbay-address'
 import {
+  ADDON_REQUEST_PORT,
   APPROVAL_CLEAR_LABEL,
   DEFAULT_GOAL_PHASE,
   encodeGateExpr,
@@ -317,7 +318,7 @@ export function mergeWiredAddons(
     if (out?.owner.kind === 'addon') {
       const entry = ensure(out.owner.runId, out.owner.installationId)
       if (out.port.kind === 'addon_output') entry.outputs.add(out.port.outputId)
-      else if (out.port.kind === 'addon_exact') entry.outPorts.add(`exact:${out.port.outputId}`)
+      else if (out.port.kind === 'addon_exact') entry.outPorts.add(ADDON_REQUEST_PORT + out.port.outputId)
       else if (out.port.kind === 'addon_action_completed') entry.actions.add(out.port.actionId)
       else if (out.port.kind === 'all') entry.outPorts.add('all')
     }

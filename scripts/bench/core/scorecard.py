@@ -108,6 +108,17 @@ class EpisodeRecord:
         return cls(**filtered)
 
 
+def manifest_metadata(manifest_path: Path, manifest: dict[str, Any]) -> dict[str, str]:
+    """Episode metadata naming the manifest and the evidence tier it declares.
+
+    Anyone can write a manifest, so one counts as official only when it says so.
+    """
+    tier = manifest.get("evidence_tier", EVIDENCE_TIER_INTERNAL_SMOKE)
+    if tier not in VALID_EVIDENCE_TIERS:
+        raise ValueError(f"{manifest_path}: evidence_tier {tier!r} is not one of {sorted(VALID_EVIDENCE_TIERS)}")
+    return {"manifest": str(manifest_path), "evidence_tier": tier}
+
+
 def _metadata_uses_local_smoke_fixture(metadata: dict[str, Any]) -> bool:
     if metadata.get("smoke_fixture") is True:
         return True
@@ -127,6 +138,8 @@ def resolve_episode_evidence_tier(ep: EpisodeRecord) -> str:
     if raw_tier is not None:
         if isinstance(raw_tier, str) and raw_tier in VALID_EVIDENCE_TIERS:
             return raw_tier
+        return EVIDENCE_TIER_INTERNAL_SMOKE
+    if "manifest" in meta:
         return EVIDENCE_TIER_INTERNAL_SMOKE
     return suite_evidence_tier(ep.suite_id)
 

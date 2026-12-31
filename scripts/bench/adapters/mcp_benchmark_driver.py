@@ -16,7 +16,7 @@ from typing import Any
 
 from scripts.bench.core.masc_session import IsolatedMascServer
 from scripts.bench.core.mcp_tool_proxy import HttpMcpProxyBridge, LoopbackMcpToolProxy, StdioMcpSubprocessBridge
-from scripts.bench.core.scorecard import EpisodeRecord, append_episode
+from scripts.bench.core.scorecard import EpisodeRecord, append_episode, manifest_metadata
 
 
 def _verify_task(task: dict[str, Any], reply_text: str, events: list[dict[str, Any]]) -> tuple[bool, float, dict[str, Any]]:
@@ -26,7 +26,8 @@ def _verify_task(task: dict[str, Any], reply_text: str, events: list[dict[str, A
         done = subprocess.run(
             verify_cmd,
             input=json.dumps({"reply_text": reply_text, "tool_events": events}, ensure_ascii=False),
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             capture_output=True,
             timeout=int(task.get("verify_timeout_sec") or 60),
         )
@@ -75,6 +76,7 @@ def run_mcp_suite(
     timeout_sec: float = 300.0,
 ) -> list[EpisodeRecord]:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest_meta = manifest_metadata(manifest_path, manifest)
     tasks: list[dict[str, Any]] = list(manifest.get("tasks") or [])
     if limit is not None:
         tasks = tasks[:limit]
@@ -188,7 +190,7 @@ def run_mcp_suite(
                         split_total=split_total,
                         safety_violation=safety_violation,
                         error=error,
-                        metadata={"manifest": str(manifest_path), **detail},
+                        metadata={**manifest_meta, **detail},
                     )
                     append_episode(episodes_jsonl, ep)
                     results.append(ep)

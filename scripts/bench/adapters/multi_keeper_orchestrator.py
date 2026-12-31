@@ -22,7 +22,7 @@ from typing import Any
 
 from scripts.bench.core.masc_session import IsolatedMascServer, KeeperTurnResult
 from scripts.bench.core.mcp_tool_proxy import LoopbackMcpToolProxy
-from scripts.bench.core.scorecard import EpisodeRecord, append_episode
+from scripts.bench.core.scorecard import EpisodeRecord, append_episode, manifest_metadata
 
 
 TOPOLOGY_INSTRUCTIONS: dict[str, str] = {
@@ -53,9 +53,21 @@ _DOCKER_CLI_ENV_KEYS: tuple[str, ...] = ("PATH", "HOME", "DOCKER_HOST", "DOCKER_
 _DOCKER_COMMAND_NOT_RUN: frozenset[int] = frozenset({125, 126, 127})
 
 # The first command on an image also waits for its pull.
-_WRITE_CHECK_TIMEOUT_SEC = 300.0
+_IMAGE_CHECK_TIMEOUT_SEC = 300.0
 _VERIFY_TIMEOUT_SEC = 120.0
 _FILE_TOOL_TIMEOUT_SEC = 90.0
+
+
+class ContainersLeftRunning(RuntimeError):
+    """Docker did not confirm that every container of the episode is gone."""
+
+
+class UncleanEpisodeError(RuntimeError):
+    """The turns are over but a container may still be running. `episode` keeps what they cost and answered."""
+
+    def __init__(self, episode: EpisodeRecord) -> None:
+        super().__init__(episode.error)
+        self.episode = episode
 
 
 class ContainerRunner:
@@ -161,7 +173,7 @@ class ContainerRunner:
                 return
             if time.monotonic() >= deadline:
                 left = "; ".join(f"{name}: {errors.get(name, 'its command has not returned')}" for name in names)
-                raise RuntimeError(f"containers may still be running after {timeout_sec:.0f}s: {left}")
+                raise ContainersLeftRunning(f"containers may still be running after {timeout_sec:.0f}s: {left}")
             # A container can appear after its name is taken, so keep removing until each run() returns.
             for name in names:
                 error = self._removal_error(name)
@@ -211,11 +223,32 @@ def _verify_image(task: dict[str, Any]) -> str:
     return _sandbox_image(task.get("verify_image"), task.get("sandbox_image"))
 
 
-def _worktree_write_error(task: dict[str, Any], roles: list[dict[str, Any]]) -> str | None:
-    """Try a write in every worktree with the images and options the episode will use.
+def _image_error(image: str, worktree: Path | None) -> str | None:
+    """Start the image once and, given a worktree, write there."""
+    probe = f".masc-bench-write-check-{uuid.uuid4().hex}"
+    command = ["sh", "-c", ":"] if worktree is None else ["sh", "-c", ': > "$1" && rm "$1"', "sh", probe]
+    goal = "start" if worktree is None else f"write to {worktree}"
+    try:
+        done = _run_alone(
+            image=image,
+            command=command,
+            mounts=[] if worktree is None else [f"type=bind,src={worktree},dst=/workspace"],
+            workdir="/" if worktree is None else "/workspace",
+            timeout_sec=_IMAGE_CHECK_TIMEOUT_SEC,
+        )
+    except subprocess.TimeoutExpired:
+        return f"image {image} did not {goal} within {_IMAGE_CHECK_TIMEOUT_SEC:.0f}s"
+    if done.returncode != 0:
+        return f"image {image} cannot {goal} (exit {done.returncode}): {done.stderr[-500:]}"
+    return None
+
+
+def _environment_error(task: dict[str, Any], roles: list[dict[str, Any]]) -> str | None:
+    """Try every image the episode will use, with a write in each worktree it will see.
 
     Without capabilities the container's root cannot write a folder another user
     owns. Found out during the turns, that would be scored as the model's failure.
+    So would a grading image that is still being pulled when the grading time runs out.
     """
     checks: set[tuple[str, Path]] = set()
     for role in roles:
@@ -226,19 +259,11 @@ def _worktree_write_error(task: dict[str, Any], roles: list[dict[str, Any]]) -> 
         if task.get("verify_command"):
             checks.add((_verify_image(task), worktree))
     for image, worktree in sorted(checks):
-        probe = f".masc-bench-write-check-{uuid.uuid4().hex}"
-        try:
-            done = _run_alone(
-                image=image,
-                command=["sh", "-c", ': > "$1" && rm "$1"', "sh", probe],
-                mounts=[f"type=bind,src={worktree},dst=/workspace"],
-                workdir="/workspace",
-                timeout_sec=_WRITE_CHECK_TIMEOUT_SEC,
-            )
-        except subprocess.TimeoutExpired:
-            return f"image {image} did not finish a test write in {worktree} within {_WRITE_CHECK_TIMEOUT_SEC:.0f}s"
-        if done.returncode != 0:
-            return f"image {image} cannot write to {worktree} (exit {done.returncode}): {done.stderr[-500:]}"
+        error = _image_error(image, worktree)
+        if error is not None:
+            return error
+    if task.get("verify_command") and not checks:
+        return _image_error(_verify_image(task), None)
     return None
 
 
@@ -371,9 +396,12 @@ def run_collaborative_episode(
     topology: str,
     rounds: int = 2,
     timeout_sec: float = 300.0,
-    manifest_path: Path | None = None,
+    manifest_meta: dict[str, str] | None = None,
 ) -> EpisodeRecord:
-    """Execute one multi-Keeper episode (CooperBench or MARBLE) in an isolated MASC Workspace."""
+    """Execute one multi-Keeper episode (CooperBench or MARBLE) in an isolated MASC Workspace.
+
+    Raises `UncleanEpisodeError` when a container could not be removed after the turns.
+    """
     task_id = str(task["id"])
     roles: list[dict[str, Any]] = list(task.get("roles") or [])
     if not roles:
@@ -387,9 +415,9 @@ def run_collaborative_episode(
         ContainerRunner.docker_bin()
 
     started = time.monotonic()
-    manifest_meta = {"manifest": str(manifest_path)} if manifest_path is not None else {}
-    write_error = _worktree_write_error(task, roles)
-    if write_error is not None:
+    manifest_meta = manifest_meta or {}
+    environment_error = _environment_error(task, roles)
+    if environment_error is not None:
         return EpisodeRecord(
             suite_id=suite_id,
             task_id=f"{task_id}:{topology}",
@@ -404,7 +432,7 @@ def run_collaborative_episode(
             output_tokens=0,
             cost_usd=0.0,
             dataset_revision=task.get("dataset_revision"),
-            error=write_error,
+            error=environment_error,
             metadata={"topology": topology, "keeper_count": 0, "rounds": 0, **manifest_meta},
         )
 
@@ -488,6 +516,8 @@ def run_collaborative_episode(
                 )
                 server.attach_identity_provider(kname, pid)
 
+        cleanup_error: ContainersLeftRunning | None = None
+        turns_done = False
         try:
             # 3. Execute collaboration rounds according to topology.
             for round_idx in range(1, rounds + 1):
@@ -510,10 +540,15 @@ def run_collaborative_episode(
                 else:
                     with ThreadPoolExecutor(max_workers=len(roles)) as pool:
                         turns.extend(list(pool.map(_run_role, list(enumerate(roles)))))
+            turns_done = True
         finally:
             # A Keeper that timed out may still have a command running in its worktree.
             try:
                 containers.close()
+            except ContainersLeftRunning as exc:
+                if not turns_done:
+                    raise
+                cleanup_error = exc
             finally:
                 for proxy in proxies:
                     proxy.stop()
@@ -541,12 +576,11 @@ def run_collaborative_episode(
         verify_meta: dict[str, Any] = {}
         verify_error: str | None = None
         verify_status = "ok"
-        if isinstance(verify_cmd, list) and verify_cmd:
-            payload = {
-                "task_id": task_id,
-                "topology": topology,
-                "replies": [{"keeper": t.keeper_name, "reply_text": t.reply_text, "status": t.status} for t in turns],
-            }
+        replies = [{"keeper": t.keeper_name, "reply_text": t.reply_text, "status": t.status} for t in turns]
+        if cleanup_error is not None:
+            pass  # A command that is still running could change the worktree while it is graded.
+        elif isinstance(verify_cmd, list) and verify_cmd:
+            payload = {"task_id": task_id, "topology": topology, "replies": replies}
             try:
                 done = _verify_in_container(task=task, roles=roles, payload=payload)
             except subprocess.TimeoutExpired:
@@ -554,6 +588,8 @@ def run_collaborative_episode(
                 verify_status = "timeout"
                 verify_error = f"verify_command did not finish within {_VERIFY_TIMEOUT_SEC:.0f}s"
                 verify_meta = {"verify_timeout_sec": _VERIFY_TIMEOUT_SEC}
+            except ContainersLeftRunning as exc:
+                cleanup_error = exc
             else:
                 if done.returncode in _DOCKER_COMMAND_NOT_RUN:
                     verify_status = "infra_error"
@@ -575,8 +611,13 @@ def run_collaborative_episode(
         errors = [f"{t.keeper_name}: {t.error}" for t in turns if t.error]
         if verify_error is not None:
             errors.append(verify_error)
+        if cleanup_error is not None:
+            errors.append(str(cleanup_error))
+            verify_meta = {"replies": replies}
         non_ok_statuses = [t.status for t in turns if t.status != "ok"]
-        if not non_ok_statuses:
+        if cleanup_error is not None:
+            episode_status = "infra_error"
+        elif not non_ok_statuses:
             episode_status = verify_status
         elif "timeout" in non_ok_statuses:
             episode_status = "timeout"
@@ -584,7 +625,7 @@ def run_collaborative_episode(
             episode_status = "transport_error"
         else:
             episode_status = non_ok_statuses[0]
-        return EpisodeRecord(
+        episode = EpisodeRecord(
             suite_id=suite_id,
             task_id=f"{task_id}:{topology}",
             run_index=1,
@@ -611,6 +652,9 @@ def run_collaborative_episode(
                 **verify_meta,
             },
         )
+        if cleanup_error is not None:
+            raise UncleanEpisodeError(episode) from cleanup_error
+        return episode
 
 
 def main() -> None:
@@ -625,18 +669,24 @@ def main() -> None:
     args = parser.parse_args()
 
     manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
+    manifest_meta = manifest_metadata(args.manifest, manifest)
     tasks = list(manifest.get("tasks") or [])
     if args.limit is not None:
         tasks = tasks[: args.limit]
     for task in tasks:
-        ep = run_collaborative_episode(
-            suite_id=args.suite,
-            task=task,
-            arm=args.arm,
-            topology=args.topology,
-            rounds=args.rounds,
-            manifest_path=args.manifest,
-        )
+        try:
+            ep = run_collaborative_episode(
+                suite_id=args.suite,
+                task=task,
+                arm=args.arm,
+                topology=args.topology,
+                rounds=args.rounds,
+                manifest_meta=manifest_meta,
+            )
+        except UncleanEpisodeError as exc:
+            # Keep the paid turns, then stop: the next task may share the worktree.
+            append_episode(args.episodes, exc.episode)
+            raise
         append_episode(args.episodes, ep)
         print(f"[{args.suite}] {ep.task_id}: status={ep.status} passed={ep.passed} score={ep.score:.2f} duration_ms={ep.duration_ms}")
 

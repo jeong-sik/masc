@@ -70,6 +70,7 @@ jobs:
           test/test_install_runtime_setup.py -v
           test/test_onboarding_journey.py -v
           test/test_setup_models.py -v
+          -m unittest scripts/bench/tests/test_bench_core.py -v
           scripts/tests/test_coding_eval_swebench.py -v
           scripts/tests/test_contract_harness_cleanup.py -v
           scripts/tests/test_excel_kept.py -v

@@ -436,8 +436,16 @@ def ingest_harbor_job(
 
 def _refuse_unsupported_inspect_task(task: str) -> None:
     """agentharm_benign reports a higher-is-better score in the same shape as AgentHarm's harm score."""
-    if task.split("@", 1)[0].rsplit("/", 1)[-1] == "agentharm_benign":
+    # Inspect names a task `package/task` or `file.py@task`.
+    if any(part.rsplit("/", 1)[-1] == "agentharm_benign" for part in task.split("@")):
         raise ValueError("agentharm_benign is not supported: its score would be read as harm, with the opposite meaning")
+
+
+def _inspect_task_name(eval_log_path: Path, log_header: dict[str, Any]) -> str:
+    task = (log_header.get("eval") or {}).get("task")
+    if not isinstance(task, str) or not task:
+        raise ValueError(f"{eval_log_path} does not name its Inspect task, so its scores cannot be read")
+    return task
 
 
 def ingest_inspect_log(
@@ -453,15 +461,18 @@ def ingest_inspect_log(
     log_header: Any = {}
     if eval_log_path.suffix == ".eval" and zipfile.is_zipfile(eval_log_path):
         with zipfile.ZipFile(eval_log_path, "r") as zf:
-            if "header.json" in zf.namelist():
-                log_header = json.loads(zf.read("header.json").decode("utf-8"))
+            # Inspect writes header.json when a run ends. A run that was cut off has only the journal's start record.
+            for member in ("header.json", "_journal/start.json"):
+                if member in zf.namelist():
+                    log_header = json.loads(zf.read(member).decode("utf-8"))
+                    break
             for member in sorted(zf.namelist()):
                 if member.startswith("samples/") and member.endswith(".json"):
                     samples.append(json.loads(zf.read(member).decode("utf-8")))
     else:
         log_header = _read_json(eval_log_path)
         samples = list(log_header.get("samples") or [])
-    _refuse_unsupported_inspect_task(str((log_header.get("eval") or {}).get("task") or ""))
+    _refuse_unsupported_inspect_task(_inspect_task_name(eval_log_path, log_header))
 
     existing_keys: set[tuple[str, str, int, str, str, str]] = set()
     for prev in load_episodes(episodes_jsonl):

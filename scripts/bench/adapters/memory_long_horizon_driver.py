@@ -19,7 +19,7 @@ from typing import Any
 
 from scripts.bench.core.masc_session import IsolatedMascServer
 from scripts.bench.core.mcp_tool_proxy import LoopbackMcpToolProxy
-from scripts.bench.core.scorecard import EpisodeRecord, append_episode
+from scripts.bench.core.scorecard import EpisodeRecord, append_episode, manifest_metadata
 
 
 @dataclass
@@ -295,6 +295,7 @@ def run_memory_suite(
 ) -> list[EpisodeRecord]:
     """Run multi-turn memory ingestion + probe queries (MemoryAgentBench / LongMemEval / AMA / LoCoMo / MultiChallenge)."""
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest_meta = manifest_metadata(manifest_path, manifest)
     tasks = list(manifest.get("tasks") or [])
     if limit is not None:
         tasks = tasks[:limit]
@@ -380,7 +381,7 @@ def run_memory_suite(
                     split_total=split_total,
                     error=error,
                     metadata={
-                        "manifest": str(manifest_path),
+                        **manifest_meta,
                         "memory_dimension": task.get("dimension"),
                         "context_turns_count": len(task.get("context_turns") or []),
                         "reply_excerpt": reply[:400],

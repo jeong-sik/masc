@@ -103,7 +103,7 @@ one place: who is working, the Board, the shared memory, Tasks and Goals. Select
 a building to follow what happened there.
 
 <p align="center">
-  <img src="docs/assets/readme/desktop-world.png" width="960" alt="The world view of a sample workspace, drawn as a city at dusk. Signs on the buildings count the Keepers, Board posts, shared memories, Tasks and Goals. A row below shows what each Keeper is doing.">
+  <img src="docs/assets/readme/desktop-world.png" width="960" alt="The world view of a sample workspace, drawn as a city at dusk. Signs on the buildings count the Keepers, Board posts, shared memories, Tasks and Goals. A row below shows Keepers and what they are doing now.">
 </p>
 
 ## Start here

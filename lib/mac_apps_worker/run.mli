@@ -14,7 +14,7 @@ type answer = { parts : Part.t list; completed : record list; stop : stop option
 
 module Make (Mac : S) : sig
   val start :
-    Looks.shared -> Eye.Make(Mac).t -> Desk.Make(Mac).t -> Session.turns -> front:bool -> longest:float ->
+    Looks.shared -> Eye.Make(Mac).t -> Desk.Make(Mac).t -> Session.Make(Mac).turns -> front:bool -> longest:float ->
     window option -> Steps.t list -> (answer, string) result
   (** Waits for its turn, does the steps up to the first that fails, and looks at
       the window. No step and no letter begins after [longest] seconds. [Error]: it has done

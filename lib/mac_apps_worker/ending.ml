@@ -32,6 +32,8 @@ let give_back ending =
       borrowed) in
   Option.iter (until_its_end ending) return
 
+let is_over ending = Mutex.protect ending.lock (fun () -> ending.over)
+
 let now ending =
   Mutex.protect ending.lock (fun () ->
       ending.over <- true;

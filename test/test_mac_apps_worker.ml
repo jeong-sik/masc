@@ -1764,6 +1764,20 @@ let the_screen_goes_back_when_the_worker_ends () =
   Thread.join run;
   is_given_back "still"
 
+(* masc waits two seconds for the end, and then nothing is put right in the apps any more. *)
+let the_end_waits_for_no_app () =
+  let module S = Scene () in
+  let gate = gate () in
+  S.Mac.on_sleep := (fun () -> if !S.Mac.front = S.notes.pid then gate.stand ());
+  let run = Thread.create (fun () -> S.run ~front:true [ wait 300 ]) () in
+  gate.until_somebody_stands ();
+  S.Mac.unheard := max_int;
+  let began = !S.Mac.time in
+  S.Work.stop S.worker;
+  check (Alcotest.float 0.) "their app may come up later" began !S.Mac.time;
+  gate.go_on ();
+  Thread.join run
+
 let a_button_comes_up_before_the_worker_ends () =
   let module S = Scene () in
   let gate = gate () in
@@ -1823,6 +1837,146 @@ let runs_in_two_apps_go_on_together () =
   went_well (S.run ~keeper:"ada" [ wait 100; click [ on ada ] ]);
   join ();
   check (list string) "the other is done before this one" [ "Reply"; "New" ] !S.pressed
+
+(* The first sleeps of another thread wait at these gates, one at each. This one does [mine] in its own. *)
+let beside on_sleep gates ~mine =
+  let this = Thread.id (Thread.self ()) and left = ref gates in
+  on_sleep := (fun () ->
+      if Thread.id (Thread.self ()) = this then mine ()
+      else match !left with
+        | gate :: more -> left := more; gate.stand ()
+        | [] -> ())
+
+(* The other run has begun before it and goes on in the back, where what it presses opens a link. *)
+let a_run_in_front_keeps_the_screen () =
+  let module S = Scene () in
+  S.open_mail ();
+  let browser = S.Mac.new_app ~pid:30 "Browser" in
+  let (_ : element) = S.Mac.window browser ~number:300 S.frame [] in
+  let gate = gate () and goes_on = ref false and is_done = ref false and in_front = ref [] in
+  S.Mac.on_press := (fun _ ->
+      in_front := !in_front @ [ !S.Mac.front ];
+      if not !is_done then S.Mac.bring_up browser.pid);
+  beside S.Mac.on_sleep [ gate ] ~mine:(fun () ->
+      if !S.Mac.front = S.notes.pid && not !goes_on then begin
+        goes_on := true;
+        gate.go_on ();
+        ignore (comes_true is_done : bool)
+      end);
+  let steps = [ wait 300; click (there (10., 10.)); wait 300 ] in
+  let bob = Thread.create (fun () ->
+      went_well (S.run ~keeper:"bob" ~window:(Some 200) steps);
+      is_done := true) () in
+  gate.until_somebody_stands ();
+  went_well (S.run ~keeper:"ada" ~front:true [ wait 1_000; click (there (10., 10.)) ]);
+  Thread.join bob;
+  check (list int) "its app is in front for both of them" [ S.notes.pid; S.notes.pid ] !in_front;
+  check int "afterwards the person has their app again" 7 !S.Mac.front;
+  check bool "and their cursor" true (!S.Mac.pointer = still)
+
+let a_run_that_begins_beside_one_in_front_knows_who_was_there () =
+  let module S = Scene () in
+  S.open_mail ();
+  let gate = gate () and bob = ref None in
+  let begins () = Thread.create (fun () -> went_well (S.run ~keeper:"bob" ~window:(Some 200) [ wait 300; wait 300 ])) () in
+  beside S.Mac.on_sleep [ gate ] ~mine:(fun () ->
+      if !S.Mac.front = S.notes.pid && Option.is_none !bob then begin
+        bob := Some (begins ());
+        gate.until_somebody_stands ()
+      end);
+  went_well (S.run ~keeper:"ada" ~front:true [ wait 300 ]);
+  gate.go_on ();
+  Option.iter Thread.join !bob;
+  check bool "the other one was there in the meantime" true (Option.is_some !bob);
+  check int "the person keeps their app when the one in front is over" 7 !S.Mac.front
+
+(* Another run knows that by the time it opens a link. *)
+let whoever_leaves_the_app_of_a_run_in_front_is_left_alone () =
+  let module S = Scene () in
+  S.open_mail ();
+  let chat = S.Mac.new_app ~pid:40 "Chat" and browser = S.Mac.new_app ~pid:30 "Browser" in
+  let (_ : element) = S.Mac.window chat ~number:400 S.frame [] in
+  let (_ : element) = S.Mac.window browser ~number:300 S.frame [] in
+  let gate = gate () and have_left = ref false and is_done = ref false in
+  S.Mac.on_press := (fun _ -> S.Mac.bring_up browser.pid);
+  beside S.Mac.on_sleep [ gate ] ~mine:(fun () ->
+      if !S.Mac.front = S.notes.pid && not !have_left then begin
+        have_left := true;
+        S.Mac.by_hand ();
+        S.Mac.bring_up chat.pid;
+        gate.go_on ();
+        ignore (comes_true is_done : bool)
+      end);
+  let steps = [ wait 300; wait 5_000; click (there (10., 10.)) ] in
+  let bob = Thread.create (fun () ->
+      went_well (S.run ~keeper:"bob" ~window:(Some 200) steps);
+      is_done := true) () in
+  gate.until_somebody_stands ();
+  went_well (S.run ~keeper:"ada" ~front:true [ wait 300 ]);
+  Thread.join bob;
+  check int "they stay where they went" chat.pid !S.Mac.front
+
+let the_next_run_in_front_begins_when_their_app_is_back () =
+  let module S = Scene () in
+  S.open_mail ();
+  let is_slow = ref false in
+  S.Mac.on_sleep := (fun () ->
+      if !S.Mac.front = S.notes.pid && not !is_slow then begin
+        is_slow := true;
+        S.Mac.unheard := 1;
+        S.Mac.after 2.5 (fun () -> S.Mac.bring_up 7)
+      end);
+  went_well (S.run ~keeper:"ada" ~front:true [ wait 300 ]);
+  check int "it is back as the run ends" 7 !S.Mac.front;
+  went_well (S.run ~keeper:"bob" ~window:(Some 200) ~front:true [ wait 300 ]);
+  check int "and after the next one" 7 !S.Mac.front
+
+let mail_on_disk = { shown_as = "Mail"; file_name = "Mail"; path = "/Applications/Mail.app" }
+
+(* It comes up by itself while another run looks at the screen, and goes back before that one looks again. *)
+let what_one_run_opens_nobody_has_gone_to_for_another () =
+  let module S = Scene () in
+  S.Mac.on_disk := [ mail_on_disk ];
+  S.Mac.starts := (fun _ _ ->
+      S.Mac.after 1. (fun () -> S.Mac.bring_up S.mail.pid);
+      S.Mac.after 2. S.open_mail;
+      S.mail.pid);
+  let first = gate () and second = gate () and has_seen_it = ref false in
+  beside S.Mac.on_sleep [ first; second ] ~mine:(fun () ->
+      if !S.Mac.front = S.mail.pid && not !has_seen_it then begin
+        has_seen_it := true;
+        first.go_on ();
+        second.until_somebody_stands ()
+      end);
+  let bob = Thread.create (fun () -> went_well (S.run ~keeper:"bob" [ wait 300; wait 300 ])) () in
+  first.until_somebody_stands ();
+  went_well (S.run ~keeper:"ada" ~window:None [ step "open" [ "app", `String "Mail" ] ]);
+  check bool "the other one has looked in the meantime" true !has_seen_it;
+  second.go_on ();
+  Thread.join bob;
+  check int "the person keeps their app" 7 !S.Mac.front
+
+(* It has no window yet as the other run begins, and comes up when the one that started it is over. *)
+let nor_to_one_that_was_started_just_before () =
+  let module S = Scene () in
+  let is_started = ref false and gate = gate () and bob = ref None in
+  S.Mac.on_disk := [ mail_on_disk ];
+  S.Mac.starts := (fun _ _ ->
+      is_started := true;
+      S.Mac.after 2. S.open_mail;
+      S.mail.pid);
+  let begins () = Thread.create (fun () -> went_well (S.run ~keeper:"bob" [ wait 300; wait 300 ])) () in
+  beside S.Mac.on_sleep [ gate ] ~mine:(fun () ->
+      if !is_started && Option.is_none !bob then begin
+        bob := Some (begins ());
+        gate.until_somebody_stands ()
+      end);
+  went_well (S.run ~keeper:"ada" ~window:None [ step "open" [ "app", `String "Mail" ] ]);
+  S.Mac.bring_up S.mail.pid;
+  gate.go_on ();
+  Option.iter Thread.join !bob;
+  check bool "the other one has begun in the meantime" true (Option.is_some !bob);
+  check int "the person keeps their app" 7 !S.Mac.front
 
 (* -- Opening. -- *)
 
@@ -2103,10 +2257,19 @@ let () =
       case "what floats over the app is not clicked" what_floats_over_the_app_is_not_clicked;
       case "what is about to be uncovered is waited for" what_is_about_to_be_uncovered_is_waited_for;
       case "the screen goes back when the worker ends" the_screen_goes_back_when_the_worker_ends;
+      case "the end waits for no app" the_end_waits_for_no_app;
       case "a button comes up before the worker ends" a_button_comes_up_before_the_worker_ends ];
     "several Keepers", [
       case "runs in one app take turns" runs_in_one_app_take_turns;
-      case "runs in two apps go on together" runs_in_two_apps_go_on_together ];
+      case "runs in two apps go on together" runs_in_two_apps_go_on_together;
+      case "a run in front keeps the screen" a_run_in_front_keeps_the_screen;
+      case "a run that begins beside one in front knows who was there"
+        a_run_that_begins_beside_one_in_front_knows_who_was_there;
+      case "whoever leaves the app of a run in front is left alone"
+        whoever_leaves_the_app_of_a_run_in_front_is_left_alone;
+      case "the next run in front begins when their app is back" the_next_run_in_front_begins_when_their_app_is_back;
+      case "what one run opens nobody has gone to for another" what_one_run_opens_nobody_has_gone_to_for_another;
+      case "nor to one that was started just before" nor_to_one_that_was_started_just_before ];
     "opening", [
       case "an app is opened by any of its names" an_app_is_opened_by_any_of_its_names;
       case "an app that nobody can mean is not started" an_app_that_nobody_can_mean_is_not_started;

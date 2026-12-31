@@ -104,7 +104,7 @@ module type S = sig
   (** So many seconds ago somebody at this Mac last did what can bring them to another
       app: used the button of the mouse or a key, or swiped to another space. macOS
       tells of it at the end of the half second that it was in, and gives the time at
-      which that began. What a program sends does not count. *)
+      which that began. What {!mouse}, {!wheel} and {!key} send does not count. *)
 
   val program : int -> program option
 

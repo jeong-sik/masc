@@ -112,7 +112,7 @@ let cmd =
       if Option.is_none pool && Option.is_none connect && not no_browser && not models_later && Option.is_none sandbox
          && Masc_cli_workspace.stdio_is_a_terminal ()
       then
-        `Ok (Masc_cli_onboarding.run ~base_path ~port:requested_port (Journey { resume = false }))
+        `Ok (Masc_cli_onboarding.run ~base_path ~port:requested_port (Journey Choose_workspace))
       else
         (* Read before anything is made here: a new folder is named by
            --base-path, so a first install goes on. *)

@@ -1819,7 +1819,30 @@ def retry_setup():
                 ['Retry setup', 'Finish later'])[0] == 0
 
 
-def journey(binary, base_path, port, resume=False):
+def confirmed_workspace(binary, base):
+    """Ask whether to use a workspace that only the current folder led to.
+
+    The workspace to open: `base`, which becomes the default, or a folder the
+    reader types. None when they leave.
+    """
+    print('\nThe current folder has a workspace that is not your default: ' + terminal_text(base),
+          file=sys.stderr)
+    choice = pick('Use this workspace?', ['Use it and make it the default', 'Choose another workspace',
+                                          'Finish later'])[0]
+    if choice == 2:
+        return None
+    if choice == 0:
+        # A record that could not be written does not close the workspace: the
+        # command says why, and the next bare `masc` asks again.
+        subprocess.run([str(binary), 'init', '--base-path', base, '--record-only'], stdout=sys.stderr)
+        return base
+    typed = ''
+    while not typed:
+        typed = ask_text('Workspace directory')
+    return str(Path(typed).expanduser().resolve())
+
+
+def journey(binary, base_path, port, resume=False, confirm=False):
     state = onboarding_status(binary, base_path)
     ended = journey_ends_at(binary, state, port)
     if ended is not None:
@@ -1842,6 +1865,13 @@ def journey(binary, base_path, port, resume=False):
     opening = state['opening']
     if resume and state.get('base_path') and opening in ('open_existing_history', 'verify_then_patchbay'):
         base = state['base_path']
+        if confirm:
+            confirmed = confirmed_workspace(binary, base)
+            if confirmed is None:
+                return 0
+            if confirmed != base:
+                # Named by the reader, as --base-path names one.
+                return journey(binary, confirmed, port, resume=True)
         try:
             saved_port = workspace_port(binary, base, port)
         except SetupError as error:
@@ -1987,6 +2017,8 @@ def main():
     parser.add_argument('--sandbox-step', action='store_true', help='continue saved model setup at the sandbox step')
     parser.add_argument('--connect', metavar='SERVICE', help='connect one service without a screen')
     parser.add_argument('--resume', action='store_true')
+    parser.add_argument('--confirm-workspace', action='store_true',
+                        help='ask before resuming the workspace of the current folder')
     parser.add_argument('--port', type=int)
     parser.add_argument('--workspace-check', action='store_true')
     args = parser.parse_args()
@@ -2000,7 +2032,8 @@ def main():
         if args.connect is not None:
             raise SystemExit(connect_service(args.binary, args.base_path, args.port, args.connect))
         if args.journey:
-            raise SystemExit(journey(args.binary, args.base_path, args.port, args.resume))
+            raise SystemExit(journey(args.binary, args.base_path, args.port, args.resume,
+                                     args.confirm_workspace))
         print(json.dumps(workspace_check(args.binary, args.base_path), ensure_ascii=False))
     except SetupSessionFinished:
         raise SystemExit(0)

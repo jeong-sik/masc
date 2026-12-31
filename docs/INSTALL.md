@@ -514,6 +514,13 @@ operator and leaves the server running. Where you land depends on the model step
   `main` order. Open **Lanes → Workflows → Patchbay** to create a Keeper.
   If your release does not offer this option, connect an account during setup.
 
+When the current folder holds a workspace that is not your default, bare `masc`
+asks whether to use it before it starts a server or asks a model. **Use it and make
+it the default** records it, and `masc` does not ask there again. **Choose another
+workspace** opens the folder you type. A workspace given with `--base-path` opens
+without the question. `masc init --base-path <folder> --record-only` records a
+workspace as the default and writes nothing in it.
+
 Once a Keeper has saved history, bare `masc` opens the workspace without
 repeating model selection. To check the current account and sandbox, run
 `masc doctor`.

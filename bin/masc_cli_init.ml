@@ -2,6 +2,8 @@ open Cmdliner
 
 type init_scope = All | Config_only | Skills_only
 
+type init_work = Seed of init_scope | Record_only
+
 type init_tally = { written : int; skipped : int; failed : int }
 
 (* [masc init] prints one line per file, per Skill and per Add-on package.
@@ -167,6 +169,38 @@ let init_carried_packages ~report ~base_path =
     if missing || undeclared then say_what_tries_again ();
     written
 
+(* Prints what became of the record. Whether later commands find [base_path]. *)
+let record_workspace base_path =
+  match Env_config.record_default_base_path base_path with
+  | Env_config.Recorded path ->
+    Printf.printf "default workspace recorded: %s\n" path;
+    true
+  | Env_config.No_record_location ->
+    Printf.printf
+      "default workspace not recorded: no absolute XDG_CONFIG_HOME and no HOME are set; \
+       pass --base-path to later commands\n";
+    false
+  | Env_config.Record_failed { record; reason } ->
+    Printf.printf
+      "default workspace not recorded: could not write %s (%s); pass --base-path \
+       to later commands\n"
+      record reason;
+    false
+  | Env_config.Not_a_workspace { path } ->
+    Printf.printf
+      "default workspace not recorded: %s holds no .masc/config; pass --base-path \
+       to later commands\n"
+      path;
+    false
+  | Env_config.Refused_under_test ->
+    (* Says so rather than staying silent: a suite that expected a default
+       to exist should fail on the missing default, not on its absence
+       being invisible. *)
+    Printf.printf
+      "default workspace not recorded: a test executable does not write the \
+       operator's default\n";
+    false
+
 let init_cmd_exit_with ~report base_path force scope record_default =
   (* [init] seeds the explicitly requested workspace. *)
   let target_root =
@@ -206,34 +240,14 @@ let init_cmd_exit_with ~report base_path force scope record_default =
      throwaway workspace, and a default recorded from one of those points the
      next process at a directory that is about to vanish. Only a person asks:
      the installer and `masc setup` on a terminal, and the setup journey. *)
-  if record_default && result.failed = 0 && not skills.skill_failed then (
-    match Env_config.record_default_base_path base_path with
-    | Env_config.Recorded path ->
-      Printf.printf "default workspace recorded: %s\n" path
-    | Env_config.No_record_location ->
-      Printf.printf
-        "default workspace not recorded: no absolute XDG_CONFIG_HOME and no HOME are set; \
-         pass --base-path to later commands\n"
-    | Env_config.Record_failed { record; reason } ->
-      Printf.printf
-        "default workspace not recorded: could not write %s (%s); pass --base-path \
-         to later commands\n"
-        record reason
-    | Env_config.Not_a_workspace { path } ->
-      Printf.printf
-        "default workspace not recorded: %s holds no .masc/config; pass --base-path \
-         to later commands\n"
-        path
-    | Env_config.Refused_under_test ->
-      (* Says so rather than staying silent: a suite that expected a default
-         to exist should fail on the missing default, not on its absence
-         being invisible. *)
-      Printf.printf
-        "default workspace not recorded: a test executable does not write the \
-         operator's default\n");
+  if record_default && result.failed = 0 && not skills.skill_failed then
+    ignore (record_workspace base_path : bool);
   if result.failed > 0 || skills.skill_failed then 1 else 0
 
-let init_cmd_exit = init_cmd_exit_with ~report:Every_line
+let init_cmd_exit base_path force work record_default =
+  match work with
+  | Seed scope -> init_cmd_exit_with ~report:Every_line base_path force scope record_default
+  | Record_only -> if record_workspace base_path then 0 else 1
 
 let init_for_setup ~base_path ~record_default =
   init_cmd_exit_with ~report:Summary base_path false All record_default
@@ -256,12 +270,15 @@ let init_cmd =
     in
     Arg.(value & flag & info [ "record-default" ] ~doc)
   in
-  let init_scope =
-    Arg.(value & vflag All [
-      Skills_only, info ["skills-only"]
+  let init_work =
+    Arg.(value & vflag (Seed All) [
+      Seed Skills_only, info ["skills-only"]
         ~doc:"Install or update unmodified builtin Skills without changing runtime config files";
-      Config_only, info ["config-only"]
+      Seed Config_only, info ["config-only"]
         ~doc:"Seed runtime config without publishing builtin Skill or Add-on packages";
+      Record_only, info ["record-only"]
+        ~doc:"Record an existing workspace as the default, as --record-default does, and \
+              write nothing in it";
     ])
   in
   let doc =
@@ -284,7 +301,7 @@ let init_cmd =
   let info = Cmd.info "init" ~doc in
   Cmd.v info
     Term.(
-      const init_cmd_exit $ Masc_cli_workspace.base_path_or_new $ init_force $ init_scope
+      const init_cmd_exit $ Masc_cli_workspace.base_path_or_new $ init_force $ init_work
       $ init_record_default)
 
 (* A person copies the revision from what this command printed. A copy that was

@@ -343,58 +343,8 @@ let keeper_attention_badge =
   , Theme.Status_attention
   , Say.make ~ko:"승인/질문 필요" ~en:"Needs Action" )
 
-let keeper_idle_badge =
-  (Glyph.Live_idle, Theme.Status_historical, Say.make ~ko:"대기 중" ~en:"Idle")
-
 let keeper_live_status ~has_attention (k : Wire_keepers_roster.keeper_summary) =
-  if has_attention then keeper_attention_badge
-  else
-    match k.health with
-    | Wire_keepers_roster.Keeper_failing ->
-        ( Glyph.Live_failing
-        , Theme.Status_critical
-        , Say.make ~ko:"실행 실패" ~en:"Failing" )
-    | Wire_keepers_roster.Keeper_offline ->
-        ( Glyph.Live_idle
-        , Theme.Status_historical
-        , Say.make ~ko:"오프라인" ~en:"Offline" )
-    | Wire_keepers_roster.Keeper_working ->
-        ( Glyph.Live_working
-        , Theme.Status_active
-        , Say.make ~ko:"작업 중" ~en:"Working" )
-    | Wire_keepers_roster.Keeper_booting ->
-        ( Glyph.Live_working
-        , Theme.Status_active
-        , Say.make ~ko:"시작 중" ~en:"Booting" )
-    | Wire_keepers_roster.Keeper_degraded ->
-        ( Glyph.Live_working
-        , Theme.Status_attention
-        , Say.make ~ko:"성능 저하" ~en:"Degraded" )
-    | Wire_keepers_roster.Keeper_recovering ->
-        ( Glyph.Live_working
-        , Theme.Status_attention
-        , Say.make ~ko:"복구 중" ~en:"Recovering" )
-    | Wire_keepers_roster.Keeper_healthy -> (
-        match k.active_turn with
-        | Some _ ->
-            ( Glyph.Live_working
-            , Theme.Status_active
-            , Say.make ~ko:"작업 중" ~en:"Working" )
-        | None ->
-            ( Glyph.Live_healthy
-            , Theme.Status_ok
-            , Say.make ~ko:"정상" ~en:"Healthy" ))
-    | Wire_keepers_roster.Keeper_paused ->
-        ( Glyph.Live_paused
-        , Theme.Status_historical
-        , Say.make ~ko:"일시정지" ~en:"Paused" )
-    | Wire_keepers_roster.Keeper_idle -> (
-        match k.active_turn with
-        | Some _ ->
-            ( Glyph.Live_working
-            , Theme.Status_active
-            , Say.make ~ko:"작업 중" ~en:"Working" )
-        | None -> keeper_idle_badge)
+  if has_attention then keeper_attention_badge else Fleet_roster.keeper_status k
 
 let activation_label = function
   | Wire_keepers_roster.Activation_autonomous -> Say.make ~ko:"자율" ~en:"AUTO"

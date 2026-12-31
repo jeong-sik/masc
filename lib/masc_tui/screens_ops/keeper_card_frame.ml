@@ -43,7 +43,7 @@ let status (model : Model.t) ~name ~activity keeper =
     | None -> (
         (* The roster has no such Keeper, but the turns may. *)
         match (activity, Chat_live_phase.fresh_turn_state ~model ~keeper:name) with
-        | None, Some Wire_keeper_turns.Turn_idle -> Some Ops_common.keeper_idle_badge
+        | None, Some Wire_keeper_turns.Turn_idle -> Some Fleet_roster.keeper_idle_status
         | ( None,
             ( Some (Wire_keeper_turns.Turn_active _ | Wire_keeper_turns.Turn_unavailable _)
             | None ) )

@@ -2161,10 +2161,10 @@ let render_micro_cockpit grid ~cache ~(body : Rect.t) ~(theme : Theme.t)
       let keeper_status =
         match Fleet_state.find_keeper ~name:lookup_keeper model.fleet with
         | Some k ->
-            let g, _ = Fleet_roster.keeper_health_glyph_and_tone k.health in
-            Printf.sprintf "%s @%s %s %s" (Glyph.to_utf8 g) k.name
-              (Glyph.to_utf8 Glyph.Separator_dot)
-              k.company
+            let g, _, state = Fleet_roster.keeper_status k in
+            let dot = Glyph.to_utf8 Glyph.Separator_dot in
+            Printf.sprintf "%s %s %s @%s %s %s" (Glyph.to_utf8 g)
+              (Say.resolve lang state) dot k.name dot k.company
         | None ->
             Printf.sprintf "%s @%s" (Glyph.to_utf8 Glyph.Prompt_caret)
               display_keeper

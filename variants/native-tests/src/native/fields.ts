@@ -1,5 +1,6 @@
 // What people fill in.
 import type { LayoutBox } from '../eyes/layout.ts'
+import { inkOf } from './plain-svg.ts'
 import { type Drawing, EMPTY, type Field, type FieldKind, FILLS, type Free, NOWHERE, type Placed, PLAINLY, type Sides, type Stack } from './screen.ts'
 import { padOf } from './sizes.ts'
 import { colourOf, edgeWidths, type Miss } from './styles.ts'
@@ -38,7 +39,7 @@ export function roomIn(box: LayoutBox): Sides {
 export function arrowOf(box: LayoutBox): Free | undefined {
   if (!isDrawnThere(box)) return undefined
   const { top, right, bottom, left } = edgeWidths(box.style), { ink } = typeOf(box.style, undefined), means = { silent: true } as const
-  const arrow: Drawing = { ...PLAINLY, called: 'arrow', is: 'drawing', svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 8" width="10" height="8"><path d="M1 2l4 4 4-4" fill="none" stroke="${ink}" stroke-width="2"/></svg>`, width: { is: 'fixed', px: 10 }, height: { is: 'fixed', px: 8 }, apart: { ...NOWHERE, right: 3 }, means }
+  const arrow: Drawing = { ...PLAINLY, called: 'arrow', is: 'drawing', svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 8" width="10" height="8"><path d="M1 2l4 4 4-4" fill="none" ${inkOf('stroke', ink)} stroke-width="2"/></svg>`, width: { is: 'fixed', px: 10 }, height: { is: 'fixed', px: 8 }, apart: { ...NOWHERE, right: 3 }, means }
   const room: Stack = { ...PLAINLY, ...EMPTY, is: 'row', along: 'end', across: 'center', kids: [arrow], width: FILLS, height: FILLS, through: true, means }
   return { from: { top: { px: top }, right: { px: right }, bottom: { px: bottom }, left: { px: left } }, held: false, node: room }
 }

@@ -7,7 +7,7 @@ import { drawnFrom, type Shape, type Shine } from './drawn.ts'
 import type { Point } from './strokes.ts'
 
 /** What one sees of a colour is said beside it. Not every reader knows eight digits. */
-const inkOf = (what: 'fill' | 'stroke' | 'stop', colour: Hex): string => `${what === 'stop' ? 'stop-color' : what}="${colour.slice(0, 7)}"${colour.length > 7 ? ` ${what}-opacity="${thousandth(parseInt(colour.slice(7), 16) / 255)}"` : ''}`
+export const inkOf = (what: 'fill' | 'stroke' | 'stop', colour: Hex): string => `${what === 'stop' ? 'stop-color' : what}="${colour.slice(0, 7)}"${colour.length > 7 ? ` ${what}-opacity="${thousandth(parseInt(colour.slice(7), 16) / 255)}"` : ''}`
 const at = ({ x, y }: Point, across: string, down: string): string => `${across}="${thousandth(x)}" ${down}="${thousandth(y)}"`
 /** How the drawing lies in a room of another shape stays as it was. */
 const LIES = ['width', 'height', 'viewBox', 'preserveAspectRatio']

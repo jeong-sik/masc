@@ -276,6 +276,7 @@ Available menus depend on your permissions.
 | Change its portrait, instructions or sandbox | **Keepers → Portrait & Candle, Settings** |
 | Read discussions, [published files](docs/design/report-artifacts.md#user-flow) or shared knowledge | **Knowledge → Board, Wiki, Artifacts, Shared Memory, Skills** |
 | [Export a shared draft to HWPX (Korean guide)](docs/guides/draft-hwpx-export.ko.md) | **Knowledge → Artifacts → 공동 편집 (Draft) → 내보내기 (Export) → HWPX** |
+| [Edit an Excel attachment in the dashboard (Korean guide)](docs/guides/excel-editing.ko.md) | An `.xlsx` attachment → **엑셀 편집 (Edit Excel)**; needs a separate ONLYOFFICE Docs server |
 | [Save a published artifact as PDF, Hangul or Word (Korean guide)](docs/guides/artifact-export.ko.md) | **Knowledge → Artifacts → 내보내기 (Export)** |
 | Check usage, quotas, tools, sandboxes or logs | **Observability → Pulse, Usage & Quotas, Tools, Infra** |
 | See which account will answer next | **[Models](#models) → Model Orders & Accounts** |

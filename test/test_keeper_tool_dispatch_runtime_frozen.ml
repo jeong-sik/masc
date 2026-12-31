@@ -744,6 +744,7 @@ let test_frozen_surface_production_bundle_executes_public_read () =
       ~meta
       ~publication_recovery
       ~ctx_snapshot:ctx_work
+      ~turn_sandbox_factory:(Masc.Keeper_sandbox_factory.create ~config ~meta ())
       ~capability_surface
       () |> Result.get_ok
   in

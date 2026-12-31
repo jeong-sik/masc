@@ -177,6 +177,8 @@ let with_bundle
       ~ctx_snapshot:(Keeper_context_runtime.create ~eio:false ~system_prompt:"test")
       ?identity_surface
       ~attached_tool_loading
+      ~turn_sandbox_factory:
+        (Keeper_sandbox_factory.create ~config:(Workspace.default_config dir) ~meta ())
       ~capability_surface
       () |> Result.get_ok
   in

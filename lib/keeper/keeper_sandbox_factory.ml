@@ -149,3 +149,8 @@ let cleanup (t : t) =
   match !first_err with
   | None -> ()
   | Some (exn, bt) -> Printexc.raise_with_backtrace exn bt
+
+let create_for_switch ~sw ~config ~meta =
+  let t = create ~config ~meta () in
+  Eio.Switch.on_release sw (fun () -> cleanup t);
+  t

@@ -88,22 +88,25 @@ type turn =
   ; playground : string
   }
 
-let begin_turn ~config name =
-  let meta = effective_meta ~config name in
+let turn_with ~config ~meta factory =
   let playground = Keeper_sandbox.host_root_abs_of_meta ~config meta in
-  let factory = Factory.create ~config ~meta () in
   match Factory.resolve factory ~cwd:playground with
   | Factory.Runtime { runtime; _ } -> { factory; runtime; playground }
   | Factory.No_factory | Factory.Remote_ssh_profile -> Alcotest.fail "expected a Docker runtime"
 ;;
 
-let run_command turn =
+let begin_turn ~config name =
+  let meta = effective_meta ~config name in
+  turn_with ~config ~meta (Factory.create ~config ~meta ())
+;;
+
+let run_command ?(argv = [ "true" ]) turn =
   let completion, _, stderr, _ =
     Turn.run_exec_observed
       ~timeout_sec:(timeout_sec ())
       turn.runtime
       ~cwd:turn.playground
-      ~command_argv:[ "true" ]
+      ~command_argv:argv
     |> or_fail
   in
   match completion with
@@ -197,6 +200,30 @@ let test_the_current_container_stays () =
   Alcotest.check rows "the next turn adopts it" current (containers ~config keeper)
 ;;
 
+exception Interrupted
+
+(* The turn is stopped while one of its commands runs, and nothing calls
+   [Factory.cleanup]: only the end of its switch is left to free the
+   container. *)
+let test_an_interrupted_turn_frees_its_container () =
+  with_workspace [ keeper, "inherit" ] @@ fun config ->
+  let meta = effective_meta ~config keeper in
+  (match
+     Eio.Switch.run (fun sw ->
+       let turn = turn_with ~config ~meta (Factory.create_for_switch ~sw ~config ~meta) in
+       run_command turn;
+       declare ~config ~network:"none" keeper;
+       Alcotest.check removed_and_in_use "the turn still uses it" (0, 1) (sweep ~config);
+       Eio.Fiber.both
+         (fun () -> run_command ~argv:[ "sleep"; "60" ] turn)
+         (fun () -> raise Interrupted))
+   with
+   | () -> Alcotest.fail "the turn was not interrupted"
+   | exception Interrupted -> ());
+  Alcotest.check removed_and_in_use "removed after the interruption" (1, 0) (sweep ~config);
+  Alcotest.check rows "nothing is left" [] (containers ~config keeper)
+;;
+
 (* Passes every command on to the real CLI and refuses [rm]. *)
 let with_refused_removal ~(config : Workspace.config) f =
   let path = Filename.concat config.base_path "docker-without-rm" in
@@ -266,6 +293,10 @@ let () =
               "the container of the current settings stays"
               `Slow
               (live test_the_current_container_stays)
+          ; Alcotest.test_case
+              "a turn that is interrupted frees its container"
+              `Slow
+              (live test_an_interrupted_turn_frees_its_container)
           ; Alcotest.test_case
               "a removal that failed is tried again"
               `Slow

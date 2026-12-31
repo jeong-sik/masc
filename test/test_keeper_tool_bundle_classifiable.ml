@@ -309,6 +309,7 @@ let with_bundle_tools
            ~ctx_snapshot
            ?clock:(Option.bind turn_context (fun _ -> Eio_context.get_clock_opt ()))
            ?gate_context:turn_context
+           ~turn_sandbox_factory:(Keeper_sandbox_factory.create ~config ~meta ())
            ~capability_surface
            ?identity_surface:
              (if with_identity_surface then Some

@@ -153,6 +153,7 @@ let public_bundle ?(sourceful = true) env sw config meta recovery operation =
       ~initial:(`Assoc ["task_id", `String task.task_id]) in
   let bundle = Keeper_tools_agent_core_bundle.make_tool_bundle_for_capability_surface ~principal:None ~release_post:(fun _ ~draft:_ -> Ok ()) ~config ~meta
       ~publication_recovery:recovery ~capability_surface:surface ~clock:env#clock ~gate_context:causal
+      ~turn_sandbox_factory:(Keeper_sandbox_factory.create_for_switch ~sw ~config ~meta)
       ?turn_ctx_cell:(if sourceful then Some cell else None)
       ~ctx_snapshot:(Keeper_context_runtime.create ~eio:false ~system_prompt:"public Edit feature fixture") () |> Result.get_ok in
   Eio.Switch.on_release sw bundle.cleanup;

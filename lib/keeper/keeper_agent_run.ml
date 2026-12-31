@@ -544,6 +544,11 @@ let run_turn
       Keeper_masc_tools.No_tools, Some Runtime_native_tools.Native_none
     else Keeper_meta_contract.masc_tools meta, None
   in
+  (* The turn's switch owns it. The preparation below can start a container and
+     then fail or be cancelled, before [run_with_setup_cleanup]. *)
+  let turn_sandbox_factory =
+    Keeper_sandbox_factory.create_for_switch ~sw:turn_sw ~config ~meta
+  in
   let setup = match Keeper_turn_resume.resume_scope resume repetition_execution with
     | Error detail -> Error (checkpoint_persistence_error ~keeper_name:meta.name ~detail)
     | Ok () -> Keeper_turn_preview.with_preparation_result
@@ -555,6 +560,7 @@ let run_turn
       ~approval_admission
       ~principal
       ~release_post
+      ~turn_sandbox_factory
       ~answer_source_ids:(match world_observation with
         | None -> []
         | Some observation -> List.filter_map (fun (event : Keeper_world_observation.pending_board_event) ->

@@ -13,6 +13,7 @@ module Receipts = Radio_store_script_receipts
 module Requests = Radio_store_requests
 module Script = Radio_store_script
 module Track = Radio_station.Track
+module Verdict = Radio_store_script_verdict
 
 open Result.Syntax
 
@@ -20,6 +21,7 @@ type desk = {
   actions : Actions.desk;
   outputs : string list;
   limits : bool;
+  question : Script.kept -> (Verdict.question, string) result;
   origin : Copy.song -> (Copy.offer option, string) result;
   follow : Copy.presenter -> reply:string -> (unit, Command.trouble) result;
   music : Copy.song -> reserve:bool -> planned:bool -> (unit, Command.trouble) result;
@@ -70,36 +72,41 @@ let check_note db ctx ~current ~author = function
     if current then Ok ()
     else Command.refused "stale_self_review" "Choose one of your own recently completed lines"
 
-let first writer ~installation ~author (ctx : Clock.context) desk (programme : Programme.t) copy ~mark_effect =
-  let db = Database.reading writer and at = ctx.at and channel = ctx.place.channel.id in
+(* The copy answers the call that waits for its presenter, whatever a patch
+   makes of it later. *)
+let filed writer desk (draft : Script.kept) =
+  let db = Database.reading writer in
+  let* pending = Script.in_line db ~channel:draft.channel ~programme:draft.script.sc_programme () in
+  let* () = match List.find_opt Script.is_presenters pending with
+    | Some front when String.equal front.script.sc_id draft.script.sc_id -> desk.actions.retire writer front pending
+    | None | Some _ -> Ok () in
+  let* saved = Script.find db draft.script.sc_id in
+  Option.to_result saved ~none:"The submitted script disappeared"
+
+let first writer ~author (ctx : Clock.context) desk (programme : Programme.t) copy ~mark_effect =
+  let at = ctx.at and channel = ctx.place.channel.id in
   let* id = Database.fresh_id writer in
   mark_effect ();
   let* draft = Script.add writer ~id ~channel ~author ~programme:programme.id ~context:programme.context copy ~at in
   let* usable = desk.actions.inputs.usable draft in
   if not usable then Error "The submitted copy lost its turn inside the writer"
   else
-    let* editor = Script.for_the_editor db draft in
-    let* () =
-      if not editor then Ok ()
-      else
-        let+ (_ : string) = Script.invite_first writer ~installation ~station:ctx.station
-            ~current:desk.actions.current_settings draft ~at in
-        () in
-    (* A bulletin can have the editor's attention while this is the
-       first answer to an outstanding call for the presenter. *)
-    let* pending = Script.in_line db ~channel ~programme:programme.id () in
-    let* () = match List.find_opt Script.is_presenters pending with
-      | Some front when String.equal front.script.sc_id id -> desk.actions.retire writer front pending
-      | None | Some _ -> Ok () in
-    let* saved = Script.find db id in
-    Option.to_result saved ~none:"The submitted script disappeared"
+    let* question = desk.question draft in
+    let* (_ : Verdict.asked) = Verdict.ask writer draft question ~at in
+    filed writer desk draft
+
+let again writer desk kept ~at ~mark_effect =
+  mark_effect ();
+  let* question = desk.question kept in
+  let* (_ : Verdict.asked) = Verdict.ask_again writer kept question ~at in
+  filed writer desk kept
 
 let check_follow desk (about : Copy.presenter) =
   match about.continues with
   | None -> Ok ()
   | Some reply -> desk.follow about ~reply
 
-let submit writer (ctx : Clock.context) ~desk ~installation ~author ~scripted ~planned ~mark_effect ~fits
+let submit writer (ctx : Clock.context) ~desk ~author ~scripted ~planned ~mark_effect ~fits
     (about : Copy.presenter) ~reflection ~words =
   let copy = Copy.Presents { about; words; reflection } in
   let db = Database.reading writer and channel = ctx.place.channel.id in
@@ -111,6 +118,10 @@ let submit writer (ctx : Clock.context) ~desk ~installation ~author ~scripted ~p
         ~channel ~author ~programme:programme.id ~except:None copy) in
     let page = Pages.after_change db ~fits ~refusal:desk.actions.inputs.refusal in
     match prior with
+    (* Nobody judged these words, and their author stands by them. *)
+    | Pending kept when Laws.unjudged kept.script ->
+      let* kept = Command.failed (again writer desk kept ~at:ctx.at ~mark_effect) in
+      Result.map (fun result -> Filed result) (page kept)
     | Pending kept -> Result.map (fun result -> Repeated result) (page kept)
     | Source_conflict ->
       Command.refused "pending_script" "These words have different source details on file. Revise after feedback."
@@ -121,7 +132,7 @@ let submit writer (ctx : Clock.context) ~desk ~installation ~author ~scripted ~p
       let* () = check_note db ctx ~current:desk.actions.current_settings ~author reflection in
       let* () = music db ctx desk ~scripted ~planned about in
       let* () = request db desk ~channel about in
-      let* kept = Command.failed (first writer ~installation ~author ctx desk programme copy ~mark_effect) in
+      let* kept = Command.failed (first writer ~author ctx desk programme copy ~mark_effect) in
       Result.map (fun result -> Filed result) (page kept)
 
 let credit db desk (about : Copy.presenter) =
@@ -134,7 +145,7 @@ let credit db desk (about : Copy.presenter) =
       let* offer = Command.failed (desk.origin { song with offer = None }) in
       Ok { about with song = Some { song with offer } }
 
-let present writer (ctx : Clock.context) ~desk ~installation ~author ~delivery ~consent ~mark_effect ~fits
+let present writer (ctx : Clock.context) ~desk ~author ~delivery ~consent ~mark_effect ~fits
     ~words ~reflection (about : Copy.presenter) =
   let db = Database.reading writer and station = ctx.station in
   let scripted = delivery = Config.Scripted in
@@ -170,5 +181,5 @@ let present writer (ctx : Clock.context) ~desk ~installation ~author ~delivery ~
       let+ () = check_follow desk about in
       No_review
     | Needs_script -> Command.refused "review_required" "An offered recording needs independent review"
-    | Editor -> submit writer ctx ~desk ~installation ~author ~scripted ~planned ~mark_effect ~fits
+    | Editor -> submit writer ctx ~desk ~author ~scripted ~planned ~mark_effect ~fits
         about ~reflection ~words

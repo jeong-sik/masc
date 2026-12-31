@@ -5,6 +5,7 @@ module Script = Radio_store_script
 module Signal = Radio_store_signal
 module Story = Radio_store_story
 module Track = Radio_station.Track
+module Verdict = Radio_store_script_verdict
 
 open Result.Syntax
 
@@ -41,10 +42,28 @@ let about db (kept : Script.kept) =
         Option.map (fun (s : Story.kept) -> s.id) item in
     [ "newsroom_item_id", optional text source ]
 
+(* Where the last question about these words stands, for the one who wrote
+   them. A source that the station could not fetch keeps them from approval. *)
+let judgment db (kept : Script.kept) =
+  let+ rounds = Verdict.of_script db kept.script.sc_id ~revision:kept.script.sc_revision in
+  match rounds with
+  | [] -> []
+  | last :: _ ->
+    let status, reason = match last.outcome with
+      | None -> "waiting", []
+      | Some (Verdict.Ruled _, _) -> "judged", []
+      | Some ((Verdict.Unjudged _ as ended), _) -> "not_judged", [ "reason", text (Verdict.outcome_to_string ended) ]
+      | Some (Verdict.Dropped, _) -> "dropped", [] in
+    let missing = List.filter_map (fun (source : Verdict.source) ->
+        Option.map (fun why -> `Assoc [ "url", text source.url; "reason", text why ]) source.not_fetched) last.sources in
+    [ "judgment", `Assoc ([ "status", text status; "round", `Int last.round; "asked_at", `Float last.asked_at;
+                            "sources_not_fetched", `List missing ] @ reason) ]
+
 let summary db ~refusal (kept : Script.kept) =
   let s = kept.script in
   let* message = Script.last_message db s.sc_id in
   let* next = Script.for_the_editor db kept in
+  let* judgment = judgment db kept in
   let+ more = about db kept in
   let recording =
     if Laws.to_record s then
@@ -55,7 +74,7 @@ let summary db ~refusal (kept : Script.kept) =
     "revision", `Int s.sc_revision; "state", text (Script.state_to_string s.sc_state);
     "cancellation_reason", optional text kept.reason; "delivery", optional delivery message;
     "track_id", optional track (Copy.song kept.version.copy); "next_for_review", `Bool next ] @
-  sound "voice" kept.voice @ sound "track" kept.song @ more @ recording
+  sound "voice" kept.voice @ sound "track" kept.song @ more @ judgment @ recording
 
 (* Review event ids prove access to a revision. They are never returned
    as part of a version, even to its author. A shared answer must be

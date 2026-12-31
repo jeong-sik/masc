@@ -15,6 +15,8 @@ type source = {
           the station itself fetched. *)
 }
 
+type question = { text : string; sources : source list }
+
 (** Why nobody has judged the words. *)
 type cause =
   | Fault of Laws.fault  (** There is an answer, but it does not say enough. *)
@@ -54,15 +56,20 @@ val of_script : Radio_store_database.t -> string -> revision:int -> (asked list,
 val open_ : Radio_store_database.t -> (asked list, string) result
 (** The questions without an answer, in the order in which they were asked. *)
 
+val on_its_way : Radio_store_database.t -> Radio_store_script.kept -> (bool, string) result
+(** The question about its last revision has no answer yet, or approved the
+    words. Nobody has to be reached for it. *)
+
 val ask :
-  Radio_store_database.writing -> Radio_store_script.kept -> text:string -> sources:source list -> at:float ->
+  Radio_store_database.writing -> Radio_store_script.kept -> question -> at:float ->
   (asked, string) result
 (** Asks about the last revision of a presenter's script that nobody has judged.
     A question that is still open stays as it is, with the words it had. A new
-    one has to account for the source that the script cites. *)
+    one has to account for the source that the script cites. What its author
+    was told before is called back. *)
 
 val ask_again :
-  Radio_store_database.writing -> Radio_store_script.kept -> text:string -> sources:source list -> at:float ->
+  Radio_store_database.writing -> Radio_store_script.kept -> question -> at:float ->
   (asked, string) result
 (** The same words in a new round. Only when the last round ended without a
     judgment. *)
@@ -70,7 +77,8 @@ val ask_again :
 val settle :
   Radio_store_database.writing -> request_id:string -> Yojson.Safe.t -> at:float ->
   ((asked * Radio_store_script.kept) option, string) result
-(** Takes a final result as the host delivers it, and moves the script. [None]
+(** Takes a final result as the host delivers it, and moves the script. Its
+    author is told unless the script was approved. [None]
     for a question that this station never asked. A result that is delivered
     again, or that comes after the script went on, changes nothing. A result
     that the host cannot have written is an [Error], and the question stays

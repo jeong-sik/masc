@@ -1,5 +1,6 @@
 (* Check the receipt returned by the submission entry point against
-   the committed draft, editor invitation and presenter's waiting call. *)
+   the committed draft, its question to the patch and the presenter's waiting
+   call. *)
 open Radio_desk_fixture
 
 module Author = Radio_author_cases
@@ -10,6 +11,7 @@ module Json = Yojson.Safe.Util
 module Programme = Radio_store.Script_programme
 module Script = Radio_store.Script
 module Submission = Radio_store.Script_submission
+module Verdict = Radio_store.Script_verdict
 
 let author = "sangsu"
 let config = Radio_aircheck_cases.schedule author
@@ -41,10 +43,11 @@ let submit ?(station = config) ?(by = author) ?(outputs = []) ?(fits = Fun.const
       actions = { current_settings = true;
                   inputs = { current; usable = current; refusal = Fun.const None }; retire };
       outputs; limits = false; origin;
+      question = (fun kept -> Ok (Radio_verdict_cases.question kept));
       follow = (fun _ ~reply:_ -> Alcotest.fail "not a panel continuation");
       music = (fun _ ~reserve:_ ~planned:_ -> Ok ());
     } in
-    Submission.present writer ctx ~desk ~installation:Draft.installation ~author:by
+    Submission.present writer ctx ~desk ~author:by
       ~delivery:Radio_station.Config.Scripted ~consent ~mark_effect:(fun () -> incr effects)
       ~fits ~words ~reflection about in
   let result = Command.in_one_piece db ~now:(fun () -> at) invoke in
@@ -54,6 +57,13 @@ let submit ?(station = config) ?(by = author) ?(outputs = []) ?(fits = Fun.const
   Alcotest.(check int) "write only on a new submission" count !effects;
   Alcotest.(check int) "retire the call only on that write" count !retired;
   result
+
+let settle db result ~at =
+  match ok (Verdict.open_ db) with
+  | [ asked ] ->
+    let settled = write db (fun writer -> Verdict.settle writer ~request_id:asked.request_id result ~at) in
+    Alcotest.(check bool) "the station asked this" true (Option.is_some settled)
+  | others -> Alcotest.failf "expected one open question, got %d" (List.length others)
 
 let submitted result =
   match accepted result with
@@ -66,36 +76,37 @@ let repeated expected result =
   | Filed _ | No_review -> Alcotest.fail "this submission already has a receipt"
 
 let scripts db = Radio_release_cases.ids db "SELECT script_id FROM radio_scripts"
-let invitations db =
-  Radio_release_cases.ids db "SELECT id FROM signals WHERE kind = 'radio_script_review'"
+let questions db = Radio_release_cases.ids db "SELECT request_id FROM radio_script_verdicts ORDER BY rowid"
+let open_ db = List.map (fun (asked : Verdict.asked) -> asked.request_id) (ok (Verdict.open_ db))
+let no_editor db =
+  Alcotest.(check (list string)) "nobody is invited to review it" []
+    (Radio_release_cases.ids db "SELECT id FROM signals WHERE kind = 'radio_script_review'")
 
 let first db =
   let waiting = Author.waiting_presenter db in
   let too_large page =
     let id = entry page in
-    let notice = Draft.latest_for db id in
-    let found = ok (Script.for_delivery db ~installation:Draft.installation notice) in
-    let draft = require "the staged invitation is not deliverable" found in
-    Alcotest.(check string) "invitation belongs to this draft" id draft.script.sc_id;
+    let asked = ok (Verdict.of_script db id ~revision:1) in
+    Alcotest.(check (list string)) "the staged question is about this draft" (open_ db)
+      (List.map (fun (one : Verdict.asked) -> one.request_id) asked);
     Alcotest.(check bool) "the call is withdrawn inside the transaction" false (waiting ());
     false in
   Radio_author_cases.failed "The script summary exceeds the reply limit" (submit ~fits:too_large db);
   Alcotest.(check (list string)) "no orphan draft" [] (scripts db);
-  Alcotest.(check (list string)) "no invitation after rollback" [] (invitations db);
+  Alcotest.(check (list string)) "no question after rollback" [] (questions db);
   Alcotest.(check bool) "call still waiting" true (waiting ());
   let id = submitted (submit db) in
-  let notice = Draft.latest_for db id in
-  Draft.check_delivery db "editor receives revision one" notice (Some (id, 1));
+  no_editor db;
   Alcotest.(check bool) "the committed draft retires the call" false (waiting ());
-  id, notice.id
+  id, questions db
 
-let reconnect (id, message) db =
+let reconnect (id, asked) db =
   refused "invalid_input" (submit ~consent:false db);
   refused "refused" (submit ~by:"editor" db);
   refused "not_authorized" (submit ~outputs:["script_review"] db);
   repeated id (submit db);
   Alcotest.(check (list string)) "one draft after reconnect" [id] (scripts db);
-  Alcotest.(check (list string)) "one editor invitation" [message] (invitations db);
+  Alcotest.(check (list string)) "one question" asked (open_ db);
   let saved = require "missing draft" (ok (Script.find db id)) in
   let different = { config with language = if config.language = "en" then "ko" else "en" } in
   let other = submitted (submit ~station:different db) in
@@ -126,18 +137,45 @@ let recredited db =
   Alcotest.(check bool) "neither the credit nor the private observation was overwritten" true
     (next.version.copy = original.version.copy);
   Alcotest.(check (list string)) "no duplicate recording" [id] (scripts db);
-  Alcotest.(check int) "no duplicate review" 1 (List.length (invitations db))
+  Alcotest.(check int) "no duplicate question" 1 (List.length (questions db))
 
 let returned db =
   let id = submitted (submit ~about:(introduction db) db) in
-  let notice = Draft.latest_for db id in
-  Alcotest.(check bool) "the sender claims the review" true
-    (write db (fun writer -> Signals.claim writer notice));
-  Alcotest.(check bool) "the editor receives the invitation" true
-    (write db (fun writer -> Signals.delivered writer notice.id ~receipt:(Draft.event notice) ~at:122.));
-  let change = Script.Wants_changes { other_song = false; feedback = "Revise the link"; suggestion = None } in
-  let _ = write db (fun writer ->
-    Script.decide writer id ~revision:1 change ~by:"editor" ~event:(Draft.event notice) ~at:130.) in
+  settle db (Radio_verdict_cases.answer "revise" ~note:"Revise the link") ~at:130.;
   refused "pending_script" (submit ~at:135. db);
   Alcotest.(check (list string)) "removing a song requires a revision" [id] (scripts db);
-  Alcotest.(check (list string)) "the editor kept the original invitation" [notice.id] (invitations db)
+  Alcotest.(check int) "nothing more was asked" 1 (List.length (questions db))
+
+(* The author hears of each time that nobody could judge the words, and the
+   same words are a new question instead of an old receipt. *)
+let unjudged db about =
+  let submit ?at () = submit ?at ~about db in
+  let nobody at = settle db (`Assoc [ "status", `String "outcome_unknown" ]) ~at in
+  let id = submitted (submit ()) in
+  nobody 125.;
+  let told = Draft.latest_for db id in
+  Draft.check_delivery db "the author hears of it" told (Some (id, 1));
+  let summary = ok (Radio_store.Script_pages.summary db ~refusal:(Fun.const None)
+    (require "missing script" (ok (Script.find db id)))) in
+  Alcotest.(check string) "with the reason" "outcome_unknown"
+    Json.(member "judgment" summary |> member "reason" |> to_string);
+  Alcotest.(check string) "the same script" id (submitted (submit ~at:130. ()));
+  Alcotest.(check (list string)) "and no other" [id] (scripts db);
+  Draft.check_delivery db "that news is old now" told None;
+  Alcotest.(check int) "asked twice" 2 (List.length (questions db));
+  Alcotest.(check int) "one answer is awaited" 1 (List.length (open_ db));
+  nobody 135.;
+  let again = Draft.latest_for db id in
+  Alcotest.(check bool) "another letter" false (String.equal told.id again.id);
+  Draft.check_delivery db "the author hears of it again" again (Some (id, 1))
+
+let unjudged_words db = unjudged db blank
+
+(* The draft holds the song and the listener's request until its author gives
+   it up, so the same words cannot become a second draft. *)
+let unjudged_song db =
+  let request = Radio_assignment_cases.new_request db ~channel:"main" ~listener:"listener"
+    ~query:"A quiet song" ~at:99. in
+  let about = introduction db in
+  let song = Option.map (fun (song : Copy.song) -> { song with station_music = None }) about.song in
+  unjudged db { about with song; request = Some request }

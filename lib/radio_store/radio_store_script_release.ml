@@ -41,7 +41,8 @@ let material (desk : Review.desk) (kept : Script.kept) =
           let+ offer = desk.origin kept song in
           Some { song with offer }, Review.independent ~editor offer in
       let writer = Option.map (fun (s : Copy.story) -> s.author) (Copy.story copy) in
-      let invited = Option.is_some kept.version.event in
+      (* A patch judges a presenter's script without an invitation. *)
+      let invited = Script.is_presenters kept || Option.is_some kept.version.event in
       let readable = Laws.read_copy invited current kept.script editor writer passage in
       let required = Review.needs_note ~prepared:desk.prepared copy in
       let note = Laws.explained required false (Option.is_some review.feedback) in

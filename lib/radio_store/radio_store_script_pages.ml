@@ -111,7 +111,7 @@ let stale () = Command.refused "stale_script" "The delivery does not identify a 
 let eligible db inputs kind ~actor (kept : Script.kept) =
   let s = kept.script in
   let* first = match s.sc_state with
-    | In_review | Sent_back -> Command.failed (Script.at_the_head db kept)
+    | In_review | Sent_back -> Command.failed (Script.may_be_opened db kept)
     | Queued | Cancelled -> Ok false in
   let* current = Command.failed (inputs.usable kept) in
   if Laws.open_notice kind actor current first s then Ok () else stale ()

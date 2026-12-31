@@ -203,7 +203,7 @@ let confirm old fresh =
     Command.refused "queue_changed" "The introduction or the conversation changed"
   else Ok ()
 
-let receive writer ctx ~checks ~actor ~desk ~installation ~mark_effect ~fits ~recorded request =
+let receive writer ctx ~checks ~actor ~desk ~mark_effect ~fits ~recorded request =
   let db = Database.reading writer in
   let* plan = prepare db ctx ~checks ~actor request in
   let* () = match recorded with Some first -> confirm first plan | None -> Ok () in
@@ -230,7 +230,7 @@ let receive writer ctx ~checks ~actor ~desk ~installation ~mark_effect ~fits ~re
         invalid "Only a presenter can submit a script to the editor"
       else immediate ()
     | Some line, Some author ->
-      let* result = Submission.present writer ctx ~desk ~installation ~author ~delivery:line.delivery
+      let* result = Submission.present writer ctx ~desk ~author ~delivery:line.delivery
           ~consent:line.consent ~mark_effect ~fits ~words:line.words ~reflection:line.reflection line.about in
       match result with
       | No_review -> immediate ()

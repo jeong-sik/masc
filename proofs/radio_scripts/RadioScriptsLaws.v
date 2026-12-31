@@ -1204,7 +1204,7 @@ Inductive receipt :=
 
 Definition earlier_submission (revising story marked same plain pick : bool)
                              (s : script) : receipt :=
-  if outstanding s && (story || (marked && negb revising)) then
+  if outstanding s && (story || ((marked || unjudged s) && negb revising)) then
     if same then Existing_copy
     else if story && negb revising && plain && pick then
       match sc_state s, sc_decision s with
@@ -1243,8 +1243,25 @@ Theorem only_outstanding_copy_has_a_receipt : forall r t m s p k d,
 Proof. intros. unfold earlier_submission. now rewrite H. Qed.
 
 Theorem ordinary_song_keeps_its_reservation_check : forall same plain pick d,
+    unjudged d = false ->
     earlier_submission false false false same plain pick d = Separate.
-Proof. intros. unfold earlier_submission. destruct (outstanding d); reflexivity. Qed.
+Proof.
+  intros same plain pick d H. unfold earlier_submission. rewrite H.
+  destruct (outstanding d); reflexivity.
+Qed.
+
+(** Also with a song or for a listener: the draft holds on to both, so a second
+    one would find them taken. *)
+Theorem words_nobody_judged_are_the_same_draft : forall story marked plain pick d,
+    unjudged d = true ->
+    earlier_submission false story marked true plain pick d = Existing_copy.
+Proof.
+  intros story marked plain pick d H. unfold earlier_submission.
+  assert (outstanding d = true) as O.
+  { unfold unjudged in H. unfold outstanding.
+    destruct (sc_state d); try discriminate H; reflexivity. }
+  rewrite O, H. destruct story, marked; reflexivity.
+Qed.
 
 Theorem a_story_retry_keeps_the_original : forall r m p k d,
     outstanding d = true -> earlier_submission r true m true p k d = Existing_copy.

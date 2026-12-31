@@ -12,6 +12,7 @@ open Result.Syntax
 let output = "script_verdict"
 
 type source = { url : string; not_fetched : string option }
+type question = { text : string; sources : source list }
 
 type cause =
   | Fault of Laws.fault
@@ -126,6 +127,12 @@ let of_script db id ~revision =
 
 let open_ db = found db "settled_at IS NULL ORDER BY rowid" []
 
+let on_its_way db (kept : Script.kept) =
+  let+ rounds = of_script db kept.script.sc_id ~revision:kept.script.sc_revision in
+  match rounds with
+  | { outcome = None | Some (Ruled Laws.Approve, _); _ } :: _ -> true
+  | { outcome = Some ((Ruled (Laws.Revise | Laws.Reselect) | Unjudged _ | Dropped), _); _ } :: _ | [] -> false
+
 (* -- The question. -- *)
 
 let request ~request_id text =
@@ -142,7 +149,7 @@ let accounts_for copy sources =
   | None -> true
   | Some cited -> List.exists (fun source -> String.equal source.url cited) sources
 
-let add db (kept : Script.kept) ~round ~text ~sources ~at =
+let add db (kept : Script.kept) ~round ({ text; sources } : question) ~at =
   let script = kept.script.sc_id and revision = kept.script.sc_revision in
   let request_id = Printf.sprintf "%s-%d-%d" script revision round in
   let request = request ~request_id text in
@@ -151,6 +158,7 @@ let add db (kept : Script.kept) ~round ~text ~sources ~at =
     else Error "The question says nothing of the source that the script cites" in
   let* words = written request in
   let* listed = written (sources_json sources) in
+  let* () = Script.recall_notices db kept ~at in
   let+ () =
     changed "The question to the patch was not kept"
       (Database.change db
@@ -162,19 +170,19 @@ let add db (kept : Script.kept) ~round ~text ~sources ~at =
 
 (* The answer of a guest may be taken back, and its words with it. This table
    does not forget them yet. *)
-let ask db (kept : Script.kept) ~text ~sources ~at =
+let ask db (kept : Script.kept) question ~at =
   if not (Script.is_presenters kept) then Error "Only a presenter's script is judged through the patch"
   else if not (Laws.awaits_ruling kept.script) then Error "Nobody has to judge this script now"
   else
     let* rounds = of_script (Database.reading db) kept.script.sc_id ~revision:kept.script.sc_revision in
     match rounds with
     | ({ outcome = None; _ } as asked) :: _ -> Ok asked
-    | last :: _ -> add db kept ~round:(last.round + 1) ~text ~sources ~at
-    | [] -> add db kept ~round:1 ~text ~sources ~at
+    | last :: _ -> add db kept ~round:(last.round + 1) question ~at
+    | [] -> add db kept ~round:1 question ~at
 
-let ask_again db kept ~text ~sources ~at =
+let ask_again db kept question ~at =
   let* kept = Script.asked_again db kept in
-  ask db kept ~text ~sources ~at
+  ask db kept question ~at
 
 (* -- The answer. -- *)
 
@@ -264,9 +272,13 @@ let settle db ~request_id result ~at =
       match judged with
       | Ok (decision, note) ->
         let* asked = close db asked (Ruled decision) result ~at in
-        let+ kept = Script.ruled db kept (verdict decision note) ~by:output ~at in
+        let* kept = Script.ruled db kept (verdict decision note) ~by:output ~at in
+        let+ () = match decision with
+          | Laws.Approve -> Ok ()
+          | Laws.Revise | Laws.Reselect -> Script.tell_the_author db kept ~queued:false ~at in
         Some (asked, kept)
       | Error cause ->
         let* asked = close db asked (Unjudged cause) result ~at in
-        let+ kept = Script.unanswered db kept in
+        let* kept = Script.unanswered db kept in
+        let+ () = Script.tell_the_author db kept ~queued:false ~at in
         Some (asked, kept)

@@ -15,7 +15,11 @@ let script db ?(id = "first") ?(copy = {|{"text":"Back to the studio"}|}) () =
     Script.add w ~id ~channel:"main" ~author:"rin" ~programme:"show" ~context:[] (ok (Copy.of_string copy)) ~at:100.)
 
 let ask db ?(text = "Judge this") ?(sources = []) kept =
-  write db (fun w -> Verdict.ask w kept ~text ~sources ~at:101.)
+  write db (fun w -> Verdict.ask w kept { text; sources } ~at:101.)
+
+(* A question that holds the text of whatever the script cites. *)
+let question (kept : Script.kept) =
+  { Verdict.text = "Judge this"; sources = List.map held (Option.to_list (Copy.source kept.version.copy)) }
 
 let answer ?(note = "It says something new") ?(sources = []) ?excerpt verdict =
   let excerpt = match excerpt with None -> [] | Some id -> [ "excerpt", `String id ] in
@@ -58,7 +62,7 @@ let rewrite db =
   stands "back with its author" "changes_requested" (state kept);
   Alcotest.(check (list string)) "it keeps its place in the line" [ "first" ] (line db);
   Alcotest.(check bool) "judged words are not asked about again" true
-    (Result.is_error (Database.transaction db (fun w -> Verdict.ask_again w kept ~text:"Judge" ~sources:[] ~at:103.)));
+    (Result.is_error (Database.transaction db (fun w -> Verdict.ask_again w kept { text = "Judge"; sources = [] } ~at:103.)));
   let kept = write db (fun w ->
     Script.revise w "first" ~revision:1 (ok (Copy.of_string {|{"text":"Back to the studio in Seoul"}|})) ~at:104.) in
   let second = ask db kept in
@@ -81,7 +85,7 @@ let unjudged db =
   Alcotest.(check (list string)) "the next one is first" [ "second" ] (line db);
   Alcotest.(check bool) "the editor's turn moved on" true (ok (Script.at_the_head db (find db "second")));
   let again = write db (fun w ->
-    Verdict.ask_again w kept ~text:"Judge this" ~sources:[ held source ] ~at:103.) in
+    Verdict.ask_again w kept { text = "Judge this"; sources = [ held source ] } ~at:103.) in
   Alcotest.(check (pair int int)) "the same words, second round" (1, 2) (again.revision, again.round);
   Alcotest.(check bool) "another request" false (String.equal first.request_id again.request_id);
   let _, kept = settle db first (answer "approve" ~sources:[ source ]) in
@@ -123,7 +127,7 @@ let sourced db =
   let kept = script db ~copy:cited () in
   let without sources =
     Alcotest.(check bool) "not asked without the source" true
-      (Result.is_error (Database.transaction db (fun w -> Verdict.ask w kept ~text:"Judge" ~sources ~at:101.))) in
+      (Result.is_error (Database.transaction db (fun w -> Verdict.ask w kept { text = "Judge"; sources } ~at:101.))) in
   without [];
   without [ held other ];
   open_ "nothing was asked" [] (open_ids db);
@@ -135,7 +139,7 @@ let sourced db =
   let asked, kept = settle db first (answer "approve" ~sources:[ source ]) in
   ended "nobody can confirm what was not sent" (Some "source_not_held") (ending asked);
   let second = write db (fun w ->
-    Verdict.ask_again w kept ~text:"Judge this" ~sources:[ held source ] ~at:103.) in
+    Verdict.ask_again w kept { text = "Judge this"; sources = [ held source ] } ~at:103.) in
   let _, kept = settle db second (answer "approve" ~sources:[ source ]) in
   Alcotest.(check bool) "sent and confirmed" true (Laws.to_record kept.script)
 

@@ -65,7 +65,7 @@ val confirm : plan -> plan -> (unit, Radio_store_command.trouble) result
 
 val receive :
   Radio_store_database.writing -> Radio_store_clock.context -> checks:checks -> actor:string option ->
-  desk:(plan -> Radio_store_script_submission.desk) -> installation:string -> mark_effect:(unit -> unit) ->
+  desk:(plan -> Radio_store_script_submission.desk) -> mark_effect:(unit -> unit) ->
   fits:(Yojson.Safe.t -> bool) -> recorded:plan option -> request ->
   (intake, Radio_store_command.trouble) result
 (** Build [desk] for this exact speaker and requested delivery.

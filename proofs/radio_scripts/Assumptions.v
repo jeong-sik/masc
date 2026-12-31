@@ -60,6 +60,7 @@ Print Assumptions explicit_answers_agree.
 Print Assumptions retry_does_not_bind_an_unbound_draft.
 Print Assumptions only_outstanding_copy_has_a_receipt.
 Print Assumptions ordinary_song_keeps_its_reservation_check.
+Print Assumptions words_nobody_judged_are_the_same_draft.
 Print Assumptions a_story_retry_keeps_the_original.
 Print Assumptions an_introduction_needs_its_own_revision.
 Print Assumptions offers_need_independent_review.

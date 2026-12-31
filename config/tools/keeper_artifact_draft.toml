@@ -23,12 +23,13 @@ large desktop screen, one screen after another: down the page, and through slide
 lists the numbers of the screens in the pictures, in the same order, and screens
 is how many the page has: ask for the next ones with first_screen.
 wider_than_screen_px above 0 means that the page reaches past the right edge.
-formulas comes with a page whose table cells carry data-masc-formula. kept is
+formulas comes with a page that carries data-masc-formula. kept is
 how many formulas its Excel file holds. problems names the cells that keep a
 fixed number instead, why, and in gives what the formula comes to; it lists the
 first of problem_count. A number in a total row that has no formula under cells
 that have one is named too: leave it when it is meant to stay. unread counts the
-formulas that stand outside the td or th of a table and are not used.
+formulas that are not used because they stand outside the td or th of a table,
+or in a table inside a cell.
 Scripts do not run, and a stored picture that you may not open shows as broken
 although its reader may see it. look reads the stored revision, so publish the
 page first; what the pictures show can go into the next revision.

@@ -48,9 +48,11 @@
   --line-3: oklch(0.520 0.014 245);
   --fg-1: oklch(0.945 0.008 240);
   --fg-2: oklch(0.815 0.010 240);
-  --fg-3: oklch(0.700 0.010 240);
+  --fg-3: oklch(0.730 0.010 240);
   --fg-4: oklch(0.540 0.009 240);
-  --err-fg: oklch(0.745 0.160 24);
+  --brass-2: oklch(0.750 0.122 72);
+  --err-fg: oklch(0.755 0.155 24);
+  --idle-fg: oklch(0.740 0.008 72);
 }
 
 :root[data-theme-preset="paper-sepia"]:where(:not([data-contrast="high"])),
@@ -66,7 +68,8 @@
   --line-3: oklch(0.620 0.026 74);
   --fg-1: oklch(0.220 0.024 62);
   --fg-2: oklch(0.345 0.022 64);
-  --fg-3: oklch(0.435 0.018 66);
+  --fg-3: oklch(0.425 0.018 66);
+  --theme-accent: oklch(0.420 0.118 74);
   --fg-4: oklch(0.530 0.016 68);
   --cta-bg: oklch(0.240 0.026 60);
   --cta-fg: oklch(0.960 0.018 82);
@@ -76,6 +79,8 @@
   --ok-fg: oklch(0.365 0.130 152);
   --warn-fg: oklch(0.390 0.140 86);
   --err-fg: oklch(0.415 0.175 24);
+  --info-fg: oklch(0.395 0.130 238);
+  --idle-fg: oklch(0.400 0.008 72);
   --k-1: oklch(0.405 0.115 0);
   --k-2: oklch(0.405 0.115 30);
   --k-3: oklch(0.405 0.115 60);
@@ -101,15 +106,15 @@
 
 :root[data-accent="steel"],
 [data-sample-accent="steel"] {
-  --brass-1: oklch(0.740 0.125 242);
-  --brass-2: oklch(0.725 0.120 242);
+  --brass-1: oklch(0.765 0.115 242);
+  --brass-2: oklch(0.762 0.110 242);
   --brass-3: oklch(0.535 0.105 242);
   --focus: oklch(0.750 0.130 242);
 }
 
 :root[data-theme="light"][data-accent="steel"],
 [data-sample-scheme="light"][data-sample-accent="steel"] {
-  --brass-1: oklch(0.430 0.135 242);
+  --brass-1: oklch(0.405 0.125 242);
   --brass-2: oklch(0.405 0.125 242);
   --brass-3: oklch(0.355 0.110 242);
   --focus: oklch(0.460 0.145 242);
@@ -118,14 +123,14 @@
 :root[data-accent="jade"],
 [data-sample-accent="jade"] {
   --brass-1: oklch(0.750 0.135 155);
-  --brass-2: oklch(0.725 0.125 155);
+  --brass-2: oklch(0.745 0.125 155);
   --brass-3: oklch(0.545 0.110 155);
   --focus: oklch(0.750 0.135 155);
 }
 
 :root[data-theme="light"][data-accent="jade"],
 [data-sample-scheme="light"][data-sample-accent="jade"] {
-  --brass-1: oklch(0.420 0.130 155);
+  --brass-1: oklch(0.395 0.115 155);
   --brass-2: oklch(0.385 0.120 155);
   --brass-3: oklch(0.340 0.105 155);
   --focus: oklch(0.430 0.135 155);
@@ -133,15 +138,15 @@
 
 :root[data-accent="rose"],
 [data-sample-accent="rose"] {
-  --brass-1: oklch(0.750 0.145 14);
-  --brass-2: oklch(0.740 0.135 14);
+  --brass-1: oklch(0.778 0.130 14);
+  --brass-2: oklch(0.774 0.122 14);
   --brass-3: oklch(0.535 0.115 14);
   --focus: oklch(0.745 0.145 14);
 }
 
 :root[data-theme="light"][data-accent="rose"],
 [data-sample-scheme="light"][data-sample-accent="rose"] {
-  --brass-1: oklch(0.455 0.155 14);
+  --brass-1: oklch(0.425 0.150 14);
   --brass-2: oklch(0.425 0.145 14);
   --brass-3: oklch(0.370 0.125 14);
   --focus: oklch(0.470 0.160 14);
@@ -149,15 +154,15 @@
 
 :root[data-accent="iris"],
 [data-sample-accent="iris"] {
-  --brass-1: oklch(0.735 0.140 292);
-  --brass-2: oklch(0.735 0.130 292);
+  --brass-1: oklch(0.774 0.122 292);
+  --brass-2: oklch(0.772 0.114 292);
   --brass-3: oklch(0.535 0.115 292);
   --focus: oklch(0.745 0.145 292);
 }
 
 :root[data-theme="light"][data-accent="iris"],
 [data-sample-scheme="light"][data-sample-accent="iris"] {
-  --brass-1: oklch(0.460 0.150 292);
+  --brass-1: oklch(0.430 0.150 292);
   --brass-2: oklch(0.415 0.140 292);
   --brass-3: oklch(0.365 0.120 292);
   --focus: oklch(0.465 0.155 292);

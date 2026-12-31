@@ -245,6 +245,37 @@ it('keeps the key on a filled button at >= 4.5:1 AA in every theme', () => {
   }
 })
 
+it('keeps the words of a status chip at >= 4.5:1 AA on every panel of every theme', () => {
+  const lookups: ReadonlyArray<readonly [string, (name: string) => string]> = [
+    ['dark', makeThemeLookup('dark')],
+    ['light', makeThemeLookup('light')],
+    ['high-contrast-dark', makeThemeLookup('high-contrast-dark')],
+    ['high-contrast-light', makeThemeLookup('high-contrast-light')],
+    ['paper-sepia', makeThemeLookup('light', parseUserPrefsPreset('paper-sepia'))],
+    ['ash', makeThemeLookup('dark', parseUserPrefsPreset('ash'))],
+    ['midnight', makeThemeLookup('dark', parseUserPrefsPreset('midnight'))],
+    ...PICTURE_THEMES.map((look) => [look, makeThemeLookup(THEMES[look].scheme, parseLookTheme(look))] as const),
+  ]
+  for (const [label, lookup] of lookups) {
+    for (const panel of ['bg-0', 'bg-1', 'bg-2', 'bg-3']) {
+      const bg = resolveColorOverBg(lookup(panel), [0, 0, 0], lookup)
+      for (const [words, chip] of [
+        ['ok-fg', 'ok-soft'],
+        ['warn-fg', 'warn-soft'],
+        ['err-fg', 'err-soft'],
+        ['info-fg', 'info-soft'],
+        ['stalled-fg', 'stalled-soft'],
+        ['idle-fg', 'idle-soft'],
+        ['fg-3', 'idle-soft'],
+      ] as const) {
+        const ground = resolveColorOverBg(lookup(chip), bg, lookup)
+        const ink = resolveColorOverBg(lookup(words), ground, lookup)
+        expect(contrastRatio(ink, ground), `${label} ${words} over ${chip} on ${panel}`).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+  }
+})
+
 it('keeps all 16 dashboard looks at >= 4.5:1 AA for text, status, button states, and Keeper chips on bg-0..2', () => {
   const solidFg = /\.btn-primary\.ap-danger-solid\s*\{[^}]*\bcolor:\s*([^;]+);/.exec(shellCss)?.[1]?.trim()
   const solidRest = /\.btn-primary\.ap-danger-solid\s*\{[^}]*\bbackground:\s*([^;]+);/.exec(shellCss)?.[1]?.trim()
@@ -465,7 +496,7 @@ it('keeps brass-1 and brass-2 at >= 4.5:1 AA over brass-soft across the full 23 
         ...accentOverrides,
         ...lookAccentOverrides,
       })
-      for (const panel of ['bg-0', 'bg-1', 'bg-2'] as const) {
+      for (const panel of ['bg-0', 'bg-1', 'bg-2', 'bg-3'] as const) {
         const bg = resolveColorOverBg(lookup(panel), [0, 0, 0], lookup)
         const softBg = resolveColorOverBg(lookup('brass-soft'), bg, lookup)
         for (const token of ['brass-1', 'brass-2'] as const) {

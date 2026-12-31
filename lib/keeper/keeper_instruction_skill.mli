@@ -37,13 +37,6 @@ val instruction_skills_of_catalog : Keeper_skill_catalog.t -> instruction_skill 
 (** Extract readable instruction entries with their frozen exact references and
     resource roots from [skill_catalog]. *)
 
-val instruction_skill_description
-  :  available_list:Skill_source_config.available_list
-  -> instruction_skill list
-  -> string
-(** [Deferred] renders a fixed reader with no catalog rows. [Names] and
-    [Names_and_descriptions] append the selected Skills in stable order. *)
-
 val available_list_missing : Tool_bridge.schema_error
 (** Skills are listed but the turn's Skill snapshot has no accepted [[skills]]
     table to say how to list them. *)
@@ -58,12 +51,11 @@ val listing
     [Deferred] needs the selected Skills to resolve exact reads. Skills
     without a list setting are [available_list_missing], never a default. *)
 
-val instruction_skill_schema_tool
-  :  available_list:Skill_source_config.available_list
-  -> instruction_skills:instruction_skill list
-  -> (Agent_core.Tool.t, Tool_bridge.schema_error) result
+val instruction_skill_schema_tool : unit -> (Agent_core.Tool.t, Tool_bridge.schema_error) result
 (** Handler-free [keeper_skill] schema tool with the exact same description and
-    input schema as {!make_instruction_skill_tool}. *)
+    input schema as {!make_instruction_skill_tool}. Neither names a Skill: the
+    list a Keeper sees is {!Keeper_skill_catalog_block}, so these bytes stay
+    the same when the catalog changes. *)
 
 val make_instruction_skill_tool
   :  config:Workspace.config

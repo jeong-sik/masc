@@ -18,6 +18,8 @@ let block_name : Prompt_block_id.t -> Say.t = function
       Say.make ~ko:"증명 기다리는 Goal" ~en:"Goals awaiting proof"
   | Prompt_block_id.Constitution_amendments ->
       Say.make ~ko:"세계 조항" ~en:"World articles"
+  | Prompt_block_id.Available_skills ->
+      Say.make ~ko:"보이는 스킬" ~en:"Available skills"
   | Prompt_block_id.Temporal_summary ->
       Say.make ~ko:"시간 요약" ~en:"Temporal summary"
   | Prompt_block_id.Memory_os_recall ->
@@ -96,6 +98,7 @@ let is_recalled_memory_block = function
   | Prompt_block_id.Completion_authority
   | Prompt_block_id.Goals_awaiting_proof
   | Prompt_block_id.Constitution_amendments
+  | Prompt_block_id.Available_skills
   | Prompt_block_id.Temporal_summary
   | Prompt_block_id.Librarian_working_context
   | Prompt_block_id.Operator_note

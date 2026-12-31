@@ -197,7 +197,7 @@ let test_partition_by_author_and_volatile_tail () =
   in
   let assembly =
     Masc.Keeper_run_prompt.assemble_request_context
-      ~checkpoint_owner:Runtime_execution.Masc_agent_core
+      ~skill_catalog:None ~checkpoint_owner:Runtime_execution.Masc_agent_core
       ~system
       ~post_tool_round:false
       ~previous_assembly:None

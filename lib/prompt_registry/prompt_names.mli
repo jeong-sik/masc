@@ -192,6 +192,22 @@ val keeper_constitution_amendments_removed : string
 val keeper_constitution_current : string
 (** Complete current norms when some articles are withheld. Variable: [articles]. *)
 
+val keeper_available_skills : string
+(** The Skills a Keeper sees and when to read one. Variables: [skills], one
+    line each, and [unread], the line below or nothing. *)
+
+val keeper_available_skills_unread : string
+(** The Skill sources a turn did not read whole. Variable: [sources]. *)
+
+val keeper_available_skills_none : string
+(** What a Keeper that sees no Skill is told. Variable: [unread]. *)
+
+val keeper_available_skills_settings_unread : string
+(** What a Keeper is told when the [[skills]] settings could not be read. *)
+
+val keeper_available_skills_search : string
+(** What a Keeper is told when Skills are found by search, not listed. *)
+
 val keeper_tags_system_open : string
 val keeper_tags_system_close : string
 val keeper_tags_instructions_open : string

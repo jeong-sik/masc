@@ -56,7 +56,7 @@ let test_direct_operation_source_reaches_official_start_and_resume () =
       | Layers.Board_activity | Layers.Own_recent_actions | Layers.Recent_work
       | Layers.Fleet_messages -> None)
       |> fun partition -> Layers.append_unattributed partition Direct_turn "TASK GATE LANE" in
-    let assembly = Keeper_run_prompt.assemble_request_context ~checkpoint_owner:Runtime_execution.Official_client
+    let assembly = Keeper_run_prompt.assemble_request_context ~skill_catalog:None ~checkpoint_owner:Runtime_execution.Official_client
         ~system:(system_of_text "BASE_INSTRUCTIONS") ~post_tool_round:false ~previous_assembly:None
         ~dynamic_context_partition:(if partition_known then Some partition else None) ~existing_extra_system_context:None
         ~blocks:[Prompt_block_id.Dynamic_context, Layers.text partition] in
@@ -99,7 +99,7 @@ let test_direct_operation_source_reaches_official_start_and_resume () =
        issued.observations);
   check bool "source is removed from the extra context carrier" false
     (contains (Option.value ~default:"" first.extra_system_context) peer_text);
-  let after_tool = Keeper_run_prompt.assemble_request_context ~checkpoint_owner:Runtime_execution.Official_client
+  let after_tool = Keeper_run_prompt.assemble_request_context ~skill_catalog:None ~checkpoint_owner:Runtime_execution.Official_client
       ~system:(system_of_text "BASE_INSTRUCTIONS") ~post_tool_round:true ~previous_assembly:(Some first)
       ~dynamic_context_partition:None ~existing_extra_system_context:None
       ~blocks:[Prompt_block_id.Dynamic_context, "TRANSIENT-WORLD"] in
@@ -188,7 +188,7 @@ let test_carrier_authority_is_current_turn_input_on_official_start_and_resume ()
       | Layers.Completion_authority -> authority
       | Layers.Fleet_messages -> Some "FLEET-WORLD"
       | _ -> None) in
-    Keeper_run_prompt.assemble_request_context ~checkpoint_owner:Runtime_execution.Official_client ~system:(system_of_text "BASE")
+    Keeper_run_prompt.assemble_request_context ~skill_catalog:None ~checkpoint_owner:Runtime_execution.Official_client ~system:(system_of_text "BASE")
       ~post_tool_round:false ~previous_assembly:None ~dynamic_context_partition:(Some partition)
       ~existing_extra_system_context:None
       ~blocks:[Prompt_block_id.Dynamic_context, Layers.text partition] in
@@ -310,7 +310,7 @@ let test_carrier_authority_block_is_valid_utf8 () =
     | Layers.Completion_authority ->
       Some ("Approved task-cut " ^ truncated_dash ^ "; verification vrf-cut")
     | _ -> None) in
-  let assembly = Keeper_run_prompt.assemble_request_context ~checkpoint_owner:Runtime_execution.Official_client ~system:(system_of_text "BASE")
+  let assembly = Keeper_run_prompt.assemble_request_context ~skill_catalog:None ~checkpoint_owner:Runtime_execution.Official_client ~system:(system_of_text "BASE")
       ~post_tool_round:false ~previous_assembly:None ~dynamic_context_partition:(Some partition)
       ~existing_extra_system_context:None
       ~blocks:[Prompt_block_id.Dynamic_context, Layers.text partition] in
@@ -331,7 +331,7 @@ let test_authority_leaves_the_carrier_when_the_sent_system_is_not_the_issued_one
     | Layers.Completion_authority -> Some authority_text
     | Layers.Fleet_messages -> Some "FLEET-WORLD"
     | _ -> None) in
-  let assembly = Keeper_run_prompt.assemble_request_context ~checkpoint_owner:Runtime_execution.Official_client ~system:(system_of_text "ISSUED BASE")
+  let assembly = Keeper_run_prompt.assemble_request_context ~skill_catalog:None ~checkpoint_owner:Runtime_execution.Official_client ~system:(system_of_text "ISSUED BASE")
       ~post_tool_round:false ~previous_assembly:None ~dynamic_context_partition:(Some partition)
       ~existing_extra_system_context:None
       ~blocks:[Prompt_block_id.Dynamic_context, Layers.text partition] in
@@ -391,7 +391,7 @@ let assemble_world_round ~system ~post_tool_round previous_assembly =
   let partition = Layers.assemble ~content_of:(function
     | Layers.Fleet_messages -> Some "FLEET-WORLD"
     | _ -> None) in
-  Keeper_run_prompt.assemble_request_context ~checkpoint_owner:Runtime_execution.Official_client ~system ~post_tool_round ~previous_assembly
+  Keeper_run_prompt.assemble_request_context ~skill_catalog:None ~checkpoint_owner:Runtime_execution.Official_client ~system ~post_tool_round ~previous_assembly
     ~dynamic_context_partition:(Some partition) ~existing_extra_system_context:None
     ~blocks:[Prompt_block_id.Dynamic_context, Layers.text partition]
 
@@ -458,7 +458,7 @@ let test_goals_awaiting_proof_are_current_turn_input_on_official_start_and_resum
       | Layers.Completion_authority -> Some authority_text
       | Layers.Fleet_messages -> Some "FLEET-WORLD"
       | _ -> None) in
-    Keeper_run_prompt.assemble_request_context ~checkpoint_owner:Runtime_execution.Official_client ~system:(system_of_text "BASE")
+    Keeper_run_prompt.assemble_request_context ~skill_catalog:None ~checkpoint_owner:Runtime_execution.Official_client ~system:(system_of_text "BASE")
       ~post_tool_round:false ~previous_assembly:None ~dynamic_context_partition:(Some partition)
       ~existing_extra_system_context:None
       ~blocks:[Prompt_block_id.Dynamic_context, Layers.text partition] in

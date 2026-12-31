@@ -6,6 +6,7 @@ type t =
   | Completion_authority
   | Goals_awaiting_proof
   | Constitution_amendments
+  | Available_skills
   | Temporal_summary
   | Memory_os_recall
   | Librarian_working_context
@@ -25,6 +26,7 @@ let equal a b =
   | Completion_authority, Completion_authority
   | Goals_awaiting_proof, Goals_awaiting_proof
   | Constitution_amendments, Constitution_amendments
+  | Available_skills, Available_skills
   | Temporal_summary, Temporal_summary
   | Librarian_working_context, Librarian_working_context
   | Memory_os_recall, Memory_os_recall
@@ -34,7 +36,7 @@ let equal a b =
   | Arrived_stimuli, Arrived_stimuli
   | Meter, Meter -> true
   | ( Keeper_instructions | Dynamic_context | Active_goals | Direct_input_source | Completion_authority
-    | Goals_awaiting_proof | Constitution_amendments | Temporal_summary | Memory_os_recall
+    | Goals_awaiting_proof | Constitution_amendments | Available_skills | Temporal_summary | Memory_os_recall
     | Librarian_working_context | Recalled_memory | Recalled_memory_status | Operator_note
     | Arrived_stimuli | Meter )
   , _ -> false
@@ -47,6 +49,7 @@ let to_string = function
   | Completion_authority -> "completion_authority"
   | Goals_awaiting_proof -> "goals_awaiting_proof"
   | Constitution_amendments -> "constitution_amendments"
+  | Available_skills -> "available_skills"
   | Temporal_summary -> "temporal_summary"
   | Memory_os_recall -> "memory_os_recall"
   | Librarian_working_context -> "librarian_working_context"
@@ -69,6 +72,7 @@ let all_known =
   ; Completion_authority
   ; Goals_awaiting_proof
   ; Constitution_amendments
+  ; Available_skills
   ; Temporal_summary
   ; Memory_os_recall
   ; Librarian_working_context
@@ -93,41 +97,44 @@ let cache_rank = function
      recall body (65 contents in 386 turns), so it sits ahead of every other
      block of the assembly. *)
   | Constitution_amendments -> 1
+  (* The Skills this Keeper sees. The catalog changed 1 to 12 times a day
+     (2026-12-25 to 12-31), less often than the memory recall body. *)
+  | Available_skills -> 2
   (* The split retains their prior assembly position: ordinary facts first,
      then the independently versioned Librarian index. *)
-  | Memory_os_recall -> 2
-  | Librarian_working_context -> 3
-  | Active_goals -> 4
+  | Memory_os_recall -> 3
+  | Librarian_working_context -> 4
+  | Active_goals -> 5
   (* The source of the admitted direct operation is issued right behind the
      Goal snapshot (see the mli). Its bytes are the same for every request of
      one operation and change when another operation is admitted. How often
      that is has not been measured. *)
-  | Direct_input_source -> 5
+  | Direct_input_source -> 6
   (* The ids of the Goals in [Verifying]. Its text changes when
      a Goal is asked to complete or the verifier refutes the proof: after
      10-30 the two came 12 to 20 minutes apart. A Task decision is new on the
      turn it lands and gone on the next, so this block sits just in front of
      [Completion_authority]. *)
-  | Goals_awaiting_proof -> 6
-  | Completion_authority -> 7
+  | Goals_awaiting_proof -> 7
+  | Completion_authority -> 8
   (* The two recall blocks are placed before their first measurement. The
      body changes only when the set of carried memories does, so it is in
      front of the context that changes on nearly every turn. The status line
      names the turn, so it changes every turn and sits behind that context
      and in front of the clock. The canary measures how often each really
      changes. *)
-  | Recalled_memory -> 8
-  | Dynamic_context -> 9
-  | Recalled_memory_status -> 10
-  | Temporal_summary -> 11
+  | Recalled_memory -> 9
+  | Dynamic_context -> 10
+  | Recalled_memory_status -> 11
+  | Temporal_summary -> 12
   (* A queue row that arrived while the turn ran is news about the world and
      comes in front of an operator speaking, who stays the newest thing in the
      assembly and the newest instruction in a post-tool round. *)
-  | Arrived_stimuli -> 12
+  | Arrived_stimuli -> 13
   (* The meter changes on every request, so nothing may sit behind it but the
      operator, who stays the newest thing in the assembly. *)
-  | Meter -> 13
-  | Operator_note -> 14
+  | Meter -> 14
+  | Operator_note -> 15
 ;;
 
 (* See the mli. [Keeper_instructions] never enters the extra-context
@@ -139,7 +146,7 @@ let injected_on_post_tool_round = function
   | Dynamic_context | Temporal_summary | Memory_os_recall | Librarian_working_context
   | Recalled_memory | Recalled_memory_status -> false
   | Keeper_instructions | Active_goals | Direct_input_source | Completion_authority | Goals_awaiting_proof
-  | Constitution_amendments | Operator_note | Arrived_stimuli | Meter -> true
+  | Constitution_amendments | Available_skills | Operator_note | Arrived_stimuli | Meter -> true
 ;;
 
 (* See the mli. [Keeper_instructions] never enters the extra-context assembly
@@ -147,7 +154,7 @@ let injected_on_post_tool_round = function
    the system prompt it recorded at its first launch. *)
 let resent_when_held = function
   | Keeper_instructions | Dynamic_context | Active_goals | Direct_input_source | Constitution_amendments
-  | Temporal_summary | Memory_os_recall | Librarian_working_context | Recalled_memory
-  | Arrived_stimuli | Meter -> false
+  | Available_skills | Temporal_summary | Memory_os_recall | Librarian_working_context
+  | Recalled_memory | Arrived_stimuli | Meter -> false
   | Completion_authority | Goals_awaiting_proof | Recalled_memory_status | Operator_note -> true
 ;;

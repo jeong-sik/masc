@@ -472,6 +472,17 @@ let prepare_agent_setup
               meta.name
               (String.concat ", " unknown)))
   in
+  let* skill_catalog_block =
+    Keeper_skill_catalog_block.of_turn
+      ~snapshot:skill_snapshot
+      ~skill_names
+      ~withheld_sources:tool_authority.withheld_skill_sources
+      ~surface:capability_surface
+    |> Result.map_error (fun error ->
+         Agent_core.Error.Config
+           (Agent_core.Error.InvalidConfig
+              { field = "skills"; detail = Tool_bridge.schema_error_to_string error }))
+  in
   let turn_skill_projection =
     Keeper_capability_surface.skill_projection capability_surface
   in
@@ -907,6 +918,7 @@ let prepare_agent_setup
     ; current_model_surface = (fun () -> !active_model_surface)
     ; project_for_runtime
     ; compute_tool_surface
+    ; skill_catalog_block
     ; config
     ; media_readers
     ; keeper_tools_cleanup

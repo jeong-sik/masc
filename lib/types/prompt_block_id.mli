@@ -26,6 +26,9 @@
     since changed. The same id names the complete current article set of a
     turn that carries one, whatever its System was rendered
     with.
+    [Available_skills] lists the Skills the Keeper sees and says when to read
+    one. An official client receives it as a block. Agent Core carries it in
+    the issued System, behind the norms.
     [Dynamic_context] is the remaining composite soft-context string built by
     keeper_direct_turn_prompt.ml/keeper_run_prompt.ml (continuity snapshot,
     skill route, telemetry feedback, turn instructions, recent
@@ -64,6 +67,7 @@ type t =
   | Completion_authority
   | Goals_awaiting_proof
   | Constitution_amendments
+  | Available_skills
   | Temporal_summary
   | Memory_os_recall
   | Librarian_working_context
@@ -101,6 +105,9 @@ val cache_rank : t -> int
     [constitution_amendments] comes first in the assembly: it changes only
     when the world's article ledger is written. The delta leaves when the
     System is rendered again; the complete current article set does not.
+
+    [available_skills] follows it: the Skill catalog changed 1 to 12 times a
+    day (2026-12-25 to 12-31).
 
     [goals_awaiting_proof] sits just in front of [completion_authority]: it
     changes when a Goal is asked to complete or its proof is refuted, a few
@@ -147,7 +154,9 @@ val injected_on_post_tool_round : t -> bool
     rides every round of the turn, as the System it amends does: without it a
     later round reads only the older norms that System holds. Agent Core
     carries the complete current norms in the issued System instead of this
-    block, where they ride every round as well. Operator
+    block, where they ride every round as well. [Available_skills] rides every
+    round for the same reason: Agent Core carries it in the issued System, and
+    a System that lost it after a tool result would miss the cache. Operator
     speech remains [Operator_note]. A new constructor must declare
     its class here before it can ride a post-tool round.
 
@@ -187,6 +196,10 @@ val resent_when_held : t -> bool
     resumes, so each resume states the Goals under proof now.
     [Constitution_amendments] answers [false]: the same bytes name the same
     articles the session already holds.
+
+    [Available_skills] answers [false]: a conversation that holds the same list
+    needs no second copy. A client that compacted the conversation holds
+    nothing, so the list goes out again.
 
     [Direct_input_source] answers [false]: the same operation id and typed
     source name the same admitted operation. A different operation changes

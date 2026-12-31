@@ -153,7 +153,7 @@ let is_turn_block = function
   | Prompt_block_id.(Completion_authority | Goals_awaiting_proof) -> true
   | Prompt_block_id.(
       Keeper_instructions | Dynamic_context | Active_goals | Direct_input_source | Constitution_amendments
-      | Temporal_summary | Memory_os_recall | Librarian_working_context | Recalled_memory
+      | Available_skills | Temporal_summary | Memory_os_recall | Librarian_working_context | Recalled_memory
       | Recalled_memory_status | Operator_note | Arrived_stimuli | Meter) -> false
 ;;
 
@@ -277,6 +277,9 @@ let supported_standing_system_observation = function
   | Keeper_context_assembly.Current_norms _
   | Keeper_context_assembly.Active_goals _
   | Keeper_context_assembly.Direct_input_source _ -> true
+  (* A standing kind goes out again on every resume that carries the
+     replacement notice. The Skill list goes out when it changes, as a block. *)
+  | Keeper_context_assembly.Skill_catalog _
   | Keeper_context_assembly.Goals_awaiting_proof _ -> false
 ;;
 
@@ -456,7 +459,7 @@ let block_body assembly = function
      | None -> Whole_text)
   | Prompt_block_id.(
       Keeper_instructions | Active_goals | Direct_input_source | Completion_authority | Goals_awaiting_proof
-      | Constitution_amendments | Temporal_summary | Librarian_working_context | Recalled_memory
+      | Constitution_amendments | Available_skills | Temporal_summary | Librarian_working_context | Recalled_memory
       | Recalled_memory_status | Operator_note | Arrived_stimuli | Meter) -> Whole_text
 ;;
 
@@ -978,7 +981,7 @@ let compose_resume_prompt ~goal ~held ~turn_observation ~composed_context
       ( Session_store.Context_block
           Prompt_block_id.(
             Keeper_instructions | Active_goals | Direct_input_source | Completion_authority | Goals_awaiting_proof
-            | Constitution_amendments | Temporal_summary | Dynamic_context | Librarian_working_context
+            | Constitution_amendments | Available_skills | Temporal_summary | Dynamic_context | Librarian_working_context
             | Recalled_memory | Recalled_memory_status | Operator_note | Arrived_stimuli | Meter)
       | Session_store.Context_section _
       | Session_store.Context_section_row _
@@ -994,7 +997,7 @@ let compose_resume_prompt ~goal ~held ~turn_observation ~composed_context
       ( Session_store.Context_block
           Prompt_block_id.(
             Keeper_instructions | Active_goals | Direct_input_source | Completion_authority | Goals_awaiting_proof
-            | Constitution_amendments | Temporal_summary | Memory_os_recall | Librarian_working_context | Recalled_memory
+            | Constitution_amendments | Available_skills | Temporal_summary | Memory_os_recall | Librarian_working_context | Recalled_memory
             | Recalled_memory_status | Operator_note | Arrived_stimuli | Meter)
       | Session_store.Context_memory_row _
       | Session_store.Librarian_working_state
@@ -1043,7 +1046,7 @@ let compose_resume_prompt ~goal ~held ~turn_observation ~composed_context
        | Some issued, Some sections ->
          not (List.exists (function
            | Keeper_context_assembly.Direct_input_source _ -> true
-           | Current_norms _ | Active_goals _ | Goals_awaiting_proof _ -> false) issued.observations)
+           | Current_norms _ | Skill_catalog _ | Active_goals _ | Goals_awaiting_proof _ -> false) issued.observations)
          && List.for_all (fun (section : Keeper_context_layers.section) ->
            match section.section_source with
            | Layer Direct_input_source | Unattributed Unprojected_input -> false

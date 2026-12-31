@@ -4,16 +4,16 @@ description = """
 Read one instruction Skill for the current task. To find a Skill by task or \
 description, use keeper_capability_search if available. Choose an active Skill \
 and pass its candidate.capability.reference.identity as identity. If you know \
-the exact name, pass identity.name directly. An optional list below shows \
-the Skills selected for this Keeper. A workspace Skill outside that selection \
-can also be read by exact name.
+the exact name, pass identity.name directly. The available_skills list in \
+your context, when there is one, shows the Skills selected for this Keeper. A \
+workspace Skill outside that selection can also be read by exact name.
 
 The current turn fixes the revision. Pass source_id and package_id inside \
 identity only when disambiguating or checking an exact reference. To open \
 a resource named by the body, call again with its relative file path. Large \
 results return a handle for keeper_artifact_read."""
-# Keep the reader callable by exact name. [skills] available-list determines
-# whether its description includes any catalog rows.
+# Keep the reader callable by exact name. The list [skills] available-list
+# chooses travels as a context block, so this description never changes with it.
 defer_loading = false
 
 [[params]]

@@ -224,45 +224,8 @@ let test_projection_names_equal_turn_surface_authority () =
        |> Skill_catalog_snapshot.snapshot_revision_to_string)
       (Skill_catalog_snapshot.snapshot_revision_to_string
          surface.skill_snapshot_revision);
-    let instruction_entries = instruction_entries snapshot [ guide_reference ] in
-    let tool =
-      Keeper_instruction_skill.instruction_skill_schema_tool
-        ~available_list:Skill_source_config.Names_and_descriptions
-        ~instruction_skills:instruction_entries |> Result.get_ok
-    in
+    let tool = Keeper_instruction_skill.instruction_skill_schema_tool () |> Result.get_ok in
     (
-       check string "projection carries the exact Available list"
-         (Keeper_instruction_skill.instruction_skill_description
-            ~available_list:Skill_source_config.Names_and_descriptions
-            instruction_entries)
-         tool.schema.description;
-       (* The line carries what a call needs and stops there: the name. The
-          source and package printed on every row were what a call got wrong --
-          48 of 56 refused calls wrote the right name beside another source or
-          package (2026-11-21..27) -- and a call no longer has to write them. *)
-       let contains needle text =
-         let needle_length = String.length needle in
-         let rec search index =
-           index + needle_length <= String.length text
-           && (String.equal (String.sub text index needle_length) needle
-               || search (index + 1))
-         in
-         search 0
-       in
-       check bool "a row starts with the name" true
-         (contains
-            ("\n" ^ guide_reference.Skill_reference.identity.Skill_reference.name ^ ": ")
-            tool.schema.description);
-       check bool "the Available line drops the source and package" false
-         (contains
-            (Skill_reference.identity_to_yojson guide_reference.Skill_reference.identity
-             |> Yojson.Safe.to_string)
-            tool.schema.description);
-       check bool "the Available line drops the revision" false
-         (contains
-            (Skill_reference.content_revision_to_string
-               guide_reference.Skill_reference.content_revision)
-            tool.schema.description);
        let input_schema =
          match tool.schema.input_schema with
          | Some input_schema -> input_schema
@@ -313,9 +276,9 @@ let test_instruction_skill_without_read_is_admitted () =
       (List.exists (String.equal "keeper_skill") (names surface))
 ;;
 
-(* The description reaches the tool surface only when the workspace lists
-   descriptions, so this fixture asks for them. *)
-let test_instruction_description_changes_digest () =
+(* A Skill's description travels in the [Available_skills] block. An edited one
+   leaves the tools a resumed session was started with as they were. *)
+let test_instruction_description_leaves_the_digest () =
   ignore (Masc_test_deps.init_unified_tool_registry ());
   let project_description description =
     let snapshot =
@@ -328,17 +291,17 @@ let test_instruction_description_changes_digest () =
   in
   match project_description "first contract", project_description "second contract" with
   | Ok left, Ok right ->
-    check bool "instruction description participates in digest" true
-      (left.tool_surface_sha256 <> right.tool_surface_sha256)
+    check bool "the tools are measured" true (Option.is_some left.tool_surface_sha256);
+    check bool "an edited description leaves the tool digest" true
+      (left.tool_surface_sha256 = right.tool_surface_sha256)
   | Error error, _ | _, Error error ->
     fail (Keeper_effective_tool_surface.projection_error_to_string error)
 ;;
 
-(* The workspace's [skills] available-list reaches the tool surface a turn
-   freezes: the same Skill costs exactly its ": description" more when
-   descriptions are listed, and the digest an official client session keys on
-   moves with it. *)
-let test_available_list_reaches_the_tool_surface () =
+(* Neither the workspace's [skills] available-list nor the size of the catalog
+   reaches the tool surface a turn freezes, so the digest an official client
+   session keys on stays when either changes. *)
+let test_available_list_leaves_the_tool_surface () =
   ignore (Masc_test_deps.init_unified_tool_registry ());
   let project_with ?(extra = []) skills_lines =
     let snapshot =
@@ -363,7 +326,7 @@ let test_available_list_reaches_the_tool_surface () =
       let name = Printf.sprintf "external-%d" i in
       name, instruction_skill ~description:"Installed from another package" name)
   in
-  let large = project_with ~extra (Some "available-list = \"deferred\"\n") in
+  let large = project_with ~extra (Some names_and_descriptions_line) in
   check int "the larger catalog really reaches the turn"
     (1 + List.length extra) (List.length large.instruction_skills);
   check bool "the reader is still offered"
@@ -374,16 +337,13 @@ let test_available_list_reaches_the_tool_surface () =
     true (default.tool_surface_sha256 = large.tool_surface_sha256);
   check bool "inventory growth still changes the frozen Skill snapshot"
     true (default.skill_snapshot_revision <> large.skill_snapshot_revision);
-  check bool "a requested name list is distinct from deferred discovery"
-    true (default.skill_tool_surface_bytes < names_only.skill_tool_surface_bytes);
-  check int
-    "descriptions cost exactly \": \" and the description"
-    (String.length (": " ^ default_description))
-    (with_descriptions.skill_tool_surface_bytes - names_only.skill_tool_surface_bytes);
-  check bool
-    "the tool surface digest follows the list shape"
-    true
-    (names_only.tool_surface_sha256 <> with_descriptions.tool_surface_sha256)
+  List.iter
+    (fun (label, (surface : Keeper_effective_tool_surface.t)) ->
+       check int (label ^ " costs the same schema bytes")
+         default.skill_tool_surface_bytes surface.skill_tool_surface_bytes;
+       check bool (label ^ " keeps the tool digest") true
+         (default.tool_surface_sha256 = surface.tool_surface_sha256))
+    [ "a name list", names_only; "a list with descriptions", with_descriptions ]
 ;;
 
 (* Skills are listed only with a list setting from the same frozen snapshot;
@@ -415,26 +375,6 @@ let test_listing_needs_the_setting () =
     (match Keeper_instruction_skill.listing ~available_list:None rows with
      | Error error -> error = Keeper_instruction_skill.available_list_missing
      | Ok _ -> false)
-;;
-
-let test_available_list_row_shape () =
-  let snapshot = skill_snapshot () in
-  let rows = instruction_entries snapshot [ reference_by_name snapshot "guide" ] in
-  let description available_list =
-    Keeper_instruction_skill.instruction_skill_description ~available_list rows
-  in
-  check bool
-    "names end the description at the name"
-    true
-    (String.ends_with
-       ~suffix:"\n\nAvailable:\nguide"
-       (description Skill_source_config.Names));
-  check bool
-    "names and descriptions end it with the one-line description"
-    true
-    (String.ends_with
-       ~suffix:("\n\nAvailable:\nguide: " ^ default_description)
-       (description Skill_source_config.Names_and_descriptions))
 ;;
 
 (* A document the catalog could not read reaches the surface that answers
@@ -716,11 +656,10 @@ let () =
             test_instruction_skill_without_read_is_admitted
         ; test_case "left out skills reach the surface" `Quick
             test_left_out_skills_reach_the_surface
-        ; test_case "instruction description changes digest" `Quick
-            test_instruction_description_changes_digest
-        ; test_case "available list reaches the tool surface" `Quick
-            test_available_list_reaches_the_tool_surface
-        ; test_case "available list row shape" `Quick test_available_list_row_shape
+        ; test_case "an edited description leaves the tool digest" `Quick
+            test_instruction_description_leaves_the_digest
+        ; test_case "available list leaves the tool surface" `Quick
+            test_available_list_leaves_the_tool_surface
         ; test_case "listing needs the setting" `Quick test_listing_needs_the_setting
         ; test_case "global instruction is present in receipt" `Quick
             test_global_instruction_is_present_in_receipt

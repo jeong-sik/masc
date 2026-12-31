@@ -160,12 +160,8 @@ let project
             readable_instruction_skills
         with
         | Ok None -> []
-        | Ok (Some (available_list, skills)) ->
-          let schema_tool =
-            Keeper_instruction_skill.instruction_skill_schema_tool
-              ~available_list
-              ~instruction_skills:skills
-          in
+        | Ok (Some (_, _)) ->
+          let schema_tool = Keeper_instruction_skill.instruction_skill_schema_tool () in
           [ Result.map (fun (tool : Agent_core.Tool.t) ->
               { name = tool.schema.name; origin = Instruction_skill }, tool) schema_tool ]
         | Error error -> [ Error error ]

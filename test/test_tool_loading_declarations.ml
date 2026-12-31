@@ -176,9 +176,9 @@ defer_loading = true
    first search would cost a [keeper_tool_search] call before it.
 
    [keeper_skill] reads a Skill body, so it looks like an ordinary tool to
-   defer. But the list of Skills it can read is appended to its description
-   ([Keeper_instruction_skill.instruction_skill_description]), so deferring it
-   hides the catalogue.
+   defer. But the list of Skills a turn carries ([Keeper_skill_catalog_block])
+   tells the model to read one with it, and a deferred reader would cost a
+   [keeper_tool_search] call first.
 
    [keeper_tools_list] is not one of them. #54350 deferred it, and it is
    reached through the listing like any other deferred tool. *)

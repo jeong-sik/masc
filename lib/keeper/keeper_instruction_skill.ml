@@ -50,39 +50,6 @@ let instruction_skills_of_catalog skill_catalog =
        | None -> None)
 ;;
 
-(* A row is one line. A description that spans lines would leave its later
-   lines under the row, and one of the shape "word: text" reads as a row of its
-   own now that a row starts with a name. *)
-let on_one_line text =
-  String.split_on_char '\n' text
-  |> List.map String.trim
-  |> List.filter (fun line -> not (String.equal line ""))
-  |> String.concat " "
-;;
-
-let instruction_skill_description
-      ~(available_list : Skill_source_config.available_list)
-      (instruction_skills : instruction_skill list)
-  =
-  let with_rows row =
-    let listed =
-      instruction_skills
-      |> List.map row
-      (* Only the rendered list belongs to the cache prefix. Keep the catalog
-         and name resolution in source order, including ambiguous names. *)
-      |> List.sort String.compare
-      |> String.concat "\n"
-    in
-    skill_tool_schema.description ^ "\n\nAvailable:\n" ^ listed
-  in
-  let name (skill : instruction_skill) = skill.reference.identity.name in
-  match available_list with
-  | Deferred -> skill_tool_schema.description
-  | Names -> with_rows name
-  | Names_and_descriptions ->
-    with_rows (fun skill -> Printf.sprintf "%s: %s" (name skill) (on_one_line skill.description))
-;;
-
 (* A typo must not put the entire inventory back into the next request.
    A stale pin still returns the matching reference, never unrelated rows. *)
 let discovery_hint
@@ -164,13 +131,10 @@ let listing ~available_list skills =
   | _ :: _, None -> Error available_list_missing
 ;;
 
-let instruction_skill_schema_tool
-      ~available_list
-      ~(instruction_skills : instruction_skill list)
-  =
+let instruction_skill_schema_tool () =
   Tool_bridge.agent_core_tool_of_masc_with_execution_env
     ~name:skill_tool_name
-    ~description:(instruction_skill_description ~available_list instruction_skills)
+    ~description:skill_tool_schema.description
     ~input_schema:skill_reference_input_schema
     (fun _ _ -> invalid_arg "schema-only instruction Skill tool cannot execute")
 ;;
@@ -336,7 +300,6 @@ let make_instruction_skill_tool
   let listed (skill : instruction_skill) =
     List.exists (fun carried -> carried == skill) instruction_skills
   in
-  let description = instruction_skill_description ~available_list instruction_skills in
   let observe handler execution_env input =
     let result = handler execution_env input in
     Tool_dispatch.run_dispatch_observers Dispatch_outcome.Handled (Some result);
@@ -348,7 +311,7 @@ let make_instruction_skill_tool
     ~base_path:config.base_path
     ~model_projection:(fun () -> Tool_output.default_model_projection)
     ~name
-    ~description
+    ~description:skill_tool_schema.description
     ~input_schema:skill_reference_input_schema
     (observe (fun execution_env input ->
        let start_time = Tool_timing.start () in

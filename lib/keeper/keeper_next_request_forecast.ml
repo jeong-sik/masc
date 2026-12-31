@@ -275,9 +275,9 @@ type composition =
    remaining prompt blocks, Completion Authority, the constitution amendments
    and the Goals awaiting proof among them, are counted
    as pinned extra context. A turn record names a block by its id, not by the
-   carrier it rode, so the two an Agent Core request carries in its issued
-   System, the Goals awaiting proof and the complete current norms
-   ([Keeper_run_prompt.assemble_request_context]), are counted with the
+   carrier it rode, so the three an Agent Core request carries in its issued
+   System, the Goals awaiting proof, the complete current norms and the Skill
+   list ([Keeper_run_prompt.assemble_request_context]), are counted with the
    pinned blocks too: the sum is the request's, the split between the two
    slots is not (#50908). Message kinds are the
    history the range decides about and belong to neither. A composition is a
@@ -300,6 +300,7 @@ let read_composition (components : Turn_record.input_component list) =
              | Prompt_block_id.Completion_authority
              | Prompt_block_id.Goals_awaiting_proof
              | Prompt_block_id.Constitution_amendments
+             | Prompt_block_id.Available_skills
              | Prompt_block_id.Temporal_summary
              | Prompt_block_id.Memory_os_recall
              | Prompt_block_id.Librarian_working_context

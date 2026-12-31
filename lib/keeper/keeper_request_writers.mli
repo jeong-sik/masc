@@ -24,7 +24,8 @@ val section_writers : Keeper_context_layers.source -> Outside_text_writer.identi
 val block_writers : Prompt_block_id.t -> Outside_text_writer.identity list
 (** The writers of one block other than [Dynamic_context], whose sections
     {!section_writers} names. [Constitution_amendments] names none: its
-    articles are counted by {!system_writers}. *)
+    articles are counted by {!system_writers}. [Available_skills] names none:
+    {!Keeper_skill_catalog_block.carried} names the writers of its list. *)
 
 val system_writers : Keeper_turn_system.t -> Outside_text_writer.identity list
 (** The writers of the world articles a request sends with its System: in

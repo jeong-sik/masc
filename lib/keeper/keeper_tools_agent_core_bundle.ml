@@ -327,8 +327,8 @@ let make_tool_bundle_for_capability_surface
   let instruction_skills =
     Keeper_instruction_skill.instruction_skills_of_catalog skill_catalog
   in
-  (* How the Available list prints a row comes from the turn's frozen Skill
-     snapshot. Skills without that setting are an error, never a default. *)
+  (* How the turn finds a Skill comes from its frozen Skill snapshot. Skills
+     without that setting are an error, never a default. *)
   let* listed_instruction_skills =
     Keeper_instruction_skill.listing
       ~available_list:
@@ -338,12 +338,8 @@ let make_tool_bundle_for_capability_surface
   let* () =
     match listed_instruction_skills with
     | None -> Ok ()
-    | Some (available_list, skills) ->
-      let+ _ =
-        Keeper_instruction_skill.instruction_skill_schema_tool
-          ~available_list
-          ~instruction_skills:skills
-      in
+    | Some (_, _) ->
+      let+ _ = Keeper_instruction_skill.instruction_skill_schema_tool () in
       ()
   in
   (* PR-3b (#11611 part 1): replace eager [Keeper_turn_sandbox_runtime]

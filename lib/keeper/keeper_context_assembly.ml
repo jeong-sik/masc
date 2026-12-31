@@ -15,12 +15,14 @@ type receipt =
   }
 type system_observation =
   | Current_norms of string
+  | Skill_catalog of string
   | Active_goals of string
   | Direct_input_source of string
   | Goals_awaiting_proof of string
 
 let observation_block = function
   | Current_norms text -> Prompt_block_id.Constitution_amendments, text
+  | Skill_catalog text -> Prompt_block_id.Available_skills, text
   | Active_goals text -> Prompt_block_id.Active_goals, text
   | Direct_input_source text -> Prompt_block_id.Direct_input_source, text
   | Goals_awaiting_proof text -> Prompt_block_id.Goals_awaiting_proof, text
@@ -118,7 +120,7 @@ let assemble ~dynamic_context_partition ~existing_extra_system_context ~blocks =
       | Block Prompt_block_id.Dynamic_context, _ -> Unavailable
       | ((Block (Prompt_block_id.Keeper_instructions | Prompt_block_id.Active_goals | Prompt_block_id.Direct_input_source
           | Prompt_block_id.Completion_authority | Prompt_block_id.Goals_awaiting_proof
-          | Prompt_block_id.Constitution_amendments)
+          | Prompt_block_id.Constitution_amendments | Prompt_block_id.Available_skills)
          | Unattributed _), _)
       | (Block (Prompt_block_id.Temporal_summary), _)
       | (Block (Prompt_block_id.Memory_os_recall), _)
@@ -323,6 +325,7 @@ let block_author = function
   | Prompt_block_id.Keeper_instructions
   | Prompt_block_id.Goals_awaiting_proof
   | Prompt_block_id.Constitution_amendments
+  | Prompt_block_id.Available_skills
   | Prompt_block_id.Temporal_summary
   | Prompt_block_id.Recalled_memory_status
   | Prompt_block_id.Meter -> Keeper_context_layers.Host_state

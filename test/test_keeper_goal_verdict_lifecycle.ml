@@ -122,7 +122,7 @@ let with_fixture run =
         ~articles_at:(fun (_ : World_constitution_store.position) -> Ok None) with
       | Ok (system, _) -> system | Error () -> fail "system issue failed" in
     let issued = Keeper_run_prompt.assemble_request_context
-        ~checkpoint_owner:Runtime_execution.Masc_agent_core ~system ~post_tool_round:false
+        ~skill_catalog:None ~checkpoint_owner:Runtime_execution.Masc_agent_core ~system ~post_tool_round:false
         ~previous_assembly:None ~dynamic_context_partition:(Some prompt.world_partition)
         ~existing_extra_system_context:None
         ~blocks:[Prompt_block_id.Dynamic_context, prompt.world_state] in

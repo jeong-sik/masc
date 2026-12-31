@@ -17,6 +17,7 @@ type receipt = private
   }
 type system_observation =
   | Current_norms of string
+  | Skill_catalog of string
   | Active_goals of string
   | Direct_input_source of string
   | Goals_awaiting_proof of string
@@ -29,6 +30,8 @@ type system_observation =
     it as the block of that id instead; its projection sends a block the
     session already holds again only when the bytes change
     ({!Prompt_block_id.resent_when_held}).
+    [Skill_catalog] is the turn's {!Keeper_skill_catalog_block} text, and it
+    travels the same two ways for the same reason.
     The other three come from the renderer.
     An official client reads the admitted operation source right behind the
     Goal snapshot on every request of its turn, from [admitted_source]. Agent

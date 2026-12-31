@@ -177,9 +177,7 @@ let test_exact_reference_consumer_rejects_name_fallback () =
       () |> Result.get_ok
   in
   let schema_tool =
-    Masc.Keeper_instruction_skill.instruction_skill_schema_tool
-      ~available_list
-      ~instruction_skills:[ instruction_skill reference selected ] |> Result.get_ok
+    Masc.Keeper_instruction_skill.instruction_skill_schema_tool () |> Result.get_ok
   in
   check string
     "executable and effective-surface descriptions match"
@@ -242,16 +240,23 @@ let test_instruction_tool_reads_by_name_and_refuses_a_written_mismatch () =
     ; carried solo ~description:"solo row" ~body:"SOLO_BODY"
     ]
   in
+  let description available_list instruction_skills =
+    let tool =
+      Masc.Keeper_instruction_skill.make_instruction_skill_tool
+        ~config:(Masc.Workspace.default_config (Sys.getcwd ()))
+        ~available_list
+        ~instruction_skills
+        ()
+      |> Result.get_ok
+    in
+    tool.schema.description
+  in
   List.iter
     (fun available_list ->
-       let render = Masc.Keeper_instruction_skill.instruction_skill_description ~available_list in
-       check string "discovery order does not invalidate the skill prefix"
-         (render instruction_skills) (render (List.rev instruction_skills));
-       check bool "both Skills with the same name remain in the listing" false
-         (String.equal (render instruction_skills) (render (List.drop 1 instruction_skills)));
-       check bool "a removed Skill still changes the prefix" false
-         (String.equal (render instruction_skills) (render (List.take 2 instruction_skills))))
-    [ Skill_source_config.Names; Names_and_descriptions ];
+       check string "the listed Skills do not change the reader's description"
+         (description available_list instruction_skills)
+         (description available_list (List.drop 1 instruction_skills)))
+    [ Skill_source_config.Deferred; Names; Names_and_descriptions ];
   let tool =
     Masc.Keeper_instruction_skill.make_instruction_skill_tool
       ~config:(Masc.Workspace.default_config (Sys.getcwd ()))
@@ -1326,12 +1331,6 @@ let test_keeper_skill_reads_a_skill_outside_the_selection_by_name () =
   let review = call [ "name", `String "review" ] in
   check bool "a Skill outside the selection is read by its exact name" true
     (has review "REVIEW");
-  let description =
-    Masc.Keeper_instruction_skill.instruction_skill_description ~available_list listed
-  in
-  check bool "the Available list shows the listed Skill" true
-    (has description "Available:\nguide");
-  check bool "and still leaves the outside one out" false (has description "\nreview");
   check bool "a listed Skill still reads" true (has (call [ "name", `String "guide" ]) "GUIDE");
   let absent = call [ "name", `String "missing" ] in
   check bool "a name no Skill holds reads nothing" false (has absent "REVIEW");

@@ -445,15 +445,18 @@ test('a border marks the page that a script works in and an arrow its mouse, als
     const first = await window(), taken = await picture(), after = await window()
     await page.goto(`${at}/arrived`)
     const moved = await window()
+    // The button is as large as the page, so this presses the part of it that the bar covers.
+    await page.mouse.click(200, 4)
+    const pressed = await page.title()
     // Something comes over the target while the mouse is on its way, and stays: the mouse leaves the page.
     await page.evaluate(`document.body.insertAdjacentHTML('beforeend', '<div id="over" style="position:fixed;inset:0;display:none"></div>'); addEventListener('mousemove', ({ clientX }) => { if (clientX > 210) over.style.display = 'block' })`)
     const refused = await page.mouse.move(400, 260).then(() => false, () => true), gone = await window(sides)
     await page.evaluate('over.remove()')
     await page.mouse.move(200, 150)
     await page.cdp('Emulation.setDeviceMetricsOverride', { width: 0, height: 0, deviceScaleFactor: 2, mobile: false })
-    return { first, taken, after, moved, refused, gone, dense: await window(), takenDense: await picture() }
+    return { first, taken, after, moved, pressed, refused, gone, dense: await window(), takenDense: await picture() }
   }
-  const sides = 'left right bottom top', all = `${sides} mouse`, expected = { first: all, taken: '', after: all, moved: all, refused: true, gone: sides, dense: all, takenDense: '' }
+  const sides = 'left right bottom top', all = `${sides} mouse`, expected = { first: all, taken: '', after: all, moved: all, pressed: 'pressed', refused: true, gone: sides, dense: all, takenDense: '' }
   assert.deepEqual(await visit('/next', look, pages.at), expected)
   const { ask, close } = await tags(SPACE)
   /** Chrome keeps it for the site. */
@@ -585,26 +588,33 @@ test('the pages that a person has rest behind one another, as their tabs do', as
 
 test('a window stays marked while its Keeper thinks of the next command, for a minute, and while a command waits for longer', async t => {
   if (!browser.own || !browser.shown) { t.skip('looks at the windows of the Keepers'); return }
-  const name = `${SPACE} commands`, thinks = `${SPACE} thinks`, { until, now, close } = await tags(name), thinking = await tags(thinks), { run, leave, session, stop } = await commands()
+  // As masc has them: a process of each Keeper that stays between its commands.
+  const waits = await keeper(`${SPACE} waits`, 'w'), thinks = await keeper(`${SPACE} thinks`, 't')
   try {
-    const space = `const task = await taskSpace(${JSON.stringify(name)})`
-    assert.deepEqual(await run(`${space}, page = await task.newPage()\nawait page.goto(${JSON.stringify(`${pages.at}/next`)})\nconsole.log(await page.title())`), ['Next'])
+    for (const { task, run } of [waits, thinks])
+      assert.deepEqual(await run(`${task}, page = await task.newPage()\nawait page.goto(${JSON.stringify(`${pages.at}/next`)})\nconsole.log('there')`), ['there'])
     // It waits for longer than the mark outlasts a command, and sends nothing meanwhile.
-    const slow = run(`${space}, { page } = (await task.tabs()).find(tab => tab.label)\nawait page.title()\nawait new Promise(resolve => { setTimeout(resolve, 80_000) })\nconsole.log('waited')`)
-    await browser.script(async ({ taskSpace }, { name, at }) => { await (await (await taskSpace(name)).newPage()).goto(`${at}/next`) }, { name: thinks, at: pages.at })
-    assert.equal(await thinking.until('orange'), 'orange')
+    const slow = waits.run(`${waits.page}\nawait page.title()\nawait new Promise(resolve => { setTimeout(resolve, 80_000) })\nconsole.log('waited')`)
+    assert.deepEqual(await thinks.run(`${thinks.page}\nconsole.log(await page.title())`), ['Next'])
+    assert.equal(await thinks.sign.until('orange'), 'orange')
     await pause(50_000)
-    assert.equal(await thinking.now(), 'orange')
+    assert.equal(await thinks.sign.now(), 'orange')
     await pause(5_000)
-    assert.equal(await thinking.until('grey'), 'grey')
-    assert.equal(await now(), 'orange')
+    assert.equal(await thinks.sign.until('grey'), 'grey')
+    assert.equal(await waits.sign.now(), 'orange')
     assert.deepEqual(await slow, ['waited'])
-    await browser.script(async ({ taskSpace }, name) => { await (await taskSpace(name)).finish({ keep: [] }) }, thinks)
-    assert.deepEqual(await run(`${space}\nawait task.finish({ keep: [] })\nconsole.log('done')`), ['done'])
-    leave()
-    assert.equal((await session).code, 0)
-  } finally { stop(); await close(); await thinking.close() }
+    for (const { task, run, leave, session } of [waits, thinks]) {
+      assert.deepEqual(await run(`${task}\nawait task.finish({ keep: [] })\nconsole.log('done')`), ['done'])
+      leave()
+      assert.equal((await session).code, 0)
+    }
+  } finally { for (const { stop, sign } of [waits, thinks]) { stop(); await sign.close() } }
 })
+/** The process that takes the commands of one Keeper, what they start with, and the colour of its space's name. */
+async function keeper(name: string, socket: string) {
+  const sign = await tags(name), task = `const task = await taskSpace(${JSON.stringify(name)})`
+  return { ...await commands(socket), sign, task, page: `${task}, { page } = (await task.tabs()).find(tab => tab.label)` }
+}
 
 test('a page that does not finish says that it was reached', async () => {
   const seen = await visit('/next', async (page, at) => {
@@ -805,8 +815,8 @@ test('a text narrows a selector at any place in it', async () => {
 })
 
 /** The process that serves the commands of a connection, as lib/browser_addon_live_ego.ml starts it. */
-async function commands() {
-  const path = join(browser.folder, 'c'), server = createServer()
+async function commands(name = 'c') {
+  const path = join(browser.folder, name), server = createServer()
   await new Promise<void>(resolve => { server.listen(path, resolve) })
   const connected = new Promise<Socket>(resolve => { server.once('connection', resolve) })
   const loop = await readFile(new URL('../../../assets/browser/ego-session.js', import.meta.url), 'utf8')

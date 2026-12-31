@@ -54,7 +54,7 @@ NAME_MISSING_PICTURES = """(() => {
 # of words stays text, and so does all that stands in a table: a sheet reads no
 # pictures, and a row that has a picture in place of a cell is a cell short.
 MARK_PICTURE_BOXES = """(() => {
-  for (const box of document.querySelectorAll('[role="img"]:has(svg, img):not(:has(table), table *)')) {
+  for (const box of document.querySelectorAll('[role="img"]:has(svg, img):not(:has(table), table, table *)')) {
     box.setAttribute('data-masc-picture-box', '')
   }
 })()"""
@@ -174,8 +174,12 @@ KEEP_TABLE_SHAPES = """(() => {
 
 # Number the drawings and open what hides them. A stored picture only notes its
 # file here: the browser cannot open that address, and a picture that is gone
-# would change the size of the others.
+# would change the size of the others. A page that glides from one look to the
+# next would be caught on the way, so nothing in it does from here on.
 FIND_DRAWINGS = """((kept) => {
+  const still = new CSSStyleSheet()
+  still.replaceSync('*, ::before, ::after { transition: none !important }')
+  document.adoptedStyleSheets.push(still)
   const drawings = []
   for (const element of document.body.querySelectorAll('svg, img, [data-masc-picture-box]')) {
     if (element.parentElement.closest('svg, [data-masc-picture-box]') !== null) continue
@@ -190,7 +194,9 @@ FIND_DRAWINGS = """((kept) => {
         element.setAttribute('data-masc-file', file)
         continue
       }
-    } else if (element.closest('[aria-hidden="true"]') !== null
+    // Where a box says what its drawing shows, the drawing in it is hidden from
+    // a screen reader. Only a box that is hidden itself is there for looks.
+    } else if ((element.parentElement.closest('[role="img"]') ?? element).closest('[aria-hidden="true"]') !== null
       || getComputedStyle(element).display === 'none') {
       element.remove()
       continue
@@ -228,11 +234,20 @@ SHOW_DRAWING = """((number) => {
     return [overflowX, overflowY].some((kind) => kind === 'auto' || kind === 'scroll')
   }
   const place = (element, name, value) => {
-    element.style.setProperty('transition', 'none', 'important')
+    if (!element.hasAttribute('data-masc-style')) {
+      element.setAttribute('data-masc-style', element.getAttribute('style') ?? '')
+    }
     element.style.setProperty(name, value, 'important')
   }
+  // A piece of a line can be neither moved nor shrunk.
+  const loosen = (element) => {
+    if (getComputedStyle(element).display === 'inline') place(element, 'display', 'inline-block')
+  }
   const holders = []
-  for (let box = drawing.parentElement; box !== document.documentElement; box = box.parentElement) {
+  // The window takes the scrolling of <body>, unless <html> has its own.
+  const last = getComputedStyle(document.documentElement).overflow === 'visible'
+    ? document.body : document.documentElement
+  for (let box = drawing.parentElement; box !== last; box = box.parentElement) {
     if (scrolls(box)) holders.push(box)
   }
   const rooms = holders.map((box) => [box.clientWidth, box.clientHeight])
@@ -240,6 +255,7 @@ SHOW_DRAWING = """((number) => {
     rooms.push([drawing.clientWidth, drawing.clientHeight])
     place(drawing, 'overflow', 'visible')
   }
+  if (rooms.length > 0) loosen(drawing)
   const full = measure()
   if (full === null) return null
   const shrunk = Math.min(1, ...rooms.filter(([width, height]) => width > 0 && height > 0)
@@ -249,30 +265,36 @@ SHOW_DRAWING = """((number) => {
     place(drawing, 'scale', String(shrunk))
   }
   const beyond = (start, end, low, high) => start < low ? start - low : Math.max(0, end - high)
-  // The drawing before this one may have moved them.
-  for (const piece of holders.flatMap((box) => [...box.children])) piece.style.removeProperty('translate')
   for (const box of holders) {
-    const [at, edge] = [measure(), box.getBoundingClientRect()]
-    const [left, top] = [edge.left + box.clientLeft, edge.top + box.clientTop]
-    const [across, down] = [beyond(at.left, at.left + at.width, left, left + box.clientWidth),
-      beyond(at.top, at.top + at.height, top, top + box.clientHeight)]
-    if (across === 0 && down === 0) continue
+    const away = () => {
+      const [at, edge] = [measure(), box.getBoundingClientRect()]
+      const [left, top] = [edge.left + box.clientLeft, edge.top + box.clientTop]
+      return [beyond(at.left, at.left + at.width, left, left + box.clientWidth),
+        beyond(at.top, at.top + at.height, top, top + box.clientHeight)]
+    }
+    if (away().every((step) => step === 0)) continue
+    for (const piece of box.children) {
+      loosen(piece)
+      place(piece, 'translate', '0px 0px')
+    }
+    const [across, down] = away()
     for (const piece of box.children) place(piece, 'translate', `${-across}px ${-down}px`)
   }
   const { left, top, width, height } = measure()
-  return { x: left + scrollX, y: top + scrollY, width, height, shrunk }
+  return { x: left + scrollX, y: top + scrollY, width, height, shrunk: width / full.width }
 })(%d)"""
 
-PLACE_DRAWINGS = """((made) => {
-  const stored = [...document.querySelectorAll('img[data-masc-file]')]
-    .map((picture) => [picture, Math.round(picture.getBoundingClientRect().width)])
-  for (const [picture, width] of stored) {
-    if (width > 0) picture.setAttribute('width', String(width))
-    picture.removeAttribute('height')
-    picture.removeAttribute('srcset')
-    picture.setAttribute('src', picture.dataset.mascFile)
-    picture.removeAttribute('data-masc-file')
+# The next drawing, and the width of every stored picture, are measured on the page as it was.
+PUT_BACK = """(() => {
+  for (const changed of document.querySelectorAll('[data-masc-style]')) {
+    const style = changed.getAttribute('data-masc-style')
+    if (style === '') changed.removeAttribute('style')
+    else changed.setAttribute('style', style)
+    changed.removeAttribute('data-masc-style')
   }
+})()"""
+
+PLACE_DRAWINGS = """((made) => {
   const said = (drawing) => {
     const names = (drawing.getAttribute('aria-labelledby') ?? '').split(/\\s+/)
       .map((id) => document.getElementById(id)?.textContent.trim() ?? '').filter((name) => name !== '')
@@ -280,11 +302,28 @@ PLACE_DRAWINGS = """((made) => {
     return drawing.getAttribute('alt') ?? drawing.getAttribute('aria-label')
       ?? (names.length > 0 ? names.join(' ') : title ?? drawing.getAttribute('title') ?? '')
   }
+  // A box in a table stayed what it was, so its first drawing says its name.
+  const drawings = '[data-masc-drawing], [data-masc-file]'
+  const names = new Map([...document.querySelectorAll(drawings)].map((drawing) => {
+    const box = drawing.parentElement.closest('[role="img"]')
+    const spoken = box !== null && box.querySelector(drawings) === drawing ? said(box) : ''
+    return [drawing, spoken === '' ? said(drawing) : spoken]
+  }))
+  const stored = [...document.querySelectorAll('img[data-masc-file]')]
+    .map((picture) => [picture, Math.round(picture.getBoundingClientRect().width)])
+  for (const [picture, width] of stored) {
+    if (width > 0) picture.setAttribute('width', String(width))
+    picture.alt = names.get(picture)
+    picture.removeAttribute('height')
+    picture.removeAttribute('srcset')
+    picture.setAttribute('src', picture.dataset.mascFile)
+    picture.removeAttribute('data-masc-file')
+  }
   made.forEach((drawn, number) => {
     const drawing = document.querySelector(`[data-masc-drawing="${number}"]`)
     if (drawn === null) return drawing.remove()
     const picture = document.createElement('img')
-    picture.alt = said(drawing)
+    picture.alt = names.get(drawing)
     picture.width = drawn.width
     picture.setAttribute('src', drawn.file)
     drawing.replaceWith(picture)
@@ -398,6 +437,7 @@ def readable_page(files: dict[str, str], workdir: str) -> tuple[str, dict[str, s
                     drawn.append({"file": name, "width": round(width / shrunk)})
                 case _:
                     raise page_browser.PageError("a drawing of the page could not be measured")
+            browser.run(PUT_BACK)
         page = browser.run(PLACE_DRAWINGS % json.dumps(drawn))
     if not isinstance(page, str):
         raise page_browser.PageError("the page could not be read back")

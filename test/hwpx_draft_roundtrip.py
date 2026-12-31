@@ -19,6 +19,7 @@ HH = "{http://www.hancom.co.kr/hwpml/2011/head}"
 SHEET = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 CHART = "{http://schemas.openxmlformats.org/drawingml/2006/chart}"
 WORD = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+DRAWING = "{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}"
 CHARTS = (("first.png", b"\xd2\x31\x44"), ("second.png", b"\x11\x77\x22"), ("third.png", b"\x14\x55\xc1"))
 
 
@@ -280,7 +281,7 @@ class DraftRoundtrip(unittest.TestCase):
         pictures = [shown(picture) for picture in re.findall(r"data:image/png;base64,([A-Za-z0-9+/=]+)", text)]
         bar = b"\x7a\x1f\xa2"
         wanted = (
-            (bar,), (bar,), (b"\xc6\x28\x28",), (b"\x2e\x7d\x32",), (b"\x0b\x6b\x57",), (b"\x15\x65\xc0",),
+            (bar,), (bar,), (bar,), (b"\xc6\x28\x28",), (b"\x2e\x7d\x32",), (b"\x0b\x6b\x57",), (b"\x15\x65\xc0",),
             (b"\x45\x5a\x64", b"\xd8\x43\x15"), (b"\x5d\x40\x37", b"\x00\x83\x8f"),
         )
         self.assertEqual(len(pictures), len(wanted))
@@ -296,7 +297,8 @@ class DraftRoundtrip(unittest.TestCase):
         with zipfile.ZipFile(root / "scrolled.docx") as document:
             table = next(ET.fromstring(document.read("word/document.xml")).iter(WORD + "tbl"))
         rows = [["".join(cell.itertext()).strip() for cell in row.iter(WORD + "tc")] for row in table.iter(WORD + "tr")]
-        self.assertEqual(rows[1:], [["11월", "칸 안 아홉", "끝 칸"], ["12월", "칸째 열둘", "끝 칸"]])
+        self.assertEqual(rows[1:], [["11월", "칸 안 아홉", "끝 칸"], ["12월", "칸째 열둘", "끝 칸"], ["1월", "", "끝 칸"]])
+        self.assertEqual([part.get("descr") for part in table.iter(DRAWING + "docPr")], ["막대", "막대", "상승"])
 
     def check_page_that_ends_with_a_table(self, root: Path) -> None:
         text = (root / "ended.md").read_text(encoding="utf-8")

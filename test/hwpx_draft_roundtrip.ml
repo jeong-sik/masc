@@ -166,10 +166,12 @@ let export_page_in_every_format ~base_path ~picture ~save =
            (reopened ~base_path ~format:(Export_format.to_document_format format) bytes))
     Page_export_format.all
 
-(* Pictures that a reader scrolls to: on the second slide, further down a list,
-   and two that are wider than the box they scroll in, one of them the box
-   itself. The wide ones end in their own color, and the column beside the first
-   has another. A picture in a cell, and a cell that is a picture, have words. *)
+(* Pictures that a reader scrolls to: on the second slide, further down a list
+   and in a link there, and two that are wider than the box they scroll in, one
+   of them the box itself. The wide ones end in their own color, and the column
+   beside the first has another. A picture in a cell, and a cell that is a
+   picture, have words. One in a cell is hidden from a screen reader, because
+   the box around it says its name. *)
 let export_page_that_scrolls ~base_path ~save =
   let drawing ?(style = "") color =
     Printf.sprintf
@@ -190,11 +192,15 @@ let export_page_that_scrolls ~base_path ~save =
     ^ {|칸 안 아홉</span></td><td>끝 칸</td></tr>
 <tr><td>12월</td><td role="img" aria-label="막대">|}
     ^ drawing ~style:"width: 30px" "#7a1fa2"
-    ^ {|칸째 열둘</td><td>끝 칸</td></tr></table>
+    ^ {|칸째 열둘</td><td>끝 칸</td></tr>
+<tr><td>1월</td><td><span role="img" aria-label="상승"><span aria-hidden="true">|}
+    ^ drawing ~style:"width: 30px" "#7a1fa2"
+    ^ {|</span></span></td><td>끝 칸</td></tr></table>
 <main style="display: flex; overflow-x: auto; scroll-snap-type: x mandatory">|}
     ^ slide "#c62828" ^ slide "#2e7d32"
     ^ {|</main><div style="height: 60px; overflow-y: auto">|}
-    ^ drawing ~style:"display: block" "#0b6b57" ^ drawing ~style:"display: block" "#1565c0"
+    ^ drawing ~style:"display: block" "#0b6b57"
+    ^ {|<a href="https://example.org/list">|} ^ drawing "#1565c0" ^ {|</a>|}
     ^ {|</div><div style="display: grid; grid-template-columns: 1fr 1fr"><div style="overflow-x: auto">|}
     ^ wide "#455a64" "#d84315"
     ^ {|</div><p style="margin: 0; background: #ffee58">옆 칸</p></div>

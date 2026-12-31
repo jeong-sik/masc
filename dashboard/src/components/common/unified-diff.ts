@@ -1,8 +1,16 @@
 import { html } from '../../lib/html'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import type { DiffIdeMemo, IdeMemoKind } from '../../lib/ide-memo'
 import { copyToClipboard } from './copyable-code'
 import { codeLineContent, useCodeTokens } from './use-code-tokens'
 import './rich-code-preview.css'
+
+const IDE_MEMO_KIND_LABELS: Readonly<Record<IdeMemoKind, string>> = {
+  comment: '메모',
+  decision: '결정',
+  question: '질문',
+  bookmark: '북마크',
+}
 
 export type UnifiedDiffLineKind = 'add' | 'del' | 'hunk' | 'ctx'
 
@@ -132,11 +140,20 @@ export function UnifiedDiffView(props: {
   readonly language?: string
   readonly showToolbar?: boolean
   readonly allowSplit?: boolean
+  readonly ideMemos?: ReadonlyMap<number, DiffIdeMemo>
+  readonly onMemoSteer?: (entry: DiffIdeMemo) => void
 }) {
   const { split, setSplit, wrapped, setWrapped } = useDiffLayout()
   const [copied, setCopied] = useState(false)
+  const [memoJump, setMemoJump] = useState<{ readonly rowIndex: number; readonly seq: number } | null>(null)
   const mountedRef = useRef(true)
+  const preRef = useRef<HTMLPreElement>(null)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const prevDiffRef = useRef(props.diffText)
+  if (prevDiffRef.current !== props.diffText) {
+    prevDiffRef.current = props.diffText
+    if (memoJump !== null) setMemoJump(null)
+  }
 
   useEffect(() => {
     mountedRef.current = true
@@ -149,12 +166,29 @@ export function UnifiedDiffView(props: {
     }
   }, [])
 
+  useEffect(() => {
+    if (memoJump === null) return
+    const row = preRef.current?.querySelector(`[data-diff-row="${memoJump.rowIndex}"]`)
+    if (row instanceof HTMLElement && typeof row.scrollIntoView === 'function') {
+      row.scrollIntoView({ block: 'nearest' })
+    }
+  }, [memoJump, split])
+
   const allRows = useMemo(() => (props.diffText ? parseUnifiedDiffRows(props.diffText) : []), [props.diffText])
   const truncated = props.maxLines !== undefined && allRows.length > props.maxLines
   const rows = useMemo(
     () => (truncated ? allRows.slice(0, props.maxLines) : allRows),
     [allRows, truncated, props.maxLines],
   )
+  const memoEntries = useMemo(() => {
+    if (!props.ideMemos || props.ideMemos.size === 0) return [] as readonly DiffIdeMemo[]
+    const list: DiffIdeMemo[] = []
+    for (const entry of props.ideMemos.values()) {
+      if (entry.rowIndex >= 0 && entry.rowIndex < rows.length) list.push(entry)
+    }
+    list.sort((a, b) => a.rowIndex - b.rowIndex)
+    return list
+  }, [props.ideMemos, rows.length])
 
   const shownText = useMemo(() => rows.map((r) => r.text).join('\n'), [rows])
   const tokens = useCodeTokens(
@@ -174,13 +208,43 @@ export function UnifiedDiffView(props: {
     )}`
   }
 
+  const renderInlineMemo = (entry: DiffIdeMemo | undefined) => {
+    if (entry === undefined) return null
+    return html`
+      <span className="ide-memo-inline" data-testid="ide-memo-inline" data-ide-memo-kind=${entry.memo.kind}>
+        <span className="ide-memo-badge" data-ide-memo-kind=${entry.memo.kind}>${IDE_MEMO_KIND_LABELS[entry.memo.kind]} · @${entry.memo.author}</span>
+        ${props.onMemoSteer && html`
+          <button
+            type="button"
+            className="ide-memo-steer-btn"
+            data-testid="ide-memo-steer-btn"
+            onClick=${(event: ReactMouseEvent) => {
+              event.stopPropagation()
+              props.onMemoSteer!(entry)
+            }}
+          >메모로 질문/스티어 보내기</button>
+        `}
+      </span>
+    `
+  }
+
   const showToolbar = props.showToolbar ?? true
   const side = (index: number | undefined, which: 'oldLine' | 'newLine') => {
     if (index === undefined) return html`<span className="udiff-blank" />`
     const row = rows[index]!
-    return html`<span className="udiff-row" data-kind=${row.kind}>
+    const entry = props.ideMemos?.get(index)
+    const showMemoHere = entry !== undefined && (row.kind === 'del' ? which === 'oldLine' : which === 'newLine')
+    const isJumped = memoJump?.rowIndex === index
+    const cls = `udiff-row${entry !== undefined ? ' is-ide-memo' : ''}${isJumped ? ' is-memo-jumped' : ''}`
+    return html`<span
+      className=${cls}
+      data-kind=${row.kind}
+      data-diff-row=${showMemoHere || row.kind !== 'ctx' || which === 'newLine' ? index : undefined}
+      data-ide-memo-kind=${entry?.memo.kind}
+    >
       <span className="udiff-gutter" aria-hidden="true">${row[which]}</span>
       <span className="udiff-code">${codeLineContent(tokens, index, row.text)}</span>
+      ${showMemoHere && renderInlineMemo(entry)}
     </span>`
   }
   const addCount = allRows.filter((r) => r.kind === 'add').length
@@ -228,7 +292,31 @@ export function UnifiedDiffView(props: {
           </div>
         </div>
       `}
+      ${memoEntries.length > 0 && html`
+        <div className="ide-memo-bar" role="region" aria-label="변경 내역 메모" data-testid="ide-memo-bar">
+          <span className="ide-memo-bar-label">메모 ${memoEntries.length}</span>
+          ${memoEntries.map((entry) => {
+            const lineLabel = entry.newLine !== null
+              ? `L${entry.newLine}`
+              : entry.oldLine !== null
+                ? `-${entry.oldLine}`
+                : `#${entry.rowIndex + 1}`
+            return html`
+              <button
+                key=${entry.rowIndex}
+                type="button"
+                className="ide-memo-chip"
+                data-ide-memo-kind=${entry.memo.kind}
+                data-memo-row=${entry.rowIndex}
+                title=${`${lineLabel} · ${IDE_MEMO_KIND_LABELS[entry.memo.kind]} · @${entry.memo.author}: ${entry.memo.text}`}
+                onClick=${() => setMemoJump((cur) => ({ rowIndex: entry.rowIndex, seq: (cur?.seq ?? 0) + 1 }))}
+              >${lineLabel} · ${IDE_MEMO_KIND_LABELS[entry.memo.kind]} · @${entry.memo.author}</button>
+            `
+          })}
+        </div>
+      `}
       <pre
+        ref=${preRef}
         className="udiff-pre mono"
         data-testid=${props.testId}
         tabIndex=${0}
@@ -241,11 +329,21 @@ export function UnifiedDiffView(props: {
             ? html`<span key=${i} className="udiff-shared" data-kind=${rows[both]!.kind}>${rows[both]!.text}</span>`
             : html`<span key=${i} className="udiff-pair">${side(before, 'oldLine')}${side(after, 'newLine')}</span>`)}
         </span>` : rows.map((row, idx) => {
+          const entry = props.ideMemos?.get(idx)
+          const isJumped = memoJump?.rowIndex === idx
+          const cls = `udiff-row${entry !== undefined ? ' is-ide-memo' : ''}${isJumped ? ' is-memo-jumped' : ''}`
           return html`
-            <span key=${idx} className="udiff-row" data-kind=${row.kind}>
+            <span
+              key=${idx}
+              className=${cls}
+              data-kind=${row.kind}
+              data-diff-row=${idx}
+              data-ide-memo-kind=${entry?.memo.kind}
+            >
               <span className="udiff-gutter udiff-gutter--old" aria-hidden="true">${row.oldLine ?? ''}</span>
               <span className="udiff-gutter udiff-gutter--new" aria-hidden="true">${row.newLine ?? ''}</span>
               <span className="udiff-code">${codeLineContent(tokens, idx, row.text)}</span>
+              ${renderInlineMemo(entry)}
             </span>
           `
         })}

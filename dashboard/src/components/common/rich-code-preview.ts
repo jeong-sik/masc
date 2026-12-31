@@ -22,8 +22,9 @@
 import { formatByteSize } from '../../workspaces/keepers/tool-result-state'
 import { html } from '../../lib/html'
 import { useThemeRevision } from '../../lib/use-theme-revision'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { createIsland, type Island } from '../../lib/island'
+import { IDE_MEMO_KIND_LABELS, type IdeMemo } from '../../lib/ide-memo'
 import { ChatPreviewModal, previewTrigger } from '../primitives/chat-preview-modal'
 import { AlphaTexScoreView, isLightHost, resolveCssColorToRgba } from './alphatab-score'
 import { useCopyFeedback } from './use-copy-feedback'
@@ -450,6 +451,8 @@ export function HighlightedCodeBlock({
   highlightLine = null,
   fold = true,
   document = false,
+  ideMemos,
+  onMemoSteer,
 }: {
   readonly source: string
   readonly rawLang: string
@@ -461,6 +464,10 @@ export function HighlightedCodeBlock({
   readonly fold?: boolean
   /** Use the higher fold threshold appropriate for wiki/document pages. */
   readonly document?: boolean
+  /** Optional `Ide_memo` annotations keyed by 1-based file line number. */
+  readonly ideMemos?: ReadonlyMap<number, IdeMemo>
+  /** Optional one-click steer callback for a highlighted `Ide_memo` row. */
+  readonly onMemoSteer?: (line: number, memo: IdeMemo) => void
 }) {
   const normalized = useMemo(() => source.replace(/\r\n/g, '\n'), [source])
   const plainLines = useMemo(() => normalized.split('\n'), [normalized])
@@ -481,6 +488,12 @@ export function HighlightedCodeBlock({
     setRevealedRow(targetRow)
     if (targetRow !== null) setExpanded(true)
   }
+  const [memoJump, setMemoJump] = useState<{ readonly row: number; readonly seq: number } | null>(null)
+  const prevSourceRef = useRef(normalized)
+  if (prevSourceRef.current !== normalized) {
+    prevSourceRef.current = normalized
+    if (memoJump !== null) setMemoJump(null)
+  }
   const preRef = useRef<HTMLPreElement>(null)
   // The marked row is brought into view: a DOM position, not app state.
   useEffect(() => {
@@ -490,6 +503,32 @@ export function HighlightedCodeBlock({
       row.scrollIntoView({ block: 'nearest' })
     }
   }, [targetRow, expanded])
+  useEffect(() => {
+    if (memoJump === null) return
+    const row = preRef.current?.querySelector(`[data-row="${memoJump.row}"]`)
+    if (row instanceof HTMLElement && typeof row.scrollIntoView === 'function') {
+      row.scrollIntoView({ block: 'nearest' })
+    }
+  }, [memoJump, expanded])
+  const memoEntries = useMemo(() => {
+    if (!ideMemos || ideMemos.size === 0 || firstLine === null) {
+      return [] as readonly (readonly [number, IdeMemo])[]
+    }
+    const endLine = firstLine + plainLines.length
+    const list: Array<readonly [number, IdeMemo]> = []
+    for (const [line, memo] of ideMemos) {
+      if (line >= firstLine && line < endLine) list.push([line, memo])
+    }
+    list.sort((a, b) => a[0] - b[0])
+    return list
+  }, [ideMemos, firstLine, plainLines.length])
+  const jumpToMemoLine = (line: number) => {
+    if (firstLine === null) return
+    const row = line - firstLine
+    if (row < 0 || row >= plainLines.length) return
+    if (foldable && !expanded) setExpanded(true)
+    setMemoJump((cur) => ({ row, seq: (cur?.seq ?? 0) + 1 }))
+  }
   const tokens = useCodeTokens(normalized, rawLang === '' ? null : rawLang)
   const [wrapped, setWrapped] = useState(false)
   const { feedback: copyFeedback, copy: copyCode } = useCopyFeedback()
@@ -537,14 +576,49 @@ export function HighlightedCodeBlock({
           </button>
         </div>
       </div>
+      ${memoEntries.length > 0 && html`
+        <div className="ide-memo-bar" role="region" aria-label="코드 메모" data-testid="ide-memo-bar">
+          <span className="ide-memo-bar-label">메모 ${memoEntries.length}</span>
+          ${memoEntries.map(([line, memo]) => html`
+            <button
+              key=${line}
+              type="button"
+              className="ide-memo-chip"
+              data-ide-memo-kind=${memo.kind}
+              data-memo-line=${line}
+              title=${`${line}줄 · ${IDE_MEMO_KIND_LABELS[memo.kind]} · @${memo.author}: ${memo.text}`}
+              onClick=${() => jumpToMemoLine(line)}
+            >L${line} · ${IDE_MEMO_KIND_LABELS[memo.kind]} · @${memo.author}</button>
+          `)}
+        </div>
+      `}
       <pre className="rich-code-pre mono" ref=${preRef} tabIndex=${0} role="region" aria-label=${`${badge} 코드`}><code>${plainLines.map((line, idx) => {
         const diffKind = classifyDiffLineRow(line, isDiff)
+        const lineNumber = firstLine === null ? null : idx + firstLine
+        const memo = lineNumber !== null ? ideMemos?.get(lineNumber) : undefined
         const base = diffKind ? `rich-code-row is-diff-${diffKind}` : 'rich-code-row'
-        const cls = idx === targetRow ? `${base} is-marked` : base
+        const marked = idx === targetRow || (targetRow === null && idx === memoJump?.row)
+        const cls = `${base}${marked ? ' is-marked' : ''}${memo !== undefined ? ' is-ide-memo' : ''}`
         return html`
-          <span key=${idx} className=${cls} data-row=${idx}>
+          <span key=${idx} className=${cls} data-row=${idx} data-ide-memo-kind=${memo?.kind}>
             <span className="rich-code-gutter" aria-hidden="true">${firstLine === null ? '' : idx + firstLine}</span>
             <span className="rich-code-line">${tokens === null ? (line || ' ') : codeLineContent(tokens, idx, line)}</span>
+            ${memo !== undefined && html`
+              <span className="ide-memo-inline" data-testid="ide-memo-inline" data-ide-memo-kind=${memo.kind}>
+                <span className="ide-memo-badge" data-ide-memo-kind=${memo.kind}>${IDE_MEMO_KIND_LABELS[memo.kind]} · @${memo.author}</span>
+                ${onMemoSteer && lineNumber !== null && html`
+                  <button
+                    type="button"
+                    className="ide-memo-steer-btn"
+                    data-testid="ide-memo-steer-btn"
+                    onClick=${(event: ReactMouseEvent) => {
+                      event.stopPropagation()
+                      onMemoSteer(lineNumber, memo)
+                    }}
+                  >메모로 질문/스티어 보내기</button>
+                `}
+              </span>
+            `}
           </span>
         `
       })}</code></pre>

@@ -39,11 +39,13 @@ function describedIn(component: Component, components: Components): Described {
 
 /** What a component cannot be called, and what it cannot call something that it is given: one name serves in every language. */
 const TAKEN = new Set([...SWIFT.NAMES, ...REACT_NATIVE.NAMES, ...COMPOSE.NAMES, ...FLUTTER.NAMES]), WORDS = new Set([...SWIFT_WORDS, ...REACT_NATIVE.WORDS, ...REACT_NATIVE.SHARED, ...COMPOSE.WORDS, ...FLUTTER.WORDS, ...FLUTTER.SHARED, ACTION, ...'children isTall isWide key modifier onChange onClick onPress ref style testID told'.split(' ')])
+/** Dart has no other letters for the name of a class, and a release has none for that of a file. */
+const PLAIN = /^[\x21-\x7e]+$/
 const namedIn = (design: string): Named => {
   // Each has a file, and no release takes two whose names differ in nothing but a capital.
   const own = new Set(['Screen', 'Content', 'Preview'].map(what => `${typeFor(design)}${what}`.toLowerCase()))
   return {
-    typeFor: called => { const name = typeFor(called); return TAKEN.has(name) || own.has(name.toLowerCase()) ? `${name}View` : name },
+    typeFor: called => { const name = typeFor(called.split(/\s+/).filter(word => PLAIN.test(word)).join(' ')); return TAKEN.has(name) || own.has(name.toLowerCase()) ? `${name}View` : name },
     valueFor: called => { const name = camel(called) ?? 'text'; return WORDS.has(name) ? `${name}Text` : name },
   }
 }

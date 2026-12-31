@@ -56,16 +56,19 @@ test('a part that no view of its own can draw is written out, and somebody is to
   await stands(hand, html, parts, fromComponents(screen))
 })
 
-test('a part that is called like the page has a file of its own in every app, and the guide leads there', { ...drawing, timeout: 120_000 }, async t => {
+test('a part has a file of its own in every app, also one that is called like the page or looks another way by a word of Korean, and the guide leads there', { ...drawing, timeout: 120_000 }, async t => {
   const { hello, told, kept, drawn, draft: draftOf } = await start(t), folder = await mkdtemp(join(tmpdir(), 'design-names-'))
   t.after(() => rm(folder, { recursive: true, force: true }))
   await hello()
-  const draft = { ...await draftOf('<main><order-desk-screen name="식빵"></order-desk-screen></main>'), parts: [{ name: 'order-desk-screen', text: await kept.put('<p>{name}</p>') }] }
+  const parts = { 'order-desk-screen': '<p>{name}</p>', 'day-tag': '<style>.tag[data-tone="급함"] { padding: 12px; font-weight: 700 }</style><p class="tag" data-tone="{tone}">오늘</p>' }
+  const draft = { ...await draftOf('<main><order-desk-screen name="식빵"></order-desk-screen><day-tag tone="급함"></day-tag><day-tag tone="보통"></day-tag></main>'), parts: await Promise.all(Object.entries(parts).map(async ([name, html]) => ({ name, text: await kept.put(html) }))) }
   const { page, frames } = await told({ ask: 'draw', draft, frames: ['390'], brief: '' }), pictures = frames.map(({ frame, picture }) => ({ frame, picture }))
   // The page of the second differs from the part in one capital, and many disks take the two for one file.
   for (const name of ['order-desk', 'orderdesk']) {
     const packed = join(folder, `${name}.tar`), read = async (file: string) => (await promisify(execFile)('tar', ['-xOf', packed, `${name}/${file}`])).stdout
     await writeFile(packed, (await drawn.get((await told({ ask: 'carry', draft, page, pictures, name, version: '1.0.0', story: [] })).tar))!)
+    const { components } = JSON.parse(await read('screen.json')) as Screen
+    assert.deepEqual(components.filter(({ part }) => part === 'day-tag').map(one => one.name), ['DayTag', 'DayTag2'])
     const led = [...(await read('DESIGN.md')).matchAll(/such as `(\w+)` in `([^`]+)`/g)]
     assert.ok(led.length > 0)
     for (const [, component = '', file = ''] of led) {

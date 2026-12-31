@@ -490,6 +490,55 @@ steps = [{ service = "own", model = "tiny" }]
         asks('the recorded default, from its own folder', self.base)
         asks('the recorded default, from a folder with no workspace', self.root / 'home')
 
+    def test_setup_without_its_screens_asks_accounts_only_in_a_workspace_somebody_chose(self):
+        server, _ = self.order_of_two()
+        started, client = self.root / 'started', self.root / 'bin/claude'
+        signed_in = client.rename(self.root / 'signed-in-claude')
+        client.write_text(f'#!/bin/sh\necho started >> "{started}"\nexec "{signed_in}" "$@"\n')
+        client.chmod(0o700)
+        # Its port is taken, so setup ends before it starts a server.
+        port = server.address.rpartition(':')[2]
+
+        def setup(cwd, *options):
+            server.asked.clear()
+            started.unlink(missing_ok=True)
+            return subprocess.run(
+                [str(MASC), 'setup', '--port', port, *options], cwd=cwd, env=self.env,
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+
+        def files():
+            return {path: path.read_bytes() for path in self.base.rglob('*') if path.is_file()}
+
+        before = files()
+        for options in (['--no-browser'], ['--connect', 'claude-code']):
+            with self.subTest('only the current directory', options=options):
+                refused = setup(self.base, *options)
+                self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+                self.assertIn('--base-path', refused.stderr)
+                self.assertIn('--record-default', refused.stderr)
+                self.assertEqual(server.asked, [])
+                self.assertFalse(started.exists())
+                self.assertEqual(files(), before)
+
+        def asks(case, cwd, *options):
+            with self.subTest(case):
+                ended = setup(cwd, '--no-browser', *options)
+                self.assertTrue(started.exists(), ended.stdout + ended.stderr)
+                self.assertNotEqual(ended.returncode, NOBODY_CAN_WORK, ended.stdout + ended.stderr)
+
+        asks('--base-path', self.base, '--base-path', '.')
+        with self.subTest('a first install without a terminal'):
+            new = self.root / 'new'
+            ended = setup(self.root / 'home', '--no-browser', '--base-path', str(new))
+            self.assertEqual(ended.returncode, NOBODY_CAN_WORK, ended.stdout + ended.stderr)
+            self.assertTrue((new / '.masc/config/runtime.toml').is_file())
+        record = self.root / 'config/masc/default-base-path'
+        self.assertFalse(record.exists())
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(f'{self.base}\n')
+        asks('the recorded default, from its own folder', self.base)
+        asks('the recorded default, from a folder with no workspace', self.root / 'home')
+
 
 if __name__ == '__main__':
     unittest.main()

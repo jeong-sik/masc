@@ -89,7 +89,7 @@
 앱에서 버튼과 링크가 할 일은 그 플랫폼 폴더의 `SlowBreadScreen`에 적습니다. 포스터, 카드, 슬라이드에는 앱 화면이 없습니다.
 
 받은 폴더의 `page.html`을 열면 시안이 그대로 보이고, 부품마다 쓰는 법은 `DESIGN.md`에 있습니다.
-색과 글꼴과 간격은 웹과 React에서 `foundation.css`와 `tailwind.css`로 받습니다. 다른 도구에 넣을 `tokens.json`은 **모든 파일 받기**에 들어 있습니다.
+색과 글꼴과 간격을 다른 페이지에도 쓰려면 웹과 React에서는 `foundation.css`나 `tailwind.css`를 부릅니다. 다른 도구에 넣을 `tokens.json`은 **모든 파일 받기**에 들어 있습니다.
 
 처음 켜는 법, 고른 뒤의 일까지 Keeper에게 맡기는 법, 문제가 생겼을 때 볼 것은
 [디자인 스튜디오 사용법](https://github.com/jeong-sik/masc/blob/main/docs/guides/design-studio.md)에 있습니다.

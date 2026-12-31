@@ -61,8 +61,15 @@ test('a part hands on what it was given, and the inner one keeps its own words w
 
 test('the page is a component too, in which a brace is a letter and a slot an element', () => {
   const { react } = made({ 'day-row': '<li title="{day}">{day} <slot>closed</slot></li>' }, { sheet: '<ul>\n <day-row day="Thu">{day}</day-row>\n <day-row day="Fri"></day-row>\n</ul><p title="{a=b}">{day} <slot name="hours">10 to 6</slot></p>' })
-  const [list, line] = run(react, PAGE, {}) as unknown as readonly Drawn[]
+  const [list, line] = run(react, PAGE, {}).inside as readonly Drawn[]
   assert.deepEqual([wordsIn(list), wordsIn(line), line!.props['title']], ['Thu {day}Fri closed', '{day} 10 to 6', '{a=b}'])
+})
+
+test('one element stands for html and body in React, with what the two have and whose page it is', () => {
+  const sheet = '<html class="a" lang="en" title="x" style="color: red"><body class="b" title="y" style="margin: 0" data-page-of="other"><p>1</p></body></html>'
+  const standing = (html: string) => run(new Map(reactFiles(componentsOf([], html, { design: 'loaf', lang: 'ko' }).components, 'loaf', new Map()).files.map(f => [f.file, f.text])), PAGE, {}).props
+  assert.deepEqual(standing(sheet), { lang: 'en', className: 'a b', title: 'y', style: { color: 'red', margin: '0' }, 'data-page-of': 'loaf' })
+  assert.deepEqual(standing('<p>1</p>'), { lang: 'ko', 'data-page-of': 'loaf' })
 })
 
 test('no part takes a name that a file for React has for something else', () => {

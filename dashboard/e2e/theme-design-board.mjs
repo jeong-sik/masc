@@ -192,14 +192,14 @@ async function checkCode({ page, size, capture, studio, files, kept, pack }) {
   const web = {
     'DESIGN.md': '# ' + design + '\n\nHow to begin.\n',
     'components/Page.css': '.game { background: var(--night); color: white; }\n',
-    'components/Page.tsx': `import './Page.css'
-
-export function Page() {
+    'components/Page.tsx': `export function Page() {
   return (
-    <article className="game">
-      <h1>오후 2시</h1>
-      <p>새벽 vs 노을</p>
-    </article>
+    <div lang="ko" data-page-of="${design}">
+      <article className="game">
+        <h1>오후 2시</h1>
+        <p>새벽 vs 노을</p>
+      </article>
+    </div>
   )
 }
 `,

@@ -22,7 +22,10 @@ export const wearerOf = (read: Pick<Foundation, 'name'>): string => `:root:where
 interface Row { readonly name: string; readonly value: string; readonly note: string }
 const lines = (rows: readonly Row[], indent: string) => rows.map(({ name, value, note }) => `${indent}${name}: ${value};${note && ` ${comment(note)}`}`).join('\n')
 
-export function foundationCss(decided: Decided, faces: readonly string[]): { readonly css: string; readonly lost: readonly Loss[] } {
+/** The names of a foundation for whoever is said to wear them, and what a page has to know before it reads them. */
+export interface Named { readonly names: (worn: string) => readonly string[]; readonly known: readonly string[] }
+
+export function foundationCss(decided: Decided, faces: readonly string[]): Named & { readonly css: string; readonly lost: readonly Loss[] } {
   const { read, values } = decided, screen = screenOf(values), lost: Loss[] = []
 
   const row = (d: Definition, dark: boolean): Row & { readonly alive: boolean } => {
@@ -52,16 +55,19 @@ export function foundationCss(decided: Decided, faces: readonly string[]): { rea
   const grows = `${light}${night}`.includes(ALONG)
   const helpers = grows ? `  ${comment(`How far this screen is on the way from ${screen.narrow}px to ${screen.wide}px, from 0 to 1. What is multiplied by a size that grows itself goes the way that is weighed by that size, and so grows in a straight line, as it was drawn.`)}
 ${lines([{ name: SCREEN_WIDTH, value: '100vw', note: '' }, { name: ALONG, value: along(screen), note: '' }, ...ways(false)], '  ')}\n` : ''
-  const dark = [lines(ways(true), '    '), night].filter(Boolean).join('\n'), worn = wearerOf(read)
+  const dark = [lines(ways(true), '    '), night].filter(Boolean).join('\n'), known = grows ? [KNOWN_WIDTH] : []
+  const names = (worn: string) => [
+    `${worn} {\n  color-scheme: ${schemeOf(values)};\n${helpers}${light}\n}`,
+    ...(dark ? [`@media (prefers-color-scheme: dark) {\n  ${worn} {\n${dark}\n  }\n}`] : []),
+  ]
   const css = [
     comment(`${read.name}${read.about ? `, "${read.about}"` : ''}. ${OPENING} Write var(--name) in your styles, never the number. The whole page has them, and where an element has ${cornerOf(read).slice(1, -1)}, only that one.`),
     ...faces,
-    ...(grows ? [KNOWN_WIDTH] : []),
-    `${worn} {\n  color-scheme: ${schemeOf(values)};\n${helpers}${light}\n}`,
-    ...(dark ? [`@media (prefers-color-scheme: dark) {\n  ${worn} {\n${dark}\n  }\n}`] : []),
+    ...known,
+    ...names(wearerOf(read)),
     `${comment('What the page itself wears in ground.css, for an element that wears this alone. A class of Tailwind on that element does not win over it, and one inside it does.')}\n${cornerOf(read)} { ${pageStyle(values)}; }`,
   ].join('\n\n')
-  return { css: `${css}\n`, lost }
+  return { css: `${css}\n`, names, known, lost }
 }
 
 export const groundCss = ({ read, values }: Decided): string => `${comment(

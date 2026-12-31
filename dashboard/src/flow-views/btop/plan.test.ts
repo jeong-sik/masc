@@ -214,6 +214,14 @@ describe('the skyline', () => {
   })
 })
 
+it('tells a line nobody could read from one that carried something and one that did not', () => {
+  const { plan: p } = plan(scene(['ada', 'bo', 'cy'].map(name => working(name)), [flow('mail', 0, [['ada', 5], ['bo', null], ['cy', 0]])]))
+  const drawn = new Map(p.threads.map(({ keeper: name, shows, unread }) => [name, { shows, unread }]))
+  expect(drawn.get('ada')).toEqual({ shows: 'light', unread: false })
+  expect(drawn.get('bo')).toEqual({ shows: 'light', unread: true })
+  expect(drawn.get('cy')).toEqual({ shows: 'dots', unread: false })
+})
+
 it('keeps a group connection visible without assigning its volume to any member', () => {
   const { plan: p } = plan(mixedQueues(['ada', 'bo'], 2000))
   const group = p.threads.filter(t => t.end === 'group:team')

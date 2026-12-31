@@ -61,8 +61,11 @@ function drawThread(o: Marks, t: Thread, per: number, beadLoad: number, alpha: n
   if (ends !== null) { run.addColorStop(Math.max(0.55, Math.min(0.96, (ends - 50 - x0) / (x1 - x0))), shade(t.tint, 0.5, a)); run.addColorStop(1, shade(t.tint, 0.54, 0)) } else run.addColorStop(1, shade(t.tint, 0.54, a))
   o.strokeStyle = run
   o.lineWidth = 1.6
+  // Where nobody could read what came, the light has gaps.
+  if (t.unread) o.setLineDash([7, 6])
   trace(o, ends === null ? t.points : t.points.filter(([x]) => x <= ends))
   o.stroke()
+  o.setLineDash([])
   // An unmeasured connection has no beads. A known zero has its own dotted line.
   if (t.load === null) return
   const random = randomOf(`${t.flow}>${t.keeper}#${index}`), beads = Math.max(1, Math.round(t.load / beadLoad))

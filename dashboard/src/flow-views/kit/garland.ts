@@ -199,7 +199,7 @@ export function limbsOf(garland: Garland): Limb[] {
 /** What a way shows of the day. `broken`: the flow is off, or nobody could read how much came. `bare`: nothing came.
  * `full`: something did. A way that carried nothing must not look like one that did. */
 export type Traffic = 'broken' | 'bare' | 'full'
-export function trafficOf(flow: Pick<SceneFlow, 'on'>, ahead: readonly Hanging[]): Traffic {
+export function trafficOf(flow: Pick<SceneFlow, 'on'>, ahead: readonly Pick<Hanging, 'stop'>[]): Traffic {
   if (!flow.on) return 'broken'
   const counts = ahead.map(({ stop }) => stop.receiver.delivered)
   if (counts.some(count => count !== null && count > 0)) return 'full'

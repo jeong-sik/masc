@@ -29,8 +29,14 @@ export function stop(p: Paint, station: Station, colour: string) {
   const { c } = p, { box, point: { x, y }, port, stop } = station
   const { keeper, receiver, transfer } = stop, { end } = receiver
   const px = port.x + 12, py = port.y + 12, on = { fill: ink, outline: sheet }
-  disk(c, px, py, 7, ink)
-  disk(c, px, py, 4.5, port.flow.canChange ? sheet : colour)
+  if (port.flow.on && receiver.delivered === null) {
+    disk(c, px, py, 9.5, ink)
+    disk(c, px, py, 7.5, sheet)
+    label(c, '?', rect(px - 7, py - 7, 14, 14), digits, 13, ink, 'center')
+  } else {
+    disk(c, px, py, 7, ink)
+    disk(c, px, py, 4.5, port.flow.canChange ? sheet : colour)
+  }
   const wait = receiver.waiting && receiver.waiting.count ? waitingText(receiver, p.unix) : null
   if (!keeper) {
     disk(c, x, y, 21, ink)

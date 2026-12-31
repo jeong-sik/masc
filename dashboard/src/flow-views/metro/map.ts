@@ -1,9 +1,9 @@
 import type { Paint } from '../kit/canvas'
 import { age, census, disk, flowCount, flowTitle, inView, label, portrait, rect } from '../kit/canvas-words'
 import { byHour } from '../kit/day'
-import { alongTrail } from '../kit/garland'
+import { alongTrail, trafficOf, type Traffic } from '../kit/garland'
 import type { Point } from '../kit/rail'
-import type { Route } from '../kit/routes'
+import type { Route, Stop } from '../kit/routes'
 import type { Box } from '../look'
 import type { SceneAsk } from '../scene'
 import type { MapPage, Strip } from './plan'
@@ -69,6 +69,30 @@ export function cornersOf(stops: readonly Point[]): Point[] {
   return corners
 }
 
+/** The line in stretches, as long as each can be. A stretch shows what is known of all who are still ahead on it, also
+ * of those where the line goes on below. */
+export function stretchesOf({ route: { flow, stops }, start, stations, next, reverse, x, width }: Strip) {
+  const stretches: { readonly traffic: Traffic; readonly corners: Point[] }[] = []
+  let from = start
+  const go = (way: readonly Point[], ahead: readonly Stop[]) => {
+    const traffic = trafficOf(flow, ahead.map(stop => ({ stop }))), last = stretches.at(-1)
+    if (last?.traffic === traffic) last.corners.push(...way)
+    else stretches.push({ traffic, corners: [from, ...way] })
+    from = way.at(-1) ?? from
+  }
+  let passed = 0
+  for (const { point, stop } of stations) {
+    const at = stops.indexOf(stop)
+    go(cornersOf([from, point]).slice(1), stops.slice(at))
+    passed = at + 1
+  }
+  if (next) {
+    const edge = reverse ? x + 6 : x + width - 6
+    go([{ x: edge, y: from.y }, { x: edge, y: next.y }, next], stops.slice(passed))
+  }
+  return stretches
+}
+
 /** Through all corners, each of them round. */
 function trace(c: CanvasRenderingContext2D, corners: readonly Point[], radius: number) {
   const [first] = corners, last = corners.at(-1)
@@ -86,27 +110,21 @@ function trace(c: CanvasRenderingContext2D, corners: readonly Point[], radius: n
 function rails(p: Paint, s: Strip, max: number) {
   const { c } = p, { flow, number } = s.route
   const colour = routeColour(s.route)
-  // A line whose day is not known is thin and dotted, however much is said to go along it.
-  const dotted = !flow.on || flow.day === null
-  const weight = dotted || flow.delivered === null ? 5 : 5 + 13 * Math.sqrt(flow.delivered / max)
-  const end = s.stations.at(-1)?.point
-  if (!end) return
-  const stops = [s.start, ...s.stations.map(({ point }) => point)], corners = cornersOf(stops)
-  if (s.next) {
-    const edge = s.reverse ? s.x + 6 : s.x + s.width - 6
-    corners.push({ x: edge, y: end.y }, { x: edge, y: s.next.y }, s.next)
-  }
+  // When not all of it could be read, the line is as wide as what was.
+  const known = flow.delivered ?? flow.receivers.reduce((sum, { delivered }) => sum + (delivered ?? 0), 0)
+  const weight = 5 + 13 * Math.sqrt(Math.min(1, known / max))
+  if (!s.stations.length) return
+  const stops = [s.start, ...s.stations.map(({ point }) => point)], stretches = stretchesOf(s)
   c.save()
   c.globalAlpha = p.light.flow(flow.id) ? 1 : 0.24
   c.lineCap = 'round'
   c.lineJoin = 'round'
-  if (dotted) c.setLineDash([2, 11])
-  c.strokeStyle = sheet
-  c.lineWidth = weight + 8
-  trace(c, corners, 26)
-  c.lineWidth = weight
-  c.strokeStyle = colour
-  trace(c, corners, 26)
+  for (const [surface, more] of [[sheet, 8], [colour, 0]] as const) for (const { traffic, corners } of stretches) {
+    c.setLineDash(traffic === 'broken' ? [2, 11] : [])
+    c.strokeStyle = surface
+    c.lineWidth = (traffic === 'full' ? weight : 5) + more
+    trace(c, corners, 26)
+  }
   c.setLineDash([])
   const big = s.first && number === 1
   badge(p, number, colour, s.start, big ? 27 : 20)

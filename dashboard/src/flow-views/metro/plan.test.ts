@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { canvasGround, findRegion } from '../kit/canvas'
 import { flow, keeper, sample, scene, working } from '../kit/scenes.test-fixture'
 import { checkTargets } from '../kit/targets.test-fixture'
-import { cornersOf } from './map'
+import { cornersOf, stretchesOf } from './map'
 import { mapOf } from './plan'
 
 describe('the route map', () => {
@@ -50,6 +50,31 @@ describe('the route map', () => {
         if (!from || Math.abs(to.y - from.y) < 0.01) continue
         expect(Math.abs(to.x - from.x)).toBeCloseTo(Math.abs(to.y - from.y))
       }
+    }
+  })
+
+  it('breaks a line only where nobody could read what came to all who are still ahead', () => {
+    const names = Array.from({ length: 12 }, (_, i) => 'stop-' + i), view = { width: 1040, height: 504 }
+    const seen = (counts: readonly (number | null)[], on = true) => {
+      const line = { ...flow('one', 0, names.map((n, i) => [n, counts[i] ?? null])), on }
+      const { strips } = mapOf(scene(names.map(n => keeper(n)), [line]), view)
+      return strips.map(strip => ({ strip, stretches: stretchesOf(strip) }))
+    }
+    const most = names.map(() => 4), kinds = (rows: ReturnType<typeof seen>) => rows.map(row => row.stretches.map(s => s.traffic))
+    const middle = seen(most.map((n, i) => i === 3 ? null : n))
+    expect(middle.length).toBeGreaterThan(1)
+    expect(kinds(middle)).toEqual(middle.map(() => ['full']))
+    const last = seen(most.map((n, i) => i === 11 ? null : n)), end = last.at(-1)
+    expect(kinds(last)).toEqual(last.map((_, i) => i === last.length - 1 ? ['full', 'broken'] : ['full']))
+    expect(end?.stretches.at(-1)?.corners[0]).toEqual(end?.strip.stations.at(-2)?.point)
+    expect(kinds(seen(names.map(() => 0)))).toEqual(middle.map(() => ['bare']))
+    expect(kinds(seen(names.map(() => null)))).toEqual(middle.map(() => ['broken']))
+    expect(kinds(seen(most, false))).toEqual(middle.map(() => ['broken']))
+    // However it is cut, it is one line without a gap.
+    for (const { strip, stretches } of last) {
+      expect(stretches[0]?.corners[0]).toEqual(strip.start)
+      for (const [i, { corners }] of stretches.entries()) if (i > 0) expect(corners[0]).toEqual(stretches[i - 1]?.corners.at(-1))
+      expect(stretches.at(-1)?.corners.at(-1)).toEqual(strip.next ?? strip.stations.at(-1)?.point)
     }
   })
 

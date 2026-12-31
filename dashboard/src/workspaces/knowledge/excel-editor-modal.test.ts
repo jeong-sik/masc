@@ -184,6 +184,18 @@ describe('<ExcelEditorModal>', () => {
     expect(onClose).toHaveBeenCalledOnce()
   })
 
+  it('shows what the editor complains of while it waits for the last change', async () => {
+    await edited(server().fetchImpl)
+    say('changed', true)
+    say('error', { errorCode: -8, errorDescription: 'The document security token has expired.' })
+    close()
+    expect(screen.getByTestId('excel-editor-trouble').textContent).toContain('token has expired')
+
+    say('error', { errorCode: -20, errorDescription: 'The connection is lost.' })
+    expect(screen.getByTestId('excel-editor-trouble').textContent).toContain('connection is lost')
+    screen.getByTestId('excel-editor-frame')
+  })
+
   it('waits for the last save and posts the newest copy once', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {

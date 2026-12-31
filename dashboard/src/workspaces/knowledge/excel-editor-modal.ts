@@ -49,7 +49,7 @@ type EditorState =
   | { readonly kind: 'open'; readonly trouble: string | null }
   | { readonly kind: 'failed'; readonly title: string; readonly detail: string }
   /** The frame stays until the editor has sent every change and masc says how often it has closed so far. */
-  | { readonly kind: 'leaving' }
+  | { readonly kind: 'leaving'; readonly trouble: string | null }
   /** The frame is gone; masc has yet to hear the editor close once more than `before`. */
   | { readonly kind: 'closing'; readonly before: number }
   | { readonly kind: 'closed' }
@@ -210,7 +210,7 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
           setState((now) => {
             const detail = describeEditorError(data.detail)
             if (now.kind === 'opening') return { kind: 'failed', title: '편집기가 파일을 열지 못했습니다', detail }
-            return now.kind === 'open' ? { kind: 'open', trouble: detail } : now
+            return now.kind === 'open' || now.kind === 'leaving' ? { ...now, trouble: detail } : now
           })
           return
         default:
@@ -238,6 +238,7 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
   }, [edit, framed])
 
   const leaving = state.kind === 'leaving'
+  const sent = leaving && !unsent
   const before = state.kind === 'closing' ? state.before : null
   const closing = leaving || before !== null
   const closingFailed = before !== null && !news.beingEdited && missing !== null
@@ -259,7 +260,7 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
       if (answer.ok) {
         setNews(answer.value)
         const { beingEdited, closings, saves } = answer.value
-        if (leaving && !unsent) {
+        if (sent) {
           setState({ kind: 'closing', before: closings })
           return
         }
@@ -278,11 +279,11 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
       controller.abort()
       window.clearTimeout(timer)
     }
-  }, [before, changed, closing, edit, fetchImpl, isCurrent, leaving, state.kind, unsent])
+  }, [before, changed, closing, edit, fetchImpl, isCurrent, sent, state.kind])
 
   const leave = () => {
     if (post.kind === 'posting') return
-    if (changed && state.kind === 'open') setState({ kind: 'leaving' })
+    if (changed && state.kind === 'open') setState({ kind: 'leaving', trouble: state.trouble })
     else onClose()
   }
   const escape = useEffectEvent((event: KeyboardEvent) => {
@@ -300,7 +301,7 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
   if (!canEdit) return null
 
   const slow = state.kind === 'opening' && state.slow
-  const trouble = state.kind === 'open' ? state.trouble : null
+  const trouble = state.kind === 'open' || state.kind === 'leaving' ? state.trouble : null
   const retry = () => {
     setEdit(null)
     setChanged(false)
@@ -396,6 +397,7 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
                 src=${edit.editor + EDITOR_PAGE}
                 sandbox="allow-scripts allow-same-origin"
                 referrerPolicy="no-referrer"
+                inert=${leaving}
                 data-testid="excel-editor-frame"
               ></iframe>
             `}

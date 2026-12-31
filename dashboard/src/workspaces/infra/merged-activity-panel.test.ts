@@ -393,4 +393,17 @@ describe('MergedActivityPanel', () => {
     // Expanded row 0 stays mounted via VirtualList selectedKey while scrolled away.
     expect(view.getByTestId('merged-activity-detail-payload')).toBeTruthy()
   })
+
+  it('keeps short activity lists compact instead of forcing a tall empty viewport', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => activityPage('single', { next: false, total: 1 }))
+    const view = renderInShell(h(MergedActivityPanel, {}))
+    await view.findByText('row single')
+
+    const scroller = view.getByTestId('merged-activity-list').querySelector<HTMLElement>('.vlist')!
+    expect(scroller.style.height).toBe('88px')
+
+    // Expanding detail grows the compact cap so StructuredPayloadView has room.
+    fireEvent.click(view.getByRole('button', { name: '세부' }))
+    expect(scroller.style.height).toBe('336px')
+  })
 })

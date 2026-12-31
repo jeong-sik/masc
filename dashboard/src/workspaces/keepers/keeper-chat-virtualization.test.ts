@@ -301,6 +301,107 @@ describe('KeeperChatTab hot-feed virtualization', () => {
     expect(logEl.scrollTop).toBe(afterWheelTop)
   })
 
+  it('stays at the bottom in following mode when remounting with already-cached messages on a 600px viewport', async () => {
+    const cachedBatch = makeHistoryMessages(0, 100)
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const { pathname } = new URL(String(input), window.location.origin)
+      if (pathname.endsWith('/chat/history/page')) {
+        return Response.json({ messages: cachedBatch, has_more: false, next_cursor: null })
+      }
+      return Response.json({ messages: [], operations: [], rows: [] })
+    }))
+
+    // Mimic real-browser scrollTo mutating scrollTop (and viewport height present from Render 1).
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('kp-chat-list') ? 600 : 0
+    })
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      if (!this.classList.contains('kp-chat-list')) return 0
+      const inner = this.querySelector<HTMLElement>('[data-testid="keeper-chat-virtual-inner"]')
+      if (inner) {
+        const parsed = Number.parseFloat(inner.style.height)
+        return Number.isFinite(parsed) ? parsed : 0
+      }
+      return this.querySelectorAll('article.kp-msg').length * 100
+    })
+    const originalScrollTo = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTo')
+    Element.prototype.scrollTo = function (
+      this: Element,
+      optionsOrX?: ScrollToOptions | number,
+      y?: number,
+    ) {
+      const top = typeof optionsOrX === 'number' ? (y ?? 0) : (optionsOrX?.top ?? 0)
+      this.scrollTop = top
+    }
+
+    try {
+      // First mount populates the in-memory message cache for `scout`.
+      const first = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+      await waitFor(() => expect(first.queryByText('Transcript line 99')).not.toBeNull())
+      first.unmount()
+
+      // Remount with 100 already-cached messages: virtualizer attach must NOT reset scrollTop to 0!
+      const second = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+      const logEl = second.getByLabelText('Keeper 대화 기록') as HTMLDivElement
+      await waitFor(() => expect(second.queryByTestId('keeper-chat-virtual-inner')).not.toBeNull())
+
+      // Simulate browser delivering the post-attach scroll event at current scrollTop.
+      fireEvent.scroll(logEl)
+      await waitFor(() => expect(second.queryByText('Transcript line 99')).not.toBeNull())
+      expect(logEl.scrollTop).toBeGreaterThan(0)
+      expect(second.container.querySelector('[data-testid="chat-scroll-bottom"]')).toBeNull()
+      expect(logEl.querySelectorAll('[data-chat-item-key]').length).toBeLessThan(40)
+    } finally {
+      if (originalScrollTo) Object.defineProperty(Element.prototype, 'scrollTo', originalScrollTo)
+      else Reflect.deleteProperty(Element.prototype, 'scrollTo')
+    }
+  })
+
+  it('stays virtualized when an ancestor hides the chat (clientHeight drops 600 -> 0)', async () => {
+    const callbacks: (() => void)[] = []
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(cb: () => void) {
+        callbacks.push(cb)
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    })
+
+    const initialBatch = makeHistoryMessages(400, 100)
+    const earlierBatch = makeHistoryMessages(0, 400)
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const { pathname, searchParams } = new URL(String(input), window.location.origin)
+      if (pathname.endsWith('/chat/history/page')) {
+        if (searchParams.get('cursor') === 'cur-earlier') {
+          return Response.json({ messages: earlierBatch, has_more: false, next_cursor: null })
+        }
+        return Response.json({ messages: initialBatch, has_more: true, next_cursor: 'cur-earlier' })
+      }
+      return Response.json({ messages: [], operations: [], rows: [] })
+    }))
+
+    let currentHeight = 600
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('kp-chat-list') ? currentHeight : 0
+    })
+
+    const view = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    await waitFor(() => expect(view.queryByTestId('keeper-chat-virtual-inner')).not.toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: '이전 대화 불러오기' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: '이전 대화 불러오기' })).toBeNull())
+
+    const logEl = view.getByLabelText('Keeper 대화 기록') as HTMLDivElement
+    expect(logEl.querySelectorAll('[data-chat-item-key]').length).toBeLessThan(40)
+
+    // Hide container (display: none -> clientHeight = 0) and trigger ResizeObserver.
+    currentHeight = 0
+    act(() => { for (const cb of callbacks) cb() })
+
+    expect(view.queryByTestId('keeper-chat-virtual-inner')).not.toBeNull()
+    expect(logEl.querySelectorAll('[data-chat-item-key]').length).toBeLessThan(40)
+  })
+
   it('falls back to unwindowed rendering when scroll container has zero clientHeight (JSDOM fallback)', async () => {
     const messages = makeHistoryMessages(0, 50)
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {

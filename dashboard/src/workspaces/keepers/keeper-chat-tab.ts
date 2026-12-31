@@ -489,7 +489,9 @@ function KeeperChatView(props: KeeperChatTabProps) {
     if (!list) return
     const syncHeight = () => {
       const next = list.clientHeight
-      setViewportHeight((prev) => (prev === next ? prev : next))
+      // Ignore 0-height reports (e.g. ancestor `display: none`) so an already
+      // virtualized feed stays windowed instead of remounting all rows raw.
+      if (next > 0) setViewportHeight((prev) => (prev === next ? prev : next))
     }
     syncHeight()
     if (typeof ResizeObserver === 'undefined') return
@@ -502,15 +504,23 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const liveViewportHeight = scroll.listRef.current?.clientHeight ?? 0
   const effectiveViewportHeight = liveViewportHeight > 0 ? liveViewportHeight : viewportHeight
   const isVirtualized = effectiveViewportHeight > 0 && shown.items.length > 0
-  const wasVirtualizedRef = useRef(isVirtualized)
-  const pendingAttachScrollTopRef = useRef<number | null>(null)
-  if (isVirtualized && !wasVirtualizedRef.current) {
-    const list = scroll.listRef.current
-    if (list && list.scrollTop > 0 && scroll.latest !== null) {
-      pendingAttachScrollTopRef.current = list.scrollTop
+  const wasVirtualizedRef = useRef(false)
+  const pendingAttachRestoreRef = useRef<{ readonly kind: 'bottom' } | { readonly kind: 'offset'; readonly top: number } | null>(null)
+
+  const { isFollowing, toBottom, listRef } = scroll
+  // Capture attach intent at commit time right before `useVirtualList` attaches its scroll element
+  // (concurrent-pure: never read live DOM or mutate refs during render).
+  useLayoutEffect(() => {
+    if (isVirtualized && !wasVirtualizedRef.current) {
+      if (isFollowing()) {
+        pendingAttachRestoreRef.current = { kind: 'bottom' }
+      } else {
+        const top = listRef.current?.scrollTop ?? 0
+        if (top > 0) pendingAttachRestoreRef.current = { kind: 'offset', top }
+      }
     }
-  }
-  wasVirtualizedRef.current = isVirtualized
+    wasVirtualizedRef.current = isVirtualized
+  }, [isVirtualized, isFollowing, listRef])
 
   const scrollMargin = useChatFeedScrollMargin(scroll.listRef, scroll.feedRef, isVirtualized)
   const shownItemsRef = useRef(shown.items)
@@ -575,12 +585,16 @@ function KeeperChatView(props: KeeperChatTabProps) {
   })
 
   useLayoutEffect(() => {
-    const restore = pendingAttachScrollTopRef.current
+    const restore = pendingAttachRestoreRef.current
     if (restore === null) return
-    pendingAttachScrollTopRef.current = null
-    virtual.scrollToOffset(restore)
-    if (scroll.listRef.current) scroll.listRef.current.scrollTop = restore
-  }, [isVirtualized, scroll.listRef, virtual.scrollToOffset])
+    pendingAttachRestoreRef.current = null
+    if (restore.kind === 'bottom') {
+      toBottom()
+    } else {
+      virtual.scrollToOffset(restore.top)
+      if (listRef.current) listRef.current.scrollTop = restore.top
+    }
+  }, [isVirtualized, toBottom, listRef, virtual.scrollToOffset])
 
   scrollToLandmarkRef.current = () => {
     if (!isVirtualized || landmarkIndex < 0) return

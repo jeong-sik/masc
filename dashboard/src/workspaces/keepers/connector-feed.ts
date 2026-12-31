@@ -329,13 +329,18 @@ function LoadedFeed({ held, only, read, missed, reread, readOlder, showNewer, ..
   // first. The line goes below them, and below the last card when all have news.
   const lineAt = unseen.length > 0 && reached ? threads.filter(thread => isNew(thread.latest)).length : null
   const isVirtualized = threads.length >= THREAD_VIRTUALIZE_THRESHOLD
-  const wasVirtualizedRef = useRef(isVirtualized)
+  const wasVirtualizedRef = useRef(false)
   const pendingAttachScrollTopRef = useRef<number | null>(null)
-  if (isVirtualized && !wasVirtualizedRef.current) {
-    const pane = threadListRef.current?.closest<HTMLElement>('.md-master') ?? null
-    if (pane && pane.scrollTop > 0) pendingAttachScrollTopRef.current = pane.scrollTop
-  }
-  wasVirtualizedRef.current = isVirtualized
+
+  // Capture live scrollTop at commit time right before `useVirtualList` attaches its scroll element
+  // (never read DOM or mutate refs during render so React 19 concurrent renders stay pure).
+  useLayoutEffect(() => {
+    if (isVirtualized && !wasVirtualizedRef.current) {
+      const pane = threadListRef.current?.closest<HTMLElement>('.md-master') ?? null
+      if (pane && pane.scrollTop > 0) pendingAttachScrollTopRef.current = pane.scrollTop
+    }
+    wasVirtualizedRef.current = isVirtualized
+  }, [isVirtualized])
 
   const scrollMargin = useMasterScrollMargin(threadListRef, isVirtualized)
   const getScrollElement = useCallback(
@@ -373,7 +378,9 @@ function LoadedFeed({ held, only, read, missed, reread, readOlder, showNewer, ..
     const restore = pendingAttachScrollTopRef.current
     if (restore === null) return
     pendingAttachScrollTopRef.current = null
+    const pane = threadListRef.current?.closest<HTMLElement>('.md-master') ?? null
     virtual.scrollToOffset(restore)
+    if (pane && pane.scrollTop !== restore) pane.scrollTop = restore
   }, [isVirtualized, virtual.scrollToOffset])
   // Run after `useVirtualList` so restoring `held.place` is never clobbered by mount attach.
   useKeptPlace(bar, only === null ? held.place : null)

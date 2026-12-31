@@ -211,6 +211,8 @@ function ActivityRows({ queryRef, countsKey, onCounts }: CountsSink & {
   }, [connection, countsKey, onCounts])
 
   if (!connection) return html`<${ActivityError} message=${error?.message ?? '서버 응답을 읽을 수 없습니다.'} />`
+  const shortListHeightPx = Math.max(88, edges.length * 68 + (expandedId !== null ? 260 : 0) + 8)
+  const listHeight = edges.length === 0 ? undefined : Math.min(560, shortListHeightPx)
   return html`
     <div style=${{ display: 'grid', gap: 'var(--sp-2)', minWidth: 0 }}>
       <div className="tnum" style=${{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: 'var(--sp-2)', fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>
@@ -229,7 +231,7 @@ function ActivityRows({ queryRef, countsKey, onCounts }: CountsSink & {
         <${VirtualList}
           items=${edges}
           estimateSize=${estimateSize}
-          height=${edges.length === 0 ? undefined : 'clamp(280px, 62vh, 640px)'}
+          height=${listHeight}
           overscan=${6}
           ariaLabel="활동 기록 목록"
           getItemKey=${getItemKey}

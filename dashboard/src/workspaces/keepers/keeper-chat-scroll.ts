@@ -58,6 +58,10 @@ export interface TranscriptScroll {
   readonly releasePlace: () => void
   readonly reset: () => void
   readonly follow: (tail: TranscriptTail) => void
+  /** Synchronously reports whether the reader is currently following the tail. */
+  readonly isFollowing: () => boolean
+  /** Immediately scrolls to the tail and records the clamped end position. */
+  readonly toBottom: () => void
   /** Keeps the virtualizer geometry handle current for anchor capture/restoration. */
   readonly syncVirtualizer: (adapter: VirtualTranscriptAdapter | null) => void
   /** Active anchor key while holding or settling across an earlier-page prepend. */
@@ -104,6 +108,8 @@ export function useTranscriptScroll(): TranscriptScroll {
     () => heldPlace.current?.anchorKey ?? settleAnchor.current?.anchorKey ?? null,
     [],
   )
+
+  const isFollowing = useCallback(() => reading.peek() === 'following', [reading])
 
   const toBottom = useCallback(() => {
     const list = listRef.current
@@ -156,8 +162,8 @@ export function useTranscriptScroll(): TranscriptScroll {
             const delta = Math.round(box.top - list.getBoundingClientRect().top - settle.offsetTop)
             if (Math.abs(delta) > 1) {
               const nextTop = Math.max(0, list.scrollTop + delta)
-              settle.expectedTop = nextTop
               list.scrollTop = nextTop
+              settle.expectedTop = list.scrollTop
             }
             return
           }
@@ -168,8 +174,8 @@ export function useTranscriptScroll(): TranscriptScroll {
           if (located !== null) {
             const nextTop = Math.max(0, located.start - settle.offsetTop)
             if (Math.abs(nextTop - list.scrollTop) > 1) {
-              settle.expectedTop = nextTop
               list.scrollTop = nextTop
+              settle.expectedTop = list.scrollTop
             }
           }
         }
@@ -360,6 +366,8 @@ export function useTranscriptScroll(): TranscriptScroll {
     releasePlace,
     reset,
     follow,
+    isFollowing,
+    toBottom,
     syncVirtualizer,
     getHeldAnchorKey,
   }

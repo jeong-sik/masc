@@ -711,6 +711,35 @@ describe('connector feed', () => {
     expect(secondPane.querySelectorAll('[data-card]').length).toBeLessThan(35)
     await waitFor(() => expect(aboveAnswered).toBe(true))
   })
+
+  it('preserves scrollTop when loading an older page crosses the virtualization threshold (19 -> 29 threads)', async () => {
+    const firstPage = Array.from({ length: 19 }, (_, index) => ({ at: 1000 - index }))
+    const secondPage = Array.from({ length: 10 }, (_, index) => ({ at: 981 - index }))
+    serve(({ after }) => (after == null ? { turns: firstPage, next: 'page-2' } : { turns: secondPage }))
+
+    // Mimic real-browser Element.prototype.scrollTo mutating scrollTop so virtualizer's
+    // mount-time scrollTo(0) would clobber scrollTop unless commit-time capture/restore runs.
+    vi.spyOn(Element.prototype, 'scrollTo').mockImplementation(function (
+      this: Element,
+      optionsOrX?: ScrollToOptions | number,
+      y?: number,
+    ) {
+      const top = typeof optionsOrX === 'number' ? (y ?? 0) : (optionsOrX?.top ?? 0)
+      this.scrollTop = top
+    })
+
+    const view = feed()
+    await view.findByText('post 1000')
+    const masterPane = view.container.querySelector<HTMLElement>('.md-master')!
+    Object.defineProperty(masterPane, 'clientHeight', { value: 600, configurable: true })
+    Object.defineProperty(masterPane, 'scrollHeight', { value: 29 * 210, configurable: true })
+    expect(view.queryByTestId('connector-feed-virtual-list')).toBeNull()
+
+    masterPane.scrollTop = 1200
+    fireEvent.click(await older(view))
+    await waitFor(() => expect(view.queryByTestId('connector-feed-virtual-list')).not.toBeNull())
+    expect(masterPane.scrollTop).toBe(1200)
+  })
 })
 
 describe('connector timeline links', () => {

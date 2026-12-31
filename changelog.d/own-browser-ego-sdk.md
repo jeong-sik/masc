@@ -1,8 +1,10 @@
 ### Upgrade notes
 
-- If you use `masc-browser` from v0.96.0, run `masc-browser quit` before you
-  install. The new program cannot end a browser that v0.96.0 started, and it
-  does not read the task spaces that one saved. Sign-ins stay.
+- If you use `masc-browser` from v0.96.0, stop the MASC server, run
+  `masc-browser quit`, and then install. While the server runs, a Keeper's next
+  browser command starts the old browser again. The new program cannot end a
+  browser that v0.96.0 started, and it does not read the task spaces that one
+  saved. Sign-ins stay.
 
 ### Changed
 

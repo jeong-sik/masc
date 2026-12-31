@@ -5,7 +5,7 @@
 
 ### Changed
 
-- Titles in HTML artifacts are larger next to the text. Cards and callouts are plain surfaces without an outline, and make their colour from the text and page colours. A page that set `--bg-1` on `:root` to colour them now sets it on the class: `.masc-card, .masc-callout { --bg-1: … }`.
+- Titles in HTML artifacts are larger next to the text. Cards and callouts are plain surfaces without an outline: `--bg-1` with a little of the text colour in it, so a page that sets `--bg-1` on `:root` keeps cards of its own colour. `--masc-card` sets that surface alone.
 - Tables, figures, charts, `<details>`, key numbers, name–value lists and timeline steps in HTML artifacts no longer stand in rounded boxes. Type size, space and thin lines separate them. Tables also lose the lines between columns, the shade on every other row and the highlight under the pointer. New words and questions in a lesson are set apart by lines too. Code keeps its box. Pages already published change the same way unless they style these parts themselves.
 
 ### Fixed

@@ -36,7 +36,7 @@
 대시보드 OKLCH 다크/라이트·프리셋 테마의 실시간 자동 추적은 **별도 색상 지정이 없는 HTML**과 **MASC 옵트인 HTML**(`<html data-masc-foundation="on">`, `.masc-*` 프리미티브 클래스, `@layer masc-fallback`, 또는 작성자가 직접 선언하지 않은 정확한 MASC 색·표면 토큰 `var(--bg-1)` 등)에 적용된다. 옵트인 없이 자체 색상 CSS나 고정색 인라인 SVG를 쓴 HTML은 **색상 보존 모드(color-preserving mode)**로 유지되어 작성자 색을 건드리지 않으며, 자동 합성 차트 카드에는 대비가 짝지어진 라이트 기본 토큰만 제공한다.
 
 - **배경·표면**: `--bg-0` (페이지), `--bg-1` (문서지·`.masc-sheet`·고른 탭), `--bg-2` (보조 표면/헤더), `--bg-3` (상승), `--bg-4` (강조)
-- **카드와 안내 상자의 면**: `.masc-card`와 톤 없는 `.masc-callout`은 `--fg-1`을 `--bg-0`에 조금 섞어 자기 `--bg-1`을 만든다. 그래서 `:root`의 `--bg-1`은 여기에 닿지 않는다. 면 색을 바꾸려면 레이어 없는 `<style>`에 `.masc-card, .masc-callout { --bg-1: #fff4e0; }`처럼 클래스에 적는다. 그 위의 차트도 같은 색을 따른다. 어두운 색으로 바꾸면 글자 색도 함께 정한다
+- **카드와 안내 상자의 면**: `.masc-card`와 톤 없는 `.masc-callout`은 `--bg-1`에 `--fg-1`을 조금 섞은 `--masc-card`를 쓴다. 그래서 `:root`에 `--bg-1`을 적으면 카드도 그 색을 따른다. 카드만 바꾸려면 `:root`에 `--masc-card`를 적거나, 레이어 없는 `<style>`에 `.masc-card, .masc-callout { --bg-1: #fff4e0; }`처럼 클래스에 적는다. 그 위의 차트도 같은 색을 따른다. 어두운 색으로 바꾸면 글자 색도 함께 정한다
 - **전경·경계**: `--fg-1` (제목/강조), `--fg-2` (본문), `--fg-3` (보조/라벨), `--fg-4` (비활성), `--line-1`..`--line-3`
 - **의미 색**: `--brass-1` (핵심 액센트), `--ok` / `--ok-fg`, `--warn` / `--warn-fg`, `--err` / `--err-fg`, `--info` / `--info-fg`, `--stalled` / `--stalled-fg` (각 `*-soft`, `*-border` 포함)
 - **다계열 팔레트**: `--k-1`..`--k-12`
@@ -61,7 +61,7 @@
 | `.masc-rows` | 항목마다 큰 값과 설명이 있는 목록 (`<ul>`) | `<li>` 안에 이름(첫 요소), `<data value>` 값, 설명이나 그림 |
 | `.masc-ranks` | 점선이 값까지 이어지는 순위 목록 (`<ol>`) | `<li>` 안에 `<b>` 이름, 덧붙일 말, `<data value>` 값. `<ul>` 이면 번호가 없다 |
 | `.masc-kv` | 2열 키-값 명세표 (`<dl>`) | `<dt>` 라벨 + `<dd>` 값 |
-| `.masc-diagram` | 인라인 `<svg viewBox>` 가 놓이는 자리. 상자는 없다. 화면보다 넓은 그림은 그 안에서 옆으로 넘긴다 | 글자가 든 `<svg>` 에 `viewBox` 폭과 같은 `min-width`. 없으면 휴대폰에서 글자가 그림과 함께 줄어든다 |
+| `.masc-diagram` | 인라인 `<svg viewBox>` 가 놓이는 자리. 상자는 없다. 화면보다 넓은 그림은 그 안에서 옆으로 넘긴다 | 글자가 든 `<svg>` 에 `viewBox` 폭과 같은 `min-width`. 없으면 휴대폰에서 글자가 그림과 함께 줄어든다. `viewBox` 폭을 360 안팎으로 그린 그림은 휴대폰에도 들어가니 `min-width` 를 주지 않는다 |
 | `.masc-code-block` | 제목 표시줄이 있는 코드·증명 블록 | `.masc-code-head` + `.masc-code-lang` + `<pre><code>` |
 | `.masc-paper` | 문서지. 인쇄하거나 서명하는 글 | `.masc-paper-head`, `.masc-sign`, `.masc-notes`. `documents-and-sheets.md` |
 | `.masc-sheet` | 머리글과 합계가 남는 표 | `.masc-num`, `.masc-fill`, `<td data-tone>`. `documents-and-sheets.md` |

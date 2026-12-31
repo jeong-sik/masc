@@ -27,16 +27,33 @@ interface HarfBuzz {
   hb_subset_input_set(input: number, which: number): number
   hb_subset_input_set_flags(input: number, flags: number): void
   hb_subset_input_unicode_set(input: number): number
+  hb_subset_input_keep_everything(input: number): void
   hb_subset_input_pin_axis_to_default(input: number, face: number, tag: number): number
+  hb_subset_input_pin_axis_location(input: number, face: number, tag: number, at: number): number
   hb_subset_or_fail(face: number, input: number): number
 }
 // These come from hb.h and hb-subset.h.
 const WRITABLE = 2, LAYOUT_FEATURES = 6, NO_HINTING = 1
 
+// Its program is built with 65 MB of memory, and never gets more. A Korean or
+// Chinese font that varies weighs up to 30 MB, and comes out nearly as large again.
+/** What asks for memory in a program: 4096 pages of 64 KB. */
+const MEMORY = 5, ROOM = Buffer.from([MEMORY, 4, 1, 0, 0x80, 0x20]), HEADER = 8
+/** The program with that. It is a row of sections, each with its number, its length and its words, and a length has seven bits to a byte. */
+function roomier(program: Buffer) {
+  for (let at = HEADER; at < program.length;) {
+    let size = 0, from = at + 1, bits = 0
+    do { size |= (program[from]! & 0x7f) << bits; bits += 7 } while (program[from++]! & 0x80)
+    if (program[at] === MEMORY) return Buffer.concat([program.subarray(0, at), ROOM, program.subarray(from + size)])
+    at = from + size
+  }
+  throw new Error('the font cutter has no memory of its own')
+}
+
 let loaded: Promise<HarfBuzz> | undefined
 // One that could not be loaded, as when too many files are open, is tried again.
 const harfbuzz = () => (loaded ??= readFile(subsetter).then(async bytes => {
-  const { instance } = await WebAssembly.instantiate(bytes)
+  const { instance } = await WebAssembly.instantiate(roomier(bytes))
   const hb = instance.exports as unknown as HarfBuzz
   hb._initialize()
   return hb
@@ -46,11 +63,10 @@ const harfbuzz = () => (loaded ??= readFile(subsetter).then(async bytes => {
 const MOVED_BY_CSS = ['wght', 'wdth', 'opsz', 'slnt', 'ital']
 const tagOf = (axis: string) => Buffer.from(axis, 'latin1').readUInt32BE(0)
 
-/**
- * The font with the outlines and rules of these letters alone. Of its axes
- * those stay that plain CSS moves along, and the ones that are named.
- */
-export async function cutFont(whole: Buffer, letters: Iterable<string>, named: readonly string[] = []): Promise<Buffer> {
+const OUTLINES = ['glyf', 'CFF ', 'CFF2']
+const hasLetters = (font: Buffer): boolean => { const { tables } = openFont(font); return OUTLINES.some(tag => tables.has(tag)) }
+/** What HarfBuzz makes of a font, asked for by what is set on the input. */
+async function madeOf(whole: Buffer, asks: (hb: HarfBuzz, input: number, face: number) => void): Promise<Buffer> {
   const hb = await harfbuzz(), at = hb.malloc(whole.length)
   // The memory can move when it grows, so every view is taken anew.
   new Uint8Array(hb.memory.buffer).set(whole, at)
@@ -58,23 +74,42 @@ export async function cutFont(whole: Buffer, letters: Iterable<string>, named: r
   hb.hb_blob_destroy(blob)
   try {
     if (!input) throw new Error('the font cutter has no memory left')
-    hb.hb_subset_input_set_flags(input, NO_HINTING)
-    const features = hb.hb_subset_input_set(input, LAYOUT_FEATURES), wanted = hb.hb_subset_input_unicode_set(input)
-    // An empty set turned around is every feature.
-    hb.hb_set_clear(features); hb.hb_set_invert(features)
-    for (const letter of letters) hb.hb_set_add(wanted, letter.codePointAt(0)!)
-    for (const axis of axesOf(openFont(whole))) if (!MOVED_BY_CSS.includes(axis) && !named.includes(axis)) hb.hb_subset_input_pin_axis_to_default(input, face, tagOf(axis))
+    asks(hb, input, face)
     const cut = hb.hb_subset_or_fail(face, input)
     if (!cut) throw new Error('the font could not be cut')
     const out = hb.hb_face_reference_blob(cut), from = hb.hb_blob_get_data(out, 0), size = hb.hb_blob_get_length(out)
     const data = Buffer.from(new Uint8Array(hb.memory.buffer, from, size))
     hb.hb_blob_destroy(out); hb.hb_face_destroy(cut)
+    // It leaves out a table that it has no room for, and tells nobody.
+    if (hasLetters(whole) && !hasLetters(data)) throw new Error('the font cutter has no room for the letters of the font')
     return data
   } finally {
     if (input) hb.hb_subset_input_destroy(input)
     hb.hb_face_destroy(face); hb.free(at)
   }
 }
+
+/**
+ * The font with the outlines and rules of these letters alone. Of its axes
+ * those stay that plain CSS moves along, and the ones that are named.
+ */
+export const cutFont = (whole: Buffer, letters: Iterable<string>, named: readonly string[] = []): Promise<Buffer> => madeOf(whole, (hb, input, face) => {
+  hb.hb_subset_input_set_flags(input, NO_HINTING)
+  const features = hb.hb_subset_input_set(input, LAYOUT_FEATURES), wanted = hb.hb_subset_input_unicode_set(input)
+  // An empty set turned around is every feature.
+  hb.hb_set_clear(features); hb.hb_set_invert(features)
+  for (const letter of letters) hb.hb_set_add(wanted, letter.codePointAt(0)!)
+  for (const axis of axesOf(openFont(whole))) if (!MOVED_BY_CSS.includes(axis) && !named.includes(axis)) hb.hb_subset_input_pin_axis_to_default(input, face, tagOf(axis))
+})
+
+/** The whole font held at one place of its axes, for what cannot move along them. An axis that is not named stays where the font has it by itself. */
+export const heldFont = (whole: Buffer, places: Readonly<Record<string, number>>): Promise<Buffer> => madeOf(whole, (hb, input, face) => {
+  hb.hb_subset_input_keep_everything(input)
+  for (const axis of axesOf(openFont(whole))) {
+    const at = places[axis]
+    if (at === undefined) hb.hb_subset_input_pin_axis_to_default(input, face, tagOf(axis)); else hb.hb_subset_input_pin_axis_location(input, face, tagOf(axis), at)
+  }
+})
 
 // -- WOFF2, for a page that travels. --
 

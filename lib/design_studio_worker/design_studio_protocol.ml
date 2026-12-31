@@ -286,11 +286,12 @@ let beside cells =
   question Drawing "beside" [ "cells", `List (List.map cell cells) ]
     (picture Shape.(let+ () = nothing in []))
 
-(* What is in the tar, the tar says itself. *)
+(* What is in the tar, the tar says itself. The page is laid out on a phone for
+   it, so it waits for its turn at the browser as a drawing does. *)
 let carry draft ({ page; shown; _ } : drawn) ~name ~version ~story =
   let picture ({ frame; picture; _ } : shown) : Yojson.Safe.t =
     `Assoc [ "frame", string frame; "picture", string picture ] in
-  question Reading "carry"
+  question Drawing "carry"
     [ "draft", draft_json draft; "page", string page; "pictures", `List (List.map picture shown);
       "name", string name; "version", string version; "story", strings story ]
     Shape.(closed (

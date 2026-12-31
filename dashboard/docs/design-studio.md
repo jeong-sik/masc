@@ -83,6 +83,11 @@ import { OrderButton } from './slow-bread/components/OrderButton'
 ```
 
 React를 쓰지 않으면 `components/order-button.js`를 불러오고 `<order-button>`을 그대로 씁니다.
+
+iPhone 앱에서는 받은 폴더를 Xcode에 패키지로 더하고, `import SlowBreadDesign`을 적은 파일에 `SlowBreadScreen()`을 놓습니다. 글꼴과 그림도 함께 들어옵니다. iOS 18부터 되고, Xcode 26 이상이 필요합니다.
+버튼과 링크가 할 일은 `swift/SlowBreadScreen.swift`에 적습니다. 포스터, 카드, 슬라이드에는 앱 화면이 없습니다.
+이미 한 번 내보낸 시안은 그때의 묶음이 그대로 나옵니다. 앱 화면은 새 시안을 내보내면 들어옵니다.
+
 색, 글꼴, 간격은 `foundation.css`, `tailwind.css`, `tokens.json`에 있습니다.
 
 처음 켜는 법, 고른 뒤의 일까지 Keeper에게 맡기는 법, 문제가 생겼을 때 볼 것은

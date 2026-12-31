@@ -2,7 +2,11 @@
 import { brotliDecompressSync } from 'node:zlib'
 import type { CustomFontType } from './protocol.ts'
 
+/** What can be read of a font: its tables, by where each begins in some bytes. */
 export interface Font { readonly bytes: Buffer; readonly tables: ReadonlyMap<string, number> }
+/** One whose bytes are a file that programs open. Those that come out of a WOFF2 are not: it has the tables without their list, and some of them in another form. */
+export interface FontFile extends Font { readonly isFile: true }
+export const isFile = (font: Font): font is FontFile => 'isFile' in font
 
 /** Known WOFF2 table tags indexed 0..62 per W3C WOFF2 2.0 Section 5.1. */
 const WOFF2_KNOWN = [
@@ -18,7 +22,7 @@ const WOFF2_HEADER = 48
 const MAX_DECOMPRESSED_FONT_BYTES = 64 * 1024 * 1024
 
 /** Reads the same table directory for a cached file and a fresh download. */
-export function fontOf(bytes: Buffer): Font | undefined {
+export function fontOf(bytes: Buffer): FontFile | undefined {
   const HEAD = 12, ROW = 16, count = bytes.length < HEAD ? 0 : bytes.readUInt16BE(4)
   if (!count || HEAD + count * ROW > bytes.length) return undefined
   const rows = Array.from({ length: count }, (_, i) => HEAD + i * ROW)
@@ -28,10 +32,10 @@ export function fontOf(bytes: Buffer): Font | undefined {
     return off + len <= bytes.length
   })
   const cmap = tables.get('cmap')
-  return whole && cmap !== undefined && cmap + 4 <= bytes.length ? { bytes, tables } : undefined
+  return whole && cmap !== undefined && cmap + 4 <= bytes.length ? { bytes, tables, isFile: true } : undefined
 }
 
-export function openFont(bytes: Buffer): Font {
+export function openFont(bytes: Buffer): FontFile {
   const font = fontOf(bytes)
   if (!font) throw new Error('the file is not a whole font')
   return font

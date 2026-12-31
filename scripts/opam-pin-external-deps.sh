@@ -231,7 +231,18 @@ readonly WS_DIRECT_SHA="d812d6fec4153efc11235661e0d4b4d0d789c45b"
 # vdp-waiting: a checkpoint written on 0076e4e restores, one written on this pin
 # is refused by a build on 0076e4e. The top-level lib source digest moves
 # 92ffd835e95593c20c25a94c770a91c3 -> 53788e26113068f4d75cbbfd872ca1e8.
-readonly OCAML_MSX_SHA="ca178ead81db3f76a9d5863a2b2be33d724c973d"
+# 388ff49 = ocaml-msx main, #123 squash-merged on c5e5608 (#119), five commits
+# after ca178ea, all in the VDP. #187 ends a block command that is running when
+# the mode changes. #82 raises S#0 F and S#2 VR in the left border, 34 cycles
+# into the line; #80 starts the frame above the picture and lets R#9 and R#18
+# place it, so VBlank moves with them, line interrupts also come in the border
+# and Msx.step ends below the picture; #119 looks for sprite collisions line by
+# line and fills S#3 to S#6; #123 reads S#1 FH from the beam while IE1 is off.
+# The save-state format stays 19, vdp-frame takes the place of vdp-adjust and
+# vdp-sprites is new: a checkpoint written on ca178ea restores, one written on
+# this pin is refused by a build on ca178ea. The top-level lib source digest
+# moves 53788e26113068f4d75cbbfd872ca1e8 -> 2df8d70a92fa10c79f1bb690d3f5f571.
+readonly OCAML_MSX_SHA="388ff4948e432d4c6bf5296769b5bcf58c38daaf"
 # DOS emulator core (8086 + BIOS/DOS interrupt surface + CGA/EGA/VGA video).
 # Path-pinned locally for core development; SHA-pinned here for CI.
 # d887e45 = ocaml-dos #11: keys have names, so lib/dos_lane can take "up" and

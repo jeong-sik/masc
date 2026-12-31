@@ -471,6 +471,22 @@ describe('CommandPalette live entities, prefixes & MRU', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), window.location.origin)
       const bodyText = typeof init?.body === 'string' ? init.body : ''
+      const isGlobalSearch = url.search.includes('GlobalSearchRelayQuery') || bodyText.includes('GlobalSearchRelayQuery')
+      if (isGlobalSearch) {
+        return Response.json({
+          data: {
+            globalSearch: {
+              query: 'q',
+              limitPerBucket: 8,
+              scopes: ['BOARD_POSTS', 'BOARD_COMMENTS', 'WIKI', 'TASKS', 'GOALS', 'FILES', 'MEMOS'],
+              totalHitCount: 0,
+              buckets: [],
+              degradedBuckets: [],
+              unsearchedSandboxes: [],
+            },
+          },
+        })
+      }
       const isWiki = url.search.includes('WikiTabIndexQuery') || bodyText.includes('WikiTabIndexQuery')
       if (isWiki) return wikiPending
       return Response.json({
@@ -549,6 +565,22 @@ describe('CommandPalette live entities, prefixes & MRU', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), window.location.origin)
       const bodyText = typeof init?.body === 'string' ? init.body : ''
+      const isGlobalSearch = url.search.includes('GlobalSearchRelayQuery') || bodyText.includes('GlobalSearchRelayQuery')
+      if (isGlobalSearch) {
+        return Response.json({
+          data: {
+            globalSearch: {
+              query: 'q',
+              limitPerBucket: 8,
+              scopes: ['BOARD_POSTS', 'BOARD_COMMENTS', 'WIKI', 'TASKS', 'GOALS', 'FILES', 'MEMOS'],
+              totalHitCount: 0,
+              buckets: [],
+              degradedBuckets: [],
+              unsearchedSandboxes: [],
+            },
+          },
+        })
+      }
       const isWiki = url.search.includes('WikiTabIndexQuery') || bodyText.includes('WikiTabIndexQuery')
       if (isWiki) {
         wikiAttempts += 1
@@ -874,6 +906,22 @@ describe('CommandPalette live entities, prefixes & MRU', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), window.location.origin)
       const bodyText = typeof init?.body === 'string' ? init.body : ''
+      const isGlobalSearch = url.search.includes('GlobalSearchRelayQuery') || bodyText.includes('GlobalSearchRelayQuery')
+      if (isGlobalSearch) {
+        return Response.json({
+          data: {
+            globalSearch: {
+              query: 'q',
+              limitPerBucket: 8,
+              scopes: ['BOARD_POSTS', 'BOARD_COMMENTS', 'WIKI', 'TASKS', 'GOALS', 'FILES', 'MEMOS'],
+              totalHitCount: 0,
+              buckets: [],
+              degradedBuckets: [],
+              unsearchedSandboxes: [],
+            },
+          },
+        })
+      }
       const isWiki = url.search.includes('WikiTabIndexQuery') || bodyText.includes('WikiTabIndexQuery')
       if (isWiki) {
         wikiCalls += 1

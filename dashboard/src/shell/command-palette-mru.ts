@@ -14,6 +14,12 @@ export const CMDK_MRU_MAX_STORED = 10
 export const CMDK_MRU_MAX_SHOWN = 5
 
 const EPHEMERAL_COMMAND_IDS: ReadonlySet<string> = new Set(['setting:search'])
+const EPHEMERAL_COMMAND_PREFIXES: readonly string[] = ['file:', 'memo:', 'board-comment:']
+
+function isEphemeralCommandId(id: string): boolean {
+  if (EPHEMERAL_COMMAND_IDS.has(id)) return true
+  return EPHEMERAL_COMMAND_PREFIXES.some((prefix) => id.startsWith(prefix))
+}
 
 type ReadableStorage = Pick<Storage, 'getItem'>
 type WritableStorage = Pick<Storage, 'getItem' | 'setItem'>
@@ -42,7 +48,7 @@ export function parsePaletteMruIds(raw: string | null): readonly string[] {
   const out: string[] = []
   for (const id of parsed) {
     const trimmed = id.trim()
-    if (trimmed === '' || EPHEMERAL_COMMAND_IDS.has(trimmed) || seen.has(trimmed)) continue
+    if (trimmed === '' || isEphemeralCommandId(trimmed) || seen.has(trimmed)) continue
     seen.add(trimmed)
     out.push(trimmed)
     if (out.length >= CMDK_MRU_MAX_STORED) break
@@ -64,7 +70,7 @@ export function recordPaletteMru(
   storage: WritableStorage | null = defaultStorage(),
 ): readonly string[] {
   const trimmed = id.trim()
-  if (trimmed === '' || EPHEMERAL_COMMAND_IDS.has(trimmed)) {
+  if (trimmed === '' || isEphemeralCommandId(trimmed)) {
     return readPaletteMru(storage)
   }
   const prev = readPaletteMru(storage)

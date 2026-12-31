@@ -54,6 +54,10 @@ import {
   type PaletteSectionId,
 } from './command-palette-entities'
 import {
+  mergeGlobalSearchMatches,
+  useGlobalPaletteSearch,
+} from './command-palette-global-search'
+import {
   CMDK_MRU_MAX_SHOWN,
   readPaletteMru,
   recordPaletteMru,
@@ -117,6 +121,8 @@ export type CommandGroup =
   | 'Board'
   | 'Wiki'
   | 'Artifact'
+  | 'File'
+  | 'Memo'
   | 'Sandbox'
 
 export interface PaletteCommand extends CommandSearchItem {
@@ -548,6 +554,8 @@ const EMPTY_SECTION_CAPS: Readonly<Record<Exclude<PaletteSectionId, 'recent'>, n
   keepers: 6,
   goals_tasks: 6,
   knowledge: 6,
+  files: 6,
+  memos: 6,
   sandboxes: 4,
   routes: 8,
   settings: 6,
@@ -645,6 +653,7 @@ function shouldShowCategoryTag(
 ): boolean {
   if (!item.category || item.category === item.label) return false
   if (sectionId === 'keepers' && item.group === 'Keeper') return false
+  if (sectionId === 'files' && item.group === 'File') return false
   if (sectionId === 'sandboxes' && item.group === 'Sandbox') return false
   if (sectionId === 'actions' && item.group === 'Action') return false
   if (sectionId === 'settings' && item.category === sectionLabel) return false
@@ -768,6 +777,25 @@ function CommandPaletteDialog({ dialogRef }: { readonly dialogRef: RefObject<HTM
     term: parsed.term,
   })
 
+  const globalSearch = useGlobalPaletteSearch({
+    open: true,
+    session,
+    effectiveScope,
+    term: parsed.term,
+  })
+
+  const combinedLoading = entitiesLoading || globalSearch.loading
+  const combinedErrors = useMemo(() => {
+    const list: { readonly label: string; readonly message: string }[] = entityFailures.map((f) => ({
+      label: f.label,
+      message: f.message,
+    }))
+    if (globalSearch.error) {
+      list.push({ label: '통합 검색', message: globalSearch.error })
+    }
+    return list
+  }, [entityFailures, globalSearch.error])
+
   const visibleChips = useMemo(
     () => PALETTE_SCOPE_CHIPS.filter((chip) => {
       if (chip.adminOnly && !isAdmin) return false
@@ -859,16 +887,21 @@ function CommandPaletteDialog({ dialogRef }: { readonly dialogRef: RefObject<HTM
       }
     }
 
-    const { matches: found, totalMatched } = searchIndex
+    const { matches: localFound, totalMatched: localTotalMatched } = searchIndex
       ? searchIndex.search(parsed.term, SEARCH_RESULT_LIMIT)
       : { matches: [] as readonly CommandSearchMatch<PaletteCommand>[], totalMatched: 0 }
-    const grouped = groupPaletteMatches(found, { orderByBestScore: true })
+    const { matches: mergedFound, extraTotal } = mergeGlobalSearchMatches(
+      localFound,
+      globalSearch.commands,
+      parsed.term,
+    )
+    const grouped = groupPaletteMatches(mergedFound, { orderByBestScore: true })
     const tailCmd = !parsed.hasPrefix && effectiveScope === 'all'
       ? settingsSearchCommand(session, query)
       : null
     const tail: CommandSearchMatch<PaletteCommand> | null = tailCmd === null
       ? null
-      : { item: tailCmd, labelRanges: [], score: found.length }
+      : { item: tailCmd, labelRanges: [], score: mergedFound.length }
     const flat = [
       ...grouped.flatMap((section) => section.matches),
       ...(tail ? [tail] : []),
@@ -877,9 +910,9 @@ function CommandPaletteDialog({ dialogRef }: { readonly dialogRef: RefObject<HTM
       sections: grouped,
       tailMatch: tail,
       flatResults: flat,
-      hiddenCount: Math.max(0, totalMatched - found.length),
+      hiddenCount: Math.max(0, (localTotalMatched + extraTotal) - mergedFound.length),
     }
-  }, [effectiveScope, parsed.hasPrefix, parsed.term, hasTerm, mruIds, fullCatalog, entities.primary, commands, searchIndex, session, query])
+  }, [effectiveScope, parsed.hasPrefix, parsed.term, hasTerm, mruIds, fullCatalog, entities.primary, commands, searchIndex, globalSearch.commands, session, query])
 
   const scopeKey = `${chipScope}:${query}`
   const firstId = flatResults[0]?.item.id ?? null
@@ -1066,7 +1099,7 @@ function CommandPaletteDialog({ dialogRef }: { readonly dialogRef: RefObject<HTM
             aria-controls=${flatResults.length > 0 ? 'ap-cmdk-list' : undefined}
             aria-activedescendant=${selectedIdx >= 0 ? `ap-cmdk-opt-${selectedIdx}` : undefined}
             aria-autocomplete="list"
-            placeholder=${isMember ? '화면, @Keeper, #Task, !Goal, >명령 검색…' : '화면, 계정, 설정 검색…'}
+            placeholder=${isMember ? '화면, @Keeper, #Task, !Goal, :file, ~memo, >명령 검색…' : '화면, 계정, 설정 검색…'}
             value=${query}
             onKeyDown=${onKeyDown}
             onInput=${(event: SyntheticEvent) => {
@@ -1102,24 +1135,25 @@ function CommandPaletteDialog({ dialogRef }: { readonly dialogRef: RefObject<HTM
                 </button>
               `
             })}
-            ${entitiesLoading && html`<span className="ap-cmdk-loading" role="status">불러오는 중…</span>`}
+            ${combinedLoading && html`<span className="ap-cmdk-loading" role="status">불러오는 중…</span>`}
           </div>
         `}
 
-        ${entityFailures.length > 0 && html`
+        ${combinedErrors.length > 0 && html`
           <div className="ap-cmdk-error-bar" role="alert" data-testid="cmdk-entity-error">
             <span className="ap-cmdk-error-text">
-              읽기 실패 (${entityFailures.map((f) => f.label).join(', ')}): ${entityFailures[0]!.message}
+              읽기 실패 (${combinedErrors.map((f) => f.label).join(', ')}): ${combinedErrors[0]!.message}
             </span>
             <button
               type="button"
               className="ap-cmdk-retry"
-              disabled=${entitiesLoading}
+              disabled=${combinedLoading}
               onMouseDown=${(event: ReactMouseEvent) => {
                 if (event.button === 0) event.preventDefault()
               }}
               onClick=${() => {
-                retryEntityFailures()
+                if (entityFailures.length > 0) retryEntityFailures()
+                if (globalSearch.error !== null) globalSearch.retry()
                 inputRef.current?.focus()
               }}
             >
@@ -1128,16 +1162,70 @@ function CommandPaletteDialog({ dialogRef }: { readonly dialogRef: RefObject<HTM
           </div>
         `}
 
+        ${hasTerm && isMember && globalSearch.degradedBuckets.length > 0 && html`
+          <div className="ap-cmdk-notice-bar" role="status" data-testid="cmdk-degraded-buckets">
+            <div className="ap-cmdk-notice-head">
+              <span className="ap-cmdk-notice-badge">일부 결과만 표시</span>
+              <div className="ap-cmdk-notice-list">
+                ${globalSearch.degradedBuckets.map((item) => html`
+                  <span
+                    key=${item.key}
+                    className="ap-cmdk-notice-chip"
+                    data-degraded-scope=${item.scope}
+                    data-degraded-reason=${item.reason}
+                    title=${item.message}
+                  >
+                    ${item.scopeLabel}: ${item.reasonLabel}
+                  </span>
+                `)}
+              </div>
+            </div>
+          </div>
+        `}
+
+        ${hasTerm && isMember && globalSearch.unsearchedSandboxes.length > 0 && html`
+          <div className="ap-cmdk-notice-bar is-unsearched" role="status" data-testid="cmdk-unsearched-sandboxes">
+            <div className="ap-cmdk-notice-head">
+              <span className="ap-cmdk-notice-badge">찾아보지 않음</span>
+              <span className="ap-cmdk-notice-summary">
+                샌드박스 ${globalSearch.unsearchedSandboxes.length}곳은 찾아보지 않았습니다
+              </span>
+            </div>
+            <div className="ap-cmdk-notice-list">
+              ${globalSearch.unsearchedSandboxes.map((sb) => html`
+                <span
+                  key=${sb.key}
+                  className="ap-cmdk-notice-chip"
+                  data-unsearched-keeper=${sb.keeper}
+                  data-unsearched-reason=${sb.reason}
+                  title=${sb.message}
+                >
+                  <span className="ap-cmdk-notice-keeper">${sb.keeper}</span>
+                  <span>(${sb.backendLabel} · ${sb.reasonLabel})</span>
+                </span>
+              `)}
+            </div>
+          </div>
+        `}
+
         <div ref=${listRef} id="ap-cmdk-list" className="ap-cmdk-list"
           role=${flatResults.length > 0 ? 'listbox' : 'status'} aria-label=${flatResults.length > 0 ? '명령 결과' : undefined}>
           ${flatResults.length === 0
             ? html`
                 <div className="ap-cmdk-empty">
-                  ${entitiesLoading
-                    ? '항목을 불러오는 중…'
-                    : entityFailures.length > 0
-                      ? '일부 실시간 항목을 불러오지 못했습니다. 위에서 다시 불러오세요.'
-                      : '일치하는 명령이 없습니다.'}
+                  ${!hasTerm && effectiveScope === 'files'
+                    ? '파일 이름이나 코드 내용을 입력해 검색하세요.'
+                    : !hasTerm && effectiveScope === 'memos'
+                      ? '파일 메모(@memo) 내용이나 작성자를 입력해 검색하세요.'
+                      : combinedLoading
+                        ? '항목을 불러오는 중…'
+                        : combinedErrors.length > 0
+                          ? '일부 실시간 항목을 불러오지 못했습니다. 위에서 다시 불러오세요.'
+                          : globalSearch.unsearchedSandboxes.length > 0
+                            ? `검색한 범위에서는 일치하는 항목이 없습니다. 샌드박스 ${globalSearch.unsearchedSandboxes.length}곳은 찾아보지 않았습니다.`
+                            : globalSearch.degradedBuckets.length > 0
+                              ? '일부 범위만 검색했으며 일치하는 항목이 없습니다.'
+                              : '일치하는 명령이 없습니다.'}
                 </div>
               `
             : html`
@@ -1166,7 +1254,7 @@ function CommandPaletteDialog({ dialogRef }: { readonly dialogRef: RefObject<HTM
             <span id="ap-cmdk-keys" className="ap-cmdk-foot-keys">
               <span className="ap-cmdk-key-hint"><kbd className="ap-kbd">↑↓</kbd> 이동</span>
               <span className="ap-cmdk-key-hint"><kbd className="ap-kbd">Enter</kbd> 실행</span>
-              ${isMember && html`<span className="ap-cmdk-key-hint"><kbd className="ap-kbd">@</kbd><kbd className="ap-kbd">#</kbd><kbd className="ap-kbd">!</kbd><kbd className="ap-kbd">${'>'}</kbd> 범위</span>`}
+              ${isMember && html`<span className="ap-cmdk-key-hint"><kbd className="ap-kbd">@</kbd><kbd className="ap-kbd">#</kbd><kbd className="ap-kbd">!</kbd><kbd className="ap-kbd">:file</kbd><kbd className="ap-kbd">~memo</kbd><kbd className="ap-kbd">${'>'}</kbd> 범위</span>`}
               <span className="ap-cmdk-key-hint"><kbd className="ap-kbd">Esc</kbd> 닫기</span>
             </span>
             ${hiddenCount > 0 && html`

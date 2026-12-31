@@ -1,0 +1,604 @@
+/* Multi-Keeper Pin-to-Split Live Wall (2-Pane / 2×2) + Roster Pin Sibling Controls
+ * Pure semantic OKLCH design tokens, 0 literal font-size < 11px, 0 phone width media queries,
+ * cloud/carbon/high-contrast/forced-colors/reduced-motion safe.
+ */
+
+/* ── Roster Pin Sibling Control (mounted beside KeeperRosterRow inside .vlist-row) ── */
+.vlist-row > .kp-roster-pin-wrap {
+  position: absolute;
+  inset: 0 var(--sp-1) 0 auto;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+
+.kp-roster-row:has(~ .kp-roster-pin-wrap) {
+  padding-inline-end: calc(var(--sp-3) + 28px);
+}
+
+.kp-roster-pin {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-3);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+
+.vlist-row:hover .kp-roster-pin,
+.vlist-row:focus-within .kp-roster-pin,
+.kp-roster-row[data-selected="true"] ~ .kp-roster-pin-wrap .kp-roster-pin,
+.kp-roster-pin[aria-pressed="true"],
+.kp-roster-pin:focus-visible {
+  opacity: 1;
+}
+
+.kp-roster-pin:hover:not(:disabled) {
+  background: var(--bg-3);
+  color: var(--fg-1);
+}
+
+.kp-roster-pin[aria-pressed="true"] {
+  border-color: var(--brass-border);
+  background: var(--brass-soft);
+  color: var(--brass-1);
+}
+
+.kp-roster-pin[aria-pressed="true"]:hover {
+  background: var(--brass-soft);
+  color: var(--fg-1);
+}
+
+.kp-roster-pin:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.kp-roster-pin:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+@media (hover: none) {
+  .kp-roster-pin {
+    opacity: 1;
+  }
+}
+
+/* ── Roster Split Wall Status / Toggle Bar ── */
+.kp-roster-wall-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.kp-roster-wall-toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+  justify-content: flex-start;
+  gap: var(--sp-1);
+  font-size: var(--fs-11);
+}
+
+.kp-roster-wall-toggle > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kp-roster-wall-clear {
+  flex: none;
+}
+
+/* ── Split Wall Stage Container ── */
+.kp-wall {
+  container: keeper-wall / inline-size;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--look-canvas, var(--bg-0));
+}
+
+.kp-wall > .kp-read-notice {
+  margin: var(--sp-2) var(--ws-pad, var(--sp-4)) 0;
+}
+
+.kp-wall-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--ws-pad, var(--sp-4));
+  border-bottom: 1px solid var(--line-quiet);
+  background: var(--bg-1);
+  background-image: var(--look-panel, none);
+  flex: none;
+  min-width: 0;
+}
+
+.kp-wall-toolbar-left,
+.kp-wall-toolbar-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.kp-wall-title {
+  margin: 0;
+  font-family: var(--look-heading, inherit);
+  font-size: var(--fs-16);
+  font-weight: 600;
+  color: var(--fg-1);
+  line-height: 1.25;
+}
+
+.kp-wall-layout-modes {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line-quiet);
+  border-radius: var(--radius-md);
+  background: var(--bg-2);
+  overflow: hidden;
+}
+
+.kp-wall-layout-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-height: 28px;
+  padding: var(--sp-0) var(--sp-2);
+  border: none;
+  background: transparent;
+  color: var(--fg-2);
+  font-size: var(--fs-11);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+
+.kp-wall-layout-btn:hover {
+  color: var(--fg-1);
+}
+
+.kp-wall-layout-btn[aria-pressed="true"] {
+  background: var(--selection-bg);
+  box-shadow: inset 0 -2px var(--focus);
+  color: var(--fg-1);
+  font-weight: 600;
+}
+
+.kp-wall-layout-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -3px;
+}
+
+/* ── Split Wall CSS Grid ── */
+.kp-wall-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: minmax(22rem, 1fr);
+  gap: var(--sp-3);
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--sp-3) var(--ws-pad, var(--sp-4));
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.kp-wall-grid[data-layout="2x2"] {
+  grid-template-rows: repeat(2, minmax(17rem, 1fr));
+  grid-auto-rows: minmax(17rem, 1fr);
+}
+
+@container keeper-wall (max-width: 44rem) {
+  .kp-wall-grid,
+  .kp-wall-grid[data-layout="2x2"] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-auto-rows: auto;
+  }
+}
+
+/* ── Individual Keeper Live Tile ── */
+.kp-wall-tile {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--card-border, var(--line-quiet));
+  border-radius: var(--card-radius, var(--radius-lg));
+  background: var(--card-bg, var(--bg-1));
+  background-image: var(--look-panel, none);
+  box-shadow: var(--look-shadow, none);
+  overflow: hidden;
+}
+
+.kp-wall-tile[data-in-turn="true"] {
+  border-color: var(--brass-border);
+}
+
+.kp-wall-tile[data-attention="true"] {
+  border-color: var(--err-border);
+}
+
+.kp-wall-tile-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--line-quiet);
+  background: var(--bg-1);
+  flex: none;
+  min-width: 0;
+}
+
+.kp-wall-tile-id {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  flex: 1 1 10rem;
+}
+
+.kp-wall-tile-meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-0);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.kp-wall-tile-name-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.kp-wall-tile-name {
+  margin: 0;
+  font-size: var(--fs-14);
+  font-weight: 600;
+  color: var(--fg-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.kp-wall-tile-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.kp-wall-tile-ctx {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-2);
+}
+
+.kp-wall-tile-ctx > .kp-ring-svg {
+  width: 13px;
+  height: 13px;
+}
+
+.kp-wall-tile-ctx[data-tone="warn"] { color: var(--warn-fg); }
+.kp-wall-tile-ctx[data-tone="bad"] { color: var(--err-fg); }
+
+.kp-wall-tile-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  flex: none;
+}
+
+.kp-wall-tile-actions > button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-height: 28px;
+  padding: var(--sp-0) var(--sp-2);
+  font-size: var(--fs-11);
+}
+
+/* ── Tile Body: Approvals + Live Stream Preview ── */
+.kp-wall-tile-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--sp-2) var(--sp-3);
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.kp-wall-tile-approvals {
+  min-width: 0;
+}
+
+.kp-wall-tile-approvals .kp-approval-list {
+  max-height: 11rem;
+}
+
+.kp-wall-tile-turn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.kp-wall-tile-turn-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-11);
+  color: var(--fg-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.kp-wall-tile-doing {
+  font-size: var(--fs-12);
+  font-weight: 500;
+  color: var(--fg-1);
+  overflow-wrap: anywhere;
+}
+
+.kp-wall-tile-doing[data-tone="bad"] { color: var(--err-fg); }
+.kp-wall-tile-doing[data-tone="warn"] { color: var(--warn-fg); }
+.kp-wall-tile-doing[data-tone="info"] { color: var(--info-fg); }
+
+.kp-wall-tile-tail {
+  margin: 0;
+  padding: var(--sp-2);
+  border: 1px solid var(--line-quiet);
+  border-radius: var(--radius-md);
+  background: var(--bg-2);
+  color: var(--fg-1);
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+  line-height: var(--lh-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 12rem;
+  overflow-y: auto;
+  min-width: 0;
+}
+
+.kp-wall-tile-idle {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-2);
+  border-radius: var(--radius-md);
+  background: var(--bg-2);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+  line-height: var(--lh-body);
+  min-width: 0;
+}
+
+.kp-wall-tile-idle-lead {
+  margin: 0;
+  font-weight: 500;
+  color: var(--fg-1);
+  overflow-wrap: anywhere;
+}
+
+.kp-wall-tile-idle-lead[data-tone="warn"] { color: var(--warn-fg); }
+.kp-wall-tile-idle-lead[data-tone="bad"] { color: var(--err-fg); }
+
+.kp-wall-tile-idle-sub {
+  margin: 0;
+  color: var(--fg-3);
+  font-size: var(--fs-11);
+  overflow-wrap: anywhere;
+}
+
+.kp-wall-tile-locked {
+  padding: var(--sp-3);
+  border: 1px solid var(--line-quiet);
+  border-radius: var(--radius-md);
+  background: var(--bg-2);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+  line-height: var(--lh-body);
+  overflow-wrap: anywhere;
+}
+
+/* ── Tile Quick-Steer / Queue Footer ── */
+.kp-wall-tile-composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-3);
+  border-top: 1px solid var(--line-quiet);
+  background: var(--bg-1);
+  flex: none;
+  min-width: 0;
+}
+
+.kp-wall-tile-input {
+  width: 100%;
+  min-width: 0;
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--input-edge-border);
+  border-radius: var(--field-radius);
+  background: var(--field-bg);
+  color: var(--input-fg);
+  font-size: var(--fs-12);
+  line-height: var(--lh-body);
+  resize: none;
+}
+
+.kp-wall-tile-input:focus {
+  outline: 2px solid transparent;
+  border-color: var(--input-border-focus);
+  background: var(--input-bg-focus);
+  box-shadow: var(--focus-ring);
+}
+
+.kp-wall-tile-composer-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.kp-wall-tile-hint {
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+  overflow-wrap: anywhere;
+}
+
+.kp-wall-tile-send-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  margin-inline-start: auto;
+}
+
+.kp-wall-tile-send-actions > button {
+  min-height: 28px;
+  padding: var(--sp-0) var(--sp-2);
+  font-size: var(--fs-11);
+}
+
+.kp-wall-tile-feedback {
+  margin: 0;
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-11);
+  overflow-wrap: anywhere;
+}
+
+.kp-wall-tile-feedback[data-tone="bad"] {
+  border: 1px solid var(--err-border);
+  background: var(--err-soft);
+  color: var(--err-fg);
+}
+
+.kp-wall-tile-feedback[data-tone="warn"] {
+  border: 1px solid var(--warn-border);
+  background: var(--warn-soft);
+  color: var(--warn-fg);
+}
+
+.kp-wall-tile-feedback[data-tone="ok"] {
+  border: 1px solid var(--ok-border);
+  background: var(--ok-soft);
+  color: var(--ok-fg);
+}
+
+/* ── Mobile Layout (strictly reads root data-mobile mark, never width media queries) ── */
+:where(:root[data-mobile="true"]) {
+  .kp-roster-pin {
+    opacity: 1;
+    min-width: var(--mobile-touch-target-min);
+    min-height: var(--mobile-touch-target-min);
+    touch-action: manipulation;
+  }
+
+  .kp-roster-row:has(~ .kp-roster-pin-wrap) {
+    padding-inline-end: calc(var(--mobile-touch-target-min) + var(--sp-2));
+  }
+
+  .kp-roster-wall-toggle,
+  .kp-roster-wall-clear {
+    min-height: var(--mobile-touch-target-min);
+    min-width: var(--mobile-touch-target-min);
+    touch-action: manipulation;
+  }
+
+  .kp-wall {
+    overflow-y: auto;
+  }
+
+  .kp-wall-toolbar {
+    padding: var(--sp-2);
+  }
+
+  .kp-wall-layout-modes {
+    display: none;
+  }
+
+  .kp-wall-grid,
+  .kp-wall-grid[data-layout="2x2"] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-auto-rows: auto;
+    padding: var(--sp-2);
+    gap: var(--sp-2);
+    overflow-y: visible;
+  }
+
+  .kp-wall-tile-actions > button,
+  .kp-wall-tile-send-actions > button,
+  .kp-wall-toolbar button {
+    min-height: var(--mobile-touch-target-min);
+    touch-action: manipulation;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kp-roster-pin,
+  .kp-wall-layout-btn {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] {
+  .kp-roster-pin,
+  .kp-wall-layout-btn {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .kp-wall-tile,
+  .kp-wall-tile-tail {
+    border: 1px solid CanvasText;
+  }
+
+  .kp-wall-tile[data-in-turn="true"],
+  .kp-roster-pin[aria-pressed="true"] {
+    border: 2px solid Highlight;
+  }
+
+  .kp-wall-layout-btn[aria-pressed="true"] {
+    border-bottom: 2px solid Highlight;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+}

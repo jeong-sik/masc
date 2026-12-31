@@ -1,0 +1,1258 @@
+// @vitest-environment jsdom
+
+import { Profiler } from 'react'
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { signal } from '@preact/signals-react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { authSession, bumpSessionEpoch, sessionEpoch } from '../../core/auth'
+import { observedFailed, observedValue, resourceCache } from '../../core/resource-cache'
+import { getActiveViewStreamKey } from '../../core/view-stream-slot'
+import { html } from '../../lib/html'
+import { navigate, resetRouterForTests } from '../../routes/router'
+import { pendingApprovals, pendingGateApprovals, viewportWidth } from '../../shell/shell-state'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import { runStarted } from '../../test-support/keeper-run-frames'
+import {
+  isKeepersRosterGqlUrl,
+  isKeepersTurnsGqlUrl,
+  makeKeepersRosterGqlEnvelope,
+  makeKeepersTurnsGqlEnvelope,
+} from '../../test-support/keepers-graphql'
+import { RoutedScreen } from '../../test-support/routed-screen'
+import {
+  NO_FLEET_TURN_PREVIEWS,
+  retainFleetTurnPreview,
+  type FleetTurnPreviews,
+} from './fleet-turn-previews'
+import { KeepersWorkspace } from './index'
+import { keeperChatDraft, keeperChatDraftScope } from './keeper-chat-draft'
+import {
+  KeeperSplitWall,
+  resolveSplitWallSubmitMode,
+  splitWallAcceptedFeedback,
+  SplitWallTile,
+} from './keeper-split-wall'
+import { splitWallStorageKey, writeSplitWallState } from './keeper-split-wall-state'
+import type { TurnListItem } from './keeper-turns-relay'
+import { makeRosterKeeper, setUpKeeperScreens } from './keeper-screens.test-fixture'
+import type { KeeperActiveTurn, KeeperActiveTurnPreview } from './types'
+
+const VALID_TURN_UUID = '0190a3e2-7b1c-4d2e-9f00-123456789abc'
+const FRESH_TURN_UUID = '0190a3e2-7b1c-4d2e-9f00-999999999999'
+
+function makePreview(overrides: Partial<KeeperActiveTurnPreview> = {}): KeeperActiveTurnPreview {
+  return {
+    status_text: 'streaming response',
+    activity: 'streaming',
+    open_activities: [{ kind: 'response', channel: 'text', started_at_unix: 100, since_unix: 101 }],
+    preparation: null,
+    work_context: null,
+    text_tail: 'Initial live tail',
+    last_tool: null,
+    last_failure: null,
+    runtime_id: 'claude-code',
+    updated_at_unix: 105,
+    revision: 1,
+    ...overrides,
+  }
+}
+
+function makeTurn(overrides: Partial<KeeperActiveTurn> = {}): KeeperActiveTurn {
+  return {
+    lane: 'autonomous',
+    interrupt_token: VALID_TURN_UUID,
+    owner_key: 'owner-1',
+    started_at_unix: 100,
+    preview_observed_through: 1,
+    preview: makePreview(),
+    ...overrides,
+  }
+}
+
+describe('KeeperSplitWall & SplitWallTile', () => {
+  setUpKeeperScreens()
+
+  beforeEach(() => {
+    sessionStorage.clear()
+    localStorage.clear()
+    viewportWidth.value = 1440
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(480)
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(480)
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(260)
+  })
+
+  afterEach(() => {
+    cleanup()
+    sessionStorage.clear()
+    localStorage.clear()
+    resetRouterForTests()
+  })
+
+  it('resolves submit modes cleanly for queue, autonomous steer, maintenance refusal, and unconfirmed token refusal', () => {
+    expect(resolveSplitWallSubmitMode({
+      intent: 'queue',
+      activeTurn: makeTurn({ lane: 'maintenance' }),
+      controlToken: null,
+    })).toEqual({ kind: 'send', mode: { kind: 'queue' } })
+
+    expect(resolveSplitWallSubmitMode({
+      intent: 'steer',
+      activeTurn: makeTurn({ lane: 'autonomous', interrupt_token: VALID_TURN_UUID }),
+      controlToken: 'ctrl-1',
+    })).toEqual({
+      kind: 'send',
+      mode: {
+        kind: 'steer',
+        controlToken: 'ctrl-1',
+        target: { kind: 'autonomous_turn', interruptToken: VALID_TURN_UUID },
+      },
+    })
+
+    expect(resolveSplitWallSubmitMode({
+      intent: 'steer',
+      activeTurn: makeTurn({ lane: 'maintenance', interrupt_token: VALID_TURN_UUID }),
+      controlToken: 'ctrl-1',
+    }).kind).toBe('refuse')
+
+    expect(resolveSplitWallSubmitMode({
+      intent: 'steer',
+      activeTurn: makeTurn({ lane: 'autonomous', interrupt_token: 'not-a-uuid' }),
+      controlToken: 'ctrl-1',
+    }).kind).toBe('refuse')
+
+    expect(resolveSplitWallSubmitMode({
+      intent: 'steer',
+      activeTurn: makeTurn({ lane: 'autonomous', interrupt_token: VALID_TURN_UUID }),
+      controlToken: null,
+    }).kind).toBe('refuse')
+
+    // Idle Keeper queues cleanly even on ⌘↵
+    expect(resolveSplitWallSubmitMode({
+      intent: 'steer',
+      activeTurn: null,
+      controlToken: 'ctrl-1',
+    })).toEqual({ kind: 'send', mode: { kind: 'queue' } })
+  })
+
+  it('isolates per-tile turn preview subscriptions via useComputed so frames for Keeper A never re-render tiles B–D', () => {
+    const turnPreviews = signal<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
+    const keepers = ['alpha', 'beta', 'gamma', 'delta'].map((name) =>
+      makeRosterKeeper({
+        name,
+        active_turn: makeTurn({ owner_key: `owner-${name}`, preview: makePreview({ text_tail: `${name} initial`, revision: 1 }) }),
+      }),
+    )
+    const renderCounts = new Map<string, number>()
+    const onUnpin = vi.fn()
+    const onOpenFullChat = vi.fn()
+    const onMutated = vi.fn()
+
+    const view = render(html`
+      <div>
+        ${keepers.map((k) => html`
+          <${Profiler}
+            key=${k.name}
+            id=${k.name}
+            onRender=${(id: string) => {
+              renderCounts.set(id, (renderCounts.get(id) ?? 0) + 1)
+            }}
+          >
+            <${SplitWallTile}
+              keeper=${k}
+              turnPreviews=${turnPreviews}
+              turnsObservation=${{ observedAt: Date.now(), stale: false }}
+              onUnpin=${onUnpin}
+              onOpenFullChat=${onOpenFullChat}
+              onMutated=${onMutated}
+            />
+          <//>
+        `)}
+      </div>
+    `)
+
+    expect(view.getByTestId('split-wall-tile-alpha').textContent).toContain('alpha initial')
+    expect(view.getByTestId('split-wall-tile-beta').textContent).toContain('beta initial')
+    const baseline = new Map(renderCounts)
+
+    // Emit 2 live preview frames strictly for 'alpha'
+    act(() => {
+      turnPreviews.value = retainFleetTurnPreview(turnPreviews.peek(), 'alpha', {
+        ownerKey: 'owner-alpha',
+        receivedAt: Date.now(),
+        live: true,
+        preview: makePreview({
+          text_tail: 'alpha frame 2',
+          last_tool: 'Read',
+          revision: 2,
+        }),
+      })
+    })
+    act(() => {
+      turnPreviews.value = retainFleetTurnPreview(turnPreviews.peek(), 'alpha', {
+        ownerKey: 'owner-alpha',
+        receivedAt: Date.now(),
+        live: true,
+        preview: makePreview({
+          text_tail: 'alpha frame 3',
+          last_tool: 'Grep',
+          revision: 3,
+        }),
+      })
+    })
+
+    expect(view.getByTestId('split-wall-tile-alpha').textContent).toContain('alpha frame 3')
+    expect(view.getByTestId('split-wall-tile-alpha').textContent).toContain('Grep')
+    expect(renderCounts.get('alpha')!).toBeGreaterThan(baseline.get('alpha')!)
+    expect(renderCounts.get('beta')).toBe(baseline.get('beta'))
+    expect(renderCounts.get('gamma')).toBe(baseline.get('gamma'))
+    expect(renderCounts.get('delta')).toBe(baseline.get('delta'))
+  })
+
+  it('enforces fail-closed RBAC and declaration-only honesty by hiding tail, approvals, interrupt, and steer controls', () => {
+    const turnPreviews = signal<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
+    const fetchMock = vi.fn(() => {
+      throw new Error('Unauthorized / declaration tile must emit zero fetches')
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    // Non-owner Admin viewing another person's Keeper, an unknown-ownership Keeper, and a declaration-only Keeper
+    authSession.value = makeSignedInSession({ accountId: 'acct-admin', role: 'admin', csrfToken: 'csrf-a' })
+    pendingApprovals.value = [
+      {
+        approvalId: 'appr-secret',
+        workspaceId: 'default',
+        keeper: 'alice-personal',
+        tool: 'secret_tool',
+        toolCallId: 'tc-1',
+        args: '{"secret":"hidden"}',
+        question: 'Run secret_tool?',
+        because: 'private',
+        askedAt: 100,
+        timeoutSec: null,
+        revision: '1',
+        pushedToOperator: null,
+        viewerCanAnswer: false,
+      },
+    ]
+
+    const aliceKeeper = makeRosterKeeper({
+      name: 'alice-personal',
+      ownership: { kind: 'person', ownerAccountId: 'acct-alice' },
+      active_turn: makeTurn({ preview: makePreview({ text_tail: 'PRIVATE_PERSON_TAIL', last_tool: 'PrivateTool' }) }),
+    })
+    const unknownKeeper = makeRosterKeeper({
+      name: 'mystery-keeper',
+      ownership: { kind: 'unknown' },
+      active_turn: makeTurn({ preview: makePreview({ text_tail: 'UNKNOWN_OWNER_TAIL' }) }),
+    })
+    const declaredKeeper = makeRosterKeeper({
+      name: 'unbooted-keeper',
+      ownership: { kind: 'operator' },
+      declaration: { requirements: ['runtime_check_required'] },
+      keepalive_running: false,
+      phase: 'offline',
+      health: 'unknown',
+      context_ratio: null,
+      active_turn: null,
+    })
+
+    const view = render(html`
+      <${KeeperSplitWall}
+        pinnedNames=${['alice-personal', 'mystery-keeper', 'unbooted-keeper']}
+        rosterItems=${[aliceKeeper, unknownKeeper, declaredKeeper]}
+        turnPreviews=${turnPreviews}
+        turnsObservation=${null}
+        layout="2x2"
+        onLayoutChange=${vi.fn()}
+        onUnpinKeeper=${vi.fn()}
+        onOpenFullChat=${vi.fn()}
+        onExitSplitWall=${vi.fn()}
+        onMutated=${vi.fn()}
+      />
+    `)
+
+    const aliceTile = view.getByTestId('split-wall-tile-alice-personal')
+    expect(within(aliceTile).getByTestId('split-tile-owner-only')).toBeTruthy()
+    expect(aliceTile.textContent).not.toContain('PRIVATE_PERSON_TAIL')
+    expect(aliceTile.textContent).not.toContain('PrivateTool')
+    expect(aliceTile.textContent).not.toContain('secret_tool')
+    expect(within(aliceTile).queryByTestId('split-tile-composer')).toBeNull()
+    expect(within(aliceTile).queryByTestId('split-tile-interrupt')).toBeNull()
+
+    const mysteryTile = view.getByTestId('split-wall-tile-mystery-keeper')
+    expect(within(mysteryTile).getByTestId('split-tile-access-denied')).toBeTruthy()
+    expect(mysteryTile.textContent).not.toContain('UNKNOWN_OWNER_TAIL')
+    expect(within(mysteryTile).queryByTestId('split-tile-composer')).toBeNull()
+    expect(within(mysteryTile).queryByTestId('split-tile-interrupt')).toBeNull()
+
+    const declaredTile = view.getByTestId('split-wall-tile-unbooted-keeper')
+    expect(within(declaredTile).getByTestId('split-tile-declaration')).toBeTruthy()
+    expect(within(declaredTile).queryByTestId('split-tile-composer')).toBeNull()
+    expect(declaredTile.querySelector('[data-ctx="true"]')).toBeNull()
+
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('dispatches Enter (queue) and ⌘↵ (steer) via enqueueKeeperChat without preempting view-stream-slot, guards IME & maintenance, and stops turns', async () => {
+    const turnPreviews = signal<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
+    const chatBodies: Record<string, unknown>[] = []
+    const interruptBodies: Record<string, unknown>[] = []
+    let turnsFetchCount = 0
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (isKeepersTurnsGqlUrl(url, init)) {
+        turnsFetchCount += 1
+        return Response.json(makeKeepersTurnsGqlEnvelope({
+          keepers: [{
+            keeper_name: 'alpha',
+            status: 'ok',
+            chat_control_token: 'ctrl-alpha-fresh',
+            turn: {
+              lane: 'autonomous',
+              interrupt_token: FRESH_TURN_UUID,
+              owner_key: 'owner-alpha',
+              started_at_unix: 100,
+            },
+          }],
+        }))
+      }
+      if (url.includes('/api/v1/keepers/chat/stream')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        chatBodies.push(body)
+        const frame = `data: ${JSON.stringify(runStarted({ operationId: String(body.request_id), state: 'Queued', queuedCount: 1 }))}\n\n`
+        return new Response(frame, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      if (url.includes('/api/v1/keepers/turn/interrupt')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        interruptBodies.push(body)
+        return Response.json({ ok: true, action: 'interrupt', name: body.name, signalled: true })
+      }
+      return Response.json({ ok: true })
+    }))
+
+    const onMutated = vi.fn()
+    const alpha = makeRosterKeeper({
+      name: 'alpha',
+      chat_control_token: 'ctrl-alpha-stale',
+      active_turn: makeTurn({ lane: 'autonomous', interrupt_token: VALID_TURN_UUID }),
+    })
+    const maint = makeRosterKeeper({
+      name: 'maint',
+      chat_control_token: 'ctrl-maint',
+      active_turn: makeTurn({ lane: 'maintenance', interrupt_token: VALID_TURN_UUID }),
+    })
+
+    const view = render(html`
+      <${KeeperSplitWall}
+        pinnedNames=${['alpha', 'maint']}
+        rosterItems=${[alpha, maint]}
+        turnPreviews=${turnPreviews}
+        turnsObservation=${null}
+        layout="2-pane"
+        onLayoutChange=${vi.fn()}
+        onUnpinKeeper=${vi.fn()}
+        onOpenFullChat=${vi.fn()}
+        onExitSplitWall=${vi.fn()}
+        onMutated=${onMutated}
+      />
+    `)
+
+    const alphaTile = view.getByTestId('split-wall-tile-alpha')
+    const alphaInput = within(alphaTile).getByLabelText('alpha 빠른 메시지 입력') as HTMLTextAreaElement
+
+    // 1. IME composition Enter and ⌘↵ (both isComposing and Safari keyCode 229) must NOT submit
+    fireEvent.input(alphaInput, { target: { value: '한글 조합중' } })
+    fireEvent.keyDown(alphaInput, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(alphaInput, { key: 'Enter', metaKey: true, keyCode: 229 })
+    fireEvent.keyDown(alphaInput, { key: 'Enter', shiftKey: true })
+    expect(chatBodies).toHaveLength(0)
+
+    // 2. Plain Enter -> mode: queue (no admission_intent), zero view-stream-slot touch
+    fireEvent.input(alphaInput, { target: { value: 'Queue message' } })
+    fireEvent.keyDown(alphaInput, { key: 'Enter' })
+    await waitFor(() => expect(chatBodies).toHaveLength(1))
+    expect(chatBodies[0]).toMatchObject({ name: 'alpha', message: 'Queue message' })
+    expect('admission_intent' in chatBodies[0]!).toBe(false)
+    expect(getActiveViewStreamKey()).toBeNull()
+    await waitFor(() => expect(alphaInput.value).toBe(''))
+
+    // 3. ⌘↵ -> ALWAYS refreshes fetchKeeperChatControl even when local/roster token exists,
+    //    uses fresh control & turn tokens, and reports honest Queued server outcome (never claims interruption).
+    fireEvent.input(alphaInput, { target: { value: 'Steer now' } })
+    fireEvent.keyDown(alphaInput, { key: 'Enter', metaKey: true })
+    await waitFor(() => expect(chatBodies).toHaveLength(2))
+    expect(turnsFetchCount).toBe(1)
+    expect(chatBodies[1]!.admission_intent).toEqual({
+      kind: 'interactive',
+      control_token: 'ctrl-alpha-fresh',
+      interrupt_token: FRESH_TURN_UUID,
+      operation_id: null,
+    })
+    await waitFor(() => {
+      expect(alphaInput.value).toBe('')
+      expect(within(alphaTile).getByTestId('split-tile-feedback').textContent).toBe('대기열에 접수되었습니다.')
+    })
+
+    // Verify closed-sum outcome copy helper across states
+    expect(splitWallAcceptedFeedback('Running')).toEqual({ tone: 'ok', text: '전달되어 처리 중입니다.' })
+    expect(splitWallAcceptedFeedback('Failed').tone).toBe('bad')
+    expect(splitWallAcceptedFeedback('Cancelled').tone).toBe('warn')
+
+    // 4. Maintenance tile: steer button disabled, ⌘↵ refused inline keeping draft, interrupt disabled
+    const maintTile = view.getByTestId('split-wall-tile-maint')
+    const maintInput = within(maintTile).getByLabelText('maint 빠른 메시지 입력') as HTMLTextAreaElement
+    expect((within(maintTile).getByTestId('split-tile-interrupt') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.input(maintInput, { target: { value: 'Cannot steer maint' } })
+    expect((within(maintTile).getByTestId('split-tile-send-steer') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.keyDown(maintInput, { key: 'Enter', metaKey: true })
+    await waitFor(() => {
+      expect(within(maintTile).getByTestId('split-tile-feedback').textContent).toContain('유지보수')
+    })
+    expect(maintInput.value).toBe('Cannot steer maint')
+    expect(chatBodies).toHaveLength(2)
+
+    // 5. Stop turn button on alpha calls interruptKeeperTurnAction with exact UUID token
+    fireEvent.click(within(alphaTile).getByTestId('split-tile-interrupt'))
+    await waitFor(() => expect(interruptBodies).toHaveLength(1))
+    expect(interruptBodies[0]).toEqual({ name: 'alpha', interrupt_token: VALID_TURN_UUID })
+    expect(onMutated).toHaveBeenCalled()
+  })
+
+  it('preserves text typed while a send is in flight, persists drafts in shared keeperChatDraft, and reuses operationId on unchanged retry', async () => {
+    const turnPreviews = signal<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
+    const chatBodies: Record<string, unknown>[] = []
+    let releaseFirst!: () => void
+    const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve })
+    let failNext = false
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/api/v1/keepers/chat/stream')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        chatBodies.push(body)
+        if (chatBodies.length === 1) {
+          await firstGate
+        }
+        if (failNext) {
+          return Response.json({ error: 'transient unavailable' }, { status: 503 })
+        }
+        const frame = `data: ${JSON.stringify(runStarted({ operationId: String(body.request_id), state: 'Running', queuedCount: 0 }))}\n\n`
+        return new Response(frame, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      return Response.json({ ok: true })
+    }))
+
+    const alpha = makeRosterKeeper({ name: 'alpha' })
+    const beta = makeRosterKeeper({ name: 'beta' })
+    const onOpenFullChat = vi.fn()
+
+    const view = render(html`
+      <${KeeperSplitWall}
+        pinnedNames=${['alpha', 'beta']}
+        rosterItems=${[alpha, beta]}
+        turnPreviews=${turnPreviews}
+        turnsObservation=${null}
+        layout="2-pane"
+        onLayoutChange=${vi.fn()}
+        onUnpinKeeper=${vi.fn()}
+        onOpenFullChat=${onOpenFullChat}
+        onExitSplitWall=${vi.fn()}
+        onMutated=${vi.fn()}
+      />
+    `)
+
+    const alphaTile = view.getByTestId('split-wall-tile-alpha')
+    const alphaInput = within(alphaTile).getByLabelText('alpha 빠른 메시지 입력') as HTMLTextAreaElement
+
+    // 1. Mid-send typing must NOT be wiped when the first send resolves
+    fireEvent.input(alphaInput, { target: { value: 'First message' } })
+    fireEvent.keyDown(alphaInput, { key: 'Enter' })
+    await waitFor(() => expect(chatBodies).toHaveLength(1))
+
+    fireEvent.input(alphaInput, { target: { value: 'Typed while first is in flight' } })
+    expect(alphaInput.value).toBe('Typed while first is in flight')
+
+    await act(async () => { releaseFirst() })
+    await waitFor(() => {
+      expect(within(alphaTile).getByTestId('split-tile-feedback').textContent).toBe('전달되어 처리 중입니다.')
+    })
+    expect(alphaInput.value).toBe('Typed while first is in flight')
+
+    // 2. Unsent draft persists in shared keeperChatDraft across unmount / "전체 채팅 열기"
+    const scope = keeperChatDraftScope(alpha, authSession.peek(), sessionEpoch.peek())
+    expect(scope).not.toBeNull()
+    expect(keeperChatDraft(scope).text.peek()).toBe('Typed while first is in flight')
+
+    fireEvent.click(within(alphaTile).getByTestId('split-tile-open-chat'))
+    expect(onOpenFullChat).toHaveBeenCalledWith('alpha')
+    view.unmount()
+    expect(keeperChatDraft(scope).text.peek()).toBe('Typed while first is in flight')
+
+    // Remounting SplitWallTile restores the exact shared draft automatically
+    const remounted = render(html`
+      <${SplitWallTile}
+        keeper=${alpha}
+        turnPreviews=${turnPreviews}
+        turnsObservation=${null}
+        onUnpin=${vi.fn()}
+        onOpenFullChat=${vi.fn()}
+        onMutated=${vi.fn()}
+      />
+    `)
+    const restoredInput = remounted.getByLabelText('alpha 빠른 메시지 입력') as HTMLTextAreaElement
+    expect(restoredInput.value).toBe('Typed while first is in flight')
+
+    // 3. Optional P3: Retry after failure reuses the exact operationId while draft is unchanged,
+    //    and mints a new operationId once the draft text is edited.
+    failNext = true
+    fireEvent.keyDown(restoredInput, { key: 'Enter' })
+    await waitFor(() => expect(chatBodies).toHaveLength(2))
+    await waitFor(() => {
+      expect(remounted.getByTestId('split-tile-feedback').textContent).toContain('접수 여부를 확인할 수 없습니다')
+    })
+
+    failNext = false
+    fireEvent.keyDown(restoredInput, { key: 'Enter' })
+    await waitFor(() => expect(chatBodies).toHaveLength(3))
+    expect(chatBodies[2]!.request_id).toBe(chatBodies[1]!.request_id)
+    await waitFor(() => expect(restoredInput.value).toBe(''))
+
+    fireEvent.input(restoredInput, { target: { value: 'Fresh message' } })
+    fireEvent.keyDown(restoredInput, { key: 'Enter' })
+    await waitFor(() => expect(chatBodies).toHaveLength(4))
+    expect(chatBodies[3]!.request_id).not.toBe(chatBodies[2]!.request_id)
+  })
+
+  it('blocks tile quick-send when shared draft has attachments and never strips or corrupts returned state', () => {
+    const turnPreviews = signal<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL) => Response.json({ ok: true }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const alpha = makeRosterKeeper({
+      name: 'alpha',
+      active_turn: makeTurn({ lane: 'autonomous', interrupt_token: VALID_TURN_UUID }),
+    })
+    const scope = keeperChatDraftScope(alpha, authSession.peek(), sessionEpoch.peek())
+    expect(scope).not.toBeNull()
+    const sharedDraft = keeperChatDraft(scope)
+    sharedDraft.text.value = 'Look at this screenshot'
+    sharedDraft.attachments.value = [{
+      localId: 'att-1',
+      filename: 'shot.png',
+      mimeType: 'image/png',
+      kind: 'image',
+      bytes: 1024,
+      width: null,
+      height: null,
+      file: null,
+      previewUrl: null,
+      status: 'ready',
+      error: null,
+      ref: {
+        id: 'att-1',
+        attachment_id: 'att-1',
+        sha256: 'abc123',
+        url: '/api/v1/attachments/att-1',
+        kind: 'image',
+        filename: 'shot.png',
+        mime_type: 'image/png',
+        bytes: 1024,
+      },
+    }]
+
+    const view = render(html`
+      <${SplitWallTile}
+        keeper=${alpha}
+        turnPreviews=${turnPreviews}
+        turnsObservation=${null}
+        onUnpin=${vi.fn()}
+        onOpenFullChat=${vi.fn()}
+        onMutated=${vi.fn()}
+      />
+    `)
+
+    expect(view.getByTestId('split-tile-attachments-notice').textContent).toContain('첨부 파일 1개')
+    expect((view.getByTestId('split-tile-send-queue') as HTMLButtonElement).disabled).toBe(true)
+    expect((view.getByTestId('split-tile-send-steer') as HTMLButtonElement).disabled).toBe(true)
+
+    const input = view.getByLabelText('alpha 빠른 메시지 입력') as HTMLTextAreaElement
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
+
+    // Zero chat/stream POSTs; draft text, attachments, and returned stay completely intact
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/api/v1/keepers/chat/stream'))).toBe(false)
+    expect(sharedDraft.text.peek()).toBe('Look at this screenshot')
+    expect(sharedDraft.attachments.peek()).toHaveLength(1)
+    expect(sharedDraft.returned).toBeNull()
+  })
+
+  it('stamps operationId before dispatch and cleans shared draft when ack arrives after tile unmounts', async () => {
+    const turnPreviews = signal<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
+    const chatBodies: Record<string, unknown>[] = []
+    let observedSignal: AbortSignal | null | undefined
+    let releaseAck!: () => void
+    const ackGate = new Promise<void>((resolve) => { releaseAck = resolve })
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/api/v1/keepers/chat/stream')) {
+        observedSignal = init?.signal
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        chatBodies.push(body)
+        await ackGate
+        const frame = `data: ${JSON.stringify(runStarted({ operationId: String(body.request_id), state: 'Queued', queuedCount: 1 }))}\n\n`
+        return new Response(frame, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      return Response.json({ ok: true })
+    }))
+
+    const alpha = makeRosterKeeper({ name: 'alpha' })
+    const scope = keeperChatDraftScope(alpha, authSession.peek(), sessionEpoch.peek())
+    expect(scope).not.toBeNull()
+    const sharedDraft = keeperChatDraft(scope)
+
+    const view = render(html`
+      <${SplitWallTile}
+        keeper=${alpha}
+        turnPreviews=${turnPreviews}
+        turnsObservation=${null}
+        onUnpin=${vi.fn()}
+        onOpenFullChat=${vi.fn()}
+        onMutated=${vi.fn()}
+      />
+    `)
+
+    const input = view.getByLabelText('alpha 빠른 메시지 입력') as HTMLTextAreaElement
+    fireEvent.input(input, { target: { value: 'Deploy before leaving wall' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+
+    await waitFor(() => expect(chatBodies).toHaveLength(1))
+    // `returned.operationId` is already stamped BEFORE ack arrives
+    expect(sharedDraft.returned?.operationId).toBe(chatBodies[0]!.request_id)
+
+    // Unmount tile while POST is still in flight (e.g. operator clicked "전체 채팅 열기")
+    view.unmount()
+    expect(observedSignal?.aborted).toBe(false)
+
+    // When ack arrives after unmount, shared draft & returned clear cleanly (no duplicate re-send)
+    await act(async () => { releaseAck() })
+    await waitFor(() => {
+      expect(sharedDraft.text.peek()).toBe('')
+      expect(sharedDraft.returned).toBeNull()
+    })
+  })
+
+  it('replaces history entry when ?view=wall drops below 2 pins (no Back loop) and keeps bare /keepers in normal view', async () => {
+    const names = ['alpha', 'beta']
+    const rosterPayload = {
+      keepers: names.map((name) => ({
+        name,
+        phase: 'running',
+        status: 'running',
+        health: 'healthy',
+        paused: false,
+        keepalive_running: true,
+        ownership: { kind: 'operator' },
+        runtime_id: 'claude-code',
+        activation_mode: 'autonomous',
+        active_turn: null,
+        attention: { state: 'clear' },
+      })),
+    }
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (isKeepersRosterGqlUrl(url, init)) {
+        return Response.json(makeKeepersRosterGqlEnvelope(rosterPayload))
+      }
+      if (isKeepersTurnsGqlUrl(url, init)) {
+        return Response.json(makeKeepersTurnsGqlEnvelope({
+          keepers: names.map((name) => ({ keeper_name: name, status: 'ok', turn: null, chat_control_token: `tok-${name}` })),
+        }))
+      }
+      return Response.json({ data: {}, messages: [], operations: [], has_more: false, next_cursor: null })
+    }))
+
+    resourceCache.clearAll()
+    bumpSessionEpoch()
+    const session = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-replace' })
+    authSession.value = session
+    const key = splitWallStorageKey(session, 'operator')
+    writeSplitWallState(key, { pinned: ['alpha', 'beta'], active: true, layout: '2-pane' })
+
+    // 1. Returning to bare /keepers does NOT resurrect stale Split Wall over the normal roster
+    resetRouterForTests('/keepers')
+    const bareView = render(html`
+      <${RoutedScreen}
+        screen=${KeepersWorkspace}
+        subroute="fleet"
+        onNavigate=${navigate}
+        onInspect=${vi.fn()}
+      />
+    `)
+    await waitFor(() => expect(bareView.getByTestId('keeper-split-wall-toggle')).toBeTruthy())
+    expect(bareView.queryByTestId('keeper-split-wall')).toBeNull()
+    bareView.unmount()
+
+    // 2. Opening /keepers?view=wall and unpinning below 2 replaces history (no Back loop)
+    resetRouterForTests('/observability/pulse')
+    navigate('/keepers?view=wall')
+    const pushSpy = vi.spyOn(window.history, 'pushState')
+    const replaceSpy = vi.spyOn(window.history, 'replaceState')
+
+    const wallView = render(html`
+      <${RoutedScreen}
+        screen=${KeepersWorkspace}
+        subroute="fleet"
+        onNavigate=${navigate}
+        onInspect=${vi.fn()}
+      />
+    `)
+    const betaTile = await waitFor(() => wallView.getByTestId('split-wall-tile-beta'))
+    pushSpy.mockClear()
+    replaceSpy.mockClear()
+
+    fireEvent.click(within(betaTile).getByTestId('split-tile-unpin'))
+
+    await waitFor(() => expect(wallView.queryByTestId('keeper-split-wall')).toBeNull())
+    expect(replaceSpy).toHaveBeenCalled()
+    expect(pushSpy).not.toHaveBeenCalled()
+    expect(window.location.hash).toBe('#/keepers')
+  })
+
+  it('shows honest stale/disconnected state ("마지막 확인", stopped open-work clock, disabled interrupt) and real turnSnapshot read failures', () => {
+    const turnPreviews = signal<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
+
+    const runningWithOpenTool = makeRosterKeeper({
+      name: 'stale-worker',
+      active_turn: makeTurn({
+        lane: 'autonomous',
+        interrupt_token: VALID_TURN_UUID,
+        preview: makePreview({
+          activity: 'tool',
+          open_activities: [
+            { kind: 'tool', tool_use_id: 'tu-1', name: 'Execute', stage: 'executing', started_at_unix: 100, since_unix: 101, cohort: null, reach: 'sandbox' },
+          ],
+        }),
+      }),
+    })
+    const runningWithoutPreview = makeRosterKeeper({
+      name: 'stale-bare',
+      active_turn: makeTurn({ lane: 'autonomous', interrupt_token: VALID_TURN_UUID, preview: null }),
+    })
+
+    const staleView = render(html`
+      <${KeeperSplitWall}
+        pinnedNames=${['stale-worker', 'stale-bare']}
+        rosterItems=${[runningWithOpenTool, runningWithoutPreview]}
+        turnPreviews=${turnPreviews}
+        turnsObservation=${{ observedAt: 1700000000000, stale: true }}
+        layout="2-pane"
+        onLayoutChange=${vi.fn()}
+        onUnpinKeeper=${vi.fn()}
+        onOpenFullChat=${vi.fn()}
+        onExitSplitWall=${vi.fn()}
+        onMutated=${vi.fn()}
+      />
+    `)
+
+    const workerTile = staleView.getByTestId('split-wall-tile-stale-worker')
+    expect(within(workerTile).getByTestId('split-tile-stale-label').textContent).toBe('마지막 확인')
+    expect(within(workerTile).getByTestId('split-tile-doing').textContent).toContain('마지막 확인')
+    expect(workerTile.querySelectorAll('.kp-open-work-elapsed')).toHaveLength(0)
+    expect((within(workerTile).getByTestId('split-tile-interrupt') as HTMLButtonElement).disabled).toBe(true)
+
+    const bareTile = staleView.getByTestId('split-wall-tile-stale-bare')
+    expect(within(bareTile).getByTestId('split-tile-doing').textContent).toBe('마지막 확인')
+    expect(within(bareTile).getByTestId('split-tile-doing').textContent).not.toContain('턴 실행 중')
+    expect((within(bareTile).getByTestId('split-tile-interrupt') as HTMLButtonElement).disabled).toBe(true)
+    staleView.unmount()
+
+    // Failed turnSnapshot must NOT falsely report "켜져 있고 다음 일을 기다립니다."
+    const idleRunning = makeRosterKeeper({ name: 'idle-alpha', phase: 'running', health: 'healthy', active_turn: null })
+    const failedTurnSnapshot = observedFailed<ReadonlyMap<string, TurnListItem>>({
+      kind: 'server',
+      status: 503,
+      code: 'turns_unavailable',
+      message: 'turns read failed',
+      retryable: true,
+    })
+    const failedView = render(html`
+      <${SplitWallTile}
+        keeper=${idleRunning}
+        turnPreviews=${turnPreviews}
+        turnsObservation=${null}
+        turnSnapshot=${failedTurnSnapshot}
+        onUnpin=${vi.fn()}
+        onOpenFullChat=${vi.fn()}
+        onMutated=${vi.fn()}
+      />
+    `)
+    expect(failedView.getByTestId('split-tile-idle').textContent).toContain('지금 일하는지는 읽지 못했습니다')
+    expect(failedView.getByTestId('split-tile-idle').textContent).not.toContain('다음 일을 기다립니다')
+    failedView.unmount()
+
+    // Unreported/unavailable per-keeper row in a value turnSnapshot also reports unread honestly
+    const unavailableMap = new Map<string, TurnListItem>([
+      ['idle-alpha', {
+        keeper_name: 'idle-alpha',
+        status: 'unavailable',
+        chat_control_token: null,
+        active: null,
+        autonomous_interrupt_token: null,
+        waiting: null,
+      }],
+    ])
+    const unavailView = render(html`
+      <${SplitWallTile}
+        keeper=${idleRunning}
+        turnPreviews=${turnPreviews}
+        turnsObservation=${{ observedAt: Date.now(), stale: false }}
+        turnSnapshot=${observedValue<ReadonlyMap<string, TurnListItem>>(unavailableMap, Date.now())}
+        onUnpin=${vi.fn()}
+        onOpenFullChat=${vi.fn()}
+        onMutated=${vi.fn()}
+      />
+    `)
+    expect(unavailView.getByTestId('split-tile-idle').textContent).toContain('지금 일하는지는 읽지 못했습니다')
+    expect(unavailView.getByTestId('split-tile-idle').textContent).not.toContain('다음 일을 기다립니다')
+  })
+
+  it('fetches missing chat_control_token on steer fallback and disables writes on shared read-only sessions', async () => {
+    const turnPreviews = signal<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
+    const chatBodies: Record<string, unknown>[] = []
+    let turnsReadCount = 0
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (isKeepersTurnsGqlUrl(url, init)) {
+        turnsReadCount += 1
+        return Response.json(makeKeepersTurnsGqlEnvelope({
+          keepers: [{
+            keeper_name: 'alpha',
+            status: 'ok',
+            chat_control_token: 'fetched-ctrl-tok',
+            turn: {
+              lane: 'autonomous',
+              interrupt_token: VALID_TURN_UUID,
+              owner_key: 'owner-alpha',
+              started_at_unix: 100,
+            },
+          }],
+        }))
+      }
+      if (url.includes('/api/v1/keepers/chat/stream')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        chatBodies.push(body)
+        const frame = `data: ${JSON.stringify(runStarted({ operationId: String(body.request_id), state: 'Queued', queuedCount: 1 }))}\n\n`
+        return new Response(frame, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      return Response.json({ ok: true })
+    }))
+
+    const alphaNoToken = makeRosterKeeper({
+      name: 'alpha',
+      chat_control_token: null,
+      active_turn: makeTurn({ lane: 'autonomous', interrupt_token: VALID_TURN_UUID }),
+    })
+
+    const view = render(html`
+      <${KeeperSplitWall}
+        pinnedNames=${['alpha', 'beta']}
+        rosterItems=${[alphaNoToken, makeRosterKeeper({ name: 'beta' })]}
+        turnPreviews=${turnPreviews}
+        turnsObservation=${null}
+        layout="2-pane"
+        onLayoutChange=${vi.fn()}
+        onUnpinKeeper=${vi.fn()}
+        onOpenFullChat=${vi.fn()}
+        onExitSplitWall=${vi.fn()}
+        onMutated=${vi.fn()}
+      />
+    `)
+
+    const alphaTile = view.getByTestId('split-wall-tile-alpha')
+    const alphaInput = within(alphaTile).getByLabelText('alpha 빠른 메시지 입력') as HTMLTextAreaElement
+    fireEvent.input(alphaInput, { target: { value: 'Fetch control then steer' } })
+    fireEvent.keyDown(alphaInput, { key: 'Enter', metaKey: true })
+
+    await waitFor(() => expect(chatBodies).toHaveLength(1))
+    expect(turnsReadCount).toBe(1)
+    expect(chatBodies[0]!.admission_intent).toEqual({
+      kind: 'interactive',
+      control_token: 'fetched-ctrl-tok',
+      interrupt_token: VALID_TURN_UUID,
+      operation_id: null,
+    })
+
+    // Shared read-only session disables textarea, queue/steer buttons, and turn interrupt
+    act(() => {
+      authSession.value = {
+        ...makeSignedInSession({ role: 'worker', csrfToken: 'csrf-ro' }),
+        contentAccess: 'shared_read_only',
+      }
+    })
+    await waitFor(() => {
+      expect((within(alphaTile).getByLabelText('alpha 빠른 메시지 입력') as HTMLTextAreaElement).disabled).toBe(true)
+      expect((within(alphaTile).getByTestId('split-tile-interrupt') as HTMLButtonElement).disabled).toBe(true)
+      expect((within(alphaTile).getByTestId('split-tile-send-queue') as HTMLButtonElement).disabled).toBe(true)
+    })
+  })
+
+  it('shows inline approvals scoped per tile without cross-tile leakage', () => {
+    const turnPreviews = signal<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
+    pendingGateApprovals.value = []
+    pendingApprovals.value = [
+      {
+        approvalId: 'appr-alpha',
+        workspaceId: 'default',
+        keeper: 'alpha',
+        tool: 'alpha_shell_tool',
+        toolCallId: 'tc-a',
+        args: '{"cmd":"ls"}',
+        question: 'Run alpha_shell_tool?',
+        because: 'inspect',
+        askedAt: 100,
+        timeoutSec: null,
+        revision: '1',
+        pushedToOperator: true,
+        viewerCanAnswer: true,
+      },
+      {
+        approvalId: 'appr-beta',
+        workspaceId: 'default',
+        keeper: 'beta',
+        tool: 'beta_git_tool',
+        toolCallId: 'tc-b',
+        args: '{"cmd":"status"}',
+        question: 'Run beta_git_tool?',
+        because: 'check',
+        askedAt: 101,
+        timeoutSec: null,
+        revision: '1',
+        pushedToOperator: true,
+        viewerCanAnswer: true,
+      },
+    ]
+
+    const view = render(html`
+      <${KeeperSplitWall}
+        pinnedNames=${['alpha', 'beta']}
+        rosterItems=${[makeRosterKeeper({ name: 'alpha' }), makeRosterKeeper({ name: 'beta' })]}
+        turnPreviews=${turnPreviews}
+        turnsObservation=${null}
+        layout="2-pane"
+        onLayoutChange=${vi.fn()}
+        onUnpinKeeper=${vi.fn()}
+        onOpenFullChat=${vi.fn()}
+        onExitSplitWall=${vi.fn()}
+        onMutated=${vi.fn()}
+      />
+    `)
+
+    const alphaTile = view.getByTestId('split-wall-tile-alpha')
+    const betaTile = view.getByTestId('split-wall-tile-beta')
+    expect(alphaTile.textContent).toContain('alpha_shell_tool')
+    expect(alphaTile.textContent).not.toContain('beta_git_tool')
+    expect(betaTile.textContent).toContain('beta_git_tool')
+    expect(betaTile.textContent).not.toContain('alpha_shell_tool')
+  })
+
+  it('wires KeepersWorkspace pin-to-split with sibling Pin buttons (zero nested buttons), full-chat navigation preserving pins, exit toggle, and mobile stacked pane', async () => {
+    const names = ['alpha', 'beta', 'gamma', 'delta', 'epsilon']
+    const rosterPayload = {
+      keepers: names.map((name) => ({
+        name,
+        phase: 'running',
+        status: 'running',
+        health: 'healthy',
+        paused: false,
+        keepalive_running: true,
+        ownership: { kind: 'operator' },
+        runtime_id: 'claude-code',
+        activation_mode: 'autonomous',
+        active_turn: null,
+        attention: { state: 'clear' },
+      })),
+    }
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (isKeepersRosterGqlUrl(url, init)) {
+        return Response.json(makeKeepersRosterGqlEnvelope(rosterPayload))
+      }
+      if (isKeepersTurnsGqlUrl(url, init)) {
+        return Response.json(makeKeepersTurnsGqlEnvelope({
+          keepers: names.map((name) => ({ keeper_name: name, status: 'ok', turn: null, chat_control_token: `tok-${name}` })),
+        }))
+      }
+      return Response.json({ data: {}, messages: [], operations: [], has_more: false, next_cursor: null })
+    }))
+
+    resourceCache.clearAll()
+    bumpSessionEpoch()
+    authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-wall' })
+    resetRouterForTests('/keepers')
+    const onNavigate = vi.fn()
+
+    const view = render(html`
+      <${RoutedScreen}
+        screen=${KeepersWorkspace}
+        subroute=""
+        onNavigate=${onNavigate}
+        onInspect=${vi.fn()}
+      />
+    `)
+
+    const pinAlpha = await waitFor(() => view.getByTestId('keeper-pin-btn-alpha'))
+    const pinBeta = view.getByTestId('keeper-pin-btn-beta')
+
+    // A11y invariant: ZERO <button> nested inside <button>
+    for (const name of names) {
+      const pinBtn = view.getByTestId(`keeper-pin-btn-${name}`)
+      expect(pinBtn.tagName).toBe('BUTTON')
+      expect(pinBtn.parentElement?.closest('button')).toBeNull()
+      const row = pinBtn.closest('.vlist-row')
+      expect(row?.querySelector('.kp-roster-row')?.tagName).toBe('BUTTON')
+      expect(row?.querySelector('.kp-roster-row button')).toBeNull()
+    }
+
+    // Pin 1 -> single-Keeper view remains, bar shows 1/4
+    fireEvent.click(pinAlpha)
+    expect(view.queryByTestId('keeper-split-wall')).toBeNull()
+    expect(view.getByTestId('keeper-split-wall-bar').textContent).toContain('1/4')
+
+    // Pin 2 -> Split Wall opens automatically in 2-pane layout and navigates to ?view=wall
+    fireEvent.click(pinBeta)
+    const wall = await waitFor(() => view.getByTestId('keeper-split-wall'))
+    expect(wall.getAttribute('data-layout')).toBe('2-pane')
+    expect(onNavigate).toHaveBeenCalledWith('/keepers?view=wall')
+    expect(view.getByTestId('split-wall-tile-alpha')).toBeTruthy()
+    expect(view.getByTestId('split-wall-tile-beta')).toBeTruthy()
+
+    // Keyboard focus traversal (j/k/Home/End and Tab focus across rows) must NOT close Split Wall
+    const navCallsBeforeKeys = onNavigate.mock.calls.length
+    const alphaRow = view.container.querySelector<HTMLElement>('.kp-roster-row[data-keeper="alpha"]')!
+    const betaRow = view.container.querySelector<HTMLElement>('.kp-roster-row[data-keeper="beta"]')!
+    fireEvent.keyDown(document.body, { code: 'KeyJ', key: 'j' })
+    fireEvent.keyDown(document.body, { key: 'End' })
+    fireEvent.keyDown(document.body, { key: 'Home' })
+    fireEvent.keyDown(alphaRow, { key: 'Tab' })
+    fireEvent.focus(betaRow, { relatedTarget: alphaRow })
+    expect(view.getByTestId('keeper-split-wall')).toBeTruthy()
+    expect(onNavigate.mock.calls.length).toBe(navCallsBeforeKeys)
+
+    // Pin 3 & 4 -> upgrades to 2x2 and disables 5th pin button
+    fireEvent.click(view.getByTestId('keeper-pin-btn-gamma'))
+    fireEvent.click(view.getByTestId('keeper-pin-btn-delta'))
+    expect(view.getByTestId('keeper-split-wall').getAttribute('data-layout')).toBe('2x2')
+    expect((view.getByTestId('keeper-pin-btn-epsilon') as HTMLButtonElement).disabled).toBe(true)
+
+    // "전체 채팅 열기" switches to single-Keeper chat WITHOUT clearing pins
+    const alphaTile = view.getByTestId('split-wall-tile-alpha')
+    fireEvent.click(within(alphaTile).getByTestId('split-tile-open-chat'))
+    expect(onNavigate).toHaveBeenCalledWith('/keepers/alpha/chat')
+    expect(view.queryByTestId('keeper-split-wall')).toBeNull()
+    expect(view.getByTestId('keeper-split-wall-toggle').textContent).toContain('4')
+
+    // Re-open Split Wall via roster toggle, then exit cleanly via "분할 월 종료"
+    fireEvent.click(view.getByTestId('keeper-split-wall-toggle'))
+    expect(view.getByTestId('keeper-split-wall')).toBeTruthy()
+
+    // Mobile check: data-keeper-pane switches to 'detail' while Split Wall is active
+    act(() => { viewportWidth.value = 390 })
+    const shell = view.container.querySelector('.kp-workspace-shell')
+    expect(shell?.getAttribute('data-keeper-pane')).toBe('detail')
+
+    fireEvent.click(view.getByTestId('split-wall-exit-btn'))
+    expect(view.queryByTestId('keeper-split-wall')).toBeNull()
+    expect(shell?.getAttribute('data-keeper-pane')).toBe('list')
+    // Pins are still preserved after exiting Split Wall
+    expect(view.getByTestId('keeper-split-wall-toggle').textContent).toContain('4')
+  })
+
+  it('yields cleanly to URL navigation, deep links, and browser Back/Forward while Split Wall is open', async () => {
+    const names = ['alpha', 'beta', 'gamma']
+    const rosterPayload = {
+      keepers: names.map((name) => ({
+        name,
+        phase: 'running',
+        status: 'running',
+        health: 'healthy',
+        paused: false,
+        keepalive_running: true,
+        ownership: { kind: 'operator' },
+        runtime_id: 'claude-code',
+        activation_mode: 'autonomous',
+        active_turn: null,
+        attention: { state: 'clear' },
+      })),
+    }
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (isKeepersRosterGqlUrl(url, init)) {
+        return Response.json(makeKeepersRosterGqlEnvelope(rosterPayload))
+      }
+      if (isKeepersTurnsGqlUrl(url, init)) {
+        return Response.json(makeKeepersTurnsGqlEnvelope({
+          keepers: names.map((name) => ({ keeper_name: name, status: 'ok', turn: null, chat_control_token: `tok-${name}` })),
+        }))
+      }
+      return Response.json({ data: {}, messages: [], operations: [], has_more: false, next_cursor: null })
+    }))
+
+    resourceCache.clearAll()
+    bumpSessionEpoch()
+    const session = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-route' })
+    authSession.value = session
+
+    // Pre-seed active Split Wall in sessionStorage, then deep-link directly to /keepers/gamma/config
+    const key = splitWallStorageKey(session, 'operator')
+    writeSplitWallState(key, { pinned: ['alpha', 'beta'], active: true, layout: '2-pane' })
+    resetRouterForTests('/keepers/gamma/config')
+
+    const deepLinkView = render(html`
+      <${RoutedScreen}
+        screen=${KeepersWorkspace}
+        subroute="detail"
+        entityId="gamma"
+        entityTab="config"
+        onNavigate=${navigate}
+        onInspect=${vi.fn()}
+      />
+    `)
+
+    await waitFor(() => {
+      expect(deepLinkView.container.querySelector('.kp-hero-name')?.textContent).toBe('gamma')
+    })
+    // Deep link MUST NOT be hidden behind Split Wall
+    expect(deepLinkView.queryByTestId('keeper-split-wall')).toBeNull()
+    deepLinkView.unmount()
+
+    // Open Split Wall via /keepers?view=wall, then simulate external URL navigation to /keepers/gamma/chat and Back to /keepers
+    resetRouterForTests('/keepers?view=wall')
+    const wallView = render(html`
+      <${RoutedScreen}
+        screen=${KeepersWorkspace}
+        subroute="fleet"
+        onNavigate=${navigate}
+        onInspect=${vi.fn()}
+      />
+    `)
+    await waitFor(() => expect(wallView.getByTestId('keeper-split-wall')).toBeTruthy())
+
+    // Simulate navigating to /keepers/gamma/chat while Split Wall is open
+    act(() => { navigate('/keepers/gamma/chat') })
+    wallView.rerender(html`
+      <${RoutedScreen}
+        screen=${KeepersWorkspace}
+        subroute="detail"
+        entityId="gamma"
+        entityTab="chat"
+        onNavigate=${navigate}
+        onInspect=${vi.fn()}
+      />
+    `)
+    await waitFor(() => expect(wallView.queryByTestId('keeper-split-wall')).toBeNull())
+    expect(wallView.container.querySelector('.kp-hero-name')?.textContent).toBe('gamma')
+
+    // Navigating back to /keepers?view=wall re-opens Split Wall with pins preserved
+    act(() => { navigate('/keepers?view=wall') })
+    wallView.rerender(html`
+      <${RoutedScreen}
+        screen=${KeepersWorkspace}
+        subroute="fleet"
+        onNavigate=${navigate}
+        onInspect=${vi.fn()}
+      />
+    `)
+    await waitFor(() => expect(wallView.getByTestId('keeper-split-wall')).toBeTruthy())
+
+    // Navigating back to bare /keepers (e.g. browser Back / mobile Back) closes Split Wall
+    act(() => { navigate('/keepers') })
+    wallView.rerender(html`
+      <${RoutedScreen}
+        screen=${KeepersWorkspace}
+        subroute="fleet"
+        onNavigate=${navigate}
+        onInspect=${vi.fn()}
+      />
+    `)
+    await waitFor(() => expect(wallView.queryByTestId('keeper-split-wall')).toBeNull())
+  })
+
+  it('distinguishes loading, failed (with retry), and missing-in-truncated-roster tile states inside Split Wall', () => {
+    const turnPreviews = signal<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
+    const onRetryRoster = vi.fn()
+    const onOpenFullChat = vi.fn()
+
+    // 1. Loading state
+    const loadingView = render(html`
+      <${KeeperSplitWall}
+        pinnedNames=${['alpha', 'beta']}
+        rosterItems=${[]}
+        rosterStatus="loading"
+        turnPreviews=${turnPreviews}
+        turnsObservation=${null}
+        layout="2-pane"
+        onLayoutChange=${vi.fn()}
+        onUnpinKeeper=${vi.fn()}
+        onOpenFullChat=${onOpenFullChat}
+        onExitSplitWall=${vi.fn()}
+        onMutated=${vi.fn()}
+      />
+    `)
+    expect(loadingView.getByTestId('split-wall-tile-loading-alpha').textContent).toContain('읽는 중')
+    loadingView.unmount()
+
+    // 2. Failed roster state -> surfaces error alert + retry control (never stuck on loading)
+    const failedView = render(html`
+      <${KeeperSplitWall}
+        pinnedNames=${['alpha', 'beta']}
+        rosterItems=${[]}
+        rosterStatus="failed"
+        rosterError="HTTP 503"
+        onRetryRoster=${onRetryRoster}
+        turnPreviews=${turnPreviews}
+        turnsObservation=${null}
+        layout="2-pane"
+        onLayoutChange=${vi.fn()}
+        onUnpinKeeper=${vi.fn()}
+        onOpenFullChat=${onOpenFullChat}
+        onExitSplitWall=${vi.fn()}
+        onMutated=${vi.fn()}
+      />
+    `)
+    expect(failedView.getByTestId('split-wall-roster-error').textContent).toContain('HTTP 503')
+    expect(failedView.getByTestId('split-wall-tile-failed-alpha').textContent).toContain('읽지 못했습니다')
+    fireEvent.click(failedView.getByTestId('split-wall-retry-roster'))
+    expect(onRetryRoster).toHaveBeenCalledTimes(1)
+    failedView.unmount()
+
+    // 3. Truncated roster omitting a pinned Keeper -> honest "받은 명단에 없음" + full-chat jump
+    const truncatedView = render(html`
+      <${KeeperSplitWall}
+        pinnedNames=${['alpha', 'beyond-page']}
+        rosterItems=${[makeRosterKeeper({ name: 'alpha' })]}
+        rosterStatus="value"
+        rosterTruncated=${true}
+        onRetryRoster=${onRetryRoster}
+        turnPreviews=${turnPreviews}
+        turnsObservation=${null}
+        layout="2-pane"
+        onLayoutChange=${vi.fn()}
+        onUnpinKeeper=${vi.fn()}
+        onOpenFullChat=${onOpenFullChat}
+        onExitSplitWall=${vi.fn()}
+        onMutated=${vi.fn()}
+      />
+    `)
+    const missingTile = truncatedView.getByTestId('split-wall-tile-missing-beyond-page')
+    expect(missingTile.textContent).toContain('받은 명단에 없음')
+    expect(missingTile.textContent).not.toContain('읽는 중')
+    fireEvent.click(within(missingTile).getByTestId('split-tile-open-chat'))
+    expect(onOpenFullChat).toHaveBeenCalledWith('beyond-page')
+  })
+})

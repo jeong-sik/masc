@@ -285,6 +285,13 @@ let walk_failure_ko = function
   | Patch_walk_laws.Review_error -> "검토 오류"
   | Patch_walk_laws.Review_no_verdict -> "검토 판정 누락"
   | Patch_walk_laws.Review_many_verdicts -> "검토 판정 중복"
+  | Patch_walk_laws.Input_too_large
+      (Patch_walk_laws.Size_context_overflow | Patch_walk_laws.Size_body_refused) ->
+      "입력 크기 초과"
+  | Patch_walk_laws.Provider_held _ -> "모델 제공자가 밝힌 시각까지 대기"
+  | Patch_walk_laws.Model_stopped Patch_walk_laws.Stop_output_limit -> "모델 출력 한도 도달"
+  | Patch_walk_laws.Model_stopped Patch_walk_laws.Stop_withheld -> "모델 제공자가 답변을 거절하거나 걸러냄"
+  | Patch_walk_laws.Model_stopped Patch_walk_laws.Stop_repeating -> "모델 출력이 반복되어 중단"
 
 let check_ending_event_ko (ending : Keeper_check_ending.Event.t) =
   let steps_text steps =

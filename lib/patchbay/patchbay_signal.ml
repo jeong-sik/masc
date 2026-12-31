@@ -89,7 +89,7 @@ let approval_moment_of_string raw =
 type walk_ending =
   | Walk_answered
   | Walk_blocked of Patch_walk_laws.block_reason
-  | Walk_failed of Patch_walk_laws.failure
+  | Walk_failed of unit Patch_walk_laws.failure
 
 let walk_ending_to_string = function
   | Walk_answered -> "answered"
@@ -409,7 +409,7 @@ let out_ports_of_fact = function
   | Walk_ended Walk_answered -> [ FC.Out_walk_answered ]
   | Walk_ended (Walk_blocked (_ : Patch_walk_laws.block_reason)) ->
       [ FC.Out_walk_blocked ]
-  | Walk_ended (Walk_failed (_ : Patch_walk_laws.failure)) ->
+  | Walk_ended (Walk_failed (_ : unit Patch_walk_laws.failure)) ->
       [ FC.Out_walk_failed ]
   | Check_ended { check = _; ending } -> [ check_port ending ]
   | Connector_message _ -> [ FC.Out_connector_message ]

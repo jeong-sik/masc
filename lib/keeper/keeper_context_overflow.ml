@@ -3,11 +3,15 @@
    Each is answered by moving the carried front, never by rotating first: a
    shorter range of the SAME conversation can still answer the same turn.
    Enumerated so a new variant forces a decision here instead of a silent
-   [false]. *)
-let is_size_refusal = function
-  | Agent_core.Error.Api (ContextOverflow _)
+   [None]. *)
+type size_refusal =
+  | Context_overflow
+  | Body_refused
+
+let size_refusal = function
+  | Agent_core.Error.Api (ContextOverflow _) -> Some Context_overflow
   | Agent_core.Error.Api
-      (InvalidRequest { reason = Request_body_refused_by_provider _; _ }) -> true
+      (InvalidRequest { reason = Request_body_refused_by_provider _; _ }) -> Some Body_refused
   (* A refusal whose cause agent core does not model names no size. Tool
      schema errors, unsupported parameters and unreadable images arrive
      here too, and a shorter range answers none of them: every retry would
@@ -48,8 +52,10 @@ let is_size_refusal = function
   | Agent_core.Error.Orchestration _
   | Agent_core.Error.Media _
   | Agent_core.Error.Internal _
-  | Agent_core.Error.Internal_carried _ -> false
+  | Agent_core.Error.Internal_carried _ -> None
 ;;
+
+let is_size_refusal error = Option.is_some (size_refusal error)
 
 (* Halving needs no token/byte conversion constant: the provider is the
    oracle for whether a view fits. Each retry is a content-free mechanical

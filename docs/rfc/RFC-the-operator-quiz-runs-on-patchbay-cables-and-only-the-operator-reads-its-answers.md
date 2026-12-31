@@ -756,7 +756,7 @@ walk 법칙 모델(`proofs/patch_walk/PatchWalkLaws.v`).
 - 새 정리 둘. 타입은 시각을 지어내지 못하게만 막는다. 받은 시각을 그대로 나르는 것은 이 둘이 말한다.
   - `walk_held_time_is_carried`: `decide_outcome decl (Walk_held t) review = Failed (Provider_held t)`.
   - `review_held_time_is_carried`: `after_review d (Review_held t) = Failed (Provider_held t)`.
-- 두 정리를 `proofs/patch_walk/Assumptions.v` 에 `Print Assumptions` 줄로 더한다. `proofs/suites.tsv:42` 의 마지막 칸은 그 묶음이 나열한 정리 수다(`proofs/verify.sh:164~165`, `:198`). 93 을 95 로 고친다. 같은 줄이 `lib/patch_walk_laws/patch_walk_laws.ml(i)` 를 다시 뽑는다.
+- 두 정리를 `proofs/patch_walk/Assumptions.v` 에 `Print Assumptions` 줄로 더한다. `proofs/suites.tsv` 의 그 줄 마지막 칸은 그 묶음이 나열한 정리 수다(`proofs/verify.sh:164~165`, `:198`). 둘을 더한다. 같은 줄이 `lib/patch_walk_laws/patch_walk_laws.ml(i)` 를 다시 뽑는다.
 
 시각을 법칙 밖에 따로 나르지 않는 까닭: `Failed Provider_held` 와 시각을 따로 나르면 짝이 어긋날 수 있다. 시각 없는 `Provider_held` 나 시각이 붙은 다른 끝을 타입이 막지 못한다. 자리 `T` 하나면 그런 짝이 생기지 않는다.
 
@@ -811,9 +811,6 @@ OCaml.
   - `test/test_keeper_patch_walk_run.ml:447~450` 은 기다리는 후보가 있는 lane 을 `crashed` 로 본다. 기다림의 갈래가 된다.
   - `:686`, `:691` 은 리뷰어가 없거나 walk 가 이름하지 않은 리뷰어를 `failed review_error` 로 본다. `failed review_runtime_refused` 가 된다.
   - `test/test_keeper_patch_walk_lane.ml:333` 의 `failed walk_error` 는 `failed provider_held` 가 된다.
-- 다른 RFC 의 두 줄을 고친다.
-  - `docs/rfc/RFC-a-patch-cable-runs-a-named-keeper-walk.md:153` 은 밝힌 시각을 기다리는 후보가 있으면 `walk_error` 라고 적는다. 부른 후보가 모두 거절했으면 `provider_held` 다.
-  - `:211` 은 끊긴 리뷰와 lane 이 실패한 리뷰를 `review_error` 로 적는다. 문맥 창이나 크기 거절이면 `input_too_large`, 밝힌 기다림이면 `provider_held` 다.
 - `out.failed` 의 실패 이름이 모든 walk 에서 바뀐다. `changelog.d/` 에 조각 하나를 둔다.
 
 ##### C4c. exact 기록의 새 값

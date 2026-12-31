@@ -239,46 +239,64 @@ type verdict =
 | Pass
 | Block of block_reason
 
-type failure =
+type size_refusal =
+| Size_context_overflow
+| Size_body_refused
+
+type model_stop =
+| Stop_output_limit
+| Stop_withheld
+| Stop_repeating
+
+type 't failure =
 | Runtime_refused
 | Walk_error
 | Review_runtime_refused
 | Review_error
 | Review_no_verdict
 | Review_many_verdicts
+| Input_too_large of size_refusal
+| Provider_held of 't
+| Model_stopped of model_stop
 
-type 'd walk_end =
+type ('d, 't) walk_end =
 | Walk_answer of 'd
 | Walk_refused
+| Walk_too_large of size_refusal
+| Walk_held of 't
+| Walk_stopped of model_stop
 | Walk_crashed
 
-type review_end =
+type 't review_end =
 | Review_verdicts of verdict list
 | Review_refused
+| Review_too_large of size_refusal
+| Review_held of 't
 | Review_crashed
 
-type 'd outcome =
+type ('d, 't) outcome =
 | Answered of 'd
 | Answered_reviewed of 'd
 | Blocked of block_reason
-| Failed of failure
+| Failed of 't failure
 
-type 'd walk_step =
-| Decided of 'd outcome
+type ('d, 't) walk_step =
+| Decided of ('d, 't) outcome
 | Needs_review of 'd
 
-val after_walk : ('a1, 'a2) walk_decl -> 'a3 walk_end -> 'a3 walk_step
+val after_walk :
+  ('a1, 'a2) walk_decl -> ('a3, 'a4) walk_end -> ('a3, 'a4) walk_step
 
-val verdict_outcome : 'a1 -> verdict list -> 'a1 outcome
+val verdict_outcome : 'a1 -> verdict list -> ('a1, 'a2) outcome
 
-val after_review : 'a1 -> review_end -> 'a1 outcome
+val after_review : 'a1 -> 'a2 review_end -> ('a1, 'a2) outcome
 
-val outcome_port : 'a1 outcome -> walk_out
+val outcome_port : ('a1, 'a2) outcome -> walk_out
 
-val outcome_draft : 'a1 outcome -> 'a1 option
+val outcome_draft : ('a1, 'a2) outcome -> 'a1 option
 
 val connector_answer_outcome :
-  'a1 option -> 'a2 -> ('a2 -> review_end) -> 'a2 outcome
+  'a1 option -> 'a2 -> ('a2 -> 'a3 review_end) -> ('a2, 'a3) outcome
 
 type writer_access =
 | Let_in
@@ -288,33 +306,34 @@ type writer_access =
 type ('c, 'w, 'b) answer_cable = { ac_id : 'c; ac_reviewer : 'w option;
                                    ac_closed : 'b option }
 
-type 'b held_answer =
+type ('b, 't) held_answer =
 | Held_closed of 'b
 | Held_blocked of block_reason
-| Held_failed of failure
+| Held_failed of 't failure
 | Held_path_changed
 | Held_let_out
 | Held_access_unread
 
-type ('d, 'b) release_decision =
+type ('d, 'b, 't) release_decision =
 | Goes_out of 'd
-| Stays of 'b held_answer
+| Stays of ('b, 't) held_answer
 
-val held_by_access : writer_access -> 'a1 held_answer option
+val held_by_access : writer_access -> ('a1, 'a2) held_answer option
 
 val held_before_review :
-  ('a1, 'a2, 'a3) answer_cable -> (unit -> writer_access) -> 'a3 held_answer
-  option
+  ('a1, 'a2, 'a3) answer_cable -> (unit -> writer_access) -> ('a3, 'a4)
+  held_answer option
 
 val held_by_second_reading :
   ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1, 'a2, 'a3)
-  answer_cable -> 'a2 -> ('a1, 'a2, 'a3) answer_cable option -> 'a3
+  answer_cable -> 'a2 -> ('a1, 'a2, 'a3) answer_cable option -> ('a3, 'a4)
   held_answer option
 
 val release :
   ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1, 'a2, 'a3)
-  answer_cable -> 'a4 outcome -> (unit -> ('a1, 'a2, 'a3) answer_cable
-  option) -> (unit -> writer_access) -> ('a4, 'a3) release_decision
+  answer_cable -> ('a4, 'a5) outcome -> (unit -> ('a1, 'a2, 'a3)
+  answer_cable option) -> (unit -> writer_access) -> ('a4, 'a3, 'a5)
+  release_decision
 
 type recipient_status =
 | Recipient_pending

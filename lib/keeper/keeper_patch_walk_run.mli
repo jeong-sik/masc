@@ -9,12 +9,13 @@
 type answer = string
 (** The walk's visible answer, never blank. *)
 
-type outcome = private answer Patch_walk_laws.outcome
+type outcome = private (answer, float) Patch_walk_laws.outcome
 (** How a run ended. Only this module makes one, and only from
     {!Patch_walk_laws.after_walk}, {!Patch_walk_laws.after_review} and
     {!Patch_walk_laws.connector_answer_outcome}: an [Answered_reviewed] read from
     a {!finished} is an answer its review passed. Read it with
-    [(outcome :> answer Patch_walk_laws.outcome)]. *)
+    [(outcome :> (answer, float) Patch_walk_laws.outcome)]. The time is the one
+    a provider stated, in Unix seconds. *)
 
 type reviewer =
   { walk : Patchbay_walks.walk
@@ -75,11 +76,21 @@ val run :
     ending maps to
     {!Patch_walk_laws.walk_end}:
     - a complete, non-blank visible answer: [Walk_answer];
-    - a host that is not an operator Keeper or has no runtime, a [runtime]
-      that is not set up, and a lane whose every candidate refused the walk
-      ({!Keeper_patch_walk_ending.of_failure}): [Walk_refused], which
-      {!Patch_walk_laws.after_walk} decides as [Failed Runtime_refused];
-    - every other ending: [Walk_crashed], decided as [Failed Walk_error].
+    - a run its settings do not allow: [Walk_refused], which
+      {!Patch_walk_laws.after_walk} decides as [Failed Runtime_refused]. The
+      host is not an operator Keeper, has no runtime, has no meta this binary
+      reads or a profile that does not load; the walk names a [runtime] that
+      is not set up; the walk's tools could not be made; or every candidate of
+      the lane refused the walk
+      ({!Keeper_patch_walk_ending.of_failure}). An operator has to mend it;
+    - an input too large for the model: [Walk_too_large], decided as
+      [Failed (Input_too_large _)];
+    - a lane that can take the walk only after a time a provider stated:
+      [Walk_held], decided as [Failed (Provider_held until)];
+    - a stop the provider stated as final for this input: [Walk_stopped],
+      decided as [Failed (Model_stopped _)];
+    - every other ending: [Walk_crashed], decided as [Failed Walk_error]. The
+      same walk may end otherwise if it is run again.
 
     A walk that names no reviewer ends there. One that names a reviewer and
     answered is reviewed in the same slot of [pool], and nothing of the draft
@@ -111,13 +122,16 @@ val run :
       ({!Keeper_patch_walk_ending.ended_saying_nothing}), though the run
       reports that empty turn as a failure: [Review_verdicts] of what it
       recorded.
-    - A reviewer host that is not an operator Keeper or has no runtime, and
-      a lane whose every candidate refused: [Review_refused], decided as
-      [Failed Review_runtime_refused].
+    - A review its settings do not allow is [Review_refused], decided as
+      [Failed Review_runtime_refused]: a reviewer host as for the walk; no
+      [reviewer], or one [walk] does not name; tools or a message that could
+      not be made; a lane whose every candidate refused.
+    - An input too large for the reviewer and a stated wait are
+      [Review_too_large] and [Review_held], decided as for the walk.
     - Every other ending is [Review_crashed], decided as
       [Failed Review_error]: a run cut before its turn ended, whatever it
-      had recorded; a lane that failed otherwise; no [reviewer], or one [walk] does
-      not name; a verdict tool or a message that could not be made.
+      had recorded, a model's stop included, since the next review reads
+      another draft; and a lane that failed otherwise.
     Must run in an Eio fiber. *)
 
 val review_connector_answer :
@@ -157,7 +171,7 @@ module For_testing : sig
        system_prompt:string ->
        goal:string ->
        tools:Agent_core.Tool.t list ->
-       (answer option, Keeper_turn_driver.patch_walk_failure) result) ->
+       (Keeper_patch_walk_ending.walk_turn, Keeper_turn_driver.patch_walk_failure) result) ->
     ?review_drive:
       (workspace:Keeper_isolated_walk.resolved_walk_base ->
        system_prompt:string ->
@@ -179,8 +193,8 @@ module For_testing : sig
     finished
   (** {!run} with [host] in place of reading the walk's Keeper, called once
       the run has its slot, and [drive], when given, in place of the model
-      run. [drive] answers [Ok (Some text)] for a complete visible answer and
-      [Ok None] for a run that ended without one. [review_drive] stands in
+      run. [drive] answers what {!Keeper_patch_walk_ending.answer} reads from a
+      run that succeeded. [review_drive] stands in
       for the reviewer's model run the same way, and [reviewer_host] for
       reading the reviewer's Keeper; without it the reviewer runs on
       [host]. *)

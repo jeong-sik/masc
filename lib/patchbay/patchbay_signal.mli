@@ -72,11 +72,12 @@ type walk_ending =
       (** The event's one [walk_result] pointer names the answer. *)
   | Walk_blocked of Patch_walk_laws.block_reason
       (** The walk's reviewer blocked the draft for this reason. *)
-  | Walk_failed of Patch_walk_laws.failure
+  | Walk_failed of unit Patch_walk_laws.failure
+      (** Without the time a provider stated: the walk's receipt has it. *)
 
 val walk_ending_to_string : walk_ending -> string
 (** ["answered"], ["blocked:<reason>"], ["failed:<failure>"], with the
-    names of {!Patch_walk_names}. *)
+    names of {!Patch_walk_names}. A failure's name says no more than its tag. *)
 
 type trigger_fact =
   | Tool_called of { tool_name : string }

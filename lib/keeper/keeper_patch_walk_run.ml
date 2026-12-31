@@ -8,7 +8,7 @@ module Ending = Keeper_patch_walk_ending
 module Verdict = Keeper_patch_walk_verdict
 
 type answer = string
-type outcome = answer Laws.outcome
+type outcome = (answer, float) Laws.outcome
 
 type reviewer =
   { walk : Patchbay_walks.walk
@@ -30,6 +30,7 @@ type host_refusal =
   | No_runtime_assigned
   | Named_runtime_missing of string
   | Authorization_undecided
+  | Persona_unset of string
   | Persona_unreadable of string
 
 (* The models a walk runs on: the order its patch names, or its host's. *)
@@ -58,16 +59,18 @@ let resolve_host ~(config : Workspace.config) (walk : Patchbay_walks.walk) =
     (match runtime_of walk with
      | Error refusal -> Error refusal
      | Ok runtime_id ->
-       (match Keeper_meta_store.read_meta config name with
+       (match Keeper_meta_store.read_meta_presence config name with
         | Error detail -> Error (Persona_unreadable detail)
-        | Ok None -> Error (Persona_unreadable "the Keeper has no meta")
-        | Ok (Some entry_meta) ->
+        | Ok Keeper_meta_store.Meta_absent -> Error (Persona_unset "the Keeper has no meta")
+        | Ok (Keeper_meta_store.Meta_not_current detail) ->
+          Error (Persona_unset ("the Keeper's meta is not the current schema: " ^ detail))
+        | Ok (Keeper_meta_store.Meta_present entry_meta) ->
           (match
              Keeper_unified_turn_pre_dispatch.turn_profile_and_meta
                ~base_path:config.Workspace.base_path
                ~entry_meta
            with
-           | Error error -> Error (Persona_unreadable (Agent_core.Error.to_string error))
+           | Error error -> Error (Persona_unset (Agent_core.Error.to_string error))
            | Ok (profile_defaults, meta) ->
              let keeper_always_allow =
                match meta.Keeper_meta_contract.always_allow with
@@ -126,20 +129,22 @@ let system_prompt ~instructions ~persona ~memory =
   String.concat "\n\n" (List.filter_map Fun.id [ part instructions; persona; memory ])
 ;;
 
-let walk_end_of_host_refusal : host_refusal -> answer Laws.walk_end = function
-  | Not_an_operator_keeper | No_runtime_assigned | Named_runtime_missing _ -> Laws.Walk_refused
+let walk_end_of_host_refusal : host_refusal -> (answer, float) Laws.walk_end = function
+  | Not_an_operator_keeper | No_runtime_assigned | Named_runtime_missing _ | Persona_unset _ ->
+    Laws.Walk_refused
   | Authorization_undecided | Persona_unreadable _ -> Laws.Walk_crashed
 ;;
 
-let review_end_of_host_refusal : host_refusal -> Laws.review_end = function
-  | Not_an_operator_keeper | No_runtime_assigned | Named_runtime_missing _ -> Laws.Review_refused
+let review_end_of_host_refusal : host_refusal -> float Laws.review_end = function
+  | Not_an_operator_keeper | No_runtime_assigned | Named_runtime_missing _ | Persona_unset _ ->
+    Laws.Review_refused
   | Authorization_undecided | Persona_unreadable _ -> Laws.Review_crashed
 ;;
 
 (* Whether the admission check found the host a registered operator Keeper
    before the refusal. *)
 let admitted_as_operator = function
-  | No_runtime_assigned | Named_runtime_missing _ | Persona_unreadable _ -> true
+  | No_runtime_assigned | Named_runtime_missing _ | Persona_unset _ | Persona_unreadable _ -> true
   | Not_an_operator_keeper | Authorization_undecided -> false
 ;;
 
@@ -148,6 +153,7 @@ let host_refusal_to_string = function
   | No_runtime_assigned -> "the host has no runtime assigned"
   | Named_runtime_missing name -> Printf.sprintf "the walk names the runtime %S, which is not set up" name
   | Authorization_undecided -> "the authorization zone is uncertain"
+  | Persona_unset detail -> "the host's persona is not set up: " ^ detail
   | Persona_unreadable detail -> "the host's persona is unreadable: " ^ detail
 ;;
 
@@ -184,11 +190,22 @@ let failure_summary (failure : Keeper_turn_driver.patch_walk_failure) =
     (List.length failure.held)
 ;;
 
+let stop_summary = function
+  | Ending.Window_full -> "the context window was full"
+  | Ending.Model_stop Laws.Stop_output_limit -> "the model reached its output limit"
+  | Ending.Model_stop Laws.Stop_withheld -> "the provider declined or filtered the answer"
+  | Ending.Model_stop Laws.Stop_repeating -> "the provider cut output that repeated itself"
+  | Ending.Unfinished -> "the turn was not finished"
+;;
+
 let walk_end_of_result ~log = function
-  | Ok (Some text) -> Laws.Walk_answer text
-  | Ok None ->
-    log "ended without a complete visible answer";
-    Laws.Walk_crashed
+  | Ok (Ending.Walk_text text) -> Laws.Walk_answer text
+  | Ok (Ending.Walk_cut stop) ->
+    log ("ended without a complete visible answer: " ^ stop_summary stop);
+    (match stop with
+     | Ending.Window_full -> Laws.Walk_too_large Laws.Size_context_overflow
+     | Ending.Model_stop stop -> Laws.Walk_stopped stop
+     | Ending.Unfinished -> Laws.Walk_crashed)
   | Error failure ->
     log (failure_summary failure);
     Ending.of_failure failure
@@ -207,9 +224,11 @@ let walk_end_of_result ~log = function
    below. *)
 let review_end_of_result ~log verdict = function
   | Ok Ending.Turn_ended -> Laws.Review_verdicts (Verdict.verdicts verdict)
-  | Ok Ending.Turn_cut ->
-    log "ended before its turn was done";
-    Laws.Review_crashed
+  | Ok (Ending.Turn_cut stop) ->
+    log ("ended before its turn was done: " ^ stop_summary stop);
+    (match stop with
+     | Ending.Window_full -> Laws.Review_too_large Laws.Size_context_overflow
+     | Ending.Model_stop _ | Ending.Unfinished -> Laws.Review_crashed)
   | Error failure ->
     (* A reviewer that recorded its verdict and then closed its turn with
        nothing to add is done. An Agent Core run reports that empty turn as
@@ -304,7 +323,7 @@ let walk_on_host ~drive ~session ~base_path ~config_dir ~patch_id ~(walk : Patch
     match Tools.tools context walk.tools with
     | Error error ->
       log ("tools not built: " ^ Tool_bridge.schema_error_to_string error);
-      Laws.Walk_crashed
+      Laws.Walk_refused
     | Ok tools ->
       walk_end_of_result ~log (drive ~host ~walk ~workspace ~system_prompt ~goal:event ~tools))
 ;;
@@ -346,14 +365,14 @@ let decl_on_operator ~patch_id walk =
 
 let review_on_host ~review_drive ~base_path ~config_dir ~log ~offered ~(reviewer : reviewer) ~event
     ~draft ~record_tool_call host =
-  let crashed detail =
+  let refused detail =
     log detail;
-    Laws.Review_crashed
+    Laws.Review_refused
   in
   match Verdict.make (), review_message ~event ~draft with
   | Error error, (Ok _ | Error _) ->
-    crashed ("verdict tool not built: " ^ Tool_bridge.schema_error_to_string error), Ok ()
-  | Ok (_ : Verdict.t), Error reason -> crashed ("review message not rendered: " ^ reason), Ok ()
+    refused ("verdict tool not built: " ^ Tool_bridge.schema_error_to_string error), Ok ()
+  | Ok (_ : Verdict.t), Error reason -> refused ("review message not rendered: " ^ reason), Ok ()
   | Ok verdict, Ok goal ->
     let context =
       tool_context
@@ -371,7 +390,7 @@ let review_on_host ~review_drive ~base_path ~config_dir ~log ~offered ~(reviewer
     in
     in_fresh_base ~base_path ~config_dir ~log ~crash:Laws.Review_crashed (fun workspace ->
       match offered_tools context verdict offered with
-      | Error error -> crashed ("tools not built: " ^ Tool_bridge.schema_error_to_string error)
+      | Error error -> refused ("tools not built: " ^ Tool_bridge.schema_error_to_string error)
       | Ok tools ->
         review_end_of_result
           ~log
@@ -388,7 +407,7 @@ let review ~resolve_reviewer ~review_drive ~base_path ~config_dir ~patch_id
   match reviewer with
   | None ->
     log_ending ~patch_id ~walk "the walk names a reviewer and was given none";
-    Laws.Review_crashed, Ok ()
+    Laws.Review_refused, Ok ()
   | Some (reviewer : reviewer) ->
     let log = log_review ~patch_id ~walk ~reviewer:reviewer.walk in
     (match resolve_reviewer reviewer.walk with
@@ -405,7 +424,7 @@ let review ~resolve_reviewer ~review_drive ~base_path ~config_dir ~patch_id
         with
         | None ->
           log "the walk does not name this reviewer";
-          Laws.Review_crashed, Ok ()
+          Laws.Review_refused, Ok ()
         | Some offered ->
           review_on_host ~review_drive ~base_path ~config_dir ~log ~offered ~reviewer ~event
             ~draft ~record_tool_call host))
@@ -481,7 +500,7 @@ let review_connector_answer_with ~resolve_reviewer ~review_drive ~pool ~base_pat
         (match Laws.review_tools Patchbay_walks.equal_law_walk [ decl ] decl.Laws.wd_id with
          | None ->
            log "the laws offer this reviewer no tools";
-           Laws.Review_crashed, Ok ()
+           Laws.Review_refused, Ok ()
          | Some offered ->
            review_on_host ~review_drive ~base_path ~config_dir ~log ~offered ~reviewer ~event
              ~draft ~record_tool_call host)

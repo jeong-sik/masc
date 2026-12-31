@@ -74,6 +74,15 @@ let settle ~masc_dir ~key ~result ~recipients ~wiring_rev ~now =
     else check_recipients recipients
   in
   let* () = Io.check_time ~what:"settle time" now in
+  let* () =
+    match (result : R.walk_result) with
+    | Failed (L.Provider_held until) -> Io.check_time ~what:"provider's stated time" until
+    | Failed
+        ( L.Runtime_refused | L.Walk_error | L.Review_runtime_refused | L.Review_error
+        | L.Review_no_verdict | L.Review_many_verdicts | L.Input_too_large _
+        | L.Model_stopped _ )
+    | Answered _ | Answered_reviewed _ | Blocked _ -> Ok ()
+  in
   Lock.with_store (fun () ->
       let* current = Io.current ~masc_dir key in
       let* () =

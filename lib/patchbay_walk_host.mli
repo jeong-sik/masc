@@ -127,7 +127,7 @@ val connector_answer :
   operation_id:string ->
   event:string ->
   draft:string ->
-  string Patch_walk_laws.outcome
+  (string, float) Patch_walk_laws.outcome
 (** What becomes of [draft], the answer the Keeper's turn [operation_id] wrote
     to a connector user, on its way out by a connector answer cable of the patch
     [patch_id].

@@ -28,12 +28,12 @@ type claim =
     {!Patch_walk_answer_store} and named here by its ref: [Answered] for a
     walk that names no reviewer, [Answered_reviewed] for an answer whose
     review passed it (RFC §3.7). [Blocked] and [Failed] carry only a closed
-    code. *)
+    code, and the Unix time a provider stated. *)
 type walk_result =
   | Answered of Patch_walk_answer_store.answer_ref
   | Answered_reviewed of Patch_walk_answer_store.answer_ref
   | Blocked of Patch_walk_laws.block_reason
-  | Failed of Patch_walk_laws.failure
+  | Failed of float Patch_walk_laws.failure
 
 (** A recipient key fixed when the receipt settles, and where its send
     stands. *)
@@ -74,7 +74,7 @@ val law_of_stage : stage -> Patch_walk_laws.receipt
 val answered : Patch_walk_answer_store.answer -> walk_result
 
 val outcome :
-  walk_result -> Patch_walk_answer_store.answer_ref Patch_walk_laws.outcome
+  walk_result -> (Patch_walk_answer_store.answer_ref, float) Patch_walk_laws.outcome
 
 (** The answer the result carries: [Patch_walk_laws.outcome_draft]. [Blocked]
     and [Failed] carry none. *)

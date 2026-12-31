@@ -73,6 +73,13 @@ val retry :
     charged. A [false] verdict terminates the sequence with the failure in
     hand. A smaller capacity cannot make room for the same reserve. *)
 
+(** Which typed refusal said the request outgrew what carries it. *)
+type size_refusal =
+  | Context_overflow  (** [ContextOverflow]. *)
+  | Body_refused  (** [Request_body_refused_by_provider]. *)
+
+val size_refusal : Agent_core.Error.t -> size_refusal option
+
 val is_size_refusal : Agent_core.Error.t -> bool
 (** Whether [error] is a typed provider size refusal ([ContextOverflow] or
     [Request_body_refused_by_provider]). *)

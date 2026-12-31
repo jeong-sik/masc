@@ -79,7 +79,7 @@ End Command.
     these decisions read the reviewer that the answer cable names. *)
 Module Answers.
 Section Conversation.
-  Context {C R B D : Type}.
+  Context {C R B D Until : Type}.
   Variable same_cable : C -> C -> bool.
   Variable same_reviewer : R -> R -> bool.
   Variable required : bool.
@@ -94,7 +94,7 @@ Section Conversation.
     gated : bool;
     authorized : bool;
     cable : W.answer_cable C R B;
-    review : D -> W.review_end;
+    review : D -> W.review_end Until;
     second : unit -> option (W.answer_cable C R B);
     access : unit -> W.writer_access
   }.
@@ -174,7 +174,8 @@ End Conversation.
 
 (** A text into the conversation's own thread while the gateway does not know
     which channel that thread is in. *)
-Definition reviewed_answer (d : nat) (v : W.verdict) : @answer nat nat unit nat :=
+Definition reviewed_answer (d : nat) (v : W.verdict)
+    : @answer nat nat unit nat unit :=
   let cable := {| W.ac_id := 0; W.ac_reviewer := Some 1; W.ac_closed := None |} in
   {| draft := d; same_address := true; same_channel := false;
      gated := false; authorized := true; cable := cable;

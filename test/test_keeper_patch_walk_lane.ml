@@ -1,7 +1,8 @@
 (** One patch walk over a real runtime lane. The declared lookup
     reaches the model that answers, a candidate that cannot carry it is passed
     over, and the walk ends as [runtime_refused] only when every candidate
-    refused it. A reviewer on a real lane that records its
+    refused it. A model that reaches its output limit ends the walk as
+    [model_stopped]. A reviewer on a real lane that records its
     verdict and closes its turn with nothing said passed the draft, and one
     that failed after its verdict is not followed by another candidate. A
     reviewer whose lane is Claude Code or Codex starts that client with its
@@ -27,7 +28,12 @@ let verdict_call =
   {|{"id":"verdict-call","model":"fixture","choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"verdict-call-1","type":"function","function":{"name":"patch_walk_verdict","arguments":"{\"verdict\":\"pass\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}|}
 ;;
 
-(* Its next answer: the turn closed, with no content. *)
+(* An answer the model did not finish: it reached its output limit. *)
+let out_of_output =
+  {|{"id":"long-answer","model":"fixture","choices":[{"index":0,"message":{"role":"assistant","content":"The first half of"},"finish_reason":"length"}],"usage":{"prompt_tokens":1,"completion_tokens":128,"total_tokens":129}}|}
+;;
+
+(* The reviewer's next answer: the turn closed, with no content. *)
 let nothing_said =
   {|{"id":"nothing-said","model":"fixture","choices":[{"index":0,"message":{"role":"assistant","content":""},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":0,"total_tokens":1}}|}
 ;;
@@ -123,7 +129,7 @@ let load_shipped_prompts () =
 ;;
 
 let outcome_label (outcome : Run.outcome) =
-  match (outcome :> string Laws.outcome) with
+  match (outcome :> (string, float) Laws.outcome) with
   | Laws.Answered text -> "answered " ^ text
   | Laws.Failed Laws.Runtime_refused -> "failed runtime_refused"
   | Laws.Failed Laws.Walk_error -> "failed walk_error"
@@ -133,6 +139,11 @@ let outcome_label (outcome : Run.outcome) =
   | Laws.Failed Laws.Review_error -> "failed review_error"
   | Laws.Failed Laws.Review_no_verdict -> "failed review_no_verdict"
   | Laws.Failed Laws.Review_many_verdicts -> "failed review_many_verdicts"
+  | Laws.Failed (Laws.Input_too_large (_ : Laws.size_refusal)) -> "failed input_too_large"
+  | Laws.Failed (Laws.Provider_held until) -> Printf.sprintf "failed provider_held %.0f" until
+  | Laws.Failed (Laws.Model_stopped Laws.Stop_output_limit) -> "failed model_stopped output_limit"
+  | Laws.Failed (Laws.Model_stopped (Laws.Stop_withheld | Laws.Stop_repeating)) ->
+    "failed model_stopped"
 ;;
 
 let server_toml (account, endpoint) =
@@ -166,6 +177,8 @@ command = %S
 default = "answers"
 [runtime.orders.answers]
 steps = [{ service = "good", model = "tool-fixture" }]
+[runtime.orders.runs_out]
+steps = [{ service = "long", model = "tool-fixture" }]
 [runtime.orders.judges]
 steps = [{ service = "judge", model = "tool-fixture" }]
 [runtime.orders.cut_then_spare]
@@ -285,6 +298,7 @@ let with_lanes f =
                           else `Internal_server_error, server_down))
                 in
                 let spare = server (Fixture.Replies [ verdict_call; nothing_said ]) in
+                let long = server (Fixture.Reply out_of_output) in
                 let mark = Filename.concat root "client-started" in
                 let client = Filename.concat root "client" in
                 write client (Printf.sprintf "#!/bin/sh\ntouch %s\nexit 99\n" (Filename.quote mark));
@@ -305,8 +319,8 @@ let with_lanes f =
                      ""
                      (List.map
                         model_row
-                        [ "good"; "busy"; "waiting"; "judge"; "cut"; "spare"; "codex"; "old_codex"
-                        ; "claude" ]));
+                        [ "good"; "busy"; "waiting"; "judge"; "cut"; "spare"; "long"; "codex"
+                        ; "old_codex"; "claude" ]));
                 (match Llm_provider.Model_catalog.load_file models with
                  | Error detail -> fail detail
                  | Ok loaded ->
@@ -322,6 +336,7 @@ let with_lanes f =
                        ; "judge", judge.base_url
                        ; "cut", cut.base_url
                        ; "spare", spare.base_url
+                       ; "long", long.base_url
                        ]);
                 (match Runtime.init_default_degraded_report ~config_path with
                  | Ok () -> ()
@@ -414,6 +429,13 @@ let test_a_lane_that_refuses_throughout_is_refused () =
       (lanes.codex_asked ()))
 ;;
 
+(* The provider says why the answer is cut, and the walk carries it on. *)
+let test_an_answer_cut_at_the_output_limit_says_so () =
+  with_lanes (fun lanes ->
+    check string "the half answer is no answer" "failed model_stopped output_limit"
+      (lanes.outcome_on "runs_out"))
+;;
+
 (* The last candidate refuses in both, and its error is the one the lane
    returns. *)
 let test_a_busy_or_waiting_candidate_is_not_a_refusal () =
@@ -426,10 +448,11 @@ let test_a_busy_or_waiting_candidate_is_not_a_refusal () =
       | Some runtime -> Runtime_instance.quota_scope_of_runtime runtime
       | None -> fail "the waiting runtime is not loaded"
     in
+    let resets_at = Unix.gettimeofday () +. 3600.0 in
     Runtime_quota_window.note_exhausted ~scope:waiting
-      ~source:Runtime_quota_window.Provider_quota_refused
-      ~resets_at:(Unix.gettimeofday () +. 3600.0);
-    check string "a candidate inside its provider's stated wait" "failed walk_error"
+      ~source:Runtime_quota_window.Provider_quota_refused ~resets_at;
+    check string "a candidate inside its provider's stated wait"
+      (Printf.sprintf "failed provider_held %.0f" resets_at)
       (lanes.outcome_on "waits_and_refuses");
     check int "the waiting provider was not asked" 0 (Fixture.post_count lanes.waiting))
 ;;
@@ -495,6 +518,8 @@ let () =
             test_the_declared_search_reaches_the_model_that_answers
         ; test_case "a lane that refuses throughout is refused" `Quick
             test_a_lane_that_refuses_throughout_is_refused
+        ; test_case "an answer cut at the output limit says so" `Quick
+            test_an_answer_cut_at_the_output_limit_says_so
         ; test_case "a busy or waiting candidate is not a refusal" `Quick
             test_a_busy_or_waiting_candidate_is_not_a_refusal
         ] )

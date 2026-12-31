@@ -32,8 +32,27 @@ val block_reason_name : Patch_walk_laws.block_reason -> string
     name. *)
 val block_reason_of_name : string -> Patch_walk_laws.block_reason option
 
-val failure_name : Patch_walk_laws.failure -> string
-val failure_of_name : string -> Patch_walk_laws.failure option
+(** The failure's tag. What a failure carries is written in a field beside
+    it, never in the name. *)
+val failure_name : _ Patch_walk_laws.failure -> string
+
+(** A failure read by its tag, and what the reader still has to read. *)
+type 't named_failure =
+  | Complete of 't Patch_walk_laws.failure
+  | Needs_size of (Patch_walk_laws.size_refusal -> 't Patch_walk_laws.failure)
+  | Needs_time of ('t -> 't Patch_walk_laws.failure)
+  | Needs_stop of (Patch_walk_laws.model_stop -> 't Patch_walk_laws.failure)
+
+val failure_of_name : string -> 't named_failure option
+
+(** The same failure for a reader that is not told when a provider can be
+    asked again. *)
+val without_time : _ Patch_walk_laws.failure -> unit Patch_walk_laws.failure
+
+val size_refusal_name : Patch_walk_laws.size_refusal -> string
+val size_refusal_of_name : string -> Patch_walk_laws.size_refusal option
+val model_stop_name : Patch_walk_laws.model_stop -> string
+val model_stop_of_name : string -> Patch_walk_laws.model_stop option
 val recipient_status_name : Patch_walk_laws.recipient_status -> string
 
 val recipient_status_of_name :

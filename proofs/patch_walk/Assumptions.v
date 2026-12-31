@@ -29,6 +29,8 @@ Print Assumptions reviewed_answer_needs_one_pass.
 Print Assumptions blocked_needs_one_block.
 Print Assumptions plain_answers_come_only_from_unreviewed_walks.
 Print Assumptions a_second_verdict_fails_the_review.
+Print Assumptions walk_held_time_is_carried.
+Print Assumptions review_held_time_is_carried.
 Print Assumptions only_answers_carry_drafts.
 Print Assumptions connector_answers_go_as_the_turn_wrote_them.
 Print Assumptions reviewed_connector_answers_need_one_pass.

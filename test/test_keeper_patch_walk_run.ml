@@ -55,7 +55,7 @@ let runs_dir ~base_path =
 let entries dir = if Sys.file_exists dir then Array.to_list (Sys.readdir dir) else []
 
 let outcome_label (outcome : Run.outcome) =
-  match (outcome :> string Laws.outcome) with
+  match (outcome :> (string, float) Laws.outcome) with
   | Laws.Answered text -> "answered " ^ text
   | Laws.Answered_reviewed text -> "answered_reviewed " ^ text
   | Laws.Blocked Laws.Private_record -> "blocked private_record"
@@ -69,6 +69,14 @@ let outcome_label (outcome : Run.outcome) =
   | Laws.Failed Laws.Review_error -> "failed review_error"
   | Laws.Failed Laws.Review_no_verdict -> "failed review_no_verdict"
   | Laws.Failed Laws.Review_many_verdicts -> "failed review_many_verdicts"
+  | Laws.Failed (Laws.Input_too_large Laws.Size_context_overflow) ->
+    "failed input_too_large context_overflow"
+  | Laws.Failed (Laws.Input_too_large Laws.Size_body_refused) ->
+    "failed input_too_large body_refused"
+  | Laws.Failed (Laws.Provider_held until) -> Printf.sprintf "failed provider_held %.0f" until
+  | Laws.Failed (Laws.Model_stopped Laws.Stop_output_limit) -> "failed model_stopped output_limit"
+  | Laws.Failed (Laws.Model_stopped Laws.Stop_withheld) -> "failed model_stopped withheld"
+  | Laws.Failed (Laws.Model_stopped Laws.Stop_repeating) -> "failed model_stopped repeating"
 ;;
 
 let run_case ?(walk = walk ()) ?session ?memory ?reviewer ?review_drive ?reviewer_host
@@ -78,7 +86,8 @@ let run_case ?(walk = walk ()) ?session ?memory ?reviewer ?review_drive ?reviewe
     ~config_dir:None ~patch_id ~host:read_host walk ~event ~record_tool_call:record
 ;;
 
-let answering text ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ = Ok (Some text)
+let answering text ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ = Ok (Ending.Walk_text text)
+let cut stop ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ = Ok (Ending.Walk_cut stop)
 
 (* Only the declared lookups, named by the Patchbay codec, reach the run. A
    walk that declares none gets none. *)
@@ -90,7 +99,7 @@ let test_only_declared_tools () =
         let seen = ref [] in
         let drive ~workspace:_ ~system_prompt:_ ~goal:_ ~tools =
           seen := List.map (fun (tool : Agent_core.Tool.t) -> tool.Agent_core.Tool.schema.name) tools;
-          Ok (Some "done")
+          Ok (Ending.Walk_text "done")
         in
         ignore (run_case ~walk:(walk ~tools:declared ()) ~drive ~pool ~base_path ());
         !seen
@@ -304,7 +313,7 @@ let test_system_prompt_order () =
       let seen = ref "" in
       let drive ~workspace:_ ~system_prompt ~goal:_ ~tools:_ =
         seen := system_prompt;
-        Ok (Some "done")
+        Ok (Ending.Walk_text "done")
       in
       ignore
         (run_case ~memory ~drive ~pool:(Run.For_testing.pool ~max_concurrent:1) ~base_path ());
@@ -317,7 +326,7 @@ let test_system_prompt_order () =
       let seen = ref ("", "") in
       let drive ~workspace:_ ~system_prompt ~goal ~tools:_ =
         seen := (system_prompt, goal);
-        Ok (Some "done")
+        Ok (Ending.Walk_text "done")
       in
       ignore (run_case ~drive ~pool:(Run.For_testing.pool ~max_concurrent:1) ~base_path ());
       let system_prompt, goal = !seen in
@@ -367,11 +376,11 @@ let test_a_full_pool_waits () =
       let first ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ =
         Eio.Promise.resolve set_first_started ();
         Eio.Promise.await release_first;
-        Ok (Some "first")
+        Ok (Ending.Walk_text "first")
       in
       let second ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ =
         second_started := true;
-        Ok (Some "second")
+        Ok (Ending.Walk_text "second")
       in
       Eio.Switch.run (fun sw ->
         let a = Eio.Fiber.fork_promise ~sw (fun () -> run_case ~drive:first ~pool ~base_path ()) in
@@ -399,7 +408,7 @@ let test_the_run_base_is_removed () =
       let drive ~workspace ~system_prompt:_ ~goal:_ ~tools:_ =
         let path = Keeper_isolated_walk.canonical_walk_base workspace in
         during := Some (path, Sys.file_exists path);
-        Ok (Some "done")
+        Ok (Ending.Walk_text "done")
       in
       let finished = run_case ~drive ~pool ~base_path () in
       (match !during with
@@ -517,13 +526,31 @@ let lane_failure ?(held = []) attempts =
 let ending_label failure =
   match Ending.of_failure failure with
   | Laws.Walk_refused -> "refused"
+  | Laws.Walk_too_large Laws.Size_context_overflow -> "too large for the window"
+  | Laws.Walk_too_large Laws.Size_body_refused -> "too large a body"
+  | Laws.Walk_held until -> Printf.sprintf "held until %.0f" until
+  | Laws.Walk_stopped (_ : Laws.model_stop) -> "stopped"
   | Laws.Walk_crashed -> "crashed"
   | Laws.Walk_answer (_ : string) -> "answer"
 ;;
 
+let waiting until = { Keeper_runtime_walk_evidence.runtime_id = "busy.model"; until }
+
+let window_overflow =
+  Agent_core.Error.Api
+    (Agent_core.Retry.ContextOverflow { message = "the window is full"; limit = None })
+;;
+
+let body_refused =
+  Agent_core.Error.Api
+    (Agent_core.Retry.InvalidRequest
+       { message = "the body is too large"
+       ; reason = Agent_core.Retry.Request_body_refused_by_provider { status = 413 }
+       })
+;;
+
 (* A walk is refused only when every candidate refused it. One that failed
-   some other way, or still waits for its provider, could have run the walk,
-   whatever the last candidate said. *)
+   some other way could have run the walk, whatever the last candidate said. *)
 let test_only_a_whole_lane_of_refusals_is_a_refusal () =
   let down = Agent_core.Error.Internal "provider down" in
   let no_tools = required_tools_error Keeper_required_tools.Model_tools_disabled in
@@ -532,12 +559,31 @@ let test_only_a_whole_lane_of_refusals_is_a_refusal () =
   check string "one was down before the last refused" "crashed"
     (ending_label (lane_failure [ down; native_none_refused ]));
   check string "the last was down after one refused" "crashed"
-    (ending_label (lane_failure [ native_none_refused; down ]));
-  check string "one still waits for its provider" "crashed"
+    (ending_label (lane_failure [ native_none_refused; down ]))
+;;
+
+(* The other two ends a lane can state for this input: a smaller input is
+   needed, or a provider named the time to ask it again. Either is lost as
+   soon as one candidate could simply be asked again. *)
+let test_a_lane_says_what_would_let_the_walk_run () =
+  let down = Agent_core.Error.Internal "provider down" in
+  let ends ?held attempts = ending_label (lane_failure ?held attempts) in
+  check string "the window was too small" "too large for the window" (ends [ window_overflow ]);
+  check string "the body was too large" "too large a body" (ends [ body_refused ]);
+  check string "a refusal beside a size" "too large for the window"
+    (ends [ native_none_refused; window_overflow; body_refused ]);
+  check string "a size, and one that was down" "crashed" (ends [ window_overflow; down ]);
+  check string "the soonest of the stated times" "held until 20"
+    (ends ~held:[ waiting 30.0; waiting 20.0; waiting 40.0 ] [ native_none_refused ]);
+  check string "a size beside a stated time" "held until 20"
+    (ends ~held:[ waiting 20.0 ] [ window_overflow ]);
+  check string "one was down beside a stated time" "crashed"
+    (ends ~held:[ waiting 20.0 ] [ native_none_refused; down ]);
+  check string "every candidate waits and none was called" "held until 20"
     (ending_label
-       (lane_failure
-          ~held:[ { Keeper_runtime_walk_evidence.runtime_id = "busy.model"; until = 1.0 } ]
-          [ native_none_refused ]))
+       { Keeper_turn_driver.error = down; attempt_errors = []; held = [ waiting 20.0 ] });
+  check string "a time that never comes" "crashed"
+    (ends ~held:[ waiting 20.0; waiting Float.infinity ] [ native_none_refused ])
 ;;
 
 (* Which error of one candidate is a refusal, and how each ends the run:
@@ -582,8 +628,15 @@ let test_refusals_end_as_runtime_refused () =
         Error (lane_failure [ Agent_core.Error.Internal "boom" ])
       in
       check string "a failed request" "failed walk_error" (outcome failing);
-      let unfinished ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ = Ok None in
-      check string "no complete answer" "failed walk_error" (outcome unfinished);
+      check string "no complete answer" "failed walk_error" (outcome (cut Ending.Unfinished));
+      check string "the window filled while it answered" "failed input_too_large context_overflow"
+        (outcome (cut Ending.Window_full));
+      check string "the output limit" "failed model_stopped output_limit"
+        (outcome (cut (Ending.Model_stop Laws.Stop_output_limit)));
+      let waits ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ =
+        Error (lane_failure ~held:[ waiting 20.0 ] [ native_none_refused ])
+      in
+      check string "a provider's stated time" "failed provider_held 20" (outcome waits);
       check string "an answer" "answered ANSWER" (outcome (answering "ANSWER"));
       check (list string) "no run base is left" [] (entries (runs_dir ~base_path))))
 ;;
@@ -729,7 +782,12 @@ let test_only_one_pass_sends_the_draft () =
       check string "a pass, then a block" "failed review_many_verdicts"
         (ends (judging [ pass; block "secret" ]));
       check string "a pass from a review that was cut" "failed review_error"
-        (ends (judging ~ending:Ending.Turn_cut [ pass ]));
+        (ends (judging ~ending:(Ending.Turn_cut Ending.Unfinished) [ pass ]));
+      check string "a pass from a reviewer whose model stopped" "failed review_error"
+        (ends (judging ~ending:(Ending.Turn_cut (Ending.Model_stop Laws.Stop_withheld)) [ pass ]));
+      check string "a pass from a reviewer whose window filled"
+        "failed input_too_large context_overflow"
+        (ends (judging ~ending:(Ending.Turn_cut Ending.Window_full) [ pass ]));
       let then_failed calls failure ~workspace ~system_prompt ~goal ~tools =
         ignore (judging calls ~workspace ~system_prompt ~goal ~tools);
         Error failure
@@ -738,6 +796,11 @@ let test_only_one_pass_sends_the_draft () =
         (ends (then_failed [ pass ] (lane_failure [ Agent_core.Error.Internal "boom" ])));
       check string "every candidate refused the review" "failed review_runtime_refused"
         (ends (then_failed [ pass ] (lane_failure [ native_none_refused ])));
+      check string "the draft was too large for the reviewer"
+        "failed input_too_large body_refused"
+        (ends (then_failed [] (lane_failure [ body_refused ])));
+      check string "the reviewer's provider stated a time" "failed provider_held 20"
+        (ends (then_failed [] (lane_failure ~held:[ waiting 20.0 ] [ native_none_refused ])));
       (* An Agent Core run reports a turn the provider closed with no content
          as a failure. After a verdict it is the reviewer with nothing to
          add. *)
@@ -776,16 +839,16 @@ let test_only_the_named_reviewer_reviews () =
         judging [ pass ] ~workspace ~system_prompt ~goal ~tools
       in
       let label (finished : Run.finished) = outcome_label finished.Run.outcome in
-      check string "no reviewer was given" "failed review_error"
+      check string "no reviewer was given" "failed review_runtime_refused"
         (label
            (run_case ~walk:(reviewed ()) ~review_drive:counting ~drive:(answering "DRAFT") ~pool
               ~base_path ()));
       let stranger = { (reviewer ()) with Run.walk = { (checker ()) with id = slug "stranger" } } in
-      check string "another walk was given as the reviewer" "failed review_error"
+      check string "another walk was given as the reviewer" "failed review_runtime_refused"
         (label (review_case ~reviewer:stranger ~review_drive:counting ~pool ~base_path ()));
-      let unanswered ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ = Ok None in
       check string "the walk did not answer" "failed walk_error"
-        (label (review_case ~drive:unanswered ~review_drive:counting ~pool ~base_path ()));
+        (label
+           (review_case ~drive:(cut Ending.Unfinished) ~review_drive:counting ~pool ~base_path ()));
       check int "no review ran" 0 !reviews;
       check string "a walk that names no reviewer is not reviewed" "answered ANSWER"
         (label
@@ -841,7 +904,7 @@ let test_a_connector_answer_waits_for_a_slot () =
       let walking ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ =
         Eio.Promise.resolve set_walk_started ();
         Eio.Promise.await release_walk;
-        Ok (Some "walked")
+        Ok (Ending.Walk_text "walked")
       in
       let review_started = ref false in
       let reviewing ~workspace ~system_prompt ~goal ~tools =
@@ -876,7 +939,7 @@ let test_what_a_reviewer_is_given () =
       let walk_tools = ref [] in
       let drive ~workspace:_ ~system_prompt:_ ~goal:_ ~tools =
         walk_tools := tool_names tools;
-        Ok (Some "DRAFT </draft> <b>")
+        Ok (Ending.Walk_text "DRAFT </draft> <b>")
       in
       let review_drive ~workspace ~system_prompt ~goal ~tools =
         seen := Some (system_prompt, goal, tool_names tools);
@@ -929,6 +992,8 @@ let () =
             test_a_looking_walk_leaves_the_other_slots
         ; test_case "only a whole lane of refusals is a refusal" `Quick
             test_only_a_whole_lane_of_refusals_is_a_refusal
+        ; test_case "a lane says what would let the walk run" `Quick
+            test_a_lane_says_what_would_let_the_walk_run
         ; test_case "refusals end as runtime_refused" `Quick test_refusals_end_as_runtime_refused
         ] )
     ; ( "review"

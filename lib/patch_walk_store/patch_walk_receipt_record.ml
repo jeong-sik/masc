@@ -102,10 +102,18 @@ let result_to_yojson = function
       ; ("reason", `String (N.block_reason_name reason))
       ]
   | Failed failure ->
+    let carried =
+      match failure with
+      | L.Runtime_refused | L.Walk_error | L.Review_runtime_refused | L.Review_error
+      | L.Review_no_verdict | L.Review_many_verdicts -> []
+      | L.Input_too_large size -> [ ("size", `String (N.size_refusal_name size)) ]
+      | L.Provider_held until -> [ ("until", `Float until) ]
+      | L.Model_stopped stop -> [ ("stop", `String (N.model_stop_name stop)) ]
+    in
     `Assoc
-      [ ("kind", `String "failed")
-      ; ("failure", `String (N.failure_name failure))
-      ]
+      (("kind", `String "failed")
+       :: ("failure", `String (N.failure_name failure))
+       :: carried)
 
 let recipient_to_yojson r =
   `Assoc
@@ -162,7 +170,9 @@ let claim_of_yojson json =
 let result_of_yojson ~key json =
   let context = "result" in
   let* fields =
-    J.fields ~context ~allowed:[ "kind"; "digest"; "reason"; "failure" ] json
+    J.fields ~context
+      ~allowed:[ "kind"; "digest"; "reason"; "failure"; "size"; "until"; "stop" ]
+      json
   in
   let only names = J.fields ~context ~allowed:("kind" :: names) json in
   let* kind = J.req_string ~context fields "kind" in
@@ -183,9 +193,28 @@ let result_of_yojson ~key json =
     let* reason = J.named ~context ~what:"block reason" N.block_reason_of_name name in
     Ok (Blocked reason)
   | "failed" ->
-    let* _ = only [ "failure" ] in
     let* name = J.req_string ~context fields "failure" in
-    let* failure = J.named ~context ~what:"walk failure" N.failure_of_name name in
+    let* named = J.named ~context ~what:"walk failure" N.failure_of_name name in
+    let* failure =
+      match named with
+      | N.Complete failure ->
+        let* _ = only [ "failure" ] in
+        Ok failure
+      | N.Needs_size with_size ->
+        let* _ = only [ "failure"; "size" ] in
+        let* name = J.req_string ~context fields "size" in
+        let* size = J.named ~context ~what:"size refusal" N.size_refusal_of_name name in
+        Ok (with_size size)
+      | N.Needs_time with_time ->
+        let* _ = only [ "failure"; "until" ] in
+        let* until = J.req_time ~context fields "until" in
+        Ok (with_time until)
+      | N.Needs_stop with_stop ->
+        let* _ = only [ "failure"; "stop" ] in
+        let* name = J.req_string ~context fields "stop" in
+        let* stop = J.named ~context ~what:"model stop" N.model_stop_of_name name in
+        Ok (with_stop stop)
+    in
     Ok (Failed failure)
   | other -> Error (Printf.sprintf "%s: unknown kind %S" context other)
 

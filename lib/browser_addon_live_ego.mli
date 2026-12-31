@@ -28,7 +28,8 @@ val session : sw:Eio.Switch.t -> env:Eio_unix.Stdenv.base -> command:string -> d
 (** Runs one script in the session's process and answers within the window
     the peer gives, stop included. A script that does not answer in time,
     writes past {!Browser_ego_peer.output_limit_bytes} or is cancelled stops
-    the process with its group, and the next script starts another. A window
+    the process with its group, and the next script starts another. So does
+    the script that comes after the process has left by itself. A window
     no longer than the stop is refused before anything runs. *)
 val runner : session -> Browser_ego_peer.runner
 
@@ -37,7 +38,7 @@ val runner : session -> Browser_ego_peer.runner
 val native_runner : session -> string -> (string, Browser_ego_peer.run_failure) result
 
 (** When the session's current process connected, or [None] while none runs:
-    before the first script and after a script that stopped it. The next
+    before the first script, and after it was stopped or left. The next
     script's process has another time. What a script set through CDP, such as
     a viewport override, lives as long as that process. *)
 val sdk_process_started_at : session -> float option

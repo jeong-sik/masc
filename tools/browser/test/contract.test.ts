@@ -566,17 +566,8 @@ test('the pages that a person has rest behind one another, as their tabs do', as
 
 test('the commands that masc sends to one process mark the window while they run, and not between them', async t => {
   if (!browser.own || !browser.shown) { t.skip('looks at the windows of the Keepers'); return }
-  const name = `${SPACE} commands`, path = join(browser.folder, 'c'), server = createServer(), { until, now, close } = await tags(name)
-  await new Promise<void>(resolve => { server.listen(path, resolve) })
-  const connected = new Promise<Socket>(resolve => { server.once('connection', resolve) })
-  // As lib/browser_addon_live_ego.ml starts it.
-  const loop = await readFile(new URL('../../../assets/browser/ego-session.js', import.meta.url), 'utf8')
-  const session = browser.command('nodejs', '-e', `const net = await import("node:net");\nconst socket = net.createConnection(${JSON.stringify(path)});\n${loop}`)
+  const name = `${SPACE} commands`, { until, now, close } = await tags(name), { run, leave, session, stop } = await commands()
   try {
-    const socket = await Promise.race([connected, session.then(({ output }) => assert.fail(`the process ended before it connected: ${output}`))])
-    let id = 0, answered: (said: string[]) => void = () => undefined
-    lines(socket, line => { answered((JSON.parse(line) as { lines: string[] }).lines) })
-    const run = (script: string) => new Promise<string[]>(resolve => { answered = resolve; socket.write(JSON.stringify({ id: ++id, script, leftMs: null }) + '\n') })
     const space = `const task = await taskSpace(${JSON.stringify(name)})`
     assert.deepEqual(await run(`${space}, page = await task.newPage()\nawait page.goto(${JSON.stringify(`${pages.at}/next`)})\nconsole.log(await page.title())`), ['Next'])
     assert.equal(await until('orange'), 'orange')
@@ -589,9 +580,9 @@ test('the commands that masc sends to one process mark the window while they run
     assert.deepEqual(await slow, ['waited'])
     assert.equal(await until('grey'), 'grey')
     assert.deepEqual(await run(`${space}\nawait task.finish({ keep: [] })\nconsole.log('done')`), ['done'])
-    socket.end()
+    leave()
     assert.equal((await session).code, 0)
-  } finally { server.close(); await close() }
+  } finally { stop(); await close() }
 })
 
 test('a page that does not finish says that it was reached', async () => {
@@ -716,6 +707,19 @@ test('a process that does not take `quit` is told of, and not waited for', async
   } finally { await new Promise(resolve => { refuses.close(resolve) }) }
 })
 
+test('the process that serves commands leaves with its browser, after it has answered', async t => {
+  if (!browser.own) { t.skip('ends only the browser of this test'); return }
+  const { run, session, stop } = await commands()
+  try {
+    assert.deepEqual(await run('console.log(typeof (await listTaskSpaces()).length)'), ['number'])
+    const cut = run(`try { await (await (await taskSpace(${JSON.stringify(SPACE)})).newPage()).waitForFunction('window.never') } catch { console.log('told') }`)
+    await pause(1000)
+    await browser.command('quit')
+    assert.deepEqual(await cut, ['told'])
+    assert.equal((await session).code, 0)
+  } finally { stop() }
+})
+
 test('a browser goes on starting when the script that started it is stopped', async t => {
   if (!browser.own) { t.skip('ends only the browser of this test'); return }
   await browser.command('quit')
@@ -778,6 +782,24 @@ test('a text narrows a selector at any place in it', async () => {
   }, selectors)
   assert.deepEqual(titles, ['Kim', 'Park', 'Lee'].slice(0, selectors.length))
 })
+
+/** The process that serves the commands of a connection, as lib/browser_addon_live_ego.ml starts it. */
+async function commands() {
+  const path = join(browser.folder, 'c'), server = createServer()
+  await new Promise<void>(resolve => { server.listen(path, resolve) })
+  const connected = new Promise<Socket>(resolve => { server.once('connection', resolve) })
+  const loop = await readFile(new URL('../../../assets/browser/ego-session.js', import.meta.url), 'utf8')
+  const session = browser.command('nodejs', '-e', `const net = await import("node:net");\nconst socket = net.createConnection(${JSON.stringify(path)});\n${loop}`)
+  const socket = await Promise.race([connected, session.then(({ output }) => assert.fail(`the process ended before it connected: ${output}`))])
+  let id = 0, answered: (said: string[]) => void = () => undefined
+  lines(socket, line => { answered((JSON.parse(line) as { lines: string[] }).lines) })
+  return {
+    run: (script: string) => new Promise<string[]>(resolve => { answered = resolve; socket.write(JSON.stringify({ id: ++id, script, leftMs: null }) + '\n') }),
+    leave: () => { socket.end() },
+    session,
+    stop: () => { socket.destroy(); server.close() },
+  }
+}
 
 /** The reading of a document with its links, as the server sends it to a page. */
 async function linkedRead(cap: number): Promise<string> {

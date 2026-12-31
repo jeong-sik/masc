@@ -1,7 +1,7 @@
 // What the browser of ego lite puts into a script's process as `globalThis.ego`,
 // here in front of the process that holds the browser. The ego SDK is built on it.
 import { type Json, type SdkError, toWire } from './errors.ts'
-import { OWN_CLIPBOARD, OWN_KEEPING, OWN_LEAVING, OWN_NUMBERING, OWN_WORKING } from './own-keys.ts'
+import { OWN_CLIPBOARD, OWN_ENDED, OWN_KEEPING, OWN_LEAVING, OWN_NUMBERING, OWN_WORKING } from './own-keys.ts'
 import type { Line } from './client.ts'
 
 /** The calls that answer a failure with its text and code. Only a snapshot throws. */
@@ -13,6 +13,7 @@ export function native(line: Line): object {
     onSendCDPMessageError: undefined as ((message: string, code: string) => void) | undefined,
     sendCDPMessage: (message: string) => { line.speak(message) },
     [OWN_CLIPBOARD]: (content: Json) => line.call('copy', [content]),
+    [OWN_ENDED]: line.over,
     [OWN_NUMBERING]: () => line.call('numbering', []),
     [OWN_KEEPING]: (targetId: string, hosts: string[]) => line.call('keepToHosts', [targetId, hosts]),
     [OWN_LEAVING]: (targetId: string) => line.call('leftFor', [targetId]),

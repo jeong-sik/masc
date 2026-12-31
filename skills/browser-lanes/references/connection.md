@@ -129,7 +129,7 @@ lane·clientId·tabId 없이 부르고, 응답의 `clientId`로 이어서 작업
 - 이름 하나가 Space 하나다. MASC가 기존 연결을 돌려주면 `alreadyOpen: true`다.
 - 응답의 `browser`는 그 Space가 있는 브라우저다(`ego_lite`, `masc_browser`). 둘 다 연결돼 있으면
   새 이름은 MASC의 브라우저에 열고, 그 설치가 없거나 실패해 있으면 ego lite에 연다. 같은 이름이라도 브라우저가 다르면
-  다른 Space라 탭과 로그인이 이어지지 않는다. ego lite에 두고 온 탭은 그 연결의 `clientId`로 계속 쓴다.
+  다른 Space라 탭과 로그인이 이어지지 않는다. 앞서 쓰던 탭이 안 보이면 그 페이지를 주소로 다시 연다.
 - 이름은 Keeper 사이에 공유된다. 다른 Keeper가 연 이름을 부르면 그 Space의 연결을 받는다. 내가 쓸 수 없는 설치가 맡은 이름은 거절되니 다른 이름을 고른다.
   혼자 쓸 Space는 이름에 자기 Keeper 이름을 넣는다. `finish_space`는 Space 전체를 끝낸다.
   `alreadyOpen: true`로 받은 Space가 내 것이 아니면 내가 연 탭만 `close_tab`으로 닫는다.

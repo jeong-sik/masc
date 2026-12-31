@@ -60,9 +60,9 @@ val parse :
   (parsed_args, tool_result) result
 
 val creation_stem : string
-(** Editable declaration. Supply the target name and network mode. A new
-    Keeper also needs instructions. Leaving that field empty on an update
-    preserves the role from the existing declaration. *)
+(** Editable declaration. Supply the target name, sandbox profile and network
+    mode. A new Keeper also needs instructions. Leaving that field empty on an
+    update preserves the role from the existing declaration. *)
 
 val known_turn_up_args : string list
 (** Every top-level key [parse] consumes. A missing key rejects valid

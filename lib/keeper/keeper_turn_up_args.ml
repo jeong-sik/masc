@@ -215,14 +215,15 @@ let parse_max_context_override args =
 
 (* An example name can address a real Keeper. An example role can replace
    that Keeper's work. Leave those decisions to the operator along with
-   network access. Empty instructions let an update keep the saved role.
+   where the Keeper runs and its network access: a host may have no Docker.
+   Empty instructions let an update keep the saved role.
    Show the actual image and activation defaults so either can be changed. *)
 let creation_stem =
   Printf.sprintf
     {json|{
   "name": "",
   "activation_mode": "%s",
-  "sandbox_profile": "docker",
+  "sandbox_profile": "",
   "sandbox_image": "%s",
   "network_mode": "",
   "board_interests": [],

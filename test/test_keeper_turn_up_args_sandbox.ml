@@ -407,8 +407,11 @@ let test_edit_only_changes_the_role_when_supplied () =
     Keeper_turn_up_args.parse ~docker_preflight:no_daemon_in_this_suite ctx (`Assoc fields)
   in
   let named = set "name" name stem in
-  check bool "the name alone does not choose network access" true (Result.is_error (parse named));
-  let ready = set "network_mode" "none" named in
+  let placed = set "sandbox_profile" "docker" named in
+  let connected = set "network_mode" "none" named in
+  check bool "a form without a sandbox is refused" true (Result.is_error (parse connected));
+  check bool "a form without network access is refused" true (Result.is_error (parse placed));
+  let ready = set "network_mode" "none" placed in
   let parse_exn fields =
     match parse fields with
     | Ok parsed -> parsed

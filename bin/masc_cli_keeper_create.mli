@@ -94,7 +94,8 @@ val declaration_of_flags : flags -> (Yojson.Safe.t, string) result
 
 val form_stem : string
 (** [--edit] opens {!Masc.Keeper_turn_up_args.creation_stem}. The operator
-    chooses a name and a network mode, and supplies a role for a new Keeper. *)
+    chooses a name, a sandbox profile and a network mode, and supplies a role
+    for a new Keeper. *)
 
 val form_input_refusal : stdin_is_tty:bool -> editor:string option -> string option
 (** Why [--edit] cannot run, or [None] when it can.

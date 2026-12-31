@@ -80,7 +80,7 @@ function JobMenu({ job, onLength }: { readonly job: ModelJob; readonly onLength:
   const items: readonly PopoverMenuItem[] = [
     ...goesBy,
     ...elsewhere.map((item, index) => ({ ...item, separatorBefore: index === 0 && goesBy.length > 0 })),
-    ...(job.required ? [] : [{
+    ...(job.required || !job.enabled ? [] : [{
       id: 'enabled', label: say('끄기', 'Turn off'), separatorBefore: goesBy.length + elsewhere.length > 0, ...saves({ kind: 'enabled', enabled: false }),
     }]),
   ]
@@ -113,6 +113,8 @@ function JobRow({ job, stuck, isFolded, title }: {
   const register = useFocusBack(chooses)
   const words = jobWords(job.name)
   const about = [job.description, words.about && resolveCopy(words.about)].filter(Boolean).join(' ')
+  // While a job is off and has no model to go by, the server takes nothing else about it.
+  const takesSettings = job.enabled || job.steps.length > 0
   return html`
     <li className="mdl-job" data-testid="models-job" data-undone=${isToSettle(shown, job) || undefined} hidden=${isFolded} data-off=${job.enabled ? undefined : 'true'}>
       <div>
@@ -130,12 +132,11 @@ function JobRow({ job, stuck, isFolded, title }: {
       </div>
       ${mayChange && html`
         <div className="mdl-job-side">
-          ${job.enabled
-            ? html`<${JobMenu} job=${job} onLength=${() => setWrites(true)} />`
-            : html`<button
-                type="button" className="btn-ghost btn-sm" aria-label=${say(`「${words.name.ko}」 작업 켜기`, `Turn on “${words.name.en}”`)}
-                aria-disabled=${!canChange} onClick=${() => change(setJob(job.name, { kind: 'enabled', enabled: true }))}
-              >${say('켜기', 'Turn on')}</button>`}
+          ${!job.enabled && html`<button
+            type="button" className="btn-ghost btn-sm" aria-label=${say(`「${words.name.ko}」 작업 켜기`, `Turn on “${words.name.en}”`)}
+            aria-disabled=${!canChange} onClick=${() => change(setJob(job.name, { kind: 'enabled', enabled: true }))}
+          >${say('켜기', 'Turn on')}</button>`}
+          ${takesSettings && html`<${JobMenu} job=${job} onLength=${() => setWrites(true)} />`}
         </div>
       `}
     </li>

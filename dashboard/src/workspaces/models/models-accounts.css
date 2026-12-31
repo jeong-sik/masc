@@ -91,6 +91,7 @@
 .mdl-job .mdl-add { --mdl-add-w: 28px; margin-inline-start: 0; border-color: transparent; }
 :is(.mdl-unset, .mdl-chain > .mdl-unset) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); }
 .mdl-job-body { display: flex; flex-direction: column; gap: var(--sp-2); min-inline-size: 0; }
+.mdl-job-side { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-1); }
 
 @container models (max-width: 940px) {
   /* The cards differ in height, so they run down the columns and leave no holes between them. */

@@ -279,17 +279,34 @@ let rows_now ~keeper_name ~base_path (picked : World_memory_types.world_fact lis
       current)
 ;;
 
+(* Rights alone. A memory that ended meanwhile is no secret from this Keeper,
+   and [rows_now] leaves it out. *)
+let may_send ~keeper_name facts =
+  match
+    confirmed ~keeper_name (fun ~reads_keeper ->
+      Ok (List.for_all (World_memory_snapshot.shared ~reads_keeper) facts))
+  with
+  | Ok readable -> readable
+  | Error (_ : Keeper_tool_execution.t) -> false
+;;
+
 let answer_question ~keeper_name ~base_path question =
   let open Result.Syntax in
   let* facts = confirmed ~keeper_name (shared_facts ~base_path) in
   let* picked =
-    Workspace_memory_reader.pick ~keeper_name ~base_path ~question facts
+    Workspace_memory_reader.pick
+      ~keeper_name
+      ~base_path
+      ~may_send:(may_send ~keeper_name)
+      ~question
+      facts
     |> Result.map_error (fun refusal ->
       failure
         ~failure_class:
           (match refusal with
            | Workspace_memory_reader.Too_large -> Tool_result.Policy_rejection
-           | Lane_off | No_model | Every_model_resting | No_answer | Instructions_unreadable ->
+           | Lane_off | No_model | Every_model_resting | Access_changed | No_answer
+           | Instructions_unreadable ->
              Tool_result.Dependency_unavailable)
         (Workspace_memory_reader.refusal_text refusal))
   in

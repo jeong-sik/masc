@@ -243,6 +243,16 @@ it('says whom a job that is off would call, and takes a model for it without tur
   expect(JSON.stringify(server.sent)).not.toContain('"enabled"')
 })
 
+it('gives a job that is off its default order back without turning it on', async () => {
+  server.begin(at('r1', { media: [], jobs: [makeJob('off', [luna], { enabled: false })] }))
+  open()
+  await press(screen.getByRole('button', { name: /모두 보기$/ }))
+  await press(screen.getByRole('button', { name: '「off」 작업 고치기' }))
+  expect(screen.queryByRole('menuitem', { name: '끄기' })).toBeNull()
+  await press(screen.getByRole('menuitem', { name: '「main」 순서 따르기' }))
+  expect(server.sent.map(({ changes }) => changes)).toEqual([[{ change: 'set_job', job: 'off', steps: null }]])
+})
+
 it('shows only the job whose name is pressed, with the focus on it', async () => {
   const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
   const answersNow = { step: 0, account: 'a' }

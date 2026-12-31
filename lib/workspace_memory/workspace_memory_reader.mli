@@ -13,6 +13,8 @@ type refusal =
       (** Every account of the job waits out a refusal of its provider. *)
   | Too_large
       (** No model of the job takes the question with a single memory. *)
+  | Access_changed
+      (** [may_send] refused a request. Earlier ones may have been sent. *)
   | No_answer  (** Models were asked, and none gave numbers of the list. *)
   | Instructions_unreadable  (** The prompt of the job cannot be rendered. *)
 
@@ -22,6 +24,7 @@ val refusal_text : refusal -> string
 val pick
   :  keeper_name:string
   -> base_path:string
+  -> may_send:(World_memory_types.world_fact list -> bool)
   -> question:string
   -> World_memory_types.world_fact list
   -> (World_memory_types.world_fact list, refusal) result
@@ -31,7 +34,9 @@ val pick
 
     [keeper_name] is who asks, for the log. The facts have to be ones that
     Keeper may read: their text goes to the providers of
-    [\[runtime.exact_output_lanes.workspace_memory_reader\]]. They are sent in
+    [\[runtime.exact_output_lanes.workspace_memory_reader\]]. [may_send] is asked
+    right before each request, a count of its tokens too, whether the Keeper may
+    still read the facts in it. They are sent in
     the order they were first written, the question last, so a new memory
     leaves the start of the request as it was and a provider's input cache
     still holds it.

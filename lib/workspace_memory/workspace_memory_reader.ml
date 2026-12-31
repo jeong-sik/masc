@@ -13,6 +13,7 @@ type refusal =
   | No_model
   | Every_model_resting
   | Too_large
+  | Access_changed
   | No_answer
   | Instructions_unreadable
 
@@ -24,6 +25,9 @@ let refusal_text = function
   | Too_large ->
     "No model for shared memory reads this much at once, even with a single memory. A shorter \
      question may fit. query searches it by words."
+  | Access_changed ->
+    "Access to a shared memory on the list changed, or could not be confirmed, while the question \
+     waited. Nothing more was sent. Asked again, the question uses the access of that moment."
   | No_answer ->
     "The models gave no usable answer, so whether a shared memory helps is unknown. query searches \
      by words."
@@ -97,10 +101,13 @@ let answer memories =
 
 (* --- One walk over the models of the job --- *)
 
-(* Nothing is recorded around a dispatch, so no callback of the walk fails. *)
-type no_record_error = |
+(* A request waits for a seat, follows a model that gave no answer, or carries
+   the second half of a list. The Keeper can lose a memory by then, so each one
+   is checked when it is about to leave, and the walk ends there. Nothing is
+   recorded around a dispatch, so no callback fails for another reason. *)
+type withheld = Withheld
 
-let proceed (_ : 'a) : (unit, no_record_error) result = Ok ()
+let proceed (_ : 'a) : (unit, withheld) result = Ok ()
 
 (* Why an answer cannot be used. The shape's own words can repeat a field name
    the model wrote, so they stay out of the log. *)
@@ -118,7 +125,7 @@ let unanswered passed =
     slot, Visit.classify_unanswered bodies (Visit.Http visit)
   | Ok (Visit.Cli_visit ((_ : string), visit)) ->
     slot, Visit.classify_unanswered bodies (Visit.Cli visit)
-  | Error (_ : no_record_error Exact.flow_execution_error) -> slot, Outcome.Silent Outcome.Lost
+  | Error (_ : withheld Exact.flow_execution_error) -> slot, Outcome.Silent Outcome.Lost
 ;;
 
 (* A full window does not cut the list. The model had already written an answer
@@ -148,14 +155,32 @@ let outcome_text = function
   | Outcome.Silent (Outcome.Unusable Not_numbers_of_the_list) -> "answered no numbers of the list"
 ;;
 
-let stop_text : (rejection, no_record_error, Slots.no_wait_end) Slots.stop -> string = function
-  | Slots.Http_unstartable { slot_id; reason } -> slot_id ^ ": " ^ reason
-  | Slots.Http_stopped { slot_id; error = _ } -> slot_id ^ ": the request was stopped"
-  | Slots.Record_failed _ -> .
+let refusal_of_stop ~keeper_name (stop : (rejection, withheld, Slots.no_wait_end) Slots.stop) =
+  let ended detail =
+    warn ~keeper_name detail;
+    No_answer
+  in
+  match stop with
+  | Slots.Record_failed Withheld -> Access_changed
   | Slots.Wait_ended _ -> .
+  | Slots.Http_unstartable { slot_id; reason } -> ended (slot_id ^ ": " ^ reason)
+  | Slots.Http_stopped
+      { slot_id; error = Exact.Flow_execution_terminal { cause; prior_rejections = _ } } ->
+    (match cause with
+     | Exact.Flow_before_measurement_dispatch_callback_failed { cause = Withheld; _ }
+     | Exact.Flow_measurement_terminal_callback_failed { cause = Withheld; _ }
+     | Exact.Flow_before_dispatch_callback_failed { cause = Withheld; _ }
+     | Exact.Flow_before_advance_callback_failed { cause = Withheld; _ } -> Access_changed
+     | Exact.Flow_attempt_already_started _
+     | Exact.Flow_attempt_start_failed _
+     | Exact.Flow_measurement_start_failed _
+     | Exact.Flow_candidates_exhausted _
+     | Exact.Flow_exact_execution_failed _ -> ended (slot_id ^ ": the request was stopped"))
+  | Slots.Http_stopped { slot_id; error = Exact.Flow_semantic_candidates_exhausted _ } ->
+    ended (slot_id ^ ": the request was stopped")
 ;;
 
-let ask ~keeper_name ~net ~clock ~base_path ~slots ~system ~question memories =
+let ask ~keeper_name ~net ~clock ~base_path ~slots ~system ~may_send ~question memories =
   let prompt = message ~question memories in
   let shape = answer memories in
   let decode json =
@@ -166,6 +191,9 @@ let ask ~keeper_name ~net ~clock ~base_path ~slots ~system ~question memories =
     match decode (Exact.flow_success_output success).output with
     | Ok picked -> Exact.Accept picked
     | Error rejection -> Exact.Reject_and_advance rejection
+  in
+  let before_sending () =
+    if may_send (Array.to_list memories) then Ok () else Error Withheld
   in
   let walk () =
     Slots.walk
@@ -180,12 +208,12 @@ let ask ~keeper_name ~net ~clock ~base_path ~slots ~system ~question memories =
            ~schema:(Shape.schema shape)
            ~minimum_guarantee:Exact.Json_syntax)
       ~cli_request:(Some { Slots.system_prompt = system; prompt })
-      ~before_measurement_dispatch:proceed
+      ~before_measurement_dispatch:(fun (_ : Exact.flow_measurement_receipt) -> before_sending ())
       ~on_measurement_terminal:proceed
-      ~before_dispatch:proceed
+      ~before_dispatch:(fun (_ : Exact.flow_attempt_receipt) -> before_sending ())
       ~validate_http
       ~validate_cli:decode
-      ~before_cli_visit:(fun ~runtime_id:(_ : string) -> proceed ())
+      ~before_cli_visit:(fun ~runtime_id:(_ : string) -> before_sending ())
       ~on_failed:(fun ~failed:_ -> proceed ())
       ~on_advance:(fun ~failed:_ ~next:(_ : Slots.t) -> proceed ())
       slots
@@ -197,9 +225,7 @@ let ask ~keeper_name ~net ~clock ~base_path ~slots ~system ~question memories =
   | Walk.Answered
       { slot = _; value = Slots.Cli_answered { runtime_id = (_ : string); accepted }; passed = _ }
     -> Ok accepted
-  | Walk.Stopped { slot = _; stop; passed = _ } ->
-    warn ~keeper_name (stop_text stop);
-    Error No_answer
+  | Walk.Stopped { slot = _; stop; passed = _ } -> Error (refusal_of_stop ~keeper_name stop)
   | Walk.Exhausted { passed; standing } ->
     let outcomes = List.map unanswered passed in
     if (not (List.is_empty outcomes)) && List.for_all (fun (_, o) -> refused_the_size o) outcomes
@@ -219,7 +245,7 @@ let halves memories =
   Array.sub memories 0 middle, Array.sub memories middle (Array.length memories - middle)
 ;;
 
-let pick ~keeper_name ~base_path ~question facts =
+let pick ~keeper_name ~base_path ~may_send ~question facts =
   let* slots = slots ~keeper_name in
   match facts with
   | [] -> Ok []
@@ -236,7 +262,9 @@ let pick ~keeper_name ~base_path ~question facts =
         Instructions_unreadable)
     in
     let rec read memories =
-      match ask ~keeper_name ~net ~clock ~base_path ~slots ~system ~question memories with
+      match
+        ask ~keeper_name ~net ~clock ~base_path ~slots ~system ~may_send ~question memories
+      with
       | Error Too_large when Array.length memories > 1 ->
         let first, rest = halves memories in
         let* first = read first in
@@ -244,7 +272,7 @@ let pick ~keeper_name ~base_path ~question facts =
         first @ rest
       | ( Ok _
         | Error
-            ( Too_large | Lane_off | No_model | Every_model_resting | No_answer
+            ( Too_large | Lane_off | No_model | Every_model_resting | Access_changed | No_answer
             | Instructions_unreadable ) ) as result -> result
     in
     read (Array.of_list (in_written_order facts))

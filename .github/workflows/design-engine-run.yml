@@ -24,12 +24,12 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: page-mixed }
-          - { os: ubuntu-24.04, what: page-mixed-more }
-          - { os: ubuntu-24.04, what: page-mixed-was }
-          - { os: ubuntu-24.04, what: page-tests }
-          - { os: ubuntu-24.04, what: page-tests-was }
-          - { os: ubuntu-24.04, what: page-looks }
+          - { os: ubuntu-24.04, what: native-tests }
+          - { os: ubuntu-24.04, what: native-tests-was }
+          - { os: ubuntu-24.04, what: compose-off }
+          - { os: ubuntu-24.04, what: flutter-off }
+          - { os: ubuntu-24.04, what: off-flutter }
+          - { os: macos-26, what: phone-off }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

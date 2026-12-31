@@ -10,6 +10,9 @@ type page =
       (** The page's text, with the addresses of its links. It is of the
           document at [url] alone: a frame in it is named by its address. *)
   ; truncated : bool  (** The page has more text than [text]. *)
+  ; still_loading : bool
+      (** The page was still arriving when it was read, so more of it may
+          follow. *)
   }
 
 (** Where an address led. *)

@@ -152,7 +152,9 @@ let test_an_unavailable_gate_refuses_only_that_call () =
       check int "two calls recorded" 2 (List.length !recorded)))
 ;;
 
-let page url = Look.Page { url; title = "Start"; text = "PAGE TEXT"; truncated = false }
+let page ?(still_loading = false) url =
+  Look.Page { url; title = "Start"; text = "PAGE TEXT"; truncated = false; still_loading }
+;;
 
 (* The call a look at [address] leaves, what the model got, and the addresses
    the browser was sent to. *)
@@ -191,6 +193,21 @@ let test_a_look_shows_the_page_and_records_only_where_it_was () =
   check (list string) "the page was opened" [ "https://docs.example.com/start" ] opened;
   check bool "the record says where" true (holds record "https://docs.example.com/start");
   check bool "the record keeps no text" false (holds record "PAGE TEXT")
+;;
+
+(* A page can hold its connection open for good, so what arrived is shown, and
+   the model is told that more may follow. *)
+let test_a_look_says_the_page_was_still_loading () =
+  let told still_loading =
+    let result, (_ : string), (_ : string list) =
+      look_at ~browse:(fun url -> Ok (page ~still_loading url)) "https://docs.example.com/start"
+    in
+    let told = Tool_result.message result in
+    check bool "the model gets what arrived" true (holds told "PAGE TEXT");
+    holds told "documentLoading"
+  in
+  check bool "a page still arriving" true (told true);
+  check bool "a page that arrived" false (told false)
 ;;
 
 (* An address is compared before anything is sent. *)
@@ -297,6 +314,8 @@ let () =
     ; ( "look"
       , [ test_case "a look shows the page and records only where it was" `Quick
             test_a_look_shows_the_page_and_records_only_where_it_was
+        ; test_case "a page still loading is told" `Quick
+            test_a_look_says_the_page_was_still_loading
         ; test_case "a look opens only the sites the walk names" `Quick
             test_a_look_opens_only_the_sites_the_walk_names
         ; test_case "a page that left the sites is not shown" `Quick

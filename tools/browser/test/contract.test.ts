@@ -464,7 +464,12 @@ test('the tabs of a space are one group with its name, in another colour while a
       await page.waitForFunction('window.finish')
     }, { name, at: pages.at }).catch((error: unknown) => error)
     assert.equal(await until('orange'), 'orange')
-    await browser.script(async ({ taskSpace }, name) => { for (const { page } of await (await taskSpace(name)).tabs()) await page.evaluate('window.finish = true') }, name)
+    await browser.script(async ({ taskSpace }, name) => {
+      const waits = (await (await taskSpace(name)).tabs()).find(tab => tab.label)?.page
+      // What is said to the page it comes from is gone with that.
+      await waits?.waitForFunction("document.title === 'Next'")
+      await waits?.evaluate('window.finish = true')
+    }, name)
     assert.equal(await working, undefined)
     assert.equal(await until('grey'), 'grey')
     await assert.rejects(send('Extensions.loadUnpacked', { path: browser.folder }), /not for scripts/)
@@ -484,11 +489,12 @@ test('spaces are tabs of one window, and scripts work in all of them at once', a
     await page.fill('#name', name)
     await page.click('#one')
     const { windowId } = await page.cdp('Browser.getWindowForTarget', {}) as { windowId: number }
-    return { windowId, drew: frames > 30, state: await page.evaluate('document.visibilityState'), typed: await page.evaluate("document.querySelector('#name').value"), title: await page.title() }
+    return { windowId, frames, state: await page.evaluate('document.visibilityState'), typed: await page.evaluate("document.querySelector('#name').value"), title: await page.title() }
   }, { name, at: pages.at })))
-  const [left, right] = seen
+  const [left, right] = seen, alone = await visit('/form', async page => Number(await page.evaluate('new Promise(done => { let drawn = 0; const next = () => { drawn++; requestAnimationFrame(next) }; next(); setTimeout(() => { done(drawn) }, 3000) })')), null)
+  t.diagnostic(`frames in 3s: ${left?.frames} and ${right?.frames} at once, ${alone} alone`)
   assert.equal(left?.windowId, right?.windowId)
-  assert.deepEqual(seen.map(({ drew, state, typed }) => ({ drew, state, typed })), names.map(typed => ({ drew: true, state: 'visible', typed })))
+  assert.deepEqual(seen.map(({ frames, state, typed }) => ({ drew: frames > 30, state, typed })), names.map(typed => ({ drew: true, state: 'visible', typed })))
   assert.deepEqual([left?.title, right?.title], ['one', 'one'])
   await browser.script(async ({ taskSpace }, names) => { for (const name of names) await (await taskSpace(name)).finish({ keep: [] }) }, names)
 })

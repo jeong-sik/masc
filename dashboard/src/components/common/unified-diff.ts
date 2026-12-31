@@ -1,16 +1,9 @@
 import { html } from '../../lib/html'
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
-import type { DiffIdeMemo, IdeMemoKind } from '../../lib/ide-memo'
+import { IDE_MEMO_KIND_LABELS, type DiffIdeMemo } from '../../lib/ide-memo'
 import { copyToClipboard } from './copyable-code'
 import { codeLineContent, useCodeTokens } from './use-code-tokens'
 import './rich-code-preview.css'
-
-const IDE_MEMO_KIND_LABELS: Readonly<Record<IdeMemoKind, string>> = {
-  comment: '메모',
-  decision: '결정',
-  question: '질문',
-  bookmark: '북마크',
-}
 
 export type UnifiedDiffLineKind = 'add' | 'del' | 'hunk' | 'ctx'
 
@@ -222,7 +215,7 @@ export function UnifiedDiffView(props: {
               event.stopPropagation()
               props.onMemoSteer!(entry)
             }}
-          >메모로 질문/스티어 보내기</button>
+          >입력창에 메모 넣기</button>
         `}
       </span>
     `

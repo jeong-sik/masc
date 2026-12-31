@@ -615,7 +615,7 @@ export function HighlightedCodeBlock({
                       event.stopPropagation()
                       onMemoSteer(lineNumber, memo)
                     }}
-                  >메모로 질문/스티어 보내기</button>
+                  >입력창에 메모 넣기</button>
                 `}
               </span>
             `}

@@ -11,8 +11,10 @@ import {
   markStreamGap,
   observerConnected,
   rereadMountedViews,
+  RETAINED_VALUE_NOTE,
   resourceCache,
   startObserverStream,
+  stopObserverStream,
 } from '../../core'
 import { HighlightedCodeBlock } from '../../components/common/rich-code-preview'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
@@ -469,6 +471,7 @@ describe('KeeperCodeSidePanel and Live Keeper IDE Workbench', () => {
     expect(view.getByTestId('code-panel-open-path').textContent).toBe('repo/a.ml')
     expect(view.getByTestId('code-panel-viewer-body')).toBe(viewerBody)
     expect(viewerBody.scrollTop).toBe(140)
+    expect(view.getByTestId('code-panel-live-status').textContent).toBe('실시간')
 
     // Reconnect and resync listeners also coalesce and refresh in-place without scroll loss
     diffVersion = 3
@@ -495,6 +498,143 @@ describe('KeeperCodeSidePanel and Live Keeper IDE Workbench', () => {
     })
     await new Promise((resolve) => setTimeout(resolve, 450))
     expect(diffCalls).toBe(callsBeforeEpoch)
+  })
+
+  it('retains last diff and scroll on transient HTTP 503 auto-refresh, shows RETAINED_VALUE_NOTE, and surfaces non-retryable 403', async () => {
+    const keeper = makeRosterKeeper({ name: 'beta-dev' })
+    let observer!: ReadableStreamDefaultController<Uint8Array>
+    let failMode: 'ok' | '503' | '403' = 'ok'
+    let diffVersion = 1
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (url.pathname === '/api/v1/auth/events') {
+        return new Response(new ReadableStream({ start: (controller) => { observer = controller } }), {
+          headers: observerHeaders,
+        })
+      }
+      if (url.pathname.startsWith('/api/v1/git/') || url.pathname.startsWith('/api/v1/workspace/')) {
+        if (failMode === '503') {
+          return jsonResponse({ ok: false, error: 'temporary upstream outage' }, 503)
+        }
+        if (failMode === '403') {
+          return jsonResponse({ ok: false, error: 'forbidden' }, 403)
+        }
+      }
+      if (url.pathname === '/api/v1/git/checkouts') {
+        return jsonResponse({
+          folders: [{ path: 'repo', state: 'branch', branch: 'main' }],
+          complete: true,
+        })
+      }
+      if (url.pathname === '/api/v1/git/changes') {
+        return jsonResponse({
+          root: 'repo',
+          uncommitted: {
+            files: [{ path: 'repo/b.ml', change: 'modified' }],
+            total: 1,
+            withheld: 0,
+          },
+          committed: { kind: 'since_unknown' },
+        })
+      }
+      if (url.pathname === '/api/v1/git/diff') {
+        return jsonResponse({
+          has_changes: true,
+          unified: [
+            { kind: 'hunk', oldStart: 1, oldCount: 1, newStart: 1, newCount: 1 },
+            { kind: 'delete', oldLine: 1, newLine: null, text: 'let b = 0' },
+            { kind: 'add', oldLine: null, newLine: 1, text: `let b = ${diffVersion}` },
+          ],
+        })
+      }
+      if (url.pathname === '/api/v1/workspace/file') {
+        return jsonResponse({ ok: true, content: `let b = ${diffVersion}\n`, revision: `r${diffVersion}` })
+      }
+      return jsonResponse({})
+    }))
+
+    // Before observer connects, header status must NOT falsely claim "실시간"
+    const view = render(html`
+      <${KeeperCodeSidePanel} keeper=${keeper} onClose=${vi.fn()} onFocusComposer=${vi.fn()} />
+    `)
+    const fileRow = await waitFor(() => {
+      const el = view.container.querySelector('[data-changed-path="repo/b.ml"]')
+      expect(el).not.toBeNull()
+      return el!
+    })
+    fireEvent.click(fileRow)
+    await waitFor(() => {
+      expect(view.getByTestId('files-change-lines').textContent).toContain('let b = 1')
+    })
+    expect(view.getByTestId('code-panel-live-status').textContent).toBe('스냅샷')
+    expect(view.getByTestId('code-panel-live-status').getAttribute('data-status')).toBe('snapshot')
+
+    // Connect observer -> status becomes "실시간"
+    const stream = startObserverStream({ autoReconnect: false })
+    await waitFor(() => {
+      expect(observerConnected.value).toBe(true)
+      expect(view.getByTestId('code-panel-live-status').textContent).toBe('실시간')
+    })
+
+    const viewerBody = view.getByTestId('code-panel-viewer-body')
+    viewerBody.scrollTop = 185
+
+    const pushFrame = (payload: object) => {
+      observer.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(payload)}\n\n`))
+    }
+
+    // Transient HTTP 503 during auto-refresh must retain diff content, file list, and scrollTop
+    failMode = '503'
+    pushFrame({
+      type: 'workspace_dataset_changed',
+      dataset: 'dashboard_observation',
+      topic: 'keeper_runtime_trace',
+      scope: ['keeper', 'beta-dev'],
+    })
+
+    await waitFor(() => {
+      expect(view.getByTestId('code-panel-retained-note').textContent).toContain(RETAINED_VALUE_NOTE)
+    }, { timeout: 2_000 })
+    expect(view.getByTestId('code-panel-live-status').textContent).toBe(RETAINED_VALUE_NOTE)
+    expect(view.getByTestId('code-panel-live-status').getAttribute('data-status')).toBe('error')
+    expect(view.getByTestId('files-change-lines').textContent).toContain('let b = 1')
+    expect(view.container.querySelector('[data-changed-path="repo/b.ml"]')).not.toBeNull()
+    expect(view.getByTestId('code-panel-viewer-body')).toBe(viewerBody)
+    expect(viewerBody.scrollTop).toBe(185)
+
+    // Subsequent successful auto-refresh clears RETAINED_VALUE_NOTE and restores "실시간"
+    failMode = 'ok'
+    diffVersion = 2
+    pushFrame({
+      type: 'keeper_turn_succeeded',
+      name: 'beta-dev',
+      elapsed_ms: 210,
+      ts_unix: 1_800_000_100,
+    })
+
+    await waitFor(() => {
+      expect(view.getByTestId('files-change-lines').textContent).toContain('let b = 2')
+      expect(view.queryByTestId('code-panel-retained-note')).toBeNull()
+      expect(view.getByTestId('code-panel-live-status').textContent).toBe('실시간')
+    }, { timeout: 2_000 })
+    expect(viewerBody.scrollTop).toBe(185)
+
+    // Non-retryable HTTP 403 immediately surfaces failure (does NOT retain stale value)
+    failMode = '403'
+    pushFrame({
+      type: 'keeper_turn_changed',
+      name: 'beta-dev',
+    })
+    await waitFor(() => {
+      expect(view.getByTestId('files-change-failed')).toBeTruthy()
+      expect(view.getByTestId('code-panel-live-status').textContent).toBe('읽기 실패')
+    }, { timeout: 2_000 })
+
+    await act(async () => {
+      stopObserverStream()
+      await stream
+    })
   })
 
   it('highlights Ide_memo in KeeperFilesTab and steers into scoped chat draft with navigation', async () => {

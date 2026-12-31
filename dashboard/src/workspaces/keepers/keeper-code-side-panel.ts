@@ -17,10 +17,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as R
 import { HighlightedCodeBlock } from '../../components/common/rich-code-preview'
 import { languageTagOfPath } from '../../components/common/source-payload'
 import {
+  apiRequest,
   authSession,
   canAccessAdmin,
   currentSessionEpoch,
   isEpochCurrent,
+  observerConnected,
+  RETAINED_VALUE_NOTE,
   resourceCache,
   sessionEpoch,
   subscribeObserverFrames,
@@ -45,6 +48,8 @@ import { currentRoute, keeperTabAddress, navigate } from '../../routes/router'
 import { isPersonKeeperOwner } from './keeper-access'
 import { ChangedFilesPanel, type OpenChange } from './keeper-changed-files'
 import {
+  decodeFolderChanges,
+  decodeWorkFolders,
   folderChangesKey,
   loadFolderChanges,
   loadWorkFolders,
@@ -73,6 +78,7 @@ import type { KeeperOwnership, KeeperRosterItem } from './types'
 import './keeper-code-side-panel.css'
 
 const REFRESH_DEBOUNCE_MS = 350
+const LIVE_REFRESH_TTL_MS = 15_000
 
 type CodePanelViewMode = 'diff' | 'source'
 
@@ -118,9 +124,45 @@ function observedCodeChange(
   file: Observed<FilesFileRead>,
 ): Observed<FileChange> {
   if (comparison.kind !== 'new_file') {
-    return resourceCache.observe<FileChange>(changeKey(keeperName, path, comparison)).value
+    return resourceCache.observeKeepingLastValue<FileChange>(changeKey(keeperName, path, comparison)).value
   }
   return file.kind === 'value' ? { ...file, data: newFileChange(file.data.content) } : file
+}
+
+function refreshWorkFoldersRetaining(keeper: string): Promise<Observed<WorkFolders>> {
+  return resourceCache.fetch<WorkFolders>(
+    workFoldersKey(keeper),
+    (signal) => apiRequest<WorkFolders>({
+      method: 'GET',
+      path: `/api/v1/git/checkouts?keeper=${encodeURIComponent(keeper)}`,
+      envelope: 'flat',
+      decode: decodeWorkFolders,
+      signal,
+    }),
+    { ttlMs: LIVE_REFRESH_TTL_MS, reason: 'mount', retainOnRetryableError: true },
+  )
+}
+
+function refreshFolderChangesRetaining(keeper: string, folder: string): Promise<Observed<FolderChanges>> {
+  return resourceCache.fetch<FolderChanges>(
+    folderChangesKey(keeper, folder),
+    (signal) => apiRequest<FolderChanges>({
+      method: 'GET',
+      path: `/api/v1/git/changes?keeper=${encodeURIComponent(keeper)}&path=${encodeURIComponent(folder)}`,
+      envelope: 'flat',
+      decode: decodeFolderChanges,
+      signal,
+    }),
+    { ttlMs: LIVE_REFRESH_TTL_MS, reason: 'mount', retainOnRetryableError: true },
+  )
+}
+
+function hasRetainedRefreshError(obs: Observed<unknown> | null | undefined): boolean {
+  return obs?.kind === 'value' && obs.refreshError !== undefined
+}
+
+function hasHardReadFailure(obs: Observed<unknown> | null | undefined): boolean {
+  return obs?.kind === 'failed'
 }
 
 export function KeeperCodeSidePanel(props: KeeperCodeSidePanelProps) {
@@ -200,10 +242,10 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
         : []
 
       resourceCache.invalidateKey(workFoldersKey(keeperName))
-      const loads: Promise<unknown>[] = [loadWorkFolders(keeperName, 'mount')]
+      const loads: Promise<unknown>[] = [refreshWorkFoldersRetaining(keeperName)]
       for (const folderPath of openFolders) {
         resourceCache.invalidateKey(folderChangesKey(keeperName, folderPath))
-        loads.push(loadFolderChanges(keeperName, folderPath, 'mount'))
+        loads.push(refreshFolderChangesRetaining(keeperName, folderPath))
       }
 
       const curSelected = selectedRef.current
@@ -260,12 +302,61 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
     }
   }, [keeperName])
 
+  const foldersObs = resourceCache.observeKeepingLastValue<WorkFolders>(workFoldersKey(keeperName)).value
+  const openFolderPaths = foldersObs.kind === 'value'
+    ? foldersObs.data.folders
+      .map((folder) => folder.path)
+      .filter((folderPath) => resourceCache.peek<FolderChanges>(folderChangesKey(keeperName, folderPath)) !== undefined)
+    : []
+  const loadedFolderChanges = openFolderPaths.map(
+    (folderPath) => resourceCache.observeKeepingLastValue<FolderChanges>(folderChangesKey(keeperName, folderPath)).value,
+  )
+
   const file: Observed<FilesFileRead> | null =
-    selected === null ? null : resourceCache.observe<FilesFileRead>(fileKey(keeperName, selected.path)).value
+    selected === null
+      ? null
+      : resourceCache.observeKeepingLastValue<FilesFileRead>(fileKey(keeperName, selected.path)).value
   const activeChange: Observed<FileChange> | null =
     selected === null || file === null
       ? null
       : observedCodeChange(keeperName, selected.path, selected.comparison, file)
+
+  const activeViewerObs = viewMode === 'diff' ? activeChange : file
+  const viewerRetainedError = activeViewerObs?.kind === 'value' ? activeViewerObs.refreshError : undefined
+  const changesRetainedError =
+    hasRetainedRefreshError(foldersObs) || loadedFolderChanges.some(hasRetainedRefreshError)
+  const anyRetainedError =
+    changesRetainedError || hasRetainedRefreshError(activeChange) || hasRetainedRefreshError(file)
+  const anyHardFailure =
+    hasHardReadFailure(foldersObs)
+    || loadedFolderChanges.some(hasHardReadFailure)
+    || hasHardReadFailure(activeChange)
+    || hasHardReadFailure(file)
+
+  const connected = observerConnected.value
+  const liveStatus: {
+    readonly kind: 'live' | 'refreshing' | 'error' | 'snapshot'
+    readonly label: string
+  } = anyRetainedError
+    ? { kind: 'error', label: RETAINED_VALUE_NOTE }
+    : anyHardFailure
+      ? { kind: 'error', label: '읽기 실패' }
+      : refreshing
+        ? { kind: 'refreshing', label: '갱신 중…' }
+        : foldersObs.kind === 'loading'
+          ? { kind: 'refreshing', label: '읽는 중…' }
+          : !connected
+            ? { kind: 'snapshot', label: '스냅샷' }
+            : foldersObs.kind === 'value' && activeViewerObs?.kind !== 'loading'
+              ? { kind: 'live', label: '실시간' }
+              : { kind: 'snapshot', label: '스냅샷' }
+
+  const retryChangesList = () => {
+    void loadWorkFolders(keeperName, 'manual')
+    for (const folderPath of openFolderPaths) {
+      void loadFolderChanges(keeperName, folderPath, 'manual')
+    }
+  }
 
   const diffText =
     activeChange?.kind === 'value' && activeChange.data.kind === 'lines'
@@ -293,7 +384,6 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
       const draft = keeperChatDraft(scope)
       const snippet = formatMemoSteerDraft({ path, line, memo })
       typeMessage(draft, appendMemoSteerDraft(draft.text.peek(), snippet))
-      draft.focusOnOpen = true
       onFocusComposer()
     },
     [keeper, onFocusComposer],
@@ -312,9 +402,10 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
         <div className="kp-code-panel-head-left">
           <span className="kp-roster-name">코드 · 변경</span>
           <span
-            className=${`kp-code-live-pill${refreshing ? ' is-refreshing' : ''}`}
+            className=${`kp-code-live-pill is-${liveStatus.kind}`}
+            data-status=${liveStatus.kind}
             data-testid="code-panel-live-status"
-          >${refreshing ? '갱신 중…' : '실시간'}</span>
+          >${liveStatus.label}</span>
         </div>
         <div className="kp-code-panel-head-actions">
           <a
@@ -329,6 +420,12 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
 
       <div className="kp-companion-body kp-code-panel-body">
         <div className="kp-code-panel-changes">
+          ${changesRetainedError && html`
+            <div className="kp-code-retained-banner" role="status" data-testid="code-panel-changes-retained-note">
+              <span>${RETAINED_VALUE_NOTE}</span>
+              <button type="button" className="rich-code-btn" onClick=${retryChangesList}>다시</button>
+            </div>
+          `}
           <${ChangedFilesPanel}
             keeper=${keeperName}
             open=${selected}
@@ -366,6 +463,20 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
                     >원문</button>
                   </div>
                 </header>
+
+                ${viewerRetainedError !== undefined && html`
+                  <div className="kp-code-retained-banner" role="status" data-testid="code-panel-retained-note">
+                    <span>${RETAINED_VALUE_NOTE}</span>
+                    <button
+                      type="button"
+                      className="rich-code-btn"
+                      onClick=${() => {
+                        if (viewMode === 'diff') readSelectedChange(selected.path, selected.comparison, 'manual')
+                        else void loadFile(keeperName, selected.path, 'manual')
+                      }}
+                    >다시</button>
+                  </div>
+                `}
 
                 <div className="kp-code-viewer-body" data-testid="code-panel-viewer-body">
                   ${viewMode === 'diff' && activeChange !== null

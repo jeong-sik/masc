@@ -166,6 +166,11 @@ class Answer:
     def doubts(self) -> list[object]:
         return [row["doubt"] for row in rows_in(self.record.get("completed")) if "doubt" in row]
 
+    @property
+    def done(self) -> list[str]:
+        """What each step that is done says of itself."""
+        return re.findall(r"^\d+ .+", self.words, re.MULTILINE)
+
 
 @dataclass(frozen=True, slots=True)
 class Pending:

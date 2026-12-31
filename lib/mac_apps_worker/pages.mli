@@ -20,6 +20,9 @@ val create : unit -> t
 val keep : t -> window list -> unit
 (** Forgets the apps that have none of these windows. *)
 
+val at_rest : string
+(** What a Keeper hears of a page that may be at rest. *)
+
 module Make (Mac : S) : sig
   val ask : t -> Clock.t -> window -> unit
   (** The app of this window, once: asking again would put it off. *)
@@ -34,8 +37,8 @@ module Make (Mac : S) : sig
   (** Its page has told of nothing in all that time, so it is at rest. It {!may_come}
       again from the next {!ask} on that finds some of the window in sight. *)
 
-  val may_rest : t -> window -> string option
-  (** What a Keeper hears of the page in this window, if nothing of the window shows. *)
+  val may_rest : t -> window -> bool
+  (** The app is one of them, and nothing of this window shows. *)
 
   val waker : window -> Mac.element -> unit -> unit
   (** Each time it asks for what is at the place of this element. The page that the

@@ -19,6 +19,13 @@ module Make (Mac : S) : sig
   val see : t -> int -> Tree.told -> unit
   (** It is so now, and there was no room to tell. *)
 
+  val tell_place : t -> int -> point option -> unit
+  (** The Keeper reads that the middle of it is here in its window, or hears that it is
+      no longer where it was. *)
+
+  val place : t -> int -> point option
+  (** Where the Keeper takes it to be. *)
+
   val told : t -> int -> (Mac.element * Tree.told) option
   (** What the Keeper has read of it last. None for a number that it has never
       read. *)

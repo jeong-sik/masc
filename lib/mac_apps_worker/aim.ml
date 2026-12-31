@@ -2,7 +2,8 @@ open Mac_apps.Mac_port
 open Result.Syntax
 
 type landing = { window : int; at : point; on : Tree.told option }
-type done_ = { said : string; doubt : string option; landing : landing option }
+type outcome = Landed of landing | Goes_on_in of window | Part_opened | Rests_after of float
+type done_ = { said : string; doubt : Doubt.t option; outcome : outcome option }
 
 let moment = 0.03
 
@@ -45,6 +46,7 @@ module Make (Mac : S) = struct
     window : int;
     touched : (int, unit) Hashtbl.t;
     missing : caret option ref;
+    in_time : unit -> (unit, string) result;
   }
 
   let app run = Mac.app run.pid
@@ -94,7 +96,7 @@ module Make (Mac : S) = struct
 
   let attend run window =
     if Active_of.go_to run.active run.clock run.ending window || run.front then None
-    else Some "the window does not get the keyboard in the back, and its app may have let this go by: front does that"
+    else Some Doubt.Unheard_in_the_back
 
   let focused run = Tree_of.focused run.pid
 
@@ -294,8 +296,8 @@ module Make (Mac : S) = struct
   let landing_in run number on_screen on =
     Option.map (fun (window : window) ->
         let { View.scale; frame } = View.of_window run.limits window.frame in
-        { window = number; on;
-          at = { x = (on_screen.x -. frame.left) *. scale; y = (on_screen.y -. frame.top) *. scale } })
+        Landed { window = number; on;
+                 at = { x = (on_screen.x -. frame.left) *. scale; y = (on_screen.y -. frame.top) *. scale } })
       (Windows_of.find number)
 
   let landing run (item : Mac.element Tree.item) =
@@ -304,5 +306,5 @@ module Make (Mac : S) = struct
 
   let done_at run { shown_in; on_screen; under; _ } said =
     { said; doubt = None;
-      landing = landing_in run shown_in on_screen (Option.map (fun (item : Mac.element Tree.item) -> item.told) under) }
+      outcome = landing_in run shown_in on_screen (Option.map (fun (item : Mac.element Tree.item) -> item.told) under) }
 end

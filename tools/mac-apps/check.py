@@ -512,11 +512,10 @@ def hover_over_all(s: Stage, name: str, window: int) -> list[str]:
     until = time.monotonic() + PATIENCE_WITH_AN_APP
     while left and time.monotonic() < until:
         ran = s.worker.run(window, *(step("hover", element=number) for number in left[:40]), front=True)
-        came = [str(row["said"]) for row in rows_in(ran.record.get("completed"))]
-        others += [said for said in came if ", on " in said]
+        others += [said for said in ran.done if ", on " in said]
         if ran.failure is not None:
             failures.append(ran.failure)
-        left = left[len(came) + (ran.failure is not None):]
+        left = left[len(ran.done) + (ran.failure is not None):]
     s.fact(f"{name}: elements, and those that nobody tried", [len(numbers), len(left)])
     s.fact(f"{name}: something else is told to be there", others)
     s.fact(f"{name}: the pointer does not come to", failures)

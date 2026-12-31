@@ -82,6 +82,7 @@ module Make () = struct
   let sent : input list ref = ref []
   let is_a_mac = ref true and may_look = ref true and may_use = ref true
   let screen_is = ref Awake
+  let no_picture : string option ref = ref None  (* why macOS takes none *)
   let on_disk : installed list ref = ref []
   let links : (string * string) list ref = ref []  (* paths, and where they lead *)
   let nothing_at : string list ref = ref []
@@ -240,8 +241,10 @@ module Make () = struct
   let of_number number = List.find (fun (window : window) -> window.number = number) (windows ~on_screen_only:false)
 
   let picture number ({ left; top; wide; high } : frame) ~width ~height =
-    if not !may_look then Error "not allowed"
-    else
+    match !no_picture with
+    | Some why -> Error why
+    | None when not !may_look -> Error "not allowed"
+    | None ->
       let (_ : window) = of_number number in
       Ok (Printf.sprintf "picture %d of window %d, %gx%g from %g,%g as %dx%d%s" !drawing number wide high left top width
             height (String.make !weight ' '))

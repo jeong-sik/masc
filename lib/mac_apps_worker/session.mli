@@ -11,7 +11,7 @@ val turns : unit -> turns
 module Make (Mac : S) : sig
   type t
 
-  val during : Looks.shared -> Desk.Make(Mac).t -> turns -> front:bool -> (t -> 'a) -> 'a
+  val during : Looks.shared -> Desk.Make(Mac).t -> turns -> front:bool -> longest:float -> (t -> 'a) -> 'a
   (** Waits until no other run has the screen, if it works in front. When it is
       over, the app that was in front comes back, and so does the cursor. *)
 
@@ -51,8 +51,9 @@ module Make (Mac : S) : sig
   val has_started : t -> int -> unit
   (** The app with this pid, which the run opens. *)
 
-  val waited : t -> float
-  (** So many seconds for its turns. *)
+  val in_time : t -> (unit, string) result
+  (** An error when its [longest] seconds are over. Those that it waits for its turns
+      do not count. *)
 
   val let_go : Looks.shared -> turns -> unit
   (** The apps that no run has used for a while are in the back again, for all they

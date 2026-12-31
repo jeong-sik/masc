@@ -1,7 +1,12 @@
 open Mac_apps.Mac_port
 
 type picture = { png : string; window : window; region : View.area; width : int; height : int; step : int option }
-type t = Lines of string list | Picture of picture | Left_out of picture
+type t =
+  | Lines of string list
+  | Picture of picture
+  | Left_out of picture
+  | Same of picture
+  | Untaken of { window : window; screen : screen; why : string }
 
 let size { View.width; height; x = _; y = _ } = Printf.sprintf "%dx%d" width height
 

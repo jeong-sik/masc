@@ -32,6 +32,8 @@ let deepest_page = 20
 
 type answer = Takes_it | Has_none | Not_now
 
+let at_rest = "nothing of this window shows on the screen, so its page may draw nothing until some of it does"
+
 module Make (Mac : S) = struct
   module Windows_of = Windows.Make (Mac)
   module Tree_of = Tree.Make (Mac)
@@ -88,10 +90,7 @@ module Make (Mac : S) = struct
 
   let has_to_show pages pid = note pages pid To_show
 
-  let may_rest pages (window : window) =
-    if has_some pages window.pid && Windows_of.is_out_of_sight window then
-      Some "nothing of this window shows on the screen, so its page may draw nothing until some of it does"
-    else None
+  let may_rest pages (window : window) = has_some pages window.pid && Windows_of.is_out_of_sight window
 
   (* Those that are in no other page. *)
   let pages_in (window : window) =
@@ -121,7 +120,7 @@ module Make (Mac : S) = struct
     fun () -> wake at
 
   let catch_up pages (clock : Clock.t) (window : window) elements =
-    if Option.is_some (may_rest pages window) then begin
+    if may_rest pages window then begin
       List.iter (wake window) (Tree.middle window.frame :: List.map (place_of window) elements);
       clock.sleep longest_to_tell
     end

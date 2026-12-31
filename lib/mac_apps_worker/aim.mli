@@ -6,11 +6,14 @@ open Mac_apps.Mac_port
 
 type landing = { window : int; at : point;  (** In coordinates of that window. *) on : Tree.told option }
 
-type done_ = {
-  said : string;
-  doubt : string option;  (** What may not have become as it was meant. *)
-  landing : landing option;  (** Where the pointer was. *)
-}
+(** What a step has come to, where there is more to say than that it is done. *)
+type outcome =
+  | Landed of landing  (** Where the pointer was, or where the element is that was used without one. *)
+  | Goes_on_in of window
+  | Part_opened  (** A sheet or a popover, which its window shows. *)
+  | Rests_after of float  (** Nothing moves after so many seconds. *)
+
+type done_ = { said : string;  (** For the Keeper. *) doubt : Doubt.t option; outcome : outcome option }
 
 val moment : float
 (** What an app wants between two events, in seconds. *)
@@ -37,6 +40,7 @@ module Make (Mac : S) : sig
         (** The elements that the run has used. They can have another name since. *)
     missing : caret option ref;
         (** The caret that did not come with the last press on a field. *)
+    in_time : unit -> (unit, string) result;  (** An error says that nothing more begins in this run. *)
   }
 
   val app : t -> Mac.element
@@ -56,7 +60,7 @@ module Make (Mac : S) : sig
   val bring_to_front : t -> (unit, string) result
   val still_in_front : t -> (unit, string) result
 
-  val attend : t -> window -> string option
+  val attend : t -> window -> Doubt.t option
   (** The app takes what comes to this window as it does in front, and the window
       has its keyboard. What is to doubt when the app does not say so. *)
 
@@ -111,7 +115,7 @@ module Make (Mac : S) : sig
   val own_window : Mac.element -> otherwise:window -> window
   (** A sheet and a popover are windows of their own, and so is a palette. *)
 
-  val landing : t -> Mac.element Tree.item -> landing option
+  val landing : t -> Mac.element Tree.item -> outcome option
   (** Where an element is that was used without a pointer. *)
 
   val done_at : t -> spot -> string -> done_

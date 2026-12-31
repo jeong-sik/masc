@@ -60,10 +60,17 @@ module Make (Mac : S) = struct
     running : int list;  (* the apps that had a window when it began *)
     mutable before : before;
     mutable opened : (int * float) list;  (* the windows that have opened lately, and when that was seen *)
+    longest : float;
+    began : float;
   }
 
   let place run = run.place
-  let waited run = run.waited
+
+  (* The time that it waits for its turns is not its own. *)
+  let in_time run =
+    if run.shared.clock.now () -. run.began -. run.waited <= run.longest then Ok ()
+    else Error (Printf.sprintf "the run has taken %s, and nothing begins after that" (Words.seconds run.longest))
+
   let has_started run pid = run.started <- pid :: run.started
 
   (* -- Which windows are new. -- *)
@@ -217,13 +224,14 @@ module Make (Mac : S) = struct
     end;
     run.brought <- pid :: run.brought
 
-  let during (shared : Looks.shared) desk turns ~front work =
+  let during (shared : Looks.shared) desk turns ~front ~longest work =
     let all () =
       let before = as_it_is shared.clock in
       let run =
         { shared; desk; turns; front; touched = Hashtbl.create 8; missing = ref None; known = None; place = None;
           turn = None; waited = 0.; brought = []; started = [];
-          running = List.map (fun (window : window) -> window.pid) before.windows; before; opened = [] } in
+          running = List.map (fun (window : window) -> window.pid) before.windows; before; opened = [];
+          longest; began = shared.clock.now () } in
       Fun.protect ~finally:(fun () -> end_turn run) (fun () ->
           Fun.protect ~finally:(fun () -> if front then Ending.give_back shared.ending) (fun () -> work run)) in
     if front then Mutex.protect turns.screen all else all ()
@@ -235,7 +243,7 @@ module Make (Mac : S) = struct
     | Some { pid; number; _ } ->
       let { Looks.limits; clock; ending; active; pages } = run.shared in
       Ok { Aim_of.desk = run.desk; limits; clock; ending; active; pages; front = run.front; unchanged; pid;
-           window = number; touched = run.touched; missing = run.missing }
+           window = number; touched = run.touched; missing = run.missing; in_time = (fun () -> in_time run) }
 
   let window run = match run.place with
     | None -> Error "there is no window to look at: open an app first"

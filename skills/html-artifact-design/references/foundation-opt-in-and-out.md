@@ -37,11 +37,11 @@
 | `.masc-section` | 섹션 블록 (수직 간격 일관화) | `<h2>` + 본문/카드/표 |
 | `.masc-grid` | 반응형 카드 그리드 | `data-cols="2\|3\|4"` (좁은 화면 자동 축소) |
 | `.masc-split` | 2열 비교 레이아웃 (720px 이하 1열) | 전후 비교·대안 대조 |
-| `.masc-card` | 테두리와 바탕이 있는 상자 | 따로 떼어 볼 글, 누르는 곳. 항목을 늘어놓을 때는 `.masc-rows` |
+| `.masc-card` | 테두리 없이 바탕색만 있는 면 | 따로 떼어 볼 글, 누르는 곳. 항목을 늘어놓을 때는 `.masc-rows` |
 | `.masc-action` | `data-masc-surfaces`를 켠 문서의 버튼 색과 키보드 포커스 표시 | `<summary class="masc-action">` |
 | `.masc-kpi` | 위에 선을 둔 큰 숫자 | `.masc-kpi-label`, `.masc-kpi-value`, `.masc-kpi-delta[data-tone]` |
 | `.masc-badge` | 상태·분류 필 배지 | `data-tone="ok\|warn\|err\|info\|brass\|neutral"` |
-| `.masc-callout` | 결론·경고 박스. 톤은 옅은 바탕색과 테두리로 | `data-tone="ok\|warn\|err\|info\|brass"` |
+| `.masc-callout` | 결론·경고 박스. 톤은 옅은 바탕색으로 | `data-tone="ok\|warn\|err\|info\|brass"` |
 | `.masc-bar` / `.masc-bar-fill` | 순수 CSS 가로 비율·진행 막대 | `style="--fill: 82%"` + `data-tone="ok\|warn\|err\|info\|brass"` |
 | `.masc-timeline` / `.masc-step` | 세로 연결 점·레일 타임라인 | `data-tone="ok\|warn\|err\|info"` |
 | `.masc-rows` | 항목마다 큰 값과 설명이 있는 목록 (`<ul>`) | `<li>` 안에 이름(첫 요소), `<data value>` 값, 설명이나 그림 |
@@ -52,6 +52,7 @@
 | `.masc-paper` | 문서지. 인쇄하거나 서명하는 글 | `.masc-paper-head`, `.masc-sign`, `.masc-notes`. `documents-and-sheets.md` |
 | `.masc-sheet` | 머리글과 합계가 남는 표 | `.masc-num`, `.masc-fill`, `<td data-tone>`. `documents-and-sheets.md` |
 | `.masc-tabs` | 스크립트 없는 탭 | `<input type="radio">` + `<label for>` + `.masc-tab`, `data-side="bottom"` |
+| `.masc-story` | 한 화면에 한 가지씩 보여 주는 이야기 | `.masc-tiles`, `.masc-tile`, `.masc-big`, `.masc-lead`, `.masc-run`, `.masc-versus`. `stories.md` |
 | `.masc-course` | 강좌 | `.masc-path`, `.masc-aims`, `.masc-term`, `.masc-steps`, `.masc-side`, `.masc-quiz`. `lessons.md` |
 | `<div role="region">` | 넓은 표를 감싸는 가로 스크롤 칸. 안의 셀은 단어를 중간에서 자르지 않는다 | `<div role="region" tabindex="0" aria-label="…"><table>…</table></div>` |
 

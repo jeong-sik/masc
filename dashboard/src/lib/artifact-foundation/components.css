@@ -30,8 +30,8 @@
 }
 
 .masc-hero > h1 {
-  font-size: clamp(1.6rem, 3vw, 2.05rem);
-  letter-spacing: -0.02em;
+  font-size: clamp(1.9rem, 5vw, 3rem);
+  letter-spacing: -0.04em;
 }
 
 /* The label keeps the author's own case and spacing. */
@@ -42,7 +42,8 @@
 }
 
 .masc-subtitle {
-  font-size: 0.98rem;
+  font-size: clamp(1.05rem, 1.7vw, 1.2rem);
+  line-height: 1.6;
   color: var(--fg-2);
   margin: 0;
 }
@@ -80,10 +81,11 @@
 }
 
 .masc-card {
+  /* A surface, not an outline. What is drawn on it finds its colour in --bg-1. */
+  --bg-1: color-mix(in oklch, var(--fg-1) 6%, var(--bg-0));
   background: var(--bg-1);
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-lg);
-  padding: 16px 18px;
+  border-radius: var(--radius-xl);
+  padding: 20px 22px;
   min-width: 0;
   display: flow-root;
 }
@@ -174,21 +176,21 @@
 .masc-badge[data-tone="brass"] { background: var(--brass-soft); border-color: var(--brass-border); color: var(--brass-1); }
 .masc-badge[data-tone="neutral"] { background: var(--bg-2); border-color: var(--line-2); color: var(--fg-3); }
 
-/* A tinted box with an even border; the tone shows in the tint, not in a side stripe. */
+/* A tinted surface; the tone shows in the tint, not in an outline or a side stripe. */
 .masc-callout {
-  padding: 13px 16px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--line-1);
+  --bg-1: color-mix(in oklch, var(--fg-1) 6%, var(--bg-0));
+  padding: 16px 20px;
+  border-radius: var(--radius-xl);
   background: var(--bg-1);
   color: var(--fg-2);
   display: flow-root;
 }
 
-.masc-callout[data-tone="ok"] { border-color: var(--ok-border); background: var(--ok-soft); }
-.masc-callout[data-tone="warn"] { border-color: var(--warn-border); background: var(--warn-soft); }
-.masc-callout[data-tone="err"] { border-color: var(--err-border); background: var(--err-soft); }
-.masc-callout[data-tone="info"] { border-color: var(--info-border); background: var(--info-soft); }
-.masc-callout[data-tone="brass"] { border-color: var(--brass-border); background: var(--brass-soft); }
+.masc-callout[data-tone="ok"] { background: var(--ok-soft); }
+.masc-callout[data-tone="warn"] { background: var(--warn-soft); }
+.masc-callout[data-tone="err"] { background: var(--err-soft); }
+.masc-callout[data-tone="info"] { background: var(--info-soft); }
+.masc-callout[data-tone="brass"] { background: var(--brass-soft); }
 
 .masc-bar {
   width: 100%;
@@ -359,7 +361,7 @@ ol.masc-ranks > li::before { counter-increment: rank; content: counter(rank); mi
   color: var(--fg-1);
 }
 
-:is(.masc-card, .masc-callout) .masc-chart-wrap { --bg-1: inherit; }
+:is(.masc-card, .masc-callout, .masc-tile) .masc-chart-wrap { --bg-1: inherit; }
 @media print { .masc-chart-wrap { --bg-1: #ffffff; } }
 
 .masc-chart-svg {

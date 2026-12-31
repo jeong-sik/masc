@@ -420,6 +420,149 @@
   .masc-course :is(.masc-section, .masc-steps > li) { display: block; }
 }
 
+/* ── Story: one thing at a time, large ── */
+body:has(> .masc-story) { padding: 0; }
+
+.masc-story {
+  /* One colour from the subject. Write both: style="--accent: light-dark(#b93a08, #ff7a3d)". */
+  --accent: var(--brass-1);
+  /* The colours of a dark surface, made here because a surface cannot remake a colour from itself. */
+  --night: light-dark(var(--fg-1), var(--bg-2));
+  --night-ink: light-dark(var(--bg-0), var(--fg-1));
+  /* Mixed in oklab: oklch would turn a green to olive on its way to the paper colour. */
+  --night-accent: light-dark(color-mix(in oklab, var(--accent) 60%, var(--bg-0)), var(--accent));
+  --on-accent: var(--bg-0);
+  --tile: color-mix(in oklch, var(--fg-1) 6%, var(--bg-0));
+  font-size: 17px;
+  line-height: 1.5;
+}
+
+/* Every section runs from edge to edge and keeps its content to one column. */
+.masc-story > :is(section, header, footer) {
+  padding: clamp(64px, 11vw, 136px) max(24px, calc((100% - 1080px) / 2));
+}
+
+.masc-story > header { padding-block: clamp(48px, 9vw, 108px) clamp(48px, 8vw, 92px); }
+.masc-story > footer { padding-block: 32px 56px; color: var(--fg-3); font-size: 13px; }
+
+.masc-story > [data-tone="soft"] {
+  --tile: light-dark(var(--bg-1), var(--bg-3));
+  background: light-dark(var(--bg-2), var(--bg-1));
+}
+
+.masc-story h1 { margin: 0; font-size: clamp(3.1rem, 12vw, 8rem); font-weight: 700; line-height: 1; letter-spacing: -0.055em; }
+.masc-story h2 { margin: 0; font-size: clamp(2.3rem, 6.6vw, 4.2rem); font-weight: 700; line-height: 1.08; letter-spacing: -0.045em; }
+.masc-story :is(h1, h2) + * { margin-block-start: clamp(24px, 4vw, 52px); }
+/* Letters this tight need their spaces back. */
+.masc-story :is(h1, h2) { word-spacing: 0.07em; }
+.masc-quiet { color: var(--fg-3); }
+
+/* <p class="masc-lead"><b>What it is.</b> What to know about it.</p> */
+.masc-lead {
+  margin: 0;
+  max-width: 26em;
+  color: var(--fg-3);
+  font-size: clamp(1.25rem, 2.6vw, 1.75rem);
+  font-weight: 600;
+  line-height: 1.36;
+  letter-spacing: -0.022em;
+  text-wrap: pretty;
+}
+
+.masc-lead > b { color: var(--fg-1); font-weight: 600; }
+
+/* Surfaces of different sizes. Each holds one number or one picture, and one sentence. */
+.masc-tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 20px; }
+
+.masc-tile {
+  grid-column: span 2;
+  container-type: inline-size;
+  --bg-1: var(--tile);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 32px;
+  min-width: 0;
+  min-height: 380px;
+  padding: 30px;
+  border-radius: 28px;
+  background: var(--bg-1);
+  color: var(--fg-1);
+}
+
+.masc-tile[data-size="wide"] { grid-column: span 4; }
+.masc-tile[data-size="full"] { grid-column: 1 / -1; }
+.masc-tile > .masc-lead { font-size: 1.3rem; }
+/* Four characters fit a tile of any width. */
+.masc-big { font-size: min(42cqi, 8rem); font-weight: 700; line-height: 0.9; font-variant-numeric: tabular-nums; }
+.masc-big > small { margin-inline-start: 0.08em; font-size: 0.4em; }
+
+/* On a dark or a coloured surface the same parts take colours that read on it. */
+.masc-story [data-tone="dark"] {
+  --accent: var(--night-accent);
+  --bg-0: var(--night);
+  --bg-1: var(--night);
+  --tile: color-mix(in oklch, var(--night-ink) 10%, var(--night));
+  --fg-1: var(--night-ink);
+  --fg-2: color-mix(in oklch, var(--night-ink) 82%, var(--night));
+  --fg-3: color-mix(in oklch, var(--night-ink) 68%, var(--night));
+  --line-1: color-mix(in oklch, var(--night-ink) 24%, var(--night));
+  --line-2: color-mix(in oklch, var(--night-ink) 34%, var(--night));
+  background: var(--night);
+  color: var(--fg-1);
+}
+
+.masc-tile[data-tone="accent"] {
+  --bg-1: var(--accent);
+  --fg-1: var(--on-accent);
+  --fg-3: color-mix(in oklab, var(--on-accent) 95%, var(--accent));
+  color: var(--fg-1);
+}
+
+/* The same lists and tables, at the size of a story. */
+.masc-story .masc-rows { border-top: 0; }
+.masc-story .masc-lead + .masc-rows { margin-block-start: 28px; }
+.masc-story .masc-rows > li { gap: 14px 24px; padding: 28px 0; border-top: 1px solid var(--line-1); border-bottom: 0; }
+.masc-story .masc-rows > li > data { font-size: clamp(1.5rem, 3.4vw, 2.3rem); letter-spacing: 0; }
+.masc-story .masc-rows > li > .masc-lead { font-size: clamp(1.3rem, 2.9vw, 1.95rem); }
+
+/* A chart with one series takes the colour of the story. With more, the palette keeps them apart. */
+.masc-story [data-masc-chart]:not([data-masc-chart="pie"]) .masc-chart-wrap:not(:has(.masc-chart-legend)) { --brass-1: var(--accent); }
+
+/* What happened, in order: <p class="masc-run"><b>won</b> <span>lost</span></p>. A document keeps the words. */
+.masc-run { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
+.masc-run > * { width: 16px; height: 16px; overflow: hidden; border: 2px solid var(--line-2); border-radius: 50%; color: transparent; font-size: 1px; }
+.masc-run > b { border-color: var(--accent, var(--brass-1)); background: var(--accent, var(--brass-1)); }
+
+/* Two or three things side by side. The first column of values is the one the page is about. */
+.masc-versus { table-layout: fixed; font-size: inherit; }
+.masc-versus :is(th, td) { padding: 20px 12px 20px 0; border-bottom: 0; vertical-align: baseline; }
+.masc-versus thead :is(th, td) { color: var(--fg-1); font-size: clamp(1.25rem, 2.8vw, 1.9rem); letter-spacing: -0.03em; }
+.masc-versus tbody :is(th, td) { border-top: 1px solid var(--line-1); }
+.masc-versus tbody th { color: var(--fg-3); font-weight: 400; }
+.masc-versus tbody td { color: var(--fg-3); font-size: clamp(1.35rem, 4vw, 2.7rem); font-weight: 600; line-height: 1.1; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
+.masc-versus tbody td:nth-child(2) { color: var(--fg-1); }
+
+/* A ranking whose lengths are drawn: <li style="--fill:79%">. The bar has a line of its own. */
+.masc-ranks[data-look="bars"] > li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px 0.6em; padding: 18px 0; }
+.masc-ranks[data-look="bars"] > li::before { display: none; }
+.masc-ranks[data-look="bars"] > li > :is(b, data) { font-size: clamp(1.5rem, 4vw, 2.7rem); font-weight: 600; line-height: 1.2; letter-spacing: -0.04em; }
+.masc-ranks[data-look="bars"] > li > data { grid-column: 3; }
+.masc-ranks[data-look="bars"] > li::after { order: 3; grid-column: 1 / -1; width: var(--fill, 0%); min-width: 0; height: 8px; border: 0; border-radius: 9px; background: color-mix(in oklab, var(--fg-1) 34%, var(--bg-0)); }
+.masc-ranks[data-look="bars"] > li:first-child::after { background: var(--accent, var(--brass-1)); }
+
+/* Two thirds and one third fill a row, so the tiles keep that split until they stack. */
+@media (max-width: 860px) {
+  .masc-tile { min-height: 320px; padding: 26px 24px; }
+}
+
+@media (max-width: 680px) {
+  .masc-tiles { gap: 14px; }
+  .masc-tile:is(*, [data-size]) { grid-column: 1 / -1; min-height: 0; }
+  .masc-run { gap: 5px; }
+  .masc-run > * { width: 13px; height: 13px; }
+}
+
 @media (max-width: 640px) {
   .masc-paper { padding: 20px 16px; }
   .masc-steps > li { padding-inline-start: 40px; }
@@ -434,5 +577,8 @@
   .masc-tabs > input { display: none; }
   .masc-tabs > label { display: block; margin-block: 16px 6px; padding: 0; border: 0; background: none; }
   .masc-tab, .masc-quiz > [data-answer] { display: block; }
-  .masc-quiz, .masc-term, .masc-steps > li { break-inside: avoid; }
+  .masc-quiz, .masc-term, .masc-steps > li, .masc-tile { break-inside: avoid; }
+  .masc-story > :is(section, header, footer) { padding: 8mm 0; }
+  .masc-story > [data-tone] { padding-inline: 8mm; }
+  .masc-story > [data-tone], .masc-tile { print-color-adjust: exact; }
 }

@@ -111,8 +111,8 @@ let sent body =
 let memories body =
   Yojson.Safe.from_string (sent body)
   |> Json.member "memories"
-  |> Json.to_list
-  |> List.map (fun row -> Json.(member "n" row |> to_int, member "claim" row |> to_string))
+  |> Json.to_assoc
+  |> List.map (fun (n, claim) -> int_of_string n, Json.to_string claim)
 ;;
 
 let claims body = List.map snd (memories body)
@@ -220,6 +220,7 @@ let test_a_new_memory_leaves_the_start_of_the_request () =
   match List.map sent (F.request_bodies model) with
   | [ before; after ] ->
     let list = Yojson.Safe.(to_string (Json.member "memories" (from_string before))) in
+    (* All but the brace that closes the list. *)
     let start = {|{"memories":|} ^ String.sub list 0 (String.length list - 1) in
     check bool "the first request starts so" true (String.starts_with ~prefix:start before);
     check bool "and the second one too" true (String.starts_with ~prefix:start after)

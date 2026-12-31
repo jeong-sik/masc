@@ -63,12 +63,15 @@ let in_written_order facts =
     facts
 ;;
 
+(* Each memory goes under its number as a JSON string, so no memory can pass for
+   another number, and the list takes fewer tokens than a row of fields for
+   each. *)
 let message ~question memories =
-  let row i (fact : Fact.world_fact) =
-    `Assoc [ "n", `Int (i + 1); "claim", `String fact.claim ]
-  in
+  let numbered i (fact : Fact.world_fact) = string_of_int (i + 1), `String fact.claim in
   `Assoc
-    [ "memories", `List (List.mapi row (Array.to_list memories)); "question", `String question ]
+    [ "memories", `Assoc (List.mapi numbered (Array.to_list memories))
+    ; "question", `String question
+    ]
   |> Yojson.Safe.to_string
 ;;
 

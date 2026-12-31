@@ -4,7 +4,7 @@
 
 ### Changed
 
-- Tables, figures, charts, `<details>`, key numbers, name–value lists and timeline steps in HTML artifacts no longer stand in rounded boxes. Type size, space and thin lines separate them. Cards, callouts, code and quizzes keep their boxes. Pages already published change the same way unless they set their own styles.
+- Tables, figures, charts, `<details>`, key numbers, name–value lists and timeline steps in HTML artifacts no longer stand in rounded boxes. Type size, space and thin lines separate them. New words and questions in a lesson are set apart by lines too. Cards, callouts and code keep their boxes. Pages already published change the same way unless they set their own styles.
 
 ### Fixed
 

@@ -14,9 +14,9 @@
 | 가장 중요한 변화 하나 | 첫 화면. `<header>` 에 `<h1>`, `.masc-lead`, 폭을 다 쓰는 그림 하나 |
 | 서로 다른 사실 서너 개 | `.masc-tiles` 안에 `.masc-tile`. 크기와 색을 다르게 한다 |
 | 숫자 하나 | `.masc-big`. 단위는 `<small>`. 쉼표와 단위까지 세어 네 글자를 넘기면 넓은 면에 넣는다 |
-| 여러 대상을 한 문장씩 | `.masc-rows` 안에 `.masc-lead` 와 `<data>` |
+| 여러 대상을 한 문장씩 | `.masc-rows` 안에 `.masc-lead` 와 `<data>`. 보고서와 달리 이름과 설명이 한 문장이다 |
 | 차례로 일어난 일(이김과 짐, 성공과 실패) | `.masc-run`. 이룬 것은 `<b>`, 아닌 것은 `<span>` 에 짧은 말로 적는다 |
-| 둘이나 셋을 견준다 | `<table class="masc-versus">` |
+| 둘이나 셋을 견준다 | `<table class="masc-versus">`. 말하려는 쪽을 첫 값 열에 둔다. 그 열만 진하게 나온다 |
 | 순위와 크기 | `<ol class="masc-ranks" data-look="bars">`. `--fill` 은 1위를 100%로 한 비율 |
 
 ## 순서는 이야기가 정한다
@@ -44,7 +44,7 @@
 <p class="pair"><span>41</span> <b>187</b></p>
 ```
 
-**거리 줄.** `left` 는 전체 거리에서 차지하는 비율이다. 자리가 같은 것은 이름을 `<br>` 로 쌓는다.
+**거리 줄.** `left` 는 전체 거리에서 차지하는 비율이다. 자리가 같은 것은 이름을 `<br>` 로 쌓는다. 휴대폰에서 줄은 300픽셀쯤이고 이름은 한 글자에 19픽셀쯤이다. 옆 이름과 닿을 것 같으면 짧은 이름을 쓴다.
 
 ```html
 <style>.gap{position:relative;height:150px;margin:clamp(36px,6vw,72px) 28px 0;padding:0;list-style:none}.gap::before{content:"";position:absolute;inset:88px 0 auto;border-top:2px solid var(--line-1)}.gap li{position:absolute;top:0;width:0;height:100%;margin:0;display:flex;flex-direction:column;align-items:center}.gap b{position:absolute;bottom:80px;white-space:nowrap;font-size:19px;line-height:1.25;text-align:center}.gap i{position:absolute;top:78px;width:22px;height:22px;border-radius:50%;background:var(--fg-1)}.gap .lead i{background:var(--accent)}.gap span{position:absolute;top:114px;white-space:nowrap;color:var(--fg-3)}</style>

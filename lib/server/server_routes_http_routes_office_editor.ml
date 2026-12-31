@@ -93,6 +93,18 @@ let when_connected connection request reqd use =
   | Misconfigured detail -> refuse request reqd `Service_unavailable detail
 ;;
 
+(* Nobody sees the answer to a call of the editor itself, so the log keeps why it
+   was refused. *)
+let when_the_editor_is_connected ~base_path request reqd use =
+  let connection = connection ~base_path in
+  let refused detail = Log.Server.error "a call of the Excel editor was refused: %s" detail in
+  (match connection with
+   | Connected _ -> ()
+   | Not_set_up -> refused "no Excel editor is set up"
+   | Misconfigured detail -> refused detail);
+  when_connected connection request reqd use
+;;
+
 let state_path = "/api/v1/office-editor"
 let edits_prefix = state_path ^ "/edits/"
 
@@ -255,7 +267,7 @@ let with_ticket ~prefix request reqd use =
   | Some _, None -> refuse request reqd `Service_unavailable "workspace unavailable"
   | Some ticket, Some state ->
     let base_path = workspace state in
-    when_connected (connection ~base_path) request reqd (fun connected ->
+    when_the_editor_is_connected ~base_path request reqd (fun connected ->
       use connected ~base_path ~ticket)
 ;;
 
@@ -304,7 +316,7 @@ let serve_trial request reqd =
   | Some _, None -> refuse request reqd `Service_unavailable "workspace unavailable"
   | Some (name, file, sha256), Some state ->
     let base_path = workspace state in
-    when_connected (connection ~base_path) request reqd (fun { secret; masc; editor = _ } ->
+    when_the_editor_is_connected ~base_path request reqd (fun { secret; masc; editor = _ } ->
       match file with
       | Office_editor.Trial.Workbook -> hand_over_workbook ~base_path ~sha256 request reqd
       | Office_editor.Trial.Script ->

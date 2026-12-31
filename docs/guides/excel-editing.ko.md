@@ -95,7 +95,7 @@ masc를 8935가 아닌 포트로 켰다면 `assets/excel-editor/gate.conf`의 `h
 | 보이는 것 | 할 일 |
 | --- | --- |
 | 단추가 없다 | `office_editor_url`이 비어 있다. 볼 권한만 있는 계정에도 단추가 없다 |
-| 단추가 흐리다 | 마우스를 올리면 빠졌거나 틀린 설정의 이름이 나온다. `dashboard.office_editor_secret_file`로 시작하면 비밀값 파일을 읽지 못한 것이고, 뒤에 이유가 붙는다. `may be read by other users`면 `chmod 600`으로 본인만 읽게 한다. `has the dashboard's host name`이면 편집기 주소가 대시보드와 호스트 이름이 같은 것이다. 3단계처럼 `localhost`와 `127.0.0.1`로 나눈다 |
+| 단추가 흐리다 | 마우스를 올리면 빠졌거나 틀린 설정의 이름이 나온다. `dashboard.office_editor_secret_file`로 시작하면 비밀값 파일을 읽지 못한 것이고, 뒤에 이유가 붙는다. `may be read by other users`면 파일을 `chmod 600`으로 본인만 읽게 한다. `its folder`가 나오면 파일이 든 폴더도 본인 것이고 다른 사용자가 쓸 수 없어야 한다(`chmod go-w`). `has the dashboard's host name`이면 편집기 주소가 대시보드와 호스트 이름이 같은 것이다. 3단계처럼 `localhost`와 `127.0.0.1`로 나눈다 |
 | 「편집기가 응답하지 않습니다」 | 편집기가 켜져 있는지 본다. 방금 켰으면 `healthcheck`가 `true`가 될 때까지 기다린다 |
 | 「새로 고친 뒤 다시 열어 주세요」 | 대시보드를 연 뒤에 편집기 주소가 바뀌었다. 새로 고친다 |
 | 「무엇이 달라지는지 확인하지 못했습니다」 | 아래에 이유가 나온다. 변환 이미지가 없으면 `masc document-renderer-setup`을 실행한다 |

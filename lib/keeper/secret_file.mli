@@ -6,4 +6,5 @@ val read : base_path:string -> toml_key:string -> string -> (string, string) res
     The path is absolute, outside the config root and outside [.masc/secrets],
     whose files are projected into Docker Keepers. The file belongs to the
     server's user, in a folder only that user can write, and only its owner can
-    read it. An [Error] names [toml_key] and what is wrong, never the content. *)
+    read it. An [Error] names [toml_key] and what is wrong, neither the content
+    nor where the file is. *)

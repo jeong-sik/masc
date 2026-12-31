@@ -46,13 +46,14 @@ let connection_with ~base_path ?secret_file addresses =
 let editor_address = Setting.Editor, "http://office.localhost:8080"
 let masc_address = Setting.Masc_for_the_editor, "http://host.docker.internal:8935/"
 
+let what_is_wrong name = function
+  | Routes.Misconfigured detail -> detail
+  | (Routes.Not_set_up | Routes.Connected _) as other -> Alcotest.fail (name ^ ": " ^ described other)
+;;
+
 (* What is wrong starts with the key to put right. *)
 let blames name toml_key connection =
-  let detail =
-    match connection with
-    | Routes.Misconfigured detail -> detail
-    | (Routes.Not_set_up | Routes.Connected _) as other -> Alcotest.fail (name ^ ": " ^ described other)
-  in
+  let detail = what_is_wrong name connection in
   Alcotest.(check string) name toml_key (List.hd (String.split_on_char ' ' detail))
 ;;
 
@@ -92,13 +93,28 @@ let the_secret_is_a_file_only_its_owner_reads () =
       connection_with ~base_path ~secret_file [ editor_address; masc_address ]
     in
     let refused name secret_file =
-      blames name Setting.secret_file_toml_key (connection secret_file)
+      let connection = connection secret_file in
+      blames name Setting.secret_file_toml_key connection;
+      Alcotest.(check bool)
+        (name ^ ": members do not read where it is")
+        false
+        (Astring.String.is_infix ~affix:base_path (what_is_wrong name connection))
     in
     refused "no such file" (Filename.concat base_path "office-editor-secret");
     refused "a short secret" (secret_file_in base_path "short");
     refused "an empty file" (secret_file_in base_path "\n");
     refused "a file others read" (secret_file_in ~perm:0o644 base_path key);
     refused "a path from the working directory" "office-editor-secret";
+    let folder name perm =
+      let path = Filename.concat base_path name in
+      Unix.mkdir path 0o700;
+      Unix.chmod path perm;
+      path
+    in
+    refused "a file in a folder others write" (secret_file_in (folder "shared" 0o770) key);
+    let link = Filename.concat base_path "link" in
+    Unix.symlink (secret_file_in (folder "own" 0o700) key) link;
+    refused "a symbolic link" link;
     let projected =
       Filename.concat (Common.masc_dir_from_base_path ~base_path) Common.secrets_dirname
     in

@@ -210,6 +210,24 @@ test('a drawing looks alone as it does on its page, whatever the styles do to it
   assert.deepEqual([...found[0]!.matchAll(/ transform="([^"]+)"/g)].map(m => m[1]!).filter(turn => !turn.startsWith('matrix')).toSorted(), ['rotate(45 24 24)', 'translate(0 12)', 'translate(0 6)'])
 })
 
+test('what is drawn again has the colour of the place where it is drawn, however deep it lies, and nothing is drawn within itself', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), frame = frameOf('390'), found: string[] = [], bare = '<style>body { margin: 0; color: #2b1a10 } svg { display: block }</style>'
+  t.after(() => eyes.close())
+  // A loaf of its own colour among some that have it from a row, one that is seen and drawn again, and one that something is filled with.
+  const page = `${bare}<svg viewBox="0 0 60 60" width="120" height="120"><defs><path id="crust" fill="currentColor" d="M0 0H8V8H0z"/><g id="loaf"><use href="#crust"/><path fill="#faf3e6" d="M3 3H5V5H3z"/></g>
+      <g id="row"><use href="#loaf" color="#b06c34"/><use href="#loaf" x="12" color="#5c7a3d"/><use href="#loaf" x="24"/></g><symbol id="round" viewBox="0 0 8 8"><use href="#loaf"/></symbol>
+      <pattern id="shelf" color="#5c7a3d" width="12" height="12" patternUnits="userSpaceOnUse"><use href="#loaf"/></pattern></defs>
+    <use href="#row"/><use href="#row" y="12" color="#8a3b12"/><g id="seen"><use href="#loaf" y="24"/></g><use href="#seen" x="12" color="#b06c34"/><use href="#round" x="36" width="16" height="16" color="#8a3b12"/>
+    <path color="#8a3b12" fill="url(#shelf)" d="M0 36H60V60H0z"/></svg>`
+  const knot = '<svg viewBox="0 0 9 9" width="9" height="9"><symbol id="knot"><path d="M0 0h1"/><use href="#knot"/><use href="#knot" x="1"/></symbol><use href="#knot"/><g id="braid"><path d="M0 2h1"/><use href="#braid" x="1"/></g></svg>'
+  const walk = (box: LayoutBox): void => { if (box.drawing !== undefined) found.push(box.drawing); for (const kid of box.kids) if (!isWords(kid)) walk(kid) }
+  walk(await openHand(eyes, noFonts).layout(jobOf(`${page}${knot}`), frame))
+  const seen = await Promise.all([page, `${bare}${found[0]!}`].map(async html => { const one = await draw(eyes, `<!doctype html>${html}`); await one.wants(frame); return one.pixels({ x: 0, y: 0, width: 120, height: 120 }) })), { data, channels, width } = seen[0]!
+  assert.deepEqual(seen[1]!.data, data)
+  assert.deepEqual([[2, 2], [26, 2], [50, 2], [2, 26], [50, 26], [2, 50], [26, 50], [74, 2], [2, 74]].map(([x, y]) => `#${Buffer.from(data.subarray((y! * width + x!) * channels, (y! * width + x!) * channels + 3)).toString('hex')}`), ['#b06c34', '#5c7a3d', '#2b1a10', '#b06c34', '#8a3b12', '#2b1a10', '#b06c34', '#8a3b12', '#5c7a3d'])
+  assert.equal(found[1]!.match(/<path/g)!.length, 2)
+})
+
 test('a drawing with what not every phone draws is a picture of what the browser shows, also where a style sheet asks for that', { ...drawing, timeout: 60_000 }, async t => {
   const eyes = await startBrowser(browser!), frame = frameOf('390'), pictures: Pixels[] = []
   t.after(() => eyes.close())

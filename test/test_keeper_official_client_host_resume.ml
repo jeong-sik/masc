@@ -246,6 +246,8 @@ let test_shared_memory_across_direct_and_autonomous_turns () =
   in
   let partition = direct current offered in
   let request = world_state_turn partition in
+  check bool "a turn with the ledger and the wiki still names every section apart" true
+    (Option.is_some (Keeper_context_assembly.dynamic_context_sections (snd request)));
   let host, outside = Keeper_context_assembly.split_outside_context (snd request) in
   check bool "only the host observation carries the ledger identity" true
     (contains (Option.get host) original && not (contains (Option.get outside) original));
@@ -270,6 +272,10 @@ let test_shared_memory_across_direct_and_autonomous_turns () =
   let held = same ~held (world_state_turn later)
       ~present:[wiki_reader; "second-output"; "CURRENT-CONVERSATION"]
       ~absent:["first-output"; "PRIVATE-CONVERSATION"] in
+  let third = resume ~held (world_state_turn (direct ~output:"third-output" current offered)) in
+  check bool "a new Lane notice goes out without the wiki the session holds" true
+    (contains third.prompt "third-output" && not (contains third.prompt "private-heading")
+     && List.mem (Layers.Layer Wiki) third.unchanged_sections);
   let changed = resume ~held (world_state_turn (direct current deferred)) in
   check bool "the same ledger reached through a loader needs new instructions" true
     (contains changed.prompt original

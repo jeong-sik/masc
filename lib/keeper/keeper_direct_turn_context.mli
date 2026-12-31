@@ -43,8 +43,10 @@ val project_partition :
     Goal's latest review, measurement and held-Task link to
     [Goal_observations], and the Goals in [Verifying] to
     [Goals_awaiting_proof]. After [Direct_task], the shared memory notice
-    occupies [Workspace_memory] just as on autonomous turns. Its leading
-    separator belongs to [World_frame]. [Direct_turn] still groups the wiki
-    route, Lane references and approval authority, even when empty. Remaining
+    occupies [Workspace_memory] and the wiki paragraph [Wiki], just as on
+    autonomous turns. The one separator before them belongs to [World_frame],
+    which a turn carries at most once.
+    [Direct_turn] groups the Lane references and approval authority, and is
+    present even when empty. Remaining
     pieces are [Direct_conversation], [Direct_host_notes] and
     [Direct_turn_instructions]. *)

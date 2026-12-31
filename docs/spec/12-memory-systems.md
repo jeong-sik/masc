@@ -57,7 +57,8 @@ Both direct and autonomous turns place the shared memory discovery notice
 in `Workspace_memory`. The direct renderer puts the leading separator in
 `World_frame` so the session can match the exact same notice in either
 direction. The notice contains only host observations and the reader route.
-The wiki route, Lane references and approval observation stay in `Direct_turn`.
+The wiki paragraph is a `Wiki` layer on both turns in the same way.
+Lane references and the approval observation stay in `Direct_turn`.
 The recent conversation has its own outside-text span.
 
 An official client can reuse an acknowledged copy of that layer until

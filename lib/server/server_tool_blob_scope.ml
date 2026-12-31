@@ -57,6 +57,20 @@ let keeper_directory ~root ~path =
   else None
 ;;
 
+(* The Discord inbox keeps its database beside the transcripts. Its rows are
+   the only owner of what an admitted message names until the transcript has
+   that message, so its owner reads them for the scan. *)
+let chat_file ~root ~path =
+  let is name = String.equal path (Filename.concat root name) in
+  if is Keeper_discord_passive_inbox.database_name
+  then M.Database Keeper_discord_passive_inbox.decode_live_blob_references_json
+  else if is Keeper_discord_passive_inbox.journal_name
+  then
+    M.Database_journal
+      { database = Filename.concat root Keeper_discord_passive_inbox.database_name }
+  else M.Record
+;;
+
 let request_records name =
   M.Store { name; classification = M.In_scope M.Request_records }
 let payload_tree name = M.Store { name; classification = M.In_scope M.Payload_tree }
@@ -154,7 +168,12 @@ let classify entry =
       ; classification = M.In_scope (M.Classified_tree
           { classify_file = keeper_file; exclude_directory = keeper_directory })
       }
-  | Keeper_chat -> tree name
+  | Keeper_chat ->
+    M.Store
+      { name
+      ; classification = M.In_scope (M.Classified_tree
+          { classify_file = chat_file; exclude_directory = (fun ~root:_ ~path:_ -> None) })
+      }
   (* The provenance index of each transcript: delivery keys, row ids and
      digests derived from the transcript, never a blob reference. *)
   | Keeper_chat_index -> no_reference name

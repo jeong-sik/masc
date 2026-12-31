@@ -141,8 +141,8 @@ let malformed_reference_warning_to_string = function
       detail
 ;;
 
-(* A digest named without a usable media type, by an old [_blob] or by a file
-   no store wrote. *)
+(* A digest named without a usable media type: by an old [_blob], by text that
+   is no whole marker, or by a file no store wrote. *)
 type untyped_blob =
   { sha256 : Agent_core_sha256.t
   ; path : string
@@ -152,6 +152,7 @@ type untyped_blob =
 type resilient_callbacks =
   { warn : malformed_reference_warning -> unit
   ; record_untyped_blob : untyped_blob -> unit
+  ; stored_digests_in_text : string -> Digest_set.t
   }
 
 type structured_mode =
@@ -203,7 +204,7 @@ let count_blob_keys fields =
 ;;
 
 let pin_malformed_blob_assoc ~callbacks ~path ~line ~detail references fields =
-  let { warn; record_untyped_blob } = callbacks in
+  let { warn; record_untyped_blob; stored_digests_in_text = _ } = callbacks in
   let blob_entries, siblings =
     List.partition (fun (key, _) -> String.equal key "_blob") fields
   in
@@ -251,6 +252,25 @@ let pin_malformed_blob_assoc ~callbacks ~path ~line ~detail references fields =
         blob_entries
     in
     references, List.rev extra_fields @ siblings
+;;
+
+(* Text that starts like a marker and is none: someone wrote the form out as an
+   example, or shortened an address. A blob has no name but its digest, so this
+   text names the stored blobs whose digests it holds, and no other blob. *)
+let pin_digests_of_marker_text ~callbacks ~path ~line ~detail references text =
+  Digest_set.fold
+    (fun sha256 references ->
+       match defensive_artifact_ref_of_blob_fields [] sha256 with
+       | Some (pinned, _mime_is_unknown) ->
+         callbacks.warn
+           (Pinned_legacy_blob_ref { path; line; detail; pinned_sha256 = Some sha256 });
+         callbacks.record_untyped_blob { sha256; path; line };
+         Live_reference_set.add (Artifact pinned) references
+       | None ->
+         callbacks.warn (Unpinnable_malformed_blob_ref { path; line; detail });
+         references)
+    (callbacks.stored_digests_in_text text)
+    references
 ;;
 
 let add_references
@@ -333,13 +353,11 @@ let add_references
                     { path; line; detail; pinned_sha256 = Some reference.sha256 });
                Ok (Live_reference_set.add (Artifact reference) references))))
   | Tool_output.Invalid_marker { detail } ->
-    Error
-      (Malformed_artifact_reference
-         { path
-         ; line
-         ; offset = 0
-         ; detail
-         })
+    (match mode with
+     | Strict_structured ->
+       Error (Malformed_artifact_reference { path; line; offset = 0; detail })
+     | Resilient_structured callbacks ->
+       Ok (pin_digests_of_marker_text ~callbacks ~path ~line ~detail references text))
   (* However its preview is escaped: rows written before previews kept their
      UTF-8 (#60643) hold the same reference in other bytes. *)
   | Tool_output.Decoded reference ->
@@ -1087,6 +1105,8 @@ type exclusion =
   | Writes_no_reference
   | Repairable_pointer
 
+type file_decoder = string -> (Yojson.Safe.t option, string) result
+
 type tree_file =
   | Record
   | Private_config
@@ -1102,6 +1122,8 @@ type tree_file =
           f:('a -> seq:int -> Yojson.Safe.t -> 'a) ->
           ('a, string) result
       }
+  | Database of file_decoder
+  | Database_journal of { database : string }
 
 type tree_policy =
   { classify_file : root:string -> path:string -> tree_file
@@ -1123,8 +1145,6 @@ type classification =
   | In_scope of source
   | Excluded of exclusion
 
-type keeper_file_decoder = string -> (Yojson.Safe.t option, string) result
-
 type entry =
   | Store of
       { name : string
@@ -1136,7 +1156,7 @@ type entry =
       }
   | Decoded_keeper_files of
       { suffix : string
-      ; decode : keeper_file_decoder
+      ; decode : file_decoder
       }
   | Names of
       { matches : string -> bool
@@ -1605,6 +1625,23 @@ let scan_live_references ~mode ~on_foreign_file ~base_path ~scope =
             Error
               (Durable_source_parse_failed
                  { path; line = 1; detail = "invalid receipt signature" })
+        | Database decode ->
+          (match decode path with
+           | Ok None -> Ok Live_reference_set.empty
+           | Ok (Some json) ->
+             references_in_json ~mode ~context ~path ~line:1 Live_reference_set.empty json
+           | Error reason -> Error (Durable_source_read_failed { path; reason }))
+        | Database_journal { database } ->
+          let without_database () =
+            Error
+              (Durable_source_read_failed
+                 { path; reason = "a database journal exists without its database" })
+          in
+          (match (Unix.lstat database).Unix.st_kind with
+           | Unix.S_REG -> Ok Live_reference_set.empty
+           | Unix.S_DIR | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
+             without_database ()
+           | exception Unix.Unix_error (Unix.ENOENT, _, _) -> without_database ())
       in
       let open Result.Syntax in
       let* scanned =
@@ -1786,6 +1823,7 @@ let collect_live_references ~mode_of ~base_path ~scope =
   let callbacks =
     { warn = (fun warning -> warnings := warning :: !warnings)
     ; record_untyped_blob = (fun entry -> untyped_blobs := entry :: !untyped_blobs)
+    ; stored_digests_in_text = stored_digests_in ~store
     }
   in
   let* direct_live =

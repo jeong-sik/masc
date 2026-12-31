@@ -357,6 +357,117 @@ let test_finished_mcp_request_keeps_only_what_it_names () =
       Alcotest.(check (list bool)) "the unnamed one" [ true; false ]
         (List.map (on_disk store) [ named; stale ]))
 
+(* People and models write addresses out by hand. 2026-12-31: chat lines with a
+   shortened address, and evidence that quotes the form as an example. Each
+   starts like a marker and is none. *)
+let test_text_that_is_no_whole_marker_keeps_the_digests_it_holds () =
+  with_temp_dir (fun base_path ->
+      let store = B.create ~base_path in
+      let output = put store "output of a manifest a chat line names" in
+      let manifest = put_manifest store ~naming:output in
+      let stale = put store "output no record names" in
+      List.iter
+        (fun reference -> set_mtime store reference (long_ago ()))
+        [ output; manifest; stale ];
+      let write relative contents =
+        let path = Filename.concat (Common.masc_dir_from_base_path ~base_path) relative in
+        Fs_compat.mkdir_p (Filename.dirname path);
+        Fs_compat.save_file path contents
+      in
+      let shortened = Printf.sprintf "%s%s] has the numbers" O.marker_prefix (hex manifest) in
+      write "keeper_chat/keeper-a.jsonl"
+        (Yojson.Safe.to_string (`Assoc [ "content", `String shortened ]) ^ "\n");
+      write "lane-addons/evidence/packet.json"
+        ("How to name a stored result:\n" ^ O.marker_prefix
+         ^ "<64 hex digits> bytes=48213 mime=application/pdf preview=\"\"]\n");
+      let report, deletion = sweep_ok ~base_path in
+      Alcotest.(check int) "one result is deleted" 1 deletion.deleted;
+      Alcotest.(check (list bool)) "the manifest and its output stay" [ true; true; false ]
+        (List.map (on_disk store) [ manifest; output; stale ]);
+      Alcotest.(check (list string)) "the kept digest is reported" [ hex manifest ]
+        (List.filter_map
+           (function
+             | Tool_blob_maintenance.Pinned_legacy_blob_ref { pinned_sha256; _ } ->
+               Option.map Agent_core_sha256.to_hex pinned_sha256
+             | Tool_blob_maintenance.Unpinnable_malformed_blob_ref { detail; _ } ->
+               Alcotest.failf "blocked by %s" detail)
+           report.malformed_warnings))
+
+module Inbox = Masc.Keeper_discord_passive_inbox
+
+let inbox_keeper = "keeper-a"
+
+(* Admitted through the inbox itself, so the row is the one its owner writes. *)
+let admit_to_inbox ~base_path content =
+  let guild_id = Some "100" in
+  let channel_id = "300000000000000001" in
+  match
+    Inbox.retain_reaction ~base_path ~keeper_name:inbox_keeper
+      ~current_owner:(fun () -> true)
+      ~conversation_id:(Masc.Keeper_discord_conversation.id ~guild_id ~channel_id)
+      ~message_id:"101"
+      ~surface:
+        (Masc.Surface_ref.Discord
+           { guild_id; channel_id; channel_name = None; parent_channel_id = None
+           ; thread_id = None })
+      ~user_id:"900000000000000007" ~display_name:None ~emoji:"👍" ~content
+  with
+  | Ok Inbox.Retained -> ()
+  | Ok Inbox.Already_pending -> Alcotest.fail "a new message was already pending"
+  | Error detail -> Alcotest.failf "the inbox refused a message: %s" detail
+
+(* 2026-12-31: the scan read the whole chat folder as JSON lines. The Discord
+   inbox is a SQLite file in it, so no result was deleted while it existed. *)
+let test_waiting_discord_message_keeps_what_it_names () =
+  with_temp_dir (fun base_path ->
+      Unix.chmod base_path 0o700;
+      let store = B.create ~base_path in
+      let named = put store "output a waiting Discord message names" in
+      let stale = put store "output no record names" in
+      List.iter (fun reference -> set_mtime store reference (long_ago ())) [ named; stale ];
+      admit_to_inbox ~base_path (O.encode_for_agent_core (O.Stored named));
+      let _report, deletion = sweep_ok ~base_path in
+      Alcotest.(check int) "one result is deleted" 1 deletion.deleted;
+      Alcotest.(check (list bool)) "the unnamed one" [ true; false ]
+        (List.map (on_disk store) [ named; stale ]);
+      (match
+         Inbox.purge ~base_path ~keeper_name:inbox_keeper
+           ~remove_transcript:(fun () -> Ok ())
+       with
+       | Ok () -> ()
+       | Error detail -> Alcotest.failf "purge failed: %s" detail);
+      let _report, deletion = sweep_ok ~base_path in
+      Alcotest.(check int) "it goes once the message is gone" 1 deletion.deleted;
+      Alcotest.(check bool) "and is off the disk" false (on_disk store named))
+
+(* What the scan cannot read may name a result, so it ends without a list of
+   unused ones. *)
+let test_unreadable_discord_inbox_stops_the_deletion () =
+  with_temp_dir (fun base_path ->
+      Unix.chmod base_path 0o700;
+      let store = B.create ~base_path in
+      let stale = put store "output older than an unreadable inbox" in
+      set_mtime store stale (long_ago ());
+      let database = Inbox.For_testing.path ~base_path in
+      let journal = Filename.concat (Filename.dirname database) Inbox.journal_name in
+      let refused label =
+        (match scan ~base_path with
+         | Error (S.Scan_failed _) -> ()
+         | Error error -> Alcotest.failf "%s: %s" label (S.error_to_string error)
+         | Ok _ -> Alcotest.failf "%s: the scan finished" label);
+        Alcotest.(check bool) (label ^ ": the result stays") true (on_disk store stale)
+      in
+      Fs_compat.mkdir_p (Filename.dirname database);
+      Fs_compat.save_file database "these bytes are no SQLite database";
+      refused "a damaged inbox";
+      Sys.remove database;
+      Fs_compat.save_file journal "";
+      refused "a journal without its database";
+      admit_to_inbox ~base_path "a message that names no result";
+      Fs_compat.save_file journal "";
+      let _report, deletion = sweep_ok ~base_path in
+      Alcotest.(check int) "deleted once the inbox can be read" 1 deletion.deleted)
+
 (* A private JSONL store keeps a sibling lock that holds one ready marker
    byte. The gate journals are such stores, inside a store the scan reads. *)
 let test_private_jsonl_lock_does_not_end_the_scan () =
@@ -1365,6 +1476,12 @@ let () =
             test_duplicate_sha256_keys_in_malformed_blob_pin_all_or_fail_closed
         ; Alcotest.test_case "a finished MCP request keeps only what it names" `Quick
             test_finished_mcp_request_keeps_only_what_it_names
+        ; Alcotest.test_case "text that is no whole marker keeps the digests it holds" `Quick
+            test_text_that_is_no_whole_marker_keeps_the_digests_it_holds
+        ; Alcotest.test_case "a waiting Discord message keeps what it names" `Quick
+            test_waiting_discord_message_keeps_what_it_names
+        ; Alcotest.test_case "an unreadable Discord inbox stops the deletion" `Quick
+            test_unreadable_discord_inbox_stops_the_deletion
         ; Alcotest.test_case "private JSONL lock does not end the scan" `Quick
             test_private_jsonl_lock_does_not_end_the_scan
         ; Alcotest.test_case "finder file below a store does not end the scan" `Quick

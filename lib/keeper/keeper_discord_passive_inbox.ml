@@ -109,8 +109,11 @@ let item_of_payload payload =
   | Some emoji -> Reaction { user_id = payload.author_id; emoji }
 ;;
 
+let database_name = "discord_passive_inbox.sqlite3"
+let journal_name = database_name ^ Common.sqlite_journal_suffix
+
 let path ~base_path =
-  Filename.concat (Keeper_chat_store.chat_dir base_path) "discord_passive_inbox.sqlite3"
+  Filename.concat (Keeper_chat_store.chat_dir base_path) database_name
 ;;
 
 let error ~operation ~detail = operation ^ ": " ^ detail
@@ -131,7 +134,7 @@ let file_exists ?(lookup = false) path =
   | exception Unix.Unix_error (code, _, _) -> Error (Unix.error_message code)
 ;;
 
-type access = Read | Admit | Settle
+type access = Read | Admit of { ownership_root : string } | Settle
 
 let initialize db =
   Sql.exec ~error db ~operation:"initialize passive inbox"
@@ -157,18 +160,17 @@ let schema_version db =
   | Some _ | None -> Error "unsupported passive inbox schema version"
 ;;
 
-let with_db ?(lookup = false) ~base_path ~access ~missing f =
+let with_db_at ?(lookup = false) ~path ~access ~missing f =
   Eio_guard.run_in_systhread ~label:__FUNCTION__ (fun () ->
-    let path = path ~base_path in
-    let writable = access <> Read in
+    let writable = match access with Read -> false | Admit _ | Settle -> true in
     let* present = file_exists ~lookup path in
     let before_open () =
       match access with
       | Read | Settle -> file_exists path |> Result.map (fun _ -> ())
-      | Admit ->
+      | Admit { ownership_root } ->
         (match
            Keeper_fs_durable_directory.ensure ~before_prepare:(fun () -> ())
-             ~before_directory_fsync:(fun _ -> ()) ~ownership_root:base_path
+             ~before_directory_fsync:(fun _ -> ()) ~ownership_root
              (Filename.dirname path)
          with
          | Error (Directory_chain_failed _) -> Error "cannot prepare passive inbox directory"
@@ -177,13 +179,13 @@ let with_db ?(lookup = false) ~base_path ~access ~missing f =
     in
     let open_writer path =
       match access with
-      | Admit -> Sqlite3.db_open path
+      | Admit _ -> Sqlite3.db_open path
       | Read | Settle -> Sqlite3.db_open ~mode:`NO_CREATE path
     in
     match access, present with
     | Read, false -> Ok missing
     | Settle, false -> Error "passive inbox disappeared before settlement"
-    | (Read | Settle), true | Admit, _ ->
+    | (Read | Settle), true | Admit _, _ ->
       try
         Sql.with_database ~open_writer ~label:__FUNCTION__ ~before_open ~error ~on_cleanup
           ~close:Sqlite3.db_close ~journal ~create:writable ~path
@@ -205,7 +207,7 @@ let with_db ?(lookup = false) ~base_path ~access ~missing f =
             | Read, 0L -> Ok missing
             | Settle, 0L -> Error "passive inbox schema disappeared before settlement"
             | Read, _ -> f db
-            | (Admit | Settle), _ ->
+            | (Admit _ | Settle), _ ->
               let* () = if version = 0L then initialize db else Ok () in
               let* value = f db in
               (* Keep SQLite's locking discipline on the data inode. EXTRA
@@ -216,6 +218,10 @@ let with_db ?(lookup = false) ~base_path ~access ~missing f =
       | Sys_error detail -> Error detail
       | Unix.Unix_error (code, _, _) -> Error (Unix.error_message code)
       | Sqlite3.Error detail | Sqlite3.SqliteError detail -> Error detail)
+;;
+
+let with_db ?lookup ~base_path ~access ~missing f =
+  with_db_at ?lookup ~path:(path ~base_path) ~access ~missing f
 ;;
 
 let text value = Sqlite3.Data.TEXT value
@@ -388,7 +394,7 @@ let store_receipt db ~keeper_name ~conversation_id ~message_id ~identity encoded
 ;;
 
 let store ~base_path ~keeper_name ~conversation_id ~message_id ~identity encoded =
-  with_db ~base_path ~access:Admit ~missing:Already_pending (fun db ->
+  with_db ~base_path ~access:(Admit { ownership_root = base_path }) ~missing:Already_pending (fun db ->
     store_receipt db ~keeper_name ~conversation_id ~message_id ~identity encoded)
 ;;
 
@@ -396,6 +402,25 @@ let text_column stmt index =
   match Sqlite3.column stmt index with
   | Sqlite3.Data.TEXT value -> Some value
   | NONE | NULL | INT _ | FLOAT _ | BLOB _ -> None
+;;
+
+(* Every row, whichever of the two payload codecs wrote it. A receipt that
+   predates owner attribution stays here until purge and still names what it
+   names, so no codec decides which rows are read. *)
+let decode_live_blob_references_json path =
+  with_db_at ~path ~access:Read ~missing:None (fun db ->
+    let+ payloads =
+      rows db ~operation:"read pending payloads for blob references"
+        "SELECT payload FROM pending ORDER BY sequence;" [] (fun stmt ->
+          let* raw =
+            Option.to_result ~none:"a pending row has no payload text" (text_column stmt 0)
+          in
+          match Yojson.Safe.from_string raw with
+          | json -> Ok json
+          | exception Yojson.Json_error detail ->
+            Error ("a pending payload is not JSON: " ^ detail))
+    in
+    Some (`List payloads))
 ;;
 
 module Deferred = struct
@@ -826,7 +851,7 @@ let retry_unstored ~base_path ~keeper_name ~scope =
   | [] -> Ok ()
   | _ :: _ ->
     let* () =
-      with_db ~base_path ~access:Admit ~missing:() (fun db ->
+      with_db ~base_path ~access:(Admit { ownership_root = base_path }) ~missing:() (fun db ->
         with_write_transaction db (fun () ->
           let rec write = function
             | [] -> Ok ()

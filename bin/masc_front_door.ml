@@ -1,5 +1,6 @@
 type t =
   | Serve
+  | Serve_without_tui
   | Open_tui of { binary : string; argv : string list }
 
 let tui_binary_name = "masc-tui"
@@ -42,5 +43,5 @@ let decide
   then Serve
   else
     match discover_tui ~executable_name ~path_env ~is_executable with
-    | None -> Serve
+    | None -> Serve_without_tui
     | Some binary -> Open_tui { binary; argv = tui_argv ~binary ~port ~base_path }

@@ -12,6 +12,9 @@
 
 type t =
   | Serve  (** run the MCP server in this process *)
+  | Serve_without_tui
+      (** a person at a terminal, and no TUI to open: the caller runs the server
+          only in a workspace that person chose *)
   | Open_tui of { binary : string; argv : string list }
       (** hand the process over to [binary] with exactly [argv] *)
 
@@ -32,8 +35,9 @@ val decide :
   t
 (** [Serve] unless every condition holds: [interactive], [host] equal to
     [default_host] (a bound address other than the default is a deployment
-    asking for a server, and the TUI carries no [--host] to hand it), no
+    asking for a server, and the TUI carries no [--host] to hand it), and no
     [deployment_flags_present] (build provenance and the store-quarantine
-    override are passed by the deploy path and nothing else), and a TUI found.
-    Any single failure keeps the server, so the bare invocation service
-    managers already rely on cannot change under them. *)
+    override are passed by the deploy path and nothing else). Any single
+    failure keeps the server, so the bare invocation service managers already
+    rely on cannot change under them. When they all hold, [Open_tui] with the
+    TUI found, or [Serve_without_tui]. *)

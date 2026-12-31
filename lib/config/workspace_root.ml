@@ -143,6 +143,29 @@ let observe ~flag () =
 
 let resolve_current ~flag = resolve (observe ~flag ())
 
+type choice =
+  | Named_by_operator
+  | Current_directory_only
+
+(* The recorded default is still the operator's choice when the command also
+   runs inside it, and then the current directory is what found it. *)
+let choice_of workspace =
+  match workspace.source with
+  | Flag | Recorded _ -> Named_by_operator
+  | Current_directory ->
+    (match resolve { (observe ~flag:None ()) with cwd = None } with
+     | Ok recorded when String.equal recorded.root workspace.root -> Named_by_operator
+     | Ok _ | Error _ -> Current_directory_only)
+
+let unchosen_message { root; _ } =
+  let root = Filename.quote root in
+  Printf.sprintf
+    "Only the current directory led to the workspace %s. This command uses the accounts \
+     of a workspace you select with --base-path or record as the default workspace. Run \
+     it again with --base-path %s, or record the workspace with `masc init --base-path \
+     %s --record-default`."
+    root root root
+
 (* Only an entry point adopts through here, so this is how the workspace the
    process started in was found. A later [Adopted_workspace.adopt] of the
    canonical spelling of the same root keeps it. *)

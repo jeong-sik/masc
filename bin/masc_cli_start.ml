@@ -202,6 +202,24 @@ let run_front_door host requested_port base_path options =
       (Workspace_connection.resolve ~base_path:None ~cli:requested_port
          ~environment:(Env_config_core.raw_value_opt Env_config_core.http_port_env_key))
   in
+  let serve () =
+    let* port = port_error (Masc_cli_workspace.resolve_connection_port base_path requested_port) in
+    let* host =
+      Server_bootstrap_http.resolve_host ~flag:host
+        ~base_path:(Masc_cli_workspace.selected_base_path base_path)
+    in
+    run host (Workspace_connection.to_int port) base_path options
+  in
+  let unchosen_workspace () =
+    match Workspace_root.resolve_current ~flag:base_path with
+    | Ok workspace ->
+      (match Workspace_root.choice_of workspace with
+       | Workspace_root.Named_by_operator -> None
+       | Workspace_root.Current_directory_only -> Some workspace)
+    | Error
+        ( Workspace_root.Not_created _ | Workspace_root.No_workspace _
+        | Workspace_root.Unanchored _ ) -> None
+  in
   match
     Masc_front_door.decide
       ~interactive:(Masc_cli_workspace.stdio_is_a_terminal ())
@@ -216,23 +234,16 @@ let run_front_door host requested_port base_path options =
   with
   | Masc_front_door.Open_tui _ ->
     let opening =
-      match Workspace_root.resolve_current ~flag:base_path with
-      | Ok workspace ->
-        (match Masc_cli_workspace.choice_of workspace with
-         | Masc_cli_workspace.Named_by_operator -> Masc_cli_onboarding.Resume
-         | Masc_cli_workspace.Current_directory_only -> Masc_cli_onboarding.Resume_once_confirmed)
-      | Error
-          ( Workspace_root.Not_created _ | Workspace_root.No_workspace _
-          | Workspace_root.Unanchored _ ) -> Masc_cli_onboarding.Resume
+      match unchosen_workspace () with
+      | None -> Masc_cli_onboarding.Resume
+      | Some _ -> Masc_cli_onboarding.Resume_once_confirmed
     in
     Masc_cli_onboarding.run ~base_path ~port:requested_port (Journey opening)
-  | Masc_front_door.Serve ->
-    let* port = port_error (Masc_cli_workspace.resolve_connection_port base_path requested_port) in
-    let* host =
-      Server_bootstrap_http.resolve_host ~flag:host
-        ~base_path:(Masc_cli_workspace.selected_base_path base_path)
-    in
-    run host (Workspace_connection.to_int port) base_path options
+  | Masc_front_door.Serve_without_tui ->
+    (match unchosen_workspace () with
+     | None -> serve ()
+     | Some workspace -> prerr_endline (Workspace_root.unchosen_message workspace); 1)
+  | Masc_front_door.Serve -> serve ()
 
 let front_door =
   Term.(const run_front_door $ Masc_cli_workspace.host_argument $ Masc_cli_workspace.port_argument

@@ -16,32 +16,13 @@ let requested_base_path =
   Arg.(value & opt (some string) None & info ["base-path"] ~docv:"PATH"
     ~doc:"Workspace root; runtime state lives under its .masc directory.")
 
-type workspace_choice =
-  | Named_by_operator
-  | Current_directory_only
-
-(* The recorded default is still the operator's choice when the command also
-   runs inside it, and then the current directory is what found it. *)
-let choice_of workspace =
-  match workspace.Workspace_root.source with
-  | Workspace_root.Flag | Workspace_root.Recorded _ -> Named_by_operator
-  | Workspace_root.Current_directory ->
-    let elsewhere =
-      { (Workspace_root.observe ~flag:None ()) with Workspace_root.cwd = None }
-    in
-    (match Workspace_root.resolve elsewhere with
-     | Ok recorded
-       when String.equal recorded.Workspace_root.root workspace.Workspace_root.root ->
-       Named_by_operator
-     | Ok _ | Error _ -> Current_directory_only)
-
 (* voice-verify can run without a workspace. When one is available, its
    runtime.toml must come from the same workspace as voice-local-setup. *)
 let requested_workspace_published =
   Term.(ret (const (fun requested ->
     match Workspace_root.resolve_current ~flag:requested with
-    | Ok workspace -> Workspace_root.adopt workspace; `Ok (choice_of workspace)
-    | Error (Workspace_root.No_workspace _) -> `Ok Current_directory_only
+    | Ok workspace -> Workspace_root.adopt workspace; `Ok (Workspace_root.choice_of workspace)
+    | Error (Workspace_root.No_workspace _) -> `Ok Workspace_root.Current_directory_only
     | Error (Workspace_root.Unanchored _ | Workspace_root.Not_created _ as error) ->
       `Error (false, Workspace_root.error_message error)) $ requested_base_path))
 
@@ -56,24 +37,17 @@ let base_path =
       `Ok workspace.Workspace_root.root
     | Error error -> `Error (false, Workspace_root.error_message error)) $ requested_base_path))
 
-let unchosen_message root =
-  let root = Filename.quote root in
-  Printf.sprintf
-    "Only the current directory led to the workspace %s. This command uses the accounts \
-     of a workspace you select with --base-path or record as the default workspace. Run \
-     it again with --base-path %s, or record the workspace with `masc init --base-path \
-     %s --record-default`."
-    root root root
-
 (* A refused workspace is not adopted, so no in-process reader finds it. *)
 let chosen_base_path =
   Term.(ret (const (fun requested ->
     match Workspace_root.resolve_current ~flag:requested with
     | Ok workspace ->
-      let root = workspace.Workspace_root.root in
-      (match choice_of workspace with
-       | Named_by_operator -> Workspace_root.adopt workspace; `Ok (Ok root)
-       | Current_directory_only -> `Ok (Error (unchosen_message root)))
+      (match Workspace_root.choice_of workspace with
+       | Workspace_root.Named_by_operator ->
+         Workspace_root.adopt workspace;
+         `Ok (Ok workspace.Workspace_root.root)
+       | Workspace_root.Current_directory_only ->
+         `Ok (Error (Workspace_root.unchosen_message workspace)))
     | Error error -> `Error (false, Workspace_root.error_message error)) $ requested_base_path))
 
 (* For a command that makes the folder, or that setup asks before it is made. *)

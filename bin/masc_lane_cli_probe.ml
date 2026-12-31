@@ -13,7 +13,8 @@
     This runs [Masc.Keeper_lane_cli_oneshot.run] itself rather than reimplementing
     the invocation, so what it reports is what the lane would get.
 
-    Usage: masc-lane-cli-probe --lane <name> --runtime <id> [--trials N] *)
+    Usage: masc-lane-cli-probe --lane <name> --runtime <id> [--trials N]
+    [--base-path PATH] *)
 
 (* verifier_exact is absent on purpose: its channel is a report_review_verdict
    tool call, and this transport has no tool channel to offer. A CLI slot on
@@ -70,13 +71,22 @@ let () =
     exit 2);
   (* A probe has no approval entry, so resolve the same workspace identity as a
      normal command. Any other choice here can silently measure a different
-     workspace from the one selected by the server. *)
+     workspace from the one selected by the server. Every trial calls an account,
+     so the workspace is one that the operator chose. *)
   let base_dir =
-    match Workspace_root.resolve_current ~flag:None with
-    | Ok { root; _ } -> root
-    | Error error ->
-      prerr_endline (Workspace_root.error_message error);
+    let refuse message =
+      prerr_endline message;
       exit 2
+    in
+    match Workspace_root.resolve_current ~flag:args.Masc_lane_cli_probe_args.base_path with
+    | Error error -> refuse (Workspace_root.error_message error)
+    | Ok workspace ->
+      (match Workspace_root.choice_of workspace with
+       | Workspace_root.Current_directory_only ->
+         refuse (Workspace_root.unchosen_message workspace)
+       | Workspace_root.Named_by_operator ->
+         Workspace_root.adopt workspace;
+         workspace.Workspace_root.root)
   in
   Server_runtime_bootstrap.bootstrap_base_path_config_root ~base_path:base_dir;
   Server_runtime_bootstrap.bootstrap_prompt_registry_from_binary ~base_path:base_dir;

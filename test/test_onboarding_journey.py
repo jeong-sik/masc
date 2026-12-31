@@ -1667,6 +1667,14 @@ class ConfirmWorkspace(StepByStep):
             code, said = bare(empty, (menu, 'q'))
             self.assertIn('Welcome', said)
             self.assertNotIn(question, said)
+            # Without the TUI there are no screens to ask on, and no server starts.
+            (programs / 'masc-tui').unlink()
+            code, said = bare(base)
+            self.assertEqual(code, 1, said)
+            self.assertIn('--record-default', said)
+            self.assertIn(str(base), said)
+            self.assertEqual(asked, [])
+            self.assertFalse(record.exists())
             self.assertFalse(started.exists())
             self.assertEqual({path: path.read_bytes() for path in before}, before)
 

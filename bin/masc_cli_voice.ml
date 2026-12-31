@@ -236,9 +236,9 @@ let voice_verify_cmd_exit message audio agent as_json choice =
      a running server does. *)
   let account_request = Runtime_account_access.Operator_call in
   let settings =
-    match (choice : Masc_cli_workspace.workspace_choice) with
-    | Masc_cli_workspace.Named_by_operator -> Masc.Voice_bridge.Operator_workspace
-    | Masc_cli_workspace.Current_directory_only -> Masc.Voice_bridge.Unnamed_folder
+    match (choice : Workspace_root.choice) with
+    | Workspace_root.Named_by_operator -> Masc.Voice_bridge.Operator_workspace
+    | Workspace_root.Current_directory_only -> Masc.Voice_bridge.Unnamed_folder
   in
   let tts, stt =
     with_voice_context (fun () ->

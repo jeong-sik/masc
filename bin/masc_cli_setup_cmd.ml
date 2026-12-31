@@ -120,8 +120,8 @@ let cmd =
         match Workspace_root.resolve_current ~flag:base_path with
         | Ok workspace
           when asks_accounts
-               && Masc_cli_workspace.choice_of workspace = Masc_cli_workspace.Current_directory_only ->
-          prerr_endline (Masc_cli_workspace.unchosen_message workspace.Workspace_root.root);
+               && Workspace_root.choice_of workspace = Workspace_root.Current_directory_only ->
+          prerr_endline (Workspace_root.unchosen_message workspace);
           `Ok 1
         | Ok workspace | Error (Workspace_root.Not_created workspace) ->
           Workspace_root.adopt workspace;

@@ -163,6 +163,7 @@ class DraftRoundtrip(unittest.TestCase):
         self.check_workbook(root / "page.xlsx")
         self.check_word(root / "page.docx")
         self.check_page_that_ends_with_a_table(root)
+        self.check_formulas(root / "budget.xlsx")
         self.check_page_that_scrolls(root)
         self.check_look(root)
         long_page = (root / "long.md").read_text(encoding="utf-8")
@@ -247,6 +248,31 @@ class DraftRoundtrip(unittest.TestCase):
             for name in ("catAx", "valAx") for axis in chart.iter(CHART + name)
         ]
         self.assertEqual(directions, [["maxMin"], ["minMax"]])
+
+    def check_formulas(self, path: Path) -> None:
+        with zipfile.ZipFile(path) as book:
+            sheets = [ET.fromstring(book.read(f"xl/worksheets/sheet{number}.xml")) for number in (1, 2)]
+            notes = {
+                note.get("ref"): "".join(note.itertext())
+                for note in ET.fromstring(book.read("xl/comments1.xml")).iter(SHEET + "comment")
+            }
+        kept, refused = [
+            {
+                cell.get("r"): (cell.findtext(SHEET + "f"), float(cell.findtext(SHEET + "v")))
+                for cell in sheet.iter(SHEET + "c") if cell.get("r").startswith("B") and cell.get("t") is None
+            }
+            for sheet in sheets
+        ]
+        self.assertEqual(kept, {
+            "B2": ("C2*D2", 900000.0), "B3": ("C3*D3", 288000.0), "B4": ("ROUND(SUM(B2:B3)*5%,0)", 59400.0),
+            "B5": ("SUM(B2:B4)", 1247400.0),
+        })
+        # To sort this table would move the reserve away from the rows it counts.
+        self.assertEqual([len(list(sheet.iter(SHEET + "autoFilter"))) for sheet in sheets], [0, 1])
+        self.assertEqual(refused, {"B2": (None, 7.0), "B3": (None, 1.0)})
+        self.assertEqual(sorted(notes), ["B2", "B3"])
+        self.assertIn("=2*3", notes["B2"])
+        self.assertIn("HYPERLINK", notes["B3"])
 
     def check_word(self, path: Path) -> None:
         with zipfile.ZipFile(path) as document:

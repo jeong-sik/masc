@@ -22,6 +22,7 @@ sys.path.append(str(PROGRAM.parent))
 
 import page_blocks  # noqa: E402
 import page_export  # noqa: E402
+import sheet_formula  # noqa: E402
 import word_reference  # noqa: E402
 import workbook  # noqa: E402
 
@@ -213,6 +214,119 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(total("1,000", "", "24"), Decimal(1024))
         self.assertIsNone(total("1", "모름"))
         self.assertIsNone(total("", ""))
+
+    def test_a_formula_is_written_from_what_was_read(self) -> None:
+        for source, expected in (
+            ("=C3*D3", "C3*D3"), (" = b2 - ( c2 - $d$2 ) ", "B2-(C2-$D$2)"), ("=(B2*C2)+(D2)", "B2*C2+D2"),
+            ("=ROUND(SUM(B2:B6)*5%,-3)", "ROUND(SUM(B2:B6)*5%,-3)"), ("=-(A1+1)%", "-(A1+1)%"),
+            ("=A1/(B1*C1)", "A1/(B1*C1)"), ("=(-A1)%", "(-A1)%"), ("=SUM(B$6:$A2,3)", "SUM($A2:B$6,3)"),
+            ("=max(aa10,min(B1,0.50))", "MAX(AA10,MIN(B1,0.50))"),
+        ):
+            with self.subTest(source):
+                term = sheet_formula.read(source)
+                self.assertEqual(sheet_formula.written(term), expected)
+                self.assertEqual(sheet_formula.read("=" + expected), term)
+
+    def test_what_the_grammar_does_not_hold_is_not_a_formula(self) -> None:
+        for source in (
+            "", "C2*D2", "=", "=1+", "=(1", "=1)", "=A1:A2", "=SUM()", "=ROUND(1)", "=ROUND(A1:A2,0)", "=A0", "=ß1", "=１+1",
+            '=HYPERLINK("https://example.org")', '=WEBSERVICE("https://example.org")', "=cmd|'/c calc'!A1",
+            "=[other.xlsx]Sheet1!A1", "=Sheet2!A1", "=IF(A1,1,2)", "=A1&B1", "=2^3", "=1234567890123456", "=A12345678",
+            "=" + "(" * 65 + "1" + ")" * 65, "=" + "(" * 5000, "=1" + "+1" * 5000, f"=SUM({','.join(['1'] * 256)})",
+        ):
+            with self.subTest(source[:40]), self.assertRaises(sheet_formula.Unworkable):
+                sheet_formula.read(source)
+
+    def formulas(self, rows: list[list[str]], written: dict[str, str], foot: int = 0) -> dict[str, object]:
+        """What becomes of the formulas of a table under one header row, by the names of their cells."""
+        named = {name: sheet_formula.cell_at(name) for name in written}
+        sheet = workbook.Sheet(
+            "표", rows, head=1, foot=foot, formulas=tuple((named[name].row, named[name].column, said) for name, said in written.items())
+        )
+        return {
+            sheet_formula.address(sheet_formula.Cell(*place)): result.value if isinstance(result, sheet_formula.Kept) else result
+            for place, result in workbook.read_formulas(sheet, workbook.read_cells(sheet)).items()
+        }
+
+    def test_a_formula_stays_only_when_it_gives_the_number_the_cell_shows(self) -> None:
+        budget = [["항목", "금액", "수량", "단가", "비중"], ["버스", "900,000", "2", "450,000", "75.8%"], ["점심", "288,000", "24", "12,000", "24.2%"]]
+        total = ["합계", "1,188,000", "", "", ""]
+        found = self.formulas(
+            [*budget, total], {"B2": "=C2*D2", "B3": "=C3*D3", "E2": "=B2/$B$4", "E3": "=B3/$B$4"}, foot=1
+        )
+        self.assertEqual(
+            {name: found[name] for name in ("B2", "B3", "B4")},
+            {"B2": Decimal(900000), "B3": Decimal(288000), "B4": Decimal(1188000)},
+        )
+        self.assertEqual(found["E2"], Decimal("0.757575757575758"))
+        for name, shown, source, gives in (
+            ("another number", "7", "=2*3", Decimal(6)), ("fewer decimals", "12", "=C2*1.2", Decimal("2.4")),
+            ("the last zero of a percentage", "20.0%", "=203/1000", Decimal("0.203")),
+        ):
+            with self.subTest(name):
+                refused = self.formulas([["", "값", "수"], ["가", shown, "2"]], {"B2": source})["B2"]
+                self.assertIsInstance(refused, sheet_formula.Refused)
+                self.assertEqual(refused.gives, gives)
+        for name, shown, source, value in (
+            ("rounded as shown", "33.3%", "=1/3", Decimal("0.333333333333333")), ("half away from zero", "-3", "=-2.5", Decimal("-2.5")),
+            ("fifteen digits before a rounding", "1", "=ROUND(1/3+1/3+1/3-0.5,0)", Decimal(1)),
+            ("a sum passes over words and blanks", "2", "=SUM(A2:A3,C2:C3)", Decimal(2)), ("a blank is zero", "5", "=C3+5", Decimal(5)),
+            ("a smallest number of none", "0", "=MIN(A2:A3)", Decimal(0)),
+        ):
+            with self.subTest(name):
+                self.assertEqual(self.formulas([["", "값", "수"], ["가", shown, "2"], ["나", "", ""]], {"B2": source}), {"B2": value})
+
+    def test_a_formula_that_cannot_be_worked_out_leaves_the_shown_number(self) -> None:
+        rows = [["이름", "값", "언제"], ["가", "1", "2026-10-12"], ["나", "2", ""], ["다", "3", ""], ["라", "글", ""]]
+        for name, cell, source in (
+            ("words", "B2", "=A2*1"), ("a date", "B2", "=C2*1"), ("the days of a date", "B2", "=SUM(C2:C3)+1"), ("nothing", "B2", "=1/C3"),
+            ("no average", "B2", "=AVERAGE(A2:A3)"), ("no such cell", "B2", "=B9"), ("an area past the table", "B2", "=SUM(B3:B9)"),
+            ("itself", "B2", "=B2"), ("a sum with itself", "B4", "=SUM(B2:B4)"), ("words in the cell", "B5", "=1"),
+            ("a header", "B1", "=1"), ("too large", "B2", "=ROUND(1,-900000000000000)"),
+        ):
+            with self.subTest(name):
+                self.assertIsInstance(self.formulas(rows, {cell: source})[cell], sheet_formula.Refused)
+        # The others count with the number that such a cell shows.
+        found = self.formulas(rows, {"B2": "=B3", "B3": "=B2", "B4": "=B2+B3"})
+        self.assertEqual([type(found[name]) for name in ("B2", "B3")], [sheet_formula.Refused] * 2)
+        self.assertEqual(found["B4"], Decimal(3))
+
+    def test_a_formula_counts_with_what_the_sheet_will_hold(self) -> None:
+        rows = [["", "값", "세 배"], ["가", "33", "99"], ["나", "33", "100"], ["다", "33", "99"], ["합", "99", ""]]
+        thirds = {f"B{row}": "=100/3" for row in (2, 3, 4)}
+        found = self.formulas(rows, {**thirds, "C2": "=B2*3", "C3": "=B3*3"}, foot=1)
+        # The page rounds each third to 33, and Excel multiplies and adds up the whole of it.
+        self.assertEqual(found["C2"], sheet_formula.Refused("계산한 값이 보이는 숫자와 다릅니다", Decimal(100)))
+        self.assertEqual(found["C3"], Decimal(100))
+        self.assertNotIn("B5", found)
+        # A cell that lost its formula holds the number of the page.
+        lost = self.formulas(rows, {"B2": "=100/4", "C2": "=B2*3"}, foot=1)
+        self.assertEqual((type(lost["B2"]), lost["C2"], lost["B5"]), (sheet_formula.Refused, Decimal(99), Decimal(99)))
+
+    def test_a_total_that_would_change_is_left_as_a_number(self) -> None:
+        rows = [["이름", "값", "몫"], ["가", "1", "0.4"], ["나", "1", "0.4"], ["합", "2", ""]]
+        found = self.formulas(rows, {"B2": "=C2+1", "B3": "=C3+1"}, foot=1)
+        self.assertEqual(found, {"B2": Decimal("1.4"), "B3": Decimal("1.4")})
+
+    def test_what_the_page_writes_on_a_total_comes_before_the_sum(self) -> None:
+        rows = [["이름", "값"], ["가", "1"], ["나", "2"], ["합", "3"]]
+        self.assertEqual(self.formulas(rows, {}, foot=1), {"B4": Decimal(3)})
+        self.assertIsInstance(self.formulas(rows, {"B4": "=COUNT(B2:B3)+1"}, foot=1)["B4"], sheet_formula.Refused)
+
+    def test_a_sorted_table_keeps_the_formulas_of_its_rows(self) -> None:
+        body = range(1, 4)  # rows 2 to 4, over a total in row 5
+        for source, row, expected in (
+            ("=B2*C2", 1, True), ("=SUM(B2:D2)", 1, True), ("=B2/$B$5", 1, True), ("=B2/SUM($B$2:$B$4)", 1, True),
+            ("=B3", 1, False), ("=$B$2*C2", 1, False), ("=B2/B5", 1, False), ("=SUM(B$2:B2)", 1, False), ("=B2/$B$3", 1, False),
+            ("=SUM(B2:B4)", 4, True), ("=B5*2", 4, True), ("=B2+B3", 4, False), ("=SUM(B2:B3)", 4, False),
+        ):
+            with self.subTest(source, row=row):
+                self.assertEqual(sheet_formula.survives_sorting(sheet_formula.read(source), row, body), expected)
+
+    def test_a_note_holds_what_the_page_wrote_on_one_line(self) -> None:
+        said = workbook.note("=\x01\n" + "A" * 5000, sheet_formula.Refused("이유", Decimal("1234.5")))
+        self.assertTrue(all(line.isprintable() and len(line) < 200 for line in said.split("\n")))
+        self.assertIn("1,234.5", said)
 
     def test_the_axes_of_a_chart_write_what_the_table_wrote(self) -> None:
         for name, rows, expected in (
@@ -525,6 +639,13 @@ class PageTests(unittest.TestCase):
         sheet, = page_blocks.tables({"meta": {}, "blocks": [shaped]})
         self.assertEqual((sheet.head, sheet.foot, sheet.labels, sheet.merged), (1, 1, 1, ((0, 0, 1, 2),)))
         self.assertEqual(sheet.rows, [["지점별 건수", ""], ["서울", "3"], ["합계", "3"]])
+
+    def test_a_formula_stands_in_the_cell_it_was_written_on(self) -> None:
+        spanned = table([(2, 2, "버스"), (1, 1, "900,000")], [(1, 1, "288,000")])
+        for row, source in enumerate(("=1", "=2")):
+            spanned["c"][4][0][3][row][1][-1][0] = ["", ["n"], [["note", "x"], ["masc-formula", source]]]
+        sheet, = page_blocks.tables({"meta": {}, "blocks": [spanned]})
+        self.assertEqual(sheet.formulas, ((0, 2, "=1"), (1, 2, "=2")))
 
     def test_spans_that_cross_are_not_merged_twice(self) -> None:
         crossed = table([(1, 1, "a"), (2, 1, "b"), (1, 1, "c")], [(1, 3, "d")])

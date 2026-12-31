@@ -2,15 +2,18 @@
 
 A cell becomes a number or a date only when Excel shows it again exactly as it
 was written. Everything else stays text, and text is never read as a formula.
+A formula comes from what the page says of a cell, beside the text it shows.
 """
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 import re
 from typing import Literal
 import unicodedata
+
+import sheet_formula
+from sheet_formula import EXACT_DIGITS
 
 FONT = "맑은 고딕"
 INK = "#1F2937"
@@ -24,8 +27,6 @@ SERIES_COLORS = ("#2A78D6", "#EB6834", "#1BAF7A", "#EDA100", "#E87BA4", "#008300
 
 LONGEST_CELL = 32767  # characters, a limit of Excel
 LONGEST_SHEET_NAME = 31
-# A 64-bit float keeps this many decimal digits.
-EXACT_DIGITS = 15
 FIRST_YEAR = 1901  # Excel counts a February 29 in 1900.
 # Widths are counted in digits of the workbook's font.
 NARROWEST_COLUMN, WIDEST_COLUMN, CELL_PADDING, FILTER_BUTTON = 8, 56, 4, 3
@@ -33,6 +34,7 @@ WIDEST_PORTRAIT_SHEET = 95
 A4 = 9
 WHOLE_WIDTH_ON_ONE_PAGE = (1, 0)
 CHART_SIZE = {"width": 640, "height": 360}
+NOTE_LOOK = {"author": "masc", "font_name": FONT, "font_size": 9, "width": 320, "height": 120}
 
 NUMBER = re.compile(r"(?P<sign>[-+]?)(?P<whole>0|[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d*)(?:\.(?P<part>\d+))?(?P<percent>%?)")
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -65,6 +67,7 @@ class Sheet:
     foot: int = 0  # rows that sum the others up
     labels: int = 0  # columns that name the rows
     merged: tuple[Merge, ...] = ()
+    formulas: tuple[tuple[int, int, str], ...] = ()  # row, column and what the page wrote there
     chart: ChartKind | None = None  # the data-masc-chart that the page drew from this table
 
     @property
@@ -104,7 +107,8 @@ def read(text: str) -> Value:
     shape += match["percent"]
     if match["sign"] == "+":
         shape = f"+{shape};-{shape}"
-    return Number(digits / 100 if match["percent"] else digits, shape)
+    # scaleb keeps the last zero of 20.0%, which says how exactly the page shows it.
+    return Number(digits.scaleb(-2) if match["percent"] else digits, shape)
 
 
 def read_cells(sheet: Sheet) -> list[list[Value]]:
@@ -169,6 +173,62 @@ def total(sheet: Sheet, values: list[list[Value]], column: int) -> Decimal | Non
     return sum(numbers, Decimal(0)) if numbers and all(isinstance(c, Number) or c == "" for c in cells) else None
 
 
+def total_formulas(sheet: Sheet, values: list[list[Value]]) -> dict[sheet_formula.Place, sheet_formula.Term]:
+    """A sum for each number of the first total row that is the sum of its column."""
+    row = sheet.body.stop
+    if sheet.foot == 0 or len(sheet.body) == 0:
+        return {}
+    return {
+        (row, column): sheet_formula.Over("SUM", (sheet_formula.Area(
+            sheet_formula.Cell(sheet.body[0], column), sheet_formula.Cell(sheet.body[-1], column)
+        ),))
+        for column, value in enumerate(values[row])
+        if isinstance(value, Number) and value.value == total(sheet, values, column)
+    }
+
+
+def held(value: Value) -> sheet_formula.Content:
+    match value:
+        case Number(amount, _):
+            return amount
+        case date():
+            return sheet_formula.Held.DAY
+        case "":
+            return sheet_formula.Held.NOTHING
+        case str():
+            return sheet_formula.Held.WORDS
+
+
+def read_formulas(sheet: Sheet, values: list[list[Value]]) -> dict[sheet_formula.Place, sheet_formula.Kept | sheet_formula.Refused]:
+    """What becomes of each formula of the page, and the totals that are formulas of their own."""
+    found: dict[sheet_formula.Place, sheet_formula.Kept | sheet_formula.Refused] = {}
+    terms: dict[sheet_formula.Place, sheet_formula.Term] = {}
+    for row, column, source in sheet.formulas:
+        try:
+            terms[row, column] = sheet_formula.read(source)
+        except sheet_formula.Unworkable as problem:
+            found[row, column] = sheet_formula.Refused(str(problem))
+    named = {(row, column) for row, column, _ in sheet.formulas}
+    totals = {place: term for place, term in total_formulas(sheet, values).items() if place not in named}
+    cells = {(row, column): held(value) for row, line in enumerate(values) for column, value in enumerate(line)}
+    settled = sheet_formula.settle({**terms, **totals}, cells)
+    # Nobody wrote the sum of a total row, so nobody is told when it does not hold.
+    return found | {
+        place: result for place, result in settled.items()
+        if place in named or isinstance(result, sheet_formula.Kept)
+    }
+
+
+def note(source: str, refused: sheet_formula.Refused) -> str:
+    lines = [
+        "이 칸에는 페이지에 보이는 값을 그대로 넣었습니다. 다른 칸을 고쳐도 바뀌지 않습니다.",
+        f"적힌 수식: {sheet_formula.quoted(source)}",
+    ]
+    if refused.gives is not None:
+        lines.append(f"계산한 값: {refused.gives:,f}")
+    return "\n".join([*lines, f"넣지 않은 이유: {refused.why}"])
+
+
 def plottable(sheet: Sheet, values: list[list[Value]]) -> bool:
     return (
         sheet.head == 1 and sheet.width > 1 and len(sheet.body) > 0 and not sheet.merged
@@ -208,9 +268,8 @@ def amount_shape(amounts: list[Number]) -> str:
 
 
 class Writer:
-    def __init__(self, book: object, cell_name: Callable[[int, int], str]) -> None:
+    def __init__(self, book: object) -> None:
         self.book = book
-        self.cell_name = cell_name
         self.formats: dict[tuple[tuple[str, object], ...], object] = {}
 
     def format(self, **looks: object) -> object:
@@ -233,14 +292,16 @@ class Writer:
             return {"bold": True, "bg_color": LABEL_FILL}
         return side
 
-    def cell(self, page: object, row: int, column: int, value: Value, looks: dict[str, object], formula: str) -> None:
+    def cell(
+        self, page: object, row: int, column: int, value: Value, looks: dict[str, object], formula: sheet_formula.Kept | None
+    ) -> None:
         match value:
             case Number(amount, shape):
                 look = self.format(**{**looks, "align": "right"}, num_format=shape)
-                if formula:
-                    page.write_formula(row, column, formula, look, float(amount))
-                else:
+                if formula is None:
                     page.write_number(row, column, float(amount), look)
+                else:
+                    page.write_formula(row, column, "=" + sheet_formula.written(formula.term), look, float(formula.value))
             case date():
                 page.write_datetime(row, column, value, self.format(**looks, num_format=DAY_SHAPE))
             case "":
@@ -263,17 +324,23 @@ class Writer:
             (row + y, column + x)
             for row, column, down, across in sheet.merged for y in range(down) for x in range(across) if (y, x) != (0, 0)
         }
-        first_total = len(values) - sheet.foot
+        formulas = read_formulas(sheet, values)
+        kept = {place: formula for place, formula in formulas.items() if isinstance(formula, sheet_formula.Kept)}
         for row, cells in enumerate(values):
             for column, value in enumerate(cells):
                 if (row, column) in covered:
                     continue
-                formula = ""
-                if row == first_total and isinstance(value, Number) and value.value == total(sheet, values, column):
-                    reach = [self.cell_name(edge, column) for edge in (sheet.body[0], sheet.body[-1])]
-                    formula = f"=SUM({reach[0]}:{reach[1]})"
-                self.cell(page, row, column, value, self.looks(sheet, row, column, numbers), formula)
-        filtered = sheet.head == 1 and not sheet.merged and len(sheet.body) > 1
+                self.cell(page, row, column, value, self.looks(sheet, row, column, numbers), kept.get((row, column)))
+        for row, column, source in sheet.formulas:
+            match formulas[row, column]:
+                case sheet_formula.Refused() as refused:
+                    page.write_comment(row, column, note(source, refused), NOTE_LOOK)
+                case sheet_formula.Kept():
+                    pass
+        # A filter also sorts, and that would leave some formulas with the cells of another row.
+        filtered = sheet.head == 1 and not sheet.merged and len(sheet.body) > 1 and all(
+            sheet_formula.survives_sorting(formula.term, row, sheet.body) for (row, _), formula in kept.items()
+        )
         widths = column_widths(sheet, filtered)
         for column, width in enumerate(widths):
             page.set_column(column, column, width)
@@ -377,10 +444,9 @@ def draft_sheets(tables: object) -> list[Sheet]:
 
 def write(sheets: list[Sheet], path: str) -> None:
     import xlsxwriter
-    from xlsxwriter.utility import xl_rowcol_to_cell
 
     used: set[str] = set()
     with xlsxwriter.Workbook(path, {"in_memory": True}) as book:
-        writer = Writer(book, xl_rowcol_to_cell)
+        writer = Writer(book)
         for index, sheet in enumerate(sheets, start=1):
             writer.sheet(sheet, sheet_name(sheet.name, index, used))

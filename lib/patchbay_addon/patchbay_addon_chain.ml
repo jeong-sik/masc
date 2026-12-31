@@ -103,6 +103,9 @@ let observation_revision ~instance_id ~seq =
 let observation_event_id ~instance_id ~seq ~output_id =
   "pb-addon-out-" ^ digest_of_parts [ instance_id; string_of_int seq; output_id ]
 
+let exact_event_id ~installation_id ~request_id ~ring =
+  "pb-addon-exact-" ^ digest_of_parts [ installation_id; request_id; string_of_int ring ]
+
 (* --- 3. Exact Lane_addon_runtime wire builders & decoders --- *)
 
 type lane_worker_state =

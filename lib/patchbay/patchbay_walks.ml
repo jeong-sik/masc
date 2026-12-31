@@ -453,6 +453,22 @@ let law_cable ~patch_id ~walks (cable : Patchbay_signal.cable) =
     cable_to = law_target ~patch_id ~walks ~source cable.to_jack;
   }
 
+(* What a walk answers to an add-on's exact request. The host reads that answer
+   for the add-on, so no cable shows it leaving. The laws are given it as a
+   cable to another jack. *)
+let answers_to_add_ons ~walks (patch : Patchbay_loop.patch) :
+    (law_walk, connector_keeper) Laws.cable list =
+  Patchbay_loop.walks_asked patch
+    ~asks:(fun (_ : FC.module_addr) ~output_id:(_ : string) -> true)
+  |> List.filter (fun walk_id ->
+         List.exists (fun walk -> FC.equal_slug walk.id walk_id) walks)
+  |> List.map (fun walk_id ->
+         {
+           Laws.cable_from =
+             Laws.From_walk ((patch.patch_id, walk_id), Laws.Walk_answered);
+           cable_to = Laws.To_other;
+         })
+
 (* Each wiring rule runs on the domain it describes. Pairing belongs to the
    whole patch: an owner may opt into just the answer gate. A second request
    (or reply) is a conflict only for a writer carried by both cables. *)
@@ -467,17 +483,17 @@ let per_writer = function
 let check ~is_operator_keeper patches =
   let decls =
     List.concat_map
-      (fun (patch_id, walks, (_ : Patchbay_signal.cable list)) ->
-        List.map (law_decl ~is_operator_keeper ~patch_id) walks)
+      (fun ((patch : Patchbay_loop.patch), walks) ->
+        List.map (law_decl ~is_operator_keeper ~patch_id:patch.patch_id) walks)
       patches
   in
   let rows =
     List.concat_map
-      (fun (patch_id, walks, cables) ->
+      (fun ((patch : Patchbay_loop.patch), walks) ->
         List.map
           (fun (cable : Patchbay_signal.cable) ->
-             cable.filter, law_cable ~patch_id ~walks cable)
-          cables)
+             cable.filter, law_cable ~patch_id:patch.patch_id ~walks cable)
+          patch.cables)
       patches
   in
   let check_rules = Laws.check_with equal_law_walk equal_connector_keeper in
@@ -489,7 +505,10 @@ let check ~is_operator_keeper patches =
          | From_walk _ | From_other -> false)
       rows
   in
-  let cables = List.map snd rows in
+  let cables =
+    List.map snd rows
+    @ List.concat_map (fun (patch, walks) -> answers_to_add_ons ~walks patch) patches
+  in
   match paths with
   | [] -> Laws.check equal_law_walk equal_connector_keeper decls cables
   | _ :: _ ->
@@ -555,8 +574,9 @@ let refusal_to_string (refusal : refusal) =
         walk
   | Laws.Digest_answer_elsewhere _ ->
       Printf.sprintf
-        "%s reads the memory digest, and its out.answered goes somewhere other \
-         than its own Keeper's inbox"
+        "%s reads the memory digest, and its answer goes somewhere other than its \
+         own Keeper's inbox: along a cable from out.answered, or to an add-on \
+         whose out.exact it hears"
         walk
   | Laws.Review_missing _ ->
       Printf.sprintf "%s names a reviewer the patch does not declare" walk
@@ -570,8 +590,9 @@ let refusal_to_string (refusal : refusal) =
       Printf.sprintf "%s is named as a reviewer, and a cable plugs into its jacks" walk
   | Laws.Private_answer_elsewhere _ ->
       Printf.sprintf
-        "%s holds a tool that reads signed-in pages, and its out.answered goes \
-         somewhere other than its own Keeper's inbox"
+        "%s holds a tool that reads signed-in pages, and its answer goes somewhere \
+         other than its own Keeper's inbox: along a cable from out.answered, or \
+         to an add-on whose out.exact it hears"
         walk
   | Laws.Sites_missing _ ->
       Printf.sprintf

@@ -497,6 +497,55 @@ let test_saving_runs_the_walk_laws () =
       Alcotest.(check bool) "a looking walk with memory" true
         (save ~id:"remembers" (on_a_site ^ "memory = \"digest\"\n")
         = [ Patch_walk_laws.Digest_sends_outside ("remembers", guest) ]);
+      (* A walk that hears an add-on ask for an exact output answers that
+         add-on, and no cable shows the answer. *)
+      let asks ~to_ =
+        Printf.sprintf
+          "[[cables]]\nid = \"asks\"\nfrom = \"addon:desk/quiz.out.exact:grade\"\nto = %S\n" to_
+      in
+      let hears_it = asks ~to_:"walk:imp-guest.in.run" in
+      let relay = "[[utilities]]\nid = \"relay\"\nkind = \"gate\"\ngate = \"true\"\n" in
+      let on_to_the_walk =
+        "[[cables]]\nid = \"on\"\nfrom = \"utility:relay.out.fire\"\n\
+         to = \"walk:imp-guest.in.run\"\n"
+      in
+      let hears_it_through_a_gate =
+        relay ^ asks ~to_:"utility:relay.in.trigger" ^ on_to_the_walk
+      in
+      List.iter
+        (fun (way, wired) ->
+          let refused id = Printf.sprintf "%s-%s" id way in
+          Alcotest.(check bool) (way ^ ": a walk answers an add-on") true
+            (save ~id:(refused "grades") (walk "imp" ^ wired) = []);
+          Alcotest.(check bool) (way ^ ": a walk with memory answers no add-on") true
+            (save ~id:(refused "recites") (recalls ^ wired)
+            = [ Patch_walk_laws.Digest_answer_elsewhere (refused "recites", guest) ]);
+          Alcotest.(check bool) (way ^ ": a looking walk answers no add-on") true
+            (save ~id:(refused "reports") (on_a_site ^ wired)
+            = [ Patch_walk_laws.Private_answer_elsewhere (refused "reports", guest) ]))
+        [ "straight", hears_it; "gate", hears_it_through_a_gate ];
+      (* Only that jack asks. Another one may point to the same request, and the
+         walk it starts answers nobody. *)
+      List.iter
+        (fun (id, from) ->
+          let started = Printf.sprintf "[[cables]]\nid = \"starts\"\nfrom = %S\nto = %S\n" from in
+          let straight = started "walk:imp-guest.in.run" in
+          let through_a_gate =
+            relay ^ started "utility:relay.in.trigger" ^ on_to_the_walk
+          in
+          List.iter
+            (fun (name, walk) ->
+              Alcotest.(check bool) (name ^ " started from " ^ from) true
+                (save ~id:(id ^ "-" ^ name) (walk ^ straight) = []);
+              Alcotest.(check bool) (name ^ " started from " ^ from ^ " past a Gate") true
+                (save ~id:(id ^ "-" ^ name ^ "-gate") (walk ^ through_a_gate) = []))
+            [ "recalls", recalls; "looks", on_a_site ])
+        [ "feed", "addon:desk/quiz.out.feed"
+        ; "done", "addon:desk/quiz.out.action_completed:go"
+        ; "closed", "keeper:ana.out.turn_closed"
+        ];
+      Alcotest.(check int) "and a scan takes every saved patch" 0
+        (List.length (Patchbay_toml.scan_dir ~config_root).refused_patches);
       (* A reviewer is a walk of the same patch that runs only as a step of
          the walks it reviews. *)
       let reviewed = walk "imp" ^ "review = \"check\"\n" in

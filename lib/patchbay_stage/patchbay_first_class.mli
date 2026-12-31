@@ -360,6 +360,10 @@ val tool_judge : out_jack -> slug option
 (** The judge an [out.tool_input] cable names. [None] for one without a judge
     and for every other source. *)
 
+val exact_output_of_port : out_port -> string option
+(** The output whose requests leave from [out.exact:<output>]. [None] for every
+    other port: one that may carry a pointer to a request sends no request. *)
+
 val is_connector_source : out_port -> bool
 (** [out.connector_message] or [out.connector_answer]: a jack of a connector path. *)
 

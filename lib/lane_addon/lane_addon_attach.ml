@@ -94,7 +94,8 @@ let attach_live_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_ac
     host_progress = Host_progress.Quiet; host_status = { Lane_addon_instance.cycles = 0; waiting = []; omitted_waits = false; exact_waiting = []; observed_at = None; issue = None;
       rechecked = Hashtbl.create 4 };
     host_cycle_resolved_asks = None; host_listing = Lane_addon_instance.From_start;
-    cancel_worker = None; cancel_exact = Hashtbl.create 4; max_exact_in_flight; configuration; delivery_origin;
+    cancel_worker = None; cancel_exact = Hashtbl.create 4;
+    exact_rings = Lane_addon_exact_rings.create (); max_exact_in_flight; configuration; delivery_origin;
     restart_request = None;
     input_installations; webhook_outputs } in
   let* () = validate_live_connections m e in

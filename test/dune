@@ -177,6 +177,8 @@
 (include stanzas/test_keeper_call_destination.inc)
 (include stanzas/test_patchbay_judgment.inc)
 (include stanzas/test_patchbay_walk_host.inc)
+(include stanzas/test_patchbay_exact_ring.inc)
+(include stanzas/test_lane_addon_exact_rings.inc)
 (include stanzas/test_server_slack_sender_gate.inc)
 (include stanzas/test_slack_template.inc)
 (include stanzas/test_slack_template_catalog.inc)
@@ -5282,7 +5284,7 @@
  (name test_lane_addon_host_cycle)
  (modules test_lane_addon_host_cycle)
  (deps (source_tree %{workspace_root}/config/prompts))
- (libraries masc_test_deps masc.server exact_output_fixture goal_measure_fixture masc.goal_measure masc_candle mcp_protocol eio eio_main yojson unix base64))
+ (libraries masc_test_deps masc.patchbay masc.server exact_output_fixture goal_measure_fixture masc.goal_measure masc_candle mcp_protocol eio eio_main yojson unix base64))
 
 (test
  (name test_lane_addon_host_request)

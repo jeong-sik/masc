@@ -71,6 +71,17 @@ type patch = {
   cables : Patchbay_signal.cable list;
 }
 
+val walks_asked :
+  patch ->
+  asks:(Patchbay_first_class.module_addr -> output_id:string -> bool) ->
+  Patchbay_first_class.slug list
+(** The walks an add-on's exact request may arrive at when it leaves from a
+    [out.exact:<output_id>] that [asks] holds for, one for each way: directly,
+    or on through Gates and Switches. A condition counts as open unless its
+    constants shut it, and the filters on the way are not read, so a request may
+    still not arrive. Such a walk answers the add-on. The save check and the
+    ring both read this. *)
+
 type t
 (** The deliveries of a set of patches under one roster. *)
 

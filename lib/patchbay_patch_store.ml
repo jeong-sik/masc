@@ -559,9 +559,22 @@ let submit ~publish ~accepted ~(config : Workspace_utils.config)
                 } in
               Saved (accepted doc existing)))
 
+(* A write whose end could not be confirmed may have changed the file, so it
+   counts as a change. *)
 let save ~config ~caller ~replaces ~id ~toml =
-  submit ~publish:Patchbay_toml.save_atomic ~accepted:(fun doc _ -> doc)
-    ~config ~caller ~replaces ~id ~toml
+  let outcome =
+    submit ~publish:Patchbay_toml.save_atomic ~accepted:(fun doc _ -> doc)
+      ~config ~caller ~replaces ~id ~toml
+  in
+  (match outcome with
+  | Saved (_ : Patchbay_toml.patch_doc)
+  | Save_storage_failure (_ : storage_failure) ->
+      Lane_addon_configuration_pass.routes_changed ~config
+  | Save_already_exists _ | Save_revision_conflict _
+  | Save_validation_failure _ | Save_jack_refused _ | Save_walk_law_failure _
+  | Save_authority_denied _ ->
+      ());
+  outcome
 
 let check ~config ~caller ~replaces ~id ~toml =
   submit ~publish:Patchbay_toml.check_save ~accepted:(fun doc _ -> doc)
@@ -594,7 +607,7 @@ let unlink_patch_file ~config_root ~id : delete_outcome =
               Printf.sprintf "unlink %s: %s" path (Unix.error_message code);
           }
 
-let delete ~(config : Workspace_utils.config)
+let remove_patch ~(config : Workspace_utils.config)
     ~(caller : Patchbay_toml.caller) ~id ~expected_revision : delete_outcome =
   let config_root = config_root_of config in
   match Patchbay_toml.validate_patch_id id with
@@ -642,3 +655,13 @@ let delete ~(config : Workspace_utils.config)
           with
           | Error lock_err -> storage Take_patches_lock lock_err
           | Ok outcome -> outcome))
+
+let delete ~config ~caller ~id ~expected_revision =
+  let outcome = remove_patch ~config ~caller ~id ~expected_revision in
+  (match outcome with
+  | Deleted (_ : string) | Delete_storage_failure (_ : storage_failure) ->
+      Lane_addon_configuration_pass.routes_changed ~config
+  | Delete_not_found _ | Delete_revision_conflict _ | Delete_authority_denied _
+  | Delete_validation_failure _ ->
+      ());
+  outcome

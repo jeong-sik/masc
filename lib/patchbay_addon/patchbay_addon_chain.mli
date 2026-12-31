@@ -90,6 +90,10 @@ val observation_event_id :
   instance_id:string -> seq:int -> output_id:string -> string
 (** The id of the event one output of that commit publishes. *)
 
+val exact_event_id :
+  installation_id:string -> request_id:string -> ring:int -> string
+(** The id of the event the [ring]th sending of an exact request publishes. *)
+
 (** [<masc_dir>/patchbay/addon-receipts]. Caller supplies resolved [.masc]. *)
 val receipts_dir : masc_dir:string -> string
 

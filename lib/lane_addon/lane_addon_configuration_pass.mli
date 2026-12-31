@@ -45,6 +45,18 @@ val still_starting : config:Workspace.config -> access:Lane_addon_sources.access
     caller bounds its wait. A pass that met a declaration file while it was being
     saved attaches nothing and answers false until the next pass. *)
 
+val wake_expired_exact_waits : Lane_addon_instance.manager -> now:float -> unit
+(** What each maintenance beat does first: every live worker with an exact
+    request whose {!Lane_addon_instance.exact_retry_at} is not after [now] runs a
+    host request cycle. *)
+
+val routes_changed : config:Workspace.config -> unit
+(** A patch was saved or deleted, after it was written. Every live worker with an
+    open exact request that rang patch walks runs a host request cycle, and a ring
+    or a rest from before the change is sent again
+    ({!Lane_addon_exact_rings.run}). Which patch changed is not asked: a resting
+    request of any worker rings once more. *)
+
 val nudge_configuration : config:Workspace.config -> unit
 (** Request an immediate configuration reconciliation pass on the workspace's
     existing maintenance owner, e.g. after a Keeper owner provisions a webhook

@@ -560,7 +560,8 @@ let install () =
       (observe_lane_tool_success observer_id);
     Lane_addon_action_dispatch.install_action_settled_observer on_addon_action_settled;
     Lane_addon_instance_record.install_observation_committed_observer
-      on_addon_observation_committed
+      on_addon_observation_committed;
+    Lane_addon_exact_rings.install_port Patchbay_exact_ring.port
   end
 
 (* Runs [work] with the registered config in a fiber of the root switch, after

@@ -24,8 +24,7 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: compose-phones }
-          - { os: ubuntu-24.04, what: compose-phones-old }
+          - { os: macos-26, what: flutter-phones }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

@@ -452,7 +452,7 @@
 }
 
 @media (forced-colors: active) {
-  .kp-chat-main [data-chat-landmark] {
+  :root .kp-chat-main:is([data-illustration], :not([data-illustration])) [data-chat-landmark]:not(:focus-visible) {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }

@@ -4,7 +4,7 @@ title: "Keepers open their own ego lite Spaces, one browser Add-on worker per Sp
 status: Draft
 created: 2026-12-07
 author: vincent + claude
-related: ["browser-live-ego"]
+related: ["browser-live-ego", "a-keeper-keeps-its-browser-space"]
 ---
 
 # RFC — Keeper 가 ego Space 를 스스로 열고 고른다
@@ -260,7 +260,7 @@ type live_ego = { command : string; space : admission option }
 - worker 하나가 Space 여럿을 맡는 구조. 얻는 것이 Space 당 프로세스 하나다.
 - Profile 허용 목록과 `on_demand` 선언. 필요해지면 더한다.
 - Space 의 `purpose` 필드. Space 이름과 Profile 이 그 역할을 한다. 모자라면 더한다.
-- 자동으로 Keeper 마다 Space 를 만드는 코드. 여는 것은 Keeper 가 고른다.
+- Keeper 가 브라우저를 쓰지 않는데 Space 를 만드는 일. 어디인지 대지 않고 부른 호출은 자기 Space 로 간다(RFC-a-keeper-keeps-its-browser-space).
 - claim 없이 user 소유 Space 를 여는 길. SDK 에 없다.
 - Space 개수 상한. ego 자체 한계를 경계로 본다.
 - Keeper 마다 Space 소유를 가르는 기록과 거절. 이름은 공유한다(§4.3). Keeper 끼리 서로의 Space 를 닫는 일이 실제로 생기면 그때 더한다.

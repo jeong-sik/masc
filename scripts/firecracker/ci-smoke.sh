@@ -73,41 +73,11 @@ done
 firecracker --version
 
 opam exec -- dune build -j 4 bin/main_eio.exe bin/masc_exec_shim.exe test/firecracker/test_firecracker_smoke.exe
-# A minimal root of trusted runner programs, including the dependencies of
-# this checkout's native shim. Do not copy any host configuration or HOME.
-root="$temp/root"
-mkdir -p "$root"/{etc,sbin,opt,usr/bin,usr/local/bin}
-ln -s usr/bin "$root/bin"
-for program in sh bash cat cmp mount ip stat mkdir id test readlink df git rg head tail env sleep \
-    mktemp flock chmod mv rm sha256sum curl sync; do
-    install -m 0755 "$(type -P "$program")" "$root/usr/bin/$program"
-done
-# Give the disposable guest the same system Python interfaces as the
-# managed Debian image. Never copy site packages or the runner's home.
-install -m 0755 /usr/bin/python3 "$root/usr/bin/python3"
-pyver=$(/usr/bin/python3 -I -S -c 'import sys; print("python%d.%d" % sys.version_info[:2])')
-dpkg-query -L "lib$pyver-minimal" "lib$pyver-stdlib" |
-    grep -E "^/usr/lib/$pyver/.*\.py$" | xargs cp --parents -t "$root"
-for module in select termios _struct; do
-    file=$(/usr/bin/python3 -I -S -c "import $module; print(getattr($module, '__file__', ''))")
-    if [[ -n "$file" ]]; then cp --parents "$file" "$root"; fi
-done
-# The authorities curl checks a public site against, as in the managed image.
-cp -L --parents /etc/ssl/certs/ca-certificates.crt "$root"
-cc -Wall -Wextra -Werror scripts/firecracker/ci-workspace-map.c -o "$root/usr/bin/workspace-map"
-# Inspect one ELF at a time. Batched ldd output also contains absolute
-# program names as headers. Static executables need no interpreter.
-for executable in "$root"/usr/bin/* _build/default/bin/masc_exec_shim.exe; do
-    readelf -l "$executable" > "$temp/headers"
-    if awk '$1 == "INTERP" {found=1} END {exit !found}' "$temp/headers"; then
-        ldd "$executable"
-    fi
-done | awk '$2 == "=>" && $3 ~ /^\// {print $3} $1 ~ /^\// {print $1}' |
-    sort -u > "$temp/libraries"
-while IFS= read -r path; do
-    cp -L --parents -- "$path" "$root"
-done < "$temp/libraries"
-sh scripts/firecracker/build-rootfs.sh --tree "$root" "$temp/rootfs.ext4"
+# Boot the image that masc installs. Ubuntu lets only the programs it lists
+# open a user namespace, which is how the builder works without root.
+sudo -n sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
+python3 -I scripts/firecracker/workspace-image.py --rootfs "$temp/rootfs.ext4"
+du -h --apparent-size "$temp/rootfs.ext4"
 # One point-to-point /30 from TEST-NET-1. No bridge, forwarding,
 # masquerade or firewall changes. All fixture traffic ends on the runner.
 gateway=192.0.2.1

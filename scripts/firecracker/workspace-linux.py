@@ -28,6 +28,8 @@ LINUX_MIB = 1024
 PATH = f"{ROOT}:/usr/sbin:/usr/bin:/sbin:/bin"
 IMAGE_FILES = ("workspace-image.py", "masc-init", "build-rootfs.sh")
 ASSETS = ("kernel", "firecracker", "worker.pyz", "shim", *IMAGE_FILES)
+# What the worker itself runs. workspace-image.py names what a guest has.
+PACKAGES = ("e2fsprogs", "kmod", "mmdebstrap", "python3", "uidmap")
 
 
 def run(*argv):
@@ -95,12 +97,31 @@ def identities(bundle):
 def image_reference(bundle):
     # Named after the files that make the image. The same files keep their
     # image, and an update that is tried again finds the one it built.
-    # The kernel and the Debian packages come with the first setup. An update
-    # neither sends nor installs them, so a change to either has to add that
-    # here first: a worker already set up would keep its kernel, or fail to
-    # build an image that names a program it does not have.
+    # The kernel comes with the first setup. An update does not send it, so a
+    # change to it has to add that here first: a worker already set up would
+    # keep its kernel.
     digests = b"".join(sha256(bundle.read(name)).digest() for name in IMAGE_FILES)
     return f"masc-workspace:arm64-{sha256(digests).hexdigest()}"
+
+
+def install_packages():
+    """Bring the worker to PACKAGES, on its first setup and when a later release adds one."""
+    known = subprocess.run(["dpkg-query", "--show", "--showformat=${db:Status-Status}\\n", *PACKAGES],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    if known.returncode == 0 and set(known.stdout.split()) == {"installed"}:
+        return
+    # Only this dedicated Debian VM is modified. Use signed Debian packages.
+    os.environ["DEBIAN_FRONTEND"] = "noninteractive"
+    progress("Getting signed Debian package lists")
+    # Do not fetch source indexes or translated descriptions on the operator's
+    # first installation.
+    apt = ("apt-get", "-q", "-o", "Acquire::Retries=3", "-o", "Acquire::Languages=none",
+           "-o", "Acquire::IndexTargets::deb-src::Sources::DefaultEnabled=false")
+    # stdout belongs to the receipt that the Mac reads. Errors go to stderr.
+    quiet = dict(check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+    subprocess.run([*apt, "update", "-o", "APT::Update::Error-Mode=any"], **quiet)
+    progress("Installing the tools that build a guest image")
+    subprocess.run([*apt, "-y", "install", "--no-install-recommends", *PACKAGES], **quiet)
 
 
 def shares(memory_mib, guests):
@@ -134,19 +155,7 @@ def prepare(bundle, memory_mib):
     for name in ASSETS:
         write_new(ROOT / name, bundle.read(name), 0o755 if name == "firecracker" else 0o644,
                   refresh=True)
-    # Only this dedicated Debian VM is modified. Use signed Debian packages.
-    os.environ["DEBIAN_FRONTEND"] = "noninteractive"
-    # The last four come with the Debian image, so a worker that is only updated has them too.
-    packages = ["git", "ripgrep", "iproute2", "e2fsprogs", "curl", "python3", "kmod",
-                "ca-certificates", "libstdc++6", "libgcc-s1", "libatomic1"]
-    progress("Getting signed Debian package lists")
-    # The guest needs only binary packages. Do not fetch source indexes or
-    # translated descriptions on the operator's first installation.
-    apt = ("apt-get", "-q", "-o", "Acquire::Retries=3", "-o", "Acquire::Languages=none",
-           "-o", "Acquire::IndexTargets::deb-src::Sources::DefaultEnabled=false")
-    run(*apt, "update", "-o", "APT::Update::Error-Mode=any")
-    progress("Installing guest tools including Git, ripgrep and Python")
-    run(*apt, "-y", "install", "--no-install-recommends", *packages)
+    install_packages()
     try:
         pwd.getpwnam(USER)
     except KeyError:
@@ -484,6 +493,7 @@ def add_image(bundle, reference):
     """Build the image beside the one in use. The service takes it up when it starts again."""
     for name in IMAGE_FILES:
         write_new(ROOT / name, bundle.read(name), 0o644, refresh=True)
+    install_packages()
     # The Mac reads stdout for the receipt of a restored service, nothing else.
     subprocess.run(["runuser", "-u", USER, "--", "env", f"PATH={PATH}", "/usr/bin/python3", "-I",
                     ROOT / "workspace-image.py", "--image-only", reference],

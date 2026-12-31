@@ -26,6 +26,9 @@ from zipfile import ZipFile
 
 import workspace_monitor
 
+# An official build, which expects any Linux and not this image.
+NODE = b"v24.24.0"
+
 
 @contextmanager
 def process(argv, *, pipes=False):
@@ -149,6 +152,12 @@ def exercise_terminal(user, port, key, known_hosts, overview, stale, disconnect)
                     turn(wanted)
                 ask(b"https://github.com/", public)
                 ask(b"https://169.254.169.254/", refused)
+                if public == reached:
+                    # What a Keeper does with a tool that the image does not have.
+                    send(proc, b"curl -fsS --retry 5 https://nodejs.org/dist/" + NODE + b"/node-" + NODE
+                               + b"-linux-x64.tar.gz | tar -xz --strip-components=2 node-" + NODE
+                               + b"-linux-x64/bin/node && ./node -p '\"started-\" + process.version'\r")
+                    receive(proc, b"started-" + NODE, seconds=180)
             send(proc, b"exit 0\r")
             assert proc.wait(timeout=10) == 0
         finally:

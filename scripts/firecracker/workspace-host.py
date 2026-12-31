@@ -535,7 +535,7 @@ def change_linux(name, data, *operation):
         program = resources.read("workspace-linux.py").decode()
     capture("limactl", "shell", name, "--", "sudo", "-n", "systemd-run", "--quiet", "--pipe",
             "--wait", "--collect", "--expand-environment=no", "--unit=masc-pool-shim-update",
-            "/usr/bin/python3", "-I", "-B", "-c", program, *operation, data=data, quiet=True, timeout=240)
+            "/usr/bin/python3", "-I", "-B", "-c", program, *operation, data=data, quiet=True, timeout=900)
 
 
 def manage(name, files, operation, memory_mib):

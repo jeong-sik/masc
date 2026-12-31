@@ -664,16 +664,16 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose, 
   await newWire.press('Enter')
   const cable = page.getByTestId('patchbay-cable-strip')
   const gate = cable.getByTestId('pb-cable-gate-kind')
-  const preview = cable.getByTestId('pb-cable-pulse')
+  const tryIt = cable.getByTestId('pb-cable-pulse')
   // The comparison puts these two pictures side by side. A phone is too short for
   // all of the settings, so show the condition and what came of it.
   const revealPreview = async result => {
     await reveal(cable)
-    if (phone) await preview.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
+    if (phone) await tryIt.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
     for (const part of [gate, result]) assert.ok(await part.evaluate(fullyVisible), 'The picture must show the condition and its preview')
   }
   await gate.selectOption('always_closed')
-  await preview.click()
+  await tryIt.click()
   const blocked = cable.locator('[data-result="blocked"]')
   await blocked.waitFor()
   const rack = page.getByTestId('patchbay-chassis')
@@ -681,13 +681,13 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose, 
   await revealPreview(blocked)
   await capture(page, size + '-guided-cable-blocked')
   await gate.selectOption('always_open')
-  await preview.click()
+  await tryIt.click()
   const open = cable.locator('[data-result="open"]')
   await open.waitFor()
   await revealPreview(open)
   await capture(page, size + '-guided-cable-open')
 
-  await cable.getByTestId('pb-cable-gate-kind').selectOption('approval_clear')
+  await gate.selectOption('approval_clear')
   await start.click({ modifiers: ['Shift'] })
   const stopped = rack.locator('[data-cable-id][data-preview-stop="dynamic"][data-pulsing="false"]')
   await stopped.waitFor()

@@ -410,6 +410,23 @@ let _ = {tag|Keeper_invocation_contract|tag}
                 Path("assets/deep/client.mjs"),
             ]), {})
 
+    def test_an_ocaml_suite_runs_when_the_text_of_a_skill_it_names_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "test").mkdir()
+            (root / "test" / "dune").write_text("""
+(test (name shipped) (deps (source_tree ../skills)))
+(test (name addon) (deps (source_tree ../addons/msx/skills)))
+(test (name judge) (deps (source_tree ../prompts)))
+""", encoding="utf-8")
+            for path, suite in (("skills/draw/SKILL.md", "shipped"),
+                                ("skills/draw/references/charts.md", "shipped"),
+                                ("addons/msx/skills/play/SKILL.md", "addon")):
+                with self.subTest(path=path):
+                    self.assertEqual(select_suites(root, [Path(path)]), {suite: [path]})
+            self.assertEqual(select_suites(root, [Path("prompts/judge.md"), Path("prompts/skills.md"),
+                                                  Path("docs/skills/notes.md")]), {})
+
     def test_a_suite_owns_the_stanza_modules_its_driver_reaches(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()

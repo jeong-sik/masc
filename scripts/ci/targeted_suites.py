@@ -338,7 +338,8 @@ def suites_naming(repo_root: pathlib.Path, changed: list[str]) -> dict[str, set[
     `test/dune` and has no OCaml driver, so every file the rule depends on
     counts. OCaml suites count their scripts, page sources and the data they
     keep in their own directory: an edited expected value is an edited test.
-    Shared data such as prompts would select hundreds of unrelated suites.
+    Shared data such as prompts would select hundreds of unrelated suites. Files
+    in a `skills` folder count too: few suites name one, and they read its text.
 
     CHANGED is compared with the names themselves, not with the files they
     match in the checkout: a suite whose file the pull request removed has to
@@ -346,7 +347,10 @@ def suites_naming(repo_root: pathlib.Path, changed: list[str]) -> dict[str, set[
     """
     # Only the changed file has a meaningful suffix for a source_tree or a
     # glob such as assets/*. Match removed inputs the same way as live ones.
-    sources = [path for path in changed if os.path.splitext(path)[1] in _RUNTIME_SOURCE_SUFFIXES]
+    sources = [
+        path for path in changed
+        if os.path.splitext(path)[1] in _RUNTIME_SOURCE_SUFFIXES or "skills" in path.split("/")[:-1]
+    ]
     selected: dict[str, set[str]] = {}
     for directory in discover_dune_dirs(repo_root):
         for form in included_forms(str(repo_root / directory / "dune")):

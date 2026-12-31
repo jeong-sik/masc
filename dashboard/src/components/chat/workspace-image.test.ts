@@ -14,6 +14,7 @@ const png = Uint8Array.from(atob(
 afterEach(() => {
   cleanup()
   clearWorkspaceMediaCache()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -158,4 +159,67 @@ it('reuses the shared LRU cache across remounts and releases leases on unmount',
 
   second.unmount()
   expect(getWorkspaceMediaCacheStats().activeLeases).toBe(0)
+})
+
+it('aborts in-flight lightbox download on unmount and path switch, and guards same-tick double-click', async () => {
+  vi.stubGlobal('IntersectionObserver', undefined)
+  const pathA = '/api/v1/attachments/att_' + '1'.repeat(64)
+  const pathB = '/api/v1/attachments/att_' + '2'.repeat(64)
+  const downloadCalls: Array<{ readonly signal: AbortSignal | null | undefined; readonly resolve: (res: Response) => void }> = []
+  const fetchMock = vi.fn<typeof globalThis.fetch>((input, init) => {
+    const url = String(input)
+    if (url.includes('download=1')) {
+      return new Promise<Response>((resolve) => {
+        downloadCalls.push({ signal: init?.signal, resolve })
+      })
+    }
+    return Promise.resolve(new Response(png, { headers: { 'Content-Type': 'image/png' } }))
+  })
+  vi.stubGlobal('fetch', fetchMock)
+
+  const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+  const createObjectURL = vi.fn(() => 'blob:img-url')
+  vi.stubGlobal('URL', class extends URL {
+    static override createObjectURL = createObjectURL
+    static override revokeObjectURL = vi.fn()
+  })
+
+  const epoch = currentSessionEpoch()
+  const view = render(html`<${WorkspaceChatImage} path=${pathA} caption="이미지 A" workspaceEpoch=${epoch} />`)
+  fireEvent.click(await view.findByRole('button', { name: '이미지 A 크게 보기' }))
+  const dialog = within(await view.findByRole('dialog'))
+  fireEvent.click(dialog.getByRole('button', { name: '파일 정보와 작업' }))
+  const downloadBtn = dialog.getByRole('button', { name: '다운로드' }) as HTMLButtonElement
+
+  // Same-tick double-click must only issue one download request.
+  act(() => {
+    downloadBtn.click()
+    downloadBtn.click()
+  })
+  await waitFor(() => expect(downloadCalls).toHaveLength(1))
+
+  // Switching image path aborts the in-flight download for Image A and avoids clobbering Image B.
+  view.rerender(html`<${WorkspaceChatImage} path=${pathB} caption="이미지 B" workspaceEpoch=${epoch} />`)
+  expect(downloadCalls[0]!.signal?.aborted).toBe(true)
+
+  await act(async () => {
+    downloadCalls[0]!.resolve(new Response('download failed', { status: 500 }))
+    await Promise.resolve()
+  })
+  expect(dialog.queryByRole('alert')).toBeNull()
+
+  // Start Image B download, then unmount before settlement.
+  fireEvent.click(dialog.getByRole('button', { name: '다운로드' }))
+  await waitFor(() => expect(downloadCalls).toHaveLength(2))
+  const objectUrlCountBeforeUnmount = createObjectURL.mock.calls.length
+
+  view.unmount()
+  expect(downloadCalls[1]!.signal?.aborted).toBe(true)
+
+  await act(async () => {
+    downloadCalls[1]!.resolve(new Response(png, { status: 200, headers: { 'Content-Type': 'image/png' } }))
+    await Promise.resolve()
+  })
+  expect(anchorClick).not.toHaveBeenCalled()
+  expect(createObjectURL.mock.calls.length).toBe(objectUrlCountBeforeUnmount)
 })

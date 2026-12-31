@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 
 import { storedUpload } from '../../test-support/attachment-upload'
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DOCUMENT_FORMAT_WIRE_MIME, type AttachmentRef } from '../../api/attachments'
 import { AttachmentGallery } from '../../components/attachments/attachment-gallery'
 import { authSession, bumpSessionEpoch } from '../../core/auth'
+import { shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import {
   HwpEditorModal,
@@ -669,5 +670,142 @@ describe('Same-origin HWP Studio fail-closed privacy protection', () => {
     expect(createEditorMock.mock.calls[0]![1]).toEqual({
       studioUrl: `${window.location.origin}${MASC_HWP_STUDIO_ASSET_PATH}`,
     })
+  })
+
+  it('aborts in-flight saved-file download on modal unmount and prevents same-tick double fetch', async () => {
+    const mockEditor = makeMockEditor()
+    createEditorMock.mockResolvedValue(mockEditor)
+
+    const downloadCalls: Array<{ readonly signal: AbortSignal | null | undefined; readonly resolve: (res: Response) => void }> = []
+    const fetchMock = vi.fn<typeof fetch>((input, init) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (method === 'GET' && url.includes(`/api/v1/attachments/${ORIG_ID}`)) {
+        return Promise.resolve(new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/octet-stream' },
+        }))
+      }
+      if (method === 'POST' && url.endsWith('/api/v1/attachments')) {
+        return Promise.resolve(storedUpload(init, {
+          attachment_id: NEW_ID,
+          mime_type: DOCUMENT_FORMAT_WIRE_MIME.hwpx,
+          kind: 'document',
+          filename: '공문-edited.hwpx',
+        }))
+      }
+      if (method === 'GET' && url.includes(`/api/v1/attachments/${NEW_ID}`) && url.includes('download=1')) {
+        return new Promise<Response>((resolve) => {
+          downloadCalls.push({ signal: init?.signal, resolve })
+        })
+      }
+      return Promise.resolve(new Response(null, { status: 404 }))
+    })
+
+    const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+    const createObjectURL = vi.fn(() => 'blob:saved-hwpx')
+    vi.stubGlobal('URL', class extends URL {
+      static override createObjectURL = createObjectURL
+      static override revokeObjectURL = vi.fn()
+    })
+
+    const view = render(html`
+      <${HwpEditorModal}
+        attachment=${makeHwpAttachment()}
+        onClose=${vi.fn()}
+        studioUrl=${MASC_HWP_STUDIO_ASSET_PATH}
+        fetchImpl=${fetchMock}
+      />
+    `)
+
+    await waitFor(() => expect(view.getByTestId('hwp-editor-save-btn').hasAttribute('disabled')).toBe(false))
+    fireEvent.click(view.getByTestId('hwp-editor-save-btn'))
+    const downloadBtn = await view.findByTestId('hwp-editor-download-saved-btn')
+
+    // Same-tick double-click issues only 1 download fetch.
+    act(() => {
+      downloadBtn.click()
+      downloadBtn.click()
+    })
+    await waitFor(() => expect(downloadCalls).toHaveLength(1))
+
+    const toastsBefore = shellToasts.peek().length
+    view.unmount()
+    expect(downloadCalls[0]!.signal?.aborted).toBe(true)
+
+    await act(async () => {
+      downloadCalls[0]!.resolve(new Response('saved bytes', { status: 200, headers: { 'Content-Type': 'application/hwp+zip' } }))
+      await Promise.resolve()
+    })
+
+    expect(anchorClick).not.toHaveBeenCalled()
+    expect(createObjectURL).not.toHaveBeenCalled()
+    expect(shellToasts.peek().length).toBe(toastsBefore)
+  })
+
+  it('suppresses error toast when sessionEpoch changes mid-download in a host that closes the modal on onClose', async () => {
+    const mockEditor = makeMockEditor()
+    createEditorMock.mockResolvedValue(mockEditor)
+
+    const downloadSignals: Array<AbortSignal | null | undefined> = []
+    const fetchMock = vi.fn<typeof fetch>((input, init) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (method === 'GET' && url.includes(`/api/v1/attachments/${ORIG_ID}`)) {
+        return Promise.resolve(new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/octet-stream' },
+        }))
+      }
+      if (method === 'POST' && url.endsWith('/api/v1/attachments')) {
+        return Promise.resolve(storedUpload(init, {
+          attachment_id: NEW_ID,
+          mime_type: DOCUMENT_FORMAT_WIRE_MIME.hwpx,
+          kind: 'document',
+          filename: '공문-edited.hwpx',
+        }))
+      }
+      if (method === 'GET' && url.includes(`/api/v1/attachments/${NEW_ID}`) && url.includes('download=1')) {
+        downloadSignals.push(init?.signal)
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('The operation was aborted.', 'AbortError'))
+          }, { once: true })
+        })
+      }
+      return Promise.resolve(new Response(null, { status: 404 }))
+    })
+
+    const attachment = makeHwpAttachment()
+    function Host() {
+      const [open, setOpen] = useState(true)
+      return open ? html`
+        <${HwpEditorModal}
+          attachment=${attachment}
+          onClose=${() => setOpen(false)}
+          studioUrl=${MASC_HWP_STUDIO_ASSET_PATH}
+          fetchImpl=${fetchMock}
+        />
+      ` : null
+    }
+
+    const view = render(html`<${Host} />`)
+    await waitFor(() => expect(view.getByTestId('hwp-editor-save-btn').hasAttribute('disabled')).toBe(false))
+    fireEvent.click(view.getByTestId('hwp-editor-save-btn'))
+    const downloadBtn = await view.findByTestId('hwp-editor-download-saved-btn')
+
+    fireEvent.click(downloadBtn)
+    await waitFor(() => expect(downloadSignals).toHaveLength(1))
+
+    const toastsBefore = shellToasts.peek().slice()
+    // Flush the full abort microtask chain before act() commits Host's setOpen(false) unmount,
+    // matching browser scheduling where microtasks settle ahead of React's commit task.
+    await act(async () => {
+      bumpSessionEpoch()
+      for (let i = 0; i < 8; i += 1) await Promise.resolve()
+    })
+    await waitFor(() => expect(view.queryByTestId('hwp-editor-dialog')).toBeNull())
+    expect(downloadSignals[0]?.aborted).toBe(true)
+    expect(shellToasts.peek()).toEqual(toastsBefore)
   })
 })

@@ -1199,4 +1199,181 @@ describe('<DocumentPreviewCard> RBAC Zero-404, Import to Draft & Lazy HWP Edit',
       expect(importButton().disabled).toBe(false)
     },
   )
+
+  it('aborts in-flight original/PDF downloads in DocumentPageViewerHost on document switch and modal close without clobbering successor state', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const docASha = 'a'.repeat(64)
+    const docAId = `att_${docASha}`
+    const docA = makeDocAttachment({
+      id: docAId,
+      attachment_id: docAId,
+      sha256: docASha,
+      url: `/api/v1/attachments/${docAId}`,
+      filename: 'doc-a.docx',
+    })
+    const docBSha = 'b'.repeat(64)
+    const docBId = `att_${docBSha}`
+    const docB = makeDocAttachment({
+      id: docBId,
+      attachment_id: docBId,
+      sha256: docBSha,
+      url: `/api/v1/attachments/${docBId}`,
+      filename: 'doc-b.docx',
+    })
+
+    const downloadCalls: Array<{
+      readonly url: string
+      readonly signal: AbortSignal | null | undefined
+      readonly resolve: (res: Response) => void
+    }> = []
+
+    const fetchMock = vi.fn<typeof fetch>((input, init) => {
+      const url = String(input)
+      if (url.endsWith('/rendition')) {
+        return Promise.resolve(new Response(JSON.stringify(makeRenderedPayload('docx', 1)), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }))
+      }
+      if (url.includes('/pages/')) {
+        return Promise.resolve(new Response(PNG_BYTES, { status: 200, headers: { 'Content-Type': 'image/png' } }))
+      }
+      if (url.includes('download=1')) {
+        return new Promise<Response>((resolve) => {
+          downloadCalls.push({ url, signal: init?.signal, resolve })
+        })
+      }
+      return Promise.resolve(new Response(null, { status: 404 }))
+    })
+
+    const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+    const createObjectURL = vi.fn((blob: Blob) => {
+      if (blob.type === 'image/png') return 'blob:page-img'
+      return 'blob:download-file'
+    })
+    vi.stubGlobal('URL', class extends URL {
+      static override createObjectURL = createObjectURL
+      static override revokeObjectURL = vi.fn()
+    })
+
+    const view = render(html`<${DocumentPageViewerHost} fetchImpl=${fetchMock} />`)
+    act(() => openDocumentPageViewer(docA))
+
+    const origBtnA = (await view.findByRole('button', { name: '원본 다운로드' })) as HTMLButtonElement
+    const pdfBtnA = (await view.findByRole('button', { name: 'PDF 다운로드' })) as HTMLButtonElement
+
+    // Same-tick double-click on both Original and PDF downloads issues only 1 request each.
+    act(() => {
+      origBtnA.click()
+      origBtnA.click()
+      pdfBtnA.click()
+      pdfBtnA.click()
+    })
+    await waitFor(() => expect(downloadCalls).toHaveLength(2))
+
+    const [origCallA, pdfCallA] = downloadCalls
+
+    // Switch viewer from Doc A to Doc B before either download resolves.
+    act(() => openDocumentPageViewer(docB))
+
+    expect(origCallA!.signal?.aborted).toBe(true)
+    expect(pdfCallA!.signal?.aborted).toBe(true)
+
+    await waitFor(() => {
+      expect(view.getByRole('heading', { name: 'doc-b.docx' })).toBeTruthy()
+      expect((view.getByRole('button', { name: '원본 다운로드' }) as HTMLButtonElement).disabled).toBe(false)
+      expect((view.getByRole('button', { name: 'PDF 다운로드' }) as HTMLButtonElement).disabled).toBe(false)
+    })
+
+    const downloadUrlsBeforeSettle = createObjectURL.mock.results.filter((r) => r.value === 'blob:download-file').length
+
+    // Settle Doc A original with 200 OK and Doc A PDF with 500 error: neither may trigger blob download or write actionError onto Doc B.
+    await act(async () => {
+      origCallA!.resolve(new Response('doc-a bytes', { status: 200, headers: { 'Content-Type': 'application/octet-stream' } }))
+      pdfCallA!.resolve(new Response(JSON.stringify({ error: 'doc-a pdf failed' }), { status: 500, headers: { 'Content-Type': 'application/json' } }))
+      await Promise.resolve()
+    })
+
+    expect(anchorClick).not.toHaveBeenCalled()
+    expect(createObjectURL.mock.results.filter((r) => r.value === 'blob:download-file').length).toBe(downloadUrlsBeforeSettle)
+    expect(view.queryByRole('alert')).toBeNull()
+
+    // Start Original & PDF downloads on Doc B, then close modal before either resolves.
+    fireEvent.click(view.getByRole('button', { name: '원본 다운로드' }))
+    fireEvent.click(view.getByRole('button', { name: 'PDF 다운로드' }))
+    await waitFor(() => expect(downloadCalls).toHaveLength(4))
+
+    const origCallB = downloadCalls[2]!
+    const pdfCallB = downloadCalls[3]!
+
+    act(() => closeDocumentPageViewer())
+    expect(origCallB.signal?.aborted).toBe(true)
+    expect(pdfCallB.signal?.aborted).toBe(true)
+
+    await act(async () => {
+      origCallB.resolve(new Response('doc-b bytes', { status: 200, headers: { 'Content-Type': 'application/octet-stream' } }))
+      pdfCallB.resolve(new Response('doc-b pdf', { status: 200, headers: { 'Content-Type': 'application/pdf' } }))
+      await Promise.resolve()
+    })
+
+    expect(anchorClick).not.toHaveBeenCalled()
+    expect(createObjectURL.mock.results.filter((r) => r.value === 'blob:download-file').length).toBe(downloadUrlsBeforeSettle)
+  })
+
+  it('aborts in-flight original download on DocumentPreviewCard unmount and attachment switch, and prevents same-tick double fetch', async () => {
+    authSession.value = { ...makeSignedInSession({ role: 'admin' }), contentAccess: 'shared_read_only' }
+    const docASha = 'e'.repeat(64)
+    const docAId = `att_${docASha}`
+    const docA = makeDocAttachment({ id: docAId, attachment_id: docAId, sha256: docASha, url: `/api/v1/attachments/${docAId}`, filename: 'a.docx' })
+    const docBSha = 'f'.repeat(64)
+    const docBId = `att_${docBSha}`
+    const docB = makeDocAttachment({ id: docBId, attachment_id: docBId, sha256: docBSha, url: `/api/v1/attachments/${docBId}`, filename: 'b.docx' })
+
+    const calls: Array<{ readonly signal: AbortSignal | null | undefined; readonly resolve: (res: Response) => void }> = []
+    const fetchMock = vi.fn<typeof fetch>((_input, init) => new Promise<Response>((resolve) => {
+      calls.push({ signal: init?.signal, resolve })
+    }))
+
+    const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+    const createObjectURL = vi.fn(() => 'blob:card-download')
+    vi.stubGlobal('URL', class extends URL {
+      static override createObjectURL = createObjectURL
+      static override revokeObjectURL = vi.fn()
+    })
+
+    const view = render(html`<${DocumentPreviewCard} attachment=${docA} fetchImpl=${fetchMock} />`)
+    const btn = view.getByRole('button', { name: '원본 다운로드' }) as HTMLButtonElement
+
+    // Same-tick double click triggers only 1 fetch.
+    act(() => {
+      btn.click()
+      btn.click()
+    })
+    await waitFor(() => expect(calls).toHaveLength(1))
+
+    // Switch attachment while Doc A is still downloading.
+    view.rerender(html`<${DocumentPreviewCard} attachment=${docB} fetchImpl=${fetchMock} />`)
+    expect(calls[0]!.signal?.aborted).toBe(true)
+    expect((view.getByRole('button', { name: '원본 다운로드' }) as HTMLButtonElement).disabled).toBe(false)
+
+    // Settling Doc A with an error must not render an alert on Doc B.
+    await act(async () => {
+      calls[0]!.resolve(new Response('fail', { status: 500 }))
+      await Promise.resolve()
+    })
+    expect(view.queryByRole('alert')).toBeNull()
+
+    // Start Doc B download, then unmount before it settles.
+    fireEvent.click(view.getByRole('button', { name: '원본 다운로드' }))
+    await waitFor(() => expect(calls).toHaveLength(2))
+    view.unmount()
+    expect(calls[1]!.signal?.aborted).toBe(true)
+
+    await act(async () => {
+      calls[1]!.resolve(new Response('bytes', { status: 200 }))
+      await Promise.resolve()
+    })
+    expect(anchorClick).not.toHaveBeenCalled()
+    expect(createObjectURL).not.toHaveBeenCalled()
+  })
 })

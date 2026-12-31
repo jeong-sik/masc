@@ -45,6 +45,7 @@ export function DocumentPageViewerHost({
   return html`
     <${ShellPart} name="문서 보기" onFail=${closeDocumentPageViewer}>
       <${documentPageViewer.Component}
+        key=${current.attachment_id}
         attachment=${current}
         onClose=${closeDocumentPageViewer}
         fetchImpl=${fetchImpl}

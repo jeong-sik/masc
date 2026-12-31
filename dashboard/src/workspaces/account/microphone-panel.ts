@@ -21,19 +21,28 @@ export function MicrophonePanel(): ReactElement {
   const [micLevel, setMicLevel] = useState(0)
   const [micError, setMicError] = useState<string | null>(null)
   const probeRef = useRef<AbortController | null>(null)
+  const mountedRef = useRef(true)
+  const enumSeqRef = useRef(0)
 
   const refreshDevices = async () => {
+    const seq = ++enumSeqRef.current
     setDeviceError(null)
     try {
-      setDevices(await enumerateMicrophones())
+      const list = await enumerateMicrophones()
+      if (!mountedRef.current || seq !== enumSeqRef.current) return
+      setDevices(list)
     } catch (err) {
+      if (!mountedRef.current || seq !== enumSeqRef.current) return
       setDeviceError(err instanceof Error ? err.message : String(err))
     }
   }
 
   useEffect(() => {
+    mountedRef.current = true
     void refreshDevices()
     return () => {
+      mountedRef.current = false
+      enumSeqRef.current += 1
       probeRef.current?.abort()
       probeRef.current = null
     }
@@ -53,10 +62,14 @@ export function MicrophonePanel(): ReactElement {
     probeRef.current = controller
     const handle = await startMicLevelProbe({
       signal: controller.signal,
-      onLevel: (rms) => setMicLevel(rms),
-      onError: setMicError,
+      onLevel: (rms) => {
+        if (mountedRef.current && probeRef.current === controller) setMicLevel(rms)
+      },
+      onError: (message) => {
+        if (mountedRef.current && probeRef.current === controller) setMicError(message)
+      },
     })
-    if (probeRef.current !== controller) {
+    if (!mountedRef.current || probeRef.current !== controller) {
       handle?.stop()
       return
     }

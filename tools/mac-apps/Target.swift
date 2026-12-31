@@ -203,6 +203,8 @@ final class Things: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSText
         // Above lies over the middle of Below.
         button("Below", NSRect(x: 230, y: 498, width: 80, height: 30), #selector(pressed))
         button("Above", NSRect(x: 250, y: 494, width: 40, height: 38), #selector(pressed))
+        button("Link", NSRect(x: 20, y: 538, width: 80, height: 30), #selector(openAnotherApp))
+        button("Alert…", NSRect(x: 115, y: 538, width: 80, height: 30), #selector(ask))
         spinner.style = .spinning
         status.frame = NSRect(x: 20, y: 378, width: 290, height: 24)
         let rows = NSScrollView(frame: NSRect(x: 330, y: 20, width: 240, height: 560))
@@ -297,8 +299,15 @@ final class Things: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSText
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    /// As a link does that belongs to another app.
+    @objc func openAnotherApp(_ sender: NSButton) {
+        pressed(sender)
+        NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Calculator.app"))
+    }
+
     /// Nothing else of the app answers before somebody has.
     @objc func ask(_ sender: NSButton) {
+        if sender.title == "Alert…" { NSApp.activate(ignoringOtherApps: true) }
         let alert = NSAlert()
         alert.messageText = "Throw it away?"
         alert.addButton(withTitle: "Throw away")

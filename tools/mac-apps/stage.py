@@ -321,6 +321,10 @@ _graphics.CGEventCreate.argtypes = [ctypes.c_void_p]
 _graphics.CGEventGetLocation.restype = _Point
 _graphics.CGEventGetLocation.argtypes = [ctypes.c_void_p]
 _graphics.CGWarpMouseCursorPosition.argtypes = [_Point]
+_graphics.CGEventSourceCreate.restype = ctypes.c_void_p
+_graphics.CGEventSourceCreate.argtypes = [ctypes.c_int32]
+_graphics.CGEventSourceSecondsSinceLastEventType.restype = ctypes.c_double
+_graphics.CGEventSourceSecondsSinceLastEventType.argtypes = [ctypes.c_int32, ctypes.c_uint32]
 _graphics.CGEventCreateKeyboardEvent.restype = ctypes.c_void_p
 _graphics.CGEventCreateKeyboardEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint16, ctypes.c_bool]
 _graphics.CGEventPost.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
@@ -336,14 +340,20 @@ def put_pointer(at: Spot) -> None:
 
 
 KEY_X = 7
-_FROM_THE_KEYBOARD = 0
+_FROM_THE_KEYBOARD, _HARDWARE, _KEY_DOWN = 0, 1, 10
+_HAND = _graphics.CGEventSourceCreate(_HARDWARE)
 
 
 def type_by_hand(key: int) -> None:
-    """As if somebody at the Mac pressed it: macOS decides which app it goes to."""
+    """As if somebody at the Mac pressed it: macOS decides which app it goes to, and counts it as a key of the hardware."""
     for pressed in (True, False):
-        _graphics.CGEventPost(_FROM_THE_KEYBOARD, _graphics.CGEventCreateKeyboardEvent(None, key, pressed))
+        _graphics.CGEventPost(_FROM_THE_KEYBOARD, _graphics.CGEventCreateKeyboardEvent(_HAND, key, pressed))
         time.sleep(0.01)
+
+
+def seconds_since_a_key() -> float:
+    """What macOS says of the keyboard to whoever asks."""
+    return float(_graphics.CGEventSourceSecondsSinceLastEventType(_HARDWARE, _KEY_DOWN))
 
 
 # -- The report.

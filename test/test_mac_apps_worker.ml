@@ -141,6 +141,9 @@ module Scene () = struct
   let frame = { left = 100.; top = 200.; wide = 800.; high = 600. }
   let window = Mac.window notes ~number:1 ~title:"Bread" frame [ new_note; label "3 notes" (at 200. 210. 80. 20.); body ]
 
+  let mail = Mac.new_app ~pid:20 "Mail"
+  let open_mail () = let (_ : element) = Mac.window mail ~number:200 ~title:"Inbox" frame [] in ()
+
   let pointer () =
     List.filter_map (function
         | Mouse { towards; motion; on_screen; in_window; clicks; held } -> Some (towards, motion, on_screen, in_window, clicks, held)
@@ -359,24 +362,62 @@ let an_app_is_in_the_back_again_after_a_while () =
   S.Work.stop S.worker;
   check bool "none is left when the worker ends" false S.notes.active
 
-(* An alert brings its app up, and a link the browser. *)
+(* A press can bring its own app up, and a link the browser. *)
 let what_comes_up_by_itself_goes_back () =
   let module S = Scene () in
-  let mail = S.Mac.new_app ~pid:20 "Mail" in
-  let (_ : element) = S.Mac.window mail ~number:200 ~title:"Inbox" S.frame [] in
+  S.open_mail ();
   let number = number_of (S.look 1) "button \"New\"" in
-  let press ~brings_up ~by_hand =
-    S.new_note.does <- [ "AXPress", (fun () ->
-        S.Mac.after 0.1 (fun () ->
-            if by_hand then S.Mac.used_by_hand := !S.Mac.time;
-            S.Mac.bring_up brings_up);
-        Ok ()) ];
-    went_well (S.run [ click [ on number ] ]) in
   List.iter (fun pid ->
-      press ~brings_up:pid ~by_hand:false;
-      check int "the person has their app again" 7 !S.Mac.front) [ 10; 20 ];
-  press ~brings_up:20 ~by_hand:true;
-  check int "one that somebody goes to stays" 20 !S.Mac.front
+      S.new_note.does <- [ "AXPress", (fun () -> S.Mac.after 0.1 (fun () -> S.Mac.bring_up pid); Ok ()) ];
+      went_well (S.run [ click [ on number ] ]);
+      check int "the person has their app again" 7 !S.Mac.front) [ 10; S.mail.pid ]
+
+(* The app can come up with it, or while the run is already at another step. *)
+let an_alert_goes_back_while_somebody_types () =
+  List.iter (fun later ->
+      let module S = Scene () in
+      let number = number_of (S.look 1) "button \"New\"" in
+      let has_come_up = ref false in
+      S.new_note.does <- [ "AXPress", (fun () ->
+          S.Mac.after 0.1 (fun () ->
+              let ok = S.button "OK" (at 310. 310. 60. 20.) in
+              let (_ : element) =
+                S.Mac.window S.notes ~number:3 { left = 300.; top = 300.; wide = 300.; high = 100. } [ ok ] in
+              S.Mac.after later (fun () -> has_come_up := true; S.Mac.bring_up S.notes.pid));
+          Ok ()) ];
+      S.Mac.on_sleep := S.Mac.by_hand;
+      went_well (S.run (click [ on number ] :: List.init 12 (fun _ -> wait 300)));
+      check bool "the app came up during the run" true !has_come_up;
+      check int "the person has their app again" 7 !S.Mac.front) [ 0.; 2. ]
+
+(* To the one that the run works in, or to another one. It can come up at once, or while the run is already at another
+   step. *)
+let whoever_goes_to_another_app_stays_there () =
+  List.iter (fun (pid, later) ->
+      let module S = Scene () in
+      S.open_mail ();
+      S.Mac.after 1. (fun () -> S.Mac.by_hand (); S.Mac.after later (fun () -> S.Mac.bring_up pid));
+      went_well (S.run (List.init 12 (fun _ -> wait 300)));
+      check int "they keep it" pid !S.Mac.front) [ 10, 0.1; 10, 2.; 20, 0.1; 20, 2. ]
+
+let whoever_starts_an_app_stays_in_it () =
+  let module S = Scene () in
+  S.Mac.after 0.2 S.Mac.by_hand;
+  S.Mac.after 6. (fun () -> S.open_mail (); S.Mac.bring_up S.mail.pid);
+  went_well (S.run (List.init 8 (fun _ -> wait 1_000)));
+  check int "they keep it" S.mail.pid !S.Mac.front
+
+let an_app_that_a_run_starts_goes_back () =
+  List.iter (fun has_a_window ->
+      let module S = Scene () in
+      S.Mac.on_sleep := S.Mac.by_hand;
+      S.Mac.on_disk := [ { shown_as = "Mail"; file_name = "Mail"; path = "/Applications/Mail.app" } ];
+      S.Mac.starts := (fun _ _ ->
+          S.Mac.after 1. (fun () -> if has_a_window then S.open_mail (); S.Mac.bring_up S.mail.pid);
+          S.mail.pid);
+      let ran = S.run ~window:None [ step "open" [ "app", `String "Mail" ] ] in
+      if has_a_window then went_well ran else stops_at 0 ran;
+      check int "the person has their app again" 7 !S.Mac.front) [ true; false ]
 
 (* A system can put a window of an app in the back over the one that somebody works in. *)
 let whoever_works_in_front_has_their_window_on_top_again () =
@@ -1541,10 +1582,9 @@ let an_app_with_a_sheet_is_seen_as_a_whole () =
 
 let what_opens_in_another_app_is_named () =
   let module S = Scene () in
-  let mail = S.Mac.new_app ~pid:20 "Mail" in
   let reply = S.button "Reply" (at 110. 210. 60. 24.) in
   S.new_note.does <- [ "AXPress", (fun () ->
-      let (_ : element) = S.Mac.window mail ~number:200 ~title:"Inbox" S.frame [ reply ] in
+      let (_ : element) = S.Mac.window S.mail ~number:200 ~title:"Inbox" S.frame [ reply ] in
       Ok ()) ];
   let number = number_of (S.look 1) "button \"New\"" in
   let ran = S.run [ click [ on number ] ] in
@@ -1630,15 +1670,36 @@ let a_step_that_fails_gives_the_screen_back () =
   check int "their app" 7 !S.Mac.front;
   check bool "their cursor" true (!S.Mac.pointer = still)
 
-let whoever_takes_the_screen_keeps_it () =
+let what_a_step_in_front_brings_up_goes_back () =
   let module S = Scene () in
-  let mail = S.Mac.new_app ~pid:20 "Mail" in
-  let (_ : element) = S.Mac.window mail ~number:200 ~title:"Inbox" S.frame [] in
-  S.Mac.after 1. (fun () -> S.Mac.bring_up 20; S.Mac.pointer := { x = 77.; y = 77. });
-  stops_at 1 (S.run ~front:true [ wait 2_000; click (there (10., 10.)) ]);
-  check int "nothing is clicked in what came up" 0 (List.length (S.pointer ()));
-  check int "it stays in front" 20 !S.Mac.front;
-  check bool "with the cursor where the person has it" true (!S.Mac.pointer = { x = 77.; y = 77. })
+  S.open_mail ();
+  S.Mac.on_press := (fun _ -> S.Mac.bring_up S.mail.pid);
+  went_well (S.run ~front:true [ click (there (10., 10.)) ]);
+  check int "the person has their app again" 7 !S.Mac.front;
+  check bool "and their cursor" true (!S.Mac.pointer = still)
+
+let a_window_goes_back_into_the_dock_with_its_app () =
+  let module S = Scene () in
+  set S.window "AXMinimized" (Flag true);
+  S.window.takes <- "AXMinimized" :: S.window.takes;
+  S.Mac.unheard := max_int;
+  let ran = S.run ~front:true [ click (there (10., 10.)) ] in
+  check bool ("the app does not come to the front: " ^ ran.words) true ran.refused;
+  check bool "its window is where it was" true (get S.window "AXMinimized" = Flag true)
+
+let whoever_takes_the_screen_keeps_it () =
+  List.iter (fun (last, ends) ->
+      let module S = Scene () in
+      S.open_mail ();
+      S.Mac.after 1. (fun () ->
+          S.Mac.by_hand ();
+          S.Mac.bring_up S.mail.pid;
+          S.Mac.pointer := { x = 77.; y = 77. });
+      ends (S.run ~front:true [ wait 2_000; last ]);
+      check int "nothing is clicked in what came up" 0 (List.length (S.pointer ()));
+      check int "it stays in front" S.mail.pid !S.Mac.front;
+      check bool "with the cursor where the person has it" true (!S.Mac.pointer = { x = 77.; y = 77. }))
+    [ click (there (10., 10.)), stops_at 1; wait 5_000, went_well ]
 
 let what_floats_over_the_app_is_not_clicked () =
   let module S = Scene () in
@@ -1727,8 +1788,7 @@ let runs_in_one_app_take_turns () =
 
 let runs_in_two_apps_go_on_together () =
   let module S = Scene () in
-  let mail = S.Mac.new_app ~pid:20 "Mail" in
-  let (_ : element) = S.Mac.window mail ~number:200 ~title:"Inbox" S.frame [ S.button "Reply" (at 110. 210. 60. 24.) ] in
+  let (_ : element) = S.Mac.window S.mail ~number:200 ~title:"Inbox" S.frame [ S.button "Reply" (at 110. 210. 60. 24.) ] in
   let ada = number_of (S.look ~keeper:"ada" 1) "button \"New\"" in
   let bob = number_of (S.look ~keeper:"bob" 200) "button \"Reply\"" in
   let answered = ref false in
@@ -1912,6 +1972,10 @@ let () =
       case "an app in the back does what it does in front" an_app_in_the_back_does_what_it_does_in_front;
       case "an app is in the back again after a while" an_app_is_in_the_back_again_after_a_while;
       case "what comes up by itself goes back" what_comes_up_by_itself_goes_back;
+      case "an alert goes back while somebody types" an_alert_goes_back_while_somebody_types;
+      case "whoever goes to another app stays there" whoever_goes_to_another_app_stays_there;
+      case "whoever starts an app stays in it" whoever_starts_an_app_stays_in_it;
+      case "an app that a run starts goes back" an_app_that_a_run_starts_goes_back;
       case "whoever works in front has their window on top again" whoever_works_in_front_has_their_window_on_top_again;
       case "somebody in the same app has the keyboard again" somebody_in_the_same_app_has_the_keyboard_again;
       case "what only rests on a thing needs the front" what_only_rests_on_a_thing_needs_the_front;
@@ -1991,6 +2055,8 @@ let () =
       case "an app that does not come up is asked again" an_app_that_does_not_come_up_is_asked_again;
       case "an app that comes up as it opens goes back" an_app_that_comes_up_as_it_opens_goes_back;
       case "what is beyond the screen is not clicked" what_is_beyond_the_screen_is_not_clicked;
+      case "what a step in front brings up goes back" what_a_step_in_front_brings_up_goes_back;
+      case "a window goes back into the Dock with its app" a_window_goes_back_into_the_dock_with_its_app;
       case "whoever takes the screen keeps it" whoever_takes_the_screen_keeps_it;
       case "what floats over the app is not clicked" what_floats_over_the_app_is_not_clicked;
       case "what is about to be uncovered is waited for" what_is_about_to_be_uncovered_is_waited_for;

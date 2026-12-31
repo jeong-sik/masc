@@ -68,15 +68,23 @@ module Make (Mac : S) = struct
   let bring_to_front run =
     let listed = Result.value (Windows_of.elements ~pid:run.pid) ~default:[] in
     let window = List.assoc_opt run.window listed in
+    let in_the_dock = Option.bind window (fun window ->
+        match Value.only Value.flag (Mac.read window [ "AXMinimized" ]) with
+        | Some true -> Some window
+        | Some false | None -> None) in
     (* One that takes itself for the app in front has no reason to go there. *)
     let hears () = not (Active_of.says_so run.pid) in
     let (_ : bool) = Active_of.leave run.active run.pid && until run ~most:longest_to_hear hears in
-    Option.iter (fun window -> try_to_write window "AXMinimized" (Flag false)) window;
+    Option.iter (fun window -> try_to_write window "AXMinimized" (Flag false)) in_the_dock;
     let rec comes left =
       try_to_write (app run) "AXFrontmost" (Flag true);
       Option.iter (fun window -> try_to window "AXRaise"; try_to_write window "AXMain" (Flag true)) window;
       until run ~most:longest_way_to_the_front (is_in_front run) || (left > 1 && comes (left - 1)) in
-    if comes most_requests then Ok () else Error "macOS did not bring the app to the front"
+    if comes most_requests then Ok ()
+    else begin
+      Option.iter (fun window -> try_to_write window "AXMinimized" (Flag true)) in_the_dock;
+      Error "macOS did not bring the app to the front"
+    end
 
   let still_in_front run =
     if not run.front || is_in_front run () then Ok ()

@@ -201,7 +201,8 @@ val preview_new :
   (preview, error) result
 
 (** Validate the expected revision under the file lock. Keep the original
-    bytes before any replacement, also when publication later fails. *)
+    bytes before any replacement, also when publication later fails. A save
+    that is refused after that leaves the kept bytes where they are. *)
 val save :
   base_path:string ->
   reference:Skill_reference.t ->
@@ -254,6 +255,16 @@ val error_to_yojson : error -> Yojson.Safe.t
 
 module For_testing : sig
   val recovery_file_path : source_root:string -> recovery_id:string -> string
+
+  (** [after_archive] runs once the original bytes are kept and before the
+      revision is checked again for the replacement. *)
+  val save :
+    after_archive:(unit -> unit) ->
+    base_path:string ->
+    reference:Skill_reference.t ->
+    source_text:string ->
+    refresh:(unit -> (Skill_catalog_snapshot_service.publication, string) result) ->
+    (save_outcome, error) result
 
   (** Inject an external path replacement after the exact revision precheck
       and immediately before the atomic quarantine rename. *)

@@ -8,7 +8,7 @@ const size: Measures = {
   source: () => ({ width: 160, above: 130, below: 40 }),
   place: { width: 126, tall: 140, aside: 12, down: 60, radius: 38 },
   wide: { width: 186, tall: 150, aside: 34, down: 66, radius: 46 },
-  lane: 18, between: 24, apart: 4, swing: 30, length: 560,
+  lane: 20, between: 24, apart: 4, swing: 30, length: 560,
 }
 const room = { x: 20, y: 100, width: 1000, height: 700 }
 const touch = (a: Box, b: Box) => a.x < b.x + b.width - 0.01 && b.x < a.x + a.width - 0.01
@@ -52,5 +52,8 @@ describe('flows along waving lines', () => {
       expect(end.x).toBeCloseTo(place.port.x + 12)
       expect(end.y).toBeCloseTo(place.port.y + 12)
     }
+    const bent = [{ x: 0, y: 0 }, { x: 30, y: 0 }, { x: 30, y: 10 }]
+    expect(alongTrail(bent, 0.5)).toEqual({ x: 20, y: 0 })
+    expect(alongTrail(bent, 0.875)).toEqual({ x: 30, y: 5 })
   })
 })

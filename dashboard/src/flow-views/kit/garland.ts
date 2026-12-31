@@ -98,7 +98,9 @@ function linesOf(routes: Routes, size: Measures, width: number): Word[][] {
   return lines
 }
 
-export function garlandsIn(routes: Routes, room: Box, size: Measures) {
+/** The room is as deep as the flows need. It must be wide enough for the first source with one wide place beside it:
+ * a narrower window shows the list instead (`look-size.ts`). */
+export function garlandsIn(routes: Routes, room: Pick<Box, 'x' | 'y' | 'width'>, size: Measures) {
   const garlands: Garland[] = [], regions: Region[] = [], terminals: Terminal[] = []
   const skyline = new Array<number>(Math.ceil(room.width / SKYLINE) + 1).fill(room.y - size.apart)
   const along = (box: Box, each: (at: number) => void) => {

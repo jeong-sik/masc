@@ -19,7 +19,7 @@ function bar(c: Pen, x: number, y: number, size: number, n: number | null, large
 }
 
 function officer(p: Paint, r: Officer, images: Portraits, waiting: number, running: number) {
-  const { x, y, width, height, keeper: k, full } = r, { c, unix } = p
+  const { x, y, width, keeper: k, full } = r, { c, unix } = p
   const side = full ? 48 : 32
   images(p, k.name, Math.round(x + (width - side) / 2), y + 7, side)
   label(c, k.name, rect(x + 6, y + side + 10, width - 12, 19), regular, 13, paper, 'center', 'name')

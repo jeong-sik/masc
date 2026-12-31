@@ -31,7 +31,7 @@ export function inlayOf(scene: FlowScene, view: View, held: Inlay | null = null)
         : line.number === 1 ? { width: 276, above: 206, below: 52 } : { width: 160, above: 138, below: 44 },
       place: { width: 126, tall: 142, aside: 12, down: 62, radius: 38 },
       wide: { width: 186, tall: 154, aside: 34, down: 68, radius: 46 },
-      lane: 18, between: 24, apart: 4, swing: 30, length: 560,
+      lane: 20, between: 24, apart: 4, swing: 30, length: 560,
     })
     const edge = edgeAt(front.bottom + (front.garlands.length === 0 ? 66 : 26))
     return { front, edge: edge.regions, bottom: edge.bottom, start }

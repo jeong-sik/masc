@@ -166,6 +166,81 @@ let test_a_file () =
   refused_as Tool_result.Policy_rejection (ask "lib")
 ;;
 
+let sandbox_run ~config ~meta = Lookup.run_in_sandbox ~turn_sandbox_factory:None ~config ~meta
+let read_sec () = Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Read ()
+
+let sandbox_answer = function
+  | Ok answer -> answer
+  | Error (Read.Refused refusal) ->
+    Alcotest.failf "refused with exit %d" (Lookup.exit_of_refusal refusal)
+  | Error (Read.Not_running detail | Read.Unreadable detail) -> Alcotest.fail detail
+;;
+
+(* Ctags takes names on its stdin, a line each. The rest of a name that
+   breaks the line would be a file or an option of its own. *)
+let test_a_name_that_breaks_the_line () =
+  with_checkout
+  @@ fun ~config ~meta ->
+  let tree = Keeper_sandbox.host_root_abs_of_meta ~config meta in
+  let demo name = Filename.concat tree ("repos/demo/" ^ name) in
+  let root = Keeper_sandbox.container_root meta.name in
+  let run = sandbox_run ~config ~meta in
+  let broken = [ "feed\n.ml"; "return\r.ml"; "last.ml\n" ] in
+  List.iteri
+    (fun index name ->
+       write (demo name) "let broken = 1\n";
+       let link = Printf.sprintf "plain%d.ml" index in
+       Unix.symlink name (demo link);
+       List.iter
+         (fun path ->
+            match
+              Lookup.outline
+                ~run
+                ~timeout_sec:(read_sec ())
+                ~root
+                ~path:(String.concat "/" [ root; "repos/demo"; path ])
+            with
+            | Error (Read.Refused Lookup.Name_breaks_line) -> ()
+            | answer ->
+              ignore (sandbox_answer answer);
+              Alcotest.failf "Ctags was given %S" path)
+         [ name; link ])
+    broken;
+  let { Lookup.files; _ } =
+    Lookup.tags
+      ~run
+      ~timeout_sec:(read_sec ())
+      ~root
+      ~path:(root ^ "/repos/demo")
+      ~files:(broken @ [ "lib/a.ml" ])
+    |> sandbox_answer
+  in
+  Alcotest.(check (list string)) "only the plain name" [ "lib/a.ml" ] (List.map fst files);
+  (* The lines are told all the same. *)
+  in_order (answered (ask ~config ~meta [ "cwd", "repos/demo"; "symbol", "broken" ])) [ "feed" ]
+;;
+
+(* [away] leads to /etc, as a folder may come to after the search. *)
+let test_a_link_on_the_way () =
+  with_checkout
+  @@ fun ~config ~meta ->
+  let root = Keeper_sandbox.container_root meta.name in
+  let window file = { Lookup.file; first = 1; last = 1 } in
+  let lines =
+    Lookup.windows
+      ~run:(sandbox_run ~config ~meta)
+      ~timeout_sec:(read_sec ())
+      ~root
+      ~path:root
+      [ window "away/passwd"; window "repos/demo/lib/a.ml" ]
+    |> sandbox_answer
+  in
+  Alcotest.(check (list (list string)))
+    "only the file in the tree"
+    [ []; [ "let alpha n =" ] ]
+    (List.map (List.filter (fun line -> line <> "")) lines)
+;;
+
 (* The host refuses this link by its own reading. The sandbox reads it
    again, where the link leads somewhere that exists. *)
 let test_a_link_out_of_the_tree () =
@@ -177,8 +252,8 @@ let test_a_link_out_of_the_tree () =
   let root = Keeper_sandbox.container_root meta.name in
   match
     Lookup.search
-      ~run:(Lookup.run_in_sandbox ~turn_sandbox_factory:None ~config ~meta)
-      ~timeout_sec:(Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Read ())
+      ~run:(sandbox_run ~config ~meta)
+      ~timeout_sec:(read_sec ())
       ~root
       ~path:(Filename.concat root "away")
       ~name:"root"
@@ -197,6 +272,8 @@ let () =
       , [ Alcotest.test_case "a name" `Quick test_a_name
         ; Alcotest.test_case "an imported type" `Quick test_an_imported_type
         ; Alcotest.test_case "a file" `Quick test_a_file
+        ; Alcotest.test_case "a name that breaks the line" `Quick test_a_name_that_breaks_the_line
+        ; Alcotest.test_case "a link on the way" `Quick test_a_link_on_the_way
         ; Alcotest.test_case "a link out of the tree" `Quick test_a_link_out_of_the_tree
         ] )
     ]

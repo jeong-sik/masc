@@ -311,7 +311,8 @@ let later_refusal : Lookup.refusal -> string = function
   | Outside_root
   | Unresolved
   | Root_moved
-  | Is_a_directory -> "the place changed after the search. Ask again."
+  | Is_a_directory
+  | Name_breaks_line -> "the place changed after the search. Ask again."
 ;;
 
 (* [lines_of] gives the lines of a file that hold the name. A tag on another
@@ -330,7 +331,7 @@ let tell_apart ~run ~remaining_sec ~root ~path ~symbol ~lines_of files =
     | Error (Keeper_sandbox_tree_read.Refused refusal) -> unknown (later_refusal refusal)
     | Error (Keeper_sandbox_tree_read.Not_running detail | Keeper_sandbox_tree_read.Unreadable detail)
       -> unknown (detail ^ ".")
-    | Ok { files = read; ending } ->
+    | Ok { files = read; cut; ending } ->
       let definitions =
         List.concat_map
           (fun (file, tags) ->
@@ -368,7 +369,14 @@ let tell_apart ~run ~remaining_sec ~root ~path ~symbol ~lines_of files =
                  (count not_read "file")
              ]
            else [])
-        @ (if not_reached > 0
+        @ (if not_reached > 0 && cut
+           then
+             [ Printf.sprintf
+                 "Ctags' output reached its size limit with %s not looked at for definitions. Narrow \
+                  the search with cwd or path."
+                 (count not_reached "file")
+             ]
+           else if not_reached > 0
            then
              ending_note
                ending

@@ -14,6 +14,7 @@ type refusal =
   | Is_a_directory
   | Rg_missing
   | Ctags_missing
+  | Name_breaks_line
 
 let exit_of_refusal = function
   | Path_missing -> 3
@@ -25,6 +26,7 @@ let exit_of_refusal = function
   | Is_a_directory -> 9
   | Rg_missing -> 10
   | Ctags_missing -> 11
+  | Name_breaks_line -> 12
 ;;
 
 let refusals =
@@ -37,6 +39,7 @@ let refusals =
   ; Is_a_directory
   ; Rg_missing
   ; Ctags_missing
+  ; Name_breaks_line
   ]
 ;;
 
@@ -94,7 +97,9 @@ let end_with ending = "exit " ^ string_of_int (exit_of_ending ending)
 
 (* [$1] the root as configured, [$2] the path. Leaves the shell in the
    directory the path leads to, or in its file's directory, with [t] naming
-   the target from there, and prints the target's real path and its kind. *)
+   the target from there, and prints the target's real path and its kind. A
+   substitution drops the line breaks at its end, which may be the name's, so
+   a dot is put after them. *)
 let enter =
   String.concat
     "\n"
@@ -102,7 +107,8 @@ let enter =
     ; {|r=$(cd -P -- "$1" && pwd -P) || |} ^ exit_with Unresolved
     ; {|[ "$r" = "$1" ] || |} ^ exit_with Root_moved
     ; {|[ -e "$2" ] || |} ^ exit_with Path_missing
-    ; {|o=$(readlink -f -- "$2") || |} ^ exit_with Unresolved
+    ; {|o=$(readlink -f -- "$2" && printf .) || |} ^ exit_with Unresolved
+    ; {|o=${o%??}|}
     ; {|case "$1" in /) ;; *) case "$o" in "$1"|"$1"/*) ;; *) |}
       ^ exit_with Outside_root
       ^ {|;; esac;; esac|}
@@ -154,7 +160,8 @@ let file_done = "="
 (* [--options=NONE] counts only as the first argument; without it the
    checkout's [.ctags.d] would decide what is read. File names come on
    stdin, where a line that starts with a dash is still an option, so every
-   name is given from [./]. *)
+   name is given from [./]. A name with a line break would be read as several
+   names or options, so none is given: see [breaks_line]. *)
 let ctags_present =
   {|command -v ctags >/dev/null 2>&1 && ctags --options=NONE --list-features 2>/dev/null | grep -q '^json ' || |}
   ^ exit_with Ctags_missing
@@ -162,15 +169,32 @@ let ctags_present =
 
 let ctags_command =
   Printf.sprintf
-    {|ctags --options=NONE --links=no --output-format=json --pattern-length-limit=%d --fields=NnKlPE --extras='+{inputFile}' --filter=yes --filter-terminator='%s
+    {|ctags --options=NONE --links=no --sort=no --output-format=json --pattern-length-limit=%d --fields=NnKlPE --extras='+{inputFile}' --filter=yes --filter-terminator='%s
 ' 2>/dev/null|}
     line_max_bytes
     file_done
 ;;
 
+(* What Ctags may print. 200 files of this repository's dashboard give
+   2.6 MB. *)
+let tags_max_bytes = 4_000_000
+
+(* Gives the names [names] prints to Ctags for [seconds], and leaves its status
+   in [s]. *)
+let run_ctags ~names ~seconds =
+  Printf.sprintf
+    {|exec 4>&1
+s=$( { { %s | timeout "%s" %s 3>&- 4>&-; echo "$?" >&3; } | head -c %d >&4; } 3>&1 )|}
+    names
+    seconds
+    ctags_command
+    (tags_max_bytes + 1)
+;;
+
 let ctags_ending =
   Printf.sprintf
-    {|case "$s" in 0) ;; %d) %s;; *) %s;; esac|}
+    {|case "$s" in 0|%d) ;; %d) %s;; *) %s;; esac|}
+    cut_pipe_exit
     timeout_exit
     (end_with Out_of_time)
     (end_with Ended_badly)
@@ -183,10 +207,17 @@ let tags_script =
     [ enter
     ; ctags_present
     ; {|b=$3; shift 3|}
-    ; {|printf '%s\n' "$@" | timeout "$b" |} ^ ctags_command
-    ; {|s=$?|}
+    ; run_ctags ~names:{|printf '%s\n' "$@"|} ~seconds:"$b"
     ; ctags_ending
     ]
+;;
+
+(* [opened] puts a file named from here on stdin, and holds when what was
+   opened is that file: a link on the way, even one put there since the search,
+   leads to another path. Call it in a subshell. *)
+let opened =
+  {|w=$(pwd -P && printf .); w=${w%??}; [ "$w" != / ] || w=
+opened() { [ -f "$1" ] && [ ! -L "$1" ] && command exec <"$1" && [ -f /proc/self/fd/0 ] && [ "$(readlink /proc/self/fd/0)" = "$w/${1#./}" ]; }|}
 ;;
 
 (* [$1], [$2] and [$3] of each round: a file and its first and last line. *)
@@ -194,10 +225,11 @@ let windows_script =
   String.concat
     "\n"
     [ enter
+    ; opened
     ; "shift 2"
     ; {|while [ "$#" -ge 3 ]; do|}
     ; Printf.sprintf
-        {|  if [ -f "$1" ] && [ ! -L "$1" ]; then sed -n "${2},${3}p;${3}q" <"$1" | cut -b 1-%d | tr -d '\000'; fi|}
+        {|  ( opened "$1" && sed -n "${2},${3}p;${3}q" | cut -b 1-%d | tr -d '\000' )|}
         line_max_bytes
     ; {|  printf '\0'|}
     ; {|  shift 3|}
@@ -211,10 +243,12 @@ let outline_script =
     "\n"
     [ enter
     ; {|[ "$k" = f ] || |} ^ exit_with Is_a_directory
+    ; {|n=$(printf '\n.'); n=${n%.}; c=$(printf '\r')|}
+    ; {|case "$t" in *"$n"*|*"$c"*) |} ^ exit_with Name_breaks_line ^ {|;; esac|}
     ; ctags_present
-    ; {|printf '%s\n' "$t" | timeout "$4" |} ^ ctags_command
-    ; {|s=$?|}
-    ; {|printf '\0'; head -c "$3" <"$t" | tr -d '\000'|}
+    ; opened
+    ; run_ctags ~names:{|printf '%s\n' "$t"|} ~seconds:"$4"
+    ; {|printf '\0'; ( opened "$t" && head -c "$3" | tr -d '\000' )|}
     ; ctags_ending
     ]
 ;;
@@ -339,6 +373,7 @@ type tags =
 
 type tagged =
   { files : (string * tags) list
+  ; cut : bool
   ; ending : ending
   }
 
@@ -480,10 +515,13 @@ let finished_files text =
   split [] [] (String.split_on_char '\n' text) |> List.map tags_of_rows
 ;;
 
+(* Ctags ends a name on its stdin at either. *)
+let breaks_line file = String.contains file '\n' || String.contains file '\r'
+
 let tags ~run ~timeout_sec ~root ~path ~files =
-  let files = List.filter (fun file -> not (String.contains file '\n')) files in
+  let files = List.filter (fun file -> not (breaks_line file)) files in
   if files = []
-  then Ok { files = []; ending = Finished }
+  then Ok { files = []; cut = false; ending = Finished }
   else
     let* _place, ending, text =
       completed
@@ -498,7 +536,8 @@ let tags ~run ~timeout_sec ~root ~path ~files =
     let rec pair acc files read =
       match files, read with
       | file :: files, tags :: read -> pair ((file, tags) :: acc) files read
-      | _, [] -> Ok { files = List.rev acc; ending }
+      | _, [] ->
+        Ok { files = List.rev acc; cut = String.length text > tags_max_bytes; ending }
       | [], _ :: _ -> unreadable "Ctags answered for more files than it was given"
     in
     pair [] files read

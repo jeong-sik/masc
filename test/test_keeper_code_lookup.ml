@@ -312,6 +312,21 @@ let test_a_cut_search_gives_a_lower_bound () =
 ;;
 
 (* What was found before the program was stopped is still told. *)
+let test_a_listing_at_its_size_limit_keeps_what_it_read () =
+  let run, _ =
+    sandbox
+      [ finished (found [ "a.ml", 1; "b.ml", 2 ])
+      ; finished
+          (folder ^ read_file [ "alpha", 1 ] ^ String.make Lookup.tags_max_bytes ' ')
+      ; finished (folder ^ window [ "let alpha = 1" ])
+      ]
+  in
+  let text = by_name run in
+  says text "repo/a.ml:1 let alpha = 1";
+  says text "repo/b.ml: 2";
+  says text "1 file not looked at"
+;;
+
 let test_a_stopped_listing_keeps_what_it_read () =
   let run, _ =
     sandbox
@@ -403,6 +418,7 @@ let () =
         ; case "a stopped search does not deny" test_a_stopped_search_does_not_deny
         ; case "many files are told apart in part" test_many_files_are_told_apart_in_part
         ; case "a cut search gives a lower bound" test_a_cut_search_gives_a_lower_bound
+        ; case "a listing at its size limit keeps what it read" test_a_listing_at_its_size_limit_keeps_what_it_read
         ; case "a stopped listing keeps what it read" test_a_stopped_listing_keeps_what_it_read
         ; case "without Ctags the places are told" test_without_ctags_the_places_are_told
         ; case "no time left still answers" test_no_time_left_still_answers

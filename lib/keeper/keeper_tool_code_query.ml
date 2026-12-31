@@ -714,6 +714,8 @@ let lookup_refusal ~meta ~raw_path : Keeper_sandbox_code_lookup.refusal -> refus
   | Is_a_directory ->
     path_refusal "it is a folder. Give symbol with it to look for a name there, or name one file"
   | Outside_root -> path_refusal "it leads outside your Keeper root"
+  | Name_breaks_line ->
+    path_refusal "Ctags cannot be given a file whose name holds a line break. Use Read"
   | Enter_failed -> unproven "it could not be entered"
   | Unresolved -> unproven "the sandbox could not resolve it"
   | Root_moved -> unproven "the Keeper root no longer resolves to the folder it was configured as"
@@ -743,8 +745,8 @@ let lookup_failure ~meta ~raw_path = function
           raw_path
           (match ending with
            | Keeper_sandbox_code_lookup.Out_of_time -> "did not finish in the time a read has"
-           | Keeper_sandbox_code_lookup.Finished | Keeper_sandbox_code_lookup.Ended_badly ->
-             "ended before it finished the file")
+           | Keeper_sandbox_code_lookup.Finished -> "gave more than an outline holds. Use Grep"
+           | Keeper_sandbox_code_lookup.Ended_badly -> "ended before it finished the file")
     ; fields = []
     }
 ;;

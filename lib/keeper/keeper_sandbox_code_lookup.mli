@@ -21,6 +21,10 @@ type refusal =
   | Is_a_directory  (** An outline was asked of a directory. *)
   | Rg_missing
   | Ctags_missing  (** No [ctags], or one that cannot write JSON. *)
+  | Name_breaks_line
+      (** An outline was asked of a file whose name, once links are followed,
+          holds a line feed or a carriage return. Ctags would read the rest
+          of the name as another file or as an option. *)
 
 val exit_of_refusal : refusal -> int
 
@@ -96,8 +100,11 @@ type tags =
 
 type tagged =
   { files : (string * tags) list  (** The files Ctags came to, in the order given. *)
+  ; cut : bool  (** The output reached {!tags_max_bytes}. *)
   ; ending : ending
   }
+
+val tags_max_bytes : int
 
 val tags :
   run:run ->
@@ -107,8 +114,8 @@ val tags :
   files:string list ->
   (tagged, refusal Keeper_sandbox_tree_read.error) result
 (** The definitions in [files], which {!search} named for the same [path].
-    A file name with a line break cannot be handed to Ctags and is not among
-    the files it came to. *)
+    A file name with a line feed or a carriage return is not handed to Ctags
+    and is not among the files it came to. *)
 
 (** Lines [first] to [last] of a file. *)
 type window =
@@ -124,11 +131,14 @@ val windows :
   path:string ->
   window list ->
   (string list list, refusal Keeper_sandbox_tree_read.error) result
-(** Each window's lines, in the order asked. A file that is gone has none. *)
+(** Each window's lines, in the order asked. A file that is gone, or that is
+    now reached through a link, has none. *)
 
 type outline =
   { place : place
-  ; tags : tags option  (** [None]: Ctags ended before it finished the file. *)
+  ; tags : tags option
+      (** [None]: Ctags ended before it finished the file, or its output
+          reached {!tags_max_bytes}. *)
   ; ending : ending
   ; text : string  (** The file's first {!outline_max_bytes} bytes. *)
   }

@@ -422,8 +422,9 @@ let admit_endpoint settings (endpoint : Voice_config.endpoint) =
      | refused ->
        Error
          (Printf.sprintf
-            "not accepted from the current directory: %s. Set it in [voice] of runtime.toml in \
-             your workspace, or name the workspace with --base-path"
+            "not accepted from the current directory: %s. Select the workspace with --base-path \
+             or record it as the default workspace. Put the settings in that workspace's \
+             runtime.toml [voice] if needed"
             (String.concat "; " refused)))
 ;;
 

@@ -903,8 +903,9 @@ same one the speak and transcribe paths would have refused with.
 `--base-path` or as the recorded default. When the settings come from the
 current directory alone, an endpoint that sets either one, or an
 `elevenlabs_direct` endpoint, which uses `ELEVENLABS_API_KEY` without naming
-it, is refused and not asked. Set it in `[voice]` of your workspace's
-`runtime.toml`, or name the directory with `--base-path`.
+it, is refused before the probe. Select the workspace with `--base-path` or
+record it as the default. If the settings are outside that workspace, put them
+in its `runtime.toml` under `[voice]`.
 
 Each TTS probe is a real synthesis request. On a metered provider that costs
 what one short sentence costs; the audio is discarded once its size is counted.

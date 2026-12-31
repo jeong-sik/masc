@@ -645,10 +645,8 @@ base_url = "https://voice.fixture.invalid/v1"
                     self.assertIn('fixture-voice', attempt['detail'])
 
     @contextlib.contextmanager
-    def speech_server(self):
-        """An OpenAI-shaped speech service that records the key of each request.
-
-        It answers an MP3 to the key `good-key` and HTTP 401 to any other."""
+    def speech_server(self, *, allow_anonymous=False):
+        """An OpenAI-shaped speech service that records each Authorization header."""
         import http.server
         import threading
         keys = []
@@ -658,10 +656,15 @@ base_url = "https://voice.fixture.invalid/v1"
                 self.rfile.read(int(self.headers.get('Content-Length', '0')))
                 key = self.headers.get('Authorization')
                 keys.append(key)
-                known = key == 'Bearer good-key'
-                body = b'ID3' + bytes(400) if known else b'{"error": "unknown key"}'
+                known = key == 'Bearer good-key' or (allow_anonymous and key is None)
+                if not known:
+                    body = b'{"error": "unknown key"}'
+                elif self.path.endswith('/audio/transcriptions'):
+                    body = b'{"text": "fixture transcript"}'
+                else:
+                    body = b'ID3' + bytes(400)
                 self.send_response(200 if known else 401)
-                self.send_header('Content-Type', 'audio/mpeg' if known else 'application/json')
+                self.send_header('Content-Type', 'audio/mpeg' if body.startswith(b'ID3') else 'application/json')
                 self.send_header('Content-Length', str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -732,7 +735,8 @@ base_url = "https://voice.fixture.invalid/v1"
                 'tts': {'default_voice': 'alloy', 'default_model': 'fixture-model', 'endpoints': [
                     keyed, built_in, {'id': 'program', 'kind': 'macos_say', 'command': str(program)}]},
                 'stt': {'default_model': 'fixture-model', 'endpoints': [
-                    keyed, built_in, {'id': 'program', 'kind': 'whisper_cli', 'command': str(program)}]}}
+                    keyed, built_in, {'id': 'program', 'kind': 'whisper_cli', 'command': str(program),
+                                      'model': str(root / 'whisper-model.bin')}]}}
             (plain / '.masc/voice_config.json').write_text(json.dumps(sections))
             voice = ''
             for name, section in sections.items():
@@ -757,7 +761,7 @@ base_url = "https://voice.fixture.invalid/v1"
                     for endpoint, setting in (('keyed', 'api_key_env'), ('built-in-key', 'ELEVENLABS_API_KEY'),
                                               ('program', 'command')):
                         self.assertEqual(rows[endpoint]['state'], 'refused', result.stdout)
-                        for part in (setting, 'runtime.toml', '--base-path'):
+                        for part in (setting, '--base-path', 'default workspace'):
                             self.assertIn(part, rows[endpoint]['detail'])
                 self.assertEqual(keys, [])
                 self.assertFalse(marker.exists())
@@ -772,6 +776,20 @@ base_url = "https://voice.fixture.invalid/v1"
 
             with self.subTest('no workspace'):
                 refused(verify(plain))
+            with self.subTest('keyless endpoint with no workspace'), self.speech_server(allow_anonymous=True) as (public_url, public_keys):
+                path = plain / '.masc/voice_config.json'
+                endpoint = {'id': 'keyless', 'kind': 'openai_compat', 'base_url': public_url}
+                path.write_text(json.dumps({
+                    'tts': {'default_voice': 'alloy', 'default_model': 'fixture-model',
+                            'endpoints': [endpoint]},
+                    'stt': {'default_model': 'fixture-model', 'endpoints': [endpoint]},
+                }))
+                result = verify(plain)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                report = json.loads(result.stdout)
+                for name in ('tts', 'stt'):
+                    self.assertEqual(report[name][0]['state'], 'answered', result.stdout)
+                self.assertEqual(public_keys, [None, None])
             with self.workspace(voice) as (base, _runtime):
                 with self.subTest('current directory'):
                     refused(verify(base))

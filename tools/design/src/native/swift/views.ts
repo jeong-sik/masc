@@ -53,12 +53,13 @@ struct Lines: ViewModifier {
     let baseline = over + ((line - over - under) / 2).rounded(.down)
     if #available(iOS 26, macOS 26, tvOS 26, watchOS 26, visionOS 26, *), typed == nil {
       // However high such a line is, its baseline is as far down as its letters are large. In a field it is not.
-      let rows = Rows(line: line, down: baseline - size, balanced: balanced)
-      rows { content.lineHeight(.exact(points: line)) }
+      let rows = Rows(line: line, down: baseline - size, balanced: balanced), lines = content.lineHeight(.exact(points: line)), out = size + under - line
+      // What letters have below the last line is cut off, unless there is room to draw it.
+      if out > 0 { rows { lines.textRenderer(Drawn(below: out)) } } else { rows { lines } }
     } else if line < over + under {
       // No setting there brings lines closer than the font has them, so each is drawn that much higher.
       let own = over + under, rows = Rows(line: line, down: baseline - over, apart: own, balanced: balanced)
-      rows { content.textRenderer(Closer(by: own - line)) }
+      rows { content.textRenderer(Drawn(closer: own - line)) }
     } else {
       // A field has its letters where its system wants them, and says where that is. iOS 18 moves the one line of a field by what it keeps between lines.
       let more = line - over - under, rows = Rows(line: line, down: baseline - over, baseline: typed == nil ? nil : baseline, between: more, balanced: balanced)
@@ -66,10 +67,12 @@ struct Lines: ViewModifier {
     }
   }
 }
-private struct Closer: TextRenderer {
-  var by: CGFloat
+/// Lines that are drawn closer to each other than they stand, or with room for letters \`below\` the last of them.
+private struct Drawn: TextRenderer {
+  var closer: CGFloat = 0, below: CGFloat = 0
+  var displayPadding: EdgeInsets { EdgeInsets(top: 0, leading: 0, bottom: below, trailing: 0) }
   func draw(layout: Text.Layout, in context: inout GraphicsContext) {
-    for line in layout { context.draw(line); context.translateBy(x: 0, y: -by) }
+    for line in layout { context.draw(line); context.translateBy(x: 0, y: -closer) }
   }
 }
 /// Words that take as many times the height of a line as they have lines. The system goes up to the next pixel for each piece of text.
@@ -96,7 +99,9 @@ private struct Rows: Layout {
   }
   func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGFloat: CGFloat]) {
     guard let words = subviews.first else { return }
-    let room = room(words, in: proposal.width, &cache), y = baseline.map { $0 - words.dimensions(in: room)[.firstTextBaseline] } ?? down
+    let room = room(words, in: proposal.width, &cache), own = words.dimensions(in: room)[.firstTextBaseline]
+    // A field for many lines says next to nothing while nobody wrote in it. Its first line begins at its top.
+    let y = baseline.flatMap { own > 1 ? $0 - own : nil } ?? down
     words.place(at: CGPoint(x: bounds.minX, y: bounds.minY + y), proposal: room)
   }
 }

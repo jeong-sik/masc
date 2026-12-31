@@ -30,11 +30,16 @@ let decide
 
 let is_serve = function
   | Masc_front_door.Serve -> true
-  | Masc_front_door.Open_tui _ -> false
+  | Masc_front_door.Serve_without_tui | Masc_front_door.Open_tui _ -> false
+
+let is_serve_without_tui = function
+  | Masc_front_door.Serve_without_tui -> true
+  | Masc_front_door.Serve | Masc_front_door.Open_tui _ -> false
 
 let test_terminal_opens_the_tui () =
   match decide () with
-  | Masc_front_door.Serve -> fail "a terminal should reach the TUI"
+  | Masc_front_door.Serve | Masc_front_door.Serve_without_tui ->
+    fail "a terminal should reach the TUI"
   | Masc_front_door.Open_tui { binary; argv } ->
     check string "sibling TUI" "/opt/masc/bin/masc-tui" binary;
     check (list string) "argv carries port and base path"
@@ -54,10 +59,15 @@ let test_deployment_flags_serve () =
     (is_serve (decide ~deployment_flags_present:true ()))
 
 (* A source checkout builds masc_tui.exe and the container image ships no TUI:
-   both find nothing under the installed name and keep the server. *)
+   both find nothing under the installed name. Only a person at a terminal is
+   told apart; every other launch is the server it was. *)
 let test_absent_tui_serves () =
-  check bool "no masc-tui anywhere" true
-    (is_serve (decide ~is_executable:nothing_is_executable ()))
+  let absent = nothing_is_executable in
+  check bool "at a terminal" true (is_serve_without_tui (decide ~is_executable:absent ()));
+  check bool "no terminal" true
+    (is_serve (decide ~interactive:false ~is_executable:absent ()));
+  check bool "deployment flags" true
+    (is_serve (decide ~deployment_flags_present:true ~is_executable:absent ()))
 
 let test_path_lookup_when_not_a_sibling () =
   let on_path = function
@@ -68,7 +78,8 @@ let test_path_lookup_when_not_a_sibling () =
     decide ~executable_name:"/tmp/masc" ~is_executable:on_path
       ~path_env:(Some "/nowhere:/usr/local/bin") ()
   with
-  | Masc_front_door.Serve -> fail "PATH lookup should find the TUI"
+  | Masc_front_door.Serve | Masc_front_door.Serve_without_tui ->
+    fail "PATH lookup should find the TUI"
   | Masc_front_door.Open_tui { binary; _ } ->
     check string "found on PATH" "/usr/local/bin/masc-tui" binary
 
@@ -80,7 +91,7 @@ let test_empty_path_entry_is_not_the_cwd () =
     | _ -> false
   in
   check bool "empty entry skipped" true
-    (is_serve
+    (is_serve_without_tui
        (decide ~executable_name:"/tmp/masc" ~is_executable:cwd_tui
           ~path_env:(Some ":") ()))
 

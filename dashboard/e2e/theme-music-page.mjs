@@ -88,7 +88,12 @@ async function studioSession(parent, { prefix, url, serveScore, directory, keepe
   try {
     await context.route('**/*', route => {
       const address = new URL(route.request().url())
-      if (address.origin !== origin || address.pathname === DASHBOARD_WORKER_URL) {
+      if (address.origin === origin && address.pathname === DASHBOARD_WORKER_URL) {
+        // App startup registers the dashboard SW automatically; abort cleanly
+        // so music preview contexts stay isolated without recording an error.
+        return route.abort()
+      }
+      if (address.origin !== origin) {
         errors.push('Unexpected music preview request ' + address.pathname)
         return route.abort()
       }

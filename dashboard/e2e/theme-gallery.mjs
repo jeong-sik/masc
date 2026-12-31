@@ -194,7 +194,12 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
     context.on('serviceworker', () => errors.push('Unexpected service worker in theme preview'))
     await context.route('**/*', route => {
       const url = new URL(route.request().url())
-      if (url.origin !== origin || url.pathname === DASHBOARD_WORKER_URL) {
+      if (url.origin === origin && url.pathname === DASHBOARD_WORKER_URL) {
+        // App startup registers the dashboard SW automatically; abort cleanly
+        // so preview contexts stay isolated without recording an error.
+        return route.abort()
+      }
+      if (url.origin !== origin) {
         errors.push('Unexpected request outside the preview: ' + url.pathname)
         return route.abort()
       }

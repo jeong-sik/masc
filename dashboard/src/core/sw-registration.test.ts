@@ -133,12 +133,13 @@ describe('browser online/offline integration with server-boot-watch and ServerBo
     vi.useRealTimers()
   })
 
-  it('shows an honest offline pill, pauses readiness polling while offline, and probes + updates SW immediately on online', async () => {
+  it('uses browser offline status only as copy hint when unreachable, keeps probing, and immediately probes + updates SW on online', async () => {
     vi.useFakeTimers()
     const update = vi.fn(async () => {})
     const register = vi.fn(async () => ({ update }))
     const fetchMock = vi.fn<typeof globalThis.fetch>()
       .mockRejectedValueOnce(new TypeError('network down'))
+      .mockRejectedValueOnce(new TypeError('still down'))
       .mockResolvedValueOnce(Response.json({ ready: true, phase: 'ready' }))
     vi.stubGlobal('fetch', fetchMock)
 
@@ -152,23 +153,27 @@ describe('browser online/offline integration with server-boot-watch and ServerBo
 
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(serverBoot.peek()).toMatchObject({ kind: 'unreachable' })
-    expect(host.querySelector('[data-testid="server-boot-pill"]')?.getAttribute('data-boot')).toBe('unreachable')
+    const initialPill = host.querySelector('[data-testid="server-boot-pill"]')
+    expect(initialPill?.getAttribute('data-boot')).toBe('unreachable')
+    expect(initialPill?.getAttribute('data-offline')).toBeNull()
 
-    // Browser goes offline: pill switches to offline and scheduled polling pauses.
+    // Browser reports offline while server is unreachable: pill enriches copy with
+    // offline hint while continuing readiness probes (never blocking loopback servers).
     setNavigatorOnline(false)
     await act(async () => {
       window.dispatchEvent(new Event('offline'))
-      await vi.advanceTimersByTimeAsync(5 * SERVER_BOOT_POLL_MS)
+      await vi.advanceTimersByTimeAsync(SERVER_BOOT_POLL_MS)
     })
 
     expect(browserOnline.peek()).toBe(false)
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
     const offlinePill = host.querySelector('[data-testid="server-boot-pill"]')
-    expect(offlinePill?.getAttribute('data-boot')).toBe('offline')
+    expect(offlinePill?.getAttribute('data-boot')).toBe('unreachable')
+    expect(offlinePill?.getAttribute('data-offline')).toBe('true')
     expect(offlinePill?.textContent).toContain('오프라인')
 
-    // Browser returns online: immediate /health/ready probe without waiting for backoff,
-    // clearing the pill and triggering post-outage SW registration.update().
+    // Browser returns online mid-backoff: cancels remaining backoff delay and probes
+    // `/health/ready` immediately, clearing the pill and triggering SW `update()`.
     setNavigatorOnline(true)
     await act(async () => {
       window.dispatchEvent(new Event('online'))
@@ -176,9 +181,39 @@ describe('browser online/offline integration with server-boot-watch and ServerBo
     })
 
     expect(browserOnline.peek()).toBe(true)
-    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
     expect(serverBoot.peek()).toEqual({ kind: 'serving' })
     expect(host.querySelector('[data-testid="server-boot-pill"]')).toBeNull()
     expect(update).toHaveBeenCalledTimes(1)
+  })
+
+  it('never blocks /health/ready or shows an offline pill when navigator.onLine is false against a serving local server', async () => {
+    vi.useFakeTimers()
+    setNavigatorOnline(false)
+    syncBrowserOnline()
+    const fetchMock = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({ ready: true, phase: 'ready' }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    render(html`<${ServerBootPill} />`, { container: host })
+
+    stopWatch = startServerBootWatch()
+    await vi.advanceTimersByTimeAsync(0)
+
+    // Probe still ran even with navigator.onLine === false and resolved to serving.
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(browserOnline.peek()).toBe(false)
+    expect(serverBoot.peek()).toEqual({ kind: 'serving' })
+    expect(host.querySelector('[data-testid="server-boot-pill"]')).toBeNull()
+
+    // A later `offline` event while serving must not fabricate an offline pill.
+    await act(async () => {
+      window.dispatchEvent(new Event('offline'))
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(serverBoot.peek()).toEqual({ kind: 'serving' })
+    expect(host.querySelector('[data-testid="server-boot-pill"]')).toBeNull()
   })
 })

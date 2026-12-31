@@ -19,7 +19,12 @@ function readNavigatorOnline(): boolean {
 
 const browserOnlineSignal = signal<boolean>(readNavigatorOnline())
 
-/** Honest browser network connectivity signal driven by `navigator.onLine` and `online`/`offline` events. */
+/**
+ * Advisory browser network connectivity hint driven by `navigator.onLine` and
+ * `online`/`offline` events. Never suppresses `/health/ready` probes (loopback
+ * `localhost`/`127.0.0.1` servers remain reachable even when `navigator.onLine`
+ * is false).
+ */
 export const browserOnline: ReadonlySignal<boolean> = browserOnlineSignal
 
 export function syncBrowserOnline(): boolean {
@@ -96,7 +101,6 @@ export function startServerBootWatch(): () => void {
   }
 
   const probe = () => {
-    if (!browserOnlineSignal.peek()) return
     if (request || timer !== undefined) return
     const requestEpoch = currentSessionEpoch()
     const controller = new AbortController()
@@ -107,13 +111,11 @@ export function startServerBootWatch(): () => void {
       if (request !== controller) return
       request = undefined
       if (boot.kind === 'serving' || boot.kind === 'degraded') return
-      if (!browserOnlineSignal.peek()) return
       scheduleProbe(Math.max(SERVER_BOOT_POLL_MS, retryAfterMs ?? SERVER_BOOT_POLL_MS))
     })
   }
 
   const scheduleProbe = (delayMs: number) => {
-    if (!browserOnlineSignal.peek()) return
     const intervalMs = Math.min(delayMs, MAX_TIMEOUT_MS)
     timer = setTimeout(() => {
       timer = undefined
@@ -123,8 +125,8 @@ export function startServerBootWatch(): () => void {
   }
 
   const onOffline = () => {
+    // Advisory only: do not cancel readiness probes or override a serving local server.
     browserOnlineSignal.value = false
-    cancel()
   }
 
   const onOnline = () => {
@@ -151,13 +153,11 @@ export function startServerBootWatch(): () => void {
     const boot = serverBoot.value
     const connected = observerConnected.value
     const session = authSession.value
-    const online = browserOnline.value
     const changedEpoch = currentEpoch !== epoch
     const streamDropped = wasConnected && observerStreamLost.value
     epoch = currentEpoch
     wasConnected = connected
     if (changedEpoch) cancel()
-    if (!online) return
     if (changedEpoch || streamDropped || (boot !== null && boot.kind !== 'serving') || session.kind === 'unavailable') {
       probe()
     }

@@ -31,7 +31,9 @@ declare const __MASC_SW_CACHE_VERSION__: string | undefined
 const WINDOWS = { type: 'window', includeUncontrolled: true } as const satisfies ClientQueryOptions
 
 export const ASSET_CACHE_PREFIX = 'masc-assets-'
-export const HASHED_ASSET_PATTERN = /[.-][A-Za-z0-9_-]{8,}\.(js|css|woff2|svg|webp|png|wasm)$/
+const HASHED_ASSET_EXT_PATTERN = /\.(js|css|woff2|svg|webp|png|wasm)$/
+const VITE_HASH_8_PATTERN = /^[A-Za-z0-9_-]{8}$/
+const LONG_HASH_SEGMENT_PATTERN = /[.-]([A-Za-z0-9_]{8,})$/
 
 const DASHBOARD_PATH = DASHBOARD_WORKER_SCOPE.slice(0, -1)
 const DASHBOARD_ASSETS_PREFIX = `${DASHBOARD_WORKER_SCOPE}assets/`
@@ -53,6 +55,39 @@ export function resolveAssetCacheName(): string {
 
 function matchesPathPrefix(pathname: string, prefix: string): boolean {
   return pathname === prefix || pathname.startsWith(`${prefix}/`)
+}
+
+/**
+ * Matches only Vite content-hashed build outputs emitted directly under
+ * `/dashboard/assets/`, rejecting unhashed public files (`icons/apple-touch-icon.png`,
+ * `fonts/JetBrainsMono-400-latin.woff2`, plain hyphenated names, etc.).
+ */
+export function isHashedDashboardAssetPath(pathname: string): boolean {
+  if (!pathname.startsWith(DASHBOARD_ASSETS_PREFIX)) return false
+  const relative = pathname.slice(DASHBOARD_ASSETS_PREFIX.length)
+  if (relative.length === 0 || relative.includes('/')) return false
+  if (!HASHED_ASSET_EXT_PATTERN.test(relative)) return false
+
+  const stem = relative.slice(0, relative.lastIndexOf('.'))
+  if (stem.length >= 10) {
+    const delimiter = stem[stem.length - 9]
+    const tail8 = stem.slice(-8)
+    if (
+      (delimiter === '-' || delimiter === '.')
+      && VITE_HASH_8_PATTERN.test(tail8)
+      && (/[A-Z]/.test(tail8) || (/^[0-9a-f]{8}$/.test(tail8) && /[0-9]/.test(tail8)))
+    ) {
+      return true
+    }
+  }
+
+  const longMatch = LONG_HASH_SEGMENT_PATTERN.exec(stem)
+  if (longMatch !== null) {
+    const token = longMatch[1]!
+    if (/[A-Z]/.test(token) || /[0-9]/.test(token)) return true
+  }
+
+  return false
 }
 
 export function classifyFetchRequest(request: Request, origin: string): FetchRouteKind {
@@ -85,11 +120,7 @@ export function classifyFetchRequest(request: Request, origin: string): FetchRou
     return 'bypass'
   }
 
-  if (
-    pathname.startsWith(DASHBOARD_ASSETS_PREFIX)
-    && url.search === ''
-    && HASHED_ASSET_PATTERN.test(pathname)
-  ) {
+  if (url.search === '' && isHashedDashboardAssetPath(pathname)) {
     return 'hashed_asset'
   }
 
@@ -174,25 +205,42 @@ const OFFLINE_FALLBACK_HTML = `<!doctype html>
       var statusEl = document.getElementById('masc-offline-status');
       var reloadBtn = document.getElementById('masc-offline-reload');
       var probing = false;
+      var loadedAt = Date.now();
+      var PROBE_TIMEOUT_MS = 3000;
+      var MIN_AUTO_RELOAD_MS = 1500;
+      var reloadScheduled = false;
 
       function setStatus(text) {
         if (statusEl) statusEl.textContent = text;
       }
 
+      function isBrowserOffline() {
+        return typeof navigator !== 'undefined' && navigator.onLine === false;
+      }
+
+      function scheduleAutoReload() {
+        if (reloadScheduled) return;
+        reloadScheduled = true;
+        var waitMs = Math.max(0, MIN_AUTO_RELOAD_MS - (Date.now() - loadedAt));
+        window.setTimeout(function () {
+          window.location.reload();
+        }, waitMs);
+      }
+
       function probe() {
         if (probing) return;
-        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-          setStatus('브라우저가 오프라인 상태입니다. 네트워크가 연결되면 자동으로 다시 확인합니다.');
-          return;
-        }
         probing = true;
         if (reloadBtn) reloadBtn.disabled = true;
         setStatus('서버 준비 상태(/health/ready)를 확인하는 중입니다…');
-        fetch('/health/ready', { method: 'GET', cache: 'no-store', credentials: 'same-origin' })
+        var controller = typeof AbortController === 'function' ? new AbortController() : null;
+        var timer = controller ? window.setTimeout(function () { controller.abort(); }, PROBE_TIMEOUT_MS) : null;
+        var init = { method: 'GET', cache: 'no-store', credentials: 'same-origin' };
+        if (controller) init.signal = controller.signal;
+        fetch('/health/ready', init)
           .then(function (res) {
             if (res.ok) {
               setStatus('서버가 응답했습니다. 대시보드를 새로고침합니다…');
-              window.location.reload();
+              scheduleAutoReload();
               return;
             }
             if (res.status === 503) {
@@ -202,9 +250,14 @@ const OFFLINE_FALLBACK_HTML = `<!doctype html>
             }
           })
           .catch(function () {
-            setStatus('아직 서버에 연결되지 않았습니다. 잠시 후 다시 확인합니다.');
+            if (isBrowserOffline()) {
+              setStatus('브라우저가 오프라인 상태이며 서버에 연결할 수 없습니다. 잠시 후 다시 확인합니다.');
+            } else {
+              setStatus('아직 서버에 연결되지 않았습니다. 잠시 후 다시 확인합니다.');
+            }
           })
           .finally(function () {
+            if (timer !== null) window.clearTimeout(timer);
             probing = false;
             if (reloadBtn) reloadBtn.disabled = false;
           });
@@ -212,17 +265,10 @@ const OFFLINE_FALLBACK_HTML = `<!doctype html>
 
       if (reloadBtn) {
         reloadBtn.addEventListener('click', function () {
-          if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-            setStatus('브라우저가 오프라인 상태입니다. 네트워크 연결을 확인하세요.');
-            return;
-          }
           window.location.reload();
         });
       }
       window.addEventListener('online', probe);
-      window.addEventListener('offline', function () {
-        setStatus('브라우저가 오프라인 상태입니다. 네트워크가 연결되면 자동으로 다시 확인합니다.');
-      });
       probe();
       window.setInterval(probe, 3000);
     })();
@@ -250,7 +296,10 @@ function isCacheableAssetResponse(response: Response): boolean {
   return true
 }
 
-async function handleHashedAsset(request: Request): Promise<Response> {
+async function handleHashedAsset(
+  request: Request,
+  waitUntil?: (promise: Promise<unknown>) => void,
+): Promise<Response> {
   const cacheName = resolveAssetCacheName()
   let cache: Cache | null = null
   try {
@@ -266,11 +315,11 @@ async function handleHashedAsset(request: Request): Promise<Response> {
 
   const response = await fetch(request)
   if (cache !== null && isCacheableAssetResponse(response)) {
-    try {
-      await cache.put(request, response.clone())
-    } catch {
+    const write = cache.put(request, response.clone()).catch(() => {
       // Storage quota exceeded or read-only storage: serve the live response anyway.
-    }
+    })
+    if (waitUntil) waitUntil(write)
+    else await write
   }
   return response
 }
@@ -317,7 +366,7 @@ self.addEventListener('fetch', (event) => {
   const origin = self.location?.origin ?? ''
   const route = classifyFetchRequest(event.request, origin)
   if (route === 'hashed_asset') {
-    event.respondWith(handleHashedAsset(event.request))
+    event.respondWith(handleHashedAsset(event.request, (promise) => event.waitUntil(promise)))
   } else if (route === 'dashboard_navigate') {
     event.respondWith(handleDashboardNavigate(event.request))
   }

@@ -45,14 +45,22 @@ async function fire(type: string, event: Record<string, unknown>): Promise<void>
 }
 
 /** Fires a `fetch` event and reports whether `respondWith` intercepted it. */
-async function fireFetch(request: Request): Promise<{ intercepted: boolean; response: Response | null }> {
+async function fireFetch(request: Request): Promise<{
+  readonly intercepted: boolean
+  readonly response: Response | null
+  readonly waitUntilCount: number
+}> {
   let promise: Promise<Response> | null = null
+  const pending: Promise<unknown>[] = []
   handlers.get('fetch')?.({
     request,
     respondWith: (responsePromise: Promise<Response>) => { promise = responsePromise },
+    waitUntil: (bg: Promise<unknown>) => { pending.push(bg) },
   })
-  if (promise === null) return { intercepted: false, response: null }
-  return { intercepted: true, response: await promise }
+  if (promise === null) return { intercepted: false, response: null, waitUntilCount: pending.length }
+  const response = await promise
+  await Promise.all(pending)
+  return { intercepted: true, response, waitUntilCount: pending.length }
 }
 
 function makeRequest(
@@ -336,6 +344,11 @@ describe('the dashboard service worker', () => {
       ['Dashboard sw.js', `${ORIGIN}/dashboard/sw.js`, {}],
       ['Dashboard manifest', `${ORIGIN}/dashboard/manifest.webmanifest`, {}],
       ['Unhashed icon asset', `${ORIGIN}/dashboard/assets/icons/icon-192.png`, {}],
+      ['Unhashed apple-touch-icon in icons/', `${ORIGIN}/dashboard/assets/icons/apple-touch-icon.png`, {}],
+      ['Unhashed apple-touch-icon at assets root', `${ORIGIN}/dashboard/assets/apple-touch-icon.png`, {}],
+      ['Unhashed static font in fonts/', `${ORIGIN}/dashboard/assets/fonts/JetBrainsMono-400-latin.woff2`, {}],
+      ['Unhashed static font at assets root', `${ORIGIN}/dashboard/assets/JetBrainsMono-400-latin.woff2`, {}],
+      ['Unhashed static font latinext at assets root', `${ORIGIN}/dashboard/assets/JetBrainsMono-400-latinext.woff2`, {}],
       ['Unhashed script asset', `${ORIGIN}/dashboard/assets/app.js`, {}],
       ['HTML under assets/', `${ORIGIN}/dashboard/assets/page-AbCd1234.html`, {}],
       ['Hashed asset with query string', `${ORIGIN}/dashboard/assets/index-AbCd1234.js?token=abc`, {}],
@@ -365,11 +378,13 @@ describe('the dashboard service worker', () => {
       'index-DUG36ASk.js',
       'styles-a1b2c3d4.css',
       'inter.12345678.woff2',
+      'gothic-500-dOoJkt-d.woff2',
       'logo-Ab_Cd-12.svg',
+      'small-BLeoQ2N-.webp',
       'hero-98765432.webp',
       'thumb-a1b2c3d4e5.png',
       'codec-abcdef12.wasm',
-    ])('serves %s Cache-First in masc-assets-<version> and caches only ok basic responses', async (file) => {
+    ])('serves %s Cache-First in masc-assets-<version> and caches via waitUntil only for ok basic responses', async (file) => {
       vi.stubGlobal('__MASC_SW_CACHE_VERSION__', 'build42')
       const mem = createMemoryCaches()
       vi.stubGlobal('caches', mem.storage)
@@ -379,6 +394,7 @@ describe('the dashboard service worker', () => {
 
       const first = await fireFetch(makeRequest(assetUrl))
       expect(first.intercepted).toBe(true)
+      expect(first.waitUntilCount).toBe(1)
       expect(await first.response?.text()).toBe(`body:${file}`)
       expect(fetchSpy).toHaveBeenCalledTimes(1)
       expect(mem.buckets.has('masc-assets-build42')).toBe(true)
@@ -387,8 +403,42 @@ describe('the dashboard service worker', () => {
       // Second request hits CacheStorage without hitting the network.
       const second = await fireFetch(makeRequest(assetUrl))
       expect(second.intercepted).toBe(true)
+      expect(second.waitUntilCount).toBe(0)
       expect(await second.response?.text()).toBe(`body:${file}`)
       expect(fetchSpy).toHaveBeenCalledTimes(1)
+    })
+
+    it('returns the first-fetch response immediately without waiting on cache.put', async () => {
+      vi.stubGlobal('__MASC_SW_CACHE_VERSION__', 'build-nonblock')
+      let releasePut!: () => void
+      const putStarted = new Promise<void>((resolve) => {
+        const put = vi.fn(() => {
+          resolve()
+          return new Promise<void>((done) => { releasePut = done })
+        })
+        vi.stubGlobal('caches', {
+          open: vi.fn(async () => ({
+            match: vi.fn(async () => undefined),
+            put,
+          })),
+        })
+      })
+      vi.stubGlobal('fetch', vi.fn(async () => makeResponse('fast-body', { status: 200, type: 'basic' })))
+
+      let responsePromise: Promise<Response> | null = null
+      const pending: Promise<unknown>[] = []
+      handlers.get('fetch')?.({
+        request: makeRequest(`${ORIGIN}/dashboard/assets/index-AbCd1234.js`),
+        respondWith: (p: Promise<Response>) => { responsePromise = p },
+        waitUntil: (bg: Promise<unknown>) => { pending.push(bg) },
+      })
+
+      const res = await responsePromise!
+      expect(await res.text()).toBe('fast-body')
+      await putStarted
+      expect(pending).toHaveLength(1)
+      releasePut()
+      await Promise.all(pending)
     })
 
     it.each([
@@ -468,6 +518,8 @@ describe('the dashboard service worker', () => {
       expect(html).not.toContain('//')
       expect(html).toContain('/health/ready')
       expect(html).toContain('masc-offline-reload')
+      expect(html).toContain('AbortController')
+      expect(html).toContain('MIN_AUTO_RELOAD_MS')
       expect(mem.storage.open).not.toHaveBeenCalled()
       expect(mem.buckets.size).toBe(0)
     })

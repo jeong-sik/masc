@@ -72,7 +72,7 @@ interface PillMeta {
   readonly title: string
 }
 
-function pillMeta(boot: Exclude<ServerBoot, { readonly kind: 'serving' }>): PillMeta {
+function pillMeta(boot: Exclude<ServerBoot, { readonly kind: 'serving' }>, online: boolean): PillMeta {
   switch (boot.kind) {
     case 'booting': {
       const position = stepPosition(boot)
@@ -101,6 +101,15 @@ function pillMeta(boot: Exclude<ServerBoot, { readonly kind: 'serving' }>): Pill
         title: '서버는 일하고 있지만 시작할 때 돌린 작업 하나가 실패했습니다. 서버 로그를 확인하세요',
       }
     case 'unreachable':
+      if (!online) {
+        return {
+          glyph: '◌',
+          working: false,
+          tone: 'err',
+          label: '오프라인 · 서버 응답 없음',
+          title: `네트워크가 오프라인 상태로 보고되며 서버가 응답하지 않습니다 (${boot.reason}). 1초마다 다시 확인합니다`,
+        }
+      }
       return {
         glyph: '◌',
         working: false,
@@ -111,25 +120,12 @@ function pillMeta(boot: Exclude<ServerBoot, { readonly kind: 'serving' }>): Pill
   }
 }
 
-/** Show a boot or offline status for the active workspace. */
+/** Show a boot status the active workspace reported (enriched with offline copy only when unreachable). */
 export function ServerBootPill(): ReactElement | null {
-  if (!browserOnline.value) {
-    return html`
-      <span
-        className="ap-pill ap-pill--err"
-        role="status"
-        title="브라우저 네트워크가 오프라인 상태입니다. 연결이 복구되면 자동으로 서버 상태를 다시 확인합니다"
-        data-testid="server-boot-pill"
-        data-boot="offline"
-      >
-        <span className="ap-boot-glyph" aria-hidden="true">◌</span>
-        <span>오프라인</span>
-      </span>
-    `
-  }
   const boot = serverBoot.value
   if (boot === null || boot.kind === 'serving') return null
-  const meta = pillMeta(boot)
+  const online = browserOnline.value
+  const meta = pillMeta(boot, online)
   return html`
     <span
       className=${`ap-pill ap-pill--${meta.tone}`}
@@ -137,6 +133,7 @@ export function ServerBootPill(): ReactElement | null {
       title=${meta.title}
       data-testid="server-boot-pill"
       data-boot=${boot.kind}
+      data-offline=${boot.kind === 'unreachable' && !online ? 'true' : undefined}
     >
       <span className=${`ap-boot-glyph${meta.working ? ' is-working' : ''}`} aria-hidden="true">${meta.glyph}</span>
       <span>${meta.label}</span>

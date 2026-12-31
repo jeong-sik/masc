@@ -213,7 +213,7 @@ let voice_transcribe_cmd =
 
 (* Before the first probe: an endpoint that names a key is refused until the
    process says that it asks as the operator of this host. The folder is the one
-   the voice loader reads, which without a workspace is the current directory. *)
+   the voice loader reads. *)
 let voice_access_published () =
   Runtime_account_access.publish_host_tool
     ~base_path:(Config_dir_resolver.base_path_or_cwd ())
@@ -233,8 +233,7 @@ let voice_verify_cmd_exit message audio agent as_json () =
      a connection pool. The HTTP and command kinds run a process and do not
      depend on it. *)
   (* A command the operator runs: it asks as the operator, as the voice probe of
-     a running server does. A key file under the accounts of a person stays
-     refused. *)
+     a running server does. *)
   let account_request = Runtime_account_access.Operator_call in
   let tts, stt =
     with_voice_context (fun () ->

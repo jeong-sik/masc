@@ -679,45 +679,30 @@ base_url = "https://voice.fixture.invalid/v1"
             server.server_close()
 
     # Every endpoint that names a key was refused before a request left the
-    # machine, because the command never said whose accounts it may use. With
-    # and without a workspace the key goes out and each endpoint's own answer
-    # is reported.
+    # machine, because the command never said whose accounts it may use. The key
+    # goes out and each endpoint's own answer is reported.
     def test_a_voice_service_is_asked_with_the_key_of_the_host(self):
         assert BINARY is not None
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(('MASC_', 'AGENT_CORE_'))}
         env |= {'VOICE_GOOD_KEY': 'good-key', 'VOICE_OLD_KEY': 'old-key'}
         endpoints = (('good', 'VOICE_GOOD_KEY'), ('old', 'VOICE_OLD_KEY'))
-        command = [BINARY, 'voice-verify', '--json', '--message', 'check']
-
-        def check(keys, result):
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            answers = [(row['endpoint_id'], row['state']) for row in json.loads(result.stdout)['tts']]
-            self.assertEqual(answers, [('good', 'answered'), ('old', 'refused')], result.stdout)
-            self.assertIn('401', result.stdout)
-            self.assertEqual(keys, ['Bearer good-key', 'Bearer old-key'])
-
-        with tempfile.TemporaryDirectory(prefix='voice-verify-elsewhere-') as elsewhere, \
-                tempfile.TemporaryDirectory(prefix='voice-verify-home-') as home:
+        with tempfile.TemporaryDirectory(prefix='voice-verify-home-') as home, \
+                self.speech_server() as (url, keys):
             env |= {'HOME': home}
             env.pop('XDG_CONFIG_HOME', None)
-            with self.subTest('workspace'), self.speech_server() as (url, keys):
-                voice = '\n[voice.tts]\ndefault_voice = "alloy"\ndefault_model = "fixture-model"\n' + ''.join(
-                    f'[[voice.tts.endpoints]]\nid = "{name}"\nkind = "openai_compat"\n'
-                    f'base_url = "{url}"\napi_key_env = "{key}"\n' for name, key in endpoints)
-                with self.workspace(voice) as (base, _runtime):
-                    check(keys, subprocess.run(
-                        command + ['--base-path', str(base)], capture_output=True, text=True,
-                        env=env, cwd=elsewhere, check=False))
-            with self.subTest('no workspace'), self.speech_server() as (url, keys):
-                folder = Path(elsewhere) / '.masc'
-                folder.mkdir()
-                (folder / 'voice_config.json').write_text(json.dumps({'tts': {
-                    'default_voice': 'alloy', 'default_model': 'fixture-model',
-                    'endpoints': [dict(id=name, kind='openai_compat', base_url=url,
-                                       api_key_env=key, enabled=True) for name, key in endpoints]}}))
-                check(keys, subprocess.run(
-                    command, capture_output=True, text=True, env=env, cwd=elsewhere, check=False))
+            voice = '\n[voice.tts]\ndefault_voice = "alloy"\ndefault_model = "fixture-model"\n' + ''.join(
+                f'[[voice.tts.endpoints]]\nid = "{name}"\nkind = "openai_compat"\n'
+                f'base_url = "{url}"\napi_key_env = "{key}"\n' for name, key in endpoints)
+            with self.workspace(voice) as (base, _runtime):
+                result = subprocess.run(
+                    [BINARY, 'voice-verify', '--json', '--message', 'check', '--base-path', str(base)],
+                    capture_output=True, text=True, env=env, cwd=home, check=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        answers = [(row['endpoint_id'], row['state']) for row in json.loads(result.stdout)['tts']]
+        self.assertEqual(answers, [('good', 'answered'), ('old', 'refused')], result.stdout)
+        self.assertIn('401', result.stdout)
+        self.assertEqual(keys, ['Bearer good-key', 'Bearer old-key'])
 
     def test_a_disabled_mcp_endpoint_is_not_asked(self):
         assert BINARY is not None

@@ -213,7 +213,7 @@ let voice_transcribe_cmd =
 
 (* Before the first probe: an endpoint that names a key is refused until the
    process says that it asks as the operator of this host. The folder is the one
-   the voice loader reads. *)
+   the voice loader reads, which without a workspace is the current directory. *)
 let voice_access_published () =
   Runtime_account_access.publish_host_tool
     ~base_path:(Config_dir_resolver.base_path_or_cwd ())

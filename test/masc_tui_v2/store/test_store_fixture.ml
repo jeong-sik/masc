@@ -269,6 +269,7 @@ let empty_verification_page ~awaiting_unresolved_total =
 let board_post id : Wire_board.board_post =
   {
     id;
+    node_id = "node-" ^ id;
     title = "Title " ^ id;
     body = "body " ^ id ^ " https://example.com/" ^ id;
     author = "alpha-1";
@@ -292,7 +293,7 @@ let board_form_reply commands result =
   | [Cmd.Http_post { req = Cmd.Post_board_comment { post_id; modal_submission_id; _ }; _ }] ->
       let result = Result.map (fun () -> Wire_board_mutation.Published { id = "reply"; unresolved = [] }) result in
       Msg.Reply_board_comment { post_id; modal_submission_id; result }
-  | [Cmd.Http_post { req = Cmd.Post_board_delete { post_id; modal_submission_id }; _ }] ->
+  | [Cmd.Http_post { req = Cmd.Post_board_delete { post_id; node_id = _; modal_submission_id }; _ }] ->
       let result = Result.map (fun () -> Wire_board_mutation.Deleted) result in
       Msg.Reply_board_delete { post_id; modal_submission_id; result }
   | _ -> Alcotest.fail "expected one Board form POST"

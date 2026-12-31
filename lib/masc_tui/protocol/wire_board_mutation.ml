@@ -12,6 +12,10 @@ type vote = Recorded | Already_voted
 
 type deletion = Deleted | Persistence_pending | Decision_pending
 
+type pin_reply = Pin_confirmed | Pin_refused of string
+
+type delete_reply = Delete_outcome of deletion | Delete_refused of string
+
 let published data =
   let* id = required_nonblank_string data "id" in
   let* _ = required_nonblank_string data "author" in
@@ -80,19 +84,46 @@ let vote ~target ~direction json =
   if has_field vote other then Error "Conflicting Board vote targets"
   else Ok (if changed then Recorded else Already_voted)
 
-let pin ~post_id ~pinned json =
-  let* () = require_write_ok json in
-  let* () = require_string_value json "post_id" (String.trim post_id) in
-  let* value = required_bool_field json "pinned" in
-  if Bool.equal value pinned then Ok () else Error "Board pin state does not match the request"
+let read_graphql_answer name of_string json =
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  match of_string (Yojson.Safe.to_string data) with
+  | answer -> Ok answer
+  | exception Atdgen_runtime.Oj_run.Error msg ->
+      Error (Printf.sprintf "%s GraphQL decode failed: %s" name msg)
+  | exception Yojson.Json_error msg ->
+      Error (Printf.sprintf "%s GraphQL JSON error: %s" name msg)
 
-let delete ~post_id json =
-  let* () = require_write_ok json in
-  let* () = require_string_value json "post_id" (String.trim post_id) in
-  let* applied = required_bool_field json "applied" in
-  let* persistence = required_string_field json "persistence" in
-  match applied, persistence with
-  | true, "durable" -> Ok Deleted
-  | true, "pending" -> Ok Persistence_pending
-  | false, "decision_pending" -> Ok Decision_pending
-  | _, _ -> Error "Inconsistent Board deletion outcome"
+let pin ~post_id ~node_id ~pinned json =
+  let* (root : Board_posts_graphql_t.set_board_post_pinned_mutation_root) =
+    read_graphql_answer "setBoardPostPinned"
+      Board_posts_graphql_j.set_board_post_pinned_mutation_root_of_string json
+  in
+  match root.set_board_post_pinned with
+  | Board_posts_graphql_t.BoardPinFailed { detail } -> Ok (Pin_refused detail)
+  | Board_posts_graphql_t.BoardPinWritten { entry = None } -> Ok Pin_confirmed
+  | Board_posts_graphql_t.BoardPinWritten
+      { entry = Some (Board_posts_graphql_t.PinnedPost row) } ->
+      if
+        String.equal row.id node_id
+        && String.equal row.post_id (String.trim post_id)
+        && Bool.equal row.pinned pinned
+      then Ok Pin_confirmed
+      else Error "Board pin state does not match the request"
+
+let delete ~node_id json =
+  let* (root : Board_posts_graphql_t.delete_board_post_mutation_root) =
+    read_graphql_answer "deleteBoardPost"
+      Board_posts_graphql_j.delete_board_post_mutation_root_of_string json
+  in
+  match root.delete_board_post with
+  | Board_posts_graphql_t.DeleteFailed { detail } -> Ok (Delete_refused detail)
+  | Board_posts_graphql_t.BoardPostDeleted { deleted_id } ->
+      if String.equal deleted_id node_id then Ok (Delete_outcome Deleted)
+      else Error "Board deletion answered for a different post"
+  | Board_posts_graphql_t.BoardPostDeletionPending
+      { deleted_id = Some id; detail = _ } ->
+      if String.equal id node_id then Ok (Delete_outcome Persistence_pending)
+      else Error "Board deletion answered for a different post"
+  | Board_posts_graphql_t.BoardPostDeletionPending
+      { deleted_id = None; detail = _ } ->
+      Ok (Delete_outcome Decision_pending)

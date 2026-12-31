@@ -57,7 +57,8 @@ let log_id = function
   | Owned { owner; _ } -> owner
 
 let logs_path target =
-  Wire_infra.system_logs_path () ^ "&installation=" ^ percent_encode (log_id target)
+  Dashboard_logs_graphql_query.get_path ~limit:(Some 200)
+    ~installation:(Some (log_id target))
 
 let kind_of_string = function
   | "input" -> Some Input
@@ -104,18 +105,67 @@ let decode_installation expected json =
   then decode body
   else Error "Add-on installation or revision changed"
 
+let decode_graphql_log_entry (row : Dashboard_logs_graphql_t.dashboard_log_entry)
+    =
+  let* ts = required_text ~what:"dashboardLogs entry ts" row.ts in
+  let* source = required_text ~what:"dashboardLogs entry source" row.source in
+  let* module_name =
+    required_text ~what:"dashboardLogs entry module" row.module_name
+  in
+  let* details = parse_response_json row.details_json in
+  let level =
+    match row.level with
+    | Dashboard_logs_graphql_t.Level_debug -> Wire_infra.Log_debug
+    | Level_info -> Wire_infra.Log_info
+    | Level_warn -> Wire_infra.Log_warn
+    | Level_error -> Wire_infra.Log_error
+  in
+  Ok
+    {
+      Wire_infra.seq = row.seq;
+      ts;
+      level;
+      source;
+      module_name;
+      message = row.message;
+      keeper = nonblank_opt_str (Some row.keeper_name);
+      turn_id = row.turn_id;
+      category = None;
+      details;
+    }
+
 let decode_logs target json =
   let expected = log_id target in
-  let* _, body = unwrap_v2_or_raw json in
-  let* source = required_nonblank_string body "source" in
-  let* query = required_object_field body "query" in
-  let* installation = required_nonblank_string query "installation" in
-  let* unreadable_rows = required_nonnegative_int_field query "unreadable_rows" in
-  let* entries = Wire_infra.decode_system_log_snapshot body in
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Dashboard_logs_graphql_t.query_root) =
+    try
+      Ok
+        (Dashboard_logs_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string normalized))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("dashboardLogs GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("dashboardLogs GraphQL JSON error: " ^ msg)
+  in
+  let logs = root.dashboard_logs in
+  let* unreadable_rows =
+    match logs.query.unreadable_rows with
+    | Some n when n >= 0 -> Ok n
+    | Some _ -> Error "field \"unreadableRows\" must not be negative"
+    | None -> Error "field \"unreadableRows\" is required for installation logs"
+  in
+  let* entries = decode_list "entries" decode_graphql_log_entry logs.entries in
   let belongs (entry : Wire_infra.system_log_entry) =
     member "installation_id" entry.details = `String expected
   in
-  if String.equal source "system_log_daily_files"
-     && String.equal installation expected
-     && List.for_all belongs entries then Ok { unreadable_rows; entries }
+  let source_ok =
+    match logs.source with
+    | Dashboard_logs_graphql_t.Source_system_log_daily_files -> true
+    | Source_masc_log_ring -> false
+  in
+  if source_ok
+     && Option.equal String.equal logs.query.installation (Some expected)
+     && List.for_all belongs entries
+  then Ok { unreadable_rows; entries }
   else Error "The log response is not for the selected installation"

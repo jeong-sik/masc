@@ -93,8 +93,8 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   let paths1 = get_paths cmds1 in
   Alcotest.(check bool) "fetches alpha memory-facts" true
     (has_path "/api/v1/keepers/alpha/memory-facts" paths1);
-  Alcotest.(check bool) "fetches alpha memory-journal?activity=1&limit=50" true
-    (has_path "/api/v1/keepers/alpha/memory-journal?activity=1&limit=50" paths1);
+  Alcotest.(check bool) "fetches alpha memory activity via GraphQL" true
+    (has_path (Wire_keeper_memory.keeper_memory_activity_path ~keeper:"alpha" ()) paths1);
   Alcotest.(check bool) "fetches alpha memory-diff" true
     (has_path (diff_path (Some "alpha")) paths1);
   Alcotest.(check bool) "fetches alpha memory-os-internals" true
@@ -556,7 +556,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
     (Observed.is_stale (Knowledge_memory_store.current_memory_diff m_sse1.knowledge));
   let sse_paths = get_paths cmds_sse1 in
   Alcotest.(check bool) "alpha's memory write refetches activity" true
-    (has_path "/api/v1/keepers/alpha/memory-journal?activity=1&limit=50" sse_paths);
+    (has_path (Wire_keeper_memory.keeper_memory_activity_path ~keeper:"alpha" ()) sse_paths);
   Alcotest.(check bool) "alpha's memory write refetches the diff" true
     (has_path (diff_path (Some "alpha")) sse_paths);
   Alcotest.(check bool) "alpha's memory write refetches facts" true
@@ -613,7 +613,9 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
       (memory_written "alpha")
   in
   Alcotest.(check bool) "alpha's memory write refetches its open journal page" true
-    (has_path "/api/v1/keepers/alpha/memory-journal?limit=50&activity=1"
+    (has_path
+       (Wire_keeper_memory_journal.keeper_memory_journal_path ~keeper:"alpha"
+          ~limit:50 ~activity:true ())
        (get_paths cmds_journal_page));
 
   (* 6. Issue #54520: Per-keeper facts/activity maps isolate each keeper's values,

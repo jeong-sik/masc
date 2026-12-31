@@ -249,6 +249,7 @@ let make_rich_model ~lang ~cols ~rows =
   let p1 : Wire_board.board_post =
     {
       id = "p-chain-22";
+      node_id = "node-p-chain-22";
       title = "WKBL 조정 타래 (22) — 11월 외부 방문 캠페인";
       body =
         "## 핵심 진행\n\n- **#54344** `W2 경보` MERGED 확인\n- [Wiki RFC](masc://wiki/wkbl-campaign) 갱신 완료";
@@ -281,6 +282,7 @@ let make_rich_model ~lang ~cols ~rows =
   let p3 : Wire_board.board_post =
     {
       id = "p-direct-1";
+      node_id = "node-p-direct-1";
       title = "3-Stack Native Overhaul 착수 보고";
       body = "Clockwork, ACP, Living Memory 착수.";
       author = "e-masc-the-leader";
@@ -302,6 +304,7 @@ let make_rich_model ~lang ~cols ~rows =
   let p_noise : Wire_board.board_post =
     {
       id = "p-verify-noise";
+      node_id = "node-p-verify-noise";
       title = "Verify: automated heartbeat check #991";
       body = "automated verify output";
       author = "verifier-bot";
@@ -3611,6 +3614,7 @@ let closed_for closed_successor : Wire_board.board_post_extras =
 let closed_post : Wire_board.board_post =
   {
     id = "p-closed";
+    node_id = "node-p-closed";
     title = "Release v1";
     body = "First note";
     author = "alpha";

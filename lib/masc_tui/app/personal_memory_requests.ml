@@ -8,15 +8,17 @@ open Masc_tui_store
    closed values here, so no body reaches a message, an incident or a toast.
    Only a refusal for another workspace keeps its own shape, for the shared
    handshake recovery. *)
-let personal_memory_read ~timeout_sec t ~keeper ~path =
+let personal_memory_read ~timeout_sec t ~keeper =
   let read ~status ~body =
     Msg.Route_answered
       (Executor_http.run_cpu_if_large t ~name:"tui_json_decode" ~bytes:(String.length body)
-         (fun () -> Wire_personal_memory.read_of_response ~keeper ~status ~body))
+         (fun () -> Wire_personal_memory.read_of_graphql_response ~keeper ~status ~body))
   in
+  let body = Yojson.Safe.to_string (Wire_personal_memory.graphql_query_body ~keeper) in
   match
-    Http_client.get_response ~io:t.Executor_state.io ~clock:t.Executor_state.clock ~timeout_sec
-      (Executor_state.current_endpoint t) ~path
+    Http_client.post_response ~io:t.Executor_state.io ~clock:t.Executor_state.clock ~timeout_sec
+      ~content_type:"application/json" ~body
+      (Executor_state.current_endpoint t) ~path:Wire_personal_memory.graphql_path
   with
   | Ok response -> read ~status:response.status ~body:response.body
   | Error (Http_client.Http_error { status; body; _ }) ->

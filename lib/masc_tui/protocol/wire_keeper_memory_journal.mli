@@ -5,6 +5,7 @@
 val keeper_memory_os_internals_path : keeper:string -> string
 val keeper_memory_journal_path :
   keeper:string -> ?limit:int -> ?activity:bool -> unit -> string
+(** GET of GraphQL [Query.keeperMemoryJournal]. *)
 
 type compaction_internals = {
   present : bool;
@@ -86,7 +87,11 @@ type keeper_memory_journal = {
 }
 
 val decode_keeper_memory_journal :
-  Yojson.Safe.t -> (keeper_memory_journal, string) result
-(** A malformed journal fails the read. A server-reported unreadable log
-    line remains visible alongside the committed entries in the same page.
-    The separately read activity stream can fail without hiding those entries. *)
+  ?limit:int ->
+  ?expect_activity:bool ->
+  Yojson.Safe.t ->
+  (keeper_memory_journal, string) result
+(** Decodes the GraphQL [Query.keeperMemoryJournal] answer. A malformed journal
+    fails the read. A server-reported unreadable log line remains visible
+    alongside the committed entries in the same page. The separately read
+    activity stream can fail without hiding those entries. *)

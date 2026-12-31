@@ -55,6 +55,21 @@ val read_of_response :
   keeper:string -> status:int -> body:string -> (inventory, read_failure) result
 (** Only a [200] body is decoded; every other status keeps its number alone. *)
 
+val graphql_path : string
+(** [POST /graphql] endpoint used for {!graphql_query_body} so the server
+    responds with [Cache-Control: no-store] and no ETag caching. *)
+
+val graphql_read_key_path : keeper:string -> string
+(** Coalescing key path for [Query.keeperPersonalMemory]. *)
+
+val graphql_query_body : keeper:string -> Yojson.Safe.t
+(** JSON body of [POST /graphql] for [Query.keeperPersonalMemory]. *)
+
+val read_of_graphql_response :
+  keeper:string -> status:int -> body:string -> (inventory, read_failure) result
+(** Decodes the [POST /graphql] answer of [Query.keeperPersonalMemory] without
+    quoting private row values or server [readError] text in failure strings. *)
+
 (** {1 The retraction} *)
 
 type reason = private string

@@ -154,6 +154,7 @@ type inline_action_kind =
   | Goal_upsert_form of string option
   | Board_delete_post of {
       post_id : string;
+      node_id : string;
       title : string;
     }
   | Keeper_lifecycle_form of { keeper : string }
@@ -739,7 +740,9 @@ let equal_inline_action_kind a b =
     | Goal_upsert_form x, Goal_upsert_form y ->
         Option.equal String.equal x y
     | Board_delete_post x, Board_delete_post y ->
-        String.equal x.post_id y.post_id && String.equal x.title y.title
+        String.equal x.post_id y.post_id
+        && String.equal x.node_id y.node_id
+        && String.equal x.title y.title
     | Keeper_lifecycle_form x, Keeper_lifecycle_form y ->
         String.equal x.keeper y.keeper
     | Keeper_purge_confirm x, Keeper_purge_confirm y ->

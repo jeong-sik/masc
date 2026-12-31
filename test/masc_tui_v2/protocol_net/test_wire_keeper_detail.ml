@@ -149,9 +149,15 @@ let test_keeper_memory_facts_and_activity_decoders () =
   Alcotest.(check string) "memory-facts path"
     "/api/v1/keepers/e-masc-leader/memory-facts"
     (Wire_keeper_memory.keeper_memory_facts_path ~keeper:"e-masc-leader");
-  Alcotest.(check string) "memory-activity path"
-    "/api/v1/keepers/e-masc-leader/memory-journal?activity=1&limit=50"
-    (Wire_keeper_memory.keeper_memory_activity_path ~keeper:"e-masc-leader" ());
+  let activity_path =
+    Wire_keeper_memory.keeper_memory_activity_path ~keeper:"e-masc-leader" ()
+  in
+  Alcotest.(check bool) "memory-activity path uses GraphQL" true
+    (String.starts_with ~prefix:"/graphql?query=" activity_path);
+  Alcotest.(check string) "memory-activity path matches query builder"
+    (Keeper_memory_activity_graphql_query.get_path ~keeper:"e-masc-leader"
+       ~limit:(Some 50))
+    activity_path;
 
   (* 2. decode_keeper_memory_facts: present + observed/board/derived + retrieval + source_bound *)
   let facts_json =
@@ -334,33 +340,46 @@ let test_keeper_memory_facts_and_activity_decoders () =
              }|}))
       : string);
 
-  (* 3. decode_keeper_memory_activity: all 8 closed kinds + shape rejections *)
-  let act_json =
+  (* 3. decode_keeper_memory_activity: all 8 closed kinds + GraphQL unions + shape rejections *)
+  let act_envelope ~returned ~undecodable_lines ~events_json =
     parse_json
-      {|{
-        "keeper": "alpha",
-        "returned": 8,
-        "undecodable_lines": 1,
-        "entries": [],
-        "activity": {
-          "limit": 50,
-          "journal_lines": 8,
-          "notes": ["oldest lines truncated"],
-          "events": [
-            {"identity":"e1","recorded_at":1795252001.0,"revision":1,"kind":"created","before":[],"after":[{"memory_id":"f1","claim":"c1"}],"reason":null},
-            {"identity":"e2","recorded_at":1795252002.0,"revision":2,"kind":"reobserved","before":[{"memory_id":"f1","claim":"c1"}],"after":[{"memory_id":"f1","claim":"c1"}],"reason":null},
-            {"identity":"e3","recorded_at":1795252003.0,"revision":3,"kind":"revised","before":[{"memory_id":"f1","claim":"c1"}],"after":[{"memory_id":"f2","claim":"c2"}],"reason":"refined"},
-            {"identity":"e4","recorded_at":1795252004.0,"revision":4,"kind":"absorbed","before":[{"memory_id":"f2","claim":"c2"}],"after":[{"memory_id":"f3","claim":"c3"}],"reason":"merged"},
-            {"identity":"e5","recorded_at":1795252005.0,"revision":5,"kind":"retracted","before":[{"memory_id":"f3","claim":"c3"}],"after":[],"reason":"superseded"},
-            {"identity":"e6","recorded_at":1795252006.0,"revision":6,"kind":"removed","before":[{"memory_id":"f4","claim":"c4"}],"after":[],"reason":null},
-            {"identity":"e7","recorded_at":1795252007.0,"revision":7,"kind":"invalidated","before":[{"memory_id":"f5","claim":"c5"}],"after":[],"reason":"missing premise"},
-            {"identity":"e8","recorded_at":1795252008.0,"revision":8,"kind":"relation_unavailable","before":[{"memory_id":"f6","claim":"c6"}],"after":[],"reason":"legacy log missing link"}
-          ]
-        }
-      }|}
+      (Printf.sprintf
+         {|{
+           "data": {
+             "keeperMemoryJournal": {
+               "__typename": "KeeperMemoryJournalSnapshot",
+               "keeper": "alpha",
+               "returned": %d,
+               "undecodableLines": %d,
+               "activity": {
+                 "notes": ["oldest lines truncated"],
+                 "events": [%s]
+               }
+             }
+           }
+         }|}
+         returned undecodable_lines events_json)
   in
-  let act = expect_ok "memory activity 8 kinds" (Wire_keeper_memory.decode_keeper_memory_activity act_json) in
+  let act_json =
+    act_envelope ~returned:8 ~undecodable_lines:1
+      ~events_json:
+        {|
+          {"identity":"e1","recordedAt":1795252001.0,"revision":1,"kind":"CREATED","before":[],"after":[{"memoryId":"f1","claim":"c1"}],"reason":null},
+          {"identity":"e2","recordedAt":1795252002.0,"revision":2,"kind":"REOBSERVED","before":[{"memoryId":"f1","claim":"c1"}],"after":[{"memoryId":"f1","claim":"c1"}],"reason":null},
+          {"identity":"e3","recordedAt":1795252003.0,"revision":3,"kind":"REVISED","before":[{"memoryId":"f1","claim":"c1"}],"after":[{"memoryId":"f2","claim":"c2"}],"reason":"refined"},
+          {"identity":"e4","recordedAt":1795252004.0,"revision":4,"kind":"ABSORBED","before":[{"memoryId":"f2","claim":"c2"}],"after":[{"memoryId":"f3","claim":"c3"}],"reason":"merged"},
+          {"identity":"e5","recordedAt":1795252005.0,"revision":5,"kind":"RETRACTED","before":[{"memoryId":"f3","claim":"c3"}],"after":[],"reason":"superseded"},
+          {"identity":"e6","recordedAt":1795252006.0,"revision":6,"kind":"REMOVED","before":[{"memoryId":"f4","claim":"c4"}],"after":[],"reason":null},
+          {"identity":"e7","recordedAt":1795252007.0,"revision":7,"kind":"INVALIDATED","before":[{"memoryId":"f5","claim":"c5"}],"after":[],"reason":"missing premise"},
+          {"identity":"e8","recordedAt":1795252008.0,"revision":8,"kind":"RELATION_UNAVAILABLE","before":[{"memoryId":"f6","claim":"c6"}],"after":[],"reason":"legacy log missing link"}
+        |}
+  in
+  let act =
+    expect_ok "memory activity 8 kinds"
+      (Wire_keeper_memory.decode_keeper_memory_activity act_json)
+  in
   Alcotest.(check int) "8 events decoded" 8 (List.length act.events);
+  Alcotest.(check int) "journal_lines" 8 act.journal_lines;
   Alcotest.(check int) "undecodable_lines" 1 act.undecodable_lines;
   Alcotest.(check bool) "kind 0 created" true
     (Wire_keeper_memory.equal_memory_activity_kind (List.nth act.events 0).kind
@@ -370,45 +389,74 @@ let test_keeper_memory_facts_and_activity_decoders () =
        Wire_keeper_memory.Activity_relation_unavailable);
   ignore
     (expect_err "reject unknown activity kind"
-       (Wire_keeper_memory.decode_keeper_memory_activity
-          (parse_json
-             {|{"keeper":"alpha","undecodable_lines":0,"activity":{"limit":10,"journal_lines":1,"notes":[],"events":[{"identity":"x","recorded_at":1.0,"revision":1,"kind":"teleported","before":[],"after":[{"memory_id":"f1","claim":"c1"}],"reason":null}]}}|}))
+       (Wire_keeper_memory.decode_keeper_memory_activity ~limit:10
+          (act_envelope ~returned:1 ~undecodable_lines:0
+             ~events_json:
+               {|{"identity":"x","recordedAt":1.0,"revision":1,"kind":"TELEPORTED","before":[],"after":[{"memoryId":"f1","claim":"c1"}],"reason":null}|}))
       : string);
   ignore
     (expect_err "reject created with non-empty before"
-       (Wire_keeper_memory.decode_keeper_memory_activity
-          (parse_json
-             {|{"keeper":"alpha","undecodable_lines":0,"activity":{"limit":10,"journal_lines":1,"notes":[],"events":[{"identity":"x","recorded_at":1.0,"revision":1,"kind":"created","before":[{"memory_id":"f0","claim":"old"}],"after":[{"memory_id":"f1","claim":"c1"}],"reason":null}]}}|}))
+       (Wire_keeper_memory.decode_keeper_memory_activity ~limit:10
+          (act_envelope ~returned:1 ~undecodable_lines:0
+             ~events_json:
+               {|{"identity":"x","recordedAt":1.0,"revision":1,"kind":"CREATED","before":[{"memoryId":"f0","claim":"old"}],"after":[{"memoryId":"f1","claim":"c1"}],"reason":null}|}))
       : string);
   ignore
     (expect_err "reject removed with null claim"
-       (Wire_keeper_memory.decode_keeper_memory_activity
-          (parse_json
-             {|{"keeper":"alpha","undecodable_lines":0,"activity":{"limit":10,"journal_lines":1,"notes":[],"events":[{"identity":"x","recorded_at":1.0,"revision":1,"kind":"removed","before":[{"memory_id":"f0","claim":null}],"after":[],"reason":null}]}}|}))
+       (Wire_keeper_memory.decode_keeper_memory_activity ~limit:10
+          (act_envelope ~returned:1 ~undecodable_lines:0
+             ~events_json:
+               {|{"identity":"x","recordedAt":1.0,"revision":1,"kind":"REMOVED","before":[{"memoryId":"f0","claim":null}],"after":[],"reason":null}|}))
       : string);
   ignore
     (expect_err "reject relation_unavailable with empty before"
-       (Wire_keeper_memory.decode_keeper_memory_activity
-          (parse_json
-             {|{"keeper":"alpha","undecodable_lines":0,"activity":{"limit":10,"journal_lines":1,"notes":[],"events":[{"identity":"x","recorded_at":1.0,"revision":1,"kind":"relation_unavailable","before":[],"after":[{"memory_id":"f1","claim":"c1"}],"reason":"missing link"}]}}|}))
+       (Wire_keeper_memory.decode_keeper_memory_activity ~limit:10
+          (act_envelope ~returned:1 ~undecodable_lines:0
+             ~events_json:
+               {|{"identity":"x","recordedAt":1.0,"revision":1,"kind":"RELATION_UNAVAILABLE","before":[],"after":[{"memoryId":"f1","claim":"c1"}],"reason":"missing link"}|}))
       : string);
   ignore
     (expect_err "reject activity event missing reason field"
-       (Wire_keeper_memory.decode_keeper_memory_activity
-          (parse_json
-             {|{"keeper":"alpha","undecodable_lines":0,"activity":{"limit":10,"journal_lines":1,"notes":[],"events":[{"identity":"x","recorded_at":1.0,"revision":1,"kind":"created","before":[],"after":[{"memory_id":"f1","claim":"c1"}]}]}}|}))
+       (Wire_keeper_memory.decode_keeper_memory_activity ~limit:10
+          (act_envelope ~returned:1 ~undecodable_lines:0
+             ~events_json:
+               {|{"identity":"x","recordedAt":1.0,"revision":1,"kind":"CREATED","before":[],"after":[{"memoryId":"f1","claim":"c1"}]}|}))
       : string);
   ignore
-    (expect_err "reject activity event with negative recorded_at"
-       (Wire_keeper_memory.decode_keeper_memory_activity
-          (parse_json
-             {|{"keeper":"alpha","undecodable_lines":0,"activity":{"limit":10,"journal_lines":1,"notes":[],"events":[{"identity":"x","recorded_at":-5.0,"revision":1,"kind":"created","before":[],"after":[{"memory_id":"f1","claim":"c1"}],"reason":null}]}}|}))
+    (expect_err "reject activity event with negative recordedAt"
+       (Wire_keeper_memory.decode_keeper_memory_activity ~limit:10
+          (act_envelope ~returned:1 ~undecodable_lines:0
+             ~events_json:
+               {|{"identity":"x","recordedAt":-5.0,"revision":1,"kind":"CREATED","before":[],"after":[{"memoryId":"f1","claim":"c1"}],"reason":null}|}))
       : string);
   ignore
     (expect_err "reject duplicate activity identities"
+       (Wire_keeper_memory.decode_keeper_memory_activity ~limit:10
+          (act_envelope ~returned:2 ~undecodable_lines:0
+             ~events_json:
+               {|{"identity":"dup","recordedAt":1.0,"revision":1,"kind":"CREATED","before":[],"after":[{"memoryId":"f1","claim":"c1"}],"reason":null},{"identity":"dup","recordedAt":2.0,"revision":2,"kind":"CREATED","before":[],"after":[{"memoryId":"f2","claim":"c2"}],"reason":null}|}))
+      : string);
+  ignore
+    (expect_err "reject returned exceeding limit"
+       (Wire_keeper_memory.decode_keeper_memory_activity ~limit:1
+          (act_envelope ~returned:2 ~undecodable_lines:0 ~events_json:""))
+      : string);
+  ignore
+    (expect_err "reject missing activity section"
        (Wire_keeper_memory.decode_keeper_memory_activity
           (parse_json
-             {|{"keeper":"alpha","undecodable_lines":0,"activity":{"limit":10,"journal_lines":2,"notes":[],"events":[{"identity":"dup","recorded_at":1.0,"revision":1,"kind":"created","before":[],"after":[{"memory_id":"f1","claim":"c1"}],"reason":null},{"identity":"dup","recorded_at":2.0,"revision":2,"kind":"created","before":[],"after":[{"memory_id":"f2","claim":"c2"}],"reason":null}]}}|}))
+             {|{"data":{"keeperMemoryJournal":{"__typename":"KeeperMemoryJournalSnapshot","keeper":"alpha","returned":0,"undecodableLines":0,"activity":null}}}|}))
+      : string);
+  ignore
+    (expect_err "reject KeeperMemoryJournalReadError union member"
+       (Wire_keeper_memory.decode_keeper_memory_activity
+          (parse_json
+             {|{"data":{"keeperMemoryJournal":{"__typename":"KeeperMemoryJournalReadError","keeper":"alpha","readError":"disk unreadable"}}}|}))
+      : string);
+  ignore
+    (expect_err "reject GraphQL error envelope"
+       (Wire_keeper_memory.decode_keeper_memory_activity
+          (parse_json {|{"data":null,"errors":[{"message":"forbidden"}]}|}))
       : string);
   (* Additional strict memory-facts rejections: bad custom category, empty premise_ids, missing support_invalidations *)
   ignore

@@ -383,15 +383,29 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
   | Post_board_author { post_id; modal_submission_id; version; change } ->
       let result = read (Wire_board.decode_author_change version change) in
       say (Reply_board_author { post_id; modal_submission_id; result })
-  | Post_board_pin { post_id; pinned } ->
+  | Post_board_pin { post_id; node_id; pinned } ->
       let label =
         if pinned then Say.make ~ko:"게시글 고정됨" ~en:"Post pinned"
         else Say.make ~ko:"게시글 고정 해제됨" ~en:"Post unpinned"
       in
-      let result = read (Wire_board_mutation.pin ~post_id ~pinned) in
+      let result =
+        Result.bind
+          (read (Wire_board_mutation.pin ~post_id ~node_id ~pinned))
+          (function
+            | Wire_board_mutation.Pin_confirmed -> Ok ()
+            | Wire_board_mutation.Pin_refused detail ->
+                Error (Msg.Http_error { status = 400; body = detail; api_error = None }))
+      in
       say (Reply_action_ack { label; ack_scope = Ack_refresh_view; for_modal = None; result })
-  | Post_board_delete { post_id; modal_submission_id } ->
-      let result = read (Wire_board_mutation.delete ~post_id) in
+  | Post_board_delete { post_id; node_id; modal_submission_id } ->
+      let result =
+        Result.bind
+          (read (Wire_board_mutation.delete ~node_id))
+          (function
+            | Wire_board_mutation.Delete_outcome outcome -> Ok outcome
+            | Wire_board_mutation.Delete_refused detail ->
+                Error (Msg.Http_error { status = 400; body = detail; api_error = None }))
+      in
       say (Reply_board_delete { post_id; modal_submission_id; result })
   | Post_keeper_lifecycle { keeper; op; req_seq; modal_submission_id; _ } ->
       let refusal status =

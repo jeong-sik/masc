@@ -467,9 +467,14 @@ type post_request =
     }
   | Post_board_pin of {
       post_id : string;
+      node_id : string;
       pinned : bool;
     }
-  | Post_board_delete of { post_id : string; modal_submission_id : int }
+  | Post_board_delete of {
+      post_id : string;
+      node_id : string;
+      modal_submission_id : int;
+    }
   | Post_keeper_lifecycle of {
       keeper : string;
       op : Wire_keeper_lifecycle.keeper_lifecycle_op;
@@ -945,7 +950,7 @@ let get_request_path = function
   | Get_oauth_attempt_status { keeper; provider; attempt_id } ->
       Wire_keeper_oauth.oauth_attempt_status_path ~keeper ~provider ~attempt_id
   | Get_keeper_personal_memory { keeper; generation = _ } ->
-      Wire_personal_memory.path ~keeper
+      Wire_personal_memory.graphql_read_key_path ~keeper
   | Get_github_identity { keeper } ->
       Wire_keeper_oauth.github_identity_path ~keeper
   | Get_addon_package_catalog -> Wire_lane_addon_packages.lane_addon_package_catalog_path ()
@@ -997,6 +1002,7 @@ let post_request_path = function
   | Post_gate_resolution { via; _ } -> Wire_gate.decision_path via
   | Post_goal_transition _ -> "/api/v1/tools/masc_goal_transition"
   | Post_goal_confirmation _ | Post_board_author _ | Post_board_direct _
+  | Post_board_pin _ | Post_board_delete _
   | Post_prompt_override _ | Post_wiki_page _ -> "/graphql"
   | Post_verification_verdict _ -> Wire_verification.verification_verdict_path
   | Post_memory_act { keeper; _ } ->
@@ -1056,8 +1062,6 @@ let post_request_path = function
       Wire_mcp_tools.mcp_rpc_path
   | Post_task_link_goal { task_id; _ } ->
       Wire_tasks.task_link_goal_path ~task_id
-  | Post_board_pin _ -> Wire_board.board_pin_path
-  | Post_board_delete _ -> Wire_board.board_delete_path
   | Post_keeper_lifecycle { keeper; op; _ } ->
       Wire_keeper_lifecycle.keeper_lifecycle_path ~keeper op
   | Post_keeper_purge _ -> Wire_keeper_lifecycle.keeper_purge_path
@@ -1246,10 +1250,10 @@ let post_request_body = function
       Wire_mcp_tools.encode_mcp_tools_call_body ~id:(`String "tui-goal-upsert")
         ~tool_name:"masc_goal_upsert" ~arguments
   | Post_board_author { version; change; _ } -> Wire_board.author_body version change
-  | Post_board_pin { post_id; pinned } ->
-      Wire_board.encode_board_pin ~post_id ~pinned
-  | Post_board_delete { post_id; modal_submission_id = _ } ->
-      Wire_board.encode_board_delete ~post_id
+  | Post_board_pin { post_id = _; node_id; pinned } ->
+      Wire_board.pin_body ~node_id ~pinned
+  | Post_board_delete { post_id = _; node_id; modal_submission_id = _ } ->
+      Wire_board.delete_body ~node_id
   | Post_keeper_lifecycle
       {
         keeper = _;

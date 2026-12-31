@@ -149,6 +149,7 @@ type inline_action_kind =
   | Goal_upsert_form of string option
   | Board_delete_post of {
       post_id : string;
+      node_id : string;
       title : string;
     }
   | Keeper_lifecycle_form of { keeper : string }

@@ -271,19 +271,57 @@ let test_routes () =
      | Error _ -> false);
   Alcotest.(check bool) "different desired revision fails" true
     (Result.is_error (read_impact { target with desired_revision = "another" }));
-  let logs ?(missed = 1) installation row =
-    `Assoc [ "source", `String "system_log_daily_files";
-             "query", `Assoc ["installation", `String installation; "unreadable_rows", `Int missed];
-             "entries", `List [`Assoc ["seq", `Int 13; "ts", `String "2026-12-26T01:00:00Z";
-               "level", `String "warn"; "source", `String "server"; "module", `String "worker";
-               "message", `String "warning"; "details", `Assoc ["installation_id", `String row]]] ]
+  Alcotest.(check bool) "installation logs use GraphQL" true
+    (String.starts_with ~prefix:"/graphql?query="
+       (Wire_addon_impact.logs_path (Registered target)));
+  let logs ?(missed = `Int 1) ?(source = "SYSTEM_LOG_DAILY_FILES")
+      ?details_json installation row =
+    let details =
+      match details_json with
+      | Some raw -> raw
+      | None -> Yojson.Safe.to_string (`Assoc [ ("installation_id", `String row) ])
+    in
+    `Assoc
+      [ ( "data"
+        , `Assoc
+            [ ( "dashboardLogs"
+              , `Assoc
+                  [ ("source", `String source)
+                  ; ( "query"
+                    , `Assoc
+                        [ ("installation", `String installation)
+                        ; ("unreadableRows", missed)
+                        ] )
+                  ; ( "entries"
+                    , `List
+                        [ `Assoc
+                            [ ("seq", `Int 13)
+                            ; ("ts", `String "2026-12-26T01:00:00Z")
+                            ; ("level", `String "WARN")
+                            ; ("source", `String "server")
+                            ; ("module", `String "worker")
+                            ; ("keeperName", `String "system")
+                            ; ("turnId", `Null)
+                            ; ("message", `String "warning")
+                            ; ("detailsJson", `String details)
+                            ]
+                        ] )
+                  ] )
+            ] )
+      ]
     |> Wire_addon_impact.decode_logs (Registered target)
   in
   Alcotest.(check bool) "a different installation's log cannot enter this view" true
     (Result.is_error (logs target.installation_id "other")
      && Result.is_error (logs "other" target.installation_id));
-  Alcotest.(check bool) "reject an impossible unreadable count" true
-    (Result.is_error (logs ~missed:(-1) target.installation_id target.installation_id));
+  Alcotest.(check bool) "reject wrong source, missing or negative unreadable count, bad detailsJson, and GraphQL errors" true
+    (Result.is_error (logs ~missed:(`Int (-1)) target.installation_id target.installation_id)
+     && Result.is_error (logs ~missed:`Null target.installation_id target.installation_id)
+     && Result.is_error (logs ~source:"MASC_LOG_RING" target.installation_id target.installation_id)
+     && Result.is_error (logs ~details_json:"{not-json" target.installation_id target.installation_id)
+     && Result.is_error
+          (Wire_addon_impact.decode_logs (Registered target)
+             (`Assoc [ ("data", `Null); ("errors", `List [ `Assoc [ ("message", `String "denied") ] ]) ])));
   Alcotest.(check bool) "valid installation logs preserve torn row accounting" true
     (match logs target.installation_id target.installation_id with
      | Ok answer -> answer.unreadable_rows = 1 && List.exists
@@ -302,16 +340,43 @@ let test_routes () =
      | Error _ -> false)
 
 let log_row ?(message = current.instance_id) seq instance =
-  `Assoc ["seq", `Int seq; "ts", `String "2026-12-26T01:00:00Z"; "level", `String "info";
-          "source", `String "server"; "module", `String "LaneAddon"; "message", `String message;
-          "details", `Assoc (["installation_id", `String active.id] @
-            Option.to_list (Option.map (fun id -> "instance_id", `String id) instance))]
+  let details =
+    `Assoc
+      (("installation_id", `String active.id)
+       :: Option.to_list
+            (Option.map (fun id -> ("instance_id", `String id)) instance))
+  in
+  `Assoc
+    [ ("seq", `Int seq)
+    ; ("ts", `String "2026-12-26T01:00:00Z")
+    ; ("level", `String "INFO")
+    ; ("source", `String "server")
+    ; ("module", `String "LaneAddon")
+    ; ("keeperName", `String "system")
+    ; ("turnId", `Null)
+    ; ("message", `String message)
+    ; ("detailsJson", `String (Yojson.Safe.to_string details))
+    ]
 
 let receive_logs journal expected entries =
   let open Runtime_addon_detail in
-  let body = `Assoc ["source", `String "system_log_daily_files";
-                     "query", `Assoc ["installation", `String active.id; "unreadable_rows", `Int 0];
-                     "entries", `List entries] in
+  let body =
+    `Assoc
+      [ ( "data"
+        , `Assoc
+            [ ( "dashboardLogs"
+              , `Assoc
+                  [ ("source", `String "SYSTEM_LOG_DAILY_FILES")
+                  ; ( "query"
+                    , `Assoc
+                        [ ("installation", `String active.id)
+                        ; ("unreadableRows", `Int 0)
+                        ] )
+                  ; ("entries", `List entries)
+                  ] )
+            ] )
+      ]
+  in
   let logs = match Wire_addon_impact.decode_logs expected body with
     | Ok logs -> logs | Error reason -> Alcotest.fail reason in
   let answered, _ = reply journal

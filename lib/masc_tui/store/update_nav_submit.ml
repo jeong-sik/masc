@@ -34,8 +34,8 @@ let submit ~append (form : Form.t) =
       Knowledge.author_change form ~post_id ~node_id ~revision ~action
   | Nav.Board_comment { post_id; parent_id } ->
       Knowledge.comment form ~post_id ~parent_id
-  | Nav.Board_delete_post { post_id; title = _ } ->
-      Knowledge.delete_post form ~post_id
+  | Nav.Board_delete_post { post_id; node_id; title = _ } ->
+      Knowledge.delete_post form ~post_id ~node_id
   | Nav.Memory_act_form -> Knowledge.recover_memory form
   | Nav.Wiki_edit_form -> Knowledge.save_wiki_page form
   | Nav.Repo_add_form -> Infra.add_repository form

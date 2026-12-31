@@ -6,8 +6,8 @@ let keeper_memory_facts_path ~keeper =
   Printf.sprintf "/api/v1/keepers/%s/memory-facts" (percent_encode keeper)
 
 let keeper_memory_activity_path ~keeper ?(limit = 50) () =
-  Printf.sprintf "/api/v1/keepers/%s/memory-journal?activity=1&limit=%d"
-    (percent_encode keeper) (max 1 limit)
+  Keeper_memory_activity_graphql_query.get_path ~keeper:(String.trim keeper)
+    ~limit:(Some (max 1 (min 500 limit)))
 (* {1 Per-Keeper Memory Facts ([/api/v1/keepers/:name/memory-facts])} *)
 
 type memory_fact_category =
@@ -413,7 +413,7 @@ let decode_keeper_memory_facts json =
       events_read_error;
     }
 
-(* {1 Per-Keeper Memory Evolution / Activity ([/api/v1/keepers/:name/memory-journal?activity=1])} *)
+(* {1 Per-Keeper Memory Evolution / Activity ([Query.keeperMemoryJournal])} *)
 
 type memory_activity_kind =
   | Activity_created
@@ -472,20 +472,30 @@ let memory_activity_kind_to_string = function
   | Activity_invalidated -> "invalidated"
   | Activity_relation_unavailable -> "relation_unavailable"
 
-let memory_activity_kind_of_string = function
-  | "created" -> Some Activity_created
-  | "reobserved" -> Some Activity_reobserved
-  | "revised" -> Some Activity_revised
-  | "absorbed" -> Some Activity_absorbed
-  | "retracted" -> Some Activity_retracted
-  | "removed" -> Some Activity_removed
-  | "invalidated" -> Some Activity_invalidated
-  | "relation_unavailable" -> Some Activity_relation_unavailable
-  | _ -> None
+let memory_activity_kind_of_graphql :
+    Keeper_memory_journal_graphql_t.memory_activity_kind -> memory_activity_kind
+    = function
+  | Kind_created -> Activity_created
+  | Kind_reobserved -> Activity_reobserved
+  | Kind_revised -> Activity_revised
+  | Kind_absorbed -> Activity_absorbed
+  | Kind_retracted -> Activity_retracted
+  | Kind_removed -> Activity_removed
+  | Kind_invalidated -> Activity_invalidated
+  | Kind_relation_unavailable -> Activity_relation_unavailable
 
-let decode_memory_activity_fact json =
-  let* memory_id = required_nonblank_string json "memory_id" in
-  let* claim = required_nullable_nonblank_string_field json "claim" in
+let decode_nullable_nonblank_str ~field = function
+  | None -> Ok None
+  | Some raw ->
+      let trimmed = String.trim raw in
+      if String.equal trimmed "" then
+        Error (Printf.sprintf "field %S must not be blank" field)
+      else Ok (Some trimmed)
+
+let decode_memory_activity_fact_graphql
+    (f : Keeper_memory_journal_graphql_t.memory_activity_fact) =
+  let* memory_id = required_text ~what:"activity fact memoryId" f.memory_id in
+  let* claim = decode_nullable_nonblank_str ~field:"claim" f.claim in
   Ok { memory_id; claim }
 
 let validate_activity_event_shape (ev : memory_activity_event) =
@@ -531,28 +541,32 @@ let validate_activity_event_shape (ev : memory_activity_event) =
           "relation_unavailable activity event requires non-empty complete \
            before and a non-blank reason"
 
-let decode_memory_activity_event json =
-  let* identity = required_nonblank_string json "identity" in
-  let* recorded_at_unix = decode_timestamp_unix json "recorded_at" in
-  let* () =
-    if Float.is_finite recorded_at_unix && recorded_at_unix >= 0.0 then Ok ()
+let decode_memory_activity_event_graphql
+    (ev : Keeper_memory_journal_graphql_t.memory_activity_event) =
+  let* identity = required_text ~what:"activity event identity" ev.identity in
+  let* recorded_at_unix =
+    if Float.is_finite ev.recorded_at && ev.recorded_at >= 0.0 then
+      Ok ev.recorded_at
     else
       Error
-        (Printf.sprintf "field \"recorded_at\" must be finite and >= 0, got %g"
-           recorded_at_unix)
+        (Printf.sprintf
+           "field \"recordedAt\" must be finite and >= 0, got %g"
+           ev.recorded_at)
   in
-  let* revision = required_nonnegative_int_field json "revision" in
-  let* kind = decode_enum ~field:"kind" memory_activity_kind_of_string json in
-  let* raw_before = required_list_field json "before" in
-  let* before = decode_list "before" decode_memory_activity_fact raw_before in
-  let* raw_after = required_list_field json "after" in
-  let* after = decode_list "after" decode_memory_activity_fact raw_after in
-  let* reason = required_nullable_nonblank_string_field json "reason" in
-  let ev =
+  let* revision = nonnegative ~what:"activity event revision" ev.revision in
+  let kind = memory_activity_kind_of_graphql ev.kind in
+  let* before =
+    decode_list "before" decode_memory_activity_fact_graphql ev.before
+  in
+  let* after =
+    decode_list "after" decode_memory_activity_fact_graphql ev.after
+  in
+  let* reason = decode_nullable_nonblank_str ~field:"reason" ev.reason in
+  let decoded =
     { identity; recorded_at_unix; revision; kind; before; after; reason }
   in
-  let* () = validate_activity_event_shape ev in
-  Ok ev
+  let* () = validate_activity_event_shape decoded in
+  Ok decoded
 
 let ensure_unique_activity_identities events =
   let seen = Hashtbl.create (max 16 (List.length events)) in
@@ -568,19 +582,19 @@ let ensure_unique_activity_identities events =
   in
   loop events
 
-let decode_keeper_memory_activity json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* keeper = required_nonblank_string body "keeper" in
-  let* undecodable_lines =
-    required_nonnegative_int_field body "undecodable_lines"
-  in
-  let* act_obj = required_object_field body "activity" in
-  let* limit = required_int_field act_obj "limit" in
+let decode_memory_activity_from_graphql ~keeper ~limit ~returned
+    ~undecodable_lines (act : Keeper_memory_journal_graphql_t.memory_activity) =
+  let* keeper = required_text ~what:"keeperMemoryJournal keeper" keeper in
   let* () =
     if limit > 0 then Ok ()
     else Error (Printf.sprintf "activity.limit must be > 0, got %d" limit)
   in
-  let* journal_lines = required_nonnegative_int_field act_obj "journal_lines" in
+  let* journal_lines =
+    nonnegative ~what:"keeperMemoryJournal returned" returned
+  in
+  let* undecodable_lines =
+    nonnegative ~what:"keeperMemoryJournal undecodableLines" undecodable_lines
+  in
   let* () =
     if journal_lines <= limit then Ok ()
     else
@@ -588,10 +602,36 @@ let decode_keeper_memory_activity json =
         (Printf.sprintf "activity.journal_lines (%d) exceeds activity.limit (%d)"
            journal_lines limit)
   in
-  let* raw_events = required_list_field act_obj "events" in
   let* events =
-    decode_list "activity.events" decode_memory_activity_event raw_events
+    decode_list "activity.events" decode_memory_activity_event_graphql
+      act.events
   in
   let* () = ensure_unique_activity_identities events in
-  let* notes = required_string_list act_obj "notes" in
-  Ok { keeper; limit; journal_lines; undecodable_lines; events; notes }
+  Ok { keeper; limit; journal_lines; undecodable_lines; events; notes = act.notes }
+
+let decode_keeper_memory_activity ?(limit = 50) json =
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Keeper_memory_journal_graphql_t.keeper_memory_activity_query_root)
+      =
+    try
+      Ok
+        (Keeper_memory_journal_graphql_j.keeper_memory_activity_query_root_of_string
+           (Yojson.Safe.to_string normalized))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("keeperMemoryJournal activity GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("keeperMemoryJournal activity GraphQL JSON error: " ^ msg)
+  in
+  match root.keeper_memory_journal with
+  | Keeper_memory_journal_graphql_t.ActivityReadError { keeper = _; read_error }
+    ->
+      Error ("journal read failed: " ^ read_error)
+  | Keeper_memory_journal_graphql_t.ActivitySnapshot
+      { keeper = _; returned = _; undecodable_lines = _; activity = None } ->
+      Error "keeperMemoryJournal response missing activity"
+  | Keeper_memory_journal_graphql_t.ActivitySnapshot
+      { keeper; returned; undecodable_lines; activity = Some act } ->
+      decode_memory_activity_from_graphql ~keeper
+        ~limit:(max 1 (min 500 limit))
+        ~returned ~undecodable_lines act

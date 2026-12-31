@@ -255,6 +255,7 @@ let test_nav_fix7_symmetric_viewport_scrolling_all_stores () =
   let mk_post i : Wire_board.board_post =
     {
       id = Printf.sprintf "p-%02d" i;
+      node_id = Printf.sprintf "node-p-%02d" i;
       title = "Post";
       body = "Body";
       author = "alpha-1";
@@ -659,6 +660,7 @@ let test_p2_grouped_top_header_row0_restoration () =
   let mk_bpost ?line i : Wire_board.board_post =
     {
       id = Printf.sprintf "bp-%02d" i;
+      node_id = Printf.sprintf "node-bp-%02d" i;
       title = Printf.sprintf "Post %02d" i;
       body = "Body";
       author = "alpha-1";

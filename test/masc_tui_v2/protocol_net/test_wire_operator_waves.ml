@@ -1427,19 +1427,76 @@ let test_board_receipts () =
   Alcotest.(check bool) "ignore presentation text and distinguish duplicate votes" true
     (cast (voted "c" "down" true) = Ok Recorded && cast (voted "c" "down" false) = Ok Already_voted
      && Result.is_error (cast (voted "c" "up" true)) && Result.is_error (cast (voted "other" "down" true)));
-  let response id fields = `Assoc ([ "ok", `Bool true; "post_id", `String id ] @ fields) in
-  let pinned = pin ~post_id:"p" ~pinned:false in
-  Alcotest.(check bool) "pin requires matching state" true
-    (pinned (response "p" [ "pinned", `Bool false ]) = Ok ()
-     && Result.is_error (pinned (response "p" [ "pinned", `Bool true ])));
-  let removed id persistence applied = delete ~post_id:"p" (response id [
-      "persistence", `String persistence; "applied", `Bool applied ]) in
-  Alcotest.(check bool) "deletion application and persistence agree" true
-    (removed "p" "durable" true = Ok Deleted
-     && removed "p" "pending" true = Ok Persistence_pending
-     && removed "p" "decision_pending" false = Ok Decision_pending
-     && Result.is_error (removed "p" "decision_pending" true)
-     && Result.is_error (removed "other" "durable" true))
+  let gql_wrap field payload =
+    `Assoc [ ("data", `Assoc [ (field, payload) ]) ]
+  in
+  let pinned = pin ~post_id:"p" ~node_id:"node-p" ~pinned:false in
+  let pin_written entry =
+    gql_wrap "setBoardPostPinned"
+      (`Assoc [ ("__typename", `String "BoardEntryWritten"); ("entry", entry) ])
+  in
+  let pin_entry ~node_id ~post_id ~is_pinned =
+    `Assoc
+      [ ("__typename", `String "BoardPost")
+      ; ("id", `String node_id)
+      ; ("postId", `String post_id)
+      ; ("pinned", `Bool is_pinned)
+      ]
+  in
+  let pin_failed detail =
+    gql_wrap "setBoardPostPinned"
+      (`Assoc [ ("__typename", `String "BoardWriteFailed"); ("detail", `String detail) ])
+  in
+  Alcotest.(check bool) "pin requires matching state or refusal" true
+    (pinned (pin_written (pin_entry ~node_id:"node-p" ~post_id:"p" ~is_pinned:false))
+     = Ok Pin_confirmed
+     && pinned (pin_written `Null) = Ok Pin_confirmed
+     && pinned (pin_failed "not authorized") = Ok (Pin_refused "not authorized")
+     && Result.is_error
+          (pinned (pin_written (pin_entry ~node_id:"node-p" ~post_id:"p" ~is_pinned:true)))
+     && Result.is_error
+          (pinned (pin_written (pin_entry ~node_id:"node-other" ~post_id:"p" ~is_pinned:false)))
+     && Result.is_error
+          (pinned (pin_written (pin_entry ~node_id:"node-p" ~post_id:"other" ~is_pinned:false)))
+     && Result.is_error
+          (pinned (`Assoc [ ("data", `Null); ("errors", `List [ `Assoc [ ("message", `String "denied") ] ]) ])));
+  let delete_resp payload =
+    delete ~node_id:"node-p" (gql_wrap "deleteBoardPost" payload)
+  in
+  Alcotest.(check bool) "deletion outcome distinguishes durable, pending, decision, and refusal" true
+    (delete_resp
+       (`Assoc [ ("__typename", `String "BoardPostDeleted"); ("deletedId", `String "node-p") ])
+     = Ok (Delete_outcome Deleted)
+     && delete_resp
+          (`Assoc
+             [ ("__typename", `String "BoardPostDeletionPending")
+             ; ("deletedId", `String "node-p")
+             ; ("detail", `String "persisting")
+             ])
+        = Ok (Delete_outcome Persistence_pending)
+     && delete_resp
+          (`Assoc
+             [ ("__typename", `String "BoardPostDeletionPending")
+             ; ("deletedId", `Null)
+             ; ("detail", `String "waiting for confirmation")
+             ])
+        = Ok (Delete_outcome Decision_pending)
+     && delete_resp
+          (`Assoc [ ("__typename", `String "BoardWriteFailed"); ("detail", `String "forbidden") ])
+        = Ok (Delete_refused "forbidden")
+     && Result.is_error
+          (delete_resp
+             (`Assoc [ ("__typename", `String "BoardPostDeleted"); ("deletedId", `String "node-other") ]))
+     && Result.is_error
+          (delete_resp
+             (`Assoc
+                [ ("__typename", `String "BoardPostDeletionPending")
+                ; ("deletedId", `String "node-other")
+                ; ("detail", `String "persisting")
+                ]))
+     && Result.is_error
+          (delete ~node_id:"node-p"
+             (`Assoc [ ("data", `Null); ("errors", `List [ `Assoc [ ("message", `String "denied") ] ]) ])))
 
 let suites =
   [ ( "operator_waves"

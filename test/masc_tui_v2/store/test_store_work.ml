@@ -541,16 +541,31 @@ let test_work_and_board_crud_requests_and_guards () =
        loop 0
      in
      has "2026-07-28" && has "masc_goal_upsert" && not (has {|"status":|}) && not (has {|"phase":|}));
-  let pin_req = Cmd.Post_board_pin { post_id = "p-1"; pinned = true } in
-  Alcotest.(check string) "board pin path" "/api/v1/dashboard/board/pin"
+  let pin_req =
+    Cmd.Post_board_pin
+      { post_id = "p-1"; node_id = "node-p-1"; pinned = true }
+  in
+  Alcotest.(check string) "board pin path" "/graphql"
     (Cmd.post_request_path pin_req);
-  Alcotest.(check string) "board pin JSON" {|{"post_id":"p-1","pinned":true}|}
-    (Yojson.Safe.to_string (Cmd.post_request_body pin_req));
-  let del_req = Cmd.Post_board_delete { post_id = "p-1"; modal_submission_id = 7 } in
-  Alcotest.(check string) "board delete path" "/api/v1/dashboard/board/delete"
+  let pin_body = Cmd.post_request_body pin_req in
+  Alcotest.(check bool) "board pin GraphQL body" true
+    (let open Yojson.Safe.Util in
+     member "operationName" pin_body
+     = `String "TuiSetBoardPostPinnedMutation"
+     && (pin_body |> member "variables" |> member "input")
+        = `Assoc [ ("pinned", `Bool true); ("postId", `String "node-p-1") ]);
+  let del_req =
+    Cmd.Post_board_delete
+      { post_id = "p-1"; node_id = "node-p-1"; modal_submission_id = 7 }
+  in
+  Alcotest.(check string) "board delete path" "/graphql"
     (Cmd.post_request_path del_req);
-  Alcotest.(check string) "board delete JSON" {|{"post_id":"p-1"}|}
-    (Yojson.Safe.to_string (Cmd.post_request_body del_req));
+  let del_body = Cmd.post_request_body del_req in
+  Alcotest.(check bool) "board delete GraphQL body" true
+    (let open Yojson.Safe.Util in
+     member "operationName" del_body = `String "TuiDeleteBoardPostMutation"
+     && (del_body |> member "variables" |> member "input")
+        = `Assoc [ ("postId", `String "node-p-1") ]);
   (* 3. Store setup with workspace identity, tasks (1 goalless, 1 linked), and goals *)
   let ws_id : Wire_common.workspace_identity =
     {
@@ -819,6 +834,7 @@ let test_work_and_board_crud_requests_and_guards () =
   let sample_post : Wire_board.board_post =
     {
       id = "post-42";
+      node_id = "node-post-42";
       title = "CRUD Audit";
       body = "Details";
       author = "alpha";
@@ -887,7 +903,12 @@ let test_work_and_board_crud_requests_and_guards () =
     (List.exists
        (function
          | Cmd.Http_post
-             { req = Cmd.Post_board_pin { post_id = "post-42"; pinned = true }; _ } ->
+             {
+               req =
+                 Cmd.Post_board_pin
+                   { post_id = "post-42"; node_id = "node-post-42"; pinned = true };
+               _;
+             } ->
              true
          | _ -> false)
        pin_cmds);
@@ -898,7 +919,11 @@ let test_work_and_board_crud_requests_and_guards () =
     Update.step ~now:t0 m_board_zoomed (Msg.Key_event (char_key "d"))
   in
   (match m_bdel_open.nav.overlay with
-  | Some (Nav.Inline_action (Nav.Board_delete_post { post_id = "post-42"; _ })) -> ()
+  | Some
+      (Nav.Inline_action
+         (Nav.Board_delete_post
+            { post_id = "post-42"; node_id = "node-post-42"; _ })) ->
+      ()
   | _ -> Alcotest.fail "[d] on zoomed Board must open Board_delete_post");
   let m_bdel_wrong =
     set_fields [ ("confirm_post_delete", "nope") ] m_bdel_open
@@ -917,12 +942,24 @@ let test_work_and_board_crud_requests_and_guards () =
   Alcotest.(check bool) "confirmed delete emits Post_board_delete" true
     (List.exists
        (function
-         | Cmd.Http_post { req = Cmd.Post_board_delete { post_id = "post-42"; _ }; _ } ->
+         | Cmd.Http_post
+             {
+               req =
+                 Cmd.Post_board_delete
+                   { post_id = "post-42"; node_id = "node-post-42"; _ };
+               _;
+             } ->
              true
          | _ -> false)
        bdel_cmds);
   check_replaced_board_form ~now:t1
-    ~kind:(Nav.Board_delete_post { post_id = "post-42"; title = sample_post.title })
+    ~kind:
+      (Nav.Board_delete_post
+         {
+           post_id = "post-42";
+           node_id = "node-post-42";
+           title = sample_post.title;
+         })
     ~input:"delete" m_bdel_submitting bdel_cmds;
   let _, uncertain_cmds =
     Update.step ~now:t1 m_bdel_submitting

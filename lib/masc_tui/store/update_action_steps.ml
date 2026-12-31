@@ -350,7 +350,9 @@ let toggle_board_pin ~now (m : Model.t) =
           Cmd.Http_post
             {
               epoch = m.epoch;
-              req = Cmd.Post_board_pin { post_id = p.id; pinned = next_pinned };
+              req =
+                Cmd.Post_board_pin
+                  { post_id = p.id; node_id = p.node_id; pinned = next_pinned };
             };
         ] )
   | None -> (m, []))

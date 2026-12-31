@@ -1,0 +1,47 @@
+(* Keeper sandbox logs read in the TUI.
+
+   Source of truth for the fields TUI selects from [schema.graphql]
+   ([Query.keeperSandboxLogs]). Run [python3 scripts/gen_tui_graphql_query.py]
+   after editing this file to regenerate the query module beside it. *)
+
+type sandbox_logs_state = [
+  | State_available <json name="AVAILABLE">
+  | State_no_instance <json name="NO_INSTANCE">
+  | State_no_local_stream <json name="NO_LOCAL_STREAM">
+] <ocaml repr="classic">
+
+type sandbox_log_instance = {
+  instance_id <json name="instanceId"> : string;
+  instance_name <json name="instanceName"> : string;
+  running : bool nullable;
+  stdout : string;
+  stderr : string;
+  error : string nullable;
+}
+
+type sandbox_logs_snapshot = {
+  backend : string nullable;
+  state : sandbox_logs_state;
+  reason : string nullable;
+  instances : sandbox_log_instance list;
+}
+
+type sandbox_logs_error = {
+  message : string;
+}
+
+type sandbox_logs_result = [
+  | KeeperSandboxLogsSnapshot <json name="KeeperSandboxLogsSnapshot"> of sandbox_logs_snapshot
+  | KeeperSandboxLogsNotFound <json name="KeeperSandboxLogsNotFound"> of sandbox_logs_error
+  | KeeperSandboxLogsMetaReadFailed <json name="KeeperSandboxLogsMetaReadFailed"> of sandbox_logs_error
+  | KeeperSandboxLogsBackendFailed <json name="KeeperSandboxLogsBackendFailed"> of sandbox_logs_error
+] <ocaml repr="classic">
+
+type query_variables = {
+  keeper : string;
+  tail : int nullable;
+}
+
+type query_root = {
+  keeper_sandbox_logs <json name="keeperSandboxLogs"> : sandbox_logs_result;
+}

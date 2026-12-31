@@ -1000,6 +1000,7 @@ let test_ux_sweep_12_fixes () =
   let mk_post id title body =
     {
       Wire_board.id;
+      node_id = "node-" ^ id;
       title;
       body;
       author = "alpha";

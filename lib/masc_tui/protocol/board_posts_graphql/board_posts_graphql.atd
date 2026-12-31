@@ -146,6 +146,7 @@ type board_source = [
 ] <ocaml repr="classic">
 
 type board_post <graphql fragment="BoardPost"> = {
+  id : string;
   post_id <json name="postId"> : string;
   author : string;
   author_karma <json name="authorKarma"> : int;
@@ -234,7 +235,6 @@ type board_later_post = {
 
 type board_thread = {
   post <json name="..."> : board_post;
-  id : string;
   author_revision <json name="authorRevision"> : string nullable;
   predecessors : board_post_reference list;
   successor : board_later_post nullable;
@@ -370,4 +370,55 @@ type create_direct_board_post_mutation_input = {
 
 type create_direct_board_post_mutation_root = {
   create_direct_board_post <json name="createDirectBoardPost"> : direct_post_result;
+}
+
+type board_pinned_post = {
+  id : string;
+  post_id <json name="postId"> : string;
+  pinned : bool;
+}
+
+type board_pinned_entry = [
+  | PinnedPost <json name="BoardPost"> of board_pinned_post
+] <ocaml repr="classic">
+
+type board_pin_written = {
+  entry : board_pinned_entry nullable;
+}
+
+type board_pin_result = [
+  | BoardPinWritten <json name="BoardEntryWritten"> of board_pin_written
+  | BoardPinFailed <json name="BoardWriteFailed"> of board_write_failure
+] <ocaml repr="classic">
+
+type set_board_post_pinned_mutation_input = {
+  pinned : bool;
+  post_id <json name="postId"> <graphql scalar="ID"> : string;
+}
+
+type set_board_post_pinned_mutation_root = {
+  set_board_post_pinned <json name="setBoardPostPinned"> : board_pin_result;
+}
+
+type board_post_deleted = {
+  deleted_id <json name="deletedId"> : string;
+}
+
+type board_post_deletion_pending = {
+  deleted_id <json name="deletedId"> : string nullable;
+  detail : string;
+}
+
+type delete_board_post_result = [
+  | BoardPostDeleted <json name="BoardPostDeleted"> of board_post_deleted
+  | BoardPostDeletionPending <json name="BoardPostDeletionPending"> of board_post_deletion_pending
+  | DeleteFailed <json name="BoardWriteFailed"> of board_write_failure
+] <ocaml repr="classic">
+
+type delete_board_post_mutation_input = {
+  post_id <json name="postId"> <graphql scalar="ID"> : string;
+}
+
+type delete_board_post_mutation_root = {
+  delete_board_post <json name="deleteBoardPost"> : delete_board_post_result;
 }

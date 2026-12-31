@@ -2,6 +2,7 @@
 
 val keeper_memory_facts_path : keeper:string -> string
 val keeper_memory_activity_path : keeper:string -> ?limit:int -> unit -> string
+(** GET of GraphQL [Query.keeperMemoryJournal] with [includeActivity: true]. *)
 
 (** {1 Per-Keeper Memory Facts ([/api/v1/keepers/:name/memory-facts])} *)
 
@@ -125,7 +126,7 @@ val source_invalidation_reason_to_string : source_invalidation_reason -> string
 val decode_keeper_memory_facts :
   Yojson.Safe.t -> (keeper_memory_facts, string) result
 
-(** {1 Per-Keeper Memory Evolution / Activity ([/api/v1/keepers/:name/memory-journal?activity=1&limit=50])} *)
+(** {1 Per-Keeper Memory Evolution / Activity ([Query.keeperMemoryJournal])} *)
 
 type memory_activity_kind =
   | Activity_created
@@ -165,5 +166,13 @@ val equal_memory_activity_kind :
   memory_activity_kind -> memory_activity_kind -> bool
 val memory_activity_kind_to_string : memory_activity_kind -> string
 
+val decode_memory_activity_from_graphql :
+  keeper:string ->
+  limit:int ->
+  returned:int ->
+  undecodable_lines:int ->
+  Keeper_memory_journal_graphql_t.memory_activity ->
+  (keeper_memory_activity, string) result
+
 val decode_keeper_memory_activity :
-  Yojson.Safe.t -> (keeper_memory_activity, string) result
+  ?limit:int -> Yojson.Safe.t -> (keeper_memory_activity, string) result

@@ -197,6 +197,150 @@ let test_a_refused_read_keeps_only_its_status () =
   is `Status 500;
   is `Status 409
 
+let graphql_fact_json ?(memory_id = "mem-a") ?(account_name = `String "person one")
+    ?(guild_id = `String "g-1") () : Yojson.Safe.t =
+  `Assoc
+    [ ("memoryId", `String memory_id)
+    ; ( "account"
+      , `Assoc
+          [ ("kind", `String "discord_user")
+          ; ("version", `Int 1)
+          ; ("userId", `String account_id)
+          ] )
+    ; ("accountName", account_name)
+    ; ( "conversation"
+      , `Assoc
+          [ ("kind", `String "discord")
+          ; ("guildId", guild_id)
+          ; ("channelId", `String "c-1")
+          ] )
+    ; ("serverName", `Null)
+    ; ("channelName", `String "general")
+    ; ("claim", `String claim)
+    ; ("firstSeen", `Float 1000.)
+    ; ("lastSeen", `Float 2000.)
+    ; ("evidenceMessageIds", `List [ `String "msg-1" ])
+    ]
+
+let read_graphql ~status json =
+  W.read_of_graphql_response ~keeper ~status ~body:(Yojson.Safe.to_string json)
+
+let test_graphql_personal_memory_read () =
+  Alcotest.(check string) "POST endpoint" "/graphql" W.graphql_path;
+  let req_body = W.graphql_query_body ~keeper in
+  Alcotest.(check bool) "operation and keeper variable" true
+    (let open Yojson.Safe.Util in
+     member "operationName" req_body = `String "TuiKeeperPersonalMemoryQuery"
+     && member "variables" req_body = `Assoc [ ("keeper", `String keeper) ]);
+  let wrap payload =
+    `Assoc [ ("data", `Assoc [ ("keeperPersonalMemory", payload) ]) ]
+  in
+  let absent =
+    wrap
+      (`Assoc
+         [ ("__typename", `String "KeeperPersonalMemoryAbsent")
+         ; ("keeper", `String keeper)
+         ; ("present", `Bool false)
+         ])
+  in
+  Alcotest.(check bool) "GraphQL absent decodes to No_snapshot" true
+    (match read_graphql ~status:200 absent with
+     | Ok W.No_snapshot -> true
+     | Ok (W.Snapshot _) | Error _ -> false);
+  let guildless =
+    graphql_fact_json ~memory_id:"mem-b" ~account_name:`Null ~guild_id:`Null ()
+  in
+  let present ?(answering = keeper) ?(revision = 7) facts =
+    wrap
+      (`Assoc
+         [ ("__typename", `String "KeeperPersonalMemoryPresent")
+         ; ("keeper", `String answering)
+         ; ("present", `Bool true)
+         ; ("revision", `Int revision)
+         ; ("facts", `List facts)
+         ])
+  in
+  (match read_graphql ~status:200 (present [ guildless; graphql_fact_json () ]) with
+   | Ok (W.Snapshot { revision = 7; facts = [ first; second ] }) ->
+       Alcotest.(check (list string)) "server order" [ "mem-b"; "mem-a" ]
+         (ids [ first; second ]);
+       Alcotest.(check (option string)) "no guild" None first.guild_id;
+       Alcotest.(check (option string)) "guild" (Some "g-1") second.guild_id;
+       Alcotest.(check string) "claim" claim second.claim
+   | Ok (W.Snapshot _) | Ok W.No_snapshot | Error _ ->
+       Alcotest.fail "expected two GraphQL personal memory facts");
+  let read_err =
+    wrap
+      (`Assoc
+         [ ("__typename", `String "KeeperPersonalMemoryReadError")
+         ; ("keeper", `String keeper)
+         ; ("readError", `String claim)
+         ])
+  in
+  Alcotest.(check bool) "ReadError maps to Http_status 500 without leaking text" true
+    (match read_graphql ~status:200 read_err with
+     | Error (W.Http_status 500) -> true
+     | Ok _ | Error (W.Refused _ | W.Http_status _ | W.Unreachable _ | W.Unreadable_answer _) ->
+         false);
+  let forbidden =
+    `Assoc
+      [ ("data", `Null)
+      ; ( "errors"
+        , `List
+            [ `Assoc
+                [ ("message", `String claim)
+                ; ("extensions", `Assoc [ ("code", `String "FORBIDDEN") ])
+                ]
+            ] )
+      ]
+  in
+  Alcotest.(check bool) "GraphQL FORBIDDEN maps to Not_permitted" true
+    (match read_graphql ~status:200 forbidden with
+     | Error (W.Refused W.Not_permitted) -> true
+     | Ok _
+     | Error
+         ( W.Refused (W.Not_authenticated | W.Rate_limited)
+         | W.Http_status _
+         | W.Unreachable _
+         | W.Unreadable_answer _ ) ->
+         false);
+  let is_refusal status expected =
+    read_graphql ~status absent = Error (W.Refused expected)
+  in
+  Alcotest.(check bool) "HTTP 401/403/429 keep refusal codes" true
+    (is_refusal 401 W.Not_authenticated
+     && is_refusal 403 W.Not_permitted
+     && is_refusal 429 W.Rate_limited);
+  let bad_payloads =
+    [ ( "GraphQL non-forbidden error"
+      , Yojson.Safe.to_string
+          (`Assoc
+             [ ("data", `Null)
+             ; ("errors", `List [ `Assoc [ ("message", `String claim) ] ])
+             ]) )
+    ; ("wrong keeper", Yojson.Safe.to_string (present ~answering:"beta" []))
+    ; ("negative revision", Yojson.Safe.to_string (present ~revision:(-1) []))
+    ; ( "duplicate memoryId"
+      , Yojson.Safe.to_string
+          (present [ graphql_fact_json (); graphql_fact_json () ]) )
+    ; ( "wrong field type"
+      , Yojson.Safe.to_string
+          (present [ set "claim" (`List [ `String claim ]) (graphql_fact_json ()) ]) )
+    ; ("truncated JSON", "{\"claim\": \"" ^ claim ^ "\", \"userId\": \"" ^ account_id)
+    ]
+  in
+  List.iter
+    (fun (label, body) ->
+      match W.read_of_graphql_response ~keeper ~status:200 ~body with
+      | Error (W.Unreadable_answer detail) ->
+          Alcotest.(check bool) (label ^ ": no claim leak") false
+            (contains ~needle:claim detail);
+          Alcotest.(check bool) (label ^ ": no account leak") false
+            (contains ~needle:account_id detail)
+      | Ok _ | Error (W.Refused _ | W.Http_status _ | W.Unreachable _) ->
+          Alcotest.fail (label ^ ": expected Unreadable_answer"))
+    bad_payloads
+
 (* ---------- The retraction wire ---------- *)
 
 let reason text =
@@ -1129,6 +1273,8 @@ let () =
             test_a_decode_error_carries_no_row_value
         ; case "a refused read keeps only its status"
             test_a_refused_read_keeps_only_its_status
+        ; case "GraphQL personal memory read preserves privacy and errors"
+            test_graphql_personal_memory_read
         ] )
     ; ( "retraction wire"
       , [ case "one exact fact is named"

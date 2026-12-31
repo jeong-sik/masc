@@ -488,9 +488,14 @@ type post_request =
     }
   | Post_board_pin of {
       post_id : string;
+      node_id : string;
       pinned : bool;
     }
-  | Post_board_delete of { post_id : string; modal_submission_id : int }
+  | Post_board_delete of {
+      post_id : string;
+      node_id : string;
+      modal_submission_id : int;
+    }
   | Post_keeper_lifecycle of {
       keeper : string;
       op : Wire_keeper_lifecycle.keeper_lifecycle_op;

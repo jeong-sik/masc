@@ -904,6 +904,7 @@ let make_populated_model ~cols ~rows ~lang =
              [
                {
                  id = "p-55f0c859";
+                 node_id = "node-p-55f0c859";
                  title = "3-Stack Native Overhaul";
                  body = "Kickoff";
                  author = "e-masc-the-leader";

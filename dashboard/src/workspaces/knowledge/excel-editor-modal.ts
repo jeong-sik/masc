@@ -399,6 +399,9 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
             <div className="hem-state-overlay" role="status">
               <div className="hem-state-card">
                 <div className="hem-banner-title">저장하면 달라지는 것이 있는지 확인하는 중…</div>
+                <div className="hem-banner-actions">
+                  <button type="button" className="hem-btn" data-testid="excel-editor-skip-trial" onClick=${accept}>확인하지 않고 편집</button>
+                </div>
               </div>
             </div>
           `}

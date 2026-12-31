@@ -40,7 +40,7 @@ const json = (body: unknown, status = 200) =>
 /** masc, as far as this window sees it. [now] is read again at each request. */
 function server({
   state = { state: 'ready', editor: EDITOR }, being_edited = true, closings = 0, saves = [] as unknown[],
-  trial = () => json({ features: [], gone: [] }),
+  trial = (): Response | Promise<Response> => json({ features: [], gone: [] }),
   edit = () => json({ ticket: 'ticket.1', editor: EDITOR, configuration: CONFIGURATION }, 201),
 } = {}) {
   const now = { being_edited, closings, saves }
@@ -339,6 +339,17 @@ describe('<ExcelEditorModal>', () => {
     answers = () => json({ features: [], gone: [] })
     fireEvent.click(within(refused).getByRole('button'))
     await screen.findByTestId('excel-editor-frame')
+  })
+
+  it('opens at once for a person who does not wait for the trial, and hears no late answer', async () => {
+    let answer: (told: Response) => void = () => {}
+    const { fetchImpl } = server({ trial: () => new Promise<Response>((resolve) => { answer = resolve }) })
+    open(fetchImpl)
+    fireEvent.click(await screen.findByTestId('excel-editor-skip-trial'))
+    await screen.findByTestId('excel-editor-frame')
+    await act(async () => { answer(json({ features: [], gone: ['pivotTableDefinition16'] })) })
+    expect(screen.queryByTestId('excel-editor-warning')).toBeNull()
+    expect(edits(fetchImpl)).toBe(1)
   })
 
   it('shows why an accepted edit did not start', async () => {

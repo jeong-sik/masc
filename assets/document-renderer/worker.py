@@ -827,7 +827,8 @@ def handle_losses(fmt: str, payload: bytes) -> None:
         try:
             outcomes = workbook_kept.compare(before, after)
             missing = workbook_kept.gone(before, after)
-        except (zipfile.BadZipFile, ET.ParseError, KeyError, ValueError, StopIteration) as exc:
+        # A StopIteration that leaves a generator is a RuntimeError.
+        except (zipfile.BadZipFile, ET.ParseError, LookupError, ValueError, StopIteration, RuntimeError) as exc:
             fail_refusal("corrupt", f"a workbook could not be read: {exc!r}")
     told = {
         "features": [

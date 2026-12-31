@@ -625,7 +625,7 @@ let test_guest_mcp_uses_socket_without_process_runtime connection () =
         {mode=request.mode;boundary=Sandbox_applied} in
       send (Relay.Stderr (Exec_ssh_protocol.render_trailer ~execution_receipt trailer));
       send (Relay.Exit (Relay.Exited 0))
-    | Some Relay.Run | None -> fail "guest stdio used the finite request path"
+    | Some (Relay.Run | Relay.Save) | None -> fail "guest stdio used the finite request path"
   in
   Eio.Fiber.fork_daemon ~sw (fun () ->
     let rec serve () =

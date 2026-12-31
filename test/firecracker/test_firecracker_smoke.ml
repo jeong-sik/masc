@@ -107,7 +107,7 @@ let disconnect_agent endpoint =
 type visit = Local_guest | First_ssh | Resumed_ssh
 let edited = "edited on a later boot"
 
-(* Leaves dirty shared pages for the worker to flush, as a linker can do when
+(* Leaves dirty shared pages for the guest to flush, as a linker can do when
    it exits successfully: no msync and no fsync. The size is printed only after
    every byte was written or read back. *)
 let shared_mapping = {|
@@ -358,6 +358,9 @@ let exercise ~base_path ~fs ~net ~clock ~stage =
         expect "inherit did not resolve a nameserver" (Option.is_some dns);
         refuse_switch Profile.Network_inherit);
     report "policy without a listener and missing TAP refused, same closed guest and work bytes";
+    (* Without its agent the VM is ended unsaved, so only the save at the end
+       of the command can keep this file. *)
+    ignore (command next ["sh"; "-ec"; "printf saved > last-write"]);
     disconnect_agent next;
     let recovered = start (turn ()) in
     expect "the unresponsive agent was adopted" (not (Remote.same_endpoint recovered next));
@@ -365,8 +368,20 @@ let exercise ~base_path ~fs ~net ~clock ~stage =
       (Result.is_error (Turn.microvm_remote_endpoint ~timeout_sec runtime));
     expect "recovery lost the work disk" (require "read after recovery" (read (capture ())) = body);
     report "lost vsock, live VMM recovery, refusal of the old turn";
-    ignore (command recovered ["sh"; "-ec"; "printf alive > /tmp/first-boot"]);
+    let last, _ = command recovered ["cat"; "last-write"] in
+    expect "a finished command's file was lost with its VM" (last = "saved");
+    report "a finished command's file outlived a VM that was ended unsaved";
+    (* A planned stop also keeps what a program writes after its command. The
+       command waits until the program has its own session, because the shim
+       kills a finished command's process group. Nothing runs in the guest
+       between the write and the stop: another command would save the file. *)
+    ignore (command recovered
+      ["sh"; "-ec"; "printf alive > /tmp/first-boot; \
+                     setsid sh -c 'touch /tmp/detached; sleep 1; printf later > left-behind' \
+                       </dev/null >/dev/null 2>&1 & \
+                     while [ ! -e /tmp/detached ]; do sleep 0.05; done"]);
     let before_stop = capture () in
+    Eio.Time.sleep clock 3.;
     stop ();
     check_inventory ~base_path ~running:None;
     expect "read restarted a stopped guest" (Result.is_error (attach ()));
@@ -375,6 +390,8 @@ let exercise ~base_path ~fs ~net ~clock ~stage =
     expect "a stale read authority crossed boots" (Result.is_error (read original) && Result.is_error (read before_stop));
     ignore (command ~exit:1 restarted ["test"; "-f"; "/tmp/first-boot"]);
     expect "work data was lost at restart" (require "read after reboot" (read (capture ())) = body);
+    let later, _ = command restarted ["cat"; "left-behind"] in
+    expect "a planned stop lost what a program left behind had written" (later = "later");
     check_closed_network restarted;
     report "new boot, loopback only, stale route refusal, empty scratch and retained work bytes";
     tools ~visit:Local_guest ~pool_state:None ~config ~meta

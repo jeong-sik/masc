@@ -99,8 +99,9 @@ let ask
          (( Stdio.Refused _ | Stdio.Dispatch_declined _ | Stdio.Process_unavailable _
           | Stdio.Guest_unavailable
               Keeper_guest_socket.(
-                ( Invalid_request _ | Not_connected _ | Ended_before_exit | Invalid_chunk _
-                | Unexpected_hello | Read_failed _ | Write_failed _ | Shutdown_failed _ ))
+                ( Invalid_request _ | Not_connected _ | Ended_before_exit
+                | Work_disk_unsaved _ | Invalid_chunk _ | Unexpected_hello
+                | Read_failed _ | Write_failed _ | Shutdown_failed _ ))
           | Stdio.Runtime_unavailable _ | Stdio.Connection_not_ready _ ) as failure) ->
        Error (Session_failed failure))
 ;;

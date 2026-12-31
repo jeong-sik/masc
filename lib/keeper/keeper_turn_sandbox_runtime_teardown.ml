@@ -142,6 +142,13 @@ let remove_keeper_sandbox_by_name
     | Some seconds -> seconds
     | None -> Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io ()
   in
+  (* The launcher has the guest save its work disk before it ends the VM. Cut
+     off in the middle, it would leave the VM running. *)
+  let firecracker_timeout_sec =
+    match timeout_sec with
+    | Some seconds -> seconds
+    | None -> Env_config_sandbox.Runtime.microvm_remove_timeout_sec ()
+  in
   let timeout_sec =
     Option.value
       timeout_sec
@@ -214,7 +221,7 @@ let remove_keeper_sandbox_by_name
        | Keeper_microvm_backend.Firecracker ->
          with_microvm_lifecycle_lock ~keeper_name ~operation:"firecracker_stop" (fun () ->
            Keeper_turn_sandbox_runtime_firecracker.stop ~base_path:config.base_path
-             ~keeper_name ~timeout_sec)
+             ~keeper_name ~timeout_sec:firecracker_timeout_sec)
        | Keeper_microvm_backend.Apple_container ->
          with_apple_lifecycle_scope ~keeper_name
            ~unavailable:(microvm_start_failure_message Runtime_context_unavailable)

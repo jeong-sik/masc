@@ -17,6 +17,7 @@ external mark_inherited_descriptors_close_on_exec : unit -> unit
 external listen_vsock : int -> int -> Unix.file_descr = "ocaml_shim_agent_listen_vsock"
 external accept_vsock : Unix.file_descr -> Unix.file_descr option
   = "ocaml_shim_agent_accept_vsock"
+external sync_filesystem : Unix.file_descr -> unit = "ocaml_shim_agent_sync_filesystem"
 
 type owner =
   { uid : int
@@ -300,6 +301,13 @@ end
    back-pressure a slow reader puts on [container exec] today. *)
 let pending_high_water = 4 * Relay.max_payload_bytes
 
+(* How a program's stdin arrives, and what its end means. *)
+type stdin_mode =
+  | Finite  (** Raw bytes that are all delivered before stdin closes. *)
+  | Interactive  (** Raw bytes; the host's half-close cancels what is left. *)
+  | Interactive_blocks
+      (** Length-prefixed blocks; an empty one cancels what is left. *)
+
 (* Firecracker translates EOF at the host socket into a shutdown of both
    directions. A zero-length input block closes only the shim's stdin. Keep
    the two header bytes separate from the relay's reusable payload buffer,
@@ -310,8 +318,8 @@ module Input = struct
   type event = Received of int | Need_more | End_input | Disconnected
 
   let create = function
-    | Relay.Run | Relay.Probe | Relay.Interactive_run -> Raw
-    | Relay.Vsock_interactive_run ->
+    | Finite | Interactive -> Raw
+    | Interactive_blocks ->
       Blocks { header = Bytes.create Relay.input_block_header_bytes; progress = Header 0 }
   ;;
 
@@ -376,10 +384,33 @@ let exit_of_status ~host_signal_number = function
   | Unix.WSTOPPED signal -> Relay.Signaled (host_signal_number signal)
 ;;
 
+let no_disk () = Ok ()
+
+(* Runs [use] with the step that saves [work_disk], or [unopened] with the
+   reason there is none. *)
+let with_save work_disk ~unopened use =
+  match work_disk with
+  | None -> use no_disk
+  | Some path ->
+    (* Opened before the program starts: the kernel tells a descriptor of the
+       writes that failed since it was opened. *)
+    (match Unix.openfile path [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 with
+     | exception Unix.Unix_error (error, call, argument) ->
+       unopened (unix_detail error call argument)
+     | disk ->
+       let save () =
+         match sync_filesystem disk with
+         | () -> Ok ()
+         | exception Unix.Unix_error (error, call, argument) ->
+           Error (unix_detail error call argument)
+       in
+       Fun.protect ~finally:(fun () -> Unix.close disk) (fun () -> use save))
+;;
+
 (* Keep both stream directions nonblocking through terminal delivery. The
    interactive EOF contract is cancellation, not a finite input flush. *)
-let pump ~kind ~conn ~pid ~stdin_w ~outputs ~host_signal_number =
-  let input = Input.create kind in
+let pump ~stdin_mode ~conn ~pid ~stdin_w ~outputs ~save ~host_signal_number =
+  let input = Input.create stdin_mode in
   let to_child = Pending.create () in
   let to_host = Pending.create () in
   let child_stdin = ref (Some stdin_w) in
@@ -407,9 +438,9 @@ let pump ~kind ~conn ~pid ~stdin_w ~outputs ~host_signal_number =
   in
   let host_send_closed () =
     host_sending := false;
-    match kind with
-    | Relay.Interactive_run | Relay.Vsock_interactive_run -> close_child_stdin ()
-    | Relay.Run | Relay.Probe ->
+    match stdin_mode with
+    | Interactive | Interactive_blocks -> close_child_stdin ()
+    | Finite ->
       if Pending.is_empty to_child then close_child_stdin ()
   in
   let poll_peer () =
@@ -417,12 +448,13 @@ let pump ~kind ~conn ~pid ~stdin_w ~outputs ~host_signal_number =
       match Shim_stream.peer_state conn with
       | Shim_stream.Disconnected -> host_gone ()
       | Shim_stream.Send_closed ->
-        (* R/P must read their queued socket bytes before closing stdin.
-           I must cancel even when the input queue cannot accept a read. *)
-        (match kind with
-         | Relay.Interactive_run -> host_send_closed ()
-         | Relay.Vsock_interactive_run -> host_gone ()
-         | Relay.Run | Relay.Probe -> ())
+        (* Finite input must read its queued socket bytes before closing stdin.
+           Interactive input must cancel even when the input queue cannot
+           accept a read. *)
+        (match stdin_mode with
+         | Interactive -> host_send_closed ()
+         | Interactive_blocks -> host_gone ()
+         | Finite -> ())
       | Shim_stream.Connected -> ()
   in
   let poll_child () =
@@ -472,9 +504,15 @@ let pump ~kind ~conn ~pid ~stdin_w ~outputs ~host_signal_number =
       (match !status with
        | Some actual when !open_outputs = [] && Pending.is_empty to_host ->
          if !host_reading && not !exit_queued then begin
-           Pending.push to_host
-             (Relay.encode (Relay.Exit (exit_of_status ~host_signal_number actual)));
-           exit_queued := true
+           let last =
+             match save () with
+             | Ok () -> Relay.Exit (exit_of_status ~host_signal_number actual)
+             | Error reason -> Relay.Unsaved reason
+           in
+           Pending.push to_host (Relay.encode last);
+           exit_queued := true;
+           (* The host still has its whole grace to read it. *)
+           reaped_at := Some (Shim_clock.elapsed_seconds ())
          end else finished := true
        | Some _ | None -> ());
       (match !reaped_at with
@@ -566,7 +604,7 @@ let read_kind conn =
 
 let report message = prerr_endline ("masc-exec-shim agent: " ^ message)
 
-let run_child ~kind ~conn ~program ~argv ~env ~host_signal_number =
+let run_child ~stdin_mode ~conn ~program ~argv ~env ~save ~host_signal_number =
   let stdin_r, stdin_w = Unix.pipe ~cloexec:true () in
   let stdout_r, stdout_w = Unix.pipe ~cloexec:true () in
   let stderr_r, stderr_w = Unix.pipe ~cloexec:true () in
@@ -584,25 +622,41 @@ let run_child ~kind ~conn ~program ~argv ~env ~host_signal_number =
     report (Printf.sprintf "run %s: %s" program detail);
     List.iter Unix.close [ stdin_w; stdout_r; stderr_r ]
   | Ok pid ->
-    pump ~kind ~conn ~pid ~stdin_w
+    pump ~stdin_mode ~conn ~pid ~stdin_w
       ~outputs:
         [ { fd = stdout_r; chunk = (fun bytes -> Relay.Stdout bytes) }
         ; { fd = stderr_r; chunk = (fun bytes -> Relay.Stderr bytes) }
         ]
-      ~host_signal_number
+      ~save ~host_signal_number
 ;;
 
-let relay ~conn ~program ~env ~host_signal_number =
+let relay ~conn ~program ~env ~work_disk ~host_signal_number =
   match write_all conn (Relay.encode (Relay.Hello (hello ()))) 0 with
   | exception Unix.Unix_error ((Unix.EPIPE | Unix.ECONNRESET), _, _) -> ()
   | () ->
+    let answer chunk =
+      match write_all conn (Relay.encode chunk) 0 with
+      | () -> ()
+      | exception Unix.Unix_error ((Unix.EPIPE | Unix.ECONNRESET), _, _) -> ()
+    in
+    let unopened reason = answer (Relay.Unsaved reason) in
+    let run stdin_mode =
+      with_save work_disk ~unopened (fun save ->
+        run_child ~stdin_mode ~conn ~program ~argv:[| program |] ~env ~save ~host_signal_number)
+    in
     (match read_kind conn with
      | None -> ()
-     | Some ((Relay.Run | Relay.Interactive_run | Relay.Vsock_interactive_run) as kind) ->
-       run_child ~kind ~conn ~program ~argv:[| program |] ~env ~host_signal_number
+     | Some Relay.Save ->
+       with_save work_disk ~unopened (fun save ->
+         match save () with
+         | Ok () -> answer (Relay.Exit (Relay.Exited 0))
+         | Error reason -> answer (Relay.Unsaved reason))
+     | Some Relay.Run -> run Finite
+     | Some Relay.Interactive_run -> run Interactive
+     | Some Relay.Vsock_interactive_run -> run Interactive_blocks
      | Some Relay.Probe ->
-       run_child ~kind:Relay.Probe ~conn ~program ~argv:[| program; "--probe" |]
-         ~env ~host_signal_number)
+       run_child ~stdin_mode:Finite ~conn ~program ~argv:[| program; "--probe" |]
+         ~env ~save:no_disk ~host_signal_number)
 ;;
 
 (* As the VM's first process the agent inherits every orphan, and it reaps at
@@ -654,9 +708,9 @@ let accept_one ~listeners listener accept handle =
     exit 1
 ;;
 
-let serve_with accept ~listener ~policy ~program ~host_signal_number =
+let serve_with accept ~listener ~policy ~program ~work_disk ~host_signal_number =
   let env = Unix.environment () in
-  let command conn = relay ~conn ~program ~env ~host_signal_number in
+  let command conn = relay ~conn ~program ~env ~work_disk ~host_signal_number in
   let listeners = listener :: List.map fst (Option.to_list policy) in
   let rec loop workers =
     let workers = reap_children workers in
@@ -681,13 +735,16 @@ let serve_with accept ~listener ~policy ~program ~host_signal_number =
 ;;
 
 let serve ~listener ~program ~host_signal_number =
-  serve_with accept_stream ~listener ~policy:None ~program ~host_signal_number
+  serve_with accept_stream ~listener ~policy:None ~program ~work_disk:None ~host_signal_number
 ;;
 
 let fail message =
   report message;
   exit 1
 ;;
+
+(* scripts/firecracker/masc-init mounts it here. *)
+let firecracker_work_disk = "/masc-work"
 
 let run_agent address ~host_signal_number ~argv0 ~owner =
   (* Every EPIPE branch above depends on this: with SIGPIPE at its default, a
@@ -709,8 +766,12 @@ let run_agent address ~host_signal_number ~argv0 ~owner =
       match start_agent address ~owner with
       | Error error -> fail (start_error_to_string error)
       | Ok (listener, policy) ->
-        let accept = match address with Published _ -> accept_stream | Vsock -> accept_vsock in
-        serve_with accept ~listener ~policy ~program:argv0 ~host_signal_number)
+        let accept, work_disk =
+          match address with
+          | Published _ -> accept_stream, None
+          | Vsock -> accept_vsock, Some firecracker_work_disk
+        in
+        serve_with accept ~listener ~policy ~program:argv0 ~work_disk ~host_signal_number)
 ;;
 
 let main ~host_signal_number ~argv0 ~socket ~owner =

@@ -176,6 +176,7 @@ let outcome_of chunks =
           Buffer.add_string stderr bytes;
           None
         | Relay.Exit status -> Some status
+        | Relay.Unsaved reason -> fail ("an unsaved disk: " ^ reason)
         | Relay.Hello _ -> fail "a second hello")
       chunks
   in
@@ -201,7 +202,7 @@ let exit_status =
 
 (* One relay in a forked child against one end of a socketpair; the test is
    the host on the other end. *)
-let start_relay_with_descriptors ~closed ~program ~env =
+let start_relay_with_descriptors ?work_disk ~closed ~program ~env () =
   let host, agent = Unix.socketpair ~cloexec:true Unix.PF_UNIX Unix.SOCK_STREAM 0 in
   match Unix.fork () with
   | 0 ->
@@ -209,7 +210,7 @@ let start_relay_with_descriptors ~closed ~program ~env =
     (match
        List.iter Unix.close closed;
        Exec_shim.reserve_missing_standard_descriptors ();
-       Shim_agent.relay ~conn:agent ~program ~env
+       Shim_agent.relay ~conn:agent ~program ~env ~work_disk
          ~host_signal_number:Exec_shim.host_signal_number
      with
      | () -> Unix._exit 0
@@ -218,10 +219,10 @@ let start_relay_with_descriptors ~closed ~program ~env =
     Unix.close agent;
     host, pid
 
-let start_relay ~program ~env = start_relay_with_descriptors ~closed:[] ~program ~env
+let start_relay ~program ~env = start_relay_with_descriptors ~closed:[] ~program ~env ()
 
-let relay_to_end ?(closed = []) ~program ~env request =
-  let host, pid = start_relay_with_descriptors ~closed ~program ~env in
+let relay_to_end ?work_disk ?(closed = []) ~program ~env request =
+  let host, pid = start_relay_with_descriptors ?work_disk ~closed ~program ~env () in
   send host request;
   let chunks = decode_all (read_until_eof host) in
   Unix.close host;
@@ -537,6 +538,25 @@ let test_relay_without_a_program_sends_no_exit () =
   let _, rest = split_hello (relay_to_end ~program ~env:base_env (kind_byte Relay.Run)) in
   check int "nothing after the hello" 0 (List.length rest)
 
+let test_relay_saves_the_work_disk () =
+  with_temp_dir @@ fun dir ->
+  let program = write_script dir {|printf written > "$(dirname "$0")/file"|} in
+  let ran () = Sys.file_exists (Filename.concat dir "file") in
+  let ask kind work_disk =
+    snd (split_hello (relay_to_end ~work_disk ~program ~env:base_env (kind_byte kind)))
+  in
+  let absent = Filename.concat dir "absent" in
+  List.iter
+    (fun kind ->
+       match ask kind absent with
+       | [ Relay.Unsaved _ ] -> ()
+       | _ -> fail "a disk that cannot be opened gave another answer")
+    [ Relay.Run; Relay.Save ];
+  check (list exit_status) "a save alone" [ Relay.Exited 0 ] (outcome_of (ask Relay.Save dir)).exits;
+  check bool "neither ran the program" false (ran ());
+  check (list exit_status) "a saved command" [ Relay.Exited 0 ] (outcome_of (ask Relay.Run dir)).exits;
+  check bool "the program ran" true (ran ())
+
 (* A host that ends its side right after the request: the bytes it sent
    still reach the program, then its stdin closes. *)
 let test_bytes_before_the_hosts_end_reach_the_program () =
@@ -683,7 +703,7 @@ let test_real_shim_exchanges_interactive_bytes_through_the_relay () =
         Buffer.add_string first_stdout bytes;
         await_first_response (chunk :: chunks)
       | [ (Relay.Stderr _ as chunk) ] -> await_first_response (chunk :: chunks)
-      | [ Relay.Exit _ ] -> fail "the shim ended before the second input"
+      | [ Relay.Exit _ | Relay.Unsaved _ ] -> fail "the shim ended before the second input"
       | [ Relay.Hello _ ] | [] | _ :: _ :: _ -> fail "unexpected relay chunk"
   in
   let initial_chunks = await_first_response [] in
@@ -792,7 +812,8 @@ let test_interactive_half_close_cancels_pressure ~output_pressure () =
       | [ (Relay.Stdout bytes as chunk) ] ->
         Buffer.add_string initial_stdout bytes; ready (chunk :: chunks)
       | [ (Relay.Stderr _ as chunk) ] -> ready (chunk :: chunks)
-      | [ Relay.Exit _ ] -> fail "payload exited before its pressure handshake"
+      | [ Relay.Exit _ | Relay.Unsaved _ ] ->
+        fail "payload exited before its pressure handshake"
       | [ Relay.Hello _ ] | [] | _ :: _ :: _ -> fail "unexpected pressure handshake chunk"
   in
   let initial = ready [] in
@@ -996,6 +1017,7 @@ let () =
         ; test_case "splits long output" `Quick test_relay_splits_long_output
         ; test_case "reports a signal" `Quick test_relay_reports_a_signal
         ; test_case "refuses an unknown kind" `Quick test_relay_refuses_an_unknown_kind
+        ; test_case "saves the work disk before the exit" `Quick test_relay_saves_the_work_disk
         ; test_case "sends no exit without a program" `Quick
             test_relay_without_a_program_sends_no_exit
         ; test_case "bytes before the host's end reach the program" `Quick

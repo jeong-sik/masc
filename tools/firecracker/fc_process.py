@@ -19,7 +19,7 @@ import stat
 import struct
 import sys
 from time import monotonic
-from typing import NoReturn
+from typing import BinaryIO, NoReturn
 
 from boot_plan import Refusal, text
 from fc_store import decode
@@ -29,6 +29,7 @@ from provision import check_dependencies
 _API_TIMEOUT = 2.0
 _START_TIMEOUT = 10.0
 _STOP_TIMEOUT = 5.0
+_SAVE_TIMEOUT = 10.0
 _API_POLL_SECONDS = 0.05
 _MAX_INFO_BYTES = 64 * 1024
 _CREDENTIAL = struct.Struct("iII")  # Linux struct ucred
@@ -171,6 +172,42 @@ def verify_absent(api: Path) -> None:
         except (FileNotFoundError, ConnectionRefusedError):
             return
         raise Refusal("an unexpected process is still serving the guest API")
+
+
+# Exec_ssh_protocol.Relay, whose agent listens in every guest.
+_AGENT_PORT = 1023
+_CHUNK = struct.Struct(">BI")
+_HELLO, _EXIT, _UNSAVED = 1, 4, 5
+_MAX_CHUNK_BYTES = 65536
+
+
+def _agent_chunk(answers: BinaryIO) -> tuple[int, bytes]:
+    header = answers.read(_CHUNK.size)
+    if len(header) == _CHUNK.size:
+        kind, size = _CHUNK.unpack(header)
+        if size <= _MAX_CHUNK_BYTES:
+            payload = answers.read(size)
+            if len(payload) == size:
+                return kind, payload
+    raise Refusal("the guest agent did not answer")
+
+
+def save_work_disk(vsock: Path) -> None:
+    """Have the guest's agent put everything that was written to the work disk on it."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
+        peer.settimeout(_API_TIMEOUT)
+        peer.connect(str(vsock))
+        peer.sendall(b"CONNECT %d\n" % _AGENT_PORT)
+        with peer.makefile("rb") as answers:
+            if not answers.readline(32).startswith(b"OK ") or _agent_chunk(answers)[0] != _HELLO:
+                raise Refusal("the guest agent did not answer")
+            peer.sendall(b"S")
+            peer.settimeout(_SAVE_TIMEOUT)
+            kind, payload = _agent_chunk(answers)
+    if kind == _UNSAVED:
+        raise Refusal(payload.decode(errors="replace"))
+    if (kind, payload) != (_EXIT, bytes(5)):
+        raise Refusal("the guest agent did not confirm the save")
 
 
 def terminate(fd: int, *, force: bool) -> None:

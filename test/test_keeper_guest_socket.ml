@@ -468,6 +468,15 @@ let test_a_signalled_shim_is_broken () =
     check bool "the reason names the signal" true (contains ~needle:"signal 9" reason)
   | outcome -> fail (describe outcome)
 
+let test_an_unsaved_disk_says_why () =
+  match
+    answered_by ~rest:(fun ~clock:_ client ->
+      Eio.Flow.copy_string (Relay.encode (Relay.Unsaved "syncfs: No space left on device")) client)
+  with
+  | Guest.Broken { reason; _ } ->
+    check bool "the reason is the guest's" true (contains ~needle:"No space left on device" reason)
+  | outcome -> fail (describe outcome)
+
 let test_a_second_hello_is_broken () =
   match
     answered_by ~rest:(fun ~clock:_ client -> Eio.Flow.copy_string (good_hello ()) client)
@@ -927,6 +936,7 @@ let () =
         ; test_case "a first chunk that is no hello is incompatible" `Quick
             test_a_first_chunk_that_is_no_hello_is_incompatible
         ; test_case "a signalled shim is broken" `Quick test_a_signalled_shim_is_broken
+        ; test_case "an unsaved disk says why" `Quick test_an_unsaved_disk_says_why
         ; test_case "a second hello is broken" `Quick test_a_second_hello_is_broken
         ; test_case "a hello split across reads is read" `Quick
             test_a_hello_split_across_reads_is_read

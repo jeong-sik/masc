@@ -9,6 +9,7 @@ from dataclasses import replace
 import os
 from pathlib import Path
 import shutil
+import sys
 
 from boot_plan import BootPlan, Refusal, Volume
 from fc_guest import CURRENT, Guest, guest_slots, load_guest, next_guest, observed_vmm, select_guest, slot_for
@@ -59,6 +60,13 @@ def _observe(store: Path, guest: Guest) -> Iterator[int | None]:
 
 
 def _stop(run: Path, fd: int, *, force: bool) -> None:
+    # The guest gets no shutdown, and a program that a command left behind can
+    # have written since the last command ended.
+    try:
+        vm.save_work_disk(run / _VSOCK)
+    except (OSError, Refusal) as error:
+        # An agent that does not answer must not keep its VM running.
+        print(f"masc-firecracker: stopping a VM whose work disk was not saved: {error}", file=sys.stderr)
     vm.terminate(fd, force=force)
     vm.verify_absent(run / "api")
     _event(run, "stopped")

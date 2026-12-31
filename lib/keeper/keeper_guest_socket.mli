@@ -134,6 +134,9 @@ type stdio_error =
           no initial payload. No connection is opened. *)
   | Not_connected of not_sent
   | Ended_before_exit
+  | Work_disk_unsaved of string
+      (** The guest's reason. The program may have run to its end, and what it
+          wrote may be lost. *)
   | Invalid_chunk of Exec_ssh_protocol.Relay.decode_error
   | Unexpected_hello
   | Read_failed of string

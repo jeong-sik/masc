@@ -473,7 +473,7 @@ val supports_interactive_stdin : probe -> bool
     One connection carries one request. masc writes a {!Relay.request_kind}
     byte and then, for a run, an ordinary request frame ({!encode_request}).
     The agent answers with chunks: a [Hello] first, then the shim child's
-    stdout and stderr bytes as they arrive, then one [Exit].
+    stdout and stderr bytes as they arrive, then one [Exit] or [Unsaved].
 
     A chunk is a kind byte, a 4-byte big-endian payload length, and the
     payload. *)
@@ -514,6 +514,10 @@ module Relay : sig
             blocks with a big-endian unsigned 16-bit byte count. A zero
             count cancels stdin while the relay still owes output and Exit.
             Firecracker maps a host half-close to a full vsock shutdown. *)
+    | Save
+        (** ['S']: the agent saves the Keeper's work disk and answers with
+            [Exit (Exited 0)] or [Unsaved]. The launcher sends it before it
+            ends a Firecracker VM. *)
 
   val request_kind_byte : request_kind -> char
   val request_kind_of_byte : char -> request_kind option
@@ -548,6 +552,10 @@ module Relay : sig
     | Stdout of string
     | Stderr of string
     | Exit of exit_status
+    | Unsaved of string
+        (** Ends the stream in place of [Exit]: the work disk could not be
+            opened or saved, for the reason given. What a command wrote may
+            be lost. *)
 
   val max_payload_bytes : int
   (** The largest payload one chunk carries; [decode] refuses a longer one.

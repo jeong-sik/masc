@@ -59,6 +59,7 @@ val relay :
   conn:Unix.file_descr ->
   program:string ->
   env:string array ->
+  work_disk:string option ->
   host_signal_number:(int -> int) ->
   unit
 (** Serves one connection and returns once the shim child is reaped. Runs
@@ -83,6 +84,12 @@ val relay :
     cannot claim completion. The caller owns closing [conn] after return.
     [host_signal_number] turns an OCaml signal code into the guest OS number
     the exit chunk carries.
+
+    With [work_disk], a folder of the disk that keeps the Keeper's files, a
+    command's exit chunk follows only once everything written to that disk is
+    on it. A disk that cannot be saved ends the stream with [Unsaved] and its
+    reason, and one that cannot be opened does so without running anything.
+    [Save] saves the disk and runs nothing.
 
     SIGPIPE must be ignored ({!main} does it), or a host that goes away kills
     the relay instead of reaching those branches. *)
@@ -120,4 +127,6 @@ val main_vsock :
     reach the command relay. A provisioned [/run/masc/policy.env] also
     binds the IPv4 loopback listener before the drop. After the drop,
     each TCP worker forwards to host CID 2 on the same policy port.
+    A Firecracker VM can be stopped at any moment without a shutdown, so
+    each {!relay} saves the work disk before it reports a command's end.
     Invalid provision files and failed binds abort startup. *)

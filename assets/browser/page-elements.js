@@ -115,10 +115,24 @@ function name(el) {
 // units, so only that much of a long text is split into characters, and the
 // cut never leaves half of one.
 const head = (text, points) => Array.from(text.slice(0, points * 2)).slice(0, points).join('');
+// A page sets the length of a control's value, choices, link and name, and a
+// connection that cannot carry the whole answer carries none of it. These
+// share this many UTF-16 units of JSON, half of what the smallest connection
+// answers. One that does not fit in what is left is not cut, since a cut value
+// or link reads as a whole one: it is left out and named in [omitted].
+let room = 1024 * 1024;
+const put = (result, key, value) => {
+  const units = JSON.stringify(value).length;
+  if (units > room) { (result.omitted ??= []).push(key); return; }
+  room -= units;
+  result[key] = value;
+};
 function observe(el) {
   const result = {selector:selector(el),tag:el.localName,
-    role:effectiveRole(el),type:el.getAttribute('type'),name:name(el),
-    text:head(el.innerText || '', 500),href:el.href || null,disabled:disabled(el)};
+    role:effectiveRole(el),type:el.getAttribute('type'),
+    text:head(el.innerText || '', 500),disabled:disabled(el)};
+  put(result,'name',name(el));
+  put(result,'href',el.href || null);
   const target=(el.localName==='label' && el.control) || el;
   if (target.localName==='input' && ['checkbox','radio'].includes(target.type))
     result.checked=!!target.checked;
@@ -134,19 +148,19 @@ function observe(el) {
     // Read the normalized DOM type: missing/unknown types behave as text inputs.
     result.type=el.type;
     result.readOnly=!!el.readOnly;
-    if (el.type!=='password' && el.type!=='file') result.value=el.value;
+    if (el.type!=='password' && el.type!=='file') put(result,'value',el.value);
     if (el.type==='checkbox' || el.type==='radio') result.checked=!!el.checked;
     if (el.type==='checkbox') result.indeterminate=!!el.indeterminate;
   } else if (el.localName==='textarea') {
-    result.value=el.value;
+    put(result,'value',el.value);
     result.readOnly=!!el.readOnly;
   } else if (el.localName==='select') {
-    result.value=el.value;
+    put(result,'value',el.value);
     result.multiple=!!el.multiple;
-    result.options=Array.from(el.options).map(option=>({
+    put(result,'options',Array.from(el.options).map(option=>({
       value:option.value,label:option.label,selected:!!option.selected,
       disabled:!!option.disabled || (option.parentElement?.localName==='optgroup' && !!option.parentElement.disabled)
-    }));
+    })));
   }
   return result;
 }

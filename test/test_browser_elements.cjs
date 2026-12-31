@@ -253,3 +253,52 @@ test('explicit selectors observe custom rows inside within without exposing hidd
   }
   assert.throws(()=>runNative(context,{selector:'nav(('}),/invalid_css_selector/);
 });
+
+// A connection answers one page script with at most this many UTF-16 units
+// (lib/browser_ego_peer.ml, answer_limit_units), or with nothing.
+const answerLimit = 2 * 1024 * 1024;
+const units = observation => JSON.stringify(observation).length;
+
+test('one large value is left out and named, and every control is still listed', () => {
+  const { context, text } = fixture();
+  const [, , , area, , , select] = text.parentElement.children;
+  text.value = 'x'.repeat(9 * 1024 * 1024);
+  select.options = Array.from({ length: 40_000 }, (_, index) =>
+    ({ value: `id-${index}`, label: `Choice ${index}`, selected: false, disabled: false }));
+  area.value = 'draft '.repeat(10_000);
+  const observation = runNative(context);
+  assert.ok(units(observation) < answerLimit, `${units(observation)} units`);
+  assert.equal(observation.total, 8);
+  const [first, check, , draft, , , choices] = observation.elements;
+  assert.deepEqual(first.omitted, ['value']);
+  assert.equal(Object.hasOwn(first, 'value'), false, 'a cut value would read as the whole one');
+  assert.deepEqual(choices.omitted, ['options']);
+  assert.equal(choices.value, 'published-id', 'the chosen value is still there');
+  assert.equal(draft.value, area.value, 'a long draft is read back whole');
+  assert.equal(Object.hasOwn(draft, 'omitted'), false);
+  assert.equal(Object.hasOwn(check, 'omitted'), false);
+});
+
+test('many middling values together stay inside one answer', () => {
+  const { context, text } = fixture();
+  const [, , , area] = text.parentElement.children;
+  text.value = 'x'.repeat(700_000);
+  area.value = 'y'.repeat(700_000);
+  const observation = runNative(context);
+  assert.ok(units(observation) < answerLimit);
+  assert.equal(observation.elements[0].value, text.value);
+  assert.deepEqual(observation.elements[3].omitted, ['value']);
+  assert.equal(observation.elements[6].options.length, 3, 'a later small one still fits');
+});
+
+test('a link or a name too large for the answer is named too', () => {
+  const { context, text } = fixture();
+  const [, check, radio] = text.parentElement.children;
+  check.href = 'data:text/plain,' + 'z'.repeat(3 * 1024 * 1024);
+  radio.labels = [{ innerText: 'n'.repeat(3 * 1024 * 1024) }];
+  const observation = runNative(context);
+  assert.deepEqual(observation.elements[1].omitted, ['href']);
+  assert.deepEqual(observation.elements[2].omitted, ['name']);
+  assert.equal(observation.elements[0].href, null, 'no link still reads as none');
+  assert.equal(Object.hasOwn(observation.elements[0], 'omitted'), false);
+});

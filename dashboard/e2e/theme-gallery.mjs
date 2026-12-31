@@ -179,6 +179,7 @@ function recordFailure(journey, stage, error) {
 
 async function scenario(origin, mobile, journey, { route, sheets, example } = {}) {
   const size = mobile ? 'phone' : 'desktop'
+  const label = [engine.name(), size, journey].join(' ')
   const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
   const deviceScaleFactor = journey === 'design-near-twice' ? 2 : 1
   // Firefox takes the touch viewport directly, without mobile meta-viewport emulation.
@@ -190,8 +191,10 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
   try {
     // Playwright's serviceWorkers:block injects a navigator.serviceWorker
     // read even into sandboxed srcdoc frames. Keep those opaque and stop
-    // workers at the script request in each fresh context instead.
-    context.on('serviceworker', () => errors.push('Unexpected service worker in theme preview'))
+    // workers at the script request in each fresh context instead. In
+    // Chromium, context's `serviceworker` event can fire on target attach
+    // before `route.abort()` cancels `/dashboard/sw.js`, so we verify at
+    // teardown that `navigator.serviceWorker.getRegistrations()` is empty.
     await context.route('**/*', route => {
       const url = new URL(route.request().url())
       if (url.origin === origin && url.pathname === DASHBOARD_WORKER_URL) {
@@ -206,7 +209,6 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
       return route.continue()
     })
     const page = await context.newPage()
-    const label = [engine.name(), size, journey].join(' ')
     page.once('crash', () => {
       crashed = true
       errors.push(label + ' crashed at ' + new Date().toISOString())
@@ -431,6 +433,23 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
     }
     throw error
   } finally {
+    if (!crashed) {
+      for (const openPage of context.pages()) {
+        if (openPage.isClosed()) continue
+        try {
+          if (new URL(openPage.url()).origin !== origin) continue
+          const swCount = await openPage.evaluate(async () => {
+            if (!('serviceWorker' in navigator)) return 0
+            return (await navigator.serviceWorker.getRegistrations()).length
+          })
+          if (swCount > 0) {
+            errors.push(`Unexpected registered service worker in theme preview (${label}: ${swCount})`)
+          }
+        } catch {
+          // Page may be closing or navigating away from origin during teardown.
+        }
+      }
+    }
     closing = true
     await closeOrLeave(context)
   }

@@ -87,7 +87,7 @@ let is_ordinary_effect = function
       ({ Exec_ssh_protocol.mode; boundary }, trailer) ->
     let ran_as_effect =
       match mode with
-      | Exec_ssh_protocol.Effect -> true
+      | Exec_ssh_protocol.Effect | Exec_ssh_protocol.Terminal -> true
       | Exec_ssh_protocol.Observe | Exec_ssh_protocol.Guest_local -> false
     in
     let applied =

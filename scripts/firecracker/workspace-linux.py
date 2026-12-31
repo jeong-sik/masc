@@ -136,7 +136,9 @@ def prepare(bundle, memory_mib):
                   refresh=True)
     # Only this dedicated Debian VM is modified. Use signed Debian packages.
     os.environ["DEBIAN_FRONTEND"] = "noninteractive"
-    packages = ["git", "ripgrep", "iproute2", "e2fsprogs", "curl", "python3", "kmod"]
+    # The last four come with the Debian image, so a worker that is only updated has them too.
+    packages = ["git", "ripgrep", "iproute2", "e2fsprogs", "curl", "python3", "kmod",
+                "ca-certificates", "libstdc++6", "libgcc-s1", "libatomic1"]
     progress("Getting signed Debian package lists")
     # The guest needs only binary packages. Do not fetch source indexes or
     # translated descriptions on the operator's first installation.
@@ -155,7 +157,7 @@ def prepare(bundle, memory_mib):
             or account.pw_shell != "/bin/sh" or HOME.lstat().st_uid != account.pw_uid):
         raise ValueError("unexpected worker account")
     reference = image_reference(bundle)
-    progress("Building the offline guest image")
+    progress("Building the guest image")
     run("runuser", "-u", USER, "--", "env", f"PATH={PATH}", "/usr/bin/python3", "-I",
         ROOT / "workspace-image.py", reference)
     write_new(ROOT / "compute.toml", f"""worker_id = "masc-workspace"
@@ -222,6 +224,9 @@ def replacement(before, previous, source, image, *, worker=False):
             or not re.fullmatch(r"(?:[a-f0-9]{40}|[a-f0-9]{64})/clean", previous)
             or cfg["shim_source"] != previous or (not worker and previous == source)):
         raise ValueError("workspace service settings changed")
+    # An image that MASC made follows the build. One that the operator named stays.
+    if not re.fullmatch(r"masc-workspace:arm64-(?:[a-f0-9]{40}|[a-f0-9]{64})", cfg["profiles"]["offline"]["image"]):
+        image = cfg["profiles"]["offline"]["image"]
     target = second if old_path == str(first) else first
     text = before.decode()
     for table, field, value in ((cfg, "shim_path", str(target)), (cfg, "shim_source", source),
@@ -505,7 +510,8 @@ def update_shim(bundle, *, worker=False):
                 or candidate_package == old_package):
             raise ValueError("workspace service changed before update")
         service = old_package, candidate_package
-    add_image(bundle, reference)
+    if tomllib.loads(after.decode())["profiles"]["offline"]["image"] == reference:
+        add_image(bundle, reference)
     with tempfile.TemporaryDirectory(dir=ROOT) as directory:
         candidate = Path(directory) / "shim"
         stage(candidate, shim, account)

@@ -281,8 +281,9 @@ let own_lane ~(config : Workspace.config) ~(meta : keeper_meta) : Yojson.Safe.t 
    name from one more account. *)
 let endpoint_kind (endpoint : Exec_ssh_endpoint.t) =
   match endpoint.channel with
-  | Exec_ssh_endpoint.Shell -> "ssh_account"
-  | Exec_ssh_endpoint.Firecracker_pool _ -> "firecracker_vm"
+  | Exec_ssh_endpoint.Shell -> [ "kind", `String "ssh_account" ]
+  | Exec_ssh_endpoint.Firecracker_pool { internet; _ } ->
+    [ "kind", `String "firecracker_vm"; "internet", `Bool internet ]
 ;;
 
 (* The endpoints one of this Keeper's calls can run on: its own and every
@@ -312,12 +313,12 @@ let endpoint_list_fields ~(config : Workspace.config) ~(meta : keeper_meta) =
                `Assoc
                  ([ "name", `String item.endpoint.Exec_ssh_endpoint.name
                   ; "home", `Bool item.home
-                  ; "kind", `String (endpoint_kind item.endpoint)
                   ; ( "note"
                     , match item.note with
                       | Some note -> `String note
                       | None -> `Null )
                   ]
+                  @ endpoint_kind item.endpoint
                   @ report_fields report))
              listed) )
     ]

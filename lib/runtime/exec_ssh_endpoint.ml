@@ -73,7 +73,10 @@ type tenant =
 
 type channel =
   | Shell
-  | Firecracker_pool of { default_for_new_keepers : bool }
+  | Firecracker_pool of
+      { default_for_new_keepers : bool
+      ; internet : bool
+      }
 [@@deriving show, eq]
 
 type t =
@@ -115,7 +118,7 @@ let creation_default endpoints =
   let selected endpoint =
     match endpoint.channel with
     | Shell -> false
-    | Firecracker_pool { default_for_new_keepers } -> default_for_new_keepers
+    | Firecracker_pool { default_for_new_keepers; internet = _ } -> default_for_new_keepers
   in
   match List.filter selected endpoints with
   | [] -> Ok None
@@ -183,10 +186,11 @@ let toml_of_endpoint (endpoint : t) : Otoml.t =
   let channel =
     match endpoint.channel with
     | Shell -> []
-    | Firecracker_pool { default_for_new_keepers } ->
+    | Firecracker_pool { default_for_new_keepers; internet } ->
       [ "workspace_pool", Otoml.string "firecracker"
       ; "default_for_new_keepers", Otoml.boolean default_for_new_keepers
       ]
+      @ (if internet then [ "internet", Otoml.boolean true ] else [])
   in
   Otoml.TomlTable
     ([ ("host", Otoml.string endpoint.host)

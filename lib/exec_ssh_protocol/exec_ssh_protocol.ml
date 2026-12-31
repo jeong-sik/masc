@@ -14,6 +14,7 @@ type mode =
   | Effect
   | Observe
   | Guest_local
+  | Terminal
 
 type stdin = Framed of int64 | Interactive
 
@@ -135,11 +136,13 @@ let mode_to_string = function
   | Effect -> "effect"
   | Observe -> "observe"
   | Guest_local -> "guest_local"
+  | Terminal -> "terminal"
 
 let mode_of_string = function
   | "effect" -> Some Effect
   | "observe" -> Some Observe
   | "guest_local" -> Some Guest_local
+  | "terminal" -> Some Terminal
   | _ -> None
 
 let shim_config_env_var = "MASC_EXEC_SHIM_CONFIG"
@@ -198,8 +201,8 @@ let json_of_request (r : request) : Yojson.Safe.t =
 (* A v2 shim has no box to build, so a v2 frame has no box to ask for. *)
 let asks_a_box_of_v2 (r : request) =
   match r.v, r.mode with
-  | V2, (Observe | Guest_local) -> true
-  | V2, Effect | V3, (Effect | Observe | Guest_local) -> false
+  | V2, (Observe | Guest_local | Terminal) -> true
+  | V2, Effect | V3, (Effect | Observe | Guest_local | Terminal) -> false
 
 (* Only a v3 shim advertises [request_acceptance_capability], so a v2 frame
    that asks for the frame asks a shim that cannot answer. *)
@@ -486,6 +489,7 @@ let execution_receipt_to_yojson { mode; boundary } =
     | Effect -> "unrestricted"
     | Observe -> "filesystem_and_network_box"
     | Guest_local -> "network_box"
+    | Terminal -> "terminal_box"
   in
   let boundary = match boundary with
     | Sandbox_applied -> "sandbox_applied"
@@ -511,8 +515,9 @@ let execution_receipt_of_json json =
   let* () = match mode, plan with
     | Effect, "unrestricted"
     | Observe, "filesystem_and_network_box"
-    | Guest_local, "network_box" -> Ok ()
-    | (Effect | Observe | Guest_local), _ ->
+    | Guest_local, "network_box"
+    | Terminal, "terminal_box" -> Ok ()
+    | (Effect | Observe | Guest_local | Terminal), _ ->
       transport_error "execution receipt mode and plan disagree"
   in
   let* boundary = member ~what "boundary" fields >>= expect_string ~what "boundary" in

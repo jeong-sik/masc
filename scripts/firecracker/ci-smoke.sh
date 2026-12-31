@@ -92,6 +92,8 @@ for module in select termios _struct; do
     file=$(/usr/bin/python3 -I -S -c "import $module; print(getattr($module, '__file__', ''))")
     if [[ -n "$file" ]]; then cp --parents "$file" "$root"; fi
 done
+# The authorities curl checks a public site against, as in the managed image.
+cp -L --parents /etc/ssl/certs/ca-certificates.crt "$root"
 cc -Wall -Wextra -Werror scripts/firecracker/ci-workspace-map.c -o "$root/usr/bin/workspace-map"
 # Inspect one ELF at a time. Batched ldd output also contains absolute
 # program names as headers. Static executables need no interpreter.

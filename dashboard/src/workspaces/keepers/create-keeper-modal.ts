@@ -468,8 +468,8 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
                         ? say('새 Keeper 기본 · Firecracker 작업 공간', 'Default for new Keepers · Firecracker workspace')
                         : say('Firecracker 작업 공간', 'Firecracker workspace')}</strong>
                       <span>${say(
-                        '필요할 때 VM이 켜지고 유휴 상태가 되면 꺼집니다. 파일은 유지되며 게스트에서 인터넷에 연결할 수 없습니다.',
-                        'The VM starts on demand and stops when idle. Its files persist. The guest has no internet access.',
+                        '필요할 때 VM이 켜지고 유휴 상태가 되면 꺼집니다. 파일은 유지됩니다. 인터넷은 샌드박스 화면의 ‘VM 인터넷’ 설정을 따릅니다.',
+                        'The VM starts on demand and stops when idle. Its files persist. Its internet follows the VM internet switch on the Sandboxes page.',
                       )}</span>
                     </div>
                   `}

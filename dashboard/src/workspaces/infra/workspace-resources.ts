@@ -131,7 +131,7 @@ export function hostNotice(view: PoolView): string | null {
     case 'incomplete':
       if (!w.local_shim) return '이 설치본에 맞는 ARM64 게스트 실행 파일이 필요합니다. MASC 설치를 완료한 후 다시 확인하세요.'
       return w.state === 'incomplete' ? '완료되지 않은 설치가 있습니다. 받은 파일을 검사하고 이어서 진행할 수 있습니다.'
-        : '이 Mac에서 오프라인 작업 공간을 준비할 수 있습니다.'
+        : '이 Mac에서 Firecracker 작업 공간을 준비할 수 있습니다.'
     case 'running': return null
   }
 }

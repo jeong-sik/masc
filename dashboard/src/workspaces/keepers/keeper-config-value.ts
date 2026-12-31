@@ -117,7 +117,7 @@ export function keeperChoiceWord(
   if (field.full_key !== NETWORK_FIELD || choice !== 'inherit'
     || chosenIn(fields, drafts, PROFILE_FIELD).value !== 'remote_ssh') return configFieldChoiceWord(field, choice)
   const endpoint = chosenIn(fields, drafts, ENDPOINT_FIELD)
-  return sshInternetWord(endpoint.field?.workspace_pools?.includes(endpoint.value) ? 'nowhere' : 'machine')
+  return sshInternetWord(endpoint.field?.workspace_pools?.includes(endpoint.value) ? 'pool' : 'machine')
 }
 
 /** Whether the Keeper connects only where the operator's list says: as its file has it, or as chosen on the form. */

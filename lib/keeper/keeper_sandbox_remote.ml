@@ -67,6 +67,10 @@ let microvm_guest_local_unavailable_reason =
   "microvm_guest_local_ownership_unverified: the work volume may be shared across workspaces; guest_local is unavailable"
 ;;
 
+let terminal_mode_unavailable_reason =
+  "terminal_mode_unavailable: only the operator's own terminal opens a machine's devices"
+;;
+
 type dispatch_purpose = Keeper_command | File_attribution
 
 (* ── What the lane last did ─────────────────────────────────────────────
@@ -224,14 +228,15 @@ let shared_states : (endpoint_identity, shared_state) Hashtbl.t = Hashtbl.create
 let shared_states_mu = Stdlib.Mutex.create ()
 
 let openssh_identity ~base_path (o : openssh) : endpoint_identity =
-  (* A creation preference changes no connection parameter. Keep the cached
-     observations and admission budget while an operator toggles the default. *)
+  (* Neither preference of a pool changes a connection parameter. Keep the
+     cached observations and admission budget while an operator toggles them. *)
   let o =
     match o.endpoint.channel with
-    | Shell | Firecracker_pool { default_for_new_keepers = false } -> o
-    | Firecracker_pool { default_for_new_keepers = true } ->
+    | Shell -> o
+    | Firecracker_pool _ ->
       { o with endpoint =
-          { o.endpoint with channel = Firecracker_pool { default_for_new_keepers = false } } }
+          { o.endpoint with
+            channel = Firecracker_pool { default_for_new_keepers = false; internet = false } } }
   in
   base_path, Openssh o, Exec_ssh_endpoint.effective_remote_root o.endpoint,
   o.endpoint.env_allowlist,
@@ -1531,7 +1536,7 @@ let boxed (answer : probe_answer) =
    (RFC-effect-mode-stays-inside-the-keeper-root, D5). *)
 let major_of_answer t ~(mode : Exec_ssh_protocol.mode) (answer : probe_answer) =
   match mode with
-  | Effect when not (boxed answer) ->
+  | (Effect | Terminal) when not (boxed answer) ->
     Error
       (Preflight_refused
          (Printf.sprintf
@@ -1541,7 +1546,7 @@ let major_of_answer t ~(mode : Exec_ssh_protocol.mode) (answer : probe_answer) =
             (code t "effect_box_missing") t.name
             (release_text answer.release)
             Exec_ssh_protocol.effect_box_capability (outdated_shim_repair t)))
-  | Effect | Observe | Guest_local -> Ok answer.major
+  | Effect | Observe | Guest_local | Terminal -> Ok answer.major
 ;;
 
 let unsent_without_probe t failure =
@@ -1946,6 +1951,8 @@ module Stdio_request = struct
         match endpoint.transport, mode with
         | Microvm _, Exec_ssh_protocol.Guest_local ->
           Error (Mode_unavailable microvm_guest_local_unavailable_reason)
+        | (Microvm _ | Docker_exec _ | Openssh _), Exec_ssh_protocol.Terminal ->
+          Error (Mode_unavailable terminal_mode_unavailable_reason)
         | (Microvm _ | Docker_exec _),
             (Exec_ssh_protocol.Effect | Exec_ssh_protocol.Observe)
         | Docker_exec _, Exec_ssh_protocol.Guest_local
@@ -2032,7 +2039,8 @@ module Stdio_request = struct
         else
           let box =
             match prepared.request.mode with
-            | Exec_ssh_protocol.Effect -> Result.map ignore (effect_major prepared.endpoint)
+            | Exec_ssh_protocol.Effect | Exec_ssh_protocol.Terminal ->
+              Result.map ignore (effect_major prepared.endpoint)
             | Exec_ssh_protocol.Observe | Exec_ssh_protocol.Guest_local -> Ok ()
           in
           match box with
@@ -2361,6 +2369,8 @@ let runner_for_root ?(purpose = Keeper_command) ?(stdout_mode = Text_capture)
           | Fs_compat.Non_eio -> notify !observation) on_receipt)
       (fun () ->
     match (match t.transport, mode with
+      | (Docker_exec _ | Microvm _ | Openssh _), Exec_ssh_protocol.Terminal ->
+        Error terminal_mode_unavailable_reason
       | Docker_exec _, (Exec_ssh_protocol.Effect | Exec_ssh_protocol.Guest_local) ->
         Error "docker_observe_mode_required: Docker host mounts require the filesystem and network Observe box"
       | Microvm _, Exec_ssh_protocol.Guest_local ->
@@ -2390,7 +2400,7 @@ let runner_for_root ?(purpose = Keeper_command) ?(stdout_mode = Text_capture)
          them, not beside them. *)
       let major () =
         match mode with
-        | Exec_ssh_protocol.Effect ->
+        | Exec_ssh_protocol.Effect | Exec_ssh_protocol.Terminal ->
           Result.map_error preflight_failure_text (effect_major t)
         | Exec_ssh_protocol.Observe | Exec_ssh_protocol.Guest_local -> Ok (wire_major t)
       in

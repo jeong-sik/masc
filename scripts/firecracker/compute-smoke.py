@@ -69,8 +69,8 @@ def exercise_terminal(user, port, key, known_hosts, overview, stale, disconnect)
     generation, = overview()["activity"]
     assert generation != stale
 
-    def receive(proc, *markers):
-        end = time.monotonic() + 10
+    def receive(proc, *markers, seconds=10):
+        end = time.monotonic() + seconds
         data = bytearray()
         while any(marker not in data for marker in markers):
             if not select.select([proc.stdout], [], [], max(0, end - time.monotonic()))[0]:
@@ -121,7 +121,41 @@ def exercise_terminal(user, port, key, known_hosts, overview, stale, disconnect)
         finally:
             if proc.poll() is None:
                 proc.kill()
-    await_result(lambda: not overview()["activity"].get(generation, {}).get("terminal"))
+    def terminal_closed():
+        return not overview()["activity"].get(generation, {}).get("terminal")
+
+    await_result(terminal_closed)
+    # One open terminal follows the operator's switch. The proxy's own answer comes
+    # first, so a guest that never reached it does not pass for a closed one.
+    refused, reached = b"403-000", b"200-200"
+
+    def turn(wanted):
+        subprocess.run([*ssh[:-1], "masc-internet " + wanted], check=True, stdin=subprocess.DEVNULL, timeout=20)
+
+    with subprocess.Popen([*ssh, "terminal", generation], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+        def ask(address, answer):
+            send(proc, b"curl -s -o /dev/null -m 20 --retry 5 --retry-connrefused "
+                       b"-w 'answer-%{http_connect}-%{http_code}\\n' " + address + b"\r")
+            receive(proc, b"answer-" + answer + b"\r\n", seconds=25)
+
+        try:
+            receive(proc, b"masc-pty-v1\n")
+            send(proc, b"python3 -IS -c 'import socket; s = socket.create_server((\"127.0.0.1\", 8099)); "
+                       b"c = s.accept()[0]; c.recv(4096); "
+                       b"c.sendall(b\"HTTP/1.1 200 OK\\r\\nContent-Length: 0\\r\\n\\r\\n\")' &\r")
+            ask(b"http://localhost:8099/", b"000-200")
+            for wanted, public in ((None, refused), ("on", reached), ("off", refused)):
+                if wanted is not None:
+                    turn(wanted)
+                ask(b"https://github.com/", public)
+                ask(b"https://169.254.169.254/", refused)
+            send(proc, b"exit 0\r")
+            assert proc.wait(timeout=10) == 0
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+    await_result(terminal_closed)
+    print("Workspace internet PASS: an open terminal followed the switch and reached no private address.")
     # Cancel through the actual server session with guest output pending.
     disconnect(generation)
     await_result(lambda: not overview()["activity"], seconds=20)

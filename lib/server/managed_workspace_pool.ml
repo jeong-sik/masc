@@ -70,15 +70,30 @@ let memory_arguments ~base_path =
      | For_a_new_worker memory -> argument memory)
 ;;
 
-type web_task = Check_guest | Replace_shim | Replace_worker
+type web_task = Check_guest | Replace_shim | Replace_worker | Turn_internet of bool
 type helper =
   | Prepare | Resume | Inspect | Console of web_task * worker_record
   | Terminal of { worker : string; keeper : string; generation : string; record : worker_record }
 
+let switch_word on = if on then "on" else "off"
+
+(* The worker keeps its own copy of the internet switch. A check tells it the
+   saved one: a person can edit the file, and an answer to a press can be lost. *)
+let check_arguments ~base_path =
+  let* memory = memory_arguments ~base_path in
+  let* text = runtime_text ~base_path in
+  let* pool = Config.workspace_pool text in
+  Ok
+    (match pool with
+     | Operator_pool _ -> memory
+     | No_pool -> memory @ [ "--saved-internet"; switch_word false ]
+     | Managed_pool { internet; _ } -> memory @ [ "--saved-internet"; switch_word internet ])
+;;
+
 let with_command ~base_path ~expected_port purpose run =
   let* mode =
     match purpose with
-    | Prepare -> memory_arguments ~base_path
+    | Prepare -> check_arguments ~base_path
     | Resume ->
       let* memory = memory_arguments ~base_path in
       Ok ("--resume" :: memory)
@@ -90,10 +105,11 @@ let with_command ~base_path ~expected_port purpose run =
     | Console (task, ((Missing | Observed _) as record)) ->
       let* flags = match task with
         | Check_guest ->
-          let* memory = memory_arguments ~base_path in
-          Ok ("--events" :: memory)
+          let* arguments = check_arguments ~base_path in
+          Ok ("--events" :: arguments)
         | Replace_shim -> Ok [ "--update-shim" ]
         | Replace_worker -> Ok [ "--update-worker" ]
+        | Turn_internet on -> Ok [ "--internet"; switch_word on ]
       in
       Ok (flags @ [ "--expected-record"; record_token record ])
   in
@@ -195,7 +211,7 @@ let revision { pool; marker; worker_record; _ } =
   let endpoint =
     match pool with
     | No_pool -> "none"
-    | Managed_pool { port; selected } -> Printf.sprintf "pool:%d:%b" port selected
+    | Managed_pool { port; selected; internet = _ } -> Printf.sprintf "pool:%d:%b" port selected
     | Operator_pool name -> "operator:" ^ name
   in
   let opt =
@@ -213,7 +229,11 @@ let expected_port { pool; _ } =
   match pool with Managed_pool p -> p.port | No_pool | Operator_pool _ -> 0
 ;;
 
-type change = Enable_verified of int | Disable
+let internet { pool; _ } =
+  match pool with Managed_pool p -> p.internet | No_pool | Operator_pool _ -> false
+;;
+
+type change = Enable_verified of int | Disable | Internet of bool
 
 let select ~base_path ~expected ~publish action =
   let disabled = Paths.preference ~base_path in
@@ -231,6 +251,8 @@ let select ~base_path ~expected ~publish action =
     else
       match current.pool, action with
       | Operator_pool name, _ -> Error ("preserved the operator's default workspace pool " ^ name)
+      | (Managed_pool _ | No_pool), Internet internet ->
+        publish ~edit:(fun text -> Config.set_workspace_internet text ~expected:current.pool ~internet)
       | (Managed_pool _ | No_pool), Disable ->
         (* Before the first install there is no endpoint on which to remember off. *)
         let* () = match current.pool with
@@ -243,7 +265,8 @@ let select ~base_path ~expected ~publish action =
         let* () = save ~port ~selected:true in
         if Option.is_some current.marker then ignore (Fs_compat.unlink_if_exists disabled : bool);
         let* after = read ~base_path in
-        if after.pool = Managed_pool { port; selected = true } && Option.is_none after.marker
+        if after.pool = Managed_pool { port; selected = true; internet = internet current }
+           && Option.is_none after.marker
         then Ok ()
         else Error "could not confirm the new default or the opt-out file")
 ;;

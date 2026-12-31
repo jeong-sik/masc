@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import base64
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, redirect_stderr
 import hmac
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from importlib.util import module_from_spec, spec_from_file_location
+import io
 import json
 import os
 from pathlib import Path
@@ -1166,6 +1167,34 @@ class WorkspaceTest(unittest.TestCase):
             self.jobs.workspaces.close()
             until(lambda: self.capacity() == (2, 1024))
 
+    def test_only_the_operators_request_turns_the_internet(self):
+        self.guest()
+        switched = mock.Mock()
+        specs = workspace_ssh.policy(
+            {"workspace_pool": {"profile": "small", "work_size": "2g", "idle_sec": 30}}, self.jobs.profiles)
+        pool = self.enterContext(
+            workspace_ssh.Server(self.state / "pool.sock", self.jobs, self.backend, specs, switched))
+        self.enterContext(serving(pool, "test-pool"))
+        self.backend.can_start.set()
+
+        def request(command):
+            with mock.patch.dict(os.environ, SSH_ORIGINAL_COMMAND=command):
+                self.assertEqual(workspace_ssh.forward_pool(self.state), 0)
+
+        request("masc-internet on")
+        with mock.patch.object(workspace_ssh, "relay", return_value=0):
+            for verb in ("open", "probe", "run"):
+                with mock.patch.object(workspace_ssh.os, "read", return_value=b""):
+                    request("masc-workspace internet " + verb)
+        self.assertEqual(switched.switch.call_args_list, [mock.call(True)])
+        request("masc-internet off")
+        self.assertEqual(switched.switch.call_args_list, [mock.call(True), mock.call(False)])
+        # A worker without the switch refuses the command. A change that failed has another answer.
+        switched.switch.side_effect = OSError
+        with (mock.patch.dict(os.environ, SSH_ORIGINAL_COMMAND="masc-internet on"),
+              redirect_stderr(io.StringIO())):
+            self.assertEqual(workspace_ssh.forward_pool(self.state), 1)
+
     def test_pool_accepts_only_the_server_channel_grammar(self):
         for text in ("", "echo ready && exec masc-exec-shim", "masc-workspace alpha shell",
                      "masc-workspace ../alpha run", "masc-workspace . open", "masc-workspace a  run",
@@ -1175,6 +1204,7 @@ class WorkspaceTest(unittest.TestCase):
                      "masc-workspace a terminal", "masc-workspace a terminal " + "z" * 32,
                      "masc-workspace .install terminal " + "a" * 32,
                      "masc-workspace a terminal " + "f" * 32 + " cmd",
+                     "masc-internet", "masc-internet yes", "masc-internet on off", "masc-workspace internet on",
                      "masc-workspace " + "k" * 129 + " run"):
             with self.subTest(text=text), mock.patch.dict(os.environ, SSH_ORIGINAL_COMMAND=text):
                 with self.assertRaises(Refusal):

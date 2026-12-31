@@ -45,6 +45,8 @@ KERNEL = (
 )
 HOST = "127.0.0.1"
 events = False
+# The exit code of every worker for a request that its build does not know.
+UNKNOWN_REQUEST = 2
 
 
 def report(step, **fields):
@@ -577,8 +579,9 @@ def power_on(name, port, previous_mib, timeout):
         raise
 
 
-def prepare(base, files, source, expected_port, resume, *, memory_mib, declared):
-    """[memory_mib] sizes a new worker. An existing one follows only a [declared] size."""
+def prepare(base, files, source, expected_port, resume, *, memory_mib, declared, internet=None):
+    """[memory_mib] sizes a new worker. An existing one follows only a [declared] size.
+    [internet] is the saved switch, told to the worker once its guest has answered."""
     root, state = files.root, files.state
     shim = None
     if state.exists():
@@ -638,7 +641,7 @@ def prepare(base, files, source, expected_port, resume, *, memory_mib, declared)
             require(live["sshLocalPort"] == port and live["sshAddress"] == HOST, "unexpected Lima SSH address")
         if payload is not None:
             report("image")
-            with phase("[3/4] Preparing the offline guest image in Linux"):
+            with phase("[3/4] Preparing the guest image in Linux"):
                 capture("limactl", "shell", name, "--", "sudo", "-n", "/usr/bin/python3", "-I", "-c",
                         provision, "--provision", str(live["memory"] >> 20), data=payload, timeout=900)
         report("identity")
@@ -649,10 +652,12 @@ def prepare(base, files, source, expected_port, resume, *, memory_mib, declared)
             capture("limactl", "shell", name, "--", "systemctl", "is-active", "--quiet", "masc-pool.service")
         if not resume:
             report("guest")
-            with phase("[4/4] Running a command inside an offline guest"):
+            with phase("[4/4] Running a command inside a guest"):
                 check_guest(files, port)
             if not installed:
                 record(state, json.dumps({**saved, "installed": True}).encode())
+            if internet is not None:
+                tell_internet(files, port, internet)
         return dict(name=name, port=port)
     except BaseException:
         if was_stopped and not installed:
@@ -787,6 +792,25 @@ def attach_terminal(base, files, source, port, worker, keeper, generation):
     os.execv(args[0], args)
 
 
+def tell_internet(files, port, wanted):
+    """The worker applies the change before it answers."""
+    report("worker")
+    try:
+        capture(*ssh_command(files, port, "masc-internet " + wanted), quiet=True, timeout=20)
+    except subprocess.CalledProcessError as error:
+        # A worker from before the switch gives its guests no way out.
+        if wanted != "off" or error.returncode != UNKNOWN_REQUEST:
+            raise
+
+
+def turn_internet(base, files, port, wanted):
+    require(1024 <= port <= 65535, "select a managed worker first")
+    name = worker_record(files.state, base, port)["name"]
+    ensure_key(files.identity, new=False)
+    tell_internet(files, port, wanted)
+    return dict(name=name, port=port)
+
+
 def update_shim(base, files, source, expected_port, *, worker=False):
     """Only an existing, pinned and idle worker may change its configured guest binary."""
     require(1024 <= expected_port <= 65535, "select a managed worker before updating")
@@ -848,12 +872,14 @@ def main():
     parser.add_argument("--expected-record")
     parser.add_argument("--memory-mib", type=int)
     parser.add_argument("--declared-memory", action="store_true")
+    parser.add_argument("--saved-internet", choices=("on", "off"))
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--resume", action="store_true")
     mode.add_argument("--inspect", action="store_true")
     mode.add_argument("--events", action="store_true")
     mode.add_argument("--update-shim", action="store_true")
     mode.add_argument("--update-worker", action="store_true")
+    mode.add_argument("--internet", choices=("on", "off"))
     mode.add_argument("--terminal", nargs=3, metavar=("WORKER", "KEEPER", "GENERATION"))
     args = parser.parse_args()
     os.umask(0o077)
@@ -863,13 +889,13 @@ def main():
         raw = "" if sys.stdin.isatty() else sys.stdin.read()
         print(json.dumps(inspect_fleet(base, files, args.source, args.expected_port, json.loads(raw or "{}"))))
         return
-    events = args.events or args.update_shim or args.update_worker
+    events = args.events or args.update_shim or args.update_worker or args.internet is not None
     report("preflight")
     require(supports_nested(), "this Mac does not support nested Apple virtualization")
     require(shutil.which("limactl"), "install Lima 2 or later to prepare a Linux worker")
     require(not args.resume or 1024 <= args.expected_port <= 65535, "resume requires an installed port")
     root = worker_directory(base, files, create=not (args.resume or args.update_shim or args.update_worker
-                                                     or args.terminal))
+                                                     or args.internet or args.terminal))
     fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         try:
@@ -889,12 +915,14 @@ def main():
         if args.terminal:
             require(args.expected_record is not None, "missing worker precondition")
             return attach_terminal(base, files, args.source, args.expected_port, *args.terminal)
-        if args.update_shim or args.update_worker:
+        if args.internet:
+            result = turn_internet(base, files, args.expected_port, args.internet)
+        elif args.update_shim or args.update_worker:
             result = update_shim(base, files, args.source, args.expected_port, worker=args.update_worker)
         else:
             require(args.memory_mib, "missing worker memory")
             result = prepare(base, files, args.source, args.expected_port, args.resume,
-                             memory_mib=args.memory_mib, declared=args.declared_memory)
+                             memory_mib=args.memory_mib, declared=args.declared_memory, internet=args.saved_internet)
         print(json.dumps(result))
     finally:
         os.close(fd)

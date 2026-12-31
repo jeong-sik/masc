@@ -53,21 +53,21 @@ export function configChoiceWord(fullKey: string, value: string): string {
   return word ? resolveCopy(word) : value
 }
 
-/** What `inherit` gives a Keeper on remote SSH: the internet of the machine, which in a managed Firecracker workspace is
- *  none. */
-export function sshInternetWord(from: 'machine' | 'nowhere'): string {
+/** What `inherit` gives a Keeper on remote SSH: the internet of the machine, which for the VMs of a Firecracker pool is
+ *  the pool's own switch. */
+export function sshInternetWord(from: 'machine' | 'pool'): string {
   return from === 'machine'
     ? resolveCopy({ ko: '기기의 인터넷 그대로', en: 'What the machine has' })
-    : resolveCopy({ ko: '인터넷 안 됨', en: 'No internet' })
+    : resolveCopy({ ko: 'VM 인터넷 설정을 따름', en: 'What the VM pool allows' })
 }
 
-/** Keep the stored endpoint name intact while explaining its offline transport. */
+/** Keep the stored endpoint name intact while saying that it starts a VM. */
 export function configFieldChoiceWord(
   field: { readonly full_key: string; readonly workspace_pools?: readonly string[] },
   value: string,
 ): string {
   if (field.full_key === 'keeper.remote_endpoint' && field.workspace_pools?.includes(value)) {
-    return `${value} · Firecracker · ${resolveCopy({ ko: '오프라인', en: 'Offline' })}`
+    return `${value} · Firecracker VM`
   }
   return configChoiceWord(field.full_key, value)
 }

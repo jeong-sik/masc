@@ -32,6 +32,7 @@ from compute_jobs import Jobs, fields
 from compute_workspaces import Backend, PriorGuest, Workspace
 from fc_runtime import inspect_guests
 from fc_store import decode, directory
+from workspace_internet import Internet
 
 
 class Command(Enum):
@@ -122,8 +123,10 @@ def prior_guests(backend: Firecracker) -> list[PriorGuest]:
 
 
 class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
-    def __init__(self, path: Path, jobs: Jobs, backend: Backend, specs: dict[str, Workspace] | Workspace):
+    def __init__(self, path: Path, jobs: Jobs, backend: Backend, specs: dict[str, Workspace] | Workspace,
+                 internet: Internet | None = None):
         self.jobs = jobs
+        self.internet = internet
         self.backend = backend
         self.specs = specs
         super().__init__(str(path), Request)
@@ -176,6 +179,13 @@ class Request(socketserver.StreamRequestHandler):
             if not line.endswith(b"\n"):
                 raise Refusal("missing workspace name")
             words = line[:-1].decode("ascii").split(" ")
+            match words:
+                case ["internet", ("on" | "off") as wanted] if server.internet is not None:
+                    server.internet.switch(wanted == "on")
+                    self.connection.sendall(b"+")
+                    return
+                case _:
+                    pass
             owner, command, ticket = channel_fields(words)
             if (ticket is not None or isinstance(command, Terminal)) and not isinstance(server.specs, Workspace):
                 raise Refusal("pool request on a fixed-key channel")
@@ -221,7 +231,8 @@ def terminal_request(terminal: Terminal) -> bytes:
 
     argv = ["/usr/bin/python3", "-I", "-S", "-B", "-c", inspect.getsource(workspace_pty)]
     root = encode(("/masc-work/" + terminal.owner).encode())
-    body = json.dumps(dict(v=3, mode="guest_local", argv=[encode(s.encode()) for s in argv],
+    # The box of a Keeper's own command, with the devices a PTY needs.
+    body = json.dumps(dict(v=3, mode="terminal", argv=[encode(s.encode()) for s in argv],
                            env=[], cwd=root, remote_root=root, stdin_stream=True,
                            timeout_sec=3600), separators=(",", ":")).encode()
     frame = struct.pack(">Q", len(body)) + body
@@ -306,8 +317,27 @@ def forward_pool(state: Path) -> int:
         case ["masc-workspace", *words]:
             owner, command, ticket = channel_fields(words)
             return connect(state, "pool.sock", owner, command, ticket=ticket)
+        case ["masc-internet", ("on" | "off") as wanted]:
+            return turn_internet(state, wanted)
         case _:
             raise Refusal("expected one MASC workspace pool channel")
+
+
+def turn_internet(state: Path, wanted: str) -> int:
+    """0 comes after the change, so a switch turned off has already ended open connections.
+    1 says that nothing confirmed it. A worker without the switch refuses the command with 2."""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as supervisor:
+            supervisor.settimeout(10)
+            supervisor.connect(str(directory(state) / "pool.sock"))
+            supervisor.sendall(f"internet {wanted}\n".encode("ascii"))
+            if supervisor.recv(1) == b"+":
+                return 0
+        detail = "no confirmation"
+    except (OSError, Refusal) as error:
+        detail = type(error).__name__
+    print(f"masc-firecracker: the service did not confirm the internet switch: {detail}", file=sys.stderr)
+    return 1
 
 
 def connect(state: Path, channel: str, keeper: str, command: Command | Terminal, *, ticket: str | None = None) -> int:

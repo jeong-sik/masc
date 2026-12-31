@@ -60,16 +60,20 @@ val protocol_version : int
     [Observe] denies filesystem writes outside the shim's per-run scratch
     directory and verified /dev/null discard device (Landlock), and every
     [socket(2)] (seccomp). [Guest_local] denies only sockets: writes stay
-    inside the box the payload runs in. Every box is applied by the shim to
+    inside the box the payload runs in. [Terminal] is the [Effect] box with the
+    host's devices open, for a person's shell on a PTY. A Keeper's command never
+    asks for it: with the devices it could read that person's terminal. Every box is applied by the shim to
     itself before exec, unprivileged under no_new_privs; a shim on a kernel
     that cannot build one refuses it with [shim_error =
     "observe_unsupported: ..."] or [shim_error = "effect_box_unsupported:
     ..."] rather than running unboxed.
-    The closed set on the wire is ["effect" | "observe" | "guest_local"]. *)
+    The closed set on the wire is ["effect" | "observe" | "guest_local" |
+    "terminal"]. *)
 type mode =
   | Effect
   | Observe
   | Guest_local
+  | Terminal
 
 val mode_to_string : mode -> string
 val mode_of_string : string -> mode option

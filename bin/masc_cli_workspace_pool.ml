@@ -107,7 +107,7 @@ let configure ~base_path ~port mode =
     let* () = Pool.change ~base_path ~expected ~publish (Enable_verified worker_port) in
     Ok (Printf.printf
       "Verified Firecracker workspace pool %s on port %d.\n\
-       New Keepers get an offline guest on demand. Existing Keepers are unchanged.\n\
+       New Keepers get their own guest on demand. Existing Keepers are unchanged.\n\
        Guests stop after 30s idle. The Linux worker stays on.\n%!"
       Config.workspace_pool_name worker_port)
 ;;

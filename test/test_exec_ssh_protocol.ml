@@ -43,7 +43,7 @@ let test_mode_roundtrip () =
             check string (Exec_ssh_protocol.mode_to_string mode)
               (Exec_ssh_protocol.mode_to_string mode)
               (Exec_ssh_protocol.mode_to_string r.mode)))
-    Exec_ssh_protocol.[ Effect; Observe; Guest_local ]
+    Exec_ssh_protocol.[ Effect; Observe; Guest_local; Terminal ]
 
 let test_mode_outside_the_set_is_a_transport_error () =
   match Exec_ssh_protocol.encode_request req ~stdin:"" with
@@ -286,7 +286,7 @@ let test_interactive_header_keeps_live_bytes_outside_the_frame () =
       | Ok _ -> fail "whole-frame decoding consumed live channel bytes"
       | Error message -> check bool "trailing bytes are a transport error" true
           (contains "remote_ssh_transport_error" message))
-    Exec_ssh_protocol.[ Effect; Observe; Guest_local ]
+    Exec_ssh_protocol.[ Effect; Observe; Guest_local; Terminal ]
 
 let test_framed_headers_keep_their_length_field () =
   List.iter (fun v ->
@@ -563,7 +563,7 @@ let test_execution_receipts_preserve_process_outcome () =
       check bool "receipt never rewrites the child status" true
         (parse_trailer wire = Ok trailer))
       [Sandbox_applied; Setup_failed; Exec_failed; Child_ack_unavailable; Refused; Refused_socket; Refused_write])
-    [Effect; Observe; Guest_local];
+    [Effect; Observe; Guest_local; Terminal];
   check bool "old peer supplies no receipt, not inferred Effect" true
     (parse_execution_receipt (render_trailer trailer) = Ok None);
   let malformed receipt =

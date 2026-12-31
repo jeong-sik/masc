@@ -1547,13 +1547,15 @@ let test_a_call_in_a_vm_reports_no_network () =
     | Ok route -> Yojson.Safe.Util.(member "network_mode" (`Assoc route.conditions) |> to_string)
   in
   check string "an account has the network of its machine" "inherit" (reported endpoint);
-  check string "a VM has none" "none"
-    (reported
-       { endpoint with
-         name = "vm-pool"
-       ; remote_root = "/masc-work"
-       ; channel = Exec_ssh_endpoint.Firecracker_pool { default_for_new_keepers = false }
-       })
+  let pool internet =
+    { endpoint with
+      name = "vm-pool"
+    ; remote_root = "/masc-work"
+    ; channel = Exec_ssh_endpoint.Firecracker_pool { default_for_new_keepers = false; internet }
+    }
+  in
+  check string "a VM has none" "none" (reported (pool false));
+  check string "until the operator turns it on" "inherit" (reported (pool true))
 ;;
 
 (* A Keeper is marked blocked when its own machine did not take a request. One

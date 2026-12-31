@@ -23,6 +23,7 @@ from boot_plan import Refusal, Volume
 from fc_process import check_host
 from fc_runtime import delete_volume, inspect_guests, stop
 from fc_store import open_store, private
+from workspace_internet import Internet
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_FILES = 16
@@ -265,12 +266,13 @@ _EXPORT = (
 
 
 class Firecracker:
-    def __init__(self, state: Path, shim: Path, identity: str):
+    def __init__(self, state: Path, shim: Path, identity: str, internet: Internet | None = None):
         if not _IDENTITY.fullmatch(identity):
             raise Refusal("compute requires a pinned clean shim source identity")
         self.state = state
         self.shim = shim
         self.identity = identity
+        self.internet = internet
         self.store = open_store()
         check_host()
         self.launcher = [sys.executable, "-I", str(Path(sys.argv[0]).resolve())]
@@ -286,7 +288,8 @@ class Firecracker:
     def start_guest(self, name: str, profile: Profile) -> dict:
         labels = {
             "component": "keeper-sandbox", "kind": "keeper-vm", "microvm_backend": "firecracker",
-            "base_path_hash": self.workspace, "keeper": name, "network": "none",
+            "base_path_hash": self.workspace, "keeper": name,
+            "network": "none" if self.internet is None else "policy",
             "owner_pid": str(os.getpid()), "started_at": str(time.time()),
         }
         plan = {
@@ -298,6 +301,8 @@ class Firecracker:
             "identity_dir": str(self.empty_identity), "identity_revision": "compute",
             "work_root": "/masc-work/" + name, "dns": None,
         }
+        if self.internet is not None:
+            plan["policy"] = self.internet.route(name)
         # The launcher manages signal masks while spawning Firecracker.
         # A fresh process has its own main thread and signal disposition.
         boot = subprocess.run(

@@ -200,7 +200,7 @@ let stub_main () =
   | "receipt" ->
     let code = match request.mode with
       | Exec_ssh_protocol.Observe -> 0
-      | Effect -> 7
+      | Effect | Terminal -> 7
       | Guest_local -> 3 in
     let execution_receipt : Exec_ssh_protocol.execution_receipt =
       { mode = request.mode; boundary = Sandbox_applied } in
@@ -433,7 +433,7 @@ let openssh_stub ~dir ~mode endpoint : Keeper_sandbox_remote.openssh * string =
 let test_pool_follows_the_principal () =
   let base_path = temp_dir () in
   let endpoint = { build_box with remote_root = "/masc-work"
-    ; channel = Firecracker_pool { default_for_new_keepers = true } } in
+    ; channel = Firecracker_pool { default_for_new_keepers = true; internet = false } } in
   let create keeper_name = Keeper_sandbox_ssh.create ~base_path ~keeper_name ~endpoint () in
   let route keeper =
     match create keeper with
@@ -1861,7 +1861,7 @@ let test_pool_limits_and_probes () =
   Ssh_stand_in.as_server ~sw @@ fun () ->
   let base_path = temp_dir () in
   let endpoint = { build_box with remote_root = "/masc-work"
-    ; channel = Firecracker_pool { default_for_new_keepers = true } } in
+    ; channel = Firecracker_pool { default_for_new_keepers = true; internet = false } } in
   let openssh, frame_path = openssh_stub ~dir:base_path ~mode:"hold-until-eof" endpoint in
   let script = Filename.concat base_path "machine-bin/masc-workspace" in
   save script {|#!/bin/sh
@@ -1877,7 +1877,7 @@ esac
   (* Disable the creation default while Keepers remain on this endpoint. *)
   let manual =
     { openssh with endpoint =
-        { endpoint with channel = Firecracker_pool { default_for_new_keepers = false } } }
+        { endpoint with channel = Firecracker_pool { default_for_new_keepers = false; internet = true } } }
   in
   let state = Keeper_sandbox_remote.of_openssh ~base_path ~keeper_name:"second" manual in
   let fleet assigned_keepers = Keeper_sandbox_remote.openssh_probe ~base_path ~assigned_keepers manual in
@@ -1903,7 +1903,7 @@ let test_a_pool_has_time_to_boot_its_guest () =
   with_ssh_server @@ fun () ->
   let base_path = temp_dir () in
   let endpoint = { build_box with remote_root = "/masc-work"
-    ; channel = Firecracker_pool { default_for_new_keepers = false } } in
+    ; channel = Firecracker_pool { default_for_new_keepers = false; internet = false } } in
   let openssh, _ = openssh_stub ~dir:base_path ~mode:"exit3" endpoint in
   let script = Filename.concat base_path "machine-bin/masc-workspace" in
   save script {|#!/bin/sh

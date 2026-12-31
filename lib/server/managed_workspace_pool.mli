@@ -41,12 +41,16 @@ val resume_port : base_path:string -> (int option, string) result
 
 val revision : selection -> string
 (** Compare the displayed choice, managed worker identity and any concurrent
-    opt-out, independently of unrelated sections of runtime.toml. *)
+    opt-out, independently of unrelated sections of runtime.toml. It leaves
+    out [internet], so an open terminal stays while the operator turns it. *)
+
+val internet : selection -> bool
+(** Whether the managed pool's guests may reach the internet. *)
 
 val expected_port : selection -> int
 (** Zero only if no managed endpoint was selected. *)
 
-type change = Enable_verified of int | Disable
+type change = Enable_verified of int | Disable | Internet of bool
 
 val change :
   base_path:string ->
@@ -63,7 +67,12 @@ val disable_current :
 (** An explicit CLI opt-out applies to the current managed endpoint under the
     lock, including a first installation completed while the CLI was waiting. *)
 
-type web_task = Check_guest | Replace_shim | Replace_worker
+type web_task =
+  | Check_guest  (** It also tells the worker the saved internet switch. *)
+  | Replace_shim | Replace_worker
+  | Turn_internet of bool
+      (** For every guest of a running worker. An open connection ends before
+          [Turn_internet false] succeeds. *)
 type helper =
   | Prepare | Resume | Inspect | Console of web_task * worker_record
   | Terminal of { worker : string; keeper : string; generation : string; record : worker_record }

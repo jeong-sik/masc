@@ -154,11 +154,11 @@ let opt_out_current () = fixture @@ fun ~sw:_ ~base_path ~file ->
   check bool "a stale web confirmation cannot opt out" true (Result.is_error stale);
   let now = checked (Selection.read ~base_path) in
   check bool "new default intact" true
-    (now.pool = Runtime_config_text.Managed_pool { port = 21453; selected = true });
+    (now.pool = Runtime_config_text.Managed_pool { port = 21453; selected = true; internet = false });
   checked (Selection.disable_current ~base_path ~publish);
   let after = checked (Selection.read ~base_path) in
   check bool "CLI opts out of the latest default and keeps the port" true
-    (after.pool = Runtime_config_text.Managed_pool { port = 21453; selected = false }
+    (after.pool = Runtime_config_text.Managed_pool { port = 21453; selected = false; internet = false }
      && Option.is_some after.marker)
 ;;
 
@@ -171,6 +171,7 @@ let update_shim () = fixture @@ fun ~sw ~base_path ~file ->
     tasks := (task, expected_port) :: !tasks;
     match task with
     | Selection.Check_guest -> Ok 24871
+    | Selection.Turn_internet _ -> fail "an update leaves the switch alone"
     | Selection.Replace_worker ->
       if !restored_once then Ok expected_port
       else (
@@ -216,6 +217,82 @@ let update_shim () = fixture @@ fun ~sw ~base_path ~file ->
   check bool "only a separate confirmation can replace the service" true
     (List.hd !tasks = (Selection.Replace_worker, 24871));
   check string "service update preserves selection" before (In_channel.with_open_bin file In_channel.input_all)
+;;
+
+let internet_switch () = fixture @@ fun ~sw ~base_path ~file ->
+  let worker = ref false in
+  let answers = ref true in
+  let lost = ref false in
+  let on_turn = ref ignore in
+  let contents () = In_channel.with_open_bin file In_channel.input_all in
+  let replace text = Out_channel.with_open_bin file (fun out -> output_string out text) in
+  (* What a check would tell the worker. *)
+  let saved_switch () =
+    let rec find = function
+      | "--saved-internet" :: word :: _ -> Some word
+      | _ :: rest -> find rest
+      | [] -> None
+    in
+    find (checked (Selection.with_command ~base_path ~expected_port:0 Selection.Prepare (fun argv -> Ok argv)))
+  in
+  let without_pool = contents () in
+  let inspect ~base_path:_ ~selection:_ = Ok (`Assoc ["state", `String "stopped"]) in
+  let prepare ~task ~base_path:_ ~selection:_ ~update:_ =
+    match task with
+    | Selection.Check_guest -> Ok 24871
+    | Selection.Turn_internet _ when not !answers -> Error "the worker did not answer"
+    | Selection.Turn_internet on ->
+      worker := on;
+      !on_turn ();
+      if !lost then (lost := false; Error "the connection ended before the answer") else Ok 24871
+    | Selection.Replace_shim | Selection.Replace_worker -> fail "the switch replaces nothing"
+  in
+  let controller = Pool.create ~sw ~base_path ~inspect ~prepare in
+  check bool "there is nothing to open before an install" true
+    (Pool.start controller (input (read controller) "internet_on") ~settled:no_execution = Error Pool.Protected);
+  check bool "installed" true ((submit controller (input (read controller) "enable")) ());
+  let rec measured attempts =
+    let view = read controller in
+    if field "worker" view <> `Null then view
+    else if attempts = 0 then fail "the worker was never measured"
+    else (Eio.Fiber.yield (); measured (attempts - 1))
+  in
+  let installed = measured 1000 in
+  check bool "an install stays closed" true (field "internet" installed = `Bool false);
+  check bool "one request turns it on" true ((submit controller (input installed "internet_on")) ());
+  let opened = read controller in
+  check bool "in the worker" true !worker;
+  check (option string) "and in the next check of the worker" (Some "on") (saved_switch ());
+  let opened_file = contents () in
+  check bool "the next read shows it" true (field "internet" opened = `Bool true);
+  check bool "beside the resources measured before it" true
+    (field "worker" opened = field "worker" installed);
+  check bool "an open terminal keeps its binding" true
+    (field "terminal_revision" installed = field "terminal_revision" opened);
+  check bool "and another turns it off" true ((submit controller (input opened "internet_off")) ());
+  check bool "closed again" true (not !worker && field "internet" (read controller) = `Bool false);
+  answers := false;
+  check bool "a worker that does not answer" false
+    ((submit controller (input (read controller) "internet_on")) ());
+  check bool "is not shown as open" true (field "internet" (read controller) = `Bool false);
+  answers := true;
+  check (option string) "a check closes a worker left open" (Some "off") (saved_switch ());
+  lost := true;
+  check bool "a change whose answer is lost is not a success" false
+    ((submit controller (input (read controller) "internet_on")) ());
+  check bool "and the worker goes back to the saved setting" false !worker;
+  (* The file changes between the worker's answer and the save. *)
+  let closed_file = contents () in
+  let press_while_the_file_becomes text =
+    on_turn := (fun () -> on_turn := ignore; replace text);
+    (submit controller (input (read controller) "internet_on")) ()
+  in
+  check bool "a change that cannot be saved" false (press_while_the_file_becomes without_pool);
+  check bool "is taken back from the worker" false !worker;
+  replace closed_file;
+  check bool "a failed save" false (press_while_the_file_becomes opened_file);
+  check bool "leaves the worker with what the file says" true
+    (!worker && field "internet" (read controller) = `Bool true)
 ;;
 
 let lifecycle () = fixture @@ fun ~sw ~base_path ~file ->
@@ -271,7 +348,7 @@ let lifecycle () = fixture @@ fun ~sw ~base_path ~file ->
   check bool "disabled" true (disable ());
   let choice = checked (Selection.read ~base_path) in
   check bool "keep the endpoint for prior assignments" true
-    (choice.pool = Runtime_config_text.Managed_pool { port = 22565; selected = false });
+    (choice.pool = Runtime_config_text.Managed_pool { port = 22565; selected = false; internet = false });
   check bool "persist opt-out" true (Option.is_some choice.marker);
   let verify = submit controller (input (read controller) "verify") in
   check bool "checked existing endpoint" true (verify ());
@@ -514,4 +591,5 @@ let () =
                    ; test_case "worker records and opt-outs are workspace-local" `Quick separate_workspaces
                    ; test_case "explicit CLI opt-out after a concurrent installation" `Quick opt_out_current
                    ; test_case "explicit update and concurrent lease" `Quick update_shim
+                   ; test_case "the internet of the VMs turns on and off" `Quick internet_switch
                    ; test_case "CLI opt-out during guest check" `Quick concurrent_choice ] ]

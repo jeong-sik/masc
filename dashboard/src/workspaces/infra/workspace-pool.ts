@@ -73,7 +73,7 @@ const worker = Schema.Union(
 )
 const operation = Schema.Struct({
   id: name,
-  action: Schema.Literal('enable', 'disable', 'verify', 'update_shim', 'update_worker'),
+  action: Schema.Literal('enable', 'disable', 'verify', 'update_shim', 'update_worker', 'internet_on', 'internet_off'),
   phase: Schema.Literal('running', 'succeeded', 'failed'),
   started_at: Schema.Finite, finished_at: Schema.NullOr(Schema.Finite),
   progress: Schema.Union(
@@ -86,6 +86,8 @@ const operation = Schema.Struct({
 const snapshot = Schema.Struct({
   selection: Schema.Literal('empty', 'disabled', 'default', 'manual', 'operator'),
   endpoint: Schema.NullOr(name), revision: name, source: Schema.NullOr(name),
+  /** The operator's switch for every VM of the managed pool. A command carries it to the worker. */
+  internet: Schema.Boolean,
   /** What the settings give the Linux worker. Only a declared size changes a worker that exists. */
   worker_memory: Schema.Union(
     Schema.Struct({ mib: positive, linux_mib: positive, declared: Schema.Boolean }),
@@ -141,7 +143,7 @@ const RESOURCE_POLL_MS = 6_000
 export function useWorkspacePool(refreshKey: number, onSettled: () => void) {
   const [view, setView] = useState<PoolView | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
-  const [writing, setWriting] = useState(false)
+  const [writing, setWriting] = useState<PoolAction | null>(null)
   const [rejected, setRejected] = useState<string | null>(null)
   const [uncertain, setUncertain] = useState<string | null>(null)
   const [paused, setPaused] = useState(false)
@@ -218,7 +220,7 @@ export function useWorkspacePool(refreshKey: number, onSettled: () => void) {
       || !canAccessAdmin(authSession.peek())) return
     posting.current = true
     serial.current++
-    setWriting(true)
+    setWriting(action)
     setRejected(null)
     setUncertain(null)
     const epoch = currentSessionEpoch()
@@ -242,7 +244,7 @@ export function useWorkspacePool(refreshKey: number, onSettled: () => void) {
       awaiting.current = revision
       setUncertain('요청 결과를 확인 중입니다. 같은 요청을 다시 보내지 않습니다.')
     }
-    setWriting(false)
+    setWriting(null)
     refresh()
   }
   const checkNow = () => {

@@ -93,4 +93,4 @@ description = "Stored result sha256 from a [masc:blob ...] marker or _blob refer
 name = "endpoint"
 type = "string"
 min_length = 1
-description = "Registered SSH endpoint for this call (remote_ssh Keepers only). Defaults to your sandbox. Files stay on each endpoint. keeper_lane_status lists the names; one of kind firecracker_vm starts an isolated VM of your own, which suits code you do not trust yet and work that needs no internet. Unknown names and argv starting with masc are refused. Call masc tools directly."
+description = "Registered SSH endpoint for this call (remote_ssh Keepers only). Defaults to your sandbox. Files stay on each endpoint. keeper_lane_status lists the names; one of kind firecracker_vm starts an isolated VM of your own, which suits code you do not trust yet. Its internet field says whether that VM reaches the internet. Unknown names and argv starting with masc are refused. Call masc tools directly."

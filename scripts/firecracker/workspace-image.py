@@ -1,4 +1,4 @@
-"""Build the offline Keeper image as the Linux worker, using only Debian program files."""
+"""Build the Keeper image as the Linux worker, using only Debian program files."""
 
 import os
 from pathlib import Path
@@ -13,6 +13,12 @@ import tempfile
 PROGRAMS = """
 awk bash cmp curl diff find flock git grep gzip ip mount python3 rg sed sh tar xargs
 """.split()
+# What https needs once the operator opens the internet: git's transport and
+# the certificate authorities, under the two names that OpenSSL and GnuTLS read.
+GIT_HTTPS = Path("/usr/lib/git-core/git-remote-https")
+CERTIFICATES = Path("/etc/ssl/certs/ca-certificates.crt")
+# Programs published for any Linux, Node among them, bring everything but these.
+RUNTIMES = ("libstdc++6", "libgcc-s1", "libatomic1")
 
 
 def package_files(*names):
@@ -23,7 +29,8 @@ def copy_program(source, target):
     original = source.resolve(strict=True)
     info = original.stat()
     if (not original.is_file() or info.st_uid != 0 or info.st_mode & 0o022
-            or not (original.is_relative_to("/usr/bin") or original.is_relative_to("/usr/lib"))):
+            or not (original.is_relative_to("/usr/bin") or original.is_relative_to("/usr/lib")
+                    or original == CERTIFICATES)):
         raise ValueError("untrusted image input")
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists():
@@ -39,8 +46,13 @@ def populate(tree):
     (tree / "bin").symlink_to("usr/bin")
     binaries = [Path("/usr/bin") / name for name in PROGRAMS]
     binaries += [path for path in package_files("coreutils") if path.parent == Path("/usr/bin")]
+    binaries.append(GIT_HTTPS)
+    binaries += [path for path in package_files(*RUNTIMES) if re.search(r"\.so\.\d+$", path.name)]
     for source in binaries:
         copy_program(source, tree / source.relative_to("/"))
+    copy_program(CERTIFICATES, tree / CERTIFICATES.relative_to("/"))
+    (tree / "usr/lib/ssl").mkdir()
+    (tree / "usr/lib/ssl/cert.pem").symlink_to(CERTIFICATES)
     # Do not import host configuration, homes, credentials, or installed site packages.
     for source in package_files("libpython3.13-minimal", "libpython3.13-stdlib"):
         if (source.is_relative_to("/usr/lib/python3.13") and source.suffix in (".py", ".so")

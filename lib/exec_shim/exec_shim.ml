@@ -576,11 +576,13 @@ let rec write_all fd s off len =
    socket; Guest_local may write and may not open a socket; Effect is an
    allowlist that leaves sockets alone: the request root, /tmp and the granted
    roots writable, the system read roots read-only (RFC
-   effect-mode-stays-inside-the-keeper-root D1·D2). *)
+   effect-mode-stays-inside-the-keeper-root D1·D2). Terminal is that allowlist
+   with the devices. *)
 type box =
   | Observe_box
   | Guest_local_box
   | Effect_box
+  | Terminal_box
 
 type execution_plan =
   | Run_boxed of box
@@ -593,6 +595,8 @@ type execution_plan =
 let plan_for_mode ~supported ~effect_supported = function
   | Exec_ssh_protocol.Effect ->
     if effect_supported then Run_boxed Effect_box else Refuse_effect_unsupported
+  | Exec_ssh_protocol.Terminal ->
+    if effect_supported then Run_boxed Terminal_box else Refuse_effect_unsupported
   | Exec_ssh_protocol.Observe ->
     if supported then Run_boxed Observe_box else Refuse_observe_unsupported
   | Exec_ssh_protocol.Guest_local ->
@@ -749,6 +753,12 @@ let effect_system_devices =
   ; ("/dev/zero", false, 1, 5)
   ; ("/dev/urandom", false, 1, 9)
   ; ("/dev/random", false, 1, 8) ]
+
+(* A PTY is opened through /dev/ptmx, /dev/pts and /dev/tty. The files' own
+   owners and modes still apply. *)
+let device_roots = function
+  | Terminal_box -> [ "/dev" ]
+  | Observe_box | Guest_local_box | Effect_box -> []
 
 (* The directory an Effect payload gets as TMPDIR, under its own root (RFC
    effect-mode-stays-inside-the-keeper-root D4). [None] when it is not there
@@ -1807,7 +1817,8 @@ let run () =
              let observe_notif_active =
                match req.Exec_ssh_protocol.mode with
                | Exec_ssh_protocol.Observe -> user_notif_supported ()
-               | Exec_ssh_protocol.Effect | Exec_ssh_protocol.Guest_local -> false
+               | Exec_ssh_protocol.Effect | Exec_ssh_protocol.Guest_local
+               | Exec_ssh_protocol.Terminal -> false
              in
              (* The two boxes that hand the payload one scratch directory,
                 which is also its HOME and TMPDIR. *)
@@ -1873,7 +1884,7 @@ let run () =
                | Run_boxed Guest_local_box ->
                  let env, before_exec, cleanup = boxed ~deny_fs:false in
                  (env, before_exec, cleanup, [])
-               | Run_boxed Effect_box ->
+               | Run_boxed ((Effect_box | Terminal_box) as kind) ->
                  let refused err =
                    trace_request
                      ~mode:req.Exec_ssh_protocol.mode
@@ -1893,7 +1904,7 @@ let run () =
                  let box =
                    match
                      build_effect_box ~request_root ~read_roots:config.read_roots
-                       ~write_roots:config.write_roots
+                       ~write_roots:(config.write_roots @ device_roots kind)
                    with
                    | Ok box -> box
                    | Error err -> refused err
@@ -1934,7 +1945,7 @@ let run () =
                   reads its program and what it traces. *)
                let effect_plan =
                  match plan with
-                 | Run_boxed Effect_box -> true
+                 | Run_boxed (Effect_box | Terminal_box) -> true
                  | Run_boxed (Observe_box | Guest_local_box)
                  | Refuse_observe_unsupported
                  | Refuse_effect_unsupported ->

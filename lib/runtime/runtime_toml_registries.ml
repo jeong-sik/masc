@@ -17,6 +17,7 @@ let exec_ssh_endpoint_keys =
   ; "private_home"
   ; "workspace_pool"
   ; "default_for_new_keepers"
+  ; "internet"
   ; "tenant_id"
   ; "tenant_remote_home"
   ; "allowed_paths"
@@ -315,18 +316,22 @@ let parse_exec_ssh_endpoint ~(name : string) (tbl : Otoml.t)
        let* selected =
          typed_find "a boolean" path tbl "default_for_new_keepers" Otoml.get_boolean
        in
+       let* internet = typed_find "a boolean" path tbl "internet" Otoml.get_boolean in
        let* channel =
-         match pool, selected with
-         | None, None -> Ok Exec_ssh_endpoint.Shell
-         | None, Some _ -> Error (error path "default_for_new_keepers requires workspace_pool")
-         | Some "firecracker", selected ->
+         match pool, selected, internet with
+         | None, None, None -> Ok Exec_ssh_endpoint.Shell
+         | None, Some _, _ -> Error (error path "default_for_new_keepers requires workspace_pool")
+         | None, None, Some _ -> Error (error path "internet requires workspace_pool")
+         | Some "firecracker", selected, internet ->
            if Option.is_some tenant || private_home || allowed_paths <> [] || env_allowlist <> []
               || not (String.equal remote_root "/masc-work")
            then Error (error path
              "a Firecracker workspace pool requires /masc-work, no tenant, private_home, extra paths or environment")
            else Ok (Exec_ssh_endpoint.Firecracker_pool
-             { default_for_new_keepers = Option.value selected ~default:false })
-         | Some _, _ -> Error (error path "workspace_pool must be firecracker")
+             { default_for_new_keepers = Option.value selected ~default:false
+             ; internet = Option.value internet ~default:false
+             })
+         | Some _, _, _ -> Error (error path "workspace_pool must be firecracker")
        in
        Ok
          { Exec_ssh_endpoint.name

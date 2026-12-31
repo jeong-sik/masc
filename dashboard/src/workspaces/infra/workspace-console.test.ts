@@ -9,7 +9,7 @@ import type { PoolView } from './workspace-pool'
 
 const preflight: PoolView = {
   selection: 'empty', endpoint: null, revision: 'initial', source: 'abc/clean',
-  worker_memory: { mib: 3072, linux_mib: 1024, declared: false },
+  worker_memory: { mib: 3072, linux_mib: 1024, declared: false }, internet: false,
   operation: null, worker: { state: 'empty', local_shim: true },
   refreshing: false, observed_at: 1788504000,
 }
@@ -52,7 +52,8 @@ describe('Firecracker setup in the workspace', () => {
         const intent = JSON.parse(String(init.body))
         writes.push(intent)
         const operation = { ...accepted, action: intent.action, id: intent.revision }
-        view = { ...view, revision: 'pending', operation, worker: null }
+        view = { ...view, revision: 'pending', operation,
+          worker: String(intent.action).startsWith('internet_') ? view.worker : null }
         return envelope(operation)
       }
       return envelope(view)
@@ -220,6 +221,26 @@ describe('Firecracker setup in the workspace', () => {
     await screen.findByRole('alert')
     expect(screen.queryByRole('button', { name: confirm })).toBeNull()
     expect(writes).toHaveLength(1)
+  })
+
+  it('turns the internet of the VMs on and back off with one press each', async () => {
+    view = installed
+    const ui = render(surface(0))
+    const internet = () => screen.findByRole('switch', { name: 'VM 인터넷' })
+    expect((await internet()).getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(await internet())
+    fireEvent.click(await internet())
+    await waitFor(() => expect(writes).toEqual([{ action: 'internet_on', revision: 'installed' }]))
+    // What was measured stays in view while the setting is saved.
+    expect(screen.getByRole('button', { name: '실행 점검' })).toBeTruthy()
+    view = { ...installed, internet: true, revision: 'opened',
+      operation: { ...accepted, action: 'internet_on', id: 'installed', phase: 'succeeded', finished_at: 1788504012,
+        progress: { step: 'saving' } } }
+    ui.rerender(surface(1))
+    await waitFor(async () => expect((await internet()).getAttribute('aria-busy')).toBe('false'))
+    expect((await internet()).getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(await internet())
+    await waitFor(() => expect(writes[1]).toEqual({ action: 'internet_off', revision: 'opened' }))
   })
 
   it('never treats a verified rollback as a successful upgrade or repeats the previous request', async () => {

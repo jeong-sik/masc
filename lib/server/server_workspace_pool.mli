@@ -2,7 +2,7 @@
     disconnects. No mutations take place when observing a workspace. *)
 
 type t
-type action = Enable | Disable | Verify | Update_shim | Update_worker
+type action = Enable | Disable | Verify | Update_shim | Update_worker | Internet of bool
 type rejection = Invalid | Busy | Changed | Protected | Unavailable
 
 val create :

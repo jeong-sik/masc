@@ -188,7 +188,7 @@ export function routeResponse(url, init, instance) {
         schema_version: 1, instance_id: instance, generated_at_unix: now / 1000,
         data: {
           selection: 'empty', endpoint: null, revision: 'initial', source: 'example/clean',
-          worker_memory: { mib: 3072, linux_mib: 1024, declared: false },
+          worker_memory: { mib: 3072, linux_mib: 1024, declared: false }, internet: false,
           operation: null, worker: { state: 'empty', local_shim: true },
           refreshing: false, observed_at: now / 1000,
         },

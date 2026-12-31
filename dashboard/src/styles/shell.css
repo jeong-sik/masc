@@ -73,6 +73,12 @@
   flex: none;
 }
 
+/* The grey of the page is not made for a filled button: there a key is as readable as the button's own words. */
+.btn-primary .ap-kbd {
+  border-color: color-mix(in oklab, currentColor 45%, transparent);
+  color: inherit;
+}
+
 /* ── Slim Top Bar (50px) ── */
 .ap-topbar {
   flex: none;

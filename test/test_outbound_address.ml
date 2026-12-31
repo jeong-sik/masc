@@ -113,6 +113,30 @@ let test_own_addresses_are_refused () =
     (refusal (Error "fixture") "8.8.4.4")
 ;;
 
+(* An address whose network is unknown is not passed over: it would leave the
+   computers beside it admitted. *)
+let test_an_unreadable_netmask_names_its_interface () =
+  let read netmask =
+    Own_addresses.of_octets ~interface:"en7"
+      ~address:(Ipaddr.V6.to_octets (Ipaddr.V6.of_string_exn "2606:4700:4700::1111"))
+      ~netmask
+  in
+  let ones n = String.make n '\255' and zeros n = String.make n '\000' in
+  (match read (ones 8 ^ zeros 8) with
+   | Ok (Own_addresses.V6 { network; _ }) ->
+     check int "a /64" 64 (Ipaddr.V6.Prefix.bits network)
+   | Ok (Own_addresses.V4 _) -> fail "an IPv6 address was read as IPv4"
+   | Error detail -> fail detail);
+  List.iter
+    (fun (name, netmask) ->
+      match read netmask with
+      | Ok _ -> fail (name ^ " was read")
+      | Error detail ->
+        check bool (name ^ " names the interface") true
+          (String.starts_with ~prefix:"en7: " detail))
+    [ "no netmask", ""; "a netmask with a gap", ones 4 ^ zeros 4 ^ ones 8 ]
+;;
+
 let test_own_addresses_are_read () =
   match Own_addresses.read () with
   | Error detail -> fail detail
@@ -246,6 +270,8 @@ let () =
         ; test_case "IPv6 documentation prefix boundary" `Quick
             test_ipv6_documentation_prefix_boundary
         ; test_case "own addresses are refused" `Quick test_own_addresses_are_refused
+        ; test_case "an unreadable netmask names its interface" `Quick
+            test_an_unreadable_netmask_names_its_interface
         ; test_case "own addresses are read" `Quick test_own_addresses_are_read
         ; test_case "pinned request keeps curl on admitted addresses" `Quick
             test_pinned_request_keeps_curl_on_admitted_addresses

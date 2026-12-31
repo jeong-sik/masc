@@ -5,4 +5,10 @@ type t =
 
 val read : unit -> (t list, string) result
 (** The IPv4 and IPv6 addresses on this computer's network interfaces now. They
-    change while the server runs (DHCP, a VPN), so nothing keeps the answer. *)
+    change while the server runs (DHCP, a VPN), so nothing keeps the answer. One
+    address that cannot be read makes the whole answer an error. *)
+
+val of_octets :
+  interface:string -> address:string -> netmask:string -> (t, string) result
+(** One address from the octets the system gives. The netmask of an IPv4 address
+    is not read. The error starts with the interface's name. *)

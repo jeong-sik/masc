@@ -2,13 +2,14 @@ type t =
   | V4 of Ipaddr.V4.t
   | V6 of { address : Ipaddr.V6.t; network : Ipaddr.V6.Prefix.t }
 
-external octets : unit -> (string * string) list = "masc_own_address_octets"
+external octets : unit -> (string * string * string) list = "masc_own_address_octets"
 
 let ( let* ) = Result.bind
 
-let message read = Result.map_error (fun (`Msg detail) -> detail) read
-
-let of_octets (address, netmask) =
+let of_octets ~interface ~address ~netmask =
+  let message read =
+    Result.map_error (fun (`Msg detail) -> interface ^ ": " ^ detail) read
+  in
   if String.length address = 4 then
     Result.map (fun v4 -> V4 v4) (message (Ipaddr.V4.of_octets address))
   else
@@ -22,8 +23,8 @@ let read () =
   | exception Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
   | found ->
       List.fold_right
-        (fun octets own ->
+        (fun (interface, address, netmask) own ->
           let* own = own in
-          let* one = of_octets octets in
+          let* one = of_octets ~interface ~address ~netmask in
           Ok (one :: own))
         found (Ok [])

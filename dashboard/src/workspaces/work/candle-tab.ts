@@ -295,12 +295,14 @@ export function CandleTab(props: WorkspaceViewProps) {
         if (mountedRef.current) setReleaseBusy(null)
       }
     }
-    if (!mountedRef.current || sessionEpoch.peek() !== target.epoch) return
-    const stillInspectingGoal = inspectGoalIdRef.current.trim() === goalId
+    if (sessionEpoch.peek() !== target.epoch) return
+    const stillInspectingGoal = mountedRef.current && inspectGoalIdRef.current.trim() === goalId
     if (!res.ok || !isRecord(res.value) || res.value.outcome !== 'released' || res.value.goal_id !== goalId) {
       const detail = res.ok ? '서버가 보류 해제를 확인하지 않았습니다.' : res.error.message
+      const message = `보류 해제 실패 (${goalId}): ${detail}`
+      pushShellToast(message, 'error')
       if (stillInspectingGoal) {
-        setReleaseFeedback({ kind: 'err', message: `보류 해제 실패 (${goalId}): ${detail}` })
+        setReleaseFeedback({ kind: 'err', message })
         await inspectGoalCandle(goalId)
       }
       return
@@ -308,10 +310,12 @@ export function CandleTab(props: WorkspaceViewProps) {
     if (stillInspectingGoal) setReleaseFeedback(null)
     pushShellToast(`Goal ${goalId} Candle 지급 보류 해제됨`, 'success')
     resourceCache.invalidateTopic('candle')
-    if (stillInspectingGoal) {
-      await Promise.all([loadLedger('manual'), inspectGoalCandle(goalId)])
-    } else {
-      await loadLedger('manual')
+    if (mountedRef.current) {
+      if (stillInspectingGoal) {
+        await Promise.all([loadLedger('manual'), inspectGoalCandle(goalId)])
+      } else {
+        await loadLedger('manual')
+      }
     }
   }
 

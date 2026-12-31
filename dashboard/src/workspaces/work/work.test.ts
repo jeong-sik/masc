@@ -6893,7 +6893,7 @@ describe('workspaces/work', () => {
     expect(transitionCalls).toBe(1)
   })
 
-  it('GoalsTab handleVerificationVerdict blocks same-tick double-submit, drops stale Goal A error after switch to Goal B, and clears reason on success', async () => {
+  it('GoalsTab handleVerificationVerdict blocks same-tick double-submit, reports Goal A failure via toast without clobbering Goal B, clears reason on success, and keeps epoch-scoped toast/invalidation on unmount', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     const goals = [
       gqlGoal({
@@ -6957,7 +6957,7 @@ describe('workspaces/work', () => {
     expect(verdictPayloads).toHaveLength(1)
     expect(verdictPayloads[0]).toMatchObject({ task_id: 'task-a', verification_id: 'vr-a', verdict: 'approve' })
 
-    // 2. Switch Goal A -> Goal B while verdict A is pending, then fail A -> Goal B shows no error banner
+    // 2. Switch Goal A -> Goal B while verdict A is pending, then fail A -> Goal B shows no inline banner, while Goal A failure toast surfaces
     const goalBRow = [...container.querySelectorAll<HTMLButtonElement>('.md-master .wk-row-btn')]
       .find((b) => b.textContent?.includes('Goal Beta'))!
     fireEvent.click(goalBRow)
@@ -6971,6 +6971,7 @@ describe('workspaces/work', () => {
     })
     await flushUi()
     expect(container.querySelector('.md-detail .wk-notice--err')).toBeNull()
+    expect(shellToasts.value.some((t) => t.tone === 'error' && t.message.includes('Goal Alpha'))).toBe(true)
 
     // 3. Succeeding verdict on Goal B clears its verdict reason input
     const reasonInputB = container.querySelector<HTMLInputElement>('input[aria-label="검증 vr-b 반려 사유"]')!
@@ -6987,5 +6988,19 @@ describe('workspaces/work', () => {
       const updatedInput = container.querySelector<HTMLInputElement>('input[aria-label="검증 vr-b 반려 사유"]')!
       expect(updatedInput.value).toBe('')
     })
+
+    // 4. Unmounting GoalsTab within the same epoch while verdict is pending still pushes completion toast & invalidates verification cache
+    await vi.waitFor(() => expect(resourceCache.peek('work:goals:verification')).toMatchObject({ kind: 'value', stale: false }))
+    resetShellStateForTests()
+    fireEvent.click(approveButton()!)
+    await vi.waitFor(() => expect(verdictResolvers).toHaveLength(3))
+    render(null, { container })
+    await act(async () => {
+      verdictResolvers[2]!(jsonResponse({ ok: true, task_id: 'task-b', verification_id: 'vr-b', verdict: 'approve', noop: false }))
+      await Promise.resolve()
+    })
+    await flushUi()
+    expect(shellToasts.value.some((t) => t.tone === 'success' && t.message.includes('vr-b'))).toBe(true)
+    expect(resourceCache.peek('work:goals:verification')).toMatchObject({ kind: 'value', stale: true })
   })
 })

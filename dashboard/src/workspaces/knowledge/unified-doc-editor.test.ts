@@ -3363,7 +3363,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     })
   })
 
-  it('tracks export receipt downloads per attachment ID, guards same-tick double-click, and aborts in-flight downloads on unmount', async () => {
+  it('tracks export receipt downloads per attachment ID, guards same-tick double-click, and lets in-flight downloads finish cleanly after unmount', async () => {
     const gen = generateUuidV7()
     const b1 = generateUuidV7()
     const attA = `att_${'a'.repeat(64)}`
@@ -3417,6 +3417,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     URL.createObjectURL = createObjectURL
     URL.revokeObjectURL = revokeObjectURL
     const anchorClickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
 
     vi.stubGlobal(
       'fetch',
@@ -3474,9 +3475,10 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
       expect(btnB.disabled).toBe(true)
       expect(createObjectURL).toHaveBeenCalledTimes(1)
 
-      // 3. Unmount while receipt B is pending -> B's signal is aborted and late response does not trigger download
+      // 3. Unmount while receipt B is pending -> download is NOT aborted and finishes saving cleanly without post-unmount errors
+      errorSpy.mockClear()
       view.unmount()
-      expect(signals.get(attB)?.aborted).toBe(true)
+      expect(signals.get(attB)?.aborted ?? false).toBe(false)
 
       await act(async () => {
         resolvers.get(attB)!(new Response(new Uint8Array([0x25, 0x50]), {
@@ -3485,11 +3487,13 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
         }))
         await Promise.resolve()
       })
-      expect(createObjectURL).toHaveBeenCalledTimes(1)
+      await waitFor(() => expect(createObjectURL).toHaveBeenCalledTimes(2))
+      expect(errorSpy).not.toHaveBeenCalled()
     } finally {
       URL.createObjectURL = origCreateObjectURL
       URL.revokeObjectURL = origRevokeObjectURL
       anchorClickSpy.mockRestore()
+      errorSpy.mockRestore()
     }
   })
 })

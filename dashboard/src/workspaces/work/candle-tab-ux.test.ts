@@ -27,6 +27,7 @@ import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
 import { keeperPath } from '../../routes/paths'
+import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import {
@@ -126,6 +127,7 @@ describe('CandleTab UX & keyboard navigation', () => {
     resourceCache.clearAll()
     resetRelayEnvironmentForTest()
     resetPortraitCacheForTests()
+    resetShellStateForTests()
     resetAuthStateForTests()
     authSession.value = makeSignedInSession({ role: 'admin' })
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:candle-ux-portrait')
@@ -483,7 +485,7 @@ describe('CandleTab UX & keyboard navigation', () => {
     expect(onNavigate).toHaveBeenLastCalledWith(keeperPath(keeperOrder2[0]!, 'portrait-candle'))
   })
 
-  it('guards same-tick double Hold Release and keeps goal-b observation intact when goal-a settles after route switch', async () => {
+  it('guards same-tick double Hold Release, keeps goal-b observation intact while toasting goal-a failure, and preserves epoch-scoped invalidation/toast on unmount', async () => {
     const goalInspectCalls: string[] = []
     const releaseResolvers: Array<(res: Response) => void> = []
     const releasePayloads: Record<string, unknown>[] = []
@@ -550,7 +552,7 @@ describe('CandleTab UX & keyboard navigation', () => {
     expect(goalInspectCalls).toEqual(['goal-a', 'goal-b'])
     expect(container.querySelector('[data-testid="candle-observation-payload"]')).not.toBeNull()
 
-    // 3. Settle goal-a with failure -> goal-b observation stays intact, no error banner, no re-inspect of goal-a
+    // 3. Settle goal-a with failure -> goal-b observation stays intact, no inline error banner on goal-b, AND goal-a failure toast surfaces
     await act(async () => {
       releaseResolvers[0]!(jsonResponse({ error: 'hold already expired on goal-a' }, 409))
       await Promise.resolve()
@@ -561,6 +563,7 @@ describe('CandleTab UX & keyboard navigation', () => {
     expect(container.querySelector('[data-testid="candle-observation-payload"]')).not.toBeNull()
     expect(container.querySelector('.wk-notice--err')).toBeNull()
     expect(container.textContent).toContain('goal-b')
+    expect(shellToasts.value.some((t) => t.tone === 'error' && t.message.includes('goal-a'))).toBe(true)
 
     // 4. Start release on goal-b, switch to goal-c, settle goal-b with success -> goal-c stays intact, no re-inspect of goal-b
     const btnB = holdReleaseBtn()!
@@ -584,5 +587,24 @@ describe('CandleTab UX & keyboard navigation', () => {
     expect(goalInspectCalls).toEqual(['goal-a', 'goal-b', 'goal-c'])
     expect(container.querySelector('[data-testid="candle-observation-payload"]')).not.toBeNull()
     expect(container.textContent).toContain('goal-c')
+    expect(shellToasts.value.some((t) => t.tone === 'success' && t.message.includes('goal-b'))).toBe(true)
+
+    // 5. Unmount CandleTab within the same epoch while goal-c release is pending -> still toasts & invalidates candle ledger cache
+    expect(resourceCache.peek('work:candle:ledger')).toMatchObject({ kind: 'value', stale: false })
+    resetShellStateForTests()
+    fireEvent.click(holdReleaseBtn()!)
+    await flushUi()
+    expect(releasePayloads).toHaveLength(3)
+
+    render(null, { container })
+    await act(async () => {
+      releaseResolvers[2]!(jsonResponse({ outcome: 'released', goal_id: 'goal-c' }))
+      await Promise.resolve()
+    })
+    await flushUi(8)
+
+    expect(goalInspectCalls).toEqual(['goal-a', 'goal-b', 'goal-c'])
+    expect(shellToasts.value.some((t) => t.tone === 'success' && t.message.includes('goal-c'))).toBe(true)
+    expect(resourceCache.peek('work:candle:ledger')).toMatchObject({ kind: 'value', stale: true })
   })
 })

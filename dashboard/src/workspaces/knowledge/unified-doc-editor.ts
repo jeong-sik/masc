@@ -545,7 +545,7 @@ export function ArtifactDraftEditor({
   const [exportingFormat, setExportingFormat] = useState<DraftExportFormat | null>(null)
   const [exportNotice, setExportNotice] = useState<ExportNoticeState>(null)
   const [downloadingExportIds, setDownloadingExportIds] = useState<ReadonlySet<string>>(() => new Set())
-  const downloadExportControllersRef = useRef<Map<string, AbortController>>(new Map())
+  const downloadingExportTokensRef = useRef<Map<string, symbol>>(new Map())
   const [copiedSetupCmd, setCopiedSetupCmd] = useState(false)
   const exportInFlight = useRef(false)
 
@@ -604,10 +604,7 @@ export function ArtifactDraftEditor({
     mountedRef.current = true
     return () => {
       mountedRef.current = false
-      for (const controller of downloadExportControllersRef.current.values()) {
-        controller.abort()
-      }
-      downloadExportControllersRef.current.clear()
+      downloadingExportTokensRef.current.clear()
     }
   }, [])
 
@@ -1444,7 +1441,7 @@ export function ArtifactDraftEditor({
   }, [artifactId, applyDraftView, loadOrOpen])
 
   const handleDownloadExportReceipt = useCallback(async (receipt: DraftExportReceipt) => {
-    if (downloadExportControllersRef.current.has(receipt.attachment)) return
+    if (downloadingExportTokensRef.current.has(receipt.attachment)) return
     // Deduplicated content can still carry another upload's original filename.
     const targetRef = {
       id: receipt.attachment,
@@ -1452,21 +1449,22 @@ export function ArtifactDraftEditor({
       mime_type: DOCUMENT_FORMAT_WIRE_MIME[receipt.format],
       filename: `${sanitizeExportBaseName(artifactTitle, artifactId)}-r${receipt.draft_revision}${DOCUMENT_FORMAT_EXTENSIONS[receipt.format]}`,
     }
-    const controller = new AbortController()
-    downloadExportControllersRef.current.set(receipt.attachment, controller)
+    const startEpoch = currentSessionEpoch()
+    const token = Symbol(receipt.attachment)
+    downloadingExportTokensRef.current.set(receipt.attachment, token)
     setDownloadingExportIds((prev) => new Set(prev).add(receipt.attachment))
     try {
-      const res = await downloadAttachment(targetRef, { signal: controller.signal })
-      if (!mountedRef.current || controller.signal.aborted) return
+      const res = await downloadAttachment(targetRef)
+      if (!isEpochCurrent(startEpoch)) return
       if (!res.ok && res.error.kind !== 'aborted' && res.error.kind !== 'epoch_stale') {
         pushShellToast(res.error.message, 'error')
       }
     } catch (e) {
-      if (!mountedRef.current || controller.signal.aborted || isAbortError(e)) return
+      if (!isEpochCurrent(startEpoch) || isAbortError(e)) return
       pushShellToast(e instanceof Error ? e.message : '내보낸 파일을 내려받지 못했습니다.', 'error')
     } finally {
-      if (downloadExportControllersRef.current.get(receipt.attachment) === controller) {
-        downloadExportControllersRef.current.delete(receipt.attachment)
+      if (downloadingExportTokensRef.current.get(receipt.attachment) === token) {
+        downloadingExportTokensRef.current.delete(receipt.attachment)
         if (mountedRef.current) {
           setDownloadingExportIds((prev) => {
             if (!prev.has(receipt.attachment)) return prev

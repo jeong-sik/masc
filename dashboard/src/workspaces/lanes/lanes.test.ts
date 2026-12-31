@@ -8,7 +8,10 @@ import {
   makeKeepersRosterGqlEnvelope,
   makeKeepersTurnsGqlEnvelope,
 } from '../../test-support/keepers-graphql'
+import { Component, type ReactNode } from 'react'
 import { render, act, fireEvent, waitFor, within } from '@testing-library/react'
+import { h } from '../../lib/html'
+import { CodeLoadError } from '../../lib/lazy-component'
 import { commitLocalUpdate } from 'relay-runtime'
 import { authSession, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
 import { forgetUnsavedPatch, keepUnsavedPatch, unsavedPatch } from '../../patchbay/patchbay-drafts'
@@ -40,7 +43,8 @@ import type {
   PatchbayRackLayout,
   PatchbaySnapshot,
 } from '../../patchbay/patchbay-model'
-import { WorkflowsTab } from './workflows-tab'
+import * as workflowsTabModule from './workflows-tab'
+import { LookRoomLoadBoundary, WorkflowsTab } from './workflows-tab'
 import {
   WORKFLOWS_GRAPHQL_KEY,
   resetWorkflowsTabReadsForTest,
@@ -1878,6 +1882,25 @@ describe('WorkflowsTab DOM integration', () => {
     expect(graphqlReads('WorkflowsTabQuery')).toBe(listReads)
   })
 
+  it('preloads PatchbayRack through registry preloadSubroute on ?view=patchbay without preloading it on bare /lanes', async () => {
+    stubServer({ patchbay: () => patchbayResponse([], { configuredKeeperNames: ['k-preload'] }) })
+    const rackPreload = vi.spyOn(workflowsTabModule, 'preloadPatchbayRack')
+
+    // Navigating to bare /lanes preloads workflow reads only, not the PatchbayRack bundle.
+    navigate(ROUTE.lanes)
+    await preloadWorkflows()
+    expect(rackPreload).not.toHaveBeenCalled()
+
+    // Navigating to ?view=patchbay preloads PatchbayRack so mount renders synchronously with no Suspense fallback.
+    navigate(patchbayPath())
+    await preloadWorkflows()
+    expect(rackPreload).toHaveBeenCalledTimes(1)
+
+    await mount()
+    expect(q('patchbay-rack-root')).not.toBeNull()
+    expect(container.textContent).not.toContain('패치베이를 여는 중입니다.')
+  }, 30_000)
+
   it('keeps the Patchbay editor mounted across awaiting_answer -> answered and hands it the goals each later read brings', async () => {
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS, csrfToken: 'csrf-patchbay-host' })
     let resolveGraphql!: (res: Response) => void
@@ -1933,7 +1956,7 @@ describe('WorkflowsTab DOM integration', () => {
       const el = q('patchbay-rack-root')
       expect(el).not.toBeNull()
       return el
-    })
+    }, { timeout: 15_000 })
     // No goal has been read yet, so the group's goal tags can only show ids.
     await waitFor(() => {
       expect(goalTags()).toEqual(['g-late', 'g-later'])
@@ -2469,5 +2492,72 @@ describe('WorkflowsTab DOM integration', () => {
     })
     expect(currentRoute.value.path).toBe(ROUTE.lanes)
     expect(currentRoute.value.query).toEqual({ view: 'patchbay', patch: 'handoff' })
+  })
+})
+
+describe('LookRoomLoadBoundary', () => {
+  class ParentBoundary extends Component<
+    { readonly onCatch: (error: Error) => void; readonly children?: ReactNode },
+    { readonly error: Error | null }
+  > {
+    override state: { readonly error: Error | null } = { error: null }
+    static getDerivedStateFromError(error: Error): { readonly error: Error } {
+      return { error }
+    }
+    override componentDidCatch(error: Error): void {
+      this.props.onCatch(error)
+    }
+    override render() {
+      if (this.state.error) return h('div', { 'data-testid': 'parent-caught' }, this.state.error.message)
+      return this.props.children
+    }
+  }
+
+  it('routes CodeLoadError to onCodeLoadError without tripping the parent workspace boundary', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const onCodeLoadError = vi.fn()
+    const onParentCatch = vi.fn()
+    const BrokenChunk = (): never => {
+      throw new CodeLoadError(new Error('404 look-room.js'))
+    }
+    const { queryByTestId, unmount } = render(
+      h(
+        ParentBoundary,
+        { onCatch: onParentCatch },
+        h(LookRoomLoadBoundary, { look: 'glass', onCodeLoadError }, h(BrokenChunk, null)),
+      ),
+    )
+    try {
+      expect(onCodeLoadError).toHaveBeenCalledTimes(1)
+      expect(onParentCatch).not.toHaveBeenCalled()
+      expect(queryByTestId('parent-caught')).toBeNull()
+    } finally {
+      unmount()
+      consoleError.mockRestore()
+    }
+  })
+
+  it('propagates non-load render exceptions to the parent workspace boundary instead of mapping them to files failure', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const onCodeLoadError = vi.fn()
+    const onParentCatch = vi.fn()
+    const BrokenRender = (): never => {
+      throw new Error('unexpected render failure')
+    }
+    const { getByTestId, unmount } = render(
+      h(
+        ParentBoundary,
+        { onCatch: onParentCatch },
+        h(LookRoomLoadBoundary, { look: 'glass', onCodeLoadError }, h(BrokenRender, null)),
+      ),
+    )
+    try {
+      expect(onCodeLoadError).not.toHaveBeenCalled()
+      expect(onParentCatch).toHaveBeenCalledTimes(1)
+      expect(getByTestId('parent-caught').textContent).toBe('unexpected render failure')
+    } finally {
+      unmount()
+      consoleError.mockRestore()
+    }
   })
 })

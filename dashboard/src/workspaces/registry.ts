@@ -4,6 +4,7 @@ import { authSession, canAccessMemberWorkspace, currentSessionEpoch, isEpochCurr
 import { timeWindow } from '../core/time-window'
 import { createPreloadableLazy, type PreloadableLazy } from '../lib/lazy-component'
 import { memorySurface } from './knowledge/world-memory-location'
+import { LANES_VIEW_QUERY, patchbayPracticeOf } from '../routes/paths'
 import { KEEPER_TIMELINE, currentRoute, type ResolvedRoute } from '../routes/router'
 import { preloadRegisteredSubroute } from './subroute-preloaders'
 import { AddonRoute, addonView } from './runtime/addon-route'
@@ -47,9 +48,30 @@ export const WORKSPACE_LOADERS: Readonly<Record<WorkspaceId, WorkspaceLoaderEntr
   lanes: {
     id: 'lanes',
     title: '1 Lanes',
-    preloadSubroute: async () => {
-      const mod = await import('./lanes/workflows-tab-reads')
-      mod.preloadWorkflowsTabReads()
+    preloadSubroute: async (_subroute: string, cause: SubroutePreloadCause) => {
+      const route = currentRoute.peek()
+      const inPatchbay =
+        cause === 'navigation'
+        && route.workspace === 'lanes'
+        && route.query[LANES_VIEW_QUERY] === 'patchbay'
+      const practice = inPatchbay ? patchbayPracticeOf(route.query) : null
+      const tasks: Promise<unknown>[] = [
+        import('./lanes/workflows-tab-reads').then((mod) => {
+          mod.preloadWorkflowsTabReads()
+        }),
+      ]
+      if (inPatchbay && practice === 'manual') {
+        tasks.push(
+          import('./lanes/patchbay-manual'),
+          import('./lanes/workflows-tab').then((mod) => mod.preloadPatchbayManualPage()),
+        )
+      } else if (inPatchbay && practice !== 'invalid') {
+        tasks.push(
+          import('./lanes/patchbay-rack'),
+          import('./lanes/workflows-tab').then((mod) => mod.preloadPatchbayRack()),
+        )
+      }
+      await Promise.all(tasks)
     },
     load: async () => {
       const mod = await import('./lanes/workflows-tab')

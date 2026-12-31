@@ -110,11 +110,17 @@ export async function waitForColours(target) {
     const deadline = performance.now() + 10_000
     do {
       await new Promise(resolve => requestAnimationFrame(resolve))
+      const loading = document.documentElement.dataset.dashboardLookLoading === 'true'
       const transitioning = nodes.some(node => node.getAnimations().some(effect =>
         effect instanceof CSSTransition && (effect.pending || effect.playState === 'running')))
-      if (!transitioning) return
+      if (!loading && !transitioning) return
     } while (performance.now() < deadline)
-    throw new Error('CSS transitions did not settle on ' + nodes.map(node => node.tagName + '.' + node.className))
+    throw new Error(
+      (document.documentElement.dataset.dashboardLookLoading === 'true'
+        ? 'Look stylesheet did not finish loading on '
+        : 'CSS transitions did not settle on ')
+      + nodes.map(node => node.tagName + '.' + node.className),
+    )
   })
 }
 

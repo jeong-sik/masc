@@ -17,10 +17,18 @@ const isOfBuild = ({ rel, href }: HTMLLinkElement): boolean =>
  * of a page and passes it by after that, so a component that is loaded again would come without its looks.
  */
 const loadsUnderWay = new Set<Set<HTMLLinkElement>>()
-document.addEventListener('error', ({ target }) => {
-  if (!(target instanceof HTMLLinkElement) || !isOfBuild(target)) return
-  for (const missing of loadsUnderWay) missing.add(target)
-}, true)
+const loadedBuildLinks = new WeakSet<HTMLLinkElement>()
+if (typeof document !== 'undefined') {
+  document.addEventListener('load', ({ target }) => {
+    if (!(target instanceof HTMLLinkElement) || !isOfBuild(target)) return
+    loadedBuildLinks.add(target)
+  }, true)
+  document.addEventListener('error', ({ target }) => {
+    if (!(target instanceof HTMLLinkElement) || !isOfBuild(target)) return
+    loadedBuildLinks.delete(target)
+    for (const missing of loadsUnderWay) missing.add(target)
+  }, true)
+}
 
 /** Asks for a stylesheet again: a link that is put on the page once more is loaded once more. */
 const askAgain = (link: HTMLLinkElement): Promise<void> => new Promise((settled) => {
@@ -30,6 +38,39 @@ const askAgain = (link: HTMLLinkElement): Promise<void> => new Promise((settled)
   link.replaceWith(place)
   place.replaceWith(link)
 })
+
+export interface StylesheetRetryTracker {
+  readonly run: <T>(load: () => Promise<T>) => Promise<T>
+  readonly clear: () => void
+}
+
+/**
+ * Tracks build stylesheets that failed to load during a dynamic import and re-requests
+ * them before retrying, working around Vite's preload `seen[dep] = true` cache.
+ */
+export function createStylesheetRetryTracker(): StylesheetRetryTracker {
+  const missing = new Set<HTMLLinkElement>()
+  return {
+    async run<T>(load: () => Promise<T>): Promise<T> {
+      const asked = [...missing].filter((link) => link.isConnected && !loadedBuildLinks.has(link))
+      missing.clear()
+      loadsUnderWay.add(missing)
+      try {
+        if (asked.length > 0) await Promise.all(asked.map(askAgain))
+        const still = asked.find((link) => missing.has(link))
+        if (still) throw new Error(`${still.href} did not load`)
+        const result = await load()
+        missing.clear()
+        return result
+      } finally {
+        loadsUnderWay.delete(missing)
+      }
+    },
+    clear() {
+      missing.clear()
+    },
+  }
+}
 
 export interface PreloadableLazy<P extends object> {
   readonly Component: ComponentType<P>
@@ -78,21 +119,9 @@ export function createPreloadableLazy<P extends object>(
   let wantRenderError = false
   let renderFailure: { readonly error: unknown; readonly stopWaiting: () => void } | null = null
   /** The stylesheets that did not arrive when this component was last loaded. */
-  const missing = new Set<HTMLLinkElement>()
+  const stylesheets = createStylesheetRetryTracker()
 
-  const load = async (): Promise<ComponentType<P>> => {
-    const asked = [...missing]
-    missing.clear()
-    loadsUnderWay.add(missing)
-    try {
-      if (asked.length > 0) await Promise.all(asked.map(askAgain))
-      const still = asked.find((link) => missing.has(link))
-      if (still) throw new Error(`${still.href} did not load`)
-      return await loader()
-    } finally {
-      loadsUnderWay.delete(missing)
-    }
-  }
+  const load = (): Promise<ComponentType<P>> => stylesheets.run(loader)
 
   const forgetRenderFailure = () => {
     renderFailure?.stopWaiting()

@@ -13,6 +13,12 @@ import { patchbayPath, type PatchbayPractice } from '../../routes/paths'
 import { ShellIcon } from '../../shell/icons'
 import type { Topic } from './handbook/chapters'
 import { useDialogWhileMounted } from './patchbay-dialog'
+import './patchbay-theme.css'
+import './patchbay-header.css'
+import './patchbay-menus.css'
+import './patchbay-preset-sheet.css'
+import './patchbay-shelves.css'
+import './patchbay-looks.css'
 
 const book = createPreloadableLazy(async () => (await import('./handbook/reader')).Handbook)
 

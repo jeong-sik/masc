@@ -3,6 +3,7 @@ import { COLOR_THEMES, PICTURE_THEMES, THEME_LABEL, THEMES, isPictureTheme, type
 import { resolveCopy } from '../lib/copy'
 import { html } from '../lib/html'
 import { paletteKey, paletteLabel, paletteVariables } from '../lib/local-palettes'
+import { preloadLookTheme } from '../lib/look-theme-loader'
 import type { LocalPalette } from '../lib/palette-format'
 import { contrastHidesArtwork, resolveThemePreset, updateUserPrefs, userPrefs, type AccentId } from '../lib/user-prefs'
 import { AppearanceOptions, type PickerControls } from './appearance-picker'
@@ -46,6 +47,7 @@ export function ThemeChoices({ selectedRef, onChoose }: Partial<PickerControls>)
   const option = (theme: ThemePreset, palette?: LocalPalette) => {
     const key = palette ? paletteKey(palette) : theme
     const selected = current === key
+    const preload = isPictureTheme(theme) ? () => preloadLookTheme(theme) : undefined
     return html`
       <button
         key=${key}
@@ -55,6 +57,9 @@ export function ThemeChoices({ selectedRef, onChoose }: Partial<PickerControls>)
         data-theme-option=${key}
         aria-pressed=${selected}
         aria-describedby=${hidden && (palette || isPictureTheme(theme)) ? contrastNote : undefined}
+        onPointerEnter=${preload}
+        onPointerDown=${preload}
+        onFocus=${preload}
         onClick=${() => {
           if (!selected) updateUserPrefs({ theme: key })
           onChoose?.()

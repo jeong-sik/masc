@@ -1,6 +1,7 @@
 /* The local file supplies colours only. The base theme supplies the
    illustrations and fonts, and the dashboard keeps semantic status hues. */
 :root[data-local-palette],
+:root[data-dashboard-look][data-local-palette],
 [data-palette-sample] {
   --theme-accent: var(--palette-accent);
   --bg-0: var(--palette-background);
@@ -24,7 +25,8 @@
   --look-rule: linear-gradient(90deg, var(--brass-1), var(--cta-bg), var(--brass-1));
 }
 
-:root[data-local-palette][data-accent="brass"] {
+:root[data-local-palette][data-accent="brass"],
+:root[data-dashboard-look][data-local-palette][data-accent="brass"] {
   --brass-2: color-mix(in srgb, var(--brass-1) 86%, var(--bg-1));
   --brass-3: color-mix(in srgb, var(--brass-1) 73%, var(--bg-1));
   --focus: var(--brass-1);

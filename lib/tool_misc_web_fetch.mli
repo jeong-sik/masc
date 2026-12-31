@@ -1,10 +1,7 @@
 (** Tool_misc_web_fetch — Fetch a URL and return cleaned text content.
 
-    Uses [curl] via [Tool_local_runtime_http] for HTTP GET. The body is read in
-    the encoding that the server or the page names ({!Page_encoding}). An HTML
-    page is parsed once ({!Markup_document}) and read into headings, links, list
-    items, table rows and code, or into plain words. A link to another page has
-    its whole address, however the page writes it.
+    Uses [curl] via [Tool_local_runtime_http] for HTTP GET. {!Page_text} reads
+    the body.
 
     Provides separate cache + rate-limit state (same env config keys as
     web_search) and optional [<title>] / [<meta name="description">]
@@ -12,11 +9,6 @@
 
 val default_timeout_sec : int
 (** Default timeout for HTTP fetch operations (seconds). *)
-
-val valid_url : string -> bool
-(** Whether a link of a page or a hit of a search is shown as a link: one whose
-    scheme is [http] or [https], in any letter case. What the tool fetches
-    passes the boundary {!handle} describes instead. *)
 
 val source_host : string -> string option
 (** A normalized HTTP(S) source host, with no credentials, port, path or

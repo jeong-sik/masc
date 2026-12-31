@@ -1,0 +1,9 @@
+(test
+ (name test_radio_outside_address)
+ (modules test_radio_outside_address)
+ (libraries alcotest uri masc.http_client masc.radio_outside))
+
+(test
+ (name test_radio_outside_source)
+ (modules test_radio_outside_source)
+ (libraries alcotest masc.http_client masc.page_text masc.radio_outside))

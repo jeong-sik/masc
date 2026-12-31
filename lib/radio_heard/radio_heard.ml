@@ -1,4 +1,3 @@
-module Fetch = Radio_heard_fetch
 module Listen = Radio_heard_listen
 module Podcast = Radio_heard_podcast
 module Programmes = Radio_heard_programmes

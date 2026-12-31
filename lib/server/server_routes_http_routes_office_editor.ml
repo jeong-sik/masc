@@ -13,40 +13,71 @@ type connection =
   | Connected of connected
   | Misconfigured of string
 
-let connection () =
-  match Setting.address Setting.Editor, Setting.address Setting.Masc_for_the_editor with
-  | Error detail, (Ok _ | Error _) | Ok _, Error detail -> Misconfigured detail
-  | Ok None, Ok (Some _ | None) -> Not_set_up
-  | Ok (Some _), Ok None ->
-    Misconfigured (Setting.toml_key Setting.Masc_for_the_editor ^ " is not set in runtime.toml")
-  | Ok (Some editor), Ok (Some masc) ->
-    (match Option.map Office_editor.Secret.of_string (Setting.secret ()) with
-     | None -> Misconfigured (Setting.secret_name ^ " is not set")
-     | Some None ->
-       Misconfigured
-         (Printf.sprintf
-            "%s is shorter than %d bytes"
-            Setting.secret_name
-            Office_editor.Secret.minimum_bytes)
-     | Some (Some secret) -> Connected { editor; masc; secret })
+type addresses =
+  { of_the_editor : Public_base_url.t
+  ; of_masc : Public_base_url.t
+  }
+
+let addresses () =
+  let open Result.Syntax in
+  let* editor = Setting.address Setting.Editor in
+  let* masc = Setting.address Setting.Masc_for_the_editor in
+  match editor, masc with
+  | None, (Some _ | None) -> Ok None
+  | Some _, None ->
+    Error (Setting.toml_key Setting.Masc_for_the_editor ^ " is not set in runtime.toml")
+  | Some of_the_editor, Some of_masc -> Ok (Some { of_the_editor; of_masc })
+;;
+
+let shared_secret ~base_path =
+  let toml_key = Setting.secret_file_toml_key in
+  match Setting.secret_file () with
+  | None -> Error (toml_key ^ " is not set in runtime.toml")
+  | Some path ->
+    let open Result.Syntax in
+    let* text = Secret_file.read ~base_path ~toml_key path in
+    Office_editor.Secret.of_string text
+    |> Option.to_result
+         ~none:
+           (Printf.sprintf
+              "%s holds fewer than %d bytes"
+              toml_key
+              Office_editor.Secret.minimum_bytes)
+;;
+
+let connection ~base_path =
+  match addresses () with
+  | Error detail -> Misconfigured detail
+  | Ok None -> Not_set_up
+  | Ok (Some { of_the_editor; of_masc }) ->
+    (match shared_secret ~base_path with
+     | Error detail -> Misconfigured detail
+     | Ok secret -> Connected { editor = of_the_editor; masc = of_masc; secret })
 ;;
 
 (* A browser sends the dashboard's cookies to every port of its host, so an
    editor there would receive them. *)
-let connection_for_dashboard () =
-  match connection (), Server_request_authority.current () with
-  | Connected { editor; _ }, Some authority
-    when String.equal editor.origin.authority.host (Server_request_authority.host authority) ->
+let receives_the_dashboards_cookies (editor : Public_base_url.t) =
+  match Server_request_authority.current () with
+  | None -> false
+  | Some authority ->
+    String.equal editor.origin.authority.host (Server_request_authority.host authority)
+;;
+
+let connection_for_dashboard ~base_path =
+  match connection ~base_path with
+  | Connected { editor; _ } when receives_the_dashboards_cookies editor ->
     Misconfigured
       (Setting.toml_key Setting.Editor
        ^ " has the dashboard's host name; the editor needs another one")
-  | ((Connected _ | Not_set_up | Misconfigured _) as connection), (Some _ | None) -> connection
+  | (Connected _ | Not_set_up | Misconfigured _) as connection -> connection
 ;;
 
 let editor_for_dashboard () =
-  match connection_for_dashboard () with
-  | Connected { editor; masc = _; secret = _ } -> Some editor
-  | Not_set_up | Misconfigured _ -> None
+  match addresses () with
+  | Ok (Some { of_the_editor; of_masc = _ })
+    when not (receives_the_dashboards_cookies of_the_editor) -> Some of_the_editor
+  | Ok (Some _ | None) | Error _ -> None
 ;;
 
 let answer ?(status = `OK) request reqd json =
@@ -65,9 +96,11 @@ let when_connected connection request reqd use =
 let state_path = "/api/v1/office-editor"
 let edits_prefix = state_path ^ "/edits/"
 
-let show_state (_ : Mcp_server.server_state) request reqd =
+let workspace state = (Mcp_server.workspace_config state).base_path
+
+let show_state state request reqd =
   let fields =
-    match connection_for_dashboard () with
+    match connection_for_dashboard ~base_path:(workspace state) with
     | Not_set_up -> [ "state", `String "not_set_up" ]
     | Connected { editor; _ } -> [ "state", `String "ready"; "editor", `String editor.text ]
     | Misconfigured detail -> [ "state", `String "misconfigured"; "detail", `String detail ]
@@ -126,8 +159,8 @@ let started connected request reqd (meta : Attachment_store.meta) =
 (* The workbook a member names by its digest at the end of the path, when it may
    be opened for editing. *)
 let with_workbook ~prefix state request reqd use =
-  when_connected (connection_for_dashboard ()) request reqd (fun connected ->
-    let base_path = (Mcp_server.workspace_config state).base_path in
+  let base_path = workspace state in
+  when_connected (connection_for_dashboard ~base_path) request reqd (fun connected ->
     let store = Attachment_store.create ~base_path in
     let path = Http.Request.path request in
     let start = String.length prefix in
@@ -221,8 +254,9 @@ let with_ticket ~prefix request reqd use =
   | None, (Some _ | None) -> refuse request reqd `Not_found "unknown edit"
   | Some _, None -> refuse request reqd `Service_unavailable "workspace unavailable"
   | Some ticket, Some state ->
-    when_connected (connection ()) request reqd (fun connected ->
-      use connected ~base_path:(Mcp_server.workspace_config state).base_path ~ticket)
+    let base_path = workspace state in
+    when_connected (connection ~base_path) request reqd (fun connected ->
+      use connected ~base_path ~ticket)
 ;;
 
 let not_admitted request reqd refusal =
@@ -269,14 +303,10 @@ let serve_trial request reqd =
   | None, (Some _ | None) -> refuse request reqd `Not_found "no such trial runs"
   | Some _, None -> refuse request reqd `Service_unavailable "workspace unavailable"
   | Some (name, file, sha256), Some state ->
-    when_connected (connection ()) request reqd (fun { secret; masc; editor = _ } ->
+    let base_path = workspace state in
+    when_connected (connection ~base_path) request reqd (fun { secret; masc; editor = _ } ->
       match file with
-      | Office_editor.Trial.Workbook ->
-        hand_over_workbook
-          ~base_path:(Mcp_server.workspace_config state).base_path
-          ~sha256
-          request
-          reqd
+      | Office_editor.Trial.Workbook -> hand_over_workbook ~base_path ~sha256 request reqd
       | Office_editor.Trial.Script ->
         (match
            Office_editor.Trial.admit_script
@@ -323,14 +353,14 @@ let described ~base_path edit =
 ;;
 
 let list_saves state request reqd =
-  let base_path = (Mcp_server.workspace_config state).base_path in
+  let base_path = workspace state in
   (* A dashboard's GET may name its workspace in the query. *)
   match
     Office_editor.ticket_at ~prefix:Office_editor.saves_prefix (Http.Request.path request)
   with
   | None -> refuse request reqd `Not_found "unknown edit"
   | Some ticket ->
-    when_connected (connection ()) request reqd (fun { secret; _ } ->
+    when_connected (connection ~base_path) request reqd (fun { secret; _ } ->
       match Office_editor.edit_of_ticket ~secret ticket with
       | Error refusal -> not_admitted request reqd refusal
       | Ok edit ->

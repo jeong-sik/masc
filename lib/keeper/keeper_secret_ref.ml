@@ -189,66 +189,9 @@ let run_op ~op ~token ~env ~timeout_sec reference =
      | Process_eio.Stopped signal -> Error (Printf.sprintf "op was stopped by signal %d" signal))
 ;;
 
-(* The token opens the whole vault, so it follows the rule of RFC
-   a-secret-goes-only-where-its-reader-is for every place that holds a secret:
-   outside the config root, and outside .masc/secrets, whose files are
-   projected into Docker Keepers. *)
-let token_file_place_error ~base_path ~secrets_dir token_file =
-  let resolved = Exec_policy_paths.resolve_path token_file in
-  let refused_dirs =
-    [ Config_dir_resolver.config_root_path_for_base_path ~base_path; secrets_dir ]
-  in
-  List.find_map
-    (fun dir ->
-       if Exec_policy_paths.is_within_dir ~dir:(Exec_policy_paths.resolve_path dir) resolved
-       then
-         Some
-           (Printf.sprintf
-              "%s lies under %s, where no token may be kept; move the token file"
-              Env_config_secret_refs.token_file_toml_key
-              dir)
-       else None)
-    refused_dirs
-;;
-
-let read_token ~base_path ~secrets_dir token_file =
-  match
-    if Filename.is_relative token_file
-    then Some (Printf.sprintf "%s must be an absolute path" Env_config_secret_refs.token_file_toml_key)
-    else token_file_place_error ~base_path ~secrets_dir token_file
-  with
-  | Some reason -> Error reason
-  | None ->
-    (match
-       Fs_compat.load_owned_regular_file_with_snapshot
-         ~owner_uid:(Unix.getuid ())
-         ~ownership_root:(Filename.dirname token_file)
-         token_file
-     with
-     | Ok None -> Error (Printf.sprintf "%s names no file" Env_config_secret_refs.token_file_toml_key)
-     | Ok (Some { Fs_compat.content; snapshot }) ->
-       if snapshot.Fs_compat.permissions land 0o077 <> 0
-       then
-         Error
-           (Printf.sprintf
-              "%s may be read by other users; chmod 600 it"
-              Env_config_secret_refs.token_file_toml_key)
-       else (
-         match Secret_text.strip_one_final_newline content |> String.trim with
-         | "" ->
-           Error (Printf.sprintf "%s holds an empty token" Env_config_secret_refs.token_file_toml_key)
-         | token -> Ok token)
-     | Error err ->
-       Error
-         (Printf.sprintf
-            "%s: %s"
-            Env_config_secret_refs.token_file_toml_key
-            (Fs_compat.owned_regular_file_read_error_to_string err)))
-;;
-
 (* [op] gets the token and HOME, where it keeps its own config, and nothing
    else from the server's environment. *)
-let op_reader ~base_path ~secrets_dir : (reader, string) result =
+let op_reader ~base_path : (reader, string) result =
   match Env_config_secret_refs.op_path (), Env_config_secret_refs.token_file () with
   | None, _ -> Error (Printf.sprintf "%s is not set in runtime.toml" Env_config_secret_refs.op_toml_key)
   | Some _, None ->
@@ -256,7 +199,9 @@ let op_reader ~base_path ~secrets_dir : (reader, string) result =
   | Some op, Some _ when Filename.is_relative op ->
     Error (Printf.sprintf "%s must be an absolute path" Env_config_secret_refs.op_toml_key)
   | Some op, Some token_file ->
-    (match read_token ~base_path ~secrets_dir token_file with
+    (match
+       Secret_file.read ~base_path ~toml_key:Env_config_secret_refs.token_file_toml_key token_file
+     with
      | Error _ as err -> err
      | Ok token ->
        let home =
@@ -321,11 +266,11 @@ let read_scope ~(reader : (reader, string) result) ~on_read ~root refs summary =
     refs
 ;;
 
-let read_scopes ~base_path ~secrets_dir ~on_read scopes =
+let read_scopes ~base_path ~on_read scopes =
   match List.filter (fun (_, refs) -> refs <> []) scopes with
   | [] -> empty_summary
   | scopes ->
-    let reader = op_reader ~base_path ~secrets_dir in
+    let reader = op_reader ~base_path in
     List.fold_left
       (fun summary (root, refs) -> read_scope ~reader ~on_read ~root refs summary)
       empty_summary

@@ -1059,8 +1059,8 @@ let with_base_url value f =
   install (Option.map (fun url -> Config_boot_overrides.String url) value);
   Fun.protect ~finally:(fun () -> install previous) f
 
-(* An Excel editor at [address], as a saved runtime.toml and the environment
-   name it, while [f] runs. *)
+(* An Excel editor at [address], as a saved runtime.toml names it, while [f]
+   runs. *)
 let with_excel_editor address f =
   let module Setting = Office_editor_setting in
   let saved =
@@ -1069,18 +1069,13 @@ let with_excel_editor address f =
     ]
   in
   let previous = List.map (fun (name, _) -> name, Config_boot_overrides.get_typed_opt name) saved in
-  let secret = Sys.getenv_opt Setting.secret_name in
   List.iter (fun (name, value) -> Config_boot_overrides.set name value) saved;
-  Unix.putenv Setting.secret_name (String.make 32 's');
   Fun.protect f ~finally:(fun () ->
     List.iter
       (function
         | name, Some value -> Config_boot_overrides.set_typed name value
         | name, None -> Config_boot_overrides.clear name)
-      previous;
-    match secret with
-    | Some value -> Unix.putenv Setting.secret_name value
-    | None -> Unix.unsetenv Setting.secret_name)
+      previous)
 
 (* A shell variable of the slot's name ([None]: absent), which no reader of the
    base URL consults. What the shell had goes back afterwards. *)

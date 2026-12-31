@@ -38,13 +38,14 @@ type connection =
   | Connected of connected
   | Misconfigured of string
 
-val connection : unit -> connection
-(** Read from the settings at each call, so a saved address holds at the next
-    request. *)
+val connection : base_path:string -> connection
+(** Read from the settings and the secret's file at each call, so what is saved
+    there holds at the next request. *)
 
 val editor_for_dashboard : unit -> Public_base_url.t option
-(** The editor a member of this request can open, and so the one its dashboard
-    may frame: the address while the state is [ready]. *)
+(** The editor the dashboard of this request may frame: the address that is set
+    up, unless it would receive the dashboard's cookies. The secret does not
+    decide it, so a dashboard that is open needs no reload once that is right. *)
 
 val opens_for_editing : Attachment_store.meta -> (unit, Httpun.Status.t * string) result
 (** An [.xlsx] that every member can read. The edited copy is read by every

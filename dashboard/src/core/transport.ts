@@ -657,11 +657,15 @@ async function executeRequest<T>(opts: Transfer<T>): Promise<Result<T, ApiError>
             })
           }
 
-          if (!isEpochCurrent(startEpoch) || syncOriginScope() !== startScopeGen || currentPermissionRevision() !== startPermRev) {
+          if (!isEpochCurrent(startEpoch) || currentPermissionRevision() !== startPermRev) {
             return err({ kind: 'epoch_stale', status: null, code: 'epoch_stale', message: 'Dropped stale response after epoch change', retryable: false })
           }
 
           if (response.status === 304 && validCachedEtag) {
+            if (syncOriginScope() !== startScopeGen) {
+              etagCacheByFetch.get(fetchImpl)?.delete(etagKey)
+              return err({ kind: 'epoch_stale', status: null, code: 'epoch_stale', message: 'Dropped 304 response after auth scope change', retryable: false })
+            }
             const responseEtag = response.headers.get('etag')
             if (responseEtag !== null && !weakEntityTagMatches(responseEtag, validCachedEtag.etag)) {
               etagCacheByFetch.get(fetchImpl)?.delete(etagKey)

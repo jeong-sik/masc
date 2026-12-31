@@ -5,6 +5,7 @@ import {
   registerWorkspaceTargets,
   resetAuthStateForTests,
   selectWorkspace,
+  sessionEpoch,
 } from './auth'
 import { ResourceCache } from './resource-cache'
 import { apiGet, bumpPermissionRevision } from './transport'
@@ -218,24 +219,27 @@ describe('304 ETag & read-cache caller/permission/sessionEpoch isolation', () =>
       const first = await cache.fetch('work:goals', async () => ok({ owner: 'acct-a' }), { ttlMs: 60_000 })
       expect(first).toMatchObject({ kind: 'value', data: { owner: 'acct-a' } })
 
-      // Account B switch clears Account A's cached value immediately (even without bumpSessionEpoch)
+      // Even if authSession changes without bumping sessionEpoch, ResourceCache
+      // NEVER serves Account A's cached value to Account B on fetch or acceptFrame.
       authSession.value = makeSignedInSession({ accountId: 'acct-b', role: 'admin' })
-      expect(cache.peek('work:goals')).toEqual({ kind: 'loading' })
+      expect(cache.acceptFrame('work:goals', sessionEpoch.peek(), { owner: 'stale-acct-a' })).toBe(false)
 
       const second = await cache.fetch('work:goals', async () => ok({ owner: 'acct-b' }), { ttlMs: 60_000 })
       expect(second).toMatchObject({ kind: 'value', data: { owner: 'acct-b' } })
 
-      // Role demotion clears immediately
-      authSession.value = makeSignedInSession({ accountId: 'acct-b', role: 'worker' })
+      // Production sessionEpoch bump (triggered by applySessionTransition on account/role/contentAccess change) clears immediately
+      bumpSessionEpoch()
       expect(cache.peek('work:goals')).toEqual({ kind: 'loading' })
 
+      authSession.value = makeSignedInSession({ accountId: 'acct-b', role: 'worker' })
       await cache.fetch('work:goals', async () => ok({ owner: 'acct-b-worker' }), { ttlMs: 60_000 })
       // Transient same-epoch 503 outage (`unavailable`) preserves cached value for same session
       authSession.value = { kind: 'unavailable', reason: 'HTTP 503' }
       expect(cache.peek('work:goals')).toMatchObject({ kind: 'value', data: { owner: 'acct-b-worker' } })
 
-      // Returning from `unavailable` as a DIFFERENT account clears immediately
+      // Returning from `unavailable` as a DIFFERENT account with epoch bump clears immediately
       authSession.value = makeSignedInSession({ accountId: 'acct-c', role: 'worker' })
+      bumpSessionEpoch()
       expect(cache.peek('work:goals')).toEqual({ kind: 'loading' })
 
       await cache.fetch('work:goals', async () => ok({ owner: 'acct-c-worker' }), { ttlMs: 60_000 })

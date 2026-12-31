@@ -238,57 +238,27 @@ export class ResourceCache {
   private readonly unsubs: Array<() => void> = []
   private readonly now: () => number
   private lastEpoch = sessionEpoch.peek()
-  private lastCommittedSession: AuthSession = authSession.peek()
-  private lastCallerScope = cacheCallerScopeKey(this.lastCommittedSession)
+  private lastWorkspaceId = activeWorkspaceId.peek()
 
   constructor(now: () => number = () => Date.now()) {
     this.now = now
     this.unsubs.push(
       sessionEpoch.subscribe((epoch) => {
         this.lastEpoch = epoch
-        this.lastCommittedSession = authSession.peek()
-        this.lastCallerScope = cacheCallerScopeKey(this.lastCommittedSession)
+        this.lastWorkspaceId = activeWorkspaceId.peek()
         this.clearAll()
-      }),
-    )
-    let authInit = false
-    this.unsubs.push(
-      authSession.subscribe((session) => {
-        if (!authInit) {
-          authInit = true
-          this.lastCommittedSession = session
-          this.lastCallerScope = cacheCallerScopeKey(session)
-          return
-        }
-        // Preserve cached observations across transient same-epoch 503 probes
-        // (`signed_in -> unavailable`). Any subsequent return to a different
-        // caller/role/workspace, sign-out, access denial, or epoch bump clears.
-        if (
-          session.kind === 'unavailable'
-          && sessionEpoch.peek() === this.lastEpoch
-          && this.lastCommittedSession.kind === 'signed_in'
-        ) {
-          return
-        }
-        this.lastCommittedSession = session
-        const nextScope = cacheCallerScopeKey(session)
-        if (nextScope !== this.lastCallerScope || session.kind === 'probing') {
-          this.lastCallerScope = nextScope
-          this.clearAll()
-        }
       }),
     )
     let workspaceInit = false
     this.unsubs.push(
-      activeWorkspaceId.subscribe(() => {
+      activeWorkspaceId.subscribe((workspaceId) => {
         if (!workspaceInit) {
           workspaceInit = true
-          this.lastCallerScope = this.currentCallerScope()
+          this.lastWorkspaceId = workspaceId
           return
         }
-        const nextScope = this.currentCallerScope()
-        if (nextScope !== this.lastCallerScope) {
-          this.lastCallerScope = nextScope
+        if (workspaceId !== this.lastWorkspaceId) {
+          this.lastWorkspaceId = workspaceId
           this.clearAll()
         }
       }),
@@ -298,28 +268,19 @@ export class ResourceCache {
       permissionRevision.subscribe(() => {
         if (!permInit) {
           permInit = true
-          this.lastCallerScope = this.currentCallerScope()
           return
         }
-        this.lastCallerScope = this.currentCallerScope()
         this.clearAll()
       }),
     )
   }
 
-  private effectiveSession(session: AuthSession = authSession.peek()): AuthSession {
-    if (
-      session.kind === 'unavailable'
-      && sessionEpoch.peek() === this.lastEpoch
-      && this.lastCommittedSession.kind === 'signed_in'
-    ) {
-      return this.lastCommittedSession
-    }
-    return session
-  }
-
   private currentCallerScope(): string {
-    return cacheCallerScopeKey(this.effectiveSession())
+    const session = authSession.peek()
+    if (session.kind === 'unavailable' && sessionEpoch.peek() === this.lastEpoch) {
+      return `unavailable:${this.lastEpoch}:${activeWorkspaceId.peek()}:p=${currentPermissionRevision()}`
+    }
+    return cacheCallerScopeKey(session)
   }
 
   private indexTopic(topic: string, entry: CacheEntry<unknown>): void {
@@ -535,11 +496,8 @@ export class ResourceCache {
     const reason: FetchReason = opts.reason ?? 'mount'
     const entry = this.getOrCreate<T>(key, ttlMs, topics)
     const startEpoch = currentSessionEpoch()
+    const startPermRev = currentPermissionRevision()
     const startCallerScope = this.currentCallerScope()
-    if (startCallerScope !== this.lastCallerScope) {
-      this.lastCallerScope = startCallerScope
-      this.clearAll()
-    }
 
     // A manual read never joins or waits for the read in flight: the operator
     // asked to read now, and a request that does not answer would otherwise
@@ -649,7 +607,7 @@ export class ResourceCache {
         }
         if (
           !isEpochCurrent(startEpoch)
-          || this.currentCallerScope() !== startCallerScope
+          || currentPermissionRevision() !== startPermRev
           || controller.signal.aborted
           || entry.abortController !== controller
         ) {

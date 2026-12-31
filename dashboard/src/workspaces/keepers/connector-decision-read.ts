@@ -4,6 +4,7 @@ import { decodeAskAnswerRefusal, readAskAnswerRecorded } from '../../api/keeper-
 import { decisionFailureText, mayBeDecided, readKeeperToolApprovals } from '../../api/keeper-tool-approvals'
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { authSession, canWriteWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { mutationOutbox } from '../../core/mutation-outbox'
 import { gateDecisionPath } from '../../lib/gate-decision-route'
 import { GATE_DECISION_LOCKED } from '../../lib/gate-approval-labels'
 import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
@@ -50,12 +51,22 @@ async function load(source: ReadSource, readers: ReadonlySet<string>, personal: 
         .map(item => item ? inputRow(item) : null))
     }
     case 'asks': {
+      const readStartedAt = Date.now()
       const asks = await readTimelineAsks(signal, readers, scope === 'recent-questions')
+      mutationOutbox.reconcileDomain('approval', 'not_applied', {
+        actionKinds: ['ask_answer'],
+        readStartedAt,
+      })
       return { ...decisionPage(asks.rows.map(askRow)), earlierByKeeper: asks.earlierByKeeper }
     }
     case 'approvals': {
+      const readStartedAt = Date.now()
       const res = await readKeeperToolApprovals({ signal, noStore: force })
       if (!res.ok) throw new Error(res.error.message)
+      mutationOutbox.reconcileDomain('approval', 'not_applied', {
+        actionKinds: ['tool_approval'],
+        readStartedAt,
+      })
       return decisionPage(res.value.filter(item => readers.has(item.keeper)).map(approvalRow))
     }
     case 'history': {
@@ -71,6 +82,7 @@ async function load(source: ReadSource, readers: ReadonlySet<string>, personal: 
       const query = new URLSearchParams()
       if (scope === 'reject') query.set('resolution', 'reject')
       if (force) query.set('force', '1')
+      const readStartedAt = Date.now()
       const res = await apiGet(path + (query.size ? '?' + query : ''), {
         signal, bodyFormat: 'text', cache: 'no-store',
         // Capture each input token before numeric conversion or duplicate-key collapse.
@@ -87,6 +99,10 @@ async function load(source: ReadSource, readers: ReadonlySet<string>, personal: 
         },
       })
       if (!res.ok) throw new Error(res.error.message)
+      mutationOutbox.reconcileDomain('approval', 'not_applied', {
+        actionKinds: ['gate_resolve', 'gate_retry', 'gate_rule_delete', 'gate_mode', 'gate_external_mode'],
+        readStartedAt,
+      })
       return res.value
     }
   }

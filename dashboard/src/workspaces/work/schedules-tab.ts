@@ -188,7 +188,7 @@ function ScheduleLedger({ scope, link, onNavigate }: {
           readStartedAt,
           ...(isUnfilteredComplete
             ? {}
-            : { targetIds: schedules.rows.map((row) => row.scheduleId) }),
+            : { targetIds: ['all_terminal', ...schedules.rows.map((row) => row.scheduleId)] }),
         })
       }
       markViewSynced()

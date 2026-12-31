@@ -264,6 +264,10 @@ export function classifyOutboxApiError(error: ApiError): 'rejected' | 'reconcili
     case 'aborted':
       return 'reconciling'
   }
+  if (error.status !== null && error.status >= 400 && error.status < 500 && error.status !== 408) {
+    return 'rejected'
+  }
+  return 'reconciling'
 }
 
 interface ActiveFlight {

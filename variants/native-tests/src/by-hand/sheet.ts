@@ -37,20 +37,33 @@ function rulesOf(css: string): Rule[] {
 const inCss = ({ under, selector, sets }: Rule): string =>
   `${under.map(one => `${one} { `).join('')}${selector} { ${[...sets].map(([property, value]) => `${property}: ${value};`).join(' ')} }${' }'.repeat(under.length)}`
 
+/** Rules for all screens come before those for some widths, which have the last word there. */
+function inSheet(rules: readonly Rule[]): string {
+  const written = [...rules.filter(rule => !rule.under.length), ...rules.filter(rule => rule.under.length)].filter(rule => rule.sets.size)
+  return `\n${LAYER} {\n${written.map(rule => `  ${inCss(rule)}\n`).join('')}}\n`
+}
+
+const isFor = (names: readonly string[], { selector }: Rule): boolean | undefined => { const name = NAMED.exec(selector)?.[1]; return name === undefined ? undefined : names.includes(name) }
+/** The names that a sheet has rules for. */
+export const ruledIn = (css: string): string[] => rulesOf(css).flatMap(({ selector }) => NAMED.exec(selector)?.[1] ?? [])
+/** The sheet without what was said for elements that are gone. `names` are those that elements have. */
+export const withoutGone = (css: string, names: readonly string[]): string => inSheet(rulesOf(css).filter(rule => isFor(names, rule) ?? true))
+/** The sheet with all that `sheets` say for these names said for a selector as well. */
+export const withCopied = (css: string, sheets: string, names: readonly string[], selector: string): string =>
+  inSheet([...rulesOf(css), ...rulesOf(sheets).filter(rule => isFor(names, rule)).map(rule => ({ ...rule, selector }))])
+
 /**
  * The sheet with this said for a selector: for all screens, or for some widths
  * `only`. What was said for the widths of others stays, but not where it would
- * hide from the person at `width` what they just did for all. `names` are those
- * that elements have. What was said for one that is gone goes as well.
+ * hide from the person at `width` what they just did for all.
  */
-export function withSaid(css: string, selector: string, said: Said, only: Widths | undefined, width: number, names: readonly string[]): string {
+export function withSaid(css: string, selector: string, said: Said, only: Widths | undefined, width: number): string {
   const under = only ? [mediaOf(only)] : [], isIts = (rule: Rule) => rule.selector === selector && rule.under.join() === under.join(), now = Object.entries(said)
-  const all = rulesOf(css).filter(rule => { const name = NAMED.exec(rule.selector)?.[1]; return name === undefined || names.includes(name) })
+  const all = rulesOf(css)
   const left = (rule: Rule): Rule => ({ ...rule, sets: new Map([...rule.sets].filter(([property]) => !Object.hasOwn(said, property))) })
   const its: Rule = { under, selector, sets: new Map([...left(all.find(isIts) ?? { under, selector, sets: new Map() }).sets, ...now.flatMap(([property, value]) => (value === undefined ? [] : [[property, `${value} !important`] as const]))]) }
   // Of two that meet at some width, the one that was said last wins. What is said for all screens has nothing to meet, and stays in its place.
   const others = all.filter(rule => !isIts(rule)).map(rule => (!only && rule.selector === selector && rule.under.every(one => holdsAt(one, width)) ? left(rule) : rule))
-  const place = only ? others.length : all.findIndex(isIts), rules = place < 0 ? [...others, its] : others.toSpliced(place, 0, its)
-  const written = [...rules.filter(rule => !rule.under.length), ...rules.filter(rule => rule.under.length)].filter(rule => rule.sets.size)
-  return `\n${LAYER} {\n${written.map(rule => `  ${inCss(rule)}\n`).join('')}}\n`
+  const place = only ? others.length : all.findIndex(isIts)
+  return inSheet(place < 0 ? [...others, its] : others.toSpliced(place, 0, its))
 }

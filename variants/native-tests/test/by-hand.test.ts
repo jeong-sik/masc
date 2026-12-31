@@ -154,3 +154,39 @@ test('a part is given something at one of its places or at all of them, and a pa
   }
   assert.deepEqual(after.map(({ of }) => [of('e2').room?.opacity, of('e3').room?.opacity]), [[undefined, undefined], [undefined, 0.5]])
 })
+
+test('a copy of what a person changed goes its own way from the next change on', PATIENT, async t => {
+  const { told, hello, kept, draft } = await start(t)
+  await hello()
+  /** A page and its parts as they are written. */
+  interface Page { readonly sheet: string; readonly parts: readonly { readonly name: string; readonly text: string }[] }
+  const held = async ({ sheet, parts }: Page) => ({ ...await draft(sheet), parts: await Promise.all(parts.map(async ({ name, text }) => ({ name, text: await kept.put(text) }))) })
+  const seen = async (page: Page) => {
+    const { facts } = (await told({ ask: 'draw', draft: await held(page), frames: ['390'], brief: '' })).frames[0]!, { elements } = await told({ ask: 'measured', facts })
+    return { facts, of: (mark: string) => { const { opacity, radius } = elements.find(e => e.mark === mark)?.room ?? assert.fail(`${mark} is not there`); return [opacity, radius] } }
+  }
+  const changed = async (page: Page, of: string, give: Given, more: { readonly every?: true } = {}): Promise<Page> => {
+    const { facts } = await seen(page), { sheet, parts } = await held(page)
+    return told({ ask: 'edit', sheet, parts, edits: [{ give, of, facts, ...more }] })
+  }
+
+  const line = await changed({ sheet: '<main><p>하나</p></main>', parts: [] }, 'e2', { opacity: 0.5, radius: 4 }), p = /<p [^]*<\/p>/.exec(line.sheet)![0]
+  const twice = await seen(await changed(await changed({ ...line, sheet: line.sheet.replace(p, `${p}\n${p}`) }, 'e3', { opacity: 0.8 }), 'e2', { radius: 9 }))
+  assert.deepEqual([twice.of('e2'), twice.of('e3')], [[0.5, 9], [0.8, 4]])
+  // It became a part, and what a person gives to another element takes nothing from it.
+  const apart = await seen(await changed({ sheet: line.sheet.replace(p, '<one-line></one-line>\n<p>둘</p>'), parts: [{ name: 'one-line', text: p }] }, 'e3', { radius: 2 }))
+  assert.deepEqual([apart.of('e2'), apart.of('e3')], [[0.5, 4], [undefined, 2]])
+
+  // A part began as a copy of another one, and stands before it. Either can be changed first.
+  const day = await changed({ sheet: '<main><day-card day="목"></day-card></main>', parts: [{ name: 'day-card', text: '<article><h2>{day}</h2></article>' }] }, 'e2', { opacity: 0.5, radius: 6 }, { every: true })
+  const wide = { sheet: day.sheet.replace('<day-card', '<wide-card day="금"></wide-card>\n<day-card'), parts: [...day.parts, { name: 'wide-card', text: day.parts[0]!.text }] }
+  for (const [mark, looks] of [['e2', [[0.2, 6], [0.5, 6]]], ['e3', [[0.5, 6], [0.2, 6]]]] as const) {
+    const { of } = await seen(await changed(wide, mark, { opacity: 0.2 }, { every: true }))
+    assert.deepEqual([of('e2'), of('e3')], looks)
+  }
+  // And then the other one, whose first rules the text of the copy still has.
+  for (const [first, then, looks] of [['e2', 'e3', [[0.2, 6], [0.9, 6]]], ['e3', 'e2', [[0.9, 6], [0.2, 6]]]] as const) {
+    const { of } = await seen(await changed(await changed(wide, first, { opacity: 0.2 }, { every: true }), then, { opacity: 0.9 }, { every: true }))
+    assert.deepEqual([of('e2'), of('e3')], looks)
+  }
+})

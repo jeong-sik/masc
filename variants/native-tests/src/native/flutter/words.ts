@@ -1,4 +1,5 @@
 // Words, and the fields that people fill in.
+import type { Choices } from '../choices.ts'
 import { type Field, type FieldKind, leadOf, type Node, type Run, type Type, type Words } from '../screen.ts'
 import type { Miss } from '../styles.ts'
 import { type Dart, listed, live, type Made, made, nameFor, px, quoted } from './code.ts'
@@ -17,12 +18,13 @@ interface Names {
   readonly says: Says
   /** What the component is given that they are in. */
   readonly own: Takes
+  readonly choices: Choices
   /** A name that nothing else has that the screen keeps. */
   readonly once: (wanted: string) => string
   readonly keep: (kept: Kept) => void
 }
 /** What is in a field to begin with. */
-interface Start { readonly called?: string | undefined; readonly text: string; readonly on: boolean; readonly ends?: Field['ends'] }
+interface Start { readonly called?: string | undefined; readonly text: string; readonly on: boolean; readonly among?: string | undefined; readonly ends?: Field['ends'] }
 export interface Writer {
   /** `isHeading` is how a reader of the screen hears of them. */
   readonly words: (node: Words, isHeading: boolean) => Made
@@ -36,7 +38,7 @@ export interface Writer {
 interface Letter { readonly name: string; readonly same: string; readonly value: () => Dart }
 const FROM = 0, TO = 100
 
-export function wording({ ink, face, says, own, once, keep }: Names, missAt: (node: Node) => Miss): Writer {
+export function wording({ ink, face, says, own, choices, once, keep }: Names, missAt: (node: Node) => Miss): Writer {
   const letters = ({ ink: colour, tracking, lined, even, italic }: Type): readonly Letter[] => [
     { name: 'ink', same: colour, value: () => ink(colour) },
     { name: 'tracking', same: px(tracking), value: () => px(tracking) },
@@ -64,17 +66,25 @@ export function wording({ ink, face, says, own, once, keep }: Names, missAt: (no
     }, [isPlain ? says(all, first!.made) : listed(runs.map(run => runOf(run, main))), face(main.type, main.also)])
   }
 
-  const keptBy: Writer['keptBy'] = (keeps, of, { called = '', text, on, ends: [from, to] = [FROM, TO] }) => {
+  /** What keeps which one of a group is on. */
+  const chosen = new Map<string, string>()
+  const keptBy: Writer['keptBy'] = (keeps, of, { called = '', text, on, among, ends: [from, to] = [FROM, TO] }) => {
     const known = keeps === undefined ? undefined : own.callings.get(keeps)
     if (known) return { now: live(known.its), ...(known.change === undefined ? {} : { change: live(known.change) }) }
+    if (among !== undefined) {
+      const before = chosen.get(among), name = before ?? `_${once(nameFor(among) ?? 'choice')}`
+      if (before === undefined) keep({ line: `String ${name} = ${quoted(choices.first(among))};` })
+      chosen.set(among, name)
+      return { now: live(`${name} == ${quoted(text)}`), change: live(`(_) => setState(() => ${name} = ${quoted(text)})`) }
+    }
     const isNumber = of === 'range', name = `_${once(nameFor(called) ?? (isTick(of) ? 'isOn' : isNumber ? 'value' : 'field'))}`
     if (!isShown(of)) { keep({ line: `final ${name} = TextEditingController(${text ? `text: ${quoted(text)}` : ''});`, letsGo: `${name}.dispose();` }); return { now: live(name) } }
     keep({ line: isNumber ? `double ${name} = ${px(Math.min(Math.max(Number(text) || 0, from), to))};` : `bool ${name} = ${on};` })
     return { now: live(name), change: live(`(value) => setState(() => ${name} = value)`) }
   }
   const field: Writer['field'] = (node, padding) => {
-    const { kind, value, hint, hintInk, type, on, ends, accent, means, called, keeps, made: hinted } = node, other = (what: string, say: string) => missAt(node)(what, say, 'approximated')
-    const label = means.label !== undefined ? says(means.label, means.made) : hint !== '' && says(hint, hinted), { now, change } = keptBy(keeps, kind, { called: means.label ?? called, text: value, on, ends }), tint = accent && ink(accent)
+    const { kind, value, hint, hintInk, type, on, among, ends, accent, means, called, keeps, made: hinted } = node, other = (what: string, say: string) => missAt(node)(what, say, 'approximated')
+    const label = means.label !== undefined ? says(means.label, means.made) : hint !== '' && says(hint, hinted), { now, change } = keptBy(keeps, kind, { called: means.label ?? called, text: value, on, among, ends }), tint = accent && ink(accent)
     if (isTick(kind)) return made('Tick', { isOn: now, onChanged: change, isRound: kind === 'one of' && 'true', tint, label })
     if (kind === 'range') { other('a slider', 'It is the one of Material.'); return made('Slide', { value: now, onChanged: change, from: ends && ends[0] !== FROM && px(ends[0]), to: ends && ends[1] !== TO && px(ends[1]), tint, label }) }
     if (kind === 'choice' || kind === 'other') other('a field with a list or a picker', 'It is a field to write in. A menu or a date picker can take its place.')

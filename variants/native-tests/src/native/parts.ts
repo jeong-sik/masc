@@ -115,7 +115,7 @@ export function parted(screen: Screen, signing: Signing, built: Built, parts: Re
   const givenAt = (place: Placed, { takes }: Component, by: Placed | undefined, turn: (node: Node) => Node): NonNullable<Use['gives']> => Object.fromEntries([...place.holds.values()].flatMap(({ name, raw }): readonly (readonly [string, Gift])[] => {
     const own = 'mark' in raw ? by?.names.get(raw.mark) : undefined, outer = by && called.get(by.at)
     if (raw.is === 'action') return own === undefined ? [] : [[takes.some(one => one.is === 'action' && one.name === ACTION) ? ACTION : name, { is: 'action', does: outer && hasOneTap(outer.component) ? ACTION : own }]]
-    if (raw.is === 'state') return [[name, { is: 'state', text: raw.text, on: raw.on, ...(raw.called ? { called: raw.called } : {}), ...(own === undefined ? {} : { keeps: own }) }]]
+    if (raw.is === 'state') return [[name, { is: 'state', text: raw.text, on: raw.on, ...(raw.called ? { called: raw.called } : {}), ...(own !== undefined ? { keeps: own } : raw.among === undefined ? {} : { among: raw.among }) }]]
     if (raw.is === 'nodes') return [[name, { is: 'nodes', nodes: (by ? raw.nodes.flatMap(node => by.became.get(node) ?? []) : raw.nodes).map(turn) }]]
     const text = wordsOf(raw.words), all = by ? joined(seenAt(raw.words, by.at).flatMap((piece): Made => (typeof piece === 'string' ? [piece] : piece ? [{ takes: by.holds.get(keyOf(piece.gift))?.name ?? '' }] : []))) : [], [only] = all
     return [[name, raw.is === 'number' ? { is: 'number', number: Number(text), ...(typeof only === 'object' && all.length === 1 ? { by: { takes: only.takes, of: 1 } } : {}) } : { is: 'words', text, ...(isMade(all) ? { made: all } : {}) }]]

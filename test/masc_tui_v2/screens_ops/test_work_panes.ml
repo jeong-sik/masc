@@ -386,12 +386,12 @@ let test_goal_progress_is_the_server_count () =
   let uncounted = drawn (Error "row unread") in
   Alcotest.(check bool) "the rows are no count" false (shows "0/2" uncounted);
   Alcotest.(check bool) "the card says why there is none" true (shows "row unread" uncounted);
-  let left_out = Say.resolve counted.lang (Say.make ~ko:"작업 12개" ~en:"12 ended tasks") in
-  let ended counts = drawn ~listed:false (Ok counts) in
+  let left_out = Say.resolve counted.lang (Say.make ~ko:"작업 12개" ~en:"not in this list: 12") in
+  let unlisted counts = drawn ~listed:false (Ok counts) in
   Alcotest.(check bool) "an empty list says how many Tasks it leaves out" true
-    (shows left_out (ended { Wire_tasks.total = 12; done_count = 12 }));
+    (shows left_out (unlisted { Wire_tasks.total = 12; done_count = 12 }));
   Alcotest.(check bool) "and nothing of a Goal without Tasks" false
-    (shows left_out (ended { Wire_tasks.total = 0; done_count = 0 }))
+    (shows left_out (unlisted { Wire_tasks.total = 0; done_count = 0 }))
 
 let test_selected_task_requirements () =
   let criteria : Wire_tasks.task_contract =

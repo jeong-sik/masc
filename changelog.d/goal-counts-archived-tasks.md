@@ -11,7 +11,8 @@
 - When a linked Task cannot be read, only its Goals have no count. The web and
   the terminal say so and give the reason, and the other Goals keep their
   counts. `Goal.linkedTaskSummary` in GraphQL is now a union of
-  `GoalLinkedTasksCounted` and `GoalLinkedTasksUncounted`.
+  `GoalLinkedTasksCounted` and `GoalLinkedTasksUncounted`. Reload a dashboard
+  tab that was open before the update: its Goals and Pulse ask for the old shape.
 - What a Keeper does now is activity of the Goals it owes work to. A Goal whose
   Tasks have all ended no longer looks active because of the Keepers that
   finished them.

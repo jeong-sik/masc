@@ -56,8 +56,8 @@ let no_listed_tasks pen (goal : Wire_goals.goal option) =
   with
   | Some (Ok { Wire_tasks.total; _ }) when total > 0 ->
       Say.make
-        ~ko:(Printf.sprintf "끝난 작업 %d개는 목록에 없습니다" total)
-        ~en:(Printf.sprintf "%d ended tasks are not in this list" total)
+        ~ko:(Printf.sprintf "연결된 작업 %d개가 이 목록에 없습니다" total)
+        ~en:(Printf.sprintf "Linked tasks not in this list: %d" total)
   | Some (Ok _ | Error _) | None ->
       Say.make ~ko:"표시할 연결 작업이 없습니다" ~en:"No linked tasks in this read"
 

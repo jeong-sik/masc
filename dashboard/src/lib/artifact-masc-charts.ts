@@ -26,10 +26,10 @@ const SVG_NS = 'http://www.w3.org/2000/svg'
 /**
  * A drawing shrinks with its column and its text shrinks along, so each chart is
  * drawn twice: for a whole column, and for half a column or a phone. components.css
- * shows the one that fits.
+ * shows the one that fits. A phone of 390 pixels leaves about 330 to a chart.
  */
 const WIDE = 640
-const NARROW = 360
+const NARROW = 320
 
 
 const CHART_PALETTE: readonly string[] = [
@@ -419,6 +419,17 @@ function truncateToVisualWidth(text: string, maxUnits: number): string {
   return `${out || Array.from(text)[0]!}…`
 }
 
+/** The text as far as it fits into the room, both in the units of the drawing. */
+function fitToWidth(text: string, fontSize: number, room: number): string {
+  if (estimateTextWidthPx(text, fontSize) <= room) return text
+  let out = ''
+  for (const ch of text) {
+    if (estimateTextWidthPx(`${out}${ch}…`, fontSize) > room) break
+    out += ch
+  }
+  return `${out}…`
+}
+
 interface AxisScale {
   readonly min: number
   readonly max: number
@@ -713,10 +724,16 @@ function renderColumnChart(doc: Document, svg: SVGElement, data: MascChartData, 
   return height
 }
 
+const BAR_NAME_SIZE = 11.5
+/** A longer name is cut, so that room is left for the bars. */
+const MOST_NAME_ROOM = 226
+
 function renderBarChart(doc: Document, svg: SVGElement, data: MascChartData, width: number): number {
   // A narrow chart has no room for names beside the bars: they stand above them.
   const namesAbove = width === NARROW
-  const marginLeft = namesAbove ? 12 : 132
+  const longestName = Math.max(...data.categories.map((cat) => estimateTextWidthPx(cat, BAR_NAME_SIZE)))
+  const nameRoom = namesAbove ? width - 24 : Math.min(MOST_NAME_ROOM, Math.ceil(longestName))
+  const marginLeft = namesAbove ? 12 : nameRoom + 14
   const marginBottom = 30
 
   const allVals = collectFiniteValues(data.series)
@@ -805,9 +822,9 @@ function renderBarChart(doc: Document, svg: SVGElement, data: MascChartData, wid
         y: (namesAbove ? groupTop - 6 : rowMid + 4).toFixed(1),
         'text-anchor': namesAbove ? 'start' : 'end',
         fill: 'var(--fg-2)',
-        'font-size': 11.5,
+        'font-size': BAR_NAME_SIZE,
       },
-      truncateToVisualWidth(cat, namesAbove ? 44 : 18),
+      fitToWidth(cat, BAR_NAME_SIZE, nameRoom),
     )
     appendTitle(doc, labelEl, cat)
     svg.appendChild(labelEl)
@@ -842,6 +859,11 @@ function renderBarChart(doc: Document, svg: SVGElement, data: MascChartData, wid
             'text-anchor': anchor,
             fill: 'var(--fg-2)',
             'font-size': 10.5,
+            // The grid lines end around the number instead of crossing it.
+            stroke: 'var(--bg-1)',
+            'stroke-width': 4,
+            'stroke-linejoin': 'round',
+            'paint-order': 'stroke',
             style: 'font-variant-numeric: tabular-nums;',
           },
           formatDataValueNumber(val, scale.step),

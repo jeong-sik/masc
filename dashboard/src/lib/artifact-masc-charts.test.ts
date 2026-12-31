@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { enhanceMascChartFigures } from './artifact-masc-charts'
+import { enhanceMascChartFigures, estimateTextWidthPx } from './artifact-masc-charts'
 
 type Row = readonly (string | number)[]
 
@@ -96,5 +96,37 @@ describe('heatmap', () => {
 
   it('leaves the table alone when a value is negative', () => {
     expect(draw('heatmap', [['시간', '월'], ['7시', -1]])).toBeNull()
+  })
+})
+
+describe('names beside bars', () => {
+  /** What the drawing says for the name, and where it begins and ends. */
+  function name(svg: SVGElement, whole: string) {
+    const el = Array.from(svg.querySelectorAll('text')).find((text) => text.querySelector('title')?.textContent === whole)!
+    const said = Array.from(el.childNodes).filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent).join('')
+    const end = Number(el.getAttribute('x'))
+    return { said, end, start: end - estimateTextWidthPx(said, Number(el.getAttribute('font-size'))) }
+  }
+  const barStart = (svg: SVGElement) => Math.min(...Array.from(svg.querySelectorAll('rect[height="18.0"]')).map((rect) => Number(rect.getAttribute('x'))))
+
+  it('keeps a path whole and starts the bars after it', () => {
+    const svg = draw('bar', [['영역', '경로 수'], ['packages/agent_core', 851], ['test', 2499]])!
+    const path = name(svg, 'packages/agent_core')
+    expect(path.said).toBe('packages/agent_core')
+    expect(path.start).toBeGreaterThanOrEqual(0)
+    expect(barStart(svg)).toBeGreaterThan(path.end)
+  })
+
+  it('gives the room of short names to the bars', () => {
+    const short = draw('bar', [['종류', '커밋 수'], ['fix', 1585], ['feat', 1184]])!
+    const long = draw('bar', [['종류', '커밋 수'], ['fix', 1585], ['packages/agent_core', 1184]])!
+    expect(barStart(short)).toBeLessThan(barStart(long))
+  })
+
+  it('cuts a name that would leave no room for the bars, inside the drawing', () => {
+    const whole = '아주 긴 이름이 붙은 항목은 막대가 설 자리를 남기려고 끝을 줄여서 보여 준다'
+    const cut = name(draw('bar', [['항목', '값'], [whole, 3], ['짧은 이름', 5]])!, whole)
+    expect(cut.said.length).toBeLessThan(whole.length)
+    expect(cut.start).toBeGreaterThanOrEqual(0)
   })
 })

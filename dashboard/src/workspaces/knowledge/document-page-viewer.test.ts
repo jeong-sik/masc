@@ -1200,7 +1200,7 @@ describe('<DocumentPreviewCard> RBAC Zero-404, Import to Draft & Lazy HWP Edit',
     },
   )
 
-  it('aborts in-flight original/PDF downloads in DocumentPageViewerHost on document switch and modal close without clobbering successor state', async () => {
+  it('finishes original/PDF downloads after a document switch or modal close without clobbering successor state', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     const docASha = 'a'.repeat(64)
     const docAId = `att_${docASha}`
@@ -1276,8 +1276,8 @@ describe('<DocumentPreviewCard> RBAC Zero-404, Import to Draft & Lazy HWP Edit',
     // Switch viewer from Doc A to Doc B before either download resolves.
     act(() => openDocumentPageViewer(docB))
 
-    expect(origCallA!.signal?.aborted).toBe(true)
-    expect(pdfCallA!.signal?.aborted).toBe(true)
+    expect(origCallA!.signal?.aborted).toBe(false)
+    expect(pdfCallA!.signal?.aborted).toBe(false)
 
     await waitFor(() => {
       expect(view.getByRole('heading', { name: 'doc-b.docx' })).toBeTruthy()
@@ -1287,15 +1287,15 @@ describe('<DocumentPreviewCard> RBAC Zero-404, Import to Draft & Lazy HWP Edit',
 
     const downloadUrlsBeforeSettle = createObjectURL.mock.results.filter((r) => r.value === 'blob:download-file').length
 
-    // Settle Doc A original with 200 OK and Doc A PDF with 500 error: neither may trigger blob download or write actionError onto Doc B.
+    // Doc A's original is still saved; its PDF failure must not be written onto Doc B.
     await act(async () => {
       origCallA!.resolve(new Response('doc-a bytes', { status: 200, headers: { 'Content-Type': 'application/octet-stream' } }))
       pdfCallA!.resolve(new Response(JSON.stringify({ error: 'doc-a pdf failed' }), { status: 500, headers: { 'Content-Type': 'application/json' } }))
       await Promise.resolve()
     })
 
-    expect(anchorClick).not.toHaveBeenCalled()
-    expect(createObjectURL.mock.results.filter((r) => r.value === 'blob:download-file').length).toBe(downloadUrlsBeforeSettle)
+    await waitFor(() => expect(anchorClick).toHaveBeenCalledTimes(1))
+    expect(createObjectURL.mock.results.filter((r) => r.value === 'blob:download-file').length).toBe(downloadUrlsBeforeSettle + 1)
     expect(view.queryByRole('alert')).toBeNull()
 
     // Start Original & PDF downloads on Doc B, then close modal before either resolves.
@@ -1307,8 +1307,8 @@ describe('<DocumentPreviewCard> RBAC Zero-404, Import to Draft & Lazy HWP Edit',
     const pdfCallB = downloadCalls[3]!
 
     act(() => closeDocumentPageViewer())
-    expect(origCallB.signal?.aborted).toBe(true)
-    expect(pdfCallB.signal?.aborted).toBe(true)
+    expect(origCallB.signal?.aborted).toBe(false)
+    expect(pdfCallB.signal?.aborted).toBe(false)
 
     await act(async () => {
       origCallB.resolve(new Response('doc-b bytes', { status: 200, headers: { 'Content-Type': 'application/octet-stream' } }))
@@ -1316,11 +1316,11 @@ describe('<DocumentPreviewCard> RBAC Zero-404, Import to Draft & Lazy HWP Edit',
       await Promise.resolve()
     })
 
-    expect(anchorClick).not.toHaveBeenCalled()
-    expect(createObjectURL.mock.results.filter((r) => r.value === 'blob:download-file').length).toBe(downloadUrlsBeforeSettle)
+    await waitFor(() => expect(anchorClick).toHaveBeenCalledTimes(3))
+    expect(createObjectURL.mock.results.filter((r) => r.value === 'blob:download-file').length).toBe(downloadUrlsBeforeSettle + 3)
   })
 
-  it('aborts in-flight original download on DocumentPreviewCard unmount and attachment switch, and prevents same-tick double fetch', async () => {
+  it('finishes the original download after DocumentPreviewCard unmount or attachment switch, and prevents same-tick double fetch', async () => {
     authSession.value = { ...makeSignedInSession({ role: 'admin' }), contentAccess: 'shared_read_only' }
     const docASha = 'e'.repeat(64)
     const docAId = `att_${docASha}`
@@ -1353,7 +1353,7 @@ describe('<DocumentPreviewCard> RBAC Zero-404, Import to Draft & Lazy HWP Edit',
 
     // Switch attachment while Doc A is still downloading.
     view.rerender(html`<${DocumentPreviewCard} attachment=${docB} fetchImpl=${fetchMock} />`)
-    expect(calls[0]!.signal?.aborted).toBe(true)
+    expect(calls[0]!.signal?.aborted).toBe(false)
     expect((view.getByRole('button', { name: '원본 다운로드' }) as HTMLButtonElement).disabled).toBe(false)
 
     // Settling Doc A with an error must not render an alert on Doc B.
@@ -1367,13 +1367,11 @@ describe('<DocumentPreviewCard> RBAC Zero-404, Import to Draft & Lazy HWP Edit',
     fireEvent.click(view.getByRole('button', { name: '원본 다운로드' }))
     await waitFor(() => expect(calls).toHaveLength(2))
     view.unmount()
-    expect(calls[1]!.signal?.aborted).toBe(true)
-
-    await act(async () => {
-      calls[1]!.resolve(new Response('bytes', { status: 200 }))
-      await Promise.resolve()
-    })
+    expect(calls[1]!.signal?.aborted).toBe(false)
     expect(anchorClick).not.toHaveBeenCalled()
-    expect(createObjectURL).not.toHaveBeenCalled()
+
+    calls[1]!.resolve(new Response('bytes', { status: 200 }))
+    await waitFor(() => expect(anchorClick).toHaveBeenCalledTimes(1))
+    expect(createObjectURL).toHaveBeenCalledTimes(1)
   })
 })

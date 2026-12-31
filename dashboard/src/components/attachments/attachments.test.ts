@@ -1386,7 +1386,7 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
     expect(ytTitle?.getAttribute('title')).toBe('Long Architecture Walkthrough Recording')
   })
 
-  it('aborts in-flight DocumentAttachmentCard downloads on switch and unmount, and ignores same-tick re-entry', async () => {
+  it('finishes DocumentAttachmentCard downloads after a switch or unmount, and ignores same-tick re-entry', async () => {
     const docA = makeAttachmentRef({
       id: ATT_ID_A,
       attachment_id: ATT_ID_A,
@@ -1430,7 +1430,7 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
 
     // Switch attachment while Doc A is still pending.
     view.rerender(html`<${DocumentAttachmentCard} attachment=${docB} />`)
-    expect(calls[0]!.signal?.aborted).toBe(true)
+    expect(calls[0]!.signal?.aborted).toBe(false)
     expect((view.getByRole('button', { name: '다운로드' }) as HTMLButtonElement).disabled).toBe(false)
 
     await act(async () => {
@@ -1443,13 +1443,11 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
     fireEvent.click(view.getByRole('button', { name: '다운로드' }))
     await waitFor(() => expect(calls).toHaveLength(2))
     view.unmount()
-    expect(calls[1]!.signal?.aborted).toBe(true)
-
-    await act(async () => {
-      calls[1]!.resolve(new Response('pdf bytes', { status: 200, headers: { 'Content-Type': 'application/pdf' } }))
-      await Promise.resolve()
-    })
+    expect(calls[1]!.signal?.aborted).toBe(false)
     expect(anchorClick).not.toHaveBeenCalled()
-    expect(createObjectURL).not.toHaveBeenCalled()
+
+    calls[1]!.resolve(new Response('pdf bytes', { status: 200, headers: { 'Content-Type': 'application/pdf' } }))
+    await waitFor(() => expect(anchorClick).toHaveBeenCalledTimes(1))
+    expect(createObjectURL).toHaveBeenCalledTimes(1)
   })
 })

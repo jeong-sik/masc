@@ -133,9 +133,9 @@ export function WorkspaceChatImage({
     setDownloading(false)
     setDownloadError(null)
     return () => {
-      const active = downloadRef.current
+      // The person asked for this file: let it finish saving. Dropping the ref
+      // only stops the late answer from touching the next document's state.
       downloadRef.current = null
-      active?.abort()
     }
   }, [attachment?.attachment_id, attachment?.id, path, epoch, currentWorkspace])
 

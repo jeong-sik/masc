@@ -672,7 +672,7 @@ describe('Same-origin HWP Studio fail-closed privacy protection', () => {
     })
   })
 
-  it('aborts in-flight saved-file download on modal unmount and prevents same-tick double fetch', async () => {
+  it('finishes the saved-file download after modal unmount and prevents same-tick double fetch', async () => {
     const mockEditor = makeMockEditor()
     createEditorMock.mockResolvedValue(mockEditor)
 
@@ -731,15 +731,12 @@ describe('Same-origin HWP Studio fail-closed privacy protection', () => {
 
     const toastsBefore = shellToasts.peek().length
     view.unmount()
-    expect(downloadCalls[0]!.signal?.aborted).toBe(true)
-
-    await act(async () => {
-      downloadCalls[0]!.resolve(new Response('saved bytes', { status: 200, headers: { 'Content-Type': 'application/hwp+zip' } }))
-      await Promise.resolve()
-    })
-
+    expect(downloadCalls[0]!.signal?.aborted).toBe(false)
     expect(anchorClick).not.toHaveBeenCalled()
-    expect(createObjectURL).not.toHaveBeenCalled()
+
+    downloadCalls[0]!.resolve(new Response('saved bytes', { status: 200, headers: { 'Content-Type': 'application/hwp+zip' } }))
+    await waitFor(() => expect(anchorClick).toHaveBeenCalledTimes(1))
+    expect(createObjectURL).toHaveBeenCalledTimes(1)
     expect(shellToasts.peek().length).toBe(toastsBefore)
   })
 

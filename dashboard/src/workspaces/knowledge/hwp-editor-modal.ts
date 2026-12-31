@@ -212,9 +212,9 @@ export function HwpEditorModal({
   useEffect(() => {
     setDownloadingSaved(false)
     return () => {
-      const active = downloadSavedRef.current
+      // The person asked for this file: let it finish saving. Dropping the ref
+      // only stops the late answer from touching the next document's state.
       downloadSavedRef.current = null
-      active?.abort()
     }
   }, [attachment.attachment_id, savedAttachment?.attachment_id, savedAttachment?.url])
 

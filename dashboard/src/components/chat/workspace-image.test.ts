@@ -161,7 +161,7 @@ it('reuses the shared LRU cache across remounts and releases leases on unmount',
   expect(getWorkspaceMediaCacheStats().activeLeases).toBe(0)
 })
 
-it('aborts in-flight lightbox download on unmount and path switch, and guards same-tick double-click', async () => {
+it('finishes a lightbox download after unmount or path switch, and guards same-tick double-click', async () => {
   vi.stubGlobal('IntersectionObserver', undefined)
   const pathA = '/api/v1/attachments/att_' + '1'.repeat(64)
   const pathB = '/api/v1/attachments/att_' + '2'.repeat(64)
@@ -179,10 +179,9 @@ it('aborts in-flight lightbox download on unmount and path switch, and guards sa
 
   const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
   const createObjectURL = vi.fn(() => 'blob:img-url')
-  vi.stubGlobal('URL', class extends URL {
-    static override createObjectURL = createObjectURL
-    static override revokeObjectURL = vi.fn()
-  })
+  // Assigned, not subclassed: a finished download revokes its URL a second later,
+  // after this test has put the global back, and jsdom's URL has no revokeObjectURL.
+  vi.stubGlobal('URL', Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() }))
 
   const epoch = currentSessionEpoch()
   const view = render(html`<${WorkspaceChatImage} path=${pathA} caption="이미지 A" workspaceEpoch=${epoch} />`)
@@ -198,9 +197,9 @@ it('aborts in-flight lightbox download on unmount and path switch, and guards sa
   })
   await waitFor(() => expect(downloadCalls).toHaveLength(1))
 
-  // Switching image path aborts the in-flight download for Image A and avoids clobbering Image B.
+  // Switching image path leaves Image A's download running; its failure must not show on Image B.
   view.rerender(html`<${WorkspaceChatImage} path=${pathB} caption="이미지 B" workspaceEpoch=${epoch} />`)
-  expect(downloadCalls[0]!.signal?.aborted).toBe(true)
+  expect(downloadCalls[0]!.signal?.aborted).toBe(false)
 
   await act(async () => {
     downloadCalls[0]!.resolve(new Response('download failed', { status: 500 }))
@@ -214,12 +213,10 @@ it('aborts in-flight lightbox download on unmount and path switch, and guards sa
   const objectUrlCountBeforeUnmount = createObjectURL.mock.calls.length
 
   view.unmount()
-  expect(downloadCalls[1]!.signal?.aborted).toBe(true)
-
-  await act(async () => {
-    downloadCalls[1]!.resolve(new Response(png, { status: 200, headers: { 'Content-Type': 'image/png' } }))
-    await Promise.resolve()
-  })
+  expect(downloadCalls[1]!.signal?.aborted).toBe(false)
   expect(anchorClick).not.toHaveBeenCalled()
-  expect(createObjectURL.mock.calls.length).toBe(objectUrlCountBeforeUnmount)
+
+  downloadCalls[1]!.resolve(new Response(png, { status: 200, headers: { 'Content-Type': 'image/png' } }))
+  await waitFor(() => expect(anchorClick).toHaveBeenCalledTimes(1))
+  expect(createObjectURL.mock.calls.length).toBe(objectUrlCountBeforeUnmount + 1)
 })

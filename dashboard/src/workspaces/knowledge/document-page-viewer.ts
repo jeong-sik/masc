@@ -423,9 +423,9 @@ export function DocumentPreviewCard({
     setDownloadingOrig(false)
     setDownloadError(null)
     return () => {
-      const active = downloadOrigRef.current
+      // The person asked for this file: let it finish saving. Dropping the ref
+      // only stops the late answer from touching the next document's state.
       downloadOrigRef.current = null
-      active?.abort()
     }
   }, [attachment.attachment_id, attachment.url, epoch])
 
@@ -1013,12 +1013,10 @@ export function DocumentPageViewerModal({
     setDownloadingPdf(false)
     setActionError(null)
     return () => {
-      const orig = downloadOrigRef.current
+      // The person asked for this file: let it finish saving. Dropping the ref
+      // only stops the late answer from touching the next document's state.
       downloadOrigRef.current = null
-      orig?.abort()
-      const pdf = downloadPdfRef.current
       downloadPdfRef.current = null
-      pdf?.abort()
     }
   }, [attachment.attachment_id, attachment.url, epoch])
 

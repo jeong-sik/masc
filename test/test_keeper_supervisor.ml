@@ -516,7 +516,7 @@ let test_unreadable_meta_parking_preserves_same_time_copies () =
   let name = "same-time-parking" in
   let path = Keeper_types_profile.keeper_meta_path config name in
   Fs_compat.mkdir_p (Filename.dirname path);
-  let copies = [ "first unreadable counters"; "second unreadable counters" ] in
+  let copies = [ {|{"goal":"first"}|}; {|{"goal":"second"}|} ] in
   let roster_heard = ref 0 in
   let id = "unreadable-meta-parking-roster" in
   Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id
@@ -532,8 +532,12 @@ let test_unreadable_meta_parking_preserves_same_time_copies () =
     List.iter
       (fun bytes ->
         Fs_compat.save_file path bytes;
-        KR.For_testing.park_unreadable_meta_before_rematerialization
-          ~now:12345. config name)
+        match
+          Masc.Keeper_meta_commit.set_aside_undecodable ~now:12345. config
+            ~keeper_name:name
+        with
+        | Ok () -> ()
+        | Error detail -> fail detail)
       copies);
   (* A parked meta leaves the Keepers that the runtime document lists. *)
   check int "each parked meta announces the roster" 2 !roster_heard;
@@ -635,10 +639,9 @@ let test_declarative_boot_rematerializes_incompatible_meta () =
       in
       check int "the loss is named once, in the reader's WARN" 1
         (count_exact Log.Warn expected_warn);
-      (* Parking empties the path before keeper_up rewrites it, so the
-         reader's problem record clears on the not-exists branch and no
-         "parse recovered" INFO follows; the parking WARN is the line that
-         closes the episode. *)
+      (* The create empties the path before it writes, and clears the
+         reader's problem record with it, so no "parse recovered" INFO
+         follows; the parking WARN is the line that closes the episode. *)
       let count_prefix level prefix =
         keeper_entries
         |> List.filter (fun (entry : Log.Ring.entry) ->

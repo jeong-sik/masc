@@ -710,48 +710,6 @@ let materialized_reload_boot_error ~name ~toml_path (err : boot_meta_error) =
        "materialized declarative keeper %s from %s but failed to reload meta: %s"
        name toml_path err.message)
 
-(* #29610 reads a meta this binary cannot decode as absent and leaves the
-   file in place for the operator — but this boot path then persists a fresh
-   meta over that same file, which is how the 2026-08-29 schema cut zeroed
-   nine keepers' counters with no copy left. Before re-materialising, move
-   the unreadable file aside; parking failure never blocks recovery. *)
-let park_unreadable_meta_before_rematerialization ?(now = Unix.time ()) config name =
-  let path = Keeper_types_profile.keeper_meta_path config name in
-  if Fs_compat.file_exists path
-  then (
-    try
-      (* Reserve a fresh sibling atomically: rename may replace only our own
-         empty reservation, never an earlier recovery copy from this second. *)
-      let parked =
-        Filename.temp_file
-          ~temp_dir:(Filename.dirname path)
-          (Printf.sprintf "%s.rejected-%d-" (Filename.basename path) (int_of_float now))
-          ""
-      in
-      (match Sys.rename path parked with
-       | () -> ()
-       | exception (Sys_error _ as error) ->
-         (try Sys.remove parked with Sys_error _ -> ());
-         raise error);
-      (* The Keeper left the stored metas, which name the Keepers the runtime
-         document lists. A re-materialisation that fails leaves it out. *)
-      Keeper_row_broadcast.roster_changed ();
-      Log.Keeper.warn
-        "parked unreadable keeper meta %s -> %s (counters preserved for operator recovery)"
-        path
-        parked
-    with Sys_error detail ->
-      Log.Keeper.error
-        "could not park unreadable keeper meta %s before re-materialization: %s"
-        path
-        detail)
-;;
-
-module For_testing = struct
-  let park_unreadable_meta_before_rematerialization ~now config name =
-    park_unreadable_meta_before_rematerialization ~now config name
-end
-
 (* The periodic sweep and a just-saved declaration can arrive together.
    The mutex is in memory, outside the manifest and intake locks. The second
    reader must see the first one's metadata before deciding to materialize. *)
@@ -773,8 +731,6 @@ let load_boot_meta_locked ?saved_sha256 (ctx : _ context) name
             Log.Keeper.info
               "bootstrapping declarative keeper %s from %s"
               name toml_path;
-            if Option.is_none saved_sha256 then
-              park_unreadable_meta_before_rematerialization ctx.config name;
             match declarative_materialization_defaults ctx.config name with
             | Error err -> Error err
             | Ok defaults -> (

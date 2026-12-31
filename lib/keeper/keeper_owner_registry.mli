@@ -198,7 +198,10 @@ val create_meta
     an empty actor is installed. When [intake_token] is supplied, the caller's
     already-open exact-name intake transaction is reused instead of reacquiring
     the same fence. [initial_input] uses the Owner's creation-only command;
-    ordinary metadata creation never infers a new-trace input authority. Once
+    ordinary metadata creation never infers a new-trace input authority. A
+    stored meta that this build does not decode is set aside first; when that
+    fails, the answer is [Store_fenced], the file keeps its bytes, and the same
+    name can be created again once the folder takes writes. Once
     the pool has its canonical restart reader, finish the new actor's retained
     startup calls before committing metadata or a new input birth. A failed
     completion returns the unavailable exact Owner instead of creation success. *)

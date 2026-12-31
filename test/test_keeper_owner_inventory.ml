@@ -891,6 +891,85 @@ let test_create_waits_for_lifecycle_admission_before_installing_owner () =
          (Owner_registry.For_testing.installed_owner_count ~base_path))
 ;;
 
+(* A stored meta of another schema, and the empty Owner inventory that a
+   running server has when the file appears after its start. *)
+let with_undecodable_meta name f =
+  Eio_main.run @@ fun env ->
+  if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let base_path = temp_dir () in
+  Fun.protect
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
+    (fun () ->
+       Eio.Switch.run @@ fun sw ->
+       let config = Workspace.default_config base_path in
+       ignore (Workspace.init config ~agent_name:(Some "owner-create-test"));
+       (match Owner_registry.install_from_store ~sw ~operation_runner:None config with
+        | Ok count -> check int "no Owner is installed" 0 count
+        | Error error -> fail (Owner_registry.install_error_to_string error));
+       let path = Keeper_types_profile.keeper_meta_path config name in
+       mkdir_p (Filename.dirname path);
+       let bytes = {|{"goal":"counters of another schema"}|} in
+       write_file path bytes;
+       f ~config ~base_path ~path ~bytes)
+;;
+
+let set_aside_copies path =
+  let prefix = Filename.basename path ^ ".rejected-" in
+  let folder = Filename.dirname path in
+  Sys.readdir folder
+  |> Array.to_list
+  |> List.filter (String.starts_with ~prefix)
+  |> List.map (fun name -> Fs_compat.load_file (Filename.concat folder name))
+;;
+
+let check_created config name = function
+  | Error error -> fail (Owner_registry.command_error_to_string error)
+  | Ok None -> fail "the create removed the metadata"
+  | Ok (Some (_ : Keeper_meta_contract.keeper_meta)) ->
+    (match Keeper_meta_store.read_meta config name with
+     | Ok (Some persisted) -> check string "the new meta is stored" name persisted.name
+     | Ok None -> fail "the new meta is not at its path"
+     | Error detail -> fail detail)
+;;
+
+(* masc_keeper_up reaches [create_meta] without the boot path, which was the
+   only one that set the old file aside. *)
+let test_create_keeps_the_bytes_of_an_undecodable_meta () =
+  let name = "create-over-undecodable" in
+  with_undecodable_meta name @@ fun ~config ~base_path ~path ~bytes ->
+  Owner_registry.create_meta ~base_path (make_meta name) |> check_created config name;
+  check (list string) "the old bytes are beside it, once" [ bytes ] (set_aside_copies path)
+;;
+
+let test_create_writes_nothing_over_a_meta_it_cannot_set_aside () =
+  (* Root ignores permission bits, so the move would not fail. *)
+  if Unix.geteuid () = 0 then skip ();
+  let name = "create-cannot-set-aside" in
+  with_undecodable_meta name @@ fun ~config ~base_path ~path ~bytes ->
+  let folder = Filename.dirname path in
+  (* The Owner opens its operation store in this folder before the create. *)
+  mkdir_p (Filename.concat folder name);
+  let writable = (Unix.stat folder).Unix.st_perm in
+  let refused =
+    Fun.protect
+      ~finally:(fun () -> Unix.chmod folder writable)
+      (fun () ->
+         Unix.chmod folder 0o555;
+         Owner_registry.create_meta ~base_path (make_meta name))
+  in
+  (match refused with
+   | Error (Owner_registry.Command_rejected (Keeper_owner_error.Store_fenced _)) -> ()
+   | Error error ->
+     fail ("refused for another reason: " ^ Owner_registry.command_error_to_string error)
+   | Ok _ -> fail "created a Keeper over a meta that was not set aside");
+  check string "the old bytes are still at the path" bytes (Fs_compat.load_file path);
+  check (list string) "no copy is left behind" [] (set_aside_copies path);
+  (* A write that had been tried would have failed too, and an Owner whose
+     write failed refuses every later one until a restart. *)
+  Owner_registry.create_meta ~base_path (make_meta name) |> check_created config name;
+  check (list string) "the retry keeps the old bytes" [ bytes ] (set_aside_copies path)
+;;
+
 let suites =
   [ ( "inventory, projection and shutdown"
     , [ test_case
@@ -925,6 +1004,14 @@ let suites =
             "root inventory reads an undecodable meta as absent and boot re-materialises it"
             `Quick
             test_root_inventory_reads_undecodable_meta_as_absent_and_boot_rematerializes
+      ; test_case
+            "create keeps the bytes of an undecodable meta"
+            `Quick
+            test_create_keeps_the_bytes_of_an_undecodable_meta
+      ; test_case
+            "create writes nothing over a meta it cannot set aside"
+            `Quick
+            test_create_writes_nothing_over_a_meta_it_cannot_set_aside
       ; test_case
             "projection replacement preserves identity and root isolation"
             `Quick

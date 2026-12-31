@@ -24,6 +24,50 @@ let creates_or_removes_meta = function
   | Keeper_owner_reducer.No_persistence | Keeper_owner_reducer.Replace_snapshot _ -> false
 ;;
 
+(* [Filename.temp_file] reserves the new name, so the rename replaces only that
+   empty file and never a copy that an earlier move left. *)
+let rename_aside ~now path =
+  match
+    Filename.temp_file
+      ~temp_dir:(Filename.dirname path)
+      (Printf.sprintf "%s.rejected-%.0f-" (Filename.basename path) now)
+      ""
+  with
+  | exception Sys_error detail -> Error detail
+  | parked ->
+    (match Sys.rename path parked with
+     | () -> Ok parked
+     | exception Sys_error detail ->
+       (try Sys.remove parked with Sys_error _ -> ());
+       Error detail)
+;;
+
+let set_aside_undecodable ~now config ~keeper_name =
+  match Keeper_meta_store.read_meta_presence config keeper_name with
+  | Ok (Keeper_meta_store.Meta_absent | Keeper_meta_store.Meta_present _) -> Ok ()
+  | Error detail -> Error detail
+  | Ok (Keeper_meta_store.Meta_not_current _) ->
+    let path = Keeper_types_profile.keeper_meta_path config keeper_name in
+    (match rename_aside ~now path with
+     | Error detail ->
+       Log.Keeper.error
+         "could not park unreadable keeper meta %s; it stays and no new one is written: %s"
+         path
+         detail;
+       Error (Printf.sprintf "could not set aside the unreadable meta %s: %s" path detail)
+     | Ok parked ->
+       (* The path is empty now, so what a reader last said of it is over. *)
+       Keeper_meta_store.Problem_report_state.clear
+         ~site:Keeper_meta_store.Problem_report_state.Meta_read
+         ~path;
+       Keeper_row_broadcast.roster_changed ();
+       Log.Keeper.warn
+         "parked unreadable keeper meta %s -> %s (counters preserved for operator recovery)"
+         path
+         parked;
+       Ok ())
+;;
+
 let commit ~on_uncertain store transition =
   let attempt write =
     match write () with

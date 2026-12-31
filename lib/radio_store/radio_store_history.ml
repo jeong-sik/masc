@@ -126,7 +126,7 @@ type script = {
   source : Story.source option;
 }
 
-let scripts db ~channel ~kind ~cursor ~most =
+let scripts_within reading ~channel ~kind ~cursor ~most =
   let* () = if most > 0 then Ok () else Error "script page size must be positive" in
   let through, after = match cursor with
     | Latest -> "", []
@@ -146,10 +146,12 @@ let scripts db ~channel ~kind ~cursor ~most =
       "WITH page AS (%s ORDER BY at_time DESC, id DESC LIMIT ?) \
        SELECT %s FROM page JOIN segments s ON s.id = page.id ORDER BY page.at_time DESC, page.id DESC"
       (String.concat " UNION ALL " (List.map (Fun.const range) kinds)) (Piece.columns "s") in
-  Database.snapshot db (fun reading ->
-    let* rows = Database.rows reading sql (List.concat_map values kinds @ [ Db.number most ]) heard in
-    let id (piece : Piece.kept) = piece.piece.pc_id in
-    let+ credit = duties reading (List.map (fun (piece, _) -> id piece) rows) in
-    List.map (fun (spoken, at) ->
-      let role, source = credit (id spoken) in
-      { spoken; at; role; source }) rows)
+  let* rows = Database.rows reading sql (List.concat_map values kinds @ [ Db.number most ]) heard in
+  let id (piece : Piece.kept) = piece.piece.pc_id in
+  let+ credit = duties reading (List.map (fun (piece, _) -> id piece) rows) in
+  List.map (fun (spoken, at) ->
+    let role, source = credit (id spoken) in
+    { spoken; at; role; source }) rows
+
+let scripts db ~channel ~kind ~cursor ~most =
+  Database.snapshot db (fun reading -> scripts_within reading ~channel ~kind ~cursor ~most)

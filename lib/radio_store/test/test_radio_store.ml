@@ -908,6 +908,8 @@ let () =
         station "a cited source is part of the question" Radio_verdict_cases.sourced;
         station "a script decided while its question was open" Radio_verdict_cases.overtaken;
         station "a script that is given up" Radio_verdict_cases.withdrawn;
+        station "a question holds all that belongs to the script" Radio_question_cases.whole;
+        station "a source goes along whole or not at all" Radio_question_cases.room;
         station "an approved script is recorded and queued" Radio_release_cases.from_a_patch;
         case "a worker that starts again asks in the same words" (fun ~state ~file:_ ->
           let asked = using state Radio_verdict_cases.before_the_restart in

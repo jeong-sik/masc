@@ -1,0 +1,112 @@
+(* What a patch gets to see of a presenter's script. *)
+module Config = Radio_station.Config
+module Copy = Radio_store.Copy
+module Database = Radio_store.Database
+module Db = Addon_database
+module Json = Yojson.Safe.Util
+module Question = Radio_store.Script_question
+module Script = Radio_store.Script
+module Verdict = Radio_store.Script_verdict
+
+open Radio_desk_fixture
+
+let station = ok (Config.of_toml {|
+station = { timezone = "UTC" }
+participants = { newsroom = ["editor"] }
+[[channels]]
+id = "main"
+name = "Main"
+shows = [ { start_hour = 0, end_hour = 1, title = "Night", host = "hana" },
+          { start_hour = 1, end_hour = 2, title = "Dawn", host = "mina" },
+          { start_hour = 2, end_hour = 3, title = "Morning", host = "rin" } ]
+|})
+
+let hour = 3600.
+let during_the_morning = (2. *. hour) +. 300.
+
+let heard db n speaker at words =
+  Radio_break_cases.change db
+    "INSERT INTO segments(id,kind,status,speaker,text,audio_file,duration,programme_key, \
+                          created_at,started_at,ends_at,start_seq) \
+     VALUES (?1,'voice','finished',?2,?3,'voice',10,'show',?4,?4,?4+10,?5)"
+    [ Db.text (Printf.sprintf "line-%d" n); Db.text speaker; Db.text words; Db.real at; Db.number n ]
+
+let url = "https://transit.example/bus"
+
+let copy ?request words =
+  let source =
+    `Assoc [ "publisher", `String "Transit"; "checked_on", `String "1970-01-01"; "url", `String url;
+             "fact", `String "Eight on weekdays" ] in
+  let request = Option.fold ~none:[] ~some:(fun id -> [ "request_id", `String id ]) request in
+  Yojson.Safe.to_string (`Assoc ([ "text", `String words; "script_source", source ] @ request))
+
+let page = { Question.title = Some "Timetable"; text = String.make 4000 'x' ^ " weekdays until eight" }
+
+let desk ?(fits = Fun.const true) ?(fetched = fun _ -> Ok page) () : Question.desk =
+  { previous = (fun _ _ _ -> Ok None); passage = (fun _ _ -> Ok None); fetched; fits }
+
+let context db = Radio_assignment_cases.context db station during_the_morning
+
+(* The station composes it in the transaction that files the script. *)
+let compose ?fits ?fetched db kept =
+  let ctx = context db in
+  Database.transaction db (fun w -> Question.write (Database.reading w) ctx (desk ?fits ?fetched ()) kept)
+
+let shown (question : Verdict.question) = Yojson.Safe.from_string question.text
+let strings name rows = List.map (fun row -> Json.to_string (Json.member name row)) rows
+let list name json = Json.to_list (Json.member name json)
+let texts = Alcotest.(check (list string))
+let not_fetched = List.map (fun (source : Verdict.source) -> source.url, source.not_fetched)
+let sources = Alcotest.(check (list (pair string (option string))))
+
+let lines db =
+  heard db 1 "hana" (0.5 *. hour) "Good night";
+  heard db 2 "mina" (1.5 *. hour) "The first trains are running";
+  heard db 3 "rin" (2. *. hour +. 60.) "Good morning"
+
+let whole db =
+  lines db;
+  let request = Radio_assignment_cases.new_request db ~channel:"main" ~listener:"Jun"
+      ~query:"Is there a late bus?" ~at:(2. *. hour) in
+  let first = Radio_verdict_cases.script db ~copy:(copy ~request "The last bus leaves at eight") () in
+  let asked = Radio_verdict_cases.ask db ~sources:[ Radio_verdict_cases.held url ] first in
+  let _ = Radio_verdict_cases.settle db asked (Radio_verdict_cases.answer "revise" ~note:"Say on which days") in
+  let ctx = context db and better = ok (Copy.of_string (copy ~request "On weekdays the last bus leaves at eight")) in
+  let question, asked = write db (fun w ->
+    let open Result.Syntax in
+    let* kept = Script.revise w "first" ~revision:1 better ~at:104. in
+    let* question = Question.write (Database.reading w) ctx (desk ()) kept in
+    let+ asked = Verdict.ask w kept question ~at:105. in
+    question, asked) in
+  let json = shown question in
+  Alcotest.(check string) "the words to judge" "On weekdays the last bus leaves at eight"
+    Json.(json |> member "draft" |> member "copy" |> member "text" |> to_string);
+  texts "what was said of the words before them" [ "Say on which days" ]
+    (strings "feedback" (list "earlier_versions" json));
+  texts "the source as the station found it" [ page.text ] (strings "text" (list "sources" json));
+  sources "which the records say, too" [ url, None ] (not_fetched asked.sources);
+  Alcotest.(check string) "what the listener wrote" "Is there a late bus?"
+    Json.(json |> member "listener_request" |> member "query" |> to_string);
+  texts "this programme and the one before it" [ "Good morning"; "The first trains are running" ]
+    (strings "text" (list "recently_aired" json))
+
+let room db =
+  lines db;
+  let kept = Radio_verdict_cases.script db ~copy:(copy "The last bus leaves at eight") () in
+  let size = String.length (ok (compose db kept)).text in
+  let at_most most text = String.length text <= most in
+  let tight = ok (compose db kept ~fits:(at_most (size - 1))) in
+  sources "the source stays" [ url, None ] (not_fetched tight.sources);
+  texts "and the last line" [ "Good morning" ] (strings "text" (list "recently_aired" (shown tight)));
+  Alcotest.(check bool) "it says that there were others" true
+    Json.(shown tight |> member "earlier_lines_left_out" |> to_bool);
+  let short = ok (compose db kept ~fits:(at_most (size - 1000))) in
+  Alcotest.(check bool) "a source is there whole or not at all" true
+    (List.for_all (fun (_, why) -> Option.is_some why) (not_fetched short.sources));
+  Alcotest.(check bool) "no part of it" false
+    (List.exists (fun row -> Json.member "text" row <> `Null) (list "sources" (shown short)));
+  Alcotest.(check int) "the lines fit without it" 2 (List.length (list "recently_aired" (shown short)));
+  Alcotest.(check bool) "a script without room is not asked about" true
+    (Result.is_error (compose db kept ~fits:(at_most 10)));
+  let closed = ok (compose db kept ~fetched:(fun _ -> Error "the server answered with HTTP 404")) in
+  sources "why there is no text" [ url, Some "the server answered with HTTP 404" ] (not_fetched closed.sources)

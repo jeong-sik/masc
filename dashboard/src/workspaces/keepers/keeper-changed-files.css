@@ -1,0 +1,121 @@
+/* The files a Keeper changed, above its file tree (keeper-changed-files.ts). */
+
+.kp-files-left {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+  max-height: calc(100dvh - 14rem);
+}
+
+.kp-files-left > .kp-files-tree-pane {
+  min-height: 0;
+}
+
+.kp-files-left > .kp-changed {
+  flex-shrink: 0;
+  max-height: calc((100dvh - 14rem) / 2);
+}
+
+.kp-changed-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-2);
+  border-bottom: 1px solid var(--line-quiet);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+}
+
+.kp-changed-head h3,
+.kp-changed-title {
+  margin: 0;
+  font: inherit;
+}
+
+.kp-changed-place {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.kp-changed-branch {
+  color: var(--fg-3);
+  font-size: var(--fs-11);
+}
+
+.kp-changed-title {
+  padding: var(--sp-1) var(--sp-2) var(--sp-0);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+}
+
+.kp-changed-row {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(0, 1fr);
+  gap: var(--sp-1);
+  align-items: baseline;
+  width: 100%;
+  padding: var(--sp-0) var(--sp-2);
+  border: 0;
+  background: transparent;
+  color: var(--fg-1);
+  font: inherit;
+  font-size: var(--fs-12);
+  text-align: left;
+}
+
+button.kp-changed-row {
+  cursor: pointer;
+}
+
+button.kp-changed-row:hover,
+button.kp-changed-row[aria-pressed='true'] {
+  background: color-mix(in oklch, var(--brass-1) 14%, transparent);
+}
+
+button.kp-changed-row:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.kp-changed-kind {
+  color: var(--fg-3);
+}
+
+.kp-changed-kind:is([data-change='added'], [data-change='new']) {
+  color: var(--ok-fg);
+}
+
+.kp-changed-kind:is([data-change='deleted'], [data-change='unmerged']) {
+  color: var(--err-fg);
+}
+
+.kp-changed-path {
+  overflow-wrap: anywhere;
+}
+
+.kp-changed-note {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: var(--sp-1) var(--sp-2);
+  color: var(--fg-3);
+  font-size: var(--fs-12);
+}
+
+:root[data-mobile='true'] .kp-files-left {
+  max-height: none;
+}
+
+:root[data-mobile='true'] .kp-files-left > .kp-changed {
+  max-height: 36dvh;
+  overflow: auto;
+}
+
+:root[data-mobile='true'] .kp-changed button {
+  min-height: var(--mobile-touch-target-min);
+  align-items: center;
+}

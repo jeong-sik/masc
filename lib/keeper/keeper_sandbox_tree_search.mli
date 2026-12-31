@@ -153,10 +153,13 @@ val search :
 type pathspec =
   | No_path
   | File of { name : string; must_exist : bool }
-      (** [name] is one path component. With [must_exist], a missing file is
-          {!File_missing} rather than Git's own answer. *)
+      (** [name] is a path below the directory. With [must_exist], a missing
+          file is {!File_missing} rather than Git's own answer. *)
 
 type git_answer = {
+  git_root : string;
+      (** The Keeper's root as the sandbox spells it, for an absolute path in
+          [git_output]. Not for a client. *)
   git_checkout : string list;  (** The checkout, as physical components under the root. *)
   git_directory : string list;
       (** The directory asked about, physical: where a link on the way led. *)

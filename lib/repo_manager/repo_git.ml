@@ -710,16 +710,29 @@ let no_commit_yet_args =
   ; "--untracked-files=no"; "--ignore-submodules=all"
   ]
 
+type last_commit =
+  | Commit_recorded
+  | No_commit_yet
+  | Commit_unreadable
+
 (* Git prints "(initial)" as [branch.oid] both for a branch without a commit
    and for one whose ref holds no commit name. The second has "(unknown)" as
    its [branch.head]. *)
-let no_commit_yet_of_porcelain_v2_z output =
+let last_commit_of_porcelain_v2_z output =
   let find = porcelain_v2_headers output in
   match find "branch.oid", find "branch.head" with
   | Some oid, Some head ->
-      Stdlib.Ok (String.equal oid "(initial)" && not (String.equal head "(unknown)"))
+      Stdlib.Ok
+        (if not (String.equal oid "(initial)") then Commit_recorded
+         else if String.equal head "(unknown)" then Commit_unreadable
+         else No_commit_yet)
   | None, _ -> Stdlib.Error "git status --branch printed no branch.oid header"
   | _, None -> Stdlib.Error no_branch_head
+
+let no_commit_yet_of_porcelain_v2_z output =
+  Result.map
+    (function No_commit_yet -> true | Commit_recorded | Commit_unreadable -> false)
+    (last_commit_of_porcelain_v2_z output)
 
 let no_commit_yet_at ?(timeout_sec = inspection_timeout_sec) ~local_path () =
   match run_git_raw ~cwd:local_path ~env:read_only_git_env ~timeout_sec no_commit_yet_args with
@@ -878,6 +891,16 @@ type worktree_list = {
   wl_truncated : bool;
 }
 
+type located_worktree = {
+  lw_path : string;
+  lw_entry : worktree_entry;
+}
+
+type located_worktree_list = {
+  ll_worktrees : located_worktree list;
+  ll_truncated : bool;
+}
+
 (* Fields of one [git worktree list --porcelain -z] record, filled as the
    attribute lines are read. [wf_state] is the one of branch, detached and bare
    that the record named. *)
@@ -937,10 +960,8 @@ let rec worktree_read_fields acc = function
       in
       worktree_read_fields acc rest
 
-(* One record: [worktree PATH] first, then attribute lines. Only the last path
-   component is kept, because the list is served to clients that may not see
-   the host's directory layout. *)
-let worktree_entry_of_record ~main = function
+(* One record: [worktree PATH] first, then attribute lines. *)
+let located_worktree_of_record ~main = function
   | [] -> Stdlib.Error "git worktree record is empty"
   | first :: rest ->
       let open Result.Syntax in
@@ -968,8 +989,11 @@ let worktree_entry_of_record ~main = function
       (match wt_state, fields.wf_head with
        | Worktree_bare, (Some _ | None) | (Worktree_branch _ | Worktree_detached), Some _ ->
            Stdlib.Ok
-             { wt_name; wt_main = main; wt_head = fields.wf_head; wt_state
-             ; wt_locked = fields.wf_locked; wt_prunable = fields.wf_prunable }
+             { lw_path = path
+             ; lw_entry =
+                 { wt_name; wt_main = main; wt_head = fields.wf_head; wt_state
+                 ; wt_locked = fields.wf_locked; wt_prunable = fields.wf_prunable }
+             }
        | (Worktree_branch _ | Worktree_detached), None ->
            Stdlib.Error "git worktree record has no HEAD")
 
@@ -994,21 +1018,29 @@ let worktree_records_of_output output =
      reports the cut. *)
   group [] [] fields
 
-let worktree_list_of_porcelain ~max_entries output =
+let located_worktrees_of_porcelain ~max_entries output =
   if max_entries < 1 then Stdlib.Error "git worktree listing needs max_entries of at least 1"
   else
     let open Result.Syntax in
     let* records = worktree_records_of_output output in
     let rec take acc count = function
-      | [] -> Stdlib.Ok { wl_entries = List.rev acc; wl_truncated = false }
+      | [] -> Stdlib.Ok { ll_worktrees = List.rev acc; ll_truncated = false }
       | _ :: _ when count >= max_entries ->
-          Stdlib.Ok { wl_entries = List.rev acc; wl_truncated = true }
+          Stdlib.Ok { ll_worktrees = List.rev acc; ll_truncated = true }
       | record :: rest ->
-          (match worktree_entry_of_record ~main:(count = 0) record with
+          (match located_worktree_of_record ~main:(count = 0) record with
            | Stdlib.Error msg -> Stdlib.Error msg
            | Stdlib.Ok entry -> take (entry :: acc) (count + 1) rest)
     in
     take [] 0 records
+
+let worktree_list_of_porcelain ~max_entries output =
+  Result.map
+    (fun located ->
+      { wl_entries = List.map (fun worktree -> worktree.lw_entry) located.ll_worktrees
+      ; wl_truncated = located.ll_truncated
+      })
+    (located_worktrees_of_porcelain ~max_entries output)
 
 let worktree_list_args = [ "worktree"; "list"; "--porcelain"; "-z" ]
 

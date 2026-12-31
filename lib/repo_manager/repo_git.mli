@@ -225,6 +225,15 @@ val no_commit_yet_args : string list
 val no_commit_yet_of_porcelain_v2_z : string -> (bool, string) result
 (** Reads what {!no_commit_yet_args} printed. *)
 
+(** The commit the checked-out branch is at. *)
+type last_commit =
+  | Commit_recorded
+  | No_commit_yet
+  | Commit_unreadable  (** The branch's ref holds no commit name. *)
+
+val last_commit_of_porcelain_v2_z : string -> (last_commit, string) result
+(** Reads the headers of [git status --porcelain=v2 --branch -z]. *)
+
 val file_paths_at :
   ?timeout_sec:float -> local_path:string -> unit -> (string list, string) result
 (** Enumerate tracked and nonignored untracked paths relative to the checkout
@@ -294,6 +303,23 @@ type worktree_list = {
   wl_entries : worktree_entry list;  (** In git's order, main worktree first. *)
   wl_truncated : bool;  (** More worktrees existed than [max_entries]. *)
 }
+
+(** A worktree with the absolute path Git names it by, where Git ran. For a
+    caller that turns the path into a place inside a tree it may show; the path
+    itself is not for a client. *)
+type located_worktree = {
+  lw_path : string;
+  lw_entry : worktree_entry;
+}
+
+type located_worktree_list = {
+  ll_worktrees : located_worktree list;  (** As {!worktree_list}. *)
+  ll_truncated : bool;
+}
+
+val located_worktrees_of_porcelain :
+  max_entries:int -> string -> (located_worktree_list, string) result
+(** {!worktree_list_of_porcelain}, with each worktree's path. *)
 
 val worktree_list_of_porcelain :
   max_entries:int -> string -> (worktree_list, string) result

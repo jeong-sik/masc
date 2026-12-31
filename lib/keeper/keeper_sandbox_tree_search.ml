@@ -15,7 +15,7 @@
    repository and the work tree itself ([GIT_DIR], [GIT_WORK_TREE], which
    win over [core.worktree] and stop the search for a repository above the
    checkout), reads no system or global configuration, and turns off what
-   these two commands could run or reshape: the fsmonitor hook, lazy
+   its commands could run or reshape: the fsmonitor hook, lazy
    fetch, textconv, submodule recursion, the pager, and grep's column and
    full-name output. The threat model is in the interface. *)
 
@@ -453,9 +453,14 @@ type pathspec =
   | No_path
   | File of { name : string; must_exist : bool }
 
-type git_answer = { git_checkout : string list; git_directory : string list; git_output : string }
+type git_answer = {
+  git_root : string;
+  git_checkout : string list;
+  git_directory : string list;
+  git_output : string;
+}
 
-(* [$3] the bound, [$4] [none] or [file], [$5] a file name in the
+(* [$3] the bound, [$4] [none] or [file], [$5] a file's path below the
    directory, [$6] 1 when that file must exist; Git's own arguments follow.
    After the checkout the directory's physical path goes out too, so a
    caller sees where a link on the way led. A file's pathspec is its path
@@ -510,7 +515,7 @@ let git_with ~(run : run) ~root ~dir ~pathspec ~max_bytes args =
   | Ok (place, directory, body) ->
     (let* git_checkout = place_under ~root place in
      let* git_directory = place_under ~root directory in
-     Ok { git_checkout; git_directory; git_output = body })
+     Ok { git_root = root; git_checkout; git_directory; git_output = body })
     |> unreadable
 ;;
 

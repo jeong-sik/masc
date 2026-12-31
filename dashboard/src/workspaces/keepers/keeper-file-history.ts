@@ -17,6 +17,7 @@ import {
   type FileComparison,
   type WholeFileChange,
 } from './keeper-file-history-api'
+import { fileFailureText } from './keeper-files-api'
 import './keeper-file-history.css'
 
 const UNCOMMITTED: FileComparison = { kind: 'uncommitted' }
@@ -114,6 +115,19 @@ function wholeFileText(what: WholeFileChange): string {
   }
 }
 
+function noChangeText(comparison: FileComparison): string {
+  switch (comparison.kind) {
+    case 'uncommitted':
+      return '마지막 커밋과 내용이 같습니다.'
+    case 'commit':
+      return '이 커밋은 첫 부모와 견줘 이 파일을 바꾸지 않았습니다.'
+    case 'since_fork':
+      return '가지가 갈라진 때와 지금 내용이 같습니다.'
+    case 'new_file':
+      return '빈 파일입니다.'
+  }
+}
+
 export function FileChangeView(props: {
   readonly observed: Observed<FileChange>
   readonly path: string
@@ -129,15 +143,16 @@ export function FileChangeView(props: {
       return html`<${Failure} testId="files-change-failed" text=${observed.reason ?? '바뀐 내용을 읽지 못했습니다.'}
         onRetry=${props.onRetry} />`
     case 'failed':
-      return html`<${Failure} testId="files-change-failed" text=${gitReadFailureText(observed.error)}
-        onRetry=${props.onRetry} />`
+      return html`<${Failure}
+        testId="files-change-failed"
+        text=${props.comparison.kind === 'new_file' ? fileFailureText(observed.error) : gitReadFailureText(observed.error)}
+        onRetry=${props.onRetry}
+      />`
     case 'value': {
       const change = observed.data
       switch (change.kind) {
         case 'none':
-          return html`<${Note} testId="files-change-none" text=${props.comparison.kind === 'uncommitted'
-            ? '마지막 커밋과 내용이 같습니다.'
-            : '이 커밋은 첫 부모와 견줘 이 파일을 바꾸지 않았습니다.'} />`
+          return html`<${Note} testId="files-change-none" text=${noChangeText(props.comparison)} />`
         case 'whole':
           return html`<${Note} testId="files-change-whole" text=${wholeFileText(change.what)} />`
         case 'lines':

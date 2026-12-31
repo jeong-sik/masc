@@ -4,10 +4,10 @@
  * - GET /api/v1/git/log?keeper=<k>&path=<p>&limit=<n> (`{ ok, commits }`),
  *   newest first. A file no commit holds has an empty list. A history that
  *   could not be read is a refusal.
- * - GET /api/v1/git/diff?keeper=<k>&path=<p>[&commit=<hash>]
+ * - GET /api/v1/git/diff?keeper=<k>&path=<p>[&commit=<hash>|&base_ref=<hash>]
  *   (`{ unified, has_changes, no_hunk_change? }`): what one commit changed
- *   against its first parent, or without `commit` the file as it is now
- *   against HEAD.
+ *   against its first parent, or the file as it is now against `base_ref`,
+ *   HEAD without one.
  */
 
 import { apiRequest, resourceCache, type ApiError, type Observed } from '../../core'
@@ -36,11 +36,15 @@ export interface FileCommit {
   readonly subject: string
 }
 
-/** The two sides of a comparison: a commit and its first parent, or HEAD and
- *  the file as it is now. */
-export type FileComparison =
+/** The two sides of a comparison git makes: a commit and its first parent, or
+ *  the file as it is now and HEAD, or the commit its branch parted at. */
+export type GitComparison =
   | { readonly kind: 'commit'; readonly hash: string }
   | { readonly kind: 'uncommitted' }
+  | { readonly kind: 'since_fork'; readonly fork: string }
+
+/** A new file has no other side: all of it is added. */
+export type FileComparison = GitComparison | { readonly kind: 'new_file' }
 
 export type FileChange =
   | { readonly kind: 'none' }
@@ -126,12 +130,30 @@ export function decodeFileChange(raw: unknown): FileChange {
   return { kind: 'lines', diffText: rows.map(diffLine).join('\n') }
 }
 
+/** A new file, as the change that adds it. */
+export function newFileChange(content: string): FileChange {
+  if (content === '') return { kind: 'whole', what: { kind: 'file_added' } }
+  const ended = content.endsWith('\n')
+  const lines = (ended ? content.slice(0, -1) : content).split('\n')
+  const added = [`@@ -0,0 +1,${lines.length} @@`, ...lines.map((line) => `+${line}`)]
+  return { kind: 'lines', diffText: (ended ? added : [...added, '\\ No newline at end of file']).join('\n') }
+}
+
 export const historyKey = (keeper: string, path: string): string => `keepers:files:history:${keeper}:${path}`
 
-const comparisonKey = (comparison: FileComparison): string =>
-  comparison.kind === 'commit' ? comparison.hash : 'uncommitted'
+function comparisonKey(comparison: FileComparison): string {
+  switch (comparison.kind) {
+    case 'commit':
+      return comparison.hash
+    case 'since_fork':
+      return `since:${comparison.fork}`
+    case 'uncommitted':
+    case 'new_file':
+      return comparison.kind
+  }
+}
 
-export const changeKey = (keeper: string, path: string, comparison: FileComparison): string =>
+export const changeKey = (keeper: string, path: string, comparison: GitComparison): string =>
   `keepers:files:change:${keeper}:${comparisonKey(comparison)}:${path}`
 
 export function sameComparison(a: FileComparison | null, b: FileComparison): boolean {
@@ -158,14 +180,25 @@ export function loadFileHistory(
   )
 }
 
+function comparisonQuery(comparison: GitComparison): string {
+  switch (comparison.kind) {
+    case 'commit':
+      return `&commit=${encodeURIComponent(comparison.hash)}`
+    case 'since_fork':
+      return `&base_ref=${encodeURIComponent(comparison.fork)}`
+    case 'uncommitted':
+      return ''
+  }
+}
+
 export function loadFileChange(
   keeper: string,
   path: string,
-  comparison: FileComparison,
+  comparison: GitComparison,
   reason: 'mount' | 'manual',
 ): Promise<Observed<FileChange>> {
-  const commit = comparison.kind === 'commit' ? `&commit=${encodeURIComponent(comparison.hash)}` : ''
-  const query = `keeper=${encodeURIComponent(keeper)}&path=${encodeURIComponent(path)}${commit}`
+  const query =
+    `keeper=${encodeURIComponent(keeper)}&path=${encodeURIComponent(path)}${comparisonQuery(comparison)}`
   return resourceCache.fetch<FileChange>(
     changeKey(keeper, path, comparison),
     (signal) => apiRequest<FileChange>({
@@ -179,13 +212,13 @@ export function loadFileChange(
   )
 }
 
-/** What a failed history or comparison says. */
+/** What a failed history, comparison or list of changes says. */
 export function gitReadFailureText(error: ApiError): string {
   const sandbox = sandboxFailureText(error)
   if (sandbox !== null) return sandbox
   switch (error.code) {
     case 'workspace_keeper_git_not_run':
-      return 'Docker 샌드박스에서는 커밋 이력과 전후 비교를 읽지 않습니다.'
+      return 'Docker 샌드박스의 저장소는 git으로 읽지 않습니다.'
     case 'workspace_sandbox_without_git':
       return '이 Keeper의 샌드박스에는 git이 없습니다.'
     case 'workspace_git_failed':

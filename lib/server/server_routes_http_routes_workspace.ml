@@ -1377,6 +1377,15 @@ let sandbox_failure_of_error = function
   | Keeper_sandbox_tree_read.Not_running detail -> Sandbox_not_running detail
   | Keeper_sandbox_tree_read.Unreadable detail -> Sandbox_unreadable detail
 
+(* A path Git named in the checkout at [checkout], as the base-relative path
+   the routes take, or [None] for a spelling they refuse: one read as another
+   path, or one with a confidential component. The file may be gone. *)
+let sandbox_spelled ~base ~checkout path =
+  let rel = String.concat "/" (checkout @ String.split_on_char '/' path) in
+  match lexical_workspace_path base rel with
+  | Ok lexical when String.equal lexical (Filename.concat base rel) -> Some rel
+  | Ok _ | Error _ -> None
+
 (* A file Git named in a sandbox checkout, as the base-relative path the file
    route takes, or [None] where the host would refuse it: a spelling the file
    reader reads as another file, a confidential component in the name or in
@@ -1389,11 +1398,9 @@ let sandbox_failure_of_error = function
    about 70,000 of them for a checkout of 12,724 files. Where the file
    actually is comes from the sandbox, as [file.physical]. *)
 let sandbox_vetted ?max_bytes ~base ~checkout (file : Keeper_sandbox_tree_search.regular_file) =
-  let rel = String.concat "/" (checkout @ String.split_on_char '/' file.path) in
-  match lexical_workspace_path base rel with
-  | Error _ -> None
-  | Ok lexical when not (String.equal lexical (Filename.concat base rel)) -> None
-  | Ok _ ->
+  match sandbox_spelled ~base ~checkout file.path with
+  | None -> None
+  | Some rel ->
     (match file.physical, max_bytes with
      | Some physical, Some limit when sandbox_place_shown physical && file.size <= limit -> Some rel
      | Some physical, None when sandbox_place_shown physical -> Some rel
@@ -1538,16 +1545,37 @@ let sandbox_worktrees ~state ~name ~base ~path =
   | Ok worktrees_list -> Ok { worktrees_root = String.concat "/" answer.git_checkout; worktrees_list }
   | Error detail -> Error (Sandbox_unreadable detail)
 
-(* A view of one file: Git's lines and the file's path below the checkout. *)
-let sandbox_file_view ~state ~name ~base ~path ~must_exist ~max_bytes args =
+(* A view of one file: Git's lines and the file's path below the checkout.
+   [ask] runs Git in a directory.
+
+   A file that need not exist may have gone with its folder, and Git is asked
+   from the nearest folder above it that is there. That folder can belong to
+   another checkout, when the one that held the file is gone too. Git then
+   knows nothing of the file, and the answer is the missing folder. *)
+let file_view_with ~ask ~base ~path ~must_exist =
   let open Result.Syntax in
-  let* host_dir, file_name = sandbox_file ~base path in
-  let* answer =
-    sandbox_git ~state ~name ~host_dir
-      ~pathspec:(Keeper_sandbox_tree_search.File { name = file_name; must_exist })
-      ~max_bytes args
+  let rec view ~climbed ~host_dir ~file_name =
+    match ask ~host_dir ~pathspec:(Keeper_sandbox_tree_search.File { name = file_name; must_exist }) with
+    | Ok (answer : Keeper_sandbox_tree_search.git_answer) ->
+      if climbed && String.equal answer.git_output "" then Error Sandbox_directory_unavailable
+      else Ok (git_output_lines answer.git_output, sandbox_git_rel answer file_name)
+    | Error Sandbox_directory_unavailable
+      when (not must_exist) && path_within ~base (Filename.dirname host_dir) ->
+      view ~climbed:true ~host_dir:(Filename.dirname host_dir)
+        ~file_name:(Filename.concat (Filename.basename host_dir) file_name)
+    | Error
+        (( Sandbox_invalid_path | Sandbox_directory_unavailable | Sandbox_repository_unavailable
+         | Sandbox_no_git | Sandbox_keeper_unavailable | Sandbox_file_missing
+         | Sandbox_history_missing | Sandbox_git_failed _ | Sandbox_not_running _
+         | Sandbox_unreadable _ ) as failure) ->
+      Error failure
   in
-  Ok (git_output_lines answer.git_output, sandbox_git_rel answer file_name)
+  let* host_dir, file_name = sandbox_file ~base path in
+  view ~climbed:false ~host_dir ~file_name
+
+let sandbox_file_view ~state ~name ~base ~path ~must_exist ~max_bytes args =
+  file_view_with ~base ~path ~must_exist
+    ~ask:(fun ~host_dir ~pathspec -> sandbox_git ~state ~name ~host_dir ~pathspec ~max_bytes args)
 
 (* Whether [git rev-list --missing=print] named an object the checkout does
    not hold: its lines for those start with [?], the others with a name. *)
@@ -1563,6 +1591,242 @@ let sandbox_file_view_with_history ~state ~name ~base ~path ~must_exist ~max_byt
   in
   if history_missing held then Error Sandbox_history_missing
   else sandbox_file_view ~state ~name ~base ~path ~must_exist ~max_bytes args
+
+(* --- Where a Keeper works, and what it changed there --- *)
+
+(* Git asked about the checkout that holds the folder [path], as a whole. *)
+let sandbox_folder_git ~state ~name ~base ~path args =
+  let open Result.Syntax in
+  let* host_dir = sandbox_directory ~base path in
+  sandbox_git ~state ~name ~host_dir ~pathspec:Keeper_sandbox_tree_search.No_path
+    ~max_bytes:sandbox_git_list_max_bytes args
+
+type work_folder_head =
+  | Folder_on_branch of string
+  | Folder_detached
+  | Folder_unread  (** Its files may still read; Git did not list it. *)
+
+(* A folder with files of its own checked out: a clone, or a worktree of one. *)
+type work_folder = {
+  folder_path : string;  (** Relative to the Keeper's root, which is [""]. *)
+  folder_head : work_folder_head;
+}
+
+type work_folders = {
+  folders : work_folder list;
+  folders_complete : bool;  (** [false] where there can be more of them. *)
+}
+
+(* The worktrees of the clone at [folder_path], itself included. [ask] runs Git
+   there. The scan for clones does not look inside one, where a worktree often
+   is, so Git names them. One outside the Keeper's tree cannot be opened from
+   it and is left out, as is one whose folder is gone. *)
+let worktree_folders ~ask ~folder_path =
+  let folder root (worktree : Repo_git.located_worktree) =
+    let head =
+      match worktree.lw_entry.wt_state with
+      | Repo_git.Worktree_branch branch -> Some (Folder_on_branch branch)
+      | Repo_git.Worktree_detached -> Some Folder_detached
+      | Repo_git.Worktree_bare -> None
+    in
+    match head, Keeper_sandbox_tree_read.components_under ~root worktree.lw_path with
+    | Some folder_head, Some place
+      when (not worktree.lw_entry.wt_prunable) && sandbox_place_shown place ->
+      Some { folder_path = String.concat "/" place; folder_head }
+    | (Some _ | None), (Some _ | None) -> None
+  in
+  let unlisted = { folder_path; folder_head = Folder_unread } in
+  match ask Repo_git.worktree_list_args with
+  | Error (_ : sandbox_read_failure) -> { folders = [ unlisted ]; folders_complete = false }
+  | Ok (answer : Keeper_sandbox_tree_search.git_answer) ->
+    (match
+       Repo_git.located_worktrees_of_porcelain ~max_entries:worktrees_max_entries answer.git_output
+     with
+     | Error _ -> { folders = [ unlisted ]; folders_complete = false }
+     | Ok listed ->
+       let folders = List.filter_map (folder answer.git_root) listed.ll_worktrees in
+       let itself found = String.equal found.folder_path folder_path in
+       { folders = (if List.exists itself folders then folders else unlisted :: folders)
+       ; folders_complete = not listed.ll_truncated
+       })
+
+(* A worktree outside its clone is found by the scan and by Git. *)
+let distinct_folders folders =
+  let seen = Hashtbl.create 32 in
+  List.filter
+    (fun { folder_path; folder_head = _ } ->
+      let first = not (Hashtbl.mem seen folder_path) in
+      if first then Hashtbl.add seen folder_path ();
+      first)
+    folders
+
+(* How many clones Git lists the worktrees of at a time. *)
+let work_folder_reads = 4
+
+let sandbox_work_folders ~state ~name ~base =
+  let open Result.Syntax in
+  let* (layout : Keeper_sandbox_remote_checkouts.layout) =
+    sandbox_keeper_read ~state ~name (fun ~config ~meta ->
+      Keeper_sandbox_remote_checkouts.discover_layout ~timeout_sec:(sandbox_read_timeout_sec ())
+        ~config ~meta ()
+      |> Result.map_error (fun error ->
+        let detail = Keeper_playground_checkouts.scan_error_to_string error in
+        match error with
+        | Keeper_playground_checkouts.Root_missing _ -> Sandbox_not_running detail
+        | Keeper_playground_checkouts.(
+            Root_not_directory _ | Root_unreadable _ | Root_probe_unreachable _) ->
+          Sandbox_unreadable detail))
+  in
+  let clones, scanned_all =
+    match layout.discovery with
+    | Keeper_playground_checkouts.Complete found -> found, true
+    | Keeper_playground_checkouts.Partial { found; limit = _ } -> found, false
+  in
+  let listed =
+    clones
+    |> List.map (fun (clone : Keeper_playground_checkouts.checkout) ->
+      if String.equal clone.relative_path "." then "" else clone.relative_path)
+    |> List.filter (fun path -> sandbox_place_shown (String.split_on_char '/' path))
+    |> Eio.Fiber.List.map ~max_fibers:work_folder_reads (fun folder_path ->
+      worktree_folders ~folder_path ~ask:(sandbox_folder_git ~state ~name ~base ~path:folder_path))
+  in
+  Ok
+    { folders = distinct_folders (List.concat_map (fun clone -> clone.folders) listed)
+    ; folders_complete = scanned_all && List.for_all (fun clone -> clone.folders_complete) listed
+    }
+
+let work_folder_json { folder_path; folder_head } =
+  let state, branch =
+    match folder_head with
+    | Folder_on_branch branch -> "branch", `String branch
+    | Folder_detached -> "detached", `Null
+    | Folder_unread -> "unread", `Null
+  in
+  `Assoc [ "path", `String folder_path; "state", `String state; "branch", branch ]
+
+let work_folders_json { folders; folders_complete } =
+  `Assoc
+    [ "folders", `List (List.map work_folder_json folders); "complete", `Bool folders_complete ]
+
+type 'change listed_changes = {
+  listed : 'change Repo_changes.changed_path list;  (** Paths relative to the Keeper's root. *)
+  listed_total : int;  (** With the ones past the list's end. *)
+  listed_withheld : int;  (** Names the routes refuse, in neither of the two. *)
+}
+
+type committed_changes =
+  | Committed_since_unknown
+  | Committed_with_nothing_shared of { default_branch : string }
+  | Committed_since of {
+      default_branch : string;
+      fork : string;
+      changes : Repo_changes.change listed_changes;
+    }
+
+type work_changes = {
+  changes_root : string;
+  uncommitted : Repo_changes.uncommitted listed_changes;
+  committed : committed_changes;
+}
+
+(* The files one list names. The rest are counted. *)
+let changed_files_max = 1000
+
+(* A name that is not UTF-8 is counted and not listed: JSON would change it,
+   and the name asked for would then be of no file. *)
+let listed_changes ~base ~checkout rows =
+  let shown =
+    List.filter_map
+      (fun (row : _ Repo_changes.changed_path) ->
+        if String.is_valid_utf_8 row.path then
+          Option.map
+            (fun path -> { row with Repo_changes.path })
+            (sandbox_spelled ~base ~checkout row.path)
+        else None)
+      rows
+  in
+  { listed = List.take changed_files_max shown
+  ; listed_total = List.length shown
+  ; listed_withheld = List.length rows - List.length shown
+  }
+
+(* What the checkout [ask] runs Git in holds and the default branch does not.
+   The two halves are read at once: [git status] is the slow one. *)
+let work_changes ~ask ~base =
+  let open Result.Syntax in
+  let read args reader =
+    let* (answer : Keeper_sandbox_tree_search.git_answer) = ask args in
+    match reader answer.git_output with
+    | Ok value -> Ok (answer.git_checkout, value)
+    | Error detail -> Error (Sandbox_unreadable detail)
+  in
+  let read_uncommitted () = read Repo_changes.uncommitted_args Repo_changes.uncommitted_of_output in
+  let read_committed () =
+    let* _, fork = read Repo_changes.fork_args Repo_changes.fork_of_output in
+    match fork with
+    | Repo_changes.Fork_unknown -> Ok Committed_since_unknown
+    | Repo_changes.No_shared_commit { default_branch } ->
+      Ok (Committed_with_nothing_shared { default_branch })
+    | Repo_changes.Forked_at { default_branch; fork; head } ->
+      let* checkout, rows =
+        read (Repo_changes.committed_args ~fork ~head) Repo_changes.committed_of_output
+      in
+      Ok (Committed_since { default_branch; fork; changes = listed_changes ~base ~checkout rows })
+  in
+  let uncommitted, committed = Eio.Fiber.pair read_uncommitted read_committed in
+  let* checkout, rows = uncommitted in
+  let* committed in
+  Ok
+    { changes_root = String.concat "/" checkout
+    ; uncommitted = listed_changes ~base ~checkout rows
+    ; committed
+    }
+
+let sandbox_work_changes ~state ~name ~base ~path =
+  work_changes ~base ~ask:(sandbox_folder_git ~state ~name ~base ~path)
+
+let change_name = function
+  | Repo_changes.Added -> "added"
+  | Repo_changes.Modified -> "modified"
+  | Repo_changes.Deleted -> "deleted"
+  | Repo_changes.Type_changed -> "type_changed"
+
+let uncommitted_name = function
+  | Repo_changes.Tracked change -> change_name change
+  | Repo_changes.New_file -> "new"
+  | Repo_changes.Unmerged -> "unmerged"
+  | Repo_changes.Nested_repository -> "repository"
+
+let listed_changes_json name { listed; listed_total; listed_withheld } =
+  `Assoc
+    [ ( "files"
+      , `List
+          (List.map
+             (fun (row : _ Repo_changes.changed_path) ->
+               `Assoc [ "path", `String row.path; "change", `String (name row.change) ])
+             listed) )
+    ; "total", `Int listed_total
+    ; "withheld", `Int listed_withheld
+    ]
+
+let committed_changes_json = function
+  | Committed_since_unknown -> `Assoc [ "kind", `String "since_unknown" ]
+  | Committed_with_nothing_shared { default_branch } ->
+    `Assoc [ "kind", `String "nothing_shared"; "default_branch", `String default_branch ]
+  | Committed_since { default_branch; fork; changes } ->
+    `Assoc
+      [ "kind", `String "since_fork"
+      ; "default_branch", `String default_branch
+      ; "fork", `String fork
+      ; "changes", listed_changes_json change_name changes
+      ]
+
+let work_changes_json { changes_root; uncommitted; committed } =
+  `Assoc
+    [ "root", `String changes_root
+    ; "uncommitted", listed_changes_json uncommitted_name uncommitted
+    ; "committed", committed_changes_json committed
+    ]
 
 let respond_sandbox_failure ~site ~path ~repository_message request reqd = function
   | Sandbox_invalid_path -> json_response ~status:`Bad_request request reqd (json_error "Invalid path")
@@ -1608,6 +1872,23 @@ module For_testing_sandbox_git = struct
 
   let search_answer ~base found =
     Result.map_error (fun _ -> "refused") (sandbox_search_answer ~base found)
+
+  type 'a answered = ('a, Keeper_sandbox_tree_search.refusal Keeper_sandbox_tree_read.error) result
+
+  let asked answer = Result.map_error sandbox_failure_of_error answer
+
+  let work_folders ~ask ~folder_path =
+    work_folders_json (worktree_folders ~folder_path ~ask:(fun args -> asked (ask args)))
+
+  let work_changes ~ask ~base =
+    work_changes ~base ~ask:(fun args -> asked (ask args))
+    |> Result.map work_changes_json
+    |> Result.map_error (fun _ -> "refused")
+
+  let file_view ~ask ~base ~path ~must_exist =
+    file_view_with ~base ~path ~must_exist ~ask:(fun ~host_dir ~pathspec ->
+      asked (ask ~host_dir ~pathspec))
+    |> Result.map_error (fun _ -> "refused")
 end
 
 module For_testing = struct
@@ -1942,6 +2223,39 @@ let handle_git_worktrees_get
                    refuse `Not_found "Open a Git repository directory to list worktrees"
                | Worktrees_failed detail ->
                    respond_read_failed ~site:"git_worktrees" ~path request reqd detail)
+
+(* The two routes about a Keeper's work. They read a sandbox alone: a project
+   or a repository has [/api/v1/git/status]. *)
+let handle_sandbox_work ~site ~read ~json
+    (state : Server_route.state)
+    (request : Httpun.Request.t)
+    (reqd : Http_reqd.t) =
+  let uri = Uri.of_string request.target in
+  let base, source = resolve_workspace_base ~state ~uri in
+  match source with
+  | `RepositoryMissing _ | `RepositoryUnknown _
+  | `PlaygroundMissing _ | `KeeperUnknown _ ->
+      json_response ~status:`Not_found request reqd
+        (json_error "The selected workspace is unavailable")
+  | `Project | `Repository _ ->
+      json_response ~status:`Not_found request reqd
+        (json_error "This view needs a Keeper's workspace")
+  | `Playground _ -> refuse_keeper_git ~source request reqd
+  | `Sandbox name ->
+      (* No [path] is the Keeper's root. *)
+      let path = Option.value ~default:"" (Uri.get_query_param uri "path") in
+      (match read ~state ~name ~base ~path with
+       | Ok found -> json_response_with_source ~status:`OK ~source request reqd (json found)
+       | Error failure ->
+           respond_sandbox_failure ~site ~path
+             ~repository_message:"No git repository holds that folder" request reqd failure)
+
+let handle_git_checkouts_get =
+  handle_sandbox_work ~site:"sandbox_checkouts" ~json:work_folders_json
+    ~read:(fun ~state ~name ~base ~path:_ -> sandbox_work_folders ~state ~name ~base)
+
+let handle_git_changes_get =
+  handle_sandbox_work ~site:"sandbox_changes" ~json:work_changes_json ~read:sandbox_work_changes
 
 (* This route returns lines of file content. Every
    path in the answer has passed [vetted_regular_file], the same guard the
@@ -2350,13 +2664,13 @@ let handle_git_blame_get
 let git_log_payload lines =
   `Assoc [ ("ok", `Bool true); ("commits", `List (List.filter_map git_log_row_of_line lines)) ]
 
-(* The commits of one file in a sandbox checkout. Git's log fails both where
-   the branch has no commit yet, which is an empty history, and where it
-   cannot read the checkout, which is not. *)
+(* The commits of one file in a sandbox checkout, deleted or not. Git's log
+   fails both where the branch has no commit yet, which is an empty history,
+   and where it cannot read the checkout, which is not. *)
 let sandbox_log_lines ~state ~name ~base ~path ~limit =
   let open Result.Syntax in
   match
-    sandbox_file_view ~state ~name ~base ~path ~must_exist:true ~max_bytes:sandbox_git_log_max_bytes
+    sandbox_file_view ~state ~name ~base ~path ~must_exist:false ~max_bytes:sandbox_git_log_max_bytes
       [ "log"; Printf.sprintf "-n%d" limit; "--no-show-signature"; git_log_pretty ]
   with
   | Ok (lines, _rel) -> Ok lines
@@ -2525,6 +2839,8 @@ let add_routes router =
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/git/worktrees" handle_git_worktrees_get
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/workspace/search"
        handle_workspace_search_get
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/git/checkouts" handle_git_checkouts_get
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/git/changes" handle_git_changes_get
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/git/status" handle_git_status_get
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/workspace/children"
        handle_workspace_children_get

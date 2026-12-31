@@ -182,9 +182,12 @@ val close_all_sse_connections : unit -> unit
 val handle_post_mcp :
   deps:deps ->
   ?profile:tool_profile ->
+  ?body:string ->
   Httpun.Request.t ->
   Http_reqd.t ->
   unit
+(** [body] is the text of the request body when the caller already read it: a
+    request gives its body once. *)
 val handle_get_mcp :
   deps:deps ->
   may_read:(Sse.About.t -> bool) ->

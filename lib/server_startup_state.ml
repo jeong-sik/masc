@@ -50,7 +50,16 @@ let reset () =
   Atomic.set input_base_path_cell None;
   Startup_progress.reset ()
 
-let mark_state_ready () = update (fun current -> { current with state_ready = true })
+let ready = Eio.Condition.create ()
+
+let mark_state_ready () =
+  update (fun current -> { current with state_ready = true });
+  Eio.Condition.broadcast ready
+
+let await_state_ready () =
+  Eio.Condition.loop_no_mutex ready (fun () ->
+    if (snapshot ()).state_ready then Some () else None)
+
 let mark_degraded ~error = update (fun current -> { current with last_error = Some error })
 
 let note_runtime_resolution ~path_diagnostics ~config_resolution =

@@ -47,6 +47,10 @@ val reset : unit -> unit
 (** The transport has installed every surface that it serves. *)
 val mark_state_ready : unit -> unit
 
+(** Return once {!mark_state_ready} was called; at once if it was. A start
+    that fails before readiness ends the process, and the wait with it. *)
+val await_state_ready : unit -> unit
+
 (** A start task failed. The server goes on; before readiness the phase stays
     [Blocking]. *)
 val mark_degraded : error:string -> unit

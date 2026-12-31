@@ -451,12 +451,11 @@ let method_allowed = function
   | _ -> false
 ;;
 
-(* The endpoint answers only while the engine starts, and its tools are not
-   the list the engine serves once it is ready. A client that keeps a
+(* The endpoint answers only while the engine starts. A client that keeps a
    [subscriptions/listen] stream open hears [notifications/tools/list_changed]
-   at that moment and lists the tools again. Saying [false] here kept every
-   client that connected during startup on these tools until it reconnected
-   (#60566). *)
+   once the engine is ready, and lists the tools again if it gave up waiting
+   for the list it had asked for ([Tool_list]). Saying [false] here would keep
+   it from opening that stream (#60566). *)
 let capabilities = `Assoc [ "tools", `Assoc [ "listChanged", `Bool true ] ]
 
 let initialize ~id params =
@@ -483,28 +482,6 @@ let discover ~id =
          @ Mcp_server.(cache_hint_fields static_catalogue_cache_hint)))
 ;;
 
-(* Every tool is on the one page, so the endpoint issues no cursor and takes
-   none. *)
-let list_tools ~id params =
-  let cursor =
-    match params with
-    | Some (`Assoc fields) -> List.assoc_opt "cursor" fields
-    | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) | None -> None
-  in
-  match cursor with
-  | Some (_ : Yojson.Safe.t) ->
-    Mcp_error_code.response ~id Mcp_error_code.Invalid_params "Invalid params: this endpoint issued no cursor"
-  | None ->
-    (* Not a catalogue fixed by the binary: the engine's list replaces it once
-       the engine is ready, so a cache holds it no longer than the engine's
-       own list ({!Mcp_server_eio_protocol}). *)
-    P.make_response
-      ~id
-      (`Assoc
-          ([ "tools", `List (List.map tool_json definitions) ]
-           @ Mcp_server.(cache_hint_fields live_state_cache_hint)))
-;;
-
 let call_tool installation caller ~id params =
   match call_of_params params with
   | Error message -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params message
@@ -520,7 +497,6 @@ let result installation caller ~id (request : P.jsonrpc_request) =
   | "server/discover" -> discover ~id
   | "initialize" -> initialize ~id request.params
   | "ping" -> P.make_response ~id (`Assoc [])
-  | "tools/list" -> list_tools ~id request.params
   | "tools/call" -> call_tool installation caller ~id request.params
   | method_ ->
     (* [method_allowed] let it through, and no arm above takes it: a
@@ -545,6 +521,7 @@ type listen =
 type reply =
   | Answer of answer
   | Listen of listen
+  | Tool_list
 
 let no_store = "cache-control", "no-store"
 let json_headers = [ "content-type", P.Http_negotiation.json_content_type; no_store ]
@@ -609,6 +586,7 @@ let answer installation caller request ~body =
         | A.Request { id; message = (_ : Yojson.Safe.t); request = message; protocol } ->
           (match message.method_ with
            | "subscriptions/listen" -> listen request ~body ~id ~protocol message.params
+           | "tools/list" -> Tool_list
            | (_ : string) ->
              Answer
                (json_answer

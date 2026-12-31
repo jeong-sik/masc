@@ -126,31 +126,40 @@ let respond_person_mcp reqd { Server_person_mcp.status; headers; body } =
     body
 
 (* A listen stream lives as long as the client keeps it, past the moment the
-   engine is ready, so it runs on its own fiber as the ready transport's does
-   on the runtime switch: the connection that brought it is not held, which on
-   HTTP/2 would hold every other stream of that connection. The switch is the
-   server's root switch, on whose domain this handler runs, so an exception
-   of the stream fails the request and does not end the switch. *)
-let reply_person_mcp (inst : Server_person_mcp.installation) reqd = function
-  | Server_person_mcp.Answer answer -> respond_person_mcp reqd answer
-  | Server_person_mcp.Listen { subscription_id; filter; stream_headers } ->
+   engine is ready, and a tool list waits for that moment. Each runs on its
+   own fiber as the ready transport's does on the runtime switch: the
+   connection that brought it is not held, which on HTTP/2 would hold every
+   other stream of that connection. The switch is the server's root switch, on
+   whose domain this handler runs, so an exception fails the request and does
+   not end the switch. *)
+let reply_person_mcp (inst : Server_person_mcp.installation) reqd ~when_ready reply =
+  let on_its_own_fiber ~method_ serve =
     Eio.Fiber.fork ~sw:inst.sw (fun () ->
-      try
-        Server_mcp_listen_stream.serve
-          ~clock:(Eio.Stdenv.clock inst.env)
-          ~stalled_after_s:Server_mcp_transport_http_headers.sse_stalled_after_s
-          ~max_queued_events:Sse.stream_capacity
-          ~subscription_id
-          ~filter
-          ~headers:(Httpun.Headers.of_list stream_headers)
-          reqd
-      with
+      try serve () with
       | Eio.Cancel.Cancelled _ as cancelled -> raise cancelled
       | exn ->
         Log.Server.error
-          "subscriptions/listen of the person MCP endpoint raised: %s"
+          "%s of the person MCP endpoint raised: %s"
+          method_
           (Printexc.to_string exn);
         Http_reqd.report_exn reqd exn)
+  in
+  match reply with
+  | Server_person_mcp.Answer answer -> respond_person_mcp reqd answer
+  | Server_person_mcp.Listen { subscription_id; filter; stream_headers } ->
+    on_its_own_fiber ~method_:"subscriptions/listen" (fun () ->
+      Server_mcp_listen_stream.serve
+        ~clock:(Eio.Stdenv.clock inst.env)
+        ~stalled_after_s:Server_mcp_transport_http_headers.sse_stalled_after_s
+        ~max_queued_events:Sse.stream_capacity
+        ~subscription_id
+        ~filter
+        ~headers:(Httpun.Headers.of_list stream_headers)
+        reqd)
+  | Server_person_mcp.Tool_list ->
+    on_its_own_fiber ~method_:"tools/list" (fun () ->
+      Server_startup_state.await_state_ready ();
+      when_ready ())
 
 (* [caller] is the one [Auth_gate] authenticated for this request; the
    transport serves it and does not authenticate again. *)
@@ -270,11 +279,10 @@ let handle_get_mcp ?(profile = Server_mcp_transport_http.Full) ?sse_kind
       let deps = mcp_transport_http_deps ~caller () in
       Server_mcp_transport_http.handle_get_mcp ~deps ~may_read ~profile ?sse_kind request reqd)
 
-let handle_unified_post_mcp
-    ?person_installation
-    ?zone_override
-    ?(profile = Server_mcp_transport_http.Full)
-    request reqd =
+(* [waited] is the body of a tool list request that waited for the engine. The
+   request is judged again from the start, so one whose credential ended
+   meanwhile is refused. *)
+let rec unified_post_mcp ~person_installation ~zone_override ~profile ~waited request reqd =
   let zone_opt =
     match zone_override with
     | Some pair -> Some pair
@@ -317,8 +325,8 @@ let handle_unified_post_mcp
                | None -> false
              in
              if not engine_ready then (
-               match profile, person_installation with
-               | Server_mcp_transport_http.Full, Some inst ->
+               match profile, person_installation, waited with
+               | Server_mcp_transport_http.Full, Some inst, None ->
                  let principal = Request_principal.of_caller caller in
                  Http.Request.read_body_async_with_limit
                    reqd
@@ -432,7 +440,8 @@ let handle_unified_post_mcp
                        in
                        let reply =
                          match Server_person_mcp.answer inst person_caller request ~body, session_id_opt with
-                         | (Server_person_mcp.Listen _ as listen), (Some _ | None) -> listen
+                         | ( ((Server_person_mcp.Listen _ | Server_person_mcp.Tool_list) as later)
+                           , (Some _ | None) ) -> later
                          | (Server_person_mcp.Answer _ as answer), None -> answer
                          | Server_person_mcp.Answer ({ Server_person_mcp.status; headers; body = resp_body } as ans) as answer,
                            Some session_id ->
@@ -474,7 +483,16 @@ let handle_unified_post_mcp
                                 else answer)
                            else answer
                        in
-                       reply_person_mcp inst reqd reply)
+                       let when_ready () =
+                         unified_post_mcp
+                           ~person_installation
+                           ~zone_override
+                           ~profile
+                           ~waited:(Some text)
+                           request
+                           reqd
+                       in
+                       reply_person_mcp inst reqd ~when_ready reply)
                    ~on_error:(function
                      | Http.Request.Too_large max_bytes ->
                        Http.Response.text
@@ -484,10 +502,13 @@ let handle_unified_post_mcp
                      | Http.Request.Internal exn ->
                        Log.Misc.warn "mcp: request body read failed: %s" (Printexc.to_string exn);
                        Http.Response.internal_error "the request body was not read" reqd)
-               | Server_mcp_transport_http.Full, None
-               | ( Server_mcp_transport_http.Managed_agent
-                 | Server_mcp_transport_http.Operator_remote
-                 | Server_mcp_transport_http.Seat ), (Some _ | None) ->
+               | Server_mcp_transport_http.Full, Some _, Some _
+               | Server_mcp_transport_http.Full, None, (Some _ | None)
+               | ( ( Server_mcp_transport_http.Managed_agent
+                   | Server_mcp_transport_http.Operator_remote
+                   | Server_mcp_transport_http.Seat )
+                 , (Some _ | None)
+                 , (Some _ | None) ) ->
                  Server_auth_gate_wrappers.respond_engine_starting reqd)
              else (
                let handle_request_override ~profile:call_profile ~default request_body =
@@ -544,7 +565,20 @@ let handle_unified_post_mcp
                  match rate_limit_ok with
                  | Error () -> ()
                  | Ok () ->
-                   Server_mcp_transport_http.handle_post_mcp ~deps ~profile request reqd)))))
+                   Server_mcp_transport_http.handle_post_mcp
+                     ~deps
+                     ~profile
+                     ?body:waited
+                     request
+                     reqd)))))
+;;
+
+let handle_unified_post_mcp
+    ?person_installation
+    ?zone_override
+    ?(profile = Server_mcp_transport_http.Full)
+    request reqd =
+  unified_post_mcp ~person_installation ~zone_override ~profile ~waited:None request reqd
 
 let handle_post_mcp ?(profile = Server_mcp_transport_http.Full) request reqd =
   handle_unified_post_mcp ~profile request reqd

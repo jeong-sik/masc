@@ -14,15 +14,18 @@
       from the next request on.
     - A notification gets a 202 with no body.
     - The endpoint answers only while the engine starts
-      ({!Server_routes_http_common}), and once the engine is ready the tool
-      list is the engine's. [initialize] therefore says the list changes, and
-      a [subscriptions/listen] request (MCP 2026-07-28) opens the stream the
-      ready server opens. When the engine is ready it carries
-      [notifications/tools/list_changed], so a client holding it lists the
-      tools again without reconnecting (#60566). A client of an earlier
-      revision has no such stream here: its [GET] stream waits for the
-      engine. [tools/list] carries the cache hint of the engine's own list,
-      not that of a catalogue fixed by the binary.
+      ({!Server_routes_http_common}), and the tool list is the engine's. A
+      [tools/list] request therefore waits for the engine and gets the whole
+      list. A client replaces the tools it holds with the list it is given,
+      so the few tools of this endpoint, given as the list, took the others
+      away from every client that listed during a restart (#60566). A client
+      that stops waiting keeps the tools it holds.
+    - [initialize] says the list changes, and a [subscriptions/listen] request
+      (MCP 2026-07-28) opens the stream the ready server opens. When the
+      engine is ready it carries [notifications/tools/list_changed], so a
+      client that stopped waiting lists the tools again without reconnecting.
+      A client of an earlier revision has no such stream here: its [GET]
+      stream waits for the engine.
 
     The methods are [server/discover], [initialize], [ping], [tools/list],
     [tools/call] and [subscriptions/listen]. A tool calls the function that the person's route
@@ -152,5 +155,8 @@ type reply =
       (** The caller serves the stream with {!Server_mcp_listen_stream.serve}.
           A listen request whose [notifications] object the specification
           refuses is an [Answer] with the error. *)
+  | Tool_list
+      (** A [tools/list] request the endpoint takes. The caller answers it
+          with the engine's list once the engine is ready. *)
 
 val answer : installation -> caller -> Httpun.Request.t -> body:Mcp_request_body.t -> reply

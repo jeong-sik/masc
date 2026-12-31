@@ -34,10 +34,10 @@ let test_reads_run_the_shared_page_scripts () =
   check string "by label" "\"p1\"" (Yojson.Safe.to_string (field "label" read.args));
   check string "the cap reaches the page" "10" (text (field "input" read.args));
   check bool "the text script is the shared one" true
-    (String_util.contains_substring (text (field "fn" read.args)) Masc.Browser_page_script.text);
+    (String_util.contains_substring (text (field "fn" read.args)) Masc.Browser_page_script.(shown text));
   ignore (dispatch peer Live.Page_read (obj ["tabId",`Int 1;"maxChars",`Int 10;"links",`Bool true]));
   check bool "a read with links runs its own script" true
-    (String_util.contains_substring (text (field "fn" (List.hd !asked).args)) Masc.Browser_page_script.linked_text);
+    (String_util.contains_substring (text (field "fn" (List.hd !asked).args)) Masc.Browser_page_script.(shown linked_text));
   (match dispatch peer Live.Page_elements (obj ["tabId",`Int 1;"within",str "#main"]) with
    | Ok page -> check int "withinMatches" 1 (Yojson.Safe.Util.to_int (field "withinMatches" page))
    | Error _ -> fail "the element read failed");
@@ -47,6 +47,9 @@ let test_reads_run_the_shared_page_scripts () =
    | Ok page -> check int "the page of label p2" 2 (Yojson.Safe.Util.to_int (field "tabId" page))
    | Error _ -> fail "the scene read failed");
   check string "the scene reads" {|{"mode":"read","tabId":2,"maxChars":100}|} (text (field "input" (List.hd !asked).args));
+  check bool "a scene says when the page is still arriving" true
+    (String_util.contains_substring (text (field "fn" (List.hd !asked).args))
+       Masc.Browser_page_script.(shown Masc.Browser_scene_script.read_call));
   (* No tabId reads the active tab, which the script finds. *)
   ignore (dispatch peer Live.Page_read (obj []));
   check string "the active tab" "null" (Yojson.Safe.to_string (field "label" (List.hd !asked).args))

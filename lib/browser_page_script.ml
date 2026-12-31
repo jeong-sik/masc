@@ -14,6 +14,11 @@ let linked_text = Browser_script_source.page_linked_text
    wait for the parser runs its body through this, so a document still being
    parsed is refused instead of answered with the part that exists so far. *)
 let parsed body = "if (document.readyState === 'loading') return {documentLoading:true};\n" ^ body
+
+(* A read of what the page shows so far, which says when more may follow. *)
+let shown body =
+  Browser_script_source.say_loading ^ "return sayLoading((function(){\n" ^ body ^ "\n}).apply(null, arguments));"
+
 let document_loading_refused = "the document is still loading; read it again"
 
 (* The document identity and viewport a capture compares before and after

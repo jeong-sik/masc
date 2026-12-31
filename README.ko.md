@@ -48,7 +48,8 @@ MASC(Multi-Agent Shared Context)는 내가 직접 켜는 서버입니다. 여기
 
 「매일 아침 아홉 시에 주문을 확인해 줘」라고 덧붙입니다. `dawn`이 예약을 만들고,
 그때부터 서버가 아홉 시마다 `dawn`을 깨웁니다. 예약은 **작업 → 예약**에서 고치거나 지웁니다.
-브라우저 창은 닫아도 되지만 서버는 켜져 있어야 합니다.
+브라우저 창은 닫아도 되지만 서버는 켜져 있어야 합니다. `masc start`로 켜 두세요.
+터미널 화면이 스스로 켠 서버는 터미널 화면을 끝내면 같이 꺼집니다.
 
 ### 다른 Keeper가 확인합니다
 
@@ -77,7 +78,7 @@ Keeper는 자기 Task를 스스로 끝났다고 할 수 없습니다. 근거를 
 어느 계정이 언제까지 쉬는지도 화면에 나옵니다.
 
 <p align="center">
-  <img src="docs/assets/readme/desktop-models-ko.png" width="960" alt="순서가 두 개 있는 모델 화면. main에서는 Claude Code 계정이 쉬고 있어 다음에는 Codex 계정이 답합니다. review는 GLM부터 시작합니다.">
+  <img src="docs/assets/readme/desktop-order-ko.png" width="960" alt="모델 순서 두 개. main에서는 Claude Code 계정이 쉬고 있어 다음에는 Codex 계정이 답합니다. review는 GLM부터 시작합니다.">
 </p>
 
 도구를 이미 실행한 뒤에 모델 호출이 실패하면 다른 계정으로 다시 하지 않고 그 턴을 끝냅니다.
@@ -160,14 +161,6 @@ bash ~/masc-install.sh
   [내 작업 공간으로 푸는 퀴즈](docs/guides/operator-quiz.md), [탁상 롤플레잉 게임](docs/guides/trpg-table.md)이 있고
   [직접 만들](docs/guides/lane-addon-first.md) 수도 있습니다.
 
-[디자인 스튜디오](docs/guides/design-studio.md)에서는 Keeper가 한 화면을 여러 시안으로 그립니다.
-시안에 의견을 남기거나 요소를 손으로 옮길 수 있습니다. 고른 시안은 웹, React, iOS, Android,
-React Native 코드로 받습니다.
-
-<p align="center">
-  <img src="docs/assets/readme/desktop-design-by-hand.png" width="960" alt="주말 경기 안내 시안을 연 디자인 스튜디오. 화면에서 요소 하나를 골랐고, 옆 패널에 위치와 크기, 여백, 색을 고치는 칸이 있습니다.">
-</p>
-
 ## 자리를 비우기 전에
 
 - **믿을 수 있는 컴퓨터와 사람을 전제로 합니다.** 승인과 샌드박스는 정해진 동작을 막을 뿐,
@@ -192,8 +185,8 @@ React Native 코드로 받습니다.
 | `masc web-search-setup --base-path <폴더>` | 웹 검색 설정을 보거나 바꿉니다 |
 
 `<폴더>`는 `.masc/`가 들어 있는 폴더입니다. MASC가 남기는 것은 모두 그 안에 있습니다.
-모델 순서는 `config/runtime.toml`, Keeper는 `config/keepers/<이름>.toml`, 스킬은 `skills/`,
-위키는 `wiki/`에 있고 직접 고쳐도 됩니다. Task와 승인, 기록은 파일을 고치지 말고 MASC에서 바꾸세요.
+모델 순서(`config/runtime.toml`), Keeper(`config/keepers/<이름>.toml`), 스킬(`skills/`)은
+파일을 직접 고쳐도 됩니다. Task와 승인, 위키를 비롯한 나머지는 파일을 고치지 말고 MASC에서 바꾸세요.
 다른 명령은 `masc --help`에 있습니다.
 
 ## 문서
@@ -202,14 +195,14 @@ React Native 코드로 받습니다.
 |---|---|
 | 설치, 업그레이드, 복구 | [설치(영문)](docs/INSTALL.md) · [로그인(영문)](docs/guides/sign-in.md) |
 | 화면 익히기 | [대시보드](docs/guides/dashboard.ko.md) · [테마](dashboard/docs/themes.md) · [터미널(영문)](docs/TUI-GUIDE.md) |
-| Keeper와 매일 일하기 | [Keeper 안내서(영문)](docs/KEEPER-USER-MANUAL.md) · [Keeper 파일(영문)](docs/KEEPER-FILE-MODEL.md) |
+| Keeper와 매일 일하기 | [Keeper 안내서(영문)](docs/KEEPER-USER-MANUAL.md) · [Keeper 파일(영문)](docs/KEEPER-FILE-MODEL.md) · [글이나 메모를 보냈는데 답이 없을 때](docs/guides/board-and-schedule-recovery.ko.md) |
 | 누가 답할지 정하기 | [모델과 순서(영문)](docs/guides/models.md) · [`runtime.toml`(영문)](docs/RUNTIME-TOML-REFERENCE.md) |
 | 이벤트를 Keeper에게 잇기 | [Patchbay](docs/guides/patchbay-walkthrough.md) · [Webhook(영문)](docs/guides/lane-webhooks.md) · [PR 검토 요청](docs/guides/keeper-review-wake.md) |
 | 여러 사람이 서버 같이 쓰기 | [계정 서버(영문)](docs/guides/account-server-setup.md) · [초대(영문)](docs/guides/account-server-invitations.md) |
 | MCP 클라이언트 연결 | [클라이언트별 설정](docs/MCP-TEMPLATE.md) · [계정 서버의 MCP(영문)](docs/guides/account-server-mcp.md) |
 | Add-on 만들기 | [작은 워커 두 개(영문)](docs/guides/lane-addon-first.md) · [인터페이스(영문)](docs/guides/lane-addon-interface.md) |
 | 어떻게 만들었는지 알기 | [명세](docs/spec/SPEC-INDEX.md) · [설정](docs/spec/14-configuration.md) · [프롬프트](docs/PROMPT-MAP.md) |
-| MASC 고치기 | [소스에서 빌드하기](docs/guides/build-from-source.ko.md) · [리뷰와 CI](docs/CI-REVIEW-WORKFLOW.md) · [에이전트 지침](AGENTS.md) |
+| MASC 고치기 | [소스에서 빌드하기](docs/guides/build-from-source.ko.md) · [리뷰와 CI](docs/CI-REVIEW-WORKFLOW.md) · [파일을 두는 곳(영문)](docs/guides/WORKSPACE-STORAGE.md) · [에이전트 지침](AGENTS.md) |
 
 ## 라이선스
 

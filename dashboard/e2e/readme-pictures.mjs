@@ -1,10 +1,12 @@
 // The pictures of README.md and README.ko.md. The gallery takes them only when asked by name:
-//   gh workflow run linux-x64-probe.yml --ref BRANCH -f target=dashboard-looks \
-//     -f dashboard_journeys='readme world design-by-hand'
-// docs/assets/readme/ holds `desktop-readme-*` and `phone-readme-keeper-*` of its artifact without the
-// `readme-`, `desktop-design-by-hand` as it is, and `desktop-world` down to the row of Keepers:
-//   magick desktop-world.png -crop 1232x436+208+62 +repage -strip docs/assets/readme/desktop-world.png
+//   gh workflow run linux-x64-probe.yml --ref BRANCH -f target=dashboard-looks -f dashboard_journeys=readme
+// The `readme` folder of its artifact is docs/assets/readme/ as it stands.
+//
+// GitHub shows a README about 850 px wide, and a dense screen draws two or three pixels for each of
+// those. So a picture holds only the part of the screen that the README speaks of, little wider than
+// that, at the scale that theme-gallery.mjs sets for this journey. A whole screen shrinks its text to 9 px.
 import assert from 'node:assert/strict'
+import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { observerHeaders } from '../fixtures/observer/headers.ts'
 import { ROUTE, keeperPath, patchbayPracticePath } from '../src/routes/paths.ts'
@@ -14,6 +16,7 @@ import { makeKeepersRosterGqlEnvelope, makeKeepersTurnsGqlEnvelope } from '../sr
 import { makeAccount, makeCall, makeKeeper, makeOffer, makeOrder, makeService, makeSettings, makeStep } from '../src/test-support/model-settings.ts'
 import { pictureRow } from '../src/workspaces/keepers/browser-run.test-fixture.ts'
 import { waitForColours } from './theme-inspection.mjs'
+import { checkWorld } from './theme-world.mjs'
 
 const KEEPER = 'dawn'
 const NAMES = [KEEPER, 'mist', 'moon', 'noon', 'rain', 'star', 'sunset', 'tide']
@@ -75,7 +78,7 @@ const answerQuery = (page, origin, operation, data) => page.route(
 const address = (origin, lang, theme, path) => `${origin}/dashboard/?lang=${lang}&theme=${theme}#${path}`
 
 /** dawn looks at the orders of a bookshop in its browser and answers. */
-async function takeKeeper({ page, origin, size, capture, lang }) {
+async function takeKeeper({ page, origin, size, save, lang }) {
   const words = WORDS[lang]
   const { picture, pressed } = await drawShop(page.context().browser(), words)
   const observer_instance_id = observerHeaders['x-masc-sse-instance-id']
@@ -144,11 +147,11 @@ async function takeKeeper({ page, origin, size, capture, lang }) {
   await waitForColours(answer)
   const [spoken, composer] = [await answer.boundingBox(), await chat.locator('.kp-composer').boundingBox()]
   assert(spoken.y + spoken.height <= composer.y, 'The whole answer is in the picture')
-  await capture(page, `${size}-readme-keeper-${lang}`)
+  await save(size === 'desktop' ? page.locator('.kp-workspace-shell') : page, `${size}-keeper-${lang}`)
 }
 
 /** The first account of `main` rests, so the second step answers. */
-async function takeModels({ page, origin, directory, lang }) {
+async function takeModels({ page, origin, save, lang }) {
   const now = Date.now()
   const rests = { state: 'DEFERRED', cause: 'WINDOW', until: { at: Math.floor(now / 1000) + 7200, by: 'PROVIDER' } }
   const answers = { state: 'VERIFIED', cause: null, until: null }
@@ -180,38 +183,74 @@ async function takeModels({ page, origin, directory, lang }) {
   await page.goto(address(origin, lang, 'dark', ROUTE.models))
   await page.locator('[data-testid=models-order][data-order=main]').waitFor()
   await page.getByTestId('models-service').last().waitFor()
-  const place = page.locator('.ap-main')
-  await waitForColours(place)
-  await place.screenshot({ path: join(directory, `desktop-readme-models-${lang}.png`), animations: 'disabled' })
+  const screen = page.locator('.ap-main')
+  await waitForColours(screen)
+  await save(screen.locator('.mdl-orders'), `desktop-order-${lang}`)
+  // The guide to the dashboard speaks of the accounts beside the orders too.
+  await save(screen, `desktop-models-${lang}`)
 }
 
 /** Two cables of the practice Patchbay: a new Task to a builder, and what it submits to a reviewer. */
-async function takePatchbay({ page, origin, directory }) {
+async function takePatchbay({ page, origin, save }) {
   await page.goto(address(origin, 'ko', 'dark', patchbayPracticePath('example')))
   await page.getByTestId('pb-practice-example').and(page.locator('[aria-current=page]')).waitFor()
   const rack = page.getByTestId('patchbay-rack-root')
-  await rack.locator('.pb-chassis[data-loading=false]').first().waitFor()
+  const chassis = rack.locator('.pb-chassis[data-loading=false]')
+  await chassis.waitFor()
   const cables = rack.locator('[data-cable-id] path.pb-cable-shadow')
   await cables.nth(1).waitFor({ state: 'attached' })
   assert.equal(await cables.count(), 2)
   assert(await cables.evaluateAll(paths => paths.every(path => path.getTotalLength() > 0)), 'Both cables are drawn')
   await waitForColours(rack)
-  await rack.screenshot({ path: join(directory, 'desktop-readme-patchbay.png'), animations: 'disabled' })
+  await save(chassis, 'desktop-patchbay')
 }
 
-export async function takeReadmePictures({ page, origin, size, capture, directory }) {
+/** The world view, down to the row of Keepers, when the walk through the world has it open. */
+async function takeWorld(page, save) {
+  const walk = page.viewportSize()
+  const resize = async viewport => {
+    await page.setViewportSize(viewport)
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+  }
+  await resize({ width: 1140, height: 900 })
+  const world = page.getByRole('region', { name: '세계 보기', exact: true })
+  const row = world.getByRole('group', { name: '활동 중인 Keeper' })
+  await waitForColours(row)
+  const [all, last] = [await world.boundingBox(), await row.boundingBox()]
+  await save(page, 'desktop-world', { x: all.x, y: all.y, width: all.width, height: last.y + last.height - all.y })
+  await resize(walk)
+}
+
+export async function takeReadmePictures({ page, origin, size, directory, ...walk }) {
+  const folder = join(directory, 'readme')
+  await mkdir(folder, { recursive: true })
+  const save = async (target, name, clip) => {
+    await page.evaluate(() => document.fonts.ready.then(() => undefined))
+    await target.screenshot({ path: join(folder, name + '.png'), animations: 'disabled', clip })
+  }
+  if (size === 'desktop') {
+    // The walk expects the page as the gallery opens it, so it comes first.
+    let isTaken = false
+    await checkWorld({ page, origin, size, ...walk, async capture(page, name) {
+      if (name !== 'desktop-world') return
+      await takeWorld(page, save)
+      isTaken = true
+    } })
+    assert(isTaken, 'The walk through the world still shows the world view')
+    await page.unrouteAll({ behavior: 'wait' })
+  }
   // Tall enough for the question, the whole run and the answer.
-  await page.setViewportSize(size === 'desktop' ? { width: 1280, height: 1000 } : { width: 390, height: 932 })
+  await page.setViewportSize(size === 'desktop' ? { width: 1180, height: 1000 } : { width: 390, height: 932 })
   for (const lang of ['en', 'ko']) {
-    await takeKeeper({ page, origin, size, capture, lang })
+    await takeKeeper({ page, origin, size, save, lang })
     await page.unrouteAll({ behavior: 'wait' })
   }
   if (size === 'phone') return
-  await page.setViewportSize({ width: 1480, height: 680 })
+  await page.setViewportSize({ width: 1480, height: 740 })
   for (const lang of ['en', 'ko']) {
-    await takeModels({ page, origin, directory, lang })
+    await takeModels({ page, origin, save, lang })
     await page.unrouteAll({ behavior: 'wait' })
   }
-  await page.setViewportSize({ width: 1260, height: 1000 })
-  await takePatchbay({ page, origin, directory })
+  await page.setViewportSize({ width: 1120, height: 1000 })
+  await takePatchbay({ page, origin, save })
 }

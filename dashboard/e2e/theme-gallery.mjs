@@ -183,7 +183,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
   const size = mobile ? 'phone' : 'desktop'
   const label = [engine.name(), size, journey].join(' ')
   const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
-  const deviceScaleFactor = journey === 'design-near-twice' ? 2 : journey === 'readme' ? (mobile ? 2 : 1.5) : 1
+  const deviceScaleFactor = journey === 'design-near-twice' ? 2 : journey === 'readme' ? (mobile ? 3 : 2) : 1
   // Firefox takes the touch viewport directly, without mobile meta-viewport emulation.
   const context = await browser.newContext({ viewport, screen: viewport, hasTouch: mobile, isMobile: mobile && engine !== firefox,
     deviceScaleFactor,
@@ -234,7 +234,6 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
     }
     if (journey === 'runtime-cache') return await checkRuntimeCache({ page, origin, size, capture })
     if (journey === 'model-accounts') return await checkModelAccounts({ page, origin, size, capture })
-    if (journey === 'readme') return await takeReadmePictures({ page, origin, size, capture, directory })
     if (journey === 'keeper-prompt') return await checkKeeperPrompt({ page, origin, size, capture, notify: fixtures.notifyDataset })
     if (journey === 'approval-notice') return await checkApprovalNotice({ page, origin, size, capture })
     if (journey === 'palette-studio') return await checkStudioPalettes({ page, origin, size, capture, notify: fixtures.notifyDataset })
@@ -263,6 +262,8 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
       await page.locator('.ap-main:not([aria-busy]) ' + selector).first().waitFor()
     }
     if (journey === 'world') return await checkWorld({ page, origin, size, capture, choose,
+      notify: fixtures.notifyDataset, streamPost: fixtures.streamPost, pauseObserver: fixtures.pauseObserver })
+    if (journey === 'readme') return await takeReadmePictures({ page, origin, size, directory, choose,
       notify: fixtures.notifyDataset, streamPost: fixtures.streamPost, pauseObserver: fixtures.pauseObserver })
     if (journey === 'constitution') return await checkConstitution({ page, origin, size, capture, choose, notifyBoard: fixtures.notifyBoard })
     if (journey === 'memory-jobs') return await checkMemoryJobs({ page, origin, size, capture, notify: fixtures.notifyDataset })

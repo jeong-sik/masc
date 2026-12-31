@@ -52,7 +52,8 @@ the run stopped and how many steps were left out.
 You add: "Check the orders every morning at nine." `dawn` makes a schedule, and
 from then on the server wakes it at nine. The schedule is under
 **Work → Schedules**, where you can change or cancel it. No browser window has
-to stay open, but the server has to be running.
+to stay open, but the server has to be running. `masc start` keeps it running. A
+server that the terminal UI started for itself stops when you quit the terminal UI.
 
 ### Somebody else checks the work
 
@@ -83,7 +84,7 @@ Models stand in an **order**. If the first account has reached its limit, MASC
 calls the next one, and the screen says who is resting and until when.
 
 <p align="center">
-  <img src="docs/assets/readme/desktop-models-en.png" width="960" alt="The model screen with two orders. In main, the Claude Code account is resting, so a Codex account answers next. The order review starts with GLM.">
+  <img src="docs/assets/readme/desktop-order-en.png" width="960" alt="Two model orders. In main, the Claude Code account is resting, so a Codex account answers next. The order review starts with GLM.">
 </p>
 
 If a call fails after a tool has already run, MASC ends the turn instead of
@@ -182,15 +183,6 @@ Most of the dashboard is in Korean so far. The names below are what you will see
   [table for role-playing games (Korean)](docs/guides/trpg-table.md), or
   [one that you build](docs/guides/lane-addon-first.md).
 
-In the [design studio (Korean)](docs/guides/design-studio.md), a Keeper draws
-several versions of a page. You leave notes on them or move things by hand. Then
-you take the code of the version that you choose, for the web, React, iOS,
-Android or React Native.
-
-<p align="center">
-  <img src="docs/assets/readme/desktop-design-by-hand.png" width="960" alt="The design studio with a draft of a weekend match page. One element is selected on the page, and a panel beside it has fields for its position, size, spacing and color.">
-</p>
-
 ## Before you leave it alone
 
 - **It is for a computer and people that you trust.** Approvals and sandboxes
@@ -219,9 +211,9 @@ Android or React Native.
 | `masc web-search-setup --base-path <dir>` | Shows or changes the web search |
 
 `<dir>` is the directory that contains `.masc/`. Everything that MASC keeps is in
-there: model orders in `config/runtime.toml`, each Keeper in
-`config/keepers/<name>.toml`, skills in `skills/` and wiki pages in `wiki/`. You
-can edit these. Change Tasks, approvals and records with MASC itself, not by hand.
+there. You can edit the model orders in `config/runtime.toml`, each Keeper in
+`config/keepers/<name>.toml` and the skills in `skills/`. Change everything else,
+such as Tasks, approvals and the wiki, with MASC itself and not by hand.
 `masc --help` lists the other commands.
 
 ## Documentation
@@ -230,14 +222,14 @@ can edit these. Change Tasks, approvals and records with MASC itself, not by han
 |---|---|
 | Install, upgrade or repair | [Installation](docs/INSTALL.md) · [Signing in](docs/guides/sign-in.md) |
 | Find my way around the screens | [Dashboard](docs/guides/dashboard.md) · [Themes (Korean)](dashboard/docs/themes.md) · [Terminal](docs/TUI-GUIDE.md) |
-| Run Keepers from day to day | [Keeper manual](docs/KEEPER-USER-MANUAL.md) · [Their files](docs/KEEPER-FILE-MODEL.md) |
+| Run Keepers from day to day | [Keeper manual](docs/KEEPER-USER-MANUAL.md) · [Their files](docs/KEEPER-FILE-MODEL.md) · [When a post or note got no reply (Korean)](docs/guides/board-and-schedule-recovery.ko.md) |
 | Choose who answers | [Models and orders](docs/guides/models.md) · [`runtime.toml`](docs/RUNTIME-TOML-REFERENCE.md) |
 | Connect events to Keepers | [Patchbay (Korean)](docs/guides/patchbay-walkthrough.md) · [Webhooks](docs/guides/lane-webhooks.md) · [Pull request reviews (Korean)](docs/guides/keeper-review-wake.md) |
 | Share a server with other people | [Account server](docs/guides/account-server-setup.md) · [Invitations](docs/guides/account-server-invitations.md) |
 | Connect an MCP client | [Clients (Korean)](docs/MCP-TEMPLATE.md) · [MCP on an account server](docs/guides/account-server-mcp.md) |
 | Build an Add-on | [Two small workers](docs/guides/lane-addon-first.md) · [Interface](docs/guides/lane-addon-interface.md) |
 | Know how it is made | [Specifications](docs/spec/SPEC-INDEX.md) · [Configuration](docs/spec/14-configuration.md) · [Prompts](docs/PROMPT-MAP.md) |
-| Change MASC itself | [Building from source](docs/guides/build-from-source.md) · [Review and CI](docs/CI-REVIEW-WORKFLOW.md) · [Agent instructions](AGENTS.md) |
+| Change MASC itself | [Building from source](docs/guides/build-from-source.md) · [Review and CI](docs/CI-REVIEW-WORKFLOW.md) · [Where files go](docs/guides/WORKSPACE-STORAGE.md) · [Agent instructions](AGENTS.md) |
 
 ## License
 

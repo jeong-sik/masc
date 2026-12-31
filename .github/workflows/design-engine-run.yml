@@ -25,10 +25,11 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-24.04, what: page-mixed }
+          - { os: ubuntu-24.04, what: page-mixed-more }
           - { os: ubuntu-24.04, what: page-mixed-was }
           - { os: ubuntu-24.04, what: page-tests }
-          - { os: ubuntu-24.04, what: page-looks }
           - { os: ubuntu-24.04, what: page-tests-was }
+          - { os: ubuntu-24.04, what: page-looks }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

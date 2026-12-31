@@ -48,13 +48,14 @@ const SIZES = [
   'h1 { font-size: 1.5em }', 'html { font-size: 100% }', 'html { font-size: 62.5% } body { font-size: 1.6em } h1 { font-size: 2.4rem } b { font-size: 50% }', 'body { font-size: 90% } .day { font-size: 1.5rem } li { font-size: 1.5em }',
   'html { font: 500 1.1em/1.4 serif } .night { font: 120%/150% serif }', ':root { font-size: calc(1em + 2px) } body { font-size: inherit }', '* { font-size: 15px } body { font-size: 2em }', 'html, body { font-size: 1.25em }',
   'html { font-size: 62.5% } body { font: 20px serif } body { font: inherit }', 'html { font-size: 20px } @media (min-width: 1px) { html { font-size: 22px } } body { font-size: 1.5em } .night { font-size: inherit }',
+  'html { font: 500 20px/1.4 serif } body { font: 40px serif } .night { font-size: revert-layer }',
 ]
 /** What else words take over from html, where that is a share of their size there, and where body does not take it over. */
 const WORDS = [
   ['html { letter-spacing: 0.1em; font-size: 20px } body { font-size: 40px }', { property: 'letter-spacing' }], ['html { font: 120%/150% serif } .night { font-size: 14px }', { property: 'line-height' }],
   ['html { font-size: 40px; text-indent: calc(1em + 2px) } html { all: initial; text-indent: 2em }', { property: 'text-indent' }],
   ['html { font: 500 1.1em/1.4 serif } body { font-size: 40px; letter-spacing: 0.1em } .night { font-size: inherit }', { property: 'letter-spacing' }],
-  ['html { color: rgb(200, 0, 0) } body { color: rgb(0, 90, 0) } .night { color: currentcolor }', { property: 'color' }], ['html { color-scheme: dark; color: red; color: inherit }', { property: 'color' }], ['html { color: rgb(200, 0, 0) } body { all: initial }', { property: 'color' }],
+  ['html { color: rgb(200, 0, 0) } body { color: rgb(0, 90, 0) } .night { color: currentcolor }', { property: 'color' }], ['html { color-scheme: dark; color: red; color: inherit }', { property: 'color' }], ['html { color-scheme: dark; color: red; color: revert }', { property: 'color' }], ['html { color: rgb(200, 0, 0) } body { all: initial }', { property: 'color' }],
 ] as const
 /** A name that nobody wears yet can come there later, as that of a theme does, and here `dark` comes to that one. */
 const LATER = [['body.dark { order: 1 } body.dark h1 { order: 2 } body.dark > * > b { order: 3 }', { dark: 'body' }], ['html.dark { order: 1 } :root.dark .y { order: 2 } .dark body > p { order: 3 }', { dark: 'html' }],
@@ -129,6 +130,7 @@ test('what one element cannot be in the place of two is told', () => {
   assert.deepEqual(lost('html { background: #111 } body { background: linear-gradient(red, transparent) }'), [])
   // The paper around it and its words are not in that scheme.
   assert.deepEqual(lost('body { color-scheme: dark }'), ['color-scheme of body'])
+  assert.deepEqual(lost('body { color-scheme: dark; color: white; background: linear-gradient(red, transparent) }'), ['color-scheme of body'])
   assert.deepEqual(lost('html { color-scheme: light dark } * { color-scheme: light dark } .night { color-scheme: dark; color: white; background: black }'), [])
   // It would place all that body holds, each beside the other.
   assert.deepEqual(lost('html { display: flex; justify-content: center } body { display: grid }'), ['display of html', 'justify-content of html'])

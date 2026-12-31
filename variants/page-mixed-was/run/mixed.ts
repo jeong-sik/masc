@@ -86,7 +86,7 @@ function others({ html, body, held, empty, box, stood }: Look): Other[] {
   return found
 }
 const wholeOf = (property: string) => property.replace(/^(background|padding|border|font)-.*/, '$1').replace(/^line-height$/, 'font')
-const isTold = ({ property }: Other, lost: readonly string[]) => lost.some(what => { const [of = ''] = what.split(' '); return what === 'the size of html' ? /size|height|spacing|indent|padding/.test(property) : of === 'all' || wholeOf(of) === wholeOf(property) || (of === 'color-scheme' && /color$/.test(property)) })
+const isTold = ({ property }: Other, lost: readonly string[]) => lost.some(what => { const [of = ''] = what.split(' '); return what === 'the size of html' || (/^font(?:-size)?$/.test(of) && /spacing|indent|padding/.test(property)) ? /size|height|spacing|indent|padding/.test(property) : of === 'all' || wholeOf(of) === wholeOf(property) || (of === 'color-scheme' && /color$/.test(property)) })
 const seen = async (cases: readonly Case[]) => { const made = cases.map(make), looks = await look(made); return looks.map((one, i) => others(one).filter(other => !isTold(other, made[i]!.lost))) }
 
 /** The shortest page that still has this otherwise. */

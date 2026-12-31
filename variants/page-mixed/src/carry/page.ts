@@ -56,8 +56,8 @@ function otherwise(css: string, file: string, standsFor: (selector: string) => S
   const isCovered = ground.includes('background-color') || said.some(one => !takesBack(one) && isOfBody(one) && (one.property === 'background-color' || (one.property === 'background' && colourIn(wordOf(one)) !== undefined)))
   const isOfEach = (one: Declaration) => { const which = eachIn(one.property); return which !== '' && (which === 'background' && !hasPicture(wordOf(one)) ? isCovered && !isOfBody(one) : each.has(which) || taken.has(which)) }
   // Paper and ink that body does not have of its own come from html, and so in its scheme.
-  const scheme = shows('color-scheme', ''), isSaying = (name: string, one: string) => one === name || isPart(name, one)
-  const hasOwn = ['color', 'background-color'].every(name => ofBody.some(one => isSaying(name, one)) && !said.some(one => takesBack(one) && isSaying(name, one.property) && isOfBody(one))), isOther = (one: Declaration) => one.property === 'color-scheme' && !hasOwn && (scheme?.value !== wordOf(one) || scheme.more !== '')
+  const scheme = shows('color-scheme', ''), isSaying = (name: string, one: string) => one === name || isPart(name, one), isBare = (one: Declaration) => takesBack(one) || (one.property === 'background' && colourIn(wordOf(one)) === undefined)
+  const hasOwn = ['color', 'background-color'].every(name => ofBody.some(one => isSaying(name, one)) && !said.some(one => isBare(one) && isSaying(name, one.property) && isOfBody(one))), isOther = (one: Declaration) => one.property === 'color-scheme' && !hasOwn && (scheme?.value !== wordOf(one) || scheme.more !== '')
   const all = said.flatMap((one): (readonly [what: string, say: string])[] => {
     const { property, selectors: [own = '', ...inner], within } = one, isSaid = !isNothing(one) && !takesBack(one)
     const names = (list: string) => selectorsOf(list).map(elementsOf), layer = within.find(one => /^@layer(?![\w-])/i.test(one)), scope = within.find(one => /^@scope(?![\w-])/i.test(one)), other = inner.find(one => names(one).some(elements => elements.some(isOfPage)))
@@ -70,7 +70,7 @@ function otherwise(css: string, file: string, standsFor: (selector: string) => S
       ...(isSaid && PLACES.test(property) && isOf(one, ofHtmlAlone) ? [[`${property} of ${own}`, 'In a drawing this places body in html. One element of the site stands for the two, and is as wide as its place.'] as const] : []),
       ...(isSaid && isOfEach(one) && isOf(one, ({ html }) => html) ? [[`${property} of ${own}`, 'In a drawing html has one and body has another in it. One element of the site stands for the two, and has that of body.'] as const] : []),
       ...(isSaid && isOther(one) && isOfBody(one) ? [[`${property} of ${own}`, 'In a drawing the paper and the ink that nobody chose are those of html. One element of the site stands for the two, and has those of body.'] as const] : []),
-      ...(takesBack(one) && isOfBody(one) && !shows(property, '') && ofBody.some(other => other === property || isPart(other, property) || isPart(property, other))
+      ...(takesBack(one) && isOfBody(one) && !shows(property, '', wordOf(one)) && ofBody.some(other => other === property || isPart(other, property) || isPart(property, other))
         ? [[`${property} of ${own}`, 'In a drawing body has there what html has, which says it together with other things. Here it keeps what is said of body elsewhere.'] as const] : []),
     ]
   })
@@ -95,19 +95,21 @@ export function pageCss(components: Components, { design, file, faces, foundatio
   const standsFor = (selector: string) => onThePage(selector, markOf(design), wears), weigh = (selector: string) => weightOf(termsOf(selector)), sized = (rules: readonly string[]) => (rem === undefined ? rules : rules.map(one => inPixels(one, rem)))
   const saying = (selectors: readonly string[], block: string): readonly Said[] => (block.trim() ? selectors.map(selector => ({ selector, block })) : [])
   const names = foundation?.names('&') ?? [], groundOf = (page: string) => (foundation ? groundRules(foundation.values, { ...HERE, page }) : [])
-  /** `below` is what lies in the layers below its styles, for what goes back to those. */
-  const around = (size: number | undefined, rules: readonly string[], below: readonly string[]): Around => {
-    const [begins, its, itsBelow] = [[`& { ${BEGINS} }`], rules, below].map(some => wordsIn(some.join('\n')))
+  /** `rules` is what is said of what is around it, and `ground` what its foundation says of it, which is left where it goes back by a layer. */
+  const around = (size: number | undefined, rules: readonly string[], ground: readonly string[]): Around => {
+    const [begins, its, itsSize, itsGround] = [[`& { ${BEGINS} }`], rules, size === undefined ? rules : [`& { font-size: ${plain(size)}px }`], ground].map(some => wordsIn(some.join('\n')))
     return {
       size,
-      shows: (property, mark, word = '') => {
-        const isBelow = /^revert-layer$/i.test(word), isAnew = /^initial$/i.test(word)
-        return property === 'font-size' && size !== undefined && !isBelow ? { value: `${plain(size)}px`, more: '' } : insteadOf(property, [...begins!, ...(isBelow ? itsBelow! : isAnew ? its!.filter(one => !isInherited(one)) : its!)], mark)
-      },
+      shows: (property, mark, word = '') => insteadOf(property, [
+        ...begins!,
+        ...(property === 'font-size' ? itsSize! : /^initial$/i.test(word) ? its!.filter(one => !isInherited(one)) : its!),
+        ...(/^revert-layer$/i.test(word) ? itsGround! : []),
+      ], mark),
     }
   }
-  // Around html the words of a browser are black, also where those of html itself would be white.
-  const belowHtml = groundOf('html'), aroundHtml = { ...around(USUAL, ['& { color: #000 }'], belowHtml), own: rem }
+  // Around html the words of a browser are black, also where those of html itself would be white. What goes back to the browser does not take them from there.
+  const belowHtml = groundOf('html'), black = around(USUAL, ['& { color: #000 }'], []), ofBrowser = around(USUAL, [], belowHtml)
+  const aroundHtml: Around = { size: USUAL, own: rem, shows: (property, mark, word = '') => (/^revert/i.test(word) ? ofBrowser : black).shows(property, mark, word) }
   /** What is said of html where a selector finds it so, and what won comes last. All of it gives way to the ground and to what is said of body, so it has no weight. */
   const saidOfHtml = (find: (stands: Stands) => string | undefined, isPressed: boolean, isSuch: (weight: number) => boolean): readonly string[] => {
     const weights = new Set(declarations(together, 'sheet').flatMap(({ selectors: [own = ''], important }) => (important || !isPressed ? selectorsOf(own).filter(one => find(standsFor(one)) !== undefined).map(weigh).filter(isSuch) : [])))
@@ -118,7 +120,7 @@ export function pageCss(components: Components, { design, file, faces, foundatio
   }
   /** With the names, which the foundation gives to `:root`. */
   const rulesOfHtml = (find: (stands: Stands) => string | undefined): readonly string[] => [...saidOfHtml(find, false, weight => weight < CLASS), ...names, ...saidOfHtml(find, false, weight => weight >= CLASS), ...saidOfHtml(find, true, () => true)]
-  const ofHtml = rulesOfHtml(ofHtmlAlone), aboveHtml = [...belowHtml, ...rulesOfHtml(({ html }) => html)], aroundBody = around(rem, aboveHtml, [...aboveHtml, ...groundOf('&')])
+  const ofHtml = rulesOfHtml(ofHtmlAlone), aboveHtml = [...belowHtml, ...rulesOfHtml(({ html }) => html)], aroundBody = around(rem, aboveHtml, groundOf('&'))
   const sheets = all.map(({ name, css }) => {
     const { around, inside } = halvesOf(withPictures(css, address), (one, block) => { const { body, inside } = standsFor(one); return { inside: [...saying(body, body.length ? saidOf(block, 'body', aroundBody) : ''), ...saying(inside, block)] } })
     return { name, around: sized(around), inside: sized(inside) }

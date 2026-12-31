@@ -432,7 +432,7 @@ body:has(> .masc-story) { padding: 0; }
   /* Mixed in oklab: oklch would turn a green to olive on its way to the paper colour. */
   --night-accent: light-dark(color-mix(in oklab, var(--accent) 60%, var(--bg-0)), var(--accent));
   --on-accent: var(--bg-0);
-  --tile: color-mix(in oklch, var(--fg-1) 6%, var(--bg-0));
+  --tile: color-mix(in oklab, var(--fg-1) 6%, var(--bg-0));
   font-size: 17px;
   line-height: 1.5;
 }
@@ -502,7 +502,9 @@ body:has(> .masc-story) { padding: 0; }
   --accent: var(--night-accent);
   --bg-0: var(--night);
   --bg-1: var(--night);
-  --tile: color-mix(in oklch, var(--night-ink) 10%, var(--night));
+  --tile: color-mix(in oklab, var(--night-ink) 10%, var(--night));
+  --masc-card: var(--tile);
+  --on-accent: var(--night);
   --fg-1: var(--night-ink);
   --fg-2: color-mix(in oklch, var(--night-ink) 82%, var(--night));
   --fg-3: color-mix(in oklch, var(--night-ink) 68%, var(--night));
@@ -514,6 +516,7 @@ body:has(> .masc-story) { padding: 0; }
 
 .masc-tile[data-tone="accent"] {
   --bg-1: var(--accent);
+  --masc-card: color-mix(in oklab, var(--on-accent) 6%, var(--accent));
   --fg-1: var(--on-accent);
   --fg-3: color-mix(in oklab, var(--on-accent) 95%, var(--accent));
   color: var(--fg-1);

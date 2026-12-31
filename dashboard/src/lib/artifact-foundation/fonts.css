@@ -6,3 +6,11 @@
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums slashed-zero;
 }
+
+/* This sheet goes to a page that keeps its own colours. A chart there stands on a surface that shows,
+   so the drawing and its table keep away from the edge. The page has no element rules, so the table
+   brings its own lines. */
+.masc-chart-wrap { padding: 12px 14px; }
+.masc-chart-data { padding: 4px 14px 12px; }
+.masc-chart-data table { width: 100%; border-collapse: collapse; }
+.masc-chart-data :is(th, td) { padding: 9px 12px 9px 0; border-bottom: 1px solid var(--line-1); text-align: left; }

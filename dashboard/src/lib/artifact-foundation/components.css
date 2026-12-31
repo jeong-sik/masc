@@ -80,9 +80,13 @@
   align-items: stretch;
 }
 
+/* The face of a card: --bg-1 with a little of the text colour in it. It is mixed here, on the root,
+   so a page that sets its own --bg-1 gets cards of its own colour. */
+:root { --masc-card: color-mix(in oklab, var(--fg-1) 8%, var(--bg-1)); }
+
 .masc-card {
   /* A surface, not an outline. What is drawn on it finds its colour in --bg-1. */
-  --bg-1: color-mix(in oklch, var(--fg-1) 6%, var(--bg-0));
+  --bg-1: var(--masc-card);
   background: var(--bg-1);
   border-radius: var(--radius-xl);
   padding: 20px 22px;
@@ -178,7 +182,7 @@
 
 /* A tinted surface; the tone shows in the tint, not in an outline or a side stripe. */
 .masc-callout {
-  --bg-1: color-mix(in oklch, var(--fg-1) 6%, var(--bg-0));
+  --bg-1: var(--masc-card);
   padding: 16px 20px;
   border-radius: var(--radius-xl);
   background: var(--bg-1);

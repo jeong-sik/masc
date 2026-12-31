@@ -17,6 +17,7 @@ type t =
 
 type error =
   | Cursor_unparseable
+  | Cursor_missing_lifecycle_status
   | Cursor_filter_mismatch of
       { cursor : filter
       ; call : filter
@@ -87,6 +88,17 @@ let filter_equal left right =
   && Keeper_tasks_list_query.equal left.selection right.selection
 ;;
 
+let parse_filter = function
+  | None -> Error Cursor_unparseable
+  | Some json ->
+    (match Json_util.assoc_member_opt "lifecycle" json with
+     | Some (`Assoc ["kind", `String "status"]) -> Error Cursor_missing_lifecycle_status
+     | _ ->
+       match filter_of_yojson json with
+       | Some filter -> Ok filter
+       | None -> Error Cursor_unparseable)
+;;
+
 let of_string ~call raw =
   let decoded =
     match Base64.decode ~pad:false ~alphabet:Base64.uri_safe_alphabet raw with
@@ -98,17 +110,18 @@ let of_string ~call raw =
   | Some json ->
     (match
        Option.bind (Json_util.assoc_member_opt "after" json) page_key_of_yojson,
-       Option.bind (Json_util.assoc_member_opt "filter" json) filter_of_yojson
+       parse_filter (Json_util.assoc_member_opt "filter" json)
      with
-     | Some after, Some filter ->
+     | Some after, Ok filter ->
        if filter_equal filter call
        then Ok { after; filter }
        else Error (Cursor_filter_mismatch { cursor = filter; call })
-     | _ -> Error Cursor_unparseable)
+     | Some _, Error error -> Error error
+     | None, _ -> Error Cursor_unparseable)
 ;;
 
 let error_kind_to_string = function
-  | Cursor_unparseable -> "cursor_unparseable"
+  | Cursor_unparseable | Cursor_missing_lifecycle_status -> "cursor_unparseable"
   | Cursor_filter_mismatch _ -> "cursor_filter_mismatch"
 ;;
 
@@ -121,6 +134,7 @@ let rejection_json error =
      @
      match error with
      | Cursor_unparseable -> []
+     | Cursor_missing_lifecycle_status -> [ "detail", `String "missing filter.lifecycle.status" ]
      | Cursor_filter_mismatch { cursor; call } ->
        [ "cursor_filter", filter_to_yojson cursor; "call_filter", filter_to_yojson call ])
 ;;

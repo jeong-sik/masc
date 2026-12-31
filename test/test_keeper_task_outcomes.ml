@@ -644,24 +644,31 @@ let test_tasks_list_refuses_a_status_it_does_not_know () =
            `Assoc (List.map (fun (k, v) -> if String.equal k key then k, value else k, v) fields)
          | _ -> fail ("no object around " ^ key)
        in
-       let forged =
+       let cursor_with_lifecycle lifecycle =
          match Base64.decode ~pad:false ~alphabet:Base64.uri_safe_alphabet issued with
          | Error (`Msg message) -> fail message
          | Ok text ->
            let json = Yojson.Safe.from_string text in
-           let filter = replace "lifecycle"
-               (`Assoc ["kind", `String "status"; "status", `String "in-progress"])
-               (U.member "filter" json) in
+           let filter = replace "lifecycle" lifecycle (U.member "filter" json) in
            Base64.encode_string
              ~pad:false
              ~alphabet:Base64.uri_safe_alphabet
              (Yojson.Safe.to_string (replace "filter" filter json))
        in
-       let payload = refused "a cursor naming an unknown status" (call forged) in
+       let unknown_status =
+         cursor_with_lifecycle (`Assoc ["kind", `String "status"; "status", `String "in-progress"])
+       in
+       let payload = refused "a cursor naming an unknown status" (call unknown_status) in
        check string "the cursor is the field" "cursor"
          U.(payload |> member "field" |> to_string);
        check string "an unknown status is unparseable" "cursor_unparseable"
          U.(payload |> member "error_kind" |> to_string);
+       let missing_status = cursor_with_lifecycle (`Assoc ["kind", `String "status"]) in
+       let missing = refused "a status-filtered cursor missing its status" (call missing_status) in
+       check string "the missing-status cursor keeps its error kind" "cursor_unparseable"
+         U.(missing |> member "error_kind" |> to_string);
+       check string "the rejection names the missing field" "missing filter.lifecycle.status"
+         U.(missing |> member "detail" |> to_string);
        let old_shape = match Base64.decode ~pad:false ~alphabet:Base64.uri_safe_alphabet issued with
          | Error (`Msg message) -> fail message
          | Ok text ->

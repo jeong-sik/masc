@@ -15,7 +15,7 @@ type reading = {
   send :
     cable_ids:string list ->
     happened_at:float ->
-    outcome:string option ->
+    outcome:Keeper_event_queue.work_outcome option ->
     Patchbay_signal.trigger_envelope ->
     ((string * Laws.send_result) list, string) result;
 }
@@ -126,14 +126,25 @@ let wiring_rev = function
   | None -> no_patch_rev
   | Some patch -> Agent_core_sha256.hex (Patchbay_toml.to_toml_string patch)
 
-(* The text a Keeper is told with the event: the answer itself. A block and a
+(* What a Keeper is told with the event: the answer itself, and whose text it
+   was written from. The event the walk started from names no writer here, so
+   the answer has an unknown one beside the hosts the walk read. A block and a
    failure say why in the event's own fact. *)
-let outcome_text ~masc_dir result =
+let outcome_of ~masc_dir result =
   match R.answer_of result with
   | None -> Ok None
   | Some answer_ref ->
       let* answer = stored (Patch_walk_answer_store.read ~masc_dir answer_ref) in
-      Ok (Some answer.body)
+      Ok
+        (Some
+           (Keeper_event_queue.Walk_answer
+              { text = answer.body
+              ; writers =
+                  Outside_text_laws.Unknown_writer
+                  :: List.map
+                       (fun host -> Outside_text_laws.Web_domain host)
+                       answer.sources
+              }))
 
 (* The cables the result goes out on are fixed here, from the patch as it
    stands when the walk ends. One added later gets no past answer. *)
@@ -165,7 +176,7 @@ let publish_settled ~masc_dir ~(exits : exits) (receipt : R.t)
     match send_now with
     | [] -> Ok []
     | _ :: _ as cable_ids ->
-        let* outcome = outcome_text ~masc_dir settlement.result in
+        let* outcome = outcome_of ~masc_dir settlement.result in
         let* results =
           send ~cable_ids ~happened_at:settlement.settled_at ~outcome envelope
         in
@@ -295,11 +306,16 @@ let walked ~masc_dir ~(ground : ground) { walk; memory; reviewer }
     R.Failed Laws.Walk_error
   in
   let not_stored detail = failed ("the answer was not stored: " ^ detail) in
+  let sources = ref [] in
+  let record_tool_call (call : Keeper_patch_walk_tools.call) =
+    sources := call.sources @ !sources;
+    record_call ~masc_dir ~key call
+  in
   let store ~review ~result body =
     match
       Patch_walk_answer_store.write ~masc_dir ~key
         ~input_rev:(R.input_rev input) ~policy:receipt.claim.policy ~body
-        ~review
+        ~sources:!sources ~review
     with
     | Ok answer_ref -> result answer_ref
     | Error error -> not_stored (Patch_walk_store_error.to_string error)
@@ -309,8 +325,7 @@ let walked ~masc_dir ~(ground : ground) { walk; memory; reviewer }
   match
     ran (fun () ->
         ground.run ~patch_id:(patch_id_of key) ~run_id:(K.hex key) walk ~memory ~reviewer
-          ~event:input.text
-          ~record_tool_call:(record_call ~masc_dir ~key))
+          ~event:input.text ~record_tool_call)
   with
   | Error detail -> failed detail
   | Ok { Run.outcome; cleanup } -> (

@@ -5,3 +5,7 @@
 - `runtime` in `[[walks]]` names the model order a walk runs on. Without it the walk runs on that of its Keeper, as before.
 - `patch_walks.browser_max_concurrent` (default 2) is how many walks look through the browser at once. They are counted apart from `patch_walks.max_concurrent`.
 - The patch template `browser-errand`: a post on the `browser-errand` board is looked up on the sites you list, and the Keeper you seat gets the answer.
+
+### Changed
+
+- The answer of a walk that looked or searched now tells its Keeper which sites it had read. An `[[outside_text]]` rule whose `writers` name `web` asks after such an answer as it does after a page the Keeper read itself. It used to ask only when `writers` named `unknown`.

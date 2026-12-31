@@ -189,7 +189,7 @@ End Repeated.
     - the sign-ins are the operator's, so the host is an operator Keeper
       ([host_rule]);
     - an address may change something by being opened, so the patch names the
-      sites ([sites_rule]). The tool opens and scrolls and does nothing else.
+      sites ([sites_rule]). The tool opens a page, reads it and closes it.
     Membership is never derived from a tool catalog field. *)
 Inductive walk_tool : Set :=
 | Web_search
@@ -230,7 +230,9 @@ Lemma all_walk_tools_complete : forall t, In t all_walk_tools.
 Proof. intros []; simpl; auto. Qed.
 
 Lemma walk_tool_eqb_eq : forall a b, walk_tool_eqb a b = true <-> a = b.
-Proof. intros [] []; simpl; split; auto. Qed.
+Proof.
+  intros [] []; simpl; split; intro H; first [reflexivity | discriminate H].
+Qed.
 
 Definition declares_tool (declared : list walk_tool) (t : walk_tool) : bool :=
   existsb (walk_tool_eqb t) declared.

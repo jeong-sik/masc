@@ -30,14 +30,15 @@ type reading = {
   send :
     cable_ids:string list ->
     happened_at:float ->
-    outcome:string option ->
+    outcome:Keeper_event_queue.work_outcome option ->
     Patchbay_signal.trigger_envelope ->
     ((string * Patch_walk_laws.send_result) list, string) result;
       (** Routes the walk's end through those cables of [patch] in one step
           ({!Patchbay_engine.step_walk_end}) and answers, for each cable, what
           became of it. The step goes by this reading: a patch saved since
-          leads the result to no other receiver. [outcome] is the answer's
-          text, for the Keepers the cables reach. [Error] when nothing can be
+          leads the result to no other receiver. [outcome] is the
+          answer and whose text it was written from, for the Keepers the cables
+          reach. [Error] when nothing can be
           said of any cable: every one is sent again. *)
 }
 

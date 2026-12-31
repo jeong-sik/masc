@@ -113,9 +113,14 @@ type work_outcome =
       status : deliberation_status;
       text : string option;
     }
+  | Walk_answer of {
+      text : string;
+      writers : Outside_text_identity.t list;
+    }
 (** The subject and status are facts from the routed event. [subject] is
     opaque, and [Settled] says only that a deliberation reached an answer.
-    [Outcome_text] carries words with no such attribution. *)
+    [Outcome_text] carries words with no such attribution. [writers] is whose
+    text the walk read before it wrote its answer. *)
 
 val work_outcome_text : work_outcome -> string option
 (** The words delivered alongside a result, if any. *)

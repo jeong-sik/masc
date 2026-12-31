@@ -55,7 +55,7 @@ let format_prompt_row fields =
 let work_outcome_fields (outcome : Keeper_event_queue.work_outcome) =
   let fields =
     match outcome with
-    | Outcome_text _ -> []
+    | Outcome_text _ | Walk_answer _ -> []
     | Deliberation { subject; status; text = _ } ->
       [ "deliberation_subject", subject
       ; "deliberation_status", Keeper_event_queue.deliberation_status_name status

@@ -4,6 +4,7 @@ module Laws = Patch_walk_laws
 module Gate = Keeper_gate
 module Network_read = Keeper_tool_in_process_runtime
 module Look = Keeper_patch_walk_look
+module Fetch = Tool_misc_web_fetch
 
 type authority =
   | Gate_allowed of Gate.authorization_source
@@ -33,6 +34,7 @@ type call =
   ; input : Yojson.Safe.t
   ; decision : decision
   ; result : Tool_result.result
+  ; sources : string list
   }
 
 let decision_to_yojson decision =
@@ -55,7 +57,7 @@ let decision_to_yojson decision =
   `Assoc fields
 ;;
 
-let call_to_yojson ~at { tool; input; decision; result } =
+let call_to_yojson ~at { tool; input; decision; result; sources = _ } =
   `Assoc
     [ "at", `Float at
     ; "tool", `String (Patchbay_walks.walk_tool_name tool)
@@ -108,7 +110,7 @@ let refused ~tool_name ~start_time reason =
    the search alone: opening the result pages would write their text to the
    blob store, and a walk's lookups write nothing (RFC §3.3). *)
 let web_search context ~tool_name ~start_time args =
-  Tool_misc_web_search.handle
+  Tool_misc_web_search.prepare
     ~host:
       (Lane_addon_sources.host_account_for
          (Lane_addon_sources.Keeper context.host)
@@ -199,16 +201,23 @@ let browser_look context ~tool_name ~start_time args =
         ~effect_disposition:Tool_result.Proven_pre_effect
         "url is required: the http or https address to open."
     in
-    refused, refused
+    refused, refused, []
   | Some address ->
     let outcome = Look.look ~sites:context.sites context.browse address in
-    shown context ~tool_name ~start_time outcome, kept ~tool_name ~start_time ~address outcome
+    let source_urls =
+      match outcome with
+      | Look.Seen page -> [ page.url ]
+      | Look.Outside_sites (_ : string) | Look.Failed (_ : Look.failure) -> []
+    in
+    ( shown context ~tool_name ~start_time outcome
+    , kept ~tool_name ~start_time ~address outcome
+    , source_urls )
 ;;
 
 let handler ~web_search context tool args =
   let tool_name = Patchbay_walks.walk_tool_name tool in
   let start_time = Tool_timing.start () in
-  let decision, result, recorded =
+  let decision, result, recorded, source_urls =
     match tool with
     | Laws.Web_search ->
       let decision =
@@ -217,18 +226,25 @@ let handler ~web_search context tool args =
              ~keeper_always_allow:context.keeper_always_allow
              (gate_request context (Network_read.Replay_web_search args)))
       in
-      let result =
+      let { Fetch.source_urls; publish } =
         match decision with
-        | Refuse reason -> refused ~tool_name ~start_time reason
+        | Refuse reason -> Fetch.ready (refused ~tool_name ~start_time reason)
         | Run (Gate_allowed _ | Walk_declaration _ | Named_sites) ->
           web_search ~tool_name ~start_time args
       in
-      decision, result, result
+      let result = publish () in
+      decision, result, result, source_urls
     | Laws.Browser_look ->
-      let result, recorded = browser_look context ~tool_name ~start_time args in
-      Run Named_sites, result, recorded
+      let result, recorded, source_urls = browser_look context ~tool_name ~start_time args in
+      Run Named_sites, result, recorded, source_urls
   in
-  context.record_tool_call { tool; input = args; decision; result = recorded };
+  context.record_tool_call
+    { tool
+    ; input = args
+    ; decision
+    ; result = recorded
+    ; sources = List.filter_map Fetch.source_host source_urls
+    };
   result
 ;;
 

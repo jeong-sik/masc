@@ -880,7 +880,8 @@ and emit_for_addon ~config : Patchbay_addon_host.emit =
 and emit_for_panel ~config : Patchbay_panel_host.emit =
  fun ~patch_id ~happened_at ~outcome envelope ->
   kept_pass ~on_refusal:Keep_retryable (fun () ->
-      plan ~config ~happened_at ~outcome ~via:(Panel_cables patch_id)
+      plan ~config ~happened_at ~outcome:(Keeper_event_queue.Outcome_text outcome)
+        ~via:(Panel_cables patch_id)
         ~subject_owner:Owner_in_backlog envelope)
 
 (* How a walk's result leaves. The host compares the patch read here with the

@@ -25,7 +25,9 @@ let counting_search () =
   let calls = ref 0 in
   let search ~tool_name ~start_time (_ : Yojson.Safe.t) =
     incr calls;
-    Tool_result.make_ok ~tool_name ~start_time ~data:(`String "RESULTS") ()
+    Tool_misc_web_fetch.ready
+      ~source_urls:[ "https://docs.example.com/guide" ]
+      (Tool_result.make_ok ~tool_name ~start_time ~data:(`String "RESULTS") ())
   in
   calls, search
 ;;
@@ -87,8 +89,9 @@ let test_an_ask_runs_without_an_approval_or_a_keeper_log () =
       check bool "the search ran" true (Tool_result.is_success result);
       check int "the engine was asked once" 1 !calls;
       (match !recorded with
-       | [ { Tools.tool = Laws.Web_search; input; decision = Tools.Run (Tools.Walk_declaration Gate.Human_requested); result = _ } ] ->
-         check bool "the call records what the model sent" true (Yojson.Safe.equal input query)
+       | [ { Tools.tool = Laws.Web_search; input; decision = Tools.Run (Tools.Walk_declaration Gate.Human_requested); result = _; sources } ] ->
+         check bool "the call records what the model sent" true (Yojson.Safe.equal input query);
+         check (list string) "and the sites its rows came from" [ "docs.example.com" ] sources
        | _ -> fail "expected one call that ran on the walk's declaration");
       (match Keeper_approval_queue.pending_count_for_keeper_in_workspace ~base_path ~keeper_name:host_name with
        | Ok count -> check int "no approval waits under the host" 0 count
@@ -151,9 +154,9 @@ let test_an_unavailable_gate_refuses_only_that_call () =
 
 let page url = { Look.url; title = "Start"; text = "PAGE TEXT"; truncated = false }
 
-(* One look at [address] in a browser that ends at [landed]: what the model got,
-   what the record keeps, and the addresses the browser was sent to. *)
-let look_at ?(browse = fun url -> Ok (page url)) address =
+(* The call a look at [address] leaves, what the model got, and the addresses
+   the browser was sent to. *)
+let looked ?(browse = fun url -> Ok (page url)) address =
   let opened = ref [] and recorded = ref [] in
   let browse url =
     opened := url :: !opened;
@@ -168,8 +171,14 @@ let look_at ?(browse = fun url -> Ok (page url)) address =
   in
   match !recorded with
   | [ ({ Tools.tool = Laws.Browser_look; decision = Tools.Run Tools.Named_sites; _ } as call) ] ->
-    result, Yojson.Safe.to_string (Tools.call_to_yojson ~at:0. call), List.rev !opened
+    call, result, List.rev !opened
   | _ -> fail "expected one recorded look"
+;;
+
+(* What the model got, what the record keeps, and what was opened. *)
+let look_at ?browse address =
+  let call, result, opened = looked ?browse address in
+  result, Yojson.Safe.to_string (Tools.call_to_yojson ~at:0. call), opened
 ;;
 
 let holds text part = Astring.String.is_infix ~affix:part text
@@ -228,6 +237,18 @@ let test_a_look_without_a_page_says_so () =
     (ended (Look.Not_loaded "DETAIL") = (Some Tool_result.Runtime_failure, false))
 ;;
 
+(* The Keeper that gets the answer is told whose text the walk had read. *)
+let test_a_look_names_the_site_it_showed () =
+  let sources ?browse address =
+    let call, (_ : Tool_result.result), (_ : string list) = looked ?browse address in
+    call.Tools.sources
+  in
+  let start = "https://docs.example.com/start" in
+  check (list string) "the site of the page" [ "docs.example.com" ] (sources start);
+  check (list string) "a page that was not shown gives none" []
+    (sources ~browse:(fun (_ : string) -> Ok (page "https://other.test/login")) start)
+;;
+
 let () =
   run "keeper_patch_walk_tools"
     [ ( "gate"
@@ -247,6 +268,7 @@ let () =
         ; test_case "a page that left the sites is not shown" `Quick
             test_a_page_that_left_the_sites_is_not_shown
         ; test_case "a look without a page says so" `Quick test_a_look_without_a_page_says_so
+        ; test_case "a look names the site it showed" `Quick test_a_look_names_the_site_it_showed
         ] )
     ]
 ;;

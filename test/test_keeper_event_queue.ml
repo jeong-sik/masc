@@ -607,6 +607,27 @@ let test_patchbay_event_wire_and_identity () =
         (fun fields -> ("operator_summary", `String "duplicate") :: fields)
       ])
     [ Immediate; Normal; Low ];
+  let answered =
+    { (row Normal) with
+      payload =
+        Patchbay_event
+          { event with
+            pe_outcome =
+              Some
+                (Walk_answer
+                   { text = "ship it"
+                   ; writers =
+                       [ Outside_text_laws.Unknown_writer
+                       ; Outside_text_laws.Web_domain "docs.example.com"
+                       ]
+                   })
+          }
+    }
+  in
+  (match stimulus_of_yojson (stimulus_to_yojson answered) with
+   | Ok decoded ->
+     Alcotest.(check bool) "a walk's answer keeps whose text it had read" true (decoded = answered)
+   | Error detail -> Alcotest.fail detail);
   let reworded =
     { (row Low) with
       arrived_at = 2.

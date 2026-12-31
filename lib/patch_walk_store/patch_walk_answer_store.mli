@@ -35,6 +35,9 @@ type answer = private
   ; input_rev : string
   ; policy : Patch_walk_key.policy
   ; body : string
+  ; sources : string list
+        (** The hosts whose text the run was given by its tools, each once.
+            The event it started from can carry others' text too. *)
   ; review : review
         (** [Passed] exactly when [policy] has a reviewer. A file that says
             otherwise does not read. *)
@@ -52,13 +55,15 @@ val key_dir : masc_dir:string -> key_hex:string -> string
     same answer; an existing file with other bytes is [Answer_conflict]. A
     write whose rename happened but whose folder sync failed returns the
     ref: the file is in place. The file of an [Unreviewed] answer has no
-    [review] member; a [Passed] one has [review = "pass"]. *)
+    [review] member; a [Passed] one has [review = "pass"]. An answer with
+    no [sources] has no such member either. *)
 val write :
   masc_dir:string ->
   key:Patch_walk_key.t ->
   input_rev:string ->
   policy:Patch_walk_key.policy ->
   body:string ->
+  sources:string list ->
   review:review ->
   (answer_ref, Patch_walk_store_error.t) result
 

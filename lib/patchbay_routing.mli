@@ -201,7 +201,7 @@ val plan :
   ?now:float ->
   ?happened_at:float ->
   ?goal_links:Patchbay_signal.goal_links ->
-  ?outcome:string ->
+  ?outcome:Keeper_event_queue.work_outcome ->
   ?rejection:Patchbay_task_input.rejection ->
   ?via:via ->
   subject_owner:subject_owner ->

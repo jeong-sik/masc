@@ -40,6 +40,10 @@ type call =
   ; result : Tool_result.result
       (** What the model got back. Of a look, how it ended and the address,
           without anything of the page. *)
+  ; sources : string list
+      (** The hosts whose text the model got, as
+          {!Tool_misc_web_fetch.source_host} reads them: the page a look
+          showed, or the engine and the rows of a search. *)
   }
 
 val call_to_yojson : at:float -> call -> Yojson.Safe.t
@@ -75,7 +79,10 @@ val tools :
 module For_testing : sig
   val handler :
     web_search:
-      (tool_name:string -> start_time:Tool_timing.started -> Yojson.Safe.t -> Tool_result.result) ->
+      (tool_name:string
+       -> start_time:Tool_timing.started
+       -> Yojson.Safe.t
+       -> Tool_result.result Tool_misc_web_fetch.prepared) ->
     context ->
     Patch_walk_laws.walk_tool ->
     Yojson.Safe.t ->

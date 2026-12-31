@@ -136,10 +136,25 @@ let work_outcome_to_yojson = function
       ; "deliberation_status", `String (deliberation_status_name status)
       ; "text", Json_encode.option (fun value -> `String value) text
       ]
+  | Walk_answer { text; writers } ->
+    `Assoc
+      [ "text", `String text
+      ; "writers", `List (List.map Outside_text_identity.to_json writers)
+      ]
 
 let work_outcome_of_yojson ~context = function
   | `Null -> Ok None
   | `String text -> Ok (Some (Outcome_text text))
+  | `Assoc members as json when List.mem_assoc "writers" members ->
+    let* fields =
+      Json_decode_fields.object_fields ~context ~required:[ "text"; "writers" ] json
+    in
+    let* text = string_field ~context "text" fields in
+    let* json = required_field ~context "writers" fields in
+    let* writers =
+      list_of_json ~context:(context ^ ".writers") Outside_text_identity.of_json json
+    in
+    Ok (Some (Walk_answer { text; writers }))
   | json ->
     let* fields =
       Json_decode_fields.object_fields ~context

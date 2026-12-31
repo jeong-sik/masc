@@ -981,6 +981,9 @@ let event_entry (event : Keeper_world_observation.pending_board_event) =
     Outside_text_laws.Embedded quoted.writers
   | Keeper_world_observation.Delegate_completed answer ->
     Outside_text_laws.Carried_row answer.dc_writers
+  | Keeper_world_observation.Work_event
+      { received = None; outcome = Some (Keeper_event_queue.Walk_answer { writers; text = _ }); _ }
+    -> Outside_text_laws.Carried_row (Some writers)
   | Keeper_world_observation.Board_post_created _ | Keeper_world_observation.Board_post_updated _
   | Keeper_world_observation.Board_comment_added _
   | Keeper_world_observation.Board_reaction_changed _ | Keeper_world_observation.Board_vote_cast _
@@ -989,8 +992,13 @@ let event_entry (event : Keeper_world_observation.pending_board_event) =
   | Keeper_world_observation.Schedule_due _
   | Keeper_world_observation.Completion_authority_rejected _
   | Keeper_world_observation.Task_outcome _ | Keeper_world_observation.Task_cancelled _
-  | Keeper_world_observation.Work_event { received = None; _ } ->
-    Outside_text_laws.Carried_row None
+  | Keeper_world_observation.Work_event
+      { received = None
+      ; outcome =
+          ( None
+          | Some (Keeper_event_queue.Outcome_text _ | Keeper_event_queue.Deliberation _) )
+      ; _
+      } -> Outside_text_laws.Carried_row None
 ;;
 
 let pending_event_writers (observation : Keeper_world_observation.world_observation) =

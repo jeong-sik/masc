@@ -1056,6 +1056,34 @@ let test_a_delegated_answer_brings_its_writers () =
     (writers_of None = [ Outside_text_laws.Unknown_writer ])
 ;;
 
+(* So does the turn that reads the answer of a walk. *)
+let test_a_walks_answer_brings_its_writers () =
+  let writers_of outcome =
+    Masc.Keeper_unified_prompt.pending_event_writers
+      { base_observation with
+        pending_board_events =
+          [ { sample_board_event with
+              event_kind =
+                WO.Work_event
+                  { sentence = "A walk answered."
+                  ; outcome = Some outcome
+                  ; received = None
+                  ; wake = Masc.Keeper_stimulus_wake_policy.Now
+                  }
+            }
+          ]
+      }
+  in
+  let read =
+    [ Outside_text_laws.Unknown_writer; Outside_text_laws.Web_domain "docs.example.com" ]
+  in
+  check bool "the sites the walk read" true
+    (writers_of (Keeper_event_queue.Walk_answer { text = "the answer"; writers = read }) = read);
+  check bool "words with no writer" true
+    (writers_of (Keeper_event_queue.Outcome_text "the reason")
+     = [ Outside_text_laws.Unknown_writer ])
+;;
+
 (* The world frame is gone after the first tool round, so the body stands in
    the turn input and the frame keeps only the row that names the event. *)
 let test_a_received_webhook_is_turn_input () =
@@ -1920,6 +1948,8 @@ let () =
             `Quick test_untitled_wake_keeps_pointer_out_of_prose;
           test_case "prompt: a delegated answer brings its writers" `Quick
             test_a_delegated_answer_brings_its_writers;
+          test_case "prompt: a walk's answer brings its writers" `Quick
+            test_a_walks_answer_brings_its_writers;
           test_case "deliberation subject and status survive delivery and queue restoration"
             `Quick test_deliberation_input;
           test_case "prompt: a received webhook is turn input" `Quick

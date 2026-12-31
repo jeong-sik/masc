@@ -133,7 +133,6 @@ async function takeKeeper({ page, origin, size, capture, lang }) {
 
   await page.goto(address(origin, lang, 'dusk', keeperPath(KEEPER, 'chat')))
   const chat = page.locator('.kp-chat-main')
-  await chat.getByTestId('chat-tool-group').locator('summary.kp-activity-group-summary').click()
   const card = chat.getByTestId('chat-step-run')
   await card.locator('summary.kp-block-summary').click()
   await card.locator('.img-frame img').waitFor()
@@ -199,7 +198,7 @@ async function takePatchbay({ page, origin, directory }) {
 }
 
 export async function takeReadmePictures({ page, origin, size, capture, directory }) {
-  if (size === 'desktop') await page.setViewportSize({ width: 1280, height: 900 })
+  if (size === 'desktop') await page.setViewportSize({ width: 1280, height: 1000 })
   for (const lang of ['en', 'ko']) {
     await takeKeeper({ page, origin, size, capture, lang })
     await page.unrouteAll({ behavior: 'wait' })

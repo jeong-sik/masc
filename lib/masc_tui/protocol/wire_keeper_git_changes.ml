@@ -114,10 +114,10 @@ let decode_work_folder_head json =
       | Some _ -> Error "git checkouts: unread folder must have null branch")
   | other -> Error (Printf.sprintf "git checkouts: unknown folder state %S" other)
 
-let decode_work_folder json =
+let decode_work_folder json : (work_folder, string) result =
   let* path = required_string_field json "path" in
   let* head = decode_work_folder_head json in
-  Ok { path; head }
+  Ok ({ path; head } : work_folder)
 
 let decode_work_folders json =
   let* _, body = unwrap_v2_or_raw json in

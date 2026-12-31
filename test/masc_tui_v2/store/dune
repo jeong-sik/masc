@@ -392,6 +392,7 @@
  (name test_keeper_changes_and_patchbay_runs)
  (modules test_keeper_changes_and_patchbay_runs)
  (libraries
+  masc.sse_event
   masc_tui_core
   masc_tui_keymap
   masc_tui_protocol

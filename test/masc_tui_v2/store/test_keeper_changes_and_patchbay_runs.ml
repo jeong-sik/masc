@@ -996,6 +996,239 @@ let test_patchbay_sse_invalidation () =
   Alcotest.(check bool) "returning to Runtime_job_runs refetches stale slot"
     true (has_patchbay_runs_cmd (View_fetches.fetches_for_current_view back))
 
+let test_patchbay_prioritizes_failures_and_reports_overflow () =
+  let mk_run ~id ~check status : Wire_patchbay_runs.check_run =
+    {
+      id;
+      check;
+      keeper = "alpha";
+      task = "task-1";
+      runner = "sandbox";
+      started_at_unix = 1_700_000_000.0;
+      timeout_sec = 60;
+      status;
+    }
+  in
+  let idle_group id name : Wire_patchbay_runs.group_runs =
+    {
+      group_id = id;
+      group_name = name;
+      check_runs =
+        Check_runs_listing { runs = []; unreadable_rows = 0; end_verified = true };
+    }
+  in
+  let stopped_failure_group : Wire_patchbay_runs.group_runs =
+    {
+      group_id = "grp-stopped";
+      group_name = "Stopped Failure";
+      check_runs =
+        Check_runs_listing
+          {
+            runs =
+              [
+                mk_run ~id:"r-stop" ~check:"render"
+                  (Ended
+                     {
+                       ended_at_unix = 1_700_000_050.0;
+                       ending = Failed Ending_stopped;
+                       failed_steps = [ "render"; "overlap" ];
+                       progress = Some Progress_not_shrinking;
+                       sentence = Some "did not shrink";
+                     });
+              ];
+            unreadable_rows = 0;
+            end_verified = true;
+          };
+    }
+  in
+  let unavailable_group : Wire_patchbay_runs.group_runs =
+    {
+      group_id = "grp-unavail";
+      group_name = "Unavailable Group";
+      check_runs = Check_runs_unavailable { reason = "record unreadable" };
+    }
+  in
+  let interrupted_group : Wire_patchbay_runs.group_runs =
+    {
+      group_id = "grp-warn";
+      group_name = "Interrupted Group";
+      check_runs =
+        Check_runs_listing
+          {
+            runs =
+              [
+                mk_run ~id:"r-int" ~check:"smoke"
+                  (Ended
+                     {
+                       ended_at_unix = 1_700_000_040.0;
+                       ending = No_verdict Ending_interrupted;
+                       failed_steps = [];
+                       progress = None;
+                       sentence = None;
+                     });
+              ];
+            unreadable_rows = 0;
+            end_verified = true;
+          };
+    }
+  in
+  let running_group : Wire_patchbay_runs.group_runs =
+    {
+      group_id = "grp-run";
+      group_name = "Running Group";
+      check_runs =
+        Check_runs_listing
+          {
+            runs =
+              [
+                mk_run ~id:"r-run" ~check:"unit"
+                  (Running { stop_requested_by = None });
+              ];
+            unreadable_rows = 0;
+            end_verified = true;
+          };
+    }
+  in
+  (* 3 idle groups arrive BEFORE failures/warnings/running in wire order *)
+  let snap : Wire_patchbay_runs.snapshot =
+    {
+      groups =
+        [
+          idle_group "grp-idle-1" "Idle 1";
+          idle_group "grp-idle-2" "Idle 2";
+          idle_group "grp-idle-3" "Idle 3";
+          running_group;
+          interrupted_group;
+          stopped_failure_group;
+          unavailable_group;
+        ];
+    }
+  in
+  let m0 =
+    Model.initial ~auth_session:Rbac.admin_session ~cols:80 ~rows:24 ()
+  in
+  let rt =
+    Runtime_lane_runs_store.apply_patchbay_runs ~observed_at:t0 snap m0.runtime
+  in
+  let ordered = Runtime_lane_runs_store.patchbay_groups rt in
+  let ordered_ids =
+    List.map (fun (g : Wire_patchbay_runs.group_runs) -> g.group_id) ordered
+  in
+  Alcotest.(check (list string))
+    "failures and unavailable sort before warnings, running, and idle groups"
+    [
+      "grp-stopped";
+      "grp-unavail";
+      "grp-warn";
+      "grp-run";
+      "grp-idle-1";
+      "grp-idle-2";
+      "grp-idle-3";
+    ]
+    ordered_ids;
+  (* Tight 80x24 vertical-split height budget (max_lines = 5 -> 4 lines + 1 overflow line):
+     both failing/unavailable groups stay visible while remaining groups report exact counts *)
+  let win = Runtime_lane_runs_store.patchbay_window ~max_lines:5 ordered in
+  let visible_ids =
+    List.map
+      (function
+        | Runtime_lane_runs_store.Patchbay_group_full g -> g.group_id
+        | Runtime_lane_runs_store.Patchbay_group_truncated { group; _ } ->
+            group.group_id)
+      win.visible
+  in
+  Alcotest.(check (list string))
+    "later failures stay visible when earlier idle groups would have filled pane"
+    [ "grp-stopped"; "grp-unavail" ]
+    visible_ids;
+  (match win.overflow with
+  | None -> Alcotest.fail "expected explicit overflow summary when groups exceed pane"
+  | Some ov ->
+      Alcotest.(check int) "hidden_groups" 5 ov.hidden_groups;
+      Alcotest.(check int) "hidden_runs" 0 ov.hidden_runs;
+      Alcotest.(check int) "hidden_failed" 0 ov.hidden_failed;
+      Alcotest.(check int) "hidden_warnings" 1 ov.hidden_warnings;
+      Alcotest.(check int) "hidden_running" 1 ov.hidden_running);
+  (* Even tighter budget (max_lines = 3 -> 2 lines + 1 overflow):
+     grp-stopped fits; grp-unavail is in overflow and hidden_failed = 1 is reported *)
+  let tight = Runtime_lane_runs_store.patchbay_window ~max_lines:3 ordered in
+  (match tight.overflow with
+  | None -> Alcotest.fail "expected overflow summary on max_lines=3"
+  | Some ov ->
+      Alcotest.(check int) "tight hidden_groups" 6 ov.hidden_groups;
+      Alcotest.(check int) "tight hidden_failed names hidden unavailable group"
+        1 ov.hidden_failed;
+      Alcotest.(check int) "tight hidden_warnings" 1 ov.hidden_warnings;
+      Alcotest.(check int) "tight hidden_running" 1 ov.hidden_running);
+  (* Single oversized group exceeding max_lines truncates runs and accounts for omitted failures *)
+  let big_group : Wire_patchbay_runs.group_runs =
+    {
+      group_id = "grp-big";
+      group_name = "Big Failing";
+      check_runs =
+        Check_runs_listing
+          {
+            runs =
+              [
+                mk_run ~id:"b1" ~check:"c1"
+                  (Ended
+                     {
+                       ended_at_unix = 1_700_000_010.0;
+                       ending = Passed;
+                       failed_steps = [];
+                       progress = None;
+                       sentence = None;
+                     });
+                mk_run ~id:"b2" ~check:"c2"
+                  (Ended
+                     {
+                       ended_at_unix = 1_700_000_020.0;
+                       ending = Failed Ending_failed;
+                       failed_steps = [ "lint" ];
+                       progress = None;
+                       sentence = None;
+                     });
+                mk_run ~id:"b3" ~check:"c3"
+                  (Ended
+                     {
+                       ended_at_unix = 1_700_000_030.0;
+                       ending = Failed Ending_stopped;
+                       failed_steps = [ "build" ];
+                       progress = Some Progress_not_shrinking;
+                       sentence = None;
+                     });
+                mk_run ~id:"b4" ~check:"c4"
+                  (Ended
+                     {
+                       ended_at_unix = 1_700_000_040.0;
+                       ending = Failed Ending_timed_out;
+                       failed_steps = [];
+                       progress = None;
+                       sentence = None;
+                     });
+              ];
+            unreadable_rows = 0;
+            end_verified = true;
+          };
+    }
+  in
+  let trunc =
+    Runtime_lane_runs_store.patchbay_window ~max_lines:4 [ big_group; unavailable_group ]
+  in
+  (match trunc.visible with
+  | [ Runtime_lane_runs_store.Patchbay_group_truncated { shown_runs; omitted_runs; _ } ] ->
+      Alcotest.(check int) "trunc shows 2 runs in budget=3 (1 hdr + 2 runs)"
+        2 (List.length shown_runs);
+      Alcotest.(check int) "trunc reports 2 omitted runs" 2 omitted_runs
+  | _ -> Alcotest.fail "expected single Patchbay_group_truncated entry");
+  match trunc.overflow with
+  | None -> Alcotest.fail "expected overflow for truncated big group"
+  | Some ov ->
+      Alcotest.(check int) "trunc hidden_groups" 1 ov.hidden_groups;
+      Alcotest.(check int) "trunc hidden_runs" 2 ov.hidden_runs;
+      Alcotest.(check int) "trunc hidden_failed counts 2 omitted failed runs + 1 unavailable group"
+        3 ov.hidden_failed
+
 let () =
   Alcotest.run "keeper_changes_and_patchbay_runs"
     [
@@ -1028,5 +1261,8 @@ let () =
             `Quick test_patchbay_runs_fetch_reserve_and_leave_old_epoch;
           Alcotest.test_case "SSE patchbay dataset invalidation" `Quick
             test_patchbay_sse_invalidation;
+          Alcotest.test_case
+            "prioritizes failures before idle groups and accounts for overflow"
+            `Quick test_patchbay_prioritizes_failures_and_reports_overflow;
         ] );
     ]

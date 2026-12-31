@@ -271,6 +271,40 @@ let test_patchbay_runs_valid () =
                       "progress": "UNREAD",
                       "sentence": null
                     }
+                  },
+                  {
+                    "id": "cr-6",
+                    "check": "render",
+                    "keeper": "zeta",
+                    "task": "task-5",
+                    "runner": "docker",
+                    "startedAt": 1700000035.0,
+                    "timeoutSec": 60,
+                    "status": {
+                      "__typename": "PatchbayCheckRunEnded",
+                      "endedAt": 1700000055.0,
+                      "ending": "STOPPED",
+                      "failedSteps": ["render", "overlap"],
+                      "progress": "NOT_SHRINKING",
+                      "sentence": "failed steps did not shrink"
+                    }
+                  },
+                  {
+                    "id": "cr-7",
+                    "check": "cut",
+                    "keeper": "eta",
+                    "task": "task-6",
+                    "runner": "docker",
+                    "startedAt": 1700000040.0,
+                    "timeoutSec": 60,
+                    "status": {
+                      "__typename": "PatchbayCheckRunEnded",
+                      "endedAt": 1700000050.0,
+                      "ending": "INTERRUPTED",
+                      "failedSteps": [],
+                      "progress": null,
+                      "sentence": null
+                    }
                   }
                 ]
               }
@@ -296,7 +330,9 @@ let test_patchbay_runs_valid () =
       Alcotest.(check string) "group 1 id" "grp-core" g1.group_id;
       Alcotest.(check string) "group 1 name" "Core Team" g1.group_name;
       (match g1.check_runs with
-      | Check_runs_listing { runs = [ r1; r2; r3; r4; r5 ]; unreadable_rows; end_verified } ->
+      | Check_runs_listing
+          { runs = [ r1; r2; r3; r4; r5; r6; r7 ]; unreadable_rows; end_verified }
+        ->
           Alcotest.(check int) "unreadable_rows" 1 unreadable_rows;
           Alcotest.(check bool) "end_verified" false end_verified;
           (match r1.status with
@@ -312,10 +348,26 @@ let test_patchbay_runs_valid () =
           | Ended { ending = Stopped Ending_cancelled_by_keeper; _ } -> ()
           | Running _ | Ended _ -> Alcotest.fail "r4 expected Ended(Stopped Cancelled_by_keeper)");
           (match r5.status with
-          | Ended { ending = No_verdict; progress = Some Progress_unread; _ } -> ()
-          | Running _ | Ended _ -> Alcotest.fail "r5 expected Ended(No_verdict)")
+          | Ended { ending = No_verdict Ending_no_verdict; progress = Some Progress_unread; _ } -> ()
+          | Running _ | Ended _ -> Alcotest.fail "r5 expected Ended(No_verdict Ending_no_verdict)");
+          (match r6.status with
+          | Ended
+              {
+                ending = Failed Ending_stopped;
+                failed_steps = [ "render"; "overlap" ];
+                progress = Some Progress_not_shrinking;
+                sentence = Some "failed steps did not shrink";
+                _;
+              } ->
+              ()
+          | Running _ | Ended _ ->
+              Alcotest.fail "r6 expected STOPPED classified as Failed Ending_stopped");
+          (match r7.status with
+          | Ended { ending = No_verdict Ending_interrupted; _ } -> ()
+          | Running _ | Ended _ ->
+              Alcotest.fail "r7 expected INTERRUPTED classified as No_verdict Ending_interrupted")
       | Check_runs_listing _ | Check_runs_unavailable _ ->
-          Alcotest.fail "g1 expected Check_runs_listing with 5 runs");
+          Alcotest.fail "g1 expected Check_runs_listing with 7 runs");
       match g2.check_runs with
       | Check_runs_unavailable { reason } ->
           Alcotest.(check string) "g2 unavailable reason" "record unreadable" reason

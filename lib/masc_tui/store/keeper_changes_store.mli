@@ -24,15 +24,14 @@ end
 
 module Folder_map : Map.S with type key = Folder_key.t
 
-type checkouts_entry = {
-  slot : Wire_keeper_git_changes.work_folders Observed.t;
+type 'a slot_entry = {
+  slot : 'a Observed.t;
   generation : int;
 }
 
-type changes_entry = {
-  slot : Wire_keeper_git_changes.folder_changes Observed.t;
-  generation : int;
-}
+type checkouts_entry = Wire_keeper_git_changes.work_folders slot_entry
+
+type changes_entry = Wire_keeper_git_changes.folder_changes slot_entry
 
 type keeper_ui_state = {
   opened_folders : String_set.t;

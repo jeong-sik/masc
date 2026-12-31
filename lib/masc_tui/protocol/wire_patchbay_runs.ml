@@ -9,22 +9,25 @@ type canceller =
 
 type failure_ending =
   | Ending_failed
+  | Ending_stopped
   | Ending_timed_out
   | Ending_box_failed
   | Ending_command_unreached
   | Ending_run_raised
 
-type stop_ending =
-  | Ending_stopped
+type cancel_ending =
   | Ending_cancelled_by_keeper
   | Ending_cancelled_by_operator
+
+type unknown_ending =
+  | Ending_no_verdict
   | Ending_interrupted
 
 type ending =
   | Passed
   | Failed of failure_ending
-  | Stopped of stop_ending
-  | No_verdict
+  | Stopped of cancel_ending
+  | No_verdict of unknown_ending
 
 type progress =
   | Progress_first
@@ -71,78 +74,6 @@ type snapshot = {
   groups : group_runs list;
 }
 
-let equal_canceller a b =
-  match a, b with
-  | Canceller_keeper, Canceller_keeper | Canceller_operator, Canceller_operator ->
-      true
-  | Canceller_keeper, Canceller_operator | Canceller_operator, Canceller_keeper ->
-      false
-
-let equal_failure_ending a b =
-  match a, b with
-  | Ending_failed, Ending_failed
-  | Ending_timed_out, Ending_timed_out
-  | Ending_box_failed, Ending_box_failed
-  | Ending_command_unreached, Ending_command_unreached
-  | Ending_run_raised, Ending_run_raised ->
-      true
-  | Ending_failed,
-    ( Ending_timed_out | Ending_box_failed | Ending_command_unreached
-    | Ending_run_raised )
-  | Ending_timed_out,
-    ( Ending_failed | Ending_box_failed | Ending_command_unreached
-    | Ending_run_raised )
-  | Ending_box_failed,
-    ( Ending_failed | Ending_timed_out | Ending_command_unreached
-    | Ending_run_raised )
-  | Ending_command_unreached,
-    ( Ending_failed | Ending_timed_out | Ending_box_failed | Ending_run_raised )
-  | Ending_run_raised,
-    ( Ending_failed | Ending_timed_out | Ending_box_failed
-    | Ending_command_unreached ) ->
-      false
-
-let equal_stop_ending a b =
-  match a, b with
-  | Ending_stopped, Ending_stopped
-  | Ending_cancelled_by_keeper, Ending_cancelled_by_keeper
-  | Ending_cancelled_by_operator, Ending_cancelled_by_operator
-  | Ending_interrupted, Ending_interrupted ->
-      true
-  | Ending_stopped,
-    (Ending_cancelled_by_keeper | Ending_cancelled_by_operator | Ending_interrupted)
-  | Ending_cancelled_by_keeper,
-    (Ending_stopped | Ending_cancelled_by_operator | Ending_interrupted)
-  | Ending_cancelled_by_operator,
-    (Ending_stopped | Ending_cancelled_by_keeper | Ending_interrupted)
-  | Ending_interrupted,
-    (Ending_stopped | Ending_cancelled_by_keeper | Ending_cancelled_by_operator) ->
-      false
-
-let equal_ending a b =
-  match a, b with
-  | Passed, Passed | No_verdict, No_verdict -> true
-  | Failed x, Failed y -> equal_failure_ending x y
-  | Stopped x, Stopped y -> equal_stop_ending x y
-  | Passed, (Failed _ | Stopped _ | No_verdict)
-  | Failed _, (Passed | Stopped _ | No_verdict)
-  | Stopped _, (Passed | Failed _ | No_verdict)
-  | No_verdict, (Passed | Failed _ | Stopped _) ->
-      false
-
-let equal_progress a b =
-  match a, b with
-  | Progress_first, Progress_first
-  | Progress_shrunk, Progress_shrunk
-  | Progress_not_shrinking, Progress_not_shrinking
-  | Progress_unread, Progress_unread ->
-      true
-  | Progress_first, (Progress_shrunk | Progress_not_shrinking | Progress_unread)
-  | Progress_shrunk, (Progress_first | Progress_not_shrinking | Progress_unread)
-  | Progress_not_shrinking, (Progress_first | Progress_shrunk | Progress_unread)
-  | Progress_unread, (Progress_first | Progress_shrunk | Progress_not_shrinking) ->
-      false
-
 let decode_canceller : Patchbay_runs_graphql_t.check_run_canceller -> canceller =
   function
   | Patchbay_runs_graphql_t.Keeper -> Canceller_keeper
@@ -151,17 +82,17 @@ let decode_canceller : Patchbay_runs_graphql_t.check_run_canceller -> canceller 
 let decode_ending : Patchbay_runs_graphql_t.check_run_ending -> ending = function
   | Patchbay_runs_graphql_t.Passed -> Passed
   | Patchbay_runs_graphql_t.Failed -> Failed Ending_failed
+  | Patchbay_runs_graphql_t.Stopped -> Failed Ending_stopped
   | Patchbay_runs_graphql_t.Timed_out -> Failed Ending_timed_out
   | Patchbay_runs_graphql_t.Box_failed -> Failed Ending_box_failed
   | Patchbay_runs_graphql_t.Command_unreached -> Failed Ending_command_unreached
   | Patchbay_runs_graphql_t.Run_raised -> Failed Ending_run_raised
-  | Patchbay_runs_graphql_t.Stopped -> Stopped Ending_stopped
   | Patchbay_runs_graphql_t.Cancelled_by_keeper ->
       Stopped Ending_cancelled_by_keeper
   | Patchbay_runs_graphql_t.Cancelled_by_operator ->
       Stopped Ending_cancelled_by_operator
-  | Patchbay_runs_graphql_t.Interrupted -> Stopped Ending_interrupted
-  | Patchbay_runs_graphql_t.No_verdict -> No_verdict
+  | Patchbay_runs_graphql_t.Interrupted -> No_verdict Ending_interrupted
+  | Patchbay_runs_graphql_t.No_verdict -> No_verdict Ending_no_verdict
 
 let decode_progress : Patchbay_runs_graphql_t.check_run_progress -> progress =
   function

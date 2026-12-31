@@ -15,22 +15,25 @@ type canceller =
 
 type failure_ending =
   | Ending_failed
+  | Ending_stopped
   | Ending_timed_out
   | Ending_box_failed
   | Ending_command_unreached
   | Ending_run_raised
 
-type stop_ending =
-  | Ending_stopped
+type cancel_ending =
   | Ending_cancelled_by_keeper
   | Ending_cancelled_by_operator
+
+type unknown_ending =
+  | Ending_no_verdict
   | Ending_interrupted
 
 type ending =
   | Passed
   | Failed of failure_ending
-  | Stopped of stop_ending
-  | No_verdict
+  | Stopped of cancel_ending
+  | No_verdict of unknown_ending
 
 type progress =
   | Progress_first
@@ -76,11 +79,5 @@ type group_runs = {
 type snapshot = {
   groups : group_runs list;
 }
-
-val equal_canceller : canceller -> canceller -> bool
-val equal_failure_ending : failure_ending -> failure_ending -> bool
-val equal_stop_ending : stop_ending -> stop_ending -> bool
-val equal_ending : ending -> ending -> bool
-val equal_progress : progress -> progress -> bool
 
 val decode_patchbay_runs : Yojson.Safe.t -> (snapshot, string) result

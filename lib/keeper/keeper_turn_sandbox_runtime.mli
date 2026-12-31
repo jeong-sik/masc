@@ -105,7 +105,9 @@ val microvm_remote_endpoint_of_running :
 
 val microvm_remote_endpoint :
   ?timeout_sec:float -> t -> (Keeper_sandbox_remote.t, string) result
-(** {!microvm_remote_endpoint_of_running} after ensuring the guest is up.
+(** {!microvm_remote_endpoint_of_running} after ensuring the guest is up. An
+    error is kept as the Keeper's lane having failed
+    ({!Keeper_sandbox_remote.record_guest_not_started}).
     Firecracker compares the boot configuration under a work disk lock.
     A policy guest requires the same live, Keeper-specific vsock listener
     on boot, on resume and when attaching a reader. An absent or changed

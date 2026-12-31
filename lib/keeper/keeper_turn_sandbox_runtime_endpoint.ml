@@ -146,7 +146,7 @@ let microvm_remote_endpoint_of_running (t : t) ~container_name =
 
 (* Apple preparation belongs to the canonical Keeper owner, including a
    retry after an incomplete first handoff. Attached readers never run it. *)
-let microvm_remote_endpoint ?timeout_sec (t : t) =
+let start_remote_endpoint ?timeout_sec (t : t) =
   match ensure_started ?timeout_sec t with
   | Error _ as err -> err
   | Ok container_name ->
@@ -176,6 +176,18 @@ let microvm_remote_endpoint ?timeout_sec (t : t) =
     (match root with
      | Error _ as err -> err
      | Ok () -> microvm_remote_endpoint_of_running_with_timeout ?timeout_sec ~admission:Prepared_execution t ~container_name)
+;;
+
+(* Without a guest nothing is dispatched, so no request leaves a record of the
+   failure. The next request the guest answers replaces this one. *)
+let microvm_remote_endpoint ?timeout_sec (t : t) =
+  let endpoint = start_remote_endpoint ?timeout_sec t in
+  Result.iter_error
+    (fun detail ->
+       Keeper_sandbox_remote.record_guest_not_started ~base_path:t.config.base_path
+         ~keeper_name:t.meta.name ~endpoint:(keeper_vm_name t) ~detail)
+    endpoint;
+  endpoint
 ;;
 
 (* Reading a keeper's tree needs the guest, not the turn that happens to be

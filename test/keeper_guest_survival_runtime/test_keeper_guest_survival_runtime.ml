@@ -1257,6 +1257,26 @@ let process_step root operation =
           Unix.rename held_snapshot snapshot;
           write guest_path saved_guest;
           Turn.microvm_remote_endpoint ~timeout_sec:10. runtime))
+    | "cleanup-then-turn" ->
+      let cleaned = Turn.cleanup_attached_builds ~config ~meta:(meta ()) ~retention_sec:0. () in
+      let stands =
+        match Keeper_sandbox_remote.lane_standing ~base_path:base ~keeper_name:keeper with
+        | Some (Keeper_sandbox_remote.Lane_answering _) -> "answering"
+        | Some (Keeper_sandbox_remote.Lane_failed _) -> "failed"
+        | Some (Keeper_sandbox_remote.Lane_other_build _) -> "other build"
+        | None -> "not asked" in
+      let blocked () =
+        `Bool (Option.is_some
+          (Keeper_status_bridge.sandbox_lane_blocker_observation config (meta ()))) in
+      let blocked_by_cleanup = blocked () in
+      let endpoint = Turn.microvm_remote_endpoint ~timeout_sec:10. runtime in
+      save_json (Filename.concat root "lane-after-upgrade")
+        (`Assoc
+          [ "cleaned", `Bool (Result.is_ok cleaned)
+          ; "stands", `String stands
+          ; "blocked_by_cleanup", blocked_by_cleanup
+          ; "blocked_by_turn", blocked () ]);
+      endpoint
     | "turn" | "new-keeper" | "override" -> Turn.microvm_remote_endpoint ~timeout_sec:10. runtime
     | _ -> fail "unknown fixture step" in
   (match endpoint with
@@ -2203,6 +2223,31 @@ let test_a_persons_read_boots_no_stopped_guest () = with_fixture @@ fun root ->
   check bool "the read gets no answer" true (step root "person-read" <> Unix.WEXITED 0);
   check int "and boots nothing" 1 (count_guest_runs root)
 
+(* After an upgrade the hourly build cleanup is the first to ask an idle
+   Keeper's guest for anything. It starts no guest, so it gets no answer; the
+   Keeper's own command replaces the guest. *)
+let lane_after_upgrade root ~turn =
+  check bool "the Keeper's command" true (step root "cleanup-then-turn" = turn);
+  let seen = json (Filename.concat root "lane-after-upgrade") in
+  check bool "the cleanup got no answer" false (field "cleaned" seen = `Bool true);
+  check string "because of the guest's build" "other build" (text (field "stands" seen));
+  check bool "which does not block the Keeper" true (field "blocked_by_cleanup" seen = `Bool false);
+  field "blocked_by_turn" seen = `Bool true
+
+let test_a_guest_of_another_build_does_not_block_its_keeper () = with_fixture @@ fun root ->
+  boot_then_upgrade_the_server root;
+  check bool "an answered command leaves it unblocked" false
+    (lane_after_upgrade root ~turn:(Unix.WEXITED 0));
+  check int "by one new guest" 2 (count_guest_runs root)
+
+let test_a_replacement_that_does_not_start_blocks_its_keeper () = with_fixture @@ fun root ->
+  boot_then_upgrade_the_server root;
+  (* The start refuses a provider whose inventory it cannot read. *)
+  write (Filename.concat root "list-override") "[{}]";
+  check bool "a command with no guest blocks it" true
+    (lane_after_upgrade root ~turn:(Unix.WEXITED 2));
+  check int "no other guest was booted" 1 (count_guest_runs root)
+
 let test_unknown_or_disagreeing_facts_never_churn () =
   List.iter (fun mutation -> with_fixture (fun root ->
     boot root;
@@ -2796,4 +2841,6 @@ let () =
         test_case "a person's read replaces a guest of another build" `Quick test_a_persons_read_replaces_a_guest_of_another_build;
         test_case "a person's read keeps a guest of this build" `Quick test_a_persons_read_keeps_a_guest_of_this_build;
         test_case "a person's read boots no stopped guest" `Quick test_a_persons_read_boots_no_stopped_guest;
+        test_case "a guest of another build does not block its Keeper" `Quick test_a_guest_of_another_build_does_not_block_its_keeper;
+        test_case "a replacement that does not start blocks its Keeper" `Quick test_a_replacement_that_does_not_start_blocks_its_keeper;
         test_case "uncertain or disagreeing facts preserve guest repeatedly" `Quick test_unknown_or_disagreeing_facts_never_churn]]

@@ -1925,7 +1925,8 @@ let test_origin_lookup_keeps_the_keepers_command_result () =
   Alcotest.(check (float 0.)) "transport trouble preserves the refusal" refused_at (status 9);
   match Keeper_sandbox_remote.lane_standing ~base_path:base ~keeper_name:meta.name with
   | Some (Lane_failed _) -> ()
-  | Some (Lane_answering _) | None -> Alcotest.fail "origin lookup lost its transport failure"
+  | Some (Lane_answering _ | Lane_other_build _) | None ->
+    Alcotest.fail "origin lookup lost its transport failure"
 
 (* A Read or Grep call that names an endpoint reaches that endpoint: ssh is
    started for the named host, and the result names this Keeper's folder

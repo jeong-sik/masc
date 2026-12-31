@@ -154,7 +154,9 @@ let runtime_blocker_observation_of_entry
    delivers replaces it. A Keeper with no remote lane has no observation to
    read. A call can name another endpoint, and one that did not answer there
    leaves the Keeper's own lane as it was. A failure is left out only when the
-   declaration shows it was elsewhere; one that does not read hides nothing. *)
+   declaration shows it was elsewhere; one that does not read hides nothing.
+   A guest of another build blocks nothing: the Keeper's next Execute replaces
+   it, and a replacement that does not start is a failure of its own. *)
 let sandbox_lane_blocker_observation
       (config : Workspace_utils.config)
       (meta : keeper_meta)
@@ -180,7 +182,10 @@ let sandbox_lane_blocker_observation
          { surface = runtime_blocker_surface_of_lane_failure ~endpoint ~detail
          ; failed_at_unix = Some at
          }
-     | Some (Keeper_sandbox_remote.Lane_failed _ | Keeper_sandbox_remote.Lane_answering _)
+     | Some
+         ( Keeper_sandbox_remote.Lane_failed _
+         | Keeper_sandbox_remote.Lane_answering _
+         | Keeper_sandbox_remote.Lane_other_build _ )
      | None -> None)
 ;;
 

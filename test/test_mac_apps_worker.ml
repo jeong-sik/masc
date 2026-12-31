@@ -1358,7 +1358,7 @@ let no_line_break_goes_to_an_app_that_comes_up_before_it () =
   P.has ~rich:true "";
   let takes = !P.Mac.on_key and breaks = ref 0 in
   P.Mac.on_key := (fun ~code ~text held ->
-      if code = Keys.line_break.code then incr breaks;
+      if code = P.Keys.line_break.code then incr breaks;
       if text = "e" then P.Mac.after 0.05 (fun () -> P.Mac.bring_up P.terminal.pid);
       takes ~code ~text held);
   let draft = P.draft_in (P.look ()) in

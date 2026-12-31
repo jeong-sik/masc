@@ -4,10 +4,11 @@ module C = Browser_capabilities
 open Result.Syntax
 
 (* A stale connection can disappear before the host resolves it or before
-   its worker checks it. In either case the Space is connected again by its
-   name, or by [take_over] where the operator declared it by its number: that
-   one has no name to open. The connection's numbers are the same ones when it
-   is the same Space. *)
+   its worker checks it. In either case the way back follows who made the Space:
+   one a caller opened comes back by [open_space] with its name, and one the
+   operator declared, by name or by number, by [take_over]. [open_space] refuses
+   the second. The connection's numbers are the same ones when it is the same
+   Space. *)
 let selection_message = function
   | Host.Unconfirmed_client _ ->
       "The requested connection could not be confirmed. No browser command was dispatched. \
@@ -17,9 +18,10 @@ let selection_message = function
       match error with
       | Browser_lane.Selected_client_disconnected _ ->
           detail ^ ". A Keeper's own Space connects again when BrowserTabs is called without clientId, a Space \
-                    declared or opened by name when open_space is called with that name, and a Space the operator \
-                    declared by its number when take_over is called with lane=live and no clientId. A Space that is still there keeps its clientId \
-                    and the tabId of each managed tab. If the answer has another clientId, list its tabs before acting."
+                    opened with open_space when open_space is called with its name, and a Space the operator \
+                    declared when take_over is called with lane=live and no clientId. A Space that is still there \
+                    keeps its clientId and the tabId of each managed tab. If the answer has another clientId, list \
+                    its tabs before acting."
       | No_live_client ->
           detail ^ ". Use BrowserTabs with mode=connections to check which browsers are connected."
       | Ambiguous_clients _ ->

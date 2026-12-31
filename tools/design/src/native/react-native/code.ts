@@ -20,7 +20,7 @@ const spelled = (text: string): string => text.replaceAll('\n', '\\n').replace(U
 export const quoted = (text: string): string => `'${spelled(text.replace(/[\\']/g, '\\$&'))}'`
 /** A string that has something else put into it. */
 export const templated = (pieces: readonly (string | { readonly is: string })[]): string => `\`${pieces.map(piece => (typeof piece === 'string' ? spelled(piece.replace(/[\\`]|\$(?=\{)/g, '\\$&')) : `\${${piece.is}}`)).join('')}\``
-const isName = (key: string) => /^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(key)
+const isName = (key: string) => /^[\p{L}_$][\p{L}\p{Nd}_$]*$/u.test(key)
 export function valued(value: Value): string {
   if (value instanceof Said) return value.code
   // The part of a ratio that a hundredth leaves out is a few points of a wide view.

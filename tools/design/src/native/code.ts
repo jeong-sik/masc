@@ -15,9 +15,9 @@ export const thousandth = (n: number): string => String(Math.round(n * 1000) / 1
 /** `padding(.leading, 4)`, without what says nothing. */
 export const call = (name: string, given: readonly (string | false | undefined)[]): string => `${name}(${given.filter(Boolean).join(', ')})`
 
-/** What an author called something, as a name that begins small. None for one that has no letter in it. */
+/** What an author called something, as a name that begins small, without what no language has in one, such as a raised 2. None for one that has no letter in it. */
 export function camel(called: string): string | undefined {
-  const words = called.normalize('NFC').split(/[^\p{L}\p{N}]+/u).filter(Boolean), [first = '', ...more] = words
+  const words = called.normalize('NFC').split(/[^\p{L}\p{Nd}]+/u).filter(Boolean), [first = '', ...more] = words
   const name = (first[0] ?? '').toLowerCase() + first.slice(1) + more.map(w => w[0]!.toUpperCase() + w.slice(1)).join('')
   return /^\p{L}/u.test(name) ? name : undefined
 }

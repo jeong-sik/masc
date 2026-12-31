@@ -6,12 +6,13 @@
     and every reader matches on [t] without a catch-all. *)
 
 (** [all] (derived) lists every source in constructor order, which is the
-    order an automatic choice prefers them in. *)
+    order an automatic choice prefers them in: an operator who declared masc's
+    own browser beside ego lite signed in there for the Keepers. *)
 type t =
-  | Ego  (** the ego lite task space masc opens *)
   | Masc
       (** a task space of the Chromium masc runs itself
           (RFC-browser-of-mascs-own). It answers the same SDK as ego lite. *)
+  | Ego  (** the ego lite task space masc opens *)
 [@@deriving enumerate]
 
 (** The lane a Keeper names for this source. *)

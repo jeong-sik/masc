@@ -44,37 +44,38 @@ let test_connections () =
   let second=client "3" Lane.Ego_task_space in
   check bool "connected identity ambiguity needs a browser choice" true
     (choose (present [listed;second])=Error (Selection.Ambiguous_browsers [route listed;route second]))
-(* ego lite has the operator's sign-ins. The turn passes to masc's own browser
-   when ego lite has nothing to give, and not while it is about to. *)
+(* The turn passes from masc's own browser to ego lite when the first has
+   nothing to give, and not while it is about to. *)
 let test_turns () =
-  let ego=client "1" Lane.Ego_task_space and other_ego=client "3" Lane.Ego_task_space in
+  let ego=client "1" Lane.Ego_task_space in
   let own={(client "2" Lane.Ego_task_space) with browser=Lane.Masc_browser} in
+  let other_own={(client "3" Lane.Ego_task_space) with browser=Lane.Masc_browser} in
   let choose clients doubts=choose {(present clients) with doubts} in
   let gives name info observed=check bool name true
     (observed=Ok {Selection.route=route info;reason=Selection.Existing_login}) in
   let waits name observed=check bool name true (observed=Error Selection.Observations_incomplete) in
   let ego_is doubt=[Lane.Ego_lite,doubt] and own_is doubt=[Lane.Masc_browser,doubt] in
-  gives "ego lite goes first" ego (choose [own;ego] []);
-  gives "without ego lite the other browser has the turn" own (choose [own] []);
-  gives "an ego lite that failed passes the turn on" own (choose [own] (ego_is Selection.Unread));
-  waits "a Space of ego lite that is opening keeps the turn" (choose [own] (ego_is Selection.Settling));
-  waits "an ego lite with a connection keeps the turn" (choose [own;ego] (ego_is Selection.Unread));
-  List.iter (fun doubt -> gives "what becomes of the other browser does not reach ego lite" ego
-    (choose [own;ego] (own_is doubt))) [Selection.Settling;Selection.Unread];
-  waits "nothing left to choose is not the same as no browser" (choose [] (ego_is Selection.Unread));
+  gives "masc's own browser goes first" own (choose [ego;own] []);
+  gives "without it ego lite has the turn" ego (choose [ego] []);
+  gives "an own browser that failed passes the turn on" ego (choose [ego] (own_is Selection.Unread));
+  waits "a Space of the own browser that is opening keeps the turn" (choose [ego] (own_is Selection.Settling));
+  waits "an own browser with a connection keeps the turn" (choose [ego;own] (own_is Selection.Unread));
+  List.iter (fun doubt -> gives "what becomes of ego lite does not reach the own browser" own
+    (choose [ego;own] (ego_is doubt))) [Selection.Settling;Selection.Unread];
+  waits "nothing left to choose is not the same as no browser" (choose [] (own_is Selection.Unread));
   (* The live lane without a client takes the same turns. *)
   let unnamed clients doubts=
     let snapshot={(present clients) with doubts} in
     Selection.choose ~bound:false ~snapshot (Selection.Exact (Lane.Live_route None))
     |> Result.map (fun (chosen:Selection.selected) -> Selection.target ~verb:Lane.Tabs_list ~snapshot chosen.route) in
-  check bool "a Space of ego lite that is opening keeps the live lane" true
-    (unnamed [own] (ego_is Selection.Settling)=Error Selection.Observations_incomplete);
-  check bool "an ego lite that failed leaves the live lane to the other browser" true
-    (unnamed [own] (ego_is Selection.Unread)=Ok (Ok own));
+  check bool "a Space of the own browser that is opening keeps the live lane" true
+    (unnamed [ego] (own_is Selection.Settling)=Error Selection.Observations_incomplete);
+  check bool "an own browser that failed leaves the live lane to ego lite" true
+    (unnamed [ego] (own_is Selection.Unread)=Ok (Ok ego));
   check bool "with no connection the live lane says so" true
-    (unnamed [] (ego_is Selection.Settling)=Ok (Error Lane.No_live_client));
-  check bool "several ego connections are not settled by the other browser" true
-    (choose [own;ego;other_ego] []=Error (Selection.Ambiguous_browsers [route ego;route other_ego]))
+    (unnamed [] (own_is Selection.Settling)=Ok (Error Lane.No_live_client));
+  check bool "several connections of the own browser are not settled by ego lite" true
+    (choose [ego;own;other_own] []=Error (Selection.Ambiguous_browsers [route own;route other_own]))
 let test_explicit_binding () =
   let workflow=match Lane.Native_workflow.of_json (`Assoc ["tabId",`Int 1;
     "expectedUrl",`String "https://example.test/";"steps",`List [];"maxChars",`Int 1000]) with

@@ -637,9 +637,9 @@ let test_a_document_read_goes_to_the_service_of_its_source () =
   check bool "an unreadable masc browser does not hide an ego controller" true
     (read ~unready:[B.Backend.Masc,Browser_selection.Settling] [ego_worker] (route ego)=Ok (Some "ego"));
   check bool "an unnamed read goes where an unnamed command goes" true
-    (read [own_worker;ego_worker] (B.Live_route None)=Ok (Some "ego")
-     && read [own_worker;hidden B.Backend.Ego] (B.Live_route None)=Ok (Some "own")
-     && Result.is_error (read ~unready:[B.Backend.Ego,Browser_selection.Settling] [own_worker] (B.Live_route None)))
+    (read [ego_worker;own_worker] (B.Live_route None)=Ok (Some "own")
+     && read [ego_worker;hidden B.Backend.Masc] (B.Live_route None)=Ok (Some "ego")
+     && Result.is_error (read ~unready:[B.Backend.Masc,Browser_selection.Settling] [ego_worker] (B.Live_route None)))
 
 (* A failed DOS installation may still hold the controller in its state, so a
    release is not reported as done, and a shared call names the installation. *)

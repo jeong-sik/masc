@@ -1,4 +1,4 @@
-type t = Ego | Masc [@@deriving enumerate]
+type t = Masc | Ego [@@deriving enumerate]
 
 let lane = function
   | Ego | Masc -> Browser_lane_name.Live

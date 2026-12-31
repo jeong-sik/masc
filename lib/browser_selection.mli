@@ -37,8 +37,8 @@ val choose : ?required_actions:Browser_capabilities.operation list ->
   (selected, error) result
 (** Pure selection. Automatic requests containing a tab/document binding must
     first provide its exact browser identity. Explicit routes never fall back.
-    The browsers take turns in [Browser_lane.Backend.all]'s order, so masc's
-    own browser is chosen only while ego lite has no ready client. A browser
+    The browsers take turns in [Browser_lane.Backend.all]'s order, so ego lite
+    is chosen only while masc's own browser has no ready client. A browser
     that is [Settling], or has a ready client and a doubt, keeps its turn and
     the answer is [Observations_incomplete]. The live lane without a client ID
     follows the same turns among the connected clients. *)

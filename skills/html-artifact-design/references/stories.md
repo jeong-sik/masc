@@ -1,6 +1,6 @@
 # 한 화면에 한 가지씩 보여 주는 이야기
 
-결산, 성과 소개, 발표 대신 돌려 볼 페이지처럼 몇 가지만 기억에 남으면 되는 글에 쓴다. 숫자를 찾고 견주는 정기 보고에는 쓰지 않는다. 화면마다 담는 것이 적어서 찾는 데 오래 걸린다. 그때는 `SKILL.md` 3절의 보고서로 쓴다.
+읽는 사람이 몇 가지를 기억하고 남에게 말하게 할 때 쓴다. 결산, 성과 소개, 발표 대신 돌려 볼 페이지가 그렇다. 숫자를 찾고 견주는 정기 보고에는 쓰지 않는다. 화면마다 담는 것이 적어서 찾는 데 오래 걸린다. 그때는 `SKILL.md` 3절의 보고서로 쓴다.
 
 ## 쓰기 전에
 
@@ -18,6 +18,52 @@
 | 차례로 일어난 일(이김과 짐, 성공과 실패) | `.masc-run`. 이룬 것은 `<b>`, 아닌 것은 `<span>` 에 짧은 말로 적는다 |
 | 둘이나 셋을 견준다 | `<table class="masc-versus">` |
 | 순위와 크기 | `<ol class="masc-ranks" data-look="bars">`. `--fill` 은 1위를 100%로 한 비율 |
+
+## 순서는 이야기가 정한다
+
+아래 예시의 순서를 그대로 쓰지 않는다. 무엇을 말하는 글인지 먼저 정하고, 그에 맞는 순서와 첫 그림을 고른다. 화면 수를 채우려고 모양을 더하지 않는다.
+
+| 이야기 | 화면 순서 | 첫 그림 |
+|---|---|---|
+| 달라졌다 | 달라진 모습 → 무엇이 바꿨나 → 지금 | 선, 또는 앞뒤 두 숫자 |
+| 누가 앞섰나 | 서로의 거리 → 무엇이 갈랐나 → 저마다 한 문장 | 거리 줄 |
+| 어디에 썼나 | 전체를 나눈 모습 → 가장 큰 몫 → 뜻밖의 몫 | 나눈 띠 |
+| 몇이나 겪었나 | 백 개 가운데 몇 개 → 누구인가 → 무엇을 하면 되나 | 점 백 개 |
+| 이런 것이다(하나를 소개) | 한마디 → 쓰는 모습 → 숫자 하나 → 시작하는 법 | 그 물건이나 화면을 그린 `<svg>` |
+
+`.masc-tiles` 는 이어지지 않는 사실이 셋 이상일 때만 쓴다. 사실이 하나나 둘이면 그 화면 전체를 준다.
+
+### 첫 그림
+
+`<header>` 의 `.masc-lead` 다음에 둔다. 그림마다 필요한 스타일을 `<style>` 에 함께 옮긴다. 숫자는 지어낸 예시다.
+
+**앞뒤 두 숫자.** 그림 없이 숫자의 크기로 말한다.
+
+```html
+<style>.pair{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 .3em;margin:clamp(24px,4vw,48px) 0 0;font-size:clamp(5.5rem,21vw,17rem);font-weight:700;line-height:1;letter-spacing:-.06em}.pair span{color:var(--fg-3);font-size:.42em}.pair b{color:var(--accent);font-weight:700}</style>
+<p class="pair"><span>41</span> <b>187</b></p>
+```
+
+**거리 줄.** `left` 는 전체 거리에서 차지하는 비율이다. 자리가 같은 것은 이름을 `<br>` 로 쌓는다.
+
+```html
+<style>.gap{position:relative;height:150px;margin:clamp(36px,6vw,72px) 28px 0;padding:0;list-style:none}.gap::before{content:"";position:absolute;inset:88px 0 auto;border-top:2px solid var(--line-1)}.gap li{position:absolute;top:0;width:0;height:100%;margin:0;display:flex;flex-direction:column;align-items:center}.gap b{position:absolute;bottom:80px;white-space:nowrap;font-size:19px;line-height:1.25;text-align:center}.gap i{position:absolute;top:78px;width:22px;height:22px;border-radius:50%;background:var(--fg-1)}.gap .lead i{background:var(--accent)}.gap span{position:absolute;top:114px;white-space:nowrap;color:var(--fg-3)}</style>
+<ol class="gap"><li class="lead" style="left:100%"><b>한빛</b><i></i> <span>1위</span></li><li style="left:62%"><b>가람</b><i></i> <span>3점</span></li><li style="left:0"><b>노을</b><i></i> <span>8점</span></li></ol>
+```
+
+**나눈 띠.** `--n` 은 백분율이다. 휴대폰에서는 위아래로 쌓인다. 5%보다 작은 몫은 하나로 묶는다.
+
+```html
+<style>.parts{display:flex;gap:4px;height:clamp(150px,22vw,240px);margin:clamp(36px,6vw,72px) 0 0;padding:0;list-style:none}.parts li{flex:var(--n) 1 0;min-width:0;margin:0;padding:14px 12px;background:color-mix(in oklab,var(--fg-1) 9%,var(--bg-0))}.parts b{display:block;color:inherit}.parts .lead{background:var(--accent);color:var(--bg-0)}@media(max-width:680px){.parts{flex-direction:column;height:auto}.parts li{flex:none;min-height:calc(var(--n)*5px);padding:6px 12px}.parts b{display:inline}}</style>
+<ul class="parts"><li class="lead" style="--n:46"><b>46%</b> 책</li><li style="--n:31"><b>31%</b> 사람</li><li style="--n:15"><b>15%</b> 전기</li><li style="--n:8"><b>8%</b> 그 밖</li></ul>
+```
+
+**점 백 개.** 한 줄에 스무 개다. 점은 길이가 없는 선의 둥근 끝이다. 채울 점과 남은 점을 다른 `<path>` 로 긋는다. 아래는 63개다.
+
+```html
+<style>.hundred{width:100%;height:auto;margin-top:clamp(36px,6vw,72px);fill:none;stroke:var(--line-1);stroke-width:.7;stroke-linecap:round;stroke-dasharray:0 1}.hundred .on{stroke:var(--accent)}</style>
+<svg class="hundred" viewBox="0 0 20 5" role="img" aria-label="백 명 가운데 예순세 명"><path class="on" d="M.5 .5h19.1M.5 1.5h19.1M.5 2.5h19.1M.5 3.5h2.1"/><path d="M3.5 3.5h16.1M.5 4.5h19.1"/></svg>
+```
 
 ## 지킬 것
 
@@ -45,7 +91,7 @@
 
 ## 예시
 
-지어낸 도서관의 숫자다. 짜임만 가져가고 문장, 그림, 색은 대상에서 정한다.
+지어낸 도서관의 숫자다. 「달라졌다」 이야기를 쓴 것이다. 부품을 쓰는 법만 가져가고 순서, 그림, 색은 대상에서 정한다.
 
 ```html
 <!DOCTYPE html>

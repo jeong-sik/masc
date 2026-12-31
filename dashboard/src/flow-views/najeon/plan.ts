@@ -1,14 +1,14 @@
 import type { Layout, View } from '../kit/canvas'
 import { rect } from '../kit/canvas-words'
 import { withDrawers } from '../kit/drawers'
-import { panelsIn, restIn, type Panel } from '../kit/panels'
+import { garlandsIn, strandsIn, type Garland } from '../kit/garland'
 import { routesOf, type Routes } from '../kit/routes'
 import { turnSeconds, type FlowScene, type SceneKeeper } from '../scene'
 
 export interface Inlay extends Layout {
   readonly routes: Routes
-  readonly panels: readonly Panel[]
-  readonly edge: ReturnType<typeof restIn>['regions']
+  readonly sprays: readonly Garland[]
+  readonly edge: ReturnType<typeof strandsIn>['regions']
   readonly start: number
   readonly peak: number
 }
@@ -23,18 +23,21 @@ export function crown(k: SceneKeeper, unix: number, room: number) {
 
 export function inlayOf(scene: FlowScene, view: View, held: Inlay | null = null): Inlay {
   const routes = routesOf(scene, held?.routes ?? null)
-  const edgeAt = (y: number) => restIn(routes, y, 10, view.width - 20, 75, 60)
+  const edgeAt = (y: number) => strandsIn(routes, y, 22, view.width - 44, 92, 76, 10)
   const { content, drawers, height } = withDrawers(view, scene.asks, 44, (start, h) => {
-    const space = rect(10, start, view.width - 20, h - edgeAt(0).bottom)
-    const front = panelsIn(routes, space, {
-      source: line => line.number === 1 ? 210 : 133, place: 111, wide: 174, lane: 16,
-      minHeight: 177, maxHeight: 326,
+    const space = rect(22, start + 8, view.width - 44, h - edgeAt(0).bottom)
+    const front = garlandsIn(routes, space, {
+      source: (line, continued) => continued ? { width: 96, above: 84, below: 20 }
+        : line.number === 1 ? { width: 276, above: 206, below: 52 } : { width: 160, above: 138, below: 44 },
+      place: { width: 126, tall: 142, aside: 12, down: 62, radius: 38 },
+      wide: { width: 186, tall: 154, aside: 34, down: 68, radius: 46 },
+      lane: 18, between: 24, apart: 4, swing: 30, length: 560,
     })
-    const edge = edgeAt(front.bottom + (front.panels.length === 0 ? 66 : 0))
+    const edge = edgeAt(front.bottom + (front.garlands.length === 0 ? 66 : 26))
     return { front, edge: edge.regions, bottom: edge.bottom, start }
   }, 77, 392, 9)
   const { front, start, edge } = content
   const peak = Math.max(1, ...routes.lines.map(l => l.flow.delivered ?? 0))
-  return { routes, height, panels: front.panels, peak, edge, start,
+  return { routes, height, sprays: front.garlands, peak, edge, start,
     regions: [...front.regions, ...edge, ...drawers], terminals: front.terminals }
 }

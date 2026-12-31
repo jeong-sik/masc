@@ -16,7 +16,7 @@ describe('the inlaid cabinet', () => {
         const hand = canvasGround(layout, view, () => 0)
         expect(hand.thingAt(r.x + 3, r.y + 14)).toEqual({ kind: 'ask', id: r.ask.id })
         expect(hand.gripAt(r.x + r.width - 3, r.y + r.height - 3)).toBeNull()
-        const content = [...layout.panels, ...layout.edge]
+        const content = [...layout.sprays, ...layout.edge]
         expect(content.every(c => c.y + c.height <= r.y || c.y >= r.y + r.height)).toBe(true)
       }
     })

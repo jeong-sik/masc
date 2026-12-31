@@ -59,11 +59,16 @@ async function measurePicker(page, picker) {
   await page.evaluate(() => document.fonts.ready)
   // Reopening at a new width creates fresh lazy images. Let layout start
   // every request before decode(), even when the file is already cached.
+  // In a short window the last rows are below the fold of the list, and
+  // Chromium leaves them unread until a reader scrolls there, as this does.
   await page.waitForFunction(count => {
     const images = [...document.querySelectorAll('.lk-looks img')]
-    return images.length === count && images.every(image => image.complete)
+    const unread = images.find(image => !image.complete)
+    unread?.scrollIntoView({ block: 'nearest' })
+    return images.length === count && !unread
   }, FLOW_VIEW_IDS.length)
   await picker.evaluate(async root => {
+    root.scrollTop = 0
     await Promise.all(root.getAnimations().map(animation => animation.finished))
     await Promise.all([...root.querySelectorAll('img')].map(async image => {
       if (!image.naturalWidth || !image.naturalHeight) throw new Error('Missing flow thumbnail ' + image.src)

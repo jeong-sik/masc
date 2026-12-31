@@ -21,11 +21,10 @@ export const drawnFit = (svg: string, fit: Fit): Fit => (fit === 'fill' ? lying(
 const round = (r: number): Dart => made('Radius.circular', {}, [px(r)])
 /** Two round ends stay round where it comes out larger. */
 const FULL = 999
-const isFull = ([a, b, c, d]: Corners, at: Pick<Area, 'w' | 'h'> | undefined): boolean => a > 0 && a === b && b === c && c === d && at !== undefined && a >= Math.min(at.w, at.h) / 2 - 0.5
 function radiiOf(corners: Corners, at: Pick<Area, 'w' | 'h'> | undefined): Dart | undefined {
   const [a, b, c, d] = corners
   if (!a && !b && !c && !d) return undefined
-  if (a === b && b === c && c === d) return made('BorderRadius.all', {}, [round(isFull(corners, at) ? FULL : a)])
+  if (a === b && b === c && c === d) return made('BorderRadius.all', {}, [round(at && a >= Math.min(at.w, at.h) / 2 - 0.5 ? FULL : a)])
   if (a === b && c === d) return made('BorderRadius.vertical', { top: a > 0 && round(a), bottom: c > 0 && round(c) })
   if (a === d && b === c) return made('BorderRadius.horizontal', { left: a > 0 && round(a), right: b > 0 && round(b) })
   return made('BorderRadius.only', { topLeft: a > 0 && round(a), topRight: b > 0 && round(b), bottomLeft: d > 0 && round(d), bottomRight: c > 0 && round(c) })
@@ -78,15 +77,12 @@ const NAMES = ['top', 'right', 'bottom', 'left'] as const
 type Side = (typeof NAMES)[number]
 const isSame = (one: Edge, other: Edge): boolean => one.width === other.width && one.colour === other.colour && one.dashed === other.dashed
 const sideOf = ({ width, colour }: Edge, ink: Ink): Dart => made('BorderSide', { color: ink(colour), width: width !== 1 && px(width) })
-/** `by` is what draws them where a BoxDecoration does not. */
-interface Lined { readonly border: Dart; readonly by?: 'Dashes' | 'Edges' }
-/** Lines around something. Where they are not all alike, Flutter bends those of one colour only around a corner, and none around a round end. */
-function linesOf(edges: Edges, ink: Ink, corners: 'square' | 'round' | 'full'): readonly Lined[] {
+/** Lines around something. Flutter bends those of one colour only around a corner. */
+function linesOf(edges: Edges, ink: Ink, isRound: boolean): readonly { readonly border: Dart; readonly isDashed: boolean }[] {
   const sides = NAMES.flatMap(side => { const edge = edges[side]; return edge ? [{ side, edge }] : [] }), first = sides[0]?.edge
-  if (first && sides.length === NAMES.length && sides.every(({ edge }) => isSame(edge, first))) return [{ border: made('Border.fromBorderSide', {}, [sideOf(first, ink)]), ...(first.dashed ? { by: 'Dashes' } : {}) }]
-  const lined = (all: typeof sides, by?: Lined['by']): readonly Lined[] => (all.length ? [{ border: made('Border', Object.fromEntries(all.map(({ side, edge }) => [side, sideOf(edge, ink)]))), ...(by ? { by } : {}) }] : [])
-  const plain = sides.filter(({ edge }) => !edge.dashed), isBent = corners === 'full' || (corners === 'round' && new Set(plain.map(({ edge }) => edge.colour)).size > 1)
-  return [...lined(plain, isBent ? 'Edges' : undefined), ...lined(sides.filter(({ edge }) => edge.dashed), 'Dashes')]
+  if (first && sides.length === NAMES.length && sides.every(({ edge }) => isSame(edge, first))) return [{ border: made('Border.fromBorderSide', {}, [sideOf(first, ink)]), isDashed: first.dashed }]
+  const groups = Map.groupBy(sides, ({ edge }) => `${edge.dashed}${isRound ? edge.colour : ''}`)
+  return [...groups.values()].map(all => ({ border: made('Border', Object.fromEntries(all.map(({ side, edge }) => [side, sideOf(edge, ink)]))), isDashed: all[0]!.edge.dashed }))
 }
 
 /** Whether nothing of what lies behind it can be seen. Of a picture nobody knows that here. */
@@ -110,7 +106,7 @@ export function wornBy({ ground, edges, corners, shades, cuts }: Look, at: Area 
     return false
   })
   const drawn = low.findIndex(isDrawing), under = drawn < 0 ? low : low.slice(0, drawn)
-  const outer = shades.filter(s => !s.inside).toReversed(), inner = shades.filter(s => s.inside).toReversed(), radii = radiiOf(corners, at), lines = linesOf(edges, ink, radii === undefined ? 'square' : isFull(corners, at) ? 'full' : 'round'), isOpaque = covers(under[0])
+  const outer = shades.filter(s => !s.inside).toReversed(), inner = shades.filter(s => s.inside).toReversed(), radii = radiiOf(corners, at), lines = linesOf(edges, ink, radii !== undefined), isOpaque = covers(under[0])
   const shape: Given = { borderRadius: radii }, layers: { given: Record<string, Dart | undefined | false>; whole?: Dart }[] = [], over: typeof layers = []
   /** What a BoxDecoration draws after what this has can go into the same. */
   const add = (given: Given, fits: (last: Given) => boolean) => { const last = layers.at(-1); if (last && !last.whole && fits(last.given)) Object.assign(last.given, given); else layers.push({ given: { ...given } }) }
@@ -123,9 +119,9 @@ export function wornBy({ ground, edges, corners, shades, cuts }: Look, at: Area 
   for (const one of inner) layers.push({ given: {}, whole: made('InnerShade', shape, [shadeOf(one, ink)]) })
   // What is cut at a round corner would cover the line that goes around it there.
   const isAbove = cuts && radii !== undefined && lines.length > 0, target = isAbove ? over : layers
-  for (const { border, by } of lines) {
+  for (const { border, isDashed } of lines) {
     const last = target.at(-1)
-    if (by) target.push({ given: {}, whole: made(by, shape, [border]) })
+    if (isDashed) target.push({ given: {}, whole: made('Dashes', shape, [border]) })
     else if (last && !last.whole && !last.given['border']) last.given['border'] = border
     else target.push({ given: { border } })
   }

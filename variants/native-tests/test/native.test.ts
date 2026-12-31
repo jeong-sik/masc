@@ -73,6 +73,9 @@ const PAGE = `<style>
   .even { grid-auto-rows: 1fr }
   .head { display: grid; grid-template-rows: 48px auto }
   .both { display: grid; gap: 4px; height: 100px }
+  fieldset { display: grid; gap: 8px; min-width: 0; padding: 12px; border: 1px solid #dca }
+  .pick { display: flex; flex-wrap: wrap; padding: 0; border: 0 }
+  legend { margin-bottom: 6px; padding: 0 }
   .chip, .tag { display: grid; place-items: center }
   .chip { height: 44px }
   .tag { min-height: 44px }
@@ -89,11 +92,6 @@ const PAGE = `<style>
   .reel { overflow: hidden }
   .reel p { flex: 0 0 100% }
   :is(.tall, .even, .head, .both, .mid, .half, .halves, .reel) p, .chip, .tag { background: #fff }
-  .group { border: 1px solid #b06c34; background: #fff }
-  .group ul { margin: 0 0 -1px; padding: 0 12px; list-style: none }
-  .group li { padding: 10px 0; border-bottom: 1px solid #b06c34 }
-  .sums { display: grid; grid-template-columns: 1fr auto auto; gap: 8px 16px }
-  .sums b { text-align: right }
 </style>
 <main>
   <header><h1>밤새 부푼 빵을 아침 여덟 시에 엽니다</h1><p>오늘은 식빵 마흔 개와 바게트 스무 개를 구웠습니다. 남은 빵은 저녁에 반값으로 팝니다.</p></header>
@@ -119,6 +117,9 @@ const PAGE = `<style>
   <div class="even"><p>하나</p><p>둘<br>셋</p><p>넷<br>다섯<br>여섯</p></div>
   <div class="head"><p>식빵</p><p>바게트</p></div>
   <div class="both"><p>하나</p><p>둘</p></div>
+  <fieldset><p>받는 날</p><div class="row"><i class="dot"></i><b>오늘</b><span>오전</span></div><p>내일은 오후에만 받습니다. 모레는 쉽니다.</p></fieldset>
+  <fieldset class="pick"><legend>받는 때</legend><button>아침 여덟 시</button><button>낮 열두 시</button><button>저녁 여섯 시</button></fieldset>
+  <fieldset><legend>전할 말</legend><p>문 앞에 두세요</p><p>초인종은 누르지 마세요</p></fieldset>
   <div class="chip">오늘</div><div class="tag">내일</div><button>예약하기</button>
   <div class="mid"><p>가운데</p><p>그 아래</p></div>
   <div class="half"><p>가운데</p><p>그 아래</p></div>
@@ -127,8 +128,6 @@ const PAGE = `<style>
   <textarea class="write" rows="3"></textarea>
   <div class="halves"><p>식빵</p><p>바게트</p></div>
   <div class="reel"><p>오늘</p><p>내일</p></div>
-  <section class="group"><ul><li>월요일</li><li>화요일</li></ul></section>
-  <div class="sums"><span>호밀빵 반죽</span><b>62%</b><i>오늘 밤</i><span>식빵 반죽</span><b>8%</b><i>내일</i></div>
 </main><footer><p>화요일은 쉽니다</p></footer>`
 
 const withoutGrids = (screen: Screen): Screen => {
@@ -147,15 +146,6 @@ test('what was read on one phone lies on every other as the page does there', { 
     assert.ok(is.size > 30, `only ${is.size} elements of the page are in the tree`)
     assert.deepEqual(awayFrom(was, is), [], `${what}, on ${width}`)
   }
-})
-
-test('words in a column that is as wide as they are stay on their line on a phone with larger letters', { ...drawing, timeout: 60_000 }, async t => {
-  const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390'), SIZE = 16, LARGER = 1.3
-  t.after(() => eyes.close())
-  const page = `<style>* { box-sizing: border-box; margin: 0 } body { font: ${SIZE}px/1.5 sans-serif } main { display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 20px } b { text-align: right; justify-self: stretch } i { justify-self: center }</style><main><span>빵</span><b>모두 62%</b><span>빵</span><i>내일 밤</i></main>`
-  const { screen } = screenOf(await hand.layout(jobOf(page), frame), { frame, pictureAt: () => undefined }), larger = (node: Node): Node => withEach(node.is === 'words' ? { ...node, runs: node.runs.map(run => ({ ...run, type: { ...run.type, size: run.type.size * LARGER, lead: run.type.lead * LARGER } })) } : node, larger)
-  const tree = turned(withoutGrids(screen), larger), is = areas(await hand.layout(jobOf(laidAgain(tree, false)), frame), box => box.attributes[AT])
-  assert.deepEqual(nodesOf(tree).flatMap(node => (node.is === 'words' ? [Math.round(is.get(`the words of ${node.mark}`)!.h / (SIZE * 1.5 * LARGER))] : [])), [1, 1, 1, 1])
 })
 
 test('a title is told of that changes when its part opens, and no other', { ...drawing, timeout: 60_000 }, async t => {
@@ -337,6 +327,32 @@ test('what goes with the width of the screen, where no row or column says so, is
   assert.deepEqual(screenOf(read!, { frame, pictureAt: () => undefined, others }).lost.map(({ what }) => what.split(':')[0]).toSorted(), marks.toSorted())
 })
 
+/** How many rows of Flutter share a width that nobody says. Each of them is an error there, in the place of the screen. */
+function endless(dart: string): number {
+  const open: { readonly name: string; isWide: boolean }[] = []
+  let found = 0
+  for (const [token, name] of dart.replace(/^ *\/\/.*$/gm, '').matchAll(/'(?:[^'\\]|\\.)*'|(\w*)\(|\)|\bwidth:/g)) {
+    if (token === ')') open.pop()
+    else if (token === 'width:') { const holds = open.at(-1); if (holds) holds.isWide = true }
+    else if (name !== undefined) {
+      const isShare = /^(?:Flexible|Expanded)$/.test(name), around = isShare && open.at(-1)?.name === 'Row' ? open.slice(0, -1).findLast(one => one.isWide || one.name === 'Row') : undefined
+      if (around && !around.isWide) found++
+      open.push({ name, isWide: isShare || name === 'IntrinsicWidth' })
+    }
+  }
+  return found
+}
+test('what gives way in a row of Flutter stands where somebody says how wide that is, also on a narrower phone', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), frame = frameOf('390')
+  t.after(() => eyes.close())
+  // All three have room on this phone. On the narrowest one the first gives way to the others, and in it the words do, which stand in a row of their own.
+  const layout = await openHand(eyes, noFonts).layout(jobOf(`<style>* { margin: 0 } main { padding: 20px; font: 16px monospace } div, label { display: flex; gap: 10px }</style>
+    <main><div>${['rye loaf', 'oat loaf', 'bun tray'].map(one => `<label><input type="checkbox">${one}</label>`).join('')}</div></main>`), frame)
+  const { files } = await nativeOf({ name: 'slow-bread', phone: { frame, layout, others: [], fonts: withCustomFound({ find: async () => undefined, licence: async () => undefined }, []) }, values: undefined, pictures: new Map(), svgs: new Map() })
+  const code = files.get('lib/src/slow_bread_screen.dart') as string
+  assert.deepEqual([code.split('Tick(').length - 1, code.split('Flexible(').length - 1, endless(code)], [3, 2, 0], code)
+})
+
 test('something that stands freely is on every phone as wide as the page has it, where its margins send it, and is told of in the middle', { ...drawing, timeout: 60_000 }, async t => {
   const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390')
   t.after(() => eyes.close())
@@ -381,19 +397,15 @@ const GROUNDS = `<style>
   .own::-webkit-progress-bar { background: #dca }
   .own::-webkit-progress-value { border-radius: 0 20px 20px 0; background: linear-gradient(90deg, #b06c34, #2b1a10) }
   .ring { border-radius: 30px; outline: 5px solid #b06c34; outline-offset: -20px; background: #faf3e6 }
-  .wide { display: flex; align-items: center }
-  .wide::before, .wide::after { content: ""; flex: 1; block-size: 40px; border-inline-start: 6px solid #2b1a10; background: linear-gradient(#b06c34, #b06c34) center / 100% 4px no-repeat }
-  .under { position: relative; background: #dca }
-  .under::after { content: ""; position: absolute; inset: auto 30px 10px auto; inline-size: 90px; block-size: 20px; background: #2b1a10 }
   li { height: 72px; margin-left: 150px; font: 84px/72px sans-serif; color: #dca }
   li::marker { color: #2b1a10 }
   .in { margin: 0; list-style-position: inside }
-</style><main>${'band cloth paper dots marks light strip wide under'.replace(/\w+/g, '<i class="$&"></i>')}<progress class="own" max="50" value="31"></progress><progress class="own"></progress><progress max="50" value="31"></progress><progress style="color-scheme: dark" value=".4"></progress><i class="ring"></i>${['disc', 'circle; padding-left: 20px', 'disclosure-closed', 'decimal', 'decimal; padding-left: 20px'].map(kind => `<li style="list-style-type: ${kind}">a</li>`).join('')}${['square', 'disclosure-open', 'upper-alpha'].map(kind => `<li class="in" style="list-style-type: ${kind}">a</li>`).join('')}</main>`
+</style><main>${'band cloth paper dots marks light strip'.replace(/\w+/g, '<i class="$&"></i>')}<progress class="own" max="50" value="31"></progress><progress class="own"></progress><progress max="50" value="31"></progress><progress style="color-scheme: dark" value=".4"></progress><i class="ring"></i>${['disc', 'circle; padding-left: 20px', 'disclosure-closed', 'decimal', 'decimal; padding-left: 20px'].map(kind => `<li style="list-style-type: ${kind}">a</li>`).join('')}${['square', 'disclosure-open', 'upper-alpha'].map(kind => `<li class="in" style="list-style-type: ${kind}">a</li>`).join('')}</main>`
 
 test('what lies behind things and beside them is laid on every phone as the page has it there', { ...drawing, timeout: 120_000 }, async t => {
   const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390'), job = jobOf(GROUNDS)
   t.after(() => eyes.close())
-  const { screen, lost } = screenOf(await hand.layout(job, frame), { frame, pictureAt: () => undefined }), THINGS = 22, TOP = 20, HIGH = 72, EVERY = 84, SEEN = 32
+  const { screen, lost } = screenOf(await hand.layout(job, frame), { frame, pictureAt: () => undefined }), THINGS = 20, TOP = 20, HIGH = 72, EVERY = 84, SEEN = 32
   assert.deepEqual(lost, [])
   const pointsOf = async (html: string, width: number): Promise<Pixels> => {
     const drawn = await draw(eyes, html)

@@ -1,15 +1,15 @@
 // Reads the boxes of a page as a tree of rows, columns and grids.
 import type { Hex } from '../colour.ts'
-import type { Area, LayoutBox, Words as Said } from '../eyes/layout.ts'
+import type { Area, LayoutBox, Style, Words as Said } from '../eyes/layout.ts'
 import type { Frame } from '../eyes/look.ts'
 import { few, type Loss, type Outcome } from '../loss.ts'
 import { around, lined, middle, taken, tenth } from './areas.ts'
 import { choosing } from './choices.ts'
-import { fieldOf, isField, rowsHigh } from './fields.ts'
+import { arrowOf, fieldOf, isField, roomIn, rowsHigh } from './fields.ts'
 import { columned } from './columns.ts'
 import { lyingAsPicture } from './drawings.ts'
 import { folded } from './fold.ts'
-import { liesIn, packingOf, tracksOf } from './grid.ts'
+import { hasTracks, liesIn, packingOf, tracksOf } from './grid.ts'
 import type { PictureAt } from './grounds.ts'
 import { fitOf, lookOf, ringOf, UNSAID_OF_WORDS } from './looks.ts'
 import { aloud, isUnseen, meansOf } from './means.ts'
@@ -31,17 +31,17 @@ const LINE: Place = { among: 'line', x: 'start', y: 'baseline' }
 
 const isBlank = (kid: Kid): boolean => isWords(kid) && !kid.text.trim()
 const flipped = (along: Along): Along => (along === 'start' ? 'end' : along === 'end' ? 'start' : along)
-/** What a block and the last one in it keep below themselves, as far as that goes through its end because nothing stands between them. */
-function marginsBelow({ style, asked, kids }: LayoutBox): readonly number[] {
+/** The room that a block keeps below itself. That of the last one in it goes through its end, where nothing stands between them. */
+function roomBelow({ style, asked, kids }: LayoutBox): number {
   const last = asked['height'] === undefined && !px(style['padding-bottom']) && !px(style['border-bottom-width']) && displayOf({ style } as LayoutBox) === 'block' ? lifted(kids).findLast(kid => !isBlank(kid) && (isWords(kid) || !isFree(kid))) : undefined
-  return [px(style['margin-bottom']), ...(last && !isWords(last) && !isInline(last) ? marginsBelow(last) : [])]
+  return Math.max(px(style['margin-bottom']), last && !isWords(last) && !isInline(last) ? roomBelow(last) : 0)
 }
-/** The largest of them is the room of all, and what is below zero takes off from that. */
-const roomBelow = (box: LayoutBox): number => { const all = marginsBelow(box); return Math.max(0, ...all) + Math.min(0, ...all) }
 /** One that has no box of its own gives its place to what it holds. */
 const lifted = (kids: readonly Kid[]): readonly Kid[] => kids.flatMap(kid => (isWords(kid) || displayOf(kid) !== 'contents' ? [kid] : lifted(kid.kids)))
 /** It holds what is taken out of the row or the column inside it. What hangs beside a thing of a list hangs at that thing. */
 const isHolder = ({ style, kids }: LayoutBox): boolean => ['position', 'transform', 'rotate', 'scale', 'translate', 'filter', 'backdrop-filter'].some(p => style[p] !== undefined) || kids.some(kid => !isWords(kid) && kid.tag === '::marker' && isFree(kid))
+/** What says how the things in an element are laid out, and how words that stand among them look. */
+const LAYS = /^(display|flex-(direction|wrap)|(justify|align)-(content|items)|(row|column)-gap|grid-.*|overflow-x|color|direction|font-.*|line-height|letter-spacing|word-.*|text-.*|-webkit-text-fill-color)$/
 /** A browser balances no more lines than these. */
 const MOST_BALANCED = 6
 
@@ -53,6 +53,10 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [], uses 
   /** What is told once for all the words that have it. */
   const unsaid = new Map<string, { readonly marks: Set<string>; readonly say: string; readonly outcome: Outcome }>()
   const unsay = (what: string, { mark, tag }: Pick<LayoutBox, 'mark' | 'tag'>, say = 'Nothing here says it.', outcome: Outcome = 'dropped') => { const one = unsaid.get(what) ?? { marks: new Set(), say, outcome }; one.marks.add(mark ?? tag); unsaid.set(what, one) }
+  /** Those that let a touch through to what lies behind them, with all that they hold. The outermost says so for the others. */
+  const through = new Set<LayoutBox>(), letsThrough = ({ tag, style, kids }: LayoutBox): boolean => style['pointer-events'] === 'none' && (tag === 'progress' || kids.every(kid => isWords(kid) || letsThrough(kid)))
+  const findThrough = (box: LayoutBox): void => { if (letsThrough(box)) through.add(box); else for (const kid of box.kids) if (!isWords(kid)) findThrough(kid) }
+  findThrough(root)
   /** Those that nobody sees whose words something around them says. */
   const heard = new Set<LayoutBox>()
   const page: Holder = { at: { x: 0, y: 0, w: frame.width, h: frame.height }, edges: NOWHERE, hung: [] }, holders: Holder[] = [page]
@@ -156,8 +160,8 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [], uses 
       return [{ ...PLAINLY, at: { x: inside.x, y: tenth(y), w: inside.w, h: tenth(h) }, width: FILLS, height: HUGS, ...inner, apart: { ...NOWHERE, top: tenth(gap) } }]
     })
     // The room below the last one is its own where nothing else asked for it.
-    const last = groups.at(-1), left = inside.y + inside.h - below, own = last && !Array.isArray(last) ? roomBelow(last) : 0, room = own > 0 ? Math.min(left, own) : Math.max(left, own), end = nodes.at(-1)
-    if (end && room * own > 0 && Math.abs(left) > 0.5 && box.asked['height'] === undefined) nodes[nodes.length - 1] = { ...end, apart: { ...end.apart, bottom: tenth(room) } }
+    const last = groups.at(-1), left = inside.y + inside.h - below, own = last && !Array.isArray(last) ? roomBelow(last) : 0, end = nodes.at(-1)
+    if (end && own > 0 && left > 0.5 && box.asked['height'] === undefined) nodes[nodes.length - 1] = { ...end, apart: { ...end.apart, bottom: tenth(Math.min(left, own)) } }
     if (stands === 'start') return { ...EMPTY, kids: nodes }
     // What is above the first one is its own room, and a part of what is left.
     const [first, ...others] = nodes, [group] = groups, top = group && !Array.isArray(group) ? px(group.style['margin-top']) : 0
@@ -205,10 +209,11 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [], uses 
     const { style } = box, packing = packingOf(box, inside), { x, y } = packing, gapX = tenth(x?.gap ?? px(style['column-gap'])), gapY = tenth(y?.gap ?? px(style['row-gap'])), place: Place = { among: 'grid', x: acrossOf(style['justify-items'], 'stretch'), y: acrossOf(style['align-items'], 'stretch') }
     const cells = thingsIn(box).map((thing, i) => {
       const node = thingOf(thing, box, place), { apart, at } = node, own = Array.isArray(thing) ? place : { x: sitsIn(thing as LayoutBox, 'width', place), y: sitsIn(thing as LayoutBox, 'height', place) }
-      const lies = at ? liesIn({ x: at.x - apart.left, y: at.y - apart.top, w: at.w + apart.left + apart.right, h: at.h + apart.top + apart.bottom }, box, inside, packing) : { column: 0, row: i, across: 1, down: 1 }
+      const lies = at && hasTracks(box) ? liesIn({ x: at.x - apart.left, y: at.y - apart.top, w: at.w + apart.left + apart.right, h: at.h + apart.top + apart.bottom }, box, inside, packing) : { column: 0, row: i, across: 1, down: 1 }
       return { ...lies, x: own.x, y: own.y, node }
     })
     const tracks = tracksOf(box), grid: Inner = { is: 'grid', ...tracks, gapX, gapY, cells }
+    if (!hasTracks(box) && cells.some(({ node: { at } }, i) => { const above = cells[i - 1]?.node.at; return at !== undefined && above !== undefined && at.y < above.y + above.h - 1 })) missAt(box)('the columns of a fieldset', 'All of it stands in one column.')
     if (!x && !y) return grid
     if (/space-/.test(`${x && style['justify-content']} ${y && style['align-content']}`)) missAt(box)('room that is shared out between columns or rows', 'They stand as far apart as they came out on this frame.', 'approximated')
     // Columns that would share what is left hold on to what they have here.
@@ -230,7 +235,7 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [], uses 
       ...(mark === undefined ? {} : { mark }), ...(part === undefined ? {} : { use: { part, at: mark! } }), ...(called ? { called } : {}), ...(box.at ? { at: box.at } : {}), width, height: ratio !== undefined && isPicture ? HUGS : height, least: boundsOf(box, 'min', miss), most: boundsOf(box, 'max', miss),
       ...(ratio === undefined ? {} : { ratio }), apart: { top: margin('top'), right: margin('right'), bottom: margin('bottom'), left: margin('left') },
       pushes: Object.fromEntries((['top', 'right', 'bottom', 'left'] as const).filter(side => asked[`margin-${side}`] === 'auto').map(side => [side, true as const])),
-      ...(sits !== undefined && sits !== (among === 'row' ? place.y : place.x) ? { self: sits } : {}), look: style['visibility'] === undefined ? look : { ...look, opacity: 0 }, pad: padOf(style), means, under: pieces,
+      ...(sits !== undefined && sits !== (among === 'row' ? place.y : place.x) ? { self: sits } : {}), look: style['visibility'] === undefined ? look : { ...look, opacity: 0 }, pad: roomIn(box), means, under: pieces, ...(through.has(box) ? { through: true as const } : {}),
     }
   }
   /** What somebody has to open lies as it does then, and only the title of it was seen. */
@@ -242,6 +247,15 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [], uses 
     if (title.changes) missAt(title)('a title that changes when its part opens or closes', 'It stays as it was seen here.', 'approximated')
     const own = isOpen || !last || isWords(last) ? 0 : roomBelow(last), kids = inner.kids.map((kid, i) => (own && i && i === inner.kids.length - 1 ? { ...kid, apart: { ...kid.apart, bottom: own } } : kid))
     return { ...inner, kids, folds: isOpen ? 'open' : 'closed' }
+  }
+  /** The title of a group of fields stands above all of them, also where these stand in a row or a grid. */
+  const groupOf = (box: LayoutBox, inside: Area, laid: () => Inner): Inner => {
+    const { style, asked, kids } = box, title = kids.find((kid): kid is LayoutBox => !isWords(kid) && kid.tag === 'legend' && !isFree(kid) && kid.style['float'] === undefined)
+    if (title && edgeWidths(style).top) missAt(box)('a title on the line of a frame', 'It stands below that line.', 'approximated')
+    if (!title?.at || !/(flex|grid)$/.test(displayOf(box))) return laid()
+    const from = title.at.y + title.at.h + px(title.style['margin-bottom']) + px(style['padding-top']), own = (all: Style): Style => Object.fromEntries(Object.entries(all).filter(([property]) => LAYS.test(property)))
+    const fields: LayoutBox = { tag: box.tag, at: { ...inside, y: from, h: Math.max(0, inside.y + inside.h - from) }, style: own(style), asked: own(asked), attributes: {}, kids: lifted(kids).filter(kid => kid !== title && (isWords(kid) || !isFree(kid))) }
+    return flowOf({ ...box, style: {}, kids: [title, fields] }, inside)
   }
   function innerOf(box: LayoutBox, inside: Area): Inner {
     const { tag, drawing, still, style, attributes } = box, display = displayOf(box)
@@ -259,7 +273,8 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [], uses 
       return attributes['poster'] ? { is: 'picture', picture: pictureAt(attributes['poster']), fit: fitOf(style['object-fit'] ?? 'contain') } : EMPTY
     }
     if (tag === 'details') return foldsOf(box, inside)
-    return /flex$/.test(display) ? flexOf(box, inside) : /grid$/.test(display) ? gridOf(box, inside) : /^(inline-)?table$/.test(display) ? tableOf(box, { nodeOf, pictureAt }) : flowOf(box, inside)
+    const laid = (): Inner => (/flex$/.test(display) ? flexOf(box, inside) : /grid$/.test(display) ? gridOf(box, inside) : /^(inline-)?table$/.test(display) ? tableOf(box, { nodeOf, pictureAt }) : flowOf(box, inside))
+    return tag === 'fieldset' ? groupOf(box, inside, laid) : laid()
   }
   function nodeOf(box: LayoutBox, place: Place): Node {
     const { style } = box, area = box.at ?? { x: 0, y: 0, w: px(style['width']), h: px(style['height']) }, pad = padOf(style), placed = placedOf(box, place, area)
@@ -269,13 +284,13 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [], uses 
     hangIn(box.kids)
     if (holder) holders.pop()
     if (/auto|scroll/.test(style['overflow-y'] ?? '') && box.kids.some(({ at }) => at && at.y + at.h > area.y + area.h + 1)) missAt(box)('a part that is scrolled by itself', 'What found no room in it is cut off.')
-    const hung = hungOf(holder), ring = ringOf(style, placed.look.corners, area)
+    const hung = hungOf(holder), ring = ringOf(style, placed.look.corners, area), arrow = arrowOf(box)
     if (ring && placed.look.cuts) missAt(box)('a line around it', 'What is outside of it is cut off here, and so is that.')
     // Every toolkit has a slider that is as high as a finger. It takes the room of the one on the page.
     const came = (side: Size, px: number): Size => (inner.is === 'field' && inner.kind === 'range' && side.is === 'hug' ? { is: 'fixed', px } : side)
     // A field for many lines is as high as its rows say, and grows with what somebody writes in it. One that fills a higher row has that height from there.
     const least = inner.is === 'field' && inner.kind === 'long text' && placed.height.is !== 'fixed' ? { ...placed.least, height: placed.height.is === 'hug' ? area.h : Math.max(placed.least.height ?? 0, tenth(Math.min(area.h, rowsHigh(box)))) } : placed.least
-    return { ...placed, width: came(placed.width, area.w), height: came(placed.height, area.h), least, over: ring && !placed.look.cuts ? [...hung.over, ring] : hung.over, under: [...placed.under, ...hung.under], ...inner }
+    return { ...placed, width: came(placed.width, area.w), height: came(placed.height, area.h), least, over: [...hung.over, ...(arrow ? [arrow] : []), ...(ring && !placed.look.cuts ? [ring] : [])], under: [...placed.under, ...hung.under], ...inner }
   }
 
   const [first] = root.kids, body = first && !isWords(first) ? first : root, top = nodeOf(body, FLOW), WHITE: Hex = '#ffffff'

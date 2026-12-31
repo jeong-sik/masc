@@ -19,19 +19,15 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.LinearGradientShader
-import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.RadialGradientShader
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shader
@@ -71,7 +67,6 @@ import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -222,38 +217,6 @@ fun Modifier.edge(side: Side, width: Dp, color: Color, dashed: Boolean = false):
     Side.Left -> Offset(half, 0f) to Offset(half, size.height)
   }
   drawLine(color, from, to, 2 * half, pathEffect = if (dashed) dashes(width, (to - from).getDistance()) else null)
-}
-
-/** The edges of a box with round corners that are not all alike. Where two colours meet, a line from the outer corner through the inner one divides them, as in a browser. */
-fun Modifier.edges(shape: Shape, top: Pair<Dp, Color>? = null, right: Pair<Dp, Color>? = null, bottom: Pair<Dp, Color>? = null, left: Pair<Dp, Color>? = null): Modifier = drawBehind {
-  val outline = shape.createOutline(size, layoutDirection, this)
-  val outer = if (outline is Outline.Rounded) outline.roundRect else RoundRect(0f, 0f, size.width, size.height)
-  val lines = listOf(top, right, bottom, left)
-  val widths = lines.map { it?.first?.toPx() ?: 0f }
-  val (t, r, b, l) = widths
-  val corners = listOf(Offset.Zero, Offset(size.width, 0f), Offset(size.width, size.height), Offset(0f, size.height))
-  val ways = listOf(Offset(l, t), Offset(-r, t), Offset(-r, -b), Offset(l, -b))
-  val radii = listOf(outer.topLeftCornerRadius, outer.topRightCornerRadius, outer.bottomRightCornerRadius, outer.bottomLeftCornerRadius)
-  val inner = radii.mapIndexed { i, radius -> CornerRadius(max(0f, radius.x - abs(ways[i].x)), max(0f, radius.y - abs(ways[i].y))) }
-  val ring = Path().apply {
-    fillType = PathFillType.EvenOdd
-    addRoundRect(outer)
-    addRoundRect(RoundRect(l, t, max(l, size.width - r), max(t, size.height - b), inner[0], inner[1], inner[2], inner[3]))
-  }
-  for ((color, sides) in lines.indices.filter { widths[it] > 0 }.groupBy { lines[it]!!.second }) {
-    val part = Path()
-    for (i in sides) {
-      val next = (i + 1) % 4
-      val isLevel = i % 2 == 0
-      val most = (if (isLevel) size.width else size.height) / max(widths[(i + 3) % 4] + widths[next], 0.01f)
-      // It goes as far in as the curve of its corner does.
-      fun far(corner: Int) = min(most, max(1f, (if (isLevel) radii[corner].y else radii[corner].x) / widths[i]))
-      val around = listOf(corners[i] - ways[i], corners[i] + ways[i] * far(i), corners[next] + ways[next] * far(next), corners[next] - ways[next])
-      around.forEachIndexed { at, (x, y) -> if (at == 0) part.moveTo(x, y) else part.lineTo(x, y) }
-      part.close()
-    }
-    clipPath(part) { drawPath(ring, color) }
-  }
 }
 
 /** A line all around that lies under what stands on it, where the border of Compose lies over that. */

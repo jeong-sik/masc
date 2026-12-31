@@ -13,8 +13,6 @@ export type Shown = { readonly is: 'file'; readonly source: string } | { readonl
 interface Names { readonly ink: Ink; readonly drawing: (drawing: Pick<Drawing, 'svg' | 'called' | 'means'>) => string; readonly picture: (file: string) => Shown }
 
 export const PLACES = ['top', 'right', 'bottom', 'left'] as const
-/** The line above or below at each corner, and the one beside it, as `corners` has them. */
-const MEETING = [['top', 'left'], ['top', 'right'], ['bottom', 'right'], ['bottom', 'left']] as const
 export const COVERS: Style = { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }
 /** How an SVG lies in its room where it is not as wide for its height as that. */
 const KEEPS = { cover: 'xMidYMid slice', contain: 'xMidYMid meet', fill: 'none', none: 'xMidYMid meet' } as const
@@ -43,9 +41,7 @@ export function layering({ styled, use }: Sheet, { ink, drawing, picture }: Name
     return element(use('View'), [wears('dashes', { ...at(0), [long]: width, overflow: 'hidden' })], element('View', [wears('dash', { ...at(-width), [long]: 4 * width, borderWidth: width, borderStyle: 'dashed', borderColor: ink(colour) })]))
   }
   const parted: Layers['parted'] = node => {
-    const { ground, edges, corners } = node.look, lowest = ground.findLastIndex(paint => paint.is === 'picture' || paint.is === 'tiles' || comesAgain(paint)), dashed = isEven(edges) ? [] : PLACES.filter(side => edges[side]?.dashed)
-    // It looks for the place where such a line ends on one that goes straight down, for which its sum has no answer.
-    if (MEETING.some(([side, beside], i) => edges[side] && !edges[beside] && corners[i]! > edges[side].width)) missAt(node)('a line that ends in a round corner', 'React Native ends it before the corner does.', 'approximated')
+    const { ground, edges } = node.look, lowest = ground.findLastIndex(paint => paint.is === 'picture' || paint.is === 'tiles' || comesAgain(paint)), dashed = isEven(edges) ? [] : PLACES.filter(side => edges[side]?.dashed)
     if (lowest < 0 && !dashed.length) return { node, upper: [], dashes: [] }
     // What it keeps free inside has room for them already.
     const others = Object.fromEntries(Object.entries(edges).filter(([side]) => !dashed.some(one => one === side)))

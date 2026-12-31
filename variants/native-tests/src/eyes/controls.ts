@@ -1,11 +1,12 @@
-// What a browser knows of a control and shows nobody: what is in it now, the
-// name that a label gives it, which others go off when it goes on, the colour of
-// the words in an empty field, and the parts of a progress bar. Runs inside the
-// laid-out page, so it holds everything it uses.
+// What a browser knows of a control and shows nobody: what is in it now, what else
+// a list offers, the name that a label gives it, which others go off when it goes
+// on, whether anybody can use it, the colour of the words in an empty field, and the
+// parts of a progress bar. Runs inside the laid-out page, so it holds everything it
+// uses.
 import type { Area, LayoutBox, Style } from './layout.ts'
 
-/** What is in a control now, where its attributes say what it began with, and what an element is called by others: by those that it names, or by the label around it or for it. */
-export function stateOf(e: Element): Style {
+/** What is in a control now, where its attributes say what it began with, and what an element is called by others: by those that it names, or by the label around it or for it. `MARK` is the attribute that holds the mark of an element. */
+export function stateOf(e: Element, MARK: string): Style {
   const words = (all: Iterable<Element | null>) => [...all].flatMap(one => {
     const copy = one?.cloneNode(true) as Element | undefined
     for (const own of copy?.querySelectorAll('input, select, textarea, button, style, script') ?? []) own.remove()
@@ -16,16 +17,28 @@ export function stateOf(e: Element): Style {
   const named = words((e.getAttribute('aria-labelledby') ?? '').split(/\s+/).filter(Boolean).map(id => document.getElementById(id))), label = named || e.getAttribute('aria-label') || words((e as Partial<HTMLInputElement>).labels ?? []) || (isFilled && e.getAttribute('title'))
   // Of all radios with one name a browser lets one be on in every form, and one outside of them.
   const radio = e instanceof HTMLInputElement && e.type === 'radio' ? e : undefined, forms = radio?.name ? [...new Set([...document.querySelectorAll<HTMLInputElement>('input[type="radio" i]')].filter(one => one.name === radio.name).map(one => one.form))] : []
+  const isShut = e.matches(':disabled'), around: Element[] = []
+  if (isShut || e.closest('[aria-disabled="true"]')) for (let one: Element | null = e; one; one = one.parentElement) around.push(one)
+  // What takes a control away from people: itself, a fieldset around it for a browser, but for what is in the first legend of that, and any element for those who do not see the page.
+  const by = around.find((one, i) => one.getAttribute('aria-disabled') === 'true' || (isShut && one.hasAttribute('disabled') && (one === e || (one.localName === 'fieldset' && one.querySelector(':scope > legend') !== around[i - 1]))))
   return {
     // It can be written in capitals.
     ...(e instanceof HTMLInputElement && e.hasAttribute('type') ? { type: e.type } : {}),
     // A browser draws nothing of one that has no look, and leaves all of it to the styles of the page.
-    ...(e instanceof HTMLInputElement && getComputedStyle(e).appearance === 'none' ? { appearance: 'none' } : {}),
+    ...((e instanceof HTMLInputElement || e instanceof HTMLSelectElement) && getComputedStyle(e).appearance === 'none' ? { appearance: 'none' } : {}),
     // A radio whose page gives it no value has the same one as all of these.
-    ...(radio && !radio.hasAttribute('value') ? { value: '' } : e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement ? { value: e.value } : e instanceof HTMLSelectElement ? { value: e.selectedOptions[0]?.textContent?.trim() ?? '' } : {}),
+    ...(radio && !radio.hasAttribute('value') ? { value: '' } : e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement ? { value: e.value } : e instanceof HTMLSelectElement ? { value: e.selectedOptions[0]?.label.trim() ?? '' } : {}),
     // Where several radios of one group say that they are on, only the last one is.
     ...(e instanceof HTMLInputElement && e.checked ? { checked: '' } : {}), ...(radio && forms.length ? { among: `${forms.indexOf(radio.form)} ${radio.name}` } : {}), ...(label ? { 'aria-label': label } : {}),
+    // By the mark of the nearest that does it.
+    ...(by ? { disabled: by.getAttribute(MARK) ?? '' } : {}),
   }
+}
+
+/** What somebody can choose in a list that opens where they touch it. None for one that lies open. */
+export function offersOf(e: Element): readonly string[] | undefined {
+  if (!(e instanceof HTMLSelectElement) || e.multiple || e.size > 1) return undefined
+  return [...e.options].filter(one => !one.matches(':disabled') && !one.hidden).map(one => one.label.trim())
 }
 
 /** What of these styles is seen. A box to tick and a slider that a browser draws have neither a ground nor an edge, whatever the styles say. */

@@ -1,20 +1,30 @@
 // What anybody sees of the room that something takes. The code for a toolkit
 // says no more of that room than this.
-import { type Across, type Field, isBare, type Node, nodesIn, type Screen, type Size } from './screen.ts'
+import { type Across, type Field, isBare, type Node, nodesIn, type Screen, type Size, type Words } from './screen.ts'
 
 export const isFill = (size: Size): size is Extract<Size, { is: 'fill' }> => size.is === 'fill'
 export const kidsOf = (node: Node): readonly Node[] => (node.is === 'row' || node.is === 'column' ? node.kids : node.is === 'grid' ? node.cells.map(cell => cell.node) : [])
 export const isEmpty = (node: Node): boolean => (node.is === 'row' || node.is === 'column' || node.is === 'grid') && !kidsOf(node).length
 export const isPressed = ({ means }: Node): boolean => means.button === true || means.link !== undefined
-/** What somebody writes in. One that is ticked or dragged has a font as well, and shows no letter of it. */
-export const isWritten = (node: Node): node is Field => node.is === 'field' && node.kind !== 'check' && node.kind !== 'one of' && node.kind !== 'range'
+/** A list that opens where somebody touches it, and shows what they chose. */
+export type Choice = Field & { readonly kind: 'choice' }
+export const isChoice = (node: Node): node is Choice => node.is === 'field' && node.kind === 'choice'
+/** What a list shows: the words that somebody chose of it, which the code keeps under that name. */
+export const chosenIn = (list: Choice, name: string): Words => ({
+  ...list, is: 'words', runs: [{ text: list.value || ' ', type: list.type, ...(list.also ? { also: list.also } : {}), made: [{ takes: name }] }],
+  align: 'start', rows: 1, wide: 0, straight: true, mostRows: 1, byWord: false, down: 'center',
+})
+/** What shows words that somebody writes or chooses. One that is ticked or dragged has a font as well, and shows no letter of it. */
+export const isLettered = (node: Node): node is Field => node.is === 'field' && node.kind !== 'check' && node.kind !== 'one of' && node.kind !== 'range'
+/** What somebody writes in, with a keyboard. */
+export const isWritten = (node: Node): node is Field => isLettered(node) && !isChoice(node)
 /** Whether somebody writes in what stays on the screen while the page moves, so that it has to keep off the keyboard as well. */
 export const isHeldWritten = ({ under, over }: Screen): boolean => [...under, ...over].some(({ held, node }) => held && nodesIn(node).some(isWritten))
 /** Where something stands at the beginning of what holds it. */
 export const begins = (at: Across): boolean => at === 'start' || at === 'stretch'
 
 /** Whether words in it stand on a line. What has none stands on that line with its lower edge. */
-export const hasLine = (node: Node): boolean => node.is === 'words' || node.is === 'slot' || (node.is === 'field' ? !/^(check|one of|range)$/.test(node.kind) : kidsOf(node).some(hasLine))
+export const hasLine = (node: Node): boolean => node.is === 'words' || node.is === 'slot' || (node.is === 'field' ? isLettered(node) : kidsOf(node).some(hasLine))
 
 /** Whether it shows where it ends by itself, whatever it holds. */
 export const isOutlined = (node: Node): boolean => !isBare(node.look) || node.over.length > 0 || node.under.length > 0 || isPressed(node)

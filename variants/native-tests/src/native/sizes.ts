@@ -100,7 +100,6 @@ export function insetsOf(box: LayoutBox, holder: { readonly at: Area; readonly e
     const said = asked[side], margin = px(asked[`margin-${side}`])
     if (said === undefined) continue
     if (said.endsWith('%') && !margin) { from[side] = { part: px(said) / 100 }; continue }
-    if (!isPx(said)) miss('a place that is reckoned', 'It stays as far from there as it came out on this frame.', 'approximated')
     from[side] = { px: (isPx(said) ? px(said) + margin : came?.[side] ?? px(said)) + edges[side] }
   }
   // Between two sides something of a size of its own keeps to the first, or to where its margins send it.

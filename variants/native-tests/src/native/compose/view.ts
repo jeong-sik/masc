@@ -6,7 +6,7 @@ import { call, type Code, fine, naming, number } from '../code.ts'
 import { alongEnd, endOf, pushedBy } from '../ends.ts'
 import { isHeaped, isShared } from '../rows.ts'
 import { BARE, type Component, type Drawing, type Edges, type Field, FILLS, type Free, type Grid, heldBy, HUGS, isStack, NARROWEST, type Node, nodesIn, NOWHERE, type Screen, type Slot, type Stack, type Use } from '../screen.ts'
-import { isEmpty, isFill, isHighSeen, isPressed, isWritten, kidsOf } from '../seen.ts'
+import { type Choice, chosenIn, isChoice, isEmpty, isFill, isHighSeen, isPressed, isWritten, kidsOf } from '../seen.ts'
 import type { Miss } from '../styles.ts'
 import { dp, type Links, made, nameFor, quoted, viewFor, worn } from './code.ts'
 import { callOf, type Drawn, tapOf, TOLD } from './component.ts'
@@ -196,17 +196,26 @@ function writing({ names: { ink, face, drawing, picture, tells }, choices, wide:
   const unseenIn = (node: Node, place: Place): readonly string[] => [...(isLoose(node, place) ? ['wide = false'] : []), ...(isFill(node.height) && !isHighSeen(node) ? ['high = false'] : [])]
   /** How large something is, how it looks, and what it is for. */
   const wearsOf = (node: Node, place: Place): { readonly room: Links; readonly shown: Links; readonly said: Links } => {
-    const { look, over: above, mark } = node, isTapped = isPressed(node), isCovered = above.length > 0 || kidsOf(node).some(({ apart }) => Object.values(apart).some(n => n < 0))
+    const { look, over: above, mark } = node, isTapped = isPressed(node), isTouched = isTapped || isChoice(node), isCovered = above.length > 0 || kidsOf(node).some(({ apart }) => Object.values(apart).some(n => n < 0))
     // A picture stays inside its own box by itself.
     const seen = (node.is === 'picture' || node.is === 'drawing') && !look.corners.some(Boolean) ? { ...look, cuts: false } : look
     return {
       room: [...sizesOf(node, place), ...(tells && mark !== undefined ? [`.${call('tells', [toldAt(mark), ...unseenIn(node, place)])}`] : [])],
-      shown: linksOf(seen, areaOf(node), { ink, picture }, { taps: isTapped, covered: isCovered }, missAt(node)),
-      said: [...(isTapped ? [node.means.does === undefined ? '.clickable(role = Role.Button) {}' : `.clickable(role = Role.Button, onClick = ${tapOf(node.means.does)})`] : []), ...saidBy(node), ...(isStack(node) && node.scrolls ? ['.horizontalScroll(rememberScrollState())'] : [])],
+      shown: linksOf(seen, areaOf(node), { ink, picture }, { taps: isTouched, covered: isCovered }, missAt(node)),
+      said: [...(isTapped ? [node.means.does === undefined ? `.clickable(${node.means.disabled ? 'enabled = false, ' : ''}role = Role.Button) {}` : `.clickable(role = Role.Button, onClick = ${tapOf(node.means.does)})`] : []), ...saidBy(node), ...(isStack(node) && node.scrolls ? ['.horizontalScroll(rememberScrollState())'] : [])],
     }
+  }
+  /** Something without what the box around it wears. */
+  const bareOf = (node: Exclude<Node, Slot>) => ({ ...node, look: BARE, over: [], under: [], means: {}, apart: NOWHERE, pushes: {} }) as Exclude<Node, Slot>
+  /** A list shows what is chosen of it, and all of that opens it. */
+  const choosing = (list: Choice, place: Place): Draw => {
+    const { look, over: above, under: below, pad, means, keeps, kind, called, value: text, on: isOn, offers = [] } = list, { room, shown, said } = wearsOf(list, place), { before, now, change } = keptBy(keeps, kind, { called: means.label ?? called, text, on: isOn })
+    const held = [...below.flatMap(one => freeOf(one, look.edges)), ...drawOf(bareOf(chosenIn(list, now)))(paddingOf(pad), 'Modifier'), ...above.flatMap(one => freeOf(one, look.edges))]
+    return (links, on) => [...before, ...made('Choice', [now, `listOf(${offers.map(({ text, made: its }) => says(text, its)).join(', ')})`, change, worn([...links, ...room, ...shown, ...said], on), means.label !== undefined && `name = ${says(means.label, means.made)}`, means.disabled && 'enabled = false'], held)]
   }
   /** Something with all that it wears. */
   function dressed(node: Exclude<Node, Slot>, place: Place): Draw {
+    if (isChoice(node)) return choosing(node, place)
     const { look, over: above, under: below, pad, height, width } = node, { room, shown, said } = wearsOf(node, place), own = [...room, ...shown, ...said]
     // Something with nothing in it is as large as what it keeps free, unless it has a size.
     const inside = isEmpty(node) && height.is === 'fixed' && width.is !== 'hug' ? [] : paddingOf(pad)
@@ -216,7 +225,7 @@ function writing({ names: { ink, face, drawing, picture, tells }, choices, wide:
       return (links, on) => draw([...links, ...wears], on)
     }
     // What stands on it, or behind what it holds, changes nothing of how large it is.
-    const bare = { ...node, look: BARE, over: [], under: [], means: {}, apart: NOWHERE, pushes: {} } as Exclude<Node, Slot>, free = (all: readonly Free[]) => all.flatMap(one => freeOf(one, look.edges))
+    const bare = bareOf(node), free = (all: readonly Free[]) => all.flatMap(one => freeOf(one, look.edges))
     const inner = isEmpty(node) ? [] : isWritten(bare) ? field(bare, inside)([], 'Modifier') : drawOf(bare)(inside, 'Modifier'), held = [...free(below), ...inner, ...free(above)]
     return (links, on) => made('Box', [worn([...links, ...own, ...(inner.length ? [] : inside)], on, ''), inner.length > 0 && 'propagateMinConstraints = true'], held)
   }

@@ -471,6 +471,36 @@ describe('core/mutation-outbox', () => {
     expect(outbox.isTargetReconciling('approval', 'ask-only')).toBe(false)
     expect(outbox.isTargetReconciling('approval', 'gate-only')).toBe(true)
 
+    // Pre-write read (readStartedAt earlier than entry.updatedAt) MUST NOT unlock reconciling entries
+    const gateEntry = outbox.entryForTarget('approval', 'gate-only')!
+    expect(
+      outbox.reconcileDomain('approval', 'not_applied', {
+        actionKinds: ['gate_resolve'],
+        readStartedAt: gateEntry.updatedAt - 1,
+      }),
+    ).toBe(0)
+    expect(outbox.isTargetReconciling('approval', 'gate-only')).toBe(true)
+
+    // Filtered/paginated read (targetIds excluding off-page target) MUST NOT unlock off-page target
+    expect(
+      outbox.reconcileDomain('approval', 'not_applied', {
+        actionKinds: ['gate_resolve'],
+        readStartedAt: gateEntry.updatedAt,
+        targetIds: ['other-gate'],
+      }),
+    ).toBe(0)
+    expect(outbox.isTargetReconciling('approval', 'gate-only')).toBe(true)
+
+    // Post-write read observing the target DOES reconcile cleanly
+    expect(
+      outbox.reconcileDomain('approval', 'not_applied', {
+        actionKinds: ['gate_resolve'],
+        readStartedAt: gateEntry.updatedAt,
+        targetIds: ['gate-only'],
+      }),
+    ).toBe(1)
+    expect(outbox.isTargetReconciling('approval', 'gate-only')).toBe(false)
+
     selectWorkspace('ws-2')
     expect(outbox.entries.value).toHaveLength(0)
   })

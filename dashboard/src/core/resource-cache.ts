@@ -441,6 +441,14 @@ export class ResourceCache {
     return entry?.state.peek()
   }
 
+  /** Epoch-ms timestamp when the latest read for `key` started in the current
+   *  session epoch, or `null` if no current-epoch read has started yet. */
+  readStartedAt(key: string): number | null {
+    const entry = this.entries.get(key)
+    if (!entry || entry.epoch !== currentSessionEpoch() || entry.readStartedAt <= 0) return null
+    return entry.readStartedAt
+  }
+
   /** Publish a checked frame for an existing read. A frame cannot recreate
    * a cleared key, retire a pending invalidation, or cancel an HTTP read.
    * A later HTTP response and a frame use the same server-time ordering.
@@ -845,6 +853,7 @@ export class ResourceCache {
     entry.queued = null
     entry.replaceReadOut = null
     entry.updatedAt = 0
+    entry.readStartedAt = 0
     entry.epoch = null
     entry.callerScope = null
     entry.observedAt = null

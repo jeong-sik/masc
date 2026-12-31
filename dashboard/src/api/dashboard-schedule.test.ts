@@ -1,9 +1,15 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, registerWorkspaceTargets, resetAuthStateForTests } from '../core/auth'
+import { mutationOutbox } from '../core/mutation-outbox'
 import { makeSignedInSession } from '../test-support/auth-session'
 import { pruneSchedules } from './dashboard-schedule'
 
+beforeEach(() => {
+  mutationOutbox.clearAll()
+})
+
 afterEach(() => {
+  mutationOutbox.clearAll()
   vi.unstubAllGlobals()
   resetAuthStateForTests()
 })
@@ -50,9 +56,16 @@ describe('pruneSchedules', () => {
       { ok: true, pruned_count: 1 }, { ...result, scope: 'all_terminal' }, { ...result, schedule_id: 'other' },
       { ...result, schedule_instance_id: 'v2' }, { ...result, pruned_count: 2 }, { ...result, pruned_count: 0 },
       { ...result, error: 'conflict' }, { ...result, pruned_wake_count: -1 },
-    ]) await expect(pruneSchedules(selected)).rejects.toThrow()
+    ]) {
+      mutationOutbox.clearAll()
+      await expect(pruneSchedules(selected)).rejects.toThrow()
+      expect(mutationOutbox.isTargetReconciling('schedule', selected.scheduleId)).toBe(true)
+    }
+    mutationOutbox.clearAll()
     body = result
     await expect(pruneSchedules({ kind: 'all_terminal' })).rejects.toThrow()
+    expect(mutationOutbox.isTargetReconciling('schedule', 'all_terminal')).toBe(true)
+    mutationOutbox.clearAll()
     body = { ...result, pruned_count: 0, pruned_wake_count: 0 }
     await expect(pruneSchedules(selected)).resolves.toEqual({ pruned_count: 0, pruned_wake_count: 0 })
   })

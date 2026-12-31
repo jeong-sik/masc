@@ -22,6 +22,7 @@ import { INBOX_READ_TTL_MS } from '../../config/constants'
 import { mutationOutbox } from '../../core/mutation-outbox'
 import { noticeNamesFor } from '../../core/observer-notice'
 import { answerRoot, createStoreRead, useStoreRead } from '../../core/relay-store-read'
+import { resourceCache } from '../../core/resource-cache'
 
 const awaitingGoalsFragment = graphql`
   fragment InboxGoalsAwaiting_query on Query {
@@ -147,7 +148,13 @@ effect(() => {
   const follow = ({ data, isMissingData }: Snapshot): void => {
     const read = isMissingData ? partialAnswer : awaitingGoalsIn(data as InboxGoalsAwaiting_query$data)
     if (read.problem === null) {
-      mutationOutbox.reconcileDomain('goal', 'not_applied', { actionKinds: ['goal_confirm'] })
+      const readStartedAt = resourceCache.readStartedAt(inboxGoalsRead.key)
+      if (readStartedAt !== null) {
+        mutationOutbox.reconcileDomain('goal', 'not_applied', {
+          actionKinds: ['goal_confirm'],
+          readStartedAt,
+        })
+      }
     }
     followed.value = read.problem === null ? read : { goals: followed.peek().goals, problem: read.problem }
   }

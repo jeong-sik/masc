@@ -752,6 +752,8 @@ async function executeRequest<T>(opts: Transfer<T>): Promise<Result<T, ApiError>
             } else {
               etagCacheByFetch.get(fetchImpl)?.delete(etagKey)
             }
+          } else if (response.status === 401 || response.status === 403) {
+            etagCacheByFetch.get(fetchImpl)?.delete(etagKey)
           }
 
           return ok({

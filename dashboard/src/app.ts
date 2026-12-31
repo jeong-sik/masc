@@ -39,7 +39,9 @@ import {
   sessionEpoch,
   type AuthSession,
 } from './core/auth'
+import { mutationOutbox } from './core/mutation-outbox'
 import { startObserverStream, stopObserverStream } from './core/observer'
+import { resourceCache } from './core/resource-cache'
 import { isServerAway, serverBoot } from './core/server-boot'
 import { askServerBoot, startServerBootWatch } from './core/server-boot-watch'
 import { startDashboardServiceWorker } from './core/sw-registration'
@@ -785,6 +787,34 @@ export function App(): ReactElement {
     const stopShellObservers = installShellObservers()
     const stopShellNotifications = installShellNotifications()
     const stopServerBootWatch = startServerBootWatch()
+    const stopOutboxReconnect = mutationOutbox.installReconnectObserver((reconcilingEntries) => {
+      // Read-only reconciliation on reconnect: NEVER auto-resend mutations.
+      // Invalidate affected read topics so active screens fetch authoritative state.
+      const topics = new Set<string>()
+      for (const entry of reconcilingEntries) {
+        switch (entry.domain) {
+          case 'approval':
+            topics.add('tool_approval')
+            topics.add('ask')
+            topics.add('gate')
+            break
+          case 'task':
+            topics.add('tasks')
+            topics.add('verification')
+            break
+          case 'goal':
+            topics.add('goals')
+            break
+          case 'schedule':
+            topics.add('schedules')
+            break
+          case 'board_pin':
+            topics.add('board')
+            break
+        }
+      }
+      if (topics.size > 0) resourceCache.invalidateTopics(topics)
+    })
     const stopServiceWorker = startDashboardServiceWorker()
     const unsubEpochObserver = sessionEpoch.subscribe((epoch) => {
       if (disposed || !bootstrapped || epoch === lastObserverEpoch) return
@@ -818,6 +848,7 @@ export function App(): ReactElement {
       stopShellObservers()
       stopShellNotifications()
       stopServerBootWatch()
+      stopOutboxReconnect()
       stopServiceWorker()
       stopObserverStream()
       releaseAllViewStreams()

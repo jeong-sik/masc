@@ -521,15 +521,19 @@ export function GoalsTab(props: GoalsTabProps) {
   // of 다시 읽기 waits on it.
   const loadData = useCallback((reason: FetchReason): Promise<unknown> => {
     if (!isEpochCurrent(epoch)) return Promise.resolve()
+    const readStartedAt = Date.now()
     return startGoalsTabReads(reason).then((result) => {
       if (isEpochCurrent(epoch)) {
         const current = resourceCache.peek(goalListKey)
         if (current?.kind === 'value' && !current.stale && !current.refreshError) {
-          mutationOutbox.reconcileDomain('goal', 'not_applied')
+          mutationOutbox.reconcileDomain('goal', 'not_applied', { readStartedAt })
         }
         const currentVerif = resourceCache.peek(verificationListKey)
         if (currentVerif?.kind === 'value' && !currentVerif.stale && !currentVerif.refreshError) {
-          mutationOutbox.reconcileDomain('task', 'not_applied', { actionKinds: ['verification_verdict'] })
+          mutationOutbox.reconcileDomain('task', 'not_applied', {
+            actionKinds: ['verification_verdict'],
+            readStartedAt,
+          })
         }
       }
       return result

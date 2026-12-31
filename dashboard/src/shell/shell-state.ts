@@ -1388,6 +1388,7 @@ function fetchSingleHitlSource(
   isCurrent: () => boolean,
 ): Promise<void> {
   if (key === 'approvals') {
+    const readStartedAt = Date.now()
     return readKeeperToolApprovals(reqOpts).then((approvalsRes) => {
       if (!isCurrent()) return
       batch(() => {
@@ -1401,7 +1402,10 @@ function fetchSingleHitlSource(
             resourceCache.acceptFrame(INBOX_TOOL_APPROVALS_KEY, startEpoch, inboxToolWaits(approvalsRes.value))
             finishToolReads(startEpoch)
           }
-          mutationOutbox.reconcileDomain('approval', 'not_applied', { actionKinds: ['tool_approval'] })
+          mutationOutbox.reconcileDomain('approval', 'not_applied', {
+            actionKinds: ['tool_approval'],
+            readStartedAt,
+          })
           setHitlSourceState('approvals', { kind: 'ok' })
         } else {
           if (checkingToolDecisions(startEpoch)) {
@@ -1413,6 +1417,7 @@ function fetchSingleHitlSource(
     })
   }
   if (key === 'asks') {
+    const readStartedAt = Date.now()
     return readOpenKeeperAsks(reqOpts).then((asksRes) => {
       if (!isCurrent()) return
       batch(() => {
@@ -1424,7 +1429,10 @@ function fetchSingleHitlSource(
             prompt: promptSummary ?? 'Keeper awaiting operator answer',
             workspaceId,
           }))
-          mutationOutbox.reconcileDomain('approval', 'not_applied', { actionKinds: ['ask_answer'] })
+          mutationOutbox.reconcileDomain('approval', 'not_applied', {
+            actionKinds: ['ask_answer'],
+            readStartedAt,
+          })
           setHitlSourceState('asks', { kind: 'ok' })
         } else {
           recordHitlReadFailure('asks', 'Keeper asks queue', asksRes.error, startEpoch, reqOpts.fetchImpl)
@@ -1438,7 +1446,6 @@ function fetchSingleHitlSource(
       if (read.kind === 'value' && !read.stale) {
         acceptHitlAnswer('addon_asks')
         clearHitlIncident('addon_asks')
-        mutationOutbox.reconcileDomain('approval', 'not_applied', { actionKinds: ['addon_ask_answer'] })
         setHitlSourceState('addon_asks', { kind: 'ok' })
       } else if (read.kind === 'failed') {
         recordHitlReadFailure('addon_asks', 'Add-on asks queue', read.error, startEpoch, reqOpts.fetchImpl)
@@ -1446,6 +1453,7 @@ function fetchSingleHitlSource(
     })
   }
   if (key === 'gate') {
+    const readStartedAt = Date.now()
     return readDashboardGateQueue(reqOpts).then((gateRes) => {
       if (!isCurrent()) return
       batch(() => {
@@ -1466,6 +1474,7 @@ function fetchSingleHitlSource(
           clearHitlIncident('gate')
           mutationOutbox.reconcileDomain('approval', 'not_applied', {
             actionKinds: ['gate_resolve', 'gate_retry', 'gate_rule_delete', 'gate_mode', 'gate_external_mode'],
+            readStartedAt,
           })
           setHitlSourceState('gate', { kind: 'ok' })
           pendingGateApprovals.value = decoded.rows.map((row) => ({

@@ -35,9 +35,9 @@ export async function pruneSchedules(scope: SchedulePruneScope): Promise<Dashboa
           || !isCount(receipt.pruned_count) || !isCount(receipt.pruned_wake_count)
         ) {
           return {
-            kind: 'rejected',
+            kind: 'reconciling',
             error: {
-              kind: 'validation',
+              kind: 'decode',
               status: 200,
               code: 'invalid_prune_receipt',
               message: '이력 정리 결과를 확인할 수 없습니다.',
@@ -51,9 +51,9 @@ export async function pruneSchedules(scope: SchedulePruneScope): Promise<Dashboa
             || receipt.pruned_count > 1 || (receipt.pruned_count === 0 && receipt.pruned_wake_count !== 0)
           ) {
             return {
-              kind: 'rejected',
+              kind: 'reconciling',
               error: {
-                kind: 'validation',
+                kind: 'decode',
                 status: 200,
                 code: 'mismatched_prune_receipt',
                 message: '선택한 예약과 삭제 결과가 일치하지 않습니다. 이력을 다시 확인하세요.',
@@ -63,9 +63,9 @@ export async function pruneSchedules(scope: SchedulePruneScope): Promise<Dashboa
           }
         } else if (receipt.schedule_id !== undefined || receipt.schedule_instance_id !== undefined) {
           return {
-            kind: 'rejected',
+            kind: 'reconciling',
             error: {
-              kind: 'validation',
+              kind: 'decode',
               status: 200,
               code: 'invalid_prune_receipt',
               message: '전체 이력 정리 결과를 확인할 수 없습니다.',

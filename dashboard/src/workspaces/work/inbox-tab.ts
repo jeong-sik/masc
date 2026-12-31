@@ -941,6 +941,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     return Promise.all(sources.map(async (source) => {
       const rejected = rejectedSourceEpoch.current
       if (reason === 'sse' && rejected.get(source) === epoch) return
+      const readStartedAt = Date.now()
       const result = await refreshInboxSource(source, reason)
       if (!isEpochCurrent(epoch)) return
       if (result.kind === 'failed' && result.error.status === 401) rejected.set(source, epoch)
@@ -949,18 +950,27 @@ export function InboxTab(props: WorkspaceViewProps) {
         if (source === 'channel_gate') {
           mutationOutbox.reconcileDomain('approval', 'not_applied', {
             actionKinds: ['gate_resolve', 'gate_retry', 'gate_rule_delete', 'gate_mode', 'gate_external_mode'],
+            readStartedAt,
           })
         } else if (source === 'tool_approval') {
-          mutationOutbox.reconcileDomain('approval', 'not_applied', { actionKinds: ['tool_approval'] })
+          mutationOutbox.reconcileDomain('approval', 'not_applied', {
+            actionKinds: ['tool_approval'],
+            readStartedAt,
+          })
         } else if (source === 'keeper_ask') {
-          mutationOutbox.reconcileDomain('approval', 'not_applied', { actionKinds: ['ask_answer'] })
-        } else if (source === 'addon_ask') {
-          mutationOutbox.reconcileDomain('approval', 'not_applied', { actionKinds: ['addon_ask_answer'] })
+          mutationOutbox.reconcileDomain('approval', 'not_applied', {
+            actionKinds: ['ask_answer'],
+            readStartedAt,
+          })
         } else if (source === 'goal_confirmation') {
-          mutationOutbox.reconcileDomain('goal', 'not_applied', { actionKinds: ['goal_confirm'] })
+          mutationOutbox.reconcileDomain('goal', 'not_applied', {
+            actionKinds: ['goal_confirm'],
+            readStartedAt,
+          })
         } else if (source === 'schedule_failure') {
           mutationOutbox.reconcileDomain('schedule', 'not_applied', {
             actionKinds: ['schedule_create', 'schedule_edit', 'schedule_cancel', 'schedule_prune'],
+            readStartedAt,
           })
         }
       }

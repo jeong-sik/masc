@@ -808,20 +808,37 @@ export class MutationOutbox {
   }
 
   /** Resolves matching `reconciling` entries for a domain after an authoritative list refresh.
-   *  Pass `actionKinds` to avoid clearing unrelated sources that share a domain. */
+   *  - Pass `actionKinds` to avoid clearing unrelated sources that share a domain.
+   *  - Pass `readStartedAt` (epoch ms captured before the read started) so a
+   *    read that began before a write became reconciling cannot clear it with
+   *    pre-write data.
+   *  - Pass `targetIds` when a read returned only a filtered or paginated slice. */
   reconcileDomain(
     domain: OutboxMutationDomain,
     resolution: OutboxReconcileResolution,
-    options?: { readonly actionKinds?: readonly string[] },
+    options?: {
+      readonly actionKinds?: readonly string[]
+      readonly readStartedAt?: number
+      readonly targetIds?: ReadonlySet<string> | readonly string[]
+    },
   ): number {
     this.syncScope()
     const ts = this.now()
     const allowedKinds = options?.actionKinds ? new Set(options.actionKinds) : null
+    const readStartedAt = options?.readStartedAt
+    const allowedTargets =
+      options?.targetIds === undefined
+        ? null
+        : options.targetIds instanceof Set
+          ? options.targetIds
+          : new Set(options.targetIds)
     let count = 0
     batch(() => {
       for (const [key, entry] of [...this.entriesByFingerprint]) {
         if (entry.domain !== domain || entry.state.kind !== 'reconciling') continue
         if (allowedKinds !== null && !allowedKinds.has(entry.actionKind)) continue
+        if (readStartedAt !== undefined && entry.updatedAt > readStartedAt) continue
+        if (allowedTargets !== null && !allowedTargets.has(entry.targetId)) continue
         count += 1
         if (resolution === 'confirmed') {
           this.entriesByFingerprint.set(key, {

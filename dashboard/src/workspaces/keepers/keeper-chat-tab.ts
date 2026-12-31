@@ -19,6 +19,7 @@ import { html } from '../../lib/html'
 import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
 import { pictureChoice } from '../../lib/user-prefs'
 import { useDisplayedPicture } from '../../lib/workspace-picture'
+import { currentRoute, navigate, routeAddress, type ResolvedRoute } from '../../routes/router'
 import { isMobileViewport } from '../../shell/shell-state'
 import { callNames } from '../runtime/model-names'
 import type { AssistantStreamHost } from './chat-assistant-stream'
@@ -319,6 +320,21 @@ function KeeperChatView(props: KeeperChatTabProps) {
 
   // Global shortcuts: ⌘. / Ctrl+. (Debug Companion) and Alt+T (Thinking block visibility)
   const { toggleCompanion } = panel
+  const isCompanionOpenRef = useRef(panel.isCompanionOpen)
+  isCompanionOpenRef.current = panel.isCompanionOpen
+  useEffect(() => {
+    const consumeDebugPanelQuery = (route: ResolvedRoute) => {
+      if (route.workspace !== 'keepers' || route.query.panel !== 'debug') return
+      if (route.entityId !== undefined && route.entityId !== keeperName) return
+      if (!isCompanionOpenRef.current) toggleCompanion()
+      const nextQuery = { ...route.query }
+      delete nextQuery.panel
+      navigate(routeAddress({ path: route.path, query: nextQuery }), { replace: true })
+    }
+    consumeDebugPanelQuery(currentRoute.peek())
+    return currentRoute.subscribe(consumeDebugPanelQuery)
+  }, [keeperName, toggleCompanion])
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return
@@ -548,6 +564,9 @@ function KeeperChatView(props: KeeperChatTabProps) {
           inputRef=${composerRef}
           approvalsRef=${approvalsRef}
           onSubmit=${send.submit}
+          onToggleDebug=${panel.toggleCompanion}
+          onOpenBtw=${btw.open}
+          onMutated=${onMutated}
         >
           ${isSideOpen && html`<${KeeperChatBtwBox} btw=${btw} draft=${draft} />`}
         <//>

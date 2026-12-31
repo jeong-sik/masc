@@ -1,0 +1,404 @@
+// @vitest-environment jsdom
+
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { keeperRosterSources } from '../../core/observer'
+import { resourceCache } from '../../core/resource-cache'
+import { html } from '../../lib/html'
+import { ok } from '../../lib/result'
+import { keeperPath } from '../../routes/paths'
+import { currentRoute, navigate, resetRouterForTests, routeAddress } from '../../routes/router'
+import { pendingApprovals, resetShellStateForTests, shellToasts } from '../../shell/shell-state'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import { keeperRosterRows } from '../../test-support/keeper-rows'
+import { describeLiveTurn, type LiveTurn } from './chat-live-turn'
+import { KEEPER_CHAT_INPUT_LABEL, KeeperChatComposer } from './keeper-chat-composer'
+import {
+  detectComposerTrigger,
+  parseSteerSlashCommand,
+  replaceComposerToken,
+} from './keeper-chat-composer-menu'
+import { keeperChatDraft, type KeeperChatDraft } from './keeper-chat-draft'
+import { KeeperChatTab } from './keeper-chat-tab'
+import type { KeeperListing } from './keeper-roster-read'
+
+const ADMIN = makeSignedInSession({ role: 'admin', accountId: 'admin-1' })
+const WORKER = makeSignedInSession({ role: 'worker', accountId: 'worker-1' })
+const TURN_UUID = '11111111-2222-4333-8444-555555555555'
+
+const [runningKeeper, pausedKeeper, activeTurnKeeperBase] = keeperRosterRows([
+  { name: 'scout', phase: 'running', paused: false, keepalive_running: true, ownership: { kind: 'operator' } },
+  { name: 'dreamer', phase: 'paused', paused: true, keepalive_running: false, ownership: { kind: 'operator' } },
+  { name: 'runner', phase: 'running', paused: false, keepalive_running: true, ownership: { kind: 'operator' } },
+])
+const activeTurnKeeper = {
+  ...activeTurnKeeperBase!,
+  active_turn: {
+    lane: 'chat_operation' as const,
+    interrupt_token: TURN_UUID,
+    started_at_unix: 1700000000,
+  },
+}
+
+const IDLE_TURN: LiveTurn = describeLiveTurn({
+  read: undefined,
+  row: undefined,
+  confirmed: null,
+  activeTurn: null,
+  previews: [],
+  invalidatedRows: undefined,
+  isConnected: false,
+})
+
+function renderComposer(opts: {
+  readonly keeper?: typeof runningKeeper
+  readonly draft?: KeeperChatDraft
+  readonly onSubmit?: (intent: 'queue' | 'steer') => Promise<void>
+  readonly onOpenBtw?: () => void
+  readonly onToggleDebug?: () => void
+  readonly onMutated?: () => void
+} = {}) {
+  const keeper = opts.keeper ?? runningKeeper!
+  const draft = opts.draft ?? keeperChatDraft(null)
+  const onSubmit = opts.onSubmit ?? vi.fn(async () => {})
+  const onOpenBtw = opts.onOpenBtw ?? vi.fn()
+  const onToggleDebug = opts.onToggleDebug ?? vi.fn()
+  const onMutated = opts.onMutated ?? vi.fn()
+  const inputRef = { current: null as HTMLTextAreaElement | null }
+  const approvalsRef = { current: null }
+  const view = render(html`
+    <${KeeperChatComposer}
+      latest=${null}
+      keeper=${keeper}
+      draft=${draft}
+      draftScope=${null}
+      turn=${IDLE_TURN}
+      isQueueing=${false}
+      inputRef=${inputRef}
+      approvalsRef=${approvalsRef}
+      onSubmit=${onSubmit}
+      onOpenBtw=${onOpenBtw}
+      onToggleDebug=${onToggleDebug}
+      onMutated=${onMutated}
+    />
+  `)
+  const textarea = screen.getByLabelText(KEEPER_CHAT_INPUT_LABEL) as HTMLTextAreaElement
+  return { view, textarea, draft, onSubmit, onOpenBtw, onToggleDebug, onMutated }
+}
+
+describe('KeeperChatComposer `/` slash & `@` mention menu', () => {
+  beforeEach(() => {
+    bumpSessionEpoch()
+    resourceCache.clearAll()
+    resetShellStateForTests()
+    resetAuthStateForTests()
+    resetRouterForTests(keeperPath('scout', 'chat'))
+    authSession.value = ADMIN
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(pointer: fine)' }))
+  })
+
+  afterEach(() => {
+    cleanup()
+    resourceCache.clearAll()
+    resetShellStateForTests()
+    resetAuthStateForTests()
+    resetRouterForTests()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  it('enforces trigger boundaries: / only at index 0, @ at start or whitespace, never during IME', () => {
+    expect(detectComposerTrigger('/', 1, false)).toEqual({ trigger: '/', query: '', start: 0, end: 1 })
+    expect(detectComposerTrigger('/bt', 3, false)).toEqual({ trigger: '/', query: 'bt', start: 0, end: 3 })
+    expect(detectComposerTrigger('src/foo/bar', 11, false)).toBeNull()
+    expect(detectComposerTrigger('check /btw', 10, false)).toBeNull()
+    expect(detectComposerTrigger(' /btw', 5, false)).toBeNull()
+
+    expect(detectComposerTrigger('@sc', 3, false)).toEqual({ trigger: '@', query: 'sc', start: 0, end: 3 })
+    expect(detectComposerTrigger('check @src/app', 14, false)).toEqual({ trigger: '@', query: 'src/app', start: 6, end: 14 })
+    expect(detectComposerTrigger('user@example.com', 16, false)).toBeNull()
+
+    // IME composing suppresses all triggers
+    expect(detectComposerTrigger('/승', 2, true)).toBeNull()
+    expect(detectComposerTrigger('@산', 2, true)).toBeNull()
+
+    expect(parseSteerSlashCommand('/steer 지금 멈춰')).toEqual({ body: '지금 멈춰' })
+    expect(parseSteerSlashCommand('/steer')).toEqual({ body: '' })
+    expect(parseSteerSlashCommand('hello')).toBeNull()
+
+    expect(replaceComposerToken('see @sc now', { trigger: '@', query: 'sc', start: 4, end: 7 }, '@scout'))
+      .toEqual({ nextText: 'see @scout now', nextCursor: 11 })
+  })
+
+  it('shows only real slash commands (no /compact), gates lifecycle commands by RBAC & state, and handles /btw, /steer, /clear, /files, /memory, /debug', async () => {
+    pendingApprovals.value = [{
+      approvalId: 'ap-1',
+      keeper: 'scout',
+      toolCallId: 'tc-1',
+      tool: 'git_push',
+      args: '{}',
+      question: 'Allow?',
+      because: 'guard',
+      askedAt: 1700000000,
+      timeoutSec: 600,
+      workspaceId: 'default',
+      pushedToOperator: null,
+      viewerCanAnswer: true,
+      revision: 'rev-1',
+    }]
+
+    const { textarea, draft, onSubmit, onOpenBtw, onToggleDebug } = renderComposer()
+    fireEvent.input(textarea, { target: { value: '/' } })
+
+    const menu = screen.getByTestId('keeper-composer-menu')
+    expect(menu.textContent).toContain('/btw')
+    expect(menu.textContent).toContain('/steer')
+    expect(menu.textContent).toContain('/승인')
+    expect(menu.textContent).toContain('1건')
+    expect(menu.textContent).toContain('/거절')
+    expect(menu.textContent).toContain('/pause')
+    expect(menu.textContent).toContain('/files')
+    expect(menu.textContent).toContain('/memory')
+    expect(menu.textContent).toContain('/debug')
+    expect(menu.textContent).toContain('/clear')
+    expect(menu.textContent).toContain('서버 대화 기록 유지')
+    // Must NEVER expose fake /compact or ineligible /resume, /interrupt
+    expect(menu.textContent).not.toContain('/compact')
+    expect(menu.textContent).not.toContain('/resume')
+    expect(menu.textContent).not.toContain('/interrupt')
+
+    // /btw opens side-query and clears trigger
+    fireEvent.click(screen.getByRole('option', { name: /\/btw/ }))
+    expect(onOpenBtw).toHaveBeenCalledTimes(1)
+    expect(draft.text.peek()).toBe('')
+
+    // /debug toggles Debug Companion
+    fireEvent.input(textarea, { target: { value: '/deb' } })
+    fireEvent.keyDown(textarea, { key: 'Enter' })
+    expect(onToggleDebug).toHaveBeenCalledTimes(1)
+
+    // /files navigates to keeper files tab
+    fireEvent.input(textarea, { target: { value: '/fil' } })
+    fireEvent.keyDown(textarea, { key: 'Tab' })
+    expect(routeAddress(currentRoute.peek())).toBe(keeperPath('scout', 'files'))
+
+    // /memory navigates to keeper memory tab
+    fireEvent.input(textarea, { target: { value: '/mem' } })
+    fireEvent.keyDown(textarea, { key: 'Enter' })
+    expect(routeAddress(currentRoute.peek())).toBe(keeperPath('scout', 'memory'))
+
+    // /steer inserts prefix, then Enter strips prefix and calls onSubmit('steer')
+    fireEvent.input(textarea, { target: { value: '/st' } })
+    fireEvent.keyDown(textarea, { key: 'Enter' })
+    expect(draft.text.peek()).toBe('/steer ')
+    fireEvent.input(textarea, { target: { value: '/steer 테스트 먼저 실행해' } })
+    fireEvent.keyDown(textarea, { key: 'Enter' })
+    expect(draft.text.peek()).toBe('테스트 먼저 실행해')
+    expect(onSubmit).toHaveBeenCalledWith('steer')
+
+    // /clear clears local draft + problem + revokes attachment preview without any network call
+    const revokeSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    draft.problem.value = 'old error'
+    draft.attachments.value = [{
+      localId: 'att-1',
+      file: null,
+      filename: 'shot.png',
+      mimeType: 'image/png',
+      kind: 'image',
+      bytes: 12,
+      width: null,
+      height: null,
+      previewUrl: 'blob:local-shot',
+      status: 'ready',
+      error: null,
+      ref: null,
+    }]
+    fireEvent.input(textarea, { target: { value: '/cl' } })
+    fireEvent.keyDown(textarea, { key: 'Enter' })
+    expect(draft.text.peek()).toBe('')
+    expect(draft.problem.peek()).toBeNull()
+    expect(draft.attachments.peek()).toEqual([])
+    expect(revokeSpy).toHaveBeenCalledWith('blob:local-shot')
+  })
+
+  it('executes real /resume and /interrupt commands and hides /pause for workers', async () => {
+    const requests: { readonly path: string; readonly body: unknown }[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), window.location.origin)
+      if (url.pathname === '/graphql') {
+        return Response.json({
+          data: {
+            dashboardShell: {
+              paths: {
+                effectiveBasePath: '/srv/masc',
+                effectiveMascRoot: '/srv/masc/.masc',
+              },
+            },
+          },
+        })
+      }
+      if (url.pathname === '/api/v1/keepers/dreamer/directive') {
+        const body = JSON.parse(String(init?.body ?? '{}'))
+        requests.push({ path: url.pathname, body })
+        return Response.json({
+          ok: true,
+          action: 'resume',
+          name: 'dreamer',
+          committed: true,
+          operation: 'resume_owner',
+          commit_status: 'committed',
+          projection: 'running',
+          receipt: {
+            operation: 'resume_owner',
+            keeper_name: 'dreamer',
+            operator_operation_id: body.operator_operation_id,
+            expected_trace_id: 'trace-1',
+            requested_at: 1700000000,
+          },
+        })
+      }
+      if (url.pathname === '/api/v1/keepers/turn/interrupt') {
+        const body = JSON.parse(String(init?.body ?? '{}'))
+        requests.push({ path: url.pathname, body })
+        return Response.json({
+          keeper_name: 'runner',
+          actor: 'admin-1',
+          interrupt_token: TURN_UUID,
+          chat_control_token: 'ctrl-1',
+          signalled: true,
+        })
+      }
+      return Response.json({})
+    }))
+
+    // Paused keeper offers /resume (not /pause)
+    const paused = renderComposer({ keeper: pausedKeeper })
+    fireEvent.input(paused.textarea, { target: { value: '/' } })
+    expect(screen.getByTestId('keeper-composer-menu').textContent).toContain('/resume')
+    expect(screen.getByTestId('keeper-composer-menu').textContent).not.toContain('/pause')
+    await act(async () => {
+      fireEvent.click(screen.getByRole('option', { name: /\/resume/ }))
+    })
+    await waitFor(() => expect(requests.some((r) => r.path === '/api/v1/keepers/dreamer/directive')).toBe(true))
+    expect(paused.onMutated).toHaveBeenCalled()
+    expect(shellToasts.value.some((t) => t.message.includes('dreamer 재개'))).toBe(true)
+    cleanup()
+
+    // Active turn keeper offers /interrupt
+    const active = renderComposer({ keeper: activeTurnKeeper })
+    fireEvent.input(active.textarea, { target: { value: '/int' } })
+    await act(async () => {
+      fireEvent.keyDown(active.textarea, { key: 'Enter' })
+    })
+    await waitFor(() => expect(requests.some((r) => r.path === '/api/v1/keepers/turn/interrupt')).toBe(true))
+    expect(requests.find((r) => r.path === '/api/v1/keepers/turn/interrupt')?.body).toEqual({
+      name: 'runner',
+      interrupt_token: TURN_UUID,
+    })
+    cleanup()
+
+    // Worker session must NOT see /pause on running operator keeper
+    authSession.value = WORKER
+    const workerView = renderComposer({ keeper: runningKeeper })
+    fireEvent.input(workerView.textarea, { target: { value: '/' } })
+    expect(screen.getByTestId('keeper-composer-menu').textContent).not.toContain('/pause')
+  })
+
+  it('loads @ Keepers and Changed Files lazily for authorized admin and blocks git fetches for workers', async () => {
+    const listing: KeeperListing = {
+      rows: [runningKeeper!, pausedKeeper!],
+      observerInstance: 'obs-1',
+      hasCandleProjection: false,
+      readOrder: 1,
+    }
+    await resourceCache.fetch<KeeperListing>(keeperRosterSources.listing, async () => ok(listing))
+
+    const gitUrls: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), window.location.origin)
+      gitUrls.push(`${url.pathname}${url.search}`)
+      if (url.pathname === '/api/v1/git/checkouts') {
+        return Response.json({
+          folders: [{ path: '', state: 'branch', branch: 'main' }],
+          complete: true,
+        })
+      }
+      if (url.pathname === '/api/v1/git/changes') {
+        return Response.json({
+          root: '',
+          uncommitted: {
+            files: [{ path: 'src/shell/command-palette.ts', change: 'modified' }],
+            total: 1,
+            withheld: 0,
+          },
+          committed: { kind: 'since_unknown' },
+        })
+      }
+      return Response.json({})
+    }))
+
+    // Worker cannot read operator keeper private files -> 0 git fetches on `@`
+    authSession.value = WORKER
+    const workerView = renderComposer({ keeper: runningKeeper })
+    fireEvent.input(workerView.textarea, { target: { value: '@' } })
+    await act(async () => { await Promise.resolve() })
+    expect(gitUrls).toEqual([])
+    expect(screen.getByTestId('keeper-composer-menu').textContent).toContain('@scout')
+    cleanup()
+
+    // Admin lazily fetches checkouts -> changes on first `@` open and inserts file mention
+    authSession.value = ADMIN
+    const adminView = renderComposer({ keeper: runningKeeper })
+    expect(gitUrls).toEqual([])
+    fireEvent.input(adminView.textarea, { target: { value: '확인 @' } })
+    await waitFor(() => {
+      expect(screen.getByTestId('keeper-composer-menu').textContent).toContain('@src/shell/command-palette.ts')
+    })
+    fireEvent.click(screen.getByRole('option', { name: /@src\/shell\/command-palette\.ts/ }))
+    expect(adminView.draft.text.peek()).toBe('확인 @src/shell/command-palette.ts ')
+  })
+
+  it('preserves Escape focus contract (close menu without blur, then blur when closed) and ignores IME composition', () => {
+    const { textarea } = renderComposer()
+    textarea.focus()
+    expect(document.activeElement).toBe(textarea)
+
+    // IME composition must not open menu or commit
+    fireEvent.compositionStart(textarea)
+    fireEvent.input(textarea, { target: { value: '/승' } })
+    expect(screen.queryByTestId('keeper-composer-menu')).toBeNull()
+    fireEvent.keyDown(textarea, { key: 'Enter', isComposing: true })
+    fireEvent.compositionEnd(textarea, { target: { value: '/승' } })
+    expect(screen.getByTestId('keeper-composer-menu')).not.toBeNull()
+
+    // ArrowDown tracks aria-activedescendant
+    const firstId = textarea.getAttribute('aria-activedescendant')
+    expect(firstId).toBeTruthy()
+    fireEvent.keyDown(textarea, { key: 'ArrowDown' })
+    expect(textarea.getAttribute('aria-activedescendant')).toBeTruthy()
+
+    // First Escape closes menu WITHOUT blurring textarea
+    fireEvent.keyDown(textarea, { key: 'Escape' })
+    expect(screen.queryByTestId('keeper-composer-menu')).toBeNull()
+    expect(document.activeElement).toBe(textarea)
+
+    // Second Escape (menu closed) blurs textarea
+    fireEvent.keyDown(textarea, { key: 'Escape' })
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('opens Debug Companion on ?panel=debug in KeeperChatTab and strips only panel while keeping chatPicture', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ messages: [], rows: [], has_more: false, next_cursor: null })))
+    navigate(`${keeperPath('scout', 'chat')}?panel=debug&chatPicture=ink`)
+
+    const { container } = render(
+      html`<${KeeperChatTab} keeper=${runningKeeper!} onInspect=${vi.fn()} onMutated=${vi.fn()} />`,
+    )
+
+    await waitFor(() => {
+      expect(container.querySelector('.kp-chat-shell')?.getAttribute('data-companion-open')).toBe('true')
+    })
+    expect(currentRoute.peek().query).toEqual({ chatPicture: 'ink' })
+  })
+})

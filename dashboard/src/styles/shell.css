@@ -1821,6 +1821,63 @@
   background: var(--bg-3);
 }
 
+.ap-cmdk-scopes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--line-quiet);
+  background: var(--bg-1);
+}
+
+.ap-cmdk-scope-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-quiet);
+  background: transparent;
+  color: var(--fg-2);
+  font-size: var(--fs-11);
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+
+.ap-cmdk-scope-chip:hover {
+  background: var(--bg-3);
+  border-color: var(--line-1);
+  color: var(--fg-1);
+}
+
+.ap-cmdk-scope-chip.is-active {
+  background: var(--selection-bg);
+  border-color: var(--selection-border);
+  color: var(--fg-1);
+  font-weight: 600;
+}
+
+.ap-cmdk-loading {
+  margin-left: auto;
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+}
+
+.ap-cmdk-section {
+  padding: var(--sp-2) var(--sp-3) var(--sp-1);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  font-weight: 600;
+  letter-spacing: var(--track-caps);
+  color: var(--fg-3);
+}
+
+.ap-cmdk-section:first-child {
+  padding-top: var(--sp-1);
+}
+
 .ap-cmdk-list {
   flex: 1 1 auto;
   overflow-y: auto;
@@ -1949,6 +2006,19 @@
   }
   .ap-cmdk-dialog { max-height: 100%; }
   .ap-cmdk-input-row { padding: var(--sp-1) var(--sp-3); }
+  .ap-cmdk-scopes {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding: var(--sp-1) var(--sp-3);
+    -webkit-overflow-scrolling: touch;
+  }
+  .ap-cmdk-scope-chip {
+    flex: none;
+    min-height: 36px;
+    padding-inline: var(--sp-3);
+    font-size: var(--fs-12);
+    touch-action: manipulation;
+  }
   .ap-cmdk-close {
     min-width: var(--mobile-touch-target-min);
     min-height: var(--mobile-touch-target-min);
@@ -2768,6 +2838,10 @@
     animation: none;
   }
 
+  .ap-cmdk-scope-chip {
+    transition: none;
+  }
+
   .ap-switcher-trigger:active:not(:disabled, [aria-disabled="true"]),
   .ap-top-btn:active:not(:disabled, [aria-disabled="true"]),
   .ap-mobile-tab:active:not(:disabled),
@@ -2781,6 +2855,10 @@
   .ap-more-sheet,
   .ap-toast {
     animation: none;
+  }
+
+  .ap-cmdk-scope-chip {
+    transition: none;
   }
 
   .ap-switcher-trigger:active:not(:disabled, [aria-disabled="true"]),
@@ -2850,7 +2928,8 @@
     border-color: Highlight;
   }
 
-  .ap-notif-toolbar .ap-notif-filter.is-active {
+  .ap-notif-toolbar .ap-notif-filter.is-active,
+  .ap-cmdk-scope-chip.is-active {
     border-color: Highlight;
     outline: 2px solid Highlight;
     outline-offset: -2px;

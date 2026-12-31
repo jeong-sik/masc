@@ -9,6 +9,26 @@
   min-width: 0;
 }
 
+.kp-composer-field {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.kp-composer-field .kp-textarea {
+  width: 100%;
+}
+
+.kp-composer-field .kp-composer-slash-menu {
+  top: auto;
+  bottom: calc(100% + var(--sp-1));
+  left: 0;
+  right: auto;
+  width: min(100%, 440px);
+  animation-name: popover-enter-above;
+}
+
 .kp-composer-footer {
   display: flex;
   flex-wrap: wrap;
@@ -293,6 +313,21 @@
 
 /* When the actions would squeeze the field below its writing width,
    let them wrap together below a full-width draft. */
+.ap-shell[data-mobile="true"] .kp-composer > .kp-composer-field {
+  flex: 1 1 12em;
+  min-width: 0;
+}
+
+.ap-shell[data-mobile="true"] .kp-composer .kp-composer-slash-menu {
+  width: 100%;
+  max-width: 100%;
+}
+
+.ap-shell[data-mobile="true"] .kp-composer .kp-composer-slash-menu .ap-slash-item {
+  min-height: var(--mobile-touch-target-min);
+  touch-action: manipulation;
+}
+
 .ap-shell[data-mobile="true"] .kp-composer .kp-textarea {
   flex: 1 1 12em;
   min-height: var(--mobile-touch-target-min);

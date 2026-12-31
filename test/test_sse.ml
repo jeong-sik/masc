@@ -264,6 +264,44 @@ let test_cap_spares_another_agent () =
         (Sse.exists "cap-quiet");
       check int "the cap still holds" Sse.max_clients (Sse.client_count ())))
 
+(* The agent that connects brings its count level with another agent's. The
+   other agent's stream is the older one, and it stays. *)
+let test_cap_tie_falls_on_the_newcomer () =
+  with_test_workspace (fun ~workspace:_ ~principal:busy ->
+    ignore (Sse.close_all_clients () : int);
+    let quiet = Masc_test_deps.gate_principal "sse-quiet-agent" in
+    let late = Masc_test_deps.gate_principal "sse-late-agent" in
+    let half = Sse.max_clients / 2 in
+    let quiet_name index = "tie-quiet-" ^ string_of_int index in
+    let busy_name index = "tie-busy-" ^ string_of_int index in
+    let late_name index = "tie-late-" ^ string_of_int index in
+    let quiet_sessions = List.init half quiet_name in
+    let busy_sessions = List.init (half - 1) busy_name in
+    let late_sessions = List.init (Sse.max_clients - (2 * half) + 1) late_name in
+    let newest = busy_name (half - 1) in
+    let connect ~principal session_id =
+      ignore (register_exn ~principal session_id ~last_event_id:0)
+    in
+    Fun.protect
+      ~finally:(fun () ->
+        List.iter Sse.unregister
+          ((newest :: quiet_sessions) @ busy_sessions @ late_sessions))
+      (fun () ->
+        List.iter (connect ~principal:quiet) quiet_sessions;
+        Unix.sleepf 0.01;
+        connect ~principal:busy (busy_name 0);
+        Unix.sleepf 0.01;
+        List.iter (connect ~principal:busy) (List.tl busy_sessions);
+        List.iter (connect ~principal:late) late_sessions;
+        check int "the registry is full" Sse.max_clients (Sse.client_count ());
+        connect ~principal:busy newest;
+        check bool "the other agent keeps every stream" true
+          (List.for_all Sse.exists quiet_sessions);
+        check bool "the newcomer's agent gave up its oldest" false
+          (Sse.exists (busy_name 0));
+        check bool "the newcomer is in" true (Sse.exists newest);
+        check int "the cap holds" Sse.max_clients (Sse.client_count ())))
+
 (* Each connection without an MCP session gets an id of its own, so the limit
    counts them by the agent that opens them. *)
 let test_observers_without_a_session_are_limited () =
@@ -309,6 +347,8 @@ let () =
       ("cap", [
         test_case "an agent past the cap gives up its own" `Quick
           test_cap_spares_another_agent;
+        test_case "a tie falls on the agent that connects" `Quick
+          test_cap_tie_falls_on_the_newcomer;
       ]);
       ("limit", [
         test_case "observers without a session count by agent" `Quick

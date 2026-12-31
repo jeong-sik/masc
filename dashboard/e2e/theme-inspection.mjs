@@ -1,6 +1,25 @@
 import assert from 'node:assert/strict'
 import { PICTURE_THEMES, THEME_PRESETS, isPictureTheme } from '../src/lib/appearance-names.ts'
 
+export function isMacWebKit(page) {
+  return process.platform === 'darwin' && page.context().browser().browserType().name() === 'webkit'
+}
+
+// WebKit on a Mac sends Tab only to fields. Option-Tab visits buttons too, as
+// it does in Safari unless a person changes the setting.
+export function tabKey(page, { back = false } = {}) {
+  return (isMacWebKit(page) ? 'Alt+' : '') + (back ? 'Shift+Tab' : 'Tab')
+}
+
+/** All of it is in the window, and nothing lies on it or cuts it off. This is asked before a click, since Playwright
+ *  scrolls to what it clicks and a person has to do that by hand. `foot` is how much of its lower edge may be covered. */
+export function fullyVisible(element, foot = 0) {
+  const { left, right, top, bottom } = element.getBoundingClientRect()
+  const [x, y] = [(left + right) / 2, (top + bottom) / 2]
+  return [[x, top + 1], [x, bottom - foot - 1], [left + 1, y], [right - 1, y]]
+    .every(([at, down]) => element.contains(document.elementFromPoint(at, down)))
+}
+
 // WebKit can report the new innerWidth while the shell still paints the
 // previous frame. Read control bounds only after both surfaces have resized.
 export async function resizeDashboard(page, viewport) {

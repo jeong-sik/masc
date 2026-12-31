@@ -6,7 +6,7 @@ import { aDraft, aRound, designStudio, sha256 } from '../src/test-support/design
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { keeperChats } from '../src/test-support/keeper-chats.ts'
 import { FACETS } from '../src/workspaces/design-board/design-answers.ts'
-import { resizeDashboard } from './theme-inspection.mjs'
+import { fullyVisible, isMacWebKit, resizeDashboard, tabKey } from './theme-inspection.mjs'
 
 // 200 characters are the most that `design_show` takes, of a question and of the reason for it.
 const LONGEST_QUESTION = '경기 안내를 동네 게시판에 붙이고 휴대폰으로도 보냅니다. 게시판은 지나가면서 멀리서 보고, '
@@ -74,15 +74,7 @@ export async function drawQuestionSheets(browser) {
   return { files, drafts, boxes }
 }
 
-/** All of it is in the window, and nothing lies on it or cuts it off. This is asked before a click, since Playwright
- *  scrolls to what it clicks and a person has to do that by hand. */
-function fullyVisible(element) {
-  const { left, right, top, bottom } = element.getBoundingClientRect()
-  const [x, y] = [(left + right) / 2, (top + bottom) / 2]
-  return [[x, top + 1], [x, bottom - 1], [left + 1, y], [right - 1, y]]
-    .every(([at, down]) => element.contains(document.elementFromPoint(at, down)))
-}
-const inSight = target => target.evaluate(fullyVisible)
+const inSight = (target, foot) => target.evaluate(fullyVisible, foot)
 
 /** The place of a pin is on the pages, also after something opened below them. The browser first makes them smaller, and
  *  scrolls in the same frame. The corner of a pin lets the pointer through, so this compares boxes. */
@@ -133,15 +125,13 @@ async function reachLastSentence(page, row, sentences) {
   const engine = page.context().browser().browserType().name()
   const before = await row.evaluate(node => node.scrollLeft)
   const hidden = !(await inSight(sentences.last()))
-  // macOS WebKit sends Tab to text fields. Option-Tab visits buttons too.
-  const next = engine === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab'
   if (engine === 'chromium') {
     await swipeToTheEnd(page, row)
   } else {
     await sentences.first().focus()
     const count = await sentences.count()
     for (let i = 1; i < count; i++) {
-      await page.keyboard.press(next)
+      await page.keyboard.press(tabKey(page))
       await sentences.nth(i).and(page.locator(':focus')).waitFor()
     }
   }
@@ -154,7 +144,7 @@ async function reachLastSentence(page, row, sentences) {
   }
   const after = await row.evaluate(node => node.scrollLeft)
   if (hidden) assert(after > before, 'The row must reveal the last sentence before it is tapped')
-  console.info('Design sentence row', engine, engine === 'chromium' ? 'swipe' : next, { before, after })
+  console.info('Design sentence row', engine, engine === 'chromium' ? 'swipe' : tabKey(page), { before, after })
 }
 
 export async function checkDesignQuestion({ page, origin, size, capture, sheets }) {
@@ -237,7 +227,12 @@ export async function checkDesignQuestion({ page, origin, size, capture, sheets 
     const bigger = named('더 크게')
     await bigger.waitFor()
     await settled(board.locator('.db-pin-editor'))
-    for (const target of [bigger, board.locator('.db-clip').first()]) assert(await inSight(target), 'The words about a place and the answers must be in the window together')
+    // The room changes its height here, and a Mac may then show the stage's scrollbar for a while. It takes no room of
+    // its own: its 15px lie on the last 5px of the clip, which ends 10px above the edge of the stage.
+    const underScrollbar = size !== 'phone' && isMacWebKit(page) ? 5 : 0
+    const together = 'The words about a place and the answers must be in the window together'
+    assert(await inSight(bigger), together)
+    assert(await inSight(board.locator('.db-clip').first(), underScrollbar), together)
     const pin = board.locator('.db-pin[data-in-hand]')
     assert(await onStage(pin), 'The place that was pressed must stay in view')
     await keep('place')

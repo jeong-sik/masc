@@ -3,7 +3,6 @@
  * cards and groups whose open state it keeps.
  */
 
-import { mayBeBrowserRun } from './browser-run'
 import {
   toolStatusMeta,
   type ChatBlockPrefs,
@@ -15,6 +14,7 @@ import { connectorPresentation, type ConnectorPresentation } from './connector-r
 import { connectorTemplate } from './connector-results'
 import { mayHaveToolImages } from './tool-result-presentation'
 import type { ToolResultState } from './tool-result-state'
+import { mayBeToolRun } from './tool-run'
 import type { ChatToolBlock } from './types'
 
 /** With every tool card open, only the latest results are read without a click. */
@@ -45,8 +45,8 @@ export function executionKey(executionId: string): string {
 export function readOnOpen(tool: ChatToolBlock): boolean {
   // An inline result can omit the original MCP index. Opening a real
   // execution explicitly should still load its authoritative page.
-  // A browser run that failed says in its original how far it came.
-  return !tool.inferredName && (toolStatusMeta(tool.status).tone !== 'bad' || mayBeBrowserRun(tool.name, tool.args))
+  // A run that failed says in its original how far it came.
+  return !tool.inferredName && (toolStatusMeta(tool.status).tone !== 'bad' || mayBeToolRun(tool.name, tool.args))
 }
 
 export function toolTemplate(tool: ChatToolBlock, reader: ToolReader): ReturnType<typeof connectorTemplate> {

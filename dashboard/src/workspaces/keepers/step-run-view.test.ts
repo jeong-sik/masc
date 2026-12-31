@@ -7,6 +7,7 @@ import { failedAnswer, signInAnswer, signInButton, signInCall } from './browser-
 import { KeeperChatTab } from './keeper-chat-tab'
 import { makeRosterKeeper, setUpKeeperScreens } from './keeper-screens.test-fixture'
 import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
+import { answerOf, noteCall, noteOutcome } from './mac-run.test-fixture'
 import type { KeeperToolCallEntry } from './types'
 
 const png = Uint8Array.from(
@@ -59,7 +60,7 @@ function serveConversation(
   return { reads, middle }
 }
 
-describe('a browser run on screen', () => {
+describe('a run on screen', () => {
   setUpKeeperScreens()
   beforeEach(() => { vi.stubGlobal('IntersectionObserver', undefined) })
   afterEach(() => {
@@ -87,11 +88,11 @@ describe('a browser run on screen', () => {
     fireEvent.click(before)
     const dialog = within(await view.findByRole('dialog'))
     expect(dialog.getByText('1 / 2')).toBeTruthy()
-    fireEvent.click(dialog.getByRole('button', { name: /누른 곳$/ }))
+    fireEvent.click(dialog.getByRole('button', { name: /누르기$/ }))
     expect(dialog.getByTestId('lightbox-hotspot-detail').textContent).toContain(signInButton.element)
     fireEvent.keyDown(window, { key: 'ArrowRight' })
     await waitFor(() => expect(within(view.getByRole('dialog')).getByText('2 / 2')).toBeTruthy())
-    expect(within(view.getByRole('dialog')).queryByRole('button', { name: /누른 곳$/ })).toBeNull()
+    expect(within(view.getByRole('dialog')).queryByRole('button', { name: /누르기$/ })).toBeNull()
   })
 
   it('inspects a run whose input was recorded cut, which only the end of its answer can tell', async () => {
@@ -118,7 +119,7 @@ describe('a browser run on screen', () => {
       true,
     )
     const view = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
-    const card = await within(view.container).findByTestId<HTMLDetailsElement>('chat-browser-run')
+    const card = await within(view.container).findByTestId<HTMLDetailsElement>('chat-step-run')
     expect(reads).toEqual([])
 
     card.open = true
@@ -130,6 +131,26 @@ describe('a browser run on screen', () => {
     expect(steps[2]!.contains(line)).toBe(true)
   })
 
+  it('does not show a run that stopped as one that went well, though its tool answered', async () => {
+    const { completed } = noteOutcome
+    const whole = answerOf([], { completed, pictures: [] })
+    const stopped = answerOf([], {
+      completed: completed.slice(0, 2), pictures: [],
+      failure: { index: 2, kind: 'fill', message: '[7] text area is disabled' },
+    })
+    const toneOf = async (answer: object) => {
+      serveConversation(
+        { kind: 'tool', name: 'mac_run', args: noteCall, status: 'ok', result: JSON.stringify(answer) }, '', false,
+      )
+      const view = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+      const card = await within(view.container).findByTestId('chat-step-run')
+      const tone = card.querySelector<HTMLElement>('summary > .kp-pill')?.dataset.tone
+      view.unmount()
+      return tone
+    }
+    expect([await toneOf(whole), await toneOf(stopped)]).toEqual(['ok', 'bad'])
+  })
+
   it('leaves the original open while the rest of it is asked for again', async () => {
     const { reads, middle } = serveConversation(
       { kind: 'tool', name: 'BrowserInteract', execution_id: 'exec-1', args: signInCall, status: 'ok' },
@@ -138,7 +159,7 @@ describe('a browser run on screen', () => {
       [Promise.resolve(new Response('unavailable', { status: 404 })), new Promise(() => {})],
     )
     const view = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
-    const card = await within(view.container).findByTestId<HTMLDetailsElement>('chat-browser-run')
+    const card = await within(view.container).findByTestId<HTMLDetailsElement>('chat-step-run')
     card.open = true
     fireEvent(card, new Event('toggle'))
     const again = await within(card).findByRole('button', { name: '다시 시도' })
@@ -159,7 +180,7 @@ describe('a browser run on screen', () => {
       true,
     )
     const view = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
-    const card = await within(view.container).findByTestId<HTMLDetailsElement>('chat-browser-run')
+    const card = await within(view.container).findByTestId<HTMLDetailsElement>('chat-step-run')
     card.open = true
     fireEvent(card, new Event('toggle'))
     const line = await within(card).findByText(message)

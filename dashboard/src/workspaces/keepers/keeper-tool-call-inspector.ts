@@ -12,8 +12,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { StructuredPayloadView } from '../../components/primitives/structured-payload'
 import { authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
-import { browserRun, mayBeBrowserRun } from './browser-run'
-import { BrowserRunView, useWholeAnswer } from './browser-run-view'
 import { canAccessKeeperPrivateContent, keeperOwnershipKey } from './keeper-access'
 import { prettyFormatPayload, toolResultMarkdownPreview } from './chat-blocks'
 import { StructuredPreview } from './connector-structured-preview'
@@ -24,6 +22,8 @@ import { connectorPresentation } from './connector-recorded'
 import { connectorTemplate } from './connector-results'
 import { recordedToolOutcomeTone } from '../../lib/recorded-tool-outcome'
 import { fetchKeeperToolResultApi } from './keeper-tool-result-read'
+import { StepRunView, useWholeAnswer } from './step-run-view'
+import { mayBeToolRun, toolRun } from './tool-run'
 import {
   TOOL_RESULT_MAX_PAGES_PER_BURST,
   TOOL_RESULT_PAGE_BYTES,
@@ -283,9 +283,9 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
       keeperName, executionId, epoch, canAccessAdmin(session))
     : undefined, [allowCards, entry.tool, entry.input, cardOutput, resultState, keeperName, executionId, epoch, session])
   const answer = completeOutput ? (hydratedLoaded ? resultState.rawContent : entry.output) : undefined
-  const run = useMemo(() => timelineRead ? null : browserRun(entry.tool, entry.input, answer),
+  const run = useMemo(() => timelineRead ? null : toolRun(entry.tool, entry.input, answer),
     [timelineRead, entry.tool, entry.input, answer])
-  const mayBeRun = useMemo(() => !timelineRead && mayBeBrowserRun(entry.tool, entry.input),
+  const mayBeRun = useMemo(() => !timelineRead && mayBeToolRun(entry.tool, entry.input),
     [timelineRead, entry.tool, entry.input])
   useWholeAnswer(resultState, mayBeRun, maxPages => void loadMorePages(maxPages))
   const markdown = !timelineRead && completeOutput ? toolResultMarkdownPreview(effectiveOutput) : null
@@ -419,9 +419,9 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
         </details>
       `}
 
-      ${run && html`
-        <section className="kp-inspector-section" aria-label="브라우저 실행">
-          <${BrowserRunView} run=${run} workspaceEpoch=${epoch} />
+      ${run && (run.answered || run.steps.length > 0) && html`
+        <section className="kp-inspector-section" aria-label=${run.name}>
+          <${StepRunView} run=${run} workspaceEpoch=${epoch} />
         </section>
       `}
 

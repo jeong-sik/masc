@@ -19,11 +19,11 @@ import { checkConnectorRecords } from './connector-records.mjs'
 import { checkSkillMarketplaces } from './skill-marketplaces.mjs'
 import { themeFixtures } from './theme-fixtures.mjs'
 import { checkConversations } from './theme-conversations.mjs'
-import { checkBrowserRuns } from './keeper-browser-run.mjs'
 import { checkDelegatedReplies } from './keeper-delegation-reading.mjs'
 import { checkRuntimeCache } from './runtime-cache-reading.mjs'
 import { checkKeeperPrompt } from './keeper-prompt-reading.mjs'
 import { checkKeeperServices } from './keeper-services.mjs'
+import { checkStepRuns } from './keeper-step-run.mjs'
 import { checkModelAccounts } from './model-accounts.mjs'
 import { checkDesignBoard } from './theme-design-board.mjs'
 import { checkDesignByHand } from './theme-design-by-hand.mjs'
@@ -261,7 +261,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
     if (journey === 'account-menu') return await checkAccountMenu({ page, origin, size, capture })
     if (journey === 'choices') return await checkWorkshopChoices({ page, capture, size, origin })
     if (journey === 'delegate-replies') return await checkDelegatedReplies({ page, origin, size, capture })
-    if (journey === 'browser-run') return await checkBrowserRuns({ page, origin, size, capture })
+    if (journey === 'step-run') return await checkStepRuns({ page, origin, size, capture })
     if (journey === 'connector-records') return await checkConnectorRecords({ page, origin, size, capture, choose })
     if (journey === 'skill-marketplaces') return await checkSkillMarketplaces({ page, origin, size, capture, choose })
     const terminal = journey === 'firecracker' ? await terminalFixture(page) : null
@@ -479,7 +479,7 @@ try {
     'study',
     'conversation',
     'delegate-replies',
-    'browser-run',
+    'step-run',
     'flows',
     'design',
     'design-by-hand',

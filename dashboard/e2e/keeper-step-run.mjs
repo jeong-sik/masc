@@ -1,9 +1,10 @@
-// Browser runs in a conversation: the steps, a picture at the step that took it and a pointer on what
-// each click hit. The shop is drawn here, so every place on it is known.
+// Runs in a conversation: the steps, a picture at the step that took it and a pointer on what each
+// step touched. The shop and the notes are drawn here, so every place on them is known.
 import assert from 'node:assert/strict'
 import { keeperPath } from '../src/routes/paths.ts'
 import { emptyTurnRecords } from '../src/test-support/keeper-prompt-turns.ts'
 import { failedAnswer, pictureRow } from '../src/workspaces/keepers/browser-run.test-fixture.ts'
+import { answerOf, pictureBlock, pictureShows } from '../src/workspaces/keepers/mac-run.test-fixture.ts'
 
 const keeper = 'dawn'
 const VIEWPORT = { width: 1280, height: 720 }
@@ -27,8 +28,21 @@ const orders = shop(`<h1>내 주문</h1><ul>${['바다의 지도', '느린 산�
   `<li><span>${title}</span><button id="order-${index}">자세히</button></li>`).join('')}</ul>`, '<button id="leave">로그아웃</button>')
 const covered = orders.replace('</main>', '</main><aside>새해 할인 쿠폰이 도착했습니다</aside>')
 
-/** The pages as pictures, and where their buttons are. */
-async function drawShop(browser) {
+const WINDOW = { x: 0, y: 0, width: 800, height: 600 }
+const notes = (title, text) => `<!doctype html><html lang="ko"><meta charset="utf-8"><style>
+  * { box-sizing:border-box; margin:0 }
+  body { display:grid; grid-template:52px 1fr / 220px 1fr; height:600px; font:14px/1.6 sans-serif; color:#22201c; background:#fffdf7 }
+  header { display:flex; grid-column:1 / 3; align-items:center; gap:8px; padding:0 16px; background:#efe9dc; border-bottom:1px solid #ddd4c2 }
+  i { width:12px; height:12px; border-radius:50%; background:#c9bfae }
+  button { margin-inline-start:120px; padding:4px 12px; font:inherit; background:white; border:1px solid #cdc3b0; border-radius:6px }
+  nav { padding:12px; background:#f7f2e7; border-inline-end:1px solid #ddd4c2 }
+  nav p { padding:8px 10px; border-radius:6px } nav p:first-child { background:#f0d98c }
+  textarea { padding:24px; font:18px/1.7 sans-serif; border:0; background:none; resize:none }
+</style><header><i></i><i></i><i></i><button id="new">새로운 메모</button></header>
+<nav><p>${title}</p><p>이사 준비</p><p>읽을 책</p></nav><textarea>${text}</textarea></html>`
+
+/** The pages and the windows as pictures, and where their buttons are. */
+async function drawScreens(browser) {
   const tab = await browser.newPage({ viewport: VIEWPORT })
   try {
     const picture = async (html, clip) => {
@@ -46,13 +60,57 @@ async function drawShop(browser) {
     // So near the right edge that its pointer leans the other way, in a strip that is lower than a line of text on a phone.
     const leave = await middle('#leave')
     const strip = { x: 0, y: 0, width: 1280, height: 80 }
-    return { go, first, leave, strip, files: { a: signedOut, b: list, c: await picture(orders, strip), d: await picture(covered) } }
+    const top = await picture(orders, strip)
+    const under = await picture(covered)
+    await tab.setViewportSize(WINDOW)
+    const corner = { x: 0, y: 0, width: 400, height: 120 }
+    const begun = await picture(notes('새로운 메모', ''), corner)
+    const fresh = await middle('#new')
+    const written = await picture(notes('장보기', '장보기\n우유, 달걀, 식빵'))
+    const page = await middle('textarea')
+    return { go, first, leave, strip, corner, fresh, page, files: { a: signedOut, b: list, c: top, d: under, e: begun, f: written } }
   } finally {
     await tab.close()
   }
 }
 
-function recordRuns({ go, first, leave, strip, files }) {
+/** Makes a note in an app of the Mac, and looks at the window again later. */
+function recordMacRuns({ corner, fresh, page, files }) {
+  const block = (file, size) => ({ ...pictureBlock(file, size), bytes: files[file].length })
+  const told = text => ({ type: 'text', text })
+  const noted = {
+    tool: 'mac_run',
+    call: { window: 12, steps: [
+      { kind: 'click', element: 3 },
+      { kind: 'screenshot', region: corner },
+      { kind: 'fill', element: 7, text: '장보기\n우유, 달걀, 식빵' },
+      { kind: 'waitForQuiet' },
+      { kind: 'menu', path: ['파일', '모두 저장'] },
+      { kind: 'keyboard.press', key: 'Meta+Shift+s', times: 2 },
+    ] },
+    answer: answerOf([told('1 pressed [3] button "새로운 메모".'), block('e', corner), told('Now window 12 "장보기", 800x600.'), block('f', WINDOW)], {
+      completed: [
+        { index: 0, kind: 'click', said: 'pressed [3] button "새로운 메모"', landed: { ...fresh, element: 'button "새로운 메모"' } },
+        { index: 1, kind: 'screenshot', said: 'picture: 400x120 from 0,0' },
+        { index: 2, kind: 'fill', said: 'filled [7] text area', landed: { ...page, element: 'text area' } },
+        { index: 3, kind: 'waitForQuiet', said: 'waited 15.0 s', doubt: 'it still moves, in the 2x24 from 244,90' },
+        { index: 4, kind: 'menu', said: 'chose "파일" > "모두 저장"' },
+        { index: 5, kind: 'keyboard.press', said: 'pressed Meta+Shift+s 2 times' },
+      ],
+      pictures: [pictureShows(1, [0], corner), pictureShows(null, [2], WINDOW)],
+    }),
+  }
+  const looked = {
+    tool: 'mac_look',
+    call: { window: 12 },
+    answer: answerOf([told('Window 12 "장보기" of 메모, 800x600.'), block('f', WINDOW)], {
+      completed: [], pictures: [pictureShows(null, [], WINDOW)],
+    }),
+  }
+  return [noted, looked]
+}
+
+function recordBrowserRuns({ go, first, leave, strip, files }) {
   const call = steps => ({ action: 'workflow', tabId: 7, expectedUrl: ADDRESS, steps })
   const seen = (index, file, title, path, region) =>
     ({ ...pictureRow(index, file, title, region), url: ADDRESS + path, bytes: files[file].length })
@@ -137,9 +195,10 @@ function assertAt([x, y], place, region = { x: 0, y: 0, ...VIEWPORT }) {
     `The pointer is at ${[x, y]} of the picture and the click was at ${expected}`)
 }
 
-export async function checkBrowserRuns({ page, origin, size, capture }) {
-  const drawn = await drawShop(page.context().browser())
-  const runs = recordRuns(drawn)
+export async function checkStepRuns({ page, origin, size, capture }) {
+  const drawn = await drawScreens(page.context().browser())
+  const browserRuns = recordBrowserRuns(drawn).map(run => ({ tool: 'BrowserInteract', ...run }))
+  const runs = [...browserRuns, ...recordMacRuns(drawn)]
   const base = '/api/v1/keepers/' + keeper + '/'
   let showPictures
   const held = new Promise(resolve => { showPictures = resolve })
@@ -150,11 +209,11 @@ export async function checkBrowserRuns({ page, origin, size, capture }) {
     if (path === 'chat/history/page') {
       const messages = [
         { id: 'question', role: 'user', speaker_authority: 'owner', ts: 1, content: '책방에 로그인해서 첫 번째 주문을 확인해 줘' },
-        ...runs.map(({ call }, index) => ({
-          id: 'run-' + index, role: 'tool', ts: 2, tool_call_name: 'BrowserInteract',
+        ...runs.map(({ tool, call }, index) => ({
+          id: 'run-' + index, role: 'tool', ts: 2, tool_call_name: tool,
           content: JSON.stringify(call), execution_id: 'run-' + index,
         })),
-        { id: 'answer', role: 'assistant', ts: 3, content: '첫 번째 주문은 「바다의 지도」입니다. 취소는 확인 창이 떠서 멈췄습니다.' },
+        { id: 'answer', role: 'assistant', ts: 3, content: '첫 번째 주문은 「바다의 지도」입니다. 취소는 확인 창이 떠서 멈췄고, 장 볼 것은 메모 앱에 적었습니다.' },
       ]
       return route.fulfill({ json: { messages, has_more: false, next_cursor: null } })
     }
@@ -180,19 +239,24 @@ export async function checkBrowserRuns({ page, origin, size, capture }) {
   await page.goto(origin + '/dashboard/#' + keeperPath(keeper, 'chat'))
   const group = page.getByTestId('chat-tool-group')
   await group.locator('summary.kp-activity-group-summary').click()
-  const cards = group.getByTestId('chat-browser-run')
+  const cards = group.getByTestId('chat-step-run')
   await cards.last().waitFor()
   assert.equal(await cards.count(), runs.length)
   const open = async index => {
     const card = cards.nth(index)
     await card.locator('summary.kp-block-summary').click()
-    await card.locator('.browser-run').waitFor()
+    await card.locator('.step-run').waitFor()
     return card
+  }
+  // A picture is asked for when it comes near the view, and an open card can begin above that.
+  const comeToPicture = async figure => {
+    await figure.scrollIntoViewIfNeeded()
+    await figure.locator('img').waitFor()
   }
   // A pointer near the bottom of its picture may stand over that edge, and a caption is cut on purpose.
   const checkPlace = async card => {
     const { wide, covered, gap, accent } = await card.evaluate(root => ({
-      wide: [root, ...root.querySelectorAll('.browser-run, .browser-run :not(.img-frame, .img-frame *)')]
+      wide: [root, ...root.querySelectorAll('.step-run, .step-run :not(.img-frame, .img-frame *)')]
         .filter(element => element.scrollWidth > element.clientWidth + 1)
         .filter(element => { const style = getComputedStyle(element); return style.display !== 'inline' && style.textOverflow !== 'ellipsis' })
         .map(element => element.getAttribute('class') ?? element.tagName),
@@ -201,7 +265,7 @@ export async function checkBrowserRuns({ page, origin, size, capture }) {
         return [...figure.querySelectorAll('.media-hotspot-pin--pointer > span')]
           .filter(number => number.getBoundingClientRect().bottom > caption.top).map(() => figure.textContent)
       }),
-      gap: root.querySelector('.browser-run-number').getBoundingClientRect().left - root.getBoundingClientRect().left,
+      gap: root.querySelector('.step-run-number').getBoundingClientRect().left - root.getBoundingClientRect().left,
       accent: parseFloat(getComputedStyle(root).getPropertyValue('--card-accent-w')),
     }))
     assert.deepEqual(wide, [], 'Nothing in a run is wider than its place')
@@ -222,8 +286,7 @@ export async function checkBrowserRuns({ page, origin, size, capture }) {
   const places = await Promise.all(order.map(index => placeOf(figures.nth(index))))
   showPictures()
   for (const index of order) {
-    await figures.nth(index).scrollIntoViewIfNeeded()
-    await figures.nth(index).locator('img').waitFor()
+    await comeToPicture(figures.nth(index))
     assert.deepEqual(await placeOf(figures.nth(index)), places[index])
   }
   const marks = signedIn.locator('.img-frame .media-hotspot-pin--pointer')
@@ -266,10 +329,30 @@ export async function checkBrowserRuns({ page, origin, size, capture }) {
 
   await stopped.locator('summary.kp-block-summary').click()
   const refused = await open(2)
-  const reason = refused.locator('.browser-run-note[data-tone="bad"]')
+  const reason = refused.locator('.step-run-note[data-tone="bad"]')
   await reason.waitFor()
   assert.equal(await reason.textContent(), runs[2].answer.message)
   await checkPlace(refused)
   await capture(page, size + '-browser-run-refused')
-  console.info('Browser runs', size, { places })
+
+  await refused.locator('summary.kp-block-summary').click()
+  const noted = await open(browserRuns.length)
+  const taken = noted.locator('.img-out')
+  await taken.last().waitFor()
+  assert.equal(await taken.count(), 2)
+  for (const picture of await taken.all()) await comeToPicture(picture)
+  assertAt(await tipOnPicture(taken.first().locator('.media-hotspot-pin--pointer')), drawn.fresh, drawn.corner)
+  assertAt(await tipOnPicture(taken.last().locator('.media-hotspot-pin--pointer')), drawn.page, WINDOW)
+  await checkPlace(noted)
+  await noted.locator('summary.kp-block-summary').evaluate(summary => summary.scrollIntoView({ block: 'start' }))
+  await capture(page, size + '-mac-run')
+  await taken.last().scrollIntoViewIfNeeded()
+  await capture(page, size + '-mac-run-end')
+
+  await noted.locator('summary.kp-block-summary').click()
+  const looked = await open(browserRuns.length + 1)
+  await comeToPicture(looked.locator('.img-out'))
+  await checkPlace(looked)
+  await capture(page, size + '-mac-look')
+  console.info('Runs', size, { places })
 }

@@ -78,6 +78,7 @@ module Make (Mac : S) = struct
 
   (* Says what is to doubt about it. *)
   let press (run : Aim_of.t) spot { Steps.button; count; held } =
+    let* () = Aim_of.known spot in
     let doubt = attend run spot in
     let* () = come_to run spot held in
     let rec from click =
@@ -92,28 +93,34 @@ module Make (Mac : S) = struct
     from 1
 
   (* What is typed next goes to the caret, so a press on a field has to bring it there. *)
-  let caret_for run { Steps.button; _ } element = match button with
-    | Left -> Option.map (fun field -> { Aim_of.field; before = Aim_of.focused run }) (Tree_of.field_at element)
+  let caret_for run { Steps.button; _ } goal = match button with
+    | Left -> Option.map (fun goal -> { Aim_of.goal; before = Aim_of.focused run }) goal
     | Right | Middle -> None
+
+  let in_field element = Option.map (fun field -> Aim_of.In_field field) (Tree_of.field_at element)
 
   let with_the_caret (run : Aim_of.t) caret (done_ : Aim.done_) =
     let comes caret =
-      Aim_of.shows run caret.Aim_of.field ~most:longest_for_the_caret (fun () -> not (Aim_of.is_missing run caret)) in
-    let is_only_chosen { Aim_of.field; before } =
-      Option.fold before ~none:false ~some:(fun before -> Tree_of.is_chosen_from before field) in
-    let has_it caret =
-      comes caret || is_only_chosen caret
-      || (Aim_of.try_to_write caret.Aim_of.field "AXFocused" (Flag true); comes caret) in
+      Aim_of.shows_caret run caret ~most:longest_for_the_caret (fun () -> not (Aim_of.is_missing run caret)) in
+    let is_only_chosen field = Option.fold ~none:false ~some:(fun before -> Tree_of.is_chosen_from before field) in
+    let has_it ({ Aim_of.goal; before } as caret) =
+      comes caret
+      || match goal with
+      | In_field field ->
+        is_only_chosen field before || (Aim_of.try_to_write field "AXFocused" (Flag true); comes caret)
+      | At_place _ -> false in
     run.missing := Option.bind caret (fun caret -> if has_it caret then None else Some caret);
-    if Option.is_some !(run.missing) && Option.is_some (Aim_of.focused run) then
-      { done_ with Aim.said = done_.said ^ ", and the caret is not in it" }
-    else done_
+    match caret, !(run.missing) with
+    | Some { Aim_of.goal = In_field field; before = _ }, None -> run.pressed := Some field; done_
+    | Some { goal = In_field _ | At_place _; before = _ }, Some _ when Option.is_some (Aim_of.focused run) ->
+      { done_ with Aim.said = done_.said ^ ", and the caret is not there" }
+    | Some { goal = In_field _ | At_place _; before = _ }, (Some _ | None) | None, (Some _ | None) -> done_
 
   (* What an app does for a person with a screen reader, or the mouse where it offers no such thing. *)
   let click_item (run : Aim_of.t) number how =
     let* item = Aim_of.usable run number in
     let called = Words.called ~number item.told in
-    let caret = caret_for run how item.element in
+    let caret = caret_for run how (in_field item.element) in
     let by_mouse () =
       let* spot = Aim_of.at_item run item in
       let+ doubt = press run spot how in
@@ -142,13 +149,18 @@ module Make (Mac : S) = struct
     | Steps.Element number -> click_item run number how
     | At at ->
       let* spot = Aim_of.at_coordinates run at in
-      let caret = Option.bind spot.there (caret_for run how) in
+      let goal = match Option.bind spot.there in_field with
+        | None when Option.is_some spot.unread -> Some (Aim_of.At_place spot.on_screen)
+        | (Some _ | None) as goal -> goal in
+      let caret = caret_for run how goal in
       let+ doubt = press run spot how in
       let said = Printf.sprintf "%s at %s%s" (clicked how) (Words.at at) (on_what spot) in
       with_the_caret run caret { (Aim_of.done_at run spot said) with Aim.doubt }
 
   let drag (run : Aim_of.t) from to_ held =
     let* start, finish = Aim_of.both run from to_ in
+    let* () = Aim_of.known start in
+    let* () = Aim_of.known finish in
     let doubt = attend run start in
     let* () = Aim_of.reachable run finish in
     let* () = come_to run start held in
@@ -195,6 +207,8 @@ module Make (Mac : S) = struct
     else
       let* window = Aim_of.current run in
       let* spot = Aim_of.spot run over in
+      (* A wheel does no harm to what can lie over an element. *)
+      let* () = match over with Steps.At _ -> Aim_of.known spot | Element _ -> Ok () in
       let* () = come_to run spot [] in
       let { View.scale; frame = _ } = View.of_window run.limits window.frame in
       let points distance = Float.to_int (Float.round (Float.of_int distance /. scale)) in
@@ -205,7 +219,9 @@ module Make (Mac : S) = struct
       let+ () =
         if not (Pages_of.may_rest run.pages spot.window) then turn ~right ~down ()
         else
-          let moves = is_seen_to_move run eye spot.window (Option.bind spot.there Tree_of.text_near) in
+          (* A sheet is in the picture of its window, and in another space macOS gives that one for the sheet itself. *)
+          let shown = if spot.shown_in = run.window then window else spot.window in
+          let moves = is_seen_to_move run eye shown (Option.bind spot.there Tree_of.text_near) in
           let first_right = one_point right and first_down = one_point down in
           let* goes_on = moves (turn ~right:first_right ~down:first_down) in
           if goes_on then turn ~right:(right - first_right) ~down:(down - first_down) ()

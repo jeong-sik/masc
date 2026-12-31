@@ -19,11 +19,15 @@ type 'element item = {
   depth : int;  (** How many others of the list it is in. *)
 }
 
+type cut_short = Too_many | Unanswered  (** The app stopped answering. *)
+
+val why_cut_short : cut_short -> string
+
 type 'element seen = {
   items : 'element item list;  (** An element comes before what is in it. *)
   beyond : int;  (** So many more are there, scrolled out of view. *)
   has_a_page : bool;  (** A web page is among them that has told what is in it, in view or not. *)
-  cut : bool;  (** The app has more than were read, or stopped answering. *)
+  cut : cut_short option;  (** Why these are not all of them. *)
 }
 
 val is_the_same : told -> _ item -> bool
@@ -51,6 +55,10 @@ val from_the_back : 'element item list -> 'element item list
 val menu : string
 (** The role of a menu. *)
 
+val on_top : string list
+(** The roles of a menu, a sheet and the like, which lie on top of a window and
+    are a part of it. *)
+
 val web_area : string
 (** The role of a web page. *)
 
@@ -66,9 +74,10 @@ val no_answer : string
 (** Why there is nothing to tell: the app does not answer. *)
 
 module Make (Mac : S) : sig
-  val in_window : window -> Mac.element -> (Mac.element seen, string) result
+  val in_window : ?every:bool -> window -> Mac.element -> (Mac.element seen, string) result
   (** Everything in view in this window. A row, a button and the like is named by
-      the text in it, and that text has no line of its own. *)
+      the text in it, and that text has no line of its own. With [every] there is
+      also what says nothing of itself, such as a group without a name. *)
 
   val whole : pid:int -> Mac.element -> (Mac.element seen, string) result
   (** An element of this app and everything in view in it. *)
@@ -111,6 +120,13 @@ module Make (Mac : S) : sig
   val goes_by_a_point : Mac.element -> (unit -> bool) option
   (** Whether this text has gone from where it is now by about a point and no more,
       each time that it is asked. [None] when its app does not say where a text is. *)
+
+  val is_at : Mac.element -> point -> bool
+  (** This place on the screen is in its frame, whatever else is there. *)
+
+  val window_around : Mac.element -> int option
+  (** The number of the window that this is in, or is itself. A sheet is in one, and the
+      desktop is not. *)
 
   val belongs : Mac.element -> window:int -> bool
   (** It is in the window with this number, or in a sheet or a popover of it. *)

@@ -40,9 +40,12 @@ module Make (Mac : S) : sig
   val may_rest : t -> window -> bool
   (** The app is one of them, and nothing of this window shows. *)
 
-  val waker : window -> Mac.element -> unit -> unit
-  (** Each time it asks for what is at the place of this element. The page that the
-      element is in tells what has changed in it first, a moment later. *)
+  val place_of : window -> Mac.element -> point
+  (** Its middle, and that of the window when its app does not say where it is. *)
+
+  val wake : window -> point -> unit
+  (** Asks for what is at this place, each time. The page that is there tells what has
+      changed in it first, a moment later. *)
 
   val catch_up : t -> Clock.t -> window -> Mac.element list -> unit
   (** Lets the page in this window tell what has changed in it, and the pages that

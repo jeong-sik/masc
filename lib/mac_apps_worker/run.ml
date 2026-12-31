@@ -45,7 +45,7 @@ module Make (Mac : S) = struct
     elements : int list;  (* that the steps use *)
     mutable unchanged : int list;  (* of those, the ones that were still the same before the run did anything *)
     mutable before_the_step : (int * string) list;
-        (* the windows on the screen before the last step that did something, and their titles *)
+        (* the windows of its app before the last step that did something, and their titles *)
     mutable brought_up : int option;  (* the window of an open step, as long as nothing is done or waited for in it *)
     mutable first_seen : (int * Eye.glimpse) option;
     mutable last_seen : (int * Eye.glimpse) option;
@@ -55,7 +55,21 @@ module Make (Mac : S) = struct
 
   let now run = run.shared.clock.now ()
   let sleep run = run.shared.clock.sleep
-  let wait_for run ~most look = Clock.find run.shared.clock ~every:between_readings ~most look
+
+  (* A long wait is as many short ones. *)
+  let sleep_and_look run seconds =
+    sleep run seconds;
+    Session_of.look_again run.session
+  let wait_for run ~most look =
+    Clock.find { run.shared.clock with Clock.sleep = sleep_and_look run } ~every:between_readings ~most look
+  let wait run seconds =
+    let until = now run +. seconds in
+    let rec go_on left =
+      if left > 0. then begin
+        sleep_and_look run (Float.min left between_readings);
+        go_on (until -. now run)
+      end in
+    go_on seconds
   let window run = Session_of.window run.session
 
   (* Nobody may have looked at its app before. *)
@@ -64,14 +78,22 @@ module Make (Mac : S) = struct
     Pages_of.ask run.shared.pages run.shared.clock window
   let is_new run = Session_of.is_new run.session
 
-  let note_what_is_open run =
-    run.before_the_step <-
-      List.map (fun (window : window) -> window.number, window.title) (Mac.windows ~on_screen_only:true)
+  let note_what_is_open run pid =
+    run.before_the_step <- List.map (fun (window : window) -> window.number, window.title) (Windows_of.all_of pid)
 
   let watch run ~still ~most = match window run with
     | Error why -> Eye.Unseen why
     | Ok window ->
-      let quiet = Eye_of.watch run.eye run.shared.clock window ~still ~most in
+      (* There are many glimpses in the time between two looks at who has come or left. *)
+      let looked = ref (now run) in
+      let sleep_between_glimpses seconds =
+        if now run -. !looked < between_readings then sleep run seconds
+        else begin
+          sleep_and_look run seconds;
+          looked := now run
+        end in
+      let clock = { run.shared.clock with Clock.sleep = sleep_between_glimpses } in
+      let quiet = Eye_of.watch run.eye clock window ~still ~most in
       (match quiet with
        | Quiet glimpse | Moving { last = glimpse; _ } -> run.last_seen <- Some (window.number, glimpse)
        | Unseen _ -> sleep run still);
@@ -90,11 +112,13 @@ module Make (Mac : S) = struct
         Result.map Option.some
           (Option.to_result (Mac.real_path file) ~none:(Printf.sprintf "there is no file %s" (Words.name file))) in
     (* Another run can be at work in it, and what opens takes the keyboard of the app. *)
-    Option.iter (Session_of.take_turn run.session) (Apps_of.running path);
+    let running = Apps_of.running path in
+    Option.iter (Session_of.take_turn run.session) running;
     Session_of.note run.session;
-    note_what_is_open run;
+    Option.iter (note_what_is_open run) running;
     let* window, doubt =
-      Apps_of.launch run.shared.clock ~path ~called:app ~file ~started:(Session_of.has_started run.session) in
+      Apps_of.opened run.shared.clock ~path ~called:app ~file ~started:(Session_of.has_started run.session)
+        ~meanwhile:(fun () -> Session_of.give_way run.session) in
     let+ () = work_in run window in
     run.brought_up <- Some window.number;
     { Aim.said = Printf.sprintf "opened %s: %s" (Words.name app) (Words.titled window); doubt;
@@ -145,13 +169,19 @@ module Make (Mac : S) = struct
 
   let wait_for_text run ~text ~most =
     let holds (item : Mac.element Tree.item) = Words.(contains item.told.name text || contains item.told.value text) in
-    let page_to_come = ref None in
+    let keep_it_listed = Session_of.keep_it_listed run.session in
+    let goes_back = ref (Result.fold (window run) ~ok:keep_it_listed ~error:(Fun.const false)) in
+    let unread = ref None in
     let look () = match window run with
       | Error why -> Some (Error why)
       | Ok window ->
-        Option.bind (Result.to_option (Looks_of.elements_of run.shared window)) (fun (seen : Mac.element Tree.seen) ->
-            page_to_come := Looks_of.page_to_come run.shared window seen;
-            Option.map (fun item -> Ok (window, item)) (List.find_opt holds seen.items)) in
+        (* The app can open another one meanwhile. Somebody who goes to one of theirs keeps the keyboard there. *)
+        if !goes_back && Mac.app_in_front () <> Some window.pid then goes_back := keep_it_listed window;
+        match Looks_of.elements_of run.shared window with
+        | Error why -> unread := Some why; None
+        | Ok (seen : Mac.element Tree.seen) ->
+          unread := Looks_of.page_to_come run.shared window seen;
+          Option.map (fun item -> Ok (window, item)) (List.find_opt holds seen.items) in
     match wait_for run ~most look with
     | Some (Ok (window, item)) ->
       let number = Desk_of.number run.desk ~pid:window.pid item.element in
@@ -159,7 +189,7 @@ module Make (Mac : S) = struct
       only (Printf.sprintf "found %s in %s" (Words.name text) (Words.called ~number item.told))
     | Some (Error why) -> Error why
     | None ->
-      let why = Option.fold !page_to_come ~none:"" ~some:(fun why -> ". " ^ why) in
+      let why = Option.fold !unread ~none:"" ~some:(fun why -> ". " ^ String.capitalize_ascii why) in
       Error (Printf.sprintf "%s has not come up in %s%s" (Words.name text) (Words.seconds most) why)
 
   let wait_for_quiet run ~most =
@@ -197,6 +227,7 @@ module Make (Mac : S) = struct
   (* A step goes by what the app tells of these elements. *)
   let catch_up run elements =
     let tell (window : window) =
+      let (_ : bool) = Session_of.keep_it_listed run.session window in
       let element number = Option.map fst (Desk_of.find run.desk ~pid:window.pid number) in
       Pages_of.catch_up run.shared.pages run.shared.clock window (List.filter_map element elements) in
     Result.iter tell (window run)
@@ -209,7 +240,7 @@ module Make (Mac : S) = struct
     catch_up run (if run.acted then uses else run.elements);
     if not run.acted then note_what_is_unchanged run;
     let* aim = Session_of.aim run.session ~unchanged:run.unchanged in
-    note_what_is_open run;
+    note_what_is_open run aim.pid;
     let* done_ = step aim in
     Session_of.give_way run.session;
     run.acted <- true;
@@ -231,7 +262,7 @@ module Make (Mac : S) = struct
     | Type text -> alone (act run (fun aim -> Typing_of.text aim text))
     | Press { key; called; times } -> alone (act run (fun aim -> Typing_of.key aim key ~called ~times))
     | Menu { path; of_ } -> alone (act run (fun aim -> Hand_of.menu aim path of_))
-    | Wait time -> sleep run time; alone (only ("waited " ^ Words.seconds time))
+    | Wait time -> wait run time; alone (only ("waited " ^ Words.seconds time))
     | Wait_for_quiet { most } -> alone (wait_for_quiet run ~most)
     | Wait_for_text { text; most } -> alone (wait_for_text run ~text ~most)
     | Wait_for_window { title; most } -> alone (wait_for_window run ~title ~most)
@@ -337,7 +368,7 @@ module Make (Mac : S) = struct
           | None -> Ok ()
           | Some window ->
             let+ () = work_in run window in
-            note_what_is_open run;
+            note_what_is_open run window.pid;
             let glimpse = Result.to_option (Eye_of.glimpse eye window) in
             run.first_seen <- Option.map (fun glimpse -> window.number, glimpse) glimpse in
         let answer = go run steps in

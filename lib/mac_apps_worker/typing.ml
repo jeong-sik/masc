@@ -46,21 +46,24 @@ module Make (Mac : S) = struct
     doubt : Doubt.t option;
   }
 
-  let keyboard (run : Aim_of.t) =
+  (* A field that was just pressed has it when the app does not say what does. *)
+  let keyboard ?pressed (run : Aim_of.t) =
     let* () = Aim_of.still_in_front run in
     let* window = Aim_of.current run in
     let doubt = Aim_of.attend run (Aim_of.takes_keys run window) in
-    match Aim_of.focused run with
-    | None -> Ok { window; field = None; doubt }
-    | Some element when Tree_of.belongs element ~window:run.window ->
-      Ok { window = Aim_of.own_window element ~otherwise:window; field = Some element; doubt }
-    | Some _ -> Error "another window of the app has the keyboard: click in this one, where the keys are to go"
+    let is_in_it element = Tree_of.belongs element ~window:run.window in
+    let into field = { window = Aim_of.own_window field ~otherwise:window; field = Some field; doubt } in
+    match Aim_of.focused run, pressed with
+    | Some field, _ when is_in_it field -> Ok (into field)
+    | Some _, _ -> Error "another window of the app has the keyboard: click in this one, where the keys are to go"
+    | None, Some field when is_in_it field -> Ok (into field)
+    | None, (Some _ | None) -> Ok { window; field = None; doubt }
 
   (* How a text goes in depends on the field, and the app can say a moment later than the field that it is the one. *)
-  let keyboard_for_a_text run =
-    let says_which () = Option.is_some (Aim_of.focused run) in
-    let (_ : bool) = Aim_of.until run ~most:Hand.longest_for_the_caret says_which in
-    keyboard run
+  let keyboard_for_a_text ?pressed run =
+    let is_known () = Option.is_some pressed || Option.is_some (Aim_of.focused run) in
+    let (_ : bool) = Aim_of.until run ~most:Hand.longest_for_the_caret is_known in
+    keyboard ?pressed run
 
   let key_that_writes keys text ~with_command =
     let find written = List.find_index (fun key -> String.equal (written key) text) keys in
@@ -128,19 +131,22 @@ module Make (Mac : S) = struct
     | Error No_answer -> Broke_off unsure
     | Error (Gone | Not_offered | Code _) -> Did_not_take
 
-  (* What is typed after a press on a field is meant for this field. *)
+  (* What is typed after a press on a field is meant for this field, and so it is when nobody has read of it. *)
   let find_the_caret (run : Aim_of.t) = match !(run.missing) with
-    | None -> Ok None
+    | None -> Ok (None, None)
     | Some caret ->
+      let is_said () = Option.is_some (Aim_of.focused run) in
+      let (_ : bool) = Aim_of.shows_caret run caret ~most:Hand.longest_for_the_caret is_said in
       (match Aim_of.focused run with
        | Some now when Aim_of.is_missing run caret ->
          let where = Result.fold (Tree_of.alone now) ~error:Fun.id
              ~ok:(fun (item : Mac.element Tree.item) -> Words.known item.told) in
-         Error ("the caret is not in the field that was clicked, and this would go to another place: " ^ where)
+         Error ("the caret is not where the last click was, and this would go to another place: " ^ where)
        | (Some _ | None) as now ->
          run.missing := None;
-         Ok (if Option.is_some now || Aim_of.has_the_keyboard run caret.field then None
-             else Some Doubt.Caret_unsaid))
+         let field = match caret.goal with In_field field -> Some field | At_place _ -> None in
+         let has_it = Option.fold field ~none:false ~some:(Aim_of.has_the_keyboard run) in
+         Ok (if Option.is_some now || has_it then None, None else Some Doubt.Caret_unsaid, field))
 
   let value element = match Mac.read element [ "AXValue" ] with Ok [ value ] -> value | Ok _ | Error _ -> Nothing
 
@@ -199,8 +205,8 @@ module Make (Mac : S) = struct
         | Break { behind } -> break ~behind (fun () -> press Keys.line_break))
 
   let text run text =
-    let* unsaid = find_the_caret run in
-    let* { window; field; doubt } = keyboard_for_a_text run in
+    let* unsaid, pressed = find_the_caret run in
+    let* { window; field; doubt } = keyboard_for_a_text ?pressed run in
     let at = Option.bind field (fun field -> Result.to_option (Tree_of.alone field)) in
     let into = Option.fold at ~none:"" ~some:(fun (item : Mac.element Tree.item) -> " into " ^ Words.called item.told) in
     let typed = Printf.sprintf "typed %d letters%s" (List.length (letters text)) into in
@@ -210,19 +216,32 @@ module Make (Mac : S) = struct
     | Took doubt -> Ok { Aim.said = typed; doubt; outcome }
     | Broke_off why -> Error why
     | Did_not_take ->
-      let in_lines = Option.fold at ~none:false ~some:(fun (item : Mac.element Tree.item) ->
-          item.role = Tree.text_area && Tree_of.is_in_a_page item.element) in
-      (match strokes_for text ~in_lines with
+      let in_a_page = match Option.bind field Tree_of.field_at with
+        | Some field when Tree_of.is_in_a_page field -> Some field
+        | Some _ | None -> None in
+      let is_a_text_area = Option.fold at ~none:false ~some:(fun (item : Mac.element Tree.item) ->
+          item.role = Tree.text_area) in
+      (match strokes_for text ~in_lines:(is_a_text_area && Option.is_some in_a_page) with
        | None ->
-         Error "what has the keyboard takes keys and no whole text, and a line break or a tab is a key of its own there: \
-                type the parts and press Enter or Tab between them"
+         let as_keys = "a line break or a tab is a key of its own there: " in
+         Error (if Option.is_some field then
+                  "what has the keyboard takes keys and no whole text, and " ^ as_keys
+                  ^ "type the parts and press Enter or Tab between them"
+                else
+                  "the app does not say what has the keyboard, and " ^ as_keys
+                  ^ "click the field right before you type, or press Enter or Tab between the parts")
        | Some strokes ->
          let break = Option.fold field ~none:at_once ~some:(breaks_in run) in
+         let stay = Option.fold in_a_page ~none:0 ~some:letters_that_stay in
          let+ () = type_all run window strokes ~break in
+         (* A page at rest takes its time for the keys, and the Keeper reads next what they have come to. *)
+         Option.iter (fun field ->
+             gets_there run field ~most:longest_for_a_line_to_show ~left:(List.length strokes) (fun () ->
+                 letters_that_stay field = stay + how_many text)) in_a_page;
          { Aim.said = typed ^ ", key by key"; doubt = (if Option.is_some doubt then doubt else unsaid); outcome })
 
   let key run (key : Keys.t) ~called ~times =
-    let* unsaid = find_the_caret run in
+    let* unsaid, (_ : Mac.element option) = find_the_caret run in
     let* window = Aim_of.current run in
     let keys = if key.elsewhere = [] then [] else Mac.keyboard () in
     (* The app gets no shortcut from a page at rest. A person takes the item for the same thing. *)
@@ -283,7 +302,7 @@ module Make (Mac : S) = struct
     else Did_not_take
 
   (* The same with keys. *)
-  let by_hand run (item : Mac.element Tree.item) text =
+  let by_hand (run : Aim_of.t) (item : Mac.element Tree.item) text =
     let element = item.element in
     let has_the_keyboard () = Aim_of.has_the_keyboard run element in
     let comes () = Aim_of.shows run element ~most:longest_for_a_text_to_show has_the_keyboard in
@@ -301,7 +320,11 @@ module Make (Mac : S) = struct
          | Ok () ->
            let is_all_there () = holds element text in
            gets_there run element ~most:longest_for_a_text_to_show ~left:(List.length strokes) is_all_there;
-           Took None)
+           (* The letters that are still on their way would come in behind a value. *)
+           (match run.in_time () with
+            | Error why when not (is_all_there ()) ->
+              Broke_off (why ^ ". Some of the text can be there: look at what it holds")
+            | Ok () | Error _ -> Took None))
     | Some _ | None -> Did_not_take
 
   (* What stands in a rich text are elements of their own. An empty one looks like a plain field. *)
@@ -338,7 +361,10 @@ module Make (Mac : S) = struct
     let filled doubt = Ok { Aim.said = "filled " ^ called; doubt; outcome = Aim_of.landing run item } in
     let ended ~wanted ~refused = function
       | Broke_off why -> Error (called ^ ": " ^ why)
-      | Did_not_take -> Error (called ^ refused)
+      | Did_not_take ->
+        (* Somebody can have brought up another app before the first key. *)
+        let why = Result.fold (Aim_of.still_in_front run) ~ok:(Fun.const refused) ~error:(fun why -> ": " ^ why) in
+        Error (called ^ why)
       | Took doubt ->
         (match held item.element with
          | Some now when not (is_the_text wanted now || (item.hides && now <> "")) -> filled (Some (Doubt.Holds now))

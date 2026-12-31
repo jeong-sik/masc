@@ -44,18 +44,20 @@ module Make (Mac : S) = struct
   let is_of_chromium element = Option.is_some (Value.only Value.text (Mac.read element [ its_number ]))
   let is_of_webkit element = Option.is_some (Value.only Value.number (Mac.read element [ height_of_its_screen ]))
 
-  let what_is_in_the_windows app =
-    let inside name element = match Mac.read element [ name ] with
+  let what_is_in_the_windows pid =
+    let inside (_, window) = match Mac.read window [ "AXChildren" ] with
       | Ok [ them ] -> Value.elements them
       | Ok _ | Error _ -> [] in
-    List.concat_map (inside "AXChildren") (inside "AXWindows" app)
+    List.concat_map inside (Result.value (Windows_of.elements ~pid) ~default:[])
 
-  let question app = match Mac.write app for_electron (Flag true) with
+  let question pid =
+    let app = Mac.app pid in
+    match Mac.write app for_electron (Flag true) with
     | Ok () -> Takes_it
     (* It is just starting, or busy: the next one asks again. *)
     | Error (No_answer | Gone | Code _) -> Not_now
     | Error Not_offered ->
-      match what_is_in_the_windows app with
+      match what_is_in_the_windows pid with
       | [] -> Not_now
       | them when not (List.exists is_of_chromium them) -> Has_none
       | _ :: _ ->
@@ -75,7 +77,7 @@ module Make (Mac : S) = struct
         is_new) in
     (* The app can take its time, and other Keepers look at other apps meanwhile. *)
     if is_first then
-      match question (Mac.app pid) with
+      match question pid with
       | Takes_it -> note pages pid (Asked (clock.now ()))
       | Has_none -> note pages pid No_pages
       | Not_now -> Mutex.protect pages.lock (fun () -> Hashtbl.remove pages.apps pid)
@@ -118,10 +120,6 @@ module Make (Mac : S) = struct
   let place_of (window : window) element = match Tree_of.alone element with
     | Ok { place = Some place; _ } -> Tree.middle place
     | Ok _ | Error _ -> Tree.middle window.frame
-
-  let waker window element =
-    let wake = wake window and at = place_of window element in
-    fun () -> wake at
 
   let catch_up pages (clock : Clock.t) (window : window) elements =
     if may_rest pages window then begin

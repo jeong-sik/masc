@@ -13,7 +13,12 @@ type 'element item = {
   depth : int;
 }
 
-type 'element seen = { items : 'element item list; beyond : int; has_a_page : bool; cut : bool }
+type cut_short = Too_many | Unanswered
+type 'element seen = { items : 'element item list; beyond : int; has_a_page : bool; cut : cut_short option }
+
+let why_cut_short = function
+  | Too_many -> "the app has more elements than were read"
+  | Unanswered -> "the app stopped answering before all its elements were read"
 
 (* -- The vocabulary of AXRoleConstants.h. -- *)
 
@@ -216,7 +221,7 @@ module Make (Mac : S) = struct
 
   type walk =
     { mutable left : int; mutable beyond : int; mutable has_a_page : bool; mutable stuck : bool;
-      focus : Mac.element option }
+      focus : Mac.element option; every : bool }
 
   let has_focus walk element = Option.fold walk.focus ~none:false ~some:(Mac.same element)
 
@@ -251,7 +256,8 @@ module Make (Mac : S) = struct
     let name = name_of node and value = value_of element node in
     let by_text = name = "" && List.mem node.role named_by_text in
     let worth_a_line =
-      if node.role = scroll_bar then node.enabled && value <> ""
+      walk.every
+      || if node.role = scroll_bar then node.enabled && value <> ""
       (* Without a name and without a place there is nothing to know of it. *)
       else name <> "" || value <> "" || has_focus || (Option.is_some place && not (List.mem node.role silent)) in
     (* The text that names a row is in a cell of it, and can be deeper. *)
@@ -281,18 +287,20 @@ module Make (Mac : S) = struct
                  turns = List.mem node.role turned; marks = marks_of ~has_focus node; row = "" } } :: inside
     else inside
 
-  let walked ~focus read =
-    let walk = { left = most_read; beyond = 0; has_a_page = false; stuck = false; focus } in
+  let walked ?(every = false) ~focus read =
+    let walk = { left = most_read; beyond = 0; has_a_page = false; stuck = false; focus; every } in
     let items = read walk in
     if walk.stuck && items = [] then Error no_answer
-    else Ok { items; beyond = walk.beyond; has_a_page = walk.has_a_page; cut = walk.left = 0 || walk.stuck }
+    else
+      let cut = if walk.stuck then Some Unanswered else if walk.left = 0 then Some Too_many else None in
+      Ok { items; beyond = walk.beyond; has_a_page = walk.has_a_page; cut }
 
-  let in_window (window : window) element =
+  let in_window ?every (window : window) element =
     match node element with
     | Error No_answer -> Error no_answer
     | Error (Gone | Not_offered | Code _) -> Error "the window has closed"
     | Ok node ->
-      walked ~focus:(focused window.pid) (fun walk ->
+      walked ?every ~focus:(focused window.pid) (fun walk ->
           List.concat_map (under walk ~whole:true ~within:window.frame ~depth:0) node.inside)
 
   (* -- One element. -- *)
@@ -360,6 +368,12 @@ module Make (Mac : S) = struct
 
   (* What an app names under a place is often the text of a button and not the button. *)
   let most_up = 4
+
+  let is_at element spot =
+    match Mac.read element [ "AXPosition"; "AXSize" ] with
+    | Ok [ place; extent ] ->
+      Option.fold (Value.frame ~place ~extent) ~none:false ~some:(fun frame -> holds frame spot)
+    | Ok _ | Error _ -> false
 
   let nearest is_it element =
     let rec up left element = match alone element with
@@ -456,12 +470,14 @@ module Make (Mac : S) = struct
       far > 0. && far <= a_point in
     Option.map (fun before () -> Option.fold (place ()) ~none:false ~some:(has_gone before)) (place ())
 
-  let belongs element ~window:number =
+  let window_around element =
     let rec up left element =
-      left > 0
-      && match Mac.read element [ "AXRole"; "AXParent" ] with
-      | Ok [ role; _ ] when text role = window -> Mac.window_of element = Some number
-      | Ok [ _; parent ] -> Option.fold (Value.element parent) ~none:false ~some:(up (left - 1))
-      | Ok _ | Error _ -> false in
+      if left = 0 then None
+      else match Mac.read element [ "AXRole"; "AXParent" ] with
+        | Ok [ role; _ ] when text role = window -> Mac.window_of element
+        | Ok [ _; parent ] -> Option.bind (Value.element parent) (up (left - 1))
+        | Ok _ | Error _ -> None in
     up deepest element
+
+  let belongs element ~window = window_around element = Some window
 end

@@ -21,9 +21,13 @@ module Make (Mac : S) : sig
   (** Waits for macOS, for the app and for other runs in it, so it is for a
       thread of its own. Several can be under way at the same time. *)
 
-  val let_go : t -> unit
-  (** What a run leaves behind in an app is over after {!Active.while_}. This looks
-      for apps where it is, so it is to be called from time to time. *)
+  val until_told : t -> unit
+  (** Returns as soon as there is an app to look after. *)
+
+  val look_after : t -> unit
+  (** What a run leaves behind in an app is over after {!Active.while_}, or when somebody
+      has come to the app. This looks for both, so it is to be called again after each
+      {!Active.glance}. *)
 
   val stop : t -> unit
   (** {!Ending.now}, for the end of the program. Every app is let go. *)

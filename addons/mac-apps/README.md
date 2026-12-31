@@ -113,23 +113,61 @@ to work on. So the worker tells the app that it is in front, with the event that
 sends for it, and one minute after the last run in it that it is not any more. Only the
 app hears of it: what is in front on the screen stays there and gets the keys of the
 person at the Mac. macOS 26 can put a window of the app over the one that somebody works
-in, and after the step theirs is on top again.
+in, and after the step theirs is on top again. Whoever comes to the app after a run has the
+keyboard in the window on top there. That is the same one as before the run, though on
+macOS 26 it can be the one of the run.
+
+An app in another space, such as one that fills the screen, is used there in the same way,
+and the space that shows stays. Less can be known of it:
+
+- macOS lists one window of such an app, the one that the app works in. A run makes the
+  window that it is for that one, and does so again when another one has opened. A look at
+  another window of the app shows it without its elements, and says so.
+- macOS asks an app what is at a place only where its window shows. In another space the
+  worker goes by the places that the elements of the window have. When something else is at
+  the middle of an element, too, nobody says which of them is on top. Then the step fails
+  and names both, and `front` does it. A press on an element fails, too, when not all of the
+  window could be read. A place takes what comes to it, unless a sheet or a popover hangs
+  there of which nothing was read. What is typed next goes in when the caret went with the
+  press or stands at that place, and nowhere else.
+- An app can have a button off there that is on where its window shows. The tool bar of
+  Safari comes on when the app takes itself for the one in front, so the worker tells it that
+  before it takes a button for disabled. A panel for saving keeps its button off as long as
+  it does not show. Then the step fails, and `front` does it.
+- macOS takes no picture there of a window together with what hangs on it, such as a sheet,
+  or the tool bar when the window fills the screen. So the worker takes one of each, and lays
+  them over each other.
+
+Somebody can work in another window of the same app. An app has the keyboard in one window at
+a time, so what they type while the run goes on comes into the window of the run. When a sheet
+opens or closes, the window that it hangs from comes up over theirs, or macOS goes to its
+space. After such a step their window is on top again, in the space that they were in. When
+the run is over, the last window that they went to has the keyboard again.
+
+With `front` macOS goes to the space of the window. When the run is over, each display shows
+again what it did, and the window that somebody was in has the keyboard. Somebody who has
+gone on to another app by then, or to another window of theirs, stays there, and a step that
+needs the front fails. macOS goes to a space only for a window in it. So a desktop on which
+none is open does not come back, and the space of the run goes on showing.
 
 An app can come to the front by itself, as with an alert, or when a link opens in the
 browser. Then it goes back behind the one that was there. An app that somebody at the Mac
 has gone to stays. macOS does not say which of the two it was, so the worker goes by
 what it sees:
 
-- When the app that the run uses has opened a window, in that step or up to three seconds
-  before it, it came by itself.
-- When another app has started since the run began, somebody wants it.
+- When the app that the run uses has opened a window, or was asked to open something, in
+  that step or up to three seconds before it, it came by itself.
+- When another app has started since the run began, somebody wants it. A run in front can
+  have started it with a step. Then somebody wants it when they have used the mouse or the
+  keyboard since that run took the screen.
 - Otherwise it goes by the mouse and the keyboard. When somebody used one of them, or
   swiped to another space, in the step or up to three seconds before it, the app stays.
   When nobody did, it goes back. So the browser stays in front when a link opens there
   while somebody works.
 
-macOS tells of a key only at the end of the half second that it was in, and the worker
-waits for that before it says that nobody was there.
+A step that waits counts as many short ones there. macOS tells of a key only at the end of
+the half second that it was in, and the worker waits for that before it says that nobody
+was there.
 
 A shortcut goes to the key that has its letter on the keyboard that the Mac has at that
 moment, whatever its language. A text says itself which letters it has.

@@ -87,8 +87,8 @@ def middle_of(picture: Path, colour: Colour) -> Spot | None:
     subprocess.run(["sips", "-s", "format", "bmp", picture, "--out", bitmap], check=True, stdout=subprocess.DEVNULL)
     data = bitmap.read_bytes()
     bitmap.unlink()
-    (start,) = struct.unpack_from("<I", data, 10)
-    width, height, _, bits = struct.unpack_from("<iiHH", data, 18)
+    start, *_ = cast("tuple[int]", struct.unpack_from("<I", data, 10))
+    width, height, _, bits = cast("tuple[int, int, int, int]", struct.unpack_from("<iiHH", data, 18))
     line, pixel = (width * bits + 31) // 32 * 4, bits // 8
     red, green, blue = colour
     found = [
@@ -265,6 +265,11 @@ class Worker:
 # -- The apps.
 
 
+def runs(name: str) -> bool:
+    """Whether macOS has a program of this name at work."""
+    return subprocess.run(["pgrep", "-x", name], stdout=subprocess.DEVNULL, check=False).returncode == 0
+
+
 def wait_for(holds: Callable[[], bool], seconds: float = 10) -> bool:
     until = time.monotonic() + seconds
     while not (held := holds()) and time.monotonic() < until:
@@ -293,18 +298,28 @@ class Diary:
     def forget(self) -> None:
         self.known = len(self.lines())
 
+    def shows(self) -> bool:
+        """Whether its window is in the space that shows."""
+        told = [row["now"] for row in self.lines() if row["what"] == "its space shows"]
+        return told[-1:] == [True]
+
+    def lies_under(self, app: str) -> list[Row]:
+        """The windows of that app that lie over it now."""
+        last = {row["window"]: row for row in self.lines() if row["what"] in ("covered", "uncovered")}
+        return [row for row in last.values() if row["what"] == "covered" and row["by"] == app]
+
     def is_in_front(self) -> bool:
         moves = [row["what"] for row in self.lines() if row["what"] in ("came to the front", "went to the back")]
         return moves[-1:] == ["came to the front"]
 
 
 def build_apps(folder: Path) -> None:
-    """Target.app and Cover.app. A program tells by the name of its app which one it is."""
+    """Target.app, Cover.app and Movie.app. A program tells by the name of its app which one it is."""
     folder.mkdir(parents=True)
     program = folder / "program"
     subprocess.run(["xcrun", "swiftc", "-parse-as-library", "-swift-version", "5", HERE / "Target.swift", "-o", program],
                    check=True)
-    for name in ("Target", "Cover"):
+    for name in ("Target", "Cover", "Movie"):
         contents = folder / f"{name}.app" / "Contents"
         (contents / "MacOS").mkdir(parents=True)
         shutil.copy2(program, contents / "MacOS" / name)
@@ -332,6 +347,9 @@ _graphics.CGEventSourceSecondsSinceLastEventType.restype = ctypes.c_double
 _graphics.CGEventSourceSecondsSinceLastEventType.argtypes = [ctypes.c_int32, ctypes.c_uint32]
 _graphics.CGEventCreateKeyboardEvent.restype = ctypes.c_void_p
 _graphics.CGEventCreateKeyboardEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint16, ctypes.c_bool]
+_graphics.CGEventSetFlags.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
+_graphics.CGEventCreateMouseEvent.restype = ctypes.c_void_p
+_graphics.CGEventCreateMouseEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint32, _Point, ctypes.c_uint32]
 _graphics.CGEventPost.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
 
 
@@ -344,15 +362,82 @@ def put_pointer(at: Spot) -> None:
     _graphics.CGWarpMouseCursorPosition(_Point(at.x, at.y))
 
 
-KEY_X = 7
-_FROM_THE_KEYBOARD, _HARDWARE, _LEFT_DOWN, _KEY_DOWN = 0, 1, 1, 10
+KEY_X, TAB, COMMAND, CONTROL, ARROW_RIGHT = 7, 48, 55, 59, 124
+COMMAND_HELD, CONTROL_HELD, OF_AN_ARROW = 0x100000, 0x40000, 0x800000 | 0x200000
+"""Of CGEventFlags. An arrow key has the last two by itself."""
+_FROM_A_HAND, _HARDWARE, _LEFT_DOWN, _LEFT_UP, _KEY_DOWN = 0, 1, 1, 2, 10
 _HAND = _graphics.CGEventSourceCreate(_HARDWARE)
 
 
 def type_by_hand(key: int) -> None:
     """As if somebody at the Mac pressed it: macOS decides which app it goes to, and counts it as a key of the hardware."""
     for pressed in (True, False):
-        _graphics.CGEventPost(_FROM_THE_KEYBOARD, _graphics.CGEventCreateKeyboardEvent(_HAND, key, pressed))
+        _graphics.CGEventPost(_FROM_A_HAND, _graphics.CGEventCreateKeyboardEvent(_HAND, key, pressed))
+        time.sleep(0.01)
+
+
+def _press_while(holder: int, held: int, key: int, flags: int) -> None:
+    """macOS takes the first one for held until it has come up again."""
+    for which, pressed, now in ((holder, True, held), (key, True, flags), (key, False, flags), (holder, False, 0)):
+        event = _graphics.CGEventCreateKeyboardEvent(_HAND, which, pressed)
+        _graphics.CGEventSetFlags(event, now)
+        _graphics.CGEventPost(_FROM_A_HAND, event)
+        time.sleep(0.06)  # The Dock has to see each of them.
+
+
+def switch_by_hand() -> None:
+    """To the app that was in front before this one."""
+    _press_while(COMMAND, COMMAND_HELD, TAB, COMMAND_HELD)
+
+
+def slide_by_hand() -> None:
+    """To the space on the right of this one."""
+    _press_while(CONTROL, CONTROL_HELD, ARROW_RIGHT, CONTROL_HELD | OF_AN_ARROW)
+
+
+class Shown(NamedTuple):
+    """A window on the screen, and whose it is."""
+
+    app: str
+    left: float
+    top: float
+    wide: float
+    high: float
+
+    def holds(self, spot: Spot) -> bool:
+        return 0 <= spot.x - self.left < self.wide and 0 <= spot.y - self.top < self.high
+
+
+def on_the_screen() -> list[Shown]:
+    """The windows of documents, from the front to the back."""
+    ask = """ObjC.import('CoreGraphics');
+        const all = $.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, $.kCGNullWindowID);
+        const documents = ObjC.deepUnwrap(ObjC.castRefToObject(all)).filter(it => it.kCGWindowLayer === 0);
+        JSON.stringify(documents.map(({kCGWindowOwnerName: app, kCGWindowBounds: {X, Y, Width, Height}}) =>
+            [app, X, Y, Width, Height]))"""
+    command = ["osascript", "-l", "JavaScript", "-e", ask]
+    told = subprocess.run(command, capture_output=True, text=True, check=True, timeout=30).stdout
+    return [Shown(*window) for window in json.loads(told)]
+
+
+def hide(app: str) -> None:
+    ask = f'tell application "System Events" to set visible of process "{app}" to false'
+    subprocess.run(["osascript", "-e", ask], capture_output=True, check=True, timeout=30)
+
+
+def in_the_dock(app: str) -> Spot:
+    """The middle of its picture there."""
+    ask = ('tell application "System Events" to tell process "Dock" to get {position, size} of '
+           f'(first UI element of list 1 whose name is "{app}")')
+    told = subprocess.run(["osascript", "-e", ask], capture_output=True, text=True, check=True, timeout=30).stdout
+    left, top, wide, high = (float(part) for part in told.split(","))
+    return Spot(left + wide / 2, top + high / 2)
+
+
+def click_by_hand(at: Spot) -> None:
+    """The pointer goes there, too."""
+    for kind in (_LEFT_DOWN, _LEFT_UP):
+        _graphics.CGEventPost(_FROM_A_HAND, _graphics.CGEventCreateMouseEvent(_HAND, kind, _Point(at.x, at.y), 0))
         time.sleep(0.01)
 
 
@@ -459,8 +544,7 @@ class Stage:
     def begin(self) -> None:
         self.put_away_alerts()
         subprocess.run(["pkill", "-x", "Target"], check=False)
-        is_there = ["pgrep", "-x", "Target"]
-        wait_for(lambda: subprocess.run(is_there, stdout=subprocess.DEVNULL, check=False).returncode != 0)
+        wait_for(lambda: not runs("Target"))
         self.target.path.unlink(missing_ok=True)
         self.target.known, self.mark = 0, None
         self.cover.forget()

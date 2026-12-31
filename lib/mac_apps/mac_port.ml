@@ -93,9 +93,15 @@ module type S = sig
 
   val numbered : int -> window option
 
-  val is_anywhere : int -> bool
-  (** The window with this number is in a space, shown or not. One that its app
-      has closed and keeps is in none, nor is that of a tab behind another. *)
+  val spaces_of : int -> int list option
+  (** The spaces that the window with this number is in, shown or not. One that its
+      app has closed and keeps is in none, nor is that of a tab behind another.
+      [None] when macOS does not say. *)
+
+  val spaces_shown : unit -> int list
+  (** One for each display, and none when macOS does not say. A display on its way to
+      another space has the one that it comes from until it is there, and what a hand
+      does meanwhile gets lost. *)
 
   val app_in_front : unit -> int option
   (** Its pid. It need not have a window. *)
@@ -105,6 +111,11 @@ module type S = sig
       app: used the button of the mouse or a key, or swiped to another space. macOS
       tells of it at the end of the half second that it was in, and gives the time at
       which that began. What {!mouse}, {!wheel} and {!key} send does not count. *)
+
+  val brings_up_what_is_pressed : unit -> bool
+  (** Whether a window that gets the keyboard by what {!mouse} presses in it can come up
+      over all others, also when its app is in the back. It does so on macOS 26, though
+      not every time. *)
 
   val program : int -> program option
 
@@ -128,7 +139,7 @@ module type S = sig
   (** Pixels in a point, where the window is. *)
 
   val picture : lens -> frame -> width:int -> height:int -> (string, string) result
-  (** PNG of this part of the window. *)
+  (** PNG of this part of the window, with what hangs on it, such as a sheet. *)
 
   val glimpse : lens -> frame -> width:int -> height:int -> (string, string) result
   (** The same as a byte of grey for each pixel. *)

@@ -91,13 +91,16 @@ let run { picture; longest_run; manifest } env =
       (fun ?id name arguments ->
          in_a_thread ~label:name (fun () -> Of_this_mac.answer ?id worker name arguments))
       ~transport:(Stdio.create ~stdin:(Eio.Stdenv.stdin env) ~stdout:(Eio.Stdenv.stdout env) ~max_size:max_int ()) in
-  let rec let_apps_go () =
-    Eio.Time.sleep clock Active.while_;
-    in_a_thread ~label:"let-apps-go" (fun () -> Of_this_mac.let_go worker);
-    let_apps_go () in
+  (* macOS tells only a program with a run loop that somebody has gone to another app. *)
+  let rec look_after_apps () =
+    Of_this_mac.until_told worker;
+    Of_this_mac.look_after worker;
+    Unix.sleepf Active.glance;
+    look_after_apps () in
   let until_the_end () =
     Eio.Condition.loop_no_mutex changed (fun () -> if Atomic.get over then Some () else None);
     Of_this_mac.stop worker;
     (* A call that goes on is in a thread that may wait for its app much longer. *)
     Unix._exit 0 in
-  Eio.Fiber.all [ serve; let_apps_go; until_the_end ]
+  Eio.Fiber.all
+    [ serve; (fun () -> in_a_thread ~label:"look-after-apps" look_after_apps); until_the_end ]

@@ -11,7 +11,8 @@
   Add-on gives them `mac_windows`, `mac_look` and `mac_run`: one call does
   several steps in a window (click, fill, type, drag, choose from menus, wait),
   shows the window in between and at the end, and says what each step did. The
-  app stays behind whatever is in front. It needs macOS 26, and the Accessibility
+  app stays behind whatever is in front, or in the space that it is in, as when
+  it fills the screen. It needs macOS 26, and the Accessibility
   and Screen & System Audio Recording permissions for the app that masc was
   started in. An install on a Mac declares the package, and no Keeper gets the
   tools before an admin turns `맥 앱 쓰기` on in its settings

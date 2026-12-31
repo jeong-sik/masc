@@ -13,13 +13,16 @@ module Make (Mac : S) : sig
 
   val during : Looks.shared -> Desk.Make(Mac).t -> turns -> front:bool -> longest:float -> (t -> 'a) -> 'a
   (** Waits until no other run has the screen, if it works in front. When it is
-      over, the app that was in front comes back, and so does the cursor. *)
+      over, each display shows its space again, and the window that somebody was in
+      is in front, with the cursor where it was. Whoever has taken the screen back
+      by then keeps it as it is. *)
 
   val behind_others : t -> (unit -> 'a) -> 'a
   (** What is done here can bring an app to the front, as when it shows an alert or
       opens a link, or a window of the run's app over the one that somebody works
-      in. What was there comes back, unless the run works in front or somebody at
-      the Mac has gone to the other app. macOS does not say who did it. An app of the
+      in. When they are in another window of that app, it can take the screen to
+      another space. What was there comes back, unless the run has the screen or
+      somebody at the Mac has gone there. macOS does not say who did it. An app of the
       run that has opened a window came up by itself, and any other one while nobody
       used the mouse or the keyboard. An app that another run has is left to that one,
       in front, too. *)
@@ -27,12 +30,17 @@ module Make (Mac : S) : sig
   val give_way : t -> unit
   (** The same before all of it is done, for what has come up by now. *)
 
+  val look_again : t -> unit
+  (** In the middle of what is done there, as if it were done in two parts: somebody can
+      come to the app of the run meanwhile, or leave it. *)
+
   val take_turn : t -> int -> unit
   (** Waits until no other run is in the app with this pid. The one that it had
       is free then, and its keyboard is where somebody at the Mac had it. *)
 
   val work_in : t -> window -> (unit, string) result
-  (** From now on in this window. *)
+  (** From now on in this window. An error when it has to come to the front for that and
+      somebody has taken the screen back. *)
 
   val place : t -> window option
   (** The window, as it was when the run came there. *)
@@ -40,23 +48,30 @@ module Make (Mac : S) : sig
   val window : t -> (window, string) result
   (** The window as it is. *)
 
+  val keep_it_listed : t -> window -> bool
+  (** In another space macOS tells what is in one window of an app, the one that the app
+      works in. This one is it again when another one has opened there. False when its app
+      does not go back to it, as when it waits for an answer in the other one. *)
+
   val aim : t -> unchanged:int list -> (Aim.Make(Mac).t, string) result
 
   val note : t -> unit
-  (** What is on the screen now is not new to the run. Only the first time counts,
-      and to have a turn does it, too. *)
+  (** What is open now is not new to the run, in whatever space it is. Only the
+      first time counts, and to have a turn does it, too. *)
 
   val is_new : t -> window -> bool
-  (** It has come up on the screen since. *)
+  (** It has opened since. *)
 
   val has_started : t -> int -> unit
-  (** The app with this pid, which the run opens. *)
+  (** The app with this pid, which macOS starts for the run, or gives a file to. *)
 
   val in_time : t -> (unit, string) result
   (** An error when its [longest] seconds are over. Those that it waits for its turns
       do not count. *)
 
-  val let_go : Looks.shared -> turns -> unit
-  (** The apps that no run has used for a while are in the back again, for all they
-      know. *)
+  val look_after : Looks.shared -> turns -> unit
+  (** Each app that a run has told that it is in front, and that no run is in now. When
+      somebody has come there, the window that they see has the keyboard, and not the one
+      of the run. An app that no run has used for a while is in the back again, for all it
+      knows, and it is that window which comes up with it later. *)
 end

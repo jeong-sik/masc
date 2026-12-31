@@ -71,6 +71,29 @@ export function documentTabsStorageKey(scope: DocumentTabScope): string {
   ])
 }
 
+export function normalizeDocumentTabIds(ids: readonly string[]): readonly string[] {
+  const deduped: string[] = []
+  const seen = new Set<string>()
+  for (const raw of ids) {
+    const trimmed = raw.trim()
+    if (trimmed === '' || trimmed !== raw || seen.has(raw)) continue
+    seen.add(raw)
+    deduped.push(raw)
+  }
+  return deduped
+}
+
+export function nextActiveTabAfterClose(
+  ids: readonly string[],
+  closingId: string,
+): string | null {
+  const idx = ids.indexOf(closingId)
+  if (idx === -1) return ids[ids.length - 1] ?? null
+  const remaining = ids.filter((id) => id !== closingId)
+  if (remaining.length === 0) return null
+  return remaining[idx] ?? remaining[idx - 1] ?? null
+}
+
 export function boundDocumentTabIds(
   ids: readonly string[],
   options?: {
@@ -80,14 +103,7 @@ export function boundDocumentTabIds(
 ): readonly string[] {
   const max = Math.max(0, options?.max ?? MAX_PERSISTED_DOCUMENT_TABS)
   const keepIds = options?.keepIds
-  const deduped: string[] = []
-  const seen = new Set<string>()
-  for (const raw of ids) {
-    const trimmed = raw.trim()
-    if (trimmed === '' || trimmed !== raw || seen.has(raw)) continue
-    seen.add(raw)
-    deduped.push(raw)
-  }
+  const deduped = normalizeDocumentTabIds(ids)
   if (deduped.length <= max) return deduped
   const dropCount = deduped.length - max
   const dropped = new Set<number>()

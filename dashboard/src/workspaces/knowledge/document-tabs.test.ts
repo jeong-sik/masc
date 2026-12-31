@@ -36,6 +36,7 @@ import {
   documentTabScopeFromSession,
   documentTabShortcutAction,
   documentTabsStorageKey,
+  nextActiveTabAfterClose,
   pruneDocumentTabIds,
   readPersistedDocumentTabs,
   reorderDocumentTabs,
@@ -436,6 +437,12 @@ describe('DocumentTabs sessionStorage persistence helpers', () => {
     const open = ['a', 'b', 'c']
     expect(pruneDocumentTabIds(open, new Set(['a', 'b', 'c']))).toBe(open)
     expect(pruneDocumentTabIds(open, new Set(['a']), new Set(['c']))).toEqual(['a', 'c'])
+
+    // nextActiveTabAfterClose aligns selected document with DocumentTabs focus restoration
+    expect(nextActiveTabAfterClose(['a', 'b', 'c'], 'a')).toBe('b')
+    expect(nextActiveTabAfterClose(['a', 'b', 'c'], 'b')).toBe('c')
+    expect(nextActiveTabAfterClose(['a', 'b', 'c'], 'c')).toBe('b')
+    expect(nextActiveTabAfterClose(['a'], 'a')).toBeNull()
   })
 })
 
@@ -628,6 +635,117 @@ describe('WikiTab & ArtifactsTab persistence, authoritative pruning, and epoch i
     expect(readPersistedDocumentTabs(scopeB)).toEqual(['page-a'])
     expect(readPersistedDocumentTabs(scopeA)).toEqual(['page-a', 'page-b'])
     accBView.unmount()
+  })
+
+  it('preserves all 8 persisted WikiTab tabs (u1..u8) without auto-selecting or evicting for an unrelated top page auto1, and keeps >8 live tabs in overflow while bounding storage to 8', async () => {
+    resetAuthStateForTests()
+    const session = makeSignedInSession({ accountId: 'acc-wiki-8', role: 'admin', workspaceId: 'ws-wiki-8' })
+    authSession.value = session
+    activeWorkspaceId.value = 'ws-wiki-8'
+    bumpSessionEpoch()
+    const scope = documentTabScopeFromSession(session, 'wiki')!
+
+    const userSlugs = Array.from({ length: 8 }, (_, idx) => `u${idx + 1}`)
+    writePersistedDocumentTabs(scope, userSlugs)
+
+    setupWikiFetch({
+      pages: [
+        makeWikiPageFixture('auto1', 'Auto First Page'),
+        ...userSlugs.map((slug, idx) => makeWikiPageFixture(slug, `User Page ${idx + 1}`)),
+      ],
+      hasNextPage: false,
+      pagesUnreadable: 0,
+      pagesTotal: 9,
+    })
+
+    const view = render(html`
+      <${RoutedScreen} screen=${WikiTab} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+    `)
+    await waitFor(() => {
+      expect(view.getByTestId('doc-tab-u1').getAttribute('aria-selected')).toBe('true')
+    })
+
+    // auto1 was NOT auto-selected or appended; all 8 restored tabs u1..u8 remain intact in storage & UI
+    expect(view.queryByTestId('doc-tab-auto1')).toBeNull()
+    expect(view.getByTestId('doc-tabs-overflow-trigger').textContent).toContain('+2')
+    expect(readPersistedDocumentTabs(scope)).toEqual(userSlugs)
+
+    // Clicking auto1 explicitly opens it as a 9th live tab without evicting u1 from live tabs,
+    // while sessionStorage remains bounded to max 8
+    fireEvent.click(view.getByRole('button', { name: /Auto First Page/ }))
+    await waitFor(() => {
+      expect(view.getByTestId('doc-tab-auto1').getAttribute('aria-selected')).toBe('true')
+    })
+    expect(view.getByTestId('doc-tab-u1')).toBeTruthy()
+    expect(view.getByTestId('doc-tabs-overflow-trigger').textContent).toContain('+3')
+    expect(readPersistedDocumentTabs(scope)).toHaveLength(MAX_PERSISTED_DOCUMENT_TABS)
+    expect(readPersistedDocumentTabs(scope)).toContain('auto1')
+    view.unmount()
+  })
+
+  it('preserves all 8 persisted ArtifactsTab tabs (u1..u8) without auto-selecting or evicting for an unrelated top artifact auto1', async () => {
+    resetAuthStateForTests()
+    const session = makeSignedInSession({ accountId: 'acc-art-8', role: 'admin', workspaceId: 'ws-art-8' })
+    authSession.value = session
+    activeWorkspaceId.value = 'ws-art-8'
+    bumpSessionEpoch()
+    const scope = documentTabScopeFromSession(session, 'artifact')!
+
+    const autoId = `artifact-${'0'.repeat(32)}`
+    const userIds = Array.from({ length: 8 }, (_, idx) => `artifact-${String(idx + 1).repeat(32)}`)
+    const allArtifacts = [
+      makeArtifactFixture(autoId, 'Auto First Artifact'),
+      ...userIds.map((id, idx) => makeArtifactFixture(id, `User Artifact ${idx + 1}`)),
+    ]
+    writePersistedDocumentTabs(scope, userIds)
+
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(480)
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(600)
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (isPublishedArtifactsListGqlUrl(url)) {
+        return new Response(JSON.stringify(makePublishedArtifactsListingGqlEnvelope({
+          artifacts: allArtifacts,
+          diagnostics: [],
+        })), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      if (isPublishedArtifactDetailGqlUrl(url)) {
+        const id = String(parseGqlVariables(url).artifactId ?? userIds[0])
+        const found = allArtifacts.find((a) => a.id === id) ?? allArtifacts[0]!
+        return new Response(JSON.stringify(makePublishedArtifactDocumentGqlEnvelope({
+          artifact: found,
+          content: `# ${found.title}`,
+          revisions: [],
+        })), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      return new Response(JSON.stringify({ checks: [], diagnostics: [] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }) as typeof fetch
+
+    // 1. Cold mount (list loads asynchronously): selects u1, never evicts u1 for auto1
+    const coldView = render(html`
+      <${RoutedScreen} screen=${ArtifactsTab} subroute="artifacts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+    `)
+    await waitFor(() => {
+      expect(coldView.getByTestId(`doc-tab-${userIds[0]}`).getAttribute('aria-selected')).toBe('true')
+    })
+    expect(coldView.queryByTestId(`doc-tab-${autoId}`)).toBeNull()
+    expect(coldView.getByTestId('doc-tabs-overflow-trigger').textContent).toContain('+2')
+    expect(readPersistedDocumentTabs(scope)).toEqual(userIds)
+    coldView.unmount()
+
+    // 2. Warm remount (list already cached in resourceCache): still selects u1 and preserves u1..u8
+    const warmView = render(html`
+      <${RoutedScreen} screen=${ArtifactsTab} subroute="artifacts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+    `)
+    await waitFor(() => {
+      expect(warmView.getByTestId(`doc-tab-${userIds[0]}`).getAttribute('aria-selected')).toBe('true')
+    })
+    expect(warmView.queryByTestId(`doc-tab-${autoId}`)).toBeNull()
+    expect(readPersistedDocumentTabs(scope)).toEqual(userIds)
+    warmView.unmount()
   })
 
   it('persists ArtifactsTab openTabIds, skips pruning when diagnostics exist, prunes on authoritative index, isolates accounts, and preserves freshly opened tabs', async () => {

@@ -100,11 +100,11 @@ import { documentShare, latestShare } from './artifact-share-state'
 import { followShareRequests, reportShare, rereadShare } from './artifact-share-requests'
 import {
   DocumentTabs,
-  MAX_PERSISTED_DOCUMENT_TABS,
   UnsavedRowMark,
-  boundDocumentTabIds,
   documentTabScopeFromSession,
   documentTabsStorageKey,
+  nextActiveTabAfterClose,
+  normalizeDocumentTabIds,
   pruneDocumentTabIds,
   readPersistedDocumentTabs,
   reorderDocumentTabs,
@@ -186,12 +186,26 @@ function buildInitialArtifactTabIds(
   selected: string | null,
 ): readonly string[] {
   const persisted = readPersistedDocumentTabs(scope)
-  const keepIds = new Set<string>(unsavedIds)
-  if (selected) keepIds.add(selected)
-  return boundDocumentTabIds(
-    [...persisted, ...unsavedIds, ...(selected ? [selected] : [])],
-    { max: Math.max(MAX_PERSISTED_DOCUMENT_TABS, keepIds.size), keepIds },
-  )
+  return normalizeDocumentTabIds([
+    ...persisted,
+    ...unsavedIds,
+    ...(selected ? [selected] : []),
+  ])
+}
+
+function pickInitialArtifactSelection(
+  entityId: string | undefined,
+  unsavedIds: readonly string[],
+  scope: DocumentTabScope | null,
+  artifacts: readonly PublishedArtifactItem[],
+): string | null {
+  if (entityId) return entityId
+  const lastUnsaved = unsavedIds.at(-1)
+  if (lastUnsaved) return lastUnsaved
+  if (artifacts.length === 0) return null
+  const existing = new Set(artifacts.map((a) => a.id))
+  const restored = readPersistedDocumentTabs(scope).find((id) => existing.has(id))
+  return restored ?? artifacts[0]?.id ?? null
 }
 
 export function ArtifactsTab(props: WorkspaceViewProps) {
@@ -220,8 +234,8 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   // An artifact with unsaved edits comes back as it was left: its tab open, in the draft editor.
   // An address that names no artifact, as the menu's does, selects the one edited last.
   const unsavedEdits = unsavedArtifactEdits()
-  const [selectedId, setSelectedId] = useState<string | null>(
-    () => props.entityId ?? [...unsavedEdits.keys()].at(-1) ?? artifacts[0]?.id ?? null,
+  const [selectedId, setSelectedId] = useState<string | null>(() =>
+    pickInitialArtifactSelection(props.entityId, [...unsavedEdits.keys()], tabScope, artifacts),
   )
   const [selectedRevision, setSelectedRevision] = useState<string | null>(linkedRev)
   const [kbdCursorIndex, setKbdCursorIndex] = useState<number | null>(null)
@@ -256,20 +270,11 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   unsavedEditsRef.current = unsavedEdits
 
   const setOpenTabIds = useCallback(
-    (
-      updater: readonly string[] | ((prev: readonly string[]) => readonly string[]),
-      pinnedId?: string | null,
-    ) => {
+    (updater: readonly string[] | ((prev: readonly string[]) => readonly string[])) => {
       setScopedOpenTabIds((current) => {
         const base = current.scopeKey === tabScopeKey ? current.ids : []
         const rawNext = typeof updater === 'function' ? updater(base) : updater
-        const keepIds = new Set<string>(unsavedEditsRef.current.keys())
-        const active = pinnedId !== undefined ? pinnedId : selectedIdRef.current
-        if (active) keepIds.add(active)
-        const next = boundDocumentTabIds(rawNext, {
-          max: Math.max(MAX_PERSISTED_DOCUMENT_TABS, keepIds.size),
-          keepIds,
-        })
+        const next = normalizeDocumentTabIds(rawNext)
         if (current.scopeKey === tabScopeKey && stringListsEqual(current.ids, next)) return current
         return { scopeKey: tabScopeKey, ids: next }
       })
@@ -340,20 +345,20 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const openArtifactTab = useCallback((id: string) => {
     setSelectedId(id)
     setSelectedRevision(null)
-    setOpenTabIds((prev) => (prev.includes(id) ? prev : [...prev, id]), id)
+    setOpenTabIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
   }, [setOpenTabIds])
 
   // The address names an artifact: that one is selected, once for each address.
   useLayoutEffect(() => {
     if (props.entityId) {
       setSelectedId(props.entityId)
-      setOpenTabIds((prev) => (prev.includes(props.entityId!) ? prev : [...prev, props.entityId!]), props.entityId)
+      setOpenTabIds((prev) => (prev.includes(props.entityId!) ? prev : [...prev, props.entityId!]))
     }
   }, [props.entityId, setOpenTabIds])
 
   useEffect(() => {
     if (!canListArtifacts || !selectedId) return
-    setOpenTabIds((prev) => (prev.includes(selectedId) ? prev : [...prev, selectedId]), selectedId)
+    setOpenTabIds((prev) => (prev.includes(selectedId) ? prev : [...prev, selectedId]))
   }, [canListArtifacts, selectedId, setOpenTabIds])
 
   useEffect(() => {
@@ -434,10 +439,12 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     if (!listCurrent) return
     markViewSynced()
     const selected = selectedIdRef.current
-    if (selected !== null && (selected === props.entityId || artifacts.some((a) => a.id === selected))) return
-    const first = artifacts[0]?.id ?? null
-    setSelectedId(first)
-    if (first !== null) setOpenTabIds((tabs) => (tabs.includes(first) ? tabs : [...tabs, first]), first)
+    const existingIds = new Set(artifacts.map((a) => a.id))
+    if (selected !== null && (selected === props.entityId || existingIds.has(selected))) return
+    const restored = openTabIdsRef.current.find((id) => existingIds.has(id))
+    const next = restored ?? artifacts[0]?.id ?? null
+    setSelectedId(next)
+    if (next !== null) setOpenTabIds((tabs) => (tabs.includes(next) ? tabs : [...tabs, next]))
   }, [artifacts, listCurrent, props.entityId, setOpenTabIds])
 
   useEffect(() => {
@@ -736,11 +743,10 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       delete next[id]
       return next
     })
-    const remaining = openTabIdsRef.current.filter((t) => t !== id)
     const nextSelected = selectedIdRef.current === id
-      ? (remaining[remaining.length - 1] ?? null)
+      ? nextActiveTabAfterClose(openTabIdsRef.current, id)
       : selectedIdRef.current
-    setOpenTabIds((prev) => prev.filter((t) => t !== id), nextSelected)
+    setOpenTabIds((prev) => prev.filter((t) => t !== id))
     if (selectedIdRef.current === id) {
       setSelectedId(nextSelected)
       setSelectedRevision(null)

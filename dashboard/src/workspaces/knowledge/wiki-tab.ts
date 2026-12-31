@@ -64,11 +64,11 @@ import { rereadWiki, useWikiRead, type WikiRead } from './wiki-read'
 import { WikiLogPanel } from './wiki-log-panel'
 import {
   DocumentTabs,
-  MAX_PERSISTED_DOCUMENT_TABS,
   UnsavedRowMark,
-  boundDocumentTabIds,
   documentTabScopeFromSession,
   documentTabsStorageKey,
+  nextActiveTabAfterClose,
+  normalizeDocumentTabIds,
   pruneDocumentTabIds,
   readPersistedDocumentTabs,
   reorderDocumentTabs,
@@ -196,12 +196,11 @@ function buildInitialWikiOpenSlugs(
   entityId?: string,
 ): readonly string[] {
   const persisted = readPersistedDocumentTabs(scope)
-  const keepIds = new Set<string>(draftedSlugs)
-  if (entityId) keepIds.add(entityId)
-  return boundDocumentTabIds(
-    [...persisted, ...draftedSlugs, ...(entityId ? [entityId] : [])],
-    { max: Math.max(MAX_PERSISTED_DOCUMENT_TABS, keepIds.size), keepIds },
-  )
+  return normalizeDocumentTabIds([
+    ...persisted,
+    ...draftedSlugs,
+    ...(entityId ? [entityId] : []),
+  ])
 }
 
 function WikiTabContentBody(props: WikiTabContentProps) {
@@ -269,20 +268,11 @@ function WikiTabContentBody(props: WikiTabContentProps) {
   openSlugsRef.current = openSlugs
 
   const setOpenSlugs = useCallback(
-    (
-      updater: readonly string[] | ((prev: readonly string[]) => readonly string[]),
-      pinnedSlug?: string | null,
-    ) => {
+    (updater: readonly string[] | ((prev: readonly string[]) => readonly string[])) => {
       setScopedOpenSlugs((current) => {
         const base = current.scopeKey === tabScopeKey ? current.ids : []
         const rawNext = typeof updater === 'function' ? updater(base) : updater
-        const keepIds = new Set<string>(draftsBySlugRef.current.keys())
-        const active = pinnedSlug !== undefined ? pinnedSlug : selectedSlugRef.current
-        if (active) keepIds.add(active)
-        const next = boundDocumentTabIds(rawNext, {
-          max: Math.max(MAX_PERSISTED_DOCUMENT_TABS, keepIds.size),
-          keepIds,
-        })
+        const next = normalizeDocumentTabIds(rawNext)
         if (current.scopeKey === tabScopeKey && stringListsEqual(current.ids, next)) return current
         return { scopeKey: tabScopeKey, ids: next }
       })
@@ -454,15 +444,17 @@ function WikiTabContentBody(props: WikiTabContentProps) {
     return () => clearTimeout(timer)
   }, [editing, editorViewMode, editBody])
 
-  // The screen opens on the page changed last. From then on the reader opens and closes pages: a list that is read
-  // again, or narrowed, moves nobody.
+  // The screen opens on a surviving restored tab when one exists, otherwise on the page changed last.
+  // From then on the reader opens and closes pages: a list that is read again, or narrowed, moves nobody.
   const openedOnRef = useRef(false)
   const changedLast = displayedPages[0]?.slug
   useEffect(() => {
     if (openedOnRef.current || changedLast === undefined) return
     openedOnRef.current = true
-    setSelectedSlug((prev) => prev ?? changedLast)
-  }, [changedLast])
+    const existingSlugs = new Set(displayedPages.map((p) => p.slug))
+    const restoredSlug = openSlugsRef.current.find((slug) => existingSlugs.has(slug))
+    setSelectedSlug((prev) => prev ?? restoredSlug ?? changedLast)
+  }, [changedLast, displayedPages])
 
   const rereadIndex = props.index.reread
   const loadPickerPages = useCallback((reason: 'mount' | 'manual') => {
@@ -479,7 +471,7 @@ function WikiTabContentBody(props: WikiTabContentProps) {
 
   useEffect(() => {
     if (!selectedSlug) return
-    setOpenSlugs((prev) => (prev.includes(selectedSlug) ? prev : [...prev, selectedSlug]), selectedSlug)
+    setOpenSlugs((prev) => (prev.includes(selectedSlug) ? prev : [...prev, selectedSlug]))
   }, [selectedSlug, setOpenSlugs])
 
   useEffect(() => {
@@ -523,7 +515,7 @@ function WikiTabContentBody(props: WikiTabContentProps) {
         ?? displayedPages[0]?.slug
         ?? null)
       : undefined
-    setOpenSlugs((prev) => pruneDocumentTabIds(prev, existingSlugs, preserveSlugs), fallbackSlug)
+    setOpenSlugs((prev) => pruneDocumentTabIds(prev, existingSlugs, preserveSlugs))
     if (activeMissing) {
       setSelectedSlug(fallbackSlug ?? null)
     }
@@ -581,11 +573,10 @@ function WikiTabContentBody(props: WikiTabContentProps) {
       }
       updateWikiDraft(slug, () => null)
     }
-    const remaining = openSlugsRef.current.filter((s) => s !== slug)
     const nextSelected = selectedSlugRef.current === slug
-      ? (remaining[remaining.length - 1] ?? null)
+      ? nextActiveTabAfterClose(openSlugsRef.current, slug)
       : selectedSlugRef.current
-    setOpenSlugs((prev) => prev.filter((s) => s !== slug), nextSelected)
+    setOpenSlugs((prev) => prev.filter((s) => s !== slug))
     if (selectedSlugRef.current === slug) {
       setSelectedSlug(nextSelected)
     }
@@ -767,7 +758,7 @@ function WikiTabContentBody(props: WikiTabContentProps) {
               setCreatingNew(false)
               setSelectedSlug(savedSlug)
             } else if (mountedRef.current) {
-              setOpenSlugs((prev) => (prev.includes(savedSlug) ? prev : [...prev, savedSlug]), savedSlug)
+              setOpenSlugs((prev) => (prev.includes(savedSlug) ? prev : [...prev, savedSlug]))
             }
           }
           const saved = `${savedSlug} (rev ${result.revision}) ${result.action === 'CREATED' ? '생성' : '저장'} 완료`

@@ -1444,10 +1444,9 @@ let reserve_first_reads ~now (m : Model.t) cmds =
          | Cmd.Get_repository_activity { repo_id } ->
              let infra = Infra_store.reserve_repo_activity ~read ~repo_id m.infra in
              if infra == m.infra then m else { m with infra }
-         | Cmd.Get_workspace_search { scope; query }
-           when Wire_infra.equal_workspace_scope scope m.infra.code.scope
-                && Option.equal String.equal m.infra.code.active_search_query
-                     (Some query) ->
+         | Cmd.Get_workspace_search { scope; query; generation }
+           when Infra_store.workspace_search_is_current ~scope ~query ~generation
+                  m.infra ->
              let code =
                {
                  m.infra.code with

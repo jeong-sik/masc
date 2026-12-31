@@ -155,6 +155,7 @@ type get_request =
   | Get_workspace_search of {
       scope : Wire_infra.workspace_scope;
       query : string;
+      generation : int;
     }
   | Get_workspace_file of {
       scope : Wire_infra.workspace_scope;
@@ -918,7 +919,7 @@ let get_request_path = function
   | Get_workspace_children { scope; dir } ->
       Wire_infra.workspace_children_path ~scope ~path:dir ()
   | Get_workspace_files { scope } -> Wire_infra.workspace_files_path ~scope ()
-  | Get_workspace_search { scope; query } ->
+  | Get_workspace_search { scope; query; generation = _ } ->
       Wire_infra.workspace_search_path ~scope ~query ()
   | Get_workspace_file { scope; path } ->
       Wire_infra.workspace_file_path ~scope ~path ()

@@ -1279,7 +1279,7 @@ let suites =
                          {
                            req =
                              Cmd.Get_workspace_search
-                               { scope = Wire_infra.Ws_project; query = "foo" };
+                               { scope = Wire_infra.Ws_project; query = "foo"; generation = 1 };
                            _;
                          } ->
                          true
@@ -1295,7 +1295,7 @@ let suites =
                          {
                            req =
                              Cmd.Get_workspace_search
-                               { scope = Wire_infra.Ws_project; query = "bar" };
+                               { scope = Wire_infra.Ws_project; query = "bar"; generation = 2 };
                            _;
                          } ->
                          true
@@ -1325,7 +1325,7 @@ let suites =
                        epoch = m_bar.epoch;
                        reply =
                          Msg.Reply_workspace_search
-                           { scope = Wire_infra.Ws_project; query = "foo"; result = Error err_500 };
+                           { scope = Wire_infra.Ws_project; query = "foo"; generation = 1; result = Error err_500 };
                      })
               in
               Alcotest.(check (option string))
@@ -1344,7 +1344,7 @@ let suites =
                        epoch = m_foo_err_during_bar.epoch;
                        reply =
                          Msg.Reply_workspace_search
-                           { scope = Wire_infra.Ws_project; query = "bar"; result = Ok (mk_res "bar") };
+                           { scope = Wire_infra.Ws_project; query = "bar"; generation = 2; result = Ok (mk_res "bar") };
                      })
               in
               let stored_query (m : Model.t) =
@@ -1373,7 +1373,7 @@ let suites =
                        epoch = m_user_moved.epoch;
                        reply =
                          Msg.Reply_workspace_search
-                           { scope = Wire_infra.Ws_project; query = "foo"; result = Ok (mk_res "foo") };
+                           { scope = Wire_infra.Ws_project; query = "foo"; generation = 1; result = Ok (mk_res "foo") };
                      })
               in
               Alcotest.(check (option string)) "late foo Ok leaves bar search_result intact"
@@ -1389,7 +1389,7 @@ let suites =
                        epoch = m_user_moved.epoch;
                        reply =
                          Msg.Reply_workspace_search
-                           { scope = Wire_infra.Ws_project; query = "foo"; result = Error err_500 };
+                           { scope = Wire_infra.Ws_project; query = "foo"; generation = 1; result = Error err_500 };
                      })
               in
               Alcotest.(check (option string)) "late foo Error leaves bar search_result intact"
@@ -1412,7 +1412,7 @@ let suites =
                        epoch = m_bar.epoch;
                        reply =
                          Msg.Reply_workspace_search
-                           { scope = Wire_infra.Ws_project; query = "bar"; result = Error err_500 };
+                           { scope = Wire_infra.Ws_project; query = "bar"; generation = 2; result = Error err_500 };
                      })
               in
               Alcotest.(check (option string)) "matching bar Error clears active_search_query"
@@ -1439,6 +1439,7 @@ let suites =
                            {
                              scope = Wire_infra.Ws_project;
                              query = "foo";
+                             generation = 1;
                              result = Error ws_mismatch_err;
                            };
                      })
@@ -1464,7 +1465,7 @@ let suites =
                        epoch = m_file_view.epoch;
                        reply =
                          Msg.Reply_workspace_search
-                           { scope = Wire_infra.Ws_project; query = "baz"; result = Ok (mk_res "baz") };
+                           { scope = Wire_infra.Ws_project; query = "baz"; generation = 3; result = Ok (mk_res "baz") };
                      })
               in
               Alcotest.(check bool) "late baz Ok does not hijack right_mode after leaving search"
@@ -1472,7 +1473,60 @@ let suites =
                 (Infra_store.equal_code_right_mode m_late_baz.infra.code.right_mode
                    Infra_store.Code_file);
               Alcotest.(check int) "late baz Ok does not hijack pane_index after leaving search"
-                0 m_late_baz.nav.pane_index)
+                0 m_late_baz.nav.pane_index;
+              (* The same words asked again are another search: only the reply to
+                 the last one counts, whatever the earlier one says. *)
+              let deliver ~generation result (m : Model.t) =
+                fst
+                  (Update.step ~now:t2 m
+                     (Msg.Http_reply
+                        {
+                          epoch = m.epoch;
+                          reply =
+                            Msg.Reply_workspace_search
+                              { scope = Wire_infra.Ws_project; query = "foo"; generation; result };
+                        }))
+              in
+              let found marker = { (mk_res "foo") with root = marker } in
+              let stored_root (m : Model.t) =
+                Option.map
+                  (fun (r : Wire_infra.workspace_search_result) -> r.root)
+                  (Infra_store.code_answer m.infra m.infra.code.search_result)
+              in
+              let m_foo_foo, _ = submit_search ~now:t1 "foo" m_foo in
+              let m_foo_bar_foo, _ = submit_search ~now:t1 "foo" m_bar in
+              List.iter
+                (fun (label, (m : Model.t)) ->
+                  let last = m.infra.search_generation in
+                  List.iter
+                    (fun (what, first) ->
+                      let waiting = deliver ~generation:1 first m in
+                      Alcotest.(check bool) (label ^ ": the first " ^ what ^ " leaves the last waiting")
+                        true
+                        (Observed.is_loading waiting.infra.code.search_result);
+                      Alcotest.(check (option string)) (label ^ ": the last answers after the first " ^ what)
+                        (Some "last")
+                        (stored_root (deliver ~generation:last (Ok (found "last")) waiting)))
+                    [ "Ok", Ok (found "first"); "Error", Error err_500 ])
+                [ "foo, foo", m_foo_foo; "foo, bar, foo", m_foo_bar_foo ];
+              (* A scope left and entered again starts its code state over. *)
+              let m_back =
+                {
+                  m_foo with
+                  infra =
+                    m_foo.infra
+                    |> Infra_store.set_code_scope (Wire_infra.Ws_repo "other")
+                    |> Infra_store.set_code_scope Wire_infra.Ws_project;
+                }
+              in
+              let m_back_foo, _ = submit_search ~now:t1 "foo" m_back in
+              Alcotest.(check bool) "a reply from before the scope changed is not the last one's" true
+                (Observed.is_loading
+                   (deliver ~generation:1 (Ok (found "first")) m_back_foo).infra.code.search_result);
+              let m_mismatch = deliver ~generation:1 (Ok (mk_res "bar")) m_foo in
+              Alcotest.(check bool) "an answer to another query ends the wait as a failure" true
+                (Observed.is_failed m_mismatch.infra.code.search_result
+                 && Option.is_none m_mismatch.infra.code.active_search_query))
       ; Alcotest.test_case
             "runtime_trace ignores stale replies after leaving Keeper_trace tab"
             `Quick

@@ -322,8 +322,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_infra.workspace_children ~now ~scope ~dir result m
   | Msg.Reply_workspace_files { scope; result } ->
       Update_http_infra.workspace_files ~now ~scope result m
-  | Msg.Reply_workspace_search { scope; query; result } ->
-      Update_http_infra.workspace_search ~now ~scope ~query result m
+  | Msg.Reply_workspace_search { scope; query; generation; result } ->
+      Update_http_infra.workspace_search ~now ~scope ~query ~generation result m
   | Msg.Reply_workspace_file { scope; path; result } ->
       Update_http_infra.workspace_file ~now ~scope ~path result m
   | Msg.Reply_git_branches { scope; result } ->

@@ -463,6 +463,7 @@ let test_code_error_scope_and_path_guards () =
         {
           scope = scope_b;
           query = "needle";
+          generation = 1;
           result = Ok { root = "beta"; query = "needle"; matches = []; truncated = false };
         };
       Msg.Reply_git_branches
@@ -567,7 +568,7 @@ let test_code_error_scope_and_path_guards () =
       ( "workspace_files scope A"
       , Msg.Reply_workspace_files { scope = scope_a; result = Error err_500 } );
       ( "workspace_search scope A"
-      , Msg.Reply_workspace_search { scope = scope_a; query = "needle"; result = Error err_500 } );
+      , Msg.Reply_workspace_search { scope = scope_a; query = "needle"; generation = 1; result = Error err_500 } );
       ( "git_branches scope A"
       , Msg.Reply_git_branches { scope = scope_a; result = Error err_500 } );
       ( "git_worktrees scope A"

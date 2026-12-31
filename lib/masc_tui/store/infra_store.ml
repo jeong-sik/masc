@@ -214,6 +214,7 @@ type t = {
   runtime_trace_keeper : string option;
   code : code_state;
   lsp_generation : int;
+  search_generation : int;
   file_peek : file_peek_read option;
       (** The File inspector's read. [None] until one opens. *)
   show_raw_json : bool;
@@ -253,6 +254,7 @@ let empty =
     runtime_trace_keeper = None;
     code = empty_code_state;
     lsp_generation = 0;
+    search_generation = 0;
     file_peek = None;
     show_raw_json = false;
     sandbox_target = Browse_sandboxes;
@@ -1999,6 +2001,7 @@ let apply_workspace_files ~observed_at ~scope catalog t =
 let begin_workspace_search ~query t =
   {
     t with
+    search_generation = t.search_generation + 1;
     code =
       {
         t.code with
@@ -2009,6 +2012,11 @@ let begin_workspace_search ~query t =
         name_picker = None;
       };
   }
+
+let workspace_search_is_current ~scope ~query ~generation t =
+  Int.equal generation t.search_generation
+  && Wire_infra.equal_workspace_scope scope t.code.scope
+  && Option.equal String.equal t.code.active_search_query (Some query)
 
 let apply_workspace_search ~observed_at ~scope
     (result : Wire_infra.workspace_search_result) t =

@@ -1585,7 +1585,7 @@ let test_setup_login_epoch_advance_clears_pending_and_allows_cancel () =
     | Rbac.Signed_out _ | Rbac.Auth_unavailable _ ->
         Alcotest.fail "admin_session must be Signed_in"
   in
-  let complete_handshake ~now (m : Model.t) =
+  let complete_handshake ?(whoami = admin_whoami) ~now (m : Model.t) =
     let m1, _ =
       Update.step ~now m
         (Msg.Server_health_result
@@ -1593,7 +1593,7 @@ let test_setup_login_epoch_advance_clears_pending_and_allows_cancel () =
     in
     Update.step ~now m1
       (Msg.Http_reply
-         { epoch = m1.epoch; reply = Msg.Reply_auth_whoami (Ok admin_whoami) })
+         { epoch = m1.epoch; reply = Msg.Reply_auth_whoami (Ok whoami) })
   in
   let has_cancel ~epoch ~login_id cmds =
     List.exists
@@ -1704,7 +1704,45 @@ let test_setup_login_epoch_advance_clears_pending_and_allows_cancel () =
     Update.step ~now:t3 m_r_e2 (Msg.Key_event (char_key "x"))
   in
   Alcotest.(check bool) "[x] after [r] dispatches fresh E2 cancel command" true
-    (has_cancel ~epoch:m_r_e2.epoch ~login_id:"login-e1" cmds_cancel_e2)
+    (has_cancel ~epoch:m_r_e2.epoch ~login_id:"login-e1" cmds_cancel_e2);
+
+  (* Flow 3: another Admin may start logins too, and sees nothing of this one,
+     whether the reconnect or the running session says who it is now. *)
+  let another : Wire_common.auth_whoami =
+    { admin_whoami with principal = { kind = Rbac.Human; id = "another-admin" } }
+  in
+  let m_shown =
+    {
+      m_started with
+      runtime =
+        {
+          m_started.runtime with
+          setup_login_device_code = Some "ABCD-1234";
+          setup_login_output_lines = [ "Enter the code" ];
+        };
+    }
+  in
+  let reconnected, _ =
+    let probe, _ = Update.step ~now:t1 m_shown (Msg.Server_start_result (Ok ())) in
+    complete_handshake ~whoami:another ~now:t2 probe
+  in
+  let switched, _ =
+    Update.step ~now:t1 m_shown
+      (Msg.Http_reply
+         { epoch = m_shown.epoch; reply = Msg.Reply_auth_whoami (Ok another) })
+  in
+  List.iter
+    (fun (label, (m : Model.t)) ->
+      Alcotest.(check bool) (label ^ ": the other Admin is signed in") true
+        (match m.auth_session with
+         | Rbac.Signed_in { principal; _ } -> String.equal principal.id "another-admin"
+         | Rbac.Probing_health | Rbac.Probing_identity _
+         | Rbac.Signed_out _ | Rbac.Auth_unavailable _ -> false);
+      Alcotest.(check bool) (label ^ ": the last person's login is gone") true
+        (Option.is_none m.runtime.setup_login
+         && Option.is_none m.runtime.setup_login_device_code
+         && List.is_empty m.runtime.setup_login_output_lines))
+    [ "reconnect", reconnected; "whoami", switched ]
 
 let suites =
   [ ( "runtime_usability"

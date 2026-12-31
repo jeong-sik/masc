@@ -591,8 +591,9 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
       reply (Reply_workspace_children { scope; dir; result })
   | Get_workspace_files { scope } ->
       reply (Reply_workspace_files { scope; result = read Wire_infra.decode_workspace_files })
-  | Get_workspace_search { scope; query } ->
-      reply (Reply_workspace_search { scope; query; result = read Wire_infra.decode_workspace_search })
+  | Get_workspace_search { scope; query; generation } ->
+      let result = read Wire_infra.decode_workspace_search in
+      reply (Reply_workspace_search { scope; query; generation; result })
   | Get_workspace_file { scope; path = fpath } ->
       let result = read (Wire_infra.decode_workspace_file ~path:fpath) in
       reply (Reply_workspace_file { scope; path = fpath; result })

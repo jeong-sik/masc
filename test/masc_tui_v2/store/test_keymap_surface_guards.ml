@@ -1296,7 +1296,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
            epoch = m_on_work.epoch;
            reply =
              Msg.Reply_workspace_search
-               { scope = Wire_infra.Ws_project; query = "foo"; result = Ok search_res };
+               { scope = Wire_infra.Ws_project; query = "foo"; generation = 1; result = Ok search_res };
          })
   in
   Alcotest.(check int) "Reply_workspace_search does not hijack pane_index on Work" 0
@@ -1318,7 +1318,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
            epoch = m_code_p0.epoch;
            reply =
              Msg.Reply_workspace_search
-               { scope = Wire_infra.Ws_repo "other"; query = "foo"; result = Ok search_res };
+               { scope = Wire_infra.Ws_repo "other"; query = "foo"; generation = 1; result = Ok search_res };
          })
   in
   Alcotest.(check int) "Reply_workspace_search stale scope does not hijack pane_index" 0
@@ -1330,7 +1330,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
            epoch = m_code_p0.epoch;
            reply =
              Msg.Reply_workspace_search
-               { scope = Wire_infra.Ws_project; query = "foo"; result = Ok search_res };
+               { scope = Wire_infra.Ws_project; query = "foo"; generation = 1; result = Ok search_res };
          })
   in
   Alcotest.(check int) "Reply_workspace_search matching Infra_code focuses pane_index=1" 1

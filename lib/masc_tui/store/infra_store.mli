@@ -202,6 +202,9 @@ type t = {
   runtime_trace_keeper : string option;
   code : code_state;
   lsp_generation : int;
+  search_generation : int;
+      (** Numbers each code search submitted. It outlives [code], which a
+          change of scope starts over. *)
   file_peek : file_peek_read option;
       (** The File inspector's read. [None] until one opens. *)
   show_raw_json : bool;
@@ -460,8 +463,13 @@ val apply_workspace_files :
   t ->
   t
 val begin_workspace_search : query:string -> t -> t
-(** Record [query] as the active code search and switch the right panel to
-    [Code_search_results] while awaiting its reply. *)
+(** Record [query] as the active code search, under the next
+    [search_generation], and switch the right panel to [Code_search_results]
+    while awaiting its reply. *)
+val workspace_search_is_current :
+  scope:Wire_infra.workspace_scope -> query:string -> generation:int -> t -> bool
+(** Whether this is the latest search and still awaits its reply, even if the
+    query is repeated. *)
 val apply_workspace_search :
   observed_at:Clock.Mono.t ->
   scope:Wire_infra.workspace_scope ->

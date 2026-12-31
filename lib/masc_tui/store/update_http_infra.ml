@@ -380,15 +380,23 @@ let workspace_files ~now
 let workspace_search ~now
     ~(scope : Wire_infra.workspace_scope)
     ~(query : string)
+    ~(generation : int)
     (result : (Wire_infra.workspace_search_result, Msg.http_error) result)
     (m : Model.t) =
-  let matches_active =
-    Wire_infra.equal_workspace_scope scope m.infra.code.scope
-    && Option.equal String.equal m.infra.code.active_search_query (Some query)
+  let is_current =
+    Infra_store.workspace_search_is_current ~scope ~query ~generation m.infra
+  in
+  (* An answer to another query is no answer to this one, and no other reply
+     will come for it. *)
+  let result =
+    match result with
+    | Ok res when not (String.equal res.query query) ->
+        Error (Msg.Decode_error "workspace search query mismatch")
+    | Ok _ | Error _ -> result
   in
   match result with
   | Ok res ->
-      if (not matches_active) || not (String.equal res.query query) then (m, [])
+      if not is_current then (m, [])
       else
         let infra =
           Infra_store.apply_workspace_search ~observed_at:now ~scope res m.infra
@@ -404,7 +412,7 @@ let workspace_search ~now
         in
         ({ m with infra; nav }, [])
   | Error err ->
-      if not matches_active then
+      if not is_current then
         Update_reply_failure.stale_err_reply ~now ~source:Health.Source_client_http
           ~ko:"코드 검색" ~en:"Code search" err m
       else

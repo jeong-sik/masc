@@ -141,6 +141,19 @@ describe('following a delegation at the original reply', () => {
     await waitFor(() => expect(text.isConnected).toBe(false))
     expect(open.isConnected).toBe(false)
     expect(calls).toEqual([parent, child, selected, parent])
+    // Access that comes back shows the turn closed, and its reply too.
+    allowed = true
+    fireEvent.click(screen.getByRole('button', { name: '위임 기록 새로고침' }))
+    fireEvent.click(await screen.findByRole('button', { name: '이 턴의 위임 보기' }))
+    fireEvent.click(await screen.findByRole('button', { name: '동료 답변 보기' }))
+    await screen.findByRole('region', { name: 'beta의 답변' })
+    const restored = [parent, child, selected, parent, parent, child, selected]
+    expect(calls).toEqual(restored)
+    // So does a turn the operator closes and opens again.
+    fireEvent.click(screen.getByRole('button', { name: '이 턴의 위임 접기' }))
+    fireEvent.click(screen.getByRole('button', { name: '이 턴의 위임 보기' }))
+    await screen.findByRole('button', { name: '동료 답변 보기' })
+    expect(calls).toEqual([...restored, child])
   })
 
   it('refreshes an outstanding decision and refuses ambiguous, cyclic and malformed turn references', async () => {
@@ -292,6 +305,10 @@ describe('following a delegation at the original reply', () => {
     expect(calls[5]).toEqual(calls[0])
     expect(screen.getByText('일부 기록을 확인할 수 없습니다.').getAttribute('role')).toBe('status')
     expect(text.isConnected).toBe(false)
+    allowed = true
+    fireEvent.click(screen.getByRole('button', { name: '위임 기록 새로고침' }))
+    expect((await screen.findByRole('button', { name: '동료 답변 보기' })).getAttribute('aria-expanded')).toBe('false')
+    expect(calls.slice(6)).toEqual([calls[0]])
     screen.unmount()
     await finishObserver(observer, stream)
   })

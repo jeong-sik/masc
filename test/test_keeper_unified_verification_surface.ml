@@ -724,7 +724,9 @@ let test_deliberation_input () =
     in
     let stimulus =
       Masc.Patchbay_keeper_delivery.keeper_event_stimulus ~now:1. ~wake:FC.Wake_now
-        ~operator_authority:true ~outcome envelope
+        ~operator_authority:true
+        ~outcome:(Option.map (fun words -> Q.Outcome_text words) outcome)
+        envelope
     in
     let restored =
       match Q.queue_of_yojson (Q.queue_to_yojson (Q.enqueue Q.empty stimulus)) with

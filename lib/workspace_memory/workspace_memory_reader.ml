@@ -1,0 +1,242 @@
+module Exact = Agent_core.Exact_output
+module Fact = World_memory_types
+module Outcome = Exact_lane_slot_outcome
+module Registry = Runtime_exact_output_registry
+module Shape = Argument_shape
+module Slots = Exact_lane_slots
+module Visit = Exact_lane_slot_visit
+module Walk = Exact_lane_walk
+open Result.Syntax
+
+type refusal =
+  | Lane_off
+  | No_model
+  | Every_model_resting
+  | Too_large
+  | No_answer
+  | Instructions_unreadable
+
+let refusal_text = function
+  | Lane_off -> "Questions about shared memory are off in this workspace. query searches it by words."
+  | No_model -> "No model can take a question about shared memory now. query searches it by words."
+  | Every_model_resting ->
+    "Every model that takes questions about shared memory is resting now. query searches it by words."
+  | Too_large -> "The question is longer than any model for shared memory reads. Ask in a sentence."
+  | No_answer ->
+    "The models gave no usable answer, so whether a shared memory helps is unknown. query searches \
+     by words."
+  | Instructions_unreadable -> "The instructions for reading shared memory cannot be loaded."
+;;
+
+let lane = Standalone_lane.Workspace_memory_reader
+
+let warn ~keeper_name detail = Log.Keeper.warn ~keeper_name "shared memory reader: %s" detail
+
+let slots ~keeper_name =
+  let unavailable detail =
+    warn ~keeper_name detail;
+    Error No_model
+  in
+  match Registry.await_current () with
+  | Error error -> unavailable (Registry.publication_error_to_string error)
+  | Ok registry ->
+    (match Registry.resolve_lane registry ~lane_id:(Standalone_lane.to_id lane) with
+     | Ok resolved ->
+       (match Slots.of_resolved_lane resolved with
+        | [] -> Error No_model
+        | _ :: _ as slots -> Ok slots)
+     | Error (Registry.Exact_lane_off _ | Registry.Exact_lane_unconfigured _) -> Error Lane_off
+     | Error (Registry.No_admitted_lane_slots _ as error) ->
+       unavailable (Registry.lane_resolution_error_to_string error))
+;;
+
+(* --- What the model is asked and what it may answer --- *)
+
+(* The store gives the last changed fact first. In that order one change moves
+   every line, and no provider could reuse the start of the last request. *)
+let in_written_order facts =
+  List.sort
+    (fun (a : Fact.world_fact) (b : Fact.world_fact) ->
+       match Int.compare a.created_seq b.created_seq with
+       | 0 -> String.compare a.fact_id b.fact_id
+       | order -> order)
+    facts
+;;
+
+let message ~question memories =
+  let row i (fact : Fact.world_fact) =
+    `Assoc [ "n", `Int (i + 1); "claim", `String fact.claim ]
+  in
+  `Assoc
+    [ "memories", `List (List.mapi row (Array.to_list memories)); "question", `String question ]
+  |> Yojson.Safe.to_string
+;;
+
+(* How many memories there are is checked here and not said in the schema: some
+   providers put the schema ahead of the message, where a new number would
+   spoil the cached list. *)
+let answer memories =
+  let numbers =
+    Shape.many (Shape.whole ~least:1 ~most:Shape.largest)
+    |> Shape.marked ("uniqueItems", `Bool true)
+    |> Shape.checked (fun numbers ->
+      if List.exists (fun n -> n > Array.length memories) numbers
+      then Error "names a number that is not in memories"
+      else if List.compare_lengths (List.sort_uniq Int.compare numbers) numbers <> 0
+      then Error "names a memory twice"
+      else Ok (List.map (fun n -> memories.(n - 1)) numbers))
+  in
+  Shape.closed (Shape.need "sources" numbers)
+;;
+
+(* --- One walk over the models of the job --- *)
+
+(* Nothing is recorded around a dispatch, so no callback of the walk fails. *)
+type no_record_error = |
+
+let proceed (_ : 'a) : (unit, no_record_error) result = Ok ()
+
+(* Why an answer cannot be used. The shape's own words can repeat a field name
+   the model wrote, so they stay out of the log. *)
+type rejection = Unfinished | Not_json | Not_numbers_of_the_list
+
+let bodies = { Visit.empty_or_partial = Unfinished; not_json = Not_json }
+
+let unanswered passed =
+  let slot =
+    match passed with
+    | Walk.Held { slot; until = (_ : float) } | Walk.Failed { slot; failure = _ } -> Slots.id slot
+  in
+  match Visit.of_passed passed with
+  | Ok (Visit.Http_visit ((_ : string), visit)) ->
+    slot, Visit.classify_unanswered bodies (Visit.Http visit)
+  | Ok (Visit.Cli_visit ((_ : string), visit)) ->
+    slot, Visit.classify_unanswered bodies (Visit.Cli visit)
+  | Error (_ : no_record_error Exact.flow_execution_error) -> slot, Outcome.Silent Outcome.Lost
+;;
+
+let refused_the_size = function
+  | Outcome.Refused (Outcome.Sized Outcome.Input_too_large) -> true
+  | Outcome.Refused (Outcome.Sized (Outcome.Output_over_reserve | Outcome.Window_reached))
+  | Outcome.Refused Outcome.Unsized
+  | Outcome.Silent
+      ( Outcome.Not_called | Outcome.Unavailable | Outcome.Busy | Outcome.Overdue | Outcome.Lost
+      | Outcome.Unusable (Unfinished | Not_json | Not_numbers_of_the_list) ) -> false
+;;
+
+let outcome_text = function
+  | Outcome.Refused (Outcome.Sized Outcome.Input_too_large) -> "input too large"
+  | Outcome.Refused (Outcome.Sized Outcome.Output_over_reserve) -> "output too large"
+  | Outcome.Refused (Outcome.Sized Outcome.Window_reached) -> "context window reached"
+  | Outcome.Refused Outcome.Unsized -> "request refused"
+  | Outcome.Silent Outcome.Not_called -> "not called"
+  | Outcome.Silent Outcome.Unavailable -> "unavailable"
+  | Outcome.Silent Outcome.Busy -> "busy"
+  | Outcome.Silent Outcome.Overdue -> "overdue"
+  | Outcome.Silent Outcome.Lost -> "lost"
+  | Outcome.Silent (Outcome.Unusable Unfinished) -> "stopped before its answer was whole"
+  | Outcome.Silent (Outcome.Unusable Not_json) -> "answered no JSON"
+  | Outcome.Silent (Outcome.Unusable Not_numbers_of_the_list) -> "answered no numbers of the list"
+;;
+
+let stop_text : (rejection, no_record_error, Slots.no_wait_end) Slots.stop -> string = function
+  | Slots.Http_unstartable { slot_id; reason } -> slot_id ^ ": " ^ reason
+  | Slots.Http_stopped { slot_id; error = _ } -> slot_id ^ ": the request was stopped"
+  | Slots.Record_failed _ -> .
+  | Slots.Wait_ended _ -> .
+;;
+
+let ask ~keeper_name ~net ~clock ~base_path ~slots ~system ~question memories =
+  let prompt = message ~question memories in
+  let shape = answer memories in
+  let decode json =
+    Shape.read shape "the answer" json
+    |> Result.map_error (fun (_ : string) -> Not_numbers_of_the_list)
+  in
+  let validate_http success =
+    match decode (Exact.flow_success_output success).output with
+    | Ok picked -> Exact.Accept picked
+    | Error rejection -> Exact.Reject_and_advance rejection
+  in
+  let walk () =
+    Slots.walk
+      ~codex_tools:`None
+      ~net
+      ~clock
+      ~base_dir:base_path
+      ~admission_class:(Standalone_lane.admission_class lane)
+      ~messages:[ Llm_provider.Types.system_msg system; Llm_provider.Types.user_msg prompt ]
+      ~requirement:
+        (Exact.make_output_requirement
+           ~schema:(Shape.schema shape)
+           ~minimum_guarantee:Exact.Json_syntax)
+      ~cli_request:(Some { Slots.system_prompt = system; prompt })
+      ~before_measurement_dispatch:proceed
+      ~on_measurement_terminal:proceed
+      ~before_dispatch:proceed
+      ~validate_http
+      ~validate_cli:decode
+      ~before_cli_visit:(fun ~runtime_id:(_ : string) -> proceed ())
+      ~on_failed:(fun ~failed:_ -> proceed ())
+      ~on_advance:(fun ~failed:_ ~next:(_ : Slots.t) -> proceed ())
+      slots
+  in
+  match Memory_lane_usage.observe Memory_lane_usage.Pick_memories walk with
+  | Walk.Answered
+      { slot = _; value = Slots.Http_answered { slot_id = (_ : string); success }; passed = _ } ->
+    Ok success.accepted
+  | Walk.Answered
+      { slot = _; value = Slots.Cli_answered { runtime_id = (_ : string); accepted }; passed = _ }
+    -> Ok accepted
+  | Walk.Stopped { slot = _; stop; passed = _ } ->
+    warn ~keeper_name (stop_text stop);
+    Error No_answer
+  | Walk.Exhausted { passed; standing } ->
+    let outcomes = List.map unanswered passed in
+    if (not (List.is_empty outcomes)) && List.for_all (fun (_, o) -> refused_the_size o) outcomes
+    then Error Too_large
+    else (
+      (* The outcome names the kind of failure. Neither the question nor what a
+         model wrote goes to the log. *)
+      let text (slot, outcome) = slot ^ ": " ^ outcome_text outcome in
+      warn ~keeper_name ("no model answered: " ^ String.concat "; " (List.map text outcomes));
+      match standing with
+      | Walk.Every_slot_resting -> Error Every_model_resting
+      | Walk.Not_every_slot_resting -> Error No_answer)
+;;
+
+let halves memories =
+  let middle = Array.length memories / 2 in
+  Array.sub memories 0 middle, Array.sub memories middle (Array.length memories - middle)
+;;
+
+let pick ~keeper_name ~base_path ~question facts =
+  match facts with
+  | [] -> Ok []
+  | _ :: _ ->
+    let* slots = slots ~keeper_name in
+    let* net, clock =
+      match Eio_context.get_net_opt (), Eio_context.get_clock_opt () with
+      | Some net, Some clock -> Ok (net, clock)
+      | None, _ | _, None -> Error No_model
+    in
+    let* system =
+      Prompt_registry.render_prompt_template Prompt_names.workspace_memory_reader []
+      |> Result.map_error (fun detail ->
+        warn ~keeper_name detail;
+        Instructions_unreadable)
+    in
+    let rec read memories =
+      match ask ~keeper_name ~net ~clock ~base_path ~slots ~system ~question memories with
+      | Error Too_large when Array.length memories > 1 ->
+        let first, rest = halves memories in
+        let* first = read first in
+        let+ rest = read rest in
+        first @ rest
+      | ( Ok _
+        | Error
+            ( Too_large | Lane_off | No_model | Every_model_resting | No_answer
+            | Instructions_unreadable ) ) as result -> result
+    in
+    read (Array.of_list (in_written_order facts))
+;;

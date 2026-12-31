@@ -467,6 +467,7 @@ section is diagnostic and does not change the health grade.
 | --- | --- |
 | `librarian_memory` | `read_range`, `read_item_alone`, `make_room`, `molt` |
 | `workspace_memory_curator` | `plan_search`, `classify` |
+| `workspace_memory_reader` | `pick_memories` |
 
 The [provider wait event](../guides/provider-admission-fairness.md#verify-the-effect)
 uses the same `lane` and `operation` labels for waits reported within these
@@ -1147,7 +1148,24 @@ unknown kind aborts the entire refresh, including Wiki and artifact updates.
 Use a build that understands the stored kinds before the next startup
 refresh. Do not delete rows or rewrite the source facts to bypass this check.
 
-`keeper_workspace_memory_read` returns at most five search hits. On both
+A `question` goes to the models of `workspace_memory_reader`
+([settings](../RUNTIME-TOML-REFERENCE.md#6-runtimeexact_output_lanesjob--mascs-own-jobs)).
+The request holds the claim of every active shared fact this Keeper may
+read, numbered in the order they were first written, and the question last.
+A fact that this Keeper may not read is never sent. The model answers with
+numbers alone. An answer with a number that is not in the list, or with one
+twice, is refused and the next model is asked. When every model refuses the
+list for its size, each half is asked about by itself.
+
+The rights and the facts are read again after the answer. A picked fact that
+ended or left this Keeper's reach meanwhile is left out and counted in
+`left_since_count`. A revised one is shown as it now stands. All picked
+facts are returned, with `read_count` telling how many the model read. An
+empty `matches` with `left_since_count=0` says that none of those helps. When
+the lane is off or no model answers, the call fails and says so. Nothing is
+searched in its place. The question needs a World database.
+
+A `query` returns at most five search hits. On both
 backends, `total_matches` counts readable matches before the limit and
 `truncated` indicates more results. The first `all_terms_count` matches in the
 unsliced ordering cover every literal query term. On World Memory this can

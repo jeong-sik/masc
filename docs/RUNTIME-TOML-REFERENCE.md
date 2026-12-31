@@ -936,6 +936,7 @@ it states. The jobs are fixed; another name is refused.
 | `librarian_exact` | runs | yes |
 | `librarian_memory` | does not run | yes |
 | `workspace_memory_curator` | runs | yes |
+| `workspace_memory_reader` | does not run | yes |
 | `verifier_exact` | runs | yes |
 | `hitl_auto_judge` | runs | no |
 | `board_attention_exact` | runs | no |
@@ -943,7 +944,7 @@ it states. The jobs are fixed; another name is refused.
 
 | Key | Type | Without it | Meaning |
 | --- | --- | --- | --- |
-| `enabled` | bool | `true` | `false` turns the job off; refused for the two that cannot be |
+| `enabled` | bool | `true`, and `false` for `workspace_memory_reader` | whether the job runs. `false` is refused for the two that cannot be off. `workspace_memory_reader` waits for `true` because each question sends its models every shared memory the asking Keeper may read |
 | `steps` | array of steps (§4) | the steps of the default order | who does the job, asked in the order written. The walk calls every account of a step before the next step |
 | `max_output_tokens` | positive int | the service's default | the longest answer. `librarian_memory` needs it while it is on |
 

@@ -826,7 +826,9 @@ access = "read-write"
 max-context = 400000
 
 # What MASC does outside a Keeper's turn. A job without a table goes by the
-# default order, on the accounts that can do it.
+# default order, on the accounts that can do it. workspace_memory_reader, which
+# answers what Keepers ask about shared memory, runs only with enabled = true:
+# each question sends its models every shared memory that Keeper may read.
 [runtime.exact_output_lanes.librarian_memory]
 # This one runs only with a limit on its answers.
 max_output_tokens = 8192

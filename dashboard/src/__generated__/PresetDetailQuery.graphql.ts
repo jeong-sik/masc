@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<c4a512e417856318bce377c80ff4e8c8>>
- * @relayHash 09e2722a42a3b6a89c38e3a96159325a
+ * @generated SignedSource<<c61ec98032a20a1f3041385be5721ab9>>
+ * @relayHash 8ba9947e4a00ca115809a7c3f05709d6
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID c4a370c90cfbf1c2bbef9b38f192582ff98f69ab3197110365d9b50702ed6ad2
+// @relayRequestID b5f51e88399e9a7bbd773763ee4232f5663e93b7fdf8445632b45f160c997ea1
 
 import { ConcreteRequest } from 'relay-runtime';
 export type ModelJobLack = "ABLE_ACCOUNT" | "MODEL" | "OUTPUT_LIMIT" | "TABLE" | "%future added value";
@@ -32,6 +32,7 @@ export type PresetDetailQuery$data = {
     readonly jobsBackToDefault: ReadonlyArray<{
       readonly job: string;
       readonly lacks: ModelJobLack | null | undefined;
+      readonly onAfter: boolean;
       readonly onNow: boolean;
     }> | null | undefined;
     readonly preset: {
@@ -407,6 +408,13 @@ v6 = [
                 "alias": null,
                 "args": null,
                 "kind": "ScalarField",
+                "name": "onAfter",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
                 "name": "lacks",
                 "storageKey": null
               }
@@ -494,16 +502,16 @@ return {
     "selections": (v6/*:: as any*/)
   },
   "params": {
-    "cacheID": "09e2722a42a3b6a89c38e3a96159325a",
-    "id": "c4a370c90cfbf1c2bbef9b38f192582ff98f69ab3197110365d9b50702ed6ad2",
+    "cacheID": "8ba9947e4a00ca115809a7c3f05709d6",
+    "id": "b5f51e88399e9a7bbd773763ee4232f5663e93b7fdf8445632b45f160c997ea1",
     "metadata": {},
     "name": "PresetDetailQuery",
     "operationKind": "query",
-    "text": "query PresetDetailQuery(\n  $name: String!\n) {\n  preset(name: $name) {\n    __typename\n    ... on PresetDetailFound {\n      directory\n      preset {\n        name\n        description\n        createdAt\n        promptOverrides {\n          key\n          value\n          bytes\n          templateVariables\n        }\n        instructions {\n          keeperFile\n          bytes\n          text\n        }\n        assignments {\n          keeper\n          runtime\n        }\n        lanes {\n          laneId\n          enabled\n          steps {\n            service\n            model\n            effort\n            thinking\n            ownAccounts\n            request {\n              key\n              valueJson\n            }\n          }\n          maxOutputTokens\n        }\n      }\n      savedSettings {\n        status\n        reason\n      }\n      jobsBackToDefault {\n        job\n        onNow\n        lacks\n      }\n      defaultPrompts {\n        status\n        changes {\n          key\n          savedSha256\n          currentSha256\n        }\n      }\n    }\n    ... on PresetDetailNotFound {\n      name\n    }\n    ... on PresetDetailUnavailable {\n      name\n      reason\n    }\n  }\n}\n"
+    "text": "query PresetDetailQuery(\n  $name: String!\n) {\n  preset(name: $name) {\n    __typename\n    ... on PresetDetailFound {\n      directory\n      preset {\n        name\n        description\n        createdAt\n        promptOverrides {\n          key\n          value\n          bytes\n          templateVariables\n        }\n        instructions {\n          keeperFile\n          bytes\n          text\n        }\n        assignments {\n          keeper\n          runtime\n        }\n        lanes {\n          laneId\n          enabled\n          steps {\n            service\n            model\n            effort\n            thinking\n            ownAccounts\n            request {\n              key\n              valueJson\n            }\n          }\n          maxOutputTokens\n        }\n      }\n      savedSettings {\n        status\n        reason\n      }\n      jobsBackToDefault {\n        job\n        onNow\n        onAfter\n        lacks\n      }\n      defaultPrompts {\n        status\n        changes {\n          key\n          savedSha256\n          currentSha256\n        }\n      }\n    }\n    ... on PresetDetailNotFound {\n      name\n    }\n    ... on PresetDetailUnavailable {\n      name\n      reason\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "98ba1ec23ac63b2285a96dcec20497a1";
+(node as any).hash = "f2f36385fd309ce3ed6be55a52f21c80";
 
 export default node;

@@ -1386,6 +1386,7 @@ let source_directory ~base_path snapshot = preset_dir ~base_path snapshot.name
 type back_to_default =
   { job : Standalone_lane.t
   ; on_now : bool
+  ; on_after : bool
   ; lacks : Models_view.job_lack option
   }
 
@@ -1408,7 +1409,8 @@ let jobs_back_to_default ~base_path (snapshot : snapshot) =
       |> List.filter_map (fun ((job : Runtime_schema.exact_output_lane_decl), lacks) ->
         match job.owner with
         | Builtin lane ->
-          List.assoc_opt lane jobs |> Option.map (fun on_now -> { job = lane; on_now; lacks })
+          List.assoc_opt lane jobs
+          |> Option.map (fun on_now -> { job = lane; on_now; on_after = job.enabled; lacks })
         | Addon _ -> None))
 ;;
 

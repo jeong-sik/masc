@@ -9,6 +9,7 @@ type operation =
   | Molt
   | Plan_search
   | Classify
+  | Pick_memories
 [@@deriving enumerate]
 
 type transport = Http_model | Cli_model [@@deriving enumerate]
@@ -29,6 +30,7 @@ let labels operation =
     | Molt -> Standalone_lane.Librarian_memory, "molt"
     | Plan_search -> Standalone_lane.Workspace_memory_curator, "plan_search"
     | Classify -> Standalone_lane.Workspace_memory_curator, "classify"
+    | Pick_memories -> Standalone_lane.Workspace_memory_reader, "pick_memories"
   in
   [ "lane", Standalone_lane.to_id lane; "operation", name ]
 ;;

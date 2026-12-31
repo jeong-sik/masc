@@ -82,6 +82,7 @@ Claude Code·Codex처럼 세션을 이어 쓰는 공식 클라이언트는 보�
 | `librarian.ask.md` | `librarian/librarian_ask.ml` — 대화에서 기억으로 남길 것과 지금 하는 일을 정리하기 | user (system 은 빈 문자열) |
 | `librarian.md` | `keeper_librarian_runtime.ml` — 아직 처리하지 않은 입력을 상황별로 묶기 | user (system 은 빈 문자열) |
 | `workspace_memory_curator.md` | `server/server_workspace_memory_curator.ml` — 여러 Keeper의 기억에서 같은 것과 어긋나는 것 가려내기 | system / user |
+| `workspace_memory_reader.md` | `workspace_memory/workspace_memory_reader.ml` — Keeper의 질문에 도움이 되는 공유 기억의 번호 고르기 | system. 공유 기억 목록과 질문은 user 메시지의 JSON |
 | `verification.md` | `task/anti_rationalization.ml` — Task 완료 검증 | system. 계약·증거·조회도구 슬롯이 본문에 끼워짐 |
 | `judge.md ### effect` | `keeper/hitl_summary_flow_prepare.ml` — 외부 효과 승인 판정 | system. `effect.output_contract` 가 JSON 계약. `keeper_instructions` 는 Keeper 의 지시문을 심판에게 보여 줄 때만 끼워짐. `results` 와 `read_text` 자리에는 도구가 돌려준 글을 심판에게 보내면 같은 이름의 슬롯, 보내지 않으면 `_unseen` 슬롯이 끼워짐 |
 | `judge.md ### board` | `keeper/keeper_board_attention_exact_flow.ml` | system |
@@ -144,6 +145,7 @@ Claude Code·Codex처럼 세션을 이어 쓰는 공식 클라이언트는 보�
 | `librarian.ask.md` | `librarian.ask` |
 | `librarian.md` | `librarian.working_context` |
 | `workspace_memory_curator.md` | `workspace_memory_curator` |
+| `workspace_memory_reader.md` | `workspace_memory_reader` |
 | `verification.md` | `verification` |
 | `judge.md` | `judge.board`, `judge.effect`, `judge.effect.results`, `.results_unseen`, `.read_text`, `.read_text_unseen`, `judge.tool_call`, `judge.tool_call.results`, `.results_unseen`, `judge.input_speaker`, `judge.destination`, `judge.keeper_instructions` |
 | `goal_verification.md` | `goal_verification.proof` |

@@ -18,7 +18,15 @@ val handle
     the proposing Keepers' stores. The briefing shows the World digest for
     this reader and stays pending when only the Curator ledger exists.
     {!World_memory_types.scrub_fact} shows the Keeper the source fact ids
-    of its own proposals only. *)
+    of its own proposals only.
+
+    [question] waits for the models of {!Workspace_memory_reader} and gives
+    the facts they picked, word for word. Only facts this Keeper may read go
+    to a model. The rights and the facts are read again after the answer:
+    [left_since_count] tells how many picked facts are gone by then, and a
+    revised fact is shown as it now stands. [read_count] is how many facts the
+    model read, so empty [matches] speak for those. When no model answers the
+    call fails, and nothing is searched instead. *)
 
 type captured_hit =
   { position : int
@@ -37,7 +45,7 @@ type captured =
 
 val captured : input:Yojson.Safe.t -> payload:Yojson.Safe.t -> captured option
 (** For an authenticated, successful captured exchange with unique JSON
-    fields. The request and result must agree. A search attests only the
+    fields. [None] for a [question]. The request and result must agree. A search attests only the
     World facts with their zero-based positions among all hits, including
     resources when counting positions. A resource, missing
     sequence or contradictory version cannot supply a fact. *)

@@ -806,9 +806,14 @@ type exact_output_lane_decl =
   }
 [@@deriving show, eq]
 
+let on_by_default = function
+  | Builtin lane -> Standalone_lane.on_by_default lane
+  | Addon (_ : addon_lane) -> true
+;;
+
 let unstated_job lane =
   { owner = Builtin lane
-  ; enabled = true
+  ; enabled = on_by_default (Builtin lane)
   ; steps = Own []
   ; slot_ids = []
   ; max_output_tokens = None

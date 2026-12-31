@@ -1010,7 +1010,9 @@ let test_the_registry_refuses_unrecorded_lanes () =
          (match R.lane_of_standalone lane with
           | Some recorded -> Lane_run_identity.equal (R.run_lane recorded) (Standalone_lane.run_identity lane)
           | None ->
-            List.mem lane Standalone_lane.[ Verifier; Librarian_memory; Workspace_memory_curator ]))
+            List.mem lane
+              Standalone_lane.
+                [ Verifier; Librarian_memory; Workspace_memory_curator; Workspace_memory_reader ]))
     Standalone_lane.all;
   let completion_row id =
     Printf.sprintf
@@ -1043,7 +1045,7 @@ let test_the_registry_refuses_unrecorded_lanes () =
          (inspect_rows
             (registration_row (Standalone_lane.to_id retired_lane) ^ "\n"
              ^ completion_row "exact-lane-pin" ^ "\n")))
-    Standalone_lane.[ Verifier; Librarian_memory; Workspace_memory_curator ];
+    Standalone_lane.[ Verifier; Librarian_memory; Workspace_memory_curator; Workspace_memory_reader ];
   let old_curator_rows =
     registration_row "workspace_curator_exact" ^ "\n" ^ completion_row "exact-lane-pin" ^ "\n"
   in

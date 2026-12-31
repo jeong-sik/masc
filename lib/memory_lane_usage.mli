@@ -1,4 +1,4 @@
-(** Aggregate the existing Exact slot receipts of the two memory lanes
+(** Aggregate the existing Exact slot receipts of the memory lanes
     that keep no per-run journal. The working-context lane is separate. *)
 
 type operation =
@@ -8,6 +8,7 @@ type operation =
   | Molt
   | Plan_search
   | Classify
+  | Pick_memories
 
 type status_group = Too_many_requests | Other_status
 

@@ -111,7 +111,7 @@ function gqlPresetDetail(raw: ReturnType<typeof show>) {
     savedSettings: rest.saved_settings.status === 'unavailable'
       ? { status: 'UNAVAILABLE', reason: rest.saved_settings.reason }
       : { status: rest.saved_settings.status.toUpperCase(), reason: null },
-    jobsBackToDefault: rest.jobs_back_to_default?.map(({ job, on_now, lacks }) => ({ job, onNow: on_now, lacks })) ?? null,
+    jobsBackToDefault: rest.jobs_back_to_default?.map(({ job, on_now, on_after, lacks }) => ({ job, onNow: on_now, onAfter: on_after, lacks })) ?? null,
     defaultPrompts: rest.default_prompts.status === 'differs'
       ? {
           status: 'DIFFERS',
@@ -562,6 +562,7 @@ describe('Settings → presets', () => {
     expect(jobs).toEqual([
       `${jobName('hitl_auto_judge')}: 기본 순서를 따릅니다.`,
       `${jobName('candle_appraiser')}: 지금 꺼져 있고, 복원하면 다시 켜집니다.`,
+      `${jobName('workspace_memory_reader')}: 복원하면 꺼집니다.`,
       `${jobName('librarian_memory')}: 출력 길이 한도가 없어 돌지 않습니다.`,
       `${jobName('verifier_exact')}: 기본 순서에 이 일을 할 수 있는 계정이 없어 돌지 않습니다.`,
     ])

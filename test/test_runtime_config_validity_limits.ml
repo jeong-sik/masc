@@ -171,6 +171,7 @@ let test_standalone_lanes_admission_classes () =
     ; "candle_appraiser", "standard"
     ; "librarian_memory", "background"
     ; "workspace_memory_curator", "background"
+    ; "workspace_memory_reader", "standard"
     ]
     (List.map
        (fun lane ->

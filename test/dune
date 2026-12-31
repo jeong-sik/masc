@@ -413,6 +413,12 @@
  (libraries masc_test_deps masc.server exact_output_fixture masc.mcp_transport_protocol))
 
 (test
+ (name test_workspace_memory_reader_lane)
+ (modules test_workspace_memory_reader_lane)
+ (deps (source_tree %{workspace_root}/config/prompts))
+ (libraries masc_test_deps exact_output_fixture))
+
+(test
  (name test_msx_vision)
  (modules test_msx_vision)
  (libraries masc.machine_checkpoint masc.lane_addon_call_context masc.msx_worker mcp_protocol mcp_protocol.eio eio.unix masc.machine_configuration alcotest unix base64 yojson fs_compat masc_test_deps

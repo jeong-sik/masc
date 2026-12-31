@@ -22,8 +22,8 @@ val lane_of_standalone : Standalone_lane.t -> lane option
 
 val lane_of_run_lane : Lane_run_identity.t -> lane option
 (** [None] for Verifier, which has its own registries, and for
-    [Librarian_memory] and [Workspace_memory_curator], which have no
-    per-question runs. [Librarian] is the working-context pass. *)
+    [Librarian_memory], [Workspace_memory_curator] and
+    [Workspace_memory_reader], which have no per-question runs. [Librarian] is the working-context pass. *)
 
 type outcome =
   | Succeeded

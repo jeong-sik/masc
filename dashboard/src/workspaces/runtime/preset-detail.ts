@@ -121,6 +121,7 @@ export const presetDetailQuery = graphql`
         jobsBackToDefault {
           job
           onNow
+          onAfter
           lacks
         }
         defaultPrompts {
@@ -223,10 +224,10 @@ export function mapPresetDetailResult(
           return err(decodeFailed(`Unknown PresetDefaultPromptsStatus: ${String(result.defaultPrompts.status)}`))
       }
       const jobsBackToDefault: JobBackToDefault[] = []
-      for (const { job, onNow, lacks } of result.jobsBackToDefault ?? []) {
+      for (const { job, onNow, onAfter, lacks } of result.jobsBackToDefault ?? []) {
         const known = mapLack(lacks)
         if (known === undefined) return err(decodeFailed(`Unknown ModelJobLack: ${String(lacks)}`))
-        jobsBackToDefault.push({ job, on_now: onNow, lacks: known })
+        jobsBackToDefault.push({ job, on_now: onNow, on_after: onAfter, lacks: known })
       }
       return ok({
         ok: true,
@@ -442,8 +443,9 @@ const LACK_WORDS: Record<NonNullable<JobBackToDefault['lacks']>, string> = {
   ABLE_ACCOUNT: '기본 순서에 이 일을 할 수 있는 계정이 없어 돌지 않습니다.',
 }
 
-function wordsOnceRestored({ on_now, lacks }: JobBackToDefault): string {
+function wordsOnceRestored({ on_now, on_after, lacks }: JobBackToDefault): string {
   if (lacks !== null) return LACK_WORDS[lacks]
+  if (!on_after) return on_now ? '복원하면 꺼집니다.' : '계속 꺼져 있습니다.'
   return on_now ? '기본 순서를 따릅니다.' : '지금 꺼져 있고, 복원하면 다시 켜집니다.'
 }
 
@@ -457,7 +459,7 @@ function JobsBackToDefault({ jobs }: { jobs: PresetShow['jobs_back_to_default'] 
           이 프리셋에 없는 내부 작업 ${jobs.length}개는 설정을 지웁니다.
           <ul style=${{ margin: 0, paddingLeft: 'var(--sp-5)' }}>
             ${jobs.map(back => html`
-              <li key=${back.job} style=${back.on_now && back.lacks === null ? undefined : { color: 'var(--warn-fg)' }}>
+              <li key=${back.job} style=${back.on_now === back.on_after && back.lacks === null ? undefined : { color: 'var(--warn-fg)' }}>
                 ${resolveCopy(jobWords(back.job).name)}: ${wordsOnceRestored(back)}
               </li>
             `)}

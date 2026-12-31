@@ -14,6 +14,7 @@ describe('where an internal job is looked after', () => {
     expect(ran('verifier_exact')).toEqual(['job-runs', 'verifier_exact'])
     expect(ran('workspace_memory_curator')).toEqual(['memory', undefined])
     expect(ran('librarian_memory')).toBeNull()
+    expect(ran('workspace_memory_reader')).toBeNull()
     expect(jobPlaces('quiz/author')).toEqual({ did: null, settings: null })
   })
 

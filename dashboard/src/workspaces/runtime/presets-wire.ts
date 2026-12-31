@@ -111,7 +111,9 @@ const SavedSettingsSchema = Schema.Union(
 const JobBackToDefaultSchema = Schema.Struct({
   job: Schema.String,
   on_now: Schema.Boolean,
-  // What the job goes without once runtime.toml says nothing of it. Null: it runs.
+  // Whether it is on once runtime.toml says nothing of it.
+  on_after: Schema.Boolean,
+  // What the job goes without then. Null: it runs, or is off.
   lacks: Schema.NullOr(Schema.Literal('OUTPUT_LIMIT', 'MODEL', 'ABLE_ACCOUNT')),
 })
 

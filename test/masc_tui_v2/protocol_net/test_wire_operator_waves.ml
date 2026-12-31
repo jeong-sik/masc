@@ -925,8 +925,9 @@ let test_wave4_layer3_wire_codecs () =
                   "directory": "/tmp/.masc/presets/baseline",
                   "savedSettings": { "status": "DIFFERS", "reason": null },
                   "jobsBackToDefault": [
-                    { "job": "librarian_exact", "onNow": false, "lacks": null },
-                    { "job": "verifier_exact", "onNow": true, "lacks": "ABLE_ACCOUNT" }
+                    { "job": "librarian_exact", "onNow": false, "onAfter": true, "lacks": null },
+                    { "job": "workspace_memory_reader", "onNow": true, "onAfter": false, "lacks": null },
+                    { "job": "verifier_exact", "onNow": true, "onAfter": true, "lacks": "ABLE_ACCOUNT" }
                   ],
                   "defaultPrompts": { "status": "MATCHES", "changes": [] }
                 }
@@ -937,11 +938,12 @@ let test_wave4_layer3_wire_codecs () =
     pdet.saved_settings_status;
   Alcotest.(check (list string)) "preset detail lane_ids" [ "verifier_exact" ]
     pdet.lane_ids;
-  Alcotest.(check bool) "a job a restore turns on again and one it stops" true
+  Alcotest.(check bool) "a job a restore turns on again, one it turns off and one it stops" true
     (pdet.jobs_back_to_default
     = Some
-        [ { Wire_presets.job = "librarian_exact"; on_now = false; lacks = None }
-        ; { job = "verifier_exact"; on_now = true; lacks = Some Lacks_able_account }
+        [ { Wire_presets.job = "librarian_exact"; on_now = false; on_after = true; lacks = None }
+        ; { job = "workspace_memory_reader"; on_now = true; on_after = false; lacks = None }
+        ; { job = "verifier_exact"; on_now = true; on_after = true; lacks = Some Lacks_able_account }
         ]);
   let decode = Wire_presets.decode_preset_restore_report ~name:"baseline" in
   let simple = parse_json {|{

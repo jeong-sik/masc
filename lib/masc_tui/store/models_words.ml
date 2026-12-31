@@ -43,6 +43,10 @@ let job id =
       named ~ko:"공유 기억 정리" ~en:"Shared memory"
         ~about_ko:"모든 Keeper가 함께 보는 공유 기억을 정리합니다."
         ~about_en:"Organizes the shared memory used by all Keepers."
+  | "workspace_memory_reader" ->
+      named ~ko:"공유 기억 질문" ~en:"Shared memory questions"
+        ~about_ko:"Keeper의 질문에 도움이 되는 공유 기억을 골라 줍니다."
+        ~about_en:"Picks the shared memories that help with a Keeper's question."
   | "verifier_exact" ->
       named ~ko:"작업 검증" ~en:"Work verification"
         ~about_ko:"완료 보고된 작업을 다시 검증합니다."

@@ -34,6 +34,9 @@ export function jobPlaces(id: string): JobPlaces {
       return { did: null, settings: settingsOf('memory', 'made') }
     case 'workspace_memory_curator':
       return { did: ROUTE.knowledgeMemory, settings: null }
+    // What it picked is in the tool call of the Keeper that asked.
+    case 'workspace_memory_reader':
+      return { did: null, settings: null }
     // An Add-on shows on its own screen what its jobs did.
     default:
       return { did: null, settings: null }

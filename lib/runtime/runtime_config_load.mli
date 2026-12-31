@@ -47,6 +47,7 @@ type exact_lane = Standalone_lane.t =
           ({!Librarian_memory_lane}). Not the working-context pass's
           [librarian_exact]. *)
   | Workspace_memory_curator
+  | Workspace_memory_reader
       (** The lane the World Memory curator asks through. Declaring
           [librarian_memory] does not start the curator. *)
 

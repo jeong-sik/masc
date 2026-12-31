@@ -160,7 +160,7 @@ let says_nothing (job : job) =
   | Addon (_ : Schema.addon_lane) -> false
   | Builtin lane ->
     (not (Standalone_lane.states_output_limit lane))
-    && job.enabled
+    && Bool.equal job.enabled (Schema.on_by_default job.owner)
     && Option.is_none job.steps
     && Option.is_none job.max_output_tokens
 ;;
@@ -444,7 +444,7 @@ let remove_order order state =
 
 (* --- Internal jobs and media seats --- *)
 
-let write_job text ~path ~steps ~enabled ~max_output_tokens =
+let write_job text ~job ~path ~steps ~enabled ~max_output_tokens =
   let set key value text = Editor.edit_table_value text ~path ~key ~value in
   let if_changed change write text =
     match change with
@@ -462,11 +462,14 @@ let write_job text ~path ~steps ~enabled ~max_output_tokens =
         ~rows:(List.map Orders.row_of_step steps)
   in
   let* text = if_changed steps write_steps text in
-  (* A job is on unless the file says otherwise. *)
+  (* The file says only what differs from the job without a word on it. *)
   let* text =
     if_changed
       enabled
-      (fun on -> set "enabled" (if on then None else Some (Editor.Bool false)))
+      (fun on ->
+         set
+           "enabled"
+           (if Bool.equal on (Schema.on_by_default job) then None else Some (Editor.Bool on)))
       text
   in
   if_changed
@@ -495,7 +498,7 @@ let set_job ~(job : Schema.exact_lane_owner) ~steps ~enabled ~max_output_tokens 
       before
       ~default:
         { owner = job
-        ; enabled = true
+        ; enabled = Schema.on_by_default job
         ; max_output_tokens = None
         ; steps = None
         }
@@ -525,7 +528,7 @@ let set_job ~(job : Schema.exact_lane_owner) ~steps ~enabled ~max_output_tokens 
       else
         refused
           path
-          (let* text = write_job state.text ~path ~steps ~enabled ~max_output_tokens in
+          (let* text = write_job state.text ~job ~path ~steps ~enabled ~max_output_tokens in
            if is_given then Editor.add_table text ~path else Ok text)
     in
     ( { state with text; jobs = other_jobs state job @ that_say_something [ after ] }

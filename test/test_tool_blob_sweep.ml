@@ -1146,6 +1146,7 @@ let test_a_reviews_own_results_are_not_records () =
           (Common.masc_dir_from_base_path ~base_path)
           [ Masc.Verifier_review_execution.dirname; String.make 64 'a' ]
       in
+      Fs_compat.mkdir_p review;
       let own_store = B.create ~base_path:review in
       let (O.Stored image) =
         B.put own_store ~bytes:"\137PNG\r\n\026\n" ~mime:"image/png"

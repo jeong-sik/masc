@@ -1,0 +1,55 @@
+<!doctype html><html lang="ko"><title>Edge Shapes</title><style>
+  * { box-sizing: border-box; margin: 0 }
+  body { font: 16px/1.5 "Noto Sans KR", sans-serif; color: #2b1a10; background: #faf3e6; word-break: keep-all }
+  main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 24px 20px 40px }
+  button { font: inherit; color: inherit }
+
+  /* Round boxes whose edges are not all alike. */
+  .edges { display: flex; align-items: center; gap: 16px }
+  .turns { flex: none; width: 40px; height: 40px; border: 4px solid #ddccaa; border-top-color: #b06c34; border-radius: 50% }
+  .key { flex: none; min-width: 36px; padding: 2px 8px; text-align: center; background: #fff; border: 1px solid #b06c34; border-bottom-width: 4px; border-radius: 8px }
+  .word { flex: 1; min-width: 0; padding: 8px 12px; background: #fff; border-bottom: 2px solid #b06c34; border-radius: 10px 10px 4px 4px }
+  .note { padding: 12px 14px; background: #fff; border-left: 6px solid #b06c34; border-radius: 10px }
+  .ticket { padding: 14px; background: #fff; border-top: 8px solid #b06c34; border-radius: 14px 14px 0 0 }
+  .sheet { padding: 14px; background: #fff; border: 1px solid #ddccaa; border-top: 3px solid #b06c34; border-radius: 12px }
+
+  /* A bar that is filled as far as something is, and one that nobody knows that of. */
+  .run { display: grid; grid-template-columns: minmax(0, 1fr) auto; min-height: 48px; border-radius: 12px; background: #f1e2c8; overflow: hidden }
+  .bar { grid-area: 1 / 1; appearance: none; width: 100%; height: 100%; border: 0; background: none }
+  .bar::-webkit-progress-bar { background: none }
+  .bar::-webkit-progress-value { background: #e0b583 }
+  .bar:not([value]) { background: repeating-linear-gradient(115deg, #e0b583 0 10px, #f1e2c8 10px 20px); background-size: 22.07px 100% }
+  .run span { grid-area: 1 / 1; place-self: center }
+  .run button { grid-area: 1 / 2; padding: 0 16px; border: 0; background: #fff }
+
+  /* How wide something is, between two ends. */
+  .wide { display: flex; align-items: center; gap: 6px; font-size: 13px; line-height: 1.4; white-space: nowrap }
+  .wide::before, .wide::after { content: ""; flex: 1; block-size: 9px; background: linear-gradient(#b06c34, #b06c34) center / 100% 1px no-repeat }
+  .wide::before { border-inline-start: 1px solid #b06c34 }
+  .wide::after { border-inline-end: 1px solid #b06c34 }
+
+  /* Two columns that are as wide as their words. */
+  .sums { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px 16px; align-items: center }
+  .sums b { text-align: right; font-variant-numeric: tabular-nums }
+
+  /* A list whose last line lies on the edge of its box. */
+  .group { border: 1px solid #b06c34; border-radius: 12px; background: #fff; overflow: hidden }
+  .group ul { margin: 0 0 -1px; padding: 0 12px; list-style: none }
+  .group li { padding: 10px 0; border-bottom: 1px solid #b06c34 }
+
+  /* A handle at a part of the way, which its margin sends back by half of it. */
+  .slide { position: relative; height: 4px; margin: 8px 0; border-radius: 2px; background: #ddccaa }
+  .slide i { position: absolute; left: 40%; top: -7px; width: 18px; height: 18px; margin-left: -9px; border-radius: 50%; background: #2b1a10 }
+</style>
+<main>
+  <div class="edges"><i class="turns"></i><span class="key">R</span><span class="word">호밀빵</span></div>
+  <p class="note">열두 시까지는 화덕이 비어 있어요.</p>
+  <p class="ticket">주문 번호 24</p>
+  <p class="sheet">아침 여덟 시에 엽니다.</p>
+  <div class="run"><progress class="bar" max="100" value="62" aria-label="굽기"></progress><span>굽는 중 62%</span><button>멈춤</button></div>
+  <div class="run"><progress class="bar" aria-label="예열"></progress><span>예열하는 중</span><button>멈춤</button></div>
+  <p class="wide"><span>32 × 24cm</span></p>
+  <div class="sums"><span>호밀빵 반죽</span><b>62%</b><button>취소</button><span>식빵 반죽</span><b>8%</b><button>빼기</button></div>
+  <section class="group"><ul><li>월요일</li><li>화요일</li></ul></section>
+  <div class="slide"><i></i></div>
+</main></html>

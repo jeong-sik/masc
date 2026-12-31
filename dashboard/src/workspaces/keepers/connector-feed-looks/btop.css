@@ -1,0 +1,36 @@
+/* A box for each post, with its Keeper in the frame. The bar under it is what
+   is left of the day since it was written. */
+:root[data-dashboard-look="btop"] .cf-view {
+  --cf-face: 40px;
+
+  & .md-master { background: var(--bg-0); }
+  & .cf-post {
+    --feed-frame: var(--line-2);
+    margin: var(--sp-5) var(--sp-4) 0;
+    padding: var(--sp-4) var(--sp-3) var(--sp-4);
+    border: 1px solid var(--feed-frame);
+    border-radius: var(--radius-md);
+  }
+  & .cf-post[data-news="true"] { --feed-frame: oklch(0.780 0.150 150); }
+  /* Its middle lies on the frame, however high the line is. */
+  & .cf-who { margin-block: calc(-1 * var(--sp-4)) calc(-1 * var(--sp-2)); margin-inline-start: calc(-1 * var(--sp-2)); align-items: center; translate: 0 -50%; }
+  & .cf-who > * { padding-inline: var(--sp-2); background: var(--bg-0); }
+  & .cf-name { font-family: var(--look-heading); font-size: var(--fs-13); }
+  & .cf-post[data-news="true"] .cf-name { color: oklch(0.850 0.170 150); }
+  & .cf-post > .kb-root :is(.kb-portrait, .kb-sigil) { border: 1px solid var(--feed-frame); border-radius: var(--radius-xs); }
+  & .cf-post::after {
+    content: "";
+    position: absolute;
+    inset: auto auto -1px var(--sp-3);
+    width: calc((100% - 2 * var(--sp-3)) * (1 - var(--cf-day-gone)));
+    height: 5px;
+    background:
+      repeating-linear-gradient(90deg, transparent 0 6px, var(--bg-0) 6px 8px),
+      linear-gradient(90deg, oklch(0.640 0.200 28), oklch(0.800 0.150 85) 45%, oklch(0.780 0.170 150)) left / 100% 100%;
+  }
+  & .cf-post:not([data-news="true"])::after { filter: saturate(0.35) brightness(0.75); }
+  & .cf-subjects { border-radius: 0; border-style: dashed; background: none; }
+  & .cf-line { padding-block: var(--sp-5) 0; color: oklch(0.850 0.170 150); font-family: var(--font-mono); }
+  & .cf-line::before { flex: none; width: 24px; border-top: 1px solid currentColor; }
+  & .cf-line::after { flex: none; width: 9px; height: 18px; border: 0; background: currentColor; }
+}

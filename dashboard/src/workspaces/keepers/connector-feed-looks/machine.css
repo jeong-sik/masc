@@ -1,0 +1,41 @@
+/* Modules in a rack. The knob around a Keeper turns down over the day after
+   the post was written, and the lamp is lit while there is news. */
+:root[data-dashboard-look="machine"] .cf-view {
+  --cf-face: 40px;
+
+  & .md-master { background: var(--bg-3); }
+  & :is(.cf-bar, .cf-faces) { background: var(--bg-1); }
+  & .cf-post {
+    grid-template-columns: 66px minmax(0, 1fr);
+    margin: var(--sp-2) var(--sp-3) 0;
+    padding: var(--sp-5) var(--sp-5) var(--sp-4) var(--sp-4);
+    border: 1px solid var(--line-2);
+    border-radius: var(--radius-sm);
+    background:
+      url('./machine-screw.svg?no-inline') 7px 7px no-repeat,
+      url('./machine-screw.svg?no-inline') calc(100% - 7px) 7px no-repeat,
+      url('./machine-screw.svg?no-inline') 7px calc(100% - 7px) no-repeat,
+      url('./machine-screw.svg?no-inline') calc(100% - 7px) calc(100% - 7px) no-repeat,
+      linear-gradient(oklch(0.985 0.010 89), oklch(0.950 0.016 86));
+    box-shadow: inset 0 1px oklch(1 0 0 / 0.9), 0 2px 3px oklch(0.30 0.03 60 / 0.22);
+  }
+  & .cf-post > .kb-root { margin: 12px 0 0 12px; }
+  & .cf-post > .kb-root :is(.kb-portrait, .kb-sigil) { border: 2px solid oklch(0.330 0.020 60); }
+  & .cf-post > .kb-root::before { content: ""; position: absolute; z-index: -1; inset: -16px; background: url('./machine-dial.svg?no-inline') center / contain no-repeat; }
+  & .cf-post > .kb-root::after {
+    content: "";
+    position: absolute;
+    inset: -8px calc(50% - 2px) auto;
+    height: 9px;
+    border-radius: 2px;
+    background: var(--cta-bg);
+    transform-origin: 50% 28px;
+    rotate: calc(135deg - 270deg * var(--cf-day-gone));
+  }
+  & .cf-who::before { content: ""; align-self: center; width: 10px; height: 10px; border-radius: 50%; background: oklch(0.700 0.030 60); box-shadow: inset 0 1px 2px oklch(0.30 0.03 60 / 0.6); }
+  & .cf-post[data-news="true"] .cf-who::before { background: radial-gradient(circle at 40% 35%, oklch(0.940 0.090 60), oklch(0.640 0.220 30) 60%); box-shadow: 0 0 9px oklch(0.660 0.220 32); }
+  & .cf-name { font-family: var(--look-heading); font-size: 1.12em; letter-spacing: 0.01em; }
+  & .cf-line { padding-block: var(--sp-4) var(--sp-2); color: var(--fg-1); }
+  & .cf-line::before { flex: none; width: 74px; height: 28px; border: 0; margin-inline-end: calc(-1 * var(--sp-3)); background: url('./machine-plug.svg?no-inline') center / contain no-repeat; order: 1; transform: scaleX(1); }
+  & .cf-line::after { order: 2; height: 8px; border: 0; background: linear-gradient(oklch(0.690 0.150 32) 0 2px, oklch(0.530 0.180 30) 2px); }
+}

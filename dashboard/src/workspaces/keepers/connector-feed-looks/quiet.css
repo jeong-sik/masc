@@ -1,0 +1,13 @@
+/* Space, and a sun behind each Keeper with news. */
+:root[data-dashboard-look="quiet"] .cf-view {
+  --cf-face: 44px;
+
+  & .cf-post { gap: var(--sp-5); padding: var(--sp-6) var(--sp-6) var(--sp-6); border-bottom: 0; }
+  & .cf-post::after { content: ""; position: absolute; inset: auto auto 0 calc(2 * var(--sp-6) + var(--cf-face) - var(--sp-2)); width: 48px; border-bottom: 1px solid var(--line-2); }
+  & .cf-post > .kb-root :is(.kb-portrait, .kb-sigil) { border: 1px solid var(--line-2); }
+  & .cf-post[data-news="true"] > .kb-root::before { content: ""; position: absolute; z-index: -1; inset: -20px -20px 14px 14px; border-radius: 50%; background: radial-gradient(oklch(0.800 0.130 52), oklch(0.860 0.100 62) 62%, oklch(0.930 0.050 75 / 0.0) 72%); }
+  & .cf-name, & .cf-bar h1, & .cf-head h2 { font-family: var(--look-heading); }
+  & .cf-subjects { border: 0; background: var(--bg-2); }
+  & .cf-line { align-items: start; min-height: 104px; padding: var(--sp-4) var(--sp-6) 0 calc(var(--sp-6) + var(--cf-face) + var(--sp-5)); background: url('./quiet-hills.svg?no-inline') center bottom / 100% 60px no-repeat; color: var(--fg-1); }
+  & .cf-line::before, & .cf-line::after { content: none; }
+}

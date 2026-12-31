@@ -1,0 +1,16 @@
+/* The red curtain hangs beside the posts. A light is on each Keeper with news. */
+:root[data-dashboard-look="lodge"] .cf-view {
+  --cf-face: 52px;
+  --feed-folds: repeating-linear-gradient(90deg, oklch(0.300 0.110 22) 0, oklch(0.500 0.180 25) 9px, oklch(0.400 0.150 24) 15px, oklch(0.260 0.095 20) 22px);
+
+  & .cf-post { grid-template-columns: 72px minmax(0, 1fr); gap: var(--sp-5); padding: var(--sp-5) var(--sp-5) var(--sp-5) var(--sp-2); border-bottom: 0; }
+  & .cf-post::before { content: ""; position: absolute; z-index: -2; inset: 0 auto 0 0; width: 88px; background: var(--feed-folds); box-shadow: 6px 0 16px oklch(0.10 0.02 200 / 0.7); filter: brightness(0.42) saturate(0.75); }
+  & .cf-post[data-news="true"]::before { filter: none; }
+  & .cf-post[data-news="true"]::after { content: ""; position: absolute; z-index: -1; inset: 0 auto 0 0; width: 88px; background: radial-gradient(58px 70px at 44px 50px, oklch(0.930 0.100 80 / 0.70), transparent); pointer-events: none; }
+  & .cf-post > .kb-root { justify-self: center; }
+  & .cf-post > .kb-root :is(.kb-portrait, .kb-sigil) { box-sizing: border-box; border: 2px solid oklch(0.880 0.080 80); }
+  & .cf-post:not([data-news="true"]) > .kb-root :is(.kb-portrait, .kb-sigil) { border-color: oklch(0.500 0.040 150); }
+  & .cf-name, & .cf-bar h1, & .cf-head h2 { font-family: var(--look-heading); font-size: 1.15em; }
+  & .cf-line { justify-content: center; align-items: start; min-height: 76px; padding-block: var(--sp-3) 0; background: url('./lodge-floor.svg?no-inline') center bottom / 48px 30px repeat-x; color: var(--cta-bg); }
+  & .cf-line::before, & .cf-line::after { content: none; }
+}

@@ -1,0 +1,24 @@
+/* A tower for each post, as tall as the post. The lights are on in the ones
+   that have news. */
+:root[data-dashboard-look="city"] .cf-view {
+  --cf-face: 48px;
+
+  & .md-master { background: linear-gradient(oklch(0.215 0.055 290), oklch(0.270 0.075 310) 70%, oklch(0.360 0.085 340)); }
+  & .cf-post { grid-template-columns: 64px minmax(0, 1fr); gap: var(--sp-5); margin-block-start: var(--sp-3); padding-block-end: var(--sp-5); border-bottom: 2px solid oklch(0.560 0.070 285); }
+  & .cf-post::before {
+    content: "";
+    position: absolute;
+    z-index: -2;
+    inset: 46px auto 0 var(--sp-4);
+    width: 64px;
+    border-radius: 5px 5px 0 0;
+    background: url('./city-dark.svg?no-inline') left top / 64px 60px no-repeat round;
+  }
+  & .cf-post[data-news="true"]::before { background-image: url('./city-lit.svg?no-inline'); box-shadow: 0 0 34px oklch(0.780 0.130 70 / 0.35); }
+  & .cf-post > .kb-root { justify-self: center; }
+  & .cf-post > .kb-root :is(.kb-portrait, .kb-sigil) { box-sizing: border-box; border: 3px solid oklch(0.560 0.070 285); box-shadow: 0 0 0 4px oklch(0.240 0.060 295); }
+  & .cf-post[data-news="true"] > .kb-root :is(.kb-portrait, .kb-sigil) { border-color: var(--cta-bg); box-shadow: 0 0 0 4px oklch(0.240 0.060 295), 0 0 24px oklch(0.840 0.118 78 / 0.7); }
+  & .cf-subjects { border-color: transparent; background: oklch(0.330 0.070 292); }
+  & .cf-line { justify-content: center; align-items: start; min-height: 88px; padding-block: var(--sp-3) 0; background: url('./city-bridge.svg?no-inline') center bottom / 100% 56px no-repeat; color: var(--fg-1); }
+  & .cf-line::before, & .cf-line::after { content: none; }
+}

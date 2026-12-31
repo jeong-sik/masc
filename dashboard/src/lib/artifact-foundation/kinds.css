@@ -442,7 +442,8 @@ body:has(> .masc-story) { padding: 0; }
   padding: clamp(64px, 11vw, 136px) max(24px, calc((100% - 1080px) / 2));
 }
 
-.masc-story > header { padding-block: clamp(48px, 9vw, 108px) clamp(48px, 8vw, 92px); }
+/* The first screen holds the title, a sentence and the first picture, so a low window takes smaller steps. */
+.masc-story > header { padding-block: clamp(40px, min(9vw, 7vh), 108px) clamp(48px, 8vw, 92px); }
 .masc-story > footer { padding-block: 32px 56px; color: var(--fg-3); font-size: 13px; }
 
 .masc-story > [data-tone="soft"] {
@@ -450,9 +451,9 @@ body:has(> .masc-story) { padding: 0; }
   background: light-dark(var(--bg-2), var(--bg-1));
 }
 
-.masc-story h1 { margin: 0; font-size: clamp(3.1rem, 12vw, 8rem); font-weight: 700; line-height: 1; letter-spacing: -0.055em; }
+.masc-story h1 { margin: 0; font-size: clamp(3.1rem, min(12vw, 14vh), 8rem); font-weight: 700; line-height: 1; letter-spacing: -0.055em; }
 .masc-story h2 { margin: 0; font-size: clamp(2.3rem, 6.6vw, 4.2rem); font-weight: 700; line-height: 1.08; letter-spacing: -0.045em; }
-.masc-story :is(h1, h2) + * { margin-block-start: clamp(24px, 4vw, 52px); }
+.masc-story :is(h1, h2) + * { margin-block-start: clamp(24px, min(4vw, 5vh), 52px); }
 /* Letters this tight need their spaces back. */
 .masc-story :is(h1, h2) { word-spacing: 0.07em; }
 .masc-quiet { color: var(--fg-3); }

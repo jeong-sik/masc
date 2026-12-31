@@ -36,6 +36,16 @@
       </div>
     </section>
 
+    <figure data-masc-chart="column">
+      <figcaption>시각별 p95 지연 (ms)</figcaption>
+      <table>
+        <tr><th>항목</th><th>적용 전</th><th>적용 후</th></tr>
+        <tr><td>09:00</td><td>210</td><td>135</td></tr>
+        <tr><td>12:00</td><td>265</td><td>150</td></tr>
+        <tr><td>18:00</td><td>230</td><td>142</td></tr>
+      </table>
+    </figure>
+
     <section class="masc-grid" data-cols="3">
       <article class="masc-kpi">
         <span class="masc-kpi-label">18시 p95 응답시간</span>
@@ -79,15 +89,6 @@
     <section class="masc-section">
       <h2>가장 느리던 12시에 가장 많이 줄었다</h2>
       <p>12시에는 115ms, 18시에는 88ms, 09시에는 75ms가 줄었다. 느리던 시각일수록 많이 줄었다. 세 시각만 쟀으니 그 사이가 어떤지는 모른다.</p>
-      <figure data-masc-chart="line">
-        <figcaption>시각별 p95 지연 (ms)</figcaption>
-        <table>
-          <tr><th>항목</th><th>적용 전</th><th>적용 후</th></tr>
-          <tr><td>09:00</td><td>210</td><td>135</td></tr>
-          <tr><td>12:00</td><td>265</td><td>150</td></tr>
-          <tr><td>18:00</td><td>230</td><td>142</td></tr>
-        </table>
-      </figure>
     </section>
   </main>
 </body>

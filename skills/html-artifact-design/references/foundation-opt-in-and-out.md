@@ -61,7 +61,7 @@
 | `.masc-rows` | 항목마다 큰 값과 설명이 있는 목록 (`<ul>`) | `<li>` 안에 이름(첫 요소), `<data value>` 값, 설명이나 그림 |
 | `.masc-ranks` | 점선이 값까지 이어지는 순위 목록 (`<ol>`) | `<li>` 안에 `<b>` 이름, 덧붙일 말, `<data value>` 값. `<ul>` 이면 번호가 없다 |
 | `.masc-kv` | 2열 키-값 명세표 (`<dl>`) | `<dt>` 라벨 + `<dd>` 값 |
-| `.masc-diagram` | 인라인 `<svg viewBox>` 가 놓이는 자리. 상자는 없다. 화면보다 넓은 그림은 그 안에서 옆으로 넘긴다 | 글자가 든 `<svg>` 에 `viewBox` 폭과 같은 `min-width`. 없으면 휴대폰에서 글자가 그림과 함께 줄어든다 |
+| `.masc-diagram` | 인라인 `<svg viewBox>` 가 놓이는 자리. 상자는 없다. 화면보다 넓은 그림은 그 안에서 옆으로 넘긴다 | 글자가 든 `<svg>` 에 `viewBox` 폭과 같은 `min-width`. 없으면 휴대폰에서 글자가 그림과 함께 줄어든다. `viewBox` 폭을 360 안팎으로 그린 그림은 휴대폰에도 들어가니 `min-width` 를 주지 않는다 |
 | `.masc-code-block` | 제목 표시줄이 있는 코드·증명 블록 | `.masc-code-head` + `.masc-code-lang` + `<pre><code>` |
 | `.masc-paper` | 문서지. 인쇄하거나 서명하는 글 | `.masc-paper-head`, `.masc-sign`, `.masc-notes`. `documents-and-sheets.md` |
 | `.masc-sheet` | 머리글과 합계가 남는 표 | `.masc-num`, `.masc-fill`, `<td data-tone>`. `documents-and-sheets.md` |

@@ -75,7 +75,7 @@
 - **제목의 모양은 말에 맞춘다.** 회색 앞줄과 진한 뒷줄(`.masc-quiet`)은 앞말이 뒤집힐 때만 쓴다. 뒤집히지 않으면 한 문장, 숫자 하나, 물음 가운데 답이 가장 빨리 읽히는 것으로 쓴다.
 - **제목은 두 줄까지 쓴다.** 노트북에서 한 줄에 열 자쯤 들어간다. 세 줄이 되면 첫 그림이 화면 밖으로 밀린다. 선이나 띠로 그린 첫 그림의 높이는 `clamp(200px, 38vh, 360px)` 처럼 화면 높이에 맞춘다. 물건을 그렸으면 그 물건의 비율을 지킨다.
 - **그림에는 이름과 값을 바로 적는다.** 범례를 따로 두지 않는다. 이름은 선이 지나지 않는 쪽에 둔다. 봉우리의 이름은 위에, 골짜기의 이름은 아래에 둔다. 휴대폰에서는 같은 선이 더 가팔라지니 390 폭에서 이름과 겹치는지 다시 본다. 가운데 있는 점의 이름은 점과 같은 `left` 에 두고 `transform:translateX(-50%)` 로 맞춘다. 오른쪽 끝에 가까운 이름은 `right` 로 잡아야 휴대폰에서 넘치지 않는다. `.masc-run` 을 쓰면 무엇이 채운 점인지 문장으로 알린다.
-- **그림이 말하는 것은 `<svg role="img" aria-label="…">` 에 적는다.** `aria-hidden` 으로 숨긴 그림은 워드와 한글로 내보낼 때 빠진다.
+- **그림이 말하는 것은 `role="img" aria-label="…"` 에 적는다.** 이름을 HTML 로 얹었으면 `<svg>` 가 아니라 둘을 함께 감싼 상자에 적는다. 그래야 워드와 한글에서 이름까지 그림 하나로 나온다. `aria-hidden` 으로 숨긴 그림은 빠진다.
 - **출처, 기간, 셈법, 숫자로 알 수 없는 것은 `<footer>` 에 적는다.** 읽는 사람이 화면의 문장을 잘못 받아들일 만한 한계는 그 화면의 `.masc-lead` 에 적는다. 나머지 값을 담은 표는 `<footer>` 안, 출처 다음에 `<details>` 로 둔다.
 - **움직임은 첫 그림 하나에만 쓴다.** `@media screen and (prefers-reduced-motion:no-preference)` 안에 둔다. 선은 아래처럼 `clip-path` 로 왼쪽부터 드러낸다. `vector-effect:non-scaling-stroke` 를 쓴 선을 `stroke-dasharray` 로 그리면 중간이 끊긴다.
 - 게시한 뒤 `keeper_artifact_draft` 의 `look` 으로 휴대폰과 노트북 그림을 본다.
@@ -124,8 +124,8 @@
 <header>
 <h1><span class="masc-quiet">문 닫을 뻔한 도서관.</span><br>다시 북적인다.</h1>
 <p class="masc-lead"><b>하루 41명에서 187명으로.</b> 밤 열 시까지 문을 연 4월부터 달라졌다.</p>
-<div class="year">
-<svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="하루 평균 방문자. 1월 41명에서 3월 38명으로 줄었다가 12월 187명까지 늘었다."><polyline points="0,88 9,90 18,90 27,70 36,60 45,52 55,48 64,44 73,33 82,24 91,16 100,9"/></svg>
+<div class="year" role="img" aria-label="하루 평균 방문자. 1월 41명에서 3월 38명으로 줄었다가 12월 187명까지 늘었다.">
+<svg viewBox="0 0 100 100" preserveAspectRatio="none"><polyline points="0,88 9,90 18,90 27,70 36,60 45,52 55,48 64,44 73,33 82,24 91,16 100,9"/></svg>
 <b style="left:0;top:94%">1월 41명</b><b style="right:0;top:-8%">12월 187명</b></div>
 </header>
 <section data-tone="soft">

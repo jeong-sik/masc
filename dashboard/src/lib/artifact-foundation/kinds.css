@@ -535,9 +535,10 @@ body:has(> .masc-story) { padding: 0; }
 /* A band has its own colour, so a chart on it paints nothing. */
 .masc-story :is(.masc-chart-wrap, .masc-chart-data, .masc-chart-data td) { background: none; }
 
-/* What happened, in order: <p class="masc-run"><b>won</b> <span>lost</span></p>. A document keeps the words. */
+/* What happened, in order: <p class="masc-run"><b>won</b> <span>lost</span></p>. A document keeps the words,
+   on one line because each stands in the middle of its dot. */
 .masc-run { --dot: 16px; display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
-.masc-run > * { box-sizing: border-box; width: var(--dot); height: var(--dot); overflow: hidden; border: 2px solid var(--line-2); border-radius: 50%; color: transparent; font-size: 1px; }
+.masc-run > * { display: grid; place-content: center; box-sizing: border-box; width: var(--dot); height: var(--dot); overflow: hidden; border: 2px solid var(--line-2); border-radius: 50%; color: transparent; font-size: 1px; white-space: nowrap; }
 /* The border fills the dot, so it stays full where backgrounds are not drawn: in forced colours and in print. */
 .masc-run > b { border-width: calc(var(--dot) / 2); border-color: var(--accent, var(--brass-1)); background: var(--accent, var(--brass-1)); }
 

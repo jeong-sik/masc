@@ -36,8 +36,8 @@
 대시보드 OKLCH 다크/라이트·프리셋 테마의 실시간 자동 추적은 **별도 색상 지정이 없는 HTML**과 **MASC 옵트인 HTML**(`<html data-masc-foundation="on">`, `.masc-*` 프리미티브 클래스, `@layer masc-fallback`, 또는 작성자가 직접 선언하지 않은 정확한 MASC 색·표면 토큰 `var(--bg-1)` 등)에 적용된다. 옵트인 없이 자체 색상 CSS나 고정색 인라인 SVG를 쓴 HTML은 **색상 보존 모드(color-preserving mode)**로 유지되어 작성자 색을 건드리지 않으며, 자동 합성 차트 카드에는 대비가 짝지어진 라이트 기본 토큰만 제공한다.
 
 - **배경·표면**: `--bg-0` (페이지), `--bg-1` (문서지·`.masc-sheet`·고른 탭), `--bg-2` (보조 표면/헤더), `--bg-3` (상승), `--bg-4` (강조)
-- **카드와 안내 상자의 면**: `.masc-card`와 톤 없는 `.masc-callout`은 `--bg-1`에 `--fg-1`을 조금 섞은 `--masc-card`를 쓴다. 그래서 `:root`에 `--bg-1`을 적으면 카드도 그 색을 따른다. 카드만 바꾸려면 `:root`에 `--masc-card`를 적거나, 레이어 없는 `<style>`에 `.masc-card, .masc-callout { --bg-1: #fff4e0; }`처럼 클래스에 적는다. 그 위의 차트도 같은 색을 따른다. 어두운 색으로 바꾸면 글자 색도 함께 정한다
-- **전경·경계**: `--fg-1` (제목/강조), `--fg-2` (본문), `--fg-3` (보조/라벨), `--fg-4` (비활성), `--line-1`..`--line-3`
+- **카드와 안내 상자의 면**: `.masc-card`와 톤 없는 `.masc-callout`은 `--bg-1`에 `--fg-1`을 조금 섞은 `--masc-card`를 쓴다. 그래서 `:root`에 `--bg-1`을 적으면 카드도 그 색을 따른다. `--bg-0`과 `--fg-1`만 어두운 페이지용으로 바꾸면 카드는 밝은 채로 남아 글자가 묻힌다. 바탕을 바꿀 때는 `--bg-1`도 함께 적는다. 카드만 바꾸려면 `:root`에 `--masc-card`를 적거나, 레이어 없는 `<style>`에 `.masc-card, .masc-callout { --bg-1: #fff4e0; }`처럼 클래스에 적는다. 그 위의 차트도 같은 색을 따른다. 어두운 색으로 바꾸면 글자 색도 함께 정한다
+- **전경·경계**: `--fg-1` (제목/강조), `--fg-2` (본문), `--fg-3` (보조/라벨), `--fg-4` (비활성. 어두운 화면의 카드 위에서는 흐려서 읽을 글에 쓰지 않는다), `--line-1`..`--line-3`
 - **의미 색**: `--brass-1` (핵심 액센트), `--ok` / `--ok-fg`, `--warn` / `--warn-fg`, `--err` / `--err-fg`, `--info` / `--info-fg`, `--stalled` / `--stalled-fg` (각 `*-soft`, `*-border` 포함)
 - **다계열 팔레트**: `--k-1`..`--k-12`
 - **타이포·간격**: `--font-sans` (Pretendard/한글 시스템 산세리프), `--font-mono` (JetBrains Mono/고정폭), `.tnum` (고정폭 숫자 `tabular-nums slashed-zero`), `--sp-0`..`--sp-6`, `--radius-xs`..`--radius-pill`

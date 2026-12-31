@@ -116,7 +116,7 @@ class DraftRoundtrip(unittest.TestCase):
             joined = "".join(text.split())
             with self.subTest(name):
                 # Only the table behind the chart has a row for October.
-                for word in ("운영보고", "지점별", "서울", "12월", "접힌설명", "그림을불러오지못했습니다", "월별건수", "10월", "요일별건수"):
+                for word in ("운영보고", "지점별", "서울", "✅", "12월", "접힌설명", "그림을불러오지못했습니다", "월별건수", "10월", "요일별건수"):
                     self.assertIn(word, joined)
                 self.assertNotIn("매출12억", text)
                 lines = ["".join(line.split()) for line in text.splitlines()]
@@ -126,13 +126,16 @@ class DraftRoundtrip(unittest.TestCase):
                     self.assertIn(left, joined)
                     self.assertIn(right, joined)
                     self.assertFalse(any(left in line and right in line for line in lines))
+                self.assertTrue(any("이김비김이김" in line.replace("*", "") for line in lines), "a row of dots was cut into lines")
+                self.assertNotIn("그림위이름", joined, "a name on a picture came out as text too")
                 self.assertNotIn("스크립트", text)
         sheet = (root / "page.xlsx.md").read_text(encoding="utf-8")
-        for word in ("지점", "12월", "서울"):
+        for word in ("지점", "12월", "서울", "✅"):
             self.assertIn(word, sheet)
         pictures = re.findall(r"data:image/png;base64,([A-Za-z0-9+/=]+)", (root / "page.md").read_text(encoding="utf-8"))
-        self.assertEqual(len(pictures), 4)
-        # The drawing, the stored picture and two charts. Only a chart has axes and words in it.
+        self.assertEqual(len(pictures), 5)
+        # The drawing, the stored picture, two charts and the picture with a name on it.
+        # Of the first four, only a chart has axes and words in it.
         measured = [
             subprocess.run(
                 ["convert", "png:-", "-format", "%k %w", "info:-"],
@@ -141,15 +144,21 @@ class DraftRoundtrip(unittest.TestCase):
             for picture in pictures
         ]
         colors, widths = ([int(part) for part in parts] for parts in zip(*measured, strict=True))
-        self.assertGreater(min(colors[2:]), max(colors[:2]), "a chart was not drawn")
+        self.assertGreater(min(colors[2:4]), max(colors[:2]), "a chart was not drawn")
         self.assertLess(widths[3], widths[2], "the chart of half a column was not drawn for it")
+        named = subprocess.run(
+            ["convert", "png:-", "-alpha", "remove", "-depth", "8", "rgb:-"],
+            input=base64.b64decode(pictures[4]), check=True, stdout=subprocess.PIPE,
+        ).stdout
+        for part, color in (("lines", b"\x7a\x1f\xa2"), ("name", b"\x0b\x6b\x57")):
+            self.assertIn(color * 8, named, f"the {part} of a picture are not on it")
         page = (root / "page.html").read_text(encoding="utf-8")
         self.assertIn("data:image/png;base64,", page)
         self.assertNotIn("/api/v1/attachments/", page)
         for name, folder in (("page.docx", "word/media/"), ("page.pptx", "ppt/media/"), ("page.hwpx", "BinData/")):
             with zipfile.ZipFile(root / name) as document:
                 pictures = [entry for entry in document.namelist() if entry.startswith(folder)]
-            self.assertEqual(len(pictures), 4, f"{name}: {pictures}")
+            self.assertEqual(len(pictures), 5, f"{name}: {pictures}")
         self.check_workbook(root / "page.xlsx")
         self.check_word(root / "page.docx")
         self.check_page_that_ends_with_a_table(root)

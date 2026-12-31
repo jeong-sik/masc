@@ -326,24 +326,86 @@ let browser_tool ?upload_paths ~(config:Workspace.config) ~(meta:keeper_meta) ~t
     ~reserved:(List.map (fun (schema:Masc_domain.tool_schema) -> schema.name) Config.raw_all_tool_schemas)
     ~keeper_name:(Some meta.name) ~tool ~tool_name ~start_time:(Tool_timing.start ()) args
 
-let browser_execution ?upload_paths ~config ~meta ~tool ~tool_name args =
+(* [Proven_pre_effect] says the browser changed nothing, not that no text came
+   back: a page the host then refuses is in the failure's data. *)
+let with_browser_read_writers ~extract (result : Tool_result.result) execution =
+  match result with
+  | Tool_result.Completed { data; _ } ->
+    Keeper_tool_execution.with_read_writers (extract data) execution
+  | Tool_result.Failed
+      { effect_disposition = Tool_result.Proven_pre_effect
+      ; data_source = (Tool_result.Message_as_data | Tool_result.Explicit_data `Null)
+      ; _
+      } ->
+    Keeper_tool_execution.with_read_writers [] execution
+  | Tool_result.Failed { data_source = Tool_result.Explicit_data data; _ } ->
+    (match Option.map extract (Browser_addon_host.answered_page data) with
+     | Some ((_ : Outside_text_writer.identity) :: _ as writers) ->
+       Keeper_tool_execution.with_read_writers writers execution
+     | Some [] | None -> execution)
+  | Tool_result.Deferred _
+  | Tool_result.Failed
+      { effect_disposition =
+          (Tool_result.Proven_post_effect | Tool_result.Effect_outcome_unknown)
+      ; data_source = Tool_result.Message_as_data
+      ; _
+      } ->
+    execution
+;;
+
+let record_browser_completed ~config ~(meta : keeper_meta) ~tool_name
+    (result : Tool_result.result) execution =
+  match result with
+  | Tool_result.Completed { data; _ } ->
+    (match
+       Keeper_session_record.enter
+         (Keeper_tool_entry.place ~config ~meta)
+         (Keeper_tool_effect.browser_result_writers ~tool_name data)
+     with
+     | Ok () -> execution
+     | Error detail ->
+       Keeper_tool_execution.session_record_unwritten
+         ~tool_name
+         ~effect_disposition:Tool_result.Proven_post_effect
+         (Keeper_tool_entry.withheld detail))
+  | Tool_result.Deferred _ | Tool_result.Failed _ -> execution
+;;
+
+let browser_execution ?(record_completed = false) ?upload_paths ~config ~meta ~tool ~tool_name args =
   let result, made = browser_tool ?upload_paths ~config ~meta ~tool ~tool_name args in
-  Keeper_tool_execution.of_tool_result result
-  |> Keeper_tool_execution.with_made_attachments made
+  let execution =
+    Keeper_tool_execution.of_tool_result result
+    |> Keeper_tool_execution.with_made_attachments made
+  in
+  if record_completed
+  then record_browser_completed ~config ~meta ~tool_name result execution
+  else execution
+;;
 
 let handle_browser_tabs_with_outcome ~config ~meta ~args =
-  browser_execution ~config ~meta ~tool:Browser_capabilities.Tabs ~tool_name:"masc_browser_tabs" args
+  let result, made =
+    browser_tool ~config ~meta ~tool:Browser_capabilities.Tabs ~tool_name:"masc_browser_tabs" args
+  in
+  Keeper_tool_execution.of_tool_result result
+  |> Keeper_tool_execution.with_made_attachments made
+  |> with_browser_read_writers
+       ~extract:(Keeper_tool_effect.browser_tabs_result_writers ~tool_name:"masc_browser_tabs")
+       result
 ;;
 
 let handle_browser_read_with_outcome ~(config:Workspace.config) ~meta ~args =
   let start_time=Tool_timing.start () in
-  let result, made = browser_tool ~config ~meta ~tool:Browser_capabilities.Read ~tool_name:"masc_browser_read" args in
+  let observed, made = browser_tool ~config ~meta ~tool:Browser_capabilities.Read ~tool_name:"masc_browser_read" args in
   let result = Browser_addon_tools.retain_read_result ~base_path:config.base_path
-      ~tool_name:"masc_browser_read" ~start_time args result in
+      ~tool_name:"masc_browser_read" ~start_time args observed in
   match Tool_bridge.attach_artifact_manifest ~base_path:config.base_path result with
   | Ok result ->
     Keeper_tool_execution.of_tool_result result
     |> Keeper_tool_execution.with_made_attachments made
+    |> with_browser_read_writers
+         ~extract:(Keeper_tool_effect.browser_result_writers ~tool_name:"masc_browser_read")
+         (* What the browser returned, also when it could not be retained. *)
+         observed
   | Error error ->
       Log.Misc.error "browser result manifest persistence failed: %s" error.message;
       Keeper_tool_execution.failure
@@ -356,17 +418,33 @@ let handle_browser_session_with_outcome ~config ~meta ~args =
 ;;
 
 let handle_browser_interact_with_outcome ~config ~meta ~args =
-  browser_execution ~config ~meta ~tool:Browser_capabilities.Interact ~tool_name:"masc_browser_interact" args
+  browser_execution ~record_completed:true ~config ~meta ~tool:Browser_capabilities.Interact ~tool_name:"masc_browser_interact" args
+;;
+
+let record_browser_url ~config ~(meta : keeper_meta) ~tool_name ~url run =
+  match
+    Keeper_session_record.enter
+      (Keeper_tool_entry.place ~config ~meta)
+      (Keeper_tool_effect.browser_url_writers ~url)
+  with
+  | Ok () -> run ()
+  | Error detail ->
+    Keeper_tool_execution.session_record_unwritten
+      ~tool_name
+      ~effect_disposition:Tool_result.Proven_pre_effect
+      (Keeper_tool_entry.refusal detail)
 ;;
 
 let handle_browser_goto_with_outcome ~config ~meta ~args =
-  browser_execution ~config ~meta ~tool:Browser_capabilities.Goto ~tool_name:"masc_browser_goto" args
+  let url = Safe_ops.json_string ~default:"" "url" args in
+  record_browser_url ~config ~meta ~tool_name:"masc_browser_goto" ~url (fun () ->
+    browser_execution ~record_completed:true ~config ~meta ~tool:Browser_capabilities.Goto ~tool_name:"masc_browser_goto" args)
 ;;
 
 
 let handle_browser_act_with_outcome ~turn_sandbox_factory ~(config : Workspace.config) ~meta ~args =
-  let invoke ?upload_paths () =
-    browser_execution ?upload_paths ~config ~meta ~tool:Browser_capabilities.Act
+  let invoke ?(record_completed = false) ?upload_paths () =
+    browser_execution ~record_completed ?upload_paths ~config ~meta ~tool:Browser_capabilities.Act
       ~tool_name:"masc_browser_act" args in
   match Browser_lane.Action.parse args with
   | Ok (Browser_lane.Action.On_tab {interaction=Upload {paths;_};_}) ->
@@ -388,11 +466,26 @@ let handle_browser_act_with_outcome ~turn_sandbox_factory ~(config : Workspace.c
          ~class_:Tool_result.Runtime_failure
          ~effect_disposition:Tool_result.Proven_pre_effect
          (Keeper_tool_shared_runtime.error_json message))
-  | Ok (Browser_lane.Action.On_tab { interaction = (Browser_lane.Action.Dismiss_dialog | Browser_lane.Action.Back | Browser_lane.Action.Forward | Browser_lane.Action.Reload | Browser_lane.Action.Stop_loading | Browser_lane.Action.Close_tab | Browser_lane.Action.Accept_dialog _
-      | Browser_lane.Action.Set_cookie _ | Browser_lane.Action.Delete_cookie _
-      | Browser_lane.Action.Set_emulation _ | Browser_lane.Action.Clear_emulation
-      | Browser_lane.Action.Block_requests _ | Browser_lane.Action.Unblock_requests); _ })
-  | Ok (Browser_lane.Action.Open_tab _ | Browser_lane.Action.Control _) | Error _ -> invoke ()
+  | Ok (Browser_lane.Action.Open_tab url) ->
+    record_browser_url ~config ~meta ~tool_name:"masc_browser_act" ~url
+      (fun () -> invoke ~record_completed:true ())
+  | Ok (Browser_lane.Action.On_tab
+          { interaction =
+              ( Browser_lane.Action.Back | Browser_lane.Action.Forward
+              | Browser_lane.Action.Reload | Browser_lane.Action.Accept_dialog _ )
+          ; _
+          }) ->
+    invoke ~record_completed:true ()
+  | Ok (Browser_lane.Action.On_tab
+          { interaction =
+              ( Browser_lane.Action.Dismiss_dialog | Browser_lane.Action.Stop_loading
+              | Browser_lane.Action.Close_tab
+              | Browser_lane.Action.Set_cookie _ | Browser_lane.Action.Delete_cookie _
+              | Browser_lane.Action.Set_emulation _ | Browser_lane.Action.Clear_emulation
+              | Browser_lane.Action.Block_requests _ | Browser_lane.Action.Unblock_requests )
+          ; _
+          })
+  | Ok (Browser_lane.Action.Control _) | Error _ -> invoke ()
 ;;
 
 let handle_wiki_search_with_outcome ~(config : Workspace.config) ~(meta : keeper_meta) ~args =

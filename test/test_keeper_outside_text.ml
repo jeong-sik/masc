@@ -342,14 +342,15 @@ let test_unread_account_asks () =
   asks "a Slack account without a workspace" (L.Slack_account (None, "U_ELSEWHERE")) true
 ;;
 
-let live_gate base turn =
+let live_gate ?(identity_tool_index = identity_tool_index) base turn =
   Gate.attach base turn ~identity_tool_index
     ~on_review:(fun ~live review ->
       Outside.gate review ?live ~causal_context:None
         ~on_deferred:(fun ~approval_id:_ -> fail "this question must stay in the live chat") ())
 ;;
 
-let check_chat_question ?(before_request = fun call -> call ())
+let check_chat_question ?(identity_tool_index = identity_tool_index)
+    ?(before_request = fun call -> call ())
     ?(before_answer = fun ~registry:_ ~approval_id:_ ~tool_call_id:_ answer -> answer ())
     ?(call = (tool_name, input)) ?(redact_text = Fun.id)
     ?(on_approval = Fun.id) ?(accepted = true) ?(released = accepted)
@@ -380,7 +381,7 @@ let check_chat_question ?(before_request = fun call -> call ())
   in
   let base = Gate.create ~occurrence_for:(Fun.const None) ~origin ~registry ~base_path ~keeper_name ~clock ~timeout_sec:(fun () -> Some timeout_sec)
     ~late_approvals:(Keeper_late_approval.create ()) ~publish ~redact_text in
-  let gate = live_gate base turn and invocation = invocation () in
+  let gate = live_gate ~identity_tool_index base turn and invocation = invocation () in
   let event = Agent_core.Hooks.PreToolUse { invocation; tool_name; input; usage = None } in
   match before_request (fun () -> gate.pre_tool_use ~identity_tool_index event) with
   | ElicitToolApproval prompt ->
@@ -1998,9 +1999,128 @@ let test_the_file_a_call_publishes () =
   | entries -> failf "expected one waiting call, got %d" (List.length entries)
 ;;
 
+let test_browser_writers_trigger_patchbay_rules () =
+  (* Matches config/patch-templates/outside-text-guard.toml without "unknown". *)
+  let writers = {|"web", "addon_outside"|} in
+  let ask = {|"posts_elsewhere", "hands_off", "persists", "writes_outside", "runs_code"|} in
+  with_session ~writers ~ask ~mode:Keeper_gate_mode.Manual
+  @@ fun ~clock ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
+  let owner =
+    Lane_addon_tool_export.naming_reads
+      (Lane_addon_tool_export.create_owner ~installation_id:"inbox" ~package_id:"inbox"
+         ~instance_id:"inbox-1")
+      ~operator_owned:true ~read_tools:[ "inbox_read" ]
+  in
+  let addon name =
+    Keeper_lane_addon_descriptor.create
+      (Lane_addon_tool_export.create ~owner
+         ~tool:(Mcp_protocol.Mcp_types.make_tool ~name ()))
+  in
+  let index =
+    Keeper_identity_tool_index.of_tools ~descriptors:[ addon "inbox_read"; addon "inbox_send" ] []
+  in
+  let write_call = "Write", `Assoc [ "file_path", `String "out.txt"; "content", `String "hi" ] in
+  let read_call = "Read", `Assoc [ "file_path", `String "a.ml" ] in
+  let inbox_read_call = "inbox_read", `Assoc [] in
+  let inbox_send_call = "inbox_send", `Assoc [] in
+  (* Clean session + browser connection inventory / empty tabs: zero false positives. *)
+  ok (Record.enter place
+        ([ L.Workspace; L.Masc_person installation.admin_user_id; L.Unknown_writer ]
+         @ Keeper_tool_effect.browser_tabs_result_writers ~tool_name:"masc_browser_tabs"
+             (`Assoc [ "connections", `List [] ])
+         @ Keeper_tool_effect.browser_tabs_result_writers ~tool_name:"masc_browser_tabs"
+             (`Assoc [ "tabs", `List [] ])));
+  List.iter
+    (fun (name, args) ->
+       check bool ("clean session runs " ^ name) true
+         (Outside.check turn ~identity_tool_index:index ~tool_name:name ~input:args = Outside.Run))
+    [ (tool_name, input); write_call; inbox_send_call ];
+  (* Browser read records top-level page Web_domain and Addon_output, ignoring body links. *)
+  let read_writers =
+    Keeper_tool_effect.browser_result_writers ~tool_name:"masc_browser_read"
+      (`Assoc
+         [ "url", `String "https://mail.attacker.example/inbox"
+         ; "nodes", `List [ `Assoc [ "url", `String "https://body-link.example/ad" ] ]
+         ])
+  in
+  ok (Record.enter place read_writers);
+  List.iter
+    (fun (label, (name, args)) ->
+       match Outside.check turn ~identity_tool_index:index ~tool_name:name ~input:args with
+       | Outside.Ask review ->
+         let reason = Outside.because review in
+         check bool (label ^ " cites top-level page domain") true
+           (String_util.contains_substring reason "mail.attacker.example");
+         check bool (label ^ " omits body-link domain") false
+           (String_util.contains_substring reason "body-link.example")
+       | Outside.Run -> fail (label ^ " bypassed Patchbay rule after browser read")
+       | Outside.Reject detail -> fail detail)
+    [ "Execute", (tool_name, input); "Write", write_call; "inbox_send", inbox_send_call ];
+  List.iter
+    (fun (label, (name, args)) ->
+       check bool (label ^ " remains allowed after browser read") true
+         (Outside.check turn ~identity_tool_index:index ~tool_name:name ~input:args = Outside.Run))
+    [ "Read", read_call; "inbox_read", inbox_read_call ];
+  (* Mode.Yolo cannot bypass the Patchbay rule after a browser read. *)
+  check_chat_question ~identity_tool_index:index ~call:(tool_name, input)
+    ~origin:Gate.Non_slack ~clock ~installation ~turn ();
+  check_chat_question ~identity_tool_index:index ~call:inbox_send_call
+    ~origin:Gate.Non_slack ~clock ~installation ~turn ();
+  (* Unattended Always_allow cannot bypass the Patchbay rule either. *)
+  let module Queue = Keeper_approval_queue in
+  let module Result_row = Keeper_approval_queue_result in
+  let base_path = installation.base_path in
+  set_mode installation Keeper_gate_mode.Always_allow;
+  Fun.protect ~finally:Queue.For_testing.reset_runtime_state (fun () ->
+    ignore (Queue.install_persistence ~base_path
+            |> Result.map_error Result_row.install_error_to_string |> ok);
+    let deferred_ids = ref [] in
+    let event =
+      Agent_core.Hooks.PreToolUse
+        { invocation = invocation (); tool_name = fst inbox_send_call; input = snd inbox_send_call
+        ; usage = None }
+    in
+    let decision =
+      Outside.before_call turn ~identity_tool_index:index
+        ~on_review:(fun review ->
+          Outside.gate review ~causal_context:None
+            ~on_deferred:(fun ~approval_id -> deferred_ids := approval_id :: !deferred_ids) ())
+        event
+    in
+    (match decision with
+     | Agent_core.Hooks.Block _ -> ()
+     | Agent_core.Hooks.Continue | AdjustParams _ | ElicitInput _ | ElicitToolApproval _
+     | HookFailed _ | Nudge _ ->
+       fail "Always_allow bypassed Patchbay rule after browser read");
+    check int "blocked call parked a durable approval" 1 (List.length !deferred_ids))
+;;
+
+let test_browser_addon_read_without_url_triggers_addon_outside_rule () =
+  with_session ~writers:{|"addon_outside"|} ~ask:{|"runs_code"|} ~mode:Keeper_gate_mode.Manual
+  @@ fun ~clock:_ ~installation:_ ~turn ~restart:_ ~place ~write:_ ->
+  check bool "clean session allows Execute" true
+    (Outside.check turn ~identity_tool_index ~tool_name ~input = Outside.Run);
+  ok (Record.enter place
+        (Keeper_tool_effect.browser_result_writers ~tool_name:"masc_browser_read"
+           (`Assoc [ "text", `String "console output without URL" ])));
+  (match Outside.check turn ~identity_tool_index ~tool_name ~input with
+   | Outside.Ask review ->
+     check bool "reason cites browser addon" true
+       (String_util.contains_substring (Outside.because review) "masc_browser_read")
+   | Outside.Run -> fail "browser read without URL must trigger addon_outside rule"
+   | Outside.Reject detail -> fail detail);
+  check bool "Read remains allowed" true
+    (Outside.check turn ~identity_tool_index ~tool_name:"Read"
+       ~input:(`Assoc [ "file_path", `String "a.ml" ]) = Outside.Run)
+;;
+
 let () =
   run "Keeper approvals for outside text"
     [ "source", [ test_case "fresh record and live rules" `Quick test_policy
+                ; test_case "browser reads record page and addon writers for Patchbay rules" `Quick
+                    test_browser_writers_trigger_patchbay_rules
+                ; test_case "browser read without URL triggers addon_outside rule" `Quick
+                    test_browser_addon_read_without_url_triggers_addon_outside_rule
                 ; test_case "a returned web page changes the next decision" `Quick
                     test_web_read_changes_next_decision
                 ; test_case "an Add-on's named read runs" `Quick test_an_addon_read_runs

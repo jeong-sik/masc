@@ -1223,45 +1223,83 @@ let delegate_status_read ~(config : Workspace.config) ~caller (keeper_name, oper
     Error (not_own_operation_data ~keeper_name ~given:operation_id beginning)
   | Ok (Keeper_delegate_own_operation.Own operation) ->
        let operation_json = Keeper_owner.Chat_operation.to_status_json operation in
-       let data =
-         match operation.state, operation_json with
-         | Keeper_owner.Chat_operation.Succeeded { outcome_ref; _ }, `Assoc fields ->
-           let reply =
-             match Keeper_delegate_own_operation.reply_delivery_key operation with
-             | None ->
-               `Assoc [ "status", `String "unavailable"
-                      ; "reason", `String "invalid_delivery_identity" ]
-             | Some delivery_key ->
-               completed_delegate_reply ~base_dir:config.base_path
-                 ~keeper_name ~delivery_key ~outcome_ref
-           in
-           `Assoc (fields @ [ "completed_reply", reply ])
-         | Keeper_owner.Chat_operation.Queued, `Assoc fields ->
-           `Assoc
-             (fields
-              @ target_turn_age_fields
-                  ~now:(Time_compat.now ())
-                  ~base_path:config.base_path
-                  ~keeper_name
-              @ completion_wake_fields operation)
-         | Keeper_owner.Chat_operation.Running _, `Assoc fields ->
-           `Assoc (fields @ completion_wake_fields operation)
-         | Keeper_owner.Chat_operation.Failed { failure; _ }, `Assoc fields ->
-           (* A failed reply and a failed effect are different facts. The
-              notice comes only from the recorded issue. In particular, a
-              provider diagnostic cannot create or suppress this warning. *)
+       let record_delegate_writers ~outcome_ref =
+         (* A polled completed reply carries the same delegate session text as
+            an asynchronous [Delegate_completed] stimulus
+            ({!Keeper_delegate_completion_wake.deliver}). Transfer the
+            delegate's handed writers onto the asking Keeper's session record
+            before returning the reply, failing closed if the record cannot be
+            updated. The reply outlives a clear of the delegate's history, so
+            the turn that wrote it decides whether the writers of earlier
+            conversations come with it. Non-Keeper callers have no Keeper folder and pass through. *)
+         let trace_id =
+           match read_meta_resolved config keeper_name with
+           | Ok (Some ((_ : string), meta)) -> Some meta.runtime.trace_id
+           | Ok None | Error (_ : string) -> None
+         in
+         let handed =
+           Outside_text_writer.handed
+             (Outside_text_writer.read_facts
+                (Runtime_account_access.keeper_access_environment ())
+                ~keeper:keeper_name)
+             (Keeper_session_record.record_with_row
+                (Keeper_session_record.place ~base_path:config.base_path ~keeper_name)
+                ~trace_id
+                { Keeper_session_record.turn = Ids.Turn_ref.of_string outcome_ref
+                ; chat_at = None
+                })
+         in
+         Keeper_session_record.enter
+           (Keeper_session_record.place ~base_path:config.base_path ~keeper_name:caller)
+           handed
+       in
+       match operation.state, operation_json with
+       | Keeper_owner.Chat_operation.Succeeded { outcome_ref; _ }, `Assoc fields ->
+         (match record_delegate_writers ~outcome_ref with
+          | Error detail ->
+            Error
+              ( Tool_result.Runtime_failure
+              , `Assoc
+                  [ "error", `String "session_record_unwritten"
+                  ; "message", `String (Keeper_tool_entry.withheld detail)
+                  ] )
+          | Ok () ->
+            let reply =
+              match Keeper_delegate_own_operation.reply_delivery_key operation with
+              | None ->
+                `Assoc [ "status", `String "unavailable"
+                       ; "reason", `String "invalid_delivery_identity" ]
+              | Some delivery_key ->
+                completed_delegate_reply ~base_dir:config.base_path
+                  ~keeper_name ~delivery_key ~outcome_ref
+            in
+            Ok (`Assoc (fields @ [ "completed_reply", reply ])))
+       | Keeper_owner.Chat_operation.Queued, `Assoc fields ->
+         Ok
+           (`Assoc
+              (fields
+               @ target_turn_age_fields
+                   ~now:(Time_compat.now ())
+                   ~base_path:config.base_path
+                   ~keeper_name
+               @ completion_wake_fields operation))
+       | Keeper_owner.Chat_operation.Running _, `Assoc fields ->
+         Ok (`Assoc (fields @ completion_wake_fields operation))
+       | Keeper_owner.Chat_operation.Failed { failure; _ }, `Assoc fields ->
+         (* A failed reply and a failed effect are different facts. The
+            notice comes only from the recorded issue. In particular, a
+            provider diagnostic cannot create or suppress this warning. *)
+         Ok
            (match failure.issue with
             | Some ((Connector_laws.Check_effect | Already_done) as issue) ->
               `Assoc (("effect_notice", `String (Connector_notice.message issue)) :: fields)
             | Some (Explain _) | None -> operation_json)
-         | ( Keeper_owner.Chat_operation.Queued
-           | Keeper_owner.Chat_operation.Running _
-           | Keeper_owner.Chat_operation.Cancelled _ ), _ -> operation_json
-         | ( Keeper_owner.Chat_operation.Succeeded _ | Keeper_owner.Chat_operation.Failed _ ),
-           ( `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _
-           | `List _ ) -> operation_json
-       in
-       Ok data
+       | ( Keeper_owner.Chat_operation.Queued
+         | Keeper_owner.Chat_operation.Running _
+         | Keeper_owner.Chat_operation.Cancelled _ ), _ -> Ok operation_json
+       | ( Keeper_owner.Chat_operation.Succeeded _ | Keeper_owner.Chat_operation.Failed _ ),
+         ( `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _
+         | `List _ ) -> Ok operation_json
 ;;
 
 let keeper_delegate_status_body ?judged_keeper ~(config : Workspace.config) ~caller args =

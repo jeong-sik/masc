@@ -97,6 +97,12 @@ type receipt = {binding:Browser_binding.t;data:Yojson.Safe.t;
     [pictures] shows the model what a workflow's screenshot steps took (see
     {!Browser_workflow_pictures.receive}); [data] and [raw_result] hold no
     pixels of theirs. *)
+val answered_page : Yojson.Safe.t -> Yojson.Safe.t option
+(** What the browser answered, read from the data of a failed call: the page
+    data, or the whole answer when it names none. [None] when that data holds no
+    answer from the browser, such as a selection refusal or a worker that never
+    asked it. A read can fail on the host after the page came back, and that
+    failure still carries the page. *)
 val goal_space : t -> goal_id:string -> (Browser_goal_space.t option, Browser_goal_space.error) result
 val bind_goal_space : t -> goal_id:string -> client_id:Browser_lane.client_id ->
   (Browser_goal_space.commit, Browser_goal_space.error) result

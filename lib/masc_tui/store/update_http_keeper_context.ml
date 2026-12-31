@@ -893,7 +893,8 @@ let keeper_git_checkouts ~now ~keeper ~generation
         Keeper_changes_store.apply_checkouts ~observed_at:now ~active_keeper
           ~keeper ~generation wf m.keeper_changes
       with
-      | Keeper_changes_store.Stale_ignored -> (m, [])
+      | Keeper_changes_store.Stale_ignored keeper_changes ->
+          ({ m with keeper_changes }, [])
       | Keeper_changes_store.Applied keeper_changes ->
           let next = { m with keeper_changes } in
           (next, View_fetches.keeper_files_fetches next))
@@ -903,9 +904,13 @@ let keeper_git_checkouts ~now ~keeper ~generation
           (Keeper_changes_store.is_current_checkouts ~active_keeper ~keeper
              ~generation m.keeper_changes)
       then
+        let keeper_changes =
+          Keeper_changes_store.release_stale_checkouts ~active_keeper ~keeper
+            ~generation m.keeper_changes
+        in
         Update_reply_failure.stale_err_reply ~now
           ~source:(Health.Source_keeper keeper) ~ko:"작업 폴더 목록 조회"
-          ~en:"Keeper git checkouts fetch" err m
+          ~en:"Keeper git checkouts fetch" err { m with keeper_changes }
       else
         Update_reply_failure.read_err_reply ~now
           ~fail:
@@ -914,9 +919,9 @@ let keeper_git_checkouts ~now ~keeper ~generation
                 Keeper_changes_store.fail_checkouts ~active_keeper ~keeper
                   ~generation ~settle:settle_failed_read model.keeper_changes
               with
-              | Keeper_changes_store.Applied keeper_changes ->
-                  { model with keeper_changes }
-              | Keeper_changes_store.Stale_ignored -> model)
+              | Keeper_changes_store.Applied keeper_changes
+              | Keeper_changes_store.Stale_ignored keeper_changes ->
+                  { model with keeper_changes })
           ~source:(Health.Source_keeper keeper) ~ko:"작업 폴더 목록 조회"
           ~en:"Keeper git checkouts fetch" err m
 
@@ -930,7 +935,8 @@ let keeper_git_changes ~now ~keeper ~folder ~generation
         Keeper_changes_store.apply_changes ~observed_at:now ~active_keeper
           ~keeper ~folder ~generation fc m.keeper_changes
       with
-      | Keeper_changes_store.Stale_ignored -> (m, [])
+      | Keeper_changes_store.Stale_ignored keeper_changes ->
+          ({ m with keeper_changes }, [])
       | Keeper_changes_store.Applied keeper_changes ->
           ({ m with keeper_changes }, []))
   | Error err ->
@@ -939,9 +945,13 @@ let keeper_git_changes ~now ~keeper ~folder ~generation
           (Keeper_changes_store.is_current_changes ~active_keeper ~keeper ~folder
              ~generation m.keeper_changes)
       then
+        let keeper_changes =
+          Keeper_changes_store.release_stale_changes ~active_keeper ~keeper
+            ~folder ~generation m.keeper_changes
+        in
         Update_reply_failure.stale_err_reply ~now
           ~source:(Health.Source_keeper keeper) ~ko:"변경 파일 조회"
-          ~en:"Keeper git changes fetch" err m
+          ~en:"Keeper git changes fetch" err { m with keeper_changes }
       else
         Update_reply_failure.read_err_reply ~now
           ~fail:
@@ -950,9 +960,9 @@ let keeper_git_changes ~now ~keeper ~folder ~generation
                 Keeper_changes_store.fail_changes ~active_keeper ~keeper ~folder
                   ~generation ~settle:settle_failed_read model.keeper_changes
               with
-              | Keeper_changes_store.Applied keeper_changes ->
-                  { model with keeper_changes }
-              | Keeper_changes_store.Stale_ignored -> model)
+              | Keeper_changes_store.Applied keeper_changes
+              | Keeper_changes_store.Stale_ignored keeper_changes ->
+                  { model with keeper_changes })
           ~source:(Health.Source_keeper keeper) ~ko:"변경 파일 조회"
           ~en:"Keeper git changes fetch" err m
 

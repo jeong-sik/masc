@@ -459,6 +459,230 @@ let test_enter_on_changed_file_opens_file_inspector () =
   | None ->
       Alcotest.fail "expected File_inspector on changed file"
 
+let test_close_before_reply_reopen_no_zombie_loading () =
+  let m0 = initial_keepers () in
+  let m1, cmds1 = enter_keeper_files m0 in
+  let gen_co = Option.get (find_checkouts_cmd ~keeper:"alpha" cmds1) in
+  let m_two, _ =
+    step_reply ~now:t1 ~epoch:m1.epoch
+      (Msg.Reply_keeper_git_checkouts
+         { keeper = "alpha"; generation = gen_co; result = Ok two_folders_wf })
+      m1
+  in
+  (* Open repo-a -> Loading with gen_ch_1 *)
+  let m_open, cmds_open = press ~now:t1 Keymap.Input.Enter m_two in
+  let gen_ch_1 =
+    Option.get (find_changes_cmd ~keeper:"alpha" ~folder:"repo-a" cmds_open)
+  in
+  Alcotest.(check bool) "repo-a loading before close" true
+    (Observed.is_loading
+       (Keeper_changes_store.changes_for ~keeper:"alpha" ~folder:"repo-a"
+          m_open.keeper_changes));
+  (* Close repo-a before reply arrives -> clears Loading and advances generation *)
+  let m_closed, _ = press ~now:t1 Keymap.Input.Enter m_open in
+  Alcotest.(check bool) "closing repo-a clears zombie Loading immediately" false
+    (Observed.is_loading
+       (Keeper_changes_store.changes_for ~keeper:"alpha" ~folder:"repo-a"
+          m_closed.keeper_changes));
+  (* Late gen_ch_1 reply arrives while closed -> rejected *)
+  let m_after_late, _ =
+    step_reply ~now:t1 ~epoch:m_closed.epoch
+      (Msg.Reply_keeper_git_changes
+         {
+           keeper = "alpha";
+           folder = "repo-a";
+           generation = gen_ch_1;
+           result = Ok (sample_changes ~file_path:"repo-a/stale.ml" ());
+         })
+      m_closed
+  in
+  Alcotest.(check bool) "late reply while closed ignored" true
+    (Option.is_none
+       (Observed.to_option
+          (Keeper_changes_store.changes_for ~keeper:"alpha" ~folder:"repo-a"
+             m_after_late.keeper_changes)));
+  (* Reopen repo-a before old deadline -> immediately dispatches fresh read with newer gen *)
+  let m_reopen, cmds_reopen = press ~now:t1 Keymap.Input.Enter m_after_late in
+  let gen_ch_2 =
+    match find_changes_cmd ~keeper:"alpha" ~folder:"repo-a" cmds_reopen with
+    | Some g -> g
+    | None ->
+        Alcotest.fail
+          "expected fresh Get_keeper_git_changes on reopen (no zombie Loading)"
+  in
+  Alcotest.(check bool) "reopen uses strictly newer generation" true
+    (gen_ch_2 > gen_ch_1);
+  (* Even if gen_ch_1 arrived after reopen, generation guard still rejects it *)
+  let m_still_loading, _ =
+    step_reply ~now:t1 ~epoch:m_reopen.epoch
+      (Msg.Reply_keeper_git_changes
+         {
+           keeper = "alpha";
+           folder = "repo-a";
+           generation = gen_ch_1;
+           result = Ok (sample_changes ~file_path:"repo-a/stale2.ml" ());
+         })
+      m_reopen
+  in
+  Alcotest.(check bool) "pre-close gen rejected after reopen without clearing gen_ch_2 Loading"
+    true
+    (Observed.is_loading
+       (Keeper_changes_store.changes_for ~keeper:"alpha" ~folder:"repo-a"
+          m_still_loading.keeper_changes));
+  (* Fresh gen_ch_2 reply settles cleanly *)
+  let m_settled, _ =
+    step_reply ~now:t2 ~epoch:m_still_loading.epoch
+      (Msg.Reply_keeper_git_changes
+         {
+           keeper = "alpha";
+           folder = "repo-a";
+           generation = gen_ch_2;
+           result = Ok (sample_changes ~file_path:"repo-a/fresh.ml" ());
+         })
+      m_still_loading
+  in
+  match
+    Observed.to_option
+      (Keeper_changes_store.changes_for ~keeper:"alpha" ~folder:"repo-a"
+         m_settled.keeper_changes)
+  with
+  | Some { uncommitted = { files = [ { path = "repo-a/fresh.ml"; _ } ]; _ }; _ } ->
+      ()
+  | Some _ | None -> Alcotest.fail "expected fresh gen_ch_2 folder changes"
+
+let test_switch_keeper_before_reply_return_no_zombie_loading () =
+  let m0 = initial_keepers () in
+  let m1, cmds1 = enter_keeper_files m0 in
+  let gen_co_1 = Option.get (find_checkouts_cmd ~keeper:"alpha" cmds1) in
+  (* Switch alpha -> beta while alpha's checkouts GET is in flight *)
+  let m_beta =
+    { m1 with fleet = Fleet_roster.select_keeper "beta" m1.fleet }
+  in
+  (* Late alpha reply arrives while viewing beta -> ignored AND releases Loading *)
+  let m_beta_after_late, _ =
+    step_reply ~now:t1 ~epoch:m_beta.epoch
+      (Msg.Reply_keeper_git_checkouts
+         { keeper = "alpha"; generation = gen_co_1; result = Ok single_folder_wf })
+      m_beta
+  in
+  Alcotest.(check bool) "discarded alpha checkouts did not populate value" true
+    (Option.is_none
+       (Observed.to_option
+          (Keeper_changes_store.checkouts_for ~keeper:"alpha"
+             m_beta_after_late.keeper_changes)));
+  Alcotest.(check bool) "discarded alpha checkouts released Loading reservation"
+    false
+    (Observed.is_loading
+       (Keeper_changes_store.checkouts_for ~keeper:"alpha"
+          m_beta_after_late.keeper_changes));
+  (* Switch back to alpha before old deadline -> immediately refetches checkouts *)
+  let m_back_alpha =
+    {
+      m_beta_after_late with
+      fleet = Fleet_roster.select_keeper "alpha" m_beta_after_late.fleet;
+    }
+  in
+  let cmds_back = View_fetches.fetches_for_current_view m_back_alpha in
+  let gen_co_2 =
+    match find_checkouts_cmd ~keeper:"alpha" cmds_back with
+    | Some g -> g
+    | None ->
+        Alcotest.fail
+          "expected fresh Get_keeper_git_checkouts when returning to alpha"
+  in
+  Alcotest.(check bool) "return refetch uses strictly newer generation" true
+    (gen_co_2 > gen_co_1);
+  (* Also verify stale Error release for in-flight folder changes across alpha -> beta -> alpha *)
+  let m_a1, cmds_a1 = enter_keeper_files m0 in
+  let g1 = Option.get (find_checkouts_cmd ~keeper:"alpha" cmds_a1) in
+  let m_a2, cmds_a2 =
+    step_reply ~now:t1 ~epoch:m_a1.epoch
+      (Msg.Reply_keeper_git_checkouts
+         { keeper = "alpha"; generation = g1; result = Ok single_folder_wf })
+      m_a1
+  in
+  let gch1 =
+    Option.get (find_changes_cmd ~keeper:"alpha" ~folder:"repo-a" cmds_a2)
+  in
+  let m_b =
+    { m_a2 with fleet = Fleet_roster.select_keeper "beta" m_a2.fleet }
+  in
+  let m_b_after_err, _ =
+    step_reply ~now:t1 ~epoch:m_b.epoch
+      (Msg.Reply_keeper_git_changes
+         {
+           keeper = "alpha";
+           folder = "repo-a";
+           generation = gch1;
+           result = Error (Msg.Transport Health.Timeout);
+         })
+      m_b
+  in
+  Alcotest.(check bool) "stale error released folder changes Loading" false
+    (Observed.is_loading
+       (Keeper_changes_store.changes_for ~keeper:"alpha" ~folder:"repo-a"
+          m_b_after_err.keeper_changes));
+  let m_a_back =
+    {
+      m_b_after_err with
+      fleet = Fleet_roster.select_keeper "alpha" m_b_after_err.fleet;
+    }
+  in
+  Alcotest.(check bool) "returning to alpha refetches released folder changes"
+    true
+    (Option.is_some
+       (find_changes_cmd ~keeper:"alpha" ~folder:"repo-a"
+          (View_fetches.fetches_for_current_view m_a_back)))
+
+let test_apply_checkouts_prunes_vanished_folder_changes () =
+  let m0 = initial_keepers () in
+  let m1, cmds1 = enter_keeper_files m0 in
+  let gen_co_1 = Option.get (find_checkouts_cmd ~keeper:"alpha" cmds1) in
+  let m2, cmds2 =
+    step_reply ~now:t1 ~epoch:m1.epoch
+      (Msg.Reply_keeper_git_checkouts
+         { keeper = "alpha"; generation = gen_co_1; result = Ok single_folder_wf })
+      m1
+  in
+  let gen_ch =
+    Option.get (find_changes_cmd ~keeper:"alpha" ~folder:"repo-a" cmds2)
+  in
+  let m3, _ =
+    step_reply ~now:t1 ~epoch:m2.epoch
+      (Msg.Reply_keeper_git_changes
+         {
+           keeper = "alpha";
+           folder = "repo-a";
+           generation = gen_ch;
+           result = Ok (sample_changes ());
+         })
+      m2
+  in
+  Alcotest.(check bool) "repo-a changes present before checkout disappears" true
+    (Option.is_some
+       (Observed.to_option
+          (Keeper_changes_store.changes_for ~keeper:"alpha" ~folder:"repo-a"
+             m3.keeper_changes)));
+  let m_ref, cmds_ref = press ~now:t2 (Keymap.Input.Char "r") m3 in
+  let gen_co_2 = Option.get (find_checkouts_cmd ~keeper:"alpha" cmds_ref) in
+  let replaced_wf : Wire_keeper_git_changes.work_folders =
+    { folders = [ { path = "repo-c"; head = Branch "main" } ]; complete = true }
+  in
+  let m4, _ =
+    step_reply ~now:t2 ~epoch:m_ref.epoch
+      (Msg.Reply_keeper_git_checkouts
+         { keeper = "alpha"; generation = gen_co_2; result = Ok replaced_wf })
+      m_ref
+  in
+  Alcotest.(check bool) "vanished repo-a pruned from changes map" true
+    (Option.is_none
+       (Observed.to_option
+          (Keeper_changes_store.changes_for ~keeper:"alpha" ~folder:"repo-a"
+             m4.keeper_changes)));
+  Alcotest.(check bool) "vanished repo-a pruned from opened_folders" false
+    (Keeper_changes_store.is_folder_open ~keeper:"alpha" ~folder:"repo-a"
+       m4.keeper_changes)
+
 (* --- Feature 2 behavioral tests --- *)
 
 let test_patchbay_runs_fetch_reserve_and_leave_old_epoch () =
@@ -573,6 +797,12 @@ let () =
             test_leave_old_epoch_resets_keeper_changes;
           Alcotest.test_case "Enter on changed file opens File_inspector" `Quick
             test_enter_on_changed_file_opens_file_inspector;
+          Alcotest.test_case "close-before-reply -> reopen has no zombie Loading"
+            `Quick test_close_before_reply_reopen_no_zombie_loading;
+          Alcotest.test_case "switch alpha->beta->alpha has no zombie Loading"
+            `Quick test_switch_keeper_before_reply_return_no_zombie_loading;
+          Alcotest.test_case "apply_checkouts prunes vanished folder changes"
+            `Quick test_apply_checkouts_prunes_vanished_folder_changes;
         ] );
       ( "patchbay_runs",
         [

@@ -47,7 +47,7 @@ type t = {
 
 type apply_result =
   | Applied of t
-  | Stale_ignored
+  | Stale_ignored of t
 
 type list_row =
   | Row_folder of {
@@ -208,6 +208,29 @@ let is_current_changes ~active_keeper ~keeper ~folder ~generation t =
       && Int.equal entry.generation generation
   | None -> false
 
+let release_stale_checkouts ~active_keeper ~keeper ~generation t =
+  if is_current_checkouts ~active_keeper ~keeper ~generation t then t
+  else
+    match String_map.find_opt keeper t.checkouts with
+    | Some entry
+      when generation > t.epoch_generation_floor
+           && Int.equal entry.generation generation ->
+        let slot = Observed.settle Observed.answer_not_ready entry.slot in
+        { t with checkouts = String_map.add keeper { entry with slot } t.checkouts }
+    | Some _ | None -> t
+
+let release_stale_changes ~active_keeper ~keeper ~folder ~generation t =
+  if is_current_changes ~active_keeper ~keeper ~folder ~generation t then t
+  else
+    let key = { Folder_key.keeper; folder } in
+    match Folder_map.find_opt key t.changes with
+    | Some entry
+      when generation > t.epoch_generation_floor
+           && Int.equal entry.generation generation ->
+        let slot = Observed.settle Observed.answer_not_ready entry.slot in
+        { t with changes = Folder_map.add key { entry with slot } t.changes }
+    | Some _ | None -> t
+
 let list_rows ~keeper t =
   match Observed.to_option (checkouts_for ~keeper t) with
   | None -> []
@@ -256,9 +279,10 @@ let apply_checkouts ~observed_at ~active_keeper ~keeper ~generation
     (wf : Wire_keeper_git_changes.work_folders) t =
   if not (is_current_checkouts ~active_keeper ~keeper ~generation t) then
     Stale_ignored
+      (release_stale_checkouts ~active_keeper ~keeper ~generation t)
   else
     match String_map.find_opt keeper t.checkouts with
-    | None -> Stale_ignored
+    | None -> Stale_ignored t
     | Some entry ->
         let slot =
           Observed.settle (Observed.answer ~observed_at wf) entry.slot
@@ -275,6 +299,13 @@ let apply_checkouts ~observed_at ~active_keeper ~keeper ~generation
             (fun path -> String_set.mem path known_set)
             prev_ui.opened_folders
         in
+        let changes =
+          Folder_map.filter
+            (fun (key : Folder_key.t) _ ->
+              (not (String.equal key.keeper keeper))
+              || String_set.mem key.folder known_set)
+            t.changes
+        in
         let opened_folders, auto_opened =
           if prev_ui.auto_opened then (pruned_open, true)
           else
@@ -288,6 +319,7 @@ let apply_checkouts ~observed_at ~active_keeper ~keeper ~generation
           {
             t with
             checkouts = String_map.add keeper { entry with slot } t.checkouts;
+            changes;
             ui = String_map.add keeper next_ui t.ui;
           }
           |> clamp_ui_selection ~keeper
@@ -297,9 +329,10 @@ let apply_checkouts ~observed_at ~active_keeper ~keeper ~generation
 let fail_checkouts ~active_keeper ~keeper ~generation ~settle t =
   if not (is_current_checkouts ~active_keeper ~keeper ~generation t) then
     Stale_ignored
+      (release_stale_checkouts ~active_keeper ~keeper ~generation t)
   else
     match String_map.find_opt keeper t.checkouts with
-    | None -> Stale_ignored
+    | None -> Stale_ignored t
     | Some entry ->
         let slot = settle entry.slot in
         Applied
@@ -312,10 +345,11 @@ let apply_changes ~observed_at ~active_keeper ~keeper ~folder ~generation
     (fc : Wire_keeper_git_changes.folder_changes) t =
   if not (is_current_changes ~active_keeper ~keeper ~folder ~generation t) then
     Stale_ignored
+      (release_stale_changes ~active_keeper ~keeper ~folder ~generation t)
   else
     let key = { Folder_key.keeper; folder } in
     match Folder_map.find_opt key t.changes with
-    | None -> Stale_ignored
+    | None -> Stale_ignored t
     | Some entry ->
         let slot =
           Observed.settle (Observed.answer ~observed_at fc) entry.slot
@@ -332,10 +366,11 @@ let apply_changes ~observed_at ~active_keeper ~keeper ~folder ~generation
 let fail_changes ~active_keeper ~keeper ~folder ~generation ~settle t =
   if not (is_current_changes ~active_keeper ~keeper ~folder ~generation t) then
     Stale_ignored
+      (release_stale_changes ~active_keeper ~keeper ~folder ~generation t)
   else
     let key = { Folder_key.keeper; folder } in
     match Folder_map.find_opt key t.changes with
-    | None -> Stale_ignored
+    | None -> Stale_ignored t
     | Some entry ->
         let slot = settle entry.slot in
         Applied
@@ -351,9 +386,23 @@ let toggle_folder ~keeper ~folder t =
     if was_open then String_set.remove folder ui.opened_folders
     else String_set.add folder ui.opened_folders
   in
+  let changes, max_generation =
+    if not was_open then (t.changes, t.max_generation)
+    else
+      let key = { Folder_key.keeper; folder } in
+      match Folder_map.find_opt key t.changes with
+      | None -> (t.changes, t.max_generation)
+      | Some entry ->
+          let next_gen =
+            Int.max t.epoch_generation_floor entry.generation + 1
+          in
+          let slot = Observed.settle Observed.answer_not_ready entry.slot in
+          ( Folder_map.add key { slot; generation = next_gen } t.changes
+          , Int.max t.max_generation next_gen )
+  in
   let next_ui = { ui with opened_folders; auto_opened = true } in
   let next =
-    { t with ui = String_map.add keeper next_ui t.ui }
+    { t with changes; max_generation; ui = String_map.add keeper next_ui t.ui }
     |> clamp_ui_selection ~keeper
   in
   (next, not was_open)

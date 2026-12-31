@@ -52,7 +52,11 @@ type t = {
 
 type apply_result =
   | Applied of t
-  | Stale_ignored
+  | Stale_ignored of t
+      (** Reply was rejected by a staleness guard. When the discarded reply
+          matched the slot's current generation, its [Loading]/[Reading]
+          reservation is released via [Observed.answer_not_ready] so returning
+          to the Keeper or folder fetches cleanly instead of hanging. *)
 
 type list_row =
   | Row_folder of {
@@ -104,6 +108,23 @@ val is_current_changes :
   generation:int ->
   t ->
   bool
+
+val release_stale_checkouts :
+  active_keeper:string option -> keeper:string -> generation:int -> t -> t
+(** Release an in-flight checkouts reservation when a matching-generation reply
+    is discarded because the target Keeper is no longer active. Older
+    generations leave the current reservation intact. *)
+
+val release_stale_changes :
+  active_keeper:string option ->
+  keeper:string ->
+  folder:string ->
+  generation:int ->
+  t ->
+  t
+(** Release an in-flight folder-changes reservation when a matching-generation
+    reply is discarded because the target Keeper or folder is no longer active.
+    Older generations leave the current reservation intact. *)
 
 val apply_checkouts :
   observed_at:Clock.Mono.t ->

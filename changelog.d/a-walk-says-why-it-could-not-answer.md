@@ -11,4 +11,4 @@
 
 ### Upgrade notes
 
-- 새 까닭이 적힌 walk 기록은 이전 버전이 읽지 못합니다. 이전 버전으로 되돌리면 그 기록은 깨진 것으로 보입니다.
+- 새 까닭(`input_too_large`, `provider_held`, `model_stopped`)이 적힌 walk 기록은 이전 버전이 읽지 못합니다. 이전 버전으로 되돌리면 그 기록은 깨진 것으로 보입니다.

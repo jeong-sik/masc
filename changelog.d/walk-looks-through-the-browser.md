@@ -12,4 +12,4 @@
 
 ### Upgrade notes
 
-- Before you go back to an older MASC, take `browser_look`, `sites` and `runtime` out of your patches. An older one does not read a patch file that has them. Let each Keeper take the walk answers that wait in its queue first, whatever tools the walk had. An older MASC cannot read them there, and it then starts only with `--accept-store-quarantine`, which moves that Keeper's queue aside.
+- Before you go back to an older MASC, take `browser_look`, `sites` and `runtime` out of your patches, and `patch_walks.browser_max_concurrent` out of `runtime.toml`. An older one does not read a patch file or a `runtime.toml` that has them. Let each Keeper take the walk answers that wait in its queue first, whatever tools the walk had. An older MASC cannot read them there, and it then starts only with `--accept-store-quarantine`, which moves that Keeper's queue aside.

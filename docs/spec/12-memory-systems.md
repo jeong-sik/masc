@@ -558,9 +558,9 @@ and revision history (`log.md`).
   characters) to prevent noisy substring hits.
 - **Settling shared memories**: `masc_wiki_create` and `masc_wiki_update` take
   `settles`, the ids of World facts whose content the page now holds. After the
-  page is saved, each one that the writer may read and that is still active
-  becomes `Superseded` (`lib/world_memory/world_memory_settlement.ml`), whoever
-  proposed it. The answer says for each id whether it was settled, had ended
+  page is saved, each shared one that the writer may read and that is still
+  active becomes `Superseded` (`lib/world_memory/world_memory_settlement.ml`),
+  whoever proposed it. The answer says for each id whether it was settled, had ended
   before or was not found. An id that is not settled holds back neither the page
   nor the other ids. A sentence that later proves wrong is corrected in the
   page: a settled fact stays ended.

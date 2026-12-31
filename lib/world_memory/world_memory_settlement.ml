@@ -64,7 +64,7 @@ let settled_on db =
 let settle_on db ~now ~actor ~reads_keeper ~page ~revision fact_id =
   let* stored = World_memory_rows.fact db ~fact_id in
   match stored with
-  | Some fact when fact_readable ~reads_keeper fact ->
+  | Some fact when World_memory_snapshot.shared ~reads_keeper fact ->
     if is_active_lifecycle fact.lifecycle
     then
       let* (_ : world_fact) =

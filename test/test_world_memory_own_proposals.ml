@@ -428,6 +428,23 @@ let a_memory_the_writer_may_not_read_stays () =
   check (list string) "and is still shared" [ shared_first ] (active fixture)
 ;;
 
+(* A page takes over what is shared. What a Keeper keeps to itself stays its
+   own, also for a writer who may read that Keeper. *)
+let a_memory_of_a_private_scope_stays () =
+  with_fixture
+  @@ fun fixture ->
+  promote fixture ~now:202.0
+    (promotion ~scope:("keeper:" ^ keeper_id) ~from:[ first ] shared_first);
+  let id = World.fact_id_of_claim ~scope:(World.Private keeper_id) ~claim:shared_first in
+  let lifecycle () = (fst (stored fixture id)).World.lifecycle in
+  let before = lifecycle () in
+  check bool "it is active" true (World.is_active_lifecycle before);
+  check (list (pair string outcome)) "it answers like an id nobody has"
+    [ id, Settlement.Not_found ]
+    (settle fixture ~now:301.0 [ id ]);
+  check bool "and stays as it was" true (lifecycle () = before)
+;;
+
 (* The next Keeper whose memory the ledger puts in the same claim words it in
    its own way, so only the claim says that the page holds it already. *)
 let a_settled_ledger_claim_takes_no_new_promotion () =
@@ -500,6 +517,7 @@ let () =
             a_text_proposed_again_and_settled_does_not_come_back
         ; test_case "a memory the writer may not read stays" `Quick
             a_memory_the_writer_may_not_read_stays
+        ; test_case "a memory of a private scope stays" `Quick a_memory_of_a_private_scope_stays
         ; test_case "a settled ledger claim takes no new promotion" `Quick
             a_settled_ledger_claim_takes_no_new_promotion
         ] )

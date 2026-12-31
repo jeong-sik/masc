@@ -142,8 +142,19 @@ DUNE_FILES = ("dune", "dune-project")
 # starts reading the file has to take it off this list, and `type-check` finds
 # a file here that a Dune file names.
 NOT_BUILD_INPUT_FILES = ("CHANGELOG.md", "README.ko.md", "README.md", "pyrightconfig.json")
-# A change to the shared action should exercise it on the PR checkout too.
-DASHBOARD_INPUTS = ("dashboard/", ".github/actions/check-dashboard/", "docs/examples/patches/")
+# A change to the shared action should exercise it on the PR checkout too. The
+# rest are the files dashboard tests read outside dashboard/. #65694 changed a
+# patch template and broke two of those tests on main. The action finds the
+# tests, and fails when they read a file that is not here.
+DASHBOARD_INPUTS = (
+    "dashboard/", ".github/actions/check-dashboard/", "addons/theme-studio/",
+    "apps/fixtures/keeper_chat/agui_frames.json", "config/identity/", "config/patch-templates/",
+    "docs/examples/patches/", "lib/sse_event/sse_event.atd", "scripts/harness_dashboard_tool_series_e2e.sh",
+    "test/fixtures/attachment-mime-names.json", "test/fixtures/connector-input-formats.json",
+    "test/fixtures/dashboard-links.json", "test/fixtures/operator_quiz/grading/observation.json",
+    "test/fixtures/patchbay-walks-written.toml", "test/fixtures/secret-display.json",
+    "tools/design/src/carry/tar.ts", "tools/design/src/frames.ts", "tools/music-rules/music-rules.mjs",
+)
 DESIGN_ENGINE_DIRS = (
     "tools/design/",
     "addons/design-studio/",
@@ -188,6 +199,7 @@ CHECK_DEFINITIONS = (
 BINARY_FREE_DIRS = (
     "scripts/", "test/fixtures/", "config/", "addons/", ROCQ_PROOFS,
     "sandbox-images/ocaml/", "lib/masc_tui/protocol/", "tools/firecracker/",
+    ".github/actions/check-dashboard/",
 )
 BINARY_FREE_FILES = (*CHECK_DEFINITIONS, ".github/workflows/pr-python-bin-free.yml", "masc.opam", "dune-project")
 # Radio test registrations belong to the radio jobs. Changing the manifest

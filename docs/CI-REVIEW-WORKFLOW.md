@@ -82,12 +82,18 @@ A PR from or into a `release/` branch proves every suite, whatever it changes.
 Additions, deletions, moves, links and release branches keep the check.
 The top PR also checks the target branch of the whole stack. A missing
 stack target name keeps the proof check for documentation edits.
-When a file under `dashboard/` or `schema.graphql` changed, the
+When a file under `dashboard/`, `schema.graphql` or another file its tests read
+(`DASHBOARD_INPUTS` in `scripts/ci/pr_source_changes.py`) changed, the
 non-required `dashboard` job validates Relay compiler artifacts (`relay:check`),
 type-checks the dashboard, checks module reachability (`check:unreached`),
 checks text-size tokens (`check:text-sizes`) and phone media rules
 (`check:phone-media`), lints with oxlint, and runs the tests that import a
-changed `dashboard/` file; a native stack runs it once, at its top.
+changed `dashboard/` file or read a changed file outside it; a native stack runs
+it once, at its top. Changes to `schema.graphql` or under `tools/alphatex/` do
+not select the dashboard tests that read them. Three tests read `lib/`,
+`addons/` or `scripts/` as a folder. A change there selects them only when the
+job already runs. A test that finds the repository root first and joins the
+rest of the path to it is not selected.
 When a file under `tools/design/`, `addons/design-studio/`,
 `.github/actions/check-design-engine/` or `scripts/build-design-studio.sh`
 changed, the `design-engine` job runs `pnpm --dir tools/design typecheck`,
@@ -268,7 +274,8 @@ gh workflow run pr-check.yml --ref "$branch" -f dashboard_since="$base_sha"
 
 This runs the credential scan and the same [dashboard action](../.github/actions/check-dashboard/action.yml)
 as a PR. It checks Relay, types, module reachability, layout and lint, then
-runs tests related to added or modified files. An invalid or unavailable base
+runs tests related to added or modified files and to changed files outside
+`dashboard/` that a test reads. An invalid or unavailable base
 fails the dashboard job. Omitting the input skips it. The manual result does
 not count as the PR's `dashboard` job. Dispatching `pr-type-check.yml` still
 requests the server and radio checks even with `dashboard_since` set.

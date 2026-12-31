@@ -63,8 +63,10 @@ runs:
     # A changed test file runs itself. A changed package.json or vitest
     # config runs every test (vitest's forceRerunTriggers). A deleted file
     # names nothing to run, so only added, copied, modified and renamed
-    # files are passed.
-    - name: Run the tests a changed dashboard file reaches
+    # files are passed. Vitest follows imports and cannot see a test open a
+    # file outside dashboard/, so outside_readers.py names those tests. A
+    # deleted or renamed outside file still selects its readers.
+    - name: Run the tests a changed file reaches
       env:
         SINCE: ${{ inputs.since }}
       working-directory: dashboard
@@ -77,8 +79,17 @@ runs:
         git diff -z --name-only --relative --diff-filter=ACMR "$SINCE" HEAD -- . > "$list"
         mapfile -d '' -t changed < "$list"
         printf 'changed under dashboard/ since %s: %d files\n' "${SINCE:0:12}" "${#changed[@]}"
+        every="$RUNNER_TEMP/repository-changed"
+        git diff -z --name-only --no-relative --no-renames "$SINCE" HEAD > "$every"
+        python3 -I "$GITHUB_ACTION_PATH/outside_readers.py" < "$every" > "$list"
+        mapfile -d '' -t readers < "$list"
+        printf 'dashboard files that read a changed file outside dashboard/: %d\n' "${#readers[@]}"
+        if [ "${#readers[@]}" -gt 0 ]; then
+          printf '  %s\n' "${readers[@]}"
+        fi
+        changed+=("${readers[@]}")
         if [ "${#changed[@]}" -eq 0 ]; then
-          echo "No added or modified dashboard files for Vitest. Static checks completed."
+          echo "No changed file for Vitest. Static checks completed."
           exit 0
         fi
         # Each test file has a process and a DOM of its own. Vitest runs as

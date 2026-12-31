@@ -2027,13 +2027,25 @@
   min-width: 0;
 }
 
-.ap-cmdk-item:hover:not(.is-locked) {
+.ap-cmdk-item:hover:not(.is-locked, .is-selected) {
   background: color-mix(in oklch, var(--fg-1) 5%, transparent);
 }
 
-.ap-cmdk-item.is-selected {
+.ap-cmdk-item.is-selected,
+.ap-cmdk-item.is-selected:hover {
   background: var(--selection-bg);
   border-color: transparent;
+}
+
+.ap-cmdk-item.is-selected::before {
+  content: "";
+  position: absolute;
+  inset-block: 6px;
+  inset-inline-start: 2px;
+  width: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--focus);
+  pointer-events: none;
 }
 
 .ap-cmdk-item.is-locked {
@@ -3129,7 +3141,14 @@
     outline-offset: -2px;
   }
 
-  .ap-cmdk-item.is-selected {
+  .ap-cmdk-item.is-selected::before {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+
+  .ap-cmdk-item.is-selected,
+  .ap-cmdk-item.is-selected:hover {
+    border-color: Highlight;
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }

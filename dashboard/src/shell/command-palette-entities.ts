@@ -1199,7 +1199,6 @@ export function useLivePaletteEntities(opts: {
           })
           break
         case 'wiki':
-          if (reason !== 'manual' && readWarmWikiPages().length > 0) break
           launch('knowledge:wiki', ['wiki'], async () => {
             setWikiError(null)
             const res = await fetchRelayQuery<WikiTabIndexQuery>(

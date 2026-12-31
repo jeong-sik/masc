@@ -812,4 +812,227 @@ describe('CommandPalette live entities, prefixes & MRU', () => {
     })
     expect(container.querySelector('.ap-cmdk-dialog')).toBeNull()
   })
+
+  it('clears stale selection on query edits so Backspace never resurrects an earlier arrowed row', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ data: {} }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })))
+    const manyKeepers = keeperRosterRows(
+      Array.from({ length: 12 }, (_, i) => ({
+        name: `keeper-${String(i + 1).padStart(2, '0')}`,
+        phase: 'running',
+        paused: false,
+        keepalive_running: true,
+        ownership: { kind: 'operator' as const },
+      })),
+    )
+    await resourceCache.fetch<KeeperListing>(
+      keeperRosterSources.listing,
+      async () => ok({
+        rows: manyKeepers,
+        observerInstance: 'obs-1',
+        hasCandleProjection: false,
+        readOrder: 1,
+      }),
+    )
+
+    commandPaletteOpen.value = true
+    const { container } = await act(async () => render(h(CommandPalette, {})))
+    const input = container.querySelector<HTMLInputElement>('.ap-cmdk-input')!
+
+    // Type 'kee' -> arrow down 4 rows
+    await act(async () => {
+      fireEvent.input(input, { target: { value: 'kee' } })
+    })
+    const initialFirstId = container.querySelector('#ap-cmdk-opt-0')?.getAttribute('data-command-id')
+    expect(initialFirstId).not.toBeNull()
+
+    for (let i = 0; i < 4; i += 1) {
+      await act(async () => {
+        fireEvent.keyDown(input, { key: 'ArrowDown' })
+      })
+    }
+    const arrowedId = container.querySelector('.ap-cmdk-item.is-selected')?.getAttribute('data-command-id')
+    expect(arrowedId).not.toBe(initialFirstId)
+
+    // Type 'p' -> Backspace back to 'kee': selection MUST stay at index 0, NOT resurrect arrowedId
+    await act(async () => {
+      fireEvent.input(input, { target: { value: 'keep' } })
+    })
+    await act(async () => {
+      fireEvent.input(input, { target: { value: 'kee' } })
+    })
+    expect(container.querySelector('.ap-cmdk-item.is-selected')?.getAttribute('data-command-id')).toBe(initialFirstId)
+    expect(input.getAttribute('aria-activedescendant')).toBe('ap-cmdk-opt-0')
+  })
+
+  it('moves selection from setting:search fallback to real top match on late async fill and preserves wheel scroll', async () => {
+    let resolveWiki!: (response: Response) => void
+    const wikiPending = new Promise<Response>((resolve) => { resolveWiki = resolve })
+    let wikiCalls = 0
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), window.location.origin)
+      const bodyText = typeof init?.body === 'string' ? init.body : ''
+      const isWiki = url.search.includes('WikiTabIndexQuery') || bodyText.includes('WikiTabIndexQuery')
+      if (isWiki) {
+        wikiCalls += 1
+        if (wikiCalls === 1) return wikiPending
+        return Response.json({
+          data: {
+            wikiIndex: {
+              pagesTotal: 2,
+              pagesReadable: 2,
+              pagesUnreadable: 0,
+              pages: {
+                totalCount: 2,
+                edges: [
+                  {
+                    cursor: 'c1',
+                    node: {
+                      id: 'wiki:zq-first',
+                      slug: 'zq-first',
+                      title: 'zq-unique First Doc',
+                      summary: '',
+                      source: 'RESEARCH',
+                      updated: '2026-12-31T00:00:00Z',
+                      revision: 1,
+                      tags: [],
+                      backlinkCount: 0,
+                      __typename: 'WikiPage',
+                    },
+                  },
+                  {
+                    cursor: 'c2',
+                    node: {
+                      id: 'wiki:zq-second',
+                      slug: 'zq-second',
+                      title: 'zq-unique Second Doc',
+                      summary: '',
+                      source: 'RESEARCH',
+                      updated: '2026-12-31T00:00:00Z',
+                      revision: 1,
+                      tags: [],
+                      backlinkCount: 0,
+                      __typename: 'WikiPage',
+                    },
+                  },
+                ],
+                pageInfo: { endCursor: 'c2', hasNextPage: false },
+              },
+              tags: [],
+              sources: [],
+              lint: { totalFindings: 0 },
+            },
+          },
+        })
+      }
+      return Response.json({
+        data: {
+          boardPosts: { edges: [], unreadableSources: [] },
+          publishedArtifacts: {
+            __typename: 'PublishedArtifactsListing',
+            publishedArtifacts: [],
+            diagnostics: [],
+          },
+        },
+      })
+    }))
+
+    commandPaletteOpen.value = true
+    const { container } = await act(async () => render(h(CommandPalette, {})))
+    const input = container.querySelector<HTMLInputElement>('.ap-cmdk-input')!
+    const list = container.querySelector<HTMLDivElement>('#ap-cmdk-list')!
+
+    // Type a query that initially only matches the synthetic tail fallback (`setting:search`)
+    await act(async () => {
+      fireEvent.input(input, { target: { value: 'zq-unique' } })
+    })
+    expect(container.querySelector('.ap-cmdk-item.is-selected')?.getAttribute('data-command-id')).toBe('setting:search')
+
+    // Wait past 40ms debounce so WikiTabIndexQuery is in-flight, and simulate wheel scroll
+    await waitFor(() => expect(wikiCalls).toBe(1))
+    list.scrollTop = 180
+
+    // Resolve Wiki with matching docs: selection MUST move to the top real hit (`wiki:zq-first`), NOT stay stuck on `setting:search`
+    // AND wheel scrollTop MUST NOT be clobbered to 0 on the same query.
+    await act(async () => {
+      resolveWiki(Response.json({
+        data: {
+          wikiIndex: {
+            pagesTotal: 1,
+            pagesReadable: 1,
+            pagesUnreadable: 0,
+            pages: {
+              totalCount: 1,
+              edges: [{
+                cursor: 'c1',
+                node: {
+                  id: 'wiki:zq-first',
+                  slug: 'zq-first',
+                  title: 'zq-unique First Doc',
+                  summary: '',
+                  source: 'RESEARCH',
+                  updated: '2026-12-31T00:00:00Z',
+                  revision: 1,
+                  tags: [],
+                  backlinkCount: 0,
+                  __typename: 'WikiPage',
+                },
+              }],
+              pageInfo: { endCursor: 'c1', hasNextPage: false },
+            },
+            tags: [],
+            sources: [],
+            lint: { totalFindings: 0 },
+          },
+        },
+      }))
+      await Promise.resolve()
+    })
+
+    await waitFor(() => {
+      expect(container.querySelector('.ap-cmdk-item.is-selected')?.getAttribute('data-command-id')).toBe('wiki:zq-first')
+    })
+    expect(list.scrollTop).toBe(180)
+
+    // Explicit arrow selection that shifts index when async rows prepend MUST scroll into view
+    const scrollSpy = vi.fn()
+    HTMLElement.prototype.scrollIntoView = scrollSpy
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'ArrowDown' })
+    })
+    expect(container.querySelector('.ap-cmdk-item.is-selected')?.getAttribute('data-command-id')).toBe('setting:search')
+    scrollSpy.mockClear()
+
+    // Prepending a matching keeper shifts explicitly selected `setting:search` from index 1 -> 2 and keeps it scrolled into view
+    await act(async () => {
+      await resourceCache.fetch<KeeperListing>(
+        keeperRosterSources.listing,
+        async () => ok({
+          rows: keeperRosterRows([
+            { name: 'zq-unique-keeper', phase: 'running', paused: false, keepalive_running: true, ownership: { kind: 'operator' } },
+          ]),
+          observerInstance: 'obs-1',
+          hasCandleProjection: false,
+          readOrder: 1,
+        }),
+        { reason: 'manual' },
+      )
+    })
+    expect(container.querySelector('.ap-cmdk-item.is-selected')?.getAttribute('data-command-id')).toBe('setting:search')
+    expect(scrollSpy).toHaveBeenCalledWith({ block: 'nearest' })
+
+    // Re-opening palette and searching MUST refresh Wiki once even though Relay store is already warm
+    await act(async () => { commandPaletteOpen.value = false })
+    await act(async () => { commandPaletteOpen.value = true })
+    const input2 = container.querySelector<HTMLInputElement>('.ap-cmdk-input')!
+    await act(async () => {
+      fireEvent.input(input2, { target: { value: 'zq-unique' } })
+    })
+    await waitFor(() => {
+      expect(wikiCalls).toBe(2)
+      expect(container.querySelector('[data-command-id="wiki:zq-second"]')).not.toBeNull()
+    })
+  })
 })

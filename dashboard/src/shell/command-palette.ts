@@ -713,6 +713,11 @@ function CommandPaletteDialog({ dialogRef }: { readonly dialogRef: RefObject<HTM
   }>({ scopeKey: '', id: null })
   const pinnedSelectionRef = useRef<{ scopeKey: string; id: string | null }>({ scopeKey: '', id: null })
   const selectionSourceRef = useRef<'reset' | 'arrow' | 'pointer'>('reset')
+  const lastScrollStateRef = useRef<{ scopeKey: string; id: string | null; idx: number }>({
+    scopeKey: '',
+    id: null,
+    idx: -1,
+  })
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
 
@@ -863,6 +868,10 @@ function CommandPaletteDialog({ dialogRef }: { readonly dialogRef: RefObject<HTM
 
   const scopeKey = `${chipScope}:${query}`
   const firstId = flatResults[0]?.item.id ?? null
+  // Do not auto-pin the synthetic tail fallback (`setting:search`) before real async matches arrive;
+  // once real matches land, selection cleanly follows the top real match at index 0.
+  const isFallbackOnly = flatResults.length === 1 && tailMatch !== null && firstId === tailMatch.item.id
+  const pinCandidateId = isFallbackOnly ? null : firstId
 
   // Resolve pinned selection without triggering a post-commit second render on every keystroke.
   const activeSelectedId = selection.scopeKey === scopeKey
@@ -877,25 +886,41 @@ function CommandPaletteDialog({ dialogRef }: { readonly dialogRef: RefObject<HTM
 
   useEffect(() => {
     if (pinnedSelectionRef.current.scopeKey !== scopeKey) {
-      pinnedSelectionRef.current = { scopeKey, id: firstId }
-    } else if (pinnedSelectionRef.current.id === null && firstId !== null) {
-      pinnedSelectionRef.current = { scopeKey, id: firstId }
+      pinnedSelectionRef.current = { scopeKey, id: pinCandidateId }
+    } else if (pinnedSelectionRef.current.id === null && pinCandidateId !== null) {
+      pinnedSelectionRef.current = { scopeKey, id: pinCandidateId }
     }
-  }, [scopeKey, firstId])
+  }, [scopeKey, pinCandidateId])
 
   useEffect(() => {
     const list = listRef.current
+    const prev = lastScrollStateRef.current
+    lastScrollStateRef.current = { scopeKey, id: activeSelectedId, idx: selectedIdx }
     if (!list) return
-    if (selectionSourceRef.current === 'arrow') {
-      if (selectedIdx < 0) return
+
+    // Only reset scroll position when the query or scope actually changed — never clobber
+    // user wheel scroll when async entity updates arrive for the same query/scope.
+    if (prev.scopeKey !== scopeKey) {
+      if (list.scrollTop > 0) list.scrollTop = 0
+      return
+    }
+
+    if (selectedIdx < 0) return
+
+    const selectedShifted = prev.id === activeSelectedId && prev.idx !== selectedIdx
+    if (selectionSourceRef.current === 'arrow' || selectedShifted) {
       const selectedEl = list.querySelector(`#ap-cmdk-opt-${selectedIdx}`) as HTMLElement | null
       selectedEl?.scrollIntoView?.({ block: 'nearest' })
-    } else if (selectionSourceRef.current === 'reset' && list.scrollTop > 0) {
-      list.scrollTop = 0
     }
-  }, [selectedIdx, activeSelectedId, query, chipScope])
+  }, [scopeKey, selectedIdx, activeSelectedId])
 
   const backdrop = useBackdropPress(closeCommandPalette)
+
+  const resetSelection = () => {
+    selectionSourceRef.current = 'reset'
+    pinnedSelectionRef.current = { scopeKey: '', id: null }
+    setSelection({ scopeKey: '', id: null })
+  }
 
   const execute = (cmd: PaletteCommand | undefined) => {
     if (!cmd || cmd.locked) return
@@ -905,7 +930,7 @@ function CommandPaletteDialog({ dialogRef }: { readonly dialogRef: RefObject<HTM
   }
 
   const selectScopeChip = (target: PaletteScope) => {
-    selectionSourceRef.current = 'reset'
+    resetSelection()
     if (target === 'all' || effectiveScope === target) {
       setChipScope('all')
       if (parsed.hasPrefix) setQuery(parsed.term)
@@ -1031,7 +1056,7 @@ function CommandPaletteDialog({ dialogRef }: { readonly dialogRef: RefObject<HTM
             onKeyDown=${onKeyDown}
             onInput=${(event: SyntheticEvent) => {
               const nextVal = (event.currentTarget as HTMLInputElement).value
-              selectionSourceRef.current = 'reset'
+              resetSelection()
               setQuery(nextVal)
               if (parsePaletteQuery(nextVal).hasPrefix) setChipScope('all')
             }}
@@ -1115,7 +1140,7 @@ function CommandPaletteDialog({ dialogRef }: { readonly dialogRef: RefObject<HTM
                 ${tailMatch && renderOption(tailMatch, true)}
                 ${hiddenCount > 0 && html`
                   <div className="ap-cmdk-more-hint" role="note" data-testid="cmdk-more-hint">
-                    +${hiddenCount}개 더 있음 — 검색어를 입력하세요
+                    +${hiddenCount}개 더 있음 — ${hasTerm ? '검색어를 더 좁혀 입력하세요' : '검색어를 입력하세요'}
                   </div>
                 `}
               `}

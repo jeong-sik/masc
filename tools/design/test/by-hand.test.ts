@@ -184,4 +184,9 @@ test('a copy of what a person changed goes its own way from the next change on',
     const { of } = await seen(await changed(wide, mark, { opacity: 0.2 }, { every: true }))
     assert.deepEqual([of('e2'), of('e3')], looks)
   }
+  // And then the other one, whose first rules the text of the copy still has.
+  for (const [first, then, looks] of [['e2', 'e3', [[0.2, 6], [0.9, 6]]], ['e3', 'e2', [[0.9, 6], [0.2, 6]]]] as const) {
+    const { of } = await seen(await changed(await changed(wide, first, { opacity: 0.2 }, { every: true }), then, { opacity: 0.9 }, { every: true }))
+    assert.deepEqual([of('e2'), of('e3')], looks)
+  }
 })

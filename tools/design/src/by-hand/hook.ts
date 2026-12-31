@@ -5,7 +5,7 @@ import type { Element } from '../nodes.ts'
 import type { SheetEdit } from '../protocol.ts'
 import { attributeOf, isElement, isPlain, nodesOf } from '../tree.ts'
 import type { Said } from './said.ts'
-import { BY_HAND, withCopied, withoutGone, withSaid } from './sheet.ts'
+import { BY_HAND, ruledIn, withCopied, withoutGone, withSaid } from './sheet.ts'
 
 export interface Piece { readonly from: number; readonly to: number; readonly text: string }
 /** A text while it is being changed: the sheet, or a part by its name. */
@@ -39,14 +39,16 @@ interface Group { readonly those: readonly Element[]; readonly name: string; rea
  * Only those that a rule speaks for have its name. A copy of an element brings
  * the name along, though, and so does what is carried into another text: there
  * these get a name of their own. `worn` has the names of all texts, each as
- * often as an element has it.
+ * often as an element has it. `elsewhere` has those that the sheets of the
+ * other texts have rules for: such a sheet can stand later in the page, and
+ * then what it says would count and not what a person gives here.
  */
-function groupsOf(text: Text, those: readonly Element[], worn: readonly string[]): Group[] {
+function groupsOf(text: Text, those: readonly Element[], worn: readonly string[], elsewhere: readonly string[]): Group[] {
   const before = text.part === undefined ? '' : `${text.part}-`, numberOf = (name: string) => (name.startsWith(before) && /^\d+$/.test(name.slice(before.length)) ? Number(name.slice(before.length)) : undefined)
-  let last = Math.max(0, ...worn.map(name => numberOf(name) ?? 0))
+  let last = Math.max(0, ...[...worn, ...elsewhere].map(name => numberOf(name) ?? 0))
   return [...Map.groupBy(those, e => namesOn(nodeOf(text, e)!).join(' '))].map(([names, those]) => {
     const had = names.split(' ').filter(Boolean), [name] = had
-    if (name !== undefined && had.length === 1 && numberOf(name) !== undefined && worn.filter(one => one === name).length === those.length) return { those, name, had: [] }
+    if (name !== undefined && had.length === 1 && numberOf(name) !== undefined && !elsewhere.includes(name) && worn.filter(one => one === name).length === those.length) return { those, name, had: [] }
     last += 1
     return { those, name: `${before}${last}`, had }
   })
@@ -91,7 +93,7 @@ export function given(texts: ReadonlyMap<string, Text>, name: string, e: Element
   const pieces = new Map<string, Piece[]>(), add = (name: string, all: readonly Piece[]) => { pieces.set(name, [...pieces.get(name) ?? [], ...all]) }
   const asked = every ? e.tag : name, text = texts.get(asked)!, those = every ? rootsOf(text) : [e]
   if (!those.length) return { why: `the part ${e.tag} draws no element of its own around what is given to it` }
-  const others = [...texts.values()].filter(one => one !== text), worn = [...others, text].flatMap(namesIn), groups = groupsOf(text, those, worn)
+  const others = [...texts.values()].filter(one => one !== text), worn = [...others, text].flatMap(namesIn), elsewhere = others.flatMap(one => ruledIn(sheetOf(one)?.text ?? '')), groups = groupsOf(text, those, worn, elsewhere)
   for (const { those, name } of groups) add(asked, those.flatMap(one => hooked(text, one, { name })))
   // What was carried here can have its rules in the text that it came from. What this text says itself counts last.
   const sheets = [...others, text].map(one => sheetOf(one)?.text ?? '').join('\n')

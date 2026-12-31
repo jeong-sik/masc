@@ -44,6 +44,8 @@ function inSheet(rules: readonly Rule[]): string {
 }
 
 const isFor = (names: readonly string[], { selector }: Rule): boolean | undefined => { const name = NAMED.exec(selector)?.[1]; return name === undefined ? undefined : names.includes(name) }
+/** The names that a sheet has rules for. */
+export const ruledIn = (css: string): string[] => rulesOf(css).flatMap(({ selector }) => NAMED.exec(selector)?.[1] ?? [])
 /** The sheet without what was said for elements that are gone. `names` are those that elements have. */
 export const withoutGone = (css: string, names: readonly string[]): string => inSheet(rulesOf(css).filter(rule => isFor(names, rule) ?? true))
 /** The sheet with all that `sheets` say for these names said for a selector as well. */

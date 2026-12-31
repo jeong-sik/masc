@@ -551,12 +551,9 @@ let client_to_evict ~agent_name entries =
     let holds (client : client) =
       Option.value ~default:0 (SMap.find_opt client.agent_name held)
     in
-    let own (client : client) = String.equal client.agent_name agent_name in
     match Int.compare (holds right) (holds left) with
     | 0 ->
-      (match Bool.compare (own right) (own left) with
-       | 0 -> left.created_at < right.created_at
-       | order -> order < 0)
+      left.created_at < right.created_at
     | order -> order < 0
   in
   SMap.fold

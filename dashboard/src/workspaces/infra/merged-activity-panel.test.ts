@@ -367,43 +367,63 @@ describe('MergedActivityPanel', () => {
       })
     })
 
-    const view = renderInShell(h(MergedActivityPanel, {}))
+    const view = renderInShell(
+      h('div', { className: 'ap-main' }, h(MergedActivityPanel, {})),
+    )
     await view.findByText('Activity row 0')
+
+    const scroller = view.getByTestId('merged-activity-list').querySelector<HTMLElement>('.vlist')!
+    const outerMain = view.container.querySelector<HTMLElement>('.ap-main')!
+    expect(scroller.getAttribute('data-scroll-parent')).toBe('true')
+    expect(scroller.style.height).toBe('')
+    expect(scroller.querySelector('.vlist-inner')?.getAttribute('role')).toBe('presentation')
 
     const initialRows = view.getAllByTestId('merged-activity-row')
     expect(initialRows.length).toBeGreaterThan(0)
     expect(initialRows.length).toBeLessThan(40)
     expect(view.queryByText('Activity row 300')).toBeNull()
+    const firstListItem = scroller.querySelector<HTMLElement>('[role="listitem"][data-index="0"]')!
+    expect(firstListItem.getAttribute('aria-setsize')).toBe('500')
+    expect(firstListItem.getAttribute('aria-posinset')).toBe('1')
 
-    // Expand row 0 and scroll deep into the 500-row feed.
-    fireEvent.click(view.getAllByRole('button', { name: '세부' })[0]!)
+    // Focus row 0's button and expand row 1, then scroll deep via outer `.ap-main` (no nested scroll).
+    const row0Btn = firstListItem.querySelector<HTMLButtonElement>('button')!
+    row0Btn.focus()
+    fireEvent.focus(row0Btn)
+    const row1Btn = scroller.querySelector<HTMLButtonElement>('[role="listitem"][data-index="1"] button')!
+    fireEvent.click(row1Btn)
     expect(view.getByTestId('merged-activity-detail-payload')).toBeTruthy()
 
-    const scroller = view.getByTestId('merged-activity-list').querySelector<HTMLElement>('.vlist')!
-    Object.defineProperty(scroller, 'clientHeight', { value: 480, configurable: true })
-    Object.defineProperty(scroller, 'scrollHeight', { value: total * 52, configurable: true })
-    scroller.scrollTop = 300 * 52
-    fireEvent.scroll(scroller)
+    Object.defineProperty(outerMain, 'clientHeight', { value: 480, configurable: true })
+    Object.defineProperty(outerMain, 'scrollHeight', { value: total * 52, configurable: true })
+    outerMain.scrollTop = 300 * 52
+    fireEvent.scroll(outerMain)
 
     await waitFor(() => {
       expect(view.queryByText('Activity row 300')).toBeTruthy()
     })
     const scrolledRows = view.getAllByTestId('merged-activity-row')
     expect(scrolledRows.length).toBeLessThan(40)
-    // Expanded row 0 stays mounted via VirtualList selectedKey while scrolled away.
+    const row300 = scroller.querySelector<HTMLElement>('[role="listitem"][data-index="300"]')!
+    expect(row300.getAttribute('aria-setsize')).toBe('500')
+    expect(row300.getAttribute('aria-posinset')).toBe('301')
+    // Focused row 0 and expanded row 1 stay mounted via VirtualList rangeExtractor while scrolled away.
+    expect(scroller.querySelector('[role="listitem"][data-index="0"]')).not.toBeNull()
     expect(view.getByTestId('merged-activity-detail-payload')).toBeTruthy()
   })
 
-  it('keeps short activity lists compact instead of forcing a tall empty viewport', async () => {
+  it('uses outer scrollParent with natural non-clipping height for short and expanded activity lists', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => activityPage('single', { next: false, total: 1 }))
-    const view = renderInShell(h(MergedActivityPanel, {}))
+    const view = renderInShell(h('div', { className: 'ap-main' }, h(MergedActivityPanel, {})))
     await view.findByText('row single')
 
     const scroller = view.getByTestId('merged-activity-list').querySelector<HTMLElement>('.vlist')!
-    expect(scroller.style.height).toBe('88px')
+    expect(scroller.getAttribute('data-scroll-parent')).toBe('true')
+    expect(scroller.style.height).toBe('')
 
-    // Expanding detail grows the compact cap so StructuredPayloadView has room.
+    // Expanding detail never clips inside a fixed inner height box.
     fireEvent.click(view.getByRole('button', { name: '세부' }))
-    expect(scroller.style.height).toBe('336px')
+    expect(scroller.style.height).toBe('')
+    expect(view.getByTestId('merged-activity-detail-payload')).toBeTruthy()
   })
 })

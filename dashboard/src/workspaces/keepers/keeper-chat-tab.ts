@@ -25,6 +25,7 @@ import { defaultRangeExtractor, type Range } from '@tanstack/virtual-core'
 import type { WorkspaceInspectPayload } from '../types'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { useVirtualList } from '../../components/primitives/virtual-list'
+import { useVirtualRowPins, VirtualRowPinProvider } from '../../components/primitives/virtual-row-pin'
 import { authSession, canAccessAdmin, currentSessionEpoch, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
 import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
@@ -305,6 +306,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const [operations] = useState(createChatOperations)
   const [viewportHeight, setViewportHeight] = useState(0)
   const [focusedItemKey, setFocusedItemKey] = useState<string | null>(null)
+  const rowPins = useVirtualRowPins()
 
   const scope = useChatScope(keeperName)
   const messages = useChatMessages(keeperName)
@@ -350,6 +352,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const { reset: resetExpansion } = expansion
   const { reset: resetTurn } = liveTurn
   const { reset: resetQueue } = queue
+  const { reset: resetRowPins } = rowPins
   const { write: writeMessages } = messages
   const { abortStream } = send
   const { abort: abortBtw } = btw
@@ -361,12 +364,13 @@ function KeeperChatView(props: KeeperChatTabProps) {
     resetToolResults()
     resetExpansion()
     resetTurn()
+    resetRowPins()
     setFocusedItemKey(null)
     if (isAnotherKeeper) {
       writeMessages(keeperName, () => [])
       resetQueue()
     }
-  }, [keeperName, scope, resetScroll, resetHistory, resetToolResults, resetExpansion, resetTurn, writeMessages, resetQueue])
+  }, [keeperName, scope, resetScroll, resetHistory, resetToolResults, resetExpansion, resetTurn, resetRowPins, writeMessages, resetQueue])
   useEffect(() => {
     let lastEpoch = currentSessionEpoch()
     return sessionEpoch.subscribe((next) => {
@@ -377,8 +381,9 @@ function KeeperChatView(props: KeeperChatTabProps) {
       abortBtw('session_epoch_changed')
       resetToolResults()
       resetExpansion()
+      resetRowPins()
     })
-  }, [forgetEarlier, abortStream, abortBtw, resetToolResults, resetExpansion])
+  }, [forgetEarlier, abortStream, abortBtw, resetToolResults, resetExpansion, resetRowPins])
 
   const waiting = useChatLive(keeperName, keeper.ownership, {
     scope, messages, history, queue, liveTurn, operations, streamHost, send, btw,
@@ -542,8 +547,54 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const heldAnchorIndex = heldAnchorKey !== null
     ? shown.items.findIndex((item) => chatItemKey(item) === heldAnchorKey)
     : -1
+  // Pin rows hosting active media playback (audio/video/MIDI) or open attachment lightboxes/modals.
+  const activePinnedIndices = useMemo(() => {
+    if (rowPins.pinnedKeys.size === 0) return []
+    const indices: number[] = []
+    for (let i = 0; i < shown.items.length; i++) {
+      if (rowPins.pinnedKeys.has(chatItemKey(shown.items[i]!))) indices.push(i)
+    }
+    return indices
+  }, [rowPins.pinnedKeys, shown.items])
   // While following the tail, pin the last row so it is connected immediately on load/append before scroll events fire.
   const followingTailIndex = scroll.latest === null && shown.items.length > 0 ? shown.items.length - 1 : -1
+
+  // Capture raw HTML media playback events (e.g. inline markdown <audio>/<video>
+  // outside useWorkspacePlayback) so their enclosing row stays pinned while playing.
+  useEffect(() => {
+    const list = listRef.current
+    if (!list) return
+    const activePins = new Map<EventTarget, () => void>()
+    const releaseTarget = (target: EventTarget | null) => {
+      if (!target) return
+      const release = activePins.get(target)
+      if (!release) return
+      activePins.delete(target)
+      release()
+    }
+    const onPlay = (event: Event) => {
+      const target = event.target
+      if (!(target instanceof HTMLMediaElement) || activePins.has(target)) return
+      const rowKey = target.closest<HTMLElement>('[data-chat-item-key]')?.dataset.chatItemKey
+      if (!rowKey) return
+      activePins.set(target, rowPins.registry.pin(rowKey))
+    }
+    const onStop = (event: Event) => releaseTarget(event.target)
+    list.addEventListener('play', onPlay, true)
+    list.addEventListener('playing', onPlay, true)
+    list.addEventListener('pause', onStop, true)
+    list.addEventListener('ended', onStop, true)
+    list.addEventListener('emptied', onStop, true)
+    return () => {
+      list.removeEventListener('play', onPlay, true)
+      list.removeEventListener('playing', onPlay, true)
+      list.removeEventListener('pause', onStop, true)
+      list.removeEventListener('ended', onStop, true)
+      list.removeEventListener('emptied', onStop, true)
+      for (const release of activePins.values()) release()
+      activePins.clear()
+    }
+  }, [keeperName, epoch, listRef, rowPins.registry])
 
   const getScrollElement = useCallback(
     () => (isVirtualized ? scroll.listRef.current : null),
@@ -569,9 +620,10 @@ function KeeperChatView(props: KeeperChatTabProps) {
       discordIndex,
       heldAnchorIndex,
       followingTailIndex,
+      ...activePinnedIndices,
     ].filter((idx) => idx >= 0 && idx < range.count && !indices.includes(idx))
     return pinned.length === 0 ? indices : [...new Set([...indices, ...pinned])].sort((a, b) => a - b)
-  }, [landmarkIndex, focusedIndex, evidenceIndex, discordIndex, heldAnchorIndex, followingTailIndex])
+  }, [landmarkIndex, focusedIndex, evidenceIndex, discordIndex, heldAnchorIndex, followingTailIndex, activePinnedIndices])
 
   const virtual = useVirtualList({
     count: isVirtualized ? shown.items.length : 0,
@@ -609,7 +661,6 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const virtualAdapter: VirtualTranscriptAdapter = {
     isActive: isVirtualized,
     count: shown.items.length,
-    totalSize: virtual.totalSize,
     captureAnchor: () => {
       const list = scroll.listRef.current
       if (!list || virtual.virtualItems.length === 0) return null
@@ -632,6 +683,11 @@ function KeeperChatView(props: KeeperChatTabProps) {
     scrollToOffset: (offset) => virtual.scrollToOffset(offset),
   }
   scroll.syncVirtualizer(virtualAdapter)
+
+  const { settlePlacedAnchor } = scroll
+  useLayoutEffect(() => {
+    if (isVirtualized) settlePlacedAnchor()
+  }, [isVirtualized, virtual.totalSize, settlePlacedAnchor])
 
   const isLoading = history.isLoading || messages.isSwitching
   const rowCount = shown.visible.length
@@ -686,7 +742,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
         cacheHit=${msg.role === 'assistant' && msg.turnRef ? cacheHits.get(msg.turnRef) ?? null : null}
         delegation=${msg.turnRef && delegations.has(msg.id)
           ? { keeper: keeperName, turn: msg.turnRef, epoch, openTurn: panel.openCompanionForTurn,
-              followApproval: delegations.get(msg.id) === 'waiting' }
+              followApproval: delegations.get(msg.id) === 'waiting', expansion }
           : undefined}
         panel=${panel}
         discord=${discord}
@@ -735,7 +791,9 @@ function KeeperChatView(props: KeeperChatTabProps) {
                 paddingBottom: vItem.index < shown.items.length - 1 ? rowGap : undefined,
               }}
             >
-              ${renderChatItem(item)}
+              <${VirtualRowPinProvider} rowKey=${itemKey} registry=${rowPins.registry}>
+                ${renderChatItem(item)}
+              <//>
             </div>
           `
         })}

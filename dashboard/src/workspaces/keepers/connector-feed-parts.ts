@@ -3,7 +3,7 @@
  * connector-activity-is-read-as-posts-and-threads §3.6).
  */
 
-import { useState, type ComponentType, type Ref } from 'react'
+import { useRef, useState, type ComponentType, type Ref } from 'react'
 import { CalendarClock, CornerDownRight, ExternalLink, ListTodo, MessagesSquare } from 'lucide-react'
 import { html } from '../../lib/html'
 import { causeOf, postTime, subjectKey, type Cause, type FeedSubject, type FeedTurn } from './connector-feed-model'
@@ -56,16 +56,25 @@ export function subjectName({ label, reference, opaque }: FeedSubject): string {
  * opens them all. Several of a kind with opaque ids look the same, so those
  * are counted until the reader asks.
  */
-export function Subjects({ subjects, counts, onOpen }: {
+export function Subjects({ subjects, counts, onOpen, expanded, onExpand }: {
   readonly subjects: readonly FeedSubject[]
   readonly counts: ReadonlyMap<string, number>
   readonly onOpen: (subject: string) => void
+  readonly expanded?: boolean
+  readonly onExpand?: () => void
 }) {
-  const [all, setAll] = useState(false)
+  const [localAll, setLocalAll] = useState(false)
+  const justExpandedRef = useRef(false)
+  const all = expanded ?? localAll
   if (subjects.length === 0) return null
   const alone = subjects.filter(({ opaque }) => opaque).length === 1
   const named = subjects.filter(({ opaque }) => alone || !opaque).slice(0, SUBJECTS_IN_POST)
   const rest = subjects.filter(subject => !named.includes(subject))
+  const revealRow = (row: HTMLElement | null) => {
+    if (!row || !justExpandedRef.current) return
+    justExpandedRef.current = false
+    goOnFrom(row)
+  }
   return html`
     <ul className="cf-subjects">
       ${(all ? [...named, ...rest] : named).map(subject => {
@@ -77,7 +86,7 @@ export function Subjects({ subjects, counts, onOpen }: {
           ${!subject.opaque && subject.reference && html`<span className="cf-subject-ref" title=${subject.reference}>${subject.reference}</span>`}
         `
         const revealed = subject === rest[0]
-        return html`<li key=${key} tabIndex=${revealed ? -1 : undefined} ref=${revealed ? goOnFrom : undefined}>
+        return html`<li key=${key} tabIndex=${revealed ? -1 : undefined} ref=${revealed ? revealRow : undefined}>
           ${count === undefined ? html`<span className="cf-subject">${name}</span>` : html`
             <button type="button" className="cf-subject" data-opens-detail="true" onClick=${() => onOpen(key)}>
               ${name}<small className="cf-subject-count">글 ${count}개</small>
@@ -87,7 +96,11 @@ export function Subjects({ subjects, counts, onOpen }: {
         </li>`
       })}
       ${!all && rest.length > 0 && html`<li>
-        <button type="button" className="cf-more" onClick=${() => setAll(true)}>
+        <button type="button" className="cf-more" onClick=${() => {
+          justExpandedRef.current = true
+          if (onExpand) onExpand()
+          else setLocalAll(true)
+        }}>
           ${[...new Set(rest.map(({ label }) => label))].join(' · ')} ${rest.length}개${named.length > 0 && ' 더'} 보기
         </button>
       </li>`}

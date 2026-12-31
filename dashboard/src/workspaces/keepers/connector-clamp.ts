@@ -4,15 +4,23 @@ import { html } from '../../lib/html'
 // Text a CSS line clamp may cut. The toggle appears only when the clamp
 // actually hides something, and opening it lifts the clamp in place, so every
 // clipped line in the timeline can be read without leaving the row.
-export function Clamped({ as = 'div', className, children }: {
+export function Clamped({ as = 'div', className, open: controlledOpen, onOpenChange, children }: {
   readonly as?: 'p' | 'div'
   readonly className: string
+  readonly open?: boolean
+  readonly onOpenChange?: (open: boolean) => void
   readonly children: ReactNode
 }) {
   const box = useRef<HTMLElement>(null)
   const id = useId()
-  const [open, setOpen] = useState(false)
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
+  const open = controlledOpen ?? uncontrolledOpen
   const [cut, setCut] = useState(false)
+  const toggle = () => {
+    const next = !open
+    if (onOpenChange) onOpenChange(next)
+    else setUncontrolledOpen(next)
+  }
   // New text can overflow a box that keeps its clamped height, which no
   // resize reports, so each render measures again; a resize does too.
   useLayoutEffect(() => {
@@ -29,6 +37,6 @@ export function Clamped({ as = 'div', className, children }: {
   return html`
     <${as} ref=${box} id=${id} className=${className} data-open=${open ? 'true' : undefined}>${children}<//>
     ${(cut || open) && html`<button type="button" className="ct-clamp-toggle" aria-expanded=${open} aria-controls=${id}
-      onClick=${() => setOpen(!open)}>${open ? '접기' : '더 보기'}</button>`}
+      onClick=${toggle}>${open ? '접기' : '더 보기'}</button>`}
   `
 }

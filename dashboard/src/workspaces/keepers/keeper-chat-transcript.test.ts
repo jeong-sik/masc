@@ -205,6 +205,15 @@ describe('the transcript of a Keeper chat', () => {
       get: () => logEl.querySelectorAll('article.kp-msg').length * 400,
     })
     Object.defineProperty(logEl, 'clientHeight', { configurable: true, get: () => 400 })
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this === logEl) return { top: 0, bottom: 400, height: 400 } as DOMRect
+      if (this instanceof HTMLElement && this.dataset.chatItemKey) {
+        const index = Number(this.dataset.index ?? '0')
+        const top = index * 400 - logEl.scrollTop
+        return { top, bottom: top + 400, height: 400 } as DOMRect
+      }
+      return { top: 0, bottom: 0, height: 0 } as DOMRect
+    })
 
     // 1. Initial history load (2 msgs -> 800px) scrolls to bottom
     await waitFor(() => {

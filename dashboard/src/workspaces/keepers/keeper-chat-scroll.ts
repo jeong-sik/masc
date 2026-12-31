@@ -13,7 +13,6 @@ function atEnd(list: HTMLElement): boolean {
 export interface VirtualTranscriptAdapter {
   readonly isActive: boolean
   readonly count: number
-  readonly totalSize: number
   readonly captureAnchor: () => { readonly anchorKey: string; readonly offsetTop: number; readonly start: number } | null
   readonly locateAnchor: (anchorKey: string) => { readonly index: number; readonly start: number } | null
   readonly scrollToIndex: (index: number, options?: { readonly align?: 'start' | 'center' | 'end' | 'auto' }) => void
@@ -25,8 +24,6 @@ interface HeldPlace {
   readonly scrollTop: number
   readonly anchorKey: string | null
   readonly offsetTop: number
-  readonly virtualTotalSize: number | null
-  readonly hasMeasuredBox: boolean
 }
 
 interface SettleAnchor {
@@ -64,6 +61,8 @@ export interface TranscriptScroll {
   readonly toBottom: () => void
   /** Keeps the virtualizer geometry handle current for anchor capture/restoration. */
   readonly syncVirtualizer: (adapter: VirtualTranscriptAdapter | null) => void
+  /** Re-aligns the post-prepend anchor when newly prepended rows finish measuring. */
+  readonly settlePlacedAnchor: () => void
   /** Active anchor key while holding or settling across an earlier-page prepend. */
   readonly getHeldAnchorKey: () => string | null
 }
@@ -147,38 +146,44 @@ export function useTranscriptScroll(): TranscriptScroll {
     }
   }, [clearSettle])
 
+  const settlePlacedAnchor = useCallback(() => {
+    const list = listRef.current
+    const settle = settleAnchor.current
+    if (!list || !settle || heldPlace.current || list.clientHeight === 0) return
+    const anchorRow = findItemRow(list, settle.anchorKey)
+    if (anchorRow) {
+      const box = anchorRow.getBoundingClientRect()
+      if (box.height > 0) {
+        const delta = Math.round(box.top - list.getBoundingClientRect().top - settle.offsetTop)
+        if (Math.abs(delta) > 1) {
+          const nextTop = Math.max(0, list.scrollTop + delta)
+          list.scrollTop = nextTop
+          settle.expectedTop = list.scrollTop
+        }
+        return
+      }
+    }
+    const virtual = virtualRef.current
+    if (virtual?.isActive) {
+      const located = virtual.locateAnchor(settle.anchorKey)
+      if (located !== null) {
+        const nextTop = Math.max(0, located.start - settle.offsetTop)
+        if (Math.abs(nextTop - list.scrollTop) > 1) {
+          list.scrollTop = nextTop
+          settle.expectedTop = list.scrollTop
+        }
+      }
+    }
+  }, [])
+
   useEffect(() => {
     const feed = feedRef.current
     const list = listRef.current
     if (!feed || !list || typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(() => {
       if (heldPlace.current || list.clientHeight === 0) return
-      const settle = settleAnchor.current
-      if (settle) {
-        const anchorRow = findItemRow(list, settle.anchorKey)
-        if (anchorRow) {
-          const box = anchorRow.getBoundingClientRect()
-          if (box.height > 0) {
-            const delta = Math.round(box.top - list.getBoundingClientRect().top - settle.offsetTop)
-            if (Math.abs(delta) > 1) {
-              const nextTop = Math.max(0, list.scrollTop + delta)
-              list.scrollTop = nextTop
-              settle.expectedTop = list.scrollTop
-            }
-            return
-          }
-        }
-        const virtual = virtualRef.current
-        if (virtual?.isActive) {
-          const located = virtual.locateAnchor(settle.anchorKey)
-          if (located !== null) {
-            const nextTop = Math.max(0, located.start - settle.offsetTop)
-            if (Math.abs(nextTop - list.scrollTop) > 1) {
-              list.scrollTop = nextTop
-              settle.expectedTop = list.scrollTop
-            }
-          }
-        }
+      if (settleAnchor.current) {
+        settlePlacedAnchor()
         return
       }
       if (reading.peek() === 'following') toBottom()
@@ -192,7 +197,7 @@ export function useTranscriptScroll(): TranscriptScroll {
     // leaving every message the same size.
     observer.observe(list)
     return () => observer.disconnect()
-  }, [reading, toBottom])
+  }, [reading, settlePlacedAnchor, toBottom])
 
   const onScroll = useCallback(() => {
     const list = listRef.current
@@ -244,18 +249,14 @@ export function useTranscriptScroll(): TranscriptScroll {
     const virtual = virtualRef.current
     let anchorKey: string | null = null
     let offsetTop = 0
-    let hasMeasuredBox = false
 
     const listRect = list.getBoundingClientRect()
     for (const row of list.querySelectorAll<HTMLElement>('[data-chat-item-key]')) {
       const box = row.getBoundingClientRect()
-      if (box.height > 0) {
-        hasMeasuredBox = true
-        if (box.bottom > listRect.top) {
-          anchorKey = row.dataset.chatItemKey ?? null
-          offsetTop = box.top - listRect.top
-          break
-        }
+      if (box.height > 0 && box.bottom > listRect.top) {
+        anchorKey = row.dataset.chatItemKey ?? null
+        offsetTop = box.top - listRect.top
+        break
       }
     }
 
@@ -272,8 +273,6 @@ export function useTranscriptScroll(): TranscriptScroll {
       scrollTop: list.scrollTop,
       anchorKey,
       offsetTop,
-      virtualTotalSize: virtual?.isActive ? virtual.totalSize : null,
-      hasMeasuredBox,
     }
   }, [clearSettle])
 
@@ -298,22 +297,28 @@ export function useTranscriptScroll(): TranscriptScroll {
     if (place) {
       heldPlace.current = null
       const virtual = virtualRef.current
-      const domScrollDelta = Math.max(0, list.scrollHeight - place.scrollHeight)
-      const virtualTotalDelta = virtual?.isActive && place.virtualTotalSize !== null
-        ? Math.max(0, virtual.totalSize - place.virtualTotalSize)
-        : null
+      const anchorRow = place.anchorKey !== null ? findItemRow(list, place.anchorKey) : null
+      const anchorBox = anchorRow?.getBoundingClientRect()
       const located = place.anchorKey !== null && virtual?.isActive
         ? virtual.locateAnchor(place.anchorKey)
         : null
 
-      // Honor an explicitly mocked DOM scrollHeight delta when no real layout box
-      // exists and the mocked delta diverges from virtualizer estimates.
-      const hasMockedDomDelta = !place.hasMeasuredBox
-        && domScrollDelta > 0
-        && virtualTotalDelta !== null
-        && Math.abs(domScrollDelta - virtualTotalDelta) > 1
-
-      if (located !== null && !hasMockedDomDelta) {
+      if (anchorBox && anchorBox.height > 0) {
+        const delta = Math.round(anchorBox.top - list.getBoundingClientRect().top - place.offsetTop)
+        const targetTop = Math.max(0, list.scrollTop + delta)
+        if (virtual?.isActive) virtual.scrollToOffset(targetTop)
+        list.scrollTop = targetTop
+        settleAnchor.current = {
+          anchorKey: place.anchorKey!,
+          offsetTop: place.offsetTop,
+          expectedTop: list.scrollTop,
+        }
+        if (settleTimer.current !== null) clearTimeout(settleTimer.current)
+        settleTimer.current = setTimeout(() => {
+          settleAnchor.current = null
+          settleTimer.current = null
+        }, POST_PREPEND_SETTLE_MS)
+      } else if (located !== null) {
         const targetTop = Math.max(0, located.start - place.offsetTop)
         if (Math.abs(place.offsetTop) < 1) {
           virtual!.scrollToIndex(located.index, { align: 'start' })
@@ -332,7 +337,7 @@ export function useTranscriptScroll(): TranscriptScroll {
           settleTimer.current = null
         }, POST_PREPEND_SETTLE_MS)
       } else {
-        list.scrollTop = place.scrollTop + domScrollDelta
+        list.scrollTop = place.scrollTop + Math.max(0, list.scrollHeight - place.scrollHeight)
       }
       drawnTail.current = signature
       return
@@ -369,6 +374,7 @@ export function useTranscriptScroll(): TranscriptScroll {
     isFollowing,
     toBottom,
     syncVirtualizer,
+    settlePlacedAnchor,
     getHeldAnchorKey,
   }
 }

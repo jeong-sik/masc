@@ -153,4 +153,42 @@ describe('VirtualList selectedKey auto-scroll', () => {
       rect.mockRestore()
     }
   })
+
+  it('exposes presentation inner wrapper, aria-setsize/aria-posinset, and pins focused rows even without keyboardNavigation', () => {
+    const items = makeRows(120)
+    const { container } = render(html`
+      <${VirtualList}
+        items=${items}
+        estimateSize=${50}
+        height=${200}
+        overscan=${2}
+        getItemKey=${(item: Row) => item.id}
+        ariaLabel="accessible list"
+        renderItem=${(item: Row) => html`<div><button type="button">${item.label}</button></div>`}
+      />
+    `)
+
+    const scroller = container.querySelector<HTMLDivElement>('.vlist')!
+    expect(scroller.getAttribute('role')).toBe('list')
+    expect(scroller.querySelector('.vlist-inner')?.getAttribute('role')).toBe('presentation')
+
+    const row0 = scroller.querySelector<HTMLElement>('[role="listitem"][data-index="0"]')!
+    expect(row0.getAttribute('aria-setsize')).toBe('120')
+    expect(row0.getAttribute('aria-posinset')).toBe('1')
+
+    const row0Btn = row0.querySelector<HTMLButtonElement>('button')!
+    row0Btn.focus()
+    fireEvent.focus(row0Btn)
+
+    Object.defineProperty(scroller, 'clientHeight', { value: 200, configurable: true })
+    Object.defineProperty(scroller, 'scrollHeight', { value: 120 * 50, configurable: true })
+    scroller.scrollTop = 90 * 50
+    fireEvent.scroll(scroller)
+
+    const row90 = scroller.querySelector<HTMLElement>('[role="listitem"][data-index="90"]')!
+    expect(row90.getAttribute('aria-setsize')).toBe('120')
+    expect(row90.getAttribute('aria-posinset')).toBe('91')
+    // Focused row 0 stays mounted via rangeExtractor even when scrolled 90 rows away.
+    expect(scroller.querySelector('[role="listitem"][data-index="0"]')).not.toBeNull()
+  })
 })

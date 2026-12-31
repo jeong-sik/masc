@@ -56,6 +56,7 @@ import {
 import { useBackdropPress } from '../../lib/backdrop-press'
 import { tCommon } from '../../lib/copy'
 import { useFocusScope } from '../../lib/use-focus-scope'
+import { usePinVirtualRow } from '../../components/primitives/virtual-row-pin'
 import { navigate } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
@@ -404,6 +405,7 @@ export function DocumentPreviewCard({
   const [importingDraft, setImportingDraft] = useState(false)
   const [importNotice, setImportNotice] = useState<CardImportNotice>(null)
   const [hwpEditorOpen, setHwpEditorOpen] = useState(false)
+  usePinVirtualRow(hwpEditorOpen)
   const [hwpEditorLoading, setHwpEditorLoading] = useState(false)
   const [hwpEditorError, setHwpEditorError] = useState<string | null>(null)
   const [hwpStudioNotice, setHwpStudioNotice] = useState<{ readonly title: string; readonly detail: string } | null>(null)

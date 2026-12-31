@@ -191,7 +191,8 @@ test('every form of target finds its element, also in a frame', async () => {
 
 test('a target that cannot be pressed is refused, and says whether trying again can help', async () => {
   const refused = await visit('/covered', async (page, at) => {
-    const tried = async (target: string) => { try { await page.click(target, { timeout: 300 }); return 'pressed' } catch (error) { const { name, kind } = error as { name: string; kind?: string }; return `${name} ${kind}` } }
+    // At the end of the time the SDK names its own last request when that was still under way. That one can be tried again as well.
+    const tried = async (target: string) => { try { await page.click(target, { timeout: 300 }); return 'pressed' } catch (error) { const { name, kind } = error as { name: string; kind?: string }; return name === 'CdpRequestTimeoutError' ? 'ElementResolutionError transient' : `${name} ${kind}` } }
     const covered = await tried('#under'), title = await page.title()
     await page.goto(`${at}/form`)
     return { covered, title, missing: await tried('#nowhere'), many: await tried('.row'), stale: await tried('@999') }

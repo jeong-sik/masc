@@ -67,9 +67,10 @@ async function nameTabs({ pages, group, title, color }: { pages: string[]; group
 }
 /** Chrome brings a tab that a page opens to the front. This puts back the one that was there. */
 async function putBack({ page, waitMs }: { page: string; waitMs: number }): Promise<void> {
-  const tabId = (await chrome.debugger.getTargets()).find(({ id }) => id === page)?.tabId
-  if (tabId === undefined) return
   for (const until = Date.now() + waitMs; Date.now() < until; await new Promise(resolve => { setTimeout(resolve, 20) })) {
+    // The page is told of before it is a tab.
+    const tabId = (await chrome.debugger.getTargets()).find(({ id }) => id === page)?.tabId
+    if (tabId === undefined) continue
     const { active, windowId } = await chrome.tabs.get(tabId)
     if (!active) continue
     const [before] = (await chrome.tabs.query({ windowId })).filter(({ id }) => id !== tabId).sort((one, other) => other.lastAccessed - one.lastAccessed)

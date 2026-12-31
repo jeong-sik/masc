@@ -64,6 +64,7 @@ afterEach(() => {
   cleanup()
   localStorage.clear()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   resourceCache.clearAll()
   resetRouterForTests()
   resetAuthStateForTests()
@@ -799,6 +800,34 @@ it('distinguishes an existing part from its containers and requests a change wit
   }]))
   expect(bread.drafts[0]).toBe(source)
   expect(studio.answers).toHaveLength(0)
+})
+
+it.each(['stays', 'scrolls on'])('brings an open word into sight again when its element is known, unless the person %s', async person => {
+  bread.pins = [{ draft: 4, frame: '390', x: 195, y: 550, at: 1, on: '느린빵', say: '더 크게', id: 1, picture: shot(4)[0]!.picture }]
+  const waiting = new Set<() => void>()
+  vi.stubGlobal('ResizeObserver', class {
+    readonly tell: () => void
+    constructor(tell: () => void) { this.tell = tell }
+    observe(target: Element) { if (target.matches('.db-pin')) waiting.add(this.tell) }
+    disconnect() { waiting.delete(this.tell) }
+  })
+  const laidOut = () => act(async () => { for (const tell of [...waiting]) tell() })
+  openDraft()
+  const pin = await screen.findByRole('button', { name: '남긴 말: 더 크게' }), stage = pin.closest<HTMLElement>('.db-stage')!
+  const brought = pin.scrollIntoView = vi.fn()
+  let finish!: (reply: Response) => void
+  const answer = new Promise<Response>(resolve => { finish = resolve })
+  between = (_, body) => (kindOf(body) === 'elements' ? answer : undefined)
+  fireEvent.click(pin)
+  await screen.findByRole('group', { name: '남긴 말' })
+  await laidOut()
+  expect(brought).toHaveBeenCalledTimes(1)
+
+  if (person === 'scrolls on') stage.scrollTop = 40
+  await act(async () => finish(measured()))
+  await screen.findByLabelText('요소 위치와 크기')
+  await laidOut()
+  expect(brought).toHaveBeenCalledTimes(person === 'scrolls on' ? 1 : 2)
 })
 
 it('never uses a replacement picture to explain a saved or unverified note', async () => {

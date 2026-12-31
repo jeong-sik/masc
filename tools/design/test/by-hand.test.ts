@@ -189,4 +189,8 @@ test('a copy of what a person changed goes its own way from the next change on',
     const { of } = await seen(await changed(await changed(wide, first, { opacity: 0.2 }, { every: true }), then, { opacity: 0.9 }, { every: true }))
     assert.deepEqual([of('e2'), of('e3')], looks)
   }
+  // A Keeper wrote the first part anew. What the copy still says of it is for nobody.
+  const copy = await changed(wide, 'e2', { opacity: 0.2 }, { every: true }), anew = { ...copy, parts: copy.parts.map(part => (part.name === 'day-card' ? { ...part, text: '<article><h2>{day}</h2></article>' } : part)) }
+  const { of } = await seen(await changed(anew, 'e3', { radius: 2 }, { every: true }))
+  assert.deepEqual([of('e2'), of('e3')], [[0.2, 6], [undefined, 2]])
 })

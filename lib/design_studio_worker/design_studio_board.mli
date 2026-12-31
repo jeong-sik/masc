@@ -12,6 +12,9 @@ module Designs = Design_studio_designs
 module Kit = Design_studio_kit
 module Pins = Design_studio_pins
 
+val of_the_engine : Design_studio_engine.trouble -> string
+(** Why it drew nothing, for a person to read. *)
+
 val at_once : int
 (** Maximum number of entries from one list per board read. *)
 

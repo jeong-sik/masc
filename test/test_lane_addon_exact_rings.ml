@@ -156,6 +156,18 @@ let test_ends_that_the_same_input_repeats_end_the_request () = with_host (fun ho
     ; "an answer beside them", [ "a", too_large; "b", good ], "answered"
     ; "an answer while another runs", [ "a", Rings.Still_running; "b", good ], "answered" ])
 
+(* The names decide, so the same walks give the same answer on every reading. *)
+let test_one_of_two_answers_is_taken_by_name () = with_host (fun host ->
+  List.iteri (fun i order ->
+    let original = request (Printf.sprintf "two-answers-%d" i) in
+    walks host (List.map (fun id -> id, good) order);
+    ignore (run host original : Rings.ran);
+    match run host original with
+    | Rings.Ran (Exact.Final (Exact.Call_final (Exact.Answered { answered_by; output = _; usage = _ }))) ->
+      check bool "the first name" true (answered_by = Exact.Patch_walk (walk "abe"))
+    | (Rings.Ran _ | Rings.Awaiting _) as other -> failf "expected an answer, got %s" (came_to other))
+    [ [ "abe"; "zoe" ]; [ "zoe"; "abe" ] ])
+
 let test_a_ring_is_over_when_all_its_walks_are () = with_host (fun host ->
   let original = request "two-walks" in
   walks host [ "fast", crashed; "slow", Rings.Still_running ];
@@ -285,6 +297,7 @@ let () =
         [ test_case "a walk answers the request" `Quick test_a_walk_answers_the_request
         ; test_case "ends that the same input repeats end the request" `Quick
             test_ends_that_the_same_input_repeats_end_the_request
+        ; test_case "one of two answers is taken by name" `Quick test_one_of_two_answers_is_taken_by_name
         ; test_case "a ring is over when all its walks are" `Quick test_a_ring_is_over_when_all_its_walks_are
         ; test_case "a stated time is waited for" `Quick test_a_stated_time_is_waited_for
         ; test_case "a refused walk waits for a saved patch" `Quick test_a_refused_walk_waits_for_a_saved_patch

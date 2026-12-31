@@ -49,8 +49,9 @@ let asked ?(request_id = "r1") ~config ring : Rings.asked =
 
 let patch_id = "judging"
 
-(* Two walks, a Gate that lets everything on, and [cables]. *)
-let save_patch ~base_path cables =
+(* Two walks, a Gate that lets everything on unless [gate] says otherwise, and
+   [cables]. *)
+let save_patch ?(gate = "true") ~base_path cables =
   let cable (id, from, to_) =
     Printf.sprintf
       "[[cables]]\nid = %S\nfrom = %S\nto = %S\nwake = \"now\"\nwhen = \"any\"\n\
@@ -72,7 +73,7 @@ let save_patch ~base_path cables =
       output_string out
         ("[patch]\nname = \"Judging\"\ndescription = \"\"\nenabled = true\n\
           operator_authority = true\n\n\
-          [[utilities]]\nid = \"door\"\nkind = \"gate\"\ngate = \"true\"\n\n"
+          [[utilities]]\nid = \"door\"\nkind = \"gate\"\ngate = \"" ^ gate ^ "\"\n\n"
         ^ walk "grader" ^ walk "second"
         ^ String.concat "" (List.map cable cables)))
 
@@ -126,6 +127,8 @@ let named = function
   | Rings.Unheard Rings.Patches_unread -> [ "patches unread" ]
   | Rings.Unheard Rings.Pass_raised -> [ "pass raised" ]
   | Rings.Unheard Rings.No_walk_took -> [ "no walk took it" ]
+  | Rings.Unheard (Rings.Walk_refused { walk = { patch_id; walk_id }; detail = _ }) ->
+      [ patch_id ^ "/" ^ walk_id ^ " refused" ]
 
 let check_ring label expected asked =
   Alcotest.(check (list string)) label expected (named (ring asked))
@@ -145,9 +148,16 @@ let test_a_ring_finds_the_walks_that_hold_its_event () =
     first;
   (* Nothing keeps the request itself here, so a walk that is asked anew has
      no text to read and refuses. *)
-  check_ring "the next ring is another event" [ "no walk took it" ] (asked ~config 2);
-  check_ring "and so is another request" [ "no walk took it" ]
-    (asked ~request_id:"r2" ~config 1)
+  save_patch ~base_path [ ("direct", from_grade, "walk:grader.in.run") ];
+  check_ring "the next ring is another event" [ "judging/grader refused" ] (asked ~config 2);
+  check_ring "and so is another request" [ "judging/grader refused" ]
+    (asked ~request_id:"r2" ~config 1);
+  (* No Goal is in that phase, so the event does not come to the walk. *)
+  save_patch ~gate:"goal_phase:no-such-goal=completed" ~base_path
+    [ ("enter", from_grade, "utility:door.in.trigger")
+    ; ("leave", "utility:door.out.fire", "walk:second.in.run")
+    ];
+  check_ring "a shut Gate" [ "no walk took it" ] first
 
 let test_an_output_no_walk_listens_to () =
   with_server @@ fun ~base_path ~config ->
@@ -183,7 +193,7 @@ let test_without_a_server_nothing_is_sent () =
   | Error Rings.No_server_fiber -> ()
   | Error
       ( Rings.Server_stopping | Rings.Patches_unread | Rings.Pass_raised
-      | Rings.No_walk_took )
+      | Rings.No_walk_took | Rings.Walk_refused _ )
   | Ok () ->
       Alcotest.fail "there is no server to send it"
 

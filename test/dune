@@ -3428,6 +3428,7 @@
  (deps %{workspace_root}/schema.graphql (source_tree %{workspace_root}/config/prompts))
  (libraries
   masc_test_deps
+  exact_output_fixture
   masc.failure_progress_laws
   masc.panel_core
   masc.goal_measure

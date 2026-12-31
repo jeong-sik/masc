@@ -2659,7 +2659,7 @@ export const UNDELIVERED_WORD = '전하지 않음'
 export const SILENT_JACK_WORD = '출력 없음'
 /** Why such a cable waits for nothing, in a sentence. */
 export const SILENT_JACK_REASON = '이 잭에서는 지금 출력이 발생하지 않습니다'
-const SILENT_REQUEST_REASON = '답할 모델이 따로 정해져 있거나 Add-on이 꺼져 있어 요청이 패치로 오지 않습니다'
+const SILENT_REQUEST_REASON = '이 요청에 모델 표가 있거나, Add-on이 꺼져 있거나, 모델 설정을 읽지 못해 패치로 오지 않습니다'
 
 export function silentJackReason(jack: string): string {
   return parseOutJack(jack)?.port.kind === 'addon_exact' ? SILENT_REQUEST_REASON : SILENT_JACK_REASON

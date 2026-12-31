@@ -390,8 +390,9 @@ max_output_tokens = 8192
 `max-concurrent`를, HTTP 계정은 `exact-body-timeout-s`를 적어야 이 일을 맡습니다.
 
 표가 없거나 표에 `enabled = false`가 있으면 요청은 답을 받지 않고 기다립니다.
-Add-on 화면은 그 까닭을 **모델 연결 미설정**이나 **모델 연결 꺼짐**으로 보여
-줍니다. 요청에 `"unconfigured": "refuse"`를 적으면 기다리는 대신 `status`가
+Add-on 화면은 그 까닭을 **답할 모델·패치 없음**이나 **모델 연결 꺼짐**으로 보여
+줍니다. 표 대신 패치가 답하게 하는 방법은
+[운영자 퀴즈](operator-quiz.md)에 있습니다. 요청에 `"unconfigured": "refuse"`를 적으면 기다리는 대신 `status`가
 `not_allowed`인 답을 받습니다. host는 유효한 선택이 있는 패키지에
 `lane_host_requests`와 `lane_host_result`가 각각 한 번씩 광고되기를 요구하며,
 이 비공개 도구는 export되지 않습니다. 일반 `lane_observe`만 쓰는 첫 예제에

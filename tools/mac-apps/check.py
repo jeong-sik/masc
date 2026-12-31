@@ -27,9 +27,9 @@ from typing import NamedTuple
 
 from stage import (
     ARROW_RIGHT, BLUE, GREEN, HERE, KEY_X, RED, Answer, Colour, Diary, Report, Row, Spot, Stage, Worker, build_apps,
-    choose, click, click_by_hand, hide, in_the_dock, middle_of, on_the_screen, place, pointer, press, put_pointer,
-    put_up_cover, row_in, rows_in, runs, seconds_since_a_hand, slide_by_hand, step, switch_by_hand, type_by_hand,
-    wait_for, write,
+    choose, click, click_by_hand, hide, in_the_dock, is_plain, middle_of, on_the_screen, place, pointer, press,
+    put_pointer, put_up_cover, row_in, rows_in, runs, seconds_since_a_hand, slide_by_hand, step, switch_by_hand,
+    type_by_hand, wait_for, write,
 )
 
 Scenario = Callable[[Stage], None]
@@ -1349,13 +1349,17 @@ def browsers_are_used(s: Stage) -> None:
 
 
 def the_tool_bar_of_safari_comes_on(s: Stage, window: int) -> None:
-    """In another space it is off until Safari takes itself for the app in front."""
+    """macOS has it in a window of its own. In another space it is off until Safari takes itself for the app in front."""
     look = s.worker.look(window)
     s.fact("its tool bar", [line for line in look.words.split("\n") if 'button "' in line and "disabled" in line])
     opened = s.worker.run(window, click(look.number('button "show sidebar"')), step("waitForText", text="hide sidebar"))
     s.went_well(opened)
     s.went_well(s.worker.run(window, click(opened.number('button "hide sidebar"')),
                              step("waitForText", text="show sidebar")))
+    button = look.place("show sidebar")
+    part = {"x": round(button.x) - 20, "y": round(button.y) - 20, "width": 40, "height": 40}
+    close = s.worker.look(window, region=part)
+    s.expect(not is_plain(close.pictures[0]), "a picture has the tool bar", close.pictures)
 
 
 def use_a_page_from_another_space(s: Stage, name: str, window: int, *, of_chromium: bool) -> None:

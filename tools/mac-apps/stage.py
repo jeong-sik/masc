@@ -81,27 +81,39 @@ ALIKE = 40
 """macOS draws a colour with slightly other numbers than the app gave."""
 
 
-def middle_of(picture: Path, colour: Colour) -> Spot | None:
-    """The middle of all that has this colour."""
+def lines_of(picture: Path) -> tuple[list[bytes], int]:
+    """From the top, and how many bytes a dot has in them. Its blue, green and red come first."""
     bitmap = picture.with_suffix(".bmp")
     subprocess.run(["sips", "-s", "format", "bmp", picture, "--out", bitmap], check=True, stdout=subprocess.DEVNULL)
     data = bitmap.read_bytes()
     bitmap.unlink()
     start, *_ = cast("tuple[int]", struct.unpack_from("<I", data, 10))
     width, height, _, bits = cast("tuple[int, int, int, int]", struct.unpack_from("<iiHH", data, 18))
-    line, pixel = (width * bits + 31) // 32 * 4, bits // 8
+    dot, length = bits // 8, (width * bits + 31) // 32 * 4
+    lines = [data[at:at + width * dot] for at in range(start, start + abs(height) * length, length)]
+    return lines if height < 0 else lines[::-1], dot
+
+
+def middle_of(picture: Path, colour: Colour) -> Spot | None:
+    """The middle of all that has this colour."""
+    lines, dot = lines_of(picture)
     red, green, blue = colour
     found = [
-        (x, y if height < 0 else height - 1 - y)
-        for y in range(abs(height))
-        for x in range(width)
-        if abs(data[(at := start + y * line + x * pixel)] - blue) < ALIKE
-        and abs(data[at + 1] - green) < ALIKE
-        and abs(data[at + 2] - red) < ALIKE
+        (at // dot, y)
+        for y, line in enumerate(lines)
+        for at in range(0, len(line), dot)
+        if abs(line[at] - blue) < ALIKE and abs(line[at + 1] - green) < ALIKE and abs(line[at + 2] - red) < ALIKE
     ]
     if len(found) < 10:
         return None
     return Spot(sum(x for x, _ in found) / len(found) + 0.5, sum(y for _, y in found) / len(found) + 0.5)
+
+
+def is_plain(picture: Path) -> bool:
+    """Whether all of it has one colour."""
+    lines, dot = lines_of(picture)
+    shades = [b"".join(line[part::dot] for line in lines) for part in range(3)]
+    return all(max(shade) - min(shade) < ALIKE for shade in shades)
 
 
 # -- The worker.

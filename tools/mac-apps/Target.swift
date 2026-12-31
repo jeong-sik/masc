@@ -344,12 +344,13 @@ final class Things: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSText
         Diary.note("answered", ["name": alert.runModal() == .alertFirstButtonReturn ? "Throw away" : "Keep"])
     }
 
-    /// Nobody sees the spinner turn while another window is over it, and then it does not. A text goes on.
+    /// Nobody sees the spinner turn while another window is over it, and then it does not. A text goes on. All of its
+    /// digits change, because so little as one of them is taken for a caret.
     @objc func spin(_ sender: NSButton) {
         spinner.startAnimation(nil)
         Timer.scheduledTimer(timeInterval: 0.1, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
     }
-    @objc func tick() { status.stringValue = "\(Int(ProcessInfo.processInfo.systemUptime * 10))" }
+    @objc func tick() { status.stringValue = "\(Int(ProcessInfo.processInfo.systemUptime * 10) * 1_111)" }
 
     private func id(of source: TISInputSource) -> String {
         Unmanaged<CFString>.fromOpaque(TISGetInputSourceProperty(source, kTISPropertyInputSourceID)!)

@@ -156,9 +156,9 @@ let shown context ~tool_name ~start_time ~address outcome =
     failed
       Tool_result.Workflow_rejection
       (Printf.sprintf
-         "Nothing of this page is shown: it went on to %s, which is not on a site this walk may \
+         "Nothing of this page is shown: it went on to %s, which is not a site this walk may \
           open. Those are: %s. Say in your answer that you could not read it."
-         landed
+         (Url_host.to_string landed)
          (names_of context.sites))
   | Look.Failed (Look.No_browser detail) ->
     failed
@@ -167,6 +167,15 @@ let shown context ~tool_name ~start_time ~address outcome =
         could not look. " ^ detail)
   | Look.Failed (Look.Not_loaded detail) ->
     failed Tool_result.Runtime_failure ("The page was not read. " ^ detail)
+;;
+
+(* Where an address leads, without its query and fragment: they can hold a code
+   that signs its reader in. *)
+let place address =
+  match Url_host.of_http address with
+  | Error (_ : string) -> "not a web address"
+  | Ok (_ : Url_host.t) ->
+    Uri.to_string (Uri.with_uri ~query:None ~fragment:None (Uri.of_string address))
 ;;
 
 (* What the walk's call record keeps of a look: how it ended and where. The
@@ -181,11 +190,11 @@ let kept ~tool_name ~start_time ~address outcome =
       ()
   in
   match (outcome : Look.outcome) with
-  | Look.Seen { url; title = _; text = _; truncated = _ } -> ended "seen" url
-  | Look.Not_listed -> ended "not_listed" address
-  | Look.Left_the_sites landed -> ended "left_the_sites" landed
-  | Look.Failed (Look.No_browser (_ : string)) -> ended "no_browser" address
-  | Look.Failed (Look.Not_loaded (_ : string)) -> ended "not_loaded" address
+  | Look.Seen { url; title = _; text = _; truncated = _ } -> ended "seen" (place url)
+  | Look.Not_listed -> ended "not_listed" (place address)
+  | Look.Left_the_sites landed -> ended "left_the_sites" (Url_host.to_string landed)
+  | Look.Failed (Look.No_browser (_ : string)) -> ended "no_browser" (place address)
+  | Look.Failed (Look.Not_loaded (_ : string)) -> ended "not_loaded" (place address)
 ;;
 
 let address_of args =
@@ -199,6 +208,8 @@ let address_of args =
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
 ;;
 
+(* The arguments as the record keeps them, what the model gets, what the record
+   keeps of that, and the page the model read. *)
 let browser_look context ~tool_name ~start_time args =
   match address_of args with
   | None ->
@@ -210,15 +221,16 @@ let browser_look context ~tool_name ~start_time args =
         ~effect_disposition:Tool_result.Proven_pre_effect
         "url is required: the http or https address to open."
     in
-    refused, refused, []
+    `Assoc [], refused, refused, []
   | Some address ->
     let outcome = Look.look ~sites:context.sites context.browse address in
     let source_urls =
       match outcome with
       | Look.Seen page -> [ page.url ]
-      | Look.Not_listed | Look.Left_the_sites (_ : string) | Look.Failed (_ : Look.failure) -> []
+      | Look.Not_listed | Look.Left_the_sites (_ : Url_host.t) | Look.Failed (_ : Look.failure) -> []
     in
-    ( shown context ~tool_name ~start_time ~address outcome
+    ( `Assoc [ "url", `String (place address) ]
+    , shown context ~tool_name ~start_time ~address outcome
     , kept ~tool_name ~start_time ~address outcome
     , source_urls )
 ;;
@@ -226,7 +238,7 @@ let browser_look context ~tool_name ~start_time args =
 let handler ~web_search context tool args =
   let tool_name = Patchbay_walks.walk_tool_name tool in
   let start_time = Tool_timing.start () in
-  let decision, result, recorded, source_urls =
+  let input, decision, result, recorded, source_urls =
     match tool with
     | Laws.Web_search ->
       let decision =
@@ -242,14 +254,16 @@ let handler ~web_search context tool args =
           web_search ~tool_name ~start_time args
       in
       let result = publish () in
-      decision, result, result, source_urls
+      args, decision, result, result, source_urls
     | Laws.Browser_look ->
-      let result, recorded, source_urls = browser_look context ~tool_name ~start_time args in
-      Run Named_sites, result, recorded, source_urls
+      let input, result, recorded, source_urls =
+        browser_look context ~tool_name ~start_time args
+      in
+      input, Run Named_sites, result, recorded, source_urls
   in
   context.record_tool_call
     { tool
-    ; input = args
+    ; input
     ; decision
     ; result = recorded
     ; sources = List.filter_map Fetch.source_host source_urls

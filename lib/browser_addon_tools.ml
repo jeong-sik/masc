@@ -208,7 +208,7 @@ let prepare_read json =
       let* ()=match request.route with Browser_selection.Exact (B.Live_route _) -> Ok ()
         | Automatic -> Error "console lines require an explicit live browser" in
       let* tab_id=tab request in prepared request Raw (B.Page_console {tab_id})
-  | `Text -> prepared request Raw (B.Page_read {tab_id=request.tab_id;max_chars=Some max_chars})
+  | `Text -> prepared request Raw (B.Page_read {tab_id=request.tab_id;max_chars=Some max_chars;links=false})
   (* The source of the top document, never cut: when the JSON reply would
      pass 1 MiB it says htmlComplete false instead. A browser that cannot read it refuses at
      selection. *)

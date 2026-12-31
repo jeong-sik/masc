@@ -6,6 +6,10 @@
 let text =
   "const text=document.body?.innerText ?? ''; const chars=Array.from(text); return {url:location.href,title:document.title,text:chars.slice(0,arguments[0]).join(''),chars:chars.length,truncated:chars.length>arguments[0]};"
 
+(* A text read that has the address of each link beside its words. It reads
+   this document alone, never a frame in it. *)
+let linked_text = Browser_script_source.page_linked_text
+
 (* A read that answers for the whole document. A connection that does not
    wait for the parser runs its body through this, so a document still being
    parsed is refused instead of answered with the part that exists so far. *)

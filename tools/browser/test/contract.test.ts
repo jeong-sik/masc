@@ -42,6 +42,12 @@ before(async () => {
     '/hung': (_, response) => { response.setHeader('content-type', 'text/html'); response.end(`<!doctype html><title>hung</title><p>around it</p>${button('outer')}<iframe src="${abroad()}/busy" width="300" height="80"></iframe>`) },
     '/busy': `<p>busy</p><script>addEventListener('load', () => { setTimeout(() => { for (const until = Date.now() + ${BUSY_MS}; Date.now() < until;); }, 50) })</script>`,
     '/next': '<title>Next</title><h1>Next page</h1>',
+    '/linked': (_, response) => { response.setHeader('content-type', 'text/html'); response.end(`<!doctype html><title>linked</title><p>First <a href="/next">go on</a>, then <a href="https://example.com/a?b=1">away</a>, <a href="#part">below</a> or <a href="#/route">by a route</a>.</p>
+      <p style="display:none">not drawn</p><p style="visibility:hidden">held back <a href="/hidden">too</a></p><a href="/icon" aria-label="Settings"><svg width="9" height="9"></svg></a>
+      <pre>if so:\n  indent</pre><table><tr><td>Lee</td><td><a href="/lee">open</a></td></tr></table><div id="host"></div>
+      <iframe src="${abroad()}/secret?for=you" width="300" height="80"></iframe><script>document.querySelector('#host').attachShadow({ mode: 'open' }).innerHTML = '<p>in a shadow</p>'</script>`) },
+    '/secret': '<p>words of another site</p>',
+    '/moves': '<title>moves</title><p>before it moves</p><script>setTimeout(() => { location.replace("/next") }, 150)</script>',
     '/rows': `<title>untouched</title><table>${['Lee', 'Kim', 'Park'].map(name => `<tr><td>${name}</td><td><button onclick="document.title = '${name}'">open</button></td></tr>`).join('')}</table>`,
     '/works': `<title>works</title>${button('more', "fetch('/late').then(answer => answer.text()).then(text => { document.title = text })")}<script>
       new Worker(URL.createObjectURL(new Blob(['onmessage = () => {}'], { type: 'text/javascript' }))); new Worker('/worker.js'); new SharedWorker('/worker.js')</script>`,
@@ -760,16 +766,55 @@ test('a text narrows a selector at any place in it', async () => {
   assert.deepEqual(titles, ['Kim', 'Park', 'Lee'].slice(0, selectors.length))
 })
 
+/** The reading of a document with its links, as the server sends it to a page. */
+async function linkedRead(cap: number): Promise<string> {
+  const { pageCall, inPage, asset } = await served()
+  return new Function('fn', 'input', `${pageCall}\nreturn pageCall(fn, input)`)(inPage(await asset('page-linked-text.js')), JSON.stringify(cap)) as string
+}
+interface Read { url: string; title: string; text: string; chars: number; truncated: boolean }
+
+test('a page is read with the addresses of its links, and without the words of a frame', async () => {
+  const read = (cap: number) => linkedRead(cap).then(call => visit('/linked', async (page, call: string) => {
+    await new Promise(done => setTimeout(done, 300))
+    return JSON.parse((await page.evaluate(call) as { answer: string }).answer) as Read
+  }, call))
+  const { url, title, text, truncated } = await read(5000)
+  assert.equal(url, `${pages.at}/linked`)
+  assert.equal(title, 'linked')
+  assert.deepEqual(text.split('\n'), ['First go on (/next), then away (https://example.com/a?b=1), below or by a route (/linked#/route).', 'Settings (/icon)', 'if so:', '  indent',
+    'Lee | open (/lee) |', 'in a shadow', `[frame: ${abroad()}/secret?for=you]`])
+  assert.equal(truncated, false)
+  const cut = await read(8)
+  assert.deepEqual([cut.text, cut.truncated, cut.chars], ['First go', true, [...text].length])
+})
+
+test('what is read of a page that moves on is of the document whose address comes with it', async () => {
+  const reads = await visit('/moves', async (page, call: string) => {
+    const reads: Read[] = []
+    for (const until = Date.now() + 1_000; Date.now() < until;) {
+      // The document can go away under a call. Then nothing was read.
+      try { reads.push(JSON.parse((await page.evaluate(call) as { answer: string }).answer) as Read) } catch { /* the next one reads */ }
+    }
+    return reads
+  }, await linkedRead(5000))
+  assert.ok(reads.some(({ url }) => url === `${pages.at}/next`), 'the page was not read where it went')
+  for (const { url, text } of reads) assert.equal(text, url === `${pages.at}/next` ? 'Next page' : 'before it moves')
+})
+
 interface Ran { completed: { index: number; receipt?: unknown; landed?: { outcome: string } }[]; failure?: { index: number } }
-/** Runs the steps on the page as the server does. `pictures` says where the picture of a step goes. */
-async function workflow(path: string, steps: { method: string; [field: string]: unknown }[], pictures: Record<number, string> = {}): Promise<Ran> {
-  // The scripts of assets/browser are the ones that the server embeds. The
-  // frame around them is lib/browser_ego_peer.ml's, taken from its source.
+/** The scripts of assets/browser are the ones that the server embeds. The
+ *  frame around them is lib/browser_ego_peer.ml's, taken from its source. */
+async function served() {
   const root = new URL('../../../', import.meta.url), asset = (name: string) => readFile(new URL(`assets/browser/${name}`, root), 'utf8')
   const peer = await readFile(new URL('lib/browser_ego_peer.ml', root), 'utf8')
   const pageCall = JSON.parse(/let page_call =\n\s+("(?:[^"\\]|\\.)*")/.exec(peer)?.[1] ?? '""') as string
   const scene = await asset('scene.js')
   const inPage = (body: string) => `function(args) { ${scene}\nreturn JSON.stringify((function(){arguments[0]=JSON.parse(arguments[0]);\n${body}}).call(null,args)); }`
+  return { asset, pageCall, inPage }
+}
+/** Runs the steps on the page as the server does. `pictures` says where the picture of a step goes. */
+async function workflow(path: string, steps: { method: string; [field: string]: unknown }[], pictures: Record<number, string> = {}): Promise<Ran> {
+  const { asset, pageCall, inPage } = await served()
   const request = {
     tabId: 1, maxChars: 2000, snapshotScope: 'viewport', cursor: 'c', steps, expectedUrl: pages.at + path, pictures,
     captureState: inPage("return {url:location.href,title:document.title,viewport:browserScene({mode:'viewport'})};"),

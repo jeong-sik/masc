@@ -35,6 +35,9 @@ let test_reads_run_the_shared_page_scripts () =
   check string "the cap reaches the page" "10" (text (field "input" read.args));
   check bool "the text script is the shared one" true
     (String_util.contains_substring (text (field "fn" read.args)) Masc.Browser_page_script.text);
+  ignore (dispatch peer Live.Page_read (obj ["tabId",`Int 1;"maxChars",`Int 10;"links",`Bool true]));
+  check bool "a read with links runs its own script" true
+    (String_util.contains_substring (text (field "fn" (List.hd !asked).args)) Masc.Browser_page_script.linked_text);
   (match dispatch peer Live.Page_elements (obj ["tabId",`Int 1;"within",str "#main"]) with
    | Ok page -> check int "withinMatches" 1 (Yojson.Safe.Util.to_int (field "withinMatches" page))
    | Error _ -> fail "the element read failed");

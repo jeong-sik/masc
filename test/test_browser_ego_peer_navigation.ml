@@ -190,7 +190,7 @@ let test_the_peer_serves_every_kind_of_work () =
   let enter = match Lane.Keyboard.of_wire ~key:"Enter" ~modifiers:[] with Ok key -> key | Error message -> fail message in
   let live_verbs : Lane.verb list = Lane.[
     Tabs_list;
-    Page_read {tab_id=Some 1; max_chars=None};
+    Page_read {tab_id=Some 1; max_chars=None;links=false};
     Page_document {tab_id=1};
     Page_elements {tab_id=Some 1;filter={within=None;selector=None}};
     Page_capture {tab_id=1;options=None};

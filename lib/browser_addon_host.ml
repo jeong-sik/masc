@@ -246,7 +246,8 @@ let run_call ~config ~access ~principal ~reserved ~start_time run =
       end in
     take ()
 type space_failure = Space_refused of string | Space_unavailable of string | Space_failed of string
-type opened_space = { client : Browser_lane.client_info; already_open : bool; profile : string option }
+type opened_space = { client : Browser_lane.client_info; already_open : bool; profile : string option;
+  installed : Lane_addon_ego_space.opened_ego_space }
 (* RFC-browser-ego-spaces 4.3. The runtime attaches the installation and
    waits for its worker; the connection it lists is read here, on a handle
    acquired after the attach so it holds the new service. A connection is
@@ -345,7 +346,7 @@ let open_space ~config ~access ~principal ~reserved ~name ~profile =
                      ~except:opened.ego_service.instance_id id ->
                      dropped ~second_controller:true (Printf.sprintf
                        "ego Space %d is declared by its number by another installation, and a Space has one controller; open a Space of another name" id)
-                 | Some _|None -> Ok {client;already_open=not opened.attached;profile=opened.ego_profile})
+                 | Some _|None -> Ok {client;already_open=not opened.attached;profile=opened.ego_profile;installed=opened})
         (* A Space that ended leaves its installation serving no connection.
            The runtime replaces one a caller opened, and the reason that its
            worker published leaves the connection list with it. A Space the
@@ -400,6 +401,7 @@ let open_space ~config ~access ~principal ~reserved ~name ~profile =
       | None -> Error (Space_failed (Printf.sprintf
         "ego Space %s did not open within %.0f seconds, the window a take_over is answered in. What this call attached, if anything, is being detached. An ego installation that has not answered its start holds the others back; BrowserTabs mode=connections lists it"
         (quoted name) window))
+let release_space ~config opened = Lane_addon_ego_space.discard_ego_space ~config opened.installed
 type receipt = {binding:Browser_binding.t;data:Yojson.Safe.t;
   pictures:Llm_provider.Types.content_block list;
   raw_result:Mcp_protocol.Mcp_types.tool_result}

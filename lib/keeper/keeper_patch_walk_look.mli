@@ -6,7 +6,9 @@
 type page =
   { url : string  (** Where the page was when it was read. *)
   ; title : string
-  ; text : string  (** The page's text, with the addresses of its links. *)
+  ; text : string
+      (** The page's text, with the addresses of its links. It is of the
+          document at [url] alone: a frame in it is named by its address. *)
   ; truncated : bool  (** The page has more text than [text]. *)
   }
 
@@ -18,9 +20,10 @@ type failure =
 type outcome =
   | Seen of page
   | Not_listed  (** The address is not on a site the walk names. It was not opened. *)
-  | Left_the_sites of string
-      (** The page went on to this address, which is not on one. The request to
-          it has left; nothing of the page is given. *)
+  | Left_the_sites of Url_host.t
+      (** The page went on to this host, which is not one of them. The request
+          to it has left; nothing of the page is given. The rest of the address
+          is left out: a sign-in writes codes into it. *)
   | Failed of failure
 
 val look :
@@ -35,12 +38,13 @@ type session =
       (** Opens an address in a page of its own, waits until the page is at
           rest, reads it and closes it. Several may run at once. *)
   ; finish : unit -> unit
-      (** Closes what the run opened. A run that opened nothing leaves
-          nothing to close. *)
+      (** Closes what the run opened and takes its worker away. A run that
+          opened nothing closes nothing, not even what an earlier server left
+          under its name. *)
   }
 
 val session : config:Workspace.config -> keeper:string -> space:string -> session
 (** A session in MASC's own browser, never in another one: its task space
-    [space] is opened by the first look, for the operator Keeper [keeper]. A
-    space of this name that an earlier server left is taken over, so its pages
-    are closed too. *)
+    [space] is opened by the first look, for the operator Keeper [keeper]. That
+    look takes over a space of this name that an earlier server left, so its
+    pages are closed too. *)

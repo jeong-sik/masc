@@ -101,9 +101,10 @@ type t = private { tab_id : int; expected_url : string; steps : step list;
     a picture of the page reports it.
     There is no MASC step-count or cumulative execution-time limit. *)
 val of_json : Yojson.Safe.t -> (t, string) result
-val read_at_rest : tab_id:int -> expected_url:string -> max_chars:int -> t
+val wait_until_quiet : tab_id:int -> expected_url:string -> t
 (** Waits until the page is quiet, as long as a [waitForQuiet] that names no
-    time does, and reads the whole page. *)
+    time does. A workflow ends with a snapshot; this one keeps a character of
+    it, for a caller that reads the page in another way. *)
 val to_json : t -> Yojson.Safe.t
 val region_of_json : Yojson.Safe.t -> (region, string) result
 val region_to_json : region -> Yojson.Safe.t

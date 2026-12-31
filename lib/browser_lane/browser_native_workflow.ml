@@ -387,9 +387,9 @@ let of_json value =
       | _ -> at_context Workflow (Error "steps must be a native Page call array") in
     Ok {tab_id;expected_url;steps;snapshot_scope;max_chars} in
   Result.map_error validation_message decoded
-let read_at_rest ~tab_id ~expected_url ~max_chars =
+let wait_until_quiet ~tab_id ~expected_url =
   { tab_id; expected_url; steps = [ { action = Wait_for_quiet longest_quiet_wait_ms; options = None } ]
-  ; snapshot_scope = Full_page; max_chars }
+  ; snapshot_scope = Viewport; max_chars = 1 }
 (* "//host/path" names another site and leaves only the scheme to the page. A
    browser reads a backslash in it as a slash, and skips slashes past the
    second. The scheme is https whatever the page is: a workflow that starts on

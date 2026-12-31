@@ -58,13 +58,17 @@ let verb_of_json ~route value =
   match name with
   | "tabs.list" -> let* _ = fields [] in Ok B.Tabs_list
   | "page.read" ->
-      let* fields = fields ~optional:["tabId";"maxChars";"includeHtml"] [] in
+      let* fields = fields ~optional:["tabId";"maxChars";"includeHtml";"links"] [] in
       let* tab_id = optional_tab fields in
       let* max_chars = optional_field fields "maxChars" integer in
       let* _ = Browser_page_script.text_cap max_chars in
+      let* links = match List.assoc_opt "links" fields with
+        | None -> Ok false
+        | Some (`Bool true) -> Ok true
+        | Some _ -> Error "links is true when given" in
       (match List.assoc_opt "includeHtml" fields with
-       | None -> Ok (B.Page_read {tab_id;max_chars})
-       | Some (`Bool true) when max_chars=None ->
+       | None -> Ok (B.Page_read {tab_id;max_chars;links})
+       | Some (`Bool true) when max_chars=None && not links ->
            (match tab_id with Some tab_id -> Ok (B.Page_document {tab_id}) | None -> Error "document requires tabId")
        | Some _ -> Error "invalid document request")
   | "page.downloads" -> one_tab (fun tab_id -> B.Page_downloads {tab_id})

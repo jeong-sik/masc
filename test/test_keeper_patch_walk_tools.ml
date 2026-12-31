@@ -212,15 +212,43 @@ let test_a_look_opens_only_the_sites_the_walk_names () =
   check bool "a name written another way is the same site" true (Tool_result.is_success result)
 ;;
 
-(* A page can go on to another site by itself. What is there is not shown. *)
+(* A page can go on to another site by itself. What is there is not shown, and
+   of its address only the host is told: a sign-in writes codes into the rest. *)
 let test_a_page_that_left_the_sites_is_not_shown () =
-  let browse (_ : string) = Ok (page "https://other.test/login") in
+  let browse (_ : string) = Ok (page "https://other.test/login?code=SECRET") in
   let result, record, (_ : string list) = look_at ~browse "https://docs.example.com/out" in
+  let told = Tool_result.message result in
   check bool "the look failed" false (Tool_result.is_success result);
-  check bool "nothing of the page is given" false (holds (Tool_result.message result) "PAGE TEXT");
-  check bool "the model learns where it went" true
-    (holds (Tool_result.message result) "https://other.test/login");
-  check bool "so does the record" true (holds record "https://other.test/login")
+  check bool "nothing of the page is given" false (holds told "PAGE TEXT");
+  List.iter
+    (fun (reader, text) ->
+       check bool (reader ^ " learns where it went") true (holds text "other.test");
+       check bool (reader ^ " gets no code") false (holds text "SECRET"))
+    [ "the model", told; "the record", record ]
+;;
+
+(* The record says which page it was. What a query or a fragment holds can be a
+   code, so neither the address asked for nor the one reached keeps it. *)
+let test_the_record_keeps_no_query () =
+  let browse (_ : string) = Ok (page "https://docs.example.com/home?session=SECRET#SECRET") in
+  let (_ : Tool_result.result), record, opened =
+    look_at ~browse "https://docs.example.com/enter?code=SECRET"
+  in
+  check (list string) "the browser gets the whole address"
+    [ "https://docs.example.com/enter?code=SECRET" ] opened;
+  check bool "the page asked for" true (holds record "https://docs.example.com/enter");
+  check bool "the page reached" true (holds record "https://docs.example.com/home");
+  check bool "no code" false (holds record "SECRET")
+;;
+
+(* A browser that could not load a page shows one of its own. *)
+let test_a_page_of_the_browser_itself_is_no_other_site () =
+  let browse (_ : string) = Ok (page "chrome-error://chromewebdata/") in
+  let result, (_ : string), (_ : string list) =
+    look_at ~browse "https://docs.example.com/start"
+  in
+  check bool "it did not load" true
+    (Tool_result.failure_class result = Some Tool_result.Runtime_failure)
 ;;
 
 (* A walk whose browser is away goes on, and can say that it did not look. *)
@@ -267,6 +295,9 @@ let () =
             test_a_look_opens_only_the_sites_the_walk_names
         ; test_case "a page that left the sites is not shown" `Quick
             test_a_page_that_left_the_sites_is_not_shown
+        ; test_case "the record keeps no query" `Quick test_the_record_keeps_no_query
+        ; test_case "a page of the browser itself is no other site" `Quick
+            test_a_page_of_the_browser_itself_is_no_other_site
         ; test_case "a look without a page says so" `Quick test_a_look_without_a_page_says_so
         ; test_case "a look names the site it showed" `Quick test_a_look_names_the_site_it_showed
         ] )

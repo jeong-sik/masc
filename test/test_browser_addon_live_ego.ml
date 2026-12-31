@@ -704,7 +704,7 @@ let scenario mode =
         let clock = Eio.Stdenv.clock env in
         if mode = "late" then (
           check bool "the caller stops waiting for a slow read" true
-            (match issue ~timeout_sec:1. (B.Page_read {tab_id=Some 1;max_chars=None}) with
+            (match issue ~timeout_sec:1. (B.Page_read {tab_id=Some 1;max_chars=None;links=false}) with
              | W.Issue_result (Ok B.Timed_out) -> true
              | W.Issue_result (Ok (B.Answered _ | Lane_absent | Refused _ | Rejected_before_effect _) | Error _)
              | Snapshot_result _ | Download_reply _ | Poll_result _ | Receipt | Service_refusal _ -> false);
@@ -718,7 +718,7 @@ let scenario mode =
           check bool "retirement preserves the task" false (finished ()))
         else if mode = "retire" then Eio.Switch.run (fun sw ->
           let reading = Eio.Fiber.fork_promise ~sw (fun () ->
-            issue ~timeout_sec:5. (B.Page_read {tab_id=Some 1;max_chars=None})) in
+            issue ~timeout_sec:5. (B.Page_read {tab_id=Some 1;max_chars=None;links=false})) in
           Eio.Time.sleep clock 0.5;
           let started = Eio.Time.now clock in
           check bool "retirement stops a running read and retains backend" true (retirement_unconfirmed ());
@@ -991,7 +991,7 @@ let restarted_worker worker ~root ~temporary =
   Filename.set_temp_dir_name temporary;
   let seen = Filename.concat root "seen" in
   let first_worker () = match lines seen with
-    | [client; tab] -> ok (B.client_id_of_string client), B.Page_read {tab_id=Some (int_of_string tab);max_chars=None}
+    | [client; tab] -> ok (B.client_id_of_string client), B.Page_read {tab_id=Some (int_of_string tab);max_chars=None;links=false}
     | _ -> fail "the first worker left no numbers" in
   let work client issue = match worker with
     | First ->

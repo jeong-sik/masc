@@ -35,7 +35,9 @@ val decide : Keeper_gate.standing -> decision
 (** One call the walk made. *)
 type call =
   { tool : Patch_walk_laws.walk_tool
-  ; input : Yojson.Safe.t  (** The arguments the model sent. *)
+  ; input : Yojson.Safe.t
+      (** The arguments the model sent. Of the address it asked to look at, the
+          query and the fragment are left out. *)
   ; decision : decision
   ; result : Tool_result.result
       (** What the model got back. Of a look, how it ended and the address,

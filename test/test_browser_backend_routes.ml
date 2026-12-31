@@ -441,6 +441,19 @@ let a_space_whose_worker_ends_is_detached () =
         (again.client.client_id=mine.client_id && not again.already_open);
       answers ~config mine)
 
+(* A run of a walk opens a Space under a name that nobody asks for again. Left
+   to itself each would keep a worker until the server stops. *)
+let a_released_space_leaves_no_installation () =
+  let named=[6,"first run";7,"second run"] in
+  let opened=List.map (fun (id,name) -> {F.name;profile="Default";client=opened_client id name}) named in
+  run_opening ~opened [one Ego [ego]] (fun ~config ~own ~attached:_ ->
+    List.iter (fun (_,name) ->
+      let space=opened_or_fail (open_space ~config ~name ~profile:"Default") in
+      check bool "it has an installation of its own" true (installations ~config<>own);
+      Browser_addon_host.release_space ~config space;
+      eventually "the installation of a released Space is detached" (fun () -> installations ~config=own)) named;
+    answers ~config ego)
+
 (* finish_space leaves the installation serving no connection. A Space that
    ego dropped while nobody used it leaves one that its worker still lists. *)
 let a_space_that_is_gone_opens_again_on_a_new_installation (lose:F.attached -> string -> unit) () =
@@ -899,6 +912,7 @@ let () = run "browser backend routes" ["one worker per source",[
   test_case "two callers at once share one installation" `Slow two_callers_at_once_share_one_installation;
   test_case "two Spaces open at once" `Slow two_spaces_open_at_once;
   test_case "a Space whose worker ends is detached" `Slow a_space_whose_worker_ends_is_detached;
+  test_case "a released Space leaves no installation" `Slow a_released_space_leaves_no_installation;
   test_case "a finished Space opens again on a new installation" `Slow
     (a_space_that_is_gone_opens_again_on_a_new_installation (fun (worker:F.attached) -> worker.close_space));
   test_case "a Space that ego dropped unnoticed opens again in one call" `Slow

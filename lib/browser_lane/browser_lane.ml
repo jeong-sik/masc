@@ -102,7 +102,8 @@ let elements_filter_fields {within; selector} =
 
 type verb =
   | Tabs_list
-  | Page_read of { tab_id : int option; max_chars : int option }
+  | Page_read of { tab_id : int option; max_chars : int option; links : bool }
+      (** [links] writes the address of each link beside its words. *)
   | Page_document of { tab_id : int }
   | Page_downloads of { tab_id : int }
   (* The names and attributes of the cookies the tab's top document sees, and
@@ -368,13 +369,14 @@ let snapshot_args ~tab_id ~max_chars ~scope =
 
 let verb_json = function
   | Tabs_list -> `Assoc [ ("verb", `String "tabs.list"); ("args", `Assoc []) ]
-  | Page_read { tab_id; max_chars } ->
+  | Page_read { tab_id; max_chars; links } ->
     `Assoc
       [ ("verb", `String "page.read")
       ; ( "args"
         , `Assoc
             ([ Option.map (fun v -> ("tabId", `Int v)) tab_id
              ; Option.map (fun v -> ("maxChars", `Int v)) max_chars
+             ; (if links then Some ("links", `Bool true) else None)
              ]
              |> List.filter_map Fun.id) )
       ]

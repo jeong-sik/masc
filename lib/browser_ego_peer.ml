@@ -702,7 +702,11 @@ let read t args =
     | Some _ -> Error Browser_page_script.text_cap_refused in
   match field "includeHtml" args with
   | None | Some (`Bool false) ->
-    let* id,page = evaluate t args ~step:"page.read" Browser_page_script.text (`Int cap) in
+    let* script = match field "links" args with
+      | None -> Ok Browser_page_script.text
+      | Some (`Bool true) -> Ok Browser_page_script.linked_text
+      | Some _ -> Error "invalid links" in
+    let* id,page = evaluate t args ~step:"page.read" script (`Int cap) in
     with_tab id page
   (* The document helper the other connections run: it drops HTML over 1 MiB
      and says so, instead of returning a cut document. *)

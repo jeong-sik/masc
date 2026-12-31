@@ -19,22 +19,22 @@ type failure =
 type outcome =
   | Seen of page
   | Not_listed
-  | Left_the_sites of string
+  | Left_the_sites of Url_host.t
   | Failed of failure
 
 let look ~sites browse address =
-  let on_a_site address =
-    match Url_host.of_http address with
-    | Ok host -> List.exists (Url_host.equal host) sites
-    | Error (_ : string) -> false
-  in
-  if not (on_a_site address)
-  then Not_listed
-  else (
-    match browse address with
-    | Error failure -> Failed failure
-    | Ok page when on_a_site page.url -> Seen page
-    | Ok page -> Left_the_sites page.url)
+  let listed host = List.exists (Url_host.equal host) sites in
+  match Url_host.of_http address with
+  | Error (_ : string) -> Not_listed
+  | Ok host when not (listed host) -> Not_listed
+  | Ok (_ : Url_host.t) ->
+    (match browse address with
+     | Error failure -> Failed failure
+     | Ok page ->
+       (match Url_host.of_http page.url with
+        | Ok host when listed host -> Seen page
+        | Ok host -> Left_the_sites host
+        | Error (_ : string) -> Failed (Not_loaded "the browser shows no web page there")))
 ;;
 
 type session =
@@ -61,7 +61,7 @@ let field name data =
 ;;
 
 let page_of_data data =
-  match field "url" data, field "title" data, field "snapshot" data, field "truncated" data with
+  match field "url" data, field "title" data, field "text" data, field "truncated" data with
   | Some (`String url), Some (`String title), Some (`String text), Some (`Bool truncated) ->
     Ok { url; title; text; truncated }
   | (None | Some _), (None | Some _), (None | Some _), (None | Some _) ->
@@ -71,20 +71,17 @@ let page_of_data data =
 let max_chars = Browser_page_script.default_text_chars
 
 (* Pages that write themselves after they have loaded are read once they are at
-   rest. One that went on to another address meanwhile is not where the wait
-   was asked for, so it is read as it stands. *)
+   rest. A wait that failed is no reason not to read: the page went on to
+   another address, or it still moves. The read is one step in the page, so
+   its address and its words are of one document, and a frame of another site
+   is not in them. *)
 let read command ~tab_id ~url =
-  let at_rest =
-    command
-      (B.Page_native_workflow (Workflow.read_at_rest ~tab_id ~expected_url:url ~max_chars))
-  in
-  let answered =
-    match at_rest with
-    | Ok (_ : Yojson.Safe.t) -> at_rest
-    | Error (_ : failure) ->
-      command (B.Page_snapshot { tab_id; max_chars; scope = B.Snapshot_full_page })
-  in
-  Result.bind answered page_of_data
+  ignore
+    (command (B.Page_native_workflow (Workflow.wait_until_quiet ~tab_id ~expected_url:url))
+     : (Yojson.Safe.t, failure) result);
+  Result.bind
+    (command (B.Page_read { tab_id = Some tab_id; max_chars = Some max_chars; links = true }))
+    page_of_data
 ;;
 
 let open_and_read command url =
@@ -136,17 +133,22 @@ let session ~config ~keeper ~space =
   let reserved =
     List.map (fun (schema : Masc_domain.tool_schema) -> schema.name) Config.raw_all_tool_schemas
   in
-  let command client verb =
+  let command (space : Host.opened_space) verb =
     match Host.connect ~config ~access ~principal ~reserved with
     | Error error ->
       Error (failure_of_result (Host.error_result ~start_time:(Tool_timing.start ()) error))
     | Ok host ->
-      Host.issue host ~preference:(Browser_selection.Exact (B.Live_route (Some client))) verb
+      Host.issue host ~preference:(Browser_selection.Exact (B.Live_route (Some space.client.client_id))) verb
       |> Result.map (fun (receipt : Host.receipt) -> receipt.data)
       |> Result.map_error failure_of_result
   in
-  let end_space client =
-    command client (B.Page_act (Action.Control (Action.Finish_space (Action.Keep_labels []))))
+  let end_space space =
+    let ended =
+      command space (B.Page_act (Action.Control (Action.Finish_space (Action.Keep_labels []))))
+    in
+    (* The name is this run's alone, so nobody asks for it again. *)
+    Host.release_space ~config space;
+    ended
   in
   let open_space () =
     await_browser ~config;
@@ -157,13 +159,13 @@ let session ~config ~keeper ~space =
       match Host.open_space ~config ~access ~principal ~reserved ~name:space ~profile:None with
       | Error (Host.Space_refused detail | Host.Space_unavailable detail | Host.Space_failed detail)
         -> Error (No_browser detail)
-      | Ok { Host.client; already_open = _; profile = _ } ->
-        (match client.browser with
-         | B.Masc_browser -> Ok client.client_id
+      | Ok opened ->
+        (match opened.client.browser with
+         | B.Masc_browser -> Ok opened
          (* MASC's own browser left since it was seen above. A walk does not
             use the browser a person uses. *)
          | B.Ego_lite ->
-           ignore (end_space client.client_id : (Yojson.Safe.t, failure) result);
+           ignore (end_space opened : (Yojson.Safe.t, failure) result);
            absent))
   in
   let opening = Eio.Mutex.create () in
@@ -172,28 +174,29 @@ let session ~config ~keeper ~space =
   let connection () =
     Eio.Mutex.use_ro opening (fun () ->
       match !connected with
-      | Some client -> Ok client
+      | Some opened -> Ok opened
       | None ->
         Result.map
-          (fun client ->
-             connected := Some client;
+          (fun opened ->
+             connected := Some opened;
              used := true;
-             client)
+             opened)
           (open_space ()))
   in
   (* The next look opens the space again by its name. *)
-  let forget client =
+  let forget (opened : Host.opened_space) =
     match !connected with
     | Some current
-      when String.equal (B.client_id_to_string current) (B.client_id_to_string client) ->
-      connected := None
-    | Some (_ : B.client_id) | None -> ()
+      when String.equal
+             (B.client_id_to_string current.client.client_id)
+             (B.client_id_to_string opened.client.client_id) -> connected := None
+    | Some (_ : Host.opened_space) | None -> ()
   in
   let browse url =
-    Result.bind (connection ()) (fun client ->
-      let answer = open_and_read (command client) url in
+    Result.bind (connection ()) (fun opened ->
+      let answer = open_and_read (command opened) url in
       (match answer with
-       | Error (No_browser (_ : string)) -> forget client
+       | Error (No_browser (_ : string)) -> forget opened
        | Ok (_ : page) | Error (Not_loaded (_ : string)) -> ());
       answer)
   in

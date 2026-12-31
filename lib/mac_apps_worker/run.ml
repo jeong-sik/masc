@@ -5,11 +5,14 @@ type record = { index : int; kind : string; doubt : Doubt.t option; outcome : Ai
 type stop = { at : int; kind : string; why : string }
 type answer = { parts : Part.t list; completed : record list; stop : stop option }
 
-(* -- How long, in seconds. -- *)
+(* -- How long, in seconds. What a window has to rest counts from the last thing that moved in it. -- *)
 
 (* After a step, for the app to draw what came of it. *)
 let still_between = 0.2
 let longest_between = 1.5
+
+(* An element says itself whether it can be used. *)
+let still_before_an_element = 0.1
 
 (* Before the last look. A sheet or a menu takes some tenths to slide in. *)
 let still_at_the_end = 0.4
@@ -49,6 +52,8 @@ module Make (Mac : S) = struct
     mutable brought_up : int option;  (* the window of an open step, as long as nothing is done or waited for in it *)
     mutable first_seen : (int * Eye.glimpse) option;
     mutable last_seen : (int * Eye.glimpse) option;
+    mutable rest : (int * Eye.rest) option;  (* for as long as the run only looks *)
+    mutable restless : (int * View.area) option;  (* what has not come to rest when the run went on *)
     mutable last_picture : Part.picture option;
     mutable acted : bool;
   }
@@ -81,7 +86,9 @@ module Make (Mac : S) = struct
   let note_what_is_open run pid =
     run.before_the_step <- List.map (fun (window : window) -> window.number, window.title) (Windows_of.all_of pid)
 
-  let watch run ~still ~most = match window run with
+  let of_window (window : window) (number, it) = if number = window.number then Some it else None
+
+  let watch ?besides run ~still ~most = match window run with
     | Error why -> Eye.Unseen why
     | Ok window ->
       (* There are many glimpses in the time between two looks at who has come or left. *)
@@ -93,9 +100,16 @@ module Make (Mac : S) = struct
           looked := now run
         end in
       let clock = { run.shared.clock with Clock.sleep = sleep_between_glimpses } in
-      let quiet = Eye_of.watch run.eye clock window ~still ~most in
+      let rest = Option.bind run.rest (of_window window) and besides = Option.bind besides (of_window window) in
+      let quiet = Eye_of.watch run.eye clock ?rest ?besides window ~still ~most in
+      run.rest <- None;
       (match quiet with
-       | Quiet glimpse | Moving { last = glimpse; _ } -> run.last_seen <- Some (window.number, glimpse)
+       | Quiet rest ->
+         run.last_seen <- Some (window.number, rest.looks);
+         if Option.is_none besides then run.rest <- Some (window.number, rest)
+       | Moving { last; where } ->
+         run.last_seen <- Some (window.number, last);
+         run.restless <- Some (window.number, Option.fold besides ~none:where ~some:(Eye.both where))
        | Unseen _ -> sleep run still);
       quiet
 
@@ -203,7 +217,7 @@ module Make (Mac : S) = struct
       only ?doubt ~outcome:(Aim.Rests_after after) (Printf.sprintf "nothing moves after %s" (Words.seconds after))
     | Unseen why -> Error ("it cannot be seen whether the window moves: " ^ why)
     | Moving { where; last = _ } ->
-      let view = View.of_window run.shared.limits window.frame in
+      let view = View.of_window run.shared.limits window.frame and where = Eye.in_points where in
       let on_screen = { where with left = where.left +. window.frame.left; top = where.top +. window.frame.top } in
       only ("waited " ^ Words.seconds after) ~doubt:(Doubt.Moves { after; where = View.area view on_screen })
 
@@ -236,22 +250,49 @@ module Make (Mac : S) = struct
     let until = now run +. longest_comparison in
     run.unchanged <- List.filter (fun number -> now run < until && Aim_of.is_unchanged run.desk number) run.elements
 
-  let act run ~uses step =
-    catch_up run (if run.acted then uses else run.elements);
+  (* How long the window rests between two steps, if the next one goes by what it shows. *)
+  let still_before run ~after (next : Steps.t option) =
+    let is_filled = match (after : Steps.t) with
+      | Fill _ -> true
+      | Open _ | Click _ | Drag _ | Hover _ | Scroll _ | Type _ | Press _ | Menu _ | Wait _ | Wait_for_quiet _
+      | Wait_for_text _ | Wait_for_window _ | Picture _ -> false in
+    match next with
+    (* What a field holds was read when it was filled in, and neither of these goes by a place. *)
+    | Some (Fill _) when is_filled -> None
+    | Some (Click { on = Element _; press }) when is_filled && Hand.is_for_the_app press ~front:run.front -> None
+    | Some (Fill _ | Click { on = Element _; press = _ } | Menu { of_ = Some _; path = _ }) ->
+      Some still_before_an_element
+    | None
+    | Some (Open _ | Click { on = At _; press = _ } | Drag _ | Hover _ | Scroll _ | Type _ | Press _
+           | Menu { of_ = None; path = _ } | Wait _ | Wait_for_quiet _ | Wait_for_text _ | Wait_for_window _
+           | Picture _) ->
+      Some still_between
+
+  let act run ~step ~next work =
+    catch_up run (if run.acted then Steps.elements step else run.elements);
     if not run.acted then note_what_is_unchanged run;
     let* aim = Session_of.aim run.session ~unchanged:run.unchanged in
     note_what_is_open run aim.pid;
-    let* done_ = step aim in
+    let* done_ = work aim in
     Session_of.give_way run.session;
     run.acted <- true;
     run.brought_up <- None;
-    let (_ : Eye.quiet) = watch run ~still:still_between ~most:longest_between in
+    (* What never rests held the run up once. *)
+    let rest still = ignore (watch run ?besides:run.restless ~still ~most:longest_between : Eye.quiet) in
+    Option.iter rest (still_before run ~after:step next);
     Ok done_
 
   let alone = Result.map (fun done_ -> done_, [])
 
-  let perform run ~index step =
-    let act run = act run ~uses:(Steps.elements step) in
+  (* What the run has seen of its window counts for as long as it does nothing else. *)
+  let only_looks : Steps.t -> bool = function
+    | Wait_for_quiet _ | Picture _ -> true
+    | Open _ | Click _ | Drag _ | Hover _ | Scroll _ | Fill _ | Type _ | Press _ | Menu _ | Wait _ | Wait_for_text _
+    | Wait_for_window _ -> false
+
+  let perform run ~index ~next step =
+    let act run = act run ~step ~next in
+    if not (only_looks step) then run.rest <- None;
     match step with
     | Steps.Open { app; file } -> alone (open_app run ~app ~file)
     | Click { on; press } -> alone (act run (fun aim -> Hand_of.click aim on press))
@@ -275,7 +316,7 @@ module Make (Mac : S) = struct
         let kind = Steps.kind step in
         let result =
           let* () = Session_of.in_time run.session in
-          Session_of.behind_others run.session (fun () -> perform run ~index step) in
+          Session_of.behind_others run.session (fun () -> perform run ~index ~next:(List.nth_opt more 0) step) in
         match result with
         | Error why -> parts, completed, Some { at = index; kind; why }
         | Ok ({ Aim.said; doubt; outcome }, shown) ->
@@ -362,8 +403,8 @@ module Make (Mac : S) = struct
     Session_of.during shared desk turns ~front ~longest (fun session ->
         let run =
           { shared; eye; desk; front; session; elements = List.concat_map Steps.elements steps; unchanged = [];
-            before_the_step = []; brought_up = None; first_seen = None; last_seen = None; last_picture = None;
-            acted = false } in
+            before_the_step = []; brought_up = None; first_seen = None; last_seen = None; rest = None;
+            restless = None; last_picture = None; acted = false } in
         let+ () = match window with
           | None -> Ok ()
           | Some window ->

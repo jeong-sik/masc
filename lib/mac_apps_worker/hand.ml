@@ -28,6 +28,11 @@ let place_said = function
   | Steps.Element number -> Printf.sprintf "[%d]" number
   | At at -> Words.at at
 
+(* What an app does for a person with a screen reader. It goes by no place. *)
+let is_for_the_app ~front = function
+  | { Steps.button = Left; count = 1; held = [] } -> not front
+  | { button = Left | Right | Middle; count = _; held = _ } -> false
+
 let not_in_the_back = "this macOS takes no pointer for a window in the back: set front to true"
 let no_rest_in_the_back = "an app minds a pointer that only rests on something when it is in front: set front to true"
 
@@ -116,7 +121,7 @@ module Make (Mac : S) = struct
       { done_ with Aim.said = done_.said ^ ", and the caret is not there" }
     | Some { goal = In_field _ | At_place _; before = _ }, (Some _ | None) | None, (Some _ | None) -> done_
 
-  (* What an app does for a person with a screen reader, or the mouse where it offers no such thing. *)
+  (* The mouse does it where the app offers no such thing. *)
   let click_item (run : Aim_of.t) number how =
     let* item = Aim_of.usable run number in
     let called = Words.called ~number item.told in
@@ -140,9 +145,7 @@ module Make (Mac : S) = struct
       | Error Not_offered -> by_mouse ()
       | Error (Code code) ->
         Error (Printf.sprintf "%s: the app answered with error %d, and may have done it all the same" called code) in
-    let+ done_ = match how with
-      | { button = Left; count = 1; held = [] } when not run.front -> by_its_app ()
-      | { button = Left | Right | Middle; count = _; held = _ } -> by_mouse () in
+    let+ done_ = if is_for_the_app how ~front:run.front then by_its_app () else by_mouse () in
     with_the_caret run caret done_
 
   let click run on how = match on with

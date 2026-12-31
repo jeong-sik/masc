@@ -108,6 +108,12 @@ module Scene () = struct
       (Option.to_list (Option.map (fun window -> "window", `Int window) window)
        @ (if front then [ "front", `Bool true ] else []) @ [ "steps", `List steps ])
 
+  (* By the clock of this Mac. *)
+  let time_of steps =
+    let began = !Mac.time in
+    went_well (run steps);
+    !Mac.time -. began
+
   let stands_for ?(keeper = "ada") ?(window = Some 1) steps =
     let arguments = `Assoc (Option.to_list (Option.map (fun window -> "window", `Int window) window)
                             @ [ "steps", `List steps ]) in
@@ -1548,6 +1554,54 @@ let a_caret_that_blinks_is_no_movement () =
   S.Mac.grey := (fun _ x _ -> if x = 30 && Float.rem !S.Mac.time 1. > 0.5 then 'z' else 'g');
   went_well (S.run [ step "waitForQuiet" [] ]);
   check bool "the run does not wait for it" true (!S.Mac.time < 2.)
+
+let a_window_rests_once_for_all_that_look_at_it () =
+  let module S = Scene () in
+  let press = click (there (10., 10.)) and quiet = step "waitForQuiet" [] in
+  let (_ : float) = S.time_of [ press ] in
+  check (Alcotest.float 0.01) "nobody waits a second time" (S.time_of [ press; quiet ])
+    (S.time_of [ press; quiet; screenshot; quiet ]);
+  let began = !S.Mac.time in
+  let ran = S.run [ quiet ] in
+  let rests_after = Yojson.Safe.Util.to_number (member "rests_after_ms" (List.hd (rows "completed" ran))) in
+  check (Alcotest.float 0.01) "nor for the last picture" (rests_after /. 1000.) (!S.Mac.time -. began)
+
+let fields_are_filled_in_right_after_each_other () =
+  let module S = Scene () in
+  let field called top =
+    let it = S.field "" (at 720. top 100. 20.) in
+    set it "AXTitle" (Text called);
+    add S.window it;
+    it in
+  let name = field "Name" 250. in
+  let city = field "City" 290. in
+  let told = S.look 1 in
+  let fill called text = step "fill" [ on (number_of told (Printf.sprintf "text area %S" called)); "text", `String text ] in
+  (* The app gets the keyboard once. *)
+  let (_ : float) = S.time_of [ fill "City" "Rome" ] in
+  let one = S.time_of [ fill "Name" "Ada" ] in
+  check (Alcotest.float 0.01) "two take no longer than one" one (S.time_of [ fill "City" "Paris"; fill "Name" "Eve" ]);
+  check (list string) "each has its text" [ "Eve"; "Paris" ] (List.map held [ name; city ])
+
+(* A part of the window moves without an end, and another one for a while after a press. *)
+let what_never_rests_holds_a_run_up_once () =
+  let module S = Scene () in
+  let begins = ref infinity in
+  S.new_note.does <- [ "AXPress", (fun () ->
+      begins := !S.Mac.time;
+      S.Mac.after 1. (fun () -> S.Mac.drawing := 1);
+      Ok ()) ];
+  S.Mac.grey := (fun _ x _ ->
+      let comes = !S.Mac.time >= !begins && !S.Mac.time < !begins +. 1. in
+      if x > 150 || (x < 50 && comes) then Char.chr (Float.to_int (!S.Mac.time *. 1000.) mod 200) else 'g');
+  let press = click (there (10., 10.)) in
+  let once = S.time_of [ press ] in
+  check bool "not with every step" true (S.time_of (List.init 6 (Fun.const press)) < 2. *. once);
+  let number = number_of (S.look 1) "button \"New\"" in
+  let ran = S.run [ press; click [ on number ]; screenshot ] in
+  went_well ran;
+  let drawing, _, _, _ = drawn (List.hd ran.pictures) in
+  check int "what comes of a step beside it is waited for" 1 drawing
 
 let no_step_begins_after_the_longest_time () =
   let module S = Scene () in
@@ -3153,6 +3207,19 @@ let a_file_opens_in_the_window_that_shows_it () =
       None, Some ("Page 1", None), Some (1, false);
       Some another, Some ("Page 1", None), Some (5, false) ]
 
+(* Finder says of no window which folder it shows, and gives it a name a moment after it has opened. *)
+let a_new_window_with_the_name_of_the_file_is_enough () =
+  let module S = Scene () in
+  S.Mac.on_disk := [ mail_on_disk ];
+  S.Mac.starts := (fun _ _ ->
+      S.Mac.after 0.2 (fun () -> ignore (S.Mac.window S.mail ~number:201 S.frame [] : element));
+      S.Mac.after 1. (fun () -> S.Mac.change 201 (fun window -> { window with title = "Recipes" }));
+      S.mail.pid);
+  let ran = S.run ~window:None [ step "open" [ "app", `String "Mail"; "file", `String "/b/Recipes" ] ] in
+  went_well ran;
+  check bool "it is in no doubt" true (member "doubt" (List.hd (rows "completed" ran)) = `Null);
+  check bool "and the run goes on soon" true (!S.Mac.time < 2.5)
+
 let a_file_that_opens_in_another_space_is_found () =
   let module S = Scene () in
   S.Mac.on_disk := [ mail_on_disk ];
@@ -3373,6 +3440,9 @@ let () =
       case "waits with the picture until the app has drawn" the_picture_waits_until_the_app_has_drawn;
       case "is not held up by what never rests" what_never_rests_does_not_hold_a_run_up;
       case "takes a caret that blinks for no movement" a_caret_that_blinks_is_no_movement;
+      case "waits once for a window to rest" a_window_rests_once_for_all_that_look_at_it;
+      case "fills in fields right after each other" fields_are_filled_in_right_after_each_other;
+      case "is held up once by what never rests" what_never_rests_holds_a_run_up_once;
       case "begins no step after the longest time" no_step_begins_after_the_longest_time;
       case "ends a text that takes too long, and says where" a_text_that_takes_too_long_says_where_it_ends ];
     "text", [
@@ -3473,6 +3543,7 @@ let () =
       case "an app with a window is not opened again" an_app_with_a_window_is_not_opened_again;
       case "an app that nobody can mean is not started" an_app_that_nobody_can_mean_is_not_started;
       case "a file opens in the window that shows it" a_file_opens_in_the_window_that_shows_it;
+      case "a new window with the name of the file is enough" a_new_window_with_the_name_of_the_file_is_enough;
       case "a file that opens in another space is found" a_file_that_opens_in_another_space_is_found ];
     "the answer", [
       case "a picture bears the presses that led to it" a_picture_bears_the_presses_that_led_to_it;

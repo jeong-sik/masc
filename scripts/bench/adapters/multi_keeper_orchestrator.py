@@ -52,6 +52,11 @@ _DOCKER_CLI_ENV_KEYS: tuple[str, ...] = ("PATH", "HOME", "DOCKER_HOST", "DOCKER_
 # `docker run` exit codes for a command that never started: daemon error, not executable, not found.
 _DOCKER_COMMAND_NOT_RUN: frozenset[int] = frozenset({125, 126, 127})
 
+# The first command on an image also waits for its pull.
+_WRITE_CHECK_TIMEOUT_SEC = 300.0
+_VERIFY_TIMEOUT_SEC = 120.0
+_FILE_TOOL_TIMEOUT_SEC = 90.0
+
 
 class ContainerRunner:
     """Runs commands in network-isolated containers and leaves none behind.
@@ -63,6 +68,8 @@ class ContainerRunner:
     def __init__(self) -> None:
         self._changed = threading.Condition()
         self._active: set[str] = set()
+        # Containers whose run() has returned but whose removal failed.
+        self._leftover: set[str] = set()
         self._closed = False
 
     @staticmethod
@@ -76,13 +83,17 @@ class ContainerRunner:
     def _cli_env() -> dict[str, str]:
         return {k: os.environ[k] for k in _DOCKER_CLI_ENV_KEYS if k in os.environ}
 
-    def _remove(self, name: str) -> None:
-        done = subprocess.run(
-            [self.docker_bin(), "rm", "-f", name], env=self._cli_env(), capture_output=True, text=True, timeout=30
-        )
-        gone = "No such container" in done.stderr or "already in progress" in done.stderr
-        if done.returncode != 0 and not gone:
-            raise RuntimeError(f"container {name} may still be running: {done.stderr[-500:]}")
+    def _removal_error(self, name: str) -> str | None:
+        """Remove the container; None once Docker says it is gone."""
+        try:
+            done = subprocess.run(
+                [self.docker_bin(), "rm", "-f", name], env=self._cli_env(), capture_output=True, text=True, timeout=30
+            )
+        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            return str(exc)
+        if done.returncode == 0 or "No such container" in done.stderr or "already in progress" in done.stderr:
+            return None
+        return done.stderr[-500:] or f"docker rm exited {done.returncode}"
 
     def run(
         self,
@@ -122,37 +133,53 @@ class ContainerRunner:
                 env=self._cli_env(),
                 input=stdin,
                 capture_output=True,
-                text=True,
+                encoding="utf-8",
                 timeout=timeout_sec,
             )
             finished = True
             return done
         finally:
-            try:
-                if not finished:
-                    self._remove(name)
-            finally:
-                with self._changed:
-                    self._active.discard(name)
-                    self._changed.notify_all()
+            removed = finished or self._removal_error(name) is None
+            with self._changed:
+                self._active.discard(name)
+                if not removed:
+                    self._leftover.add(name)
+                self._changed.notify_all()
 
     def close(self, timeout_sec: float = 60.0) -> None:
-        """Refuse new commands and return once every running container is gone."""
+        """Refuse new commands and return once every container is gone."""
         deadline = time.monotonic() + timeout_sec
         with self._changed:
             self._closed = True
+        errors: dict[str, str] = {}
         while True:
             with self._changed:
-                names = sorted(self._active)
+                names = sorted(self._active | self._leftover)
             if not names:
                 return
             if time.monotonic() >= deadline:
-                raise RuntimeError(f"containers still running after {timeout_sec:.0f}s: {', '.join(names)}")
+                left = "; ".join(f"{name}: {errors.get(name, 'its command has not returned')}" for name in names)
+                raise RuntimeError(f"containers may still be running after {timeout_sec:.0f}s: {left}")
             # A container can appear after its name is taken, so keep removing until each run() returns.
             for name in names:
-                self._remove(name)
+                error = self._removal_error(name)
+                if error is not None:
+                    errors[name] = error
+                    continue
+                errors.pop(name, None)
+                with self._changed:
+                    self._leftover.discard(name)
             with self._changed:
-                self._changed.wait_for(lambda: not self._active, timeout=0.5)
+                self._changed.wait_for(lambda: not self._active and not self._leftover, timeout=0.5)
+
+
+def _run_alone(**command: Any) -> subprocess.CompletedProcess[str]:
+    """Run one command outside any episode's runner, leaving no container behind."""
+    runner = ContainerRunner()
+    try:
+        return runner.run(**command)
+    finally:
+        runner.close()
 
 
 def _sandbox_image(*choices: Any) -> str:
@@ -174,6 +201,52 @@ def _resolve_worktree(path: str | Path) -> Path:
     return resolved
 
 
+def _role_image(task: dict[str, Any], role: dict[str, Any]) -> str:
+    return _sandbox_image(role.get("sandbox_image"), task.get("sandbox_image"))
+
+
+def _verify_image(task: dict[str, Any]) -> str:
+    return _sandbox_image(task.get("verify_image"), task.get("sandbox_image"))
+
+
+def _worktree_write_error(task: dict[str, Any], roles: list[dict[str, Any]]) -> str | None:
+    """Try a write in every worktree with the images and options the episode will use.
+
+    Without capabilities the container's root cannot write a folder another user
+    owns. Found out during the turns, that would be scored as the model's failure.
+    """
+    checks: set[tuple[str, Path]] = set()
+    for role in roles:
+        if not role.get("worktree_path"):
+            continue
+        worktree = _resolve_worktree(role["worktree_path"])
+        checks.add((_role_image(task, role), worktree))
+        if task.get("verify_command"):
+            checks.add((_verify_image(task), worktree))
+    for image, worktree in sorted(checks):
+        probe = f".masc-bench-write-check-{uuid.uuid4().hex}"
+        try:
+            done = _run_alone(
+                image=image,
+                command=["sh", "-c", ': > "$1" && rm "$1"', "sh", probe],
+                mounts=[f"type=bind,src={worktree},dst=/workspace"],
+                workdir="/workspace",
+                timeout_sec=_WRITE_CHECK_TIMEOUT_SEC,
+            )
+        except subprocess.TimeoutExpired:
+            return f"image {image} did not finish a test write in {worktree} within {_WRITE_CHECK_TIMEOUT_SEC:.0f}s"
+        if done.returncode != 0:
+            return f"image {image} cannot write to {worktree} (exit {done.returncode}): {done.stderr[-500:]}"
+    return None
+
+
+def _path_in_worktree(raw: Any) -> str:
+    path = os.path.normpath(str(raw))
+    if os.path.isabs(path) or path == ".." or path.startswith("../"):
+        raise ValueError("path escapes assigned worktree")
+    return f"./{path}"
+
+
 def _make_git_worktree_proxy(
     repo_path: Path,
     keeper_label: str,
@@ -181,19 +254,30 @@ def _make_git_worktree_proxy(
     sandbox_image: str | None = None,
     runner: ContainerRunner | None = None,
 ) -> LoopbackMcpToolProxy:
-    """Expose container-isolated exec and worktree-scoped read/write tools for a CooperBench worktree."""
+    """Expose exec, read and write on a CooperBench worktree, all from inside a container.
+
+    The worktree holds links the model made, so no tool follows its paths on the host.
+    """
     proxy = LoopbackMcpToolProxy(server_name=f"cooperbench-{keeper_label}")
     resolved_repo = _resolve_worktree(repo_path)
     image = _sandbox_image(sandbox_image)
     containers = runner or ContainerRunner()
 
-    def _run(args: dict[str, Any]) -> str:
-        done = containers.run(
+    def _in_worktree(
+        command: list[str], *, timeout_sec: float = _FILE_TOOL_TIMEOUT_SEC, stdin: str = ""
+    ) -> subprocess.CompletedProcess[str]:
+        return containers.run(
             image=image,
-            command=["sh", "-lc", str(args.get("command", ""))],
+            command=command,
             mounts=[f"type=bind,src={resolved_repo},dst=/workspace"],
             workdir="/workspace",
-            timeout_sec=int(args.get("timeout_sec") or 90),
+            timeout_sec=timeout_sec,
+            stdin=stdin,
+        )
+
+    def _run(args: dict[str, Any]) -> str:
+        done = _in_worktree(
+            ["sh", "-lc", str(args.get("command", ""))], timeout_sec=int(args.get("timeout_sec") or 90)
         )
         return json.dumps(
             {"return_code": done.returncode, "stdout": done.stdout[-12000:], "stderr": done.stderr[-4000:]},
@@ -201,21 +285,21 @@ def _make_git_worktree_proxy(
         )
 
     def _read(args: dict[str, Any]) -> str:
-        rel = Path(str(args["path"]))
-        target = (resolved_repo / rel).resolve()
-        if not target.is_relative_to(resolved_repo):
-            raise ValueError("path escapes assigned worktree")
-        return target.read_text(encoding="utf-8")
+        path = _path_in_worktree(args["path"])
+        done = _in_worktree(["cat", path])
+        if done.returncode != 0:
+            raise RuntimeError(f"cannot read {path} (exit {done.returncode}): {done.stderr[-500:]}")
+        return done.stdout
 
     def _write(args: dict[str, Any]) -> str:
-        rel = Path(str(args["path"]))
-        target = (resolved_repo / rel).resolve()
-        if not target.is_relative_to(resolved_repo):
-            raise ValueError("path escapes assigned worktree")
-        target.parent.mkdir(parents=True, exist_ok=True)
+        path = _path_in_worktree(args["path"])
         content = str(args["content"])
-        target.write_text(content, encoding="utf-8")
-        return f"Wrote {len(content.encode('utf-8'))} bytes to {rel}"
+        done = _in_worktree(
+            ["sh", "-c", 'mkdir -p "$(dirname "$1")" && cat > "$1"', "sh", path], stdin=content
+        )
+        if done.returncode != 0:
+            raise RuntimeError(f"cannot write {path} (exit {done.returncode}): {done.stderr[-500:]}")
+        return f"Wrote {len(content.encode('utf-8'))} bytes to {path}"
 
     proxy.register(
         name="repo_exec",
@@ -265,12 +349,12 @@ def _verify_in_container(
     if task.get("verify_dir"):
         workdir = "/verifier"
         mounts.append(f"type=bind,src={Path(str(task['verify_dir'])).resolve()},dst={workdir},readonly")
-    return ContainerRunner().run(
-        image=_sandbox_image(task.get("verify_image"), task.get("sandbox_image")),
+    return _run_alone(
+        image=_verify_image(task),
         command=[str(part) for part in task["verify_command"]],
         mounts=mounts,
         workdir=workdir,
-        timeout_sec=120,
+        timeout_sec=_VERIFY_TIMEOUT_SEC,
         stdin=json.dumps({**payload, "worktrees": worktrees}, ensure_ascii=False),
     )
 
@@ -297,9 +381,30 @@ def run_collaborative_episode(
         _resolve_worktree(path)
     if worktree_paths or verify_cmd:
         ContainerRunner.docker_bin()
-    containers = ContainerRunner()
 
     started = time.monotonic()
+    manifest_meta = {"manifest": str(manifest_path)} if manifest_path is not None else {}
+    write_error = _worktree_write_error(task, roles)
+    if write_error is not None:
+        return EpisodeRecord(
+            suite_id=suite_id,
+            task_id=f"{task_id}:{topology}",
+            run_index=1,
+            harness="masc-multi-keeper",
+            arm=arm,
+            passed=False,
+            score=0.0,
+            status="infra_error",
+            duration_ms=int((time.monotonic() - started) * 1000),
+            input_tokens=0,
+            output_tokens=0,
+            cost_usd=0.0,
+            dataset_revision=task.get("dataset_revision"),
+            error=write_error,
+            metadata={"topology": topology, "keeper_count": 0, "rounds": 0, **manifest_meta},
+        )
+
+    containers = ContainerRunner()
     topo_guide = TOPOLOGY_INSTRUCTIONS.get(topology, TOPOLOGY_INSTRUCTIONS["graph"])
     proxies: list[LoopbackMcpToolProxy] = []
     keeper_names: list[str] = []
@@ -365,7 +470,7 @@ def run_collaborative_episode(
                 proxy = _make_git_worktree_proxy(
                     Path(worktree_path),
                     role_name,
-                    sandbox_image=role.get("sandbox_image") or task.get("sandbox_image"),
+                    sandbox_image=_role_image(task, role),
                     runner=containers,
                 )
                 proxy.start()
@@ -431,18 +536,27 @@ def run_collaborative_episode(
         score = 0.0
         verify_meta: dict[str, Any] = {}
         verify_error: str | None = None
+        verify_status = "ok"
         if isinstance(verify_cmd, list) and verify_cmd:
             payload = {
                 "task_id": task_id,
                 "topology": topology,
                 "replies": [{"keeper": t.keeper_name, "reply_text": t.reply_text, "status": t.status} for t in turns],
             }
-            done = _verify_in_container(task=task, roles=roles, payload=payload)
-            if done.returncode in _DOCKER_COMMAND_NOT_RUN:
-                verify_error = f"verify_command did not run (exit {done.returncode}): {done.stderr[-500:]}"
-            verified_pass = done.returncode == 0
-            score = 1.0 if verified_pass else 0.0
-            verify_meta = {"verify_exit": done.returncode, "verify_stdout": done.stdout[-2000:], "verify_stderr": done.stderr[-2000:]}
+            try:
+                done = _verify_in_container(task=task, roles=roles, payload=payload)
+            except subprocess.TimeoutExpired:
+                # The graded code may be what never returns, so this is not an environment failure.
+                verify_status = "timeout"
+                verify_error = f"verify_command did not finish within {_VERIFY_TIMEOUT_SEC:.0f}s"
+                verify_meta = {"verify_timeout_sec": _VERIFY_TIMEOUT_SEC}
+            else:
+                if done.returncode in _DOCKER_COMMAND_NOT_RUN:
+                    verify_status = "infra_error"
+                    verify_error = f"verify_command did not run (exit {done.returncode}): {done.stderr[-500:]}"
+                verified_pass = done.returncode == 0
+                score = 1.0 if verified_pass else 0.0
+                verify_meta = {"verify_exit": done.returncode, "verify_stdout": done.stdout[-2000:], "verify_stderr": done.stderr[-2000:]}
         else:
             # Milestone keyword / artifact check fallback if no script supplied.
             milestones = list(task.get("expected_milestones") or [])
@@ -459,7 +573,7 @@ def run_collaborative_episode(
             errors.append(verify_error)
         non_ok_statuses = [t.status for t in turns if t.status != "ok"]
         if not non_ok_statuses:
-            episode_status = "ok" if verify_error is None else "infra_error"
+            episode_status = verify_status
         elif "timeout" in non_ok_statuses:
             episode_status = "timeout"
         elif "transport_error" in non_ok_statuses:
@@ -489,7 +603,7 @@ def run_collaborative_episode(
                 "rounds": rounds,
                 "board_post_id": board_post_id,
                 "setup_errors": setup_errors,
-                **({"manifest": str(manifest_path)} if manifest_path is not None else {}),
+                **manifest_meta,
                 **verify_meta,
             },
         )
@@ -520,7 +634,7 @@ def main() -> None:
             manifest_path=args.manifest,
         )
         append_episode(args.episodes, ep)
-        print(f"[{args.suite}] {ep.task_id}: passed={ep.passed} score={ep.score:.2f} duration_ms={ep.duration_ms}")
+        print(f"[{args.suite}] {ep.task_id}: status={ep.status} passed={ep.passed} score={ep.score:.2f} duration_ms={ep.duration_ms}")
 
 
 if __name__ == "__main__":

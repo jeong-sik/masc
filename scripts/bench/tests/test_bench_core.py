@@ -2475,20 +2475,29 @@ state="$(dirname "$0")/state"
 mkdir -p "$state"
 sub="$1"; shift
 if [ "$sub" = rm ]; then
+  if [ -f "$state/rm-fails" ]; then rm "$state/rm-fails"; echo "daemon is busy" >&2; exit 1; fi
   if [ ! -f "$state/$2.pid" ]; then echo "Error: No such container: $2" >&2; exit 1; fi
   kill -9 "$(cat "$state/$2.pid")"; rm -f "$state/$2.pid"; exit 0
 fi
 while [ $# -gt 0 ]; do
   case "$1" in
     --name) name="$2"; shift 2;;
-    --mount) echo "$2" >> "$state/mounts"; shift 2;;
+    --mount)
+      echo "$2" >> "$state/mounts"
+      case "$2" in *,dst=/workspace) src="${2#*src=}"; workspace="${src%,dst=*}";; esac
+      shift 2;;
     --workdir) shift 2;;
     --*) shift;;
     *) break;;
   esac
 done
-shift
+image="$1"; shift
 env > "$state/env"
+echo "$image" >> "$state/images"
+if [ -n "$workspace" ]; then
+  if [ "$image" = other-user ]; then echo "sh: can't create file: Permission denied" >&2; exit 1; fi
+  cd "$workspace" && exec "$@"
+fi
 if [ "$1" = writer ]; then
   setsid sh -c 'while :; do echo x >> "$0"; sleep 0.05; done' "$2" >/dev/null 2>&1 </dev/null &
   echo $! > "$state/$name.pid"
@@ -2518,6 +2527,11 @@ class TestContainerRunner(unittest.TestCase):
         self.addCleanup(patched.stop)
         self.log = self.root / "log"
 
+    def _task(self, **extra: object) -> dict[str, object]:
+        worktree = self.root / "wt"
+        worktree.mkdir(exist_ok=True)
+        return {"id": "t", "roles": [{"name": "a", "prompt": "p", "worktree_path": str(worktree)}], **extra}
+
     def _start_writer(self, runner: ContainerRunner, timeout_sec: float) -> None:
         runner.run(image="img", command=["writer", str(self.log)], mounts=[], workdir="/", timeout_sec=timeout_sec)
 
@@ -2546,8 +2560,18 @@ class TestContainerRunner(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "episode has ended"):
             self._start_writer(runner, 1.0)
 
+    def test_close_removes_a_container_whose_removal_failed_once(self) -> None:
+        runner = ContainerRunner()
+        self.state.mkdir()
+        (self.state / "rm-fails").touch()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self._start_writer(runner, 1.0)
+        self.assertEqual(len(list(self.state.glob("*.pid"))), 1, "the container should have outlived its command")
+        runner.close()
+        self._assert_writer_stopped()
+
     def _run_episode(self, task: dict[str, object]) -> EpisodeRecord:
-        server = mock.MagicMock()
+        server = self.server = mock.MagicMock()
         server.__enter__.return_value = server
         server.masc_commit_sha = "deadbeef"
         server.call_tool.return_value = {"post_id": "post-1"}
@@ -2576,6 +2600,7 @@ class TestContainerRunner(unittest.TestCase):
         self.assertEqual(
             (self.state / "mounts").read_text(encoding="utf-8").splitlines(),
             [
+                f"type=bind,src={worktree.resolve()},dst=/workspace",
                 f"type=bind,src={worktree.resolve()},dst=/workspaces/1-back_end",
                 f"type=bind,src={verifier.resolve()},dst=/verifier,readonly",
             ],
@@ -2590,6 +2615,51 @@ class TestContainerRunner(unittest.TestCase):
         ep = self._run_episode({**task, "verify_command": ["missing"]})
         self.assertEqual((ep.passed, ep.status), (False, "infra_error"))
         self.assertIn("did not run", ep.error or "")
+
+    def test_unwritable_worktree_is_an_infra_error_before_any_turn(self) -> None:
+        for images in ({"sandbox_image": "other-user"}, {"verify_image": "other-user"}):
+            with self.subTest(images):
+                ep = self._run_episode(self._task(verify_command=["true"], **images))
+                self.assertEqual((ep.passed, ep.status, ep.cost_usd), (False, "infra_error", 0.0))
+                self.assertIn("Permission denied", ep.error or "")
+                self.server.send_and_wait.assert_not_called()
+
+        ep = self._run_episode(self._task(verify_command=["true"]))
+        self.assertEqual((ep.passed, ep.status), (True, "ok"))
+        self.assertEqual(list((self.root / "wt").iterdir()), [], "the write check left a file behind")
+
+    def test_verifier_timeout_is_recorded_and_stops_its_container(self) -> None:
+        with mock.patch("scripts.bench.adapters.multi_keeper_orchestrator._VERIFY_TIMEOUT_SEC", 1.0):
+            ep = self._run_episode(self._task(verify_command=["writer", str(self.log)]))
+        self.assertEqual((ep.passed, ep.status), (False, "timeout"))
+        self.assertIn("did not finish", ep.error or "")
+        self._assert_writer_stopped()
+
+    def test_file_tools_work_in_the_container(self) -> None:
+        worktree = self.root / "wt"
+        worktree.mkdir()
+
+        def call(url: str, tool: str, **arguments: str) -> tuple[bool, str]:
+            _, _, resp = _post_json(
+                url,
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments}},
+            )
+            return resp["result"]["isError"], resp["result"]["content"][0]["text"]
+
+        with _make_git_worktree_proxy(worktree, "a", sandbox_image="img") as proxy:
+            text = "한 줄\n$(not run)\n"
+            self.assertFalse(call(proxy.url, "repo_write", path="new dir/-a.txt", content=text)[0])
+            self.assertEqual((worktree / "new dir" / "-a.txt").read_text(encoding="utf-8"), text)
+            self.assertEqual(call(proxy.url, "repo_read", path="new dir/-a.txt"), (False, text))
+            self.assertEqual((self.state / "images").read_text(encoding="utf-8").split(), ["img", "img"])
+
+            self.assertTrue(call(proxy.url, "repo_read", path="missing.txt")[0])
+            for path in ("../x", "a/../../x", str(self.root / "x")):
+                for tool in ("repo_read", "repo_write"):
+                    failed, message = call(proxy.url, tool, path=path, content="no")
+                    self.assertTrue(failed)
+                    self.assertIn("escapes assigned worktree", message)
+            self.assertFalse((self.root / "x").exists())
 
     def test_linked_worktree_is_refused_before_any_turn(self) -> None:
         worktree = self.root / "wt"

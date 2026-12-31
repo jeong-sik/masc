@@ -690,7 +690,37 @@ describe('WikiTab & ArtifactsTab persistence, authoritative pruning, and epoch i
       expect(readPersistedDocumentTabs(scope)).toHaveLength(MAX_PERSISTED_DOCUMENT_TABS)
       expect(readPersistedDocumentTabs(scope)).toContain('auto1')
     })
+
+    // Closing a focused tab beside the overflow: the page that opens and the focused tab are the same one
+    fireEvent.click(view.getByTestId('doc-tab-u1'))
+    fireEvent.click(await view.findByTestId('doc-tab-u6'))
+    await waitFor(() => {
+      expect(view.getByTestId('doc-tab-u6').getAttribute('aria-selected')).toBe('true')
+    })
+    view.getByTestId('doc-tab-u6').focus()
+    fireEvent.keyDown(view.getByTestId('doc-tab-u6'), { key: 'Delete' })
+    await waitFor(() => {
+      expect(view.queryByTestId('doc-tab-u6')).toBeNull()
+      expect(view.getByTestId('doc-tab-u7').getAttribute('aria-selected')).toBe('true')
+      expect(document.activeElement).toBe(view.getByTestId('doc-tab-u7'))
+    })
     view.unmount()
+
+    // None of the restored pages is in the part of the list read so far: a restored tab still opens
+    resetRelayEnvironmentForTest()
+    resourceCache.clearAll()
+    writePersistedDocumentTabs(scope, userSlugs)
+    setupWikiFetch({ pages: [makeWikiPageFixture('auto1', 'Auto First Page')], hasNextPage: true, pagesTotal: 9 })
+    const partView = render(html`
+      <${RoutedScreen} screen=${WikiTab} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+    `)
+    await partView.findByRole('button', { name: /Auto First Page/ })
+    await waitFor(() => {
+      expect(partView.getByTestId('doc-tab-u1').getAttribute('aria-selected')).toBe('true')
+    })
+    expect(partView.queryByTestId('doc-tab-auto1')).toBeNull()
+    expect(readPersistedDocumentTabs(scope)).toEqual(userSlugs)
+    partView.unmount()
   })
 
   it('preserves all 8 persisted ArtifactsTab tabs (u1..u8) without auto-selecting or evicting for an unrelated top artifact auto1', async () => {

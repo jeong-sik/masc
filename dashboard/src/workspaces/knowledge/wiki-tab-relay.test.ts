@@ -386,12 +386,18 @@ describe('WikiTab Relay index', () => {
     expect(document.activeElement).toBe(body)
   })
 
-  it('keeps the page that is open when the list is read again without it', async () => {
+  it.each([
+    ['part of the list', true],
+    ['the whole list', false],
+  ])('keeps the page that is open when %s is read again without it', async (_name, hasNextPage) => {
     let listed = [1, 2, 3]
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const call = parseGraphql(input, init)
       if (call?.op === 'WikiTabIndexQuery') {
-        return Promise.resolve(jsonResponse({ data: { wikiIndex: indexPayload(listed.map((number) => wikiPage(number)), true) } }))
+        const wikiIndex = indexPayload(listed.map((number) => wikiPage(number)), hasNextPage)
+        return Promise.resolve(jsonResponse({
+          data: { wikiIndex: hasNextPage ? wikiIndex : { ...wikiIndex, pagesTotal: listed.length, pagesReadable: listed.length } },
+        }))
       }
       if (call?.op === 'WikiPageDetailQuery') {
         return Promise.resolve(jsonResponse({ data: { wikiPage: wikiDetail(String(call.variables.slug)) } }))
@@ -405,7 +411,7 @@ describe('WikiTab Relay index', () => {
     await settle()
     expect(container.textContent).toContain('Body of page-003')
 
-    // A newer page pushes the open one off the end of the list.
+    // A newer page pushes the open one off the end of the list, or the open one was removed.
     listed = [4, 1, 2]
     pageSaved()
     await vi.waitFor(async () => {

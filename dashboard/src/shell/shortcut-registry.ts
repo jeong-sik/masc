@@ -203,6 +203,18 @@ export const SHORTCUT_REGISTRY: readonly ShortcutEntry[] = Object.freeze([
     workspaces: ['lanes'],
   },
   {
+    id: 'knowledge-tabs',
+    group: 'timeline',
+    keys: ['Alt+[', 'Alt+]', 'Alt+W'],
+    label: { ko: '문서 탭 이전 · 다음 · 닫기', en: 'Previous, next or close document tab' },
+    description: {
+      ko: 'Wiki와 산출물에서 열린 문서 탭을 넘기거나 보고 있는 탭을 닫습니다. 글을 쓰는 동안과 휴대폰에서는 동작하지 않습니다.',
+      en: 'In Wiki and Artifacts, turn through the open document tabs or close the one being read. Not while typing, and not on a phone.',
+    },
+    keywords: ['alt', '[', ']', 'w', 'bracket', 'tab', 'close', 'document', 'wiki', 'artifact', '탭', '문서', '닫기', '산출물'],
+    workspaces: ['knowledge'],
+  },
+  {
     id: 'models-move',
     group: 'models',
     keys: ['Alt+←', 'Alt+→'],

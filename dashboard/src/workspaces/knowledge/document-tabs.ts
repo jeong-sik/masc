@@ -305,15 +305,25 @@ export function DocumentTabs({
   const [dragOverId, setDragOverId] = useState<string | null>(null)
   const tabRefs = useRef<Map<string, HTMLButtonElement>>(new Map())
   const closeBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map())
-  const pendingFocusTabIdRef = useRef<string | null>(null)
+  const closingFocusRef = useRef<{
+    readonly closingId: string
+    readonly wasActive: boolean
+    readonly neighborId: string | null
+  } | null>(null)
 
+  // The screen decides which document follows a closed one, so focus goes to the tab it made active.
+  // Closing a tab that was not being read leaves the document alone, and focus goes to the tab beside it.
   useLayoutEffect(() => {
-    const targetId = pendingFocusTabIdRef.current
-    if (!targetId) return
-    pendingFocusTabIdRef.current = null
-    const btn = tabRefs.current.get(targetId)
-    if (btn?.isConnected) btn.focus()
-  }, [tabs])
+    const closing = closingFocusRef.current
+    if (closing === null || tabs.some((t) => t.id === closing.closingId)) return
+    closingFocusRef.current = null
+    const focused = document.activeElement
+    if (focused !== null && focused !== document.body) return
+    const targetId = closing.wasActive && activeId !== null && tabs.some((t) => t.id === activeId)
+      ? activeId
+      : closing.neighborId
+    if (targetId !== null) tabRefs.current.get(targetId)?.focus()
+  }, [tabs, activeId])
 
   const { visibleTabs, overflowTabs } = useMemo(() => {
     if (tabs.length <= maxVisible) {
@@ -341,19 +351,13 @@ export function DocumentTabs({
       ?? null
   }, [visibleTabs, tabs])
 
-  const scheduleFocusNeighbor = useCallback((nextNeighbor: string | null) => {
-    pendingFocusTabIdRef.current = nextNeighbor
-    if (nextNeighbor) {
-      queueMicrotask(() => {
-        if (pendingFocusTabIdRef.current !== nextNeighbor) return
-        const btn = tabRefs.current.get(nextNeighbor)
-        if (btn?.isConnected) {
-          pendingFocusTabIdRef.current = null
-          btn.focus()
-        }
-      })
+  const moveFocusAfterClose = useCallback((id: string) => {
+    closingFocusRef.current = {
+      closingId: id,
+      wasActive: id === activeId,
+      neighborId: pickSurvivingNeighbor(id),
     }
-  }, [])
+  }, [activeId, pickSurvivingNeighbor])
 
   const requestClose = useCallback((tab: DocumentTabItem) => {
     if (tab.dirty) {
@@ -364,11 +368,11 @@ export function DocumentTabs({
     const focusedClosingTab = activeEl !== null
       && (activeEl === tabRefs.current.get(tab.id) || activeEl === closeBtnRefs.current.get(tab.id))
     if (focusedClosingTab) {
-      scheduleFocusNeighbor(pickSurvivingNeighbor(tab.id))
+      moveFocusAfterClose(tab.id)
     }
     setPendingCloseId((prev) => (prev === tab.id ? null : prev))
     onClose(tab.id)
-  }, [onClose, pickSurvivingNeighbor, scheduleFocusNeighbor])
+  }, [onClose, moveFocusAfterClose])
 
   const cancelClose = useCallback(() => {
     const id = pendingCloseId
@@ -385,11 +389,10 @@ export function DocumentTabs({
   const confirmClose = useCallback(() => {
     if (!pendingCloseId) return
     const id = pendingCloseId
-    const nextNeighbor = pickSurvivingNeighbor(id)
     setPendingCloseId(null)
-    scheduleFocusNeighbor(nextNeighbor)
+    moveFocusAfterClose(id)
     onClose(id)
-  }, [pendingCloseId, pickSurvivingNeighbor, scheduleFocusNeighbor, onClose])
+  }, [pendingCloseId, moveFocusAfterClose, onClose])
 
   const focusTab = useCallback((id: string) => {
     const btn = tabRefs.current.get(id)

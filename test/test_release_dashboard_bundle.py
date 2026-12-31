@@ -327,6 +327,7 @@ class Distribution(unittest.TestCase):
 
     def run_installer(self, mirror, extra=(), env_override=None, guest_shim=False):
         env = os.environ.copy()
+        env.pop("MASC_HTTP_PORT", None)
         env.update(MASC_RELEASE_BASE_URL=mirror.parent.as_uri(), MASC_WIZARD="0")
         if env_override:
             env.update(env_override)
@@ -354,8 +355,7 @@ class Distribution(unittest.TestCase):
                        if line.startswith('  env '))
         arguments = shlex.split(command)
         self.assertIn('MASC_ASSETS_DIR=' + str(installed.parent / 'assets'), arguments)
-        self.assertEqual(arguments[-5:], ['setup', '--base-path', str(self.root / 'base'),
-                                         '--port', '8935'])
+        self.assertEqual(arguments[-3:], ['setup', '--base-path', str(self.root / 'base')])
         self.assertFalse((self.prefix / bundle.TRANSACTION).exists())
         again = self.run_installer(mirror)
         self.assertEqual(again.returncode, 0, again.stderr)

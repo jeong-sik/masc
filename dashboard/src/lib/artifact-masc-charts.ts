@@ -437,6 +437,17 @@ function fitToWidth(text: string, fontSize: number, room: number): string {
   return `${out}…`
 }
 
+/** The end of the text, as far as it fits into the room. */
+function fitEndToWidth(text: string, fontSize: number, room: number): string {
+  if (estimateTextWidthPx(text, fontSize) <= room) return text
+  let out = ''
+  for (const ch of Array.from(text).reverse()) {
+    if (estimateTextWidthPx(`…${ch}${out}`, fontSize) > room) break
+    out = `${ch}${out}`
+  }
+  return `…${out}`
+}
+
 interface AxisScale {
   readonly min: number
   readonly max: number
@@ -668,19 +679,41 @@ interface PlacedName {
   readonly end: number
 }
 
-/** Whether what is left of a cut name also begins another name of the chart, as `12/…` does for `12/16` and `12/17`. */
-function readsAsAnother({ name, text }: PlacedName, names: readonly string[]): boolean {
-  if (text === name) return false
-  const left = text.slice(0, -'…'.length)
-  return names.some((other) => other !== name && other.startsWith(left))
+/** How a name without room is cut, and whether another name reads the same after that. */
+interface NameCut {
+  readonly fit: (name: string, fontSize: number, room: number) => string
+  readonly alsoFits: (cut: string, other: string) => boolean
+}
+
+/** `12/…` fits both `12/16` and `12/17`. */
+const KEEP_BEGINNING: NameCut = {
+  fit: fitToWidth,
+  alsoFits: (cut, other) => other.startsWith(cut.slice(0, -'…'.length)),
+}
+
+/** `…A` and `…B` for names that differ only at their end. */
+const KEEP_END: NameCut = {
+  fit: fitEndToWidth,
+  alsoFits: (cut, other) => other.endsWith(cut.slice('…'.length)),
 }
 
 /**
  * Which categories get a name in the drawing, how much of it, and where. No name leaves
  * the drawing or touches the next one. When a cut name no longer tells which one it is,
- * fewer stand there with more room each.
+ * fewer stand there with more room each. Where that would leave one name for the whole
+ * chart, the names keep their ends instead.
  */
-function placeCategoryNames({ names, centerOf, step, leastStride, width }: CategoryNames): readonly PlacedName[] {
+function placeCategoryNames(categories: CategoryNames): readonly PlacedName[] {
+  const placed = placeCutNames(categories, KEEP_BEGINNING)
+  if (placed.length > 1) return placed
+  const ends = placeCutNames(categories, KEEP_END)
+  return ends.length > 1 ? ends : placed
+}
+
+function placeCutNames(
+  { names, centerOf, step, leastStride, width }: CategoryNames,
+  cut: NameCut,
+): readonly PlacedName[] {
   for (let stride = Math.max(leastStride, Math.ceil(LEAST_LABEL_PX / step)); ; stride += 1) {
     // One unit stays free between two names.
     const room = step * stride - 1
@@ -688,7 +721,7 @@ function placeCategoryNames({ names, centerOf, step, leastStride, width }: Categ
       names.flatMap((name, index) => {
         if (!showsCategoryLabel(index, names.length, stride)) return []
         const center = centerOf(index)
-        const text = fitToWidth(name, CATEGORY_NAME_SIZE, roomAt(center))
+        const text = cut.fit(name, CATEGORY_NAME_SIZE, roomAt(center))
         const length = estimateTextWidthPx(text, CATEGORY_NAME_SIZE)
         const start = Math.max(0, Math.min(width - length, center - length / 2))
         return [{ name, text, start, end: start + length }]
@@ -701,7 +734,10 @@ function placeCategoryNames({ names, centerOf, step, leastStride, width }: Categ
       : moved
     // Alone, the last name stays whatever is left of it. A stride as long as the row
     // comes to that, so this ends.
-    if (placed.length === 1 || !placed.some((one) => readsAsAnother(one, names))) return placed
+    const unclear = placed.some(
+      ({ name, text }) => text !== name && names.some((other) => other !== name && cut.alsoFits(text, other)),
+    )
+    if (placed.length === 1 || !unclear) return placed
   }
 }
 

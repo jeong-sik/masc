@@ -178,8 +178,10 @@ describe('names under a narrow chart', () => {
           expect(end).toBeLessThanOrEqual(320.1)
           if (i > 0) expect(start).toBeGreaterThanOrEqual(shown[i - 1]!.end)
           if (said === whole || shown.length === 1) return
-          const left = said.replace(/…$/, '')
-          expect(all.filter((other) => other.startsWith(left))).toEqual([whole])
+          const fits = said.startsWith('…')
+            ? (other: string) => other.endsWith(said.slice(1))
+            : (other: string) => other.startsWith(said.slice(0, -1))
+          expect(all.filter(fits)).toEqual([whole])
         })
       }
     }
@@ -196,6 +198,16 @@ describe('names under a narrow chart', () => {
     expect(shown).toHaveLength(4)
     const spaceRightOfTheLastPoint = 24
     expect(shown.at(-1)!.end - shown.at(-1)!.start).toBeGreaterThan(2 * spaceRightOfTheLastPoint)
+  })
+
+  it('keeps the ends of names that begin alike, so that more than one stands there', () => {
+    const shown = names('column', ['A', 'B', 'C'].map((form, i): Row => [`어린이집 원장 선생님 설문 응답 ${form}형`, 3 + i]))
+    expect(shown.map(({ said }) => said.slice(-2))).toEqual(['A형', 'B형', 'C형'])
+  })
+
+  it('keeps the beginnings where they tell the names apart', () => {
+    const shown = names('column', [['서울특별시 어린이집', 3], ['부산광역시 어린이집', 5], ['제주특별자치도 어린이집', 4], ['세종특별자치시 어린이집', 2]])
+    expect(shown.map(({ said }) => said.slice(0, 2))).toEqual(['서울', '부산', '제주', '세종'])
   })
 
   it('draws a chart whose rows all have the same name', () => {

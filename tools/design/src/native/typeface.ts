@@ -14,7 +14,8 @@ import { axesOf, type Font, type FontFile, glyphOf, isFile, openFont } from '../
 import { naming, weightName, WEIGHTS } from './code.ts'
 import { outlined, typesDrawn } from './outline.ts'
 import { type Own, ownFont } from './own-font.ts'
-import { type Field, type Node, nodesOf, type Run, type Screen, turned, type Type, withEach } from './screen.ts'
+import { type Node, nodesOf, type Run, type Screen, turned, type Type, withEach } from './screen.ts'
+import { isWritten } from './seen.ts'
 import { spaceOf } from './spaces.ts'
 
 export interface Typeface {
@@ -134,9 +135,6 @@ function together({ letters = '', ...run }: Run, stack: readonly Stack[]): Run {
   const drawn = new Set([...letters].flatMap(letter => (NO_LETTER.test(letter) ? [] : drawnBy(stack, letter) ?? []))), [first, ...others] = stack.filter(one => drawn.has(one)).map(one => only(run.type, one.name))
   return first ? { ...run, type: first, ...(others.length ? { also: others } : {}) } : run
 }
-
-/** What somebody ticks or drags has a font as well, and shows no letter of it. */
-const isWritten = (node: Node): node is Field => node.is === 'field' && node.kind !== 'check' && node.kind !== 'one of' && node.kind !== 'range'
 
 /** What the files are called that are made of the families that a screen wears. */
 export type Names = (worn: readonly (readonly [family: Family, licence: Buffer])[]) => ReadonlyMap<Family, string>

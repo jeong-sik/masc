@@ -138,8 +138,9 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, sheet, c
       const { now, change } = kept(), side = sideOf(field)
       return element(use('Tick'), [kind === 'one of' && 'round', side !== TICK && `size={${number(side)}}`, accent && giving('tint', ink(accent)), wearsAt(place, calledOf(field, 'tick'), room), ...saying, `isOn={${now}}`, `onChange={${change}}`])
     }
-    // The system puts the words of a field in the middle of its height, and has another height for a line of them.
-    const box: Style = { ...room, ...wornBy(look, ink), ...(at && field.height.is === 'hug' ? { height: at.h } : {}) }
+    // The system puts the words of a field in the middle of its height, and has another height for a line of them. One for many lines has its least height, and grows.
+    const isLine = at !== undefined && kind !== 'long text', { height, least, pad } = field
+    const box: Style = { ...room, ...wornBy(look, ink), ...(isLine && height.is === 'hug' ? { height: at.h } : isLine && height.is === 'fill' ? { minHeight: Math.max(least.height ?? 0, Math.min(at.h, type.lead + pad.top + pad.bottom)) } : {}) }
     if (kind === 'range') {
       miss('a slider', 'React Native has none of its own. Only its place is here.')
       return element(use('View'), [wearsAt(place, called, { ...box, ...padded(field) }), 'role="slider"', ...saying, ...(ends ? [`aria-valuemin={${number(ends[0])}}`, `aria-valuemax={${number(ends[1])}}`] : []), `aria-valuenow={${keeps ?? number(Number(value) || 0)}}`], around([]))

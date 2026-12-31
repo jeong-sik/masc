@@ -4,7 +4,7 @@ import type { Area, LayoutBox, Words as Said } from '../eyes/layout.ts'
 import type { Frame } from '../eyes/look.ts'
 import { few, type Loss, type Outcome } from '../loss.ts'
 import { around, lined, middle, taken, tenth } from './areas.ts'
-import { fieldOf, isField } from './fields.ts'
+import { fieldOf, isField, rowsHigh } from './fields.ts'
 import { columned } from './columns.ts'
 import { lyingAsPicture } from './drawings.ts'
 import { folded } from './fold.ts'
@@ -12,6 +12,7 @@ import { liesIn, packingOf, tracksOf } from './grid.ts'
 import type { PictureAt } from './grounds.ts'
 import { fitOf, lookOf, ringOf, UNSAID_OF_WORDS } from './looks.ts'
 import { aloud, isUnseen, meansOf } from './means.ts'
+import { givingWay } from './rows.ts'
 import { type Along, EMPTY, endOf, FILLS, FILLS_FROM_CONTENT, type Free, HUGS, type Inner, leadOf, NARROWEST, type Node, NOWHERE, type Placed, PLAINLY, type Run, type Screen, type Sides, type Size } from './screen.ts'
 import { acrossOf, alongOf, boundsOf, FLOW, FREE, insetsOf, padOf, type Place, ratioOf, sitsIn, sizeOf, standsIn } from './sizes.ts'
 import { colourOf, edgeWidths, type Miss, px } from './styles.ts'
@@ -185,8 +186,8 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [], uses 
     const { style } = box, direction = style['flex-direction'] ?? 'row', is = direction.startsWith('column') ? 'column' : 'row', across = acrossOf(style['align-items'], 'stretch'), along = alongOf(style['justify-content'])
     const place: Place = is === 'row' ? { among: 'row', x: 'start', y: across } : { among: 'column', x: across, y: 'start' }, things = thingsIn(box), back = direction.endsWith('reverse')
     const [gap, lines] = is === 'row' ? ['column-gap', 'row-gap'] as const : ['row-gap', 'column-gap'] as const, nodes = things.map(thing => thingOf(thing, box, place)), scrolls = scrollsIn(box)
-    const asked = nodes.reduce((sum, { width, apart }) => sum + (width.is === 'fixed' ? width.px : 0) + apart.left + apart.right, px(style[gap]) * (nodes.length - 1)), isTight = is === 'row' && style['flex-wrap'] === undefined && !scrolls && asked > narrowly(inside)
-    const kids = !isTight ? nodes : nodes.map((node, i): Node => { const thing = things[i]!; return node.width.is === 'fixed' && !Array.isArray(thing) && (thing as LayoutBox).style['flex-shrink'] === undefined ? { ...node, width: { ...node.width, gives: true } } : node })
+    const isSoft = (i: number): boolean => { const thing = things[i]!; return !Array.isArray(thing) && (thing as LayoutBox).style['flex-shrink'] === undefined }
+    const kids = is === 'row' && style['flex-wrap'] === undefined && !scrolls ? givingWay(nodes, isSoft, narrowly(inside), px(style[gap])) : nodes
     if (is === 'column' && style['flex-wrap'] !== undefined) missAt(box)('a column that goes on beside itself', 'All of it stands in one column.')
     return { is, gap: px(style[gap]), along: back ? flipped(along) : along, across, ...(style['flex-wrap'] !== undefined && is === 'row' ? { wraps: px(style[lines]) } : {}), scrolls, kids: back ? kids.toReversed() : kids }
   }
@@ -269,7 +270,9 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [], uses 
     if (ring && placed.look.cuts) missAt(box)('a line around it', 'What is outside of it is cut off here, and so is that.')
     // Every toolkit has a slider that is as high as a finger. It takes the room of the one on the page.
     const came = (side: Size, px: number): Size => (inner.is === 'field' && inner.kind === 'range' && side.is === 'hug' ? { is: 'fixed', px } : side)
-    return { ...placed, width: came(placed.width, area.w), height: came(placed.height, area.h), over: ring && !placed.look.cuts ? [...hung.over, ring] : hung.over, under: [...placed.under, ...hung.under], ...inner }
+    // A field for many lines is as high as its rows say, and grows with what somebody writes in it. One that fills a higher row has that height from there.
+    const least = inner.is === 'field' && inner.kind === 'long text' && placed.height.is !== 'fixed' ? { ...placed.least, height: placed.height.is === 'hug' ? area.h : Math.max(placed.least.height ?? 0, tenth(Math.min(area.h, rowsHigh(box)))) } : placed.least
+    return { ...placed, width: came(placed.width, area.w), height: came(placed.height, area.h), least, over: ring && !placed.look.cuts ? [...hung.over, ring] : hung.over, under: [...placed.under, ...hung.under], ...inner }
   }
 
   const [first] = root.kids, body = first && !isWords(first) ? first : root, top = nodeOf(body, FLOW), WHITE: Hex = '#ffffff'

@@ -523,6 +523,9 @@ import design.slowbread.SlowBreadScreen
 SlowBreadScreen()
 ```
 
+입력칸이 있는 시안이면 화면을 여는 Activity의 `onCreate`에서 `enableEdgeToEdge()`를 부르고, `AndroidManifest.xml`의 그 Activity에
+`android:windowSoftInputMode="adjustResize"`를 적습니다. 그래야 자판이 올라와도 적고 있는 칸이 보입니다.
+
 버튼과 링크가 할 일은 `compose/SlowBreadScreen.kt`의 `clickable(role = Role.Button) {}` 안에 적습니다. 부품은 이렇게 놓습니다.
 
 ```kotlin

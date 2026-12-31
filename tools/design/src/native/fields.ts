@@ -1,6 +1,7 @@
 // What people fill in.
 import type { LayoutBox } from '../eyes/layout.ts'
 import type { Field, FieldKind, Placed } from './screen.ts'
+import { padOf } from './sizes.ts'
 import { colourOf, type Miss } from './styles.ts'
 import { typeOf } from './words.ts'
 
@@ -16,6 +17,14 @@ export const sideOf = ({ at }: Pick<Placed, 'at'>): number => (at ? Math.min(at.
 
 /** The colour of a slider in a browser, where its page does not say one. Every toolkit has another. */
 const BLUE = '#0075ff'
+
+/** How many lines a browser keeps free in a field for many, where its page does not say so. */
+const ROWS = 2
+/** How high a field for many lines is before anybody writes in it. A toolkit makes one as high as what stands in it. */
+export function rowsHigh({ attributes, style }: Pick<LayoutBox, 'attributes' | 'style'>): number {
+  const { top, bottom } = padOf(style), asked = Math.floor(numberIn(attributes['rows'], ROWS))
+  return typeOf(style, undefined).lead * (asked > 0 ? asked : ROWS) + top + bottom
+}
 
 export const isField = ({ tag }: Pick<LayoutBox, 'tag'>): boolean => /^(input|select|textarea)$/.test(tag)
 export function fieldOf({ tag, attributes, style }: LayoutBox, miss: Miss): Omit<Field, keyof Placed> {

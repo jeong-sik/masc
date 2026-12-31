@@ -5,7 +5,7 @@ import { call, type Code, fine, naming, number } from '../code.ts'
 import { alongEnd, endOf, pushedBy } from '../ends.ts'
 import { isHeaped, isShared } from '../rows.ts'
 import { BARE, type Component, type Drawing, type Edges, type Field, FILLS, type Free, type Grid, HUGS, isStack, NARROWEST, type Node, nodesIn, NOWHERE, type Screen, type Slot, type Stack, type Use } from '../screen.ts'
-import { isEmpty, isFill, isHighSeen, isPressed, kidsOf } from '../seen.ts'
+import { isEmpty, isFill, isHighSeen, isPressed, isWritten, kidsOf } from '../seen.ts'
 import type { Miss } from '../styles.ts'
 import { dp, type Links, made, quoted, viewFor, worn } from './code.ts'
 import { callOf, type Drawn, tapOf, TOLD } from './component.ts'
@@ -189,24 +189,29 @@ function writing({ names: { ink, face, drawing, picture, tells }, wide: frame, c
   /** Which of its sides nobody sees the end of, so that it does not matter how long they are. */
   const unseenIn = (node: Node, place: Place): readonly string[] => [...(isLoose(node, place) ? ['wide = false'] : []), ...(isFill(node.height) && !isHighSeen(node) ? ['high = false'] : [])]
   /** How large something is, how it looks, and what it is for. */
-  const wearsOf = (node: Node, place: Place): Links => {
+  const wearsOf = (node: Node, place: Place): { readonly room: Links; readonly shown: Links; readonly said: Links } => {
     const { look, over: above, mark } = node, isTapped = isPressed(node), isCovered = above.length > 0 || kidsOf(node).some(({ apart }) => Object.values(apart).some(n => n < 0))
     // A picture stays inside its own box by itself.
-    const shown = (node.is === 'picture' || node.is === 'drawing') && !look.corners.some(Boolean) ? { ...look, cuts: false } : look
-    return [
-      ...sizesOf(node, place), ...(tells && mark !== undefined ? [`.${call('tells', [toldAt(mark), ...unseenIn(node, place)])}`] : []), ...linksOf(shown, areaOf(node), { ink, picture }, { taps: isTapped, covered: isCovered }, missAt(node)),
-      ...(isTapped ? [node.means.does === undefined ? '.clickable(role = Role.Button) {}' : `.clickable(role = Role.Button, onClick = ${tapOf(node.means.does)})`] : []), ...saidBy(node), ...(isStack(node) && node.scrolls ? ['.horizontalScroll(rememberScrollState())'] : []),
-    ]
+    const seen = (node.is === 'picture' || node.is === 'drawing') && !look.corners.some(Boolean) ? { ...look, cuts: false } : look
+    return {
+      room: [...sizesOf(node, place), ...(tells && mark !== undefined ? [`.${call('tells', [toldAt(mark), ...unseenIn(node, place)])}`] : [])],
+      shown: linksOf(seen, areaOf(node), { ink, picture }, { taps: isTapped, covered: isCovered }, missAt(node)),
+      said: [...(isTapped ? [node.means.does === undefined ? '.clickable(role = Role.Button) {}' : `.clickable(role = Role.Button, onClick = ${tapOf(node.means.does)})`] : []), ...saidBy(node), ...(isStack(node) && node.scrolls ? ['.horizontalScroll(rememberScrollState())'] : [])],
+    }
   }
   /** Something with all that it wears. */
   function dressed(node: Exclude<Node, Slot>, place: Place): Draw {
-    const { look, over: above, under: below, pad, height, width } = node, own = wearsOf(node, place)
+    const { look, over: above, under: below, pad, height, width } = node, { room, shown, said } = wearsOf(node, place), own = [...room, ...shown, ...said]
     // Something with nothing in it is as large as what it keeps free, unless it has a size.
     const inside = isEmpty(node) && height.is === 'fixed' && width.is !== 'hug' ? [] : paddingOf(pad)
-    if (!above.length && !below.length) { const plain = drawOf(node); return (links, on) => plain([...links, ...own, ...inside], on) }
+    if (!above.length && !below.length) {
+      // What is around what somebody writes is of the field, which takes a finger there as well.
+      const [draw, wears] = isWritten(node) ? [field(node, [...shown, ...inside]), [...room, ...said]] : [drawOf(node), [...own, ...inside]]
+      return (links, on) => draw([...links, ...wears], on)
+    }
     // What stands on it, or behind what it holds, changes nothing of how large it is.
     const bare = { ...node, look: BARE, over: [], under: [], means: {}, apart: NOWHERE, pushes: {} } as Exclude<Node, Slot>, free = (all: readonly Free[]) => all.flatMap(one => freeOf(one, look.edges))
-    const inner = isEmpty(node) ? [] : drawOf(bare)(inside, 'Modifier'), held = [...free(below), ...inner, ...free(above)]
+    const inner = isEmpty(node) ? [] : isWritten(bare) ? field(bare, inside)([], 'Modifier') : drawOf(bare)(inside, 'Modifier'), held = [...free(below), ...inner, ...free(above)]
     return (links, on) => made('Box', [worn([...links, ...own, ...(inner.length ? [] : inside)], on, ''), inner.length > 0 && 'propagateMinConstraints = true'], held)
   }
   /** What a box holds that neither says nor shows anything, and holds that alone. */
@@ -234,7 +239,7 @@ function writing({ names: { ink, face, drawing, picture, tells }, wide: frame, c
     // What it is given has a room of its own at each of its places.
     if (whole.is === 'slot') { const { room, ...its } = place; slots.set(whole.takes, its) }
     const isUse = whole.use?.is !== undefined, node = whole.is === 'grid' && !isUse ? plainly(whole, missAt) : whole, outer = [...outside, ...placedBy(node, place, isSoft), ...paddingOf(node.apart)]
-    const alone = isUse || outer.length || node.over.length || node.under.length || wearsOf(node, place).length || paddingOf(node.pad).length ? undefined : aloneIn(node, place)
+    const alone = isUse || outer.length || node.over.length || node.under.length || Object.values(wearsOf(node, place)).some(all => all.length) || paddingOf(node.pad).length ? undefined : aloneIn(node, place)
     if (alone) return viewOf(alone, place)
     const draw = rootOf(node, place), code = draw(outer, 'Modifier')
     if (own || code.length <= LONG) return code

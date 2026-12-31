@@ -1,11 +1,15 @@
 // What anybody sees of the room that something takes. The code for a toolkit
 // says no more of that room than this.
-import { type Across, isBare, type Node, type Size } from './screen.ts'
+import { type Across, type Field, isBare, type Node, nodesIn, type Screen, type Size } from './screen.ts'
 
 export const isFill = (size: Size): size is Extract<Size, { is: 'fill' }> => size.is === 'fill'
 export const kidsOf = (node: Node): readonly Node[] => (node.is === 'row' || node.is === 'column' ? node.kids : node.is === 'grid' ? node.cells.map(cell => cell.node) : [])
 export const isEmpty = (node: Node): boolean => (node.is === 'row' || node.is === 'column' || node.is === 'grid') && !kidsOf(node).length
 export const isPressed = ({ means }: Node): boolean => means.button === true || means.link !== undefined
+/** What somebody writes in. One that is ticked or dragged has a font as well, and shows no letter of it. */
+export const isWritten = (node: Node): node is Field => node.is === 'field' && node.kind !== 'check' && node.kind !== 'one of' && node.kind !== 'range'
+/** Whether somebody writes in what stays on the screen while the page moves, so that it has to keep off the keyboard as well. */
+export const isHeldWritten = ({ under, over }: Screen): boolean => [...under, ...over].some(({ held, node }) => held && nodesIn(node).some(isWritten))
 /** Where something stands at the beginning of what holds it. */
 export const begins = (at: Across): boolean => at === 'start' || at === 'stretch'
 

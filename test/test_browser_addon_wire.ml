@@ -26,7 +26,7 @@ let roundtrips () =
     Page_act (B.Action.Control (B.Action.Finish_space (B.Action.Keep_labels ["p2"])));
     Page_act (B.Action.Control (B.Action.Finish_space B.Action.Keep_all));
     Page_act (B.Action.Control (B.Action.Wait_for_control {interval_ms=Some 0.5;timeout_ms=Some 100000.}));
-    Page_act (B.Action.Control (B.Action.Adopt_tab {tab_id=7;label=Some "login"}));
+    Page_act (B.Action.Control (B.Action.Adopt_tab {tab_id=7;expected_url="https://example.org/login"}));
     Page_act (B.Action.Control (B.Action.Release_tab 7))] in
   let hooks = ok (Masc.Lane_addon_tool_hooks.prepare
     ~hooks:[Validate_input] Masc.Browser_addon_tool.definition) in

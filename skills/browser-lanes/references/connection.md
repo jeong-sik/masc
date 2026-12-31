@@ -40,7 +40,8 @@ sandbox를 보여 준다.
   - `drag_to`는 셀렉터 하나를 다른 셀렉터 위로 SDK의 `dragAndDrop`으로 끈다. 영수증에 `dialog`가
     없으면 입력이 풀린 것으로 본다.
   - 이동·닫기·입력은 그 공간에서 에이전트가 연 페이지에 한다(첫 페이지 `p1` 포함). 라벨이 없는 탭은
-    그대로는 거절되고, `adopt_tab`으로 맡으면 읽고 조작할 수 있다. 도구는 어느 Keeper가 연 탭인지
+    그대로는 거절되고, 관측한 주소를 `expectedUrl`로 넣어 `adopt_tab`으로 맡으면 읽고 조작할 수 있다. 맡으면
+    `tabId`가 바뀌니 영수증의 것을 쓴다. 도구는 어느 Keeper가 연 탭인지
     가리지 않으므로, 같이 쓰는 Space에서는 내가 연 탭에서 이동·입력·닫기를 한다.
   - 로그인이 필요한 사이트는 `open_tab`으로 그 주소를 열고 읽는다. 로그인 화면이나 캡차처럼
     사람이 해야 하는 단계가 나오면 아래 로그인 인계를 따른다.
@@ -76,7 +77,8 @@ Ego Space는 같은 브라우저 안의 작업 공간이다. 작업할 때마다
    같은 clientId로 `take_over`를 호출한다. 중단 답변이면 Space는 운영자에게 둔다.
    `take_over`는 같은 Space와 native 사용자 인계 경계의 Page를
    `activeTabId`/`egoPage`로 돌려준다. 현재 활성 탭이나 로그인 성공 증거가 아니다.
-   `egoPage.label=null`이면 해당 탭을 명시적으로 `adopt_tab`한 뒤 읽는다.
+   `egoPage.label=null`이면 탭 목록에서 그 탭의 주소를 보고, 그 주소를 `expectedUrl`로 넣어 명시적으로
+   `adopt_tab`한 뒤 영수증의 새 `tabId`로 읽는다.
    되찾기 자체는 adopt·문서 읽기·입력 불확실성 초기화를 하지 않는다.
    명시적으로 adopt한 뒤에는 원래 출처를 보존한 채 입력·이동·활성화를
    해당 native Page에 요청할 수 있다. 출처가 unknown인 탭은
@@ -133,9 +135,10 @@ lane·clientId·tabId 없이 부르고, 응답의 `clientId`로 이어서 작업
 - ego lite의 Space 하나에 열 수 있는 페이지 수는 정해져 있다. 다 본 탭은 그때그때 `close_tab`으로 닫는다.
   `open_tab`이 `Page budget reached`로 거절되면 그 답에 한도가 적혀 있다. 열린 페이지 목록은
   중간에 잘릴 수 있고 `tabId`가 없으니, 닫을 탭의 `tabId`는 `BrowserTabs`로 확인한다.
-  내가 연 탭은 **같은 `clientId`에서** `open_tab`의 답으로 받은 `tabId`와 맞는 탭이다. 다시 연결되면
-  `clientId`가 바뀌고 탭 번호도 1부터 다시 매겨지므로, 예전 `tabId`로 고르면 남의 탭을 닫을 수 있다.
-  `tabId`를 잃었으면 내 이름의 Space에서, 주소와 제목이 내가 연 페이지와 맞는 탭만 내 탭으로 본다.
+  내가 연 탭은 **같은 `clientId`에서** `open_tab`의 답으로 받은 `tabId`와 맞는 탭이다. MASC가 다시 켜져도 둘 다
+  그대로다. 브라우저가 다시 켜졌거나 Space를 새로 만들면 `clientId`가 바뀌고 탭 번호도 처음부터 다시 매겨진다.
+  그때 예전 `tabId`로 고르면 남의 탭을 닫을 수 있다. 그럴 때와 `tabId`를 잃었을 때는 내 이름의 Space에서, 주소와
+  제목이 내가 연 페이지와 맞는 탭만 내 탭으로 본다. 맞는 탭이 둘 이상이면 닫지 않는다.
   다른 Keeper가 연 탭도 `BrowserTabs`에 `egoPage.openedBy: agent`로 나오고 `close_tab`으로 닫힌다. 누가 열었는지 모르는 탭은 닫지 않는다.
   다 쓴 내 탭을 닫은 뒤 다시 연다. 닫지 않고 다시 부르면 또 거절된다.
   다른 Space에서 일하다 닫을 수 있는 내 탭이 없으면 `clientId` 없이 `open_tab`을 불러 내 이름의 Space에서 이어 간다.
@@ -149,7 +152,8 @@ lane·clientId·tabId 없이 부르고, 응답의 `clientId`로 이어서 작업
 - 응답은 `take_over`와 같은 시한(60초) 안에 온다. 그 안에 열리지 못하면 실패로 답하고,
   이 호출이 붙인 것은 남지 않는다. 같은 이름으로 다시 부르면 된다.
 - 서버를 다시 시작하거나 그 Space의 worker가 끝나면 연결이 사라진다. 같은 이름으로 다시 열면
-  그 Space로 이어진다. `clientId`는 바뀔 수 있으니 응답의 것을 쓴다.
+  그 Space로 이어지고 `clientId`와 관리되는 탭의 `tabId`도 그대로다. 브라우저가 다시 켜졌거나 Space를 새로
+  만들었으면 둘 다 바뀌니 응답의 것을 쓴다. 라벨이 없는 탭의 번호는 연결마다 새로 매긴다.
 - `finish_space`의 답이 오면 그 연결은 끝난다. 끝났는지 확인하지 못했다는 답이어도 같다.
   그 이름으로 `open_space`를 부르면 다시 열린다. 새 연결의 `clientId`로 이어 간다.
 - Page를 남기고(`keep`) 끝냈거나 내가 열지 않은 탭이 남아 있으면 Space가 닫히지 않는다.

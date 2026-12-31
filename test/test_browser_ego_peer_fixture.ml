@@ -39,7 +39,7 @@ let sent_of ~window_s script =
   let space,profile = match step with
     | "space.status" | "space.profile" | "space.claim" -> Yojson.Safe.Util.member "spaceId" args, None
     | "space.named" -> Yojson.Safe.Util.member "name" args, None
-    | "space.inspect" | "space.list" -> `Null, None
+    | "space.inspect" | "space.numbering" | "space.list" -> `Null, None
     | _ -> split_profile (trailing (find "task = await taskSpace(") ");") in
   { step;args;space;profile;window_s }
 
@@ -113,6 +113,14 @@ let before_effect name = function
   | Error (Live.Before_effect detail | Live.Observed_failure {disposition=Live.Not_started;message=detail;_}) -> detail
   | Ok _ -> failf "%s was served" name
   | Error (Live.Partial_failure _ | Live.Outcome_unknown _ | Live.Observed_failure {disposition=Live.Uncertain;_}) -> failf "%s failed after an effect" name
+
+(* The number this connection gives the tab of a target, read by listing. *)
+let tab_number peer target = match dispatch peer Live.Tabs_list (obj []) with
+  | Error _ -> fail "the tabs were not listed"
+  | Ok rows ->
+    match List.find_opt (fun row -> field "targetId" (field "egoPage" row) = str target) (Yojson.Safe.Util.to_list rows) with
+    | Some row -> Yojson.Safe.Util.to_int (field "id" row)
+    | None -> failf "target %s is not listed" target
 
 let act_args action = Yojson.Safe.Util.member "args" (Lane.verb_json (Lane.Page_act action))
 

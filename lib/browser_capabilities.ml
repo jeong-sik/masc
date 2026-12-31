@@ -43,7 +43,7 @@ let snapshot_target ~action = conditional ~action Interact
    "The receipt lists the pages the action opened as popups (tabIds) and a JavaScript dialog it raised; the dialog stays open.";ego_pages]
 let manage_page ~action = conditional ~action Act
   [observed;
-   "Requires exact clientId and tabId in an agent-controlled Space. Adoption explicitly manages an observed unmanaged tab; optional pageLabel is the native SDK as option. Release unmanages an unknown-origin Page without closing it; agent-created Pages must be closed.";
+   "Requires exact clientId and tabId in an agent-controlled Space. Adoption explicitly manages an observed unmanaged tab while it is at expectedUrl. Both answer the tab's new tabId. Release unmanages an unknown-origin Page without closing it; agent-created Pages must be closed.";
    "Origin is preserved. Adopted Pages support reads, input, navigation and activation; closing still requires an agent-created Page. Neither action resolves uncertain input release; after a lost receipt list the same Space's tabs, never replay."]
 let support transport operation = match transport with
   | Browser_lane.Ego_task_space ->

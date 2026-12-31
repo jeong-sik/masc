@@ -434,11 +434,13 @@ let run ?(on_lane_ended=fun () -> ()) ~backend ~env ~owner ~downloads (served : 
     | Owner_not_known detail ->
       Error (Printf.sprintf "ego task space %s was not opened: ego's task space listing could not be read (%s), and opening a Space the operator owns by its number ends the ego process" label detail)
     | Go_on ->
-    let* peer = Peer.open_space ~admission ~browser:(B.browser_of_backend backend) ~version ~capture_directory:directory ~downloads
+    let browser = B.browser_of_backend backend in
+    let* numbering = Peer.numbering ~run:(runner session) ~browser in
+    let* peer = Peer.open_space ~admission ~browser ~version ~capture_directory:directory ~downloads
         ~now:(fun () -> Eio.Time.now (Eio.Stdenv.clock env))
         ~run:(runner session) ~run_native:(native_runner session) in
-    let client_id = Uuidm.v4_gen (Random.State.make_self_init ()) () in
-    let client = {B.client_id; browser = B.browser_of_backend backend; version; engine_version; transport = B.Ego_task_space;
+    let client_id = Peer.connection_id ~browser ~numbering (Peer.space peer) in
+    let client = {B.client_id; browser; version; engine_version; transport = B.Ego_task_space;
       space=Some (Peer.space peer)} in
     (* One connection cycle owns its own stop pair: this cycle's cleanup
        waits for this cycle's own end, never for an earlier refusal's, and
@@ -446,12 +448,9 @@ let run ?(on_lane_ended=fun () -> ()) ~backend ~env ~owner ~downloads (served : 
     let cycle_stopping, stop_cycle = Eio.Promise.create ()
     and cycle_stopped, settle_cycle = Eio.Promise.create () in
     let poll window_sec = Browser_addon_owner.poll_live owner ~client ~window_sec in
-    let attached =
-      let* first = poll 0. in
-      let* () = if Option.is_none first then Ok () else Error "the ego connection received input before attachment" in
-      Browser_addon_owner.attach_live ~ego_space:{Browser_addon_owner.space_observation=(fun () -> Peer.space_observation peer);
+    let attached = Browser_addon_owner.attach_live ~ego_space:{Browser_addon_owner.space_observation=(fun () -> Peer.space_observation peer);
         space_presence=(fun () -> Peer.space_presence peer)}
-        owner ~client_id ~cleanup:(fun () ->
+        owner ~client ~cleanup:(fun () ->
         ignore (Eio.Promise.try_resolve stop_cycle ());
         let* () = Eio.Promise.await cycle_stopped in
         Peer.retirement_settlement peer) in

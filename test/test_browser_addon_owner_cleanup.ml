@@ -35,14 +35,9 @@ let scenario () =
       ignore (Eio.Promise.try_resolve settle_live ())) (fun () ->
     let ego_calls=ref 0 and live_calls=ref 0 in
     let client_id=ok (B.client_id_of_string "0b000000-0000-4000-8000-000000000004") in
-    check bool "unregistered clients grant no owned cleanup" true
-      (Result.is_error (Owner.attach_live owner ~client_id ~cleanup:(fun () -> fail "foreign cleanup")));
     let client:B.client_info={client_id;browser=B.Ego_lite;version="fixture";
       engine_version="fixture";transport=B.Ego_task_space;space=Some {Browser_lane.id=61;name="fixture Space"}} in
-    (match Owner.dispatch owner {W.incarnation;command=W.Poll {client;window_sec=0.001}} with
-     | W.Poll_result _ -> ()
-     | Service_refusal _|Snapshot_result _|Download_reply _|Receipt|Issue_result _ -> fail "live registration refused");
-    ok (Owner.attach_live owner ~client_id ~cleanup:(fun () ->
+    ok (Owner.attach_live owner ~client ~cleanup:(fun () ->
       incr live_calls;Eio.Promise.resolve start_live ();Eio.Promise.await live_settled;Error "live settlement unconfirmed"));
     (* The owner ends its own connection, so the lane does not time it. *)
     check bool "the owner holds the live connection it attached" true
@@ -56,10 +51,7 @@ let scenario () =
     let ego_id=ok (B.client_id_of_string "0b000000-0000-4000-8000-000000000008") in
     let ego:B.client_info={client_id=ego_id;browser=B.Ego_lite;version="fixture";
       engine_version="fixture";transport=B.Ego_task_space;space=Some {B.id=51;name="cleanup Space"}} in
-    (match Owner.dispatch owner {W.incarnation;command=W.Poll {client=ego;window_sec=0.001}} with
-     | W.Poll_result _ -> ()
-     | Service_refusal _|Snapshot_result _|Download_reply _|Receipt|Issue_result _ -> fail "ego registration refused");
-    ok (Owner.attach_live owner ~client_id:ego_id
+    ok (Owner.attach_live owner ~client:ego
       ~cleanup:(fun () -> incr ego_calls;Eio.Promise.resolve start_ego ();
         Eio.Promise.await ego_settled;raise (Failure "private backend diagnostic")));
     let cancelling,cancel=Eio.Promise.create () in
@@ -106,23 +98,18 @@ let an_ended_live_connection_yields_its_transport () =
     let incarnation="0b000000-0000-4000-8000-000000000005" in
     let owner=ok (Owner.create ~incarnation) in
     Eio.Switch.on_release sw (fun () -> Owner.revoke owner);
-    let register id =
-      let client_id=ok (B.client_id_of_string id) in
-      let client:B.client_info={client_id;browser=B.Ego_lite;version="fixture";
+    let client id : B.client_info =
+      {client_id=ok (B.client_id_of_string id);browser=B.Ego_lite;version="fixture";
         engine_version="fixture";transport=B.Ego_task_space;space=Some {Browser_lane.id=61;name="fixture Space"}} in
-      (match Owner.dispatch owner {W.incarnation;command=W.Poll {client;window_sec=0.001}} with
-       | W.Poll_result _ -> ()
-       | Service_refusal _|Snapshot_result _|Download_reply _|Receipt|Issue_result _ ->
-         fail "live registration refused");
-      client_id in
     let settled=ref 0 in
-    let attach client_id result=Owner.attach_live owner ~client_id ~cleanup:(fun () -> incr settled;result) in
-    let first=register "0b000000-0000-4000-8000-000000000006" in
+    let attach client result=Owner.attach_live owner ~client ~cleanup:(fun () -> incr settled;result) in
+    let first=client "0b000000-0000-4000-8000-000000000006" in
     ok (attach first (Error "the first connection's Space was gone"));
-    let second=register "0b000000-0000-4000-8000-000000000007" in
+    let second=client "0b000000-0000-4000-8000-000000000007" in
     check bool "a second connection of the transport is refused while the first serves" true
       (Result.is_error (attach second (Ok ())));
-    Owner.disconnect_live owner first;
+    check bool "and is not listed" true (B.connected_clients ()=[first]);
+    Owner.disconnect_live owner first.client_id;
     ok (attach second (Ok ()));
     check bool "retirement settles the ended connection too" true
       (match Owner.dispatch owner {W.incarnation;command=W.Retire} with

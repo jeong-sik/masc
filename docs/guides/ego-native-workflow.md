@@ -388,8 +388,8 @@ Space/target/label/origin must still match that Space's native inventory; a
 missing or changed target is uncertain, never replaced by the current active
 tab. An absent native boundary Page returns no active ID.
 
-For an unmanaged boundary Page, explicitly `adopt_tab` that observed ID before
-reading it; takeover itself neither adopts nor reads a document. Explicit
+For an unmanaged boundary Page, list the tabs for its URL and explicitly
+`adopt_tab` that observed ID at that URL before reading it; takeover itself neither adopts nor reads a document. Explicit
 effects then use the adopted native Page with its original origin. List tabs
 and observe the
 intended managed Page to verify login. SDK takeover runs without a host reply
@@ -426,8 +426,12 @@ unverified; a successful source fixture is below visible login handoff proof.
 
 For an observed unmanaged tab in an **agent-controlled** Space, explicit
 `BrowserAct action=adopt_tab` takes that tab's `tabId` and exact `clientId`.
-Optional `pageLabel` is forwarded as the SDK's `as` option; omission lets Ego
-assign the label. The receipt retains the tab number, target and unknown origin.
+It also takes the URL the tab was observed at as `expectedUrl`, and a tab that is
+elsewhere is not adopted: the number of an unmanaged tab holds for one connection
+only, so after a reconnection it can be another tab's. Ego assigns the label. A
+managed Page has the number of its label (`p3` is `tabId` 3), so adoption and
+release both change the number, and the receipt has the new one with the
+unchanged target and unknown origin.
 Reads and explicit Page effects can then use that native Page, including
 input, navigation and activation. Adoption preserves its origin;
 unmanaged tabs remain unavailable to those operations. Unknown-origin Pages

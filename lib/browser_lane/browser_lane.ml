@@ -594,11 +594,6 @@ let settle_activity client id outcome = match Hashtbl.find_opt client.interactio
 type target = Live_client of client
 let clients : (string, client) Hashtbl.t = Hashtbl.create 4
 let clients_mutex = Eio.Mutex.create ()
-(* Retain only IDs after disconnect, bounded FIFO so long-lived servers do not
-   leak retired client keys forever. *)
-let max_retired_clients = 4096
-let retired_clients : (string, unit) Hashtbl.t = Hashtbl.create 4
-let retired_client_order : string Queue.t = Queue.create ()
 let lane_connected_window_sec = 120.
 (* A delivered executor-owned request is still using this connection while its
    SDK owns the wait. Queued requests do not prove a client is executing them;
@@ -631,14 +626,6 @@ let disconnected_unlocked client id =
   `Assoc (["ok", `Bool false; "error", `String "client_disconnected"] @ phase)
 let retire_unlocked key client =
   Hashtbl.remove clients key;
-  if not (Hashtbl.mem retired_clients key) then (
-    while Hashtbl.length retired_clients >= max_retired_clients do
-      match Queue.take_opt retired_client_order with
-      | Some oldest -> Hashtbl.remove retired_clients oldest
-      | None -> Hashtbl.clear retired_clients
-    done;
-    Hashtbl.replace retired_clients key ();
-    Queue.add key retired_client_order);
   Eio.Mutex.use_rw ~protect:true client.mutex (fun () ->
     client.closed <- true;
     Hashtbl.iter (fun id waiter ->
@@ -820,24 +807,20 @@ let resolve_target ~verb route =
             (List.map (fun client -> client.info.client_id) several
              |> List.sort (fun left right ->
                   String.compare (client_id_to_string left) (client_id_to_string right)))))
-(* Why the lane turns a poll's client away. [Client_retired]: the lane ended
-   this connection, after [lane_connected_window_sec] without a poll or running
-   executor-owned work for a polled client, or on the
-   client's own disconnect, and its ID is never served again; a client that
-   is still there registers under a new one. [Client_identity_changed]: the
+(* Why the lane turns a poll's client away. [Client_identity_changed]: the
    ID is connected as another browser or transport, and asking again gets
-   the same answer. *)
-type registration_refusal = Client_retired | Client_identity_changed
+   the same answer. An ID whose connection ended is served again: it names a
+   Space, and a Space is connected to again after a restart. What the ended
+   connection still had to answer was settled as it ended, and an answer that
+   comes late is told apart by its request's own ID. *)
+type registration_refusal = Client_identity_changed
 let registration_refusal_to_wire = function
-  | Client_retired -> "client_disconnected"
   | Client_identity_changed -> "client_identity_changed"
 let register info =
   Eio.Mutex.use_rw ~protect:true clients_mutex (fun () ->
     prune_unlocked ();
     let key = client_id_to_string info.client_id in
-    if Hashtbl.mem retired_clients key then Error Client_retired
-    else match Hashtbl.find_opt clients key with
-    | Some client when client.closed -> Error Client_retired
+    match Hashtbl.find_opt clients key with
     | Some client when not (same_info client.info info) -> Error Client_identity_changed
     | Some client ->
       Eio.Mutex.use_rw ~protect:true client.mutex (fun () -> refresh_unlocked client);
@@ -907,10 +890,8 @@ let deliver_result ~client_id ~id ~payload =
 let disconnect_client ~client_id =
   Eio.Mutex.use_rw ~protect:true clients_mutex (fun () ->
     let key = client_id_to_string client_id in
-    match Hashtbl.find_opt clients key with
-    | None when Hashtbl.mem retired_clients key -> Ok ()
-    | None -> Error "unknown_client"
-    | Some client -> retire_unlocked key client; Ok ())
+    (* One that has ended already is as asked. *)
+    Option.iter (retire_unlocked key) (Hashtbl.find_opt clients key))
 (* The worker that runs this connection disconnects it itself when it ends,
    so the lane stops timing it. Only a client still inside its window is
    held: one retired, unknown or past its window is not brought back, even

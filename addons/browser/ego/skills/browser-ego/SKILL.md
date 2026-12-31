@@ -111,8 +111,9 @@ steps run with the prompt still open.
 
 After the operator explicitly completes a handed-off step, `take_over` on the
 same client returns the native user-boundary Page as `activeTabId`/`egoPage`.
-It can be unmanaged (`label:null`); explicitly `adopt_tab` the observed ID
-before reading it. Takeover does not adopt, read a document, clear uncertain
+It can be unmanaged (`label:null`); list the tabs for its URL, and explicitly
+`adopt_tab` the observed ID with that URL as `expectedUrl` before reading it. Go
+on with the `tabId` that this returns. Takeover does not adopt, read a document, clear uncertain
 input or prove login/current focus. An absent boundary Page stays absent.
 A changed or lost boundary result does not authorize another active tab,
 another Space or automatic takeover replay. Confirm login with a fresh read

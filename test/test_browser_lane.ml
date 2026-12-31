@@ -75,12 +75,18 @@ let test_single_and_stale_selection () = with_clients (fun _ connect ->
   check bool "captured target also stays disconnected" true
     (Lane.issue_for_actor ~actor:None ~target:pinned ~verb:Lane.Tabs_list ~timeout_sec:0.1
      = Error (Lane.Selected_client_disconnected old.client_id));
-  check bool "retired native identity cannot re-register" true
-    (Lane.take_command ~client_info:old ~window_sec:0.001 = Error Lane.Client_retired))
+  check bool "the same Space connects again under its number" true
+    (Lane.take_command ~client_info:old ~window_sec:0.001 = Ok None);
+  check bool "which can be selected again" true
+    (Result.is_ok (Lane.resolve_target ~verb:Lane.Tabs_list (Lane.Live_route (Some old.client_id))));
+  check bool "but a target captured on the ended connection is not the new one" true
+    (Lane.issue_for_actor ~actor:None ~target:pinned ~verb:Lane.Tabs_list ~timeout_sec:0.1
+     = Error (Lane.Selected_client_disconnected old.client_id)))
 (* A connection the worker runs itself is ended by that worker, not by the
    no-poll window, which counts system sleep on macOS. The worker holds its
-   client while it is connected; after the window passes the next poll
-   retires a polled client and still serves the held one, and neither a poll
+   client while it is connected; after the window passes the next poll ends
+   a polled client's connection, starting another, and still serves the held
+   one, and neither a poll
    nor a delivered result turns the held client back into a timed one. *)
 let test_worker_held_client_outlives_the_poll_window () = with_clients (fun sw connect ->
   let polled = connect Lane.Ego_lite
@@ -95,8 +101,10 @@ let test_worker_held_client_outlives_the_poll_window () = with_clients (fun sw c
   check bool "a client past its window is not held, even while its request runs" true
     (Result.is_error (Lane.hold_client ~client_id:polled.client_id));
   Hashtbl.remove polled_client.executor_work "running";
-  check bool "a polled client whose window passed is retired on its next poll" true
-    (Lane.take_command ~client_info:polled ~window_sec:0.001 = Error Lane.Client_retired);
+  check bool "a poll after its window is a new connection's" true
+    (Lane.take_command ~client_info:polled ~window_sec:0.001 = Ok None && not (live polled == polled_client));
+  check bool "and ended the one whose window passed" true polled_client.closed;
+  Lane.disconnect_client ~client_id:polled.client_id;
   check bool "the held client's next poll still serves it" true
     (Lane.take_command ~client_info:held ~window_sec:0.001 = Ok None);
   check bool "and leaves it held" true (is_held ());
@@ -183,9 +191,7 @@ let test_waiter_interruption_is_not_reply_timeout ?(held=false) () = with_client
   ignore (Lane.disconnect_client ~client_id:client.client_id);
   check bool "disconnect signals interruption" true (Eio.Promise.is_resolved disconnected_signal);
   if held then (
-    check bool "disconnect removes the held client" false (connected ());
-    check bool "the retired held identity cannot re-register" true
-      (Lane.take_command ~client_info:client ~window_sec:0.001 = Error Lane.Client_retired));
+    check bool "disconnect removes the held client" false (connected ()));
   ignore (Eio.Promise.await disconnected))
 let test_disconnect_releases_waiter () = with_clients (fun sw connect ->
   let client = connect Lane.Ego_lite in
@@ -253,7 +259,7 @@ let live_verbs : Lane.verb list = Lane.[
   Page_context {tab_id=2};
   Page_act (Action.On_tab {tab_id=2;interaction=Action.Dismiss_dialog});
   Page_act (Action.Control Action.Hand_off);
-  Page_act (Action.Control (Action.Adopt_tab {tab_id=2;label=None}));
+  Page_act (Action.Control (Action.Adopt_tab {tab_id=2;expected_url="https://example.test/"}));
   Page_downloads {tab_id=2};
   Page_act (Action.On_tab {tab_id=2;interaction=Action.Upload {target=Action.File_input "#file";paths=["/tmp/note.txt"]}});
   Page_act (Action.On_tab {tab_id=2;interaction=Action.Set_emulation {geolocation=None;locale=Some "fr-FR";timezone=None}});
@@ -405,7 +411,7 @@ let test_agent_activity () = Browser_lane.install_activity_observer (Some (fun _
  let active=Eio.Fiber.fork_promise ~sw (fun () -> Browser_lane.issue_for_actor ~actor:(Some "fixture-keeper") ~target:(Live_client client) ~verb ~timeout_sec:20.) in
  let rec admitted () = match Browser_lane.client_interactions client with [] -> Eio.Fiber.yield ();admitted () | _::_ -> () in admitted ();
  assert(List.length (Browser_lane.client_interactions client)=1);
- ignore(activity_ok (Browser_lane.disconnect_client ~client_id:info.client_id));
+ Browser_lane.disconnect_client ~client_id:info.client_id;
  ignore(Eio.Promise.await_exn active);
  assert(Browser_lane.client_interactions client=[]);
  ()
@@ -452,7 +458,7 @@ let test_read_activity () =
        `Assoc (("requestId",`String "")::List.remove_assoc "requestId" fields);
        `Assoc (("tabId",`Int (-1))::List.remove_assoc "tabId" fields)]
   | `Null|`Bool _|`Int _|`Intlit _|`Float _|`String _|`List _ -> fail "activity is not an object");
- ignore (activity_ok (Lane.disconnect_client ~client_id:info.client_id))
+ Lane.disconnect_client ~client_id:info.client_id
 
 let test_space_identity_cannot_take_queued_work () = with_clients (fun sw _ ->
   let space : Lane.ego_space = {id=51;name="SDK Space"} in
@@ -465,7 +471,7 @@ let test_space_identity_cannot_take_queued_work () = with_clients (fun sw _ ->
     ~target:(target original.client_id) ~verb:(Lane.Page_read {tab_id=Some 1;max_chars=None}) ~timeout_sec:1.) in
   Eio.Fiber.yield ();
   check bool "another Space cannot register under an existing client UUID" true
-    (match Lane.register changed with Error Lane.Client_identity_changed -> true | Ok _|Error _ -> false);
+    (match Lane.register changed with Error Lane.Client_identity_changed -> true | Ok _ -> false);
   check bool "another Space cannot consume the original queued read" true
     (Lane.take_command ~client_info:changed ~window_sec:0. = Error Lane.Client_identity_changed);
   let command=take renamed in
@@ -553,18 +559,20 @@ let test_native_page_management_contract () =
   let parse action fields=Lane.Action.parse (`Assoc (("action",`String action)::fields)) in
   List.iter (fun action ->
     let encoded=Lane.Action.to_json action in
-    check bool "Page management retains its exact tab and label" true (Lane.Action.parse encoded=Ok action);
+    check bool "Page management retains its exact tab and URL" true (Lane.Action.parse encoded=Ok action);
     let verb=Lane.Page_act action in
     check (option int) "activity belongs to the observed tab" (Some 2) (Lane.activity_scope verb);
     check bool "native SDK owns management execution" true (Lane.ego_reply_policy verb=Lane.Executor_owned))
-    [Lane.Action.Control (Adopt_tab {tab_id=2;label=None});Control (Adopt_tab {tab_id=2;label=Some "login"});Control (Release_tab 2)];
+    [Lane.Action.Control (Adopt_tab {tab_id=2;expected_url="https://example.test/"});Control (Release_tab 2)];
   List.iter (fun (action,fields) -> check bool "invalid lifecycle input is refused" true
     (Result.is_error (parse action fields)))
-    ["adopt_tab",[];"adopt_tab",["tabId",`Int (-1)];
-     "adopt_tab",["tabId",`Int 2;"pageLabel",`String " "];
-     "adopt_tab",["tabId",`Int 2;"framePath",`List []];
-     "adopt_tab",["tabId",`Int 2;"tabId",`Int 3];
-     "release_tab",["tabId",`Int 2;"pageLabel",`String "login"]]
+    (let url="expectedUrl",`String "https://example.test/" in
+     ["adopt_tab",[url];"adopt_tab",["tabId",`Int (-1);url];
+      "adopt_tab",["tabId",`Int 2];
+      "adopt_tab",["tabId",`Int 2;"expectedUrl",`String " "];
+      "adopt_tab",["tabId",`Int 2;url;"framePath",`List []];
+      "adopt_tab",["tabId",`Int 2;"tabId",`Int 3;url];
+      "release_tab",["tabId",`Int 2;url]])
 
 let test_action_parser () =
   let valid = `Assoc ["action",`String "upload";"tabId",`Int 2;"selector",`String "#name";"paths",`List [`String "a.txt"]] in

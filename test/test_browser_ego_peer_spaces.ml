@@ -346,23 +346,28 @@ let test_a_declared_space_opens_under_node_whether_or_not_it_exists () =
     (List.exists (fun made -> Yojson.Safe.Util.member "name" made = str "masc-keepers"
        && Yojson.Safe.Util.member "profileId" made = str "Default") (listed ()))
 
-(* A tab that left the listing loses its number: reading it is refused
-   before any run, and the bookkeeping does not grow with every listing. *)
+(* A tab that left the listing loses its number, and the bookkeeping does not
+   grow with every listing. The number of a label is looked up once more, as it
+   is on a connection that has listed nothing yet; one this connection counted
+   can be no one else's. *)
 let test_a_tab_that_left_the_listing_loses_its_number () =
   let listing = ref tabs and ran = ref [] in
   let peer = opened (fun sent ->
     ran := sent.step :: !ran;
     match sent.step with "tabs.list" -> answered !listing | other -> failf "%s ran a script" other) in
-  ignore (dispatch peer Live.Tabs_list (obj []));
+  let mail = tab_number peer "T9" in
   listing := `List [List.hd (Yojson.Safe.Util.to_list tabs)];
   (match dispatch peer Live.Tabs_list (obj []) with
    | Ok rows -> check int "one tab" 1 (List.length (Yojson.Safe.Util.to_list rows))
    | Error _ -> fail "the second listing failed");
   ran := [];
-  List.iter (fun id ->
-    check string (Printf.sprintf "tab %d" id) "browser tab is no longer present"
-      (before_effect "a tab that left" (dispatch peer Live.Page_read (obj ["tabId",`Int id]))))
-    [2; 3];
+  List.iter (fun (name, id, asked) ->
+    ran := [];
+    check string name "browser tab is no longer present"
+      (before_effect "a tab that left" (dispatch peer Live.Page_read (obj ["tabId",`Int id])));
+    check (list string) (name ^ ": what ran") asked !ran)
+    ["the tab without a label", mail, []; "the Page of label p2", 2, ["tabs.list"]];
+  ran := [];
   ignore (before_effect "an unknown browser action" (dispatch peer Live.Page_act
     (obj ["action",str "open_window";"url",str "https://example.test/window"])));
   check (list string) "no script ran" [] !ran
@@ -384,8 +389,16 @@ let test_tabs_are_numbered_by_label () =
     | Ok rows -> rows | Error _ -> fail "tabs were not listed" in
   let first = listed () in
   let rows=Yojson.Safe.Util.to_list first in
-  check (list int) "rows retain numbered ownership" [1;2;3]
-    (List.map (fun row -> Yojson.Safe.Util.(row |> member "id" |> to_int)) rows);
+  check (pair int int) "a Page has the number of its label" (1, 2) (tab_number peer "T1", tab_number peer "T2");
+  check bool "a tab without a label has a number no label can have" true
+    (List.for_all (fun label -> tab_number peer "T9" <> label) [1;2;3;4]);
+  let elsewhere = opened (fun sent -> match sent.step with
+    | "page.read" -> page_answer ~label:(text (field "label" sent.args)) (obj ["url",str "https://app.slack.com/";"title",str "Slack";"text",str "hello"])
+    | "tabs.list" -> answered (`List (List.rev (Yojson.Safe.Util.to_list tabs)))
+    | other -> failf "unexpected step %s" other) in
+  (match dispatch elsewhere Live.Page_read (obj ["tabId",`Int 1]) with
+   | Ok page -> check string "another connection finds the same Page by it, before it listed any" "Slack" (text (field "title" page))
+   | Error _ -> fail "the number of a label was not found");
   check bool "native Page labels and origins reach the tab inventory" true
     (List.map (fun row -> field "egoPage" row) rows = List.map (fun (label,target,origin) ->
       obj ["label",label;"targetId",str target;"openedBy",str origin])
@@ -393,6 +406,31 @@ let test_tabs_are_numbered_by_label () =
   check string "the same pages keep their numbers" (Yojson.Safe.to_string first) (Yojson.Safe.to_string (listed ()));
   let unreadable = opened (fun _ -> answered (`List [obj ["label",`Null;"title",str "x";"url",str "y";"active",`Bool true]])) in
   ignore (before_effect "a tab without a label or target" (dispatch unreadable Live.Tabs_list (obj [])))
+
+(* A Space is told from another of the same number and name by the count its
+   number belongs to. *)
+let test_a_connection_has_the_number_of_its_space () =
+  let space : Lane.ego_space = {id=51;name="keeper"} in
+  let id ?(browser=Lane.Ego_lite) ?(numbering="first") space =
+    Lane.client_id_to_string (Peer.connection_id ~browser ~numbering space) in
+  check string "the same Space of the same count" (id space) (id {space with id=51});
+  List.iter (fun (name, other) -> check bool name true (other <> id space))
+    ["the same number and name after the browser counted anew", id ~numbering:"second" space;
+     "the other browser", id ~browser:Lane.Masc_browser space;
+     "another Space", id {space with id=52};
+     "the same number under another name", id {space with name="other"}];
+  let numbering browser value = Peer.numbering ~browser ~run:(fun ~window_s script ->
+    check string "only what the count is, is asked" "space.numbering" (sent_of ~window_s script).step;
+    answered value) in
+  let of_process pid = numbering Lane.Ego_lite (`Int pid) in
+  check bool "ego lite counts from its start on, so its process is what names the count" true
+    (Result.is_ok (of_process (Unix.getpid ())) && of_process (Unix.getpid ()) = of_process (Unix.getpid ()));
+  check (result string string) "masc's browser names it itself" (Ok "a-count") (numbering Lane.Masc_browser (str "a-count"));
+  List.iter (fun (name, answer) -> check bool name true (Result.is_error answer))
+    ["an SDK process whose parent is gone", of_process 1;
+     "a parent that is no process", of_process 0;
+     "no answer from masc's browser", numbering Lane.Masc_browser `Null;
+     "an empty one", numbering Lane.Masc_browser (str "")]
 
 (* The inventory script asks ego for each tab's window; a tab ego does not
    place in a window comes back without windowId. The tab surface that reads
@@ -449,7 +487,7 @@ let test_page_provenance_survives_document_projection () =
     [obj ["label",str "p1";"targetId",str "T1";"openedBy",str "user"];
      obj ["label",str "p1";"targetId",str "T1";"openedBy",str "agent";"openedBy",str "unknown"];
      obj ["label",str "p1";"targetId",str "T1"]];
-  ignore (before_effect "unmanaged tab stays protected" (dispatch peer Live.Page_read (obj ["tabId",`Int 2])))
+  ignore (before_effect "unmanaged tab stays protected" (dispatch peer Live.Page_read (obj ["tabId",`Int (tab_number peer "T9")])))
 
 let test_native_activation_keeps_space_authority () =
   let owner=ref "agent" and runner_failure=ref false and native_calls=ref 0 and output=ref "" in
@@ -558,12 +596,13 @@ let test_a_snapshot_reads_egos_own_tree () =
   check string "a cut after the pair keeps it"
     (expected ~scope:["scope",str "viewport"] ~snapshot:"ab\xF0\x9F\x98\x80" ~truncated:true ~chars:6)
     (answer "cut" (snapshot ~max_chars:4 Lane.Snapshot_viewport));
+  let mail = tab_number peer "T9" in
   let runs = List.length !asked in
   let refused label result = match result with
     | Error (Live.Before_effect detail) -> detail
     | other -> failf "%s was %s" label (failure_kind other) in
   check bool "an operator tab is refused" true
-    (contains (refused "operator tab" (snapshot ~tab_id:2 Lane.Snapshot_viewport)) "is unmanaged");
+    (contains (refused "operator tab" (snapshot ~tab_id:mail Lane.Snapshot_viewport)) "is unmanaged");
   ignore (refused "no tab" (dispatch peer Live.Page_snapshot (obj ["maxChars",`Int 10;"scope",str "viewport"])));
   check bool "a root that is not a ref is refused" true
     (contains (refused "root" (dispatch peer Live.Page_snapshot
@@ -654,14 +693,14 @@ const seen=[];
 process.on('exit',()=>console.log('seen '+JSON.stringify(seen)));
 const handle={targetId:'T9',openedBy:'unknown'};
 const taskSpace=async id=>({spaceId:id,name:'SDK Space',ownership:%s,
-  tabs:async()=>{seen.push('tabs');const label=%s;return [{...(label===null?{}:{label}),targetId:'T9',openedBy:'unknown',page:handle}];},
-  adopt:async(page,options)=>{if(page!==handle)throw Error('not the SDK handle');seen.push('adopt');%s return {label:options.as??'generated',targetId:'T9',openedBy:'unknown'};},
+  tabs:async()=>{seen.push('tabs');const label=%s;return [{...(label===null?{}:{label}),targetId:'T9',openedBy:'unknown',url:'https://mail.example/',page:handle}];},
+  adopt:async page=>{if(page!==handle)throw Error('not the SDK handle');seen.push('adopt');%s return {label:'p4',targetId:'T9',openedBy:'unknown'};},
   release:async label=>{seen.push('release');%s return handle;}});
 |js} (Yojson.Safe.to_string (str !ownership)) (Yojson.Safe.to_string !label)
         (if !sdk_failure then "throw Error('SDK result lost');" else "")
         (if !sdk_failure then "throw Error('SDK result lost');" else "") in
       output:=in_node (shim ^ script);Ok !output
-    | "page.read" -> page_answer ~label:"borrowed" (obj ["url",str "https://mail.example/";"title",str "Mail"])
+    | "page.read" -> page_answer ~label:"p4" (obj ["url",str "https://mail.example/";"title",str "Mail"])
     | "page.target_input" -> answered (obj ["urlBefore",str "https://mail.example/";
         "receipt",obj [];"error",str "native drag interrupted";"tab",obj ["url",str "https://mail.example/";"title",str "Mail"]])
     | other -> failf "unexpected Page management step %s" other in
@@ -669,25 +708,30 @@ const taskSpace=async id=>({spaceId:id,name:'SDK Space',ownership:%s,
       ~admission:(Browser_configuration.Agent_space 51) ~browser:Browser_lane.Ego_lite ~version:"fixture" ~capture_directory:(capture_directory ()) with
     | Ok peer -> peer | Error detail -> fail detail in
   let act control=dispatch peer Live.Page_act (act_args (Lane.Action.Control control)) in
-  let adopt=Lane.Action.Adopt_tab {tab_id=1;label=Some "borrowed"} and release=Lane.Action.Release_tab 1 in
+  let adopt ?(expected_url="https://mail.example/") tab_id = Lane.Action.Adopt_tab {tab_id;expected_url} in
+  let adopted=4 in
+  let release=Lane.Action.Release_tab adopted in
   let seen ()=match List.find_opt (String.starts_with ~prefix:"seen ") (String.split_on_char '\n' !output) with
     | Some line -> Yojson.Safe.from_string (after ~prefix:"seen " line)
     | None -> fail "native stand-in emitted no calls" in
-  ignore (dispatch peer Live.Tabs_list (obj []));
+  let mail=tab_number peer "T9" in
   ownership:="agentDelegatedToUser";
-  ignore (before_effect "a user-held Space is not adopted" (act adopt));
+  ignore (before_effect "a user-held Space is not adopted" (act (adopt mail)));
   check bool "no tabs or SDK lifecycle call under user control" true (seen ()=`List []);
   ownership:="agent";
-  (match act adopt with
-   | Ok receipt -> check bool "adoption retains tab identity and origin" true
-       (field "tabId" receipt=`Int 1 && field "spaceId" receipt=`Int 51
-        && field "egoPage" receipt=obj ["label",str "borrowed";"targetId",str "T9";"openedBy",str "unknown"])
+  ignore (before_effect "a tab that is at another URL is not adopted" (act (adopt ~expected_url:"https://other.example/" mail)));
+  check bool "it was looked at and not adopted" true (seen ()=`List [str "tabs"]);
+  (match act (adopt mail) with
+   | Ok receipt -> check bool "adoption retains target and origin, and answers the number of the new label" true
+       (field "tabId" receipt=`Int adopted && field "spaceId" receipt=`Int 51
+        && field "egoPage" receipt=obj ["label",str "p4";"targetId",str "T9";"openedBy",str "unknown"])
    | Error _ -> fail "adoption failed");
   check bool "one SDK adoption after observing tabs" true (seen ()=`List [str "tabs";str "adopt"]);
-  label:=str "borrowed";
-  (match dispatch peer Live.Page_read (obj ["tabId",`Int 1]) with Ok _ -> () | Error _ -> fail "adopted Page was not readable");
+  label:=str "p4";
+  (match dispatch peer Live.Page_read (obj ["tabId",`Int adopted]) with Ok _ -> () | Error _ -> fail "adopted Page was not readable");
   let before= !native_calls in
-  ignore (before_effect "an adopted tab cannot be re-adopted" (act adopt));
+  ignore (before_effect "an adopted tab cannot be re-adopted" (act (adopt adopted)));
+  ignore (before_effect "and the number it had before is no tab's" (act (adopt mail)));
   check int "repeat did not reach SDK" before !native_calls;
   ownership:="agentDelegatedToUser";
   ignore (before_effect "a user-held Space is not released" (act release));
@@ -696,28 +740,30 @@ const taskSpace=async id=>({spaceId:id,name:'SDK Space',ownership:%s,
   check string "a lost release reply is uncertain" "unknown" (failure_kind (act release));
   sdk_failure:=false;
   ignore (dispatch peer Live.Tabs_list (obj []));
-  (match act release with
+  let released=match act release with
    | Ok receipt -> check bool "release retains unknown origin and the same target" true
-       (field "tabId" receipt=`Int 1 && field "egoPage" receipt=obj ["label",`Null;"targetId",str "T9";"openedBy",str "unknown"])
-   | Error _ -> fail "release failed");
-  ignore (before_effect "a released tab is no longer readable" (dispatch peer Live.Page_read (obj ["tabId",`Int 1])));
-  ignore (before_effect "a released tab cannot be released again" (act release));
+       (field "egoPage" receipt=obj ["label",`Null;"targetId",str "T9";"openedBy",str "unknown"]);
+     Yojson.Safe.Util.to_int (field "tabId" receipt)
+   | Error _ -> fail "release failed" in
   label:=`Null;
-  ignore (dispatch peer Live.Tabs_list (obj []));
+  check int "the receipt has the number the tab is listed with" released (tab_number peer "T9");
+  List.iter (fun tab_id ->
+    ignore (before_effect "a released tab is no longer readable" (dispatch peer Live.Page_read (obj ["tabId",`Int tab_id])));
+    ignore (before_effect "a released tab cannot be released again" (act (Lane.Action.Release_tab tab_id)))) [released;adopted];
   sdk_failure:=true;
-  check string "a lost adoption reply is uncertain" "unknown" (failure_kind (act adopt));
+  check string "a lost adoption reply is uncertain" "unknown" (failure_kind (act (adopt released)));
   sdk_failure:=false;
   (* Retain the original uncertainty; management cannot act as input recovery. *)
-  label:=str "borrowed";
+  label:=str "p5";
   ignore (dispatch peer Live.Tabs_list (obj []));
   let drag=Lane.Drag_to {source="@12";destination="#target"} in
   check string "an interrupted input remains uncertain" "unknown"
-    (failure_kind (dispatch peer Live.Page_interact (interact_args ~tab_id:2 drag)));
+    (failure_kind (dispatch peer Live.Page_interact (interact_args ~tab_id:5 drag)));
   let pending=Peer.input_status peer in
   check bool "the interrupted input leaves release uncertain" true
     (match pending with Masc.Browser_ego_input.Uncertain _ -> true | Ready _ -> false);
   let before= !native_calls in
-  (match act (Lane.Action.Release_tab 2) with
+  (match act (Lane.Action.Release_tab 5) with
    | Ok receipt -> check string "management reports release as still uncertain" "release_uncertain"
        (text (field "inputReadiness" receipt))
    | Error _ as other -> failf "management after uncertain input was %s" (failure_kind other));
@@ -748,9 +794,8 @@ const taskSpace=async reference=>{
  return {spaceId:51,name:'SDK Space',ownership,
   tabs:async()=>{seen.push('tabs');return closed?[]:[{...(label===null?{}:{label}),targetId:'T9',openedBy:'unknown',url,title:'Mail',active,page:handle}];},
   page:requested=>{if(label===null||requested!==label||closed)throw Error('not a managed Page');seen.push('page');return page;},
-  adopt:async(original,options)=>{if(original!==handle||label!==null)throw Error('wrong adopt handle');seen.push('adopt');
-   if(usedLabels.has(options.as))throw Error('Page label already used in this Space');
-   usedLabels.add(options.as);label=options.as;return {...handle,label};},
+  adopt:async original=>{if(original!==handle||label!==null)throw Error('wrong adopt handle');seen.push('adopt');
+   label='p'+(usedLabels.size+1);usedLabels.add(label);return {...handle,label};},
   release:async requested=>{if(requested!==label)throw Error('wrong release label');seen.push('release');label=null;return {...handle,label};},
   cdp:async(method,args)=>{
    if(args.targetId!=='T9')throw Error('foreign activation target');
@@ -776,58 +821,53 @@ const taskSpace=async reference=>{
     | Ok peer->peer | Error detail->fail detail in
   let served label=function Ok value->value|other->failf "%s was %s" label (failure_kind other) in
   let peer=open_peer () in
-  ignore (served "list original unmanaged Page" (dispatch peer Live.Tabs_list (obj [])));
+  let tab=ref (tab_number peer "T9") in
+  let own_number receipt=tab:=Yojson.Safe.Util.to_int (field "tabId" receipt) in
   let control peer action=dispatch peer Live.Page_act (act_args (Lane.Action.Control action)) in
   let interact peer action=dispatch peer Live.Page_interact
-    (field "args" (Lane.verb_json (Lane.Page_interact {tab_id=1;expected_url=Some !url;action}))) in
-  let workflow peer=dispatch peer Live.Page_native_workflow (obj ["tabId",`Int 1;"expectedUrl",str !url;"maxChars",`Int 100;
+    (field "args" (Lane.verb_json (Lane.Page_interact {tab_id= !tab;expected_url=Some !url;action}))) in
+  let workflow peer=dispatch peer Live.Page_native_workflow (obj ["tabId",`Int !tab;"expectedUrl",str !url;"maxChars",`Int 100;
     "steps",`List [obj ["method",str "click";"selector",str "#submit"]]]) in
   let close peer=dispatch peer Live.Page_act
-    (act_args (Lane.Action.On_tab {tab_id=1;interaction=Lane.Action.Close_tab})) in
-  let effects peer=[(fun ()->dispatch peer Live.Page_goto (obj ["tabId",`Int 1;"url",str "https://fixture.test/moved"]));
+    (act_args (Lane.Action.On_tab {tab_id= !tab;interaction=Lane.Action.Close_tab})) in
+  let effects peer=[(fun ()->dispatch peer Live.Page_goto (obj ["tabId",`Int !tab;"url",str "https://fixture.test/moved"]));
     (fun ()->interact peer (Lane.Fill {selector="#editor";text="changed"}));
     (fun ()->workflow peer);(fun ()->interact peer Lane.Activate_tab);(fun ()->close peer)] in
   let before= !scripts in
   List.iter (fun action->ignore (before_effect "unmanaged Page effect" (action ()))) (effects peer);
   check int "unmanaged Page effects run no SDK wrapper" before !scripts;
-  let adopted=served "explicit native adoption" (control peer (Lane.Action.Adopt_tab {tab_id=1;label=Some "borrowed"})) in
+  let adopted=served "explicit native adoption" (control peer (Lane.Action.Adopt_tab {tab_id= !tab;expected_url= !url})) in
   check bool "adoption retains original target and unknown origin" true
-    (field "egoPage" adopted=obj ["label",str "borrowed";"targetId",str "T9";"openedBy",str "unknown"]);
+    (field "egoPage" adopted=obj ["label",str "p1";"targetId",str "T9";"openedBy",str "unknown"]);
+  own_number adopted;
   check bool "explicit adoption used the SDK handle" true (List.mem "adopt" !calls);
   List.iter (fun (name,action)->
     ignore (served name (action ()));
     check bool ("managed unknown origin reaches native "^name) true (List.mem name !calls))
-    ["goto",(fun ()->dispatch peer Live.Page_goto (obj ["tabId",`Int 1;"url",str "https://fixture.test/moved"]));
+    ["goto",(fun ()->dispatch peer Live.Page_goto (obj ["tabId",`Int !tab;"url",str "https://fixture.test/moved"]));
      "fill",(fun ()->interact peer (Lane.Fill {selector="#editor";text="changed"}));
      "click",(fun ()->workflow peer);"activate",(fun ()->interact peer Lane.Activate_tab)];
   owner:="agentDelegatedToUser";
   List.iter (fun action->ignore (before_effect "delegated Space blocks managed Page effects" (action ()));
     check (list string) "delegated control runs no SDK Page or CDP effects" [] !calls) (effects peer);
   owner:="agent";
-  let released=served "native release after Page actions" (control peer (Lane.Action.Release_tab 1)) in
+  let released=served "native release after Page actions" (control peer (Lane.Action.Release_tab !tab)) in
   check bool "release never changes origin" true
     (field "egoPage" released=obj ["label",`Null;"targetId",str "T9";"openedBy",str "unknown"]);
+  own_number released;
   let before= !scripts in
   List.iter (fun action->ignore (before_effect "released Page effect" (action ()))) (effects peer);
   check int "released Page effects run no SDK wrapper" before !scripts;
-  check string "the SDK rejects reuse of a released Page label" "unknown"
-    (failure_kind (control peer (Lane.Action.Adopt_tab {tab_id=1;label=Some "borrowed"})));
-  check bool "failed label reuse retains the unmanaged Page and used-label history" true
-    (!label=`Null && !used_labels=["borrowed"] && not !closed);
-  let still_unmanaged=served "observe original target after rejected label reuse" (dispatch peer Live.Tabs_list (obj [])) in
-  check bool "rejected label reuse keeps the original unmanaged tab and origin" true
-    (List.exists (fun row->field "id" row=`Int 1 && field "egoPage" row=
-      obj ["label",`Null;"targetId",str "T9";"openedBy",str "unknown"])
-      (Yojson.Safe.Util.to_list still_unmanaged));
-  ignore (served "re-adopt same original target with a fresh label"
-    (control peer (Lane.Action.Adopt_tab {tab_id=1;label=Some "borrowed-again"})));
+  own_number (served "re-adopt the same target, which gets a fresh label"
+    (control peer (Lane.Action.Adopt_tab {tab_id= !tab;expected_url= !url})));
+  check int "the number of the label it had is not given again" 2 !tab;
   ignore (before_effect "unknown-origin managed Page is protected from close" (close peer));
   check bool "protected close never calls the native Page method" false (List.mem "close" !calls);
-  check bool "protected close leaves the Page managed and open" true (!label=str "borrowed-again" && not !closed);
+  check bool "protected close leaves the Page managed and open" true (!label=str "p2" && not !closed);
   let remaining=served "observe protected original Page" (dispatch peer Live.Tabs_list (obj [])) in
   check bool "protected close retains the original tab and unknown origin" true
-    (List.exists (fun row->field "id" row=`Int 1 && field "egoPage" row=
-      obj ["label",str "borrowed-again";"targetId",str "T9";"openedBy",str "unknown"])
+    (List.exists (fun row->field "id" row=`Int !tab && field "egoPage" row=
+      obj ["label",str "p2";"targetId",str "T9";"openedBy",str "unknown"])
       (Yojson.Safe.Util.to_list remaining));
   let uncertain=peer in
   lost:=true;
@@ -840,7 +880,7 @@ const taskSpace=async reference=>{
     let value=served name (action ()) in
     check string (name ^ " reports release as still uncertain") "release_uncertain" (text (field "inputReadiness" value)))
     ["a fill while release is uncertain",(fun ()->interact uncertain (Lane.Fill {selector="#editor";text="changed"}));
-     "a release while release is uncertain",(fun ()->control uncertain (Lane.Action.Release_tab 1))];
+     "a release while release is uncertain",(fun ()->control uncertain (Lane.Action.Release_tab !tab))];
   check int "later native commands run while release is uncertain" (before + 2) !scripts;
   check bool "adopted origin never changes pending input" true (Peer.input_status uncertain=pending)
 
@@ -888,7 +928,7 @@ let test_the_space_goes_to_the_operator_and_back () =
   check string "and nothing in that space is called either" "[]" (seen ());
   ownership := "agentDelegatedToUser";
   let taken=Yojson.Safe.from_string (answer "take-over" (act Lane.Action.Take_over)) in
-  check int "taking it back names the native boundary Page" 1 (Yojson.Safe.Util.to_int (field "activeTabId" taken));
+  check int "taking it back names the native boundary Page" 2 (Yojson.Safe.Util.to_int (field "activeTabId" taken));
   check int "takeover retains original Space" 51 (Yojson.Safe.Util.to_int (field "spaceId" taken));
   check string "takeover preserves Space name" "MASC login" (text (field "spaceName" taken));
   check bool "managed boundary provenance survives the Peer" true
@@ -896,7 +936,8 @@ let test_the_space_goes_to_the_operator_and_back () =
   check string "by ego's takeOverTaskSpace on this space and exact inventory" {|["takeOver 51","tabs"]|} (seen ());
   user_page := "({spaceId:51,label:null,targetId:'TU',openedBy:'unknown'})";
   let unmanaged=Yojson.Safe.from_string (answer "take-over onto an operator tab" (act Lane.Action.Take_over)) in
-  check int "an unmanaged boundary is remembered without adoption" 2 (Yojson.Safe.Util.to_int (field "activeTabId" unmanaged));
+  check bool "an unmanaged boundary is remembered without adoption" true
+    (contains (before_effect "a read of it" (dispatch peer Live.Page_read (obj ["tabId",field "activeTabId" unmanaged]))) "is unmanaged");
   check bool "unmanaged target and origin survive the Peer" true
     (field "egoPage" unmanaged=obj ["label",`Null;"targetId",str "TU";"openedBy",str "unknown"]);
   user_page := "undefined";
@@ -1313,6 +1354,7 @@ let suites =
       ; test_case "space inspection preserves user ownership and uncertain listings" `Quick test_space_inspection_is_read_only_and_requires_evidence
       ; test_case "a claim reclaims only the Space that was asked for" `Quick test_a_claim_reclaims_only_the_space_that_was_asked_for
       ; test_case "tabs are numbered by page label" `Quick test_tabs_are_numbered_by_label
+      ; test_case "a connection has the number of its Space" `Quick test_a_connection_has_the_number_of_its_space
       ; test_case "tabs carry the window ego names" `Quick test_tabs_carry_the_window_ego_names
       ; test_case "a tab that left the listing loses its number" `Quick test_a_tab_that_left_the_listing_loses_its_number
       ; test_case "an ego error is cut" `Quick test_an_ego_error_is_cut

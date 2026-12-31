@@ -310,7 +310,7 @@ def run(script,answer):
     # A step bound by number answers that number: the claimed Space is 36.
     bound=re.search(r'taskSpace\((\d+)',script)
     space_id=int(bound.group(1)) if bound else (52 if (root/'reopened').exists() else 51)
-    if (root/'gone').exists() and step not in ['space.inspect','space.named','space.open','space.status','space.claim']:
+    if (root/'gone').exists() and step not in ['space.inspect','space.numbering','space.named','space.open','space.status','space.claim']:
         answer(error='task space not found: 51',unopened=True);return
     # ego ends the process without a word when a step opens a Space whose task
     # the operator ended; a finish may lose its answer the same way.
@@ -321,6 +321,11 @@ def run(script,answer):
         elif mode in ['user-owned','operator-claim','operator-claim-again','operator-claim-unanswered','operator-claim-folder-stays']:
             answer([{'id':36,'createdBy':'user','ownership':'agent' if (root/'claimed').exists() else 'user'}])
         else:answer([])
+    elif step=='space.numbering':
+        # The process that counts the Spaces: ego lite is the parent of the SDK
+        # process, which here is the worker unless a case runs one for it.
+        ego=root/'ego'
+        answer(int(ego.read_text()) if ego.exists() else os.getppid())
     elif step=='space.claim':
         # The process ends during the claim: once before ego made it, then after.
         if mode=='operator-claim-unanswered' and not (root/'lost').exists():(root/'lost').write_text('');sys.exit(0)
@@ -895,11 +900,11 @@ let scenario mode =
       check (list string) "taskSpace got the declared name and Profile" ["\"masc\"|\"p0\""] (lines (Filename.concat root "opened"))
     | "late" ->
       check bool "caller work ran" true !entered;
-      check (list string) "steps" ["space.inspect"; "space.named"; "space.open"; "space.profile"; "tabs.list"; "page.read"; "tabs.list"] steps;
+      check (list string) "steps" ["space.inspect"; "space.numbering"; "space.named"; "space.open"; "space.profile"; "tabs.list"; "page.read"; "tabs.list"] steps;
       check int "a late answer keeps the process" 1 processes
     | "retire" ->
       check bool "caller work ran" true !entered;
-      check (list string) "steps" ["space.inspect"; "space.named"; "space.open"; "space.profile"; "tabs.list"; "page.read"] steps;
+      check (list string) "steps" ["space.inspect"; "space.numbering"; "space.named"; "space.open"; "space.profile"; "tabs.list"; "page.read"] steps;
       check int "no process restarts merely to finish" 1 processes
     | "no-version" ->
       check bool "caller work never ran" false !entered;
@@ -911,7 +916,7 @@ let scenario mode =
     | "operator-claim" | "operator-claim-again" | "operator-claim-unanswered" | "operator-claim-folder-stays" ->
       check bool "caller work ran" true !entered;
       (* Every take_over looks before it claims, and the worker looks after it. *)
-      let claimed = ["space.inspect";"space.claim";"space.inspect"] and served = ["space.open";"space.finish"] in
+      let claimed = ["space.inspect";"space.claim";"space.inspect"] and served = ["space.numbering";"space.open";"space.finish"] in
       let asked = match mode with
         | "operator-claim-again" -> claimed @ served @ claimed @ served
         | "operator-claim-unanswered" -> claimed @ claimed @ served
@@ -925,36 +930,36 @@ let scenario mode =
     | "wrong-profile" ->
       check bool "caller work never ran" false !entered;
       check (list string) "ego listed no Space of the name and made one; its Profile, read back, is another"
-        ["space.inspect";"space.named";"space.open";"space.profile"] steps;
+        ["space.inspect";"space.numbering";"space.named";"space.open";"space.profile"] steps;
       check (list string) "the declared Profile went to taskSpace" ["\"masc\"|\"p0\""] (lines (Filename.concat root "opened"))
     | "exists" ->
       check bool "caller work ran" true !entered;
       check (list string) "a Space that is already there is looked up, opened and read back"
-        ["space.inspect"; "space.named"; "space.open"; "space.profile"; "tabs.list"] steps;
+        ["space.inspect"; "space.numbering"; "space.named"; "space.open"; "space.profile"; "tabs.list"] steps;
       check (list string) "taskSpace got the listed number and no Profile, because ego refuses a Profile for a Space that exists"
         ["51|None"] (lines (Filename.concat root "opened"))
     | "exists-elsewhere" ->
       check bool "caller work never ran" false !entered;
-      check (list string) "a Space that lives in another Profile is not opened" ["space.inspect";"space.named"] steps
+      check (list string) "a Space that lives in another Profile is not opened" ["space.inspect";"space.numbering";"space.named"] steps
     | "inspect-fails-by-name" ->
       check bool "caller work never ran" false !entered;
       check (list string) "without the listing taskSpace is not called: it could make the Space in another Profile"
-        ["space.inspect";"space.named"] steps
+        ["space.inspect";"space.numbering";"space.named"] steps
     | "missing" ->
       check bool "caller work ran" true !entered;
       check (list string) "the failed step's lookup ends the connection; only take_over opens again"
-        ["space.inspect";"space.named";"space.open";"space.profile";"tabs.list";"tabs.list";"space.status";
-         "space.inspect";"space.inspect";"space.named";"space.open";"space.profile";"space.finish"] steps;
+        ["space.inspect";"space.numbering";"space.named";"space.open";"space.profile";"tabs.list";"tabs.list";"space.status";
+         "space.inspect";"space.inspect";"space.numbering";"space.named";"space.open";"space.profile";"space.finish"] steps;
       check int "the look of take_over and the reopened connection run their own processes" 3 processes
     | "finished" | "kept" | "lost-finish" | "operator-ended" | "dropped" ->
       check bool "caller work ran" true !entered;
-      let opened = ["space.inspect";"space.named";"space.open";"space.profile"] in
+      let opened = ["space.inspect";"space.numbering";"space.named";"space.open";"space.profile"] in
       (* Each take_over looks before anything else, and only one that finds
          the name free opens it. *)
       let asked = "space.inspect" in
       check (list string) "the end is sent once, and only take_over opens again"
         (opened @ (match mode with
-         | "finished" -> ["space.finish";asked;"space.inspect";"space.named";"space.open"]
+         | "finished" -> ["space.finish";asked;"space.inspect";"space.numbering";"space.named";"space.open"]
          | "kept" -> ["space.finish";asked]
          | "lost-finish" -> ["space.finish";"space.status";asked]
          | "dropped" -> ["space.status"]
@@ -962,19 +967,112 @@ let scenario mode =
          @ (asked :: opened) @ ["tabs.list";"space.finish"]) steps
     | _ ->
       check bool "caller work never ran" false !entered;
-      check (list string) "a stale listing preserves the open refusal" ["space.inspect";"space.named";"space.open"] steps)
+      check (list string) "a stale listing preserves the open refusal" ["space.inspect";"space.numbering";"space.named";"space.open"] steps)
 
 (* An earlier case's process manager leaves a SIGCHLD handler that interrupts this wait. *)
 let rec reaped pid = match Unix.waitpid [] pid with
   | _, status -> status
   | exception Unix.Unix_error (Unix.EINTR, _, _) -> reaped pid
+
+(* The worker starts again over the same ego, and then over one that started
+   anew and counts its Spaces from 1 again. A process has one owner for its whole
+   life, so each worker is a process of its own, as a real restart makes it.
+   What the first one saw goes to the others in a file. The stand-in names a
+   process of this case as the ego it belongs to. *)
+type worker = First | Again | Over_a_new_ego
+
+let worker_name = function First -> "first" | Again -> "again" | Over_a_new_ego -> "over-a-new-ego"
+
+let worker_of_name name = match List.find_opt (fun worker -> worker_name worker = name) [First; Again; Over_a_new_ego] with
+  | Some worker -> worker
+  | None -> failf "no worker is called %S" name
+
+let restarted_worker worker ~root ~temporary =
+  Filename.set_temp_dir_name temporary;
+  let seen = Filename.concat root "seen" in
+  let first_worker () = match lines seen with
+    | [client; tab] -> ok (B.client_id_of_string client), B.Page_read {tab_id=Some (int_of_string tab);max_chars=None}
+    | _ -> fail "the first worker left no numbers" in
+  let work client issue = match worker with
+    | First ->
+      (match Yojson.Safe.Util.(answered (issue client B.Tabs_list) |> member "data" |> to_list) with
+       | [tab] -> write seen (Printf.sprintf "%s\n%d\n" (B.client_id_to_string client) Yojson.Safe.Util.(tab |> member "id" |> to_int))
+       | _ -> fail "expected one tab")
+    | Again ->
+      let earlier, read = first_worker () in
+      check string "the worker that started again has the Space under the same number"
+        (B.client_id_to_string earlier) (B.client_id_to_string client);
+      check string "and the tab under its own, without a listing" "hi"
+        Yojson.Safe.Util.(answered (issue earlier read) |> member "data" |> member "text" |> to_string)
+    | Over_a_new_ego ->
+      let earlier, read = first_worker () in
+      check bool "a Space of the same number and name in an ego that started anew is another one" false
+        (String.equal (B.client_id_to_string earlier) (B.client_id_to_string client));
+      check bool "and the old number reaches nothing" true (match issue earlier read with
+        | W.Issue_result (Ok (B.Answered _)) -> false
+        | W.Issue_result (Ok (B.Lane_absent | Timed_out | Refused _ | Rejected_before_effect _)) | W.Issue_result (Error _)
+        | Snapshot_result _ | Download_reply _ | Poll_result _ | Receipt | Service_refusal _ -> true) in
+  let directory = Filename.concat root (worker_name worker) in
+  Unix.mkdir directory 0o700;
+  let worked = ref false in
+  Eio_main.run (fun env ->
+    Time_compat.set_clock (Eio.Stdenv.clock env);
+    let owner = ok (Owner.create ~incarnation:"0b000000-0000-4000-8000-000000000073") in
+    ok (Owner.attach_downloads owner (ok (Broker.create ~directory)));
+    let dispatch command = Owner.dispatch owner {W.incarnation=Owner.incarnation owner;command} in
+    Eio.Switch.run (fun sw ->
+      let asked, settle = Eio.Promise.create () in
+      (* A Keeper that has the numbers can ask the moment the Space is listed. *)
+      Eio.Fiber.fork_daemon ~sw (fun () ->
+        let rec listed () = match B.connected_clients () with
+          | [client] -> client.client_id
+          | [] -> Eio.Fiber.yield (); listed ()
+          | _ :: _ -> fail "expected one ego client" in
+        work (listed ()) (fun client_id verb -> dispatch (W.Issue {route=B.Live_route (Some client_id);verb;
+          actor=Some "keeper/live-fixture";timeout_sec=B.default_timeout_sec;only_if_idle=false}));
+        Eio.Promise.resolve settle ();
+        `Stop_daemon);
+      Ego.run ~backend:Browser_lane.Backend.Ego ~env ~owner ~downloads:(Broker.downloads_directory ~directory)
+        {Browser_configuration.executable=Filename.concat root "ego-browser"; admission=declared_space "restarted"} (fun () ->
+          Eio.Promise.await asked;
+          worked := true;
+          ignore (dispatch W.Retire))));
+  check bool "the worker did its work" true !worked
+
+let restarted () =
+  let root = Unix.realpath (Filename.temp_dir ~perms:0o700 "owned-live-ego-" "") in
+  let temporary = Filename.temp_dir ~temp_dir:"/tmp" ~perms:0o700 "ego-tmp-" "" in
+  let ego_process = ref None in
+  let stop_ego () = Option.iter (fun pid -> Unix.kill pid Sys.sigkill; ignore (reaped pid)) !ego_process; ego_process := None in
+  let start_ego () =
+    let pid = Unix.create_process "sleep" [|"sleep";"300"|] Unix.stdin Unix.stdout Unix.stderr in
+    ego_process := Some pid;
+    write (Filename.concat root "ego") (string_of_int pid) in
+  Fun.protect ~finally:(fun () -> stop_ego (); Fs_compat.remove_tree root; Fs_compat.remove_tree temporary) (fun () ->
+    let command = Filename.concat root "ego-browser" in
+    write command ego; Unix.chmod command 0o700;
+    write (Filename.concat root "mode") "restarted";
+    let run worker =
+      let name = worker_name worker in
+      let pid = Unix.create_process Sys.executable_name [|Sys.executable_name;"--worker";name;root;temporary|]
+        Unix.stdin Unix.stdout Unix.stderr in
+      check bool ("worker " ^ name) true (reaped pid = Unix.WEXITED 0) in
+    start_ego ();
+    run First;
+    run Again;
+    stop_ego (); start_ego ();
+    run Over_a_new_ego)
+
 let child mode () =
   let pid = Unix.create_process Sys.executable_name [|Sys.executable_name;"--case";mode|] Unix.stdin Unix.stdout Unix.stderr in
   check bool ("isolated ego case " ^ mode) true (reaped pid = Unix.WEXITED 0)
 
 let () =
-  if Array.length Sys.argv = 3 && Sys.argv.(1) = "--case" then scenario Sys.argv.(2)
-  else run "browser_addon_live_ego" [
+  match Sys.argv with
+  | [|_; "--case"; "restarted"|] -> restarted ()
+  | [|_; "--case"; mode|] -> scenario mode
+  | [|_; "--worker"; name; root; temporary|] -> restarted_worker (worker_of_name name) ~root ~temporary
+  | _ -> run "browser_addon_live_ego" [
     "ego", [
       test_case "the table declares a Space" `Quick test_the_table_declares_a_space;
       test_case "an installation's Space replaces the workspace one" `Quick test_an_installation_declares_its_own_space;
@@ -998,6 +1096,7 @@ let () =
       test_case "a declared Space that is already there is opened by the number it is listed with" `Quick (child "exists");
       test_case "a declared Space that is there in another Profile is not opened" `Quick (child "exists-elsewhere");
       test_case "a missing Space ends its connection until take_over reopens the name" `Quick (child "missing");
+      test_case "a worker that starts again has the same numbers while ego runs, and others once ego started anew" `Quick (child "restarted");
       test_case "a finished Space ends its connection with the answer, and its name opens again" `Quick (child "finished");
       test_case "a Space finished with Pages kept is the operator's until its name is free" `Quick (child "kept");
       test_case "a finish that lost its answer ends the connection and is not sent again" `Quick (child "lost-finish");

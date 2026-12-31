@@ -216,8 +216,12 @@ let test_running_native_disconnect_is_final () = with_lane @@ fun ~sw ~clock ->
   check int "disconnect releases running ownership" 0 (Hashtbl.length client.executor_work);
   check bool "late result cannot revive the original client" true
     (Result.is_error (Lane.deliver_result ~client_id:info.client_id ~id:command.id ~payload));
-  check bool "same client ID cannot register again" true
-    (Lane.take_command ~client_info:info ~window_sec:window_s=Error Lane.Client_retired)
+  (match Lane.register info with
+   | Ok (again : Lane.client) -> check bool "the same Space connects again, with none of that work" true
+       (Hashtbl.length again.waiters=0 && Hashtbl.length again.executor_work=0 && Eio.Stream.is_empty again.commands)
+   | Error refusal -> fail (Lane.registration_refusal_to_wire refusal));
+  check bool "nor can the late result reach the new connection" true
+    (Result.is_error (Lane.deliver_result ~client_id:info.client_id ~id:command.id ~payload))
 
 let test_only_native_ego_inputs_delegate_waits () =
   let verify transport verb expected =

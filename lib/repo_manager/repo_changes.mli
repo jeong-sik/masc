@@ -46,40 +46,33 @@ type fork =
   | Fork_unknown
       (** The checkout does not record the default branch, or did not fetch
           the one named, or has no commit yet. *)
-  | No_shared_commit of {
-      default_branch : string;
-      default_branch_commit : string;
-      head : string;
-      shallow : bool;
-          (** The checkout holds only the last commits of a branch, so the one
-              both hold may be missing from it. *)
-    }
+  | No_shared_commit of { default_branch : string }
+  | Fork_not_fetched of { default_branch : string }
+      (** The checkout is shallow, and the history it holds has no commit of
+          both, or several and not which of them came last. *)
   | Forked_at of {
       default_branch : string;  (** [origin/main]. *)
+      default_branch_commit : string;
       fork : string;  (** The commit both hold. *)
       head : string;
+      shallow : bool;
+          (** [fork] is the last commit both hold of the history that was
+              fetched. {!history_cut_args} asks whether it is of the whole. *)
     }
 
 val fork_args : default_branch -> string list
 val fork_of_output : string -> (fork, string) result
 
-val fetched_fork_args : default_branch:string -> head:string -> string list
-(** The last commit [head] holds of those the default branch was at when it
-    was fetched. It needs no commit in between, so it also answers for work
-    begun in a shallow checkout. Git exits 1 where there is none.
+val history_cut_args : default_branch_commit:string -> head:string -> string list
+(** Asks a shallow checkout for a commit held by one of the two and not by
+    both, whose parents were not fetched. With none, all that either has since
+    the fork is there, and the fork is the one the whole history gives. With
+    one, a later fork may lie behind it: Git reaches an older one the other way
+    round a merge. *)
 
-    [head] may have left the default branch later, at a commit no fetch
-    stopped at. What changed since then includes what the default branch
-    changed up to there: {!also_in} takes out the files it still holds as they
-    are in [head]. One it changed again stays, and the checkout does not hold
-    what would tell. *)
+val history_cut_of_output : string -> bool
 
-val fetched_fork_of_output : string -> (string option, string) result
-
-val committed_args : since:string -> head:string -> string list
+val committed_args : fork:string -> head:string -> string list
 (** Compares two commits, and reads no file's content. *)
 
 val committed_of_output : string -> (change changed_path list, string) result
-
-val also_in : 'other changed_path list -> 'change changed_path list -> 'change changed_path list
-(** [also_in others rows] is the [rows] whose path is one of [others]. *)

@@ -93,27 +93,23 @@ let uncommitted_of_output output =
 
 type fork =
   | Fork_unknown
-  | No_shared_commit of {
-      default_branch : string;
-      default_branch_commit : string;
-      head : string;
-      shallow : bool;
-    }
+  | No_shared_commit of { default_branch : string }
+  | Fork_not_fetched of { default_branch : string }
   | Forked_at of {
       default_branch : string;
+      default_branch_commit : string;
       fork : string;
       head : string;
+      shallow : bool;
     }
 
 type default_branch =
   | Recorded
   | Named of Repo_manager_types.Branch.t
 
-let remote_refs = "refs/remotes/"
-
 let default_branch_ref = function
-  | Recorded -> remote_refs ^ "origin/HEAD"
-  | Named branch -> remote_refs ^ Repo_git.origin_ref branch
+  | Recorded -> "refs/remotes/origin/HEAD"
+  | Named branch -> "refs/remotes/" ^ Repo_git.origin_ref branch
 
 (* [A...B] prints B, A, then each commit they last shared after a [^], and
    exits 0 with none. [--revs-only] prints nothing, and stops, at a revision
@@ -143,32 +139,26 @@ let fork_of_output output =
   | [] -> Ok Fork_unknown
   | head :: default_branch_commit :: rest ->
     let shared = List.filter_map (after ~prefix:"^") rest in
-    (match List.filter_map (after ~prefix:remote_refs) rest, shared with
-     | [ default_branch ], [] ->
-       Ok (No_shared_commit { default_branch; default_branch_commit; head; shallow })
-     | [ default_branch ], fork :: _ -> Ok (Forked_at { default_branch; fork; head })
+    (match List.filter_map (after ~prefix:"refs/remotes/") rest, shared with
+     | [ default_branch ], ([] | _ :: _ :: _) when shallow ->
+       Ok (Fork_not_fetched { default_branch })
+     | [ default_branch ], [] -> Ok (No_shared_commit { default_branch })
+     | [ default_branch ], fork :: _ ->
+       Ok (Forked_at { default_branch; default_branch_commit; fork; head; shallow })
      | ([] | _ :: _ :: _), _ -> Error "git rev-parse did not name the default branch once")
   | [ _ ] -> Error "git rev-parse named one side of the comparison"
 
-(* Git keeps each commit a fetch moved the default branch from and to, in the
-   checkout's reflog. *)
-let fetched_fork_args ~default_branch ~head =
-  [ "merge-base"; "--fork-point"; remote_refs ^ default_branch; head ]
+(* Git shows a commit whose parents were not fetched as one without parents. *)
+let history_cut_args ~default_branch_commit ~head =
+  [ "rev-list"; "--max-parents=0"; "--max-count=1"; default_branch_commit ^ "..." ^ head ]
 
-let fetched_fork_of_output output =
+let history_cut_of_output output =
   match lines output with
-  | [] -> Ok None
-  | [ fork ] -> Ok (Some fork)
-  | _ :: _ :: _ -> Error "git merge-base --fork-point named more than one commit"
+  | [] -> false
+  | _ :: _ -> true
 
-let committed_args ~since ~head =
-  [ "diff-tree"; "-r"; "-z"; "--name-status"; "--no-renames"; since; head ]
-
-module Paths = Set.Make (String)
-
-let also_in others rows =
-  let paths = Paths.of_list (List.map (fun other -> other.path) others) in
-  List.filter (fun row -> Paths.mem row.path paths) rows
+let committed_args ~fork ~head =
+  [ "diff-tree"; "-r"; "-z"; "--name-status"; "--no-renames"; fork; head ]
 
 let committed_of_output output =
   let command = "git diff-tree --name-status -z" in

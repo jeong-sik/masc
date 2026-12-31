@@ -453,10 +453,6 @@ type pathspec =
   | No_path
   | File of { name : string; must_exist : bool }
 
-type exit_one =
-  | Fails
-  | Finds_none
-
 type git_answer = {
   git_root : string;
   git_checkout : string list;
@@ -465,8 +461,7 @@ type git_answer = {
 }
 
 (* [$3] the bound, [$4] [none] or [file], [$5] a file's path below the
-   directory, [$6] 1 when that file must exist, [$7] [none] when Git's exit 1
-   is an answer; Git's own arguments follow.
+   directory, [$6] 1 when that file must exist; Git's own arguments follow.
    After the checkout the directory's physical path goes out too, so a
    caller sees where a link on the way led. A file's pathspec is its path
    below the checkout, read literally. *)
@@ -475,7 +470,7 @@ let git_script =
     "\n"
     [ checkout_prelude
     ; {|printf '%s\0' "$d"|}
-    ; {|b=$3; mode=$4; f=$5; must=$6; one=$7; shift 7|}
+    ; {|b=$3; mode=$4; f=$5; must=$6; shift 6|}
     ; {|if [ "$mode" = file ]; then|}
     ; {|  if [ "$must" = 1 ] && [ ! -e "$d/$f" ] && [ ! -L "$d/$f" ]; then |}
       ^ exit_with File_missing
@@ -486,30 +481,24 @@ let git_script =
     ; "exec 4>&1"
     ; {|st=$( { { { git --no-pager --literal-pathspecs -c core.fsmonitor=false "$@" 3>&- 4>&- 5>&-; echo "g$?" >&3; } 2>&1 1>&5 5>&- | { n=$(wc -c); echo "e${n##* }" >&3; }; } 5>&1 | head -c "$b" >&4; } 3>&1 )|}
     ; read_statuses
-    ; {|if [ "$g" = 1 ] && [ "$one" = none ]; then exit 0; fi|}
     ; git_ran
     ]
 ;;
 
-let git_argv ~root ~dir ~pathspec ~exit_one ~max_bytes args =
+let git_argv ~root ~dir ~pathspec ~max_bytes args =
   let mode, name, must =
     match pathspec with
     | No_path -> "none", "", "0"
     | File { name; must_exist } -> "file", name, if must_exist then "1" else "0"
   in
-  let one =
-    match exit_one with
-    | Fails -> "fails"
-    | Finds_none -> "none"
-  in
-  [ "sh"; "-c"; git_script; "sh"; root; dir; string_of_int (max 0 max_bytes); mode; name; must; one ]
+  [ "sh"; "-c"; git_script; "sh"; root; dir; string_of_int (max 0 max_bytes); mode; name; must ]
   @ args
 ;;
 
 (* As [bounded_answer], with the directory's path between the checkout's
    and Git's output, so the bound is measured on Git's output alone. *)
-let git_with ?(exit_one = Fails) ~(run : run) ~root ~dir ~pathspec ~max_bytes args =
-  let* code, output = run (git_argv ~root ~dir ~pathspec ~exit_one ~max_bytes args) in
+let git_with ~(run : run) ~root ~dir ~pathspec ~max_bytes args =
+  let* code, output = run (git_argv ~root ~dir ~pathspec ~max_bytes args) in
   let ran = code = 0 || code = exit_of_refusal Git_failed in
   let named =
     let* place, rest = split_place output in
@@ -532,7 +521,6 @@ let git_with ?(exit_one = Fails) ~(run : run) ~root ~dir ~pathspec ~max_bytes ar
 
 let git
       ?(purpose = Keeper_sandbox_remote.Keeper_command)
-      ?exit_one
       ~config
       ~(meta : Keeper_meta_contract.keeper_meta)
       ~host_path
@@ -542,8 +530,7 @@ let git
       args
   =
   let* { Keeper_sandbox_read_backend.path; root } = confined ~config ~meta ~host_path in
-  git_with ?exit_one ~run:(lane_run ~purpose ~config ~meta ~timeout_sec) ~root ~dir:path ~pathspec
-    ~max_bytes args
+  git_with ~run:(lane_run ~purpose ~config ~meta ~timeout_sec) ~root ~dir:path ~pathspec ~max_bytes args
 ;;
 
 (* --- When each checkout was last worked in --- *)

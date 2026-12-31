@@ -1059,18 +1059,14 @@ let git_question ~run ?(pathspec = S.No_path) ?(max_bytes = 8) args =
 let test_git_question_argv () =
   match
     S.git_argv ~root:"/r" ~dir:"/r/d" ~pathspec:(S.File { name = "a.ml"; must_exist = true })
-      ~exit_one:S.Fails ~max_bytes:5 [ "log"; "-n1" ]
+      ~max_bytes:5 [ "log"; "-n1" ]
   with
   | "sh" :: "-c" :: _script :: rest ->
-    Alcotest.(check (list string)) "root, dir, bound, mode, name, must, exit 1, then Git's own"
-      [ "sh"; "/r"; "/r/d"; "5"; "file"; "a.ml"; "1"; "fails"; "log"; "-n1" ] rest;
-    (match
-       S.git_argv ~root:"/r" ~dir:"/r" ~pathspec:S.No_path ~exit_one:S.Finds_none ~max_bytes:5
-         [ "merge-base" ]
-     with
+    Alcotest.(check (list string)) "root, dir, bound, mode, name, must, then Git's own"
+      [ "sh"; "/r"; "/r/d"; "5"; "file"; "a.ml"; "1"; "log"; "-n1" ] rest;
+    (match S.git_argv ~root:"/r" ~dir:"/r" ~pathspec:S.No_path ~max_bytes:5 [ "worktree" ] with
      | "sh" :: "-c" :: _ :: whole ->
-       Alcotest.(check (list string)) "no file"
-         [ "sh"; "/r"; "/r"; "5"; "none"; ""; "0"; "none"; "merge-base" ] whole
+       Alcotest.(check (list string)) "no file" [ "sh"; "/r"; "/r"; "5"; "none"; ""; "0"; "worktree" ] whole
      | _ -> Alcotest.fail "argv shape")
   | _ -> Alcotest.fail "argv shape"
 
@@ -1101,8 +1097,8 @@ let test_git_question_names_the_places () =
     Alcotest.(check (list string)) "lines as the host runner gives them" [ "a"; "b" ]
       (W.For_testing_sandbox_git.git_output_lines answer.git_output)
 
-let git_view ~root ~dir ?(pathspec = S.No_path) ?exit_one ?(max_bytes = 1_000_000) args =
-  S.For_testing.git_with ?exit_one ~run:local_run ~root ~dir ~pathspec ~max_bytes args
+let git_view ~root ~dir ?(pathspec = S.No_path) ?(max_bytes = 1_000_000) args =
+  S.For_testing.git_with ~run:local_run ~root ~dir ~pathspec ~max_bytes args
 
 let viewed what = function
   | Ok (answer : S.git_answer) -> answer
@@ -1283,8 +1279,7 @@ let json_exn what = function
 
 let changes_in ?(default_branch_at = fun _ -> None) ~root dir =
   Eio_main.run (fun _ ->
-    W.For_testing_sandbox_git.work_changes ~base:root ~default_branch_at
-      ~ask:(fun ~exit_one args -> git_view ~root ~dir ~exit_one args))
+    W.For_testing_sandbox_git.work_changes ~base:root ~default_branch_at ~ask:(whole ~root ~dir))
   |> json_exn dir
 
 (* The [(path, change)] rows of a list of changes. *)
@@ -1370,52 +1365,53 @@ let test_changes_since_the_branch_parted () =
     git_in repo [ "commit"; "-q"; "--no-verify"; "-m"; "alone" ];
     Alcotest.(check string) "a branch that shares no commit" "nothing_shared" (kind (committed ())))
 
-(* A fetch of the last commit alone leaves out the commits that join two
-   branches. Git still knows where the default branch was at each fetch. *)
-let test_work_begun_in_a_shallow_clone () =
+(* Git reaches an old commit of both the short way round a merge, and does not
+   say that the later one lies behind history it does not have. *)
+let test_a_shallow_checkout_answers_what_it_can_prove () =
   let module J = Yojson.Safe.Util in
   with_git_fixture (fun ~root ~repo:upstream ~outside:_ ->
-    let commit repo file =
-      write (Filename.concat repo file) file;
-      git_in repo [ "add"; file ];
-      git_in repo [ "commit"; "-q"; "--no-verify"; "-m"; file ]
+    let commit name =
+      write (Filename.concat upstream name) name;
+      git_in upstream [ "add"; name ];
+      git_in upstream [ "commit"; "-q"; "--no-verify"; "-m"; name ]
+    in
+    let on_a_branch name =
+      git_in upstream [ "checkout"; "-q"; "-b"; name ];
+      commit (name ^ ".ml");
+      git_in upstream [ "checkout"; "-q"; "main" ]
     in
     git_in upstream [ "commit"; "-q"; "--no-verify"; "-m"; "first" ];
     git_in upstream [ "branch"; "-M"; "main" ];
-    commit upstream "second.ml";
-    let clone = Filename.concat root "clone" in
-    git_in upstream [ "clone"; "-q"; "--depth"; "1"; "file://" ^ upstream; clone ];
-    let worktree = Filename.concat root "wt" in
-    git_in clone [ "worktree"; "add"; "-q"; "-b"; "work"; worktree ];
-    commit worktree "work.ml";
-    let fetch_last branch = git_in clone [ "fetch"; "-q"; "--depth"; "1"; "origin"; branch ] in
-    let branch_upstream name ~at =
-      git_in upstream [ "checkout"; "-q"; "-b"; name; at ];
-      commit upstream (name ^ ".ml");
-      git_in upstream [ "checkout"; "-q"; "main" ]
+    commit "second.ml";
+    commit "third.ml";
+    on_a_branch "side";
+    commit "landed.ml";
+    on_a_branch "work";
+    commit "later.ml";
+    commit "latest.ml";
+    git_in upstream [ "merge"; "-q"; "--no-ff"; "--no-verify"; "-m"; "merge"; "side" ];
+    let shallow = Filename.concat root "shallow" in
+    git_in root [ "init"; "-q"; shallow ];
+    git_in shallow [ "remote"; "add"; "origin"; "file://" ^ upstream ];
+    let committed_at_depth depth =
+      git_in shallow
+        [ "fetch"; "-q"; "--depth"; string_of_int depth; "origin"; "main:refs/remotes/origin/main"
+        ; "work:refs/remotes/origin/work" ];
+      git_in shallow [ "symbolic-ref"; "refs/remotes/origin/HEAD"; "refs/remotes/origin/main" ];
+      git_in shallow [ "checkout"; "-q"; "--detach"; "origin/work" ];
+      Alcotest.(check string) "still without the whole history" "true"
+        (String.trim
+           (viewed "shallow" (git_view ~root ~dir:shallow [ "rev-parse"; "--is-shallow-repository" ]))
+             .git_output);
+      J.member "committed" (changes_in ~root shallow)
     in
-    commit upstream "third.ml";
-    fetch_last "main";
-    let committed dir = J.member "committed" (changes_in ~root dir) in
-    Alcotest.check rows "its own commits, not what the default branch had or got"
-      [ "wt/work.ml", "added" ]
-      (changed (J.member "changes" (committed worktree)));
-    commit upstream "fourth.ml";
-    branch_upstream "theirs" ~at:"main";
-    commit upstream "fifth.ml";
-    fetch_last "main";
-    git_in clone [ "fetch"; "-q"; "origin"; "theirs" ];
-    git_in clone [ "checkout"; "-q"; "--detach"; "FETCH_HEAD" ];
-    Alcotest.check rows "a branch begun between two fetches, without what the default branch has"
-      [ "clone/theirs.ml", "added" ]
-      (changed (J.member "changes" (committed clone)));
-    branch_upstream "unseen" ~at:"main~4";
-    fetch_last "unseen";
-    git_in clone [ "checkout"; "-q"; "--detach"; "FETCH_HEAD" ];
-    Alcotest.(check string) "a branch whose beginning was never fetched" "fork_not_fetched"
-      J.(member "kind" (committed clone) |> to_string);
-    failed_with "elsewhere Git's exit 1 is a failure" S.Git_failed
-      (git_view ~root ~dir:clone [ "merge-base"; "origin/main"; "HEAD" ]))
+    let kind json = J.(member "kind" json |> to_string) in
+    Alcotest.(check string) "no commit of both" "fork_not_fetched" (kind (committed_at_depth 1));
+    Alcotest.(check string) "one of both, and history missing after it" "fork_not_fetched"
+      (kind (committed_at_depth 3));
+    Alcotest.check rows "all history since the fork, and only this branch's file"
+      [ "shallow/work.ml", "added" ]
+      (changed (J.member "changes" (committed_at_depth 4))))
 
 (* A worktree usually lies inside its clone, where the scan for clones does
    not look. *)
@@ -1746,7 +1742,8 @@ let () =
             test_a_partial_clone_lacks_earlier_contents
         ; Alcotest.test_case "changes since the branch parted" `Quick
             test_changes_since_the_branch_parted
-        ; Alcotest.test_case "work begun in a shallow clone" `Quick test_work_begun_in_a_shallow_clone
+        ; Alcotest.test_case "a shallow checkout answers what it can prove" `Quick
+            test_a_shallow_checkout_answers_what_it_can_prove
         ; Alcotest.test_case "the registered default branch stands in" `Quick
             test_the_registered_default_branch_stands_in
         ; Alcotest.test_case "work folders are the clone and its worktrees" `Quick

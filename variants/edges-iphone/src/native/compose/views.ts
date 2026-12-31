@@ -32,7 +32,6 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.PathFillType
-import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.RadialGradientShader
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shader
@@ -230,27 +229,30 @@ fun Modifier.edges(shape: Shape, top: Pair<Dp, Color>? = null, right: Pair<Dp, C
   val outline = shape.createOutline(size, layoutDirection, this)
   val outer = if (outline is Outline.Rounded) outline.roundRect else RoundRect(0f, 0f, size.width, size.height)
   val lines = listOf(top, right, bottom, left)
-  val (t, r, b, l) = lines.map { it?.first?.toPx() ?: 0f }
+  val widths = lines.map { it?.first?.toPx() ?: 0f }
+  val (t, r, b, l) = widths
   val corners = listOf(Offset.Zero, Offset(size.width, 0f), Offset(size.width, size.height), Offset(0f, size.height))
   val ways = listOf(Offset(l, t), Offset(-r, t), Offset(-r, -b), Offset(l, -b))
   val radii = listOf(outer.topLeftCornerRadius, outer.topRightCornerRadius, outer.bottomRightCornerRadius, outer.bottomLeftCornerRadius)
-    .mapIndexed { i, radius -> CornerRadius(max(0f, radius.x - abs(ways[i].x)), max(0f, radius.y - abs(ways[i].y))) }
+  val inner = radii.mapIndexed { i, radius -> CornerRadius(max(0f, radius.x - abs(ways[i].x)), max(0f, radius.y - abs(ways[i].y))) }
   val ring = Path().apply {
     fillType = PathFillType.EvenOdd
     addRoundRect(outer)
-    addRoundRect(RoundRect(l, t, max(l, size.width - r), max(t, size.height - b), radii[0], radii[1], radii[2], radii[3]))
+    addRoundRect(RoundRect(l, t, max(l, size.width - r), max(t, size.height - b), inner[0], inner[1], inner[2], inner[3]))
   }
-  val far = min(size.width / max(l + r, 0.01f), size.height / max(t + b, 0.01f))
-  val colors = lines.indices.filter { lines[it] != null }.groupBy { lines[it]!!.second }
-  for ((color, sides) in colors) {
+  for ((color, sides) in lines.indices.filter { widths[it] > 0 }.groupBy { lines[it]!!.second }) {
     val part = Path()
     for (i in sides) {
       val next = (i + 1) % 4
-      val around = listOf(corners[i] - ways[i], corners[i] + ways[i] * far, corners[next] + ways[next] * far, corners[next] - ways[next])
+      val isLevel = i % 2 == 0
+      val most = (if (isLevel) size.width else size.height) / max(widths[(i + 3) % 4] + widths[next], 0.01f)
+      // It goes as far in as the curve of its corner does.
+      fun far(corner: Int) = min(most, max(1f, (if (isLevel) radii[corner].y else radii[corner].x) / widths[i]))
+      val around = listOf(corners[i] - ways[i], corners[i] + ways[i] * far(i), corners[next] + ways[next] * far(next), corners[next] - ways[next])
       around.forEachIndexed { at, (x, y) -> if (at == 0) part.moveTo(x, y) else part.lineTo(x, y) }
       part.close()
     }
-    drawPath(if (colors.size > 1) Path.combine(PathOperation.Intersect, ring, part) else ring, color)
+    clipPath(part) { drawPath(ring, color) }
   }
 }
 

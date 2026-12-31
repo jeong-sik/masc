@@ -24,11 +24,15 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: whole-tests }
+          - { os: ubuntu-24.04, what: native-tests }
+          - { os: macos-26, what: edges-iphone }
           - { os: ubuntu-24.04, what: edges-android }
           - { os: ubuntu-24.04, what: edges-flutter }
           - { os: ubuntu-24.04, what: edges-rn }
-          - { os: macos-26, what: edges-iphone }
+          - { os: macos-26, what: phone-script }
+          - { os: ubuntu-24.04, what: compose-phones }
+          - { os: ubuntu-24.04, what: flutter-phones }
+          - { os: ubuntu-24.04, what: rn-phones }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

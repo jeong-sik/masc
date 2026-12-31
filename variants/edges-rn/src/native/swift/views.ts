@@ -238,18 +238,21 @@ struct Edges: View {
       let inner = zip(outer, ways).map { CGSize(width: max(0, $0.width - $1.width), height: max(0, $0.height - $1.height)) }
       var ring = box(CGRect(origin: .zero, size: size), outer)
       ring.addPath(box(CGRect(x: leading, y: top, width: max(0, size.width - leading - trailing), height: max(0, size.height - top - bottom)), inner))
-      let colours = Set(lines.compactMap { $0?.0 }), far = min(size.width / max(leading + trailing, 0.01), size.height / max(top + bottom, 0.01))
       func point(_ corner: Int, _ along: CGFloat) -> CGPoint {
         let isRight = corner == 1 || corner == 2, isLow = corner > 1, x = ways[corner].width * along, y = ways[corner].height * along
         return CGPoint(x: isRight ? size.width - x : x, y: isLow ? size.height - y : y)
       }
-      for colour in colours {
+      for colour in Set(lines.compactMap { $0?.0 }) {
         var part = context, its = Path()
-        for side in 0..<4 where lines[side]?.0 == colour {
-          its.addLines([point(side, -1), point(side, far), point((side + 1) % 4, far), point((side + 1) % 4, -1)])
+        for side in 0..<4 where lines[side]?.0 == colour && widths[side] > 0 {
+          let next = (side + 1) % 4, isLevel = side % 2 == 0
+          let most = (isLevel ? size.width : size.height) / max(widths[(side + 3) % 4] + widths[next], 0.01)
+          // It goes as far in as the curve of its corner does.
+          func far(_ corner: Int) -> CGFloat { min(most, max(1, (isLevel ? outer[corner].height : outer[corner].width) / widths[side])) }
+          its.addLines([point(side, -1), point(side, far(side)), point(next, far(next)), point(next, -1)])
           its.closeSubpath()
         }
-        if colours.count > 1 { part.clip(to: its) }
+        part.clip(to: its)
         part.fill(ring, with: .color(colour), style: FillStyle(eoFill: true))
       }
     }

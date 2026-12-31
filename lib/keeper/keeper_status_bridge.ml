@@ -153,17 +153,18 @@ let runtime_blocker_observation_of_entry
    last observation, not stored: a later probe or dispatch that the lane
    delivers replaces it. A Keeper with no remote lane has no observation to
    read. A call can name another endpoint, and one that did not answer there
-   leaves the Keeper's own lane as it was. *)
+   leaves the Keeper's own lane as it was. A failure is left out only when the
+   declaration shows it was elsewhere; one that does not read hides nothing. *)
 let sandbox_lane_blocker_observation
       (config : Workspace_utils.config)
       (meta : keeper_meta)
   =
-  let is_own endpoint =
+  let is_elsewhere endpoint =
     match meta.sandbox_profile with
     | Keeper_types_profile_sandbox.Remote_ssh ->
-      Keeper_sandbox_ssh.is_own_endpoint ~base_path:config.base_path ~keeper_name:meta.name
+      Keeper_sandbox_ssh.is_another_endpoint ~base_path:config.base_path ~keeper_name:meta.name
         endpoint
-    | Keeper_types_profile_sandbox.Micro_vm | Keeper_types_profile_sandbox.Docker -> true
+    | Keeper_types_profile_sandbox.Micro_vm | Keeper_types_profile_sandbox.Docker -> false
   in
   match meta.sandbox_profile with
   | Keeper_types_profile_sandbox.Docker -> None
@@ -173,7 +174,8 @@ let sandbox_lane_blocker_observation
          ~base_path:config.base_path
          ~keeper_name:meta.name
      with
-     | Some (Keeper_sandbox_remote.Lane_failed { at; endpoint; detail }) when is_own endpoint ->
+     | Some (Keeper_sandbox_remote.Lane_failed { at; endpoint; detail })
+       when not (is_elsewhere endpoint) ->
        Some
          { surface = runtime_blocker_surface_of_lane_failure ~endpoint ~detail
          ; failed_at_unix = Some at

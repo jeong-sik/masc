@@ -34,6 +34,11 @@ val is_own_endpoint : base_path:string -> keeper_name:string -> string -> bool
     whose manifest cannot be read, or that declares no endpoint of its own,
     has no own endpoint to match, so the answer is [false]. *)
 
+val is_another_endpoint : base_path:string -> keeper_name:string -> string -> bool
+(** Whether the Keeper's manifest names an endpoint of its own and [name] is a
+    different one. When the manifest cannot be read, or names none, nothing
+    shows that [name] is not the Keeper's own, so the answer is [false]. *)
+
 (** Whether the endpoint a Keeper's declaration names is that Keeper's alone,
     among the Keepers declared under one base path. *)
 type own_endpoint_claim =

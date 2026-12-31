@@ -94,7 +94,8 @@ val sandbox_lane_blocker_observation :
     execution lane was not delivered ({!Keeper_sandbox_remote.lane_standing}),
     [None] when the lane answered, was never asked in this process, or the
     Keeper has no remote lane. A failure on another endpoint that a call named
-    is not the Keeper's own lane and gives [None]. Reads one in-memory list,
+    is not the Keeper's own lane and gives [None]; when the declaration does
+    not read, the failure stays. Reads one in-memory list,
     and for a failure the Keeper's declaration too; [failed_at_unix] is when
     the lane last failed. A Keeper that stops dispatching keeps this until its
     next probe or dispatch is delivered. *)

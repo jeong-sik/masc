@@ -1576,7 +1576,9 @@ let test_only_its_own_machine_blocks_a_keeper () =
   in
   check bool "another machine leaves it working" false
     (failed_on { endpoint with name = "mac-builder" });
-  check bool "its own machine blocks it" true (failed_on endpoint)
+  check bool "its own machine blocks it" true (failed_on endpoint);
+  save (Filename.concat base_path ".masc/config/keepers/keeper-a.toml") "[keeper\n";
+  check bool "a declaration that does not read hides no failure" true (failed_on endpoint)
 ;;
 
 let test_lane_status_tells_a_vm_from_an_account () =

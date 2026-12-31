@@ -227,9 +227,12 @@ your role, or `null`) and `"binding":{"kind":"pat",...}`.
 | 413 | The message is over the size limit: 20 MiB by default, 64 KiB while the server is still starting. |
 | 503 | The server cannot read its accounts, or `GET` or `DELETE /mcp` came while the server is still starting. Try again later. |
 
-While the server is still starting, `POST /mcp` answers a person with the tools
-in the table above only. There it issues no session and answers a message over
-64 KiB with a 413. Send `initialize` again once the server is up.
+While the server is still starting, `POST /mcp` runs the tools in the table
+above only, and answers a message over 64 KiB with a 413. A `tools/list` sent
+then waits until the server is up and gets the whole list. A client that stops
+waiting sooner keeps the tools it had. It lists them again when it hears
+`notifications/tools/list_changed` on a `subscriptions/listen` stream; a client
+without that stream has to connect again.
 
 ## Conversations
 

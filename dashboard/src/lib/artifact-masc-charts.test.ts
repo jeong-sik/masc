@@ -3,14 +3,14 @@ import { enhanceMascChartFigures, estimateTextWidthPx } from './artifact-masc-ch
 
 type Row = readonly (string | number)[]
 
-function draw(kind: string, rows: readonly Row[]): SVGElement | null {
+function draw(kind: string, rows: readonly Row[], width: 'preview' | 'narrow' = 'preview'): SVGElement | null {
   const cells = rows.map((row) => `<tr>${row.map((cell) => `<td>${cell}</td>`).join('')}</tr>`).join('')
   const doc = new DOMParser().parseFromString(
     `<figure data-masc-chart="${kind}"><figcaption>제목</figcaption><table>${cells}</table></figure>`,
     'text/html',
   )
   enhanceMascChartFigures(doc)
-  return doc.querySelector<SVGElement>(`svg[data-masc-chart-preview="${kind}"]`)
+  return doc.querySelector<SVGElement>(`svg[data-masc-chart-${width}="${kind}"]`)
 }
 
 /** The drawn shape of one table cell, found by what it says when pointed at. */
@@ -128,5 +128,77 @@ describe('names beside bars', () => {
     const cut = name(draw('bar', [['항목', '값'], [whole, 3], ['짧은 이름', 5]])!, whole)
     expect(cut.said.length).toBeLessThan(whole.length)
     expect(cut.start).toBeGreaterThanOrEqual(0)
+  })
+})
+
+describe('names under a narrow chart', () => {
+  const KINDS = ['column', 'stacked', 'line', 'area', 'heatmap'] as const
+  const days = (count: number, day: (n: number) => string): Row[] => Array.from({ length: count }, (_, i) => [day(i + 1), 3 + i])
+
+  /** Each name that stands there: the whole of it, what is drawn, and where it begins and ends. */
+  function names(kind: string, rows: readonly Row[]) {
+    // A heatmap names its columns, the other charts their rows.
+    const table = [['날짜', '건수'], ...rows]
+    const svg = draw(kind, kind === 'heatmap' ? table[0]!.map((_, i) => table.map((row) => row[i]!)) : table, 'narrow')!
+    return rows.flatMap(([name]) => {
+      const whole = String(name)
+      const el = Array.from(svg.querySelectorAll('text')).find((text) => text.querySelector('title')?.textContent === whole)
+      if (!el) return []
+      const said = el.firstChild!.textContent!
+      const half = estimateTextWidthPx(said, Number(el.getAttribute('font-size'))) / 2
+      const middle = Number(el.getAttribute('x'))
+      return [{ whole, said, start: middle - half, end: middle + half }]
+    })
+  }
+
+  it.each(KINDS)('keeps every date it shows whole, however many days a %s chart has', (kind) => {
+    for (let count = 2; count <= 31; count += 1) {
+      for (const day of [(n: number) => `12/${String(n).padStart(2, '0')}`, (n: number) => `2026-12-${String(n).padStart(2, '0')}`]) {
+        const shown = names(kind, days(count, day))
+        expect(shown.map(({ said }) => said)).toEqual(shown.map(({ whole }) => whole))
+        expect(shown.at(-1)?.whole).toBe(day(count))
+      }
+    }
+  })
+
+  it.each(KINDS)('keeps the names of a %s chart apart, inside the drawing, and each of them itself', (kind) => {
+    const shapes = [
+      (n: number) => `packages/agent_${n}`,
+      (n: number) => `2026-12-31 ${String(n % 24).padStart(2, '0')}:${n < 24 ? '00' : '30'}`,
+      (n: number) => `어린이집 원장 선생님 설문 응답 ${String.fromCharCode(64 + n)}형`,
+      (n: number) => `${['서울', '결제와 환불', '로그인이 안 됨', '그 밖의 여러 가지 문의'][n % 4]} ${n}`,
+    ]
+    for (const shape of shapes) {
+      for (let count = 2; count <= 31; count += 1) {
+        const all = Array.from({ length: count }, (_, i) => shape(i + 1))
+        const shown = names(kind, days(count, shape))
+        shown.forEach(({ whole, said, start, end }, i) => {
+          // The names are placed to a tenth of a unit.
+          expect(start).toBeGreaterThanOrEqual(-0.1)
+          expect(end).toBeLessThanOrEqual(320.1)
+          if (i > 0) expect(start).toBeGreaterThanOrEqual(shown[i - 1]!.end)
+          if (said === whole || shown.length === 1) return
+          const left = said.replace(/…$/, '')
+          expect(all.filter((other) => other.startsWith(left))).toEqual([whole])
+        })
+      }
+    }
+  })
+
+  it('cuts long names only as long as they still differ', () => {
+    const shown = names('column', [['서울특별시 어린이집', 3], ['부산광역시 어린이집', 5], ['제주특별자치도 어린이집', 4], ['세종특별자치시 어린이집', 2]])
+    expect(shown).toHaveLength(4)
+    expect(new Set(shown.map(({ said }) => said)).size).toBe(4)
+  })
+
+  it('moves the long name of the last point inside before it cuts more of it', () => {
+    const shown = names('line', [['계획', 3], ['화면', 5], ['개발', 4], ['단계별 확인과 배포', 2]])
+    expect(shown).toHaveLength(4)
+    const spaceRightOfTheLastPoint = 24
+    expect(shown.at(-1)!.end - shown.at(-1)!.start).toBeGreaterThan(2 * spaceRightOfTheLastPoint)
+  })
+
+  it('draws a chart whose rows all have the same name', () => {
+    expect(names('column', [['같은 이름의 긴 항목', 3], ['같은 이름의 긴 항목', 5], ['같은 이름의 긴 항목', 4]])).toHaveLength(3)
   })
 })

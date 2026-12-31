@@ -413,6 +413,9 @@ let test_browser_writers () =
   Alcotest.(check bool) "browser_url_writers keeps loopback IP hosts" true
     (E.browser_url_writers ~url:"http://127.0.0.1:9999/page"
      = [ L.Unknown_writer; L.Web_domain "127.0.0.1" ]);
+  Alcotest.(check bool) "browser_url_writers reads a backslash as a slash" true
+    (E.browser_url_writers ~url:"https://news.example.org\\@other.example/page"
+     = [ L.Unknown_writer; L.Web_domain "news.example.org" ]);
   Alcotest.(check bool) "browser_url_writers degrades to unknown when URL has no host" true
     (E.browser_url_writers ~url:"" = [ L.Unknown_writer ]);
   let browser_payload =

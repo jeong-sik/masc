@@ -230,8 +230,12 @@ let ask_effect ~continuation ~asked =
   | Some (_ : Channel.t) | None -> L.Posts_elsewhere
 ;;
 
+(* A browser reads a backslash in a web address as a slash, so
+   "https://host\\path" goes to that host. [source_host] refuses the text
+   because curl reads another host in it. *)
 let browser_url_writers ~url =
-  match Tool_misc_web_fetch.source_host url with
+  let as_browsers_read = String.map (function '\\' -> '/' | c -> c) url in
+  match Tool_misc_web_fetch.source_host as_browsers_read with
   | Some host -> [ L.Unknown_writer; L.Web_domain host ]
   | None -> [ L.Unknown_writer ]
 ;;

@@ -182,8 +182,9 @@ module For_testing : sig
       [review.unread_images] as [{reference; reason = {kind; ...}}] so the
       record names each image the judge did not see and why. The review reads
       them off the original the judge answered from, not off a later read.
-      A verdict on such a submission stays as it is; submitting again captures
-      the image anew. *)
+      A verdict on such a submission stays as it is. After a rejection,
+      submitting again captures the image anew; an approved Task is [Done] and
+      takes no further submission. *)
 
   (** What one review attempt asks of the retry scheduler. A request, not an
       outcome: whether a retry is armed is known only once the scheduler

@@ -546,6 +546,8 @@ describe('WikiTab & ArtifactsTab persistence, authoritative pruning, and epoch i
     }) as typeof fetch
   }
 
+  // The tabs are stored by an effect that runs after the strip is drawn, so a check that follows
+  // a change on screen waits for the stored value too.
   it('persists WikiTab openSlugs across reload for same account, prunes removed docs only on authoritative non-truncated index, and isolates accounts/workspaces/backends', async () => {
     resetAuthStateForTests()
     const sessionA = makeSignedInSession({ accountId: 'acc-alpha', role: 'admin', workspaceId: 'ws-alpha' })
@@ -591,7 +593,9 @@ describe('WikiTab & ArtifactsTab persistence, authoritative pruning, and epoch i
       expect(authView.queryByTestId('doc-tab-page-b')).not.toBeNull()
       expect(authView.queryByTestId('doc-tab-removed-page')).toBeNull()
     })
-    expect(readPersistedDocumentTabs(scopeA)).toEqual(['page-a', 'page-b'])
+    await waitFor(() => {
+      expect(readPersistedDocumentTabs(scopeA)).toEqual(['page-a', 'page-b'])
+    })
 
     // 3. Alt+] cycles from page-a -> page-b; Alt+W closes page-b
     fireEvent.keyDown(window, { key: ']', code: 'BracketRight', altKey: true })
@@ -602,7 +606,9 @@ describe('WikiTab & ArtifactsTab persistence, authoritative pruning, and epoch i
     await waitFor(() => {
       expect(authView.queryByTestId('doc-tab-page-b')).toBeNull()
     })
-    expect(readPersistedDocumentTabs(scopeA)).toEqual(['page-a'])
+    await waitFor(() => {
+      expect(readPersistedDocumentTabs(scopeA)).toEqual(['page-a'])
+    })
 
     // 4. Switching workspace MUST NOT bleed ws-alpha tabs into ws-beta
     await act(async () => {
@@ -632,7 +638,9 @@ describe('WikiTab & ArtifactsTab persistence, authoritative pruning, and epoch i
       expect(accBView.queryByTestId('doc-tab-page-a')).not.toBeNull()
     })
     expect(accBView.queryByTestId('doc-tab-page-b')).toBeNull()
-    expect(readPersistedDocumentTabs(scopeB)).toEqual(['page-a'])
+    await waitFor(() => {
+      expect(readPersistedDocumentTabs(scopeB)).toEqual(['page-a'])
+    })
     expect(readPersistedDocumentTabs(scopeA)).toEqual(['page-a', 'page-b'])
     accBView.unmount()
   })
@@ -678,8 +686,10 @@ describe('WikiTab & ArtifactsTab persistence, authoritative pruning, and epoch i
     })
     expect(view.getByTestId('doc-tab-u1')).toBeTruthy()
     expect(view.getByTestId('doc-tabs-overflow-trigger').textContent).toContain('+3')
-    expect(readPersistedDocumentTabs(scope)).toHaveLength(MAX_PERSISTED_DOCUMENT_TABS)
-    expect(readPersistedDocumentTabs(scope)).toContain('auto1')
+    await waitFor(() => {
+      expect(readPersistedDocumentTabs(scope)).toHaveLength(MAX_PERSISTED_DOCUMENT_TABS)
+      expect(readPersistedDocumentTabs(scope)).toContain('auto1')
+    })
     view.unmount()
   })
 
@@ -813,7 +823,9 @@ describe('WikiTab & ArtifactsTab persistence, authoritative pruning, and epoch i
       expect(authView.queryByTestId(`doc-tab-${artB}`)).not.toBeNull()
       expect(authView.queryByTestId(`doc-tab-${artGone}`)).toBeNull()
     })
-    expect(readPersistedDocumentTabs(scopeA)).toEqual([artA, artB])
+    await waitFor(() => {
+      expect(readPersistedDocumentTabs(scopeA)).toEqual([artA, artB])
+    })
 
     // 3. Switching account while mounted MUST NOT bleed acc-art-a's tabs into acc-art-b's sessionStorage
     const sessionB = makeSignedInSession({ accountId: 'acc-art-b', role: 'admin', workspaceId: 'ws-art' })
@@ -827,7 +839,9 @@ describe('WikiTab & ArtifactsTab persistence, authoritative pruning, and epoch i
       expect(authView.queryByTestId(`doc-tab-${artB}`)).toBeNull()
     })
     expect(readPersistedDocumentTabs(scopeA)).toEqual([artA, artB])
-    expect(readPersistedDocumentTabs(scopeB)).toEqual([artA])
+    await waitFor(() => {
+      expect(readPersistedDocumentTabs(scopeB)).toEqual([artA])
+    })
     authView.unmount()
 
     // 4. P1-1 regression: seeding ONLY [artGone] (no entityId/drafts) + authoritative [artA, artB]
@@ -844,7 +858,9 @@ describe('WikiTab & ArtifactsTab persistence, authoritative pruning, and epoch i
       expect(onlyGoneView.queryByTestId(`doc-tab-${artA}`)).not.toBeNull()
       expect(onlyGoneView.queryByTestId(`doc-tab-${artGone}`)).toBeNull()
     })
-    expect(readPersistedDocumentTabs(scopeA)).toEqual([artA])
+    await waitFor(() => {
+      expect(readPersistedDocumentTabs(scopeA)).toEqual([artA])
+    })
     onlyGoneView.unmount()
 
     // 5. P1-2 regression: with 8 unsaved dirty artifact drafts, opening a 9th clean artifact

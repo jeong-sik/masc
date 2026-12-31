@@ -380,6 +380,7 @@ let active_focus_label m =
                     | ( ( Nav.Keeper_chat
                         | Nav.Keeper_memory
                         | Nav.Keeper_work_sandbox
+                        | Nav.Keeper_files
                         | Nav.Keeper_config
                         | Nav.Keeper_identity )
                       , (Some _ | None) ) ->
@@ -409,6 +410,7 @@ let active_focus_label m =
                   | ( ( Nav.Keeper_chat
                       | Nav.Keeper_memory
                       | Nav.Keeper_work_sandbox
+                      | Nav.Keeper_files
                       | Nav.Keeper_config
                       | Nav.Keeper_identity )
                     , (Some _ | None) ) ->
@@ -430,6 +432,7 @@ let active_focus_label m =
                     | ( ( Nav.Keeper_chat
                         | Nav.Keeper_memory
                         | Nav.Keeper_work_sandbox
+                        | Nav.Keeper_files
                         | Nav.Keeper_config
                         | Nav.Keeper_identity )
                       , (Some _ | None) ) ->

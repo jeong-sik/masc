@@ -1,0 +1,94 @@
+(* TUI read model for GraphQL [Query.patchbay] group check runs.
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [patchbay_runs_graphql_query.ml] and
+   [patchbay_runs_graphql_query.mli].
+
+   Do NOT attach an [adapter.ocaml] to union types here:
+   [Planning_graphql_normalize] rewrites GraphQL union objects
+   [{"__typename":"T", ...}] into atdgen's native [["T", {...}]] form before
+   decoding (RFC #57418 §3.4). *)
+
+type check_run_canceller = [
+  | Keeper <json name="KEEPER">
+  | Operator <json name="OPERATOR">
+] <ocaml repr="classic">
+
+type check_run_ending = [
+  | Passed <json name="PASSED">
+  | Failed <json name="FAILED">
+  | Stopped <json name="STOPPED">
+  | No_verdict <json name="NO_VERDICT">
+  | Timed_out <json name="TIMED_OUT">
+  | Box_failed <json name="BOX_FAILED">
+  | Command_unreached <json name="COMMAND_UNREACHED">
+  | Cancelled_by_keeper <json name="CANCELLED_BY_KEEPER">
+  | Cancelled_by_operator <json name="CANCELLED_BY_OPERATOR">
+  | Interrupted <json name="INTERRUPTED">
+  | Run_raised <json name="RUN_RAISED">
+] <ocaml repr="classic">
+
+type check_run_progress = [
+  | First <json name="FIRST">
+  | Shrunk <json name="SHRUNK">
+  | Not_shrinking <json name="NOT_SHRINKING">
+  | Unread <json name="UNREAD">
+] <ocaml repr="classic">
+
+type check_run_running = {
+  stop_requested_by <json name="stopRequestedBy"> : check_run_canceller nullable;
+}
+
+type check_run_ended = {
+  ended_at <json name="endedAt"> : float;
+  ending : check_run_ending;
+  failed_steps <json name="failedSteps"> : string list;
+  progress : check_run_progress nullable;
+  sentence : string nullable;
+}
+
+type check_run_status = [
+  | PatchbayCheckRunRunning <json name="PatchbayCheckRunRunning"> of check_run_running
+  | PatchbayCheckRunEnded <json name="PatchbayCheckRunEnded"> of check_run_ended
+] <ocaml repr="classic">
+
+type check_run = {
+  id : string;
+  check : string;
+  keeper : string;
+  task : string;
+  runner : string;
+  started_at <json name="startedAt"> : float;
+  timeout_sec <json name="timeoutSec"> : int;
+  status : check_run_status;
+}
+
+type check_runs_listing = {
+  runs : check_run list;
+  unreadable_rows <json name="unreadableRows"> : int;
+  end_verified <json name="endVerified"> : bool;
+}
+
+type check_runs_unavailable = {
+  reason : string;
+}
+
+type check_runs = [
+  | PatchbayCheckRunsListing <json name="PatchbayCheckRunsListing"> of check_runs_listing
+  | PatchbayCheckRunsUnavailable <json name="PatchbayCheckRunsUnavailable"> of check_runs_unavailable
+] <ocaml repr="classic">
+
+type group = {
+  group_id <json name="id"> : string;
+  name : string;
+  check_runs <json name="checkRuns"> : check_runs;
+}
+
+type patchbay_snapshot = {
+  groups : group list;
+}
+
+type query_root = {
+  patchbay : patchbay_snapshot;
+}

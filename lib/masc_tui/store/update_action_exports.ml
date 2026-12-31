@@ -773,6 +773,7 @@ let open_external ~now (m : Model.t) =
               | ( ( Nav.Keeper_chat
                   | Nav.Keeper_trace
                   | Nav.Keeper_memory
+                  | Nav.Keeper_files
                   | Nav.Keeper_config )
                 , (Some _ | None) ) ->
                   let url_opt =

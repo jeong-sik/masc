@@ -138,6 +138,7 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
           m.runtime with
           exact_lane_runs = Observed.unreported;
           exact_run_detail = Observed.unreported;
+          patchbay_runs = Observed.unreported;
           models = Models_store.empty;
           setup_inventory = Observed.unreported;
           runtime_metrics = Observed.unreported;
@@ -158,6 +159,7 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
         {
           r1 with
           presets_listing = Observed.unreported;
+          patchbay_runs = Observed.unreported;
           presets_auth_denied = false;
           preset_detail = Observed.unreported;
           preset_restore = None;
@@ -201,6 +203,10 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
     if keep_setup_login then r2
     else
       Runtime_accounts_store.forget_setup_login r2
+  in
+  let keeper_changes =
+    if Rbac.is_allowed session Rbac.Workspace_read then m.keeper_changes
+    else Keeper_changes_store.leave_old_epoch m.keeper_changes
   in
   let keeper_context =
     if Rbac.can_admin session then m.keeper_context
@@ -313,6 +319,7 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
       config;
       infra;
       runtime;
+      keeper_changes;
       keeper_context;
       knowledge;
       work;

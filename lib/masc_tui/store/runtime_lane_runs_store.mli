@@ -20,3 +20,12 @@ val apply_exact_run_detail :
 
 val exact_run_detail_for :
   run_id:string -> Runtime_state.t -> Wire_lane_runs.exact_lane_run_detail option
+
+val apply_patchbay_runs :
+  observed_at:Clock.Mono.t ->
+  Wire_patchbay_runs.snapshot ->
+  Runtime_state.t ->
+  Runtime_state.t
+
+val patchbay_groups : Runtime_state.t -> Wire_patchbay_runs.group_runs list
+(** Patchbay groups whose check runs or group name match the current filter. *)

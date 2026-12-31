@@ -220,6 +220,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_account.setup_login_interrupted ~now ~attempt ~login_id ~error m
   | Msg.Reply_exact_lane_runs result ->
       Update_http_runtime.exact_lane_runs ~now result m
+  | Msg.Reply_patchbay_runs result ->
+      Update_http_runtime.patchbay_runs ~now result m
   | Msg.Reply_tool_series { query; started_at; result } ->
       Update_http_runtime.tool_series ~now ~query ~started_at result m
   | Msg.Reply_tools_dashboard { keeper; started_at; result } ->
@@ -384,6 +386,12 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_runtime.tool_quality ~now result m
   | Msg.Reply_keeper_board_attention_status { keeper; result } ->
       Update_http_keeper_context.keeper_board_attention_status ~now ~keeper result m
+  | Msg.Reply_keeper_git_checkouts { keeper; generation; result } ->
+      Update_http_keeper_context.keeper_git_checkouts ~now ~keeper ~generation
+        result m
+  | Msg.Reply_keeper_git_changes { keeper; folder; generation; result } ->
+      Update_http_keeper_context.keeper_git_changes ~now ~keeper ~folder
+        ~generation result m
   | Msg.Reply_keeper_waiting_inventory { keeper; result } ->
       Update_http_keeper_context.keeper_waiting_inventory ~now ~keeper result m
   | Msg.Reply_mcp_tools_list result ->

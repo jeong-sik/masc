@@ -883,6 +883,79 @@ let keeper_board_attention_status ~now ~keeper
         ~source:(Health.Source_keeper keeper) ~ko:"Board 판단 상태 조회"
         ~en:"Board judging status fetch" err m
 
+let keeper_git_checkouts ~now ~keeper ~generation
+    (result : (Wire_keeper_git_changes.work_folders, Msg.http_error) result)
+    (m : Model.t) =
+  let active_keeper = Model.selected_keeper_name m in
+  match result with
+  | Ok wf -> (
+      match
+        Keeper_changes_store.apply_checkouts ~observed_at:now ~active_keeper
+          ~keeper ~generation wf m.keeper_changes
+      with
+      | Keeper_changes_store.Stale_ignored -> (m, [])
+      | Keeper_changes_store.Applied keeper_changes ->
+          let next = { m with keeper_changes } in
+          (next, View_fetches.keeper_files_fetches next))
+  | Error err ->
+      if
+        not
+          (Keeper_changes_store.is_current_checkouts ~active_keeper ~keeper
+             ~generation m.keeper_changes)
+      then
+        Update_reply_failure.stale_err_reply ~now
+          ~source:(Health.Source_keeper keeper) ~ko:"작업 폴더 목록 조회"
+          ~en:"Keeper git checkouts fetch" err m
+      else
+        Update_reply_failure.read_err_reply ~now
+          ~fail:
+            (fun { settle_failed_read } (model : Model.t) ->
+              match
+                Keeper_changes_store.fail_checkouts ~active_keeper ~keeper
+                  ~generation ~settle:settle_failed_read model.keeper_changes
+              with
+              | Keeper_changes_store.Applied keeper_changes ->
+                  { model with keeper_changes }
+              | Keeper_changes_store.Stale_ignored -> model)
+          ~source:(Health.Source_keeper keeper) ~ko:"작업 폴더 목록 조회"
+          ~en:"Keeper git checkouts fetch" err m
+
+let keeper_git_changes ~now ~keeper ~folder ~generation
+    (result : (Wire_keeper_git_changes.folder_changes, Msg.http_error) result)
+    (m : Model.t) =
+  let active_keeper = Model.selected_keeper_name m in
+  match result with
+  | Ok fc -> (
+      match
+        Keeper_changes_store.apply_changes ~observed_at:now ~active_keeper
+          ~keeper ~folder ~generation fc m.keeper_changes
+      with
+      | Keeper_changes_store.Stale_ignored -> (m, [])
+      | Keeper_changes_store.Applied keeper_changes ->
+          ({ m with keeper_changes }, []))
+  | Error err ->
+      if
+        not
+          (Keeper_changes_store.is_current_changes ~active_keeper ~keeper ~folder
+             ~generation m.keeper_changes)
+      then
+        Update_reply_failure.stale_err_reply ~now
+          ~source:(Health.Source_keeper keeper) ~ko:"변경 파일 조회"
+          ~en:"Keeper git changes fetch" err m
+      else
+        Update_reply_failure.read_err_reply ~now
+          ~fail:
+            (fun { settle_failed_read } (model : Model.t) ->
+              match
+                Keeper_changes_store.fail_changes ~active_keeper ~keeper ~folder
+                  ~generation ~settle:settle_failed_read model.keeper_changes
+              with
+              | Keeper_changes_store.Applied keeper_changes ->
+                  { model with keeper_changes }
+              | Keeper_changes_store.Stale_ignored -> model)
+          ~source:(Health.Source_keeper keeper) ~ko:"변경 파일 조회"
+          ~en:"Keeper git changes fetch" err m
+
 let keeper_waiting_inventory ~now ~keeper
     (result : (Wire_keeper_waiting.keeper_waiting_inventory, Msg.http_error) result) (m : Model.t) =
   match result with

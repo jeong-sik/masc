@@ -245,6 +245,7 @@ let keeper_preview_has_inner_split m =
       | Nav.Keeper_chat
       | Nav.Keeper_memory
       | Nav.Keeper_work_sandbox
+      | Nav.Keeper_files
       | Nav.Keeper_config
       | Nav.Keeper_identity ->
           false)
@@ -450,6 +451,7 @@ let pane_rects m =
     | Nav.Keeper_chat
     | Nav.Keeper_memory
     | Nav.Keeper_work_sandbox
+    | Nav.Keeper_files
     | Nav.Keeper_config
     | Nav.Keeper_identity ->
         (r, Rect.empty)

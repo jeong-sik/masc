@@ -1025,6 +1025,7 @@ let test_keeper_dive_all_tabs () =
                 | Nav.Keeper_chat
                 | Nav.Keeper_trace
                 | Nav.Keeper_work_sandbox
+                | Nav.Keeper_files
                 | Nav.Keeper_config
                 | Nav.Keeper_identity ->
                     m
@@ -1051,6 +1052,7 @@ let test_keeper_dive_all_tabs () =
                     (contains_sub ~needle:"task-3898" text);
                   Alcotest.(check bool) "shows microVM guest in sandbox summary" true
                     (contains_sub ~needle:"apple_container" text)
+              | Nav.Keeper_files -> ()
               | Nav.Keeper_config ->
                   Alcotest.(check bool) "never leaks raw secret" false
                     (contains_sub ~needle:"sk-live" text);

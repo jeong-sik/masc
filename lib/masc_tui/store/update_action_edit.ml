@@ -91,7 +91,7 @@ let in_keepers (m : Model.t) =
   | Keeper_chat ->
       Option.bind chat_keeper (fun keeper -> Update_action_steps.take_back_message ~keeper m)
       |> Option.fold ~none:(m, []) ~some:Update_action_focus.focus_composer
-  | Keeper_work_sandbox | Keeper_config | Keeper_memory | Keeper_trace | Keeper_identity
+  | Keeper_work_sandbox | Keeper_files | Keeper_config | Keeper_memory | Keeper_trace | Keeper_identity
     when not in_detail ->
       (m, [])
   | Keeper_work_sandbox ->
@@ -101,7 +101,7 @@ let in_keepers (m : Model.t) =
           Nav_open.open_settings_at ~target Nav.Settings_keepers_companies m)
   | Keeper_memory ->
       memory_evolution { m with nav = { m.nav with keeper_detail_scroll_offset = 0 } }
-  | Keeper_trace | Keeper_identity -> (m, [])
+  | Keeper_trace | Keeper_files | Keeper_identity -> (m, [])
 
 let in_addons ~now (m : Model.t) =
   if m.runtime.addon_view = Catalog then

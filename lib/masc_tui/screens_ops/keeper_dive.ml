@@ -39,6 +39,8 @@ let render_tabs_body ?history_rows ~embedded ~name ~tab ~(model : Model.t) ~cach
         Keeper_memory_view.render_memory_tab grid ~rect ~theme ~model ~name ~focused
     | Nav.Keeper_work_sandbox ->
         Keeper_work_sandbox_view.render_work_sandbox_tab grid ~rect ~theme ~model ~name
+    | Nav.Keeper_files ->
+        Keeper_files_view.render_files_tab grid ~rect ~theme ~model ~name
     | Nav.Keeper_config ->
         Keeper_config_view.render_config_tab grid ~rect ~theme ~model ~name
     | Nav.Keeper_identity ->

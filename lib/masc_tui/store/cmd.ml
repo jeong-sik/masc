@@ -115,6 +115,7 @@ type get_request =
   | Get_setup_inventory
   | Get_setup_login_status of { login_id : string }
   | Get_exact_lane_runs of { limit : int }
+  | Get_patchbay_runs
   | Get_tool_series of Tool_usage.request
   | Get_tools_catalog of { keeper : string option }
   | Get_skills
@@ -202,6 +203,12 @@ type get_request =
   | Get_gate_tool_events of { window_minutes : int option }
   | Get_keeper_waiting_inventory of { keeper : string }
   | Get_keeper_board_attention_status of { keeper : string }
+  | Get_keeper_git_checkouts of { keeper : string; generation : int }
+  | Get_keeper_git_changes of {
+      keeper : string;
+      folder : string;
+      generation : int;
+    }
   | Get_skill_editor_sources
   | Get_async_requests
   | Get_prompts
@@ -879,6 +886,7 @@ let get_request_path = function
   | Get_setup_login_status { login_id } ->
       Wire_setup_login.setup_login_status_path ~login_id
   | Get_exact_lane_runs { limit } -> Wire_lane_runs.exact_lane_runs_path ~limit
+  | Get_patchbay_runs -> Wire_patchbay_runs.patchbay_runs_path
   | Get_tool_series query -> Tool_usage.path query
   | Get_tools_catalog { keeper } -> Wire_tool_catalog.dashboard_tools_path ?keeper ()
   | Get_skills -> Wire_skills.skills_path
@@ -964,6 +972,10 @@ let get_request_path = function
       Wire_keeper_waiting.keeper_waiting_inventory_path ~keeper
   | Get_keeper_board_attention_status { keeper } ->
       Wire_board_attention.keeper_board_attention_status_path ~keeper
+  | Get_keeper_git_checkouts { keeper; generation = _ } ->
+      Wire_keeper_git_changes.checkouts_path ~keeper
+  | Get_keeper_git_changes { keeper; folder; generation = _ } ->
+      Wire_keeper_git_changes.changes_path ~keeper ~folder
   | Get_skill_editor_sources -> Wire_skills.skill_editor_sources_path
   | Get_async_requests -> Wire_async_requests.async_requests_path
   | Get_prompts -> Wire_prompts.prompts_catalog_path
@@ -1472,6 +1484,9 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_runtime_accounts
   | Get_setup_inventory
   | Get_exact_lane_runs _
+  | Get_patchbay_runs
+  | Get_keeper_git_checkouts _
+  | Get_keeper_git_changes _
   | Get_tool_series _
   | Get_tools_catalog _
   | Get_skills

@@ -754,6 +754,7 @@ type http_reply =
     }
   | Reply_exact_lane_runs of
       (Wire_lane_runs.exact_lane_run list, http_error) result
+  | Reply_patchbay_runs of (Wire_patchbay_runs.snapshot, http_error) result
   | Reply_tool_series of {
       query : Tool_usage.request;
       started_at : Clock.Mono.t;
@@ -1030,6 +1031,17 @@ type http_reply =
   | Reply_keeper_board_attention_status of {
       keeper : string;
       result : (Wire_board_attention.board_attention_status, http_error) result;
+    }
+  | Reply_keeper_git_checkouts of {
+      keeper : string;
+      generation : int;
+      result : (Wire_keeper_git_changes.work_folders, http_error) result;
+    }
+  | Reply_keeper_git_changes of {
+      keeper : string;
+      folder : string;
+      generation : int;
+      result : (Wire_keeper_git_changes.folder_changes, http_error) result;
     }
   | Reply_mcp_tools_list of
       (Wire_mcp_tools.mcp_tool_schema_entry list, http_error) result

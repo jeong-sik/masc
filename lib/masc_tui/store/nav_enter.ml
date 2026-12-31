@@ -39,6 +39,10 @@ type enter_plan =
   | Enter_open_memory_reading of Knowledge_state.memory_reading_entry
   | Enter_scope_memory of string option
   | Enter_toggle_fact_category of string
+  | Enter_toggle_keeper_folder of {
+      keeper : string;
+      folder : string;
+    }
   | Enter_code_toggle_dir of {
       scope : Wire_infra.workspace_scope;
       path : string;
@@ -137,6 +141,22 @@ let keeper_enter_plan ~name ~tab (m : Model.t) : enter_plan =
                     };
                 ])
       | Some Keeper_identity_rows.Identity_github | None -> Enter_noop)
+  | Nav.Keeper_files -> (
+      match Keeper_changes_store.selected_row ~keeper:name m.keeper_changes with
+      | Some (Keeper_changes_store.Row_folder { folder; _ }) ->
+          Enter_toggle_keeper_folder { keeper = name; folder = folder.path }
+      | Some (Keeper_changes_store.Row_uncommitted_file { file; _ }) -> (
+          match file.change with
+          | Wire_keeper_git_changes.Repository -> Enter_noop
+          | Wire_keeper_git_changes.Tracked _
+          | Wire_keeper_git_changes.New_file
+          | Wire_keeper_git_changes.Unmerged ->
+              Enter_open_inspector
+                (Nav.File_inspector { keeper = name; path = file.path; line = 1 }))
+      | Some (Keeper_changes_store.Row_committed_file { file; _ }) ->
+          Enter_open_inspector
+            (Nav.File_inspector { keeper = name; path = file.path; line = 1 })
+      | None -> Enter_noop)
   | Nav.Keeper_chat
   | Nav.Keeper_memory
   | Nav.Keeper_work_sandbox
@@ -177,6 +197,16 @@ let keeper_enter_action ~name ~tab (m : Model.t) =
           knowledge = Knowledge_memory_store.toggle_fact_category cat m.knowledge;
         }
       , [] )
+  | Enter_toggle_keeper_folder { keeper; folder } ->
+      let keeper_changes, now_opened =
+        Keeper_changes_store.toggle_folder ~keeper ~folder m.keeper_changes
+      in
+      let next = { m with keeper_changes } in
+      let cmds =
+        if now_opened then View_fetches.keeper_files_fetches next else []
+      in
+      (next, cmds)
+  | Enter_open_inspector insp -> Nav_open.open_inspector m insp
   | Enter_noop
   | Enter_toggle_zoom
   | Enter_jump_keeper _
@@ -188,7 +218,6 @@ let keeper_enter_action ~name ~tab (m : Model.t) =
   | Enter_expand_company _
   | Enter_dispatch _
   | Enter_open_machine_stream _
-  | Enter_open_inspector _
   | Enter_attention _
   | Enter_fetch_memory_diff
   | Enter_open_memory_reading _
@@ -259,6 +288,8 @@ let enter_plan (m : Model.t) : enter_plan =
                        Nav.Keeper_trace
                     || Nav.equal_keeper_tab m.fleet.keeper_dive_tab
                          Nav.Keeper_identity
+                    || Nav.equal_keeper_tab m.fleet.keeper_dive_tab
+                         Nav.Keeper_files
                     || (Nav.equal_keeper_tab m.fleet.keeper_dive_tab
                           Nav.Keeper_memory
                        && Knowledge_state.equal_keeper_memory_subview
@@ -744,6 +775,15 @@ let dive_selected (m : Model.t) =
           knowledge = Knowledge_memory_store.toggle_fact_category cat m.knowledge;
         }
       , [] )
+  | Enter_toggle_keeper_folder { keeper; folder } ->
+      let keeper_changes, now_opened =
+        Keeper_changes_store.toggle_folder ~keeper ~folder m.keeper_changes
+      in
+      let next = { m with keeper_changes } in
+      let cmds =
+        if now_opened then View_fetches.keeper_files_fetches next else []
+      in
+      (next, cmds)
   | Enter_code_toggle_dir { scope; path } ->
       let was_expanded =
         Infra_store.String_set.mem path m.infra.code.expanded_dirs
@@ -912,6 +952,7 @@ let enter_hint (m : Model.t) =
     | Enter_open_inspector _ | Enter_attention _
     | Enter_fetch_memory_diff
     | Enter_scope_memory _ | Enter_toggle_fact_category _
+    | Enter_toggle_keeper_folder _
     | Enter_code_toggle_dir _ | Enter_code_open_file _
     | Enter_code_jump_match _ ->
         Enter_hint_dive

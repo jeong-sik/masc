@@ -802,10 +802,17 @@ let apply_dataset_notice (m : Model.t)
   | `Lane_addons -> Study_window.changed (reread_lane_addons m)
   | `Lane_addon_declarations -> Study_window.changed (reread_lane_addons ~declarations:true m)
   | `Browser_observation -> reread_lane_addons m
-  (* The model settings name the patches that call each order. *)
+  (* The model settings name the patches that call each order; the job runs
+     tab also shows Patchbay group check runs. *)
   | `Patchbay ->
-      Update_models.changed
-        { m with runtime = Runtime_addons_store.invalidate_impact m.runtime }
+      let runtime =
+        {
+          (Runtime_addons_store.invalidate_impact m.runtime) with
+          patchbay_runs = Observed.invalidate m.runtime.patchbay_runs;
+        }
+      in
+      let next, model_cmds = Update_models.changed { m with runtime } in
+      (next, model_cmds @ View_fetches.patchbay_runs_fetches next)
   | `Keeper_oauth_attempts -> (m, read_oauth_attempts ?keeper m)
   | `Repositories -> reread_repositories m
   | `Harness_verdicts -> reread_harness_verdicts m

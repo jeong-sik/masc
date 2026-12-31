@@ -110,6 +110,7 @@ type t = {
          stream the user left behind cannot rewrite the login now shown. *)
   exact_lane_runs : Wire_lane_runs.exact_lane_run list Observed.t;
   exact_run_detail : (string * Wire_lane_runs.exact_lane_run_detail) Observed.t;
+  patchbay_runs : Wire_patchbay_runs.snapshot Observed.t;
   addon_declaration_doc :
     (string * Wire_lane_addons.addon_declaration_document) Observed.t;
   pending_addon_decl_path : (string * int) option;
@@ -280,6 +281,7 @@ let empty =
     setup_login_attempt = 0;
     exact_lane_runs = Observed.unreported;
     exact_run_detail = Observed.absent;
+    patchbay_runs = Observed.unreported;
     addon_declaration_doc = Observed.absent;
     pending_addon_decl_path = None;
     addon_last_action_receipt = Observed.absent;

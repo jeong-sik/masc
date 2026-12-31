@@ -116,8 +116,8 @@ let subtitle (model : Model.t) ~embedded ~tab keeper =
           | tags -> Some (String.concat " " tags)
         in
         [ images; tools_shown model ]
-    | Nav.Keeper_trace | Nav.Keeper_memory | Nav.Keeper_work_sandbox | Nav.Keeper_config
-    | Nav.Keeper_identity ->
+    | Nav.Keeper_trace | Nav.Keeper_memory | Nav.Keeper_work_sandbox
+    | Nav.Keeper_files | Nav.Keeper_config | Nav.Keeper_identity ->
         []
   in
   let tab_name =
@@ -169,6 +169,8 @@ let hotkey (model : Model.t) ~embedded ~tab ~name =
   | Nav.Keeper_trace -> Some (trace_keys model ~embedded ~name)
   | Nav.Keeper_work_sandbox ->
       Some (say ~ko:"[S] 옷장 · [%] 영수증" ~en:"[S] Wardrobe · [%] Receipts")
+  | Nav.Keeper_files ->
+      Some (say ~ko:"[Enter] 열기/접기 · [r] 새로고침" ~en:"[Enter] Toggle/Open · [r] Reload")
   | Nav.Keeper_config ->
       Some (say ~ko:"[Enter] 편집 · [Ctrl+S] 저장" ~en:"[Enter] Edit · [Ctrl+S] Save")
   | Nav.Keeper_identity ->
@@ -191,8 +193,8 @@ let footer_hint (model : Model.t) ~embedded ~tab ~name =
   else
     match tab with
     | Nav.Keeper_chat -> Some (say ~ko:"[Ctrl+O] 도구 상세" ~en:"[Ctrl+O] Tools")
-    | Nav.Keeper_trace | Nav.Keeper_memory | Nav.Keeper_work_sandbox | Nav.Keeper_config
-    | Nav.Keeper_identity ->
+    | Nav.Keeper_trace | Nav.Keeper_memory | Nav.Keeper_work_sandbox
+    | Nav.Keeper_files | Nav.Keeper_config | Nav.Keeper_identity ->
         None
 
 let spec ~embedded ~tab ~activity ~(model : Model.t) ~name keeper : Card.spec =

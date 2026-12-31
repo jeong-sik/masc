@@ -1,0 +1,584 @@
+(* Behavioral tests for:
+   1. Checkout-grouped since_fork changed files (Keeper_changes_store,
+      reserve_first_reads, epoch/target/folder/generation stale-reply guards,
+      leave_old_epoch, and Enter toggle/file-peek).
+   2. Patchbay group check runs status (Runtime_job_runs fetch + reserve,
+      leave_old_epoch reset, and SSE `Patchbay dataset invalidation). *)
+
+open Masc_tui_core
+open Masc_tui_keymap
+open Masc_tui_protocol
+open Masc_tui_store
+
+let t0 = Clock.Mono.of_ns 1_000_000_000L
+let t1 = Clock.Mono.of_ns 2_000_000_000L
+let t2 = Clock.Mono.of_ns 3_000_000_000L
+
+let sample_keeper name : Wire_keepers_roster.keeper_summary =
+  {
+    name;
+    group = Some "core";
+    company = "core";
+    health = Wire_keepers_roster.Keeper_healthy;
+    paused = false;
+    keepalive_running = true;
+    activation_mode = Wire_keepers_roster.Activation_autonomous;
+    runtime = Wire_keepers_roster.Runs_on "rt-1";
+    model_id = Some "claude-opus";
+    current_task_id = None;
+    context =
+      Observed.known ~observed_at:t0
+        (Wire_keepers_roster.Context_measured
+           {
+             ratio = Some 0.25;
+             tokens = 50_000;
+             window = Some 200_000;
+             absolute_turn = Some 12;
+             measured_at_unix = None;
+           });
+    total_turns = Observed.known ~observed_at:t0 12;
+    last_turn_at_unix = Some 1_700_000_000.0;
+    active_turn = None;
+  }
+
+let initial_keepers () =
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
+  let fleet =
+    m0.fleet
+    |> Fleet_roster.apply_keepers ~observed_at:t0
+         [ sample_keeper "alpha"; sample_keeper "beta" ]
+    |> Fleet_roster.select_keeper "alpha"
+    |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_work_sandbox
+  in
+  {
+    m0 with
+    nav = { m0.nav with workspace = Nav.Keepers; pane_index = 1 };
+    fleet;
+  }
+
+let find_checkouts_cmd ~keeper cmds =
+  List.find_map
+    ((function
+      | Cmd.Http_get
+          { req = Cmd.Get_keeper_git_checkouts { keeper = k; generation }; _ }
+        when String.equal k keeper ->
+          Some generation
+      | _ -> None) [@warning "-4"])
+    cmds
+
+let find_changes_cmd ~keeper ~folder cmds =
+  List.find_map
+    ((function
+      | Cmd.Http_get
+          {
+            req = Cmd.Get_keeper_git_changes { keeper = k; folder = f; generation };
+            _;
+          }
+        when String.equal k keeper && String.equal f folder ->
+          Some generation
+      | _ -> None) [@warning "-4"])
+    cmds
+
+let has_patchbay_runs_cmd cmds =
+  List.exists
+    ((function
+      | Cmd.Http_get { req = Cmd.Get_patchbay_runs; _ } -> true
+      | _ -> false) [@warning "-4"])
+    cmds
+
+let has_exact_lane_runs_cmd cmds =
+  List.exists
+    ((function
+      | Cmd.Http_get { req = Cmd.Get_exact_lane_runs _; _ } -> true
+      | _ -> false) [@warning "-4"])
+    cmds
+
+let single_folder_wf : Wire_keeper_git_changes.work_folders =
+  {
+    folders = [ { path = "repo-a"; head = Branch "feat/parity" } ];
+    complete = true;
+  }
+
+let two_folders_wf : Wire_keeper_git_changes.work_folders =
+  {
+    folders =
+      [
+        { path = "repo-a"; head = Branch "feat/a" };
+        { path = "repo-b"; head = Detached };
+      ];
+    complete = true;
+  }
+
+let sample_changes ?(root = "repo-a") ?(file_path = "repo-a/src/app.ml") () :
+    Wire_keeper_git_changes.folder_changes =
+  {
+    root;
+    uncommitted =
+      {
+        files = [ { path = file_path; change = Tracked Modified } ];
+        total = 1;
+        withheld = 0;
+      };
+    committed =
+      Since_fork
+        {
+          default_branch = "main";
+          fork = "1234567890abcdef";
+          changes =
+            {
+              files = [ { path = root ^ "/src/lib.ml"; change = Added } ];
+              total = 1;
+              withheld = 0;
+            };
+        };
+  }
+
+let sample_patchbay_snapshot : Wire_patchbay_runs.snapshot =
+  {
+    groups =
+      [
+        {
+          group_id = "grp-core";
+          group_name = "Core";
+          check_runs =
+            Check_runs_listing
+              {
+                runs =
+                  [
+                    {
+                      id = "run-1";
+                      check = "dune-test";
+                      keeper = "alpha";
+                      task = "task-1";
+                      runner = "sandbox";
+                      started_at_unix = 1_700_000_000.0;
+                      timeout_sec = 120;
+                      status = Running { stop_requested_by = None };
+                    };
+                  ];
+                unreadable_rows = 0;
+                end_verified = true;
+              };
+        };
+      ];
+  }
+
+let press ~now key m =
+  Update.step ~now m (Msg.Key_event { key; mods = Keymap.Input.no_mods })
+
+let enter_keeper_files m =
+  (* Keeper_work_sandbox -> ']' (Sub_tab Next) -> Keeper_files, via full Update.step *)
+  press ~now:t0 (Keymap.Input.Char "]") m
+
+let step_reply ~now ~epoch reply m =
+  Update.step ~now m (Msg.Http_reply { epoch; reply })
+
+let trigger_epoch_advance ~now m =
+  step_reply ~now ~epoch:m.Model.epoch
+    (Msg.Reply_keeper_lifecycle
+       {
+         keeper = "alpha";
+         op = Wire_keeper_lifecycle.Keeper_wakeup;
+         req_seq = 99;
+         modal_submission_id = None;
+         result =
+           Error
+             (Msg.Workspace_mismatch
+                {
+                  expected_instance = Some "inst-1";
+                  observed_instance = Some "inst-2";
+                  observed_workspace_sha256 = None;
+                  message = "workspace changed";
+                });
+       })
+    m
+
+(* --- Feature 1 behavioral tests --- *)
+
+let test_keeper_files_reserve_auto_open_and_settle () =
+  let m0 = initial_keepers () in
+  let m1, cmds1 = enter_keeper_files m0 in
+  Alcotest.(check bool) "tab moved to Keeper_files" true
+    (Nav.equal_keeper_tab m1.fleet.keeper_dive_tab Nav.Keeper_files);
+  let gen_co =
+    match find_checkouts_cmd ~keeper:"alpha" cmds1 with
+    | Some g -> g
+    | None -> Alcotest.fail "expected Get_keeper_git_checkouts for alpha"
+  in
+  Alcotest.(check bool) "reserve_first_reads marked checkouts loading" true
+    (Observed.is_loading
+       (Keeper_changes_store.checkouts_for ~keeper:"alpha" m1.keeper_changes));
+  (* Deliver single checkout -> auto-opens repo-a and fetches its changes *)
+  let m2, cmds2 =
+    step_reply ~now:t1 ~epoch:m1.epoch
+      (Msg.Reply_keeper_git_checkouts
+         { keeper = "alpha"; generation = gen_co; result = Ok single_folder_wf })
+      m1
+  in
+  Alcotest.(check bool) "single checkout auto-opened" true
+    (Keeper_changes_store.is_folder_open ~keeper:"alpha" ~folder:"repo-a"
+       m2.keeper_changes);
+  let gen_ch =
+    match find_changes_cmd ~keeper:"alpha" ~folder:"repo-a" cmds2 with
+    | Some g -> g
+    | None -> Alcotest.fail "expected Get_keeper_git_changes for auto-opened repo-a"
+  in
+  Alcotest.(check bool) "reserve_first_reads marked folder changes loading" true
+    (Observed.is_loading
+       (Keeper_changes_store.changes_for ~keeper:"alpha" ~folder:"repo-a"
+          m2.keeper_changes));
+  let m3, _ =
+    step_reply ~now:t2 ~epoch:m2.epoch
+      (Msg.Reply_keeper_git_changes
+         {
+           keeper = "alpha";
+           folder = "repo-a";
+           generation = gen_ch;
+           result = Ok (sample_changes ());
+         })
+      m2
+  in
+  match
+    Observed.to_option
+      (Keeper_changes_store.changes_for ~keeper:"alpha" ~folder:"repo-a"
+         m3.keeper_changes)
+  with
+  | Some fc ->
+      Alcotest.(check string) "settled folder root" "repo-a" fc.root;
+      Alcotest.(check int) "settled uncommitted total" 1 fc.uncommitted.total
+  | None -> Alcotest.fail "expected settled folder_changes"
+
+let test_stale_reply_guards_epoch_target_folder_generation () =
+  let m0 = initial_keepers () in
+  let m1, cmds1 = enter_keeper_files m0 in
+  let gen_co =
+    Option.get (find_checkouts_cmd ~keeper:"alpha" cmds1)
+  in
+  (* 1. Target-name guard: switch selected keeper alpha -> beta, late alpha reply rejected *)
+  let m_beta =
+    { m1 with fleet = Fleet_roster.select_keeper "beta" m1.fleet }
+  in
+  let m_after_wrong_target, _ =
+    step_reply ~now:t1 ~epoch:m_beta.epoch
+      (Msg.Reply_keeper_git_checkouts
+         { keeper = "alpha"; generation = gen_co; result = Ok single_folder_wf })
+      m_beta
+  in
+  Alcotest.(check bool) "wrong target-name reply ignored" true
+    (Option.is_none
+       (Observed.to_option
+          (Keeper_changes_store.checkouts_for ~keeper:"alpha"
+             m_after_wrong_target.keeper_changes)));
+
+  (* 2. Generation guard on checkouts: refresh bumps generation; old generation reply rejected *)
+  let m_refreshed, cmds_ref =
+    press ~now:t1 (Keymap.Input.Char "r") m1
+  in
+  let gen_co_new =
+    Option.get (find_checkouts_cmd ~keeper:"alpha" cmds_ref)
+  in
+  Alcotest.(check bool) "refresh bumped checkouts generation" true
+    (gen_co_new > gen_co);
+  let m_old_gen, _ =
+    step_reply ~now:t1 ~epoch:m_refreshed.epoch
+      (Msg.Reply_keeper_git_checkouts
+         { keeper = "alpha"; generation = gen_co; result = Ok single_folder_wf })
+      m_refreshed
+  in
+  Alcotest.(check bool) "stale checkouts generation rejected" true
+    (Option.is_none
+       (Observed.to_option
+          (Keeper_changes_store.checkouts_for ~keeper:"alpha"
+             m_old_gen.keeper_changes)));
+
+  (* Settle with current generation (two folders -> neither auto-opened) *)
+  let m_two, _ =
+    step_reply ~now:t1 ~epoch:m_refreshed.epoch
+      (Msg.Reply_keeper_git_checkouts
+         { keeper = "alpha"; generation = gen_co_new; result = Ok two_folders_wf })
+      m_refreshed
+  in
+  Alcotest.(check bool) "two folders do not auto-open" false
+    (Keeper_changes_store.is_folder_open ~keeper:"alpha" ~folder:"repo-a"
+       m_two.keeper_changes);
+
+  (* Open repo-a via Enter -> emits changes request and reserves slot *)
+  let m_open, cmds_open =
+    press ~now:t1 Keymap.Input.Enter m_two
+  in
+  let gen_ch_a =
+    Option.get (find_changes_cmd ~keeper:"alpha" ~folder:"repo-a" cmds_open)
+  in
+
+  (* 3. Folder-path guard: reply for unopened repo-b rejected *)
+  let m_wrong_folder, _ =
+    step_reply ~now:t2 ~epoch:m_open.epoch
+      (Msg.Reply_keeper_git_changes
+         {
+           keeper = "alpha";
+           folder = "repo-b";
+           generation = gen_ch_a;
+           result = Ok (sample_changes ~root:"repo-b" ());
+         })
+      m_open
+  in
+  Alcotest.(check bool) "unopened folder reply rejected" true
+    (Option.is_none
+       (Observed.to_option
+          (Keeper_changes_store.changes_for ~keeper:"alpha" ~folder:"repo-b"
+             m_wrong_folder.keeper_changes)));
+
+  (* 4. Folder-path guard: closing repo-a before reply arrives rejects reply *)
+  let m_closed, _ =
+    press ~now:t2 Keymap.Input.Enter m_open
+  in
+  Alcotest.(check bool) "repo-a closed by Enter" false
+    (Keeper_changes_store.is_folder_open ~keeper:"alpha" ~folder:"repo-a"
+       m_closed.keeper_changes);
+  let m_after_close, _ =
+    step_reply ~now:t2 ~epoch:m_closed.epoch
+      (Msg.Reply_keeper_git_changes
+         {
+           keeper = "alpha";
+           folder = "repo-a";
+           generation = gen_ch_a;
+           result = Ok (sample_changes ());
+         })
+      m_closed
+  in
+  Alcotest.(check bool) "reply for closed folder rejected" true
+    (Option.is_none
+       (Observed.to_option
+          (Keeper_changes_store.changes_for ~keeper:"alpha" ~folder:"repo-a"
+             m_after_close.keeper_changes)));
+
+  (* 5. Generation guard on folder changes: refresh while open rejects old gen *)
+  let m_open_ref, cmds_open_ref =
+    press ~now:t2 (Keymap.Input.Char "r") m_open
+  in
+  let gen_ch_a2 =
+    Option.get (find_changes_cmd ~keeper:"alpha" ~folder:"repo-a" cmds_open_ref)
+  in
+  Alcotest.(check bool) "refresh bumped changes generation" true
+    (gen_ch_a2 > gen_ch_a);
+  let m_stale_ch, _ =
+    step_reply ~now:t2 ~epoch:m_open_ref.epoch
+      (Msg.Reply_keeper_git_changes
+         {
+           keeper = "alpha";
+           folder = "repo-a";
+           generation = gen_ch_a;
+           result = Ok (sample_changes ~file_path:"repo-a/stale.ml" ());
+         })
+      m_open_ref
+  in
+  Alcotest.(check bool) "stale folder generation rejected" true
+    (Option.is_none
+       (Observed.to_option
+          (Keeper_changes_store.changes_for ~keeper:"alpha" ~folder:"repo-a"
+             m_stale_ch.keeper_changes)));
+
+  (* 6. Epoch guard: old epoch reply dropped *)
+  let m_new_epoch = { m_open_ref with epoch = Epoch.next m_open_ref.epoch } in
+  let m_old_epoch, _ =
+    step_reply ~now:t2 ~epoch:m_open_ref.epoch
+      (Msg.Reply_keeper_git_changes
+         {
+           keeper = "alpha";
+           folder = "repo-a";
+           generation = gen_ch_a2;
+           result = Ok (sample_changes ());
+         })
+      m_new_epoch
+  in
+  Alcotest.(check bool) "old epoch reply dropped" true
+    (Option.is_none
+       (Observed.to_option
+          (Keeper_changes_store.changes_for ~keeper:"alpha" ~folder:"repo-a"
+             m_old_epoch.keeper_changes)))
+
+let test_leave_old_epoch_resets_keeper_changes () =
+  let m0 = initial_keepers () in
+  let m1, cmds1 = enter_keeper_files m0 in
+  let gen_co = Option.get (find_checkouts_cmd ~keeper:"alpha" cmds1) in
+  Alcotest.(check bool) "loading before epoch change" true
+    (Observed.is_loading
+       (Keeper_changes_store.checkouts_for ~keeper:"alpha" m1.keeper_changes));
+  let m_reset, _ = trigger_epoch_advance ~now:t1 m1 in
+  Alcotest.(check bool) "epoch advanced" false
+    (Epoch.equal m1.epoch m_reset.epoch);
+  Alcotest.(check bool) "leave_old_epoch clears loading checkouts" false
+    (Observed.is_loading
+       (Keeper_changes_store.checkouts_for ~keeper:"alpha" m_reset.keeper_changes));
+  let next_gen =
+    Keeper_changes_store.next_checkouts_generation ~keeper:"alpha"
+      m_reset.keeper_changes
+  in
+  Alcotest.(check bool) "generation floor advanced strictly past old generation"
+    true (next_gen > gen_co)
+
+let test_enter_on_changed_file_opens_file_inspector () =
+  let m0 = initial_keepers () in
+  let m1, cmds1 = enter_keeper_files m0 in
+  let gen_co = Option.get (find_checkouts_cmd ~keeper:"alpha" cmds1) in
+  let m2, cmds2 =
+    step_reply ~now:t1 ~epoch:m1.epoch
+      (Msg.Reply_keeper_git_checkouts
+         { keeper = "alpha"; generation = gen_co; result = Ok single_folder_wf })
+      m1
+  in
+  let gen_ch =
+    Option.get (find_changes_cmd ~keeper:"alpha" ~folder:"repo-a" cmds2)
+  in
+  let m3, _ =
+    step_reply ~now:t2 ~epoch:m2.epoch
+      (Msg.Reply_keeper_git_changes
+         {
+           keeper = "alpha";
+           folder = "repo-a";
+           generation = gen_ch;
+           result = Ok (sample_changes ());
+         })
+      m2
+  in
+  (* Move down from folder row (0) to first uncommitted file row (1), press Enter *)
+  let m4, _ =
+    press ~now:t2 Keymap.Input.Down m3
+  in
+  let m5, _ = press ~now:t2 Keymap.Input.Enter m4 in
+  match Model.active_inspector m5 with
+  | Some (Nav.File_inspector { keeper; path; line }) ->
+      Alcotest.(check string) "inspector keeper" "alpha" keeper;
+      Alcotest.(check string) "inspector path" "repo-a/src/app.ml" path;
+      Alcotest.(check int) "inspector line" 1 line
+  | Some
+      ( Nav.Verification_inspector _
+      | Nav.Tool_inspector _
+      | Nav.Skill_inspector _
+      | Nav.Exact_run_inspector _ )
+  | None ->
+      Alcotest.fail "expected File_inspector on changed file"
+
+(* --- Feature 2 behavioral tests --- *)
+
+let test_patchbay_runs_fetch_reserve_and_leave_old_epoch () =
+  let m0 =
+    Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ()
+  in
+  let m_rt =
+    {
+      m0 with
+      nav = { m0.nav with workspace = Nav.Runtime };
+      runtime = Runtime_state.set_tab Nav.Runtime_efficiency_spend m0.runtime;
+    }
+  in
+  (* Step from Efficiency_spend -> ']' (Sub_tab Next) -> Runtime_job_runs *)
+  let m1, cmds1 =
+    press ~now:t0 (Keymap.Input.Char "]") m_rt
+  in
+  Alcotest.(check bool) "tab is Runtime_job_runs" true
+    (Nav.equal_runtime_tab m1.runtime.active_tab Nav.Runtime_job_runs);
+  Alcotest.(check bool) "fetches Get_exact_lane_runs" true
+    (has_exact_lane_runs_cmd cmds1);
+  Alcotest.(check bool) "fetches Get_patchbay_runs" true
+    (has_patchbay_runs_cmd cmds1);
+  Alcotest.(check bool) "reserve_first_reads marks patchbay_runs loading" true
+    (Observed.is_loading m1.runtime.patchbay_runs);
+  (* Epoch change clears loading state cleanly *)
+  let m_reset, _ = trigger_epoch_advance ~now:t1 m1 in
+  Alcotest.(check bool) "leave_old_epoch clears patchbay_runs loading" false
+    (Observed.is_loading m_reset.runtime.patchbay_runs);
+  (* Reply settles patchbay_runs *)
+  let m_settled, _ =
+    step_reply ~now:t1 ~epoch:m1.epoch
+      (Msg.Reply_patchbay_runs (Ok sample_patchbay_snapshot))
+      m1
+  in
+  Alcotest.(check int) "one patchbay group settled" 1
+    (List.length (Runtime_lane_runs_store.patchbay_groups m_settled.runtime))
+
+let test_patchbay_sse_invalidation () =
+  let m0 =
+    Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ()
+  in
+  let seeded =
+    {
+      m0 with
+      runtime =
+        Runtime_lane_runs_store.apply_patchbay_runs ~observed_at:t0
+          sample_patchbay_snapshot m0.runtime;
+    }
+  in
+  let sse_patchbay m =
+    Update.step ~now:t1 m
+      (Msg.Sse_event
+         {
+           epoch = m.Model.epoch;
+           event =
+             Msg.Sse_observer_delivery
+               {
+                 cursor = Some 1;
+                 decoded =
+                   Wire_observer.Event
+                     (Wire_observer.Dataset_changed
+                        { dataset = `Patchbay; keeper = None });
+               };
+         })
+  in
+  (* On Runtime_job_runs: invalidates and refetches Get_patchbay_runs *)
+  let on_runs =
+    {
+      seeded with
+      nav = { seeded.nav with workspace = Nav.Runtime };
+      runtime = Runtime_state.set_tab Nav.Runtime_job_runs seeded.runtime;
+    }
+  in
+  let m_runs_after, cmds_runs = sse_patchbay on_runs in
+  Alcotest.(check bool) "on Runtime_job_runs marks patchbay_runs stale" true
+    (Observed.is_stale m_runs_after.runtime.patchbay_runs);
+  Alcotest.(check bool) "on Runtime_job_runs refetches Get_patchbay_runs" true
+    (has_patchbay_runs_cmd cmds_runs);
+
+  (* On another workspace: marks stale and emits zero Get_patchbay_runs *)
+  let on_knowledge =
+    { seeded with nav = { seeded.nav with workspace = Nav.Knowledge } }
+  in
+  let m_away, cmds_away = sse_patchbay on_knowledge in
+  Alcotest.(check bool) "away from Runtime_job_runs marks patchbay_runs stale"
+    true (Observed.is_stale m_away.runtime.patchbay_runs);
+  Alcotest.(check bool) "away from Runtime_job_runs does not fetch" false
+    (has_patchbay_runs_cmd cmds_away);
+
+  (* Navigating back to Runtime_job_runs fetches stale patchbay_runs *)
+  let back =
+    {
+      m_away with
+      nav = { m_away.nav with workspace = Nav.Runtime };
+      runtime = Runtime_state.set_tab Nav.Runtime_job_runs m_away.runtime;
+    }
+  in
+  Alcotest.(check bool) "returning to Runtime_job_runs refetches stale slot"
+    true (has_patchbay_runs_cmd (View_fetches.fetches_for_current_view back))
+
+let () =
+  Alcotest.run "keeper_changes_and_patchbay_runs"
+    [
+      ( "keeper_files",
+        [
+          Alcotest.test_case "reserve, auto-open, and settle" `Quick
+            test_keeper_files_reserve_auto_open_and_settle;
+          Alcotest.test_case "epoch/target/folder/generation stale-reply guards"
+            `Quick test_stale_reply_guards_epoch_target_folder_generation;
+          Alcotest.test_case "leave_old_epoch resets keeper_changes" `Quick
+            test_leave_old_epoch_resets_keeper_changes;
+          Alcotest.test_case "Enter on changed file opens File_inspector" `Quick
+            test_enter_on_changed_file_opens_file_inspector;
+        ] );
+      ( "patchbay_runs",
+        [
+          Alcotest.test_case "fetch, reserve_first_reads, and leave_old_epoch"
+            `Quick test_patchbay_runs_fetch_reserve_and_leave_old_epoch;
+          Alcotest.test_case "SSE patchbay dataset invalidation" `Quick
+            test_patchbay_sse_invalidation;
+        ] );
+    ]

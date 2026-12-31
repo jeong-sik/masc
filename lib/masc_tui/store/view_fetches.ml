@@ -221,6 +221,69 @@ let internal_agent_run_fetches (m : Model.t) =
     (tab_reqs @ detail_reqs)
   |> Rbac_policy.filter_cmds m.auth_session
 
+let patchbay_runs_fetches (m : Model.t) =
+  match Model.active_inspector m with
+  | Some _ -> []
+  | None ->
+      if
+        Nav.equal_workspace m.nav.workspace Nav.Runtime
+        && Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_job_runs
+        && needs_read ~force:false m m.runtime.patchbay_runs
+      then
+        Rbac_policy.filter_cmds m.auth_session
+          [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_patchbay_runs } ]
+      else []
+
+let keeper_files_reqs ~force ~name (m : Model.t) =
+  let kc = m.keeper_changes in
+  let checkouts_needed =
+    needs_read ~force m (Keeper_changes_store.checkouts_for ~keeper:name kc)
+  in
+  let folder_reqs =
+    Keeper_changes_store.opened_folders_for ~keeper:name kc
+    |> List.filter_map (fun folder ->
+        if
+          needs_read ~force m
+            (Keeper_changes_store.changes_for ~keeper:name ~folder kc)
+        then
+          Some
+            (Cmd.Get_keeper_git_changes
+               {
+                 keeper = name;
+                 folder;
+                 generation =
+                   Keeper_changes_store.next_changes_generation ~keeper:name
+                     ~folder kc;
+               })
+        else None)
+  in
+  folder_reqs
+  |> add_if checkouts_needed
+       (Cmd.Get_keeper_git_checkouts
+          {
+            keeper = name;
+            generation =
+              Keeper_changes_store.next_checkouts_generation ~keeper:name kc;
+          })
+
+let keeper_files_fetches ?(force = false) (m : Model.t) =
+  match Model.active_inspector m with
+  | Some _ -> []
+  | None -> (
+      if
+        Nav.equal_workspace m.nav.workspace Nav.Keepers
+        && not (Model.is_personal_keepers_mode m)
+        && Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_files
+      then
+        match Model.selected_keeper_name m with
+        | Some name ->
+            List.map
+              (fun req -> Cmd.Http_get { epoch = m.epoch; req })
+              (keeper_files_reqs ~force ~name m)
+            |> Rbac_policy.filter_cmds m.auth_session
+        | None -> []
+      else [])
+
 let needs_sandbox_fleet ~force (m : Model.t) =
   match m.infra.sandboxes with
   | Observed.Absent -> force
@@ -851,6 +914,7 @@ let keeper_tab_fetches ~force ~name ~tab (m : Model.t) =
       |> wardrobe_reqs ~force ~name m
       |> add_if sandbox_needed (Cmd.Get_keeper_sandbox { keeper = name })
       |> candle_ledger_reqs ~force m
+  | Nav.Keeper_files -> keeper_files_reqs ~force ~name m
   | Nav.Keeper_config ->
       let target = Wire_config.Target_keeper name in
       let schema_needed =
@@ -1474,7 +1538,11 @@ let fetches_for_workspace ~force (m : Model.t) =
                (needs_fetch ~force m.runtime.efficiency)
                (Cmd.Get_efficiency)
           |> add_keeper_costs ~force m
-      | Nav.Runtime_job_runs -> add_job_run_reads ~force m.runtime []
+      | Nav.Runtime_job_runs ->
+          add_job_run_reads ~force m.runtime []
+          |> add_if
+               (needs_read ~force m m.runtime.patchbay_runs)
+               Cmd.Get_patchbay_runs
       | Nav.Runtime_tools_usage ->
           let quality_reqs =
             match m.runtime.tools_subview with

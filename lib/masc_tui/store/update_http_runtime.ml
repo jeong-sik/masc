@@ -158,6 +158,26 @@ let exact_lane_runs ~now
         ~source:(Health.Source_runtime "exact") ~ko:"내부 작업 기록 조회"
         ~en:"Internal job runs fetch" err m
 
+let patchbay_runs ~now
+    (result : (Wire_patchbay_runs.snapshot, Msg.http_error) result) (m : Model.t) =
+  match result with
+  | Ok snapshot ->
+      ( {
+          m with
+          runtime =
+            Runtime_lane_runs_store.apply_patchbay_runs ~observed_at:now snapshot
+              m.runtime;
+        }
+      , [] )
+  | Error err ->
+      Update_reply_failure.read_err_reply ~now
+        ~fail:
+          (fun { settle_failed_read } ->
+            on_runtime (fun (x : Runtime_state.t) ->
+                { x with patchbay_runs = settle_failed_read x.patchbay_runs }))
+        ~source:(Health.Source_runtime "patchbay") ~ko:"Patchbay 체크 실행 조회"
+        ~en:"Patchbay check runs fetch" err m
+
 let tool_series ~now ~(query : Tool_usage.request) ~(started_at : Clock.Mono.t)
     (result : (Wire_tool_series.summary, Msg.http_error) result) (m : Model.t) =
   let inspector = Model.inspected_tool_backend m in

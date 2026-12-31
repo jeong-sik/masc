@@ -223,6 +223,16 @@ let keeper_tab_max_scroll ~embedded (m : Model.t) ~name ~tab =
           + max 1 n_posts
         in
         max 0 (total_rows - max 1 left_h)
+    | Nav.Keeper_files ->
+        let n_rows =
+          List.length (Keeper_changes_store.list_rows ~keeper:name m.keeper_changes)
+        in
+        let n_open =
+          List.length
+            (Keeper_changes_store.opened_folders_for ~keeper:name m.keeper_changes)
+        in
+        let total_rows = n_rows + (4 * n_open) + 4 in
+        max 0 (total_rows - max 1 content_h)
     | Nav.Keeper_chat
     | Nav.Keeper_config ->
         0

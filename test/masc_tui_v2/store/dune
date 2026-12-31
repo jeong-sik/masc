@@ -387,3 +387,13 @@
   masc_tui_store
   yojson
   alcotest))
+
+(test
+ (name test_keeper_changes_and_patchbay_runs)
+ (modules test_keeper_changes_and_patchbay_runs)
+ (libraries
+  masc_tui_core
+  masc_tui_keymap
+  masc_tui_protocol
+  masc_tui_store
+  alcotest))

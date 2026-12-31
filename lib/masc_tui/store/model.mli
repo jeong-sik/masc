@@ -368,6 +368,7 @@ type t = {
       can change the instance within the same workspace. The same identity check owns pending Lane action IDs. *)
   fleet : Fleet_state.t;
   keeper_context : Keeper_context_store.t;
+  keeper_changes : Keeper_changes_store.t;
   work : Work_store.t;
   knowledge : Knowledge_state.t;
   runtime : Runtime_state.t;

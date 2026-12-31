@@ -893,6 +893,7 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
         mcp_call_result;
         study_session = Study_session.empty;
         lane_addon_asks = Observed.unreported;
+        patchbay_runs = Observed.settle Observed.answer_not_ready r0.patchbay_runs;
         pending_addon_decl_path = None;
         (* The answer comes in the old epoch and is dropped. *)
         preset_restore =
@@ -1027,6 +1028,7 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
         runtime;
         keeper_context =
           Keeper_context_store.clear_epoch_logins after.keeper_context;
+        keeper_changes = Keeper_changes_store.leave_old_epoch after.keeper_changes;
         keeper_resume_op_ids = [];
         account = Account_store.disarm_clear_token after.account;
         personal_keepers;
@@ -1309,6 +1311,23 @@ let reserve_first_reads ~now (m : Model.t) cmds =
          | Cmd.Get_lane_addon_asks _ ->
              wait m.runtime.lane_addon_asks (fun lane_addon_asks ->
                  { m with runtime = { m.runtime with lane_addon_asks } })
+         | Cmd.Get_patchbay_runs ->
+             wait m.runtime.patchbay_runs (fun patchbay_runs ->
+                 { m with runtime = { m.runtime with patchbay_runs } })
+         | Cmd.Get_keeper_git_checkouts { keeper; generation } ->
+             {
+               m with
+               keeper_changes =
+                 Keeper_changes_store.reserve_checkouts ~keeper ~generation ~read
+                   m.keeper_changes;
+             }
+         | Cmd.Get_keeper_git_changes { keeper; folder; generation } ->
+             {
+               m with
+               keeper_changes =
+                 Keeper_changes_store.reserve_changes ~keeper ~folder ~generation
+                   ~read m.keeper_changes;
+             }
          | Cmd.Get_keepers_roster ->
              wait m.fleet.keepers (fun keepers ->
                  { m with fleet = { m.fleet with keepers } })

@@ -113,31 +113,9 @@ Design Studio에서 마친 시안은 HTML을 다시 쓰지 않고 게시한다. 
 | 6 | **다섹션 탐색형 문서 (No-JS)** | `.masc-tabs` + `<details>/<summary>` 아코디언 | 라디오 단추, `<label for>`, `.masc-tab` 묶음을 차례로 늘어놓는다. 쓰는 법은 `references/documents-and-sheets.md` 의 시트 부분 |
 | 7 | **형식 증명·이항 관계·상태 머신(FSM)** | `.masc-code-block` + `.masc-diagram` + 성질/전이 `<table>` | `<pre><code class="language-...">`, 짝지은 성질·상태 전이 `<table>`, 테마 토큰으로 칠한 `<svg viewBox>` |
 
-## 4. `data-masc-chart` 표
+## 4. `data-masc-chart` 표 규격 (대시보드 프리뷰·다운로드·내보내기)
 
-```html
-<figure data-masc-chart="column">
-  <figcaption>주간 배포 건수</figcaption>
-  <table>
-    <tr><th>항목</th><th>성공</th><th>롤백</th></tr>
-    <tr><td>W48</td><td>14</td><td>1</td></tr>
-    <tr><td>W49</td><td>19</td><td>0</td></tr>
-  </table>
-</figure>
-```
-
-- `data-masc-chart` 값은 보여 줄 것에 맞춰 하나를 고른다. 표 모양은 모두 같다.
-
-  | 보여 줄 것 | 값 |
-  |---|---|
-  | 항목끼리 크기 비교 | `column`, 이름이 길면 `bar` |
-  | 합계와 그 안의 구성 | `stacked` |
-  | 시간에 따른 변화 | `line`, 계열이 하나이고 양이 중요하면 `area` |
-  | 전체에서 차지하는 비율 | `pie` |
-  | 행과 열이 만나는 자리마다의 크기(요일×시간대) | `heatmap` |
-- 수치 셀에는 순수 숫자(`12`, `-4.5`, `0`)만 쓰고, 모르는 값은 비운다. `12건`, `1,200`, `45%`처럼 적으면 차트 없이 표만 보인다. 단위는 `<figcaption>`이나 열 헤더에 적는다.
-- `pie`와 `area`는 계열이 하나여야 한다. `stacked`는 빈 셀을, `pie`·`stacked`·`heatmap`은 음수를 받지 않는다.
-- 차트를 넣거나 `<svg>` 그림을 그리기 전에 `references/charts-and-diagrams.md` 를 읽는다. 나머지 규격, 내보낸 파일에 들어가는 모양, 그림 속 글자 색이 있다.
+차트를 넣거나 문서를 내보내기 전에 `references/charts.md` 를 읽는다. 차트 종류를 고르는 표, 셀에 적을 수 있는 값, 내보낼 때 달라지는 것이 있다.
 
 ## 5. 완성 예시
 
@@ -148,7 +126,7 @@ Design Studio에서 마친 시안은 HTML을 다시 쓰지 않고 게시한다. 
 ## 6. 안티패턴 체크리스트
 
 - **배경 또는 글자색 한쪽만 고정 hex/rgb 지정(`background: #fff`만 지정 또는 `color: #333`만 지정)**: 반대쪽 색이 테마 기본값과 충돌해 읽히지 않는다. 토큰(`var(--bg-*)`, `var(--fg-*)`)을 쓰거나 배경과 글자색을 함께 지정한다.
-- **SVG `<text>`에 `fill` 생략, `#333` 같은 어두운 고정색, 루트 `<svg fill="none">`**: 다크모드에서 라벨이 사라진다. 모든 글자에 `fill="var(--fg-1)"`을 적는다. 자세한 규칙은 `references/charts-and-diagrams.md` 에 있다.
+- **SVG `<text>`에 `fill` 생략, `#333` 같은 어두운 고정색, 루트 `<svg fill="none">`**: 다크모드에서 라벨이 사라진다. 모든 글자에 `fill="var(--fg-1)"`을 적는다. 자세한 규칙은 `references/svg-diagrams.md` 에 있다.
 - **고정 폭 픽셀 레이아웃(`width: 1200px`)**: 분할 패널에서 가로 스크롤이 생긴다. `.masc-doc`와 `.masc-grid`/`.masc-split`을 쓴다.
 - **열이 많거나 셀에 긴 식별자가 든 넓은 표를 그냥 두기**: 860px 칸에 맞추느라 열이 줄어 `APPROVED`가 `APPR/OVED`처럼 잘린다. `<div role="region" tabindex="0">`로 감싸면 단어를 통째로 두고 그 칸만 옆으로 스크롤한다.
 - **숫자 카드와 차트만 있고 말이 없는 보고서**: 무엇이 나왔는지 읽는 사람이 스스로 알아내야 한다. 3절의 「먼저 무엇을 말할지 정한다」를 따른다.

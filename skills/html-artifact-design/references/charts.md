@@ -1,9 +1,25 @@
-# 차트 표와 SVG 그림
+# `data-masc-chart` 표 규격
 
-## `data-masc-chart` 표 규격 (대시보드 프리뷰·다운로드·내보내기)
+```html
+<figure data-masc-chart="column">
+  <figcaption>주간 배포 건수</figcaption>
+  <table>
+    <tr><th>항목</th><th>성공</th><th>롤백</th></tr>
+    <tr><td>W48</td><td>14</td><td>1</td></tr>
+    <tr><td>W49</td><td>19</td><td>0</td></tr>
+  </table>
+</figure>
+```
 
-차트 종류를 고르는 표와 예시는 `SKILL.md` 4절에 있다.
+- `data-masc-chart` 값은 보여 줄 것에 맞춰 하나를 고른다. 표 모양은 모두 같다.
 
+  | 보여 줄 것 | 값 |
+  |---|---|
+  | 항목끼리 크기 비교 | `column`, 이름이 길면 `bar` |
+  | 합계와 그 안의 구성 | `stacked` |
+  | 시간에 따른 변화 | `line`, 계열이 하나이고 양이 중요하면 `area` |
+  | 전체에서 차지하는 비율 | `pie` |
+  | 행과 열이 만나는 자리마다의 크기(요일×시간대) | `heatmap` |
 - 첫 열 헤더는 범주 이름(예: `항목`), 나머지 열 헤더는 계열 이름, 각 데이터 행 첫 셀은 범주명이다.
 - 수치 셀은 순수 숫자(`12`, `-4.5`, `0`) 또는 결측 빈 셀만 허용한다(`12건`, `1,200`, `45%`처럼 단위·쉼표를 섞지 않는다). `line` 차트는 빈 셀에서 선을 자연스럽게 끊는다.
 - `pie`와 `area`는 계열이 하나여야 한다. `pie`, `stacked`, `heatmap`은 음수를 받지 않고, `pie`는 합계가 양수여야 한다. `stacked`는 빈 셀도 받지 않는다. 부분 하나를 모르면 합계도 모르기 때문이다. 맞지 않으면 차트 없이 표만 보인다.
@@ -13,10 +29,3 @@
 - `data-masc-chart` 자동 차트 합성은 대시보드 프리뷰와 다운로드, PDF·HWPX·HWP·DOCX·PPTX·Markdown 내보내기에서 일어난다. XLSX에는 고칠 수 있는 엑셀 차트로 들어간다. 공유 링크와 내보낸 HTML에서는 표 그대로 보인다.
 - 산출물은 PDF·HWPX·HWP·DOCX·PPTX·XLSX·Markdown·HTML로 내보낼 수 있다. `<details>`와 `.masc-tabs`는 펼쳐진 채로 들어간다. 직접 만든 라디오 탭은 PDF에 고른 탭만 찍히니 `@media print`에서 모든 칸을 펼친다.
 - 내보낸 문서의 차례와 슬라이드는 `<h1>`~`<h6>`에서, 엑셀 시트는 `<table>`에서 나온다. 제목과 표를 `<div>`로 흉내 내지 않는다. 머리글은 `<thead>`, 합계는 `<tfoot>`에 쓴다. 그래야 엑셀에서 머리글이 고정되고 합계가 수식이 된다.
-
-## SVG 텍스트 가독성 규칙 (다크/라이트 공용)
-
-- 문서 루트에는 `<html lang="ko" data-masc-foundation="on">`을 선언해 다크/라이트 OKLCH 토큰 브리지를 활성화한다.
-- `<svg>`에 `fill`을 지정하지 않은 채 `<text>`의 `fill`도 생략하지 않는다. 모든 `<text>`/`<tspan>`에 `fill="var(--fg-1)"`(보조 라벨은 `fill="var(--fg-2)"` 또는 `fill="var(--fg-3)"`)를 명시한다.
-- 루트 `<svg fill="none">`을 두어 내부 `<text>`가 투명하게 사라지게 하지 않는다. 윤곽선만 필요한 도형에는 각 `<circle>`/`<path>`/`<rect>`에 `fill="none"`을 준다.
-- 다크·투명 표면 위에 `#000`/`#111`/`#222`/`#333`/`black` 같은 어두운 고정 색을 쓰지 않는다. 밝은 배경판 `<rect fill="#ffffff">` 위가 아닌 한 항상 `currentColor` 또는 `var(--fg-*)`를 사용한다.

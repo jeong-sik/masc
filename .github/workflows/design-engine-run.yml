@@ -24,12 +24,10 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: typing }
-          - { os: macos-26, what: typing }
-          - { os: ubuntu-24.04, what: typing-before }
-          - { os: macos-26, what: typing-before }
-          - { os: ubuntu-24.04, what: typing-rn }
-          - { os: ubuntu-24.04, what: typing-rn-before }
+          - { os: ubuntu-24.04, what: compose-phones }
+          - { os: macos-26, what: phone-script }
+          - { os: macos-26, what: phone-names }
+          - { os: ubuntu-24.04, what: whole-tests }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

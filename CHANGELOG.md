@@ -5,6 +5,7 @@
 ### Upgrade notes
 
 - [v0.95.1 → v0.96.0 안내서](docs/guides/upgrade-0.95-to-0.96.ko.md)를 읽고 `runtime.toml`에서 `workspace_memory_selection_enabled`, `workspace_memory_selection`, `tenant_corporation`을 제거합니다.
+- Linux 호스트에 `masc-firecracker`를 직접 만들어 설치했다면 새 서버를 시작하기 전에 v0.96.0 소스로 다시 만드세요. 옛 파일로는 `network_mode = "policy"`인 Firecracker Keeper가 켜지지 않습니다. (#65159, #65463)
 - Codex·ACP Keeper가 쓰는 브라우저, 산출물, 기억, 위키 도구의 목록이 바뀝니다. 업그레이드 전에 대기 중인 도구 승인을 원래 대화에서 처리하세요. 이미 갱신했다면 실행 기록과 게시 목록을 확인한 뒤 남은 작업을 이어 가세요.
 - Keeper가 페이지를 보거나 산출물을 내보내는 서버에서는 문서 변환 이미지를 갱신합니다. `scripts/install-local-build.sh`로 설치하면 함께 갱신하고, 다른 설치 경로에서는 `masc document-renderer-setup`을 실행합니다.
 - v0.94.0으로 롤백하기 전에 대기 중인 Goal 심사 이벤트의 전달을 마칩니다. (#64704)

@@ -23,7 +23,10 @@ guides go on from here:
 - Operator Keepers (from `<base>/.masc/config/keepers/*.toml`) and personal
   Keepers created by signed-in members run concurrently in the same engine.
   A person's private Keeper memory, addons, and SSE streams remain
-  owner-only until the owner puts that Keeper in the shared pool.
+  owner-only until the owner puts that Keeper in the shared pool. This
+  does not cover the run history of MASC's own jobs: every Admin can open the
+  recorded input and output of a run, such as a Librarian run that worked for a
+  person's Keeper, and that text can quote the Keeper's conversation.
 - Every signed-in member reads what the workspace shares: Board posts with
   their comments, hearths and sub-boards, wiki pages, published artifacts
   and durable attachments. A `Direct` post opens only to the member who

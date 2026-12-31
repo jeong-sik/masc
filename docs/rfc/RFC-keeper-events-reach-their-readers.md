@@ -194,6 +194,7 @@ TUI 는 `/mcp` Observer 세션을 연다. 자격은 `--token`, `MASC_TOKEN`, 디
 - 운영자 Keeper 는 Admin 세션만 읽는다(`is_admin_session`, `:19`). Admin 이 PAT 로 오면 Admin 세션이 아니다.
   - 이 판정은 권한표의 `CanAdmin` 판정(`Auth_gate.holds`, `lib/auth_gate.ml:260`)과 같다. `CanAdmin` 은 Admin 역할만 가진다(`lib/types/types_auth.ml:499`). PAT 는 `CanAdmin` 을 가질 수 없다(`pat_effect`, `lib/auth_gate.ml:247`).
 - 사람 Keeper 는 주인만 읽는다(`caller_owns_person_keeper`, `:95`). Admin 도 서비스 자격도 못 읽는다.
+  - 다만 Librarian 같은 MASC 내부 작업의 실행 기록(`Query.laneRun`)은 `CanAdmin` 만 본다. 사람 Keeper 를 위해 돈 실행도 입력과 출력 원문을 Admin 모두가 읽는다. 운영자가 그대로 두기로 정했다(2026-12-31).
 - 권한 상태에 없는 이름은 아무도 못 읽는다.
 - 멈추기 범위(`Sandbox_or_stop`)에서는 사람 Keeper 도 Admin 이 다룬다.
 - 브리지는 프레임마다 zone 을 다시 읽고 요청을 다시 판정한다(`lib/server/server_account_dashboard_bridge.ml:285`). 이 일은 연결마다 따로 도는 fiber 에서 한다.

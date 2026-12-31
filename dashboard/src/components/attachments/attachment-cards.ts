@@ -709,19 +709,53 @@ export function DocumentAttachmentCard({
 }: DocumentAttachmentCardProps) {
   const [downloading, setDownloading] = useState(false)
   const [downloadError, setDownloadError] = useState<string | null>(null)
+  const mountedRef = useRef(true)
+  const downloadRef = useRef<AbortController | null>(null)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    setDownloading(false)
+    setDownloadError(null)
+    return () => {
+      // The person asked for this file: let it finish saving. Dropping the ref
+      // only stops the late answer from touching the next document's state.
+      downloadRef.current = null
+    }
+  }, [attachment.attachment_id, attachment.url])
 
   const badge = documentFormatBadge(attachment.mime_type, attachment.filename)
   const docTitle = attachment.filename || attachment.caption || attachment.attachment_id
 
   const handleDownload = async () => {
-    if (downloading) return
+    if (downloadRef.current !== null) return
+    const controller = new AbortController()
+    downloadRef.current = controller
     setDownloading(true)
     setDownloadError(null)
     try {
-      const res = await downloadAttachment(attachment)
-      if (!res.ok) setDownloadError(res.error.message)
+      const res = await downloadAttachment(attachment, { signal: controller.signal })
+      if (!mountedRef.current || controller.signal.aborted || downloadRef.current !== controller) return
+      if (!res.ok && res.error.kind !== 'aborted') {
+        setDownloadError(res.error.message)
+      }
+    } catch (err) {
+      if (!mountedRef.current || controller.signal.aborted || downloadRef.current !== controller) return
+      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        setDownloadError(err instanceof Error ? err.message : '파일을 다운로드하지 못했습니다.')
+      }
     } finally {
-      setDownloading(false)
+      if (downloadRef.current === controller) {
+        downloadRef.current = null
+        if (mountedRef.current && !controller.signal.aborted) {
+          setDownloading(false)
+        }
+      }
     }
   }
 

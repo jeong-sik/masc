@@ -170,6 +170,7 @@ export function HwpEditorModal({
   const hostRef = useRef<HTMLDivElement | null>(null)
   const editorRef = useRef<RhwpEditor | null>(null)
   const mountedRef = useRef(true)
+  const downloadSavedRef = useRef<AbortController | null>(null)
   const editorEpoch = useRef(sessionEpoch.peek())
   const savingRef = useRef(false)
   savingRef.current = saving
@@ -208,6 +209,15 @@ export function HwpEditorModal({
     }
   }, [destroyEditorInstance])
 
+  useEffect(() => {
+    setDownloadingSaved(false)
+    return () => {
+      // The person asked for this file: let it finish saving. Dropping the ref
+      // only stops the late answer from touching the next document's state.
+      downloadSavedRef.current = null
+    }
+  }, [attachment.attachment_id, savedAttachment?.attachment_id, savedAttachment?.url])
+
   // Trap Tab focus inside dialog on mount and restore focus on close.
   useFocusScope({ containerRef: dialogRef, active: canEdit, initialFocus: 'container' })
 
@@ -230,6 +240,9 @@ export function HwpEditorModal({
     return sessionEpoch.subscribe((next) => {
       if (next !== lastEpoch) {
         lastEpoch = next
+        const active = downloadSavedRef.current
+        downloadSavedRef.current = null
+        active?.abort()
         onCloseRef.current()
       }
     })
@@ -406,16 +419,43 @@ export function HwpEditorModal({
     }
   }, [attachment, editFormat, fetchImpl, isEditorSessionCurrent, loadState.kind, onSaved, publishToOrigin, saving])
 
-  const handleDownloadSaved = useCallback(() => {
-    if (!savedAttachment) return
+  const handleDownloadSaved = useCallback(async () => {
+    if (!savedAttachment || downloadSavedRef.current !== null || !isEpochCurrent(editorEpoch.current)) return
+    const controller = new AbortController()
+    downloadSavedRef.current = controller
     setDownloadingSaved(true)
-    void downloadAttachment(savedAttachment, { fetchImpl }).then((res) => {
-      if (!mountedRef.current) return
-      setDownloadingSaved(false)
-      if (!res.ok) {
+    try {
+      const res = await downloadAttachment(savedAttachment, {
+        signal: controller.signal,
+        fetchImpl,
+      })
+      if (
+        !mountedRef.current
+        || !isEpochCurrent(editorEpoch.current)
+        || controller.signal.aborted
+        || downloadSavedRef.current !== controller
+      ) return
+      if (!res.ok && res.error.kind !== 'aborted' && res.error.kind !== 'epoch_stale') {
         pushShellToast(res.error.message, 'error')
       }
-    })
+    } catch (err) {
+      if (
+        !mountedRef.current
+        || !isEpochCurrent(editorEpoch.current)
+        || controller.signal.aborted
+        || downloadSavedRef.current !== controller
+      ) return
+      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        pushShellToast(err instanceof Error ? err.message : '편집본을 다운로드하지 못했습니다.', 'error')
+      }
+    } finally {
+      if (downloadSavedRef.current === controller) {
+        downloadSavedRef.current = null
+        if (mountedRef.current && isEpochCurrent(editorEpoch.current) && !controller.signal.aborted) {
+          setDownloadingSaved(false)
+        }
+      }
+    }
   }, [fetchImpl, savedAttachment])
 
   const handleCopySavedId = useCallback(() => {
@@ -546,7 +586,7 @@ export function HwpEditorModal({
                     className="hem-btn"
                     disabled=${downloadingSaved}
                     data-testid="hwp-editor-download-saved-btn"
-                    onClick=${handleDownloadSaved}
+                    onClick=${() => void handleDownloadSaved()}
                   >
                     ${downloadingSaved ? '다운로드 중…' : '편집본 다운로드'}
                   </button>

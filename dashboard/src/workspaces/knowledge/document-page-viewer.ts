@@ -410,6 +410,7 @@ export function DocumentPreviewCard({
   const [epoch, setEpoch] = useState(() => sessionEpoch.peek())
   const mountedRef = useRef(true)
   const draftImportRef = useRef<AbortController | null>(null)
+  const downloadOrigRef = useRef<AbortController | null>(null)
 
   useEffect(() => {
     mountedRef.current = true
@@ -417,6 +418,16 @@ export function DocumentPreviewCard({
       mountedRef.current = false
     }
   }, [])
+
+  useEffect(() => {
+    setDownloadingOrig(false)
+    setDownloadError(null)
+    return () => {
+      // The person asked for this file: let it finish saving. Dropping the ref
+      // only stops the late answer from touching the next document's state.
+      downloadOrigRef.current = null
+    }
+  }, [attachment.attachment_id, attachment.url, epoch])
 
   // Retire the previous attachment's import as soon as the card is replaced.
   useLayoutEffect(() => {
@@ -502,14 +513,34 @@ export function DocumentPreviewCard({
     else openDocumentPageViewer(attachment)
   }, [attachment, onOpenViewer])
 
-  const handleDownloadOriginal = useCallback(() => {
+  const handleDownloadOriginal = useCallback(async () => {
+    if (downloadOrigRef.current !== null) return
+    const controller = new AbortController()
+    downloadOrigRef.current = controller
     setDownloadError(null)
     setDownloadingOrig(true)
-    void downloadAttachment(attachment, { fetchImpl }).then((res) => {
-      if (!mountedRef.current) return
-      setDownloadingOrig(false)
-      if (!res.ok) setDownloadError(res.error.message)
-    })
+    try {
+      const res = await downloadAttachment(attachment, {
+        signal: controller.signal,
+        fetchImpl,
+      })
+      if (!mountedRef.current || controller.signal.aborted || downloadOrigRef.current !== controller) return
+      if (!res.ok && res.error.kind !== 'aborted') {
+        setDownloadError(res.error.message)
+      }
+    } catch (err) {
+      if (!mountedRef.current || controller.signal.aborted || downloadOrigRef.current !== controller) return
+      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        setDownloadError(err instanceof Error ? err.message : '파일을 다운로드하지 못했습니다.')
+      }
+    } finally {
+      if (downloadOrigRef.current === controller) {
+        downloadOrigRef.current = null
+        if (mountedRef.current && !controller.signal.aborted) {
+          setDownloadingOrig(false)
+        }
+      }
+    }
   }, [attachment, fetchImpl])
 
   const handleImportToDraft = useCallback(async () => {
@@ -693,7 +724,7 @@ export function DocumentPreviewCard({
               type="button"
               className="dpv-btn"
               disabled=${downloadingOrig}
-              onClick=${handleDownloadOriginal}
+              onClick=${() => void handleDownloadOriginal()}
             >
               ${downloadingOrig ? '다운로드 중…' : '원본 다운로드'}
             </button>
@@ -952,6 +983,9 @@ export function DocumentPageViewerModal({
   const [downloadingPdf, setDownloadingPdf] = useState(false)
   const [epoch, setEpoch] = useState(() => sessionEpoch.peek())
 
+  const mountedRef = useRef(true)
+  const downloadOrigRef = useRef<AbortController | null>(null)
+  const downloadPdfRef = useRef<AbortController | null>(null)
   const dialogRef = useRef<HTMLDivElement | null>(null)
   const backdrop = useBackdropPress(onClose)
   const viewportRef = useRef<HTMLDivElement | null>(null)
@@ -966,6 +1000,25 @@ export function DocumentPageViewerModal({
   }
 
   useEffect(() => sessionEpoch.subscribe((next) => setEpoch(next)), [])
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    setDownloadingOrig(false)
+    setDownloadingPdf(false)
+    setActionError(null)
+    return () => {
+      // The person asked for this file: let it finish saving. Dropping the ref
+      // only stops the late answer from touching the next document's state.
+      downloadOrigRef.current = null
+      downloadPdfRef.current = null
+    }
+  }, [attachment.attachment_id, attachment.url, epoch])
 
   useFocusScope({ containerRef: dialogRef, active: true, initialFocus: 'container' })
 
@@ -1165,23 +1218,65 @@ export function DocumentPageViewerModal({
     [rendered],
   )
 
-  const handleDownloadOriginal = useCallback(() => {
+  const handleDownloadOriginal = useCallback(async () => {
+    if (downloadOrigRef.current !== null) return
+    const controller = new AbortController()
+    downloadOrigRef.current = controller
     setActionError(null)
     setDownloadingOrig(true)
-    void downloadAttachment(attachment, { fetchImpl }).then((res) => {
-      setDownloadingOrig(false)
-      if (!res.ok) setActionError(res.error.message)
-    })
+    try {
+      const res = await downloadAttachment(attachment, {
+        signal: controller.signal,
+        fetchImpl,
+      })
+      if (!mountedRef.current || controller.signal.aborted || downloadOrigRef.current !== controller) return
+      if (!res.ok && res.error.kind !== 'aborted') {
+        setActionError(res.error.message)
+      }
+    } catch (err) {
+      if (!mountedRef.current || controller.signal.aborted || downloadOrigRef.current !== controller) return
+      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        setActionError(err instanceof Error ? err.message : '파일을 다운로드하지 못했습니다.')
+      }
+    } finally {
+      if (downloadOrigRef.current === controller) {
+        downloadOrigRef.current = null
+        if (mountedRef.current && !controller.signal.aborted) {
+          setDownloadingOrig(false)
+        }
+      }
+    }
   }, [attachment, fetchImpl])
 
-  const handleDownloadPdf = useCallback(() => {
+  const handleDownloadPdf = useCallback(async () => {
     if (isSharedWorkspaceReadOnly(authSession.peek())) return
+    if (downloadPdfRef.current !== null) return
+    const controller = new AbortController()
+    downloadPdfRef.current = controller
     setActionError(null)
     setDownloadingPdf(true)
-    void downloadDocumentRenditionPdf(attachment, { fetchImpl }).then((res) => {
-      setDownloadingPdf(false)
-      if (!res.ok) setActionError(res.error.message)
-    })
+    try {
+      const res = await downloadDocumentRenditionPdf(attachment, {
+        signal: controller.signal,
+        fetchImpl,
+      })
+      if (!mountedRef.current || controller.signal.aborted || downloadPdfRef.current !== controller) return
+      if (!res.ok && res.error.kind !== 'aborted') {
+        setActionError(res.error.message)
+      }
+    } catch (err) {
+      if (!mountedRef.current || controller.signal.aborted || downloadPdfRef.current !== controller) return
+      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        setActionError(err instanceof Error ? err.message : 'PDF를 다운로드하지 못했습니다.')
+      }
+    } finally {
+      if (downloadPdfRef.current === controller) {
+        downloadPdfRef.current = null
+        if (mountedRef.current && !controller.signal.aborted) {
+          setDownloadingPdf(false)
+        }
+      }
+    }
   }, [attachment, fetchImpl])
 
   const badge = documentFormatBadge(attachment.mime_type, attachment.filename)
@@ -1254,7 +1349,7 @@ export function DocumentPageViewerModal({
                 type="button"
                 className="dpv-btn"
                 disabled=${downloadingPdf}
-                onClick=${handleDownloadPdf}
+                onClick=${() => void handleDownloadPdf()}
               >
                 ${downloadingPdf ? 'PDF 준비 중…' : 'PDF 다운로드'}
               </button>
@@ -1264,7 +1359,7 @@ export function DocumentPageViewerModal({
               type="button"
               className="dpv-btn"
               disabled=${downloadingOrig}
-              onClick=${handleDownloadOriginal}
+              onClick=${() => void handleDownloadOriginal()}
             >
               ${downloadingOrig ? '다운로드 중…' : '원본 다운로드'}
             </button>

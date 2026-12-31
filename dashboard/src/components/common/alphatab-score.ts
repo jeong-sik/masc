@@ -13,7 +13,7 @@
 
 import { html } from '../../lib/html'
 import { useThemeRevision } from '../../lib/use-theme-revision'
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import type * as AlphaTabNs from '@coderline/alphatab'
 import soundFontUrl from '@coderline/alphatab/soundfont/sonivox.sf2?url'
 import { MusicOpenButton } from './music-open'
@@ -999,13 +999,15 @@ function useMidiSynthPlayer(
   playbackSpeedRef.current = playbackSpeed
   const synthRef = useRef<AlphaTabNs.synth.AlphaSynth | null>(null)
   const mountedRef = useRef(true)
+  const playSessionRef = useRef(0)
+  const loadingRef = useRef(false)
 
   const tempo = useMemo(
     () => (typeof tempoBpm === 'number' && Number.isFinite(tempoBpm) && tempoBpm > 0 ? Math.round(tempoBpm) : null),
     [tempoBpm],
   )
 
-  const destroySynth = useCallback(() => {
+  const disposeCurrentSynth = useCallback(() => {
     const existing = synthRef.current
     synthRef.current = null
     if (existing) {
@@ -1018,6 +1020,12 @@ function useMidiSynthPlayer(
     }
   }, [])
 
+  const destroySynth = useCallback(() => {
+    playSessionRef.current += 1
+    loadingRef.current = false
+    disposeCurrentSynth()
+  }, [disposeCurrentSynth])
+
   useEffect(() => {
     mountedRef.current = true
     return () => {
@@ -1026,8 +1034,10 @@ function useMidiSynthPlayer(
     }
   }, [destroySynth])
 
-  // Reset synth whenever the backing score/MIDI changes.
-  useEffect(() => {
+  // Reset synth whenever the backing score/MIDI changes. A passive effect can
+  // run after the new Play button is already clickable and would then cancel
+  // the playback that click started.
+  useLayoutEffect(() => {
     destroySynth()
     setStatus('idle')
     setError(null)
@@ -1041,25 +1051,34 @@ function useMidiSynthPlayer(
       synthRef.current.playPause()
       return
     }
+    if (loadingRef.current) return
     if (typeof AudioContext === 'undefined') {
       setStatus('error')
       setError('이 브라우저/환경에서는 Web Audio 재생을 지원하지 않습니다.')
       return
     }
 
+    const session = ++playSessionRef.current
+    loadingRef.current = true
     setStatus('loading')
     setError(null)
 
+    let output: WebAudioSynthOutput | null = null
     try {
       const soundFontBytes = await loadSoundFontBytes()
-      if (!mountedRef.current) return
+      if (!mountedRef.current || session !== playSessionRef.current) return
 
-      const output = new WebAudioSynthOutput()
+      const midi = midiProvider()
+      disposeCurrentSynth()
+      output = new WebAudioSynthOutput()
       const synth = new alphaTab.synth.AlphaSynth(output, SYNTH_BUFFER_MS)
       synthRef.current = synth
 
+      const isActiveSynth = () =>
+        mountedRef.current && session === playSessionRef.current && synthRef.current === synth
+
       synth.stateChanged.on((ev) => {
-        if (!mountedRef.current) return
+        if (!isActiveSynth()) return
         if (ev.state === alphaTab.synth.PlayerState.Playing) {
           setStatus('playing')
         } else if (ev.stopped) {
@@ -1071,58 +1090,70 @@ function useMidiSynthPlayer(
       })
 
       synth.positionChanged.on((ev) => {
-        if (!mountedRef.current) return
+        if (!isActiveSynth()) return
         setCurrentTimeMs(ev.currentTime)
         if (ev.endTime > 0) setEndTimeMs(ev.endTime)
       })
 
       synth.finished.on(() => {
-        if (!mountedRef.current) return
+        if (!isActiveSynth()) return
         setStatus('idle')
         setCurrentTimeMs(0)
       })
 
       synth.soundFontLoadFailed.on((e) => {
-        if (!mountedRef.current) return
+        if (!isActiveSynth()) return
         setStatus('error')
         setError(`사운드폰트 로드 실패: ${e.message}`)
       })
 
       synth.midiLoadFailed.on((e) => {
-        if (!mountedRef.current) return
+        if (!isActiveSynth()) return
         setStatus('error')
         setError(`MIDI 트랙 생성 실패: ${e.message}`)
       })
 
       synth.midiLoaded.on((ev) => {
-        if (!mountedRef.current) return
+        if (!isActiveSynth()) return
         if (ev.endTime > 0) setEndTimeMs(ev.endTime)
       })
 
-      const midi = midiProvider()
       synth.loadSoundFont(soundFontBytes, false)
       synth.loadMidiFile(midi)
       synth.playbackSpeed = playbackSpeedRef.current
       synth.play()
     } catch (err) {
+      if (synthRef.current === null && output !== null) {
+        output.destroy()
+      }
+      if (!mountedRef.current || session !== playSessionRef.current) return
       destroySynth()
-      if (!mountedRef.current) return
       setStatus('error')
       setError(err instanceof Error ? err.message : '오디오 합성 재생 초기화에 실패했습니다.')
+    } finally {
+      if (session === playSessionRef.current) {
+        loadingRef.current = false
+      }
     }
-  }, [alphaTab, destroySynth, midiProvider])
+  }, [alphaTab, destroySynth, disposeCurrentSynth, midiProvider])
 
   const playPause = useCallback(() => {
     void ensureSynthAndPlay()
   }, [ensureSynthAndPlay])
 
   const stop = useCallback(() => {
+    if (loadingRef.current) {
+      destroySynth()
+      setStatus('idle')
+      setCurrentTimeMs(0)
+      return
+    }
     const synth = synthRef.current
     if (!synth) return
     synth.stop()
     setStatus('idle')
     setCurrentTimeMs(0)
-  }, [])
+  }, [destroySynth])
 
   const seekToMs = useCallback((ms: number) => {
     const synth = synthRef.current
@@ -1265,7 +1296,7 @@ function SynthTransportBar({
       <button
         type="button"
         className="rich-code-btn"
-        disabled=${player.status === 'idle' || isLoading}
+        disabled=${player.status === 'idle' || player.status === 'error'}
         onClick=${player.stop}
         aria-label="정지"
       >

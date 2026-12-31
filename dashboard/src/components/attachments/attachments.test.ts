@@ -84,6 +84,7 @@ function makeAttachmentRef(overrides: Partial<AttachmentRef> = {}): AttachmentRe
 afterEach(() => {
   cleanup()
   clearWorkspaceMediaCache()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   resetAuthStateForTests()
 })
@@ -1383,5 +1384,70 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
     expect(audioTitle?.getAttribute('title')).toBe('long-keeper-voice-recording-2026.mp3')
     expect(videoTitle?.getAttribute('title')).toBe('keeper-demo-walkthrough-capture.mp4')
     expect(ytTitle?.getAttribute('title')).toBe('Long Architecture Walkthrough Recording')
+  })
+
+  it('finishes DocumentAttachmentCard downloads after a switch or unmount, and ignores same-tick re-entry', async () => {
+    const docA = makeAttachmentRef({
+      id: ATT_ID_A,
+      attachment_id: ATT_ID_A,
+      url: ATT_URL_A,
+      kind: 'document',
+      mime_type: 'application/pdf',
+      filename: 'first.pdf',
+      width: null,
+      height: null,
+    })
+    const docB = makeAttachmentRef({
+      id: ATT_ID_B,
+      attachment_id: ATT_ID_B,
+      url: ATT_URL_B,
+      kind: 'document',
+      mime_type: 'application/pdf',
+      filename: 'second.pdf',
+      width: null,
+      height: null,
+    })
+
+    const calls: Array<{ readonly signal: AbortSignal | null | undefined; readonly resolve: (res: Response) => void }> = []
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>((_input, init) => new Promise<Response>((resolve) => {
+      calls.push({ signal: init?.signal, resolve })
+    })))
+    const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+    const createObjectURL = vi.fn(() => 'blob:doc-card')
+    vi.stubGlobal('URL', class extends URL {
+      static override createObjectURL = createObjectURL
+      static override revokeObjectURL = vi.fn()
+    })
+
+    const view = render(html`<${DocumentAttachmentCard} attachment=${docA} />`)
+    const btn = view.getByRole('button', { name: '다운로드' }) as HTMLButtonElement
+
+    act(() => {
+      btn.click()
+      btn.click()
+    })
+    await waitFor(() => expect(calls).toHaveLength(1))
+
+    // Switch attachment while Doc A is still pending.
+    view.rerender(html`<${DocumentAttachmentCard} attachment=${docB} />`)
+    expect(calls[0]!.signal?.aborted).toBe(false)
+    expect((view.getByRole('button', { name: '다운로드' }) as HTMLButtonElement).disabled).toBe(false)
+
+    await act(async () => {
+      calls[0]!.resolve(new Response('error', { status: 500 }))
+      await Promise.resolve()
+    })
+    expect(view.queryByRole('alert')).toBeNull()
+
+    // Start Doc B download and unmount before settlement.
+    fireEvent.click(view.getByRole('button', { name: '다운로드' }))
+    await waitFor(() => expect(calls).toHaveLength(2))
+    view.unmount()
+    expect(calls[1]!.signal?.aborted).toBe(false)
+    expect(anchorClick).not.toHaveBeenCalled()
+
+    calls[1]!.resolve(new Response('pdf bytes', { status: 200, headers: { 'Content-Type': 'application/pdf' } }))
+    await waitFor(() => expect(anchorClick).toHaveBeenCalledTimes(1))
+    expect(createObjectURL).toHaveBeenCalledTimes(1)
   })
 })

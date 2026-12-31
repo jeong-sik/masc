@@ -106,6 +106,7 @@ export function WorkspaceChatImage({
   const { feedback: copyFeedback, copy: triggerCopy } = useCopyFeedback<'id' | 'url'>()
   const copiedKey = copyFeedback?.ok ? copyFeedback.key : null
   const mountedRef = useRef(true)
+  const downloadRef = useRef<AbortController | null>(null)
 
   const releaseThumbLease = useCallback(() => {
     const prev = thumbLeaseRef.current
@@ -127,6 +128,16 @@ export function WorkspaceChatImage({
       releaseFullLease()
     }
   }, [releaseThumbLease, releaseFullLease])
+
+  useEffect(() => {
+    setDownloading(false)
+    setDownloadError(null)
+    return () => {
+      // The person asked for this file: let it finish saving. Dropping the ref
+      // only stops the late answer from touching the next document's state.
+      downloadRef.current = null
+    }
+  }, [attachment?.attachment_id, attachment?.id, path, epoch, currentWorkspace])
 
   useEffect(() => {
     const figure = ref.current
@@ -236,7 +247,9 @@ export function WorkspaceChatImage({
   const shape = framed && width && height ? { '--img-w': width, '--img-h': height } : undefined
 
   const handleDownload = async () => {
-    if (downloading) return
+    if (downloadRef.current !== null) return
+    const controller = new AbortController()
+    downloadRef.current = controller
     setDownloading(true)
     setDownloadError(null)
     try {
@@ -245,11 +258,23 @@ export function WorkspaceChatImage({
         id: attachmentId,
         mime_type: mimeLabel ?? 'image/png',
         filename: attachment?.filename ?? null,
-      })
-      if (!mountedRef.current) return
-      if (!res.ok) setDownloadError(res.error.message)
+      }, { signal: controller.signal })
+      if (!mountedRef.current || controller.signal.aborted || downloadRef.current !== controller) return
+      if (!res.ok && res.error.kind !== 'aborted') {
+        setDownloadError(res.error.message)
+      }
+    } catch (err) {
+      if (!mountedRef.current || controller.signal.aborted || downloadRef.current !== controller) return
+      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        setDownloadError(err instanceof Error ? err.message : '파일을 다운로드하지 못했습니다.')
+      }
     } finally {
-      if (mountedRef.current) setDownloading(false)
+      if (downloadRef.current === controller) {
+        downloadRef.current = null
+        if (mountedRef.current && !controller.signal.aborted) {
+          setDownloading(false)
+        }
+      }
     }
   }
 

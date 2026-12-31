@@ -24,7 +24,10 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: whole-tests }
+          - { os: macos-26, what: clock-behind }
+          - { os: macos-26, what: clock-behind-18 }
+          - { os: macos-26, what: clock-behind-strip }
+          - { os: macos-26, what: clock-behind-plain }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

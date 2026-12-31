@@ -17,4 +17,6 @@ export const cardStyles: Readonly<Record<LookId, () => Promise<string>>> = {
   lodge: async () => (await import('./lodge.css?inline')).default,
   quiet: async () => (await import('./ambient.css?inline')).default,
   dusk: async () => (await import('./ambient.css?inline')).default,
+  cloud: async () => (await import('./cloud.css?inline')).default,
+  carbon: async () => (await import('./carbon.css?inline')).default,
 }

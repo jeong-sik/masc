@@ -346,7 +346,7 @@ let test_amendments_ride_a_suffixed_system_on_later_rounds () =
    | Some _ -> ());
   let assemble system ~post_tool_round ~previous_assembly =
     Keeper_run_prompt.assemble_request_context
-      ~checkpoint_owner:Runtime_execution.Masc_agent_core
+      ~skill_catalog:None ~checkpoint_owner:Runtime_execution.Masc_agent_core
       ~system ~post_tool_round ~previous_assembly
       ~dynamic_context_partition:None
       ~existing_extra_system_context:None
@@ -461,7 +461,7 @@ let check_withholding_reaches_requests (system : System.t) =
     | None -> Alcotest.fail "the current withholding notice is required"
   in
   let assemble checkpoint_owner ~previous_assembly =
-    Keeper_run_prompt.assemble_request_context ~checkpoint_owner ~system
+    Keeper_run_prompt.assemble_request_context ~skill_catalog:None ~checkpoint_owner ~system
       ~post_tool_round:(Option.is_some previous_assembly) ~previous_assembly
       ~dynamic_context_partition:None ~existing_extra_system_context:None ~blocks:[]
   in
@@ -471,7 +471,7 @@ let check_withholding_reaches_requests (system : System.t) =
     | Some issued ->
       List.filter_map (function
         | Keeper_context_assembly.Current_norms text -> Some text
-        | Active_goals _ | Direct_input_source _ | Goals_awaiting_proof _ -> None)
+        | Skill_catalog _ | Active_goals _ | Direct_input_source _ | Goals_awaiting_proof _ -> None)
         issued.observations
   in
   let as_block (assembly : Keeper_context_assembly.t) =

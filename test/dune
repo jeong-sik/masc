@@ -451,6 +451,8 @@
 
 (include stanzas/test_retained_lane_runs.inc)
 
+(include stanzas/test_keeper_skill_catalog_block.inc)
+
 (test
  (name test_keeper_effective_tool_surface)
  (modules test_keeper_effective_tool_surface)

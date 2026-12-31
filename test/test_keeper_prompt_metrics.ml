@@ -803,7 +803,7 @@ let test_split_outside_context_end_to_end_attribution () =
   let stimuli_text = "## Arrived stimuli\n- ping" in
   let post_tool_assembly =
     KRP.assemble_request_context
-      ~checkpoint_owner:Runtime_execution.Masc_agent_core
+      ~skill_catalog:None ~checkpoint_owner:Runtime_execution.Masc_agent_core
       ~system
       ~post_tool_round:true
       ~previous_assembly:None
@@ -857,7 +857,7 @@ let test_split_outside_context_end_to_end_attribution () =
   (* 2. Pre-tool round with both Host_state (Temporal_summary) and Outside_text (Operator_note). *)
   let dual_assembly =
     KRP.assemble_request_context
-      ~checkpoint_owner:Runtime_execution.Masc_agent_core
+      ~skill_catalog:None ~checkpoint_owner:Runtime_execution.Masc_agent_core
       ~system
       ~post_tool_round:false
       ~previous_assembly:None
@@ -889,7 +889,7 @@ let test_split_outside_context_end_to_end_attribution () =
   (* 3. Neither carrier emitted (empty/whitespace-only block). *)
   let empty_assembly =
     KRP.assemble_request_context
-      ~checkpoint_owner:Runtime_execution.Masc_agent_core
+      ~skill_catalog:None ~checkpoint_owner:Runtime_execution.Masc_agent_core
       ~system
       ~post_tool_round:true
       ~previous_assembly:None
@@ -942,6 +942,7 @@ let test_a_request_context_is_one_pool_job () =
   let note_text = "## Operator note\n- call the bank" in
   let request ~checkpoint_owner ~post_tool_round ~previous_assembly =
     KRP.request_context
+      ~skill_catalog:None
       ~checkpoint_owner
       ~system
       ~post_tool_round
@@ -1029,7 +1030,7 @@ let test_prompt_context_presence_for_owner_distinguishes_official_client () =
   in
   let assembly =
     KRP.assemble_request_context
-      ~checkpoint_owner:Runtime_execution.Official_client
+      ~skill_catalog:None ~checkpoint_owner:Runtime_execution.Official_client
       ~system
       ~post_tool_round:false
       ~previous_assembly:None
@@ -1086,7 +1087,7 @@ let test_prompt_context_presence_for_owner_distinguishes_official_client () =
   let check_official_prepare_turn_paths label ~blocks ~expect_carrier =
     let case_assembly =
       KRP.assemble_request_context
-        ~checkpoint_owner:Runtime_execution.Official_client
+        ~skill_catalog:None ~checkpoint_owner:Runtime_execution.Official_client
         ~system
         ~post_tool_round:false
         ~previous_assembly:None

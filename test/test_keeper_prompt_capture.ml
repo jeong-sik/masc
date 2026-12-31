@@ -1297,6 +1297,8 @@ let test_rarely_changing_blocks_come_first () =
       true
       (Block_id.cache_rank a < Block_id.cache_rank b)
   in
+  before Block_id.Constitution_amendments Block_id.Available_skills;
+  before Block_id.Available_skills Block_id.Memory_os_recall;
   before Block_id.Memory_os_recall Block_id.Dynamic_context;
   before Block_id.Memory_os_recall Block_id.Librarian_working_context;
   before Block_id.Librarian_working_context Block_id.Dynamic_context;
@@ -1360,7 +1362,7 @@ let test_the_meter_sits_behind_every_block_but_the_operator_note () =
       | Block_id.Keeper_instructions | Block_id.Dynamic_context | Block_id.Active_goals
       | Block_id.Direct_input_source | Block_id.Completion_authority
       | Block_id.Goals_awaiting_proof | Block_id.Constitution_amendments
-      | Block_id.Temporal_summary | Block_id.Memory_os_recall
+      | Block_id.Available_skills | Block_id.Temporal_summary | Block_id.Memory_os_recall
       | Block_id.Librarian_working_context | Block_id.Recalled_memory
       | Block_id.Recalled_memory_status | Block_id.Arrived_stimuli ->
         Alcotest.(check bool)

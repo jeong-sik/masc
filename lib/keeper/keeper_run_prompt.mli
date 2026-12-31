@@ -52,6 +52,7 @@ val assemble_extra_system_context :
     is handled at the MASC lane boundary. *)
 
 val assemble_request_context :
+  skill_catalog:Keeper_skill_catalog_block.carried option ->
   checkpoint_owner:Runtime_execution.checkpoint_owner ->
   system:Keeper_turn_system.t ->
   post_tool_round:bool ->
@@ -79,7 +80,11 @@ val assemble_request_context :
     norms ride every round too: in the issued System, first among the
     observations, for Agent Core, and as that block for an official client.
     They are read from [system] on each round and follow [checkpoint_owner],
-    so a fallback moves them to the carrier of the request's owner. Later tool rounds
+    so a fallback moves them to the carrier of the request's owner.
+    [skill_catalog] is the turn's {!Keeper_skill_catalog_block.carried} for
+    [checkpoint_owner]. It rides every round as well: behind the norms in the
+    issued System for Agent Core, and as the
+    {!Prompt_block_id.Available_skills} block for an official client. Later tool rounds
     retain the Goal snapshot and the Completion Authority the previous round
     of this turn carried. The admitted source and proof state follow
     [checkpoint_owner], even when a fallback changes the execution owner. They also retain
@@ -90,7 +95,8 @@ val assemble_request_context :
 type request_context =
   { assembly : extra_system_context_assembly
   ; input_writers : Outside_text_writer.identity list
-        (** Who wrote the articles of the System and the blocks of [assembly]. *)
+        (** Who wrote the articles of the System, the Skill list and the blocks
+            of [assembly]. *)
   ; prompt_blocks : Turn_record.prompt_block list
         (** What the turn record keeps of each block, the instructions first. *)
   ; captured : extra_system_context_assembly option
@@ -103,6 +109,7 @@ type request_context =
   }
 
 val request_context :
+  skill_catalog:Keeper_skill_catalog_block.carried option ->
   checkpoint_owner:Runtime_execution.checkpoint_owner ->
   system:Keeper_turn_system.t ->
   post_tool_round:bool ->

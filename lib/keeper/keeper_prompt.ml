@@ -58,6 +58,38 @@ let constitution_current_block articles =
        [ "articles", World_constitution_render.articles articles ])
 ;;
 
+(* The sources this turn did not read whole, named after the list. *)
+let unread_skill_sources = function
+  | [] -> ""
+  | _ :: _ as sources ->
+    "\n"
+    ^ String.trim
+        (render_instruction Prompt_names.keeper_available_skills_unread
+           [ "sources", String.concat ", " sources ])
+;;
+
+let available_skills_block ~rows ~unread_sources =
+  String.trim
+    (render_instruction Prompt_names.keeper_available_skills
+       [ "skills", String.concat "\n" rows; "unread", unread_skill_sources unread_sources ])
+;;
+
+let no_available_skills_block ~unread_sources =
+  String.trim
+    (render_instruction Prompt_names.keeper_available_skills_none
+       [ "unread", unread_skill_sources unread_sources ])
+;;
+
+let unread_skill_settings_block () =
+  String.trim (render_instruction Prompt_names.keeper_available_skills_settings_unread [])
+;;
+
+let available_skills_by_search_block ~unread_sources =
+  String.trim
+    (render_instruction Prompt_names.keeper_available_skills_search
+       [ "unread", unread_skill_sources unread_sources ])
+;;
+
 let build_keeper_system_prompt
     ~instructions ?(keeper_name = "") ?(workspace_root = "")
     ?(constitution = "") ?group () =

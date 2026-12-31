@@ -9,6 +9,7 @@ export const BLOCK_NAMES: Readonly<Record<PromptBlockId, { readonly label: strin
   completion_authority: { label: '완료 승인 기록', what: 'Task 승인·반려 사건과 그 연결 키' },
   goals_awaiting_proof: { label: '증명 기다리는 Goal', what: '검증자가 판정 중인(Verifying) Goal' },
   constitution_amendments: { label: '세계 조항', what: 'System을 렌더한 뒤 바뀐 조항, 또는 그 턴이 실은 지금 조항 전체' },
+  available_skills: { label: '보이는 스킬', what: 'Keeper에게 보이는 스킬 이름과 설명. 이어 쓰는 대화에는 목록이 바뀔 때만 다시 보냅니다' },
   temporal_summary: { label: '시간 요약', what: '공유 맥락의 시간 요약' },
   memory_os_recall: { label: 'Memory 회상', what: 'Memory OS가 이 턴에 꺼낸 사실' },
   librarian_working_context: { label: '사서 작업 맥락', what: '작은 작업 맥락 자료 색인' },

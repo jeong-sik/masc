@@ -912,13 +912,14 @@ created. Not every skill installed for Codex/Claude is copied to MASC
 automatically.
 
 By default a Keeper can find Skills with `keeper_capability_search` and read
-one by exact name with `keeper_skill`. The reader carries no catalog rows.
+one by exact name with `keeper_skill`. No catalog rows are sent up front.
 A profile without search receives the selected names instead.
 
 Set `available-list = "deferred"` under `[skills]` in `runtime.toml` to switch
 an existing explicit list to this default. Put it above any source and
-marketplace tables. Use `"names"` or `"names-and-descriptions"` to include those
-rows in each turn. See [Skill selection and discovery](SKILLS.md).
+marketplace tables. Use `"names"` or `"names-and-descriptions"` to send those
+rows with the conversation. A client that resumes its session receives them
+again only after they change or the session is compacted. See [Skill selection and discovery](SKILLS.md).
 
 ## Upgrade and recovery
 

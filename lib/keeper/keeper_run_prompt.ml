@@ -55,8 +55,10 @@ let assemble_extra_system_context = Keeper_context_assembly.assemble
    retain their turn-scoped delivery of it, because their System outlives
    this turn. The complete current norms ride the Agent Core System for the
    same reason; an official client still receives them as the
-   [Constitution_amendments] block. *)
-let assemble_request_context ~checkpoint_owner ~(system : Keeper_turn_system.t) ~post_tool_round ~previous_assembly
+   [Constitution_amendments] block. The Skills the Keeper sees travel like the
+   norms: in the issued System for Agent Core, as the [Available_skills] block
+   for an official client. *)
+let assemble_request_context ~skill_catalog ~checkpoint_owner ~(system : Keeper_turn_system.t) ~post_tool_round ~previous_assembly
     ~dynamic_context_partition ~existing_extra_system_context ~blocks =
   let observations, blocks, dynamic_context_partition, proof_state, admitted_source =
     if post_tool_round then
@@ -65,12 +67,14 @@ let assemble_request_context ~checkpoint_owner ~(system : Keeper_turn_system.t) 
       | Some (previous : Keeper_context_assembly.t) ->
         let observations = match previous.system_prompt with
           | None -> [] | Some issued -> issued.observations in
-        (* Proof state, the current norms and the admitted source are issued
-           again below, from the carried proof state and source and from
-           [system], for the owner of this request. A copy the previous
+        (* Proof state, the current norms, the Skill list and the admitted
+           source are issued again below, from the carried proof state and
+           source, from [system] and from [skill_catalog], for the owner of
+           this request. A copy the previous
            round's System held is dropped. *)
         let observations = List.filter (function
             | Keeper_context_assembly.Current_norms _
+            | Keeper_context_assembly.Skill_catalog _
             | Keeper_context_assembly.Direct_input_source _ -> false
             | Keeper_context_assembly.Goals_awaiting_proof _ ->
               Option.is_none previous.proof_state
@@ -125,6 +129,7 @@ let assemble_request_context ~checkpoint_owner ~(system : Keeper_turn_system.t) 
       let goals, rest = List.partition (function
           | Keeper_context_assembly.Active_goals _ -> true
           | Keeper_context_assembly.Current_norms _
+          | Keeper_context_assembly.Skill_catalog _
           | Keeper_context_assembly.Direct_input_source _
           | Keeper_context_assembly.Goals_awaiting_proof _ -> false) observations in
       goals @ [ Keeper_context_assembly.Direct_input_source source.source_text ] @ rest
@@ -143,6 +148,25 @@ let assemble_request_context ~checkpoint_owner ~(system : Keeper_turn_system.t) 
        | Runtime_execution.Official_client ->
          observations, (Prompt_block_id.Goals_awaiting_proof, text) :: blocks)
     | None -> observations, blocks
+  in
+  (* The Skill list is one text for the whole turn. In the System it sits in
+     front of the observations that change more often, and behind the norms,
+     which change less. A list that changes between turns changes the System,
+     as it changed the tool array while it sat in the reader's description. *)
+  let observations, blocks =
+    match
+      ( checkpoint_owner
+      , Option.map
+          (fun (carried : Keeper_skill_catalog_block.carried) ->
+             Inference_utils.sanitize_text_utf8 carried.text)
+          skill_catalog )
+    with
+    | (Runtime_execution.Masc_agent_core | Runtime_execution.Official_client), None ->
+      observations, blocks
+    | Runtime_execution.Masc_agent_core, Some text ->
+      Keeper_context_assembly.Skill_catalog text :: observations, blocks
+    | Runtime_execution.Official_client, Some text ->
+      observations, (Prompt_block_id.Available_skills, text) :: blocks
   in
   (* The complete current norms are the same text on every request of the
      turn. Agent Core carries them in the issued System, in front of the
@@ -200,12 +224,12 @@ type request_context =
 (* The System a request sends is tens of kilobytes, and this hashes it and
    every block several times over: once for each span of the two partitions,
    once for each whole, once for the turn record. *)
-let request_context ~checkpoint_owner ~(system : Keeper_turn_system.t) ~post_tool_round
+let request_context ~skill_catalog ~checkpoint_owner ~(system : Keeper_turn_system.t) ~post_tool_round
     ~previous_assembly ~dynamic_context_partition ~existing_extra_system_context
     ~memory_block ~blocks =
   Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
     let assembly =
-      assemble_request_context ~checkpoint_owner ~system ~post_tool_round ~previous_assembly
+      assemble_request_context ~skill_catalog ~checkpoint_owner ~system ~post_tool_round ~previous_assembly
         ~dynamic_context_partition ~existing_extra_system_context ~blocks
       |> Keeper_context_assembly.with_memory_block memory_block
     in
@@ -216,7 +240,11 @@ let request_context ~checkpoint_owner ~(system : Keeper_turn_system.t) ~post_too
     in
     { assembly
     ; input_writers =
-        Keeper_request_writers.system_writers system @ Keeper_request_writers.of_assembly assembly
+        Keeper_request_writers.system_writers system
+        @ (match skill_catalog with
+           | None -> []
+           | Some (carried : Keeper_skill_catalog_block.carried) -> carried.writers)
+        @ Keeper_request_writers.of_assembly assembly
     ; prompt_blocks =
         List.map
           (fun (block, text) ->

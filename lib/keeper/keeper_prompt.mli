@@ -42,3 +42,19 @@ val constitution_current_block : World_constitution_types.t list -> string
 (** The complete current norms, including an empty set, independently of a
     System's basis. Isolated moves are not approved; their prior texts do not
     remain active through an older System. Same rendering failure contract. *)
+
+val available_skills_block : rows:string list -> unread_sources:string list -> string
+(** The [Available_skills] block: the Skills a Keeper sees, one line each, and
+    when to read one. It says that it replaces every earlier list, because a
+    resumed official client keeps those. [unread_sources] names the sources the
+    turn did not read whole. Same rendering failure contract. *)
+
+val no_available_skills_block : unread_sources:string list -> string
+(** The [Available_skills] block of a Keeper that sees no Skill. *)
+
+val unread_skill_settings_block : unit -> string
+(** The [Available_skills] block of a turn whose [[skills]] settings could not
+    be read. It does not say that no Skill is there. *)
+
+val available_skills_by_search_block : unread_sources:string list -> string
+(** The [Available_skills] block when Skills are found by search, not listed. *)

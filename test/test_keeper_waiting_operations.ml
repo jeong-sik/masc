@@ -186,7 +186,7 @@ let test_request_carriers () =
         ~on_unavailable:unexpected
     in
     let request =
-      Keeper_run_prompt.request_context ~checkpoint_owner ~system ~post_tool_round
+      Keeper_run_prompt.request_context ~skill_catalog:None ~checkpoint_owner ~system ~post_tool_round
         ~previous_assembly:!previous ~dynamic_context_partition:None
         ~existing_extra_system_context:None ~memory_block:None
         ~blocks:block
@@ -219,7 +219,7 @@ let test_request_carriers () =
       ~read:(fun () -> projection 7) ~on_unavailable:unexpected
   in
   let mixed = Keeper_run_prompt.request_context
-      ~checkpoint_owner:Runtime_execution.Masc_agent_core ~system ~post_tool_round:true
+      ~skill_catalog:None ~checkpoint_owner:Runtime_execution.Masc_agent_core ~system ~post_tool_round:true
       ~previous_assembly:!previous ~dynamic_context_partition:None
       ~existing_extra_system_context:None ~memory_block:None ~blocks in
   check_notice "only the count is host state" (waiting 7) mixed.extra_system_context;

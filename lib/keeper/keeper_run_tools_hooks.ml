@@ -94,6 +94,8 @@ type ctx =
   ; compute_tool_surface :
       current_tool_choice:Agent_core.Types.tool_choice option -> unit ->
       string list * turn_lane
+  ; skill_catalog_block : Keeper_skill_catalog_block.t
+        (** The Skills this turn sees, frozen at setup. *)
   ; config : Workspace.config
   ; media_readers : Keeper_media_reading.source_readers
   ; keeper_tools_cleanup : unit -> unit
@@ -797,6 +799,14 @@ let assemble_hooks
                 let base_system_prompt = system.Keeper_turn_system.text in
                 let request =
                   Keeper_run_prompt.request_context
+                    ~skill_catalog:
+                      (* A runtime that takes no tools has no reader to open a
+                         listed Skill with. *)
+                      (if !active_tool_surface_enabled
+                       then
+                         Keeper_skill_catalog_block.carried
+                           ~checkpoint_owner ctx.skill_catalog_block
+                       else None)
                     ~checkpoint_owner
                     ~system
                     ~post_tool_round

@@ -144,7 +144,7 @@ let test_goal_observation_cannot_mask_blank_keeper_instructions () =
         let base_system_prompt = Option.value ~default:initial current_params.system_prompt_override in
         let partition = Keeper_context_layers.singleton Keeper_context_layers.Active_goals
             "Goal observation: current revision and reported measurement 1/3" in
-        let assembly = Keeper_run_prompt.assemble_request_context ~checkpoint_owner:Runtime_execution.Official_client ~system:(system_of_text base_system_prompt)
+        let assembly = Keeper_run_prompt.assemble_request_context ~skill_catalog:None ~checkpoint_owner:Runtime_execution.Official_client ~system:(system_of_text base_system_prompt)
             ~post_tool_round:false ~previous_assembly:None ~dynamic_context_partition:(Some partition)
             ~existing_extra_system_context:None
             ~blocks:[Prompt_block_id.Dynamic_context, Keeper_context_layers.text partition] in

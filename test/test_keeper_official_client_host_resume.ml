@@ -86,6 +86,45 @@ let test_the_recall_blocks_resume_by_their_resend_classes () =
   check bool "a changed body is sent" true (has replaced.prompt "BODY-TWO")
 ;;
 
+(* The Skills a Keeper sees go to a resumed session when they changed since it
+   was last sent them, and again when it holds nothing, as after a
+   compaction. *)
+let test_the_skill_list_resumes_only_when_it_changes () =
+  let issued text =
+    let assembly =
+      Keeper_run_prompt.assemble_request_context
+        ~skill_catalog:(Some { Keeper_skill_catalog_block.text; writers = [] })
+        ~checkpoint_owner:Runtime_execution.Official_client ~system:(system_of_text "BASE")
+        ~post_tool_round:false ~previous_assembly:None ~dynamic_context_partition:None
+        ~existing_extra_system_context:None ~blocks:[]
+    in
+    assembly, [ carrier_message (Option.get assembly.Keeper_context_assembly.extra_system_context) ]
+  in
+  let resume ~held (assembly, messages) =
+    Host.resume_prompt ~turn_observation:None ~goal:"GOAL" ~held ~composed_context:assembly messages
+  in
+  let action (delivery : Host.resume_delivery) =
+    List.assoc_opt Prompt_block_id.Available_skills delivery.block_actions
+  in
+  let first, first_messages = issued "SKILL-ONE" in
+  let held =
+    Host.start_held_context ~turn_observation:None ~composed_context:first first_messages
+  in
+  let same = resume ~held (first, first_messages) in
+  check string "an unchanged list is not sent again" "GOAL" same.prompt;
+  check bool "the turn records that the session holds it" true
+    (action same = Some Runtime_prompt_delivery.Held);
+  let changed = resume ~held:same.held_context (issued "SKILL-ONE\nSKILL-TWO") in
+  check bool "a changed list is sent whole" true
+    (contains changed.prompt "SKILL-ONE" && contains changed.prompt "SKILL-TWO"
+     && action changed = Some Runtime_prompt_delivery.Whole);
+  let settled = resume ~held:changed.held_context (issued "SKILL-ONE\nSKILL-TWO") in
+  check string "and once" "GOAL" settled.prompt;
+  let compacted = resume ~held:[] (first, first_messages) in
+  check bool "a session that holds nothing is sent the list" true
+    (contains compacted.prompt "SKILL-ONE")
+;;
+
 (* A turn that chose nothing sends its status line alone. The session still
    holds the body it was last sent, so a later turn that chooses the same
    memories is not sent that body again, and its status line is. *)
@@ -260,7 +299,7 @@ let test_a_changed_system_goal_reaches_a_held_official_session () =
       | None -> Layers.unattributed Direct_turn "TASK GATE LANE"
       | Some text -> Layers.singleton Layers.Active_goals text
           |> fun goals -> Layers.append_unattributed goals Direct_turn "TASK GATE LANE" in
-    let assembly = Keeper_run_prompt.assemble_request_context ~checkpoint_owner:Runtime_execution.Official_client
+    let assembly = Keeper_run_prompt.assemble_request_context ~skill_catalog:None ~checkpoint_owner:Runtime_execution.Official_client
         ~system:(system_of_text "BASE_INSTRUCTIONS") ~post_tool_round:false ~previous_assembly:None
         ~dynamic_context_partition:(Some partition) ~existing_extra_system_context:None
         ~blocks:[Prompt_block_id.Dynamic_context, Layers.text partition] in
@@ -908,6 +947,8 @@ let suites =
             test_issued_prefix_delivery_preserves_held_semantics
       ; test_case "recall blocks resume by their resend classes" `Quick
             test_the_recall_blocks_resume_by_their_resend_classes
+      ; test_case "the Skill list resumes only when it changes" `Quick
+            test_the_skill_list_resumes_only_when_it_changes
       ; test_case "a status-only turn between two identical selections keeps the held body" `Quick
             test_a_status_only_turn_between_two_identical_selections_keeps_the_held_body
       ] )

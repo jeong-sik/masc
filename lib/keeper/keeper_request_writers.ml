@@ -47,6 +47,9 @@ let block_writers : Prompt_block_id.t -> Outside_text_writer.identity list = fun
      {!system_writers} from the articles themselves: the block's frame
      renders even when it lists none. *)
   | Prompt_block_id.Constitution_amendments -> []
+  (* Named by {!Keeper_skill_catalog_block.carried} from the list itself: the
+     block also says that no Skill is listed. *)
+  | Prompt_block_id.Available_skills -> []
   (* Goal rows, completion verdicts, memories, the Librarian's index, an
      operator note (its author is a name nobody verified) and queue rows that
      arrived during the turn. *)
@@ -88,7 +91,7 @@ let of_assembly assembly =
       match block with
       | Prompt_block_id.Dynamic_context -> dynamic_writers assembly
       | Prompt_block_id.Keeper_instructions | Active_goals | Direct_input_source
-      | Completion_authority | Goals_awaiting_proof | Constitution_amendments
+      | Completion_authority | Goals_awaiting_proof | Constitution_amendments | Available_skills
       | Temporal_summary | Memory_os_recall | Librarian_working_context
       | Recalled_memory | Recalled_memory_status | Operator_note | Arrived_stimuli | Meter ->
         block_writers block)

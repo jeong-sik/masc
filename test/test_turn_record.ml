@@ -43,6 +43,7 @@ let test_block_id_post_tool_round_classes () =
     ; (Prompt_block_id.Completion_authority, true)
     ; (Prompt_block_id.Goals_awaiting_proof, true)
     ; (Prompt_block_id.Constitution_amendments, true)
+    ; (Prompt_block_id.Available_skills, true)
     ; (Prompt_block_id.Temporal_summary, false)
     ; (Prompt_block_id.Memory_os_recall, false)
     ; (Prompt_block_id.Librarian_working_context, false)

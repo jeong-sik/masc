@@ -603,7 +603,7 @@ let first_request config =
         (Keeper_unified_prompt.active_goal_summaries ~config ~keeper_name:meta.name)
       ~observation ()
   in
-  ( Keeper_run_prompt.assemble_request_context ~checkpoint_owner:Runtime_execution.Masc_agent_core ~system:(system_of_text "BASE")
+  ( Keeper_run_prompt.assemble_request_context ~skill_catalog:None ~checkpoint_owner:Runtime_execution.Masc_agent_core ~system:(system_of_text "BASE")
       ~post_tool_round:false ~previous_assembly:None
       ~dynamic_context_partition:(Some world_partition) ~existing_extra_system_context:None
       ~blocks:[ Prompt_block_id.Dynamic_context, world_state ]
@@ -664,7 +664,7 @@ let test_a_goal_under_proof_is_current_system_state () =
      | Some carrier -> contains_in carrier (awaiting_row "goal-b")
      | None -> false);
   let later =
-    Keeper_run_prompt.assemble_request_context ~checkpoint_owner:Runtime_execution.Masc_agent_core ~system:(system_of_text "BASE")
+    Keeper_run_prompt.assemble_request_context ~skill_catalog:None ~checkpoint_owner:Runtime_execution.Masc_agent_core ~system:(system_of_text "BASE")
       ~post_tool_round:true ~previous_assembly:(Some verifying) ~dynamic_context_partition:None
       ~existing_extra_system_context:None ~blocks:[]
   in
@@ -716,7 +716,7 @@ let test_proof_state_follows_the_runtime_execution_owner () =
     | Work_events | Pending_mentions | Own_board_posts | Board_activity
     | Own_recent_actions | Recent_work | Fleet_messages -> None) in
   let assemble checkpoint_owner post_tool_round previous_assembly blocks =
-    Keeper_run_prompt.assemble_request_context ~checkpoint_owner
+    Keeper_run_prompt.assemble_request_context ~skill_catalog:None ~checkpoint_owner
       ~system:(system_of_text "BASE") ~post_tool_round ~previous_assembly
       ~dynamic_context_partition:(Some partition) ~existing_extra_system_context:None ~blocks in
   let system_sources (assembly : Keeper_context_assembly.t) =
@@ -724,7 +724,7 @@ let test_proof_state_follows_the_runtime_execution_owner () =
     | None -> fail "the admitted source requires an issued System"
     | Some issued -> List.filter_map (function
         | Keeper_context_assembly.Direct_input_source text -> Some text
-        | Current_norms _ | Active_goals _ | Goals_awaiting_proof _ -> None) issued.observations in
+        | Current_norms _ | Skill_catalog _ | Active_goals _ | Goals_awaiting_proof _ -> None) issued.observations in
   (* Agent Core never puts the source in System; it rides the end context of
      the turn's first request only. *)
   let check_agent_core_source ~first_round (assembly : Keeper_context_assembly.t) =
@@ -785,7 +785,7 @@ let test_unattributed_proof_text_is_not_system_authority () =
     ; true, None, [raw] ] in
   List.iter (fun (post_tool_round, dynamic_context_partition, blocks) ->
     let assembly = Keeper_run_prompt.assemble_request_context
-        ~checkpoint_owner:Runtime_execution.Masc_agent_core
+        ~skill_catalog:None ~checkpoint_owner:Runtime_execution.Masc_agent_core
         ~system:(system_of_text "BASE") ~post_tool_round ~previous_assembly:None
         ~dynamic_context_partition ~existing_extra_system_context:None ~blocks in
     let check_unissued assembly =
@@ -795,7 +795,7 @@ let test_unattributed_proof_text_is_not_system_authority () =
         (Option.is_none assembly.Keeper_context_assembly.proof_state) in
     check_unissued assembly;
     ignore (List.fold_left (fun previous checkpoint_owner ->
-      let later = Keeper_run_prompt.assemble_request_context ~checkpoint_owner
+      let later = Keeper_run_prompt.assemble_request_context ~skill_catalog:None ~checkpoint_owner
           ~system:(system_of_text "BASE") ~post_tool_round:true ~previous_assembly:(Some previous)
           ~dynamic_context_partition:None ~existing_extra_system_context:None ~blocks:[] in
       check_unissued later;

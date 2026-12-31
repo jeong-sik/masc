@@ -16,6 +16,7 @@ export const PROMPT_BLOCK_IDS = [
   'completion_authority',
   'goals_awaiting_proof',
   'constitution_amendments',
+  'available_skills',
   'temporal_summary',
   'memory_os_recall',
   'librarian_working_context',

@@ -144,7 +144,7 @@ let run_case source () =
   let partition = Direct.project_partition prepared ~workspace_memory_access:None in
   let dynamic = Keeper_context_layers.text partition in
   let base_system_prompt = "Respond to the owner using current workspace observations." in
-  let assembled = Keeper_run_prompt.assemble_request_context ~checkpoint_owner:Runtime_execution.Masc_agent_core ~system:(system_of_text base_system_prompt)
+  let assembled = Keeper_run_prompt.assemble_request_context ~skill_catalog:None ~checkpoint_owner:Runtime_execution.Masc_agent_core ~system:(system_of_text base_system_prompt)
       ~post_tool_round:false ~previous_assembly:None
       ~dynamic_context_partition:(Some partition) ~existing_extra_system_context:None
       ~blocks:[Prompt_block_id.Dynamic_context, dynamic] in
@@ -281,7 +281,7 @@ let test_admitted_source_leaves_the_agent_core_system () =
   in
   let system = system_of_text "Respond to the request using current observations." in
   let assemble checkpoint_owner partition ~previous =
-    Keeper_run_prompt.assemble_request_context ~checkpoint_owner ~system
+    Keeper_run_prompt.assemble_request_context ~skill_catalog:None ~checkpoint_owner ~system
       ~post_tool_round:(Option.is_some previous) ~previous_assembly:previous
       ~dynamic_context_partition:(Some partition) ~existing_extra_system_context:None
       ~blocks:[Prompt_block_id.Dynamic_context, Keeper_context_layers.text partition]
@@ -297,7 +297,7 @@ let test_admitted_source_leaves_the_agent_core_system () =
     | Some issued ->
       List.exists (function
         | Keeper_context_assembly.Direct_input_source text -> names_source text
-        | Current_norms _ | Active_goals _ | Goals_awaiting_proof _ -> false) issued.observations
+        | Current_norms _ | Skill_catalog _ | Active_goals _ | Goals_awaiting_proof _ -> false) issued.observations
   in
   let admitted = partition (Some (peer_input_source ())) in
   let self_woken = partition None in
@@ -365,7 +365,7 @@ let test_anthropic_sends_the_first_end_context_again_in_place () =
       let post_tool_round = Keeper_run_prompt.is_later_round_of_this_turn
           ~injected_this_turn:(Option.is_some !previous) messages in
       let issued = Keeper_run_prompt.assemble_request_context
-          ~checkpoint_owner:Runtime_execution.Masc_agent_core
+          ~skill_catalog:None ~checkpoint_owner:Runtime_execution.Masc_agent_core
           ~system:(system_of_text system_prompt) ~post_tool_round
           ~previous_assembly:!previous ~dynamic_context_partition:(Some partition)
           ~existing_extra_system_context:current_params.extra_system_context
@@ -487,7 +487,7 @@ let test_goal_survives_read_then_task_creation ~peer () =
       let post_tool_round = Keeper_run_prompt.is_later_round_of_this_turn
           ~injected_this_turn:(Option.is_some !previous) messages in
       let current_params = {current_params with system_prompt_override=Some existing_override} in
-      let issued = Keeper_run_prompt.assemble_request_context ~checkpoint_owner:Runtime_execution.Masc_agent_core
+      let issued = Keeper_run_prompt.assemble_request_context ~skill_catalog:None ~checkpoint_owner:Runtime_execution.Masc_agent_core
           ~system:(system_of_text (Option.get current_params.system_prompt_override)) ~post_tool_round
           ~previous_assembly:!previous ~dynamic_context_partition:(Some partition)
           ~existing_extra_system_context:current_params.extra_system_context
@@ -701,7 +701,7 @@ let test_completion_observation_survives_tool_reply approved () =
   let issued_requests = ref [] in
   let hooks = {Agent_core.Hooks.empty with before_turn_params=Some (function
     | Agent_core.Hooks.BeforeTurnParams {current_params;messages;_} ->
-      let issued = Keeper_run_prompt.assemble_request_context ~checkpoint_owner:Runtime_execution.Masc_agent_core ~system:(system_of_text "BASE_AUTHORITY_WIRE")
+      let issued = Keeper_run_prompt.assemble_request_context ~skill_catalog:None ~checkpoint_owner:Runtime_execution.Masc_agent_core ~system:(system_of_text "BASE_AUTHORITY_WIRE")
           ~post_tool_round:(Keeper_run_prompt.is_later_round_of_this_turn
             ~injected_this_turn:(Option.is_some !previous) messages)
           ~previous_assembly:!previous ~dynamic_context_partition:(Some rendered.world_partition)
@@ -816,13 +816,18 @@ let test_goal_under_proof_survives_tool_reply ~current_norms () =
   let turn_system =
     let base = system_of_text "BASE_PROOF_WIRE" in
     if current_norms then Keeper_turn_system.with_current_norms [ norm ] base else base in
+  (* The Skills the Keeper sees ride the same way as the norms. *)
+  let skill_catalog =
+    if current_norms
+    then Some { Keeper_skill_catalog_block.text = "WIRE_FIXTURE_SKILL: reads the wire"; writers = [] }
+    else None in
   let partition = Direct.project_partition (prepare config) ~workspace_memory_access:None in
   let dynamic = Keeper_context_layers.text partition in
   let previous = ref None in
   let issued_requests = ref [] in
   let hooks = {Agent_core.Hooks.empty with before_turn_params=Some (function
     | Agent_core.Hooks.BeforeTurnParams {current_params;messages;_} ->
-      let issued = Keeper_run_prompt.assemble_request_context ~checkpoint_owner:Runtime_execution.Masc_agent_core ~system:turn_system
+      let issued = Keeper_run_prompt.assemble_request_context ~skill_catalog ~checkpoint_owner:Runtime_execution.Masc_agent_core ~system:turn_system
           ~post_tool_round:(Keeper_run_prompt.is_later_round_of_this_turn
             ~injected_this_turn:(Option.is_some !previous) messages)
           ~previous_assembly:!previous ~dynamic_context_partition:(Some partition)
@@ -880,9 +885,13 @@ let test_goal_under_proof_survives_tool_reply ~current_norms () =
         let content = Json.member "content" message |> Json.to_string in
         check bool "no User message repeats the proof notice" false (contains ~needle:mark content);
         check bool "no User message carries the current norms" false
-          (contains ~needle:"WIRE_FIXTURE_NORM" content))) messages;
+          (contains ~needle:"WIRE_FIXTURE_NORM" content);
+        check bool "no User message carries the Skill list" false
+          (contains ~needle:"WIRE_FIXTURE_SKILL" content))) messages;
     check bool "every request System carries the complete current norms it was given" current_norms
       (contains ~needle:norms_notice system);
+    check bool "every request System carries the Skill list it was given" current_norms
+      (contains ~needle:"WIRE_FIXTURE_SKILL" system);
     check bool "the System names the Goal" true (contains ~needle:goal.id system);
     check bool "every request System carries the current proof mark" true (contains ~needle:mark system);
     let issued_system = match issued.Keeper_context_assembly.system_prompt with

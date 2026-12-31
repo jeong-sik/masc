@@ -765,9 +765,10 @@ excluded_keepers = []
 # a preview. An older runtime.toml that still sets resource-read-max-bytes
 # logs a WARN and the key is ignored; the next version refuses it (#39284).
 
-# "deferred" (default) keeps catalog rows out of keeper_skill. Use
-# keeper_capability_search to find a Skill or read it directly by name.
-# "names" and "names-and-descriptions" include the selected rows up front.
+# "deferred" (default) sends no catalog rows. Use keeper_capability_search to
+# find a Skill or read it directly by name. "names" and
+# "names-and-descriptions" send the selected rows with the conversation, and a
+# resumed session receives them again only after they change.
 # Without capability search, "deferred" lists the selected names instead.
 # Keep this key above the first [[skills.sources]] or [[skills.marketplaces]].
 available-list = "deferred"

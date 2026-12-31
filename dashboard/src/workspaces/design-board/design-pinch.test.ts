@@ -37,13 +37,13 @@ it('takes a pinch before the browser does, and leaves a wheel alone that only sc
   expect(grow.mock.lastCall?.[0]).toBeCloseTo(Math.exp(0.25))
 })
 
-it('grows without steps up to eight times, and shrinks to what fits', () => {
-  expect(zoomBy('fit', 1.25, 0.5)).toBe(0.625)
-  expect(zoomBy(4, 3, 0.5)).toBe(8)
-  expect(zoomBy(0.625, 0.5, 0.5)).toBe('fit')
-  // Only a button makes them smaller than what fits. Fingers lead out of there, and no further in.
-  expect(zoomBy(0.5, 1.5, 1)).toBe(0.75)
-  expect(zoomBy(0.5, 0.5, 1)).toBe(0.5)
+it('grows without steps up to eight times, and shrinks past what fits until all of them are small', () => {
+  const scales = { fit: 0.5, whole: 0.25 }
+  expect(zoomBy('fit', 1.25, scales)).toBe(0.625)
+  expect(zoomBy(4, 3, scales)).toBe(8)
+  expect(zoomBy(0.625, 0.5, scales)).toBe(0.3125)
+  expect(zoomBy('whole', 0.75, scales)).toBe(0.1875)
+  expect(zoomBy(0.1875, 0.5, scales)).toBe(0.125)
 })
 
 it('brings back what was under the pointer at the first turn, whatever became of it meanwhile', async () => {
@@ -62,7 +62,7 @@ it('brings back what was under the pointer at the first turn, whatever became of
     usePinch(stand)
     scale = stand.scale
     return html`
-      <div ref=${stand.stage} data-zoomed=${stand.panning || undefined}>
+      <div ref=${stand.stage} data-free=${stand.isFree || undefined}>
         <div className="db-pane"><div className="db-sheet" /></div>
       </div>`
   }

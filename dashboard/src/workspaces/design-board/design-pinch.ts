@@ -1,4 +1,5 @@
-/** Fingers that come apart on a trackpad, or ⌘ or Ctrl with a wheel: the drafts grow around the place under the pointer. */
+/** Fingers that come apart or together on a trackpad, or ⌘ or Ctrl with a wheel: the drafts grow and shrink around the place
+ *  under the pointer. */
 
 import { useEffect, useRef } from 'react'
 import { flushSync } from 'react-dom'
@@ -48,8 +49,8 @@ export function usePinch({ stage, zoomBy }: Pick<Stand, 'stage' | 'zoomBy'>): vo
     let frame = 0
 
     // What was under the pointer at the first turn goes back there with each one. For a while that can be out of reach:
-    // drafts that fit do not scroll across, and nothing scrolls beyond its edge. Found anew at each turn, the place would
-    // be lost by then. It is another one as soon as the person points elsewhere, scrolls, or presses anything.
+    // nothing scrolls beyond the mat, and above the drafts there is none. Found anew at each turn, the place would be lost
+    // by then. It is another one as soon as the person points elsewhere, scrolls, or presses anything.
     let held: Held | null = null
     const letGo = () => { held = null }
 
@@ -63,8 +64,8 @@ export function usePinch({ stage, zoomBy }: Pick<Stand, 'stage' | 'zoomBy'>): vo
       // A page that is shorter than the others sticks to its end while they go on. It lies where its pane begins.
       const way = wayTo({ left, top: held.pane.getBoundingClientRect().top, width, height }, held.place, point)
       node.scrollTop += way.y
-      // While they fit, across is which draft it is.
-      if (node.dataset.zoomed !== undefined) node.scrollLeft += way.x
+      // For a draft that stands alone, across can be which one it is.
+      if (node.dataset.free !== undefined) node.scrollLeft += way.x
     }
     // The stage is scrolled when the browser has laid out the page at its new size, and before anything is drawn. Scrolled
     // right after the change, it lost a step across in Chrome, and the reason was not found.

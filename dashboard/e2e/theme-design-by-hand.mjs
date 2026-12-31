@@ -214,7 +214,7 @@ export async function checkDesignByHand({ page, origin, size, capture }) {
       await clear(heading)
       await page.keyboard.press('0')
       await board.getByRole('button', { name: '확대 맞춤', pressed: true }).waitFor()
-      await board.locator('.db-stage').evaluate(stage => stage.scrollTo(0, 0))
+      await board.locator('.db-stage').evaluate(stage => stage.scrollTo({ top: 0 }))
     }
 
     // The second game goes before the first one: with a mouse without anything before that, and with a finger by the handle.

@@ -140,6 +140,42 @@ export async function checkDesignNear({ page, origin, size, journey, capture, de
   /** The browser has drawn what was asked of it. */
   const settled = () => page.evaluate(() => new Promise(resolve => { requestAnimationFrame(() => requestAnimationFrame(resolve)) }))
 
+  if (size !== 'phone') {
+    const zoomTo = name => board.getByRole('button', { name }).click()
+    const start = await drawn.boundingBox(), view = await stage.boundingBox()
+    const left = to => page.waitForFunction(to =>
+      Math.abs(document.querySelector('figure[data-draft="1"] img.db-page').getBoundingClientRect().left - to) < 2, to)
+    await page.mouse.move(view.x + view.width / 2, view.y + view.height / 2)
+    // Drafts that fit go past the edge of the stage with two fingers, both ways.
+    await page.mouse.wheel(-240, 0)
+    await left(start.x + 240)
+    await page.mouse.wheel(480, 0)
+    await left(start.x - 240)
+    await zoomTo('확대 맞춤')
+    await left(start.x)
+    await zoomTo('확대 전체')
+    await page.waitForFunction(() => {
+      const view = document.querySelector('.db-stage').getBoundingClientRect()
+      return [...document.querySelectorAll('figure[data-draft] .db-sheet')].every(sheet => {
+        const { left, right, bottom } = sheet.getBoundingClientRect()
+        return left > view.left && right < view.right && bottom < view.bottom
+      })
+    })
+    // Fingers that go together make them smaller still.
+    const whole = (await drawn.boundingBox()).width
+    await page.keyboard.down('ControlOrMeta')
+    try {
+      await page.mouse.wheel(0, 20)
+      await page.waitForFunction(was => document.querySelector('figure[data-draft="1"] img.db-page').getBoundingClientRect().width < was - 1, whole)
+    } finally {
+      await page.keyboard.up('ControlOrMeta')
+    }
+    await zoomTo('확대 맞춤')
+    await left(start.x)
+    await stage.evaluate(node => { node.scrollTop = 0 })
+    await fitting()
+  }
+
   if (size === 'phone') {
     await board.getByRole('button', { name: '확대 200%' }).click()
     const { y } = await middle(), view = await stage.boundingBox()

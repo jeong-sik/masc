@@ -857,7 +857,7 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     await press('확대 200%')
     await page.keyboard.press('0')
     await board.getByRole('button', { name: '확대 맞춤', pressed: true }).waitFor()
-    await board.locator('.db-stage').evaluate(stage => stage.scrollTo(0, 0))
+    await board.locator('.db-stage').evaluate(stage => stage.scrollTo({ top: 0 }))
   }
   const zoom = (await picture.boundingBox()).width / shot.width
   const shift = { x: Math.round(12 * zoom), y: Math.round(16 * zoom) }

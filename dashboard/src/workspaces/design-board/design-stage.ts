@@ -7,7 +7,7 @@ import { designGuideLink } from '../../routes/paths'
 import type { Shot } from './design-answers'
 import { useBench } from './design-by-hand-stage'
 import { received } from './design-leaf'
-import { PANEL, scaleFor } from './design-lie'
+import { PANEL, scaleFor, UNDER_THE_END } from './design-lie'
 import { BUBBLE } from './design-look'
 import { Near } from './design-near'
 import { usePinch } from './design-pinch'
@@ -19,17 +19,15 @@ import { ReferencePicture, type ReferenceImage } from './design-reference'
 import type { Stand } from './design-stand'
 import { Outlines, useTouch } from './design-touch'
 
-/** Under the end of a page there is room for the clip, so that nothing of the page stays behind it. */
-const UNDER_THE_END = 88
-
 const SHORTCUTS: readonly (readonly [string, string])[] = [
   ['1–9', '시안 선택'],
   ['← / →', '앞뒤 시안 이동'],
   ['Space', '누르고 있는 동안 자리 바꾸기'],
   ['V', '보기 전환 (나란히 · 한 장씩 · 겹쳐 비교)'],
   ['H', '핀 숨기기 · 보이기'],
-  ['+ / - / 0', '확대 · 축소 · 맞춤'],
-  ['⌘ · Ctrl + 휠', '가리킨 곳에서 확대 · 축소'],
+  ['두 손가락으로 밀기', '시안 바깥까지 어디로든 이동'],
+  ['두 손가락 벌리기 · 오므리기', '가리킨 곳에서 확대 · 축소 (⌘ · Ctrl + 휠)'],
+  ['+ / - / 0 / Shift 1', '확대 · 축소 · 맞춤 · 전체'],
   ['요소 선택', '시안을 누르거나 요소 속성에서 선택'],
   ['?', '쓰는 법 열기 · 닫기'],
 ]
@@ -216,8 +214,8 @@ function Pane({ shelf, sheet, paneWidth, left, inert, stand, pinning, overlay, c
   stand: Stand; pinning: Pinning; overlay?: Sheet | undefined; children: ReactNode
 }) {
   const { draft, name, shot } = sheet
-  const { pane, zoom, height } = stand
-  const scale = shot === undefined ? 1 : scaleFor(pane, shot.width, zoom)
+  const { pane, size, height } = stand
+  const scale = shot === undefined ? 1 : scaleFor(pane, shot.width, size)
   const drawn = shot === undefined ? null : { width: shot.width * scale, height: shot.height * scale }
   return html`
     <figure
@@ -251,16 +249,24 @@ function Seam({ stand, place, names }: { stand: Stand; place: number; names: str
     </button>`
 }
 
-/** Puts a pin in the middle of what is in view of a draft, for whoever does not point with a finger. */
-function SayHere({ stand, sheet, pinning }: { stand: Stand; sheet: DraftSheet; pinning: Pinning }) {
-  const { draft, shot } = sheet
-  if (shot === undefined) return null
+/** Puts a pin in the middle of what is in view of the draft that is in front, for whoever does not point with a finger. */
+function SayHere({ stand, sheets, pinning }: { stand: Stand; sheets: readonly DraftSheet[]; pinning: Pinning }) {
+  if (sheets.every(({ shot }) => shot === undefined)) return null
   const put = () => {
-    const view = stand.stage.current?.getBoundingClientRect()
-    const box = stand.stage.current?.querySelector(`[data-draft="${draft}"] .db-page`)?.getBoundingClientRect()
-    if (view === undefined || box === undefined) return
+    const stage = stand.stage.current
+    if (stage === null) return
+    const view = stage.getBoundingClientRect(), middle = (view.left + view.right) / 2
+    // Once they were moved, the one in front is the one in the middle.
+    const [front] = (stand.isSettled ? sheets.slice(0, 1) : sheets).flatMap(({ draft, shot }) => {
+      const box = stage.querySelector(`[data-draft="${draft}"] .db-page`)?.getBoundingClientRect()
+      return shot === undefined || box === undefined ? []
+        : [{ draft, shot, box, away: Math.max(box.left - middle, middle - box.right, 0) }]
+    }).sort((one, other) => one.away - other.away)
+    if (front === undefined) return
+    const { draft, shot, box } = front
+    const left = (Math.max(view.left, box.left) + Math.min(view.right, box.right)) / 2
     const top = (Math.max(view.top, box.top) + Math.min(view.bottom, box.bottom)) / 2
-    const at = placeOn(shot, box, (box.left + box.right) / 2, top)
+    const at = placeOn(shot, box, left, top)
     if (at !== null) pinning.put({ draft, ...at }, { to: 'say' })
   }
   return html`
@@ -290,16 +296,16 @@ export function DesignStage({ shelf, sheets, tall, stand, pinning, steps, foot, 
   /** What stands above the drafts. */
   children: ReactNode
 }) {
-  const { view, seats, width, pane, slot, middle, hasSide, scale, panning, overlayPair } = stand
+  const { view, seats, width, height, pane, middle, hasSide, scale, zoom, panning, isFree, isSettled, row, overlayPair } = stand
   usePinch(stand)
   const isOverlay = overlayPair !== null
   const compareSheet = overlayPair !== null ? sheets[overlayPair[0]] : undefined
   const primaryIndex = overlayPair !== null ? overlayPair[1] : undefined
   const primarySheet = primaryIndex !== undefined ? sheets[primaryIndex] : undefined
-  const seams = view === 'beside' && !panning ? Array.from({ length: seats - 1 }, (_, place) => place) : []
-  const stops = view === 'alone' && !panning ? sheets.map((_, place) => place) : []
+  const seams = isSettled ? Array.from({ length: seats - 1 }, (_, place) => place) : []
+  const stops = isFree ? [] : sheets.map((_, place) => place)
   const pinVisibleIndices = selectableSheets(stand)
-  const front = pinVisibleIndices.map(index => sheets[index]).find((sheet): sheet is DraftSheet =>
+  const pinnable = pinVisibleIndices.map(index => sheets[index]).filter((sheet): sheet is DraftSheet =>
     sheet !== undefined && sheet.draft !== null)
 
   // What was pointed at on a draft that has gone, in another frame, or on a hidden saved pin is out of sight.
@@ -323,11 +329,11 @@ export function DesignStage({ shelf, sheets, tall, stand, pinning, steps, foot, 
     }
   }, [pointing])
 
-  const groundWidth = isOverlay
-    ? Math.max(width, slot)
-    : view === 'alone'
-      ? (panning ? Math.max(width, slot) : width * sheets.length)
-      : Math.max(width, seats * slot)
+  // Any edge of a draft can come to the middle of the stage. Below, that is so once the drafts have another size: whoever
+  // reads down a page that fits ends at its foot.
+  const mat = isFree ? width / 2 : 0
+  const across = isFree ? row.width : width * sheets.length
+  const below = isFree && zoom !== 'fit' ? height / 2 : 0
 
   const activeSingleIndex = stand.standing[0]
 
@@ -337,15 +343,15 @@ export function DesignStage({ shelf, sheets, tall, stand, pinning, steps, foot, 
         <${OverlayControls} stand=${stand} compare=${compareSheet} primary=${primarySheet} />`}
       <div
         className="db-stage" ref=${stand.stage} onScroll=${stand.onScroll}
-        data-one=${(view === 'alone' && !panning) || undefined}
-        data-comparing=${view !== 'alone' || undefined}
+        data-one=${!isFree || undefined}
+        data-free=${isFree || undefined}
         data-zoomed=${panning || undefined}
         data-overlay=${isOverlay || undefined}
         role="region" aria-label="시안" tabIndex=${0}
       >
-        <div className="db-ground" style=${{ width: groundWidth }}>
+        <div className="db-ground" style=${{ width: across + 2 * mat, paddingBottom: below }}>
           <header className="db-asked" style=${{ width: hasSide ? width - PANEL : width }}>${children}</header>
-          <div className="db-lying" style=${{ height: tall * scale + UNDER_THE_END }}>
+          <div className="db-lying" style=${{ width: across, height: tall * scale + UNDER_THE_END, marginLeft: mat }}>
             ${stops.map(place => html`<i key=${`stop-${place}`} className="db-stop" style=${{ width, left: place * width }} />`)}
             ${isOverlay && primarySheet !== undefined && primaryIndex !== undefined
               ? html`
@@ -360,23 +366,14 @@ export function DesignStage({ shelf, sheets, tall, stand, pinning, steps, foot, 
                 let paneWidth: number
                 let inert: boolean
                 if (view === 'alone') {
-                  if (panning) {
-                    const isActive = index === activeSingleIndex
-                    paneWidth = slot
-                    left = isActive ? Math.max(0, (groundWidth - slot) / 2) : groundWidth + (place + 1) * slot
-                    inert = !isActive
-                  } else {
-                    paneWidth = 2 * middle
-                    left = place * pane
-                    inert = false
-                  }
+                  paneWidth = 2 * middle
+                  inert = isFree && index !== activeSingleIndex
+                  // Out of sight, the others are decoded, and there in the next frame when one is brought.
+                  left = !isFree ? place * pane : inert ? across + (place + 1) * width : 0
                 } else {
-                  paneWidth = slot
-                  // The drafts that do not stand lie beyond the right edge: decoded, and there in the next frame when one is brought.
-                  left = place < seats
-                    ? middle + (place - seats / 2) * slot
-                    : groundWidth + (place - seats) * slot
-                  inert = place >= seats
+                  paneWidth = row.slot
+                  left = row.lefts[place]!
+                  inert = !stand.standing.includes(index)
                 }
                 return html`
                   <${Pane}
@@ -393,7 +390,7 @@ export function DesignStage({ shelf, sheets, tall, stand, pinning, steps, foot, 
           key=${place} stand=${stand} place=${place}
           names=${stand.standing.slice(place, place + 2).map(index => sheets[index]?.name).join(', ')}
         />`)}
-      ${front !== undefined && html`<${SayHere} stand=${stand} sheet=${front} pinning=${pinning} />`}
+      ${pinnable.length > 0 && html`<${SayHere} stand=${stand} sheets=${pinnable} pinning=${pinning} />`}
       ${stand.helpOpen && html`
         <${Help}
           steps=${steps} isChangeable=${pinning.tool !== null} installationId=${pinning.board.installationId} onClose=${stand.closeHelp}

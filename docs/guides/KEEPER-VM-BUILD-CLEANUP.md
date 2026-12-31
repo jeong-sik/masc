@@ -48,8 +48,8 @@ record says whose it is, is counted in the pass line as `not_the_operators`
 and its declaration is not read. The cleanup section of the dashboard gives
 the same count, beside those of the Keepers whose sandbox no step cleans,
 whose steps are switched off, or whose stored meta is missing or in a schema
-this build does not read. For the last, the server log has a warning with the
-file and the reason.
+this build does not read. For a schema it does not read, the server log has
+one warning with the file and the reason, which can be older than the pass.
 
 The binary embeds `config/scripts/keeper-build-cleanup.py` and passes both the
 Keeper work root and the canonical build-volume root to its framed exec-shim
@@ -81,11 +81,11 @@ to a Keeper by its declared sandbox: guest builds to a microVM on Apple
 Container, the workspace sweep to Remote_ssh. No step cleans a Docker sandbox
 or a microVM on another backend.
 
-A pass counts every Owner it looks at once: no stored meta, an unreadable
-declaration (with its reason), no step for its sandbox, every applicable step
-switched off, scheduled, or left alone because its earlier attempt had not
-returned. A pass runs with both switches off too, so "switched off" and "never
-ran" read differently.
+A pass counts every Owner it looks at once: not the operator's, no stored meta
+in this build's schema, an unreadable declaration (with its reason), no step
+for its sandbox, every applicable step switched off, scheduled, or left alone
+because its earlier attempt had not returned. A pass runs with both switches
+off too, so "switched off" and "never ran" read differently.
 
 Each step's attempt for a Keeper ends in one outcome:
 

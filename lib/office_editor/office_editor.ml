@@ -82,6 +82,9 @@ let configuration ~secret ~masc edit =
           ; "lang", `String "ko"
           ; "mode", `String "edit"
           ; "user", `Assoc [ "id", `String edit.editor_name; "name", `String edit.editor_name ]
+            (* The strict mode shares changes only when the person saves, and closing waits
+               until the editor says that it has sent them. *)
+          ; "coEditing", `Assoc [ "mode", `String "fast"; "change", `Bool false ]
           ; ( "customization"
             , `Assoc [ "forcesave", `Bool true; "macros", `Bool false; "plugins", `Bool false ] )
           ] )

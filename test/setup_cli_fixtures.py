@@ -31,12 +31,15 @@ def signed_in_client(program, home):
 
 class ModelServer:
     """A server of the operator's own with one model, which calls the tool it
-    is given and repeats what the tool said, as a check wants."""
+    is given and repeats what the tool said, as a check wants. `asked` holds
+    the path of each request."""
 
     MODEL = 'tiny'
     WINDOW = 32768
 
     def __init__(self):
+        self.asked = asked = []
+
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *_):
                 pass
@@ -50,6 +53,7 @@ class ModelServer:
                 self.wfile.write(data)
 
             def do_GET(self):
+                asked.append(self.path)
                 if self.path == '/v1/models':
                     self.answer(200, dict(data=[dict(
                         id=ModelServer.MODEL, context_length=ModelServer.WINDOW,
@@ -58,6 +62,7 @@ class ModelServer:
                     self.answer(404, {})
 
             def do_POST(self):
+                asked.append(self.path)
                 request = json.loads(self.rfile.read(int(self.headers['content-length'])))
                 if self.path != '/v1/chat/completions':
                     self.answer(404, {})
@@ -65,6 +70,8 @@ class ModelServer:
                 results = [row for row in request['messages'] if row['role'] == 'tool']
                 if results:
                     reason, said = 'stop', dict(content=results[0]['content'])
+                elif not request.get('tools'):
+                    reason, said = 'stop', dict(content='Hello.')
                 else:
                     call = dict(name=request['tools'][0]['function']['name'], arguments='{}')
                     reason, said = 'tool_calls', dict(content=None, tool_calls=[

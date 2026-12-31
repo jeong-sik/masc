@@ -325,6 +325,11 @@ They print JSON, take `--base-path` and `--port`, and go through the server of
 the workspace when one runs. A request comes on standard input, because it can
 hold a key.
 
+`listed`, `check`, `check-default`, `masc runtime-verify` and
+`masc runtime-token-sample` use the accounts of a workspace you select with
+`--base-path` or recorded as the default. In any other workspace folder, add
+`--base-path .`.
+
 `connect` takes the `revision` that `found` printed. `with` is how to get in:
 `{"own_login": true}` for the login you already have, `{"variable": "NAME"}` for a
 key in the server's environment, `{"key": "..."}` for a pasted one. A server of your

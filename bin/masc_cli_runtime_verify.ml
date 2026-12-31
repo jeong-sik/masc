@@ -19,7 +19,7 @@ let verify runtime timeout_s =
 
 let account_access_refused = "A host tool does not start a client on an account of this base path."
 
-let run base_path runtime_id timeout_s =
+let run workspace runtime_id timeout_s =
   let respond report =
     print_endline (Yojson.Safe.to_string (Runtime_verification.report_to_json report));
     Runtime_verification.report_exit_code report
@@ -27,9 +27,11 @@ let run base_path runtime_id timeout_s =
   let unavailable ?detail code message =
     respond (Runtime_verification.Unmeasured { runtime_id; code; message; detail })
   in
-  if not (Float.is_finite timeout_s) || timeout_s <= 0. then
+  match workspace with
+  | Error message -> unavailable "workspace_not_chosen" message
+  | Ok _ when not (Float.is_finite timeout_s) || timeout_s <= 0. ->
     unavailable "invalid_timeout" "Verification timeout must be finite and positive."
-  else
+  | Ok base_path ->
     let config_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
     match Runtime_model_catalog_boot.load_standalone_as_server ~config_path with
     | Error message ->
@@ -64,4 +66,4 @@ let cmd =
   let timeout = Arg.(value & opt float default_timeout_s & info ["timeout"] ~docv:"SECONDS"
     ~doc:"Deadline for cancellable client admission and model/tool exchange.") in
   Cmd.v (Cmd.info "runtime-verify" ~doc:"Verify the selected model response and a harmless tool-result roundtrip.")
-    Term.(const run $ Masc_cli_workspace.base_path $ runtime_id $ timeout)
+    Term.(const run $ Masc_cli_workspace.chosen_base_path $ runtime_id $ timeout)

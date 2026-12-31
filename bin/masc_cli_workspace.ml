@@ -56,6 +56,26 @@ let base_path =
       `Ok workspace.Workspace_root.root
     | Error error -> `Error (false, Workspace_root.error_message error)) $ requested_base_path))
 
+let unchosen_message root =
+  let root = Filename.quote root in
+  Printf.sprintf
+    "Only the current directory led to the workspace %s. This command uses the accounts \
+     of a workspace you select with --base-path or record as the default workspace. Run \
+     it again with --base-path %s, or record the workspace with `masc init --base-path \
+     %s --record-default`."
+    root root root
+
+(* A refused workspace is not adopted: nothing in it is read. *)
+let chosen_base_path =
+  Term.(ret (const (fun requested ->
+    match Workspace_root.resolve_current ~flag:requested with
+    | Ok workspace ->
+      let root = workspace.Workspace_root.root in
+      (match choice_of workspace with
+       | Named_by_operator -> Workspace_root.adopt workspace; `Ok (Ok root)
+       | Current_directory_only -> `Ok (Error (unchosen_message root)))
+    | Error error -> `Error (false, Workspace_root.error_message error)) $ requested_base_path))
+
 (* For a command that makes the folder, or that setup asks before it is made. *)
 let base_path_or_new =
   Term.(ret (const (fun requested ->

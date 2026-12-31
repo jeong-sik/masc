@@ -438,6 +438,58 @@ steps = [{ service = "own", model = "tiny" }]
                                  result.stdout + result.stderr)
                 self.assertEqual('tool roundtrip verified' in result.stdout, fault == 'valid')
 
+    def test_accounts_are_asked_only_in_a_workspace_somebody_chose(self):
+        server, tiny = self.order_of_two()
+        started, client = self.root / 'started', self.root / 'bin/claude'
+        signed_in = client.rename(self.root / 'signed-in-claude')
+        client.write_text(f'#!/bin/sh\necho started >> "{started}"\nexec "{signed_in}" "$@"\n')
+        client.chmod(0o700)
+        scenario = self.root / 'scenario.json'
+        scenario.write_text(json.dumps(dict(system_prompt='Be brief.', prompts=['Hello'])))
+        own = f'own-server.{server.MODEL}'
+        # Each command, the request it reads, and its exit status when it refuses.
+        commands = [
+            (['models', 'listed'], dict(account='own-server'), 1),
+            (['models', 'check'], dict(steps=[OPUS, tiny]), 1),
+            (['models', 'check-default'], None, 1),
+            (['runtime-verify', own], None, 2),
+            (['runtime-token-sample', '--scenario', str(scenario), '--runtime', own], None, 1)]
+
+        def run(cwd, command, request, *selection):
+            server.asked.clear()
+            started.unlink(missing_ok=True)
+            return subprocess.run(
+                [str(MASC), *command, *selection], cwd=cwd, env=self.env,
+                input='' if request is None else json.dumps(request),
+                capture_output=True, text=True, timeout=120)
+
+        def asks(case, cwd, *selection):
+            for command, request, _ in commands:
+                with self.subTest(case, command=command):
+                    result = run(cwd, command, request, *selection)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertTrue(server.asked or started.exists())
+
+        for command, request, status in commands:
+            with self.subTest('only the current directory', command=command):
+                result = run(self.base, command, request)
+                said = result.stdout + result.stderr
+                self.assertEqual(result.returncode, status, said)
+                self.assertIn('--base-path', said)
+                self.assertIn('--record-default', said)
+                self.assertEqual(server.asked, [])
+                self.assertFalse(started.exists())
+                if command[0] == 'runtime-verify':
+                    self.assertEqual(json.loads(result.stdout)['failure']['code'], 'workspace_not_chosen')
+                elif command[1] in ('listed', 'check'):
+                    self.assertIn('--base-path', json.loads(result.stdout)['error'])
+        asks('--base-path', self.base, '--base-path', '.')
+        record = self.root / 'config/masc/default-base-path'
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(f'{self.base}\n')
+        asks('the recorded default, from its own folder', self.base)
+        asks('the recorded default, from a folder with no workspace', self.root / 'home')
+
 
 if __name__ == '__main__':
     unittest.main()

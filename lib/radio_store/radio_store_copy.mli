@@ -118,6 +118,9 @@ val follows : t -> string option
 val report : t -> report option
 (** Only the publication for a panel. Never a presenter's private source. *)
 
+val source : t -> string option
+(** The address of the source that it cites, whichever kind it is. *)
+
 val excerpt : t -> string option
 
 val guest : t -> invitation option

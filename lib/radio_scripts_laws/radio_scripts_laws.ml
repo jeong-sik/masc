@@ -11,6 +11,14 @@ module Nat =
  struct
  end
 
+(** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let existsb f =
+  let rec existsb0 = function
+  | [] -> false
+  | a :: l0 -> (||) (f a) (existsb0 l0)
+  in existsb0
+
 (** val forallb : ('a1 -> bool) -> 'a1 list -> bool **)
 
 let forallb f =
@@ -50,6 +58,22 @@ let outstanding s =
   | Sent_back -> true
   | Queued -> false
   | Cancelled -> false
+
+(** val unjudged : script -> bool **)
+
+let unjudged s =
+  match s.sc_state with
+  | In_review -> false
+  | Sent_back -> (match s.sc_decision with
+                  | Some _ -> false
+                  | None -> true)
+  | Queued -> false
+  | Cancelled -> false
+
+(** val keeps_place : script -> bool **)
+
+let keeps_place s =
+  (&&) (outstanding s) (negb (unjudged s))
 
 (** val accepts : decision -> bool **)
 
@@ -155,7 +179,7 @@ let may_decide author writer invited actor event =
 (** val waits_in : string -> script -> bool **)
 
 let waits_in programme s =
-  (&&) (outstanding s) ((=) s.sc_programme programme)
+  (&&) (keeps_place s) ((=) s.sc_programme programme)
 
 (** val head : string -> script list -> script option **)
 
@@ -248,12 +272,89 @@ let keeps_request s p =
 (** val keeps_the_turn : bool -> bool -> script -> bool **)
 
 let keeps_the_turn stand_in song s =
-  (&&) ((&&) (outstanding s) song) (negb ((&&) stand_in (to_record s)))
+  (&&) ((&&) (keeps_place s) song) (negb ((&&) stand_in (to_record s)))
 
 (** val keeps_story : script -> place -> bool **)
 
 let keeps_story s p =
   (||) (outstanding s) p.pl_words
+
+(** val awaits_ruling : script -> bool **)
+
+let awaits_ruling s =
+  match s.sc_state with
+  | In_review -> (match s.sc_decision with
+                  | Some _ -> false
+                  | None -> true)
+  | Sent_back -> false
+  | Queued -> false
+  | Cancelled -> false
+
+(** val still_asked : int -> int -> int -> script -> bool **)
+
+let still_asked latest revision round s =
+  (&&) ((&&) (awaits_ruling s) ((=) s.sc_revision revision))
+    ((=) round latest)
+
+(** val unanswered : script -> script option **)
+
+let unanswered s =
+  if awaits_ruling s then Some (moved Sent_back s) else None
+
+(** val asked_again : script -> script option **)
+
+let asked_again s =
+  if unjudged s then Some (moved In_review s) else None
+
+type evidence = { ev_cited : string list; ev_held : string list;
+                  ev_excerpt : string option; ev_song : bool;
+                  ev_request : bool }
+
+type ruling = { ru_decision : decision; ru_note : bool;
+                ru_sources : string list; ru_excerpt : string option }
+
+type fault =
+| No_note
+| Source_not_held
+| Source_not_confirmed
+| Excerpt_not_confirmed
+| No_song_to_change
+
+(** val among : string list -> string -> bool **)
+
+let among all one =
+  existsb ((=) one) all
+
+(** val same_passage : string option -> string option -> bool **)
+
+let same_passage cited confirmed =
+  match cited with
+  | Some c -> (match confirmed with
+               | Some v -> (=) c v
+               | None -> false)
+  | None -> (match confirmed with
+             | Some _ -> false
+             | None -> true)
+
+(** val fault_of : evidence -> ruling -> fault option **)
+
+let fault_of ev ru =
+  if negb ru.ru_note
+  then Some No_note
+  else (match ru.ru_decision with
+        | Approve ->
+          if negb (forallb (among ev.ev_held) ev.ev_cited)
+          then Some Source_not_held
+          else if negb (forallb (among ru.ru_sources) ev.ev_cited)
+               then Some Source_not_confirmed
+               else if same_passage ev.ev_excerpt ru.ru_excerpt
+                    then None
+                    else Some Excerpt_not_confirmed
+        | Revise -> None
+        | Reselect ->
+          if other_song_possible ev.ev_song ev.ev_request
+          then None
+          else Some No_song_to_change)
 
 type turn = { tu_ask : string; tu_host : string; tu_guest : string;
               tu_answered : bool; tu_shared : bool }

@@ -15,9 +15,10 @@ Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "radio_scripts_laws.ml"
-  outstanding to_record decided other_song_possible revised decides_anew queued
+  outstanding unjudged keeps_place to_record decided other_song_possible revised decides_anew queued
   withdrawn may_decide at_the_head for_the_editor brings delivery_of can_help
   may_be_replaced keeps_song keeps_request keeps_the_turn keeps_story
+  still_asked unanswered asked_again fault_of
   shown_answer says_what_was_accepted may_recall only_news reviewed_intro
   full_hearing reusable on_shelf listed open_notice history_for pending_answer
   editing review_turn watch_review unread reissue read_copy

@@ -87,7 +87,7 @@ let first writer ~installation ~author (ctx : Clock.context) desk (programme : P
         () in
     (* A bulletin can have the editor's attention while this is the
        first answer to an outstanding call for the presenter. *)
-    let* pending = Script.outstanding db ~channel ~programme:programme.id () in
+    let* pending = Script.in_line db ~channel ~programme:programme.id () in
     let* () = match List.find_opt Script.is_presenters pending with
       | Some front when String.equal front.script.sc_id id -> desk.actions.retire writer front pending
       | None | Some _ -> Ok () in

@@ -123,6 +123,8 @@ let request = of_presenter (fun about -> about.request)
 let follows = of_presenter (fun about -> about.follows)
 let report = of_presenter (fun about ->
     match about.citation with Some (Panel report) -> Some report | Some (Checked _) | None -> None)
+let source = of_presenter (fun about ->
+    Option.map (function Panel { url; _ } | Checked { url; _ } -> url) about.citation)
 let excerpt = of_presenter (fun about -> about.excerpt)
 
 let guest = of_presenter (fun about -> about.invites)

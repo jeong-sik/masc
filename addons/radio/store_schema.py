@@ -518,6 +518,20 @@ CREATE TABLE IF NOT EXISTS radio_script_versions (
     reviewed_at REAL,
     PRIMARY KEY(script_id, revision)
 );
+CREATE TABLE IF NOT EXISTS radio_script_verdicts (
+    request_id TEXT PRIMARY KEY,
+    script_id TEXT NOT NULL REFERENCES radio_scripts(script_id),
+    revision INTEGER NOT NULL,
+    round INTEGER NOT NULL,
+    request_json TEXT,
+    sources_json TEXT NOT NULL,
+    asked_at REAL NOT NULL,
+    outcome TEXT,
+    result_json TEXT,
+    settled_at REAL,
+    UNIQUE(script_id, revision, round)
+);
+CREATE INDEX IF NOT EXISTS idx_script_verdicts_open ON radio_script_verdicts(asked_at) WHERE settled_at IS NULL;
 
 -- Private to the presenter. Never put a reflection in the shared booking note.
 CREATE TABLE IF NOT EXISTS shift_reflections (

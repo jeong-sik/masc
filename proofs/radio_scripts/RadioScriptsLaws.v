@@ -35,6 +35,17 @@ Definition outstanding (s : script) : bool :=
   | Queued | Cancelled => false
   end.
 
+(** No patch could judge these words. They are back with their author without
+    a decision. The author may still change them, but nothing waits for them. *)
+Definition unjudged (s : script) : bool :=
+  match sc_state s, sc_decision s with
+  | Sent_back, None => true
+  | Sent_back, Some _ | In_review, _ | Queued, _ | Cancelled, _ => false
+  end.
+
+(** It keeps its place among the scripts of its programme. *)
+Definition keeps_place (s : script) : bool := outstanding s && negb (unjudged s).
+
 Definition accepts (d : decision) : bool :=
   match d with
   | Approve => true
@@ -198,7 +209,7 @@ Proof.
 Qed.
 
 Definition waits_in (programme : string) (s : script) : bool :=
-  outstanding s && String.eqb (sc_programme s) programme.
+  keeps_place s && String.eqb (sc_programme s) programme.
 
 (** [scripts] are in the order in which they were written. *)
 Definition head (programme : string) (scripts : list script) : option script :=
@@ -352,7 +363,7 @@ Definition keeps_request (s : script) (p : place) : bool :=
 (** Whether no other song may be chosen to come next. [stand_in]: for one that
     only fills the time until an accepted introduction has its sound. *)
 Definition keeps_the_turn (stand_in song : bool) (s : script) : bool :=
-  outstanding s && song && negb (stand_in && to_record s).
+  keeps_place s && song && negb (stand_in && to_record s).
 
 (** Nobody else may read the story that it is about. *)
 Definition keeps_story (s : script) (p : place) : bool :=
@@ -367,6 +378,169 @@ Proof.
   rewrite Ho, Hw, Hs. cbn [orb]. split; [reflexivity |].
   split; [| reflexivity]. unfold song_waits in Hs.
   destruct (pl_song p) as [waits |]; [exact Hs | reflexivity].
+Qed.
+
+(** ---- The question that a patch answers ---- *)
+
+(** A patch is asked about one revision, in rounds. The rounds of a revision
+    count from 1. *)
+Definition awaits_ruling (s : script) : bool :=
+  match sc_state s, sc_decision s with
+  | In_review, None => true
+  | In_review, Some _ | Sent_back, _ | Queued, _ | Cancelled, _ => false
+  end.
+
+(** Whether an answer about [revision] in [round] still decides something.
+    [latest] is the last round in which this revision was asked about. *)
+Definition still_asked (latest revision round : nat) (s : script) : bool :=
+  awaits_ruling s && (sc_revision s =? revision) && (round =? latest).
+
+(** The question ended and gave no answer that the station can use. *)
+Definition unanswered (s : script) : option script :=
+  if awaits_ruling s then Some (moved Sent_back s) else None.
+
+(** The same words may be asked about again only when nobody judged them. *)
+Definition asked_again (s : script) : option script :=
+  if unjudged s then Some (moved In_review s) else None.
+
+(** What the question held. [ev_held] are the sources whose own text went with
+    it. The author's account of a source is not its text. *)
+Record evidence := {
+  ev_cited : list string;
+  ev_held : list string;
+  ev_excerpt : option string;
+  ev_song : bool;
+  ev_request : bool
+}.
+
+(** [ru_note]: it says why. *)
+Record ruling := {
+  ru_decision : decision;
+  ru_note : bool;
+  ru_sources : list string;
+  ru_excerpt : option string
+}.
+
+Inductive fault :=
+| No_note
+| Source_not_held
+| Source_not_confirmed
+| Excerpt_not_confirmed
+| No_song_to_change.
+
+Definition among (all : list string) (one : string) : bool :=
+  existsb (String.eqb one) all.
+
+Definition same_passage (cited confirmed : option string) : bool :=
+  match cited, confirmed with
+  | Some c, Some v => String.eqb c v
+  | None, None => true
+  | Some _, None | None, Some _ => false
+  end.
+
+(** Who answered is not asked. The operator chooses that by the cable. *)
+Definition fault_of (ev : evidence) (ru : ruling) : option fault :=
+  if negb (ru_note ru) then Some No_note
+  else match ru_decision ru with
+  | Approve =>
+      if negb (forallb (among (ev_held ev)) (ev_cited ev))
+      then Some Source_not_held
+      else if negb (forallb (among (ru_sources ru)) (ev_cited ev))
+      then Some Source_not_confirmed
+      else if same_passage (ev_excerpt ev) (ru_excerpt ru) then None
+      else Some Excerpt_not_confirmed
+  | Revise => None
+  | Reselect =>
+      if other_song_possible (ev_song ev) (ev_request ev) then None
+      else Some No_song_to_change
+  end.
+
+Theorem nothing_waits_for_words_nobody_judged : forall s u,
+  unanswered s = Some u ->
+  unjudged u = true /\ sc_revision u = sc_revision s /\ queued u = None
+  /\ (forall programme, waits_in programme u = false)
+  /\ (forall stand_in song, keeps_the_turn stand_in song u = false).
+Proof.
+  intros s u H. unfold unanswered, awaits_ruling in H.
+  destruct (sc_state s) eqn:Es; try discriminate H.
+  destruct (sc_decision s) eqn:Ed; [discriminate H |].
+  injection H as H. subst u.
+  assert (unjudged (moved Sent_back s) = true) as U.
+  { unfold unjudged, moved. cbn. rewrite Ed. reflexivity. }
+  split; [exact U |]. split; [reflexivity |]. split; [reflexivity |].
+  unfold waits_in, keeps_the_turn, keeps_place. rewrite U.
+  split; intros; rewrite andb_false_r; reflexivity.
+Qed.
+
+Theorem only_words_nobody_judged_are_asked_about_again : forall s a,
+  asked_again s = Some a ->
+  sc_decision s = None /\ awaits_ruling a = true
+  /\ sc_revision a = sc_revision s /\ queued a = None.
+Proof.
+  intros s a H. unfold asked_again, unjudged in H.
+  destruct (sc_state s) eqn:Es; try discriminate H.
+  destruct (sc_decision s) eqn:Ed; [discriminate H |].
+  injection H as H. subst a. split; [reflexivity |].
+  unfold awaits_ruling, queued, to_record, accepted, moved. cbn. rewrite Ed.
+  split; [reflexivity |]. split; reflexivity.
+Qed.
+
+Theorem a_late_answer_decides_nothing : forall latest revision round s,
+  still_asked latest revision round s = true ->
+  sc_state s = In_review /\ sc_decision s = None
+  /\ sc_revision s = revision /\ round = latest.
+Proof.
+  intros latest revision round s H. unfold still_asked in H.
+  rewrite !andb_true_iff, !Nat.eqb_eq in H. destruct H as [[A R] L].
+  unfold awaits_ruling in A.
+  destruct (sc_state s); try discriminate A.
+  destruct (sc_decision s); [discriminate A |]. auto.
+Qed.
+
+Lemma among_in : forall all one, among all one = true -> In one all.
+Proof.
+  intros all one H. unfold among in H. apply existsb_exists in H.
+  destruct H as [x [I E]]. apply String.eqb_eq in E. subst x. exact I.
+Qed.
+
+Theorem every_ruling_says_why : forall ev ru,
+  fault_of ev ru = None -> ru_note ru = true.
+Proof.
+  intros ev ru H. unfold fault_of in H.
+  destruct (ru_note ru); [reflexivity | discriminate H].
+Qed.
+
+Theorem an_approval_rests_on_what_was_sent : forall ev ru,
+  fault_of ev ru = None -> ru_decision ru = Approve ->
+  (forall source, In source (ev_cited ev) ->
+     In source (ev_held ev) /\ In source (ru_sources ru))
+  /\ ru_excerpt ru = ev_excerpt ev.
+Proof.
+  intros ev ru H D. unfold fault_of in H. rewrite D in H.
+  destruct (negb (ru_note ru)); [discriminate H |].
+  destruct (forallb (among (ev_held ev)) (ev_cited ev)) eqn:Held;
+    [| discriminate H].
+  destruct (forallb (among (ru_sources ru)) (ev_cited ev)) eqn:Said;
+    [| discriminate H].
+  cbn [negb] in H. rewrite forallb_forall in Held, Said. split.
+  - intros source I. split; apply among_in; auto.
+  - unfold same_passage in H.
+    destruct (ev_excerpt ev) as [c |], (ru_excerpt ru) as [v |];
+      try discriminate H; [| reflexivity].
+    destruct (String.eqb c v) eqn:E; [| discriminate H].
+    apply String.eqb_eq in E. subst c. reflexivity.
+Qed.
+
+Theorem only_a_presenters_own_song_is_reselected : forall ev ru,
+  fault_of ev ru = None -> ru_decision ru = Reselect ->
+  ev_song ev = true /\ ev_request ev = false.
+Proof.
+  intros ev ru H D. unfold fault_of in H. rewrite D in H.
+  destruct (negb (ru_note ru)); [discriminate H |].
+  destruct (other_song_possible (ev_song ev) (ev_request ev)) eqn:E;
+    [| discriminate H].
+  unfold other_song_possible in E. rewrite andb_true_iff, negb_true_iff in E.
+  exact E.
 Qed.
 
 (** ---- What a guest lets the editor see ---- *)

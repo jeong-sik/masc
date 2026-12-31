@@ -192,6 +192,10 @@ let outstanding db ?channel ?programme ?author () =
   let conditions, values = given [ "s.channel = ?", channel; "s.programme = ?", programme; "s.author = ?", author ] in
   found db (all_of (("s.state IN " ^ waiting_states) :: conditions) ^ " ORDER BY s.rowid") values
 
+let in_line db ?channel ?programme ?author () =
+  let+ there = outstanding db ?channel ?programme ?author () in
+  List.filter (fun kept -> Laws.keeps_place kept.script) there
+
 let is_presenters kept = match kept.version.copy with
   | Copy.Presents _ -> true
   | Copy.Answers _ | Copy.Reads _ -> false
@@ -207,7 +211,8 @@ let beside_it db kept =
   Result.map (List.map (fun kept -> kept.script)) (outstanding db ~programme:kept.script.sc_programme ())
 
 let at_the_head db kept =
-  Result.map (fun scripts -> Laws.at_the_head scripts kept.script) (beside_it db kept)
+  if Laws.unjudged kept.script then Ok true
+  else Result.map (fun scripts -> Laws.at_the_head scripts kept.script) (beside_it db kept)
 
 let for_the_editor db kept =
   if Laws.outstanding kept.script then
@@ -574,9 +579,9 @@ let stale = "Stale script revision or decision. Read radio_scripts again."
 (* Whoever acts on a script has read this revision of it, and its turn has come. *)
 let in_turn db id ~revision =
   let* kept = there db id in
-  let* scripts = beside_it (Database.reading db) kept in
+  let* its_turn = at_the_head (Database.reading db) kept in
   if not (Int.equal revision kept.script.sc_revision) then Error stale
-  else if Laws.at_the_head scripts kept.script then Ok kept
+  else if its_turn then Ok kept
   else Error "Review the first outstanding script of the current programme"
 
 let revise db id ~revision copy ~at =
@@ -638,6 +643,31 @@ let decide db id ~revision verdict ~by ~event ~at =
     let* () = Database.invitations db (Unread.remove id) in
     let* () = becomes db script in
     there db id
+
+(* Whose answer it is does not matter here, nor whose turn it is: a question
+   about one script can end while an earlier one is still open. *)
+let ruled db kept verdict ~by ~at =
+  let* script = Option.to_result (Laws.decided (decision_of verdict) kept.script) ~none:stale in
+  let* () = note db kept verdict ~by ~at in
+  let* () = becomes db script in
+  there db script.sc_id
+
+let moves db move kept =
+  let* script = Option.to_result (move kept.script) ~none:stale in
+  let* () = becomes db script in
+  there db script.sc_id
+
+let unanswered db kept = moves db Laws.unanswered kept
+let asked_again db kept = moves db Laws.asked_again kept
+
+let dropped_question = "dropped"
+
+(* Nobody needs the answer any more. The words of the question go with it. *)
+let drop_question db id ~at =
+  change db
+    "UPDATE radio_script_verdicts SET outcome = ?, settled_at = ?, request_json = NULL \
+     WHERE script_id = ? AND settled_at IS NULL"
+    [ Db.text dropped_question; Db.real at; Db.text id ]
 
 let credit db id offer =
   let* kept = there db id in
@@ -730,6 +760,7 @@ let give_up db kept ~reason ~at =
     let* () =
       change db "UPDATE radio_scripts SET state = ?, cancellation_reason = ? WHERE script_id = ?"
         [ state script.sc_state; Db.text reason; Db.text script.sc_id ] in
+    let* () = drop_question db script.sc_id ~at in
     let* () = Database.invitations db (Unread.remove script.sc_id) in
     let* () = Signals.call_back db ~coalesce:(about script.sc_id) ~at in
     Ok true

@@ -54,7 +54,7 @@ masc와 편집기가 같은 컴퓨터에 있고 Docker Desktop을 쓸 때의 순
    docker exec masc-excel-editor curl --max-time 5 https://example.com
    ```
 
-3. 같은 비밀값을 환경 변수로 주고 masc를 다시 켠다. `masc restart`는 실행한 터미널의 환경 변수를 이어받는다. 다음에 다시 켤 때도 남도록 셸 설정 파일(`~/.zshenv` 등)에 적는다.
+3. 같은 비밀값을 환경 변수로 주고 masc를 다시 켠다. `masc restart`는 실행한 터미널의 환경 변수를 이어받는다. 다음에 다시 켤 때도 남도록 셸 설정 파일(`~/.zshenv` 등)에 적는다. 설정 파일을 고치기 전에 열어 둔 터미널에는 이 값이 없다. 거기서 `masc restart`를 하면 엑셀 편집이 꺼지니, 새 터미널에서 다시 켠다.
 
    ```sh
    export MASC_OFFICE_EDITOR_SECRET="$(cat ~/.masc-office-editor-secret)"
@@ -89,7 +89,7 @@ masc와 편집기가 같은 컴퓨터에 있고 Docker Desktop을 쓸 때의 순
 | 보이는 것 | 할 일 |
 | --- | --- |
 | 단추가 없다 | `office_editor_url`이 비어 있다. 볼 권한만 있는 계정에도 단추가 없다 |
-| 단추가 흐리다 | 마우스를 올리면 빠졌거나 틀린 설정의 이름이 나온다 |
+| 단추가 흐리다 | 마우스를 올리면 빠졌거나 틀린 설정의 이름이 나온다. `MASC_OFFICE_EDITOR_SECRET is not set`이면 비밀값이 없는 터미널에서 masc를 켠 것이다. 새 터미널에서 `masc restart`를 실행한다 |
 | 「편집기가 응답하지 않습니다」 | 편집기가 켜져 있는지 본다. 방금 켰으면 `healthcheck`가 `true`가 될 때까지 기다린다 |
 | 「새로 고친 뒤 다시 열어 주세요」 | 대시보드를 연 뒤에 편집기 주소가 바뀌었다. 새로 고친다 |
 | 「무엇이 달라지는지 확인하지 못했습니다」 | 아래에 이유가 나온다. 변환 이미지가 없으면 `masc document-renderer-setup`을 실행한다 |

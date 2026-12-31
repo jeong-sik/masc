@@ -120,12 +120,12 @@
 
 .cf-post {
   display: grid;
-  grid-template-columns: 40px minmax(0, 1fr);
+  grid-template-columns: var(--cf-face, 40px) minmax(0, 1fr);
   gap: var(--sp-3);
   padding: var(--sp-4);
   border-bottom: 1px solid var(--line-quiet);
 }
-.cf-post > .kb-root :is(.kb-portrait, .kb-sigil) { width: 40px; height: 40px; border-radius: var(--radius-circle); }
+.cf-post > .kb-root :is(.kb-portrait, .kb-sigil) { width: var(--cf-face, 40px); height: var(--cf-face, 40px); border-radius: var(--radius-circle); }
 .cf-body { display: grid; gap: var(--sp-2); min-width: 0; }
 .cf-who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--sp-2); min-width: 0; }
 .cf-who time { color: var(--fg-3); font-size: var(--fs-13); font-variant-numeric: tabular-nums; }
@@ -149,7 +149,8 @@
 .cf-cause span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* The Keeper's words. */
-.cf-text { min-width: 0; max-height: 9.6em; overflow: hidden; }
+/* A look says how much of a post shows before it is opened. Its own `max-height` would win over the open post. */
+.cf-text { min-width: 0; max-height: var(--cf-text-most, 9.6em); overflow: hidden; }
 .cf-text[data-open="true"] { max-height: none; }
 .cf-text .cp-prose { line-height: 1.6; }
 .cf-text .cp-prose p { margin: .4em 0; }

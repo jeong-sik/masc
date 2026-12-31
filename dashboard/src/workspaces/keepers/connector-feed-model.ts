@@ -127,6 +127,13 @@ export const dayOf = (at: number) => calendarDay(new Date(at * SECOND_MS))
 export const dayWords = (at: number) => fullDay.format(new Date(at * SECOND_MS))
 export const isoTime = (at: number) => new Date(at * SECOND_MS).toISOString()
 
+const DAY_SECONDS = 86_400
+
+/** How much of a day has gone by since: 0 at that moment, and 1 from a day later on. */
+export function dayGone(at: number, now: Date): number {
+  return Math.min(1, Math.max(0, (now.getTime() / SECOND_MS - at) / DAY_SECONDS))
+}
+
 /** The time alone today, and the day before it otherwise. */
 export function postTime(at: number, now: Date): string {
   const time = hourMinute.format(new Date(at * SECOND_MS))

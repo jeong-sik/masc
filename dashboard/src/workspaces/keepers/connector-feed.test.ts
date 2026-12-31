@@ -8,6 +8,7 @@ import { connectorTimelinePath, connectorTimelineTarget, type ConnectorTimelineT
 import { resolveRoute } from '../../routes/router'
 import { renderInShell } from '../../test-support/relay-shell'
 import { ConnectorFeed } from './connector-feed'
+import { dayGone } from './connector-feed-model'
 import { NEWS_DELAY_MS } from './connector-feed-read'
 
 const frameListeners = vi.hoisted(() => new Set<(frame: ObserverFrame) => void>())
@@ -169,6 +170,27 @@ describe('connector feed', () => {
     const link = list(view).getByRole('link', { name: '기록' })
     const target = connectorTimelineTarget(resolveRoute(link.getAttribute('href')!.slice(1)).query)
     expect(target).toEqual({ kind: 'turn', keeper: 'alpha', turnRef: 'trace#alpha#160', from: openedAt, until: callsUntil })
+  })
+
+  it('marks the posts that came after the place where the reader stopped, in the list and in an opened thread', async () => {
+    seenAt(100)
+    serve(() => ({ turns: [
+      { at: 160, cause: schedule('morning') }, { at: 90, keeper: 'beta' }, { at: 80, cause: schedule('morning') },
+    ] }))
+    const view = feed()
+    await view.findByText('post 160')
+    const news = (scope: ReturnType<typeof list>, text: string) =>
+      scope.getByText(text).closest('article')?.dataset.news
+    expect(news(list(view), 'post 160')).toBe('true')
+    expect(news(list(view), 'post 90')).toBe('false')
+    fireEvent.click(list(view).getByRole('button', { name: /타래 보기/ }))
+    expect(news(side(view), 'post 80')).toBe('false')
+    expect(news(side(view), 'post 160')).toBe('true')
+  })
+
+  it('counts how much of a day is gone since a post, and no more than one', () => {
+    const later = (hours: number) => new Date((DAY + hours * 3600) * 1000)
+    expect([-1, 0, 6, 24, 90].map(hours => dayGone(DAY, later(hours)))).toEqual([0, 0, 0.25, 1, 1])
   })
 
   it('has one card for a thread, with its last post, and opens the whole thread oldest first', async () => {

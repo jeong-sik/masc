@@ -16,7 +16,7 @@ import { html } from '../../lib/html'
 import { connectorTimelinePath } from '../../routes/paths'
 import { turnOutcomeLabel } from './turn-outcome'
 import { Clamped } from './connector-clamp'
-import { isoTime, postTime } from './connector-feed-model'
+import { dayGone, isoTime, postTime } from './connector-feed-model'
 import { ConnectorProse } from './connector-prose'
 import { ServiceMark } from './connector-timeline-event'
 
@@ -88,12 +88,14 @@ const Closing = memo(function Closing({ closing, expanded, cardKey, onToggleExpa
   }
 })
 
-export function FeedPost({ turn, now, personal, nameOf, onKeeper, lead, fresh, expanded, cardKey, onToggleExpanded, children }: {
+export function FeedPost({ turn, now, personal, nameOf, onKeeper, isNew, lead, fresh, expanded, cardKey, onToggleExpanded, children }: {
   readonly turn: ConnectorFeedPost_turn$key
   readonly now: Date
   readonly personal: boolean
   readonly nameOf: (keeper: string) => string
   readonly onKeeper: (keeper: string) => void
+  /** It has something the reader has not seen. */
+  readonly isNew: boolean
   /** What the post belongs to, above its words. */
   readonly lead?: ReactNode
   /** What is new to the reader, beside the time. */
@@ -109,7 +111,7 @@ export function FeedPost({ turn, now, personal, nameOf, onKeeper, lead, fresh, e
   const name = nameOf(keeperName)
   const ending = outcome === 'COMPLETED' ? null : turnOutcomeLabel(outcome)
   return html`
-    <article className="cf-post">
+    <article className="cf-post" data-news=${isNew} style=${{ '--cf-day-gone': dayGone(closedAt, now).toFixed(2) }}>
       <${KeeperBadge} id=${keeperName} name=${name} variant="sigil" portrait=${true} />
       <div className="cf-body">
         <div className="cf-who">

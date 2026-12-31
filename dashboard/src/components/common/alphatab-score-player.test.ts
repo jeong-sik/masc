@@ -290,4 +290,37 @@ describe('useMidiSynthPlayer async races & resource cleanup', () => {
     expect(audio.opened).toBe(0)
     expect(audio.activeIntervalCount).toBe(0)
   })
+
+  it('keeps playback started by a click that lands as soon as the Play button appears', async () => {
+    const audio = createAudioTracker()
+    let resolveSoundFont!: (response: Response) => void
+    const fetchMock = vi.fn<typeof fetch>(() => new Promise<Response>((resolve) => {
+      resolveSoundFont = resolve
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const mod = await import('./alphatab-score')
+    const alphaTab = await mod.loadAlphaTab()
+    const playSpy = vi.spyOn(alphaTab.synth.AlphaSynth.prototype, 'play')
+
+    // Mutation callbacks run right after the commit that adds the button,
+    // before React gets to that commit's passive effects.
+    const clickOnAppear = new MutationObserver(() => {
+      const button = document.querySelector<HTMLButtonElement>('button[aria-label="악보 재생"]')
+      if (!button || button.disabled) return
+      clickOnAppear.disconnect()
+      button.click()
+    })
+    clickOnAppear.observe(document.body, { childList: true, subtree: true })
+
+    const view = render(html`<${mod.MidiScorePlayer} bytes=${MIDI_A} title="Score A" />`)
+    const stopBtn = await view.findByRole('button', { name: '정지' }) as HTMLButtonElement
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+    await flushAsync()
+    expect(stopBtn.disabled).toBe(false)
+
+    resolveSoundFont(new Response(SOUND_FONT_BYTES, { status: 200 }))
+    await waitFor(() => expect(playSpy).toHaveBeenCalledTimes(1))
+    expect(audio.opened).toBe(1)
+  })
 })

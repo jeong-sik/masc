@@ -13,7 +13,7 @@
 
 import { html } from '../../lib/html'
 import { useThemeRevision } from '../../lib/use-theme-revision'
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import type * as AlphaTabNs from '@coderline/alphatab'
 import soundFontUrl from '@coderline/alphatab/soundfont/sonivox.sf2?url'
 import { MusicOpenButton } from './music-open'
@@ -1034,8 +1034,10 @@ function useMidiSynthPlayer(
     }
   }, [destroySynth])
 
-  // Reset synth whenever the backing score/MIDI changes.
-  useEffect(() => {
+  // Reset synth whenever the backing score/MIDI changes. A passive effect can
+  // run after the new Play button is already clickable and would then cancel
+  // the playback that click started.
+  useLayoutEffect(() => {
     destroySynth()
     setStatus('idle')
     setError(null)

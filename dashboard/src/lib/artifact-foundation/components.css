@@ -30,8 +30,8 @@
 }
 
 .masc-hero > h1 {
-  font-size: clamp(1.6rem, 3vw, 2.05rem);
-  letter-spacing: -0.02em;
+  font-size: clamp(1.9rem, 5vw, 3rem);
+  letter-spacing: -0.04em;
 }
 
 /* The label keeps the author's own case and spacing. */
@@ -42,7 +42,8 @@
 }
 
 .masc-subtitle {
-  font-size: 0.98rem;
+  font-size: clamp(1.05rem, 1.7vw, 1.2rem);
+  line-height: 1.6;
   color: var(--fg-2);
   margin: 0;
 }
@@ -80,10 +81,11 @@
 }
 
 .masc-card {
+  /* A surface, not an outline. What is drawn on it finds its colour in --bg-1. */
+  --bg-1: color-mix(in oklch, var(--fg-1) 6%, var(--bg-0));
   background: var(--bg-1);
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-lg);
-  padding: 16px 18px;
+  border-radius: var(--radius-xl);
+  padding: 20px 22px;
   min-width: 0;
   display: flow-root;
 }
@@ -116,10 +118,8 @@
 }
 
 .masc-kpi {
-  background: var(--bg-1);
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-lg);
-  padding: 14px 16px;
+  border-top: 2px solid var(--fg-1);
+  padding: 8px 0 0;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -127,18 +127,18 @@
 }
 
 .masc-kpi-label {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--fg-3);
 }
 
 .masc-kpi-value {
-  font-size: clamp(1.35rem, 2.2vw, 1.85rem);
-  font-weight: 700;
-  line-height: 1.15;
+  font-size: clamp(1.8rem, 3.6vw, 2.6rem);
+  font-weight: 800;
+  line-height: 1.05;
   color: var(--fg-1);
   font-variant-numeric: tabular-nums slashed-zero;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.035em;
 }
 
 .masc-kpi-delta {
@@ -176,21 +176,21 @@
 .masc-badge[data-tone="brass"] { background: var(--brass-soft); border-color: var(--brass-border); color: var(--brass-1); }
 .masc-badge[data-tone="neutral"] { background: var(--bg-2); border-color: var(--line-2); color: var(--fg-3); }
 
-/* A tinted box with an even border; the tone shows in the tint, not in a side stripe. */
+/* A tinted surface; the tone shows in the tint, not in an outline or a side stripe. */
 .masc-callout {
-  padding: 13px 16px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--line-1);
+  --bg-1: color-mix(in oklch, var(--fg-1) 6%, var(--bg-0));
+  padding: 16px 20px;
+  border-radius: var(--radius-xl);
   background: var(--bg-1);
   color: var(--fg-2);
   display: flow-root;
 }
 
-.masc-callout[data-tone="ok"] { border-color: var(--ok-border); background: var(--ok-soft); }
-.masc-callout[data-tone="warn"] { border-color: var(--warn-border); background: var(--warn-soft); }
-.masc-callout[data-tone="err"] { border-color: var(--err-border); background: var(--err-soft); }
-.masc-callout[data-tone="info"] { border-color: var(--info-border); background: var(--info-soft); }
-.masc-callout[data-tone="brass"] { border-color: var(--brass-border); background: var(--brass-soft); }
+.masc-callout[data-tone="ok"] { background: var(--ok-soft); }
+.masc-callout[data-tone="warn"] { background: var(--warn-soft); }
+.masc-callout[data-tone="err"] { background: var(--err-soft); }
+.masc-callout[data-tone="info"] { background: var(--info-soft); }
+.masc-callout[data-tone="brass"] { background: var(--brass-soft); }
 
 .masc-bar {
   width: 100%;
@@ -233,10 +233,7 @@
 
 .masc-step {
   position: relative;
-  background: var(--bg-1);
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-lg);
-  padding: 12px 16px;
+  padding: 8px 0;
 }
 
 .masc-step::before {
@@ -259,33 +256,56 @@
 .masc-kv {
   display: grid;
   grid-template-columns: minmax(120px, 220px) minmax(0, 1fr);
-  gap: 8px 16px;
   margin: 0;
-  background: var(--bg-1);
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-lg);
-  padding: 14px 16px;
 }
 
 .masc-kv dt {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--fg-3);
   margin: 0;
+  padding: 8px 16px 8px 0;
+  border-top: 1px solid var(--line-1);
 }
 
 .masc-kv dd {
   margin: 0;
+  padding: 8px 0;
+  border-top: 1px solid var(--line-1);
   color: var(--fg-1);
   min-width: 0;
 }
 
+/* A list whose items each have a value. Ranks: one line an item, dots leading to the value. */
+:where(.masc-ranks, .masc-rows) { margin: 14px 0; }
+:is(.masc-ranks, .masc-rows) { list-style: none; padding: 0; }
+:is(.masc-ranks, .masc-rows) > li { margin: 0; min-width: 0; }
+:is(.masc-ranks, .masc-rows) data { color: var(--fg-1); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.masc-ranks { counter-reset: rank; }
+/* A long name wraps between its words; what stands beside it keeps its own words whole. */
+.masc-ranks > li { display: flex; align-items: baseline; gap: 0.6em; padding: 5px 0; color: var(--fg-3); overflow-wrap: break-word; }
+.masc-ranks > li > b { min-width: 0; color: var(--fg-1); }
+.masc-ranks > li::after { content: ""; order: 1; flex: 1; min-width: 1.5em; border-bottom: 1px dotted var(--fg-3); }
+.masc-ranks > li > data { order: 2; font-size: 1.2em; font-weight: 700; }
+ol.masc-ranks > li::before { counter-increment: rank; content: counter(rank); min-width: 1.4em; font-variant-numeric: tabular-nums; }
+
+/* Rows: a name and a large value on one line, and under them what there is to say. */
+.masc-rows { border-top: 3px solid var(--fg-1); }
+.masc-rows > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 20px;
+  align-items: baseline;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line-1);
+}
+.masc-rows > li > * { grid-column: 1 / -1; margin: 0; }
+.masc-rows > li > :first-child { grid-column: 1; font-size: 1.05em; }
+.masc-rows > li > data { grid-column: 2; grid-row: 1; font-size: 1.9em; font-weight: 800; line-height: 1; letter-spacing: -0.035em; }
+
 .masc-diagram {
   color: var(--fg-1);
-  background: var(--bg-1);
-  border: 1px solid var(--line-2);
-  border-radius: var(--radius-lg);
-  padding: 16px;
   overflow-x: auto;
 }
 
@@ -331,6 +351,12 @@
   background: transparent;
 }
 
+/* The drawing clears its lines around numbers with --bg-1, which is the page here. Both parts
+   also paint it: a document that keeps its own colours gets foundation text on a foundation
+   surface, and on a themed page the surface is invisible. */
+.masc-chart-wrap,
+.masc-chart-data { --bg-1: var(--bg-0); }
+
 .masc-chart-wrap {
   container-type: inline-size;
   box-sizing: border-box;
@@ -338,10 +364,11 @@
   overflow-x: auto;
   background: var(--bg-1);
   color: var(--fg-1);
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-lg);
-  padding: 12px 14px;
 }
+
+:is(.masc-card, .masc-callout, .masc-tile) :is(.masc-chart-wrap, .masc-chart-data) { --bg-1: inherit; }
+@media not print { .masc-paper :is(.masc-chart-wrap, .masc-chart-data) { --bg-1: inherit; } }
+@media print { :is(.masc-chart-wrap, .masc-chart-data) { --bg-1: #ffffff; } }
 
 .masc-chart-svg {
   width: 100%;
@@ -360,55 +387,16 @@
 }
 
 .masc-chart-data {
-  box-sizing: border-box;
-  margin-top: 10px;
+  margin-top: 6px;
   background: var(--bg-1);
   color: var(--fg-1);
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-lg);
-  padding: 10px 14px;
-}
-
-.masc-chart-data > summary {
-  cursor: pointer;
-  font-weight: 600;
-  color: var(--fg-1);
-}
-
-.masc-chart-data table {
-  box-sizing: border-box;
-  width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-  margin: 8px 0 0;
-  background: var(--bg-1);
-  color: var(--fg-1);
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-md);
-  overflow: hidden;
-  font-size: 0.9em;
-}
-
-.masc-chart-data th {
-  background: var(--bg-2);
-  color: var(--fg-2);
-  font-weight: 600;
-  text-align: left;
-  padding: 7px 10px;
-  border-bottom: 1px solid var(--line-1);
+  font-size: 12.5px;
 }
 
 .masc-chart-data td {
   background: var(--bg-1);
   color: var(--fg-1);
-  padding: 7px 10px;
-  border-bottom: 1px solid var(--line-1);
   font-variant-numeric: tabular-nums;
-}
-
-.masc-chart-data tr:last-child td,
-.masc-chart-data tr:last-child th {
-  border-bottom: 0;
 }
 
 .tnum {
@@ -432,8 +420,8 @@
 :is(.masc-section, .masc-card, .masc-callout) > * + :is(h1, h2, h3, h4, h5, h6) { margin-block-start: 1.35em; }
 /* The hero is a flex column whose gap spaces its children; a heading's own margin would add to it. */
 .masc-hero > * { margin-block: 0; }
-/* A page, a grid and a split space their figures the same way. */
-:where(.masc-doc, .masc-grid, .masc-split) > figure { margin: 0; }
+/* A page, a grid and a split space their figures and lists the same way. */
+:where(.masc-doc, .masc-grid, .masc-split) > :where(figure, .masc-ranks, .masc-rows) { margin: 0; }
 
 @media (max-width: 720px) {
   .masc-split,
@@ -454,4 +442,18 @@
   .masc-kv {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  /* One under the other: a value belongs to the name above it, a number to the row of numbers. */
+  .masc-kv dt { padding-bottom: 0; }
+  .masc-kv dd { padding-top: 2px; border-top: 0; }
+  .masc-kpi + .masc-kpi { border-top: 1px solid var(--line-2); }
+}
+
+/* These are surfaces without an outline. Forced colours take the surface away, so an outline stands in. */
+@media (forced-colors: active) {
+  .masc-card, .masc-callout { border: 1px solid CanvasText; }
+}
+
+@media print {
+  .masc-card, .masc-callout { print-color-adjust: exact; }
 }

@@ -17,7 +17,8 @@
 
 ## 시트
 
-- 표를 `<div class="masc-sheet" role="region" tabindex="0" aria-label="…">` 로 감싼다. 머리글(`<thead>`)과 합계(`<tfoot>`)는 스크롤해도 남고, 행 이름을 `<th>` 로 쓰면 왼쪽에도 남는다.
+- 표를 `<div class="masc-sheet" role="region" tabindex="0" aria-label="…">` 로 감싼다. 머리글(`<thead>`)과 합계(`<tfoot>`)는 스크롤해도 남고, 행 이름을 `<th>` 로 쓰면 왼쪽에도 남는다. 표는 화면 높이의 72%까지만 커지고 그 안에서 스크롤한다. 높이를 따로 주지 않는다.
+- 읽는 사람이 물어볼 것을 행 이름 바로 옆 열에 둔다. 휴대폰에서는 앞의 두세 열만 보이고 나머지는 옆으로 밀어야 나온다. 「그날 누가 이겼지?」에 답할 표면 날짜 다음이 이긴 팀이다.
 - 숫자 칸과 그 머리글에 `class="masc-num"` 을 준다. 오른쪽으로 맞춘다.
 - 크기를 한눈에 보일 열에는 `class="masc-num masc-fill" style="--fill:57%"` 로 숫자 뒤에 막대를 깐다. 한 표에 한두 열만 쓴다.
 - 판정 칸에는 `data-tone="ok|warn|err|info"` 를 준다. 색만으로 말하지 않고 `부족` 처럼 글자로도 적는다.

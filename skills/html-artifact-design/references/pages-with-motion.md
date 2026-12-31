@@ -11,7 +11,7 @@
 | 기능이 차례로 하는 일 | 그림은 `position:sticky` 로 세워 두고, 옆의 글이 지나갈 때마다 그림의 한 부분을 바꾼다 | `.steps` |
 | 발표, 화면 여러 장, 사례 모음 | 옆으로 넘기는 `scroll-snap` 슬라이더. 한 장에 말 하나와 큰 숫자나 그림 하나 | `.deck` |
 | 값이 변한 이야기 | 인라인 `<svg>` 선이 화면에 들어오면서 그려진다 | `.line` |
-| 지금과 전의 비교, 여러 값 | 움직이지 않는 차트와 표. `SKILL.md` 4절 | |
+| 지금과 전의 비교, 여러 값 | 움직이지 않는 차트와 표. `references/charts.md` | |
 
 ## 지킬 것
 
@@ -34,13 +34,14 @@
 <style>
 .stage{position:relative;height:100vh;min-height:560px;overflow:clip;view-timeline:--stage}
 .stage>svg{position:absolute;inset:0;width:100%;height:100%}
-.stage>div{position:absolute;z-index:1;top:9vh;left:6vw;max-width:min(24em,76vw);padding:.8em 1em;border-radius:10px;background:#081c30e6;color:#fff}
+.stage>div{position:absolute;z-index:1;inset:0 0 auto;padding:8vh 6vw 12vh;background:linear-gradient(#0f3a5f 65%,#0f3a5f00);color:#fff}
+.stage h2{margin:0 0 .3em;font-size:clamp(2rem,6vw,4.2rem);line-height:1.1;letter-spacing:-.03em;text-wrap:balance}.stage p{margin:0;max-width:32em}
 @media screen and (prefers-reduced-motion:no-preference){@supports (animation-timeline:view()){
   .stage>svg>g{animation:pass linear both;animation-timeline:--stage}
   .stage>svg>.far{--by:12%}.stage>svg>.mid{--by:4%}.stage>svg>.near{--by:-10%}
 }}
 @keyframes pass{from{transform:translateY(calc(var(--by) * -1))}to{transform:translateY(var(--by))}}
-@media print{.stage{height:auto;min-height:0;break-inside:avoid}.stage>svg,.stage>div{position:static}.stage>svg{height:110mm}.stage>div{max-width:none}}
+@media print{.stage{height:auto;min-height:0;break-inside:avoid}.stage>svg,.stage>div{position:static}.stage>svg{height:110mm}.stage>div{padding:0;background:none;color:inherit}}
 </style>
 <section class="stage">
 <div><h2>빛이 닿지 않는 곳</h2><p>여기부터는 스스로 빛을 내는 생물이 삽니다.</p></div>
@@ -55,11 +56,13 @@
 - 옮기는 거리는 `%` 로 쓴다. 그림 높이가 기준이라 화면 크기가 달라도 그림과 같이 커진다. `vh` 는 그림이 늘어난 만큼 한 번 더 늘어나서 세로로 긴 화면에 빈 띠가 생긴다.
 - 층은 장면보다 위아래로 20% 더 크게 그린다. 예시의 `-160` 과 `960` 이 그 몫이다.
 - 장면이 화면 가운데에 올 때 세 층이 모두 제자리에 온다. 그 모습으로 그리면 인쇄본과 움직임을 끈 화면에서도 그림이 맞는다.
-- 주인공은 가로 430~770, 세로 120~680 안에 그린다. 휴대폰에서는 양옆이, 넓은 화면에서는 위아래가 그만큼 잘린다.
+- 주인공은 가로 430~770, 세로 300~680 안에 그린다. 휴대폰에서는 양옆이, 넓은 화면에서는 위아래가 그만큼 잘린다. 그 위는 글의 자리다.
 - 글을 그림보다 먼저 쓴다. PowerPoint 로 내보내면 제목 앞에 있는 그림은 앞 장으로 간다.
 - 바닥에 선 것은 바닥과 같은 층에 넣는다. 층이 다르면 스크롤할 때 발이 바닥에서 뜬다.
 - 자리를 잡는 `transform` 속성은 층 안에 `<g>` 를 하나 더 두고 거기에 쓴다. 층에 쓰면 움직임이 그 값을 덮어쓴다.
-- 장면 위의 글은 두세 줄만 쓰고 바탕색을 준다. 긴 설명과 표는 장면과 장면 사이에 둔다. 장면 안에서는 넘친 글이 잘린다.
+- 장면 위의 글은 두세 줄만 쓴다. 긴 설명과 표는 장면과 장면 사이에 둔다. 장면 안에서는 넘친 글이 잘린다.
+- 글을 카드에 넣지 않는다. 글 뒤를 그 자리의 하늘이나 물과 같은 색으로 덮고 아래로 옅어지게 한다. 예시에서는 `.far` 의 바탕색과 `.stage>div` 의 그라데이션 색이 같다. 상자가 보이지 않으면서, 층이 움직여도 글이 그림에 묻히지 않는다.
+- 숫자를 작은 상자 여러 개에 나누어 담지 않는다. 장면마다 가장 중요한 숫자 하나를 제목만큼 크게 쓰고, 나머지는 장면 사이의 표나 목록에 둔다.
 - 장면 사이에 페이지 배경이 보이면 `.far` 의 바탕을 빼거나 장면 위아래 끝의 색을 페이지 배경과 맞춘다.
 - 옆으로 흔들리거나 떠다니는 움직임은 이 위에 더하는 장식이다. 깊이는 세 층이 만든다.
 - 예시에서는 움직이는 방법만 가져간다. 색과 그림은 대상에서 정한다.

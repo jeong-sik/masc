@@ -102,8 +102,8 @@ description = """
 Complete Markdown or self-contained HTML source text, preserved exactly. The text itself, not a file path. \
 For HTML artifacts, prefer visual structuring matched to the subject: declare <html lang="ko" data-masc-foundation="on">, \
 use @layer masc-foundation tokens and semantic primitives (.masc-doc, .masc-hero, .masc-grid, .masc-split, .masc-kpi, \
-.masc-badge, .masc-callout, .masc-bar, .masc-timeline/.masc-step, .masc-kv, .masc-diagram, .masc-code-block/.masc-code-head/.masc-code-lang, \
-.masc-paper, .masc-sheet, .masc-tabs, .masc-course), \
+.masc-badge, .masc-callout, .masc-bar, .masc-timeline/.masc-step, .masc-rows, .masc-ranks, .masc-kv, .masc-diagram, .masc-code-block/.masc-code-head/.masc-code-lang, \
+.masc-paper, .masc-sheet, .masc-tabs, .masc-course, .masc-story), \
 inline <svg viewBox> diagrams, and <details> for drill-down evidence (see html-artifact-design skill). \
 For optional card textures and button colors, add data-masc-surfaces to the same <html> tag. \
 Use .masc-card on a section and <summary class="masc-action"> inside <details> to toggle its contents without scripts. \

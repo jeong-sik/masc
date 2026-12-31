@@ -37,24 +37,15 @@
 
 :where(.masc-paper) h3 { margin: 1.6em 0 0.5em; }
 
-:where(.masc-paper) table {
-  background: transparent;
-  border: 0;
-  border-block: 2px solid var(--fg-2);
-  border-radius: 0;
-}
-
-:where(.masc-paper) :where(th, td):not(:last-child) { border-right: 0; }
-:where(.masc-paper tbody tr:nth-child(even)) td { background: transparent; }
+:where(.masc-paper) table { border-block: 2px solid var(--fg-2); }
 
 .masc-paper .masc-kv {
-  padding: 0;
-  border: 0;
-  background: transparent;
   grid-template-columns: max-content minmax(0, 1fr);
   align-items: baseline;
   gap: 4px 24px;
 }
+
+.masc-paper .masc-kv :is(dt, dd) { padding: 0; border: 0; }
 
 /* The approval box: a row of names over a row of empty cells to sign. */
 .masc-sign {
@@ -105,10 +96,9 @@
   width: max-content;
   min-width: 100%;
   margin: 0;
-  border: 0;
-  border-radius: 0;
-  /* A table that clips its own overflow would hold its header back. */
-  overflow: visible;
+  /* Cells that share their borders would leave them behind when the header stays. */
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: 13px;
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
@@ -119,6 +109,10 @@
   padding: 6px 10px;
   overflow-wrap: normal;
 }
+
+:where(.masc-sheet) :where(th, td):not(:last-child) { border-right: 1px solid var(--line-1); }
+:where(.masc-sheet tbody tr:nth-child(even)) td { background: color-mix(in oklch, var(--bg-2) 45%, var(--bg-1)); }
+:where(.masc-sheet tbody tr:hover) td { background: var(--bg-2); }
 
 :where(.masc-sheet) caption {
   padding: 8px 10px;
@@ -310,15 +304,19 @@
 /* A new word and what it means: <p class="masc-term"><dfn>word</dfn> meaning</p>. */
 .masc-term {
   margin-block: 18px;
-  padding: 14px 18px;
-  background: var(--bg-2);
+  padding-block: 14px;
+  border-block: 1px solid var(--line-2);
   color: var(--fg-1);
-  border-radius: var(--radius-lg);
 }
+
+/* Words explained one after another share the line between them. */
+.masc-term:has(+ .masc-term) { margin-block-end: 0; }
+.masc-term + .masc-term { margin-block-start: 0; border-block-start: 0; }
 
 .masc-term > dfn {
   display: block;
   color: var(--brass-1);
+  font-size: 1.2em;
   font-style: normal;
   font-weight: 700;
 }
@@ -365,36 +363,35 @@
 /* A question whose answers explain themselves. Each label is followed by its
    [data-answer="yes|no"]; the words stay in the page, so an export has them. */
 .masc-quiz {
-  padding: 18px 20px;
-  background: var(--bg-1);
+  padding-block-start: 14px;
   color: var(--fg-1);
-  border: 1px solid var(--line-2);
-  border-radius: var(--radius-lg);
+  border-block-start: 2px solid var(--fg-1);
+  border-block-end: 1px solid var(--line-1);
 }
 
 .masc-quiz > * { margin-block: 0; }
-.masc-quiz > * + * { margin-block-start: 8px; }
+.masc-quiz > * + :not(label, [data-answer]) { margin-block-start: 8px; }
+.masc-quiz > :not(label, [data-answer]) + label { margin-block-start: 12px; }
 
 .masc-quiz > label {
   display: flex;
   align-items: baseline;
   gap: 10px;
-  padding: 9px 12px;
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-md);
+  padding: 11px 8px;
+  border-block-start: 1px solid var(--line-1);
   cursor: pointer;
 }
 
 .masc-quiz > label:hover { background: var(--bg-2); }
 .masc-quiz > label:has(:focus-visible) { outline: 2px solid var(--focus, var(--brass-1)); outline-offset: 1px; }
 .masc-quiz input { accent-color: var(--brass-1); }
-.masc-quiz > [data-answer] { display: none; padding: 2px 12px 6px 36px; color: var(--fg-2); }
+.masc-quiz > [data-answer] { display: none; padding: 8px 8px 14px 32px; color: var(--fg-2); }
 .masc-quiz > [data-answer]::before { margin-inline-end: 7px; font-weight: 700; }
 .masc-quiz > [data-answer="yes"]::before { content: "\2713"; color: var(--ok-fg); }
 .masc-quiz > [data-answer="no"]::before { content: "\2715"; color: var(--err-fg); }
 .masc-quiz > label:has(:checked) + [data-answer] { display: block; }
-.masc-quiz > label:has(:checked):has(+ [data-answer="yes"]) { border-color: var(--ok-border); background: var(--ok-soft); }
-.masc-quiz > label:has(:checked):has(+ [data-answer="no"]) { border-color: var(--err-border); background: var(--err-soft); }
+.masc-quiz > label:has(:checked):has(+ [data-answer="yes"]) { background: var(--ok-soft); }
+.masc-quiz > label:has(:checked):has(+ [data-answer="no"]) { background: var(--err-soft); }
 
 /* A remark beside the text, and inside it where there is no room beside. */
 .masc-side {
@@ -423,9 +420,160 @@
   .masc-course :is(.masc-section, .masc-steps > li) { display: block; }
 }
 
+/* ── Story: one thing at a time, large ── */
+body:has(> .masc-story) { padding: 0; }
+
+.masc-story {
+  /* One colour from the subject. Write both: style="--accent: light-dark(#b93a08, #ff7a3d)". */
+  --accent: var(--brass-1);
+  /* The colours of a dark surface, made here because a surface cannot remake a colour from itself. */
+  --night: light-dark(var(--fg-1), var(--bg-2));
+  --night-ink: light-dark(var(--bg-0), var(--fg-1));
+  /* Mixed in oklab: oklch would turn a green to olive on its way to the paper colour. */
+  --night-accent: light-dark(color-mix(in oklab, var(--accent) 60%, var(--bg-0)), var(--accent));
+  --on-accent: var(--bg-0);
+  --tile: color-mix(in oklch, var(--fg-1) 6%, var(--bg-0));
+  font-size: 17px;
+  line-height: 1.5;
+}
+
+/* Every section runs from edge to edge and keeps its content to one column. */
+.masc-story > :is(section, header, footer) {
+  padding: clamp(64px, 11vw, 136px) max(24px, calc((100% - 1080px) / 2));
+}
+
+.masc-story > header { padding-block: clamp(48px, 9vw, 108px) clamp(48px, 8vw, 92px); }
+.masc-story > footer { padding-block: 32px 56px; color: var(--fg-3); font-size: 13px; }
+
+.masc-story > [data-tone="soft"] {
+  --tile: light-dark(var(--bg-1), var(--bg-3));
+  background: light-dark(var(--bg-2), var(--bg-1));
+}
+
+.masc-story h1 { margin: 0; font-size: clamp(3.1rem, 12vw, 8rem); font-weight: 700; line-height: 1; letter-spacing: -0.055em; }
+.masc-story h2 { margin: 0; font-size: clamp(2.3rem, 6.6vw, 4.2rem); font-weight: 700; line-height: 1.08; letter-spacing: -0.045em; }
+.masc-story :is(h1, h2) + * { margin-block-start: clamp(24px, 4vw, 52px); }
+/* Letters this tight need their spaces back. */
+.masc-story :is(h1, h2) { word-spacing: 0.07em; }
+.masc-quiet { color: var(--fg-3); }
+
+/* <p class="masc-lead"><b>What it is.</b> What to know about it.</p> */
+.masc-lead {
+  margin: 0;
+  max-width: 26em;
+  color: var(--fg-3);
+  font-size: clamp(1.25rem, 2.6vw, 1.75rem);
+  font-weight: 600;
+  line-height: 1.36;
+  letter-spacing: -0.022em;
+  text-wrap: pretty;
+}
+
+.masc-lead > b { color: var(--fg-1); font-weight: 600; }
+
+/* Surfaces of different sizes. Each holds one number or one picture, and one sentence. */
+.masc-tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 20px; }
+
+.masc-tile {
+  grid-column: span 2;
+  container-type: inline-size;
+  --bg-1: var(--tile);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 32px;
+  min-width: 0;
+  min-height: 380px;
+  padding: 30px;
+  border-radius: 28px;
+  background: var(--bg-1);
+  color: var(--fg-1);
+}
+
+.masc-tile[data-size="wide"] { grid-column: span 4; }
+.masc-tile[data-size="full"] { grid-column: 1 / -1; }
+.masc-tile > .masc-lead { max-width: none; font-size: 1.3rem; }
+/* Four characters fit a tile of any width. */
+.masc-big { font-size: min(42cqi, 8rem); font-weight: 700; line-height: 0.9; }
+.masc-big > small { margin-inline-start: 0.08em; font-size: 0.4em; }
+
+/* On a dark or a coloured surface the same parts take colours that read on it. */
+.masc-story [data-tone="dark"] {
+  --accent: var(--night-accent);
+  --bg-0: var(--night);
+  --bg-1: var(--night);
+  --tile: color-mix(in oklch, var(--night-ink) 10%, var(--night));
+  --fg-1: var(--night-ink);
+  --fg-2: color-mix(in oklch, var(--night-ink) 82%, var(--night));
+  --fg-3: color-mix(in oklch, var(--night-ink) 68%, var(--night));
+  --line-1: color-mix(in oklch, var(--night-ink) 24%, var(--night));
+  --line-2: color-mix(in oklch, var(--night-ink) 34%, var(--night));
+  background: var(--night);
+  color: var(--fg-1);
+}
+
+.masc-tile[data-tone="accent"] {
+  --bg-1: var(--accent);
+  --fg-1: var(--on-accent);
+  --fg-3: color-mix(in oklab, var(--on-accent) 95%, var(--accent));
+  color: var(--fg-1);
+}
+
+/* The same lists and tables, at the size of a story. */
+.masc-story .masc-rows { border-top: 0; }
+.masc-story .masc-lead + .masc-rows { margin-block-start: 28px; }
+.masc-story .masc-rows > li { gap: 14px 24px; padding: 28px 0; border-top: 1px solid var(--line-1); border-bottom: 0; }
+.masc-story .masc-rows > li > data { font-size: clamp(1.5rem, 3.4vw, 2.3rem); letter-spacing: 0; }
+.masc-story .masc-rows > li > .masc-lead { font-size: clamp(1.3rem, 2.9vw, 1.95rem); }
+
+/* A chart with one series takes the colour of the story. With more, the palette keeps them apart. */
+.masc-story [data-masc-chart]:not([data-masc-chart="pie"]) .masc-chart-wrap:not(:has(.masc-chart-legend)) { --brass-1: var(--accent); }
+/* A band has its own colour, so a chart on it paints nothing. */
+.masc-story :is(.masc-chart-wrap, .masc-chart-data, .masc-chart-data td) { background: none; }
+
+/* What happened, in order: <p class="masc-run"><b>won</b> <span>lost</span></p>. A document keeps the words. */
+.masc-run { --dot: 16px; display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
+.masc-run > * { box-sizing: border-box; width: var(--dot); height: var(--dot); overflow: hidden; border: 2px solid var(--line-2); border-radius: 50%; color: transparent; font-size: 1px; }
+/* The border fills the dot, so it stays full where backgrounds are not drawn: in forced colours and in print. */
+.masc-run > b { border-width: calc(var(--dot) / 2); border-color: var(--accent, var(--brass-1)); background: var(--accent, var(--brass-1)); }
+
+/* Two or three things side by side. The first column of values is the one the page is about. */
+.masc-versus { table-layout: fixed; font-size: inherit; }
+.masc-versus :is(th, td) { padding: 20px 12px 20px 0; border-bottom: 0; vertical-align: baseline; }
+.masc-versus thead :is(th, td) { color: var(--fg-1); font-size: clamp(1.25rem, 2.8vw, 1.9rem); letter-spacing: -0.03em; }
+.masc-versus tbody :is(th, td) { border-top: 1px solid var(--line-1); }
+.masc-versus tbody th { color: var(--fg-3); font-weight: 400; }
+.masc-versus tbody td { color: var(--fg-3); font-size: clamp(1.35rem, 4vw, 2.7rem); font-weight: 600; line-height: 1.1; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
+.masc-versus tbody td:nth-child(2) { color: var(--fg-1); }
+
+/* A ranking whose lengths are drawn: <li style="--fill:79%">. The bar has a line of its own.
+   The words after a name keep six characters of width, so a long name wraps before they do.
+   A longer word, such as an address, breaks inside its column. */
+.masc-ranks[data-look="bars"] > li { display: grid; grid-template-columns: auto minmax(6em, 1fr) auto; gap: 8px 0.6em; padding: 18px 0; }
+.masc-ranks[data-look="bars"] > li::before { display: none; }
+.masc-ranks[data-look="bars"] > li > :is(b, data) { font-size: clamp(1.5rem, 4vw, 2.7rem); font-weight: 600; line-height: 1.2; letter-spacing: -0.04em; }
+.masc-ranks[data-look="bars"] > li > data { grid-column: 3; }
+.masc-ranks[data-look="bars"] > li::after { order: 3; grid-column: 1 / -1; width: var(--fill, 0%); min-width: 0; height: 8px; border: 0; border-radius: 9px; background: color-mix(in oklab, var(--fg-1) 34%, var(--bg-0)); }
+.masc-ranks[data-look="bars"] > li:first-child::after { background: var(--accent, var(--brass-1)); }
+
+/* Two thirds and one third fill a row, so the tiles keep that split until they stack. */
+@media (max-width: 860px) {
+  .masc-tile { min-height: 320px; padding: 26px 24px; }
+}
+
+@media (max-width: 680px) {
+  .masc-tiles { gap: 14px; }
+  .masc-tile:is(*, [data-size]) { grid-column: 1 / -1; min-height: 0; }
+  .masc-run { --dot: 13px; gap: 5px; }
+}
+
 @media (max-width: 640px) {
   .masc-paper { padding: 20px 16px; }
   .masc-steps > li { padding-inline-start: 40px; }
+}
+
+@media (forced-colors: active) {
+  .masc-tile { border: 1px solid CanvasText; }
 }
 
 @media print {
@@ -437,5 +585,8 @@
   .masc-tabs > input { display: none; }
   .masc-tabs > label { display: block; margin-block: 16px 6px; padding: 0; border: 0; background: none; }
   .masc-tab, .masc-quiz > [data-answer] { display: block; }
-  .masc-quiz, .masc-term, .masc-steps > li { break-inside: avoid; }
+  .masc-quiz, .masc-term, .masc-steps > li, .masc-tile { break-inside: avoid; }
+  .masc-story > :is(section, header, footer) { padding: 8mm 0; }
+  .masc-story > [data-tone] { padding-inline: 8mm; }
+  .masc-story > [data-tone], .masc-tile { print-color-adjust: exact; }
 }

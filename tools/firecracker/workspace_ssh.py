@@ -249,7 +249,8 @@ def terminal_request(terminal: Terminal) -> bytes:
 
     argv = ["/usr/bin/python3", "-I", "-S", "-B", "-c", inspect.getsource(workspace_pty)]
     root = encode(("/masc-work/" + terminal.owner).encode())
-    body = json.dumps(dict(v=3, mode="guest_local", argv=[encode(s.encode()) for s in argv],
+    # The box of a Keeper's own command. guest_local would refuse every socket, the proxy's too.
+    body = json.dumps(dict(v=3, mode="effect", argv=[encode(s.encode()) for s in argv],
                            env=[], cwd=root, remote_root=root, stdin_stream=True,
                            timeout_sec=3600), separators=(",", ":")).encode()
     frame = struct.pack(">Q", len(body)) + body

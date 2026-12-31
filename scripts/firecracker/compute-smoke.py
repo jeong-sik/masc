@@ -126,13 +126,15 @@ def exercise_terminal(user, port, key, known_hosts, overview, stale, disconnect)
 
     await_result(terminal_closed)
     # The same running VM, opened and closed again by what each session carries.
-    for switch, public in (([], "000"), (["online"], "200"), ([], "000")):
+    # The proxy's own answer comes first, so a guest that never reached it does not pass for a closed one.
+    refused, reached = "403-000", "200-200"
+    for switch, public in (([], refused), (["online"], reached), ([], refused)):
         with subprocess.Popen([*ssh, "terminal", generation, *switch],
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
             try:
                 receive(proc, b"masc-pty-v1\n")
-                for address, expected in (("https://github.com/", public), ("https://169.254.169.254/", "000")):
-                    send(proc, b"curl -s -o /dev/null -m 20 -w 'answer-%{http_code}\\n' " + address.encode() + b"\r")
+                for address, expected in (("https://github.com/", public), ("https://169.254.169.254/", refused)):
+                    send(proc, b"curl -s -o /dev/null -m 20 -w 'answer-%{http_connect}-%{http_code}\\n' " + address.encode() + b"\r")
                     receive(proc, b"answer-" + expected.encode() + b"\r\n", seconds=25)
                 send(proc, b"exit 0\r")
                 assert proc.wait(timeout=10) == 0

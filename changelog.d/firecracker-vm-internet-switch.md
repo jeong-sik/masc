@@ -9,6 +9,9 @@
 
 ### Changed
 
+- The terminal of a managed Firecracker VM runs with the same access as the
+  Keeper's own commands. It can open network sockets, so a local server started
+  there works, and it no longer lists folders outside those a command can read.
 - The VM image of the managed Firecracker workspace has git's https transport,
   the public certificate authorities and the C++ runtime libraries that
   downloaded programs such as Node.js need.

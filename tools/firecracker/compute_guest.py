@@ -280,7 +280,8 @@ class Firecracker:
         self.empty_identity = private(state / "empty-identity")
         self.shim_config = state / "shim.conf"
         # The service directory is private and locked before construction.
-        self.shim_config.write_text("remote_root=/masc-work\n", encoding="utf-8")
+        # A guest serves one owner, so its devices are that owner's. A terminal opens its PTY there.
+        self.shim_config.write_text("remote_root=/masc-work\nwrite_roots=/dev\n", encoding="utf-8")
 
     def boot(self, job: str, profile: Profile) -> dict:
         return self.start_guest("compute-" + job, profile)

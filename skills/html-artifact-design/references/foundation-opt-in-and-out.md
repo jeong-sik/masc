@@ -62,7 +62,7 @@
 ```html
 <!doctype html>
 <html lang="ko" data-masc-foundation="on" data-masc-surfaces>
-  <head><meta charset="utf-8"><title>측정 기록</title></head>
+  <head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>측정 기록</title></head>
   <body>
     <article class="masc-card">
       <h1>첫 화면 열기</h1>

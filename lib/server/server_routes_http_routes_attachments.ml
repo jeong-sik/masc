@@ -650,13 +650,13 @@ let respond_get_error delivery request reqd err =
 ;;
 
 let authorize_http_read_meta ~store ~(meta : Attachment_store.meta) =
-  match meta.retention with
-  | Attachment_store.Durable -> Ok true
-  | Attachment_store.Ephemeral _ ->
-    (match Server_auth_context.current () with
-     | Some { Server_auth_context.caller; state } ->
-       Server_auth_context.may_read_attachment ~state ~caller store meta
-     | None -> Ok false)
+  match Server_auth_context.current () with
+  | Some { Server_auth_context.caller; state } ->
+    Server_auth_context.may_read_attachment ~state ~caller store meta
+  | None ->
+    (match meta.retention with
+     | Attachment_store.Durable -> Ok true
+     | Attachment_store.Ephemeral _ -> Ok false)
 ;;
 
 let respond_forbidden_ephemeral delivery request reqd =
@@ -882,34 +882,37 @@ let serve_loaded_meta
 ;;
 
 let serve_attachment_by_sha256 ~base_path ~sha256 request reqd =
-  let store = Attachment_store.create ~base_path in
-  let meta_res =
-    Systhread_host.run ~label:__FUNCTION__ (fun () ->
-      Attachment_store.get_meta_by_sha256 store ~sha256)
-  in
-  match meta_res with
-  | Ok None -> false
-  | Error err ->
-    respond_get_error Dashboard request reqd err;
-    true
-  | Ok (Some meta) ->
-    (match parse_fetch_query request with
-     | Error msg ->
-       let status, body = invalid_query msg in
-       respond_json_value_with_cors ~status request reqd body;
-       true
-     | Ok query ->
-       let may_read store meta = authorize_http_read_meta ~store ~meta in
-       serve_loaded_meta
-         ~delivery:Dashboard
-         ~may_read
-         ~extra_headers:[]
-         ~store
-         ~meta
-         ~query
-         request
-         reqd;
-       true)
+  let handled = ref true in
+  Server_auth_gate_wrappers.with_human_member
+    reqd
+    ~on_member:(fun caller authz_state ->
+      let store = Attachment_store.create ~base_path in
+      let meta_res =
+        Systhread_host.run ~label:__FUNCTION__ (fun () ->
+          Attachment_store.get_meta_by_sha256 store ~sha256)
+      in
+      match meta_res with
+      | Ok None -> handled := false
+      | Error err -> respond_get_error Dashboard request reqd err
+      | Ok (Some meta) ->
+        (match parse_fetch_query request with
+         | Error msg ->
+           let status, body = invalid_query msg in
+           respond_json_value_with_cors ~status request reqd body
+         | Ok query ->
+           let may_read =
+             Server_auth_context.may_read_attachment ~state:authz_state ~caller
+           in
+           serve_loaded_meta
+             ~delivery:Dashboard
+             ~may_read
+             ~extra_headers:[ "vary", "Cookie" ]
+             ~store
+             ~meta
+             ~query
+             request
+             reqd));
+  !handled
 ;;
 
 (* --- Document rendition HTTP routes (RFC §3.4) --------------------------- *)

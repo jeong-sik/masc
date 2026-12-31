@@ -99,7 +99,7 @@ let print_next ~command : Browser_lane.Backend.t -> unit = function
        opens the Space. To sign in to another site later, close the browser first: %s quit\n"
       command;
     print_endline
-      "While ego lite serves a connection too, an automatic choice takes ego lite; this browser \
+      "While ego lite serves a connection too, an automatic choice takes this browser; ego lite \
        is taken when it has none.";
     print_endline
       "Keepers act with the cookies of that profile: they can read and post as whoever is \
@@ -495,7 +495,8 @@ let cmd =
              "--mode masc writes [browser.live.masc]: the masc-browser the browser Add-on \
               runs, and the Space masc in that browser's one Profile, so the Add-on starts \
               without another edit. masc-browser login URL signs that Profile in. An \
-              automatic choice takes ego lite while it serves a connection."
+              automatic choice takes this browser while it serves a connection, and ego lite \
+              otherwise."
          ; `P
              "While a server holds this workspace and announces its port, the table \
               is planned against the runtime.toml the server holds and saved through it; \

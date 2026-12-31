@@ -15,7 +15,7 @@ description = "connections: every observed live client with inventoryIssues and 
 name = "lane"
 type = "string"
 enum = ["live"]
-description = "Leave it out; clientId alone selects the browser. For a Keeper lane=live without clientId is its own space, as when both are left out. For any other caller it takes ego lite, or masc's own browser when ego lite has no connection, and works only while that browser has one connection."
+description = "Leave it out; clientId alone selects the browser. For a Keeper lane=live without clientId is its own space, as when both are left out. For any other caller it takes masc's own browser, or ego lite when that has no connection, and works only while that browser has one connection."
 
 [[params]]
 name = "clientId"

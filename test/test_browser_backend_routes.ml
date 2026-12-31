@@ -320,21 +320,21 @@ let a_caller_opens_its_own_space () =
     answers ~config mine;
     answers ~config ego)
 
-(* A new name opens in ego lite while the operator has it here, and otherwise in
-   masc's own browser. The scripted ego of the first case does not know the
-   name, so a Space that opened there anyway would be the wrong browser's. *)
-let a_space_opens_in_mascs_own_browser_without_ego () =
+(* A new name opens in masc's own browser while the operator has it here, and
+   otherwise in ego lite. *)
+let a_space_opens_in_mascs_own_browser_first () =
   let mine={(opened_client 6 "Keeper space") with browser=B.Masc_browser} in
-  run_opening ~opened:[{F.name="Keeper space";profile="Default";client=mine}] [one Masc [own]] (fun ~config ~own:_ ~attached:_ ->
+  run_opening ~opened:[{F.name="Keeper space";profile="Default";client=mine}] [one Ego [ego];one Masc [own]] (fun ~config ~own:_ ~attached:_ ->
     check_space_receipt ~config ~profile:"Default" ~expected:mine ~profile_id:"Default"
       ~source:"requested" ~already_open:false "Keeper space";
     answers ~config mine;
-    answers ~config own);
+    answers ~config own;
+    answers ~config ego);
   let theirs=opened_client 6 "Keeper space" in
-  run_opening ~opened:[{F.name="Keeper space";profile="Default";client=theirs}] [one Masc [own];one Ego [ego]]
+  run_opening ~opened:[{F.name="Keeper space";profile="Default";client=theirs}] [one Ego [ego]]
     (fun ~config ~own:_ ~attached:_ ->
       let opened=opened_or_fail (open_space ~config ~name:"Keeper space" ~profile:"Default") in
-      check bool "ego lite opens it" true (opened.client.client_id=theirs.client_id);
+      check bool "ego lite opens it when masc's own browser is not there" true (opened.client.client_id=theirs.client_id);
       let service=List.find (fun (service:Lane_addon_browser_service.browser_service) -> service.caller_opened)
         (Lane_addon_browser_service.browser_services ~config ~access:Lane_addon_sources.Operator_configuration) in
       check bool "on an installation of its own source" true (service.backend=B.Backend.Ego))
@@ -733,9 +733,9 @@ let keepers_that_name_no_browser_work_in_their_own_spaces () =
    waits for it instead, also one that names its connection. The other browser
    is not in doubt, and a call to it does not wait. *)
 let a_call_waits_while_another_keepers_space_opens () =
-  let writer=opened_client 8 "writer" in
-  run_opening ~opened:[{F.name="Declared space";profile="Default";client=opened_client 6 "Declared space"};
-      {F.name="writer";profile="Default";client=writer}] [one Masc [own];one Ego [ego]]
+  let writer={(opened_client 8 "writer") with browser=B.Masc_browser} in
+  run_opening ~opened:[{F.name="Declared space";profile="Default";client={(opened_client 6 "Declared space") with browser=B.Masc_browser}};
+      {F.name="writer";profile="Default";client=writer}] [one Ego [ego];one Masc [own]]
     (fun ~config ~own:_ ~attached ->
       let source=List.nth attached 1 in
       declare_a_space ~config source;
@@ -747,26 +747,25 @@ let a_call_waits_while_another_keepers_space_opens () =
         (fun () -> list_tabs ~config ~principal:(Lane_addon_call_context.Keeper "writer") [])
         (fun () ->
           eventually "the other Keeper's worker is coming up" (fun () -> List.length (installations ~config)=before+1);
-          goes_to "the other browser answers while the Space is still opening" own "explicit_browser"
-            (Eio.Fiber.first (fun () -> ask_as_reader own)
+          goes_to "the other browser answers while the Space is still opening" ego "explicit_browser"
+            (Eio.Fiber.first (fun () -> ask_as_reader ego)
               (fun () -> eventually "the other browser's answer" (fun () -> false);assert false));
           Eio.Fiber.pair
-            (fun () -> ask_as_reader ego)
+            (fun () -> ask_as_reader own)
             (fun () -> Eio_unix.sleep 0.05;source.F.release_space "writer")) in
-      goes_to "the call that names its connection reaches it" ego "explicit_browser" answered;
+      goes_to "the call that names its connection reaches it" own "explicit_browser" answered;
       goes_to "and the Space that was opening answers its Keeper" writer "own_space" opened;
-      check bool "the command was sent once" true (source.commands ()=[live ego,B.Tabs_list]))
+      check bool "the command was sent once" true (source.commands ()=[live own,B.Tabs_list]))
 
 (* Who controls a Space is in doubt only for the browser whose installation is
    coming up. A Keeper whose Space is open in the other browser is answered
    there though that installation never answers its start. *)
 let an_open_space_does_not_wait_for_the_other_browser () =
-  (* [own], the other browser's connection, is client 7. *)
-  let reader=opened_client 8 "reader" in
-  let slow={(client 9 B.Masc_browser B.Ego_task_space) with space=Some {B.id=79;name="Slow space"}} in
-  run_opening ~opened:[{F.name="Declared space";profile="Default";client=opened_client 6 "Declared space"};
+  let reader={(opened_client 8 "reader") with browser=B.Masc_browser} in
+  let slow=opened_client 9 "Slow space" in
+  run_opening ~opened:[{F.name="Declared space";profile="Default";client={(opened_client 6 "Declared space") with browser=B.Masc_browser}};
       {F.name="reader";profile="Default";client=reader};
-      {F.name="Slow space";profile="Default";client=slow}] [one Masc [own];one Ego [ego]]
+      {F.name="Slow space";profile="Default";client=slow}] [one Ego [ego];one Masc [own]]
     (fun ~config ~own:_ ~attached ->
       let other=List.nth attached 0 and source=List.nth attached 1 in
       let as_reader=Lane_addon_call_context.Keeper "reader" in
@@ -871,7 +870,7 @@ let () = run "browser backend routes" ["one worker per source",[
   test_case "unknown live controllers refuse Ego input and reads before dispatch" `Slow unreadable_live_controller_never_authorizes_ego_input];
   "a caller opens an ego Space by name",[
   test_case "a Space opens once, is answered again, and stays in its Profile" `Slow a_caller_opens_its_own_space;
-  test_case "without ego lite a Space opens in masc's own browser" `Slow a_space_opens_in_mascs_own_browser_without_ego;
+  test_case "a Space opens in masc's own browser first" `Slow a_space_opens_in_mascs_own_browser_first;
   test_case "a Space that does not open leaves no installation" `Slow a_space_that_does_not_open_leaves_nothing;
   test_case "a caller with no Keeper opens nothing" `Slow a_caller_with_no_keeper_opens_nothing;
   test_case "another Keeper that asks for the name shares the Space" `Slow

@@ -49,9 +49,9 @@ Space identities.
 
 What this file says of Ego installations and Spaces holds for each source by
 itself: Space numbers, controller conflicts and unread publishers of one browser
-say nothing of the other's. An automatic choice, and a new Space, take ego lite
-while it has a ready connection or a live installation of the operator's, and
-masc's own browser otherwise.
+say nothing of the other's. An automatic choice, and a new Space, take masc's own
+browser while it has a ready connection or a live installation of the
+operator's, and ego lite otherwise.
 
 An Ego installation can declare its own Space without changing the workspace's
 `[browser.live.ego]` table:

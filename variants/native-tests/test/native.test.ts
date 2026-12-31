@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 import { build } from 'esbuild'
@@ -462,7 +462,7 @@ test('the code for apps comes with every file that it asks for, and none of it r
   await hello()
   const sheet = `<style>.paper { padding: 20px; background: url(asset:grain.png) } button { border: 0 } .pick { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'%3E%3Cpath d='M1 1h7'/%3E%3C/svg%3E") }</style>
 <main class="paper"><h1>"느린" \\(빵) \${x} {y}</h1><img src="asset:loaf.svg" alt="빵 하나"><img src="asset:oven.png" alt="화덕"><svg width="24" height="24" viewBox="0 0 9 9" id="종"><path d="M1 1h7"/></svg><button class="pick">예약하기</button>${['Public', 'Internal', 'Name', 'Set name', '면적(m²)'].map(label => `<label><input type="checkbox">${label}</label>`).join('')}<label><input type="radio" name="bag">봉투</label><label>받는 날<input type="date"></label><p>자세한 것은 <a href="#more">여기</a>에 있어요</p><section class="slow-bread-screen">${'<p>빵</p>'.repeat(45)}</section><loaf-row name="식빵">4,500원</loaf-row><loaf-row name="바게트">3,800원</loaf-row></main>
-<nav class="till" style="position: fixed; right: 0; bottom: 0; left: 0"><input aria-label="Note">${'<p>빵</p>'.repeat(12)}</nav>`, row = '<!-- 빵 한 줄이에요 */ stop() /* -->\n<a href="#" style="display: flex"><b>{name}</b><slot></slot></a>'
+<nav class="till" style="position: fixed; right: 0; bottom: 0; left: 0"><input aria-label="Note"><label><input type="radio" name="bag">상자</label>${'<p>빵</p>'.repeat(12)}</nav>`, row = '<!-- 빵 한 줄이에요 */ stop() /* -->\n<a href="#" style="display: flex"><b>{name}</b><slot></slot></a>'
   const picture = async (name: string, type: string, data: string | Buffer) => ({ name, type, bytes: await kept.put(data) })
   const draft = { lang: 'ko', order: [], sheet: await kept.put(sheet), parts: [{ name: 'loaf-row', text: await kept.put(row) }], pictures: [await picture('loaf.svg', 'image/svg+xml', LOAF), await picture('grain.png', 'image/png', DOTS[0]), await picture('oven.png', 'image/png', DOTS[1]), await picture('unused.png', 'image/png', DOTS[2])] }
   const { page, frames } = await told({ ask: 'draw', draft, frames: ['390', '1440'], brief: '' })
@@ -470,21 +470,31 @@ test('the code for apps comes with every file that it asks for, and none of it r
   await writeFile(join(folder, 'release.tar'), (await drawn.get(tar))!)
   await promisify(execFile)('tar', ['-xf', join(folder, 'release.tar'), '-C', folder])
   const release = join(folder, 'slow-bread'), files = new Set(await readdir(release, { recursive: true })), read = (file: string) => readFile(join(release, file), 'utf8'), all = (text: string, what: RegExp) => [...text.matchAll(what)].map(([, one]) => one!)
-  const manifest = await read('Package.swift'), swift = await read('swift/SlowBreadScreen.swift'), native = await read('react-native/SlowBreadScreen.tsx')
+  const manifest = await read('Package.swift'), swift = await read('swift/SlowBreadScreen.swift'), compose = await read('compose/SlowBreadScreen.kt'), native = await read('react-native/SlowBreadScreen.tsx'), flutter = await read('lib/src/slow_bread_screen.dart')
   // The package takes each file or leaves it out by name, and says nothing of one that is not there.
   const taken = all(manifest, /\.process\("([^"]+)"\)/g), left = all(manifest.slice(manifest.indexOf('exclude'), manifest.indexOf('resources')), /"([^"]+)"/g)
   assert.deepEqual([...taken, ...left].filter(file => !files.has(file)), [])
   assert.deepEqual([...files].filter(file => file.includes('.') && !file.startsWith('swift/') && !file.startsWith('Package') && ![...taken, ...left].some(one => file === one || file.startsWith(`${one}/`))), [])
   for (const file of all(swift, /Image\(file: "([^"]+)"/g)) assert.ok(taken.includes(`pictures/${file}`), `${file} is not in the package`)
   for (const name of all(swift, /Image\("([^"]+)", bundle/g)) assert.ok(files.has(`swift/Design.xcassets/${name}.imageset/${name}.svg`), `${name} is not in the catalog`)
+  // The module lays every file that its code opens where the code looks for it.
+  const module = await read('build.gradle.kts'), laid = [...module.matchAll(/from\("(\w+)"\) \{\s+include\(([^)]*)\)/g)].flatMap(([, from, some]) => all(some!, /"([^"]+)"/g).map(file => `${from}/${file}`))
+  const opens = [...all(compose, /\bpicture\("([^"]+)"\)/g).map(file => `pictures/${file}`), ...all(await read('compose/Theme.kt'), /\bFace\("([^"]+)"/g).map(file => `fonts/${file}`)]
+  assert.deepEqual([laid.toSorted(), laid.filter(file => !files.has(file))], [[...new Set(opens)].toSorted(), []])
   for (const file of all(native, /require\('\.\.\/([^']+)'\)/g)) assert.ok(files.has(file), `${file} is not in the release`)
   assert.ok(taken.includes('pictures/oven.png') && taken.includes('pictures/grain.png') && !taken.includes('pictures/unused.png'))
+  // Flutter has the pictures and the fonts of a package that are named there, and no others.
+  const pubspec = await read('pubspec.yaml'), given = new Map([...pubspec.matchAll(/- family: (\S+)\s+fonts:\s+- asset: (\S+)/g)].map(([, family, file]) => [family!, file!] as const)), pictured = all(pubspec, /^ +- (pictures\/\S+)$/gm)
+  assert.deepEqual([[...given.keys()].toSorted(), pictured.toSorted(), [...given.values(), ...pictured].filter(file => !files.has(file))], [[...new Set(files.has('lib/src/theme.dart') ? all(await read('lib/src/theme.dart'), /'([\w-]+)'/g) : [])].toSorted(), all(await read('lib/src/pictures.dart'), /AssetImage\('([^']+)'/g).toSorted(), []])
   // An app that takes what the guide tells it to has every file of ours, and each of them finds what it takes from the others.
   const taking = all(await read('DESIGN.md'), /^import (\{ \w+ \} from '\.\/slow-bread\/react-native\/\w+')$/gm)
   const { metafile } = await build({ absWorkingDir: release, stdin: { contents: taking.map(one => `export ${one}`).join('\n'), resolveDir: folder }, bundle: true, write: false, metafile: true, packages: 'external', jsx: 'automatic', loader: { '.ttf': 'empty', '.png': 'empty' }, logLevel: 'silent' })
   const isCode = (file: string) => /^react-native.*\.tsx?$/.test(file)
   assert.deepEqual(Object.keys(metafile.inputs).filter(isCode).toSorted(), [...files].filter(isCode).toSorted())
-  for (const file of files) if (/\.(svg|swift|tsx?|json)$/.test(file) && file !== 'release.json') assert.doesNotMatch(await read(file), /alert\(1\)/, file)
+  const reached = new Set(['lib/slow_bread.dart'])
+  for (const file of reached) for (const next of all(await read(file), /^(?:import|export) '(?!\w+:)([^']+)'/gm)) reached.add(join(dirname(file), next))
+  assert.deepEqual([...reached].toSorted(), [...files].filter(file => file.endsWith('.dart')).toSorted())
+  for (const file of files) if (/\.(svg|swift|kts?|tsx?|dart|json)$/.test(file) && file !== 'release.json') assert.doesNotMatch(await read(file), /alert\(1\)/, file)
   // A label that is a word of the language, or that is called like what changes another, and a long piece that is called like the page, have other names there. What an app cannot do by itself yet is told.
   assert.match(swift, /@State private var internalView = false/)
   assert.match(native, /const \[publicView, setPublicView\] = useState\(false\)/)
@@ -499,4 +509,6 @@ test('the code for apps comes with every file that it asks for, and none of it r
   }
   // What is written in the page is a string in the code, whatever its letters mean there.
   assert.ok(swift.includes('"\\"느린\\" \\\\(빵) ${x} {y}"'), 'the title is another in Swift')
+  assert.ok(compose.includes('"\\"느린\\" \\\\(빵) \\${x} {y}"'), 'the title is another in Kotlin')
+  assert.ok(flutter.includes('\'"느린" \\\\(빵) \\${x} {y}\''), 'the title is another in Dart')
 })

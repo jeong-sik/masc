@@ -11,7 +11,7 @@ const FOR_A_FILE = /^[a-z][a-z\d]{0,39}$/i
 const ENDS = { Min: 'start', Mid: 'center', Max: 'end' } as const
 type Side = keyof typeof ENDS
 /** How a drawing lies in a room of another shape, as it says itself. */
-function lying(svg: string): { readonly fit: Exclude<Fit, 'none'>; readonly x: End; readonly y: End } {
+export function lying(svg: string): { readonly fit: Exclude<Fit, 'none'>; readonly x: End; readonly y: End } {
   const said = /^<svg\b[^>]*?\spreserveAspectRatio="\s*([^"]*)"/.exec(svg)?.[1] ?? '', [, x = 'Mid', y = 'Mid'] = /^x(Min|Mid|Max)Y(Min|Mid|Max)/.exec(said) ?? []
   return { fit: said.startsWith('none') ? 'fill' : /\bslice\b/.test(said) ? 'cover' : 'contain', x: ENDS[x as Side], y: ENDS[y as Side] }
 }

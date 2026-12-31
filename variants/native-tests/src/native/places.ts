@@ -53,7 +53,7 @@ export const WHY = {
 /** Something that a place gives, as it stands there. */
 export type Raw =
   | { readonly is: 'words' | 'number'; readonly words: Pieces }
-  | { readonly is: 'state'; readonly mark: string; readonly of: FieldKind; readonly text: string; readonly on: boolean; readonly called: string | undefined }
+  | { readonly is: 'state'; readonly mark: string; readonly of: FieldKind; readonly text: string; readonly on: boolean; readonly called: string | undefined; readonly among: string | undefined }
   | { readonly is: 'nodes'; readonly nodes: readonly Node[] }
   | { readonly is: 'action'; readonly mark: string }
 export interface Held { readonly name: string; readonly raw: Raw }
@@ -169,10 +169,12 @@ export function readAt(root: Node, { at, part }: { readonly at: string; readonly
   const worded = ({ runs }: Words): Pick<Words, 'runs'> => ({ runs: runs.map(run => { const made = run.text ? madeOf(pieces.get(run)) : undefined; return { ...run, ...(run.to === undefined ? {} : { to: '' }), ...(made ? { made } : {}) } }) })
   const kept = (field: Field): Pick<Field, 'keeps' | 'made'> => {
     const { mark = '', kind, value: text, on } = field, isTicked = kind === 'check' || kind === 'one of', value = isTicked ? undefined : signing.kept.get(mark), [piece, more] = value === undefined ? [] : seenAt(signing.read(value), at), gift = typeof piece === 'object' && more === undefined ? piece.gift : undefined
-    const made = field.hint ? madeOf(pieces.get(field)) : undefined, keeps = hold(gift ? keyOf(gift) : `keeps ${mark}`, gift?.name ?? (isTicked ? 'is on' : 'value'), { is: 'state', mark, of: kind, text, on, called: field.means.label ?? field.called })
+    const made = field.hint ? madeOf(pieces.get(field)) : undefined, keeps = hold(gift ? keyOf(gift) : `keeps ${mark}`, gift?.name ?? (isTicked ? 'is on' : 'value'), { is: 'state', mark, of: kind, text, on, called: field.means.label ?? field.called, among: field.among })
     names.set(mark, keeps)
     return { keeps, ...(made ? { made } : {}) }
   }
+  /** Which others go off when one goes on is for whoever uses the component to say, as all that is in its fields. */
+  const alone = (node: Node): Node => { if (node.is !== 'field') return node; const { among, ...field } = node; return field }
   /** The bar that the walk is in. */
   let bar: { readonly done: number; readonly by: Share } | undefined
   function own(node: Node): Node {
@@ -180,7 +182,7 @@ export function readAt(root: Node, { at, part }: { readonly at: string; readonly
     if (!isRoot && node.mark !== undefined && !node.mark.startsWith(inside)) whys.add(WHY.elsewhere)
     if (node.mark !== undefined && signing.redrawn.has(node.mark)) whys.add(WHY.shaped)
     if (means.by) bar = { done: means.done!, by: means.by }
-    const said = node.is === 'words' ? worded(node) : node.is === 'field' ? kept(node) : {}, { mark, self, ...rest } = isStack(node) ? { ...withEach({ ...node, kids: [] }, own), kids: kidsIn(node) } : withEach(node, own)
+    const said = node.is === 'words' ? worded(node) : node.is === 'field' ? kept(node) : {}, { mark, self, ...rest } = isStack(node) ? { ...withEach({ ...node, kids: [] }, own), kids: kidsIn(node) } : withEach(alone(node), own)
     bar = before
     const made = {
       ...rest, ...said, means, ...(isRoot ? { apart: NOWHERE, pushes: {} } : {}), ...(self === undefined || isRoot ? {} : { self }), ...(mark === undefined ? {} : { mark: mark.slice(inside.length) }),

@@ -1639,7 +1639,7 @@ class ConfirmWorkspace(StepByStep):
                 self.assertEqual(steps, [], said)
                 return os.waitstatus_to_exitcode(status), said
 
-            question, menu = 'Use this workspace?', 'q cancels'
+            question, menu = 'Use this workspace?', 'Number; Enter selects'
             port_taken = 'Another service is using port'
             before = {path: path.read_bytes() for path in base.rglob('*') if path.is_file()}
             code, said = bare(base, (menu, '3'))

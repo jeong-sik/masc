@@ -11,12 +11,15 @@ Usage:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import math
+import os
 from pathlib import Path
 import posixpath
 import shlex
-import shutil
+import stat
+import tempfile
 import threading
 import uuid
 from typing import Any
@@ -25,12 +28,8 @@ from harbor.agents.base import BaseAgent
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 
-from scripts.bench.core.masc_session import (
-    IsolatedMascServer,
-    git_head_sha,
-    parse_attached_loading,
-    parse_optional_csv,
-)
+from scripts.bench.core.keeper_settings import HARBOR_MAX_INLINE_OUTPUT_BYTES, KeeperSettings
+from scripts.bench.core.masc_session import IsolatedMascServer, git_head_sha
 from scripts.bench.core.mcp_tool_proxy import LoopbackMcpToolProxy
 from scripts.bench.core.scorecard import export_atif_trajectory
 
@@ -69,7 +68,7 @@ def resolve_masc_arm(model_name: str | None, env_override: str | None = None) ->
 
 # Wire-output inline ceiling for container tool results (balanced head+tail truncation
 # prevents 25–64 KB stdout dumps from replaying quadratically across remaining turns).
-MAX_INLINE_OUTPUT_BYTES: int = 10 * 1024
+MAX_INLINE_OUTPUT_BYTES: int = HARBOR_MAX_INLINE_OUTPUT_BYTES
 
 
 def _decode_utf8_prefix(raw: bytes, limit: int) -> str:
@@ -124,8 +123,9 @@ def truncate_output_middle(
     omitted_raw = raw[head_bytes : len(raw) - tail_bytes]
     omitted_bytes = len(omitted_raw)
     omitted_lines = omitted_raw.count(b"\n")
+    lines_note = f" ({omitted_lines} lines)" if omitted_lines else ""
     notice = (
-        f"\n... [truncated {omitted_bytes} bytes ({omitted_lines} lines) from middle; "
+        f"\n... [truncated {omitted_bytes} bytes{lines_note} from middle; "
         f"showing first {head_bytes} and last {tail_bytes} bytes — {hint}] ...\n"
     )
     return f"{head_text}{notice}{tail_text}"
@@ -138,19 +138,23 @@ def format_exec_output(
     *,
     max_bytes: int = MAX_INLINE_OUTPUT_BYTES,
 ) -> str:
-    """Format shell execution results as concise plain text (no JSON double-escaping) with middle truncation."""
+    """Format shell execution results as concise plain text (no JSON double-escaping) with middle truncation.
+
+    Each stream is cut on its own, so the [stderr] marker always separates the two.
+    """
     out = stdout or ""
     err = stderr or ""
-    if out and err:
-        sep = "" if out.endswith("\n") else "\n"
-        body = f"{out}{sep}[stderr]\n{err}"
-    elif out:
-        body = out
-    elif err:
-        body = f"[stderr]\n{err}"
-    else:
-        body = "(no output)"
-    bounded = truncate_output_middle(body, max_bytes=max_bytes)
+    half = max_bytes // 2
+    # A stream shorter than half leaves the rest of the budget to the other one.
+    out_budget = max(half, max_bytes - len(err.encode("utf-8")))
+    err_budget = max(max_bytes - half, max_bytes - len(out.encode("utf-8")))
+    parts: list[str] = []
+    if out:
+        shown = truncate_output_middle(out, max_bytes=out_budget)
+        parts.append(shown if shown.endswith("\n") or not err else shown + "\n")
+    if err:
+        parts.append("[stderr]\n" + truncate_output_middle(err, max_bytes=err_budget))
+    bounded = "".join(parts) or "(no output)"
     if return_code != 0:
         return f"Exit code {return_code}\n{bounded}"
     return bounded
@@ -164,6 +168,73 @@ def resolve_masc_timeout_sec(raw: str | None) -> float | None:
     if not math.isfinite(seconds) or seconds <= 0:
         raise ValueError(f"MASC_BENCH_TIMEOUT_SEC must be a positive number of seconds, got {raw!r}")
     return seconds
+
+
+# Copies the target into a private directory and prints that directory, or a word that says why not.
+_STAGE_EDIT = """target={target}
+if [ -L "$target" ]; then echo symlink
+elif [ ! -e "$target" ]; then echo missing
+elif [ ! -f "$target" ]; then echo not_regular
+else
+  stage=$(mktemp -d) || exit 1
+  if cat < "$target" > "$stage/original"; then echo "$stage"; else rm -rf -- "$stage"; exit 1; fi
+fi"""
+_STAGE_REFUSALS = {
+    "symlink": "is not a regular file but a symbolic link; edit the file it points to",
+    "missing": "does not exist",
+    "not_regular": "is not a regular file",
+}
+
+# Writes through the existing file instead of replacing it, which keeps its owner, mode and hard links.
+# A write that fails part way, such as on a full disk, puts the original text back.
+_COMMIT_EDIT = """target={target}
+stage={stage}
+if [ -L "$target" ] || [ ! -f "$target" ]; then echo changed; exit 0; fi
+before=$(cksum < "$stage/original") && now=$(cksum < "$target") || exit 1
+if [ "$before" != "$now" ]; then echo changed; exit 0; fi
+opened=
+if [ ! -w "$target" ]; then chmod -- u+w "$target" || exit 1; opened=1; fi
+if cat "$stage/updated" > "$target"; then outcome=written
+else
+  cat "$stage/original" > "$target"
+  if [ "$(cksum < "$target")" = "$before" ]; then outcome=restored; else outcome=damaged; fi
+fi
+if [ -n "$opened" ]; then chmod -- u-w "$target" || exit 1; fi
+echo "$outcome"
+"""
+_COMMIT_REFUSALS = {
+    "changed": "was changed by something else during this edit; read it again and retry",
+    "restored": "could not be written, so its original text was put back",
+    "damaged": "could not be written in full, and its original text could not be put back; read it before going on",
+}
+
+
+def _read_regular_file(host_path: Path, shown_path: str) -> str:
+    """Read a file that came from the container without following a link out of the download directory."""
+    try:
+        fd = os.open(host_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as exc:
+        raise ValueError(f"{shown_path} is not a regular file") from exc
+    with os.fdopen(fd, "rb") as fh:
+        if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+            raise ValueError(f"{shown_path} is not a regular file")
+        raw = fh.read()
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"{shown_path} is not valid UTF-8 text") from exc
+
+
+def _replace_text(original: str, path: str, old: str, new: str, replace_all: bool) -> tuple[str, int]:
+    count = original.count(old)
+    if count == 0:
+        raise ValueError(f"old_string not found in {path}")
+    if count > 1 and not replace_all:
+        raise ValueError(
+            f"old_string matched {count} times in {path}; "
+            "include more surrounding context or set replace_all=true"
+        )
+    return original.replace(old, new), count
 
 
 class MascKeeperAgent(BaseAgent):
@@ -184,6 +255,7 @@ class MascKeeperAgent(BaseAgent):
         self._proxy: LoopbackMcpToolProxy | None = None
         self._server: IsolatedMascServer | None = None
         self._keeper_name: str = ""
+        self._settings_record: dict[str, Any] | None = None  # None until setup() has read the settings
         self._loop: asyncio.AbstractEventLoop | None = None
 
     @staticmethod
@@ -196,12 +268,31 @@ class MascKeeperAgent(BaseAgent):
 
     def _run_coro_sync(self, coro: Any, timeout: float = 120.0) -> Any:
         assert self._loop is not None
-        fut = asyncio.run_coroutine_threadsafe(coro, self._loop)
-        return fut.result(timeout=timeout)
+        # wait_for cancels the call and waits for it to end, so nothing still uses a file that the caller
+        # removes next. The longer wait here only covers a loop that no longer runs.
+        fut = asyncio.run_coroutine_threadsafe(asyncio.wait_for(coro, timeout), self._loop)
+        try:
+            return fut.result(timeout=timeout + 30)
+        except TimeoutError as exc:
+            fut.cancel()
+            if str(exc):
+                raise  # the call's own account of a timeout says more than this one
+            raise TimeoutError(f"the container did not answer within {timeout:g} seconds") from exc
 
     def _register_environment_tools(self, proxy: LoopbackMcpToolProxy, environment: BaseEnvironment) -> None:
         cwd_lock = threading.Lock()
         cached_cwd: list[str | None] = [None]
+        # The proxy runs tool calls in parallel. File changes take turns, because two of them can name
+        # one file by different paths.
+        file_changes = threading.Lock()
+
+        def _shell_answer(script: str, failure: str) -> str:
+            """Run a script that reports by its last line of output."""
+            result = self._run_coro_sync(environment.exec(command=script, timeout_sec=60), timeout=75)
+            lines = [line for line in (result.stdout or "").splitlines() if line.strip()]
+            if result.return_code != 0 or not lines:
+                raise RuntimeError(f"{failure}: {(result.stderr or '').strip() or f'exit code {result.return_code}'}")
+            return lines[-1]
 
         def _resolve_container_path(path: str) -> str:
             if path.startswith("/"):
@@ -257,9 +348,10 @@ class MascKeeperAgent(BaseAgent):
             target_path = _resolve_container_path(path)
             payload = content.encode("utf-8")
             host_tmp = self.logs_dir / f"upload-{uuid.uuid4().hex[:8]}.tmp"
-            host_tmp.write_bytes(payload)
             try:
-                self._run_coro_sync(environment.upload_file(host_tmp, target_path), timeout=60)
+                host_tmp.write_bytes(payload)
+                with file_changes:
+                    self._run_coro_sync(environment.upload_file(host_tmp, target_path), timeout=60)
             finally:
                 host_tmp.unlink(missing_ok=True)
             return (
@@ -275,7 +367,7 @@ class MascKeeperAgent(BaseAgent):
             new_string = args.get("new_string")
             if not isinstance(old_string, str) or not old_string:
                 raise ValueError(
-                    "old_string must be a non-empty string; use env_write_file to create or overwrite a file"
+                    "old_string must be a non-empty string; use harbor_env_env_write_file to create or overwrite a file"
                 )
             if not isinstance(new_string, str):
                 raise ValueError("new_string must be a string")
@@ -286,43 +378,39 @@ class MascKeeperAgent(BaseAgent):
                 raise ValueError(f"replace_all must be a boolean, got {type(raw_replace_all).__name__}")
             replace_all = raw_replace_all
 
-            target_path = _resolve_container_path(path)
-            host_tmp = self.logs_dir / f"edit-{uuid.uuid4().hex[:8]}.tmp"
-            try:
-                self._run_coro_sync(environment.download_file(target_path, host_tmp), timeout=60)
-                if host_tmp.is_symlink() or not host_tmp.is_file():
-                    raise ValueError(f"{path} is not a regular file")
+            # The container's own shell reads and writes the target, so its owner, mode and links stay
+            # as they are. Only copies in a private directory cross to the host.
+            quoted = shlex.quote(path)
+            with file_changes, tempfile.TemporaryDirectory(prefix="edit-", dir=self.logs_dir) as host_dir:
+                staged = _shell_answer(_STAGE_EDIT.format(target=quoted), f"cannot open {path}")
+                if not staged.startswith("/"):
+                    raise ValueError(f"{path} {_STAGE_REFUSALS.get(staged, f'could not be staged: {staged}')}")
+                stage = shlex.quote(staged)
                 try:
-                    original = host_tmp.read_bytes().decode("utf-8")
-                except UnicodeDecodeError as exc:
-                    raise ValueError(f"{path} is not valid UTF-8 text") from exc
-                count = original.count(old_string)
-                if count == 0:
-                    raise ValueError(f"old_string not found in {path}")
-                if count > 1 and not replace_all:
-                    raise ValueError(
-                        f"old_string matched {count} times in {path}; "
-                        "include more surrounding context or set replace_all=true"
+                    downloaded = Path(host_dir) / "original"
+                    self._run_coro_sync(environment.download_file(f"{staged}/original", downloaded), timeout=60)
+                    updated, replaced = _replace_text(
+                        _read_regular_file(downloaded, path), path, old_string, new_string, replace_all
                     )
-                if replace_all:
-                    updated = original.replace(old_string, new_string)
-                    replaced = count
-                else:
-                    updated = original.replace(old_string, new_string, 1)
-                    replaced = 1
-                updated_bytes = updated.encode("utf-8")
-                orig_mode = host_tmp.lstat().st_mode
-                if not (orig_mode & 0o200):
-                    host_tmp.chmod(orig_mode | 0o200)
-                host_tmp.write_bytes(updated_bytes)
-                if not (orig_mode & 0o200):
-                    host_tmp.chmod(orig_mode)
-                self._run_coro_sync(environment.upload_file(host_tmp, target_path), timeout=60)
-            finally:
-                if not host_tmp.is_symlink() and host_tmp.is_dir():
-                    shutil.rmtree(host_tmp, ignore_errors=True)
-                else:
-                    host_tmp.unlink(missing_ok=True)
+                    updated_bytes = updated.encode("utf-8")
+                    upload = Path(host_dir) / "updated"
+                    upload.write_bytes(updated_bytes)
+                    upload.chmod(0o644)  # the container user that reads it need not own it
+                    self._run_coro_sync(environment.upload_file(upload, f"{staged}/updated"), timeout=60)
+                    try:
+                        outcome = _shell_answer(
+                            _COMMIT_EDIT.format(target=quoted, stage=stage), f"cannot write {path}"
+                        )
+                    except TimeoutError as exc:
+                        raise TimeoutError(
+                            f"writing {path} did not finish in time; read the file before editing it again"
+                        ) from exc
+                    if outcome != "written":
+                        raise ValueError(f"{path} {_COMMIT_REFUSALS.get(outcome, f'was not written: {outcome}')}")
+                finally:
+                    # A leftover copy in the container's temporary directory must not hide the edit's result.
+                    with contextlib.suppress(Exception):
+                        self._run_coro_sync(environment.exec(command=f"rm -rf -- {stage}", timeout_sec=15), timeout=25)
             return (
                 f"Replaced {replaced} occurrence(s) in {path} ({len(updated_bytes)} bytes total; "
                 "file contents are current in context, no need to read it back)."
@@ -433,14 +521,22 @@ class MascKeeperAgent(BaseAgent):
             if proxy is not None:
                 proxy.stop()
 
+    def _write_arm_record(self) -> None:
+        (self.logs_dir / "masc-arm.json").write_text(
+            json.dumps(
+                {"arm": self._arm, "masc_timeout_sec": self._timeout_sec, "masc_settings": self._settings_record},
+                ensure_ascii=False,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
     async def setup(self, environment: BaseEnvironment) -> None:
         self._loop = asyncio.get_running_loop()
         self.logs_dir.mkdir(parents=True, exist_ok=True)
         # masc-turn.json is written only after a finished turn, so record the arm
         # first for trials that Harbor cancels or that fail during setup.
-        (self.logs_dir / "masc-arm.json").write_text(
-            json.dumps({"arm": self._arm, "masc_timeout_sec": self._timeout_sec}) + "\n", encoding="utf-8"
-        )
+        self._write_arm_record()
         self._proxy = LoopbackMcpToolProxy(server_name="harbor-env-bridge")
         self._register_environment_tools(self._proxy, environment)
         self._proxy.start()
@@ -448,23 +544,9 @@ class MascKeeperAgent(BaseAgent):
         try:
             raw_binary = self._get_env("MASC_BENCH_BINARY")
             masc_binary = Path(raw_binary) if raw_binary and raw_binary.strip() else None
-            raw_prompt_override = self._get_env("MASC_BENCH_PROMPT_OVERRIDE")
-            prompt_override_path = (
-                Path(raw_prompt_override) if raw_prompt_override and raw_prompt_override.strip() else None
-            )
-            tools_allow = parse_optional_csv(self._get_env("MASC_BENCH_TOOLS_ALLOW"))
-            raw_deny = self._get_env("MASC_BENCH_TOOLS_DENY")
-            extra_deny_tools = parse_optional_csv(raw_deny) if raw_deny is not None else None
-            attached_loading = parse_attached_loading(
-                self._get_env("MASC_BENCH_ATTACHED_LOADING"),
-                allow_blank=True,
-            )
-            raw_disable_skills = self._get_env("MASC_BENCH_DISABLE_SKILLS")
-            disable_skills = (
-                raw_disable_skills.strip().lower() in ("1", "true", "yes")
-                if raw_disable_skills is not None
-                else None
-            )
+            settings = KeeperSettings.from_env(self._get_env)
+            self._settings_record = settings.harbor_record()
+            self._write_arm_record()
             raw_capture_dir = self._get_env("MASC_BENCH_CAPTURE_PROVIDER_INPUTS_DIR")
             capture_provider_inputs_dir = (
                 Path(raw_capture_dir) if raw_capture_dir and raw_capture_dir.strip() else None
@@ -477,12 +559,13 @@ class MascKeeperAgent(BaseAgent):
                 masc_binary=masc_binary,
                 enable_otel=enable_otel,
                 otel_endpoint=self._get_env("MASC_BENCH_OTEL_ENDPOINT"),
-                prompt_override_path=prompt_override_path,
-                tools_allow=tools_allow,
-                extra_deny_tools=extra_deny_tools,
-                attached_loading=attached_loading,
-                disable_skills=disable_skills,
+                prompt_override_path=settings.prompt_override_path,
+                tools_allow=settings.tools_allow,
+                extra_deny_tools=settings.tools_deny,
+                attached_loading=settings.attached_loading,
+                disable_skills=settings.disable_skills,
                 capture_provider_inputs_dir=capture_provider_inputs_dir,
+                settings_env={},  # _get_env already chose between --ae and the environment
             )
             await asyncio.to_thread(self._server.start)
 
@@ -550,6 +633,7 @@ class MascKeeperAgent(BaseAgent):
                 "masc_status": turn.status,
                 "masc_duration_ms": turn.duration_ms,
                 "masc_timeout_sec": self._timeout_sec,
+                "masc_settings": self._settings_record,
                 "masc_binary_sha256": self._server.binary_sha256,
                 "masc_commit_sha": self._server.masc_commit_sha,
                 "tool_call_count": len(events),
@@ -575,6 +659,7 @@ class MascKeeperAgent(BaseAgent):
                 json.dumps(
                     {
                         "arm": self._arm,
+                        "masc_settings": self._settings_record,
                         "operation_id": turn.operation_id,
                         "status": turn.status,
                         "duration_ms": turn.duration_ms,

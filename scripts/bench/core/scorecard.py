@@ -30,6 +30,7 @@ VALID_SPLIT_KINDS = frozenset({SPLIT_KIND_HELD_OUT, SPLIT_KIND_IN_SAMPLE_ANCHOR}
 PROFILE_KIND_DEFAULT = "default"
 PROFILE_KIND_FOCUSED = "focused"
 PROFILE_KIND_UNSPECIFIED = "unspecified"
+SETTINGS_ID_UNSPECIFIED = "unspecified"
 VALID_PROFILE_KINDS = frozenset({PROFILE_KIND_DEFAULT, PROFILE_KIND_FOCUSED})
 
 _SMOKE_MANIFEST_MARKERS = (
@@ -160,6 +161,13 @@ def resolve_episode_profile_kind(ep: EpisodeRecord) -> str:
     if isinstance(raw, str) and raw in VALID_PROFILE_KINDS:
         return raw
     return PROFILE_KIND_UNSPECIFIED
+
+
+def resolve_episode_settings_id(ep: EpisodeRecord) -> str:
+    """Name the Keeper settings an episode ran with, or 'unspecified' when none were recorded."""
+    meta = ep.metadata if isinstance(ep.metadata, dict) else {}
+    raw = meta.get("masc_settings_id")
+    return raw if isinstance(raw, str) and raw else SETTINGS_ID_UNSPECIFIED
 
 
 def append_episode(jsonl_path: Path, record: EpisodeRecord) -> None:
@@ -397,7 +405,7 @@ def _build_dimension_breakdown(
 
 
 def build_scorecard(episodes: list[EpisodeRecord], *, campaign_id: str, k: int = 3) -> dict[str, Any]:
-    groups: dict[tuple[str, str, str, str, str], list[EpisodeRecord]] = defaultdict(list)
+    groups: dict[tuple[str, str, str, str, str, str], list[EpisodeRecord]] = defaultdict(list)
     episodes_by_tier: dict[str, list[EpisodeRecord]] = {
         EVIDENCE_TIER_OFFICIAL_EXTERNAL: [],
         EVIDENCE_TIER_INTERNAL_SMOKE: [],
@@ -405,7 +413,7 @@ def build_scorecard(episodes: list[EpisodeRecord], *, campaign_id: str, k: int =
     for ep in episodes:
         tier = resolve_episode_evidence_tier(ep)
         profile_kind = resolve_episode_profile_kind(ep)
-        groups[(ep.suite_id, ep.harness, ep.arm, tier, profile_kind)].append(ep)
+        groups[(ep.suite_id, ep.harness, ep.arm, tier, profile_kind, resolve_episode_settings_id(ep))].append(ep)
         episodes_by_tier[tier].append(ep)
 
     cohorts: list[dict[str, Any]] = []
@@ -413,7 +421,7 @@ def build_scorecard(episodes: list[EpisodeRecord], *, campaign_id: str, k: int =
     internal_smoke_cohorts: list[dict[str, Any]] = []
     measured_suites: set[str] = set()
 
-    for (suite_id, harness, arm, evidence_tier, profile_kind), group in sorted(groups.items()):
+    for (suite_id, harness, arm, evidence_tier, profile_kind, settings_id), group in sorted(groups.items()):
         measured_suites.add(suite_id)
         entry = CATALOG_BY_ID.get(suite_id)
         summary = summarize_cohort(group, k=k)
@@ -427,6 +435,9 @@ def build_scorecard(episodes: list[EpisodeRecord], *, campaign_id: str, k: int =
             "official_metric": entry.official_metric if entry else "score",
             "evidence_tier": evidence_tier,
             "profile_kind": profile_kind,
+            "settings_id": settings_id,
+            # Episodes with one id have one record, so the first one speaks for the group.
+            "settings": group[0].metadata.get("masc_settings") if settings_id != SETTINGS_ID_UNSPECIFIED else None,
             "split_kinds": sorted(by_split_kind.keys()),
             "by_split_kind": by_split_kind,
             "harness": harness,
@@ -515,6 +526,22 @@ def _pass_rate_label(summary: dict[str, Any]) -> str:
     )
 
 
+def _arm_label_md(row: dict[str, Any]) -> str:
+    settings_id = row.get("settings_id", SETTINGS_ID_UNSPECIFIED)
+    return f"`{row['arm']}`" + (f" (settings `{settings_id}`)" if settings_id != SETTINGS_ID_UNSPECIFIED else "")
+
+
+def _append_settings_md(lines: list[str], cohorts: list[dict[str, Any]]) -> None:
+    """Spell out each settings id used in the table above."""
+    named = {row["settings_id"]: row["settings"] for row in cohorts if row.get("settings")}
+    if named:
+        lines.extend(["", "Keeper settings:", ""])
+        lines.extend(
+            f"- `{sid}`: `{json.dumps(settings, sort_keys=True, ensure_ascii=False)}`"
+            for sid, settings in sorted(named.items())
+        )
+
+
 def _append_cohort_table_md(lines: list[str], cohorts: list[dict[str, Any]], *, empty_label: str) -> None:
     lines.extend(
         [
@@ -536,12 +563,13 @@ def _append_cohort_table_md(lines: list[str], cohorts: list[dict[str, Any]], *, 
         profile_label = row.get("profile_kind", PROFILE_KIND_UNSPECIFIED)
         split_label = _format_split_label(list(row.get("split_kinds") or []))
         lines.append(
-            f"| P{row['phase']} | {row['suite_name']} (`{row['suite_id']}`) | `{row['harness']}` | `{row['arm']}` "
+            f"| P{row['phase']} | {row['suite_name']} (`{row['suite_id']}`) | `{row['harness']}` | {_arm_label_md(row)} "
             f"| `{profile_label}` | `{split_label}` | {cov} | {row['scored_episodes']} | {row['unscored_episodes']} | {_fmt(row['run_pass_rate'], pct=True)} "
             f"| {_fmt(row['mean_score'])} | {_fmt(row['pass_at_1'], pct=True)} | {_fmt(row['pass_hat_k'], pct=True)} "
             f"| {_fmt(row['cost_per_solved_usd'], usd=True)} | {_fmt(row['tokens_per_solved'])} "
             f"| {_fmt(row['median_duration_ms'])} | `{row['status']}` |"
         )
+    _append_settings_md(lines, cohorts)
 
 
 def _partition_cohorts_from_scorecard(scorecard: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -611,7 +639,7 @@ def render_scorecard_markdown(scorecard: dict[str, Any]) -> str:
             for split_kind in (SPLIT_KIND_HELD_OUT, SPLIT_KIND_IN_SAMPLE_ANCHOR):
                 if split_kind in by_split:
                     s = by_split[split_kind]
-                    scope = f"`{cohort['suite_id']}` / `{cohort['harness']}` / `{cohort['arm']}` ({cohort.get('profile_kind', PROFILE_KIND_UNSPECIFIED)})"
+                    scope = f"`{cohort['suite_id']}` / `{cohort['harness']}` / {_arm_label_md(cohort)} ({cohort.get('profile_kind', PROFILE_KIND_UNSPECIFIED)})"
                     lines.append(
                         f"| {scope} | `{split_kind}` | {s['episodes']} | {s['scored_episodes']} "
                         f"| {s['passed']} | {_fmt(s['run_pass_rate'], pct=True)} | {_fmt(s['mean_score'])} "
@@ -1001,6 +1029,7 @@ const fmtPct = (v) => v == null ? "unknown" : (v * 100).toFixed(1) + "%";
 const fmtUsd = (v) => v == null ? "unknown" : "$" + Number(v).toFixed(4);
 const fmtNum = (v) => v == null ? "unknown" : Number(v).toLocaleString(undefined, {{maximumFractionDigits: 1}});
 
+const hasSettings = (c) => Boolean(c.settings_id) && c.settings_id !== "unspecified";
 const cohortHasOk = (c) => (c.ok_episodes ?? 0) > 0 || (c.run_pass_rate ?? 0) > 0;
 
 function renderChart(containerId, cohorts, badgeHtml) {{
@@ -1014,8 +1043,9 @@ function renderChart(containerId, cohorts, badgeHtml) {{
     const pct = Math.max(0, Math.min(100, (c.mean_score ?? 0) * 100));
     const color = pct >= 80 ? "var(--green)" : (pct >= 45 ? "var(--amber)" : "var(--red)");
     const prof = c.profile_kind && c.profile_kind !== "unspecified" ? ` · ${{esc(c.profile_kind)}}` : "";
+    const conf = hasSettings(c) ? ` · settings ${{esc(c.settings_id)}}` : "";
     return `<div class="chart-row">
-      <div>${{badgeHtml}} <strong>${{esc(c.suite_id)}}</strong> <span style="color:var(--muted)">(${{esc(c.harness)}} · ${{esc(c.arm.split(":")[0])}}${{prof}})</span></div>
+      <div>${{badgeHtml}} <strong>${{esc(c.suite_id)}}</strong> <span style="color:var(--muted)">(${{esc(c.harness)}} · ${{esc(c.arm.split(":")[0])}}${{prof}}${{conf}})</span></div>
       <div class="bar-track"><div class="bar-fill" style="width:${{pct}}%;background:${{color}}"></div></div>
       <div class="mono" style="text-align:right">${{(c.mean_score ?? 0).toFixed(3)}} (${{c.passed}}/${{c.scored_episodes}})</div>
     </div>`;
@@ -1036,7 +1066,7 @@ function renderBreakdowns() {{
     for (const sk of ["held_out", "in_sample_anchor"]) {{
       if (bySplit[sk]) {{
         const s = bySplit[sk];
-        splitRows.push(`<tr><td class="mono">${{esc(c.suite_id)}} (${{esc(c.harness)}}, ${{esc(c.profile_kind || "unspecified")}})</td><td class="mono">${{esc(sk)}}</td><td class="num">${{s.episodes}}</td><td class="num">${{s.scored_episodes}}</td><td class="num">${{s.passed}}</td><td class="num">${{fmtPct(s.run_pass_rate)}}</td><td class="num">${{s.mean_score == null ? "unknown" : s.mean_score.toFixed(3)}}</td></tr>`);
+        splitRows.push(`<tr><td class="mono">${{esc(c.suite_id)}} (${{esc(c.harness)}}, ${{esc(c.profile_kind || "unspecified")}}${{hasSettings(c) ? ", settings " + esc(c.settings_id) : ""}})</td><td class="mono">${{esc(sk)}}</td><td class="num">${{s.episodes}}</td><td class="num">${{s.scored_episodes}}</td><td class="num">${{s.passed}}</td><td class="num">${{fmtPct(s.run_pass_rate)}}</td><td class="num">${{s.mean_score == null ? "unknown" : s.mean_score.toFixed(3)}}</td></tr>`);
       }}
     }}
   }}
@@ -1066,7 +1096,7 @@ function cohortRowHtml(c) {{
     <td class="mono">P${{c.phase}}</td>
     <td><strong>${{esc(c.suite_name)}}</strong> <span class="mono" style="color:var(--muted)">(${{esc(c.suite_id)}})</span></td>
     <td class="mono">${{esc(c.harness)}}</td>
-    <td class="mono">${{esc(c.arm)}}</td>
+    <td class="mono">${{esc(c.arm)}}${{hasSettings(c) ? `<br><span style="color:var(--muted)" title="${{esc(JSON.stringify(c.settings))}}">settings ${{esc(c.settings_id)}}</span>` : ""}}</td>
     <td class="mono">${{esc(c.profile_kind || "unspecified")}}</td>
     <td class="mono">${{esc(splitLabel)}}</td>
     <td class="num">${{esc(cov)}}</td>

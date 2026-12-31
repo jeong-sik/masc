@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 import atexit
 import fcntl
@@ -246,10 +247,10 @@ def pick_isolated_port(
     raise RuntimeError(f"No free isolated TCP port in {lo}..{hi} available")
 
 
-def resolve_masc_binary(explicit: Path | None = None) -> Path:
+def resolve_masc_binary(explicit: Path | None = None, *, env: Mapping[str, str] = os.environ) -> Path:
     candidates = [
         explicit,
-        Path(os.environ["MASC_BENCH_BINARY"]) if os.environ.get("MASC_BENCH_BINARY") else None,
+        Path(env["MASC_BENCH_BINARY"]) if env.get("MASC_BENCH_BINARY") else None,
         REPO_ROOT / "_build" / "default" / "bin" / "main_eio.exe",
         REPO_ROOT / "bin" / "main_eio.exe",
     ]
@@ -401,13 +402,6 @@ def _parse_csv_list(raw: str) -> list[str]:
     return [item.strip() for item in raw.split(",") if item.strip()]
 
 
-def _parse_csv_env(name: str) -> list[str]:
-    raw = os.environ.get(name)
-    if not raw:
-        return []
-    return _parse_csv_list(raw)
-
-
 def parse_optional_csv(raw: str | None) -> list[str] | None:
     """Parse an optional CSV value where None means absent and '' means an explicit empty list."""
     if raw is None:
@@ -507,7 +501,10 @@ class IsolatedMascServer:
         attached_loading: str | None = None,
         disable_skills: bool | None = None,
         capture_provider_inputs_dir: Path | None = None,
+        settings_env: Mapping[str, str] = os.environ,
     ) -> None:
+        # An argument left at None takes its MASC_BENCH_* value from settings_env. A caller that has
+        # already read those values passes {}, so that a value it found blank stays blank.
         self.models = models
         self.sandbox_image = sandbox_image
         self.enable_memory_recall = enable_memory_recall
@@ -517,7 +514,7 @@ class IsolatedMascServer:
         self.extra_env = dict(extra_env or {})
         self.autonomous_enabled = autonomous_enabled
 
-        env_prompt = os.environ.get("MASC_BENCH_PROMPT_OVERRIDE")
+        env_prompt = settings_env.get("MASC_BENCH_PROMPT_OVERRIDE")
         self.prompt_override_path: Path | None = (
             Path(prompt_override_path).resolve()
             if prompt_override_path is not None
@@ -526,24 +523,24 @@ class IsolatedMascServer:
         self.tools_allow: list[str] | None = (
             list(tools_allow)
             if tools_allow is not None
-            else parse_optional_csv(os.environ.get("MASC_BENCH_TOOLS_ALLOW"))
+            else parse_optional_csv(settings_env.get("MASC_BENCH_TOOLS_ALLOW"))
         )
         self.extra_deny_tools: list[str] = (
             list(extra_deny_tools)
             if extra_deny_tools is not None
-            else _parse_csv_env("MASC_BENCH_TOOLS_DENY")
+            else _parse_csv_list(settings_env.get("MASC_BENCH_TOOLS_DENY") or "")
         )
         self.attached_loading: str | None = (
             parse_attached_loading(attached_loading, allow_blank=False)
             if attached_loading is not None
-            else parse_attached_loading(os.environ.get("MASC_BENCH_ATTACHED_LOADING"), allow_blank=True)
+            else parse_attached_loading(settings_env.get("MASC_BENCH_ATTACHED_LOADING"), allow_blank=True)
         )
         if disable_skills is not None:
             self.disable_skills = disable_skills
         else:
-            raw_ds = (os.environ.get("MASC_BENCH_DISABLE_SKILLS") or "").strip().lower()
+            raw_ds = (settings_env.get("MASC_BENCH_DISABLE_SKILLS") or "").strip().lower()
             self.disable_skills = raw_ds in ("1", "true", "yes")
-        env_capture = os.environ.get("MASC_BENCH_CAPTURE_PROVIDER_INPUTS_DIR")
+        env_capture = settings_env.get("MASC_BENCH_CAPTURE_PROVIDER_INPUTS_DIR")
         self.capture_provider_inputs_dir: Path | None = (
             Path(capture_provider_inputs_dir).resolve()
             if capture_provider_inputs_dir is not None
@@ -555,7 +552,7 @@ class IsolatedMascServer:
         self.base_path = self.work_dir / "workspace"
         self.config_dir = self.base_path / ".masc" / "config"
         self.server_log = self.work_dir / "server.log"
-        self.binary_source = resolve_masc_binary(masc_binary)
+        self.binary_source = resolve_masc_binary(masc_binary, env=settings_env)
         self.binary_path = self.work_dir / "bin" / "masc"
         self.binary_sha256: str = ""
         # The commit the running binary was built from; None until the server reports it.
@@ -572,6 +569,8 @@ class IsolatedMascServer:
         self._mcp_session_id: str | None = None
         self._req_id = 100
         self._active_keepers: list[str] = []
+        # What create_keeper() wrote for each Keeper, which can differ from the server-wide values.
+        self._keeper_tool_settings: dict[str, dict[str, Any]] = {}
 
     def _clean_env(self) -> dict[str, str]:
         env = os.environ.copy()
@@ -1062,6 +1061,10 @@ class IsolatedMascServer:
             lines.append("skills.names = []")
         lines.append(f"instructions = {_toml_string(instructions)}")
         (profile_dir / f"{name}.toml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        self._keeper_tool_settings[name] = {
+            "tools_allow": effective_tools_allow,
+            "attached_loading": effective_attached_loading,
+        }
 
         resp = self.http_json(
             "POST",
@@ -1317,10 +1320,11 @@ class IsolatedMascServer:
                     "tool_schema_bytes": tool_bytes,
                     "tool_names": tool_names,
                     "prompt_override_path": str(self.prompt_override_path) if self.prompt_override_path else None,
-                    "tools_allow": self.tools_allow,
                     "extra_deny_tools": self.extra_deny_tools,
-                    "attached_loading": self.attached_loading,
                     "disable_skills": self.disable_skills,
+                    **self._keeper_tool_settings.get(
+                        kname, {"tools_allow": self.tools_allow, "attached_loading": self.attached_loading}
+                    ),
                 }
                 (dest / "summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 

@@ -24,6 +24,7 @@ import shutil
 import uuid
 from typing import Any
 
+from scripts.bench.core.keeper_settings import KeeperSettings
 from scripts.bench.core.masc_session import IsolatedMascServer
 from scripts.bench.core.mcp_tool_proxy import LoopbackMcpToolProxy
 
@@ -270,6 +271,7 @@ def masc_keeper(
             if bridged_tools:
                 instructions += "\n\nAttached benchmark tools: " + ", ".join(bridged_tools)
 
+            settings = KeeperSettings.from_env().record()
             otel_endpoint = os.environ.get("MASC_BENCH_OTEL_ENDPOINT")
             server = IsolatedMascServer(
                 models=[resolved_arm],
@@ -318,6 +320,7 @@ def masc_keeper(
                 "cost_usd": turn.cost_usd,
                 "tool_calls": [ev["name"] for ev in events],
                 "masc_commit_sha": server.masc_commit_sha,
+                "settings": settings,
                 "error": turn.error,
             }
         finally:

@@ -458,6 +458,9 @@ its own environment. Model weights are not downloaded.
 read JSON from stdin and write JSON to stdout. For interactive setup, configure
 models in the Dashboard **Models** screen, TUI `Ctrl+L`, or `masc setup`.
 `masc models check-default` asks the default order and answers in plain text.
+`listed`, `check` and `check-default` use the accounts of a workspace you select
+with `--base-path` or recorded as the default. In any other workspace folder, add
+`--base-path .`.
 
 ## From setup to the Patchbay
 

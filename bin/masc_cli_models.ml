@@ -296,9 +296,10 @@ let connect base_path port =
 
 (* --- listed --- *)
 
-let listed base_path port =
+let listed workspace port =
   exit_code
-    (let* body = private_request () in
+    (let* base_path = or_unavailable workspace in
+     let* body = private_request () in
      let* request = or_unread (Listing.request_of_body body) in
      let confirm = Listing.confirm request in
      with_workspace ~base_path ~port (fun ~clock ~base_path target ->
@@ -372,9 +373,10 @@ let ask_server ~clock ~guard server (steps : Schema.order_step list) ~say =
   else Ok !answers
 ;;
 
-let check base_path port =
+let check workspace port =
   exit_code
-    (let* body = private_request () in
+    (let* base_path = or_unavailable workspace in
+     let* body = private_request () in
      let* request = or_unread (Check.request_of_body body) in
      with_workspace ~base_path ~port (fun ~clock ~base_path target ->
        match target with
@@ -500,6 +502,14 @@ let last_check ~base_path ~port =
     1
 ;;
 
+let check_default workspace port =
+  match workspace with
+  | Ok base_path -> last_check ~base_path ~port
+  | Error why ->
+    prerr_endline why;
+    1
+;;
+
 (* --- The server setup leaves running --- *)
 
 (* Setup checked the file under [config_root]. The server loads it by a save
@@ -551,36 +561,43 @@ let load_saved ~config_root ~base_path ~port =
 ;;
 
 let cmd =
-  let subcommand name doc run =
+  let subcommand workspace name doc run =
     Cmdliner.Cmd.v
       (Cmdliner.Cmd.info name ~doc)
-      Cmdliner.Term.(const run $ Masc_cli_workspace.base_path $ Masc_cli_workspace.port)
+      Cmdliner.Term.(const run $ workspace $ Masc_cli_workspace.port)
   in
+  let any = Masc_cli_workspace.base_path in
+  let chosen = Masc_cli_workspace.chosen_base_path in
   Cmdliner.Cmd.group
     (Cmdliner.Cmd.info "models" ~doc:"Connect model accounts for masc setup, as JSON.")
     [ subcommand
+        any
         "found"
         "Print the logins, keys and model servers this computer has, every service an account \
          can be connected to, and what Keepers call now."
         found
     ; subcommand
+        any
         "connect"
         "Connect accounts and change the orders in one save. The request comes on standard \
          input."
         connect
     ; subcommand
+        chosen
         "listed"
         "Print the models that the server of an account says it has. The account comes on \
          standard input."
         listed
     ; subcommand
+        chosen
         "check"
         "Ask each step of the request on standard input one short question, and print a line \
          for each answer."
         check
     ; subcommand
+        chosen
         "check-default"
         "Ask the configured default order until an account answers, without changing settings."
-        (fun base_path port -> last_check ~base_path ~port)
+        check_default
     ]
 ;;

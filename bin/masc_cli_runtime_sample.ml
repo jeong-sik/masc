@@ -11,6 +11,8 @@ let emit record =
   print_endline (Yojson.Safe.to_string record);
   flush stdout
 
+let failed detail = Log.Runtime.error "runtime-token-sample: %s" detail; 1
+
 let run ~base_path ~port ~config_path ~scenario_path ~runtime_ids ~request_id =
   let input () =
     let* source =
@@ -57,7 +59,7 @@ let run ~base_path ~port ~config_path ~scenario_path ~runtime_ids ~request_id =
     Printf.eprintf "%s The workspace receipt follows the available output.\n%!" reason;
     emit (Receipt.to_json receipt);
     3
-  | Error detail -> Log.Runtime.error "runtime-token-sample: %s" detail; 1
+  | Error detail -> failed detail
 
 let status ~base_path ~port ~request_id =
   let result =
@@ -86,14 +88,17 @@ let cmd =
     Arg.(value & opt (some string) None & info [ "request-id" ] ~docv:"UUIDV7"
            ~doc:"Submit once under this ID to the running workspace server. A repeated submission or a receipt recovered after interruption prints the receipt and exits 3.")
   in
-  let run base_path port scenario_path runtime_ids request_id =
-    run ~base_path ~port ~request_id
-      ~config_path:(Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
-      ~scenario_path ~runtime_ids
+  let run workspace port scenario_path runtime_ids request_id =
+    match workspace with
+    | Error message -> failed message
+    | Ok base_path ->
+      run ~base_path ~port ~request_id
+        ~config_path:(Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
+        ~scenario_path ~runtime_ids
   in
   Cmd.v (Cmd.info "runtime-token-sample"
            ~doc:"Record configured Agent Core conversation usage as JSONL. A running workspace server shares its provider permits across clients. Without a server, this process owns its permits.")
-    Term.(const run $ Masc_cli_workspace.base_path $ Masc_cli_workspace.port $ scenario_path $ runtime_ids $ request_id)
+    Term.(const run $ Masc_cli_workspace.chosen_base_path $ Masc_cli_workspace.port $ scenario_path $ runtime_ids $ request_id)
 
 let status_cmd =
   let request_id = Arg.(required & pos 0 (some string) None & info [] ~docv:"UUIDV7"

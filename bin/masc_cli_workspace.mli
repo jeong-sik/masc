@@ -11,6 +11,12 @@ val base_path : string Term.t
     The process works in it from then on ({!Workspace_root.adopt}), so
     in-process readers find it. *)
 
+val chosen_base_path : (string, string) result Term.t
+(** {!base_path} for a command that calls the accounts of the workspace or
+    starts its clients. [Error] when only the current directory led to the
+    workspace, with what to tell the person: the command says it in its own
+    output format, and asks and starts nothing. *)
+
 val base_path_or_new : string Term.t
 (** {!base_path}, but a named folder that is not there yet is taken too. For a
     command that makes the folder, or that setup asks before it is made. *)

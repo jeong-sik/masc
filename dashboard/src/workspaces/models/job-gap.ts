@@ -118,11 +118,13 @@ export function stuckWords(stored: ModelSettings, name: string, now: number): st
   return `${unable} ${say(`맡을 수 있는 계정은 ${when.ko}에 다시 사용 가능합니다.`, `One that can is available again ${when.en}.`)}`
 }
 
-/** What a job without steps of its own goes by, or what it lacks. `null` until the server has said it. */
+/** What a job without steps of its own goes by, or would once it is on, or what it lacks. `null` until the server has said it. */
 function gapOf(job: ModelJob, order: string | null | undefined): Gap | null {
-  if (!job.followsDefault) return lackOf(job)
+  if (!job.followsDefault) return job.enabled ? lackOf(job) : null
   return {
-    says: say(`「${order}」 순서를 따릅니다.`, `Follows “${order}”.`),
+    says: job.enabled
+      ? say(`「${order}」 순서를 따릅니다.`, `Follows “${order}”.`)
+      : say(`켜면 「${order}」 순서를 따릅니다.`, `Follows “${order}” once it is on.`),
     act: { fills: 'steps', words: { ko: '따로 정하기', en: 'Choose its own' } },
   }
 }

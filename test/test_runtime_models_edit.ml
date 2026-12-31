@@ -545,6 +545,10 @@ let test_a_job_that_is_off_by_default () =
   check bool "turned on" true (is_on on.text);
   let off = planned ~text:on.text [ set_job reader ~enabled:false ] in
   check bool "and off again" false (is_on off.text);
+  check bool "with no table left that a server without the job would refuse" false
+    (Toml_line_editor.has_table off.text ~path:("runtime.exact_output_lanes." ^ reader));
+  let on_again = planned ~text:off.text (Option.get off.undo) in
+  check bool "the undo turns it on" true (is_on on_again.text);
   let with_a_model =
     planned [ set_job reader ~steps:(Some [ step "own" "small" ]) ]
   in

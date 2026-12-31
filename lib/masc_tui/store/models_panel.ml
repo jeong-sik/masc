@@ -211,6 +211,15 @@ let order_menu (settings : Wire_models.t) order =
     ]
 
 let job_menu (settings : Wire_models.t) (job : job) =
+  let follow =
+    match job.steps, settings.default_order with
+    | Own _, Some _ ->
+        [
+          item ~ko:"기본 순서로 되돌리기" ~en:"Follow default order"
+            (Save (Follow_default job.name));
+        ]
+    | (Own _ | Followed _ | No_steps), (Some _ | None) -> []
+  in
   let turn enabled = Save (Set (Enable_job { job = job.name; enabled })) in
   let length ~ko ~en = value settings ~ko ~en (Answer_of_job job.name) in
   match job.steps, job.enabled, settings.default_order with
@@ -228,20 +237,10 @@ let job_menu (settings : Wire_models.t) (job : job) =
           [ length ~ko:"출력 길이 설정" ~en:"Set max output length" ])
   (* One that needs a limit cannot be turned on before it has one. *)
   | (Own _ | Followed _), false, _ ->
-      [
-        item ~ko:"켜기" ~en:"Turn on" (turn true);
-        length ~ko:"출력 길이" ~en:"Max output length";
-      ]
-  | (Own _ | Followed _), true, default ->
-      let follow =
-        match job.steps, default with
-        | Own _, Some _ ->
-            [
-              item ~ko:"기본 순서로 되돌리기" ~en:"Follow default order"
-                (Save (Follow_default job.name));
-            ]
-        | (Own _ | Followed _ | No_steps), (Some _ | None) -> []
-      in
+      item ~ko:"켜기" ~en:"Turn on" (turn true)
+      :: length ~ko:"출력 길이" ~en:"Max output length"
+      :: follow
+  | (Own _ | Followed _), true, _ ->
       List.concat
         [
           [ length ~ko:"출력 길이" ~en:"Max output length" ];

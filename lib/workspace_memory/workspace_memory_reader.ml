@@ -21,11 +21,14 @@ let refusal_text = function
   | No_model -> "No model can take a question about shared memory now. query searches it by words."
   | Every_model_resting ->
     "Every model that takes questions about shared memory is resting now. query searches it by words."
-  | Too_large -> "The question is longer than any model for shared memory reads. Ask in a sentence."
+  | Too_large ->
+    "No model for shared memory reads this much at once, even with a single memory. A shorter \
+     question may fit. query searches it by words."
   | No_answer ->
     "The models gave no usable answer, so whether a shared memory helps is unknown. query searches \
      by words."
-  | Instructions_unreadable -> "The instructions for reading shared memory cannot be loaded."
+  | Instructions_unreadable ->
+    "The instructions for reading shared memory cannot be loaded. query searches it by words."
 ;;
 
 let lane = Standalone_lane.Workspace_memory_reader
@@ -217,10 +220,10 @@ let halves memories =
 ;;
 
 let pick ~keeper_name ~base_path ~question facts =
+  let* slots = slots ~keeper_name in
   match facts with
   | [] -> Ok []
   | _ :: _ ->
-    let* slots = slots ~keeper_name in
     let* net, clock =
       match Eio_context.get_net_opt (), Eio_context.get_clock_opt () with
       | Some net, Some clock -> Ok (net, clock)

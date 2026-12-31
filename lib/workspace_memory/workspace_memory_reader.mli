@@ -26,7 +26,8 @@ val pick
   -> World_memory_types.world_fact list
   -> (World_memory_types.world_fact list, refusal) result
 (** The memories that help with [question], as the model ordered them. [Ok []]
-    says that none does. An empty list asks no model.
+    says that none does. An empty list asks no model, and is refused like any
+    other while the job is off.
 
     [keeper_name] is who asks, for the log. The facts have to be ones that
     Keeper may read: their text goes to the providers of

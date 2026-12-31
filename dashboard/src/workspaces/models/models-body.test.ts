@@ -230,6 +230,19 @@ it('folds the jobs somebody does, and leaves one in sight that was put right the
   expect(inSight()).toEqual([true, true, true, true, true])
 })
 
+it('says whom a job that is off would call, and takes a model for it without turning it on', async () => {
+  server.begin(at('r1', { media: [], jobs: [makeJob('off', [sol, terra], { enabled: false, followsDefault: true })] }))
+  open()
+  await press(screen.getByRole('button', { name: /모두 보기$/ }))
+  const row = screen.getByTestId('models-job')
+  expect(row.textContent).toContain('켜면 「main」 순서를 따릅니다.')
+  await press(within(row).getByRole('button', { name: /따로 정하기$/ }))
+  await pickModel('luna')
+  await saveForm()
+  expect(server.sent.map(({ changes }) => changes)).toMatchObject([[{ change: 'set_job', job: 'off', steps: [{ model: 'luna' }, { model: 'terra' }] }]])
+  expect(JSON.stringify(server.sent)).not.toContain('"enabled"')
+})
+
 it('shows only the job whose name is pressed, with the focus on it', async () => {
   const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
   const answersNow = { step: 0, account: 'a' }

@@ -522,7 +522,7 @@ let set_job ~(job : Schema.exact_lane_owner) ~steps ~enabled ~max_output_tokens 
     && Option.is_none max_output_tokens
   then Ok (state, Some [])
   else (
-    let+ text =
+    let* text =
       if Option.is_some before && not (Editor.has_table state.text ~path)
       then Error (no_section path "changed")
       else
@@ -530,6 +530,13 @@ let set_job ~(job : Schema.exact_lane_owner) ~steps ~enabled ~max_output_tokens 
           path
           (let* text = write_job state.text ~job ~path ~steps ~enabled ~max_output_tokens in
            if is_given then Editor.add_table text ~path else Ok text)
+    in
+    (* An empty table reads like none here, and a server that does not know the
+       job refuses the whole file for its name. *)
+    let+ text =
+      if says_nothing after
+      then without_silent_table text (Schema.exact_lane_table_path job)
+      else Ok text
     in
     ( { state with text; jobs = other_jobs state job @ that_say_something [ after ] }
     , match before with

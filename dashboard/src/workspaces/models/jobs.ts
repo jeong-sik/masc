@@ -123,7 +123,7 @@ function JobRow({ job, stuck, isFolded, title }: {
         ${!job.enabled && html`<p className="mdl-hint">${say('꺼 두었습니다.', 'Turned off.')}</p>`}
         ${ownSteps(job).length > 0 || chooses
           ? html`<${Chain} chain=${{ kind: 'job', name: job.name }} answersNow=${job.answersNow} isAwaited=${true} startsOpen=${chooses} onClosed=${() => setChooses(false)} />`
-          : job.enabled && html`<${JobGap} job=${job} writes=${writes} onChoose=${() => setChooses(true)} onLength=${() => setWrites(!writes)} register=${register} />`}
+          : html`<${JobGap} job=${job} writes=${writes} onChoose=${() => setChooses(true)} onLength=${() => setWrites(!writes)} register=${register} />`}
         ${stuck !== null && html`<p className="mdl-stuck">${stuck}</p>`}
         ${writes && html`<${AnswerLength} job=${job} onClose=${() => setWrites(false)} />`}
         <${CardNote} spot=${`job ${job.name}`} />

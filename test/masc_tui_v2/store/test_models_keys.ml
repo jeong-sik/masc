@@ -340,7 +340,12 @@ let test_a_job_leaves_the_default_order () =
       requests
   in
   with_one follows;
-  with_one (on (Line (Job job)) settings)
+  with_one (on (Line (Job job)) settings);
+  (* A person sees whom it would call, and can choose, before turning it on. *)
+  let turned_off (j : job) = if String.equal j.name job then { j with enabled = false } else j in
+  let off = { settings with jobs = List.map turned_off settings.jobs } in
+  with_one (on (Line (Follows_default job)) off);
+  with_one (on (Line (Job job)) off)
 
 let test_a_job_is_first_told_how_long_its_answers_may_be () =
   let name = "librarian_memory" in

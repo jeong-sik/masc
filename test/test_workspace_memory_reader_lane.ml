@@ -381,6 +381,16 @@ let test_a_question_without_the_job_fails () =
   check int "no other model is asked in its place" 0 (F.post_count model)
 ;;
 
+let test_the_job_is_off_with_nothing_to_read_too () =
+  with_fixture @@ fun ~server ~base_path ->
+  let fact_id = remember base_path 1. "The ferry leaves at nine" in
+  move base_path 2. fact_id World.Molted;
+  let model = server (fun _ _ -> picks []) in
+  publish_models ~lane_id:(Standalone_lane.to_id Standalone_lane.Librarian) base_path [ model ];
+  check outcome "it does not say that nothing helps" (Error Pick.Lane_off)
+    (picked base_path "When does it leave?")
+;;
+
 let test_a_call_that_is_no_question () =
   with_fixture @@ fun ~server ~base_path ->
   let model = server (fun _ _ -> picks []) in
@@ -421,6 +431,8 @@ let () =
             test_a_list_no_model_takes_is_read_in_halves
         ; test_case "another failure cuts nothing" `Quick test_another_failure_cuts_nothing
         ; test_case "a question without the job fails" `Quick test_a_question_without_the_job_fails
+        ; test_case "the job is off with nothing to read too" `Quick
+            test_the_job_is_off_with_nothing_to_read_too
         ; test_case "a call that is no question" `Quick test_a_call_that_is_no_question
         ] )
     ]

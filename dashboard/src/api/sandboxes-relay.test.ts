@@ -141,8 +141,8 @@ describe('fetchKeeperSandbox & decodeKeeperSandboxResult', () => {
       { from: 'setting', network: { kind: 'known', code: 'inherit' }, backend: { kind: 'known', code: 'apple_container' } }],
     [{ backend: 'docker' }, { from: 'setting', network: { kind: 'known', code: 'none' }, backend: null }],
     [{ backend: 'ssh_bound', channel: 'SHELL' }, { from: 'machine' }],
-    [{ backend: 'ssh_bound', channel: 'FIRECRACKER_DEFAULT' }, { from: 'nowhere' }],
-    [{ backend: 'ssh_bound', channel: 'FIRECRACKER_POOL' }, { from: 'nowhere' }],
+    [{ backend: 'ssh_bound', channel: 'FIRECRACKER_DEFAULT' }, { from: 'pool' }],
+    [{ backend: 'ssh_bound', channel: 'FIRECRACKER_POOL' }, { from: 'pool' }],
     [{ backend: 'ssh_unbound' }, null],
   ] as const)('tells where the commands of %j have the internet from', async (sandbox, internet) => {
     const res = await fetchKeeperSandbox('alpha', {

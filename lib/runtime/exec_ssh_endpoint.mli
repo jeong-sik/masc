@@ -54,7 +54,13 @@ type tenant = private
 
 type channel =
   | Shell
-  | Firecracker_pool of { default_for_new_keepers : bool }
+  | Firecracker_pool of
+      { default_for_new_keepers : bool
+      ; internet : bool
+          (** The operator's switch for every guest of the pool: public
+              addresses over https, never the host or its private network.
+              Off unless declared. *)
+      }
 [@@deriving show, eq]
 (** A pool takes a server-bound Keeper name and one of three shim operations.
     Its forced-command key belongs to this MASC server, never to a guest. *)

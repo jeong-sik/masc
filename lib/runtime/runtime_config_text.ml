@@ -203,7 +203,7 @@ let exec_ssh_endpoints_table = Runtime_toml_namespace.(path Exec) "ssh.endpoints
 
 type workspace_pool =
   | No_pool
-  | Managed_pool of { port : int; selected : bool }
+  | Managed_pool of { port : int; selected : bool; internet : bool }
   | Operator_pool of string
 
 let workspace_pool_name = "masc-firecracker"
@@ -222,10 +222,10 @@ let managed_workspace_pool cfg =
   else
     match Runtime_schema.exec_ssh_endpoint cfg workspace_pool_name with
     | None -> Ok No_pool
-    | Some { channel = Firecracker_pool { default_for_new_keepers = selected }
+    | Some { channel = Firecracker_pool { default_for_new_keepers = selected; internet }
            ; host = "127.0.0.1"; user = "masc-pool"; port; identity_file; known_hosts_file; _ }
       when String.equal identity_file pool_key && String.equal known_hosts_file pool_hosts ->
-      Ok (Managed_pool { port; selected })
+      Ok (Managed_pool { port; selected; internet })
     | Some { channel = Shell | Firecracker_pool _; _ } ->
       Error "the masc-firecracker endpoint is already in use"
 ;;
@@ -251,9 +251,20 @@ let workspace_pool_and_endpoints text =
 
 let workspace_pool text = Result.map fst (workspace_pool_and_endpoints text)
 
+let edit_managed_pool text ~key ~value =
+  Toml_line_editor.edit_table_bool text
+    ~path:(table_path_under exec_ssh_endpoints_table workspace_pool_name) ~key ~value
+  |> Result.map_error Toml_line_editor.refusal_message
+;;
+
 let set_workspace_pool text ~expected ~port ~selected =
   let* current = workspace_pool text in
-  let wanted = Managed_pool { port; selected } in
+  let internet =
+    match current with
+    | Managed_pool { internet; _ } -> internet
+    | No_pool | Operator_pool _ -> false
+  in
+  let wanted = Managed_pool { port; selected; internet } in
   if current <> expected then Error "workspace pool selection changed during installation"
   else if current = wanted then Ok text
   else
@@ -263,7 +274,8 @@ let set_workspace_pool text ~expected ~port ~selected =
       | No_pool when not selected -> Error "there is no managed pool to disable"
       | No_pool ->
         let endpoint : Exec_ssh_endpoint.t =
-          { name = workspace_pool_name; channel = Firecracker_pool { default_for_new_keepers = true }
+          { name = workspace_pool_name
+          ; channel = Firecracker_pool { default_for_new_keepers = true; internet }
           ; host = "127.0.0.1"; user = "masc-pool"; port
           ; identity_file = pool_key; known_hosts_file = pool_hosts
           ; remote_root = "/masc-work"; tenant = None
@@ -277,13 +289,24 @@ let set_workspace_pool text ~expected ~port ~selected =
       | Managed_pool existing ->
         if existing.port <> port then Error "refusing to redirect an installed worker"
         else
-          Toml_line_editor.edit_table_bool text
-            ~path:(table_path_under exec_ssh_endpoints_table workspace_pool_name)
-            ~key:"default_for_new_keepers" ~value:selected
-          |> Result.map_error Toml_line_editor.refusal_message
+          edit_managed_pool text ~key:"default_for_new_keepers" ~value:selected
     in
     let* actual = workspace_pool edited in
     if actual = wanted then Ok edited else Error "could not verify the workspace pool selection"
+;;
+
+let set_workspace_internet text ~expected ~internet =
+  let* current = workspace_pool text in
+  match current with
+  | _ when current <> expected -> Error "workspace pool selection changed"
+  | No_pool | Operator_pool _ -> Error "there is no managed pool to open to the internet"
+  | Managed_pool pool when Bool.equal pool.internet internet -> Ok text
+  | Managed_pool pool ->
+    let* edited = edit_managed_pool text ~key:"internet" ~value:internet in
+    let* actual = workspace_pool edited in
+    if actual = Managed_pool { pool with internet }
+    then Ok edited
+    else Error "could not verify the workspace pool's internet setting"
 ;;
 
 type own_endpoint_kept =

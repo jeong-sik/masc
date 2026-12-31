@@ -154,11 +154,11 @@ let opt_out_current () = fixture @@ fun ~sw:_ ~base_path ~file ->
   check bool "a stale web confirmation cannot opt out" true (Result.is_error stale);
   let now = checked (Selection.read ~base_path) in
   check bool "new default intact" true
-    (now.pool = Runtime_config_text.Managed_pool { port = 21453; selected = true });
+    (now.pool = Runtime_config_text.Managed_pool { port = 21453; selected = true; internet = false });
   checked (Selection.disable_current ~base_path ~publish);
   let after = checked (Selection.read ~base_path) in
   check bool "CLI opts out of the latest default and keeps the port" true
-    (after.pool = Runtime_config_text.Managed_pool { port = 21453; selected = false }
+    (after.pool = Runtime_config_text.Managed_pool { port = 21453; selected = false; internet = false }
      && Option.is_some after.marker)
 ;;
 
@@ -218,6 +218,34 @@ let update_shim () = fixture @@ fun ~sw ~base_path ~file ->
   check string "service update preserves selection" before (In_channel.with_open_bin file In_channel.input_all)
 ;;
 
+let internet_switch () = fixture @@ fun ~sw ~base_path ~file:_ ->
+  let inspect ~base_path:_ ~selection:_ = Ok (`Assoc ["state", `String "stopped"]) in
+  let prepare ~task ~base_path:_ ~selection:_ ~update:_ =
+    if task = Selection.Check_guest then Ok 24871 else fail "the switch touches no worker"
+  in
+  let controller = Pool.create ~sw ~base_path ~inspect ~prepare in
+  check bool "there is nothing to open before an install" true
+    (Pool.start controller (input (read controller) "internet_on") ~settled:no_execution = Error Pool.Protected);
+  check bool "installed" true ((submit controller (input (read controller) "enable")) ());
+  let rec measured attempts =
+    let view = read controller in
+    if field "worker" view <> `Null then view
+    else if attempts = 0 then fail "the worker was never measured"
+    else (Eio.Fiber.yield (); measured (attempts - 1))
+  in
+  let installed = measured 1000 in
+  check bool "an install stays closed" true (field "internet" installed = `Bool false);
+  check bool "one request turns it on" true ((submit controller (input installed "internet_on")) ());
+  let opened = read controller in
+  check bool "the next read shows it" true (field "internet" opened = `Bool true);
+  check bool "beside the resources measured before it" true
+    (field "worker" opened = field "worker" installed);
+  check bool "an open terminal keeps its binding" true
+    (field "terminal_revision" installed = field "terminal_revision" opened);
+  check bool "and another turns it off" true ((submit controller (input opened "internet_off")) ());
+  check bool "closed again" true (field "internet" (read controller) = `Bool false)
+;;
+
 let lifecycle () = fixture @@ fun ~sw ~base_path ~file ->
   let inspect_started, inspected = Eio.Promise.create () in
   let release, release_probe = Eio.Promise.create () in
@@ -271,7 +299,7 @@ let lifecycle () = fixture @@ fun ~sw ~base_path ~file ->
   check bool "disabled" true (disable ());
   let choice = checked (Selection.read ~base_path) in
   check bool "keep the endpoint for prior assignments" true
-    (choice.pool = Runtime_config_text.Managed_pool { port = 22565; selected = false });
+    (choice.pool = Runtime_config_text.Managed_pool { port = 22565; selected = false; internet = false });
   check bool "persist opt-out" true (Option.is_some choice.marker);
   let verify = submit controller (input (read controller) "verify") in
   check bool "checked existing endpoint" true (verify ());
@@ -514,4 +542,5 @@ let () =
                    ; test_case "worker records and opt-outs are workspace-local" `Quick separate_workspaces
                    ; test_case "explicit CLI opt-out after a concurrent installation" `Quick opt_out_current
                    ; test_case "explicit update and concurrent lease" `Quick update_shim
+                   ; test_case "the internet of the VMs turns on and off" `Quick internet_switch
                    ; test_case "CLI opt-out during guest check" `Quick concurrent_choice ] ]

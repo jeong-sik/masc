@@ -1166,6 +1166,22 @@ class WorkspaceTest(unittest.TestCase):
             self.jobs.workspaces.close()
             until(lambda: self.capacity() == (2, 1024))
 
+    def test_a_pool_command_sets_the_switch_and_a_check_leaves_it(self):
+        switched = mock.Mock()
+        specs = workspace_ssh.policy(
+            {"workspace_pool": {"profile": "small", "work_size": "2g", "idle_sec": 30}}, self.jobs.profiles)
+        pool = self.enterContext(
+            workspace_ssh.Server(self.state / "pool.sock", self.jobs, self.backend, specs, switched))
+        self.enterContext(serving(pool, "test-pool"))
+        self.backend.can_start.set()
+        with mock.patch.object(workspace_ssh, "relay", return_value=0):
+            for words, expected in (("run online", [mock.call(True)]), ("probe", []), ("run", [mock.call(False)])):
+                switched.reset_mock()
+                with self.subTest(words), mock.patch.dict(
+                        os.environ, SSH_ORIGINAL_COMMAND="masc-workspace alpha " + words):
+                    self.assertEqual(workspace_ssh.forward_pool(self.state), 0)
+                    self.assertEqual(switched.switch.call_args_list, expected)
+
     def test_pool_accepts_only_the_server_channel_grammar(self):
         for text in ("", "echo ready && exec masc-exec-shim", "masc-workspace alpha shell",
                      "masc-workspace ../alpha run", "masc-workspace . open", "masc-workspace a  run",

@@ -194,8 +194,15 @@ can select neither the profile nor the worker's launch command.
 
 With a default, `masc keeper-create --name builder --instructions 'Review local files.'`
 uses create-only admission. The dashboard offers the same selection. The
-saved declaration names the SSH endpoint. The guest cannot reach the
-internet. Explicit sandbox choices and existing declarations stay in place.
+saved declaration names the SSH endpoint. Explicit sandbox choices and
+existing declarations stay in place.
+
+The guests of a pool cannot reach the internet until its endpoint sets
+`internet = true`. A guest then reaches public addresses through the proxy
+that `https_proxy` names. The worker still refuses its own addresses and
+every private network. The setting applies from the next command. Compute
+jobs have no network in either case.
+
 To stop assigning this pool automatically, set `default_for_new_keepers = false`.
 Keep the endpoint, key and worker available to its existing Keepers.
 

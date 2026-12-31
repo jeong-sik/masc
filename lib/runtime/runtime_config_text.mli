@@ -32,7 +32,7 @@ val remove_egress_allow_text :
 
 type workspace_pool =
   | No_pool
-  | Managed_pool of { port : int; selected : bool }
+  | Managed_pool of { port : int; selected : bool; internet : bool }
   | Operator_pool of string
 
 val workspace_pool_name : string
@@ -51,6 +51,11 @@ val set_workspace_pool :
   string -> expected:workspace_pool -> port:int -> selected:bool -> (string, string) result
 (** Recheck ownership at commit. Disabling a pool retains the endpoint for
     existing declarations. Enabling requires a port proved by the installer. *)
+
+val set_workspace_internet :
+  string -> expected:workspace_pool -> internet:bool -> (string, string) result
+(** Turn the internet of the managed pool's guests on or off. Refuses a file
+    whose managed pool is no longer [expected]. *)
 
 (** A place in runtime.toml that names an order. *)
 type route_reference =

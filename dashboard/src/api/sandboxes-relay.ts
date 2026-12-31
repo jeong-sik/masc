@@ -726,7 +726,7 @@ function sshInternet(channel: SandboxSshChannel): SandboxInternet | null {
       return { from: 'machine' }
     case 'FIRECRACKER_DEFAULT':
     case 'FIRECRACKER_POOL':
-      return { from: 'nowhere' }
+      return { from: 'pool' }
     case '%future added value':
       return null
     default: {

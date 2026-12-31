@@ -2338,7 +2338,7 @@ describe('KeeperConfigTab categories', () => {
     expect(api.patchBodies).toHaveLength(0)
     const picker = view.getByRole('combobox', { name: nameOf(endpoint) }) as HTMLSelectElement
     expect(picker.value).toBe('former')
-    expect(view.getByRole('option', { name: 'builder · Firecracker · 오프라인' })).toBeTruthy()
+    expect(view.getByRole('option', { name: 'builder · Firecracker VM' })).toBeTruthy()
     fireEvent.change(picker, { target: { value: 'builder' } })
     apply()
     await waitFor(() => expect(api.patchBodies[0]?.changes).toMatchObject([

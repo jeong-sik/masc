@@ -343,7 +343,7 @@ describe('Keeper creation asks where its commands run', () => {
     const { view, create, onCreated, enterRole, chooseDocker } = form()
     const selected = await view.findByRole('combobox', { name: '원격 SSH 연결' }) as HTMLSelectElement
     expect(selected.value).toBe('pool')
-    expect(selected.selectedOptions[0]?.textContent).toBe('pool · Firecracker · 오프라인')
+    expect(selected.selectedOptions[0]?.textContent).toBe('pool · Firecracker VM')
     expect(view.getByText(/새 Keeper 기본 · Firecracker 작업 공간/)).toBeTruthy()
     enterRole()
     if (choice === 'override') {

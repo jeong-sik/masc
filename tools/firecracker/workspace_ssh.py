@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from contextlib import nullcontext, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 import json
 import logging
@@ -32,6 +32,7 @@ from compute_jobs import Jobs, fields
 from compute_workspaces import Backend, PriorGuest, Workspace
 from fc_runtime import inspect_guests
 from fc_store import decode, directory
+from workspace_internet import Internet
 
 
 class Command(Enum):
@@ -42,6 +43,8 @@ class Command(Enum):
 
 _TICKET = re.compile(r"[a-f0-9]{32}")
 TICKET_CAPABILITY = "masc-workspace-ticket-v1"
+INTERNET_CAPABILITY = "masc-workspace-internet-v1"
+_ONLINE = "online"
 TERMINAL_TIMEOUT = 124
 
 
@@ -51,15 +54,34 @@ class Terminal:
     generation: str
 
 
-def channel_fields(words: list[str]) -> tuple[str, Command | Terminal, str | None]:
-    """The optional correlation ID is inert, never an owner, argument or credential."""
+@dataclass(frozen=True)
+class Channel:
+    owner: str
+    command: Command | Terminal
+    # An inert correlation ID, never an owner, argument or credential.
+    ticket: str | None = None
+    # The operator's switch as the server read it for this request.
+    online: bool = False
+
+    def words(self) -> list[str]:
+        command = (["terminal", self.command.generation] if isinstance(self.command, Terminal)
+                   else [self.command.name.lower()])
+        return [self.owner, *command, *([self.ticket] if self.ticket else []), *([_ONLINE] if self.online else [])]
+
+
+def channel_fields(words: list[str]) -> Channel:
+    if words[-1:] == [_ONLINE]:
+        channel = channel_fields(words[:-1])
+        if channel.online or channel.command in (Command.OPEN, Command.PROBE):
+            raise Refusal("only a command or a terminal carries the internet switch")
+        return replace(channel, online=True)
     match words:
         case [owner, action] if action in ("open", "probe", "run"):
-            return workspace_name(owner), Command[action.upper()], None
+            return Channel(workspace_name(owner), Command[action.upper()])
         case [owner, "run", ticket] if _TICKET.fullmatch(ticket):
-            return workspace_name(owner), Command.RUN, ticket
+            return Channel(workspace_name(owner), Command.RUN, ticket)
         case [owner, "terminal", generation] if owner != ".install" and re.fullmatch("[a-f0-9]{32}", generation):
-            return workspace_name(owner), Terminal(owner, generation), None
+            return Channel(workspace_name(owner), Terminal(owner, generation))
         case _:
             raise Refusal("expected one MASC workspace pool channel")
 
@@ -122,8 +144,10 @@ def prior_guests(backend: Firecracker) -> list[PriorGuest]:
 
 
 class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
-    def __init__(self, path: Path, jobs: Jobs, backend: Backend, specs: dict[str, Workspace] | Workspace):
+    def __init__(self, path: Path, jobs: Jobs, backend: Backend, specs: dict[str, Workspace] | Workspace,
+                 internet: Internet | None = None):
         self.jobs = jobs
+        self.internet = internet
         self.backend = backend
         self.specs = specs
         super().__init__(str(path), Request)
@@ -171,18 +195,22 @@ class Request(socketserver.StreamRequestHandler):
         server = cast(Server, self.server)
         try:
             self.connection.settimeout(10)
-            # owner (128), verb, optional hex ticket and delimiters
-            line = self.rfile.readline(172)
+            # owner (128), verb, optional hex ticket, internet switch and delimiters
+            line = self.rfile.readline(180)
             if not line.endswith(b"\n"):
                 raise Refusal("missing workspace name")
             words = line[:-1].decode("ascii").split(" ")
-            owner, command, ticket = channel_fields(words)
-            if (ticket is not None or isinstance(command, Terminal)) and not isinstance(server.specs, Workspace):
+            channel = channel_fields(words)
+            owner, command, ticket = channel.owner, channel.command, channel.ticket
+            if ((ticket is not None or channel.online or isinstance(command, Terminal))
+                    and not isinstance(server.specs, Workspace)):
                 raise Refusal("pool request on a fixed-key channel")
             spec = server.specs if isinstance(server.specs, Workspace) else server.specs.get(owner)
             if spec is None:
                 raise Refusal("workspace is not configured")
 
+            if server.internet is not None and command not in (Command.OPEN, Command.PROBE):
+                server.internet.switch(channel.online)
             started = time.monotonic()
             try:
                 self.serve_channel(server, owner, spec, started, command, ticket)
@@ -270,7 +298,7 @@ def relay(guest: socket.socket, command: Command | Terminal, *, pool: bool = Fal
                         caps = answer.get("capabilities")
                         if not isinstance(caps, list) or not all(isinstance(c, str) for c in caps):
                             raise GuestTransportError("invalid workspace probe")
-                        advertised = {**answer, "capabilities": [*caps, TICKET_CAPABILITY]}
+                        advertised = {**answer, "capabilities": [*caps, TICKET_CAPABILITY, INTERNET_CAPABILITY]}
                         sys.stdout.buffer.write(json.dumps(advertised, separators=(",", ":")).encode() + b"\n")
                     else:
                         sys.stdout.buffer.write(probe)
@@ -296,7 +324,7 @@ def forward(state: Path, keeper: str) -> int:
         command = Command(os.environ.get("SSH_ORIGINAL_COMMAND"))
     except ValueError as error:
         raise Refusal("this key only accepts the MASC workspace shim protocol") from error
-    return connect(state, "workspace.sock", workspace_name(keeper), command)
+    return connect(state, "workspace.sock", Channel(workspace_name(keeper), command))
 
 
 def forward_pool(state: Path) -> int:
@@ -304,24 +332,18 @@ def forward_pool(state: Path) -> int:
     # never shell input. A fixed-owner key cannot select this socket.
     match os.environ.get("SSH_ORIGINAL_COMMAND", "").split(" "):
         case ["masc-workspace", *words]:
-            owner, command, ticket = channel_fields(words)
-            return connect(state, "pool.sock", owner, command, ticket=ticket)
+            return connect(state, "pool.sock", channel_fields(words))
         case _:
             raise Refusal("expected one MASC workspace pool channel")
 
 
-def connect(state: Path, channel: str, keeper: str, command: Command | Terminal, *, ticket: str | None = None) -> int:
+def connect(state: Path, address: str, channel: Channel) -> int:
+    command = channel.command
     if not state.is_absolute():
         raise Refusal("workspace state needs an absolute path")
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as supervisor:
-        supervisor.connect(str(directory(state) / channel))
-        if isinstance(command, Terminal):
-            fields = [keeper, "terminal", command.generation]
-        else:
-            fields = [keeper, command.name.lower()]
-        if ticket is not None:
-            fields.append(ticket)
-        supervisor.sendall((" ".join(fields) + "\n").encode("ascii"))
+        supervisor.connect(str(directory(state) / address))
+        supervisor.sendall((" ".join(channel.words()) + "\n").encode("ascii"))
         result, fds, _, _ = socket.recv_fds(supervisor, 1, 1)
         if result != b"+" or len(fds) != 1:
             for fd in fds:
@@ -329,7 +351,7 @@ def connect(state: Path, channel: str, keeper: str, command: Command | Terminal,
             raise Refusal("workspace unavailable before request, check the worker log and capacity")
         with socket.socket(fileno=fds[0]) as guest:
             try:
-                code = relay(guest, command, pool=channel == "pool.sock")
+                code = relay(guest, command, pool=address == "pool.sock")
             except GuestTransportError as error:
                 raise Refusal("workspace response interrupted, check the outcome before retrying") from error
     if command == Command.OPEN and code == 0:

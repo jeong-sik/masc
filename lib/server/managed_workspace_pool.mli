@@ -41,12 +41,16 @@ val resume_port : base_path:string -> (int option, string) result
 
 val revision : selection -> string
 (** Compare the displayed choice, managed worker identity and any concurrent
-    opt-out, independently of unrelated sections of runtime.toml. *)
+    opt-out, independently of unrelated sections of runtime.toml. It leaves
+    out [internet], so an open terminal stays while the operator turns it. *)
+
+val internet : selection -> bool
+(** Whether the managed pool's guests may reach the internet. *)
 
 val expected_port : selection -> int
 (** Zero only if no managed endpoint was selected. *)
 
-type change = Enable_verified of int | Disable
+type change = Enable_verified of int | Disable | Internet of bool
 
 val change :
   base_path:string ->

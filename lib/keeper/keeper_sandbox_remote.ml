@@ -224,14 +224,15 @@ let shared_states : (endpoint_identity, shared_state) Hashtbl.t = Hashtbl.create
 let shared_states_mu = Stdlib.Mutex.create ()
 
 let openssh_identity ~base_path (o : openssh) : endpoint_identity =
-  (* A creation preference changes no connection parameter. Keep the cached
-     observations and admission budget while an operator toggles the default. *)
+  (* Neither preference of a pool changes a connection parameter. Keep the
+     cached observations and admission budget while an operator toggles them. *)
   let o =
     match o.endpoint.channel with
-    | Shell | Firecracker_pool { default_for_new_keepers = false } -> o
-    | Firecracker_pool { default_for_new_keepers = true } ->
+    | Shell -> o
+    | Firecracker_pool _ ->
       { o with endpoint =
-          { o.endpoint with channel = Firecracker_pool { default_for_new_keepers = false } } }
+          { o.endpoint with
+            channel = Firecracker_pool { default_for_new_keepers = false; internet = false } } }
   in
   base_path, Openssh o, Exec_ssh_endpoint.effective_remote_root o.endpoint,
   o.endpoint.env_allowlist,
@@ -2209,16 +2210,29 @@ let send_over_ssh (openssh : openssh) lease ~base_path ~trace ~(answer : probe_a
       ~ready_line ~ready_within_sec ~timeout_sec:budget ~request:frame ~on_request_write
       ~on_stdout_chunk ~on_stderr_chunk ~on_ended:(hand_over session)
   in
+  let advertises capability =
+    match answer with
+    | Some probe -> List.mem capability probe.capabilities
+    | None -> false
+  in
   let command = ssh_command openssh Run_shim in
+  (* The worker sets its switch to what each request carries, so the next
+     request after a change applies it. A worker from before the switch would
+     refuse the word, and its guests have no way out. *)
+  let online =
+    match openssh.endpoint.channel with
+    | Firecracker_pool { internet = true; _ } when advertises "masc-workspace-internet-v1" -> " online"
+    | Firecracker_pool _ | Shell -> ""
+  in
   let result =
-    match openssh.workspace_keeper, answer with
-    | Some keeper, Some probe when List.mem "masc-workspace-ticket-v1" probe.capabilities ->
+    match openssh.workspace_keeper with
+    | Some keeper when advertises "masc-workspace-ticket-v1" ->
       (* No task, tool, command or file data in the SSH command line. *)
       Keeper_workspace_trace.with_channel trace ~base_path
         ~keeper_name:(Keeper_id.Keeper_name.to_string keeper)
         (fun ~ticket ~writing ->
-          send (command ^ " " ^ ticket) (fun () -> on_request_write (); writing ()))
-    | Some _, (Some _ | None) | None, _ -> send command on_request_write
+          send (command ^ " " ^ ticket ^ online) (fun () -> on_request_write (); writing ()))
+    | Some _ | None -> send (command ^ online) on_request_write
   in
   match result with
   | Not_ready { cause; stderr; connection } ->

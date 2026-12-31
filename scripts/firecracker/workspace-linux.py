@@ -136,7 +136,9 @@ def prepare(bundle, memory_mib):
                   refresh=True)
     # Only this dedicated Debian VM is modified. Use signed Debian packages.
     os.environ["DEBIAN_FRONTEND"] = "noninteractive"
-    packages = ["git", "ripgrep", "iproute2", "e2fsprogs", "curl", "python3", "kmod"]
+    # The last four come with the Debian image, so a worker that is only updated has them too.
+    packages = ["git", "ripgrep", "iproute2", "e2fsprogs", "curl", "python3", "kmod",
+                "ca-certificates", "libstdc++6", "libgcc-s1", "libatomic1"]
     progress("Getting signed Debian package lists")
     # The guest needs only binary packages. Do not fetch source indexes or
     # translated descriptions on the operator's first installation.

@@ -73,7 +73,8 @@ let memory_arguments ~base_path =
 type web_task = Check_guest | Replace_shim | Replace_worker
 type helper =
   | Prepare | Resume | Inspect | Console of web_task * worker_record
-  | Terminal of { worker : string; keeper : string; generation : string; record : worker_record }
+  | Terminal of
+      { worker : string; keeper : string; generation : string; record : worker_record; internet : bool }
 
 let with_command ~base_path ~expected_port purpose run =
   let* mode =
@@ -84,8 +85,9 @@ let with_command ~base_path ~expected_port purpose run =
       Ok ("--resume" :: memory)
     | Inspect -> Ok [ "--inspect" ]
     | Terminal { record = (Unreadable _ | Missing); _ } -> Error "managed worker not registered"
-    | Terminal { worker; keeper; generation; record = Observed digest } ->
-      Ok [ "--expected-record"; digest; "--terminal"; worker; keeper; generation ]
+    | Terminal { worker; keeper; generation; record = Observed digest; internet } ->
+      Ok ([ "--expected-record"; digest; "--terminal"; worker; keeper; generation ]
+          @ if internet then [ "--online" ] else [])
     | Console (_, Unreadable detail) -> Error detail
     | Console (task, ((Missing | Observed _) as record)) ->
       let* flags = match task with
@@ -195,7 +197,7 @@ let revision { pool; marker; worker_record; _ } =
   let endpoint =
     match pool with
     | No_pool -> "none"
-    | Managed_pool { port; selected } -> Printf.sprintf "pool:%d:%b" port selected
+    | Managed_pool { port; selected; internet = _ } -> Printf.sprintf "pool:%d:%b" port selected
     | Operator_pool name -> "operator:" ^ name
   in
   let opt =
@@ -213,7 +215,11 @@ let expected_port { pool; _ } =
   match pool with Managed_pool p -> p.port | No_pool | Operator_pool _ -> 0
 ;;
 
-type change = Enable_verified of int | Disable
+let internet { pool; _ } =
+  match pool with Managed_pool p -> p.internet | No_pool | Operator_pool _ -> false
+;;
+
+type change = Enable_verified of int | Disable | Internet of bool
 
 let select ~base_path ~expected ~publish action =
   let disabled = Paths.preference ~base_path in
@@ -231,6 +237,8 @@ let select ~base_path ~expected ~publish action =
     else
       match current.pool, action with
       | Operator_pool name, _ -> Error ("preserved the operator's default workspace pool " ^ name)
+      | (Managed_pool _ | No_pool), Internet internet ->
+        publish ~edit:(fun text -> Config.set_workspace_internet text ~expected:current.pool ~internet)
       | (Managed_pool _ | No_pool), Disable ->
         (* Before the first install there is no endpoint on which to remember off. *)
         let* () = match current.pool with
@@ -243,7 +251,8 @@ let select ~base_path ~expected ~publish action =
         let* () = save ~port ~selected:true in
         if Option.is_some current.marker then ignore (Fs_compat.unlink_if_exists disabled : bool);
         let* after = read ~base_path in
-        if after.pool = Managed_pool { port; selected = true } && Option.is_none after.marker
+        if after.pool = Managed_pool { port; selected = true; internet = internet current }
+           && Option.is_none after.marker
         then Ok ()
         else Error "could not confirm the new default or the opt-out file")
 ;;

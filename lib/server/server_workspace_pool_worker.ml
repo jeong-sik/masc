@@ -95,7 +95,8 @@ let helper_environment () =
 type terminal_exit = Shell_closed | Guest_time_limit
 
 let with_terminal ~base_path ~(selection : Pool.selection) ~worker ~keeper ~generation use =
-  let purpose = Pool.Terminal { worker; keeper; generation; record = selection.worker_record } in
+  let purpose = Pool.Terminal
+      { worker; keeper; generation; record = selection.worker_record; internet = Pool.internet selection } in
   Pool.with_command ~base_path ~expected_port:(Pool.expected_port selection) purpose (fun argv ->
     match Process_eio.with_stdio ~env:(helper_environment ()) ~on_stderr_chunk:ignore
             ~on_stdout_tail:ignore argv use with

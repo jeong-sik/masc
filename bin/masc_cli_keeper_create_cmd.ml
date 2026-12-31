@@ -43,7 +43,7 @@ let network_mode_flag =
   let doc =
     Printf.sprintf
       "Whether the sandbox guest reaches the network (%s). Required with \
-       an explicit sandbox profile. A managed workspace pool runs offline. %s"
+       an explicit sandbox profile. A managed workspace pool follows its own internet setting. %s"
       (String.concat ", " (List.map fst Masc_cli_keeper_create.network_mode_behaviours))
       (String.concat
          " "
@@ -401,7 +401,7 @@ let cmd =
          missing."
     ; `P
         "With all sandbox flags omitted, a new Keeper uses the installed \
-         workspace pool. Its Firecracker guest works offline. This requires \
+         workspace pool and its Firecracker guest. This requires \
          a configured default and always implies --create-only. With an \
          explicit profile or --edit, --network-mode is required. The \
          server's default for docker and microvm is none, which \

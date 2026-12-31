@@ -53,13 +53,14 @@ class Mac(unittest.TestCase):
                                     {"state": "stopped"}))):
                 inspect.return_value = measurement
                 with self.assertRaises(ValueError):
-                    attach(base, files, NEW, 22345, name, "pilot", generation)
+                    attach(base, files, NEW, 22345, name, "pilot", generation, online=False)
             inspect.return_value = known
             with self.assertRaises(ValueError):
-                attach(base, files, NEW, 22345, name, "pilot run", generation)
+                attach(base, files, NEW, 22345, name, "pilot run", generation, online=False)
             execute.assert_not_called()
-            attach(base, files, NEW, 22345, name, "pilot", generation)
-            execute.assert_called_once()
+            attach(base, files, NEW, 22345, name, "pilot", generation, online=True)
+            self.assertEqual(execute.call_args.args[1][-1], f"masc-workspace pilot terminal {generation} online")
+            attach(base, files, NEW, 22345, name, "pilot", generation, online=False)
             command = execute.call_args.args[1]
             self.assertEqual(command[-2:], ["masc-pool@127.0.0.1", f"masc-workspace pilot terminal {generation}"])
             self.assertIn("StrictHostKeyChecking=yes", command)

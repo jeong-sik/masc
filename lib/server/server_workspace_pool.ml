@@ -4,7 +4,7 @@ module Pool = Managed_workspace_pool
 module Worker = Server_workspace_pool_worker
 module Config = Runtime_config_text
 
-type action = Enable | Disable | Verify | Update_shim | Update_worker
+type action = Enable | Disable | Verify | Update_shim | Update_worker | Internet of bool
 type rejection = Invalid | Busy | Changed | Protected | Unavailable
 type phase = Running | Succeeded of float | Failed of float
 
@@ -17,7 +17,7 @@ type operation =
   }
 
 type sample =
-  { revision : string
+  { subject : string
   ; local_endpoints : Pool.local_endpoint list
   ; managed_endpoint : Exec_ssh_endpoint.t option
   ; at : float
@@ -33,6 +33,7 @@ type t =
   ; lock : Stdlib.Mutex.t
   ; terminal_scope : string
   ; mutable nonce : string
+  ; mutable worker_changes : int
   ; mutable operation : operation option
   ; mutable sample : sample option
   ; mutable probing : bool
@@ -41,7 +42,7 @@ type t =
 let create ~sw ~base_path ~inspect ~prepare =
   { sw; base_path; inspect; prepare; lock = Stdlib.Mutex.create ()
   ; terminal_scope = Random_id.hex ~bytes:16
-  ; nonce = Random_id.hex ~bytes:16; operation = None; sample = None; probing = false }
+  ; nonce = Random_id.hex ~bytes:16; worker_changes = 0; operation = None; sample = None; probing = false }
 ;;
 
 let locked t = Stdlib.Mutex.protect t.lock
@@ -52,6 +53,8 @@ let action_name = function
   | Verify -> "verify"
   | Update_shim -> "update_shim"
   | Update_worker -> "update_worker"
+  | Internet true -> "internet_on"
+  | Internet false -> "internet_off"
 ;;
 
 let decode = function
@@ -62,6 +65,8 @@ let decode = function
      | Some (`String "verify"), Some (`String rev) -> Ok (Verify, rev)
      | Some (`String "update_shim"), Some (`String rev) -> Ok (Update_shim, rev)
      | Some (`String "update_worker"), Some (`String rev) -> Ok (Update_worker, rev)
+     | Some (`String "internet_on"), Some (`String rev) -> Ok (Internet true, rev)
+     | Some (`String "internet_off"), Some (`String rev) -> Ok (Internet false, rev)
      | _ -> Error Invalid)
   | _ -> Error Invalid
 ;;
@@ -102,7 +107,29 @@ let worker_memory_json (choice : Pool.selection) =
 let revision t selection =
   Server_dashboard_http_v2_envelope.sha256_hex
     (String.concat "\000"
-       [ t.nonce; Pool.revision selection; Yojson.Safe.to_string (worker_memory_json selection) ])
+       [ t.nonce; Pool.revision selection; Bool.to_string (Pool.internet selection)
+       ; Yojson.Safe.to_string (worker_memory_json selection) ])
+;;
+
+(* What a measurement is of. Turning the internet changes nothing it shows, so
+   the resources stay on the screen when an operator presses the switch. *)
+let measured_subject t selection =
+  Server_dashboard_http_v2_envelope.sha256_hex
+    (String.concat "\000"
+       [ string_of_int t.worker_changes; Pool.revision selection
+       ; Yojson.Safe.to_string (worker_memory_json selection) ])
+;;
+
+(* The preferences of the pool are part of its declaration, not of the worker
+   that answers there. *)
+let same_worker =
+  Option.equal (fun (left : Exec_ssh_endpoint.t) (right : Exec_ssh_endpoint.t) ->
+    Exec_ssh_endpoint.equal { left with channel = right.channel } right)
+;;
+
+let concerns_worker = function
+  | Enable | Disable | Verify | Update_shim | Update_worker -> true
+  | Internet _ -> false
 ;;
 
 (* A setup confirmation is consumed even by a read-only guest check.
@@ -186,12 +213,13 @@ let measurement_problem = function
 let observe ?(refresh = false) t =
   let* choice = selection t in
   let now = Time_compat.now () in
-  let snapshot, start_probe, version =
+  let snapshot, start_probe, subject =
     locked t (fun () ->
       let version = revision t choice in
+      let subject = measured_subject t choice in
       let sample =
         match t.sample with
-        | Some row when String.equal row.revision version && row.managed_endpoint = choice.managed_endpoint
+        | Some row when String.equal row.subject subject && same_worker row.managed_endpoint choice.managed_endpoint
                         && row.local_endpoints = choice.local_endpoints -> Some row
         | Some _ | None -> None
       in
@@ -220,6 +248,7 @@ let observe ?(refresh = false) t =
             | Operator_pool name -> `String name
             | Managed_pool _ -> `String Config.workspace_pool_name
             | No_pool -> `Null)
+        ; "internet", `Bool (Pool.internet choice)
         ; "worker_memory", worker_memory_json choice
         ; "source", source; "revision", `String version
         ; "terminal_revision", `String (terminal_revision t choice)
@@ -228,7 +257,7 @@ let observe ?(refresh = false) t =
         ; "operation", (match t.operation with None -> `Null | Some op -> operation_json op)
         ; "refreshing", `Bool t.probing; "observed_at", at; "worker", worker ]
       in
-      view, start, version)
+      view, start, subject)
   in
   if start_probe then (
     let finish () = locked t (fun () -> t.probing <- false) in
@@ -236,7 +265,7 @@ let observe ?(refresh = false) t =
       let result = protect (fun () ->
         t.inspect ~base_path:t.base_path ~selection:choice) in
       let measured =
-        { revision = version; local_endpoints = choice.local_endpoints
+        { subject; local_endpoints = choice.local_endpoints
         ; managed_endpoint = choice.managed_endpoint; at = Time_compat.now (); result }
       in
       let previous = locked t (fun () ->
@@ -274,6 +303,7 @@ let perform t (expected : Pool.selection) action update =
   in
   match action with
   | Disable -> save Disable
+  | Internet internet -> save (Internet internet)
   | Enable ->
     let* port = check Pool.Check_guest in
     save (Enable_verified port)
@@ -284,7 +314,7 @@ let perform t (expected : Pool.selection) action update =
 
 let allowed (choice : Pool.selection) action =
   match choice.pool, action with
-  | Operator_pool _, _ | No_pool, (Verify | Update_shim | Update_worker) -> false
+  | Operator_pool _, _ | No_pool, (Verify | Update_shim | Update_worker | Internet _) -> false
   | Managed_pool _, _ | No_pool, (Enable | Disable) -> true
 ;;
 
@@ -305,7 +335,9 @@ let start t input ~settled =
         (* Consume the preview even when a failed request is replayed. *)
         t.nonce <- next;
         t.operation <- Some op;
-        t.sample <- None;
+        if concerns_worker action then (
+          t.worker_changes <- t.worker_changes + 1;
+          t.sample <- None);
         Ok ()))
   in
   let latest = ref op in
@@ -318,7 +350,9 @@ let start t input ~settled =
   let finish () =
     let at = Time_compat.now () in
     let phase = if !succeeded then Succeeded at else Failed at in
-    locked t (fun () -> t.operation <- Some { !latest with phase }; t.sample <- None)
+    locked t (fun () ->
+      t.operation <- Some { !latest with phase };
+      if concerns_worker action then t.sample <- None)
   in
   let work () =
     let result = protect (fun () -> perform t choice action update) in
@@ -390,8 +424,9 @@ let terminal_selection t target =
       if not (current t choice target) then Error Changed
       else if running t.operation then Error Busy
       else match t.sample with
-        | Some { revision = sample_revision; managed_endpoint; result; _ }
-          when String.equal sample_revision (revision t choice) && managed_endpoint = choice.managed_endpoint ->
+        | Some { subject; managed_endpoint; result; _ }
+          when String.equal subject (measured_subject t choice)
+               && same_worker managed_endpoint choice.managed_endpoint ->
           Result.map_error (fun _ -> Unavailable) result
         | Some _ | None -> Error Changed)
     in

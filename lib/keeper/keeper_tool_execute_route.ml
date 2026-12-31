@@ -50,7 +50,7 @@ let access_of_intent : Keeper_tool_execute_typed_input.intent -> Keeper_sandbox_
 ;;
 
 (* The network a call has is the endpoint's, not the Keeper's own: a guest of
-   the pool has none. *)
+   the pool has none until the operator turns the pool's internet on. *)
 let ssh_route
       ~network_mode
       (endpoint : Exec_ssh_endpoint.t)
@@ -60,7 +60,10 @@ let ssh_route
   let network_mode =
     match endpoint.channel with
     | Exec_ssh_endpoint.Shell -> network_mode
-    | Exec_ssh_endpoint.Firecracker_pool _ -> Keeper_types_profile_sandbox.Network_none
+    | Exec_ssh_endpoint.Firecracker_pool { internet = false; _ } ->
+      Keeper_types_profile_sandbox.Network_none
+    | Exec_ssh_endpoint.Firecracker_pool { internet = true; _ } ->
+      Keeper_types_profile_sandbox.Network_inherit
   in
   { target = dispatch.target
   ; endpoint = Some endpoint

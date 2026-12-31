@@ -512,14 +512,26 @@ default_for_new_keepers = true|}
   in
   let first = selected (endpoint_toml "other" "" ^ pool "vm") in
   check string "pool name" "vm" first.name;
-  let decoded = selected (Exec_ssh_endpoint.to_toml first) in
-  check bool "pool roundtrip" true (Exec_ssh_endpoint.equal first decoded);
+  let internet (endpoint : Exec_ssh_endpoint.t) =
+    match endpoint.channel with
+    | Firecracker_pool { internet; _ } -> internet
+    | Shell -> fail "not a pool"
+  in
+  check bool "a pool that says nothing keeps its VMs closed" false (internet first);
+  let opened = selected (pool "vm" ^ "\ninternet = true\n") in
+  check bool "a pool opens its VMs only when declared" true (internet opened);
+  List.iter (fun endpoint ->
+    let decoded = selected (Exec_ssh_endpoint.to_toml endpoint) in
+    check bool "pool roundtrip" true (Exec_ssh_endpoint.equal endpoint decoded))
+    [ first; opened ];
   List.iter (fun toml ->
     match parse_cfg toml with
     | Error _ -> ()
     | Ok _ -> fail "invalid pool was accepted")
     [ pool "one" ^ pool "two"
     ; endpoint_toml "shell" "default_for_new_keepers = true"
+    ; endpoint_toml "shell" "internet = true"
+    ; pool "vm" ^ "\ninternet = \"yes\"\n"
     ; endpoint_toml "bad-root" {|workspace_pool = "firecracker"|}
     ; pool "vm" ^ "\nprivate_home = true\n"
     ; pool "vm" ^ "\nenv_allowlist = [\"TOKEN\"]\n"

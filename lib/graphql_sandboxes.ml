@@ -664,8 +664,8 @@ let make_fields ~tool_series_stat_typ ~authorize =
             ~resolve:(fun _ (p : ssh_pool) ->
               match p.sp_channel with
               | Shell -> `Shell
-              | Firecracker_pool { default_for_new_keepers = false } -> `Pool
-              | Firecracker_pool { default_for_new_keepers = true } -> `Default)
+              | Firecracker_pool { default_for_new_keepers = false; _ } -> `Pool
+              | Firecracker_pool { default_for_new_keepers = true; _ } -> `Default)
         ; Schema.field "host"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]

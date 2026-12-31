@@ -61,7 +61,7 @@ export type SandboxInternet =
   /** The machine reached over SSH, whatever that one has. */
   | { readonly from: 'machine' }
   /** A managed Firecracker workspace, whose guests have no network card. */
-  | { readonly from: 'nowhere' }
+  | { readonly from: 'pool' }
 
 // ── The decoded read ────────────────────────────────────────────────────
 

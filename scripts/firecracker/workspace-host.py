@@ -767,7 +767,7 @@ def inspect_fleet(base, files, source, expected_port, request):
     return view
 
 
-def attach_terminal(base, files, source, port, worker, keeper, generation):
+def attach_terminal(base, files, source, port, worker, keeper, generation, *, online):
     """Recheck the managed record under the setup lock. Never prepare or start a worker."""
     require(1024 <= port <= 65535 and re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", keeper)
             and keeper not in (".", "..", ".install") and re.fullmatch("[a-f0-9]{32}", generation),
@@ -781,7 +781,8 @@ def attach_terminal(base, files, source, port, worker, keeper, generation):
                 and "users" in g and not g.get("terminal") for g in (usage["guests"] or [])),
             "the selected workspace is no longer available")
     ensure_key(files.identity, new=False)
-    args = ssh_command(files, port, f"masc-workspace {keeper} terminal {generation}", interactive=True)
+    request = f"masc-workspace {keeper} terminal {generation}" + (" online" if online else "")
+    args = ssh_command(files, port, request, interactive=True)
     # No subprocess shell, stdin inspection or reconnection. The lock is
     # close-on-exec. The worker pins the boot under its own scheduler lock.
     os.execv(args[0], args)
@@ -848,6 +849,7 @@ def main():
     parser.add_argument("--expected-record")
     parser.add_argument("--memory-mib", type=int)
     parser.add_argument("--declared-memory", action="store_true")
+    parser.add_argument("--online", action="store_true")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--resume", action="store_true")
     mode.add_argument("--inspect", action="store_true")
@@ -888,7 +890,7 @@ def main():
                 raise Refused("managed worker changed since review, refresh and try again")
         if args.terminal:
             require(args.expected_record is not None, "missing worker precondition")
-            return attach_terminal(base, files, args.source, args.expected_port, *args.terminal)
+            return attach_terminal(base, files, args.source, args.expected_port, *args.terminal, online=args.online)
         if args.update_shim or args.update_worker:
             result = update_shim(base, files, args.source, args.expected_port, worker=args.update_worker)
         else:

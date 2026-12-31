@@ -21,6 +21,10 @@ _UNCONNECTED = b"01"
 _Listener: TypeAlias = tuple[int, int, int]
 
 
+def proxy_environment(proxy: str) -> dict[str, str]:
+    return dict.fromkeys(_ENV, proxy)
+
+
 def link(vsock: Path) -> Path:
     # Firecracker resolves guest-initiated connections at <uds_path>_<port>.
     return vsock.with_name(f"{vsock.name}_{PORT}")
@@ -71,7 +75,7 @@ class Policy:
     def parse(cls, address: str, env: Mapping[str, object]) -> "Policy | None":
         proxy = env.get("http_proxy")
         if (not isinstance(proxy, str) or not _PROXY.fullmatch(proxy)
-                or env != dict.fromkeys(_ENV, proxy)):
+                or env != proxy_environment(proxy)):
             return None
         path = Path(address)
         if (not path.is_absolute() or str(path) != address or ".." in path.parts

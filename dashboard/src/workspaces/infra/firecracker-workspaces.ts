@@ -93,7 +93,7 @@ function WorkspaceGuide() {
       <p>새 Keeper의 기본 환경으로 쓰려면 다음 명령으로 게스트 실행까지 검증하세요. 처음에는 Linux 워커를 만듭니다. 워커는 CPU 2개와 디스크 16 GiB로 만들고, 메모리는 설정의 ‘Firecracker 워커 메모리’를 따릅니다. 게스트가 없어도 켜져 있습니다.</p>
       <code>masc setup --base-path . --workspace-pool firecracker</code>
       <p>설정 후 ‘${MEASURE_AGAIN}’를 누르고 새 Keeper 기본 표시를 확인하세요. 기존 Keeper는 그대로 유지됩니다. 직접 등록한 풀은 운영자가 관리합니다.</p>
-      <p>Keepers에서 새 Keeper를 만들 때 ‘원격 SSH’와 오프라인 연결을 확인하세요. ‘직접 켤 때만’을 골랐다면 생성 후 ‘켜기’를 누르고 대화에서 파일 읽기를 요청하세요.</p>
+      <p>Keepers에서 새 Keeper를 만들 때 ‘원격 SSH’와 Firecracker 연결을 확인하세요. ‘직접 켤 때만’을 골랐다면 생성 후 ‘켜기’를 누르고 대화에서 파일 읽기를 요청하세요.</p>
       <p>관리 워커의 자동 배정만 끄려면 아래 명령을 실행하세요. 워커와 저장된 파일은 유지됩니다.</p>
       <code>masc setup --base-path . --workspace-pool off</code>
     </details>
@@ -139,7 +139,7 @@ export function FirecrackerWorkspaces({
   return html`
     <section className=${shellOnly ? 'sbx-fc wka-card sbx-fc-help' : 'sbx-fc wka-card'} aria-label="Firecracker 작업 공간">
       <h2 className="fc-heading">Firecracker 작업 공간</h2>
-      <p>관리 풀은 요청이 오면 오프라인 VM을 켭니다. VM이 꺼져도 파일은 Keeper별로 보관합니다.</p>
+      <p>관리 풀은 요청이 오면 VM을 켭니다. VM이 꺼져도 파일은 Keeper별로 보관합니다.</p>
       ${direct.length > 0 && html`<${DirectGuests} guests=${direct} measuredAt=${measuredAt} />`}
       <${WorkspaceConsole} key=${sessionEpoch.value}
         pools=${pools} complete=${complete} onOpen=${onOpen}

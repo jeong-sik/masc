@@ -981,12 +981,24 @@ remote_root = "/srv/lab"
   let enabled = success (install initial) in
   let selected = success (Pool.workspace_pool enabled) in
   check bool "a verified pool becomes the creation default" true
-    (selected = Managed_pool { port = 52022; selected = true });
+    (selected = Managed_pool { port = 52022; selected = true; internet = false });
   check string "reinstall keeps the original file" enabled
     (success (Pool.set_workspace_pool enabled ~expected:selected ~port:52022 ~selected:true));
   let disabled = success (Pool.set_workspace_pool enabled ~expected:selected ~port:52022 ~selected:false) in
   check bool "disable retains existing Keeper routes" true
-    (success (Pool.workspace_pool disabled) = Managed_pool { port = 52022; selected = false });
+    (success (Pool.workspace_pool disabled) = Managed_pool { port = 52022; selected = false; internet = false });
+  let opened = success (Pool.set_workspace_internet enabled ~expected:selected ~internet:true) in
+  let expected = success (Pool.workspace_pool opened) in
+  check bool "the switch changes nothing else" true
+    (expected = Managed_pool { port = 52022; selected = true; internet = true });
+  check bool "it survives a change of the default" true
+    (success (Pool.workspace_pool
+       (success (Pool.set_workspace_pool opened ~expected ~port:52022 ~selected:false)))
+     = Managed_pool { port = 52022; selected = false; internet = true });
+  check bool "a switch pressed on an old view changes nothing" true
+    (Result.is_error (Pool.set_workspace_internet disabled ~expected:selected ~internet:true));
+  check bool "there is no switch without a pool" true
+    (Result.is_error (Pool.set_workspace_internet initial ~expected:Pool.No_pool ~internet:true));
   let operator_default = disabled ^ {|
 
 [exec.ssh.endpoints.operator-pool]

@@ -21,6 +21,7 @@ from boot_plan import Refusal, positive, volume_bytes
 from compute_guest import Firecracker, MAX_WIRE_BYTES, Profile
 from compute_jobs import Jobs, canonical, fields, label
 from fc_store import decode, locked, private
+from workspace_internet import Internet
 import workspace_ssh
 
 
@@ -230,9 +231,10 @@ def serve(config: Path) -> None:
         # Never mix durable Keeper volumes with disposable compute job IDs.
         work_backend = None
         prior = None
+        internet = Internet(state / "internet") if "workspace_pool" in cfg else None
         work_dir = state / "workspaces"
         if specs or work_dir.exists():
-            work_backend = Firecracker(private(work_dir), shim, cfg["shim_source"])
+            work_backend = Firecracker(private(work_dir), shim, cfg["shim_source"], internet)
             prior = workspace_ssh.prior_guests(work_backend)
         jobs = Jobs(state, Firecracker(state, shim, cfg["shim_source"]),
                     profiles, max_cpus, max_memory, max_queued, prior=prior)
@@ -244,8 +246,12 @@ def serve(config: Path) -> None:
 
                 signal.signal(signal.SIGTERM, shutdown)
                 signal.signal(signal.SIGINT, shutdown)
+                if internet is not None:
+                    services.enter_context(internet)
+                    services.enter_context(serving(internet, "workspace-internet"))
                 if specs and work_backend is not None:
-                    work = services.enter_context(workspace_ssh.Server(workspace_path, jobs, work_backend, specs))
+                    work = services.enter_context(
+                        workspace_ssh.Server(workspace_path, jobs, work_backend, specs, internet))
                     services.enter_context(serving(work, "workspace"))
                 with serving(operator, "compute-operator"):
                     try:

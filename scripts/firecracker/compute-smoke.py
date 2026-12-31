@@ -69,8 +69,8 @@ def exercise_terminal(user, port, key, known_hosts, overview, stale, disconnect)
     generation, = overview()["activity"]
     assert generation != stale
 
-    def receive(proc, *markers):
-        end = time.monotonic() + 10
+    def receive(proc, *markers, seconds=10):
+        end = time.monotonic() + seconds
         data = bytearray()
         while any(marker not in data for marker in markers):
             if not select.select([proc.stdout], [], [], max(0, end - time.monotonic()))[0]:
@@ -121,7 +121,26 @@ def exercise_terminal(user, port, key, known_hosts, overview, stale, disconnect)
         finally:
             if proc.poll() is None:
                 proc.kill()
-    await_result(lambda: not overview()["activity"].get(generation, {}).get("terminal"))
+    def terminal_closed():
+        return not overview()["activity"].get(generation, {}).get("terminal")
+
+    await_result(terminal_closed)
+    # The same running VM, opened and closed again by what each session carries.
+    for switch, public in (([], "000"), (["online"], "200"), ([], "000")):
+        with subprocess.Popen([*ssh, "terminal", generation, *switch],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+            try:
+                receive(proc, b"masc-pty-v1\n")
+                for address, expected in (("https://github.com/", public), ("https://169.254.169.254/", "000")):
+                    send(proc, b"curl -s -o /dev/null -m 20 -w 'answer-%{http_code}\\n' " + address.encode() + b"\r")
+                    receive(proc, b"answer-" + expected.encode() + b"\r\n", seconds=25)
+                send(proc, b"exit 0\r")
+                assert proc.wait(timeout=10) == 0
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+        await_result(terminal_closed)
+    print("Workspace internet PASS: one VM closed, opened and closed again. No private address in either state.")
     # Cancel through the actual server session with guest output pending.
     disconnect(generation)
     await_result(lambda: not overview()["activity"], seconds=20)

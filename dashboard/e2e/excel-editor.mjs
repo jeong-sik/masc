@@ -4,39 +4,29 @@
 // The editor may call no other address: one more editor, which differs only in
 // masc's settings file, shows that it would. This server stands in for masc.
 //
-//   node e2e/excel-editor.mjs <folder to save to> <workbook>...
+//   node e2e/excel-editor.mjs [--reference] <folder to save to> <workbook>...
 import assert from 'node:assert/strict'
-import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { basename, extname, resolve } from 'node:path'
 import * as playwright from 'playwright'
 import {
-  compared, docker, editorStarts, HOST_PAGE, MASC_SETTINGS, OPEN_MS, SAVE_MS, spreadsheet, startEditor, typeOneInZ1, until,
+  compared, docker, editorStarts, fetchFrom, HOST_PAGE, MASC_SETTINGS, OPEN_MS, SAVE_MS, report, signer, spreadsheet, startEditor, typeOneInZ1, until,
 } from './onlyoffice.mjs'
 
 const LOOK_MS = 2_000
 const OUTSIDE_MS = 15_000
 const SAVED_WHILE_OPEN = 6
 
-const [folder, ...workbooks] = process.argv.slice(2).map(path => resolve(path))
+const args = process.argv.slice(2)
+const reference = args[0] === '--reference'
+const [folder, ...workbooks] = (reference ? args.slice(1) : args).map(path => resolve(path))
 if (workbooks.length === 0) throw new Error('Give a folder to save to and a workbook')
 await mkdir(folder, { recursive: true })
 
 const secret = randomUUID() + randomUUID()
-const encoded = value => Buffer.from(JSON.stringify(value)).toString('base64url')
-const signature = text => createHmac('sha256', secret).update(text).digest()
-const signed = (payload) => {
-  const text = `${encoded({ alg: 'HS256', typ: 'JWT' })}.${encoded(payload)}`
-  return `${text}.${signature(text).toString('base64url')}`
-}
-/** What the editor's server signed: a `payload`, which the configuration that a browser holds does not have. */
-function said(request) {
-  const [head = '', body = '', proof = ''] = (request.headers.authorization ?? '').replace(/^Bearer /, '').split('.')
-  const [given, right] = [Buffer.from(proof, 'base64url'), signature(`${head}.${body}`)]
-  if (given.length !== right.length || !timingSafeEqual(given, right)) return null
-  return JSON.parse(Buffer.from(body, 'base64url')).payload ?? null
-}
+const { signed, said } = signer(secret)
 
 const tickets = new Map() // ticket -> its workbook, the key of the edit, how often it was used, and what was handed back
 const outside = new Set() // what an editor asked for without a ticket, by the name of the editor
@@ -69,7 +59,7 @@ await new Promise(done => masc.listen(0, '0.0.0.0', done))
 const { port } = masc.address()
 
 const closed = startEditor(secret, ...MASC_SETTINGS)
-const free = startEditor(secret)
+const free = reference ? null : startEditor(secret)
 
 /** Sends a configuration to the frame and returns what the frame says. */
 async function open(view, { where }, config) {
@@ -132,16 +122,6 @@ async function forgedReadsNothing(view, workbook) {
   return () => assert.equal(tickets.get(ticket).uses, 0, 'a forged configuration asks for nothing')
 }
 
-/** The file at the path that the message names, always from the editor that we know. */
-async function fetchFrom({ where }, named) {
-  const { protocol, pathname, search } = new URL(named), address = new URL(where)
-  assert.match(protocol, /^https?:$/)
-  Object.assign(address, { pathname, search })
-  const answer = await fetch(address, { redirect: 'error' })
-  assert.equal(answer.status, 200)
-  return Buffer.from(await answer.arrayBuffer())
-}
-
 /** Puts a picture in by its address, as a person can, and waits for the editor to fetch it. */
 async function askOutside(view, name) {
   await spreadsheet(view).evaluate(address => window.Asc.editor.asc_addImageDrawingObject([address]), `http://masc.internal:${port}/outside/${name}`)
@@ -160,7 +140,7 @@ async function edit(view, workbook) {
 
   await typeOneInZ1(view)
   await until('the edit to be noticed', SAVE_MS, async () => (await heard('changed')).some(({ detail }) => detail === true))
-  await view.waitForTimeout(LOOK_MS)
+  if (!reference) await view.waitForTimeout(LOOK_MS)
   await view.screenshot({ path: `${folder}/${basename(workbook)}.png` })
   await view.keyboard.press('Control+s')
   const saved = () => saves.find(({ status }) => status === SAVED_WHILE_OPEN)
@@ -168,27 +148,31 @@ async function edit(view, workbook) {
 
   const edited = `${folder}/${basename(workbook)}`
   await writeFile(edited, await fetchFrom(closed, saved().url))
-  console.log(`== ${basename(workbook)}\n${compared(workbook, edited)}`)
+  console.log(`== ${basename(workbook)}\n${reference ? report(workbook, edited, "Z1=1") : compared(workbook, edited)}`)
 }
 
 let browser, view
 try {
-  await Promise.all([closed, free].map(editorStarts))
+  await Promise.all((free ? [closed, free] : [closed]).map(editorStarts))
   browser = await playwright.chromium.launch({ channel: 'chrome' })
   view = await browser.newPage({ viewport: { width: 1280, height: 800 } })
-  await loginStaysHome(view, workbooks[0])
-  console.log('the login stays with the dashboard')
-  await configurationIsNoPass(workbooks[0])
-  console.log('a configuration alone neither reads nor saves')
-  const readNothing = await forgedReadsNothing(view, workbooks[0])
-  for (const workbook of workbooks) await edit(view, workbook)
-  assert.equal(await askOutside(view, 'closed'), false, 'with the settings the editor does not call it')
-  const heard = await open(view, free, configuration(ticketFor(workbooks[0])))
-  await until('the workbook to open', OPEN_MS, async () => (await heard('ready')).length > 0)
-  assert.equal(await askOutside(view, 'free'), true, 'without the settings the editor does call it')
-  console.log('the editor fetches no picture from an address that masc did not sign')
-  readNothing()
-  console.log('a forged configuration asks for nothing')
+  if (reference) {
+    for (const workbook of workbooks) await edit(view, workbook)
+  } else {
+    await loginStaysHome(view, workbooks[0])
+    console.log('the login stays with the dashboard')
+    await configurationIsNoPass(workbooks[0])
+    console.log('a configuration alone neither reads nor saves')
+    const readNothing = await forgedReadsNothing(view, workbooks[0])
+    for (const workbook of workbooks) await edit(view, workbook)
+    assert.equal(await askOutside(view, 'closed'), false, 'with the settings the editor does not call it')
+    const heard = await open(view, free, configuration(ticketFor(workbooks[0])))
+    await until('the workbook to open', OPEN_MS, async () => (await heard('ready')).length > 0)
+    assert.equal(await askOutside(view, 'free'), true, 'without the settings the editor does call it')
+    console.log('the editor fetches no picture from an address that masc did not sign')
+    readNothing()
+    console.log('a forged configuration asks for nothing')
+  }
 } catch (error) {
   await view?.screenshot({ path: `${folder}/failed.png` })
   console.error('the frame said', JSON.stringify(await view?.evaluate(() => window.said)), 'and asked outside', [...outside])
@@ -196,6 +180,6 @@ try {
   throw error
 } finally {
   await browser?.close()
-  docker('rm', '--force', '--volumes', closed.id, free.id)
+  docker('rm', '--force', '--volumes', closed.id, ...(free ? [free.id] : []))
   masc.close()
 }

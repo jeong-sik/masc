@@ -16,9 +16,9 @@ masc와 편집기가 같은 컴퓨터에 있고 Docker Desktop을 쓸 때의 순
 
 masc 저장소의 맨 위 폴더에서 실행한다. 컨테이너가 이 폴더의 `assets/excel-editor`를 계속 읽으니, 켠 뒤에 폴더를 옮기거나 지우지 않는다.
 
-masc를 8935가 아닌 포트로 켰다면 `assets/excel-editor/gate.conf`의 `host.docker.internal:8935`에서 포트만 그 번호로 바꾼다. 4단계의 주소는 그대로 둔다.
+masc를 8935가 아닌 포트로 켰다면 `assets/excel-editor/gate.conf`의 `host.docker.internal:8935`에서 포트만 그 번호로 바꾼다. 3단계의 주소는 그대로 둔다.
 
-1. 둘이 같이 쓸 비밀값을 만든다. 32바이트보다 짧으면 masc가 받지 않는다.
+1. 둘이 같이 쓸 비밀값을 파일로 만든다. 32바이트보다 짧거나, 다른 사용자가 읽을 수 있는 파일이면 masc가 받지 않는다. 파일이 든 폴더도 masc를 켠 사용자의 것이어야 하고, 다른 사용자가 쓸 수 없어야 한다.
 
    ```sh
    (umask 077 && openssl rand -hex 32 > ~/.masc-office-editor-secret)
@@ -58,18 +58,12 @@ masc를 8935가 아닌 포트로 켰다면 `assets/excel-editor/gate.conf`의 `h
    docker exec masc-excel-editor curl --max-time 5 https://example.com
    ```
 
-3. 같은 비밀값을 환경 변수로 주고 masc를 다시 켠다. `masc restart`는 실행한 터미널의 환경 변수를 이어받는다. 다음에 다시 켤 때도 남도록 셸 설정 파일(`~/.zshenv` 등)에 적는다. 설정 파일을 고치기 전에 열어 둔 터미널에는 이 값이 없다. 거기서 `masc restart`를 하면 엑셀 편집이 꺼지니, 새 터미널에서 다시 켠다.
-
-   ```sh
-   export MASC_OFFICE_EDITOR_SECRET="$(cat ~/.masc-office-editor-secret)"
-   masc restart
-   ```
-
-4. 두 주소를 적는다. 첫째는 브라우저가 편집기를 여는 주소이고, 둘째는 편집기가 중계를 거쳐 masc를 부르는 주소다. 이 두 키를 모르는 이전 버전의 masc는 거절하니, 새 버전을 켠 뒤에 적는다.
+3. masc에 두 주소와 비밀값 파일의 위치를 적는다. 첫째는 브라우저가 편집기를 여는 주소이고, 둘째는 편집기가 중계를 거쳐 masc를 부르는 주소다. masc가 요청마다 다시 읽으니 재시작하지 않아도 된다. 이 세 키를 모르는 이전 버전의 masc는 거절하니, 새 버전을 켠 뒤에 적는다.
 
    ```sh
    masc config set dashboard.office_editor_url=http://localhost:8936 \
-     dashboard.office_editor_masc_url=http://masc.internal:8935
+     dashboard.office_editor_masc_url=http://masc.internal:8935 \
+     dashboard.office_editor_secret_file="$HOME/.masc-office-editor-secret"
    ```
 
    대시보드를 `localhost`로 연다면 첫째 주소를 `http://127.0.0.1:8936`으로 적는다.
@@ -80,9 +74,9 @@ masc를 8935가 아닌 포트로 켰다면 `assets/excel-editor/gate.conf`의 `h
    docker exec masc-excel-editor curl --silent --max-time 5 http://masc.internal:8935/
    ```
 
-5. 문서 변환 이미지가 없으면 `masc document-renderer-setup`을 실행한다. 저장하면 무엇이 사라지는지 비교하는 일을 이 이미지가 한다. 없어도 편집은 되지만 미리 알려 주지 못한다.
+4. 문서 변환 이미지가 없으면 `masc document-renderer-setup`을 실행한다. 저장하면 무엇이 사라지는지 비교하는 일을 이 이미지가 한다. 없어도 편집은 되지만 미리 알려 주지 못한다.
 
-6. 열려 있던 대시보드를 새로 고친다. 새로 고치기 전에는 브라우저가 편집기를 막는다.
+5. 열려 있던 대시보드를 새로 고친다. 새로 고치기 전에는 브라우저가 편집기를 막는다.
 
 ## 고치기
 
@@ -101,7 +95,7 @@ masc를 8935가 아닌 포트로 켰다면 `assets/excel-editor/gate.conf`의 `h
 | 보이는 것 | 할 일 |
 | --- | --- |
 | 단추가 없다 | `office_editor_url`이 비어 있다. 볼 권한만 있는 계정에도 단추가 없다 |
-| 단추가 흐리다 | 마우스를 올리면 빠졌거나 틀린 설정의 이름이 나온다. `MASC_OFFICE_EDITOR_SECRET is not set`이면 비밀값이 없는 터미널에서 masc를 켠 것이다. 새 터미널에서 `masc restart`를 실행한다. `has the dashboard's host name`이면 편집기 주소가 대시보드와 호스트 이름이 같은 것이다. 4단계처럼 `localhost`와 `127.0.0.1`로 나눈다 |
+| 단추가 흐리다 | 마우스를 올리면 빠졌거나 틀린 설정의 이름이 나온다. `dashboard.office_editor_secret_file`로 시작하면 비밀값 파일을 읽지 못한 것이고, 뒤에 이유가 붙는다. `may be read by other users`면 파일을 `chmod 600`으로 본인만 읽게 한다. `its folder`가 나오면 파일이 든 폴더도 본인 것이고 다른 사용자가 쓸 수 없어야 한다(`chmod go-w`). `has the dashboard's host name`이면 편집기 주소가 대시보드와 호스트 이름이 같은 것이다. 3단계처럼 `localhost`와 `127.0.0.1`로 나눈다 |
 | 「편집기가 응답하지 않습니다」 | 편집기가 켜져 있는지 본다. 방금 켰으면 `healthcheck`가 `true`가 될 때까지 기다린다 |
 | 「새로 고친 뒤 다시 열어 주세요」 | 대시보드를 연 뒤에 편집기 주소가 바뀌었다. 새로 고친다 |
 | 「무엇이 달라지는지 확인하지 못했습니다」 | 아래에 이유가 나온다. 변환 이미지가 없으면 `masc document-renderer-setup`을 실행한다 |
@@ -113,6 +107,5 @@ masc를 8935가 아닌 포트로 켰다면 `assets/excel-editor/gate.conf`의 `h
 
 끌 때는 `docker rm --force --volumes masc-excel-gate masc-excel-editor`와 `docker network rm masc-excel-inside`를 실행하고 다음을 지운다.
 
-- `<작업 폴더>/.masc/config/runtime.toml`의 `office_editor_url`과 `office_editor_masc_url` 두 줄
-- 셸 설정 파일에 넣은 `export MASC_OFFICE_EDITOR_SECRET=…` 줄. 이 줄을 남기고 비밀값 파일만 지우면 터미널을 열 때마다 오류가 난다
+- `<작업 폴더>/.masc/config/runtime.toml`의 `office_editor_url`, `office_editor_masc_url`, `office_editor_secret_file` 세 줄
 - `~/.masc-office-editor-secret`

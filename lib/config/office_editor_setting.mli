@@ -15,8 +15,9 @@ val description : address -> string
 val address : address -> (Public_base_url.t option, string) result
 (** [None] when unset. [Error] names the key and what it needs. *)
 
-val secret_name : string
-(** The environment variable of the shared secret, [JWT_SECRET] on the
-    editor's side. *)
+val secret_file_toml_key : string
+val secret_file_store_name : string
 
-val secret : unit -> string option
+val secret_file : unit -> string option
+(** The path of the file that holds the shared secret, [JWT_SECRET] on the
+    editor's side. *)

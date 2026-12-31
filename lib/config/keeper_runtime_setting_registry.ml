@@ -2396,14 +2396,15 @@ let all =
   ; office_editor_address_setting Office_editor_setting.Editor
   ; office_editor_address_setting Office_editor_setting.Masc_for_the_editor
   ; setting
-      ~effective:Credential_presence
-      ~env_name:Office_editor_setting.secret_name
-      ~exposure:Env_only
+      ~effective:(Reader (fun () -> display_string_option (Office_editor_setting.secret_file ())))
+      ~env_name:Office_editor_setting.secret_file_store_name
+      ~exposure:(Toml_only Office_editor_setting.secret_file_toml_key)
       ~value_kind:String
       ~default:Setting_display.Unset
+      ~applies:On_save
       ~consumers:[ "Server_routes_http_routes_office_editor" ]
       ~category:Dashboard
-      "Secret shared with the ONLYOFFICE Docs server, which calls it JWT_SECRET (at least 32 bytes)"
+      "File holding the secret shared with the ONLYOFFICE Docs server, which calls it JWT_SECRET (at least 32 bytes)"
   ; shipped_file_setting
       ~range:(float_range ~min:60.0 ~max:(7.0 *. Masc_time_constants.day) ())
       ~effective:

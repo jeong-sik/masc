@@ -160,7 +160,6 @@ let read_refs_at_start ~base_path ~on_read =
        let readable = List.filter (fun (record, _) -> file_absent ~base_path record) refs in
        Keeper_secret_ref.read_scopes
          ~base_path
-         ~secrets_dir:(Filename.concat (masc_dir ~base_path) Keeper_secret_projection.secrets_dirname)
          ~on_read
          [ place ~base_path, List.map (fun (record, reference) -> record_name record, reference) readable ])
     (load_refs ~base_path)

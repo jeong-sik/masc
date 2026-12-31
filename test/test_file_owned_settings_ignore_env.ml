@@ -235,6 +235,7 @@ let file_owned_keys =
   ; "dashboard.activity_summary_rows"
   ; "dashboard.office_editor_url"
   ; "dashboard.office_editor_masc_url"
+  ; "dashboard.office_editor_secret_file"
   ; "dashboard.agent_stuck_threshold_sec"
   ]
 ;;

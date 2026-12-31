@@ -375,10 +375,10 @@ describe('<ExcelEditButton>', () => {
   })
 
   it('cannot be pressed while a setting is wrong, and says which', async () => {
-    mount({ state: 'misconfigured', detail: 'MASC_OFFICE_EDITOR_SECRET is not set' })
+    mount({ state: 'misconfigured', detail: 'dashboard.office_editor_secret_file is not set in runtime.toml' })
     const button = await screen.findByTestId<HTMLButtonElement>('dpv-edit-excel-btn')
     expect(button.disabled).toBe(true)
-    expect(button.title).toContain('MASC_OFFICE_EDITOR_SECRET')
+    expect(button.title).toContain('dashboard.office_editor_secret_file')
   })
 
   it('asks again when masc did not answer, and shows no button until it does', async () => {

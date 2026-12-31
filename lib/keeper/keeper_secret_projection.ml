@@ -1222,5 +1222,5 @@ let read_refs_at_start ~base_path ~on_read =
            | Error reason -> Either.Right { scope_root = root; reason })
         roots
     in
-    Keeper_secret_ref.read_scopes ~base_path ~secrets_dir:dir ~on_read scopes, errors
+    Keeper_secret_ref.read_scopes ~base_path ~on_read scopes, errors
 ;;

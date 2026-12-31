@@ -66,8 +66,9 @@ install_server_and_dashboard "$2" "$3" "$4" workspace
   const installed = join(prefix, 'masc')
   const env = {
     PATH: process.env.PATH, HOME: home, LANG: 'C.UTF-8', MASC_OTEL_ENABLED: '0',
-    MASC_OFFICE_EDITOR_SECRET: secret,
   }
+  const secretFile = join(home, 'office-editor-secret')
+  await writeFile(secretFile, secret, { mode: 0o600 })
   execFileSync(installed, ['init', '--config-only', '--base-path', workspace], { env, stdio: 'inherit' })
   const config = join(workspace, '.masc/config')
   await writeFile(join(config, 'runtime.toml'), `${await readFile(`${root}test/fixtures/item-http/runtime.toml`, 'utf8')}
@@ -79,6 +80,7 @@ enabled = false
 [dashboard]
 office_editor_url = "${editor.where}"
 office_editor_masc_url = "http://masc.internal:${carried}"
+office_editor_secret_file = "${secretFile}"
 `)
   // It compares the workbook with the one the editor saves before anyone types.
   execFileSync(installed, ['document-renderer-setup'], { env, stdio: 'inherit' })

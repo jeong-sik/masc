@@ -31,5 +31,6 @@ let address which =
      | Error detail -> Error (Printf.sprintf "%s in runtime.toml: %s" (toml_key which) detail))
 ;;
 
-let secret_name = "MASC_OFFICE_EDITOR_SECRET"
-let secret () = present secret_name
+let secret_file_toml_key = "dashboard.office_editor_secret_file"
+let secret_file_store_name = "MASC_DASHBOARD_OFFICE_EDITOR_SECRET_FILE"
+let secret_file () = present secret_file_store_name

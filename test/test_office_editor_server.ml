@@ -19,38 +19,144 @@ let described = function
   | Routes.Misconfigured detail -> "misconfigured: " ^ detail
 ;;
 
-(* The secret is an environment variable, the addresses are of runtime.toml. *)
-let connection_with ?secret addresses =
-  Masc_test_deps.with_process_env Setting.secret_name secret (fun () ->
-    Masc_test_deps.with_file_owned_values
-      (List.map (fun (which, text) -> Setting.store_name which, text) addresses)
-      (fun () -> described (Routes.connection ())))
+let with_base f =
+  let base = Filename.temp_dir "office-edits-" "" |> Unix.realpath in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () -> f base)
+;;
+
+let key = String.make 32 's'
+
+let secret_file_in ?(perm = 0o600) folder text =
+  let path = Filename.concat folder "office-editor-secret" in
+  Out_channel.with_open_bin path (fun out -> Out_channel.output_string out text);
+  Unix.chmod path perm;
+  path
+;;
+
+let connection_with ~base_path ?secret_file addresses =
+  let path =
+    Option.map (fun path -> Setting.secret_file_store_name, path) secret_file
+    |> Option.to_list
+  in
+  Masc_test_deps.with_file_owned_values
+    (path @ List.map (fun (which, text) -> Setting.store_name which, text) addresses)
+    (fun () -> Routes.connection ~base_path)
+;;
+
+let editor_address = Setting.Editor, "http://office.localhost:8080"
+let masc_address = Setting.Masc_for_the_editor, "http://host.docker.internal:8935/"
+
+let what_is_wrong name = function
+  | Routes.Misconfigured detail -> detail
+  | (Routes.Not_set_up | Routes.Connected _) as other -> Alcotest.fail (name ^ ": " ^ described other)
+;;
+
+(* What is wrong starts with the key to put right. *)
+let blames name toml_key connection =
+  let detail = what_is_wrong name connection in
+  Alcotest.(check string) name toml_key (List.hd (String.split_on_char ' ' detail))
 ;;
 
 let an_editor_needs_both_addresses_and_a_secret () =
-  let same = Alcotest.(check string) in
-  let secret = String.make 32 's' in
-  let editor = Setting.Editor, "http://office.localhost:8080" in
-  let masc = Setting.Masc_for_the_editor, "http://host.docker.internal:8935/" in
-  same "nothing set" "not set up" (connection_with []);
-  same "no editor" "not set up" (connection_with ~secret [ masc ]);
-  same
-    "all three"
-    "http://office.localhost:8080 calls http://host.docker.internal:8935"
-    (connection_with ~secret [ editor; masc ]);
-  let misconfigured name addresses secret =
-    Alcotest.(check bool)
-      name
-      true
-      (String.starts_with ~prefix:"misconfigured: " (connection_with ?secret addresses))
-  in
-  misconfigured "no address of masc" [ editor ] (Some secret);
-  misconfigured "no secret" [ editor; masc ] None;
-  misconfigured "a short secret" [ editor; masc ] (Some "short");
-  misconfigured
-    "an address with a path"
-    [ Setting.Editor, "http://office.localhost:8080/web-apps"; masc ]
-    (Some secret)
+  with_base (fun base_path ->
+    let secret_file = secret_file_in base_path key in
+    let same name expected connection =
+      Alcotest.(check string) name expected (described connection)
+    in
+    same "nothing set" "not set up" (connection_with ~base_path []);
+    same "no editor" "not set up" (connection_with ~base_path ~secret_file [ masc_address ]);
+    same
+      "all three"
+      "http://office.localhost:8080 calls http://host.docker.internal:8935"
+      (connection_with ~base_path ~secret_file [ editor_address; masc_address ]);
+    blames
+      "no address of masc"
+      (Setting.toml_key Setting.Masc_for_the_editor)
+      (connection_with ~base_path ~secret_file [ editor_address ]);
+    blames
+      "no secret"
+      Setting.secret_file_toml_key
+      (connection_with ~base_path [ editor_address; masc_address ]);
+    blames
+      "an address with a path"
+      (Setting.toml_key Setting.Editor)
+      (connection_with
+         ~base_path
+         ~secret_file
+         [ Setting.Editor, "http://office.localhost:8080/web-apps"; masc_address ]))
+;;
+
+(* masc reads the file at each request: what is put right there needs no restart. *)
+let the_secret_is_a_file_only_its_owner_reads () =
+  with_base (fun base_path ->
+    let connection secret_file =
+      connection_with ~base_path ~secret_file [ editor_address; masc_address ]
+    in
+    let refused name secret_file =
+      let connection = connection secret_file in
+      blames name Setting.secret_file_toml_key connection;
+      Alcotest.(check bool)
+        (name ^ ": members do not read where it is")
+        false
+        (Astring.String.is_infix ~affix:base_path (what_is_wrong name connection))
+    in
+    refused "no such file" (Filename.concat base_path "office-editor-secret");
+    refused "a short secret" (secret_file_in base_path "short");
+    refused "an empty file" (secret_file_in base_path "\n");
+    refused "a file others read" (secret_file_in ~perm:0o644 base_path key);
+    refused "a path from the working directory" "office-editor-secret";
+    let folder name perm =
+      let path = Filename.concat base_path name in
+      Unix.mkdir path 0o700;
+      Unix.chmod path perm;
+      path
+    in
+    refused "a file in a folder others write" (secret_file_in (folder "shared" 0o770) key);
+    let link = Filename.concat base_path "link" in
+    Unix.symlink (secret_file_in (folder "own" 0o700) key) link;
+    refused "a symbolic link" link;
+    let projected =
+      Filename.concat (Common.masc_dir_from_base_path ~base_path) Common.secrets_dirname
+    in
+    Fs_compat.mkdir_p projected;
+    refused "a file Docker Keepers get" (secret_file_in projected key);
+    match connection (secret_file_in base_path (key ^ "\n")) with
+    | (Routes.Not_set_up | Routes.Misconfigured _) as other -> Alcotest.fail (described other)
+    | Routes.Connected { secret; _ } ->
+      let expected = Option.get (Office_editor.Secret.of_string key) in
+      Alcotest.(check string)
+        "the line break at its end is not part of the secret"
+        (Office_editor.ticket ~secret:expected edit)
+        (Office_editor.ticket ~secret edit))
+;;
+
+(* The server starts without an editor, and the three keys are saved after. *)
+let a_save_sets_the_editor_up_without_a_restart () =
+  with_base (fun base_path ->
+    let toml = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
+    Fs_compat.mkdir_p (Filename.dirname toml);
+    let write text = Out_channel.with_open_bin toml (fun out -> output_string out text) in
+    let loaded = function
+      | Ok _ -> ()
+      | Error failure -> Alcotest.fail (Keeper_runtime_config.load_failure_to_string failure)
+    in
+    let says name expected =
+      Alcotest.(check string) name expected (described (Routes.connection ~base_path))
+    in
+    Masc_test_deps.with_file_owned_values [] (fun () ->
+      write "";
+      loaded (Keeper_runtime_config.load_and_apply ~base_path);
+      says "at the start" "not set up";
+      let row (key, value) = Printf.sprintf "%s = \"%s\"\n" key value in
+      let dashboard_key toml_key = List.nth (String.split_on_char '.' toml_key) 1 in
+      let address (which, text) = row (dashboard_key (Setting.toml_key which), text) in
+      write
+        ("[dashboard]\n"
+         ^ address editor_address
+         ^ address masc_address
+         ^ row (dashboard_key Setting.secret_file_toml_key, secret_file_in base_path key));
+      loaded (Keeper_runtime_config.apply_saved ~base_path);
+      says "after the save" "http://office.localhost:8080 calls http://host.docker.internal:8935"))
 ;;
 
 let the_editors_host_reaches_two_addresses () =
@@ -85,11 +191,6 @@ let the_editors_host_reaches_two_addresses () =
     ; `GET, trial ^ ".xlsx.xlsx"
     ; `GET, Office_editor.Trial.prefix ^ ".xlsx"
     ]
-;;
-
-let with_base f =
-  let base = Filename.temp_dir "office-edits-" "" |> Unix.realpath in
-  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () -> f base)
 ;;
 
 let ok = function
@@ -280,7 +381,6 @@ let dispatch table ~meth ~target ~authorization =
   | _ -> Alcotest.fail "masc wrote no answer"
 ;;
 
-let key = String.make 32 's'
 
 (* The way the editor's server signs, without the module under test. *)
 let signed payload =
@@ -307,29 +407,29 @@ let with_edit_at ?clock env respond use =
         Fs_compat.clear_fs ())
       (fun () ->
          with_editor ?clock env respond (fun editor ->
-           Masc_test_deps.with_process_env Setting.secret_name (Some key) (fun () ->
-             Masc_test_deps.with_file_owned_values
-               [ Setting.store_name Setting.Editor, editor
-               ; Setting.store_name Setting.Masc_for_the_editor, masc
-               ]
-               (fun () ->
-                  let store = Attachment_store.create ~base_path in
-                  match
-                    Attachment_store.put
-                      ~filename:edit.title
-                      ~origin:Attachment_store.User_upload
-                      ~created_by:"Member"
-                      ~retention:Attachment_store.Durable
-                      store
-                      ~bytes:original
-                  with
-                  | Error error -> Alcotest.fail (Attachment_store.put_error_to_string error)
-                  | Ok (meta : Attachment_store.meta) ->
-                    let edit = { edit with document = meta.sha256 } in
-                    let secret = Option.get (Office_editor.Secret.of_string key) in
-                    let ticket = Office_editor.ticket ~secret edit in
-                    let table = Server_account_table.make ~seen:ignore Routes.add_routes in
-                    use ~base_path ~store ~edit ~ticket ~table)))))
+           Masc_test_deps.with_file_owned_values
+             [ Setting.store_name Setting.Editor, editor
+             ; Setting.store_name Setting.Masc_for_the_editor, masc
+             ; Setting.secret_file_store_name, secret_file_in base_path key
+             ]
+             (fun () ->
+                let store = Attachment_store.create ~base_path in
+                match
+                  Attachment_store.put
+                    ~filename:edit.title
+                    ~origin:Attachment_store.User_upload
+                    ~created_by:"Member"
+                    ~retention:Attachment_store.Durable
+                    store
+                    ~bytes:original
+                with
+                | Error error -> Alcotest.fail (Attachment_store.put_error_to_string error)
+                | Ok (meta : Attachment_store.meta) ->
+                  let edit = { edit with document = meta.sha256 } in
+                  let secret = Option.get (Office_editor.Secret.of_string key) in
+                  let ticket = Office_editor.ticket ~secret edit in
+                  let table = Server_account_table.make ~seen:ignore Routes.add_routes in
+                  use ~base_path ~store ~edit ~ticket ~table))))
 ;;
 
 (* The editor answers with [answer] when masc comes for the saved file. *)
@@ -549,7 +649,7 @@ let ordered body =
 let path address = Uri.path (Uri.of_string address)
 
 let tried given ~base_path ~(edit : Office_editor.edit) =
-  match Routes.connection () with
+  match Routes.connection ~base_path with
   | Routes.Connected { editor; masc; secret } ->
     Client.losses
       ~runner:(comparing given)
@@ -647,6 +747,12 @@ let () =
         , [ case
               "an editor needs both addresses and a secret"
               an_editor_needs_both_addresses_and_a_secret
+          ; case
+              "the secret is a file only its owner reads"
+              the_secret_is_a_file_only_its_owner_reads
+          ; case
+              "a save sets the editor up without a restart"
+              a_save_sets_the_editor_up_without_a_restart
           ] )
       ; ( "ingress"
         , [ case "the editor's host reaches two addresses" the_editors_host_reaches_two_addresses ]

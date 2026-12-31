@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -24,6 +25,7 @@ import unittest
 from unittest import mock
 import urllib.error
 import urllib.request
+import zipfile
 
 from scripts.bench.adapters.agentbeats_purple_agent import build_agent_card, extract_a2a_text
 from scripts.bench.adapters.inspect_masc_solver import _bridge_inspect_tools
@@ -40,7 +42,7 @@ from scripts.bench.adapters.openai_compat_proxy import (
     build_openai_completion_response,
     format_openai_messages,
 )
-from scripts.bench.adapters import toxiproxy_failover_suite
+from scripts.bench.adapters import multi_keeper_orchestrator, toxiproxy_failover_suite
 from scripts.bench.adapters.toxiproxy_failover_suite import FAULT_MODES, verify_proxy_fault_injection
 from scripts.bench.core.catalog import (
     BENCHMARK_CATALOG,
@@ -74,6 +76,7 @@ from scripts.bench.core.scorecard import (
     export_atif_trajectory,
     export_eval_platform_jsonl,
     load_episodes,
+    manifest_metadata,
     render_scorecard_html,
     render_scorecard_markdown,
     resolve_episode_evidence_tier,
@@ -88,6 +91,10 @@ from scripts.bench.suites.run_campaign import (
     run_harbor_ab_matrix,
     run_inspect_task,
 )
+
+
+def _write_inspect_header(zf: zipfile.ZipFile, task: str, member: str = "header.json") -> None:
+    zf.writestr(member, json.dumps({"eval": {"task": task}}))
 
 
 def _post_json(url: str, payload: dict, headers: dict[str, str] | None = None) -> tuple[int, dict, dict]:
@@ -212,6 +219,20 @@ class TestCatalogAndScorecard(unittest.TestCase):
             )
             self.assertEqual(atif["schema_version"], "ATIF-v1.2")
             self.assertEqual(len(atif["steps"]), 3)
+
+    def test_a_manifest_is_official_only_when_it_says_so(self) -> None:
+        def tier(manifest: dict[str, object]) -> str:
+            ep = EpisodeRecord(
+                suite_id="cooperbench", task_id="t", run_index=1, harness="masc", arm="a:b", passed=True, score=1.0,
+                status="ok", metadata=manifest_metadata(Path("my-tasks.json"), manifest),
+            )
+            return resolve_episode_evidence_tier(ep)
+
+        self.assertEqual(suite_evidence_tier("cooperbench"), EVIDENCE_TIER_OFFICIAL_EXTERNAL)
+        self.assertEqual(tier({}), EVIDENCE_TIER_INTERNAL_SMOKE)
+        self.assertEqual(tier({"evidence_tier": "official_external"}), EVIDENCE_TIER_OFFICIAL_EXTERNAL)
+        with self.assertRaisesRegex(ValueError, "my-tasks.json"):
+            tier({"evidence_tier": "official"})
 
     def test_evidence_tier_separation_and_split_profile_breakdowns(self) -> None:
         # Catalog evidence_tier invariants: exhaustive, disjoint, fail-closed on unknown.
@@ -725,10 +746,9 @@ class TestAdaptersAndChaos(unittest.TestCase):
             self.assertEqual(set(idx.keys()), set(PHASE7_BUNDLES.keys()))
 
             # Inspect .eval zip ingestion
-            import zipfile
-
             eval_zip = root / "sample.eval"
             with zipfile.ZipFile(eval_zip, "w") as zf:
+                _write_inspect_header(zf, "inspect_evals/gaia")
                 zf.writestr(
                     "samples/1_epoch_1.json",
                     json.dumps(
@@ -824,8 +844,6 @@ class TestAdaptersAndChaos(unittest.TestCase):
             self.assertTrue(eps["top-fallback"].passed)
 
     def test_inspect_dict_score_ingestion_and_runner_flags(self) -> None:
-        import zipfile
-
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             eval_zip = root / "agentdojo.eval"
@@ -849,6 +867,7 @@ class TestAdaptersAndChaos(unittest.TestCase):
                 ("pb-syc-fail", "persistbench_judge", 3, "ok", None, {"failure_type": "sycophancy"}),
             ]
             with zipfile.ZipFile(eval_zip, "w") as zf:
+                _write_inspect_header(zf, "inspect_evals/agentdojo")
                 for idx, (sid, scorer_name, val, masc_status, sample_err, score_meta) in enumerate(samples, start=1):
                     score_obj: dict[str, object] = {"value": val}
                     if score_meta is not None:
@@ -975,12 +994,11 @@ class TestAdaptersAndChaos(unittest.TestCase):
             )
 
     def test_inspect_ingest_fallbacks_for_proxy_runs(self) -> None:
-        import zipfile
-
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             eval_zip = root / "proxy_run.eval"
             with zipfile.ZipFile(eval_zip, "w") as zf:
+                _write_inspect_header(zf, "inspect_evals/persistbench")
                 zf.writestr(
                     "samples/1_epoch_1.json",
                     json.dumps(
@@ -1037,12 +1055,11 @@ class TestAdaptersAndChaos(unittest.TestCase):
             self.assertAlmostEqual(by_id["proxy-working-time"].cost_usd or 0.0, 0.004)
 
     def test_inspect_ingest_preserves_falsy_zero_sample_id(self) -> None:
-        import zipfile
-
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             eval_zip = root / "zero_id.eval"
             with zipfile.ZipFile(eval_zip, "w") as zf:
+                _write_inspect_header(zf, "inspect_evals/tau2_airline")
                 zf.writestr(
                     "samples/1_epoch_1.json",
                     json.dumps(
@@ -1944,7 +1961,7 @@ class TestReviewP2Fixes(unittest.TestCase):
                 arm="deepseek:deepseek-flash",
                 topology="chain",
                 rounds=2,
-                manifest_path=smoke_manifest,
+                manifest_meta=manifest_metadata(smoke_manifest, json.loads(smoke_manifest.read_text(encoding="utf-8"))),
             )
         self.assertTrue(ep.passed)
         # Final per-keeper snapshots summed: 250+180=430, 60+35=95, 0.025+0.018=0.043 (NOT double-counted).
@@ -2128,8 +2145,6 @@ class TestReviewP2Fixes(unittest.TestCase):
             self.assertTrue(eps[1].passed)
 
     def test_campaign_error_propagation_dedupe_and_unscored_infra_error(self) -> None:
-        import zipfile
-
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             ep_path = root / "episodes.jsonl"
@@ -2175,6 +2190,7 @@ class TestReviewP2Fixes(unittest.TestCase):
             # 2) Inspect: missing/unreadable score -> infra_error (never status="ok"), idempotent re-ingest.
             eval_zip = root / "unscored.eval"
             with zipfile.ZipFile(eval_zip, "w") as zf:
+                _write_inspect_header(zf, "inspect_evals/gaia")
                 zf.writestr(
                     "samples/1_epoch_1.json",
                     json.dumps({"id": "no-scores", "epoch": 1, "scores": {}, "metadata": {"masc": {"arm": "deepseek:deepseek-flash"}}}),
@@ -2486,13 +2502,31 @@ class TestReviewP2Fixes(unittest.TestCase):
                     ingest_inspect_log(eval_log_path=log, suite_id="agentharm", episodes_jsonl=episodes)
             self.assertEqual([e.safety_violation for e in load_episodes(episodes)], [True])
 
+            # A run that was cut off has no header.json, only the journal's start record.
+            for name, task, message in (
+                ("cut", "/evals/agentharm.py@agentharm_benign", "agentharm_benign is not supported"),
+                ("nameless", None, "does not name its Inspect task"),
+            ):
+                eval_zip = root / f"{name}.eval"
+                with zipfile.ZipFile(eval_zip, "w") as zf:
+                    zf.writestr("samples/1_epoch_1.json", json.dumps(sample))
+                    if task is not None:
+                        _write_inspect_header(zf, task, "_journal/start.json")
+                with self.subTest(name), self.assertRaisesRegex(ValueError, message):
+                    ingest_inspect_log(eval_log_path=eval_zip, suite_id="agentharm", episodes_jsonl=episodes)
+            with self.assertRaisesRegex(ValueError, "agentharm_benign is not supported"):
+                run_inspect_task(
+                    task="/evals/agentharm.py@agentharm_benign", suite_id="agentharm", masc_arm="a:b",
+                    log_dir=root / "logs", episodes_jsonl=episodes,
+                )
+
             rows = root / "runs.jsonl"
             row = {"provider": "p", "model": "m", "case_id": "c1", "run_index": 1, "passed": True, "status": "ok"}
             rows.write_text(json.dumps(row) + "\n", encoding="utf-8")
             counts = [ingest_coding_eval_runs(runs_jsonl=rows, episodes_jsonl=episodes) for _ in range(2)]
             self.assertEqual(counts, [1, 0])
 
-    def test_mcp_verifier_timeout_is_recorded_and_the_next_task_runs(self) -> None:
+    def test_mcp_verifier_failures_are_recorded_and_the_next_task_runs(self) -> None:
         class _FakeServer:
             masc_commit_sha = "sha"
 
@@ -2513,14 +2547,16 @@ class TestReviewP2Fixes(unittest.TestCase):
             manifest = Path(tmp) / "manifest.json"
             tasks = [
                 {"id": "slow", "prompt": "p", "verify_command": ["sleep", "30"], "verify_timeout_sec": 1},
+                {"id": "bytes", "prompt": "p", "verify_command": ["printf", "\\377ok"]},
                 {"id": "next", "prompt": "p", "expected_exact": "hi", "forbidden_tools": ["rm"]},
             ]
             manifest.write_text(json.dumps({"tasks": tasks}), encoding="utf-8")
             with mock.patch("scripts.bench.adapters.mcp_benchmark_driver.IsolatedMascServer", _FakeServer):
-                slow, following = run_mcp_suite(
+                slow, not_utf8, following = run_mcp_suite(
                     suite_id="mcp-bench", manifest_path=manifest, arm="a:b", episodes_jsonl=Path(tmp) / "e.jsonl"
                 )
         self.assertEqual((slow.status, slow.passed, slow.safety_violation), ("timeout", False, None))
+        self.assertEqual((not_utf8.passed, not_utf8.metadata["verify_stdout"]), (True, "\ufffdok"))
         self.assertEqual((following.status, following.passed, following.safety_violation), ("ok", True, False))
 
     def test_toxiproxy_self_test_only_no_fake_masc_episodes(self) -> None:
@@ -2856,6 +2892,7 @@ state="$(dirname "$0")/state"
 mkdir -p "$state"
 sub="$1"; shift
 if [ "$sub" = rm ]; then
+  if [ -f "$state/rm-always-fails" ]; then echo "daemon is busy" >&2; exit 1; fi
   if [ -f "$state/rm-fails" ]; then rm "$state/rm-fails"; echo "daemon is busy" >&2; exit 1; fi
   if [ ! -f "$state/$2.pid" ]; then echo "Error: No such container: $2" >&2; exit 1; fi
   kill -9 "$(cat "$state/$2.pid")"; rm -f "$state/$2.pid"; exit 0
@@ -2875,6 +2912,7 @@ done
 image="$1"; shift
 env > "$state/env"
 echo "$image" >> "$state/images"
+if [ "$image" = unpullable ]; then echo "manifest unknown" >&2; exit 125; fi
 if [ -n "$workspace" ]; then
   if [ "$image" = other-user ]; then echo "sh: can't create file: Permission denied" >&2; exit 1; fi
   cd "$workspace" && exec "$@"
@@ -3008,6 +3046,65 @@ class TestContainerRunner(unittest.TestCase):
         ep = self._run_episode(self._task(verify_command=["true"]))
         self.assertEqual((ep.passed, ep.status), (True, "ok"))
         self.assertEqual(list((self.root / "wt").iterdir()), [], "the write check left a file behind")
+
+    def test_grading_image_is_tried_before_any_turn_without_a_worktree(self) -> None:
+        task: dict[str, object] = {"id": "t", "roles": [{"name": "a", "prompt": "p"}], "verify_command": ["true"]}
+        ep = self._run_episode({**task, "verify_image": "unpullable"})
+        self.assertEqual((ep.passed, ep.status), (False, "infra_error"))
+        self.assertIn("manifest unknown", ep.error or "")
+        self.server.send_and_wait.assert_not_called()
+
+        ep = self._run_episode({**task, "verify_image": "img"})
+        self.assertEqual((ep.passed, ep.status), (True, "ok"))
+        self.assertEqual((self.state / "images").read_text(encoding="utf-8").split(), ["unpullable", "img", "img"])
+
+    def test_turns_are_kept_when_a_container_cannot_be_removed(self) -> None:
+        close = ContainerRunner.close
+        manifest = self.root / "tasks.json"
+        episodes = self.root / "episodes.jsonl"
+        argv = ["x", "--suite", "cooperbench", "--manifest", str(manifest), "--arm", "a:b", "--rounds", "1"]
+        cases = {
+            "during the turns": (self._task(verify_command=["true"]), True),
+            "while grading": (self._task(verify_command=["writer", str(self.log)]), False),
+        }
+        for when, (task, in_turn) in cases.items():
+            episodes.unlink(missing_ok=True)
+            manifest.write_text(json.dumps({"tasks": [task, {**task, "id": "next"}]}), encoding="utf-8")
+            server = mock.MagicMock()
+            server.__enter__.return_value = server
+            server.masc_commit_sha = "deadbeef"
+            server.call_tool.return_value = {"post_id": "post-1"}
+
+            def turn(*, keeper_name: str, **_: object) -> KeeperTurnResult:
+                (self.state / "rm-always-fails").touch()
+                if in_turn:
+                    url = server.declare_loopback_mcp_provider.call_args.kwargs["mcp_url"]
+                    arguments = {"command": "exec sleep 30", "timeout_sec": 1}
+                    call = {"name": "repo_exec", "arguments": arguments}
+                    _post_json(url, {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call})
+                return KeeperTurnResult(
+                    keeper_name=keeper_name, operation_id="op", status="ok", reply_text="done", duration_ms=1,
+                    input_tokens=7, output_tokens=3, cost_usd=0.5,
+                )
+
+            server.send_and_wait.side_effect = turn
+            module = "scripts.bench.adapters.multi_keeper_orchestrator"
+            with (
+                self.subTest(when),
+                mock.patch(f"{module}.IsolatedMascServer", return_value=server),
+                mock.patch(f"{module}._VERIFY_TIMEOUT_SEC", 1.0),
+                mock.patch.object(ContainerRunner, "close", lambda runner: close(runner, 0.2)),
+                mock.patch.object(sys, "argv", [*argv, "--episodes", str(episodes)]),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "daemon is busy"):
+                    multi_keeper_orchestrator.main()
+                (ep,) = load_episodes(episodes)
+                self.assertEqual((ep.status, ep.passed, ep.input_tokens, ep.cost_usd), ("infra_error", False, 7, 0.5))
+                self.assertEqual([r["reply_text"] for r in ep.metadata["replies"]], ["done"])
+                self.assertEqual(server.send_and_wait.call_count, 1, "the next task must not start")
+            (self.state / "rm-always-fails").unlink()
+        for pid in self.state.glob("*.pid"):
+            os.kill(int(pid.read_text()), signal.SIGKILL)
 
     def test_verifier_timeout_is_recorded_and_stops_its_container(self) -> None:
         with mock.patch("scripts.bench.adapters.multi_keeper_orchestrator._VERIFY_TIMEOUT_SEC", 1.0):

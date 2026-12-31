@@ -231,6 +231,70 @@ let fill_to_cap ~principal:auth session_id =
 let evict_at_cap ~principal:auth session_id =
   ignore (register_exn ~principal:auth (newcomer session_id) ~last_event_id:0)
 
+(* One agent connects past the cap over and over. The stream another agent
+   opened first is the oldest of all, and it stays. *)
+let test_cap_spares_another_agent () =
+  with_test_workspace (fun ~workspace:_ ~principal:busy ->
+    ignore (Sse.close_all_clients () : int);
+    let quiet = Masc_test_deps.gate_principal "sse-quiet-agent" in
+    let late = Masc_test_deps.gate_principal "sse-late-agent" in
+    let name index = "cap-busy-" ^ string_of_int index in
+    let past = 3 in
+    let sessions =
+      "cap-quiet" :: "cap-late" :: List.init (Sse.max_clients + past) name
+    in
+    Fun.protect ~finally:(fun () -> List.iter Sse.unregister sessions) (fun () ->
+      ignore (register_exn ~principal:quiet "cap-quiet" ~last_event_id:0);
+      Unix.sleepf 0.01;
+      ignore (register_exn ~principal:busy (name 0) ~last_event_id:0);
+      Unix.sleepf 0.01;
+      for index = 1 to Sse.max_clients - 2 do
+        ignore (register_exn ~principal:busy (name index) ~last_event_id:0)
+      done;
+      check int "the registry is full" Sse.max_clients (Sse.client_count ());
+      for index = Sse.max_clients - 1 to Sse.max_clients - 2 + past do
+        ignore (register_exn ~principal:busy (name index) ~last_event_id:0)
+      done;
+      check bool "the other agent keeps its stream" true (Sse.exists "cap-quiet");
+      check bool "the busy agent gave up its oldest" false (Sse.exists (name 0));
+      check int "the cap holds" Sse.max_clients (Sse.client_count ());
+      ignore (register_exn ~principal:late "cap-late" ~last_event_id:0);
+      check bool "a third agent gets in" true (Sse.exists "cap-late");
+      check bool "and not in place of the one with one stream" true
+        (Sse.exists "cap-quiet");
+      check int "the cap still holds" Sse.max_clients (Sse.client_count ())))
+
+(* Each connection without an MCP session gets an id of its own, so the limit
+   counts them by the agent that opens them. *)
+let test_observers_without_a_session_are_limited () =
+  with_test_workspace (fun ~workspace:_ ~principal:busy ->
+    let quiet = Masc_test_deps.gate_principal "sse-quiet-agent" in
+    let connect ~principal session_id =
+      Sse.register_standalone_observer_with_client ~principal ~may_read:(fun _ -> true)
+        ~admit:Conn.check_standalone_observer_connect_guard ~on_disconnect:ignore session_id
+        ~last_event_id:0
+    in
+    let limit = Conn.sse_connect_max_in_window () in
+    let name index = "observer-" ^ string_of_int index in
+    Fun.protect
+      ~finally:(fun () ->
+        List.iter Sse.unregister ("observer-quiet" :: List.init (limit + 1) name))
+      (fun () ->
+        check bool "a limit is set" true (limit > 0);
+        for index = 0 to limit - 1 do
+          check bool (name index) true (Result.is_ok (connect ~principal:busy (name index)))
+        done;
+        (match connect ~principal:busy (name limit) with
+         | Error (Sse.Admission_refused (Sse_reject_reason.Window_limit, wait_s)) ->
+           check bool "it says how long to wait" true (wait_s > 0.0)
+         | Error (Sse.Admission_refused (reason, (_ : float))) ->
+           fail (Sse_reject_reason.to_label reason)
+         | Error (Sse.Credential_refused error) -> fail (Sse.registration_error_to_string error)
+         | Ok _ -> fail "one more than the limit connected");
+        check bool "it is not registered" false (Sse.exists (name limit));
+        check bool "another agent still connects" true
+          (Result.is_ok (connect ~principal:quiet "observer-quiet"))))
+
 let () =
   run "sse"
     [
@@ -241,6 +305,14 @@ let () =
           (test_successor_survives_removal ~prepare:no_others ~remove:remove_idle);
         test_case "cap eviction keeps a reconnected successor" `Quick
           (test_successor_survives_removal ~prepare:fill_to_cap ~remove:evict_at_cap);
+      ]);
+      ("cap", [
+        test_case "an agent past the cap gives up its own" `Quick
+          test_cap_spares_another_agent;
+      ]);
+      ("limit", [
+        test_case "observers without a session count by agent" `Quick
+          test_observers_without_a_session_are_limited;
       ]);
       ("concurrency", [
         test_case "concurrent register/unregister" `Quick test_concurrent_register_unregister;

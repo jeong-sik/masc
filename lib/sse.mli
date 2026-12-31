@@ -64,7 +64,9 @@ type removal =
           registry does not run this hook. A transport that needs the
           returned previous client's cleanup runs it with [Replaced]. *)
   | Evicted_at_cap
-      (** A new session took the place of the oldest at {!max_clients}. *)
+      (** A new session took its place at {!max_clients}. It was the oldest of
+          the agent that held the most, the new session counted; on a tie, of
+          the agent that connected. *)
   | Idle_expired
       (** {!cleanup_stale} found no delivery or keepalive within its age. *)
 

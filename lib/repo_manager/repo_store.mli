@@ -54,7 +54,8 @@ val validate_local_path : base_path:string -> string -> (unit, string) result
 
 val add : base_path:string -> repository -> (repository, string) result
 (** [add ~base_path repo] adds [repo] to the store. If a repository with the
-    same [id] already exists, returns an error. *)
+    same [id] already exists, returns an error. [default_branch] is read from
+    the folder at [local_path], like the times it is not taken from [repo]. *)
 
 val remove : base_path:string -> repository_id -> (unit, string) result
 (** [remove ~base_path id] removes the repository with the given [id], also
@@ -85,7 +86,8 @@ val update :
   base_path:string -> repository_id -> repository -> (repository, string) result
 (** [update ~base_path id repo] replaces the repository with the given [id]
     with [repo] and forces [repo.id = id]. Preserves the original [created_at]
-    and stamps a fresh [updated_at].
+    and stamps a fresh [updated_at]. [default_branch] stays as it is stored;
+    with another [local_path] it is read from that folder.
     Returns the persisted repository record. *)
 
 val update_if_current :
@@ -96,6 +98,23 @@ val update_if_current :
   (repository option, string) result
 (** Match the existing row under the write lock, preserving its status.
     Absence or a mismatch returns [Ok None] without writing. *)
+
+val record_default_branches :
+  base_path:string -> (repository * Branch.t option) list -> (unit, string) result
+(** Stores what the folder of each repository said of its default branch. A row
+    that is gone, or has another folder by now, is passed over. Nothing is
+    written when every row has it already. *)
+
+val refresh_default_branches : base_path:string -> (unit, string) result
+(** Reads the default branch from the folder of every repository and records
+    it. A folder that is gone, or in which git must not work ({!git_folder}),
+    says none. Where git failed, the reason is logged and the row stays. *)
+
+val default_branch_at : catalog -> string -> Branch.t option
+(** [default_branch_at catalog url] is the default branch of the repository at
+    [url], as the checkouts registered at that address say it. A checkout that
+    says none is passed over. [None] when no checkout says, or two differ.
+    Apply it to [catalog] once for many addresses. *)
 
 val list_branches :
   base_path:string -> repository_id -> (string list, string) result

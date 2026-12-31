@@ -18,7 +18,7 @@ type repository = {
   url : string;
   codebase : string nullable;
   resolved_local_path <json name="resolvedLocalPath"> : string;
-  default_branch <json name="defaultBranch"> : string;
+  default_branch <json name="defaultBranch"> : string nullable;
   status : repository_status;
   error_message <json name="errorMessage"> : string nullable;
   keepers : string list;

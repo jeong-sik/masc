@@ -100,15 +100,21 @@ type fork =
       head : string;
     }
 
-let default_branch_ref = "refs/remotes/origin/HEAD"
+type default_branch =
+  | Recorded
+  | Named of Repo_manager_types.Branch.t
+
+let default_branch_ref = function
+  | Recorded -> "refs/remotes/origin/HEAD"
+  | Named branch -> "refs/remotes/" ^ Repo_git.origin_ref branch
 
 (* [A...B] prints B, A, then each commit they last shared after a [^], and
    exits 0 with none. [--revs-only] prints nothing, and stops, at a revision
    that is not there. [git merge-base] exits 1 or 128 for these, as it does
    where it cannot read the repository. *)
-let fork_args =
-  [ "rev-parse"; "--revs-only"; default_branch_ref ^ "...HEAD"; "--symbolic-full-name"
-  ; default_branch_ref ]
+let fork_args default_branch =
+  let ref_name = default_branch_ref default_branch in
+  [ "rev-parse"; "--revs-only"; ref_name ^ "...HEAD"; "--symbolic-full-name"; ref_name ]
 
 let after ~prefix text =
   if String.starts_with ~prefix text then

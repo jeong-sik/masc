@@ -78,7 +78,7 @@ let sample_repo ~url local_path =
     url = Result.get_ok (Git_url.of_string url);
     local_path;
     aliases = [];
-    default_branch = Branch.main;
+    default_branch = None;
     keepers = [];
     status = Active;
     auto_sync = false;
@@ -86,6 +86,8 @@ let sample_repo ~url local_path =
     created_at = Int64.zero;
     updated_at = Int64.zero;
   }
+
+let main_branch = Result.get_ok (Branch.of_string "main")
 
 let test_clone_ok () =
   with_temp_dir (fun tmp ->
@@ -1150,7 +1152,7 @@ let test_a_read_starts_no_transport_in_an_older_git () =
       Sys.remove
         (List.fold_left Filename.concat repo
            [ ".git"; "objects"; String.sub tip 0 2; String.sub tip 2 (String.length tip - 2) ]);
-      (match Repo_git.ahead_behind ~local_path:repo ~branch:Branch.main () with
+      (match Repo_git.ahead_behind ~local_path:repo ~branch:main_branch () with
        | Error _ -> ()
        | Ok _ -> Alcotest.fail "counted from a commit that is not there");
       (match Repo_git.run_git ~cwd:repo [ "reflog"; "show"; "-1"; "main" ] with
@@ -1204,7 +1206,7 @@ let test_stopped_run_does_not_quote_what_it_printed () =
               (Repo_git.grep_at ~local_path ~pathspec:"" ~pattern:"API_KEY" ~ignore_case:false
                  ~max_matches:10 ()) )
         ; ( "merge"
-          , Repo_git.fast_forward ~repository:(sample_repo ~url:"unused" local_path) )
+          , Repo_git.fast_forward ~local_path ~branch:main_branch )
         ]
       in
       Alcotest.(check (list string)) "no failure quotes standard output" []
@@ -1234,7 +1236,7 @@ let test_refused_output_is_not_quoted () =
   let status_summary local_path = Repo_git.status_summary ~local_path () in
   let status_files local_path = Repo_git.status_files_at ~local_path () in
   let ahead_behind local_path =
-    Repo_git.ahead_behind ~local_path ~branch:Branch.main ()
+    Repo_git.ahead_behind ~local_path ~branch:main_branch ()
   in
   let branch_status output = Result.map ignore (Repo_git.branch_status_of_porcelain_v2_z output) in
   let branches fields =

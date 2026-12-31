@@ -1909,10 +1909,12 @@ let repository root =
   ignore (git dir [ "checkout"; "-q"; "-b"; "side" ]);
   side := commit "changelog.d/1.md" "rewritten on a side branch\n" "rewrite on side";
   ignore (git dir [ "checkout"; "-q"; "main" ]);
+  ignore (git dir [ "update-ref"; "refs/remotes/origin/main"; "HEAD" ]);
+  ignore (git dir [ "symbolic-ref"; "refs/remotes/origin/HEAD"; "refs/remotes/origin/main" ]);
   let repository : Repo_manager_types.repository =
     { id = "masc"; name = "masc"
     ; url = Result.get_ok (Repo_manager_types.Git_url.of_string ("file://" ^ dir))
-    ; local_path = dir; aliases = []; default_branch = Repo_manager_types.Branch.main
+    ; local_path = dir; aliases = []; default_branch = None
     ; keepers = []; status = Repo_manager_types.Active; auto_sync = false
     ; sync_interval = Repo_manager_types.Sync_interval.zero
     ; created_at = 0L; updated_at = 0L } in

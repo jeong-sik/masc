@@ -3,10 +3,10 @@ open Repo_manager_types
 open Result.Syntax
 
 type advance_outcome =
-  | Advanced of { behind : int }
+  | Advanced of { onto : Branch.t; behind : int }
   | Already_current
   | Skipped_dirty of { staged : int; unstaged : int; conflicted : int }
-  | Skipped_not_on_default_branch of { current : string }
+  | Skipped_not_on_default_branch of { default : Branch.t; current : string }
   | Fast_forward_refused of { behind : int; reason : string }
   | Advance_inspect_failed of { reason : string }
 
@@ -30,16 +30,15 @@ let advance_outcome_label = function
 
    Every skip is a typed outcome the caller must consume; none of them is an
    [Error] because the fetch itself succeeded and refs are current. *)
-let advance_working_tree ~repository : advance_outcome =
-  let { local_path; default_branch; _ } = repository in
-  match Repo_git.ahead_behind ~local_path ~branch:default_branch () with
+let advance_working_tree ~local_path ~(default : Branch.t) : advance_outcome =
+  match Repo_git.ahead_behind ~local_path ~branch:default () with
   | Error reason -> Advance_inspect_failed { reason }
   | Ok (0, _ahead) -> Already_current
   | Ok (behind, _ahead) -> (
       match Repo_git.current_branch ~local_path () with
       | Error reason -> Advance_inspect_failed { reason }
-      | Ok current when not (String.equal current (default_branch :> string)) ->
-          Skipped_not_on_default_branch { current }
+      | Ok current when not (String.equal current (default :> string)) ->
+          Skipped_not_on_default_branch { default; current }
       | Ok _default -> (
           match Repo_git.status_summary ~local_path () with
           | Error reason -> Advance_inspect_failed { reason }
@@ -54,8 +53,8 @@ let advance_working_tree ~repository : advance_outcome =
                   conflicted = summary.Repo_git.conflicted_files;
                 }
           | Ok _clean -> (
-              match Repo_git.fast_forward ~repository with
-              | Ok () -> Advanced { behind }
+              match Repo_git.fast_forward ~local_path ~branch:default with
+              | Ok () -> Advanced { onto = default; behind }
               | Error reason -> Fast_forward_refused { behind; reason })))
 
 (* The syncs this process is running, one entry each: a manual one can overlap
@@ -125,12 +124,26 @@ let finish_sync ~base_path repo : (advance_outcome, string) result =
         persist_sync_failure ~base_path repo.id msg;
         Stdlib.Error msg
     | Stdlib.Ok _branches ->
-        let outcome =
-          try advance_working_tree ~repository:repo_with_path
+        let default_branch, outcome =
+          try
+            let default_branch = Repo_git.default_branch ~local_path () in
+            let outcome =
+              match default_branch with
+              | Stdlib.Error reason -> Advance_inspect_failed { reason }
+              | Stdlib.Ok None ->
+                Advance_inspect_failed { reason = Repo_git.default_branch_not_recorded }
+              | Stdlib.Ok (Some default) -> advance_working_tree ~local_path ~default
+            in
+            default_branch, outcome
           with exn when not (cancelled exn) ->
             let bt = Printexc.get_raw_backtrace () in
             persist_sync_failure ~base_path repo.id (Printexc.to_string exn);
             Printexc.raise_with_backtrace exn bt
+        in
+        let* () =
+          match default_branch with
+          | Stdlib.Ok read -> Repo_store.record_default_branches ~base_path [ (repo, read) ]
+          | Stdlib.Error _ -> Stdlib.Ok ()
         in
         let* () = Repo_store.end_sync ~base_path repo.id Active in
         Stdlib.Ok outcome

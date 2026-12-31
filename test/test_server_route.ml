@@ -1002,29 +1002,28 @@ let test_repository_routes_store_what_they_judged () =
       check (list (triple string string int)) label expected
         (List.map
            (fun (row : Repo_manager_types.repository) ->
-              row.id, (row.default_branch :> string), (row.sync_interval :> int))
+              row.id, (row.url :> string), (row.sync_interval :> int))
            catalog.repositories)
   in
   let created =
     send "POST" all
-      {|{"id":"tool","url":"https://fixture.invalid/tool.git","default_branch":" main","sync_interval":60}|}
+      {|{"id":"tool","url":" https://fixture.invalid/tool.git","sync_interval":60}|}
   in
   check int ("created: " ^ created.body) 200 created.status;
-  check_stored "the branch is the one that was judged" [ "tool", "main", 60 ];
+  let stored = [ "tool", "https://fixture.invalid/tool.git", 60 ] in
+  check_stored "the address is the one that was judged" stored;
   List.iter
     (fun (method_, path, body) ->
        check int (method_ ^ " " ^ body) 400 (send method_ path body).status)
     [ "POST", all, {|{"id":"other","url":"https://fixture.invalid/other.git","sync_interval":-1}|}
-    ; "POST", all, {|{"id":"other","url":"https://fixture.invalid/other.git","default_branch":"-x"}|}
     ; "POST", all, {|{"id":"other","url":"-x"}|}
     ; "PUT", tool, {|{"sync_interval":-1}|}
-    ; "PUT", tool, {|{"default_branch":"-x"}|}
     ; "PUT", tool, {|{"url":" "}|}
     ];
-  check_stored "a refused request stores nothing" [ "tool", "main", 60 ];
+  check_stored "a refused request stores nothing" stored;
   check int "a change that is taken" 200
-    (send "PUT" tool {|{"default_branch":" release ","sync_interval":0}|}).status;
-  check_stored "is stored as it was judged" [ "tool", "release", 0 ]
+    (send "PUT" tool {|{"url":" https://fixture.invalid/moved.git ","sync_interval":0}|}).status;
+  check_stored "is stored as it was judged" [ "tool", "https://fixture.invalid/moved.git", 0 ]
 ;;
 
 (* A delete that went through and a delete that was refused both ask for an

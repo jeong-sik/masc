@@ -157,6 +157,9 @@ let repository_parts ~lang (obs : Wire_infra.repository_observation) =
   in
   git ^ " · " ^ sync, tone
 
+let branch_text (repo : Wire_infra.repository) =
+  Option.value repo.default_branch ~default:(Glyph.to_utf8 Glyph.Missing_absent)
+
 let repository_summary ~lang (slot : Wire_infra.repository_observation Observed.t) =
   match slot with
   | Observed.Value { freshness = Fresh; data; _ } -> Some (repository_parts ~lang data)
@@ -249,7 +252,7 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
                     ("name", Table.text_cell (r.name ^ dirty_suffix));
                     ( "branch"
                     , Table.text_cell ~fg:(Color.of_rgb theme.text_secondary)
-                        (r.default_branch ^ pr_suffix) );
+                        (branch_text r ^ pr_suffix) );
                     ("status", Table.Badge { glyph = Some g; text = st; tone });
                   ];
               })
@@ -360,7 +363,7 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
         Some
           (String.concat " · "
              ([ fc.path; change_kind_label fc.change; "@" ^ fc.keeper ] @ outcome))
-    | None, Some r -> Some r.default_branch
+    | None, Some r -> r.default_branch
     | None, None -> None
   in
   let diff_pane_idx = if changes <> [] then 2 else 1 in
@@ -382,7 +385,7 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
            ~rect:(Rect.make ~x:diff_inner.x ~y:!y ~w:diff_inner.w ~h:band_h)
            ~theme
            ~left_title:(Printf.sprintf "%s %s" (Glyph.to_utf8 g) r.name)
-           ~right_meta:(Printf.sprintf "%s · %s" r.default_branch st)
+           ~right_meta:(Printf.sprintf "%s · %s" (branch_text r) st)
            ?subtitle:
              (if band_h >= 2 then
                 Some

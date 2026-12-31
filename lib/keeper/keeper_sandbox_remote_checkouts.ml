@@ -284,20 +284,21 @@ let parse_layout_json ~root raw_json =
    its arguments. It compares addresses without their account, so the account
    is not sent. *)
 let catalog_to_json_arg catalog =
-  let repos =
-    match catalog with
-    | Ok (catalog : Repo_store.catalog) -> catalog.repositories
-    | Error _ -> []
-  in
+  let catalog = Result.value catalog ~default:Repo_store.empty in
+  (* The probe takes one row for an address, whichever says the branch. *)
+  let default_branch_at = Repo_store.default_branch_at catalog in
   let json_repos =
     List.map
       (fun (r : Repo_manager_types.repository) ->
          `Assoc
            [ "id", `String r.id
            ; "url", `String (Url_userinfo.redact (r.url :> string))
-           ; "default_branch", `String (r.default_branch :> string)
+           ; ( "default_branch"
+             , match default_branch_at (r.url :> string) with
+               | Some branch -> `String (branch :> string)
+               | None -> `Null )
            ])
-      repos
+      catalog.repositories
   in
   Yojson.Safe.to_string (`List json_repos)
 

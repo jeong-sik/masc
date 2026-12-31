@@ -19,7 +19,7 @@ let to_text
        ; url
        ; local_path
        ; aliases
-       ; default_branch
+       ; default_branch = _
        ; keepers
        ; status = _
        ; auto_sync
@@ -36,7 +36,6 @@ let to_text
         ; "url", `String (url :> string)
         ; "local_path", `String (below ~base_path local_path)
         ; "aliases", strings aliases
-        ; "default_branch", `String (default_branch :> string)
         ; "keepers", strings keepers
         ; "auto_sync", `Bool auto_sync
         ; "sync_interval", `Int (sync_interval :> int)
@@ -54,9 +53,7 @@ let of_text ~id text =
     Json_decode_fields.object_fields
       ~context:"repository"
       ~required:
-        [ "name"; "url"; "local_path"; "aliases"; "default_branch"; "keepers"; "auto_sync"
-        ; "sync_interval"
-        ]
+        [ "name"; "url"; "local_path"; "aliases"; "keepers"; "auto_sync"; "sync_interval" ]
       json
   in
   let field name = List.assoc_opt name fields in
@@ -86,10 +83,6 @@ let of_text ~id text =
   let* url = parsed "url" Repo_manager_types.Git_url.of_string url in
   let* local_path = string "local_path" in
   let* aliases = strings "aliases" in
-  let* default_branch = string "default_branch" in
-  let* default_branch =
-    parsed "default_branch" Repo_manager_types.Branch.of_string default_branch
-  in
   let* keepers = strings "keepers" in
   let* auto_sync =
     match field "auto_sync" with
@@ -108,7 +101,7 @@ let of_text ~id text =
     ; url
     ; local_path
     ; aliases
-    ; default_branch
+    ; default_branch = None
     ; keepers
     ; status = Repo_manager_types.Active
     ; auto_sync

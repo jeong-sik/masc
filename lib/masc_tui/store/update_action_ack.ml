@@ -241,8 +241,8 @@ let repo_add ~now ~modal_submission_id result m =
     submitted_modal ~modal_submission_id ~accept:(Nav.equal_inline_action_kind Nav.Repo_add_form) m
   in
   match result with
-  | Ok { Masc_tui_protocol.Wire_infra.registered_id; registered_branch } ->
-      let detail = registered_id ^ " · " ^ registered_branch
+  | Ok registered_id ->
+      let detail = registered_id
           |> Chat_secrets.scrub_secrets_in_text |> Text_util.sanitize_single_line in
       let label = Say.concat ~sep:" · "
         [ Say.make ~ko:"저장소 등록됨" ~en:"Repository registered"; Say.literal detail ] in

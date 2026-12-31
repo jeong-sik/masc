@@ -179,13 +179,6 @@ let inline_modal_for kind =
             required = true;
             secret = false;
           };
-          {
-            Model.key = "branch";
-            label = Say.make ~ko:"기본 브랜치 (비우면 서버 기본값)" ~en:"Default branch (blank for server default)";
-            value = "";
-            required = false;
-            secret = false;
-          };
         ]
     | Nav.Board_new_post ->
         [

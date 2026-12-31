@@ -345,25 +345,22 @@ type repository = {
   name : string;
   codebase : string option;
   url : string;
-      (** Blank, like the folder and the branch, for a row that the server
-          could not read. *)
+      (** Blank, like the folder, for a row that the server could not read. *)
   resolved_local_path : string;
       (** The absolute checkout path the server resolved against its base
           path. *)
-  default_branch : string;
+  default_branch : string option;
+      (** As the checkout names it. [None] where it names none. *)
   status : repo_status;
   keepers : string list;
   auto_sync : bool;
 }
 
-type registered_repository = { registered_id : string; registered_branch : string }
+val encode_repo_add : url:string -> Yojson.Safe.t
 
-val encode_repo_add : url:string -> branch:string option -> Yojson.Safe.t
-
-val decode_repo_add :
-  url:string -> branch:string option -> Yojson.Safe.t -> (registered_repository, string) result
-(** Check the registered resource against the requested URL and branch.
-    The server chooses the id and the default branch if none was specified. *)
+val decode_repo_add : url:string -> Yojson.Safe.t -> (string, string) result
+(** Checks the registered resource against the requested URL. The id, which
+    the server chooses. *)
 
 val decode_repositories : Yojson.Safe.t -> (repository list, string) result
 

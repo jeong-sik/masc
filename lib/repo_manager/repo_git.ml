@@ -314,6 +314,30 @@ let run_git_within ~timeout_sec ~cwd args =
   | Process_eio.Completed _ | Process_eio.Signaled _ | Process_eio.Stopped _ ->
     Stdlib.Error (Read_failed (git_failure_detail args status ~stderr))
 
+let origin_branch_refs = "refs/remotes/origin/"
+
+(* A clone records the default branch of origin as [origin/HEAD], and so does a
+   fetch that finds none, from git 2.48.0 on. [git init] with a fetch of single
+   branches does not. [for-each-ref] prints nothing where it is not recorded,
+   and nothing where the branch it names was not fetched or is gone. *)
+let default_branch ?(timeout_sec = inspection_timeout_sec) ~local_path () =
+  match
+    run_git_within ~timeout_sec ~cwd:local_path
+      [ "for-each-ref"; "--format=%(symref)"; origin_branch_refs ^ "HEAD" ]
+  with
+  | Stdlib.Error (Read_timed_out detail | Read_failed detail | Read_too_large detail) ->
+    Stdlib.Error detail
+  | Stdlib.Ok [] -> Stdlib.Ok None
+  | Stdlib.Ok (target :: _) ->
+    if String.starts_with ~prefix:origin_branch_refs target then
+      let start = String.length origin_branch_refs in
+      Branch.of_string (String.sub target start (String.length target - start))
+      |> Result.map Option.some
+      |> Result.map_error (fun reason -> "the default branch of origin " ^ reason)
+    else Stdlib.Error (Printf.sprintf "origin/HEAD names %s, no branch of origin" target)
+
+let default_branch_not_recorded = "the checkout records no default branch of origin"
+
 type exact_read_error =
   | Git_failed of string
   | Output_too_large of string
@@ -361,9 +385,8 @@ let clone ~repository =
 (* FETCH_HEAD is used here only at the completion boundary of our own fetch.
    A later unrelated fetch can change its mtime or append old lines, so readers
    use the atomic receipt instead of treating FETCH_HEAD as a clock. *)
-let record_target_fetch ~repository =
+let record_target_fetch ~cwd ~(branch : Branch.t) =
   let open Result.Syntax in
-  let cwd = repository.local_path in
   let first args =
     match run_git ~cwd args with
     | Ok (line :: _) -> Ok line
@@ -372,10 +395,10 @@ let record_target_fetch ~repository =
   in
   let* common_dir = first [ "rev-parse"; "--path-format=absolute"; "--git-common-dir" ] in
   let* origin_url = first [ "remote"; "get-url"; "origin" ] in
-  let target_ref = origin_ref repository.default_branch in
+  let target_ref = origin_ref branch in
   let* oid = first [ "rev-parse"; target_ref ] in
   let fetch_head = Filename.concat common_dir "FETCH_HEAD" in
-  let prefix = "branch '" ^ (repository.default_branch :> string) ^ "' of " in
+  let prefix = "branch '" ^ (branch :> string) ^ "' of " in
   let fetched =
     try
       In_channel.with_open_bin fetch_head (fun input ->
@@ -410,9 +433,12 @@ let fetch ~repository : (string list, string) result =
           [ "-c"; "fetch.append=false"; "fetch"; "--all" ] with
   | Error msg -> Error msg
   | Ok () -> (
-      (match record_target_fetch ~repository with
-       | Ok () -> ()
-       | Error message -> Log.Misc.warn "repo target fetch receipt: %s" message);
+      let recorded =
+        Result.bind (default_branch ~local_path:repository.local_path ()) (function
+          | None -> Ok ()
+          | Some branch -> record_target_fetch ~cwd:repository.local_path ~branch)
+      in
+      Result.iter_error (Log.Misc.warn "repo target fetch receipt: %s") recorded;
       match
         run_git ~cwd:repository.local_path
           ["branch"; "-r"; "--format=%(refname:short)"]
@@ -420,16 +446,16 @@ let fetch ~repository : (string list, string) result =
       | Ok lines -> Ok lines
       | Error msg -> Error msg)
 
-(* [fast_forward ~repository] advances the current branch to the fetched
-   default branch with `git merge --ff-only`. git refuses (non-zero exit) unless
+(* [fast_forward ~local_path ~branch] advances the current branch to the
+   fetched [branch] with `git merge --ff-only`. git refuses (non-zero exit) unless
    the move is a pure fast-forward: it never creates a merge commit, rebases, or
    rewrites history, so it cannot drop, reorder, or overwrite commits. A
    non-fast-forward (divergent tree) is returned as [Error] and the caller must
    preserve the tree rather than force the move. No credential is needed (the
    merge is local; the ref must already be fetched). *)
-let fast_forward ~repository : (unit, string) result =
-  let target_ref = origin_ref repository.default_branch in
-  run_git_effect ~cwd:repository.local_path
+let fast_forward ~local_path ~branch : (unit, string) result =
+  let target_ref = origin_ref branch in
+  run_git_effect ~cwd:local_path
     [ "-c"; "core.hooksPath=/dev/null"; "merge"; "--ff-only"; "--"; target_ref ]
 
 let get_branches ~repository =

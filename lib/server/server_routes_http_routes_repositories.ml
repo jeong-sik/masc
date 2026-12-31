@@ -63,11 +63,15 @@ let git_status_json ~base_path (repo : Repo_manager_types.repository) =
    diff, blame) are looking at an out-of-date working tree — surfaced here so
    the dashboard can render staleness instead of implying "no changes". *)
 let sync_currency_json ~base_path (repo : Repo_manager_types.repository) =
-  let target_ref = Repo_git.origin_ref repo.default_branch in
-  match
-    Result.bind (Repo_store.git_folder ~base_path repo) (fun local_path ->
-      Repo_git.ahead_behind ~local_path ~branch:repo.default_branch ())
-  with
+  let target_ref, compared =
+    match repo.default_branch with
+    | None -> "origin/HEAD", Error Repo_git.default_branch_not_recorded
+    | Some branch ->
+        ( Repo_git.origin_ref branch
+        , Result.bind (Repo_store.git_folder ~base_path repo) (fun local_path ->
+            Repo_git.ahead_behind ~local_path ~branch ()) )
+  in
+  match compared with
   | Ok (behind, ahead) ->
       `Assoc
         [
@@ -106,7 +110,10 @@ let repository_json ~base_path (repo : Repo_manager_types.repository) =
       ( "resolved_local_path"
       , `String (Repo_store.local_path ~base_path repo) );
       ("aliases", `List (List.map (fun s -> `String s) repo.aliases));
-      ("default_branch", `String (repo.default_branch :> string));
+      ( "default_branch",
+        match repo.default_branch with
+        | Some branch -> `String (branch :> string)
+        | None -> `Null );
       ("keepers", `List (List.map (fun s -> `String s) repo.keepers));
       ("status", `String status);
       ("auto_sync", `Bool repo.auto_sync);
@@ -141,11 +148,14 @@ let repository_observation_json ~base_path (repo : Repo_manager_types.repository
 
 (* [name] is one {!Repo_store.list_branches} answered: a branch of origin has
    its short name there. *)
-let branch_json ~(default_branch : Repo_manager_types.Branch.t) name =
+let branch_json ~(default_branch : Repo_manager_types.Branch.t option) name =
   `Assoc
     [
       ("name", `String name);
-      ("is_default", `Bool (String.equal name (default_branch :> string)));
+      ( "is_default",
+        match default_branch with
+        | Some branch -> `Bool (String.equal name (branch :> string))
+        | None -> `Null );
     ]
 
 let slug_of_repo_name name =
@@ -248,15 +258,6 @@ let parse_repository_json body_str =
         | None -> Error "repository id could not be inferred"
         | Some id ->
             let* raw_local_path = get_string_field fields "local_path" in
-            let* raw_default_branch =
-              get_string_field fields "default_branch"
-            in
-            let* default_branch =
-              match raw_default_branch with
-              | None -> Ok Repo_manager_types.Branch.main
-              | Some raw ->
-                  parsed_field "default_branch" Repo_manager_types.Branch.of_string raw
-            in
             let* aliases = get_string_list_field fields "aliases" [] in
             let* keepers = get_string_list_field fields "keepers" [] in
             let* auto_sync = get_bool_field fields "auto_sync" false in
@@ -277,7 +278,7 @@ let parse_repository_json body_str =
                     ~default:(Config_dir_resolver.repos_relative_path ~id)
                     raw_local_path;
                 aliases;
-                default_branch;
+                default_branch = None;
                 keepers;
                 status = Active;
                 auto_sync;
@@ -421,7 +422,6 @@ let apply_repository_update_json ~base_path ~(existing : Repo_manager_types.repo
       let* raw_name = get_string_field fields "name" in
       let* raw_url = get_string_field fields "url" in
       let* raw_local_path = get_string_field fields "local_path" in
-      let* raw_default_branch = get_string_field fields "default_branch" in
       let* raw_status = get_string_field fields "status" in
       let* aliases = get_string_list_field fields "aliases" existing.aliases in
       let* keepers = get_string_list_field fields "keepers" existing.keepers in
@@ -446,13 +446,6 @@ let apply_repository_update_json ~base_path ~(existing : Repo_manager_types.repo
           Ok existing.local_path
         | Some p -> validate_http_local_path ~base_path p
       in
-      let* default_branch =
-        match raw_default_branch with
-        | None -> Ok existing.default_branch
-        | Some raw when String.trim raw = "" -> Ok existing.default_branch
-        | Some raw ->
-          parsed_field "default_branch" Repo_manager_types.Branch.of_string raw
-      in
       let* status =
         match raw_status with
         | None -> Ok existing.status
@@ -465,7 +458,6 @@ let apply_repository_update_json ~base_path ~(existing : Repo_manager_types.repo
           url;
           local_path;
           aliases;
-          default_branch;
           keepers;
           status;
           auto_sync;
@@ -563,7 +555,7 @@ let handle_sync_repository state _agent_name req reqd =
           | Ok outcome ->
               let advance_fields =
                 match outcome with
-                | Repo_sync.Advanced { behind } -> [ ("behind", `Int behind) ]
+                | Repo_sync.Advanced { onto = _; behind } -> [ ("behind", `Int behind) ]
                 | Repo_sync.Already_current -> []
                 | Repo_sync.Skipped_dirty { staged; unstaged; conflicted } ->
                     [
@@ -571,7 +563,7 @@ let handle_sync_repository state _agent_name req reqd =
                       ("unstaged", `Int unstaged);
                       ("conflicted", `Int conflicted);
                     ]
-                | Repo_sync.Skipped_not_on_default_branch { current } ->
+                | Repo_sync.Skipped_not_on_default_branch { default = _; current } ->
                     [ ("current_branch", `String current) ]
                 | Repo_sync.Fast_forward_refused { behind; reason } ->
                     [ ("behind", `Int behind); ("reason", `String reason) ]
@@ -584,13 +576,17 @@ let handle_sync_repository state _agent_name req reqd =
                    :: advance_fields)
               in
               let branches =
-                match Repo_store.list_branches ~base_path id with
-                | Ok branches ->
+                (* The sync may have read another default branch. *)
+                match
+                  ( Repo_store.find ~base_path id
+                  , Repo_store.list_branches ~base_path id )
+                with
+                | Ok synced, Ok branches ->
                     `List
                       (List.map
-                         (branch_json ~default_branch:repo.default_branch)
+                         (branch_json ~default_branch:synced.default_branch)
                          branches)
-                | Error _ -> `List []
+                | (Ok _ | Error _), (Ok _ | Error _) -> `List []
               in
               let json =
                 `Assoc

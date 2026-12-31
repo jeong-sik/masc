@@ -513,7 +513,7 @@ let test_repositories_and_repository_pulls_fields () =
           (Repo_manager_types.Git_url.of_string "https://github.com/example/masc");
       local_path = "repos/masc";
       aliases = [];
-      default_branch = Repo_manager_types.Branch.main;
+      default_branch = None;
       keepers = [ "alpha" ];
       status = Repo_manager_types.Active;
       auto_sync = true;

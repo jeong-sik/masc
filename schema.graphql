@@ -7062,7 +7062,7 @@ type Repository implements Node {
   url: String!
   codebase: String
   resolvedLocalPath: String!
-  defaultBranch: String!
+  defaultBranch: String
   status: RepositoryStatus!
   errorMessage: String
   keepers: [String!]!

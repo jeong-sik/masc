@@ -21,7 +21,7 @@ let sample_repo id =
     url = git_url ("https://github.com/test/" ^ id);
     local_path = "repos/" ^ id;
     aliases = [];
-    default_branch = Branch.main;
+    default_branch = Some (Result.get_ok (Branch.of_string "main"));
     keepers = [ "keeper-a"; "keeper-b" ];
     status = Active;
     auto_sync = true;
@@ -533,7 +533,8 @@ let test_an_address_and_a_branch_lose_the_blanks_around_them () =
       | Ok repo ->
         Alcotest.(check (pair string string)) "address and branch"
           ("https://github.com/example/demo.git", "main")
-          ((repo.url :> string), (repo.default_branch :> string)))
+          ((repo.url :> string), Option.fold ~none:"none" ~some:(fun (branch : Branch.t) -> (branch :> string))
+              repo.default_branch))
 
 let test_load_reads_a_file_changed_at_once () =
   with_temp_base_path (fun base_path ->
@@ -646,6 +647,94 @@ let git_available () = run_git_quiet [ "--version" ] = 0
 let init_git_repo dir url =
   ignore (run_git_quiet [ "init"; dir ]);
   ignore (run_git_quiet [ "-C"; dir; "remote"; "add"; "origin"; url ])
+
+(* What a clone records of its origin, whose default branch is [branch]. *)
+let record_default_branch dir branch =
+  let git args = Alcotest.(check int) (String.concat " " args) 0 (run_git_quiet ("-C" :: dir :: args)) in
+  let fetched = "refs/remotes/origin/" ^ branch in
+  git
+    [ "-c"; "user.name=Test"; "-c"; "user.email=test@example.com"; "commit"; "-q"
+    ; "--no-verify"; "--allow-empty"; "-m"; "first" ];
+  git [ "update-ref"; fetched; "HEAD" ];
+  git [ "symbolic-ref"; "refs/remotes/origin/HEAD"; fetched ]
+
+let branch_of (repo : repository) = (repo.default_branch :> string option)
+
+let in_store label expected ~base_path =
+  match Repo_store.load_all ~base_path with
+  | Error error -> Alcotest.fail error
+  | Ok { Repo_store.repositories; _ } ->
+    Alcotest.(check (list (pair string (option string)))) label expected
+      (List.map (fun (repo : repository) -> repo.id, branch_of repo) repositories
+       |> List.sort compare)
+
+let test_the_default_branch_is_what_the_folder_says () =
+  if not (git_available ()) then Alcotest.skip ()
+  else
+    with_temp_base_path (fun base_path ->
+      let get = function Ok value -> value | Error msg -> Alcotest.fail msg in
+      let folder name record =
+        let dir = Filename.concat base_path name in
+        Unix.mkdir dir 0o755;
+        init_git_repo dir ("https://github.com/test/" ^ name);
+        record dir
+      in
+      folder "says-develop" (fun dir -> record_default_branch dir "develop");
+      folder "says-master" (fun dir -> record_default_branch dir "master");
+      folder "says-none" ignore;
+      Alcotest.(check (list (pair string (option string)))) "found by a scan"
+        [ "says-develop", Some "develop"; "says-master", Some "master"; "says-none", None ]
+        (Repo_store.discover_repositories ~base_path |> get
+         |> List.map (fun (repo : repository) -> repo.id, branch_of repo)
+         |> List.sort compare);
+      (* Each asks for [main], which none of the folders says. *)
+      let row id local_path = { (sample_repo id) with local_path } in
+      let added = Repo_store.add ~base_path (row "added" "says-develop") |> get in
+      in_store "registered" [ "added", Some "develop" ] ~base_path;
+      let paused = Repo_store.update ~base_path "added" { added with status = Paused } |> get in
+      in_store "another setting changed" [ "added", Some "develop" ] ~base_path;
+      ignore (Repo_store.update ~base_path "added" { paused with local_path = "says-master" } |> get);
+      in_store "moved to another folder" [ "added", Some "master" ] ~base_path;
+      let rows =
+        [ row "develop" "says-develop"; row "gone" "no-such-folder"; row "none" "says-none" ]
+      in
+      Repo_store.save_all ~base_path rows |> get;
+      Repo_store.refresh_default_branches ~base_path |> get;
+      in_store "read again" [ "develop", Some "develop"; "gone", None; "none", None ] ~base_path;
+      List.iter
+        (fun (repo : repository) ->
+          Alcotest.(check int64) "the time of the last sync stays" repo.updated_at
+            (Repo_store.find ~base_path repo.id |> get).updated_at)
+        rows)
+
+let test_the_default_branch_at_an_address () =
+  let row id url branch =
+    { (sample_repo id) with
+      url = git_url url
+    ; default_branch = Option.map (fun name -> Result.get_ok (Branch.of_string name)) branch
+    }
+  in
+  let at =
+    Repo_store.default_branch_at
+      { Repo_store.repositories =
+          [ row "a1" "https://example.com/team/a.git" None
+          ; row "a2" "git@example.com:team/a.git" (Some "develop")
+          ; row "b1" "https://example.com/team/b" (Some "main")
+          ; row "b2" "https://example.com/team/b" (Some "develop")
+          ; row "c" "/srv/team/c" (Some "main")
+          ]
+      ; unreadable = []
+      }
+  in
+  List.iter
+    (fun (label, url, expected) ->
+      Alcotest.(check (option string)) label expected (at url :> string option))
+    [ "one checkout says it, in another spelling", "https://example.com/team/a", Some "develop"
+    ; "two checkouts say another", "https://example.com/team/b", None
+    ; "nobody registered it", "https://example.com/team/other", None
+    ; "a path is of one machine", "/srv/team/c", None
+    ; "no origin", "", None
+    ]
 
 let canonical_path path =
   try Unix.realpath path with Unix.Unix_error _ | Sys_error _ -> path
@@ -1057,6 +1146,12 @@ let () =
             test_git_works_in_the_folder_that_was_judged;
           Alcotest.test_case "a stored row in a Keeper's folder can be paused" `Quick
             test_a_stored_row_in_a_keepers_folder_can_be_paused;
+        ] );
+      ( "default branch",
+        [
+          Alcotest.test_case "is what the folder says" `Quick
+            test_the_default_branch_is_what_the_folder_says;
+          Alcotest.test_case "at an address" `Quick test_the_default_branch_at_an_address;
         ] );
       ( "find",
         [

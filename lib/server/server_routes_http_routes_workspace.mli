@@ -432,9 +432,12 @@ module For_testing_sandbox_git : sig
       [{files; total; withheld}] and a file [{path; change}], its path
       relative to [base]. [committed.kind] is ["since_fork"], which has the
       [fork] commit and its [changes], ["nothing_shared"] or
-      ["since_unknown"]. Needs an Eio fiber. *)
+      ["since_unknown"]. [default_branch_at] is asked for the address of
+      [origin] where the checkout does not record the default branch. Needs an
+      Eio fiber. *)
   val work_changes :
     ask:(string list -> Keeper_sandbox_tree_search.git_answer answered) ->
+    default_branch_at:(string -> Repo_manager_types.Branch.t option) ->
     base:string ->
     (Yojson.Safe.t, string) result
 

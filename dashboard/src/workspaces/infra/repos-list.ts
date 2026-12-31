@@ -165,7 +165,6 @@ export function RepoAddForm(props: {
 }) {
   const [name, setName] = useState('')
   const [url, setUrl] = useState('')
-  const [branch, setBranch] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const mountedRef = useRef(true)
@@ -193,12 +192,7 @@ export function RepoAddForm(props: {
     setBusy(true)
     setError(null)
     try {
-      const sent = {
-        name: repoName,
-        url: repoUrl,
-        ...(branch.trim() ? { default_branch: branch.trim() } : {}),
-        auto_sync: true,
-      }
+      const sent = { name: repoName, url: repoUrl, auto_sync: true }
       const res = await apiMutate('POST', '/api/v1/repositories', sent, {
         decode: (raw: unknown) => decodeRepositoryRegistration(raw, sent),
       })
@@ -238,7 +232,6 @@ export function RepoAddForm(props: {
     <form className="rp-form" onSubmit=${submit}>
       ${field('이름', 'masc', name, setName, true)}
       ${field('Git URL 또는 로컬 경로', 'https://github.com/owner/repo.git', url, setUrl, true)}
-      ${field('기본 브랜치', '서버 기본값', branch, setBranch, false)}
       <button type="submit" className="btn-primary" disabled=${busy}>${busy ? '등록 중…' : '등록'}</button>
       <p className="rp-plain rp-form-wide">등록하면 서버가 저장소를 받아 두고, 새 커밋도 주기적으로 가져옵니다.</p>
       ${error !== null && html`<div className="rp-notice rp-form-wide" data-tone="bad" role="alert">${error}</div>`}

@@ -439,7 +439,7 @@
 /* ── Add-repository form: fields on one line, stacked when narrow ── */
 .rp-form {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 3fr) auto;
   gap: var(--sp-2) var(--sp-3);
   align-items: end;
   padding: var(--sp-3);

@@ -84,6 +84,15 @@ val run_git_within :
     says whether it ran out of time or printed too much, so a reader can tell
     that from a git that answered with a failure. *)
 
+val default_branch :
+  ?timeout_sec:float -> local_path:string -> unit -> (Branch.t option, string) result
+(** The default branch of [origin], as the repository at [local_path] records
+    it ([origin/HEAD]). [None] where it records none, or one it did not fetch.
+    Read-only and offline, with a bounded timeout. *)
+
+val default_branch_not_recorded : string
+(** Why something that needs {!default_branch} was not done where it is [None]. *)
+
 type exact_read_error =
   | Git_failed of string  (** Git did not start, or did not exit 0. *)
   | Output_too_large of string
@@ -108,9 +117,9 @@ val fetch : repository:repository -> (string list, string) result
     second for a minute fails with git's own error, and the sync records that
     error. *)
 
-val fast_forward : repository:repository -> (unit, string) result
-(** [fast_forward ~repository] advances the current branch to the {!origin_ref}
-    of the default branch with a hook-suppressed [git merge --ff-only]. Returns
+val fast_forward : local_path:string -> branch:Branch.t -> (unit, string) result
+(** [fast_forward ~local_path ~branch] advances the current branch to the
+    {!origin_ref} of [branch] with a hook-suppressed [git merge --ff-only]. Returns
     [Error] (without mutating history) when the move is not a pure fast-forward,
     so a divergent working tree is never overwritten. That ref must already be
     fetched. *)

@@ -482,16 +482,19 @@ let freshness_from_counts ~now_unix ~target_ref ~upstream_head
   | behind, ahead -> Diverged { target_ref; upstream_head; ahead; behind }
 ;;
 
+let default_branch_not_known id =
+  Freshness_unavailable (Printf.sprintf "the default branch of repository %s is not known" id)
+
 let freshness_of_catalog ~budget ~local_path = function
-  | Registered catalog_repo ->
-    let target_ref = Repo_git.origin_ref catalog_repo.default_branch in
+  | Registered { default_branch = None; id; _ } -> default_branch_not_known id
+  | Registered ({ default_branch = Some branch; _ } as catalog_repo) ->
+    let target_ref = Repo_git.origin_ref branch in
     (match first_git_line ~budget ~cwd:local_path [ "rev-parse"; target_ref ] with
      | Error error -> Freshness_unavailable error
      | Ok upstream_head ->
        (match
           with_inspection_budget budget (fun timeout_sec ->
-            Repo_git.ahead_behind ~timeout_sec ~local_path
-              ~branch:catalog_repo.default_branch ())
+            Repo_git.ahead_behind ~timeout_sec ~local_path ~branch ())
         with
         | Error error -> Freshness_unavailable error
         | Ok (behind, ahead) ->
@@ -638,9 +641,9 @@ let checkout_inspection_of_remote ~catalog (ic : Keeper_sandbox_remote_checkouts
   in
   let freshness =
     match catalog_resolution with
-    | Registered _ ->
+    | Registered { id; _ } ->
       (match ic.target_ref with
-       | None -> Freshness_unavailable "target_ref unavailable"
+       | None -> default_branch_not_known id
        | Some target_ref ->
          (match ic.upstream_head with
           | None ->

@@ -85,13 +85,12 @@ def inspect_git(path):
     target_ref = None
     target_ref_last_observed_at_unix = None
 
-    matched_repo = None
+    default_branch = None
     if origin:
-        matched_repo = catalog_by_url.get(canon_url(origin))
+        default_branch = catalog_by_url.get(canon_url(origin), {}).get('default_branch')
 
-    if matched_repo:
-        def_branch = matched_repo.get('default_branch', 'main')
-        target_ref = 'origin/' + def_branch
+    if default_branch:
+        target_ref = 'origin/' + default_branch
         upstream_head = git('rev-parse', target_ref)
         if upstream_head:
             counts = git('rev-list', '--left-right', '--count', f'{target_ref}...HEAD')

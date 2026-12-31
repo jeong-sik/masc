@@ -15,7 +15,6 @@ function nonBlank(value: unknown): value is string {
 export interface RepositoryRegistration {
   readonly name: string
   readonly url: string
-  readonly default_branch?: string
   readonly auto_sync: boolean
 }
 
@@ -27,7 +26,7 @@ export interface RegisteredRepository {
 function registered(raw: unknown): raw is RegisteredRepository & Record<string, unknown> {
   return repositoryResult(raw) && nonBlank(raw.id) && raw.id === raw.id.trim()
     && nonBlank(raw.name) && nonBlank(raw.url) && raw.status === 'active'
-    && nonBlank(raw.default_branch) && nonBlank(raw.resolved_local_path)
+    && (raw.default_branch === null || nonBlank(raw.default_branch)) && nonBlank(raw.resolved_local_path)
     && typeof raw.auto_sync === 'boolean' && isCount(raw.sync_interval)
 }
 
@@ -35,8 +34,7 @@ function registered(raw: unknown): raw is RegisteredRepository & Record<string, 
  *  the server, and names alone cannot distinguish two declarations. */
 export function decodeRepositoryRegistration(raw: unknown, sent: RepositoryRegistration): RegisteredRepository {
   if (!registered(raw) || raw.name !== sent.name || raw.url !== sent.url
-    || raw.auto_sync !== sent.auto_sync
-    || (sent.default_branch !== undefined && raw.default_branch !== sent.default_branch)) {
+    || raw.auto_sync !== sent.auto_sync) {
     throw new Error('Malformed repository registration response')
   }
   return { id: raw.id, name: raw.name }

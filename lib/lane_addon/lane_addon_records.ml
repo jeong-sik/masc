@@ -278,7 +278,15 @@ let git ~cwd args =
 let checkout ~base_path ~repository_id =
   let* repository = Repo_store.find ~base_path repository_id in
   let* cwd = Repo_store.git_folder ~base_path repository in
-  let* head = git ~cwd [ "rev-parse"; "--verify"; "refs/heads/" ^ (repository.Repo_manager_types.default_branch :> string) ^ "^{commit}" ] in
+  let* branch =
+    Option.to_result ~none:Repo_git.default_branch_not_recorded
+      repository.Repo_manager_types.default_branch
+  in
+  let* head =
+    git ~cwd
+      [ "rev-parse"; "--verify"
+      ; "refs/heads/" ^ (branch : Repo_manager_types.Branch.t :> string) ^ "^{commit}" ]
+  in
   Ok (cwd, String.trim head)
 
 (* Whether [commit] is a commit the default branch's head reaches. [rev-list]

@@ -36,9 +36,16 @@ val uncommitted_of_output : string -> (uncommitted changed_path list, string) re
     A branch whose ref holds no commit name is an error, not one without a
     commit. *)
 
+(** Which branch of [origin] is the default one. *)
+type default_branch =
+  | Recorded  (** The one the checkout records ([origin/HEAD]). *)
+  | Named of Repo_manager_types.Branch.t
+
 (** Where [HEAD] parted from the default branch of [origin], as last fetched. *)
 type fork =
-  | Fork_unknown  (** [origin]'s default branch is not recorded, or no commit yet. *)
+  | Fork_unknown
+      (** The checkout does not record the default branch, or did not fetch
+          the one named, or has no commit yet. *)
   | No_shared_commit of { default_branch : string }
   | Forked_at of {
       default_branch : string;  (** [origin/main]. *)
@@ -46,7 +53,7 @@ type fork =
       head : string;
     }
 
-val fork_args : string list
+val fork_args : default_branch -> string list
 val fork_of_output : string -> (fork, string) result
 
 val committed_args : fork:string -> head:string -> string list

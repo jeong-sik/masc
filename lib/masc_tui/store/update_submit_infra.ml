@@ -7,7 +7,6 @@ let add_repository form =
        {
          modal_submission_id;
          url = Form.text form "url";
-         branch = Form.optional_text form "branch";
        })
 
 (* Closes the form on the right panel, which shows what [req] reads. *)

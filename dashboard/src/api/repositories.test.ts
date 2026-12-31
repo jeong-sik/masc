@@ -36,12 +36,11 @@ const declaration = (id: string) => ({
 })
 
 describe('repositories API', () => {
-  it('binds registration to the submitted address, mode and optional branch', () => {
+  it('binds registration to the submitted address and mode', () => {
     const saved = declaration('work')
     const sent = { name: saved.name, url: saved.url, auto_sync: false }
     expect(decodeRepositoryRegistration(saved, sent)).toEqual({ id: saved.id, name: saved.name })
-    expect(decodeRepositoryRegistration(saved, { ...sent, default_branch: 'release' }).id).toBe(saved.id)
-    expect(() => decodeRepositoryRegistration(saved, { ...sent, default_branch: 'main' })).toThrow()
+    expect(decodeRepositoryRegistration({ ...saved, default_branch: null }, sent).id).toBe(saved.id)
     for (const patch of [{ url: '/srv/other' }, { id: '' }, { name: 'other' }, { status: 'error' },
       { auto_sync: true }, { ok: false }, { error: 'failed' }, { resolved_local_path: null }]) {
       expect(() => decodeRepositoryRegistration({ ...saved, ...patch }, sent)).toThrow()

@@ -3,7 +3,7 @@ rfc: "keeper-code-question-takes-a-name"
 title: "Keeper 는 이름만으로 코드를 묻는다"
 status: Draft
 created: 2026-12-30
-updated: 2026-12-30
+updated: 2026-12-31
 author: claude
 related: ["keeper-lsp-runs-inside-the-sandbox", "keeper-file-tools-and-symbol-positions"]
 ---
@@ -113,9 +113,9 @@ Ctags 가 정의를 못 알아보면 그 줄은 「다른 곳」에 나온다. �
 **부르는 법.** Ctags 는 현재 폴더의 `.ctags.d/*.ctags` 를 설정으로 읽는다. `--languages=-Python` 한 줄을 둔 저장소에서 Python 정의가 하나도 나오지 않는 것을 확인했다. 그래서 이렇게 부른다.
 
 - `--options=NONE` 을 첫 인자로 준다. 첫 자리가 아니면 옵션으로 읽히지 않는다.
-- 결과는 `-f -` 로 표준 출력에만 쓴다.
+- `--filter=yes` 와 `--filter-terminator` 로 파일마다 결과와 끝 표시를 표준 출력에 쓴다. `-f -` 는 다 읽은 뒤에야 내보내서, 도중에 멈추면 찾은 것이 사라진다. Ctags 는 파일 하나의 결과를 내보낼 때까지 임시 폴더에 둔다. Keeper 폴더에는 쓰지 않는다.
 - `--links=no` 로 링크를 따라가지 않는다.
-- 파일 이름은 인자가 아니라 표준 입력(`-L -`)으로 준다.
+- 파일 이름은 인자가 아니라 표준 입력으로 주고, 이름마다 `./` 를 앞에 붙인다. 표준 입력에서도 `-` 로 시작하는 줄은 옵션으로 읽히는 것을 확인했다.
 
 `rg` 는 `rg --no-config -F -e <이름> -- <경로>` 로 부른다. `--` 가 없으면 `-dash.ml` 같은 파일 이름이 옵션으로 읽혀 실패하는 것을 확인했다. `--no-config` 는 환경 변수가 가리키는 설정 파일을 읽지 않게 한다. `.gitignore` 와 `.ignore` 에 적힌 파일은 `Grep` 처럼 찾지 않는다.
 

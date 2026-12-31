@@ -355,7 +355,8 @@ let reach_of_handler : runtime_handler -> Keeper_tool_reach.t option = function
   | Tool_read_image -> Some Keeper_tool_reach.Sandbox
   (* masc-alphatex, a Node process on the host. It opens no connection. *)
   | Tool_music_render -> Some Keeper_tool_reach.Sandbox
-  (* A language server bounded to the sandbox root (keeper_tool_code_query.ml). *)
+  (* rg, Ctags, or a language server bounded to the sandbox root
+     (keeper_tool_code_query.ml). *)
   | Tool_keeper_code_query_dispatch -> Some Keeper_tool_reach.Sandbox
   (* Projections of what the process holds, and stores under the base path. *)
   | Tool_lane_status | Tool_tools_list | Tool_capability_search | Tool_context_status
@@ -1667,10 +1668,11 @@ let keeper_code_query_descriptor () =
     ~name:schema.name
     ~description:schema.description
     ~handler:Tool_keeper_code_query_dispatch
-    (* Reads code and writes nothing the Keeper asked for. It does start a
-       language server, inside the Keeper's sandbox for this one question,
-       and the session ends it; the caller is left holding an answer or a
-       refusal. The wait is the session budget, not one a caller states. *)
+    (* Reads code and writes nothing the Keeper asked for. A call that names
+       a [question] does start a language server, inside the Keeper's sandbox
+       for this one question, and the session ends it; the caller is left
+       holding an answer or a refusal. The wait is the session budget, not
+       one a caller states. *)
     (* Concurrent: each question is its own session, and the endpoint's
        session lease bounds how many run at once. *)
     ~ordinary_execution_mode:Concurrent

@@ -1,0 +1,288 @@
+(** What a Keeper is told about a name or a file, for each way the sandbox can
+    answer. The programs' output is given here; that the real programs give it
+    is [test_keeper_code_lookup_in_image]. *)
+
+module Answer = Masc.Keeper_code_lookup
+module Lookup = Masc.Keeper_sandbox_code_lookup
+module Read = Masc.Keeper_sandbox_tree_read
+
+let root = "/keeper"
+let repo = root ^ "/repo"
+let budget_sec = 15.0
+let folder = repo ^ "\000d\000"
+
+(* A sandbox that gives these answers in turn. [asked] holds each command's
+   operands, after the script. *)
+let sandbox answers =
+  let left = ref answers in
+  let asked = ref [] in
+  let run ~timeout_sec:_ argv =
+    asked := List.drop 4 argv :: !asked;
+    match !left with
+    | [] -> Alcotest.fail "the sandbox was asked once more than expected"
+    | answer :: rest ->
+      left := rest;
+      answer
+  in
+  run, asked
+;;
+
+let finished output = Ok (Lookup.exit_of_ending Lookup.Finished, output)
+let stopped output = Ok (Lookup.exit_of_ending Lookup.Out_of_time, output)
+let refused refusal = Ok (Lookup.exit_of_refusal refusal, "")
+
+let found hits =
+  folder
+  ^ String.concat
+      ""
+      (List.map (fun (file, line) -> Printf.sprintf "./%s\000%d:alpha\n" file line) hits)
+;;
+
+(* What Ctags prints for a file it reads: a row for the file, and one for
+   each definition. *)
+let read_file definitions =
+  String.concat
+    ""
+    ({|{"_type": "tag", "name": "file", "line": 1, "extras": "inputFile"}|}
+     :: List.map
+          (fun (name, line) -> Printf.sprintf {|%s{"_type": "tag", "name": "%s", "line": %d}|} "\n" name line)
+          definitions)
+  ^ "\n=\n"
+;;
+
+let unread_file = "=\n"
+
+(* The lines asked for around a definition, from the first line of a file. *)
+let window lines = String.concat "\n" lines ^ "\n\000"
+
+let by_name run =
+  match Answer.by_name ~run ~budget_sec ~root ~path:repo ~symbol:"alpha" with
+  | Ok text -> text
+  | Error _ -> Alcotest.fail "a name that was found was not answered"
+;;
+
+let position text part =
+  match String_util.find_substring text part with
+  | Some at -> at
+  | None -> Alcotest.failf "%S is not in the answer:\n%s" part text
+;;
+
+let says text part = ignore (position text part)
+
+let silent_on text part =
+  Alcotest.(check bool)
+    (Printf.sprintf "%S is not in the answer:\n%s" part text)
+    false
+    (String_util.contains_substring text part)
+;;
+
+let in_order text parts =
+  let places = List.map (position text) parts in
+  Alcotest.(check (list int)) ("in this order:\n" ^ text) (List.sort Int.compare places) places
+;;
+
+let test_definitions_come_before_uses () =
+  let run, _ =
+    sandbox
+      [ finished
+          (found
+             [ "test/test_a.ml", 3; "lib/a.ml", 2; "lib/a.ml", 5; "lib/a.mli", 1; "lib/b.ml", 7 ])
+        (* The files are read in the order shown: interface, the rest by
+           name, tests. *)
+      ; finished
+          (folder
+           ^ read_file [ "A", 1; "alpha", 1 ]
+           ^ read_file [ "A", 1; "alpha", 2; "beta", 5 ]
+           ^ read_file [ "other", 1 ]
+           ^ read_file [])
+      ; finished
+          (folder
+           ^ window
+               [ "val alpha : int ->"; "  string"; "(** Turns a number"; "    into text. *)"; ""; "val beta : int" ]
+           ^ window [ "(* top *)"; "let alpha n ="; "  string_of_int n" ])
+      ]
+  in
+  let text = by_name run in
+  in_order
+    text
+    [ "repo/lib/a.mli:1 val alpha : int -> string"
+    ; "Turns a number into text."
+    ; "repo/lib/a.ml:2 let alpha n ="
+    ; "repo/lib/a.ml: 5"
+    ; "repo/lib/b.ml: 7"
+    ; "repo/test/test_a.ml: 3"
+    ];
+  silent_on text "string_of_int";
+  silent_on text "val beta"
+;;
+
+(* A comment that ends right above a declaration is about it. *)
+let test_a_comment_above_is_read () =
+  let run, _ =
+    sandbox
+      [ finished (found [ "a.ts", 5 ])
+      ; finished (folder ^ read_file [ "alpha", 5 ])
+      ; finished
+          (folder
+           ^ window
+               [ "import x"
+               ; "/**"
+               ; " * Names the"
+               ; " * first one. */"
+               ; "export function alpha("
+               ; "  value: string,"
+               ; "): string {"
+               ; "  return value"
+               ])
+      ]
+  in
+  let text = by_name run in
+  says text "export function alpha( value: string, ): string {";
+  says text "Names the first one.";
+  silent_on text "return value"
+;;
+
+let test_an_unrecognised_definition_is_not_denied () =
+  let run, _ =
+    sandbox [ finished (found [ "a.ml", 4; "notes.txt", 1 ]); finished (folder ^ read_file [] ^ unread_file) ]
+  in
+  let text = by_name run in
+  says text "repo/a.ml: 4";
+  says text "repo/notes.txt: 1"
+;;
+
+let test_no_text_asks_nothing_more () =
+  let run, asked = sandbox [ finished folder ] in
+  says (by_name run) "repo";
+  Alcotest.(check int) "one command" 1 (List.length !asked)
+;;
+
+let test_many_files_are_told_apart_in_part () =
+  let extra = 30 in
+  let sources = List.init Answer.files_told_apart (Printf.sprintf "lib/f%03d.ml") in
+  let tests = List.init extra (Printf.sprintf "test/t%03d.ml") in
+  let run, asked =
+    sandbox
+      [ finished (found (List.map (fun file -> file, 1) (tests @ sources)))
+      ; finished (folder ^ String.concat "" (List.map (fun _ -> read_file []) sources))
+      ]
+  in
+  let text = by_name run in
+  (match !asked with
+   | [ tagged; _ ] ->
+     Alcotest.(check (list string))
+       "the tests are what is left out"
+       (List.map (fun file -> "./" ^ file) sources)
+       (List.drop 3 tagged)
+   | _ -> Alcotest.fail "expected one search and one listing");
+  says text (string_of_int (Answer.files_told_apart + extra))
+;;
+
+let test_a_cut_search_gives_a_lower_bound () =
+  let row = "./a.ml\0001:alpha\n" in
+  let rows = String.concat "" (List.init ((Lookup.search_max_bytes / String.length row) + 1) (fun _ -> row)) in
+  let whole, _ = sandbox [ finished (folder ^ row); finished (folder ^ read_file []) ] in
+  let cut, _ = sandbox [ finished (folder ^ rows); finished (folder ^ read_file []) ] in
+  silent_on (by_name whole) "at least";
+  says (by_name cut) "at least"
+;;
+
+(* What was found before the program was stopped is still told. *)
+let test_a_stopped_listing_keeps_what_it_read () =
+  let run, _ =
+    sandbox
+      [ finished (found [ "a.ml", 1; "b.ml", 1; "c.ml", 1; "d.ml", 1 ])
+      ; stopped (folder ^ read_file [ "alpha", 1 ] ^ read_file [] ^ {|{"_type": "tag", "name": "al|})
+      ; finished (folder ^ window [ "let alpha = 1" ])
+      ]
+  in
+  let text = by_name run in
+  in_order text [ "repo/a.ml:1 let alpha = 1"; "repo/b.ml: 1"; "repo/c.ml: 1"; "repo/d.ml: 1" ];
+  (* c.ml and d.ml, which nobody looked into. *)
+  says text "2 files"
+;;
+
+let test_without_ctags_the_places_are_told () =
+  let run, _ = sandbox [ finished (found [ "a.ml", 4 ]); refused Lookup.Ctags_missing ] in
+  let text = by_name run in
+  in_order text [ "repo/a.ml: 4"; "Universal Ctags" ]
+;;
+
+let test_no_time_left_still_answers () =
+  let run, asked = sandbox [ finished (found [ "a.ml", 4 ]) ] in
+  match
+    Answer.by_name ~run ~budget_sec:(Lookup.shortest_run_sec /. 2.) ~root ~path:repo ~symbol:"alpha"
+  with
+  | Error _ -> Alcotest.fail "the places were found"
+  | Ok text ->
+    says text "repo/a.ml: 4";
+    Alcotest.(check int) "nothing is started without time for it" 1 (List.length !asked)
+;;
+
+let test_the_sandbox_refusal_reaches_the_caller () =
+  let run, _ = sandbox [ refused Lookup.Outside_root ] in
+  match Answer.by_name ~run ~budget_sec ~root ~path:repo ~symbol:"alpha" with
+  | Error (Answer.Lane (Read.Refused Lookup.Outside_root)) -> ()
+  | Ok _ | Error _ -> Alcotest.fail "a place outside the root was answered for"
+;;
+
+(* --- a file's outline --- *)
+
+let file = repo ^ "/a.ml\000f\000"
+let outline run = Answer.outline ~run ~budget_sec ~root ~path:(repo ^ "/a.ml")
+
+let test_an_outline_is_what_the_lines_say () =
+  let run, _ =
+    sandbox
+      [ finished
+          (file
+           ^ read_file [ "A", 1; "t", 2; "left", 2; "alpha", 4 ]
+           ^ "\000(* top *)\ntype t = { left : int }\n\nlet alpha n =\n  n\n")
+      ]
+  in
+  match outline run with
+  | Error _ -> Alcotest.fail "a file Ctags reads has an outline"
+  | Ok text ->
+    Alcotest.(check (list string))
+      "each line once, and no name the file does not write"
+      [ "repo/a.ml"; "2: type t = { left : int }"; "4: let alpha n =" ]
+      (String.split_on_char '\n' text)
+;;
+
+let test_an_outline_needs_ctags () =
+  let without, _ = sandbox [ refused Lookup.Ctags_missing ] in
+  (match outline without with
+   | Error (Answer.Lane (Read.Refused Lookup.Ctags_missing)) -> ()
+   | Ok _ | Error _ -> Alcotest.fail "an outline without Ctags");
+  let unknown, _ = sandbox [ finished (file ^ unread_file ^ "\000text\n") ] in
+  (match outline unknown with
+   | Error (Answer.Unknown_language _) -> ()
+   | Ok _ | Error _ -> Alcotest.fail "a file Ctags does not read has no outline");
+  let slow, _ = sandbox [ stopped (file ^ "\000let alpha = 1\n") ] in
+  match outline slow with
+  | Error (Answer.Outline_unfinished Lookup.Out_of_time) -> ()
+  | Ok _ | Error _ -> Alcotest.fail "a file Ctags did not finish has no outline"
+;;
+
+let () =
+  let case name test = Alcotest.test_case name `Quick test in
+  Alcotest.run
+    "keeper_code_lookup"
+    [ ( "name"
+      , [ case "definitions come before uses" test_definitions_come_before_uses
+        ; case "a comment above is read" test_a_comment_above_is_read
+        ; case "an unrecognised definition is not denied" test_an_unrecognised_definition_is_not_denied
+        ; case "no text asks nothing more" test_no_text_asks_nothing_more
+        ; case "many files are told apart in part" test_many_files_are_told_apart_in_part
+        ; case "a cut search gives a lower bound" test_a_cut_search_gives_a_lower_bound
+        ; case "a stopped listing keeps what it read" test_a_stopped_listing_keeps_what_it_read
+        ; case "without Ctags the places are told" test_without_ctags_the_places_are_told
+        ; case "no time left still answers" test_no_time_left_still_answers
+        ; case "the sandbox's refusal reaches the caller" test_the_sandbox_refusal_reaches_the_caller
+        ] )
+    ; ( "outline"
+      , [ case "an outline is what the lines say" test_an_outline_is_what_the_lines_say
+        ; case "an outline needs Ctags" test_an_outline_needs_ctags
+        ] )
+    ]
+;;

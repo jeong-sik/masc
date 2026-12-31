@@ -133,6 +133,71 @@ let request_of args =
 let validate_args args = Result.map (fun _ -> ()) (request_of args)
 ;;
 
+(* What a Keeper asks. [question] alone decides whether a language server
+   answers: a call that names one and misses the position is refused, not
+   answered from the text, because the caller would read a text match as the
+   exact answer. *)
+type keeper_question =
+  | Definitions_of of string
+  | Outline_of_file
+  | Ask_server of request
+
+let given args key =
+  match Json_util.assoc_member_opt key args with
+  | None | Some `Null -> None
+  | Some value -> Some value
+;;
+
+(* An argument that may be left out. Blank is left out, as for Grep. *)
+let optional_string args key =
+  match given args key with
+  | None -> Ok None
+  | Some (`String value) when String.contains value '\000' ->
+    Error (Printf.sprintf "%s contains a NUL byte" key)
+  | Some (`String value) -> Ok (String_util.trim_nonempty value)
+  | Some _ -> Error (Printf.sprintf "%s must be text" key)
+;;
+
+let only_with_question args key =
+  match given args key with
+  | None -> Ok ()
+  | Some _ ->
+    Error
+      (Printf.sprintf
+         "%s is only for the language server: give question too, or leave %s out"
+         key
+         key)
+;;
+
+let keeper_question_of args =
+  if Keeper_tool_effect_vocabulary.asks_language_server args
+  then
+    let* request = request_of args in
+    match request.asked with
+    | At_name _ -> Ok (Ask_server request)
+    | Outline -> Error "question must be definition, hover or references. For a file's outline give path alone"
+  else
+    let* () = only_with_question args "line" in
+    let* () = only_with_question args "occurrence" in
+    let* () =
+      match given args "endpoint" with
+      | None -> Ok ()
+      | Some _ -> Error "keeper_code_query only uses the Keeper's own sandbox"
+    in
+    let* symbol = optional_string args "symbol" in
+    let* path = optional_string args "path" in
+    let* (_ : string option) = optional_string args "cwd" in
+    match symbol, path with
+    | Some symbol, _ when String.exists (fun c -> c = '\n' || c = '\r') symbol ->
+      Error "symbol must be one name on one line"
+    | Some symbol, _ -> Ok (Definitions_of symbol)
+    | None, Some _ -> Ok Outline_of_file
+    | None, None ->
+      Error
+        "give symbol for where a name is defined and appears, path for a file's outline, or \
+         question with path, line and symbol for the language server"
+;;
+
 (* The Gate stores the call and what it would run. Replay reads the call
    back; the server and root are recomputed and the Gate compares them. *)
 let gate_input ~args ~argv ~root ~(document : Lsp_questions.document) =
@@ -174,13 +239,25 @@ let where_to_install (meta : Keeper_meta_contract.keeper_meta) =
       "The microVM image %S does not have it: the operator installs it in that image or \
        gives this Keeper another sandbox_image."
       image
+  | Keeper_types_profile_sandbox.Docker, Some image ->
+    Printf.sprintf
+      "The Docker image %S does not have it: the operator installs it in that image or \
+       gives this Keeper another sandbox_image."
+      image
   | Keeper_types_profile_sandbox.Micro_vm, None ->
     "This Keeper's microVM image does not have it: the operator installs it in the image \
      or gives this Keeper another sandbox_image."
   | Keeper_types_profile_sandbox.Remote_ssh, _ ->
     "The operator installs it on this Keeper's endpoint."
-  | Keeper_types_profile_sandbox.Docker, _ ->
+  | Keeper_types_profile_sandbox.Docker, None ->
     "The operator installs it where this Keeper's sandbox runs."
+;;
+
+let sandbox_image_field (meta : Keeper_meta_contract.keeper_meta) =
+  ( "sandbox_image"
+  , match meta.sandbox_image with
+    | Some image -> `String image
+    | None -> `Null )
 ;;
 
 (* Known before the session opens, so it is told apart from a server that
@@ -215,10 +292,7 @@ let server_unavailable ~(meta : Keeper_meta_contract.keeper_meta) ~language miss
       [ "failure", `String "server_unavailable"
       ; "language", `String lang
       ; "missing", missing_json
-      ; ( "sandbox_image"
-        , match meta.sandbox_image with
-          | Some image -> `String image
-          | None -> `Null )
+      ; sandbox_image_field meta
       ]
   }
 ;;
@@ -608,10 +682,120 @@ let handle_with_endpoint ~endpoint ~clock ~servers ~config ~meta ~authorize ~arg
   | Ok request -> ask ~start_time ~endpoint ~clock ~servers ~config ~meta ~authorize ~args request
 ;;
 
+(* --- a name, or a file's outline ------------------------------------------ *)
+
+(* Classed the way Read classes the same refusal of the same path. *)
+let lookup_refusal ~meta ~raw_path : Keeper_sandbox_code_lookup.refusal -> refusal =
+  let path_refusal said =
+    { class_ = Tool_result.Policy_rejection
+    ; message = Printf.sprintf "%s: %s" raw_path said
+    ; fields = []
+    }
+  in
+  let unproven said =
+    { class_ = Tool_result.Runtime_failure
+    ; message = Printf.sprintf "%s: %s" raw_path said
+    ; fields = []
+    }
+  in
+  let missing program said =
+    { class_ = Tool_result.Dependency_unavailable
+    ; message = said ^ " " ^ where_to_install meta
+    ; fields =
+        [ "failure", `String "program_missing"
+        ; "missing", `Assoc [ "program", `String program ]
+        ; sandbox_image_field meta
+        ]
+    }
+  in
+  function
+  | Path_missing -> path_refusal "nothing is there"
+  | Not_a_file_or_directory -> path_refusal "it is neither a file nor a folder"
+  | Is_a_directory ->
+    path_refusal "it is a folder. Give symbol with it to look for a name there, or name one file"
+  | Outside_root -> path_refusal "it leads outside your Keeper root"
+  | Enter_failed -> unproven "it could not be entered"
+  | Unresolved -> unproven "the sandbox could not resolve it"
+  | Root_moved -> unproven "the Keeper root no longer resolves to the folder it was configured as"
+  | Rg_missing -> missing "rg" "Looking a name up needs ripgrep (rg)."
+  | Ctags_missing ->
+    missing "ctags" "A file's outline needs Universal Ctags with JSON output."
+;;
+
+let lookup_failure ~meta ~raw_path = function
+  | Keeper_code_lookup.Lane (Keeper_sandbox_tree_read.Refused refusal) ->
+    lookup_refusal ~meta ~raw_path refusal
+  | Keeper_code_lookup.Lane
+      (Keeper_sandbox_tree_read.Not_running detail | Keeper_sandbox_tree_read.Unreadable detail) ->
+    sandbox (Printf.sprintf "%s could not be read in the sandbox: %s" raw_path detail)
+  | Keeper_code_lookup.Search_failed ->
+    { class_ = Tool_result.Runtime_failure
+    ; message = Printf.sprintf "%s: rg ended with an error before it found anything" raw_path
+    ; fields = []
+    }
+  | Keeper_code_lookup.Unknown_language file ->
+    caller (Printf.sprintf "%s: Ctags does not read this kind of file. Use Read." file)
+  | Keeper_code_lookup.Outline_unfinished ending ->
+    { class_ = Tool_result.Runtime_failure
+    ; message =
+        Printf.sprintf
+          "%s: Ctags %s"
+          raw_path
+          (match ending with
+           | Keeper_sandbox_code_lookup.Out_of_time -> "did not finish in the time a read has"
+           | Keeper_sandbox_code_lookup.Finished | Keeper_sandbox_code_lookup.Ended_badly ->
+             "ended before it finished the file")
+    ; fields = []
+    }
+;;
+
+(* Where the call's [cwd] and [path] lead, spelled as Grep spells them. *)
+let lookup_path ~config ~(meta : Keeper_meta_contract.keeper_meta) args =
+  let* args =
+    match meta.sandbox_profile with
+    | Keeper_types_profile_sandbox.Docker | Keeper_types_profile_sandbox.Micro_vm -> Ok args
+    | Keeper_types_profile_sandbox.Remote_ssh ->
+      Keeper_sandbox_remote_lane.workspace_root ~config ~meta
+      |> Result.map_error (fun detail ->
+        sandbox ("the Keeper's sandbox is not reachable: " ^ detail))
+      |> Result.map (fun remote_workspace_root ->
+        Keeper_workspace_namespace.project_file_args ~remote_workspace_root ~config ~meta args)
+  in
+  let of_path_refusal ({ failure_class; message } : Keeper_alerting_path.path_refusal) =
+    { class_ = failure_class; message; fields = [] }
+  in
+  let* host_path =
+    (let* host_path = Keeper_tool_execute_path.resolve_tool_read_path ~config ~meta ~args in
+     let* () = Keeper_sandbox_containment.check_read_target ~config ~meta ~target:host_path in
+     Ok host_path)
+    |> Result.map_error of_path_refusal
+  in
+  Keeper_sandbox_read_backend.confined_path_of_host ~config ~meta ~host_path
+  |> Result.map_error (fun detail ->
+    { class_ = Tool_result.Policy_rejection; message = detail; fields = [] })
+;;
+
+let look_up ~start_time ~run ~config ~meta ~args read =
+  let raw_path =
+    match optional_string args "path", optional_string args "cwd" with
+    | Ok (Some path), _ -> path
+    | _, Ok (Some cwd) -> cwd
+    | _ -> "your Keeper root"
+  in
+  let budget_sec = Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Read () in
+  let answer =
+    let* { Keeper_sandbox_read_backend.path; root } = lookup_path ~config ~meta args in
+    read ~run ~budget_sec ~root ~path |> Result.map_error (lookup_failure ~meta ~raw_path)
+  in
+  match answer with
+  | Ok text -> Keeper_tool_execution.success text
+  | Error refusal -> refused ~start_time refusal
+;;
+
 let docker_refusal =
-  "keeper_code_query runs a language server inside this Keeper's sandbox, and a \
-   Docker sandbox has no session to run one in (remote_ssh and microVM do). The \
-   server does not run on the host instead."
+  "A question runs a language server inside this Keeper's sandbox, and a Docker \
+   sandbox has no session to run one in (remote_ssh and microVM do). The server does \
+   not run on the host instead. symbol or path without question works here."
 ;;
 
 let handle ~turn_sandbox_factory ~config ~(meta : Keeper_meta_contract.keeper_meta) ~authorize ~name ~args =
@@ -623,9 +807,15 @@ let handle ~turn_sandbox_factory ~config ~(meta : Keeper_meta_contract.keeper_me
     try
       (* The arguments are checked before the endpoint is reached: reaching
          it may preflight an SSH endpoint or start a microVM guest. *)
-      match request_of args with
+      let look_up read =
+        let run = Keeper_sandbox_code_lookup.run_in_sandbox ~turn_sandbox_factory ~config ~meta in
+        Some (look_up ~start_time ~run ~config ~meta ~args read)
+      in
+      match keeper_question_of args with
       | Error message -> refuse (caller message)
-      | Ok request ->
+      | Ok (Definitions_of symbol) -> look_up (Keeper_code_lookup.by_name ~symbol)
+      | Ok Outline_of_file -> look_up Keeper_code_lookup.outline
+      | Ok (Ask_server request) ->
         (match meta.sandbox_profile, Eio_context.get_clock_opt () with
          | Keeper_types_profile_sandbox.Docker, _ -> refuse (sandbox docker_refusal)
          | (Remote_ssh | Micro_vm), None ->

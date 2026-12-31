@@ -53,7 +53,7 @@ let of_handler (handler : Keeper_tool_descriptor.runtime_handler) =
      none means the file no longer matches the published catalog, which
      re-reading does not clear, so the model tells the operator. *)
   | Keeper_tool_descriptor.Tool_skill_update -> Failure_returns_to_model
-  (* A code query starts a language server, but the pool owns it
+  (* A code query may start a language server, but the pool owns it
      and the turn ends it either way, so a failed call leaves the
      caller holding nothing. It answers with the readers. *)
   | ( Keeper_tool_descriptor.Tool_keeper_code_query_dispatch

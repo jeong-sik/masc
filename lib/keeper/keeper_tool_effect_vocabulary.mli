@@ -37,7 +37,16 @@ val runs_command : Outside_text_laws.effect_kind
 (** [Tool_execute]. *)
 
 val queries_code : Outside_text_laws.effect_kind
-(** [Tool_keeper_code_query_dispatch]. *)
+(** [Tool_keeper_code_query_dispatch], when it starts a language server. *)
+
+val asks_language_server : Yojson.Safe.t -> bool
+(** Whether a [keeper_code_query] call names a [question]. The handler starts
+    a language server for such a call and for no other. *)
+
+val code_query : Yojson.Safe.t -> Outside_text_laws.effect_kind
+(** {!queries_code} for a call that {!asks_language_server}. A name or a
+    file's outline is read the way [Tool_search_files] reads: no code of the
+    project runs. *)
 
 val writes_file : Outside_text_laws.effect_kind
 (** [Tool_edit_file], [Tool_write_file] and [Tool_ide_annotate]. *)

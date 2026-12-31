@@ -77,6 +77,18 @@ let test_a_piped_result_is_not_the_workspaces () =
   check "runs_code [workspace,unknown]"
     (execute [ "stdin_result", `String (String.make 64 'a') ])
 
+(* A name or a file is read as Grep reads. Only a question starts a language
+   server, which may run the project's code. *)
+let test_only_a_question_runs_code () =
+  let code_query fields =
+    E.of_call ~sandbox:Sandbox.(Micro_vm, Network_none) (descriptor "keeper_code_query") (`Assoc fields)
+  in
+  let symbol = "symbol", `String "alpha" in
+  check "within [workspace]" (code_query [ symbol ]);
+  check "within [workspace]" (code_query [ "path", `String "a.ml" ]);
+  check "runs_code [workspace]"
+    (code_query [ symbol; "question", `String "hover"; "path", `String "a.ml"; "line", `Int 1 ])
+
 (* The answer quotes the document, and the store keeps no writer of a file. *)
 let test_a_published_file_is_not_the_keepers () =
   let publish document =
@@ -402,6 +414,7 @@ let () =
         ; Alcotest.test_case "the kind stated before a call" `Quick test_the_kind_before_a_call
         ; Alcotest.test_case "a piped result is not the workspace's" `Quick
             test_a_piped_result_is_not_the_workspaces
+        ; Alcotest.test_case "only a question runs code" `Quick test_only_a_question_runs_code
         ; Alcotest.test_case "a published file is not the Keeper's text" `Quick
             test_a_published_file_is_not_the_keepers
         ; Alcotest.test_case "an exported tool names its Add-on" `Quick

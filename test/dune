@@ -689,6 +689,8 @@
   test_keeper_runtime_trust_snapshot
   test_lsp_process_manager
   test_keeper_tool_code_query
+  test_keeper_code_lookup
+  test_keeper_code_lookup_in_image
   test_lsp_questions
   test_lsp_message_router
   test_lsp_workspace_pool
@@ -1048,6 +1050,8 @@
   test_keeper_runtime_trust_snapshot
   test_lsp_process_manager
   test_keeper_tool_code_query
+  test_keeper_code_lookup
+  test_keeper_code_lookup_in_image
   test_lsp_questions
   test_lsp_message_router
   test_lsp_workspace_pool

@@ -84,11 +84,13 @@ let session_loop ~socket = String.concat "\n" [
 (* A started process: [ask] sends one script and reads its answer, and
    stops the process with its group when it does not answer; [close] closes
    its socket, so a process that leaves its loop exits by itself, then stops
-   what is left. Both return once the process has ended. [started_at] is when
-   it connected; what a script set through CDP lives as long as it does. *)
+   what is left. Both return once the process has ended. [left] is true once
+   it has ended by itself. [started_at] is when it connected; what a script
+   set through CDP lives as long as it does. *)
 type session_process = {
   ask : timeout_s:float option -> id:int -> string -> (string, Peer.run_failure) result;
   close : unit -> unit;
+  left : unit -> bool;
   started_at : float }
 type session = { sw : Eio.Switch.t; env : Eio_unix.Stdenv.base; command : string; socket : string;
   mutable current : session_process option; mutable next_id : int }
@@ -179,6 +181,11 @@ let start_session t ~timeout_s =
           match connected with
           | Error failure -> ignore (Eio.Promise.try_resolve set_ready (Error failure))
           | Ok (process, flow) ->
+              let left = ref false in
+              Eio.Fiber.fork_daemon ~sw:process_sw (fun () ->
+                ignore (Eio.Process.await process : Eio.Process.exit_status);
+                left := true;
+                `Stop_daemon);
               let reader = Eio.Buf_read.of_flow flow ~initial_size:read_chunk_bytes ~max_size:Peer.output_limit_bytes in
               let ended_now () =
                 (* The socket closed: the process is ending, and its status says how. *)
@@ -206,7 +213,7 @@ let start_session t ~timeout_s =
                 (try Eio.Flow.shutdown flow `All with Eio.Io _ -> ());
                 ignore (Eio.Time.with_timeout clock stop_grace_s (fun () -> Ok (Eio.Process.await process)));
                 stop () in
-              ignore (Eio.Promise.try_resolve set_ready (Ok {ask; close; started_at = Eio.Time.now clock}));
+              ignore (Eio.Promise.try_resolve set_ready (Ok {ask; close; left = (fun () -> !left); started_at = Eio.Time.now clock}));
               Eio.Promise.await stop_requested) with
         | () -> ()
         | exception (Eio.Io _ as exn) ->
@@ -231,6 +238,11 @@ let run_session t ~window_s script =
     let deadline = Option.map (fun seconds -> Eio.Time.now clock +. seconds) timeout_s in
     let startup_window = match timeout_s with Some seconds -> seconds
       | None -> B.reply_timeout_sec B.Tabs_list -. stop_grace_s in
+    (* masc's own browser takes the process along when it ends. Nothing of this
+       script ran there, so another process takes it. *)
+    (match t.current with
+     | Some process when process.left () -> t.current <- None; process.close ()
+     | Some _ | None -> ());
     let started = match t.current with
       | Some process -> Ok process
       | None -> start_session t ~timeout_s:startup_window in
@@ -246,7 +258,9 @@ let run_session t ~window_s script =
       | exception (Eio.Cancel.Cancelled _ as exn) -> t.current <- None; raise exn
 let runner t : Peer.runner = fun ~window_s script -> run_session t ~window_s:(Some window_s) script
 let native_runner t script = run_session t ~window_s:None script
-let sdk_process_started_at t = Option.map (fun process -> process.started_at) t.current
+let sdk_process_started_at t = match t.current with
+  | Some process when not (process.left ()) -> Some process.started_at
+  | Some _ | None -> None
 
 (* The connection's end: the process leaves its loop once its socket closes. *)
 let end_session t = match t.current with

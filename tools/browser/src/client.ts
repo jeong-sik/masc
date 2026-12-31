@@ -19,6 +19,8 @@ export interface Line {
   close: () => void
   /** Waits for that process to end. Nothing else but an open call keeps a script alive for this connection. */
   ended: () => Promise<void>
+  /** Settles once that process has ended. Waiting for it keeps no script alive. */
+  over: Promise<void>
 }
 
 /** The socket at the path, or nothing when no process listens there. */
@@ -122,6 +124,7 @@ export function over(socket: Socket): Line {
     },
     hear: heard => { listener = heard },
     ended: () => { socket.ref(); return ended },
+    over: ended,
     close: () => { socket.end() },
   }
 }

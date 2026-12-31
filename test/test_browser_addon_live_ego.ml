@@ -162,6 +162,7 @@ for raw in stream:
     if script=='exit':print('leaving');sys.stdout.flush();sys.exit(4)
     lines=['x'*int(script[4:])] if script.startswith('big ') else ['%d %d'%(os.getpid(),count)]
     stream.write(json.dumps({'id':command['id'],'lines':lines})+'\n');stream.flush()
+    if script=='answer and leave':sys.exit(0)
 |}
 
 (* A stand-in that writes its pid next to itself and never connects, so a
@@ -277,7 +278,14 @@ let test_one_process_runs_the_connections_commands () =
          check int "a process that left" 4 code;
          check bool "says what it wrote" true (String_util.contains_substring output "leaving")
        | Ok _ | Error _ -> fail "expected the process to have left");
-      ignore (held "count");
+      let leaving, _ = held "answer and leave" in
+      (match Eio.Time.with_timeout clock 5. (fun () ->
+         while Option.is_some (started_at ()) do Eio.Time.sleep clock 0.01 done; Ok ()) with
+       | Ok () -> ()
+       | Error `Timeout -> fail "a process that left between two scripts is still told of as running");
+      let after, count = held "count" in
+      check bool "a script after the process left runs in another" true (after <> leaving);
+      check int "which starts with it" 1 count;
       let started = Eio.Time.now clock in
       Ego.end_session session;
       check bool "a process that leaves its loop is not waited out" true (Eio.Time.now clock -. started < 1.))))

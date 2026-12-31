@@ -1,6 +1,6 @@
 // Fields of which one is on at a time, such as the radios of one name.
 import { naming } from './code.ts'
-import { type Field, heldBy, type Node, nodesIn, type Screen, turned, withEach } from './screen.ts'
+import { type Field, heldBy, type Node, nodesIn, type Screen, turned, type Use, withEach } from './screen.ts'
 
 type Choice = Field & { readonly among: string }
 type Groups = ReadonlyMap<string, readonly Choice[]>
@@ -33,17 +33,19 @@ export interface Choices {
   readonly isTorn: (node: Node) => boolean
   /** The groups that these nodes have together, and none of them alone. */
   readonly across: (nodes: readonly Node[]) => readonly string[]
-  /** Those that this node has as a whole, and nothing that it holds. A component is one thing, whatever stands in it. */
+  /** Those that this node has as a whole, and nothing that it holds. A component holds what it is given at this place. All else in it is one thing. */
   readonly begunIn: (node: Node) => readonly string[]
 }
 export function choicesOf(screen: Screen): Choices {
   const all = groupsIn([screen.body, ...screen.under.map(one => one.node), ...screen.over.map(one => one.node)]), within = (nodes: readonly Node[]) => (all.size ? [...groupsIn(nodes)] : [])
   const wholeIn = (nodes: readonly Node[]) => within(nodes).flatMap(([among, some]) => (some.length === all.get(among)?.length ? [among] : []))
-  const across: Choices['across'] = nodes => { const alone = new Set(nodes.flatMap(node => wholeIn([node]))); return wholeIn(nodes).filter(among => !alone.has(among)) }
+  /** Those that these have as a whole, and none of `held` by itself. */
+  const begun = (nodes: readonly Node[], held: readonly Node[]) => { const alone = new Set(held.flatMap(node => wholeIn([node]))); return wholeIn(nodes).filter(among => !alone.has(among)) }
+  const givenTo = ({ gives = {} }: Use) => Object.values(gives).flatMap(gift => (gift.is === 'nodes' ? gift.nodes : []))
   return {
-    across,
+    across: nodes => begun(nodes, nodes),
     first: among => all.get(among)?.find(one => one.on)?.value ?? '',
-    begunIn: node => (node.is === 'field' || node.use?.is !== undefined ? wholeIn([node]) : across(heldBy(node))),
+    begunIn: node => begun([node], node.use?.is === undefined ? heldBy(node) : givenTo(node.use)),
     isTorn: node => within([node]).some(([among, some]) => some.length !== all.get(among)?.length),
   }
 }

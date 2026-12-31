@@ -76,7 +76,7 @@ export const FREE: Style = {
 /** `MARK` is the attribute that holds the mark of an element, and the names of all that the engine writes begin with `OURS`. */
 export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE: Style): Promise<LayoutBox> {
   const UNSEEN = /^(style|script|template|head|noscript|datalist)$/, WHOLE = /^(input|textarea|select|progress|meter|img|video|canvas|iframe|audio)$/
-  const MOVES = ['transform', 'rotate', 'scale', 'translate', 'transform-origin'], NOWHERE = /^(style|slot|data-eyes|srcset|sizes|on\w+)$/
+  const MOVES = ['transform', 'rotate', 'scale', 'translate', 'transform-origin'], NOWHERE = /^(style|slot|data-eyes|srcset|sizes|checked|on\w+)$/
   const hundredth = (n: number) => Math.round(n * 100) / 100
   const areaOf = (r: DOMRect): Area => ({ x: hundredth(r.left + scrollX), y: hundredth(r.top + scrollY), w: hundredth(r.width), h: hundredth(r.height) })
 

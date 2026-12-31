@@ -14,9 +14,9 @@ const labelOf = (method: string, params: Record<string, any>): string => {
 const SILENT = 40_000
 `)
 swap('  let next = 0, alive = true\n', `  let next = 0, alive = true
-  const asked = new Map<number, { what: string; page: string; at: number }>(), past: string[] = []
+  const asked = new Map<number, { what: string; page: string; at: number; isEvent?: boolean }>(), past: string[] = []
   const began = Date.now()
-  let isTold = false
+  let told = 0, heardAt = Date.now()
   const say = (line: string) => { if (process.env.WAITS) appendFileSync(process.env.WAITS, \`\${process.pid} \${line}\\n\`) }
   const answers = async (ms: number, work: Promise<unknown>): Promise<string> => {
     const at = Date.now(); let clock: ReturnType<typeof setTimeout> | undefined
@@ -24,10 +24,11 @@ swap('  let next = 0, alive = true\n', `  let next = 0, alive = true
     clearTimeout(clock)
     return \`\${came} after \${Date.now() - at} ms\`
   }
+  const seen = new Set<number>()
   const watch = setInterval(() => {
-    const late = [...asked.entries()].filter(([, one]) => Date.now() - one.at > SILENT)
-    if (isTold || !alive || !late.length) return
-    isTold = true
+    const isSilent = Date.now() - heardAt > SILENT, late = [...asked.entries()].filter(([, one]) => Date.now() - one.at > SILENT && (!one.isEvent || isSilent))
+    if (told > 2 || !alive || !late.length || seen.has(late[0]![0])) return
+    told++; seen.add(late[0]![0])
     void (async () => {
       const [first, one] = late[0]!, page = one.page || undefined
       say(\`STANDSTILL in \${process.argv.slice(1).join(' ').slice(-90)}, a browser of \${Math.round((Date.now() - began) / 1000)} s, call \${first} of \${next}\`)
@@ -71,4 +72,8 @@ swap('    waiting.set(id, { method, sessionId, resolve, reject })\n    write?.wr
     const done = () => { const one = asked.get(id); asked.delete(id); if (one) { past.push(\`\${id} \${one.what.slice(0, 110)} \${Date.now() - one.at}ms\`); if (past.length > 40) past.shift() } }
     waiting.set(id, { method, sessionId, resolve: answer => { done(); resolve(answer) }, reject: problem => { done(); reject(problem) } })
     write?.write(`)
+swap("      const message = JSON.parse(Buffer.concat(parts).toString('utf8')) as Message\n", "      const message = JSON.parse(Buffer.concat(parts).toString('utf8')) as Message\n      heardAt = Date.now()\n")
+swap("stop = listen(id, method, m => { stop(); waiting.delete(mark); resolve(m.params ?? {}) })\n            waiting.set(mark, { method, sessionId: id, resolve, reject })",
+  "stop = listen(id, method, m => { stop(); waiting.delete(mark); asked.delete(mark); resolve(m.params ?? {}) })\n            asked.set(mark, { what: `that it is told of ${method}`, page: id, at: Date.now(), isEvent: true })\n            waiting.set(mark, { method, sessionId: id, resolve, reject })")
+swap("          for (const key of [...listeners.keys()]) if (key.startsWith(`${id} `)) listeners.delete(key)\n", "          for (const key of [...listeners.keys()]) if (key.startsWith(`${id} `)) listeners.delete(key)\n          for (const [mark, one] of asked) if (one.isEvent && one.page === id) asked.delete(mark)\n")
 writeFileSync(file, text)

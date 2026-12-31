@@ -376,13 +376,13 @@ let open_ego_space ~replacing ~config ~access ~name ~profile =
      undone here, the second where the work stops. *)
   | exception exn -> Lane_addon_tool_call.raise_after ~undo:(fun () -> Eio_context.run_on_owner_domain abandoned) exn
 
-(* Returns once no ego installation is coming up, observing again after a
-   failure, or being detached. An
+(* Returns once no installation of [backends] is coming up, observing again
+   after a failure, or being detached. An
    installation a caller opened that ended is detached by its watcher; that
    is done here as well, so a reading does not find it between its end and
    its detach. One whose detach failed is not tried twice. *)
 type unsettled = Awaited of Lane_addon_instance.entry | Retired_here of Lane_addon_instance.entry
-let await_ego_installations_settled ~config =
+let await_ego_installations_settled ~config ~backends =
   match Eio_context.get_root_switch_opt () with
   | None -> ()
   | Some sw -> Lane_addon_tool_call.with_tool_call_owner (fun () ->
@@ -390,7 +390,7 @@ let await_ego_installations_settled ~config =
       | None -> ()
       | Some m ->
           let rec settle ~unretired =
-            let unsettled (e : Lane_addon_instance.entry) = if Option.is_none (backend_of e) then None else match standing e with
+            let unsettled (e : Lane_addon_instance.entry) = if not (List.exists (fun backend -> serves backend e) backends) then None else match standing e with
               | Coming_up | Recovering _ | Leaving -> Some (Awaited e)
               | Ended _ when e.Lane_addon_instance.caller_opened && not (List.mem e.Lane_addon_instance.instance_id unretired) -> Some (Retired_here e)
               | Serving _ | Ended _ | Removed -> None in

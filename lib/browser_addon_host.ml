@@ -238,7 +238,7 @@ let run_call ~config ~access ~principal ~reserved ~start_time run =
       let left=until -. Eio.Time.now clock in
       if left<=0. || not (unavailable answer) then answer else begin
         (match Eio.Time.with_timeout clock left (fun () ->
-            Lane_addon_ego_space.await_ego_installations_settled ~config;Ok ()) with
+            Lane_addon_ego_space.await_ego_installations_settled ~config ~backends:Browser_lane.Backend.all;Ok ()) with
          | Ok ()|Error `Timeout -> ());
         if installations ~config ~access=before then answer else take ()
       end in
@@ -248,15 +248,17 @@ type opened_space = { client : Browser_lane.client_info; already_open : bool; pr
 (* RFC-browser-ego-spaces 4.3. The runtime attaches the installation and
    waits for its worker; the connection it lists is read here, on a handle
    acquired after the attach so it holds the new service. A connection is
-   answered only when it is its Space's one controller and every ego
-   installation was observed: an installation that names a Space by its
-   number is not known by name to the runtime, so a second controller of that
-   Space is found here.
+   answered only when it is its Space's one controller and every
+   installation of its browser was observed: an installation that names a
+   Space by its number is not known by name to the runtime, so a second
+   controller of that Space is found here.
 
    Other installations come up and leave while this one is read: another
    caller opening another Space, a declaration applied. The reading waits
-   for them to settle, and is taken again each time the installations are
-   found changed after a reading that could not be answered. *)
+   for those of the same browser to settle, since only they can control this
+   Space; one of another browser that never settles does not hold it up. It
+   is taken again each time the installations are found changed after a
+   reading that could not be answered. *)
 let open_space ~config ~access ~principal ~reserved ~name ~profile =
   match principal with
   | Lane_addon_call_context.Anonymous -> Error (Space_refused "browser calls require verified host authority")
@@ -293,7 +295,7 @@ let open_space ~config ~access ~principal ~reserved ~name ~profile =
     ignore (Lane_addon_browser_service.call_browser_service ~config ~access ~service:opened.ego_service ~command
       : (Browser_addon_wire.reply,Browser_addon_client.error) result) in
   let rec confirm so_far =
-    Lane_addon_ego_space.await_ego_installations_settled ~config;
+    Lane_addon_ego_space.await_ego_installations_settled ~config ~backends:[opened.ego_service.backend];
     let before=installations () in
     (* A reading that could not be answered while the installations changed
        under it says nothing about this Space. *)

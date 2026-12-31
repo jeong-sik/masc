@@ -75,8 +75,8 @@ val open_space : config:Workspace.config -> access:Lane_addon_sources.access ->
     while nobody used it is not answered as open. The look ends within a read's
     window; when ego did not answer it, the listed connection is answered. A
     connection is answered only when no other installation lists the same Space
-    and every ego installation was observed. The reading waits for
-    installations that come up or leave, and is taken again each time they are
+    and every installation of its browser was observed. The reading waits for
+    installations of that browser that come up or leave, and is taken again each time they are
     found changed after a reading that could not be answered. An
     installation that declares the Space and lists no connection, as one
     whose Space ended does, is replaced by a new one when a caller

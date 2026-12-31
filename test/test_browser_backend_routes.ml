@@ -757,6 +757,34 @@ let a_call_waits_while_another_keepers_space_opens () =
       goes_to "and the Space that was opening answers its Keeper" writer "own_space" opened;
       check bool "the command was sent once" true (source.commands ()=[live ego,B.Tabs_list]))
 
+(* Who controls a Space is in doubt only for the browser whose installation is
+   coming up. A Keeper whose Space is open in the other browser is answered
+   there though that installation never answers its start. *)
+let an_open_space_does_not_wait_for_the_other_browser () =
+  let reader=opened_client 7 "reader" in
+  let slow={(client 9 B.Masc_browser B.Ego_task_space) with space=Some {B.id=79;name="Slow space"}} in
+  run_opening ~opened:[{F.name="Declared space";profile="Default";client=opened_client 6 "Declared space"};
+      {F.name="reader";profile="Default";client=reader};
+      {F.name="Slow space";profile="Default";client=slow}] [one Masc [own];one Ego [ego]]
+    (fun ~config ~own:_ ~attached ->
+      let other=List.nth attached 0 and source=List.nth attached 1 in
+      let as_reader=Lane_addon_call_context.Keeper "reader" in
+      declare_a_space ~config source;
+      goes_to "the Keeper's Space is open" reader "own_space" (list_tabs ~config ~principal:as_reader []);
+      other.F.hold_space "Slow space";
+      let coming_up=Fun.protect ~finally:(fun () -> other.F.release_space "Slow space") (fun () ->
+        let coming_up=other.F.declare_space ~name:"Slow space" ~profile:"Default" in
+        let at_once name call=goes_to name reader "own_space" (Eio.Fiber.first call
+          (fun () -> eventually name (fun () -> false);assert false)) in
+        at_once "its tabs are listed while the other browser's worker is coming up"
+          (fun () -> list_tabs ~config ~principal:as_reader []);
+        at_once "and a page is read"
+          (fun () -> call_browser ~config ~principal:as_reader ~tool:Browser_capabilities.Read ~tool_name:"BrowserRead" []);
+        check bool "the other browser's worker was coming up all along" true
+          (List.mem coming_up (installations ~config) && not (List.mem coming_up (serving ~config)));
+        coming_up) in
+      eventually "the other browser's worker serves once it answers" (fun () -> List.mem coming_up (serving ~config)))
+
 (* The Space is what a Keeper gets for naming none. It takes no call that
    names a connection, belongs to no other caller, and one that cannot open
    does not send the Keeper to a browser it did not ask for. *)
@@ -872,6 +900,8 @@ let () = run "browser backend routes" ["one worker per source",[
     keepers_that_name_no_browser_work_in_their_own_spaces;
   test_case "a call waits while another Keeper's Space opens" `Slow
     a_call_waits_while_another_keepers_space_opens;
+  test_case "an open Space does not wait for the other browser" `Slow
+    an_open_space_does_not_wait_for_the_other_browser;
   test_case "a Keeper's own Space stands in for nothing else" `Slow
     a_keepers_own_space_stands_in_for_nothing_else;
   test_case "a Space declared by number gets no second controller" `Slow

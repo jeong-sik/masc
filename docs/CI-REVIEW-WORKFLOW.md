@@ -90,7 +90,10 @@ checks text-size tokens (`check:text-sizes`) and phone media rules
 (`check:phone-media`), lints with oxlint, and runs the tests that import a
 changed `dashboard/` file or read a changed file outside it; a native stack runs
 it once, at its top. Changes to `schema.graphql` or under `tools/alphatex/` do
-not select the dashboard tests that read them.
+not select the dashboard tests that read them. Three tests read `lib/`,
+`addons/` or `scripts/` as a folder. A change there selects them only when the
+job already runs. A test that finds the repository root first and joins the
+rest of the path to it is not selected.
 When a file under `tools/design/`, `addons/design-studio/`,
 `.github/actions/check-design-engine/` or `scripts/build-design-studio.sh`
 changed, the `design-engine` job runs `pnpm --dir tools/design typecheck`,

@@ -10,6 +10,11 @@ or a folder above it.
 Changed paths come NUL-delimited on stdin, relative to the repository root.
 The readers go to stdout NUL-delimited, relative to dashboard/. It fails when
 the sources name a file whose change would not start the dashboard job.
+
+It reads one line at a time and takes a path that starts with `../`. A test
+that finds the repository root first and joins the rest to it goes unseen;
+dashboard-bundle-preload.test.ts runs lib/build_commit/probe-commit.sh that way.
+So does a path from the working directory when its `resolve(` is a line above.
 """
 
 from __future__ import annotations

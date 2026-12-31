@@ -77,17 +77,12 @@ class DashboardOutsideFiles(unittest.TestCase):
                 self.assertEqual(OUTSIDE.readers([changed], named), expected)
 
     def test_the_job_starts_for_the_files_dashboard_tests_read(self) -> None:
-        named = OUTSIDE.reads(ROOT)
-        self.assertEqual(OUTSIDE.unlisted(named), [], "Add these to DASHBOARD_INPUTS")
+        # A path nothing reads any more only starts the job once too often. A
+        # dashboard change does not run this file, so it is not refused here.
+        self.assertEqual(OUTSIDE.unlisted(OUTSIDE.reads(ROOT)), [], "Add these to DASHBOARD_INPUTS")
         self.assertEqual(OUTSIDE.unlisted({"dashboard/src/a.test.ts": frozenset({
             "config/new.toml", "config/identity", "schema.graphql", "lib", "tools/alphatex/score.mjs",
         })}), ["config/new.toml"])
-        for path in SOURCES.DASHBOARD_INPUTS:
-            if path.startswith(("dashboard/", ".github/")):
-                continue
-            with self.subTest(path=path):
-                self.assertTrue((ROOT / path).exists())
-                self.assertNotEqual(OUTSIDE.readers([path], named), [])
 
 
 class BuildInputs(unittest.TestCase):

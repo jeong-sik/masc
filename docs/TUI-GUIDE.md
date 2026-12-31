@@ -1180,7 +1180,7 @@ within your permissions. Observer SSE requires a session cookie.
 beside itself or on `PATH`. Release installs place both names together; a
 source checkout builds `_build/default/bin/masc_tui.exe`, which does not match
 `masc-tui`. Run `_build/default/bin/masc_tui.exe` directly or symlink both
-binaries into `~/.local/bin` (see [README From source](../README.md#from-source)).
+binaries into `~/.local/bin` (see [Building from source](guides/build-from-source.md)).
 
 **The TUI does not show a change that is already on `main`.** The TUI is its
 own binary. Check its embedded build commit with `masc-tui --version`,

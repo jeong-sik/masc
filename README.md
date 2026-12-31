@@ -5,12 +5,10 @@
 <h1 align="center">MASC</h1>
 <p align="center">
   <a href="README.ko.md">한국어</a> ·
+  <a href="#follow-one-job">Follow one job</a> ·
   <a href="#start-here">Install</a> ·
-  <a href="#dashboard">Dashboard</a> ·
-  <a href="#patchbay">Patchbay</a> ·
-  <a href="#models">Models</a> ·
-  <a href="#add-ons">Add-ons</a> ·
-  <a href="#terminal-ui">Terminal</a> ·
+  <a href="#before-you-leave-it-alone">Limits</a> ·
+  <a href="#documentation">Documentation</a> ·
   <a href="https://github.com/jeong-sik/masc/releases">Releases</a>
 </p>
 <p align="center">
@@ -18,37 +16,106 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="MIT license"></a>
 </p>
 
-**Run a team of AI agents on your own machine. Pick up their work tomorrow.**
+**Hand a job to an AI agent on your own computer, close the window, and read what it did tomorrow.**
 
-MASC (Multi-Agent Shared Context) gives each agent, called a **Keeper**, a name,
-instructions, a conversation history and a sandbox. Connect a local or hosted
-model. Ask one Keeper to update an observing log and another to review it.
-You can follow the same Task and its evidence from the dashboard, terminal
-or an MCP client.
+MASC (Multi-Agent Shared Context) is a server that you run yourself. Its agents
+are called **Keepers**. Each one has a name, instructions, a conversation, a
+memory and a sandbox, and answers with the subscriptions, API keys or local
+models that you connect. Several Keepers share one workspace. You follow them
+from a browser, a terminal or a messenger.
 
 <p align="center">
   <picture>
-    <source media="(max-width: 500px)" srcset="docs/assets/keeper-chat-phone.png">
-    <img src="docs/assets/keeper-chat.png" width="960" alt="Keeper chat with dawn. The operator asks about a missing photo. After checking the Task history, dawn reports that the log was resubmitted and is awaiting verification.">
+    <source media="(max-width: 500px)" srcset="docs/assets/readme/phone-keeper-en.png">
+    <img src="docs/assets/readme/desktop-keeper-en.png" width="960" alt="A conversation with the Keeper dawn. Asked which book is out of stock, dawn opened the order page in its browser. The run lists its steps and shows the page with a mark where dawn pressed. Below it dawn answers that Slow Walks is out of stock and that a message to the publisher is drafted but not sent.">
   </picture>
 </p>
 
-*In this sample workspace, `dawn` found the photo on the back of the page.
-The revised entry is [waiting for review](#why-masc).*
+*`dawn` looked at a shop's orders in its browser. The mark on the page is where it pressed.
+The shop and its books are made up, here and in the other pictures.*
+
+## Follow one job
+
+A small bookshop wants to know every morning which of the ordered books it has
+run out of. Here is what becomes of that job.
+
+### You ask, and the Keeper shows its steps
+
+You write to `dawn` as you would to a colleague. It opens the order page in
+[its browser](docs/INSTALL.md#giving-a-keeper-a-browser-and-a-github-login),
+reads the list and answers. The run stays in the conversation with every step,
+what was pressed and the screen at that moment. If a step fails, you see where
+the run stopped and how many steps were left out.
+
+### It comes back every morning
+
+You add: "Check the orders every morning at nine." `dawn` makes a schedule, and
+from then on the server wakes it at nine. The schedule is under
+**Work → Schedules**, where you can change or cancel it. No browser window has
+to stay open, but the server has to be running.
+
+### Somebody else checks the work
+
+On the **Patchbay** you connect what happens to who should hear of it. One
+cable sends a new Task to a builder. A second one sends what the builder
+submits to a reviewer, who is never the author.
+
+<p align="center">
+  <img src="docs/assets/readme/desktop-patchbay.png" width="880" alt="The Patchbay practice example. One cable leads from a new Task to one member of the builders group, and another from the submitted Task to one member of the reviewers group.">
+</p>
+
+A Keeper cannot declare its own Task done. It submits the work with evidence,
+and a separate verifier or a person accepts it or sends it back. To try the
+cables without waking anyone, open **Lanes → Workflows → Patchbay 실습 ↗**.
+
+### It asks before it reaches outside
+
+`dawn` has drafted a message to the publisher. Sending it means calling a
+service that you connected, such as Gmail. By default such a call waits in
+**Work → Inbox** until you approve it. Commands and file changes in the
+workspace are read by a model first, which approves them, refuses them or hands
+them to you. [You can change both](docs/KEEPER-USER-MANUAL.md#the-gate), for the
+workspace or for one Keeper.
+
+### When one account runs out, the next one answers
+
+Models stand in an **order**. If the first account has reached its limit, MASC
+calls the next one, and the screen says who is resting and until when.
+
+<p align="center">
+  <img src="docs/assets/readme/desktop-models-en.png" width="960" alt="The model screen with two orders. In main, the Claude Code account is resting, so a Codex account answers next. The order review starts with GLM.">
+</p>
+
+If a call fails after a tool has already run, MASC ends the turn instead of
+trying another account, because the same tool could run twice.
+[How orders work](docs/guides/models.md)
+
+### It remembers the next day
+
+After a turn, a model called the **Librarian** writes down what is worth
+keeping, and the Keeper gets it back in later turns. **Keepers → Memory** shows
+each fact and where it came from. What concerns everybody can go to the shared
+memory or the wiki, where the other Keepers can look it up.
+
+**Knowledge → Shared Memory → 세계 보기** (world view) draws the whole workspace as
+one place: who is working, the Board, the shared memory, Tasks and Goals. Select
+a building to follow what happened there.
+
+<p align="center">
+  <img src="docs/assets/readme/desktop-world.png" width="960" alt="The world view of a sample workspace, drawn as a city at dusk. Signs on the buildings count the Keepers, Board posts, shared memories, Tasks and Goals. A row below shows what each of six Keepers is doing.">
+</p>
 
 ## Start here
 
-> **Pre-1.0.** This page and its screenshots follow `main` and use sample data.
-> The installer downloads the [latest release](https://github.com/jeong-sik/masc/releases/latest).
-> Check `masc --version` if the screens differ. Read the [limits](#limits)
-> before leaving a workspace unattended.
+> **Before 1.0.** This page follows `main`. The installer downloads the
+> [latest release](https://github.com/jeong-sik/masc/releases/latest), so a
+> screen can differ. `masc --version` tells you what you have.
 
 ### Install
 
-Use an Apple Silicon Mac (macOS 26 or later) or Linux (`x86_64` or `ARM64`).
-The release includes the server, dashboard, terminal UI, Add-on launcher and
-browser worker. To run a Keeper, you need a model account and a
-[supported sandbox](docs/INSTALL.md#platforms-and-prerequisites).
+You need an Apple Silicon Mac with macOS 26 or later, or Linux on `x86_64` or
+`ARM64`, and a [sandbox](docs/INSTALL.md#platforms-and-prerequisites) such as
+Docker or Apple Container.
 
 ```bash
 curl -fsSL https://github.com/jeong-sik/masc/releases/latest/download/install.sh \
@@ -56,647 +123,121 @@ curl -fsSL https://github.com/jeong-sik/masc/releases/latest/download/install.sh
 bash ~/masc-install.sh
 ```
 
-The installer verifies the download against `SHA256SUMS` and opens setup.
-If you skipped the `PATH` prompt, add the install directory (default
-`~/.local/bin`) to your `PATH`. See [installation and upgrades](docs/INSTALL.md)
-to inspect the script first or update an existing workspace.
+The installer checks the download against `SHA256SUMS` and starts the setup. The
+setup asks for three things:
 
-### Meet your first Keeper
+1. **A directory** for the workspace. It suggests `~/MASC`.
+2. **A model.** It lists the logins and API keys that it finds on this computer.
+   You can also sign in to a service, paste a key or name a local server.
+3. **A sandbox**, where the Keepers run their commands.
 
-If the wizard did not open, run `masc setup`. In a new workspace, follow these
-steps.
+Then it starts the server and opens the Patchbay in your browser. If you put off
+the model, it opens **Models** first. When something is in the way,
+`masc doctor --base-path ~/MASC` checks the workspace and changes nothing.
+[Installation, upgrades and recovery](docs/INSTALL.md)
 
-1. **Choose a workspace.** Pick the directory that will hold `.masc/`.
-   If offered, **Start quick setup** accepts the suggested directory and
-   sandbox together. **Choose each step** lets you pick them separately.
-2. **Connect your models.** Review the selected CLI logins and API keys.
-   Press Space to mark a local model and Enter to connect the marked accounts.
-   To defer this step, choose **Later, on the Models screen** if available.
-3. **Prepare a sandbox.** Quick setup tries the suggested sandbox. If prompted,
-   select an execution environment and follow the preparation steps.
-4. **Open Patchbay.** Setup starts or connects to the workspace server. With
-   a model connected, it opens **Patchbay**. If you deferred the connection,
-   it opens **Models**. Connect your first account there to create the `main`
-   order, then open **Lanes → Workflows → Patchbay**.
+### Your first Keeper
 
-**Create a Keeper.** As an operator, choose **+ Keeper 만들기** and name the
-Keeper `dawn`. In **개별 지시문** (instructions), enter “Keep an observing log.
-Cite the source for each entry and flag missing details.” Choose the environment
-you prepared. For Docker or microVM, choose the `base` image. Keep the default
-model order, select **Answers when called** (부르면 답하기) under **언제 일하나**
-and press **만들기**.
+Most of the dashboard is in Korean so far. The names below are what you will see.
 
-**Check a result.** Open **Keepers → dawn → Chat** and ask “Run `pwd` and
-`ls` in your sandbox. What do you see?” Then ask for a Board post titled
-*First observation*. Check **Work → Inbox** for any pending approvals and
-**Knowledge → Board** for the post.
+1. On the Patchbay, choose **+ Keeper 만들기** (create a Keeper) and name it `dawn`.
+2. Under **개별 지시문** (instructions), write what it is for: "Look after the
+   shop's orders. Say where each fact comes from."
+3. Choose the sandbox that you prepared, with the `base` image for Docker or a
+   microVM. Under **언제 일하나** (when it works), choose **부르면 답하기**
+   (answers when called). Press **만들기** (create).
+4. Open **Keepers → dawn** and ask: "Run `pwd` and `ls` in your sandbox. What do
+   you see?" If no answer comes, look for a waiting approval in **Work → Inbox**.
 
-If setup stalls, run `masc doctor --base-path /path/to/your/workspace`.
-See [the first Keeper walkthrough](docs/INSTALL.md#your-first-keeper-on-the-patchbay),
-[voice on macOS](docs/INSTALL.md#talking-to-a-keeper-by-voice-macos) and
-[Keeper configuration](#keepers-and-configuration).
+[The same steps in detail](docs/INSTALL.md#your-first-keeper-on-the-patchbay) ·
+[Building from source](docs/guides/build-from-source.md)
 
-<details>
-<summary>Setup opened Models. How do I connect my first account?</summary>
+## Where you can reach them
 
-In **Connect a model account**, search for your service. Sign in through
-the browser, paste a key or enter a server address, depending on the service.
-The options depend on your workspace and host. Once the new `main` order
-appears, open **Lanes → Workflows → Patchbay** and select **+ Keeper 만들기**.
+- **Browser.** `masc dashboard --base-path ~/MASC` signs you in on this computer.
+  [Which screen does what](docs/guides/dashboard.md)
+- **Terminal.** `masc` opens the terminal UI. `Ctrl+G` picks a Keeper, `Ctrl+K`
+  finds anything, `?` lists the keys. [Terminal guide](docs/TUI-GUIDE.md)
+- **Messengers.** A Keeper answers in Slack, Discord, Telegram or iMessage.
+  [Slack, step by step (Korean)](docs/guides/slack-keeper-app.ko.md)
+- **Other agents.** Claude Code, Codex and other MCP clients can work in the same
+  workspace. `masc mcp-config --client codex` prints the settings.
+  [Tokens and clients](docs/guides/sign-in.md#mcp-clients)
 
-<p align="center">
-  <img src="docs/assets/models-first-connection.png" width="760" alt="The first connection screen lists browser sign-in, API key and local server options.">
-</p>
+## What they can work with
 
-[Choosing a model connection](docs/INSTALL.md#choosing-a-model-connection) ·
-[How orders work](#models)
+- **Services.** GitHub, Atlassian, Notion, Linear, Google Workspace, Sentry,
+  Figma and others. Each Keeper gets its own login.
+  [Connecting a service](docs/KEEPER-IDENTITY-MANUAL.md)
+- **Mac apps.** A Keeper can click through an app that you have just built. You
+  turn this on for each Keeper, and every run asks for approval.
+  [Mac apps (Korean)](docs/guides/mac-apps.md)
+- **Documents.** Published work can be saved as PDF, Word, PowerPoint, Excel or
+  Hangul files. [Export (Korean)](docs/guides/artifact-export.ko.md)
+- **Skills.** Instructions that you write once and that a Keeper opens when the
+  work calls for them. [Skills (Korean)](docs/SKILLS.md)
+- **Add-ons.** A [music studio](addons/music-studio/README.md), a
+  [radio station](addons/radio/README.md), a
+  [quiz about your own workspace](docs/guides/operator-quiz.md), a
+  [table for role-playing games (Korean)](docs/guides/trpg-table.md), or
+  [one that you build](docs/guides/lane-addon-first.md).
 
-</details>
-
-<details>
-<summary>Building from source</summary>
-
-### From source
-
-Install Git, opam, a native C toolchain, Python 3, Node.js 22.18 or later (22.x
-or 24.x), Corepack, and the native libraries first:
-
-- Debian/Ubuntu: `pkg-config m4 libgmp-dev libssl-dev libzstd-dev
-  libsqlite3-dev libpq-dev libev-dev libffi-dev zlib1g-dev libncurses-dev`.
-- macOS (Homebrew): install the Xcode Command Line Tools with
-  `xcode-select --install` if needed, then run:
-
-  ```bash
-  brew install pkg-config gmp libpq openssl@3 zstd
-  libpq_prefix="$(brew --prefix libpq)"
-  openssl_prefix="$(brew --prefix openssl@3)"
-  export PATH="$libpq_prefix/bin:$openssl_prefix/bin:$PATH"
-  export PKG_CONFIG_PATH="$openssl_prefix/lib/pkgconfig:$libpq_prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-  export CPATH="$openssl_prefix/include${CPATH:+:$CPATH}"
-  export LIBRARY_PATH="$openssl_prefix/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
-  export CPPFLAGS="-I$openssl_prefix/include${CPPFLAGS:+ $CPPFLAGS}"
-  export LDFLAGS="-L$openssl_prefix/lib${LDFLAGS:+ $LDFLAGS}"
-  ```
-
-The dashboard build below is required for browser access from a source checkout.
-Coding agents follow [the repository execution protocol](docs/constitution.xml).
-
-```bash
-git clone https://github.com/jeong-sik/masc.git
-cd masc
-opam init --bare
-opam switch create . ocaml-base-compiler.5.5.2 --no-install
-eval "$(opam env)"
-scripts/opam-pin-external-deps.sh
-opam install ./masc.opam --deps-only --locked
-opam exec -- dune build bin/main_eio.exe bin/masc_tui.exe
-corepack enable
-corepack prepare pnpm@12.26.0 --activate
-scripts/build-dashboard-if-needed.sh --force
-```
-
-`--no-install` prevents opam from solving dependencies before the pin script
-registers packages outside opam-repository. The compiler version is pinned in
-`dune-project`, and `--locked` uses the exact dependency versions in
-`masc.opam.locked`. Dune builds `_build/default/bin/main_eio.exe` (server and
-CLI) and `_build/default/bin/masc_tui.exe` (TUI). Because `masc` looks for
-`masc-tui` beside itself or on `PATH`, symlink both into `~/.local/bin`:
-
-```bash
-mkdir -p ~/.local/bin
-ln -sf "$PWD/_build/default/bin/main_eio.exe" ~/.local/bin/masc
-ln -sf "$PWD/_build/default/bin/masc_tui.exe" ~/.local/bin/masc-tui
-```
-
-Alternatively, `scripts/install-local-build.sh` builds and installs `masc`,
-`masc-tui`, the deployment preflight tools, the matching dashboard bundle
-(`~/.local/bin/assets/dashboard`), and the Add-on binaries in one step. Run it
-in a shell where `eval "$(opam env)"` is active. When `masc.opam.locked`
-changes, rerun `opam install ./masc.opam --deps-only --locked` first.
-
-```bash
-scripts/install-local-build.sh --base-path "$HOME/MASC"
-"$HOME/.local/bin/masc" setup --base-path "$HOME/MASC"
-```
-
-On a terminal the installer shows one line for each step, then what was left
-undone and what to do next. It names the log that holds everything the steps
-printed. `--verbose` prints all of it as it happens, as every run without a
-terminal does.
-
-With Docker running, it also builds the image that exports documents and
-artifacts to Word, Excel, PDF and other formats, when this build needs a new
-one. A server that still runs an older build exports again after
-`masc restart`. All installations on a computer share the image; pass
-`--no-document-image` to a trial installation beside a running server.
-
-On a clean `main` in the primary checkout, the installer builds the starting
-commit in `.worktrees/deploy`. Pulling new commits during the build leaves its
-inputs unchanged. Other branches and checkouts with local edits build in
-place. To select a specific commit, use `--from`:
-
-```bash
-git fetch origin main && scripts/install-local-build.sh --from origin/main
-```
-
-For a new source install, choose Docker in setup. To use Apple Container, first
-[build and install the Linux ARM64 guest shim from the same checkout](docs/MICROVM-REMOTE-RUNBOOK.md#shim-받기).
-Routine local installs validate `runtime.toml` but do not scan stored history or
-restart a running server. For storage-format changes, run the candidate build's
-audit first; see [stored-state deployment checks](docs/guides/DURABLE-STORE-HARD-CUT.md).
-
-Pass `--no-browser-addon` to `install-local-build.sh` to skip building and
-configuring the browser Lane Add-on (`masc-native-addon-launcher`,
-`masc-browser-addon-worker`, `masc-addon-worker`). See
-[Browser Add-on setup](addons/browser/README.md).
-
-`./quickstart.sh` seeds a workspace under `~/masc-quickstart`, starts the
-server, and writes an MCP bearer token to `.masc/config/mcp-client.env` without
-starting any Keepers (`--team classic` seeds a starter team using the default
-order).
-
-To rebuild and gracefully restart running source TUI sessions:
-
-```bash
-bash scripts/tui-graceful-restart.sh --dry-run
-DUNE_ROOT="$PWD" bash scripts/tui-graceful-restart.sh --build --base-path /path/to/your/workspace
-```
-
-The script builds before sending `SIGTERM`, verifies the old TUI's
-`exit: normal` log, and starts the new binary. Pass extra TUI flags after `--`
-(for example `-- --port 8935`). See
-[the TUI troubleshooting guide](docs/TUI-GUIDE.md#troubleshooting).
-
-</details>
-
-## Why MASC?
-
-Suppose you ask `dawn` to check February’s log every Friday. A reviewer needs
-to see the source photo before they can accept an entry.
-
-1. **Set a schedule** in **Work → Schedules**. Give `dawn` a recurring time to
-   check the log. Record each missing entry as a Task.
-2. **Hand off the review.** On [Patchbay](#patchbay), connect Task submissions
-   to one member of the reviewer group. Turn on **작성자 본인 제외** to keep
-   the author out of the review rotation.
-3. **Check the record.** Open **Work → Tasks** and select the Task. Look at the
-   submission, evidence and verdict. If you have access, **검증기 실행 기록 조회**
-   opens the verifier’s run history. A request for changes can lead to another
-   submission on the same Task.
-4. **Decide when the work is done.** For a shared Goal such as “Every February
-   entry has a photo and a timestamp”, set the success criterion in **Work → Goals**.
-   After verification passes, a person confirms completion.
-
-<a id="how-the-workspace-fits-together"></a>
-
-## Dashboard
-
-To return to a running workspace, use the directory that contains `.masc/`.
-If the server is stopped, run `masc start --base-path /path/to/your/workspace`
-in a separate terminal first.
-
-```sh
-masc dashboard --base-path /path/to/your/workspace
-```
-
-The command signs you in as the local operator on the host. If the browser
-stays closed, open the printed single-use link in Chrome or Firefox within
-two minutes. Press **⌘K** or **Ctrl+K** to find a screen or action.
-Available menus depend on your permissions.
-
-| I want to… | Open |
-| --- | --- |
-| See who is working or follow a signal | **Lanes → Workflows** |
-| Connect a worker or open a studio | **Lanes → [Add-ons](#add-ons)** |
-| Plan work, review submissions or answer an approval | **Work → Goals, Tasks, Schedules, Inbox** |
-| Inspect Candle rewards | **Work → Candle** |
-| Review issues and pull requests from connected services | **Keepers → Connector Timeline** |
-| Continue a conversation or inspect a Keeper’s memory | **Keepers → Chat, Memory** |
-| See the Keeper’s files, activity or received prompts | **Keepers → Workspace** |
-| Change its portrait, instructions or sandbox | **Keepers → Portrait & Candle, Settings** |
-| Read discussions, [published files](docs/design/report-artifacts.md#user-flow) or shared knowledge | **Knowledge → Board, Wiki, Artifacts, Shared Memory, Skills** |
-| [Export a shared draft to HWPX (Korean guide)](docs/guides/draft-hwpx-export.ko.md) | **Knowledge → Artifacts → 공동 편집 (Draft) → 내보내기 (Export) → HWPX** |
-| [Edit an Excel attachment in the dashboard (Korean guide)](docs/guides/excel-editing.ko.md) | An `.xlsx` attachment → **엑셀 편집 (Edit Excel)**; needs a separate ONLYOFFICE Docs server |
-| [Save a published artifact as PDF, Hangul or Word (Korean guide)](docs/guides/artifact-export.ko.md) | **Knowledge → Artifacts → 내보내기 (Export)** |
-| Check usage, quotas, tools, sandboxes or logs | **Observability → Pulse, Usage & Quotas, Tools, Infra** |
-| See which account will answer next | **[Models](#models) → Model Orders & Accounts** |
-| Register a repository | **Settings → Git repositories** |
-| Manage personal models or tokens | **Account & Members → My Account** |
-| [Choose a picture or share a palette](#themes-and-palettes) | **Theme** in the top bar |
-
-In **Lanes → Workflows**, the list is the starting view. On a wide screen,
-**그림 선택** lets you see the same activity as a picture. A narrow window
-shows the list and keeps your saved choice for when you widen it.
-
-Use **필터** beside the picture picker to hide flows or Goals, show only your
-selection, or focus on Keepers, groups and activity. A flow card also offers
-**이것만 보기** (show only this flow) and **숨기기** (hide). Your browser remembers
-the selection per account and workspace. Filters leave execution unchanged.
-
-The Goal filter follows signals through gates and switches to the recipient.
-A shared connection stays visible until you hide all its Goals. If it also carries
-signals without a Goal, it stays visible. Delivery totals cover visible connections.
-Clear filters with **×** beside **필터** to edit connections in the picture.
-You can still undo an edit you saved just before filtering.
+In the [design studio (Korean)](docs/guides/design-studio.md), a Keeper draws
+several versions of a page. You leave notes on them or move things by hand. Then
+you take the code of the version that you choose, for the web, React, iOS,
+Android or React Native.
 
 <p align="center">
-  <img src="docs/assets/workflows-quiet.png" width="49%" alt="Still landscape shows the album workflow’s destinations in their configured order, starting with moon.">
-  <img src="docs/assets/workflows-lodge.png" width="49%" alt="Midnight Lodge shows the same deliveries with tide first because it refused one.">
+  <img src="docs/assets/readme/desktop-design-by-hand.png" width="960" alt="The design studio with a draft of a weekend match page. One element is selected on the page, and a panel beside it has fields for its position, size, spacing and color.">
 </p>
 
-*Two views of the same `album` workflow. Still landscape lists destinations
-in their configured order. Midnight Lodge puts `tide` first because the
-receiver refused a delivery. Open the flow in [Patchbay](#patchbay) to trace it.*
-
-### Themes and palettes
-
-Open **Theme** (the palette icon) in the top bar. Your browser remembers
-your choice. You can keep **Still landscape** on the dashboard and use
-**Chat picture → Midnight Lodge** to look into a failed Keeper turn.
-Choose **Dashboard theme** in that chat to follow the dashboard again.
-
-<p align="center">
-  <img src="dashboard/src/styles/looks/quiet/panorama.svg" width="32%" alt="Still landscape, sunrise over misty green hills">
-  <img src="dashboard/src/styles/looks/dusk/panorama.svg" width="32%" alt="Afterglow, a crescent moon above a lake at dusk">
-  <img src="dashboard/src/assets/illustrations/lodge.svg" width="32%" alt="Midnight Lodge, red curtains framing a cabin in the woods">
-</p>
-
-Each picture gives you a different bookmark in a workspace Keeper chat.
-The button appears only when the chat shows a matching entry. Select it
-to jump there without losing your draft.
-
-- **Still landscape** takes you to the last message from you or the Keeper.
-- **Afterglow** finds a pending or streaming reply.
-- **Midnight Lodge** finds the latest error, retry, or interrupted connection.
-
-To keep the artwork and change the colors, open **Theme → My palettes → Create palette**.
-Give it a name and a unique ID, choose a base theme, and preview the background,
-panel, text, accent, and button colors.
-
-- **Save and apply** keeps the palette in this browser.
-- **Download JSON** lets you share it without changing your theme. The recipient
-  opens the file under **My palettes → Import palette**.
-- **Download schema** gives you the [file format and examples](dashboard/CSS-ARCHITECTURE.md#palette-files) for your editor.
-
-**Building a plug-in?** Shared cards and buttons follow the theme automatically.
-For custom elements and HTML previews, see the [plug-in styling guide](dashboard/CSS-ARCHITECTURE.md#styling-a-plug-in).
-
-## Patchbay
-
-A cable connects an event output to an input. For example, a new Task can
-wake one builder. When the builder submits the result, a second cable sends it
-to one reviewer, excluding the author.
-
-Try **Lanes → Workflows → Patchbay 실습 ↗ → 완성 예시** (completed example).
-You can also open `#/lanes?view=patchbay&practice=example` in your dashboard.
-Select **신호 다시 보기** to replay the signal. Practice saves nothing and wakes
-no Keepers.
-
-<p align="center">
-  <img src="docs/assets/patchbay-practice-example.png" width="880" alt="Two orange cables in Patchbay practice. A new Task goes to one builder, then the builder’s submission goes to a reviewer.">
-</p>
-
-For a live workflow, open **Patchbay**, pick the two ports, preview the route
-and save. Inspect a cable’s history to see which events passed and why others
-were held.
-
-**When does a Keeper wake up?** The cable’s [`wake` setting (Korean)](docs/guides/patchbay-walkthrough.md#keeper에게-전달하는-시점)
-controls when to request a turn after queuing an event. `now` requests one
-immediately. `at_tick` waits for the next tick, or requests a turn immediately
-if ticks are off. `carry` leaves the event for the next turn. A named Add-on
-output wired directly to one Keeper’s inbox also supports `steer`. It requests
-a turn immediately and gives the event preview priority in the next MASC
-tool result of a running turn.
-
-Connect GitHub's `pull_request` webhook directly to an inbound `github_v1`
-connection. Choose actions, repository and draft status in
-[`deliver_when`](docs/guides/lane-webhooks.md#deliver-only-some-events).
-Choose the receiving Keeper and wake mode in Patchbay. Set
-[`turn_context`](docs/guides/lane-webhooks.md#choose-what-a-keeper-receives)
-to pass selected fields or compare the received commit with the current
-state of a public GitHub.com PR before the Keeper reads the request.
-[Trace a PR delivery (Korean)](docs/guides/keeper-review-wake.md) by its
-`X-GitHub-Delivery` ID to check which turn received it and which reviews
-GitHub recorded for that commit.
-
-<details>
-<summary>Follow an approval or a request for changes through the IT template</summary>
-
-Choose **서버 템플릿** in practice (`practice=it-studio`). The shipped
-`preset-it-studio` sends submissions to code review. A request for changes
-returns to the original author. An approval can reach the deployment group
-only when it has an idle Keeper. Select an output to highlight possible paths.
-
-<p align="center">
-  <img src="docs/assets/patchbay-practice-it-studio.png" width="960" alt="The IT practice template branches after review. Changes go back to the author and approved work passes through an availability check before reaching the deployment group.">
-</p>
-
-</details>
-
-<details>
-<summary>More routes for webhooks, schedules, tool failures and reviews</summary>
-
-<p align="center">
-  <img src="docs/assets/patchbay-flow.svg" width="960" alt="Patchbay diagram. Events on the left are outputs including a webhook, a schedule tick, a tool failure and a submitted Task. Cables carry them into a Keeper's inbox with the wake values now, at_tick or carry, or into one member of a responder group and of a reviewer group. The Keepers' turns produce results on the right: a Task submitted with evidence, a new Board post and the end of the turn. A dashed line returns from the results to the events, because results can be patched again.">
-</p>
-
-| Output | Input | Result |
-| --- | --- | --- |
-| A [Radio script](addons/radio/README.md) submission | Dedicated reviewer or rotation group | Return revision notes to the author and schedule approved speech with its track. |
-| A signed [Webhook Add-on](docs/guides/lane-webhooks.md) event | Keeper inbox | Wake the Keeper immediately or carry context into its next turn. |
-| A Task submitted by the builders group | One member of a reviewer group, idle members first | Hand off review while excluding the author. |
-| A [tool failure](docs/examples/patches/02-tool-failure-tapout-and-carry.toml) | One member of a responder group | Wake an idle responder, or queue on one member when all are busy. |
-| A schedule tick with `delivery = "patchbay"` | Inbox of the scheduled Keeper | Route recurring schedules through a visible cable. |
-| A Task submission or panel deliberation result | Webhook Add-on's `send` action | Deliver the outcome to an operator-configured HTTPS endpoint. |
-
-For a multi-model review, a panel can send its answers to a judge. Tool hooks
-report events without making the recipient run the same tool.
-[See the routing examples](docs/guides/patchbay-walkthrough.md),
-[install the Webhook Add-on](docs/guides/lane-webhooks.md#install-the-webhook-lane)
-or [check duplicate webhook delivery](docs/guides/lane-webhooks.md#check-a-retry).
-
-</details>
-
-## Models
-
-An **account** is a login, an API key or a local endpoint. A service such as
-Codex can have several accounts. A workspace Keeper follows an **order** of
-steps, each naming a service and a model. List a model once, even if two accounts
-can serve it.
-
-<p align="center">
-  <img src="docs/assets/models-screen.png" width="960" alt="Model Orders &amp; Accounts. Six Keepers use main, where Claude Code is resting and Codex is next. Two use review, which starts with GLM. The Codex service has Studio and Review accounts.">
-</p>
-
-- **`dawn` follows `main`.** Claude Code is resting until the time shown, so
-  Codex is next. With **From account 1** selected, MASC tries Studio, then
-  Review. If neither can answer, the next step is GLM.
-- **`moon` follows `review`.** Its first step is GLM. Type `moon` in search to
-  find the order.
-- **If a call fails after a tool has run**, MASC ends the turn. Replaying it
-  on another account could run the same tool twice.
-  See [when MASC tries another account](docs/guides/models.md#who-is-called-and-when-the-next-one-is).
-
-Workspace administrators can change shared orders under **Models** or with
-`Ctrl+L` in the terminal. Both screens and `masc setup` use
-`.masc/config/runtime.toml`. Saves apply from the next turn.
-
-<details>
-<summary>Connect accounts, edit orders and undo changes</summary>
-
-- Choose **Connect a model account** to add another CLI login, key, Ollama
-  server or OpenAI-compatible endpoint. For a personal connection, open
-  **Account & Members → My Account → My Model Accounts**. A personal Keeper
-  uses the model its owner chose for that account.
-- Press `/` to search. To set a model, effort and context window, enter them
-  on one line, such as `sol high 200k`. The smallest window in an order limits
-  how much context every step receives.
-- Move a Keeper to an order, set one order for all Keepers, replace a model
-  everywhere or remove unused orders. The editor flags missing accounts,
-  unknown context sizes and unsupported effort settings before saving.
-- **Undo** and **Redo** work one save at a time. Disconnecting an account
-  requires confirmation and cannot be undone.
-- For automation, see [`masc models` commands](docs/guides/models.md#from-the-command-line)
-  and the [runtime settings reference](docs/RUNTIME-TOML-REFERENCE.md).
-
-</details>
-
-<details>
-<summary>How many clicks or keystrokes? A separate test workspace, 28 December 2026</summary>
-
-A script exercised both interfaces on a running server with eight Keepers,
-four orders, six accounts and simulated model services. One press is a click
-or keystroke. A field is one value typed. The count excludes scrolling.
-The 0.88.0 figures are estimates from the shortest paths in that version’s
-source. The 68 lines count the edits needed for one new model in a larger
-configuration file.
-
-| Task | Before (0.88.0) | Dashboard | Terminal UI |
-| --- | --- | --- | --- |
-| Connect a second Claude Code subscription | 12 presses, 2 fields | 4 presses | 3 presses, 1 field |
-| Add a GLM key and use its model | 11 presses, 2 fields | 4 presses, 1 field | 4 presses, 2 fields |
-| Add a model with its context and effort | 11 presses, 2 fields | 4 presses, 1 field | 3 presses, 1 field |
-| Have every Keeper try A, then B, then C | 11 presses, 5 fields | 6 presses | 5 presses, 3 fields |
-| Move one Keeper to another order | 6 presses | 3 presses | 4 presses, 1 field |
-| See why a Keeper answers with this model | 9 presses, 2 fields | 2 presses | 2 presses, 1 field |
-| See which accounts rest and until when | 7 presses | 1 press | 2 presses |
-| Replace a model everywhere | 68 lines by hand | 5 presses | 5 presses, 2 fields |
-
-</details>
-
-## Add-ons
-
-Open **Lanes → Add-ons** to register a package and choose what it can read.
-Each package has its own prerequisites. For example, [Design Studio](docs/guides/design-studio.md)
-needs Node.js and Chrome or Chromium on the server.
-
-Ask a Keeper for two versions of a schedule card. Put a draft next to its
-reference, select the time and leave a note on that element. Once you choose
-a version, open it and press **코드 받기**. Pick web, React, iOS, Android or
-React Native to see the lines to copy into your project, and inspect individual
-files, including React components, CSS and design tokens when present.
-
-<p align="center">
-  <img src="docs/assets/design-studio.png" width="960" alt="Design Studio compares a local league schedule with a draft. Selecting the 2 pm heading shows its font size, colors, contrast and dimensions alongside feedback controls.">
-</p>
-
-| Try | What you can do |
-| --- | --- |
-| [Operator Quiz](docs/guides/operator-quiz.md) | Choose source material, answer questions about changes and review missed answers against the cited passages. |
-| [Music Studio](addons/music-studio/README.md) | Edit a MIDI project, compare parts in the [score](docs/guides/MUSIC-STUDIO-SCORE.md) and work with [GP notation and TAB](docs/guides/MUSIC-STUDIO-GP.md). |
-| [Radio](addons/radio/README.md) | Configure your own station, route scripts for review and schedule approved segments. |
-| [Mac apps](docs/guides/mac-apps.md) | Ask a Keeper to click through the app that you have just built. It leaves the app in the background, does several steps and shows the screen in between and at the end. An install on a Mac brings it, and only the Keepers that you turn it on for can use it. |
-
-<details>
-<summary>Review a missed quiz question with its source</summary>
-
-Choose the material and the models for writing and grading questions.
-When a Wiki page changes after the quiz, you can still compare your answer
-with the passage cited when the question was written.
-
-<p align="center">
-  <img src="docs/assets/operator-quiz.png" width="880" alt="Operator Quiz review shows the previous answer, the criterion, the explanation and the passage from the Wiki version used for the question.">
-</p>
-
-</details>
-
-To build your own, [connect two small workers](docs/guides/lane-addon-first.md)
-and check the [Add-on interface](docs/guides/lane-addon-interface.md).
-
-## Terminal UI
-
-Run `masc` in a terminal. Press `Ctrl+G` and pick `dawn` to continue the
-conversation, or `Ctrl+K` to find a Task, Keeper or command. Use `1`–`6` to
-switch workspaces, `Enter` for details, `Ctrl+L` for Models and `?` for the
-current shortcuts. See the [TUI guide](docs/TUI-GUIDE.md) and
-[approval queue](docs/TUI-GUIDE.md#approvals).
-
-## MCP client setup
-
-Connect an external agent to the same workspace by issuing a personal access
-token (PAT). Print the settings for your client.
-
-```bash
-masc mcp-config --client codex           # block for ~/.codex/config.toml
-masc mcp-config --client claude-desktop  # entry for claude_desktop_config.json
-masc mcp-config --client env             # shell exports for any other client
-```
-
-The command saves the PAT to `.masc/auth/local-operator.pat` (mode `0600`) and
-prints the configuration without modifying your client files. Tokens expire
-after 90 days unless you pass `--expiring` (24 hours), `--expiry-hours N` or
-`--no-expiry`. Each run issues another token and the earlier ones keep working;
-`--replace` revokes those of the same name. List and revoke tokens anytime with
-`masc auth pat list` and `masc auth pat revoke PAT_ID`, or in
-**Account & Members → My Account → Access Tokens**.
-
-<details>
-<summary>Claude Code configuration and connection checks</summary>
-
-Run `masc mcp-config --client env`, export `MASC_TOKEN` in the shell that starts
-Claude Code, and add this to `.mcp.json`:
-
-```json
-{
-  "mcpServers": {
-    "masc": {
-      "type": "http",
-      "url": "http://127.0.0.1:8935/mcp",
-      "headers": { "Authorization": "Bearer ${MASC_TOKEN}" }
-    }
-  }
-}
-```
-
-Pass `--base-path /path/to/your/workspace` or `--port` if your server uses a
-different workspace or port. Requests to `http://127.0.0.1:8935/mcp` without a
-valid token receive `401`. The Claude Desktop bridge uses `npx mcp-remote` and
-requires Node.js/npm.
-
-See [MCP templates (Korean)](docs/MCP-TEMPLATE.md) for other clients and
-connection probes, and [Signing in](docs/guides/sign-in.md) for all sign-in
-paths.
-
-</details>
-
-## Keepers and configuration
-
-The native OCaml server runs locally and stores configuration and state under
-`<base-path>/.masc/`.
-
-Each Keeper's instructions and operational settings live in
-`.masc/config/keepers/<name>.toml`. Model accounts and orders live in
-`.masc/config/runtime.toml`. Create your first Keeper in Patchbay or see
-`masc keeper-create --help` for the command line options. The command starts
-a new Keeper immediately. By default, an existing name updates that Keeper's
-settings, including its sandbox and network mode. Add `--create-only` to
-refuse an existing name. This also works with `masc keeper-create --create-only --edit`.
-
-<details>
-<summary>Activation, groups, sandbox access and configuration files</summary>
-
-`manual` activation stays stopped until started explicitly, `on_demand` wakes
-only on incoming messages, mentions, events, or schedules, and `autonomous`
-also runs periodic turns. Optional `group` under `[keeper]` references a group
-file (`config/groups/<id>.toml`) used to group Keepers across **Keepers**,
-**Observability → Pulse**, and **Observability → Usage & Quotas** (and TUI
-`1 Pulse`, `4 Keepers`, `5 Runtime`). Board routing is configured separately via
-`mention_targets` (direct mentions) and `board_interests` (unaddressed topic
-relevance).
-
-| Location under `<base-path>/.masc/` | Purpose |
+## Before you leave it alone
+
+- **It is for a computer and people that you trust.** Approvals and sandboxes
+  hold back particular actions. They do not make every unattended run safe, and
+  an approval is not a sandbox.
+- **A Keeper acts as you** in the accounts and browser profiles that you give it.
+  Give it logins that reach no further than the job.
+- **Two Keepers can edit the same file.** Give each its own Git worktree.
+- **One server process holds a workspace.** If it stops, work waits until you
+  start it again. No second server takes over.
+- **Sandboxes differ.** [Compare them](docs/INSTALL.md) before you choose a
+  microVM or a remote SSH host.
+- **We do not promise that it runs for weeks unattended.** What has been tested
+  is in the [release evidence](docs/RELEASE-EVIDENCE.md).
+
+## Commands
+
+| Command | What it does |
 |---|---|
-| `config/runtime.toml` | Model accounts, orders, internal jobs, and TUI settings |
-| `config/keepers/<name>.toml` | Keeper instructions, optional `group`, activation, sandbox, and tool settings |
-| `config/sandbox-image-builds.toml` | Promoted local sandbox builds managed by `masc sandbox-image` |
-| `config/repositories.toml` | Repositories configured under **Settings → Git repositories** |
-| `skills/<name>/SKILL.md` | Reusable instruction skills loaded by name |
-| `wiki/` | Shared workspace Wiki pages (`index.md`, `log.md`, and topic pages) |
+| `masc setup` | Sets up a workspace, starts its server and opens the dashboard |
+| `masc start --base-path <dir>` | Starts the server of a workspace |
+| `masc dashboard --base-path <dir>` | Opens the dashboard on this computer, signed in |
+| `masc` | Opens the terminal UI |
+| `masc doctor --base-path <dir>` | Checks the workspace, models and sandbox without changing them |
+| `masc browser-lane-setup` | Connects a browser for the Keepers |
+| `masc web-search-setup --base-path <dir>` | Shows or changes the web search |
 
-Keepers execute inside Docker, a supported microVM backend, or a configured
-remote SSH endpoint with explicit network policy (`none`, `inherit`, or
-`policy`). New sandbox workspaces start empty; repositories registered in
-Settings are not mounted automatically. See the
-[Keeper playground](docs/KEEPER-USER-MANUAL.md#the-work-surface-playground),
-[Keeper manual](docs/KEEPER-USER-MANUAL.md), and
-[file contract](docs/KEEPER-FILE-MODEL.md).
-
-`--base-path` names the directory **containing** `.masc/`. To check which
-workspace a running server owns, query its health endpoint.
-
-```bash
-curl -fsS -H "Authorization: Bearer $MASC_TOKEN" http://127.0.0.1:8935/health \
-  | jq '.paths | {effective_base_path, effective_masc_root, roots_diverge}'
-```
-
-Apart from authored configuration and skills, `.masc/` is runtime-owned. Use
-MASC tools or APIs to modify tasks, records, and approval state.
-
-</details>
-
-## Run
-
-| Command | Purpose |
-|---|---|
-| `masc` | Open the TUI on a terminal, or run the server when noninteractive |
-| `masc setup --base-path <dir>` | Configure a workspace, start its server, and open Patchbay or Models |
-| `masc start --base-path <dir>` | Run the server explicitly |
-| `masc-tui --base-path <dir>` | Open the TUI explicitly |
-| `masc dashboard --base-path <dir>` | Open the browser dashboard on this machine, signed in |
-| `masc doctor --base-path <dir>` | Read-only check of workspace, model, and sandbox readiness |
-| `masc browser-lane-setup` | Configure the browser lane (`addon`, `ego` or `masc`) |
-| `masc web-search-setup --base-path <dir>` | Inspect or configure workspace web search (`searxng`, `zai`, etc.) |
-| `masc --help` | List commands; pass `<command> --help` for details |
-
-See [server startup ownership](docs/guides/server-startup-ownership.md) for
-workspace lease and occupied-port behavior.
-
-The TUI starts a local server when nothing answers the port unless
-`--no-auto-start` is passed. Quitting with `Ctrl+Q` leaves an externally started
-server (`masc start` / `masc setup`) running, while a server auto-started by the
-TUI stops on exit (`/restart` keeps it running). Stop an individual Keeper on a
-persistent server with `masc_keeper_down`.
-
-## Limits
-
-- **The dashboard is experimental.** Some controls are available only in the
-  [TUI](docs/TUI-GUIDE.md).
-- **Local and trusted.** Tool approvals and sandboxes constrain specific
-  actions, but do not make unattended operation safe in every situation.
-  Loopback defaults are not a remote deployment policy.
-- **Concurrent edits can conflict.** Shared claims and records do not serialize
-  Git writes. Isolate concurrent changes with separate worktrees.
-- **Provider fallback is not server failover.** One process holds a workspace;
-  clustering and high-availability failover are not provided.
-- **Backend support varies.** Check the [installation guide](docs/INSTALL.md)
-  before choosing a microVM or SSH backend. Tools and credentials must exist in
-  the target environment.
-- **Continuity needs evidence.** A single successful install or turn does not
-  prove unattended long-running reliability. See
-  [release evidence requirements](docs/RELEASE-EVIDENCE.md).
+`<dir>` is the directory that contains `.masc/`. Everything that MASC keeps is in
+there: model orders in `config/runtime.toml`, each Keeper in
+`config/keepers/<name>.toml`, skills in `skills/` and wiki pages in `wiki/`. You
+can edit these. Change Tasks, approvals and records with MASC itself, not by hand.
+`masc --help` lists the other commands.
 
 ## Documentation
 
 | I want to… | Read |
 |---|---|
-| Install, upgrade, or recover a workspace | [Installation](docs/INSTALL.md) · [Upgrade and recovery](docs/INSTALL.md#upgrade-and-recovery) |
-| Choose which model answers a Keeper | [Accounts, orders and models](docs/guides/models.md) · [Runtime settings](docs/RUNTIME-TOML-REFERENCE.md) |
-| Sign in to the dashboard, TUI, or an MCP client | [Signing in](docs/guides/sign-in.md) |
-| Customize the dashboard or terminal | [Dashboard themes (Korean)](dashboard/docs/themes.md) · [Adding a picture](dashboard/CSS-ARCHITECTURE.md#adding-a-picture) · [TUI themes](docs/TUI-THEMES.md) |
-| Run multi-account workspaces with personal subscriptions | [Account server setup](docs/guides/account-server-setup.md) · [Invitations](docs/guides/account-server-invitations.md) · [MCP of a person](docs/guides/account-server-mcp.md) |
-| Learn the terminal interface | [TUI guide](docs/TUI-GUIDE.md) |
-| Check a Direct post or retry a schedule note after losing the reply | [Recover a send in the dashboard or TUI (Korean)](docs/guides/board-and-schedule-recovery.ko.md) |
-| Connect external MCP clients | [MCP templates (Korean)](docs/MCP-TEMPLATE.md) |
-| Listen to a Radio station or route script reviews | [Radio guide](addons/radio/README.md#listen-without-opening-a-provider-for-each-song) |
-| Configure and operate Keepers | [Keeper manual](docs/KEEPER-USER-MANUAL.md) · [File model](docs/KEEPER-FILE-MODEL.md) |
-| Wire Patchbay events and webhooks | [Patchbay examples (Korean)](docs/guides/patchbay-walkthrough.md) · [Webhooks](docs/guides/lane-webhooks.md) |
-| Connect external services (OAuth / MCP) | [Keeper identity](docs/KEEPER-IDENTITY-MANUAL.md) |
-| Author skills and procedures | [Skills](docs/SKILLS.md) |
-| Understand runtime settings and prompts | [Configuration](docs/spec/14-configuration.md) · [Environment](docs/ENV-CONTRACT.md) · [Prompt map](docs/PROMPT-MAP.md) |
-| Explore architecture specs | [Specifications](docs/spec/SPEC-INDEX.md) |
-| Organize research, evidence, and reports | [Workspace storage guide](docs/guides/WORKSPACE-STORAGE.md) |
-| Follow repository review and CI rules | [Source review & CI](docs/CI-REVIEW-WORKFLOW.md) · [Agent instructions](AGENTS.md) |
-| Connect and trace GitHub PR review requests | [Webhook settings, receiving turns and reviews (Korean)](docs/guides/keeper-review-wake.md) |
+| Install, upgrade or repair | [Installation](docs/INSTALL.md) · [Signing in](docs/guides/sign-in.md) |
+| Find my way around the screens | [Dashboard](docs/guides/dashboard.md) · [Themes (Korean)](dashboard/docs/themes.md) · [Terminal](docs/TUI-GUIDE.md) |
+| Run Keepers from day to day | [Keeper manual](docs/KEEPER-USER-MANUAL.md) · [Their files](docs/KEEPER-FILE-MODEL.md) |
+| Choose who answers | [Models and orders](docs/guides/models.md) · [`runtime.toml`](docs/RUNTIME-TOML-REFERENCE.md) |
+| Connect events to Keepers | [Patchbay (Korean)](docs/guides/patchbay-walkthrough.md) · [Webhooks](docs/guides/lane-webhooks.md) · [Pull request reviews (Korean)](docs/guides/keeper-review-wake.md) |
+| Share a server with other people | [Account server](docs/guides/account-server-setup.md) · [Invitations](docs/guides/account-server-invitations.md) |
+| Connect an MCP client | [Clients (Korean)](docs/MCP-TEMPLATE.md) · [MCP on an account server](docs/guides/account-server-mcp.md) |
+| Build an Add-on | [Two small workers](docs/guides/lane-addon-first.md) · [Interface](docs/guides/lane-addon-interface.md) |
+| Know how it is made | [Specifications](docs/spec/SPEC-INDEX.md) · [Configuration](docs/spec/14-configuration.md) · [Prompts](docs/PROMPT-MAP.md) |
+| Change MASC itself | [Building from source](docs/guides/build-from-source.md) · [Review and CI](docs/CI-REVIEW-WORKFLOW.md) · [Agent instructions](AGENTS.md) |
 
 ## License
 

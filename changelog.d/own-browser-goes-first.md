@@ -14,7 +14,8 @@
 - If `[browser.live.masc]` and ego lite are both connected, sign MASC's own browser
   in to the sites that the Keepers need before you install this version. Stop the
   server, so that no Keeper starts the browser again, and run
-  `masc-browser quit && masc-browser login <url>`. Close the window when you have
-  signed in, and then install. Pages that Keepers left open in ego lite stay there:
-  after the restart the Keepers begin in MASC's browser and do not find them, so
-  close them yourself.
+  `masc-browser quit && masc-browser login <url>`. When you have signed in, quit
+  that browser, and install after the `login` command has ended. On macOS it can
+  keep running when only its window is closed. Pages that Keepers left open in
+  ego lite stay there: after the restart the Keepers begin in MASC's browser and
+  do not find them, so close them yourself.

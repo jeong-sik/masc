@@ -1,0 +1,6 @@
+<!-- 누르면 한 번에 끝나는 단추예요. -->
+<style>
+  .pick { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 20px; border: 1px solid #2b1a10; border-radius: 10px; font: 600 16px/1.4 Pretendard, sans-serif; color: #faf3e6; background: #2b1a10 }
+  .pick.quiet { color: #2b1a10; background: none }
+</style>
+<button class="pick {kind} {class}"><slot></slot></button>

@@ -232,7 +232,7 @@ pin-depends: [
   ]
   [
     "ocaml-msx.~dev"
-    "git+https://github.com/jeong-sik/ocaml-msx.git#ca178ead81db3f76a9d5863a2b2be33d724c973d"
+    "git+https://github.com/jeong-sik/ocaml-msx.git#388ff4948e432d4c6bf5296769b5bcf58c38daaf"
   ]
   [
     "tls-eio.2.1.5"

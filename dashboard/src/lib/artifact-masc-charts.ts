@@ -11,6 +11,8 @@ export type MascChartKind = 'column' | 'stacked' | 'bar' | 'line' | 'area' | 'pi
 export interface MascChartSeries {
   readonly name: string
   readonly values: readonly (number | null)[]
+  /** How many decimals the table wrote for each value, so that its 63.0 is not drawn as 63. */
+  readonly decimals: readonly number[]
 }
 
 export interface MascChartData {
@@ -161,6 +163,7 @@ export function parseMascChartTable(
 
   const categories: string[] = []
   const columns: Array<Array<number | null>> = seriesNames.map(() => [])
+  const decimals: number[][] = seriesNames.map(() => [])
   let nonNullCount = 0
 
   for (let r = 1; r < rows.length; r += 1) {
@@ -174,6 +177,7 @@ export function parseMascChartTable(
 
     for (let s = 0; s < seriesCount; s += 1) {
       const raw = cells[s + 1]!.textContent?.trim() ?? ''
+      decimals[s]!.push(countDecimals(raw))
       if (raw === '') {
         columns[s]!.push(null)
         continue
@@ -197,6 +201,7 @@ export function parseMascChartTable(
     series: seriesNames.map((name, idx) => ({
       name,
       values: columns[idx]!,
+      decimals: decimals[idx]!,
     })),
   }
 }
@@ -223,6 +228,18 @@ function appendTitle(doc: Document, parent: SVGElement, text: string): void {
 
 function trimTrailingZeros(s: string): string {
   return s.replace(/\.0+$|(\.\d*[1-9])0+$/, '$1')
+}
+
+function countDecimals(plainNumber: string): number {
+  const dot = plainNumber.indexOf('.')
+  return dot === -1 ? 0 : plainNumber.length - dot - 1
+}
+
+/** At most `most` decimals, without closing zeros unless the table wrote them. */
+function toDecimals(abs: number, most: number, written: number): string {
+  const trimmed = trimTrailingZeros(abs.toFixed(most))
+  const least = Math.min(most, written)
+  return countDecimals(trimmed) < least ? abs.toFixed(least) : trimmed
 }
 
 function addThousandsCommas(numStr: string): string {
@@ -311,9 +328,9 @@ function formatAxisTicks(ticks: readonly number[], step: number): readonly strin
   })
 }
 
-function formatDataValueNumber(value: number, step?: number): string {
+/** `written` is how many decimals the table wrote for this value. */
+function formatDataValueNumber(value: number, written: number, step?: number): string {
   if (!Number.isFinite(value)) return String(value)
-  if (value === 0 || Object.is(value, -0)) return '0'
   const abs = Math.abs(value)
   const sign = value < 0 ? '-' : ''
   const safeStep = step !== undefined && Number.isFinite(step) && step > 0 ? step : 0
@@ -342,28 +359,28 @@ function formatDataValueNumber(value: number, step?: number): string {
     )
   }
 
-  if (Number.isInteger(value)) {
+  if (Number.isInteger(value) && written === 0) {
     return normalizeFormattedNumber(`${sign}${Math.trunc(abs)}`)
   }
 
-  if (abs < 1e-6) {
+  if (abs > 0 && abs < 1e-6) {
     return normalizeFormattedNumber(value.toExponential(2).replace(/\.?0+e/, 'e'))
   }
 
   const stepDecimals = safeStep > 0 ? decimalPlacesForStep(safeStep) : 0
-  if (abs < 0.01) {
+  if (abs > 0 && abs < 0.01) {
     const leadingZeros = Math.max(0, Math.floor(-Math.log10(abs)))
     const decimals = Math.min(8, Math.max(stepDecimals, leadingZeros + 3))
-    return normalizeFormattedNumber(`${sign}${trimTrailingZeros(abs.toFixed(decimals))}`)
+    return `${sign}${toDecimals(abs, decimals, written)}`
   }
 
   if (abs >= 100) {
     const decimals = Math.min(4, Math.max(1, stepDecimals))
-    return normalizeFormattedNumber(`${sign}${trimTrailingZeros(abs.toFixed(decimals))}`)
+    return `${sign}${toDecimals(abs, decimals, written)}`
   }
 
   const decimals = Math.min(6, Math.max(2, stepDecimals))
-  return normalizeFormattedNumber(`${sign}${trimTrailingZeros(abs.toFixed(decimals))}`)
+  return `${sign}${toDecimals(abs, decimals, written)}`
 }
 
 function isWideCodePoint(cp: number): boolean {
@@ -849,14 +866,16 @@ function renderBarChart(doc: Document, svg: SVGElement, data: MascChartData, wid
 
   let maxPosLabelPx = 0
   let maxNegLabelPx = 0
-  for (const val of allVals) {
-    const lbl = formatDataValueNumber(val, scale.step)
-    const px = estimateTextWidthPx(lbl, 10.5)
-    if (val >= 0) {
-      if (px > maxPosLabelPx) maxPosLabelPx = px
-    } else if (px > maxNegLabelPx) {
-      maxNegLabelPx = px
-    }
+  for (const ser of data.series) {
+    ser.values.forEach((val, c) => {
+      if (val === null) return
+      const px = estimateTextWidthPx(formatDataValueNumber(val, ser.decimals[c]!, scale.step), 10.5)
+      if (val >= 0) {
+        if (px > maxPosLabelPx) maxPosLabelPx = px
+      } else if (px > maxNegLabelPx) {
+        maxNegLabelPx = px
+      }
+    })
   }
 
   const marginRight = Math.max(68, Math.min(130, Math.ceil(maxPosLabelPx) + 16))
@@ -973,7 +992,7 @@ function renderBarChart(doc: Document, svg: SVGElement, data: MascChartData, wid
             'paint-order': 'stroke',
             style: 'font-variant-numeric: tabular-nums;',
           },
-          formatDataValueNumber(val, scale.step),
+          formatDataValueNumber(val, data.series[s]!.decimals[c]!, scale.step),
         ),
       )
     }
@@ -1114,7 +1133,9 @@ function renderStackedChart(doc: Document, svg: SVGElement, data: MascChartData,
   const catCount = data.categories.length
   const slotW = plotW / catCount
   const barW = Math.max(1, Math.min(56, slotW * 0.68))
-  const totalLabels = totals.map((total) => formatDataValueNumber(total, scale.step))
+  const totalLabels = totals.map((total, c) =>
+    formatDataValueNumber(total, Math.max(...data.series.map((ser) => ser.decimals[c]!)), scale.step),
+  )
   // Totals stand over every bar or over none, so a bare bar never looks special.
   const totalsFit = totalLabels.every((label) => estimateTextWidthPx(label, 11) + 4 <= slotW)
   const valueLabel = (x: number, y: number, text: string, fill: string) =>
@@ -1154,7 +1175,7 @@ function renderStackedChart(doc: Document, svg: SVGElement, data: MascChartData,
       appendTitle(doc, rect, `${cat} · ${data.series[s]!.name}: ${value}`)
       svg.appendChild(rect)
 
-      const text = formatDataValueNumber(value, scale.step)
+      const text = formatDataValueNumber(value, data.series[s]!.decimals[c]!, scale.step)
       if (data.series.length > 1 && segmentH >= STACK_LABEL_HEIGHT && estimateTextWidthPx(text, 11) + 6 <= barW) {
         svg.appendChild(valueLabel(center, bottom - segmentH / 2 + 4, text, 'var(--bg-1)'))
       }
@@ -1198,7 +1219,8 @@ function renderHeatmap(doc: Document, svg: SVGElement, data: MascChartData, widt
 
   // Key: the steps from the lowest to the highest value.
   const swatch = 18
-  const lowText = formatDataValueNumber(low)
+  const written = Math.max(...data.series.flatMap((ser) => ser.decimals))
+  const lowText = formatDataValueNumber(low, written)
   const keyX = marginLeft + Math.ceil(estimateTextWidthPx(lowText, 11)) + 8
   const keyLabel = (x: number, text: string) =>
     createSvgEl(doc, 'text', { x, y: 20, fill: 'var(--fg-2)', 'font-size': 11 }, text)
@@ -1216,7 +1238,7 @@ function renderHeatmap(doc: Document, svg: SVGElement, data: MascChartData, widt
       }),
     )
   })
-  svg.appendChild(keyLabel(keyX + HEAT_STEPS.length * (swatch + gap) + 6, formatDataValueNumber(high)))
+  svg.appendChild(keyLabel(keyX + HEAT_STEPS.length * (swatch + gap) + 6, formatDataValueNumber(high, written)))
 
   appendCategoryNames(doc, svg, marginTop - 8, {
     names: data.series.map((ser) => ser.name),
@@ -1256,7 +1278,7 @@ function renderHeatmap(doc: Document, svg: SVGElement, data: MascChartData, widt
       svg.appendChild(cell)
       if (missing || step === null) continue
 
-      const text = formatDataValueNumber(value)
+      const text = formatDataValueNumber(value, data.series[s]!.decimals[c]!)
       if (estimateTextWidthPx(text, 11) + 6 > cellW - gap) continue
       svg.appendChild(
         createSvgEl(
@@ -1281,7 +1303,12 @@ function renderHeatmap(doc: Document, svg: SVGElement, data: MascChartData, widt
 
 function renderPieChart(doc: Document, svg: SVGElement, data: MascChartData, width: number): number {
   const ser = data.series[0]!
-  const slices: Array<{ readonly label: string; readonly value: number; readonly color: string }> = []
+  const slices: Array<{
+    readonly label: string
+    readonly value: number
+    readonly decimals: number
+    readonly color: string
+  }> = []
   let total = 0
   for (let i = 0; i < data.categories.length; i += 1) {
     const val = ser.values[i]
@@ -1289,6 +1316,7 @@ function renderPieChart(doc: Document, svg: SVGElement, data: MascChartData, wid
     slices.push({
       label: data.categories[i]!,
       value: val,
+      decimals: ser.decimals[i]!,
       color: seriesColor(slices.length),
     })
     total += val
@@ -1384,7 +1412,7 @@ function renderPieChart(doc: Document, svg: SVGElement, data: MascChartData, wid
         'font-weight': 700,
         style: 'font-variant-numeric: tabular-nums;',
       },
-      formatDataValueNumber(total),
+      formatDataValueNumber(total, Math.max(...ser.decimals)),
     ),
   )
 
@@ -1431,7 +1459,7 @@ function renderPieChart(doc: Document, svg: SVGElement, data: MascChartData, wid
           'font-size': 11.5,
           style: 'font-variant-numeric: tabular-nums;',
         },
-        `${formatDataValueNumber(slice.value)} (${pct}%)`,
+        `${formatDataValueNumber(slice.value, slice.decimals)} (${pct}%)`,
       ),
     )
   }

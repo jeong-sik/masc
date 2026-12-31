@@ -40,6 +40,11 @@ FROM debian:bookworm-slim
 # leaves a PNG with an .svg name. A PDF is read with pdftoppm, because
 # Debian's ImageMagick policy refuses PDF.
 #
+# universal-ctags: lists the definitions in a file without building the project
+#     and without a language server. It is a reader like ripgrep, not one
+#     language's toolchain. The build stops if the package cannot write JSON,
+#     the only output a program can read without guessing at columns.
+#
 # The shell and checkout prerequisites are not a toolchain choice. They are what MASC itself asks the
 # guest for, and an image that ships without them breaks a contract MASC
 # already made. Which language toolchain a Keeper needs stays the operator's
@@ -75,9 +80,11 @@ RUN apt-get update \
        python3-yaml \
        ripgrep \
        time \
+       universal-ctags \
        xxd \
        bind9-dnsutils \
-  && rm -rf /var/lib/apt/lists/*
+  && rm -rf /var/lib/apt/lists/* \
+  && ctags --list-features | grep -q '^json '
 
 # The container runs as the host operator's uid, which has no entry here. Give
 # that arbitrary uid a readable, writable HOME so a login shell and git both

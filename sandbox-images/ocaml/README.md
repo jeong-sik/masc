@@ -94,6 +94,12 @@ The command list follows what Keepers actually invoke.
 
 The Dockerfile explains the omitted commands next to the package list.
 
+`universal-ctags` lists the definitions in a file without building the project
+or starting a language server. `base` carries it too. It is the distribution
+package, 5.9 on both images. The build stops if `ctags --list-features` has no
+`json`: the package can be built without it, and then no program can read the
+output without guessing at columns.
+
 ## Language servers
 
 `keeper_code_query` asks a language server about a Keeper's code, and the

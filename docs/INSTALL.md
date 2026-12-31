@@ -822,7 +822,7 @@ For Microsandbox boot status and volume differences, see the
 [microVM runbook](MICROVM-REMOTE-RUNBOOK.md#백엔드별-부팅과-작업-볼륨-계약).
 
 `base` contains bash, CA certificates, curl, findutils, gh,
-git, less, procps, Python 3, and ripgrep. **Node, pnpm, OCaml, compilers, an
+git, less, procps, Python 3, ripgrep, and Universal Ctags. **Node, pnpm, OCaml, compilers, an
 SSH client, and model CLIs are not included.** To build and test a project,
 build an image with the toolchain it needs, promote it under a catalog name,
 and name that in the Keeper's `sandbox_image`. The repository's

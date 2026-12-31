@@ -116,6 +116,9 @@ val declaration_of_form : string -> (Yojson.Safe.t * string, string) result
     the stem's empty [network_mode] line sent the key absent and took the
     profile default of [none] — the incident this command exists to stop.
 
+    A blank [sandbox_profile] is rejected as well. An absent one is not: it
+    keeps the profile an existing Keeper has saved.
+
     The [network_mode] {e spelling} is not judged here, only its presence.
     Nothing else is judged either: this is not a second copy of
     [Masc.Keeper_turn_up_args.parse]. *)

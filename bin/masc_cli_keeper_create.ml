@@ -175,6 +175,13 @@ let form_missing_network_mode_message =
      :: network_mode_behaviour_lines)
 ;;
 
+let form_blank_sandbox_profile_message =
+  Printf.sprintf
+    "The form's \"sandbox_profile\" is blank. Name where the Keeper runs (%s). Nothing was \
+     created."
+    (spellings Keeper_types_profile_sandbox.valid_sandbox_profile_strings)
+;;
+
 let missing_name_message =
   "masc keeper-create: --name is required. Nothing was created."
 ;;
@@ -354,7 +361,13 @@ let declaration_of_form edited =
           choice. *)
        (match Json_util.assoc_string_opt "network_mode" declaration with
         | None -> Error form_missing_network_mode_message
-        | Some _ -> Ok (declaration, name)))
+        | Some _ ->
+          (* A deleted line keeps the profile an existing Keeper has saved, so
+             only the stem's own blank is refused. *)
+          (match Json_util.assoc_member_opt "sandbox_profile" declaration with
+           | Some (`String raw) when String.equal (String.trim raw) "" ->
+             Error form_blank_sandbox_profile_message
+           | Some _ | None -> Ok (declaration, name))))
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
     Error "The form must be a JSON object. Nothing was created."
 ;;

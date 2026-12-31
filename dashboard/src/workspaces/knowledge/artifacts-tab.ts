@@ -52,7 +52,6 @@ import {
   mapPublishedArtifactFormat,
 } from '../../api/published-artifacts'
 import {
-  activeWorkspaceId,
   authSession,
   canAccessMemberWorkspace,
   canManageWorkspaceContent,
@@ -104,6 +103,7 @@ import {
   MAX_PERSISTED_DOCUMENT_TABS,
   UnsavedRowMark,
   boundDocumentTabIds,
+  documentTabScopeFromSession,
   documentTabsStorageKey,
   pruneDocumentTabIds,
   readPersistedDocumentTabs,
@@ -181,12 +181,11 @@ function stringListsEqual(a: readonly string[], b: readonly string[]): boolean {
 }
 
 function buildInitialArtifactTabIds(
-  scope: DocumentTabScope,
-  canRead: boolean,
+  scope: DocumentTabScope | null,
   unsavedIds: readonly string[],
   selected: string | null,
 ): readonly string[] {
-  const persisted = canRead ? readPersistedDocumentTabs(scope) : []
+  const persisted = readPersistedDocumentTabs(scope)
   const keepIds = new Set<string>(unsavedIds)
   if (selected) keepIds.add(selected)
   return boundDocumentTabIds(
@@ -198,7 +197,6 @@ function buildInitialArtifactTabIds(
 export function ArtifactsTab(props: WorkspaceViewProps) {
   const session = authSession.value
   const epoch = sessionEpoch.value
-  const workspaceId = session.kind === 'signed_in' ? session.workspaceId : activeWorkspaceId.value
   const routeQuery = props.route.query
   // `#/knowledge/artifacts/<id>?revision=<n>` names one revision. The server decides whether the value
   // is one: a value it refuses shows its error, never the latest revision in its place.
@@ -206,11 +204,12 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const canListArtifacts = canAccessMemberWorkspace(session)
   const canManageArtifacts = canManageWorkspaceContent(session)
   const canImportDraft = canManageArtifacts
-  const tabScope = useMemo<DocumentTabScope>(
-    () => ({ epoch, workspaceId, kind: 'artifact' }),
-    [epoch, workspaceId],
+  const tabScope = useMemo<DocumentTabScope | null>(
+    () => documentTabScopeFromSession(session, 'artifact'),
+    [session],
   )
-  const tabScopeKey = documentTabsStorageKey(tabScope)
+  const storageKey = tabScope ? documentTabsStorageKey(tabScope) : null
+  const tabScopeKey = JSON.stringify([epoch, storageKey])
   const listObs = resourceCache.observeKeepingLastValue<ArtifactListBundle>(PUBLISHED_ARTIFACTS_LIST_KEY).value
   const listLate = useLateRead(listObs)
   const list = canListArtifacts && listObs.kind === 'value' ? listObs.data : null
@@ -239,7 +238,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     readonly ids: readonly string[]
   }>(() => ({
     scopeKey: tabScopeKey,
-    ids: buildInitialArtifactTabIds(tabScope, canListArtifacts, [...unsavedEdits.keys()], selectedId),
+    ids: buildInitialArtifactTabIds(tabScope, [...unsavedEdits.keys()], selectedId),
   }))
   if (scopedOpenTabIds.scopeKey !== tabScopeKey) {
     const scopeSelected = props.entityId ?? [...unsavedEdits.keys()].at(-1) ?? null
@@ -247,7 +246,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     setSelectedRevision(linkedRev)
     setScopedOpenTabIds({
       scopeKey: tabScopeKey,
-      ids: buildInitialArtifactTabIds(tabScope, canListArtifacts, [...unsavedEdits.keys()], scopeSelected),
+      ids: buildInitialArtifactTabIds(tabScope, [...unsavedEdits.keys()], scopeSelected),
     })
   }
   const openTabIds = scopedOpenTabIds.scopeKey === tabScopeKey ? scopedOpenTabIds.ids : []
@@ -257,12 +256,16 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   unsavedEditsRef.current = unsavedEdits
 
   const setOpenTabIds = useCallback(
-    (updater: readonly string[] | ((prev: readonly string[]) => readonly string[])) => {
+    (
+      updater: readonly string[] | ((prev: readonly string[]) => readonly string[]),
+      pinnedId?: string | null,
+    ) => {
       setScopedOpenTabIds((current) => {
         const base = current.scopeKey === tabScopeKey ? current.ids : []
         const rawNext = typeof updater === 'function' ? updater(base) : updater
         const keepIds = new Set<string>(unsavedEditsRef.current.keys())
-        if (selectedIdRef.current) keepIds.add(selectedIdRef.current)
+        const active = pinnedId !== undefined ? pinnedId : selectedIdRef.current
+        if (active) keepIds.add(active)
         const next = boundDocumentTabIds(rawNext, {
           max: Math.max(MAX_PERSISTED_DOCUMENT_TABS, keepIds.size),
           keepIds,
@@ -337,23 +340,28 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const openArtifactTab = useCallback((id: string) => {
     setSelectedId(id)
     setSelectedRevision(null)
-    setOpenTabIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
+    setOpenTabIds((prev) => (prev.includes(id) ? prev : [...prev, id]), id)
   }, [setOpenTabIds])
 
   // The address names an artifact: that one is selected, once for each address.
   useLayoutEffect(() => {
     if (props.entityId) {
       setSelectedId(props.entityId)
-      setOpenTabIds((prev) => (prev.includes(props.entityId!) ? prev : [...prev, props.entityId!]))
+      setOpenTabIds((prev) => (prev.includes(props.entityId!) ? prev : [...prev, props.entityId!]), props.entityId)
     }
   }, [props.entityId, setOpenTabIds])
 
   useEffect(() => {
-    if (!canListArtifacts || scopedOpenTabIds.scopeKey !== tabScopeKey) return
+    if (!canListArtifacts || !selectedId) return
+    setOpenTabIds((prev) => (prev.includes(selectedId) ? prev : [...prev, selectedId]), selectedId)
+  }, [canListArtifacts, selectedId, setOpenTabIds])
+
+  useEffect(() => {
+    if (!tabScope || scopedOpenTabIds.scopeKey !== tabScopeKey) return
     const keepIds = new Set<string>(unsavedEdits.keys())
     if (selectedId) keepIds.add(selectedId)
     writePersistedDocumentTabs(tabScope, scopedOpenTabIds.ids, { keepIds })
-  }, [canListArtifacts, tabScope, tabScopeKey, scopedOpenTabIds, unsavedEdits, selectedId])
+  }, [tabScope, tabScopeKey, scopedOpenTabIds, unsavedEdits, selectedId])
 
   useEffect(() => {
     setSelectedRevision(linkedRev)
@@ -429,7 +437,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     if (selected !== null && (selected === props.entityId || artifacts.some((a) => a.id === selected))) return
     const first = artifacts[0]?.id ?? null
     setSelectedId(first)
-    if (first !== null) setOpenTabIds((tabs) => (tabs.includes(first) ? tabs : [...tabs, first]))
+    if (first !== null) setOpenTabIds((tabs) => (tabs.includes(first) ? tabs : [...tabs, first]), first)
   }, [artifacts, listCurrent, props.entityId, setOpenTabIds])
 
   useEffect(() => {
@@ -448,10 +456,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       ...Object.keys(importedByIdRef.current),
     ])
     if (props.entityId) preserveIds.add(props.entityId)
-    const pruned = pruneDocumentTabIds(openTabIdsRef.current, existingIds, preserveIds)
-    if (pruned !== openTabIdsRef.current) {
-      setOpenTabIds(pruned)
-    }
+    setOpenTabIds((prev) => pruneDocumentTabIds(prev, existingIds, preserveIds))
   }, [artifactIndexAuthoritative, tabScopeKey, artifacts, props.entityId, setOpenTabIds])
 
   const loadDocument = useCallback(async (id: string, revision: string | null, signal: AbortSignal) => {
@@ -731,10 +736,13 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       delete next[id]
       return next
     })
-    const next = openTabIdsRef.current.filter((t) => t !== id)
-    setOpenTabIds(next)
+    const remaining = openTabIdsRef.current.filter((t) => t !== id)
+    const nextSelected = selectedIdRef.current === id
+      ? (remaining[remaining.length - 1] ?? null)
+      : selectedIdRef.current
+    setOpenTabIds((prev) => prev.filter((t) => t !== id), nextSelected)
     if (selectedIdRef.current === id) {
-      setSelectedId(next[next.length - 1] ?? null)
+      setSelectedId(nextSelected)
       setSelectedRevision(null)
     }
   }, [setOpenTabIds])

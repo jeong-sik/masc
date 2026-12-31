@@ -10,12 +10,11 @@ import {
   bumpSessionEpoch,
   resetAuthStateForTests,
   selectWorkspace,
-  sessionEpoch,
 } from '../../core/auth'
 import { resetObserverStateForTests } from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
-import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
+import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
 import { graphqlOperation } from '../../test-support/graphql-request'
 import {
   isPublishedArtifactDetailGqlUrl,
@@ -26,6 +25,7 @@ import {
 } from '../../test-support/published-artifacts-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { normalizeWikiGraphqlFixture } from '../../test-support/wiki-graphql'
+import { forgetArtifactEdits, keepArtifactEdits, unsavedArtifactEdits } from './artifact-unsaved-edits'
 import { ArtifactsTab } from './artifacts-tab'
 import { WikiTab } from './wiki-tab'
 import {
@@ -33,6 +33,7 @@ import {
   MAX_PERSISTED_DOCUMENT_TABS,
   boundDocumentTabIds,
   decodePersistedDocumentTabs,
+  documentTabScopeFromSession,
   documentTabShortcutAction,
   documentTabsStorageKey,
   pruneDocumentTabIds,
@@ -45,13 +46,21 @@ import {
 
 const originalFetch = globalThis.fetch
 
+function clearAllArtifactEdits(): void {
+  for (const id of [...unsavedArtifactEdits().keys()]) {
+    forgetArtifactEdits(id)
+  }
+}
+
 beforeEach(() => {
   sessionStorage.clear()
+  clearAllArtifactEdits()
 })
 
 afterEach(() => {
   cleanup()
   sessionStorage.clear()
+  clearAllArtifactEdits()
   globalThis.fetch = originalFetch
   vi.restoreAllMocks()
   resourceCache.clearAll()
@@ -95,6 +104,48 @@ describe('DocumentTabs (overflow-tabs)', () => {
     // Confirming closes the dirty tab
     fireEvent.click(view.getByTestId('doc-tab-close-confirm-btn'))
     expect(onClose).toHaveBeenCalledWith('doc-2')
+  })
+
+  it('moves focus to the surviving neighbor tab when closing a focused clean tab via Alt+W or Delete', async () => {
+    function ControlledCleanTabs() {
+      const [tabs, setTabs] = useState<readonly DocumentTabItem[]>([
+        { id: 'doc-1', kind: 'wiki', title: 'One', dirty: false },
+        { id: 'doc-2', kind: 'wiki', title: 'Two', dirty: false },
+        { id: 'doc-3', kind: 'wiki', title: 'Three', dirty: false },
+      ])
+      const [activeId, setActiveId] = useState<string | null>('doc-1')
+      return html`
+        <${DocumentTabs}
+          tabs=${tabs}
+          activeId=${activeId}
+          onSelect=${setActiveId}
+          onClose=${(id: string) => {
+            setTabs((prev) => {
+              const next = prev.filter((t) => t.id !== id)
+              if (activeId === id) setActiveId(next[0]?.id ?? null)
+              return next
+            })
+          }}
+        />
+      `
+    }
+
+    const view = render(html`<${ControlledCleanTabs} />`)
+    const tab1 = view.getByTestId('doc-tab-doc-1')
+    tab1.focus()
+    expect(document.activeElement).toBe(tab1)
+
+    fireEvent.keyDown(window, { key: 'w', code: 'KeyW', altKey: true })
+    await waitFor(() => {
+      expect(view.queryByTestId('doc-tab-doc-1')).toBeNull()
+      expect(document.activeElement).toBe(view.getByTestId('doc-tab-doc-2'))
+    })
+
+    fireEvent.keyDown(view.getByTestId('doc-tab-doc-2'), { key: 'Delete' })
+    await waitFor(() => {
+      expect(view.queryByTestId('doc-tab-doc-2')).toBeNull()
+      expect(document.activeElement).toBe(view.getByTestId('doc-tab-doc-3'))
+    })
   })
 
   it('supports ARIA keyboard navigation, Alt+Arrow reorder, and overflow menu', () => {
@@ -222,6 +273,48 @@ describe('DocumentTabs (overflow-tabs)', () => {
     expect(onClose).toHaveBeenCalledWith('doc-2')
   })
 
+  it('moves focus to the surviving neighbor tab when closing a focused clean tab via Alt+W or Delete', async () => {
+    function ControlledCleanTabs() {
+      const [tabs, setTabs] = useState<readonly DocumentTabItem[]>([
+        { id: 'doc-1', kind: 'wiki', title: 'One', dirty: false },
+        { id: 'doc-2', kind: 'wiki', title: 'Two', dirty: false },
+        { id: 'doc-3', kind: 'wiki', title: 'Three', dirty: false },
+      ])
+      const [activeId, setActiveId] = useState<string | null>('doc-1')
+      return html`
+        <${DocumentTabs}
+          tabs=${tabs}
+          activeId=${activeId}
+          onSelect=${setActiveId}
+          onClose=${(id: string) => {
+            setTabs((prev) => {
+              const next = prev.filter((t) => t.id !== id)
+              if (activeId === id) setActiveId(next[0]?.id ?? null)
+              return next
+            })
+          }}
+        />
+      `
+    }
+
+    const view = render(html`<${ControlledCleanTabs} />`)
+    const tab1 = view.getByTestId('doc-tab-doc-1')
+    tab1.focus()
+    expect(document.activeElement).toBe(tab1)
+
+    fireEvent.keyDown(window, { key: 'w', code: 'KeyW', altKey: true })
+    await waitFor(() => {
+      expect(view.queryByTestId('doc-tab-doc-1')).toBeNull()
+      expect(document.activeElement).toBe(view.getByTestId('doc-tab-doc-2'))
+    })
+
+    fireEvent.keyDown(view.getByTestId('doc-tab-doc-2'), { key: 'Delete' })
+    await waitFor(() => {
+      expect(view.queryByTestId('doc-tab-doc-2')).toBeNull()
+      expect(document.activeElement).toBe(view.getByTestId('doc-tab-doc-3'))
+    })
+  })
+
   it('ignores Alt+[/Alt+]/Alt+W during IME composition, inside editable controls, on repeat Alt+W, or when a modal/dialog is open', () => {
     const onSelect = vi.fn()
     const onClose = vi.fn()
@@ -307,11 +400,12 @@ describe('DocumentTabs sessionStorage persistence helpers', () => {
     expect(keepFirst).toContain('doc-2')
   })
 
-  it('isolates sessionStorage keys by [epoch, workspaceId, kind] and removes empty keys', () => {
-    const scopeWikiA: DocumentTabScope = { epoch: 2, workspaceId: 'ws-a', kind: 'wiki' }
-    const scopeWikiB: DocumentTabScope = { epoch: 2, workspaceId: 'ws-b', kind: 'wiki' }
-    const scopeWikiEpoch3: DocumentTabScope = { epoch: 3, workspaceId: 'ws-a', kind: 'wiki' }
-    const scopeArtA: DocumentTabScope = { epoch: 2, workspaceId: 'ws-a', kind: 'artifact' }
+  it('isolates sessionStorage keys by [workspaceId, reportedWorkspaceId, accountId, kind] (zero cross-account reload bleed) and removes empty keys', () => {
+    const scopeWikiA: DocumentTabScope = { workspaceId: 'ws-a', reportedWorkspaceId: 'srv-1', accountId: 'acc-1', kind: 'wiki' }
+    const scopeWikiB: DocumentTabScope = { workspaceId: 'ws-b', reportedWorkspaceId: 'srv-1', accountId: 'acc-1', kind: 'wiki' }
+    const scopeOtherAccount: DocumentTabScope = { workspaceId: 'ws-a', reportedWorkspaceId: 'srv-1', accountId: 'acc-2', kind: 'wiki' }
+    const scopeOtherBackend: DocumentTabScope = { workspaceId: 'ws-a', reportedWorkspaceId: 'srv-2', accountId: 'acc-1', kind: 'wiki' }
+    const scopeArtA: DocumentTabScope = { workspaceId: 'ws-a', reportedWorkspaceId: 'srv-1', accountId: 'acc-1', kind: 'artifact' }
 
     writePersistedDocumentTabs(scopeWikiA, ['page-1', 'page-2'])
     writePersistedDocumentTabs(scopeWikiB, ['page-9'])
@@ -319,8 +413,15 @@ describe('DocumentTabs sessionStorage persistence helpers', () => {
 
     expect(readPersistedDocumentTabs(scopeWikiA)).toEqual(['page-1', 'page-2'])
     expect(readPersistedDocumentTabs(scopeWikiB)).toEqual(['page-9'])
-    expect(readPersistedDocumentTabs(scopeWikiEpoch3)).toEqual([])
+    expect(readPersistedDocumentTabs(scopeOtherAccount)).toEqual([])
+    expect(readPersistedDocumentTabs(scopeOtherBackend)).toEqual([])
     expect(readPersistedDocumentTabs(scopeArtA)).toEqual(['art-1'])
+
+    // Unauthorized/non-member sessions fail closed to null scope
+    expect(documentTabScopeFromSession({ kind: 'probing' }, 'wiki')).toBeNull()
+    expect(documentTabScopeFromSession(makeSignedOutSession(), 'wiki')).toBeNull()
+    expect(documentTabScopeFromSession(makePlayerSession(), 'wiki')).toBeNull()
+    expect(readPersistedDocumentTabs(null)).toEqual([])
 
     // Corrupting one key returns [] without affecting other scopes
     sessionStorage.setItem(documentTabsStorageKey(scopeWikiB), '{"corrupt":true}')
@@ -438,16 +539,16 @@ describe('WikiTab & ArtifactsTab persistence, authoritative pruning, and epoch i
     }) as typeof fetch
   }
 
-  it('persists WikiTab openSlugs per [epoch, workspaceId, wiki], prunes removed docs only on authoritative non-truncated index, and isolates epochs', async () => {
+  it('persists WikiTab openSlugs across reload for same account, prunes removed docs only on authoritative non-truncated index, and isolates accounts/workspaces/backends', async () => {
     resetAuthStateForTests()
-    authSession.value = makeSignedInSession({ role: 'admin', workspaceId: 'ws-alpha' })
+    const sessionA = makeSignedInSession({ accountId: 'acc-alpha', role: 'admin', workspaceId: 'ws-alpha' })
+    authSession.value = sessionA
     activeWorkspaceId.value = 'ws-alpha'
     bumpSessionEpoch()
-    const epoch = sessionEpoch.value
-    const scope: DocumentTabScope = { epoch, workspaceId: 'ws-alpha', kind: 'wiki' }
+    const scopeA = documentTabScopeFromSession(sessionA, 'wiki')!
 
     // Seed persisted tabs including one deleted doc ('removed-page')
-    writePersistedDocumentTabs(scope, ['page-a', 'removed-page', 'page-b'])
+    writePersistedDocumentTabs(scopeA, ['page-a', 'removed-page', 'page-b'])
 
     // 1. Truncated index (hasNextPage: true) MUST NOT prune 'removed-page'
     setupWikiFetch({
@@ -463,7 +564,7 @@ describe('WikiTab & ArtifactsTab persistence, authoritative pruning, and epoch i
       expect(truncatedView.queryByTestId('doc-tab-removed-page')).not.toBeNull()
       expect(truncatedView.queryByTestId('doc-tab-page-b')).not.toBeNull()
     })
-    expect(readPersistedDocumentTabs(scope)).toContain('removed-page')
+    expect(readPersistedDocumentTabs(scopeA)).toContain('removed-page')
     truncatedView.unmount()
 
     // 2. Authoritative non-truncated index MUST prune 'removed-page' and keep surviving tabs
@@ -483,7 +584,7 @@ describe('WikiTab & ArtifactsTab persistence, authoritative pruning, and epoch i
       expect(authView.queryByTestId('doc-tab-page-b')).not.toBeNull()
       expect(authView.queryByTestId('doc-tab-removed-page')).toBeNull()
     })
-    expect(readPersistedDocumentTabs(scope)).toEqual(['page-a', 'page-b'])
+    expect(readPersistedDocumentTabs(scopeA)).toEqual(['page-a', 'page-b'])
 
     // 3. Alt+] cycles from page-a -> page-b; Alt+W closes page-b
     fireEvent.keyDown(window, { key: ']', code: 'BracketRight', altKey: true })
@@ -494,39 +595,58 @@ describe('WikiTab & ArtifactsTab persistence, authoritative pruning, and epoch i
     await waitFor(() => {
       expect(authView.queryByTestId('doc-tab-page-b')).toBeNull()
     })
-    expect(readPersistedDocumentTabs(scope)).toEqual(['page-a'])
+    expect(readPersistedDocumentTabs(scopeA)).toEqual(['page-a'])
 
-    // 4. Switching workspace/epoch MUST NOT bleed ws-alpha tabs into ws-beta
+    // 4. Switching workspace MUST NOT bleed ws-alpha tabs into ws-beta
     await act(async () => {
       selectWorkspace('ws-beta')
     })
-    const nextScope: DocumentTabScope = { epoch: sessionEpoch.value, workspaceId: 'ws-beta', kind: 'wiki' }
+    const scopeWsBeta: DocumentTabScope = { workspaceId: 'ws-beta', reportedWorkspaceId: '', accountId: 'acc-alpha', kind: 'wiki' }
     await waitFor(() => {
       expect(authView.queryByTestId('doc-tab-page-a')).not.toBeNull()
     })
-    // Old scope still keeps its own state; new scope never received 'removed-page' or 'page-b'
-    expect(readPersistedDocumentTabs(scope)).toEqual(['page-a'])
-    expect(readPersistedDocumentTabs(nextScope)).not.toContain('page-b')
+    expect(readPersistedDocumentTabs(scopeA)).toEqual(['page-a'])
+    expect(readPersistedDocumentTabs(scopeWsBeta)).not.toContain('page-b')
     authView.unmount()
+
+    // 5. Simulated F5 reload (epoch resets to 1): Account B at same epoch & workspace MUST NOT read Account A's tabs!
+    writePersistedDocumentTabs(scopeA, ['page-a', 'page-b'])
+    resetAuthStateForTests()
+    resetRelayEnvironmentForTest()
+    resourceCache.clearAll()
+    const sessionB = makeSignedInSession({ accountId: 'acc-beta', role: 'admin', workspaceId: 'ws-alpha' })
+    authSession.value = sessionB
+    activeWorkspaceId.value = 'ws-alpha'
+    const scopeB = documentTabScopeFromSession(sessionB, 'wiki')!
+    const accBView = render(html`
+      <${RoutedScreen} screen=${WikiTab} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+    `)
+    await waitFor(() => {
+      expect(accBView.queryByTestId('doc-tab-page-a')).not.toBeNull()
+    })
+    expect(accBView.queryByTestId('doc-tab-page-b')).toBeNull()
+    expect(readPersistedDocumentTabs(scopeB)).toEqual(['page-a'])
+    expect(readPersistedDocumentTabs(scopeA)).toEqual(['page-a', 'page-b'])
+    accBView.unmount()
   })
 
-  it('persists ArtifactsTab openTabIds, skips pruning when diagnostics exist, prunes on authoritative index, and prevents cross-epoch bleed', async () => {
+  it('persists ArtifactsTab openTabIds, skips pruning when diagnostics exist, prunes on authoritative index, isolates accounts, and preserves freshly opened tabs', async () => {
     resetAuthStateForTests()
-    authSession.value = makeSignedInSession({ role: 'admin', workspaceId: 'ws-art' })
+    const sessionA = makeSignedInSession({ accountId: 'acc-art-a', role: 'admin', workspaceId: 'ws-art' })
+    authSession.value = sessionA
     activeWorkspaceId.value = 'ws-art'
     bumpSessionEpoch()
-    const epoch1 = sessionEpoch.value
-    const scope1: DocumentTabScope = { epoch: epoch1, workspaceId: 'ws-art', kind: 'artifact' }
+    const scopeA = documentTabScopeFromSession(sessionA, 'artifact')!
 
     const artA = `artifact-${'1'.repeat(32)}`
     const artB = `artifact-${'2'.repeat(32)}`
     const artGone = `artifact-${'9'.repeat(32)}`
-    writePersistedDocumentTabs(scope1, [artA, artGone, artB])
+    writePersistedDocumentTabs(scopeA, [artA, artGone, artB])
 
     let diagnostics: Array<{ readonly file: string; readonly error: string }> = [
       { file: 'corrupt.json', error: 'unreadable' },
     ]
-    const allArtifacts = [makeArtifactFixture(artA, 'Alpha Report'), makeArtifactFixture(artB, 'Beta Report')]
+    let allArtifacts = [makeArtifactFixture(artA, 'Alpha Report'), makeArtifactFixture(artB, 'Beta Report')]
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(480)
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(600)
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
@@ -561,7 +681,7 @@ describe('WikiTab & ArtifactsTab persistence, authoritative pruning, and epoch i
       expect(diagView.queryByTestId(`doc-tab-${artGone}`)).not.toBeNull()
       expect(diagView.queryByTestId(`doc-tab-${artB}`)).not.toBeNull()
     })
-    expect(readPersistedDocumentTabs(scope1)).toContain(artGone)
+    expect(readPersistedDocumentTabs(scopeA)).toContain(artGone)
     diagView.unmount()
 
     // 2. With diagnostics = [] (authoritative list), artGone MUST be pruned
@@ -575,34 +695,74 @@ describe('WikiTab & ArtifactsTab persistence, authoritative pruning, and epoch i
       expect(authView.queryByTestId(`doc-tab-${artB}`)).not.toBeNull()
       expect(authView.queryByTestId(`doc-tab-${artGone}`)).toBeNull()
     })
-    expect(readPersistedDocumentTabs(scope1)).toEqual([artA, artB])
+    expect(readPersistedDocumentTabs(scopeA)).toEqual([artA, artB])
 
-    // 3. Bumping epoch while mounted MUST NOT bleed epoch1's tabs into epoch2's sessionStorage
+    // 3. Switching account while mounted MUST NOT bleed acc-art-a's tabs into acc-art-b's sessionStorage
+    const sessionB = makeSignedInSession({ accountId: 'acc-art-b', role: 'admin', workspaceId: 'ws-art' })
+    const scopeB = documentTabScopeFromSession(sessionB, 'artifact')!
     await act(async () => {
+      authSession.value = sessionB
       bumpSessionEpoch()
     })
-    const epoch2 = sessionEpoch.value
-    const scope2: DocumentTabScope = { epoch: epoch2, workspaceId: 'ws-art', kind: 'artifact' }
     await waitFor(() => {
       expect(authView.queryByTestId(`doc-tab-${artA}`)).not.toBeNull()
       expect(authView.queryByTestId(`doc-tab-${artB}`)).toBeNull()
     })
-    expect(readPersistedDocumentTabs(scope1)).toEqual([artA, artB])
-    expect(readPersistedDocumentTabs(scope2)).toEqual([artA])
+    expect(readPersistedDocumentTabs(scopeA)).toEqual([artA, artB])
+    expect(readPersistedDocumentTabs(scopeB)).toEqual([artA])
     authView.unmount()
 
-    // 4. Unauthorized player session writes zero tab entries to sessionStorage
+    // 4. P1-1 regression: seeding ONLY [artGone] (no entityId/drafts) + authoritative [artA, artB]
+    //    must prune artGone while keeping auto-selected artA open in DocumentTabs (no clobber!)
+    resourceCache.clearAll()
+    writePersistedDocumentTabs(scopeA, [artGone])
+    authSession.value = sessionA
+    bumpSessionEpoch()
+    const onlyGoneView = render(html`
+      <${RoutedScreen} screen=${ArtifactsTab} subroute="artifacts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+    `)
+    await waitFor(() => {
+      expect(onlyGoneView.queryByTestId('document-tabs')).not.toBeNull()
+      expect(onlyGoneView.queryByTestId(`doc-tab-${artA}`)).not.toBeNull()
+      expect(onlyGoneView.queryByTestId(`doc-tab-${artGone}`)).toBeNull()
+    })
+    expect(readPersistedDocumentTabs(scopeA)).toEqual([artA])
+    onlyGoneView.unmount()
+
+    // 5. P1-2 regression: with 8 unsaved dirty artifact drafts, opening a 9th clean artifact
+    //    MUST keep the newly clicked 9th tab visible and active (never dropped by stale selectedIdRef)
+    resourceCache.clearAll()
+    const nineArtifacts = Array.from({ length: 9 }, (_, idx) =>
+      makeArtifactFixture(`artifact-${String(idx + 1).repeat(32)}`, `Doc ${idx + 1}`),
+    )
+    allArtifacts = nineArtifacts
+    for (let idx = 0; idx < 8; idx += 1) {
+      keepArtifactEdits(nineArtifacts[idx]!.id, { b1: { text: `draft ${idx + 1}`, baseRev: 1 } })
+    }
+    const art9 = nineArtifacts[8]!
+    writePersistedDocumentTabs(scopeA, nineArtifacts.slice(0, 8).map((a) => a.id))
+    const nineView = render(html`
+      <${RoutedScreen} screen=${ArtifactsTab} subroute="artifacts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+    `)
+    const doc9Row = await nineView.findByRole('button', { name: /Doc 9/ })
+    fireEvent.click(doc9Row)
+    await waitFor(() => {
+      expect(nineView.getByTestId(`doc-tab-${art9.id}`).getAttribute('aria-selected')).toBe('true')
+    })
+    nineView.unmount()
+    clearAllArtifactEdits()
+
+    // 6. Unauthorized player session writes zero tab entries to sessionStorage
     resourceCache.clearAll()
     authSession.value = makePlayerSession()
     bumpSessionEpoch()
-    const playerScope: DocumentTabScope = { epoch: sessionEpoch.value, workspaceId: 'default', kind: 'artifact' }
     const playerView = render(html`
       <${RoutedScreen} screen=${ArtifactsTab} subroute="artifacts" entityId=${artA} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
     `)
     await waitFor(() => {
       expect(playerView.queryByTestId('artifacts-admin-locked')).not.toBeNull()
     })
-    expect(sessionStorage.getItem(documentTabsStorageKey(playerScope))).toBeNull()
+    expect(documentTabScopeFromSession(authSession.value, 'artifact')).toBeNull()
     playerView.unmount()
   })
 })

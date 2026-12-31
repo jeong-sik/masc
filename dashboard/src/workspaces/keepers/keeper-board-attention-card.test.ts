@@ -250,6 +250,64 @@ describe('KeeperBoardAttentionCard', () => {
     expect(view.queryByTestId('board-attention-empty')).toBeNull()
   })
 
+  it('never claims green clear when keepers omits this keeper, and marks stream-lost state honestly', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    bumpSessionEpoch()
+
+    // 1. Empty keepers array -> unreported (NOT board-attention-empty)
+    globalThis.fetch = vi.fn(async () => jsonResponse(attentionEnvelope({
+      keepers: [],
+      errors: [],
+    }))) as typeof fetch
+    const emptyKeepersView = render(html`
+      <${KeeperBoardAttentionCard} keeperName="sangsu" ownership=${{ kind: 'operator' }} />
+    `)
+    await waitFor(() => {
+      expect(emptyKeepersView.queryByTestId('board-attention-unreported')).not.toBeNull()
+    })
+    expect(emptyKeepersView.queryByTestId('board-attention-empty')).toBeNull()
+    expect(emptyKeepersView.container.querySelectorAll('button')).toHaveLength(0)
+    emptyKeepersView.unmount()
+
+    // 2. Only another keeper present -> unreported (NOT board-attention-empty)
+    resourceCache.clearAll()
+    bumpSessionEpoch()
+    globalThis.fetch = vi.fn(async () => jsonResponse(attentionEnvelope({
+      keepers: [{ keeperName: 'other-keeper', waiting: null, failed: null, held: [] }],
+      errors: [],
+    }))) as typeof fetch
+    const otherKeeperView = render(html`
+      <${KeeperBoardAttentionCard} keeperName="sangsu" ownership=${{ kind: 'operator' }} />
+    `)
+    await waitFor(() => {
+      expect(otherKeeperView.queryByTestId('board-attention-unreported')).not.toBeNull()
+    })
+    expect(otherKeeperView.queryByTestId('board-attention-empty')).toBeNull()
+    expect(otherKeeperView.container.querySelectorAll('button')).toHaveLength(0)
+    otherKeeperView.unmount()
+
+    // 3. Disconnected stream shows honest stream-lost stale pill on retained value
+    resourceCache.clearAll()
+    bumpSessionEpoch()
+    globalThis.fetch = vi.fn(async () => jsonResponse(attentionEnvelope({
+      keepers: [{ keeperName: 'sangsu', waiting: null, failed: null, held: [] }],
+      errors: [],
+    }))) as typeof fetch
+    const staleView = render(html`
+      <${KeeperBoardAttentionCard} keeperName="sangsu" ownership=${{ kind: 'operator' }} />
+    `)
+    await waitFor(() => {
+      expect(staleView.queryByTestId('board-attention-empty')).not.toBeNull()
+    })
+    act(() => {
+      observer.markStreamGap('test_disconnect')
+    })
+    await waitFor(() => {
+      expect(staleView.getByTestId('board-attention-stale').textContent).toContain('연결 끊김 · 마지막 확인')
+    })
+    expect(staleView.container.querySelectorAll('button')).toHaveLength(0)
+  })
+
   it('mounts inside KeeperWorkSandboxTab and reacts to keeper_sandbox observer frames (not dead infra_sandboxes)', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     bumpSessionEpoch()

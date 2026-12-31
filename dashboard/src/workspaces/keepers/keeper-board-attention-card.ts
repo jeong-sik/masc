@@ -26,6 +26,7 @@ import { authSession, sessionEpoch } from '../../core/auth'
 import {
   extractObserverTopics,
   keeperRosterSources,
+  observerStreamLost,
   subscribeObserverFrames,
   subscribeObserverReconnect,
   subscribeObserverResync,
@@ -128,10 +129,15 @@ function KeeperBoardAttentionCardView({
   const failed = entry?.failed && entry.failed.count > 0 ? entry.failed : null
   const held = entry?.held.filter((item) => item.count > 0) ?? []
   const isClear = observed.kind === 'value'
+    && entry !== null
     && waiting === null
     && failed === null
     && held.length === 0
     && ledgerErrors.length === 0
+  const isUnreported = observed.kind === 'value'
+    && entry === null
+    && ledgerErrors.length === 0
+  const streamLost = observerStreamLost.value
 
   return html`
     <section
@@ -142,9 +148,14 @@ function KeeperBoardAttentionCardView({
       <div className="kp-card-head">
         <h3>Board 판단</h3>
         <div className="kba-head-meta">
-          ${observed.kind === 'value' && observed.stale && html`
-            <span className="kp-pill" data-tone="info" role="status" data-testid="board-attention-stale">
-              갱신 중
+          ${observed.kind === 'value' && (streamLost || observed.stale) && html`
+            <span
+              className="kp-pill"
+              data-tone=${streamLost ? 'warn' : 'info'}
+              role="status"
+              data-testid="board-attention-stale"
+            >
+              ${streamLost ? '연결 끊김 · 마지막 확인' : '갱신 중'}
             </span>
           `}
           <span className="kba-readonly-badge" data-testid="board-attention-readonly">읽기 전용</span>
@@ -170,7 +181,13 @@ function KeeperBoardAttentionCardView({
                   기다림·판단 실패·기록 고장 없음
                 </div>
               `
-            : html`
+            : isUnreported
+              ? html`
+                  <div className="kba-status-line" role="status" data-testid="board-attention-unreported">
+                    이 Keeper의 Board 판단 상태가 응답에 포함되지 않았습니다.
+                  </div>
+                `
+              : html`
                 ${(waiting !== null || failed !== null) && html`
                   <div className="kba-metrics">
                     ${waiting !== null && html`

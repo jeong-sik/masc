@@ -30,7 +30,6 @@ import {
 import './wiki-editor.css'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import {
-  activeWorkspaceId,
   authSession,
   canAccessMemberWorkspace,
   canManageWorkspaceContent,
@@ -68,6 +67,7 @@ import {
   MAX_PERSISTED_DOCUMENT_TABS,
   UnsavedRowMark,
   boundDocumentTabIds,
+  documentTabScopeFromSession,
   documentTabsStorageKey,
   pruneDocumentTabIds,
   readPersistedDocumentTabs,
@@ -191,12 +191,11 @@ function stringListsEqual(a: readonly string[], b: readonly string[]): boolean {
 }
 
 function buildInitialWikiOpenSlugs(
-  scope: DocumentTabScope,
-  canRead: boolean,
+  scope: DocumentTabScope | null,
   draftedSlugs: readonly string[],
   entityId?: string,
 ): readonly string[] {
-  const persisted = canRead ? readPersistedDocumentTabs(scope) : []
+  const persisted = readPersistedDocumentTabs(scope)
   const keepIds = new Set<string>(draftedSlugs)
   if (entityId) keepIds.add(entityId)
   return boundDocumentTabIds(
@@ -213,13 +212,13 @@ function WikiTabContentBody(props: WikiTabContentProps) {
   }, [drawnPages, props.drawn])
   const session = authSession.value
   const epoch = sessionEpoch.value
-  const workspaceId = session.kind === 'signed_in' ? session.workspaceId : activeWorkspaceId.value
   const canReadMember = canAccessMemberWorkspace(session)
-  const tabScope = useMemo<DocumentTabScope>(
-    () => ({ epoch, workspaceId, kind: 'wiki' }),
-    [epoch, workspaceId],
+  const tabScope = useMemo<DocumentTabScope | null>(
+    () => documentTabScopeFromSession(session, 'wiki'),
+    [session],
   )
-  const tabScopeKey = documentTabsStorageKey(tabScope)
+  const storageKey = tabScope ? documentTabsStorageKey(tabScope) : null
+  const tabScopeKey = JSON.stringify([epoch, storageKey])
   const canReadDiagnostics = canReadMember && !isSharedWorkspaceReadOnly(session)
   const editLocked = !canManageWorkspaceContent(session)
   const canUploadAttachments = !editLocked
@@ -257,12 +256,12 @@ function WikiTabContentBody(props: WikiTabContentProps) {
     readonly ids: readonly string[]
   }>(() => ({
     scopeKey: tabScopeKey,
-    ids: buildInitialWikiOpenSlugs(tabScope, canReadMember, [...draftsBySlug.keys()], props.entityId),
+    ids: buildInitialWikiOpenSlugs(tabScope, [...draftsBySlug.keys()], props.entityId),
   }))
   if (scopedOpenSlugs.scopeKey !== tabScopeKey) {
     setScopedOpenSlugs({
       scopeKey: tabScopeKey,
-      ids: buildInitialWikiOpenSlugs(tabScope, canReadMember, [...draftsBySlug.keys()], props.entityId),
+      ids: buildInitialWikiOpenSlugs(tabScope, [...draftsBySlug.keys()], props.entityId),
     })
   }
   const openSlugs = scopedOpenSlugs.scopeKey === tabScopeKey ? scopedOpenSlugs.ids : []
@@ -270,12 +269,16 @@ function WikiTabContentBody(props: WikiTabContentProps) {
   openSlugsRef.current = openSlugs
 
   const setOpenSlugs = useCallback(
-    (updater: readonly string[] | ((prev: readonly string[]) => readonly string[])) => {
+    (
+      updater: readonly string[] | ((prev: readonly string[]) => readonly string[]),
+      pinnedSlug?: string | null,
+    ) => {
       setScopedOpenSlugs((current) => {
         const base = current.scopeKey === tabScopeKey ? current.ids : []
         const rawNext = typeof updater === 'function' ? updater(base) : updater
         const keepIds = new Set<string>(draftsBySlugRef.current.keys())
-        if (selectedSlugRef.current) keepIds.add(selectedSlugRef.current)
+        const active = pinnedSlug !== undefined ? pinnedSlug : selectedSlugRef.current
+        if (active) keepIds.add(active)
         const next = boundDocumentTabIds(rawNext, {
           max: Math.max(MAX_PERSISTED_DOCUMENT_TABS, keepIds.size),
           keepIds,
@@ -476,15 +479,15 @@ function WikiTabContentBody(props: WikiTabContentProps) {
 
   useEffect(() => {
     if (!selectedSlug) return
-    setOpenSlugs((prev) => (prev.includes(selectedSlug) ? prev : [...prev, selectedSlug]))
+    setOpenSlugs((prev) => (prev.includes(selectedSlug) ? prev : [...prev, selectedSlug]), selectedSlug)
   }, [selectedSlug, setOpenSlugs])
 
   useEffect(() => {
-    if (!canReadMember || scopedOpenSlugs.scopeKey !== tabScopeKey) return
+    if (!tabScope || scopedOpenSlugs.scopeKey !== tabScopeKey) return
     const keepIds = new Set<string>(draftsBySlug.keys())
     if (selectedSlug) keepIds.add(selectedSlug)
     writePersistedDocumentTabs(tabScope, scopedOpenSlugs.ids, { keepIds })
-  }, [canReadMember, tabScope, tabScopeKey, scopedOpenSlugs, draftsBySlug, selectedSlug])
+  }, [tabScope, tabScopeKey, scopedOpenSlugs, draftsBySlug, selectedSlug])
 
   const wikiIndexAuthoritative =
     props.index.state.observation.kind === 'value'
@@ -513,13 +516,16 @@ function WikiTabContentBody(props: WikiTabContentProps) {
     const existingSlugs = new Set(displayedPages.map((p) => p.slug))
     const preserveSlugs = new Set<string>(draftsBySlugRef.current.keys())
     if (props.entityId) preserveSlugs.add(props.entityId)
-    const pruned = pruneDocumentTabIds(openSlugsRef.current, existingSlugs, preserveSlugs)
-    if (pruned !== openSlugsRef.current) {
-      setOpenSlugs(pruned)
-      const active = selectedSlugRef.current
-      if (active && !existingSlugs.has(active) && !preserveSlugs.has(active)) {
-        setSelectedSlug(pruned[pruned.length - 1] ?? displayedPages[0]?.slug ?? null)
-      }
+    const active = selectedSlugRef.current
+    const activeMissing = active !== null && !existingSlugs.has(active) && !preserveSlugs.has(active)
+    const fallbackSlug = activeMissing
+      ? (pruneDocumentTabIds(openSlugsRef.current, existingSlugs, preserveSlugs).at(-1)
+        ?? displayedPages[0]?.slug
+        ?? null)
+      : undefined
+    setOpenSlugs((prev) => pruneDocumentTabIds(prev, existingSlugs, preserveSlugs), fallbackSlug)
+    if (activeMissing) {
+      setSelectedSlug(fallbackSlug ?? null)
     }
   }, [wikiIndexAuthoritative, tabScopeKey, displayedPages, props.entityId, setOpenSlugs])
 
@@ -575,10 +581,13 @@ function WikiTabContentBody(props: WikiTabContentProps) {
       }
       updateWikiDraft(slug, () => null)
     }
-    const next = openSlugsRef.current.filter((s) => s !== slug)
-    setOpenSlugs(next)
+    const remaining = openSlugsRef.current.filter((s) => s !== slug)
+    const nextSelected = selectedSlugRef.current === slug
+      ? (remaining[remaining.length - 1] ?? null)
+      : selectedSlugRef.current
+    setOpenSlugs((prev) => prev.filter((s) => s !== slug), nextSelected)
     if (selectedSlugRef.current === slug) {
-      setSelectedSlug(next[next.length - 1] ?? null)
+      setSelectedSlug(nextSelected)
     }
   }, [resetUploadUi, setOpenSlugs])
 
@@ -758,7 +767,7 @@ function WikiTabContentBody(props: WikiTabContentProps) {
               setCreatingNew(false)
               setSelectedSlug(savedSlug)
             } else if (mountedRef.current) {
-              setOpenSlugs((prev) => (prev.includes(savedSlug) ? prev : [...prev, savedSlug]))
+              setOpenSlugs((prev) => (prev.includes(savedSlug) ? prev : [...prev, savedSlug]), savedSlug)
             }
           }
           const saved = `${savedSlug} (rev ${result.revision}) ${result.action === 'CREATED' ? '생성' : '저장'} 완료`
@@ -1411,12 +1420,13 @@ function WikiTabReader(props: WorkspaceViewProps) {
 
 export function WikiTab(props: WorkspaceViewProps) {
   const session = authSession.value
-  const workspaceId = session.kind === 'signed_in' ? session.workspaceId : activeWorkspaceId.value
+  const tabScope = documentTabScopeFromSession(session, 'wiki')
+  const readerKey = JSON.stringify([sessionEpoch.value, tabScope ? documentTabsStorageKey(tabScope) : null])
   return html`
     <${RelayEnvironmentProvider} environment=${getRelayEnvironment()}>
       <h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.wiki)}</h1>
       ${canAccessMemberWorkspace(session)
-        ? html`<${WikiTabReader} key=${`${sessionEpoch.value}:${workspaceId}`} ...${props} />`
+        ? html`<${WikiTabReader} key=${readerKey} ...${props} />`
         : html`<div className="kn-detail-pad"><span className="dtable-absent">Wiki 목록을 읽을 권한이 없습니다.</span></div>`}
     <//>
   `

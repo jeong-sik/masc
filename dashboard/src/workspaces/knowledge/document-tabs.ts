@@ -9,6 +9,7 @@
  * - Not drawn on a phone: there a document is opened from its list, one at a time
  */
 
+import { canAccessMemberWorkspace, type AuthSession } from '../../core/auth'
 import { html } from '../../lib/html'
 import { isDismissEscape, isEditableTarget, isImeComposing, isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
@@ -34,8 +35,9 @@ export function UnsavedRowMark({ testId }: { readonly testId: string }) {
 export type DocumentTabKind = 'wiki' | 'artifact'
 
 export interface DocumentTabScope {
-  readonly epoch: number
   readonly workspaceId: string
+  readonly reportedWorkspaceId?: string | null
+  readonly accountId: string
   readonly kind: DocumentTabKind
 }
 
@@ -44,8 +46,29 @@ const DOCUMENT_TABS_STORAGE_PREFIX = 'masc.knowledge.doc-tabs.'
 
 type TabStorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
+export function documentTabScopeFromSession(
+  session: AuthSession,
+  kind: DocumentTabKind,
+): DocumentTabScope | null {
+  if (!canAccessMemberWorkspace(session) || session.kind !== 'signed_in') return null
+  const accountId = session.accountId.trim()
+  const workspaceId = session.workspaceId.trim()
+  if (accountId === '' || workspaceId === '') return null
+  return {
+    workspaceId,
+    reportedWorkspaceId: session.reportedWorkspaceId?.trim() || '',
+    accountId,
+    kind,
+  }
+}
+
 export function documentTabsStorageKey(scope: DocumentTabScope): string {
-  return DOCUMENT_TABS_STORAGE_PREFIX + JSON.stringify([scope.epoch, scope.workspaceId, scope.kind])
+  return DOCUMENT_TABS_STORAGE_PREFIX + JSON.stringify([
+    scope.workspaceId,
+    scope.reportedWorkspaceId?.trim() || '',
+    scope.accountId,
+    scope.kind,
+  ])
 }
 
 export function boundDocumentTabIds(
@@ -115,9 +138,10 @@ function resolveTabStorage(storage?: TabStorageLike | null): TabStorageLike | nu
 }
 
 export function readPersistedDocumentTabs(
-  scope: DocumentTabScope,
+  scope: DocumentTabScope | null,
   storage?: TabStorageLike | null,
 ): readonly string[] {
+  if (scope === null || scope.accountId.trim() === '' || scope.workspaceId.trim() === '') return []
   const store = resolveTabStorage(storage)
   if (!store) return []
   try {
@@ -128,13 +152,14 @@ export function readPersistedDocumentTabs(
 }
 
 export function writePersistedDocumentTabs(
-  scope: DocumentTabScope,
+  scope: DocumentTabScope | null,
   ids: readonly string[],
   options?: {
     readonly keepIds?: ReadonlySet<string>
     readonly storage?: TabStorageLike | null
   },
 ): void {
+  if (scope === null || scope.accountId.trim() === '' || scope.workspaceId.trim() === '') return
   const store = resolveTabStorage(options?.storage)
   if (!store) return
   const key = documentTabsStorageKey(scope)
@@ -293,14 +318,41 @@ export function DocumentTabs({
     return { visibleTabs: visible, overflowTabs: overflow }
   }, [tabs, activeId, maxVisible])
 
+  const pickSurvivingNeighbor = useCallback((id: string): string | null => {
+    const idx = visibleTabs.findIndex((t) => t.id === id)
+    return (idx >= 0 ? visibleTabs[idx + 1]?.id ?? visibleTabs[idx - 1]?.id : undefined)
+      ?? tabs.find((t) => t.id !== id)?.id
+      ?? null
+  }, [visibleTabs, tabs])
+
+  const scheduleFocusNeighbor = useCallback((nextNeighbor: string | null) => {
+    pendingFocusTabIdRef.current = nextNeighbor
+    if (nextNeighbor) {
+      queueMicrotask(() => {
+        if (pendingFocusTabIdRef.current !== nextNeighbor) return
+        const btn = tabRefs.current.get(nextNeighbor)
+        if (btn?.isConnected) {
+          pendingFocusTabIdRef.current = null
+          btn.focus()
+        }
+      })
+    }
+  }, [])
+
   const requestClose = useCallback((tab: DocumentTabItem) => {
     if (tab.dirty) {
       setPendingCloseId(tab.id)
       return
     }
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null
+    const focusedClosingTab = activeEl !== null
+      && (activeEl === tabRefs.current.get(tab.id) || activeEl === closeBtnRefs.current.get(tab.id))
+    if (focusedClosingTab) {
+      scheduleFocusNeighbor(pickSurvivingNeighbor(tab.id))
+    }
     setPendingCloseId((prev) => (prev === tab.id ? null : prev))
     onClose(tab.id)
-  }, [onClose])
+  }, [onClose, pickSurvivingNeighbor, scheduleFocusNeighbor])
 
   const cancelClose = useCallback(() => {
     const id = pendingCloseId
@@ -317,25 +369,11 @@ export function DocumentTabs({
   const confirmClose = useCallback(() => {
     if (!pendingCloseId) return
     const id = pendingCloseId
-    const idx = visibleTabs.findIndex((t) => t.id === id)
-    const nextNeighbor =
-      (idx >= 0 ? visibleTabs[idx + 1]?.id ?? visibleTabs[idx - 1]?.id : undefined)
-      ?? tabs.find((t) => t.id !== id)?.id
-      ?? null
-    pendingFocusTabIdRef.current = nextNeighbor
+    const nextNeighbor = pickSurvivingNeighbor(id)
     setPendingCloseId(null)
+    scheduleFocusNeighbor(nextNeighbor)
     onClose(id)
-    if (nextNeighbor) {
-      queueMicrotask(() => {
-        if (pendingFocusTabIdRef.current !== nextNeighbor) return
-        const btn = tabRefs.current.get(nextNeighbor)
-        if (btn?.isConnected) {
-          pendingFocusTabIdRef.current = null
-          btn.focus()
-        }
-      })
-    }
-  }, [pendingCloseId, visibleTabs, tabs, onClose])
+  }, [pendingCloseId, pickSurvivingNeighbor, scheduleFocusNeighbor, onClose])
 
   const focusTab = useCallback((id: string) => {
     const btn = tabRefs.current.get(id)

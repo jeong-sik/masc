@@ -5,6 +5,7 @@
 
    A post brings two facts for them: data-news, and --cf-day-gone, which goes
    from 0 to 1 in the day after it was written. */
+@import './common.css';
 @import './cloud.css';
 @import './carbon.css';
 @import './najeon.css';
@@ -21,25 +22,3 @@
 @import './lodge.css';
 @import './quiet.css';
 @import './dusk.css';
-
-/* What the looks above have in common. */
-:root[data-dashboard-look] .cf-view {
-  /* The two panes have their own widths, and both hold posts. */
-  & :is(.md-master, .md-detail) { container: feed-pane / inline-size; }
-
-  /* What a look draws behind a post stays between its ground and its words. */
-  & :is(.cf-post, .cf-line) { position: relative; }
-  & .cf-post { isolation: isolate; }
-  & .cf-post > .kb-root { position: relative; align-self: start; justify-self: start; }
-
-  /* Glass and cloth come in the colour of the Keeper. */
-  & .cf-post { --feed-tint: oklch(0.660 0.160 255); }
-  & .cf-post:has(> :is(.kb-slot-2, .kb-slot-6, .kb-slot-10)) { --feed-tint: oklch(0.660 0.130 162); }
-  & .cf-post:has(> :is(.kb-slot-3, .kb-slot-7, .kb-slot-11)) { --feed-tint: oklch(0.660 0.180 28); }
-  & .cf-post:has(> :is(.kb-slot-4, .kb-slot-8, .kb-slot-12)) { --feed-tint: oklch(0.640 0.180 315); }
-
-  /* The first picture of a day stands clear of the day's name. */
-  & .cf-day { padding-block-end: var(--sp-4); }
-  /* A picture beside a short post is taller than its words, which stay together. */
-  & .cf-body { align-content: start; }
-}

@@ -447,6 +447,32 @@ const taskSpace = async () => ({ownership: "agent", tabs: async () => { %s }, ne
   check string "tabs that were not read prove nothing" "unknown"
     (failure_kind (opening ~tabs:{|throw new Error("no listing");|} ~new_page:{|throw new Error("Page budget reached");|}))
 
+(* A tab that is kept to some hosts is kept before it goes anywhere, and a
+   browser that cannot do that makes no tab. *)
+let test_a_tab_is_kept_to_its_hosts_before_it_goes_anywhere () =
+  let space = ref "" in
+  let peer = peer_in_node ~step:"page.open" ~space in
+  let opening own_keys =
+    space := {js|
+const did = [], rows = [{targetId: "T1"}];
+globalThis.ego = {|js} ^ own_keys ^ {js|};
+const taskSpace = async () => ({ownership: "agent", tabs: async () => rows, newPage: async () => {
+  rows.push({label: "p2", targetId: "T2", url: "chrome-error://chromewebdata/", title: "", active: true});
+  return {label: "p2", targetId: "T2", waitForEvent: () => new Promise(() => {}),
+    goto: async () => { did.push("goto"); throw new Error("net::ERR_BLOCKED_BY_CLIENT"); }};
+}});
+|js};
+    dispatch peer Live.Page_act (act_args (Lane.Action.Open_tab
+      {url="https://a.test/";reach=Lane.Action.Only_hosts ["a.test";"b.test"]})) in
+  (match opening {js|
+  [Symbol.for("masc-browser.keep-to-hosts")]: async (target, hosts) => { did.push("keep " + target + " to " + hosts.join()); },
+  [Symbol.for("masc-browser.left-for")]: async () => did.join(", ") === "keep T2 to a.test,b.test, goto" ? "login.test" : null
+|js} with
+   | Ok receipt -> check string "where it wanted to go" "login.test" (text (field "leftFor" receipt))
+   | other -> failf "a tab that was kept to its hosts was %s" (failure_kind other));
+  check bool "a browser without it makes no tab" true
+    (contains (before_effect "a tab that cannot be kept" (opening "")) "cannot keep a page to some hosts")
+
 let test_native_workflow_json_headers () =
   let shim = {js|
 const page = {
@@ -486,6 +512,7 @@ let suites =
       ; test_case "history moves one entry and waits for it" `Quick test_history_moves_one_entry
       ; test_case "SDK-timed navigation waits the command's reply window" `Quick test_sdk_timed_navigation_waits_the_reply_window
       ; test_case "a new tab that threw is told by the tabs there" `Quick test_a_new_tab_that_threw_is_told_by_the_tabs_there
+      ; test_case "a tab is kept to its hosts before it goes anywhere" `Quick test_a_tab_is_kept_to_its_hosts_before_it_goes_anywhere
       ; test_case "the peer serves every kind of work" `Quick test_the_peer_serves_every_kind_of_work
       ] )
   ]

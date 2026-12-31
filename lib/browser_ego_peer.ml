@@ -1151,8 +1151,8 @@ let open_tab t ~reach url =
       "  const targetsBefore = await targets();";
       "  let page;";
       "  let refused = null;";
-      "  const keepToHosts = " ^ keep_to_hosts ^ ";";
-      "  if (args.hosts !== null && keepToHosts === undefined) refused = \"this browser cannot keep a page to some hosts\";";
+      "  const keepToHosts = args.hosts === null ? null : " ^ keep_to_hosts ^ ";";
+      "  if (keepToHosts === undefined) refused = \"this browser cannot keep a page to some hosts\";";
       "  else try { page = await task.newPage(); } catch (error) { refused = reason(error); }";
       download_watch;
       "  if (page === undefined) emit({ok: true, value: {refused, targetsBefore, targetsAfter: await targets()}});";
@@ -1162,11 +1162,11 @@ let open_tab t ~reach url =
       "    const downloadsFrom = globalThis.mascDownloads.rows.length;";
       "    let failure = null;";
       "    try {";
-      "      if (args.hosts !== null) await keepToHosts(page.targetId, args.hosts);";
+      "      if (keepToHosts !== null) await keepToHosts(page.targetId, args.hosts);";
       "      await page.goto(args.url, {timeout: args.timeoutMs});";
       "    } catch (error) { failure = reason(error); }";
       "    let left = null;";
-      "    if (args.hosts !== null) try { left = " ^ left_for "page" ^ "; } catch (error) { failure ??= reason(error); }";
+      "    if (keepToHosts !== null) try { left = " ^ left_for "page" ^ "; } catch (error) { failure ??= reason(error); }";
       "    const tab = " ^ row_after ^ ";";
       "    emit({ok: true, value: {label: page.label, error: failure, left, tab: tab === undefined ? null : {url: tab.url, title: tab.title, active: tab.active}, downloads: " ^ downloads_gained ^ "}});";
       "  }" ]) with

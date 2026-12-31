@@ -91,17 +91,24 @@ let test_answers_outside_the_frame () =
   check bool "cut where a character starts" true (String.is_valid_utf_8 message)
 
 (* A page that is kept to some hosts can want to go on after it opened. What it
-   shows by then is the browser's own page, so the host is the whole answer. *)
+   shows by then is the browser's own page, or nothing that answers, so the host
+   is the whole answer. *)
 let test_a_read_with_links_says_where_the_page_wanted_to_go () =
-  let peer = opened (fun sent -> match sent.step with
-    | "tabs.list" -> answered tabs
-    | _ -> answered (obj ["label",str "p1";"left",str "login.test";
-        "answer",obj ["answer",str {|{"url":"chrome-error://chromewebdata/","title":"","text":"","chars":0,"truncated":false}|}]])) in
-  ignore (dispatch peer Live.Tabs_list (obj []));
-  match dispatch peer Live.Page_read (obj ["tabId",`Int 1;"links",`Bool true]) with
-  | Ok page -> check string "the host" "login.test" (text (field "leftFor" page));
-    check bool "and no page" true (Yojson.Safe.Util.member "text" page = `Null)
-  | Error _ -> fail "a page that was stopped on its way has an answer"
+  let space = ref "" in
+  let peer = peer_in_node ~step:"page.read" ~space in
+  let read ~evaluate =
+    space := {js|
+globalThis.ego = {[Symbol.for("masc-browser.left-for")]: async target => target === "T1" ? "login.test" : null};
+const taskSpace = async () => ({ownership: "agent",
+  tabs: async () => [{label: "p1", targetId: "T1", openedBy: "agent", active: true}],
+  page: () => ({info: async () => ({dialog: null}), evaluate: async () => { |js} ^ evaluate ^ {js| }})});
+|js};
+    match dispatch peer Live.Page_read (obj ["tabId",`Int 1;"links",`Bool true]) with
+    | Ok page -> check string "the host" "login.test" (text (field "leftFor" page));
+      check bool "and no page" true (Yojson.Safe.Util.member "text" page = `Null)
+    | Error _ -> fail "a page that was stopped on its way has an answer" in
+  read ~evaluate:{js|return {answer: JSON.stringify({url: "chrome-error://chromewebdata/", title: "", text: "", chars: 0, truncated: false})};|js};
+  read ~evaluate:{js|throw new Error("the page is gone");|js}
 
 let test_a_page_script_error_is_answered_from_the_page () =
   let peer = opened (fun sent -> match sent.step with

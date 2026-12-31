@@ -144,7 +144,7 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
             | None -> dash_cell
             | Some (Error _) ->
                 Table.text_cell
-                  ~fg:(Theme.status_color theme Theme.Status_attention)
+                  ~fg:(Color.of_rgb (Theme.status_color theme Theme.Status_attention))
                   (Ops_common.say model ~ko:"집계 실패" ~en:"not counted")
             | Some (Ok ({ total; done_count } as counts)) -> (
                 match Work_store.completion_ratio counts with

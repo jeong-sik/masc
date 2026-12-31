@@ -40,13 +40,15 @@ let comment_intake (post : post) : comment_intake =
 ;;
 
 (* A live comment on the post from the same author, under the same parent,
-   with byte-identical text already says what the new one would say. A Keeper
+   with byte-identical text and the same files already says what the new one
+   would say. An attachment id is the hash of its bytes, so a file that was
+   changed and posted again under the same words is a new comment. A Keeper
    turn that kept re-posting one body wrote 390 comments of 39 distinct bodies
    on 5 posts (turn 5517, 2026-11-14). The refusal names the existing comment
-   so the writer sees why nothing was posted; a different body, parent or
-   author is not a repeat. Runs under the store lock before the durable
+   so the writer sees why nothing was posted; a different body, file, parent
+   or author is not a repeat. Runs under the store lock before the durable
    append; does not mutate anything. *)
-let duplicate_comment_error_unlocked store pid ~author_id ~parent_cid ~content =
+let duplicate_comment_error_unlocked store pid ~author_id ~parent_cid ~content ~attachment_ids =
   let author = Agent_id.to_string author_id in
   let same_parent existing =
     match existing, parent_cid with
@@ -58,6 +60,7 @@ let duplicate_comment_error_unlocked store pid ~author_id ~parent_cid ~content =
     String.equal (Agent_id.to_string existing.author) author
     && same_parent existing.parent_id
     && String.equal existing.content content
+    && List.equal String.equal existing.attachment_ids attachment_ids
   in
   Option.map
     (fun (existing : comment) ->
@@ -162,7 +165,13 @@ let add_comment_with_audience
           let* () = validate_parent_unlocked store ~reader ~post_id ~audience post in
           let* () = require_reply_parent_unlocked store pid parent_cid in
           (match
-             duplicate_comment_error_unlocked store pid ~author_id ~parent_cid ~content
+             duplicate_comment_error_unlocked
+               store
+               pid
+               ~author_id
+               ~parent_cid
+               ~content
+               ~attachment_ids
            with
            | Some msg -> Error (Validation_error msg)
            | None ->

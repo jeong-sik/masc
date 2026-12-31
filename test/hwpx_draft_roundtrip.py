@@ -19,6 +19,7 @@ HH = "{http://www.hancom.co.kr/hwpml/2011/head}"
 SHEET = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 CHART = "{http://schemas.openxmlformats.org/drawingml/2006/chart}"
 WORD = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+DRAWING = "{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}"
 CHARTS = (("first.png", b"\xd2\x31\x44"), ("second.png", b"\x11\x77\x22"), ("third.png", b"\x14\x55\xc1"))
 
 
@@ -162,6 +163,7 @@ class DraftRoundtrip(unittest.TestCase):
         self.check_workbook(root / "page.xlsx")
         self.check_word(root / "page.docx")
         self.check_page_that_ends_with_a_table(root)
+        self.check_page_that_scrolls(root)
         self.check_look(root)
         long_page = (root / "long.md").read_text(encoding="utf-8")
         self.assertEqual(long_page.count("data:image/png;base64,"), 40, "a chart of the long page is missing")
@@ -266,6 +268,37 @@ class DraftRoundtrip(unittest.TestCase):
         ]
         self.assertIn(sides[1], (["right"], ["end"]))
         self.assertNotIn(sides[0], (["right"], ["end"]))
+
+    def check_page_that_scrolls(self, root: Path) -> None:
+        def shown(picture: str) -> set[bytes]:
+            pixels = subprocess.run(
+                ["convert", "png:-", "-alpha", "remove", "-depth", "8", "rgb:-"],
+                input=base64.b64decode(picture), check=True, stdout=subprocess.PIPE,
+            ).stdout
+            return {pixels[at:at + 3] for at in range(0, len(pixels), 3)}
+
+        text = (root / "scrolled.md").read_text(encoding="utf-8")
+        pictures = [shown(picture) for picture in re.findall(r"data:image/png;base64,([A-Za-z0-9+/=]+)", text)]
+        bar = b"\x7a\x1f\xa2"
+        wanted = (
+            (bar,), (bar,), (bar,), (b"\xc6\x28\x28",), (b"\x2e\x7d\x32",), (b"\x0b\x6b\x57",), (b"\x15\x65\xc0",),
+            (b"\x45\x5a\x64", b"\xd8\x43\x15"), (b"\x5d\x40\x37", b"\x00\x83\x8f"),
+        )
+        self.assertEqual(len(pictures), len(wanted))
+        for number, (colors, held) in enumerate(zip(wanted, pictures, strict=True)):
+            with self.subTest(picture=number):
+                self.assertLessEqual(set(colors), held, "a part that a reader scrolls to is not on the picture")
+                self.assertNotIn(b"\xff\xee\x58", held, "the column beside a picture is on it")
+        with zipfile.ZipFile(root / "scrolled.xlsx") as book:
+            words = ["".join(item.itertext()).strip() for item in ET.fromstring(book.read("xl/sharedStrings.xml")).iter(SHEET + "si")]
+            sheet = ET.fromstring(book.read("xl/worksheets/sheet1.xml"))
+        held = {cell.get("r"): words[int(cell.findtext(SHEET + "v", ""))] for cell in sheet.iter(SHEET + "c") if cell.get("t") == "s"}
+        self.assertEqual([held.get(place) for place in ("B2", "C2", "B3", "C3")], ["칸 안 아홉", "끝 칸", "칸째 열둘", "끝 칸"])
+        with zipfile.ZipFile(root / "scrolled.docx") as document:
+            table = next(ET.fromstring(document.read("word/document.xml")).iter(WORD + "tbl"))
+        rows = [["".join(cell.itertext()).strip() for cell in row.iter(WORD + "tc")] for row in table.iter(WORD + "tr")]
+        self.assertEqual(rows[1:], [["11월", "칸 안 아홉", "끝 칸"], ["12월", "칸째 열둘", "끝 칸"], ["1월", "", "끝 칸"]])
+        self.assertEqual([part.get("descr") for part in table.iter(DRAWING + "docPr")], ["막대", "막대", "상승"])
 
     def check_page_that_ends_with_a_table(self, root: Path) -> None:
         text = (root / "ended.md").read_text(encoding="utf-8")

@@ -96,9 +96,15 @@ let join_shared_claim ?promotion db ~now ~actor ~proposal ~(shared : shared_clai
   let* stored = World_memory_rows.fact db ~fact_id in
   match stored with
   | Some stored when not (is_active_lifecycle stored.lifecycle) ->
-    Log.Server.warn "world_memory join of shared claim %s dropped: its fact %s is %s"
-      shared.claim_id fact_id (lifecycle_to_string stored.lifecycle);
-    Ok None
+    let+ page = World_memory_settlement.page_on db ~fact_id in
+    (match page with
+     | Some page ->
+       Log.Server.info "world_memory join of shared claim %s left out: wiki page %s holds its fact %s"
+         shared.claim_id page fact_id
+     | None ->
+       Log.Server.warn "world_memory join of shared claim %s dropped: its fact %s is %s"
+         shared.claim_id fact_id (lifecycle_to_string stored.lifecycle));
+    None
   | Some _ | None ->
     let* joined =
       put_joined ?promotion db ~now ~actor ~fact_id ~stored ~proposal ~folding

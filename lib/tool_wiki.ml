@@ -507,8 +507,74 @@ let media_refs_of_body ~base_path body =
   in
   List.map Agent_core_sha256.to_hex refs, List.map Agent_core_sha256.to_hex missing
 
+(* The World facts the writer says the page now holds, and whose memories the
+   writer may read. *)
+type settles =
+  { fact_ids : string list
+  ; reads_keeper : string -> bool
+  }
+
+(* Whether an id can be settled is answered for each id after the page is
+   saved. Only a list that does not read, or a caller whose rights are not
+   known, is refused before it. *)
+let settles_arg ~reads_keeper args : (settles option, string) result =
+  let open Result.Syntax in
+  match args with
+  | `Assoc fields ->
+    (match List.assoc_opt "settles" fields with
+     | None | Some (`Null | `List []) -> Ok None
+     | Some _ ->
+       let* sent =
+         Json_util.json_string_list_member_strict "settles" args
+         |> Option.to_result ~none:"settles must be a list of World fact ids"
+       in
+       let+ reads_keeper =
+         reads_keeper ()
+         |> Result.map_error (sprintf "settles cannot be used by this caller: %s")
+       in
+       let fact_ids =
+         List.fold_left
+           (fun kept id -> if List.mem id kept then kept else id :: kept)
+           [] sent
+         |> List.rev
+       in
+       Some { fact_ids; reads_keeper })
+  | _ -> Ok None
+
+(* What became of the World facts the page took over, as lines to put after
+   what was written. [Error] says that no fact changed. *)
+let settle_facts ctx ~page ~revision ~(author : Line.t) = function
+  | None -> Ok ""
+  | Some { fact_ids; reads_keeper } ->
+    (match
+       World_memory_settlement.settle ~reads_keeper ~base_path:ctx.base_path
+         ~now:(Time_compat.now ())
+         ~actor:("wiki:" ^ (author :> string))
+         ~page ~revision fact_ids
+     with
+     | Error error ->
+       Error
+         (sprintf
+            "\nThe page is saved, but the World facts in settles were not changed: %s. Send \
+             them again with masc_wiki_update."
+            (World_memory_db.error_to_string error))
+     | Ok outcomes ->
+       let line label wanted =
+         match
+           List.filter_map
+             (fun (id, outcome) -> if outcome = wanted then Some id else None)
+             outcomes
+         with
+         | [] -> ""
+         | ids -> sprintf "\n%s: %s" label (String.concat ", " ids)
+       in
+       Ok
+         (line "World facts settled in this page" World_memory_settlement.Settled
+          ^ line "World facts that had ended before" World_memory_settlement.Already_ended
+          ^ line "No World fact that you may read has this id" World_memory_settlement.Not_found))
+
 let write_page ~tool_name ~start_time ctx ~path ~(content : Wiki_page.rendered) ~body ~action
-    ~revision ~page ~(author : Line.t) ~(note : Line.t) ~written
+    ~revision ~page ~(author : Line.t) ~(note : Line.t) ~settles ~written
   : Tool_result.result
   =
   match Fs_compat.save_file_atomic_strict_staged path (content :> string) with
@@ -522,6 +588,11 @@ let write_page ~tool_name ~start_time ctx ~path ~(content : Wiki_page.rendered) 
       (sprintf "Write error: %s" (Fs_compat.atomic_replace_failure_to_string failure))
   | Ok () ->
     invalidate_frontmatter_cache path;
+    let settled = settle_facts ctx ~page ~revision ~author settles in
+    let settled_lines =
+      match settled with
+      | Ok lines | Error lines -> lines
+    in
     let wiki_root = wiki_root ~base_path:ctx.base_path in
     let line =
       Wiki_journal.log_line
@@ -534,7 +605,8 @@ let write_page ~tool_name ~start_time ctx ~path ~(content : Wiki_page.rendered) 
       (match Wiki_journal.append_log ~wiki_root line with
        | Error message ->
          runtime_err ~tool_name ~start_time
-           (sprintf "%s, but its line could not be appended to log.md: %s" written message)
+           (sprintf "%s, but its line could not be appended to log.md: %s%s" written message
+              settled_lines)
        | Ok () ->
          (match
             Result.bind
@@ -543,7 +615,7 @@ let write_page ~tool_name ~start_time ctx ~path ~(content : Wiki_page.rendered) 
           with
           | Error message ->
             runtime_err ~tool_name ~start_time
-              (sprintf "%s, but index.md could not be rebuilt: %s" written message)
+              (sprintf "%s, but index.md could not be rebuilt: %s%s" written message settled_lines)
           | Ok () ->
             let media_refs, missing_media_refs =
               media_refs_of_body ~base_path:ctx.base_path body
@@ -560,7 +632,12 @@ let write_page ~tool_name ~start_time ctx ~path ~(content : Wiki_page.rendered) 
                   written (List.length refs) (String.concat ", " refs)
                   (String.concat ", " missing)
             in
-            let result = text_ok ~tool_name ~start_time message in
+            let answer =
+              match settled with
+              | Ok (_ : string) -> text_ok
+              | Error (_ : string) -> runtime_err
+            in
+            let result = answer ~tool_name ~start_time (message ^ settled_lines) in
             match media_refs with
             | [] -> result
             | refs ->
@@ -809,7 +886,9 @@ let resolve_sourced_body ~can_read_artifact_blob ~page ctx args =
 (* Create page.
    TEL-OK: the change is written to log.md by [write_page] and handed back to
    the caller; a second line here would restate it. *)
-let handle_create ~can_read_artifact_blob ~tool_name ~start_time ctx args : Tool_result.result =
+let handle_create ~can_read_artifact_blob ~reads_keeper ~tool_name ~start_time ctx args
+  : Tool_result.result
+  =
   let text name = Json_util.get_string args name |> Option.value ~default:"" in
   let raw_page = text "page" in
   let open Result.Syntax in
@@ -841,11 +920,12 @@ let handle_create ~can_read_artifact_blob ~tool_name ~start_time ctx args : Tool
                (String.concat ", " valid_source_strings))
           (source_of_string_opt raw)
     in
-    Ok (page, title, summary, author, source, Option.value tags ~default:[])
+    let* settles = settles_arg ~reads_keeper args in
+    Ok (page, title, summary, author, source, Option.value tags ~default:[], settles)
   in
   match sent with
   | Error message -> workflow_err ~tool_name ~start_time message
-  | Ok (page, title, summary, author, source, tags) ->
+  | Ok (page, title, summary, author, source, tags, settles) ->
     (match resolve_sourced_body ~can_read_artifact_blob ~page ctx args with
      | Error (`Workflow message) -> workflow_err ~tool_name ~start_time message
      | Error (`Runtime message) -> runtime_err ~tool_name ~start_time message
@@ -878,6 +958,7 @@ let handle_create ~can_read_artifact_blob ~tool_name ~start_time ctx args : Tool
                | Ok content ->
                  write_page ~tool_name ~start_time ctx ~path ~content ~body
                    ~action:Wiki_journal.Created ~revision:1 ~page ~author ~note:log_note
+                   ~settles
                    ~written:(sprintf "Created wiki page %s at revision 1: %s" page path))
             | exception Unix.Unix_error (error, operation, _) ->
               runtime_err ~tool_name ~start_time
@@ -902,7 +983,9 @@ let stale_revision ~tool_name ~start_time ~page ~base_revision ~current_revision
 (* Update page.
    TEL-OK: as [handle_create]; a refused update is returned to the caller with
    the current revision. *)
-let handle_update ~can_read_artifact_blob ~tool_name ~start_time ctx args : Tool_result.result =
+let handle_update ~can_read_artifact_blob ~reads_keeper ~tool_name ~start_time ctx args
+  : Tool_result.result
+  =
   let raw_page = Json_util.get_string args "page" |> Option.value ~default:"" in
   let open Result.Syntax in
   (* A title or summary the caller left out keeps the current one. One that
@@ -941,11 +1024,12 @@ let handle_update ~can_read_artifact_blob ~tool_name ~start_time ctx args : Tool
     let* new_title = kept_or_new "title" in
     let* new_summary = kept_or_new "summary" in
     let* new_tags = tags_arg args in
-    Ok (page, base_revision, note, editor, new_title, new_summary, new_tags)
+    let* settles = settles_arg ~reads_keeper args in
+    Ok (page, base_revision, note, editor, new_title, new_summary, new_tags, settles)
   in
   match sent with
   | Error message -> workflow_err ~tool_name ~start_time message
-  | Ok (page, base_revision, note, editor, new_title, new_summary, new_tags) ->
+  | Ok (page, base_revision, note, editor, new_title, new_summary, new_tags, settles) ->
     (match resolve_body_source ~can_read_artifact_blob ctx args with
      | Error (`Workflow message) -> workflow_err ~tool_name ~start_time message
      | Error (`Runtime message) -> runtime_err ~tool_name ~start_time message
@@ -1002,7 +1086,7 @@ let handle_update ~can_read_artifact_blob ~tool_name ~start_time ctx args : Tool
                     | Ok content ->
                       write_page ~tool_name ~start_time ctx ~path ~content ~body
                         ~action:Wiki_journal.Updated ~revision ~page ~author:editor
-                        ~note:log_note
+                        ~note:log_note ~settles
                         ~written:
                           (sprintf "Updated wiki page %s to revision %d" page revision))))))
 
@@ -1205,7 +1289,11 @@ let find_operation name =
   |> Option.map (fun (definition : Tool_schemas_wiki.definition) ->
        definition.operation)
 
-let dispatch ?(can_read_artifact_blob = false) ctx ~name ~args : Tool_result.result option =
+let rights_unknown () = Error "whose memories it may read is not known"
+
+let dispatch ?(can_read_artifact_blob = false) ?(reads_keeper = rights_unknown) ctx ~name ~args
+  : Tool_result.result option
+  =
   let start = Tool_timing.start () in
   let lift r = Some r in
   try match find_operation name with
@@ -1215,9 +1303,13 @@ let dispatch ?(can_read_artifact_blob = false) ctx ~name ~args : Tool_result.res
   | Some Tool_schemas_wiki.Read_page ->
     lift (handle_read ~tool_name:name ~start_time:start ctx args)
   | Some Tool_schemas_wiki.Create_page ->
-    lift (handle_create ~can_read_artifact_blob ~tool_name:name ~start_time:start ctx args)
+    lift
+      (handle_create ~can_read_artifact_blob ~reads_keeper ~tool_name:name ~start_time:start ctx
+         args)
   | Some Tool_schemas_wiki.Update_page ->
-    lift (handle_update ~can_read_artifact_blob ~tool_name:name ~start_time:start ctx args)
+    lift
+      (handle_update ~can_read_artifact_blob ~reads_keeper ~tool_name:name ~start_time:start ctx
+         args)
   | Some Tool_schemas_wiki.Search_pages ->
     lift (handle_search ~tool_name:name ~start_time:start ctx args)
   | Some Tool_schemas_wiki.Lint_pages ->

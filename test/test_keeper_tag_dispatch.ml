@@ -137,6 +137,67 @@ let test_wiki_follows_config_not_the_adopted_workspace () =
         | None -> fail "masc_wiki_read returned None"))
 ;;
 
+let world = function
+  | Ok value -> value
+  | Error error -> fail (World_memory_db.error_to_string error)
+
+(* A Keeper that writes a page ends the shared memory the page now holds, in
+   the same call. A caller whose rights are not known is refused before the
+   page is written, so no page says that it took a memory over. *)
+let test_a_saved_page_settles_the_shared_memory_it_holds () =
+  with_workspace (fun config ->
+    let base_path = config.base_path in
+    let claim = "The comment tool takes content" in
+    let promotion : Librarian_lifecycle.world_promotion =
+      { source_fact_ids = [ Keeper_memory_os_types.memory_id_of_claim claim ]
+      ; replaces = []
+      ; claim
+      ; category = Keeper_memory_os_types.Fact
+      ; facets = []
+      ; scope = "workspace"
+      ; receipt = None
+      }
+    in
+    ignore
+      (world
+         (World_memory_curator.process_promotions_sync ~base_path ~now:100.0
+            ~keeper_id:"other-keeper" [ promotion ])
+       : World_memory_curator.batch_report);
+    let id = World_memory_types.fact_id_of_claim ~scope:(Shared "workspace") ~claim in
+    let page_args page =
+      `Assoc
+        [ "page", `String page
+        ; "title", `String "Comment tool"
+        ; "summary", `String "What the comment tool takes"
+        ; "source", `String "observation"
+        ; "body", `String "It takes content.\n\n## Sources\n- url:https://example.org/page\n"
+        ; "settles", `List [ `String id ]
+        ]
+    in
+    let active () =
+      (world (World_memory_snapshot.read ~base_path ())).facts
+      |> List.map (fun (fact : World_memory_types.world_fact) -> fact.fact_id)
+    in
+    let pages () = List.map Filename.basename (Tool_wiki.list_pages ~base_path) in
+    (match
+       Tool_wiki.dispatch { Tool_wiki.base_path; agent_name = "unknown" } ~name:"masc_wiki_create"
+         ~args:(page_args "comment-tool-unknown")
+     with
+     | Some result -> check bool "unknown rights are refused" false (Tool_result.is_success result)
+     | None -> fail "masc_wiki_create returned None");
+    check (list string) "with no page written" [] (pages ());
+    check (list string) "and the memory still shared" [ id ] (active ());
+    (match
+       Keeper_tag_dispatch.dispatch ~config ~keeper_name:"test-keeper" ~agent_name:"test-keeper"
+         ~tag:Tool_dispatch.Mod_wiki ~name:"masc_wiki_create" ~args:(page_args "comment-tool")
+     with
+     | Some result when Tool_result.is_success result -> ()
+     | Some result -> fail (Tool_result.message result)
+     | None -> fail "masc_wiki_create returned None");
+    check (list string) "the page is written" [ "comment-tool.md" ] (pages ());
+    check (list string) "and the memory has left shared memory" [] (active ()))
+;;
+
 let () =
   Alcotest.run "Keeper_tag_dispatch" [
     "Mod_control routing", [
@@ -156,5 +217,9 @@ let () =
         "wiki follows the config, not the adopted workspace"
         `Quick
         test_wiki_follows_config_not_the_adopted_workspace;
+      test_case
+        "a saved page settles the shared memory it holds"
+        `Quick
+        test_a_saved_page_settles_the_shared_memory_it_holds;
     ];
   ]

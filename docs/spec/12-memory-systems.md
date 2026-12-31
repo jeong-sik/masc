@@ -556,6 +556,14 @@ and revision history (`log.md`).
 - **Search**: `masc_wiki_search` / `keeper_wiki_search` support multi-word
   queries and enforce word-boundary matching on short tokens (`<= 2` ASCII
   characters) to prevent noisy substring hits.
+- **Settling shared memories**: `masc_wiki_create` and `masc_wiki_update` take
+  `settles`, the ids of World facts whose content the page now holds. After the
+  page is saved, each one that the writer may read and that is still active
+  becomes `Superseded` (`lib/world_memory/world_memory_settlement.ml`), whoever
+  proposed it. The answer says for each id whether it was settled, had ended
+  before or was not found. An id that is not settled holds back neither the page
+  nor the other ids. A sentence that later proves wrong is corrected in the
+  page: a settled fact stays ended.
 - **Resource tail**: `masc://wiki/log` returns the last 64 KiB of `log.md`,
   starting at a line boundary, when the revision log exceeds 64 KiB.
 - **Structural lint (`masc_wiki_lint`)**: inspects the wiki graph and revision
@@ -1008,8 +1016,10 @@ underlying claim. When a Librarian question includes memory, its
 on a memory the question shows. A cited memory that was merged, revised or
 superseded since is followed to the one that took its place. A fact has a
 name when it is this Keeper's to replace: the Keeper is its one proposer,
-it is still `Working`, and no ledger claim owns it. `promote_to_world`
-names such facts in `replaces`, and World Memory stores the new fact and
+it is still `Working`, and no ledger claim owns it. A fact that a wiki page
+settled is listed without a name, with the page in `settled_in`, so that the
+Librarian does not propose the same content in other words. `promote_to_world`
+gives the names of the facts it corrects in `replaces`, and World Memory stores the new fact and
 supersedes the named ones in one transaction. If another Keeper or the
 ledger took one over since the question, the promotion is not written.
 The line is `null` when the promotions could not be read.

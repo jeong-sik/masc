@@ -77,3 +77,12 @@ description = """
 64-character lowercase hex SHA-256 returned by keeper_artifact_transfer (export). \
 Writes the artifact's UTF-8 Markdown bytes verbatim (preserving leading whitespace, CRLF, and \
 absence of a final LF). Provide either body or body_artifact, not both."""
+
+[[params]]
+name = "settles"
+type = "array"
+items = { type = "string" }
+description = """
+World fact ids (wf-...) from keeper_workspace_memory_read whose content this page now holds, \
+corrected where it was wrong. After the page is saved they leave shared memory, whoever proposed \
+them, and readers find the page instead. The answer says what happened to each id."""

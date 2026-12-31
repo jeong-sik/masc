@@ -16,6 +16,8 @@ module Turn_store = Masc.Keeper_turn_log_store
 module Own = Masc.World_memory_own_proposals
 module World = Masc.World_memory_types
 module Curator = Masc.World_memory_curator
+module Settlement = Masc.World_memory_settlement
+module Ledger = Masc.Workspace_memory_ledger
 
 let keeper_id = "keeper-a"
 let transcript = Types.Observed Types.Transcript
@@ -275,8 +277,8 @@ let a_ledger_claims_fact_is_the_ledgers () =
     }
   in
   let replaceable fact_id =
-    Own.select ~keeper_id ~held:Option.some [ fact fact_id ]
-    |> List.map (fun (own : Own.t) -> own.replaceable)
+    Own.select ~keeper_id ~held:Option.some ~settled_in:(Fun.const None) [ fact fact_id ]
+    |> List.map (fun (own : Own.t) -> own.standing = Own.Replaceable)
   in
   check (list bool) "a fact known by its text" [ true ] (replaceable (text_id shared_first));
   check (list bool) "the fact of a ledger claim" [ false ]
@@ -340,6 +342,113 @@ let wording_of_a_keeper_it_may_not_read_is_left_out () =
     (claims (String.equal keeper_id))
 ;;
 
+let settle ?(reads_keeper = Fun.const true) fixture ~now ids =
+  world
+    (Settlement.settle ~reads_keeper ~base_path:fixture.root ~now ~actor:"wiki:keeper-c"
+       ~page:"comment-tool" ~revision:2 ids)
+;;
+
+let outcome =
+  testable
+    (fun ppf (outcome : Settlement.outcome) ->
+       Format.pp_print_string ppf
+         (match outcome with
+          | Settled -> "settled"
+          | Already_ended -> "already ended"
+          | Not_found -> "not found"))
+    ( = )
+;;
+
+let a_page_takes_a_memory_over () =
+  with_fixture
+  @@ fun fixture ->
+  let state = write fixture.place (booted fixture.place) ~at:201.0 (remember first) in
+  promote fixture ~now:202.0 (promotion ~from:[ first ] shared_first);
+  promote fixture ~now:203.0 (promotion ~from:[ first ] "An unrelated one");
+  let id = text_id shared_first in
+  check (list (pair string outcome)) "an id nobody has does not hold the other back"
+    [ "wf-unknown", Settlement.Not_found; id, Settled ]
+    (settle fixture ~now:301.0 [ "wf-unknown"; id ]);
+  check (list string) "readers no longer get it" [ "An unrelated one" ] (active fixture);
+  check (list (pair string outcome)) "sending it again is no failure" [ id, Settlement.Already_ended ]
+    (settle fixture ~now:302.0 [ id ]);
+  promote fixture ~by:"keeper-b" ~now:303.0 (promotion ~from:[ "seen by b" ] shared_first);
+  check (list string) "the same text does not come back from another Keeper" [ "An unrelated one" ]
+    (active fixture);
+  let next = room state (Some (own fixture state)) in
+  check (list string) "only the one still shared can be replaced" [ "w1" ]
+    (List.map fst next.question.shared);
+  check bool "the Librarian reads which page holds the other" true
+    (Yojson.Safe.equal
+       (`List
+           [ `Assoc
+               [ "name", `Null
+               ; "scope", `String "workspace"
+               ; "claim", `String shared_first
+               ; "from", `List [ `String "m1" ]
+               ; "settled_in", `String "comment-tool"
+               ]
+           ; `Assoc
+               [ "name", `String "w1"
+               ; "scope", `String "workspace"
+               ; "claim", `String "An unrelated one"
+               ; "from", `List [ `String "m1" ]
+               ]
+           ])
+       (shared_json next))
+;;
+
+let a_memory_the_writer_may_not_read_stays () =
+  with_fixture
+  @@ fun fixture ->
+  promote fixture ~by:"keeper-b" ~now:202.0 (promotion ~from:[ "seen by b" ] shared_first);
+  check (list (pair string outcome)) "it answers like an id nobody has"
+    [ text_id shared_first, Settlement.Not_found ]
+    (settle fixture ~reads_keeper:(String.equal keeper_id) ~now:301.0 [ text_id shared_first ]);
+  check (list string) "and is still shared" [ shared_first ] (active fixture)
+;;
+
+(* The next Keeper whose memory the ledger puts in the same claim words it in
+   its own way, so only the claim says that the page holds it already. *)
+let a_settled_ledger_claim_takes_no_new_promotion () =
+  with_fixture
+  @@ fun fixture ->
+  let pending keeper_id claim : Ledger.pending_fact =
+    let id = id_of claim in
+    let prefix = String.length "sha256:" in
+    { fact =
+        Ledger.Ordinary { keeper_id; claim_sha256 = String.sub id prefix (String.length id - prefix) }
+    ; claim
+    }
+  in
+  let mine = pending keeper_id first and theirs = pending "keeper-b" corrected in
+  let ledger =
+    match
+      Ledger.apply Ledger.empty ~selected:[ mine; theirs ]
+        [ { Ledger.fact = mine.fact; decision = Create_claim first }
+        ; { Ledger.fact = theirs.fact; decision = Join_new_claim mine.fact }
+        ]
+    with
+    | Ok ledger -> ledger
+    | Error error -> fail (Ledger.apply_error_to_string error)
+  in
+  (match Ledger.save ~base_path:fixture.root ledger with
+   | Ok () -> ()
+   | Error detail -> fail detail);
+  promote fixture ~now:202.0 (promotion ~from:[ first ] shared_first);
+  let claim_id =
+    match Ledger.claims ledger with
+    | [ (claim_id, _) ] -> claim_id
+    | claims -> failf "expected one ledger claim, got %d" (List.length claims)
+  in
+  let id = World.fact_id_of_shared_claim ~scope:(World.Shared "workspace") ~claim_id in
+  check (list (pair string outcome)) "the claim's fact is settled like any other"
+    [ id, Settlement.Settled ]
+    (settle fixture ~now:301.0 [ id ]);
+  promote fixture ~by:"keeper-b" ~now:302.0 (promotion ~from:[ corrected ] shared_corrected);
+  check (list string) "the page alone says it" [] (active fixture)
+;;
+
 let unread_promotions_are_not_shown_as_none () =
   with_fixture
   @@ fun fixture ->
@@ -364,6 +473,13 @@ let () =
             wording_of_a_keeper_it_may_not_read_is_left_out
         ; test_case "unread promotions are not shown as none" `Quick
             unread_promotions_are_not_shown_as_none
+        ] )
+    ; ( "settle in a wiki page"
+      , [ test_case "a page takes a memory over" `Quick a_page_takes_a_memory_over
+        ; test_case "a memory the writer may not read stays" `Quick
+            a_memory_the_writer_may_not_read_stays
+        ; test_case "a settled ledger claim takes no new promotion" `Quick
+            a_settled_ledger_claim_takes_no_new_promotion
         ] )
     ]
 ;;

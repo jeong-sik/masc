@@ -48,6 +48,7 @@ let f_last_seen = Types.wire_field_last_seen
 let f_name = "name"
 let f_scope = "scope"
 let f_from = "from"
+let f_settled_in = "settled_in"
 let f_closed_at = "closed_at"
 let f_recorded_at = "recorded_at"
 let f_turn = "turn"
@@ -521,7 +522,7 @@ let memory_and_working_state ~work (memory : Current.t) =
 
 (* The Keeper's promotions that rest on a memory this question shows, by the
    names that memory has here. One the answer may replace has a name of its
-   own. [null] says that they could not be read, which is not the same as
+   own, and one that a wiki page holds names the page. [null] says that they could not be read, which is not the same as
    there being none. *)
 let shared_line ~memory_table (promoted : World_memory_own_proposals.t list option) =
   match promoted with
@@ -539,7 +540,12 @@ let shared_line ~memory_table (promoted : World_memory_own_proposals.t list opti
         promoted
     in
     let table =
-      List.filter (fun ((own : World_memory_own_proposals.t), _) -> own.replaceable) shown
+      List.filter
+        (fun ((own : World_memory_own_proposals.t), _) ->
+           match own.standing with
+           | Replaceable -> true
+           | Not_replaceable | In_wiki_page _ -> false)
+        shown
       |> List.mapi (fun index ((own : World_memory_own_proposals.t), _) ->
         shared_name index, ({ fact_id = own.fact_id; scope = own.scope } : Librarian_plan.shared_fact))
     in
@@ -549,12 +555,18 @@ let shared_line ~memory_table (promoted : World_memory_own_proposals.t list opti
         Names.empty table
     in
     let row ((own : World_memory_own_proposals.t), from) =
+      let settled_in =
+        match own.standing with
+        | Replaceable | Not_replaceable -> []
+        | In_wiki_page page -> [ f_settled_in, `String page ]
+      in
       `Assoc
-        [ f_name, text_or_null (Names.find_opt own.fact_id own_names)
-        ; f_scope, `String (World_memory_types.scope_to_string own.scope)
-        ; f_claim, `String own.claim
-        ; f_from, Json_encode.string_list from
-        ]
+        ([ f_name, text_or_null (Names.find_opt own.fact_id own_names)
+         ; f_scope, `String (World_memory_types.scope_to_string own.scope)
+         ; f_claim, `String own.claim
+         ; f_from, Json_encode.string_list from
+         ]
+         @ settled_in)
     in
     table, json_line label_shared (`List (List.map row shown))
 ;;

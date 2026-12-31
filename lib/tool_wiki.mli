@@ -227,15 +227,19 @@ val find_operation : string -> Tool_schemas_wiki.operation option
 
 val dispatch :
   ?can_read_artifact_blob:bool ->
+  ?reads_keeper:(unit -> ((string -> bool), string) result) ->
   context ->
   name:string ->
   args:Yojson.Safe.t ->
   Tool_result.result option
-(** [dispatch ?can_read_artifact_blob ctx ~name ~args] routes registered Wiki
+(** [dispatch ?can_read_artifact_blob ?reads_keeper ctx ~name ~args] routes registered Wiki
     operations. Returns [None] when [name] is not a registered wiki operation.
     [can_read_artifact_blob] defaults to [false] (fail-closed) and must be
     [true] only for callers authorized to read workspace [tool_blobs] (Admin or
-    Keeper credentials). Filesystem [Sys_error] failures become typed
+    Keeper credentials). [reads_keeper] says whose memories the caller may
+    read. It is asked only for a call with [settles], which is refused before
+    the page is saved when it answers [Error], as it does by default.
+    Filesystem [Sys_error] failures become typed
     [Runtime_failure] results; cancellation is not intercepted. *)
 
 (** {1 MCP schemas} *)

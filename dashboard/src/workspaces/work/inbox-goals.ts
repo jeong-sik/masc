@@ -21,7 +21,7 @@ import { relayGoalStoreUnavailableError } from '../../api/dashboard-goals'
 import { INBOX_READ_TTL_MS } from '../../config/constants'
 import { mutationOutbox } from '../../core/mutation-outbox'
 import { noticeNamesFor } from '../../core/observer-notice'
-import { answerRoot, createStoreRead, useStoreRead } from '../../core/relay-store-read'
+import { answerRoot, createStoreRead, useStoreRead, type StoreReadReceipt } from '../../core/relay-store-read'
 import { resourceCache } from '../../core/resource-cache'
 
 const awaitingGoalsFragment = graphql`
@@ -147,15 +147,6 @@ effect(() => {
   const { environment } = held
   const follow = ({ data, isMissingData }: Snapshot): void => {
     const read = isMissingData ? partialAnswer : awaitingGoalsIn(data as InboxGoalsAwaiting_query$data)
-    if (read.problem === null) {
-      const readStartedAt = resourceCache.readStartedAt(inboxGoalsRead.key)
-      if (readStartedAt !== null) {
-        mutationOutbox.reconcileDomain('goal', 'not_applied', {
-          actionKinds: ['goal_confirm'],
-          readStartedAt,
-        })
-      }
-    }
     followed.value = read.problem === null ? read : { goals: followed.peek().goals, problem: read.problem }
   }
   const root = environment.lookup(inboxGoalsRead.operation.fragment).data
@@ -163,6 +154,19 @@ effect(() => {
   follow(snapshot)
   const following = environment.subscribe(snapshot, follow)
   return () => following.dispose()
+})
+
+effect(() => {
+  const recorded = resourceCache.observe<StoreReadReceipt>(inboxGoalsRead.key).value
+  const current = followed.value
+  if (recorded.kind !== 'value' || recorded.stale || recorded.refreshError) return
+  if (current.problem !== null) return
+  const readStartedAt = resourceCache.readStartedAt(inboxGoalsRead.key)
+  if (readStartedAt === null) return
+  mutationOutbox.reconcileDomain('goal', 'not_applied', {
+    actionKinds: ['goal_confirm'],
+    readStartedAt,
+  })
 })
 
 /**

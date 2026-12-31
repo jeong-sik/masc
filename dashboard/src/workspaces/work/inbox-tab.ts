@@ -214,8 +214,10 @@ export interface InboxGatePayload {
   rulesError: string | null
   gateMode: GateMode | null
   gateModeError: string | null
+  gateModeAnswered: boolean
   externalGateMode: GateMode | null
   externalGateModeError: string | null
+  externalGateModeAnswered: boolean
   queueError: string | null
   auditError: string | null
   auditPartial: boolean
@@ -225,24 +227,33 @@ export interface InboxGatePayload {
 
 function mapInboxModeStatus(
   raw: DashboardGateReadModeStatus_mode$data | null | undefined,
-): { mode: GateMode | null; error: string | null } {
-  if (!raw) return { mode: null, error: null }
+): { mode: GateMode | null; error: string | null; answered: boolean } {
+  if (!raw) return { mode: null, error: null, answered: false }
   switch (raw.__typename) {
     case 'DashboardGateModeReady':
-      return { mode: mapRelayGateMode(raw.mode), error: null }
+      return { mode: mapRelayGateMode(raw.mode), error: null, answered: true }
     case 'DashboardGateModeUnavailable': {
       const detail = asNonEmptyString(raw.readError) ?? 'unavailable'
-      return { mode: mapRelayGateMode(raw.mode), error: `unavailable: ${detail}` }
+      return { mode: mapRelayGateMode(raw.mode), error: `unavailable: ${detail}`, answered: true }
     }
     case 'DashboardGateModeInvalid': {
       const detail = asNonEmptyString(raw.readError) ?? 'invalid'
-      return { mode: mapRelayGateMode(raw.mode), error: `invalid: ${detail}` }
+      return { mode: mapRelayGateMode(raw.mode), error: `invalid: ${detail}`, answered: true }
     }
     default: {
       const unnamed: '%other' = raw.__typename
-      return { mode: null, error: `알 수 없는 Gate 모드 형식입니다: ${String(unnamed)}` }
+      return { mode: null, error: `알 수 없는 Gate 모드 형식입니다: ${String(unnamed)}`, answered: false }
     }
   }
+}
+
+export function reconcileableGateActionKinds(gatePayload: InboxGatePayload): readonly string[] {
+  const kinds: string[] = []
+  if (gatePayload.queueError === null) kinds.push('gate_resolve', 'gate_retry')
+  if (gatePayload.rulesError === null) kinds.push('gate_rule_delete')
+  if (gatePayload.gateModeAnswered) kinds.push('gate_mode')
+  if (gatePayload.externalGateModeAnswered) kinds.push('gate_external_mode')
+  return kinds
 }
 
 export function mapRelayDashboardGateToInbox(
@@ -469,8 +480,10 @@ export function mapRelayDashboardGateToInbox(
     rulesError,
     gateMode: wsModeDecoded.mode,
     gateModeError: wsModeDecoded.error,
+    gateModeAnswered: wsModeDecoded.answered,
     externalGateMode: extModeDecoded.mode,
     externalGateModeError: extModeDecoded.error,
+    externalGateModeAnswered: extModeDecoded.answered,
     queueError,
     auditError,
     auditPartial,
@@ -951,12 +964,7 @@ export function InboxTab(props: WorkspaceViewProps) {
           : null
         if (readStartedAt !== null) {
           if (source === 'channel_gate') {
-            const gatePayload = result.data as InboxGatePayload
-            const gateKinds: string[] = []
-            if (gatePayload.queueError === null) gateKinds.push('gate_resolve', 'gate_retry')
-            if (gatePayload.rulesError === null) gateKinds.push('gate_rule_delete')
-            if (gatePayload.gateModeError === null) gateKinds.push('gate_mode')
-            if (gatePayload.externalGateModeError === null) gateKinds.push('gate_external_mode')
+            const gateKinds = reconcileableGateActionKinds(result.data as InboxGatePayload)
             if (gateKinds.length > 0) {
               mutationOutbox.reconcileDomain('approval', 'not_applied', {
                 actionKinds: gateKinds,

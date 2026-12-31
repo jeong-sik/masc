@@ -17,6 +17,10 @@ describe('the line above a look', () => {
     expect(lineOf(null, [...sourceTrouble('Keeper', observedValue(1), null), ...answerTroubles(snapshot({}), null)], 0)).toBeNull()
   })
 
+  it('leaves single unread lines of the record to the rack', () => {
+    expect(lineOf(null, answerTroubles(snapshot({ passageUnreadableLines: 16 }), null), 0)).toBeNull()
+  })
+
   it('names every unread source once, and keeps the codes for its title', () => {
     const line = lineOf(null, [
       ...sourceTrouble('Keeper', observedFailed(error), null),

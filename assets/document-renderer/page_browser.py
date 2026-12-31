@@ -253,11 +253,12 @@ class PageBrowser:
                 return value
         return None
 
-    def picture_of(self, x: float, y: float, width: float, height: float) -> bytes:
+    def picture_of(self, x: float, y: float, width: float, height: float, shrunk: float) -> bytes:
+        """That part of the page, as sharp as if it had not been shrunk."""
         match self.call("Page.captureScreenshot", {
             "format": "png",
             "captureBeyondViewport": True,
-            "clip": {"x": x, "y": y, "width": width, "height": height, "scale": DRAWING_SCALE},
+            "clip": {"x": x, "y": y, "width": width, "height": height, "scale": DRAWING_SCALE / shrunk},
         }):
             case {"data": str(data)}:
                 return base64.b64decode(data)

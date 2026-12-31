@@ -166,6 +166,47 @@ let export_page_in_every_format ~base_path ~picture ~save =
            (reopened ~base_path ~format:(Export_format.to_document_format format) bytes))
     Page_export_format.all
 
+(* Pictures that a reader scrolls to: on the second slide, further down a list,
+   and two that are wider than the box they scroll in, one of them the box
+   itself. The wide ones end in their own color, and the column beside the first
+   has another. A picture in a cell, and a cell that is a picture, have words. *)
+let export_page_that_scrolls ~base_path ~save =
+  let drawing ?(style = "") color =
+    Printf.sprintf
+      {|<svg viewBox="0 0 30 5" width="300" height="50" style="%s"><rect width="30" height="5" fill="%s"/></svg>|}
+      style color
+  in
+  let wide color ending =
+    Printf.sprintf
+      {|<svg viewBox="0 0 64 6" style="display: block; min-width: 640px"><rect width="64" height="6" fill="%s"/><rect x="56" width="8" height="6" fill="%s"/></svg>|}
+      color ending
+  in
+  let slide color = {|<section style="min-width: 100%">|} ^ drawing color ^ "</section>" in
+  let page =
+    {|<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>넘기는 쪽</title></head><body><h1>넘기는 쪽</h1>
+<table><tr><th>달</th><th>건수</th><th>메모</th></tr>
+<tr><td>11월</td><td><span role="img" aria-label="막대">|}
+    ^ drawing ~style:"width: 30px" "#7a1fa2"
+    ^ {|칸 안 아홉</span></td><td>끝 칸</td></tr>
+<tr><td>12월</td><td role="img" aria-label="막대">|}
+    ^ drawing ~style:"width: 30px" "#7a1fa2"
+    ^ {|칸째 열둘</td><td>끝 칸</td></tr></table>
+<main style="display: flex; overflow-x: auto; scroll-snap-type: x mandatory">|}
+    ^ slide "#c62828" ^ slide "#2e7d32"
+    ^ {|</main><div style="height: 60px; overflow-y: auto">|}
+    ^ drawing ~style:"display: block" "#0b6b57" ^ drawing ~style:"display: block" "#1565c0"
+    ^ {|</div><div style="display: grid; grid-template-columns: 1fr 1fr"><div style="overflow-x: auto">|}
+    ^ wide "#455a64" "#d84315"
+    ^ {|</div><p style="margin: 0; background: #ffee58">옆 칸</p></div>
+<div role="img" aria-label="미는 그림" style="width: 300px; overflow-x: auto">|}
+    ^ wide "#5d4037" "#00838f" ^ "</div></body></html>"
+  in
+  List.iter
+    (fun format ->
+       save ("scrolled" ^ Page_export_format.extension format)
+         (export_page ~base_path ~name:"page that scrolls" page format))
+    Page_export_format.[ Markdown; Document Export_format.Docx; Document Export_format.Xlsx ]
+
 (* A Word file whose last block is a table has no paragraph after it. *)
 let export_page_that_ends_with_a_table ~base_path ~save =
   let page =
@@ -325,6 +366,7 @@ let run base_path =
   save "reopened.md" (reopened ~base_path ~format:Document_format.Hwpx source_bytes);
   export_page_in_every_format ~base_path ~picture:(picture_id "first.png") ~save;
   export_page_that_ends_with_a_table ~base_path ~save;
+  export_page_that_scrolls ~base_path ~save;
   look_at_pages ~base_path ~picture:(picture_id "first.png") ~save;
   export_long_page ~base_path ~save
 

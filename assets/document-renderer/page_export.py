@@ -51,9 +51,10 @@ NAME_MISSING_PICTURES = """(() => {
 })()"""
 
 # role="img" makes one picture of a drawing and the names that stand on it. A box
-# of words or a table stays text: a sheet, for one, reads no pictures.
+# of words stays text, and so does all that stands in a table: a sheet reads no
+# pictures, and a row that has a picture in place of a cell is a cell short.
 MARK_PICTURE_BOXES = """(() => {
-  for (const box of document.querySelectorAll('[role="img"]:has(svg, img):not(:has(table))')) {
+  for (const box of document.querySelectorAll('[role="img"]:has(svg, img):not(:has(table), table *)')) {
     box.setAttribute('data-masc-picture-box', '')
   }
 })()"""
@@ -171,9 +172,9 @@ KEEP_TABLE_SHAPES = """(() => {
   }
 })()"""
 
-# Mark each drawing with its number and bring it into view, then measure all.
-# Nothing may move between the measuring and the last picture, so a stored
-# picture only notes its file here: the browser cannot open that address.
+# Number the drawings and open what hides them. A stored picture only notes its
+# file here: the browser cannot open that address, and a picture that is gone
+# would change the size of the others.
 FIND_DRAWINGS = """((kept) => {
   const drawings = []
   for (const element of document.body.querySelectorAll('svg, img, [data-masc-picture-box]')) {
@@ -199,21 +200,68 @@ FIND_DRAWINGS = """((kept) => {
     }
     drawings.push(element)
   }
-  return drawings.map((element, number) => {
-    element.setAttribute('data-masc-drawing', String(number))
+  for (const [number, element] of drawings.entries()) element.setAttribute('data-masc-drawing', String(number))
+  return drawings.length
+})(%s)"""
+
+# Paper has nothing to scroll. What a scrolling box holds is moved until this
+# drawing is in sight, and a drawing larger than that box is shrunk to fit in it.
+# The box is not scrolled: the browser resizes the page for a moment to take a
+# picture, and a box forgets then how far it was scrolled.
+SHOW_DRAWING = """((number) => {
+  const drawing = document.querySelector(`[data-masc-drawing="${number}"]`)
+  const measure = () => {
     // A name may reach past the box of the picture it stands on, unless the box cuts it off.
-    const whole = getComputedStyle(element).overflow !== 'visible'
-    const boxes = [element, ...(whole ? [] : element.querySelectorAll('*'))]
-      .filter((piece) => piece === element || piece.parentElement.closest('svg') === null)
+    const whole = getComputedStyle(drawing).overflow !== 'visible'
+    const boxes = [drawing, ...(whole ? [] : drawing.querySelectorAll('*'))]
+      .filter((piece) => piece === drawing || piece.parentElement.closest('svg') === null)
       .map((piece) => piece.getBoundingClientRect())
       .filter((box) => box.width > 0 && box.height > 0)
-    if (boxes.length === 0) return [0, 0, 0, 0]
+    if (boxes.length === 0) return null
     const left = Math.min(...boxes.map((box) => box.left))
     const top = Math.min(...boxes.map((box) => box.top))
-    return [left + scrollX, top + scrollY,
-      Math.max(...boxes.map((box) => box.right)) - left, Math.max(...boxes.map((box) => box.bottom)) - top]
-  })
-})(%s)"""
+    return { left, top, width: Math.max(...boxes.map((box) => box.right)) - left,
+      height: Math.max(...boxes.map((box) => box.bottom)) - top }
+  }
+  const scrolls = (box) => {
+    const { overflowX, overflowY } = getComputedStyle(box)
+    return [overflowX, overflowY].some((kind) => kind === 'auto' || kind === 'scroll')
+  }
+  const place = (element, name, value) => {
+    element.style.setProperty('transition', 'none', 'important')
+    element.style.setProperty(name, value, 'important')
+  }
+  const holders = []
+  for (let box = drawing.parentElement; box !== document.documentElement; box = box.parentElement) {
+    if (scrolls(box)) holders.push(box)
+  }
+  const rooms = holders.map((box) => [box.clientWidth, box.clientHeight])
+  if (scrolls(drawing)) {
+    rooms.push([drawing.clientWidth, drawing.clientHeight])
+    place(drawing, 'overflow', 'visible')
+  }
+  const full = measure()
+  if (full === null) return null
+  const shrunk = Math.min(1, ...rooms.filter(([width, height]) => width > 0 && height > 0)
+    .flatMap(([width, height]) => [width / full.width, height / full.height]))
+  if (shrunk < 1) {
+    place(drawing, 'transform-origin', '0 0')
+    place(drawing, 'scale', String(shrunk))
+  }
+  const beyond = (start, end, low, high) => start < low ? start - low : Math.max(0, end - high)
+  // The drawing before this one may have moved them.
+  for (const piece of holders.flatMap((box) => [...box.children])) piece.style.removeProperty('translate')
+  for (const box of holders) {
+    const [at, edge] = [measure(), box.getBoundingClientRect()]
+    const [left, top] = [edge.left + box.clientLeft, edge.top + box.clientTop]
+    const [across, down] = [beyond(at.left, at.left + at.width, left, left + box.clientWidth),
+      beyond(at.top, at.top + at.height, top, top + box.clientHeight)]
+    if (across === 0 && down === 0) continue
+    for (const piece of box.children) place(piece, 'translate', `${-across}px ${-down}px`)
+  }
+  const { left, top, width, height } = measure()
+  return { x: left + scrollX, y: top + scrollY, width, height, shrunk }
+})(%d)"""
 
 PLACE_DRAWINGS = """((made) => {
   const stored = [...document.querySelectorAll('img[data-masc-file]')]
@@ -328,22 +376,28 @@ def readable_page(files: dict[str, str], workdir: str) -> tuple[str, dict[str, s
         browser.run(SEPARATE_PIECES)
         browser.run(MARK_TABLE_HEADS)
         browser.run(KEEP_TABLE_SHAPES)
-        boxes = browser.run(FIND_DRAWINGS % json.dumps(kept))
-        if not isinstance(boxes, list):
-            raise page_browser.PageError("the page's drawings could not be measured")
+        count = browser.run(FIND_DRAWINGS % json.dumps(kept))
+        if not isinstance(count, int):
+            raise page_browser.PageError("the page's drawings could not be counted")
         os.makedirs(os.path.join(workdir, "media"), exist_ok=True)
         drawn: list[dict[str, str | int] | None] = []
-        for number, (x, y, width, height) in enumerate(boxes):
-            # A drawing without a size is a store of symbols for the others.
-            if width == 0 or height == 0:
-                drawn.append(None)
-                continue
-            name = f"media/drawing-{number}.png"
-            path = os.path.join(workdir, name)
-            with open(path, "wb") as picture:
-                picture.write(browser.picture_of(x, y, width, height))
-            placed[name] = path
-            drawn.append({"file": name, "width": round(width)})
+        for number in range(count):
+            match browser.run(SHOW_DRAWING % number):
+                case None:
+                    # A drawing without a size is a store of symbols for the others.
+                    drawn.append(None)
+                case {
+                    "x": float() | int() as x, "y": float() | int() as y, "width": float() | int() as width,
+                    "height": float() | int() as height, "shrunk": float() | int() as shrunk,
+                }:
+                    name = f"media/drawing-{number}.png"
+                    path = os.path.join(workdir, name)
+                    with open(path, "wb") as picture:
+                        picture.write(browser.picture_of(x, y, width, height, shrunk))
+                    placed[name] = path
+                    drawn.append({"file": name, "width": round(width / shrunk)})
+                case _:
+                    raise page_browser.PageError("a drawing of the page could not be measured")
         page = browser.run(PLACE_DRAWINGS % json.dumps(drawn))
     if not isinstance(page, str):
         raise page_browser.PageError("the page could not be read back")

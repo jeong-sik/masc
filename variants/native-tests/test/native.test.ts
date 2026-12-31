@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 import { build } from 'esbuild'
@@ -163,6 +163,20 @@ test('how much one sees of a colour of a drawing is said beside it', { ...drawin
   const drawn = (box: LayoutBox): readonly string[] => [...(box.drawing === undefined ? [] : [box.drawing]), ...box.kids.flatMap(kid => (isWords(kid) ? [] : drawn(kid)))]
   // A stroke has from its group what it does not say itself.
   assert.deepEqual(drawn(read).flatMap(svg => [...svg.matchAll(/\s((?:fill|stroke)(?:-opacity)?)="([^"]+)"/g)].map(([, what, is]) => `${what}: ${is}`)), ['fill: #b06c34', 'fill-opacity: 0.4', 'fill-opacity: 0.2', 'stroke: #2b1a10', 'stroke-opacity: 0.6'])
+})
+
+test('a drawing is as large as the place where it is drawn, whatever room and edge it has around it', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), frame = frameOf('390'), stills: Pixels[] = [], line = '<path d="M0 0H20V10H0z"'
+  t.after(() => eyes.close())
+  const { screen } = screenOf(await openHand(eyes, noFonts).layout(jobOf(`<style>svg { padding: 4px 10px 6px 22px; border: 2px solid #b06c34; width: 60%; box-sizing: content-box } .whole { box-sizing: border-box; height: 60px } .fired { filter: url(#clay) }</style>
+    <svg viewBox="0 0 20 10">${line}/></svg><svg class="whole" viewBox="0 0 20 10">${line}/></svg><svg class="whole">${line}/></svg>
+    <svg viewBox="0 0 20 10"><filter id="clay"><feFlood flood-color="#b06c34"/></filter>${line} class="fired"/></svg>`), frame), { frame, pictureAt: address => { stills.push(readPng(Buffer.from(address.split(',')[1]!, 'base64'))); return 'clay.png' } })
+  const shown = nodesOf(screen).filter(node => node.is === 'drawing' || node.is === 'picture'), own = (svg: string, side: string) => Number(new RegExp(`\\s${side}="([\\d.]+)"`).exec(svg)![1])
+  const places = shown.map(({ at, pad }) => [at!.w - pad.left - pad.right, at!.h - pad.top - pad.bottom]), sizes = shown.flatMap(node => (node.is === 'drawing' ? [[own(node.svg, 'width'), own(node.svg, 'height')]] : stills.map(({ width, height }) => [width / 3, height / 3])))
+  assert.equal(places.length, 4)
+  for (const [i, place] of places.entries()) assert.ok(place.every((side, k) => Math.abs(side - sizes[i]![k]!) < 0.4), `${place} is where one of ${sizes[i]} is drawn`)
+  // Without a viewBox a px of the drawing is one of the page.
+  assert.deepEqual(/viewBox="([^"]+)"/.exec((shown[2] as { readonly svg: string }).svg)![1]!.split(' ').slice(2).map(Number), sizes[2])
 })
 
 test('a drawing that a filter changes is a picture of what the browser shows, also where a style sheet asks for the filter', { ...drawing, timeout: 60_000 }, async t => {
@@ -395,21 +409,33 @@ test('the code for apps comes with every file that it asks for, and none of it r
   await writeFile(join(folder, 'release.tar'), (await drawn.get(tar))!)
   await promisify(execFile)('tar', ['-xf', join(folder, 'release.tar'), '-C', folder])
   const release = join(folder, 'slow-bread'), files = new Set(await readdir(release, { recursive: true })), read = (file: string) => readFile(join(release, file), 'utf8'), all = (text: string, what: RegExp) => [...text.matchAll(what)].map(([, one]) => one!)
-  const manifest = await read('Package.swift'), swift = await read('swift/SlowBreadScreen.swift'), native = await read('react-native/SlowBreadScreen.tsx')
+  const manifest = await read('Package.swift'), swift = await read('swift/SlowBreadScreen.swift'), compose = await read('compose/SlowBreadScreen.kt'), native = await read('react-native/SlowBreadScreen.tsx'), flutter = await read('lib/src/slow_bread_screen.dart')
   // The package takes each file or leaves it out by name, and says nothing of one that is not there.
   const taken = all(manifest, /\.process\("([^"]+)"\)/g), left = all(manifest.slice(manifest.indexOf('exclude'), manifest.indexOf('resources')), /"([^"]+)"/g)
   assert.deepEqual([...taken, ...left].filter(file => !files.has(file)), [])
   assert.deepEqual([...files].filter(file => file.includes('.') && !file.startsWith('swift/') && !file.startsWith('Package') && ![...taken, ...left].some(one => file === one || file.startsWith(`${one}/`))), [])
   for (const file of all(swift, /Image\(file: "([^"]+)"/g)) assert.ok(taken.includes(`pictures/${file}`), `${file} is not in the package`)
   for (const name of all(swift, /Image\("([^"]+)", bundle/g)) assert.ok(files.has(`swift/Design.xcassets/${name}.imageset/${name}.svg`), `${name} is not in the catalog`)
+  // The module lays every file that its code opens where the code looks for it.
+  const module = await read('build.gradle.kts'), laid = [...module.matchAll(/from\("(\w+)"\) \{\s+include\(([^)]*)\)/g)].flatMap(([, from, some]) => all(some!, /"([^"]+)"/g).map(file => `${from}/${file}`))
+  const opens = [...all(compose, /\bpicture\("([^"]+)"\)/g).map(file => `pictures/${file}`), ...all(await read('compose/Theme.kt'), /\bFace\("([^"]+)"/g).map(file => `fonts/${file}`)]
+  assert.deepEqual([laid.toSorted(), laid.filter(file => !files.has(file))], [[...new Set(opens)].toSorted(), []])
   for (const file of all(native, /require\('\.\.\/([^']+)'\)/g)) assert.ok(files.has(file), `${file} is not in the release`)
   assert.ok(taken.includes('pictures/oven.png') && taken.includes('pictures/grain.png') && !taken.includes('pictures/unused.png'))
+  // Flutter has the pictures and the fonts of a package that are named there, and no others.
+  const pubspec = await read('pubspec.yaml'), given = new Map([...pubspec.matchAll(/- family: (\S+)\s+fonts:\s+- asset: (\S+)/g)].map(([, family, file]) => [family!, file!] as const)), pictured = all(pubspec, /^ +- (pictures\/\S+)$/gm)
+  assert.deepEqual([[...given.keys()].toSorted(), pictured.toSorted(), [...given.values(), ...pictured].filter(file => !files.has(file))], [[...new Set(files.has('lib/src/theme.dart') ? all(await read('lib/src/theme.dart'), /'([\w-]+)'/g) : [])].toSorted(), all(await read('lib/src/pictures.dart'), /AssetImage\('([^']+)'/g).toSorted(), []])
   // An app that takes what the guide tells it to has every file of ours, and each of them finds what it takes from the others.
   const taking = all(await read('DESIGN.md'), /^import (\{ \w+ \} from '\.\/slow-bread\/react-native\/\w+')$/gm)
   const { metafile } = await build({ absWorkingDir: release, stdin: { contents: taking.map(one => `export ${one}`).join('\n'), resolveDir: folder }, bundle: true, write: false, metafile: true, packages: 'external', jsx: 'automatic', loader: { '.ttf': 'empty', '.png': 'empty' }, logLevel: 'silent' })
   const isCode = (file: string) => /^react-native.*\.tsx?$/.test(file)
   assert.deepEqual(Object.keys(metafile.inputs).filter(isCode).toSorted(), [...files].filter(isCode).toSorted())
-  for (const file of files) if (/\.(svg|swift|tsx?|json)$/.test(file) && file !== 'release.json') assert.doesNotMatch(await read(file), /alert\(1\)/, file)
+  const reached = new Set(['lib/slow_bread.dart'])
+  for (const file of reached) for (const next of all(await read(file), /^(?:import|export) '(?!\w+:)([^']+)'/gm)) reached.add(join(dirname(file), next))
+  assert.deepEqual([...reached].toSorted(), [...files].filter(file => file.endsWith('.dart')).toSorted())
+  for (const file of files) if (/\.(svg|swift|kts?|tsx?|dart|json)$/.test(file) && file !== 'release.json') assert.doesNotMatch(await read(file), /alert\(1\)/, file)
   // What is written in the page is a string in the code, whatever its letters mean there.
   assert.ok(swift.includes('"\\"느린\\" \\\\(빵) ${x} {y}"'), 'the title is another in Swift')
+  assert.ok(compose.includes('"\\"느린\\" \\\\(빵) \\${x} {y}"'), 'the title is another in Kotlin')
+  assert.ok(flutter.includes('\'"느린" \\\\(빵) \\${x} {y}\''), 'the title is another in Dart')
 })

@@ -4,10 +4,11 @@
 import type { LayoutBox } from './layout.ts'
 
 /** What a drawing with a filter looks like. Nothing for any other, for one that the browser takes for no drawing where it stands alone, and for one with words, whose fonts are only in the page. */
-export async function filteredOf({ drawing = '', at }: LayoutBox): Promise<Pick<LayoutBox, 'still'>> {
-  if (!at?.w || !at.h || !/\sfilter="/.test(drawing) || drawing.includes('<text')) return {}
+export async function filteredOf({ drawing = '' }: LayoutBox): Promise<Pick<LayoutBox, 'still'>> {
   // The sharpest phones have three points for a px.
-  const SHARP = 3, file = new Image(), sheet = Object.assign(document.createElement('canvas'), { width: Math.ceil(at.w * SHARP), height: Math.ceil(at.h * SHARP) })
+  const SHARP = 3, points = (side: string) => Math.ceil(Number(new RegExp(`^<svg[^>]*\\s${side}="([\\d.]+)"`).exec(drawing)?.[1] ?? 0) * SHARP), width = points('width'), height = points('height')
+  if (!width || !height || !/\sfilter="/.test(drawing) || drawing.includes('<text')) return {}
+  const file = new Image(), sheet = Object.assign(document.createElement('canvas'), { width, height })
   file.src = `data:image/svg+xml,${encodeURIComponent(drawing)}`
   if (!await file.decode().then(() => true, () => false)) return {}
   sheet.getContext('2d')!.drawImage(file, 0, 0, sheet.width, sheet.height)

@@ -234,10 +234,12 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
     for (const e of copy.querySelectorAll('[id]')) if (!asked.has(e.id)) { if (e.parentElement?.localName === 'defs' && ![...e.querySelectorAll('[id]')].some(k => asked.has(k.id))) e.remove(); else e.removeAttribute('id') }
     for (const e of copy.querySelectorAll('defs, symbol, metadata')) if (e.localName !== 'defs' || !e.childElementCount) e.remove()
     twin.remove()
-    const { width, height } = svg.getBoundingClientRect()
-    if (!copy.hasAttribute('viewBox')) copy.setAttribute('viewBox', `0 0 ${hundredth(width)} ${hundredth(height)}`)
-    copy.setAttribute('width', `${hundredth(width)}`)
-    copy.setAttribute('height', `${hundredth(height)}`)
+    // The room between it and its own edge is no part of the drawing.
+    const all = svg.getBoundingClientRect(), s = getComputedStyle(svg), taken = (side: string) => parseFloat(s.getPropertyValue(`padding-${side}`)) + parseFloat(s.getPropertyValue(`border-${side}-width`))
+    const width = `${hundredth(Math.max(0, all.width - taken('left') - taken('right')))}`, height = `${hundredth(Math.max(0, all.height - taken('top') - taken('bottom')))}`
+    if (!copy.hasAttribute('viewBox')) copy.setAttribute('viewBox', `0 0 ${width} ${height}`)
+    copy.setAttribute('width', width)
+    copy.setAttribute('height', height)
     return new XMLSerializer().serializeToString(copy)
   }
 

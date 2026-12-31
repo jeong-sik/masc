@@ -1,11 +1,12 @@
 // Does in an app what the window of the board says for one kind of code, line by line, and nothing else.
 // follow.mjs <kit> <app> [--without-expo]
+// The app gets the files that the board saves for that kind of code. With WHOLE=1 it gets all of them.
 import { execFileSync } from 'node:child_process'
-import { cpSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 
 const [kit, app, bare] = process.argv.slice(2), released = process.env.RELEASED ?? '/tmp/released/slow-bread'
-const { writes, needs } = JSON.parse(readFileSync(join(released, 'release.json'), 'utf8')).begin.find(one => one.kit === kit)
+const { writes, needs, takes } = JSON.parse(readFileSync(join(released, 'release.json'), 'utf8')).begin.find(one => one.kit === kit)
 const change = (file, how) => {
   const path = join(app, file), was = existsSync(path) ? readFileSync(path, 'utf8') : '', is = how(was)
   if (is === was) throw new Error(`${file} stays as it was`)
@@ -19,7 +20,7 @@ const indented = (code, by) => code.split('\n').map(line => (line ? ' '.repeat(b
 
 const append = code => text => `${text.trimEnd()}\n${code}\n`
 const KITS = {
-  'web': { folder: '', page: code => change('index.html', text => once(text, '<!-- here -->', code)) },
+  'web': { folder: '', address: code => writeFileSync('/tmp/address.txt', code), part: code => change('index.html', text => once(text, '<!-- here -->', code)) },
   'react': {
     folder: 'src', start: code => change('src/main.tsx', text => `${code}\n${text}`),
     page: code => { const { top, rest } = parted(code); change('src/App.tsx', () => `${top.join('\n')}\n\nexport default function App() {\n  return ${rest}\n}\n`) },
@@ -38,7 +39,12 @@ const KITS = {
   'flutter': { folder: '', page: code => { const { top, rest } = parted(code); change('lib/main.dart', text => imported(once(text, /home: const MyHomePage\([^)]*\)/, `home: ${rest}`), top)) } },
 }[kit]
 console.log(`${kit} needs ${JSON.stringify(needs)}`)
-cpSync(released, join(app, KITS.folder, 'slow-bread'), { recursive: true })
+const folder = join(app, KITS.folder, 'slow-bread')
+if (process.env.WHOLE === '1') { cpSync(released, folder, { recursive: true }); console.log('takes all files') }
+else {
+  for (const file of takes) { mkdirSync(dirname(join(folder, file)), { recursive: true }); cpSync(join(released, file), join(folder, file)) }
+  console.log(`takes ${takes.length} files, ${(takes.reduce((sum, file) => sum + statSync(join(released, file)).size, 0) / 1e6).toFixed(1)} MB:\n${takes.join('\n')}`)
+}
 for (const { at, code } of writes) {
   console.log(`\n=== ${typeof at === 'string' ? at : at.file}`)
   if (at === 'shell' || at === 'shell-without-expo') {

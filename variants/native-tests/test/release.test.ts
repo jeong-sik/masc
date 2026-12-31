@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdtemp, readdir, readFile, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 import { carry, type Release } from '../src/carry/carry.ts'
@@ -237,10 +237,33 @@ test('whoever does what the guide says loads files that are there, each after wh
   for (const { code } of begin.flatMap(one => one.writes)) assert.ok(text('DESIGN.md').includes(`\n${code}\n`), code)
 })
 
+test('whoever takes one kind of code has every file that it asks for, and none that is only for another kind', async () => {
+  const fonts: WholeFonts = { whole: async family => ({ family, data: Buffer.from('whole'), licence: Buffer.from('OFL') }) }
+  /** The files that this one asks for. An element keeps the address of the folder of its pictures. */
+  const askedIn = (file: string, text: string) => [
+    ...[...text.matchAll(/(?:href="|src="|url\(|new URL\('|from ')((?:\.{1,2}\/)*[\w-][\w./-]*[\w-])['")]/g)].map(([, to]) => join(dirname(file), to!)).map(to => (file.endsWith('.tsx') && !/\.\w+$/.test(to) ? `${to}.tsx` : to)),
+    ...[...text.matchAll(/\$\{pictures\}([\w.-]+)/g)].map(([, name]) => `pictures/${name}`),
+  ]
+  const sheet = '<style>.sheet { background: url(asset:day.svg) }</style><day-row only="one"></day-row><table><tbody><day-cells></day-cells></tbody></table>'
+  const parts = [{ name: 'day-row', html: '<style>.row { background: url(asset:a/../../Day) }</style><p title="{only}"><img src="asset:a-day.svg" alt=""><slot></slot></p>' }, { name: 'day-cells', html: '<tr><td>1</td></tr>' }]
+  for (const change of [{ sheet, parts }, { sheet: undefined, parts }]) {
+    const { held, begin, text } = await carried(change, fonts)
+    for (const { kit, opens, writes, takes } of begin) {
+      const own = takes.filter(file => /\.(?:html|css|js|tsx)$/.test(file)).flatMap(file => askedIn(file, text(file))).filter(file => file !== 'components/react.tsx')
+      const lines = writes.flatMap(({ code }) => [...code.matchAll(/slow-bread\/([\w./-]+)/g)].map(([, file]) => file!)).map(file => (/\.\w+$/.test(file) ? file : `${file}.tsx`))
+      assert.ok(own.length > 0 && lines.length > 0, `${kit} asks for nothing`)
+      assert.deepEqual([opens, 'DESIGN.md', ...lines, ...own].filter(file => !takes.includes(file)), [], kit)
+      assert.deepEqual(takes.filter(file => !held.has(file)), [], kit)
+    }
+    const [web, react] = begin.map(({ takes }) => takes)
+    assert.deepEqual([web!.filter(file => file.endsWith('.tsx')), react!.filter(file => /\.(?:js|html)$/.test(file))], [[], []])
+  }
+})
+
 // The board shows no file of a release that says how to begin with something that it has no name for. Its own test reads this file, too.
 test('the board of the studio knows every kind of code that a release can have', async () => {
   const known = JSON.parse(await readFile(new URL('../../../dashboard/src/api/fixtures/design-studio-answers.json', import.meta.url), 'utf8')) as { release_files: { begin: readonly Start[] } }
-  const { components } = componentsOf([], '<p>1</p>'), all = startsOf({ name: 'loaf', foundation: undefined, components, called: new Map(), apps: { called: new Map(), widgets: new Map() }, isTyped: false, files: new Set(), address: () => undefined })
+  const { components } = componentsOf([], '<p>1</p>'), all = startsOf({ name: 'loaf', foundation: undefined, components, called: new Map(), apps: { called: new Map(), widgets: new Map() }, isTyped: false, files: new Set(), takes: new Map(), address: () => undefined })
   assert.deepEqual(known.release_files.begin.map(({ kit }) => kit), all.map(({ kit }) => kit))
 })
 

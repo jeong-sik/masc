@@ -539,7 +539,7 @@ test('a text narrows a selector at any place in it', async () => {
     ...(browser.own ? ['h6, tr:has-text("Lee") button'] : [])]
   const titles = await visit('/rows', async (page, selectors) => {
     const titles: string[] = []
-    for (const selector of selectors) { await page.click(selector); titles.push(await page.title()) }
+    for (const selector of selectors) { await page.click(selector); titles.push(String(await page.title())) }
     return titles
   }, selectors)
   assert.deepEqual(titles, ['Kim', 'Park', 'Lee'].slice(0, selectors.length))

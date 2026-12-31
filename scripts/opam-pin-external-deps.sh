@@ -207,7 +207,21 @@ readonly WS_DIRECT_SHA="d812d6fec4153efc11235661e0d4b4d0d789c45b"
 # stays 18, and a checkpoint written on either pin restores on the other. The
 # top-level lib source digest moves
 # 0337be9d57852123487d7f492eb68b00 -> 368f1221c574412c41defee8ae8680ca.
-readonly OCAML_MSX_SHA="36f68574cea00d17497cfaebc3b293e05b948a50"
+# 0076e4e = ocaml-msx main, #120 squash-merged on b910e99 (#160), six commits
+# after 36f6857. Save states move from format 18 to 19, which writes the machine
+# as named sections (#182, #183): a later feature adds a section and leaves the
+# number alone. The reader takes 1-19, so a checkpoint written on 36f6857
+# restores; one written on this pin is refused by a build on 36f6857. #160
+# serves the MSX-DOS 1 kernel, so a disk whose boot sector starts MSXDOS.SYS
+# reaches COMMAND.COM through Msx.boot_disk, the path lib/msx_lane takes. #171
+# keeps the VDP's CE flag up for as long as a block command takes, and #117
+# clears P/V when an IRQ lands right after LD A,I or LD A,R. #120 gives the
+# WD2793 behind 0x7FF8-0x7FFF openMSX's timing and drops the I/O ports
+# 0xD0-0xD4. lib/msx_lane mounts no disk ROM and the core answers its disk calls
+# without the controller, so only a program that drives the WD2793 itself sees
+# that timing. The top-level lib source digest moves
+# 368f1221c574412c41defee8ae8680ca -> 92ffd835e95593c20c25a94c770a91c3.
+readonly OCAML_MSX_SHA="0076e4e54cd1680b3afa7c7d0853268ec4bfa4f8"
 # DOS emulator core (8086 + BIOS/DOS interrupt surface + CGA/EGA/VGA video).
 # Path-pinned locally for core development; SHA-pinned here for CI.
 # d887e45 = ocaml-dos #11: keys have names, so lib/dos_lane can take "up" and

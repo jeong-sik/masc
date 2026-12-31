@@ -2653,6 +2653,53 @@ let test_build_commit_display_in_help_and_settings () =
   Alcotest.(check bool) "no mismatch when commits equal" false
     (Server_build_label.build_commit_mismatch m_same)
 
+(* Where to change a secret stands whole in the one line the notice gets. The
+   variable is the longest the server names. *)
+let test_settings_say_whole_where_to_change_a_secret () =
+  let shown ~env ~writable =
+    let field : Wire_config.schema_field =
+      {
+        table = "";
+        key = "BRAVE_SEARCH_API_KEY";
+        full_key = "BRAVE_SEARCH_API_KEY";
+        label = "Brave";
+        env;
+        description = None;
+        kind = Wire_config.Field_secret;
+        value =
+          Wire_config.Val_secret
+            { configured = true; source = Wire_config.Secret_inline_redacted };
+        default_value = None;
+        provenance = Wire_config.Prov_default;
+        value_state = Wire_config.Inherited;
+        shipped_value = None;
+        reload_scope = Wire_config.Hot_reload;
+        secret = true;
+        writable;
+      }
+    in
+    match Config_store.begin_edit_field field Config_store.empty with
+    | Ok _ -> Alcotest.fail "a secret was opened for editing"
+    | Error said ->
+        let cols, rows = 80, 24 in
+        let base = populated_model ~cols ~rows ~lang:Say.Lang_en in
+        let model =
+          Model.with_toast ~now:Clock.Mono.zero ~level:Model.Toast_info
+            (Say.literal said)
+            { base with
+              nav =
+                { base.nav with
+                  overlay = Some (Nav.Settings Nav.Settings_voice_integrations) } }
+        in
+        said, render_full ~model ~cols ~rows |> fst |> grid_all_text
+  in
+  List.iter
+    (fun (label, env, writable) ->
+       let said, screen = shown ~env ~writable in
+       assert_contains ~label ~needle:said screen)
+    [ "one with a variable", Some "BRAVE_SEARCH_API_KEY", false
+    ; "one written into the file", None, true ]
+
 let test_pr54557_settings_secret_mask () =
   let base = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
 
@@ -3175,6 +3222,8 @@ let () =
             test_goal_confirmation_shows_all_of_a_long_proof;
           Alcotest.test_case "Model build labels and commit mismatch"
             `Quick test_build_commit_display_in_help_and_settings;
+          Alcotest.test_case "Settings say whole where to change a secret" `Quick
+            test_settings_say_whole_where_to_change_a_secret;
           Alcotest.test_case "PR #54557: Settings secret edit masking"
             `Quick test_pr54557_settings_secret_mask;
           Alcotest.test_case "Config_form_wire SSOT provenance, secrets & localized summaries"

@@ -1424,7 +1424,8 @@ let test_duplicate_sha256_keys_in_malformed_blob_pin_all () =
         (Sys.file_exists (blob_path store media_d));
       (* An invalid second sha256 takes nothing from the valid first one. *)
       let unnamed = put store "aged blob beside valid and invalid duplicate sha256" in
-      set_mtime store unnamed (long_ago ());
+      (* The sweep above read what the rows named, and a read counts as a use. *)
+      List.iter (fun r -> set_mtime store r (long_ago ())) [ blob_b; media_d; unnamed ];
       let half_valid_blob_row =
         Printf.sprintf
           "{\"_blob\":{\"sha256\":\"%s\",\"sha256\":\"not-hex\",\"bytes\":10,\"mime\":\"text/plain\",\"preview\":\"\"}}"

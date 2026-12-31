@@ -662,50 +662,55 @@ interface CategoryNames {
 }
 
 interface PlacedName {
-  readonly index: number
+  readonly name: string
   readonly text: string
-  readonly x: number
+  readonly start: number
+  readonly end: number
+}
+
+/** Whether what is left of a cut name also begins another name beside it, as `12/…` does for `12/16` and `12/17`. */
+function readsAsAnother({ name, text }: PlacedName, placed: readonly PlacedName[]): boolean {
+  if (text === name) return false
+  const left = text.slice(0, -'…'.length)
+  return placed.some((other) => other.name !== name && other.name.startsWith(left))
 }
 
 /**
- * Which categories get a name in the drawing, how much of it, and where. A whole name
- * at the edge moves inside. When two names would touch, or two different ones look the
- * same, as `12/16` and `12/17` do in `12/…`, fewer stand there with more room each.
+ * Which categories get a name in the drawing, how much of it, and where. No name leaves
+ * the drawing or touches the next one. When a cut name no longer tells which one it is,
+ * fewer stand there with more room each.
  */
 function placeCategoryNames({ names, centerOf, step, leastStride, width }: CategoryNames): readonly PlacedName[] {
   for (let stride = Math.max(leastStride, Math.ceil(LEAST_LABEL_PX / step)); ; stride += 1) {
     // One unit stays free between two names.
     const room = step * stride - 1
-    const placed: PlacedName[] = []
-    const nameOf = new Map<string, string>()
-    let taken = 0
-    let readable = true
-    for (const [index, name] of names.entries()) {
-      if (!showsCategoryLabel(index, names.length, stride)) continue
-      const center = centerOf(index)
-      const text =
-        estimateTextWidthPx(name, CATEGORY_NAME_SIZE) <= room
-          ? name
-          : fitToWidth(name, CATEGORY_NAME_SIZE, Math.min(room, 2 * center, 2 * (width - center)))
-      const half = estimateTextWidthPx(text, CATEGORY_NAME_SIZE) / 2
-      const x = Math.max(half, Math.min(width - half, center))
-      if (x - half < taken || (nameOf.get(text) ?? name) !== name) readable = false
-      taken = x + half
-      nameOf.set(text, name)
-      placed.push({ index, text, x })
-    }
+    const place = (roomAt: (center: number) => number): PlacedName[] =>
+      names.flatMap((name, index) => {
+        if (!showsCategoryLabel(index, names.length, stride)) return []
+        const center = centerOf(index)
+        const text = fitToWidth(name, CATEGORY_NAME_SIZE, roomAt(center))
+        const length = estimateTextWidthPx(text, CATEGORY_NAME_SIZE)
+        const start = Math.max(0, Math.min(width - length, center - length / 2))
+        return [{ name, text, start, end: start + length }]
+      })
+    // A name at the edge moves inside. Where that reaches the next name, it keeps to the
+    // side of its own category that the edge leaves.
+    const moved = place(() => room)
+    const placed = moved.some(({ start }, i) => i > 0 && start < moved[i - 1]!.end + 1)
+      ? place((center) => Math.min(room, room / 2 + center, room / 2 + width - center))
+      : moved
     // A stride as long as the row leaves the last name alone, so this ends.
-    if (readable) return placed
+    if (!placed.some((one) => readsAsAnother(one, placed))) return placed
   }
 }
 
 function appendCategoryNames(doc: Document, svg: SVGElement, y: number, categories: CategoryNames): void {
-  for (const { index, text, x } of placeCategoryNames(categories)) {
+  for (const { name, text, start, end } of placeCategoryNames(categories)) {
     const labelEl = createSvgEl(
       doc,
       'text',
       {
-        x: x.toFixed(1),
+        x: ((start + end) / 2).toFixed(1),
         y: y.toFixed(1),
         'text-anchor': 'middle',
         fill: 'var(--fg-2)',
@@ -713,7 +718,7 @@ function appendCategoryNames(doc: Document, svg: SVGElement, y: number, categori
       },
       text,
     )
-    appendTitle(doc, labelEl, categories.names[index]!)
+    appendTitle(doc, labelEl, name)
     svg.appendChild(labelEl)
   }
 }

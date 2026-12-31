@@ -132,12 +132,14 @@ describe('names beside bars', () => {
 })
 
 describe('names under a narrow chart', () => {
-  const KINDS = ['column', 'stacked', 'line', 'area'] as const
+  const KINDS = ['column', 'stacked', 'line', 'area', 'heatmap'] as const
   const days = (count: number, day: (n: number) => string): Row[] => Array.from({ length: count }, (_, i) => [day(i + 1), 3 + i])
 
   /** Each name that stands there: the whole of it, what is drawn, and where it begins and ends. */
   function names(kind: string, rows: readonly Row[]) {
-    const svg = draw(kind, [['날짜', '건수'], ...rows], 'narrow')!
+    // A heatmap names its columns, the other charts their rows.
+    const table = [['날짜', '건수'], ...rows]
+    const svg = draw(kind, kind === 'heatmap' ? table[0]!.map((_, i) => table.map((row) => row[i]!)) : table, 'narrow')!
     return rows.flatMap(([whole]) => {
       const el = Array.from(svg.querySelectorAll('text')).find((text) => text.querySelector('title')?.textContent === whole)
       if (!el) return []
@@ -158,15 +160,26 @@ describe('names under a narrow chart', () => {
     }
   })
 
-  it.each(KINDS)('gives the names of a %s chart room beside each other, inside the drawing', (kind) => {
-    for (let count = 2; count <= 31; count += 1) {
-      const shown = names(kind, days(count, (n) => `packages/agent_${n}`))
-      expect(new Set(shown.map(({ said }) => said)).size).toBe(shown.length)
-      shown.forEach(({ start, end }, i) => {
-        expect(start).toBeGreaterThanOrEqual(0)
-        expect(end).toBeLessThanOrEqual(320)
-        if (i > 0) expect(start).toBeGreaterThanOrEqual(shown[i - 1]!.end)
-      })
+  it.each(KINDS)('keeps the names of a %s chart apart, inside the drawing, and each of them itself', (kind) => {
+    const shapes = [
+      (n: number) => `packages/agent_${n}`,
+      (n: number) => `2026-12-31 ${String(n % 24).padStart(2, '0')}:${n < 24 ? '00' : '30'}`,
+      (n: number) => `어린이집 원장 선생님 설문 응답 ${String.fromCharCode(64 + n)}형`,
+      (n: number) => `${['서울', '결제와 환불', '로그인이 안 됨', '그 밖의 여러 가지 문의'][n % 4]} ${n}`,
+    ]
+    for (const shape of shapes) {
+      for (let count = 2; count <= 31; count += 1) {
+        const shown = names(kind, days(count, shape))
+        shown.forEach(({ whole, said, start, end }, i) => {
+          // The names are placed to a tenth of a unit.
+          expect(start).toBeGreaterThanOrEqual(-0.1)
+          expect(end).toBeLessThanOrEqual(320.1)
+          if (i > 0) expect(start).toBeGreaterThanOrEqual(shown[i - 1]!.end)
+          if (said === whole) return
+          const left = said.replace(/…$/, '')
+          expect(shown.filter((other) => other.whole.startsWith(left)).map((other) => other.whole)).toEqual([whole])
+        })
+      }
     }
   })
 
@@ -174,6 +187,13 @@ describe('names under a narrow chart', () => {
     const shown = names('column', [['서울특별시 어린이집', 3], ['부산광역시 어린이집', 5], ['제주특별자치도 어린이집', 4], ['세종특별자치시 어린이집', 2]])
     expect(shown).toHaveLength(4)
     expect(new Set(shown.map(({ said }) => said)).size).toBe(4)
+  })
+
+  it('moves the long name of the last point inside before it cuts more of it', () => {
+    const shown = names('line', [['계획', 3], ['화면', 5], ['개발', 4], ['단계별 확인과 배포', 2]])
+    expect(shown).toHaveLength(4)
+    const spaceRightOfTheLastPoint = 24
+    expect(shown.at(-1)!.end - shown.at(-1)!.start).toBeGreaterThan(2 * spaceRightOfTheLastPoint)
   })
 
   it('draws a chart whose rows all have the same name', () => {

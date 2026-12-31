@@ -7,9 +7,8 @@
     under; a cursor handed to a call with a different filter would page
     through a different ordered set, so it is refused rather than reinterpreted.
 
-    The string form is opaque to the caller: base64url of canonical JSON. A
-    string this module did not issue decodes to [Cursor_unparseable]; nothing
-    falls back to the first page. *)
+    The string form is opaque to the caller: base64url of canonical JSON.
+    Malformed inputs are rejected and never fall back to the first page. *)
 
 type page_key =
   { priority : int
@@ -30,6 +29,7 @@ type t =
 
 type error =
   | Cursor_unparseable
+  | Cursor_missing_lifecycle_status
   | Cursor_filter_mismatch of
       { cursor : filter
       ; call : filter
@@ -47,4 +47,5 @@ val to_yojson : t -> Yojson.Safe.t
 
 val rejection_json : error -> Yojson.Safe.t
 (** The typed rejection a caller reads: [ok=false], [field="cursor"],
-    [error_kind], and both filters when they disagree. *)
+    [error_kind], and both filters when they disagree. A missing status on a
+    status-filtered cursor also names the missing field in [detail]. *)

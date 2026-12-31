@@ -126,14 +126,15 @@ type lane_end =
   | Lane_held of { until : float }
   | Lane_crashed
 
-(* The lane returns one candidate's error, so the others are read too. While
-   a candidate waits for its provider, [error] may be the lane's own word that
-   every path waits, so only the called candidates' errors are read then. A
-   time that is not finite has no moment to ask again at. *)
+(* The lane returns one candidate's error, so the others are read too, in the
+   order they were called. While a candidate waits for its provider, [error]
+   may be the lane's own word that every path waits, so only the called
+   candidates' errors are read then. A time that is not finite has no moment
+   to ask again at. *)
 let lane_end { Keeper_turn_driver.error; attempt_errors; held } =
   match held with
   | [] ->
-    (match called (error :: attempt_errors) with
+    (match called (attempt_errors @ [ error ]) with
      | Any_could_run_later -> Lane_crashed
      | None_can None -> Lane_refused
      | None_can (Some size) -> Lane_too_large size)

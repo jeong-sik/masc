@@ -780,7 +780,7 @@ OCaml.
   - `walk_end_of_host_refusal`·`review_end_of_host_refusal`(`keeper_patch_walk_run.ml:97~105`)에서 `Persona_unset _` 은 `Walk_refused`·`Review_refused` 다. `Persona_unreadable _` 은 지금처럼 `Walk_crashed`·`Review_crashed` 다. `admitted_as_operator`(`:109~111`)와 `host_refusal_to_string`(`:114~118`)도 갈래를 받는다.
   - 위 「설정」의 나머지 자리도 `Walk_refused`·`Review_refused` 를 준다. 로그는 지금처럼 자리마다의 까닭을 적는다.
   - 인터페이스의 끝 목록(`keeper_patch_walk_run.mli:68~75`, `:107~113`)을 같이 고친다.
-- `Keeper_patch_walk_ending.lane_end` 를 넷으로 나눈다(`keeper_patch_walk_ending.ml:108~116`). 지금처럼 `error :: attempt_errors` 를 본다. 이 목록을 「오류 목록」이라 부른다.
+- `Keeper_patch_walk_ending.lane_end` 를 넷으로 나눈다(`keeper_patch_walk_ending.ml:108~116`). 후보를 부른 순서대로 `attempt_errors @ [error]` 를 본다. 이 목록을 「오류 목록」이라 부른다.
   - 기다리는 후보가 없으면 patch walk 의 lane 은 한 후보의 오류로 끝난다. 마지막 후보는 다음으로 넘기지 않고(`lib/keeper/keeper_turn_driver.ml:1030`, `:1723~1727`) 그 후보의 오류를 돌려준다(`:1979~1980`, `:1916~1922`). `run_patch_walk` 이 부르는 `run_named` 은 후보를 늘 하나 이상 넘긴다(`:3016~3028`).
   - 남은 후보가 모두 밝힌 시각을 기다려 멈췄으면 `error` 는 lane 의 기다림 오류(`Provider_paths_waiting`)다(`keeper_turn_driver.ml:2029~2031`, `:2114~2122`). 거절이 아니다. 그래서 1 은 `error` 를 보지 않는다.
   - 위에서부터 처음 맞는 것이다.

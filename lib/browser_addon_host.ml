@@ -217,9 +217,11 @@ let installations ~config ~access =
    moment, and until it settles nobody can say who controls which Space of that
    browser: a command to any of them is refused as unavailable. A call refused
    that way before any effect waits for the installations to settle and is
-   taken again when they changed. A call that is answered waits for nothing, so
-   an installation that never settles holds up no other browser. The wait is as
-   long as a read may take. Where no clock runs, the first answer stands. *)
+   taken again when they changed. A refusal does not say which browser it was
+   about, so the wait is for all of them: one that never settles makes a
+   refused call wait as long as a read may take before it is sent again. A call
+   that is answered waits for nothing. Where no clock runs, the first answer
+   stands. *)
 let run_call ~config ~access ~principal ~reserved ~start_time run =
   let call ()=match connect ~config ~access ~principal ~reserved with
     | Error error -> error_result ~start_time error

@@ -761,7 +761,8 @@ let a_call_waits_while_another_keepers_space_opens () =
    coming up. A Keeper whose Space is open in the other browser is answered
    there though that installation never answers its start. *)
 let an_open_space_does_not_wait_for_the_other_browser () =
-  let reader=opened_client 7 "reader" in
+  (* [own], the other browser's connection, is client 7. *)
+  let reader=opened_client 8 "reader" in
   let slow={(client 9 B.Masc_browser B.Ego_task_space) with space=Some {B.id=79;name="Slow space"}} in
   run_opening ~opened:[{F.name="Declared space";profile="Default";client=opened_client 6 "Declared space"};
       {F.name="reader";profile="Default";client=reader};

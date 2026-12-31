@@ -444,7 +444,7 @@ let handle ?upload_paths ~config ~access ~principal ~reserved ~keeper_name ~tool
             | Some name -> with_host (fun (_:Host.t) ->
               match Host.open_space ~config ~access ~principal ~reserved ~name ~profile:None with
               | Error failure -> not_opened failure ~lead:(Printf.sprintf
-                  "The call named no browser, so it was for your own Space %S, which is not open. No browser command was sent. " name)
+                  "The call named no browser, so it was for your own Space %S, which could not be opened or confirmed. No browser command was sent. " name)
               | Ok (opened:Host.opened_space) ->
                 match Host.connect ~config ~access ~principal ~reserved with
                 | Error error -> Host.error_result ~start_time error

@@ -10,14 +10,11 @@ type asked =
 
 type t = { name : string; says : string; takes : asked Argument_shape.t; only_looks : bool }
 
-let window = told "The number of a window, as mac_windows names it." count
-let app = told "The name or the bundle id of an app." text
-
 let windows = {
   name = "mac_windows"; only_looks = true;
   says = "The apps with open windows on this Mac, and the number of each window for mac_look and mac_run. With app, \
           every window of that one.";
-  takes = closed (let+ app = may "app" app in Windows app);
+  takes = closed (let+ app = may "app" (told "The name or the bundle id of an app." text) in Windows app);
 }
 
 let look_name = "mac_look"
@@ -44,8 +41,9 @@ let look = {
       | None, None, Some region, None -> Ok (Look { at; part = Region region })
       | None, None, None, Some path -> Ok (Look { at; part = Menu path })
       | _, _, _, _ -> Error "give at most one of element, region and menu, and from only with element")
-      (let+ window = may "window" window
-       and+ app = may "app" (told "Instead of window: the window that this app has in front." app)
+      (let+ window = may "window" (told "The number of a window, as mac_windows names it." count)
+       and+ app = may "app" (told "Instead of window: the name or bundle id of an app, for the window it has \
+                                   in front." text)
        and+ number = may "element" (told "The number of an element." count)
        and+ from = may "from" (told "The byte of its text to go on from." count)
        and+ region = may "region" Steps.region
@@ -71,7 +69,7 @@ let run = {
       if Option.is_some window || Option.fold (List.nth_opt steps 0) ~none:false ~some:Steps.opens then
         Ok (Run { window; front = Option.value front ~default:false; steps })
       else Error "without a window the first step has to be open")
-      (let+ window = may "window" (told "Where to begin. Without it the first step is open." window)
+      (let+ window = may "window" (told "The number of a window to begin in. Without it the first step is open." count)
        and+ front = may "front" (told "As if by hand, with the app in front." flag)
        and+ steps = need "steps" (many ~least:1 Steps.one) in
        window, front, steps));

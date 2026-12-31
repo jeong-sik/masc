@@ -37,11 +37,14 @@ module Make (Mac : S) = struct
   let numbered desk ~pid = List.map (fun (item : Mac.element Tree.item) ->
       { number = Desk_of.number desk ~pid item.element; item })
 
-  let line view { number; item } =
-    let at = Option.fold item.place ~none:"" ~some:(fun place ->
+  (* A sheet can stand out over the edge of its window, where the picture has no place for it. *)
+  let middle_in view (item : Mac.element Tree.item) =
+    Option.bind item.place (fun place ->
         let middle = View.middle (View.area view place) in
-        (* A sheet can stand out over the edge of its window, where the picture has no place for it. *)
-        if View.holds view middle then " at " ^ Words.at middle else "") in
+        if View.holds view middle then Some middle else None)
+
+  let line ~middle { number; item } =
+    let at = Option.fold middle ~none:"" ~some:(fun middle -> " at " ^ Words.at middle) in
     String.make item.depth ' ' ^ Words.called ~number item.told ^ at ^ Words.state item.told
 
   (* The lines that there is room for, and how many elements have none. *)
@@ -49,17 +52,23 @@ module Make (Mac : S) = struct
     let rec take room = function
       | [] -> [], 0
       | ({ number; item } as numbered) :: more as all ->
-        let line = line view numbered in
+        let middle = middle_in view item in
+        let line = line ~middle numbered in
         let left = room - String.length line - 1 in
         if left < 0 then begin
           List.iter (fun { number; item } -> Desk_of.see desk number item.told) all;
           [], List.length all
         end else begin
           Desk_of.tell desk number item.told;
+          Desk_of.tell_place desk number middle;
           let lines, untold = take left more in
           line :: lines, untold
         end in
     take longest_list items
+
+  let has_moved desk view { number; item } =
+    let is_there at = Option.fold item.place ~none:false ~some:(fun place -> View.contains (View.area view place) at) in
+    Option.fold (Desk_of.place desk number) ~none:false ~some:(fun at -> not (is_there at))
 
   (* Of these the Keeper knows those that it has read of, now or before. *)
   let tell_list desk (window : window) items =
@@ -79,7 +88,7 @@ module Make (Mac : S) = struct
     | Awake -> None
 
   let page_to_come shared window (seen : _ Tree.seen) =
-    if seen.has_a_page || Option.is_none (Pages_of.may_rest shared.pages window) then None
+    if seen.has_a_page || not (Pages_of.may_rest shared.pages window) then None
     else
       let further = match state_of_the_screen () with
         | Some state -> ", and " ^ state
@@ -105,7 +114,7 @@ module Make (Mac : S) = struct
     let* seen = read ~pages:[] in
     let* seen = match Tree.pages seen.items with
       (* Each of them has to be asked by itself. *)
-      | _ :: _ :: _ as pages when Option.is_some (Pages_of.may_rest shared.pages window) -> read ~pages
+      | _ :: _ :: _ as pages when Pages_of.may_rest shared.pages window -> read ~pages
       | [] | [ _ ] | _ :: _ :: _ -> Ok seen in
     if Pages_of.may_come shared.pages shared.clock window.pid && not seen.has_a_page then begin
       shared.clock.sleep between_readings;
@@ -148,21 +157,17 @@ module Make (Mac : S) = struct
     let+ png = Eye_of.picture eye window.number part ~width ~height in
     { Part.png; window; region; width; height; step }
 
-  (* Why there is none, in the words of macOS and what else is known of the screen. *)
-  let no_picture why =
-    let screen =
-      Option.fold (state_of_the_screen ()) ~none:"" ~some:(fun state -> ". " ^ String.capitalize_ascii state) in
-    Part.Lines [ Printf.sprintf "No picture: %s%s." why screen ]
+  let as_it_was shared window = if Pages_of.may_rest shared.pages window then Some Doubt.Old_picture else None
 
-  let as_it_was shared window =
-    Option.map (fun why -> why ^ ". Where the picture does not agree with the elements, it is an old one")
-      (Pages_of.may_rest shared.pages window)
-
-  let shown shared = function
+  let shown shared window = function
     | Ok (picture : Part.picture) ->
-      let more = Option.map (fun why -> String.capitalize_ascii why ^ ".") (as_it_was shared picture.window) in
-      [ Part.Lines (("Picture: " ^ Part.caption picture ^ ".") :: Option.to_list more); Picture picture ]
-    | Error why -> [ no_picture why ]
+      let sentence doubt = String.capitalize_ascii (Doubt.words doubt) ^ "." in
+      let doubt = Option.to_list (Option.map sentence (as_it_was shared window)) in
+      [ Part.Lines (("Picture: " ^ Part.caption picture ^ ".") :: doubt); Picture picture ]
+    | Error why ->
+      let screen =
+        Option.fold (state_of_the_screen ()) ~none:"" ~some:(fun state -> ". " ^ String.capitalize_ascii state) in
+      [ Part.Lines [ Printf.sprintf "No picture: %s%s." why screen ]; Untaken { window; screen = Mac.screen (); why } ]
 
   (* -- What a Keeper asks to see. -- *)
 
@@ -182,7 +187,7 @@ module Make (Mac : S) = struct
         let lines, untold = told desk view items in
         tell_list desk window items;
         ("Elements in view:" :: lines) @ further shared window ~untold seen in
-    (Part.Lines [ titled shared.limits window ] :: shown shared picture) @ [ Part.Lines list ]
+    (Part.Lines [ titled shared.limits window ] :: shown shared window picture) @ [ Part.Lines list ]
 
   let region shared eye desk (window : window) region =
     let* picture = close_up shared eye window region in
@@ -197,7 +202,7 @@ module Make (Mac : S) = struct
               View.contains picture.region (View.middle (View.area view place))) in
         let lines, untold = told desk view (numbered desk ~pid (List.filter there seen.items)) in
         ("Elements in it:" :: lines) @ further shared window ~untold { seen with beyond = 0 } in
-    Ok ((Part.Lines [ titled shared.limits window ] :: shown shared (Ok picture)) @ [ Part.Lines list ])
+    Ok ((Part.Lines [ titled shared.limits window ] :: shown shared window (Ok picture)) @ [ Part.Lines list ])
 
   (* A text goes on from one of its bytes, for one that has no room in an answer. *)
   let text_of value ~from ~read_on =
@@ -230,7 +235,8 @@ module Make (Mac : S) = struct
     let whole = String.concat "\n" (List.filter is_cut [ name; value ]) in
     let text = if whole <> "" || from > 0 then text_of whole ~from ~read_on else [] in
     let picture = match seen.items with
-      | { place = Some place; _ } :: _ when from = 0 -> shown shared (close_up shared eye window (View.area view place))
+      | { place = Some place; _ } :: _ when from = 0 ->
+        shown shared window (close_up shared eye window (View.area view place))
       | _ -> [] in
     let lines, untold = told desk view (numbered desk ~pid seen.items) in
     Ok ((Part.Lines [ titled shared.limits window ] :: picture) @ [ Part.Lines (lines @ left_out ~untold seen @ text) ])

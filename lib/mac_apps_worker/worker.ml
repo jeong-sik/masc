@@ -42,7 +42,7 @@ module Make (Mac : S) = struct
     limits : limits;
     shared : Looks.shared;
     eye : Eye_of.t;
-    turns : Session.turns;
+    turns : Session_of.turns;
     desks : (string, Desk_of.t) Hashtbl.t;
     lock : Mutex.t;
   }
@@ -52,7 +52,7 @@ module Make (Mac : S) = struct
       shared = { limits = limits.picture; clock; pages = Pages.create (); ending = Ending.create ();
                  active = Active.create () };
       eye = Eye_of.create ();
-      turns = Session.turns (); desks = Hashtbl.create 8; lock = Mutex.create () }
+      turns = Session_of.turns (); desks = Hashtbl.create 8; lock = Mutex.create () }
 
   let let_go worker = Session_of.let_go worker.shared worker.turns
 

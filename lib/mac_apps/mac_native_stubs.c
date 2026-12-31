@@ -295,7 +295,7 @@ CAMLprim value masc_mac_app_in_front(value unit) {
 /* The Dock gets this while fingers swipe from one space to the next. CGEventTypes.h has no name for it. */
 enum { swipe_for_the_dock = 30 };
 
-/* Of the hardware alone: what this program sends does not count. */
+/* Of the hardware alone. What this program sends does not count, because of where it goes in: see deliver. */
 CAMLprim value masc_mac_untouched_for(value unit) {
   static const CGEventType ways_to_an_app[] = { kCGEventLeftMouseDown, kCGEventLeftMouseUp, kCGEventKeyDown,
                                                 kCGEventFlagsChanged, swipe_for_the_dock };
@@ -940,7 +940,9 @@ static bool deliver(CGEventRef event, value aim, bool has_a_place) {
     }
   }
   caml_enter_blocking_section();
-  if (pid == 0) CGEventPost(kCGHIDEventTap, event);
+  /* What comes in at kCGHIDEventTap macOS counts among the events of the hardware, so masc_mac_untouched_for would take
+   * it for something that somebody at this Mac does. */
+  if (pid == 0) CGEventPost(kCGSessionEventTap, event);
   else if (may) CGEventPostToPid(pid, event);
   caml_leave_blocking_section();
   CFRelease(event);

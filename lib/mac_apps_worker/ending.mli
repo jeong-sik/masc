@@ -22,6 +22,9 @@ val borrow : t -> (unit -> unit) -> unit
 val give_back : t -> unit
 (** What {!borrow} took, once: a second call does nothing. *)
 
+val is_over : t -> bool
+(** The worker ends, so whoever waits for an app stops waiting. *)
+
 val now : t -> unit
 (** Returns when no movement goes on and the screen is given back. Runs can
     still wait for their apps. *)

@@ -14,7 +14,7 @@ module Make (Mac : S) : sig
 
   val launch :
     Clock.t -> path:string -> called:string -> file:string option -> started:(int -> unit) ->
-    (window * string option, string) result
+    (window * Doubt.t option, string) result
   (** The window that comes up, or the one that shows the file, and what is to
       doubt about it. [started] gets the pid as soon as there is one. An app that is
       open already stays as it is. *)

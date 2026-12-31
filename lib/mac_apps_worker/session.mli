@@ -3,15 +3,15 @@
 
 open Mac_apps.Mac_port
 
-type turns
-(** Who has which app, and who has the screen. *)
-
-val turns : unit -> turns
-
 module Make (Mac : S) : sig
+  type turns
+  (** Who has which app, and who has the screen. *)
+
+  val turns : unit -> turns
+
   type t
 
-  val during : Looks.shared -> Desk.Make(Mac).t -> turns -> front:bool -> (t -> 'a) -> 'a
+  val during : Looks.shared -> Desk.Make(Mac).t -> turns -> front:bool -> longest:float -> (t -> 'a) -> 'a
   (** Waits until no other run has the screen, if it works in front. When it is
       over, the app that was in front comes back, and so does the cursor. *)
 
@@ -21,7 +21,8 @@ module Make (Mac : S) : sig
       in. What was there comes back, unless the run works in front or somebody at
       the Mac has gone to the other app. macOS does not say who did it. An app of the
       run that has opened a window came up by itself, and any other one while nobody
-      used the mouse or the keyboard. *)
+      used the mouse or the keyboard. An app that another run has is left to that one,
+      in front, too. *)
 
   val give_way : t -> unit
   (** The same before all of it is done, for what has come up by now. *)
@@ -51,8 +52,9 @@ module Make (Mac : S) : sig
   val has_started : t -> int -> unit
   (** The app with this pid, which the run opens. *)
 
-  val waited : t -> float
-  (** So many seconds for its turns. *)
+  val in_time : t -> (unit, string) result
+  (** An error when its [longest] seconds are over. Those that it waits for its turns
+      do not count. *)
 
   val let_go : Looks.shared -> turns -> unit
   (** The apps that no run has used for a while are in the back again, for all they

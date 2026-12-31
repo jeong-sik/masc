@@ -5,7 +5,7 @@ import { WorkspaceChatImage } from '../../components/chat/workspace-image'
 import type { ImageHotspot } from '../../components/common/media-lightbox'
 import { html } from '../../lib/html'
 import { ConnectorLabel } from './connector-result-cards'
-import type { PictureMark, RunStep, RunStop, StepPicture, StepRun } from './step-run'
+import type { PictureMark, RunStep, RunStop, StepNote, StepPicture, StepRun } from './step-run'
 import { TOOL_RESULT_MAX_PAGES_PER_BURST, type ToolResultState } from './tool-result-state'
 import './step-run.css'
 
@@ -95,12 +95,12 @@ function Line({ title, detail }: { readonly title: string; readonly detail: stri
   `
 }
 
+function Note({ note }: { readonly note: StepNote }) {
+  return html`<p className="step-run-note" data-tone=${note.tone}>${note.text}</p>`
+}
+
 function MissingPicture({ picture }: { readonly picture: StepPicture | null }) {
-  return picture?.kind === 'missing' && html`
-    <p className="step-run-note" data-tone="warn">
-      화면을 남기지 못했습니다${picture.reason ? ` · ${picture.reason}` : ''}
-    </p>
-  `
+  return picture?.kind === 'missing' && html`<${Note} note=${picture.note} />`
 }
 
 function Step({ run, step, children }: {
@@ -113,9 +113,7 @@ function Step({ run, step, children }: {
       <span className="step-run-number">${step.number}</span>
       <div className="step-run-body">
         <${Line} title=${step.action} detail=${step.target} />
-        ${step.notes.map((note) => html`
-          <p key=${note.text} className="step-run-note" data-tone=${note.tone}>${note.text}</p>
-        `)}
+        ${step.notes.map((note) => html`<${Note} key=${note.text} note=${note} />`)}
         <${MissingPicture} picture=${step.picture} />
         ${children}
         ${run.stop?.at === step.number && html`<${StopLines} run=${run} stop=${run.stop} />`}

@@ -1,7 +1,7 @@
 open Mac_apps.Mac_port
 open Result.Syntax
 
-type record = { index : int; kind : string; said : string; doubt : string option; landing : Aim.landing option }
+type record = { index : int; kind : string; doubt : Doubt.t option; outcome : Aim.outcome option }
 type stop = { at : int; kind : string; why : string }
 type answer = { parts : Part.t list; completed : record list; stop : stop option }
 
@@ -55,7 +55,6 @@ module Make (Mac : S) = struct
 
   let now run = run.shared.clock.now ()
   let sleep run = run.shared.clock.sleep
-  let at_work run = now run -. Session_of.waited run.session
   let wait_for run ~most look = Clock.find run.shared.clock ~every:between_readings ~most look
   let window run = Session_of.window run.session
 
@@ -80,7 +79,7 @@ module Make (Mac : S) = struct
 
   (* -- The steps. -- *)
 
-  let only ?doubt said = Ok { Aim.said; doubt; landing = None }
+  let only ?doubt ?outcome said = Ok { Aim.said; doubt; outcome }
 
   let open_app run ~app ~file =
     let* path = Apps_of.path_of app in
@@ -98,7 +97,8 @@ module Make (Mac : S) = struct
       Apps_of.launch run.shared.clock ~path ~called:app ~file ~started:(Session_of.has_started run.session) in
     let+ () = work_in run window in
     run.brought_up <- Some window.number;
-    { Aim.said = Printf.sprintf "opened %s: %s" (Words.name app) (Words.titled window); doubt; landing = None }
+    { Aim.said = Printf.sprintf "opened %s: %s" (Words.name app) (Words.titled window); doubt;
+      outcome = Some (Aim.Goes_on_in window) }
 
   type opened = Another of window | A_part
 
@@ -131,11 +131,12 @@ module Make (Mac : S) = struct
     run.brought_up <- None;
     match found with
     | Some A_part ->
-      only (Printf.sprintf "a sheet or a popover has opened. It is a part of window %d, which shows it: goes on there"
-              here.number)
+      only ~outcome:Aim.Part_opened
+        (Printf.sprintf "a sheet or a popover has opened. It is a part of window %d, which shows it: goes on there"
+           here.number)
     | Some (Another window) ->
       let* () = work_in run window in
-      only ("goes on in " ^ Words.titled window)
+      only ~outcome:(Aim.Goes_on_in window) ("goes on in " ^ Words.titled window)
     | None ->
       let has = match (Windows_of.of_app here.pid).own with
         | [] -> "The app has none"
@@ -165,18 +166,16 @@ module Make (Mac : S) = struct
     let began = now run in
     let quiet = watch run ~still:(Float.min still_when_asked most) ~most in
     let* window = window run in
+    let after = now run -. began in
     match quiet with
     | Quiet _ ->
-      let doubt = Option.map (fun why -> why ^ ": waitForText goes by its elements")
-          (Pages_of.may_rest run.shared.pages window) in
-      only ?doubt (Printf.sprintf "nothing moves after %s" (Words.seconds (now run -. began)))
+      let doubt = if Pages_of.may_rest run.shared.pages window then Some Doubt.At_rest else None in
+      only ?doubt ~outcome:(Aim.Rests_after after) (Printf.sprintf "nothing moves after %s" (Words.seconds after))
     | Unseen why -> Error ("it cannot be seen whether the window moves: " ^ why)
     | Moving { where; last = _ } ->
       let view = View.of_window run.shared.limits window.frame in
       let on_screen = { where with left = where.left +. window.frame.left; top = where.top +. window.frame.top } in
-      let { View.x; y; width; height } = View.area view on_screen in
-      only ("waited " ^ Words.seconds (now run -. began))
-        ~doubt:(Printf.sprintf "it still moves, in the %dx%d from %d,%d" width height x y)
+      only ("waited " ^ Words.seconds after) ~doubt:(Doubt.Moves { after; where = View.area view on_screen })
 
   let same_picture run (picture : Part.picture) = match run.last_picture with
     | Some last ->
@@ -193,7 +192,7 @@ module Make (Mac : S) = struct
     let+ done_ =
       only ?doubt:(Looks_of.as_it_was run.shared window)
         (if same then "the picture is the same as the one before" else "picture: " ^ Part.caption picture) in
-    done_, if same then [] else [ Part.Picture picture ]
+    done_, [ (if same then Part.Same picture else Picture picture) ]
 
   (* A step goes by what the app tells of these elements. *)
   let catch_up run elements =
@@ -238,22 +237,22 @@ module Make (Mac : S) = struct
     | Wait_for_window { title; most } -> alone (wait_for_window run ~title ~most)
     | Picture region -> take_picture run ~step:index region
 
-  let go run ~longest steps =
-    let began = at_work run in
+  let go run steps =
     let rec from index parts completed = function
       | [] -> parts, completed, None
       | step :: more ->
         let kind = Steps.kind step in
-        let stop why = parts, completed, Some { at = index; kind; why } in
-        if at_work run -. began > longest then
-          stop (Printf.sprintf "the run has taken %s, and no step begins after that" (Words.seconds longest))
-        else match Session_of.behind_others run.session (fun () -> perform run ~index step) with
-          | Error why -> stop why
-          | Ok ({ Aim.said; doubt; landing }, shown) ->
-            let doubted = Option.fold doubt ~none:"" ~some:(fun doubt -> " " ^ String.capitalize_ascii doubt ^ ".") in
-            let line = Printf.sprintf "%d %s.%s" (index + 1) said doubted in
-            from (index + 1) (List.rev_append shown (Part.Lines [ line ] :: parts))
-              ({ index; kind; said; doubt; landing } :: completed) more in
+        let result =
+          let* () = Session_of.in_time run.session in
+          Session_of.behind_others run.session (fun () -> perform run ~index step) in
+        match result with
+        | Error why -> parts, completed, Some { at = index; kind; why }
+        | Ok ({ Aim.said; doubt; outcome }, shown) ->
+          let doubted =
+            Option.fold doubt ~none:"" ~some:(fun doubt -> " " ^ String.capitalize_ascii (Doubt.words doubt) ^ ".") in
+          let line = Printf.sprintf "%d %s.%s" (index + 1) said doubted in
+          from (index + 1) (List.rev_append shown (Part.Lines [ line ] :: parts))
+            ({ index; kind; doubt; outcome } :: completed) more in
     let parts, completed, stop = from 0 [] [] steps in
     { parts = List.rev parts; completed = List.rev completed; stop }
 
@@ -269,18 +268,24 @@ module Make (Mac : S) = struct
     match Looks_of.read run.shared run.desk window with
     | Error why -> [ Printf.sprintf "No elements: %s." why ], true
     | Ok seen ->
+      let view = View.of_window run.shared.limits window.frame in
       let items = Looks_of.numbered run.desk ~pid:window.pid seen.items in
       let is_here number = List.exists (fun { Looks_of.number = other; _ } -> other = number) items in
       let gone = List.filter (fun number -> not (is_here number)) (Desk_of.list run.desk ~window:window.number) in
       let news, known =
         List.partition (fun { Looks_of.number; item } -> Desk_of.is_news run.desk number item.told) items in
-      let lines, untold = Looks_of.told run.desk (View.of_window run.shared.limits window.frame) news in
+      let moved = List.filter (Looks_of.has_moved run.desk view) known in
+      List.iter (fun { Looks_of.number; item = _ } -> Desk_of.tell_place run.desk number None) moved;
+      let lines, untold = Looks_of.told run.desk view news in
       Looks_of.tell_list run.desk window items;
       let title = if known = [] then "Elements in view:" else "New or changed elements:" in
+      let of_those_known them what =
+        if them = [] then [] else [ Printf.sprintf "%d of those you knew are %s." (List.length them) what ] in
       (if news = [] then [] else title :: lines)
-      @ (if gone = [] then [] else [ Printf.sprintf "%d of those you knew are not in view any more." (List.length gone) ])
+      @ of_those_known moved "at another place now: their numbers still name them"
+      @ of_those_known gone "not in view any more"
       @ Looks_of.further run.shared window ~untold seen,
-      news <> [] || gone <> []
+      news <> [] || moved <> [] || gone <> []
 
   let looks_the_same run (window : window) = match run.first_seen, run.last_seen with
     | Some (first, before), Some (last, after) ->
@@ -312,8 +317,9 @@ module Make (Mac : S) = struct
       | Some window ->
         let picture = Looks_of.whole_picture run.shared run.eye window in
         let shown = match picture with
-          | Ok picture when same_picture run picture -> [ Part.Lines [ "It looks as in the last picture." ] ]
-          | (Ok _ | Error _) as picture -> Looks_of.shown run.shared picture in
+          | Ok picture when same_picture run picture ->
+            [ Part.Lines [ "It looks as in the last picture." ]; Same picture ]
+          | (Ok _ | Error _) as picture -> Looks_of.shown run.shared window picture in
         if Result.is_ok picture then Looks_of.tell_size run.shared run.desk window;
         let news, changed = what_changed run window in
         let opened = titled "Other windows that have opened:" line (new_ones ~besides:window.number own) @ in_other_apps in
@@ -322,7 +328,7 @@ module Make (Mac : S) = struct
         @ [ Part.Lines (news @ opened @ if same then [ nothing_changed run ] else []) ]
 
   let start shared eye desk turns ~front ~longest (window : window option) steps =
-    Session_of.during shared desk turns ~front (fun session ->
+    Session_of.during shared desk turns ~front ~longest (fun session ->
         let run =
           { shared; eye; desk; front; session; elements = List.concat_map Steps.elements steps; unchanged = [];
             before_the_step = []; brought_up = None; first_seen = None; last_seen = None; last_picture = None;
@@ -334,7 +340,7 @@ module Make (Mac : S) = struct
             note_what_is_open run;
             let glimpse = Result.to_option (Eye_of.glimpse eye window) in
             run.first_seen <- Option.map (fun glimpse -> window.number, glimpse) glimpse in
-        let answer = go run ~longest steps in
+        let answer = go run steps in
         let how = Option.fold answer.stop ~none:[] ~some:(fun stop ->
             [ Part.Lines [ stopped ~steps:(List.length steps) stop ] ]) in
         { answer with parts = answer.parts @ how @ Session_of.behind_others session (fun () -> last_look run) })

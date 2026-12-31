@@ -88,8 +88,8 @@ module Make (Mac : S) = struct
       let is_named (window : window) = names window.title file in
       List.find_map (fun (is_it, doubt) -> Option.map (fun window -> window, doubt) (List.find_opt is_it unsaid)) [
         (fun window -> has_come window && is_named window), None;
-        is_named, Some "a window of this name was open before, and the app does not say which file is in it";
-        has_come, Some "the app does not say whether the file is in it" ]
+        is_named, Some Doubt.Open_before;
+        has_come, Some Doubt.File_unsaid ]
 
   let launch (clock : Clock.t) ~path ~called ~file ~started =
     let titles pid = List.map (fun (window : window) -> window.number, window.title) (Windows_of.of_app pid).own in

@@ -857,6 +857,16 @@ let the_end_tells_what_is_new () =
   let ran = S.run [ wait 10 ] in
   check int "a change is told under the same number" untitled (number_of ran "button \"Rye\"")
 
+(* Whoever goes by the places in an older list has to hear that they are old. *)
+let what_has_moved_is_told_once () =
+  let module S = Scene () in
+  let (_ : answer) = S.look 1 in
+  let said () = (S.run [ wait 10 ]).words in
+  let nothing_new = said () in
+  List.iter (fun (key, value) -> set S.new_note key value) (at 410. 210. 60. 24.);
+  check bool "the Keeper hears of it" false (said () = nothing_new);
+  check string "and not a second time" nothing_new (said ())
+
 (* A window can have more elements than an answer has room for. *)
 let what_had_no_room_does_not_come_back_as_news () =
   let module S = Scene () in
@@ -905,6 +915,20 @@ let no_step_begins_after_the_longest_time () =
   let worker = S.start ~limits:{ limits with longest_run = 1. } () in
   stops_at 1 (S.run ~worker [ wait 1_500; click (there (10., 10.)) ]);
   S.nothing_is_sent ()
+
+let a_text_that_takes_too_long_says_where_it_ends () =
+  let module S = Scene () in
+  let worker = S.start ~limits:{ limits with longest_run = 1. } () in
+  let screen = S.field ~takes_text:false "$ " (at 720. 250. 100. 20.) in
+  add S.window screen;
+  S.Mac.put_caret screen;
+  let all = 2_000 in
+  let ran = S.run ~worker [ write (String.make all 'a') ] in
+  stops_at 0 ran;
+  let typed = List.length (S.keys ()) in
+  check bool "it begins, and does not go on to its end" true (typed > 0 && typed < all);
+  check bool "the Keeper hears how much is there" true
+    (has (Yojson.Safe.Util.to_string (member "message" (member "failure" ran.run))) (Printf.sprintf "%d of the %d" typed all))
 
 (* -- Text. -- *)
 
@@ -1528,7 +1552,9 @@ let a_run_goes_on_in_the_window_that_opens () =
   let _, window, _, _ = drawn (last ran.pictures) in
   check int "which the Keeper sees at the end" 2 window;
   check bool "with its elements" true (tells ran "button \"OK\"");
-  check (list int) "and with the press in it, and not the one before" [ 2 ] (marks (last (rows "pictures" ran)))
+  check (list int) "and with the press in it, and not the one before" [ 2 ] (marks (last (rows "pictures" ran)));
+  let went_to = member "goes_on_in" (List.nth (rows "completed" ran) 1) in
+  check string "a program learns where it went on" "Notes" (Yojson.Safe.Util.to_string (member "app" went_to))
 
 (* Whoever opens a file, or a page in a browser, often waits for its title next. *)
 let the_window_that_a_step_has_opened_need_not_open_again () =
@@ -1738,6 +1764,20 @@ let the_screen_goes_back_when_the_worker_ends () =
   Thread.join run;
   is_given_back "still"
 
+(* masc waits two seconds for the end, and then nothing is put right in the apps any more. *)
+let the_end_waits_for_no_app () =
+  let module S = Scene () in
+  let gate = gate () in
+  S.Mac.on_sleep := (fun () -> if !S.Mac.front = S.notes.pid then gate.stand ());
+  let run = Thread.create (fun () -> S.run ~front:true [ wait 300 ]) () in
+  gate.until_somebody_stands ();
+  S.Mac.unheard := max_int;
+  let began = !S.Mac.time in
+  S.Work.stop S.worker;
+  check (Alcotest.float 0.) "their app may come up later" began !S.Mac.time;
+  gate.go_on ();
+  Thread.join run
+
 let a_button_comes_up_before_the_worker_ends () =
   let module S = Scene () in
   let gate = gate () in
@@ -1797,6 +1837,146 @@ let runs_in_two_apps_go_on_together () =
   went_well (S.run ~keeper:"ada" [ wait 100; click [ on ada ] ]);
   join ();
   check (list string) "the other is done before this one" [ "Reply"; "New" ] !S.pressed
+
+(* The first sleeps of another thread wait at these gates, one at each. This one does [mine] in its own. *)
+let beside on_sleep gates ~mine =
+  let this = Thread.id (Thread.self ()) and left = ref gates in
+  on_sleep := (fun () ->
+      if Thread.id (Thread.self ()) = this then mine ()
+      else match !left with
+        | gate :: more -> left := more; gate.stand ()
+        | [] -> ())
+
+(* The other run has begun before it and goes on in the back, where what it presses opens a link. *)
+let a_run_in_front_keeps_the_screen () =
+  let module S = Scene () in
+  S.open_mail ();
+  let browser = S.Mac.new_app ~pid:30 "Browser" in
+  let (_ : element) = S.Mac.window browser ~number:300 S.frame [] in
+  let gate = gate () and goes_on = ref false and is_done = ref false and in_front = ref [] in
+  S.Mac.on_press := (fun _ ->
+      in_front := !in_front @ [ !S.Mac.front ];
+      if not !is_done then S.Mac.bring_up browser.pid);
+  beside S.Mac.on_sleep [ gate ] ~mine:(fun () ->
+      if !S.Mac.front = S.notes.pid && not !goes_on then begin
+        goes_on := true;
+        gate.go_on ();
+        ignore (comes_true is_done : bool)
+      end);
+  let steps = [ wait 300; click (there (10., 10.)); wait 300 ] in
+  let bob = Thread.create (fun () ->
+      went_well (S.run ~keeper:"bob" ~window:(Some 200) steps);
+      is_done := true) () in
+  gate.until_somebody_stands ();
+  went_well (S.run ~keeper:"ada" ~front:true [ wait 1_000; click (there (10., 10.)) ]);
+  Thread.join bob;
+  check (list int) "its app is in front for both of them" [ S.notes.pid; S.notes.pid ] !in_front;
+  check int "afterwards the person has their app again" 7 !S.Mac.front;
+  check bool "and their cursor" true (!S.Mac.pointer = still)
+
+let a_run_that_begins_beside_one_in_front_knows_who_was_there () =
+  let module S = Scene () in
+  S.open_mail ();
+  let gate = gate () and bob = ref None in
+  let begins () = Thread.create (fun () -> went_well (S.run ~keeper:"bob" ~window:(Some 200) [ wait 300; wait 300 ])) () in
+  beside S.Mac.on_sleep [ gate ] ~mine:(fun () ->
+      if !S.Mac.front = S.notes.pid && Option.is_none !bob then begin
+        bob := Some (begins ());
+        gate.until_somebody_stands ()
+      end);
+  went_well (S.run ~keeper:"ada" ~front:true [ wait 300 ]);
+  gate.go_on ();
+  Option.iter Thread.join !bob;
+  check bool "the other one was there in the meantime" true (Option.is_some !bob);
+  check int "the person keeps their app when the one in front is over" 7 !S.Mac.front
+
+(* Another run knows that by the time it opens a link. *)
+let whoever_leaves_the_app_of_a_run_in_front_is_left_alone () =
+  let module S = Scene () in
+  S.open_mail ();
+  let chat = S.Mac.new_app ~pid:40 "Chat" and browser = S.Mac.new_app ~pid:30 "Browser" in
+  let (_ : element) = S.Mac.window chat ~number:400 S.frame [] in
+  let (_ : element) = S.Mac.window browser ~number:300 S.frame [] in
+  let gate = gate () and have_left = ref false and is_done = ref false in
+  S.Mac.on_press := (fun _ -> S.Mac.bring_up browser.pid);
+  beside S.Mac.on_sleep [ gate ] ~mine:(fun () ->
+      if !S.Mac.front = S.notes.pid && not !have_left then begin
+        have_left := true;
+        S.Mac.by_hand ();
+        S.Mac.bring_up chat.pid;
+        gate.go_on ();
+        ignore (comes_true is_done : bool)
+      end);
+  let steps = [ wait 300; wait 5_000; click (there (10., 10.)) ] in
+  let bob = Thread.create (fun () ->
+      went_well (S.run ~keeper:"bob" ~window:(Some 200) steps);
+      is_done := true) () in
+  gate.until_somebody_stands ();
+  went_well (S.run ~keeper:"ada" ~front:true [ wait 300 ]);
+  Thread.join bob;
+  check int "they stay where they went" chat.pid !S.Mac.front
+
+let the_next_run_in_front_begins_when_their_app_is_back () =
+  let module S = Scene () in
+  S.open_mail ();
+  let is_slow = ref false in
+  S.Mac.on_sleep := (fun () ->
+      if !S.Mac.front = S.notes.pid && not !is_slow then begin
+        is_slow := true;
+        S.Mac.unheard := 1;
+        S.Mac.after 2.5 (fun () -> S.Mac.bring_up 7)
+      end);
+  went_well (S.run ~keeper:"ada" ~front:true [ wait 300 ]);
+  check int "it is back as the run ends" 7 !S.Mac.front;
+  went_well (S.run ~keeper:"bob" ~window:(Some 200) ~front:true [ wait 300 ]);
+  check int "and after the next one" 7 !S.Mac.front
+
+let mail_on_disk = { shown_as = "Mail"; file_name = "Mail"; path = "/Applications/Mail.app" }
+
+(* It comes up by itself while another run looks at the screen, and goes back before that one looks again. *)
+let what_one_run_opens_nobody_has_gone_to_for_another () =
+  let module S = Scene () in
+  S.Mac.on_disk := [ mail_on_disk ];
+  S.Mac.starts := (fun _ _ ->
+      S.Mac.after 1. (fun () -> S.Mac.bring_up S.mail.pid);
+      S.Mac.after 2. S.open_mail;
+      S.mail.pid);
+  let first = gate () and second = gate () and has_seen_it = ref false in
+  beside S.Mac.on_sleep [ first; second ] ~mine:(fun () ->
+      if !S.Mac.front = S.mail.pid && not !has_seen_it then begin
+        has_seen_it := true;
+        first.go_on ();
+        second.until_somebody_stands ()
+      end);
+  let bob = Thread.create (fun () -> went_well (S.run ~keeper:"bob" [ wait 300; wait 300 ])) () in
+  first.until_somebody_stands ();
+  went_well (S.run ~keeper:"ada" ~window:None [ step "open" [ "app", `String "Mail" ] ]);
+  check bool "the other one has looked in the meantime" true !has_seen_it;
+  second.go_on ();
+  Thread.join bob;
+  check int "the person keeps their app" 7 !S.Mac.front
+
+(* It has no window yet as the other run begins, and comes up when the one that started it is over. *)
+let nor_to_one_that_was_started_just_before () =
+  let module S = Scene () in
+  let is_started = ref false and gate = gate () and bob = ref None in
+  S.Mac.on_disk := [ mail_on_disk ];
+  S.Mac.starts := (fun _ _ ->
+      is_started := true;
+      S.Mac.after 2. S.open_mail;
+      S.mail.pid);
+  let begins () = Thread.create (fun () -> went_well (S.run ~keeper:"bob" [ wait 300; wait 300 ])) () in
+  beside S.Mac.on_sleep [ gate ] ~mine:(fun () ->
+      if !is_started && Option.is_none !bob then begin
+        bob := Some (begins ());
+        gate.until_somebody_stands ()
+      end);
+  went_well (S.run ~keeper:"ada" ~window:None [ step "open" [ "app", `String "Mail" ] ]);
+  S.Mac.bring_up S.mail.pid;
+  gate.go_on ();
+  Option.iter Thread.join !bob;
+  check bool "the other one has begun in the meantime" true (Option.is_some !bob);
+  check int "the person keeps their app" 7 !S.Mac.front
 
 (* -- Opening. -- *)
 
@@ -1866,14 +2046,18 @@ let a_file_opens_in_the_window_that_shows_it () =
 
 let a_picture_bears_the_presses_that_led_to_it () =
   let module S = Scene () in
-  let ran = S.run [ click (there (10., 10.)); step "screenshot" [ area 0 0 50 50 ]; click (there (700., 500.)); wait 10; screenshot ] in
+  let ran = S.run [ click (there (10., 10.)); step "screenshot" [ area 0 0 50 50 ]; click (there (700., 500.)); wait 10;
+                    screenshot; click (there (20., 20.)) ] in
   went_well ran;
-  check int "the last one is not sent twice" 2 (List.length ran.pictures);
+  let sent, others = List.partition (fun picture -> member "missing" picture = `Null) (rows "pictures" ran) in
+  check int "every picture is told of" (List.length ran.pictures) (List.length sent);
+  check int "the last one, which is the same as the one before, is not sent twice" 1 (List.length others);
   let read picture =
     let region = member "region" picture in
     Yojson.Safe.Util.(to_int (member "index" picture), to_int (member "width" region), marks picture) in
-  check (list (Alcotest.triple int int (list int))) "each has the step, its part of the window and its presses"
-    [ 1, 50, [ 0 ]; 4, 800, [ 2 ] ] (List.map read (rows "pictures" ran));
+  check (list (Alcotest.triple int int (list int)))
+    "each has the step, its part of the window and its presses, with those that changed nothing"
+    [ 1, 50, [ 0 ]; 4, 800, [ 2; 5 ] ] (List.map read sent);
   let landed = member "landed" (List.hd (rows "completed" ran)) in
   check (Alcotest.pair (Alcotest.float 0.5) (Alcotest.float 0.5)) "a press is where the picture has it" (10., 10.)
     Yojson.Safe.Util.(to_number (member "x" landed), to_number (member "y" landed))
@@ -1904,6 +2088,16 @@ let a_look_says_what_its_picture_shows () =
   check (list int) "the part of the window" [ 100; 50; 200; 100 ] (List.map side [ "x"; "y"; "width"; "height" ]);
   check (list string) "the window and its app" [ "Bread"; "Notes" ]
     (List.map (fun name -> Yojson.Safe.Util.to_string (member name shown)) [ "title"; "app" ])
+
+let a_picture_that_macos_does_not_take_says_why () =
+  let module S = Scene () in
+  let why = "macOS did not take the picture in time" in
+  S.Mac.no_picture := Some why;
+  List.iter (fun answer ->
+      went_well answer;
+      check (list string) "a program learns it" [ why ]
+        (List.map (fun picture -> Yojson.Safe.Util.to_string (member "why" picture)) (rows "pictures" answer)))
+    [ S.look 1; S.run [ wait 10 ] ]
 
 let the_last_picture_is_the_one_that_is_kept () =
   let module S = Scene () in
@@ -2006,11 +2200,13 @@ let () =
     "a run", [
       case "ends at the first step that fails" a_run_ends_at_the_first_step_that_fails;
       case "tells what is new at the end" the_end_tells_what_is_new;
+      case "tells once what has moved" what_has_moved_is_told_once;
       case "does not bring back as news what had no room" what_had_no_room_does_not_come_back_as_news;
       case "waits with the picture until the app has drawn" the_picture_waits_until_the_app_has_drawn;
       case "is not held up by what never rests" what_never_rests_does_not_hold_a_run_up;
       case "takes a caret that blinks for no movement" a_caret_that_blinks_is_no_movement;
-      case "begins no step after the longest time" no_step_begins_after_the_longest_time ];
+      case "begins no step after the longest time" no_step_begins_after_the_longest_time;
+      case "ends a text that takes too long, and says where" a_text_that_takes_too_long_says_where_it_ends ];
     "text", [
       case "a field takes it as a whole" a_field_takes_a_text_as_a_whole;
       case "one that shows later is not typed twice" a_text_that_shows_later_is_not_typed_twice;
@@ -2061,10 +2257,19 @@ let () =
       case "what floats over the app is not clicked" what_floats_over_the_app_is_not_clicked;
       case "what is about to be uncovered is waited for" what_is_about_to_be_uncovered_is_waited_for;
       case "the screen goes back when the worker ends" the_screen_goes_back_when_the_worker_ends;
+      case "the end waits for no app" the_end_waits_for_no_app;
       case "a button comes up before the worker ends" a_button_comes_up_before_the_worker_ends ];
     "several Keepers", [
       case "runs in one app take turns" runs_in_one_app_take_turns;
-      case "runs in two apps go on together" runs_in_two_apps_go_on_together ];
+      case "runs in two apps go on together" runs_in_two_apps_go_on_together;
+      case "a run in front keeps the screen" a_run_in_front_keeps_the_screen;
+      case "a run that begins beside one in front knows who was there"
+        a_run_that_begins_beside_one_in_front_knows_who_was_there;
+      case "whoever leaves the app of a run in front is left alone"
+        whoever_leaves_the_app_of_a_run_in_front_is_left_alone;
+      case "the next run in front begins when their app is back" the_next_run_in_front_begins_when_their_app_is_back;
+      case "what one run opens nobody has gone to for another" what_one_run_opens_nobody_has_gone_to_for_another;
+      case "nor to one that was started just before" nor_to_one_that_was_started_just_before ];
     "opening", [
       case "an app is opened by any of its names" an_app_is_opened_by_any_of_its_names;
       case "an app that nobody can mean is not started" an_app_that_nobody_can_mean_is_not_started;
@@ -2073,6 +2278,7 @@ let () =
       case "a picture bears the presses that led to it" a_picture_bears_the_presses_that_led_to_it;
       case "a look says what its picture shows" a_look_says_what_its_picture_shows;
       case "a step that may not have gone as meant says so" a_step_that_may_not_have_gone_as_meant_says_so;
+      case "a picture that macOS does not take says why" a_picture_that_macos_does_not_take_says_why;
       case "the last picture is the one that is kept" the_last_picture_is_the_one_that_is_kept ];
     "refusals", [
       case "what cannot be done is refused before it begins" what_cannot_be_done_is_refused_before_it_begins;

@@ -166,6 +166,11 @@ class Answer:
     def doubts(self) -> list[object]:
         return [row["doubt"] for row in rows_in(self.record.get("completed")) if "doubt" in row]
 
+    @property
+    def done(self) -> list[str]:
+        """What each step that is done says of itself."""
+        return re.findall(r"^\d+ .+", self.words, re.MULTILINE)
+
 
 @dataclass(frozen=True, slots=True)
 class Pending:
@@ -340,7 +345,7 @@ def put_pointer(at: Spot) -> None:
 
 
 KEY_X = 7
-_FROM_THE_KEYBOARD, _HARDWARE, _KEY_DOWN = 0, 1, 10
+_FROM_THE_KEYBOARD, _HARDWARE, _LEFT_DOWN, _KEY_DOWN = 0, 1, 1, 10
 _HAND = _graphics.CGEventSourceCreate(_HARDWARE)
 
 
@@ -351,9 +356,9 @@ def type_by_hand(key: int) -> None:
         time.sleep(0.01)
 
 
-def seconds_since_a_key() -> float:
-    """What macOS says of the keyboard to whoever asks."""
-    return float(_graphics.CGEventSourceSecondsSinceLastEventType(_HARDWARE, _KEY_DOWN))
+def seconds_since_a_hand() -> float:
+    """What macOS says to whoever asks when somebody at the Mac last used the button of the mouse or the keyboard."""
+    return min(float(_graphics.CGEventSourceSecondsSinceLastEventType(_HARDWARE, kind)) for kind in (_LEFT_DOWN, _KEY_DOWN))
 
 
 # -- The report.

@@ -9,11 +9,11 @@ val read : 'a t -> string -> Yojson.Safe.t -> ('a, string) result
 (** The string names the value in the refusal. *)
 
 val told : string -> 'a t -> 'a t
-(** With these words about it in its schema. *)
+(** With these words about it in its schema, in place of those that it had. *)
 
 val marked : string * Yojson.Safe.t -> 'a t -> 'a t
-(** With this member in its schema, for whoever passes the value on. Nothing is
-    checked by it. *)
+(** With this member in its schema, for whoever passes the value on. It takes
+    the place of one of the same name. Nothing is checked by it. *)
 
 val text : string t
 (** Not blank, and UTF-8. *)

@@ -722,6 +722,32 @@ sources=[]
       (dispatch config Lane_addon_operation.Inspect ["instance_id",`String instance_id] |> member "instances"
        |> Yojson.Safe.Util.to_list |> List.hd |> member "phase" |> text "kind")))
 
+(* The registration is the one that an install on a Mac writes. The server reads the schemas of a worker's tools before
+   it lets one start, and off a Mac this worker starts, too. *)
+let mac_apps_start_as_an_install_registers_them () = with_fixture (fun clock root config ->
+  ignore (Workspace.init config ~agent_name:None);
+  Fs_compat.mkdir_p (Config_dir_resolver.keepers_dir_for_base_path ~base_path:root);
+  let package = Lane_addon_carried.Mac_apps in
+  (match Lane_addon_carried.install ~packages:(Config_dir_resolver.packages_dir ~base_path:root) package with
+   | Ok _ -> ()
+   | Error error -> fail (Lane_addon_carried.install_error_to_string package error));
+  let directory = match require (Mac_apps_addon_setup.declare ~host:Sandbox_readiness.Macos ~base_path:root) with
+    | Declared { path } -> Filename.dirname path
+    | Not_on_a_mac | No_config_root | There_already | Unread _ -> fail "the package is not registered" in
+  ignore (require (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory));
+  let instances () =
+    dispatch config Lane_addon_operation.Inspect [] |> member "instances" |> Yojson.Safe.Util.to_list in
+  wait clock (fun () -> match instances () with
+    | [ item ] ->
+        (match require (Lane_addon_lifecycle.state_of_json (member "lifecycle" item)) with
+         | Failed failure -> fail (Lane_addon_lifecycle.failure_detail failure.cause)
+         | Detaching _ | Detached _ -> fail "the worker is gone before it has observed anything"
+         | Attached | Observing -> Yojson.Safe.Util.to_int (member "observation_seq" item) > 0)
+    | [] | _ :: _ :: _ -> false);
+  List.iter (fun (stopped : Lane_addon_configuration_pass.Shutdown_detach.t) ->
+      check (result unit string) "it ends with the server" (Ok ()) stopped.settlement)
+    (require (Lane_addon_configuration_pass.detach_native_for_shutdown ~config)))
+
 let storage_connection ~worker () = with_fixture (fun clock root config ->
   let module Storage = Keeper_storage in
   let storage result = require (Result.map_error Storage.error_message result) in
@@ -922,6 +948,7 @@ let () =
       (storage_connection ~worker:(Unix.realpath Sys.argv.(2)));
     test_case "the source-lineage package announces only a changed citation graph" `Quick source_lineage_connection;
     test_case "shipped Webhook native installation retains signed HTTP input" `Quick shipped_webhook_connection;
+    test_case "the Mac apps start as an install registers them" `Quick mac_apps_start_as_an_install_registers_them;
     test_case "a replacement quiz worker resumes the pending read on its first walk" `Quick
       shipped_quiz_resumes_a_read;
     test_case "actual installation action detach retained recovery reattach" `Quick native_installation;

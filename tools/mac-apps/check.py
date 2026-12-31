@@ -26,7 +26,7 @@ from typing import NamedTuple
 
 from stage import (
     BLUE, GREEN, HERE, KEY_X, RED, Answer, Colour, Diary, Report, Row, Spot, Stage, Worker, build_apps, choose,
-    click, middle_of, place, pointer, press, put_pointer, put_up_cover, row_in, rows_in, seconds_since_a_key, step,
+    click, middle_of, place, pointer, press, put_pointer, put_up_cover, row_in, rows_in, seconds_since_a_hand, step,
     type_by_hand, wait_for, write,
 )
 
@@ -368,9 +368,10 @@ def another_app_that_a_step_brings_up_goes_back(s: Stage) -> None:
     s.went_well(s.worker.run(None, step("open", app="Calculator")))
     link = click(s.look().number('button "Link"'))
     for front in (False, True):
+        s.cover.forget()
         s.went_well(s.run(link, step("waitForTimeout", milliseconds=1500), front=front))
         s.expect(wait_for(s.cover.is_in_front, 5), f"after a run with front {front}", s.cover.rows())
-    s.expect(len(s.cover.rows("went to the back")) == 2, "it had come up each time", s.cover.rows())
+        s.expect(s.cover.rows("went to the back") != [], f"it had come up with front {front}", s.cover.rows())
 
 
 def an_alert_goes_back_while_somebody_types(s: Stage) -> None:
@@ -401,10 +402,10 @@ def whoever_goes_to_another_app_stays_there(s: Stage) -> None:
             call = s.worker.begin("mac_run", {"window": s.window, "steps": steps}, "ada")
             time.sleep(1 + moment)
             type_by_hand(KEY_X)
-            told = [round(seconds_since_a_key(), 2)]
+            told = [round(seconds_since_a_hand(), 2)]
             subprocess.run(["open", app], check=True)
             time.sleep(0.6)
-            told.append(round(seconds_since_a_key(), 2))
+            told.append(round(seconds_since_a_hand(), 2))
             s.fact("so long ago was the key, says macOS at once and later", told)
             s.went_well(s.worker.finish(call))
             moves = [row["what"] for row in s.cover.rows("came to the front", "went to the back")]
@@ -488,6 +489,8 @@ def a_run_in_front_does_it_by_hand(s: Stage) -> None:
                 step("hover", **place(s.spot(50, 400))), step("scroll", **place(here), down=40), press("a"),
                 click(look.number('button "Save"')), front=True)
     s.went_well(ran)
+    time.sleep(0.7)
+    s.expect(seconds_since_a_hand() > ran.seconds + 0.7, "macOS takes none of it for a hand at the Mac", seconds_since_a_hand())
     downs = [(row["button"], row["clicks"]) for row in s.target.rows("down")]
     s.expect(downs == [("left", 1), ("left", 1), ("left", 2), ("left", 1)], "presses arrive", s.target.rows("down"))
     all_that_came = s.target.rows()
@@ -503,6 +506,24 @@ def a_run_in_front_does_it_by_hand(s: Stage) -> None:
     s.expect(s.target.names("pressed") == ["Save"], "and neither of the two is", s.target.rows("pressed"))
 
 
+@given_back
+def a_run_in_front_keeps_the_screen(s: Stage) -> None:
+    """Another Keeper has begun before it and goes on in the back."""
+    calculator = s.worker.run(None, step("open", app="Calculator"))
+    save = s.look().number('button "Save"')
+    s.target.forget()
+    s.cover.forget()
+    beside: list[Row] = [step("waitForTimeout", milliseconds=700), press("1")] * 6
+    bob = s.worker.begin("mac_run", {"window": calculator.window, "steps": beside}, "bob")
+    ran = s.run(step("waitForTimeout", milliseconds=3000), click(save), front=True)
+    s.went_well(ran)
+    s.expect(s.target.names("pressed") == ["Save"], "it presses what it has in front", s.target.rows("pressed"))
+    s.expect(wait_for(s.cover.is_in_front, 5), "their app comes back as it ends", s.cover.rows())
+    s.went_well(s.worker.finish(bob))
+    moves = [row["what"] for row in s.cover.rows("came to the front", "went to the back")]
+    s.expect(moves == ["went to the back", "came to the front"], "and stays there", moves)
+
+
 def hover_over_all(s: Stage, name: str, window: int) -> list[str]:
     """Brings the pointer to all that a look at this window has, and gives why it did not come to some of it."""
     look = s.worker.look(window)
@@ -511,11 +532,10 @@ def hover_over_all(s: Stage, name: str, window: int) -> list[str]:
     until = time.monotonic() + PATIENCE_WITH_AN_APP
     while left and time.monotonic() < until:
         ran = s.worker.run(window, *(step("hover", element=number) for number in left[:40]), front=True)
-        came = [str(row["said"]) for row in rows_in(ran.record.get("completed"))]
-        others += [said for said in came if ", on " in said]
+        others += [said for said in ran.done if ", on " in said]
         if ran.failure is not None:
             failures.append(ran.failure)
-        left = left[len(came) + (ran.failure is not None):]
+        left = left[len(ran.done) + (ran.failure is not None):]
     s.fact(f"{name}: elements, and those that nobody tried", [len(numbers), len(left)])
     s.fact(f"{name}: something else is told to be there", others)
     s.fact(f"{name}: the pointer does not come to", failures)
@@ -659,7 +679,7 @@ def a_calculator_calculates(s: Stage) -> None:
     ran = s.worker.run(None, step("open", app="Calculator"), step("waitForQuiet"))
     s.went_well(ran)
     s.fact("what it lists", ran.words)
-    keys = [press(key) for key in ("7", "*", "6", "Enter")]
+    keys = [press(key) for key in ("Escape", "7", "*", "6", "Enter")]
     s.went_well(s.worker.run(ran.window, *keys, step("waitForText", text="42")))
 
 
@@ -876,9 +896,10 @@ SCENARIOS: tuple[Scenario, ...] = (
     sheets_and_popovers_belong_to_their_window, a_run_goes_on_in_another_window,
     a_closed_window_is_gone_until_it_opens_again, tabs_of_a_window_take_turns, an_app_that_comes_up_by_itself_goes_back,
     another_app_that_a_step_brings_up_goes_back, an_alert_goes_back_while_somebody_types,
-    whoever_goes_to_another_app_stays_there, a_question_that_stops_the_app_is_answered, what_never_rests_is_named, a_window_in_the_dock,
+    whoever_goes_to_another_app_stays_there, a_question_that_stops_the_app_is_answered, what_never_rests_is_named,
+    a_window_in_the_dock,
     keys_by_hand_go_to_the_app_in_front, an_app_hears_when_nobody_uses_it_any_more, a_run_in_front_does_it_by_hand,
-    the_pointer_comes_to_what_is_listed,
+    a_run_in_front_keeps_the_screen, the_pointer_comes_to_what_is_listed,
     what_is_beyond_the_screen_is_pressed_or_refused, a_french_keyboard_changes_nothing,
     a_korean_keyboard_changes_nothing, nor_does_it_in_front, keepers_take_turns_in_an_app,
     a_run_that_is_called_off_lets_go, text_edit_saves_a_file, files_of_one_name_are_told_apart, a_calculator_calculates,
@@ -911,6 +932,8 @@ def main() -> None:
         report.scenario = scenario.__name__.replace("_", " ")
         before = len(report.failed)
         print(f"== {report.scenario}", flush=True)
+        if not cover.is_in_front():
+            put_up_cover(cover)
         try:
             stage.begin()
             scenario(stage)

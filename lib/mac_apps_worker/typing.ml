@@ -31,9 +31,6 @@ let is_blank text =
 
 let unsure = "the app stopped answering while it took the text: look at what it holds"
 
-let unheard =
-  "the page may not have heard of it, as when its button to send stays off: click the field, press Meta+a and type instead"
-
 module Make (Mac : S) = struct
   module Tree_of = Tree.Make (Mac)
   module Aim_of = Aim.Make (Mac)
@@ -43,7 +40,7 @@ module Make (Mac : S) = struct
   type keyboard = {
     window : window;  (* a key goes to this one *)
     field : Mac.element option;  (* and there to this, if the app says so *)
-    doubt : string option;
+    doubt : Doubt.t option;
   }
 
   let keyboard (run : Aim_of.t) =
@@ -95,7 +92,7 @@ module Make (Mac : S) = struct
     from 0 them
 
   type took =
-    | Took of string option  (* and what is to doubt about it *)
+    | Took of Doubt.t option
     | Did_not_take
     | Broke_off of string  (* and why. Some of it can be there *)
 
@@ -132,11 +129,12 @@ module Make (Mac : S) = struct
        | (Some _ | None) as now ->
          run.missing := None;
          Ok (if Option.is_some now || Aim_of.has_the_keyboard run caret.field then None
-             else Some "the app does not say where the caret is"))
+             else Some Doubt.Caret_unsaid))
 
-  let type_all run window keys =
+  let type_all (run : Aim_of.t) window keys =
     let layout = Mac.keyboard () in
     one_by_one keys ~what:"letters" (fun key ->
+        let* () = run.in_time () in
         let* () = Aim_of.still_in_front run in
         tap run window layout key)
 
@@ -146,9 +144,10 @@ module Make (Mac : S) = struct
     let at = Option.bind field (fun field -> Result.to_option (Tree_of.alone field)) in
     let into = Option.fold at ~none:"" ~some:(fun (item : Mac.element Tree.item) -> " into " ^ Words.called item.told) in
     let typed = Printf.sprintf "typed %d letters%s" (List.length (letters text)) into in
+    let outcome = Option.bind at (Aim_of.landing run) in
     let at_once field = if takes_a_text field then insert run field text else Did_not_take in
     match Option.fold field ~none:Did_not_take ~some:at_once with
-    | Took doubt -> Ok { Aim.said = typed; doubt; landing = None }
+    | Took doubt -> Ok { Aim.said = typed; doubt; outcome }
     | Broke_off why -> Error why
     | Did_not_take ->
       let in_lines = Option.fold at ~none:false ~some:(fun (item : Mac.element Tree.item) ->
@@ -159,20 +158,19 @@ module Make (Mac : S) = struct
                 type the parts and press Enter or Tab between them"
        | Some keys ->
          let+ () = type_all run window keys in
-         { Aim.said = typed ^ ", key by key"; doubt = (if Option.is_some doubt then doubt else unsaid);
-           landing = None })
+         { Aim.said = typed ^ ", key by key"; doubt = (if Option.is_some doubt then doubt else unsaid); outcome })
 
   let key run (key : Keys.t) ~called ~times =
     let* unsaid = find_the_caret run in
     let* window = Aim_of.current run in
     let keys = if key.elsewhere = [] then [] else Mac.keyboard () in
     (* The app gets no shortcut from a page at rest. A person takes the item for the same thing. *)
-    let is_for_the_menu = List.mem Command key.modifiers && Option.is_some (Pages_of.may_rest run.pages window) in
+    let is_for_the_menu = List.mem Command key.modifiers && Pages_of.may_rest run.pages window in
     let instead = ref "" and doubted = ref None in
     let+ () = one_by_one (List.init times Fun.id) ~what:"presses" (fun _ ->
         match if is_for_the_menu then Hand_of.by_shortcut run key else None with
         | Some chosen ->
-          let+ { Aim.said; doubt; landing = _ } = chosen in
+          let+ { Aim.said; doubt; outcome = _ } = chosen in
           instead := ": " ^ said;
           doubted := doubt
         | None ->
@@ -181,7 +179,7 @@ module Make (Mac : S) = struct
           tap run window keys key) in
     let how_often = if times = 1 then "" else Printf.sprintf " %d times" times in
     { Aim.said = "pressed " ^ called ^ how_often ^ !instead;
-      doubt = (if Option.is_some !doubted then !doubted else unsaid); landing = None }
+      doubt = (if Option.is_some !doubted then !doubted else unsaid); outcome = None }
 
   (* -- A field as a whole. -- *)
 
@@ -279,7 +277,7 @@ module Make (Mac : S) = struct
        | Took _ as took when holds element text || is_rich element -> took
        | Took _ | Did_not_take ->
          (match set_it () with
-          | Took _ when is_rich element -> Took (Some unheard)
+          | Took _ when is_rich element -> Took (Some Doubt.Unheard_by_its_page)
           | (Took _ | Did_not_take | Broke_off _) as took -> took))
 
   let fill run number text =
@@ -288,16 +286,15 @@ module Make (Mac : S) = struct
     let item = if Option.is_some item.place then item else Result.value (Aim_of.into_view run item) ~default:item in
     let* window = Aim_of.current run in
     (* What the field holds afterwards says whether it took the text. *)
-    let (_ : string option) = Aim_of.attend run (Aim_of.own_window item.element ~otherwise:window) in
+    let (_ : Doubt.t option) = Aim_of.attend run (Aim_of.own_window item.element ~otherwise:window) in
     let called = Words.called ~number item.told in
-    let filled doubt = Ok { Aim.said = "filled " ^ called; doubt; landing = Aim_of.landing run item } in
+    let filled doubt = Ok { Aim.said = "filled " ^ called; doubt; outcome = Aim_of.landing run item } in
     let ended ~wanted ~refused = function
       | Broke_off why -> Error (called ^ ": " ^ why)
       | Did_not_take -> Error (called ^ refused)
       | Took doubt ->
         (match held item.element with
-         | Some now when not (is_the_text wanted now || (item.hides && now <> "")) ->
-           filled (Some ("it now holds " ^ Words.name now))
+         | Some now when not (is_the_text wanted now || (item.hides && now <> "")) -> filled (Some (Doubt.Holds now))
          | Some _ | None -> filled doubt) in
     Aim_of.try_to_write item.element "AXFocused" (Flag true);
     match Value.number (value item.element), float_of_string_opt (String.trim text) with

@@ -57,7 +57,7 @@ again after a permission has changed.
 | --- | --- |
 | `--picture-edge` | The longest side of a picture, in pixels. |
 | `--picture-patches` | How many squares of 28 pixels a picture has at most. |
-| `--longest-run` | Seconds after which a run begins no further step. |
+| `--longest-run` | Seconds after which a run begins no further step and types no further letter. |
 
 The first two are what every Claude model takes without making the picture smaller
 ([Resolution and token cost](https://platform.claude.com/docs/en/build-with-claude/vision)).

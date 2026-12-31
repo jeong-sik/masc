@@ -10,7 +10,13 @@ module Make (Mac : S) = struct
       let hash = Mac.hash
     end)
 
-  type known = { pid : int; element : Mac.element; told : Tree.told option; seen : Tree.told option }
+  type known = {
+    pid : int;
+    element : Mac.element;
+    told : Tree.told option;
+    seen : Tree.told option;
+    at : point option;
+  }
 
   type t = {
     numbers : int Numbers.t;
@@ -39,7 +45,7 @@ module Make (Mac : S) = struct
           desk.last <- desk.last + 1;
           forget desk (desk.last - most_kept);
           Numbers.replace desk.numbers element desk.last;
-          Hashtbl.replace desk.known desk.last { pid; element; told = None; seen = None };
+          Hashtbl.replace desk.known desk.last { pid; element; told = None; seen = None; at = None };
           desk.last)
 
   let change desk number change =
@@ -48,12 +54,15 @@ module Make (Mac : S) = struct
 
   let tell desk number told = change desk number (fun known -> { known with told = Some told; seen = Some told })
   let see desk number now = change desk number (fun known -> { known with seen = Some now })
+  let tell_place desk number at = change desk number (fun known -> { known with at })
 
   let known desk number = locked desk (fun () -> Hashtbl.find_opt desk.known number)
 
   let told desk number = match known desk number with
-    | Some { element; told = Some told; pid = _; seen = _ } -> Some (element, told)
+    | Some { element; told = Some told; pid = _; seen = _; at = _ } -> Some (element, told)
     | Some _ | None -> None
+
+  let place desk number = Option.bind (known desk number) (fun known -> known.at)
 
   let find desk ~pid number = match known desk number with
     | Some known when known.pid = pid -> told desk number

@@ -11,6 +11,11 @@ export function pictureBlock(hex: string, { width, height }: { width: number; he
   }
 }
 
+/** What the answer says of a picture that it has not. */
+export function noPicture(index: number | null, missing: string, more: object = {}) {
+  return { ...(index === null ? {} : { index }), title: '장보기', app: '메모', missing, ...more }
+}
+
 /** What the answer says of a picture. The one of how a run ended is of no step. */
 export function pictureShows(index: number | null, clicks: number[], region = WINDOW) {
   return { ...(index === null ? {} : { index }), title: '장보기', app: '메모', region, clicks }
@@ -36,11 +41,14 @@ export const noteCall = {
 
 export const noteOutcome = {
   completed: [
-    { index: 0, kind: 'click', said: 'pressed [3] button "새로운 메모"', landed: newNote },
-    { index: 1, kind: 'screenshot', said: 'picture: 400x300 from 0,0' },
-    { index: 2, kind: 'fill', said: 'filled [7] text area', landed: { x: 500, y: 300, element: 'text area' } },
-    { index: 3, kind: 'waitForQuiet', said: 'waited 15.0 s', doubt: 'it still moves, in the 80x20 from 700,10' },
-    { index: 4, kind: 'keyboard.press', said: 'pressed Meta+s' },
+    { index: 0, kind: 'click', landed: newNote },
+    { index: 1, kind: 'screenshot' },
+    { index: 2, kind: 'fill', landed: { x: 500, y: 300, element: 'text area' } },
+    {
+      index: 3, kind: 'waitForQuiet',
+      doubt: { kind: 'moves', after_ms: 15_000, region: { x: 700, y: 10, width: 80, height: 20 } },
+    },
+    { index: 4, kind: 'keyboard.press' },
   ],
   pictures: [
     pictureShows(1, [0], { x: 0, y: 0, width: 400, height: 300 }),

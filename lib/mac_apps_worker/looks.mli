@@ -31,6 +31,9 @@ module Make (Mac : S) : sig
   (** A line for each as long as there is room, and how many are left out. The
       Keeper then knows those with a line. *)
 
+  val has_moved : Desk.Make(Mac).t -> View.t -> numbered -> bool
+  (** The Keeper takes it to be where something else is by now. *)
+
   val tell_list : Desk.Make(Mac).t -> window -> numbered list -> unit
   (** All that is in the window. *)
 
@@ -48,10 +51,11 @@ module Make (Mac : S) : sig
   val tell_size : shared -> Desk.Make(Mac).t -> window -> unit
   (** The Keeper gets places in the window as it is. *)
 
-  val as_it_was : shared -> window -> string option
-  (** Why a picture of this window can be an old one. *)
+  val as_it_was : shared -> window -> Doubt.t option
+  (** What is to doubt about a picture of this window. *)
 
-  val shown : shared -> (Part.picture, string) result -> Part.t list
+  val shown : shared -> window -> (Part.picture, string) result -> Part.t list
+  (** The picture of this window, or why there is none. *)
 
   (** {1 Answers} *)
 

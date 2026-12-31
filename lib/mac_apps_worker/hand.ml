@@ -28,7 +28,6 @@ let place_said = function
   | Steps.Element number -> Printf.sprintf "[%d]" number
   | At at -> Words.at at
 
-let still_busy = "the app has not answered yet, as when a menu or a dialog opens"
 let not_in_the_back = "this macOS takes no pointer for a window in the back: set front to true"
 let no_rest_in_the_back = "an app minds a pointer that only rests on something when it is in front: set front to true"
 
@@ -37,9 +36,9 @@ let longest_for_a_point = 0.8
 
 let one_point distance = if distance > 0 then 1 else if distance < 0 then -1 else 0
 
-let nothing_scrolls why =
+let nothing_scrolls =
   Printf.sprintf "the wheel moves nothing there. %s: set front to true, or name an element, and the step that uses it \
-                  brings it into view" (String.capitalize_ascii why)
+                  brings it into view" (String.capitalize_ascii Pages.at_rest)
 
 module Make (Mac : S) = struct
   module Aim_of = Aim.Make (Mac)
@@ -126,10 +125,10 @@ module Make (Mac : S) = struct
     let by_its_app () =
       let* window = Aim_of.current run in
       let doubt = Aim_of.attend run (Aim_of.own_window item.element ~otherwise:window) in
-      let pressed doubt = Ok { Aim.said = "pressed " ^ called; doubt; landing = Aim_of.landing run item } in
+      let pressed doubt = Ok { Aim.said = "pressed " ^ called; doubt; outcome = Aim_of.landing run item } in
       match Mac.perform item.element "AXPress" with
       | Ok () -> pressed doubt
-      | Error No_answer -> pressed (Some still_busy)
+      | Error No_answer -> pressed (Some Doubt.Unanswered)
       | Error Gone -> Error (called ^ ": it is no longer there")
       | Error Not_offered -> by_mouse ()
       | Error (Code code) ->
@@ -203,9 +202,9 @@ module Make (Mac : S) = struct
           taken (Mac.wheel (Aim_of.towards run spot.window) ~on_screen:spot.on_screen ~in_window:(in_window spot)
                    ~right ~down [])) in
       let right = points right and down = points down in
-      let+ () = match Pages_of.may_rest run.pages spot.window with
-        | None -> turn ~right ~down ()
-        | Some why ->
+      let+ () =
+        if not (Pages_of.may_rest run.pages spot.window) then turn ~right ~down ()
+        else
           let moves = is_seen_to_move run eye spot.window (Option.bind spot.there Tree_of.text_near) in
           let first_right = one_point right and first_down = one_point down in
           let* goes_on = moves (turn ~right:first_right ~down:first_down) in
@@ -213,17 +212,17 @@ module Make (Mac : S) = struct
           else
             (* It can have been at its end, or its app was still telling where the last wheel had brought it. *)
             let* goes_back = moves (turn ~right:(-first_right) ~down:(-first_down)) in
-            if goes_back then turn ~right ~down () else Error (nothing_scrolls why) in
+            if goes_back then turn ~right ~down () else Error nothing_scrolls in
       Aim_of.done_at run spot (Printf.sprintf "scrolled %s%s" (place_said over) (on_what spot))
 
   (* -- Menus. -- *)
 
   let choose (entry : Mac.element Menus.entry) path ~doubt =
     let chose doubt =
-      Ok { Aim.said = "chose " ^ String.concat " > " (List.map Words.name path); doubt; landing = None } in
+      Ok { Aim.said = "chose " ^ String.concat " > " (List.map Words.name path); doubt; outcome = None } in
     match Mac.perform entry.element "AXPress" with
     | Ok () -> chose doubt
-    | Error No_answer -> chose (Some still_busy)
+    | Error No_answer -> chose (Some Doubt.Unanswered)
     | Error (Gone | Not_offered | Code _) -> Error (Words.name entry.title ^ ": the app did not take it")
 
   (* What an item can do depends on what has the keyboard and what is selected there. An app finds that out as a menu
@@ -273,7 +272,7 @@ module Make (Mac : S) = struct
         | Ok () | Error No_answer -> Ok ()
         | Error (Gone | Not_offered | Code _) ->
           let* spot = Aim_of.at_item run item in
-          let+ (_ : string option) = press run spot { button = Right; count = 1; held = [] } in
+          let+ (_ : Doubt.t option) = press run spot { button = Right; count = 1; held = [] } in
           () in
       let menu = ref None in
       let has_opened () =

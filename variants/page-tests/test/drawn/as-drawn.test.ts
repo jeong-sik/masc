@@ -51,13 +51,15 @@ const DESIGNS: Readonly<Record<string, Design>> = {
   },
 }
 const LOAF: Asset = { name: 'loaf.svg', type: 'image/svg+xml', data: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 20" width="30" height="20"><rect width="30" height="20" rx="8" fill="#b06a2c"/></svg>') }
-/** What sites say of every element, as the first page of Vite does, and a reset such as that of Tailwind. All of it would show in the page. */
+/** What sites say of every element, as the first page of Vite does, and a reset such as that of Tailwind. All of it would show in the page.
+    What the page is in has no words above it, so that the page can stand at the top. */
 const SITE = `:root { font: 18px/145% sans-serif; letter-spacing: 0.2px; color: #6b6375; color-scheme: dark; --paper: red; --text-size: 40px; --row: 5px }
   body { margin: 0; background: #234; text-align: center; text-transform: uppercase } header { height: 300px; overflow: hidden }
   @layer base { *, ::before, ::after { margin: 0; padding: 0; border: 0 solid; box-sizing: border-box } img, svg { display: block; vertical-align: middle } img { max-width: 100%; height: auto } ul { list-style: none }
     h1, h2 { font-size: inherit; font-weight: inherit } button, input { font: inherit; color: inherit; background: transparent } ::placeholder { color: teal; opacity: 1 } }
   h1, h2, main h1, main article h2 { font: italic 500 56px/118% serif; letter-spacing: -1.6px; margin: 32px 0; color: #08060d } p, li { margin: 20px 0; color: olive } a { color: teal; text-decoration: none } b { font-weight: 100 }
-  button { padding: 20px; border: 3px solid; border-radius: 9px } img { width: 90%; border: 5px solid } svg, path, circle, rect { fill: lime; stroke: red; opacity: 0.5 } table, hr, summary { background: yellow } *::before { content: "!" }`
+  button { padding: 20px; border: 3px solid; border-radius: 9px } img { width: 90%; border: 5px solid } svg, path, circle, rect { fill: lime; stroke: red; opacity: 0.5 } table, hr, summary { background: yellow } *::before { content: "!" }
+  html::before, body::before, #root::before { content: none }`
 
 /** Where every element stands on the page that is this one, and each property of its look. The element of a part is not one of them. */
 const looks = (within: string) => {

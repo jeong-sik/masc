@@ -115,7 +115,7 @@ function entryOf(keeper: string, ref: KeeperToolCallsRead_call$key): KeeperToolC
     record_kind: call.recordKind === 'TOOL_CALL' ? 'tool_call' : 'lifecycle_event',
     keeper,
     tool: call.tool,
-    duration_ms: call.durationMs !== null && call.durationMs >= 0 ? call.durationMs : null,
+    duration_ms: call.durationMs != null && call.durationMs >= 0 ? call.durationMs : null,
     outcome: recordedToolOutcomeOf(call.outcome),
     failure_class: call.failureClass?.toLowerCase(),
     execution_id: call.executionId ?? undefined,
@@ -136,7 +136,7 @@ function windowOf(
   keeper: string, page: KeeperToolCallsRead_window$data, window: KeeperToolCallsData['window'],
 ): Result<KeeperToolCallsData, ApiError> {
   return page.keeper !== keeper ? unmatched() : ok({
-    keeper, count: page.calls.length, health: page.health, stale_reason: page.staleReason,
+    keeper, count: page.calls.length, health: page.health, stale_reason: page.staleReason ?? null,
     entries: page.calls.map(call => entryOf(keeper, call)), window,
   })
 }
@@ -153,7 +153,7 @@ async function readRecent(keeper: string, limit: number, options: ReadOptions): 
   if (!answer.ok) return answer
   const page = answer.value.keeperToolCalls
   return page.keeper !== keeper ? unmatched() : ok({
-    keeper, count: page.count, health: page.health, stale_reason: page.staleReason,
+    keeper, count: page.count, health: page.health, stale_reason: page.staleReason ?? null,
     entries: page.calls.map(call => entryOf(keeper, call)),
   })
 }
@@ -182,7 +182,7 @@ async function readFailures(
   if (!answer.ok) return answer
   const page = readInlineData<KeeperToolCallsRead_window$key>(windowFragment, answer.value.keeperConnectorFailures)
   return windowOf(keeper, page, {
-    truncated: page.truncated, scope: 'connector_failures', partial: page.ledgerFrom !== null && page.ledgerFrom > from,
+    truncated: page.truncated, scope: 'connector_failures', partial: page.ledgerFrom != null && page.ledgerFrom > from,
   })
 }
 

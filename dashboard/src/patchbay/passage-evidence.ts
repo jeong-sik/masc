@@ -91,7 +91,7 @@ async function readTurnCalls(keeper: string, turn: PassageAttempt, signal: Abort
   return {
     entries: calls.map(({ tool, ts, outcome, durationMs, surfacePost }) => ({
       tool, at: ts, outcome: recordedToolOutcomeOf(outcome), post: postObservation(surfacePost),
-      durationMs: durationMs !== null && durationMs >= 0 ? durationMs : undefined,
+      durationMs: durationMs != null && durationMs >= 0 ? durationMs : undefined,
     })),
     truncated, gap: health === 'coverage_gap', reversed: found.clockReversed,
   }

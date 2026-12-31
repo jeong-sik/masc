@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import runpy
 import subprocess
+import sys
 import tempfile
 import tomllib
 from types import SimpleNamespace
@@ -19,6 +20,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "firecracker"
 OLD = "1" * 40 + "/clean"
 NEW = "2" * 40 + "/clean"
 PUBLIC = b"ssh-ed25519 AAAA"
+IMAGE = ("workspace-image.py", "build-rootfs.sh", "masc-init")
 
 
 def binary(source):
@@ -77,6 +79,8 @@ class Mac(unittest.TestCase):
         with ZipFile(program, "w") as archive:
             archive.writestr("workspace-linux.py", "fixture")
             archive.writestr("worker.pyz", "new service")
+            for part in IMAGE:
+                archive.writestr(part, part)
         shim = base / ".masc/microvm/shim/masc-exec-shim"
         shim.parent.mkdir(parents=True)
         shim.write_bytes(binary(NEW))
@@ -106,7 +110,7 @@ class Mac(unittest.TestCase):
         guest.assert_called_once_with(files, port)
         self.assertEqual(send.call_count, 2)
         with ZipFile(io.BytesIO(send.call_args.kwargs["data"])) as payload:
-            self.assertEqual(set(payload.namelist()), {"key", "previous", "source", "shim"})
+            self.assertEqual(set(payload.namelist()), {"key", "previous", "source", "shim", *IMAGE})
             self.assertEqual(payload.read("shim"), binary(NEW))
             self.assertEqual(payload.read("previous"), OLD.encode())
             self.assertEqual(payload.read("key"), PUBLIC)
@@ -183,7 +187,8 @@ profile = "offline"
 idle_sec = 30
 """.encode()
         self.config.write_bytes(self.before)
-        self.contents = dict(source=NEW.encode(), previous=OLD.encode(), key=PUBLIC, shim=binary(NEW))
+        self.contents = dict(source=NEW.encode(), previous=OLD.encode(), key=PUBLIC, shim=binary(NEW),
+                             **{part: part.encode() for part in IMAGE})
         self.bundle = Mock()
         self.bundle.read.side_effect = self.contents.__getitem__
         linux = runpy.run_path(str(SCRIPTS / "workspace-linux.py"))
@@ -201,6 +206,15 @@ idle_sec = 30
         self.operator = Mock(return_value=json.dumps({"ok": True, "result": {"capacity": {}}}).encode())
         self.service_state = Mock(return_value=("failed", 0))
         self.elapsed = 0.0
+        # What the worker's image store holds, by the name an image was built under.
+        self.images = {}
+
+        def build_image(argv, **kwargs):
+            self.assertIs(kwargs["stdout"], sys.stderr)
+            self.assertEqual(argv[-3:-1], [self.root / "workspace-image.py", "--image-only"])
+            self.images.setdefault(argv[-1], [(self.root / part).read_bytes() for part in IMAGE])
+
+        self.build_image = Mock(side_effect=build_image)
 
         def advance(seconds):
             self.elapsed += seconds
@@ -219,7 +233,8 @@ idle_sec = 30
         self.enterContext(patch.dict(
             self.update.__globals__, ROOT=self.root, HOME=self.home, STATE=self.state, SERVICE=self.unit,
             pwd=Mock(getpwnam=Mock(return_value=account)), drain=self.drain, run=service_control,
-            subprocess=Mock(check_output=worker, SubprocessError=subprocess.SubprocessError),
+            subprocess=Mock(check_output=worker, run=self.build_image, DEVNULL=subprocess.DEVNULL,
+                            SubprocessError=subprocess.SubprocessError),
             wait_ready=self.ready, service_state=self.service_state,
             time=SimpleNamespace(monotonic=lambda: self.elapsed, sleep=advance),
         ))
@@ -268,12 +283,46 @@ idle_sec = 30
         self.assertEqual(package.read_bytes(), b"operator")
         self.probe.assert_not_called()
 
-    def test_updates_only_the_two_fields_and_retains_the_previous_slot(self):
+    def image(self):
+        return tomllib.loads(self.config.read_text())["profiles"]["offline"]["image"]
+
+    def test_an_update_moves_guests_to_the_image_its_files_make(self):
+        self.update(self.bundle)
+        first = self.image()
+        self.assertEqual(self.images, {first: [part.encode() for part in IMAGE]})
+        # Another build with the same files keeps the image.
+        self.contents.update(source=OLD.encode(), shim=binary(OLD), previous=NEW.encode())
+        self.probe.return_value = answer(OLD)
+        self.update(self.bundle)
+        self.assertEqual(self.image(), first)
+        # One that adds a program does not, and a guest that does not start
+        # in the new image brings the service back to the one before.
+        self.contents.update(source=NEW.encode(), shim=binary(NEW), previous=OLD.encode(),
+                             **{"workspace-image.py": b"one more program"})
+        settled = self.config.read_bytes()
+        with redirect_stdout(io.StringIO()), self.assertRaises(ValueError):
+            self.update(self.bundle)
+        self.assertEqual(self.config.read_bytes(), settled)
+        self.assertEqual(self.started[-1], settled)
+        self.probe.return_value = answer(NEW)
+        self.update(self.bundle)
+        self.assertNotEqual(self.image(), first)
+        self.assertEqual(self.images[self.image()][0], b"one more program")
+
+    def test_an_image_that_does_not_build_leaves_the_service_running(self):
+        self.build_image.side_effect = subprocess.CalledProcessError(1, "workspace-image.py")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.update(self.bundle)
+        self.drain.assert_not_called()
+        self.assertEqual(self.config.read_bytes(), self.before)
+
+    def test_updates_only_the_guest_fields_and_retains_the_previous_slot(self):
         before = tomllib.loads(self.before.decode())
         self.update(self.bundle)
         updated = tomllib.loads(self.config.read_text())
         next_path = Path(updated["shim_path"])
         self.assertNotEqual(next_path, self.original)
+        before["profiles"]["offline"]["image"] = self.image()
         self.assertEqual(updated, {**before, "shim_path": str(next_path), "shim_source": NEW})
         self.assertEqual(next_path.read_bytes(), binary(NEW))
         self.assertEqual(self.original.read_bytes(), binary(OLD))

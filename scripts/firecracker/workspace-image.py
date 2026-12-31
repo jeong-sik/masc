@@ -56,12 +56,7 @@ def populate(tree):
             copy_program(Path(library), tree / library[1:])
 
 
-def install(reference):
-    if os.geteuid() == 0:
-        raise ValueError("the worker image must be built without root")
-    os.umask(0o077)
-    files = Path(__file__).resolve().parent
-    command = ["/usr/bin/python3", "-I", files / "worker.pyz"]
+def install_shim(files, command):
     subprocess.run([*command, "check"], check=True)
     shim = Path.home() / "masc-exec-shim"
     # Only a worker whose installation has yet to pass the guest check runs this.
@@ -73,6 +68,9 @@ def install(reference):
         candidate.write_bytes((files / "shim").read_bytes())
         candidate.chmod(0o700)
         candidate.replace(shim)
+
+
+def build(files, command, reference):
     if subprocess.run([*command, "image", "inspect", reference]).returncode == 0:
         return
     with tempfile.TemporaryDirectory() as directory:
@@ -84,5 +82,21 @@ def install(reference):
                         "--kernel", files / "kernel", "--rootfs", disk], check=True)
 
 
+def main():
+    if os.geteuid() == 0:
+        raise ValueError("the worker image must be built without root")
+    os.umask(0o077)
+    files = Path(__file__).resolve().parent
+    command = ["/usr/bin/python3", "-I", files / "worker.pyz"]
+    match sys.argv[1:]:
+        case ["--image-only", reference]:
+            build(files, command, reference)
+        case [reference]:
+            install_shim(files, command)
+            build(files, command, reference)
+        case _:
+            raise ValueError("unknown image operation")
+
+
 if __name__ == "__main__":
-    install(sys.argv[1])
+    main()

@@ -825,7 +825,7 @@ it.each(['stays', 'scrolls on'])('brings an open word into sight again when its 
 
   if (person === 'scrolls on') stage.scrollTop = 40
   await act(async () => finish(measured()))
-  await screen.findByRole('button', { name: '요소 속성' })
+  await screen.findByLabelText('요소 위치와 크기')
   await laidOut()
   expect(brought).toHaveBeenCalledTimes(person === 'scrolls on' ? 1 : 2)
 })

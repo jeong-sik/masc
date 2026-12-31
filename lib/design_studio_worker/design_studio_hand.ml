@@ -53,7 +53,7 @@ let message = function
   | Not_applied -> "이 요소에는 그 값을 넣을 수 없습니다. 다른 값으로 바꿔 주세요."
   | Nothing_new -> "바뀐 내용이 없습니다."
   | No_answer (Starting | Not_yet) -> "아직 그리고 있습니다. 잠시 뒤에 다시 시도해 주세요."
-  | No_answer trouble ->
+  | No_answer (Refused _ | Not_here _ | Took_too_long _ | Broke_off _ | Maker_changed | Another_build _ as trouble) ->
     (match Kit.remedy trouble with
      (* To try again changes nothing. *)
      | The_operator -> "고친 모습을 그리지 못했습니다. " ^ Board.of_the_engine trouble

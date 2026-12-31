@@ -65,7 +65,7 @@ let unchosen_message root =
      %s --record-default`."
     root root root
 
-(* A refused workspace is not adopted: nothing in it is read. *)
+(* A refused workspace is not adopted, so no in-process reader finds it. *)
 let chosen_base_path =
   Term.(ret (const (fun requested ->
     match Workspace_root.resolve_current ~flag:requested with

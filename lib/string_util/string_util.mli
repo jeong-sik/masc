@@ -26,6 +26,10 @@ val contains_query_term_ci : string -> string -> bool
     boundaries, preserving adjacent Korean suffixes. Phrase endpoints obey
     that rule; other terms retain substring matching. *)
 
+val query_token_is_whole_word : string -> bool
+(** Whether {!contains_query_term_ci} accepts this token of {!query_tokens}
+    only where no ASCII letter or digit touches it. *)
+
 val find_query_term_ci : string -> string -> int option
 (** The byte index of the first match {!contains_query_term_ci} accepts. *)
 

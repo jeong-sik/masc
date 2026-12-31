@@ -152,6 +152,9 @@ let is_ascii_word = function
   | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' -> true
   | _ -> false
 
+let query_token_is_whole_word token =
+  String.length token > 0 && String.length token < 3 && String.for_all is_ascii_word token
+
 (* Trigram search cannot rank shorter terms. Short ASCII names use ASCII
    word boundaries: RC excludes source/SRC, while RC가 retains Korean suffixes.
    Longer and UTF-8 terms keep substring matching. Phrase endpoints obey the
@@ -160,11 +163,12 @@ let is_ascii_word = function
    Whether a match of [term] needs a boundary before it and after it, and [None]
    for a term without a token, which matches nothing. *)
 let query_term_boundaries term =
-  let short_ascii token = String.length token > 0 && String.length token < 3
-    && String.for_all is_ascii_word token in
   match query_tokens term with
   | [] -> None
-  | tokens -> Some (short_ascii (List.hd tokens), short_ascii (List.hd (List.rev tokens)))
+  | tokens ->
+    Some
+      ( query_token_is_whole_word (List.hd tokens)
+      , query_token_is_whole_word (List.hd (List.rev tokens)) )
 
 let find_query_term_ci haystack term =
   match query_term_boundaries term with

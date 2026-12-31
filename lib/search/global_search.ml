@@ -1038,7 +1038,9 @@ let discover_host_fs_inventory ~reader =
 let git_grep_scan_matches = 1_000
 let git_memo_grep_max_matches = 2_000
 
-let query_grep_patterns query =
+(* The word rule of [String_util.contains_all_query_terms_ci], so the row cap
+   does not fill with lines that rule drops: "rc" is in every "src". *)
+let query_grep_terms query =
   let seen = Hashtbl.create 8 in
   let tokens =
     List.filter
@@ -1052,8 +1054,14 @@ let query_grep_patterns query =
       (String_util.query_tokens query)
   in
   match tokens with
-  | [] -> [ query ]
-  | _ -> tokens
+  | [] -> [ Repo_git.Literal query ]
+  | _ :: _ ->
+    List.map
+      (fun token ->
+        if String_util.query_token_is_whole_word token
+        then Repo_git.Literal_word token
+        else Repo_git.Literal token)
+      tokens
 ;;
 
 let root_prefix_of root =
@@ -1489,10 +1497,10 @@ let search_host_checkouts ~mode ~inventory ~limits ~query ~limit ~now ~deadline 
          if not ls_failed
          then (
            let grep_timeout = remaining_checkout_timeout budget.cb_deadline in
-           let patterns = query_grep_patterns query in
+           let terms = query_grep_terms query in
            match
              Repo_git.grep_all_at_bounded ~timeout_sec:grep_timeout ~local_path:root
-               ~pathspec:"" ~patterns ~ignore_case:true
+               ~pathspec:"" ~terms ~ignore_case:true
                ~max_matches:git_grep_scan_matches ()
            with
            | Ok found ->

@@ -913,6 +913,12 @@ let test_git_checkout_gitignore_deep_reachability_and_fair_budgets () =
    (* Leading-dash multi-term literal query regression (--and, -flag passed after -e) *)
    write_file (Filename.concat repo_abs "lib/deep/nested/flag_literal.ml")
      "let flag_sample = \"--and -flag literal token\"\n";
+   (* "rc" is in every "src" line, and 25 of them pass git's 20 rows for a file. *)
+   write_file (Filename.concat repo_abs "lib/deep/nested/short_word_after_25.ml")
+     (String.concat "\n"
+        (List.init 25 (fun i -> Printf.sprintf "let src_%02d = %d" i i)
+         @ [ "let rc_note = \"the RC is ready\"" ])
+      ^ "\n");
    register_repo ~base_path ~id:"git-main" ~name:"Git Main" ~local_path:repo_rel;
    let base_reader : Global_search.reader =
      { base_path
@@ -1009,6 +1015,33 @@ let test_git_checkout_gitignore_deep_reachability_and_fair_budgets () =
           | Global_search.Hit_memo _ ->
             false)
         flag_bucket.bk_hits);
+   (* A term of one or two letters is a word for git too *)
+   let short_word_lines query =
+     let found =
+       ok_or_fail "git short word search"
+         (Global_search.search ~scopes:[ Global_search.Files ] ~reader:base_reader ~query ()
+          |> Result.map_error Global_search.query_error_to_string)
+     in
+     List.concat_map
+       (fun (bucket : Global_search.bucket) ->
+          List.filter_map
+            (function
+              | Global_search.Hit_file f -> Option.map (fun line -> f.fl_path, line) f.fl_line
+              | Global_search.Hit_board_post _
+              | Global_search.Hit_board_comment _
+              | Global_search.Hit_wiki _
+              | Global_search.Hit_task _
+              | Global_search.Hit_goal _
+              | Global_search.Hit_memo _ -> None)
+            bucket.bk_hits)
+       found.gs_buckets
+   in
+   List.iter
+     (fun query ->
+       Alcotest.(check (list (pair string int))) ("the line with the word: " ^ query)
+         [ "lib/deep/nested/short_word_after_25.ml", 26 ]
+         (short_word_lines query))
+     [ "RC"; "rc ready" ];
    let memos_bucket = find_direct_bucket Global_search.Memos in
    Alcotest.(check int) "git MEMOS searchedRootCount" 1 memos_bucket.bk_searched_root_count;
    let memo_paths =

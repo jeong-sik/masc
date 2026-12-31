@@ -402,20 +402,27 @@ val join_grep_results : max_matches:int -> grep_result -> grep_result -> grep_re
     each path and line, in path then line order, at most [max_matches], and
     truncated when either run was or the join passed [max_matches]. *)
 
+type grep_term =
+  | Literal of string  (** The text anywhere in the line. *)
+  | Literal_word of string
+      (** The text where no ASCII letter or digit touches it. [_] does not
+          count as one. A git built without PCRE cannot ask for this, and
+          finds the text anywhere instead. *)
+
 val grep_all_at_bounded :
   ?timeout_sec:float ->
   local_path:string ->
   pathspec:string ->
-  patterns:string list ->
+  terms:grep_term list ->
   ignore_case:bool ->
   max_matches:int ->
   unit ->
   (grep_result, bounded_read_error) result
-(** Like {!grep_at_bounded}, matching only lines that contain every literal
-    fixed string in [patterns] (passed to [git grep] as
-    [-e p1 --and -e p2 ...]). Both the tracked and non-ignored untracked scans
-    share the single [timeout_sec] budget. Returns [Error (Read_failed _)] when
-    [patterns] is empty or contains [""]. *)
+(** Like {!grep_at_bounded}, matching only lines that contain every one of
+    [terms] (passed to [git grep] as [-e p1 --and -e p2 ...]). Both the tracked
+    and non-ignored untracked scans share the single [timeout_sec] budget.
+    Returns [Error (Read_failed _)] when [terms] is empty or one of them has
+    the text [""]. *)
 
 val grep_at_bounded :
   ?timeout_sec:float ->

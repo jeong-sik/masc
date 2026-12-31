@@ -1,0 +1,77 @@
+// How somebody begins to build with a design, in words: what to open first, and
+// what the lines are for that load it in a page, in a site of React or in an app.
+// DESIGN.md has it before the rest.
+import { snaked } from '../native/flutter/code.ts'
+import { type Component, PAGE } from './components/part.ts'
+import { type Begins, type Lines, pageIn, SINCE, screenIn, type Start, type Where, wearing } from './starts.ts'
+
+/** Lines of code. The fence is longer than any inside. */
+function fenced({ at, language, code }: Lines): string[] {
+  const fence = '`'.repeat(Math.max(2, ...[...code.matchAll(/`+/g)].map(m => m[0].length)) + 1)
+  return [...(typeof at === 'object' ? [`In \`${at.file}\`:`] : []), `${fence}${language}\n${code}\n${fence}`]
+}
+
+/** The lines for a kind of code, or those of them that go there. */
+type Fenced = (kit: Start['kit'], ...at: readonly Where[]) => string[]
+
+/** The page in an app: it scrolls by itself, and what is to happen where somebody taps is still to be written. */
+function inApps({ name, files, isTyped }: Begins, parts: readonly Component[], { called, widgets }: NonNullable<Begins['apps']>, lines: Fenced): string[] {
+  const firstIn = (names: ReadonlyMap<string, string>) => parts.map(one => names.get(one.name)).find(one => one !== undefined), isDrawn = files.has('react-native/drawings.ts'), part = firstIn(called), widget = firstIn(widgets)
+  const own = (what: string, folder: string, ending: string, its = part, file = its) => (its ? `Each part of the design is ${what} of its own, such as \`${its}\` in \`${folder}/${file}.${ending}\`, and the page shows them in use. ` : '')
+  const waits = (what: string, takes: string) => `Every \`${what}\`${part ? ` and every part that takes an \`${takes}\`` : ''} still waits for what it does.`
+  return [
+    '### On iOS, in SwiftUI',
+    `In Xcode ${SINCE.Xcode} or later, choose File, Add Package Dependencies, Add Local, and then this folder. It brings its fonts and pictures, and runs from iOS ${SINCE.iOS} on.`,
+    ...lines('swiftui'),
+    `${own('a view', 'swift', 'swift')}${waits('Button {}', 'action')} A link is one of them, and \`screen.json\` has where it leads.`,
+    '### On Android, in Jetpack Compose',
+    `Put this folder into the project of the app, which needs the Android Gradle plugin ${SINCE['Android Gradle plugin']} or later. It brings its fonts and pictures, and runs from Android ${SINCE.Android} on.${isTyped ? ' What somebody writes in stays above the keyboard where the activity has the two lines for that below.' : ''}`,
+    ...lines('compose'),
+    `${own('a function', 'compose', 'kt')}${waits('clickable(role = Role.Button) {}', 'onClick')}`,
+    '### In React Native',
+    `Put this folder into the app, which needs React Native ${SINCE['React Native']} or later, or Expo SDK ${SINCE['Expo SDK']}. An app that was made without Expo needs this first, once:`,
+    ...lines('react-native', 'shell-without-expo'),
+    `The page keeps clear of the bars of the phone with \`react-native-safe-area-context\`, which needs its \`SafeAreaProvider\` around the app.${isDrawn ? ' Its drawings need \`react-native-svg\`.' : ''} The fonts are loaded once, before \`${screenIn(name)}\`:`,
+    ...lines('react-native', 'shell', 'start'),
+    `${own('a component', 'react-native', 'tsx')}${waits('Pressable', 'onPress')}`,
+    '### In Flutter',
+    `Put this folder into the app, which needs Flutter ${SINCE.Flutter} or later, and add it to the packages of the app. It brings its fonts and pictures.`,
+    ...lines('flutter'),
+    `${own('a widget', 'lib/src', 'dart', widget, widget && snaked(widget))}${waits('Press', 'onPressed')}`,
+  ]
+}
+
+export function beginning(given: Begins, starts: readonly Start[]): string[] {
+  const { foundation, components, called, apps } = given, lines: Fenced = (kit, ...at) => starts.filter(one => one.kit === kit).flatMap(one => one.writes.filter(({ at: there }) => !at.length || at.includes(there)).flatMap(fenced))
+  const parts = [...components.values()].filter(c => c.name !== PAGE), inWeb = lines('web')
+  const worn = foundation ? ` A page that loads its styles wears the design as a whole. Where an element has \`${wearing(foundation)}\`, only that one does, with the paper, ink and text of the page, and the site around it stays as it was.` : ''
+  const elsewhere = parts.length ? ['### In another framework', 'Carry over the markup and styles in `parts/`. There `{name}` stands for the attribute of that name, `{name=words}` has the words for when there is none, and `asset:` is for a picture in `pictures/`.'] : []
+  if (!components.has(PAGE)) {
+    return [
+      '## How to begin',
+      `Nobody has written a page yet. Open \`specimen.html\` to see what is decided. It has everything inside. To build with it, put this folder beside your pages. Lines break by the language of a page, so give yours the \`lang\` that \`specimen.html\` has.${worn}`,
+      '### Without a framework',
+      'A page of your own begins like this:',
+      ...inWeb,
+      `### In React ${SINCE.React}`,
+      `${parts.length ? 'Each part is a component. ' : ''}The style sheets are loaded once, where the site begins, in this order:`,
+      ...lines('react'),
+      ...elsewhere,
+    ]
+  }
+  return [
+    '## How to begin',
+    `Open \`page.html\` to see it. It has everything inside. To build with it, put this folder beside your pages. Lines break by the language of a page, so give yours the \`lang\` that \`sheet.html\` has.${worn}`,
+    '### Without a framework',
+    `Begin with \`sheet.html\`, the page as it was written, with the files beside it. A rule in its head lets it load those files and nothing else, so take that out when the site needs more.${inWeb.length ? ' A part goes into a page of your own like this:' : ''}`,
+    ...inWeb,
+    `### In React ${SINCE.React}`,
+    `The page is a component${parts.length ? `, and so is each part. \`components/${pageIn(called)}.tsx\` shows them in use` : ''}. The style sheets are loaded once, where the site begins, in this order:`,
+    ...lines('react', 'start'),
+    'Where the page is to be:',
+    ...lines('react', 'page'),
+    'In the drawings it stands right in the body. An element between the two, such as the one that React draws in, lays it out the same with `display: contents`.',
+    ...(apps ? inApps(given, parts, apps, lines) : []),
+    ...elsewhere,
+  ]
+}

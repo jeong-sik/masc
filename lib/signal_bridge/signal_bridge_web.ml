@@ -96,13 +96,16 @@ let secured t ~host (plain : connection) : connection = match t.trust with
       | None -> Some (Domain_name.host_exn (Domain_name.of_string_exn host)) in
     (Tls_eio.client_of_flow trust ?host ?ip plain :> connection)
 
-let connect_to t ~sw url ips : connection =
-  let plain = Address.first ips (fun ip -> Eio.Net.connect ~sw (Eio.Stdenv.net t.env) (`Tcp (ip, url.port))) in
+(* Also which of the addresses it reached. *)
+let connect_to t ~sw url ips : Address.ip * connection =
+  let ip, plain =
+    Address.first ips (fun ip -> ip, Eio.Net.connect ~sw (Eio.Stdenv.net t.env) (`Tcp (ip, url.port))) in
   let plain = (plain :> connection) in
-  if url.secure then secured t ~host:url.host plain else plain
+  ip, if url.secure then secured t ~host:url.host plain else plain
 
 let call t ~sw url ips ?body ~headers meth =
-  let from = { Metered.flow = connect_to t ~sw url ips; ahead = 0; ended = false } in
+  let ip, flow = connect_to t ~sw url ips in
+  let from = { Metered.flow; ahead = 0; ended = false } in
   let client = Cohttp_eio.Client.make_generic (fun ~sw:_ _ : connection -> Eio.Resource.T (from, metered)) in
   let headers = Http.Header.of_list (("Host", host_header url) :: headers) in
   match Cohttp_eio.Client.call_result client ~sw ~headers ?body meth url.uri with
@@ -112,49 +115,54 @@ let call t ~sw url ips ?body ~headers meth =
       | Http.Transfer.Chunked | Http.Transfer.Fixed _ -> true
       | Http.Transfer.Unknown -> false in
     let body = { Whole.body = (body :> Eio.Flow.source_ty Eio.Resource.t); from; says_its_end } in
-    { status = Http.Status.to_int (Http.Response.status response); headers; body = Eio.Resource.T (body, whole) }
+    ip, { status = Http.Status.to_int (Http.Response.status response); headers; body = Eio.Resource.T (body, whole) }
   | Error Cohttp_eio.Client.Connection_closed -> failwith "the server closed the connection"
   | Error (Cohttp_eio.Client.Invalid_response why) -> failwith (Printf.sprintf "the answer is not HTTP: %S" why)
 
 let addresses t url =
   Trouble.or_fail (Address.stands_for ~net:(Eio.Stdenv.net t.env) { host = url.host; port = url.port })
 
-let connect t ~sw url = connect_to t ~sw url (addresses t url)
+let connect t ~sw url = snd (connect_to t ~sw url (addresses t url))
 
 let post t url ~headers body =
   Eio.Switch.run (fun sw ->
-      (call t ~sw url (addresses t url) ~body:(Cohttp_eio.Body.of_string body) ~headers `POST).status)
+      let _, answer = call t ~sw url (addresses t url) ~body:(Cohttp_eio.Body.of_string body) ~headers `POST in
+      answer.status)
 
 let place ~refusal url ips =
-  let is_inside ip = match (refusal (Public_address.of_eio ip) : Public_address.refusal option) with
-    | None -> false
-    | Some (Own_addresses_unread _ as unread) -> failwith (Public_address.refusal_to_string unread)
-    | Some
-        ( Loopback | Unspecified | Private_network | Shared_address_space | Link_local | Multicast | Reserved
-        | This_computer | Attached_network ) -> true in
-  { Laws.origin_of = { secure = url.secure; host = url.host; port = url.port };
-    reached_by =
-      (if List.exists Address.is_this_computer ips then Laws.This_computer
-       else if List.exists is_inside ips then Laws.Inside
-       else Laws.Everyone) }
+  let reach ip =
+    if Address.is_this_computer ip then Laws.This_computer
+    else match (refusal (Public_address.of_eio ip) : Public_address.refusal option) with
+      | None -> Laws.Everyone
+      | Some This_computer -> Laws.This_computer
+      | Some (Own_addresses_unread _ as unread) -> failwith (Public_address.refusal_to_string unread)
+      | Some
+          ( Loopback | Unspecified | Private_network | Shared_address_space | Link_local | Multicast | Reserved
+          | Attached_network ) -> Laws.Inside in
+  let nearest = List.fold_left (fun nearest ip ->
+      let reach = reach ip in
+      if Laws.nearer reach nearest then reach else nearest) Laws.Everyone ips in
+  { Laws.origin_of = { secure = url.secure; host = url.host; port = url.port }; reached_by = nearest }
 
 let most_hops = 5
 
-type 'a next = Done of 'a | Goes_to of string
+type 'a next = Done of 'a | Goes_to of { location : string; from : Address.ip }
 
 let get t first ~headers ~own answered =
   let place = place ~refusal:Public_address.ip_refusal in
   let rec go url ips (request : string Laws.request) =
     let headers = if request.carries then headers @ own else headers in
     let next = Eio.Switch.run (fun sw ->
-        let answer = call t ~sw url ips ~headers `GET in
+        let from, answer = call t ~sw url ips ~headers `GET in
         match answer.status, Http.Header.get_multi answer.headers "location" with
-        | (301 | 302 | 303 | 307 | 308), [ place ] -> Goes_to place
+        | (301 | 302 | 303 | 307 | 308), [ location ] -> Goes_to { location; from }
         | (301 | 302 | 303 | 307 | 308), _ -> failwith "a redirect names one Location"
         | _, _ -> Done (answered answer)) in
     match next with
     | Done said -> said
-    | Goes_to location ->
+    | Goes_to { location; from } ->
+      (* Before the connection any address could be the one. Now one was. *)
+      let request = { request with at_place = place url [ from ] } in
       let next = Trouble.or_fail (of_uri (Uri.with_fragment (Uri.resolve "" url.uri (Uri.of_string location)) None)) in
       let ips = addresses t next in
       (match Laws.follow String.equal request (place next ips) with

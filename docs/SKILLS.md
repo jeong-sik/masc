@@ -294,12 +294,19 @@ names = ["release-checklist", "memory-probe"]
 | `archive_mismatch` | 판 번호가 가리키는 내용과 보관본이 다르다. 두 파일을 그대로 두고 차이를 확인한다. |
 | `storage_failed` | 보관본을 디스크에 기록했는지 확인할 수 없다. 남은 용량과 저장 장치 오류를 확인한다. |
 
-저장이 거절돼도 보관본이 남는 경우가 둘 있다.
+보관한 뒤에 저장이 끝나지 못하면 보관본이 남는다.
+서버는 보관한 다음 `SKILL.md`와 소스를 한 번 더 확인하고, 처음과 다르면 거절한다.
 
-| 응답 | 남는 까닭 |
-| --- | --- |
-| `revision_conflict` | 원문을 보관하는 사이 외부 편집기가 `SKILL.md`를 바꿨다. 외부에서 바꾼 글은 그대로 두고, 바뀌기 전 글이 보관본에 남는다. |
-| `previous_body_not_saved`의 `storage_failed` | 보관본은 썼지만 디스크에 기록됐는지 확인하지 못했다. `SKILL.md`는 바뀌지 않았고, 다음 저장이 보관본을 다시 기록한다. |
+| 응답 | `SKILL.md` | 보관본 |
+| --- | --- | --- |
+| `revision_conflict` | 외부에서 바꾼 글 그대로다. | 바뀌기 전 글이 남는다. |
+| `source_file_missing` | 외부에서 지우거나 옮긴 그대로다. | 지워지기 전 글이 남는다. |
+| `source_read_failed`, `source_path_rejected`, `source_too_large`, `source_read_only`, `source_not_ready`, `reference_not_current` | 서버가 바꾸지 않았다. 파일이나 소스 설정, 목록이 그 사이 바뀌었다. | 처음에 읽은 글이 남는다. |
+| `previous_body_not_saved`의 `storage_failed` | 서버가 바꾸지 않았다. | 남을 수도 있고 없을 수도 있다. 같은 원문에서 다시 저장하면 다시 기록한다. |
+| `write_failed` | 새 글로 바뀌었는지 불확실하다. | 이전 판 경로를 받았다면 남아 있다. |
+
+`write_failed`를 뺀 응답에는 보관 경로가 없다. 저장하려고 연 판의 번호로 위 폴더에서 `<이전 판 번호>.md`를 찾는다.
+보관하기 전에 거절됐다면 같은 응답이라도 새 보관본은 없다.
 
 서버는 이 보관본을 지우지 않는다. 바뀌기 전 글의 유일한 사본일 수 있다.
 파일 이름이 글의 내용으로만 정해져 다른 Skill이나 이전 저장도 같은 파일을 쓸 수 있다.

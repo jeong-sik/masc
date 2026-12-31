@@ -603,10 +603,10 @@ let save_with ~after_archive ~base_path ~reference ~source_text ~refresh =
           |> Result.map_error (fun problem -> Previous_body_not_saved problem)
         in
         after_archive ();
-        (* An external editor can change the file while the archive is being
-           synced. Check the same locked target again before replacing it. The
-           archive stays after a refusal here: it can be the only copy left of
-           the text that the external edit replaced. *)
+        (* An external editor can change or remove the file while the archive is
+           being synced. Check the same locked target again before replacing it.
+           The archive stays after any refusal here: it can be the only copy
+           left of the text that was there. *)
         let* target, _, _ = checked_source () in
         let* () =
           Keeper_fs.save_bytes_durable_atomic

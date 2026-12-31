@@ -504,8 +504,8 @@ let find_input path =
 let test_image_inputs_preserve_bytes_and_digest () =
   let paths =
     [ "Dockerfile"; "artifact-masc-charts.ts"; "hwpx_inline.py"; "page_blocks.py"
-    ; "page_browser.py"; "page_export.py"; "page_look.py"; "word_reference.py"; "workbook.py"
-    ; "workbook_kept.py"; "worker.py" ]
+    ; "page_browser.py"; "page_export.py"; "page_look.py"; "sheet_formula.py"
+    ; "word_reference.py"; "workbook.py"; "workbook_kept.py"; "worker.py" ]
   in
   let embedded =
     List.map

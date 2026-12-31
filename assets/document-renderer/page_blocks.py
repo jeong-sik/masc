@@ -157,6 +157,7 @@ class Grid:
     foot: int
     labels: int
     merged: tuple[workbook.Merge, ...]
+    formulas: tuple[tuple[int, int, str], ...]
 
 
 def table_grid(table: dict[str, object]) -> Grid:
@@ -170,12 +171,13 @@ def table_grid(table: dict[str, object]) -> Grid:
             raise ValueError("expected a table")
     grid: list[dict[int, list[dict[str, object]]]] = []
     merged: list[workbook.Merge] = []
+    formulas: list[tuple[int, int, str]] = []
     for section in sections:
         first = len(grid)
         grid += [{} for _ in section]
         for offset, (_, cells) in enumerate(section):
             column = 0
-            for _, _, row_span, column_span, content in cells:
+            for (_, _, attributes), _, row_span, column_span, content in cells:
                 while column in grid[first + offset]:
                     column += 1
                 last = min(offset + row_span, len(section))
@@ -186,6 +188,7 @@ def table_grid(table: dict[str, object]) -> Grid:
                 for row, place in places:
                     grid[first + row][place] = []
                 grid[first + offset][column] = content
+                formulas += [(first + offset, column, said) for name, said in attributes if name == "masc-formula"]
                 column += column_span
     width = max((max(row) + 1 for row in grid if row), default=0)
     return Grid(
@@ -194,6 +197,7 @@ def table_grid(table: dict[str, object]) -> Grid:
         foot=len(foot),
         labels=min((columns for _, columns, _, _ in bodies), default=0),
         merged=tuple(merged),
+        formulas=tuple(formulas),
     )
 
 
@@ -366,7 +370,7 @@ def tables(document: dict[str, object]) -> list[workbook.Sheet]:
                             rows=[[text(cell) for cell in row] for row in grid.rows],
                             # The first row of a chart names its columns, whatever tag it was written with.
                             head=grid.head if chart is None else max(grid.head, 1),
-                            foot=grid.foot, labels=grid.labels, merged=grid.merged, chart=chart,
+                            foot=grid.foot, labels=grid.labels, merged=grid.merged, formulas=grid.formulas, chart=chart,
                         ))
                 case {"t": "BlockQuote", "c": list(inner)} | {"t": "Div", "c": [_, list(inner)]}:
                     visit(inner, figure, chart)

@@ -66,7 +66,7 @@ RUN set -eux; \
 
 RUN useradd --create-home --home-dir /tmp --shell /usr/sbin/nologin --uid 10001 renderer
 WORKDIR /opt/masc-document-renderer
-COPY worker.py hwpx_inline.py page_blocks.py page_browser.py page_export.py page_look.py word_reference.py workbook.py workbook_kept.py /opt/masc-document-renderer/
+COPY worker.py hwpx_inline.py page_blocks.py page_browser.py page_export.py page_look.py sheet_formula.py word_reference.py workbook.py workbook_kept.py /opt/masc-document-renderer/
 COPY --from=charts /build/charts.js /opt/masc-document-renderer/
 RUN python3 word_reference.py reference.docx && chmod 0555 worker.py
 

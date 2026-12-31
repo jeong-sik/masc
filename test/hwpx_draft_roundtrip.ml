@@ -228,6 +228,23 @@ let export_page_that_ends_with_a_table ~base_path ~save =
   save "ended.docx" bytes;
   save "ended.md" (reopened ~base_path ~format:Document_format.Docx bytes)
 
+(* A budget whose amounts follow its counts, beside two formulas that do not hold. *)
+let export_page_with_formulas ~base_path ~save =
+  let page =
+    {|<!doctype html><html lang="ko"><body><h1>예산</h1>
+<table><caption>워크숍</caption><tr><th>항목</th><th>금액</th><th>수량</th><th>단가</th></tr>
+<tr><td>버스</td><td data-masc-formula="=C2*D2">900,000</td><td>2</td><td>450,000</td></tr>
+<tr><td>점심</td><td data-masc-formula="=C3*D3">288,000</td><td>24</td><td>12,000</td></tr>
+<tr><td>예비비</td><td data-masc-formula="=ROUND(SUM(B2:B3)*5%,0)">59,400</td><td></td><td></td></tr>
+<tfoot><tr><td>합계</td><td>1,247,400</td><td></td><td></td></tr></tfoot></table>
+<table><caption>틀린 수식</caption><tr><th>무엇</th><th>값</th></tr>
+<tr><td>다른 값</td><td data-masc-formula="=2*3">7</td></tr>
+<tr><td>링크</td><td data-masc-formula='=HYPERLINK("https://example.org","1")'>1</td></tr></table></body></html>|}
+  in
+  save "budget.xlsx"
+    (export_page ~base_path ~name:"page with formulas" page
+       (Page_export_format.Document Export_format.Xlsx))
+
 (* What a Keeper sees of a page it published. *)
 let look ~base_path ~save ~name ~screens page =
   let request =
@@ -372,6 +389,7 @@ let run base_path =
   save "reopened.md" (reopened ~base_path ~format:Document_format.Hwpx source_bytes);
   export_page_in_every_format ~base_path ~picture:(picture_id "first.png") ~save;
   export_page_that_ends_with_a_table ~base_path ~save;
+  export_page_with_formulas ~base_path ~save;
   export_page_that_scrolls ~base_path ~save;
   look_at_pages ~base_path ~picture:(picture_id "first.png") ~save;
   export_long_page ~base_path ~save

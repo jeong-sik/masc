@@ -14,6 +14,7 @@ import { isDismissEscape, isImeComposing, isUnmodifiedKeyDown } from '../lib/key
 import {
   Fragment,
   type ReactElement,
+  type RefObject,
   useEffect,
   useMemo,
   useRef,
@@ -35,18 +36,20 @@ import {
 import { rereadMountedViews, startObserverStream } from '../core/observer'
 import { apiGet } from '../core/transport'
 import { signOut } from './sign-out'
-import {
-  createCommandSearcher,
-  type CommandSearchItem,
-  type CommandSearchMatch,
+import type {
+  CommandSearchItem,
+  CommandSearchMatch,
 } from '../components/primitives/command-search'
 import {
   PALETTE_SCOPE_CHIPS,
+  createPaletteSearchIndex,
   groupPaletteMatches,
   matchesPaletteScope,
   parsePaletteQuery,
+  sectionOfPaletteCommand,
   useLivePaletteEntities,
   type PaletteScope,
+  type PaletteSectionId,
 } from './command-palette-entities'
 import {
   CMDK_MRU_MAX_SHOWN,
@@ -538,164 +541,122 @@ function renderHighlightedLabel(label: string, ranges: readonly [number, number]
   return html`<span>${parts}</span>`
 }
 
-const EMPTY_GROUP_CAPS: Readonly<Partial<Record<CommandGroup, number>>> = {
-  Keeper: 6,
-  Goal: 4,
-  Task: 6,
-  Board: 4,
-  Wiki: 4,
-  Artifact: 4,
-  Sandbox: 4,
+/** Balanced per-section caps when browsing `all` with an empty query. */
+const EMPTY_SECTION_CAPS: Readonly<Record<Exclude<PaletteSectionId, 'recent'>, number>> = {
+  keepers: 6,
+  goals_tasks: 6,
+  knowledge: 6,
+  sandboxes: 4,
+  routes: 8,
+  settings: 6,
+  actions: 6,
 }
 
-function capEmptyLiveEntities(items: readonly PaletteCommand[]): readonly PaletteCommand[] {
-  const counts = new Map<CommandGroup, number>()
-  const out: PaletteCommand[] = []
-  for (const item of items) {
-    const cap = EMPTY_GROUP_CAPS[item.group]
-    if (cap !== undefined) {
-      const seen = counts.get(item.group) ?? 0
-      if (seen >= cap) continue
-      counts.set(item.group, seen + 1)
+/** Max rows rendered when narrowed to a single scope chip or an active search query. */
+const SCOPED_BROWSE_LIMIT = 40
+const SEARCH_RESULT_LIMIT = 40
+
+/**
+ * Cap items evenly per section on empty `all` open so huge live rosters (67+ Keepers,
+ * 200+ Tasks) never starve Routes/Settings/Actions or mount hundreds of DOM nodes.
+ * Within multi-entity sections (`goals_tasks`, `knowledge`), ensure each present entity
+ * kind gets fair initial slots before filling the remaining section budget.
+ */
+function buildEmptyUnscopedRows(
+  primaryEntities: readonly PaletteCommand[],
+  staticCommands: readonly PaletteCommand[],
+  recentIds: ReadonlySet<string>,
+): {
+  readonly items: readonly PaletteCommand[]
+  readonly sectionTotals: Readonly<Partial<Record<PaletteSectionId, number>>>
+  readonly hiddenCount: number
+} {
+  const bySection = new Map<Exclude<PaletteSectionId, 'recent'>, PaletteCommand[]>()
+  const addPool = (list: readonly PaletteCommand[]) => {
+    for (let i = 0; i < list.length; i += 1) {
+      const cmd = list[i]!
+      if (recentIds.has(cmd.id)) continue
+      const sec = sectionOfPaletteCommand(cmd)
+      if (sec === 'recent') continue
+      const bucket = bySection.get(sec)
+      if (bucket) bucket.push(cmd)
+      else bySection.set(sec, [cmd])
     }
-    out.push(item)
   }
-  return out
+  addPool(primaryEntities)
+  addPool(staticCommands)
+
+  const pickBalanced = (items: readonly PaletteCommand[], cap: number): readonly PaletteCommand[] => {
+    if (items.length <= cap) return items
+    const byGroup = new Map<CommandGroup, PaletteCommand[]>()
+    for (const item of items) {
+      const list = byGroup.get(item.group)
+      if (list) list.push(item)
+      else byGroup.set(item.group, [item])
+    }
+    if (byGroup.size <= 1) return items.slice(0, cap)
+    const groups = [...byGroup.values()]
+    const cursors = groups.map(() => 0)
+    const picked: PaletteCommand[] = []
+    while (picked.length < cap) {
+      let progressed = false
+      for (let g = 0; g < groups.length && picked.length < cap; g += 1) {
+        const list = groups[g]!
+        const idx = cursors[g]!
+        if (idx < list.length) {
+          picked.push(list[idx]!)
+          cursors[g] = idx + 1
+          progressed = true
+        }
+      }
+      if (!progressed) break
+    }
+    return picked
+  }
+
+  const out: PaletteCommand[] = []
+  const sectionTotals: Partial<Record<PaletteSectionId, number>> = {}
+  let totalAvailable = 0
+
+  for (const [sec, list] of bySection) {
+    const cap = EMPTY_SECTION_CAPS[sec]
+    sectionTotals[sec] = list.length
+    totalAvailable += list.length
+    const chosen = pickBalanced(list, cap)
+    for (let i = 0; i < chosen.length; i += 1) {
+      out.push(chosen[i]!)
+    }
+  }
+
+  return {
+    items: out,
+    sectionTotals,
+    hiddenCount: Math.max(0, totalAvailable - out.length),
+  }
 }
 
+/** Suppress redundant row category chips when the section header already names the single kind. */
+function shouldShowCategoryTag(
+  sectionId: PaletteSectionId,
+  sectionLabel: string,
+  item: PaletteCommand,
+): boolean {
+  if (!item.category || item.category === item.label) return false
+  if (sectionId === 'keepers' && item.group === 'Keeper') return false
+  if (sectionId === 'sandboxes' && item.group === 'Sandbox') return false
+  if (sectionId === 'actions' && item.group === 'Action') return false
+  if (sectionId === 'settings' && item.category === sectionLabel) return false
+  return true
+}
+
+/**
+ * Thin closed-state shell: when `commandPaletteOpen` is false, subscribes to ZERO
+ * entity caches or user-pref signals and performs ZERO work while still preserving
+ * held-Enter containment across close (`p1-shortcuts.test.ts`).
+ */
 export function CommandPalette(): ReactElement | null {
   const open = commandPaletteOpen.value
-  const session = authSession.value
-  const mobile = isMobileViewport.value
-  const isMember = canAccessMemberWorkspace(session)
-  const isAdmin = canAccessAdmin(session)
-  const [query, setQuery] = useState('')
-  const [chipScope, setChipScope] = useState<PaletteScope>('all')
-  const [mruIds, setMruIds] = useState<readonly string[]>(() => readPaletteMru())
-  const [selection, setSelection] = useState<{
-    readonly scopeKey: string
-    readonly id: string | null
-  }>({ scopeKey: '', id: null })
   const dialogRef = useRef<HTMLDivElement>(null)
-  const inputRef = useRef<HTMLInputElement>(null)
-  const listRef = useRef<HTMLDivElement>(null)
-
-  useFocusScope({
-    containerRef: dialogRef,
-    active: open,
-    initialFocus: () => inputRef.current,
-  })
-
-  const parsed = useMemo(() => parsePaletteQuery(query), [query])
-  const effectiveScope: PaletteScope = parsed.hasPrefix ? parsed.scope : chipScope
-
-  const commands = useMemo(
-    () => buildPaletteCommands(session, mobile),
-    // Recompute on any AuthSession change or theme/contrast/userPrefs changes.
-    [session, mobile, activeTheme.value, activeContrast.value, userPrefs.value],
-  )
-
-  const {
-    entities,
-    loading: entitiesLoading,
-    failures: entityFailures,
-    retryFailed: retryEntityFailures,
-  } = useLivePaletteEntities({
-    open,
-    session,
-    effectiveScope,
-    term: parsed.term,
-  })
-
-  const visibleChips = useMemo(
-    () => PALETTE_SCOPE_CHIPS.filter((chip) => {
-      if (chip.adminOnly && !isAdmin) return false
-      if (chip.memberOnly && !isMember) return false
-      return true
-    }),
-    [isMember, isAdmin],
-  )
-
-  const fullCatalog = useMemo(
-    () => [...entities.all, ...commands],
-    [entities.all, commands],
-  )
-
-  const scopedPool = useMemo(() => {
-    if (effectiveScope === 'all' && parsed.term === '') {
-      return [...capEmptyLiveEntities(entities.primary), ...commands]
-    }
-    return fullCatalog.filter((cmd) => matchesPaletteScope(cmd, effectiveScope))
-  }, [effectiveScope, parsed.term, entities.primary, commands, fullCatalog])
-
-  const searcher = useMemo(() => createCommandSearcher(scopedPool), [scopedPool])
-
-  const { sections, tailMatch, flatResults } = useMemo(() => {
-    const isEmptyUnscoped = effectiveScope === 'all' && !parsed.hasPrefix && parsed.term === ''
-
-    if (isEmptyUnscoped) {
-      const recentCmds = resolveMruCommands(mruIds, fullCatalog, CMDK_MRU_MAX_SHOWN)
-      const recentIds = new Set(recentCmds.map((c) => c.id))
-      const recentMatches: CommandSearchMatch<PaletteCommand>[] = recentCmds.map((item, idx) => ({
-        item,
-        labelRanges: [],
-        score: idx,
-      }))
-      const remaining = scopedPool
-        .filter((cmd) => !recentIds.has(cmd.id))
-        .slice(0, 35)
-        .map((item, idx): CommandSearchMatch<PaletteCommand> => ({
-          item,
-          labelRanges: [],
-          score: idx,
-        }))
-      const grouped = groupPaletteMatches(remaining, {
-        recentMatches,
-        orderByBestScore: false,
-      })
-      const flat = grouped.flatMap((section) => section.matches)
-      return { sections: grouped, tailMatch: null as CommandSearchMatch<PaletteCommand> | null, flatResults: flat }
-    }
-
-    const found = searcher.search(parsed.term, 35)
-    const grouped = groupPaletteMatches(found, { orderByBestScore: parsed.term !== '' })
-    const tailCmd = !parsed.hasPrefix && effectiveScope === 'all'
-      ? settingsSearchCommand(session, query)
-      : null
-    const tail: CommandSearchMatch<PaletteCommand> | null = tailCmd === null
-      ? null
-      : { item: tailCmd, labelRanges: [], score: found.length }
-    const flat = [
-      ...grouped.flatMap((section) => section.matches),
-      ...(tail ? [tail] : []),
-    ]
-    return { sections: grouped, tailMatch: tail, flatResults: flat }
-  }, [effectiveScope, parsed.hasPrefix, parsed.term, mruIds, fullCatalog, scopedPool, searcher, session, query])
-
-  const scopeKey = `${open ? '1' : '0'}:${chipScope}:${query}`
-  const firstId = flatResults[0]?.item.id ?? null
-  const activeSelectedId = selection.scopeKey === scopeKey && selection.id !== null
-    ? selection.id
-    : firstId
-  const selectedIdx = activeSelectedId === null
-    ? -1
-    : flatResults.findIndex((match) => match.item.id === activeSelectedId)
-
-  useEffect(() => {
-    if (!open) return
-    if (selection.scopeKey !== scopeKey || (selection.id === null && firstId !== null)) {
-      setSelection({ scopeKey, id: firstId })
-    }
-  }, [open, scopeKey, firstId, selection.scopeKey, selection.id])
-
-  useEffect(() => {
-    if (!open) return
-    setQuery('')
-    setChipScope('all')
-    setMruIds(readPaletteMru())
-    setSelection({ scopeKey: '', id: null })
-    queueMicrotask(() => inputRef.current?.focus())
-  }, [open])
 
   // Enter can close the palette on keydown. The next repeat then targets
   // the restored button, so keep ownership of that key through keyup.
@@ -734,14 +695,207 @@ export function CommandPalette(): ReactElement | null {
     }
   }, [])
 
+  if (!open) return null
+  return html`<${CommandPaletteDialog} dialogRef=${dialogRef} />`
+}
+
+function CommandPaletteDialog({ dialogRef }: { readonly dialogRef: RefObject<HTMLDivElement | null> }): ReactElement {
+  const session = authSession.value
+  const mobile = isMobileViewport.value
+  const isMember = canAccessMemberWorkspace(session)
+  const isAdmin = canAccessAdmin(session)
+  const [query, setQuery] = useState('')
+  const [chipScope, setChipScope] = useState<PaletteScope>('all')
+  const [mruIds, setMruIds] = useState<readonly string[]>(() => readPaletteMru())
+  const [selection, setSelection] = useState<{
+    readonly scopeKey: string
+    readonly id: string | null
+  }>({ scopeKey: '', id: null })
+  const pinnedSelectionRef = useRef<{ scopeKey: string; id: string | null }>({ scopeKey: '', id: null })
+  const selectionSourceRef = useRef<'reset' | 'arrow' | 'pointer'>('reset')
+  const inputRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+
+  useFocusScope({
+    containerRef: dialogRef,
+    active: true,
+    initialFocus: () => inputRef.current,
+  })
+
   useEffect(() => {
-    if (!open || selectedIdx < 0) return
-    const selectedEl = listRef.current?.querySelector('.ap-cmdk-item.is-selected') as HTMLElement | null
-    selectedEl?.scrollIntoView?.({ block: 'nearest' })
-  }, [selectedIdx, activeSelectedId, open, query, chipScope])
+    queueMicrotask(() => inputRef.current?.focus())
+  }, [])
+
+  const parsed = useMemo(() => parsePaletteQuery(query), [query])
+  const effectiveScope: PaletteScope = parsed.hasPrefix ? parsed.scope : chipScope
+  const hasTerm = parsed.term !== ''
+
+  const commands = useMemo(
+    () => buildPaletteCommands(session, mobile),
+    // Recompute on any AuthSession change or theme/contrast/userPrefs changes.
+    [session, mobile, activeTheme.value, activeContrast.value, userPrefs.value],
+  )
+
+  const {
+    entities,
+    loading: entitiesLoading,
+    failures: entityFailures,
+    retryFailed: retryEntityFailures,
+  } = useLivePaletteEntities({
+    open: true,
+    session,
+    effectiveScope,
+    term: parsed.term,
+  })
+
+  const visibleChips = useMemo(
+    () => PALETTE_SCOPE_CHIPS.filter((chip) => {
+      if (chip.adminOnly && !isAdmin) return false
+      if (chip.memberOnly && !isMember) return false
+      return true
+    }),
+    [isMember, isAdmin],
+  )
+
+  const fullCatalog = useMemo(
+    () => [...entities.all, ...commands],
+    [entities.all, commands],
+  )
+
+  // Searchable pool depends ONLY on `[fullCatalog, effectiveScope]` — NEVER on `parsed.term`,
+  // so typing keystrokes reuses the pre-normalized index without rebuilding haystacks!
+  const searchablePool = useMemo(() => {
+    if (!hasTerm) return [] as readonly PaletteCommand[]
+    if (effectiveScope === 'all') return fullCatalog
+    return fullCatalog.filter((cmd) => matchesPaletteScope(cmd, effectiveScope))
+  }, [hasTerm, effectiveScope, fullCatalog])
+
+  const searchIndex = useMemo(
+    () => (hasTerm ? createPaletteSearchIndex(searchablePool) : null),
+    [hasTerm, searchablePool],
+  )
+
+  const { sections, tailMatch, flatResults, hiddenCount } = useMemo(() => {
+    const isEmptyUnscoped = effectiveScope === 'all' && !parsed.hasPrefix && !hasTerm
+
+    if (isEmptyUnscoped) {
+      const recentCmds = resolveMruCommands(mruIds, fullCatalog, CMDK_MRU_MAX_SHOWN)
+      const recentIds = new Set(recentCmds.map((c) => c.id))
+      const recentMatches: CommandSearchMatch<PaletteCommand>[] = recentCmds.map((item, idx) => ({
+        item,
+        labelRanges: [],
+        score: idx,
+      }))
+      const { items, sectionTotals, hiddenCount: hidden } = buildEmptyUnscopedRows(
+        entities.primary,
+        commands,
+        recentIds,
+      )
+      const remaining = items.map((item, idx): CommandSearchMatch<PaletteCommand> => ({
+        item,
+        labelRanges: [],
+        score: idx,
+      }))
+      const grouped = groupPaletteMatches(remaining, {
+        recentMatches,
+        orderByBestScore: false,
+        sectionTotals,
+      })
+      const flat = grouped.flatMap((section) => section.matches)
+      return {
+        sections: grouped,
+        tailMatch: null as CommandSearchMatch<PaletteCommand> | null,
+        flatResults: flat,
+        hiddenCount: hidden,
+      }
+    }
+
+    if (!hasTerm) {
+      // Scoped browsing with empty query (e.g. `@`, `#`, `!`, `>`, or scope chip click):
+      // browse clean primary entities (no 4x keeper action repetition) capped at 40 DOM rows.
+      const basePool = effectiveScope === 'commands' ? commands : entities.primary
+      const scopedAll = basePool.filter((cmd) => matchesPaletteScope(cmd, effectiveScope))
+      const sectionTotals: Partial<Record<PaletteSectionId, number>> = {}
+      for (const cmd of scopedAll) {
+        const sec = sectionOfPaletteCommand(cmd)
+        sectionTotals[sec] = (sectionTotals[sec] ?? 0) + 1
+      }
+      const capped = scopedAll.slice(0, SCOPED_BROWSE_LIMIT)
+      const matches: CommandSearchMatch<PaletteCommand>[] = capped.map((item, idx) => ({
+        item,
+        labelRanges: [],
+        score: idx,
+      }))
+      const grouped = groupPaletteMatches(matches, {
+        orderByBestScore: false,
+        sectionTotals,
+      })
+      const flat = grouped.flatMap((section) => section.matches)
+      return {
+        sections: grouped,
+        tailMatch: null as CommandSearchMatch<PaletteCommand> | null,
+        flatResults: flat,
+        hiddenCount: Math.max(0, scopedAll.length - capped.length),
+      }
+    }
+
+    const { matches: found, totalMatched } = searchIndex
+      ? searchIndex.search(parsed.term, SEARCH_RESULT_LIMIT)
+      : { matches: [] as readonly CommandSearchMatch<PaletteCommand>[], totalMatched: 0 }
+    const grouped = groupPaletteMatches(found, { orderByBestScore: true })
+    const tailCmd = !parsed.hasPrefix && effectiveScope === 'all'
+      ? settingsSearchCommand(session, query)
+      : null
+    const tail: CommandSearchMatch<PaletteCommand> | null = tailCmd === null
+      ? null
+      : { item: tailCmd, labelRanges: [], score: found.length }
+    const flat = [
+      ...grouped.flatMap((section) => section.matches),
+      ...(tail ? [tail] : []),
+    ]
+    return {
+      sections: grouped,
+      tailMatch: tail,
+      flatResults: flat,
+      hiddenCount: Math.max(0, totalMatched - found.length),
+    }
+  }, [effectiveScope, parsed.hasPrefix, parsed.term, hasTerm, mruIds, fullCatalog, entities.primary, commands, searchIndex, session, query])
+
+  const scopeKey = `${chipScope}:${query}`
+  const firstId = flatResults[0]?.item.id ?? null
+
+  // Resolve pinned selection without triggering a post-commit second render on every keystroke.
+  const activeSelectedId = selection.scopeKey === scopeKey
+    ? selection.id
+    : pinnedSelectionRef.current.scopeKey === scopeKey && pinnedSelectionRef.current.id !== null
+      ? pinnedSelectionRef.current.id
+      : firstId
+
+  const selectedIdx = activeSelectedId === null
+    ? -1
+    : flatResults.findIndex((match) => match.item.id === activeSelectedId)
+
+  useEffect(() => {
+    if (pinnedSelectionRef.current.scopeKey !== scopeKey) {
+      pinnedSelectionRef.current = { scopeKey, id: firstId }
+    } else if (pinnedSelectionRef.current.id === null && firstId !== null) {
+      pinnedSelectionRef.current = { scopeKey, id: firstId }
+    }
+  }, [scopeKey, firstId])
+
+  useEffect(() => {
+    const list = listRef.current
+    if (!list) return
+    if (selectionSourceRef.current === 'arrow') {
+      if (selectedIdx < 0) return
+      const selectedEl = list.querySelector(`#ap-cmdk-opt-${selectedIdx}`) as HTMLElement | null
+      selectedEl?.scrollIntoView?.({ block: 'nearest' })
+    } else if (selectionSourceRef.current === 'reset' && list.scrollTop > 0) {
+      list.scrollTop = 0
+    }
+  }, [selectedIdx, activeSelectedId, query, chipScope])
 
   const backdrop = useBackdropPress(closeCommandPalette)
-  if (!open) return null
 
   const execute = (cmd: PaletteCommand | undefined) => {
     if (!cmd || cmd.locked) return
@@ -751,6 +905,7 @@ export function CommandPalette(): ReactElement | null {
   }
 
   const selectScopeChip = (target: PaletteScope) => {
+    selectionSourceRef.current = 'reset'
     if (target === 'all' || effectiveScope === target) {
       setChipScope('all')
       if (parsed.hasPrefix) setQuery(parsed.term)
@@ -767,7 +922,10 @@ export function CommandPalette(): ReactElement | null {
       event.preventDefault()
       if (flatResults.length === 0) return
       const nextIdx = selectedIdx < 0 ? 0 : (selectedIdx + 1) % flatResults.length
-      setSelection({ scopeKey, id: flatResults[nextIdx]?.item.id ?? null })
+      const nextId = flatResults[nextIdx]?.item.id ?? null
+      selectionSourceRef.current = 'arrow'
+      pinnedSelectionRef.current = { scopeKey, id: nextId }
+      setSelection({ scopeKey, id: nextId })
       return
     }
     if (event.key === 'ArrowUp') {
@@ -776,7 +934,10 @@ export function CommandPalette(): ReactElement | null {
       const nextIdx = selectedIdx < 0
         ? flatResults.length - 1
         : (selectedIdx - 1 + flatResults.length) % flatResults.length
-      setSelection({ scopeKey, id: flatResults[nextIdx]?.item.id ?? null })
+      const nextId = flatResults[nextIdx]?.item.id ?? null
+      selectionSourceRef.current = 'arrow'
+      pinnedSelectionRef.current = { scopeKey, id: nextId }
+      setSelection({ scopeKey, id: nextId })
       return
     }
     if (event.key === 'Enter') {
@@ -787,7 +948,10 @@ export function CommandPalette(): ReactElement | null {
   }
 
   let runningIndex = 0
-  const renderOption = (match: CommandSearchMatch<PaletteCommand>) => {
+  const renderOption = (
+    match: CommandSearchMatch<PaletteCommand>,
+    showCategory: boolean,
+  ) => {
     const idx = runningIndex++
     const { item, labelRanges } = match
     const selected = idx === selectedIdx
@@ -808,11 +972,16 @@ export function CommandPalette(): ReactElement | null {
         onMouseDown=${(event: ReactMouseEvent) => {
           if (event.button === 0) event.preventDefault()
         }}
-        onMouseMove=${() => setSelection({ scopeKey, id: item.id })}
+        onMouseMove=${() => {
+          if (activeSelectedId === item.id) return
+          selectionSourceRef.current = 'pointer'
+          pinnedSelectionRef.current = { scopeKey, id: item.id }
+          setSelection({ scopeKey, id: item.id })
+        }}
         onClick=${() => execute(item)}
       >
         <div className="ap-cmdk-item-main">
-          <span className="ap-cmdk-group">${item.category === item.label ? '' : item.category}</span>
+          ${showCategory && html`<span className="ap-cmdk-group">${item.category}</span>`}
           <span className="ap-cmdk-label">
             ${renderHighlightedLabel(item.label, labelRanges)}
           </span>
@@ -845,7 +1014,7 @@ export function CommandPalette(): ReactElement | null {
         aria-label="명령 팔레트"
       >
         <div className="ap-cmdk-input-row">
-          <${ShellIcon} name="search" size=${16} className="ap-muted" />
+          <${ShellIcon} name="search" size=${16} className="ap-cmdk-search-icon" />
           <input
             ref=${inputRef}
             type="text"
@@ -862,6 +1031,7 @@ export function CommandPalette(): ReactElement | null {
             onKeyDown=${onKeyDown}
             onInput=${(event: SyntheticEvent) => {
               const nextVal = (event.currentTarget as HTMLInputElement).value
+              selectionSourceRef.current = 'reset'
               setQuery(nextVal)
               if (parsePaletteQuery(nextVal).hasPrefix) setChipScope('all')
             }}
@@ -934,18 +1104,34 @@ export function CommandPalette(): ReactElement | null {
                 ${sections.map((section) => html`
                   <${Fragment} key=${section.id}>
                     <div className="ap-cmdk-section" role="presentation" data-palette-section=${section.id}>
-                      ${section.label}
+                      <span className="ap-cmdk-section-title">${section.label}</span>
+                      ${section.totalCount !== undefined && section.totalCount > section.matches.length && html`
+                        <span className="ap-cmdk-section-count">${section.matches.length} / ${section.totalCount}</span>
+                      `}
                     </div>
-                    ${section.matches.map(renderOption)}
+                    ${section.matches.map((m) => renderOption(m, shouldShowCategoryTag(section.id, section.label, m.item)))}
                   <//>
                 `)}
-                ${tailMatch && renderOption(tailMatch)}
+                ${tailMatch && renderOption(tailMatch, true)}
+                ${hiddenCount > 0 && html`
+                  <div className="ap-cmdk-more-hint" role="note" data-testid="cmdk-more-hint">
+                    +${hiddenCount}개 더 있음 — 검색어를 입력하세요
+                  </div>
+                `}
               `}
         </div>
 
         ${!mobile && html`
           <footer className="ap-cmdk-foot">
-            <span id="ap-cmdk-keys">↑↓ 이동 · Enter 실행 · ${isMember ? '@ # ! > 범위 · ' : ''}Esc 닫기</span>
+            <span id="ap-cmdk-keys" className="ap-cmdk-foot-keys">
+              <span className="ap-cmdk-key-hint"><kbd className="ap-kbd">↑↓</kbd> 이동</span>
+              <span className="ap-cmdk-key-hint"><kbd className="ap-kbd">Enter</kbd> 실행</span>
+              ${isMember && html`<span className="ap-cmdk-key-hint"><kbd className="ap-kbd">@</kbd><kbd className="ap-kbd">#</kbd><kbd className="ap-kbd">!</kbd><kbd className="ap-kbd">${'>'}</kbd> 범위</span>`}
+              <span className="ap-cmdk-key-hint"><kbd className="ap-kbd">Esc</kbd> 닫기</span>
+            </span>
+            ${hiddenCount > 0 && html`
+              <span className="ap-cmdk-foot-more">+${hiddenCount}개 더 있음</span>
+            `}
           </footer>
         `}
       </div>

@@ -21,7 +21,9 @@ import { executionKey, planningKey, type ExecutionTasks, type PlanningTasks } fr
 import { CommandPalette } from './command-palette'
 import {
   buildLiveEntityCommands,
+  createPaletteSearchIndex,
   parsePaletteQuery,
+  UNPREFIXED_FILL_DEBOUNCE_MS,
   type LiveEntitySnapshot,
 } from './command-palette-entities'
 import {
@@ -303,12 +305,12 @@ describe('CommandPalette live entities, prefixes & MRU', () => {
     await act(async () => { vi.advanceTimersByTime(300) })
     expect(requestedUrls).toHaveLength(0)
 
-    // Unprefixed query: 0 fetches before 120ms debounce, fetches after 120ms
+    // Unprefixed query: 0 fetches before 40ms debounce, fetches after 40ms
     const input = container.querySelector<HTMLInputElement>('.ap-cmdk-input')!
     fireEvent.input(input, { target: { value: 'sang' } })
-    await act(async () => { vi.advanceTimersByTime(80) })
+    await act(async () => { vi.advanceTimersByTime(UNPREFIXED_FILL_DEBOUNCE_MS - 15) })
     expect(requestedUrls).toHaveLength(0)
-    await act(async () => { vi.advanceTimersByTime(60) })
+    await act(async () => { vi.advanceTimersByTime(25) })
     expect(requestedUrls.length).toBeGreaterThan(0)
   })
 
@@ -683,5 +685,131 @@ describe('CommandPalette live entities, prefixes & MRU', () => {
       fireEvent.keyDown(input, { key: 'ArrowDown' })
     })
     expect(container.querySelector('.ap-cmdk-item.is-selected')?.getAttribute('data-command-id')).toBe('keeper:beta-k')
+  })
+
+  it('caps rendered DOM rows on large rosters (67 Keepers + 200 Tasks) with a muted overflow hint and fast pre-indexed search', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ data: {} }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })))
+    const manyKeepers = keeperRosterRows(
+      Array.from({ length: 67 }, (_, i) => ({
+        name: i === 0 ? 'sangsu' : `keeper-ops-${String(i).padStart(2, '0')}`,
+        phase: 'running',
+        paused: false,
+        keepalive_running: true,
+        ownership: { kind: 'operator' as const },
+        runtime_id: 'claude-sonnet-4-6',
+      })),
+    )
+    await resourceCache.fetch<KeeperListing>(
+      keeperRosterSources.listing,
+      async () => ok({
+        rows: manyKeepers,
+        observerInstance: 'obs-1',
+        hasCandleProjection: false,
+        readOrder: 1,
+      }),
+    )
+    await resourceCache.fetch<ExecutionTasks>(
+      executionKey,
+      async () => ok({
+        tasks: Array.from({ length: 200 }, (_, i) => ({
+          id: `task-${String(i + 1).padStart(3, '0')}`,
+          title: `대시보드 속도 최적화 작업 #${i + 1}`,
+          description: null,
+          criteria: null,
+          priority: 1,
+          status: 'InProgress' as const,
+          assignee: 'sangsu',
+          goalId: null,
+          verificationId: null,
+          createdAt: null,
+          updatedAt: null,
+          cancelledBy: null,
+          cancelReason: null,
+          unansweredRejection: null,
+          flawRejections: { kind: 'read' as const, rows: [] },
+          handoff: { kind: 'absent' as const },
+        })),
+        omitted: 0,
+        unreadable: 0,
+        retained: false,
+      }),
+    )
+
+    commandPaletteOpen.value = true
+    const { container } = await act(async () => render(h(CommandPalette, {})))
+
+    // Empty open caps DOM rows well below 60 even with 267+ live entities and surfaces overflow hint
+    const emptyRows = container.querySelectorAll('.ap-cmdk-item')
+    expect(emptyRows.length).toBeLessThanOrEqual(50)
+    expect(container.querySelector('[data-testid="cmdk-more-hint"]')?.textContent).toContain('더 있음')
+    expect(container.querySelector('[data-palette-section="keepers"] .ap-cmdk-section-count')?.textContent).toBe('6 / 67')
+
+    // Scoped browsing (`@` Keepers) caps at 40 primary Keepers without 4x action repetition
+    const input = container.querySelector<HTMLInputElement>('.ap-cmdk-input')!
+    await act(async () => {
+      fireEvent.input(input, { target: { value: '@' } })
+    })
+    const keeperRows = container.querySelectorAll('.ap-cmdk-item')
+    expect(keeperRows.length).toBe(40)
+    expect(container.querySelector('[data-testid="cmdk-more-hint"]')?.textContent).toContain('+27개 더 있음')
+
+    // Pre-indexed search finds exact Korean & Keeper hits accurately and reports totalMatched
+    const entitySet = buildLiveEntityCommands(ADMIN, {
+      keepers: manyKeepers,
+      tasks: Array.from({ length: 200 }, (_, i) => ({
+        id: `task-${String(i + 1).padStart(3, '0')}`,
+        title: `대시보드 속도 최적화 작업 #${i + 1}`,
+        description: null,
+        criteria: null,
+        priority: 1,
+        status: 'InProgress',
+        assignee: 'sangsu',
+        goalId: null,
+        verificationId: null,
+        createdAt: null,
+        updatedAt: null,
+        cancelledBy: null,
+        cancelReason: null,
+        unansweredRejection: null,
+        flawRejections: { kind: 'read', rows: [] },
+        handoff: { kind: 'absent' },
+      })),
+      goals: [],
+      boardPosts: [],
+      artifacts: [],
+      wikiPages: [],
+      sandboxFleet: null,
+    })
+    const index = createPaletteSearchIndex(entitySet.all)
+    const koResult = index.search('대시보드 속도', 40)
+    expect(koResult.matches).toHaveLength(40)
+    expect(koResult.totalMatched).toBe(200)
+    expect(koResult.matches[0]?.labelRanges.length).toBeGreaterThan(0)
+
+    const keeperResult = index.search('keeper-ops-42', 10)
+    expect(keeperResult.matches[0]?.item.id).toBe('keeper:keeper-ops-42')
+  })
+
+  it('does zero work and subscribes to zero entity caches while closed', async () => {
+    commandPaletteOpen.value = false
+    const { container } = await act(async () => render(h(CommandPalette, {})))
+    expect(container.querySelector('.ap-cmdk-dialog')).toBeNull()
+
+    // Publishing cache updates while closed must not throw or mount anything
+    await act(async () => {
+      await resourceCache.fetch<KeeperListing>(
+        keeperRosterSources.listing,
+        async () => ok({
+          rows: [runningKeeper!],
+          observerInstance: 'obs-1',
+          hasCandleProjection: false,
+          readOrder: 1,
+        }),
+      )
+    })
+    expect(container.querySelector('.ap-cmdk-dialog')).toBeNull()
   })
 })

@@ -1789,7 +1789,7 @@ let test_cancelled_request_ends_its_transport_process () =
    endpoint's connect and drain allowance, then ends withheld: no byte is
    written, and the lane keeps no failure, because the endpoint did nothing
    wrong. *)
-let check_endpoint_limit ~clock ~frame_path ~holding ~state =
+let check_endpoint_limit ~clock ~frame_path ~holding ~state ~deadline_sec =
   let pid_path = frame_path ^ ".pid" in
   let run ?on_receipt ?deadline ~timeout_sec state =
     Keeper_sandbox_remote.runner ?on_receipt ?deadline ~timeout_sec state
@@ -1807,14 +1807,13 @@ let check_endpoint_limit ~clock ~frame_path ~holding ~state =
   let holder = Eio.Promise.await holder_context in
   Eio.Time.with_timeout_exn clock 10.0 (fun () ->
     while not (Sys.file_exists pid_path) do Eio.Time.sleep clock 0.05 done);
-  let overhead = Keeper_sandbox_remote.dispatch_overhead_sec state in
   let receipts = ref [] in
   let started = Monotonic_deadline.start () in
   (* A runner that ignored the deadline would wait for the holder's 600 s. *)
   let outcome =
     Eio.Time.with_timeout_exn clock 10.0 (fun () ->
       run ~on_receipt:(fun receipt -> receipts := receipt :: !receipts)
-        ~deadline:(Monotonic_deadline.after ~seconds:(overhead +. 0.3)) ~timeout_sec:30.0 state)
+        ~deadline:(Monotonic_deadline.after ~seconds:deadline_sec) ~timeout_sec:30.0 state)
   in
   let waited = Monotonic_deadline.elapsed_seconds started in
   let lane = Keeper_sandbox_remote.report state in
@@ -1831,7 +1830,7 @@ let check_endpoint_limit ~clock ~frame_path ~holding ~state =
          Keeper_sandbox_remote.Request_withheld_at_deadline ] -> ()
    | _ -> fail "the request did not say it was withheld at its deadline");
   check bool "the wait ended when no payload time was left, before the deadline" true
-    (waited < overhead);
+    (waited < deadline_sec);
   check bool "the lane keeps no failure" true (Option.is_none lane.last_dispatch)
 ;;
 
@@ -1853,6 +1852,7 @@ let test_a_full_endpoint_withholds_a_request_at_its_deadline () =
       ~connect_timeout_sec:1 ~max_concurrent_sessions:1 (guest ~cli ())
   in
   check_endpoint_limit ~clock ~frame_path ~holding:state ~state
+    ~deadline_sec:(Keeper_sandbox_remote.dispatch_overhead_sec state +. 0.3)
 ;;
 
 let test_pool_limits_and_probes () =
@@ -1881,7 +1881,9 @@ esac
   in
   let state = Keeper_sandbox_remote.of_openssh ~base_path ~keeper_name:"second" manual in
   let fleet assigned_keepers = Keeper_sandbox_remote.openssh_probe ~base_path ~assigned_keepers manual in
-  check_endpoint_limit ~clock ~frame_path ~holding ~state;
+  (* Shorter than a guest may take to boot. The wait for a slot still ends
+     while a guest that is up could start the command and finish. *)
+  check_endpoint_limit ~clock ~frame_path ~holding ~state ~deadline_sec:10.3;
   (match fleet [ "second" ] with
    | Probe_not_asked -> ()
    | _ -> fail "a blocked Keeper borrowed an unrelated probe");
@@ -1915,7 +1917,7 @@ esac
   Unix.chmod script 0o700;
   let state = Keeper_sandbox_remote.of_openssh ~base_path ~keeper_name:"keeper-a" openssh in
   let status, _, stderr =
-    run_request (Keeper_sandbox_remote.runner ~timeout_sec:2.0 state) ()
+    run_request (Keeper_sandbox_remote.runner ~timeout_sec:2.0 state) ~env:[||] ()
   in
   check status_testable ("the command ran in the guest: " ^ stderr) (Unix.WEXITED 3) status
 ;;

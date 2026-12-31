@@ -1,6 +1,7 @@
 // How somebody begins to build with a design, in words: what to open first, and
 // what the lines are for that load it in a page, in a site of React or in an app.
 // DESIGN.md has it before the rest.
+import { snaked } from '../native/flutter/code.ts'
 import { type Component, PAGE } from './components/part.ts'
 import { type Begins, type Lines, pageIn, SINCE, screenIn, type Start, type Where, wearing } from './starts.ts'
 
@@ -16,7 +17,7 @@ type Fenced = (kit: Start['kit'], ...at: readonly Where[]) => string[]
 /** The page in an app: it scrolls by itself, and what is to happen where somebody taps is still to be written. */
 function inApps({ name, files, isTyped }: Begins, parts: readonly Component[], apps: ReadonlyMap<string, string>, lines: Fenced): string[] {
   const isDrawn = files.has('react-native/drawings.ts'), part = parts.map(one => apps.get(one.name)).find(one => one !== undefined)
-  const own = (what: string, folder: string, ending: string) => (part ? `Each part of the design is ${what} of its own, such as \`${part}\` in \`${folder}/${part}.${ending}\`, and the page shows them in use. ` : '')
+  const own = (what: string, folder: string, ending: string, file = part) => (part ? `Each part of the design is ${what} of its own, such as \`${part}\` in \`${folder}/${file}.${ending}\`, and the page shows them in use. ` : '')
   const waits = (what: string, takes: string) => `Every \`${what}\`${part ? ` and every part that takes an \`${takes}\`` : ''} still waits for what it does.`
   return [
     '### On iOS, in SwiftUI',
@@ -33,6 +34,10 @@ function inApps({ name, files, isTyped }: Begins, parts: readonly Component[], a
     `The page keeps clear of the bars of the phone with \`react-native-safe-area-context\`, which needs its \`SafeAreaProvider\` around the app.${isDrawn ? ' Its drawings need \`react-native-svg\`.' : ''} The fonts are loaded once, before \`${screenIn(name)}\`:`,
     ...lines('react-native', 'shell', 'start'),
     `${own('a component', 'react-native', 'tsx')}${waits('Pressable', 'onPress')}`,
+    '### In Flutter',
+    `Put this folder into the app, which needs Flutter ${SINCE.Flutter} or later, and add it to the packages of the app. It brings its fonts and pictures.`,
+    ...lines('flutter'),
+    `${own('a widget', 'lib/src', 'dart', part && snaked(part))}${waits('Press', 'onPressed')}`,
   ]
 }
 

@@ -96,7 +96,7 @@ test('a release holds what its list says, under paths that no name of an author 
 
 test('a page that no app shows as its screen has no code for apps, and the release says so', async () => {
   const { held, lost } = await carried(), told = (all: typeof lost) => all.filter(one => one.in === 'screen.json').length
-  assert.deepEqual([[...held.keys()].filter(name => /^(?:swift|compose|react-native)\/|^(?:Package\.swift|build\.gradle\.kts|screen\.json)$/.test(name)), told(lost)], [[], 1])
+  assert.deepEqual([[...held.keys()].filter(name => /^(?:swift|compose|react-native|lib)\/|^(?:Package\.swift|build\.gradle\.kts|pubspec\.yaml|screen\.json)$/.test(name)), told(lost)], [[], 1])
   // Where nobody has written a page yet, none is missed.
   assert.equal(told((await carried({ sheet: undefined })).lost), 0)
 })

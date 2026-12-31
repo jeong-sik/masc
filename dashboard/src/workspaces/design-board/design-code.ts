@@ -30,13 +30,14 @@ const KITS: Readonly<Record<Kit, { readonly name: string; readonly folder: strin
   'swiftui': { name: 'iOS', folder: 'Xcode의 File → Add Package Dependencies… → Add Local…에서 고릅니다.' },
   'compose': { name: 'Android', folder: '앱 프로젝트에 넣습니다.' },
   'react-native': { name: 'React Native', folder: '소스 폴더에 넣습니다.' },
+  'flutter': { name: 'Flutter', folder: '앱 폴더에 넣습니다.' },
 }
 /** What to do with lines that name no file. */
 const PLACES: Readonly<Record<Extract<Lines['at'], string>, string>> = {
   'start': '앱이 시작하는 파일에 한 번만 적습니다.',
   'page': '디자인을 보여 줄 곳에 적습니다.',
-  'shell': '터미널에서 실행합니다.',
-  'shell-without-expo': 'Expo 없이 만든 앱이면 터미널에서 먼저 실행합니다.',
+  'shell': '터미널을 열고 앱 폴더에서 실행합니다.',
+  'shell-without-expo': 'Expo 없이 만든 앱이면 앱 폴더에서 먼저 실행합니다.',
 }
 const needed = ({ name, from, or }: Start['needs'][number]) => `${name} ${from} 이상${or ? ` 또는 ${or.name} ${or.from} 이상` : ''}`
 /** Whoever takes the code of one design for an app takes that of the next one for the same app. */

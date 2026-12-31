@@ -233,9 +233,9 @@ needs Node.js and Chrome or Chromium on the server.
 
 Ask a Keeper for two versions of a schedule card. Put a draft next to its
 reference, select the time and leave a note on that element. Once you choose
-a version, open it and press **코드 받기**. Pick web, React, iOS, Android or
-React Native to see the lines to copy into your project, and inspect individual
-files, including React components, CSS and design tokens when present.
+a version, open it and press **코드 받기**. Pick web, React, iOS, Android,
+React Native or Flutter to see the lines to copy into your project, and inspect
+individual files, including React components, CSS and design tokens when present.
 
 <p align="center">
   <img src="../assets/design-studio.png" width="960" alt="Design Studio compares a local league schedule with a draft. Selecting the 2 pm heading shows its font size, colors, contrast and dimensions alongside feedback controls.">

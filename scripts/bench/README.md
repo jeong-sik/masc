@@ -65,4 +65,10 @@ uv pip install --python artifacts/benchmarks/.venv/bin/python \
 ## Runtime Notes
 
 - **Harbor per-trial MASC artifacts**: `harbor_masc_agent.py` places each trial's isolated MASC workspace at `<trial_logs_dir>/masc-isolated` (passing `work_dir` explicitly so `stop(cleanup_work_dir=True)` retains it inside Harbor's trial logs directory for post-run inspection of `server.log`, `.masc/` state, and `masc-turn.json`).
-- **Multi-Keeper `repo_exec` isolation**: `multi_keeper_orchestrator.py` executes `repo_exec` commands strictly inside a network-isolated Docker container (`--network=none`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`) mounting only the assigned worktree at `/workspace`; unsandboxed host execution is refused if Docker is unavailable.
+- **Harbor rewards after an exception**: `ingest-harbor` keeps or voids the reward according to `reward_valid` in Harbor's `result.json`. A trial that has a reward and an exception but no `reward_valid` stops the ingest. Re-run it with a Harbor release that records the field.
+- **Recorded MASC arm**: `harbor_masc_agent.py` writes `masc-arm.json` when setup starts, so a cancelled trial still says which arm it used. A different recorded arm stops the ingest. A trial that failed before setup has no record and counts against the requested arm.
+- **Multi-Keeper isolation**: `multi_keeper_orchestrator.py` runs both `repo_exec` and `verify_command` in Docker containers (`--network=none`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`) and passes no host environment variables to them. It stops if Docker is unavailable. Commands still running when the turns end are removed before grading.
+  - `repo_exec` sees only the assigned worktree, at `/workspace`.
+  - `verify_command` sees each role's worktree at `/workspaces/<number>-<role>` and, if the task sets `verify_dir`, that host folder read-only at `/verifier`. Stdin carries the replies and the worktree paths as JSON. Host paths do not exist inside the container.
+  - The default image `alpine:3.20` has no `bash`, `git` or `python`. Set `sandbox_image` on a role or task, `verify_image` on a task for grading, or `MASC_BENCH_WORKTREE_IMAGE` for all.
+  - `worktree_path` must be a standalone clone or a plain folder. A folder made with `git worktree add` is refused because its Git data lives outside the folder.

@@ -7,10 +7,12 @@ import contextvars
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -21,7 +23,11 @@ from scripts.bench.adapters.agentbeats_purple_agent import build_agent_card, ext
 from scripts.bench.adapters.inspect_masc_solver import _bridge_inspect_tools
 from scripts.bench.adapters.mcp_benchmark_driver import run_mcp_suite
 from scripts.bench.adapters.memory_long_horizon_driver import VendingMachineSim, run_memory_suite
-from scripts.bench.adapters.multi_keeper_orchestrator import _make_git_worktree_proxy, run_collaborative_episode
+from scripts.bench.adapters.multi_keeper_orchestrator import (
+    ContainerRunner,
+    _make_git_worktree_proxy,
+    run_collaborative_episode,
+)
 from scripts.bench.adapters.openai_compat_proxy import (
     MascOpenAICompatServer,
     ProxyTurnError,
@@ -2125,6 +2131,10 @@ class TestReviewP2Fixes(unittest.TestCase):
                         agent = mod.MascKeeperAgent(logs_dir=Path(tmp) / "logs", model_name="deepseek/deepseek-flash")
                         with self.assertRaisesRegex(RuntimeError, "create_keeper boom"):
                             asyncio.run(agent.setup(object()))
+                    self.assertEqual(
+                        json.loads((Path(tmp) / "logs" / "masc-arm.json").read_text(encoding="utf-8")),
+                        {"arm": "deepseek:deepseek-flash"},
+                    )
                     self.assertTrue(stopped_flags["server"], "setup() failure must stop IsolatedMascServer")
                     self.assertTrue(stopped_flags["proxy"], "setup() failure must stop LoopbackMcpToolProxy")
                     self.assertIsNone(agent._server)
@@ -2158,6 +2168,7 @@ class TestReviewP2Fixes(unittest.TestCase):
                             "exception_type": "AgentTimeoutError",
                             "exception_message": "Agent timed out after 900s",
                         },
+                        "reward_valid": True,
                     }
                 ),
                 encoding="utf-8",
@@ -2192,6 +2203,7 @@ class TestReviewP2Fixes(unittest.TestCase):
                             "exception_type": "VerifierTimeoutError",
                             "exception_message": "Verifier timed out",
                         },
+                        "reward_valid": False,
                     }
                 ),
                 encoding="utf-8",
@@ -2210,7 +2222,32 @@ class TestReviewP2Fixes(unittest.TestCase):
             self.assertEqual(eps_vto[-1].score, 0.0)
             self.assertEqual(eps_vto[-1].status, "timeout")
 
-            # P2-2: MASC trial without masc-turn.json normalizes Harbor provider/model against MASC service:model and rejects mismatch.
+            # Harbor's own `reward_valid` decides, including for exceptions this repository has never heard of.
+            for exc_type, reward_valid in (
+                ("ContextWindowExceededError", True),
+                ("SomethingHarborDoesNotListError", True),
+                ("ContextWindowExceededError", False),
+            ):
+                job_rv = root / f"job-{exc_type}-{reward_valid}"
+                trial_rv = job_rv / "fix-git__rv"
+                trial_rv.mkdir(parents=True)
+                doc_rv = {
+                    "task_name": "fix-git",
+                    "config": {"agent": {"name": "claude-code", "model_name": "deepseek/deepseek-flash"}},
+                    "verifier_result": {"rewards": {"reward": 1.0}},
+                    "exception_info": {"exception_type": exc_type, "exception_message": "boom"},
+                }
+                (trial_rv / "result.json").write_text(json.dumps(doc_rv), encoding="utf-8")
+                rows_before = len(load_episodes(ep_path))
+                with self.assertRaisesRegex(ValueError, "no `reward_valid`"):
+                    ingest_harbor_job(job_dir=job_rv, suite_id="terminal-bench-2", episodes_jsonl=ep_path)
+                self.assertEqual(len(load_episodes(ep_path)), rows_before)
+                (trial_rv / "result.json").write_text(json.dumps({**doc_rv, "reward_valid": reward_valid}), encoding="utf-8")
+                self.assertEqual(ingest_harbor_job(job_dir=job_rv, suite_id="terminal-bench-2", episodes_jsonl=ep_path), 1)
+                ep_rv = load_episodes(ep_path)[-1]
+                self.assertEqual((ep_rv.passed, ep_rv.score), (reward_valid, 1.0 if reward_valid else 0.0), exc_type)
+
+            # A MASC trial that recorded its arm when setup started is checked against the requested arm.
             job_masc_nomt = root / "job-masc-nomt"
             trial_masc_nomt = job_masc_nomt / "fix-git__m1"
             trial_masc_nomt.mkdir(parents=True)
@@ -2224,6 +2261,18 @@ class TestReviewP2Fixes(unittest.TestCase):
                     }
                 ),
                 encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "no recorded MASC arm"):
+                ingest_harbor_job(
+                    job_dir=job_masc_nomt,
+                    suite_id="terminal-bench-2",
+                    episodes_jsonl=ep_path,
+                    harness_override="masc",
+                    arm_override="claude:claude-sonnet-4-5",
+                )
+            (trial_masc_nomt / "agent").mkdir()
+            (trial_masc_nomt / "agent" / "masc-arm.json").write_text(
+                json.dumps({"arm": "claude:claude-sonnet-4-5"}), encoding="utf-8"
             )
             with self.assertRaisesRegex(ValueError, "disagrees with arm_override"):
                 ingest_harbor_job(
@@ -2244,6 +2293,42 @@ class TestReviewP2Fixes(unittest.TestCase):
                 1,
             )
             self.assertEqual(load_episodes(ep_path)[-1].arm, "claude:claude-sonnet-4-5")
+
+            # A cancelled trial and one that failed before setup must not drop the finished trial beside them,
+            # even when the arm is not what the Harbor model name would map to.
+            job_mixed = root / "job-masc-mixed"
+            cc_arm = "claude-code:claude-sonnet-4-5"
+            for trial_name, exc_type, agent_files in (
+                ("done", None, {"masc-arm.json": {"arm": cc_arm}, "masc-turn.json": {"arm": cc_arm, "status": "ok"}}),
+                ("cancelled", "AgentTimeoutError", {"masc-arm.json": {"arm": cc_arm}}),
+                ("never-started", "EnvironmentStartTimeoutError", {}),
+            ):
+                trial_dir = job_mixed / f"{trial_name}__1"
+                (trial_dir / "agent").mkdir(parents=True)
+                for file_name, content in agent_files.items():
+                    (trial_dir / "agent" / file_name).write_text(json.dumps(content), encoding="utf-8")
+                doc = {
+                    "task_name": trial_name,
+                    "agent_info": {"name": "masc-keeper"},
+                    "config": {"agent": {"name": "masc-keeper", "model_name": "anthropic/claude-sonnet-4-5"}},
+                    "verifier_result": {"rewards": {"reward": 1.0}} if exc_type is None else None,
+                    "exception_info": exc_type and {"exception_type": exc_type, "exception_message": "boom"},
+                    "reward_valid": exc_type is None,
+                }
+                (trial_dir / "result.json").write_text(json.dumps(doc), encoding="utf-8")
+            self.assertEqual(
+                ingest_harbor_job(
+                    job_dir=job_mixed,
+                    suite_id="terminal-bench-2",
+                    episodes_jsonl=ep_path,
+                    harness_override="masc",
+                    arm_override=cc_arm,
+                ),
+                3,
+            )
+            mixed = {e.task_id: e for e in load_episodes(ep_path)[-3:]}
+            self.assertEqual({e.arm for e in mixed.values()}, {cc_arm})
+            self.assertEqual({k: e.passed for k, e in mixed.items()}, {"done": True, "cancelled": False, "never-started": False})
 
             # P2-2: Re-ingesting the same folder with a different model B must be refused and write 0 rows for model B.
             with self.assertRaisesRegex(ValueError, "disagrees with arm_override"):
@@ -2381,6 +2466,137 @@ class TestReviewP2Fixes(unittest.TestCase):
                     env_dict = captured["env"]
                     assert isinstance(env_dict, dict)
                     self.assertNotIn(sentinel_key, env_dict)
+
+
+# Stands in for the Docker CLI: `run` starts a detached process that outlives the
+# client, as a real container does, and `rm -f` is the only thing that stops it.
+_FAKE_DOCKER = r"""#!/bin/sh
+state="$(dirname "$0")/state"
+mkdir -p "$state"
+sub="$1"; shift
+if [ "$sub" = rm ]; then
+  if [ ! -f "$state/$2.pid" ]; then echo "Error: No such container: $2" >&2; exit 1; fi
+  kill -9 "$(cat "$state/$2.pid")"; rm -f "$state/$2.pid"; exit 0
+fi
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --name) name="$2"; shift 2;;
+    --mount) echo "$2" >> "$state/mounts"; shift 2;;
+    --workdir) shift 2;;
+    --*) shift;;
+    *) break;;
+  esac
+done
+shift
+env > "$state/env"
+if [ "$1" = writer ]; then
+  setsid sh -c 'while :; do echo x >> "$0"; sleep 0.05; done' "$2" >/dev/null 2>&1 </dev/null &
+  echo $! > "$state/$name.pid"
+  wait
+fi
+if [ "$1" = missing ]; then echo "exec: not found" >&2; exit 127; fi
+cat > "$state/stdin"
+"""
+
+
+@unittest.skipUnless(shutil.which("setsid"), "the fake container needs setsid")
+class TestContainerRunner(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        docker = self.root / "bin" / "docker"
+        docker.parent.mkdir()
+        docker.write_text(_FAKE_DOCKER, encoding="utf-8")
+        docker.chmod(0o755)
+        self.state = docker.parent / "state"
+        patched = mock.patch.dict(
+            os.environ,
+            {"PATH": f"{docker.parent}{os.pathsep}{os.environ['PATH']}", "MASC_BENCH_PARENT_SECRET_SENTINEL": "leak"},
+        )
+        patched.start()
+        self.addCleanup(patched.stop)
+        self.log = self.root / "log"
+
+    def _start_writer(self, runner: ContainerRunner, timeout_sec: float) -> None:
+        runner.run(image="img", command=["writer", str(self.log)], mounts=[], workdir="/", timeout_sec=timeout_sec)
+
+    def _assert_writer_stopped(self) -> None:
+        self.assertTrue(self.log.exists(), "the writer never ran")
+        size = self.log.stat().st_size
+        time.sleep(0.3)
+        self.assertEqual(self.log.stat().st_size, size, "the container is still writing")
+
+    def test_timeout_removes_the_container(self) -> None:
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self._start_writer(ContainerRunner(), 1.0)
+        self._assert_writer_stopped()
+
+    def test_close_stops_a_running_command_and_refuses_new_ones(self) -> None:
+        runner = ContainerRunner()
+        thread = threading.Thread(target=self._start_writer, args=(runner, 60.0))
+        thread.start()
+        deadline = time.monotonic() + 10
+        while not self.log.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        runner.close()
+        self._assert_writer_stopped()
+        thread.join(timeout=10)
+        self.assertFalse(thread.is_alive())
+        with self.assertRaisesRegex(RuntimeError, "episode has ended"):
+            self._start_writer(runner, 1.0)
+
+    def _run_episode(self, task: dict[str, object]) -> EpisodeRecord:
+        server = mock.MagicMock()
+        server.__enter__.return_value = server
+        server.masc_commit_sha = "deadbeef"
+        server.call_tool.return_value = {"post_id": "post-1"}
+        server.send_and_wait.side_effect = lambda *, keeper_name, **_: KeeperTurnResult(
+            keeper_name=keeper_name, operation_id="op", status="ok", reply_text="done", duration_ms=1,
+            input_tokens=1, output_tokens=1, cost_usd=0.0,
+        )
+        with mock.patch("scripts.bench.adapters.multi_keeper_orchestrator.IsolatedMascServer", return_value=server):
+            return run_collaborative_episode(
+                suite_id="cooperbench", task=task, arm="deepseek:deepseek-flash", topology="chain", rounds=1
+            )
+
+    def test_verifier_runs_in_a_container_with_the_worktrees_and_no_host_env(self) -> None:
+        worktree = self.root / "wt"
+        verifier = self.root / "verifier"
+        worktree.mkdir()
+        verifier.mkdir()
+        task: dict[str, object] = {
+            "id": "t",
+            "roles": [{"name": "back end", "prompt": "p", "worktree_path": str(worktree)}],
+            "verify_dir": str(verifier),
+            "verify_command": ["sh", "check.sh"],
+        }
+        ep = self._run_episode(task)
+        self.assertEqual((ep.passed, ep.status), (True, "ok"))
+        self.assertEqual(
+            (self.state / "mounts").read_text(encoding="utf-8").splitlines(),
+            [
+                f"type=bind,src={worktree.resolve()},dst=/workspaces/1-back_end",
+                f"type=bind,src={verifier.resolve()},dst=/verifier,readonly",
+            ],
+        )
+        self.assertEqual(
+            json.loads((self.state / "stdin").read_text(encoding="utf-8"))["worktrees"],
+            [{"role": "back end", "path": "/workspaces/1-back_end"}],
+        )
+        self.assertNotIn("MASC_BENCH_PARENT_SECRET_SENTINEL", (self.state / "env").read_text(encoding="utf-8"))
+
+        # A verifier that could not start measured nothing.
+        ep = self._run_episode({**task, "verify_command": ["missing"]})
+        self.assertEqual((ep.passed, ep.status), (False, "infra_error"))
+        self.assertIn("did not run", ep.error or "")
+
+    def test_linked_worktree_is_refused_before_any_turn(self) -> None:
+        worktree = self.root / "wt"
+        worktree.mkdir()
+        (worktree / ".git").write_text("gitdir: /elsewhere\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "standalone clone"):
+            self._run_episode({"id": "t", "roles": [{"name": "a", "prompt": "p", "worktree_path": str(worktree)}]})
 
 
 if __name__ == "__main__":

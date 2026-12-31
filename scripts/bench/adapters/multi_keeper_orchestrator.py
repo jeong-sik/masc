@@ -12,8 +12,10 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
+import threading
 import time
 import uuid
 from typing import Any
@@ -47,46 +49,151 @@ _DEFAULT_WORKTREE_SANDBOX_IMAGE = "alpine:3.20"
 _DOCKER_CLI_ENV_KEYS: tuple[str, ...] = ("PATH", "HOME", "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH")
 
 
+# `docker run` exit codes for a command that never started: daemon error, not executable, not found.
+_DOCKER_COMMAND_NOT_RUN: frozenset[int] = frozenset({125, 126, 127})
+
+
+class ContainerRunner:
+    """Runs commands in network-isolated containers and leaves none behind.
+
+    Killing the `docker` client does not stop its container, so every container
+    is named and removed by name when the client does not finish.
+    """
+
+    def __init__(self) -> None:
+        self._changed = threading.Condition()
+        self._active: set[str] = set()
+        self._closed = False
+
+    @staticmethod
+    def docker_bin() -> str:
+        found = shutil.which("docker")
+        if not found:
+            raise RuntimeError("Docker container isolation is required; unsandboxed host execution is refused")
+        return found
+
+    @staticmethod
+    def _cli_env() -> dict[str, str]:
+        return {k: os.environ[k] for k in _DOCKER_CLI_ENV_KEYS if k in os.environ}
+
+    def _remove(self, name: str) -> None:
+        done = subprocess.run(
+            [self.docker_bin(), "rm", "-f", name], env=self._cli_env(), capture_output=True, text=True, timeout=30
+        )
+        gone = "No such container" in done.stderr or "already in progress" in done.stderr
+        if done.returncode != 0 and not gone:
+            raise RuntimeError(f"container {name} may still be running: {done.stderr[-500:]}")
+
+    def run(
+        self,
+        *,
+        image: str,
+        command: list[str],
+        mounts: list[str],
+        workdir: str,
+        timeout_sec: float,
+        stdin: str = "",
+    ) -> subprocess.CompletedProcess[str]:
+        docker = self.docker_bin()
+        name = f"masc-bench-{uuid.uuid4().hex}"
+        with self._changed:
+            if self._closed:
+                raise RuntimeError("the episode has ended; no more commands are accepted")
+            self._active.add(name)
+        finished = False
+        try:
+            done = subprocess.run(
+                [
+                    docker,
+                    "run",
+                    "--rm",
+                    "--interactive",
+                    "--name",
+                    name,
+                    "--network=none",
+                    "--cap-drop=ALL",
+                    "--security-opt=no-new-privileges",
+                    *(arg for mount in mounts for arg in ("--mount", mount)),
+                    "--workdir",
+                    workdir,
+                    image,
+                    *command,
+                ],
+                env=self._cli_env(),
+                input=stdin,
+                capture_output=True,
+                text=True,
+                timeout=timeout_sec,
+            )
+            finished = True
+            return done
+        finally:
+            try:
+                if not finished:
+                    self._remove(name)
+            finally:
+                with self._changed:
+                    self._active.discard(name)
+                    self._changed.notify_all()
+
+    def close(self, timeout_sec: float = 60.0) -> None:
+        """Refuse new commands and return once every running container is gone."""
+        deadline = time.monotonic() + timeout_sec
+        with self._changed:
+            self._closed = True
+        while True:
+            with self._changed:
+                names = sorted(self._active)
+            if not names:
+                return
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"containers still running after {timeout_sec:.0f}s: {', '.join(names)}")
+            # A container can appear after its name is taken, so keep removing until each run() returns.
+            for name in names:
+                self._remove(name)
+            with self._changed:
+                self._changed.wait_for(lambda: not self._active, timeout=0.5)
+
+
+def _sandbox_image(*choices: Any) -> str:
+    for choice in choices:
+        if choice:
+            return str(choice)
+    return os.environ.get("MASC_BENCH_WORKTREE_IMAGE") or _DEFAULT_WORKTREE_SANDBOX_IMAGE
+
+
+def _resolve_worktree(path: str | Path) -> Path:
+    resolved = Path(path).resolve()
+    if not resolved.is_dir():
+        raise ValueError(f"worktree_path {resolved} is not a directory")
+    if (resolved / ".git").is_file():
+        raise ValueError(
+            f"worktree_path {resolved} comes from `git worktree add`; its Git data is outside the folder and is not "
+            f"visible in the container. Use a standalone clone."
+        )
+    return resolved
+
+
 def _make_git_worktree_proxy(
     repo_path: Path,
     keeper_label: str,
     *,
     sandbox_image: str | None = None,
+    runner: ContainerRunner | None = None,
 ) -> LoopbackMcpToolProxy:
     """Expose container-isolated exec and worktree-scoped read/write tools for a CooperBench worktree."""
     proxy = LoopbackMcpToolProxy(server_name=f"cooperbench-{keeper_label}")
-    resolved_repo = repo_path.resolve()
-    image = sandbox_image or os.environ.get("MASC_BENCH_WORKTREE_IMAGE") or _DEFAULT_WORKTREE_SANDBOX_IMAGE
+    resolved_repo = _resolve_worktree(repo_path)
+    image = _sandbox_image(sandbox_image)
+    containers = runner or ContainerRunner()
 
     def _run(args: dict[str, Any]) -> str:
-        cmd = str(args.get("command", ""))
-        docker_bin = shutil.which("docker")
-        if not docker_bin:
-            raise RuntimeError(
-                "repo_exec requires Docker container isolation; unsandboxed host execution is refused"
-            )
-        cli_env = {k: os.environ[k] for k in _DOCKER_CLI_ENV_KEYS if k in os.environ}
-        done = subprocess.run(
-            [
-                docker_bin,
-                "run",
-                "--rm",
-                "--network=none",
-                "--cap-drop=ALL",
-                "--security-opt=no-new-privileges",
-                "--mount",
-                f"type=bind,src={resolved_repo},dst=/workspace",
-                "--workdir",
-                "/workspace",
-                image,
-                "sh",
-                "-lc",
-                cmd,
-            ],
-            env=cli_env,
-            capture_output=True,
-            text=True,
-            timeout=int(args.get("timeout_sec") or 90),
+        done = containers.run(
+            image=image,
+            command=["sh", "-lc", str(args.get("command", ""))],
+            mounts=[f"type=bind,src={resolved_repo},dst=/workspace"],
+            workdir="/workspace",
+            timeout_sec=int(args.get("timeout_sec") or 90),
         )
         return json.dumps(
             {"return_code": done.returncode, "stdout": done.stdout[-12000:], "stderr": done.stderr[-4000:]},
@@ -140,6 +247,34 @@ def _make_git_worktree_proxy(
     return proxy
 
 
+def _verify_in_container(
+    *, task: dict[str, Any], roles: list[dict[str, Any]], payload: dict[str, Any]
+) -> subprocess.CompletedProcess[str]:
+    """Grade in a container: the worktrees hold code the model wrote."""
+    mounts: list[str] = []
+    worktrees: list[dict[str, str]] = []
+    for idx, role in enumerate(roles, start=1):
+        if not role.get("worktree_path"):
+            continue
+        role_name = str(role.get("name") or f"agent_{idx}")
+        slug = re.sub(r"[^A-Za-z0-9._-]+", "_", role_name)
+        target = f"/workspaces/{idx}-{slug}"
+        mounts.append(f"type=bind,src={_resolve_worktree(role['worktree_path'])},dst={target}")
+        worktrees.append({"role": role_name, "path": target})
+    workdir = "/"
+    if task.get("verify_dir"):
+        workdir = "/verifier"
+        mounts.append(f"type=bind,src={Path(str(task['verify_dir'])).resolve()},dst={workdir},readonly")
+    return ContainerRunner().run(
+        image=_sandbox_image(task.get("verify_image"), task.get("sandbox_image")),
+        command=[str(part) for part in task["verify_command"]],
+        mounts=mounts,
+        workdir=workdir,
+        timeout_sec=120,
+        stdin=json.dumps({**payload, "worktrees": worktrees}, ensure_ascii=False),
+    )
+
+
 def run_collaborative_episode(
     *,
     suite_id: str,
@@ -155,6 +290,14 @@ def run_collaborative_episode(
     roles: list[dict[str, Any]] = list(task.get("roles") or [])
     if not roles:
         raise ValueError(f"Task {task_id} must define at least one role")
+    verify_cmd = task.get("verify_command")
+    # Refuse an episode that could not be isolated or graded before paying for its turns.
+    worktree_paths = [role["worktree_path"] for role in roles if role.get("worktree_path")]
+    for path in worktree_paths:
+        _resolve_worktree(path)
+    if worktree_paths or verify_cmd:
+        ContainerRunner.docker_bin()
+    containers = ContainerRunner()
 
     started = time.monotonic()
     topo_guide = TOPOLOGY_INSTRUCTIONS.get(topology, TOPOLOGY_INSTRUCTIONS["graph"])
@@ -223,6 +366,7 @@ def run_collaborative_episode(
                     Path(worktree_path),
                     role_name,
                     sandbox_image=role.get("sandbox_image") or task.get("sandbox_image"),
+                    runner=containers,
                 )
                 proxy.start()
                 proxies.append(proxy)
@@ -258,8 +402,12 @@ def run_collaborative_episode(
                     with ThreadPoolExecutor(max_workers=len(roles)) as pool:
                         turns.extend(list(pool.map(_run_role, list(enumerate(roles)))))
         finally:
-            for proxy in proxies:
-                proxy.stop()
+            # A Keeper that timed out may still have a command running in its worktree.
+            try:
+                containers.close()
+            finally:
+                for proxy in proxies:
+                    proxy.stop()
 
         # Each Keeper's accounted_usage is a lifetime cumulative snapshot, so sum
         # only the final turn observed per Keeper (never sum earlier rounds).
@@ -282,20 +430,16 @@ def run_collaborative_episode(
         verified_pass = False
         score = 0.0
         verify_meta: dict[str, Any] = {}
-        verify_cmd = task.get("verify_command")
+        verify_error: str | None = None
         if isinstance(verify_cmd, list) and verify_cmd:
             payload = {
                 "task_id": task_id,
                 "topology": topology,
                 "replies": [{"keeper": t.keeper_name, "reply_text": t.reply_text, "status": t.status} for t in turns],
             }
-            done = subprocess.run(
-                verify_cmd,
-                input=json.dumps(payload, ensure_ascii=False),
-                text=True,
-                capture_output=True,
-                timeout=120,
-            )
+            done = _verify_in_container(task=task, roles=roles, payload=payload)
+            if done.returncode in _DOCKER_COMMAND_NOT_RUN:
+                verify_error = f"verify_command did not run (exit {done.returncode}): {done.stderr[-500:]}"
             verified_pass = done.returncode == 0
             score = 1.0 if verified_pass else 0.0
             verify_meta = {"verify_exit": done.returncode, "verify_stdout": done.stdout[-2000:], "verify_stderr": done.stderr[-2000:]}
@@ -311,9 +455,11 @@ def run_collaborative_episode(
 
         duration_ms = int((time.monotonic() - started) * 1000)
         errors = [f"{t.keeper_name}: {t.error}" for t in turns if t.error]
+        if verify_error is not None:
+            errors.append(verify_error)
         non_ok_statuses = [t.status for t in turns if t.status != "ok"]
         if not non_ok_statuses:
-            episode_status = "ok"
+            episode_status = "ok" if verify_error is None else "infra_error"
         elif "timeout" in non_ok_statuses:
             episode_status = "timeout"
         elif "transport_error" in non_ok_statuses:

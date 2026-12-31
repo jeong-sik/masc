@@ -306,38 +306,23 @@ def ingest_harbor_job(
             score = 0.0
             passed = False
 
-        # Harbor error_policy.py (commit 974b8743) grades only AgentTimeoutError and
-        # NonZeroAgentExitCodeError when the verifier still produced a valid reward;
-        # all other exceptions invalidate the reward.
-        gradable_harbor_exceptions = frozenset(
-            {
-                "AgentTimeoutError",
-                "NonZeroAgentExitCodeError",
-            }
-        )
-        harbor_provider_to_masc = {
-            "anthropic": "claude",
-            "claude": "claude",
-            "openai": "openai-responses",
-            "openai-responses": "openai-responses",
-            "google": "gemini",
-            "gemini": "gemini",
-            "openrouter": "openrouter",
-            "xai": "xai",
-            "zai": "glm-coding",
-            "glm-coding": "glm-coding",
-            "kimi": "kimi_coding",
-            "ollama": "ollama_cloud",
-        }
+        # Multi-step trials record a handled failure on the step, not on the trial.
+        exceptions = [
+            holder["exception_info"]
+            for holder in [result, *(result.get("step_results") or [])]
+            if isinstance(holder, dict) and isinstance(holder.get("exception_info"), dict)
+        ]
 
-        def _recorded_matches_override(recorded: str, override: str, *, is_masc: bool, from_masc_turn: bool) -> bool:
-            if recorded == override:
-                return True
-            if is_masc and not from_masc_turn and "/" in recorded and ":" in override:
-                provider, model = recorded.split("/", 1)
-                service = harbor_provider_to_masc.get(provider.lower(), provider.lower())
-                return f"{service}:{model}" == override
-            return False
+        # Harbor decides whether an exception voids the reward, including per-job
+        # overrides, and stores the answer as `reward_valid`. Do not re-derive it.
+        reward_valid = result.get("reward_valid")
+        if isinstance(reward_valid, bool):
+            has_valid_reward = has_valid_reward and reward_valid
+        elif has_valid_reward and exceptions:
+            raise ValueError(
+                f"Harbor trial {trial_dir} has a reward and an exception but no `reward_valid`, so the reward "
+                f"can be neither kept nor voided. Re-run it with a Harbor release that records `reward_valid`."
+            )
 
         # Check optional MASC turn artifact for exact MASC arm & operation_id.
         masc_turn_path = trial_dir / "agent" / "masc-turn.json"
@@ -345,30 +330,26 @@ def ingest_harbor_job(
 
         raw_agent_name = str(agent_info.get("name") or agent_cfg.get("name") or "unknown")
         harness = harness_override or ("masc" if raw_agent_name == "masc-keeper" else raw_agent_name)
-        masc_turn_arm = masc_turn.get("arm")
-        recorded_arm = masc_turn_arm or agent_cfg.get("model_name")
-        if (
-            arm_override is not None
-            and isinstance(recorded_arm, str)
-            and recorded_arm.strip()
-            and not _recorded_matches_override(
-                recorded_arm.strip(),
-                arm_override,
-                is_masc=(harness == "masc"),
-                from_masc_turn=bool(masc_turn_arm),
-            )
-        ):
+        if harness == "masc":
+            # setup() writes masc-arm.json before anything else; masc-turn.json exists only after a finished turn.
+            # Harbor moves agent/ under steps/<name>/ after each step of a multi-step trial.
+            arm_paths = [trial_dir / "agent" / "masc-arm.json", *sorted(trial_dir.glob("steps/*/agent/masc-arm.json"))]
+            masc_arm_record = next((_read_json(path) for path in arm_paths if path.is_file()), {})
+            recorded_arm = masc_turn.get("arm") or masc_arm_record.get("arm")
+            if recorded_arm is None and arm_override is not None and not exceptions:
+                raise ValueError(
+                    f"Harbor trial {trial_dir} finished with no recorded MASC arm, "
+                    f"so arm_override={arm_override!r} cannot be confirmed"
+                )
+        else:
+            recorded_arm = agent_cfg.get("model_name")
+        if arm_override is not None and recorded_arm is not None and recorded_arm != arm_override:
             raise ValueError(
                 f"Harbor trial {trial_dir} recorded model/arm {recorded_arm!r}, "
                 f"which disagrees with arm_override={arm_override!r}"
             )
-        arm = str(
-            masc_turn_arm
-            or (arm_override if harness == "masc" and arm_override else None)
-            or recorded_arm
-            or arm_override
-            or "unknown"
-        )
+        # A trial that failed before setup() ran no model, so it counts against the requested arm.
+        arm = str(recorded_arm or arm_override or agent_cfg.get("model_name") or "unknown")
         dedupe_key = (suite_id, harness, arm, str(trial_dir.resolve()))
         if dedupe_key in seen_trials:
             continue
@@ -379,8 +360,8 @@ def ingest_harbor_job(
         run_idx = max_run_by_task.get(tkey, 0) + 1
         max_run_by_task[tkey] = run_idx
 
-        exc_info = result.get("exception_info")
-        exc_type = str(exc_info.get("exception_type", "")) if isinstance(exc_info, dict) else ""
+        exc_info = exceptions[0] if exceptions else {}
+        exc_type = str(exc_info.get("exception_type", ""))
         status = "ok"
         error_msg = None
         if exc_info:
@@ -393,7 +374,7 @@ def ingest_harbor_job(
             status = "infra_error"
             error_msg = "missing_or_unreadable_harbor_rewards"
 
-        if not has_valid_reward or (exc_info and exc_type not in gradable_harbor_exceptions):
+        if not has_valid_reward:
             passed = False
             score = 0.0
 

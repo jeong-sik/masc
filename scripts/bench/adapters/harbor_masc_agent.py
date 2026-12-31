@@ -209,6 +209,9 @@ class MascKeeperAgent(BaseAgent):
     async def setup(self, environment: BaseEnvironment) -> None:
         self._loop = asyncio.get_running_loop()
         self.logs_dir.mkdir(parents=True, exist_ok=True)
+        # masc-turn.json is written only after a finished turn, so record the arm
+        # first for trials that Harbor cancels or that fail during setup.
+        (self.logs_dir / "masc-arm.json").write_text(json.dumps({"arm": self._arm}) + "\n", encoding="utf-8")
         self._proxy = LoopbackMcpToolProxy(server_name="harbor-env-bridge")
         self._register_environment_tools(self._proxy, environment)
         self._proxy.start()

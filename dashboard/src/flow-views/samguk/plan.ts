@@ -62,7 +62,7 @@ export function atlasOf(scene: FlowScene, view: View, previous: Atlas | null = n
       place: { width: 136, tall: 106, aside: 0, down: 74, radius: 54 },
       wide: { width: 196, tall: 142, aside: 0, down: 74, radius: 84 },
       lane: 20, between: 40, apart: 20, swing: 26, length: 620,
-    })
+    }, previous?.provinces)
     const bottom = Math.max(roster.bottom, map.bottom + 26, y + h - PAD) + PAD
     return { map, officers: roster.officers, bottom,
       area: { ...area, height: bottom - y - PAD }, roll: rect(left, y, width, bottom - y - PAD) }

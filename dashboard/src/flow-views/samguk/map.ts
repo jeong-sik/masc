@@ -1,6 +1,6 @@
 import type { Paint } from '../kit/canvas'
 import { flowCount, flowTitle, label, numberOf, rect } from '../kit/canvas-words'
-import { alongTrail, limbsOf, trailTo, type Garland, type Hanging } from '../kit/garland'
+import { alongTrail, limbsOf, trafficOf, trailTo, type Garland, type Hanging } from '../kit/garland'
 import type { Point } from '../kit/rail'
 import { sourceName } from '../kit/routes'
 import { stepsAlong } from '../kit/trails'
@@ -60,9 +60,9 @@ function strip(c: Pen, text: string, middle: number, y: number, most: number, mo
 }
 
 /** Where who receives stands: beside the road, with room for a flag and a queue on the far side. */
-function seatOf({ stop: { keeper }, port, width }: Hanging, heading: 1 | -1) {
+function seatOf({ stop: { keeper }, port, width, large }: Hanging, heading: 1 | -1) {
   const middle = (width - 2) / 2
-  return port.x + 12 + heading * (width > 150 ? 52 : middle - 12 - (keeper && keeper.backlog !== 0 ? 20 : 0))
+  return port.x + 12 + heading * (large ? 52 : middle - 12 - (keeper && keeper.backlog !== 0 ? 20 : 0))
 }
 
 /** Paved roads of one flow. All edges come before all pavements, so that a fork has no seam. */
@@ -72,8 +72,8 @@ function roads(p: Paint, area: Garland, peak: number) {
   const lit = ({ stop }: Hanging) => p.light.line(flow.id, stop.receiver.end.keepers)
   const wide = (n: number) => 2 + 2 * Math.round(3 * Math.sqrt(Math.min(1, n / peak)))
   const parts = limbs.flatMap(({ place, stem, ahead, branch }) => [
-    { way: stepsAlong(stem, 4), bright: ahead.some(lit), size: wide(ahead.reduce((n, { stop }) => n + (stop.receiver.delivered ?? 0), 0)) },
-    { way: stepsAlong([...branch, { x: seatOf(place, area.heading), y: place.centre.y }], 4), bright: lit(place), size: wide(place.stop.receiver.delivered ?? 0) },
+    { way: stepsAlong(stem, 4), traffic: trafficOf(flow, ahead), bright: ahead.some(lit), size: wide(ahead.reduce((n, { stop }) => n + (stop.receiver.delivered ?? 0), 0)) },
+    { way: stepsAlong([...branch, { x: seatOf(place, area.heading), y: place.centre.y }], 4), traffic: trafficOf(flow, [place]), bright: lit(place), size: wide(place.stop.receiver.delivered ?? 0) },
   ])
   c.save()
   for (const [more, surface] of [[6, ink], [4, '#ac7943'], [0, colour]] as const) for (const { way, bright, size } of parts) {
@@ -81,7 +81,8 @@ function roads(p: Paint, area: Garland, peak: number) {
     const s = size + more
     for (const { x, y } of way) fill(c, 2 * Math.round((x - s / 2) / 2), 2 * Math.round((y - s / 2) / 2), s, s, surface)
   }
-  if (flow.on) for (const { way, bright } of parts) {
+  // Footprints, where somebody came.
+  for (const { way, traffic, bright } of parts) if (traffic === 'full') {
     c.globalAlpha = bright ? 1 : 0.32
     for (let i = 2; i < way.length; i += 5) { const at = way[i]; if (at) fill(c, at.x - 1, at.y - 1, 2, 2, paper) }
   }
@@ -114,7 +115,7 @@ function camp(p: Paint, site: Hanging, heading: 1 | -1, colour: string) {
     strip(c, receiver.end.title, middle, y + height - 20, room)
     return
   }
-  const waiting = keeper.backlog, wide = width > 150, seat = seatOf(site, heading)
+  const waiting = keeper.backlog, wide = site.large, seat = seatOf(site, heading)
   if (wide || keeper.activity === 'turning') castle(c, { x: seat, y: foot + 2 }, 2, 1, colour)
   soldier(p, keeper.name, seat, foot, keeper.activity === 'turning', false, 2)
   if (waiting !== 0) {

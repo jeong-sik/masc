@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { canvasGround } from '../kit/canvas'
-import { keeper, NOW, sample, working } from '../kit/scenes.test-fixture'
+import { flow, keeper, NOW, sample, scene, working } from '../kit/scenes.test-fixture'
 import { checkTargets } from '../kit/targets.test-fixture'
 import { crown, inlayOf } from './plan'
 
@@ -21,6 +21,15 @@ describe('the inlaid cabinet', () => {
       }
     })
   }
+
+  it('lets no medallion touch another where long and short queues take turns', () => {
+    const people = Array.from({ length: 40 }, (_, i) => keeper('lamp-' + i, { backlog: i % 2 === 0 ? 40 : 1 }))
+    const facts = scene(people, [flow('all', 0, people.map(k => [k.name, 3]))]), view = { width: 1600, height: 900 }
+    const { sprays } = inlayOf(facts, view), places = sprays.flatMap(spray => spray.places)
+    for (const [i, a] of places.entries()) for (const b of places.slice(i + 1)) {
+      expect(a.x + a.width <= b.x + 0.01 || b.x + b.width <= a.x + 0.01 || a.y + a.height <= b.y + 0.01 || b.y + b.height <= a.y + 0.01).toBe(true)
+    }
+  })
 
   it('lengthens the crown only for the observed age of a running turn', () => {
     const lamp = working('one')

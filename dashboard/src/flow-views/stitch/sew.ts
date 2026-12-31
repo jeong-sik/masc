@@ -1,6 +1,6 @@
 import { flowCount, flowTitle, activity, census, disk, inView, label, numberOf, rect } from '../kit/canvas-words'
 import type { Paint } from '../kit/canvas'
-import { alongTrail, limbsOf, trailTo, type Garland, type Hanging } from '../kit/garland'
+import { alongTrail, limbsOf, trafficOf, trailTo, type Garland, type Hanging } from '../kit/garland'
 import type { Point } from '../kit/rail'
 import { sourceName } from '../kit/routes'
 import { randomOf } from '../kit/seeds'
@@ -80,16 +80,16 @@ function spool(p: Paint, vine: Garland) {
 /** One thick thread, laid in slow turns. It is as thick as all that still goes along it. */
 function thread(p: Paint, vine: Garland, peak: number) {
   const { c } = p, { flow } = vine.route, limbs = limbsOf(vine)
-  const dye = flow.on ? floss[flow.tint] ?? ivory : '#a897a7', open = flow.on && flow.delivered !== null
+  const dye = flow.on ? floss[flow.tint] ?? ivory : '#a897a7'
   const lit = ({ stop }: Hanging) => p.light.line(flow.id, stop.receiver.end.keepers)
   const wide = (n: number) => 2.6 + 7.4 * Math.sqrt(Math.min(1, n / peak))
   const parts = limbs.flatMap(({ place, stem, ahead, branch }) => [
-    { way: stem, bright: ahead.some(lit), size: wide(ahead.reduce((n, { stop }) => n + (stop.receiver.delivered ?? 0), 0)) },
-    { way: [...branch, hoopOf(place, vine.heading)], bright: lit(place), size: wide(place.stop.receiver.delivered ?? 0) },
+    { way: stem, traffic: trafficOf(flow, ahead), bright: ahead.some(lit), size: wide(ahead.reduce((n, { stop }) => n + (stop.receiver.delivered ?? 0), 0)) },
+    { way: [...branch, hoopOf(place, vine.heading)], traffic: trafficOf(flow, [place]), bright: lit(place), size: wide(place.stop.receiver.delivered ?? 0) },
   ])
-  const run = (colour: string, size: (n: number) => number, drop: number) => {
+  const run = (ways: typeof parts, colour: string, size: (n: number) => number, drop: number) => {
     c.strokeStyle = colour
-    for (const { way, bright, size: n } of parts) {
+    for (const { way, bright, size: n } of ways) {
       c.globalAlpha = bright ? 1 : 0.22
       c.lineWidth = size(n)
       c.beginPath()
@@ -99,15 +99,15 @@ function thread(p: Paint, vine: Garland, peak: number) {
   }
   c.save()
   c.lineCap = c.lineJoin = 'round'
-  if (!open) c.setLineDash([2, 9])
-  run('#0a040b8c', n => n + 2.5, 2.5)
-  run(dye, n => n, 0)
-  if (open) {
-    // Two plies, wound round each other.
-    c.lineCap = 'butt'
-    c.setLineDash([3, 8])
-    run('#fff6dc66', n => n * 0.5, 0)
+  for (const [ways, dash] of [[parts.filter(part => part.traffic !== 'broken'), []], [parts.filter(part => part.traffic === 'broken'), [2, 9]]] as const) {
+    c.setLineDash([...dash])
+    run(ways, '#0a040b8c', n => n + 2.5, 2.5)
+    run(ways, dye, n => n, 0)
   }
+  // Two plies, wound round each other, where something came. A bare thread has one.
+  c.lineCap = 'butt'
+  c.setLineDash([3, 8])
+  run(parts.filter(part => part.traffic === 'full'), '#fff6dc66', n => n * 0.5, 0)
   c.setLineDash([])
   for (const { place } of limbs) {
     const { port, stop: { receiver } } = place, x = port.x + 12, y = port.y + 12
@@ -128,8 +128,8 @@ function thread(p: Paint, vine: Garland, peak: number) {
 }
 
 /** Where the hoop is: beside the thread, with room for a number on the far side. */
-function hoopOf({ stop: { keeper }, port, width, centre }: Hanging, heading: 1 | -1): Point {
-  const beside = width > 150 ? 60 : keeper && keeper.backlog !== 0 ? 47 : width / 2 - 8
+function hoopOf({ stop: { keeper }, port, width, centre, large }: Hanging, heading: 1 | -1): Point {
+  const beside = large ? 60 : keeper && keeper.backlog !== 0 ? 47 : width / 2 - 8
   return { x: port.x + 12 + heading * beside, y: centre.y }
 }
 
@@ -148,7 +148,7 @@ function patch(p: Paint, place: Hanging, heading: 1 | -1, cloth: Cloth) {
     label(c, numberOf(receiver.delivered) + '건', rect(x + 8, y + height - 26, width - 16, 17), plain, 13, ivory, 'center', 'figure')
     return
   }
-  const waiting = keeper.backlog, wide = width > 150, present = isPresent(keeper)
+  const waiting = keeper.backlog, wide = place.large, present = isPresent(keeper)
   const r = wide ? 42 : waiting !== 0 ? 29 : present ? 38 : 26
   cloth.hoop(p, keeper.name, at.x, at.y, r, present)
   if (waiting !== 0) {

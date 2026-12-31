@@ -2,7 +2,7 @@ import { bodyOf, spritesOf, type Sprites } from '../kit/candles/sprites'
 import type { Candle } from '../candle'
 import type { Paint } from '../kit/canvas'
 import { activity, census, dim, disk, flowCount, flowTitle, font, inView, label, numberOf, portrait, rect } from '../kit/canvas-words'
-import { alongTrail, limbsOf, trailTo, type Garland, type Hanging } from '../kit/garland'
+import { alongTrail, limbsOf, trafficOf, trailTo, type Garland, type Hanging } from '../kit/garland'
 import type { Point } from '../kit/rail'
 import { sourceName } from '../kit/routes'
 import type { Box, LookStage } from '../look'
@@ -34,12 +34,12 @@ function band(c: Pen, way: readonly Point[], colour: string, width: number) {
 /** Bridges of light. All kerbs come before all lanes, so that a fork is one piece. */
 function street(p: Paint, avenue: Garland, peak: number) {
   const { c } = p, { flow } = avenue.route, limbs = limbsOf(avenue)
-  const shade = flow.on ? tone(flow.tint) : '#b0a0ae', open = flow.on && flow.delivered !== null
+  const shade = flow.on ? tone(flow.tint) : '#b0a0ae'
   const lit = ({ stop }: Hanging) => p.light.line(flow.id, stop.receiver.end.keepers)
   const wide = (n: number) => 2 + 7 * Math.sqrt(Math.min(1, n / peak))
   const parts = limbs.flatMap(({ place, stem, ahead, branch }) => [
-    { way: stem, bright: ahead.some(lit), size: wide(ahead.reduce((n, { stop }) => n + (stop.receiver.delivered ?? 0), 0)) },
-    { way: [...branch, houseOf(place, avenue.heading)], bright: lit(place), size: wide(place.stop.receiver.delivered ?? 0) },
+    { way: stem, traffic: trafficOf(flow, ahead), bright: ahead.some(lit), size: wide(ahead.reduce((n, { stop }) => n + (stop.receiver.delivered ?? 0), 0)) },
+    { way: [...branch, houseOf(place, avenue.heading)], traffic: trafficOf(flow, [place]), bright: lit(place), size: wide(place.stop.receiver.delivered ?? 0) },
   ])
   c.save()
   c.lineCap = c.lineJoin = 'round'
@@ -47,11 +47,12 @@ function street(p: Paint, avenue: Garland, peak: number) {
     c.globalAlpha = bright ? 1 : 0.23
     band(c, way, colour, size + more)
   }
-  if (!open) c.setLineDash([5, 7])
-  for (const { way, bright, size } of parts) {
+  for (const { way, traffic, bright, size } of parts) {
     c.globalAlpha = bright ? 1 : 0.23
+    c.setLineDash(traffic === 'broken' ? [5, 7] : [])
     band(c, way, shade, size)
-    if (open) band(c, way, ivory, 1)
+    // Light runs down the middle where something came.
+    if (traffic === 'full') band(c, way, ivory, 1)
   }
   c.setLineDash([])
   for (const { place } of limbs) {

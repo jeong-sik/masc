@@ -41,7 +41,7 @@ export function districtOf(scene: FlowScene, view: View, previous: District | nu
     place: { width: 134, tall: 150, aside: 0, down: 150 - WORDS, radius: 54 },
     wide: { width: 168, tall: 158, aside: 0, down: 158 - WORDS, radius: 70 },
     lane: 12, between: 30, apart: 8, swing: 26, length: 700,
-  })
+  }, previous?.streets)
   const strands = strandsIn(routes, garlands.length ? bottom + 16 : bay.y, PAD, span, 150, 166, 20)
   const edge = strands.regions.map(place => ({ ...place, foot: footOf(place) }))
   const peak = Math.max(1, ...routes.lines.map(l => l.flow.delivered ?? 0))

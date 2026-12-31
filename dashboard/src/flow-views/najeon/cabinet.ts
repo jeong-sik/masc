@@ -1,7 +1,7 @@
 import type { Box } from '../look'
 import { inside, type Paint } from '../kit/canvas'
 import { activity, census, dim, disk, flowCount, flowTitle, inView, label, numberOf, portrait, rect } from '../kit/canvas-words'
-import { alongTrail, leavesAt, limbsOf, trailTo, waveAt, type Garland, type Hanging } from '../kit/garland'
+import { alongTrail, leavesAt, limbsOf, trafficOf, trailTo, waveAt, type Garland, type Hanging } from '../kit/garland'
 import { isGone, isPresent, type SceneAsk, type SceneKeeper } from '../scene'
 import { crown, type Inlay } from './plan'
 import { amber, fine, gilt, ivory, lacquer, leaf, leaning, mother, pearl, type peonies, ribbon, seedOf, sign } from './shell'
@@ -21,7 +21,7 @@ function drawer(c: Pen, { x, y, width, height }: Box) {
   c.fillRect(x, y, width, height)
   const border = (inset: number, wide: number, seed: number) => {
     const l = x + inset, t = y + inset, r = x + width - inset, b = y + height - inset
-    ribbon(c, [{ x: l, y: t }, { x: r, y: t }, { x: r, y: b }, { x: l, y: b }, { x: l, y: t }], () => wide, { hue: 338, light: 0, seed, live: true })
+    ribbon(c, [{ x: l, y: t }, { x: r, y: t }, { x: r, y: b }, { x: l, y: b }, { x: l, y: t }], () => wide, { hue: 338, light: 0, seed, traffic: 'full' })
   }
   border(2, 3, 11)
   border(8, 1.4, 60)
@@ -63,10 +63,10 @@ function stems(p: Paint, spray: Garland, peak: number, light: number) {
   const clear = (x: number, y: number) => !inside(spray.source, x, y)
     && places.every(({ x: left, y: top, width, height }) => !inside({ x: left, y: top + height - 40, width, height: 40 }, x, y))
   for (const [i, { place, stem, ahead, branch }] of limbsOf(spray).entries()) {
-    const { receiver } = place.stop, live = flow.on && receiver.delivered !== null, to = leavesAt(spray, place)
+    const { receiver } = place.stop, traffic = trafficOf(flow, [place]), to = leavesAt(spray, place)
     c.save()
     c.globalAlpha = ahead.some(lit) ? 1 : 0.24
-    ribbon(c, stem, () => wideFor(sum(ahead)), { hue, light, seed: seed + i * 40, live: flow.on })
+    ribbon(c, stem, () => wideFor(sum(ahead)), { hue, light, seed: seed + i * 40, traffic: trafficOf(flow, ahead) })
     c.globalAlpha = lit(place) ? 1 : 0.24
     // Off the stem, then round the face in one sweep that thins out to nothing.
     const { centre, radius } = place, way = [...branch], turn = heading * (place.over ? 1 : -1)
@@ -76,8 +76,8 @@ function stems(p: Paint, spray: Garland, peak: number, light: number) {
       way.push({ x: centre.x + r * Math.cos(start + turn * a), y: centre.y + r * Math.sin(start + turn * a) })
     }
     const width = wideFor(receiver.delivered ?? 0)
-    ribbon(c, way, part => width * Math.min(1, 2.2 * (1 - part)), { hue, light, seed: seed + i * 40 + 17, live })
-    if (live) {
+    ribbon(c, way, part => width * Math.min(1, 2.2 * (1 - part)), { hue, light, seed: seed + i * 40 + 17, traffic })
+    if (traffic === 'full') {
       const away = place.over ? 1 : -1, size = 30 + (seed + i * 7) % 3 * 6, y = waveAt(wave, to)
       if ([10, 26, 40].every(out => clear(to + heading * out, y + away * (8 + out * 0.4)))) leaf(c, to, y, heading === 1 ? away * 0.55 : Math.PI - away * 0.55, size, hue, seed + i * 3, heading === away ? 1 : -1)
     }
@@ -188,7 +188,7 @@ export function cabinet(p: Paint, layout: Inlay, flowers: Flowers) {
   c.fillStyle = light
   c.fillRect(0, top, width, height)
   c.lineWidth = 1
-  ribbon(c, [{ x: 0, y: 40 }, { x: width, y: 40 }], () => 3, { hue: 158, light: shine, seed: 5, live: true })
+  ribbon(c, [{ x: 0, y: 40 }, { x: width, y: 40 }], () => 3, { hue: 158, light: shine, seed: 5, traffic: 'full' })
   label(c, '촛불 자개장', rect(22, 4, 245, 33), sign, 22, gilt)
   label(c, census(scene), rect(width - 329, 6, 307, 28), fine, 16, ivory, 'right')
   if (!scene.asks?.length) label(c, scene.asks === null ? '질문 미확인' : '열린 질문이 없습니다',

@@ -4,6 +4,7 @@
  * the page is as long as its flows are: what is left stays empty, now on one side, now on the other. The next line
  * rises into the room the one above it left. Only who receives from whom decides where a thing stands. */
 import type { Box } from '../look'
+import type { SceneFlow } from '../scene'
 import type { Region, Terminal } from './canvas'
 import { rect } from './canvas-words'
 import { needsQueueSpace } from './places'
@@ -18,6 +19,8 @@ export interface Hanging extends Box {
   readonly stop: Stop
   readonly port: Terminal
   readonly over: boolean
+  /** It has the room of a long queue. */
+  readonly large: boolean
   /** What the way there goes round: it arrives on the side that is nearer to the source. */
   readonly centre: Point
   readonly radius: number
@@ -56,28 +59,31 @@ interface Word { readonly route: Route; readonly stops: readonly Stop[]; readonl
 const OVERTAKE = 0.5
 /** How much of the empty room of a line stands before its first flow. */
 const INDENTS = [0.12, 0.88, 0.45, 0.7, 0.25]
-const roomOf = (stop: Stop, size: Measures) => needsQueueSpace(stop.keeper) ? size.wide : size.place
+/** Who had the room of a long queue keeps it while the queue is a little shorter, so that nobody after them moves. */
+const largeIn = (garlands: readonly Garland[]): ReadonlySet<string> =>
+  new Set(garlands.flatMap(g => g.places.flatMap(({ large, stop }) => large && stop.keeper ? [stop.keeper.name] : [])))
 
 /** From the source on: who hangs over the line and who under it, each side with room for its own only. */
-function* hangingFrom(stops: readonly Stop[], size: Measures, start: number, limit: number) {
+function* hangingFrom(stops: readonly Stop[], size: Measures, held: ReadonlySet<string>, start: number, limit: number) {
   const ends = [start, start]
   let next = start
   for (const [i, stop] of stops.entries()) {
-    const side = i % 2, room = roomOf(stop, size), width = Math.min(room.width, limit), from = Math.max(next, ends[side] ?? start)
+    const side = i % 2, large = needsQueueSpace(stop.keeper, stop.keeper !== null && held.has(stop.keeper.name))
+    const room = large ? size.wide : size.place, width = Math.min(room.width, limit), from = Math.max(next, ends[side] ?? start)
     ends[side] = from + width
     next = from + width * OVERTAKE
-    yield { stop, side, from, width, room, end: Math.max(...ends) }
+    yield { stop, side, large, from, width, room, end: Math.max(...ends) }
   }
 }
 
-function wordsOf(route: Route, size: Measures, width: number): Word[] {
+function wordsOf(route: Route, size: Measures, held: ReadonlySet<string>, width: number): Word[] {
   const words: Word[] = []
   let at = 0
   do {
     const from = at, continued = from > 0
     const begin = Math.min(width, size.source(route, continued).width)
     let span = begin
-    for (const { end } of hangingFrom(route.stops.slice(from), size, begin, width)) {
+    for (const { end } of hangingFrom(route.stops.slice(from), size, held, begin, width)) {
       if (at > from && end > width) break
       span = Math.min(width, end)
       at++
@@ -87,10 +93,10 @@ function wordsOf(route: Route, size: Measures, width: number): Word[] {
   return words
 }
 
-function linesOf(routes: Routes, size: Measures, width: number): Word[][] {
+function linesOf(routes: Routes, size: Measures, held: ReadonlySet<string>, width: number): Word[][] {
   const lines: Word[][] = []
   let left = 0
-  for (const route of routes.lines) for (const word of wordsOf(route, size, width)) {
+  for (const route of routes.lines) for (const word of wordsOf(route, size, held, width)) {
     if (!lines.length || word.width + size.between > left) { lines.push([]); left = width + size.between }
     lines.at(-1)?.push(word)
     left -= word.width + size.between
@@ -99,11 +105,12 @@ function linesOf(routes: Routes, size: Measures, width: number): Word[][] {
 }
 
 /** The room is as deep as the flows need. It must be wide enough for the first source with one wide place beside it:
- * a narrower window shows the list instead (`look-size.ts`). */
-export function garlandsIn(routes: Routes, room: Pick<Box, 'x' | 'y' | 'width'>, size: Measures) {
+ * a narrower window shows the list instead (`look-size.ts`). `before` is what was drawn last. */
+export function garlandsIn(routes: Routes, room: Pick<Box, 'x' | 'y' | 'width'>, size: Measures, before: readonly Garland[] = []) {
+  const held = largeIn(before)
   const garlands: Garland[] = [], regions: Region[] = [], terminals: Terminal[] = []
   const skyline = skylineIn(room, size.apart)
-  for (const [number, words] of linesOf(routes, size, room.width).entries()) {
+  for (const [number, words] of linesOf(routes, size, held, room.width).entries()) {
     const free = room.width - words.reduce((sum, word) => sum + word.width, 0) - (words.length - 1) * size.between
     const wave = { y: 0, swing: size.swing, phase: number * 2.4, length: size.length }
     let x = room.x + free * (INDENTS[number % INDENTS.length] ?? 0) * (words.length > 1 ? 0.5 : 1)
@@ -116,12 +123,12 @@ export function garlandsIn(routes: Routes, room: Pick<Box, 'x' | 'y' | 'width'>,
       const middleOfSource = start + heading * sourceWidth / 2
       const heart = { x: middleOfSource, y: waveAt(wave, middleOfSource) }
       const source = rect(heart.x - sourceWidth / 2, heart.y - own.above, sourceWidth, own.above + own.below)
-      const places = [...hangingFrom(stops, size, sourceWidth, width)].map(({ stop, side, from, width: w, room: { tall, aside, down, radius } }) => {
+      const places = [...hangingFrom(stops, size, held, sourceWidth, width)].map(({ stop, side, large, from, width: w, room: { tall, aside, down, radius } }) => {
         const middle = start + heading * (from + w / 2)
         const over = (side + route.number) % 2 === 0, line = waveAt(wave, middle)
         const top = over ? line - size.lane - tall : line + size.lane
         const centre = { x: middle - heading * aside, y: top + down }
-        return { stop, over, centre, radius, ...rect(middle - w / 2, top, w, tall) }
+        return { stop, over, large, centre, radius, ...rect(middle - w / 2, top, w, tall) }
       })
       x += width + gap
       return { route, continued, heading, heart, source, places }
@@ -187,6 +194,16 @@ export function limbsOf(garland: Garland): Limb[] {
     from = to
     return { place, stem, ahead: places.slice(i), branch: trailTo(garland, place, to) }
   })
+}
+
+/** What a way shows of the day. `broken`: the flow is off, or nobody could read how much came. `bare`: nothing came.
+ * `full`: something did. A way that carried nothing must not look like one that did. */
+export type Traffic = 'broken' | 'bare' | 'full'
+export function trafficOf(flow: Pick<SceneFlow, 'on'>, ahead: readonly Hanging[]): Traffic {
+  if (!flow.on) return 'broken'
+  const counts = ahead.map(({ stop }) => stop.receiver.delivered)
+  if (counts.some(count => count !== null && count > 0)) return 'full'
+  return counts.includes(null) ? 'broken' : 'bare'
 }
 
 /** The point so far along a trail, 0 to 1. */

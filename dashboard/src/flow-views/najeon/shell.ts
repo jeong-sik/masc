@@ -3,6 +3,7 @@
  * Every piece is sawn from another part of the shell and lies at its own angle, so that two neighbours never shine
  * alike. A stem is a ribbon of short pieces laid end to end. */
 import { disk, font } from '../kit/canvas-words'
+import type { Traffic } from '../kit/garland'
 import type { Point } from '../kit/rail'
 import { randomOf } from '../kit/seeds'
 import { sheet } from '../kit/sheets'
@@ -67,9 +68,11 @@ export function toneOf(far: number, hue: number, light: number) {
 const PIECE = 7
 /** So many steps lie between two joints. */
 const JOINT = 6
-export interface Ribbon { readonly hue: number; readonly light: number; readonly seed: number; readonly live: boolean }
-/** One smooth band with a hair of lacquer where two strips meet. Where nothing runs, only every other strip is left. */
-export function ribbon(c: Pen, way: readonly Point[], wide: (part: number) => number, { hue, light, seed, live }: Ribbon) {
+export interface Ribbon { readonly hue: number; readonly light: number; readonly seed: number; readonly traffic: Traffic }
+/** One smooth band with a hair of lacquer where two strips meet. It shines only where something came: else it is bare
+ * wire, and where nothing is known to run only every other strip is left. */
+export function ribbon(c: Pen, way: readonly Point[], wide: (part: number) => number, { hue, light, seed, traffic }: Ribbon) {
+  const shines = traffic === 'full'
   const steps = stepsAlong(way, PIECE), end = way.at(-1)
   if (end) steps.push(end)
   const edges = steps.map((at, i) => {
@@ -80,19 +83,19 @@ export function ribbon(c: Pen, way: readonly Point[], wide: (part: number) => nu
   })
   for (let i = 0; i + 1 < edges.length; i++) {
     const a = edges[i], b = edges[i + 1]
-    if (!a || !b || (!live && Math.floor(i / 2) % 2)) continue
+    if (!a || !b || (traffic === 'broken' && Math.floor(i / 2) % 2)) continue
     c.beginPath()
     c.moveTo(a.x + a.nx, a.y + a.ny)
     c.lineTo(b.x + b.nx, b.y + b.ny)
     c.lineTo(b.x - b.nx, b.y - b.ny)
     c.lineTo(a.x - a.nx, a.y - a.ny)
     c.closePath()
-    c.fillStyle = c.strokeStyle = live ? toneOf(seed * 31 + i * PIECE, hue, light) : '#75625f'
+    c.fillStyle = c.strokeStyle = shines ? toneOf(seed * 31 + i * PIECE, hue, light) : '#75625f'
     c.lineWidth = 0.6
     c.fill()
-    if (live) c.stroke()
+    if (traffic !== 'broken') c.stroke()
   }
-  if (!live) return
+  if (!shines) return
   c.strokeStyle = '#140b0f8c'
   c.lineWidth = 0.7
   for (let i = JOINT; i < edges.length - 1; i += JOINT) {

@@ -53,6 +53,13 @@ describe('the route map', () => {
     }
   })
 
+  it('lays paper as far down as the timetable goes', () => {
+    const flows = Array.from({ length: 40 }, (_, i) => flow('empty-' + i, 0, []))
+    const layout = mapOf(scene([keeper('one')], flows), { width: 1670, height: 600 })
+    expect(layout.legend.y + layout.legend.height).toBeGreaterThan(600)
+    expect(layout.paper.y + layout.paper.height).toBe(layout.height)
+  })
+
   it('goes straight down where a long line turns at the edge', () => {
     const people = Array.from({ length: 23 }, (_, i) => keeper(`name-${i}`))
     const facts = scene(people, [flow('long', 0, people.map(k => [k.name, 3])), flow('short', 1, [['name-0', 2]])])

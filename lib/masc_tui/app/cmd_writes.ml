@@ -283,8 +283,8 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
       let result = read (Wire_connectors.decode_binding_change ~connector ~target
                            ~keeper_name ~change:Unbind) in
       say (Reply_binding_change { modal_submission_id = None; result })
-  | Post_repo_add { url; branch; modal_submission_id } ->
-      let result = read (Wire_infra.decode_repo_add ~url ~branch) in
+  | Post_repo_add { url; modal_submission_id } ->
+      let result = read (Wire_infra.decode_repo_add ~url) in
       say (Reply_repo_add { modal_submission_id; result })
   | Post_task_cancel { task_id; _ } ->
       let receipt = read (Wire_tasks.decode_task_cancel ~task_id) in

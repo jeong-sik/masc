@@ -962,7 +962,7 @@ let test_file_read_rejects_lost_scope lost () =
                     { id = "selected"; name = "selected";
                       url = valid (Repo_manager_types.Git_url.of_string root);
                       local_path = root; aliases = [];
-                      default_branch = Repo_manager_types.Branch.main; keepers = [];
+                      default_branch = None; keepers = [];
                       status = Repo_manager_types.Active; auto_sync = false;
                       sync_interval = Repo_manager_types.Sync_interval.zero;
                       created_at = Int64.zero; updated_at = Int64.zero } in
@@ -1397,7 +1397,7 @@ let test_git_status_refuses_a_graphql_id () =
           Result.get_ok
             (Repo_manager_types.Git_url.of_string "https://github.com/example/masc.git")
       ; local_path = base_path; aliases = []
-      ; default_branch = Repo_manager_types.Branch.main; keepers = []
+      ; default_branch = None; keepers = []
       ; status = Repo_manager_types.Active; auto_sync = false
       ; sync_interval = Repo_manager_types.Sync_interval.zero
       ; created_at = 0L; updated_at = 0L }
@@ -1427,7 +1427,7 @@ let test_a_repository_in_a_keepers_folder_is_not_opened () =
           Result.get_ok
             (Repo_manager_types.Git_url.of_string "https://github.com/example/masc.git")
       ; local_path = checkout; aliases = []
-      ; default_branch = Repo_manager_types.Branch.main; keepers = []
+      ; default_branch = None; keepers = []
       ; status = Repo_manager_types.Active; auto_sync = false
       ; sync_interval = Repo_manager_types.Sync_interval.zero
       ; created_at = 0L; updated_at = 0L }
@@ -1726,7 +1726,7 @@ let test_file_save_http_authority () =
             let definition = Config_dir_resolver.keeper_toml_path_for_base_path ~base_path keeper in
             let repository id local_path : Repo_manager_types.repository =
               { id; name = id; url = valid (Repo_manager_types.Git_url.of_string base_path);
-                local_path; aliases = []; default_branch = Repo_manager_types.Branch.main;
+                local_path; aliases = []; default_branch = None;
                 keepers = []; status = Repo_manager_types.Active; auto_sync = false;
                 sync_interval = Repo_manager_types.Sync_interval.zero;
                 created_at = Int64.zero; updated_at = Int64.zero } in

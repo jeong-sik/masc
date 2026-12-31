@@ -9,7 +9,7 @@ let sample_repo ?(auto_sync = true) ?(sync_interval = 300) ?(updated_at = Int64.
     url = Result.get_ok (Git_url.of_string ("https://github.com/test/" ^ id));
     local_path = "repos/" ^ id;
     aliases = [];
-    default_branch = Branch.main;
+    default_branch = None;
     keepers = [];
     status = Active;
     auto_sync;
@@ -160,7 +160,7 @@ let fixture_repo ~origin ~clone id =
     url = Result.get_ok (Git_url.of_string origin);
     local_path = clone;
     aliases = [];
-    default_branch = Branch.main;
+    default_branch = None;
     keepers = [];
     status = Active;
     auto_sync = true;
@@ -172,10 +172,11 @@ let fixture_repo ~origin ~clone id =
 (* Creates origin + clone under [base_path], persists the repository record
    (sync_repository updates status through Repo_store), and hands the record
    to [f]. *)
-let with_advance_fixture base_path f =
+let with_advance_fixture ?(branch = "main") base_path f =
   let origin = Filename.concat base_path "origin" in
   let clone = Filename.concat base_path "clone" in
   init_origin origin;
+  if branch <> "main" then git ~cwd:origin [ "checkout"; "-b"; branch ];
   git ~cwd:base_path [ "clone"; origin; clone ];
   git ~cwd:clone [ "config"; "user.email"; "test@example.com" ];
   git ~cwd:clone [ "config"; "user.name"; "Test User" ];
@@ -196,16 +197,28 @@ let sync_ok ~base_path repo =
   | Ok outcome -> outcome
   | Error e -> Alcotest.fail ("sync_repository failed: " ^ e)
 
+let recorded_branch ~base_path (repo : repository) =
+  match Repo_store.find ~base_path repo.id with
+  | Ok stored -> (stored.default_branch :> string option)
+  | Error e -> Alcotest.fail ("find failed: " ^ e)
+
 let test_sync_advances_clean_clone () =
   with_temp_base_path (fun base_path ->
-      with_advance_fixture base_path (fun ~origin ~clone repo ->
+      with_advance_fixture ~branch:"develop" base_path (fun ~origin ~clone repo ->
           commit_origin origin "two\n" "second";
-          (match sync_ok ~base_path repo with
-           | Repo_sync.Advanced { behind } ->
-               Alcotest.(check int) "advanced over one commit" 1 behind
-           | other -> check_outcome "advanced" other);
+          let default =
+            match sync_ok ~base_path repo with
+            | Repo_sync.Advanced { onto; behind } ->
+                Alcotest.(check int) "advanced over one commit" 1 behind;
+                onto
+            | other ->
+                check_outcome "advanced" other;
+                Alcotest.fail "the clone was not advanced"
+          in
+          Alcotest.(check (option string)) "the default branch of origin" (Some "develop")
+            (recorded_branch ~base_path repo);
           (match
-             Repo_git.ahead_behind ~local_path:clone ~branch:Branch.main ()
+             Repo_git.ahead_behind ~local_path:clone ~branch:default ()
            with
            | Ok (behind, ahead) ->
                Alcotest.(check (pair int int))
@@ -257,7 +270,7 @@ let test_sync_fast_forward_suppresses_post_merge_hook () =
           Unix.chmod hook 0o755;
           commit_origin origin "two\n" "second";
           (match sync_ok ~base_path repo with
-           | Repo_sync.Advanced { behind } ->
+           | Repo_sync.Advanced { onto = _; behind } ->
                Alcotest.(check int) "advanced over one commit" 1 behind
            | other -> check_outcome "advanced" other);
           Alcotest.(check string)
@@ -327,9 +340,22 @@ let test_sync_skips_non_default_branch () =
           commit_origin origin "two\n" "second";
           git ~cwd:clone [ "checkout"; "-b"; "feature" ];
           match sync_ok ~base_path repo with
-          | Repo_sync.Skipped_not_on_default_branch { current } ->
+          | Repo_sync.Skipped_not_on_default_branch { default = _; current } ->
               Alcotest.(check string) "reports checked-out branch" "feature" current
           | other -> check_outcome "skipped_not_on_default_branch" other))
+
+(* Some versions of git record it on the next fetch, unless told not to. *)
+let test_sync_advances_onto_no_guess () =
+  with_temp_base_path (fun base_path ->
+      with_advance_fixture base_path (fun ~origin ~clone repo ->
+          commit_origin origin "two\n" "second";
+          git ~cwd:clone [ "config"; "remote.origin.followRemoteHEAD"; "never" ];
+          git ~cwd:clone [ "remote"; "set-head"; "origin"; "--delete" ];
+          check_outcome "advance_inspect_failed" (sync_ok ~base_path repo);
+          Alcotest.(check (option string)) "none is recorded" None
+            (recorded_branch ~base_path repo);
+          Alcotest.(check string) "the tree is as it was" "one\n"
+            (read_file (Filename.concat clone "file.txt"))))
 
 exception Stopped
 
@@ -504,6 +530,7 @@ let () =
           Alcotest.test_case "refuses diverged clone" `Quick test_sync_refuses_diverged_clone;
           Alcotest.test_case "refuses a Keeper's folder" `Quick test_sync_refuses_a_keepers_folder;
           Alcotest.test_case "skips non-default branch" `Quick test_sync_skips_non_default_branch;
+          Alcotest.test_case "advances onto no guess" `Quick test_sync_advances_onto_no_guess;
           Alcotest.test_case "a sync cancelled at its last write is tried again" `Quick
             test_a_sync_cancelled_at_its_last_write_is_tried_again;
           Alcotest.test_case "a sync cancelled before it starts leaves its row" `Quick

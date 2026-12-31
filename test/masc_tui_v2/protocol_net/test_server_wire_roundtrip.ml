@@ -2637,7 +2637,9 @@ let test_repositories_roundtrip () =
                  (Printf.sprintf "https://github.com/example/repo-%d" i));
           local_path = Printf.sprintf "repos/repo-%d" i;
           aliases = [];
-          default_branch = Repo_manager_types.Branch.main;
+          default_branch =
+            (if i = 0 then None
+             else Some (Result.get_ok (Repo_manager_types.Branch.of_string "main")));
           keepers = [ "alpha" ];
           status;
           auto_sync = true;
@@ -2656,7 +2658,7 @@ let test_repositories_roundtrip () =
         ("url", `String "");
         ("codebase", `Null);
         ("resolvedLocalPath", `String "");
-        ("defaultBranch", `String "");
+        ("defaultBranch", `Null);
         ("status", `String "ERROR");
         ("errorMessage", `String "the row is not read");
         ("keepers", `List []);
@@ -2681,7 +2683,10 @@ let test_repositories_roundtrip () =
                            ("codebase", `Null);
                            ( "resolvedLocalPath",
                              `String (Repo_store.local_path ~base_path r) );
-                           ("defaultBranch", `String (r.default_branch :> string));
+                           ( "defaultBranch",
+                             match r.default_branch with
+                             | Some branch -> `String (branch :> string)
+                             | None -> `Null );
                            ( "status",
                              `String
                                (String.uppercase_ascii
@@ -2715,6 +2720,13 @@ let test_repositories_roundtrip () =
         (List.map
            (fun (r : Wire_infra.repository) -> repo_status_label r.status)
            decoded);
+      Alcotest.(check (list (option string)))
+        "a default branch that is not known is none"
+        (List.map
+           (fun (r : Repo_manager_types.repository) -> (r.default_branch :> string option))
+           repos
+        @ [ None ])
+        (List.map (fun (r : Wire_infra.repository) -> r.default_branch) decoded);
       Alcotest.(check (list string))
         "the link path is the absolute one the server resolved"
         (List.init (List.length repos)

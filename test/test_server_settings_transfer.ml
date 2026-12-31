@@ -468,7 +468,7 @@ let repository base : Repo_manager_types.repository =
   ; url = ok "address" (Repo_manager_types.Git_url.of_string "https://fixture.invalid/tool.git")
   ; local_path = Filename.concat base "repos/tool"
   ; aliases = [ "t" ]
-  ; default_branch = Repo_manager_types.Branch.main
+  ; default_branch = None
   ; keepers = []
   ; status = Repo_manager_types.Paused
   ; auto_sync = true
@@ -820,14 +820,13 @@ instructions = "Read the call."
 ;;
 
 let repository_document ?(url = "https://fixture.invalid/tool.git") ?(local_path = "repos/tool")
-    ?(default_branch = "main") ?(sync_interval = 300) () =
+    ?(sync_interval = 300) () =
   Yojson.Safe.to_string
     (`Assoc
         [ "name", `String "Tool"
         ; "url", `String url
         ; "local_path", `String local_path
         ; "aliases", `List []
-        ; "default_branch", `String default_branch
         ; "keepers", `List []
         ; "auto_sync", `Bool true
         ; "sync_interval", `Int sync_interval
@@ -871,14 +870,13 @@ let test_a_repository_is_saved_as_it_was_judged () =
          (repository_document
             ~url:" https://fixture.invalid/tool.git "
             ~local_path:" repos/tool"
-            ~default_branch:" main"
             ()));
     let saved = ok "repository" (Repo_store.find ~base_path:place.base "tool") in
     Alcotest.check
       names
       "are not saved"
-      [ "https://fixture.invalid/tool.git"; "repos/tool"; "main" ]
-      [ (saved.url :> string); saved.local_path; (saved.default_branch :> string) ]);
+      [ "https://fixture.invalid/tool.git"; "repos/tool" ]
+      [ (saved.url :> string); saved.local_path ]);
   List.iter
     (fun (fault, document) ->
       with_place (fun place ->
@@ -888,8 +886,6 @@ let test_a_repository_is_saved_as_it_was_judged () =
           true
           (Repo_store.load_all ~base_path:place.base = Ok Repo_store.empty)))
     [ "an interval below zero", repository_document ~sync_interval:(-1) ()
-    ; "no branch", repository_document ~default_branch:" " ()
-    ; "an option for a branch", repository_document ~default_branch:"-x" ()
     ; "an option for an address", repository_document ~url:"-x" ()
     ]
 ;;

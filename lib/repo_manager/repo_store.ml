@@ -142,8 +142,13 @@ let repository_of_toml toml id =
   let* url = parsed "url" Git_url.of_string url in
   let* local_path = required_string "local_path" in
   let* aliases = required_strings "aliases" in
-  let* default_branch = required_string "default_branch" in
-  let* default_branch = parsed "default_branch" Branch.of_string default_branch in
+  let* default_branch =
+    match Field_resolution.resolve_string toml (path "default_branch") with
+    | Missing -> Ok None
+    | (Present _ | Type_mismatch _) as resolved ->
+      let* text = required "default_branch" resolved in
+      Result.map Option.some (parsed "default_branch" Branch.of_string text)
+  in
   let* keepers = required_strings "keepers" in
   let* status_name = required_string "status" in
   let* status =
@@ -187,6 +192,11 @@ let repository_of_toml toml id =
     }
 
 let toml_of_repository repo =
+  let default_branch =
+    match repo.default_branch with
+    | Some branch -> [ ("default_branch", Otoml.string (branch :> string)) ]
+    | None -> []
+  in
   let fields =
     [
       ("name", Otoml.string repo.name);
@@ -195,7 +205,9 @@ let toml_of_repository repo =
       ( "aliases",
         Otoml.TomlArray (List.map (fun s -> Otoml.TomlString s) repo.aliases)
       );
-      ("default_branch", Otoml.string (repo.default_branch :> string));
+    ]
+    @ default_branch
+    @ [
       ( "keepers",
         Otoml.TomlArray (List.map (fun s -> Otoml.TomlString s) repo.keepers)
       );
@@ -379,8 +391,34 @@ let find ~base_path id =
   | Some repo -> Ok repo
   | None -> not_found id
 
+let local_path ~base_path repo =
+  if Filename.is_relative repo.local_path then
+    Filename.concat base_path repo.local_path
+  else
+    repo.local_path
+
+let git_folder ~base_path (repo : repository) =
+  folder_outside_keepers ~base_path repo.local_path
+
+let not_read (repo : repository) reason =
+  Log.Misc.warn "repository %s: its default branch was not read: %s" repo.id reason
+
+(* A folder in which git must not work says none. *)
+let read_default_branch ~base_path repo =
+  match git_folder ~base_path repo with
+  | Stdlib.Ok folder -> Repo_git.default_branch ~local_path:folder ()
+  | Stdlib.Error _ -> Stdlib.Ok None
+
+let default_branch_in_folder ~base_path repo =
+  match read_default_branch ~base_path repo with
+  | Stdlib.Ok default_branch -> default_branch
+  | Stdlib.Error reason ->
+    not_read repo reason;
+    None
+
 let add ~base_path (repo : repository) =
   let* () = validate_local_path ~base_path repo.local_path in
+  let default_branch = default_branch_in_folder ~base_path repo in
   with_store_lock ~base_path (fun () ->
       let* catalog = load_all ~base_path in
       if List.exists (String.equal repo.id) (row_ids catalog) then
@@ -390,6 +428,7 @@ let add ~base_path (repo : repository) =
         let repo =
           {
             repo with
+            default_branch;
             created_at = now;
             updated_at = now;
           }
@@ -448,7 +487,7 @@ let end_sync ~base_path id status =
     | Cloning | Error _ -> Some status
     | Active | Paused -> None)
 
-let update_with ~base_path id choose =
+let update_with ~base_path id ~in_folder choose =
   with_store_lock ~base_path (fun () ->
       let* catalog = load_all ~base_path in
       let* found = find_row catalog id in
@@ -460,34 +499,98 @@ let update_with ~base_path id choose =
         | Some repo ->
           (* The folder a row already has is not asked about again: a row stored
              in one that is refused now can still be paused. *)
+          let same_folder = String.equal repo.local_path current.local_path in
           let* () =
-            if String.equal repo.local_path current.local_path then Ok ()
+            if same_folder then Ok ()
             else validate_local_path ~base_path repo.local_path
           in
           let persisted =
-            { repo with id; created_at = current.created_at; updated_at = now_unix_seconds () }
+            { repo with
+              id
+            ; default_branch = (if same_folder then current.default_branch else in_folder)
+            ; created_at = current.created_at
+            ; updated_at = now_unix_seconds ()
+            }
           in
           let* () = write_all ~base_path (replace_row catalog persisted) in
           Ok (Some persisted))
 
+(* What the folder of [repo] says, asked before the store is locked. A row that
+   has this folder already said it. *)
+let in_folder_of ~base_path ~(stored : repository) (repo : repository) =
+  if String.equal repo.local_path stored.local_path then stored.default_branch
+  else default_branch_in_folder ~base_path repo
+
 let update ~base_path id repo =
-  let* result = update_with ~base_path id (fun _ -> Some repo) in
+  let* stored = find ~base_path id in
+  let in_folder = in_folder_of ~base_path ~stored repo in
+  let* result = update_with ~base_path id ~in_folder (fun _ -> Some repo) in
   match result with
   | Some persisted -> Ok persisted
   | None -> not_found id
 
 let update_if_current ~base_path id ~matches (repo : repository) =
-  update_with ~base_path id (fun current ->
-    if matches current then Some { repo with status = current.status } else None)
+  let* catalog = load_all ~base_path in
+  let* found = find_row catalog id in
+  match found with
+  | None -> Ok None
+  | Some stored ->
+    let in_folder = in_folder_of ~base_path ~stored repo in
+    update_with ~base_path id ~in_folder (fun current ->
+      if matches current then Some { repo with status = current.status } else None)
 
-let local_path ~base_path repo =
-  if Filename.is_relative repo.local_path then
-    Filename.concat base_path repo.local_path
-  else
-    repo.local_path
+(* A row whose folder changed since it was read keeps what it has. *)
+let record_default_branches ~base_path read =
+  with_store_lock ~base_path (fun () ->
+      let* catalog = load_all ~base_path in
+      let recorded (stored : repository) =
+        let is_it ((asked : repository), _) =
+          String.equal asked.id stored.id && String.equal asked.local_path stored.local_path
+        in
+        match List.find_opt is_it read with
+        | Some (_, default_branch)
+          when not (Option.equal Branch.equal default_branch stored.default_branch) ->
+          { stored with default_branch }
+        | Some _ | None -> stored
+      in
+      let repositories = List.map recorded catalog.repositories in
+      if List.equal ( == ) repositories catalog.repositories then Ok ()
+      else write_all ~base_path { catalog with repositories })
 
-let git_folder ~base_path (repo : repository) =
-  folder_outside_keepers ~base_path repo.local_path
+let refresh_default_branches ~base_path =
+  let* catalog = load_all ~base_path in
+  let read (repo : repository) =
+    match read_default_branch ~base_path repo with
+    | Stdlib.Ok default_branch -> Some (repo, default_branch)
+    | Stdlib.Error reason ->
+      not_read repo reason;
+      None
+  in
+  match List.filter_map read catalog.repositories with
+  | [] -> Ok ()
+  | read -> record_default_branches ~base_path read
+
+let default_branch_at (catalog : catalog) =
+  (* A path names a repository on one machine only. *)
+  let address (url : string) =
+    if Agent_observation.remote_url_syntax url then
+      Agent_observation.canonical_url_of_remote url
+    else None
+  in
+  let named = Hashtbl.create 64 in
+  List.iter
+    (fun (repo : repository) ->
+      match address (repo.url :> string), repo.default_branch with
+      | Some address, Some branch ->
+        let others = Option.value ~default:[] (Hashtbl.find_opt named address) in
+        if not (List.exists (Branch.equal branch) others) then
+          Hashtbl.replace named address (branch :: others)
+      | (Some _ | None), (Some _ | None) -> ())
+    catalog.repositories;
+  fun url ->
+    match Option.bind (address url) (Hashtbl.find_opt named) with
+    | Some [ branch ] -> Some branch
+    | Some _ | None -> None
 
 let list_branches ~base_path id : (string list, string) result =
   let* repo = find ~base_path id in
@@ -644,6 +747,17 @@ let discover_repositories_with_budget_impl
                && (not (String.equal segment "." || String.equal segment ".."))
                && Char.equal segment.[0] '.')
   in
+  (* A scan that ran out of time here registers the repository with none. *)
+  let default_branch_of folder =
+    match
+      Result.bind (Repo_git.Inspection_budget.remaining_timeout budget) (fun timeout_sec ->
+        Repo_git.default_branch ~timeout_sec ~local_path:folder ())
+    with
+    | Stdlib.Ok default_branch -> default_branch
+    | Stdlib.Error reason ->
+      Log.Misc.warn "repo discovery: the default branch of %S was not read: %S" folder reason;
+      None
+  in
   let rec collect_candidates inspected acc = function
     | [] -> Ok (List.rev acc)
     | git_dir :: rest ->
@@ -676,7 +790,7 @@ let discover_repositories_with_budget_impl
                 ; url
                 ; local_path = abs_repo_dir
                 ; aliases = []
-                ; default_branch = Branch.main
+                ; default_branch = default_branch_of abs_repo_dir
                 ; keepers = []
                 ; status = Active
                 ; auto_sync = false

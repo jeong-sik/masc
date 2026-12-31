@@ -311,6 +311,5 @@ let resolve_for_keeper ~config ~(meta : Keeper_meta_contract.keeper_meta) ~base_
 ;;
 
 module For_testing = struct
-  let endpoint_origin_args = endpoint_origin_args
   let resolve_on_endpoint_with = resolve_on_endpoint_with
 end

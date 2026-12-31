@@ -21,8 +21,8 @@ end
 module Branch = struct
   type t = string
 
-  let main = "main"
   let of_string = git_argument_of_string
+  let equal = String.equal
 end
 
 module Commit_id = struct
@@ -78,7 +78,7 @@ type repository = {
   url : Git_url.t;
   local_path : string;
   aliases : string list;
-  default_branch : Branch.t;
+  default_branch : Branch.t option;
   keepers : string list;
   status : repository_status;
   auto_sync : bool;

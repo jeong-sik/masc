@@ -38,7 +38,7 @@ let other_url = "https://github.com/other/project.git"
 
 let repo ?(remote = url) id local_path : Repo_manager_types.repository =
   { id; name = id; url = Result.get_ok (Repo_manager_types.Git_url.of_string remote)
-  ; local_path; aliases = []; default_branch = Repo_manager_types.Branch.main
+  ; local_path; aliases = []; default_branch = None
   ; keepers = []; status = Repo_manager_types.Active; auto_sync = false
   ; sync_interval = Repo_manager_types.Sync_interval.zero
   ; created_at = 0L; updated_at = 0L }

@@ -902,7 +902,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
         codebase = None;
         url = "https://example.invalid/masc";
         resolved_local_path = "/workspace/masc";
-        default_branch = "main";
+        default_branch = Some "main";
         auto_sync = true;
         status = Wire_infra.Repo_active;
         keepers = [ "alpha"; "beta" ];
@@ -913,7 +913,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
         codebase = None;
         url = "https://example.invalid/masc-docs";
         resolved_local_path = "/workspace/masc-docs";
-        default_branch = "main";
+        default_branch = Some "main";
         auto_sync = false;
         status = Wire_infra.Repo_cloning;
         keepers = [ "gamma" ];

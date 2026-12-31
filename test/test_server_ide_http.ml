@@ -39,7 +39,7 @@ let repository_fixture ~id ~url ~local_path : Repo_manager_types.repository =
   ; url = Result.get_ok (Repo_manager_types.Git_url.of_string url)
   ; local_path
   ; aliases = []
-  ; default_branch = Repo_manager_types.Branch.main
+  ; default_branch = None
   ; keepers = []
   ; status = Repo_manager_types.Active
   ; auto_sync = false

@@ -15,11 +15,10 @@ end
 module Branch : sig
   type t = private string
 
-  val main : t
-  (** The branch of a repository for which none was given. *)
-
   val of_string : string -> (t, string) result
   (** The rule of {!Git_url.of_string}. *)
+
+  val equal : t -> t -> bool
 end
 
 (** A full Git commit name in the spelling of [%H]. The name alone
@@ -64,7 +63,9 @@ type repository = {
   url : Git_url.t;
   local_path : string;
   aliases : string list;
-  default_branch : Branch.t;
+  default_branch : Branch.t option;
+      (** The default branch of [origin], as the folder at [local_path] recorded
+          it when it was last read. [None] where it says none. *)
   keepers : string list;
   status : repository_status;
   auto_sync : bool;

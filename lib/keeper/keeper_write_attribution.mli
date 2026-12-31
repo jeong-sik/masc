@@ -30,10 +30,11 @@ val resolve_for_keeper :
     [Origin_lookup_failed]. Nothing starts a stopped sandbox. Eio
     cancellation propagates. *)
 
-module For_testing : sig
-  val endpoint_origin_args : string list
-  (** The Git arguments asked in the file's directory on the endpoint. *)
+val endpoint_origin_args : string list
+(** The Git arguments that print the address of a checkout's origin on the
+    endpoint, and nothing where it has none. *)
 
+module For_testing : sig
   val resolve_on_endpoint_with :
     ask:
       (host_dir:string ->

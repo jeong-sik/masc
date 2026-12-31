@@ -12,7 +12,7 @@ val apply :
 
 val repo_add :
   now:Clock.Mono.t -> modal_submission_id:int ->
-  (Masc_tui_protocol.Wire_infra.registered_repository, Msg.http_error) result ->
+  (string, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list
 
 val schedule_create :

@@ -1500,7 +1500,7 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
           { keeper = "alpha"; provider = "github"; account = "default" } );
       ("Post_browser_tabs", Cmd.Post_browser_tabs { client_id = "c-1"; generation = 1 });
       ( "Post_repo_add"
-      , Cmd.Post_repo_add { url = "https://example.com/r.git"; branch = None; modal_submission_id = 1 } );
+      , Cmd.Post_repo_add { url = "https://example.com/r.git"; modal_submission_id = 1 } );
       ( "Post_keeper_lifecycle(boot)"
       , Cmd.Post_keeper_lifecycle
           {

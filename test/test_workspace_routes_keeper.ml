@@ -1277,9 +1277,9 @@ let json_exn what = function
   | Ok json -> json
   | Error detail -> Alcotest.fail (what ^ ": " ^ detail)
 
-let changes_in ~root dir =
+let changes_in ?(default_branch_at = fun _ -> None) ~root dir =
   Eio_main.run (fun _ ->
-    W.For_testing_sandbox_git.work_changes ~base:root ~ask:(whole ~root ~dir))
+    W.For_testing_sandbox_git.work_changes ~base:root ~default_branch_at ~ask:(whole ~root ~dir))
   |> json_exn dir
 
 (* The [(path, change)] rows of a list of changes. *)
@@ -1429,12 +1429,37 @@ module A = Masc.Keeper_write_attribution.For_testing
 
 let registered ?(url = "https://github.com/jeong-sik/masc.git") id : Repo_manager_types.repository =
   { id; name = id; url = Result.get_ok (Repo_manager_types.Git_url.of_string url)
-  ; local_path = "repos/" ^ id; aliases = []; default_branch = Repo_manager_types.Branch.main
+  ; local_path = "repos/" ^ id; aliases = []; default_branch = None
   ; keepers = []; status = Repo_manager_types.Active; auto_sync = false
   ; sync_interval = Repo_manager_types.Sync_interval.zero
   ; created_at = 0L; updated_at = 0L }
 
 let catalog repositories = { Repo_store.repositories; unreadable = [] }
+
+(* [git init] and a fetch of one branch, which record no default branch. *)
+let test_the_registered_default_branch_stands_in () =
+  let module J = Yojson.Safe.Util in
+  with_git_fixture (fun ~root ~repo ~outside:_ ->
+    git_in repo [ "commit"; "-q"; "--no-verify"; "-m"; "first" ];
+    git_in repo [ "update-ref"; "refs/remotes/origin/develop"; "HEAD" ];
+    write (Filename.concat repo "a.ml") "let alpha = 2\n";
+    git_in repo [ "commit"; "-q"; "--no-verify"; "-am"; "second" ];
+    let committed name =
+      let default_branch = Some (Result.get_ok (Repo_manager_types.Branch.of_string name)) in
+      let default_branch_at =
+        Repo_store.default_branch_at (catalog [ { (registered "masc") with Repo_manager_types.default_branch } ])
+      in
+      J.member "committed" (changes_in ~default_branch_at ~root repo)
+    in
+    let kind json = J.(member "kind" json |> to_string) in
+    Alcotest.(check string) "no origin to look for" "since_unknown" (kind (committed "develop"));
+    git_in repo [ "remote"; "add"; "origin"; "git@github.com:jeong-sik/masc.git" ];
+    let since = committed "develop" in
+    Alcotest.(check string) "what it parted from" "origin/develop"
+      J.(member "default_branch" since |> to_string);
+    Alcotest.check rows "committed since" [ "repo/a.ml", "modified" ]
+      (changed (J.member "changes" since));
+    Alcotest.(check string) "a branch it did not fetch" "since_unknown" (kind (committed "main")))
 
 let masc_slug = "github.com_jeong-sik_masc"
 
@@ -1482,7 +1507,7 @@ let test_endpoint_attribution_on_a_checkout () =
   with_git_fixture (fun ~root ~repo ~outside:_ ->
     let ask ~host_dir =
       S.For_testing.git_with ~run:local_run ~root ~dir:host_dir ~pathspec:S.No_path ~max_bytes:4096
-        A.endpoint_origin_args
+        Masc.Keeper_write_attribution.endpoint_origin_args
     in
     let resolve file_path =
       A.resolve_on_endpoint_with ~ask ~catalog:(catalog [ registered "masc" ]) ~host_root:root
@@ -1635,6 +1660,8 @@ let () =
             test_a_partial_clone_lacks_earlier_contents
         ; Alcotest.test_case "changes since the branch parted" `Quick
             test_changes_since_the_branch_parted
+        ; Alcotest.test_case "the registered default branch stands in" `Quick
+            test_the_registered_default_branch_stands_in
         ; Alcotest.test_case "work folders are the clone and its worktrees" `Quick
             test_work_folders_are_the_clone_and_its_worktrees
         ; Alcotest.test_case "a file view outlives its folder" `Quick

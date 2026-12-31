@@ -1751,8 +1751,12 @@ let listed_changes ~base ~checkout rows =
   }
 
 (* What the checkout [ask] runs Git in holds and the default branch does not.
-   The two halves are read at once: [git status] is the slow one. *)
-let work_changes ~ask ~base =
+   The two halves are read at once: [git status] is the slow one.
+
+   A checkout made by [git init] and a fetch of single branches does not record
+   which branch is the default one. [default_branch_at] then says it for the
+   address of its origin. *)
+let work_changes ~ask ~default_branch_at ~base =
   let open Result.Syntax in
   let read args reader =
     let* (answer : Keeper_sandbox_tree_search.git_answer) = ask args in
@@ -1761,8 +1765,23 @@ let work_changes ~ask ~base =
     | Error detail -> Error (Sandbox_unreadable detail)
   in
   let read_uncommitted () = read Repo_changes.uncommitted_args Repo_changes.uncommitted_of_output in
+  let read_fork default_branch =
+    read (Repo_changes.fork_args default_branch) Repo_changes.fork_of_output
+    |> Result.map snd
+  in
   let read_committed () =
-    let* _, fork = read Repo_changes.fork_args Repo_changes.fork_of_output in
+    let* recorded = read_fork Repo_changes.Recorded in
+    let* fork =
+      match recorded with
+      | Repo_changes.No_shared_commit _ | Repo_changes.Forked_at _ -> Ok recorded
+      | Repo_changes.Fork_unknown ->
+        let* (origin : Keeper_sandbox_tree_search.git_answer) =
+          ask Keeper_write_attribution.endpoint_origin_args
+        in
+        (match default_branch_at (String.trim origin.git_output) with
+         | None -> Ok recorded
+         | Some branch -> read_fork (Repo_changes.Named branch))
+    in
     match fork with
     | Repo_changes.Fork_unknown -> Ok Committed_since_unknown
     | Repo_changes.No_shared_commit { default_branch } ->
@@ -1782,8 +1801,17 @@ let work_changes ~ask ~base =
     ; committed
     }
 
+let registered_default_branch ~state origin =
+  match Repo_store.load_all ~base_path:(base_path_of_state state) with
+  | Ok catalog -> Repo_store.default_branch_at catalog origin
+  | Error reason ->
+    Log.Server.warn "the default branch of a checkout was not looked up: %s" reason;
+    None
+
 let sandbox_work_changes ~state ~name ~base ~path =
-  work_changes ~base ~ask:(sandbox_folder_git ~state ~name ~base ~path)
+  work_changes ~base
+    ~default_branch_at:(registered_default_branch ~state)
+    ~ask:(sandbox_folder_git ~state ~name ~base ~path)
 
 let change_name = function
   | Repo_changes.Added -> "added"
@@ -1880,8 +1908,8 @@ module For_testing_sandbox_git = struct
   let work_folders ~ask ~folder_path =
     work_folders_json (worktree_folders ~folder_path ~ask:(fun args -> asked (ask args)))
 
-  let work_changes ~ask ~base =
-    work_changes ~base ~ask:(fun args -> asked (ask args))
+  let work_changes ~ask ~default_branch_at ~base =
+    work_changes ~base ~default_branch_at ~ask:(fun args -> asked (ask args))
     |> Result.map work_changes_json
     |> Result.map_error (fun _ -> "refused")
 

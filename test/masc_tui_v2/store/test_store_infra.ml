@@ -654,7 +654,7 @@ let test_infra_changes_follow_the_selected_repository () =
       codebase = None;
       url = "https://example.invalid/" ^ id;
       resolved_local_path = "/srv/repos/" ^ id;
-      default_branch = "main";
+      default_branch = Some "main";
       status = Wire_infra.Repo_active;
       keepers;
       auto_sync = false;

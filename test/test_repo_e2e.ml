@@ -88,7 +88,7 @@ let sample_repo ~id ~url local_path =
     url = Result.get_ok (Git_url.of_string url);
     local_path;
     aliases = [];
-    default_branch = Branch.main;
+    default_branch = None;
     keepers = [];
     status = Active;
     auto_sync = false;

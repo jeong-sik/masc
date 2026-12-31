@@ -1087,7 +1087,7 @@ let toggle_raw_json t = { t with show_raw_json = not t.show_raw_json }
 let repo_matches_metadata ~needle (r : Wire_infra.repository) =
   Text_util.contains_ci ~needle r.name
   || Text_util.contains_ci ~needle r.url
-  || Text_util.contains_ci ~needle r.default_branch
+  || Option.exists (Text_util.contains_ci ~needle) r.default_branch
 
 let change_matches ~needle (fc : Wire_infra.file_change) =
   Text_util.contains_ci ~needle fc.path || Text_util.contains_ci ~needle fc.keeper

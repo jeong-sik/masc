@@ -573,7 +573,7 @@ type repository_row = {
   repository_name : string;
   repository_url : string;
   repository_resolved_local_path : string;
-  repository_default_branch : string;
+  repository_default_branch : string option;
   repository_status : Repo_manager_types.repository_status;
   repository_keepers : string list;
   repository_auto_sync : bool;
@@ -589,7 +589,7 @@ let row_of_repository ~base_path (r : Repo_manager_types.repository) =
   ; repository_name = r.name
   ; repository_url = (r.url :> string)
   ; repository_resolved_local_path = Repo_store.local_path ~base_path r
-  ; repository_default_branch = (r.default_branch :> string)
+  ; repository_default_branch = (r.default_branch :> string option)
   ; repository_status = r.status
   ; repository_keepers = r.keepers
   ; repository_auto_sync = r.auto_sync
@@ -605,7 +605,7 @@ let row_of_unreadable (row : Repo_store.unreadable_row) =
   ; repository_name = row.row_id
   ; repository_url = ""
   ; repository_resolved_local_path = ""
-  ; repository_default_branch = ""
+  ; repository_default_branch = None
   ; repository_status = Repo_manager_types.Error row.reason
   ; repository_keepers = []
   ; repository_auto_sync = false
@@ -656,7 +656,7 @@ let repository_typ =
           ~resolve:(fun _ (r : repository_row) ->
             r.repository_resolved_local_path)
       ; Schema.field "defaultBranch"
-          ~typ:(Schema.non_null Schema.string)
+          ~typ:Schema.string
           ~args:Arg.[]
           ~resolve:(fun _ (r : repository_row) -> r.repository_default_branch)
       ; Schema.field "status"

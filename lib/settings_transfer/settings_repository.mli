@@ -2,7 +2,8 @@
     (RFC a-servers-settings-move-in-one-file, 3).
 
     The id is the document's name. What only means something on one server, the
-    state of the last sync and the times, is not in the text. *)
+    default branch its checkout names, the state of the last sync and the times,
+    is not in the text. *)
 
 val to_text : base_path:string -> Repo_manager_types.repository -> string
 (** A checkout below [base_path] is written relative to it, which is how

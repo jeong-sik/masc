@@ -413,7 +413,6 @@ type post_request =
     }
   | Post_repo_add of {
       url : string;
-      branch : string option;
       modal_submission_id : int;
     }
   | Post_task_cancel of {

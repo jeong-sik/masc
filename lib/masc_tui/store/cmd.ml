@@ -392,7 +392,6 @@ type post_request =
     }
   | Post_repo_add of {
       url : string;
-      branch : string option;
       modal_submission_id : int;
     }
   | Post_task_cancel of {
@@ -1192,7 +1191,7 @@ let post_request_body = function
       Wire_connectors.encode_connector_bind ~target ~keeper_name ~stance
   | Post_connector_unbind { connector = _; target; keeper_name } ->
       Wire_connectors.encode_connector_unbind ~target ~keeper_name
-  | Post_repo_add { url; branch; _ } -> Wire_infra.encode_repo_add ~url ~branch
+  | Post_repo_add { url; _ } -> Wire_infra.encode_repo_add ~url
   | Post_task_cancel { task_id; reason; expected_workspace } ->
       Wire_tasks.encode_task_cancel ~task_id ~reason ~expected_workspace
   | Post_harness_overrule { notes_hash; verdict; reason; _ } ->

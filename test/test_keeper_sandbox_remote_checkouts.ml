@@ -266,7 +266,7 @@ let test_probe_tells_a_missing_origin_from_a_configured_one () =
         (Printf.sprintf
            "git -C %s update-ref refs/remotes/origin/main HEAD"
            (Filename.quote with_origin));
-      let probe () =
+      let probe ?(default_branch = {|"main"|}) () =
         run
           (Printf.sprintf
              "sh -c %s"
@@ -275,7 +275,10 @@ let test_probe_tells_a_missing_origin_from_a_configured_one () =
                    "cd %s && python3 -c %s %s 32 8192 %d inspect %g %d > %s"
                    (Filename.quote tree)
                    (Filename.quote R.For_testing.probe_script)
-                   (Filename.quote {|[{"url":"https://github.com/jeong-sik/masc.git","default_branch":"main"}]|})
+                   (Filename.quote
+                      (Printf.sprintf
+                         {|[{"url":"https://github.com/jeong-sik/masc.git","default_branch":%s}]|}
+                         default_branch))
                    R.target_ref_stale_after_s
                    R.checkout_inspection_sec
                    R.inspection_workers
@@ -305,6 +308,9 @@ let test_probe_tells_a_missing_origin_from_a_configured_one () =
         (match with_origin_row.target_ref_last_observed_at_unix with
          | Some timestamp -> check bool "reflog timestamp read" true (timestamp > 0)
          | None -> fail "target ref timestamp missing");
+        check (list (option string)) "no branch is guessed" [ None; None ]
+          (List.map (fun (ic : R.inspected_checkout) -> ic.target_ref)
+             (probe ~default_branch:"null" ()));
         let oid =
           match Repo_git.run_git ~cwd:with_origin [ "rev-parse"; "HEAD" ] with
           | Ok [ oid ] -> oid
@@ -559,14 +565,14 @@ let test_a_docker_keepers_checkout_starts_nothing_on_this_host () =
     let account = "reader:made-up-token" in
     let address = "https://" ^ account ^ "@example.invalid/team/notes.git" in
     let registered =
-      Repo_store.add ~base_path:base
-        Repo_manager_types.
+      Repo_store.save_all ~base_path:base
+        [ Repo_manager_types.
           { id = "notes"
           ; name = "notes"
           ; url = Result.get_ok (Git_url.of_string address)
           ; local_path = "repos/notes"
           ; aliases = []
-          ; default_branch = Branch.main
+          ; default_branch = Some (Result.get_ok (Branch.of_string "main"))
           ; keepers = []
           ; status = Active
           ; auto_sync = false
@@ -574,6 +580,7 @@ let test_a_docker_keepers_checkout_starts_nothing_on_this_host () =
           ; created_at = 0L
           ; updated_at = 0L
           }
+        ]
     in
     check bool "registered" true (Result.is_ok registered);
     (* As long as before, so only the contents say that the file changed. *)

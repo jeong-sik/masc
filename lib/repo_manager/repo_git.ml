@@ -878,6 +878,16 @@ type worktree_list = {
   wl_truncated : bool;
 }
 
+type located_worktree = {
+  lw_path : string;
+  lw_entry : worktree_entry;
+}
+
+type located_worktree_list = {
+  ll_worktrees : located_worktree list;
+  ll_truncated : bool;
+}
+
 (* Fields of one [git worktree list --porcelain -z] record, filled as the
    attribute lines are read. [wf_state] is the one of branch, detached and bare
    that the record named. *)
@@ -937,10 +947,8 @@ let rec worktree_read_fields acc = function
       in
       worktree_read_fields acc rest
 
-(* One record: [worktree PATH] first, then attribute lines. Only the last path
-   component is kept, because the list is served to clients that may not see
-   the host's directory layout. *)
-let worktree_entry_of_record ~main = function
+(* One record: [worktree PATH] first, then attribute lines. *)
+let located_worktree_of_record ~main = function
   | [] -> Stdlib.Error "git worktree record is empty"
   | first :: rest ->
       let open Result.Syntax in
@@ -968,8 +976,11 @@ let worktree_entry_of_record ~main = function
       (match wt_state, fields.wf_head with
        | Worktree_bare, (Some _ | None) | (Worktree_branch _ | Worktree_detached), Some _ ->
            Stdlib.Ok
-             { wt_name; wt_main = main; wt_head = fields.wf_head; wt_state
-             ; wt_locked = fields.wf_locked; wt_prunable = fields.wf_prunable }
+             { lw_path = path
+             ; lw_entry =
+                 { wt_name; wt_main = main; wt_head = fields.wf_head; wt_state
+                 ; wt_locked = fields.wf_locked; wt_prunable = fields.wf_prunable }
+             }
        | (Worktree_branch _ | Worktree_detached), None ->
            Stdlib.Error "git worktree record has no HEAD")
 
@@ -994,21 +1005,29 @@ let worktree_records_of_output output =
      reports the cut. *)
   group [] [] fields
 
-let worktree_list_of_porcelain ~max_entries output =
+let located_worktrees_of_porcelain ~max_entries output =
   if max_entries < 1 then Stdlib.Error "git worktree listing needs max_entries of at least 1"
   else
     let open Result.Syntax in
     let* records = worktree_records_of_output output in
     let rec take acc count = function
-      | [] -> Stdlib.Ok { wl_entries = List.rev acc; wl_truncated = false }
+      | [] -> Stdlib.Ok { ll_worktrees = List.rev acc; ll_truncated = false }
       | _ :: _ when count >= max_entries ->
-          Stdlib.Ok { wl_entries = List.rev acc; wl_truncated = true }
+          Stdlib.Ok { ll_worktrees = List.rev acc; ll_truncated = true }
       | record :: rest ->
-          (match worktree_entry_of_record ~main:(count = 0) record with
+          (match located_worktree_of_record ~main:(count = 0) record with
            | Stdlib.Error msg -> Stdlib.Error msg
            | Stdlib.Ok entry -> take (entry :: acc) (count + 1) rest)
     in
     take [] 0 records
+
+let worktree_list_of_porcelain ~max_entries output =
+  Result.map
+    (fun located ->
+      { wl_entries = List.map (fun worktree -> worktree.lw_entry) located.ll_worktrees
+      ; wl_truncated = located.ll_truncated
+      })
+    (located_worktrees_of_porcelain ~max_entries output)
 
 let worktree_list_args = [ "worktree"; "list"; "--porcelain"; "-z" ]
 

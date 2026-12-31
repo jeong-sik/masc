@@ -295,6 +295,23 @@ type worktree_list = {
   wl_truncated : bool;  (** More worktrees existed than [max_entries]. *)
 }
 
+(** A worktree with the absolute path Git names it by, where Git ran. For a
+    caller that turns the path into a place inside a tree it may show; the path
+    itself is not for a client. *)
+type located_worktree = {
+  lw_path : string;
+  lw_entry : worktree_entry;
+}
+
+type located_worktree_list = {
+  ll_worktrees : located_worktree list;  (** As {!worktree_list}. *)
+  ll_truncated : bool;
+}
+
+val located_worktrees_of_porcelain :
+  max_entries:int -> string -> (located_worktree_list, string) result
+(** {!worktree_list_of_porcelain}, with each worktree's path. *)
+
 val worktree_list_of_porcelain :
   max_entries:int -> string -> (worktree_list, string) result
 (** Pure reader for [git worktree list --porcelain -z]: fields end at a NUL and

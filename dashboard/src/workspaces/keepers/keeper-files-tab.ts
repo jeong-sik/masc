@@ -1,8 +1,9 @@
 /**
  * Entity Tab: `Files` (`/keepers/:name/files`)
  *
- * The Keeper's tree on the left, the open file in the middle, its commits and
- * its outline on the right. A commit shows what it changed in the file's place.
+ * What the Keeper changed and its tree on the left, the open file in the
+ * middle, its commits and its outline on the right. A changed file or a commit
+ * shows what changed in the file's place.
  * A row of the file picks a line; the names on that line can be asked about
  * (definition, hover, references) of the Keeper's language server. A
  * definition or reference inside the tree opens there.
@@ -13,8 +14,8 @@
  * while it runs, so opening files does not ask, and a file no server covers
  * is not asked about at all.
  *
- * Reads: see keeper-files-api.ts, keeper-file-history-api.ts and
- * keeper-code-outline.ts. The server reads the tree, a file and its commits
+ * Reads: see keeper-files-api.ts, keeper-changed-files-api.ts,
+ * keeper-file-history-api.ts and keeper-code-outline.ts. The server reads the tree, a file and its commits
  * for an Admin and for the owner of a person's Keeper, and tells anybody else
  * that there is none; the language server's questions are the operator's.
  */
@@ -39,12 +40,14 @@ import {
   type SharedStorageSummary,
 } from '../shared-storage'
 import { OutlinePanel, loadOutline, outlineKey, type OutlineSymbol } from './keeper-code-outline'
+import { ChangedFilesPanel } from './keeper-changed-files'
 import { FileChangeView, FileHistoryPanel } from './keeper-file-history'
 import {
   changeKey,
   historyKey,
   loadFileChange,
   loadFileHistory,
+  newFileChange,
   type FileChange,
   type FileCommit,
   type FileComparison,
@@ -105,6 +108,20 @@ function filesAreSomebodyElses(keeperName: string): boolean {
   const ownership = row?.ownership
   if (ownership === undefined || ownership.kind === 'unknown') return false
   return !canAccessAdmin(session) && !isPersonKeeperOwner(ownership, session)
+}
+
+/** What a comparison found. A new file is compared with nothing, so its
+ *  contents are the answer and git is not asked. */
+function observedChange(
+  keeper: string,
+  path: string,
+  comparison: FileComparison,
+  file: Observed<FilesFileRead>,
+): Observed<FileChange> {
+  if (comparison.kind !== 'new_file') {
+    return resourceCache.observe<FileChange>(changeKey(keeper, path, comparison)).value
+  }
+  return file.kind === 'value' ? { ...file, data: newFileChange(file.data.content) } : file
 }
 
 function TreeLevel(props: {
@@ -464,11 +481,21 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
     readFile(path, 'mount')
   }
 
-  // On a narrow screen the file pane is above the history that was clicked.
+  const readChange = (path: string, asked: FileComparison, reason: 'mount' | 'manual') => {
+    if (asked.kind === 'new_file') void loadFile(keeperName, path, reason)
+    else void loadFileChange(keeperName, path, asked, reason)
+  }
+
+  // On a narrow screen the file pane is above or below what was clicked.
   const compare = (path: string, next: FileComparison) => {
     setComparison(next)
-    void loadFileChange(keeperName, path, next, 'mount')
+    readChange(path, next, 'mount')
     filePane.current?.firstElementChild?.scrollIntoView?.({ block: 'nearest' })
+  }
+
+  const openChange = (path: string, next: FileComparison) => {
+    openFile(path, null)
+    compare(path, next)
   }
 
   // The button that asks for this goes away with the comparison, so the pane
@@ -485,7 +512,7 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
 
   const rereadHistory = (path: string) => {
     void loadFileHistory(keeperName, path, 'manual')
-    if (comparison !== null) void loadFileChange(keeperName, path, comparison, 'manual')
+    if (comparison !== null) readChange(path, comparison, 'manual')
   }
 
   const openSharedFile = (storage: string, directory: readonly string[], name: string) => {
@@ -583,27 +610,34 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
 
   return html`
     <div className="kp-scroll-pane kp-files" data-keeper-tab="files">
-      <nav className="kp-files-pane kp-files-tree-pane" aria-label="Keeper 파일 트리">
-        ${isOperator && html`
-          <${KeeperSharedFolders}
-            keeperName=${keeperName}
-            inventory=${sharedInventory}
-            expandedShared=${expandedShared}
-            openSharedId=${openSharedId}
-            onToggleSharedDir=${toggleSharedDir}
-            onOpenSharedFile=${openSharedFile}
-          />
-        `}
-        <${TreeLevel}
+      <div className="kp-files-left">
+        <${ChangedFilesPanel}
           keeper=${keeperName}
-          dir=""
-          depth=${0}
-          expanded=${expanded}
-          openPath=${openPath}
-          onToggle=${toggleDir}
-          onOpen=${(path: string) => openFile(path, null)}
+          open=${openPath !== null && comparison !== null ? { path: openPath, comparison } : null}
+          onOpen=${openChange}
         />
-      </nav>
+        <nav className="kp-files-pane kp-files-tree-pane" aria-label="Keeper 파일 트리">
+          ${isOperator && html`
+            <${KeeperSharedFolders}
+              keeperName=${keeperName}
+              inventory=${sharedInventory}
+              expandedShared=${expandedShared}
+              openSharedId=${openSharedId}
+              onToggleSharedDir=${toggleSharedDir}
+              onOpenSharedFile=${openSharedFile}
+            />
+          `}
+          <${TreeLevel}
+            keeper=${keeperName}
+            dir=""
+            depth=${0}
+            expanded=${expanded}
+            openPath=${openPath}
+            onToggle=${toggleDir}
+            onOpen=${(path: string) => openFile(path, null)}
+          />
+        </nav>
+      </div>
 
       <section ref=${filePane} tabIndex=${-1} className="kp-files-pane kp-files-file-pane" aria-label="열린 파일">
         ${openTarget === null || (openTarget.kind === 'shared' && !isOperator)
@@ -673,10 +707,10 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
                 <button type="button" className="rich-code-btn" onClick=${showFile}>지금 내용 보기</button>
               </header>
               <${FileChangeView}
-                observed=${resourceCache.observe<FileChange>(changeKey(keeperName, openPath!, comparison)).value}
+                observed=${observedChange(keeperName, openPath!, comparison, file)}
                 path=${openPath!}
                 comparison=${comparison}
-                onRetry=${() => void loadFileChange(keeperName, openPath!, comparison, 'manual')}
+                onRetry=${() => readChange(openPath!, comparison, 'manual')}
               />
             `
               : html`
@@ -772,14 +806,12 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
             <h3>이력</h3>
             <button type="button" className="rich-code-btn" onClick=${() => rereadHistory(openPath)}>새로 읽기</button>
           </header>
-          ${file?.kind === 'absent'
-            ? html`<p className="kp-history-note">${FILE_ABSENT_TEXT}</p>`
-            : html`<${FileHistoryPanel}
-                observed=${resourceCache.observe<readonly FileCommit[]>(historyKey(keeperName, openPath)).value}
-                picked=${comparison}
-                onPick=${(next: FileComparison) => compare(openPath, next)}
-                onRetry=${() => void loadFileHistory(keeperName, openPath, 'manual')}
-              />`}
+          <${FileHistoryPanel}
+            observed=${resourceCache.observe<readonly FileCommit[]>(historyKey(keeperName, openPath)).value}
+            picked=${comparison}
+            onPick=${(next: FileComparison) => compare(openPath, next)}
+            onRetry=${() => void loadFileHistory(keeperName, openPath, 'manual')}
+          />
         </section>
       `}
       <section className="kp-files-pane kp-files-outline-pane kp-outline" aria-label="파일 개요">

@@ -1269,6 +1269,143 @@ let test_a_git_view_names_where_a_link_led () =
         Alcotest.(check bool) "which the routes refuse" false
           (W.For_testing_sandbox.sandbox_place_shown answer.git_directory)))
 
+(* --- Where a Keeper works and what it changed there --- *)
+
+let whole ~root ~dir args = git_view ~root ~dir args
+
+let json_exn what = function
+  | Ok json -> json
+  | Error detail -> Alcotest.fail (what ^ ": " ^ detail)
+
+let changes_in ~root dir =
+  Eio_main.run (fun _ ->
+    W.For_testing_sandbox_git.work_changes ~base:root ~ask:(whole ~root ~dir))
+  |> json_exn dir
+
+(* The [(path, change)] rows of a list of changes. *)
+let changed list =
+  Yojson.Safe.Util.(
+    member "files" list |> to_list
+    |> List.map (fun row -> member "path" row |> to_string, member "change" row |> to_string))
+  |> List.sort compare
+
+let rows = Alcotest.(list (pair string string))
+
+(* What a clone of a repository records of its default branch. *)
+let record_default_branch repo =
+  git_in repo [ "update-ref"; "refs/remotes/origin/main"; "HEAD" ];
+  git_in repo [ "symbolic-ref"; "refs/remotes/origin/HEAD"; "refs/remotes/origin/main" ]
+
+let write path text = Out_channel.with_open_bin path (fun oc -> output_string oc text)
+
+(* Whoever changed the files, and however, Git has them all: a folder of new
+   files by file, a file deleted, one the branch committed. *)
+let test_changes_since_the_branch_parted () =
+  let module J = Yojson.Safe.Util in
+  with_git_fixture (fun ~root ~repo ~outside:_ ->
+    git_in repo [ "commit"; "-q"; "--no-verify"; "-m"; "first" ];
+    let committed () = J.member "committed" (changes_in ~root repo) in
+    let kind json = J.(member "kind" json |> to_string) in
+    Alcotest.(check string) "no default branch recorded" "since_unknown" (kind (committed ()));
+    record_default_branch repo;
+    git_in repo [ "checkout"; "-q"; "-b"; "work" ];
+    write (Filename.concat repo "a.ml") "let alpha = 2\n";
+    write (Filename.concat repo ".env") "SECRET=beta\n";
+    Unix.mkdir (Filename.concat repo "lib") 0o700;
+    write (Filename.concat repo "lib/c.ml") "let gamma = 3\n";
+    git_in repo [ "add"; "a.ml"; ".env"; "lib/c.ml" ];
+    git_in repo [ "commit"; "-q"; "--no-verify"; "-m"; "second" ];
+    git_in repo [ "rm"; "-q"; "-r"; "sub" ];
+    git_in repo [ "init"; "-q"; "inner" ];
+    write (Filename.concat repo "lib/c.ml") "let gamma = 4\n";
+    Unix.mkdir (Filename.concat repo "fresh") 0o700;
+    write (Filename.concat repo "fresh/d e.ml") "let delta = 4\n";
+    let answer = changes_in ~root repo in
+    let uncommitted = J.member "uncommitted" answer in
+    Alcotest.(check string) "the checkout" "repo" J.(member "root" answer |> to_string);
+    Alcotest.check rows "not committed"
+      [ "repo/fresh/d e.ml", "new"; "repo/inner", "repository"; "repo/lib/c.ml", "modified"
+      ; "repo/sub/b.ml", "deleted"; "repo/untracked.txt", "new" ]
+      (changed uncommitted);
+    let since = J.member "committed" answer in
+    Alcotest.(check string) "the branch it parted from" "origin/main"
+      J.(member "default_branch" since |> to_string);
+    let changes = J.member "changes" since in
+    Alcotest.check rows "committed since" [ "repo/a.ml", "modified"; "repo/lib/c.ml", "added" ]
+      (changed changes);
+    Alcotest.(check (pair int int)) "a secret's name is counted apart" (2, 1)
+      J.(member "total" changes |> to_int, member "withheld" changes |> to_int);
+    (* The commit it names is the other side of a comparison. *)
+    let fork = J.(member "fork" since |> to_string) in
+    let compared =
+      viewed "the file since then"
+        (git_view ~root ~dir:repo ~pathspec:(S.File { name = "lib/c.ml"; must_exist = false })
+           [ "diff"; fork ])
+    in
+    Alcotest.(check bool) "from the fork to the file as it is" true
+      (contains "+let gamma = 4" compared.git_output);
+    git_in repo [ "checkout"; "-q"; "-f"; "--orphan"; "alone" ];
+    git_in repo [ "commit"; "-q"; "--no-verify"; "-m"; "alone" ];
+    Alcotest.(check string) "a branch that shares no commit" "nothing_shared" (kind (committed ())))
+
+(* A worktree usually lies inside its clone, where the scan for clones does
+   not look. *)
+let test_work_folders_are_the_clone_and_its_worktrees () =
+  let module J = Yojson.Safe.Util in
+  with_git_fixture (fun ~root ~repo ~outside ->
+    git_in repo [ "commit"; "-q"; "--no-verify"; "-m"; "first" ];
+    git_in repo [ "branch"; "-M"; "main" ];
+    let add args = git_in repo ([ "worktree"; "add"; "-q" ] @ args) in
+    add [ "-b"; "feat/x"; Filename.concat repo ".worktrees/x" ];
+    add [ "--detach"; Filename.concat root "beside" ];
+    add [ "--detach"; Filename.concat outside "elsewhere" ];
+    let gone = Filename.concat root "gone" in
+    add [ "--detach"; gone ];
+    Fs_compat.remove_tree gone;
+    let folders () =
+      let answer =
+        W.For_testing_sandbox_git.work_folders ~folder_path:"repo" ~ask:(whole ~root ~dir:repo)
+      in
+      ( J.(member "folders" answer |> to_list)
+        |> List.map (fun folder ->
+          J.( member "path" folder |> to_string
+            , member "state" folder |> to_string
+            , member "branch" folder |> to_string_option ))
+      , J.(member "complete" answer |> to_bool) )
+    in
+    let place = Alcotest.(pair (list (triple string string (option string))) bool) in
+    Alcotest.check place "each with what it has checked out; none outside or gone"
+      ( [ "repo", "branch", Some "main"
+        ; "beside", "detached", None
+        ; "repo/.worktrees/x", "branch", Some "feat/x" ]
+      , true )
+      (folders ());
+    write (Filename.concat repo ".git/HEAD") "";
+    Alcotest.check place "a clone Git cannot read is a folder, and may have others"
+      ([ "repo", "unread", None ], false)
+      (folders ()))
+
+(* A file deleted with its folder keeps its history and its last contents. *)
+let test_a_file_view_outlives_its_folder () =
+  with_git_fixture (fun ~root ~repo ~outside:_ ->
+    git_in repo [ "commit"; "-q"; "--no-verify"; "-m"; "first" ];
+    Fs_compat.remove_tree (Filename.concat repo "sub");
+    let view ?(must_exist = false) path args =
+      W.For_testing_sandbox_git.file_view ~base:root ~path ~must_exist
+        ~ask:(fun ~host_dir ~pathspec -> git_view ~root ~dir:host_dir ~pathspec args)
+    in
+    let log = [ "log"; "--pretty=format:%s" ] in
+    Alcotest.(check (result (pair (list string) string) string)) "its commit, by its own path"
+      (Ok ([ "first" ], "sub/b.ml")) (view "repo/sub/b.ml" log);
+    (match view "repo/sub/b.ml" [ "diff"; "HEAD" ] with
+     | Ok (lines, _) ->
+       Alcotest.(check bool) "what it held" true (List.mem "-let beta = alpha" lines)
+     | Error detail -> Alcotest.fail detail);
+    Alcotest.(check bool) "a file that must be there is missing" true
+      (Result.is_error (view ~must_exist:true "repo/sub/b.ml" log));
+    Alcotest.(check bool) "a folder no repository above knows of is missing" true
+      (Result.is_error (view "repo/never/was.ml" log)))
+
 (* --- Write attribution on the endpoint (#57318) --- *)
 
 module A = Masc.Keeper_write_attribution.For_testing
@@ -1290,7 +1427,7 @@ let reason_of = function
   | Error reason -> Agent_observation.Unattributed.reason_to_string reason
 
 let canned_answer ?(checkout = [ "repo" ]) ?(directory = [ "repo"; "sub" ]) output ~host_dir:_ =
-  Ok { S.git_checkout = checkout; git_directory = directory; git_output = output }
+  Ok { S.git_root = "/r"; git_checkout = checkout; git_directory = directory; git_output = output }
 
 let test_endpoint_attribution_from_canned_answers () =
   let resolve ?(repositories = [ registered "masc" ]) ask =
@@ -1479,5 +1616,11 @@ let () =
             test_history_arguments_and_missing_lines
         ; Alcotest.test_case "a partial clone lacks earlier contents" `Quick
             test_a_partial_clone_lacks_earlier_contents
+        ; Alcotest.test_case "changes since the branch parted" `Quick
+            test_changes_since_the_branch_parted
+        ; Alcotest.test_case "work folders are the clone and its worktrees" `Quick
+            test_work_folders_are_the_clone_and_its_worktrees
+        ; Alcotest.test_case "a file view outlives its folder" `Quick
+            test_a_file_view_outlives_its_folder
         ] )
     ]

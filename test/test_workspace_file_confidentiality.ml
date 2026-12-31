@@ -1148,6 +1148,8 @@ let test_keeper_files_open_only_to_who_may_open_them () =
         ; "/api/v1/git/branches", [ "path", "" ]
         ; "/api/v1/git/worktrees", [ "path", "" ]
         ; "/api/v1/git/status", []
+        ; "/api/v1/git/checkouts", []
+        ; "/api/v1/git/changes", [ "path", "" ]
         ; "/api/v1/git/blame", [ "path", path ]
         ; "/api/v1/git/log", [ "path", path ]
         ; "/api/v1/git/diff", [ "path", path ]
@@ -1307,6 +1309,8 @@ let test_a_stopped_sandbox_is_told_from_one_not_read () =
             ; "/api/v1/workspace/file", "repo/a.ml"
             ; "/api/v1/git/log", "repo/a.ml"
             ; "/api/v1/git/diff", "repo/a.ml"
+            ; "/api/v1/git/checkouts", ""
+            ; "/api/v1/git/changes", "repo"
             ]
         in
         check_each "a runtime that does not answer" Server_refusal.Code.Workspace_sandbox_not_read;

@@ -1,0 +1,194 @@
+// @vitest-environment happy-dom
+
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { html } from '../../lib/html'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import { decodeFolderChanges, decodeWorkFolders } from './keeper-changed-files-api'
+import { newFileChange } from './keeper-file-history-api'
+import { KeeperFilesTab } from './keeper-files-tab'
+
+const none = { files: [], total: 0, withheld: 0 }
+
+describe('decoders', () => {
+  it('refuse an answer they cannot read', () => {
+    const folder = { path: 'repo', state: 'branch', branch: 'main' }
+    expect(() => decodeWorkFolders({ folders: [{ ...folder, state: 'bare' }], complete: true })).toThrow(/bare/)
+    expect(() => decodeWorkFolders({ folders: [{ ...folder, branch: null }], complete: true })).toThrow(/branch/)
+    expect(() => decodeWorkFolders({ folders: [folder] })).toThrow(/complete/)
+    const changed = (change: string) => ({ files: [{ path: 'repo/a', change }], total: 1, withheld: 0 })
+    const since = (changes: unknown) =>
+      ({ kind: 'since_fork', default_branch: 'origin/main', fork: 'f0f0', changes })
+    expect(() => decodeFolderChanges({ root: 'repo', uncommitted: changed('renamed'), committed: { kind: 'since_unknown' } }))
+      .toThrow(/renamed/)
+    // A commit holds no file git does not track.
+    expect(() => decodeFolderChanges({ root: 'repo', uncommitted: none, committed: since(changed('new')) })).toThrow(/new/)
+    expect(() => decodeFolderChanges({ root: 'repo', uncommitted: none, committed: { kind: 'later' } })).toThrow(/later/)
+  })
+})
+
+describe('a new file as a change', () => {
+  it('adds every line, and says where the last one does not end', () => {
+    expect(newFileChange('a\n\nb\n')).toEqual({ kind: 'lines', diffText: '@@ -0,0 +1,3 @@\n+a\n+\n+b' })
+    expect(newFileChange('a')).toEqual({
+      kind: 'lines', diffText: '@@ -0,0 +1,1 @@\n+a\n\\ No newline at end of file',
+    })
+    expect(newFileChange('')).toEqual({ kind: 'whole', what: { kind: 'file_added' } })
+  })
+})
+
+describe('the changed files in the Files tab', () => {
+  type Answer = { readonly status: number; readonly body: unknown }
+  let originalFetch: typeof globalThis.fetch
+  const asked: URL[] = []
+
+  const folder = (path: string, branch: string | null) =>
+    ({ path, state: branch === null ? 'detached' : 'branch', branch })
+  const folders = (...listed: readonly ReturnType<typeof folder>[]): Answer =>
+    ({ status: 200, body: { folders: listed, complete: true } })
+  const modified = {
+    unified: [
+      { kind: 'hunk', oldStart: 1, oldCount: 1, newStart: 1, newCount: 1 },
+      { kind: 'delete', oldLine: 1, newLine: null, text: 'before' },
+      { kind: 'add', oldLine: null, newLine: 1, text: 'after' },
+    ],
+    has_changes: true,
+  }
+
+  /** `routes` answers by path; anything it leaves out is a 404. */
+  function serve(routes: Readonly<Record<string, (url: URL) => Answer>>) {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost')
+      asked.push(url)
+      const answer: Answer = routes[url.pathname]?.(url) ?? { status: 404, body: { ok: false, error: 'not found' } }
+      return new Response(JSON.stringify(answer.body), {
+        status: answer.status,
+        headers: { 'content-type': 'application/json' },
+      })
+    }) as typeof fetch
+  }
+
+  const askedOf = (path: string) => asked.filter((url) => url.pathname === path)
+  const row = (view: ReturnType<typeof render>, path: string, comparison: string) =>
+    view.container.querySelector(`[data-changed-path="${path}"][data-comparison-kind="${comparison}"]`)
+
+  beforeEach(() => {
+    originalFetch = globalThis.fetch
+    asked.length = 0
+    resetAuthStateForTests()
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    resourceCache.clearAll()
+  })
+
+  afterEach(() => {
+    cleanup()
+    resetRelayEnvironmentForTest()
+    globalThis.fetch = originalFetch
+  })
+
+  it('opens a changed file on what changed, against the side its list is about', async () => {
+    serve({
+      '/api/v1/git/checkouts': () => folders(folder('repo', 'work')),
+      '/api/v1/git/changes': () => ({
+        status: 200,
+        body: {
+          root: 'repo',
+          uncommitted: {
+            files: [
+              { path: 'repo/a.py', change: 'modified' },
+              { path: 'repo/new.py', change: 'new' },
+              { path: 'repo/gone/b.py', change: 'deleted' },
+              { path: 'repo/inner', change: 'repository' },
+            ],
+            total: 4,
+            withheld: 0,
+          },
+          committed: {
+            kind: 'since_fork', default_branch: 'origin/main', fork: 'f0f0f0f',
+            changes: { files: [{ path: 'repo/a.py', change: 'modified' }], total: 1, withheld: 0 },
+          },
+        },
+      }),
+      '/api/v1/git/diff': () => ({ status: 200, body: modified }),
+      '/api/v1/git/log': () => ({
+        status: 200,
+        body: { ok: true, commits: [{ hash: 'aaa1111', timestamp_ms: 1_767_000_000_000, author: 'keeper', subject: 'add b' }] },
+      }),
+      '/api/v1/workspace/file': (url) => url.searchParams.get('path') === 'repo/gone/b.py'
+        ? { status: 404, body: { ok: false, error: 'gone' } }
+        : { status: 200, body: { ok: true, content: 'first\nsecond\n', revision: 'r1' } },
+    })
+    const view = render(html`<${KeeperFilesTab} keeperName="ocaml-dev" />`)
+    await waitFor(() => expect(row(view, 'repo/a.py', 'uncommitted')).not.toBeNull())
+    // Git does not look into another repository, so there is nothing to open.
+    expect(view.container.querySelector('[data-changed-path="repo/inner"]')).toBeNull()
+    expect(view.getByTestId('files-uncommitted').textContent).toContain('inner')
+
+    fireEvent.click(row(view, 'repo/a.py', 'uncommitted')!)
+    await waitFor(() => expect(view.getByTestId('files-change-lines').textContent).toContain('after'))
+    expect(row(view, 'repo/a.py', 'uncommitted')!.getAttribute('aria-pressed')).toBe('true')
+    expect(row(view, 'repo/a.py', 'since_fork')!.getAttribute('aria-pressed')).toBe('false')
+
+    fireEvent.click(row(view, 'repo/a.py', 'since_fork')!)
+    await waitFor(() => expect(askedOf('/api/v1/git/diff').map((url) => url.searchParams.get('base_ref')))
+      .toEqual([null, 'f0f0f0f']))
+
+    fireEvent.click(row(view, 'repo/new.py', 'new_file')!)
+    await waitFor(() => {
+      const added = view.getByTestId('files-change-lines').querySelectorAll('[data-kind="add"]')
+      expect(added).toHaveLength(2)
+    })
+    expect(askedOf('/api/v1/git/diff').some((url) => url.searchParams.get('path') === 'repo/new.py')).toBe(false)
+
+    // The file is gone; what it held and who last committed it are not.
+    fireEvent.click(row(view, 'repo/gone/b.py', 'uncommitted')!)
+    await waitFor(() => expect(view.getByTestId('files-open-path').textContent).toBe('repo/gone/b.py'))
+    await waitFor(() => expect(view.getByTestId('files-change-lines').textContent).toContain('before'))
+    await waitFor(() => expect(view.container.querySelector('[data-comparison="aaa1111"]')).not.toBeNull())
+  })
+
+  it('reads the changes of a folder when it is opened, where there are several', async () => {
+    serve({
+      '/api/v1/git/checkouts': () => folders(folder('repo', 'main'), folder('repo/.worktrees/x', 'feat/x')),
+      '/api/v1/git/changes': (url) => ({
+        status: 200,
+        body: {
+          root: url.searchParams.get('path'),
+          uncommitted: { files: [{ path: 'repo/.worktrees/x/c.py', change: 'added' }], total: 1, withheld: 0 },
+          committed: { kind: 'since_unknown' },
+        },
+      }),
+    })
+    const view = render(html`<${KeeperFilesTab} keeperName="ocaml-dev" />`)
+    await waitFor(() => expect(view.container.querySelector('[data-folder="repo/.worktrees/x"]')).not.toBeNull())
+    expect(askedOf('/api/v1/git/changes')).toEqual([])
+    fireEvent.click(view.container.querySelector('[data-folder="repo/.worktrees/x"]')!)
+    await waitFor(() => expect(row(view, 'repo/.worktrees/x/c.py', 'uncommitted')).not.toBeNull())
+    expect(askedOf('/api/v1/git/changes').map((url) => url.searchParams.get('path'))).toEqual(['repo/.worktrees/x'])
+    // Which files were committed is not known, which is not that none were.
+    expect(view.getByTestId('files-committed-unknown')).toBeTruthy()
+    expect(view.queryByTestId('files-committed')).toBeNull()
+  })
+
+  it('leaves the file tree alone when the folders cannot be read, and reads them again when asked', async () => {
+    let running = false
+    serve({
+      '/api/v1/workspace/children': () => ({
+        status: 200,
+        body: [{ path: 'a.py', label: 'a.py', depth: 0, parent: '', hasChildren: false, diff: null, keeperId: null, hueIndex: null }],
+      }),
+      '/api/v1/git/checkouts': () => running
+        ? folders()
+        : { status: 503, body: { ok: false, code: 'workspace_sandbox_not_running', error: 'not running' } },
+    })
+    const view = render(html`<${KeeperFilesTab} keeperName="ocaml-dev" />`)
+    await waitFor(() => expect(view.getByTestId('files-folders-failed')).toBeTruthy())
+    expect(view.queryByTestId('files-folders-empty')).toBeNull()
+    await waitFor(() => expect(view.container.querySelector('[data-path="a.py"]')).not.toBeNull())
+    running = true
+    fireEvent.click(view.getByRole('button', { name: '새로 읽기' }))
+    await waitFor(() => expect(view.getByTestId('files-folders-empty')).toBeTruthy())
+  })
+})

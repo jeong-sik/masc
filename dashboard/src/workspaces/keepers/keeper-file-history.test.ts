@@ -61,7 +61,9 @@ describe('a file’s history in the Files tab', () => {
         ? { status: 200, body: [node('a.py'), node('b.py')] }
         : url.pathname === '/api/v1/workspace/file'
           ? { status: 200, body: { ok: true, content: 'x = 2\n', revision: 'r1' } }
-          : git(url)
+          : url.pathname === '/api/v1/git/checkouts'
+            ? { status: 200, body: { folders: [], complete: true } }
+            : git(url)
       return new Response(JSON.stringify(answer.body), {
         status: answer.status,
         headers: { 'content-type': 'application/json' },

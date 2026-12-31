@@ -412,6 +412,44 @@ module For_testing_sandbox_git : sig
       file was checked and vets. *)
   val search_answer :
     base:string -> Keeper_sandbox_tree_search.found -> (workspace_search, string) result
+
+  (** What Git answered in a sandbox, for the views below with a test's Git in
+      its place. *)
+  type 'answer answered =
+    ('answer, Keeper_sandbox_tree_search.refusal Keeper_sandbox_tree_read.error) result
+
+  (** The [GET /api/v1/git/checkouts] body for a Keeper with one clone, at
+      [folder_path]: [{folders; complete}], a folder being
+      [{path; state; branch}] where [state] is ["branch"], ["detached"] or
+      ["unread"]. [ask] runs Git in the clone. *)
+  val work_folders :
+    ask:(string list -> Keeper_sandbox_tree_search.git_answer answered) ->
+    folder_path:string ->
+    Yojson.Safe.t
+
+  (** The [GET /api/v1/git/changes] body for the checkout [ask] runs Git in:
+      [{root; uncommitted; committed}]. A list of changes is
+      [{files; total; withheld}] and a file [{path; change}], its path
+      relative to [base]. [committed.kind] is ["since_fork"], which has the
+      [fork] commit and its [changes], ["nothing_shared"] or
+      ["since_unknown"]. Needs an Eio fiber. *)
+  val work_changes :
+    ask:(string list -> Keeper_sandbox_tree_search.git_answer answered) ->
+    base:string ->
+    (Yojson.Safe.t, string) result
+
+  (** Git's lines about one file and its path below the checkout. Without
+      [must_exist], a file whose folder is gone is asked about from the nearest
+      folder above it. *)
+  val file_view :
+    ask:
+      (host_dir:string ->
+       pathspec:Keeper_sandbox_tree_search.pathspec ->
+       Keeper_sandbox_tree_search.git_answer answered) ->
+    base:string ->
+    path:string ->
+    must_exist:bool ->
+    (string list * string, string) result
 end
 
 module For_testing_blame : sig

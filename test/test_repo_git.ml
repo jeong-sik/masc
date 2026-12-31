@@ -775,6 +775,29 @@ let test_worktree_rows_read_every_state () =
          = [ Some worktree_head; Some worktree_head; None; Some worktree_head
            ; Some worktree_head ])
 
+(* A list cut short, or with a row nobody can read, is an error: shown, it
+   would say the Keeper changed less than it did. *)
+let test_changed_files_refuse_what_they_cannot_read () =
+  let path (row : _ Repo_changes.changed_path) = row.path in
+  let uncommitted rows = Repo_changes.uncommitted_of_output rows in
+  let committed rows = Repo_changes.committed_of_output rows in
+  (match uncommitted "UU both.ml\000 T now a link\000T  staged link\000AM new.ml\000" with
+   | Error detail -> Alcotest.fail detail
+   | Ok rows ->
+     Alcotest.(check (list string)) "every row, by its own name"
+       [ "both.ml"; "now a link"; "staged link"; "new.ml" ] (List.map path rows);
+     Alcotest.(check bool) "a conflict, two changes of type and an addition" true
+       (List.map (fun (row : _ Repo_changes.changed_path) -> row.change) rows
+        = Repo_changes.[ Unmerged; Tracked Type_changed; Tracked Type_changed; Tracked Added ]));
+  Alcotest.(check bool) "nothing changed" true (uncommitted "" = Ok [] && committed "" = Ok []);
+  let refused what answer = Alcotest.(check bool) what true (Result.is_error answer) in
+  refused "a status row cut short" (uncommitted " M a.ml\000 M b.m");
+  refused "a renamed pair" (uncommitted "R  new.ml\000old.ml\000");
+  refused "a row without a path" (uncommitted " M \000");
+  refused "a commit's row cut short" (committed "M\000a.ml\000A\000b.m");
+  refused "a status without a path" (committed "M\000a.ml\000A\000");
+  refused "a renamed file" (committed "R100\000old.ml\000new.ml\000")
+
 let test_worktree_rows_refuse_what_they_cannot_read () =
   let head = "HEAD " ^ worktree_head in
   let refused label records =
@@ -1351,6 +1374,8 @@ let () =
 	            test_worktree_rows_read_every_state;
 	          Alcotest.test_case "refuses what it cannot read" `Quick
 	            test_worktree_rows_refuse_what_they_cannot_read;
+	          Alcotest.test_case "changed files refuse a list cut short" `Quick
+	            test_changed_files_refuse_what_they_cannot_read;
 	          Alcotest.test_case "reads a real checkout" `Quick
 	            test_worktrees_at_reads_a_checkout;
 	        ] );

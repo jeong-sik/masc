@@ -46,7 +46,13 @@ type fork =
   | Fork_unknown
       (** The checkout does not record the default branch, or did not fetch
           the one named, or has no commit yet. *)
-  | No_shared_commit of { default_branch : string }
+  | No_shared_commit of {
+      default_branch : string;
+      head : string;
+      shallow : bool;
+          (** The checkout holds only the last commits of a branch, so the one
+              both hold may be missing from it. *)
+    }
   | Forked_at of {
       default_branch : string;  (** [origin/main]. *)
       fork : string;  (** The commit both hold. *)
@@ -55,6 +61,13 @@ type fork =
 
 val fork_args : default_branch -> string list
 val fork_of_output : string -> (fork, string) result
+
+val fetched_fork_args : default_branch:string -> head:string -> string list
+(** The commit [head] began at, among those the default branch was at when it
+    was fetched. It needs no commit in between, so it also answers for work
+    begun in a shallow checkout. Git exits 1 where there is none. *)
+
+val fetched_fork_of_output : string -> (string option, string) result
 
 val committed_args : fork:string -> head:string -> string list
 (** Compares two commits, and reads no file's content. *)

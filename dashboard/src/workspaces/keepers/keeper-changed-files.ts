@@ -133,6 +133,10 @@ function Committed(props: {
       return html`<p className="kp-changed-note" data-testid="files-committed-unknown">
         기본 가지(${committed.defaultBranch})와 함께 가진 커밋이 없어, 커밋한 파일은 나누지 못했습니다.
       </p>`
+    case 'fork_not_fetched':
+      return html`<p className="kp-changed-note" data-testid="files-committed-unknown">
+        최근 커밋만 받은 폴더라 기본 가지(${committed.defaultBranch})와 갈라진 곳을 알 수 없어, 커밋한 파일은 나누지 못했습니다.
+      </p>`
     case 'since_fork': {
       const comparison: FileComparison = { kind: 'since_fork', fork: committed.fork }
       return html`<${ChangeList}

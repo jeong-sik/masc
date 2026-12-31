@@ -116,7 +116,7 @@ let test_folder_changes_valid_variants () =
           Alcotest.(check string) "default_branch" "main" default_branch;
           Alcotest.(check string) "fork" "abcdef123456" fork;
           Alcotest.(check int) "committed count" 4 (List.length changes.files)
-      | Nothing_shared _ | Since_unknown -> Alcotest.fail "expected Since_fork"));
+      | Nothing_shared _ | Fork_not_fetched _ | Since_unknown -> Alcotest.fail "expected Since_fork"));
 
   let nothing_shared_raw =
     {|{
@@ -131,6 +131,20 @@ let test_folder_changes_valid_variants () =
       Alcotest.(check string) "empty root" "" root;
       Alcotest.(check string) "default_branch" "main" default_branch
   | Ok _ -> Alcotest.fail "expected Nothing_shared");
+
+  (match
+     Wire_keeper_git_changes.decode_folder_changes
+       (parse
+          {|{
+      "root": "",
+      "uncommitted": {"files": [], "total": 0, "withheld": 0},
+      "committed": {"kind": "fork_not_fetched", "default_branch": "main"}
+    }|})
+   with
+  | Error msg -> Alcotest.fail ("expected valid fork_not_fetched: " ^ msg)
+  | Ok { committed = Fork_not_fetched { default_branch }; _ } ->
+      Alcotest.(check string) "default_branch" "main" default_branch
+  | Ok _ -> Alcotest.fail "expected Fork_not_fetched");
 
   let since_unknown_raw =
     {|{

@@ -205,6 +205,25 @@ describe('the changed files in the Files tab', () => {
     expect(view.queryByTestId('files-committed')).toBeNull()
   })
 
+  // Work that was committed and cannot be told apart is not no work.
+  it('does not say that nothing was committed in a shallow checkout', async () => {
+    serve({
+      '/api/v1/git/checkouts': () => folders(folder('repo', 'work')),
+      '/api/v1/git/changes': () => ({
+        status: 200,
+        body: {
+          root: 'repo',
+          uncommitted: { files: [{ path: 'repo/a.py', change: 'modified' }], total: 1, withheld: 0 },
+          committed: { kind: 'fork_not_fetched', default_branch: 'origin/main' },
+        },
+      }),
+    })
+    const view = render(html`<${KeeperFilesTab} keeperName="ocaml-dev" />`)
+    await waitFor(() => expect(row(view, 'repo/a.py', 'uncommitted')).not.toBeNull())
+    expect(view.getByTestId('files-committed-unknown').textContent).toContain('origin/main')
+    expect(view.queryByTestId('files-committed')).toBeNull()
+  })
+
   it('keeps the folder being read open when another one appears', async () => {
     let listed = [folder('repo', 'main')]
     serve({

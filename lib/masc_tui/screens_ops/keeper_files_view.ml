@@ -207,6 +207,15 @@ let build_rows ~(model : Model.t) ~(theme : Theme.t) ~name
                          (say ~ko:"기본 가지와 공유 커밋이 없습니다"
                             ~en:"No shared commit with default branch")
                          default_branch ))
+            | Wire_keeper_git_changes.Fork_not_fetched { default_branch } ->
+                push
+                  (Note
+                     ( theme.text_muted
+                     , Attr.italic
+                     , Printf.sprintf "  %s (%s)"
+                         (say ~ko:"최근 커밋만 받아 기본 가지와 갈라진 곳을 알 수 없습니다"
+                            ~en:"Shallow checkout; where it left the default branch is not fetched")
+                         default_branch ))
             | Wire_keeper_git_changes.Since_fork
                 { default_branch; fork; changes } ->
                 push

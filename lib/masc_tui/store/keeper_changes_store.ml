@@ -292,6 +292,7 @@ let list_rows ~keeper t =
                             { folder = folder.path; default_branch; fork; file })
                         changes.files
                   | Wire_keeper_git_changes.Nothing_shared _
+                  | Wire_keeper_git_changes.Fork_not_fetched _
                   | Wire_keeper_git_changes.Since_unknown ->
                       []
                 in

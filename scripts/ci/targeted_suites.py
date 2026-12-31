@@ -49,6 +49,7 @@ _SEARCH_ROOTS = ("test", "lib", "packages", "tools")
 _VAR_RE = re.compile(r"%\{")
 _TARGET_VAR_RE = re.compile(r"%\{(?:exe|dep):([^}]+)\}")
 _RUNTIME_SOURCE_SUFFIXES = frozenset({".cjs", ".css", ".html", ".js", ".mjs", ".py", ".sh"})
+_CHECKED_TEXT_FOLDERS = frozenset({"patch-templates", "skills"})
 _OCAML_SUFFIXES = frozenset({".ml", ".mli"})
 _ROOT_VARS = ("%{project_root}/", "%{workspace_root}/")
 _SANDBOX_SOURCE_MARKERS = ("live_sandbox_image_tag", "MASC_TEST_ALLOW_REAL_DOCKER")
@@ -339,7 +340,8 @@ def suites_naming(repo_root: pathlib.Path, changed: list[str]) -> dict[str, set[
     counts. OCaml suites count their scripts, page sources and the data they
     keep in their own directory: an edited expected value is an edited test.
     Shared data such as prompts would select hundreds of unrelated suites. Files
-    in a `skills` folder count too: few suites name one, and they read its text.
+    in a `skills` or `patch-templates` folder count too: few suites name one, and
+    they check its text.
 
     CHANGED is compared with the names themselves, not with the files they
     match in the checkout: a suite whose file the pull request removed has to
@@ -349,7 +351,8 @@ def suites_naming(repo_root: pathlib.Path, changed: list[str]) -> dict[str, set[
     # glob such as assets/*. Match removed inputs the same way as live ones.
     sources = [
         path for path in changed
-        if os.path.splitext(path)[1] in _RUNTIME_SOURCE_SUFFIXES or "skills" in path.split("/")[:-1]
+        if os.path.splitext(path)[1] in _RUNTIME_SOURCE_SUFFIXES
+        or not _CHECKED_TEXT_FOLDERS.isdisjoint(path.split("/")[:-1])
     ]
     selected: dict[str, set[str]] = {}
     for directory in discover_dune_dirs(repo_root):

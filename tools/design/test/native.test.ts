@@ -166,6 +166,14 @@ test('how much one sees of a colour of a drawing is said beside it', { ...drawin
   assert.deepEqual(drawn(read).flatMap(svg => [...svg.matchAll(/\s((?:fill|stroke)(?:-opacity)?)="([^"]+)"/g)].map(([, what, is]) => `${what}: ${is}`)), ['fill: #b06c34', 'fill-opacity: 0.4', 'fill-opacity: 0.2', 'stroke: #2b1a10', 'stroke-opacity: 0.6'])
 })
 
+test('the dashes of a line are as long as one sees them, however long its author takes it to be', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!)
+  t.after(() => eyes.close())
+  const read = await openHand(eyes, noFonts).layout(jobOf(`<style>.drawn { stroke-dasharray: 1; stroke-dashoffset: .25 }</style><svg viewBox="0 0 40 20" width="80" height="40" fill="none" stroke="#2b1a10"><path class="drawn" pathLength="1" d="M0 5H40"/><g stroke-dasharray="25 5"><path pathLength="100" d="M0 15H40"/></g></svg>`), frameOf('390'))
+  const drawn = (box: LayoutBox): readonly string[] => [...(box.drawing === undefined ? [] : [box.drawing]), ...box.kids.flatMap(kid => (isWords(kid) ? [] : drawn(kid)))]
+  assert.deepEqual(drawn(read).flatMap(svg => [...svg.matchAll(/<path[^>]*>/g)].map(([path]) => [...path.matchAll(/(pathLength|dash\w+)="([^"]+)"/g)].map(([, what, is]) => `${what}: ${is}`))), [['dasharray: 40', 'dashoffset: 10'], ['dasharray: 10, 2']])
+})
+
 test('a drawing is as large as the place where it is drawn, whatever room and edge it has around it', { ...drawing, timeout: 60_000 }, async t => {
   const eyes = await startBrowser(browser!), frame = frameOf('390'), stills: Pixels[] = [], line = '<path d="M0 0H20V10H0z"'
   t.after(() => eyes.close())

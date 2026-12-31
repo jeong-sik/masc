@@ -108,8 +108,10 @@ const longOf = (line: readonly Point[]): number => line.reduce((sum, to, i) => (
 export const lengthOf = (steps: readonly Step[]): number => flat(steps).reduce((sum, line) => sum + longOf(line), 0)
 /** The pieces that are left of strokes that are dashed: so far drawn, so far not, and again. None where that would be more steps than `most`. */
 export function dashedSteps(steps: readonly Step[], dashes: readonly number[], begins: number, most: number): readonly Step[] | undefined {
-  const pattern = dashes.length % 2 ? [...dashes, ...dashes] : dashes, whole = pattern.reduce((a, b) => a + b, 0), made: Step[] = []
+  const pattern = dashes.length % 2 ? [...dashes, ...dashes] : dashes, whole = pattern.reduce((a, b) => a + b, 0), long = lengthOf(steps), made: Step[] = []
   if (!(whole > 0) || pattern.some(n => n < 0)) return steps
+  // So much can be over at the end of a line only because of how it is reckoned. A dash there would be a dot, where its ends are round.
+  const hair = Number.isFinite(long) ? 1e-9 * Math.max(1, long) : 0
   for (const line of flat(steps)) {
     let i = 0, left = ((begins % whole) + whole) % whole, isOn = false
     while (left >= pattern[i]!) { left -= pattern[i]!; i = (i + 1) % pattern.length }
@@ -117,14 +119,14 @@ export function dashedSteps(steps: readonly Step[], dashes: readonly number[], b
     for (const [k, to] of line.entries()) {
       if (!k) continue
       let from = line[k - 1]!
-      for (let far = Math.hypot(to.x - from.x, to.y - from.y); far > 0;) {
+      for (let far = Math.hypot(to.x - from.x, to.y - from.y); far > hair;) {
         const goes = Math.min(left, far), end = { x: from.x + ((to.x - from.x) * goes) / far, y: from.y + ((to.y - from.y) * goes) / far }
         if (i % 2 === 0) { if (!isOn) made.push({ is: 'M', points: [from] }); made.push({ is: 'L', points: [end] }) }
         // Counted here, since the pattern begins anew on every stroke. It also ends a stroke without an end.
         if (made.length > most) return undefined
         isOn = i % 2 === 0
         from = end; far -= goes; left -= goes
-        if (left <= 1e-9) { i = (i + 1) % pattern.length; left = pattern[i]!; isOn = false }
+        if (left <= hair) { i = (i + 1) % pattern.length; left = pattern[i]!; isOn = false }
       }
     }
   }

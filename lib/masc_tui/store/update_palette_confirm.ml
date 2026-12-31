@@ -162,15 +162,17 @@ let choose ~now ~press (m : Model.t) : Palette_search.palette_action -> _ = func
       let next, cmds = Nav_jump.jump_to_knowledge_thread ~return_from:m m post_id in
       let loaded_comment_status =
         match next.knowledge.active_thread with
-        | Observed.Value { data = tp, comments; freshness = Observed.Fresh; _ }
-          when String.equal tp.id post_id ->
-            if
-              List.exists
-                (fun (c : Wire_board.board_comment) -> String.equal c.id comment_id)
-                comments
-            then `Loaded_found
-            else `Loaded_fresh_missing
-        | Observed.Value _
+        | Observed.Value { data = tp, comments; freshness; _ } -> (
+            match freshness with
+            | Observed.Fresh when String.equal tp.id post_id ->
+                if
+                  List.exists
+                    (fun (c : Wire_board.board_comment) ->
+                      String.equal c.id comment_id)
+                    comments
+                then `Loaded_found
+                else `Loaded_fresh_missing
+            | Observed.Fresh | Observed.Stale -> `Need_reply)
         | Observed.Loading _
         | Observed.Failed _
         | Observed.Absent

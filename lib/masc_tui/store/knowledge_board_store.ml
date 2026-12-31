@@ -537,12 +537,24 @@ let step_thread_comment ~post_id ~delta t =
   if List.is_empty comments then next
   else
     let last = List.length comments - 1 in
-    let index =
+    let from_unselected =
       match t.Knowledge_state.thread_view, t.Knowledge_state.thread_selected_comment with
-      | Knowledge_state.Thread_post, None -> if delta < 0 then last else 0
-      | (Knowledge_state.Thread_post | Knowledge_state.Thread_comments), (Some _ | None) ->
-          Option.value (comment_index t.Knowledge_state.thread_selected_comment comments) ~default:0
-          + delta
+      | Knowledge_state.Thread_post, None -> true
+      | Knowledge_state.Thread_comments, None -> (
+          match t.Knowledge_state.thread_comment_jump with
+          | Some
+              ( Knowledge_state.Comment_jump_missing _
+              | Knowledge_state.Comment_jump_pending _ ) ->
+              true
+          | None -> false)
+      | (Knowledge_state.Thread_post | Knowledge_state.Thread_comments), Some _ ->
+          false
+    in
+    let index =
+      if from_unselected then if delta < 0 then last else 0
+      else
+        Option.value (comment_index t.Knowledge_state.thread_selected_comment comments) ~default:0
+        + delta
     in
     let thread_selected_comment =
       Option.map (fun tc -> tc.Knowledge_state.comment.id)

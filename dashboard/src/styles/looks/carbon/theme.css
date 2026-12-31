@@ -58,8 +58,8 @@
   --card-bg-raised: color-mix(in oklab, var(--focus) 12%, var(--bg-1));
   --card-border: var(--line-quiet);
   --field-border: transparent;
-  --input-border: var(--line-quiet);
-  --input-edge-border: var(--line-quiet);
+  --input-edge-border: oklch(0.555 0.010 260);
+  --input-border: var(--input-edge-border);
   --selection-border: transparent;
   --button-ghost-border: transparent;
   --dialog-panel-border: var(--line-quiet);
@@ -213,7 +213,7 @@
 }
 
 :root[data-dashboard-look="carbon"] :is(.ap-input, .ap-select, .ap-textarea):hover:not(:disabled, :focus-visible) {
-  border-color: var(--line-2);
+  border-color: var(--line-3);
 }
 
 :root[data-dashboard-look="carbon"] .ap-top-btn:is(
@@ -253,25 +253,4 @@
   background-color: var(--bg-2);
   border-color: var(--line-quiet);
   box-shadow: var(--shadow-3);
-}
-
-@media (forced-colors: active) {
-  :root[data-dashboard-look="carbon"] {
-    --field-border: ButtonBorder;
-    --input-border: ButtonBorder;
-    --input-edge-border: ButtonBorder;
-    --selection-border: Highlight;
-  }
-
-  :root[data-dashboard-look="carbon"] :is(
-    .ap-seg,
-    .ap-viewseg,
-    .ap-top-btn--live,
-    .ap-top-btn--synced,
-    .ap-top-btn--gap,
-    .ap-top-btn--warn,
-    .ap-top-btn--err
-  ) {
-    border-color: ButtonBorder;
-  }
 }

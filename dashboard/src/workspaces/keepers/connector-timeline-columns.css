@@ -7,12 +7,12 @@
 .ct-display .ct-layout { color: var(--ct-muted); }
 .ct-layout label {
   padding-left: var(--sp-3);
-  border: 1px solid transparent;
+  border: 1px solid var(--input-edge-border);
   border-radius: var(--field-radius);
   background: var(--bg-2);
   transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
-.ct-layout label:hover { background: var(--bg-3); }
+.ct-layout label:hover { background: var(--bg-3); border-color: var(--line-3); }
 .ct-layout label:focus-within {
   background: var(--bg-1);
   border-color: var(--focus);

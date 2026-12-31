@@ -209,6 +209,9 @@
 }
 .ct-conversation[data-service="discord"] .ct-burst + .ct-burst { border-block-start-color: transparent; }
 .ct-conversation[data-service="discord"] .ct-burst-speaker { color: var(--ct-svc-tint, var(--info-fg)); }
+.ct-conversation:is([data-service="telegram"], [data-service="imessage"]) .ct-chat-surface {
+  background: var(--bg-1);
+}
 .ct-conversation:is([data-service="telegram"], [data-service="imessage"]) .ct-burst {
   background: transparent;
   border-top: 0;

@@ -42,12 +42,12 @@
   cursor: pointer;
 }
 .ct-attach input { width: 16px; height: 16px; margin: 0; accent-color: var(--info-fg); cursor: pointer; }
-/* Give an empty box a quiet hairline outline against both light and dark rows.
+/* Give an empty box a WCAG 3:1 outline against both light and dark rows.
    Keep the native check and mixed marks, including high-contrast system controls. */
 @media (forced-colors: none) {
   .ct-attach input:not(:checked, :indeterminate) {
     appearance: none;
-    border: 1.5px solid var(--line-2);
+    border: 1.5px solid var(--input-edge-border);
     border-radius: var(--radius-sm);
     background: transparent;
     transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);

@@ -60,20 +60,26 @@
 .ct-search, .ct-panel input {
   border-radius: var(--field-radius);
   background-color: var(--bg-2);
-  border-color: var(--line-quiet);
+  border-color: var(--input-edge-border);
 }
-.ct-options button, .ct-controls select {
+.ct-options button {
   border-radius: var(--field-radius);
   background-color: var(--bg-2);
   border-color: transparent;
 }
-.ct-controls select:hover, .ct-options button:hover {
+.ct-controls select {
+  border-radius: var(--field-radius);
+  background-color: var(--bg-2);
+  border-color: var(--input-edge-border);
+}
+.ct-options button:hover {
   background-color: var(--bg-3);
   color: var(--ct-ink);
 }
-.ct-search:hover, .ct-panel input:hover {
+.ct-controls select:hover, .ct-search:hover, .ct-panel input:hover {
   background-color: var(--bg-3);
-  border-color: var(--line-1);
+  border-color: var(--line-3);
+  color: var(--ct-ink);
 }
 .ct-next {
   border-color: var(--line-quiet);
@@ -152,15 +158,16 @@
   align-items: center;
   gap: var(--sp-1);
   padding-inline: var(--sp-2) var(--sp-1);
-  border: 1px solid transparent;
+  border: 1px solid var(--input-edge-border);
   border-radius: var(--chip-radius);
   background: var(--bg-2);
   color: var(--ct-muted);
   font-weight: 550;
-  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
 .ct-webhook-mode:hover {
   background: var(--bg-3);
+  border-color: var(--line-3);
   color: var(--ct-ink);
 }
 .ct-webhook-mode[data-quiet="true"] {
@@ -170,6 +177,7 @@
 }
 .ct-webhook-mode[data-quiet="true"]:hover {
   background: color-mix(in oklab, var(--info-fg) 14%, var(--bg-1));
+  border-color: transparent;
 }
 .ct-webhook-mode select {
   font: inherit;
@@ -184,7 +192,7 @@
 .ct-webhook-filter {
   display: inline-flex;
   align-items: stretch;
-  border: 1px solid transparent;
+  border: 1px solid var(--input-edge-border);
   border-radius: var(--chip-radius);
   background: var(--bg-2);
   overflow: hidden;

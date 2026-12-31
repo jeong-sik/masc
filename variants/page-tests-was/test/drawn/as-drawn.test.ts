@@ -37,8 +37,8 @@ const DESIGNS: Readonly<Record<string, Design>> = {
     },
   },
   'what a part says of the page around it holds': {
-    // An empty page is white behind its ground, and what is behind it in a site is not.
-    sheet: '<style>body { margin: 0; background: linear-gradient(90deg, rgb(0 120 0 / 30%), transparent) }</style><main class="night"><day-card day="Thursday">Rye</day-card><day-card day="Friday">Oats</day-card></main>',
+    // An empty page is white behind its ground, and what is behind it in a site is not. These two colours need no rounding on white, which a browser does one way or the other.
+    sheet: '<style>body { margin: 0; background: linear-gradient(90deg, rgb(0 120 0 / 40%) 50%, transparent 50%) }</style><main class="night"><day-card day="Thursday">Rye</day-card><day-card day="Friday">Oats</day-card></main>',
     parts: { 'day-card': '<style>:root { --row: 48px } .card { min-height: var(--row) } .night .card { background: rgb(20, 20, 40) } .card + .card { border-top: 2px solid } .card + .card::before { content: "and then" }</style><article class="card"><h2>{day}</h2><slot></slot></article>' },
   },
   'a page has the sizes, the colours and the pictures of its foundation and of its attributes': {

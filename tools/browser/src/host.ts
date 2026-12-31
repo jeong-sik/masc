@@ -71,6 +71,7 @@ export class Host {
   #held = true
   #ending: Promise<undefined> | undefined
   #firstFrame: Promise<unknown> | undefined
+  #opening: Promise<Fields> = Promise.resolve({})
 
   private constructor(running: Running, place: Home, headless: boolean, program: Program) {
     this.#running = running; this.#place = place; this.#headless = headless; this.#program = program
@@ -96,7 +97,7 @@ export class Host {
       this.#tabs.set(tab.targetId, tab)
       tab.watched = this.#watch(tab).catch(() => undefined)
       const opener = info.openerId === undefined ? undefined : this.#tabs.get(info.openerId)
-      if (opener) { opener.space?.join(tab); this.#save() }
+      if (opener) { opener.space?.join(tab); this.#save(); void this.#signs?.opened(tab, opener) }
       // One that this process opens is given its space there.
       else void this.#sharing(tab).then(space => { if (space && !tab.space && this.#tabs.has(tab.targetId)) { space.join(tab); this.#save() } }, () => undefined)
     } else if (method === 'Target.targetInfoChanged' && info) {
@@ -162,7 +163,9 @@ export class Host {
     if (here === undefined) return undefined
     for (const space of [...this.#spaces.values()].filter(({ ownership }) => ownership === 'agentDelegatedToUser'))
       if ((await Promise.all([...space.tabs].map(other => this.#windowOf(other)))).includes(here)) there.push(space)
-    return there.length === 1 ? there[0] : undefined
+    const [space, ...more] = there
+    // They may have given it back meanwhile.
+    return more.length === 0 && space?.ownership === 'agentDelegatedToUser' ? space : undefined
   }
   /**
    * A tab with another one in front of it stops drawing, and a click waits for a frame. The pages of a Keeper go on,
@@ -219,7 +222,9 @@ export class Host {
 
   /** The pages of all spaces are tabs of one window. Chrome puts a new tab into the window that was used last, and the name of its space brings it to the others (signs.ts). */
   async #open(space: Space, url: string): Promise<Tab> {
-    const { targetId } = await this.#protocol.send('Target.createTarget', { url, background: true, ...(this.#tabs.size === 0 ? { newWindow: true } : {}) })
+    // One after the other, or the first two would each open a window.
+    const create = () => this.#protocol.send('Target.createTarget', { url, background: true, ...(this.#tabs.size === 0 ? { newWindow: true } : {}) })
+    const { targetId } = await (this.#opening = this.#opening.then(create, create))
     // The browser tells of a new tab before it answers.
     const tab = this.#tabs.get(String(targetId))
     if (tab === undefined) throw new SdkError('the new tab closed before it could be used', 'EGO_WEB_CONTENTS_UNAVAILABLE')

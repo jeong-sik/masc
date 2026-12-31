@@ -431,7 +431,7 @@ test('a border marks the page that a script works in and a disc its mouse, and n
 })
 
 /** The colours of the tab groups that have the name, read where the browser makes them. Works in a space of its own, on this process's own line to the browser. */
-async function tags(name: string): Promise<{ until: (wanted: string) => Promise<unknown>; now: () => Promise<unknown>; send: (method: string, params: Fields, sessionId?: string) => Promise<Fields>; close: () => Promise<void> }> {
+async function tags(name: string): Promise<{ until: (wanted: string) => Promise<unknown>; now: () => Promise<unknown>; ask: (expression: string) => Promise<unknown>; send: (method: string, params: Fields, sessionId?: string) => Promise<Fields>; close: () => Promise<void> }> {
   const line = over(await reach(join(browser.folder, 'home', 's')) ?? assert.fail('no browser runs'))
   const waiting = new Map<number, (answer: Message) => void>()
   line.hear(told => { if ('cdp' in told) waiting.get(told.cdp.id ?? 0)?.(told.cdp) })
@@ -445,9 +445,10 @@ async function tags(name: string): Promise<{ until: (wanted: string) => Promise<
   const { targetInfos } = await send('Target.getTargets', {}) as unknown as { targetInfos: { targetId: string; type: string; url: string }[] }
   const worker = targetInfos.find(({ type, url }) => type === 'service_worker' && url.startsWith('chrome-extension://') && url.endsWith('/worker.js')) ?? assert.fail('the extension does not run')
   const sessionId = String((await send('Target.attachToTarget', { targetId: worker.targetId, flatten: true }))['sessionId'])
-  const now = async () => ((await send('Runtime.evaluate', { awaitPromise: true, returnByValue: true, expression: `chrome.tabGroups.query({ title: ${JSON.stringify(name)} }).then(groups => groups.map(({ color }) => color).join(' '))` }, sessionId))['result'] as Fields)['value']
+  const ask = async (expression: string) => ((await send('Runtime.evaluate', { awaitPromise: true, returnByValue: true, expression }, sessionId))['result'] as Fields)['value']
+  const now = () => ask(`chrome.tabGroups.query({ title: ${JSON.stringify(name)} }).then(groups => groups.map(({ color }) => color).join(' '))`)
   return {
-    now, send,
+    now, ask, send,
     until: async wanted => { let seen: unknown; for (let tries = 0; tries < 150 && seen !== wanted; tries++) { seen = await now(); await pause(100) } return seen },
     close: async () => { await line.call('closeTaskSpace', []); line.close() },
   }
@@ -496,6 +497,26 @@ test('spaces are tabs of one window, and scripts work in all of them at once', a
   assert.equal(new Set(seen.map(({ windowId }) => windowId)).size, 1)
   assert.deepEqual(seen.map(({ state, typed, title }) => ({ state, typed, title })), names.map(typed => ({ state: 'visible', typed, title: 'one' })))
   await browser.script(async ({ taskSpace }, names) => { for (const name of names) await (await taskSpace(name)).finish({ keep: [] }) }, names)
+})
+
+test('a tab that a script makes a page open does not come before the one a person looks at', async t => {
+  if (!browser.own || !browser.shown) { t.skip('looks at the window of the Keepers'); return }
+  const name = `${SPACE} opens`, { ask, close } = await tags(name), front = () => ask("chrome.tabs.query({ active: true, windowType: 'normal' }).then(tabs => tabs.map(({ id }) => id).join(' '))")
+  try {
+    const before = await front()
+    const opened = await browser.script(async ({ taskSpace }, { name, at }) => {
+      const page = await (await taskSpace(name)).newPage()
+      await page.goto(`${at}/popup`)
+      const [popup] = await Promise.all([page.waitForEvent('popup', { timeout: 10_000 }), page.click('#open')]) as [Page, unknown]
+      await popup.waitForFunction("document.title === 'Next'")
+      return popup.title()
+    }, { name, at: pages.at })
+    assert.equal(opened, 'Next')
+    let seen = await front()
+    for (let tries = 0; tries < 50 && seen !== before; tries++) { await pause(100); seen = await front() }
+    assert.equal(seen, before)
+    await browser.script(async ({ taskSpace }, name) => { await (await taskSpace(name)).finish({ keep: [] }) }, name)
+  } finally { await close() }
 })
 
 test('the pages that a person has rest behind one another, as their tabs do', async t => {

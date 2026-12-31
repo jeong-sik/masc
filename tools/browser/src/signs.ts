@@ -19,6 +19,8 @@ const LINGERS_MS = 5_000
 const PICTURE_MS = 500
 /** How long a tab that closes waits for its name to be taken off. */
 const RELEASE_MS = 1_000
+/** How long a tab that a page opens may take to come to the front. */
+const FRONT_MS = 1_000
 /** How long the extension may take to start, and to do what it is asked. */
 const EXTENSION_MS = 5_000
 
@@ -32,10 +34,14 @@ const DISC_RADIUS = 14
 type Color = 'orange' | 'grey'
 type Send = (method: string, params?: Fields) => Promise<Fields>
 
-/** The part of the extension's `chrome` that is used here. A tab outside of any group has the group -1. */
+/** `lastAccessed` is when the tab was last in front in its window. A tab outside of any group has the group -1. */
+interface ChromeTab { id: number; groupId: number; windowId: number; active: boolean; lastAccessed: number }
+/** The part of the extension's `chrome` that is used here. */
 declare const chrome: {
   tabs: {
-    query: (which: { windowType: 'normal' }) => Promise<{ id: number; groupId: number; windowId: number }[]>
+    get: (tabId: number) => Promise<ChromeTab>
+    query: (which: { windowType: 'normal' } | { windowId: number }) => Promise<ChromeTab[]>
+    update: (tabId: number, properties: { active: true }) => Promise<unknown>
     group: (options: { tabIds: number[]; groupId?: number; createProperties?: { windowId: number } }) => Promise<number>
     ungroup: (tabIds: number[]) => Promise<void>
   }
@@ -44,18 +50,32 @@ declare const chrome: {
   debugger: { getTargets: () => Promise<{ id: string; tabId?: number }[]> }
 }
 
-// These three run in the extension. They are sent there as text and see nothing of this file.
+// These four run in the extension. They are sent there as text and see nothing of this file.
 async function nameTabs({ pages, group, title, color }: { pages: string[]; group: number | undefined; title: string; color: Color }): Promise<number | undefined> {
   const wanted = new Set((await chrome.debugger.getTargets()).filter(({ id }) => pages.includes(id)).map(({ tabId }) => tabId))
   // A window that a page opened as a popup takes no groups.
-  const tabs = (await chrome.tabs.query({ windowType: 'normal' })).filter(({ id }) => wanted.has(id)), [first] = tabs
+  const all = await chrome.tabs.query({ windowType: 'normal' }), tabs = all.filter(({ id }) => wanted.has(id)), [first] = tabs
   if (first === undefined) return group
-  // A group goes with its last tab. One that is there takes a tab out of another window into its own.
+  // A person may have opened another window. The groups stay together, and take a tab out of that one.
+  const { windowId } = all.find(({ groupId }) => groupId !== -1) ?? first
+  // A group goes with its last tab.
   const known = group !== undefined && await chrome.tabGroups.get(group).then(() => true, () => false) ? group : undefined
   const tabIds = tabs.filter(({ groupId }) => groupId !== known).map(({ id }) => id)
-  const now = known !== undefined && tabIds.length === 0 ? known : await chrome.tabs.group({ tabIds, ...(known === undefined ? { createProperties: { windowId: first.windowId } } : { groupId: known }) })
+  const now = known !== undefined && tabIds.length === 0 ? known : await chrome.tabs.group({ tabIds, ...(known === undefined ? { createProperties: { windowId } } : { groupId: known }) })
   await chrome.tabGroups.update(now, { title, color })
   return now
+}
+/** Chrome brings a tab that a page opens to the front. This puts back the one that was there. */
+async function putBack({ page, waitMs }: { page: string; waitMs: number }): Promise<void> {
+  const tabId = (await chrome.debugger.getTargets()).find(({ id }) => id === page)?.tabId
+  if (tabId === undefined) return
+  for (const until = Date.now() + waitMs; Date.now() < until; await new Promise(resolve => { setTimeout(resolve, 20) })) {
+    const { active, windowId } = await chrome.tabs.get(tabId)
+    if (!active) continue
+    const [before] = (await chrome.tabs.query({ windowId })).filter(({ id }) => id !== tabId).sort((one, other) => other.lastAccessed - one.lastAccessed)
+    if (before) await chrome.tabs.update(before.id, { active: true })
+    return
+  }
 }
 async function releaseTabs({ pages }: { pages: string[] }): Promise<void> {
   const closing = new Set((await chrome.debugger.getTargets()).filter(({ id }) => pages.includes(id)).map(({ tabId }) => tabId))
@@ -165,6 +185,10 @@ export class Signs {
       if (!sign.hands.delete(script) || sign.hands.size > 0) continue
       sign.lingers = setTimeout(() => { sign.lingers = undefined; this.#show(tab) }, LINGERS_MS).unref()
     }
+  }
+  /** A page opened a tab. If a script made it do so, the person goes on seeing what they saw. */
+  async opened(tab: Tab, opener: Tab): Promise<void> {
+    if (this.#worked(opener)) await this.#ask(putBack, { page: tab.targetId, waitMs: FRONT_MS }).catch((error: unknown) => { console.error(`a new tab stays in front: ${reason(error)}`) })
   }
   /** Its name, its tabs or who has it may be others now. */
   changed(space: Space): void {

@@ -96,9 +96,15 @@ let join_shared_claim ?promotion db ~now ~actor ~proposal ~(shared : shared_clai
   let* stored = World_memory_rows.fact db ~fact_id in
   match stored with
   | Some stored when not (is_active_lifecycle stored.lifecycle) ->
-    Log.Server.warn "world_memory join of shared claim %s dropped: its fact %s is %s"
-      shared.claim_id fact_id (lifecycle_to_string stored.lifecycle);
-    Ok None
+    let+ page = World_memory_settlement.page_on db ~fact_id in
+    (match page with
+     | Some page ->
+       Log.Server.info "world_memory join of shared claim %s left out: wiki page %s holds its fact %s"
+         shared.claim_id page fact_id
+     | None ->
+       Log.Server.warn "world_memory join of shared claim %s dropped: its fact %s is %s"
+         shared.claim_id fact_id (lifecycle_to_string stored.lifecycle));
+    None
   | Some _ | None ->
     let* joined =
       put_joined ?promotion db ~now ~actor ~fact_id ~stored ~proposal ~folding
@@ -114,7 +120,8 @@ let join_shared_claim ?promotion db ~now ~actor ~proposal ~(shared : shared_clai
 
 (* A fold retired the old text identity, not every future proposal of
    those words. A replay of the same evidence stays with that old fact.
-   A withdrawal without a replacement, and a molt, stay terminal. *)
+   A withdrawal without a replacement, a molt, and a text that a wiki page
+   holds stay terminal. *)
 let new_after_fold db (stored : world_fact) (proposal : proposal) =
   let already_proposed (old : proposal) =
     String.equal old.keeper_id proposal.keeper_id
@@ -124,9 +131,18 @@ let new_after_fold db (stored : world_fact) (proposal : proposal) =
      || List.exists already_proposed (proposals_of_provenance stored.provenance)
   then Ok false
   else
-    let+ edges = World_memory_rows.edges ~fact_id:stored.fact_id db in
-    List.exists (fun (edge : world_edge) ->
-      edge.kind = Supersedes && String.equal edge.to_fact_id stored.fact_id) edges
+    let* edges = World_memory_rows.edges ~fact_id:stored.fact_id db in
+    let replaced =
+      List.exists (fun (edge : world_edge) ->
+        edge.kind = Supersedes && String.equal edge.to_fact_id stored.fact_id) edges
+    in
+    if not replaced
+    then Ok false
+    else
+      let+ page =
+        World_memory_settlement.page_of_text db ~scope:stored.scope ~claim:stored.claim
+      in
+      Option.is_none page
 ;;
 
 let join_text ~promotion db ~now ~actor ~(proposal : proposal) ~scope ~claim ~facets ~category =

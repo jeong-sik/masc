@@ -455,12 +455,12 @@ let reads_in_turn_of turn_keeper =
   fun keeper -> check_in_process ~caller ~scope:Private_read ~keeper
 ;;
 
-let private_reader resolve =
+let private_reader ?(in_test = Operator_keeper_turn) resolve =
   let scope = Keeper_access_scope.Private_read in
   match Runtime_account_access.keeper_access_environment () with
   | Runtime_account_access.No_keeper_access -> Error "Keeper access is unavailable"
   | Test_operator_access ->
-    Ok (fun keeper -> check_in_process ~caller:Operator_keeper_turn ~scope ~keeper)
+    Ok (fun keeper -> check_in_process ~caller:in_test ~scope ~keeper)
   | Multi_account_zone zone ->
     match Authz_zone.read zone with
     | Error reason -> Error (refusal_to_string (Unjudged reason))
@@ -475,6 +475,11 @@ let private_reader resolve =
 
 let turn_reader name = private_reader (fun state -> turn_caller state name)
 let operator_reader () = private_reader (fun _ -> Operator_keeper_turn)
+
+let caller_reader authenticated =
+  let caller = Caller authenticated in
+  private_reader ~in_test:caller (fun _ -> caller)
+;;
 
 type definition_refusal =
   | Persons_keeper

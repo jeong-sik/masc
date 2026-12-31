@@ -179,6 +179,7 @@ let dispatch
     | Mod_wiki ->
       Tool_wiki.dispatch
         ~can_read_artifact_blob:true
+        ~reads_keeper:(fun () -> Keeper_access.turn_reader keeper_name)
         { Tool_wiki.base_path = config.base_path; agent_name }
         ~name
         ~args

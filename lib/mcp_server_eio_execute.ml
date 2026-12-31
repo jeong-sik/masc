@@ -570,6 +570,8 @@ let execute_tool_eio
                    in
                    Tool_wiki.dispatch
                      ~can_read_artifact_blob
+                     ~reads_keeper:(fun () ->
+                       Keeper_access.caller_reader caller_identity.bearer.caller)
                      { Tool_wiki.base_path = config.base_path; agent_name }
                      ~name
                      ~args:coerced_args

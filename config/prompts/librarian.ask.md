@@ -61,7 +61,7 @@ template_variables: []
 
 - `shared:`는 이 Keeper가 앞서 제안한 World 기억 중 현재 기억을 근거로 삼는 항목입니다. `from`은 그 근거의 `mN` 목록입니다. `shared: null`이면 읽을 수 없으므로 이번에는 승격하지 마세요. `shared: []`는 표시할 항목이 없는 경우입니다.
 - 뜻이 같으면 그대로 두세요. 새 제안에는 `"replaces":[]`를 쓰세요. 정정할 때는 같은 `scope`에서 대체할 항목의 `name`(`w1` 등)을 `replaces`에 적으세요. 같은 뜻의 여러 항목을 하나로 바꿀 수 있습니다. 이때 새 `claim`에는 대체할 항목마다 아직 유효한 조건·명령·함정을 모두 옮기세요. 다 옮길 수 없거나 다른 상황을 다루는 항목은 `replaces`에서 빼고 그대로 두세요. 같은 `wN`은 답변 전체에서 한 번만 쓰세요.
-- `name`이 `null`인 항목은 대체할 수 없습니다. 내용이 달라졌으면 `"replaces":[]`로 새로 제안하고 통합·충돌 판단은 공유 장부에 맡기세요. `keeper:`나 `private:`의 내용을 더 넓은 범위로 다시 올리지 마세요.
+- `name`이 `null`인 항목은 대체할 수 없습니다. 내용이 달라졌으면 `"replaces":[]`로 새로 제안하고 통합·충돌 판단은 공유 장부에 맡기세요. `settled_in`이 있는 항목은 그 이름의 위키 쪽이 내용을 이어받았습니다. 같은 뜻은 표현을 바꿔도 다시 제안하지 말고, 새로 겪은 경험만 제안하세요. `keeper:`나 `private:`의 내용을 더 넓은 범위로 다시 올리지 마세요.
 
 `{"op":"promote_to_world","refs":["m1","m4"],"replaces":["w2"],"scope":"workspace","claim":"...","category":"validated_approach","facets":["compaction","sqlite_wal"]}`
 

@@ -244,6 +244,12 @@ val turn_reader : string -> ((string -> bool), string) result
     Discard the reader after projection and ask again before dispatch. *)
 val operator_reader : unit -> (string -> bool, string) result
 
+val caller_reader : Auth_gate.authenticated -> (string -> bool, string) result
+(** The private-read decisions for the caller of one request, all from one
+    authorization state. They are those of {!check_in_process} with
+    [Private_read]; an authorization state that cannot be read is an error
+    here, and not a caller who may read nothing. *)
+
 (** Why an operator's editor does not open a Keeper's definition. *)
 type definition_refusal =
   | Persons_keeper  (** Only the owner sets the definition of a Person Keeper. *)

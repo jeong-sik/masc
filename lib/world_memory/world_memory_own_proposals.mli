@@ -1,6 +1,15 @@
-(** The active World facts one Keeper proposed, each tied to the memories of
-    that Keeper it rests on now. The Keeper's Librarian is shown them, so that
-    it can replace an earlier promotion instead of adding a reworded copy. *)
+(** The World facts one Keeper proposed that are active or that a wiki page
+    holds now, each tied to the memories of that Keeper it rests on now. The
+    Keeper's Librarian is shown them, so that it can replace an earlier
+    promotion instead of adding a reworded copy, and does not propose again what
+    a page says. *)
+
+type standing =
+  | Replaceable  (** {!alone}: its proposer may replace it. *)
+  | Not_replaceable
+  | In_wiki_page of string
+      (** It is no longer active: this page took it over
+          ({!World_memory_settlement}). *)
 
 type t =
   { fact_id : string
@@ -9,8 +18,7 @@ type t =
   ; from : string list
   (** Memory ids that current Memory holds: a cited source itself, or the
       memory that took its place. Never empty, none repeated. *)
-  ; replaceable : bool
-  (** {!alone}: its proposer may replace it. *)
+  ; standing : standing
   }
 
 val is_text_fact : World_memory_types.world_fact -> bool
@@ -26,11 +34,14 @@ val alone : keeper_id:string -> World_memory_types.world_fact -> bool
 val select
   :  keeper_id:string
   -> held:(string -> string option)
+  -> settled_in:(string -> string option)
   -> World_memory_types.world_fact list
   -> t list
 (** [held] says which current memory a cited source is now, or [None] when no
-    current memory holds it. A fact with no source held is left out. In the
-    order the facts were first written. *)
+    current memory holds it. A fact with no source held is left out.
+    [settled_in] names the page that holds an ended fact of this id; one that
+    ended in another way is left out. In the order the facts were first
+    written. *)
 
 val read
   :  reads_keeper:(string -> bool)

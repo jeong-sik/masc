@@ -290,7 +290,9 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [], uses 
     const came = (side: Size, px: number): Size => (inner.is === 'field' && inner.kind === 'range' && side.is === 'hug' ? { is: 'fixed', px } : side)
     // A field for many lines is as high as its rows say, and grows with what somebody writes in it. One that fills a higher row has that height from there.
     const least = inner.is === 'field' && inner.kind === 'long text' && placed.height.is !== 'fixed' ? { ...placed.least, height: placed.height.is === 'hug' ? area.h : Math.max(placed.least.height ?? 0, tenth(Math.min(area.h, rowsHigh(box)))) } : placed.least
-    return { ...placed, width: came(placed.width, area.w), height: came(placed.height, area.h), least, over: [...hung.over, ...(arrow ? [arrow] : []), ...(ring && !placed.look.cuts ? [ring] : [])], under: [...placed.under, ...hung.under], ...inner }
+    // Nobody can ask a browser for the line that the words of a list stand in. It is all that is left inside of one that is as high as they are.
+    const { top, bottom } = placed.pad, held: Inner = inner.is === 'field' && inner.kind === 'choice' && placed.height.is === 'hug' && area.h > (placed.least.height ?? 0) ? { ...inner, type: { ...inner.type, lead: tenth(area.h - top - bottom) } } : inner
+    return { ...placed, width: came(placed.width, area.w), height: came(placed.height, area.h), least, over: [...hung.over, ...(arrow ? [arrow] : []), ...(ring && !placed.look.cuts ? [ring] : [])], under: [...placed.under, ...hung.under], ...held }
   }
 
   const [first] = root.kids, body = first && !isWords(first) ? first : root, top = nodeOf(body, FLOW), WHITE: Hex = '#ffffff'

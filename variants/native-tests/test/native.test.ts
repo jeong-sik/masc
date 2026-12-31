@@ -326,13 +326,13 @@ test('a list has what somebody can choose of it, and the room and the arrow that
       svg, s { position: absolute; inset: 0; pointer-events: none } main::after { content: ''; position: absolute; inset: 0; border: 2px solid #b06c34; pointer-events: none } s b { pointer-events: auto }</style>
     <main><label>빵 <select><option>호밀빵</option><option selected label="긴 빵">바게트</option><option disabled>식빵</option><option hidden>과자</option></select></label>
       <div class="pick"><select class="own" aria-label="때"><option>느린 화덕 빵</option><optgroup label="밤" disabled><option>밤</option></optgroup></select><svg width="12" height="12"><path d="M2 4l4 4 4-4"/></svg></div>
-      <select multiple aria-label="모두"><option>버터</option></select><p><i>호밀빵</i><em>느린 화덕 빵</em></p><s>가루</s><s><b>여기</b></s></main>`), frame)
+      <select multiple aria-label="모두"><option>버터</option></select><p><u>호밀빵</u><ins>느린 화덕 빵</ins></p><s>가루</s><s><b>여기</b></s></main>`), frame)
   const walk = (box: LayoutBox): void => { tags.set(box.mark!, box.tag); if (box.at) wide.set(box.tag, box.at.w); for (const kid of box.kids) if (!isWords(kid)) walk(kid) }
   walk(read)
   const { screen } = screenOf(read, { frame, pictureAt: () => undefined }), nodes = nodesOf(screen), fields = nodes.flatMap(node => (node.is === 'field' ? [node] : [])), lists = fields.filter(isChoice)
   assert.deepEqual(fields.map(({ kind, means, value, offers }) => [kind, means.label, value, offers?.map(one => one.text)]), [['choice', '빵', '긴 빵', ['호밀빵', '긴 빵']], ['choice', '때', '느린 화덕 빵', ['느린 화덕 빵']], ['other', '모두', '', undefined]])
   // The longest of its words fit in just what it keeps free, and so does one line of them.
-  const spare = lists.map(({ at, pad, type }, i) => [at!.w - pad.left - pad.right - wide.get(i ? 'em' : 'i')!, at!.h - pad.top - pad.bottom - type.lead])
+  const spare = lists.map(({ at, pad, type }, i) => [at!.w - pad.left - pad.right - wide.get(i ? 'ins' : 'u')!, at!.h - pad.top - pad.bottom - type.lead])
   assert.ok(spare.flat().every(px => Math.abs(px) <= 1), JSON.stringify(spare))
   // A browser draws the arrow of the first one alone, in the colour of its words.
   assert.deepEqual(lists.map(({ over }) => over.flatMap(({ node }) => nodesIn(node)).flatMap(node => (node.is === 'drawing' ? [/stroke="[^"]+" stroke-opacity="[^"]+"/.exec(node.svg)?.[0]] : []))), [['stroke="#2b1a10" stroke-opacity="0.502"'], []])

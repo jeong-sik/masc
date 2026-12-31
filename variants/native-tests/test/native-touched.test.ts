@@ -33,7 +33,7 @@ async function running(file: string, screen: string): Promise<() => readonly Pro
   }
   // Each view of React Native is its name here.
   const views = new Proxy({ StyleSheet: { create: (styles: unknown) => styles } }, { get: (own, name) => Reflect.get(own, name) ?? name })
-  const packages: Readonly<Record<string, unknown>> = { react: { useState }, 'react/jsx-runtime': { jsx: make, jsxs: make, Fragment: 'Fragment' }, 'react-native': views, 'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) } }
+  const packages: Readonly<Record<string, unknown>> = { react: { useState }, 'react/jsx-runtime': { jsx: make, jsxs: make, Fragment: 'Fragment' }, 'react-native': views, 'react-native-svg': views, 'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) } }
   const module: { exports: Readonly<Record<string, Made['type']>> } = { exports: {} }
   new Function('require', 'module', code!.text)((name: string) => packages[name], module)
   const shown = (one: unknown, place: string): readonly Props[] => {

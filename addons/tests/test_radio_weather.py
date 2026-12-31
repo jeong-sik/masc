@@ -171,7 +171,7 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
         ready = asyncio.Event()
         finish = asyncio.Event()
 
-        async def phased(voice, report, eligible, *, publish):
+        async def phased(voice, report, eligible, *, reader, publish):
             audio = self.make_voice(voice, report, eligible)
             publish(audio)
             ready.set()
@@ -202,7 +202,7 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
                 settings = self.home / "weather.json"
                 settings.write_text(json.dumps({"version": 1, "channels": before}))
 
-                async def phased(voice, report, eligible, *, publish):
+                async def phased(voice, report, eligible, *, reader, publish):
                     audio = self.make_voice(voice, report, eligible)
                     publish(audio)
                     settings.write_text(json.dumps({"version": 1, "channels": after}))
@@ -229,7 +229,7 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
         self.now += 2
         short = {"channel": "main", "audio_file": "weather-national.mp3"}
 
-        async def stalled(voice, report, eligible, *, publish):
+        async def stalled(voice, report, eligible, *, reader, publish):
             audio = self.make_voice(voice, report, eligible)
             first = replace(audio.clip, filename=short["audio_file"], duration=13)
             publish(replace(audio, clip=first, endings={}))
@@ -279,7 +279,7 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(current["weather"]["observed_at"], AT)
 
     async def test_disabled_weather_cannot_reappear_when_a_late_region_finishes(self):
-        async def withdrawn(voice, report, eligible, *, publish):
+        async def withdrawn(voice, report, eligible, *, reader, publish):
             audio = self.make_voice(voice, report, eligible)
             publish(audio)
             self.assertIsNotNone(self.desk.catalog("main", self.now))
@@ -530,6 +530,7 @@ panelists = ["guest"]''')
     @unittest.skipUnless(TestClient, "aiohttp required")
     async def test_only_active_regional_voice_is_served_with_the_same_cut(self):
         await self.update()
+        self.air.voice = Mock(ffmpeg=None)
         search = TrackSearcher(self.db, allow_youtube=False, allow_live_network=False)
         app = build_app(self.db, self.config, search, self.air, allowed_origin="http://127.0.0.1", local_only=True)
         url = self.desk.latest.alternatives["108"]

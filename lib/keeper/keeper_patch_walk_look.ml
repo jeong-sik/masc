@@ -18,7 +18,8 @@ type failure =
 
 type outcome =
   | Seen of page
-  | Outside_sites of string
+  | Not_listed
+  | Left_the_sites of string
   | Failed of failure
 
 let look ~sites browse address =
@@ -28,12 +29,12 @@ let look ~sites browse address =
     | Error (_ : string) -> false
   in
   if not (on_a_site address)
-  then Outside_sites address
+  then Not_listed
   else (
     match browse address with
     | Error failure -> Failed failure
     | Ok page when on_a_site page.url -> Seen page
-    | Ok page -> Outside_sites page.url)
+    | Ok page -> Left_the_sites page.url)
 ;;
 
 type session =

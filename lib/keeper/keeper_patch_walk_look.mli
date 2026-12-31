@@ -17,9 +17,10 @@ type failure =
 
 type outcome =
   | Seen of page
-  | Outside_sites of string
-      (** The address is not on a site the walk names, or the page moved to
-          this one, which is not. Nothing of the page is given. *)
+  | Not_listed  (** The address is not on a site the walk names. It was not opened. *)
+  | Left_the_sites of string
+      (** The page went on to this address, which is not on one. The request to
+          it has left; nothing of the page is given. *)
   | Failed of failure
 
 val look :

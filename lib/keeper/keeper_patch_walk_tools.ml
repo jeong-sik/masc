@@ -123,7 +123,7 @@ let web_search context ~tool_name ~start_time args =
 let names_of sites = String.concat ", " (List.map Url_host.to_string sites)
 
 (* What the model gets back from a look. *)
-let shown context ~tool_name ~start_time outcome =
+let shown context ~tool_name ~start_time ~address outcome =
   let failed class_ detail =
     Tool_result.make_err
       ~tool_name
@@ -145,12 +145,20 @@ let shown context ~tool_name ~start_time outcome =
            ; "truncated", `Bool truncated
            ])
       ()
-  | Look.Outside_sites address ->
+  | Look.Not_listed ->
     failed
       Tool_result.Workflow_rejection
       (Printf.sprintf
-         "Nothing of this page is shown: %s is not on a site this walk may open. Those are: %s."
+         "This page was not opened: %s is not on a site this walk may open. Those are: %s."
          address
+         (names_of context.sites))
+  | Look.Left_the_sites landed ->
+    failed
+      Tool_result.Workflow_rejection
+      (Printf.sprintf
+         "Nothing of this page is shown: it went on to %s, which is not on a site this walk may \
+          open. Those are: %s. Say in your answer that you could not read it."
+         landed
          (names_of context.sites))
   | Look.Failed (Look.No_browser detail) ->
     failed
@@ -174,7 +182,8 @@ let kept ~tool_name ~start_time ~address outcome =
   in
   match (outcome : Look.outcome) with
   | Look.Seen { url; title = _; text = _; truncated = _ } -> ended "seen" url
-  | Look.Outside_sites at -> ended "outside_sites" at
+  | Look.Not_listed -> ended "not_listed" address
+  | Look.Left_the_sites landed -> ended "left_the_sites" landed
   | Look.Failed (Look.No_browser (_ : string)) -> ended "no_browser" address
   | Look.Failed (Look.Not_loaded (_ : string)) -> ended "not_loaded" address
 ;;
@@ -207,9 +216,9 @@ let browser_look context ~tool_name ~start_time args =
     let source_urls =
       match outcome with
       | Look.Seen page -> [ page.url ]
-      | Look.Outside_sites (_ : string) | Look.Failed (_ : Look.failure) -> []
+      | Look.Not_listed | Look.Left_the_sites (_ : string) | Look.Failed (_ : Look.failure) -> []
     in
-    ( shown context ~tool_name ~start_time outcome
+    ( shown context ~tool_name ~start_time ~address outcome
     , kept ~tool_name ~start_time ~address outcome
     , source_urls )
 ;;

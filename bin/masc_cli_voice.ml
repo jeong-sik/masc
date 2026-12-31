@@ -211,6 +211,15 @@ let voice_transcribe_cmd =
          ])
     Term.(const voice_transcribe_exit $ Masc_cli_workspace.base_path $ Masc_cli_workspace.port $ recording $ languages $ names $ status_fd)
 
+(* Before the first probe: an endpoint that names a key is refused until the
+   process says that it asks as the operator of this host. The folder is the one
+   the voice loader reads, which without a workspace is the current directory. *)
+let voice_access_published () =
+  Runtime_account_access.publish_host_tool
+    ~base_path:(Config_dir_resolver.base_path_or_cwd ())
+    ~config_dir:(Env_config_core.masc_config_dir_opt ())
+  |> Result.map_error (fun (first, rest) -> String.concat "; " (first :: rest))
+
 let voice_verify_cmd_exit message audio agent as_json () =
   (* The keeper whose voice is being checked, when one is named. A voice is
      resolved per keeper and per endpoint, so "does this configuration work"
@@ -223,22 +232,23 @@ let voice_verify_cmd_exit message audio agent as_json () =
      MCP HTTP client a turn uses, and that client needs a switch, a clock and
      a connection pool. The HTTP and command kinds run a process and do not
      depend on it. *)
-  (* A command the operator runs: it asks as the operator. A process that
-     published no access, or a base path set up for accounts, still refuses
-     the key of the host (plan D2-4). *)
+  (* A command the operator runs: it asks as the operator, as the voice probe of
+     a running server does. A key file under the accounts of a person stays
+     refused. *)
   let account_request = Runtime_account_access.Operator_call in
   let tts, stt =
     with_voice_context (fun () ->
+          let access = voice_access_published () in
           let tts =
-            match agent with
-            | Some agent_id ->
-              Masc.Voice_bridge.probe_tts ~account_request ~agent_id ~message ()
-            | None -> Masc.Voice_bridge.probe_tts ~account_request ~message ()
+            Result.bind access (fun () ->
+              Masc.Voice_bridge.probe_tts ~account_request ?agent_id:agent ~message ())
           in
           let stt =
             Option.map
               (fun audio_file ->
-                audio_file, Masc.Voice_bridge.probe_stt ~account_request ~audio_file ())
+                ( audio_file
+                , Result.bind access (fun () ->
+                    Masc.Voice_bridge.probe_stt ~account_request ~audio_file ()) ))
               audio
           in
           tts, stt)

@@ -644,6 +644,81 @@ base_url = "https://voice.fixture.invalid/v1"
                 if state == 'answered':
                     self.assertIn('fixture-voice', attempt['detail'])
 
+    @contextlib.contextmanager
+    def speech_server(self):
+        """An OpenAI-shaped speech service that records the key of each request.
+
+        It answers an MP3 to the key `good-key` and HTTP 401 to any other."""
+        import http.server
+        import threading
+        keys = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get('Content-Length', '0')))
+                key = self.headers.get('Authorization')
+                keys.append(key)
+                known = key == 'Bearer good-key'
+                body = b'ID3' + bytes(400) if known else b'{"error": "unknown key"}'
+                self.send_response(200 if known else 401)
+                self.send_header('Content-Type', 'audio/mpeg' if known else 'application/json')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format, *_args):
+                del format
+
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f'http://127.0.0.1:{server.server_address[1]}/v1', keys
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    # Every endpoint that names a key was refused before a request left the
+    # machine, because the command never said whose accounts it may use. With
+    # and without a workspace the key goes out and each endpoint's own answer
+    # is reported.
+    def test_a_voice_service_is_asked_with_the_key_of_the_host(self):
+        assert BINARY is not None
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith(('MASC_', 'AGENT_CORE_'))}
+        env |= {'VOICE_GOOD_KEY': 'good-key', 'VOICE_OLD_KEY': 'old-key'}
+        endpoints = (('good', 'VOICE_GOOD_KEY'), ('old', 'VOICE_OLD_KEY'))
+        command = [BINARY, 'voice-verify', '--json', '--message', 'check']
+
+        def check(keys, result):
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            answers = [(row['endpoint_id'], row['state']) for row in json.loads(result.stdout)['tts']]
+            self.assertEqual(answers, [('good', 'answered'), ('old', 'refused')], result.stdout)
+            self.assertIn('401', result.stdout)
+            self.assertEqual(keys, ['Bearer good-key', 'Bearer old-key'])
+
+        with tempfile.TemporaryDirectory(prefix='voice-verify-elsewhere-') as elsewhere, \
+                tempfile.TemporaryDirectory(prefix='voice-verify-home-') as home:
+            env |= {'HOME': home}
+            env.pop('XDG_CONFIG_HOME', None)
+            with self.subTest('workspace'), self.speech_server() as (url, keys):
+                voice = '\n[voice.tts]\ndefault_voice = "alloy"\ndefault_model = "fixture-model"\n' + ''.join(
+                    f'[[voice.tts.endpoints]]\nid = "{name}"\nkind = "openai_compat"\n'
+                    f'base_url = "{url}"\napi_key_env = "{key}"\n' for name, key in endpoints)
+                with self.workspace(voice) as (base, _runtime):
+                    check(keys, subprocess.run(
+                        command + ['--base-path', str(base)], capture_output=True, text=True,
+                        env=env, cwd=elsewhere, check=False))
+            with self.subTest('no workspace'), self.speech_server() as (url, keys):
+                folder = Path(elsewhere) / '.masc'
+                folder.mkdir()
+                (folder / 'voice_config.json').write_text(json.dumps({'tts': {
+                    'default_voice': 'alloy', 'default_model': 'fixture-model',
+                    'endpoints': [dict(id=name, kind='openai_compat', base_url=url,
+                                       api_key_env=key, enabled=True) for name, key in endpoints]}}))
+                check(keys, subprocess.run(
+                    command, capture_output=True, text=True, env=env, cwd=elsewhere, check=False))
+
     def test_a_disabled_mcp_endpoint_is_not_asked(self):
         assert BINARY is not None
         with self.voice_mcp_server() as (url, calls):

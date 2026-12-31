@@ -61,20 +61,22 @@ async function measurePicker(page, picker) {
   // every request before decode(), even when the file is already cached.
   // In a short window the last rows are below the fold of the list, and
   // Chromium leaves them unread until a reader scrolls there, as this does.
+  // The list then goes back to the picture that was chosen.
+  const chosenAt = await picker.evaluate(root => root.scrollTop)
   await page.waitForFunction(count => {
     const images = [...document.querySelectorAll('.lk-looks img')]
     const unread = images.find(image => !image.complete)
     unread?.scrollIntoView({ block: 'nearest' })
     return images.length === count && !unread
   }, FLOW_VIEW_IDS.length)
-  await picker.evaluate(async root => {
-    root.scrollTop = 0
+  await picker.evaluate(async (root, top) => {
+    root.scrollTop = top
     await Promise.all(root.getAnimations().map(animation => animation.finished))
     await Promise.all([...root.querySelectorAll('img')].map(async image => {
       if (!image.naturalWidth || !image.naturalHeight) throw new Error('Missing flow thumbnail ' + image.src)
       await image.decode()
     }))
-  })
+  }, chosenAt)
   const captions = await picker.evaluate(root => {
     const tiles = [...root.querySelectorAll('button')]
     const clipped = tiles.filter(tile => {

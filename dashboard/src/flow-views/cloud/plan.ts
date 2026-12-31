@@ -6,7 +6,7 @@
  * names the Keeper. */
 import type { Layout, Region, Terminal, View } from '../kit/canvas'
 import { rect } from '../kit/canvas-words'
-import { mostCarried, strandsIn } from '../kit/garland'
+import { carriedBy, mostCarried, strandsIn } from '../kit/garland'
 import { notices, type Point } from '../kit/rail'
 import { routesOf, type Route, type Routes, type Stop } from '../kit/routes'
 import type { Box } from '../look'
@@ -26,12 +26,10 @@ export interface Strip {
   readonly level: Point
   readonly to: Point
   readonly port: Terminal
-  /** The most it can be wide without touching the strip beside it or the next row. */
-  readonly room: number
 }
 export interface Sheet {
   readonly route: Route
-  /** The tag at its largest, under the title. */
+  /** As high as what the flow carried asks for, under the title. */
   readonly tag: Box
   readonly title: Box
   readonly strips: readonly Strip[]
@@ -45,14 +43,19 @@ export interface Desk extends Layout {
   /** Where the tags begin. */
   readonly start: number
   readonly peak: number
+  /** How wide the strip of the most deliveries would be. All strips have this one measure, or a strip that shares its
+   * face could be narrower than one that carried less to a face of its own. */
+  readonly widest: number
 }
 
 /** A row is as high as the window allows, between these two. */
 const ROW = { least: 56, most: 128 }
 const TITLE = 26, TAG = 72, FIRST_TAG = 96, BETWEEN = 16
 const NOTE = 64, PORT = 24
-/** Two strips that end at one face are this far apart. */
-const ABREAST = 17
+/** What a row must have for each strip that ends at its face, and how much of the desk shows between two of them. */
+const ABREAST = 17, APART = 4
+/** The least that a strip is wide, that one takes up beside another, and that a tag is high. */
+const NARROWEST = 5, LAID = 9, SHORTEST_TAG = 40
 /** So many flows further down, a strip still goes to the face itself. */
 const REACH = 2
 /** So far down from the first of its faces a tag stands at most, or a long flow would begin below the window. */
@@ -62,13 +65,17 @@ const STAGGER = [0.62, 0, 1, 0.3, 0.8, 0.12] as const
 
 const joins = (route: Route, stop: Stop) => stop.transfer !== null && route.number - stop.transfer <= REACH
 const heightOf = (route: Route) => TITLE + (route.number === 1 ? FIRST_TAG : TAG)
+/** Between the least and the most, for so much of the peak. A quarter of the peak is already half of the way. */
+const grown = (least: number, most: number, carried: number, peak: number) => least + (most - least) * Math.sqrt(Math.min(1, carried / peak))
+
+export const widthOf = ({ stop }: Strip, { widest, peak }: Pick<Desk, 'widest' | 'peak'>) => grown(NARROWEST, widest, stop.receiver.delivered ?? 0, peak)
 
 export function deskOf(scene: FlowScene, view: View, before: Desk | null = null): Desk {
   const routes = routesOf(scene, before?.routes ?? null), { width } = view
   const pad = Math.round(Math.max(20, width * 0.034)), tagWidth = Math.round(Math.max(172, Math.min(236, width * 0.165)))
   const census = rect(pad, 18, tagWidth, NOTE)
   const left = pad + tagWidth + 28, notes = notices(scene.asks, rect(left, 18, width - left - pad, NOTE), 330, 24)
-  const start = 18 + Math.max(NOTE, notes.height) + 26
+  const start = 18 + Math.max(NOTE, notes.height) + 26, peak = mostCarried(routes.lines.map(line => line.flow))
 
   // How many strips end at the face that a flow brought, and how high its row must be for them.
   const arrivals = new Map<string, number>()
@@ -94,7 +101,8 @@ export function deskOf(scene: FlowScene, view: View, before: Desk | null = null)
   let y = start + Math.max(0, Math.min(90, (free - deep(row)) / 2))
   for (const { route, own } of blocks) {
     const tall = own.reduce((sum, stop) => sum + rowFor(row, stop), 0), block = Math.max(heightOf(route), tall)
-    const tagTall = heightOf(route) - TITLE, tagTop = y + Math.min(HANG, (block - heightOf(route)) / 2) + TITLE
+    const full = heightOf(route) - TITLE, tagTall = grown(SHORTEST_TAG, full, carriedBy(route.flow), peak)
+    const tagTop = y + Math.min(HANG, (block - heightOf(route)) / 2) + TITLE + (full - tagTall) / 2
     places.push({ route, title: rect(pad, tagTop - TITLE, tagWidth, TITLE - 4), tag: rect(pad, tagTop, tagWidth, tagTall) })
     let top = y + (block - tall) / 2
     for (const stop of own) {
@@ -110,20 +118,34 @@ export function deskOf(scene: FlowScene, view: View, before: Desk | null = null)
   }
 
   // At a face the strips lie in the order of their tags, and at a tag in the order of the faces: neighbours never cross.
-  const landed = new Map<Seat, number>()
-  const sheets = places.map(({ route, title, tag }): Sheet => {
-    const ends = route.stops.flatMap(stop => {
+  const met = new Map<Seat, Stop[]>()
+  const drawn = places.map(place => {
+    const ends = place.route.stops.flatMap(stop => {
       const seat = seatOf.get(stop) ?? homes.get(nameOf(stop))
       return seat ? [{ stop, seat }] : []
     }).sort((a, b) => a.seat.centre.y - b.seat.centre.y)
+    for (const { stop, seat } of ends) met.set(seat, [...met.get(seat) ?? [], stop])
+    return { ...place, ends }
+  })
+  // As wide as the strips can be that meet at a face: they stay in its row, and the outermost still points at it.
+  const across = (stop: Stop, widest: number) => Math.max(LAID, grown(NARROWEST, widest, stop.receiver.delivered ?? 0, peak))
+  const spanOf = (stops: readonly Stop[], widest: number) => stops.reduce((sum, stop) => sum + APART + across(stop, widest), -APART)
+  const holds = (widest: number) => [...met].every(([seat, stops]) => {
+    const span = spanOf(stops, widest)
+    return span <= seat.height - 10 && [stops.slice(0, 1), stops.slice(-1)].every(outer => span - spanOf(outer, widest) <= 1.7 * radius)
+  })
+  let widest = Math.min(54, row * 0.6)
+  while (widest > LAID && !holds(widest)) widest -= 0.5
+
+  const sheets = drawn.map(({ route, title, tag, ends }): Sheet => {
     const middle = tag.y + tag.height / 2, step = Math.min(22, (tag.height - 14) / Math.max(1, ends.length))
     const strips = ends.map(({ stop, seat }, i): Strip => {
-      const n = landed.get(seat) ?? 0, all = strandsAt(seat.stop), at = seat.centre.y + (n - (all - 1) / 2) * ABREAST
-      landed.set(seat, n + 1)
+      const all = met.get(seat) ?? [stop], upTo = all.slice(0, all.indexOf(stop) + 1)
+      const at = seat.centre.y - spanOf(all, widest) / 2 + spanOf(upTo, widest) - across(stop, widest) / 2
       const to = { x: seat.centre.x - seat.radius - 9, y: at }
       const port = { flow: route.flow, end: stop.receiver.end.key, ...rect(to.x - PORT + 3, at - PORT / 2, PORT, PORT) }
       return { stop, to, port, from: { x: tag.x + tag.width, y: middle + (i - (ends.length - 1) / 2) * step },
-        level: { x: level, y: at }, room: all > 1 ? ABREAST - 1 : seat.height * 0.6 }
+        level: { x: level, y: at } }
     })
     return { route, title, tag, strips }
   })
@@ -136,5 +158,5 @@ export function deskOf(scene: FlowScene, view: View, before: Desk | null = null)
     ...edge.regions, ...notes.regions,
   ]
   return { routes, sheets, seats, edge: edge.regions, census, start, regions, terminals: sheets.flatMap(s => s.strips.map(strip => strip.port)),
-    peak: mostCarried(routes.lines.map(line => line.flow)), height: Math.max(view.height, edge.regions.length ? edge.bottom + 24 : y + 10) }
+    peak, widest, height: Math.max(view.height, edge.regions.length ? edge.bottom + 24 : y + 10) }
 }

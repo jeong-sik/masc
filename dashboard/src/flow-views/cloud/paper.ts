@@ -1,11 +1,11 @@
 import type { Paint } from '../kit/canvas'
 import { activity, census, dim, disk, flowCount, flowTitle, font, inView, label, numberOf, portrait, rect } from '../kit/canvas-words'
-import { alongTrail, carriedBy, trafficOf } from '../kit/garland'
+import { alongTrail, trafficOf } from '../kit/garland'
 import { needsQueueSpace } from '../kit/places'
 import { bend, between, type Point } from '../kit/rail'
 import type { Box } from '../look'
 import { isGone, isPresent, type SceneAsk } from '../scene'
-import type { Desk, Seat, Sheet, Strip } from './plan'
+import { widthOf, type Desk, type Seat, type Sheet, type Strip } from './plan'
 
 type Pen = CanvasRenderingContext2D
 const plain = font('look-cloud-text, sans-serif', 500), strong = font('look-cloud-text, sans-serif', 700)
@@ -41,19 +41,14 @@ function filled(c: Pen, corners: readonly (readonly [number, number])[], fill: s
   c.fill()
 }
 
-function widthOf(strip: Strip, peak: number) {
-  const most = Math.min(54, strip.room), least = 5
-  return least + (most - least) * Math.sqrt(Math.min(1, (strip.stop.receiver.delivered ?? 0) / peak))
-}
-
 /** The points a plane passes on its way along a strip. */
 const wayOf = ({ from, level, to }: Strip): Point[] =>
   [...Array.from({ length: 33 }, (_, i) => between(from, level, i / 32)), to]
 
-function ribbon(p: Paint, { route }: Sheet, strip: Strip, peak: number) {
+function ribbon(p: Paint, page: Desk, { route }: Sheet, strip: Strip) {
   const { c } = p, { flow } = route, { from, level, to } = strip
   const [paper] = paperOf(route), traffic = trafficOf(flow, [strip]), full = traffic === 'full'
-  const wide = full ? widthOf(strip, peak) : traffic === 'bare' ? 9 : 6, tip = Math.min(18, 7 + wide * 0.3)
+  const wide = full ? widthOf(strip, page) : traffic === 'bare' ? 9 : 6, tip = Math.min(18, 7 + wide * 0.3)
   c.save()
   c.globalAlpha = p.light.line(flow.id, strip.stop.receiver.end.keepers) ? 1 : 0.14
   const run = () => {
@@ -100,10 +95,9 @@ function plane(c: Pen, at: Point, ahead: Point) {
   c.restore()
 }
 
-function tag(p: Paint, { route, tag: room, title }: Sheet, peak: number) {
+function tag(p: Paint, { route, tag: { x, y, width, height }, title }: Sheet) {
   const { c } = p, { flow } = route, [paper, on] = paperOf(route)
-  const least = 40, height = least + (room.height - least) * Math.sqrt(Math.min(1, carriedBy(flow) / peak))
-  const { x, width } = room, y = room.y + (room.height - height) / 2, right = x + width, end = y + height
+  const right = x + width, end = y + height
   const cut = [[x, y], [right, y], [right, end], [x, end], [x + 16, y + height / 2]] as const
   c.save()
   c.globalAlpha = p.light.flow(flow.id) ? 1 : 0.2
@@ -111,7 +105,7 @@ function tag(p: Paint, { route, tag: room, title }: Sheet, peak: number) {
   filled(c, cut, paper)
   filled(c, [[right - 24, y], [right, y], [right, end], [right - 24, end]], '#0b1a3a30')
   label(c, flowCount(flow), rect(x + 32, y + 2, width - 64, height - 4), strong, Math.min(38, height * 0.52), on, 'left', 'figure')
-  label(c, flowTitle(flow), rect(x, y - title.height - 5, width, title.height), strong, 17, { fill: ink, outline: '#f4f8ff' })
+  label(c, flowTitle(flow), title, strong, 17, { fill: ink, outline: '#f4f8ff' })
   c.restore()
 }
 
@@ -210,8 +204,8 @@ export function drawDesk(p: Paint, page: Desk) {
   // The faint ones first, so that none of them lies on one that is lit. The first flow lies on top of the later ones.
   const all = [...page.sheets].reverse().flatMap(sheet => sheet.strips.filter(passes).map(strip => ({ sheet, strip })))
   const isLit = ({ sheet, strip }: typeof all[number]) => p.light.line(sheet.route.flow.id, strip.stop.receiver.end.keepers)
-  for (const { sheet, strip } of [...all.filter(one => !isLit(one)), ...all.filter(isLit)]) ribbon(p, sheet, strip, page.peak)
-  for (const sheet of page.sheets) if (inView(p, { ...sheet.tag, y: sheet.title.y, height: sheet.tag.height + 40 })) tag(p, sheet, page.peak)
+  for (const { sheet, strip } of [...all.filter(one => !isLit(one)), ...all.filter(isLit)]) ribbon(p, page, sheet, strip)
+  for (const sheet of page.sheets) if (inView(p, { ...sheet.tag, y: sheet.title.y, height: sheet.tag.height + 40 })) tag(p, sheet)
   for (const seat of page.seats) if (inView(p, seat)) {
     const { keeper } = seat.stop
     c.save()

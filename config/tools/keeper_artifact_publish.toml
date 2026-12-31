@@ -53,9 +53,13 @@ with the dashboard's textures and button colors, use <html data-masc-foundation=
 The "theme" alias also requires data-masc-surfaces. Shared links use plain cards \
 and button colors that follow the reader's light or dark mode. Setting data-masc-foundation="off" on \
 <html> returns the raw HTML unmodified, disabling both foundation CSS injection \
-and data-masc-chart SVG synthesis. Structure HTML reports visually for their \
-subject using KPI grids, splits, timelines, inline <svg>, and data-masc-chart \
-rather than walls of plain text. The html-artifact-design skill has a guide and a \
+and data-masc-chart SVG synthesis. A report opens with two or three sentences on \
+what was looked at, what was found and what follows from it. Each section heading \
+states a finding that every value it covers bears out, and a sentence beside each chart or table says what it shows. \
+KPI grids, splits, timelines, inline <svg> and data-masc-chart are the evidence for \
+those sentences. A chart carries its own table, so its numbers do not appear in a \
+second one. Read the html-artifact-design skill before writing an HTML page: it has \
+the rules for a report, and a guide and a \
 complete page for each other kind: a document to print or sign (.masc-paper), a \
 spreadsheet with a fixed header, totals and tabs (.masc-sheet, .masc-tabs), a \
 lesson with aims, steps and a quiz that answers when a choice is made \

@@ -9,6 +9,7 @@
 <html lang="ko" data-masc-foundation="on">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
   <title>릴리스 검증 보고</title>
   <style>
     @layer masc-fallback {
@@ -27,8 +28,8 @@
   <main class="masc-doc">
     <section class="masc-hero">
       <span class="masc-eyebrow">Release Verification</span>
-      <h1>게이트웨이 p95 지연 개선 결과</h1>
-      <p class="masc-subtitle">커넥션 풀 조정 후 피크 구간 지연과 오류율을 비교했다.</p>
+      <h1>게이트웨이 p95 지연이 세 시각 모두 35% 넘게 줄었다</h1>
+      <p class="masc-subtitle">커넥션 풀을 조정하기 전과 뒤를 세 시각에 쟀다. 세 번 모두 줄었고, 가장 느리던 12시는 265ms에서 150ms가 됐다. 이 설정을 그대로 두면 된다.</p>
       <div class="masc-meta">
         <span class="masc-badge" data-tone="ok">PASS</span>
         <span class="mono">rev 2 · 2026-12-08</span>
@@ -37,7 +38,7 @@
 
     <section class="masc-grid" data-cols="3">
       <article class="masc-kpi">
-        <span class="masc-kpi-label">p95 응답시간</span>
+        <span class="masc-kpi-label">18시 p95 응답시간</span>
         <span class="masc-kpi-value tnum">142 ms</span>
         <span class="masc-kpi-delta" data-tone="ok">-38% vs 이전</span>
       </article>
@@ -54,7 +55,8 @@
     </section>
 
     <section class="masc-section">
-      <h2>요청 경로 구조</h2>
+      <h2>게이트웨이가 연결을 모아 워커에 넘긴다</h2>
+      <p>요청마다 새로 열던 연결을 게이트웨이가 모아 두고 다시 쓴다. 바꾼 곳은 가운데 한 칸이다.</p>
       <div class="masc-diagram">
         <svg viewBox="0 0 640 120" style="min-width:640px" role="img" aria-label="클라이언트에서 워커까지 요청 흐름">
           <defs>
@@ -74,15 +76,19 @@
       </div>
     </section>
 
-    <figure data-masc-chart="line">
-      <figcaption>시간대별 p95 지연 (ms)</figcaption>
-      <table>
-        <tr><th>항목</th><th>적용 전</th><th>적용 후</th></tr>
-        <tr><td>09:00</td><td>210</td><td>135</td></tr>
-        <tr><td>12:00</td><td>265</td><td>150</td></tr>
-        <tr><td>18:00</td><td>230</td><td>142</td></tr>
-      </table>
-    </figure>
+    <section class="masc-section">
+      <h2>가장 느리던 12시에 가장 많이 줄었다</h2>
+      <p>12시에는 115ms, 18시에는 88ms, 09시에는 75ms가 줄었다. 느리던 시각일수록 많이 줄었다. 세 시각만 쟀으니 그 사이가 어떤지는 모른다.</p>
+      <figure data-masc-chart="line">
+        <figcaption>시각별 p95 지연 (ms)</figcaption>
+        <table>
+          <tr><th>항목</th><th>적용 전</th><th>적용 후</th></tr>
+          <tr><td>09:00</td><td>210</td><td>135</td></tr>
+          <tr><td>12:00</td><td>265</td><td>150</td></tr>
+          <tr><td>18:00</td><td>230</td><td>142</td></tr>
+        </table>
+      </figure>
+    </section>
   </main>
 </body>
 </html>
@@ -93,7 +99,7 @@
 ```html
 <!DOCTYPE html>
 <html lang="ko" data-masc-foundation="on">
-<head><meta charset="utf-8"><title>이항 관계와 상태 전이</title></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>이항 관계와 상태 전이</title></head>
 <body>
   <main class="masc-doc">
     <section class="masc-section">

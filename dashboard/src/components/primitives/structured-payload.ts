@@ -238,7 +238,7 @@ export function parseStructuredPayload(value: unknown): ParsedStructuredPayload 
     }
   }
   try {
-    const formatted = JSON.stringify(value, null, 2) ?? String(value)
+    const formatted = formatDisplayJson(value) ?? String(value)
     const isJson = typeof value === 'object'
     return {
       isJson,

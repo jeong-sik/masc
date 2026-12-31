@@ -3,7 +3,7 @@
 
 :root {
   --topbar-h: 50px;
-  --mobile-nav-h: 68px;
+  --mobile-nav-h: calc(68px * var(--ui-scale, 1));
   --ws-pad: var(--sp-4);
   --card-pad: var(--sp-3);
   --btn-h: clamp(var(--ctrl-h-sm, 26px), calc(var(--ctrl-h-md, 32px) * var(--density-scale, 1)), var(--ctrl-h-lg, 40px));
@@ -1756,7 +1756,7 @@
   display: flex;
   flex-direction: column;
   background: var(--bg-2);
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--dialog-panel-border);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-3);
   overflow: hidden;
@@ -2385,6 +2385,15 @@
   box-shadow: var(--focus-ring);
 }
 
+.ap-input[aria-invalid="true"] {
+  border-color: var(--err-border);
+}
+
+.ap-input[aria-invalid="true"]:focus-visible {
+  border-color: var(--err-fg);
+  box-shadow: var(--focus-ring-err);
+}
+
 .ap-acct-list {
   list-style: none;
   margin: 0;
@@ -2796,10 +2805,10 @@
 :root[data-contrast="high"] .ap-top-btn--warn { border-color: var(--warn-border); }
 :root[data-contrast="high"] .ap-top-btn--err { border-color: var(--err-border); }
 
-:root[data-contrast="high"] .ap-rail-item.is-active,
-:root[data-contrast="high"] .ap-subtab.is-active,
-:root[data-contrast="high"] .ap-shell[data-window-focused="false"] .ap-rail-item.is-active,
-:root[data-contrast="high"] .ap-shell[data-window-focused="false"] .ap-subtab.is-active {
+:where(:root[data-contrast="high"]) .ap-rail-item.is-active,
+:where(:root[data-contrast="high"]) .ap-subtab.is-active,
+:where(:root[data-contrast="high"]) .ap-shell[data-window-focused="false"] .ap-rail-item.is-active,
+:where(:root[data-contrast="high"]) .ap-shell[data-window-focused="false"] .ap-subtab.is-active {
   border-color: var(--selection-border);
 }
 
@@ -2818,24 +2827,33 @@
   :root:not([data-contrast="normal"]) .ap-top-btn--warn { border-color: var(--warn-border); }
   :root:not([data-contrast="normal"]) .ap-top-btn--err { border-color: var(--err-border); }
 
-  :root:not([data-contrast="normal"]) .ap-rail-item.is-active,
-  :root:not([data-contrast="normal"]) .ap-subtab.is-active,
-  :root:not([data-contrast="normal"]) .ap-shell[data-window-focused="false"] .ap-rail-item.is-active,
-  :root:not([data-contrast="normal"]) .ap-shell[data-window-focused="false"] .ap-subtab.is-active {
+  :where(:root:not([data-contrast="normal"])) .ap-rail-item.is-active,
+  :where(:root:not([data-contrast="normal"])) .ap-subtab.is-active,
+  :where(:root:not([data-contrast="normal"])) .ap-shell[data-window-focused="false"] .ap-rail-item.is-active,
+  :where(:root:not([data-contrast="normal"])) .ap-shell[data-window-focused="false"] .ap-subtab.is-active {
     border-color: var(--selection-border);
   }
 }
 
 @media (forced-colors: active) {
-  :root:not([data-dashboard-look]) .ap-rail-item.is-active::before {
+  :root:not([data-dashboard-look]) .ap-rail-item.is-active::before,
+  :root:not([data-dashboard-look]) .ap-shell[data-window-focused="false"] .ap-rail-item.is-active::before {
     background: Highlight;
     forced-color-adjust: none;
   }
 
   .ap-rail-item.is-active,
   .ap-subtab.is-active,
+  .ap-shell[data-window-focused="false"] .ap-rail-item.is-active,
+  .ap-shell[data-window-focused="false"] .ap-subtab.is-active,
   .ap-cmdk-item.is-selected {
     border-color: Highlight;
+  }
+
+  .ap-notif-toolbar .ap-notif-filter.is-active {
+    border-color: Highlight;
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 
   .ap-cmdk-item.is-selected {

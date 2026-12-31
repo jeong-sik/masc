@@ -441,7 +441,32 @@
 }
 
 .kp-wire-order-pages { justify-content: space-between; }
-.kp-wire-jump input { width: 5.4em; margin-inline-start: var(--sp-1); }
+.kp-wire-jump input {
+  width: 5.4em;
+  margin-inline-start: var(--sp-1);
+  min-height: var(--btn-h);
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--input-edge-border);
+  border-radius: var(--field-radius, var(--radius-sm));
+  background: var(--input-bg);
+  color: var(--input-fg);
+}
+
+.kp-wire-jump input:focus-visible {
+  outline: 2px solid transparent;
+  border-color: var(--input-border-focus);
+  background-color: var(--input-bg-focus);
+  box-shadow: var(--focus-ring);
+}
+
+.kp-wire-jump input[aria-invalid="true"] {
+  border-color: var(--err-border);
+}
+
+.kp-wire-jump input[aria-invalid="true"]:focus-visible {
+  border-color: var(--err-fg);
+  box-shadow: var(--focus-ring-err);
+}
 .kp-wire-order .btn-ghost { min-block-size: 2rem; padding-inline: var(--sp-1); }
 
 :where(:root[data-mobile="true"]) {
@@ -472,7 +497,8 @@
   .kp-reply-input-legend button,
   .kp-reply-input-positions summary,
   .kp-reply-evidence-inputs > summary,
-  .kp-wire-order > summary {
+  .kp-wire-order > summary,
+  .kp-wire-jump input {
     min-height: var(--mobile-touch-target-min);
     touch-action: manipulation;
   }

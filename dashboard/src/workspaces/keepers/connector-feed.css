@@ -28,6 +28,10 @@
 
 .cf-view {
   flex: 1 1 0;
+  /* The list opens wide here, so on a tablet it leaves 340px for the replies:
+     that, the 6px handle and the two gaps beside it. */
+  --md-master-share: 55%;
+  --md-detail-room: calc(346px + 2 * var(--sp-2));
   min-height: 0;
   color: var(--fg-1);
   font-size: var(--fs-14);

@@ -968,9 +968,11 @@ let test_lane_addon_raw_evidence_keeps_tool_blobs_live () =
       retain "write malformed reserved reference"
         (Lane_addon_store.write_blob addons
            ("raw packet\n" ^ O.marker_prefix ^ "sha256=garbage]"));
-      (match scan ~base_path with
-       | Error _ -> ()
-       | Ok _ -> Alcotest.fail "malformed reserved marker in raw evidence must stop the scan"))
+      let report, deletion = sweep_ok ~base_path in
+      Alcotest.(check int) "a malformed marker leaves the three live" 3 report.live_digests;
+      Alcotest.(check int) "and nothing is deleted" 0 deletion.deleted;
+      Alcotest.(check (list bool)) "all three stay" [ true; true; true ]
+        (List.map (on_disk store) [ direct; recovery; structured ]))
 
 (* .masc/activity-events holds truncated 200-byte observability previews and its
    _seq counter; classifying it as Truncated_copies lets the sweep examine

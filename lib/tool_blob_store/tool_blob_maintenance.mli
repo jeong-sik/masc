@@ -195,7 +195,9 @@ type source =
   | Payload_tree
       (** Retained raw bytes below the entry. Complete JSON is traversed;
           other payloads are scanned as text for exact tool blob markers.
-          Malformed recognized references still stop the scan. *)
+          A malformed one ends {!live_references};
+          {!live_references_resilient} keeps the stored blobs whose digests
+          it holds. *)
   | File  (** The entry is one file; absent, it holds nothing. *)
   | Request_records
       (** Verification request records. The server writes them and they hold

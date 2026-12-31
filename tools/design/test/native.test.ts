@@ -258,15 +258,15 @@ test('a control keeps its name and its state, and words that nobody sees are sai
   const read = await openHand(eyes, noFonts).layout(jobOf(`<style>.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) } input::placeholder { color: #b06c34; opacity: .4; transition: color 1s }</style>
     <label for="many">빵 개수</label><input id="many" type="range" min="5" max="40" step="5" value="20"><label><input type="checkbox" checked>포장</label>
     <p id="phone">전화번호</p><input aria-labelledby="phone" placeholder="010-0000-0000"><button><span class="unseen">장바구니에서</span>빼기</button>
-    <section><h2 class="unseen">화덕</h2><p>오늘은 쉽니다</p></section><video width="320" height="180"></video><progress></progress>`), frame)
+    <section><h2 class="unseen">화덕</h2><p>오늘은 쉽니다</p></section><video width="320" height="180"></video><progress></progress><input type="password" title="비밀번호">`), frame)
   const walk = (box: LayoutBox): void => { marks.set(box.tag, box.mark!); if (box.attributes['type'] === 'range') marks.set('range', box.mark!); for (const kid of box.kids) if (!isWords(kid)) walk(kid) }
   walk(read)
   const { screen, lost } = screenOf(read, { frame, pictureAt: () => undefined }), nodes = nodesOf(screen)
-  assert.deepEqual(nodes.flatMap(node => (node.is === 'field' ? [[node.kind, node.means.label, node.value, node.on, node.ends]] : [])), [['range', '빵 개수', '20', false, [5, 40]], ['check', '포장', 'on', true, undefined], ['text', '전화번호', '', false, undefined]])
+  assert.deepEqual(nodes.flatMap(node => (node.is === 'field' ? [[node.kind, node.means.label, node.value, node.on, node.ends]] : [])), [['range', '빵 개수', '20', false, [5, 40]], ['check', '포장', 'on', true, undefined], ['text', '전화번호', '', false, undefined], ['text', '비밀번호', '', false, undefined]])
   assert.deepEqual(nodes.flatMap(node => (node.is === 'field' && node.hint ? [[node.hint, node.hintInk]] : [])), [['010-0000-0000', '#b06c3466']])
   assert.deepEqual(nodes.flatMap(({ means }) => (means.button ? [means.label] : [])), ['장바구니에서 빼기'])
-  // The steps of the slider, a title that no other says, a film, and a bar that goes to and fro.
-  assert.deepEqual(lost.map(({ what }) => what.split(':')[0]).toSorted(), ['range', 'h2', 'video', 'progress'].map(tag => marks.get(tag)!).toSorted())
+  // The steps of the slider, a title that no other says, a film, a bar that goes to and fro, and a password that everybody sees.
+  assert.deepEqual(lost.map(({ what }) => what.split(':')[0]).toSorted(), ['range', 'h2', 'video', 'progress', 'input'].map(tag => marks.get(tag)!).toSorted())
 })
 
 test('what goes with the width of the screen, where no row or column says so, is told', { ...drawing, timeout: 60_000 }, async t => {
@@ -453,6 +453,28 @@ test('each font of the code for apps is a file that a phone opens, under a name 
   assert.deepEqual(lost.filter(one => one.in === 'fonts/').map(({ what }) => what).toSorted(), ['Gowun Batang 400', 'Woven 400'])
 })
 
+/** What a picture in a page asks for is written by whoever made it. */
+test('a drawing that never ends holds back no other one and none of the files, and is told of', { timeout: 30_000 }, async () => {
+  const at: Area = { x: 0, y: 0, w: 24, h: 24 }, svg = (inside: string) => `<svg viewBox="0 0 9 9" width="9" height="9">${inside}</svg>`, stroke = 'fill="none" stroke="#2b1a10"'
+  const drawings = {
+    knot: svg('<g id="a"><path d="M0 1h1"/><use href="#b"/><use href="#b" x="1"/></g><g id="b"><path d="M0 2h1"/><use href="#a"/><use href="#a" x="1"/></g>'),
+    // Each of these has ten of the one before it, down to a single stroke.
+    heap: svg(`<defs><path id="heap0" d="M0 0h1"/>${Array.from({ length: 30 }, (_, i) => `<g id="heap${i + 1}">${`<use href="#heap${i}"/>`.repeat(10)}</g>`).join('')}</defs><use href="#heap30"/>`),
+    coast: svg(`<linearGradient id="sea"><stop stop-color="#ffffff"/><stop offset="1" stop-color="#000000"/></linearGradient><path fill="url(#sea)" d="M0 0${'l1 1'.repeat(150_000)}"/>`),
+    dust: svg(`<path ${stroke} stroke-dasharray=".00001" d="M0 3H9"/>`),
+    parts: svg(`<path ${stroke} stroke-dasharray="1" pathLength="4" d="M0 4H8"/>`),
+    plain: svg('<path d="M0 5h1"/>'),
+  }
+  const [page] = pageOf([]).kids as readonly LayoutBox[], kids = Object.entries(drawings).map(([name, drawing]): LayoutBox => ({ tag: 'svg', at, style: {}, asked: {}, attributes: { 'aria-label': name }, drawing, kids: [] }))
+  const { files, lost } = await nativeOf({ name: 'slow-bread', phone: { frame: frameOf('390'), layout: { ...pageOf([]), kids: [{ ...page!, kids }] }, others: [], fonts: withCustomFound({ find: async () => undefined, licence: async () => undefined }, []) }, values: undefined, pictures: new Map(), svgs: new Map() })
+  assert.deepEqual(['swift/SlowBreadScreen.swift', 'react-native/SlowBreadScreen.tsx', 'compose/SlowBreadScreen.kt', 'compose/Drawings.kt'].filter(file => !files.has(file)), [])
+  assert.deepEqual(lost.filter(one => one.in === 'compose/Drawings.kt').map(({ what }) => what), ['knot: a part that is drawn within itself', 'heap: all of the drawing', 'dust: dashes that are too fine to count, and are one line here'])
+  const drawn = new Map((files.get('compose/Drawings.kt') as string).split(/^ +(?=val \w+ by lazy)/m).slice(1).map(one => [/^val (\w+)/.exec(one)![1]!, [...one.split('private fun', 1)[0]!.matchAll(/path\(\s*"([^"]*)"/g)].map(([, path]) => path!)]))
+  assert.deepEqual([drawn.get('heap'), drawn.get('dust'), drawn.get('parts'), drawn.get('plain')], [[], ['M0 3H9'], ['M0 4L2 4M4 4L6 4'], ['M0 5h1']])
+  // Of a knot both parts are drawn, each as often as it is asked for before it comes to itself.
+  assert.deepEqual([drawn.get('knot')!.length, drawn.get('coast')!.length], [6, 1])
+})
+
 const LOAF = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 32" onload="alert(1)"><path d="M4 28C4 12 12 4 24 4s20 8 20 24z" fill="#b06c34"/></svg>'
 /** Three pictures of one dot each. */
 const DOTS = ['iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mP4+PgYAAVjApsuyil5AAAAAElFTkSuQmCC', 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mPYkGMCAAMgAVHnnAfHAAAAAElFTkSuQmCC', 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mNgYGAAAAAEAAHI6uv5AAAAAElFTkSuQmCC'].map(dot => Buffer.from(dot, 'base64')) as [Buffer, Buffer, Buffer]
@@ -470,13 +492,17 @@ test('the code for apps comes with every file that it asks for, and none of it r
   await writeFile(join(folder, 'release.tar'), (await drawn.get(tar))!)
   await promisify(execFile)('tar', ['-xf', join(folder, 'release.tar'), '-C', folder])
   const release = join(folder, 'slow-bread'), files = new Set(await readdir(release, { recursive: true })), read = (file: string) => readFile(join(release, file), 'utf8'), all = (text: string, what: RegExp) => [...text.matchAll(what)].map(([, one]) => one!)
-  const manifest = await read('Package.swift'), swift = await read('swift/SlowBreadScreen.swift'), native = await read('react-native/SlowBreadScreen.tsx')
+  const manifest = await read('Package.swift'), swift = await read('swift/SlowBreadScreen.swift'), compose = await read('compose/SlowBreadScreen.kt'), native = await read('react-native/SlowBreadScreen.tsx')
   // The package takes each file or leaves it out by name, and says nothing of one that is not there.
   const taken = all(manifest, /\.process\("([^"]+)"\)/g), left = all(manifest.slice(manifest.indexOf('exclude'), manifest.indexOf('resources')), /"([^"]+)"/g)
   assert.deepEqual([...taken, ...left].filter(file => !files.has(file)), [])
   assert.deepEqual([...files].filter(file => file.includes('.') && !file.startsWith('swift/') && !file.startsWith('Package') && ![...taken, ...left].some(one => file === one || file.startsWith(`${one}/`))), [])
   for (const file of all(swift, /Image\(file: "([^"]+)"/g)) assert.ok(taken.includes(`pictures/${file}`), `${file} is not in the package`)
   for (const name of all(swift, /Image\("([^"]+)", bundle/g)) assert.ok(files.has(`swift/Design.xcassets/${name}.imageset/${name}.svg`), `${name} is not in the catalog`)
+  // The module lays every file that its code opens where the code looks for it.
+  const module = await read('build.gradle.kts'), laid = [...module.matchAll(/from\("(\w+)"\) \{\s+include\(([^)]*)\)/g)].flatMap(([, from, some]) => all(some!, /"([^"]+)"/g).map(file => `${from}/${file}`))
+  const opens = [...all(compose, /\bpicture\("([^"]+)"\)/g).map(file => `pictures/${file}`), ...all(await read('compose/Theme.kt'), /\bFace\("([^"]+)"/g).map(file => `fonts/${file}`)]
+  assert.deepEqual([laid.toSorted(), laid.filter(file => !files.has(file))], [[...new Set(opens)].toSorted(), []])
   for (const file of all(native, /require\('\.\.\/([^']+)'\)/g)) assert.ok(files.has(file), `${file} is not in the release`)
   assert.ok(taken.includes('pictures/oven.png') && taken.includes('pictures/grain.png') && !taken.includes('pictures/unused.png'))
   // An app that takes what the guide tells it to has every file of ours, and each of them finds what it takes from the others.
@@ -484,7 +510,7 @@ test('the code for apps comes with every file that it asks for, and none of it r
   const { metafile } = await build({ absWorkingDir: release, stdin: { contents: taking.map(one => `export ${one}`).join('\n'), resolveDir: folder }, bundle: true, write: false, metafile: true, packages: 'external', jsx: 'automatic', loader: { '.ttf': 'empty', '.png': 'empty' }, logLevel: 'silent' })
   const isCode = (file: string) => /^react-native.*\.tsx?$/.test(file)
   assert.deepEqual(Object.keys(metafile.inputs).filter(isCode).toSorted(), [...files].filter(isCode).toSorted())
-  for (const file of files) if (/\.(svg|swift|tsx?|json)$/.test(file) && file !== 'release.json') assert.doesNotMatch(await read(file), /alert\(1\)/, file)
+  for (const file of files) if (/\.(svg|swift|kts?|tsx?|json)$/.test(file) && file !== 'release.json') assert.doesNotMatch(await read(file), /alert\(1\)/, file)
   // A label that is a word of the language, or that is called like what changes another, and a long piece that is called like the page, have other names there. What an app cannot do by itself yet is told.
   assert.match(swift, /@State private var internalView = false/)
   assert.match(native, /const \[publicView, setPublicView\] = useState\(false\)/)
@@ -499,4 +525,5 @@ test('the code for apps comes with every file that it asks for, and none of it r
   }
   // What is written in the page is a string in the code, whatever its letters mean there.
   assert.ok(swift.includes('"\\"느린\\" \\\\(빵) ${x} {y}"'), 'the title is another in Swift')
+  assert.ok(compose.includes('"\\"느린\\" \\\\(빵) \\${x} {y}"'), 'the title is another in Kotlin')
 })

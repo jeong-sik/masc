@@ -484,7 +484,7 @@ Keeper에게 「slow-bread/4를 내보내 줘」라고 합니다. tar 하나가 
 
 ### 앱에 넣기
 
-묶음에는 페이지를 앱 화면으로 옮긴 코드도 들어 있습니다. SwiftUI와 React Native가 있습니다. 포스터, 카드, 슬라이드에는 없습니다.
+묶음에는 페이지를 앱 화면으로 옮긴 코드도 들어 있습니다. SwiftUI, Jetpack Compose, React Native가 있습니다. 포스터, 카드, 슬라이드에는 없습니다.
 
 #### iPhone 앱(SwiftUI)
 
@@ -507,6 +507,30 @@ OrderButton(label: "호밀빵 주문") { order() }
 ```
 
 글자 크기는 시안의 크기 그대로입니다. 휴대폰에서 글자를 크게 해 두어도 커지지 않습니다.
+
+#### Android 앱(Jetpack Compose)
+
+Android 7부터 되고, Android Gradle plugin 9.3.1 이상이 필요합니다.
+
+1. 푼 폴더를 앱 프로젝트 안에 넣습니다.
+2. `settings.gradle.kts`에 `include(":slow-bread")`를 적습니다.
+3. 앱의 `dependencies`에 `implementation(project(":slow-bread"))`를 적습니다. 글꼴과 그림도 함께 들어옵니다.
+4. 화면을 놓을 곳에 이렇게 적습니다.
+
+```kotlin
+import design.slowbread.SlowBreadScreen
+
+SlowBreadScreen()
+```
+
+버튼과 링크가 할 일은 `compose/SlowBreadScreen.kt`의 `clickable(role = Role.Button) {}` 안에 적습니다. 부품은 이렇게 놓습니다.
+
+```kotlin
+OrderButton(label = "호밀빵 주문", onClick = { order() })
+```
+
+한국어 낱말이 줄 끝에서 갈라지지 않는 것은 Android 14부터입니다.
+휴대폰에서 글자를 크게 해 두면 글자가 따라 커집니다. 높이가 정해진 곳에서는 커진 글자가 잘릴 수 있습니다.
 
 #### React Native 앱
 
@@ -539,7 +563,7 @@ return loaded ? <SlowBreadScreen /> : null
 버튼과 링크는 눌러도 아직 아무 일도 하지 않습니다. 링크가 가던 주소는 `screen.json`에 있습니다.
 라디오 단추는 저마다 따로 켜집니다. 하나를 켜도 나머지가 꺼지지 않으니 앱에서 하나로 묶습니다.
 
-- 부품에 무엇을 넘겨야 하는지는 그 부품 파일(`swift/OrderButton.swift`, `react-native/OrderButton.tsx`)에 있습니다. 화면에 놓인 모습은 `SlowBreadScreen`에서 봅니다.
+- 부품에 무엇을 넘겨야 하는지는 그 부품 파일(`swift/OrderButton.swift`, `compose/OrderButton.kt`, `react-native/OrderButton.tsx`)에 있습니다. 화면에 놓인 모습은 `SlowBreadScreen`에서 봅니다.
 - 모습이 여럿인 부품은 `DayChip`, `DayChipOn`처럼 나뉩니다.
 - 부품 하나로 그릴 수 없는 자리에서는 부품이 풀려 나옵니다. 어디가 왜 그런지는 `DESIGN.md` 맨 끝에 있습니다.
 

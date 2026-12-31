@@ -154,3 +154,118 @@ export function laneAddonsRelayUnavailable(detail: string): { readonly data: unk
     },
   }
 }
+
+export function laneAddonDeclarationSourcePath(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): string | null {
+  const req = parseGraphqlRequest(input, init)
+  if (req?.op !== 'LaneAddonDeclarationRelayQuery') return null
+  return typeof req.vars.sourcePath === 'string' ? req.vars.sourcePath : ''
+}
+
+export function laneAddonDeclarationRelayData(
+  doc: Record<string, unknown>,
+): { readonly data: unknown } {
+  const validation =
+    doc.validation !== null && typeof doc.validation === 'object'
+      ? (doc.validation as Record<string, unknown>)
+      : {}
+  const messages = Array.isArray(validation.messages) ? validation.messages.map(String) : []
+  const valid = typeof validation.valid === 'boolean' ? validation.valid : messages.length === 0
+  const rawPorts = doc.webhook_ports
+  const webhookPorts = Array.isArray(rawPorts)
+    ? rawPorts.map((p: unknown) => {
+        const port = (p ?? {}) as Record<string, unknown>
+        const dir = typeof port.direction === 'string' ? port.direction.toUpperCase() : 'INBOUND'
+        return {
+          portId: typeof port.id === 'string' ? port.id : '',
+          direction: dir,
+          port: typeof port.port === 'string' ? port.port : '',
+        }
+      })
+    : null
+  return {
+    data: {
+      laneAddonDeclaration: {
+        __typename: 'LaneAddonDeclarationDocument',
+        fileName: typeof doc.file_name === 'string' ? doc.file_name : '',
+        sourcePath: typeof doc.source_path === 'string' ? doc.source_path : '',
+        sourceText: typeof doc.source_text === 'string' ? doc.source_text : '',
+        sourceRevision: typeof doc.source_revision === 'string' ? doc.source_revision : '',
+        installationId: typeof doc.installation_id === 'string' ? doc.installation_id : null,
+        enabled: typeof doc.enabled === 'boolean' ? doc.enabled : null,
+        runId: typeof doc.run_id === 'string' ? doc.run_id : null,
+        bindingJson: doc.binding === null || doc.binding === undefined ? null : JSON.stringify(doc.binding),
+        webhookPorts,
+        valid,
+        messages,
+      },
+    },
+  }
+}
+
+export type LaneAddonDeclarationRelayErrorCode =
+  | 'INVALID_REQUEST'
+  | 'NOT_FOUND'
+  | 'REVISION_CONFLICT'
+  | 'INVALID_DECLARATION'
+  | 'IO_ERROR'
+
+export function laneAddonDeclarationRelayError(
+  code: LaneAddonDeclarationRelayErrorCode,
+  message: string,
+): { readonly data: unknown } {
+  return {
+    data: {
+      laneAddonDeclaration: {
+        __typename: 'LaneAddonDeclarationError',
+        code,
+        message,
+      },
+    },
+  }
+}
+
+export function laneAddonActionStatusVars(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): { readonly instanceId: string; readonly requestId: string } | null {
+  const req = parseGraphqlRequest(input, init)
+  if (req?.op !== 'LaneAddonActionStatusRelayQuery') return null
+  return {
+    instanceId: typeof req.vars.instanceId === 'string' ? req.vars.instanceId : '',
+    requestId: typeof req.vars.requestId === 'string' ? req.vars.requestId : '',
+  }
+}
+
+export function laneAddonActionStatusRelayData(
+  receipt: Record<string, unknown>,
+): { readonly data: unknown } {
+  const state = typeof receipt.state === 'string' ? receipt.state.toUpperCase() : 'QUEUED'
+  return {
+    data: {
+      laneAddonActionStatus: {
+        __typename: 'LaneAddonActionReceipt',
+        instanceId: typeof receipt.instance_id === 'string' ? receipt.instance_id : '',
+        incarnation: typeof receipt.incarnation === 'string' ? receipt.incarnation : '',
+        requestId: typeof receipt.request_id === 'string' ? receipt.request_id : '',
+        state,
+        actionJson: JSON.stringify(receipt.action ?? {}),
+        resultJson: receipt.result === null || receipt.result === undefined ? null : JSON.stringify(receipt.result),
+        detail: typeof receipt.detail === 'string' ? receipt.detail : null,
+      },
+    },
+  }
+}
+
+export function laneAddonActionStatusRelayUnavailable(detail: string): { readonly data: unknown } {
+  return {
+    data: {
+      laneAddonActionStatus: {
+        __typename: 'LaneAddonActionStatusUnavailable',
+        unavailableDetail: detail,
+      },
+    },
+  }
+}

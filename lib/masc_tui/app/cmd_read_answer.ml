@@ -54,6 +54,24 @@ let memory_journal = function
   | Wire_keeper_memory_journal.Memory_journal_read_error read_error ->
       refused 500 ("journal read failed: " ^ read_error)
 
+let lane_addons_answer = function
+  | Wire_lane_addons.Lane_addons_ready snap -> Ok snap
+  | Wire_lane_addons.Lane_addons_unavailable detail -> refused 503 detail
+
+let lane_addon_declaration_answer = function
+  | Wire_lane_addons.Declaration_ready doc -> Ok doc
+  | Wire_lane_addons.Declaration_error { code; message } ->
+      let status =
+        match code with
+        | Wire_lane_addons.Decl_invalid_request
+        | Wire_lane_addons.Decl_invalid_declaration ->
+            400
+        | Wire_lane_addons.Decl_not_found -> 404
+        | Wire_lane_addons.Decl_revision_conflict -> 409
+        | Wire_lane_addons.Decl_io_error -> 500
+      in
+      refused status message
+
 (* An answer about something else than what was asked cannot be read. *)
 let about asked ~otherwise decode json =
   let* value = decode json in
@@ -547,8 +565,18 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
       let result = read Wire_connectors.decode_connectors in
       reply (Reply_connectors { generation; result })
   | Get_browser_lane -> reply (Reply_browser_lane (read Wire_browser_lane.decode_browser_lane))
-  | Get_lane_addons -> reply (Reply_lane_addons (read Wire_lane_addons.decode_lane_addons))
-  | Get_addon_history -> reply (Reply_addon_history (read Wire_lane_addons.decode_lane_addons))
+  | Get_lane_addons ->
+      let result =
+        Result.bind (read Wire_lane_addons.decode_lane_addons_read)
+          lane_addons_answer
+      in
+      reply (Reply_lane_addons result)
+  | Get_addon_history ->
+      let result =
+        Result.bind (read Wire_lane_addons.decode_lane_addons_read)
+          lane_addons_answer
+      in
+      reply (Reply_addon_history result)
   | Get_addon_impact target ->
       let result = read (Wire_addon_impact.decode_installation target) in
       reply (Reply_addon_impact { target; started_at = requested_at; result })
@@ -736,7 +764,10 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
       let result = read Wire_goal_confirmation.decode_standing in
       reply (Reply_goal_confirmation { goal_id; result })
   | Get_lane_addon_declaration { source_path; read_id } ->
-      let result = read Wire_lane_addons.decode_addon_declaration_document in
+      let result =
+        Result.bind (read Wire_lane_addons.decode_addon_declaration_read)
+          lane_addon_declaration_answer
+      in
       reply (Reply_lane_addon_declaration { source_path; read_id; result })
   | Get_lane_addon_action_status { instance_id; request_id; submission_id } ->
       let result = read (Wire_lane_addons.decode_addon_action_receipt ~instance_id ~request_id) in

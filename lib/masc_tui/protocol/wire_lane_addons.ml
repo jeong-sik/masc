@@ -2,12 +2,15 @@ open Json_decode_fields
 open Wire_common
 open Result.Syntax
 
-let lane_addon_history_path = "/api/v1/lane-addons"
-let lane_addons_path = lane_addon_history_path ^ "?include_retained=false"
+let lane_addon_history_path =
+  Lane_addons_graphql_query.get_path ~include_retained:(Some true)
+
+let lane_addons_path =
+  Lane_addons_graphql_query.get_path ~include_retained:(Some false)
 
 let lane_addon_declaration_read_path ~source_path =
-  "/api/v1/lane-addons/declaration?source_path="
-  ^ percent_encode (String.trim source_path)
+  Lane_addon_declaration_graphql_query.get_path
+    ~source_path:(String.trim source_path)
 
 let lane_addon_declaration_save_path = "/api/v1/lane-addons/declaration"
 let lane_addon_attach_path = "/api/v1/lane-addons/attach"
@@ -351,6 +354,131 @@ let decode_lane_addons json =
   let* instances = decode_list "instances" decode_addon_instance inst_raw in
   Ok { configuration_complete; declarations; instances; issues }
 
+type lane_addons_read =
+  | Lane_addons_ready of lane_addons_snapshot
+  | Lane_addons_unavailable of string
+
+let application_of_graphql :
+    Lane_addons_graphql_t.lane_addon_application_kind -> application = function
+  | App_starting -> Starting
+  | App_cleaning -> Cleaning
+  | App_applied -> Applied
+  | App_inactive -> Inactive
+  | App_failed -> Failed
+  | App_unknown -> Unknown
+
+let ui_category_of_graphql :
+    Lane_addons_graphql_t.lane_addon_category -> string = function
+  | Cat_memory_judgment -> "memory_judgment"
+  | Cat_browser -> "browser"
+  | Cat_external_communications -> "external_communications"
+  | Cat_voice_media -> "voice_media"
+  | Cat_execution_environment -> "execution_environment"
+  | Cat_analysis -> "analysis"
+
+let advertises_page_of_package_json = function
+  | None -> Ok false
+  | Some raw ->
+      let* pkg = parse_response_json raw in
+      let* presentation = required_object_field pkg "presentation" in
+      let* readings = required_list_field presentation "readings" in
+      let* formats =
+        decode_list "readings"
+          (fun reading -> required_nonblank_string reading "format")
+          readings
+      in
+      Ok (List.mem "url" formats)
+
+let required_opt_text ~what = function
+  | Some raw -> required_text ~what raw
+  | None -> Error (what ^ " is required")
+
+let decode_addon_declaration_graphql
+    (d : Lane_addons_graphql_t.lane_addon_declaration_summary) =
+  let* id = required_text ~what:"laneAddons declarationId" d.declaration_id in
+  let* title = required_opt_text ~what:"laneAddons title" d.title in
+  let* source_path = required_text ~what:"laneAddons sourcePath" d.source_path in
+  let* source_revision =
+    required_opt_text ~what:"laneAddons sourceRevision" d.source_revision
+  in
+  let* desired_revision =
+    required_opt_text ~what:"laneAddons desiredRevision" d.desired_revision
+  in
+  let applied_revision = nonblank_opt_str d.applied_revision in
+  let instance_id = nonblank_opt_str d.instance_id in
+  let application_kind = application_of_graphql d.application.kind in
+  let application_messages = d.application.messages in
+  let* advertises_page = advertises_page_of_package_json d.package_json in
+  let ui_category = Option.map ui_category_of_graphql d.ui_category in
+  Ok
+    {
+      id;
+      title;
+      source_path;
+      enabled = d.enabled;
+      source_revision;
+      desired_revision;
+      applied_revision;
+      instance_id;
+      application_kind;
+      application_messages;
+      advertises_page;
+      ui_category;
+    }
+
+let decode_lane_addons_issue_graphql
+    (iss : Lane_addons_graphql_t.lane_addon_configuration_issue) =
+  let source_path =
+    match nonblank_opt_str (Some iss.source_path) with
+    | Some s -> s
+    | None -> ""
+  in
+  let id = nonblank_opt_str iss.declaration_id in
+  let* message = required_text ~what:"laneAddons issue message" iss.message in
+  Ok { source_path; id; message }
+
+let decode_addon_instance_graphql
+    (inst : Lane_addons_graphql_t.lane_addon_instance) =
+  let* json = parse_response_json inst.raw_json in
+  decode_addon_instance json
+
+let decode_lane_addons_read json =
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Lane_addons_graphql_t.query_root) =
+    try
+      Ok
+        (Lane_addons_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string normalized))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("laneAddons GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("laneAddons GraphQL JSON error: " ^ msg)
+  in
+  match root.lane_addons with
+  | Lane_addons_graphql_t.LaneAddonsUnavailable { detail } ->
+      Ok (Lane_addons_unavailable detail)
+  | Lane_addons_graphql_t.LaneAddonsSnapshot snap ->
+      let* configuration_complete, declarations, issues =
+        match snap.configuration with
+        | None -> Ok (false, [], [])
+        | Some cfg ->
+            let* declarations =
+              decode_list "declarations" decode_addon_declaration_graphql
+                cfg.declarations
+            in
+            let* issues =
+              decode_list "issues" decode_lane_addons_issue_graphql cfg.issues
+            in
+            Ok (cfg.complete, declarations, issues)
+      in
+      let* instances =
+        decode_list "instances" decode_addon_instance_graphql snap.instances
+      in
+      Ok
+        (Lane_addons_ready
+           { configuration_complete; declarations; instances; issues })
+
 type lane_addon_ask_keeper = {
   keeper_name : string;
   package_only : string option;
@@ -547,6 +675,33 @@ let encode_addon_declaration_save ~mode ~file_name ~source_text
   in
   `Assoc (base @ rev_field)
 
+let validate_declaration_document ~file_name ~source_path ~source_text
+    ~source_revision ~desired_revision ~valid ~messages =
+  if
+    not
+      (String.equal (Filename.basename source_path) file_name
+       && Filename.check_suffix file_name ".toml")
+  then Error "declaration path and file name disagree"
+  else if
+    not (String.equal source_revision (Agent_core_sha256.hex source_text))
+  then Error "declaration revision does not identify the returned text"
+  else if
+    valid <> List.is_empty messages
+    || (valid && Option.is_none desired_revision)
+    || List.exists (fun s -> String.equal (String.trim s) "") messages
+  then Error "inconsistent declaration validation"
+  else
+    Ok
+      {
+        file_name;
+        source_path;
+        source_text;
+        source_revision;
+        desired_revision;
+        valid;
+        messages;
+      }
+
 let decode_addon_declaration_document json =
   let* _, doc = unwrap_v2_or_raw json in
   let* file_name = required_string_field doc "file_name" in
@@ -557,16 +712,67 @@ let decode_addon_declaration_document json =
   let* validation = required_object_field doc "validation" in
   let* valid = required_bool_field validation "valid" in
   let* messages = required_string_list validation "messages" in
-  if not (String.equal (Filename.basename source_path) file_name
-          && Filename.check_suffix file_name ".toml") then
-    Error "declaration path and file name disagree"
-  else if not (String.equal source_revision (Agent_core_sha256.hex source_text)) then
-    Error "declaration revision does not identify the returned text"
-  else if valid <> List.is_empty messages || (valid && Option.is_none desired_revision)
-          || List.exists (fun s -> String.equal (String.trim s) "") messages then
-    Error "inconsistent declaration validation"
-  else
-    Ok { file_name; source_path; source_text; source_revision; desired_revision; valid; messages }
+  validate_declaration_document ~file_name ~source_path ~source_text
+    ~source_revision ~desired_revision ~valid ~messages
+
+type declaration_error_code =
+  | Decl_invalid_request
+  | Decl_not_found
+  | Decl_revision_conflict
+  | Decl_invalid_declaration
+  | Decl_io_error
+
+type addon_declaration_read =
+  | Declaration_ready of addon_declaration_document
+  | Declaration_error of {
+      code : declaration_error_code;
+      message : string;
+    }
+
+let declaration_error_code_of_graphql :
+    Lane_addon_declaration_graphql_t.lane_addon_declaration_error_code ->
+    declaration_error_code = function
+  | Invalid_request -> Decl_invalid_request
+  | Not_found -> Decl_not_found
+  | Revision_conflict -> Decl_revision_conflict
+  | Invalid_declaration -> Decl_invalid_declaration
+  | Io_error -> Decl_io_error
+
+let decode_addon_declaration_read json =
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Lane_addon_declaration_graphql_t.query_root) =
+    try
+      Ok
+        (Lane_addon_declaration_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string normalized))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("laneAddonDeclaration GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("laneAddonDeclaration GraphQL JSON error: " ^ msg)
+  in
+  match root.lane_addon_declaration with
+  | Lane_addon_declaration_graphql_t.LaneAddonDeclarationError
+      { code; message } ->
+      Ok
+        (Declaration_error
+           { code = declaration_error_code_of_graphql code; message })
+  | Lane_addon_declaration_graphql_t.LaneAddonDeclarationDocument doc ->
+      let* desired_revision =
+        match doc.desired_revision with
+        | None -> Ok None
+        | Some raw ->
+            if String.equal (String.trim raw) "" then
+              Error "field \"desiredRevision\" must not be blank"
+            else Ok (Some raw)
+      in
+      let* validated =
+        validate_declaration_document ~file_name:doc.file_name
+          ~source_path:doc.source_path ~source_text:doc.source_text
+          ~source_revision:doc.source_revision ~desired_revision
+          ~valid:doc.valid ~messages:doc.messages
+      in
+      Ok (Declaration_ready validated)
 
 type addon_declaration_durability =
   | Declaration_durable

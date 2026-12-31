@@ -9,7 +9,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
-import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
+import {
+  isLaneAddonsRelayUrl,
+  laneAddonDeclarationRelayData,
+  laneAddonDeclarationSourcePath,
+  laneAddonsRelayData,
+} from '../../test-support/lane-addons-graphql'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import {
@@ -545,11 +550,11 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
         configuration: { directory: '/cfg', complete: true, issues: [], declarations: [saved] },
         instances: [{ ...previous, binding, phase: { kind: 'retained' } }], rows: [], coverage: [],
       }))
-      if (url.startsWith('/api/v1/lane-addons/declaration?')) return jsonRes({
+      if (laneAddonDeclarationSourcePath(input, init) !== null) return jsonRes(laneAddonDeclarationRelayData({
         file_name: 'reading.toml', source_path: source.source_path, installation_id: id,
         source_revision: source.source_revision, source_text: 'id = "reading"\nenabled = false',
         enabled: false, run_id: saved.run_id, binding, validation: { messages: [] },
-      })
+      }))
       if (url.startsWith('/api/v1/lane-addons/') && init?.method === 'POST') {
         posts.push({ url, body: JSON.parse(String(init.body)) })
       }
@@ -814,20 +819,21 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
           application: 'pending_reconciliation',
         })
       }
-      if (url.startsWith('/api/v1/lane-addons/declaration?')) {
-        const sourcePath = new URL(url, 'http://masc.test').searchParams.get('source_path') ?? ''
-        readDeclPaths.push(sourcePath)
-        return jsonRes({
-          file_name: sourcePath.split('/').at(-1) ?? 'decl.toml',
-          source_path: sourcePath,
+      const declSourcePath = laneAddonDeclarationSourcePath(input, init)
+      if (declSourcePath !== null) {
+        readDeclPaths.push(declSourcePath)
+        return jsonRes(laneAddonDeclarationRelayData({
+          file_name: declSourcePath.split('/').at(-1) ?? 'decl.toml',
+          source_path: declSourcePath,
           source_text: `id = "alpha"\nrun_id = "bundle-1"\nmanifest_path = "${manifestPath}"\n\n[binding]\nsources = []\n`,
           source_revision: 'c'.repeat(64),
           desired_revision: 'd'.repeat(64),
+          installation_id: 'alpha',
           enabled: true,
-          run_id: sourcePath === createdPath ? 'bundle-2' : 'bundle-1',
+          run_id: declSourcePath === createdPath ? 'bundle-2' : 'bundle-1',
           binding: { sources: [] },
           validation: { valid: true, messages: [] },
-        })
+        }))
       }
       if (url.startsWith('/api/v1/lane-addons/package-catalog')) {
         return jsonRes({
@@ -978,18 +984,19 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
           application: 'pending_reconciliation',
         })
       }
-      if (url.startsWith('/api/v1/lane-addons/declaration?')) {
-        return jsonRes({
+      if (laneAddonDeclarationSourcePath(input, init) !== null) {
+        return jsonRes(laneAddonDeclarationRelayData({
           file_name: 'candle-appraiser.toml',
           source_path: createdPath,
           source_text: 'id = "candle-appraiser"\nrun_id = "default"\npackage = "candle-appraiser"\n\n[binding]\nsources = []\n',
           source_revision: 'c'.repeat(64),
           desired_revision: 'd'.repeat(64),
+          installation_id: 'candle-appraiser',
           enabled: true,
           run_id: 'default',
           binding: { sources: [] },
           validation: { valid: true, messages: [] },
-        })
+        }))
       }
       if (isLaneAddonsRelayUrl(url)) {
         addonsReads += 1

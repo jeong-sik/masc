@@ -5,6 +5,11 @@ import { expect, it, vi } from 'vitest'
 import { authSession, sessionEpoch } from '../../core'
 import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import {
+  laneAddonActionStatusRelayData,
+  laneAddonActionStatusRelayUnavailable,
+  laneAddonActionStatusVars,
+} from '../../test-support/lane-addons-graphql'
 import { StudyHost } from '../../shell/study-host'
 import { sendRound, studyWindow } from './study-session'
 import { addonAsks, readLaneAddonAsks } from './addon-asks-read'
@@ -84,11 +89,13 @@ function holdRevision(state: string) {
     json({ ...request, incarnation: instance.incarnation, state: value, result: { run: run.subject_id } })
   globalThis.fetch = async (input, init) => {
     const url = String(input)
-    if (url.startsWith(workshopActions + '?')) {
-      const id = new URLSearchParams(url.slice(workshopActions.length)).get('request_id')
-      const request = sent.find(item => item.request_id === id)
+    const statusVars = laneAddonActionStatusVars(input, init)
+    if (statusVars !== null) {
+      const request = sent.find(item => item.request_id === statusVars.requestId)
       if (request) lookups.push(request.request_id)
-      return status && request ? response(request, status) : json({ error: 'not found' }, 404)
+      return status && request
+        ? json(laneAddonActionStatusRelayData({ ...request, incarnation: instance.incarnation, state: status, result: { run: run.subject_id } }))
+        : json(laneAddonActionStatusRelayUnavailable('not found'))
     }
     if (url !== workshopActions || init?.method !== 'POST') return fetch(input, init)
     const request: FollowUpRequest = JSON.parse(String(init.body))

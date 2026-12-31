@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
-import { apiGet, apiMutate, authSession, isEpochCurrent } from '../../core'
+import { apiMutate, authSession, isEpochCurrent } from '../../core'
 import { canManageWorkspaceContent, canWriteWorkspaceContent, resolveWorkspaceUrl, sessionEpoch } from '../../core/auth'
 import { DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { html } from '../../lib/html'
@@ -11,6 +11,7 @@ import { costNote } from './addon-workshop-model'
 import { currentAdmin } from './addon-operator'
 import { WorkshopJournal, type RevisionSource } from './addon-workshop-journal'
 import { ReplanEditor, replanOperation } from './addon-workshop-replan'
+import { fetchLaneAddonActionStatusRelay } from './lane-addons-relay'
 import { isServingWorker } from './types'
 import {
   receipts, workshopActions as actions,
@@ -228,10 +229,10 @@ function Actions({ target, run, askKey, subject, controls, sameScope, catalogRev
       }, () => { /* Keep the original request available for lookup. */ })
       return () => control.abort()
     }
-    const query = new URLSearchParams({ instance_id: request.instance_id, request_id: request.request_id })
-    void apiGet<unknown>(actions + '?' + query, {
-      signal: control.signal, cache: 'no-store', timeoutMs: DEFAULT_GET_TIMEOUT_MS,
-    }).then(res => {
+    void fetchLaneAddonActionStatusRelay(
+      { instanceId: request.instance_id, requestId: request.request_id },
+      { signal: control.signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS },
+    ).then(res => {
       if (!res.ok || control.signal.aborted || !isEpochCurrent(epoch) || resolveWorkspaceUrl(actions) !== base) return
       const value = receipt(res.value, request)
       if (value === 'unverified' || value === state || receipts.peek().get(id)?.state !== state) return

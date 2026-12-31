@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { signal } from '@preact/signals-react'
-import { apiGet, apiMutate, authSession, canAccessMemberWorkspace, isEpochCurrent, sessionEpoch } from '../../core'
+import { apiMutate, authSession, canAccessMemberWorkspace, isEpochCurrent, sessionEpoch } from '../../core'
 import { canWriteWorkspaceContent, resolveWorkspaceUrl, workspaceTargets } from '../../core/auth'
 import { DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { randomUuid } from '../../lib/uuid'
 import { sameBrief, type Brief } from './addon-workshop-contract'
 import { readReceipt, type QuestionReceipt, type QuestionRequest, type WorkshopOffer } from './addon-workshop-model'
+import { fetchLaneAddonActionStatusRelay } from './lane-addons-relay'
 import type { LaneAddonInstanceRow } from './types'
 
 const actions = '/api/v1/lane-addons/actions'
@@ -147,11 +148,11 @@ export function useQuestionRequest(target: QuestionTarget) {
       return
     }
     const controller = new AbortController()
-    const query = new URLSearchParams({ instance_id: request.instance_id, request_id: request.request_id })
     setReading(true)
-    void apiGet<unknown>(`${actions}?${query}`, {
-      signal: controller.signal, cache: 'no-store', timeoutMs: DEFAULT_GET_TIMEOUT_MS,
-    }).then(result => {
+    void fetchLaneAddonActionStatusRelay(
+      { instanceId: request.instance_id, requestId: request.request_id },
+      { signal: controller.signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS },
+    ).then(result => {
       if (controller.signal.aborted || current().active?.request !== request || !allowed(epoch)) return
       setReading(false)
       if (!result.ok) return

@@ -1103,7 +1103,126 @@ let test_feature_wave1_wire_decoders () =
   Alcotest.(check bool) "tab dialog present" true t0_row.dialog_present;
   Alcotest.(check (option string)) "tab dialog kind" (Some "confirm") t0_row.dialog_kind;
 
-  (* 3. Lane Addons decoder (live object phase:{kind,...}) + Wire_observer routing *)
+  (* 3. Lane Addons decoder (live object phase:{kind,...}) + GraphQL laneAddons/laneAddonDeclaration + Wire_observer routing *)
+  Alcotest.(check bool) "lane_addons_path uses GraphQL" true
+    (String.starts_with ~prefix:"/graphql?query=" Wire_lane_addons.lane_addons_path
+     && String.starts_with ~prefix:"/graphql?query=" Wire_lane_addons.lane_addon_history_path
+     && not (String.equal Wire_lane_addons.lane_addons_path Wire_lane_addons.lane_addon_history_path));
+  Alcotest.(check bool) "lane_addon_declaration_read_path uses GraphQL" true
+    (String.starts_with ~prefix:"/graphql?query="
+       (Wire_lane_addons.lane_addon_declaration_read_path
+          ~source_path:".masc/config/addons/browser-ego.toml"));
+  let gql_addons_read =
+    expect_ok "decode_lane_addons_read (snapshot)"
+      (Wire_lane_addons.decode_lane_addons_read
+         (parse_json
+            {|{
+              "data": {
+                "laneAddons": {
+                  "__typename": "LaneAddonsSnapshot",
+                  "configuration": {
+                    "complete": true,
+                    "issues": [
+                      {
+                        "sourcePath": ".masc/config/addons/bad.toml",
+                        "declarationId": null,
+                        "message": "parse error"
+                      }
+                    ],
+                    "declarations": [
+                      {
+                        "declarationId": "browser-ego",
+                        "sourcePath": ".masc/config/addons/browser-ego.toml",
+                        "enabled": true,
+                        "title": "Browser Ego",
+                        "sourceRevision": "r1",
+                        "desiredRevision": "r1",
+                        "appliedRevision": "r1",
+                        "instanceId": "inst-b1",
+                        "uiCategory": "BROWSER",
+                        "application": { "kind": "APPLIED", "messages": [] },
+                        "packageJson": "{\"presentation\":{\"readings\":[{\"format\":\"url\"}]}}"
+                      }
+                    ]
+                  },
+                  "instances": [
+                    {
+                      "rawJson": "{\"runtime_presence\":\"live\",\"instance_id\":\"inst-b1\",\"addon_id\":\"browser-ego\",\"title\":\"Browser Ego Addon\",\"revision\":\"r1\",\"phase\":{\"kind\":\"observing\"},\"observation_seq\":12,\"rows_count\":4,\"observation_pending\":false}"
+                    }
+                  ]
+                }
+              }
+            }|}))
+  in
+  (match gql_addons_read with
+   | Wire_lane_addons.Lane_addons_ready snap ->
+       Alcotest.(check bool) "gql config complete" true snap.configuration_complete;
+       Alcotest.(check int) "gql 1 declaration" 1 (List.length snap.declarations);
+       Alcotest.(check bool) "gql declaration advertises_page" true
+         (List.hd snap.declarations).advertises_page;
+       Alcotest.(check (option string)) "gql ui_category" (Some "browser")
+         (List.hd snap.declarations).ui_category;
+       Alcotest.(check int) "gql 1 issue" 1 (List.length snap.issues);
+       Alcotest.(check int) "gql 1 instance" 1 (List.length snap.instances)
+   | Wire_lane_addons.Lane_addons_unavailable detail ->
+       Alcotest.fail ("unexpected unavailable: " ^ detail));
+  Alcotest.(check bool) "decode_lane_addons_read unavailable & errors" true
+    (Wire_lane_addons.decode_lane_addons_read
+       (parse_json
+          {|{"data":{"laneAddons":{"__typename":"LaneAddonsUnavailable","detail":"runtime down"}}}|})
+     = Ok (Wire_lane_addons.Lane_addons_unavailable "runtime down")
+     && Result.is_error
+          (Wire_lane_addons.decode_lane_addons_read
+             (parse_json {|{"data":null,"errors":[{"message":"forbidden"}]}|})));
+  let decl_text = "id = \"browser-ego\"\n" in
+  let decl_sha = Agent_core_sha256.hex decl_text in
+  let gql_decl =
+    expect_ok "decode_addon_declaration_read (document)"
+      (Wire_lane_addons.decode_addon_declaration_read
+         (`Assoc
+            [ ( "data"
+              , `Assoc
+                  [ ( "laneAddonDeclaration"
+                    , `Assoc
+                        [ ("__typename", `String "LaneAddonDeclarationDocument")
+                        ; ("fileName", `String "browser-ego.toml")
+                        ; ("sourcePath", `String ".masc/config/addons/browser-ego.toml")
+                        ; ("sourceText", `String decl_text)
+                        ; ("sourceRevision", `String decl_sha)
+                        ; ("desiredRevision", `String "rev-1")
+                        ; ("valid", `Bool true)
+                        ; ("messages", `List [])
+                        ] )
+                  ] )
+            ]))
+  in
+  (match gql_decl with
+   | Wire_lane_addons.Declaration_ready doc ->
+       Alcotest.(check string) "decl file_name" "browser-ego.toml" doc.file_name;
+       Alcotest.(check bool) "decl valid" true doc.valid
+   | Wire_lane_addons.Declaration_error { message; _ } ->
+       Alcotest.fail ("unexpected declaration error: " ^ message));
+  let decl_err code message =
+    Wire_lane_addons.decode_addon_declaration_read
+      (parse_json
+         (Printf.sprintf
+            {|{"data":{"laneAddonDeclaration":{"__typename":"LaneAddonDeclarationError","code":"%s","message":"%s"}}}|}
+            code message))
+  in
+  Alcotest.(check bool) "decode_addon_declaration_read error codes and rejections" true
+    (decl_err "NOT_FOUND" "missing"
+     = Ok (Wire_lane_addons.Declaration_error { code = Wire_lane_addons.Decl_not_found; message = "missing" })
+     && decl_err "IO_ERROR" "disk full"
+        = Ok (Wire_lane_addons.Declaration_error { code = Wire_lane_addons.Decl_io_error; message = "disk full" })
+     && decl_err "REVISION_CONFLICT" "stale"
+        = Ok (Wire_lane_addons.Declaration_error { code = Wire_lane_addons.Decl_revision_conflict; message = "stale" })
+     && decl_err "INVALID_REQUEST" "bad path"
+        = Ok (Wire_lane_addons.Declaration_error { code = Wire_lane_addons.Decl_invalid_request; message = "bad path" })
+     && decl_err "INVALID_DECLARATION" "syntax"
+        = Ok (Wire_lane_addons.Declaration_error { code = Wire_lane_addons.Decl_invalid_declaration; message = "syntax" })
+     && Result.is_error
+          (Wire_lane_addons.decode_addon_declaration_read
+             (parse_json {|{"data":null,"errors":[{"message":"forbidden"}]}|})));
   let addons =
     expect_ok "lane addons snapshot with live object phase"
       (Wire_lane_addons.decode_lane_addons

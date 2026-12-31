@@ -11,6 +11,10 @@ import { shippedPresetTemplates } from './patchbay-server-presets.test-fixture'
 import { PatchbayRack } from './patchbay-rack'
 import { PULSE_HOP_DURATION_MS } from './patchbay-signal-flow'
 import {
+  laneAddonDeclarationRelayData,
+  laneAddonDeclarationSourcePath,
+} from '../../test-support/lane-addons-graphql'
+import {
   jsonResponse,
   makeStubTransport,
   multiPortWebhookDecl,
@@ -23,10 +27,9 @@ describe('webhooks on the rack', () => {
   setUpWebhooks()
 
   it('renders first-class Webhook card with protocol labels, hides in.refresh, and opens inline drawer', async () => {
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      if (url.startsWith('/api/v1/lane-addons/declaration?source_path=')) {
-        return jsonResponse({
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (laneAddonDeclarationSourcePath(input, init) !== null) {
+        return jsonResponse(laneAddonDeclarationRelayData({
           file_name: 'webhook.toml',
           source_path: '/cfg/lane-addons/webhook.toml',
           source_text: 'id = "webhook"\nrun_id = "ops"\noperator_authority = true\n[binding]\nsources = []\n',
@@ -40,7 +43,7 @@ describe('webhooks on the rack', () => {
             { id: 'slack-out', direction: 'outbound', port: 'notify_slack' },
           ],
           validation: { valid: true, messages: [] },
-        })
+        }))
       }
       return jsonResponse({}, 404)
     }) as typeof fetch

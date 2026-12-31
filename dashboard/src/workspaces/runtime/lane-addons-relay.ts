@@ -6,9 +6,10 @@
  */
 
 import { graphql } from 'relay-runtime'
+import type { LaneAddonActionStatusRelayQuery } from '../../__generated__/LaneAddonActionStatusRelayQuery.graphql'
 import type { LaneAddonsRelayQuery } from '../../__generated__/LaneAddonsRelayQuery.graphql'
 import { fetchRelaySnapshot, type FetchRelayQueryOptions } from '../../core/relay-environment'
-import type { ApiError } from '../../core/transport'
+import { decodeFailed, type ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import { isStringArray } from '../../lib/type-guards'
 import { expectWireRecord } from '../../lib/wire-decode'
@@ -19,7 +20,6 @@ import type {
   LaneAddonInstanceRow,
   LaneAddonsPayload,
 } from './lane-addons-types'
-import { decodeFailed } from '../../core/transport'
 
 const laneAddonsRelayQuery = graphql`
   query LaneAddonsRelayQuery($includeRetained: Boolean) {
@@ -276,5 +276,99 @@ export async function fetchLaneAddonsRelay(
     })
   } catch (error) {
     return err(decodeFailed(error instanceof Error ? error.message : 'Add-on 응답을 해석할 수 없습니다.'))
+  }
+}
+
+const laneAddonActionStatusRelayQuery = graphql`
+  query LaneAddonActionStatusRelayQuery($instanceId: String!, $requestId: String!) {
+    laneAddonActionStatus(instanceId: $instanceId, requestId: $requestId) {
+      __typename
+      ... on LaneAddonActionReceipt {
+        instanceId
+        incarnation
+        requestId
+        state
+        actionJson
+        resultJson
+        detail
+      }
+      ... on LaneAddonActionStatusUnavailable {
+        unavailableDetail: detail
+      }
+    }
+  }
+`
+
+export type LaneAddonActionStateWire =
+  | 'queued'
+  | 'running'
+  | 'confirmed'
+  | 'failed_before_effect'
+  | 'outcome_unknown'
+
+export interface LaneAddonActionStatusPayload {
+  readonly instance_id: string
+  readonly incarnation: string
+  readonly request_id: string
+  readonly state: LaneAddonActionStateWire
+  readonly action: unknown
+  readonly result: unknown
+  readonly detail: string | null
+}
+
+function mapActionState(state: string): LaneAddonActionStateWire {
+  switch (state) {
+    case 'QUEUED':
+      return 'queued'
+    case 'RUNNING':
+      return 'running'
+    case 'CONFIRMED':
+      return 'confirmed'
+    case 'FAILED_BEFORE_EFFECT':
+      return 'failed_before_effect'
+    case 'OUTCOME_UNKNOWN':
+      return 'outcome_unknown'
+    default:
+      throw new Error(`laneAddonActionStatus: 알 수 없는 state: ${state}`)
+  }
+}
+
+export async function fetchLaneAddonActionStatusRelay(
+  args: { readonly instanceId: string; readonly requestId: string },
+  opts: Omit<FetchRelayQueryOptions, 'refusal'> = {},
+): Promise<Result<LaneAddonActionStatusPayload, ApiError>> {
+  const res = await fetchRelaySnapshot<LaneAddonActionStatusRelayQuery>(
+    laneAddonActionStatusRelayQuery,
+    { instanceId: args.instanceId, requestId: args.requestId },
+    { ...opts, noStore: true },
+  )
+  if (!res.ok) return res
+  const root = res.value.laneAddonActionStatus
+  if (root.__typename === 'LaneAddonActionStatusUnavailable') {
+    return err({
+      kind: 'server',
+      status: 503,
+      code: 'lane_addon_action_status_unavailable',
+      message: root.unavailableDetail || 'Add-on 작업 상태를 읽을 수 없습니다.',
+      retryable: true,
+    })
+  }
+  if (root.__typename !== 'LaneAddonActionReceipt') {
+    return err(decodeFailed('Add-on 작업 상태 응답 형식을 확인할 수 없습니다.'))
+  }
+  try {
+    const action = parseJson(root.actionJson, 'actionJson')
+    const result = root.resultJson == null ? null : parseJson(root.resultJson, 'resultJson')
+    return ok({
+      instance_id: root.instanceId,
+      incarnation: root.incarnation,
+      request_id: root.requestId,
+      state: mapActionState(root.state),
+      action,
+      result,
+      detail: root.detail ?? null,
+    })
+  } catch (error) {
+    return err(decodeFailed(error instanceof Error ? error.message : 'Add-on 작업 상태 응답을 해석할 수 없습니다.'))
   }
 }

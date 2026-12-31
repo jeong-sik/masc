@@ -2,6 +2,10 @@
 import { act, fireEvent, render } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
+import {
+  laneAddonDeclarationRelayData,
+  laneAddonDeclarationSourcePath,
+} from '../../test-support/lane-addons-graphql'
 import { PatchbayTriggerWizard } from './patchbay-trigger-wizard'
 import { jsonResponse, multiPortWebhookDecl, setUpWebhooks, triggerEditor } from './patchbay-webhooks.test-fixture'
 
@@ -55,7 +59,7 @@ describe('the sending service, set up from the wizard', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
       const method = (init?.method ?? 'GET').toUpperCase()
-      if (method === 'GET' && url.includes('/api/v1/lane-addons/declaration?')) return jsonResponse(baseDoc)
+      if (laneAddonDeclarationSourcePath(input, init) !== null) return jsonResponse(laneAddonDeclarationRelayData(baseDoc))
       if (method === 'POST' && url.includes('/api/v1/lane-addons/declaration/edit')) {
         return editor.edit(init)
       }
@@ -157,7 +161,7 @@ describe('the sending service, set up from the wizard', () => {
       if (method === 'GET' && url.endsWith('/lane-addons/webhooks?installation_id=webhook')) {
         return editor.inventory('webhook', 'ops', 'rev-remote-1')
       }
-      if (method === 'GET' && url.includes('/api/v1/lane-addons/declaration?')) return jsonResponse(baseDoc)
+      if (laneAddonDeclarationSourcePath(input, init) !== null) return jsonResponse(laneAddonDeclarationRelayData(baseDoc))
       if (method === 'POST' && url.includes('/api/v1/lane-addons/declaration/edit')) {
         return editor.edit(init)
       }

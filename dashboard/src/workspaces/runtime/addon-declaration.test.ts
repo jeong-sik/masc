@@ -1,5 +1,19 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import {
+  laneAddonActionStatusRelayData,
+  laneAddonActionStatusRelayUnavailable,
+  laneAddonActionStatusVars,
+  laneAddonDeclarationRelayData,
+  laneAddonDeclarationRelayError,
+  laneAddonDeclarationSourcePath,
+  type LaneAddonDeclarationRelayErrorCode,
+} from '../../test-support/lane-addons-graphql'
 import { decodeDeclarationDocument, decodeDeclarationReceipt, enabledToGoBy } from './addon-declaration'
+import { readDeclaration } from './addon-declaration-api'
+import { fetchLaneAddonActionStatusRelay } from './lane-addons-relay'
 
 const document = (sourceText: string, overrides: Record<string, unknown> = {}) => ({
   file_name: 'quiz.toml', source_path: '/cfg/lane-addons/quiz.toml', source_text: sourceText,
@@ -139,5 +153,199 @@ describe('decodeDeclarationDocument', () => {
     expect(() => decodeDeclarationDocument(document('id = "quiz"\n', { enabled: 1 }), 'test')).toThrow(/enabled/)
     expect(() => decodeDeclarationDocument(document('id = "quiz"\n', { run_id: 7 }), 'test')).toThrow(/run_id/)
     expect(() => decodeDeclarationDocument(document('id = "quiz"\n', { binding: [] }), 'test')).toThrow(/binding/)
+  })
+})
+
+describe('readDeclaration (GraphQL Relay)', () => {
+  const originalFetch = globalThis.fetch
+  const sourcePath = '/cfg/lane-addons/quiz.toml'
+
+  beforeEach(() => {
+    resetAuthStateForTests()
+    resetRelayEnvironmentForTest()
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    bumpSessionEpoch()
+  })
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch
+    resetRelayEnvironmentForTest()
+    resetAuthStateForTests()
+  })
+
+  it('decodes LaneAddonDeclarationDocument with bindingJson and webhookPorts via no-store GraphQL read', async () => {
+    const seenPaths: string[] = []
+    const caches: (RequestCache | undefined)[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const requestedPath = laneAddonDeclarationSourcePath(input, init)
+      expect(requestedPath).toBe(sourcePath)
+      seenPaths.push(requestedPath!)
+      caches.push(init?.cache)
+      return Response.json(laneAddonDeclarationRelayData(document('id = "quiz"\n', {
+        installation_id: 'quiz',
+        binding: { sources: [{ source_id: 's1', kind: 'tasks' }] },
+        webhook_ports: [
+          { id: 'in-1', direction: 'inbound', port: 'github_event' },
+          { id: 'out-1', direction: 'outbound', port: 'notify_slack' },
+        ],
+      })))
+    }) as typeof fetch
+
+    const res = await readDeclaration(sourcePath)
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(seenPaths).toEqual([sourcePath])
+    expect(caches).toEqual(['no-store'])
+    expect(res.value).toEqual({
+      fileName: 'quiz.toml',
+      sourcePath,
+      sourceText: 'id = "quiz"\n',
+      sourceRevision: 'a'.repeat(64),
+      installationId: 'quiz',
+      messages: [],
+      enabled: true,
+      runId: 'quiz',
+      binding: { sources: [{ source_id: 's1', kind: 'tasks' }] },
+      webhookPorts: [
+        { id: 'in-1', direction: 'inbound', port: 'github_event' },
+        { id: 'out-1', direction: 'outbound', port: 'notify_slack' },
+      ],
+    })
+  })
+
+  it.each<[LaneAddonDeclarationRelayErrorCode, { kind: string; status: number; code: string; retryable: boolean }]>([
+    ['NOT_FOUND', { kind: 'not_found', status: 404, code: 'not_found', retryable: false }],
+    ['INVALID_REQUEST', { kind: 'validation', status: 400, code: 'invalid_request', retryable: false }],
+    ['INVALID_DECLARATION', { kind: 'validation', status: 400, code: 'invalid_declaration', retryable: false }],
+    ['REVISION_CONFLICT', { kind: 'conflict_cas', status: 409, code: 'revision_conflict', retryable: false }],
+    ['IO_ERROR', { kind: 'server', status: 500, code: 'io_error', retryable: true }],
+  ])('maps LaneAddonDeclarationError %s with full HTTP and retryability parity', async (code, expected) => {
+    globalThis.fetch = vi.fn(async () =>
+      Response.json(laneAddonDeclarationRelayError(code, `err:${code}`))) as typeof fetch
+    const res = await readDeclaration(sourcePath)
+    expect(res.ok).toBe(false)
+    if (res.ok) return
+    expect(res.error).toMatchObject({ ...expected, message: `err:${code}` })
+  })
+
+  it('rejects mismatched path, inconsistent validation, and invalid bindingJson as decode errors', async () => {
+    const cases = [
+      laneAddonDeclarationRelayData(document('id = "quiz"\n', { source_path: '/cfg/lane-addons/other.toml' })),
+      laneAddonDeclarationRelayData(document('id = "quiz"\n', { validation: { valid: false, messages: [] } })),
+      {
+        data: {
+          laneAddonDeclaration: {
+            __typename: 'LaneAddonDeclarationDocument',
+            fileName: 'quiz.toml',
+            sourcePath,
+            sourceText: 'id = "quiz"\n',
+            sourceRevision: 'a'.repeat(64),
+            installationId: 'quiz',
+            enabled: true,
+            runId: 'quiz',
+            bindingJson: '{broken',
+            webhookPorts: null,
+            valid: true,
+            messages: [],
+          },
+        },
+      },
+    ]
+    for (const payload of cases) {
+      globalThis.fetch = vi.fn(async () => Response.json(payload)) as typeof fetch
+      const res = await readDeclaration(sourcePath)
+      expect(res.ok).toBe(false)
+      if (!res.ok) expect(res.error.kind).toBe('decode')
+    }
+  })
+})
+
+describe('fetchLaneAddonActionStatusRelay (GraphQL Relay)', () => {
+  const originalFetch = globalThis.fetch
+
+  beforeEach(() => {
+    resetAuthStateForTests()
+    resetRelayEnvironmentForTest()
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    bumpSessionEpoch()
+  })
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch
+    resetRelayEnvironmentForTest()
+    resetAuthStateForTests()
+  })
+
+  it.each([
+    ['queued', { session_id: 's-1' }, null],
+    ['running', null, 'working'],
+    ['confirmed', { run: 'r-1', stage: 'opened' }, null],
+    ['failed_before_effect', { reason: 'busy' }, 'refused'],
+    ['outcome_unknown', null, 'timeout'],
+  ] as const)('decodes LaneAddonActionReceipt state %s via no-store GraphQL read', async (state, result, detail) => {
+    const caches: (RequestCache | undefined)[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const vars = laneAddonActionStatusVars(input, init)
+      expect(vars).toEqual({ instanceId: 'inst-1', requestId: 'req-1' })
+      caches.push(init?.cache)
+      return Response.json(laneAddonActionStatusRelayData({
+        instance_id: 'inst-1',
+        incarnation: 'inc-1',
+        request_id: 'req-1',
+        state,
+        action: { kind: 'compose', mode: 'read' },
+        result,
+        detail,
+      }))
+    }) as typeof fetch
+
+    const res = await fetchLaneAddonActionStatusRelay({ instanceId: 'inst-1', requestId: 'req-1' })
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(caches).toEqual(['no-store'])
+    expect(res.value).toEqual({
+      instance_id: 'inst-1',
+      incarnation: 'inc-1',
+      request_id: 'req-1',
+      state,
+      action: { kind: 'compose', mode: 'read' },
+      result,
+      detail,
+    })
+  })
+
+  it('maps LaneAddonActionStatusUnavailable to retryable HTTP 503 server error', async () => {
+    globalThis.fetch = vi.fn(async () =>
+      Response.json(laneAddonActionStatusRelayUnavailable('runtime offline'))) as typeof fetch
+    const res = await fetchLaneAddonActionStatusRelay({ instanceId: 'inst-1', requestId: 'req-1' })
+    expect(res.ok).toBe(false)
+    if (res.ok) return
+    expect(res.error).toMatchObject({
+      kind: 'server',
+      status: 503,
+      code: 'lane_addon_action_status_unavailable',
+      message: 'runtime offline',
+      retryable: true,
+    })
+  })
+
+  it('rejects malformed actionJson as decode error', async () => {
+    globalThis.fetch = vi.fn(async () => Response.json({
+      data: {
+        laneAddonActionStatus: {
+          __typename: 'LaneAddonActionReceipt',
+          instanceId: 'inst-1',
+          incarnation: 'inc-1',
+          requestId: 'req-1',
+          state: 'QUEUED',
+          actionJson: '{bad',
+          resultJson: null,
+          detail: null,
+        },
+      },
+    })) as typeof fetch
+    const res = await fetchLaneAddonActionStatusRelay({ instanceId: 'inst-1', requestId: 'req-1' })
+    expect(res.ok).toBe(false)
+    if (!res.ok) expect(res.error.kind).toBe('decode')
   })
 })

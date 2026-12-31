@@ -6,7 +6,13 @@ import { html } from '../../lib/html'
 import { patchbayPath } from '../../routes/paths'
 import { resetShellStateForTests } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
+import {
+  isLaneAddonsRelayUrl,
+  laneAddonDeclarationRelayData,
+  laneAddonDeclarationRelayError,
+  laneAddonDeclarationSourcePath,
+  laneAddonsRelayData,
+} from '../../test-support/lane-addons-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { AddonDeclarationRemoval } from './addon-declaration-removal'
 import { AddonsTab } from './addons-tab'
@@ -56,12 +62,12 @@ describe('removing a declaration', () => {
         ],
       })
     }
-    if (url.startsWith(`${declarationUrl}?`)) {
-      const path = new URLSearchParams(url.slice(url.indexOf('?'))).get('source_path')!
-      const file = files.get(path)
+    const declPath = laneAddonDeclarationSourcePath(url, init)
+    if (declPath !== null) {
+      const file = files.get(declPath)
       return file === undefined
-        ? Response.json({ error: 'declaration file is absent', code: 'not_found' }, { status: 404 })
-        : Response.json(documentOf(path, file))
+        ? Response.json(laneAddonDeclarationRelayError('NOT_FOUND', 'declaration file is absent'))
+        : Response.json(laneAddonDeclarationRelayData(documentOf(declPath, file)))
     }
     if (url === declarationUrl) {
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>

@@ -258,9 +258,11 @@ let read_impact key =
 
 let test_routes () =
   let route req = Cmd.get_request_path req in
-  Alcotest.(check string) "current inventory excludes retained" "/api/v1/lane-addons?include_retained=false"
+  Alcotest.(check string) "current inventory excludes retained via GraphQL"
+    (Lane_addons_graphql_query.get_path ~include_retained:(Some false))
     (route Get_lane_addons);
-  Alcotest.(check string) "history reads the original inventory" "/api/v1/lane-addons"
+  Alcotest.(check string) "history reads the original inventory via GraphQL"
+    (Lane_addons_graphql_query.get_path ~include_retained:(Some true))
     (route Get_addon_history);
   Alcotest.(check string) "installation is one URL parameter" "/api/v1/lane-addons/impact?installation_id=a%20%26%20b"
     (route (Get_addon_impact target));

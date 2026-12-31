@@ -2,6 +2,10 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { ok } from '../../lib/result'
+import {
+  laneAddonDeclarationRelayData,
+  laneAddonDeclarationSourcePath,
+} from '../../test-support/lane-addons-graphql'
 import { AddonDeclarationCard } from './addon-declaration-card'
 import {
   candidateKey,
@@ -697,7 +701,7 @@ describe('AddonDeclarationCard (binding.records CAS & runId independence)', () =
       validation: { messages: [] },
     })
     globalThis.fetch = async (input, init) => {
-      if (String(input).startsWith(path + '?')) return jsonRes(doc())
+      if (laneAddonDeclarationSourcePath(input, init) !== null) return jsonRes(laneAddonDeclarationRelayData(doc()))
       if (init?.method === 'POST') {
         posts.push(JSON.parse(String(init.body)))
         if (String(input) === path + '/edit') return jsonRes({ source_text: 'edited file' })
@@ -759,7 +763,7 @@ describe('AddonDeclarationCard (binding.records CAS & runId independence)', () =
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/lane-addons/declaration?')) return jsonRes(doc())
+      if (laneAddonDeclarationSourcePath(input, init) !== null) return jsonRes(laneAddonDeclarationRelayData(doc()))
       if (url === '/api/v1/lane-addons/declaration/edit') {
         const parsed = JSON.parse(String(init?.body ?? '{}'))
         editCalls.push(parsed.change)
@@ -852,7 +856,7 @@ describe('AddonDeclarationCard (binding.records CAS & runId independence)', () =
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/lane-addons/declaration?')) return jsonRes(doc())
+      if (laneAddonDeclarationSourcePath(input, init) !== null) return jsonRes(laneAddonDeclarationRelayData(doc()))
       if (url === '/api/v1/lane-addons/declaration/edit') {
         const parsed = JSON.parse(String(init?.body ?? '{}')) as { source_text: string; change: Record<string, unknown> }
         editCalls.push(parsed.change)

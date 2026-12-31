@@ -14,6 +14,10 @@
 - A browser command that came in the moment a space was listed ended the new
   connection ("received input before attachment"). A space is now listed only
   once its worker serves it.
+- `selected_client_disconnected` told a Keeper to look for its space among the
+  connections, where it is not after a restart. It now says how the space is
+  connected again: `BrowserTabs` without `clientId` for a Keeper's own space,
+  `open_space` with the name for another.
 
 ### Removed
 

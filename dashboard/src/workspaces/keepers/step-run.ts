@@ -16,6 +16,7 @@ import { summarizeCompact } from './chat-blocks'
 import type { Row } from './connector-model'
 
 const LINE_CHARS = 160
+const NOT_KEPT = '화면을 남기지 못했습니다'
 
 /** `planned`: nothing is recorded of it. `skipped`: the run stopped before it. */
 export type StepStanding = 'planned' | 'done' | 'stopped' | 'skipped'
@@ -42,7 +43,8 @@ export type StepPicture =
       readonly place: string | null
       readonly marks: readonly PictureMark[]
     }
-  | { readonly kind: 'missing'; readonly reason: string | null }
+  /** The note says why. */
+  | { readonly kind: 'missing'; readonly note: StepNote }
 
 export interface RunStep {
   readonly number: number
@@ -94,6 +96,11 @@ export function digits(value: unknown): string | null {
 export const quoted = (value: unknown): string | null => (typeof value === 'string' ? `"${value}"` : null)
 
 export const point = (at: Row): string | null => joined(', ', digits(at.x), digits(at.y))
+
+/** A picture that was to be there, and that the server has not. */
+export function notKept(why: string | null): StepPicture {
+  return { kind: 'missing', note: { tone: 'warn', text: why === null ? NOT_KEPT : `${NOT_KEPT} · ${why}` } }
+}
 
 /** The part of a page or a window that a picture was asked of. */
 export function regionOf(step: Row): string | null {

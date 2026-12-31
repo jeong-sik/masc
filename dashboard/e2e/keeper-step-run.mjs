@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { keeperPath } from '../src/routes/paths.ts'
 import { emptyTurnRecords } from '../src/test-support/keeper-prompt-turns.ts'
 import { failedAnswer, pictureRow } from '../src/workspaces/keepers/browser-run.test-fixture.ts'
-import { answerOf, pictureBlock, pictureShows } from '../src/workspaces/keepers/mac-run.test-fixture.ts'
+import { answerOf, noPicture, pictureBlock, pictureShows } from '../src/workspaces/keepers/mac-run.test-fixture.ts'
 
 const keeper = 'dawn'
 const VIEWPORT = { width: 1280, height: 720 }
@@ -84,20 +84,25 @@ function recordMacRuns({ corner, fresh, page, files }) {
       { kind: 'click', element: 3 },
       { kind: 'screenshot', region: corner },
       { kind: 'fill', element: 7, text: '장보기\n우유, 달걀, 식빵' },
+      { kind: 'screenshot' },
       { kind: 'waitForQuiet' },
       { kind: 'menu', path: ['파일', '모두 저장'] },
       { kind: 'keyboard.press', key: 'Meta+Shift+s', times: 2 },
     ] },
     answer: answerOf([told('1 pressed [3] button "새로운 메모".'), block('e', corner), told('Now window 12 "장보기", 800x600.'), block('f', WINDOW)], {
       completed: [
-        { index: 0, kind: 'click', said: 'pressed [3] button "새로운 메모"', landed: { ...fresh, element: 'button "새로운 메모"' } },
-        { index: 1, kind: 'screenshot', said: 'picture: 400x120 from 0,0' },
-        { index: 2, kind: 'fill', said: 'filled [7] text area', landed: { ...page, element: 'text area' } },
-        { index: 3, kind: 'waitForQuiet', said: 'waited 15.0 s', doubt: 'it still moves, in the 2x24 from 244,90' },
-        { index: 4, kind: 'menu', said: 'chose "파일" > "모두 저장"' },
-        { index: 5, kind: 'keyboard.press', said: 'pressed Meta+Shift+s 2 times' },
+        { index: 0, kind: 'click', landed: { ...fresh, element: 'button "새로운 메모"' } },
+        { index: 1, kind: 'screenshot' },
+        { index: 2, kind: 'fill', landed: { ...page, element: 'text area' } },
+        { index: 3, kind: 'screenshot' },
+        {
+          index: 4, kind: 'waitForQuiet',
+          doubt: { kind: 'moves', after_ms: 15_000, region: { x: 244, y: 90, width: 2, height: 24 } },
+        },
+        { index: 5, kind: 'menu' },
+        { index: 6, kind: 'keyboard.press', doubt: { kind: 'unheard_in_the_back' } },
       ],
-      pictures: [pictureShows(1, [0], corner), pictureShows(null, [2], WINDOW)],
+      pictures: [pictureShows(1, [0], corner), pictureShows(3, [2], WINDOW), noPicture(null, 'same')],
     }),
   }
   const looked = {
@@ -107,7 +112,14 @@ function recordMacRuns({ corner, fresh, page, files }) {
       completed: [], pictures: [pictureShows(null, [], WINDOW)],
     }),
   }
-  return [noted, looked]
+  const locked = {
+    tool: 'mac_look',
+    call: { app: '메모' },
+    answer: answerOf([told('No picture: macOS took no picture. The screen is locked.')], {
+      completed: [], pictures: [noPicture(null, 'untaken', { screen: 'locked', why: 'macOS took no picture' })],
+    }),
+  }
+  return [noted, looked, locked]
 }
 
 function recordBrowserRuns({ go, first, leave, strip, files }) {
@@ -346,7 +358,7 @@ export async function checkStepRuns({ page, origin, size, capture }) {
   await checkPlace(noted)
   await noted.locator('summary.kp-block-summary').evaluate(summary => summary.scrollIntoView({ block: 'start' }))
   await capture(page, size + '-mac-run')
-  await taken.last().scrollIntoViewIfNeeded()
+  await noted.evaluate(card => card.scrollIntoView({ block: 'end' }))
   await capture(page, size + '-mac-run-end')
 
   await noted.locator('summary.kp-block-summary').click()
@@ -354,5 +366,12 @@ export async function checkStepRuns({ page, origin, size, capture }) {
   await comeToPicture(looked.locator('.img-out'))
   await checkPlace(looked)
   await capture(page, size + '-mac-look')
+
+  await looked.locator('summary.kp-block-summary').click()
+  const locked = await open(browserRuns.length + 2)
+  await locked.locator('.step-run-note[data-tone="warn"]').waitFor()
+  assert.equal(await locked.locator('.img-out').count(), 0)
+  await checkPlace(locked)
+  await capture(page, size + '-mac-look-locked')
   console.info('Runs', size, { places })
 }

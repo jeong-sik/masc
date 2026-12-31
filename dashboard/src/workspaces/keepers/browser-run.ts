@@ -5,7 +5,7 @@ import { asCount, asFiniteNumber, asNonBlankStrings, asNonEmptyString, asRecord,
 import { browserAttachment } from './connector-media'
 import type { Row } from './connector-model'
 import {
-  byIndex, digits, joined, marksOn, oneLine, planOf, point, quoted, readRecord, readSteps, refusalOf, regionOf,
+  byIndex, digits, joined, marksOn, notKept, oneLine, planOf, point, quoted, readRecord, readSteps, refusalOf, regionOf,
   type RunStop, type StepNote, type StepPicture, type StepRun, type StepWords,
 } from './step-run'
 
@@ -152,9 +152,7 @@ function notesOf(row: Row): readonly StepNote[] {
 function pictureOf(entry: Row | undefined, rows: ReadonlyMap<number, Row>): StepPicture | null {
   if (!entry) return null
   const attachment = browserAttachment(entry)
-  if (!attachment) {
-    return { kind: 'missing', reason: asNonEmptyString(entry.notStored) ?? asNonEmptyString(entry.unavailable) }
-  }
+  if (!attachment) return notKept(asNonEmptyString(entry.notStored) ?? asNonEmptyString(entry.unavailable))
   const url = asNonEmptyString(entry.url)
   return {
     kind: 'stored', attachment,

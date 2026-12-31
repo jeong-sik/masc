@@ -8,7 +8,7 @@ import { asCount, asFiniteNumber, asNonBlankStrings, asNonEmptyString, asRecord,
 import { addonPicture } from './connector-media'
 import type { Row } from './connector-model'
 import {
-  byIndex, joined, marksOn, planOf, point, quoted, readRecord, readSteps, refusalOf, regionOf,
+  byIndex, joined, marksOn, notKept, oneLine, planOf, point, quoted, readRecord, readSteps, refusalOf, regionOf,
   type RunStop, type StepNote, type StepPicture, type StepRun, type StepWords,
 } from './step-run'
 
@@ -18,8 +18,6 @@ const LOOK = 'mac_look'
 interface Kind extends StepWords {
   /** What the element that it touched is to it. */
   readonly touched?: string
-  /** What the step says of itself is what it was for. */
-  readonly says?: true
 }
 
 const BUTTONS: ReadonlyMap<unknown, string> = new Map([['right', '오른쪽 버튼'], ['middle', '가운데 버튼']])
@@ -47,7 +45,7 @@ const limit = (step: Row) => {
 }
 
 const KINDS: ReadonlyMap<string, Kind> = new Map<string, Kind>([
-  ['open', { action: '열기', target: (step) => joined(' · ', field('app')(step), field('file')(step)), says: true }],
+  ['open', { action: '열기', target: (step) => joined(' · ', field('app')(step), field('file')(step)) }],
   ['click', { action: '누르기', target: press, touched: '눌린 요소' }],
   ['drag', {
     action: '끌어다 놓기', touched: '놓은 곳',
@@ -59,16 +57,16 @@ const KINDS: ReadonlyMap<string, Kind> = new Map<string, Kind>([
     target: (step) => joined(' · ', place(step), distance(step.down, '아래로', '위로'), distance(step.right, '오른쪽으로', '왼쪽으로')),
   }],
   ['fill', { action: '입력', target: (step) => joined(' ← ', element(step), quoted(step.text)), touched: '입력한 곳' }],
-  ['keyboard.type', { action: '글자 입력', target: text('text'), says: true }],
+  ['keyboard.type', { action: '글자 입력', target: text('text'), touched: '입력한 곳' }],
   ['keyboard.press', { action: '키 누르기', target: (step) => joined(' · ', field('key')(step), times(step.times)) }],
   ['menu', {
     action: '메뉴 고르기',
     target: (step) => joined(' · ', element(step), asNonBlankStrings(step.path).join(' > ') || null),
   }],
-  ['waitForQuiet', { action: '멈출 때까지 기다리기', says: true }],
+  ['waitForQuiet', { action: '멈출 때까지 기다리기' }],
   ['waitForTimeout', { action: '기다리기', target: limit }],
-  ['waitForText', { action: '글자 기다리기', target: text('text'), says: true }],
-  ['waitForWindow', { action: '창 기다리기', target: text('title'), says: true }],
+  ['waitForText', { action: '글자 기다리기', target: text('text') }],
+  ['waitForWindow', { action: '창 기다리기', target: text('title') }],
   ['screenshot', { action: '화면', target: regionOf }],
 ])
 
@@ -77,20 +75,66 @@ export function mayBeMacRun(name: string, input: unknown): boolean {
   return name === RUN || (name === LOOK && readRecord(input)?.menu === undefined)
 }
 
-function notesOf(row: Row, hasPicture: boolean): readonly StepNote[] {
-  const kind = asNonEmptyString(row.kind) ?? ''
-  const words = KINDS.get(kind)
+/** What a step has come to, where there is more to say than that it is done. */
+function cameTo(row: Row): string | null {
+  const touched = KINDS.get(String(row.kind))?.touched
   const landedOn = asNonEmptyString(asRecord(row.landed)?.element)
-  const said = words?.says ? asNonEmptyString(row.said) : null
-  const doubt = asNonEmptyString(row.doubt)
+  if (touched && landedOn) return `${touched} · ${landedOn}`
+  const window = asRecord(row.goes_on_in)
+  if (window) return joined(' · ', '창', asNonEmptyString(window.title) ?? asNonEmptyString(window.app))
+  if (row.part_opened === true) return '창 안에 시트나 팝오버가 열렸습니다'
+  const rested = asFiniteNumber(row.rests_after_ms)
+  return rested === null ? null : `${formatMs(rested)} 만에 멈췄습니다`
+}
+
+/** What may not have become as a step meant it, or may not be as it looks. */
+function doubtOf(doubt: Row): string | null {
+  switch (doubt.kind) {
+    case 'unheard_in_the_back': return '창이 뒤에 있어서 앱이 이 단계를 무시했을 수 있습니다'
+    case 'unanswered': return '앱이 아직 답하지 않았습니다. 메뉴나 대화상자가 열린 것일 수 있습니다'
+    case 'unheard_by_its_page': return '페이지가 입력을 알아채지 못했을 수 있습니다'
+    case 'caret_unsaid': return '입력 위치가 어디인지 앱이 알려 주지 않습니다'
+    case 'holds': return joined(' · ', '지금 들어 있는 값', quoted(doubt.text))
+    case 'open_before': return '같은 이름의 창이 전부터 열려 있었고, 어느 파일인지 앱이 알려 주지 않습니다'
+    case 'file_unsaid': return '이 창에 파일이 열렸는지 앱이 알려 주지 않습니다'
+    case 'at_rest': return '창이 화면에 보이지 않아서 페이지가 멈춰 있을 수 있습니다'
+    case 'moves': {
+      const after = asFiniteNumber(doubt.after_ms)
+      return joined(' · ', after === null ? null : `${formatMs(after)} 동안 멈추지 않았습니다`, regionOf(doubt))
+    }
+    case 'old_picture': return '창이 화면에 보이지 않아서 예전 화면일 수 있습니다'
+    default: return oneLine(doubt.kind)
+  }
+}
+
+function notesOf(row: Row): readonly StepNote[] {
+  const outcome = cameTo(row)
+  const doubt = asRecord(row.doubt)
+  const doubted = doubt && doubtOf(doubt)
   const notes: (StepNote | null)[] = [
-    words?.touched && landedOn ? { tone: 'plain', text: `${words.touched} · ${landedOn}` } : null,
-    said === null ? null : { tone: 'plain', text: said },
-    // A picture that is the same as the one before is not sent again.
-    kind === 'screenshot' && !hasPicture ? { tone: 'plain', text: '앞 화면과 같습니다' } : null,
-    doubt === null ? null : { tone: 'warn', text: doubt },
+    outcome === null ? null : { tone: 'plain', text: outcome },
+    doubted === null ? null : { tone: 'warn', text: doubted },
   ]
   return notes.filter((note) => note !== null)
+}
+
+const DARK_SCREENS: ReadonlyMap<unknown, string> = new Map([
+  ['locked', '맥이 잠겨 있어서 화면을 찍지 못했습니다'],
+  ['asleep', '모니터가 꺼져 있어서 화면을 찍지 못했습니다'],
+])
+
+/** Null for a picture that the answer has. */
+function missingOf(entry: Row): StepPicture | null {
+  const missing = (tone: StepNote['tone'], text: string): StepPicture => ({ kind: 'missing', note: { tone, text } })
+  switch (entry.missing) {
+    case undefined: return null
+    case 'same': return missing('plain', '앞 화면과 같습니다')
+    case 'no_room': return missing('warn', '답에 자리가 없어서 화면을 뺐습니다')
+    case 'untaken':
+      return missing('warn', DARK_SCREENS.get(entry.screen)
+        ?? ['화면을 찍지 못했습니다', ...asNonBlankStrings([entry.why])].join(' · '))
+    default: return notKept(oneLine(entry.missing))
+  }
 }
 
 interface Taken {
@@ -104,8 +148,8 @@ interface Taken {
 function picturesOf(reply: Row | null, outcome: Row | null, rows: ReadonlyMap<number, Row>): readonly Taken[] {
   const blocks = asRecordArray(reply?.content).filter((block) => block.type === 'image').values()
   return asRecordArray(outcome?.pictures).map((entry): Taken => {
-    const reason = asNonEmptyString(entry.missing)
-    const attachment = reason === null ? addonPicture(blocks.next().value) : null
+    const missing = missingOf(entry)
+    const attachment = missing === null ? addonPicture(blocks.next().value) : null
     const title = asNonEmptyString(entry.title)
     const app = asNonEmptyString(entry.app)
     return {
@@ -113,7 +157,7 @@ function picturesOf(reply: Row | null, outcome: Row | null, rows: ReadonlyMap<nu
       title: title ?? app,
       picture: attachment
         ? { kind: 'stored', attachment, place: joined(' · ', title, app), marks: marksOn(entry, rows) }
-        : { kind: 'missing', reason },
+        : missing ?? notKept(null),
     }
   })
 }
@@ -125,7 +169,7 @@ function askedOf(call: Row | null): string | null {
 }
 
 /** The run that a call and its answer record, each as JSON text or as the value it
- *  holds. Null for another tool, and for a look whose answer has no picture. */
+ *  holds. Null for another tool, and for a look that read a text. */
 export function macRun(name: string, input: unknown, answer: unknown): StepRun | null {
   if (!mayBeMacRun(name, input)) return null
   const isLook = name === LOOK
@@ -142,7 +186,7 @@ export function macRun(name: string, input: unknown, answer: unknown): StepRun |
   const steps = readSteps({
     plan, rows: outcome && rows, failure, failedAt, words: KINDS,
     kindOf: (row) => asNonEmptyString(row.kind),
-    notesOf: (index, row) => notesOf(row, pictureOf(index) !== null),
+    notesOf: (_, row) => notesOf(row),
     pictureOf,
   })
   const stop: RunStop | null = failure

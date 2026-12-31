@@ -1,6 +1,12 @@
-(** The [keeper_code_query] tool: ask a language server about a name.
+(** The [keeper_code_query] tool: where a name is defined and appears, what a
+    file defines, or a language server's answer about one name.
 
-    The server runs inside the Keeper's sandbox, for one question (RFC
+    [question] alone decides which. Without it, [symbol] or [path] is looked
+    up in the Keeper's sandbox with rg and Ctags ({!Keeper_code_lookup}, RFC
+    keeper-code-question-takes-a-name). That runs none of the project's code,
+    so it passes no Gate, and it works in every kind of sandbox.
+
+    With [question], the server runs inside the Keeper's sandbox, for one question (RFC
     keeper-lsp-runs-inside-the-sandbox D1, D2). In order:
 
     + The path resolves on the endpoint, the way the session's own cwd does
@@ -37,8 +43,10 @@ val call_of_gate_input : Yojson.Safe.t -> (Yojson.Safe.t, string) result
     Gate stored, for the host replay. *)
 
 val validate_args : Yojson.Safe.t -> (unit, string) result
-(** Parse the question before looking up the Keeper's guest. Path confinement
-    and the choice of project need the endpoint and run on every call. *)
+(** Parse a language-server question, or a request for its outline
+    ([symbols], which only the operator's route asks), before looking up the
+    Keeper's guest. Path confinement and the choice of project need the
+    endpoint and run on every call. *)
 
 val handle_with_endpoint :
   endpoint:Keeper_sandbox_remote.t ->
@@ -49,7 +57,8 @@ val handle_with_endpoint :
   authorize:authorize ->
   args:Yojson.Safe.t ->
   Keeper_tool_execution.t
-(** The question on [endpoint], which the caller resolved for this Keeper. *)
+(** The question {!validate_args} accepts, on [endpoint], which the caller
+    resolved for this Keeper. *)
 
 val handle :
   turn_sandbox_factory:Keeper_sandbox_factory.t option ->
@@ -59,7 +68,7 @@ val handle :
   name:string ->
   args:Yojson.Safe.t ->
   Keeper_tool_execution.t option
-(** [None] for a name this module does not own. A Docker Keeper is refused:
-    its sandbox has no stdio session to run a server in, and the server does
-    not run on the host instead (D1, D6). A microVM Keeper's guest is the
+(** [None] for a name this module does not own. A Docker Keeper's [question]
+    is refused: its sandbox has no stdio session to run a server in, and the
+    server does not run on the host instead (D1, D6). A microVM Keeper's guest is the
     turn's, started through [turn_sandbox_factory] if it is down. *)

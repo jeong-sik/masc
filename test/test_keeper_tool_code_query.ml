@@ -1,6 +1,7 @@
-(** The Keeper's surface that needs no sandbox: which questions are offered,
-    and which Keeper is refused before any endpoint is reached. What a
-    question does inside a sandbox is [test_keeper_code_query_in_sandbox]. *)
+(** The Keeper's surface that needs no sandbox: which calls are admitted, and
+    which are refused before any endpoint is reached. What a question does
+    inside a sandbox is [test_keeper_code_query_in_sandbox], and what a name
+    or a file is answered with is [test_keeper_code_lookup]. *)
 
 open Masc
 
@@ -70,18 +71,7 @@ let test_a_keeper_sees_the_tool_without_asking () =
       (TD.declared_loading descriptor = Tool_definition_toml.Always_loaded)
 ;;
 
-let test_the_definition_offers_four_questions () =
-  let schema = Tools.code_query_schema in
-  let open Yojson.Safe.Util in
-  Alcotest.(check (list string))
-    "the question enum"
-    [ "definition"; "hover"; "references"; "symbols" ]
-    (schema.Masc_domain.input_schema
-     |> member "properties" |> member "question" |> member "enum" |> to_list
-     |> List.map to_string)
-;;
-
-let test_positions_are_one_based_at_admission () =
+let test_what_the_definition_admits () =
   let admitted input =
     match
       Keeper_tool_descriptor_resolution.validated_descriptor_and_input_for_tool_call
@@ -101,10 +91,52 @@ let test_positions_are_one_based_at_admission () =
   check "a search directory" true (admitted (with_field ("cwd", `String "checkout")));
   check "a directory cannot be a number" false (admitted (with_field ("cwd", `Int 1)));
   check "no endpoint switch" false (admitted (with_field ("endpoint", `String "other")));
-  check "a file outline" true
+  check "a name alone" true (admitted (`Assoc [ "symbol", `String "value" ]));
+  check "a file alone" true (admitted (`Assoc [ "path", `String "a.ml" ]));
+  check "the operator's outline question" false
     (admitted (`Assoc [ "question", `String "symbols"; "path", `String "a.ml" ]));
   check "zero line" false (admitted (at 0 1));
   check "negative occurrence" false (admitted (at 1 (-1)))
+;;
+
+(* Nobody's sandbox answers here: a call that got past its arguments would
+   come back as a dependency that is missing, not as the caller's to fix. *)
+let test_a_call_that_asks_nothing_is_the_callers_to_fix () =
+  let dir = Filename.temp_dir "code-query-arguments-" "" in
+  Fun.protect
+    ~finally:(fun () -> ignore (Sys.command (Filename.quote_command "rm" [ "-rf"; dir ])))
+    (fun () ->
+       let config = Workspace.default_config dir in
+       let refused what fields =
+         match
+           Keeper_tool_code_query.handle
+             ~turn_sandbox_factory:None
+             ~config
+             ~meta:(meta ~sandbox_profile:Keeper_types_profile_sandbox.Remote_ssh)
+             ~authorize:(fun ~input:_ ~call_summary:_ _ -> Alcotest.fail "the Gate was asked")
+             ~name:"keeper_code_query"
+             ~args:(`Assoc fields)
+         with
+         | None -> Alcotest.fail "keeper_code_query must be dispatched here"
+         | Some execution ->
+           Alcotest.(check bool)
+             (what ^ " -- got: " ^ execution.raw_output)
+             true
+             (failure_class execution = Some Tool_result.Workflow_rejection)
+       in
+       let question = "question", `String "hover" in
+       let path = "path", `String "a.ml" in
+       let line = "line", `Int 1 in
+       let symbol = "symbol", `String "value" in
+       refused "nothing" [];
+       refused "only a directory" [ "cwd", `String "repos" ];
+       refused "blank text" [ "symbol", `String " "; "path", `String "" ];
+       refused "a question without a line" [ question; path; symbol ];
+       refused "a question without a path" [ question; line; symbol ];
+       refused "a question without a name" [ question; path; line ];
+       refused "a line without a question" [ path; line; symbol ];
+       refused "an occurrence without a question" [ symbol; "occurrence", `Int 2 ];
+       refused "a name on two lines" [ "symbol", `String "a\nb" ])
 ;;
 
 (* A Docker sandbox has no stdio session, and the server does not run on the
@@ -172,16 +204,16 @@ let () =
             `Quick
             test_a_keeper_sees_the_tool_without_asking
         ; Alcotest.test_case
-            "four questions are offered"
+            "what the definition admits"
             `Quick
-            test_the_definition_offers_four_questions
-        ; Alcotest.test_case
-            "only 1-based positions reach the handler"
-            `Quick
-            test_positions_are_one_based_at_admission
+            test_what_the_definition_admits
         ] )
     ; ( "dispatch"
       , [ Alcotest.test_case
+            "a call that asks nothing is the caller's to fix"
+            `Quick
+            test_a_call_that_asks_nothing_is_the_callers_to_fix
+        ; Alcotest.test_case
             "a Docker Keeper is refused before the Gate"
             `Quick
             test_a_docker_keeper_is_refused_before_the_gate

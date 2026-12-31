@@ -341,12 +341,14 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
        same permission as the Keeper wake pair. *)
     ("masc_schedule_lane_act_create", Resolves_keeper, broadcast_tool);
     ("masc_schedule_lane_act_update", Resolves_keeper, broadcast_tool);
-    (* Keeper-only: the language server belongs to the turn's pool, and the
-       MCP boundary has no turn to end it. *)
+    (* Keeper-only: it reads the Keeper's own sandbox. A language server
+       belongs to the turn's pool, and the MCP boundary has no turn to end
+       it. *)
     ( "keeper_code_query", Own_keepers,
       hidden_runtime_tool
-        "Keeper code-query runtime tool; it asks the turn's language server, so it is \
-         callable from a keeper and hidden from the public MCP schema surface."
+        "Keeper code-query runtime tool; it reads the Keeper's sandbox and can ask the \
+         turn's language server, so it is callable from a keeper and hidden from the \
+         public MCP schema surface."
         read_state_tool );
     ("masc_wiki_list", No_keeper, read_state_tool);
     ("masc_wiki_read", No_keeper, read_state_tool);

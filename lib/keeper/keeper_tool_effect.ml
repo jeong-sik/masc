@@ -102,8 +102,8 @@ let classify ~command_writers ~file_writers (descriptor : D.t) input =
   | D.Tool_masc_schedule_dispatch -> Fixed (V.schedule name)
   | D.Tool_keeper_fork_dispatch -> Fixed (V.fork name)
   | D.Tool_keeper_check_dispatch -> Fixed (V.check name)
-  (* A language server bounded to the sandbox root. *)
-  | D.Tool_keeper_code_query_dispatch -> known V.queries_code workspace
+  (* Both read the Keeper's own tree and no other place. *)
+  | D.Tool_keeper_code_query_dispatch -> known (V.code_query input) workspace
   (* The awaited call's writers. *)
   | D.Tool_receipt_wait -> known L.Within At_handler
   | D.Tool_masc_keeper_dispatch -> Fixed (V.keeper name)

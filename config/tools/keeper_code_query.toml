@@ -1,44 +1,43 @@
 name = "keeper_code_query"
 domain = "files"
 description = """
-Ask your sandbox's language server. Use symbols for an outline. Otherwise \
-pass the line and symbol from the same file. Check literal_candidate before \
-retrying. A comment can match."""
+Give symbol alone for its definitions and the other places the name appears. \
+Give path alone for a file's outline. When you need the exact type or every \
+reference, add question with the file's path, line and symbol to ask your \
+sandbox's language server."""
 
 [[params]]
-name = "question"
+name = "symbol"
 type = "string"
-enum = ["definition", "hover", "references", "symbols"]
-required = true
-description = "Definition, type/docs (hover), indexed references or file outline (symbols)."
+description = "Bare name, without its module or class. With question, the name as written on that line."
 
 [[params]]
 name = "path"
 type = "string"
 role = "path"
-required = true
-description = "Project file relative to cwd, or an allowed absolute path."
+description = "File relative to cwd, or an allowed absolute path. With symbol, a folder works too."
 
 [[params]]
 name = "cwd"
 type = "string"
 role = "path"
 min_length = 1
-description = "Same workspace-relative directory as Grep. Defaults to your Keeper root."
+description = "Same workspace-relative directory as Grep. Defaults to your Keeper root. Answers name files from that root."
+
+[[params]]
+name = "question"
+type = "string"
+enum = ["definition", "hover", "references"]
+description = "What to ask the language server: definition, type and docs (hover), or indexed references."
 
 [[params]]
 name = "line"
 type = "integer"
 minimum = 1
-description = "1-based line from Grep. Required except for symbols."
-
-[[params]]
-name = "symbol"
-type = "string"
-description = "Literal name on that line. Required except for symbols."
+description = "1-based line from Grep. Only with question."
 
 [[params]]
 name = "occurrence"
 type = "integer"
 minimum = 1
-description = "1-based match of the literal on this line. Defaults to 1."
+description = "1-based match of symbol on that line. Only with question. Defaults to 1."

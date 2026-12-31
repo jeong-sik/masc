@@ -33,6 +33,14 @@ let unknown = Before_call [ L.Unknown_writer ]
 
 let runs_command = L.Runs_code
 let queries_code = L.Runs_code
+
+let asks_language_server input =
+  match Json_util.assoc_member_opt "question" input with
+  | None | Some `Null -> false
+  | Some _ -> true
+;;
+
+let code_query input = if asks_language_server input then queries_code else L.Within
 let writes_file = L.Persists
 let starts_thread = L.Posts_elsewhere
 let reads_image = L.Within

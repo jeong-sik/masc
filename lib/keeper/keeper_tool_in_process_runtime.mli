@@ -238,9 +238,10 @@ val handle_keeper_code_query_with_outcome
   -> args:Yojson.Safe.t
   -> unit
   -> Keeper_tool_execution.t
-(** [keeper_code_query]: one language-server session in the Keeper's sandbox
-    per question, judged by the Gate as an effect. A parked question is
-    replayed by the host with [gate_grant]. *)
+(** [keeper_code_query]: a name or a file's outline read in the Keeper's
+    sandbox, or one language-server session there per [question], which the
+    Gate judges as an effect. A parked question is replayed by the host with
+    [gate_grant]. *)
 
 (** [handle_masc_schedule_with_outcome] is the descriptor-projection
     cluster handler for [masc_schedule_*] tools. [result_projection] is the

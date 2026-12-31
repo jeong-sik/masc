@@ -15,6 +15,8 @@ type walk_law =
   | Law_reviewer_has_review
   | Law_reviewer_sends_outside
   | Law_reviewer_wired
+  | Law_private_answer_elsewhere
+  | Law_sites_missing
   | Law_unknown_walk
   | Law_connector_message_elsewhere
   | Law_connector_turn_other_input
@@ -40,6 +42,8 @@ let law_of_walk_refusal : Patchbay_walks.refusal -> walk_law = function
   | Patch_walk_laws.Reviewer_has_review _ -> Law_reviewer_has_review
   | Patch_walk_laws.Reviewer_sends_outside _ -> Law_reviewer_sends_outside
   | Patch_walk_laws.Reviewer_wired _ -> Law_reviewer_wired
+  | Patch_walk_laws.Private_answer_elsewhere _ -> Law_private_answer_elsewhere
+  | Patch_walk_laws.Sites_missing _ -> Law_sites_missing
   | Patch_walk_laws.Unknown_walk _ -> Law_unknown_walk
   | Patch_walk_laws.Connector_message_elsewhere _ -> Law_connector_message_elsewhere
   | Patch_walk_laws.Connector_turn_other_input _ -> Law_connector_turn_other_input
@@ -70,6 +74,8 @@ let walk_law_name = function
   | Law_reviewer_has_review -> "REVIEWER_HAS_REVIEW"
   | Law_reviewer_sends_outside -> "REVIEWER_SENDS_OUTSIDE"
   | Law_reviewer_wired -> "REVIEWER_WIRED"
+  | Law_private_answer_elsewhere -> "PRIVATE_ANSWER_ELSEWHERE"
+  | Law_sites_missing -> "SITES_MISSING"
   | Law_unknown_walk -> "UNKNOWN_WALK"
   | Law_connector_message_elsewhere -> "CONNECTOR_MESSAGE_ELSEWHERE"
   | Law_connector_turn_other_input -> "CONNECTOR_TURN_OTHER_INPUT"

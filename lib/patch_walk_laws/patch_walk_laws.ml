@@ -68,21 +68,41 @@ let repeated eqb =
 
 type walk_tool =
 | Web_search
+| Browser_look
 
 (** val all_walk_tools : walk_tool list **)
 
 let all_walk_tools =
-  Web_search :: []
+  Web_search :: (Browser_look :: [])
 
 (** val walk_tool_eqb : walk_tool -> walk_tool -> bool **)
 
 let walk_tool_eqb a b =
-  let Web_search = a in let Web_search = b in true
+  match a with
+  | Web_search -> (match b with
+                   | Web_search -> true
+                   | Browser_look -> false)
+  | Browser_look -> (match b with
+                     | Web_search -> false
+                     | Browser_look -> true)
 
 (** val sends_outside : walk_tool -> bool **)
 
 let sends_outside = function
 | Web_search -> true
+| Browser_look -> true
+
+(** val reads_private : walk_tool -> bool **)
+
+let reads_private = function
+| Web_search -> false
+| Browser_look -> true
+
+(** val opens_sites : walk_tool -> bool **)
+
+let opens_sites = function
+| Web_search -> false
+| Browser_look -> true
 
 (** val declares_tool : walk_tool list -> walk_tool -> bool **)
 
@@ -109,6 +129,7 @@ type memory_mode =
 type ('w, 'a) walk_decl = { wd_id : 'w; wd_keeper : 'a;
                             wd_host_is_operator : bool;
                             wd_tools : walk_tool list;
+                            wd_names_a_site : bool;
                             wd_memory : memory_mode; wd_review : 'w option }
 
 type walk_out =
@@ -150,6 +171,8 @@ type ('w, 'a) refusal =
 | Reviewer_has_review of 'w
 | Reviewer_sends_outside of 'w
 | Reviewer_wired of 'w
+| Private_answer_elsewhere of 'w
+| Sites_missing of 'w
 | Unknown_walk of 'w
 | Connector_message_elsewhere of 'a
 | Connector_turn_other_input of 'a
@@ -167,6 +190,8 @@ type wiring_rule =
 | Rule_digest_answer
 | Rule_review_target
 | Rule_reviewer
+| Rule_private_answer
+| Rule_sites
 | Rule_endpoint
 | Rule_connector_message_target
 | Rule_connector_turn_input
@@ -329,6 +354,29 @@ let digest_answer_rule w_eqb cs d =
        (existsb (fun c ->
          (&&) (answers_from w_eqb d.wd_id c) (negb (answer_stays c))) cs)
   then (Digest_answer_elsewhere d.wd_id) :: []
+  else []
+
+(** val reads_something_private : ('a1, 'a2) walk_decl -> bool **)
+
+let reads_something_private d =
+  existsb reads_private d.wd_tools
+
+(** val private_answer_rule :
+    ('a1 -> 'a1 -> bool) -> ('a1, 'a2) cable list -> ('a1, 'a2) walk_decl ->
+    ('a1, 'a2) refusal list **)
+
+let private_answer_rule w_eqb cs d =
+  if (&&) (reads_something_private d)
+       (existsb (fun c ->
+         (&&) (answers_from w_eqb d.wd_id c) (negb (answer_stays c))) cs)
+  then (Private_answer_elsewhere d.wd_id) :: []
+  else []
+
+(** val sites_rule : ('a1, 'a2) walk_decl -> ('a1, 'a2) refusal list **)
+
+let sites_rule d =
+  if (&&) (existsb opens_sites d.wd_tools) (negb d.wd_names_a_site)
+  then (Sites_missing d.wd_id) :: []
   else []
 
 (** val review_target_rule :
@@ -502,7 +550,9 @@ let walk_refusals_with w_eqb on ws cs d =
     (app (gate on Rule_digest_tools (digest_tools_rule d))
       (app (gate on Rule_digest_answer (digest_answer_rule w_eqb cs d))
         (app (gate on Rule_review_target (review_target_rule w_eqb ws d))
-          (gate on Rule_reviewer (reviewer_rule w_eqb ws cs d)))))
+          (app (gate on Rule_reviewer (reviewer_rule w_eqb ws cs d))
+            (app (gate on Rule_private_answer (private_answer_rule w_eqb cs d))
+              (gate on Rule_sites (sites_rule d)))))))
 
 (** val cable_refusals_with :
     ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> (wiring_rule -> bool) ->

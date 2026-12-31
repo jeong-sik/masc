@@ -7,6 +7,8 @@ type walk = {
   tools : Laws.walk_tool list;
   memory : Laws.memory_mode;
   review : FC.slug option;
+  sites : Url_host.t list;
+  runtime : string option;
   instructions : string;
 }
 
@@ -33,6 +35,9 @@ type parse_error =
   | Duplicate_tool of string
   | Unknown_memory of string
   | Invalid_review of string
+  | Invalid_site of string
+  | Duplicate_site of string
+  | Empty_runtime
 
 let parse_error_to_string = function
   | Unknown_key key -> Printf.sprintf "unknown key '%s'" key
@@ -52,6 +57,9 @@ let parse_error_to_string = function
       Printf.sprintf "memory: unknown value '%s' (expected one of: %s)" name
         (String.concat ", " all_memory_names)
   | Invalid_review reason -> "review: " ^ reason
+  | Invalid_site reason -> "sites: " ^ reason
+  | Duplicate_site site -> Printf.sprintf "sites: '%s' is listed twice" site
+  | Empty_runtime -> "runtime must name a model order, or be left out"
 
 let expect_string ~key = function
   | Otoml.TomlString s -> Ok s
@@ -104,85 +112,131 @@ let tools_of_names names =
   in
   loop [] names
 
+let sites_of_names names =
+  let open Result.Syntax in
+  let rec loop acc = function
+    | [] -> Ok (List.rev acc)
+    | name :: rest ->
+        let* site =
+          Result.map_error (fun reason -> Invalid_site reason) (Url_host.of_name name)
+        in
+        if List.exists (Url_host.equal site) acc then
+          Error (Duplicate_site (Url_host.to_string site))
+        else loop (site :: acc) rest
+  in
+  loop [] names
+
+(* The keys of one table as it was written. *)
+type written = {
+  w_id : string option;
+  w_keeper : string option;
+  w_tools : string list option;
+  w_memory : string option;
+  w_review : string option;
+  w_sites : string list option;
+  w_runtime : string option;
+  w_instructions : string option;
+}
+
+let nothing_written =
+  {
+    w_id = None;
+    w_keeper = None;
+    w_tools = None;
+    w_memory = None;
+    w_review = None;
+    w_sites = None;
+    w_runtime = None;
+    w_instructions = None;
+  }
+
+let read_key written (key, value) =
+  let open Result.Syntax in
+  let once before read =
+    if Option.is_some before then Error (Duplicate_key key)
+    else Result.map Option.some (read ~key value)
+  in
+  match key with
+  | "id" ->
+      let+ w_id = once written.w_id expect_string in
+      { written with w_id }
+  | "keeper" ->
+      let+ w_keeper = once written.w_keeper expect_string in
+      { written with w_keeper }
+  | "tools" ->
+      let+ w_tools = once written.w_tools expect_strings in
+      { written with w_tools }
+  | "memory" ->
+      let+ w_memory = once written.w_memory expect_string in
+      { written with w_memory }
+  | "review" ->
+      let+ w_review = once written.w_review expect_string in
+      { written with w_review }
+  | "sites" ->
+      let+ w_sites = once written.w_sites expect_strings in
+      { written with w_sites }
+  | "runtime" ->
+      let+ w_runtime = once written.w_runtime expect_string in
+      { written with w_runtime }
+  | "instructions" ->
+      let+ w_instructions = once written.w_instructions expect_string in
+      { written with w_instructions }
+  | unknown -> Error (Unknown_key unknown)
+
+let rec read_keys written = function
+  | [] -> Ok written
+  | entry :: rest ->
+      Result.bind (read_key written entry) (fun written -> read_keys written rest)
+
 let parse_walk entries =
   let open Result.Syntax in
-  let rec read id keeper tools memory review instructions = function
-    | [] -> (
-        match (id, keeper) with
-        | None, (None | Some _) -> Error Missing_id
-        | Some (_ : string), None -> Error Missing_keeper
-        | Some raw_id, Some raw_keeper ->
-            let* id =
-              Result.map_error (fun reason -> Invalid_id reason)
-                (FC.validate_slug raw_id)
-            in
-            let* keeper =
-              Result.map_error (fun reason -> Invalid_keeper reason)
-                (FC.validate_keeper_name raw_keeper)
-            in
-            let* tools = tools_of_names (Option.value tools ~default:[]) in
-            let* memory =
-              match memory with
-              | None -> Ok Laws.Memory_none
-              | Some name ->
-                  Option.to_result ~none:(Unknown_memory name)
-                    (memory_of_name name)
-            in
-            let* review =
-              match review with
-              | None -> Ok None
-              | Some raw ->
-                  Result.map Option.some
-                    (Result.map_error (fun reason -> Invalid_review reason)
-                       (FC.validate_slug raw))
-            in
-            Ok
-              {
-                id;
-                keeper;
-                tools;
-                memory;
-                review;
-                instructions = Option.value instructions ~default:"";
-              })
-    | (key, value) :: rest -> (
-        match key with
-        | "id" ->
-            if Option.is_some id then Error (Duplicate_key key)
-            else
-              let* v = expect_string ~key value in
-              read (Some v) keeper tools memory review instructions rest
-        | "keeper" ->
-            if Option.is_some keeper then Error (Duplicate_key key)
-            else
-              let* v = expect_string ~key value in
-              read id (Some v) tools memory review instructions rest
-        | "tools" ->
-            if Option.is_some tools then Error (Duplicate_key key)
-            else
-              let* v = expect_strings ~key value in
-              read id keeper (Some v) memory review instructions rest
-        | "memory" ->
-            if Option.is_some memory then Error (Duplicate_key key)
-            else
-              let* v = expect_string ~key value in
-              read id keeper tools (Some v) review instructions rest
-        | "review" ->
-            if Option.is_some review then Error (Duplicate_key key)
-            else
-              let* v = expect_string ~key value in
-              read id keeper tools memory (Some v) instructions rest
-        | "instructions" ->
-            if Option.is_some instructions then Error (Duplicate_key key)
-            else
-              let* v = expect_string ~key value in
-              read id keeper tools memory review (Some v) rest
-        | unknown -> Error (Unknown_key unknown))
+  let* written = read_keys nothing_written entries in
+  let* raw_id = Option.to_result ~none:Missing_id written.w_id in
+  let* raw_keeper = Option.to_result ~none:Missing_keeper written.w_keeper in
+  let* id =
+    Result.map_error (fun reason -> Invalid_id reason) (FC.validate_slug raw_id)
   in
-  read None None None None None None entries
+  let* keeper =
+    Result.map_error (fun reason -> Invalid_keeper reason)
+      (FC.validate_keeper_name raw_keeper)
+  in
+  let* tools = tools_of_names (Option.value written.w_tools ~default:[]) in
+  let* memory =
+    match written.w_memory with
+    | None -> Ok Laws.Memory_none
+    | Some name ->
+        Option.to_result ~none:(Unknown_memory name) (memory_of_name name)
+  in
+  let* review =
+    match written.w_review with
+    | None -> Ok None
+    | Some raw ->
+        Result.map Option.some
+          (Result.map_error (fun reason -> Invalid_review reason)
+             (FC.validate_slug raw))
+  in
+  let* sites = sites_of_names (Option.value written.w_sites ~default:[]) in
+  let+ runtime =
+    match written.w_runtime with
+    | None -> Ok None
+    | Some name ->
+        if String.equal (String.trim name) "" then Error Empty_runtime
+        else Ok (Some name)
+  in
+  {
+    id;
+    keeper;
+    tools;
+    memory;
+    review;
+    sites;
+    runtime;
+    instructions = Option.value written.w_instructions ~default:"";
+  }
 
 (* TOML has no value for "none", so a walk without a reviewer has no
-   [review] line. *)
+   [review] line, one that follows its host's models no [runtime] line, and
+   one that opens nothing no [sites] line. *)
 let to_toml ~quote walk =
   let review =
     match walk.review with
@@ -190,19 +244,33 @@ let to_toml ~quote walk =
     | Some reviewer ->
         Printf.sprintf "review = %s\n" (quote (FC.slug_to_string reviewer))
   in
+  let sites =
+    match walk.sites with
+    | [] -> ""
+    | _ :: _ as sites ->
+        Printf.sprintf "sites = [%s]\n"
+          (String.concat ", "
+             (List.map (fun site -> quote (Url_host.to_string site)) sites))
+  in
+  let runtime =
+    match walk.runtime with
+    | None -> ""
+    | Some name -> Printf.sprintf "runtime = %s\n" (quote name)
+  in
   Printf.sprintf
-    "\n[[walks]]\nid = %s\nkeeper = %s\ntools = [%s]\nmemory = %s\n%sinstructions = %s\n"
+    "\n[[walks]]\nid = %s\nkeeper = %s\ntools = [%s]\nmemory = %s\n%s%s%sinstructions = %s\n"
     (quote (FC.slug_to_string walk.id))
     (quote walk.keeper)
     (String.concat ", "
        (List.map (fun tool -> quote (walk_tool_name tool)) walk.tools))
     (quote (memory_name walk.memory))
-    review
+    review sites runtime
     (quote walk.instructions)
 
 (* [digest_fields] writes each field after its length, so the two-field
    list of a reviewed walk never frames to the bytes of a walk's own
-   fields. *)
+   fields. The list of a walk with sites or models starts with a text that is
+   no slug, so it is neither of the two. *)
 let declaration_hash walk =
   let own =
     Patch_walk_key.digest_fields
@@ -210,10 +278,19 @@ let declaration_hash walk =
       :: memory_name walk.memory
       :: List.map walk_tool_name (Laws.run_tools walk.tools))
   in
-  match walk.review with
-  | None -> own
-  | Some reviewer ->
-      Patch_walk_key.digest_fields [ own; FC.slug_to_string reviewer ]
+  let reviewed =
+    match walk.review with
+    | None -> own
+    | Some reviewer ->
+        Patch_walk_key.digest_fields [ own; FC.slug_to_string reviewer ]
+  in
+  match (walk.sites, walk.runtime) with
+  | [], None -> reviewed
+  | sites, runtime ->
+      Patch_walk_key.digest_fields
+        ("sites, runtime" :: reviewed
+        :: Option.value runtime ~default:""
+        :: List.map Url_host.to_string sites)
 
 type reviewer =
   | Not_reviewed
@@ -255,6 +332,7 @@ let law_decl ~is_operator_keeper ~patch_id walk :
     wd_keeper = { connector_keeper = walk.keeper; patch_id };
     wd_host_is_operator = is_operator_keeper walk.keeper;
     wd_tools = walk.tools;
+    wd_names_a_site = not (List.is_empty walk.sites);
     wd_memory = walk.memory;
     wd_review = Option.map (fun reviewer -> (patch_id, reviewer)) walk.review;
   }
@@ -377,7 +455,8 @@ let law_cable ~patch_id ~walks (cable : Patchbay_signal.cable) =
 let per_writer = function
   | Laws.Rule_one_connector_message | Rule_one_connector_answer -> true
   | Rule_unique_walks | Rule_host | Rule_digest_tools | Rule_digest_answer
-  | Rule_review_target | Rule_reviewer | Rule_endpoint | Rule_connector_message_target
+  | Rule_review_target | Rule_reviewer | Rule_private_answer | Rule_sites | Rule_endpoint
+  | Rule_connector_message_target
   | Rule_connector_turn_input | Rule_connector_answer_target | Rule_connector_reply_input
   | Rule_connector_reviewer | Rule_connector_pair -> false
 
@@ -434,6 +513,8 @@ let refused : refusal -> refused = function
   | Laws.Reviewer_has_review w
   | Laws.Reviewer_sends_outside w
   | Laws.Reviewer_wired w
+  | Laws.Private_answer_elsewhere w
+  | Laws.Sites_missing w
   | Laws.Unknown_walk w ->
       Refused_walk w
   | Laws.Connector_message_elsewhere guest
@@ -483,6 +564,16 @@ let refusal_to_string (refusal : refusal) =
         walk
   | Laws.Reviewer_wired _ ->
       Printf.sprintf "%s is named as a reviewer, and a cable plugs into its jacks" walk
+  | Laws.Private_answer_elsewhere _ ->
+      Printf.sprintf
+        "%s holds a tool that reads signed-in pages, and its out.answered goes \
+         somewhere other than its own Keeper's inbox"
+        walk
+  | Laws.Sites_missing _ ->
+      Printf.sprintf
+        "%s holds a tool that opens web pages and names no sites = [\"...\"] it \
+         may open"
+        walk
   | Laws.Unknown_walk _ ->
       Printf.sprintf "a cable names %s, which the patch does not declare" walk
   | Laws.Connector_message_elsewhere _ ->

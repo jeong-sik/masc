@@ -17,12 +17,17 @@ val repeated : ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> 'a1 list
 
 type walk_tool =
 | Web_search
+| Browser_look
 
 val all_walk_tools : walk_tool list
 
 val walk_tool_eqb : walk_tool -> walk_tool -> bool
 
 val sends_outside : walk_tool -> bool
+
+val reads_private : walk_tool -> bool
+
+val opens_sites : walk_tool -> bool
 
 val declares_tool : walk_tool list -> walk_tool -> bool
 
@@ -43,6 +48,7 @@ type memory_mode =
 type ('w, 'a) walk_decl = { wd_id : 'w; wd_keeper : 'a;
                             wd_host_is_operator : bool;
                             wd_tools : walk_tool list;
+                            wd_names_a_site : bool;
                             wd_memory : memory_mode; wd_review : 'w option }
 
 type walk_out =
@@ -81,6 +87,8 @@ type ('w, 'a) refusal =
 | Reviewer_has_review of 'w
 | Reviewer_sends_outside of 'w
 | Reviewer_wired of 'w
+| Private_answer_elsewhere of 'w
+| Sites_missing of 'w
 | Unknown_walk of 'w
 | Connector_message_elsewhere of 'a
 | Connector_turn_other_input of 'a
@@ -98,6 +106,8 @@ type wiring_rule =
 | Rule_digest_answer
 | Rule_review_target
 | Rule_reviewer
+| Rule_private_answer
+| Rule_sites
 | Rule_endpoint
 | Rule_connector_message_target
 | Rule_connector_turn_input
@@ -149,6 +159,14 @@ val digest_tools_rule : ('a1, 'a2) walk_decl -> ('a1, 'a2) refusal list
 val digest_answer_rule :
   ('a1 -> 'a1 -> bool) -> ('a1, 'a2) cable list -> ('a1, 'a2) walk_decl ->
   ('a1, 'a2) refusal list
+
+val reads_something_private : ('a1, 'a2) walk_decl -> bool
+
+val private_answer_rule :
+  ('a1 -> 'a1 -> bool) -> ('a1, 'a2) cable list -> ('a1, 'a2) walk_decl ->
+  ('a1, 'a2) refusal list
+
+val sites_rule : ('a1, 'a2) walk_decl -> ('a1, 'a2) refusal list
 
 val review_target_rule :
   ('a1 -> 'a1 -> bool) -> ('a1, 'a2) walk_decl list -> ('a1, 'a2) walk_decl

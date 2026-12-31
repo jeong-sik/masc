@@ -37,8 +37,8 @@ const SHOWN_MS = 500
 const REFUSED = -32000
 const BLANK = 'about:blank'
 
-/** One script's process: the space it works in and its way to the browser. */
-interface Caller { space: number | undefined; channel: Channel | undefined; tell: (told: Told) => void }
+/** One script's process: the space it works in, whether it rests between two commands, and its way to the browser. */
+interface Caller { space: number | undefined; resting: boolean; channel: Channel | undefined; tell: (told: Told) => void }
 
 /** The file that this process runs. An install puts another one in its place. */
 interface Program { replaced: () => Promise<boolean> }
@@ -245,10 +245,10 @@ export class Host {
       if (result?.['value'] !== true) throw new SdkError('the browser did not take the content into its clipboard')
     } finally { await this.#protocol.send('Target.closeTarget', { targetId: page }).catch(() => undefined) }
   }
-  async #close(tab: Tab): Promise<void> {
-    tab.space?.leave(tab)
-    await this.#signs?.release(tab)
-    await this.#protocol.send('Target.closeTarget', { targetId: tab.targetId }).catch(() => undefined)
+  async #close(tabs: Tab[]): Promise<void> {
+    for (const tab of tabs) tab.space?.leave(tab)
+    await this.#signs?.release(tabs)
+    await Promise.all(tabs.map(({ targetId }) => this.#protocol.send('Target.closeTarget', { targetId }).catch(() => undefined)))
   }
 
   /** The space a script works in, while it is the agent's. */
@@ -273,6 +273,10 @@ export class Host {
       case 'quit': return this.end()
       case 'stepAside': return this.#stepAside()
       case 'numbering': return this.#numbering
+      case 'working':
+        caller.resting = first !== true
+        if (caller.resting) this.#signs?.leaves(caller, this.#tabs.values())
+        return undefined
       case 'listProfiles': return { profiles: [{ ...PROFILE }] }
       case 'listTaskSpaces': await this.#titles(); return { taskSpaces: [...this.#spaces.values()].map(space => space.listed()) }
       case 'useTaskSpace': caller.space = this.#found(first).id; return undefined
@@ -307,7 +311,7 @@ export class Host {
       case 'createTab': {
         const spares = [...space.tabs].filter(tab => tab.spare)
         const { targetId } = await this.#open(space, typeof first === 'string' ? first : BLANK)
-        for (const tab of spares) if (tab.spare) await this.#close(tab)
+        await this.#close(spares.filter(tab => tab.spare))
         return { targetId }
       }
       case 'snapshot': {
@@ -335,7 +339,7 @@ export class Host {
         return `${space.id} task space completed.`
       case 'closeTaskSpace':
         this.#spaces.delete(space.id)
-        await Promise.all([...space.tabs].map(tab => this.#close(tab)))
+        await this.#close([...space.tabs])
         this.#save()
         return `${space.id} task space closed.`
       default: throw new SdkError(`unknown method ${method}`, 'EGO_INVALID_ARGUMENT')
@@ -351,11 +355,11 @@ export class Host {
       if (method?.startsWith('Extensions.')) { channel.answer(message, { error: { code: REFUSED, message: `${method} is not for scripts` } }); return }
       const space = this.#controlled(caller), tab = sessionId === undefined ? this.#tabs.get(String(params['targetId'])) : undefined
       const inside = sessionId === undefined ? undefined : channel.pageOf(sessionId), page = this.#tabs.get(inside ?? '')
-      // What a script sent last can come here after it has ended.
-      if (page && this.#callers.has(caller)) this.#signs?.works(page, caller)
+      // What a script sent last can come here after it has ended, and the SDK sends some things between two commands.
+      if (page && !caller.resting && this.#callers.has(caller)) this.#signs?.works(page, caller)
       if (page?.dialog && await this.#beside(channel, message, page, page.dialog)) return
       if (tab && method === 'Target.attachToTarget') { tab.used = true; tab.spare = false }
-      if (tab && method === 'Target.closeTarget') { tab.closing = true; await this.#signs?.release(tab) }
+      if (tab && method === 'Target.closeTarget') { tab.closing = true; await this.#signs?.release([...(tab.space?.tabs ?? [tab])].filter(({ closing }) => closing)) }
       if (tab && method === 'Target.activateTarget') {
         if (tab.space === space) space.active = tab
         // The SDK does this before each step. Chromium would raise the window
@@ -365,7 +369,7 @@ export class Host {
         if (!covered) { channel.answer(message, { result: {} }); return }
       }
       if (page && this.#signs && method === 'Page.captureScreenshot') {
-        const taken = await this.#signs.bare(page)
+        const taken = await this.#signs.bare(page, caller)
         this.#protocol.ask({ method, params, ...(sessionId === undefined ? {} : { sessionId }) }, ({ result, error }) => { taken(); channel.answer(message, error ? { error } : { result: result ?? {} }) })
         return
       }
@@ -415,7 +419,7 @@ export class Host {
   }
 
   async serve(socket: Socket): Promise<void> {
-    const caller: Caller = { space: undefined, channel: undefined, tell: told => { if (socket.writable) socket.write(JSON.stringify(told) + '\n') } }
+    const caller: Caller = { space: undefined, resting: false, channel: undefined, tell: told => { if (socket.writable) socket.write(JSON.stringify(told) + '\n') } }
     this.#callers.add(caller)
     socket.on('error', () => undefined)
     socket.once('close', () => {

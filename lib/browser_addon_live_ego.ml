@@ -78,28 +78,8 @@ let socket_path_limit_bytes = 103
    to interrupt arbitrary synchronous CPU work. *)
 let session_loop ~socket = String.concat "\n" [
   "const net = await import(\"node:net\");";
-  "const AsyncFunction = (async () => {}).constructor;";
   "const socket = net.createConnection(" ^ Yojson.Safe.to_string (`String socket) ^ ");";
-  "socket.setEncoding(\"utf8\");";
-  "const received = [];";
-  "let pending = \"\", closed = false, wake = () => {};";
-  "socket.on(\"data\", chunk => { pending += chunk; let end; while ((end = pending.indexOf(\"\\n\")) >= 0) { received.push(pending.slice(0, end)); pending = pending.slice(end + 1); } wake(); });";
-  "const ownerGone = () => { if (closed) return; closed = true; socket.destroy(); process.exit(0); };";
-  "socket.once(\"end\", ownerGone);";
-  "socket.once(\"close\", ownerGone);";
-  "socket.once(\"error\", ownerGone);";
-  "while (true) {";
-  "  while (received.length === 0 && !closed) await new Promise(resolve => { wake = resolve; });";
-  "  if (closed) break;";
-  "  const command = JSON.parse(received.shift());";
-  "  const runStopsAt = typeof command.leftMs === \"number\" ? Date.now() + command.leftMs : null;";
-  "  const lines = [];";
-  "  const log = (...parts) => { lines.push(parts.map(String).join(\" \")); };";
-  "  try { await new AsyncFunction(\"console\", \"runStopsAt\", command.script)({log}, runStopsAt); }";
-  "  catch (error) { lines.push(\"the script threw outside its frame: \" + String(error && error.message || error)); }";
-  "  socket.write(JSON.stringify({id: command.id, lines}) + \"\\n\");";
-  "}";
-  "socket.destroy();" ]
+  Browser_script_source.ego_session ]
 
 (* A started process: [ask] sends one script and reads its answer, and
    stops the process with its group when it does not answer; [close] closes

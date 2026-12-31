@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
-import { createServer } from 'node:net'
+import { type Socket, createServer } from 'node:net'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { setTimeout as pause } from 'node:timers/promises'
@@ -11,6 +11,7 @@ import { over, reach } from '../src/client.ts'
 import type { Fields } from '../src/errors.ts'
 import { findChromium } from '../src/place.ts'
 import type { Message } from '../src/protocol.ts'
+import { lines } from '../src/wire.ts'
 import { type Program, type Site, program, site } from './program.ts'
 import type { Page } from './sdk.ts'
 
@@ -425,9 +426,9 @@ test('a border marks the page that a script works in, and is in no picture that 
   assert.deepEqual(seen, { first: all, taken: '', after: all, moved: all, dense: all, takenDense: '' })
 })
 
-test('a window has the name of its space, in another colour while a script works in it', async t => {
-  if (!browser.own || !browser.shown) { t.skip('looks at the windows of the Keepers'); return }
-  const name = `${SPACE} named`, line = over(await reach(join(browser.folder, 'home', 's')) ?? assert.fail('no browser runs'))
+/** The colours of the windows that have the name at their tab, read where the browser makes them. Works in a space of its own, on this process's own line to the browser. */
+async function tags(name: string): Promise<{ until: (wanted: string) => Promise<unknown>; now: () => Promise<unknown>; send: (method: string, params: Fields) => Promise<Fields>; close: () => Promise<void> }> {
+  const line = over(await reach(join(browser.folder, 'home', 's')) ?? assert.fail('no browser runs'))
   const waiting = new Map<number, (answer: Message) => void>()
   line.hear(told => { if ('cdp' in told) waiting.get(told.cdp.id ?? 0)?.(told.cdp) })
   const send = (method: string, params: Fields, sessionId?: string) => new Promise<Fields>((resolve, reject) => {
@@ -435,15 +436,23 @@ test('a window has the name of its space, in another colour while a script works
     waiting.set(id, ({ result, error }) => { if (error) reject(new Error(`${method}: ${error.message}`)); else resolve(result ?? {}) })
     line.speak(JSON.stringify({ id, method, params, ...(sessionId === undefined ? {} : { sessionId }) }))
   })
-  const { id } = await line.call('createTaskSpace', [`${SPACE} looks on`]) as { id: number }
+  const { id } = await line.call('createTaskSpace', [`${name} looks on`]) as { id: number }
   await line.call('useTaskSpace', [id])
+  const { targetInfos } = await send('Target.getTargets', {}) as unknown as { targetInfos: { targetId: string; type: string; url: string }[] }
+  const worker = targetInfos.find(({ type, url }) => type === 'service_worker' && url.startsWith('chrome-extension://') && url.endsWith('/worker.js')) ?? assert.fail('the extension does not run')
+  const sessionId = String((await send('Target.attachToTarget', { targetId: worker.targetId, flatten: true }))['sessionId'])
+  const now = async () => ((await send('Runtime.evaluate', { awaitPromise: true, returnByValue: true, expression: `chrome.tabGroups.query({ title: ${JSON.stringify(name)} }).then(groups => groups.map(({ color }) => color).join(' '))` }, sessionId))['result'] as Fields)['value']
+  return {
+    now, send,
+    until: async wanted => { let seen: unknown; for (let tries = 0; tries < 150 && seen !== wanted; tries++) { seen = await now(); await pause(100) } return seen },
+    close: async () => { await line.call('closeTaskSpace', []); line.close() },
+  }
+}
+
+test('a window has the name of its space, in another colour while a script works in it', async t => {
+  if (!browser.own || !browser.shown) { t.skip('looks at the windows of the Keepers'); return }
+  const name = `${SPACE} named`, { until, send, close } = await tags(name)
   try {
-    const { targetInfos } = await send('Target.getTargets', {}) as unknown as { targetInfos: { targetId: string; type: string; url: string }[] }
-    const worker = targetInfos.find(({ type, url }) => type === 'service_worker' && url.startsWith('chrome-extension://') && url.endsWith('/worker.js')) ?? assert.fail('the extension does not run')
-    const sessionId = String((await send('Target.attachToTarget', { targetId: worker.targetId, flatten: true }))['sessionId'])
-    /** The colours of the windows with the name. */
-    const colours = async () => ((await send('Runtime.evaluate', { awaitPromise: true, returnByValue: true, expression: `chrome.tabGroups.query({ title: ${JSON.stringify(name)} }).then(groups => groups.map(({ color }) => color).join(' '))` }, sessionId))['result'] as Fields)['value']
-    const until = async (wanted: string) => { let now: unknown; for (let tries = 0; tries < 150 && now !== wanted; tries++) { now = await colours(); await pause(100) } return now }
     const working = browser.script(async ({ taskSpace }, { name, at }) => {
       const page = await (await taskSpace(name)).newPage()
       await page.goto(`${at}/next`)
@@ -456,10 +465,37 @@ test('a window has the name of its space, in another colour while a script works
     await assert.rejects(send('Extensions.loadUnpacked', { path: browser.folder }), /not for scripts/)
     await browser.script(async ({ taskSpace }, name) => { await (await taskSpace(name)).finish({ keep: [] }) }, name)
     assert.equal(await until(''), '')
-  } finally {
-    await line.call('closeTaskSpace', [])
-    line.close()
-  }
+  } finally { await close() }
+})
+
+test('the commands that masc sends to one process mark the window while they run, and not between them', async t => {
+  if (!browser.own || !browser.shown) { t.skip('looks at the windows of the Keepers'); return }
+  const name = `${SPACE} commands`, path = join(browser.folder, 'c'), server = createServer(), { until, now, close } = await tags(name)
+  await new Promise<void>(resolve => { server.listen(path, resolve) })
+  const connected = new Promise<Socket>(resolve => { server.once('connection', resolve) })
+  // As lib/browser_addon_live_ego.ml starts it.
+  const loop = await readFile(new URL('../../../assets/browser/ego-session.js', import.meta.url), 'utf8')
+  const session = browser.command('nodejs', '-e', `const net = await import("node:net");\nconst socket = net.createConnection(${JSON.stringify(path)});\n${loop}`)
+  try {
+    const socket = await Promise.race([connected, session.then(({ output }) => assert.fail(`the process ended before it connected: ${output}`))])
+    let id = 0, answered: (said: string[]) => void = () => undefined
+    lines(socket, line => { answered((JSON.parse(line) as { lines: string[] }).lines) })
+    const run = (script: string) => new Promise<string[]>(resolve => { answered = resolve; socket.write(JSON.stringify({ id: ++id, script, leftMs: null }) + '\n') })
+    const space = `const task = await taskSpace(${JSON.stringify(name)})`
+    assert.deepEqual(await run(`${space}, page = await task.newPage()\nawait page.goto(${JSON.stringify(`${pages.at}/next`)})\nconsole.log(await page.title())`), ['Next'])
+    assert.equal(await until('orange'), 'orange')
+    assert.equal(await until('grey'), 'grey')
+    // One that waits for longer than the mark outlasts a command, and sends nothing meanwhile.
+    const slow = run(`${space}, { page } = (await task.tabs()).find(tab => tab.label)\nawait page.title()\nawait new Promise(resolve => { setTimeout(resolve, 8000) })\nconsole.log('waited')`)
+    assert.equal(await until('orange'), 'orange')
+    await pause(6000)
+    assert.equal(await now(), 'orange')
+    assert.deepEqual(await slow, ['waited'])
+    assert.equal(await until('grey'), 'grey')
+    assert.deepEqual(await run(`${space}\nawait task.finish({ keep: [] })\nconsole.log('done')`), ['done'])
+    socket.end()
+    assert.equal((await session).code, 0)
+  } finally { server.close(); await close() }
 })
 
 test('a page that does not finish says that it was reached', async () => {

@@ -1200,19 +1200,45 @@ let grep_scope_args = function
   | Tracked -> []
   | Untracked_not_ignored -> [ "--untracked"; "--exclude-standard" ]
 
-let rec grep_and_pattern_args = function
-  | [] -> []
-  | [ pattern ] -> [ "-e"; pattern ]
-  | pattern :: rest -> "-e" :: pattern :: "--and" :: grep_and_pattern_args rest
+type grep_term =
+  | Literal of string
+  | Literal_word of string
 
-let grep_in_scope ~timeout_sec ~local_path ~pathspec ~patterns ~ignore_case ~max_matches scope =
+let grep_term_text = function
+  | Literal text | Literal_word text -> text
+
+(* [-F] has no word boundary that counts [_] as one, and [-E] is about ten
+   times slower than [-P] on this repository. *)
+type grep_syntax = Fixed | Perl
+
+let grep_syntax_arg = function
+  | Fixed -> "-F"
+  | Perl -> "-P"
+
+let perl_literal text =
+  "\\Q" ^ String_util.replace_substring ~needle:"\\E" ~by:"\\E\\\\E\\Q" text ^ "\\E"
+
+let grep_pattern syntax term =
+  match syntax, term with
+  | Fixed, (Literal text | Literal_word text) -> text
+  | Perl, Literal text -> perl_literal text
+  | Perl, Literal_word text ->
+    "(?<![A-Za-z0-9])" ^ perl_literal text ^ "(?![A-Za-z0-9])"
+
+let rec grep_and_pattern_args syntax = function
+  | [] -> []
+  | [ term ] -> [ "-e"; grep_pattern syntax term ]
+  | term :: rest ->
+    "-e" :: grep_pattern syntax term :: "--and" :: grep_and_pattern_args syntax rest
+
+let grep_in_scope ~timeout_sec ~local_path ~pathspec ~syntax ~terms ~ignore_case ~max_matches scope =
   let args =
     [ "--no-optional-locks"; "--literal-pathspecs"; "grep"; "-n"; "-I"; "-z"
-    ; "-F"; "--no-color" ]
+    ; grep_syntax_arg syntax; "--no-color" ]
     @ grep_scope_args scope
     @ [ "-m"; string_of_int grep_max_matches_per_file ]
     @ (if ignore_case then [ "-i" ] else [])
-    @ grep_and_pattern_args patterns
+    @ grep_and_pattern_args syntax terms
     @ (if String.equal pathspec "" then [] else [ "--"; pathspec ])
   in
   let status, stdout, stderr =
@@ -1256,12 +1282,12 @@ let grep_all_at_bounded
     ?(timeout_sec = inspection_timeout_sec)
     ~local_path
     ~pathspec
-    ~patterns
+    ~terms
     ~ignore_case
     ~max_matches
     ()
   =
-  if patterns = [] || List.exists (String.equal "") patterns then
+  if List.is_empty terms || List.exists (fun term -> String.equal "" (grep_term_text term)) terms then
     Stdlib.Error (Read_failed "git grep needs non-empty patterns")
   else
     let started_at = Mtime_clock.now () in
@@ -1271,27 +1297,36 @@ let grep_all_at_bounded
       in
       timeout_sec -. elapsed
     in
-    let first_timeout = remaining_sec () in
-    if Float.compare first_timeout 0.0 <= 0 then
-      Stdlib.Error (Read_timed_out "git grep time budget exhausted before scanning tracked files")
-    else
-      match
-        grep_in_scope ~timeout_sec:first_timeout ~local_path ~pathspec ~patterns
-          ~ignore_case ~max_matches Tracked
-      with
-      | Stdlib.Error _ as failure -> failure
-      | Stdlib.Ok tracked ->
-          let second_timeout = remaining_sec () in
-          if Float.compare second_timeout 0.0 <= 0 then
-            Stdlib.Error (Read_timed_out "git grep time budget exhausted before scanning untracked files")
-          else
-            (match
-               grep_in_scope ~timeout_sec:second_timeout ~local_path ~pathspec ~patterns
-                 ~ignore_case ~max_matches Untracked_not_ignored
-             with
-             | Stdlib.Error _ as failure -> failure
-             | Stdlib.Ok untracked ->
-                 Stdlib.Ok (join_grep_results ~max_matches tracked untracked))
+    let run scope syntax =
+      let timeout_sec = remaining_sec () in
+      if Float.compare timeout_sec 0.0 <= 0 then
+        let files =
+          match scope with
+          | Tracked -> "tracked"
+          | Untracked_not_ignored -> "untracked"
+        in
+        Stdlib.Error
+          (Read_timed_out ("git grep time budget exhausted before scanning " ^ files ^ " files"))
+      else
+        grep_in_scope ~timeout_sec ~local_path ~pathspec ~syntax ~terms ~ignore_case
+          ~max_matches scope
+    in
+    let has_word =
+      List.exists (function Literal_word _ -> true | Literal _ -> false) terms
+    in
+    let scan scope =
+      if not has_word then run scope Fixed
+      else
+        match run scope Perl with
+        (* A git built without PCRE refuses [-P]. The plain search answers there,
+           and reports its own error when the failure had another cause. *)
+        | Stdlib.Error (Read_failed _) -> run scope Fixed
+        | (Stdlib.Ok _ | Stdlib.Error (Read_timed_out _ | Read_too_large _)) as answer -> answer
+    in
+    let open Result.Syntax in
+    let* tracked = scan Tracked in
+    let+ untracked = scan Untracked_not_ignored in
+    join_grep_results ~max_matches tracked untracked
 
 let grep_at_bounded
     ?(timeout_sec = inspection_timeout_sec)
@@ -1304,7 +1339,7 @@ let grep_at_bounded
   =
   if String.equal pattern "" then Stdlib.Error (Read_failed "git grep needs a non-empty pattern")
   else
-    grep_all_at_bounded ~timeout_sec ~local_path ~pathspec ~patterns:[ pattern ]
+    grep_all_at_bounded ~timeout_sec ~local_path ~pathspec ~terms:[ Literal pattern ]
       ~ignore_case ~max_matches ()
 
 let grep_at

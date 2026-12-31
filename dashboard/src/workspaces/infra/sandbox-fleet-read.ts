@@ -12,12 +12,12 @@ import type { Observed } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import type { SandboxFleet, SandboxFleetRead } from './sandboxes-model'
 
-const SANDBOXES_KEY = 'infra:sandboxes'
+export const SANDBOXES_KEY = 'infra:sandboxes'
 const SANDBOXES_TTL_MS = 15_000
 export const MEASURE_AGAIN = '전체 다시 재기'
 export const READ_DISK = '다시 재기'
 
-function loadFleet(reason: 'mount' | 'manual'): Promise<unknown> {
+export function loadSandboxFleet(reason: 'mount' | 'manual'): Promise<unknown> {
   if (!canAccessAdmin(authSession.peek())) return Promise.resolve()
   return resourceCache.fetch<SandboxFleetRead>(
     SANDBOXES_KEY,
@@ -39,7 +39,7 @@ export interface FleetReading {
 
 function readAfterChange(): Promise<unknown> {
   resourceCache.invalidateKey(SANDBOXES_KEY)
-  return loadFleet('mount')
+  return loadSandboxFleet('mount')
 }
 
 export function useSandboxFleet(): FleetReading {
@@ -49,21 +49,21 @@ export function useSandboxFleet(): FleetReading {
 
   useEffect(() => {
     if (!mayRead) return
-    void loadFleet('mount')
+    void loadSandboxFleet('mount')
     // `host_disk` says the disk changed between sandbox probes, or that a
     // cleanup pass or step ended. The sandbox read measures the disk again
     // and carries the cleanup results, so it shows both after the notice.
     const frames = subscribeObserverFrames((frame) => {
       const topics = extractObserverTopics(frame)
-      if (topics.includes('infra_sandboxes') || topics.includes('host_disk')) void loadFleet('mount')
+      if (topics.includes('infra_sandboxes') || topics.includes('host_disk')) void loadSandboxFleet('mount')
     })
-    const refresh = () => { void loadFleet('manual') }
+    const refresh = () => { void loadSandboxFleet('manual') }
     const reconnect = subscribeObserverReconnect(refresh)
     const resync = subscribeObserverResync(refresh)
     return () => { frames(); reconnect(); resync() }
   }, [epoch, mayRead])
 
-  const again = useCallback(() => loadFleet('manual'), [])
+  const again = useCallback(() => loadSandboxFleet('manual'), [])
   const data = mayRead && read.kind === 'value' ? read.data : null
   return { fleet: data !== null && !('observation' in data) ? data : null, mayRead, read, again, afterChange: readAfterChange }
 }

@@ -12,6 +12,7 @@ import { NAV_ACCESS_COPY, currentUiLang, resolveCopy, type BilingualCopy } from 
 import { SETTINGS_PAGES, settingsPagePath } from '../workspaces/settings/settings-catalog'
 import { isDismissEscape, isImeComposing, isUnmodifiedKeyDown } from '../lib/keyboard'
 import {
+  Fragment,
   type ReactElement,
   useEffect,
   useMemo,
@@ -37,7 +38,22 @@ import { signOut } from './sign-out'
 import {
   createCommandSearcher,
   type CommandSearchItem,
+  type CommandSearchMatch,
 } from '../components/primitives/command-search'
+import {
+  PALETTE_SCOPE_CHIPS,
+  groupPaletteMatches,
+  matchesPaletteScope,
+  parsePaletteQuery,
+  useLivePaletteEntities,
+  type PaletteScope,
+} from './command-palette-entities'
+import {
+  CMDK_MRU_MAX_SHOWN,
+  readPaletteMru,
+  recordPaletteMru,
+  resolveMruCommands,
+} from './command-palette-mru'
 import {
   KEEPER_TIMELINE,
   ROUTE_MANIFEST,
@@ -84,7 +100,19 @@ import {
   toggleThemeMode,
 } from './shell-state'
 
-export type CommandGroup = 'Route' | 'Account' | 'Setting' | 'Theme' | 'Action'
+export type CommandGroup =
+  | 'Route'
+  | 'Account'
+  | 'Setting'
+  | 'Theme'
+  | 'Action'
+  | 'Keeper'
+  | 'Task'
+  | 'Goal'
+  | 'Board'
+  | 'Wiki'
+  | 'Artifact'
+  | 'Sandbox'
 
 export interface PaletteCommand extends CommandSearchItem {
   readonly group: CommandGroup
@@ -510,12 +538,44 @@ function renderHighlightedLabel(label: string, ranges: readonly [number, number]
   return html`<span>${parts}</span>`
 }
 
+const EMPTY_GROUP_CAPS: Readonly<Partial<Record<CommandGroup, number>>> = {
+  Keeper: 6,
+  Goal: 4,
+  Task: 6,
+  Board: 4,
+  Wiki: 4,
+  Artifact: 4,
+  Sandbox: 4,
+}
+
+function capEmptyLiveEntities(items: readonly PaletteCommand[]): readonly PaletteCommand[] {
+  const counts = new Map<CommandGroup, number>()
+  const out: PaletteCommand[] = []
+  for (const item of items) {
+    const cap = EMPTY_GROUP_CAPS[item.group]
+    if (cap !== undefined) {
+      const seen = counts.get(item.group) ?? 0
+      if (seen >= cap) continue
+      counts.set(item.group, seen + 1)
+    }
+    out.push(item)
+  }
+  return out
+}
+
 export function CommandPalette(): ReactElement | null {
   const open = commandPaletteOpen.value
   const session = authSession.value
   const mobile = isMobileViewport.value
+  const isMember = canAccessMemberWorkspace(session)
+  const isAdmin = canAccessAdmin(session)
   const [query, setQuery] = useState('')
-  const [selectedIdx, setSelectedIdx] = useState(0)
+  const [chipScope, setChipScope] = useState<PaletteScope>('all')
+  const [mruIds, setMruIds] = useState<readonly string[]>(() => readPaletteMru())
+  const [selection, setSelection] = useState<{
+    readonly scopeKey: string
+    readonly id: string | null
+  }>({ scopeKey: '', id: null })
   const dialogRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
@@ -526,26 +586,114 @@ export function CommandPalette(): ReactElement | null {
     initialFocus: () => inputRef.current,
   })
 
+  const parsed = useMemo(() => parsePaletteQuery(query), [query])
+  const effectiveScope: PaletteScope = parsed.hasPrefix ? parsed.scope : chipScope
+
   const commands = useMemo(
     () => buildPaletteCommands(session, mobile),
     // Recompute on any AuthSession change or theme/contrast/userPrefs changes.
     [session, mobile, activeTheme.value, activeContrast.value, userPrefs.value],
   )
-  const searcher = useMemo(() => createCommandSearcher(commands), [commands])
-  const results = useMemo(() => {
-    const item = settingsSearchCommand(session, query)
-    const found = searcher.search(query, 30)
-    return item === null ? found : [...found, { item, labelRanges: [], score: found.length }]
-  }, [searcher, session, query])
+
+  const {
+    entities,
+    loading: entitiesLoading,
+    failures: entityFailures,
+    retryFailed: retryEntityFailures,
+  } = useLivePaletteEntities({
+    open,
+    session,
+    effectiveScope,
+    term: parsed.term,
+  })
+
+  const visibleChips = useMemo(
+    () => PALETTE_SCOPE_CHIPS.filter((chip) => {
+      if (chip.adminOnly && !isAdmin) return false
+      if (chip.memberOnly && !isMember) return false
+      return true
+    }),
+    [isMember, isAdmin],
+  )
+
+  const fullCatalog = useMemo(
+    () => [...entities.all, ...commands],
+    [entities.all, commands],
+  )
+
+  const scopedPool = useMemo(() => {
+    if (effectiveScope === 'all' && parsed.term === '') {
+      return [...capEmptyLiveEntities(entities.primary), ...commands]
+    }
+    return fullCatalog.filter((cmd) => matchesPaletteScope(cmd, effectiveScope))
+  }, [effectiveScope, parsed.term, entities.primary, commands, fullCatalog])
+
+  const searcher = useMemo(() => createCommandSearcher(scopedPool), [scopedPool])
+
+  const { sections, tailMatch, flatResults } = useMemo(() => {
+    const isEmptyUnscoped = effectiveScope === 'all' && !parsed.hasPrefix && parsed.term === ''
+
+    if (isEmptyUnscoped) {
+      const recentCmds = resolveMruCommands(mruIds, fullCatalog, CMDK_MRU_MAX_SHOWN)
+      const recentIds = new Set(recentCmds.map((c) => c.id))
+      const recentMatches: CommandSearchMatch<PaletteCommand>[] = recentCmds.map((item, idx) => ({
+        item,
+        labelRanges: [],
+        score: idx,
+      }))
+      const remaining = scopedPool
+        .filter((cmd) => !recentIds.has(cmd.id))
+        .slice(0, 35)
+        .map((item, idx): CommandSearchMatch<PaletteCommand> => ({
+          item,
+          labelRanges: [],
+          score: idx,
+        }))
+      const grouped = groupPaletteMatches(remaining, {
+        recentMatches,
+        orderByBestScore: false,
+      })
+      const flat = grouped.flatMap((section) => section.matches)
+      return { sections: grouped, tailMatch: null as CommandSearchMatch<PaletteCommand> | null, flatResults: flat }
+    }
+
+    const found = searcher.search(parsed.term, 35)
+    const grouped = groupPaletteMatches(found, { orderByBestScore: parsed.term !== '' })
+    const tailCmd = !parsed.hasPrefix && effectiveScope === 'all'
+      ? settingsSearchCommand(session, query)
+      : null
+    const tail: CommandSearchMatch<PaletteCommand> | null = tailCmd === null
+      ? null
+      : { item: tailCmd, labelRanges: [], score: found.length }
+    const flat = [
+      ...grouped.flatMap((section) => section.matches),
+      ...(tail ? [tail] : []),
+    ]
+    return { sections: grouped, tailMatch: tail, flatResults: flat }
+  }, [effectiveScope, parsed.hasPrefix, parsed.term, mruIds, fullCatalog, scopedPool, searcher, session, query])
+
+  const scopeKey = `${open ? '1' : '0'}:${chipScope}:${query}`
+  const firstId = flatResults[0]?.item.id ?? null
+  const activeSelectedId = selection.scopeKey === scopeKey && selection.id !== null
+    ? selection.id
+    : firstId
+  const selectedIdx = activeSelectedId === null
+    ? -1
+    : flatResults.findIndex((match) => match.item.id === activeSelectedId)
 
   useEffect(() => {
-    setSelectedIdx(0)
-  }, [query, open, commands])
+    if (!open) return
+    if (selection.scopeKey !== scopeKey || (selection.id === null && firstId !== null)) {
+      setSelection({ scopeKey, id: firstId })
+    }
+  }, [open, scopeKey, firstId, selection.scopeKey, selection.id])
 
   useEffect(() => {
     if (!open) return
     setQuery('')
-    setSelectedIdx(0)
+    setChipScope('all')
+    setMruIds(readPaletteMru())
+    setSelection({ scopeKey: '', id: null })
     queueMicrotask(() => inputRef.current?.focus())
   }, [open])
 
@@ -587,36 +735,99 @@ export function CommandPalette(): ReactElement | null {
   }, [])
 
   useEffect(() => {
-    if (!open) return
+    if (!open || selectedIdx < 0) return
     const selectedEl = listRef.current?.querySelector('.ap-cmdk-item.is-selected') as HTMLElement | null
     selectedEl?.scrollIntoView?.({ block: 'nearest' })
-  }, [selectedIdx, open, query])
+  }, [selectedIdx, activeSelectedId, open, query, chipScope])
 
   const backdrop = useBackdropPress(closeCommandPalette)
   if (!open) return null
 
   const execute = (cmd: PaletteCommand | undefined) => {
     if (!cmd || cmd.locked) return
+    setMruIds(recordPaletteMru(cmd.id))
     closeCommandPalette()
     void cmd.run()
   }
 
+  const selectScopeChip = (target: PaletteScope) => {
+    if (target === 'all' || effectiveScope === target) {
+      setChipScope('all')
+      if (parsed.hasPrefix) setQuery(parsed.term)
+    } else {
+      setChipScope(target)
+      if (parsed.hasPrefix) setQuery(parsed.term)
+    }
+    inputRef.current?.focus()
+  }
+
   const onKeyDown = (event: ReactKeyboardEvent) => {
-    if (!isUnmodifiedKeyDown(event)) return
+    if (isImeComposing(event) || !isUnmodifiedKeyDown(event)) return
     if (event.key === 'ArrowDown') {
       event.preventDefault()
-      setSelectedIdx((i) => (results.length === 0 ? 0 : (i + 1) % results.length))
+      if (flatResults.length === 0) return
+      const nextIdx = selectedIdx < 0 ? 0 : (selectedIdx + 1) % flatResults.length
+      setSelection({ scopeKey, id: flatResults[nextIdx]?.item.id ?? null })
       return
     }
     if (event.key === 'ArrowUp') {
       event.preventDefault()
-      setSelectedIdx((i) => (results.length === 0 ? 0 : (i - 1 + results.length) % results.length))
+      if (flatResults.length === 0) return
+      const nextIdx = selectedIdx < 0
+        ? flatResults.length - 1
+        : (selectedIdx - 1 + flatResults.length) % flatResults.length
+      setSelection({ scopeKey, id: flatResults[nextIdx]?.item.id ?? null })
       return
     }
     if (event.key === 'Enter') {
       event.preventDefault()
-      if (!event.repeat) execute(results[selectedIdx]?.item)
+      // Never execute a replacement row if the pinned command ID disappeared during a live update.
+      if (!event.repeat && selectedIdx >= 0) execute(flatResults[selectedIdx]?.item)
     }
+  }
+
+  let runningIndex = 0
+  const renderOption = (match: CommandSearchMatch<PaletteCommand>) => {
+    const idx = runningIndex++
+    const { item, labelRanges } = match
+    const selected = idx === selectedIdx
+    // A phone has no keyboard to press a shortcut with.
+    const shortcut = mobile ? undefined : item.shortcut
+    return html`
+      <button
+        key=${item.id}
+        id=${`ap-cmdk-opt-${idx}`}
+        type="button"
+        role="option"
+        tabIndex=${-1}
+        aria-selected=${selected ? 'true' : 'false'}
+        className=${`ap-cmdk-item${selected ? ' is-selected' : ''}${item.locked ? ' is-locked' : ''}`}
+        aria-disabled=${item.locked || undefined}
+        title=${item.destination}
+        data-command-id=${item.id}
+        onMouseDown=${(event: ReactMouseEvent) => {
+          if (event.button === 0) event.preventDefault()
+        }}
+        onMouseMove=${() => setSelection({ scopeKey, id: item.id })}
+        onClick=${() => execute(item)}
+      >
+        <div className="ap-cmdk-item-main">
+          <span className="ap-cmdk-group">${item.category === item.label ? '' : item.category}</span>
+          <span className="ap-cmdk-label">
+            ${renderHighlightedLabel(item.label, labelRanges)}
+          </span>
+          ${item.locked && html`<${ShellIcon} name="lock" size=${12} />`}
+        </div>
+        ${(item.locked || shortcut || item.subtitle) && html`
+          <div className="ap-cmdk-item-meta">
+            ${(item.locked || item.subtitle) && html`
+              <span className="ap-cmdk-sub">${item.locked ? '권한 필요' : item.subtitle}</span>
+            `}
+            ${shortcut && html`<kbd className="ap-kbd">${shortcut}</kbd>`}
+          </div>
+        `}
+      </button>
+    `
   }
 
   return html`
@@ -642,14 +853,18 @@ export function CommandPalette(): ReactElement | null {
             role="combobox"
             aria-label="명령 검색"
             aria-describedby=${mobile ? undefined : 'ap-cmdk-keys'}
-            aria-expanded=${results.length > 0}
-            aria-controls=${results.length > 0 ? 'ap-cmdk-list' : undefined}
-            aria-activedescendant=${results[selectedIdx] ? `ap-cmdk-opt-${selectedIdx}` : undefined}
+            aria-expanded=${flatResults.length > 0}
+            aria-controls=${flatResults.length > 0 ? 'ap-cmdk-list' : undefined}
+            aria-activedescendant=${selectedIdx >= 0 ? `ap-cmdk-opt-${selectedIdx}` : undefined}
             aria-autocomplete="list"
-            placeholder="화면, 계정, 설정 검색…"
+            placeholder=${isMember ? '화면, @Keeper, #Task, !Goal, >명령 검색…' : '화면, 계정, 설정 검색…'}
             value=${query}
             onKeyDown=${onKeyDown}
-            onInput=${(event: SyntheticEvent) => setQuery((event.currentTarget as HTMLInputElement).value)}
+            onInput=${(event: SyntheticEvent) => {
+              const nextVal = (event.currentTarget as HTMLInputElement).value
+              setQuery(nextVal)
+              if (parsePaletteQuery(nextVal).hasPrefix) setChipScope('all')
+            }}
           />
           <button type="button" className="ap-cmdk-close" aria-label=${mobile ? '명령 팔레트 닫기' : '명령 팔레트 닫기 (Esc)'}
             onClick=${closeCommandPalette}>
@@ -657,56 +872,80 @@ export function CommandPalette(): ReactElement | null {
           </button>
         </div>
 
+        ${isMember && html`
+          <div className="ap-cmdk-scopes" role="group" aria-label="검색 범위">
+            ${visibleChips.map((chip) => {
+              const active = effectiveScope === chip.scope
+              return html`
+                <button
+                  key=${chip.scope}
+                  type="button"
+                  className=${`ap-cmdk-scope-chip${active ? ' is-active' : ''}`}
+                  aria-pressed=${active}
+                  data-palette-scope=${chip.scope}
+                  onMouseDown=${(event: ReactMouseEvent) => {
+                    if (event.button === 0) event.preventDefault()
+                  }}
+                  onClick=${() => selectScopeChip(chip.scope)}
+                >
+                  ${resolveCopy(chip.label)}
+                </button>
+              `
+            })}
+            ${entitiesLoading && html`<span className="ap-cmdk-loading" role="status">불러오는 중…</span>`}
+          </div>
+        `}
+
+        ${entityFailures.length > 0 && html`
+          <div className="ap-cmdk-error-bar" role="alert" data-testid="cmdk-entity-error">
+            <span className="ap-cmdk-error-text">
+              읽기 실패 (${entityFailures.map((f) => f.label).join(', ')}): ${entityFailures[0]!.message}
+            </span>
+            <button
+              type="button"
+              className="ap-cmdk-retry"
+              disabled=${entitiesLoading}
+              onMouseDown=${(event: ReactMouseEvent) => {
+                if (event.button === 0) event.preventDefault()
+              }}
+              onClick=${() => {
+                retryEntityFailures()
+                inputRef.current?.focus()
+              }}
+            >
+              다시 불러오기
+            </button>
+          </div>
+        `}
+
         <div ref=${listRef} id="ap-cmdk-list" className="ap-cmdk-list"
-          role=${results.length > 0 ? 'listbox' : 'status'} aria-label=${results.length > 0 ? '명령 결과' : undefined}>
-          ${results.length === 0
-            ? html`<div className="ap-cmdk-empty">일치하는 명령이 없습니다.</div>`
-            : results.map((match, idx) => {
-                const { item, labelRanges } = match
-                const selected = idx === selectedIdx
-                // A phone has no keyboard to press a shortcut with.
-                const shortcut = mobile ? undefined : item.shortcut
-                return html`
-                  <button
-                    key=${item.id}
-                    id=${`ap-cmdk-opt-${idx}`}
-                    type="button"
-                    role="option"
-                    tabIndex=${-1}
-                    aria-selected=${selected ? 'true' : 'false'}
-                    className=${`ap-cmdk-item${selected ? ' is-selected' : ''}${item.locked ? ' is-locked' : ''}`}
-                    aria-disabled=${item.locked || undefined}
-                    title=${item.destination}
-                    data-command-id=${item.id}
-                    onMouseDown=${(event: ReactMouseEvent) => {
-                      if (event.button === 0) event.preventDefault()
-                    }}
-                    onMouseMove=${() => setSelectedIdx(idx)}
-                    onClick=${() => execute(item)}
-                  >
-                    <div className="ap-cmdk-item-main">
-                      <span className="ap-cmdk-group">${item.category === item.label ? '' : item.category}</span>
-                      <span className="ap-cmdk-label">
-                        ${renderHighlightedLabel(item.label, labelRanges)}
-                      </span>
-                      ${item.locked && html`<${ShellIcon} name="lock" size=${12} />`}
+          role=${flatResults.length > 0 ? 'listbox' : 'status'} aria-label=${flatResults.length > 0 ? '명령 결과' : undefined}>
+          ${flatResults.length === 0
+            ? html`
+                <div className="ap-cmdk-empty">
+                  ${entitiesLoading
+                    ? '항목을 불러오는 중…'
+                    : entityFailures.length > 0
+                      ? '일부 실시간 항목을 불러오지 못했습니다. 위에서 다시 불러오세요.'
+                      : '일치하는 명령이 없습니다.'}
+                </div>
+              `
+            : html`
+                ${sections.map((section) => html`
+                  <${Fragment} key=${section.id}>
+                    <div className="ap-cmdk-section" role="presentation" data-palette-section=${section.id}>
+                      ${section.label}
                     </div>
-                    ${(item.locked || shortcut || item.subtitle) && html`
-                      <div className="ap-cmdk-item-meta">
-                        ${(item.locked || item.subtitle) && html`
-                          <span className="ap-cmdk-sub">${item.locked ? '권한 필요' : item.subtitle}</span>
-                        `}
-                        ${shortcut && html`<kbd className="ap-kbd">${shortcut}</kbd>`}
-                      </div>
-                    `}
-                  </button>
-                `
-              })}
+                    ${section.matches.map(renderOption)}
+                  <//>
+                `)}
+                ${tailMatch && renderOption(tailMatch)}
+              `}
         </div>
 
         ${!mobile && html`
           <footer className="ap-cmdk-foot">
-            <span id="ap-cmdk-keys">↑↓ 이동 · Enter 실행 · Esc 닫기</span>
+            <span id="ap-cmdk-keys">↑↓ 이동 · Enter 실행 · ${isMember ? '@ # ! > 범위 · ' : ''}Esc 닫기</span>
           </footer>
         `}
       </div>

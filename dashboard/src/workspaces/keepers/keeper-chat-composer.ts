@@ -1,18 +1,41 @@
 import { ArrowDownToLine, ChevronsDown } from 'lucide-react'
-import { useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, type SyntheticEvent } from 'react'
+import {
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  type RefObject,
+  type SyntheticEvent,
+} from 'react'
 import { AttachmentComposer, type ComposerAttachmentItem } from '../../components/attachments'
 import { VoiceInput } from '../../components/common/voice-input'
+import {
+  SlashCommandMenu,
+  filterSlashCommands,
+  slashOptionId,
+} from '../../components/primitives/slash-command-menu'
 import { authSession, canAccessAdmin, isSharedWorkspaceReadOnly, sessionEpoch } from '../../core/auth'
 import { formatObserved } from '../../core/resource-cache'
 import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
-import { isDismissEscape, isImeComposing } from '../../lib/keyboard'
+import { isDismissEscape, isImeComposing, isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
 import { ShellIcon } from '../../shell/icons'
 import { isMobileViewport } from '../../shell/shell-state'
 import type { LiveTurn } from './chat-live-turn'
 import { ContextGauge } from './context-gauge'
 import { KeeperChatApprovals, type KeeperChatApprovalsHandle } from './keeper-chat-approvals'
+import {
+  buildKeeperMentionItems,
+  buildKeeperSlashCommands,
+  detectComposerTrigger,
+  parseSteerSlashCommand,
+  replaceComposerToken,
+  useComposerMenuSources,
+} from './keeper-chat-composer-menu'
 import { discardUnsent, typeMessage, writeAgain, type KeeperChatDraft } from './keeper-chat-draft'
 import { TurnProgressLine } from './keeper-chat-live-turn'
 import type { ChatMark } from './use-chat-landmark'
@@ -22,6 +45,7 @@ import { formatContextDetail, observeRosterContextPct } from './keeper-roster-vi
 import type { KeeperRosterItem } from './types'
 
 export const KEEPER_CHAT_INPUT_LABEL = 'Keeper 대화 입력'
+const COMPOSER_MENU_LIMIT = 20
 
 /** How full the Keeper's context is, as a ring and a number. */
 function ContextRing({ keeper, isLabelHidden }: { readonly keeper: KeeperRosterItem; readonly isLabelHidden: boolean }) {
@@ -57,6 +81,9 @@ export function KeeperChatComposer(props: {
   readonly inputRef: RefObject<HTMLTextAreaElement | null>
   readonly approvalsRef: RefObject<KeeperChatApprovalsHandle | null>
   readonly onSubmit: (intent: SendIntent) => Promise<void>
+  readonly onToggleDebug?: () => void
+  readonly onOpenBtw?: () => void
+  readonly onMutated?: () => void
   /** What stands right above the input. */
   readonly children?: ReactNode
 }) {
@@ -74,6 +101,16 @@ export function KeeperChatComposer(props: {
   const problem = draft.problem.value
   const unsent = draft.unsent.value
   const openPicker = useRef<(() => void) | null>(null)
+  const composingRef = useRef(false)
+  const [isComposing, setIsComposing] = useState(false)
+  const menuId = useId()
+  const [cursor, setCursor] = useState(0)
+  const [activeIndex, setActiveIndex] = useState(0)
+  const [dismissed, setDismissed] = useState<{
+    readonly text: string
+    readonly start: number
+    readonly trigger: '/' | '@'
+  } | null>(null)
 
   useLayoutEffect(() => {
     const input = inputRef.current
@@ -83,13 +120,175 @@ export function KeeperChatComposer(props: {
     input.setSelectionRange(input.value.length, input.value.length)
   }, [draft, inputRef])
 
-  const onKeyDown = (e: ReactKeyboardEvent) => {
-    // Enter also ends a Korean, Japanese or Chinese syllable being composed.
-    if (isImeComposing(e)) return
-    if (isDismissEscape(e)) inputRef.current?.blur()
+  const trigger = useMemo(
+    () => detectComposerTrigger(text, cursor, isComposing),
+    [text, cursor, isComposing],
+  )
+  const isDismissed = trigger !== null
+    && dismissed !== null
+    && dismissed.text === text
+    && dismissed.start === trigger.start
+    && dismissed.trigger === trigger.trigger
+  const menuOpen = trigger !== null && !isDismissed
+
+  const { pendingApprovalCount, keepers, changedFiles } = useComposerMenuSources({
+    keeper,
+    session,
+    mentionOpen: menuOpen && trigger.trigger === '@',
+  })
+
+  const restoreCaret = (nextCursor: number) => {
+    setCursor(nextCursor)
+    setActiveIndex(0)
+    setDismissed(null)
+    queueMicrotask(() => {
+      const el = inputRef.current
+      if (!el || !el.isConnected) return
+      el.focus()
+      el.setSelectionRange(nextCursor, nextCursor)
+    })
+  }
+
+  const insertToken = (token: string) => {
+    if (!trigger) return
+    const currentText = draft.text.peek()
+    const { nextText, nextCursor } = replaceComposerToken(currentText, trigger, token)
+    typeMessage(draft, nextText)
+    restoreCaret(nextCursor)
+  }
+
+  const clearTriggerText = (keepFocus = true) => {
+    if (!trigger) return
+    const currentText = draft.text.peek()
+    const nextText = `${currentText.slice(0, trigger.start)}${currentText.slice(trigger.end)}`.trimStart()
+    const nextCursor = Math.min(trigger.start, nextText.length)
+    typeMessage(draft, nextText)
+    if (keepFocus) {
+      restoreCaret(nextCursor)
+    } else {
+      setCursor(nextCursor)
+      setActiveIndex(0)
+      setDismissed(null)
+    }
+  }
+
+  const menuItems = useMemo(() => {
+    if (!trigger) return []
+    if (trigger.trigger === '/') {
+      return buildKeeperSlashCommands({
+        keeper,
+        session,
+        draft,
+        pendingApprovalCount,
+        onInsertToken: insertToken,
+        onClearTriggerText: clearTriggerText,
+        onClearDraft: () => restoreCaret(0),
+        onOpenBtw: props.onOpenBtw,
+        onToggleDebug: props.onToggleDebug,
+        onMutated: props.onMutated,
+      })
+    }
+    return buildKeeperMentionItems({
+      keepers,
+      changedFiles,
+      onInsertToken: insertToken,
+    })
+  }, [
+    trigger,
+    keeper,
+    session,
+    draft,
+    pendingApprovalCount,
+    keepers,
+    changedFiles,
+    props.onOpenBtw,
+    props.onToggleDebug,
+    props.onMutated,
+  ])
+
+  const menuQuery = trigger?.query ?? ''
+  const matches = useMemo(
+    () => (menuOpen ? filterSlashCommands(menuItems, menuQuery, COMPOSER_MENU_LIMIT) : []),
+    [menuOpen, menuItems, menuQuery],
+  )
+  const clampedActive = matches.length === 0
+    ? -1
+    : Math.max(0, Math.min(matches.length - 1, activeIndex))
+
+  const submitComposer = async (intent: SendIntent) => {
+    const trimmed = draft.text.peek().trim()
+    const steer = parseSteerSlashCommand(trimmed)
+    if (steer !== null) {
+      if (steer.body === '') {
+        draft.problem.value = '/steer 뒤에 전달할 메시지를 입력하세요.'
+        return
+      }
+      typeMessage(draft, steer.body)
+      await props.onSubmit('steer')
+      return
+    }
+    await props.onSubmit(intent)
+  }
+
+  const syncCursor = (e: SyntheticEvent<HTMLTextAreaElement>) => {
+    if (composingRef.current) return
+    const pos = e.currentTarget.selectionStart
+    if (pos !== null) setCursor(pos)
+  }
+
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    // Enter / Escape / arrow keys must never fire while an IME syllable is composing.
+    if (composingRef.current || isImeComposing(e)) return
+
+    if (menuOpen && trigger !== null) {
+      if (isDismissEscape(e)) {
+        e.preventDefault()
+        e.stopPropagation()
+        setDismissed({ text, start: trigger.start, trigger: trigger.trigger })
+        return
+      }
+      if (matches.length > 0 && isUnmodifiedKeyDown(e)) {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault()
+          setActiveIndex((i) => (i + 1) % matches.length)
+          return
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault()
+          setActiveIndex((i) => (i - 1 + matches.length) % matches.length)
+          return
+        }
+        if (e.key === 'Tab' || e.key === 'Enter') {
+          const chosen = clampedActive >= 0 ? matches[clampedActive]?.item : undefined
+          if (chosen && !chosen.disabled) {
+            e.preventDefault()
+            if (!e.repeat) {
+              const normalized = text.normalize('NFC').trim()
+              if (
+                e.key === 'Enter'
+                && trigger.trigger === '/'
+                && ((chosen.id === 'slash:approve' && normalized === '/승인')
+                  || (chosen.id === 'slash:deny' && normalized === '/거절'))
+              ) {
+                void submitComposer('queue')
+              } else {
+                chosen.onSelect()
+              }
+              setActiveIndex(0)
+            }
+            return
+          }
+        }
+      }
+    }
+
+    if (isDismissEscape(e)) {
+      inputRef.current?.blur()
+      return
+    }
     if (e.key !== 'Enter' || e.shiftKey) return
     e.preventDefault()
-    void props.onSubmit(e.metaKey || e.ctrlKey ? 'steer' : 'queue')
+    if (!e.repeat) void submitComposer(e.metaKey || e.ctrlKey ? 'steer' : 'queue')
   }
 
   return html`
@@ -150,15 +349,62 @@ export function KeeperChatComposer(props: {
       ${problem !== null && html`<div className="ap-error" role="alert">${problem}</div>`}
       ${props.children}
 
+      ${menuOpen && html`
+        <div className="kp-composer-menu-anchor" data-placement="above">
+          <${SlashCommandMenu}
+            id=${menuId}
+            items=${menuItems}
+            query=${menuQuery}
+            open=${menuOpen}
+            activeIndex=${clampedActive < 0 ? 0 : clampedActive}
+            onActiveIndexChange=${setActiveIndex}
+            onSelect=${() => setActiveIndex(0)}
+            ariaLabel=${trigger?.trigger === '@' ? '멘션 대상 선택' : '슬래시 명령 선택'}
+            emptyLabel=${trigger?.trigger === '@' ? '일치하는 Keeper나 변경된 파일이 없습니다.' : '일치하는 슬래시 명령이 없습니다.'}
+            limit=${COMPOSER_MENU_LIMIT}
+            className="kp-composer-slash-menu"
+            testId="keeper-composer-menu"
+          />
+        </div>
+      `}
       <textarea
         ref=${inputRef}
         className="kp-textarea"
         rows=${mobile ? 1 : 3}
         enterKeyHint="send"
-        placeholder=${mobile ? '메시지' : `${keeper.name}에게 메시지 입력…`}
+        placeholder=${mobile ? '메시지' : `${keeper.name}에게 메시지 입력… (/ 명령 · @ 멘션)`}
         aria-label=${KEEPER_CHAT_INPUT_LABEL}
+        aria-expanded=${menuOpen ? 'true' : undefined}
+        aria-controls=${menuOpen ? menuId : undefined}
+        aria-activedescendant=${menuOpen && clampedActive >= 0 ? slashOptionId(menuId, clampedActive) : undefined}
         value=${text}
-        onInput=${(e: SyntheticEvent<HTMLTextAreaElement>) => typeMessage(draft, e.currentTarget.value)}
+        onCompositionStart=${() => {
+          composingRef.current = true
+          setIsComposing(true)
+        }}
+        onCompositionEnd=${(e: SyntheticEvent<HTMLTextAreaElement>) => {
+          composingRef.current = false
+          setIsComposing(false)
+          const el = e.currentTarget
+          typeMessage(draft, el.value)
+          setDismissed(null)
+          setActiveIndex(0)
+          setCursor(el.selectionStart ?? el.value.length)
+        }}
+        onInput=${(e: SyntheticEvent<HTMLTextAreaElement>) => {
+          const el = e.currentTarget
+          const val = el.value
+          const nativeComposing = Boolean((e.nativeEvent as InputEvent | undefined)?.isComposing)
+          typeMessage(draft, val)
+          if (!composingRef.current && !nativeComposing) {
+            setDismissed(null)
+            setActiveIndex(0)
+            setCursor(el.selectionStart ?? val.length)
+          }
+        }}
+        onClick=${syncCursor}
+        onKeyUp=${syncCursor}
+        onSelect=${syncCursor}
         onKeyDown=${onKeyDown}
       />
 
@@ -202,7 +448,7 @@ export function KeeperChatComposer(props: {
             title="턴이 돌고 있으면 끝난 뒤 보냅니다."
             aria-label=${mobile ? '보내기' : undefined}
             aria-keyshortcuts=${isQueueing ? undefined : 'Enter'}
-            onClick=${() => void props.onSubmit('queue')}
+            onClick=${() => void submitComposer('queue')}
           >
             ${mobile ? html`<${ShellIcon} name="send" size=${20} />` : '보내기 ↵'}
           </button>
@@ -213,7 +459,7 @@ export function KeeperChatComposer(props: {
               disabled=${isQueueing}
               title="돌고 있는 턴을 끊어 보고 보냅니다. 끊지 못하면 차례를 기다립니다."
               aria-keyshortcuts=${isQueueing ? undefined : 'Meta+Enter Control+Enter'}
-              onClick=${() => void props.onSubmit('steer')}
+              onClick=${() => void submitComposer('steer')}
             >
               ${mobile ? '끼어들기' : '끼어들기 ⌘↵'}
             </button>

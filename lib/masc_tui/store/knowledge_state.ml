@@ -204,6 +204,16 @@ type threaded_comment = {
 type thread_view = Thread_post | Thread_comments
 type thread_target = Listed_post of string | Unlisted_jump of string
 
+type comment_jump_state =
+  | Comment_jump_pending of {
+      post_id : string;
+      comment_id : string;
+    }
+  | Comment_jump_missing of {
+      post_id : string;
+      comment_id : string;
+    }
+
 type memory_subview =
   | Mem_diff_flow
   | Mem_health_ledger
@@ -241,6 +251,7 @@ type t = {
   active_thread_target : thread_target option;
   thread_view : thread_view;
   thread_selected_comment : string option;
+  thread_comment_jump : comment_jump_state option;
   thread_comment_scroll : int;
   armed_vote : (vote_target * [ `Up | `Down ]) option;
   wiki_index : Wire_wiki.wiki_index Observed.t;
@@ -355,6 +366,7 @@ let empty =
     active_thread_target = None;
     thread_view = Thread_post;
     thread_selected_comment = None;
+    thread_comment_jump = None;
     thread_comment_scroll = 0;
     armed_vote = None;
     wiki_index = Observed.unreported;
@@ -499,6 +511,7 @@ let set_tab_raw active_tab t =
     armed_vote = None;
     thread_view = Thread_post;
     thread_selected_comment = None;
+    thread_comment_jump = None;
     thread_comment_scroll = 0;
     artifact_search_query = "";
     artifact_search_match_idx = 0;

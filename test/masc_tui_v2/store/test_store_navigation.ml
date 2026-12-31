@@ -1631,7 +1631,8 @@ let test_ungrouped_dash_prefix_keepers_stay_in_other_across_fleet_spend_palette 
            | Palette_search.Pal_sec_board_wiki
            | Palette_search.Pal_sec_sandboxes
            | Palette_search.Pal_sec_settings
-           | Palette_search.Pal_sec_slash -> None)
+           | Palette_search.Pal_sec_slash
+           | Palette_search.Pal_sec_global_search -> None)
   in
   Alcotest.(check (list string))
     "Palette company entries list server groups and Other without synthetic prefix group"

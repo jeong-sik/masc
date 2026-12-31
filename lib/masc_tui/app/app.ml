@@ -803,11 +803,22 @@ let should_emit_tick ~server_read_deadline_ns ~now_ns ~last_voice_tick_ns
       server_read_deadline )
 
 let model_tick ~now_ns ~last_voice_tick_ns ~voice_recording (m : Model.t) =
+  let global_search_deadline_ns =
+    if
+      Option.equal Nav.equal_overlay m.nav.overlay (Some Nav.Palette)
+      && Model.equal_palette_mode m.palette.mode Model.Palette_commands
+    then
+      Option.map Clock.Mono.to_ns
+        (Global_search_store.debounce_deadline m.global_search)
+    else None
+  in
   let server_read_deadline_ns =
     earliest_opt
       (Keeper_context_store.next_oauth_read_deadline_ns m.keeper_context)
       (earliest_opt (Option.map Clock.Mono.to_ns (Memory_scene_view.deadline m))
-         (Option.map Clock.Mono.to_ns (Update_session.server_starting_retry_deadline m)))
+         (earliest_opt
+            (Option.map Clock.Mono.to_ns (Update_session.server_starting_retry_deadline m))
+            global_search_deadline_ns))
   in
   let toast_expires_ns =
     Option.map (fun (toast : Model.toast) -> Clock.Mono.to_ns toast.expires_at) m.toast

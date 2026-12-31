@@ -16,6 +16,7 @@ type palette_section =
   | Pal_sec_sandboxes
   | Pal_sec_settings
   | Pal_sec_slash
+  | Pal_sec_global_search
 
 type keeper_lifecycle_op =
   | Op_wake_or_online
@@ -36,7 +37,19 @@ type palette_action =
   | Pal_dive_goal of string
   | Pal_dive_task of string
   | Pal_dive_thread of string
+  | Pal_dive_comment of {
+      post_id : string;
+      comment_id : string;
+    }
   | Pal_dive_wiki of string
+  | Pal_dive_global_goal of string
+  | Pal_dive_global_task of string
+  | Pal_dive_code_location of {
+      repository_id : string;
+      path : string;
+      line : int option;
+      memo_author : string option;
+    }
   | Pal_dive_sandbox of string
   | Pal_open_infra_sandboxes of string
   | Pal_open_setting of {
@@ -63,7 +76,31 @@ val discord_sources_in_history : keeper:string -> Model.t -> Model.discord_sourc
 
 val palette_discord_sources : Model.t -> Model.discord_source list
 
+val entry_id : palette_entry -> string
+(** Deterministic stable identifier for ID-pinned palette selection across
+    async search updates and query edits. *)
+
 val equal_palette_section : palette_section -> palette_section -> bool
+
+type notice_tone =
+  | Notice_info
+  | Notice_warning
+  | Notice_error
+
+type notice = {
+  tone : notice_tone;
+  text : string;
+}
+
+val pinned_notices : Model.t -> notice list
+(** Non-scrolling status notices rendered above the scrollable palette list in
+    [Palette_commands] (loading, waiting for auth, unsearched sandboxes
+    ["찾아보지 않음"], degraded-bucket warnings, errors, bare-prefix hints, and
+    genuine empty-scoped notices). Always empty when the palette has an empty
+    query, slash input, or is in keeper/Discord mode. *)
+
+val pinned_notice_height : inner_h:int -> Model.t -> int
+(** Rows reserved at the top of the palette list area for {!pinned_notices}. *)
 
 type command_row =
   | Row_header of palette_section
@@ -82,11 +119,13 @@ val show_mode_bar : inner_h:int -> Model.palette_mode -> bool
 (** Whether the palette modal renders the mode switcher bar inside [inner_h]. *)
 
 val list_height_for_inner : inner_h:int -> Model.palette_mode -> int
-(** Visible list row capacity inside a palette card of inner height [inner_h]. *)
+(** Total list-area row capacity inside a palette card of inner height
+    [inner_h], before subtracting {!pinned_notice_height}. *)
 
 val list_height : Model.t -> int
-(** Visible list row capacity derived from [m.viewport.rows] and
-    [m.palette.mode], clamped to at least 1 for viewport scrolling. *)
+(** Scrollable list row capacity derived from [m.viewport.rows],
+    [m.palette.mode], and {!pinned_notice_height}, clamped to at least 1 for
+    viewport scrolling. *)
 
 type visual_bounds = {
   selectable_len : int;
@@ -105,6 +144,21 @@ val compute_scroll_for_selection : selected:int -> Model.t -> int
 val palette_len : Model.t -> int
 
 val open_palette : Model.t -> Model.palette_mode -> Model.t * Cmd.t list
+
+val edit_query :
+  now:Clock.Mono.t -> (string -> string) -> Model.t -> Model.t
+(** Apply a query edit in the open palette, scheduling debounced server global
+    search in [Palette_commands] (with 0 fetch on empty/slash/bare prefix) and
+    reconciling ID-pinned selection. *)
+
+val pin_current_selection : selected:int -> Model.t -> Model.t
+(** Move the palette selection to [selected], recompute scroll offset, and pin
+    the highlighted entry's stable ID in [Palette_commands]. *)
+
+val reconcile_selection : Model.t -> Model.t
+(** Preserve the user's pinned entry ID after async global search results
+    arrive; resets to index 0 and drops the pin if that entry is no longer
+    present. *)
 
 val palette_filtered_keepers : Model.t -> Wire_keepers_roster.keeper_summary list
 

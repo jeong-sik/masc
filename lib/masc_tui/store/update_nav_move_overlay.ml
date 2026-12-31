@@ -4,15 +4,7 @@ open Masc_tui_keymap
 let move_palette ~delta (m : Model.t) =
   let len = Palette_search.palette_len m in
   let selected = Text_util.clamp_index len (m.palette.selected + delta) in
-  let palette_scroll_offset =
-    Palette_search.compute_scroll_for_selection ~selected m
-  in
-  ( {
-      m with
-      palette = { m.palette with selected };
-      nav = { m.nav with palette_scroll_offset };
-    }
-  , [] )
+  (Palette_search.pin_current_selection ~selected m, [])
 
 let move_settings ~delta (m : Model.t) (dir : Keymap.move_dir) =
   let two_pane = Config_store.is_two_pane_width ~cols:m.viewport.cols in

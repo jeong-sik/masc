@@ -72,6 +72,14 @@ let lane_addon_declaration_answer = function
       in
       refused status message
 
+let global_search_read = function
+  | Wire_global_search.Search_ready res -> Ok res
+  | Wire_global_search.Search_refused { kind = Error_forbidden; message } ->
+      refused 403 message
+  | Wire_global_search.Search_refused { kind = Error_invalid_query; message } ->
+      refused 400 message
+  | Wire_global_search.Search_refused { kind = Error_server_transient; message } ->
+      refused 503 message
 (* An answer about something else than what was asked cannot be read. *)
 let about asked ~otherwise decode json =
   let* value = decode json in
@@ -649,6 +657,11 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
   | Get_workspace_search { scope; query; generation } ->
       let result = read Wire_infra.decode_workspace_search in
       reply (Reply_workspace_search { scope; query; generation; result })
+  | Get_global_search { scope; query; generation; _ } ->
+      let result =
+        Result.bind (read Wire_global_search.decode_global_search_read) global_search_read
+      in
+      reply (Reply_global_search { scope; query; generation; result })
   | Get_workspace_file { scope; path = fpath } ->
       let result = read (Wire_infra.decode_workspace_file ~path:fpath) in
       reply (Reply_workspace_file { scope; path = fpath; result })

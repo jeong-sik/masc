@@ -193,6 +193,7 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_workspace_children _
   | Cmd.Get_workspace_files _
   | Cmd.Get_workspace_search _
+  | Cmd.Get_global_search _
   | Cmd.Get_git_branches _
   | Cmd.Get_git_worktrees _
   | Cmd.Get_git_status _

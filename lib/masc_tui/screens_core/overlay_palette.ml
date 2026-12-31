@@ -46,6 +46,8 @@ let palette_section_header ~lang = function
         (Say.make
            ~ko:(Printf.sprintf "슬래시 명령 (%d)" (List.length Slash.all))
            ~en:(Printf.sprintf "Slash Commands (%d)" (List.length Slash.all)))
+  | Palette_search.Pal_sec_global_search ->
+      Say.resolve lang (Say.make ~ko:"통합 검색" ~en:"Global Search")
 
 let build_universal_palette_rows (m : Model.t) =
   let lang = m.lang in
@@ -136,9 +138,12 @@ let render_palette grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               (match model.palette.mode with
                | Model.Palette_discord_replies _ ->
                    Say.make ~ko:"작성자, 본문, 원본 ID 검색" ~en:"Search author, message, or source ID"
-               | Model.Palette_commands | Model.Palette_keepers ->
-                   Say.make ~ko:"검색어 입력 (작업 공간, Keeper, Goal, 설정, /명령)..."
-                     ~en:"Fuzzy search workspaces, Keepers, Goals, settings, /commands...")
+               | Model.Palette_commands ->
+                   Say.make ~ko:"검색어 입력 (Keeper, :file, ~memo, #, /명령)..."
+                     ~en:"Search Keepers, :file, ~memo, #, /commands..."
+               | Model.Palette_keepers ->
+                   Say.make ~ko:"Keeper 이름 또는 조직 검색..."
+                     ~en:"Search Keeper name or organization...")
           in
           ignore
             (Cell_grid.put_text ~clip:q_row grid ~x:placeholder_x ~y:inner.y
@@ -203,9 +208,32 @@ let render_palette grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       else if inner.h >= 2 then
         Card.draw_hairline ~pad_x ~bg grid ~rect:inner ~y:(inner.y + 1) ~theme;
       let list_y = inner.y + if show_mode_bar then 3 else 2 in
-      let list_h =
+      let base_list_h =
         Palette_search.list_height_for_inner ~inner_h:inner.h model.palette.mode
       in
+      let pinned = Palette_search.pinned_notices model in
+      let pinned_h =
+        Palette_search.pinned_notice_height ~inner_h:inner.h model
+      in
+      if pinned_h > 0 then
+        List.iteri
+          (fun i (n : Palette_search.notice) ->
+            let py = list_y + i in
+            let row_r = Rect.make ~x:inner.x ~y:py ~w:inner.w ~h:1 in
+            let st =
+              match n.tone with
+              | Palette_search.Notice_info -> whisper_st
+              | Palette_search.Notice_warning ->
+                  Typography.status ~bg theme Theme.Status_attention
+              | Palette_search.Notice_error ->
+                  Typography.status ~bg theme Theme.Status_critical
+            in
+            ignore
+              (Cell_grid.put_text ~clip:row_r grid ~x:q_left ~y:py ~style:st
+                 (Grapheme.truncate_to_width ~max_width:q_w n.text)))
+          (List.take pinned_h pinned);
+      let items_y = list_y + pinned_h in
+      let list_h = Int.max 0 (base_list_h - pinned_h) in
       if list_h > 0 then begin
         let rows =
           match model.palette.mode with
@@ -241,13 +269,15 @@ let render_palette grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                          tone = Some tone;
                        })
         in
-        if rows = [] then
-          ignore
-            (Cell_grid.put_text ~clip:inner grid ~x:q_left ~y:list_y
-               ~style:whisper_st
-               (Say.resolve lang
-                  (Say.make ~ko:"일치하는 항목이 없습니다."
-                     ~en:"No matching items.")))
+        if rows = [] then begin
+          if pinned_h = 0 then
+            ignore
+              (Cell_grid.put_text ~clip:inner grid ~x:q_left ~y:items_y
+                 ~style:whisper_st
+                 (Say.resolve lang
+                    (Say.make ~ko:"일치하는 항목이 없습니다."
+                       ~en:"No matching items.")))
+        end
         else
           let arr = Array.of_list rows in
           let total = Array.length arr in
@@ -273,7 +303,9 @@ let render_palette grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 | Palette_item { selectable_idx = Some si; _ }
                   when selectable_count > 0 && Int.equal si clamped_sel ->
                     i
-                | Palette_header _ | Palette_overflow _ | Palette_item _ ->
+                | Palette_header _
+                | Palette_overflow _
+                | Palette_item _ ->
                     find (i + 1)
             in
             find 0
@@ -287,7 +319,7 @@ let render_palette grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           for i = 0 to list_h - 1 do
             let idx = start + i in
             if idx < total then begin
-              let py = list_y + i in
+              let py = items_y + i in
               let row_r = Rect.make ~x:inner.x ~y:py ~w:inner.w ~h:1 in
               match arr.(idx) with
               | Palette_header hdr ->

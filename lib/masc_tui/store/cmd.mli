@@ -168,6 +168,12 @@ type get_request =
       query : string;
       generation : int;  (** {!Infra_store.t.search_generation}. *)
     }
+  | Get_global_search of {
+      scope : Wire_global_search.scope_filter;
+      query : string;
+      limit_per_bucket : int;
+      generation : int;  (** {!Global_search_store.t.generation}. *)
+    }
   | Get_workspace_file of {
       scope : Wire_infra.workspace_scope;
       path : string;

@@ -150,6 +150,14 @@ let close ~now overlay (m : Model.t) =
                 filter_focused = false;
               };
           }
-  | Nav.Palette | Nav.Queue_context _ | Nav.System_gate Nav.Media_viewer ->
+  | Nav.Palette ->
+      close_and_sync ~overlay:None ~return_overlay:None
+        {
+          m with
+          global_search = Global_search_store.reset m.global_search;
+          image_inspector = None;
+          ask_modal = preserved_ask m;
+        }
+  | Nav.Queue_context _ | Nav.System_gate Nav.Media_viewer ->
       close_and_sync ~overlay:None ~return_overlay:None
         { m with image_inspector = None; ask_modal = preserved_ask m }

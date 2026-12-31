@@ -18,7 +18,9 @@ type self_authenticated_reason =
   | Signed_office_editor
       (** What the ONLYOFFICE server asks for one edit: the handler checks that
           server's signature over the document or the save
-          ({!Office_editor.admit_read}, {!Office_editor.news}). *)
+          ({!Office_editor.admit_read}, {!Office_editor.news}), or finds the
+          trial that runs under the secret name in the address
+          ({!Office_editor.Trial}). *)
   | External_oauth_callback
       (** Third-party external OAuth client callbacks
           ([/api/v1/keepers/oauth/callback], [/addons/oauth/callback]):

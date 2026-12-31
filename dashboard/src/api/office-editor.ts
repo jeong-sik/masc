@@ -6,7 +6,7 @@
  */
 
 import { apiGet, apiMutate, type ApiError } from '../core/transport'
-import type { Result } from '../lib/result'
+import { ok, type Result } from '../lib/result'
 import { Schema } from '../lib/wire-schema'
 import { decodeAttachmentRef, type AttachmentRef } from './attachments'
 
@@ -29,6 +29,38 @@ function decodeState(raw: unknown): OfficeEditorState {
   if (detail === undefined) throw new Error('편집기 설정에서 무엇이 잘못됐는지 빠졌습니다.')
   return { kind: 'misconfigured', detail }
 }
+
+/** The features that masc compares (`Workbook_feature`). */
+const WORKBOOK_FEATURES = [
+  'values', 'formulas', 'cell formats', 'bold inside a cell', 'layout', 'filters', 'input rules',
+  'conditional formats', 'comments', 'links', 'charts', 'pictures', 'shapes', 'sparklines', 'tables',
+  'pivot tables', 'inserted files', 'printing', 'protection', 'sheets', 'macros', 'other files',
+  'properties', 'names',
+] as const
+
+export type WorkbookFeature = (typeof WORKBOOK_FEATURES)[number]
+
+const LossesSchema = Schema.Struct({
+  features: Schema.Array(Schema.Struct({
+    feature: Schema.Literal(...WORKBOOK_FEATURES),
+    had: Schema.NonNegativeInt,
+    lost: Schema.NonNegativeInt,
+    /** The first places, each from the name of its sheet on. */
+    examples: Schema.Array(Schema.Array(Schema.String)),
+  })),
+  /** Kinds of XML element that vanish and that no feature speaks of. */
+  gone: Schema.Array(Schema.NonEmptyString),
+})
+
+export type SaveLosses = typeof LossesSchema.Type
+
+export type SaveTrial =
+  | { readonly kind: 'told'; readonly losses: SaveLosses }
+  /** The file may be edited, and nobody could tell what a save loses. */
+  | { readonly kind: 'unknown'; readonly detail: string }
+
+/** masc has no comparison (503), the converter cannot read the file (422), or this build cannot read the answer. */
+const isUnknown = ({ kind, status }: ApiError) => status === 503 || status === 422 || kind === 'decode'
 
 const EditSchema = Schema.Struct({
   ticket: Schema.NonEmptyString,
@@ -108,6 +140,19 @@ export function fetchOfficeEditorState(
   options: OfficeEditorRequestOptions = {},
 ): Promise<Result<OfficeEditorState, ApiError>> {
   return apiGet(OFFICE_EDITOR_PATH, { ...options, decode: decodeState })
+}
+
+/** Has the editor save the file with nothing changed. An error is one that an edit of the file would meet too. */
+export async function trySave(
+  attachment: Pick<AttachmentRef, 'sha256'>,
+  options: OfficeEditorRequestOptions = {},
+): Promise<Result<SaveTrial, ApiError>> {
+  const answer = await apiMutate('POST', `${OFFICE_EDITOR_PATH}/trials/${attachment.sha256}`, undefined, {
+    ...options,
+    decode: Schema.decodeUnknownSync(LossesSchema),
+  })
+  if (answer.ok) return ok({ kind: 'told', losses: answer.value })
+  return isUnknown(answer.error) ? ok({ kind: 'unknown', detail: answer.error.message }) : answer
 }
 
 export function startOfficeEdit(

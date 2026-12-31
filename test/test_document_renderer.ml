@@ -252,7 +252,8 @@ let test_office_cache_pages_and_gc () =
             | Document_renderer.Pdf _
             | Document_renderer.Export _
             | Document_renderer.Export_page _
-            | Document_renderer.Look _ ->
+            | Document_renderer.Look _
+            | Document_renderer.Workbook_losses ->
               Document_renderer.Reply_unavailable (Output_invalid "unexpected op"))
       ; sweep_orphans = (fun ~base_path:_ -> Ok 0)
       }
@@ -460,7 +461,8 @@ let test_hwp_prerendered_and_on_demand_pdf () =
             | Document_renderer.Page _
             | Document_renderer.Export _
             | Document_renderer.Export_page _
-            | Document_renderer.Look _ ->
+            | Document_renderer.Look _
+            | Document_renderer.Workbook_losses ->
               Document_renderer.Reply_unavailable (Output_invalid "unexpected op"))
       ; sweep_orphans = (fun ~base_path:_ -> Ok 0)
       }
@@ -502,7 +504,8 @@ let find_input path =
 let test_image_inputs_preserve_bytes_and_digest () =
   let paths =
     [ "Dockerfile"; "artifact-masc-charts.ts"; "hwpx_inline.py"; "page_blocks.py"
-    ; "page_browser.py"; "page_export.py"; "page_look.py"; "word_reference.py"; "workbook.py"; "worker.py" ]
+    ; "page_browser.py"; "page_export.py"; "page_look.py"; "word_reference.py"; "workbook.py"
+    ; "workbook_kept.py"; "worker.py" ]
   in
   let embedded =
     List.map
@@ -889,7 +892,8 @@ let test_export_format_tar_and_validation () =
                 | Export_format.Xlsx
                 | Export_format.Hwp )
             | Document_renderer.Export_page _
-            | Document_renderer.Look _ ->
+            | Document_renderer.Look _
+            | Document_renderer.Workbook_losses ->
               Document_renderer.Reply_unavailable (Output_invalid "unexpected op"))
       ; sweep_orphans = (fun ~base_path:_ -> Ok 0)
       }
@@ -987,6 +991,47 @@ let test_a_look_holds_the_screens_that_were_asked_for () =
     (Document_renderer.worker_command (Look { screen = Phone; first = 3 }))
 ;;
 
+let losses_tar manifest =
+  Document_renderer_tar.create_tar [ "manifest.json", manifest ] |> Result.get_ok
+;;
+
+let test_the_losses_of_a_workbook_are_read () =
+  let read manifest =
+    Document_renderer.validate_losses_tar (losses_tar manifest)
+    |> Result.map (fun { Document_renderer.features; gone } ->
+      ( List.map
+          (fun { Document_renderer.feature; had; lost; examples } ->
+             Workbook_feature.to_string feature, (had, lost), examples)
+          features
+      , gone ))
+    |> Result.to_option
+  in
+  let expected =
+    Alcotest.(
+      option (pair (list (triple string (pair int int) (list (list string)))) (list string)))
+  in
+  let loss ?(feature = "names") ?(had = 2) ?(lost = 1) ?(examples = {|[["_xlnm.Print_Titles","S!$1:$1"]]|}) () =
+    Printf.sprintf
+      {|{"features":[{"feature":"%s","had":%d,"lost":%d,"examples":%s}],"gone":["sp3d"]}|}
+      feature had lost examples
+  in
+  Alcotest.check expected "a lost name"
+    (Some ([ "names", (2, 1), [ [ "_xlnm.Print_Titles"; "S!$1:$1" ] ] ], [ "sp3d" ]))
+    (read (loss ()));
+  Alcotest.check expected "nothing lost" (Some ([], [])) (read {|{"features":[],"gone":[]}|});
+  List.iter
+    (fun (name, manifest) -> Alcotest.check expected name None (read manifest))
+    [ "a feature nobody knows", loss ~feature:"magic" ()
+    ; "more lost than there was", loss ~had:1 ~lost:2 ()
+    ; "nothing lost of a feature", loss ~lost:0 ~examples:"[]" ()
+    ; "lost without a place", loss ~examples:"[]" ()
+    ; "no list of what vanished", {|{"features":[]}|}
+    ; "no JSON", "<html/>"
+    ];
+  Alcotest.(check (list string)) "worker argv" [ "losses"; "xlsx" ]
+    (Document_renderer.worker_command Workbook_losses)
+;;
+
 let () =
   Alcotest.run
     "document_renderer"
@@ -1017,6 +1062,8 @@ let () =
             `Quick
             test_export_format_tar_and_validation
         ; Alcotest.test_case "page exports are checked by format" `Quick test_page_export_formats
+        ; Alcotest.test_case "the losses of a workbook are read" `Quick
+            test_the_losses_of_a_workbook_are_read
         ; Alcotest.test_case "a look holds the screens that were asked for" `Quick
             test_a_look_holds_the_screens_that_were_asked_for
         ] )

@@ -10,6 +10,7 @@ import glob
 import io
 import json
 import os
+from pathlib import Path
 import re
 import struct
 import subprocess
@@ -50,6 +51,7 @@ EXPORT_EXT = {
     "hwp": ".hwp",
 }
 PAGE_EXPORT_EXT = {**EXPORT_EXT, "markdown": ".md", "html": ".html"}
+LOSS_EXAMPLES = 5  # Enough to find the place in the workbook; the count says how many there are.
 HWPUNIT_PER_PIXEL = 75  # 7,200 to the inch, and a CSS pixel is 1/96 inch.
 # The page's own containers say nothing that a document can hold.
 PAGE_READER = "html-native_divs-native_spans"
@@ -810,9 +812,37 @@ def handle_look(screen: str, first: str, payload: bytes) -> None:
         ])
 
 
+def handle_losses(fmt: str, payload: bytes) -> None:
+    """What the second of two workbooks no longer says of the first."""
+    if fmt != "xlsx":
+        sys.stderr.write(f"losses are only told of xlsx, got: {fmt}\n")
+        sys.exit(1)
+    import workbook_kept
+
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="masc-losses-") as workdir:
+        files = extract_export_input_tar(payload, workdir)
+        if files.keys() != {"before.xlsx", "after.xlsx"}:
+            fail_refusal("corrupt", "losses are told of before.xlsx and after.xlsx")
+        before, after = Path(files["before.xlsx"]), Path(files["after.xlsx"])
+        try:
+            outcomes = workbook_kept.compare(before, after)
+            missing = workbook_kept.gone(before, after)
+        except (zipfile.BadZipFile, ET.ParseError, KeyError, ValueError, StopIteration) as exc:
+            fail_refusal("corrupt", f"a workbook could not be read: {exc!r}")
+    told = {
+        "features": [
+            {"feature": seen.feature, "had": seen.had, "lost": len(seen.lost), "examples": seen.lost[:LOSS_EXAMPLES]}
+            for seen in outcomes
+            if seen.lost
+        ],
+        "gone": missing,
+    }
+    emit_tar([("manifest.json", json.dumps(told, ensure_ascii=False).encode("utf-8"))])
+
+
 def main() -> None:
     if len(sys.argv) < 3:
-        sys.stderr.write("usage: worker.py <render <fmt> | page <n> | pdf <fmt> | export <fmt> | export-page <fmt> | look <screen> <first>>\n")
+        sys.stderr.write("usage: worker.py <render <fmt> | page <n> | pdf <fmt> | export <fmt> | export-page <fmt> | look <screen> <first> | losses <fmt>>\n")
         sys.exit(1)
     op = sys.argv[1]
     arg = sys.argv[2]
@@ -829,6 +859,8 @@ def main() -> None:
         handle_page_export(arg, payload)
     elif op == "look" and len(sys.argv) == 4:
         handle_look(arg, sys.argv[3], payload)
+    elif op == "losses":
+        handle_losses(arg, payload)
     else:
         sys.stderr.write(f"unknown operation: {op}\n")
         sys.exit(1)

@@ -63,6 +63,46 @@ val edit_of_ticket : secret:Secret.t -> string -> (edit, refusal) result
 (** The edit a ticket names, for a caller that has shown who it is in another
     way. *)
 
+(** What a save of a workbook loses is known by saving it. Before a person types,
+    the editor's server opens the workbook, changes nothing and saves it, and
+    masc compares the two (D4 of the design).
+
+    That server signs its request for the script of a trial and not the one for
+    the workbook, which the script opens. So the name of a trial is a secret: it
+    is random, and it leads to the workbook only while the trial runs. *)
+module Trial : sig
+  val prefix : string
+  (** The path of a trial's files, before its name. *)
+
+  type file =
+    | Script
+    | Workbook
+
+  val file_at : string -> (string * file) option
+  (** The trial's name and the file in the target of a request, when it is one of
+      a trial's two addresses and nothing else. *)
+
+  val service : editor:Public_base_url.t -> string
+  (** Where the editor's server takes an order. *)
+
+  val order : secret:Secret.t -> masc:Public_base_url.t -> string -> string
+  (** The body that has the editor's server run the script of the trial. *)
+
+  val script : masc:Public_base_url.t -> string -> string
+  (** Opens the workbook in the editor and saves it as it is. *)
+
+  val admit_script :
+    secret:Secret.t
+    -> masc:Public_base_url.t
+    -> authorization:string option
+    -> string
+    -> (unit, refusal) result
+
+  val saved : editor:Public_base_url.t -> string -> (Uri.t, string) result
+  (** The saved workbook that the answer to an order names, at the editor that
+      masc knows. *)
+end
+
 type news =
   | Being_edited  (** Someone joined the edit, for the first time or again. *)
   | Closed_unchanged  (** Nobody is left and nothing was typed. *)

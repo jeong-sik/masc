@@ -73,7 +73,7 @@ export async function fetchFrom({ where }, named) {
 
 export const spreadsheet = view => view.frames().find(frame => frame.url().includes('/spreadsheeteditor/'))
 
-/** The change that `kept.py` is told of as `Z1=1`. */
+/** The change that `workbook_kept.py` is told of as `Z1=1`. */
 export async function typeOneInZ1(view) {
   const sheet = spreadsheet(view)
   await sheet.locator('#ce-cell-name').fill('Z1')
@@ -83,6 +83,6 @@ export async function typeOneInZ1(view) {
   await view.keyboard.press('Enter')
 }
 
-/** What `kept.py` says of two files. */
-export const report = (...args) => execFileSync('python3', ['-I', `${root}scripts/harness/excel/kept.py`, ...args], { encoding: 'utf8' })
+/** What `workbook_kept.py` says of two files. */
+export const report = (...args) => execFileSync('python3', ['-I', `${root}assets/document-renderer/workbook_kept.py`, ...args], { encoding: 'utf8' })
 export const compared = (before, after) => report('--nothing-lost', before, after, 'Z1=1')

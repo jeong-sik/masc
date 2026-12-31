@@ -5,7 +5,8 @@
   ../assets/document-renderer/page_blocks.py ../assets/document-renderer/page_browser.py
   ../assets/document-renderer/page_export.py ../assets/document-renderer/page_look.py
   ../assets/document-renderer/word_reference.py
-  ../assets/document-renderer/workbook.py ../assets/document-renderer/worker.py
+  ../assets/document-renderer/workbook.py ../assets/document-renderer/workbook_kept.py
+  ../assets/document-renderer/worker.py
   ../dashboard/src/lib/artifact-masc-charts.ts
   fixtures/document_renderer/rhwp.hwp)
  (libraries alcotest masc masc.agent_core.digest masc.attachment_store masc.fs_compat masc.media_format unix yojson zipc))

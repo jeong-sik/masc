@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DOCUMENT_FORMAT_WIRE_MIME, type AttachmentRef } from '../../api/attachments'
 import { authSession } from '../../core/auth'
@@ -40,14 +40,15 @@ const json = (body: unknown, status = 200) =>
 /** masc, as far as this window sees it. [now] is read again at each request. */
 function server({
   state = { state: 'ready', editor: EDITOR }, being_edited = true, closings = 0, saves = [] as unknown[],
+  trial = () => json({ features: [], gone: [] }),
+  edit = () => json({ ticket: 'ticket.1', editor: EDITOR, configuration: CONFIGURATION }, 201),
 } = {}) {
   const now = { being_edited, closings, saves }
   const fetchImpl = vi.fn<typeof fetch>(async (input) => {
     const { pathname } = new URL(String(input), 'http://localhost')
     if (pathname.endsWith('/office-editor')) return json(state)
-    if (pathname.includes('/office-editor/edits/')) {
-      return json({ ticket: 'ticket.1', editor: EDITOR, configuration: CONFIGURATION }, 201)
-    }
+    if (pathname.endsWith(`/office-editor/trials/${SHA}`)) return trial()
+    if (pathname.includes('/office-editor/edits/')) return edit()
     if (pathname.endsWith('/office-editor/saves/ticket.1')) return json(now)
     return new Response(null, { status: 404 })
   })
@@ -93,7 +94,41 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+const edits = (fetchImpl: ReturnType<typeof server>['fetchImpl']) =>
+  fetchImpl.mock.calls.filter(([input]) => String(input).includes('/office-editor/edits/')).length
+
 describe('<ExcelEditorModal>', () => {
+  it('opens nothing until the person accepts what a save loses', async () => {
+    const { fetchImpl } = server({
+      trial: () => json({
+        features: [{ feature: 'names', had: 9, lost: 7, examples: [['_xlnm.Print_Titles', 'S!$1:$1']] }],
+        gone: ['pivotTableDefinition16'],
+      }),
+    })
+    open(fetchImpl)
+    const told = await screen.findByTestId('excel-save-losses')
+    for (const text of ['9개 중 7개', '_xlnm.Print_Titles · S!$1:$1', '그 밖에 6개', 'pivotTableDefinition16']) {
+      expect(told.textContent).toContain(text)
+    }
+    expect(edits(fetchImpl)).toBe(0)
+
+    fireEvent.click(screen.getByTestId('excel-editor-accept'))
+    await screen.findByTestId('excel-editor-frame')
+    expect(edits(fetchImpl)).toBe(1)
+  })
+
+  it('says that nobody could tell, and lets the person go on', async () => {
+    const { fetchImpl } = server({ trial: () => json({ error: 'document renderer image is not installed' }, 503) })
+    const onClose = open(fetchImpl)
+    const warning = await screen.findByTestId('excel-editor-warning')
+    expect(warning.textContent).toContain('document renderer image is not installed')
+    expect(edits(fetchImpl)).toBe(0)
+    close()
+    expect(onClose).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByTestId('excel-editor-accept'))
+    await screen.findByTestId('excel-editor-frame')
+  })
+
   it('gives the signed configuration to the editor and to nobody else', async () => {
     open(server().fetchImpl)
     const frame = await screen.findByTestId<HTMLIFrameElement>('excel-editor-frame')
@@ -292,10 +327,24 @@ describe('<ExcelEditorModal>', () => {
     expect(screen.queryByTestId('excel-editor-frame')).toBeNull()
   })
 
-  it('shows why an edit did not start', async () => {
-    open(vi.fn<typeof fetch>(async () => json({ error: 'only .xlsx files open for editing' }, 415)))
-    expect((await screen.findByTestId('excel-editor-error')).textContent)
-      .toContain('only .xlsx files open for editing')
+  it('shows why the file may not be edited, and tries the save again when asked', async () => {
+    let answers = () => json({ error: 'only .xlsx files open for editing' }, 415)
+    const { fetchImpl } = server({ trial: () => answers() })
+    open(fetchImpl)
+    const refused = await screen.findByTestId('excel-editor-error')
+    expect(refused.textContent).toContain('only .xlsx files open for editing')
+    expect(screen.queryByTestId('excel-editor-accept')).toBeNull()
+    expect(edits(fetchImpl)).toBe(0)
+
+    answers = () => json({ features: [], gone: [] })
+    fireEvent.click(within(refused).getByRole('button'))
+    await screen.findByTestId('excel-editor-frame')
+  })
+
+  it('shows why an accepted edit did not start', async () => {
+    const { fetchImpl } = server({ edit: () => json({ error: 'the editor is not set up' }, 503) })
+    open(fetchImpl)
+    expect((await screen.findByTestId('excel-editor-error')).textContent).toContain('the editor is not set up')
     expect(screen.queryByTestId('excel-editor-frame')).toBeNull()
   })
 })

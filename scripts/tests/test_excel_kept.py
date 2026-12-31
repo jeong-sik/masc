@@ -1,4 +1,4 @@
-"""What scripts/harness/excel/kept.py calls lost, on workbooks written by hand."""
+"""What assets/document-renderer/workbook_kept.py calls lost, on workbooks written by hand."""
 
 import importlib.util
 from pathlib import Path
@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from zipfile import ZipFile
 
-SCRIPT = Path(__file__).parents[1] / "harness/excel/kept.py"
+SCRIPT = Path(__file__).parents[2] / "assets/document-renderer/workbook_kept.py"
 spec = importlib.util.spec_from_file_location("excel_kept", SCRIPT)
 assert spec is not None and spec.loader is not None
 kept = importlib.util.module_from_spec(spec)

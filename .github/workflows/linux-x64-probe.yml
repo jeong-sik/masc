@@ -229,7 +229,7 @@ jobs:
           for file in excel/before/*.xls[xm]; do
             name=$(basename "$file")
             echo "== $name" >> excel/kept.txt
-            python3 -I scripts/harness/excel/kept.py "$file" "excel/after/$name" Z1=1 >> excel/kept.txt 2>&1 || failed=1
+            python3 -I assets/document-renderer/workbook_kept.py "$file" "excel/after/$name" Z1=1 >> excel/kept.txt 2>&1 || failed=1
           done
           cat excel/kept.txt
           { echo '```'; cat excel/kept.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

@@ -1,6 +1,6 @@
 """Say what an Excel file still has after an editor saved it.
 
-    python3 -I scripts/harness/excel/kept.py [--nothing-lost] <before.xlsx> <after.xlsx> [Z1=1]
+    python3 -I assets/document-renderer/workbook_kept.py [--nothing-lost] <before.xlsx> <after.xlsx> [Z1=1]
 
 A cell and its value after the files must be in the saved one. With
 --nothing-lost a lost fact is a failure too, and not only told.

@@ -4,6 +4,7 @@ import contextlib
 from datetime import date
 from decimal import Decimal
 import io
+import json
 from pathlib import Path
 import runpy
 import sys
@@ -374,6 +375,78 @@ class WorkerTests(unittest.TestCase):
         self.assertIn(next(shapes.iter(hh + "heading")).get("level"), levels)
         with self.assertRaises(ValueError):
             INLINE["write_unnumbered"](str(unnumbered), str(twice))
+
+
+class WorkbookLossTests(unittest.TestCase):
+    MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    REPEATED = '<definedNames><definedName name="_xlnm.Print_Titles">S!$1:$1</definedName></definedNames>'
+
+    def workbook(self, cells: dict[str, str], names: str = "") -> bytes:
+        def links(*rows: tuple[str, str]) -> str:
+            made = "".join(f'<Relationship Id="{kind}" Type="{self.OFFICE}/{kind}" Target="{to}"/>' for kind, to in rows)
+            return f'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{made}</Relationships>'
+
+        row = "".join(f'<c r="{place}"><v>{value}</v></c>' for place, value in cells.items())
+        made = io.BytesIO()
+        with zipfile.ZipFile(made, "w") as book:
+            book.writestr("_rels/.rels", links(("officeDocument", "xl/workbook.xml")))
+            book.writestr("xl/workbook.xml", f'<workbook xmlns="{self.MAIN}" xmlns:r="{self.OFFICE}"><sheets><sheet name="S" r:id="worksheet"/></sheets>{names}</workbook>')
+            book.writestr("xl/_rels/workbook.xml.rels", links(("worksheet", "sheet.xml"), ("styles", "styles.xml")))
+            book.writestr("xl/styles.xml", f'<styleSheet xmlns="{self.MAIN}"><fonts><font/></fonts><fills><fill/></fills><cellXfs><xf/></cellXfs></styleSheet>')
+            book.writestr("xl/sheet.xml", f'<worksheet xmlns="{self.MAIN}"><sheetData><row r="1">{row}</row></sheetData></worksheet>')
+        return made.getvalue()
+
+    def told(self, **books: bytes) -> tuple[int, dict[str, object], str]:
+        """How the worker ended, what it answered, and what it refused with."""
+        packed = io.BytesIO()
+        with tarfile.open(fileobj=packed, mode="w", format=tarfile.USTAR_FORMAT) as archive:
+            for name, content in books.items():
+                entry = tarfile.TarInfo(f"{name}.xlsx")
+                entry.size = len(content)
+                archive.addfile(entry, io.BytesIO(content))
+        answer, said = io.TextIOWrapper(io.BytesIO()), io.StringIO()
+        with contextlib.redirect_stdout(answer), contextlib.redirect_stderr(said):
+            try:
+                WORKER["handle_losses"]("xlsx", packed.getvalue())
+            except SystemExit as ended:
+                return int(str(ended.code)), {}, said.getvalue()
+        with tarfile.open(fileobj=io.BytesIO(answer.buffer.getvalue())) as archive:
+            manifest = archive.extractfile("manifest.json")
+            assert manifest is not None
+            return 0, json.load(manifest), said.getvalue()
+
+    def test_a_lost_feature_is_counted_and_shown_by_its_first_places(self) -> None:
+        cells = {f"{column}1": "1" for column in "ABCDEFGH"}
+        _, told, _ = self.told(before=self.workbook(cells, self.REPEATED), after=self.workbook({"A1": "1"}))
+        self.assertEqual(
+            {
+                "features": [
+                    {"feature": "values", "had": 8, "lost": 7, "examples": [["S", f"{column}1", "1"] for column in "BCDEF"]},
+                    {"feature": "names", "had": 1, "lost": 1, "examples": [["_xlnm.Print_Titles", "S!$1:$1"]]},
+                ],
+                "gone": ["definedName", "definedNames"],
+            },
+            told,
+        )
+
+    def test_a_file_that_keeps_everything_loses_nothing(self) -> None:
+        same = self.workbook({"A1": "1"}, self.REPEATED)
+        self.assertEqual((0, {"features": [], "gone": []}, ""), self.told(before=same, after=same))
+
+    def test_what_is_no_workbook_is_refused_and_not_called_whole(self) -> None:
+        good = self.workbook({"A1": "1"})
+        empty = io.BytesIO()
+        zipfile.ZipFile(empty, "w").close()
+        for name, books in {
+            "not a zip": {"before": good, "after": b"<html/>"},
+            "a zip of something else": {"before": good, "after": empty.getvalue()},
+            "only one file": {"before": good},
+        }.items():
+            with self.subTest(name):
+                code, _, said = self.told(**books)
+                self.assertEqual(2, code)
+                self.assertTrue(said.startswith("MASC_DOC_REFUSAL:corrupt:"), said)
 
 
 class PageTests(unittest.TestCase):

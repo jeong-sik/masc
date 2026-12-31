@@ -180,6 +180,86 @@ let admit_read ~secret ~masc ~authorization ~ticket =
   if holds fields "url" (document_address ~masc ticket) then Ok edit else Error Another_document
 ;;
 
+(* The file an address of the editor names, at the editor that masc knows. *)
+let file_at_editor ~editor address =
+  match Url_text.read address with
+  | Some named when String.starts_with ~prefix:"/" (Uri.path named) ->
+    Some (Uri.of_string (at editor (Uri.path_and_query named)))
+  | Some _ | None -> None
+;;
+
+module Trial = struct
+  let prefix = "/api/v1/office-editor/trials/"
+
+  type file =
+    | Script
+    | Workbook
+
+  let extension = function
+    | Script -> "docbuilder"
+    | Workbook -> "xlsx"
+  ;;
+
+  let file_of_extension = function
+    | "docbuilder" -> Some Script
+    | "xlsx" -> Some Workbook
+    | _ -> None
+  ;;
+
+  let file_at target =
+    match Option.map (String.split_on_char '.') (ticket_at ~prefix target) with
+    | Some [ name; extension ] when not (String.equal name "") ->
+      Option.map (fun file -> name, file) (file_of_extension extension)
+    | Some _ | None -> None
+  ;;
+
+  let address ~masc name file = at masc (prefix ^ name ^ "." ^ extension file)
+  let service ~editor = at editor "/docbuilder"
+
+  let order ~secret ~masc name =
+    let content =
+      `Assoc [ "async", `Bool false; "url", `String (address ~masc name Script) ]
+    in
+    Yojson.Safe.to_string (`Assoc [ "token", `String (token secret content) ])
+  ;;
+
+  let saved_name = "saved.xlsx"
+
+  (* The editor loads a workbook at the first line that is not builder's own.
+     With no such line builder writes the file without the editor, and it loses
+     less than a person's save does. *)
+  let script ~masc name =
+    let text value = Yojson.Safe.to_string (`String value) in
+    String.concat
+      "\n"
+      [ Printf.sprintf "builder.OpenFile(%s, \"\");" (text (address ~masc name Workbook))
+      ; "Api.GetActiveSheet();"
+      ; Printf.sprintf "builder.SaveFile(\"xlsx\", %s);" (text saved_name)
+      ; "builder.CloseFile();"
+      ; ""
+      ]
+  ;;
+
+  let admit_script ~secret ~masc ~authorization name =
+    Result.bind (signed_fields ~secret ~authorization) (fun fields ->
+      if holds fields "url" (address ~masc name Script) then Ok () else Error Another_document)
+  ;;
+
+  let saved ~editor answer =
+    match Yojson.Safe.from_string answer with
+    | exception Yojson.Json_error detail -> Error ("the editor's answer cannot be read: " ^ detail)
+    | `Assoc fields ->
+      (match List.assoc_opt "error" fields, List.assoc_opt "urls" fields with
+       | Some (`Int code), (Some _ | None) ->
+         Error (Printf.sprintf "the editor could not save the file (error %d)" code)
+       | (Some _ | None), Some (`Assoc urls) ->
+         Option.bind (text_field urls saved_name) (file_at_editor ~editor)
+         |> Option.to_result ~none:"the editor names no saved file"
+       | (Some _ | None), (Some _ | None) -> Error "the editor names no saved file")
+    | _ -> Error "the editor's answer is not an object"
+  ;;
+end
+
 type news =
   | Being_edited
   | Closed_unchanged
@@ -196,10 +276,8 @@ type news =
 let saved_file ~editor fields =
   match text_field fields "url" with
   | Some address ->
-    (match Url_text.read address with
-     | Some named when String.starts_with ~prefix:"/" (Uri.path named) ->
-       Ok (Uri.of_string (at editor (Uri.path_and_query named)))
-     | Some _ | None -> Error (Unreadable "it names no saved file"))
+    file_at_editor ~editor address
+    |> Option.to_result ~none:(Unreadable "it names no saved file")
   | None -> Error (Unreadable "it names no saved file")
 ;;
 

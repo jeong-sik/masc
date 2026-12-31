@@ -67,6 +67,25 @@ export interface DelegationSource {
   readonly expansion?: Pick<TranscriptExpansion, 'details' | 'setDetail'>
 }
 
+// What the operator opened under one source turn. A row that scrolls out of the
+// window and returns finds its panels open. A row the server no longer lists
+// does not: opening a peer's answer again takes another click.
+const scopeOf = ({ epoch, keeper, turn }: DelegationSource) => `delegation:${JSON.stringify([epoch, keeper, turn])}:`
+const turnScope = (source: DelegationSource) => scopeOf(source) + 'turn:'
+const replyKey = (source: DelegationSource, { peer, operationRef, execution }: CollaborationBranch) =>
+  scopeOf(source) + 'reply:' + JSON.stringify([peer, operationRef, execution?.turnRef ?? ''])
+
+function closeOthers(source: DelegationSource, shown: ReadonlySet<string> = new Set()) {
+  if (!source.expansion) return
+  const { details, setDetail } = source.expansion
+  const turns = turnScope(source)
+  for (const [key, open] of Object.entries(details)) {
+    if (!open || shown.has(key) || !key.startsWith(scopeOf(source))) continue
+    setDetail(key, false)
+    if (key.startsWith(turns)) closeOthers({ ...source, turn: key.slice(turns.length) })
+  }
+}
+
 function Reply({ selection }: { readonly selection: DelegatedReply }) {
   const { keeper, turn, peer, operation, execution } = selection
   const read = useKeeperRead(useCallback((signal: AbortSignal) =>
@@ -97,7 +116,7 @@ function Dispatch({ source, branch }: { readonly source: DelegationSource; reado
   const [localExpanded, setLocalExpanded] = useState(false)
   const [label, tone] = phases[branch.state]
   const { peer, operationRef, execution, returns } = branch
-  const toggleKey = `delegation:reply:${JSON.stringify([source.epoch, source.keeper, source.turn, peer, operationRef, execution?.turnRef ?? ''])}`
+  const toggleKey = replyKey(source, branch)
   const expanded = source.expansion ? (source.expansion.details[toggleKey] ?? false) : localExpanded
   const expand = (next: boolean) => {
     if (source.expansion) source.expansion.setDetail(toggleKey, next)
@@ -131,11 +150,12 @@ function Dispatch({ source, branch }: { readonly source: DelegationSource; reado
 // evidence under that turn, and only look it up when the operator opens it.
 function ApprovalTurn({ source, turn }: { readonly source: DelegationSource; readonly turn: string }) {
   const [localExpanded, setLocalExpanded] = useState(false)
-  const toggleKey = `delegation:turn:${JSON.stringify([source.epoch, source.keeper, source.turn, turn])}`
+  const toggleKey = turnScope(source) + turn
   const expanded = source.expansion ? (source.expansion.details[toggleKey] ?? false) : localExpanded
   const expand = (next: boolean) => {
     if (source.expansion) source.expansion.setDetail(toggleKey, next)
     else setLocalExpanded(next)
+    if (!next) closeOthers({ ...source, turn })
   }
   const label = turn.slice(turn.lastIndexOf('#'))
   return html`
@@ -182,7 +202,16 @@ function Evidence({ source, successor = false }: { readonly source: DelegationSo
     return () => { frames(); reconnect(); resync() }
   }, [keeper, data, refresh, followApproval])
 
-  if (!data && !read.received && read.error === null) return html`<span role="status">위임 기록 확인 중…</span>`
+  const answered = data !== null || read.received || read.error !== null
+  useEffect(() => {
+    if (!answered) return
+    closeOthers(source, new Set([
+      ...data?.branches.filter(b => b.relation === 'DISPATCHED').map(b => replyKey(source, b)) ?? [],
+      ...handoff?.turns.map(hit => turnScope(source) + hit.turnRef) ?? [],
+    ]))
+  }, [answered, source, data, handoff])
+
+  if (!answered) return html`<span role="status">위임 기록 확인 중…</span>`
   const sent = data?.branches.filter(b => b.relation === 'DISPATCHED') ?? []
   const follow = followApproval && (!handoff || handoff.pending || handoff.turns.length > 0)
   const empty = data && !data.partial && sent.length === 0

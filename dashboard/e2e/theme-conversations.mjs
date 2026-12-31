@@ -65,11 +65,14 @@ async function checkReadingPosition(page, visit) {
   await visit(keeperPath('mist', 'chat'), '.kp-chat-feed .kp-msg')
   const chat = page.locator('.kp-chat-main')
   const field = chat.locator('.kp-chat-picture')
-  const messages = chat.locator('.kp-chat-feed .kp-msg')
-  await messages.nth(23).waitFor()
-  assert.equal(await messages.count(), 24)
+  const list = chat.locator('.kp-chat-list')
+  const message = id => chat.locator(`.kp-chat-feed [data-chat-item-key="message:${id}"]`)
+  // The feed draws only the rows near the reading position. It opens on the
+  // last message, so go up for the one to read.
+  await message('answer-11').waitFor()
   await page.evaluate(() => document.fonts.ready)
-  const row = await messages.nth(8).elementHandle()
+  await list.evaluate(node => { node.scrollTop = 0 })
+  const row = message('question-4')
   await row.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
   await chat.getByTestId('chat-scroll-bottom').waitFor()
   const read = () => row.evaluate(node => ({
@@ -90,8 +93,8 @@ async function checkReadingPosition(page, visit) {
   await page.locator('.kp-chat-main[data-illustration="quiet"]').waitFor()
   assert.deepEqual(await read(), anchor)
   await chat.locator('.kp-chat-jump').press('Enter')
-  await messages.last().and(page.locator('[data-chat-landmark]:focus')).waitFor()
-  assert.ok((await read()).scrollTop > anchor.scrollTop)
+  await message('answer-11').locator('[data-chat-landmark]:focus').waitFor()
+  assert.ok(await list.evaluate(node => node.scrollTop) > anchor.scrollTop)
 }
 
 async function checkPersonalBar(page, personal, size, capture) {

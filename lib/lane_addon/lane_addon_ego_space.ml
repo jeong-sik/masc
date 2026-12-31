@@ -185,8 +185,9 @@ let known_ego ~access ~replacing (e : Lane_addon_instance.entry) =
    is no more than ego's own Space list says, which every caller may read
    (RFC-browser-ego-spaces 4.4). An installation the operator attached is the
    operator's to replace: the configuration pass for a declaration, Detach
-   for the rest. *)
-let why_not_opened ~name why =
+   for the rest. [passed_over] is the browser the Space would have opened in,
+   had the caller asked for no Profile. *)
+let why_not_opened ~name ~passed_over why =
   let operators e reason = Printf.sprintf
     "ego Space %S is declared by an installation the operator attached, and it is not serving: %s"
     name (Lane_addon_instance.unready_message e reason) in
@@ -205,7 +206,12 @@ let why_not_opened ~name why =
       "no ego Space is opened while an ego installation the operator attached is failed, because no ego command is served in the meantime; ask again once it serves or the operator has replaced or detached it: %s"
       (Lane_addon_instance.unready_message e reason)
   | Opening.No_package ->
-      "no ego browser installation the operator attached is running, so there is no ego package to open a Space with"
+      (match passed_over with
+       | Some Browser_lane.Backend.Masc -> Printf.sprintf
+           "only ego lite can have the Profile asked for, and no ego lite installation the operator attached is running; masc's own browser has the one Profile %S, so give that id to open the Space there with the sign-ins of that browser"
+           Browser_lane.Backend.masc_profile
+       | Some Browser_lane.Backend.Ego | None ->
+           "no ego browser installation the operator attached is running, so there is no ego package to open a Space with")
   | Opening.No_profile_is_known ->
       "open_space needs a profile here: no ego Space the operator declared names a browser Profile to open another Space in; give the id of a browser Profile, such as Default; list_spaces on an ego connection lists the ids"
   | Opening.Several_profiles declared -> Printf.sprintf
@@ -322,7 +328,10 @@ let open_ego_space ~replacing ~config ~access ~name ~profile =
     | Opening.Wait_until_gone old -> Ok (After { old; was_live = false })
     | Opening.Stop_first (old, was_live) -> stop old ~was_live
     | Opening.Start_with (source, profile_id) -> attach source ~profile_id
-    | Opening.Refuse why -> refused (why_not_opened ~name why)) in
+    | Opening.Refuse why ->
+        let without_profile = browser_for ~name ~profile:None entries in
+        let passed_over = if without_profile = backend then None else Some without_profile in
+        refused (why_not_opened ~name ~passed_over why)) in
   (* The name is looked for again once an installation that went first is
      gone. [stopped] says an earlier round stopped a live one. *)
   let rec place ~stopped = match step () with

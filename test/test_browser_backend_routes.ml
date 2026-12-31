@@ -351,7 +351,12 @@ let another_profile_opens_in_ego_beside_mascs_own_browser () =
         (Lane_addon_browser_service.browser_services ~config ~access:Lane_addon_sources.Operator_configuration) in
       check bool "on an installation of ego lite" true (service.backend=B.Backend.Ego);
       answers ~config theirs;
-      answers ~config own)
+      answers ~config own);
+  run_opening ~opened:[] [one Masc [own]] (fun ~config ~own:_ ~attached:_ ->
+    let before=installations ~config in
+    refused_saying "ego lite is not there" "masc's own browser has the one Profile \"Default\""
+      (open_space ~config ~name:"Keeper space" ~profile:"Profile 1");
+    check (list string) "and nothing was started" before (installations ~config))
 
 (* A name is not one Keeper's: the runtime records that a caller opened an
    installation, not which one. *)

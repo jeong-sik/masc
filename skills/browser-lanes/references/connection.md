@@ -121,9 +121,13 @@ lane·clientId·tabId 없이 부르고, 응답의 `clientId`로 이어서 작업
   새로 연결할 때 직접 지정했으면 `requested`, 운영자 선언을 따랐으면 `operator_declaration`이다.
   MASC를 재시작한 뒤 ego에 같은 이름의 Space가 남아 있어도 MASC의 연결이 없으면 새로 연결한다.
   Profile을 확인할 수 없으면 두 값은 null이다. 로그인한 계정은 해당 사이트에서 확인한다.
-- 다른 Profile의 로그인이 필요하면 `profile`에 그 Profile의 id를 준다(예: `Default`). 표시 이름이 아니다.
+- 다른 Profile의 로그인이 필요하면 `profile`에 그 Profile의 id를 준다(예: `Profile 1`). 표시 이름이 아니다.
   id는 `list_spaces`의 `profiles`에서 읽는다. MASC의 브라우저에는 `Default` 하나뿐이다. 둘 다 연결돼 있으면 다른 Profile은
   `browser`가 `ego_lite`인 연결에서 읽고, 그 id를 주면 Space가 ego lite에 열린다.
+  `Default`는 두 브라우저에 다 있어서, 둘 다 연결돼 있으면 새 이름은 MASC의 브라우저에 열린다. ego lite의 `Default`
+  로그인이 필요하면 `BrowserTabs mode=connections`에서 `browser`가 `ego_lite`인 연결을 고른다. 그 `clientId`로 부른
+  `list_spaces`에서 `spaceId`와 같은 Space의 `profileId`가 `Default`이면 그 `clientId`로 일한다. 그런 연결이 없으면
+  운영자에게 알린다.
   같은 Profile의 Space는 로그인을 같이 쓴다. `spaceIsolatesSiteData`는 false다.
   Space만 바꿔서는 기존 사이트 저장값을 보호할 수 없다.
 - Profile을 대신 골라 줄 수 없으면 거절한다. `list_spaces`의 `profiles`에서 골라 다시 부른다.

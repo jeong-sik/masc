@@ -143,7 +143,11 @@ says so and lists the Profiles the operator declared. The answer
 carries the new connection's `clientId` and its `browser`. Where masc's own
 browser is connected too, a new name opens there, and in ego lite while that
 browser has no live installation: a Space of the same name in the other browser
-is another one, with other tabs and sign-ins. One name is one
+is another one, with other tabs and sign-ins. A `profile` other than `Default`
+opens in ego lite, because masc's own browser has no other. `Default` is an id
+both have, so with both connected a new name with it opens in masc's own browser;
+for the `Default` sign-ins of ego lite, work by its `clientId` in a connected
+Space there whose `profileId` in `list_spaces` is `Default`. One name is one
 Space: a name that is already open answers that connection with `alreadyOpen`. Names are shared
 between Keepers, so that Space may be one another Keeper opened: put your own
 Keeper name in the name of a Space only you use, and when a Space you were

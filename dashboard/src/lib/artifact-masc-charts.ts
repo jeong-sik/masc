@@ -649,6 +649,30 @@ function showsCategoryLabel(index: number, count: number, stride: number): boole
   return index === count - 1 || (index % stride === 0 && count - 1 - index >= stride)
 }
 
+const CATEGORY_NAME_SIZE = 11
+
+/**
+ * What stands under the drawing for each category that gets a name, by its index.
+ * `step` is the room of one category. When two different names would look the same,
+ * as `12/16` and `12/17` do in `12/…`, fewer names stand there with more room each.
+ */
+function categoryLabels(names: readonly string[], step: number, leastStride: number): ReadonlyMap<number, string> {
+  for (let stride = Math.max(leastStride, Math.ceil(LEAST_LABEL_PX / step)); ; stride += 1) {
+    const labels = new Map<number, string>()
+    const nameOf = new Map<string, string>()
+    let distinct = true
+    for (const [index, name] of names.entries()) {
+      if (!showsCategoryLabel(index, names.length, stride)) continue
+      const label = fitToWidth(name, CATEGORY_NAME_SIZE, step * stride)
+      if ((nameOf.get(label) ?? name) !== name) distinct = false
+      nameOf.set(label, name)
+      labels.set(index, label)
+    }
+    // A stride as long as the row leaves the last name alone, so this ends.
+    if (distinct) return labels
+  }
+}
+
 function renderColumnChart(doc: Document, svg: SVGElement, data: MascChartData, width: number): number {
   const allVals = collectFiniteValues(data.series)
   const scale = computeNiceScale(Math.min(...allVals), Math.max(...allVals), true, 4)
@@ -683,8 +707,7 @@ function renderColumnChart(doc: Document, svg: SVGElement, data: MascChartData, 
   const barW = Math.max(1, Math.min(44, (groupW - barGap * (seriesCount - 1)) / seriesCount))
   const totalBarsW = barW * seriesCount + barGap * (seriesCount - 1)
   const barRadius = Math.min(3, barW / 2)
-  const labelStride = Math.max(catCount > 12 ? Math.ceil(catCount / 10) : 1, Math.ceil(LEAST_LABEL_PX / slotW))
-  const maxLabelUnits = Math.max(4, Math.floor((slotW * labelStride) / 7.5))
+  const labels = categoryLabels(data.categories, slotW, catCount > 12 ? Math.ceil(catCount / 10) : 1)
 
   for (let c = 0; c < catCount; c += 1) {
     const cat = data.categories[c]!
@@ -710,7 +733,8 @@ function renderColumnChart(doc: Document, svg: SVGElement, data: MascChartData, 
       svg.appendChild(rect)
     }
 
-    if (showsCategoryLabel(c, catCount, labelStride)) {
+    const label = labels.get(c)
+    if (label !== undefined) {
       const labelEl = createSvgEl(
         doc,
         'text',
@@ -719,9 +743,9 @@ function renderColumnChart(doc: Document, svg: SVGElement, data: MascChartData, 
           y: (height - 18).toFixed(1),
           'text-anchor': 'middle',
           fill: 'var(--fg-2)',
-          'font-size': 11,
+          'font-size': CATEGORY_NAME_SIZE,
         },
-        truncateToVisualWidth(cat, maxLabelUnits),
+        label,
       )
       appendTitle(doc, labelEl, cat)
       svg.appendChild(labelEl)
@@ -917,33 +941,23 @@ function renderLineChart(doc: Document, svg: SVGElement, data: MascChartData, wi
       ? marginLeft + plotW / 2
       : marginLeft + (idx / (catCount - 1)) * plotW
 
-  const labelStride = Math.max(
-    catCount > 10 ? Math.ceil(catCount / 8) : 1,
-    Math.ceil((LEAST_LABEL_PX * catCount) / plotW),
-  )
-  const maxLabelUnits = Math.max(4, Math.floor(((plotW / Math.max(1, catCount)) * labelStride) / 7.5))
-
-  for (let c = 0; c < catCount; c += 1) {
-    if (showsCategoryLabel(c, catCount, labelStride)) {
-      const cat = data.categories[c]!
-      const label = truncateToVisualWidth(cat, maxLabelUnits)
-      // The first and the last point stand near the edge; their names stay inside it.
-      const half = estimateTextWidthPx(label, 11) / 2
-      const labelEl = createSvgEl(
-        doc,
-        'text',
-        {
-          x: Math.max(half, Math.min(width - half, xOfIndex(c))).toFixed(1),
-          y: (height - 18).toFixed(1),
-          'text-anchor': 'middle',
-          fill: 'var(--fg-2)',
-          'font-size': 11,
-        },
-        label,
-      )
-      appendTitle(doc, labelEl, cat)
-      svg.appendChild(labelEl)
-    }
+  for (const [c, label] of categoryLabels(data.categories, plotW / catCount, catCount > 10 ? Math.ceil(catCount / 8) : 1)) {
+    // The first and the last point stand near the edge; their names stay inside it.
+    const half = estimateTextWidthPx(label, CATEGORY_NAME_SIZE) / 2
+    const labelEl = createSvgEl(
+      doc,
+      'text',
+      {
+        x: Math.max(half, Math.min(width - half, xOfIndex(c))).toFixed(1),
+        y: (height - 18).toFixed(1),
+        'text-anchor': 'middle',
+        fill: 'var(--fg-2)',
+        'font-size': CATEGORY_NAME_SIZE,
+      },
+      label,
+    )
+    appendTitle(doc, labelEl, data.categories[c]!)
+    svg.appendChild(labelEl)
   }
 
   for (let s = 0; s < data.series.length; s += 1) {
@@ -1035,8 +1049,7 @@ function renderStackedChart(doc: Document, svg: SVGElement, data: MascChartData,
   const catCount = data.categories.length
   const slotW = plotW / catCount
   const barW = Math.max(1, Math.min(56, slotW * 0.68))
-  const labelStride = Math.max(catCount > 12 ? Math.ceil(catCount / 10) : 1, Math.ceil(LEAST_LABEL_PX / slotW))
-  const maxLabelUnits = Math.max(4, Math.floor((slotW * labelStride) / 7.5))
+  const labels = categoryLabels(data.categories, slotW, catCount > 12 ? Math.ceil(catCount / 10) : 1)
   const totalLabels = totals.map((total) => formatDataValueNumber(total, scale.step))
   // Totals stand over every bar or over none, so a bare bar never looks special.
   const totalsFit = totalLabels.every((label) => estimateTextWidthPx(label, 11) + 4 <= slotW)
@@ -1087,7 +1100,8 @@ function renderStackedChart(doc: Document, svg: SVGElement, data: MascChartData,
       svg.appendChild(valueLabel(center, yOf(below) - 6, totalLabels[c]!, 'var(--fg-1)'))
     }
 
-    if (c % labelStride === 0) {
+    const label = labels.get(c)
+    if (label !== undefined) {
       const labelEl = createSvgEl(
         doc,
         'text',
@@ -1096,9 +1110,9 @@ function renderStackedChart(doc: Document, svg: SVGElement, data: MascChartData,
           y: (height - 18).toFixed(1),
           'text-anchor': 'middle',
           fill: 'var(--fg-2)',
-          'font-size': 11,
+          'font-size': CATEGORY_NAME_SIZE,
         },
-        truncateToVisualWidth(cat, maxLabelUnits),
+        label,
       )
       appendTitle(doc, labelEl, cat)
       svg.appendChild(labelEl)
@@ -1150,9 +1164,7 @@ function renderHeatmap(doc: Document, svg: SVGElement, data: MascChartData, widt
   })
   svg.appendChild(keyLabel(keyX + HEAT_STEPS.length * (swatch + gap) + 6, formatDataValueNumber(high)))
 
-  const labelStride = Math.max(1, Math.ceil(30 / cellW))
-  for (let s = 0; s < data.series.length; s += labelStride) {
-    const name = data.series[s]!.name
+  for (const [s, label] of categoryLabels(data.series.map((ser) => ser.name), cellW, 1)) {
     const labelEl = createSvgEl(
       doc,
       'text',
@@ -1163,9 +1175,9 @@ function renderHeatmap(doc: Document, svg: SVGElement, data: MascChartData, widt
         fill: 'var(--fg-2)',
         'font-size': 11,
       },
-      truncateToVisualWidth(name, Math.max(4, Math.floor((cellW * labelStride) / 7.5))),
+      label,
     )
-    appendTitle(doc, labelEl, name)
+    appendTitle(doc, labelEl, data.series[s]!.name)
     svg.appendChild(labelEl)
   }
 

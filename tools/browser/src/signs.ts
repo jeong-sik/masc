@@ -1,0 +1,241 @@
+// Shows a person which window a Keeper works in: a border around the page while
+// a command runs in it, and at the tab the name of the task space, which is that of
+// the Keeper. A site sees neither. The border is what the developer tools draw
+// over a page to mark an element. The name is a tab group, made by an extension
+// that may not enter any site.
+import { mkdir, realpath, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { type Fields, SdkError, reason } from './errors.ts'
+import type { Protocol } from './protocol.ts'
+import type { Space, Tab } from './space.ts'
+import { within } from './within.ts'
+
+/** How long a page still counts as worked in when its command has ended, so that the border does not blink from one to the next. */
+const LINGERS_MS = 5_000
+/** How long a picture waits for the border to go. A page that is busy does not answer. */
+const PICTURE_MS = 500
+/** How long a tab that closes waits for its name to be taken off. */
+const RELEASE_MS = 1_000
+/** How long the extension may take to start, and to do what it is asked. */
+const EXTENSION_MS = 5_000
+
+const LINE = { r: 255, g: 122, b: 0, a: 1 }
+/** The line is two pixels wide, and this is where its middle lies. */
+const INSET = 1
+
+type Color = 'orange' | 'grey'
+type Send = (method: string, params?: Fields) => Promise<Fields>
+
+/** The part of the extension's `chrome` that is used here. A tab outside of any group has the group -1. */
+declare const chrome: {
+  tabs: {
+    query: (which: { windowId?: number; windowType: 'normal' }) => Promise<{ id: number; groupId: number }[]>
+    group: (options: { tabIds: number[]; groupId?: number; createProperties?: { windowId: number } }) => Promise<number>
+    ungroup: (tabIds: number[]) => Promise<void>
+  }
+  tabGroups: { update: (groupId: number, properties: { title: string; color: Color }) => Promise<unknown> }
+}
+
+// These three run in the extension. They are sent there as text and see nothing of this file.
+async function nameWindow({ windowId, title, color }: { windowId: number; title: string; color: Color }): Promise<void> {
+  const tabs = await chrome.tabs.query({ windowId, windowType: 'normal' })
+  const known = tabs.find(({ groupId }) => groupId !== -1)?.groupId, tabIds = tabs.filter(({ groupId }) => groupId !== known).map(({ id }) => id)
+  const group = tabIds.length === 0 ? known : await chrome.tabs.group({ tabIds, ...(known === undefined ? { createProperties: { windowId } } : { groupId: known }) })
+  if (group !== undefined) await chrome.tabGroups.update(group, { title, color })
+}
+async function releaseWindow({ windowId, closing }: { windowId: number; closing: number }): Promise<void> {
+  const tabs = await chrome.tabs.query({ windowId, windowType: 'normal' }), named = tabs.filter(({ groupId }) => groupId !== -1)
+  if (tabs.length <= closing && named.length > 0) await chrome.tabs.ungroup(named.map(({ id }) => id))
+}
+async function releaseEveryTab(): Promise<void> {
+  const named = (await chrome.tabs.query({ windowType: 'normal' })).filter(({ groupId }) => groupId !== -1)
+  if (named.length > 0) await chrome.tabs.ungroup(named.map(({ id }) => id))
+}
+
+const WORKER = 'worker.js'
+const EXTENSION = {
+  'manifest.json': JSON.stringify({ manifest_version: 3, name: 'masc', version: '1', description: 'Shows at a tab which Keeper has it.', permissions: ['tabGroups'], background: { service_worker: WORKER } }),
+  [WORKER]: '// masc-browser sends its work here.\n',
+}
+
+/** Draws the line along the edge of what the page shows. */
+async function draw(send: Send): Promise<void> {
+  const { layoutViewport: { clientWidth, clientHeight }, cssLayoutViewport, cssVisualViewport: { zoom = 1 } } = await send('Page.getLayoutMetrics') as unknown as
+    Record<'layoutViewport' | 'cssLayoutViewport', { clientWidth: number; clientHeight: number }> & { cssVisualViewport: { zoom?: number } }
+  /** The pixels of the screen in one of the window. */
+  const dense = clientWidth / (cssLayoutViewport.clientWidth * zoom)
+  // WORKAROUND: Chrome multiplies what it is given by this twice (crbug.com/437807128), so it is divided by it
+  // once more here. To be removed when Chrome does it once; the contract test then misses the line on a dense screen.
+  const [near, right, bottom] = [INSET, clientWidth / dense - INSET, clientHeight / dense - INSET].map(place => place / dense) as [number, number, number]
+  await send('DOM.enable')
+  await send('Overlay.enable')
+  await send('Overlay.highlightQuad', { quad: [near, near, right, near, right, bottom, near, bottom], outlineColor: LINE })
+}
+
+/** What is shown of one tab. */
+interface Sign {
+  /** The scripts whose command works in it. */
+  readonly hands: Set<object>
+  /** Runs while it still counts as worked in after the last of them. */
+  lingers: NodeJS.Timeout | undefined
+  /** The pictures that are being taken of it, each with the script that asked for it. */
+  readonly pictures: Set<{ script: object }>
+  /** Whether it has a border now. It is not known when the page has moved on or has another size. */
+  drawn: boolean | undefined
+  /** One thing after the other is done to the border. */
+  turn: Promise<void>
+  /** The name and the colour that its window was given last. */
+  tag: string | undefined
+}
+
+export class Signs {
+  readonly #protocol: Protocol
+  readonly #folder: string
+  readonly #signs = new WeakMap<Tab, Sign>()
+  /** The extension is asked for one thing after the other. */
+  #naming: Promise<void> = Promise.resolve()
+  /** The session of its worker. */
+  #extension: Promise<string | undefined> | undefined
+
+  /** The extension is put into this folder. */
+  constructor(protocol: Protocol, folder: string) { this.#protocol = protocol; this.#folder = folder }
+
+  #of(tab: Tab): Sign {
+    const known = this.#signs.get(tab)
+    if (known) return known
+    const sign: Sign = { hands: new Set(), lingers: undefined, pictures: new Set(), drawn: false, turn: Promise.resolve(), tag: undefined }
+    this.#signs.set(tab, sign)
+    return sign
+  }
+  #worked(tab: Tab): boolean {
+    const { hands, lingers } = this.#of(tab)
+    return tab.space?.ownership === 'agent' && (hands.size > 0 || lingers !== undefined)
+  }
+
+  /** A script does something in the page. */
+  works(tab: Tab, script: object): void {
+    const sign = this.#of(tab)
+    if (sign.hands.has(script)) return
+    sign.hands.add(script)
+    clearTimeout(sign.lingers)
+    sign.lingers = undefined
+    this.#show(tab)
+  }
+  /** The command of a script has ended, or the script with it. */
+  leaves(script: object, tabs: Iterable<Tab>): void {
+    for (const tab of tabs) {
+      const sign = this.#of(tab)
+      // The browser owes a script that is gone no answer.
+      for (const picture of sign.pictures) if (picture.script === script) this.#taken(tab, picture)
+      if (!sign.hands.delete(script) || sign.hands.size > 0) continue
+      sign.lingers = setTimeout(() => { sign.lingers = undefined; this.#show(tab) }, LINGERS_MS).unref()
+    }
+  }
+  /** Its name, its tabs or who has it may be others now. */
+  changed(space: Space): void {
+    for (const tab of space.tabs) void this.#border(tab)
+    this.#name(space)
+  }
+  /** The page is another one or has another size, which takes the border away or leaves it where the edge was. */
+  moved(tab: Tab): void {
+    const sign = this.#of(tab)
+    sign.turn = sign.turn.then(() => { if (sign.drawn) sign.drawn = undefined })
+    void this.#border(tab)
+  }
+  /** Takes the border away for a picture, until the picture is said to be taken. */
+  async bare(tab: Tab, script: object): Promise<() => void> {
+    const picture = { script }
+    this.#of(tab).pictures.add(picture)
+    await within(PICTURE_MS, this.#border(tab), () => undefined)
+    return () => { this.#taken(tab, picture) }
+  }
+  #taken(tab: Tab, picture: { script: object }): void { if (this.#of(tab).pictures.delete(picture)) void this.#border(tab) }
+  /** Takes the name off each window that closes with these tabs. Chrome keeps a named group whose window closes, and offers it to the person from then on. */
+  async release(tabs: Tab[]): Promise<void> {
+    if (this.#extension === undefined || tabs.length === 0) return
+    await within(RELEASE_MS, this.#next(async () => {
+      const windows = new Map<number, number>()
+      for (const tab of tabs) { const windowId = await this.#windowOf(tab); if (windowId !== undefined) windows.set(windowId, (windows.get(windowId) ?? 0) + 1) }
+      for (const [windowId, closing] of windows) await this.#ask(releaseWindow, { windowId, closing })
+    }), () => undefined)
+  }
+  /** Leaves nothing of this in the profile, which a person also opens in an ordinary window. That is also what a browser left that did not come to this. */
+  async end(): Promise<void> {
+    const folder = await realpath(this.#folder).catch(() => undefined)
+    if (folder === undefined) return
+    await within(RELEASE_MS, this.#next(async () => {
+      if (this.#extension) await this.#ask(releaseEveryTab, {})
+      const { extensions } = await this.#protocol.send('Extensions.getExtensions') as unknown as { extensions: { id: string; path: string }[] }
+      for (const { id, path } of extensions) if (path === folder) await this.#protocol.send('Extensions.uninstall', { id })
+    }), () => undefined)
+  }
+
+  #show(tab: Tab): void { void this.#border(tab); if (tab.space) this.#name(tab.space) }
+
+  #border(tab: Tab): Promise<void> {
+    const sign = this.#of(tab)
+    return sign.turn = sign.turn.then(async () => {
+      const wanted = this.#worked(tab) && sign.pictures.size === 0
+      if (wanted === sign.drawn) return
+      const sessionId = await tab.watched
+      if (sessionId === undefined) return
+      const send: Send = (method, params) => this.#protocol.send(method, params, sessionId)
+      if (wanted) await draw(send); else await send('Overlay.hideHighlight')
+      sign.drawn = wanted
+      // A page that closes or moves on meanwhile has no border, and the next change draws it.
+    }).catch(() => undefined)
+  }
+
+  #windowOf(tab: Tab): Promise<number | undefined> { return this.#protocol.send('Browser.getWindowForTarget', { targetId: tab.targetId }).then(({ windowId }) => typeof windowId === 'number' ? windowId : undefined, () => undefined) }
+  #next(work: () => Promise<void>): Promise<void> {
+    return this.#naming = this.#naming.then(work).catch((error: unknown) => { console.error(`a window does not show its name: ${reason(error)}`) })
+  }
+  #name(space: Space): void {
+    void this.#next(async () => {
+      const color: Color = [...space.tabs].some(tab => this.#worked(tab)) ? 'orange' : 'grey', tag = JSON.stringify([space.name, color])
+      for (const tab of [...space.tabs]) {
+        const sign = this.#of(tab)
+        if (tab.closing || sign.tag === tag) continue
+        const windowId = await this.#windowOf(tab)
+        if (windowId === undefined) continue
+        sign.tag = tag
+        await this.#ask(nameWindow, { windowId, title: space.name, color })
+      }
+    })
+  }
+  async #ask<A>(work: (argument: A) => Promise<void>, argument: A): Promise<void> {
+    const sessionId = await (this.#extension ??= this.#load())
+    if (sessionId === undefined) return
+    const { exceptionDetails } = await within(EXTENSION_MS, this.#protocol.send('Runtime.evaluate', { expression: `(${work.toString()})(${JSON.stringify(argument)})`, awaitPromise: true }, sessionId),
+      () => { throw new SdkError(`the extension did not answer within ${EXTENSION_MS}ms`) }) as { exceptionDetails?: { text: string; exception?: { description?: string } } }
+    if (exceptionDetails) throw new SdkError(exceptionDetails.exception?.description ?? exceptionDetails.text)
+  }
+  /** Starts the extension. Without it the windows have a border and no names, which is said once. */
+  async #load(): Promise<string | undefined> {
+    try {
+      await mkdir(this.#folder, { recursive: true, mode: 0o700 })
+      for (const [file, text] of Object.entries(EXTENSION)) await writeFile(join(this.#folder, file), text)
+      const id = String((await this.#protocol.send('Extensions.loadUnpacked', { path: this.#folder }))['id'])
+      for (const until = Date.now() + EXTENSION_MS; Date.now() < until; await delay(50)) {
+        // Its worker goes on for as long as this session is there.
+        const sessionId = await this.#ready(`chrome-extension://${id}/${WORKER}`).catch(() => undefined)
+        if (sessionId !== undefined) return sessionId
+      }
+      throw new SdkError(`its worker did not start within ${EXTENSION_MS}ms`)
+    } catch (error) {
+      console.error(`the windows show no names, because the extension for them did not start: ${reason(error)}`)
+      return undefined
+    }
+  }
+  async #ready(url: string): Promise<string | undefined> {
+    const { targetInfos } = await this.#protocol.send('Target.getTargets') as unknown as { targetInfos: { targetId: string; type: string; url: string }[] }
+    const worker = targetInfos.find(target => target.type === 'service_worker' && target.url === url)
+    if (worker === undefined) return undefined
+    const sessionId = await this.#protocol.watch(worker.targetId, () => undefined)
+    const { result } = await this.#protocol.send('Runtime.evaluate', { expression: 'globalThis.chrome?.tabGroups !== undefined' }, sessionId) as { result?: { value?: boolean } }
+    if (result?.value) return sessionId
+    await this.#protocol.send('Target.detachFromTarget', { sessionId })
+    return undefined
+  }
+}

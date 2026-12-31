@@ -3,11 +3,15 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
-import { createServer } from 'node:net'
+import { type Socket, createServer } from 'node:net'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { setTimeout as pause } from 'node:timers/promises'
+import { over, reach } from '../src/client.ts'
+import type { Fields } from '../src/errors.ts'
 import { findChromium } from '../src/place.ts'
+import type { Message } from '../src/protocol.ts'
+import { lines } from '../src/wire.ts'
 import { type Program, type Site, program, site } from './program.ts'
 import type { Page } from './sdk.ts'
 
@@ -380,6 +384,118 @@ test('a site sees the browser that the person signed in with', async t => {
   } finally { person.kill(); await ended }
   assert.ok(looks.has('person'), 'the ordinary window did not open the page')
   assert.deepEqual(looks.get('keeper'), looks.get('person'))
+})
+
+test('a border marks the page that a script works in, and is in no picture that the script takes', async t => {
+  if (!browser.own || !browser.shown) { t.skip('looks at the window of a Keeper'); return }
+  const seen = await visit('/next', async (page, at) => {
+    /** The sides of a picture that have the colour of the border. */
+    const sides = (data: unknown) => page.evaluate(`(async () => {
+      const image = new Image()
+      image.src = 'data:image/png;base64,${String(data)}'
+      await image.decode()
+      const { width, height } = image, look = new OffscreenCanvas(width, height).getContext('2d')
+      look.drawImage(image, 0, 0)
+      const marked = (...part) => { const { data } = look.getImageData(...part); for (let i = 0; i < data.length; i += 4) if (data[i] > 200 && data[i + 1] > 80 && data[i + 1] < 180 && data[i + 2] < 90) return true; return false }
+      const x = Math.floor(width / 2), y = Math.floor(height / 2)
+      return Object.entries({ left: [0, y, 8, 1], right: [width - 8, y, 8, 1], top: [x, 0, 1, 8], bottom: [x, height - 8, 1, 8] }).filter(([, part]) => marked(...part)).map(([side]) => side).join(' ')
+    })()`)
+    /** What the window shows, which is not what a picture of the script shows: waits for all four sides, and says the last it saw. */
+    const window = async () => {
+      let last: unknown = 'no frame'
+      await page.events()
+      await page.cdp('Page.startScreencast', { format: 'png' })
+      for (let tries = 0; tries < 60 && last !== 'left right top bottom'; tries++) {
+        await new Promise(resolve => { setTimeout(resolve, 100) })
+        for (const { method, params } of await page.events() as { method: string; params: { data: string; sessionId: number } }[]) if (method === 'Page.screencastFrame') {
+          last = await sides(params.data)
+          await page.cdp('Page.screencastFrameAck', { sessionId: params.sessionId })
+        }
+      }
+      await page.cdp('Page.stopScreencast')
+      return last
+    }
+    const picture = async () => sides((await page.cdp('Page.captureScreenshot', { format: 'png' }) as { data: string }).data)
+    const first = await window(), taken = await picture(), after = await window()
+    await page.goto(`${at}/arrived`)
+    const moved = await window()
+    await page.cdp('Emulation.setDeviceMetricsOverride', { width: 0, height: 0, deviceScaleFactor: 2, mobile: false })
+    return { first, taken, after, moved, dense: await window(), takenDense: await picture() }
+  }, pages.at)
+  const all = 'left right top bottom'
+  assert.deepEqual(seen, { first: all, taken: '', after: all, moved: all, dense: all, takenDense: '' })
+})
+
+/** The colours of the windows that have the name at their tab, read where the browser makes them. Works in a space of its own, on this process's own line to the browser. */
+async function tags(name: string): Promise<{ until: (wanted: string) => Promise<unknown>; now: () => Promise<unknown>; send: (method: string, params: Fields) => Promise<Fields>; close: () => Promise<void> }> {
+  const line = over(await reach(join(browser.folder, 'home', 's')) ?? assert.fail('no browser runs'))
+  const waiting = new Map<number, (answer: Message) => void>()
+  line.hear(told => { if ('cdp' in told) waiting.get(told.cdp.id ?? 0)?.(told.cdp) })
+  const send = (method: string, params: Fields, sessionId?: string) => new Promise<Fields>((resolve, reject) => {
+    const id = waiting.size + 1
+    waiting.set(id, ({ result, error }) => { if (error) reject(new Error(`${method}: ${error.message}`)); else resolve(result ?? {}) })
+    line.speak(JSON.stringify({ id, method, params, ...(sessionId === undefined ? {} : { sessionId }) }))
+  })
+  const { id } = await line.call('createTaskSpace', [`${name} looks on`]) as { id: number }
+  await line.call('useTaskSpace', [id])
+  const { targetInfos } = await send('Target.getTargets', {}) as unknown as { targetInfos: { targetId: string; type: string; url: string }[] }
+  const worker = targetInfos.find(({ type, url }) => type === 'service_worker' && url.startsWith('chrome-extension://') && url.endsWith('/worker.js')) ?? assert.fail('the extension does not run')
+  const sessionId = String((await send('Target.attachToTarget', { targetId: worker.targetId, flatten: true }))['sessionId'])
+  const now = async () => ((await send('Runtime.evaluate', { awaitPromise: true, returnByValue: true, expression: `chrome.tabGroups.query({ title: ${JSON.stringify(name)} }).then(groups => groups.map(({ color }) => color).join(' '))` }, sessionId))['result'] as Fields)['value']
+  return {
+    now, send,
+    until: async wanted => { let seen: unknown; for (let tries = 0; tries < 150 && seen !== wanted; tries++) { seen = await now(); await pause(100) } return seen },
+    close: async () => { await line.call('closeTaskSpace', []); line.close() },
+  }
+}
+
+test('a window has the name of its space, in another colour while a script works in it', async t => {
+  if (!browser.own || !browser.shown) { t.skip('looks at the windows of the Keepers'); return }
+  const name = `${SPACE} named`, { until, send, close } = await tags(name)
+  try {
+    const working = browser.script(async ({ taskSpace }, { name, at }) => {
+      const page = await (await taskSpace(name)).newPage()
+      await page.goto(`${at}/next`)
+      await page.waitForFunction('window.finish')
+    }, { name, at: pages.at }).catch((error: unknown) => error)
+    assert.equal(await until('orange'), 'orange')
+    await browser.script(async ({ taskSpace }, name) => { for (const { page } of await (await taskSpace(name)).tabs()) await page.evaluate('window.finish = true') }, name)
+    assert.equal(await working, undefined)
+    assert.equal(await until('grey'), 'grey')
+    await assert.rejects(send('Extensions.loadUnpacked', { path: browser.folder }), /not for scripts/)
+    await browser.script(async ({ taskSpace }, name) => { await (await taskSpace(name)).finish({ keep: [] }) }, name)
+    assert.equal(await until(''), '')
+  } finally { await close() }
+})
+
+test('the commands that masc sends to one process mark the window while they run, and not between them', async t => {
+  if (!browser.own || !browser.shown) { t.skip('looks at the windows of the Keepers'); return }
+  const name = `${SPACE} commands`, path = join(browser.folder, 'c'), server = createServer(), { until, now, close } = await tags(name)
+  await new Promise<void>(resolve => { server.listen(path, resolve) })
+  const connected = new Promise<Socket>(resolve => { server.once('connection', resolve) })
+  // As lib/browser_addon_live_ego.ml starts it.
+  const loop = await readFile(new URL('../../../assets/browser/ego-session.js', import.meta.url), 'utf8')
+  const session = browser.command('nodejs', '-e', `const net = await import("node:net");\nconst socket = net.createConnection(${JSON.stringify(path)});\n${loop}`)
+  try {
+    const socket = await Promise.race([connected, session.then(({ output }) => assert.fail(`the process ended before it connected: ${output}`))])
+    let id = 0, answered: (said: string[]) => void = () => undefined
+    lines(socket, line => { answered((JSON.parse(line) as { lines: string[] }).lines) })
+    const run = (script: string) => new Promise<string[]>(resolve => { answered = resolve; socket.write(JSON.stringify({ id: ++id, script, leftMs: null }) + '\n') })
+    const space = `const task = await taskSpace(${JSON.stringify(name)})`
+    assert.deepEqual(await run(`${space}, page = await task.newPage()\nawait page.goto(${JSON.stringify(`${pages.at}/next`)})\nconsole.log(await page.title())`), ['Next'])
+    assert.equal(await until('orange'), 'orange')
+    assert.equal(await until('grey'), 'grey')
+    // One that waits for longer than the mark outlasts a command, and sends nothing meanwhile.
+    const slow = run(`${space}, { page } = (await task.tabs()).find(tab => tab.label)\nawait page.title()\nawait new Promise(resolve => { setTimeout(resolve, 8000) })\nconsole.log('waited')`)
+    assert.equal(await until('orange'), 'orange')
+    await pause(6000)
+    assert.equal(await now(), 'orange')
+    assert.deepEqual(await slow, ['waited'])
+    assert.equal(await until('grey'), 'grey')
+    assert.deepEqual(await run(`${space}\nawait task.finish({ keep: [] })\nconsole.log('done')`), ['done'])
+    socket.end()
+    assert.equal((await session).code, 0)
+  } finally { server.close(); await close() }
 })
 
 test('a page that does not finish says that it was reached', async () => {

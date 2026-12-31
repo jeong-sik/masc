@@ -2,8 +2,9 @@
 // own connection; the browser, its spaces and its sign-ins stay. To the ego SDK
 // in a script this is what the browser of ego lite is: it answers the calls of
 // `globalThis.ego` (docs/native-bindings-api.md of citrolabs/ego-lite) and
-// carries the script's protocol messages. Its own session in a page only hears
-// of dialogs: one can stay open after the script that caused it has ended.
+// carries the script's protocol messages. Its own session in a page hears of
+// dialogs, because one can stay open after the script that caused it has ended,
+// and draws the border that shows a person that a Keeper works there.
 import { createHash, randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { chmod, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
@@ -16,9 +17,11 @@ import { type Fields, type Json, SdkError, reason, toWire } from './errors.ts'
 import { type Home, findChromium, hasScreen } from './place.ts'
 import { type Point, approach } from './pointer.ts'
 import type { Channel, Message } from './protocol.ts'
+import { Signs } from './signs.ts'
 import { type Options, snapshot } from './snapshot.ts'
 import { PROFILE, Space, type Stored, type Tab, stored } from './space.ts'
 import { type Asked, type Told, lines } from './wire.ts'
+import { within } from './within.ts'
 
 // How long the browser has to outlive a closed tab for the tab to count as closed.
 const OUTLIVED_MS = 2_000
@@ -34,10 +37,8 @@ const SHOWN_MS = 500
 const REFUSED = -32000
 const BLANK = 'about:blank'
 
-const within = <T>(limit: number, work: Promise<T>, late: () => T): Promise<T> => Promise.race([work, delay(limit, undefined, { ref: false }).then(late)])
-
-/** One script's process: the space it works in and its way to the browser. */
-interface Caller { space: number | undefined; channel: Channel | undefined; tell: (told: Told) => void }
+/** One script's process: the space it works in, whether it rests between two commands, and its way to the browser. */
+interface Caller { space: number | undefined; resting: boolean; channel: Channel | undefined; tell: (told: Told) => void }
 
 /** The file that this process runs. An install puts another one in its place. */
 interface Program { replaced: () => Promise<boolean> }
@@ -63,6 +64,8 @@ export class Host {
   readonly #running: Running
   readonly #place: Home
   readonly #headless: boolean
+  /** What a person sees of who works where. Without a window there is nobody to see it. */
+  readonly #signs: Signs | undefined
   #nextSpace = 1
   /** Tells this count of spaces from another one: where the file of the spaces is made anew, the numbers begin at 1 again. */
   #numbering: string = randomUUID()
@@ -73,6 +76,7 @@ export class Host {
 
   private constructor(running: Running, place: Home, headless: boolean, program: Program) {
     this.#running = running; this.#place = place; this.#headless = headless; this.#program = program
+    this.#signs = headless ? undefined : new Signs(running.protocol, place.extension)
   }
   get #protocol() { return this.#running.protocol }
 
@@ -137,6 +141,7 @@ export class Host {
     const sessionId = await this.#protocol.watch(tab.targetId, ({ method, params }) => {
       if (method === 'Page.javascriptDialogOpening') { tab.dialog = params ?? {}; this.#dialogs.emit(tab.targetId) }
       if (method === 'Page.javascriptDialogClosed') tab.dialog = undefined
+      if (method === 'Page.frameResized' || method === 'Page.loadEventFired' || (method === 'Page.frameNavigated' && (params?.['frame'] as Fields | undefined)?.['parentId'] === undefined)) this.#signs?.moved(tab)
     })
     // In force once the browser has read it, which is before anything that is sent later.
     void this.#protocol.send('Page.enable', {}, sessionId).catch(() => undefined)
@@ -162,6 +167,8 @@ export class Host {
 
   #save(): void {
     if (this.#held) return
+    // What is to be written down is also what the windows show.
+    for (const space of this.#spaces.values()) this.#signs?.changed(space)
     this.#saving = this.#saving.then(async () => {
       const draft = `${this.#place.spaces}.new`
       await writeFile(draft, JSON.stringify({ numbering: this.#numbering, nextSpace: this.#nextSpace, spaces: [...this.#spaces.values()].map(stored) }), { mode: 0o600 })
@@ -238,7 +245,11 @@ export class Host {
       if (result?.['value'] !== true) throw new SdkError('the browser did not take the content into its clipboard')
     } finally { await this.#protocol.send('Target.closeTarget', { targetId: page }).catch(() => undefined) }
   }
-  #close(tab: Tab): Promise<unknown> { tab.space?.leave(tab); return this.#protocol.send('Target.closeTarget', { targetId: tab.targetId }).catch(() => undefined) }
+  async #close(tabs: Tab[]): Promise<void> {
+    for (const tab of tabs) tab.space?.leave(tab)
+    await this.#signs?.release(tabs)
+    await Promise.all(tabs.map(({ targetId }) => this.#protocol.send('Target.closeTarget', { targetId }).catch(() => undefined)))
+  }
 
   /** The space a script works in, while it is the agent's. */
   #controlled(caller: Caller): Space {
@@ -262,6 +273,10 @@ export class Host {
       case 'quit': return this.end()
       case 'stepAside': return this.#stepAside()
       case 'numbering': return this.#numbering
+      case 'working':
+        caller.resting = first !== true
+        if (caller.resting) this.#signs?.leaves(caller, this.#tabs.values())
+        return undefined
       case 'listProfiles': return { profiles: [{ ...PROFILE }] }
       case 'listTaskSpaces': await this.#titles(); return { taskSpaces: [...this.#spaces.values()].map(space => space.listed()) }
       case 'useTaskSpace': caller.space = this.#found(first).id; return undefined
@@ -296,7 +311,7 @@ export class Host {
       case 'createTab': {
         const spares = [...space.tabs].filter(tab => tab.spare)
         const { targetId } = await this.#open(space, typeof first === 'string' ? first : BLANK)
-        for (const tab of spares) if (tab.spare) await this.#close(tab)
+        await this.#close(spares.filter(tab => tab.spare))
         return { targetId }
       }
       case 'snapshot': {
@@ -324,7 +339,7 @@ export class Host {
         return `${space.id} task space completed.`
       case 'closeTaskSpace':
         this.#spaces.delete(space.id)
-        await Promise.all([...space.tabs].map(tab => this.#close(tab)))
+        await this.#close([...space.tabs])
         this.#save()
         return `${space.id} task space closed.`
       default: throw new SdkError(`unknown method ${method}`, 'EGO_INVALID_ARGUMENT')
@@ -336,11 +351,15 @@ export class Host {
     const { method, params = {}, sessionId } = message, { channel } = caller
     try {
       if (channel === undefined) throw new SdkError('the browser gave this script no session', 'EGO_BROWSER_UNAVAILABLE')
+      // Chromium takes extensions from this process, for the names of the windows. A script puts none into the person's profile.
+      if (method?.startsWith('Extensions.')) { channel.answer(message, { error: { code: REFUSED, message: `${method} is not for scripts` } }); return }
       const space = this.#controlled(caller), tab = sessionId === undefined ? this.#tabs.get(String(params['targetId'])) : undefined
       const inside = sessionId === undefined ? undefined : channel.pageOf(sessionId), page = this.#tabs.get(inside ?? '')
+      // What a script sent last can come here after it has ended, and the SDK sends some things between two commands.
+      if (page && !caller.resting && this.#callers.has(caller)) this.#signs?.works(page, caller)
       if (page?.dialog && await this.#beside(channel, message, page, page.dialog)) return
       if (tab && method === 'Target.attachToTarget') { tab.used = true; tab.spare = false }
-      if (tab && method === 'Target.closeTarget') tab.closing = true
+      if (tab && method === 'Target.closeTarget') { tab.closing = true; await this.#signs?.release([...(tab.space?.tabs ?? [tab])].filter(({ closing }) => closing)) }
       if (tab && method === 'Target.activateTarget') {
         if (tab.space === space) space.active = tab
         // The SDK does this before each step. Chromium would raise the window
@@ -348,6 +367,11 @@ export class Host {
         // needs nothing. A popup can lie over the tab that opened it.
         const covered = [...space.tabs].some(other => !other.alone) && await within(SHOWN_MS, this.#ask(tab, 'document.visibilityState').catch(() => undefined), () => undefined) === 'hidden'
         if (!covered) { channel.answer(message, { result: {} }); return }
+      }
+      if (page && this.#signs && method === 'Page.captureScreenshot') {
+        const taken = await this.#signs.bare(page, caller)
+        this.#protocol.ask({ method, params, ...(sessionId === undefined ? {} : { sessionId }) }, ({ result, error }) => { taken(); channel.answer(message, error ? { error } : { result: result ?? {} }) })
+        return
       }
       if (method === 'Input.dispatchMouseEvent' && inside !== undefined && !page?.dialog) await this.#point(caller, channel, message, inside, page)
       else channel.send(message)
@@ -395,11 +419,12 @@ export class Host {
   }
 
   async serve(socket: Socket): Promise<void> {
-    const caller: Caller = { space: undefined, channel: undefined, tell: told => { if (socket.writable) socket.write(JSON.stringify(told) + '\n') } }
+    const caller: Caller = { space: undefined, resting: false, channel: undefined, tell: told => { if (socket.writable) socket.write(JSON.stringify(told) + '\n') } }
     this.#callers.add(caller)
     socket.on('error', () => undefined)
     socket.once('close', () => {
       this.#callers.delete(caller)
+      this.#signs?.leaves(caller, this.#tabs.values())
       if (caller.channel) void this.#protocol.close(caller.channel).catch(() => undefined)
     })
     const opened = this.#protocol.channel(cdp => { caller.tell({ cdp }) }).then(channel => {
@@ -443,6 +468,7 @@ export class Host {
     // for this process as for one that starts, and then starts the next.
     await writeFile(this.#place.starting, String(process.pid)).catch(() => undefined)
     await rm(this.#place.socket, { force: true })
+    await this.#signs?.end()
     void this.#protocol.send('Browser.close').catch(() => undefined)
     await Promise.race([this.#running.ended, delay(END_MS, undefined, { ref: false })])
     this.#running.process.kill('SIGKILL')

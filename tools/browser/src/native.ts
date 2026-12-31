@@ -1,7 +1,7 @@
 // What the browser of ego lite puts into a script's process as `globalThis.ego`,
 // here in front of the process that holds the browser. The ego SDK is built on it.
 import { type Json, type SdkError, toWire } from './errors.ts'
-import { OWN_CLIPBOARD, OWN_NUMBERING } from './own-keys.ts'
+import { OWN_CLIPBOARD, OWN_NUMBERING, OWN_WORKING } from './own-keys.ts'
 import type { Line } from './client.ts'
 
 /** The calls that answer a failure with its text and code. Only a snapshot throws. */
@@ -14,6 +14,8 @@ export function native(line: Line): object {
     sendCDPMessage: (message: string) => { line.speak(message) },
     [OWN_CLIPBOARD]: (content: Json) => line.call('copy', [content]),
     [OWN_NUMBERING]: () => line.call('numbering', []),
+    // Only what a person sees depends on it, so a command does not wait for it. A browser that has ended is told of by the next call.
+    [OWN_WORKING]: (now: boolean) => { line.call('working', [now]).catch(() => undefined) },
     snapshot: (options?: Json) => line.call('snapshot', [options ?? {}]).catch((error: SdkError) => { throw Object.assign(new Error(error.message), { error_code: error.code }) }),
     ...Object.fromEntries(CALLS.map(name => [name, (...args: Json[]) => line.call(name, args).catch((error: SdkError) => { const { message, code } = toWire(error); return { error: message, error_code: code } })])),
   }

@@ -536,6 +536,9 @@
     (echo "|js}\n")
     (echo "let ego_type_window = {js|")
     (cat %{dep:../assets/browser/ego-type-window.js})
+    (echo "|js}\n")
+    (echo "let ego_session = {js|")
+    (cat %{dep:../assets/browser/ego-session.js})
     (echo "|js}\n")))))
 
 (rule

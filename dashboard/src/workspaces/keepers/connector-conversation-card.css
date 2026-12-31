@@ -93,9 +93,9 @@
   display: inline-flex;
   align-items: center;
   padding: var(--sp-0) var(--sp-2);
-  border-radius: var(--radius-pill);
+  border-radius: var(--chip-radius);
   background: var(--bg-2);
-  border: 1px solid var(--line-quiet);
+  border: 1px solid transparent;
   color: var(--fg-2);
   font-size: var(--fs-12);
   font-weight: 600;
@@ -105,7 +105,7 @@
 .ct-conv-scope[data-scope="thread"] {
   color: var(--info-fg);
   background: color-mix(in oklab, var(--info-fg) 12%, var(--bg-1));
-  border-color: color-mix(in oklch, var(--info-fg) 26%, transparent);
+  border-color: transparent;
 }
 
 .ct-conv-head .ct-keeper,
@@ -141,7 +141,7 @@
 
 .ct-conv-count {
   padding: var(--sp-0) var(--sp-2);
-  border-radius: var(--radius-pill);
+  border-radius: var(--chip-radius);
   background: var(--bg-2);
   color: var(--fg-2);
   font-weight: 640;
@@ -163,10 +163,9 @@
 .ct-conv-head .ct-conv-action:hover { background: var(--bg-2); color: var(--ct-ink); }
 
 .ct-chat-surface {
-  background: var(--bg-1);
+  background: var(--bg-2);
   border: 1px solid var(--line-quiet);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-1);
   overflow: hidden;
 }
 
@@ -182,7 +181,7 @@
 }
 
 .ct-burst[data-flow="out"] {
-  background: color-mix(in oklab, var(--info-fg) 7%, var(--bg-1));
+  background: color-mix(in oklab, var(--info-fg) 8%, var(--bg-2));
   box-shadow: inset 3px 0 0 var(--info-fg);
 }
 
@@ -210,6 +209,9 @@
 }
 .ct-conversation[data-service="discord"] .ct-burst + .ct-burst { border-block-start-color: transparent; }
 .ct-conversation[data-service="discord"] .ct-burst-speaker { color: var(--ct-svc-tint, var(--info-fg)); }
+.ct-conversation:is([data-service="telegram"], [data-service="imessage"]) .ct-chat-surface {
+  background: var(--bg-1);
+}
 .ct-conversation:is([data-service="telegram"], [data-service="imessage"]) .ct-burst {
   background: transparent;
   border-top: 0;
@@ -239,7 +241,6 @@
   line-height: 1;
   color: var(--info-fg);
   background: color-mix(in oklch, currentColor 16%, var(--bg-1));
-  border: 1px solid color-mix(in oklch, currentColor 24%, transparent);
   user-select: none;
 }
 
@@ -373,9 +374,9 @@
   gap: var(--sp-2);
   padding: var(--sp-1) var(--sp-3) var(--sp-1) var(--sp-2);
   min-height: 30px;
-  border: 1px solid var(--line-quiet);
-  border-radius: var(--radius-md);
-  background: var(--bg-1);
+  border: 1px solid transparent;
+  border-radius: var(--chip-radius);
+  background: transparent;
   color: var(--info-fg);
   font-size: var(--fs-13);
   font-weight: 600;
@@ -383,7 +384,7 @@
   transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 
-.ct-conversation-toggle:hover { background: var(--bg-2); border-color: var(--line-1); }
+.ct-conversation-toggle:hover { background: var(--bg-2); }
 .ct-conversation-toggle svg { flex: none; transition: transform var(--t-fast) var(--ease); }
 .ct-conversation-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
 
@@ -469,6 +470,15 @@
 }
 
 @media (forced-colors: active) {
+  .ct-conv-scope,
+  .ct-conversation-toggle {
+    border-color: ButtonBorder;
+  }
+
+  .ct-conv-scope[data-scope="thread"] {
+    border-color: Highlight;
+  }
+
   .ct-burst[data-flow="out"],
   .ct-burst[data-issue="unsettled"],
   .ct-burst[data-issue="failed"] {

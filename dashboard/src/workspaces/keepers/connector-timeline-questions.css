@@ -42,14 +42,15 @@
   cursor: pointer;
 }
 .ct-attach input { width: 16px; height: 16px; margin: 0; accent-color: var(--info-fg); cursor: pointer; }
-/* Give an empty box an outline against both light and dark rows. Keep the
-   native check and mixed marks, including the high-contrast system controls. */
+/* Give an empty box a WCAG 3:1 outline against both light and dark rows.
+   Keep the native check and mixed marks, including high-contrast system controls. */
 @media (forced-colors: none) {
   .ct-attach input:not(:checked, :indeterminate) {
     appearance: none;
-    border: 1px solid var(--fg-3);
-    border-radius: var(--radius-xs);
-    background: var(--bg-1);
+    border: 1.5px solid var(--input-edge-border);
+    border-radius: var(--radius-sm);
+    background: transparent;
+    transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
   }
   .ct-attach:hover input:enabled:not(:checked, :indeterminate) {
     border-color: var(--info-fg);
@@ -256,3 +257,13 @@
 :root[data-mobile="true"] body .ct-ask-overlay textarea { font-size: var(--fs-16); }
 :root[data-mobile="true"] .ct-ask-overlay :is(button, .ct-quote-text label) { min-height: var(--mobile-touch-target-min); }
 :root[data-mobile="true"] body .ct-ask-overlay summary { display: list-item; line-height: var(--mobile-touch-target-min); }
+
+@media (prefers-reduced-motion: reduce) {
+  .ct-attach input:not(:checked, :indeterminate) {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] .ct-attach input:not(:checked, :indeterminate) {
+  transition: none;
+}

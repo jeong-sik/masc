@@ -135,26 +135,30 @@ extension FocusedValues {
   @Entry var fieldEdge: CGFloat?
 }
 
-// MARK: - What somebody ticks
+// MARK: - What somebody presses and ticks
 
-/// A box to tick as a browser draws it, or a round one of several.
+/// A button as the design has it. The plain one of the system makes what is off paler than that.
+struct AsDrawn: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View { configuration.label }
+}
+
+/// A box to tick as a browser draws it, or a round one of several. One that is off is grey, and shows what is behind it.
 struct Tick: ToggleStyle {
   var isRound = false, side: CGFloat = 13, tint = Color(red: 0, green: 117 / 255, blue: 1)
+  @Environment(\.isEnabled) private var isEnabled
   func makeBody(configuration: Configuration) -> some View {
-    let isOn = configuration.isOn, rim = isOn ? tint : Color(white: 118 / 255)
+    let isOn = configuration.isOn, grey = Color(white: 118 / 255).opacity(isEnabled ? 1 : 0.3), ink = isOn && isEnabled ? tint : grey
     Canvas { context, _ in
       func room(_ inset: CGFloat) -> CGRect { CGRect(x: inset, y: inset, width: side - 2 * inset, height: side - 2 * inset) }
-      if isRound {
-        context.fill(Path(ellipseIn: room(0.2)), with: .color(.white))
-        context.stroke(Path(ellipseIn: room(0.5)), with: .color(rim), lineWidth: 1)
-        if isOn { context.fill(Path(ellipseIn: room(0.2 * side)), with: .color(tint)) }
-      } else if isOn {
-        context.fill(Path(roundedRect: room(0), cornerRadius: 2), with: .color(tint))
+      func box(_ inset: CGFloat) -> Path { isRound ? Path(ellipseIn: room(inset)) : Path(roundedRect: room(inset), cornerRadius: 2) }
+      context.fill(box(0.2), with: .color(isEnabled ? .white : Color(white: 245 / 255).opacity(0.68)))
+      if isOn && !isRound {
+        context.fill(box(0), with: .color(ink))
         let hook = Path { $0.addLines([CGPoint(x: 0.2 * side, y: 0.5 * side), CGPoint(x: 0.4 * side, y: 0.7 * side), CGPoint(x: 0.8 * side, y: 0.2 * side)]) }
-        context.stroke(hook, with: .color(.white), lineWidth: 0.16 * side)
+        context.stroke(hook, with: .color(.white.opacity(isEnabled ? 1 : 0.6)), lineWidth: 0.16 * side)
       } else {
-        context.fill(Path(roundedRect: room(0.2), cornerRadius: 2), with: .color(.white))
-        context.stroke(Path(roundedRect: room(0.5), cornerRadius: 2), with: .color(rim), lineWidth: 1)
+        context.stroke(box(0.5), with: .color(ink), lineWidth: 1)
+        if isOn { context.fill(box(0.2 * side), with: .color(ink)) }
       }
     }
     .frame(width: side, height: side)

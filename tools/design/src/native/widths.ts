@@ -22,7 +22,7 @@ const KINDS: readonly { readonly what: string; readonly differs: (one: Style, ot
   { what: 'a gradient that has a colour so many px from its end', differs: (one, other) => { const there = stopsOf(other); return stopsOf(one).some((at, i) => Math.abs(at - (there[i] ?? at)) > NEAR) }, among: ({ style }) => style['background-size'] === undefined },
 ]
 
-const boxesIn = (box: LayoutBox): readonly LayoutBox[] => [box, ...box.kids.flatMap(kid => (isWords(kid) ? [] : boxesIn(kid)))]
+export const boxesIn = (box: LayoutBox): readonly LayoutBox[] => [box, ...box.kids.flatMap(kid => (isWords(kid) ? [] : boxesIn(kid)))]
 /** `others` is the same page at other widths. */
 export function goingWithWidth(page: LayoutBox, others: readonly LayoutBox[]): readonly { readonly box: LayoutBox; readonly what: string }[] {
   const there = others.map(other => new Map(boxesIn(other).map(({ mark, style }) => [mark, style])))

@@ -107,6 +107,8 @@ export interface Means {
   readonly done?: number
   /** It only decorates. */
   readonly silent?: true
+  /** It is there to press or to fill in, and nobody can do that now. */
+  readonly disabled?: true
   /** In a component, what `label` is made of, what says `done`, and what a tap does. */
   readonly made?: Made
   readonly by?: Share

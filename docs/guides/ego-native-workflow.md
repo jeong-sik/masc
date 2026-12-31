@@ -532,7 +532,8 @@ keeps its result.
 `waitForQuiet` is MASC's own step. The page is quiet when for 500 ms nothing in
 it changed, scrolled or ran an animation that ends, every stylesheet, script,
 image and font had finished, and every document, XHR and fetch had its response
-headers. It looks at the document, the open shadow roots in it and its
+headers. The script that a worker starts from does not count: Chromium tells the
+page that it was asked for and never how it ended. It looks at the document, the open shadow roots in it and its
 same-origin frames, which must have loaded. It does not see canvas, video, or
 inside a frame of another origin. `milliseconds` is the longest wait, 5000
 without it. One below 500 also asks for only so much stillness. When it runs out

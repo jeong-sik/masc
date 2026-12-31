@@ -13,20 +13,20 @@ let warn_report_issues (report : Tool_blob_sweep.report) =
   (match report.malformed_warnings with
    | [] -> ()
    | warnings ->
-     let pinned, unpinnable, naming_none =
-       List.fold_left
-         (fun (pinned, unpinnable, naming_none) -> function
-           | Tool_blob_maintenance.Pinned_legacy_blob_ref _ ->
-             pinned + 1, unpinnable, naming_none
-           | Tool_blob_maintenance.Unpinnable_malformed_blob_ref _ ->
-             pinned, unpinnable + 1, naming_none
-           | Tool_blob_maintenance.Names_no_stored_blob _ ->
-             pinned, unpinnable, naming_none + 1)
-         (0, 0, 0)
-         warnings
+     let blocking, harmless =
+       List.partition Tool_blob_maintenance.blocks_deletion warnings
      in
+     let naming_none, pinned =
+       List.partition
+         (function
+           | Tool_blob_maintenance.Names_no_stored_blob _ -> true
+           | Tool_blob_maintenance.Pinned_legacy_blob_ref _
+           | Tool_blob_maintenance.Unpinnable_malformed_blob_ref _ -> false)
+         harmless
+     in
+     (* What stopped the deletion comes first, so the sample shows it. *)
      let sample =
-       warnings
+       blocking @ pinned @ naming_none
        |> List.filteri (fun idx _ -> idx < 5)
        |> List.map Tool_blob_maintenance.malformed_reference_warning_to_string
        |> String.concat "; "
@@ -34,10 +34,10 @@ let warn_report_issues (report : Tool_blob_sweep.report) =
      Log.Server.warn
        "tool blob sweep: %d malformed legacy blob ref(s) (pinned=%d naming_no_stored_blob=%d unpinnable=%d%s): %s"
        (List.length warnings)
-       pinned
-       naming_none
-       unpinnable
-       (if unpinnable > 0 then ", nothing deleted" else "")
+       (List.length pinned)
+       (List.length naming_none)
+       (List.length blocking)
+       (if blocking = [] then "" else ", nothing deleted")
        sample)
 ;;
 

@@ -306,7 +306,8 @@ type live_references
 (** What one complete scan of the durable-consumer registry holds live: tool
     artifact references, with the children of the manifests they name, and
     history [Stored] media sources, kept as two kinds. A digest in a file no
-    store wrote ({!Dated_tree}) does not say its kind and counts as both. *)
+    store wrote ({!Dated_tree}) or in a malformed reference does not say its
+    kind and counts as both. *)
 
 type malformed_reference_warning =
   | Pinned_legacy_blob_ref of
@@ -315,11 +316,9 @@ type malformed_reference_warning =
       ; detail : string
       ; pinned_sha256 : Agent_core_sha256.t option
       }
-      (** A non-canonical or legacy [_blob]/history stored object whose valid
-          [sha256] (if any) was defensively pinned live and whose sibling
-          fields were scanned so observation and safe reclamation of unrelated
-          unreferenced blobs can continue. The same for a stored blob whose
-          digest is anywhere in a reference that does not decode. *)
+      (** A stored blob kept because its digest is somewhere in the text of a
+          reference that does not decode, or because a handle that is not in
+          canonical form names it. *)
   | Unpinnable_malformed_blob_ref of
       { path : string
       ; line : int
@@ -338,6 +337,9 @@ type malformed_reference_warning =
       (** A reference that does not decode and holds no digest of a stored
           blob. It keeps nothing and does not stop a deletion. *)
 
+val blocks_deletion : malformed_reference_warning -> bool
+(** Whether nothing may be deleted after a scan with this warning. *)
+
 val malformed_reference_warning_to_string : malformed_reference_warning -> string
 
 val live_references :
@@ -352,9 +354,10 @@ val live_references_resilient :
   scope:scope ->
   (live_references * malformed_reference_warning list, error) result
 (** Resilient variant used by the in-server sweep ({!Tool_blob_sweep}).
-    A reference that does not decode, as a [_blob] object, a history stored
-    source or text that starts like a marker, pins the stored blobs whose
-    digests it holds and is reported as a warning rather than ending the scan.
+    A reference that does not decode, as a [_blob] object, a result envelope, a
+    history stored source or text that starts like a marker, pins the stored
+    blobs whose digests its whole text holds, and is reported as a warning
+    rather than ending the scan.
     What the scan cannot see is {!Unpinnable_malformed_blob_ref}, so the caller
     blocks deletion fail-closed. Unreadable stores still return [Error]. *)
 

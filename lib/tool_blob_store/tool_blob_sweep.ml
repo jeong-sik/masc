@@ -120,15 +120,6 @@ let open_scan ~base_path =
 
 (* {1 Scan} *)
 
-let has_unpinnable_warning warnings =
-  List.exists
-    (function
-      | Tool_blob_maintenance.Unpinnable_malformed_blob_ref _ -> true
-      | Tool_blob_maintenance.Pinned_legacy_blob_ref _
-      | Tool_blob_maintenance.Names_no_stored_blob _ -> false)
-    warnings
-;;
-
 type unused =
   { store : Tool_blob_store.t
   ; since : float
@@ -209,7 +200,7 @@ let scan ~unused_seconds ~base_path ~scope =
   in
   let tally = tally_unused ~store ~live ~since blobs in
   let saw_every_reference =
-    unclassified = [] && not (has_unpinnable_warning malformed_warnings)
+    unclassified = [] && not (List.exists Tool_blob_maintenance.blocks_deletion malformed_warnings)
   in
   Ok
     ( { scan_started_at

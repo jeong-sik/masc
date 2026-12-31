@@ -80,11 +80,6 @@ let names_no_stored_blob = function
   | Tool_blob_maintenance.Pinned_legacy_blob_ref _
   | Tool_blob_maintenance.Unpinnable_malformed_blob_ref _ -> false
 
-let blocks_deletion = function
-  | Tool_blob_maintenance.Unpinnable_malformed_blob_ref _ -> true
-  | Tool_blob_maintenance.Pinned_legacy_blob_ref _
-  | Tool_blob_maintenance.Names_no_stored_blob _ -> false
-
 let fetch_exists store (reference : O.artifact_ref) =
   match B.fetch store ~sha256:reference.sha256 with
   | Ok value -> Option.is_some value
@@ -1102,6 +1097,42 @@ let test_malformed_blob_without_a_digest_names_nothing () =
       Alcotest.(check (list bool)) "the one no digest names" [ true; false ]
         (List.map (on_disk store) [ named; dead_old ]))
 
+(* The digest can stand anywhere in a reference that does not decode, and the
+   result it names can be larger than any response the server gives. *)
+let test_a_broken_reference_is_read_as_a_whole () =
+  with_temp_dir (fun base_path ->
+      let store = B.create ~base_path in
+      let beside = put store "named beside a _blob without a digest" in
+      let in_envelope = put store "named in an envelope whose manifest is broken" in
+      let large = put store (String.make (B.max_served_bytes + 1) 'x') in
+      let dead_old = put store "aged blob no record names" in
+      List.iter (fun r -> set_mtime store r (long_ago ()))
+        [ beside; in_envelope; large; dead_old ];
+      let row value = Yojson.Safe.to_string (`Assoc [ "input", value ]) ^ "\n" in
+      let history =
+        Filename.concat
+          (Common.masc_dir_from_base_path ~base_path)
+          "keepers/keeper-hand/sessions/history.jsonl"
+      in
+      let envelope =
+        Yojson.Safe.to_string
+          (`Assoc
+            [ "structured_content", `Assoc [ "out", O.normalized_artifact_ref_to_json in_envelope ]
+            ; "artifact_manifest", `Assoc [ "_blob", `Assoc [ "sha256", `String "not-hex" ] ]
+            ])
+      in
+      Fs_compat.mkdir_p (Filename.dirname history);
+      Fs_compat.save_file history
+        (row
+           (`Assoc
+             [ "_blob", `Assoc [ "type", `String "object" ]; "sha256", `String (hex beside) ])
+         ^ row (`String envelope)
+         ^ row (`String (O.marker_prefix ^ hex large ^ " bytes=many]")));
+      let _report, deletion = sweep_ok ~base_path in
+      Alcotest.(check int) "one result is deleted" 1 deletion.deleted;
+      Alcotest.(check (list bool)) "the one no record names" [ true; true; true; false ]
+        (List.map (on_disk store) [ beside; in_envelope; large; dead_old ]))
+
 let test_stringified_malformed_blob_siblings_and_duplicate_blob_keys () =
   with_temp_dir (fun base_path ->
       let store = B.create ~base_path in
@@ -1301,7 +1332,7 @@ let test_legacy_untyped_blob_manifest_expands_children_and_unreadable_fails_clos
       Fs_compat.save_file history (row_corrupt ^ "\n");
       let blocked_corrupt, kept_corrupt = sweep_ok ~base_path in
       Alcotest.(check bool) "corrupt untyped legacy _blob emits unpinnable warning" true
-        (List.exists blocks_deletion blocked_corrupt.malformed_warnings);
+        (List.exists Tool_blob_maintenance.blocks_deletion blocked_corrupt.malformed_warnings);
       Alcotest.(check int) "corrupt untyped legacy _blob deletes nothing" 0
         kept_corrupt.deleted;
       Alcotest.(check bool) "dead blob preserved when untyped ref is corrupt" true
@@ -1524,6 +1555,8 @@ let () =
             test_malformed_legacy_blob_pins_valid_sha256_and_allows_reclaim
         ; Alcotest.test_case "a malformed _blob without a digest names nothing" `Quick
             test_malformed_blob_without_a_digest_names_nothing
+        ; Alcotest.test_case "a broken reference is read as a whole" `Quick
+            test_a_broken_reference_is_read_as_a_whole
         ; Alcotest.test_case "stringified malformed _blob siblings and duplicate _blob keys protect all blobs" `Quick
             test_stringified_malformed_blob_siblings_and_duplicate_blob_keys
         ; Alcotest.test_case "legacy untyped _blob manifest expands children and unreadable fails closed" `Quick

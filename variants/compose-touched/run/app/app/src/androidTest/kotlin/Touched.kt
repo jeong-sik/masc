@@ -2,6 +2,7 @@
 package design.check.app
 
 import android.util.Log
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -42,6 +43,12 @@ class Touched {
         return one
     }
 
+    /** What the system tells a screen reader of the fields to write in. */
+    private fun heard(): String {
+        fun all(one: AccessibilityNodeInfo?): List<AccessibilityNodeInfo> = if (one == null) emptyList() else listOf(one) + (0 until one.childCount).flatMap { all(one.getChild(it)) }
+        return all(InstrumentationRegistry.getInstrumentation().uiAutomation.rootInActiveWindow).filter { it.className == "android.widget.EditText" }.joinToString { "text «${it.text}», hint «${it.hintText}», description «${it.contentDescription}»" }
+    }
+
     @Test fun whatOneTouches() {
         val told = JSONObject(InstrumentationRegistry.getInstrumentation().context.assets.open("turns.json").use { it.readBytes().decodeToString() })
         val labels = told.getJSONArray("labels").let { all -> List(all.length()) { all.getString(it) } }
@@ -67,6 +74,8 @@ class Touched {
         val memo = rule.onNode(hasSetTextAction())
         shown(memo).performTextInput("bread")
         log("typed: ${memo.fetchSemanticsNode().config.getOrNull(SemanticsProperties.EditableText)}")
+        rule.waitForIdle()
+        log("a reader hears: ${heard()}")
         fun inside() = rule.onAllNodes(hasText("열어야 보이는 글이에요")).fetchSemanticsNodes().size
         val before = inside()
         shown(rule.onNode(hasText("더 보기"))).performClick()

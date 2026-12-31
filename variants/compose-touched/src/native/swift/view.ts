@@ -130,8 +130,8 @@ function writing({ names: { ink, face, drawing, picture, tells }, measures: { st
     if (kind === 'choice' || kind === 'other') change('a field with a list or a picker', 'It is a field to write in. A Menu or a DatePicker can take its place.')
     const isLong = kind === 'long text', set = `.set(${face(type)}, ${number(type.size)}, line: ${number(type.lead)}, ink: ${ink(type.ink)}, typed: .${isLong ? 'many' : 'one'})`, words = [...styled({ text: hint, type: { ...type, ink: hintInk } }), `line: ${number(type.lead)}`], told = textOf(hint, made)
     const hinted = hint ? [`.hint(${told}.set(${words.join(', ')}), shows: ${name}.isEmpty${isLong ? ', many: true' : ''})`, ...(says === told ? [] : [`.accessibilityHint(${told})`])] : []
-    // Without words of its own for an empty field the system would show there what it is called.
-    return changed([`${call('TextField', [`text: $${name}`, `prompt: ${textOf('')}`, isLong && 'axis: .vertical'])} ${label}`], [set, ...hinted, '.textFieldStyle(.plain)'])
+    // The system shows in an empty field what it is called, and lets nobody hear it.
+    return changed([call('TextField', ['""', `text: $${name}`, isLong && 'axis: .vertical'])], [...(says ? [`.accessibilityLabel(${says})`] : []), set, ...hinted, '.textFieldStyle(.plain)'])
   }
 
   const contentOf = (node: Exclude<Node, Slot>): Code => {

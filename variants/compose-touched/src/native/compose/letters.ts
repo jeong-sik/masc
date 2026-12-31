@@ -53,6 +53,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.collapse
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.expand
+import androidx.compose.ui.semantics.hintText
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.PlatformTextStyle
@@ -273,7 +274,8 @@ fun Field(
 ) {
   BasicTextField(
     state,
-    if (name.isEmpty()) modifier else modifier.semantics { contentDescription = name },
+    // A description would be read in place of what somebody wrote.
+    if (name.isEmpty()) modifier else modifier.semantics { hintText = listOf(name, hint).filter { it.isNotEmpty() }.distinct().joinToString() },
     textStyle = lettering(face, size, line, ink, tracking, lined, even, italic),
     lineLimits = if (many) TextFieldLineLimits.Default else TextFieldLineLimits.SingleLine,
     cursorBrush = SolidColor(ink),

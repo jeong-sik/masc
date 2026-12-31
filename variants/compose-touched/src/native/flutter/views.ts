@@ -174,20 +174,47 @@ class Tick extends StatelessWidget {
   final String? label;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    container: true,
-    checked: isOn,
-    inMutuallyExclusiveGroup: isRound,
-    label: label,
-    child: GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () => onChanged(isRound || !isOn),
-      child: CustomPaint(
-        size: const Size.square(13),
-        painter: _TickPainter(isOn: isOn, isRound: isRound, tint: tint),
+  Widget build(BuildContext context) => _Near(
+    child: Semantics(
+      container: true,
+      checked: isOn,
+      inMutuallyExclusiveGroup: isRound,
+      label: label,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => onChanged(isRound || !isOn),
+        child: CustomPaint(
+          size: const Size.square(13),
+          painter: _TickPainter(isOn: isOn, isRound: isRound, tint: tint),
+        ),
       ),
     ),
   );
+}
+
+/// Something too small for a finger, which hears a touch beside it as well. What it stands in ends that.
+class _Near extends SingleChildRenderObjectWidget {
+  const _Near({required super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderNear();
+}
+
+class _RenderNear extends RenderProxyBox {
+  static const _finger = Size.square(44);
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    if (super.hitTest(result, position: position)) return true;
+    final middle = size.center(Offset.zero);
+    final near = (middle - _finger.center(Offset.zero)) & _finger;
+    return near.contains(position) &&
+        result.addWithRawTransform(
+          transform: MatrixUtils.forceToPoint(middle),
+          position: middle,
+          hitTest: (result, at) => child!.hitTest(result, position: at),
+        );
+  }
 }
 
 class _TickPainter extends CustomPainter {

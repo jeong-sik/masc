@@ -13,6 +13,8 @@ const svg = (inner: string) => `<svg viewBox="0 0 60 60" width="120" height="120
 const CASES: readonly (readonly [string, string, readonly (readonly [string, number, number])[]])[] = [
   ['a symbol that says its own lines', svg('<symbol id="lined" viewBox="0 0 8 8" fill="none" stroke="currentColor"><path d="M1 1H7V7H1z"/></symbol><use href="#lined" width="40" height="40" color="#b06c34"/>'), [['the line', 10, 40], ['inside', 40, 40]]],
   ['a rule by the name of a symbol', `<style>#icon use { color: #5c7a3d }</style>${svg('<defs><path id="dot" fill="currentColor" d="M0 0H8V8H0z"/></defs><symbol id="icon" viewBox="0 0 8 8"><use href="#dot"/></symbol><use href="#icon" width="40" height="40" color="#b06c34"/>')}`, [['the dot', 40, 40]]],
+  ['a symbol that is turned', svg('<symbol id="turned" viewBox="0 0 8 8" transform="translate(4 0)"><path fill="#8a3b12" d="M0 0H2V8H0z"/></symbol><use href="#turned" width="40" height="40"/>'), [['unmoved', 10, 40], ['moved by 4', 18, 40], ['moved by 20', 50, 40]]],
+  ['a drawing in it that is turned', svg('<svg id="inner" viewBox="0 0 8 8" width="0" height="0" transform="translate(4 0)"><path fill="#8a3b12" d="M0 0H2V8H0z"/></svg><use href="#inner" width="40" height="40"/>'), [['unmoved', 10, 40], ['moved by 4', 18, 40], ['moved by 20', 50, 40]]],
   ['a group that draws itself', svg('<symbol id="nest" viewBox="0 0 8 8"><g id="egg"><path fill="#8a3b12" d="M0 0H2V2H0z"/><use href="#egg" x="4"/></g></symbol><use href="#nest" width="40" height="40"/>'), [['the egg', 10, 10], ['beside it', 50, 10]]],
 ]
 const eyes = await startBrowser((await findBrowser(undefined))!), hand = openHand(eyes, openFonts('/tmp/design-fonts'))

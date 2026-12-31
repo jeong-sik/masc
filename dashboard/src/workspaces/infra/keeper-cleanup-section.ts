@@ -82,10 +82,10 @@ function passText(pass: CleanupPass): string {
  *  and still running ones have a row of their own. */
 export function passedOverText(pass: CleanupPass): string | null {
   const reasons: readonly (readonly [string, number])[] = [
-    ['다른 사람의 Keeper', pass.notTheOperators],
+    ['운영자의 것이 아닌 Keeper', pass.notTheOperators],
     ['정리를 지원하지 않는 샌드박스', pass.noStep],
     ['설정에서 끔', pass.switchedOff],
-    ['저장된 정보 없음', pass.withoutMeta],
+    ['저장된 정보가 없거나 형식이 다름', pass.withoutMeta],
   ]
   const met = reasons.filter(([, keepers]) => keepers > 0)
   return met.length === 0 ? null : `정리하지 않은 Keeper: ${met.map(([why, keepers]) => `${why} ${keepers}`).join(' · ')}`

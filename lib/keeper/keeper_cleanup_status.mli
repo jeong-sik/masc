@@ -58,7 +58,9 @@ type exclusion =
   | Not_the_operators
   (** It is a person's, or no record says whose it is. The operator's server
       deletes nothing in it and does not read its declaration. *)
-  | Without_meta  (** No meta is stored for it yet. *)
+  | Without_meta
+  (** No meta is stored for it yet, or the stored one is not in the schema
+      this build reads. The server log says which. *)
   | Unreadable of string
   (** Its declaration could not be read. The text says why. *)
   | No_step  (** Nothing in the step list cleans its sandbox. *)
@@ -74,7 +76,7 @@ type disposition =
 (** One Owner a pass looked at. *)
 type owner =
   | Unnamed
-  (** The Owner holds no meta yet, so it has no name. Counted in
+  (** The Owner holds no meta, so it has no name. Counted in
       [without_meta]. *)
   | Named of string * disposition
 

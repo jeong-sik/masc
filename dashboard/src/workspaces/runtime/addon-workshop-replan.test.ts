@@ -23,11 +23,11 @@ const paused = {
 }
 
 const refresh = vi.fn()
-function workshop(changes: Record<string, unknown> = {}, enabled = true, version = revision, siblingAt?: number) {
+function workshop(changes: Record<string, unknown> = {}, enabled = true, version = revision, siblingAt?: number, more: readonly unknown[] = []) {
   const item = { ...run, fields: { ...run.fields, stage: 'planning', publication: null, workshop: { ...paused, ...changes } } }
   const catalog = { ...options, fields: { catalog: { ...options.fields.catalog, revision: version } } }
   const sibling = { ...item, observed_at: siblingAt, subject_id: 'other', fields: { ...item.fields, run: 'other', topic: '다른 작업의 질문' } }
-  return html`<${AddonWorkshop} epoch=${sessionEpoch.peek()} instance=${instance} rows=${siblingAt ? [catalog, item, sibling] : [catalog, item]}
+  return html`<${AddonWorkshop} epoch=${sessionEpoch.peek()} instance=${instance} rows=${[catalog, item, ...(siblingAt ? [sibling] : []), ...more]}
     coverage=${coverage} enabled=${enabled} unavailable=${null} offer=${workshopOffer(schema)}
     refresh=${refresh} showSettings=${vi.fn()} />`
 }
@@ -125,6 +125,27 @@ it('keeps the active editor mounted as a sibling becomes the newest run', async 
   expect(calls).toHaveLength(1)
   fireEvent.click(button('취소'))
   expect(screen.getByText('다른 작업의 질문').closest('.lw-topic')).toBeTruthy()
+})
+
+it('keeps the active editor in the list of own pages as its page leaves the chosen state', async () => {
+  const pages = (work: string) => [{ kind: 'value', lane_id: 'studio/shelf', observed_at: 60, fields: { shelf: {
+    schema: 'masc.lane.workshop.shelf.v1', space: '@studio', items: [
+      { run: 'r1', title: '그림자', published: false, work },
+      { run: 'r2', title: '무지개', published: false, work: 'paused' }] } } }]
+  const view = render(workshop({}, true, revision, undefined, pages('paused')))
+  fireEvent.click(button('내 페이지'))
+  fireEvent.click(screen.getByRole('button', { name: /^보류/ }))
+  fireEvent.click(screen.getByText('작업 기록'))
+  await waitFor(() => button(label))
+  open()
+  const input = await editor()
+  fireEvent.input(input, { target: { value: edited } })
+  view.rerender(workshop({}, true, revision, undefined, pages('making')))
+  expect(await editor()).toBe(input)
+  expect(input.value).toBe(edited)
+  fireEvent.click(button('취소'))
+  await waitFor(() => expect(screen.queryByText('그림자', { selector: 'strong' })).toBeNull())
+  expect(screen.getByText('무지개', { selector: 'strong' })).toBeTruthy()
 })
 
 it('allows restoring an edit on an explicit HTTP refusal before dispatch', async () => {

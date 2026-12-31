@@ -24,7 +24,10 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: macos-26, what: flutter-phones }
+          - { os: ubuntu-24.04, what: native-tests }
+          - { os: ubuntu-24.04, what: symbol-points }
+          - { os: ubuntu-24.04, what: symbol-points-before }
+          - { os: ubuntu-24.04, what: native-before }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

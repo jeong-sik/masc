@@ -421,15 +421,16 @@ test('a border marks the page that a script works in and an arrow its mouse, als
       const near = ([x, y], gap) => marked(...[x + gap, y + gap].map(place => Math.round(place * width / innerWidth)), 1, 1)
       const pointed = place => near(place, 7) && !near(place, -3)
       const x = Math.floor(width / 2), y = Math.floor(height / 2)
-      return [...Object.entries({ left: [0, y, 8, 1], right: [width - 8, y, 8, 1], top: [x, 0, 1, 8], bottom: [x, height - 8, 1, 8] }).filter(([, part]) => marked(...part)),
+      return [...Object.entries({ left: [0, y, 8, 1], right: [width - 8, y, 8, 1], bottom: [x, height - 8, 1, 8] }).filter(([, part]) => marked(...part)), ...(near([innerWidth / 2, 5], 0) ? ['top'] : []),
         ...Object.entries(${JSON.stringify(places)}).filter(([, place]) => pointed(place))].map(([sign]) => sign).join(' ')
     })()`)
-    /** What the window shows, which is not what a picture of the script shows: waits for all four sides and the mouse, and says the last it saw. */
-    const window = async () => {
+    const sides = 'left right bottom top'
+    /** What the window shows, which is not what a picture of the script shows: waits for what is wanted, and says the last it saw. */
+    const window = async (wanted = `${sides} mouse`) => {
       let last: unknown = 'no frame'
       await page.events()
       await page.cdp('Page.startScreencast', { format: 'png' })
-      for (let tries = 0; tries < 60 && last !== 'left right top bottom mouse'; tries++) {
+      for (let tries = 0; tries < 60 && last !== wanted; tries++) {
         await new Promise(resolve => { setTimeout(resolve, 100) })
         for (const { method, params } of await page.events() as { method: string; params: { data: string; sessionId: number } }[]) if (method === 'Page.screencastFrame') {
           last = await signs(params.data)
@@ -444,10 +445,15 @@ test('a border marks the page that a script works in and an arrow its mouse, als
     const first = await window(), taken = await picture(), after = await window()
     await page.goto(`${at}/arrived`)
     const moved = await window()
+    // Something comes over the target while the mouse is on its way, and stays: the mouse leaves the page.
+    await page.evaluate(`document.body.insertAdjacentHTML('beforeend', '<div id="over" style="position:fixed;inset:0;display:none"></div>'); addEventListener('mousemove', ({ clientX }) => { if (clientX > 210) over.style.display = 'block' })`)
+    const refused = await page.mouse.move(400, 260).then(() => false, () => true), gone = await window(sides)
+    await page.evaluate('over.remove()')
+    await page.mouse.move(200, 150)
     await page.cdp('Emulation.setDeviceMetricsOverride', { width: 0, height: 0, deviceScaleFactor: 2, mobile: false })
-    return { first, taken, after, moved, dense: await window(), takenDense: await picture() }
+    return { first, taken, after, moved, refused, gone, dense: await window(), takenDense: await picture() }
   }
-  const all = 'left right top bottom mouse', expected = { first: all, taken: '', after: all, moved: all, dense: all, takenDense: '' }
+  const sides = 'left right bottom top', all = `${sides} mouse`, expected = { first: all, taken: '', after: all, moved: all, refused: true, gone: sides, dense: all, takenDense: '' }
   assert.deepEqual(await visit('/next', look, pages.at), expected)
   const { ask, close } = await tags(SPACE)
   /** Chrome keeps it for the site. */
@@ -486,7 +492,7 @@ async function tags(name: string): Promise<{ until: (wanted: string) => Promise<
   }
 }
 
-test('the tabs of a space are one group with its name, in another colour while a script works in them', async t => {
+test('the tabs of a space are one group with its name, in another colour from the first command on until a person has them', async t => {
   if (!browser.own || !browser.shown) { t.skip('looks at the windows of the Keepers'); return }
   const name = `${SPACE} named`, { until, send, close } = await tags(name)
   try {
@@ -504,9 +510,10 @@ test('the tabs of a space are one group with its name, in another colour while a
       await waits?.evaluate('window.finish = true')
     }, name)
     assert.equal(await working, undefined)
+    await browser.script(async ({ taskSpace }, name) => { await (await taskSpace(name)).handOff() }, name)
     assert.equal(await until('grey'), 'grey')
     await assert.rejects(send('Extensions.loadUnpacked', { path: browser.folder }), /not for scripts/)
-    await browser.script(async ({ taskSpace }, name) => { await (await taskSpace(name)).finish({ keep: [] }) }, name)
+    await browser.script(async ({ takeOverTaskSpace }, name) => { await (await takeOverTaskSpace(name)).finish({ keep: [] }) }, name)
     assert.equal(await until(''), '')
   } finally { await close() }
 })
@@ -576,25 +583,27 @@ test('the pages that a person has rest behind one another, as their tabs do', as
   }
 })
 
-test('the commands that masc sends to one process mark the window while they run, and not between them', async t => {
+test('a window stays marked while its Keeper thinks of the next command, for a minute, and while a command waits for longer', async t => {
   if (!browser.own || !browser.shown) { t.skip('looks at the windows of the Keepers'); return }
-  const name = `${SPACE} commands`, { until, now, close } = await tags(name), { run, leave, session, stop } = await commands()
+  const name = `${SPACE} commands`, thinks = `${SPACE} thinks`, { until, now, close } = await tags(name), thinking = await tags(thinks), { run, leave, session, stop } = await commands()
   try {
     const space = `const task = await taskSpace(${JSON.stringify(name)})`
     assert.deepEqual(await run(`${space}, page = await task.newPage()\nawait page.goto(${JSON.stringify(`${pages.at}/next`)})\nconsole.log(await page.title())`), ['Next'])
-    assert.equal(await until('orange'), 'orange')
-    assert.equal(await until('grey'), 'grey')
-    // One that waits for longer than the mark outlasts a command, and sends nothing meanwhile.
-    const slow = run(`${space}, { page } = (await task.tabs()).find(tab => tab.label)\nawait page.title()\nawait new Promise(resolve => { setTimeout(resolve, 8000) })\nconsole.log('waited')`)
-    assert.equal(await until('orange'), 'orange')
-    await pause(6000)
+    // It waits for longer than the mark outlasts a command, and sends nothing meanwhile.
+    const slow = run(`${space}, { page } = (await task.tabs()).find(tab => tab.label)\nawait page.title()\nawait new Promise(resolve => { setTimeout(resolve, 80_000) })\nconsole.log('waited')`)
+    await browser.script(async ({ taskSpace }, { name, at }) => { await (await (await taskSpace(name)).newPage()).goto(`${at}/next`) }, { name: thinks, at: pages.at })
+    assert.equal(await thinking.until('orange'), 'orange')
+    await pause(50_000)
+    assert.equal(await thinking.now(), 'orange')
+    await pause(5_000)
+    assert.equal(await thinking.until('grey'), 'grey')
     assert.equal(await now(), 'orange')
     assert.deepEqual(await slow, ['waited'])
-    assert.equal(await until('grey'), 'grey')
+    await browser.script(async ({ taskSpace }, name) => { await (await taskSpace(name)).finish({ keep: [] }) }, thinks)
     assert.deepEqual(await run(`${space}\nawait task.finish({ keep: [] })\nconsole.log('done')`), ['done'])
     leave()
     assert.equal((await session).code, 0)
-  } finally { stop(); await close() }
+  } finally { stop(); await close(); await thinking.close() }
 })
 
 test('a page that does not finish says that it was reached', async () => {

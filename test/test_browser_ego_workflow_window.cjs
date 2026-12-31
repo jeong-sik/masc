@@ -9,7 +9,7 @@ const script = name => fs.readFileSync(path.join(__dirname, '../assets/browser/'
 // is a stand-in; these cases make no real browser/runtime claims.
 const pageEvents = require('./browser_ego_page_events_source.cjs')();
 const run = vm.runInNewContext(script('ego-native-error.js') + '\n' + pageEvents + '\n' + script('ego-type-window.js') + '\n'
-  + script('ego-page-watch.js') + '\n(' + script('ego-workflow.js') + ')', {URL});
+  + script('ego-page-watch.js') + '\n' + script('ego-snapshot.js') + '\n(' + script('ego-workflow.js') + ')', {URL});
 const sentinel = 'PRIVATE_WORKFLOW_NATIVE_HEADER_SENTINEL';
 async function scenario(mode) {
   const calls = [], queues = new Map();
@@ -28,6 +28,7 @@ async function scenario(mode) {
     const page = {...identity,
       async url() { return 'https://example.test/start'; },
       async title() { return 'Owned workflow'; },
+      async evaluate() { return false; },
       async snapshot() { if (mode === 'snapshot') throw Error(sentinel); return 'native snapshot'; },
       async info() { if (mode === 'info') throw Error(sentinel); return {}; },
       async fill() { calls.push(identity.label + '.fill'); fillCalls++; return {}; },

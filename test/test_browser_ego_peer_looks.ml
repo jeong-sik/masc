@@ -225,7 +225,7 @@ let test_a_click_says_what_took_it () =
         with_element {js|new Element('iframe', {box: [0, 0, 100, 40], title: 'Checkout'})|js},
         "unseen", Some {|iframe "Checkout"|};
       "a page that could not be asked",
-        with_element "" ^ "leave('https://app.slack.com/next', 20000, new Element('body'));",
+        with_element "" ^ "leave('https://app.slack.com/next', 2000, new Element('body'));",
         "unknown", None ]
 
 (* A top-level [let] or [class] of the page hides the window's own name. *)

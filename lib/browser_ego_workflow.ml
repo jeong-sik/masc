@@ -1,6 +1,11 @@
 let native_error_script = Browser_script_source.ego_native_error
 
-let script = String.concat "\n" [Browser_script_source.ego_page_watch;Browser_script_source.ego_workflow]
+let script =
+  String.concat "\n"
+    [ Browser_script_source.ego_page_watch
+    ; Browser_script_source.ego_snapshot
+    ; Browser_script_source.ego_workflow
+    ]
 let page_watch_script = Browser_script_source.page_watch
 let look_ms = 100
 
@@ -231,6 +236,22 @@ let landed_row (step:W.step) ~index row = match step.action,List.assoc_opt "land
     |Select_option _|Goto _|Wait_for_url _|Wait_for_selector _|Wait_for_load_state _
     |Evaluate _|Wait_for_function _|Fetch _|Cancel_download _|Url|Title|Info|Snapshot|Screenshot _|Events
     |Wait_for_quiet _),Some _ -> Error "a step that does not click claimed a landing"
+(* Whether the document of a snapshot was still arriving. The script says so of
+   that snapshot alone, and says nothing of a whole one. *)
+let document_loading fields = match List.assoc_opt "documentLoading" fields with
+  | None -> Ok []
+  | Some (`Bool true) -> Ok ["documentLoading",`Bool true]
+  | Some _ -> Error "a snapshot of a whole document says nothing of its loading"
+let loading_row (step:W.step) row =
+  let* loading=document_loading row in
+  match step.action,loading with
+  | _,[] | Snapshot,_::_ -> Ok loading
+  | (Click _|Double_click _|Mouse_click _
+    |Click_and_wait_for_popup _|Hover _|Drag_and_drop _|Mouse_move _|Mouse_wheel _
+    |Fill _|Press _|Focus _|Reload|Keyboard_type _|Keyboard_insert_text _|Keyboard_paste _|Keyboard_press _
+    |Select_option _|Goto _|Wait_for_url _|Wait_for_selector _|Wait_for_load_state _
+    |Evaluate _|Wait_for_function _|Fetch _|Cancel_download _|Url|Title|Info|Screenshot _|Events
+    |Wait_for_quiet _),_::_ -> Error "a step that takes no snapshot said its document was loading"
 let page_identity_of_json value =
   let* fields=Json_decode_fields.object_fields ~context:"workflow Page" ~required:["spaceId";"label";"targetId";"openedBy"] value in
   let* space_id=integer "spaceId" fields in
@@ -372,7 +393,7 @@ let next_step ~window progress value =
     Json_decode_fields.object_fields
       ~context:"workflow step receipt"
       ~required:[ "index"; "method"; "receipt" ]
-      ~optional:[ "nativeInputWindow"; "landed" ]
+      ~optional:[ "nativeInputWindow"; "landed"; "documentLoading" ]
       value
   in
   let* observed = integer "index" row in
@@ -389,6 +410,7 @@ let next_step ~window progress value =
     let* () = observation_receipt step receipt in
     let* shot = shot_of_receipt step ~index receipt in
     let* landed, click = landed_row step ~index row in
+    let* loading = loading_row step row in
     let+ answer, completion, cleanup_pending =
       if raw_step step
       then typing_row ~window index row receipt
@@ -408,6 +430,7 @@ let next_step ~window progress value =
            ; "receipt", (if Option.is_none shot then receipt else `Null)
            ]
            @ landed
+           @ loading
            @ completion)
         :: progress.rows
     ; shots = Option.to_list shot @ progress.shots
@@ -494,6 +517,7 @@ let finished (request : W.t) report =
   let* _ = text "url" fields in
   let* _ = text "title" fields in
   let* _ = text "snapshot" fields in
+  let* _ = document_loading fields in
   let* truncated = bool "truncated" fields in
   let* chars = integer "chars" fields in
   let+ () =
@@ -742,7 +766,16 @@ let decode ~windows (request : W.t) receipt =
       ~context:"workflow receipt"
       ~required:[ "completed"; "effectStarted"; "completedEffect"; "inputReleased"; "failure" ]
       ~optional:
-        [ "urlBefore"; "url"; "title"; "snapshot"; "truncated"; "chars"; "pages"; "pendingAction" ]
+        [ "urlBefore"
+        ; "url"
+        ; "title"
+        ; "snapshot"
+        ; "truncated"
+        ; "chars"
+        ; "documentLoading"
+        ; "pages"
+        ; "pendingAction"
+        ]
       receipt
   in
   let asks_for step_is = List.exists step_is request.steps in

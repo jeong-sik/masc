@@ -103,7 +103,7 @@ async function nativeWorkflow(page, args, task, watchPage) {
     const options = step.options ?? {};
     const pointerOptions = {...options, label: args.cursor + (options.label ? ' · ' + options.label : '')};
     let receipt = null, nativeInputWindow = null, nativeInputError, effect = false, pageResult = false, holdingInput = false;
-    let aimed = null, landed = null;
+    let aimed = null, landed = null, documentLoading = false;
     try {
       switch (step.method) {
         case 'clickAndWaitForPopup': {
@@ -296,8 +296,7 @@ async function nativeWorkflow(page, args, task, watchPage) {
             throw new Error('ego returned non-object Page info');
           break;
         case 'snapshot':
-          receipt = await page.snapshot(options);
-          if (typeof receipt !== 'string') throw new Error('ego returned a non-text snapshot');
+          ({text: receipt, documentLoading} = await mascSnapshot(page, options));
           break;
         case 'screenshot': {
           // The page state on each side of the picture says whether its pixels
@@ -349,6 +348,7 @@ async function nativeWorkflow(page, args, task, watchPage) {
     completedEffect ||= effect;
     completed.push({index, method: step.method, receipt: receipt ?? null,
       ...(landed === null ? {} : {landed}),
+      ...(documentLoading ? {documentLoading} : {}),
       ...(nativeInputWindow === null ? {} : {nativeInputWindow})});
     if (nativeInputWindow !== null && nativeInputWindow.cleanup.kind !== 'returned')
       return failure(index + 1, 'nativeCleanup',
@@ -365,9 +365,8 @@ async function nativeWorkflow(page, args, task, watchPage) {
       'answer the JavaScript dialog before continuing', {dialog});
   }
   try {
-    const snapshot = await (args.snapshotScope === 'viewport'
-      ? page.snapshot() : page.snapshot({scope: args.snapshotScope}));
-    if (typeof snapshot !== 'string') throw new Error('ego answered a snapshot that is not text');
+    const {text: snapshot, documentLoading} = await mascSnapshot(page,
+      args.snapshotScope === 'viewport' ? undefined : {scope: args.snapshotScope});
     let end = Math.min(args.maxChars, snapshot.length);
     if (end > 0 && end < snapshot.length && snapshot.charCodeAt(end - 1) >= 0xD800
         && snapshot.charCodeAt(end - 1) <= 0xDBFF && snapshot.charCodeAt(end) >= 0xDC00
@@ -375,6 +374,7 @@ async function nativeWorkflow(page, args, task, watchPage) {
     const url = await page.url(), title = await page.title();
     return {completed, effectStarted, completedEffect, inputReleased, failure: null, urlBefore: initialUrl, url, title,
       ...(pages === null ? {} : {pages}),
-      snapshot: snapshot.slice(0, end), truncated: end < snapshot.length, chars: snapshot.length};
+      snapshot: snapshot.slice(0, end), truncated: end < snapshot.length, chars: snapshot.length,
+      ...(documentLoading ? {documentLoading} : {})};
   } catch (error) { return failure(args.steps.length, 'snapshot', error); }
 }

@@ -136,7 +136,13 @@ page = {
   waitForEvent: () => new Promise(() => {}),
   waitForTimeout: async ms => { pass(ms); },
   async evaluate(expression) {
-    if (onTheWay) { seen.askedOnTheWay++; throw new Error('the page was asked while a new document was on its way'); }
+    // The SDK holds the question until the document arrives, and stops that
+    // document when it takes too long.
+    if (onTheWay) {
+      seen.askedOnTheWay++;
+      for (let held = 0; onTheWay && held < 15000; held += 100) pass(100);
+      if (onTheWay) throw new Error('the page was asked while a new document was on its way');
+    }
     return JSON.parse(JSON.stringify(vm.runInContext(expression, tab.context)));
   },
   // The picture is a PNG signature and the words that were on the page then.

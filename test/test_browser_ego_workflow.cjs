@@ -10,14 +10,17 @@ const nativeErrorSource=fs.readFileSync(path.join(__dirname,'../assets/browser/e
 const pageEvents=require('./browser_ego_page_events_source.cjs')();
 // A click looks at the page before and after it. These pages cannot be asked,
 // which leaves the press itself as it was.
+const snapshotSource=fs.readFileSync(path.join(__dirname,'../assets/browser/ego-snapshot.js'),'utf8');
 const pageWatch=fs.readFileSync(path.join(__dirname,'../assets/browser/ego-page-watch.js'),'utf8');
-const run=vm.runInNewContext(nativeErrorSource+'\n'+pageEvents+'\n'+pageWatch+'\n('+source+')',{URL});
+const run=vm.runInNewContext(nativeErrorSource+'\n'+pageEvents+'\n'+pageWatch+'\n'+snapshotSource+'\n('+source+')',{URL});
 const initial='https://fixture.test/start',destination='https://fixture.test/done';
 function fixture({fail,dialog,snapshot='native result'}={}) {
  const calls=[];let url=initial,value='';
  const page={label:'p1',
   async url(){calls.push('url');return url;},async title(){calls.push('title');return 'Fixture';},
   async info(){return {};},
+  // Only a snapshot asks these pages anything: whether they are still loading.
+  async evaluate(){return false;},
   async snapshot(options){
    calls.push(['snapshot',options]);
    if(options?.scope!==undefined&&!['full_page','only_within_viewport','subtree'].includes(options.scope))
@@ -41,7 +44,7 @@ function cancelFixture({state='pending',source:provenance='native_download',rowL
  const row={id:downloadId,label:rowLabel,openers,source:provenance,state,path:null,reason:null};
  const context={mascDownloads:{rows:[row],handles:new Map([[downloadId,{label:handleLabel,
   download:{async cancel(){cancellations++;if(cancel)await cancel(row);}}}]])}};
- const invoke=vm.runInNewContext(nativeErrorSource+'\n'+pageEvents+'\n('+source+')',Object.assign(context,{URL}));
+ const invoke=vm.runInNewContext(nativeErrorSource+'\n'+pageEvents+'\n'+snapshotSource+'\n('+source+')',Object.assign(context,{URL}));
  return {...f,row,context,cancellations:()=>cancellations,
   invoke:steps=>invoke(f.page,{...request(steps),label:'p1'})};
 }
@@ -456,7 +459,7 @@ test('native fetch forwards browser options and returns HTTP errors as data',asy
 function savedFetchFixture() {
  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'masc-fetch-test-'));
  const context=vm.createContext({crypto});
- const execute=vm.runInContext(nativeErrorSource+'\n('+source+')',context);
+ const execute=vm.runInContext(nativeErrorSource+'\n'+snapshotSource+'\n('+source+')',context);
  const f=fixture();
  return {...f,directory,context,
   run:steps=>execute(f.page,{...request(steps),downloads:directory,label:'p1'}),
@@ -585,6 +588,23 @@ test('known native sequence navigates, waits and returns one final snapshot',asy
  assert.equal(f.calls[2][0],'waitForURL');
  assert.equal(f.calls[4][2].timeout,90);assert.equal(f.calls[4][2].state,'visible');
  assert.equal(Object.hasOwn(f.calls[1][2],'timeout'),false,'SDK defaults are not replaced');
+});
+test('a snapshot of a page still arriving says so, in its step and at the end',async()=>{
+ // What the page answers around each snapshot: before it, then after it.
+ for(const [step,end,told] of [
+  [[true,true],[false,false],[true,false]],
+  [[true,false],[true,false],[true,true]],
+  [[false,true],[false,true],[true,true]],
+  [[false,false],[false,false],[false,false]],
+ ]){
+  const f=fixture(),answers=[...step,...end],asked=[];
+  f.page.evaluate=async expression=>{asked.push(expression);return answers.shift();};
+  const result=await run(f.page,request([{method:'snapshot'}]));
+  assert.equal(result.failure,null);assert.equal(result.effectStarted,false);
+  assert.equal(result.completed[0].receipt,'native result');assert.equal(result.snapshot,'native result');
+  assert.deepEqual([result.completed[0],result].map(row=>row.documentLoading),told.map(loading=>loading||undefined));
+  assert.deepEqual([...new Set(asked)],["document.readyState === 'loading'"]);assert.equal(asked.length,4);
+ }
 });
 test('full-page workflow snapshot uses the native full_page scope',async()=>{
  const f=fixture();const result=await run(f.page,{...request([]),snapshotScope:'full_page'});

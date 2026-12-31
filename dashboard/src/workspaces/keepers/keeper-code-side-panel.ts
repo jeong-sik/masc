@@ -325,8 +325,10 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
   const viewerRetainedError = activeViewerObs?.kind === 'value' ? activeViewerObs.refreshError : undefined
   const changesRetainedError =
     hasRetainedRefreshError(foldersObs) || loadedFolderChanges.some(hasRetainedRefreshError)
-  const anyRetainedError =
-    changesRetainedError || hasRetainedRefreshError(activeChange) || hasRetainedRefreshError(file)
+  // The view that is not shown has no note of its own, so the status names it.
+  const otherView = viewMode === 'diff'
+    ? { name: '원문', observed: file }
+    : { name: 'Diff', observed: activeChange }
   const anyHardFailure =
     hasHardReadFailure(foldersObs)
     || loadedFolderChanges.some(hasHardReadFailure)
@@ -337,19 +339,21 @@ function KeeperCodeSidePanelView(props: KeeperCodeSidePanelProps) {
   const liveStatus: {
     readonly kind: 'live' | 'refreshing' | 'error' | 'snapshot'
     readonly label: string
-  } = anyRetainedError
+  } = changesRetainedError || viewerRetainedError !== undefined
     ? { kind: 'error', label: '갱신 실패' }
-    : anyHardFailure
-      ? { kind: 'error', label: '읽기 실패' }
-      : refreshing
-        ? { kind: 'refreshing', label: '갱신 중…' }
-        : foldersObs.kind === 'loading'
-          ? { kind: 'refreshing', label: '읽는 중…' }
-          : !connected
-            ? { kind: 'snapshot', label: '스냅샷' }
-            : foldersObs.kind === 'value' && activeViewerObs?.kind !== 'loading'
-              ? { kind: 'live', label: '실시간' }
-              : { kind: 'snapshot', label: '스냅샷' }
+    : hasRetainedRefreshError(otherView.observed)
+      ? { kind: 'error', label: `${otherView.name} 갱신 실패` }
+      : anyHardFailure
+        ? { kind: 'error', label: '읽기 실패' }
+        : refreshing
+          ? { kind: 'refreshing', label: '갱신 중…' }
+          : foldersObs.kind === 'loading'
+            ? { kind: 'refreshing', label: '읽는 중…' }
+            : !connected
+              ? { kind: 'snapshot', label: '스냅샷' }
+              : foldersObs.kind === 'value' && activeViewerObs?.kind !== 'loading'
+                ? { kind: 'live', label: '실시간' }
+                : { kind: 'snapshot', label: '스냅샷' }
 
   const retryChangesList = () => {
     void loadWorkFolders(keeperName, 'manual')

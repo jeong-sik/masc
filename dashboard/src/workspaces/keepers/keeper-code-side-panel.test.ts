@@ -518,7 +518,7 @@ describe('KeeperCodeSidePanel and Live Keeper IDE Workbench', () => {
   it('retains last diff and scroll on transient HTTP 503 auto-refresh, shows RETAINED_VALUE_NOTE, and surfaces non-retryable 403', async () => {
     const keeper = makeRosterKeeper({ name: 'beta-dev' })
     let observer!: ReadableStreamDefaultController<Uint8Array>
-    let failMode: 'ok' | '503' | '403' = 'ok'
+    let failMode: 'ok' | '503' | 'source 503' | '403' = 'ok'
     let diffVersion = 1
 
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
@@ -529,7 +529,7 @@ describe('KeeperCodeSidePanel and Live Keeper IDE Workbench', () => {
         })
       }
       if (url.pathname.startsWith('/api/v1/git/') || url.pathname.startsWith('/api/v1/workspace/')) {
-        if (failMode === '503') {
+        if (failMode === '503' || (failMode === 'source 503' && url.pathname === '/api/v1/workspace/file')) {
           return jsonResponse({ ok: false, error: 'temporary upstream outage' }, 503)
         }
         if (failMode === '403') {
@@ -612,6 +612,7 @@ describe('KeeperCodeSidePanel and Live Keeper IDE Workbench', () => {
       expect(view.getByTestId('code-panel-retained-note').textContent).toContain(RETAINED_VALUE_NOTE)
     }, { timeout: 2_000 })
     expect(view.getByTestId('code-panel-live-status').getAttribute('data-status')).toBe('error')
+    expect(view.getByTestId('code-panel-live-status').textContent).toBe('갱신 실패')
     expect(view.getByTestId('files-change-lines').textContent).toContain('let b = 1')
     expect(view.container.querySelector('[data-changed-path="repo/b.ml"]')).not.toBeNull()
     expect(view.getByTestId('code-panel-viewer-body')).toBe(viewerBody)
@@ -633,6 +634,19 @@ describe('KeeperCodeSidePanel and Live Keeper IDE Workbench', () => {
       expect(view.getByTestId('code-panel-live-status').textContent).toBe('실시간')
     }, { timeout: 2_000 })
     expect(viewerBody.scrollTop).toBe(185)
+
+    // The source alone fails while the diff is shown: no note is on screen, so the status names it
+    failMode = 'source 503'
+    pushFrame({
+      type: 'keeper_turn_succeeded',
+      name: 'beta-dev',
+      elapsed_ms: 210,
+      ts_unix: 1_800_000_200,
+    })
+    await waitFor(() => {
+      expect(view.getByTestId('code-panel-live-status').textContent).toBe('원문 갱신 실패')
+    }, { timeout: 2_000 })
+    expect(view.queryByTestId('code-panel-retained-note')).toBeNull()
 
     // Non-retryable HTTP 403 immediately surfaces failure (does NOT retain stale value)
     failMode = '403'

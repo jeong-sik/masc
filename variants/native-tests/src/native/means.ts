@@ -1,7 +1,6 @@
 // What something is for whoever does not see the page: its name, and what can
 // be done with it.
 import type { LayoutBox } from '../eyes/layout.ts'
-import { isField } from './fields.ts'
 import type { Means } from './screen.ts'
 import { isFree, isInline, isSized, isWords, type Kid } from './words.ts'
 
@@ -34,7 +33,6 @@ export function meansOf(box: LayoutBox): { readonly means: Means; readonly heard
       ...(level ? { heading: level } : {}), ...(isButton ? { button: true } : {}), ...(link === undefined ? {} : { link }), ...(label ? { label } : {}), ...(isWhole ? { whole: true } : {}),
       ...(isBar && attributes['value'] !== undefined && Number.isFinite(share) ? { done: Math.min(1, Math.max(0, share)) } : {}),
       ...(attributes['aria-hidden'] === 'true' || attributes['alt'] === '' || (isSized({ tag }) && drawing && !label) ? { silent: true } : {}),
-      ...(attributes['disabled'] !== undefined && (isButton || link !== undefined || isField(box)) ? { disabled: true } : {}),
     },
     heard: label !== undefined && (isOne || isWhole) ? unseen : [],
   }

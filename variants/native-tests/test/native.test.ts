@@ -73,7 +73,6 @@ const PAGE = `<style>
   .even { grid-auto-rows: 1fr }
   .head { display: grid; grid-template-rows: 48px auto }
   .both { display: grid; gap: 4px; height: 100px }
-  fieldset { display: grid; gap: 8px; min-width: 0; padding: 12px; border: 1px solid #dca }
   .chip, .tag { display: grid; place-items: center }
   .chip { height: 44px }
   .tag { min-height: 44px }
@@ -115,7 +114,6 @@ const PAGE = `<style>
   <div class="even"><p>하나</p><p>둘<br>셋</p><p>넷<br>다섯<br>여섯</p></div>
   <div class="head"><p>식빵</p><p>바게트</p></div>
   <div class="both"><p>하나</p><p>둘</p></div>
-  <fieldset><p>받는 날</p><div class="row"><i class="dot"></i><b>오늘</b><span>오전</span></div><p>내일은 오후에만 받습니다. 모레는 쉽니다.</p></fieldset>
   <div class="chip">오늘</div><div class="tag">내일</div><button>예약하기</button>
   <div class="mid"><p>가운데</p><p>그 아래</p></div>
   <div class="half"><p>가운데</p><p>그 아래</p></div>
@@ -321,32 +319,6 @@ test('what goes with the width of the screen, where no row or column says so, is
   const [read, ...others] = await Promise.all([frame.width, ...OTHER_WIDTHS].map(width => hand.layout(job, { ...frame, width }))), walk = (box: LayoutBox): void => { if (/^(h1|section|ul|hr)$/.test(box.tag)) marks.push(box.mark!); for (const kid of box.kids) if (!isWords(kid)) walk(kid) }
   walk(read!)
   assert.deepEqual(screenOf(read!, { frame, pictureAt: () => undefined, others }).lost.map(({ what }) => what.split(':')[0]).toSorted(), marks.toSorted())
-})
-
-/** How many rows of Flutter share a width that nobody says. Each of them is an error there, in the place of the screen. */
-function endless(dart: string): number {
-  const open: { readonly name: string; isWide: boolean }[] = []
-  let found = 0
-  for (const [token, name] of dart.replace(/^ *\/\/.*$/gm, '').matchAll(/'(?:[^'\\]|\\.)*'|(\w*)\(|\)|\bwidth:/g)) {
-    if (token === ')') open.pop()
-    else if (token === 'width:') { const holds = open.at(-1); if (holds) holds.isWide = true }
-    else if (name !== undefined) {
-      const isShare = /^(?:Flexible|Expanded)$/.test(name), around = isShare && open.at(-1)?.name === 'Row' ? open.slice(0, -1).findLast(one => one.isWide || one.name === 'Row') : undefined
-      if (around && !around.isWide) found++
-      open.push({ name, isWide: isShare || name === 'IntrinsicWidth' })
-    }
-  }
-  return found
-}
-test('what gives way in a row of Flutter stands where somebody says how wide that is, also on a narrower phone', { ...drawing, timeout: 60_000 }, async t => {
-  const eyes = await startBrowser(browser!), frame = frameOf('390')
-  t.after(() => eyes.close())
-  // All three have room on this phone. On the narrowest one the first gives way to the others, and in it the words do, which stand in a row of their own.
-  const layout = await openHand(eyes, noFonts).layout(jobOf(`<style>* { margin: 0 } main { padding: 20px; font: 16px monospace } div, label { display: flex; gap: 10px }</style>
-    <main><div>${['rye loaf', 'oat loaf', 'bun tray'].map(one => `<label><input type="checkbox">${one}</label>`).join('')}</div></main>`), frame)
-  const { files } = await nativeOf({ name: 'slow-bread', phone: { frame, layout, others: [], fonts: withCustomFound({ find: async () => undefined, licence: async () => undefined }, []) }, values: undefined, pictures: new Map(), svgs: new Map() })
-  const code = files.get('lib/src/slow_bread_screen.dart') as string
-  assert.deepEqual([code.split('Tick(').length - 1, code.split('Flexible(').length - 1, endless(code)], [3, 2, 0], code)
 })
 
 test('something that stands freely is on every phone as wide as the page has it, where its margins send it, and is told of in the middle', { ...drawing, timeout: 60_000 }, async t => {

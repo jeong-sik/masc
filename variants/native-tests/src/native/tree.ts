@@ -9,7 +9,7 @@ import { fieldOf, isField, rowsHigh } from './fields.ts'
 import { columned } from './columns.ts'
 import { lyingAsPicture } from './drawings.ts'
 import { folded } from './fold.ts'
-import { hasTracks, liesIn, packingOf, tracksOf } from './grid.ts'
+import { liesIn, packingOf, tracksOf } from './grid.ts'
 import type { PictureAt } from './grounds.ts'
 import { fitOf, lookOf, ringOf, UNSAID_OF_WORDS } from './looks.ts'
 import { aloud, isUnseen, meansOf } from './means.ts'
@@ -203,11 +203,10 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [], uses 
     const { style } = box, packing = packingOf(box, inside), { x, y } = packing, gapX = tenth(x?.gap ?? px(style['column-gap'])), gapY = tenth(y?.gap ?? px(style['row-gap'])), place: Place = { among: 'grid', x: acrossOf(style['justify-items'], 'stretch'), y: acrossOf(style['align-items'], 'stretch') }
     const cells = thingsIn(box).map((thing, i) => {
       const node = thingOf(thing, box, place), { apart, at } = node, own = Array.isArray(thing) ? place : { x: sitsIn(thing as LayoutBox, 'width', place), y: sitsIn(thing as LayoutBox, 'height', place) }
-      const lies = at && hasTracks(box) ? liesIn({ x: at.x - apart.left, y: at.y - apart.top, w: at.w + apart.left + apart.right, h: at.h + apart.top + apart.bottom }, box, inside, packing) : { column: 0, row: i, across: 1, down: 1 }
+      const lies = at ? liesIn({ x: at.x - apart.left, y: at.y - apart.top, w: at.w + apart.left + apart.right, h: at.h + apart.top + apart.bottom }, box, inside, packing) : { column: 0, row: i, across: 1, down: 1 }
       return { ...lies, x: own.x, y: own.y, node }
     })
     const tracks = tracksOf(box), grid: Inner = { is: 'grid', ...tracks, gapX, gapY, cells }
-    if (!hasTracks(box) && cells.some(({ node: { at } }, i) => { const above = cells[i - 1]?.node.at; return at !== undefined && above !== undefined && at.y < above.y + above.h - 1 })) missAt(box)('the columns of a fieldset', 'All of it stands in one column.')
     if (!x && !y) return grid
     if (/space-/.test(`${x && style['justify-content']} ${y && style['align-content']}`)) missAt(box)('room that is shared out between columns or rows', 'They stand as far apart as they came out on this frame.', 'approximated')
     // Columns that would share what is left hold on to what they have here.

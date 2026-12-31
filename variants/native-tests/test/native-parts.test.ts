@@ -11,7 +11,7 @@ import { componentsOf } from '../src/carry/components/part.ts'
 import { inParts } from '../src/carry/native-parts.ts'
 import type { Part } from '../src/expand.ts'
 import { startBrowser } from '../src/eyes/browser.ts'
-import { type Node, nodesIn, nodesOf, type Screen } from '../src/native/screen.ts'
+import { type Node, nodesOf, type Screen } from '../src/native/screen.ts'
 import { screenOf } from '../src/native/tree.ts'
 import { frameOf } from '../src/serve/draft.ts'
 import { type Hand, openHand } from '../src/studio.ts'
@@ -54,19 +54,6 @@ test('a part that no view of its own can draw is written out, and somebody is to
   assert.deepEqual([...drawn], ['plain-line'])
   assert.deepEqual(new Set(lost.map(({ what }) => what.split(' ')[0])), new Set(Object.keys(odd)))
   await stands(hand, html, parts, fromComponents(screen))
-})
-
-test('a part that is off in some places is two components, and what already told them from each other goes on to name them', { ...drawing, timeout: 60_000 }, async t => {
-  const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts)
-  t.after(() => eyes.close())
-  // The second is given what turns it off. The third has the name that the first would have where it is off.
-  const parts = Object.entries({ 'time-chip': '<button><slot></slot></button>', 'order-button': '<button disabled="{disabled}"><slot></slot></button>', 'time-chip-off': '<p>{name}</p>' }).map(([name, html]) => ({ name, html }))
-  const html = `<style>body { font: 16px/1.5 Pretendard, sans-serif } * { margin: 0 }</style><fieldset disabled><time-chip>12시</time-chip><time-chip>13시</time-chip></fieldset><time-chip>10시</time-chip>
-    <order-button>담기</order-button><order-button disabled>품절</order-button><time-chip-off name="쉬는 시간"></time-chip-off>`
-  const { screen } = await readFrom(hand, html, parts)
-  assert.deepEqual(screen.components.map(({ name, part, body }) => [name, part, nodesIn(body).some(({ means }) => means.disabled)]), [
-    ['OrderButton', 'order-button', false], ['OrderButtonDisabled', 'order-button', true], ['TimeChip', 'time-chip', false], ['TimeChipOff', 'time-chip-off', false], ['TimeChipOff2', 'time-chip', true],
-  ])
 })
 
 type Read = (file: string) => Promise<string>

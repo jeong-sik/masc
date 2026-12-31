@@ -46,12 +46,13 @@ export function swiftFiles({ name, screen, faces, named, svgs = new Map(), tells
   const moves = ends ? block('ScrollView', [`${type}Content()`, `  .background(${ground})`]) : [`ScrollView { ${type}Content() }`]
   // It comes to the line that somebody writes in by itself, and leaves what is below that behind the keyboard.
   const isBoxed = nodesIn(screen.body).some(node => isWritten(node) && node.pad.bottom > 0), page = isBoxed ? changed(moves, ['// The whole box of a field stands above the keyboard, and not only its line.', `.safeAreaPadding(.bottom, ${EDGE} ?? 0)`]) : moves
+  const clock = block('.overlay(alignment: .top)', ['// What moves up ends below the clock, as it ends below the bar of a browser.', `${ground}.ignoresSafeArea(edges: .top).frame(height: 0)`])
   const behind = ends ? block('.background', ['// The room below the page goes on in the colour that the page ends in.', ...block('VStack(spacing: 0)', [ground, ends]), '.ignoresSafeArea()']) : [`.background(${ground})`]
   files.set(file, written([
     'import SwiftUI', '',
     ...block(`public struct ${type}Screen: View`, [
       ...keeping([...(isBoxed ? [`@FocusedValue(\\.${EDGE}) private var ${EDGE}`] : []), ...held.states]), 'public init() {}', '',
-      ...block('public var body: some View', changed(page, [...held.under, ...behind, ...held.over, ...(held.under.length || held.over.length ? spoken : []), `.preferredColorScheme(${isDark(screen.ground) ? '.dark' : '.light'})`])), ...privately(held.views),
+      ...block('public var body: some View', changed(page, [...held.under, ...behind, ...clock, ...held.over, ...(held.under.length || held.over.length ? spoken : []), `.preferredColorScheme(${isDark(screen.ground) ? '.dark' : '.light'})`])), ...privately(held.views),
     ]), '',
     ...block(`struct ${type}Content: View`, [
       ...keeping(states), ...block('var body: some View', changed(body, spoken)), ...privately(views),

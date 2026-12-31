@@ -38,8 +38,6 @@ function alikeIn(all: readonly Standing[]): readonly (readonly [Standing, ...Sta
 }
 /** What most of them were given that names how they look. */
 const kindOf = (group: readonly Standing[]): string => [...Map.groupBy(group, ({ place }) => place.kind)].toSorted(([, a], [, b]) => b.length - a.length)[0]?.[0] ?? ''
-/** How much in it nobody can press or fill in. That is the same at all places that look alike. */
-const offIn = ([{ place }]: readonly [Standing, ...Standing[]]): number => nodesIn(place.body).filter(({ means }) => means.disabled).length
 
 const isWhole = (words: string): boolean => /^-?\d+$/.test(words)
 /** What a component takes: what its markup names first, and in that order. */
@@ -95,25 +93,21 @@ export function parted(screen: Screen, signing: Signing, built: Built, parts: Re
   const seen = new Set(roots.map(({ use }) => use.at))
   for (const [at, { part, draws, bare }] of Object.entries(built.places)) if (!seen.has(at)) leave(part, at, draws.length > 1 || bare !== undefined ? WHY.several : WHY.among)
 
-  const byPart = Map.groupBy(roots, ({ use }) => use.part), theirs = new Set([...byPart.keys()].map(part => typeFor(part)))
-  for (const [part, all] of byPart) {
+  for (const [part, all] of Map.groupBy(roots, ({ use }) => use.part)) {
     const described = parts.get(part)
     if (!described) continue
     const read = (withNodes: ReadonlySet<string>): readonly Standing[] => all.map(({ node, use, fills }) => ({ place: readAt(node, use, reads, withNodes), fills }))
     const first = read(new Set()), withNodes = new Set(first.flatMap(({ place }) => [...place.holds].flatMap(([key, { raw }]) => (raw.is === 'nodes' ? [key] : [])))), standing = withNodes.size ? read(withNodes) : first
     for (const { place } of standing) if (place.why !== undefined) leave(part, place.at, place.why)
     const groups = alikeIn(standing.filter(({ place }) => place.why === undefined)), kinds = new Set<string>(), nameOf = (kind: string) => typeFor(`${part} ${kind}`)
-    // What tells them from each other is what they were given for their look. Where that is the same, it is what is off in one and not in another.
-    const byKind = Map.groupBy(groups, kindOf), kindIn = (group: (typeof groups)[number]): string => { const kind = kindOf(group); return offIn(group) > Math.min(...byKind.get(kind)!.map(offIn)) ? `${kind} off`.trim() : kind }
     // The file of a part is called as the first of them. So that one has the name of the part alone, where a word of its own cannot stand in the name of a file.
-    const leads = groups.map(group => nameOf(kindIn(group))).toSorted()[0]
+    const leads = groups.map(group => nameOf(kindOf(group))).toSorted()[0]
     // Those that were given nothing are what the part is by itself, and then come those that most places have.
-    for (const group of groups.toSorted((a, b) => Number(kindIn(a) !== '') - Number(kindIn(b) !== '') || b.length - a.length)) {
-      const kind = groups.length === 1 ? '' : kindIn(group)
+    for (const group of groups.toSorted((a, b) => Number(kindOf(a) !== '') - Number(kindOf(b) !== '') || b.length - a.length)) {
+      const kind = groups.length === 1 ? '' : kindOf(group)
       if (kinds.has(kind)) { for (const { place } of group) leave(part, place.at, WHY.other); continue }
       kinds.add(kind)
-      // The name that another part has by itself stays with that one.
-      const name = nameOf(kind), wanted = name === leads && plainly(name) !== name ? nameOf('') : name, one = componentOf(group, once(wanted !== nameOf('') && theirs.has(wanted) ? `${wanted}2` : wanted), described)
+      const name = nameOf(kind), one = componentOf(group, once(name === leads && plainly(name) !== name ? nameOf('') : name), described)
       made.push(one)
       for (const { place } of group) called.set(place.at, { component: one.component, place })
     }

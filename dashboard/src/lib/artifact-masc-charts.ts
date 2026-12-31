@@ -389,12 +389,19 @@ function visualWidthUnits(text: string): number {
   return units
 }
 
+/** Errs above what Helvetica draws: a name given too little room loses its first letter. */
 export function estimateTextWidthPx(text: string, fontSize: number): number {
   let px = 0
   for (const ch of text) {
     const cp = ch.codePointAt(0) ?? 0
     if (isWideCodePoint(cp)) {
       px += fontSize * 1.02
+    } else if (/\p{Emoji_Presentation}/u.test(ch)) {
+      px += fontSize * 1.3
+    } else if (/[MWm@%…—→]/.test(ch)) {
+      px += fontSize * 1.02
+    } else if (/[A-Zw&]/.test(ch)) {
+      px += fontSize * 0.79
     } else if (ch === ' ' || ch === '.' || ch === ',' || ch === ':' || ch === 'i' || ch === 'l') {
       px += fontSize * 0.36
     } else {

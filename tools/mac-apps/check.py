@@ -26,12 +26,13 @@ from typing import NamedTuple
 
 from stage import (
     BLUE, GREEN, HERE, KEY_X, RED, Answer, Colour, Diary, Report, Row, Spot, Stage, Worker, build_apps, choose,
-    click, middle_of, place, pointer, press, put_pointer, put_up_cover, row_in, rows_in, step, type_by_hand, wait_for,
-    write,
+    click, middle_of, place, pointer, press, put_pointer, put_up_cover, row_in, rows_in, seconds_since_a_key, step,
+    type_by_hand, wait_for, write,
 )
 
 Scenario = Callable[[Stage], None]
 ELECTRON = "electron@45.8.3"
+CALCULATOR = Path("/System/Applications/Calculator.app")
 MIXED = "Rye & 호밀빵 👩‍🍳 é"
 
 PATIENCE_OF_MASC = 2.0
@@ -359,6 +360,57 @@ def tabs_of_a_window_take_turns(s: Stage) -> None:
 def an_app_that_comes_up_by_itself_goes_back(s: Stage) -> None:
     s.went_well(s.run(click(s.look().number('button "Front"'))))
     s.expect(s.target.names("pressed") == ["Front"], "it is pressed", s.target.rows("pressed"))
+
+
+@given_back
+def another_app_that_a_step_brings_up_goes_back(s: Stage) -> None:
+    """As the browser does that a link opens in. Nobody is at the Mac."""
+    s.went_well(s.worker.run(None, step("open", app="Calculator")))
+    link = click(s.look().number('button "Link"'))
+    for front in (False, True):
+        s.went_well(s.run(link, step("waitForTimeout", milliseconds=1500), front=front))
+        s.expect(wait_for(s.cover.is_in_front, 5), f"after a run with front {front}", s.cover.rows())
+    s.expect(len(s.cover.rows("went to the back")) == 2, "it had come up each time", s.cover.rows())
+
+
+def an_alert_goes_back_while_somebody_types(s: Stage) -> None:
+    """Its app comes up with it, and their keys are not for it."""
+    steps = [click(s.look().number('button "Alert…"')), step("waitForWindow")]
+    call = s.worker.begin("mac_run", {"window": s.window, "steps": steps}, "ada")
+    by_hand = 30
+    for _ in range(by_hand):
+        type_by_hand(KEY_X)
+        time.sleep(0.1)
+    ran = s.worker.finish(call)
+    s.went_well(ran)
+    moves = [row["what"] for row in s.cover.rows("came to the front", "went to the back")]
+    s.expect(moves == ["went to the back", "came to the front"], "their app is in front again", moves)
+    s.fact("keys that went into the alert", by_hand - len(s.cover.rows("input")))
+    s.went_well(s.worker.run(ran.window, click(ran.number('button "Throw away"'))))
+    s.expect(s.target.names("answered") == ["Throw away"], "the run goes on in the alert", s.target.rows())
+
+
+def whoever_goes_to_another_app_stays_there(s: Stage) -> None:
+    """To the one that a run works in, or to another one, at any moment of the half seconds that macOS counts in."""
+    s.went_well(s.worker.run(None, step("open", app="Calculator")))
+    steps = [step("waitForTimeout", milliseconds=300)] * 12
+    try:
+        for app, moment in itertools.product((s.app, CALCULATOR), (0.0, 0.25)):
+            put_up_cover(s.cover)
+            s.cover.forget()
+            call = s.worker.begin("mac_run", {"window": s.window, "steps": steps}, "ada")
+            time.sleep(1 + moment)
+            type_by_hand(KEY_X)
+            told = [round(seconds_since_a_key(), 2)]
+            subprocess.run(["open", app], check=True)
+            time.sleep(0.6)
+            told.append(round(seconds_since_a_key(), 2))
+            s.fact("so long ago was the key, says macOS at once and later", told)
+            s.went_well(s.worker.finish(call))
+            moves = [row["what"] for row in s.cover.rows("came to the front", "went to the back")]
+            s.expect(moves == ["went to the back"], f"{app.stem} stays in front", moves)
+    finally:
+        put_up_cover(s.cover)
 
 
 @given_back
@@ -823,7 +875,8 @@ SCENARIOS: tuple[Scenario, ...] = (
     what_has_no_target_finds_the_window, pop_up_menus_open, a_combo_box_is_filled_in_and_chosen_from,
     sheets_and_popovers_belong_to_their_window, a_run_goes_on_in_another_window,
     a_closed_window_is_gone_until_it_opens_again, tabs_of_a_window_take_turns, an_app_that_comes_up_by_itself_goes_back,
-    a_question_that_stops_the_app_is_answered, what_never_rests_is_named, a_window_in_the_dock,
+    another_app_that_a_step_brings_up_goes_back, an_alert_goes_back_while_somebody_types,
+    whoever_goes_to_another_app_stays_there, a_question_that_stops_the_app_is_answered, what_never_rests_is_named, a_window_in_the_dock,
     keys_by_hand_go_to_the_app_in_front, an_app_hears_when_nobody_uses_it_any_more, a_run_in_front_does_it_by_hand,
     the_pointer_comes_to_what_is_listed,
     what_is_beyond_the_screen_is_pressed_or_refused, a_french_keyboard_changes_nothing,

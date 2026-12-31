@@ -101,8 +101,10 @@ module type S = sig
   (** Its pid. It need not have a window. *)
 
   val untouched_for : unit -> float
-  (** So many seconds ago somebody at this Mac last pressed a button of the mouse or a
-      modifier. Nobody goes to another app without one of them. *)
+  (** So many seconds ago somebody at this Mac last did what can bring them to another
+      app: used the button of the mouse or a key, or swiped to another space. macOS
+      tells of it at the end of the half second that it was in, and gives the time at
+      which that began. What a program sends does not count. *)
 
   val program : int -> program option
 

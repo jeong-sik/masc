@@ -12,7 +12,10 @@ module Make (Mac : S) : sig
   val running : string -> int option
   (** The pid of the app at this path, if it has a window. *)
 
-  val launch : Clock.t -> path:string -> called:string -> file:string option -> (window * string option, string) result
+  val launch :
+    Clock.t -> path:string -> called:string -> file:string option -> started:(int -> unit) ->
+    (window * string option, string) result
   (** The window that comes up, or the one that shows the file, and what is to
-      doubt about it. An app that is open already stays as it is. *)
+      doubt about it. [started] gets the pid as soon as there is one. An app that is
+      open already stays as it is. *)
 end

@@ -105,12 +105,13 @@ module Make () = struct
   let on_command : (unit -> unit) ref = ref ignore  (* the key goes down alone, and menus look at their items *)
   let on_key : (code:int -> text:string -> modifier list -> unit) ref = ref (fun ~code:_ ~text:_ _ -> ())
   let has_keys = ref american
-  let used_by_hand = ref neg_infinity  (* when somebody at the Mac last went somewhere *)
+  let hands : float list ref = ref []  (* when somebody at the Mac used the mouse or the keyboard, the last time first *)
   let unheard = ref 0  (* so many times that an app is to come to the front, macOS lets it go by *)
   let arrives = ref false  (* the press that goes on *)
   let caret_stays = ref false  (* whatever is pressed *)
 
   let after seconds what = later := !later @ [ !time +. seconds, what ]
+  let by_hand () = hands := !time :: !hands
 
   let sleep seconds =
     !on_sleep ();
@@ -215,7 +216,12 @@ module Make () = struct
   let numbered number = List.find_opt (fun (window : window) -> window.number = number) (List.map fst !shown)
   let is_anywhere number = not (List.mem number !put_away)
   let app_in_front () = Some !front
-  let untouched_for () = !time -. !used_by_hand
+
+  (* macOS counts them in half seconds. *)
+  let untouched_for () =
+    let began at = Float.of_int (Float.to_int (at *. 2.)) /. 2. in
+    let is_told at = began at +. 0.5 <= !time in
+    Option.fold (List.find_opt is_told !hands) ~none:infinity ~some:(fun at -> !time -. began at)
 
   let program pid = Option.map (fun app -> { bundle = app.bundle; path = "/Applications/" ^ app.name ^ ".app" }) (app_of pid)
   let real_path path =

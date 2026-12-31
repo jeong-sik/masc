@@ -112,10 +112,23 @@ press only takes the window to the keyboard, and a tool bar or a menu finds no w
 to work on. So the worker tells the app that it is in front, with the event that macOS
 sends for it, and one minute after the last run in it that it is not any more. Only the
 app hears of it: what is in front on the screen stays there and gets the keys of the
-person at the Mac. An app that comes up by itself, for an alert or for a link, goes back
-behind the one that was there, unless somebody has gone to it by hand. macOS 26 can also
-put a window of the app over the one that somebody works in, and after the step theirs
-is on top again.
+person at the Mac. macOS 26 can put a window of the app over the one that somebody works
+in, and after the step theirs is on top again.
+
+An app can come to the front by itself, as with an alert, or when a link opens in the
+browser. Then it goes back behind the one that was there. An app that somebody at the Mac
+has gone to stays. macOS does not say which of the two it was, so the worker goes by
+what it sees:
+
+- When the app that the run uses has opened a window in that step, it came by itself.
+- When another app has started since the run began, somebody wants it.
+- Otherwise it goes by the mouse and the keyboard. When somebody used one of them, or
+  swiped to another space, in the step or up to three seconds before it, the app stays.
+  When nobody did, it goes back. So the browser stays in front when a link opens there
+  while somebody works.
+
+macOS tells of a key only at the end of the half second that it was in, and the worker
+waits for that before it says that nobody was there.
 
 A shortcut goes to the key that has its letter on the keyboard that the Mac has at that
 moment, whatever its language. A text says itself which letters it has.

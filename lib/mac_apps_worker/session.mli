@@ -19,7 +19,9 @@ module Make (Mac : S) : sig
   (** What is done here can bring an app to the front, as when it shows an alert or
       opens a link, or a window of the run's app over the one that somebody works
       in. What was there comes back, unless the run works in front or somebody at
-      the Mac has gone to the other app. *)
+      the Mac has gone to the other app. macOS does not say who did it. An app of the
+      run that has opened a window came up by itself, and any other one while nobody
+      used the mouse or the keyboard. *)
 
   val give_way : t -> unit
   (** The same before all of it is done, for what has come up by now. *)
@@ -45,6 +47,9 @@ module Make (Mac : S) : sig
 
   val is_new : t -> window -> bool
   (** It has come up on the screen since. *)
+
+  val has_started : t -> int -> unit
+  (** The app with this pid, which the run opens. *)
 
   val waited : t -> float
   (** So many seconds for its turns. *)

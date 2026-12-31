@@ -292,12 +292,16 @@ CAMLprim value masc_mac_app_in_front(value unit) {
   return Val_int(pid);
 }
 
+/* The Dock gets this while fingers swipe from one space to the next. CGEventTypes.h has no name for it. */
+enum { swipe_for_the_dock = 30 };
+
 /* Of the hardware alone: what this program sends does not count. */
 CAMLprim value masc_mac_untouched_for(value unit) {
-  static const CGEventType ways_to_choose[] = { kCGEventLeftMouseDown, kCGEventFlagsChanged };
+  static const CGEventType ways_to_an_app[] = { kCGEventLeftMouseDown, kCGEventLeftMouseUp, kCGEventKeyDown,
+                                                kCGEventFlagsChanged, swipe_for_the_dock };
   CFTimeInterval last = INFINITY;
-  for (size_t way = 0; way < sizeof ways_to_choose / sizeof *ways_to_choose; way++)
-    last = MIN(last, CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateHIDSystemState, ways_to_choose[way]));
+  for (size_t way = 0; way < sizeof ways_to_an_app / sizeof *ways_to_an_app; way++)
+    last = MIN(last, CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateHIDSystemState, ways_to_an_app[way]));
   return caml_copy_double(last);
 }
 

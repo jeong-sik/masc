@@ -91,10 +91,11 @@ module Make (Mac : S) = struct
         is_named, Some "a window of this name was open before, and the app does not say which file is in it";
         has_come, Some "the app does not say whether the file is in it" ]
 
-  let launch (clock : Clock.t) ~path ~called ~file =
+  let launch (clock : Clock.t) ~path ~called ~file ~started =
     let titles pid = List.map (fun (window : window) -> window.number, window.title) (Windows_of.of_app pid).own in
     let before = Option.fold (running path) ~none:[] ~some:titles in
     let* pid = Mac.launch ~app:path ~file in
+    started pid;
     let began = clock.now () in
     let look () =
       let own = (Windows_of.of_app pid).own and late = clock.now () -. began >= patience in

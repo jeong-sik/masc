@@ -190,7 +190,7 @@ export type Words = Placed & {
 }
 export type Picture = Placed & { readonly is: 'picture'; readonly picture: string | undefined; readonly fit: Fit }
 export type Drawing = Placed & { readonly is: 'drawing'; readonly svg: string }
-export type FieldKind = 'text' | 'long text' | 'choice' | 'check' | 'one of' | 'range' | 'other'
+export type FieldKind = 'text' | 'long text' | 'password' | 'choice' | 'check' | 'one of' | 'range' | 'other'
 export type Field = Placed & { readonly is: 'field'; readonly kind: FieldKind; readonly type: Type; readonly value: string; readonly hint: string; readonly hintInk: Hex; readonly on: boolean; /** Of all fields that have the same here one is on at a time, and `value` is what this one is called among them. */ readonly among?: string; /** What a slider goes from and to. */ readonly ends?: readonly [from: number, to: number]; /** The colour of what is ticked, or drawn out so far, where it is not the one that a browser has for that. */ readonly accent?: Hex; /** In a component, the name under which whoever uses it keeps what is in it, and what `hint` is made of. */ readonly keeps?: string; readonly made?: Made }
 /** Where a component shows what stands in it at each of its places. */
 export type Slot = Placed & { readonly is: 'slot'; readonly takes: string }

@@ -1,6 +1,6 @@
-// What somebody ticks and chooses in the code for apps. The code for React
-// Native runs here, with only so much of React as keeps what was touched, and
-// is touched in the same turn as its page in a browser.
+// What somebody ticks, chooses and writes in the code for apps. The code for
+// React Native runs here, with only so much of React as keeps what was
+// touched, and is touched in the same turn as its page in a browser.
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -47,7 +47,7 @@ async function running(file: string, screen: string): Promise<() => readonly Pro
 
 /** Which of all that one can tick are on, after somebody has touched this one of them. */
 function ticked(touched: number): readonly boolean[] {
-  const all = [...document.querySelectorAll('input')]
+  const all = [...document.querySelectorAll<HTMLInputElement>('input[type="radio"], input[type="checkbox"]')]
   all[touched]?.click()
   return all.map(one => one.checked)
 }
@@ -60,7 +60,7 @@ test('what somebody chooses goes on in an app, and what goes off for it on the p
   const html = `<style>* { margin: 0 } nav { position: fixed; right: 0; bottom: 0; left: 0 }</style>
     <form>${radio('작게', 'name="size" value="small"')}${radio('보통', 'name="size" value="usual" checked')}${radio('크게', 'name="size"')}</form><form>${radio('한 개', 'name="size"')}${radio('두 개', 'name="size" checked')}</form>
     <section>${radio('아침', 'name="when" value="morning" checked')}${long}</section><section>${long}${radio('저녁', 'name="when" value="evening"')}</section>
-    <pick-one group="where" value="here">가게에서</pick-one><pick-one group="where" value="home">집에서</pick-one>${radio('봉투', 'name="bag"')}${radio('초', '')}<label><input type="checkbox">선물</label>
+    <pick-one group="where" value="here">가게에서</pick-one><pick-one group="where" value="home">집에서</pick-one>${radio('봉투', 'name="bag"')}${radio('초', '')}<label><input type="checkbox">선물</label><input aria-label="메모"><input type="password" aria-label="비밀번호">
     <nav>${radio('카드', 'name="pay" value="card" checked')}${radio('현금', 'name="pay" value="cash"')}</nav>`
   const job = { html, lang: 'ko', foundation: undefined, parts, assets: new Map(), frames: [] }, layout = await openHand(eyes, noFonts).layout(job, frame)
   const { files, lost } = await nativeOf({ name: 'slow-bread', phone: { frame, layout, others: [], fonts: withCustomFound({ find: async () => undefined, licence: async () => undefined }, []) }, source: { sheet: html, lang: 'ko', parts, components: componentsOf(parts, html).components }, values: undefined, pictures: new Map(), svgs: new Map() })
@@ -73,4 +73,8 @@ test('what somebody chooses goes on in an app, and what goes off for it on the p
   assert.deepEqual([inApp(-1), begins.filter(Boolean).length], [begins, 4])
   // From the first to the last, and back, so that each is touched again when another one of its group is on.
   for (const one of [...each, ...each.toReversed()]) assert.deepEqual(inApp(one), await page.run(ticked, one), `after ${one} was touched`)
+  // Both keep what somebody writes, and only one of them shows it.
+  const fields = () => screen().filter(props => 'onChangeText' in props)
+  for (const i of fields().keys()) (fields()[i]!['onChangeText'] as (words: string) => void)('rye-44')
+  assert.deepEqual(fields().map(({ value, secureTextEntry }) => [value, secureTextEntry === true]), [['rye-44', false], ['rye-44', true]])
 })

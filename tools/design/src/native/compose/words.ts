@@ -50,7 +50,8 @@ export function wording({ ink, face, once, chosen, takes }: Names, missAt: (node
     if (all !== undefined) return { before: [], now: `${all} == ${quoted(text)}`, change: `{ ${all} = ${quoted(text)} }` }
     const now = once(nameFor(called) ?? (isTick(of) ? 'isOn' : 'field'))
     if (isTick(of)) return { before: [`var ${now} by remember { mutableStateOf(${on}) }`], now, change: `{ ${now} = it }` }
-    return { before: [`val ${now} = ${of === 'range' ? call('rememberSliderState', [`${number(Number(text) || 0)}f`, ends && `trackRange = ${ends.map(end => `${number(end)}f`).join('..')}`]) : `rememberTextFieldState(${text ? quoted(text) : ''})`}`], now }
+    // What stands in a field goes into the saved state of the app, and a password does not.
+    return { before: [`val ${now} = ${of === 'range' ? call('rememberSliderState', [`${number(Number(text) || 0)}f`, ends && `trackRange = ${ends.map(end => `${number(end)}f`).join('..')}`]) : of === 'password' ? `remember { TextFieldState(${text ? quoted(text) : ''}) }` : `rememberTextFieldState(${text ? quoted(text) : ''})`}`], now }
   }
   const field = (node: Field, box: Links = []): Draw => {
     const { kind, value, hint, hintInk, type, on: isOn, among, ends, accent, means, called, keeps, made: hinted } = node, other = (what: string, say: string) => missAt(node)(what, say, 'approximated')
@@ -61,7 +62,7 @@ export function wording({ ink, face, once, chosen, takes }: Names, missAt: (node
       return (links, on) => [...before, ...made('Slider', [now, `{ ${now}.value = it }`, accent && `colors = ${call('SliderDefaults.colors', [`thumbColor = ${ink(accent)}`, `activeTrackColor = ${ink(accent)}`])}`, worn(label === undefined ? links : [...links, `.semantics { contentDescription = ${label} }`], on)])]
     }
     if (kind === 'choice' || kind === 'other') other('a field with a list or a picker', 'It is a field to write in. A menu or a date picker can take its place.')
-    return (links, on) => [...before, ...made('Field', [now, face(type), sp(type.size), `line = ${sp(type.lead)}`, ...apart(letters(type), PLAIN), hint !== '' && `hint = ${says(hint, hinted)}`, hint !== '' && `hintInk = ${ink(hintInk)}`, kind === 'long text' && 'many = true', name, worn(links, on), worn(box, 'Modifier', 'box')])]
+    return (links, on) => [...before, ...made('Field', [now, face(type), sp(type.size), `line = ${sp(type.lead)}`, ...apart(letters(type), PLAIN), hint !== '' && `hint = ${says(hint, hinted)}`, hint !== '' && `hintInk = ${ink(hintInk)}`, kind === 'long text' && 'many = true', kind === 'password' && 'secret = true', name, worn(links, on), worn(box, 'Modifier', 'box')])]
   }
   return { says, words, field, keptBy }
 }

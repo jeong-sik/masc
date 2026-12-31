@@ -166,7 +166,7 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, choices,
     if (kind === 'other') miss('a field with a picker', 'It is a field to write in. React Native has no picker of its own.', 'approximated')
     // Android keeps room free in a field and around its letters by itself, and a browser does not make one narrower than it would have it.
     const inside: Style = { padding: 0, includeFontPadding: new Said('false'), ...padded(field), ...(kind === 'long text' ? { textAlignVertical: 'top' } : {}) }, frame: Style = 'flex' in room || 'flexGrow' in room ? { ...box, minWidth: 0 } : box, { now, change } = kept()
-    const input = (its: string | undefined, given: Given): Code => element(use('TextInput'), [its, ...given, `value={${now}}`, `onChangeText={${change}}`, ...(hint ? [says.given('placeholder', hint, made), giving('placeholderTextColor', ink(hintInk))] : []), kind === 'long text' && 'multiline'])
+    const input = (its: string | undefined, given: Given): Code => element(use('TextInput'), [its, ...given, `value={${now}}`, `onChangeText={${change}}`, ...(hint ? [says.given('placeholder', hint, made), giving('placeholderTextColor', ink(hintInk))] : []), kind === 'long text' && 'multiline', kind === 'password' && 'secureTextEntry'])
     if (!beside) return input(wearsAt(place, called, { ...words, ...frame, ...inside }, set), saying)
     const head = [wearsAt(place, called, frame), test]
     return element(use('View'), head, around(input(wears(`${called}Words`, { ...words, flex: 1, ...inside }, set), saying.slice(0, 1))))

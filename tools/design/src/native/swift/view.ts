@@ -133,7 +133,7 @@ function writing({ names: { ink, face, drawing, picture, tells }, measures: { st
     const isLong = kind === 'long text', set = `.set(${face(type)}, ${number(type.size)}, line: ${number(type.lead)}, ink: ${ink(type.ink)}, typed: .${isLong ? 'many' : 'one'})`, words = [...styled({ text: hint, type: { ...type, ink: hintInk } }), `line: ${number(type.lead)}`], told = textOf(hint, made)
     const hinted = hint ? [`.hint(${told}.set(${words.join(', ')}), shows: ${name}.isEmpty${isLong ? ', many: true' : ''})`, ...(says === told ? [] : [`.accessibilityHint(${told})`])] : []
     // The system shows in an empty field what it is called, and lets nobody hear it.
-    return changed([call('TextField', ['""', `text: $${name}`, isLong && 'axis: .vertical'])], [...(says ? [`.accessibilityLabel(${says})`] : []), set, ...hinted, '.textFieldStyle(.plain)'])
+    return changed([call(kind === 'password' ? 'SecureField' : 'TextField', ['""', `text: $${name}`, isLong && 'axis: .vertical'])], [...(says ? [`.accessibilityLabel(${says})`] : []), set, ...hinted, '.textFieldStyle(.plain)'])
   }
 
   const contentOf = (node: Exclude<Node, Slot>): Code => {

@@ -302,11 +302,11 @@ test('a control keeps its name and its state, and words that nobody sees are sai
   const walk = (box: LayoutBox): void => { marks.set(box.tag, box.mark!); if (box.attributes['type'] === 'range') marks.set('range', box.mark!); for (const kid of box.kids) if (!isWords(kid)) walk(kid) }
   walk(read)
   const { screen, lost } = screenOf(read, { frame, pictureAt: () => undefined }), nodes = nodesOf(screen)
-  assert.deepEqual(nodes.flatMap(node => (node.is === 'field' ? [[node.kind, node.means.label, node.value, node.on, node.ends]] : [])), [['range', '빵 개수', '20', false, [5, 40]], ['check', '포장', 'on', true, undefined], ['text', '전화번호', '', false, undefined], ['text', '비밀번호', '', false, undefined]])
+  assert.deepEqual(nodes.flatMap(node => (node.is === 'field' ? [[node.kind, node.means.label, node.value, node.on, node.ends]] : [])), [['range', '빵 개수', '20', false, [5, 40]], ['check', '포장', 'on', true, undefined], ['text', '전화번호', '', false, undefined], ['password', '비밀번호', '', false, undefined]])
   assert.deepEqual(nodes.flatMap(node => (node.is === 'field' && node.hint ? [[node.hint, node.hintInk]] : [])), [['010-0000-0000', '#b06c3466']])
   assert.deepEqual(nodes.flatMap(({ means }) => (means.button ? [means.label] : [])), ['장바구니에서 빼기'])
-  // The steps of the slider, a title that no other says, a film, a bar that goes to and fro, and a password that everybody sees.
-  assert.deepEqual(lost.map(({ what }) => what.split(':')[0]).toSorted(), ['range', 'h2', 'video', 'progress', 'input'].map(tag => marks.get(tag)!).toSorted())
+  // The steps of the slider, a title that no other says, a film, and a bar that goes to and fro.
+  assert.deepEqual(lost.map(({ what }) => what.split(':')[0]).toSorted(), ['range', 'h2', 'video', 'progress'].map(tag => marks.get(tag)!).toSorted())
 })
 
 test('what goes with the width of the screen, where no row or column says so, is told', { ...drawing, timeout: 60_000 }, async t => {

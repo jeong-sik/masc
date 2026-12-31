@@ -34,6 +34,7 @@ import { App } from '../app'
 import { ConnectorTimeline } from '../workspaces/keepers/connector-timeline'
 import { DocumentTabs, type DocumentTabItem } from '../workspaces/knowledge/document-tabs'
 import { ModuleSummaryLayer, type ModuleSummaryInput } from '../workspaces/lanes/patchbay-module-summary'
+import { useRackEscape } from '../workspaces/lanes/patchbay-rack-escape'
 import {
   SHORTCUT_LAYER_ORDER,
   activeShortcutHandlerCount,
@@ -698,5 +699,222 @@ describe('shortcut-dispatcher screen-level priority regression locks', () => {
     } finally {
       fetchSpy.mockRestore()
     }
+  })
+
+  it('unstacks QuickPeekDrawer mode="overlay" + CommandPalette / ShortcutHelpModal LIFO on Escape and blocks z behind foreground modal', async () => {
+    const onDrawerClose = vi.fn()
+    const view = render(html`
+      <div>
+        <${QuickPeekDrawer} open=${true} mode="overlay" title="Overlay Inspector" onClose=${onDrawerClose}>
+          <div>details</div>
+        <//>
+        <${CommandPalette} />
+        <${ShortcutHelpModal} workspace="keepers" />
+      </div>
+    `)
+
+    const drawer = view.getByRole('dialog', { name: 'Overlay Inspector' })
+    const widthBefore = drawer.getAttribute('data-wide')
+
+    // Open CommandPalette over overlay QuickPeekDrawer: first Escape closes CommandPalette,
+    // `z` does NOT widen the background drawer, and second Escape closes QuickPeekDrawer.
+    await act(async () => {
+      openCommandPalette()
+      await Promise.resolve()
+    })
+    expect(commandPaletteOpen.peek()).toBe(true)
+
+    fireEvent.keyDown(document.body, { key: 'z', code: 'KeyZ' })
+    expect(drawer.getAttribute('data-wide')).toBe(widthBefore)
+
+    await act(async () => {
+      fireEvent.keyDown(document.body, { key: 'Escape' })
+      await Promise.resolve()
+    })
+    expect(commandPaletteOpen.peek()).toBe(false)
+    expect(onDrawerClose).not.toHaveBeenCalled()
+
+    // Open ShortcutHelpModal over overlay QuickPeekDrawer: `?` and Escape close ShortcutHelpModal first.
+    await act(async () => {
+      openShortcutHelp()
+      await Promise.resolve()
+    })
+    expect(shortcutHelpOpen.peek()).toBe(true)
+
+    await act(async () => {
+      fireEvent.keyDown(document.body, { key: 'Escape' })
+      await Promise.resolve()
+    })
+    expect(shortcutHelpOpen.peek()).toBe(false)
+    expect(onDrawerClose).not.toHaveBeenCalled()
+
+    // Now QuickPeekDrawer overlay is topmost: Escape closes it cleanly.
+    await act(async () => {
+      fireEvent.keyDown(document.body, { key: 'Escape' })
+      await Promise.resolve()
+    })
+    expect(onDrawerClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('unstacks DialogOverlay underneath a foreground excludeModalElement modal cleanly on sequential Escape', async () => {
+    const onBaseClose = vi.fn()
+    render(html`
+      <div>
+        <${DialogOverlay} labelledBy="base-modal-title" onClose=${onBaseClose}>
+          <h2 id="base-modal-title">Base Dialog</h2>
+          <button type="button">Base Action</button>
+        <//>
+        <${CommandPalette} />
+      </div>
+    `)
+
+    await act(async () => {
+      openCommandPalette()
+      await Promise.resolve()
+    })
+    expect(commandPaletteOpen.peek()).toBe(true)
+
+    // First Escape closes foreground CommandPalette while keeping base DialogOverlay open.
+    await act(async () => {
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+      await Promise.resolve()
+    })
+    expect(commandPaletteOpen.peek()).toBe(false)
+    expect(onBaseClose).not.toHaveBeenCalled()
+
+    // Second Escape closes the now-topmost DialogOverlay.
+    await act(async () => {
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+      await Promise.resolve()
+    })
+    expect(onBaseClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('closes foreground CommandPalette before background Patchbay preset sheet on Escape', async () => {
+    const onSheetClose = vi.fn()
+    const panelRef = { current: null as HTMLDivElement | null }
+
+    function PresetSheetHarness() {
+      useRackEscape({
+        yields: false,
+        presetSheet: {
+          opened: true,
+          goalChoices: new Map(),
+          selectGoal: vi.fn(),
+          mode: 'overwrite',
+          setMode: vi.fn(),
+          choices: new Map(),
+          setChoices: vi.fn(),
+          progress: null,
+          setProgress: vi.fn(),
+          error: null,
+          setError: vi.fn(),
+          panelRef,
+          open: vi.fn(),
+          close: onSheetClose,
+          reset: vi.fn(),
+        },
+        keeperCard: { id: 'kc', open: false, close: vi.fn() },
+        focus: {
+          armedOutJack: null,
+          dropCable: vi.fn(),
+          selectedCableId: null,
+          pinnedFlowId: null,
+        } as unknown as Parameters<typeof useRackEscape>[0]['focus'],
+        dismissCableSettings: vi.fn(),
+        desk: { confirmsDelete: false, dropDelete: vi.fn() } as unknown as Parameters<typeof useRackEscape>[0]['desk'],
+        forms: {
+          rename: null,
+          newPatch: null,
+          newGroup: null,
+          setNewPatch: vi.fn(),
+          closeRename: vi.fn(),
+          closeNewGroup: vi.fn(),
+          closeWalk: vi.fn(),
+        } as unknown as Parameters<typeof useRackEscape>[0]['forms'],
+        walkFormOpen: false,
+        practising: false,
+        leaveSandbox: null,
+        fullscreen: false,
+        closeFullscreen: vi.fn(),
+      })
+      return html`
+        <dialog open=${true} role="dialog" aria-modal="true" aria-label="Preset Sheet">
+          <div ref=${panelRef}>Preset Body</div>
+        </dialog>
+      `
+    }
+
+    render(html`
+      <div>
+        <${PresetSheetHarness} />
+        <${CommandPalette} />
+      </div>
+    `)
+
+    await act(async () => {
+      openCommandPalette()
+      await Promise.resolve()
+    })
+    expect(commandPaletteOpen.peek()).toBe(true)
+
+    // First Escape closes foreground CommandPalette, NOT the background Patchbay preset sheet.
+    await act(async () => {
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+      await Promise.resolve()
+    })
+    expect(commandPaletteOpen.peek()).toBe(false)
+    expect(onSheetClose).not.toHaveBeenCalled()
+
+    // Second Escape closes the now-topmost Patchbay preset sheet.
+    await act(async () => {
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+      await Promise.resolve()
+    })
+    expect(onSheetClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('still yields stacked foreground modal + QuickPeekDrawer mode="overlay" to an unregistered native <dialog open>', async () => {
+    const onDrawerClose = vi.fn()
+    const view = render(html`
+      <div>
+        <${QuickPeekDrawer} open=${true} mode="overlay" title="Overlay Drawer" onClose=${onDrawerClose}>
+          <div>drawer body</div>
+        <//>
+        <${CommandPalette} />
+        <dialog open=${true} data-testid="unregistered-native-dialog">
+          <button type="button" data-testid="native-ok">OK</button>
+        </dialog>
+      </div>
+    `)
+
+    await act(async () => {
+      openCommandPalette()
+      await Promise.resolve()
+    })
+    expect(commandPaletteOpen.peek()).toBe(true)
+
+    // While unregistered native <dialog open> is present, both CommandPalette and QuickPeekDrawer yield.
+    await act(async () => {
+      fireEvent.keyDown(view.getByTestId('native-ok'), { key: 'Escape' })
+      await Promise.resolve()
+    })
+    expect(commandPaletteOpen.peek()).toBe(true)
+    expect(onDrawerClose).not.toHaveBeenCalled()
+
+    // Once native <dialog> closes, Escape unstacks CommandPalette first, then QuickPeekDrawer.
+    view.getByTestId('unregistered-native-dialog').removeAttribute('open')
+    await act(async () => {
+      fireEvent.keyDown(document.body, { key: 'Escape' })
+      await Promise.resolve()
+    })
+    expect(commandPaletteOpen.peek()).toBe(false)
+    expect(onDrawerClose).not.toHaveBeenCalled()
+
+    await act(async () => {
+      fireEvent.keyDown(document.body, { key: 'Escape' })
+      await Promise.resolve()
+    })
+    expect(onDrawerClose).toHaveBeenCalledTimes(1)
   })
 })

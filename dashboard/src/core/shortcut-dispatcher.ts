@@ -19,7 +19,7 @@
 
 import { useEffect, useRef } from 'react'
 import { isEditableTarget, isImeComposing } from '../lib/keyboard'
-import { hasOpenModalDialog } from '../lib/list-keyboard-shortcuts'
+import { hasOpenModalDialog, openModalDialogs } from '../lib/list-keyboard-shortcuts'
 
 export type ShortcutLayer = 'modal' | 'terminal' | 'workspace' | 'global'
 
@@ -80,9 +80,18 @@ export interface ShortcutHandlerOptions {
    */
   readonly allowInTerminal?: boolean
   /**
-   * For `'modal'` handlers: returns this modal's own root element so the dispatcher automatically
-   * yields when a different open modal dialog (`[role="dialog"][aria-modal="true"]` or
-   * `dialog[open]`) is present in the document.
+   * For `'modal'` handlers: returns this modal's own root element to advertise ownership to
+   * higher-stacked modals and yield to unregistered foreign modal dialogs (such as a bare
+   * `<dialog open>`), while letting the handler coordinate sibling registered modals itself
+   * (e.g. `DialogOverlay`'s nested `topModal()` stack).
+   */
+  readonly modalElement?: () => Element | null
+  /**
+   * For `'modal'` handlers: returns this modal's own root element so the dispatcher advertises
+   * ownership to higher-stacked modals AND automatically yields whenever a higher-stacked
+   * registered modal or an unregistered foreground modal (`[role="dialog"][aria-modal="true"]`
+   * or `dialog[open]`) is present in the document. Lower-stacked registered modals beneath this
+   * entry never block it.
    */
   readonly excludeModalElement?: () => Element | null
   /**
@@ -99,6 +108,7 @@ interface RegisteredEntry {
   allowInEditable: boolean | ((event: KeyboardEvent) => boolean) | undefined
   allowWhenModalOpen: boolean | ((event: KeyboardEvent) => boolean) | undefined
   allowInTerminal: boolean
+  modalElement: (() => Element | null) | undefined
   excludeModalElement: (() => Element | null) | undefined
   enabled: boolean
   disposed: boolean
@@ -130,19 +140,63 @@ function evaluateGuard(
   return guard === true
 }
 
+function ownedModalElement(entry: RegisteredEntry): Element | null {
+  return entry.modalElement?.() ?? entry.excludeModalElement?.() ?? null
+}
+
+function hasForeignBlockingModal(
+  entry: RegisteredEntry,
+  modalStack: readonly RegisteredEntry[],
+): boolean {
+  const checkHigherRegistered = entry.excludeModalElement !== undefined
+  const checkUnregistered = checkHigherRegistered || entry.modalElement !== undefined
+  if (!checkUnregistered) return false
+
+  const open = openModalDialogs()
+  if (open.length === 0) return false
+
+  const own = ownedModalElement(entry)
+  const selfIndex = modalStack.indexOf(entry)
+  const lowerOwned = new Set<Element>()
+  const allOwned = new Set<Element>()
+
+  for (let j = 0; j < modalStack.length; j += 1) {
+    const other = modalStack[j]!
+    if (other === entry || other.disposed || !other.enabled) continue
+    const el = ownedModalElement(other)
+    if (el === null) continue
+    allOwned.add(el)
+    // Earlier-registered modals sit beneath `entry`, unless `own` contains `el`
+    // (a child modal mounted in the same commit registers its effect before its parent).
+    if (selfIndex >= 0 && j < selfIndex && !(own !== null && own.contains(el))) {
+      lowerOwned.add(el)
+    }
+  }
+
+  for (const el of open) {
+    if (el === own) continue
+    if (own !== null && el.contains(own)) continue
+    if (checkHigherRegistered) {
+      if (!lowerOwned.has(el)) return true
+    } else if (!allOwned.has(el)) {
+      return true
+    }
+  }
+
+  return false
+}
+
 function shouldInvokeEntry(
   entry: RegisteredEntry,
   event: KeyboardEvent,
   inTerminal: boolean,
   inEditable: boolean,
+  modalStack: readonly RegisteredEntry[],
 ): boolean {
   if (entry.disposed || !entry.enabled) return false
 
   if (entry.layer === 'modal') {
-    if (entry.excludeModalElement) {
-      const own = entry.excludeModalElement()
-      if (hasOpenModalDialog(undefined, { excluding: own })) return false
-    }
+    if (hasForeignBlockingModal(entry, modalStack)) return false
   } else {
     if (hasOpenModalDialog() && !evaluateGuard(entry.allowWhenModalOpen, event)) {
       return false
@@ -173,6 +227,7 @@ function dispatchKeyDown(event: KeyboardEvent): void {
 
   // Snapshot entries in strict layer priority order (LIFO within each layer) so synchronous
   // mount/unmount mutations inside a handler never corrupt traversal or double-fire.
+  const modalStack = layerBuckets.modal.slice()
   const snapshot: RegisteredEntry[] = []
   for (const layer of SHORTCUT_LAYER_ORDER) {
     const bucket = layerBuckets[layer]
@@ -183,7 +238,7 @@ function dispatchKeyDown(event: KeyboardEvent): void {
 
   for (const entry of snapshot) {
     if (event.defaultPrevented) return
-    if (!shouldInvokeEntry(entry, event, inTerminal, inEditable)) continue
+    if (!shouldInvokeEntry(entry, event, inTerminal, inEditable, modalStack)) continue
     const handled = entry.handler(event)
     if (handled === true || event.defaultPrevented) return
   }
@@ -217,6 +272,7 @@ export function registerShortcutLayer(
     allowInEditable: options?.allowInEditable,
     allowWhenModalOpen: options?.allowWhenModalOpen,
     allowInTerminal: options?.allowInTerminal === true,
+    modalElement: options?.modalElement,
     excludeModalElement: options?.excludeModalElement,
     enabled: options?.enabled ?? true,
     disposed: false,
@@ -254,12 +310,14 @@ export function useShortcutHandler(
     handler,
     allowInEditable: options?.allowInEditable,
     allowWhenModalOpen: options?.allowWhenModalOpen,
+    modalElement: options?.modalElement,
     excludeModalElement: options?.excludeModalElement,
   })
   latestRef.current = {
     handler,
     allowInEditable: options?.allowInEditable,
     allowWhenModalOpen: options?.allowWhenModalOpen,
+    modalElement: options?.modalElement,
     excludeModalElement: options?.excludeModalElement,
   }
 
@@ -271,6 +329,9 @@ export function useShortcutHandler(
     const allowWhenModalOpenOption = latestRef.current.allowWhenModalOpen !== undefined
       ? (event: KeyboardEvent) => evaluateGuard(latestRef.current.allowWhenModalOpen, event)
       : undefined
+    const modalElementOption = latestRef.current.modalElement !== undefined
+      ? () => latestRef.current.modalElement?.() ?? null
+      : undefined
     const excludeModalElementOption = latestRef.current.excludeModalElement !== undefined
       ? () => latestRef.current.excludeModalElement?.() ?? null
       : undefined
@@ -280,6 +341,7 @@ export function useShortcutHandler(
       allowInEditable: allowInEditableOption,
       allowWhenModalOpen: allowWhenModalOpenOption,
       allowInTerminal,
+      modalElement: modalElementOption,
       excludeModalElement: excludeModalElementOption,
     })
   }, [
@@ -289,6 +351,7 @@ export function useShortcutHandler(
     allowInTerminal,
     options?.allowInEditable !== undefined,
     options?.allowWhenModalOpen !== undefined,
+    options?.modalElement !== undefined,
     options?.excludeModalElement !== undefined,
   ])
 }

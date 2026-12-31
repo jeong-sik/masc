@@ -159,6 +159,7 @@ export function DialogOverlay({
     }, {
       id: 'dialog-overlay',
       allowInEditable: true,
+      modalElement: () => (panel.getAttribute('aria-modal') === 'true' ? panel : null),
     })
     return () => {
       disposeShortcut()

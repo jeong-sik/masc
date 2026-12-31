@@ -71,6 +71,12 @@ export function useRackEscape(input: RackEscapeInput): void {
       if (fullscreen) { closeFullscreen(); return true }
       return false
     },
-    { id: 'lanes:patchbay-rack-escape', allowInEditable: true },
+    {
+      id: 'lanes:patchbay-rack-escape',
+      allowInEditable: true,
+      excludeModalElement: sheetOpened
+        ? () => input.presetSheet.panelRef.current?.closest('dialog') ?? input.presetSheet.panelRef.current
+        : undefined,
+    },
   )
 }

@@ -9,7 +9,7 @@ import type { SceneKeeper } from '../scene'
 import { shade } from './colours'
 import { DIM, type ShareOf } from './lit'
 import type { Plan, Seat } from './plan'
-import { alongAt, type Point, type Shows, type Thread } from './streams'
+import { alongAt, spillsOf, type Point, type Shows, type Stub, type Thread } from './streams'
 
 /** A lamp that is there, and out. */
 const OUT = 'rgb(84,74,68)'
@@ -158,7 +158,11 @@ export function drawnAs(t: Pick<Thread, 'shows' | 'traffic'>, lit: boolean, whol
   return t.shows === 'dots' && !lit ? 'nothing' : t.shows
 }
 
-export function drawNet(o: Marks, plan: Plan, shine: Lighting, share: ShareOf, keepers: ReadonlyMap<string, SceneKeeper>, candle: (keeper: string) => Candle | null): void {
+/** Where the lines are torn now. One that comes out can be torn itself, and then its flow has no short line. */
+export const tornIn = ({ lost, threads }: Pick<Plan, 'lost' | 'threads'>, shine: Lighting) =>
+  spillsOf(lost, threads, t => drawnAs(t, shine.line(t.flow, [t.keeper]), shine.whole) === 'light')
+
+export function drawNet(o: Marks, plan: Plan, stubs: readonly Stub[], shine: Lighting, share: ShareOf, keepers: ReadonlyMap<string, SceneKeeper>, candle: (keeper: string) => Candle | null): void {
   const totals = new Map<string, number>()
   for (const t of plan.threads) if (t.load !== null) totals.set(t.flow, (totals.get(t.flow) ?? 0) + t.load)
   const most = Math.max(1, ...totals.values()), groups = new Map<string, Thread[]>()
@@ -177,7 +181,7 @@ export function drawNet(o: Marks, plan: Plan, shine: Lighting, share: ShareOf, k
     drawBroken(o, points.filter(([, , along]) => along <= breaksAt), tint, alpha)
     dotted(o, points.filter(([x, , along]) => along > breaksAt + 22 && (!shine.whole || until === null || x <= until)), OUT, alpha)
   }
-  for (const { flow, tint, points } of plan.stubs) drawBroken(o, points, tint, shine.flow(flow) ? 1 : DIM)
+  for (const { flow, tint, points } of stubs) drawBroken(o, points, tint, shine.flow(flow) ? 1 : DIM)
   for (const row of plan.column.rows) { drawGraph(o, row, share); drawSocket(o, row, row.x + row.w + 7, shine.flow(row.flow.id) ? 1 : DIM) }
   for (const chip of plan.column.chips) {
     const { flow } = chip, alone = chip.nameWidth === 0, side = alone ? 3 : 2, left = alone ? chip.x + 7 : chip.x

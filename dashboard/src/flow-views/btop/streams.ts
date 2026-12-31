@@ -172,19 +172,25 @@ export function threadsOf(sources: readonly Source[], edge: number): readonly Th
   })
 }
 
+/** The short line that the row of a flow has when its newest event was lost. It leads nowhere. */
+export interface Stub extends Spill { readonly points: readonly Point[] }
+
+export function stubOf({ flow, tint, x, y }: Spill, edge: number): Stub {
+  const to = { x: x + (edge - x) * BREAK, y: y + 6 }
+  return { flow, tint, ...to, points: new Way(x, y).curve(to.x, to.y).points }
+}
+
 /**
- * One for each line that lost its newest event. Where no light runs to break off, because the Keeper is asleep or
- * nobody stands at the end, the row of the flow has a short line of its own that leads nowhere.
+ * Where light spills now: once for each line that lost its newest event and is out. While none of a flow is, because the
+ * Keeper is asleep or nobody stands at the end, the flow has its short line for that.
  */
-export function spillsOf(lost: readonly { readonly flow: string; readonly tint: number; readonly x: number; readonly y: number }[], threads: readonly Thread[], edge: number): { readonly spills: readonly Spill[]; readonly stubs: readonly (Spill & { readonly points: readonly Point[] })[] } {
-  const spills: Spill[] = [], stubs: (Spill & { points: readonly Point[] })[] = []
-  for (const { flow, tint, x, y } of lost) {
-    const ends = new Map<string, Thread[]>()
-    for (const t of threads) if (t.flow === flow && t.breaksAt !== null && t.shows === 'light') ends.set(t.keeper, [...(ends.get(t.keeper) ?? []), t])
+export function spillsOf(lost: readonly Stub[], threads: readonly Thread[], isOut: (thread: Thread) => boolean): { readonly spills: readonly Spill[]; readonly stubs: readonly Stub[] } {
+  const spills: Spill[] = [], stubs: Stub[] = []
+  for (const stub of lost) {
+    const { flow, tint } = stub, ends = new Map<string, Thread[]>()
+    for (const t of threads) if (t.flow === flow && t.breaksAt !== null && isOut(t)) ends.set(t.keeper, [...(ends.get(t.keeper) ?? []), t])
     for (const lines of ends.values()) { const t = lines[lines.length >> 1]; if (t !== undefined) { const at = alongAt(t.points, t.breaksAt ?? 0); spills.push({ flow, tint, x: at.x, y: at.y }) } }
-    if (ends.size > 0) continue
-    const to = { x: x + (edge - x) * BREAK, y: y + 6 }
-    stubs.push({ flow, tint, ...to, points: new Way(x, y).curve(to.x, to.y).points })
+    if (ends.size === 0) stubs.push(stub)
   }
   return { spills: [...spills, ...stubs], stubs }
 }

@@ -132,11 +132,15 @@ function rails(p: Paint, s: Strip, weight: number) {
     c.lineWidth = (traffic === 'full' ? weight : traffic === 'bare' ? HOLLOW : THIN) + more
     trace(c, corners, 26)
   }
-  // A line that carried nothing is hollow: a thin one could also have carried a little.
+  // A line that carried nothing is hollow: a thin one could also have carried a little. It is as empty while the line is
+  // faint, or it would look like one that is full.
+  const strength = c.globalAlpha
+  c.globalAlpha = 1
   c.setLineDash([])
   c.strokeStyle = sheet
   c.lineWidth = INSIDE
   for (const { traffic, corners } of stretches) if (traffic === 'bare') trace(c, corners, 26)
+  c.globalAlpha = strength
   const big = s.first && number === 1
   badge(p, number, colour, s.start, big ? 27 : 20)
   label(c, flowTitle(flow), rect(s.start.x - 60, s.start.y + (big ? 31 : 24), 120, 40), title, big ? 19 : 15, { fill: ink, outline: sheet }, 'center', 'two')
@@ -213,7 +217,9 @@ export function drawMap(p: Paint, page: MapPage) {
     c.restore()
   }
   const widths = widthsOf(routes.lines.map(l => l.flow))
-  for (const strip of page.strips) {
+  // The faint ones first, so that none of them cuts one that is lit.
+  const isLit = ({ route }: Strip) => p.light.flow(route.flow.id)
+  for (const strip of [...page.strips.filter(s => !isLit(s)), ...page.strips.filter(isLit)]) {
     const bottom = Math.max(strip.y + strip.height, strip.next?.y ?? 0)
     if (inView(p, { ...strip, height: bottom - strip.y })) rails(p, strip, widths.get(strip.route.flow.id) ?? THIN)
   }

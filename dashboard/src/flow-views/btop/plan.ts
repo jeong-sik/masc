@@ -11,7 +11,7 @@ import { AXIS, headOf, type Head } from './head'
 import { PANELS_MOST, panelsIn, upperOf } from './panels'
 import { flowsOf, inOrder, reachOf, weigh, type Reach } from './reach'
 import { skylineOf, type Skyline } from './skyline'
-import { spillsOf, threadsOf, type Face, type Goal, type Shows, type Source, type SourceEnd, type Thread } from './streams'
+import { stubOf, threadsOf, type Face, type Goal, type Shows, type Source, type SourceEnd, type Stub, type Thread } from './streams'
 import { numberFont } from './type'
 import { bedsOf, EMPTY_WALL, shapeOf, wallOf, type Wall } from './wall'
 
@@ -37,9 +37,8 @@ export interface Plan {
   /** Free places among the gauges, for who starts to work next. */
   readonly free: readonly Rect[]
   readonly threads: readonly Thread[]
-  /** Lines that lost their newest event break off here. */
-  readonly spills: ReturnType<typeof spillsOf>['spills']
-  readonly stubs: ReturnType<typeof spillsOf>['stubs']
+  /** One for each row whose newest event was lost. */
+  readonly lost: readonly Stub[]
   readonly reach: ReadonlyMap<string, readonly Reach[]>
   /** Flows that the reader may not change. */
   readonly locked: ReadonlySet<string>
@@ -163,11 +162,11 @@ export function planOf(scene: FlowScene, size: Pick<StageSize, 'width' | 'height
   const foot = wall.dorm || crew.asleep.length === 0 || flows.length === 0 ? 0 : beds(crew).h + 8
   const column = flowColumn(order, weights, { x: side, y: top, w: columnW, h: bottom - top - foot }, measure)
   const seats = seatsOf(crew, wall, measure), threads = threadsOf(sourcesOf(column, seats, reach, edge, side + columnW), edge)
-  const lost = column.rows.flatMap(({ flow, y, h }) => flow.lost === null ? [] : [{ flow: flow.id, tint: flow.tint, x: side + columnW + 10, y: y + h / 2 }])
+  const lost = column.rows.flatMap(({ flow, y, h }) => flow.lost === null ? [] : [stubOf({ flow: flow.id, tint: flow.tint, x: side + columnW + 10, y: y + h / 2 }, edge)])
   const sky = head.skyline === null ? null : skylineOf(flows, head.skyline.columns, head.skyline.room, held?.perDelivery ?? null)
   const taken = new Set(seats.map((s) => `${s.x},${s.y}`))
   return {
-    plan: { width, height, side, head, skyline: sky, column, wall, seats, free: wall.cells.filter((c) => !taken.has(`${c.x},${c.y}`)), threads, ...spillsOf(lost, threads, edge), reach, locked: new Set(flows.flatMap((f) => f.canChange ? [] : [f.id])) },
+    plan: { width, height, side, head, skyline: sky, column, wall, seats, free: wall.cells.filter((c) => !taken.has(`${c.x},${c.y}`)), threads, lost, reach, locked: new Set(flows.flatMap((f) => f.canChange ? [] : [f.id])) },
     held: { shape, crew, wall, weights, perDelivery: sky?.perDelivery ?? null, laidAt: next === null || held === null ? unix : held.laidAt, full: noPlace(crew, wall) },
   }
 }

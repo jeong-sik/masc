@@ -15,9 +15,9 @@ import { shining } from './glow'
 import { labelsIn } from './labels'
 import { sharesOf } from './lit'
 import { motionOn, STILL_AT, TRAVEL_LASTS, type Travel } from './motion'
-import { drawNet } from './net'
+import { drawNet, tornIn } from './net'
 import { boxOf, groundOf, planOf, slotAt, type Held, type Plan } from './plan'
-import { wayTo, type Point } from './streams'
+import { wayTo, type Point, type Spill } from './streams'
 
 /** The light of the skyline ends this far under its ground. */
 const SKY_FOOT = 40
@@ -38,7 +38,7 @@ export function mount(stage: LookStage): Drawing {
 
   let scene: FlowScene | null = null, size: StageSize | null = null, plan: Plan | null = null, held: Held | null = null, unix = 0
   let lit: Thing | null = null, pull: Pull | null = null, slot: number | null = null, shine: Lighting | null = null
-  let travels: Travel[] = [], flames = '', keepers: ReadonlyMap<string, FlowScene['keepers'][number]> = new Map(), shownAt = -Infinity
+  let travels: Travel[] = [], spills: readonly Spill[] = [], flames = '', keepers: ReadonlyMap<string, FlowScene['keepers'][number]> = new Map(), shownAt = -Infinity
 
   function newPlan(next: FlowScene, room: StageSize, seconds: number): void {
     if (size === null || room.width !== size.width || room.height !== size.height || room.dpr !== size.dpr) {
@@ -68,8 +68,10 @@ export function mount(stage: LookStage): Drawing {
   function paint(at: Plan, facts: FlowScene, skyToo: boolean): void {
     shine = lightingOf(facts, lit, pull)
     const now = shine, share = sharesOf(at, facts.flows ?? [], now, pull === null ? lit : null), bottom = at.head.floor + SKY_FOOT
+    const torn = tornIn(at, now)
+    spills = torn.spills
     if (skyToo) sky.paint((o) => { drawSkyline(o, at, share) }, [[5, 0.75], [3, 0.6]], (page) => { finishSky(page, at, bottom, at.head.skyline !== null) })
-    net.paint((o) => { drawNet(o, at, now, share, keepers, stage.candle) }, [[5, 0.75], [2, 0.42]])
+    net.paint((o) => { drawNet(o, at, torn.stubs, now, share, keepers, stage.candle) }, [[5, 0.75], [2, 0.42]])
     labels.shine(now)
     gauges.shine(now)
   }
@@ -155,7 +157,7 @@ export function mount(stage: LookStage): Drawing {
       const busy = travels.length > 0 || pull !== null
       if (!still && !busy && !changed && !relit && now - shownAt < CALM_MS) return true
       shownAt = now
-      if (shine !== null) motion.draw({ time: still ? STILL_AT : seconds + STILL_AT, plan, keepers, shine, travels: travels.map((t) => ({ ...t, at: t.at + STILL_AT })), loose: looseLines(plan, next), past: slot !== null })
+      if (shine !== null) motion.draw({ time: still ? STILL_AT : seconds + STILL_AT, plan, spills, keepers, shine, travels: travels.map((t) => ({ ...t, at: t.at + STILL_AT })), loose: looseLines(plan, next), past: slot !== null })
       return !still
     },
     box: (thing) => plan === null ? null : boxOf(plan, thing),

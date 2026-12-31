@@ -6,13 +6,13 @@ import { compose } from '../compose.ts'
 import type { LayoutBox } from '../eyes/layout.ts'
 import type { Part } from '../expand.ts'
 import type { Loss } from '../loss.ts'
-import { camel, typeFor } from '../native/code.ts'
+import { camel, naming, plainly, typeFor } from '../native/code.ts'
 import * as COMPOSE from '../native/compose/code.ts'
 import { openGifts, signedIn } from '../native/gifts.ts'
 import { ACTION, type Named, parted, usesIn } from '../native/parts.ts'
 import type { Described } from '../native/places.ts'
 import * as REACT_NATIVE from '../native/react-native/code.ts'
-import type { Screen } from '../native/screen.ts'
+import { type Node, type Screen, turned, withEach } from '../native/screen.ts'
 import { WORDS as SWIFT_WORDS } from '../native/swift/code.ts'
 import * as SWIFT from '../native/swift/names.ts'
 import { SCREEN_JSON } from '../native/tree.ts'
@@ -36,7 +36,7 @@ function describedIn(component: Component, components: Components): Described {
   return { about, holes, slots, looks, shapes }
 }
 
-/** What a component cannot be called, and what it cannot call something that it is given: one name serves in every language. */
+/** What a component cannot be called, and what it cannot call something that it is given: one name serves in every language but Dart, which gets its own. */
 const TAKEN = new Set([...SWIFT.NAMES, ...REACT_NATIVE.NAMES, ...COMPOSE.NAMES]), WORDS = new Set([...SWIFT_WORDS, ...REACT_NATIVE.WORDS, ...REACT_NATIVE.SHARED, ...COMPOSE.WORDS, ACTION, ...'children isTall isWide key modifier onChange onClick onPress ref style testID told'.split(' ')])
 const namedIn = (design: string): Named => {
   // Each has a file, and no release takes two whose names differ in nothing but a capital.
@@ -45,6 +45,14 @@ const namedIn = (design: string): Named => {
     typeFor: called => { const name = typeFor(called); return TAKEN.has(name) || own.has(name.toLowerCase()) ? `${name}View` : name },
     valueFor: called => { const name = camel(called) ?? 'text'; return WORDS.has(name) ? `${name}Text` : name },
   }
+}
+
+/** The screen for Flutter. An app has the names of all its packages in one place, and Flutter has a widget by many a name that a part can have, such as TabBar. So there every part has the name of the design before its own, as the screen has: a part has two words, and is never called what the screen is. Dart has plain letters only in a name, so two that differ in the others get a number. */
+export function forFlutter(screen: Screen, design: string): Screen {
+  const once = naming(), names = new Map(screen.components.map(({ name }) => [name, once(`${typeFor(design)}${plainly(name)}`)]))
+  const turn = (node: Node): Node => { const { use, ...all } = withEach(node, turn); return (use ? { ...all, use: { ...use, ...(use.is === undefined ? {} : { is: names.get(use.is)! }) } } : all) as Node }
+  const called = turned(screen, turn)
+  return { ...called, components: called.components.map(one => ({ ...one, name: names.get(one.name)! })) }
 }
 
 /** `readAs` reads boxes as a screen that knows where its parts stand. */

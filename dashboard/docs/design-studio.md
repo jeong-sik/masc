@@ -71,7 +71,7 @@
 ## 제품 코드에 넣기
 
 1. 시안을 열고 **코드 받기**를 누릅니다. 처음에는 코드를 묶는 동안 기다립니다.
-2. **웹**, **React**, **iOS**, **Android**, **React Native** 가운데 하나를 고릅니다.
+2. **웹**, **React**, **iOS**, **Android**, **React Native**, **Flutter** 가운데 하나를 고릅니다.
 3. 적힌 순서대로 합니다. **내려받기**로 묶음을 받아 풀고, 나오는 줄을 **복사**해 적힌 곳에 넣습니다.
 
 번호를 붙여 남기려면 Keeper에게 「slow-bread/4를 내보내 줘」라고 합니다.
@@ -84,6 +84,7 @@
 - iOS: `OrderButton(label: "호밀빵 주문") { … }`
 - Android: `OrderButton(label = "호밀빵 주문", onClick = { … })`
 - React Native: `<OrderButton label="호밀빵 주문" onPress={…} />`
+- Flutter: `SlowBreadOrderButton(label: '호밀빵 주문', onPressed: …)`
 
 앱에서 버튼과 링크가 할 일은 그 플랫폼 폴더의 `SlowBreadScreen`에 적습니다. 포스터, 카드, 슬라이드에는 앱 화면이 없습니다.
 

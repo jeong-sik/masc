@@ -472,7 +472,7 @@ Keeper는 `design_read`로 그 시안을 읽을 때 주소를 확인합니다.
 시안을 열고 **코드 받기**를 누릅니다. Keeper에게 부탁하지 않아도 됩니다.
 처음에는 코드를 묶는 동안 기다립니다.
 
-1. **웹**, **React**, **iOS**, **Android**, **React Native** 가운데 하나를 고릅니다. 다음에 열면 고른 것이 그대로 있습니다.
+1. **웹**, **React**, **iOS**, **Android**, **React Native**, **Flutter** 가운데 하나를 고릅니다. 다음에 열면 고른 것이 그대로 있습니다.
 2. 적힌 순서대로 합니다. **내려받기**로 묶음을 받아 풀고, 나오는 줄을 **복사**해 적힌 곳에 넣습니다.
 3. 받기 전에 코드를 보려면 아래에서 파일을 고릅니다. **이 파일 받기**는 그 파일 하나를 원래 이름으로 저장합니다.
 
@@ -496,9 +496,10 @@ HTML과 스크립트는 글자로 보여 줍니다. 그림과 글꼴은 내려�
 | **iOS** (SwiftUI) | iOS 18 이상. 빌드하려면 Xcode 26 이상 | `swift/SlowBreadScreen.swift` |
 | **Android** (Jetpack Compose) | Android 7 이상, Android Gradle plugin 9.3.1 이상 | `compose/SlowBreadScreen.kt` |
 | **React Native** | React Native 0.87 이상, Expo를 쓰면 SDK 58 이상 | `react-native/SlowBreadScreen.tsx` |
+| **Flutter** | Flutter 3.47 이상 | `lib/src/slow_bread_screen.dart` |
 
 버튼과 링크는 눌러도 아직 아무 일도 하지 않습니다. 할 일은 화면 파일에 적습니다.
-iOS는 `Button {}` 안, Android는 `clickable(role = Role.Button) {}` 안, React Native는 `onPress`입니다.
+iOS는 `Button {}` 안, Android는 `clickable(role = Role.Button) {}` 안, React Native는 `onPress`, Flutter는 `onPressed`입니다.
 링크가 가던 주소는 `screen.json`에 있습니다.
 라디오 단추는 저마다 따로 켜집니다. 하나를 켜도 나머지가 꺼지지 않으니 앱에서 하나로 묶습니다.
 
@@ -516,14 +517,19 @@ OrderButton(label = "호밀빵 주문", onClick = { order() })
 <OrderButton label="호밀빵 주문" onPress={order} />
 ```
 
-- 부품에 무엇을 넘겨야 하는지는 그 부품 파일(`swift/OrderButton.swift`, `compose/OrderButton.kt`, `react-native/OrderButton.tsx`)에 있습니다. 화면에 놓인 모습은 `SlowBreadScreen`에서 봅니다.
+```dart
+SlowBreadOrderButton(label: '호밀빵 주문', onPressed: order)
+```
+
+- 부품에 무엇을 넘겨야 하는지는 그 부품 파일(`swift/OrderButton.swift`, `compose/OrderButton.kt`, `react-native/OrderButton.tsx`, `lib/src/slow_bread_order_button.dart`)에 있습니다. 화면에 놓인 모습은 `SlowBreadScreen`에서 봅니다.
+- Flutter에서는 부품 이름 앞에도 디자인 이름이 붙습니다. Flutter에 이미 있는 위젯이나 다른 디자인의 부품과 섞이지 않습니다.
 - 모습이 여럿인 부품은 `DayChip`, `DayChipOn`처럼 나뉩니다.
 - 부품 하나로 그릴 수 없는 자리에서는 부품이 풀려 나옵니다. 어디가 왜 그런지는 `DESIGN.md` 맨 끝에 있습니다.
 
 페이지와 다르게 나오는 곳도 `DESIGN.md` 맨 끝에 적혀 있습니다. 어느 디자인에서나 같은 것은 이렇습니다.
 
 - 밝은 화면의 색만 들어 있어서, 어두운 모드인 휴대폰에서도 밝게 보입니다.
-- 휴대폰에서 글자를 크게 해 두면 Android와 React Native에서는 글자가 따라 커집니다. 높이가 정해진 곳에서는 커진 글자가 잘릴 수 있습니다. SwiftUI에서는 시안의 크기 그대로입니다.
+- 휴대폰에서 글자를 크게 해 두면 Android, React Native, Flutter에서는 글자가 따라 커집니다. 높이가 정해진 곳에서는 커진 글자가 잘릴 수 있습니다. SwiftUI에서는 시안의 크기 그대로입니다.
 - 한국어 낱말이 줄 끝에서 갈라지지 않는 것은 Android 14부터입니다. React Native로 만든 Android 앱에서는 그 뒤에도 갈라질 수 있습니다.
 - 슬라이더는 React Native에 없어서 자리만 비어 있습니다.
 

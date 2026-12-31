@@ -5,6 +5,7 @@
 import { picture } from '../compose.ts'
 import { typeFor } from '../native/code.ts'
 import { packageFor } from '../native/compose/code.ts'
+import { packageFor as pubFor, snaked } from '../native/flutter/code.ts'
 import { moduleFor } from '../native/swift/package.ts'
 import { attributeOf, isElement, nodesOf, partOf, written } from '../tree.ts'
 import { type Component, type Components, PAGE, partAt, withNeeds } from './components/part.ts'
@@ -22,14 +23,14 @@ export type Where =
 
 export interface Lines {
   readonly at: Where
-  readonly language: 'html' | 'tsx' | 'sh' | 'swift' | 'kotlin' | 'xml'
+  readonly language: 'html' | 'tsx' | 'sh' | 'swift' | 'kotlin' | 'xml' | 'dart'
   readonly code: string
 }
 
 interface Version { readonly name: string; readonly from: string }
 
 export interface Start {
-  readonly kit: 'web' | 'react' | 'swiftui' | 'compose' | 'react-native'
+  readonly kit: 'web' | 'react' | 'swiftui' | 'compose' | 'react-native' | 'flutter'
   /** What has to be there, each from that version on. Either of the two is enough where there is an `or`. */
   readonly needs: readonly (Version & { readonly or?: Version })[]
   /** The file to read first. */
@@ -45,8 +46,8 @@ export interface Begins {
   readonly components: Components
   /** What each of them is called in React. */
   readonly called: ReadonlyMap<string, string>
-  /** What each part is called in the code for apps, where there is any. */
-  readonly apps: ReadonlyMap<string, string> | undefined
+  /** What each part is called in the code for apps, where there is any, and what its widget is in Flutter. */
+  readonly apps: { readonly called: ReadonlyMap<string, string>; readonly widgets: ReadonlyMap<string, string> } | undefined
   /** Whether somebody writes in the page, so that the keyboard of a phone comes up over it. */
   readonly isTyped: boolean
   readonly files: ReadonlySet<string>
@@ -55,7 +56,7 @@ export interface Begins {
 }
 
 /** The first version of each that the code runs with. */
-export const SINCE = { 'React': '19', 'Xcode': '26', 'iOS': '18', 'Android Gradle plugin': '9.3.1', 'Android': '7', 'React Native': '0.87', 'Expo SDK': '58' } as const
+export const SINCE = { 'React': '19', 'Xcode': '26', 'iOS': '18', 'Android Gradle plugin': '9.3.1', 'Android': '7', 'React Native': '0.87', 'Expo SDK': '58', 'Flutter': '3.47' } as const
 const since = (name: keyof typeof SINCE): Version => ({ name, from: SINCE[name] })
 
 /** The page without another name beside it, unless a part is called that too. */
@@ -129,6 +130,10 @@ export function startsOf(given: Begins): readonly Start[] {
           `import { ${screen} } from './${name}/react-native/${screen}'`, `import { fontFiles } from './${name}/react-native/theme'`, '',
           'export default function App() {', '  const [loaded] = useFonts(fontFiles)', `  return <SafeAreaProvider>{loaded && <${screen} />}</SafeAreaProvider>`, '}',
         ]),
+      ] },
+      { kit: 'flutter', needs: [since('Flutter')], opens: `lib/src/${snaked(screen)}.dart`, writes: [
+        ...lines('shell', 'sh', [`flutter pub add "${pubFor(name)}@{path: ${name}}"`]),
+        ...lines('page', 'dart', [`import 'package:${pubFor(name)}/${pubFor(name)}.dart';`, '', `const ${screen}()`]),
       ] },
     ] satisfies readonly Start[] : []),
   ]

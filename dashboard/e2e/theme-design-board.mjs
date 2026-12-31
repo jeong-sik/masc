@@ -172,7 +172,7 @@ async function closeAndReopen(page, panel, name, opener, close = panel.getByRole
 async function beginsWith(design) {
   const { release_files } = JSON.parse(await readFile(new URL('../src/api/fixtures/design-studio-answers.json', import.meta.url), 'utf8'))
   const name = design[0].toUpperCase() + design.slice(1)
-  return JSON.parse(JSON.stringify(release_files.begin).replaceAll('slow-bread', design).replaceAll('SlowBread', name).replaceAll('slowbread', design))
+  return JSON.parse(JSON.stringify(release_files.begin).replaceAll(/slow[-_]?bread/g, design).replaceAll('SlowBread', name))
 }
 
 /** A tar of these files, as the engine packs them. */
@@ -257,7 +257,7 @@ export function Page() {
     assert.equal((await shown.allTextContents()).map(line => line.trimEnd()).join('\n') + '\n', sources[path])
   }
   const fits = async what => assert(await dialog.evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1), what + ' must fit into the window')
-  const names = { 'web': '웹', 'react': 'React', 'swiftui': 'iOS', 'compose': 'Android', 'react-native': 'React Native' }
+  const names = { 'web': '웹', 'react': 'React', 'swiftui': 'iOS', 'compose': 'Android', 'react-native': 'React Native', 'flutter': 'Flutter' }
   const stand = new Set()
   for (const { kit, needs, opens, writes } of begin) {
     await kits.getByRole('radio', { name: names[kit], exact: true }).click()

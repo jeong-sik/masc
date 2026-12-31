@@ -319,6 +319,10 @@
         { "at": "shell-without-expo", "language": "sh", "code": "npx install-expo-modules@latest" },
         { "at": "shell", "language": "sh", "code": "npx expo install expo-font react-native-safe-area-context react-native-svg" },
         { "at": "start", "language": "tsx", "code": "import { useFonts } from 'expo-font'\nimport { SafeAreaProvider } from 'react-native-safe-area-context'\nimport { SlowBreadScreen } from './slow-bread/react-native/SlowBreadScreen'\nimport { fontFiles } from './slow-bread/react-native/theme'\n\nexport default function App() {\n  const [loaded] = useFonts(fontFiles)\n  return <SafeAreaProvider>{loaded && <SlowBreadScreen />}</SafeAreaProvider>\n}" }
+      ] },
+      { "kit": "flutter", "needs": [{ "name": "Flutter", "from": "3.47" }], "opens": "lib/src/slow_bread_screen.dart", "writes": [
+        { "at": "shell", "language": "sh", "code": "flutter pub add \"slow_bread_design@{path: slow-bread}\"" },
+        { "at": "page", "language": "dart", "code": "import 'package:slow_bread_design/slow_bread_design.dart';\n\nconst SlowBreadScreen()" }
       ] }
     ]
   }

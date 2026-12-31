@@ -4,7 +4,7 @@
 import type { Built } from '../built.ts'
 import { few, type Loss } from '../loss.ts'
 import { isAlike } from './alike.ts'
-import { naming } from './code.ts'
+import { naming, plainly } from './code.ts'
 import { wordsOf } from './gifts.ts'
 import { type Described, HOLE, isMade, joined, keyOf, type Placed, readAt, type Reads, seenAt, type Signing, SLOT, WHY, wovenIn } from './places.ts'
 import { type Component, FILLS, type Gift, HUGS, type Made, type Node, nodesIn, nodesOf, type Run, type Screen, type Taken, turned, type Use, withEach } from './screen.ts'
@@ -99,13 +99,15 @@ export function parted(screen: Screen, signing: Signing, built: Built, parts: Re
     const read = (withNodes: ReadonlySet<string>): readonly Standing[] => all.map(({ node, use, fills }) => ({ place: readAt(node, use, reads, withNodes), fills }))
     const first = read(new Set()), withNodes = new Set(first.flatMap(({ place }) => [...place.holds].flatMap(([key, { raw }]) => (raw.is === 'nodes' ? [key] : [])))), standing = withNodes.size ? read(withNodes) : first
     for (const { place } of standing) if (place.why !== undefined) leave(part, place.at, place.why)
-    const groups = alikeIn(standing.filter(({ place }) => place.why === undefined)), kinds = new Set<string>()
+    const groups = alikeIn(standing.filter(({ place }) => place.why === undefined)), kinds = new Set<string>(), nameOf = (kind: string) => typeFor(`${part} ${kind}`)
+    // The file of a part is called as the first of them. So that one has the name of the part alone, where a word of its own cannot stand in the name of a file.
+    const leads = groups.map(group => nameOf(kindOf(group))).toSorted()[0]
     // Those that were given nothing are what the part is by itself, and then come those that most places have.
     for (const group of groups.toSorted((a, b) => Number(kindOf(a) !== '') - Number(kindOf(b) !== '') || b.length - a.length)) {
       const kind = groups.length === 1 ? '' : kindOf(group)
       if (kinds.has(kind)) { for (const { place } of group) leave(part, place.at, WHY.other); continue }
       kinds.add(kind)
-      const one = componentOf(group, once(typeFor(`${part} ${kind}`)), described)
+      const name = nameOf(kind), one = componentOf(group, once(name === leads && plainly(name) !== name ? nameOf('') : name), described)
       made.push(one)
       for (const { place } of group) called.set(place.at, { component: one.component, place })
     }

@@ -2,7 +2,8 @@
  * Where a Keeper works, and what it changed there.
  *
  * - GET /api/v1/git/checkouts?keeper=<k> (`{ folders, complete }`): each clone
- *   and worktree under the Keeper's root, with the branch it has checked out.
+ *   and worktree under the Keeper's root, with the branch it has checked out,
+ *   the latest worked in first.
  * - GET /api/v1/git/changes?keeper=<k>&path=<folder>
  *   (`{ root, uncommitted, committed }`): the files that differ from the last
  *   commit, and the ones committed since the branch parted from the
@@ -12,6 +13,7 @@
 import { apiRequest, resourceCache, type Observed } from '../../core'
 import {
   describeWireType,
+  expectNullableNumberField,
   expectNullableStringField,
   expectRequiredArrayField,
   expectRequiredNumberField,
@@ -36,6 +38,8 @@ export interface WorkFolder {
   /** Empty for the Keeper's root. */
   readonly path: string
   readonly head: WorkFolderHead
+  /** When Git last checked out, staged or committed there; `null` when that is not known. */
+  readonly workedAtMs: number | null
 }
 
 export interface WorkFolders {
@@ -107,7 +111,11 @@ export function decodeWorkFolders(raw: unknown): WorkFolders {
   return {
     folders: expectRequiredArrayField(rec, 'folders', FOLDERS_CONTEXT).map((item) => {
       const folder = expectWireRecord(item, FOLDERS_CONTEXT)
-      return { path: expectRequiredStringField(folder, 'path', FOLDERS_CONTEXT), head: decodeHead(folder) }
+      return {
+        path: expectRequiredStringField(folder, 'path', FOLDERS_CONTEXT),
+        head: decodeHead(folder),
+        workedAtMs: expectNullableNumberField(folder, 'worked_at_ms', FOLDERS_CONTEXT),
+      }
     }),
     complete,
   }

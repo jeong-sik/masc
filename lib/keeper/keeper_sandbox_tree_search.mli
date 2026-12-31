@@ -204,6 +204,19 @@ val git :
   string list ->
   (git_answer, refusal Keeper_sandbox_tree_read.error) result
 
+(** When each of [checkouts], paths below the Keeper's root [host_root], was
+    last worked in: the second Git last wrote its index, which checking out,
+    staging and committing do. A file edited and not staged does not move it.
+    A checkout without an index, or one that cannot be read, is not in the
+    answer. *)
+val last_worked :
+  config:Workspace.config ->
+  meta:Keeper_meta_contract.keeper_meta ->
+  host_root:string ->
+  timeout_sec:float ->
+  string list ->
+  (int Set_util.StringMap.t, refusal Keeper_sandbox_tree_read.error) result
+
 (** A command's run: its exit code (0 or a refusal's) and its output. *)
 type run = string list -> (int * string, refusal Keeper_sandbox_tree_read.error) result
 
@@ -237,4 +250,10 @@ module For_testing : sig
     max_bytes:int ->
     string list ->
     (git_answer, refusal Keeper_sandbox_tree_read.error) result
+
+  val last_worked_with :
+    run:run ->
+    root:string ->
+    string list ->
+    (int Set_util.StringMap.t, refusal Keeper_sandbox_tree_read.error) result
 end

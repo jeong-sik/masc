@@ -1366,6 +1366,16 @@ type sandbox_read_failure =
   | Sandbox_not_running of string
   | Sandbox_unreadable of string
 
+let sandbox_read_failure_to_string = function
+  | Sandbox_invalid_path -> "the path is not one the routes take"
+  | Sandbox_directory_unavailable -> "the directory is unavailable"
+  | Sandbox_repository_unavailable -> "no Git repository holds the directory"
+  | Sandbox_no_git -> "the sandbox has no git"
+  | Sandbox_keeper_unavailable -> "the Keeper is unavailable"
+  | Sandbox_file_missing -> "the file is missing"
+  | Sandbox_history_missing -> "the checkout lacks some of the history"
+  | Sandbox_git_failed detail | Sandbox_not_running detail | Sandbox_unreadable detail -> detail
+
 (* The catalog's byte bound: a hundred thousand files of a long path each.
    A list cut short would read as a complete one, so reaching it fails. *)
 let sandbox_catalog_max_bytes = 16 * 1024 * 1024
@@ -1676,6 +1686,31 @@ let distinct_folders folders =
       first)
     folders
 
+type dated_folders = {
+  dated : (work_folder * int option) list;
+      (** With the second each was last worked in, the latest first. The ones
+          whose time is not known are last. *)
+  dated_complete : bool;
+}
+
+(* The folders are the answer, and the times only order them: without the
+   times they stay as they were found. *)
+let latest_first ~last_worked { folders; folders_complete } =
+  let times =
+    match last_worked (List.map (fun folder -> folder.folder_path) folders) with
+    | Ok times -> times
+    | Error (failure : sandbox_read_failure) ->
+      Log.Server.warn "when a Keeper last worked in its folders was not read: %s"
+        (sanitize_log_value ~max_bytes:read_failure_log_max_bytes
+           (sandbox_read_failure_to_string failure));
+      Set_util.StringMap.empty
+  in
+  { dated =
+      List.map (fun folder -> folder, Set_util.StringMap.find_opt folder.folder_path times) folders
+      |> List.stable_sort (fun (_, one) (_, other) -> Option.compare Int.compare other one)
+  ; dated_complete = folders_complete
+  }
+
 (* How many clones Git lists the worktrees of at a time. *)
 let work_folder_reads = 4
 
@@ -1709,23 +1744,34 @@ let sandbox_work_folders ~state ~name ~base =
           (sandbox_folder_git ~state ~name ~base ~path:folder_path
              ~exit_one:Keeper_sandbox_tree_search.Fails))
   in
-  Ok
+  let found =
     { folders = distinct_folders (List.concat_map (fun clone -> clone.folders) listed)
     ; folders_complete = scanned_all && List.for_all (fun clone -> clone.folders_complete) listed
     }
+  in
+  Ok
+    (latest_first found ~last_worked:(fun checkouts ->
+       sandbox_keeper_read ~state ~name (fun ~config ~meta ->
+         Keeper_sandbox_tree_search.last_worked ~config ~meta ~host_root:base
+           ~timeout_sec:(sandbox_read_timeout_sec ()) checkouts
+         |> Result.map_error sandbox_failure_of_error)))
 
-let work_folder_json { folder_path; folder_head } =
+let work_folder_json ({ folder_path; folder_head }, worked_at) =
   let state, branch =
     match folder_head with
     | Folder_on_branch branch -> "branch", `String branch
     | Folder_detached -> "detached", `Null
     | Folder_unread -> "unread", `Null
   in
-  `Assoc [ "path", `String folder_path; "state", `String state; "branch", branch ]
-
-let work_folders_json { folders; folders_complete } =
   `Assoc
-    [ "folders", `List (List.map work_folder_json folders); "complete", `Bool folders_complete ]
+    [ "path", `String folder_path
+    ; "state", `String state
+    ; "branch", branch
+    ; "worked_at_ms", Option.fold ~none:`Null ~some:(fun seconds -> `Int (seconds * 1000)) worked_at
+    ]
+
+let work_folders_json { dated; dated_complete } =
+  `Assoc [ "folders", `List (List.map work_folder_json dated); "complete", `Bool dated_complete ]
 
 type 'change listed_changes = {
   listed : 'change Repo_changes.changed_path list;  (** Paths relative to the Keeper's root. *)
@@ -1948,8 +1994,10 @@ module For_testing_sandbox_git = struct
 
   let asked answer = Result.map_error sandbox_failure_of_error answer
 
-  let work_folders ~ask ~folder_path =
-    work_folders_json (worktree_folders ~folder_path ~ask:(fun args -> asked (ask args)))
+  let work_folders ~ask ~last_worked ~folder_path =
+    worktree_folders ~folder_path ~ask:(fun args -> asked (ask args))
+    |> latest_first ~last_worked:(fun checkouts -> asked (last_worked checkouts))
+    |> work_folders_json
 
   let work_changes ~ask ~default_branch_at ~base =
     work_changes ~base ~default_branch_at ~ask:(fun ~exit_one args -> asked (ask ~exit_one args))

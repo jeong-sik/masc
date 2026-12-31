@@ -323,7 +323,7 @@ describe('KeeperChatComposer `/` slash & `@` mention menu', () => {
       gitUrls.push(`${url.pathname}${url.search}`)
       if (url.pathname === '/api/v1/git/checkouts') {
         return Response.json({
-          folders: [{ path: '', state: 'branch', branch: 'main' }],
+          folders: [{ path: '', state: 'branch', branch: 'main', worked_at_ms: null }],
           complete: true,
         })
       }
@@ -434,7 +434,7 @@ describe('KeeperChatComposer `/` slash & `@` mention menu', () => {
     // Now resolve checkouts while menu is closed
     await act(async () => {
       resolveCheckouts(Response.json({
-        folders: [{ path: '', state: 'branch', branch: 'main' }],
+        folders: [{ path: '', state: 'branch', branch: 'main', worked_at_ms: null }],
         complete: true,
       }))
       await Promise.resolve()

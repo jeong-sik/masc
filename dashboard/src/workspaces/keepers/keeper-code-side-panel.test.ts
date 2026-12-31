@@ -126,7 +126,7 @@ describe('KeeperCodeSidePanel and Live Keeper IDE Workbench', () => {
       if (url.pathname.endsWith('/chat/operations')) return jsonResponse(queuedOperations())
       if (url.pathname === '/api/v1/git/checkouts') {
         return jsonResponse({
-          folders: [{ path: 'repo', state: 'branch', branch: 'feat/ide' }],
+          folders: [{ path: 'repo', state: 'branch', branch: 'feat/ide', worked_at_ms: null }],
           complete: true,
         })
       }
@@ -248,7 +248,7 @@ describe('KeeperCodeSidePanel and Live Keeper IDE Workbench', () => {
       if (url.pathname.endsWith('/chat/operations')) return jsonResponse(queuedOperations())
       if (url.pathname === '/api/v1/git/checkouts') {
         return jsonResponse({
-          folders: [{ path: 'repo', state: 'branch', branch: 'feat/mobile' }],
+          folders: [{ path: 'repo', state: 'branch', branch: 'feat/mobile', worked_at_ms: null }],
           complete: true,
         })
       }
@@ -388,7 +388,7 @@ describe('KeeperCodeSidePanel and Live Keeper IDE Workbench', () => {
       if (url.pathname === '/api/v1/git/checkouts') {
         folderCalls += 1
         return jsonResponse({
-          folders: [{ path: 'repo', state: 'branch', branch: 'main' }],
+          folders: [{ path: 'repo', state: 'branch', branch: 'main', worked_at_ms: null }],
           complete: true,
         })
       }
@@ -538,7 +538,7 @@ describe('KeeperCodeSidePanel and Live Keeper IDE Workbench', () => {
       }
       if (url.pathname === '/api/v1/git/checkouts') {
         return jsonResponse({
-          folders: [{ path: 'repo', state: 'branch', branch: 'main' }],
+          folders: [{ path: 'repo', state: 'branch', branch: 'main', worked_at_ms: null }],
           complete: true,
         })
       }

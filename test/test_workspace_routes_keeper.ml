@@ -1434,6 +1434,7 @@ let test_work_folders_are_the_clone_and_its_worktrees () =
     let folders () =
       let answer =
         W.For_testing_sandbox_git.work_folders ~folder_path:"repo" ~ask:(whole ~root ~dir:repo)
+          ~last_worked:(fun _ -> Ok Set_util.StringMap.empty)
       in
       ( J.(member "folders" answer |> to_list)
         |> List.map (fun folder ->
@@ -1453,6 +1454,39 @@ let test_work_folders_are_the_clone_and_its_worktrees () =
     Alcotest.check place "a clone Git cannot read is a folder, and may have others"
       ([ "repo", "unread", None ], false)
       (folders ()))
+
+let test_work_folders_are_the_latest_worked_in_first () =
+  let module J = Yojson.Safe.Util in
+  with_git_fixture (fun ~root ~repo ~outside:_ ->
+    git_in repo [ "commit"; "-q"; "--no-verify"; "-m"; "first" ];
+    let add place = git_in repo [ "worktree"; "add"; "-q"; "--detach"; place ] in
+    add (Filename.concat repo ".worktrees/x");
+    add (Filename.concat root "beside");
+    write (Filename.concat root "beside/.git") "gitdir: ../repo/.git/worktrees/beside\n";
+    let index_of git_directory = Filename.concat repo (Filename.concat git_directory "index") in
+    let worked_at seconds git_directory = Unix.utimes (index_of git_directory) seconds seconds in
+    worked_at 100. ".git";
+    worked_at 200. ".git/worktrees/beside";
+    worked_at 300. ".git/worktrees/x";
+    let folders last_worked =
+      W.For_testing_sandbox_git.work_folders ~folder_path:"repo" ~ask:(whole ~root ~dir:repo)
+        ~last_worked
+      |> J.member "folders" |> J.to_list
+      |> List.map (fun folder ->
+        J.(member "path" folder |> to_string, member "worked_at_ms" folder |> to_int_option))
+    in
+    let read = S.For_testing.last_worked_with ~run:local_run ~root in
+    let places = Alcotest.(list (pair string (option int))) in
+    Alcotest.check places "a clone, and worktrees that name their Git directory either way"
+      [ "repo/.worktrees/x", Some 300_000; "beside", Some 200_000; "repo", Some 100_000 ]
+      (folders read);
+    Sys.remove (index_of ".git/worktrees/x");
+    Alcotest.check places "one without a time is last"
+      [ "beside", Some 200_000; "repo", Some 100_000; "repo/.worktrees/x", None ]
+      (folders read);
+    Alcotest.check places "without the times they stay as Git lists them"
+      [ "repo", None; "beside", None; "repo/.worktrees/x", None ]
+      (folders (fun _ -> Error (Masc.Keeper_sandbox_tree_read.Unreadable "the read timed out"))))
 
 (* A file deleted with its folder keeps its history and its last contents. *)
 let test_a_file_view_outlives_its_folder () =
@@ -1717,6 +1751,8 @@ let () =
             test_the_registered_default_branch_stands_in
         ; Alcotest.test_case "work folders are the clone and its worktrees" `Quick
             test_work_folders_are_the_clone_and_its_worktrees
+        ; Alcotest.test_case "work folders are the latest worked in first" `Quick
+            test_work_folders_are_the_latest_worked_in_first
         ; Alcotest.test_case "a file view outlives its folder" `Quick
             test_a_file_view_outlives_its_folder
         ] )

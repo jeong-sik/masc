@@ -95,6 +95,15 @@ export function expectNullableStringField(
   return value
 }
 
+/** A number, or the `null` the server sends in its place. An omitted field is an error. */
+export function expectNullableNumberField(
+  record: Record<string, unknown>,
+  field: string,
+  context: string,
+): number | null {
+  return record[field] === null ? null : expectRequiredNumberField(record, field, context)
+}
+
 export function expectRecordElements(
   items: readonly unknown[],
   field: string,

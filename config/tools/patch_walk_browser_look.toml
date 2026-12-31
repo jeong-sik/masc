@@ -7,7 +7,8 @@ text: the page as it is shown, with the address of each link after its words. An
 starts with a slash is on the site of url. Open one of those addresses to follow a link. A frame \
 in the page is a page of its own and is not read: its address stands in its place. truncated is \
 true when the page has more text than this. documentLoading true means the page was still \
-arriving, so more may follow. Look at \
+arriving, so more may follow: if what you look for is not there, open it once more, or say in \
+your answer that the page was still arriving. Look at \
 several pages at once when you already know their addresses. A page that asks to sign in, or \
 that shows nothing of what you look for, is a page all the same: say so in your answer. It \
 presses nothing and types nothing."""

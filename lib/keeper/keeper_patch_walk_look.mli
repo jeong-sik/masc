@@ -64,3 +64,8 @@ val session :
     [keeper]. A space of this name that an earlier server left is taken over
     then, so its pages are closed too. Its pages ask for documents of [sites] and of no
     other host. *)
+
+module For_testing : sig
+  val page_of_data : Yojson.Safe.t -> (landing, failure) result
+  (** Reads the browser's answer to a read of a page. *)
+end

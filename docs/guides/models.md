@@ -317,16 +317,18 @@ masc models found                     # this computer's logins, keys and servers
                                       # services, what Keepers call now, and what
                                       # each of MASC's own jobs still lacks
 masc models connect < request.json    # connect accounts and change orders in one save
-masc models listed < account.json     # the models the server of an account says it has
-masc models check < steps.json        # ask each step one short question
+masc models listed --base-path . < account.json
+                                      # the models the server of an account says it has
+masc models check --base-path . < steps.json
+                                      # ask each step one short question
 ```
 
 They print JSON, take `--base-path` and `--port`, and go through the server of
 the workspace when one runs. A request comes on standard input, because it can
 hold a key.
 
-`listed`, `check`, `check-default`, `masc runtime-verify` and
-`masc runtime-token-sample` use the accounts of a workspace you select with
+`listed`, `check`, `check-default`, `masc runtime-verify`,
+`masc runtime-token-sample` and `masc setup --connect` use the accounts of a workspace you select with
 `--base-path` or recorded as the default. In any other workspace folder, add
 `--base-path .`.
 

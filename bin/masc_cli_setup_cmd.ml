@@ -114,7 +114,15 @@ let cmd =
       then
         `Ok (Masc_cli_onboarding.run ~base_path ~port:requested_port (Journey { resume = false }))
       else
+        (* Read before anything is made here: a new folder is named by
+           --base-path, so a first install goes on. *)
+        let asks_accounts = Option.is_none pool && not models_later in
         match Workspace_root.resolve_current ~flag:base_path with
+        | Ok workspace
+          when asks_accounts
+               && Masc_cli_workspace.choice_of workspace = Masc_cli_workspace.Current_directory_only ->
+          prerr_endline (Masc_cli_workspace.unchosen_message workspace.Workspace_root.root);
+          `Ok 1
         | Ok workspace | Error (Workspace_root.Not_created workspace) ->
           Workspace_root.adopt workspace;
           let path = workspace.Workspace_root.root in

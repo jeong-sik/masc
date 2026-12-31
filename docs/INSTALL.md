@@ -518,7 +518,10 @@ Once a Keeper has saved history, bare `masc` opens the workspace without
 repeating model selection. To check the current account and sandbox, run
 `masc doctor`.
 
-For automation, supply the workspace and selections explicitly. For example:
+For automation, supply the workspace and selections explicitly. Without its
+screens, setup asks the models of a workspace you select with `--base-path` or
+recorded as the default. In any other workspace folder, add `--base-path .`.
+For example:
 
 ```bash
 masc setup --base-path "$HOME/masc-workspace" --no-browser \

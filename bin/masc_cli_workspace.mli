@@ -17,6 +17,10 @@ val chosen_base_path : (string, string) result Term.t
     workspace, with what to tell the person: the command says it in its own
     output format, and asks and starts nothing. *)
 
+val unchosen_message : string -> string
+(** What to tell the person of a workspace that only the current directory led
+    to, given its root: how to select it. *)
+
 val base_path_or_new : string Term.t
 (** {!base_path}, but a named folder that is not there yet is taken too. For a
     command that makes the folder, or that setup asks before it is made. *)
@@ -29,6 +33,10 @@ type workspace_choice =
   | Current_directory_only
       (** Only the current directory led to it: a folder that holds
           [.masc/config], or no workspace at all. *)
+
+val choice_of : Workspace_root.t -> workspace_choice
+(** Who chose this workspace. The recorded default is the operator's choice
+    also when the command runs inside it. *)
 
 val requested_workspace_published : workspace_choice Term.t
 (** For a command that can run without a workspace: when one is found, the

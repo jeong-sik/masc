@@ -182,7 +182,8 @@ stream is also distinct from a complete final answer or sustained fleet health.
 
 ## Recover a hosted token sample
 
-`masc runtime-token-sample` prints a status command to stderr before it
+`masc runtime-token-sample` runs in a workspace you select with `--base-path` or
+recorded as the default. It prints a status command to stderr before it
 submits to the workspace server. If the final stream event is lost, the CLI
 reads that request's receipt once from the same workspace. A receipt matching
 the request ID and input appears after any output already printed, and the

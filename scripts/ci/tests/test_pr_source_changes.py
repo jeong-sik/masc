@@ -29,8 +29,8 @@ ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "scripts" / "ci" / "pr_source_changes.py"
 
 
-def load(name: str) -> ModuleType:
-    spec = importlib.util.spec_from_file_location(name, SCRIPT.with_name(f"{name}.py"))
+def load(name: str, folder: Path = SCRIPT.parent) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, folder / f"{name}.py")
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
@@ -40,6 +40,54 @@ def load(name: str) -> ModuleType:
 
 SOURCES = load("pr_source_changes")
 MANUAL = load("manual_rocq")
+OUTSIDE = load("outside_readers", ROOT / ".github/actions/check-dashboard")
+
+
+class DashboardOutsideFiles(unittest.TestCase):
+    def test_paths_start_where_node_starts_them(self) -> None:
+        source = "dashboard/src/workspaces/lanes/a.test.ts"
+        for line, expected in (
+            ("resolve(process.cwd(), '../config/patch-templates')", {"config/patch-templates"}),
+            ("readFileSync(resolve('../schema.graphql'), 'utf8')", {"schema.graphql"}),
+            ("resolve(import.meta.dirname, '../../../../lib')", {"lib"}),
+            ("import a from '../../../../docs/examples/patches/01.toml?raw'", {"docs/examples/patches/01.toml"}),
+            ("read(`../../../../config/identity/${id}.toml`)", {"config/identity"}),
+            ("import { ok } from '../lib/result'", set[str]()),
+            ("resolve(__dirname, '../../../..')", set[str]()),
+            ("// see '../../../../docs/guide.md'", set[str]()),
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(OUTSIDE.outside_paths(source, line), expected)
+
+    def test_a_changed_file_selects_the_tests_that_read_it_or_its_folder(self) -> None:
+        named = {
+            "dashboard/src/folder.test.ts": frozenset({"config/patch-templates"}),
+            "dashboard/src/file.test.ts": frozenset({"config/patch-templates/one.toml"}),
+            "dashboard/src/score.test.ts": frozenset({"tools/alphatex/score.mjs"}),
+            "dashboard/src/wire.test.ts": frozenset({"schema.graphql"}),
+        }
+        for changed, expected in (
+            ("config/patch-templates/one.toml", ["dashboard/src/file.test.ts", "dashboard/src/folder.test.ts"]),
+            ("config/patch-templates/removed.toml", ["dashboard/src/folder.test.ts"]),
+            ("config/patch-templates-old/one.toml", []),
+            ("tools/alphatex/score.mjs", []),
+            ("schema.graphql", []),
+        ):
+            with self.subTest(changed=changed):
+                self.assertEqual(OUTSIDE.readers([changed], named), expected)
+
+    def test_the_job_starts_for_the_files_dashboard_tests_read(self) -> None:
+        named = OUTSIDE.reads(ROOT)
+        self.assertEqual(OUTSIDE.unlisted(named), [], "Add these to DASHBOARD_INPUTS")
+        self.assertEqual(OUTSIDE.unlisted({"dashboard/src/a.test.ts": frozenset({
+            "config/new.toml", "config/identity", "schema.graphql", "lib", "tools/alphatex/score.mjs",
+        })}), ["config/new.toml"])
+        for path in SOURCES.DASHBOARD_INPUTS:
+            if path.startswith(("dashboard/", ".github/")):
+                continue
+            with self.subTest(path=path):
+                self.assertTrue((ROOT / path).exists())
+                self.assertNotEqual(OUTSIDE.readers([path], named), [])
 
 
 class BuildInputs(unittest.TestCase):
@@ -526,6 +574,11 @@ class PullRequestChecks(unittest.TestCase):
     def test_an_example_imported_by_the_patchbay_handbook_checks_the_dashboard(self) -> None:
         base = self.run_git("rev-parse", "HEAD")
         change = self.commit("docs/examples/patches/01-starter-group-handoff.toml", "[patch]\nenabled = false\n")
+        self.assertEqual(self.decision(change)["dashboard_since"], base)
+
+    def test_a_patch_template_read_by_dashboard_tests_checks_the_dashboard(self) -> None:
+        base = self.run_git("rev-parse", "HEAD")
+        change = self.commit("config/patch-templates/preset.toml", "[patch]\n")
         self.assertEqual(self.decision(change)["dashboard_since"], base)
 
     def test_the_dashboard_action_runs_its_checks_without_selecting_proofs(self) -> None:

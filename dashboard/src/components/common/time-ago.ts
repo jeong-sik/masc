@@ -17,6 +17,8 @@ interface TimeAgoProps {
   timestamp: string | number
   /** relative="2분 전" (default) · absolute="04. 17. 18:30" · both="2분 전 · 04. 17. 18:30" */
   mode?: TimeAgoMode
+  /** What the time is of, said on hover and to a screen reader, where the text beside it does not say. */
+  what?: string
   class?: string
 }
 
@@ -73,15 +75,15 @@ export function pickDisplayText(ts: string | number, mode: TimeAgoMode): string 
   return `${rel} · ${abs}`
 }
 
-export function TimeAgo({ timestamp, mode = 'relative', class: cx }: TimeAgoProps) {
+export function TimeAgo({ timestamp, mode = 'relative', what, class: cx }: TimeAgoProps) {
   clockTicker.use()
 
   // Subscribe to the tick so relative text refreshes without parent re-render.
   void relativeClock.value
   const text = pickDisplayText(timestamp, mode)
   const iso = toIsoDatetime(timestamp)
-  const label = toHumanTooltip(timestamp)
-  const tooltip = toHumanTooltip(timestamp)
+  const time = toHumanTooltip(timestamp)
+  const label = what === undefined ? time : `${what}: ${time}`
   const cls = cx ? `time-ago ${cx}` : 'time-ago'
-  return html`<time className=${cls} dateTime=${iso || undefined} title=${tooltip} aria-label=${label}>${text}</time>`
+  return html`<time className=${cls} dateTime=${iso || undefined} title=${label} aria-label=${label}>${text}</time>`
 }

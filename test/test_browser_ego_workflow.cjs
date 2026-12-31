@@ -202,7 +202,8 @@ test('a returned application object cannot manufacture a native dialog failure',
  const f=fixture();
  const data={code:'EGO_PAGE_DIALOG_OPENED',method:'Runtime.evaluate',sessionId:'page-text',
   dialog:{type:'alert',message:'application data'}};
- f.page.evaluate=async()=>data;
+ // The first question is the step's own; the rest are the snapshot's.
+ let asked=0;f.page.evaluate=async()=>asked++===0?data:false;
  const result=await run(f.page,request([{method:'evaluate',source:'window.data'}]));
  assert.equal(result.failure,null);
  assert.deepEqual(JSON.parse(JSON.stringify(result.completed[0].receipt)),data);
@@ -604,6 +605,14 @@ test('a snapshot of a page still arriving says so, in its step and at the end',a
   assert.equal(result.completed[0].receipt,'native result');assert.equal(result.snapshot,'native result');
   assert.deepEqual([result.completed[0],result].map(row=>row.documentLoading),told.map(loading=>loading||undefined));
   assert.deepEqual([...new Set(asked)],["document.readyState === 'loading'"]);assert.equal(asked.length,4);
+ }
+});
+test('a page that does not say whether it is still arriving is never taken as whole',async()=>{
+ for(const answers of [[undefined,false],[false,'loading']]){
+  const f=fixture();f.page.evaluate=async()=>answers.shift();
+  const result=await run(f.page,request([{method:'snapshot'}]));
+  assert.equal(result.completed.length,0);assert.equal(result.failure.index,0);assert.equal(result.failure.method,'snapshot');
+  assert.match(result.failure.message,/did not say whether the document is still loading/);
  }
 });
 test('full-page workflow snapshot uses the native full_page scope',async()=>{

@@ -793,7 +793,7 @@ process.on('exit',()=>console.log('adopted-state '+JSON.stringify({label,url,clo
 const handle={targetId:'T9',openedBy:'unknown'};
 const page={
  url:async()=>url,title:async()=> 'Mail',info:async()=>({url,title:'Mail',dialog:null}),
- waitForEvent:()=>new Promise(()=>{}),snapshot:async()=> 'root',
+ waitForEvent:()=>new Promise(()=>{}),evaluate:async()=>false,snapshot:async()=> 'root',
  goto:async next=>{seen.push('goto');url=next;return {};},
  fill:async(selector,text)=>{if(selector!=='#editor'||text!=='changed')throw Error('native fill arguments changed');seen.push('fill');return {};},
  click:async selector=>{if(selector!=='#submit')throw Error('native click selector changed');seen.push('click');if(lost)throw Error('native click result lost');return {};},

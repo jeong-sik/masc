@@ -634,6 +634,7 @@ let fetchCalls=0,snapshots=0;
 const page={
  url:async()=> 'https://fixture.test/start',title:async()=> 'Binary fixture',info:async()=>({dialog:null}),
  waitForEvent:()=>new Promise(()=>{}),
+ evaluate:async()=>false,
  snapshot:async()=>{snapshots++;if(snapshots===1)throw Error('final snapshot response lost');return 'later snapshot';},
  fetch:async(url,options)=>{
   fetchCalls++;

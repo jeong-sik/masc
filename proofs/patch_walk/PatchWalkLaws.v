@@ -270,7 +270,8 @@ Qed.
 Theorem run_tools_hold_each_tool_once : forall d, NoDup (run_tools d).
 Proof.
   intros d. unfold run_tools. apply NoDup_filter.
-  constructor; [simpl; tauto | constructor].
+  constructor; [simpl; intros [H | []]; discriminate H|].
+  constructor; [simpl; intros [] | constructor].
 Qed.
 
 (** A run has two stages. Only the review stage holds the verdict tool. *)

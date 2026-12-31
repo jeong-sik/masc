@@ -2,14 +2,14 @@ import type { Paint } from '../kit/canvas'
 import { activity, census, dim, inView, label, numberOf, rect } from '../kit/canvas-words'
 import { turnSeconds } from '../scene'
 import type { Atlas, Officer } from './plan'
+import { ground } from './ground'
 import { territory } from './map'
-import { banner, bevel, blue, fill, gold, heavy, ink, paper, portraits, provinces, red, regular, shade,
+import { banner, bevel, blue, fill, gold, heavy, ink, paper, portraits, red, regular, shade,
   type Pen, type Portraits } from './tiles'
 
 function bar(c: Pen, x: number, y: number, size: number, n: number | null, largest: number, colour: string) {
   fill(c, x, y, size, 7, ink)
   if (n === null) {
-    for (let a = 0; a < size - 1; a += 4) fill(c, x + a, y + 3, 2, 1, '#82768f')
     return
   }
   const width = Math.min(size - 2, Math.floor((size - 2) * n / largest))
@@ -19,9 +19,8 @@ function bar(c: Pen, x: number, y: number, size: number, n: number | null, large
 }
 
 function officer(p: Paint, r: Officer, images: Portraits, waiting: number, running: number) {
-  const { x, y, width, height, keeper: k, full } = r, { c, unix } = p
+  const { x, y, width, keeper: k, full } = r, { c, unix } = p
   const side = full ? 48 : 32
-  bevel(c, x, y, width, height, blue, '#8d523d')
   images(p, k.name, Math.round(x + (width - side) / 2), y + 7, side)
   label(c, k.name, rect(x + 6, y + side + 10, width - 12, 19), regular, 13, paper, 'center', 'name')
   if (!full) return
@@ -39,7 +38,7 @@ function officer(p: Paint, r: Officer, images: Portraits, waiting: number, runni
 }
 
 export function show() {
-  const images = portraits(), terrain = provinces()
+  const images = portraits(), land = ground()
   return (p: Paint, map: Atlas) => {
     const { c, width, scene, top, height } = p, { area, roll } = map
     c.imageSmoothingEnabled = false
@@ -52,11 +51,8 @@ export function show() {
     if (!scene.asks?.length) label(c, scene.asks === null ? '질문 미확인' : '열린 질문이 없습니다',
       rect(526, 6, 230, 28), regular, 15, gold)
     if (scene.diskPct !== null) label(c, '디스크 ' + scene.diskPct + '%', rect(width - 213, 6, 191, 28), regular, 15, paper, 'right')
-    terrain(p, 0, area.x, area.y, area.width, area.height)
-    for (const province of map.provinces) if (inView(p, province)) {
-      terrain(p, province.route.flow.tint, province.x, province.y, province.width, province.height)
-      territory(p, province, map.peak)
-    }
+    land(p, map.provinces, area)
+    for (const province of map.provinces) if (inView(p, province)) territory(p, province, map.peak)
     if (!map.provinces.length) {
       const box = rect(area.x + 30, area.y + 20, area.width - 60, 57)
       bevel(c, box.x, box.y, box.width, box.height, shade)

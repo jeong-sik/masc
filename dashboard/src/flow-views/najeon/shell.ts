@@ -1,118 +1,236 @@
-/** Mother-of-pearl tiles. Cut the radial layers once per hue, each shard
- * with its own polished ridge. The light over the cabinet moves separately. */
+/** Mother-of-pearl as it is cut for a lacquer box: pale silver, with rose and green where the light bends in it.
+ *
+ * Every piece is sawn from another part of the shell and lies at its own angle, so that two neighbours never shine
+ * alike. A stem is a ribbon of short pieces laid end to end. */
 import { disk, font } from '../kit/canvas-words'
+import type { Point } from '../kit/rail'
+import { randomOf } from '../kit/seeds'
+import { sheet } from '../kit/sheets'
+import { stepsAlong } from '../kit/trails'
 
 type Pen = CanvasRenderingContext2D
+export const lacquer = '#140b0f', ivory = '#fbf1dd', gilt = '#e2b56f', amber = '#e59a3c'
 export const fine = font('look-najeon-text, serif', 680)
 export const sign = font('look-najeon-text, serif', 900)
-export const gilt = '#eac486'
-export const ivory = '#fff0cc'
-const colours = ['#98e4c4', '#f5a2be', '#ab8dea', '#aed9ff', '#efca84', '#83d9df']
-const angles = [164, 338, 273, 208, 44, 186]
-const TAU = Math.PI * 2
-export const mother = (tint: number) => colours[tint % colours.length] ?? ivory
 
-/** Shell changes colour across the ridge and along the direction of the cut. */
-function shard(c: Pen, hue: number, angle: number, length: number, half: number, index: number) {
-  const shift = Math.cos(angle - Math.PI * 0.25) * 41 + Math.sin(index * 2.4) * 35
-  const gradient = c.createLinearGradient(-half, -0.35 * length, half, -length * 0.65)
-  const shine = (d: number, l: number) => `hsl(${hue + shift + d} 64% ${l}%)`
-  gradient.addColorStop(0, shine(36, 41))
-  gradient.addColorStop(0.34, shine(-42, 71))
-  gradient.addColorStop(0.56, shine(0, 88))
-  gradient.addColorStop(0.64, shine(2, 64))
-  gradient.addColorStop(1, shine(68, 43))
-  c.beginPath()
-  c.moveTo(0, 0)
-  c.bezierCurveTo(-half * 1.1, -length * 0.28, -half * 1.4, -length * 0.72, 0, -length)
-  c.bezierCurveTo(half * 1.6, -length * 0.77, half, -length * 0.25, 0, 0)
-  c.fillStyle = gradient
-  c.fill()
-  c.lineWidth = 0.9
-  c.strokeStyle = '#241d36'
-  c.stroke()
-  c.save()
-  c.clip()
-  for (let i = 0; i < 8; i++) {
-    const t = (i + 0.5) / 8, y = -t * length
-    c.beginPath()
-    c.moveTo(-half, y)
-    c.lineTo(half * 0.2, y + Math.sin(angle + i) * 2.5)
-    c.lineTo(half * 1.2, y - half * 0.4)
-    c.strokeStyle = i % 2 ? '#fff7eb90' : '#28062d88'
-    c.lineWidth = 0.68
-    c.stroke()
-  }
-  c.restore()
-}
+/** What a flow's own shell leans to. It stays shell: the hue is in the shimmer, never in the whole piece. */
+const leanings = [158, 338, 268, 208, 40, 186, 312, 92]
+export const leaning = (tint: number) => leanings[tint % leanings.length] ?? 158
+export const mother = (tint: number) => `hsl(${leaning(tint)} 52% 82%)`
 
-function flower(hue: number) {
-  const canvas = document.createElement('canvas')
-  const side = 300
-  canvas.width = canvas.height = side
-  const c = canvas.getContext('2d')
-  if (!c) return canvas
-  c.translate(side / 2, side / 2)
-  for (let ring = 6; ring >= 1; ring--) {
-    const n = 5 + ring * 2
-    for (let j = 0; j < n; j++) {
-      const a = TAU * j / n + ring * 0.65
-      const root = (ring - 1) * 15, len = 37 + 5 * ring
-      c.save()
-      c.rotate(a)
-      c.translate(0, -root)
-      shard(c, hue + ring * 11, a, len, 8 + 2.4 * ring, j)
-      c.restore()
+const SIDE = 384
+/** One large shell: colour bends in wide waves, and fine lines of growth run through it. */
+function wholeShell() {
+  const { canvas, context: c } = sheet(SIDE, SIDE)
+  const pixels = c.createImageData(SIDE, SIDE), turn = 2 * Math.PI / SIDE
+  for (let y = 0; y < SIDE; y++) for (let x = 0; x < SIDE; x++) {
+    const u = x * turn, v = y * turn
+    const bent = Math.sin(2 * u + 1.3 * Math.sin(v)) + 0.8 * Math.sin(3 * v + 1.7 * Math.sin(2 * u)) + 0.5 * Math.sin(5 * u - 2 * v)
+    const growth = Math.sin(46 * v + 3 * Math.sin(2 * u) + 2 * bent)
+    const film = 0.42 * bent + 0.05 * growth
+    const glint = 0.5 + 0.5 * Math.sin(3 * u + 2 * v + 2.2 * bent)
+    const at = (y * SIDE + x) * 4
+    for (const [k, shift] of [0, 0.36, 0.68].entries()) {
+      const colour = 0.5 + 0.5 * Math.cos(2 * Math.PI * (film + shift))
+      pixels.data[at + k] = 255 * Math.min(1, 0.53 + 0.19 * glint + 0.21 * colour + 0.035 * growth)
     }
+    pixels.data[at + 3] = 255
   }
-  disk(c, 0, 0, 14, '#30152c')
-  for (let i = 0; i < 10; i++) disk(c, Math.cos(i * TAU / 10) * 10, Math.sin(i * TAU / 10) * 10, 2.3, gilt)
-  disk(c, 0, 0, 6, ivory)
+  c.putImageData(pixels, 0, 0)
   return canvas
 }
 
-export function blossoms() {
-  const cut = new Map<number, HTMLCanvasElement>()
-  return (c: Pen, x: number, y: number, r: number, tint: number, light: number) => {
-    const hue = angles[tint % angles.length] ?? 164
-    let image = cut.get(hue)
-    if (!image) { image = flower(hue); cut.set(hue, image) }
+let shell: OffscreenCanvas | null = null
+/** Fills a piece from its own part of the shell, at its own angle. */
+export function inlay(c: Pen, piece: Path2D, seed: number, hue: number, size: number) {
+  shell ??= wholeShell()
+  const pattern = c.createPattern(shell, 'repeat')
+  if (!pattern) return
+  const own = (n: number) => { const f = Math.sin(seed * 12.9898 + n * 78.233) * 43758.5453; return f - Math.floor(f) }
+  pattern.setTransform(new DOMMatrix().rotate(own(1) * 360).scale(size).translate(own(2) * SIDE, own(3) * SIDE))
+  c.fillStyle = pattern
+  c.fill(piece)
+  c.save()
+  c.globalCompositeOperation = 'soft-light'
+  c.fillStyle = `hsl(${hue} 70% ${40 + own(4) * 45}%)`
+  c.fill(piece)
+  c.restore()
+}
+
+/** The shell of a ribbon `far` pixels along it. Its colour turns slowly: pieces that differ much would read as the
+ * rings of a worm. `light` is where the light stands, -1 to 1. */
+export function toneOf(far: number, hue: number, light: number) {
+  const slow = far / 88 + light * 1.6, green = 0.5 + 0.5 * Math.sin(slow), bright = 0.5 + 0.5 * Math.sin(slow * 1.7 + 1)
+  return `hsl(${hue + 46 * Math.sin(slow * 0.8)} ${16 + 30 * green}% ${74 + 14 * bright}%)`
+}
+
+const PIECE = 7
+/** So many steps lie between two joints. */
+const JOINT = 6
+export interface Ribbon { readonly hue: number; readonly light: number; readonly seed: number; readonly live: boolean }
+/** One smooth band with a hair of lacquer where two strips meet. Where nothing runs, only every other strip is left. */
+export function ribbon(c: Pen, way: readonly Point[], wide: (part: number) => number, { hue, light, seed, live }: Ribbon) {
+  const steps = stepsAlong(way, PIECE), end = way.at(-1)
+  if (end) steps.push(end)
+  const edges = steps.map((at, i) => {
+    const before = steps[i - 1] ?? at, after = steps[i + 1] ?? at
+    const dx = after.x - before.x, dy = after.y - before.y, long = Math.hypot(dx, dy) || 1
+    const w = wide(i / Math.max(1, steps.length - 1)) / 2
+    return { x: at.x, y: at.y, nx: -dy / long * w, ny: dx / long * w }
+  })
+  for (let i = 0; i + 1 < edges.length; i++) {
+    const a = edges[i], b = edges[i + 1]
+    if (!a || !b || (!live && Math.floor(i / 2) % 2)) continue
+    c.beginPath()
+    c.moveTo(a.x + a.nx, a.y + a.ny)
+    c.lineTo(b.x + b.nx, b.y + b.ny)
+    c.lineTo(b.x - b.nx, b.y - b.ny)
+    c.lineTo(a.x - a.nx, a.y - a.ny)
+    c.closePath()
+    c.fillStyle = c.strokeStyle = live ? toneOf(seed * 31 + i * PIECE, hue, light) : '#75625f'
+    c.lineWidth = 0.6
+    c.fill()
+    if (live) c.stroke()
+  }
+  if (!live) return
+  c.strokeStyle = '#140b0f8c'
+  c.lineWidth = 0.7
+  for (let i = JOINT; i < edges.length - 1; i += JOINT) {
+    const at = edges[i]
+    if (!at) continue
+    c.beginPath()
+    c.moveTo(at.x + at.nx, at.y + at.ny)
+    c.lineTo(at.x - at.nx, at.y - at.ny)
+    c.stroke()
+  }
+}
+
+export function pearl(c: Pen, x: number, y: number, r: number, colour: string) {
+  const g = c.createRadialGradient(x - r * 0.4, y - r * 0.5, 0, x, y, r)
+  g.addColorStop(0, '#ffffff')
+  g.addColorStop(0.45, colour)
+  g.addColorStop(1, '#8d7f8e')
+  disk(c, x, y, r, g)
+}
+
+/** A leaf of the scroll on a short stalk: one broad piece with a soft tip. It points along `turn`. */
+export function leaf(c: Pen, x: number, y: number, turn: number, size: number, hue: number, seed: number, bend: 1 | -1) {
+  const piece = new Path2D()
+  piece.moveTo(0.24, 0)
+  piece.bezierCurveTo(0.34, -0.3, 0.66, -0.42, 0.9, -0.3)
+  piece.bezierCurveTo(1.02, -0.24, 1.14, -0.2, 1.26, -0.24)
+  piece.bezierCurveTo(1.18, -0.02, 1, 0.2, 0.74, 0.24)
+  piece.bezierCurveTo(0.54, 0.27, 0.34, 0.18, 0.24, 0)
+  piece.closePath()
+  c.save()
+  c.translate(x, y)
+  c.rotate(turn)
+  c.scale(size, size * bend)
+  c.beginPath()
+  c.moveTo(0, 0)
+  c.quadraticCurveTo(0.14, 0.03, 0.27, -0.01)
+  c.lineWidth = 0.08
+  c.strokeStyle = toneOf(seed * 53, hue, 0)
+  c.stroke()
+  inlay(c, piece, seed, hue, 0.018)
+  c.restore()
+}
+
+/** Half of a petal's edge: from its foot over a shoulder to its tip. */
+type Edge = readonly [number, number, number, number]
+interface Petal { readonly foot: number; readonly tip: readonly [number, number]; readonly outer: Edge; readonly inner: Edge }
+/** The right half of a peony seen from the side, from the back petals to the front one. Its height is 1. Broad, round
+ * and overlapping: thin bent petals would be legs. */
+const PETALS: readonly Petal[] = [
+  { foot: -0.1, tip: [0.42, -1], outer: [0.56, -0.28, 0.74, -0.66], inner: [-0.08, -0.4, 0.06, -0.76] },
+  { foot: -0.08, tip: [0.84, -0.72], outer: [0.62, -0.08, 0.96, -0.36], inner: [0.1, -0.44, 0.4, -0.66] },
+  { foot: -0.02, tip: [0.94, -0.3], outer: [0.34, 0.1, 0.78, 0.06], inner: [0.24, -0.4, 0.6, -0.42] },
+]
+/** In front of them, one cupped petal over the middle. */
+const FRONT = 'M0 .03C.22 .02 .44 -.14 .46 -.36C.47 -.5 .36 -.6 .24 -.56C.14 -.66 -.14 -.66 -.24 -.56C-.36 -.6 -.47 -.5 -.46 -.36C-.44 -.14 -.22 .02 0 .03Z'
+
+function side({ foot, tip: [tx, ty], outer, inner }: Petal, mirror: 1 | -1) {
+  const piece = new Path2D()
+  piece.moveTo(mirror * 0.03, foot)
+  piece.bezierCurveTo(mirror * outer[0], outer[1], mirror * outer[2], outer[3], mirror * tx, ty)
+  piece.bezierCurveTo(mirror * inner[2], inner[3], mirror * inner[0], inner[1], mirror * 0.03, foot)
+  piece.closePath()
+  return piece
+}
+
+/** A few whole petals with lines engraved along them, and the seed pod between. */
+function peony(hue: number) {
+  const canvas = document.createElement('canvas'), high = 420
+  canvas.width = high * 2
+  canvas.height = high * 1.2
+  const c = canvas.getContext('2d')
+  if (!c) return canvas
+  c.translate(high, high * 1.06)
+  c.scale(high, high)
+  let seed = hue
+  for (const petal of PETALS) for (const mirror of [1, -1] as const) {
+    const piece = side(petal, mirror)
+    c.lineWidth = 0.026
+    c.lineJoin = 'round'
+    c.strokeStyle = lacquer
+    c.stroke(piece)
+    inlay(c, piece, seed++, hue, 0.0036)
     c.save()
-    c.shadowColor = mother(tint) + '66'
-    c.shadowBlur = Math.min(20, r / 4)
-    c.drawImage(image, x - r, y - r, r * 2, r * 2)
-    c.shadowBlur = 0
-    const beam = c.createRadialGradient(x + light * r * 0.7, y - r * 0.3, 0, x, y, r * 0.94)
-    beam.addColorStop(0, '#fff5d979')
-    beam.addColorStop(0.57, '#ffcfb514')
-    beam.addColorStop(1, '#10061212')
-    disk(c, x, y, r * 0.94, beam)
+    c.clip(piece)
+    c.lineWidth = 0.007
+    c.strokeStyle = '#1c0f1485'
+    const { foot, tip, outer, inner } = petal
+    for (const t of [0.35, 0.65]) {
+      const mix = (i: 0 | 1 | 2 | 3) => inner[i] + (outer[i] - inner[i]) * t
+      c.beginPath()
+      c.moveTo(mirror * 0.05, foot)
+      // Engraved from the foot to two thirds of the petal. Its rim stays whole.
+      c.quadraticCurveTo(mirror * mix(0) * 0.9, mix(1), mirror * (mix(2) * 0.7 + tip[0] * 0.1), mix(3) * 0.7 + tip[1] * 0.1)
+      c.stroke()
+    }
+    c.restore()
+  }
+  const heart = new Path2D('M0 -.3C.26 -.44 .24 -.8 0 -1.02C-.24 -.8 -.26 -.44 0 -.3Z'), front = new Path2D(FRONT)
+  for (const [piece, lean] of [[heart, 30], [front, 0]] as const) {
+    c.lineWidth = 0.026
+    c.strokeStyle = lacquer
+    c.stroke(piece)
+    inlay(c, piece, seed++, hue + lean, 0.0036)
+  }
+  c.lineWidth = 0.007
+  c.strokeStyle = '#1c0f1470'
+  for (const x of [-0.2, 0, 0.2]) {
+    c.beginPath()
+    c.moveTo(x * 0.3, -0.04)
+    c.quadraticCurveTo(x * 1.1, -0.2, x, -0.42 - (x === 0 ? 0.06 : 0))
+    c.stroke()
+  }
+  return canvas
+}
+
+/** Draws a peony whose foot is at x,y and that stands `high` pixels, leaning by `lean`. */
+export function peonies() {
+  const cut = new Map<number, HTMLCanvasElement>()
+  return (c: Pen, x: number, y: number, high: number, lean: number, tint: number, light: number) => {
+    const hue = leaning(tint)
+    let image = cut.get(hue)
+    if (!image) { image = peony(hue); cut.set(hue, image) }
+    c.save()
+    c.translate(x, y)
+    c.rotate(lean)
+    c.drawImage(image, -high, -high * 1.06, high * 2, high * 1.2)
+    c.globalCompositeOperation = 'soft-light'
+    const beam = c.createRadialGradient(light * high * 0.4, -high * 0.7, 0, 0, -high * 0.5, high)
+    beam.addColorStop(0, '#ffffff70')
+    beam.addColorStop(0.6, '#ffffff14')
+    beam.addColorStop(1, '#ffffff00')
+    c.beginPath()
+    c.arc(0, -high * 0.5, high, 0, 2 * Math.PI)
+    c.fillStyle = beam
+    c.fill()
     c.restore()
   }
 }
 
-export function pearl(c: Pen, x: number, y: number, r: number, tint: string) {
-  const g = c.createRadialGradient(x - r * 0.3, y - r * 0.3, 0, x, y, r)
-  g.addColorStop(0, '#ffffff')
-  g.addColorStop(0.48, tint)
-  g.addColorStop(1, '#653f54')
-  disk(c, x, y, r, g)
-}
-
-export function leaf(c: Pen, x: number, y: number, angle: number, size: number, hue: string) {
-  c.save()
-  c.translate(x, y)
-  c.rotate(angle)
-  const g = c.createLinearGradient(0, 0, size, 0)
-  g.addColorStop(0, '#765439')
-  g.addColorStop(0.38, hue)
-  g.addColorStop(0.68, '#fff5c4')
-  g.addColorStop(1, hue)
-  c.fillStyle = g
-  c.beginPath()
-  c.moveTo(0, 0)
-  c.quadraticCurveTo(size * 0.5, -0.55 * size, size, 0)
-  c.quadraticCurveTo(size * 0.5, 0.35 * size, 0, 0)
-  c.fill()
-  c.restore()
-}
+/** A seed that is the same for a flow each time it is drawn. */
+export const seedOf = (key: string) => Math.floor(randomOf(key)() * 1000)

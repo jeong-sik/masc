@@ -1,9 +1,9 @@
-/** A province for each source, a fortress at each destination. The roster
- * keeps a separate, reachable place for everyone, including people off-map. */
+/** Castles along winding roads, and the land of each flow around them. The roster keeps a separate, reachable place for
+ * everyone, including people off-map. */
 import type { Layout, View } from '../kit/canvas'
 import { rect } from '../kit/canvas-words'
 import { withDrawers } from '../kit/drawers'
-import { panelsIn, type Panel } from '../kit/panels'
+import { garlandsIn, type Garland } from '../kit/garland'
 import { byWork, hold } from '../kit/places'
 import { routesOf, type Routes } from '../kit/routes'
 import type { Box } from '../look'
@@ -17,7 +17,7 @@ export interface Officer extends Box {
 
 export interface Atlas extends Layout {
   readonly routes: Routes
-  readonly provinces: readonly Panel[]
+  readonly provinces: readonly Garland[]
   readonly officers: readonly Officer[]
   readonly roll: Box
   readonly area: Box
@@ -31,8 +31,8 @@ function muster(s: FlowScene, old: Atlas | null, x: number, y: number, width: nu
   const officers: Officer[] = []
   let top = y + LABEL
   for (const full of [true, false]) {
-    const across = Math.max(1, Math.floor(width / (full ? 121 : 82)))
-    const h = full ? 123 : 66
+    const across = Math.max(1, Math.floor(width / (full ? 132 : 92)))
+    const h = full ? 140 : 78
     const names = s.keepers.filter(k => isPresent(k) === full).sort(byWork).map(k => k.name)
     const prior = old?.officers.filter(o => o.full === full).map(o => o.keeper.name) ?? []
     const seats = hold(prior, names).filter((n): n is string => n !== null)
@@ -56,16 +56,19 @@ export function atlasOf(scene: FlowScene, view: View, previous: Atlas | null = n
   const { content, drawers, height } = withDrawers(view, scene.asks, TITLE, (y, h) => {
     const roster = muster(scene, previous, left, y, width)
     const area = rect(PAD, y, left - PAD * 2, h - PAD)
-    const map = panelsIn(routes, area, {
-      source: () => 134, minHeight: 190, maxHeight: 291,
-      wide: 162, place: 122, lane: 10,
+    const map = garlandsIn(routes, rect(area.x + 16, area.y + 26, area.width - 32, area.height - 40), {
+      source: (route, continued) => continued ? { width: 92, above: 74, below: 26 }
+        : route.number === 1 ? { width: 232, above: 178, below: 66 } : { width: 168, above: 118, below: 66 },
+      place: { width: 136, tall: 106, aside: 0, down: 74, radius: 54 },
+      wide: { width: 196, tall: 142, aside: 0, down: 74, radius: 84 },
+      lane: 20, between: 40, apart: 20, swing: 26, length: 620,
     })
-    const bottom = Math.max(roster.bottom, map.bottom, y + h - PAD) + PAD
+    const bottom = Math.max(roster.bottom, map.bottom + 26, y + h - PAD) + PAD
     return { map, officers: roster.officers, bottom,
       area: { ...area, height: bottom - y - PAD }, roll: rect(left, y, width, bottom - y - PAD) }
   }, 92, 462, PAD)
   const { map, officers, roll, area } = content
   const peak = Math.max(1, ...routes.lines.map(l => l.flow.delivered ?? 0))
-  return { routes, officers, roll, area, height, peak, provinces: map.panels,
+  return { routes, officers, roll, area, height, peak, provinces: map.garlands,
     regions: [...drawers, ...officers, ...map.regions], terminals: map.terminals }
 }

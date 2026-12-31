@@ -590,11 +590,14 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
       : null
   const readingChange = change !== null && change.observed.kind === 'loading'
   // On a narrow screen the file pane is above or below what was clicked. The
-  // page moves to it once: while busy it has the room its change will take.
+  // page moves to it once: while reading it has the room its change will take.
+  // From below, a pane taller than the page would show its end, so its heading
+  // is brought into view after it. That moves nothing when it already shows.
   useEffect(() => {
     if (comparison === null || filePane.current === null) return
     filePane.current.scrollTop = 0
     filePane.current.scrollIntoView?.({ block: 'nearest' })
+    filePane.current.firstElementChild?.scrollIntoView?.({ block: 'nearest' })
   }, [comparison])
   const lines = file?.kind === 'value' ? fileLines(file.data.content) : null
   const cursorText = lines !== null && cursorLine !== null ? lines[cursorLine - 1] ?? null : null
@@ -655,7 +658,7 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
         tabIndex=${-1}
         className="kp-files-pane kp-files-file-pane"
         aria-label="열린 파일"
-        aria-busy=${readingChange ? 'true' : 'false'}
+        data-reading-change=${readingChange ? 'true' : undefined}
       >
         ${openTarget === null || (openTarget.kind === 'shared' && !isOperator)
           ? html`<p className="kp-files-note">왼쪽에서 파일을 고르세요.</p>`

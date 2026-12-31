@@ -260,7 +260,7 @@
   }
 
   /* Without this room the page cannot move the pane's heading to the top. */
-  .kp-files-file-pane[aria-busy="true"] {
+  .kp-files-file-pane[data-reading-change="true"] {
     min-height: 100dvh;
   }
 }

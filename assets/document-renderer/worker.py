@@ -785,7 +785,7 @@ def handle_page_export(fmt: str, payload: bytes) -> None:
         emit_export(fmt, "export" + PAGE_EXPORT_EXT[fmt], out_path)
 
 
-def told_formulas(files: dict[str, str], workdir: str) -> dict[str, object]:
+def told_formulas(files: dict[str, str], workdir: str, written: int) -> dict[str, object]:
     """What the Excel file of the page makes of its formulas, read from the tables that go into it."""
     import page_blocks
     import page_export
@@ -795,7 +795,7 @@ def told_formulas(files: dict[str, str], workdir: str) -> dict[str, object]:
     apart = os.path.join(workdir, "tables")
     os.mkdir(apart)
     page, _ = page_export.readable_page(files, apart)
-    return workbook.told(*workbook.check_formulas(page_blocks.tables(pandoc_tree(page, PAGE_READER, apart))))
+    return workbook.told(page_blocks.tables(pandoc_tree(page, PAGE_READER, apart)), written)
 
 
 def handle_look(screen: str, first: str, payload: bytes) -> None:
@@ -817,8 +817,8 @@ def handle_look(screen: str, first: str, payload: bytes) -> None:
         try:
             seen = page_look.look(files, workdir, page_look.SCREENS[screen], int(first))
             manifest: dict[str, object] = {"screens": seen.screens, "wider_by": seen.wider_by}
-            if seen.has_formulas:
-                manifest["formulas"] = told_formulas(files, workdir)
+            if seen.formulas > 0:
+                manifest["formulas"] = told_formulas(files, workdir, seen.formulas)
         except (PageError, ValueError) as exc:
             fail_refusal("corrupt", str(exc))
         emit_tar([

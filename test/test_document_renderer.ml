@@ -1009,19 +1009,21 @@ let test_a_look_tells_of_the_formulas_of_the_page () =
               [ { Document_renderer.table = "예산"; cell = "B2"; written = Some "=2*3"; why = "다름"; gives = Some "6" }
               ; { Document_renderer.table = "예산"; cell = "B9"; written = None; why = "그대로"; gives = None }
               ]
+          ; unread = 1
           }))
     (read
-       {|,"formulas":{"kept":2,"problem_count":9,"problems":[{"table":"예산","cell":"B2","why":"다름","formula":"=2*3","gives":"6"},{"table":"예산","cell":"B9","why":"그대로"}]}|});
+       {|,"formulas":{"kept":2,"problem_count":9,"problems":[{"table":"예산","cell":"B2","why":"다름","formula":"=2*3","gives":"6"},{"table":"예산","cell":"B9","why":"그대로"}],"unread":1}|});
   List.iter
     (fun (name, more) -> check name None (read more))
-    [ "no count", {|,"formulas":{"kept":2,"problems":[]}|}
-    ; "a count below zero", {|,"formulas":{"kept":-1,"problem_count":0,"problems":[]}|}
+    [ "no count", {|,"formulas":{"kept":2,"problems":[],"unread":0}|}
+    ; "a count below zero", {|,"formulas":{"kept":-1,"problem_count":0,"problems":[],"unread":0}|}
     ; "a problem without its cell",
-      {|,"formulas":{"kept":0,"problem_count":1,"problems":[{"table":"예산","why":"다름"}]}|}
+      {|,"formulas":{"kept":0,"problem_count":1,"problems":[{"table":"예산","why":"다름"}],"unread":0}|}
     ; "a formula that is no text",
-      {|,"formulas":{"kept":0,"problem_count":1,"problems":[{"table":"예산","cell":"B2","why":"다름","formula":6}]}|}
+      {|,"formulas":{"kept":0,"problem_count":1,"problems":[{"table":"예산","cell":"B2","why":"다름","formula":6}],"unread":0}|}
+    ; "no word of the unread ones", {|,"formulas":{"kept":0,"problem_count":0,"problems":[]}|}
     ; "more problems than it counted",
-      {|,"formulas":{"kept":0,"problem_count":0,"problems":[{"table":"예산","cell":"B2","why":"다름"}]}|}
+      {|,"formulas":{"kept":0,"problem_count":0,"problems":[{"table":"예산","cell":"B2","why":"다름"}],"unread":0}|}
     ]
 ;;
 

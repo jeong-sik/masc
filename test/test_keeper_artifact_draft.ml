@@ -353,7 +353,7 @@ let test_a_keeper_looks_at_its_page () =
     Document_renderer_tar.create_tar
       (("manifest.json",
         Printf.sprintf
-          {|{"screens":%d,"wider_by":40,"formulas":{"kept":3,"problem_count":2,"problems":[{"table":"예산","cell":"B2","why":"다름","formula":"=2*3","gives":"6"},{"table":"예산","cell":"B9","why":"그대로"}]}}|}
+          {|{"screens":%d,"wider_by":40,"formulas":{"kept":3,"problem_count":2,"problems":[{"table":"예산","cell":"B2","why":"다름","formula":"=2*3","gives":"6"},{"table":"예산","cell":"B9","why":"그대로"}],"unread":1}}|}
           screens)
        :: List.map (fun n -> Printf.sprintf "screen-%d.png" n, png) shown)
     |> require
@@ -405,6 +405,7 @@ let test_a_keeper_looks_at_its_page () =
                     ; "formula", `String "=2*3"; "gives", `String "6" ]
                 ; `Assoc [ "table", `String "예산"; "cell", `String "B9"; "why", `String "그대로" ]
                 ] )
+          ; "unread", `Int 1
           ]));
   Alcotest.(check string) "the numbers of the pictures" "[5,6]"
     (member "shown" data |> Yojson.Safe.to_string);

@@ -238,7 +238,8 @@ let page_with_formulas =
 <tfoot><tr><td>합계</td><td>1,247,400</td><td></td><td></td></tr></tfoot></table>
 <table><caption>틀린 수식</caption><tr><th>무엇</th><th>값</th></tr>
 <tr><td>다른 값</td><td data-masc-formula="=2*3">7</td></tr>
-<tr><td>링크</td><td data-masc-formula='=HYPERLINK("https://example.org","1")'>1</td></tr></table></body></html>|}
+<tr><td>링크</td><td data-masc-formula='=HYPERLINK("https://example.org","1")'>1</td></tr></table>
+<p>칸 밖의 <span data-masc-formula="=1">1</span></p></body></html>|}
 
 let export_page_with_formulas ~base_path ~save =
   save "budget.xlsx"

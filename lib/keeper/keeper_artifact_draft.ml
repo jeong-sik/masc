@@ -391,7 +391,7 @@ let refused_look = function
       ("The document renderer did not draw the page: "
        ^ Yojson.Safe.to_string (Document_renderer.unavailable_to_json reason))
 
-let formulas_to_json { Document_renderer.kept; problem_count; problems } =
+let formulas_to_json { Document_renderer.kept; problem_count; problems; unread } =
   let problem { Document_renderer.table; cell; written; why; gives } =
     let if_any name = function
       | None -> []
@@ -406,6 +406,7 @@ let formulas_to_json { Document_renderer.kept; problem_count; problems } =
     [ "kept", `Int kept
     ; "problem_count", `Int problem_count
     ; "problems", `List (List.map problem problems)
+    ; "unread", `Int unread
     ]
 
 let look ?renderer ~base_path ~keeper ~start_time ~artifact_id ~revision ~screen ~first () =

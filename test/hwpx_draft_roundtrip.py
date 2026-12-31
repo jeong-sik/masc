@@ -226,7 +226,7 @@ class DraftRoundtrip(unittest.TestCase):
         self.assertEqual(told("wide-phone")["wider_than_screen_px"], 700 - 390)
         self.assertNotIn("formulas", told("wide-phone"))
         formulas = told("budget-laptop")["formulas"]
-        self.assertEqual((formulas["kept"], formulas["problem_count"]), (4, 2))
+        self.assertEqual((formulas["kept"], formulas["problem_count"], formulas["unread"]), (4, 2, 1))
         self.assertEqual(
             [(one["table"], one["cell"], one.get("gives")) for one in formulas["problems"]],
             [("틀린 수식", "B2", "6"), ("틀린 수식", "B3", None)],

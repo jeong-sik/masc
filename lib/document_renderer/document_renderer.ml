@@ -1007,6 +1007,7 @@ type formulas =
   { kept : int
   ; problem_count : int
   ; problems : formula_problem list
+  ; unread : int
   }
 
 type look =
@@ -1043,9 +1044,10 @@ let formulas_of_json json =
   let* problem_count = expect_count fields "problem_count" in
   let* listed = assoc_field fields "problems" >>= expect_list "problems" in
   let* problems = Masc_result_list.map formula_problem_of_json listed in
+  let* unread = expect_count fields "unread" in
   if List.length problems > problem_count
   then Error "more problems than problem_count"
-  else Ok { kept; problem_count; problems }
+  else Ok { kept; problem_count; problems; unread }
 ;;
 
 let validate_look_tar ~first archive =

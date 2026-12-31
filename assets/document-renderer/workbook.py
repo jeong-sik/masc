@@ -235,14 +235,11 @@ class Problem:
 def fixed_totals(
     sheet: Sheet, values: list[list[Value]], formulas: dict[sheet_formula.Place, sheet_formula.Kept | sheet_formula.Refused]
 ) -> list[sheet_formula.Place]:
-    """The numbers of the first total row that stay as they are under a column with formulas."""
-    row = sheet.body.stop
-    if sheet.foot == 0:
-        return []
+    """The numbers of the total rows that stay as they are under a formula, a tax under a sum among them."""
     return [
-        (row, column) for column, value in enumerate(values[row])
+        (row, column) for row in range(sheet.body.stop, len(values)) for column, value in enumerate(values[row])
         if isinstance(value, Number) and (row, column) not in formulas
-        and any(isinstance(formulas.get((above, column)), sheet_formula.Kept) for above in sheet.body)
+        and any(isinstance(formulas.get((above, column)), sheet_formula.Kept) for above in range(sheet.head, row))
     ]
 
 
@@ -264,13 +261,16 @@ def check_formulas(sheets: list[Sheet]) -> tuple[int, list[Problem]]:
                 case sheet_formula.Kept():
                     pass
         problems += [
-            Problem(name, sheet_formula.address(sheet_formula.Cell(*place)), "위의 수식이 바뀌어도 이 합계는 그대로입니다")
+            Problem(name, sheet_formula.address(sheet_formula.Cell(*place)), "위의 수식이 바뀌어도 이 숫자는 그대로입니다")
             for place in fixed_totals(sheet, values, formulas)
         ]
     return kept, problems
 
 
-def told(kept: int, problems: list[Problem]) -> dict[str, object]:
+def told(sheets: list[Sheet], written: int) -> dict[str, object]:
+    """The answer for an author who wrote so many formulas on the page."""
+    kept, problems = check_formulas(sheets)
+
     def one(problem: Problem) -> dict[str, str]:
         said = {"table": problem.sheet, "cell": problem.cell, "why": problem.why}
         if problem.source is not None:
@@ -282,6 +282,7 @@ def told(kept: int, problems: list[Problem]) -> dict[str, object]:
     return {
         "kept": kept, "problem_count": len(problems),
         "problems": [one(problem) for problem in problems[:MOST_PROBLEMS_TOLD]],
+        "unread": written - sum(len(sheet.formulas) for sheet in sheets),
     }
 
 

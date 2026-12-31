@@ -202,8 +202,8 @@ type formula_problem =
   { table : string  (** The name of its sheet. *)
   ; cell : string  (** Its address there, such as [B2]. *)
   ; written : string option
-    (** The formula that stays out. [None] for a total that holds none and
-        would not follow the formulas above it. *)
+    (** The formula that stays out. [None] for a number of a total row that
+        holds none and would not follow the formulas above it. *)
   ; why : string
   ; gives : string option  (** What the formula gives, when it gives another number. *)
   }
@@ -212,6 +212,9 @@ type formulas =
   { kept : int  (** How many formulas the Excel file of the page holds. *)
   ; problem_count : int
   ; problems : formula_problem list  (** The first of them. *)
+  ; unread : int
+    (** Formulas written where no cell of an exported table is, such as on a
+        [span] or in a table inside a cell. *)
   }
 
 type look =

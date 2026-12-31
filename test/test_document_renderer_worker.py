@@ -338,9 +338,25 @@ class WorkerTests(unittest.TestCase):
             [(one.sheet, one.cell, one.source, one.gives) for one in problems],
             [("예산", "B4", None, None), ("틀림", "B2", "=2*3", Decimal(6))],
         )
-        told = workbook.told(kept, problems * 30)
+        wrong = budget("틀림", "66", (1, 1, "=2*3"))
+        told = workbook.told([wrong] * 60, 63)
         self.assertEqual((told["problem_count"], len(told["problems"])), (60, workbook.MOST_PROBLEMS_TOLD))
-        self.assertEqual(told["problems"][1], {"table": "틀림", "cell": "B2", "why": problems[1].why, "formula": "=2*3", "gives": "6"})
+        self.assertEqual(told["problems"][0], {"table": "틀림", "cell": "B2", "why": problems[1].why, "formula": "=2*3", "gives": "6"})
+        self.assertEqual(told["unread"], 3)
+
+    def test_every_total_row_is_looked_at(self) -> None:
+        def quote(*formulas: tuple[int, int, str]) -> list[str]:
+            rows = [["", "금액", "수량"], ["가", "200", "2"], ["나", "300", "3"], ["합계", "500", ""], ["부가세", "50", ""], ["총액", "550", ""]]
+            sheet = workbook.Sheet("견적", rows, head=1, foot=3, formulas=((1, 1, "=C2*100"), (2, 1, "=C3*100"), *formulas))
+            return [problem.cell for problem in workbook.check_formulas([sheet])[1]]
+
+        self.assertEqual(quote(), ["B5", "B6"])
+        self.assertEqual(quote((4, 1, "=ROUND(B4*10%,0)")), ["B6"])
+        self.assertEqual(quote((4, 1, "=ROUND(B4*10%,0)"), (5, 1, "=B4+B5")), [])
+        # The sum that the export writes by itself is a formula to follow, too.
+        rows = [["", "금액"], ["가", "2"], ["나", "3"], ["합계", "5"], ["작년", "4"]]
+        kept, problems = workbook.check_formulas([workbook.Sheet("표", rows, head=1, foot=2)])
+        self.assertEqual((kept, [problem.cell for problem in problems]), (1, ["B5"]))
 
     def test_a_sorted_table_keeps_the_formulas_of_its_rows(self) -> None:
         body = range(1, 4)  # rows 2 to 4, over a total in row 5

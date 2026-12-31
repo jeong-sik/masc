@@ -279,6 +279,28 @@ let test_exact_repeat_is_refused base =
   expect_repeat "durable comment still blocks the repeat after a restart"
     (repeat_message parent ~author:"outsider" first) (append restarted parent "same words")
 
+(* The Excel and HWP editors post every edited copy under the same words. The
+   second edit of one workbook was refused as a repeat of the first, though it
+   carried another file. *)
+let test_same_words_with_another_file_is_no_repeat base =
+  let store = fresh base in
+  let parent = post store () in
+  let edited hex_digit =
+    Board.add_comment store ~reader:Access.Operator ~lookup:Recipient_lookup.none_declared
+      ~post_id:(Board.Post_id.to_string parent.id) ~author:"outsider" ~content:"budget.xlsx edited"
+      ~ttl_hours:0
+      ~attachment_ids:[ "att_" ^ String.make 64 hex_digit ]
+      ()
+  in
+  let first = require (edited 'a') in
+  let second = require (edited 'b') in
+  Alcotest.(check bool) "each edit is its own comment" false
+    (String.equal (Board.Comment_id.to_string first.id) (Board.Comment_id.to_string second.id));
+  expect_repeat "the same file under the same words is still a repeat"
+    (repeat_message parent ~author:"outsider" first) (edited 'a');
+  ignore (require (append store parent "budget.xlsx edited"));
+  Alcotest.(check int) "two edits and the words alone" 3 (Hashtbl.length store.comments)
+
 (* The refusal a reply gets when its parent is not a comment of its post. *)
 let parent_refusal label = function
   | Error (Board.Validation_error message) -> message
@@ -378,6 +400,7 @@ let () = match Array.to_list Sys.argv with
        "policy refusal plus parent cleanup", test_refused_policy_parent_cleanup;
        "accepted sub-board deletion keeps comments available", test_deleted_sub_board_keeps_comment_available;
        "exact repeat of a comment is refused", test_exact_repeat_is_refused;
+       "same words with another file post", test_same_words_with_another_file_is_no_repeat;
        "reply parent belongs to the post", test_reply_parent_belongs_to_post;
        "parent swept while the reply waits for persistence",
        test_parent_swept_while_reply_waits_for_persistence]]

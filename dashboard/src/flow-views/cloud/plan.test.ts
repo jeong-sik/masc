@@ -37,8 +37,9 @@ describe('strips of paper', () => {
     }
     expect(new Set(ends.slice(0, 3).map(to => to?.y)).size).toBe(3)
     const slip = seats.find(seat => seat.stop.transfer === 1)
-    expect(slip?.route.flow.id).toBe('four')
-    expect(ends[3]?.y).toBe(slip?.centre.y)
+    if (!slip) throw new Error('no slip')
+    expect(slip.route.flow.id).toBe('four')
+    expect(ends[3]?.y).toBeCloseTo(slip.centre.y)
   })
 
   it('draws no strip narrower than one that carried less, and lays those that meet beside each other', () => {

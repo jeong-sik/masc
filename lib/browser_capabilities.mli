@@ -15,7 +15,7 @@ type operation =
   | Upload_file | List_downloads | Page_zoom | Resize_viewport | Touch
   | Read_clipboard | Write_clipboard | Emulate_environment | Intercept_network | Read_storage | Read_network | Read_console
   | Write_storage
-type tool = Tabs | Read | Interact | Act | Session | Goto
+type tool = Tabs | Read | Interact | Act | Goto
 type invocation = { tool : tool; action : string option; mode : string option }
 type support = Available of invocation
   | Conditional of { invocation : invocation; constraints : string list }

@@ -72,7 +72,6 @@ let runtime_media_gate_of_descriptor (descriptor : Keeper_tool_descriptor.t) =
   | Keeper_tool_descriptor.Tool_web_fetch
   | Keeper_tool_descriptor.Tool_browser_tabs
   | Keeper_tool_descriptor.Tool_browser_read
-  | Keeper_tool_descriptor.Tool_browser_session
   | Keeper_tool_descriptor.Tool_browser_goto
   | Keeper_tool_descriptor.Tool_browser_act
   | Keeper_tool_descriptor.Tool_browser_interact
@@ -221,7 +220,6 @@ let receipt_wait_on_completed
   | Keeper_tool_descriptor.Tool_web_fetch
   | Keeper_tool_descriptor.Tool_browser_tabs
   | Keeper_tool_descriptor.Tool_browser_read
-  | Keeper_tool_descriptor.Tool_browser_session
   | Keeper_tool_descriptor.Tool_browser_goto
   | Keeper_tool_descriptor.Tool_browser_act
   | Keeper_tool_descriptor.Tool_browser_interact

@@ -19,19 +19,6 @@ val owned_active_tasks_snapshot_for_meta_strict :
   meta:Keeper_meta_contract.keeper_meta ->
   (owned_active_tasks_snapshot, string) result
 
-(** Find the deterministic active task a keeper should treat as current.
-
-    Only [Claimed] and [InProgress] tasks are active bindings. Tasks awaiting
-    verification have left the keeper's execution lane and clear the binding.
-    If multiple active tasks remain, reconciliation keeps an existing active
-    [current_task_id], otherwise it chooses a stable task by status, priority,
-    creation time, and task id. Authoritative backlog read failures are
-    returned rather than treated as absence. Does not change metadata. *)
-val owned_active_task_id_result_for_meta :
-  config:Workspace.config ->
-  meta:Keeper_meta_contract.keeper_meta ->
-  (Keeper_id.Task_id.t option, string) result
-
 (** Best-effort reconciliation for callers that only know an agent name.
     No-ops for non-keeper agents. *)
 val sync_current_task_id_for_agent_name :
@@ -39,8 +26,15 @@ val sync_current_task_id_for_agent_name :
   agent_name:string ->
   unit
 
-(** Reconcile and return the same authoritative selection, including read failure.
-    No second backlog read is performed when the snapshot matches. *)
+(** Reconcile and return the task the Keeper should treat as current, including
+    a read failure of the backlog.
+
+    Only [Claimed] and [InProgress] tasks are active bindings. Tasks awaiting
+    verification have left the keeper's execution lane and clear the binding.
+    If multiple active tasks remain, reconciliation keeps an existing active
+    [current_task_id], otherwise it chooses a stable task by status, priority,
+    creation time, and task id. No second backlog read is performed when the
+    snapshot matches. *)
 val sync_current_task_id_with_observation :
   config:Workspace.config -> Keeper_meta_contract.keeper_meta ->
   Keeper_meta_contract.keeper_meta * (Keeper_id.Task_id.t option, string) result

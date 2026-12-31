@@ -253,7 +253,6 @@ let prepare ~upload_paths tool json =
           Error "requiredActions applies only to initial discovery without tabId"
         | (None|Some _),[]|None,_::_ -> Ok () in
       prepared ~required_actions request Inventory B.Tabs_list
-  | Session -> Error "action must be bind_goal, goal_status or unbind_goal"
   | Goto ->
       let* fields=fields ["clientId";"tabId";"url"] json in
       let* request=surface fields in
@@ -263,8 +262,7 @@ let prepare ~upload_paths tool json =
             Error "live navigation needs the tabId of a tab this connection opened with open_tab"
         | (Automatic|Exact (B.Live_route _)),(None|Some _) -> Ok () in
       prepared request Raw (B.Page_goto {url;tab_id=request.tab_id})
-type metadata_request = Connections | Bind_goal of {goal_id:string;client_id:B.client_id} | Goal_status of string
-  | Unbind_goal of string | Open_space of {name:string;profile:string option}
+type metadata_request = Connections | Open_space of {name:string;profile:string option}
 type request = Browser of prepared | Metadata of metadata_request
 let prepare_request ~upload_paths tool json =
   let* _=Lane_addon_action.canonical json in
@@ -274,30 +272,6 @@ let prepare_request ~upload_paths tool json =
       (match List.assoc_opt "mode" fields with
        | Some (`String "connections") -> Ok (Metadata Connections)
        | None|Some _ -> Error "BrowserTabs mode must be connections; omit mode for tab discovery")
-  | C.Session,`Assoc supplied when List.mem (List.assoc_opt "action" supplied)
-      [Some (`String "bind_goal");Some (`String "goal_status");Some (`String "unbind_goal")] ->
-      let* goal_id=match List.assoc_opt "goalId" supplied with
-        | Some (`String value) when String.trim value<>"" -> Ok value
-        | None|Some _ -> Error "goalId must be nonblank text" in
-      (match List.assoc_opt "action" supplied with
-       | Some (`String "bind_goal") ->
-         let* fields=fields ["action";"goalId";"lane";"clientId"] json in
-         let* ()=match List.assoc_opt "lane" fields with
-           | Some (`String "live") -> Ok ()
-           | None|Some _ -> Error "bind_goal requires lane=live" in
-         let* request=surface fields in
-         (match request.route with
-          | Browser_selection.Exact (B.Live_route (Some client_id)) ->
-              Ok (Metadata (Bind_goal {goal_id;client_id}))
-          | Automatic|Exact (Live_route None) ->
-              Error "bind_goal requires lane=live and an observed Ego clientId")
-       | Some (`String "goal_status") ->
-         let* _=fields ["action";"goalId"] json in
-         Ok (Metadata (Goal_status goal_id))
-       | Some (`String "unbind_goal") ->
-         let* _=fields ["action";"goalId"] json in
-         Ok (Metadata (Unbind_goal goal_id))
-       | None|Some _ -> Error "unknown Goal Space operation")
   (* The host answers open_space itself: no connection exists yet to send it
      to, so it takes no lane, clientId or tabId. *)
   | C.Act,`Assoc supplied when List.assoc_opt "action" supplied=Some (`String "open_space") ->
@@ -317,24 +291,23 @@ let prepare_request ~upload_paths tool json =
         | None -> if String.trim name<>"" then Ok () else Error "must name a non-empty task space")
         |> Result.map_error (fun detail -> "open_space " ^ detail) in
       Ok (Metadata (Open_space {name;profile}))
-  | (C.Session|Tabs|Read|Interact|Act|Goto),_ ->
+  | (C.Tabs|Read|Interact|Act|Goto),_ ->
       prepare ~upload_paths tool json |> Result.map (fun value -> Browser value)
-let initial_goal_space initial_goal_ids config request =
-  match request.preference,request.verb with
-  | Browser_selection.Automatic,B.Tabs_list ->
-    let* ids=match initial_goal_ids with None -> Ok [] | Some read -> read () in
-    (match List.sort_uniq String.compare ids with
-     | [] -> Ok None
-     | [goal_id] -> Browser_goal_space.find config ~goal_id |> Result.map_error Browser_goal_space.error_message
-     | _::_::_ -> Error "current Task belongs to multiple Goals; choose an explicit browser lane and clientId")
-  | (Automatic|Exact (B.Live_route _)),
-    (Tabs_list|Page_read _|Page_document _|Page_downloads _|Page_cookies _|Page_network _|Page_console _
-    | Page_capture _|Page_scene _|Page_snapshot _
-    |Page_native_workflow _|Page_interact _|Page_goto _|Page_elements _|Page_act _|Page_context _) -> Ok None
-let annotate_goal binding = function
-  | `Assoc fields -> `Assoc ((match binding with None -> [] | Some value ->
-      ["browserGoal",Browser_goal_space.to_json value]) @ List.remove_assoc "browserGoal" fields)
-  | value -> value
+(* The Space a request goes to when its caller named no browser: a Keeper's own,
+   under the Keeper's name. A request that addresses a page was refused without
+   its connection, and a control action names the connection it is for. The
+   operator and a caller with no Keeper behind it have no such Space, and the
+   browser is chosen for them. *)
+let own_space principal request =
+  match principal,request.preference with
+  | Lane_addon_call_context.Keeper name,(Browser_selection.Automatic|Exact (B.Live_route None)) ->
+    (match request.verb with
+     | B.Tabs_list|Page_read {tab_id=None;_}|Page_elements {tab_id=None;_}|Page_act (B.Action.Open_tab _) -> Some name
+     | Page_read {tab_id=Some _;_}|Page_elements {tab_id=Some _;_}|Page_act (B.Action.On_tab _|Control _)
+     | Page_document _|Page_downloads _|Page_cookies _|Page_network _|Page_console _|Page_capture _|Page_scene _
+     | Page_snapshot _|Page_native_workflow _|Page_interact _|Page_goto _|Page_context _ -> None)
+  | Keeper _,Exact (B.Live_route (Some _))
+  | (Authenticated_agent _|Host_actor _|Operator|Anonymous),(Automatic|Exact (B.Live_route _)) -> None
 let restamp ~tool_name ~start_time : Tool_result.result -> Tool_result.result = function
   | Tool_result.Completed data -> Tool_result.Completed {data with tool_name;duration_ms=Tool_timing.elapsed_ms start_time}
   | Deferred data -> Tool_result.Deferred {data with tool_name;duration_ms=Tool_timing.elapsed_ms start_time}
@@ -383,7 +356,7 @@ let project ~base_path ~keeper_name ~started request (receipt:Host.receipt) =
            | Some (`String image) -> Ok (`Assoc (List.filter (fun (key,_) -> key<>"data") fields), [png image], [])
            | Some _|None -> Error "screenshot lacks its image")
       | None,_ -> Error "screenshot must be an object"
-let handle ?initial_goal_ids ?upload_paths ~config ~access ~principal ~reserved ~keeper_name ~tool ~tool_name ~start_time json =
+let handle ?upload_paths ~config ~access ~principal ~reserved ~keeper_name ~tool ~tool_name ~start_time json =
   let started=Mtime_clock.elapsed_ns () in
   (* A screenshot is the one projection that stores a file; the call names it
      beside its result, and a reply to Slack or Discord posts what a call names
@@ -397,9 +370,38 @@ let handle ?initial_goal_ids ?upload_paths ~config ~access ~principal ~reserved 
     | Ok request ->
           let refuse error=Tool_result.make_err ~tool_name ~start_time
             ~class_:Tool_result.Workflow_rejection ~effect_disposition:Tool_result.Proven_pre_effect error in
-          let with_host run=match Host.connect ~config ~access ~principal ~reserved with
-            | Error error -> Host.error_result ~start_time error
-            | Ok host -> run host in
+          let with_host run=Host.run_call ~config ~access ~principal ~reserved ~start_time run in
+          let not_opened ?(lead="") = function
+            | Host.Space_refused detail -> refuse (lead ^ detail)
+            | Space_unavailable detail -> Tool_result.make_err ~tool_name ~start_time
+                ~class_:Tool_result.Runtime_failure ~effect_disposition:Tool_result.Proven_pre_effect (lead ^ detail)
+            (* An installation was started or stopped, and ego may hold the Space. *)
+            | Space_failed detail -> Tool_result.make_err ~tool_name ~start_time
+                ~class_:Tool_result.Runtime_failure ~effect_disposition:Tool_result.Effect_outcome_unknown (lead ^ detail) in
+          let issue ?reason ~preference request host =
+            match Host.issue ~selection_message ?reason ?upload_paths ?store_picture
+                    ~required_actions:request.required_actions host ~preference request.verb with
+            | Error result -> result
+            | Ok receipt ->
+                (match project ~base_path:config.Workspace.base_path ~keeper_name ~started request receipt with
+                 | Ok (data,media,stored) ->
+                     made := stored;
+                     (* A model that is given blocks reads no data, and a client
+                        may read only content, so the data comes before the media. *)
+                     let content_blocks=match media with
+                       | [] -> None
+                       | _::_ -> Some (Llm_provider.Types.Text (Yojson.Safe.to_string data)::media) in
+                     Tool_result.make_ok ~tool_name ~start_time ~data ?content_blocks ?metadata:receipt.raw_result._meta ()
+                 | Error detail ->
+                     let effect_disposition=Tool_result.Proven_pre_effect in
+                     (* A refused scoped read does not pass on the unscoped answer. *)
+                     let data=match request.projection with
+                       | Scoped_elements _ -> `Assoc ["error",`String detail]
+                       | Raw|Inventory|Scene _|Screenshot _|Workflow ->
+                           Mcp_protocol.Mcp_types.tool_result_to_yojson receipt.raw_result in
+                     Tool_result.make_err ~tool_name ~start_time
+                     ~class_:Tool_result.Runtime_failure ~effect_disposition
+                     ?metadata:receipt.raw_result._meta ~data detail) in
           match request with
           | Metadata Connections ->
               (match principal with
@@ -412,43 +414,9 @@ let handle ?initial_goal_ids ?upload_paths ~config ~access ~principal ~reserved 
                      ~class_:Tool_result.Runtime_failure ~effect_disposition:Tool_result.Proven_pre_effect detail
                  | Ok inventory -> Tool_result.make_ok ~tool_name ~start_time
                      ~data:(Browser_connection_inventory.to_json inventory) ())
-          | Metadata (Bind_goal {goal_id;client_id}) -> with_host (fun host ->
-              (match Host.bind_goal_space host ~goal_id ~client_id with
-               | Error error -> refuse (Browser_goal_space.error_message error)
-               | Ok committed -> Tool_result.make_ok ~tool_name ~start_time ~data:(`Assoc [
-                   "browserGoal",Browser_goal_space.to_json committed.binding;
-                   "created",`Bool committed.created;
-                   "mirrorError",(match committed.mirror_error with None -> `Null|Some e -> `String e)]) ()))
-          | Metadata (Goal_status goal_id) ->
-              (match principal with
-               | Lane_addon_call_context.Anonymous -> refuse "browser calls require verified host authority"
-               | Keeper _|Authenticated_agent _|Host_actor _|Operator ->
-              match Browser_goal_space.find config ~goal_id with
-               | Error error -> refuse (Browser_goal_space.error_message error)
-               | Ok binding -> Tool_result.make_ok ~tool_name ~start_time ~data:(`Assoc [
-                   "goalId",`String goal_id;"browserGoal",(match binding with None -> `Null
-                     | Some value -> Browser_goal_space.to_json value);"observation",`String "stored_binding"]) ())
-          | Metadata (Unbind_goal goal_id) ->
-              (match principal with
-               | Lane_addon_call_context.Anonymous -> refuse "browser calls require verified host authority"
-               | Keeper _|Authenticated_agent _|Host_actor _|Operator ->
-              match Browser_goal_space.unbind config ~goal_id with
-               | Error error -> refuse (Browser_goal_space.error_message error)
-               | Ok unbound -> Tool_result.make_ok ~tool_name ~start_time ~data:(`Assoc [
-                   "goalId",`String goal_id;
-                   "removed",(match unbound.removed with None -> `Null
-                     | Some value -> Browser_goal_space.to_json value);
-                   "actor",`String (Lane_addon_call_context.actor_label principal);
-                   "mirrorError",(match unbound.mirror_error with None -> `Null|Some e -> `String e)]) ())
           | Metadata (Open_space {name;profile}) ->
               (match Host.open_space ~config ~access ~principal ~reserved ~name ~profile with
-               | Error (Host.Space_refused detail) -> refuse detail
-               | Error (Host.Space_unavailable detail) -> Tool_result.make_err ~tool_name ~start_time
-                   ~class_:Tool_result.Runtime_failure ~effect_disposition:Tool_result.Proven_pre_effect detail
-               (* An installation was started or stopped, and ego may hold
-                  the Space. *)
-               | Error (Host.Space_failed detail) -> Tool_result.make_err ~tool_name ~start_time
-                   ~class_:Tool_result.Runtime_failure ~effect_disposition:Tool_result.Effect_outcome_unknown detail
+               | Error failure -> not_opened failure
                | Ok (opened:Host.opened_space) ->
                  let profile_source =
                    match opened.profile, opened.already_open, profile with
@@ -468,32 +436,18 @@ let handle ?initial_goal_ids ?upload_paths ~config ~access ~principal ~reserved 
                    "spaceIsolatesSiteData",`Bool false;
                    "alreadyOpen",`Bool opened.already_open]) ())
           | Browser request ->
-            match initial_goal_space initial_goal_ids config request with
-            | Error error -> refuse error
-            | Ok goal_space ->
-            with_host (fun host ->
-            match Host.issue ~selection_message ?goal_space ?upload_paths ?store_picture
-                    ~required_actions:request.required_actions host ~preference:request.preference request.verb with
-            | Error result -> result
-            | Ok receipt ->
-                (match project ~base_path:config.Workspace.base_path ~keeper_name ~started request receipt with
-                 | Ok (data,media,stored) ->
-                     made := stored;
-                     let data=annotate_goal goal_space data in
-                     (* A model that is given blocks reads no data, and a client
-                        may read only content, so the data comes before the media. *)
-                     let content_blocks=match media with
-                       | [] -> None
-                       | _::_ -> Some (Llm_provider.Types.Text (Yojson.Safe.to_string data)::media) in
-                     Tool_result.make_ok ~tool_name ~start_time ~data ?content_blocks ?metadata:receipt.raw_result._meta ()
-                 | Error detail ->
-                     let effect_disposition=Tool_result.Proven_pre_effect in
-                     (* A refused scoped read does not pass on the unscoped answer. *)
-                     let data=match request.projection with
-                       | Scoped_elements _ -> `Assoc ["error",`String detail]
-                       | Raw|Inventory|Scene _|Screenshot _|Workflow ->
-                           Mcp_protocol.Mcp_types.tool_result_to_yojson receipt.raw_result in
-                     Tool_result.make_err ~tool_name ~start_time
-                     ~class_:Tool_result.Runtime_failure ~effect_disposition
-                     ?metadata:receipt.raw_result._meta ~data detail)) in
+            match own_space principal request with
+            | None -> with_host (issue ~preference:request.preference request)
+            (* Connecting first keeps the refusal that names the browser
+               installations which cannot serve. That handle holds the services
+               of its own moment, so another is taken once the Space is open. *)
+            | Some name -> with_host (fun (_:Host.t) ->
+              match Host.open_space ~config ~access ~principal ~reserved ~name ~profile:None with
+              | Error failure -> not_opened failure ~lead:(Printf.sprintf
+                  "The call named no browser, so it was for your own Space %S, which could not be opened or confirmed. No browser command was sent. " name)
+              | Ok (opened:Host.opened_space) ->
+                match Host.connect ~config ~access ~principal ~reserved with
+                | Error error -> Host.error_result ~start_time error
+                | Ok host -> issue ~reason:Browser_selection.Own_space request host
+                    ~preference:(Browser_selection.Exact (B.Live_route (Some opened.client.client_id)))) in
   restamp ~tool_name ~start_time result, !made

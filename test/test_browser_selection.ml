@@ -181,91 +181,6 @@ let test_space_binding () =
        (List.length (List.filter (fun (key,_) -> key="browserSpace") fields))
    | _ -> fail "expected object")
 
-let test_goal_space_default () =
-  let module G=Masc.Browser_goal_space in
-  Eio_main.run @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let dir=Filename.temp_dir "browser-goal-space-" "" in
-  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
-    let config=Masc.Workspace.default_config dir in
-    ignore (Masc.Workspace.init config ~agent_name:(Some "fixture"));
-    let goal title=match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"verified" () with
-      | Ok (goal, _, _) -> goal.id
-      | Error error -> fail (Goal_store.write_error_to_string error) in
-    let first=goal "first" and second=goal "second" in
-    let ok=function Ok value -> value | Error e -> fail (G.error_message e) in
-    let space : Lane.ego_space={id=51;name="observed Space"} in
-    let bind goal_id space=G.bind config ~goal_id ~installation:(Masc.Lane_addon_tool_request_owner.Configuration "addon-one") ~space ~actor:"keeper:test" in
-    check bool "existing Goal starts unbound" true (ok (G.find config ~goal_id:first)=None);
-    let committed=ok (bind first space) in
-    check bool "first assignment committed" true committed.created;
-    check bool "same assignment is idempotent" false (ok (bind first {space with name="renamed"})).created;
-    check bool "another Space never replaces a Goal pin" true (Result.is_error (bind first {space with id=52}));
-    check bool "distinct Goals never silently share one Space" true (Result.is_error (bind second space));
-    let readback=Option.get (ok (G.find config ~goal_id:first)) in
-    let original={(client "1" Lane.Ego_task_space) with space=Some space} in
-    let reconnected={original with client_id=(client "2" Lane.Ego_task_space).client_id} in
-    check bool "reconnect resumes numeric Space through fresh UUID" true
-      (ok (G.resolve readback ~installation:(Masc.Lane_addon_tool_request_owner.Configuration "addon-one") [reconnected])=reconnected.client_id);
-    check bool "manual and configured owners with equal names stay distinct" true
-      (Result.is_error (G.resolve readback
-        ~installation:(Masc.Lane_addon_tool_request_owner.Manual "addon-one") [original]));
-    check bool "missing Space does not choose unrelated browser" true
-      (Result.is_error (G.resolve readback ~installation:(Masc.Lane_addon_tool_request_owner.Configuration "addon-one") [client "3" Lane.Ego_task_space]));
-    check bool "different installation cannot borrow pin" true
-      (Result.is_error (G.resolve readback ~installation:(Masc.Lane_addon_tool_request_owner.Configuration "addon-two") [original]));
-    check bool "ambiguous same Space connections require choice" true
-      (Result.is_error (G.resolve readback ~installation:(Masc.Lane_addon_tool_request_owner.Configuration "addon-one") [original;reconnected]));
-    let store=Filename.concat (Masc.Workspace.masc_dir config) "browser_goal_spaces.json" in
-    let before=Masc.Workspace.read_json_doc config store in
-    check bool "missing Goal cannot create a pin" true (Result.is_error (bind "missing" {space with id=52}));
-    check bool "missing Goal left committed bytes unchanged" true (before=Masc.Workspace.read_json_doc config store);
-    let corrupt=`Assoc ["bindings",`List [G.to_json readback;G.to_json readback]] in
-    Masc.Workspace.write_json config store corrupt;
-    check bool "duplicate store is rejected on read" true (Result.is_error (G.find config ~goal_id:first));
-    check bool "corrupt store never licenses a new assignment" true (Result.is_error (bind second {space with id=52}));
-    check bool "corrupt evidence remains" true (Masc.Workspace.read_json_doc config store=Ok (Some corrupt));
-    let earlier=`Assoc ["bindings",`List [`Assoc [
-      "goalId",`String first;"addonInstanceId",`String "previous-runtime-instance";
-      "space",Lane.ego_space_to_json space;"actor",`String "keeper:test"]]] in
-    Masc.Workspace.write_json config store earlier;
-    check bool "earlier incarnation wire cannot be inferred as an installation" true
-      (Result.is_error (G.find config ~goal_id:first));
-    check bool "unbind does not delete a store its current decoder cannot read" true
-      (Result.is_error (G.unbind config ~goal_id:first));
-    check bool "hard-cut evidence remains for its operator" true
-      (Masc.Workspace.read_json_doc config store=Ok (Some earlier));
-    let retained=`Assoc ["bindings",`List [G.to_json readback]] in
-    Masc.Workspace.write_json config store retained;
-    (match Goal_store.delete_goal config ~goal_id:first with
-     | Ok Goal_store.Deleted | Ok (Deleted_with_orphaned_links _) -> ()
-     | Error error -> fail (Goal_store.delete_goal_error_to_string error));
-    check bool "Goal deletion leaves the binding for explicit cleanup" true
-      (Masc.Workspace.read_json_doc config store=Ok (Some retained));
-    check bool "the retained binding still reserves its Space" true
-      (Result.is_error (bind second space));
-    check bool "a deleted Goal cannot create another binding" true
-      (Result.is_error (bind first {space with id=52}));
-    Masc.Workspace.write_json config store corrupt;
-    check bool "deleted-Goal cleanup also refuses a corrupt binding store" true
-      (Result.is_error (G.unbind config ~goal_id:first));
-    check bool "failed cleanup retains corrupt evidence" true
-      (Masc.Workspace.read_json_doc config store=Ok (Some corrupt));
-    Masc.Workspace.write_json config store retained;
-    let removed=ok (G.unbind config ~goal_id:first) in
-    check (option string) "cleanup removes exactly the deleted Goal's binding"
-      (Some first) (Option.map (fun (binding:G.t) -> binding.goal_id) removed.removed);
-    let after_cleanup=Masc.Workspace.read_json_doc config store in
-    check bool "cleanup of an absent binding is idempotent" true
-      ((ok (G.unbind config ~goal_id:first)).removed=None);
-    check bool "cleanup retry retains the store" true
-      (Masc.Workspace.read_json_doc config store=after_cleanup);
-    check bool "another Goal can now bind the same Space" true (ok (bind second space)).created;
-    check bool "metadata cleanup never recreates the deleted Goal" true
-      (match Goal_store.find_goal config ~goal_id:first with
-       | Goal_store.Goal_absent -> true
-       | Goal_found _ | Store_unavailable _ -> false))
-
 let test_multi_worker_inventory () =
   let module I=Masc.Browser_connection_inventory in
   let member=Yojson.Safe.Util.member in
@@ -321,8 +236,8 @@ let test_multi_worker_inventory () =
   check bool "duplicate issue carries the original owners" true
     (member "inventoryIssues" duplicated=I.issues_to_json [I.Duplicate_client {client_id=ego.client_id;instances=["duplicate";"first"]};
       I.Duplicate_ego_space {browser=Lane.Ego_lite;space_id=51;instances=["duplicate";"first"]}]);
-  let second_ego={(client "3" Lane.Ego_task_space) with browser=Lane.Ego_lite;space=Some {id=52;name="Second Goal"}} in
-  let independent=report [first;observation "second Goal" [second_ego]] in
+  let second_ego={(client "3" Lane.Ego_task_space) with browser=Lane.Ego_lite;space=Some {id=52;name="Second Space"}} in
+  let independent=report [first;observation "second Space" [second_ego]] in
   check int "distinct Spaces retain both live clients" 2 (List.length (ids independent));
   check bool "distinct Spaces still require automatic choice" true (code "browse" independent=`String "ambiguous_browsers");
   let alias={second_ego with space=ego.space} in
@@ -389,7 +304,6 @@ let () = run "browser selection" ["policy",[
   test_case "native Space absence is distinct from transport disconnection" `Quick test_space_presence;
   test_case "multiple worker inventory preserves choices and uncertainty" `Quick test_multi_worker_inventory;
   test_case "user-owned ego Space refusal surfaces as an inventory issue" `Quick test_ego_user_owned_inventory;
-  test_case "Goal Space assignment and reconnect preserve browser identity" `Quick test_goal_space_default;
   test_case "connected login and connected browsers" `Quick test_connections;
   test_case "browsers take turns" `Quick test_turns;
   test_case "exact browser binding" `Quick test_explicit_binding;

@@ -33,7 +33,6 @@ val web_schemas : Masc_domain.tool_schema list
 
 val browser_tabs_schema : Masc_domain.tool_schema
 val browser_read_schema : Masc_domain.tool_schema
-val browser_session_schema : Masc_domain.tool_schema
 val browser_goto_schema : Masc_domain.tool_schema
 val browser_act_schema : Masc_domain.tool_schema
 val browser_interact_schema : Masc_domain.tool_schema
@@ -110,7 +109,6 @@ type misc_operation =
   | Misc_web_search
   | Misc_browser_tabs
   | Misc_browser_read
-  | Misc_browser_session
   | Misc_browser_goto
   | Misc_browser_act
   | Misc_browser_interact

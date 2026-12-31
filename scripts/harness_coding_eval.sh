@@ -716,7 +716,7 @@ network_mode = "none"
 skills.names = []
 tools.native = "none"
 tools.attached_allow = []
-tools.deny = ["WebSearch", "WebFetch", "BrowserTabs", "BrowserRead", "BrowserSession", "BrowserGoto", "BrowserAct", "BrowserInteract"]
+tools.deny = ["WebSearch", "WebFetch", "BrowserTabs", "BrowserRead", "BrowserGoto", "BrowserAct", "BrowserInteract"]
 TOML
     fi
     printf 'instructions = """\n'

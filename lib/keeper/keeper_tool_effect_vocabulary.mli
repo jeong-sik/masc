@@ -161,5 +161,4 @@ val browser_read : t
 (** Listing the tabs or reading a page. *)
 
 val browser_goto : t
-val browser_session : t
 val browser_interact : t

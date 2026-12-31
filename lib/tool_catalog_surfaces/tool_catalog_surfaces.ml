@@ -108,7 +108,6 @@ let public_mcp_surface_tools =
        are how an MCP caller finds and drives a browser. *)
     "masc_browser_tabs"
   ; "masc_browser_read"
-  ; "masc_browser_session"
   ; "masc_browser_goto"
   ; "masc_browser_act"
   ; "masc_browser_interact"

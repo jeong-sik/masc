@@ -987,7 +987,6 @@ class IsolatedMascServer:
                     "WebFetch",
                     "BrowserTabs",
                     "BrowserRead",
-                    "BrowserSession",
                     "BrowserGoto",
                     "BrowserAct",
                     "BrowserInteract",

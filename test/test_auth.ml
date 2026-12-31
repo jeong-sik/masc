@@ -24,7 +24,6 @@ let keeper_tools_a_worker_may_call =
     "keeper_analyze_image";
     "masc_browser_tabs";
     "masc_browser_read";
-    "masc_browser_session";
     "masc_browser_goto";
     "masc_browser_interact";
     "masc_web_search";
@@ -144,11 +143,11 @@ let test_authorize_retired_dotted_tool_prefixes_denied () =
     [ "decision.unlisted_tool"; "experiment.unlisted_tool"; "client.unlisted_tool" ]
 
 let test_authorize_tool_known_keeper_tool_worker_allowed () =
-  (match Tool_catalog.registered_metadata "masc_browser_session" with
+  (match Tool_catalog.registered_metadata "masc_browser_act" with
    | Some metadata ->
      check bool "browser lifecycle requires write authority" true
        (metadata.required_permission = Masc_domain.CanBroadcast)
-   | None -> fail "browser session has no catalog authority");
+   | None -> fail "browser actions have no catalog authority");
   let result =
     List.fold_left
       (fun acc tool_name ->

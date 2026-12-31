@@ -312,7 +312,7 @@ let retain_runtime_mcp_observation ~keeper_entry ~tool_name ~arguments ~start_ti
           | Misc_gc | Misc_sandbox_volume_gc | Misc_sandbox_volume_choose_again
           | Misc_sandbox_old_volumes
           | Misc_keeper_waiting_inventory | Misc_tool_help | Misc_web_fetch
-          | Misc_web_search | Misc_browser_tabs | Misc_browser_session | Misc_browser_goto
+          | Misc_web_search | Misc_browser_tabs | Misc_browser_goto
           | Misc_browser_act | Misc_browser_interact | Misc_msx _
           | Misc_candle_balance | Misc_candle_catalog
           | Misc_candle_purchase | Misc_candle_equip | Misc_candle_gift | Misc_dos_load

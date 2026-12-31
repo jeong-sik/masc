@@ -311,12 +311,11 @@ let test_capability_table_names_advertised_values () =
     | Cap.Read -> Schemas.browser_read_schema
     | Cap.Interact -> Schemas.browser_interact_schema
     | Cap.Act -> Schemas.browser_act_schema
-    | Cap.Session -> Schemas.browser_session_schema
     | Cap.Goto -> Schemas.browser_goto_schema
   in
   let tool_label = function
     | Cap.Tabs -> "BrowserTabs" | Cap.Read -> "BrowserRead" | Cap.Interact -> "BrowserInteract"
-    | Cap.Act -> "BrowserAct" | Cap.Session -> "BrowserSession" | Cap.Goto -> "BrowserGoto"
+    | Cap.Act -> "BrowserAct" | Cap.Goto -> "BrowserGoto"
   in
   let invocation = function
     | Cap.Available invocation | Cap.Conditional { invocation; _ } -> Some invocation

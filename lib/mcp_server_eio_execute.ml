@@ -536,7 +536,6 @@ let execute_tool_eio
                     | (Some (Tool_schemas_misc.Misc_web_search), None)
                     | (Some (Tool_schemas_misc.Misc_browser_tabs), None)
                     | (Some (Tool_schemas_misc.Misc_browser_read), None)
-                    | (Some (Tool_schemas_misc.Misc_browser_session), None)
                     | (Some (Tool_schemas_misc.Misc_browser_goto), None)
                     | (Some (Tool_schemas_misc.Misc_browser_act), None)
                     | (Some (Tool_schemas_misc.Misc_browser_interact), None)

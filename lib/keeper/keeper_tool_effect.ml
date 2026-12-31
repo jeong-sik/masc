@@ -94,7 +94,6 @@ let classify ~command_writers ~file_writers (descriptor : D.t) input =
   | D.Tool_web_search -> Fixed (V.web_search)
   | D.Tool_web_fetch -> Fixed (V.web_fetch)
   | D.Tool_browser_tabs | D.Tool_browser_read -> Fixed (V.browser_read)
-  | D.Tool_browser_session -> Fixed (V.browser_session)
   | D.Tool_browser_goto -> Fixed (V.browser_goto)
   | D.Tool_browser_act -> Fixed (V.browser_act input)
   | D.Tool_browser_interact -> Fixed (V.browser_interact)

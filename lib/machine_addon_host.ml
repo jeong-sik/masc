@@ -80,7 +80,7 @@ let execution_machine operation arguments =
   | Some (Tool_schemas_misc.Misc_keeper_waiting_inventory) | Some (Tool_schemas_misc.Misc_tool_help)
   | Some (Tool_schemas_misc.Misc_web_fetch) | Some (Tool_schemas_misc.Misc_web_search)
   | Some (Tool_schemas_misc.Misc_browser_tabs) | Some (Tool_schemas_misc.Misc_browser_read)
-  | Some (Tool_schemas_misc.Misc_browser_session) | Some (Tool_schemas_misc.Misc_browser_goto)
+  | Some (Tool_schemas_misc.Misc_browser_goto)
   | Some (Tool_schemas_misc.Misc_browser_act) | Some (Tool_schemas_misc.Misc_browser_interact)
   | Some (Tool_schemas_misc.Misc_candle_balance) | Some (Tool_schemas_misc.Misc_candle_catalog)
   | Some (Tool_schemas_misc.Misc_candle_purchase) | Some (Tool_schemas_misc.Misc_candle_equip)

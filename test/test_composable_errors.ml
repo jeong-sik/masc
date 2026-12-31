@@ -1,8 +1,7 @@
 (** Unit tests for composable typed error architectures:
     - [Json_decode_fields.Typed] structured [decode_error] diagnostics
     - [Masc_error.System_error] structured validation / storage unavailable variants
-    - Inner-error preservation in [Workspace_task_create], [Browser_goal_space],
-      and [Candle_status] *)
+    - Inner-error preservation in [Workspace_task_create] and [Candle_status] *)
 
 open Alcotest
 
@@ -238,37 +237,6 @@ let test_workspace_task_create_inner_error_preservation () =
     (Workspace_task_create.batch_add_tasks_error_to_string batch_goal_lock_err)
 ;;
 
-let test_browser_goal_space_inner_error_preservation () =
-  let doc_cause = Masc.Workspace.Json_doc_unparsable "unexpected EOF" in
-  let lock_cause =
-    Masc_domain.System
-      (Masc_domain.System_error.LockContention
-         { key = "browser_goal_spaces"
-         ; refusal = Masc_domain.System_error.Attempts_spent { attempts = 50 }
-         })
-  in
-  let doc_err = Masc.Browser_goal_space.Doc_error doc_cause in
-  let lock_err = Masc.Browser_goal_space.Lock_failed lock_cause in
-  (match doc_err with
-   | Masc.Browser_goal_space.Doc_error (Masc.Workspace.Json_doc_unparsable "unexpected EOF") -> ()
-   | _ -> fail "Doc_error must preserve typed Workspace.json_doc_error");
-  (match lock_err with
-   | Masc.Browser_goal_space.Lock_failed
-       (Masc_domain.System
-          (Masc_domain.System_error.LockContention
-             { key = "browser_goal_spaces"
-             ; refusal = Masc_domain.System_error.Attempts_spent { attempts = 50 }
-             })) ->
-     ()
-   | _ -> fail "Lock_failed must preserve typed Masc_domain.masc_error");
-  check string "Doc_error rendered via json_doc_error_to_string"
-    (Masc.Workspace.json_doc_error_to_string doc_cause)
-    (Masc.Browser_goal_space.error_message doc_err);
-  check string "Lock_failed rendered via masc_error_to_string"
-    (Masc_domain.masc_error_to_string lock_cause)
-    (Masc.Browser_goal_space.error_message lock_err)
-;;
-
 let test_candle_status_inner_error_preservation () =
   let read_cause = Candle_ledger.Locked { path = "/synthetic/candle-ledger.jsonl" } in
   let update_cause =
@@ -315,8 +283,6 @@ let () =
     ; ( "domain_wrappers"
       , [ test_case "Workspace_task_create preserves Masc_domain.masc_error" `Quick
             test_workspace_task_create_inner_error_preservation
-        ; test_case "Browser_goal_space preserves json_doc_error and masc_error" `Quick
-            test_browser_goal_space_inner_error_preservation
         ; test_case "Candle_status preserves Candle_ledger read/update errors" `Quick
             test_candle_status_inner_error_preservation
         ] )

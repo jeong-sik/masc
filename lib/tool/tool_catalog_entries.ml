@@ -437,7 +437,6 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
        a browser Add-on's own export is called only by this host. *)
     ("masc_browser_tabs", No_keeper, public_keeper_shard_read);
     ("masc_browser_read", No_keeper, public_keeper_shard_read);
-    ("masc_browser_session", No_keeper, public_keeper_shard_write);
     ("masc_browser_goto", No_keeper, public_keeper_shard_write);
     ("masc_browser_act", No_keeper, public_keeper_shard_write);
     ("masc_browser_interact", No_keeper, public_keeper_shard_write);

@@ -96,11 +96,12 @@ val open_ego_space :
     Nothing is stored beyond the installation itself: after a server restart
     the Space is opened again by its name. *)
 
-val await_ego_installations_settled : config:Workspace.config -> unit
-(** Returns once no ego installation is coming up, observing again after a
-    failure, or being detached. Until
-    then a reading of the browser services cannot tell who controls which
-    Space. An installation a caller opened that ended is detached here when
+val await_ego_installations_settled :
+  config:Workspace.config -> backends:Browser_lane.Backend.t list -> unit
+(** Returns once no installation of these browser sources is coming up,
+    observing again after a failure, or being detached. Until then a reading
+    of the browser services cannot tell who controls which Space of those
+    browsers; the Spaces of another browser are not in doubt for it. An installation a caller opened that ended is detached here when
     its own watcher has not done so yet. An installation that is failed and
     stays is not waited for. The caller's cancellation reaches the wait. *)
 

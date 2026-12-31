@@ -99,7 +99,6 @@ type runtime_handler =
   | Tool_web_fetch
   | Tool_browser_tabs
   | Tool_browser_read
-  | Tool_browser_session
   | Tool_browser_goto
   | Tool_browser_act
   | Tool_browser_interact
@@ -242,7 +241,6 @@ let runtime_handler_to_string = function
   | Tool_web_fetch -> "tool_web_fetch"
   | Tool_browser_tabs -> "tool_browser_tabs"
   | Tool_browser_read -> "tool_browser_read"
-  | Tool_browser_session -> "tool_browser_session"
   | Tool_browser_goto -> "tool_browser_goto"
   | Tool_browser_act -> "tool_browser_act"
   | Tool_browser_interact -> "tool_browser_interact"
@@ -310,7 +308,6 @@ let lane_addon_export = function
   | Tool_web_fetch
   | Tool_browser_tabs
   | Tool_browser_read
-  | Tool_browser_session
   | Tool_browser_goto
   | Tool_browser_act
   | Tool_browser_interact
@@ -374,7 +371,7 @@ let reach_of_handler : runtime_handler -> Keeper_tool_reach.t option = function
      documents or of a declared service's REST API: the service's own server
      answers it. *)
   | Tool_web_search | Tool_web_fetch | Tool_browser_tabs | Tool_browser_read
-  | Tool_browser_session | Tool_browser_goto | Tool_browser_act | Tool_browser_interact
+  | Tool_browser_goto | Tool_browser_act | Tool_browser_interact
   | Tool_identity_resource | Tool_identity_rest ->
       Some Keeper_tool_reach.Network
   (* The listing comes from the provider's Files API
@@ -665,7 +662,6 @@ let descriptor
       | Tool_web_fetch
       | Tool_browser_tabs
       | Tool_browser_read
-      | Tool_browser_session
       | Tool_browser_goto
   | Tool_browser_act
       | Tool_browser_interact
@@ -950,25 +946,6 @@ let public_descriptors =
       ~backend:Ocaml_runtime
       ~sandbox:No_sandbox
       ~runtime_handler:Tool_browser_read
-      ~input_translation:(Identity Validate_once_before_translation)
-      ()
-  ; descriptor
-      ~capability_identity:Internal_name_identity
-      ~keeper_model_projection:Preferred_public_name
-      ~input_schema_source:Canonical_registry
-      ~id:"agent.browser_session"
-      ~public_name:"BrowserSession"
-      ~internal_name:Tool_schemas_misc.browser_session_schema.name
-      ~description:Tool_schemas_misc.browser_session_schema.description
-      ~input_schema:Tool_schemas_misc.browser_session_schema.input_schema
-      (* A Goal binding changes which browser later automatic discovery picks,
-         so it keeps its order relative to browser calls in the same batch. *)
-      ~ordinary_execution_mode:Serial
-      ~policy:(policy ~readonly:false ())
-      ~executor:In_process
-      ~backend:Ocaml_runtime
-      ~sandbox:No_sandbox
-      ~runtime_handler:Tool_browser_session
       ~input_translation:(Identity Validate_once_before_translation)
       ()
   ; descriptor

@@ -220,9 +220,10 @@ let image_read ~file_writers input =
 
 let web_search = known L.Sends_to_network At_handler
 let web_fetch = known L.Sends_to_network At_handler
+(* A read that names no browser first opens the Keeper's own Space when it is
+   not open. The Space is empty: no page loads and nothing is sent out. *)
 let browser_read = known L.Within At_handler
 let browser_goto = known L.Sends_to_network At_handler
-let browser_session = known L.Persists nothing
 let browser_interact = known L.Writes_outside At_handler
 
 let browser_control = function
@@ -328,7 +329,6 @@ let misc (descriptor : Keeper_tool_descriptor.t) input =
     | Misc.Misc_web_fetch -> web_fetch
     | Misc.Misc_web_search -> web_search
     | Misc.Misc_browser_tabs | Misc.Misc_browser_read -> browser_read
-    | Misc.Misc_browser_session -> browser_session
     | Misc.Misc_browser_goto -> browser_goto
     | Misc.Misc_browser_act -> browser_act input
     | Misc.Misc_browser_interact -> browser_interact

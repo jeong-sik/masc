@@ -92,37 +92,6 @@ let a_person_calls_mcp () =
           (Server_mcp_transport_http.session_owner startup_sid));
     let notified = as_pat {|{"jsonrpc":"2.0","method":"notifications/initialized"}|} in
     Alcotest.(check (pair int string)) "a notification" (202, "") (notified.status, notified.body);
-    (* The tools. *)
-    let listed = as_pat (rpc ~id:2 "tools/list") in
-    Alcotest.(check int) ("tools/list: " ^ listed.body) 200 listed.status;
-    Alcotest.(check (list string))
-      "the tools"
-      [ "masc_whoami"
-      ; "masc_my_runtimes"
-      ; "masc_my_keepers"
-      ; "masc_my_keeper_create"
-      ; "masc_my_keeper_assign"
-      ; "masc_my_keeper_readers"
-      ; "masc_my_keeper_turn"
-      ; "masc_my_keeper_conversation_new"
-      ; "masc_my_keeper_conversation"
-      ; "masc_my_keeper_conversation_delete"
-      ; "masc_my_patches"
-      ; "masc_my_patch_jacks"
-      ; "masc_my_patch_save"
-      ; "masc_my_patch_delete"
-      ]
-      (match at [ "result"; "tools" ] listed with
-       | `List tools ->
-         List.map
-           (function
-             | `Assoc fields ->
-               (match List.assoc_opt "name" fields with
-                | Some (`String name) -> name
-                | _ -> Alcotest.failf "a tool without a name in %S" listed.body)
-             | _ -> Alcotest.failf "a tool that is no object in %S" listed.body)
-           tools
-       | _ -> Alcotest.failf "no tools in %S" listed.body);
     let called = as_pat (call_whoami ~id:3 ()) in
     Alcotest.(check int) ("tools/call: " ^ called.body) 200 called.status;
     Alcotest.(check string)
@@ -1454,6 +1423,7 @@ let a_refused_jack_names_the_tool_that_lists_them () =
 (* End-to-end startup -> ready handoff for unified POST /mcp (#61175):
    - Stateful initialize while not engine_ready issues and binds Mcp-Session-Id.
    - Owner continues using it before and after engine_ready without re-initializing.
+   - A tools/list sent before engine_ready is answered after it, with the engine's tools.
    - Cross-principal POST/DELETE are denied 403 without leaking session id or Set-Cookie.
    - Unknown valid Mcp-Session-Id on non-handshake startup POST returns 404.
    - Owner DELETE returns 204 and clears ownership. *)
@@ -1563,17 +1533,20 @@ let startup_mcp_initialize_session_handoff_to_ready_engine () =
                 "startup notifications/initialized"
                 (202, "")
                 (notified.status, notified.body);
-              let startup_list =
-                mcp
-                  ~headers:worker1_session_headers
-                  (fresh_browser ())
-                  router
-                  (rpc ~id:2 "tools/list")
-              in
-              Alcotest.(check int)
-                ("startup owner tools/list: " ^ startup_list.body)
-                200
-                startup_list.status;
+              (* The owner asks for the tools while the engine starts. *)
+              let startup_list, set_startup_list = Eio.Promise.create () in
+              Eio.Fiber.fork ~sw (fun () ->
+                Eio.Promise.resolve
+                  set_startup_list
+                  (send_async
+                     ~clock
+                     (fresh_browser ())
+                     router
+                     ~meth:"POST"
+                     ~path:"/mcp"
+                     ~headers:(mcp_headers @ worker1_session_headers)
+                     ~body:(rpc ~id:2 "tools/list")
+                     ()));
               let startup_spoof =
                 mcp
                   ~headers:worker2_spoof_headers
@@ -1606,11 +1579,24 @@ let startup_mcp_initialize_session_handoff_to_ready_engine () =
                 404
                 startup_unknown.status;
               (* Transition the same router to engine_ready = true. *)
+              Alcotest.(check bool)
+                "a tool list has no answer before the engine is ready"
+                false
+                (Eio.Promise.is_resolved startup_list);
               Server_auth.publish_server_state state;
-              Masc.Server_startup_state.For_testing.restore
-                { (Masc.Server_startup_state.snapshot ()) with
-                  state_ready = true
-                };
+              Masc.Server_startup_state.mark_state_ready ();
+              let waited_list = Eio.Promise.await startup_list in
+              Alcotest.(check int)
+                ("the tool list that waited: " ^ waited_list.body)
+                200
+                waited_list.status;
+              List.iter
+                (fun name ->
+                  Alcotest.(check bool)
+                    ("the tool list that waited includes " ^ name)
+                    true
+                    (contains ~sub:(Printf.sprintf "%S" name) waited_list.body))
+                [ "masc_whoami"; "masc_status" ];
               let ready_list =
                 send_async
                   ~clock

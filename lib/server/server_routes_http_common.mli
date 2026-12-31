@@ -104,7 +104,8 @@ val handle_post_mcp :
     non-stateless startup request supplying [Mcp-Session-Id] enforces format
     ([400]), owner ([403]), profile ([409]), and known-session ([404] on
     non-handshake methods) checks. Per-request stateless revisions issue no
-    session ID. *)
+    session ID. A [tools/list] request that passes these checks waits for the
+    engine, is judged again, and gets the engine's list. *)
 val handle_unified_post_mcp :
   ?person_installation:Server_person_mcp.installation ->
   ?zone_override:(Authz_zone.t * (unit -> int)) ->

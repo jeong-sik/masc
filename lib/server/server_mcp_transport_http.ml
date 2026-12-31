@@ -248,7 +248,12 @@ let transport_context_of_reqd reqd =
   Otel_dispatch_hook.http_transport_context
     ~protocol_version:(Transport_metrics.http_protocol_version (Http_reqd.protocol reqd))
 
-let handle_post_mcp ~deps ?(profile = Full) request reqd =
+let handle_post_mcp ~deps ?(profile = Full) ?body request reqd =
+  let read_body on_body =
+    match body with
+    | Some text -> on_body text
+    | None -> Http.Request.read_body_async reqd on_body
+  in
   (* Readiness gate: reject before session/auth if server state is not ready *)
   if not (deps.is_ready ()) then
     respond_not_ready ~deps request reqd
@@ -299,7 +304,7 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
           (match verify_post_session_owner ~principal ~session_id with
            | Ok () -> Ok ()
            | Error failure ->
-               Http.Request.read_body_async reqd (fun text ->
+               read_body (fun text ->
                  respond_mcp_session_forbidden
                    ?id:(body_jsonrpc_id (Mcp_request_body.parse text))
                    ~deps
@@ -331,7 +336,7 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
       match validate_protocol_version_continuity ~session_id request with
       | Ok () -> Ok ()
       | Error rejection ->
-          Http.Request.read_body_async reqd (fun text ->
+          read_body (fun text ->
             let request_body = Mcp_request_body.parse text in
             let body =
               match Server_mcp_transport_http_headers.validate_2026_request_headers
@@ -351,7 +356,7 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
             Http_reqd.respond_with_string reqd response body);
           Error ()
     in
-    Ok (Http.Request.read_body_async reqd (fun text ->
+    Ok (read_body (fun text ->
       ignore (
       let request_body = Mcp_request_body.parse text in
       let stateless_request = request_uses_stateless_protocol request request_body in

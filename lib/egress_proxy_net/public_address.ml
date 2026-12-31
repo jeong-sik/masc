@@ -6,6 +6,8 @@ type refusal =
   | Link_local
   | Multicast
   | Reserved
+  | This_computer
+  | Own_addresses_unread of string
 
 let refusal_to_string = function
   | Loopback -> "loopback address"
@@ -15,6 +17,9 @@ let refusal_to_string = function
   | Link_local -> "link-local address"
   | Multicast -> "multicast address"
   | Reserved -> "reserved address"
+  | This_computer -> "address of this computer"
+  | Own_addresses_unread detail ->
+      "the addresses of this computer could not be read: " ^ detail
 
 (* IANA IPv4 Special-Purpose Address Registry entries that are not covered by
    the [Ipaddr.V4.Prefix] constants used below. *)
@@ -65,29 +70,50 @@ let v4_refusal v4 =
 let nat64_embedded_v4 v6 =
   Ipaddr.V4.of_octets_exn ~off:12 (Ipaddr.V6.to_octets v6)
 
-let ip_refusal = function
-  | Ipaddr.V4 v4 -> v4_refusal v4
-  | Ipaddr.V6 v6 -> (
+(* The address the connection ends at: an IPv4-mapped or well-known-prefix
+   NAT64 address leads to the IPv4 address it carries. *)
+let destination = function
+  | Ipaddr.V4 _ as v4 -> v4
+  | Ipaddr.V6 v6 as ip -> (
       match Ipaddr.v4_of_v6 v6 with
-      | Some mapped -> v4_refusal mapped
+      | Some mapped -> Ipaddr.V4 mapped
       | None ->
-          if Ipaddr.V6.compare v6 Ipaddr.V6.localhost = 0 then Some Loopback
-          else if Ipaddr.V6.compare v6 Ipaddr.V6.unspecified = 0 then
-            Some Unspecified
-          else if Ipaddr.V6.Prefix.mem v6 v6_nat64_well_known then
-            v4_refusal (nat64_embedded_v4 v6)
-          else if Ipaddr.V6.Prefix.mem v6 v6_link_local then Some Link_local
-          else if
-            Ipaddr.V6.Prefix.(mem v6 unique_local)
-            || Ipaddr.V6.Prefix.mem v6 v6_site_local
-          then Some Private_network
-          else if Ipaddr.V6.Prefix.(mem v6 multicast) then Some Multicast
-          else if not (Ipaddr.V6.Prefix.mem v6 v6_global_unicast) then
-            Some Reserved
-          else if
-            List.exists (Ipaddr.V6.Prefix.mem v6) v6_reserved_global_unicast
-          then Some Reserved
+          if Ipaddr.V6.Prefix.mem v6 v6_nat64_well_known then
+            Ipaddr.V4 (nat64_embedded_v4 v6)
+          else ip)
+
+let v6_refusal v6 =
+  if Ipaddr.V6.compare v6 Ipaddr.V6.localhost = 0 then Some Loopback
+  else if Ipaddr.V6.compare v6 Ipaddr.V6.unspecified = 0 then Some Unspecified
+  else if Ipaddr.V6.Prefix.mem v6 v6_link_local then Some Link_local
+  else if
+    Ipaddr.V6.Prefix.(mem v6 unique_local)
+    || Ipaddr.V6.Prefix.mem v6 v6_site_local
+  then Some Private_network
+  else if Ipaddr.V6.Prefix.(mem v6 multicast) then Some Multicast
+  else if not (Ipaddr.V6.Prefix.mem v6 v6_global_unicast) then Some Reserved
+  else if List.exists (Ipaddr.V6.Prefix.mem v6) v6_reserved_global_unicast
+  then Some Reserved
+  else None
+
+let refusal_given ~own ip =
+  let destination = destination ip in
+  let by_range =
+    match destination with
+    | Ipaddr.V4 v4 -> v4_refusal v4
+    | Ipaddr.V6 v6 -> v6_refusal v6
+  in
+  match by_range with
+  | Some _ -> by_range
+  | None -> (
+      match own () with
+      | Error detail -> Some (Own_addresses_unread detail)
+      | Ok own ->
+          if List.exists (fun ip -> Ipaddr.compare ip destination = 0) own then
+            Some This_computer
           else None)
+
+let ip_refusal ip = refusal_given ~own:Own_addresses.read ip
 
 let of_eio ip =
   Eio.Net.Ipaddr.fold

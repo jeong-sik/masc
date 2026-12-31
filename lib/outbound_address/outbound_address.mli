@@ -5,7 +5,7 @@
     them may reach the host's own network: MASC's API and other services on
     loopback, the private network, link-local metadata addresses, or the
     special-purpose ranges in the IANA IPv4 and IPv6 special-purpose address
-    registries (RFC 6890). {!Public_address} answers that question for all three
+    registries (RFC 6890), or an address of this computer. {!Public_address} answers that question for all three
     (draft-ietf-oauth-client-id-metadata-document-00 section 6.5).
 
     A host name is admitted by the addresses it resolves to. The caller must

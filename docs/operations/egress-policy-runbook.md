@@ -102,6 +102,10 @@ would let it. A name rule never admits an address: an allowlist of
 `github.com` is not permission to open a socket to github's IP, so an
 address a keeper must reach is listed as itself.
 
+No rule opens a private, loopback or other special-purpose address, nor an
+address of the computer that MASC runs on. The proxy refuses the request when
+the name resolves to one.
+
 A keeper with no `[egress.keepers.<name>]` table has an empty allowlist, and
 an empty allowlist admits nothing. Omitting the table is not permission.
 

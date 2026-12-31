@@ -81,6 +81,37 @@ let test_ipv6_documentation_prefix_boundary () =
     ]
 ;;
 
+(* The fixture addresses are public, so only the reading of this computer's own
+   addresses can refuse them. *)
+let test_own_addresses_are_refused () =
+  let refusal own raw =
+    Public_address.refusal_given ~own:(fun () -> own) (ip raw)
+    |> Option.map Public_address.refusal_to_string
+  in
+  let own = Ok [ ip "8.8.8.8"; ip "2606:4700:4700::1111" ] in
+  List.iter
+    (fun (raw, expected) -> check (option string) raw expected (refusal own raw))
+    [ "8.8.8.8", Some "address of this computer"
+    ; "::ffff:8.8.8.8", Some "address of this computer"
+    ; "64:ff9b::808:808", Some "address of this computer"
+    ; "2606:4700:4700:0:0:0:0:1111", Some "address of this computer"
+    ; "8.8.4.4", None
+    ; "2606:4700:4700::1001", None
+    ; "10.0.0.1", Some "private-network address"
+    ];
+  check (option string) "addresses unread"
+    (Some "the addresses of this computer could not be read: fixture")
+    (refusal (Error "fixture") "8.8.4.4")
+;;
+
+let test_own_addresses_are_read () =
+  match Own_addresses.read () with
+  | Error detail -> fail detail
+  | Ok own ->
+    check bool "IPv4 loopback" true
+      (List.exists (fun found -> Ipaddr.compare found (ip "127.0.0.1") = 0) own)
+;;
+
 (* The pin is what keeps curl on the admitted addresses: every spelling of
    the host curl may look up maps to them, and an environment proxy, which
    would resolve the name itself, is off. *)
@@ -201,6 +232,8 @@ let () =
             test_special_purpose_block_boundaries
         ; test_case "IPv6 documentation prefix boundary" `Quick
             test_ipv6_documentation_prefix_boundary
+        ; test_case "own addresses are refused" `Quick test_own_addresses_are_refused
+        ; test_case "own addresses are read" `Quick test_own_addresses_are_read
         ; test_case "pinned request keeps curl on admitted addresses" `Quick
             test_pinned_request_keeps_curl_on_admitted_addresses
         ; test_case "refused hosts" `Quick test_refused_hosts

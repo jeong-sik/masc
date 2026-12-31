@@ -73,7 +73,8 @@ type event =
     cannot answer "where did this keeper go". *)
 
 val sockaddr_refusal : Eio.Net.Sockaddr.stream -> string option
-(** [None] for a public global unicast address, else why it is not one. See
+(** [None] for a public global unicast address of another computer, else why it
+    is not one. See
     {!For_testing.ip_refusal_of_string}. *)
 
 (** How a client's bytes arrive. The reply is raw in both. *)
@@ -99,7 +100,8 @@ module For_testing : sig
   (** [None] when the literal IP address is a public global unicast
       destination, or [Some reason] when it falls in loopback, unspecified,
       RFC1918/ULA private, CGNAT, link-local, multicast, or reserved space
-      (including IPv4-mapped IPv6 and well-known NAT64 forms). *)
+      (including IPv4-mapped IPv6 and well-known NAT64 forms) or is an address
+      of this computer. *)
 
   val serve_allowing_private_ips
     :  client_stream:client_stream

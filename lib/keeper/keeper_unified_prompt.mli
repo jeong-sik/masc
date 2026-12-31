@@ -398,6 +398,8 @@ val format_wiki_observation :
   ?access:Keeper_request_tool_access.t -> Keeper_wiki_contents.t -> string option
 (** The wiki table of contents: the page count, the actual request's route to
     [keeper_wiki_read], and the name of every page when that route exists.
+    A file whose name {!Wiki_page_name.validate_page_name} refuses is counted,
+    not named.
     Without [access], render an operator preview with the names and no
     callable-route claim. [Off] and [Listed \[\]] render nothing.
     [Unlisted] renders a fixed line with no model-facing IO text. Page bodies

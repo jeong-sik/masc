@@ -1896,7 +1896,10 @@ let format_workspace_memory_observation ?access = function
 (* The wiki's page names and how this request opens one. A name is what
    [keeper_wiki_read] takes as its topic, so the names go with the route: a
    request without the reader gets the page count alone. The names change when
-   a page is added or removed, which is when the count changes too. *)
+   a page is added or removed, which is when the count changes too. A file put
+   in the directory by hand can have any name, a line break or a comma in it
+   as well, so only a name the wiki itself would give is written out and the
+   rest are counted. *)
 let format_wiki_observation ?access = function
   | Keeper_wiki_contents.Off | Keeper_wiki_contents.Listed [] -> None
   | Keeper_wiki_contents.Unlisted _ ->
@@ -1911,8 +1914,15 @@ let format_wiki_observation ?access = function
         | Unavailable -> Prompt_names.keeper_context_wiki_retrieval_unavailable in
     let page_name = function
       | Wiki_journal.Page { file; _ } | Wiki_journal.Unreadable { file; _ } ->
-        Filename.remove_extension file in
-    let page_names = String.concat ", " (List.map page_name entries) in
+        Result.to_option (Wiki_page_name.validate_page_name (Filename.remove_extension file)) in
+    let names = List.filter_map page_name entries in
+    let unnamed = match List.length entries - List.length names with
+      | 0 -> []
+      | count ->
+        [ render_fragment Prompt_names.keeper_context_wiki_unnamed_files
+            [ "count", string_of_int count ] ] in
+    let named = match names with [] -> [] | _ :: _ -> [ String.concat ", " names ] in
+    let page_names = String.concat "\n" (named @ unnamed) in
     Some (render_fragment Prompt_names.keeper_context_wiki_available
       [ "page_count", string_of_int (List.length entries);
         "retrieval_route", render_fragment route [ "page_names", page_names ] ] ^ "\n\n")

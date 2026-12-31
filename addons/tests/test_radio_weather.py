@@ -329,6 +329,22 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("101", pages[0].endings)
         self.assertEqual(pages[0].clip, final.clip)
 
+    async def test_the_voice_the_station_chose_reads_the_national_report(self):
+        with (self.home / "station.toml").open("a") as station:
+            station.write('\n[participants.speech.station]\nmodels = ["supertonic"]\n')
+        self.config.reload_strict()
+        self.air.voice = Mock(audio_dir=self.db.audio_dir, voice_python=None, synthesize=AsyncMock())
+        self.air.dialogue_voice = Mock(synthesize=AsyncMock(return_value=("chosen.mp3", 10)))
+
+        def master(voice, report, national, closing, endings):
+            self.assertEqual(national, "chosen.mp3")
+            return self.make_voice(voice, report, lambda: True)
+
+        with patch("weather_audio._voices", master):
+            await self.desk.refresh(self.air, self.home, fetch=self.fetch)
+        self.assertEqual(self.desk.fill(self.db, "main", self.now, None).rotation.kind, "weather")
+        self.air.voice.synthesize.assert_not_awaited()
+
     async def test_late_or_withdrawn_reading_never_starts_another_batch(self):
         report = parse_observations(table(), AT)
         voice = Mock(audio_dir=self.db.audio_dir, synthesize=AsyncMock(return_value=("intro.mp3", 10)))

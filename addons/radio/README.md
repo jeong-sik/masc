@@ -3641,6 +3641,10 @@ to a paid service can incur charges even when its audio is discarded.
 Only the speaker sees the wording guidance via `my_speech`. The renderer
 receives the actual line. Audition each voice for the intended accent.
 
+The handle `station` is the station itself. Its `models` read the song
+introductions, traffic and the national weather. The short regional weather
+endings always use the installed Supertonic voice.
+
 A local model and its named presets belong to the station's private
 `station.toml`. The following replaces the DJ's speech table. Use
 `backchannel_models` for short overlapping reactions. Omitting that key

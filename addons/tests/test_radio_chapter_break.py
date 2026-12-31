@@ -27,7 +27,7 @@ from station_breaks import Rotation, StationBreaks, StationClip  # noqa: E402
 from store import RadioStore  # noqa: E402
 from test_radio_reading_clock import present  # noqa: E402
 from test_radio_reading_slot import kst  # noqa: E402
-from test_radio_reading_song import DAY, ReadingSongCase  # noqa: E402
+from test_radio_reading_song import DAY, ReadingSongCase, SongVoice  # noqa: E402
 
 SPOT, TRACK, VOICE = SegmentKind.SPOT, SegmentKind.TRACK, SegmentKind.VOICE
 AD = 12.0
@@ -272,6 +272,17 @@ class ChapterBreakAirTest(ReadingSongCase):
                         await asyncio.sleep(0)
                     first = await self.at(max(ad["ends_at"], ad["ends_at"] + late))
                 self.assertEqual([self.label(first), *await self.labels(2)], expected)
+
+    async def test_the_voice_the_station_chose_introduces_the_song(self):
+        with (self.station.data_dir / "station.toml").open("a") as station:
+            station.write('\n[participants.speech.station]\nmodels = ["supertonic"]\n')
+        self.station.config.reload_strict()
+        self.station.air.dialogue_voice = chosen = SongVoice(self.station.store.audio_dir)
+        self.reel(ad_clip("Sponsor"))
+        await self.signal()
+        await self.read_block(kst(DAY, 0))
+        self.assertEqual(await self.labels(4), ["Sponsor message", "Night signal", "song intro", "song"])
+        self.assertEqual((len(chosen.calls), self.voice.calls), (1, []))
 
     async def test_a_restart_during_the_ad_goes_on_to_the_signal_and_the_same_song(self):
         self.reel(ad_clip("Sponsor"), ad_clip("Other"))

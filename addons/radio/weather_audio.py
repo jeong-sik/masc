@@ -150,8 +150,9 @@ def _voices(voice, report: Report, national: str, closing: bytes, endings: dict)
     return ObservationAudio(clip, lead, prefix, endings)
 
 
-async def prepare(voice, report: Report, eligible, *, publish=None):
-    filename, _ = await voice.synthesize(
+async def prepare(voice, report: Report, eligible, *, reader=None, publish=None):
+    """`reader` speaks the national report. `voice` makes the regional endings and holds the files."""
+    filename, _ = await (reader or voice).synthesize(
         "station", report.national(), language="ko", key=f"kma-{report.observed}", eligible=eligible,
     )
     if not filename or not eligible():

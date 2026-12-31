@@ -242,6 +242,10 @@ class AirLiveActionsMixin:
             return renderer
         return None
 
+    def station_voice(self):
+        """Whoever reads the station's own lines: the models its handle names, or the default voice."""
+        return self.speaker_voice("station") or self.voice
+
     async def render_speech(
         self, renderer: DialogueVoices | VoiceSynthesizer, speaker: str, words: str, *,
         station: StationConfig, key: str, eligible: Callable[[], bool], timing: SpeechTiming | None = None,

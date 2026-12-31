@@ -162,6 +162,16 @@ name = "Other"
         st = self.air.config.station
         return world(self.air, st.channel("main"), st, self.now, None, None).world
 
+    async def test_the_voice_the_station_chose_reads_the_report(self):
+        with (self.home / "station.toml").open("a") as station:
+            station.write('[participants.speech.station]\nmodels = ["supertonic"]\n')
+        self.air.config.reload_strict()
+        self.air.dialogue_voice = Mock(synthesize=AsyncMock(side_effect=self.render))
+        self.write_plan()
+        await self.prepare()
+        self.air.dialogue_voice.synthesize.assert_awaited_once()
+        self.voice.synthesize.assert_not_awaited()
+
     async def test_the_state_names_the_report_playout_would_air(self):
         station = self.home / "station.toml"
         station.write_text(station.read_text().replace("[station]", "[station]\ntimed_minutes = [48]"))

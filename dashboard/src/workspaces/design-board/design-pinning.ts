@@ -453,6 +453,9 @@ function LeftWord({ pinning: { board, design, tool, takeBack: onTakeBack, send: 
       ;(nextPin ?? liveStage).focus({ preventScroll: true })
     }
   }, [])
+  // This takes its room from the page, and more of it once the element is known. The word at its place stays in sight.
+  const isMeasured = inspection?.kind === 'found'
+  useEffect(() => revealAfterLayout(pointedPin()), [isMeasured])
   const takeBack = async () => {
     setLeaving(true)
     setStayed(await onTakeBack(word))

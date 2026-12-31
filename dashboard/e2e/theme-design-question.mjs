@@ -4,6 +4,7 @@ import { devices } from 'playwright'
 import { designQuestionLink } from '../src/routes/paths.ts'
 import { aDraft, aRound, designStudio, sha256 } from '../src/test-support/design-worker.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
+import { keeperChats } from '../src/test-support/keeper-chats.ts'
 import { FACETS } from '../src/workspaces/design-board/design-answers.ts'
 import { resizeDashboard } from './theme-inspection.mjs'
 
@@ -189,6 +190,12 @@ export async function checkDesignQuestion({ page, origin, size, capture, sheets 
     }
     const answer = await studio.fetch(request.url(), { body: request.postData() })
     if (answer === undefined) return route.fallback()
+    return route.fulfill({ status: answer.status, json: await answer.json() })
+  })
+  // A word that is opened asks what became of its message. On a question it leaves with the answer, so there is none.
+  const chats = keeperChats()
+  await page.route(url => url.origin === origin && url.pathname.startsWith(`/api/v1/keepers/${owner}/chat/operations/`), async route => {
+    const answer = chats.fetch(route.request().url())
     return route.fulfill({ status: answer.status, json: await answer.json() })
   })
 

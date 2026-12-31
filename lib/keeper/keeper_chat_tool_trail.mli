@@ -64,9 +64,9 @@ val cut_calls : t -> cut_call list
 (** On the trail of a request's journal, the calls that the end of the process
     cut, in the order they opened: their run has no end
     ({!Keeper_chat_run_signal.is_terminal}) and no run got their result. An
-    official client opens a call right before the host runs it, so such a call
-    can have had its effect. On the trail of a turn that is still running they
-    are the calls it waits for. *)
+    open call says that it was requested, not that it ran: it may never have
+    started, and it may already have had its effect. On the trail of a turn
+    that is still running they are the calls it waits for. *)
 
 val execution_of_provider_call : t -> call_id:string -> Ids.Execution_id.t option
 (** The execution of the one call that opened with this provider id. [None]

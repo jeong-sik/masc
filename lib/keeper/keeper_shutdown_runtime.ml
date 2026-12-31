@@ -53,7 +53,10 @@ let operation_requires_fence (operation : Keeper_shutdown_types.t) =
 
 (* Where a replayable [Blocked] operation stands among its Keeper's durable
    operations. Only the newest operation of a Keeper may replay: an older one
-   describes a Keeper that a later operation already acted on. Two operations
+   describes a Keeper that a later operation already acted on. The store keeps
+   that later record until the older one is closed
+   ([Keeper_shutdown_store.delete_terminal]), so the order in which a Keeper's
+   operations are recovered does not change the answer. Two operations
    for one Keeper never both hold the boot fence, because a replay owner has no
    sibling that holds it. *)
 type replay_standing =
@@ -74,17 +77,16 @@ let replay_standing (operation : Keeper_shutdown_types.t) operations =
     Replay_deferred
       (Printf.sprintf "created_at %S is not an ISO 8601 timestamp" operation.created_at)
   | Some created ->
-    let created_after (sibling : Keeper_shutdown_types.t) =
-      match Masc_domain.parse_iso8601_opt sibling.created_at with
-      | Some sibling_created -> Float.compare sibling_created created > 0
-      | None -> false
-    in
     let created_together (sibling : Keeper_shutdown_types.t) =
       match Masc_domain.parse_iso8601_opt sibling.created_at with
       | Some sibling_created -> Float.equal sibling_created created
       | None -> false
     in
-    (match List.find_opt created_after siblings with
+    (match
+       List.find_opt
+         (fun sibling -> Keeper_shutdown_types.created_after sibling operation)
+         siblings
+     with
      | Some newer -> Replay_overtaken newer.operation_id
      | None ->
        (match List.find_opt created_together siblings with

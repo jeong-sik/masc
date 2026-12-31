@@ -83,9 +83,13 @@ val delete_terminal :
     [Superseded _], or [Finalized] whose completion receipt is not pending.
     A record whose phase still requires an admission fence —
     [Completion_pending] included — is kept and reported as
-    [Terminal_retained]. A record that is already absent reports
-    [Terminal_deleted]. When deleting the last record leaves the Keeper's
-    [_<keeper>] shutdown directory empty, the empty directory is removed too. *)
+    [Terminal_retained]. So is a record newer than a [Blocked] operation of the
+    same Keeper that boot recovery would replay
+    ({!Keeper_shutdown_types.boot_replay}): it shows that the blocked one was
+    overtaken, and becomes removable once that one is closed. A record that is
+    already absent reports [Terminal_deleted]. When deleting the last record
+    leaves the Keeper's [_<keeper>] shutdown directory empty, the empty
+    directory is removed too. *)
 
 type prune_report =
   { pruned_operations : int

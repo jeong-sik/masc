@@ -1036,6 +1036,75 @@ let try_rmdir_empty_owner_dir keeper_dir =
   | exception Unix.Unix_error _ -> false
 ;;
 
+let scan_keeper_dir ~inventory_locked ~config ~keeper_name =
+  let* dir = keeper_records_dir config keeper_name in
+  match Fs_compat.path_kind ~follow:false dir with
+  | Fs_compat.Missing -> Ok []
+  | Fs_compat.Other ->
+    Error
+      (Decode_error
+         (Printf.sprintf
+            "shutdown store owner entry is not a directory: %s"
+            dir))
+  | Fs_compat.Directory ->
+    let with_inventory f =
+      if inventory_locked then f () else with_operation_lock ~access:Read dir f
+    in
+    with_inventory (fun () ->
+    (try
+      Fs_compat.read_dir dir
+      |> List.fold_left
+           (fun result filename ->
+              let* entries = result in
+              if not (Filename.check_suffix filename ".json")
+              then
+                Error
+                  (Decode_error
+                     (Printf.sprintf
+                        "unexpected shutdown store entry for Keeper %s: %s"
+                        keeper_name
+                        filename))
+              else
+                let raw_id = Filename.chop_suffix filename ".json" in
+                let* operation_id =
+                  Operation_id.of_string raw_id
+                  |> Result.map_error (fun e -> Decode_error e)
+                in
+                let operation_path = Filename.concat dir filename in
+                let entry =
+                  with_operation_lock ~access:Read operation_path (fun () ->
+                    match
+                      load_path_unlocked
+                        ~operation_path
+                        ~keeper_name
+                        ~operation_id
+                    with
+                    | Ok operation -> Operation operation
+                    | Error error ->
+                      Corrupt_record
+                        { keeper_name; operation_id; path = operation_path; error })
+                in
+                Ok (entry :: entries))
+           (Ok [])
+      |> Result.map List.rev
+    with
+    | Eio.Cancel.Cancelled _ as exn -> raise exn
+    | exn -> Error (Io_error (Printexc.to_string exn))))
+;;
+
+(* A settled record that is newer than a [Blocked] sibling boot recovery would
+   replay is the only evidence that the sibling was overtaken. Removing it
+   first makes the sibling its Keeper's newest operation, and the next replay
+   applies a stop the operator already moved past. *)
+let overtakes_replayable_sibling operation inventory =
+  List.exists
+    (function
+      | Operation sibling ->
+        Option.is_some (boot_replay sibling) && created_after operation sibling
+      | Corrupt_record _ -> false)
+    inventory
+;;
+
 let delete_terminal ~config ~keeper_name ~operation_id =
   let* keeper_dir = keeper_records_dir config keeper_name in
   let* operation_path = path ~config ~keeper_name operation_id in
@@ -1044,6 +1113,8 @@ let delete_terminal ~config ~keeper_name ~operation_id =
     ~config
     ~keeper_name
     (fun () ->
+       (* Read before taking this record's lock: the scan locks each record. *)
+       let* inventory = scan_keeper_dir ~inventory_locked:true ~config ~keeper_name in
        let outcome =
          with_operation_lock ~access:Write operation_path (fun () ->
            if not (Fs_compat.file_exists operation_path)
@@ -1055,6 +1126,7 @@ let delete_terminal ~config ~keeper_name ~operation_id =
              | Error error -> Error error
              | Ok operation ->
                if reclaimable_terminal_phase operation
+                  && not (overtakes_replayable_sibling operation inventory)
                then (
                  match
                    Keeper_fs.remove_file_durable
@@ -1415,62 +1487,6 @@ let load ~config ~keeper_name operation_id =
   let* operation_path = path ~config ~keeper_name operation_id in
   with_operation_lock ~access:Read operation_path (fun () ->
     load_path_unlocked ~operation_path ~keeper_name ~operation_id)
-;;
-
-let scan_keeper_dir ~inventory_locked ~config ~keeper_name =
-  let* dir = keeper_records_dir config keeper_name in
-  match Fs_compat.path_kind ~follow:false dir with
-  | Fs_compat.Missing -> Ok []
-  | Fs_compat.Other ->
-    Error
-      (Decode_error
-         (Printf.sprintf
-            "shutdown store owner entry is not a directory: %s"
-            dir))
-  | Fs_compat.Directory ->
-    let with_inventory f =
-      if inventory_locked then f () else with_operation_lock ~access:Read dir f
-    in
-    with_inventory (fun () ->
-    (try
-      Fs_compat.read_dir dir
-      |> List.fold_left
-           (fun result filename ->
-              let* entries = result in
-              if not (Filename.check_suffix filename ".json")
-              then
-                Error
-                  (Decode_error
-                     (Printf.sprintf
-                        "unexpected shutdown store entry for Keeper %s: %s"
-                        keeper_name
-                        filename))
-              else
-                let raw_id = Filename.chop_suffix filename ".json" in
-                let* operation_id =
-                  Operation_id.of_string raw_id
-                  |> Result.map_error (fun e -> Decode_error e)
-                in
-                let operation_path = Filename.concat dir filename in
-                let entry =
-                  with_operation_lock ~access:Read operation_path (fun () ->
-                    match
-                      load_path_unlocked
-                        ~operation_path
-                        ~keeper_name
-                        ~operation_id
-                    with
-                    | Ok operation -> Operation operation
-                    | Error error ->
-                      Corrupt_record
-                        { keeper_name; operation_id; path = operation_path; error })
-                in
-                Ok (entry :: entries))
-           (Ok [])
-      |> Result.map List.rev
-    with
-    | Eio.Cancel.Cancelled _ as exn -> raise exn
-    | exn -> Error (Io_error (Printexc.to_string exn))))
 ;;
 
 let corrupt_operation_id_for_keeper ~config ~keeper_name =

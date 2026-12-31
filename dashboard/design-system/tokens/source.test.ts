@@ -221,6 +221,30 @@ it('keeps solid danger (rest/hover/pressed), subtle pressed, and ghost pressed b
   }
 })
 
+it('keeps the key on a filled button at >= 4.5:1 AA in every theme', () => {
+  const colorOf = (selector: string) => new RegExp(`(?:^|\\n)${selector}\\s*\\{[^}]*[\\s;]color:\\s*([^;]+);`).exec(shellCss)?.[1]?.trim()
+  const color = colorOf('\\.btn-primary \\.ap-kbd') ?? colorOf('\\.ap-kbd')
+  if (!color) throw new Error('Missing the color of a key in shell.css')
+  const lookups: ReadonlyArray<readonly [string, (name: string) => string]> = [
+    ['dark', makeThemeLookup('dark')],
+    ['light', makeThemeLookup('light')],
+    ['high-contrast-dark', makeThemeLookup('high-contrast-dark')],
+    ['high-contrast-light', makeThemeLookup('high-contrast-light')],
+    ['paper-sepia', makeThemeLookup('light', parseUserPrefsPreset('paper-sepia'))],
+    ['ash', makeThemeLookup('dark', parseUserPrefsPreset('ash'))],
+    ['midnight', makeThemeLookup('dark', parseUserPrefsPreset('midnight'))],
+    ...PICTURE_THEMES.map((look) => [look, makeThemeLookup(THEMES[look].scheme, parseLookTheme(look))] as const),
+  ]
+  for (const [label, lookup] of lookups) {
+    const page = resolveColorOverBg(lookup('bg-1'), [0, 0, 0], lookup)
+    for (const state of ['button-primary-bg', 'button-primary-bg-hover', 'button-primary-bg-pressed']) {
+      const button = resolveColorOverBg(lookup(state), page, lookup)
+      const key = resolveColorOverBg(color === 'inherit' ? lookup('button-primary-fg') : color, button, lookup)
+      expect(contrastRatio(key, button), `${label} key on ${state}`).toBeGreaterThanOrEqual(4.5)
+    }
+  }
+})
+
 it('keeps all 16 dashboard looks at >= 4.5:1 AA for text, status, button states, and Keeper chips on bg-0..2', () => {
   const solidFg = /\.btn-primary\.ap-danger-solid\s*\{[^}]*\bcolor:\s*([^;]+);/.exec(shellCss)?.[1]?.trim()
   const solidRest = /\.btn-primary\.ap-danger-solid\s*\{[^}]*\bbackground:\s*([^;]+);/.exec(shellCss)?.[1]?.trim()

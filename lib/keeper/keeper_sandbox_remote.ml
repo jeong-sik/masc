@@ -735,8 +735,8 @@ let start_allowance_sec = 5.0
 
 (* A pool boots the Keeper's guest before that command runs. Its worker gives
    Firecracker 10 seconds and the guest's agent 25, and prepares the work disk
-   first. Of 56 starts on one Mac from 2026-12-29 to 2026-12-31 the middle one
-   took 4 seconds, and the longest 39, with no CPU idle. A worker that is not
+   first. Of 54 starts on one Mac from 2026-12-29 to 2026-12-31 the middle one
+   took 4 seconds, five took over 15, and the longest 39, with no CPU idle. A worker that is not
    there fails at ssh's own limit and does not wait for this. *)
 let guest_start_allowance_sec = 45.0
 

@@ -77,7 +77,8 @@ Ego Space는 같은 브라우저 안의 작업 공간이다. 작업할 때마다
    같은 clientId로 `take_over`를 호출한다. 중단 답변이면 Space는 운영자에게 둔다.
    `take_over`는 같은 Space와 native 사용자 인계 경계의 Page를
    `activeTabId`/`egoPage`로 돌려준다. 현재 활성 탭이나 로그인 성공 증거가 아니다.
-   `egoPage.label=null`이면 해당 탭을 명시적으로 `adopt_tab`한 뒤 읽는다.
+   `egoPage.label=null`이면 탭 목록에서 그 탭의 주소를 보고, 그 주소를 `expectedUrl`로 넣어 명시적으로
+   `adopt_tab`한 뒤 영수증의 새 `tabId`로 읽는다.
    되찾기 자체는 adopt·문서 읽기·입력 불확실성 초기화를 하지 않는다.
    명시적으로 adopt한 뒤에는 원래 출처를 보존한 채 입력·이동·활성화를
    해당 native Page에 요청할 수 있다. 출처가 unknown인 탭은

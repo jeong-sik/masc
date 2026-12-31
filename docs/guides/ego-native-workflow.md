@@ -388,8 +388,8 @@ Space/target/label/origin must still match that Space's native inventory; a
 missing or changed target is uncertain, never replaced by the current active
 tab. An absent native boundary Page returns no active ID.
 
-For an unmanaged boundary Page, explicitly `adopt_tab` that observed ID before
-reading it; takeover itself neither adopts nor reads a document. Explicit
+For an unmanaged boundary Page, list the tabs for its URL and explicitly
+`adopt_tab` that observed ID at that URL before reading it; takeover itself neither adopts nor reads a document. Explicit
 effects then use the adopted native Page with its original origin. List tabs
 and observe the
 intended managed Page to verify login. SDK takeover runs without a host reply

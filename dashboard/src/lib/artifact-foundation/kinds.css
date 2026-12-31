@@ -492,9 +492,9 @@ body:has(> .masc-story) { padding: 0; }
 
 .masc-tile[data-size="wide"] { grid-column: span 4; }
 .masc-tile[data-size="full"] { grid-column: 1 / -1; }
-.masc-tile > .masc-lead { font-size: 1.3rem; }
+.masc-tile > .masc-lead { max-width: none; font-size: 1.3rem; }
 /* Four characters fit a tile of any width. */
-.masc-big { font-size: min(42cqi, 8rem); font-weight: 700; line-height: 0.9; font-variant-numeric: tabular-nums; }
+.masc-big { font-size: min(42cqi, 8rem); font-weight: 700; line-height: 0.9; }
 .masc-big > small { margin-inline-start: 0.08em; font-size: 0.4em; }
 
 /* On a dark or a coloured surface the same parts take colours that read on it. */

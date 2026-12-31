@@ -1,6 +1,16 @@
 // @vitest-environment jsdom
 
 import { emptyTurnRecords, measuredTurns } from '../../test-support/keeper-prompt-turns'
+import {
+  parseProviderInputManifestGql,
+  parseProviderInputPartGql,
+  providerInputManifestRelayData,
+  providerInputManifestRelayNotFound,
+  providerInputManifestRelayUnavailable,
+  providerInputPartRelayData,
+  providerInputPartRelayNotFound,
+  providerInputPartRelayUnavailable,
+} from '../../test-support/turn-diagnostics-graphql'
 import { html } from '../../lib/html'
 import * as observer from '../../core/observer'
 import { WORK_READ_COALESCE_MS } from '../../config/constants'
@@ -324,15 +334,49 @@ function serve(answers: Answers = {}) {
     turnRecords = () => jsonResponse(emptyTurnRecords()),
   } = answers
   const reads: string[] = []
-  globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+  async function wrapProviderManifestResponse(
+    res: Response,
+    keeper: string,
+    turnRef: string,
+  ): Promise<Response> {
+    if (res.status === 404) return jsonResponse(providerInputManifestRelayNotFound(keeper, turnRef))
+    if (res.status === 503) return jsonResponse(providerInputManifestRelayUnavailable(keeper, turnRef))
+    if (!res.ok) return res
+    const body = await res.json() as Record<string, unknown>
+    if ('data' in body || 'errors' in body) return jsonResponse(body)
+    return jsonResponse(providerInputManifestRelayData(keeper, turnRef, body))
+  }
+  async function wrapProviderPartResponse(
+    res: Response,
+    keeper: string,
+    turnRef: string,
+  ): Promise<Response> {
+    if (res.status === 404) return jsonResponse(providerInputPartRelayNotFound(keeper, turnRef))
+    if (res.status === 503) return jsonResponse(providerInputPartRelayUnavailable(keeper, turnRef))
+    if (!res.ok) return res
+    const body = await res.json() as Record<string, unknown>
+    if ('data' in body || 'errors' in body) return jsonResponse(body)
+    return jsonResponse(providerInputPartRelayData(keeper, turnRef, body))
+  }
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const piGql = parseProviderInputManifestGql(input, init)
+    if (piGql) {
+      const legacyUrl = `/api/v1/keepers/${encodeURIComponent(piGql.keeper)}/provider-input?turn_ref=${encodeURIComponent(piGql.turnRef)}${piGql.includeReplyEvidence ? '&reply_evidence=1' : ''}`
+      reads.push(legacyUrl)
+      return wrapProviderManifestResponse(await providerInput(legacyUrl), piGql.keeper, piGql.turnRef)
+    }
+    const partGql = parseProviderInputPartGql(input, init)
+    if (partGql) {
+      const legacyUrl = `/api/v1/keepers/${encodeURIComponent(partGql.keeper)}/provider-input/part?turn_ref=${encodeURIComponent(partGql.turnRef)}&index=${partGql.index}${partGql.includeReplyEvidence ? '&reply_evidence=1' : ''}`
+      reads.push(legacyUrl)
+      return wrapProviderPartResponse(await partZero(legacyUrl), partGql.keeper, partGql.turnRef)
+    }
     const url = String(input)
     reads.push(url)
     if (url.startsWith('/api/v1/keepers/albini/prompt-captures?')) return index(url)
     if (url === CAPTURE_7) return cap7()
     if (url === CAPTURE_6) return cap6()
     if (url === DIFF_6_7) return diff()
-    if (url.startsWith('/api/v1/keepers/albini/provider-input?')) return providerInput(url)
-    if (url.startsWith('/api/v1/keepers/albini/provider-input/part?')) return partZero(url)
     if (url.startsWith('/api/v1/keepers/albini/turn-records')) return turnRecords(url)
     return jsonResponse({ error: 'not served' }, 404)
   }) as typeof fetch

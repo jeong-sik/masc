@@ -15,6 +15,10 @@ import {
   keeperMemoryFactsFromLegacy,
   keeperMemoryJournalFromLegacy,
 } from '../../test-support/keeper-memory-graphql'
+import {
+  parseTurnTranscriptGql,
+  turnTranscriptRelayData,
+} from '../../test-support/turn-diagnostics-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { decodePromptCaptureIndex } from './prompt-capture-wire'
 
@@ -189,7 +193,18 @@ it('retains an explicit fact and turn across windows and shares the turn read ac
   const inputReads: string[] = []
   let release!: () => void
   const pending = new Promise<void>(resolve => { release = resolve })
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const transcriptReq = parseTurnTranscriptGql(input, init)
+    if (transcriptReq) {
+      const ref = transcriptReq.turnRef
+      reads.push(ref)
+      await pending
+      return new Response(JSON.stringify(turnTranscriptRelayData('test', ref, {
+        found: true,
+        user: [{ role: 'user', content: '첫 질문', ts: 1 }, { role: 'user', content: '추가 질문', ts: 3 }],
+        assistant: [{ role: 'assistant', content: '중간 답', ts: 2 }, { role: 'assistant', content: ref + ' 결과', ts: 4 }],
+      })), { headers: { 'content-type': 'application/json' } })
+    }
     const url = new URL(String(input), window.location.origin)
     const ref = url.searchParams.get('turn_ref')!
     if (url.pathname.endsWith('/prompt-capture')) {
@@ -201,13 +216,7 @@ it('retains an explicit fact and turn across windows and shares the turn read ac
           { id: 'dynamic_context', bytes: 3, text: '다른 컨텍스트', sha256: 'y', destination: 'extra_context' },
         ] })
     }
-    reads.push(ref)
-    await pending
-    return new Response(JSON.stringify({ schema: 'masc.keeper.turn-transcript.v2', keeper: 'test', turn_ref: ref,
-      source: 'keeper_chat_store', found: true,
-      user: [{ role: 'user', content: '첫 질문', ts: 1 }, { role: 'user', content: '추가 질문', ts: 3 }],
-      assistant: [{ role: 'assistant', content: '중간 답', ts: 2 }, { role: 'assistant', content: ref + ' 결과', ts: 4 }] }),
-    { headers: { 'content-type': 'application/json' } })
+    return Response.json({})
   }))
   const view = render(html`<${KeeperMemoryReading} ...${options} facts=${facts} captures=${captures} />`)
   await waitFor(() => expect(reads).toEqual(['trace#100']))
@@ -267,7 +276,7 @@ it('reads one exact conversation, ranks searches within the selected capture ran
       events: { retrieved_count: 4, search_turns: [{ turn_ref: 'run#20', count: 4, recorded_at: 20 }] } },
   ]
   const requests: string[] = []
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost')
     const operation = url.pathname.endsWith('/graphql') ? url.searchParams.get('operationName') : null
     requests.push(operation ?? url.pathname)
@@ -277,11 +286,15 @@ it('reads one exact conversation, ranks searches within the selected capture ran
     if (operation === KEEPER_MEMORY_JOURNAL_GQL_OP) return json(keeperMemoryJournalFromLegacy({ returned: 0, entries: [], activity: { events: [] } }, 'test'))
     if (url.pathname.endsWith('/prompt-captures')) return json({ schema: 'masc.prompt-capture-index.v1',
       keeper: 'test', count: entries.length, skipped_rows: 0, entries })
-    if (url.pathname.endsWith('/turn-transcript')) {
-      const ref = url.searchParams.get('turn_ref')!
+    const transcriptReq = parseTurnTranscriptGql(input, init)
+    if (transcriptReq) {
+      const ref = transcriptReq.turnRef
       transcripts.push(ref)
-      return json({ schema: 'masc.keeper.turn-transcript.v2', keeper: 'test', turn_ref: ref, source: 'keeper_chat_store', found: true,
-        user: [{ role: 'user', content: `질문 ${ref}`, ts: 1 }], assistant: [{ role: 'assistant', content: `답변 ${ref}`, ts: 2 }] })
+      return json(turnTranscriptRelayData('test', ref, {
+        found: true,
+        user: [{ role: 'user', content: `질문 ${ref}`, ts: 1 }],
+        assistant: [{ role: 'assistant', content: `답변 ${ref}`, ts: 2 }],
+      }))
     }
     return json({})
   }))

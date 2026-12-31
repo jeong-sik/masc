@@ -277,6 +277,15 @@ let global_search_query_fields =
         })
       (Graphql_field_permissions.authorize_entry ctx ~parent ~field))
 
+let turn_diagnostics_query_fields =
+  Graphql_turn_diagnostics.make_fields ~authorize:(fun ctx ~parent ~field ->
+    Result.map
+      (fun (live : Graphql_request_context.live_ctx) ->
+        { Graphql_turn_diagnostics.config = live.workspace_config
+        ; reads_keeper = live.sources.reads_keeper
+        })
+      (Graphql_field_permissions.authorize_entry ctx ~parent ~field))
+
 (* What a Board field asks after its permission row: that the caller is an
    active workspace member. *)
 let board_access (live : Graphql_request_context.live_ctx) =

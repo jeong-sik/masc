@@ -888,6 +888,34 @@ def get_path_body(
     )
 
 
+def collect_nested_var_refs(
+    defs: dict[str, RecordDef | SumDef],
+    type_name: str,
+    stack: tuple[str, ...] = (),
+) -> set[str]:
+    """Collect $var names referenced in <graphql args="..."> below the root field."""
+    if type_name in stack:
+        return set()
+    tdef = defs.get(type_name)
+    if tdef is None:
+        return set()
+    refs: set[str] = set()
+    next_stack = stack + (type_name,)
+    if isinstance(tdef, RecordDef):
+        for field in tdef.fields:
+            if stack and field.args:
+                refs.update(re.findall(r"\$([_A-Za-z][_A-Za-z0-9]*)", field.args))
+            if field.base_type not in SCALARS:
+                refs.update(collect_nested_var_refs(defs, field.base_type, next_stack))
+    elif tdef.is_union:
+        for variant in tdef.variants:
+            if variant.payload_type is not None:
+                refs.update(
+                    collect_nested_var_refs(defs, variant.payload_type, next_stack)
+                )
+    return refs
+
+
 def generate_modules(
     target: Target, defs: dict[str, RecordDef | SumDef]
 ) -> tuple[str, str]:
@@ -905,7 +933,12 @@ def generate_modules(
         variable_args = "input: $input"
         var_decls = f"($input: {field_name[:1].upper()}{field_name[1:]}Input!)"
     else:
-        variable_args = ", ".join(f"{v.wire_name}: ${v.wire_name}" for v in variables)
+        nested_vars = collect_nested_var_refs(defs, root_type)
+        variable_args = ", ".join(
+            f"{v.wire_name}: ${v.wire_name}"
+            for v in variables
+            if v.wire_name not in nested_vars
+        )
         var_decls = (
             "("
             + ", ".join(
@@ -1047,9 +1080,7 @@ def render_targets(
                 for other in others
                 if other.operation_name == first.operation_name
             ] or [first]
-        elif ROOT_TYPES[Kind.QUERY] not in defs and any(
-            other.kind is Kind.MUTATION for other in others
-        ):
+        elif ROOT_TYPES[Kind.QUERY] not in defs and others:
             targets = others
         else:
             targets = [first, *others]

@@ -1,0 +1,168 @@
+(* TUI read models for GraphQL [Query.keeperTurnDiagnostics].
+
+   Source of truth for the fields TUI selects from [schema.graphql] across the
+   4 per-turn diagnostic sub-reads:
+   - [keeper_turn_transcript_query_root] ([turnTranscript])
+   - [keeper_cache_outcome_query_root] ([cacheOutcome])
+   - [keeper_provider_input_manifest_query_root] ([providerInputManifest])
+   - [keeper_provider_input_part_query_root] ([providerInputPart(index: $index)])
+
+   Run [python3 -I -S scripts/gen_tui_graphql_query.py] after editing this file
+   to regenerate the 4 query modules beside it. *)
+
+(* --- 1. Turn Transcript --- *)
+
+type transcript_role = [
+  | Tr_user <json name="USER">
+  | Tr_assistant <json name="ASSISTANT">
+  | Tr_request_failure <json name="REQUEST_FAILURE">
+] <ocaml repr="classic">
+
+type transcript_line = {
+  tl_role <json name="role"> : transcript_role;
+  tl_content <json name="content"> : string;
+  tl_ts <json name="ts"> : float;
+}
+
+type transcript_ready = {
+  ttr_found <json name="found"> : bool;
+  ttr_user <json name="user"> : transcript_line list;
+  ttr_assistant <json name="assistant"> : transcript_line list;
+}
+
+type transcript_unavailable = {
+  ttu_detail <json name="detail"> : string;
+}
+
+type transcript_result = [
+  | KeeperTurnTranscriptReady <json name="KeeperTurnTranscriptReady"> of transcript_ready
+  | KeeperTurnTranscriptUnavailable <json name="KeeperTurnTranscriptUnavailable"> of transcript_unavailable
+] <ocaml repr="classic">
+
+type turn_transcript_diagnostics = {
+  tt_keeper <json name="keeper"> : string;
+  tt_turn_ref <json name="turnRef"> : string;
+  tt_result <json name="turnTranscript"> : transcript_result;
+}
+
+type keeper_turn_transcript_query_variables = {
+  keeper : string;
+  turn_ref <json name="turnRef"> : string;
+}
+
+type keeper_turn_transcript_query_root = {
+  tt_diagnostics <json name="keeperTurnDiagnostics"> : turn_transcript_diagnostics;
+}
+
+(* --- 2. Cache Outcome --- *)
+
+type cache_outcome_error_code = [
+  | Coe_unknown_keeper <json name="UNKNOWN_KEEPER">
+  | Coe_meta_unavailable <json name="META_UNAVAILABLE">
+  | Coe_ledger_unreadable <json name="LEDGER_UNREADABLE">
+] <ocaml repr="classic">
+
+type cache_outcome_ready = {
+  cor_reading_json <json name="readingJson"> : string;
+}
+
+type cache_outcome_error = {
+  coe_code <json name="code"> : cache_outcome_error_code;
+  coe_message <json name="message"> : string;
+}
+
+type cache_outcome_result = [
+  | KeeperCacheOutcomeReady <json name="KeeperCacheOutcomeReady"> of cache_outcome_ready
+  | KeeperCacheOutcomeError <json name="KeeperCacheOutcomeError"> of cache_outcome_error
+] <ocaml repr="classic">
+
+type cache_outcome_diagnostics = {
+  co_keeper <json name="keeper"> : string;
+  co_turn_ref <json name="turnRef"> : string;
+  co_result <json name="cacheOutcome"> : cache_outcome_result;
+}
+
+type keeper_cache_outcome_query_variables = {
+  keeper : string;
+  turn_ref <json name="turnRef"> : string;
+}
+
+type keeper_cache_outcome_query_root = {
+  co_diagnostics <json name="keeperTurnDiagnostics"> : cache_outcome_diagnostics;
+}
+
+(* --- 3. Provider Input Manifest --- *)
+
+type provider_input_manifest_ready = {
+  pim_manifest_json <json name="manifestJson"> : string;
+}
+
+type provider_input_manifest_not_found = {
+  pim_not_found_detail <json name="notFoundDetail"> : string;
+}
+
+type provider_input_manifest_unavailable = {
+  pim_unavailable_detail <json name="unavailableDetail"> : string;
+}
+
+type provider_input_manifest_result = [
+  | KeeperProviderInputManifestReady <json name="KeeperProviderInputManifestReady"> of provider_input_manifest_ready
+  | KeeperProviderInputManifestNotFound <json name="KeeperProviderInputManifestNotFound"> of provider_input_manifest_not_found
+  | KeeperProviderInputManifestUnavailable <json name="KeeperProviderInputManifestUnavailable"> of provider_input_manifest_unavailable
+] <ocaml repr="classic">
+
+type provider_input_manifest_diagnostics = {
+  pim_keeper <json name="keeper"> : string;
+  pim_turn_ref <json name="turnRef"> : string;
+  pim_result <json name="providerInputManifest"> : provider_input_manifest_result;
+}
+
+type keeper_provider_input_manifest_query_variables = {
+  keeper : string;
+  turn_ref <json name="turnRef"> : string;
+}
+
+type keeper_provider_input_manifest_query_root = {
+  pim_diagnostics <json name="keeperTurnDiagnostics"> : provider_input_manifest_diagnostics;
+}
+
+(* --- 4. Provider Input Part --- *)
+
+type provider_input_part_ready = {
+  pip_part_json <json name="partJson"> : string;
+}
+
+type provider_input_part_invalid_index = {
+  pip_invalid_detail <json name="invalidDetail"> : string;
+}
+
+type provider_input_part_not_found = {
+  pip_not_found_detail <json name="notFoundDetail"> : string;
+}
+
+type provider_input_part_unavailable = {
+  pip_unavailable_detail <json name="unavailableDetail"> : string;
+}
+
+type provider_input_part_result = [
+  | KeeperProviderInputPartReady <json name="KeeperProviderInputPartReady"> of provider_input_part_ready
+  | KeeperProviderInputPartInvalidIndex <json name="KeeperProviderInputPartInvalidIndex"> of provider_input_part_invalid_index
+  | KeeperProviderInputPartNotFound <json name="KeeperProviderInputPartNotFound"> of provider_input_part_not_found
+  | KeeperProviderInputPartUnavailable <json name="KeeperProviderInputPartUnavailable"> of provider_input_part_unavailable
+] <ocaml repr="classic">
+
+type provider_input_part_diagnostics = {
+  pip_keeper <json name="keeper"> : string;
+  pip_turn_ref <json name="turnRef"> : string;
+  pip_result <json name="providerInputPart"> <graphql args="index: $index"> : provider_input_part_result;
+}
+
+type keeper_provider_input_part_query_variables = {
+  keeper : string;
+  turn_ref <json name="turnRef"> : string;
+  index : int;
+}
+
+type keeper_provider_input_part_query_root = {
+  pip_diagnostics <json name="keeperTurnDiagnostics"> : provider_input_part_diagnostics;
+}

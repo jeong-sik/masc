@@ -7,6 +7,15 @@ import { render, fireEvent, waitFor, within } from '@testing-library/react'
 import { authSession } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { toolCallsRead, toolCallsReply } from '../../test-support/tool-calls-graphql'
+import {
+  parseProviderInputManifestGql,
+  parseProviderInputPartGql,
+  parseTurnRecordGql,
+  providerInputManifestRelayData,
+  providerInputPartRelayData,
+  turnRecordRelayData,
+  turnRecordRelayNotFound,
+} from '../../test-support/turn-diagnostics-graphql'
 import { fetchKeeperPromptCaptureApi } from './keeper-prompt-api'
 import { fetchKeeperProviderInputApi, fetchKeeperTurnRecordsApi } from './keeper-turn-evidence-api'
 import { buildContextFillSeries, KeeperDebugCompanion } from './keeper-debug-companion'
@@ -223,9 +232,14 @@ describe('the debug companion', () => {
       },
       parts: [{ index: 0, kind: 'message', role: 'user', bytes: 12, sha256: 'b'.repeat(64) }],
     }
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      const body = url.includes('/prompt-capture?') ? promptCapture : url.includes('/provider-input') ? manifest : {}
+      const pi = parseProviderInputManifestGql(input, init)
+      const body = url.includes('/prompt-capture?')
+        ? promptCapture
+        : pi
+          ? providerInputManifestRelayData(pi.keeper, pi.turnRef, manifest)
+          : {}
       return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
     }))
 
@@ -279,7 +293,7 @@ describe('the debug companion', () => {
     const readFormationReplyIds: (string | null)[] = []
     const exactTurnReads: string[] = []
     let omitAutomaticMemory = false
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), 'http://localhost')
       const reply = (data: unknown) => new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } })
       if (url.pathname.endsWith('/chat/history/page')) {
@@ -300,12 +314,15 @@ describe('the debug companion', () => {
       }
       if (url.pathname.endsWith('/chat/operations')) return reply(queuedOperations())
       const replyId = url.searchParams.get('reply_id')
-      const turnRef = url.searchParams.get('turn_ref') ?? (replyId === null ? '' : 'trace#2')
+      const piGql = parseProviderInputManifestGql(input, init)
+      const partGql = parseProviderInputPartGql(input, init)
+      const trGql = parseTurnRecordGql(input, init)
+      const turnRef = piGql?.turnRef ?? partGql?.turnRef ?? trGql?.turnRef ?? url.searchParams.get('turn_ref') ?? (replyId === null ? '' : 'trace#2')
       const exactManifest = url.pathname.endsWith('/reply-evidence')
-      if (exactManifest || url.pathname.endsWith('/provider-input')) {
+      if (exactManifest || piGql !== null) {
         if (exactManifest) observedReplyIds.push(replyId ?? '')
         else observedTurns.push(turnRef)
-        const replyEvidence = exactManifest || url.searchParams.get('reply_evidence') === '1'
+        const replyEvidence = exactManifest || piGql?.includeReplyEvidence === true
         const manifest = {
           dashboard_surface: '/api/v1/keepers/:name/provider-input',
           schema: 'masc.provider-input-manifest.v1',
@@ -334,14 +351,14 @@ describe('the debug companion', () => {
             },
           } : {}),
         }
-        if (!exactManifest) return reply(manifest)
+        if (!exactManifest) return reply(providerInputManifestRelayData(keeper.name, turnRef, manifest))
         const base = { schema: 'masc.keeper-reply-evidence.v1', keeper: keeper.name, reply_id: replyId, turn_ref: turnRef }
         return reply(replyId === 'new'
           ? { ...base, status: 'captured', manifest }
           : { ...base, status: 'storage_failed' })
       }
-      if (url.pathname.endsWith('/reply-evidence/part') || url.pathname.endsWith('/provider-input/part')) {
-        const index = Number(url.searchParams.get('index'))
+      if (url.pathname.endsWith('/reply-evidence/part') || partGql !== null) {
+        const index = partGql !== null ? partGql.index : Number(url.searchParams.get('index'))
         readParts.push({ replyId, turnRef, index })
         const content = {
           dashboard_surface: '/api/v1/keepers/:name/provider-input/part',
@@ -351,7 +368,7 @@ describe('the debug companion', () => {
             ? { part: automaticContextPart, text: automaticContextText }
             : { part, text }),
         }
-        if (!url.pathname.endsWith('/reply-evidence/part')) return reply(content)
+        if (partGql !== null) return reply(providerInputPartRelayData(keeper.name, turnRef, content))
         return reply({ schema: 'masc.keeper-reply-evidence-part.v1', keeper: keeper.name, reply_id: replyId, turn_ref: turnRef, content })
       }
       if (url.pathname.endsWith('/provider-input/memory-formation')) {
@@ -374,19 +391,13 @@ describe('the debug companion', () => {
           events: [{ kind: 'recorded', at_unix: 1_800_000_100, turn_refs: ['trace#1'] }],
         })
       }
-      if (url.pathname.endsWith('/turn-records') && turnRef === 'trace#1') {
+      if (trGql !== null && trGql.turnRef === 'trace#1') {
         exactTurnReads.push(turnRef)
-        return reply({
-          keeper: keeper.name, turn_ref: turnRef, source: 'turn_record', count: 1, skipped_rows: 0,
-          entries: [{
-            diff_vs_prev: null,
-            record: {
-              ...sourceTurn, keeper: keeper.name, trace_id: 'trace', absolute_turn: 1, turn_ref: turnRef,
-              usage_scope: 'per_request', input_tokens: 100_000, output_tokens: 1_000,
-              cache_read_input_tokens: 85_000, cache_creation_input_tokens: undefined,
-            },
-          }],
-        })
+        return reply(turnRecordRelayData(keeper.name, turnRef, {
+          ...sourceTurn, keeper: keeper.name, trace_id: 'trace', absolute_turn: 1, turn_ref: turnRef,
+          usage_scope: 'per_request', input_tokens: 100_000, output_tokens: 1_000,
+          cache_read_input_tokens: 85_000, cache_creation_input_tokens: undefined,
+        }))
       }
       return reply({ rows: [] })
     }))
@@ -627,13 +638,22 @@ describe('the debug companion', () => {
       entries,
     }
     const requestedEndpoints: string[] = []
+    const requestedTurnRecordLookups: Array<{ keeper: string; turnRef: string }> = []
     let oldestOutsideWindow = false
     let oldestRetained = true
-    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       requestedEndpoints.push(url)
       const json = (data: unknown, status = 200) =>
         new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
+      const trGql = parseTurnRecordGql(input, init)
+      if (trGql) {
+        requestedTurnRecordLookups.push(trGql)
+        if (trGql.turnRef === 'trace-c#1') {
+          if (!oldestRetained) return json(turnRecordRelayNotFound(trGql.keeper, trGql.turnRef, 'Turn record absent'))
+          return json(turnRecordRelayData(trGql.keeper, trGql.turnRef, entries[2]!.record))
+        }
+      }
       if (url.includes('/chat/history/page')) {
         return json({
           messages: [
@@ -647,14 +667,6 @@ describe('the debug companion', () => {
       }
       if (url.includes('/chat/operations')) return json(queuedOperations())
       if (url.includes('/turn-records')) {
-        const exactTurnRef = new URL(url, 'http://localhost').searchParams.get('turn_ref')
-        if (exactTurnRef === 'trace-c#1') {
-          if (!oldestRetained) return json({ error: { message: 'Turn record absent' } }, 404)
-          return json({
-            keeper: keeper.name, turn_ref: exactTurnRef, source: 'turn_record',
-            count: 1, skipped_rows: 0, entries: [entries[2]],
-          })
-        }
         return oldestOutsideWindow
           ? json({ ...canonicalTurns, count: 2, entries: entries.slice(0, 2) })
           : json(canonicalTurns)
@@ -688,7 +700,7 @@ describe('the debug companion', () => {
       expect(Number(meter.getAttribute('aria-valuenow'))).toBe(85_000)
       expect(Number(meter.getAttribute('aria-valuemax'))).toBe(100_000)
     })
-    expect(requestedEndpoints).toContain(`/api/v1/keepers/${encodeURIComponent(keeper.name)}/turn-records?turn_ref=trace-c%231`)
+    expect(requestedTurnRecordLookups).toContainEqual({ keeper: keeper.name, turnRef: 'trace-c#1' })
     expect(requestedEndpoints.some((u) => toolCallsRead(u) !== null || u.includes('/raw-traces'))).toBe(false)
 
     // Closing and reopening via ⌘. opens the default Trace tab (not hijacked by stale focusTurn)

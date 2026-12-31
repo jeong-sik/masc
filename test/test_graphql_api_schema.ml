@@ -192,6 +192,8 @@ let test_permission_set_narrowing_denies_reads () =
       , "{ keeperToolCallsByExecutionIds(keeper: \"alpha\", executionIds: [\"e1\"]) { tool } }" )
     ; ( "keeperTurnRecords"
       , "{ keeperTurnRecords(keeper: \"alpha\") { skippedRows } }" )
+    ; ( "keeperTurnDiagnostics"
+      , "{ keeperTurnDiagnostics(keeper: \"alpha\", turnRef: \"trace#1\") { keeper } }" )
     ; ( "keeperFailedTurns"
       , "{ keeperFailedTurns(keepers: [\"alpha\"]) { hiddenKeepers } }" )
     ; ( "keeperTurnCollaboration"
@@ -339,6 +341,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; "laneAddonPackagePreview"
     ; "laneAddonSlice"
     ; "laneAddonActionStatus"
+    ; "keeperTurnDiagnostics"
     ; "tuiPreferences"
     ];
   List.iter
@@ -1102,6 +1105,10 @@ let test_forbidden_extensions_code_and_non_permission_failures () =
     (check_forbidden "admin denied on unshared Keeper keeperMemoryDiff"
        ~reads_keeper:deny_all_keepers ~caller:operator
        "{ keeperMemoryDiff(keeper: \"unshared-keeper\") { __typename } }");
+  ignore
+    (check_forbidden "admin denied on unshared Keeper keeperTurnDiagnostics"
+       ~reads_keeper:deny_all_keepers ~caller:operator
+       "{ keeperTurnDiagnostics(keeper: \"unshared-keeper\", turnRef: \"trace#1\") { keeper } }");
   (* 3. Input validation and ordinary store errors omit extensions. Only a
      typed Keeper roster read failure has a separate code. *)
   check_failed_no_extensions "input validation invalid Keeper roster offset"
@@ -1127,6 +1134,9 @@ let test_forbidden_extensions_code_and_non_permission_failures () =
   check_failed_no_extensions "input validation invalid providerUsageHistory days"
     ~caller:operator
     "{ providerUsageHistory(days: 30) { __typename } }";
+  check_failed_no_extensions "input validation invalid keeperTurnDiagnostics turnRef"
+    ~reads_keeper:(fun _ -> true) ~caller:operator
+    "{ keeperTurnDiagnostics(keeper: \"alpha\", turnRef: \"not-a-turn-ref\") { keeper } }";
   check_failed_no_extensions "input validation invalid configSchema target"
     ~caller:operator
     "{ configSchema(target: \"bogus\") { __typename } }"

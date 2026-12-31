@@ -277,17 +277,25 @@ function decodeWireMessageRows(raw: unknown, parts: readonly ProviderInputPart[]
 }
 
 export function decodeProviderInputSnapshot(raw: unknown): ProviderInputSnapshot | null {
-  return decodeProviderInputManifest(raw, false)
+  return decodeProviderInputManifest(raw, false, true)
 }
 
-function decodeProviderInputManifest(raw: unknown, exactReply: boolean): ProviderInputSnapshot | null {
+export function decodeProviderInputSnapshotGraphql(raw: unknown): ProviderInputSnapshot | null {
+  return decodeProviderInputManifest(raw, false, false)
+}
+
+function decodeProviderInputManifest(
+  raw: unknown,
+  exactReply: boolean,
+  requireSurface = true,
+): ProviderInputSnapshot | null {
   if (!isRecord(raw)) return null
   const hasReplyRequest = Object.hasOwn(raw, 'reply_request')
   const hasAutomaticMemoryDigest = Object.hasOwn(raw, 'automatic_memory_digest')
   const hasAutomaticWorldRecall = Object.hasOwn(raw, 'automatic_world_recall')
   const hasWireMessageRows = exactReply && Object.hasOwn(raw, 'wire_message_rows')
   if (!hasExactKeys(raw, [
-    'dashboard_surface',
+    ...(requireSurface ? ['dashboard_surface'] : []),
     'schema',
     'keeper',
     'trace_id',
@@ -315,7 +323,7 @@ function decodeProviderInputManifest(raw: unknown, exactReply: boolean): Provide
   const automaticMemoryDigest = parts === null ? null : decodeAutomaticMemoryDigest(raw.automatic_memory_digest, parts)
   const automaticWorldRecall = parts === null ? null : decodeAutomaticWorldRecall(raw.automatic_world_recall, parts)
   if (
-    raw.dashboard_surface !== '/api/v1/keepers/:name/provider-input'
+    (requireSurface && raw.dashboard_surface !== '/api/v1/keepers/:name/provider-input')
     || raw.schema !== 'masc.provider-input-manifest.v1'
     || keeper === null
     || traceId === null
@@ -358,11 +366,12 @@ function decodePartResponse(
   raw: unknown,
   expected: ExpectedProviderInputPart,
   replyEvidence: boolean,
+  requireSurface = true,
 ): ReplyProviderInputPart | null {
   if (!isRecord(raw)) return null
   const hasMemorySearch = Object.hasOwn(raw, 'memory_search_tool_use_id')
   if (!hasExactKeys(raw, [
-    'dashboard_surface',
+    ...(requireSurface ? ['dashboard_surface'] : []),
     'schema',
     'keeper',
     'turn_ref',
@@ -373,7 +382,7 @@ function decodePartResponse(
   const part = decodePart(raw.part)
   const memorySearchToolUseId = nonEmptyString(raw.memory_search_tool_use_id)
   if (
-    raw.dashboard_surface !== '/api/v1/keepers/:name/provider-input/part'
+    (requireSurface && raw.dashboard_surface !== '/api/v1/keepers/:name/provider-input/part')
     || raw.schema !== 'masc.provider-input-part.v1'
     || raw.keeper !== expected.keeper
     || raw.turn_ref !== expected.turnRef
@@ -387,11 +396,19 @@ function decodePartResponse(
 }
 
 export function decodeProviderInputPart(raw: unknown, expected: ExpectedProviderInputPart): string | null {
-  return decodePartResponse(raw, expected, false)?.text ?? null
+  return decodePartResponse(raw, expected, false, true)?.text ?? null
+}
+
+export function decodeProviderInputPartGraphql(raw: unknown, expected: ExpectedProviderInputPart): string | null {
+  return decodePartResponse(raw, expected, false, false)?.text ?? null
 }
 
 export function decodeReplyProviderInputPart(raw: unknown, expected: ExpectedProviderInputPart): ReplyProviderInputPart | null {
-  return decodePartResponse(raw, expected, true)
+  return decodePartResponse(raw, expected, true, true)
+}
+
+export function decodeReplyProviderInputPartGraphql(raw: unknown, expected: ExpectedProviderInputPart): ReplyProviderInputPart | null {
+  return decodePartResponse(raw, expected, true, false)
 }
 
 export function decodeKeeperReplyEvidence(raw: unknown, keeper: string, replyId: string): ReplyEvidence | null {

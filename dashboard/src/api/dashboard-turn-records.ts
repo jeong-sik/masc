@@ -1,10 +1,15 @@
 // MASC Dashboard — Keeper turn records / transcript.
 
 import { decodeRequestObservations, type RequestObservation } from './request-observation'
-import { get, type AbortableRequestOptions } from './core'
+import { type AbortableRequestOptions } from './core'
 import { asBoolean, asNumber } from '../lib/json-coerce'
 import { isRecord } from '../lib/type-guards'
 import { type TelemetryFreshnessMetadata } from './dashboard-shared'
+import {
+  fetchKeeperTurnTranscriptRelay,
+  type TurnTranscript,
+  type TurnTranscriptLine,
+} from './keeper-turn-transcript-relay'
 
 /** `Prompt_block_id.to_string` (lib/types/prompt_block_id.ml), in declaration order. Turn records and
  *  prompt captures both read this list. */
@@ -804,6 +809,17 @@ function decodeTurnRecordRow(raw: unknown): TurnRecordRow | null {
   }
 }
 
+export function decodeTurnRecordExact(
+  raw: unknown,
+  keeper: string,
+  turnRef: string,
+): TurnRecordEntry | null {
+  const record = decodeTurnRecordEntry(raw)
+  return record !== null && record.keeper === keeper && record.turn_ref === turnRef
+    ? record
+    : null
+}
+
 export function decodeTurnRecordLookup(
   raw: unknown, keeper: string, turnRef: string,
 ): TurnRecordEntry | null {
@@ -1294,6 +1310,8 @@ export function decodeTurnRecordsResponse(raw: unknown): TurnRecordsResponse | n
 }
 
 // ── Keeper turn transcript ──────────────────────────────
+export type { TurnTranscript, TurnTranscriptLine }
+export { fetchKeeperTurnTranscriptRelay }
 // The operator request + keeper response for one turn, joined server-side
 // on the turn_ref "<trace_id>#<absolute_turn>". Lazily fetched by the turn
 // inspector so the transcript (which can be large) never bloats the
@@ -1302,63 +1320,12 @@ export function decodeTurnRecordsResponse(raw: unknown): TurnRecordsResponse | n
 // incomplete reads are errors. `found` describes the selected user/assistant
 // arrays, with the returned source bound to this request.
 
-export type TurnTranscriptLine = {
-  role: 'user' | 'assistant' | 'request_failure'
-  content: string
-  ts: number
-}
-
-export type TurnTranscript = {
-  schema: 'masc.keeper.turn-transcript.v2'
-  keeper: string
-  turn_ref: string
-  found: boolean
-  source: 'keeper_chat_store'
-  user: TurnTranscriptLine[]
-  assistant: TurnTranscriptLine[]
-}
-
-function decodeTurnTranscriptLine(raw: unknown): TurnTranscriptLine | null {
-  if (!isRecord(raw) || !hasExactKeys(raw, ['role', 'content', 'ts'])) return null
-  if (raw.role !== 'user' && raw.role !== 'assistant' && raw.role !== 'request_failure') return null
-  if (typeof raw.content !== 'string' || typeof raw.ts !== 'number' || !Number.isFinite(raw.ts)) return null
-  return { role: raw.role, content: raw.content, ts: raw.ts }
-}
-
-export function decodeTurnTranscript(raw: unknown, expectedKeeper: string, expectedTurnRef: string): TurnTranscript | null {
-  if (!isRecord(raw) || !hasExactKeys(raw, ['schema', 'keeper', 'turn_ref', 'found', 'source', 'user', 'assistant'])) return null
-  if (raw.schema !== 'masc.keeper.turn-transcript.v2' || raw.source !== 'keeper_chat_store') return null
-  if (raw.keeper !== expectedKeeper || raw.turn_ref !== expectedTurnRef || typeof raw.found !== 'boolean') return null
-  const decodeLines = (value: unknown, side: 'user' | 'assistant'): TurnTranscriptLine[] | null => {
-    if (!Array.isArray(value)) return null
-    const lines: TurnTranscriptLine[] = []
-    for (const entry of value) {
-      const line = decodeTurnTranscriptLine(entry)
-      if (!line || (side === 'user' ? line.role !== 'user' : line.role === 'user')) return null
-      lines.push(line)
-    }
-    return lines
-  }
-  const user = decodeLines(raw.user, 'user')
-  const assistant = decodeLines(raw.assistant, 'assistant')
-  if (!user || !assistant || raw.found !== (user.length > 0 || assistant.length > 0)) return null
-  return {
-    schema: raw.schema, keeper: expectedKeeper, turn_ref: expectedTurnRef,
-    found: raw.found, source: raw.source, user, assistant,
-  }
-}
-
-export function fetchKeeperTurnTranscript(
+export async function fetchKeeperTurnTranscript(
   name: string,
   turnRef: string,
   opts?: AbortableRequestOptions,
 ): Promise<TurnTranscript> {
-  return get<Record<string, unknown>>(
-    `/api/v1/keepers/${encodeURIComponent(name)}/turn-transcript?turn_ref=${encodeURIComponent(turnRef)}`,
-    { signal: opts?.signal },
-  ).then((raw) => {
-    const decoded = decodeTurnTranscript(raw, name, turnRef)
-    if (!decoded) throw new Error('유효하지 않은 keeper turn transcript payload')
-    return decoded
-  })
+  const result = await fetchKeeperTurnTranscriptRelay(name, turnRef, opts?.signal)
+  if (!result.ok) throw new Error(result.error.message)
+  return result.value
 }

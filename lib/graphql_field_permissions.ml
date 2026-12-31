@@ -62,6 +62,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "keeperTurnToolCalls", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperToolCallsByExecutionIds", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperTurnRecords", Holds Masc_domain.CanReadState)
+  ; ("Query", "keeperTurnDiagnostics", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperFailedTurns", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperCheckpoints", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperPromptCaptures", Holds Masc_domain.CanReadState)

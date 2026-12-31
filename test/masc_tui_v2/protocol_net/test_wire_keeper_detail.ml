@@ -1026,6 +1026,206 @@ let test_keeper_waiting_inventory_wire () =
   | Error _ -> ()
   | Ok _ -> Alcotest.fail "an answer with errors and no data must fail to decode"
 
+let test_keeper_turn_diagnostics_wire () =
+  let keeper = "alpha" in
+  let turn_ref = "trace-1#7" in
+  List.iter
+    (fun (label, path) ->
+      Alcotest.(check bool) (label ^ " uses /graphql?query=") true
+        (String.starts_with ~prefix:"/graphql?query=" path);
+      Alcotest.(check bool) (label ^ " fits 7500B URL budget") true
+        (String.length path <= 7500))
+    [ ( "keeper_turn_transcript_path"
+      , Wire_turn_records.keeper_turn_transcript_path ~keeper ~turn_ref )
+    ; ( "keeper_cache_outcome_path"
+      , Wire_turn_records.keeper_cache_outcome_path ~keeper ~turn_ref )
+    ; ( "keeper_provider_input_path"
+      , Wire_turn_records.keeper_provider_input_path ~keeper ~turn_ref )
+    ; ( "keeper_provider_input_part_path"
+      , Wire_turn_records.keeper_provider_input_part_path ~keeper ~turn_ref
+          ~index:2 )
+    ];
+  (* 1. Turn transcript ready + unavailable + mismatch *)
+  let tr_ready =
+    parse_json
+      {|{"data":{"keeperTurnDiagnostics":{"keeper":"alpha","turnRef":"trace-1#7","turnTranscript":{"__typename":"KeeperTurnTranscriptReady","found":true,"user":[{"role":"USER","content":"hi","ts":1781200000.0}],"assistant":[{"role":"ASSISTANT","content":"hello","ts":1781200001.0}]}}}}|}
+  in
+  (match
+     expect_ok "decode_turn_transcript_read ready"
+       (Wire_turn_records.decode_turn_transcript_read ~keeper ~turn_ref tr_ready)
+   with
+   | Wire_turn_records.Turn_transcript_ready tr ->
+       Alcotest.(check bool) "found" true tr.found;
+       Alcotest.(check int) "1 user" 1 (List.length tr.user);
+       Alcotest.(check string) "user role" "user" (List.hd tr.user).role;
+       Alcotest.(check int) "1 assistant" 1 (List.length tr.assistant);
+       Alcotest.(check string) "assistant role" "assistant"
+         (List.hd tr.assistant).role
+   | Wire_turn_records.Turn_transcript_unavailable detail ->
+       Alcotest.fail ("unexpected unavailable: " ^ detail));
+  let tr_unavail =
+    parse_json
+      {|{"data":{"keeperTurnDiagnostics":{"keeper":"alpha","turnRef":"trace-1#7","turnTranscript":{"__typename":"KeeperTurnTranscriptUnavailable","detail":"disk busy"}}}}|}
+  in
+  (match
+     expect_ok "decode_turn_transcript_read unavailable"
+       (Wire_turn_records.decode_turn_transcript_read ~keeper ~turn_ref
+          tr_unavail)
+   with
+   | Wire_turn_records.Turn_transcript_unavailable detail ->
+       Alcotest.(check string) "unavailable detail" "disk busy" detail
+   | Wire_turn_records.Turn_transcript_ready _ ->
+       Alcotest.fail "expected unavailable");
+  ignore
+    (expect_err "turn transcript rejects found/rows contradiction"
+       (Wire_turn_records.decode_turn_transcript_read ~keeper ~turn_ref
+          (parse_json
+             {|{"data":{"keeperTurnDiagnostics":{"keeper":"alpha","turnRef":"trace-1#7","turnTranscript":{"__typename":"KeeperTurnTranscriptReady","found":true,"user":[],"assistant":[]}}}}|}))
+      : string);
+  ignore
+    (expect_err "turn transcript rejects wrong keeper envelope"
+       (Wire_turn_records.decode_turn_transcript_read ~keeper:"beta" ~turn_ref
+          tr_ready)
+      : string);
+  (* 2. Cache outcome ready + error codes *)
+  let reading_payload =
+    {|{"schema":"masc.keeper-cache-outcome.v1","keeper":"alpha","turn_ref":"trace-1#7","unattributed_rows":0,"outcome":{"kind":"turn_not_in_ledger"}}|}
+  in
+  let co_ready =
+    `Assoc
+      [ ( "data"
+        , `Assoc
+            [ ( "keeperTurnDiagnostics"
+              , `Assoc
+                  [ ("keeper", `String keeper)
+                  ; ("turnRef", `String turn_ref)
+                  ; ( "cacheOutcome"
+                    , `Assoc
+                        [ ("__typename", `String "KeeperCacheOutcomeReady")
+                        ; ("readingJson", `String reading_payload)
+                        ] )
+                  ] )
+            ] )
+      ]
+  in
+  (match
+     expect_ok "decode_cache_outcome_read ready"
+       (Wire_turn_records.decode_cache_outcome_read ~keeper ~turn_ref co_ready)
+   with
+   | Wire_turn_records.Cache_outcome_ready reading ->
+       Alcotest.(check string) "reading keeper" keeper reading.keeper
+   | Wire_turn_records.Cache_outcome_error { message; _ } ->
+       Alcotest.fail ("unexpected cache outcome error: " ^ message));
+  (match
+     expect_ok "decode_cache_outcome_read UNKNOWN_KEEPER"
+       (Wire_turn_records.decode_cache_outcome_read ~keeper ~turn_ref
+          (parse_json
+             {|{"data":{"keeperTurnDiagnostics":{"keeper":"alpha","turnRef":"trace-1#7","cacheOutcome":{"__typename":"KeeperCacheOutcomeError","code":"UNKNOWN_KEEPER","message":"unknown keeper: alpha"}}}}|}
+          ))
+   with
+   | Wire_turn_records.Cache_outcome_error
+       { code = Wire_turn_records.Cache_outcome_unknown_keeper; _ } ->
+       ()
+   | Wire_turn_records.Cache_outcome_ready _
+   | Wire_turn_records.Cache_outcome_error _ ->
+       Alcotest.fail "expected Cache_outcome_unknown_keeper");
+  (* 3. Provider input manifest ready + not_found + unavailable *)
+  let text = "exact prompt" in
+  let sha = Agent_core_sha256.to_hex (Agent_core_sha256.digest_string text) in
+  let manifest_payload =
+    Printf.sprintf
+      {|{"schema":"masc.provider-input-manifest.v1","keeper":"alpha","trace_id":"trace-1","absolute_turn":7,"turn_ref":"trace-1#7","runtime_profile":"local","captured_at":1781200000.0,"parts":[{"index":0,"kind":"system_prompt","bytes":%d,"sha256":"%s"}]}|}
+      (String.length text) sha
+  in
+  let pim_ready =
+    `Assoc
+      [ ( "data"
+        , `Assoc
+            [ ( "keeperTurnDiagnostics"
+              , `Assoc
+                  [ ("keeper", `String keeper)
+                  ; ("turnRef", `String turn_ref)
+                  ; ( "providerInputManifest"
+                    , `Assoc
+                        [ ( "__typename"
+                          , `String "KeeperProviderInputManifestReady" )
+                        ; ("manifestJson", `String manifest_payload)
+                        ] )
+                  ] )
+            ] )
+      ]
+  in
+  (match
+     expect_ok "decode_provider_input_manifest_read ready"
+       (Wire_turn_records.decode_provider_input_manifest_read ~keeper ~turn_ref
+          pim_ready)
+   with
+   | Wire_turn_records.Provider_input_manifest_ready mf ->
+       Alcotest.(check int) "1 manifest part" 1 (List.length mf.parts)
+   | Wire_turn_records.Provider_input_manifest_not_found _
+   | Wire_turn_records.Provider_input_manifest_unavailable _ ->
+       Alcotest.fail "expected manifest ready");
+  (match
+     expect_ok "decode_provider_input_manifest_read not_found"
+       (Wire_turn_records.decode_provider_input_manifest_read ~keeper ~turn_ref
+          (parse_json
+             {|{"data":{"keeperTurnDiagnostics":{"keeper":"alpha","turnRef":"trace-1#7","providerInputManifest":{"__typename":"KeeperProviderInputManifestNotFound","notFoundDetail":"absent"}}}}|}
+          ))
+   with
+   | Wire_turn_records.Provider_input_manifest_not_found detail ->
+       Alcotest.(check string) "notFoundDetail" "absent" detail
+   | Wire_turn_records.Provider_input_manifest_ready _
+   | Wire_turn_records.Provider_input_manifest_unavailable _ ->
+       Alcotest.fail "expected manifest not_found");
+  (* 4. Provider input part ready + invalid_index + not_found + unavailable *)
+  let part_payload =
+    Printf.sprintf
+      {|{"schema":"masc.provider-input-part.v1","keeper":"alpha","turn_ref":"trace-1#7","part":{"index":0,"kind":"system_prompt","bytes":%d,"sha256":"%s"},"text":"%s"}|}
+      (String.length text) sha text
+  in
+  let pip_ready =
+    `Assoc
+      [ ( "data"
+        , `Assoc
+            [ ( "keeperTurnDiagnostics"
+              , `Assoc
+                  [ ("keeper", `String keeper)
+                  ; ("turnRef", `String turn_ref)
+                  ; ( "providerInputPart"
+                    , `Assoc
+                        [ ( "__typename"
+                          , `String "KeeperProviderInputPartReady" )
+                        ; ("partJson", `String part_payload)
+                        ] )
+                  ] )
+            ] )
+      ]
+  in
+  (match
+     expect_ok "decode_provider_input_part_read ready"
+       (Wire_turn_records.decode_provider_input_part_read ~keeper ~turn_ref
+          pip_ready)
+   with
+   | Wire_turn_records.Provider_input_part_ready pc ->
+       Alcotest.(check string) "part text" text pc.text
+   | Wire_turn_records.Provider_input_part_invalid_index _
+   | Wire_turn_records.Provider_input_part_not_found _
+   | Wire_turn_records.Provider_input_part_unavailable _ ->
+       Alcotest.fail "expected part ready");
+  match
+    expect_ok "decode_provider_input_part_read invalid_index"
+      (Wire_turn_records.decode_provider_input_part_read ~keeper ~turn_ref
+         (parse_json
+            {|{"data":{"keeperTurnDiagnostics":{"keeper":"alpha","turnRef":"trace-1#7","providerInputPart":{"__typename":"KeeperProviderInputPartInvalidIndex","invalidDetail":"invalid index: -1"}}}}|}
+         ))
+  with
+  | Wire_turn_records.Provider_input_part_invalid_index detail ->
+      Alcotest.(check string) "invalidDetail" "invalid index: -1" detail
+  | Wire_turn_records.Provider_input_part_ready _
+  | Wire_turn_records.Provider_input_part_not_found _
+  | Wire_turn_records.Provider_input_part_unavailable _ ->
+      Alcotest.fail "expected part invalid_index"
+
 let suites =
   [ ( "keeper_detail"
     , [ Alcotest.test_case "keeper_efficiency_wire" `Quick
@@ -1038,6 +1238,8 @@ let suites =
             test_keeper_tool_stats_wire
       ; Alcotest.test_case "Keeper turn records wire" `Quick
             test_keeper_turn_records_wire
+      ; Alcotest.test_case "Keeper turn diagnostics GraphQL wire" `Quick
+            test_keeper_turn_diagnostics_wire
       ; Alcotest.test_case "Keeper checkpoints wire" `Quick
             test_keeper_checkpoints_wire
       ; Alcotest.test_case "Keeper metrics wire" `Quick

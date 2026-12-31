@@ -434,7 +434,10 @@ wake = "now"
 |---|---|---|
 | `patch_walk_ringing`, `patch_walk_awaited` | walk 를 부르는 중이거나 walk 가 도는 중이다 | 없다 |
 | `patch_walk_unanswered` | walk 가 잠깐 실패했다. 곧 다시 부른다 | 되풀이되면 그 Keeper 의 런타임을 본다 |
-| `patch_walk_unheard` | 이어 둔 케이블의 Gate 가 닫혔거나 걸러내기에 막혔다 | 케이블의 조건을 본다 |
+| `patch_walk_unheard`, `cause` 가 `no_walk_took` | 이어 둔 케이블의 Gate 가 닫혔거나 걸러내기에 막혔다 | 케이블의 조건을 본다 |
+| `patch_walk_unheard`, `cause` 가 `walk_refused` | 요청이 walk 까지 갔지만 walk 가 시작되지 못했다 | `patch_walk` 와 `detail` 을 본다 |
+| `patch_walk_unheard`, `cause` 가 `patches_unread` | 읽지 못한 패치 파일이 있다 | 그 파일을 고친다 |
+| `patch_walk_unheard`, 그 밖의 `cause` | 서버가 요청을 패치로 보내지 못했다 | 다음 확인을 기다린다. 되풀이되면 서버 로그를 본다 |
 | `patch_walk_unreadable` | walk 의 기록을 읽지 못했다 | 다음 확인을 기다린다. 되풀이되면 디스크를 본다 |
 | `patch_walk_held` | 제공자가 밝힌 시각까지 쉰다 | 없다. `until` 뒤에 다시 부른다 |
 | `patch_walk_refused` | Keeper 나 리뷰어 설정이 틀려 walk 가 돌 수 없다 | 설정을 고친 뒤 패치를 다시 저장한다 |

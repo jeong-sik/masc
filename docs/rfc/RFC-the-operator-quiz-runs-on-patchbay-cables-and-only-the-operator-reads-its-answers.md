@@ -833,7 +833,7 @@ OCaml.
   - `lane_addon_exact.ml` 의 코덱과 검사: `lane_addon_exact.ml:259`, `:291`, `:321~323`, `:336~338`, `:370~372`, `:1459~1461`.
   - 테마 워커 `lib/theme_studio_worker/theme_request.ml` 의 `answered`. 모르는 칸을 거절하므로 `"slot"` 이나 `"patch_walk"` 하나를 받게 한다.
   - Candle 서버는 워커가 돌려준 결과를 다시 읽는다(`lib/server/server_candle_appraiser.ml:42~56`, `:169~179`). Candle 의 판정 기록은 slot id 를 요구한다(`lib/candle/candle_appraisal.ml:6`, `:76~82`). `Patch_walk _` 답은 판정으로 쓰지 않는다. 답을 읽지 못한 때와 같은 `candle_appraisal_rejected` 로 거절한다(`server_candle_appraiser.ml:174`). walk 가 Candle 을 채우려면 그 기록부터 바꿔야 한다. 이 RFC 는 그 일을 하지 않는다.
-  - 퀴즈는 `slot` 을 읽지 않는다(`lib/operator_quiz/operator_quiz_results.ml:27~45`). trpg-table 은 모르는 칸을 건너뛴다(`addons/trpg-table/answers.py:10~13`).
+  - 퀴즈는 `slot` 을 읽지 않는다(`lib/operator_quiz/operator_quiz_results.ml:27~45`). trpg-table 은 모르는 칸을 건너뛴다(`lib/trpg_table/trpg_answer.ml` 의 `when_answered`).
 - 만드는 곳. slot 길의 끝이 `Answered` 를 만든다(`lib/server/server_lane_addon_exact.ml:264~268`). 거기서 `answered_by = Slot <slot id>` 가 된다.
 - 시험에서 `Answered` 를 만들거나 푸는 줄도 고친다. `test/test_lane_addon_exact_runner.ml:135`, `:1283`, `test/test_lane_addon_host_cycle.ml:20`, `:88`, `:932` 다.
 

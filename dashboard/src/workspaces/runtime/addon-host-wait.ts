@@ -19,9 +19,21 @@ function providerWait(attempt: RawModelAttempt | null) {
   return responses.length ? '모델 연결 한 곳 이상에서 ' + responses.join(' · ') : '모델 연결 대기'
 }
 
-function modelReason(value: unknown, attempt: RawModelAttempt | null) {
-  switch (value) {
-    case 'lane_unconfigured': return '모델 연결 미설정'
+/** Why a request did not come to a walk of a patch (`Lane_addon_exact_rings.unheard`). */
+function unheardReason(cause: unknown) {
+  switch (cause) {
+    case 'no_walk_took': return '패치의 Gate·걸러내기에 막힘'
+    case 'walk_refused': return '패치 실행이 시작되지 못함'
+    case 'patches_unread': return '패치 파일 확인 필요'
+    case 'server_stopping':
+    case 'no_server_fiber': return '서버 준비 대기'
+    default: return '패치에 전달하지 못함'
+  }
+}
+
+function modelReason(reason: Record<string, unknown> | null, attempt: RawModelAttempt | null) {
+  switch (reason?.reason) {
+    case 'lane_unconfigured': return '답할 모델·패치 없음'
     case 'lane_off': return '모델 연결 꺼짐'
     case 'no_admitted_slots': return '사용할 수 있는 모델 연결 없음'
     case 'lane_registry_unavailable': return '모델 연결 목록 확인 필요'
@@ -33,7 +45,7 @@ function modelReason(value: unknown, attempt: RawModelAttempt | null) {
     case 'patch_walk_ringing':
     case 'patch_walk_awaited': return '패치의 답 대기'
     case 'patch_walk_unanswered': return '패치에 다시 묻기 대기'
-    case 'patch_walk_unheard': return '요청을 받은 패치 없음'
+    case 'patch_walk_unheard': return unheardReason(reason?.cause)
     case 'patch_walk_unreadable': return '패치 실행 기록 확인 필요'
     case 'patch_walk_held': return '패치가 쓰는 모델 대기'
     case 'patch_walk_refused': return '패치 실행 설정 확인 필요'
@@ -68,7 +80,7 @@ export function hostWaits(instance: LaneAddonInstanceRow): HostWait[] {
     const job = typeof name === 'string' && prefix !== null && name.startsWith(prefix)
       && isRecord(outputs) && Object.hasOwn(outputs, name.slice(prefix.length))
       && isRecord(outputs[name.slice(prefix.length)]) ? name : null
-    const model = modelReason(reason?.reason, job === null ? null : attempt)
+    const model = modelReason(reason, job === null ? null : attempt)
     const status: Pick<HostWait, 'kind' | 'label'> = model !== null ? { kind: 'model', label: model }
       : reason?.reason === 'awaiting_operator' ? { kind: 'operator', label: '사용자 응답 대기' }
         : reason?.reason === 'source_unavailable' ? { kind: 'source', label: '입력 자료 확인 필요' }

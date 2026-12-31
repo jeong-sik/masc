@@ -38,16 +38,23 @@ let leads_to_a_walk (asked : Rings.asked) (event : Patchbay_signal.trigger_envel
       && String.equal output_id asked.output_id)
   |> List.is_empty |> not
 
-let walk_that_took (effect_, outcome) : Lane_addon_exact.patch_walk_ref option =
+(* A walk the event came to: [Left] when it took the event, [Right] with what it
+   said when it did not. *)
+let walk_reached (effect_, outcome) =
   match effect_ with
-  | Patchbay_engine.Trigger_patch_walk { patch_id; walk; _ } -> (
-      match outcome with
-      | Patchbay_keeper_delivery.Delivery_delivered _
-      | Patchbay_keeper_delivery.Delivery_already_held _ ->
-          Some { patch_id; walk_id = FC.slug_to_string walk.id }
-      | Patchbay_keeper_delivery.Delivery_not_delivered _
-      | Patchbay_keeper_delivery.Delivery_refused _ ->
-          None)
+  | Patchbay_engine.Trigger_patch_walk { patch_id; walk; _ } ->
+      let walk : Lane_addon_exact.patch_walk_ref =
+        { patch_id; walk_id = FC.slug_to_string walk.id }
+      in
+      Some
+        (match outcome with
+        | Patchbay_keeper_delivery.Delivery_delivered _
+        | Patchbay_keeper_delivery.Delivery_already_held _ ->
+            Either.Left walk
+        | Patchbay_keeper_delivery.Delivery_not_delivered reason ->
+            Either.Right (walk, Patchbay_passage.not_delivered_to_string reason)
+        | Patchbay_keeper_delivery.Delivery_refused refusal ->
+            Either.Right (walk, Patchbay_keeper_delivery.refusal_detail refusal))
   | Patchbay_engine.Passed_on _
   | Patchbay_engine.Wake_keeper _
   | Patchbay_engine.Withheld_from_keeper _
@@ -81,9 +88,15 @@ let route (asked : Rings.asked) =
           ~via:(Patchbay_routing.Every_cable_of patches)
           ~subject_owner:Patchbay_routing.Owner_in_backlog event
       in
-      match List.filter_map walk_that_took (pass.run pass.effects) with
-      | walk :: walks -> Rings.Reached (walk, walks)
-      | [] ->
+      match
+        List.filter_map walk_reached (pass.run pass.effects)
+        |> List.partition_map Fun.id
+      with
+      | walk :: walks, (_ : (Lane_addon_exact.patch_walk_ref * string) list) ->
+          Rings.Reached (walk, walks)
+      | [], (walk, detail) :: _ ->
+          Rings.Unheard (Rings.Walk_refused { walk; detail })
+      | [], [] ->
           if List.exists (leads_to_a_walk asked event) patches.enabled then
             Rings.Unheard Rings.No_walk_took
           else Rings.No_walk_listens)

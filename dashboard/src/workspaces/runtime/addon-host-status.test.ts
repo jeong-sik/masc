@@ -138,6 +138,17 @@ it('keeps retry times attached to their own requests as the host updates', () =>
   expect(screen.queryByText('a')).toBeNull()
 })
 
+it('tells a request that a Gate stopped from one that a walk refused', () => {
+  const unheard = (request_id: string, cause: string) => ({ request_id,
+    reason: { reason: 'patch_walk_unheard', cause, detail: 'private diagnostic' } })
+  const waiting = [unheard('gate', 'no_walk_took'), unheard('refused', 'walk_refused'), unheard('same', 'no_walk_took')]
+  const view = render(html`<${AddonHostStatus} instance=${{ ...worker, host_requests: { waiting } }} refresh=${vi.fn()} />`)
+  const group = (id: string) => screen.getByText(id).closest('details')
+  expect(group('gate')).toBe(group('same'))
+  expect(group('gate')).not.toBe(group('refused'))
+  expect(view.container.textContent).not.toContain('private diagnostic')
+})
+
 it('keeps simultaneous HTTP refusals with the current installation, attempt and model job', () => {
   const refresh = vi.fn()
   authSession.value = makeSignedInSession()

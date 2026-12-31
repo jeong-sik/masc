@@ -880,6 +880,42 @@ manifest_path = %S
     (offered_as "paused"
        (List.map (fun (port, (_ : bool)) -> (port, false)) acting_rows))
     (offered "paused");
+  (* A request leaves only while no model table is written for its output. A
+     table that is off keeps it too. *)
+  let grade_leaves lanes =
+    (match
+       Runtime_exact_output_registry.publish ~cli_runtime_ids:[] ~lanes
+         (Exact_output_fixture.resolver_snapshot ~source:"exact output jacks"
+            [ { Exact_output_fixture.id = "only"; base_url = "http://127.0.0.1:9" } ])
+     with
+    | Ok (_ : Runtime_exact_output_registry.t) -> ()
+    | Error error ->
+        Alcotest.fail (Runtime_exact_output_registry.publication_error_to_string error));
+    let reports =
+      gql_list (gql_member "availableAddons" (snapshot_for admin))
+      |> List.find (fun row ->
+             String.equal (gql_string (gql_member "installationId" row)) "reports")
+    in
+    List.assoc
+      (out_of (addon_at "reports") (FC.Out_addon_exact "grade"))
+      (jacks (gql_list (gql_member "outJacks" reports)))
+  in
+  let table ~enabled : Runtime_schema.exact_output_lane_decl =
+    { owner = Option.get (Runtime_schema.exact_lane_owner_of_key "reports/grade")
+    ; enabled
+    ; steps = Own []
+    ; slot_ids = [ "only" ]
+    ; max_output_tokens = None
+    }
+  in
+  Fun.protect
+    ~finally:(fun () ->
+      ignore (Runtime_exact_output_registry.unpublish () : (unit, _) result))
+    (fun () ->
+      Alcotest.(check (list bool))
+        "no table, a table, a table that is off" [ true; false; false ]
+        (List.map grade_leaves
+           [ []; [ table ~enabled:true ]; [ table ~enabled:false ] ]));
   (* An unsaved draft answers from the same narrowed declarations as the
      snapshot, so the worker cannot learn through a draft that an add-on it
      cannot see is installed. *)

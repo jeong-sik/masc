@@ -36,8 +36,11 @@ type unheard =
       (** A patch file could not be read, and a cable of it may listen. *)
   | Pass_raised
   | No_walk_took
-      (** A cable leads to a walk, and none took the event: a Gate is shut, a
-          filter does not match, or the walk host refused. *)
+      (** A cable leads to a walk, and the event came to none: a Gate is shut or
+          a filter does not match. *)
+  | Walk_refused of { walk : Exact.patch_walk_ref; detail : string }
+      (** The event came to walks, and none took it. This is the first of them
+          and what it said. *)
 
 type ring_result =
   | Reached of Exact.patch_walk_ref * Exact.patch_walk_ref list

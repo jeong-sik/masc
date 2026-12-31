@@ -19,6 +19,7 @@ type unheard =
   | Patches_unread
   | Pass_raised
   | No_walk_took
+  | Walk_refused of { walk : Exact.patch_walk_ref; detail : string }
 
 type ring_result =
   | Reached of Exact.patch_walk_ref * Exact.patch_walk_ref list
@@ -78,6 +79,7 @@ let unheard_name = function
   | Patches_unread -> "patches_unread"
   | Pass_raised -> "pass_raised"
   | No_walk_took -> "no_walk_took"
+  | Walk_refused _ -> "walk_refused"
 
 let unconfigured = Exact.Lane_unavailable Exact.Lane_unconfigured
 
@@ -92,13 +94,19 @@ let ring_wait_reason = function
 
 let ring_wait_to_json wait =
   let because fields = `Assoc (("reason", `String (ring_wait_reason wait)) :: fields) in
+  let of_walk ({ patch_id; walk_id } : Exact.patch_walk_ref) ~detail =
+    [ "patch_walk", `Assoc [ "patch_id", `String patch_id; "walk_id", `String walk_id ]
+    ; "detail", `String detail ] in
   match wait with
   | Ringing | Awaited | Resting Walks_refused -> because []
-  | Unreadable { walk = { patch_id; walk_id }; error } ->
+  | Unreadable { walk; error } -> because (of_walk walk ~detail:(Store_error.to_string error))
+  | Not_heard unheard ->
       because
-        [ "patch_walk", `Assoc [ "patch_id", `String patch_id; "walk_id", `String walk_id ]
-        ; "detail", `String (Store_error.to_string error) ]
-  | Not_heard unheard -> because [ "cause", `String (unheard_name unheard) ]
+        (("cause", `String (unheard_name unheard))
+         :: (match unheard with
+             | Walk_refused { walk; detail } -> of_walk walk ~detail
+             | No_server_fiber | Server_stopping | Patches_unread | Pass_raised
+             | No_walk_took -> []))
   | Resting (Held_until { until }) -> because [ "until", `Float until ]
   | Resting Nothing_listens -> Exact.not_final_to_json unconfigured
 

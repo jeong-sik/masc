@@ -572,7 +572,10 @@ export function CommandPalette(): ReactElement | null {
   const [query, setQuery] = useState('')
   const [chipScope, setChipScope] = useState<PaletteScope>('all')
   const [mruIds, setMruIds] = useState<readonly string[]>(() => readPaletteMru())
-  const [selectedIdx, setSelectedIdx] = useState(0)
+  const [selection, setSelection] = useState<{
+    readonly scopeKey: string
+    readonly id: string | null
+  }>({ scopeKey: '', id: null })
   const dialogRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
@@ -592,7 +595,12 @@ export function CommandPalette(): ReactElement | null {
     [session, mobile, activeTheme.value, activeContrast.value, userPrefs.value],
   )
 
-  const { entities, loading: entitiesLoading } = useLivePaletteEntities({
+  const {
+    entities,
+    loading: entitiesLoading,
+    failures: entityFailures,
+    retryFailed: retryEntityFailures,
+  } = useLivePaletteEntities({
     open,
     session,
     effectiveScope,
@@ -664,18 +672,28 @@ export function CommandPalette(): ReactElement | null {
     return { sections: grouped, tailMatch: tail, flatResults: flat }
   }, [effectiveScope, parsed.hasPrefix, parsed.term, mruIds, fullCatalog, scopedPool, searcher, session, query])
 
-  const clampedIdx = flatResults.length === 0 ? 0 : Math.min(selectedIdx, flatResults.length - 1)
+  const scopeKey = `${open ? '1' : '0'}:${chipScope}:${query}`
+  const firstId = flatResults[0]?.item.id ?? null
+  const activeSelectedId = selection.scopeKey === scopeKey && selection.id !== null
+    ? selection.id
+    : firstId
+  const selectedIdx = activeSelectedId === null
+    ? -1
+    : flatResults.findIndex((match) => match.item.id === activeSelectedId)
 
   useEffect(() => {
-    setSelectedIdx(0)
-  }, [query, chipScope, open])
+    if (!open) return
+    if (selection.scopeKey !== scopeKey || (selection.id === null && firstId !== null)) {
+      setSelection({ scopeKey, id: firstId })
+    }
+  }, [open, scopeKey, firstId, selection.scopeKey, selection.id])
 
   useEffect(() => {
     if (!open) return
     setQuery('')
     setChipScope('all')
     setMruIds(readPaletteMru())
-    setSelectedIdx(0)
+    setSelection({ scopeKey: '', id: null })
     queueMicrotask(() => inputRef.current?.focus())
   }, [open])
 
@@ -717,10 +735,10 @@ export function CommandPalette(): ReactElement | null {
   }, [])
 
   useEffect(() => {
-    if (!open) return
+    if (!open || selectedIdx < 0) return
     const selectedEl = listRef.current?.querySelector('.ap-cmdk-item.is-selected') as HTMLElement | null
     selectedEl?.scrollIntoView?.({ block: 'nearest' })
-  }, [clampedIdx, open, query, chipScope])
+  }, [selectedIdx, activeSelectedId, open, query, chipScope])
 
   const backdrop = useBackdropPress(closeCommandPalette)
   if (!open) return null
@@ -747,17 +765,24 @@ export function CommandPalette(): ReactElement | null {
     if (isImeComposing(event) || !isUnmodifiedKeyDown(event)) return
     if (event.key === 'ArrowDown') {
       event.preventDefault()
-      setSelectedIdx((i) => (flatResults.length === 0 ? 0 : (i + 1) % flatResults.length))
+      if (flatResults.length === 0) return
+      const nextIdx = selectedIdx < 0 ? 0 : (selectedIdx + 1) % flatResults.length
+      setSelection({ scopeKey, id: flatResults[nextIdx]?.item.id ?? null })
       return
     }
     if (event.key === 'ArrowUp') {
       event.preventDefault()
-      setSelectedIdx((i) => (flatResults.length === 0 ? 0 : (i - 1 + flatResults.length) % flatResults.length))
+      if (flatResults.length === 0) return
+      const nextIdx = selectedIdx < 0
+        ? flatResults.length - 1
+        : (selectedIdx - 1 + flatResults.length) % flatResults.length
+      setSelection({ scopeKey, id: flatResults[nextIdx]?.item.id ?? null })
       return
     }
     if (event.key === 'Enter') {
       event.preventDefault()
-      if (!event.repeat) execute(flatResults[clampedIdx]?.item)
+      // Never execute a replacement row if the pinned command ID disappeared during a live update.
+      if (!event.repeat && selectedIdx >= 0) execute(flatResults[selectedIdx]?.item)
     }
   }
 
@@ -765,7 +790,7 @@ export function CommandPalette(): ReactElement | null {
   const renderOption = (match: CommandSearchMatch<PaletteCommand>) => {
     const idx = runningIndex++
     const { item, labelRanges } = match
-    const selected = idx === clampedIdx
+    const selected = idx === selectedIdx
     // A phone has no keyboard to press a shortcut with.
     const shortcut = mobile ? undefined : item.shortcut
     return html`
@@ -783,7 +808,7 @@ export function CommandPalette(): ReactElement | null {
         onMouseDown=${(event: ReactMouseEvent) => {
           if (event.button === 0) event.preventDefault()
         }}
-        onMouseMove=${() => setSelectedIdx(idx)}
+        onMouseMove=${() => setSelection({ scopeKey, id: item.id })}
         onClick=${() => execute(item)}
       >
         <div className="ap-cmdk-item-main">
@@ -830,7 +855,7 @@ export function CommandPalette(): ReactElement | null {
             aria-describedby=${mobile ? undefined : 'ap-cmdk-keys'}
             aria-expanded=${flatResults.length > 0}
             aria-controls=${flatResults.length > 0 ? 'ap-cmdk-list' : undefined}
-            aria-activedescendant=${flatResults[clampedIdx] ? `ap-cmdk-opt-${clampedIdx}` : undefined}
+            aria-activedescendant=${selectedIdx >= 0 ? `ap-cmdk-opt-${selectedIdx}` : undefined}
             aria-autocomplete="list"
             placeholder=${isMember ? '화면, @Keeper, #Task, !Goal, >명령 검색…' : '화면, 계정, 설정 검색…'}
             value=${query}
@@ -871,10 +896,40 @@ export function CommandPalette(): ReactElement | null {
           </div>
         `}
 
+        ${entityFailures.length > 0 && html`
+          <div className="ap-cmdk-error-bar" role="alert" data-testid="cmdk-entity-error">
+            <span className="ap-cmdk-error-text">
+              읽기 실패 (${entityFailures.map((f) => f.label).join(', ')}): ${entityFailures[0]!.message}
+            </span>
+            <button
+              type="button"
+              className="ap-cmdk-retry"
+              disabled=${entitiesLoading}
+              onMouseDown=${(event: ReactMouseEvent) => {
+                if (event.button === 0) event.preventDefault()
+              }}
+              onClick=${() => {
+                retryEntityFailures()
+                inputRef.current?.focus()
+              }}
+            >
+              다시 불러오기
+            </button>
+          </div>
+        `}
+
         <div ref=${listRef} id="ap-cmdk-list" className="ap-cmdk-list"
           role=${flatResults.length > 0 ? 'listbox' : 'status'} aria-label=${flatResults.length > 0 ? '명령 결과' : undefined}>
           ${flatResults.length === 0
-            ? html`<div className="ap-cmdk-empty">${entitiesLoading ? '항목을 불러오는 중…' : '일치하는 명령이 없습니다.'}</div>`
+            ? html`
+                <div className="ap-cmdk-empty">
+                  ${entitiesLoading
+                    ? '항목을 불러오는 중…'
+                    : entityFailures.length > 0
+                      ? '일부 실시간 항목을 불러오지 못했습니다. 위에서 다시 불러오세요.'
+                      : '일치하는 명령이 없습니다.'}
+                </div>
+              `
             : html`
                 ${sections.map((section) => html`
                   <${Fragment} key=${section.id}>

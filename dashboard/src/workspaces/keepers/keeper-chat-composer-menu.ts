@@ -48,7 +48,6 @@ import {
 } from './keeper-changed-files-api'
 import { chatApprovalsOf } from './keeper-chat-approvals'
 import type { KeeperChatDraft } from './keeper-chat-draft'
-import type { SendIntent } from './keeper-chat-send'
 import { NOT_STARTED_LABEL, keeperPhaseLabel, parseKeeperPhase } from './keeper-health'
 import {
   interruptKeeperTurnAction,
@@ -163,7 +162,6 @@ export interface BuildKeeperSlashOptions {
   readonly session: AuthSession
   readonly draft: KeeperChatDraft
   readonly pendingApprovalCount: number
-  readonly onSubmit: (intent: SendIntent) => Promise<void>
   readonly onInsertToken: (token: string) => void
   readonly onClearTriggerText: (keepFocus?: boolean) => void
   readonly onClearDraft?: () => void
@@ -179,7 +177,6 @@ export function buildKeeperSlashCommands(opts: BuildKeeperSlashOptions): readonl
     session,
     draft,
     pendingApprovalCount,
-    onSubmit,
     onInsertToken,
     onClearTriggerText,
     onClearDraft,
@@ -234,10 +231,7 @@ export function buildKeeperSlashCommands(opts: BuildKeeperSlashOptions): readonl
         ? `대기 중인 승인 ${pendingApprovalCount}건 중 맨 위 승인`
         : '대기 중인 승인 없음',
       keywords: ['승인', 'approve', 'ok', 'allow'],
-      onSelect: () => {
-        draft.text.value = '/승인'
-        void onSubmit('queue')
-      },
+      onSelect: () => onInsertToken('/승인'),
     },
     {
       id: 'slash:deny',

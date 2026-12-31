@@ -358,14 +358,18 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
     expect(dialog).not.toBeNull()
     const controls = within(dialog)
     const input = controls.getByRole('combobox', { name: '명령 검색' })
-    const last = controls.getByRole('button', { name: /팔레트 닫기/ })
+    const close = controls.getByRole('button', { name: /팔레트 닫기/ })
+    const scopeGroup = controls.queryByRole('group', { name: '검색 범위' })
+    const scopeButtons = scopeGroup ? within(scopeGroup).getAllByRole('button') : []
+    const last = scopeButtons.at(-1) ?? close
     expect(controls.getAllByRole('option').every((el) => el.tabIndex === -1)).toBe(true)
     expect(document.activeElement).toBe(input)
-    last.focus()
+    close.focus()
     const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
-    last.dispatchEvent(enter)
+    close.dispatchEvent(enter)
     expect(enter.defaultPrevented).toBe(false)
     expect(commandPaletteOpen.peek()).toBe(true)
+    last.focus()
     await act(async () => {
       last.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))
       await Promise.resolve()

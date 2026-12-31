@@ -9,20 +9,16 @@
   min-width: 0;
 }
 
-.kp-composer-field {
+.kp-composer-menu-anchor {
   position: relative;
-  display: flex;
-  flex-direction: column;
+  height: 0;
+  margin-bottom: calc(-1 * var(--sp-2));
   min-width: 0;
 }
 
-.kp-composer-field .kp-textarea {
-  width: 100%;
-}
-
-.kp-composer-field .kp-composer-slash-menu {
+.kp-composer-menu-anchor .kp-composer-slash-menu {
   top: auto;
-  bottom: calc(100% + var(--sp-1));
+  bottom: var(--sp-1);
   left: 0;
   right: auto;
   width: min(100%, 440px);
@@ -313,9 +309,9 @@
 
 /* When the actions would squeeze the field below its writing width,
    let them wrap together below a full-width draft. */
-.ap-shell[data-mobile="true"] .kp-composer > .kp-composer-field {
-  flex: 1 1 12em;
-  min-width: 0;
+.ap-shell[data-mobile="true"] .kp-composer > .kp-composer-menu-anchor {
+  flex: 1 1 100%;
+  margin-bottom: calc(-1 * var(--sp-1));
 }
 
 .ap-shell[data-mobile="true"] .kp-composer .kp-composer-slash-menu {

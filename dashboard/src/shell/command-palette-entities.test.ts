@@ -341,7 +341,16 @@ describe('CommandPalette live entities, prefixes & MRU', () => {
           projection: 'paused',
         })
       }
-      return Response.json({ data: {} })
+      return Response.json({
+        data: {
+          boardPosts: { edges: [], unreadableSources: [] },
+          publishedArtifacts: {
+            __typename: 'PublishedArtifactsListing',
+            publishedArtifacts: [],
+            diagnostics: [],
+          },
+        },
+      })
     }))
 
     commandPaletteOpen.value = true
@@ -462,7 +471,16 @@ describe('CommandPalette live entities, prefixes & MRU', () => {
       const bodyText = typeof init?.body === 'string' ? init.body : ''
       const isWiki = url.search.includes('WikiTabIndexQuery') || bodyText.includes('WikiTabIndexQuery')
       if (isWiki) return wikiPending
-      return Response.json({ data: {} })
+      return Response.json({
+        data: {
+          boardPosts: { edges: [], unreadableSources: [] },
+          publishedArtifacts: {
+            __typename: 'PublishedArtifactsListing',
+            publishedArtifacts: [],
+            diagnostics: [],
+          },
+        },
+      })
     }))
 
     commandPaletteOpen.value = true
@@ -522,5 +540,148 @@ describe('CommandPalette live entities, prefixes & MRU', () => {
       expect(container.querySelector('[data-command-id="wiki:ab-guide"]')).not.toBeNull()
       expect(container.querySelector('.ap-cmdk-loading')).toBeNull()
     })
+  })
+
+  it('surfaces live read failures honestly and retries failed buckets without locking them out', async () => {
+    let wikiAttempts = 0
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), window.location.origin)
+      const bodyText = typeof init?.body === 'string' ? init.body : ''
+      const isWiki = url.search.includes('WikiTabIndexQuery') || bodyText.includes('WikiTabIndexQuery')
+      if (isWiki) {
+        wikiAttempts += 1
+        if (wikiAttempts === 1) {
+          return new Response(JSON.stringify({ error: 'wiki upstream down' }), {
+            status: 503,
+            headers: { 'content-type': 'application/json' },
+          })
+        }
+        return Response.json({
+          data: {
+            wikiIndex: {
+              pagesTotal: 1,
+              pagesReadable: 1,
+              pagesUnreadable: 0,
+              pages: {
+                totalCount: 1,
+                edges: [{
+                  cursor: 'c1',
+                  node: {
+                    id: 'wiki:recovered',
+                    slug: 'recovered',
+                    title: 'Recovered Wiki Doc',
+                    summary: '',
+                    source: 'RESEARCH',
+                    updated: '2026-12-31T00:00:00Z',
+                    revision: 1,
+                    tags: [],
+                    backlinkCount: 0,
+                    __typename: 'WikiPage',
+                  },
+                }],
+                pageInfo: { endCursor: 'c1', hasNextPage: false },
+              },
+              tags: [],
+              sources: [],
+              lint: { totalFindings: 0 },
+            },
+          },
+        })
+      }
+      return Response.json({
+        data: {
+          boardPosts: { edges: [], unreadableSources: [] },
+          publishedArtifacts: {
+            __typename: 'PublishedArtifactsListing',
+            publishedArtifacts: [],
+            diagnostics: [],
+          },
+        },
+      })
+    }))
+
+    commandPaletteOpen.value = true
+    const { container } = await act(async () => render(h(CommandPalette, {})))
+
+    // Click Board·Wiki chip -> triggers immediate fill -> Wiki fails 503
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-palette-scope="knowledge"]')!)
+    })
+
+    await waitFor(() => {
+      const errBar = container.querySelector('[data-testid="cmdk-entity-error"]')
+      expect(errBar).not.toBeNull()
+      expect(errBar?.textContent).toContain('Wiki')
+    })
+    expect(container.querySelector('.ap-cmdk-empty')?.textContent).not.toBe('일치하는 명령이 없습니다.')
+
+    // Clicking retry re-fetches Wiki and clears the error banner
+    await act(async () => {
+      fireEvent.click(container.querySelector('.ap-cmdk-retry')!)
+    })
+    await waitFor(() => {
+      expect(container.querySelector('[data-command-id="wiki:recovered"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="cmdk-entity-error"]')).toBeNull()
+    })
+    expect(wikiAttempts).toBe(2)
+  })
+
+  it('tracks selection by command id and never executes a replacement command when the selected item disappears', async () => {
+    const [alpha, beta] = keeperRosterRows([
+      { name: 'alpha-k', phase: 'running', paused: false, keepalive_running: true, ownership: { kind: 'operator' } },
+      { name: 'beta-k', phase: 'running', paused: false, keepalive_running: true, ownership: { kind: 'operator' } },
+    ])
+    const publishKeepers = async (rows: typeof alpha[]) => {
+      resourceCache.invalidateKey(keeperRosterSources.listing)
+      await resourceCache.fetch<KeeperListing>(
+        keeperRosterSources.listing,
+        async () => ok({
+          rows: rows.filter((r): r is NonNullable<typeof r> => r !== undefined),
+          observerInstance: 'obs-1',
+          hasCandleProjection: false,
+          readOrder: 1,
+        }),
+        { reason: 'manual' },
+      )
+    }
+    await publishKeepers([alpha, beta])
+
+    commandPaletteOpen.value = true
+    const { container } = await act(async () => render(h(CommandPalette, {})))
+    const input = container.querySelector<HTMLInputElement>('.ap-cmdk-input')!
+
+    // Filter to @ scope so alpha-k is selected at index 0
+    await act(async () => {
+      fireEvent.input(input, { target: { value: '@' } })
+    })
+    expect(container.querySelector('.ap-cmdk-item.is-selected')?.getAttribute('data-command-id')).toBe('keeper:alpha-k')
+
+    // Case 1: New keeper prepends before alpha-k -> selection follows keeper:alpha-k instead of executing the new index 0
+    const [aardvark] = keeperRosterRows([
+      { name: 'aardvark-k', phase: 'running', paused: false, keepalive_running: true, ownership: { kind: 'operator' } },
+    ])
+    await act(async () => {
+      await publishKeepers([aardvark, alpha, beta])
+    })
+    expect(container.querySelector('.ap-cmdk-item.is-selected')?.getAttribute('data-command-id')).toBe('keeper:alpha-k')
+
+    // Case 2: alpha-k disappears completely -> NO replacement item becomes selected and Enter is a safe no-op
+    await act(async () => {
+      await publishKeepers([beta])
+    })
+    expect(container.querySelector('.ap-cmdk-item.is-selected')).toBeNull()
+    expect(input.getAttribute('aria-activedescendant')).toBeNull()
+    const beforeRoute = routeAddress(currentRoute.peek())
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' })
+    })
+    expect(commandPaletteOpen.value).toBe(true)
+    expect(routeAddress(currentRoute.peek())).toBe(beforeRoute)
+
+    // ArrowDown explicitly selects the new first row (keeper:beta-k)
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'ArrowDown' })
+    })
+    expect(container.querySelector('.ap-cmdk-item.is-selected')?.getAttribute('data-command-id')).toBe('keeper:beta-k')
   })
 })

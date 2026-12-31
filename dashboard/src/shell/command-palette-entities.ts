@@ -101,6 +101,50 @@ export interface PaletteSectionGroup {
   readonly matches: readonly CommandSearchMatch<PaletteCommand>[]
 }
 
+export type LiveEntityBucket =
+  | 'keepers'
+  | 'tasks'
+  | 'goals'
+  | 'board'
+  | 'artifacts'
+  | 'wiki'
+  | 'sandboxes'
+
+export interface LiveEntityFailure {
+  readonly bucket: LiveEntityBucket
+  readonly label: string
+  readonly message: string
+}
+
+const BUCKET_LABELS: Readonly<Record<LiveEntityBucket, string>> = {
+  keepers: 'Keepers',
+  tasks: 'Tasks',
+  goals: 'Goals',
+  board: 'Board',
+  artifacts: 'Artifacts',
+  wiki: 'Wiki',
+  sandboxes: '샌드박스',
+}
+
+function bucketMatchesScope(bucket: LiveEntityBucket, scope: PaletteScope): boolean {
+  switch (scope) {
+    case 'all':
+      return true
+    case 'keepers':
+      return bucket === 'keepers'
+    case 'tasks':
+      return bucket === 'tasks'
+    case 'goals':
+      return bucket === 'goals'
+    case 'knowledge':
+      return bucket === 'board' || bucket === 'artifacts' || bucket === 'wiki'
+    case 'sandboxes':
+      return bucket === 'sandboxes'
+    case 'commands':
+      return false
+  }
+}
+
 export interface LiveEntitySnapshot {
   readonly keepers: readonly KeeperRosterItem[]
   readonly tasks: readonly TaskItem[]
@@ -628,6 +672,8 @@ export function readWarmWikiPages(): readonly WikiPageListNode[] {
  * - Always reads warm caches synchronously (`0` network fetches when `open && effectiveScope === 'all' && term === ''`).
  * - Lazily fills missing entity sources in the background ONLY on explicit prefix,
  *   scope chip selection, or non-empty search query (120ms debounce).
+ * - Surfaces real per-bucket read failures honestly and allows retrying failed buckets
+ *   (failed buckets are never locked in `filledRef`).
  */
 export function useLivePaletteEntities(opts: {
   readonly open: boolean
@@ -637,6 +683,8 @@ export function useLivePaletteEntities(opts: {
 }): {
   readonly entities: LiveEntityCommandSet
   readonly loading: boolean
+  readonly failures: readonly LiveEntityFailure[]
+  readonly retryFailed: () => void
 } {
   const { open, session, effectiveScope, term } = opts
   const epoch = sessionEpoch.value
@@ -652,10 +700,12 @@ export function useLivePaletteEntities(opts: {
   const sandboxObs = resourceCache.observe<SandboxFleetRead>(SANDBOXES_KEY).value
 
   const [wikiRev, setWikiRev] = useState(0)
+  const [wikiError, setWikiError] = useState<string | null>(null)
+  const [thrownErrors, setThrownErrors] = useState<Readonly<Partial<Record<LiveEntityBucket, string>>>>({})
   const [loading, setLoading] = useState(false)
   const sessionAbortRef = useRef<AbortController | null>(null)
   const filledRef = useRef<Set<string>>(new Set())
-  const inFlightRef = useRef(0)
+  const inFlightKeysRef = useRef<Set<string>>(new Set())
 
   // Open-session lifecycle: abort in-flight workspace snapshots ONLY when the palette
   // closes, sessionEpoch advances, or the component unmounts — never mid-typing.
@@ -664,7 +714,9 @@ export function useLivePaletteEntities(opts: {
       sessionAbortRef.current?.abort('palette_closed')
       sessionAbortRef.current = null
       filledRef.current.clear()
-      inFlightRef.current = 0
+      inFlightKeysRef.current.clear()
+      setWikiError(null)
+      setThrownErrors({})
       setLoading(false)
       return
     }
@@ -674,7 +726,7 @@ export function useLivePaletteEntities(opts: {
       controller.abort('palette_session_ended')
       if (sessionAbortRef.current === controller) sessionAbortRef.current = null
       filledRef.current.clear()
-      inFlightRef.current = 0
+      inFlightKeysRef.current.clear()
     }
   }, [open, epoch])
 
@@ -698,10 +750,190 @@ export function useLivePaletteEntities(opts: {
     }
   }, [isMember, isAdmin, rosterObs, execObs, planObs, boardObs, artifactsObs, sandboxObs, wikiPages])
 
+  const allFailures = useMemo<readonly LiveEntityFailure[]>(() => {
+    if (!open || !isMember) return []
+    const list: LiveEntityFailure[] = []
+    const add = (bucket: LiveEntityBucket, message: string | null | undefined) => {
+      if (!message) return
+      list.push({ bucket, label: BUCKET_LABELS[bucket], message })
+    }
+
+    if (rosterObs.kind === 'failed') add('keepers', rosterObs.error.message)
+    else if (thrownErrors.keepers) add('keepers', thrownErrors.keepers)
+
+    if (execObs.kind === 'failed') add('tasks', execObs.error.message)
+    else if (thrownErrors.tasks) add('tasks', thrownErrors.tasks)
+
+    if (planObs.kind === 'failed') add('goals', planObs.error.message)
+    else if (thrownErrors.goals) add('goals', thrownErrors.goals)
+
+    if (boardObs.kind === 'failed') add('board', boardObs.error.message)
+    else if (thrownErrors.board) add('board', thrownErrors.board)
+
+    if (artifactsObs.kind === 'failed') add('artifacts', artifactsObs.error.message)
+    else if (thrownErrors.artifacts) add('artifacts', thrownErrors.artifacts)
+
+    if (wikiError) add('wiki', wikiError)
+    else if (thrownErrors.wiki) add('wiki', thrownErrors.wiki)
+
+    if (isAdmin) {
+      if (sandboxObs.kind === 'failed') {
+        add('sandboxes', sandboxObs.error.message)
+      } else if (
+        sandboxObs.kind === 'value'
+        && !('observation' in sandboxObs.data)
+        && sandboxObs.data.probe.kind.kind === 'known'
+        && sandboxObs.data.probe.kind.code === 'error'
+      ) {
+        add('sandboxes', sandboxObs.data.probe.error ?? '샌드박스 상태를 측정하지 못했습니다.')
+      } else if (thrownErrors.sandboxes) {
+        add('sandboxes', thrownErrors.sandboxes)
+      }
+    }
+
+    return list
+  }, [open, isMember, isAdmin, rosterObs, execObs, planObs, boardObs, artifactsObs, sandboxObs, wikiError, thrownErrors])
+
+  const failures = useMemo(
+    () => allFailures.filter((item) => bucketMatchesScope(item.bucket, effectiveScope)),
+    [allFailures, effectiveScope],
+  )
+
   const entities = useMemo(
     () => buildLiveEntityCommands(session, snapshot),
     [session, snapshot],
   )
+
+  const runBuckets = (
+    buckets: readonly ('keepers' | 'work' | 'board' | 'artifacts' | 'wiki' | 'sandboxes')[],
+    reason: 'mount' | 'manual',
+  ) => {
+    const controller = sessionAbortRef.current
+    const startEpoch = currentSessionEpoch()
+    if (!controller || controller.signal.aborted || !isEpochCurrent(startEpoch)) return
+
+    const clearThrown = (keys: readonly LiveEntityBucket[]) => {
+      setThrownErrors((prev) => {
+        let changed = false
+        const next: Partial<Record<LiveEntityBucket, string>> = { ...prev }
+        for (const k of keys) {
+          if (next[k] !== undefined) {
+            delete next[k]
+            changed = true
+          }
+        }
+        return changed ? next : prev
+      })
+    }
+
+    const recordThrown = (keys: readonly LiveEntityBucket[], cause: unknown) => {
+      const msg = cause instanceof Error ? cause.message : String(cause)
+      setThrownErrors((prev) => {
+        const next: Partial<Record<LiveEntityBucket, string>> = { ...prev }
+        for (const k of keys) next[k] = msg
+        return next
+      })
+    }
+
+    const launch = (
+      bucketKey: string,
+      errorBuckets: readonly LiveEntityBucket[],
+      run: () => Promise<boolean>,
+    ) => {
+      const key = `${startEpoch}:${bucketKey}`
+      if (reason !== 'manual' && filledRef.current.has(key)) return
+      if (inFlightKeysRef.current.has(key)) return
+      inFlightKeysRef.current.add(key)
+      clearThrown(errorBuckets)
+      setLoading(true)
+
+      void run()
+        .then((succeeded) => {
+          if (!isEpochCurrent(startEpoch) || controller.signal.aborted) return
+          if (succeeded) {
+            filledRef.current.add(key)
+          } else {
+            filledRef.current.delete(key)
+          }
+        })
+        .catch((cause) => {
+          filledRef.current.delete(key)
+          if (!isEpochCurrent(startEpoch) || controller.signal.aborted) return
+          recordThrown(errorBuckets, cause)
+        })
+        .finally(() => {
+          inFlightKeysRef.current.delete(key)
+          if (!isEpochCurrent(startEpoch) || controller.signal.aborted) return
+          if (inFlightKeysRef.current.size === 0) {
+            setLoading(false)
+          }
+        })
+    }
+
+    for (const bucket of buckets) {
+      switch (bucket) {
+        case 'keepers':
+          launch('keepers', ['keepers'], async () => {
+            await loadKeeperRoster(reason)
+            return resourceCache.peek<KeeperListing>(keeperRosterSources.listing)?.kind === 'value'
+          })
+          break
+        case 'work':
+          launch('work', ['tasks', 'goals'], async () => {
+            await loadTaskSources(reason)
+            return resourceCache.peek<ExecutionTasks>(executionKey)?.kind === 'value'
+              && resourceCache.peek<PlanningTasks>(planningKey)?.kind === 'value'
+          })
+          break
+        case 'board':
+          launch('knowledge:board', ['board'], async () => {
+            const res = await readBoardFeed(reason)
+            return res !== null && resourceCache.peek<BoardFeedCache>(BOARD_FEED_CACHE_KEY)?.kind === 'value'
+          })
+          break
+        case 'artifacts':
+          launch('knowledge:artifacts', ['artifacts'], async () => {
+            const res = await readPublishedArtifactsList(reason)
+            return res.kind === 'value'
+          })
+          break
+        case 'wiki':
+          launch('knowledge:wiki', ['wiki'], async () => {
+            setWikiError(null)
+            const res = await fetchRelayQuery<WikiTabIndexQuery>(
+              wikiTabIndexQuery,
+              wikiPageQueryVariables(DEFAULT_WIKI_PAGE_FILTERS),
+              { signal: controller.signal },
+            )
+            if (!isEpochCurrent(startEpoch) || controller.signal.aborted) return false
+            if (res.ok) {
+              setWikiError(null)
+              setWikiRev((v) => v + 1)
+              return true
+            }
+            if (res.error.kind !== 'aborted' && res.error.kind !== 'epoch_stale') {
+              setWikiError(res.error.message)
+            }
+            return false
+          })
+          break
+        case 'sandboxes':
+          if (!isAdmin) break
+          launch('sandboxes', ['sandboxes'], async () => {
+            await loadSandboxFleet(reason)
+            const obs = resourceCache.peek<SandboxFleetRead>(SANDBOXES_KEY)
+            if (obs?.kind !== 'value') return false
+            if ('observation' in obs.data) return false
+            return !(obs.data.probe.kind.kind === 'known' && obs.data.probe.kind.code === 'error')
+          })
+          break
+      }
+    }
+
+    if (inFlightKeysRef.current.size === 0) {
+      setLoading(false)
+    }
+  }
 
   // Lazy background fill — NEVER runs when opened with empty query and `all` scope.
   useEffect(() => {
@@ -714,65 +946,14 @@ export function useLivePaletteEntities(opts: {
       return
     }
 
-    const startEpoch = currentSessionEpoch()
     const debounceMs = isScoped ? 0 : UNPREFIXED_FILL_DEBOUNCE_MS
-
     const triggerFill = () => {
-      const controller = sessionAbortRef.current
-      if (!controller || controller.signal.aborted || !isEpochCurrent(startEpoch)) return
-
-      const trackBucket = (bucket: string, run: () => Promise<unknown>): void => {
-        const key = `${startEpoch}:${bucket}`
-        if (filledRef.current.has(key)) return
-        filledRef.current.add(key)
-        inFlightRef.current += 1
-        setLoading(true)
-        void run()
-          .catch(() => undefined)
-          .finally(() => {
-            inFlightRef.current = Math.max(0, inFlightRef.current - 1)
-            if (controller.signal.aborted || !isEpochCurrent(startEpoch)) {
-              filledRef.current.delete(key)
-              return
-            }
-            if (inFlightRef.current === 0) {
-              setLoading(false)
-            }
-          })
-      }
-
-      const wantKeepers = effectiveScope === 'keepers' || effectiveScope === 'all'
-      const wantWork = effectiveScope === 'tasks' || effectiveScope === 'goals' || effectiveScope === 'all'
-      const wantKnowledge = effectiveScope === 'knowledge' || effectiveScope === 'all'
-      const wantSandboxes = isAdmin && (effectiveScope === 'sandboxes' || effectiveScope === 'all')
-
-      if (wantKeepers) {
-        trackBucket('keepers', () => loadKeeperRoster('mount'))
-      }
-      if (wantWork) {
-        trackBucket('work', () => loadTaskSources('mount'))
-      }
-      if (wantKnowledge) {
-        trackBucket('knowledge:board', () => readBoardFeed('mount'))
-        trackBucket('knowledge:artifacts', () => readPublishedArtifactsList('mount'))
-        trackBucket('knowledge:wiki', async () => {
-          const res = await fetchRelayQuery<WikiTabIndexQuery>(
-            wikiTabIndexQuery,
-            wikiPageQueryVariables(DEFAULT_WIKI_PAGE_FILTERS),
-            { signal: controller.signal },
-          )
-          if (res.ok && isEpochCurrent(startEpoch) && !controller.signal.aborted) {
-            setWikiRev((v) => v + 1)
-          }
-        })
-      }
-      if (wantSandboxes) {
-        trackBucket('sandboxes', () => loadSandboxFleet('mount'))
-      }
-
-      if (inFlightRef.current === 0) {
-        setLoading(false)
-      }
+      const wanted: ('keepers' | 'work' | 'board' | 'artifacts' | 'wiki' | 'sandboxes')[] = []
+      if (effectiveScope === 'keepers' || effectiveScope === 'all') wanted.push('keepers')
+      if (effectiveScope === 'tasks' || effectiveScope === 'goals' || effectiveScope === 'all') wanted.push('work')
+      if (effectiveScope === 'knowledge' || effectiveScope === 'all') wanted.push('board', 'artifacts', 'wiki')
+      if (isAdmin && (effectiveScope === 'sandboxes' || effectiveScope === 'all')) wanted.push('sandboxes')
+      runBuckets(wanted, 'mount')
     }
 
     if (debounceMs === 0) {
@@ -786,5 +967,27 @@ export function useLivePaletteEntities(opts: {
     }
   }, [open, isMember, isAdmin, effectiveScope, term, epoch])
 
-  return { entities, loading: loading && effectiveScope !== 'commands' }
+  const retryFailed = () => {
+    if (!open || !isMember || failures.length === 0) return
+    const toRetry = new Set<'keepers' | 'work' | 'board' | 'artifacts' | 'wiki' | 'sandboxes'>()
+    for (const f of failures) {
+      switch (f.bucket) {
+        case 'keepers': toRetry.add('keepers'); break
+        case 'tasks':
+        case 'goals': toRetry.add('work'); break
+        case 'board': toRetry.add('board'); break
+        case 'artifacts': toRetry.add('artifacts'); break
+        case 'wiki': toRetry.add('wiki'); break
+        case 'sandboxes': toRetry.add('sandboxes'); break
+      }
+    }
+    runBuckets([...toRetry], 'manual')
+  }
+
+  return {
+    entities,
+    loading: loading && effectiveScope !== 'commands',
+    failures,
+    retryFailed,
+  }
 }

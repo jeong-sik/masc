@@ -180,7 +180,6 @@ export function KeeperChatComposer(props: {
         session,
         draft,
         pendingApprovalCount,
-        onSubmit: props.onSubmit,
         onInsertToken: insertToken,
         onClearTriggerText: clearTriggerText,
         onClearDraft: () => restoreCaret(0),
@@ -202,7 +201,6 @@ export function KeeperChatComposer(props: {
     pendingApprovalCount,
     keepers,
     changedFiles,
-    props.onSubmit,
     props.onOpenBtw,
     props.onToggleDebug,
     props.onMutated,
@@ -265,11 +263,12 @@ export function KeeperChatComposer(props: {
           if (chosen && !chosen.disabled) {
             e.preventDefault()
             if (!e.repeat) {
+              const normalized = text.normalize('NFC').trim()
               if (
                 e.key === 'Enter'
                 && trigger.trigger === '/'
-                && chosen.id === 'slash:deny'
-                && text.normalize('NFC').trim() === '/거절'
+                && ((chosen.id === 'slash:approve' && normalized === '/승인')
+                  || (chosen.id === 'slash:deny' && normalized === '/거절'))
               ) {
                 void submitComposer('queue')
               } else {
@@ -350,62 +349,64 @@ export function KeeperChatComposer(props: {
       ${problem !== null && html`<div className="ap-error" role="alert">${problem}</div>`}
       ${props.children}
 
-      <div className="kp-composer-field" data-placement="above">
-        <${SlashCommandMenu}
-          id=${menuId}
-          items=${menuItems}
-          query=${menuQuery}
-          open=${menuOpen}
-          activeIndex=${clampedActive < 0 ? 0 : clampedActive}
-          onActiveIndexChange=${setActiveIndex}
-          onSelect=${() => setActiveIndex(0)}
-          ariaLabel=${trigger?.trigger === '@' ? '멘션 대상 선택' : '슬래시 명령 선택'}
-          emptyLabel=${trigger?.trigger === '@' ? '일치하는 Keeper나 변경된 파일이 없습니다.' : '일치하는 슬래시 명령이 없습니다.'}
-          limit=${COMPOSER_MENU_LIMIT}
-          className="kp-composer-slash-menu"
-          testId="keeper-composer-menu"
-        />
-        <textarea
-          ref=${inputRef}
-          className="kp-textarea"
-          rows=${mobile ? 1 : 3}
-          enterKeyHint="send"
-          placeholder=${mobile ? '메시지' : `${keeper.name}에게 메시지 입력… (/ 명령 · @ 멘션)`}
-          aria-label=${KEEPER_CHAT_INPUT_LABEL}
-          aria-expanded=${menuOpen ? 'true' : undefined}
-          aria-controls=${menuOpen ? menuId : undefined}
-          aria-activedescendant=${menuOpen && clampedActive >= 0 ? slashOptionId(menuId, clampedActive) : undefined}
-          value=${text}
-          onCompositionStart=${() => {
-            composingRef.current = true
-            setIsComposing(true)
-          }}
-          onCompositionEnd=${(e: SyntheticEvent<HTMLTextAreaElement>) => {
-            composingRef.current = false
-            setIsComposing(false)
-            const el = e.currentTarget
-            typeMessage(draft, el.value)
+      ${menuOpen && html`
+        <div className="kp-composer-menu-anchor" data-placement="above">
+          <${SlashCommandMenu}
+            id=${menuId}
+            items=${menuItems}
+            query=${menuQuery}
+            open=${menuOpen}
+            activeIndex=${clampedActive < 0 ? 0 : clampedActive}
+            onActiveIndexChange=${setActiveIndex}
+            onSelect=${() => setActiveIndex(0)}
+            ariaLabel=${trigger?.trigger === '@' ? '멘션 대상 선택' : '슬래시 명령 선택'}
+            emptyLabel=${trigger?.trigger === '@' ? '일치하는 Keeper나 변경된 파일이 없습니다.' : '일치하는 슬래시 명령이 없습니다.'}
+            limit=${COMPOSER_MENU_LIMIT}
+            className="kp-composer-slash-menu"
+            testId="keeper-composer-menu"
+          />
+        </div>
+      `}
+      <textarea
+        ref=${inputRef}
+        className="kp-textarea"
+        rows=${mobile ? 1 : 3}
+        enterKeyHint="send"
+        placeholder=${mobile ? '메시지' : `${keeper.name}에게 메시지 입력… (/ 명령 · @ 멘션)`}
+        aria-label=${KEEPER_CHAT_INPUT_LABEL}
+        aria-expanded=${menuOpen ? 'true' : undefined}
+        aria-controls=${menuOpen ? menuId : undefined}
+        aria-activedescendant=${menuOpen && clampedActive >= 0 ? slashOptionId(menuId, clampedActive) : undefined}
+        value=${text}
+        onCompositionStart=${() => {
+          composingRef.current = true
+          setIsComposing(true)
+        }}
+        onCompositionEnd=${(e: SyntheticEvent<HTMLTextAreaElement>) => {
+          composingRef.current = false
+          setIsComposing(false)
+          const el = e.currentTarget
+          typeMessage(draft, el.value)
+          setDismissed(null)
+          setActiveIndex(0)
+          setCursor(el.selectionStart ?? el.value.length)
+        }}
+        onInput=${(e: SyntheticEvent<HTMLTextAreaElement>) => {
+          const el = e.currentTarget
+          const val = el.value
+          const nativeComposing = Boolean((e.nativeEvent as InputEvent | undefined)?.isComposing)
+          typeMessage(draft, val)
+          if (!composingRef.current && !nativeComposing) {
             setDismissed(null)
             setActiveIndex(0)
-            setCursor(el.selectionStart ?? el.value.length)
-          }}
-          onInput=${(e: SyntheticEvent<HTMLTextAreaElement>) => {
-            const el = e.currentTarget
-            const val = el.value
-            const nativeComposing = Boolean((e.nativeEvent as InputEvent | undefined)?.isComposing)
-            typeMessage(draft, val)
-            if (!composingRef.current && !nativeComposing) {
-              setDismissed(null)
-              setActiveIndex(0)
-              setCursor(el.selectionStart ?? val.length)
-            }
-          }}
-          onClick=${syncCursor}
-          onKeyUp=${syncCursor}
-          onSelect=${syncCursor}
-          onKeyDown=${onKeyDown}
-        />
-      </div>
+            setCursor(el.selectionStart ?? val.length)
+          }
+        }}
+        onClick=${syncCursor}
+        onKeyUp=${syncCursor}
+        onSelect=${syncCursor}
+        onKeyDown=${onKeyDown}
+      />
 
       <div className="kp-composer-footer">
         <div className="kp-composer-meta">

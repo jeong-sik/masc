@@ -462,4 +462,31 @@ describe('KeeperChatComposer `/` slash & `@` mention menu', () => {
     })
     expect(currentRoute.peek().query).toEqual({ chatPicture: 'ink' })
   })
+
+  it('never fires /승인 on partial /app or when trailing text exists, and submits only on exact /승인 + Enter', () => {
+    const { textarea, draft, onSubmit } = renderComposer({ keeper: runningKeeper })
+
+    // Partial English alias `/app` + Enter inserts `/승인 ` instead of firing approval
+    fireEvent.input(textarea, { target: { value: '/app' } })
+    fireEvent.keyDown(textarea, { key: 'Enter' })
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(draft.text.peek()).toBe('/승인 ')
+
+    // Trailing text `/승인 하지 마` with caret right after `/승인` preserves trailing text and never submits
+    fireEvent.input(textarea, { target: { value: '/승인 하지 마' } })
+    textarea.setSelectionRange(3, 3)
+    fireEvent.select(textarea)
+    expect(screen.getByTestId('keeper-composer-menu')).not.toBeNull()
+    fireEvent.keyDown(textarea, { key: 'Enter' })
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(draft.text.peek()).toBe('/승인 하지 마')
+
+    // Exact `/승인` (entire draft, no trailing text) + Enter submits immediately
+    fireEvent.input(textarea, { target: { value: '/승인' } })
+    textarea.setSelectionRange(3, 3)
+    fireEvent.select(textarea)
+    fireEvent.keyDown(textarea, { key: 'Enter' })
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    expect(onSubmit).toHaveBeenCalledWith('queue')
+  })
 })

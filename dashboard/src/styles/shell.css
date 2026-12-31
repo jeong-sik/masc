@@ -1865,6 +1865,44 @@
   color: var(--fg-3);
 }
 
+.ap-cmdk-error-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--err-border);
+  background: var(--err-soft);
+  color: var(--err-fg);
+  font-size: var(--fs-12);
+}
+
+.ap-cmdk-error-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ap-cmdk-retry {
+  flex: none;
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--err-border);
+  background: var(--bg-2);
+  color: var(--fg-1);
+  font-size: var(--fs-11);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ap-cmdk-retry:hover:not(:disabled) {
+  background: var(--bg-3);
+}
+
+.ap-cmdk-retry:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 .ap-cmdk-section {
   padding: var(--sp-2) var(--sp-3) var(--sp-1);
   font-family: var(--font-mono);

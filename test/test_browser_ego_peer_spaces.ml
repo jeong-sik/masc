@@ -531,12 +531,14 @@ const taskSpace=async()=>({spaceId:51,ownership:%s,
   check int "one native execution per caller command" 3 !native_calls
 
 (* The snapshot script runs in node against a stand-in for ego whose one agent
-   page answers [text]; it prints the options each snapshot call got. *)
-let snapshot_stand_in text = Printf.sprintf {js|
-const seen = [];
+   page answers [text]; it prints the options each snapshot call got. [loading]
+   is what the page answers before the snapshot and after it. *)
+let snapshot_stand_in ~loading:(before,after) text = Printf.sprintf {js|
+const seen = [], loading = [%b, %b];
 process.on("exit", () => console.log("seen " + JSON.stringify(seen)));
 const page = {
   snapshot: async options => { seen.push(options === undefined ? "no options" : options); return %s; },
+  evaluate: async () => loading.shift(),
   url: async () => "https://app.slack.com/",
   title: async () => "Slack",
   info: async () => ({url: "https://app.slack.com/", title: "Slack", w: 800, h: 600, sx: 0, sy: 0, pw: 800, ph: 600}),
@@ -546,10 +548,10 @@ const taskSpace = async () => ({
   tabs: async () => [{label: "p1", url: "https://app.slack.com/", title: "Slack", active: true}],
   page: () => page,
 });
-|js} (Yojson.Safe.to_string (`String text))
+|js} before after (Yojson.Safe.to_string (`String text))
 
 let test_a_snapshot_reads_egos_own_tree () =
-  let text = ref "" and asked = ref [] and output = ref "" in
+  let text = ref "" and loading = ref (false,false) and asked = ref [] and output = ref "" in
   let run ~window_s script =
     let sent = sent_of ~window_s script in
     match sent.step with
@@ -557,7 +559,7 @@ let test_a_snapshot_reads_egos_own_tree () =
     | "tabs.list" -> answered tabs
     | "page.snapshot" ->
       asked := sent :: !asked;
-      output := in_node (snapshot_stand_in !text ^ script);
+      output := in_node (snapshot_stand_in ~loading:!loading !text ^ script);
       Ok !output
     | other -> failf "unexpected step %s" other in
   let peer = match Peer.open_space ~downloads:no_downloads ~run ~run_native:(run ~window_s:0.) ~now ~admission:(Browser_configuration.Agent_space 51) ~browser:Browser_lane.Ego_lite ~version:"0.6.0.16" ~capture_directory:(capture_directory ()) with
@@ -596,6 +598,14 @@ let test_a_snapshot_reads_egos_own_tree () =
   check string "a cut after the pair keeps it"
     (expected ~scope:["scope",str "viewport"] ~snapshot:"ab\xF0\x9F\x98\x80" ~truncated:true ~chars:6)
     (answer "cut" (snapshot ~max_chars:4 Lane.Snapshot_viewport));
+  text := "root";
+  List.iter (fun state ->
+    loading := state;
+    match snapshot Lane.Snapshot_viewport with
+    | Ok receipt -> check bool "a page that was arriving on either side of the read is told" true
+        (field "documentLoading" receipt = `Bool true)
+    | other -> failf "a snapshot of an arriving page was %s" (failure_kind other)) [true,true;true,false;false,true];
+  loading := (false,false);
   let mail = tab_number peer "T9" in
   let runs = List.length !asked in
   let refused label result = match result with
@@ -783,7 +793,7 @@ process.on('exit',()=>console.log('adopted-state '+JSON.stringify({label,url,clo
 const handle={targetId:'T9',openedBy:'unknown'};
 const page={
  url:async()=>url,title:async()=> 'Mail',info:async()=>({url,title:'Mail',dialog:null}),
- waitForEvent:()=>new Promise(()=>{}),snapshot:async()=> 'root',
+ waitForEvent:()=>new Promise(()=>{}),evaluate:async()=>false,snapshot:async()=> 'root',
  goto:async next=>{seen.push('goto');url=next;return {};},
  fill:async(selector,text)=>{if(selector!=='#editor'||text!=='changed')throw Error('native fill arguments changed');seen.push('fill');return {};},
  click:async selector=>{if(selector!=='#submit')throw Error('native click selector changed');seen.push('click');if(lost)throw Error('native click result lost');return {};},

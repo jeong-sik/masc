@@ -776,23 +776,21 @@ let snapshot t args =
     | Some (`Int _) -> target t args
     | Some _ | None -> Error "a snapshot reads one tab; give its tabId" in
   let* value = ask t ~step:"page.snapshot" ~args:(obj ["label",label;"options",snapshot_options scope;"cap",`Int cap])
-      (on_page (String.concat "\n" [
-        "    const text = await (args.options === null ? page.snapshot() : page.snapshot(args.options));";
-        "    if (typeof text !== \"string\") emit({ok: false, error: \"ego answered a snapshot that is not text\"});";
-        "    else {";
+      (String.concat "\n" [Browser_script_source.ego_snapshot; on_page (String.concat "\n" [
+        "    const {text, documentLoading} = await mascSnapshot(page, args.options ?? undefined);";
         (* A cut never splits a surrogate pair. *)
-        "      const end = text.length <= args.cap ? text.length : (/[\\uD800-\\uDBFF]/.test(text[args.cap - 1]) ? args.cap - 1 : args.cap);";
-        "      emit({ok: true, value: {label: tab.label, url: await page.url(), title: await page.title(),";
-        "        snapshot: text.slice(0, end), truncated: end < text.length, chars: text.length}});";
-        "    }" ])) in
+        "    const end = text.length <= args.cap ? text.length : (/[\\uD800-\\uDBFF]/.test(text[args.cap - 1]) ? args.cap - 1 : args.cap);";
+        "    emit({ok: true, value: {label: tab.label, url: await page.url(), title: await page.title(),";
+        "      snapshot: text.slice(0, end), truncated: end < text.length, chars: text.length, documentLoading}});" ])]) in
   match field "label" value, field "url" value, field "title" value, field "snapshot" value,
-        field "truncated" value, field "chars" value with
+        field "truncated" value, field "chars" value, field "documentLoading" value with
   | Some (`String label), Some (`String url), Some (`String title), Some (`String text),
-    Some (`Bool truncated), Some (`Int chars) ->
+    Some (`Bool truncated), Some (`Int chars), Some (`Bool loading) ->
     let id = remember t (Managed label) in
     Ok (obj (["tabId",`Int id;"url",str url;"title",str title] @ Browser_lane.snapshot_scope_fields scope
-      @ ["snapshot",str text;"truncated",`Bool truncated;"chars",`Int chars]))
-  | _ -> Error "ego answered a snapshot without its page, text or length"
+      @ ["snapshot",str text;"truncated",`Bool truncated;"chars",`Int chars]
+      @ (if loading then ["documentLoading",`Bool true] else [])))
+  | _ -> Error "ego answered a snapshot without its page, text, length or state"
 
 (* Native download events and receipted Fetch saves share the file broker,
    with distinct provenance. A completed file is <downloads>/<UUID> only. *)

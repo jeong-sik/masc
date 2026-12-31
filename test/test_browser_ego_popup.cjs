@@ -5,7 +5,8 @@ const vm=require('node:vm');
 const test=require('node:test');
 const source=fs.readFileSync(path.join(__dirname,'../assets/browser/ego-workflow.js'),'utf8');
 const nativeErrorSource=fs.readFileSync(path.join(__dirname,'../assets/browser/ego-native-error.js'),'utf8');
-const run=vm.runInNewContext(nativeErrorSource+'\n('+source+')');
+const snapshotSource=fs.readFileSync(path.join(__dirname,'../assets/browser/ego-snapshot.js'),'utf8');
+const run=vm.runInNewContext(nativeErrorSource+'\n'+snapshotSource+'\n('+source+')');
 const start='https://fixture.test/opener',childUrl='https://fixture.test/child';
 function fixture({clickError,eventError,raw={},duplicate=false,dialog,watchError=false,receipt}={}) {
  const calls=[];let resolve,reject,settled=false,value='';
@@ -14,6 +15,7 @@ function fixture({clickError,eventError,raw={},duplicate=false,dialog,watchError
   async url(){calls.push('child.url');return childUrl;},async title(){return 'Child';},async info(){return {};},
   async waitForURL(...args){calls.push(['child.waitForURL',...args]);},
   async fill(selector,text){calls.push(['child.fill',selector,text]);value=text;return {};},
+  async evaluate(){return false;},
   async snapshot(){calls.push('child.snapshot');return 'child '+value;},
   keyboard:{async type(){calls.push('child.type');}},
  };

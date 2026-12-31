@@ -34,7 +34,7 @@ let test_the_scripts_parse_as_modules () =
         "openedBy",str "agent";"method",str "Page.stopLoading";"returned",`Bool true])
     | "page.close" -> answered (obj ["closed",`Bool true])
     | "page.reload" | "page.history" -> answered (obj ["error",`Null;"tab",obj ["url",str "https://example.test/";"title",str "Back"];"downloads",`List []])
-    | "page.snapshot" -> answered (obj ["label",str "p1";"url",str "u";"title",str "T";"snapshot",str "root";"truncated",`Bool false;"chars",`Int 4])
+    | "page.snapshot" -> answered (obj ["label",str "p1";"url",str "u";"title",str "T";"snapshot",str "root";"truncated",`Bool false;"chars",`Int 4;"documentLoading",`Bool false])
     | "page.dialog" -> answered (obj ["answered",`Bool true;"dialog",ego_dialog ~default:"def" "prompt" "name?"])
     | "page.target_input" -> answered (obj ["urlBefore",str observed_url;"receipt",obj [];"error",`Null;
         "tab",obj ["url",str observed_url;"title",str "Slack"]])
@@ -152,7 +152,7 @@ let test_the_peer_serves_every_kind_of_work () =
         "completedEffect",`Bool false;"inputReleased",`Bool true;"failure",`Null;"urlBefore",str "https://app.slack.com/";"url",str "https://app.slack.com/";"title",str "Slack";
         "snapshot",str "root";"truncated",`Bool false;"chars",`Int 4])
     | "page.snapshot" -> answered (obj ["label",str "p1";"url",str "https://app.slack.com/";"title",str "Slack";
-        "snapshot",str "root";"truncated",`Bool false;"chars",`Int 4])
+        "snapshot",str "root";"truncated",`Bool false;"chars",`Int 4;"documentLoading",`Bool false])
     | "page.target_input" -> answered (obj ["urlBefore",str "https://app.slack.com/";"receipt",obj [];"error",`Null;
         "tab",obj ["url",str "https://app.slack.com/";"title",str "Slack"]])
     | "page.activate" -> answered (obj ["spaceId",`Int 51;"label",str "p1";"targetId",str "T1";
@@ -477,7 +477,7 @@ let test_native_workflow_json_headers () =
   let shim = {js|
 const page = {
   url: async () => 'https://app.slack.com/', title: async () => 'Fixture',
-  info: async () => ({dialog:null}), snapshot: async () => 'root',
+  info: async () => ({dialog:null}), snapshot: async () => 'root', evaluate: async () => false,
   waitForEvent: () => new Promise(() => {}),
   fetch: async (url, options) => ({own:Object.hasOwn(options.headers,'__proto__'),
     value:options.headers.__proto__,plain:Object.getPrototypeOf(options.headers)===Object.prototype})

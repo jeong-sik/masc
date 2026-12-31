@@ -144,6 +144,8 @@ step `snapshot`의 scope는 SDK의 `full_page`, `only_within_viewport`, `subtree
 subtree에만 같은 Page에서 관측한 현재 `root` ref를 넣고, subtree이면 root가 필수다.
 두 inclusion 옵션의 false도 그대로 전달된다. step snapshot의 원문은 해당 receipt에
 남고, 마지막에는 최상위 snapshotScope/maxChars에 따른 snapshot이 추가로 돌아온다.
+문서를 아직 받는 중에 찍은 snapshot이면 그 단계의 행에, 마지막 snapshot이면 응답 맨 위에
+`documentLoading: true`가 붙는다. 뒤가 더 올 수 있다는 뜻이다.
 `info`가 dialog를 반환하면 workflow는 그 단계에서 멈춘다.
 
 `events`는 관측 버퍼를 읽고 비우므로 효과로 기록한다. 응답 유실이나 실패 뒤에 다시

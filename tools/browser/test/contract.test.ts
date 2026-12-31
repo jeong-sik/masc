@@ -928,7 +928,7 @@ async function workflow(path: string, steps: { method: string; [field: string]: 
     inputReceiptContract: { declaredMembers: ['popups', 'dialog'], popupMembers: ['label', 'targetId'], requiredPopupStringMembers: ['label', 'targetId'] },
   }
   const parts = [await asset('ego-native-error.js'), `const mascNetworkRules = ${JSON.stringify({ requests: 200, pathBytes: 500, headerNames: 64, egoBuffer: 10_000, redacted: 'REDACTED' })};`,
-    await asset('ego-page-events.js'), pageCall, await asset('ego-page-watch.js'), await asset('ego-workflow.js')]
+    await asset('ego-page-events.js'), pageCall, await asset('ego-page-watch.js'), await asset('ego-snapshot.js'), await asset('ego-workflow.js')]
   const run = new Function('page', 'request', `return (async () => { ${parts.join('\n')}
     const task = await taskSpace(request.space)
     return nativeWorkflow(task.page(page.label), {...request, label: page.label}, task, () => {})

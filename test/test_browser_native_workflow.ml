@@ -416,6 +416,23 @@ let landings () =
   List.iter (fun asked -> unread asked (outcome "left" (element @ place @ seen_in))) chosen;
   refused "a step that does not click has no landing"
     (decode ~asked:(step "hover" ["selector",str "@12"]) ~method_:"hover" (outcome "unseen" []))
+let loading_of_a_snapshot () =
+  let wanted=request [step "snapshot" [];step "title" []] in
+  let row index method_ fields=obj (["index",`Int index;"method",str method_;"receipt",str "text"] @ fields) in
+  let loading=["documentLoading",`Bool true] in
+  let decode ?(at_end=[]) taken titled=R.decode ~windows:None wanted
+      (obj (snapshot @ at_end @ result ~started:false ~completed_effect:false
+        ~completed:[row 0 "snapshot" taken;row 1 "title" titled] ~failure:`Null)) in
+  (match ok (decode ~at_end:loading loading []) with
+   | R.Completed {reply;_} ->
+     let told value=Yojson.Safe.Util.member "documentLoading" value=`Bool true in
+     let rows=Yojson.Safe.Util.(to_list (member "completed" reply)) in
+     check (list bool) "the step that took it and the end say so" [true;false;true] (List.map told rows @ [told reply])
+   | R.Stopped _ -> fail "a run that took its snapshots was stopped");
+  List.iter (fun (reason,decoded) -> check bool reason true (Result.is_error decoded))
+    ["a step without a snapshot cannot say it",decode [] loading;
+     "a whole document says nothing",decode ["documentLoading",`Bool false] [];
+     "nor does the end of the run",decode ~at_end:["documentLoading",`Bool false] [] []]
 let clicks_of_a_run () =
   let wanted=request [click;press_at [];step "screenshot" [];press_at [];click;step "screenshot" []] in
   let row index method_ landed=obj ["index",`Int index;"method",str method_;"receipt",obj [];"landed",landed] in
@@ -1033,6 +1050,7 @@ let () = if Array.length Sys.argv=2 && Sys.argv.(1)="--receipt-contract" then
   test_case "native observations retain values and event-drain effects" `Quick observations;
   test_case "pictures stay with the steps that took them" `Quick screenshots;
   test_case "a click says what took it" `Quick landings;
+  test_case "a snapshot says its document was loading" `Quick loading_of_a_snapshot;
   test_case "a run keeps the clicks whose place is known" `Quick clicks_of_a_run;
   test_case "fetch save names are safe artifact metadata" `Quick fetch_save_inputs;
   test_case "saved fetch receipts bind exact artifact provenance" `Quick fetch_save_receipts;

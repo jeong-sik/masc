@@ -76,17 +76,7 @@ let max_chars = Browser_page_script.default_text_chars
 let read command ~tab_id ~url =
   let at_rest =
     command
-      (B.Page_native_workflow
-         { Workflow.tab_id
-         ; expected_url = url
-         ; steps =
-             [ { Workflow.action = Workflow.Wait_for_quiet Workflow.longest_quiet_wait_ms
-               ; options = None
-               }
-             ]
-         ; snapshot_scope = Workflow.Full_page
-         ; max_chars
-         })
+      (B.Page_native_workflow (Workflow.read_at_rest ~tab_id ~expected_url:url ~max_chars))
   in
   let answered =
     match at_rest with

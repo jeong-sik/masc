@@ -99,7 +99,7 @@ interface BoardPostProps {
   readonly connections: readonly string[]
   readonly onOpen: (post: BoardPostInChain) => void
   readonly onChange: () => void
-  readonly onUncertain: (postId: string) => void
+  readonly onUncertain: (postId: string) => void | Promise<void>
   readonly onWritten: (commentId: string) => void
   readonly onGone: () => void
 }

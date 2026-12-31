@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<2be8a9803c9ec93c907d9df3f58e1b96>>
+ * @generated SignedSource<<44708566441f5846039349060edb2fd5>>
  * @lightSyntaxTransform
  */
 
@@ -10,6 +10,7 @@
 import { ReaderFragment } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
 export type BoardReactions_entry$data = {
+  readonly __typename: string;
   readonly id: string;
   readonly reactions: ReadonlyArray<{
     readonly count: number;
@@ -30,6 +31,13 @@ const node: ReaderFragment = {
   "metadata": null,
   "name": "BoardReactions_entry",
   "selections": [
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "__typename",
+      "storageKey": null
+    },
     {
       "alias": null,
       "args": null,
@@ -81,6 +89,6 @@ const node: ReaderFragment = {
   "abstractKey": "__isBoardEntry"
 };
 
-(node as any).hash = "601cee8b0f3608adeb0f800a9679682c";
+(node as any).hash = "1e70bac41b05d81bc871329c3dab17f5";
 
 export default node;

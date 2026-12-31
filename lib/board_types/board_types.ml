@@ -421,6 +421,10 @@ type reaction_toggle_result = {
   summary: reaction_summary list;
 }
 
+type reaction_set_outcome =
+  | Reaction_updated of reaction_toggle_result
+  | Reaction_unchanged of reaction_toggle_result
+
 (** {1 SubBoard — Named spaces within the board} *)
 
 module Sub_board_id : sig

@@ -124,14 +124,20 @@ let cast_vote (auth : Graphql_board.authorized) target direction =
        | Board.Recipient_lookup_failed _ ) as error) ->
       Error error
 
+let reaction_target_args = function
+  | Post_entry id -> (Board.Reaction_post, Board.Post_id.to_string id)
+  | Comment_entry id -> (Board.Reaction_comment, Board.Comment_id.to_string id)
+
 let toggle_reaction (auth : Graphql_board.authorized) target emoji =
-  let target_type, target_id =
-    match target with
-    | Post_entry id -> (Board.Reaction_post, Board.Post_id.to_string id)
-    | Comment_entry id -> (Board.Reaction_comment, Board.Comment_id.to_string id)
-  in
+  let target_type, target_id = reaction_target_args target in
   Board_dispatch.toggle_reaction ~reader:auth.reader ~target_type ~target_id
     ~user_id:auth.actor ~emoji
+  |> Result.map (fun (_ : Board_dispatch.reaction_write) -> ())
+
+let set_reaction (auth : Graphql_board.authorized) target emoji active =
+  let target_type, target_id = reaction_target_args target in
+  Board_dispatch.set_reaction ~reader:auth.reader ~target_type ~target_id
+    ~user_id:auth.actor ~emoji ~active
   |> Result.map (fun (_ : Board_dispatch.reaction_write) -> ())
 
 let add_comment (auth : Graphql_board.authorized) ~post_id ~parent_id ~content
@@ -612,6 +618,19 @@ let make_fields ~authorize (board : _ Graphql_board.bundle) =
       (fun auth (emoji, target_id) ->
         let+ target = read_entry_ref "targetId" target_id in
         entry_result auth target (toggle_reaction auth target emoji))
+  ; mutation "setBoardReaction" ~typ:entry_result_typ
+      ~input:
+        (Arg.obj "SetBoardReactionInput"
+           ~coerce:(fun active emoji target_id -> (active, emoji, target_id))
+           ~fields:
+             Arg.
+               [ arg "active" ~typ:(non_null bool)
+               ; arg "emoji" ~typ:(non_null string)
+               ; arg "targetId" ~typ:(non_null guid)
+               ])
+      (fun auth (active, emoji, target_id) ->
+        let+ target = read_entry_ref "targetId" target_id in
+        entry_result auth target (set_reaction auth target emoji active))
   ; mutation "closeBoardPost" ~typ:entry_result_typ
       ~input:
         (Arg.obj "CloseBoardPostInput"

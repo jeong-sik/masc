@@ -43,6 +43,14 @@ val rewrite_admitted : store -> admission:Board_target_admission.t -> string -> 
 (** A new toggle retains canonical parent dependencies through the leaf write.
     Ordinary deletion/flush rewrites retain their own-source contract. *)
 
+type admission_check
+val check_admission : store -> admission:Board_target_admission.t -> admission_check
+val finish_check : admission_check -> ('a, board_error) result -> ('a, board_error) result
+(** An already-satisfied desired-state reaction is still checked against exact
+    parent and reaction snapshots. This is a read-only guard, not a fabricated
+    write/publication receipt. Finish preserves the caller's no-effect result
+    and reserved cleanup cause. *)
+
 val acknowledge_publication : store -> publication -> (unit, board_error) result
 (** Acknowledge the exact store-owned receipt after the model callback returns
     success. Until then normal reaction operations refuse. *)

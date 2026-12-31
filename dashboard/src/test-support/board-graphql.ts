@@ -325,6 +325,24 @@ export function fakeBoard(posts: readonly FakePost[]) {
       row.reactions = reactions.filter((one) => one.count > 0)
       return { __typename: 'BoardEntryWritten', entry: node() }
     }),
+    setBoardReaction: ({ input }: Input) => write(entryById(input.targetId), ({ row, node }) => {
+      const emoji = String(input.emoji)
+      const active = input.active === true
+      const reactions = row.reactions ?? []
+      const used = reactions.find((one) => one.emoji === emoji)
+      if (active) {
+        if (used === undefined) reactions.push({ emoji, count: 1, reacted: true })
+        else if (!used.reacted) {
+          used.count += 1
+          used.reacted = true
+        }
+      } else if (used !== undefined && used.reacted) {
+        used.count -= 1
+        used.reacted = false
+      }
+      row.reactions = reactions.filter((one) => one.count > 0)
+      return { __typename: 'BoardEntryWritten', entry: node() }
+    }),
     closeBoardPost: ({ input }: Input) => changeClosure(input, {
       closedBy: 'acct-admin-1',
       summary: String(input.summary),

@@ -262,6 +262,48 @@ let rewrite_admitted store ~admission bytes = before_write store (fun before ->
         Board_posts_rows.rewrite_snapshot_receipt ~content (Board_source_io.rewrite io
         before.reaction_path ~expected:before.reaction_snapshot bytes)))))
 
+type admission_check = {
+  check_result : (unit, board_error) result;
+  check_diagnostics : reactions_source_diagnostic list;
+}
+
+let check_admission store ~admission =
+  let failed diagnostics = { check_result = Error (unavailable_error ()); check_diagnostics = diagnostics } in
+  match expected store with
+  | Error _ -> failed []
+  | Ok before ->
+    let workspace = Board_source_workspace.protected (fun () ->
+      let open Result.Syntax in
+      let* () = Board_workspace_binding.revalidate store.workspace_binding before.reaction_workspace in
+      Board_target_admission.revalidate store admission) in
+    match workspace with
+    | Error rejection -> failed [Reaction_workspace_diagnostic rejection]
+    | Ok () ->
+      let io = store.reactions_source_io in
+      let posts_io = store.posts_source_io.posts and comments_io = store.comments_source_io in
+      try match Board_target_admission.guard admission ~posts_io ~comments_io ~f:(fun () ->
+          Board_source_io.guard io before.reaction_path ~expected:(Same_content before.reaction_snapshot)
+            ~f:(fun () -> ())) with
+      | Board_target_admission.Refused refusal ->
+        let diagnostics = guard_diagnostics (refusal.failure :: refusal.cleanup_failures) in
+        Board_target_admission.observe_refusal store admission refusal;
+        failed diagnostics
+      | Board_target_admission.Executed { value = Fs_compat.Guard_refused failure; cleanup_failures } ->
+        let diagnostics = guard_diagnostics (failure :: cleanup_failures) in
+        if Board_source_file.contradicts_or_obstructs_observation failure.guard_error then
+          refuse store ~seen:Source_file.Unread (Reactions_transaction_failed failure.guard_error) diagnostics;
+        failed diagnostics
+      | Board_target_admission.Executed {
+          value = Fs_compat.Guard_executed { value = (); cleanup_failures = reaction_cleanup };
+          cleanup_failures = parent_cleanup } ->
+        { check_result = Ok (); check_diagnostics = guard_diagnostics (reaction_cleanup @ parent_cleanup) }
+      with exception_ ->
+        failed [Reaction_raised_diagnostic { exception_; backtrace = Printexc.get_raw_backtrace () }]
+
+let finish_check checked result =
+  let result = Result.bind checked.check_result (fun () -> result) in
+  finish result checked.check_diagnostics
+
 let acknowledge_publication store receipt = match store.reactions_source with
   | Reactions_publishing current when current == receipt ->
     store.reactions_source <- Reactions_readable receipt.reaction_after;

@@ -12,7 +12,7 @@ type Change =
   | { field: 'deleteBoardPost'; id: string }
   | { field: 'setBoardPostPinned'; id: string; pinned: boolean }
   | { field: 'castBoardVote'; id: string; direction: BoardVoteDirection }
-  | { field: 'toggleBoardReaction'; id: string; emoji: string; reacted: boolean }
+  | { field: 'setBoardReaction'; id: string; emoji: string; active: boolean }
 
 function matchesReactions(entry: Record<string, unknown>, emoji: string, reacted: boolean): boolean {
   if (!isStringArray(entry.supportedReactionEmojis) || !Array.isArray(entry.reactions)) return false
@@ -70,8 +70,8 @@ function matches(answer: Record<string, unknown>, change: Change): boolean {
       return entry.__typename === 'BoardPost' && entry.pinned === change.pinned
     case 'castBoardVote':
       return entry.currentVote === change.direction && Number.isSafeInteger(entry.votes)
-    case 'toggleBoardReaction':
-      return matchesReactions(entry, change.emoji, change.reacted)
+    case 'setBoardReaction':
+      return matchesReactions(entry, change.emoji, change.active)
   }
 }
 

@@ -194,7 +194,15 @@ let same_reaction_state (left : reaction option) (right : reaction option) =
   | None, Some _ | Some _, None -> false
 ;;
 
-let stage_reaction_toggle_unlocked store ~(admission : Board_target_admission.t) ~(target : reaction_target) ~user_id ~emoji =
+type reaction_intent =
+  | Toggle
+  | Set of bool
+
+type staged_reaction_change =
+  | Staged_unchanged of Board_target_admission.t * reaction_toggle_result
+  | Staged_write of Board_target_admission.t * staged_reaction_toggle
+
+let stage_reaction_unlocked store ~(admission : Board_target_admission.t) ~(target : reaction_target) ~user_id ~emoji ~intent =
   match ensure_reaction_target_unlocked store ~target with
   | Error _ as error -> error
   | Ok () ->
@@ -202,39 +210,67 @@ let stage_reaction_toggle_unlocked store ~(admission : Board_target_admission.t)
     let key = reaction_key ~target ~user_id:user_id_string ~emoji in
     let previous = Hashtbl.find_opt store.reactions key in
     let desired =
-      match previous with
-      | Some _ -> None
-      | None ->
+      match intent, previous with
+      | Toggle, Some _ -> None
+      | Toggle, None ->
         Some
           { target
           ; user_id
           ; emoji
           ; created_at = Time_compat.now ()
           }
+      | Set true, Some existing -> Some existing
+      | Set true, None ->
+        Some
+          { target
+          ; user_id
+          ; emoji
+          ; created_at = Time_compat.now ()
+          }
+      | Set false, (Some _ | None) -> None
     in
-    set_reaction_unlocked store key desired;
-    Fun.protect
-      ~finally:(fun () -> set_reaction_unlocked store key previous)
-      (fun () ->
-        let reacted = Option.is_some desired in
-        let summary =
-          reaction_summaries_unlocked store ~target ~user_id:user_id_string ()
-        in
-        let snapshot = reactions_jsonl_unlocked store in
-        Ok
-          { key
-          ; previous
-          ; desired
-          ; snapshot
-          ; outcome =
-              { post_id = admission.post_id
-              ; target
-              ; user_id
-              ; emoji
-              ; reacted
-              ; summary
-              }
-          })
+    if same_reaction_state previous desired
+    then
+      let reacted = Option.is_some previous in
+      let summary =
+        reaction_summaries_unlocked store ~target ~user_id:user_id_string ()
+      in
+      Ok
+        (Staged_unchanged
+           ( admission
+           , { post_id = admission.post_id
+             ; target
+             ; user_id
+             ; emoji
+             ; reacted
+             ; summary
+             } ))
+    else (
+      set_reaction_unlocked store key desired;
+      Fun.protect
+        ~finally:(fun () -> set_reaction_unlocked store key previous)
+        (fun () ->
+          let reacted = Option.is_some desired in
+          let summary =
+            reaction_summaries_unlocked store ~target ~user_id:user_id_string ()
+          in
+          let snapshot = reactions_jsonl_unlocked store in
+          Ok
+            (Staged_write
+               ( admission
+               , { key
+                 ; previous
+                 ; desired
+                 ; snapshot
+                 ; outcome =
+                     { post_id = admission.post_id
+                     ; target
+                     ; user_id
+                     ; emoji
+                     ; reacted
+                     ; summary
+                     }
+                 } ))))
 ;;
 
 let commit_staged_reaction_unlocked store staged =
@@ -260,8 +296,8 @@ let commit_staged_reaction_unlocked store staged =
       Ok outcome)
 ;;
 
-let toggle_reaction store ~reader ~target_type ~target_id ~user_id ~emoji
-  : (reaction_toggle_result, board_error) Result.t
+let apply_reaction store ~reader ~target_type ~target_id ~user_id ~emoji ~intent
+  : (reaction_set_outcome, board_error) Result.t
   =
   let* target = reaction_target_of_string target_type target_id in
   maybe_sweep store;
@@ -273,24 +309,30 @@ let toggle_reaction store ~reader ~target_type ~target_id ~user_id ~emoji
       let module Source = Board_reactions_source in
       let* () = Source.require_readable store in
       let* () = require_posts_source_readable store in
-      let* admission, staged = with_lock store (fun () ->
+      let* staged = with_lock store (fun () ->
         let* admission = Board_target_admission.capture store ~reader ~target in
-        let* staged = stage_reaction_toggle_unlocked store ~admission ~target ~user_id ~emoji in
-        Ok (admission, staged)) in
-      let outcome = Source.rewrite_admitted store ~admission staged.snapshot in
-      let result = match outcome with
-        | Source.Written { publication; _ } ->
-          let projected =
-            try with_lock store (fun () -> commit_staged_reaction_unlocked store staged)
-            with exception_ ->
-              Source.fail_publication store publication exception_ (Printexc.get_raw_backtrace ()) in
-          (match projected with
-           | Ok value ->
-             let* () = Source.acknowledge_publication store publication in
-             Ok value
-           | Error error -> Source.reject_publication store publication error; Error error)
-        | Source.Not_written _ | Source.Unknown _ -> Error (Io_error "Board data is unavailable.") in
-      let result = Source.finish_write outcome result in
+        stage_reaction_unlocked store ~admission ~target ~user_id ~emoji ~intent) in
+      let result =
+        match staged with
+        | Staged_unchanged (admission, outcome) ->
+          let checked = Source.check_admission store ~admission in
+          Source.finish_check checked (Ok (Reaction_unchanged outcome))
+        | Staged_write (admission, staged) ->
+          let outcome = Source.rewrite_admitted store ~admission staged.snapshot in
+          let result = match outcome with
+            | Source.Written { publication; _ } ->
+              let projected =
+                try with_lock store (fun () -> commit_staged_reaction_unlocked store staged)
+                with exception_ ->
+                  Source.fail_publication store publication exception_ (Printexc.get_raw_backtrace ()) in
+              (match projected with
+               | Ok value ->
+                 let* () = Source.acknowledge_publication store publication in
+                 Ok (Reaction_updated value)
+               | Error error -> Source.reject_publication store publication error; Error error)
+            | Source.Not_written _ | Source.Unknown _ -> Error (Io_error "Board data is unavailable.") in
+          Source.finish_write outcome result
+      in
       try
         (match result with
          | Ok _ -> ()
@@ -301,4 +343,18 @@ let toggle_reaction store ~reader ~target_type ~target_id ~user_id ~emoji
         Board_posts_source.defer_reserved ~result:(Result.map (fun _ -> ()) result)
           exception_ backtrace;
         Printexc.raise_with_backtrace exception_ backtrace)
+;;
+
+let set_reaction store ~reader ~target_type ~target_id ~user_id ~emoji ~active
+  : (reaction_set_outcome, board_error) Result.t
+  =
+  apply_reaction store ~reader ~target_type ~target_id ~user_id ~emoji ~intent:(Set active)
+;;
+
+let toggle_reaction store ~reader ~target_type ~target_id ~user_id ~emoji
+  : (reaction_toggle_result, board_error) Result.t
+  =
+  match apply_reaction store ~reader ~target_type ~target_id ~user_id ~emoji ~intent:Toggle with
+  | Ok (Reaction_updated result | Reaction_unchanged result) -> Ok result
+  | Error _ as error -> error
 ;;

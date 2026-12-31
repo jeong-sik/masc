@@ -483,6 +483,15 @@ val toggle_reaction
   -> emoji:string
   -> (reaction_toggle_result, board_error) Result.t
 
+val set_reaction
+  :  store
+  -> reader:Board_access.reader -> target_type:reaction_target_type
+  -> target_id:string
+  -> user_id:string
+  -> emoji:string
+  -> active:bool
+  -> (reaction_set_outcome, board_error) Result.t
+
 (** {1 SubBoard operations} *)
 
 (** Path to the sub-board snapshot in the store's captured workspace. *)

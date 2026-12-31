@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<bcdc8bb0dd4602c0a9641abc2a63d71c>>
- * @relayHash 4c655ed01c77a19b079c8ec0782ac76f
+ * @generated SignedSource<<a08b85eac820947ab786c9d9c4578a70>>
+ * @relayHash 5cfa644e097888024d28782a72f27260
  * @lightSyntaxTransform
  */
 
@@ -8,10 +8,11 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID e596f29135067912eb60c298a21ab2a457f6911c782cae858ace67d117f96243
+// @relayRequestID 2d31946df0eb8e33b22bf59dd363b1418ba16f070a6e822e7ddaaed2b52f5d17
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
+export type BoardCurrentVote = "DOWN" | "NONE" | "UP" | "%future added value";
 export type BoardVoteDirection = "DOWN" | "UP" | "%future added value";
 export type CastBoardVoteInput = {
   direction: BoardVoteDirection;
@@ -28,7 +29,28 @@ export type BoardVotesCastMutation$data = {
     readonly " $fragmentSpreads": FragmentRefs<"BoardEntryWrite_result">;
   };
 };
+export type BoardVotesCastMutation$rawResponse = {
+  readonly castBoardVote: {
+    readonly __typename: "BoardEntryWritten";
+    readonly __isBoardEntryWriteResult: "BoardEntryWritten";
+    readonly entry: {
+      readonly __typename: string;
+      readonly __isBoardEntry: string;
+      readonly currentVote: BoardCurrentVote | null | undefined;
+      readonly id: string;
+      readonly votes: number;
+    } | null | undefined;
+  } | {
+    readonly __typename: "BoardWriteFailed";
+    readonly __isBoardEntryWriteResult: "BoardWriteFailed";
+    readonly detail: string;
+  } | {
+    readonly __typename: string;
+    readonly __isBoardEntryWriteResult: string;
+  };
+};
 export type BoardVotesCastMutation = {
+  rawResponse: BoardVotesCastMutation$rawResponse;
   response: BoardVotesCastMutation$data;
   variables: BoardVotesCastMutation$variables;
 };
@@ -194,16 +216,16 @@ return {
     ]
   },
   "params": {
-    "cacheID": "4c655ed01c77a19b079c8ec0782ac76f",
-    "id": "e596f29135067912eb60c298a21ab2a457f6911c782cae858ace67d117f96243",
+    "cacheID": "5cfa644e097888024d28782a72f27260",
+    "id": "2d31946df0eb8e33b22bf59dd363b1418ba16f070a6e822e7ddaaed2b52f5d17",
     "metadata": {},
     "name": "BoardVotesCastMutation",
     "operationKind": "mutation",
-    "text": "mutation BoardVotesCastMutation(\n  $input: CastBoardVoteInput!\n) {\n  castBoardVote(input: $input) {\n    __typename\n    ...BoardEntryWrite_result\n    ... on BoardEntryWritten {\n      entry {\n        __typename\n        ...BoardVotes_entry\n        id\n      }\n    }\n  }\n}\n\nfragment BoardEntryWrite_result on BoardEntryWriteResult {\n  __isBoardEntryWriteResult: __typename\n  __typename\n  ... on BoardEntryWritten {\n    __typename\n  }\n  ... on BoardWriteFailed {\n    detail\n  }\n}\n\nfragment BoardVotes_entry on BoardEntry {\n  __isBoardEntry: __typename\n  id\n  votes\n  currentVote\n}\n"
+    "text": "mutation BoardVotesCastMutation(\n  $input: CastBoardVoteInput!\n) {\n  castBoardVote(input: $input) {\n    __typename\n    ...BoardEntryWrite_result\n    ... on BoardEntryWritten {\n      entry {\n        __typename\n        ...BoardVotes_entry\n        id\n      }\n    }\n  }\n}\n\nfragment BoardEntryWrite_result on BoardEntryWriteResult {\n  __isBoardEntryWriteResult: __typename\n  __typename\n  ... on BoardEntryWritten {\n    __typename\n  }\n  ... on BoardWriteFailed {\n    detail\n  }\n}\n\nfragment BoardVotes_entry on BoardEntry {\n  __isBoardEntry: __typename\n  __typename\n  id\n  votes\n  currentVote\n}\n"
   }
 };
 })();
 
-(node as any).hash = "80409259fdc21b3cff9193ed4e44e465";
+(node as any).hash = "c367d9b5fb11f9d4a72de832b3849ec0";
 
 export default node;

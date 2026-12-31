@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<d1c330d66e011ae66a7355c5ba4563ca>>
- * @relayHash 799e1e9a36c38e3964cdc07ee027dabd
+ * @generated SignedSource<<a9cf71ee912618dd1feab6c3e5cf97ac>>
+ * @relayHash c9848cadac5c03537d186fe0f4b523fb
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID c059c893f2d6b14b0146c0fdc81d359b5b644e977942985c88505a51d34c5057
+// @relayRequestID bc40c7f4fb6702744e8b909d4ed2fbb94f6a8d36477087ff3621164b914ea2a1
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -447,6 +447,7 @@ return {
                     "selections": [
                       (v11/*:: as any*/),
                       (v12/*:: as any*/),
+                      (v3/*:: as any*/),
                       {
                         "alias": null,
                         "args": null,
@@ -539,12 +540,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "799e1e9a36c38e3964cdc07ee027dabd",
-    "id": "c059c893f2d6b14b0146c0fdc81d359b5b644e977942985c88505a51d34c5057",
+    "cacheID": "c9848cadac5c03537d186fe0f4b523fb",
+    "id": "bc40c7f4fb6702744e8b909d4ed2fbb94f6a8d36477087ff3621164b914ea2a1",
     "metadata": {},
     "name": "BoardCommentWriteMutation",
     "operationKind": "mutation",
-    "text": "mutation BoardCommentWriteMutation(\n  $input: AddBoardCommentInput!\n) {\n  addBoardComment(input: $input) {\n    __typename\n    ... on BoardCommentAdded {\n      comment {\n        id\n        commentId\n        content\n        parent {\n          id\n        }\n        createdAt\n        post {\n          id\n          replyCount\n        }\n        ...BoardAuthorKarma_entry\n        ...BoardComment_comment\n      }\n    }\n    ... on BoardWriteFailed {\n      detail\n    }\n  }\n}\n\nfragment AttachmentNodes_attachments on AttachmentResult {\n  __isAttachmentResult: __typename\n  __typename\n  ... on Attachment {\n    attachmentId\n    sha256\n    url\n    mimeType\n    kind\n    bytes\n    width\n    height\n    filename\n    origin\n  }\n  ... on AttachmentUnavailable {\n    attachmentId\n    detail\n  }\n}\n\nfragment BoardAudience_audience on BoardAudience {\n  __isBoardAudience: __typename\n  __typename\n  ... on BoardAudienceTargets {\n    targets\n  }\n  ... on BoardAudienceBroadcast {\n    broadcast\n  }\n}\n\nfragment BoardAuthorKarma_entry on BoardEntry {\n  __isBoardEntry: __typename\n  authorKarma\n  unreadableKarmaSources\n}\n\nfragment BoardComment_comment on BoardComment {\n  id\n  commentId\n  parent {\n    id\n  }\n  author\n  content\n  createdAtIso\n  audience {\n    __typename\n    ...BoardAudience_audience\n  }\n  attachments {\n    __typename\n    ...AttachmentNodes_attachments\n    ... on Node {\n      __isNode: __typename\n      id\n    }\n  }\n  ...BoardReactions_entry\n  ...BoardVotes_entry\n}\n\nfragment BoardReactions_entry on BoardEntry {\n  __isBoardEntry: __typename\n  id\n  reactions {\n    emoji\n    count\n    reacted\n  }\n  supportedReactionEmojis\n}\n\nfragment BoardVotes_entry on BoardEntry {\n  __isBoardEntry: __typename\n  id\n  votes\n  currentVote\n}\n"
+    "text": "mutation BoardCommentWriteMutation(\n  $input: AddBoardCommentInput!\n) {\n  addBoardComment(input: $input) {\n    __typename\n    ... on BoardCommentAdded {\n      comment {\n        id\n        commentId\n        content\n        parent {\n          id\n        }\n        createdAt\n        post {\n          id\n          replyCount\n        }\n        ...BoardAuthorKarma_entry\n        ...BoardComment_comment\n      }\n    }\n    ... on BoardWriteFailed {\n      detail\n    }\n  }\n}\n\nfragment AttachmentNodes_attachments on AttachmentResult {\n  __isAttachmentResult: __typename\n  __typename\n  ... on Attachment {\n    attachmentId\n    sha256\n    url\n    mimeType\n    kind\n    bytes\n    width\n    height\n    filename\n    origin\n  }\n  ... on AttachmentUnavailable {\n    attachmentId\n    detail\n  }\n}\n\nfragment BoardAudience_audience on BoardAudience {\n  __isBoardAudience: __typename\n  __typename\n  ... on BoardAudienceTargets {\n    targets\n  }\n  ... on BoardAudienceBroadcast {\n    broadcast\n  }\n}\n\nfragment BoardAuthorKarma_entry on BoardEntry {\n  __isBoardEntry: __typename\n  authorKarma\n  unreadableKarmaSources\n}\n\nfragment BoardComment_comment on BoardComment {\n  id\n  commentId\n  parent {\n    id\n  }\n  author\n  content\n  createdAtIso\n  audience {\n    __typename\n    ...BoardAudience_audience\n  }\n  attachments {\n    __typename\n    ...AttachmentNodes_attachments\n    ... on Node {\n      __isNode: __typename\n      id\n    }\n  }\n  ...BoardReactions_entry\n  ...BoardVotes_entry\n}\n\nfragment BoardReactions_entry on BoardEntry {\n  __isBoardEntry: __typename\n  __typename\n  id\n  reactions {\n    emoji\n    count\n    reacted\n  }\n  supportedReactionEmojis\n}\n\nfragment BoardVotes_entry on BoardEntry {\n  __isBoardEntry: __typename\n  __typename\n  id\n  votes\n  currentVote\n}\n"
   }
 };
 })();

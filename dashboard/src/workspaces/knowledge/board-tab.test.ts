@@ -824,7 +824,7 @@ describe('an open post', () => {
   })
 
   it.each([
-    { operation: 'BoardReactionsToggleMutation', commentId: null },
+    { operation: 'BoardReactionsSetMutation', commentId: null },
     { operation: 'BoardVotesCastMutation', commentId: 'c+1&n=2' },
   ])('can reopen the target of a late $operation refusal without losing a new draft', async ({ operation, commentId }) => {
     const opened = vi.spyOn(window, 'open').mockReturnValue(null)
@@ -876,7 +876,7 @@ describe('an open post', () => {
     const comment = fakeComment('c-1')
     openBoard([fakePost('p-1', { comments: [comment] })])
     await screen.findByText(comment.content)
-    const operation = 'BoardReactionsToggleMutation'
+    const operation = 'BoardReactionsSetMutation'
     board.instead.set(operation, failing)
     const thread = within(post().getByLabelText('댓글 스레드'))
     press(thread.getByRole('button', { name: '반응 추가' }))
@@ -969,13 +969,13 @@ describe('an open post', () => {
     await waitFor(() => expect(pin().disabled).toBe(false))
   })
 
-  it('rereads once after the result of a toggle cannot be verified, without toggling again', async () => {
+  it('rereads once after the result of a reaction write cannot be verified, without sending it again', async () => {
     const row = fakePost('p-1')
     openBoard([row])
     await screen.findByText(row.body)
-    const operation = 'BoardReactionsToggleMutation'
+    const operation = 'BoardReactionsSetMutation'
     board.instead.set(operation, () => Response.json({
-      data: { toggleBoardReaction: { __typename: 'BoardEntryWritten', entry: {
+      data: { setBoardReaction: { __typename: 'BoardEntryWritten', entry: {
         __typename: 'BoardPost', id: btoa('BoardPost:p-1'), supportedReactionEmojis: ['🔥'],
         reactions: [{ emoji: '🔥', count: 3, reacted: false }],
       } } },
@@ -3165,11 +3165,11 @@ describe('a new post', () => {
   it('does not tell a new session about a pending post, comment, reaction or vote', async () => {
     const { release } = await sendSlowly()
     const releaseVote = hold('BoardVotesCastMutation')
-    const releaseReaction = hold('BoardReactionsToggleMutation')
+    const releaseReaction = hold('BoardReactionsSetMutation')
     const releaseComment = await holdComment('By the previous account')
     press(post().getByRole('button', { name: '반응 추가' }))
     press(post().getByRole('button', { name: '🔥' }))
-    await waitFor(() => expect(board.variablesOf('BoardReactionsToggleMutation')).toHaveLength(1))
+    await waitFor(() => expect(board.variablesOf('BoardReactionsSetMutation')).toHaveLength(1))
     press(post().getByRole('button', { name: '추천 0' }))
     await waitFor(() => expect(board.variablesOf('BoardVotesCastMutation')).toHaveLength(1))
     act(() => { bumpSessionEpoch() })
@@ -3235,5 +3235,317 @@ describe('who may do what', () => {
     await screen.findByText('Body of p-1')
     expect(post().getByRole('button', { name: '댓글 등록' })).toBeTruthy()
     expect(post().queryByRole('button', { name: /고정|삭제/ })).toBeNull()
+  })
+})
+
+describe('optimistic votes and desired-state reactions', () => {
+  it('shows immediate optimistic UI for vote and desired-state reaction before server replies', async () => {
+    const comment = fakeComment('c-1')
+    const row = fakePost('p-1', { comments: [comment] })
+    openBoard([row])
+    await screen.findByText('Says c-1')
+    const thread = () => within(post().getByLabelText('댓글 스레드'))
+    const postHead = () => post().getAllByRole('button', { name: '추천 0' })[0]!
+
+    const releaseVote = hold('BoardVotesCastMutation')
+    const releaseReaction = hold('BoardReactionsSetMutation')
+
+    // Post upvote updates optimistically before server resolves.
+    press(postHead())
+    const optimisticUp = post().getByRole('button', { name: '추천 1' }) as HTMLButtonElement
+    expect(optimisticUp.getAttribute('aria-pressed')).toBe('true')
+    expect(optimisticUp.disabled).toBe(true)
+
+    // Post desired-state reaction (active: true) updates optimistically before server resolves.
+    const postReactions = post().getAllByRole('button', { name: '반응 추가' })[0]!
+    press(postReactions)
+    press(post().getByRole('button', { name: '🔥' }))
+    const optimisticFire = post().getByRole('button', { name: /🔥 1/ }) as HTMLButtonElement
+    expect(optimisticFire.getAttribute('aria-pressed')).toBe('true')
+    expect(optimisticFire.disabled).toBe(true)
+    expect(board.variablesOf('BoardReactionsSetMutation')).toEqual([
+      { input: { targetId: btoa('BoardPost:p-1'), emoji: '🔥', active: true } },
+    ])
+
+    await releaseVote()
+    await releaseReaction()
+    await waitFor(() => expect((post().getByRole('button', { name: '추천 1' }) as HTMLButtonElement).disabled).toBe(false))
+    await waitFor(() => expect((post().getByRole('button', { name: /🔥 1/ }) as HTMLButtonElement).disabled).toBe(false))
+    expect(row.votes).toBe(1)
+    expect(row.currentVote).toBe('UP')
+    expect(row.reactions).toEqual([{ emoji: '🔥', count: 1, reacted: true }])
+
+    // Comment vote and reaction also update optimistically before server resolves.
+    const releaseCommentVote = hold('BoardVotesCastMutation')
+    const releaseCommentReaction = hold('BoardReactionsSetMutation')
+    press(thread().getByRole('button', { name: '추천 0' }))
+    expect(thread().getByRole('button', { name: '추천 1' }).getAttribute('aria-pressed')).toBe('true')
+    press(thread().getByRole('button', { name: '반응 추가' }))
+    press(thread().getByRole('button', { name: '👍' }))
+    expect(thread().getByRole('button', { name: /👍 1/ }).getAttribute('aria-pressed')).toBe('true')
+    await releaseCommentVote()
+    await releaseCommentReaction()
+    expect(comment.votes).toBe(1)
+    expect(comment.reactions).toEqual([{ emoji: '👍', count: 1, reacted: true }])
+
+    // Removing the post reaction sends active: false and removes optimistically.
+    const releaseRemove = hold('BoardReactionsSetMutation')
+    press(post().getByRole('button', { name: /🔥 1/ }))
+    expect(post().queryByRole('button', { name: /🔥 1/ })).toBeNull()
+    expect(board.variablesOf('BoardReactionsSetMutation')).toHaveLength(3)
+    expect(board.variablesOf('BoardReactionsSetMutation')[2]).toEqual({
+      input: { targetId: btoa('BoardPost:p-1'), emoji: '🔥', active: false },
+    })
+    await releaseRemove()
+    expect(row.reactions).toEqual([])
+    expect(board.faults).toEqual([])
+  })
+
+  it.each([
+    {
+      label: 'HTTP 403 permission denied',
+      reply: () => Response.json({ error: 'permission denied' }, { status: 403 }),
+      expectedMessage: 'permission denied',
+    },
+    {
+      label: 'HTTP 400 validation error',
+      reply: () => Response.json({ error: 'invalid target' }, { status: 400 }),
+      expectedMessage: 'invalid target',
+    },
+    {
+      label: 'typed GraphQL BoardWriteFailed',
+      reply: () => Response.json({ data: { castBoardVote: { __typename: 'BoardWriteFailed', detail: 'Already_voted' } } }),
+      expectedMessage: 'Already_voted',
+    },
+    {
+      label: 'typed GraphQL FORBIDDEN error',
+      reply: () => Response.json({ errors: [{ message: 'vote denied', extensions: { code: 'FORBIDDEN' } }] }),
+      expectedMessage: 'vote denied',
+    },
+  ])('rolls back optimistic vote cleanly without reconciling lock on confirmed rejection ($label)', async ({ reply, expectedMessage }) => {
+    const reader = makeSignedInSession({ role: 'admin' })
+    authSession.value = reader
+    openBoard([fakePost('p-1')])
+    keepReader(reader)
+    await screen.findByText('Body of p-1')
+    expect(board.variablesOf('BoardPostQuery')).toHaveLength(1)
+
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    board.instead.set('BoardVotesCastMutation', async () => {
+      await held
+      return reply()
+    })
+
+    press(post().getByRole('button', { name: '추천 0' }))
+    expect(post().getByRole('button', { name: '추천 1' }).getAttribute('aria-pressed')).toBe('true')
+
+    await act(async () => { release(); await held })
+    await waitFor(() => expect(shellToasts.value.at(-1)?.message).toContain(expectedMessage))
+
+    const rolledBack = post().getByRole('button', { name: '추천 0' }) as HTMLButtonElement
+    expect(rolledBack.getAttribute('aria-pressed')).toBe('false')
+    expect(rolledBack.disabled).toBe(false)
+    expect(rolledBack.getAttribute('data-reconciling')).toBeNull()
+    expect(post().queryByText('확인 중')).toBeNull()
+    // Confirmed rejection rolls back cleanly without forcing an uncertain-write refetch.
+    expect(board.variablesOf('BoardPostQuery')).toHaveLength(1)
+  })
+
+  it.each([
+    {
+      label: 'HTTP 403 permission denied',
+      reply: () => Response.json({ error: 'reaction forbidden' }, { status: 403 }),
+      expectedMessage: 'reaction forbidden',
+    },
+    {
+      label: 'typed GraphQL BoardWriteFailed',
+      reply: () => Response.json({ data: { setBoardReaction: { __typename: 'BoardWriteFailed', detail: 'unsupported emoji' } } }),
+      expectedMessage: 'unsupported emoji',
+    },
+  ])('rolls back optimistic reaction cleanly without reconciling lock on confirmed rejection ($label)', async ({ reply, expectedMessage }) => {
+    const reader = makeSignedInSession({ role: 'admin' })
+    authSession.value = reader
+    openBoard([fakePost('p-1')])
+    keepReader(reader)
+    await screen.findByText('Body of p-1')
+    expect(board.variablesOf('BoardPostQuery')).toHaveLength(1)
+
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    board.instead.set('BoardReactionsSetMutation', async () => {
+      await held
+      return reply()
+    })
+
+    press(post().getByRole('button', { name: '반응 추가' }))
+    press(post().getByRole('button', { name: '🔥' }))
+    expect(post().getByRole('button', { name: /🔥 1/ }).getAttribute('aria-pressed')).toBe('true')
+
+    await act(async () => { release(); await held })
+    await waitFor(() => expect(shellToasts.value.at(-1)?.message).toContain(expectedMessage))
+
+    expect(post().queryByRole('button', { name: /🔥/ })).toBeNull()
+    expect(post().queryByText('확인 중')).toBeNull()
+    const addButton = post().getByRole('button', { name: '반응 추가' }) as HTMLButtonElement
+    expect(addButton.disabled).toBe(false)
+    expect(board.variablesOf('BoardPostQuery')).toHaveLength(1)
+  })
+
+  it.each([
+    {
+      label: 'transport drop after server commit',
+      dropAfterCommit: () => Promise.reject(new TypeError('Failed to fetch')),
+    },
+    {
+      label: 'HTTP 503 after server commit',
+      dropAfterCommit: () => failing(),
+    },
+  ])('reconciles committed reaction via refetch on $label without silently rolling back or flipping it off', async ({ dropAfterCommit }) => {
+    const row = fakePost('p-1')
+    openBoard([row])
+    await screen.findByText(row.body)
+
+    // Server commits the reaction, then the response is lost in transit.
+    board.instead.set('BoardReactionsSetMutation', (answer) => {
+      answer()
+      return dropAfterCommit()
+    })
+    const releaseRefetch = hold('BoardPostQuery')
+
+    press(post().getByRole('button', { name: '반응 추가' }))
+    press(post().getByRole('button', { name: '🔥' }))
+
+    // Server has already persisted 🔥, while client saw an unknown transport failure.
+    await waitFor(() => expect(row.reactions).toEqual([{ emoji: '🔥', count: 1, reacted: true }]))
+    await waitFor(() => expect(board.variablesOf('BoardPostQuery')).toHaveLength(2))
+    await waitFor(() => expect(shellToasts.value.at(-1)?.message).toContain('🔥 반응 변경 확인 필요'))
+
+    // Control enters explicit reconciling state — NOT silent rollback to unlocked pre-click state.
+    const reconcilingPill = post().getByRole('button', { name: /🔥 확인 중/ }) as HTMLButtonElement
+    expect(reconcilingPill.disabled).toBe(true)
+    expect(reconcilingPill.getAttribute('aria-pressed')).toBe('mixed')
+    expect(reconcilingPill.getAttribute('aria-busy')).toBe('true')
+    expect(reconcilingPill.getAttribute('data-reconciling')).toBe('true')
+    expect((post().getByRole('button', { name: '반응 추가' }) as HTMLButtonElement).disabled).toBe(true)
+
+    // Pressing again while reconciling cannot issue a second mutation or flip the reaction off.
+    press(reconcilingPill)
+    expect(board.variablesOf('BoardReactionsSetMutation')).toHaveLength(1)
+
+    // Authoritative refetch completes: control converges cleanly to committed 🔥 1 (reacted=true).
+    await releaseRefetch()
+    const settled = await post().findByRole('button', { name: /🔥 1/ }) as HTMLButtonElement
+    expect(settled.getAttribute('aria-pressed')).toBe('true')
+    expect(settled.disabled).toBe(false)
+    expect(settled.getAttribute('data-reconciling')).toBeNull()
+    expect(post().queryByText('확인 중')).toBeNull()
+    expect(row.reactions).toEqual([{ emoji: '🔥', count: 1, reacted: true }])
+    expect(board.variablesOf('BoardReactionsSetMutation')).toHaveLength(1)
+  })
+
+  it('keeps reaction locked in reconciling state when initial refetch fails until retry succeeds', async () => {
+    const row = fakePost('p-1')
+    openBoard([row])
+    await screen.findByText(row.body)
+
+    board.instead.set('BoardReactionsSetMutation', (answer) => {
+      answer()
+      return Promise.reject(new TypeError('network down'))
+    })
+    board.instead.set('BoardPostQuery', failing)
+
+    press(post().getByRole('button', { name: '반응 추가' }))
+    press(post().getByRole('button', { name: '🔥' }))
+
+    const retry = await post().findByRole('button', { name: '다시 시도' })
+    const reconcilingPill = post().getByRole('button', { name: /🔥 확인 중/ }) as HTMLButtonElement
+    expect(reconcilingPill.disabled).toBe(true)
+    expect(reconcilingPill.getAttribute('data-reconciling')).toBe('true')
+
+    board.instead.delete('BoardPostQuery')
+    press(retry)
+    const settled = await post().findByRole('button', { name: /🔥 1/ }) as HTMLButtonElement
+    expect(settled.getAttribute('aria-pressed')).toBe('true')
+    expect(settled.disabled).toBe(false)
+    expect(post().queryByText('확인 중')).toBeNull()
+    expect(board.variablesOf('BoardReactionsSetMutation')).toHaveLength(1)
+  })
+
+  it('reconciles committed vote via refetch on transport drop without losing server commit', async () => {
+    const row = fakePost('p-1')
+    openBoard([row])
+    await screen.findByText(row.body)
+
+    board.instead.set('BoardVotesCastMutation', (answer) => {
+      answer()
+      return Promise.reject(new TypeError('connection reset'))
+    })
+    const releaseListRefetch = hold('BoardListQuery')
+    const releasePostRefetch = hold('BoardPostQuery')
+
+    press(post().getByRole('button', { name: '추천 0' }))
+    await waitFor(() => expect(board.variablesOf('BoardPostQuery')).toHaveLength(2))
+    await waitFor(() => expect(shellToasts.value.at(-1)?.message).toContain('투표 확인 필요'))
+
+    expect(post().getByText('확인 중')).toBeTruthy()
+    const upButton = post().getByRole('button', { name: '추천 0' }) as HTMLButtonElement
+    expect(upButton.disabled).toBe(true)
+    expect(upButton.getAttribute('data-reconciling')).toBe('true')
+    expect(upButton.getAttribute('aria-busy')).toBe('true')
+    press(upButton)
+    expect(board.variablesOf('BoardVotesCastMutation')).toHaveLength(1)
+
+    await releaseListRefetch()
+    await releasePostRefetch()
+    const settled = await post().findByRole('button', { name: '추천 1' }) as HTMLButtonElement
+    expect(settled.getAttribute('aria-pressed')).toBe('true')
+    expect(settled.disabled).toBe(false)
+    expect(settled.getAttribute('data-reconciling')).toBeNull()
+    expect(post().queryByText('확인 중')).toBeNull()
+  })
+
+  it('discards stale in-flight vote and reaction error callbacks when sessionEpoch changes', async () => {
+    const row = fakePost('p-1')
+    openBoard([row])
+    await screen.findByText(row.body)
+
+    let dropVote!: () => void
+    let dropReaction!: () => void
+    const voteHeld = new Promise<Response>((_, reject) => {
+      dropVote = () => reject(new TypeError('stale vote drop'))
+    })
+    const reactionHeld = new Promise<Response>((_, reject) => {
+      dropReaction = () => reject(new TypeError('stale reaction drop'))
+    })
+    board.instead.set('BoardVotesCastMutation', () => voteHeld)
+    board.instead.set('BoardReactionsSetMutation', () => reactionHeld)
+
+    press(post().getByRole('button', { name: '추천 0' }))
+    expect(post().getByRole('button', { name: '추천 1' }).getAttribute('aria-pressed')).toBe('true')
+    press(post().getByRole('button', { name: '반응 추가' }))
+    press(post().getByRole('button', { name: '🔥' }))
+    expect(post().getByRole('button', { name: /🔥 1/ }).getAttribute('aria-pressed')).toBe('true')
+
+    await waitFor(() => expect(board.variablesOf('BoardVotesCastMutation')).toHaveLength(1))
+    await waitFor(() => expect(board.variablesOf('BoardReactionsSetMutation')).toHaveLength(1))
+
+    // Account/workspace switch bumps sessionEpoch and remounts BoardSession cleanly.
+    act(() => { bumpSessionEpoch() })
+    await screen.findByText(row.body)
+    const postQueriesAfterSwitch = board.variablesOf('BoardPostQuery').length
+
+    // Late epoch-1 transport drops settle after the switch: must be discarded completely.
+    await act(async () => {
+      dropVote()
+      dropReaction()
+      await Promise.allSettled([voteHeld, reactionHeld])
+    })
+
+    expect(shellToasts.value).toEqual([])
+    expect(post().queryByText('확인 중')).toBeNull()
+    expect((post().getByRole('button', { name: '추천 0' }) as HTMLButtonElement).disabled).toBe(false)
+    expect(post().queryByRole('button', { name: /🔥/ })).toBeNull()
+    expect(board.variablesOf('BoardPostQuery')).toHaveLength(postQueriesAfterSwitch)
   })
 })

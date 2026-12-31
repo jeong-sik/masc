@@ -39,3 +39,17 @@ val toggle_reaction :
 (** Retain the original reader independently of user_id and guard complete
     canonical parent snapshots through rewrite. The result's post_id is that
     exact admitted parent, including for a comment target. *)
+
+val set_reaction :
+  store ->
+  reader:Board_access.reader -> target_type:reaction_target_type ->
+  target_id:string ->
+  user_id:string ->
+  emoji:string ->
+  active:bool ->
+  (reaction_set_outcome, board_error) result
+(** Idempotent desired-state reaction write. Retains the original reader
+    independently of [user_id] and guards complete canonical parent snapshots.
+    When [active] already matches the stored reaction state, verifies parent
+    and reaction snapshots read-only via {!Board_reactions_source.check_admission}
+    without rewriting the file or changing [created_at]. *)

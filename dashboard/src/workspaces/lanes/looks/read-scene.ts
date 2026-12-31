@@ -291,5 +291,7 @@ export function readScene(input: SceneInput, before: FlowScene | null): FlowScen
   const keepers = keepSame(before?.keepers ?? [], scope?.participants(flows) ?? roster, keeper => keeper.name)
   const groups = keepSame(before?.groups ?? [], keepers.length === roster.length ? teams : readGroups(keepers, input.patches), group => group.id)
   const asks = input.asks === null ? null : keepSame(before?.asks ?? [], readAsks(input.asks, input.askAgesHold), (ask) => ask.id)
-  return { dayStartsAt, keepers, groups, flows, asks, diskPct: input.diskPct, laying: scope === null ? input.laying : [] }
+  // The server measures a fraction of a percent. A picture writes the figure as it is given.
+  const diskPct = input.diskPct === null ? null : Math.round(input.diskPct)
+  return { dayStartsAt, keepers, groups, flows, asks, diskPct, laying: scope === null ? input.laying : [] }
 }

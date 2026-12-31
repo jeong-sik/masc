@@ -198,8 +198,11 @@ let with_run_lock config ~task_id f =
   | Eio.Cancel.Cancelled _ as e -> raise e
   | e -> Error (Storage_failure (Printexc.to_string e))
 
-(* Only run.json publishes a new revision. Until that write succeeds the
-   additional copy has the same number as the head. A retry can replace it
+(* Only run.json publishes a new revision, so commit it before atomically
+   updating the plan.md projection. A failed run.json commit leaves plan.md
+   at the previously committed plan, while a failed plan.md write reports a
+   storage failure after run.json committed. Until run.json succeeds, the
+   archived copy has the same number as the head so a retry can replace it
    without hiding any earlier revision. Never read the Markdown projection
    to decide what committed. *)
 let publish config ~previous run =
@@ -212,8 +215,11 @@ let publish config ~previous run =
         let+ () = save config (revision_path config prior.task_id n) prior in
         Some n in
   let next = { run with previous_revision } in
-  Fs_compat.save_file (plan_path config next.task_id) next.plan;
-  let+ () = save config (run_json_path config next.task_id) next in
+  let* () = save config (run_json_path config next.task_id) next in
+  let+ () =
+    Fs_compat.save_file_atomic (plan_path config next.task_id) next.plan
+    |> Result.map_error (fun detail -> Storage_failure detail)
+  in
   next
 
 let commit_locked config ~previous run =

@@ -508,6 +508,62 @@ let test_a_caller_that_leaves_first_stops_the_call env () =
   check bool_ "stopped by the time the caller is gone" true !stopped;
   check (Alcotest.list string_) "no task was made" [] (store_files ~base_path)
 
+let test_an_already_cancelled_caller_never_starts_the_call env () =
+  with_base @@ fun base_path ->
+  within_test_time env @@ fun () ->
+  Eio.Switch.run @@ fun server_sw ->
+  let calls = ref 0 in
+  let raised_cancelled = ref false in
+  let never, _ = Eio.Promise.create () in
+  (match
+     Eio.Cancel.sub (fun ctx ->
+       Eio.Cancel.cancel ctx Exit;
+       try
+         ignore
+           (answer env ~within:60. ~sw:server_sw ~base_path (fun () ->
+              incr calls;
+              Eio.Promise.await never;
+              finished_response));
+         Alcotest.fail "an already-cancelled caller must not be answered"
+       with
+       | Eio.Cancel.Cancelled _ as exn ->
+         raised_cancelled := true;
+         raise exn)
+   with
+   | () -> Alcotest.fail "expected cancellation"
+   | exception Eio.Cancel.Cancelled _ -> ());
+  check bool_ "answer raised Cancelled" true !raised_cancelled;
+  check Alcotest.int "work never ran" 0 !calls;
+  check (Alcotest.list string_) "no task was made" [] (store_files ~base_path)
+
+let test_a_caller_cancelled_before_start_never_runs_the_call env () =
+  with_base @@ fun base_path ->
+  within_test_time env @@ fun () ->
+  Eio.Switch.run @@ fun server_sw ->
+  let calls = ref 0 in
+  let raised_cancelled = ref false in
+  let never, _ = Eio.Promise.create () in
+  Eio.Fiber.first
+    (fun () ->
+      (* Caller yields inside a protected step while its request is cancelled
+         by a sibling before [answer] begins. *)
+      Eio.Cancel.protect Eio.Fiber.yield;
+      try
+        ignore
+          (answer env ~within:60. ~sw:server_sw ~base_path (fun () ->
+             incr calls;
+             Eio.Promise.await never;
+             finished_response));
+        Alcotest.fail "a cancelled caller must not be answered"
+      with
+      | Eio.Cancel.Cancelled _ as exn ->
+        raised_cancelled := true;
+        raise exn)
+    (fun () -> ());
+  check bool_ "answer raised Cancelled" true !raised_cancelled;
+  check Alcotest.int "work never ran" 0 !calls;
+  check (Alcotest.list string_) "no task was made" [] (store_files ~base_path)
+
 let test_a_task_that_cannot_be_stored_is_answered_at_the_end env () =
   with_base @@ fun base_path ->
   within_test_time env @@ fun () ->
@@ -770,6 +826,10 @@ let run_suite env =
             (test_shutdown_ends_the_task_as_failed env)
         ; Alcotest.test_case "a caller that leaves first stops the call" `Quick
             (test_a_caller_that_leaves_first_stops_the_call env)
+        ; Alcotest.test_case "an already-cancelled caller never starts the call" `Quick
+            (test_an_already_cancelled_caller_never_starts_the_call env)
+        ; Alcotest.test_case "a caller cancelled before start never runs the call" `Quick
+            (test_a_caller_cancelled_before_start_never_runs_the_call env)
         ; Alcotest.test_case "a task that cannot be stored is answered at the end" `Quick
             (test_a_task_that_cannot_be_stored_is_answered_at_the_end env)
         ] )

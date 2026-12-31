@@ -76,14 +76,18 @@ let test_storage_failure_does_not_claim_pre_effect () =
   let task = "task-storage" in
   ignore (require_success (call config "masc_run_init" [ "task_id", `String task ]));
   let run_path = Masc.Run_eio.run_json_path config task in
-  let previous_record = Fs_compat.load_file run_path in
   let plan_path = Filename.concat (Filename.dirname run_path) "plan.md" in
   Unix.unlink plan_path;
   Unix.mkdir plan_path 0o700;
   require_failure Tool_result.Runtime_failure Tool_result.Effect_outcome_unknown
     (call config "masc_run_plan" [ "task_id", `String task; "plan", `String "replacement" ]);
-  check string "failed write does not replace run metadata" previous_record
-    (Fs_compat.load_file run_path)
+  let actual = require_success (call config "masc_run_get" [ "task_id", `String task ]) in
+  let open Yojson.Safe.Util in
+  check int "run metadata committed before projection failure" 1
+    (actual |> member "run" |> member "revision" |> to_int);
+  check string "committed plan is readable from run.json" "replacement"
+    (actual |> member "plan" |> to_string);
+  check bool "unwritable plan target remains untouched" true (Sys.is_directory plan_path)
 
 let test_init_metadata_failure_is_not_success () =
   with_workspace @@ fun config ->
@@ -96,16 +100,18 @@ let test_init_metadata_failure_is_not_success () =
   let plan_path = Filename.concat (Filename.dirname run_path) "plan.md" in
   check bool "an unreadable target is not treated as an empty run" false (Sys.file_exists plan_path)
 
-let test_plan_metadata_failure_preserves_partial_effect () =
+let test_plan_metadata_failure_retains_committed_plan () =
   with_workspace @@ fun config ->
   let task = "task-plan-metadata" in
   ignore (require_success (call config "masc_run_init" [ "task_id", `String task ]));
+  ignore (require_success (call config "masc_run_plan"
+    [ "task_id", `String task; "plan", `String "committed plan" ]));
   let run_path = Masc.Run_eio.run_json_path config task in
   let previous_record = Fs_compat.load_file run_path in
   let directory = Filename.dirname run_path in
   let plan_path = Filename.concat directory "plan.md" in
   (* Keep the archive writable. Fail specifically at publication of the
-     new head, after the prior record and the local copy have been written. *)
+     new head so run.json fails before plan.md is updated. *)
   Workspace_utils.mkdir_p (Filename.concat directory "revisions");
   Unix.chmod directory 0o555;
   Fun.protect ~finally:(fun () -> Unix.chmod directory 0o700) (fun () ->
@@ -115,17 +121,17 @@ let test_plan_metadata_failure_preserves_partial_effect () =
      | Error _ -> ()
      | Ok _ -> fail "fault injection did not prevent the authoritative write");
     require_failure Tool_result.Runtime_failure Tool_result.Effect_outcome_unknown
-      (call config "masc_run_plan" [ "task_id", `String task; "plan", `String "replacement" ]);
+      (call config "masc_run_plan" [ "task_id", `String task; "plan", `String "uncommitted draft" ]);
     check string "metadata retains the previous committed record" previous_record
       (Fs_compat.load_file run_path);
-    check string "written plan is retained as a partial effect" "replacement"
+    check string "plan.md retains the previously committed plan" "committed plan"
       (Fs_compat.load_file plan_path);
     let actual = require_success (call config "masc_run_get" [ "task_id", `String task ]) in
     let open Yojson.Safe.Util in
-    check int "the visible revision did not move" 0 (actual |> member "run" |> member "revision" |> to_int);
-    check string "an uncommitted projection is not returned" "" (actual |> member "plan" |> to_string);
+    check int "the visible revision did not move" 1 (actual |> member "run" |> member "revision" |> to_int);
+    check string "committed plan is still returned" "committed plan" (actual |> member "plan" |> to_string);
     require_failure Tool_result.Workflow_rejection Tool_result.Proven_pre_effect
-      (call config "masc_run_get" ["task_id", `String task; "revision", `Int 1]))
+      (call config "masc_run_get" ["task_id", `String task; "revision", `Int 2]))
 
 let test_memory_commit_survives_metadata_mirror_failure () =
   with_workspace ~memory:true @@ fun config ->
@@ -488,7 +494,7 @@ let () = run "Run tool workflow" [ "plan", [
   test_case "invalid stored record remains a runtime failure" `Quick test_invalid_record_is_not_a_missing_precondition;
   test_case "storage failure remains uncertain" `Quick test_storage_failure_does_not_claim_pre_effect;
   test_case "metadata init failure is not success" `Quick test_init_metadata_failure_is_not_success;
-  test_case "metadata plan failure preserves partial effect" `Quick test_plan_metadata_failure_preserves_partial_effect;
+  test_case "metadata plan failure retains committed plan" `Quick test_plan_metadata_failure_retains_committed_plan;
   test_case "memory commit survives metadata mirror failure" `Quick test_memory_commit_survives_metadata_mirror_failure;
   test_case "traversal task_id rejected before filesystem access" `Quick test_traversal_task_id_is_rejected;
 ]; "list", [

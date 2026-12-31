@@ -348,6 +348,65 @@ let test_restore_needs_the_controller () =
     check (option string) "and the restorer holds it" (Some "cao-cao") (controller taken))
 ;;
 
+let test_failed_and_cancelled_announcement_relay_retries_in_order () =
+  Eio_main.run @@ fun env ->
+  Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. @@ fun () ->
+  let mode = ref `Fail_once in
+  let delivered = ref [] in
+  let module Tools = Dos_machine_tools.Make (struct
+    let relay ~author content =
+      match !mode with
+      | `Fail_once ->
+        mode := `Record;
+        failwith "transient relay failure"
+      | `Cancel_once ->
+        mode := `Record;
+        Eio.Fiber.await_cancel ()
+      | `Record ->
+        delivered := !delivered @ [ (author, content) ]
+
+    let parse_controller value =
+      Validation.Id_shape.parse value |> Result.map (fun _ -> value)
+  end) in
+  Tools.announce ~author:"liu-bei" "first handoff" ();
+  Tools.announce ~author:"cao-cao" "second handoff" ();
+  Tools.flush_announcements ();
+  check (list (pair string string)) "failed relay delivers nothing yet" [] !delivered;
+  Tools.flush_announcements ();
+  check (list (pair string string)) "retry delivers both announcements in FIFO order"
+    [ ("liu-bei", "first handoff"); ("cao-cao", "second handoff") ]
+    !delivered;
+  mode := `Cancel_once;
+  Tools.announce ~author:"sun-quan" "after cancel" ();
+  let flush_raised_cancelled = ref false in
+  (match
+     Eio.Cancel.sub (fun ctx ->
+       Eio.Fiber.both
+         (fun () ->
+           try
+             Tools.flush_announcements ();
+             fail "flush_announcements swallowed Eio.Cancel.Cancelled"
+           with
+           | Eio.Cancel.Cancelled _ as exn ->
+             flush_raised_cancelled := true;
+             raise exn)
+         (fun () -> Eio.Cancel.cancel ctx Exit))
+   with
+   | () -> fail "expected cancellation"
+   | exception Eio.Cancel.Cancelled _ -> ());
+  check bool "flush_announcements re-raised Eio.Cancel.Cancelled" true !flush_raised_cancelled;
+  check (list (pair string string)) "cancelled relay leaves line queued"
+    [ ("liu-bei", "first handoff"); ("cao-cao", "second handoff") ]
+    !delivered;
+  Tools.flush_announcements ();
+  check (list (pair string string)) "posting mutex is not poisoned after cancellation"
+    [ ("liu-bei", "first handoff")
+    ; ("cao-cao", "second handoff")
+    ; ("sun-quan", "after cancel")
+    ]
+    !delivered
+;;
+
 let suites =
   [ ( "controller"
     , [ test_case "holder only" `Quick test_only_the_holder_moves_the_machine
@@ -371,5 +430,7 @@ let suites =
       ; test_case "only an absent recipient frees the controller" `Quick
             test_only_an_absent_recipient_frees_the_controller
       ; test_case "restore needs the controller" `Quick test_restore_needs_the_controller
+      ; test_case "failed and cancelled announcement relay retries in order" `Quick
+            test_failed_and_cancelled_announcement_relay_retries_in_order
       ] )
   ]

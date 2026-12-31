@@ -71,20 +71,47 @@ let hand_out ~sw ~base_path ~owner ~tool_name ~now finished =
       (Printexc.to_string exn);
     None
 
+type stop_state =
+  | Not_started
+  | Running of (unit -> unit)
+  | Caller_cancelled
+  | Stopped
+
 let answer ~sw ~clock ~within ~base_path ~owner ~tool_name ~now ~id work =
   Eio.Switch.check sw;
+  Eio.Fiber.check ();
   let finished, finish = Eio.Promise.create () in
-  let stop_work = ref ignore in
+  let stop_state = ref Not_started in
   Eio.Fiber.fork_daemon ~sw (fun () ->
     let outcome =
-      match
-        Eio.Cancel.sub (fun context ->
-          stop_work := (fun () -> Eio.Cancel.cancel context Caller_left);
-          (* A context that has ended cannot be cancelled. *)
-          Fun.protect ~finally:(fun () -> stop_work := ignore) work)
+      try
+        match !stop_state with
+        | Caller_cancelled | Stopped ->
+          raise (Eio.Cancel.Cancelled Caller_left)
+        | Not_started | Running _ ->
+          let response =
+            Eio.Cancel.sub (fun context ->
+              let cancel () = Eio.Cancel.cancel context Caller_left in
+              match !stop_state with
+              | Caller_cancelled | Stopped ->
+                raise (Eio.Cancel.Cancelled Caller_left)
+              | Not_started | Running _ ->
+                stop_state := Running cancel;
+                (* A context that has ended cannot be cancelled. *)
+                Fun.protect
+                  ~finally:(fun () ->
+                    match !stop_state with
+                    | Running _ -> stop_state := Stopped
+                    | Not_started | Caller_cancelled | Stopped -> ())
+                  (fun () ->
+                    match !stop_state with
+                    | Caller_cancelled | Stopped ->
+                      raise (Eio.Cancel.Cancelled Caller_left)
+                    | Not_started | Running _ -> work ()))
+          in
+          Returned response
       with
-      | response -> Returned response
-      | exception exn -> Raised (exn, Printexc.get_raw_backtrace ())
+      | exn -> Raised (exn, Printexc.get_raw_backtrace ())
     in
     Eio.Promise.resolve finish outcome;
     `Stop_daemon);
@@ -111,7 +138,12 @@ let answer ~sw ~clock ~within ~base_path ~owner ~tool_name ~now ~id work =
   with
   | Eio.Cancel.Cancelled _ as cancelled ->
     let backtrace = Printexc.get_raw_backtrace () in
-    !stop_work ();
+    (match !stop_state with
+     | Not_started -> stop_state := Caller_cancelled
+     | Running cancel ->
+       stop_state := Caller_cancelled;
+       cancel ()
+     | Caller_cancelled | Stopped -> ());
     (* The caller must not return while its call still runs. *)
     Eio.Cancel.protect (fun () -> ignore (Eio.Promise.await finished));
     Printexc.raise_with_backtrace cancelled backtrace

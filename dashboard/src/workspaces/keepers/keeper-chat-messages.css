@@ -130,7 +130,7 @@
   padding: var(--sp-3) var(--sp-4);
   border: 1px solid var(--line-quiet);
   border-radius: var(--radius-xl) var(--radius-xl) var(--radius-xl) var(--radius-sm);
-  box-shadow: var(--shadow-1);
+  box-shadow: none;
   --card-fill: var(--card-bg);
   --subbar-underlay: transparent;
   background: var(--card-fill);
@@ -140,12 +140,23 @@
 .kp-msg[data-role="user"] {
   align-self: flex-end;
   border-radius: var(--radius-xl) var(--radius-xl) var(--radius-sm) var(--radius-xl);
-  border-color: color-mix(in oklab, var(--focus) 22%, var(--line-quiet));
+  border-color: transparent;
+  box-shadow: none;
   --card-fill: var(--card-bg-raised);
 }
 
+:root[data-contrast="high"] .kp-msg[data-role="user"] {
+  border-color: var(--line-2);
+}
+
+@media (prefers-contrast: more) {
+  :root:not([data-contrast="normal"]) .kp-msg[data-role="user"] {
+    border-color: var(--line-2);
+  }
+}
+
 .kp-msg[data-role="request_failure"] {
-  box-shadow: var(--shadow-1), inset var(--card-accent-w) 0 0 0 var(--err-border);
+  box-shadow: inset var(--card-accent-w) 0 0 0 var(--err-border);
   --card-fill: var(--err-soft);
 }
 
@@ -385,6 +396,10 @@
 }
 
 @media (forced-colors: active) {
+  .kp-msg[data-role="user"] {
+    border-color: CanvasText;
+  }
+
   .kp-msg[data-role="request_failure"],
   .kp-block-card--tool,
   .kp-block-card--delegate {

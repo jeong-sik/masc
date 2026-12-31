@@ -174,6 +174,8 @@ async function query(url, init) {
     case 'KeeperAddonSubscriptionsQuery': return data({ keeperAddonSubscriptions: [] })
     case 'KeeperToolApprovalModesQuery':
       return data({ keeperToolApprovalModes: { defaultMode: 'AUTO', overrides: [], restoreError: null } })
+    case 'KeeperBoardAttentionQuery':
+      return data({ keeperBoardAttention: { keepers: [], errors: [] } })
     case 'ScheduledAutomationPageQuery':
     case 'ScheduledAutomationDetailQuery':
       return previewFetch(url, init)

@@ -9,6 +9,30 @@
   min-width: 0;
 }
 
+.kp-composer .kp-textarea {
+  border: 1px solid var(--input-edge-border);
+  border-radius: var(--radius-lg);
+  background: var(--input-bg);
+  box-shadow: none;
+}
+
+.kp-composer .kp-textarea:hover:not(:disabled, :focus) {
+  border-color: var(--line-3);
+}
+
+.kp-composer .kp-textarea:focus:not(:focus-visible) {
+  border-color: var(--line-3);
+  background: var(--input-bg-focus);
+  box-shadow: none;
+}
+
+.kp-composer .kp-textarea:focus-visible {
+  outline: 2px solid transparent;
+  border-color: var(--input-border-focus);
+  background: var(--input-bg-focus);
+  box-shadow: var(--focus-ring);
+}
+
 .kp-composer-menu-anchor {
   position: relative;
   height: 0;

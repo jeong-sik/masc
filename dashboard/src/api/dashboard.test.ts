@@ -229,6 +229,37 @@ describe('decodeMemoryOsFact via decodeTurnRecordsResponse', () => {
     expect(decodeTurnRecordsResponse(payload)).toBeNull()
   })
 
+  it('accepts a re-observed fact in both added and removed when only unprojected fields changed', () => {
+    const payload = turnRecordsPayload()
+    const refreshed = {
+      ...payload.memory_os.facts.items[0]!,
+      current: false,
+    }
+    Object.assign(payload.memory_os.change, {
+      added: [payload.memory_os.facts.items[0]!],
+      removed: [refreshed],
+      retained: 1,
+    })
+    const result = decodeTurnRecordsResponse(payload)
+    expect(result).not.toBeNull()
+    expect(result?.memory_os.change.removed).toHaveLength(1)
+    expect(result?.memory_os.change.removed[0]?.memory_id).toBe(refreshed.memory_id)
+  })
+
+  it('rejects a retained current fact appearing in removed without being replaced in added', () => {
+    const payload = turnRecordsPayload()
+    const retained = {
+      ...payload.memory_os.facts.items[1]!,
+      current: false,
+    }
+    Object.assign(payload.memory_os.change, {
+      added: [payload.memory_os.facts.items[0]!],
+      removed: [retained],
+      retained: 1,
+    })
+    expect(decodeTurnRecordsResponse(payload)).toBeNull()
+  })
+
   it('rejects duplicate removed identities in one exact delta', () => {
     const payload = turnRecordsPayload()
     const removed = {

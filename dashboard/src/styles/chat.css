@@ -49,3 +49,37 @@
 .kp-queue-row > .kp-queue-rank {
   flex-shrink: 0;
 }
+
+/* Flat, calm inline code and editorial blockquotes inside chat messages. */
+.kp-msg-body :not(pre) > code {
+  padding: 0.06em 0.34em;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: color-mix(in oklab, var(--fg-1) 6%, transparent);
+}
+
+:root[data-contrast="high"] .kp-msg-body :not(pre) > code {
+  border: 1px solid var(--line-2);
+}
+
+@media (prefers-contrast: more) {
+  :root:not([data-contrast="normal"]) .kp-msg-body :not(pre) > code {
+    border: 1px solid var(--line-2);
+  }
+}
+
+.kp-msg-body blockquote:not(.masc-callout) {
+  padding: var(--sp-1) var(--sp-3);
+  border: 0;
+  border-inline-start: 2px solid var(--line-2);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--fg-2);
+}
+
+@media (forced-colors: active) {
+  .kp-msg-body :not(pre) > code {
+    border: 1px solid CanvasText;
+  }
+}

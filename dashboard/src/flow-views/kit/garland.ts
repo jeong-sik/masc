@@ -206,6 +206,14 @@ export function trafficOf(flow: Pick<SceneFlow, 'on'>, ahead: readonly { readonl
   return counts.includes(null) ? 'broken' : 'bare'
 }
 
+/** What is known of how much a flow carried today: all of it, or as much as could be read. */
+export const carriedBy = ({ delivered, receivers }: Pick<SceneFlow, 'delivered'> & { readonly receivers: readonly Pick<SceneReceiver, 'delivered'>[] }): number =>
+  delivered ?? receivers.reduce((sum, one) => sum + (one.delivered ?? 0), 0)
+
+/** What the ways of a picture are measured by. A flow that was read in part counts with that part, because its ways
+ * are as wide as that part. */
+export const mostCarried = (flows: readonly Parameters<typeof carriedBy>[0][]): number => Math.max(1, ...flows.map(carriedBy))
+
 /** The point so far along a trail, 0 to 1. */
 export function alongTrail(points: readonly Point[], advance: number): Point {
   const lengths = points.map((p, i) => { const q = points[i - 1]; return q ? Math.hypot(p.x - q.x, p.y - q.y) : 0 })

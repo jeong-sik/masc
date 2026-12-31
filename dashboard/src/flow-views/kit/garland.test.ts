@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Box } from '../look'
-import { alongTrail, garlandsIn, trafficOf, trailTo, type Measures } from './garland'
+import { alongTrail, garlandsIn, mostCarried, trafficOf, trailTo, type Measures } from './garland'
 import { routesOf } from './routes'
 import { flow, keeper, sample, scene, working } from './scenes.test-fixture'
 
@@ -55,6 +55,12 @@ describe('flows along waving lines', () => {
     const short = garlandsIn(lines(3), room, size)
     expect(at(garlandsIn(lines(3), room, size, shorter.garlands))).toEqual(at(short))
     expect(at(garlandsIn(lines(19), room, size, short.garlands))).toEqual(at(short))
+  })
+
+  it('measures ways by what could be read, also when no day is whole', () => {
+    const flows = [flow('much', 0, [['a', 900], ['b', null]]), flow('little', 1, [['a', 9], ['b', null]])]
+    expect(mostCarried(flows.map(f => ({ ...f, delivered: null })))).toBe(900)
+    expect(mostCarried([])).toBe(1)
   })
 
   it('tells a way that carried something from one that did not, and from one nobody could read', () => {

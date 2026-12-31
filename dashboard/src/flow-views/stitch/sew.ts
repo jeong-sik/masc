@@ -1,6 +1,6 @@
 import { flowCount, flowTitle, activity, census, disk, inView, label, numberOf, rect } from '../kit/canvas-words'
 import type { Paint } from '../kit/canvas'
-import { alongTrail, limbsOf, trafficOf, trailTo, type Garland, type Hanging } from '../kit/garland'
+import { alongTrail, limbsOf, mostCarried, trafficOf, trailTo, type Garland, type Hanging } from '../kit/garland'
 import type { Point } from '../kit/rail'
 import { sourceName } from '../kit/routes'
 import { randomOf } from '../kit/seeds'
@@ -182,7 +182,7 @@ export function sewing(cloth: Cloth) {
       if (!scene.asks?.length) label(c, scene.asks === null ? '질문 미확인' : '열린 질문이 없습니다', rect(204, 10, width - 240, 60), plain, 21, ivory)
     }
     for (const r of quilt.regions) if (r.kind === 'ask' && inView(p, r)) top(p, r, r.ask, cloth)
-    const peak = Math.max(1, ...quilt.routes.lines.map(({ flow }) => flow.delivered ?? 0))
+    const peak = mostCarried(quilt.routes.lines.map(({ flow }) => flow))
     for (const vine of quilt.vines) {
       if (!inView(p, vine)) continue
       const { flow } = vine.route, dye = flow.on ? cotton[flow.tint % cotton.length] ?? navy : '#4a4248'

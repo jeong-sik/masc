@@ -1,7 +1,7 @@
 /** Islands in a bay at night. Each flow is a road of light from its source, past everyone it reaches. */
 import type { Layout, View } from '../kit/canvas'
 import { rect } from '../kit/canvas-words'
-import { garlandsIn, strandsIn, type Garland } from '../kit/garland'
+import { garlandsIn, mostCarried, strandsIn, type Garland } from '../kit/garland'
 import { notices, type Point } from '../kit/rail'
 import { routesOf, type Routes } from '../kit/routes'
 import type { Box } from '../look'
@@ -44,7 +44,7 @@ export function districtOf(scene: FlowScene, view: View, previous: District | nu
   }, previous?.streets)
   const strands = strandsIn(routes, garlands.length ? bottom + 16 : bay.y, PAD, span, 150, 166, 20)
   const edge = strands.regions.map(place => ({ ...place, foot: footOf(place) }))
-  const peak = Math.max(1, ...routes.lines.map(l => l.flow.delivered ?? 0))
+  const peak = mostCarried(routes.lines.map(l => l.flow))
   return { routes, streets: garlands, peak, sign, edge, terminals, regions: [...asks.regions, ...regions, ...strands.regions],
     height: Math.max(view.height, strands.bottom + PAD) }
 }

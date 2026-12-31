@@ -3,7 +3,7 @@
 import type { Layout, View } from '../kit/canvas'
 import { rect } from '../kit/canvas-words'
 import { withDrawers } from '../kit/drawers'
-import { garlandsIn, type Garland } from '../kit/garland'
+import { garlandsIn, mostCarried, type Garland } from '../kit/garland'
 import { byWork, hold } from '../kit/places'
 import { routesOf, type Routes } from '../kit/routes'
 import type { Box } from '../look'
@@ -68,7 +68,7 @@ export function atlasOf(scene: FlowScene, view: View, previous: Atlas | null = n
       area: { ...area, height: bottom - y - PAD }, roll: rect(left, y, width, bottom - y - PAD) }
   }, 92, 462, PAD)
   const { map, officers, roll, area } = content
-  const peak = Math.max(1, ...routes.lines.map(l => l.flow.delivered ?? 0))
+  const peak = mostCarried(routes.lines.map(l => l.flow))
   return { routes, officers, roll, area, height, peak, provinces: map.garlands,
     regions: [...drawers, ...officers, ...map.regions], terminals: map.terminals }
 }

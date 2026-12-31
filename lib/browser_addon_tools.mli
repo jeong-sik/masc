@@ -26,6 +26,11 @@ val retain_read_result :
   Tool_result.result ->
   Tool_result.result
 
+val workflow_addresses : Yojson.Safe.t -> string list
+(** {!Browser_lane.Native_workflow.addresses} of [masc_browser_interact]
+    arguments that ask for a workflow. Empty for every other action, and for a
+    workflow that does not parse: {!handle} refuses it before the browser. *)
+
 (** Existing public browser tools on the installation's advertised command.
     Arguments cannot select an installation or supply caller authority. Each
     call retains one original host; failures never replay or use builtin queues. *)

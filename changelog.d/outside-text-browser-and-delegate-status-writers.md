@@ -17,6 +17,8 @@
   목록(`mode = "connections"`)이나 빈 탭 목록은 외부 글쓴이를 더하지
   않습니다. 페이지를 받은 뒤 실패한 읽기(예: `expectedUrl`과 다른 주소)와
   일부만 된 뒤 실패한 조작·이동도 답에 실린 페이지의 글쓴이를 남깁니다.
+  여러 단계 조작(`workflow`)은 시작 페이지와 `goto`·`fetch` 단계의 도메인을
+  실행 전에 적어, 중간에 멈춰도 남습니다.
 - 이미 Patchbay `[[outside_text]]` 규칙에 `web` 또는 `addon_outside`를 켜 둔
   Keeper(예: `outside-text-guard` 템플릿)는 브라우저 읽기·이동 뒤 `ask`에 적은
   외부·쓰기 작업 전에 승인을 묻습니다. 위임 상태 조회는 위임 대상의 글쓴이를

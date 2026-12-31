@@ -109,6 +109,10 @@ val region_to_json : region -> Yojson.Safe.t
 val fetch_save_name : step -> string option
 (** Requested artifact filename for a saving Fetch; [None] for every other
     step. This is display metadata and never a caller-selected host path. *)
+val addresses : t -> string list
+(** The page the workflow starts on and every address its steps ask for, as
+    the caller wrote them: [goto] and [fetch], whose address can be relative to
+    the page. Where a click, a script or a redirect leads is not in it. *)
 val is_effect : action -> bool
 val takes_picture : action -> bool
 (** Whether the step leaves a picture of the page. *)

@@ -392,6 +392,16 @@ let of_json value =
       | _ -> at_context Workflow (Error "steps must be a native Page call array") in
     Ok {tab_id;expected_url;steps;snapshot_scope;max_chars} in
   Result.map_error validation_message decoded
+let step_address = function
+  | Goto url | Fetch url -> Some url
+  | Click _ | Click_and_wait_for_popup _ | Double_click _ | Hover _ | Drag_and_drop _ | Mouse_click _ | Mouse_move _ | Mouse_wheel _
+  | Fill _ | Press _ | Focus _ | Reload
+  | Keyboard_type _ | Keyboard_insert_text _ | Keyboard_paste _ | Keyboard_press _
+  | Select_option _ | Wait_for_url _ | Wait_for_selector _ | Wait_for_load_state _
+  | Evaluate _ | Wait_for_function _ | Cancel_download _
+  | Url | Title | Info | Snapshot | Screenshot _ | Events | Wait_for_timeout _ | Wait_for_quiet _ -> None
+let addresses workflow =
+  workflow.expected_url :: List.filter_map (fun step -> step_address step.action) workflow.steps
 let is_effect = function
   | Click _ | Click_and_wait_for_popup _ | Double_click _ | Hover _ | Drag_and_drop _ | Mouse_click _ | Mouse_move _ | Mouse_wheel _
   | Fill _ | Press _ | Focus _ | Reload

@@ -416,15 +416,11 @@ let handle_browser_read_with_outcome ~(config:Workspace.config) ~meta ~args =
         "Browser read completed, but its result manifest could not be preserved. Do not repeat the download."
 ;;
 
-let handle_browser_interact_with_outcome ~config ~meta ~args =
-  browser_execution ~record_answer:true ~config ~meta ~tool:Browser_capabilities.Interact ~tool_name:"masc_browser_interact" args
-;;
-
-let record_browser_url ~config ~(meta : keeper_meta) ~tool_name ~url run =
+let record_browser_urls ~config ~(meta : keeper_meta) ~tool_name ~urls run =
   match
     Keeper_session_record.enter
       (Keeper_tool_entry.place ~config ~meta)
-      (Keeper_tool_effect.browser_url_writers ~url)
+      (List.concat_map (fun url -> Keeper_tool_effect.browser_url_writers ~url) urls)
   with
   | Ok () -> run ()
   | Error detail ->
@@ -434,9 +430,23 @@ let record_browser_url ~config ~(meta : keeper_meta) ~tool_name ~url run =
       (Keeper_tool_entry.refusal detail)
 ;;
 
+(* A workflow that stops part of the way answers what its steps read, but not
+   where the page is. The pages it was sent to are recorded before it runs, as
+   a navigation's is. *)
+let handle_browser_interact_with_outcome ~config ~meta ~args =
+  let run () =
+    browser_execution ~record_answer:true ~config ~meta ~tool:Browser_capabilities.Interact
+      ~tool_name:"masc_browser_interact" args
+  in
+  match Browser_addon_tools.workflow_addresses args with
+  | [] -> run ()
+  | _ :: _ as urls ->
+    record_browser_urls ~config ~meta ~tool_name:"masc_browser_interact" ~urls run
+;;
+
 let handle_browser_goto_with_outcome ~config ~meta ~args =
   let url = Safe_ops.json_string ~default:"" "url" args in
-  record_browser_url ~config ~meta ~tool_name:"masc_browser_goto" ~url (fun () ->
+  record_browser_urls ~config ~meta ~tool_name:"masc_browser_goto" ~urls:[ url ] (fun () ->
     browser_execution ~record_answer:true ~config ~meta ~tool:Browser_capabilities.Goto ~tool_name:"masc_browser_goto" args)
 ;;
 
@@ -466,7 +476,7 @@ let handle_browser_act_with_outcome ~turn_sandbox_factory ~(config : Workspace.c
          ~effect_disposition:Tool_result.Proven_pre_effect
          (Keeper_tool_shared_runtime.error_json message))
   | Ok (Browser_lane.Action.Open_tab url) ->
-    record_browser_url ~config ~meta ~tool_name:"masc_browser_act" ~url
+    record_browser_urls ~config ~meta ~tool_name:"masc_browser_act" ~urls:[ url ]
       (fun () -> invoke ~record_answer:true ())
   | Ok (Browser_lane.Action.On_tab
           { interaction =

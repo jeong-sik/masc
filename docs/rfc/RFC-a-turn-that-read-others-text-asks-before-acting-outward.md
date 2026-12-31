@@ -242,11 +242,11 @@ type standing =
     - 캐시에서 가져온 답과 승인 뒤에 이어서 실행한 요청도 같다. 빈 검색 결과와 실패한 요청은 웹 글을 추가하지 않는다.
     - 한 번의 검색으로 읽은 모든 페이지의 출처를 먼저 기록한다. 그 뒤에만 긴 원문을 저장하고 색인에 참조를 적고 캐시에 답을 넣는다. 기록에 실패하면 이번에 읽은 본문과 참조를 남기지 않는다. 이미 실행한 요청이므로 실패에 `Proven_post_effect`를 적는다.
   - Keeper의 브라우저 도구도 같은 원칙으로 출처를 남긴다.
-    - `masc_browser_goto`와 `masc_browser_act`(`open_tab`)는 이동 요청을 보내기 전에 입력 URL의 호스트를 `Web_domain`으로 기록한다. 기록에 실패하면 요청을 보내지 않는다(`Proven_pre_effect`).
+    - `masc_browser_goto`와 `masc_browser_act`(`open_tab`)는 이동 요청을 보내기 전에 입력 URL의 호스트를 `Web_domain`으로 기록한다. 기록에 실패하면 요청을 보내지 않는다(`Proven_pre_effect`). `masc_browser_interact`의 `workflow`도 같다. 시작 페이지(`expectedUrl`)와 `goto`·`fetch` 단계에 적힌 주소의 호스트를 먼저 기록한다. 클릭이나 스크립트로 옮겨 간 페이지는 미리 알 수 없어 여기에 들지 않는다.
     - 완료된 `masc_browser_read`·`masc_browser_interact`와 `masc_browser_goto`·`masc_browser_act`(`open_tab`·`back`·`forward`·`reload`·`accept_dialog`), 그리고 열린 탭이 있는 `masc_browser_tabs`는 응답의 최상위 페이지·탭 주소 필드(`url`·`finalUrl`·`currentUrl`·`pageUrl`, 최상위 `page`/`tab` 객체, 최상위 `tabs` 항목)에서만 정규화된 호스트를 `Web_domain`으로 뽑아 `Addon_output ("browser", tool_name)`·`Unknown`과 함께 기록한다. 본문 DOM·요소·링크 안의 주소는 적지 않는다.
     - `masc_browser_tabs`의 `mode = "connections"`·빈 탭 목록은 외부 글쓴이를 더하지 않는다. 완료 뒤 기록에 실패하면 결과를 돌려주지 않는다(`Proven_post_effect`).
     - 읽기(`masc_browser_read`·`masc_browser_tabs`)는 페이지를 받은 뒤에도 실패할 수 있다. 예를 들어 `expectedUrl`과 다른 주소로 넘어가면 받은 페이지가 실패 결과에 실린다. `Proven_pre_effect`는 브라우저를 바꾸지 않았다는 뜻이지 읽은 글이 없다는 뜻이 아니다. 받은 답이 있는 실패는 완료와 같은 글쓴이를 적는다. 실은 데이터가 없는 `Proven_pre_effect` 실패는 외부 글쓴이를 더하지 않고, 나머지 실패는 `Unknown`을 남긴다.
-    - 조작과 이동(`masc_browser_interact`·`masc_browser_goto`와 위 `masc_browser_act` 다섯)도 일부만 된 뒤 실패할 수 있고, 그 실패에는 페이지가 지금 있는 주소와 제목이 실린다. 브라우저의 답이 실린 실패는 완료와 같은 글쓴이를 적는다. 답이 없는 실패는 실행 전에 적은 글쓴이만 남긴다.
+    - 조작과 이동(`masc_browser_interact`·`masc_browser_goto`와 위 `masc_browser_act` 다섯)도 일부만 된 뒤 실패할 수 있고, 그 실패에는 페이지가 지금 있는 주소와 제목이 실린다. 중간에 멈춘 `workflow`의 답에는 앞 단계가 읽은 글만 있고 지금 주소는 없다. 그래서 위에서 먼저 적은 호스트가 출처로 남는다. 브라우저의 답이 실린 실패는 완료와 같은 글쓴이를 적는다. 브라우저가 아무것도 하지 않았다고 답한 거절(`effectPhase`가 `not_started`)도 답이 실린 실패다. 읽은 글이 함께 올 수 있기 때문이다. 브라우저의 답이 없는 실패는 실행 전에 적은 글쓴이만 남긴다.
   - `Keeper_tool_runtime.handle` 을 지나지 않는 Skill 읽기는 결과에 글쓴이를 적을 자리가 없다. 돌기 전에 `{Unknown}` 을 적는다.
   - 기록 파일을 읽지 못하면 그 호출은 돌지 않는다. 다음에 읽힐 때 그 글쓴이 없는 기록이 보이기 때문이다.
   - 줄은 읽히지만 시작 줄로 시작하지 않거나 읽지 못하는 줄이 있는 기록에는 줄을 더하지 않는다. 그 기록은 계속 누구의 글이든 들었다고 읽힌다.

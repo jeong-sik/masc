@@ -340,8 +340,11 @@ let test_generated_media_cors_and_read_authority () =
               Alcotest.(check (option string)) "credentials follow Origin admission"
                 (Option.map (fun _ -> "true") expected_origin)
                 (Httpun.Headers.get headers "access-control-allow-credentials");
-              Alcotest.(check (option string)) "responses vary by Origin" (Some "Origin")
-                (Httpun.Headers.get headers "vary");
+              (* Two field lines, which a cache reads as one list. [Headers.get]
+                 would see only one of them. *)
+              Alcotest.(check (list string)) "responses vary by Origin and by session"
+                [ "Cookie"; "Origin" ]
+                (List.sort String.compare (Httpun.Headers.get_multi headers "vary"));
               Alcotest.(check (option string)) "the media MIME type is preserved"
                 (Some "audio/wav") (Httpun.Headers.get headers "content-type");
               Alcotest.(check (option string)) "the media length is preserved"

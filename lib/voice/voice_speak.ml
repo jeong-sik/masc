@@ -503,17 +503,23 @@ let probe_tts ~account_request ?(agent_id = "probe") ~message () =
                 in
                 (* The probe produces the audio the same ways the speak path
                    does, so that what it reports is what a turn would get
-                   rather than a second opinion. *)
+                   rather than a second opinion. Nobody plays the file, so it
+                   is not kept among the clips of the workspace, and there need
+                   be no workspace. *)
                 let clip speak =
                   let voice = voice () in
-                  let output_file =
-                    make_audio_file ~format:(clip_format_for_kind endpoint.Voice_config.kind)
-                  in
-                  let spoken =
-                    Fun.protect ~finally:(fun () -> remove_quietly output_file)
-                      (fun () -> speak ~voice ~output_file)
-                  in
-                  answer (Result.map (fun size -> spoke_detail ~bytes:size ~voice) spoken)
+                  match
+                    clip_format_for_kind endpoint.Voice_config.kind
+                    |> Voice_bridge_core.clip_extension
+                    |> Filename.temp_file ~temp_dir:(Runtime_process_folder.temp_dir ()) "voice-probe-"
+                  with
+                  | exception Sys_error reason -> Refused reason
+                  | output_file ->
+                    let spoken =
+                      Fun.protect ~finally:(fun () -> remove_quietly output_file)
+                        (fun () -> speak ~voice ~output_file)
+                    in
+                    answer (Result.map (fun size -> spoke_detail ~bytes:size ~voice) spoken)
                 in
                 if not endpoint.Voice_config.enabled
                 then Skipped "disabled in the configuration"

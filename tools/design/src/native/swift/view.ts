@@ -20,8 +20,10 @@ export interface Names {
   /** Whether every view tells where it came to lie, for a test. */
   readonly tells: boolean
 }
-/** `held` is what stays on the screen while the page moves, on the page and behind it. */
-export interface Written { readonly body: Code; readonly views: readonly Views[]; readonly states: readonly string[]; readonly held: { readonly over: Code; readonly under: Code }; readonly components: readonly Drawn[] }
+/** What a view of a page shows, with those that have a name of their own in it, and what it keeps. */
+interface Kept { readonly views: readonly Views[]; readonly states: readonly string[] }
+/** `held` is what stays on the screen while the page moves, on the page and behind it. It is in another view than the page. */
+export interface Written extends Kept { readonly body: Code; readonly held: Kept & { readonly over: Code; readonly under: Code }; readonly components: readonly Drawn[] }
 
 /** So many lines of one view are easier to read, and to check for the compiler, under a name of their own. */
 const LONG = 26
@@ -54,7 +56,7 @@ const stateOf = (name: string, kind: FieldKind, value: string, on: boolean): str
 /** Where a component shows what it is given, for whoever writes that. */
 interface Slotted extends Drawn { readonly slots: ReadonlyMap<string, { readonly way: Way; readonly across: Across }> }
 interface Given { readonly names: Names; readonly measures: Measures; readonly componentAt: (name: string) => Slotted; readonly missAt: (node: Node) => Miss; /** What it writes as a whole, and the component that this is the view of. */ readonly root: Node; readonly own?: Component }
-interface Writing extends Pick<Slotted, 'views' | 'slots'> { readonly states: readonly string[]; readonly viewOf: (node: Node, way: Way, across: Across) => Code; readonly freeOf: (one: Free, where: 'overlay' | 'background') => Code }
+interface Writing extends Pick<Slotted, 'slots'> { readonly views: Views[]; readonly states: string[]; readonly viewOf: (node: Node, way: Way, across: Across) => Code; readonly freeOf: (one: Free, where: 'overlay' | 'background') => Code }
 
 function writing({ names: { ink, face, drawing, picture, tells }, measures: { sticksOut, isLoose }, componentAt, missAt, root, own }: Given): Writing {
   const views: Views[] = [], states: string[] = [], slots = new Map<string, { readonly way: Way; readonly across: Across }>(), takes = own?.takes ?? [], say = wordsBy(takes), free = naming()
@@ -268,6 +270,6 @@ export function writeScreen({ frame, body, over, under, components }: Screen, na
   const { viewOf, freeOf, views, states } = writing({ names, measures, componentAt, missAt, root: body })
   // The last of a list lies on the others, and the first background of a view is the one next to it.
   const placed = (all: readonly Free[], isHeld: boolean, where: 'overlay' | 'background') => (where === 'overlay' ? all : all.toReversed()).filter(one => one.held === isHeld).flatMap(one => freeOf(one, where))
-  const written = changed(viewOf(body, 'column', 'stretch'), [...placed(under, false, 'background'), ...placed(over, false, 'overlay')]), held = { over: placed(over, true, 'overlay'), under: placed(under, true, 'background') }
-  return { body: written, views, states, held, components: [...drawn.values()].toSorted((a, b) => (a.component.name < b.component.name ? -1 : 1)) }
+  const written = changed(viewOf(body, 'column', 'stretch'), [...placed(under, false, 'background'), ...placed(over, false, 'overlay')]), page: Kept = { views: views.splice(0), states: states.splice(0) }
+  return { body: written, ...page, held: { over: placed(over, true, 'overlay'), under: placed(under, true, 'background'), views, states }, components: [...drawn.values()].toSorted((a, b) => (a.component.name < b.component.name ? -1 : 1)) }
 }

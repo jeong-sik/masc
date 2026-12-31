@@ -8,7 +8,7 @@ import { type Component, type Node, nodesOf } from '../screen.ts'
 import { isDark, type Miss } from '../styles.ts'
 import type { Given, Made } from '../writer.ts'
 import { changed, nameFor, quoted } from './code.ts'
-import { structOf } from './component.ts'
+import { privately, structOf } from './component.ts'
 import { LAYOUTS } from './layouts.ts'
 import { theming } from './theme.ts'
 import { writeScreen } from './view.ts'
@@ -39,18 +39,19 @@ export function swiftFiles({ name, screen, faces, named, svgs = new Map(), tells
     return `Image(file: ${quoted(file)})`
   }
   const { body, views, states, held, components } = writeScreen(screen, { ink: theme.ink, face: theme.face, drawing: drawings.nameOf, picture, tells }, missAt), ground = theme.ink(screen.ground), ends = screen.ends && theme.ink(screen.ends)
+  const keeping = (all: readonly string[]): Code => [...all, ...(all.length ? [''] : [])]
+  // A font can have other letters and other spaces for a language, and it is not that of the phone.
+  const spoken = screen.lang ? [`.typesettingLanguage(Locale.Language(identifier: ${quoted(screen.lang)}))`] : []
   const page = ends ? block('ScrollView', [`${type}Content()`, `  .background(${ground})`]) : [`ScrollView { ${type}Content() }`]
   const behind = ends ? block('.background', ['// The room below the page goes on in the colour that the page ends in.', ...block('VStack(spacing: 0)', [ground, ends]), '.ignoresSafeArea()']) : [`.background(${ground})`]
   files.set(file, written([
     'import SwiftUI', '',
     ...block(`public struct ${type}Screen: View`, [
-      'public init() {}', '',
-      ...block('public var body: some View', changed(page, [...held.under, ...behind, ...held.over, `.preferredColorScheme(${isDark(screen.ground) ? '.dark' : '.light'})`])),
+      ...keeping(held.states), 'public init() {}', '',
+      ...block('public var body: some View', changed(page, [...held.under, ...behind, ...held.over, ...(held.under.length || held.over.length ? spoken : []), `.preferredColorScheme(${isDark(screen.ground) ? '.dark' : '.light'})`])), ...privately(held.views),
     ]), '',
     ...block(`struct ${type}Content: View`, [
-      ...states, ...(states.length ? [''] : []),
-      // A font can have other letters and other spaces for a language, and it is not that of the phone.
-      ...block('var body: some View', screen.lang ? changed(body, [`.typesettingLanguage(Locale.Language(identifier: ${quoted(screen.lang)}))`]) : body), ...views.toReversed().flatMap(({ name: view, code }) => ['', ...block(`private var ${view}: some View`, code)]),
+      ...keeping(states), ...block('var body: some View', changed(body, spoken)), ...privately(views),
     ]),
   ]))
   for (const [own, all] of Map.groupBy(components, one => fileOf(one.component))) files.set(own, written(['import SwiftUI', ...all.flatMap(one => ['', ...structOf(one, tells)])]))

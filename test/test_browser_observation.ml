@@ -257,9 +257,42 @@ let test_external_read_creates_no_hidden_blob () = with_base (fun base ->
           |> Result.map_error (fun _ -> "blob listing failed") |> ok in
       check int "external read creates no unrooted blob" 0 (List.length blobs))))
 
+(* An input that failed part of the way answers where the page is now, and the
+   failure the model reads carries that answer. *)
+let test_failed_input_names_the_page_it_reached () = with_base (fun base ->
+  Eio_main.run (fun env ->
+    Time_compat.set_clock (Eio.Stdenv.clock env);
+    let answer = ref (Browser_lane.Rejected_before_effect "the tab is gone") in
+    let respond ~route:_ = function
+      | Browser_lane.Page_interact {tab_id=7;_} -> !answer
+      | _ -> fail "only the input is sent" in
+    let config = Masc.Workspace.default_config base in
+    Browser_addon_fixture.with_worker ~clients:[client] ~env ~config ~respond (fun _browser ->
+      let meta = Masc_test_deps.meta_of_json_fixture (`Assoc ["name",`String "reader"]) |> ok in
+      let place = Masc.Keeper_session_record.place ~base_path:base ~keeper_name:"reader" in
+      Masc_test_deps.start_session_record place;
+      let holds writer = match Masc.Keeper_session_record.record place with
+        | Outside_text_laws.Recorded writers -> List.mem writer writers
+        | Outside_text_laws.Unrecorded -> fail "the session record must read" in
+      let click () = Runtime.handle_browser_interact_with_outcome ~config ~meta
+        ~args:(`Assoc ["clientId",`String client_wire;"tabId",`Int 7;"action",`String "click";"selector",`String "#go"]) in
+      let page = Outside_text_laws.Web_domain "reached.example" in
+      check bool "a refused input is a failure" false
+        ((click ()).disposition=Tool_result.Completed ());
+      check bool "an input refused without an answer names no page" false (holds page);
+      answer := Browser_lane.Answered (`Assoc ["ok",`Bool false;"error",`String "the page moved during the click";
+        "effectPhase",`String "partial";
+        "data",`Assoc ["tabId",`Int 7;"action",`String "click";"url",`String "https://reached.example/next"]]);
+      check bool "a partial input is a failure" false
+        ((click ()).disposition=Tool_result.Completed ());
+      check bool "a partial input names the page it reached" true (holds page);
+      check bool "and the tool that brought it" true
+        (holds (Outside_text_laws.Addon_output ("browser", "masc_browser_interact"))))))
+
 let () = run "browser observation retention" ["shared scene",[
   test_case "duplicate fields are rejected before durable storage" `Quick test_duplicate_fields_never_enter_blobstore;
   test_case "external read creates no hidden blob" `Quick test_external_read_creates_no_hidden_blob;
   test_case "actual Keeper read stays inline and survives through the log" `Quick test_runtime_retains_inline_scene_and_log_roots;
+  test_case "a failed input names the page it reached" `Quick test_failed_input_names_the_page_it_reached;
   test_case "generic retention failure preserves read receipt" `Quick test_generic_retention_failure_preserves_read_receipt;
   test_case "invalid identity and storage failure publish no reference" `Quick test_invalid_or_unpersisted_scene_has_no_reference]]

@@ -15,8 +15,8 @@
   페이지·탭 주소의 `Web_domain`과 `Addon_output ("browser", tool_name)`을
   남깁니다. 본문 안의 링크 도메인은 적지 않으며, `masc_browser_tabs`의 연결
   목록(`mode = "connections"`)이나 빈 탭 목록은 외부 글쓴이를 더하지
-  않습니다. 페이지를 받은 뒤 실패한 읽기(예: `expectedUrl`과 다른 주소)도 받은
-  페이지의 글쓴이를 남깁니다.
+  않습니다. 페이지를 받은 뒤 실패한 읽기(예: `expectedUrl`과 다른 주소)와
+  일부만 된 뒤 실패한 조작·이동도 답에 실린 페이지의 글쓴이를 남깁니다.
 - 이미 Patchbay `[[outside_text]]` 규칙에 `web` 또는 `addon_outside`를 켜 둔
   Keeper(예: `outside-text-guard` 템플릿)는 브라우저 읽기·이동 뒤 `ask`에 적은
   외부·쓰기 작업 전에 승인을 묻습니다. 위임 상태 조회는 위임 대상의 글쓴이를

@@ -246,6 +246,7 @@ type standing =
     - 완료된 `masc_browser_read`·`masc_browser_interact`와 `masc_browser_goto`·`masc_browser_act`(`open_tab`·`back`·`forward`·`reload`·`accept_dialog`), 그리고 열린 탭이 있는 `masc_browser_tabs`는 응답의 최상위 페이지·탭 주소 필드(`url`·`finalUrl`·`currentUrl`·`pageUrl`, 최상위 `page`/`tab` 객체, 최상위 `tabs` 항목)에서만 정규화된 호스트를 `Web_domain`으로 뽑아 `Addon_output ("browser", tool_name)`·`Unknown`과 함께 기록한다. 본문 DOM·요소·링크 안의 주소는 적지 않는다.
     - `masc_browser_tabs`의 `mode = "connections"`·빈 탭 목록은 외부 글쓴이를 더하지 않는다. 완료 뒤 기록에 실패하면 결과를 돌려주지 않는다(`Proven_post_effect`).
     - 읽기(`masc_browser_read`·`masc_browser_tabs`)는 페이지를 받은 뒤에도 실패할 수 있다. 예를 들어 `expectedUrl`과 다른 주소로 넘어가면 받은 페이지가 실패 결과에 실린다. `Proven_pre_effect`는 브라우저를 바꾸지 않았다는 뜻이지 읽은 글이 없다는 뜻이 아니다. 받은 답이 있는 실패는 완료와 같은 글쓴이를 적는다. 실은 데이터가 없는 `Proven_pre_effect` 실패는 외부 글쓴이를 더하지 않고, 나머지 실패는 `Unknown`을 남긴다.
+    - 조작과 이동(`masc_browser_interact`·`masc_browser_goto`와 위 `masc_browser_act` 다섯)도 일부만 된 뒤 실패할 수 있고, 그 실패에는 페이지가 지금 있는 주소와 제목이 실린다. 브라우저의 답이 실린 실패는 완료와 같은 글쓴이를 적는다. 답이 없는 실패는 실행 전에 적은 글쓴이만 남긴다.
   - `Keeper_tool_runtime.handle` 을 지나지 않는 Skill 읽기는 결과에 글쓴이를 적을 자리가 없다. 돌기 전에 `{Unknown}` 을 적는다.
   - 기록 파일을 읽지 못하면 그 호출은 돌지 않는다. 다음에 읽힐 때 그 글쓴이 없는 기록이 보이기 때문이다.
   - 줄은 읽히지만 시작 줄로 시작하지 않거나 읽지 못하는 줄이 있는 기록에는 줄을 더하지 않는다. 그 기록은 계속 누구의 글이든 들었다고 읽힌다.

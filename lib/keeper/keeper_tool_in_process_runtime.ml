@@ -345,32 +345,43 @@ let with_browser_read_writers ~extract (result : Tool_result.result) execution =
     execution
 ;;
 
-let record_browser_completed ~config ~(meta : keeper_meta) ~tool_name
+(* A call that acts records [Unknown] before it runs; this adds the page its
+   answer names. A move or an input that failed part of the way answers where
+   the page is now, and the model reads that failure. *)
+let record_browser_answer ~config ~(meta : keeper_meta) ~tool_name
     (result : Tool_result.result) execution =
+  let record ~effect_disposition page =
+    match
+      Keeper_session_record.enter
+        (Keeper_tool_entry.place ~config ~meta)
+        (Keeper_tool_effect.browser_result_writers ~tool_name page)
+    with
+    | Ok () -> execution
+    | Error detail ->
+      Keeper_tool_execution.session_record_unwritten
+        ~tool_name
+        ~effect_disposition
+        (Keeper_tool_entry.withheld detail)
+  in
   match result with
   | Tool_result.Completed { data; _ } ->
-    (match
-       Keeper_session_record.enter
-         (Keeper_tool_entry.place ~config ~meta)
-         (Keeper_tool_effect.browser_result_writers ~tool_name data)
-     with
-     | Ok () -> execution
-     | Error detail ->
-       Keeper_tool_execution.session_record_unwritten
-         ~tool_name
-         ~effect_disposition:Tool_result.Proven_post_effect
-         (Keeper_tool_entry.withheld detail))
-  | Tool_result.Deferred _ | Tool_result.Failed _ -> execution
+    record ~effect_disposition:Tool_result.Proven_post_effect data
+  | Tool_result.Failed { data_source = Tool_result.Explicit_data data; effect_disposition; _ } ->
+    (match Browser_addon_host.answered_page data with
+     | Some page -> record ~effect_disposition page
+     | None -> execution)
+  | Tool_result.Failed { data_source = Tool_result.Message_as_data; _ }
+  | Tool_result.Deferred _ -> execution
 ;;
 
-let browser_execution ?(record_completed = false) ?upload_paths ~config ~meta ~tool ~tool_name args =
+let browser_execution ?(record_answer = false) ?upload_paths ~config ~meta ~tool ~tool_name args =
   let result, made = browser_tool ?upload_paths ~config ~meta ~tool ~tool_name args in
   let execution =
     Keeper_tool_execution.of_tool_result result
     |> Keeper_tool_execution.with_made_attachments made
   in
-  if record_completed
-  then record_browser_completed ~config ~meta ~tool_name result execution
+  if record_answer
+  then record_browser_answer ~config ~meta ~tool_name result execution
   else execution
 ;;
 
@@ -406,7 +417,7 @@ let handle_browser_read_with_outcome ~(config:Workspace.config) ~meta ~args =
 ;;
 
 let handle_browser_interact_with_outcome ~config ~meta ~args =
-  browser_execution ~record_completed:true ~config ~meta ~tool:Browser_capabilities.Interact ~tool_name:"masc_browser_interact" args
+  browser_execution ~record_answer:true ~config ~meta ~tool:Browser_capabilities.Interact ~tool_name:"masc_browser_interact" args
 ;;
 
 let record_browser_url ~config ~(meta : keeper_meta) ~tool_name ~url run =
@@ -426,13 +437,13 @@ let record_browser_url ~config ~(meta : keeper_meta) ~tool_name ~url run =
 let handle_browser_goto_with_outcome ~config ~meta ~args =
   let url = Safe_ops.json_string ~default:"" "url" args in
   record_browser_url ~config ~meta ~tool_name:"masc_browser_goto" ~url (fun () ->
-    browser_execution ~record_completed:true ~config ~meta ~tool:Browser_capabilities.Goto ~tool_name:"masc_browser_goto" args)
+    browser_execution ~record_answer:true ~config ~meta ~tool:Browser_capabilities.Goto ~tool_name:"masc_browser_goto" args)
 ;;
 
 
 let handle_browser_act_with_outcome ~turn_sandbox_factory ~(config : Workspace.config) ~meta ~args =
-  let invoke ?(record_completed = false) ?upload_paths () =
-    browser_execution ~record_completed ?upload_paths ~config ~meta ~tool:Browser_capabilities.Act
+  let invoke ?(record_answer = false) ?upload_paths () =
+    browser_execution ~record_answer ?upload_paths ~config ~meta ~tool:Browser_capabilities.Act
       ~tool_name:"masc_browser_act" args in
   match Browser_lane.Action.parse args with
   | Ok (Browser_lane.Action.On_tab {interaction=Upload {paths;_};_}) ->
@@ -456,14 +467,14 @@ let handle_browser_act_with_outcome ~turn_sandbox_factory ~(config : Workspace.c
          (Keeper_tool_shared_runtime.error_json message))
   | Ok (Browser_lane.Action.Open_tab url) ->
     record_browser_url ~config ~meta ~tool_name:"masc_browser_act" ~url
-      (fun () -> invoke ~record_completed:true ())
+      (fun () -> invoke ~record_answer:true ())
   | Ok (Browser_lane.Action.On_tab
           { interaction =
               ( Browser_lane.Action.Back | Browser_lane.Action.Forward
               | Browser_lane.Action.Reload | Browser_lane.Action.Accept_dialog _ )
           ; _
           }) ->
-    invoke ~record_completed:true ()
+    invoke ~record_answer:true ()
   | Ok (Browser_lane.Action.On_tab
           { interaction =
               ( Browser_lane.Action.Dismiss_dialog | Browser_lane.Action.Stop_loading

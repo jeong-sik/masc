@@ -8,16 +8,14 @@
  * `inboxItemPath`.
  */
 
+import { DASHBOARD_WORKER_SCOPE, DASHBOARD_WORKER_URL } from '../../core/sw-constants'
 import { ROUTE } from '../../routes/paths'
 
 /** The lists whose rows wait for a person, by the dashboard's names. */
 const WAIT_SOURCES = ['approvals', 'asks', 'addon_asks', 'gate', 'planning'] as const
 export type WaitSource = (typeof WAIT_SOURCES)[number]
 
-/** The dashboard's service worker: the server serves its script at this exact
- *  path (lib/server/server_routes_http_pages.ml), so its scope is the folder. */
-export const DASHBOARD_WORKER_SCOPE = '/dashboard/'
-export const DASHBOARD_WORKER_URL = `${DASHBOARD_WORKER_SCOPE}sw.js`
+export { DASHBOARD_WORKER_SCOPE, DASHBOARD_WORKER_URL }
 /** The icon of a wait's notice, from the page or from a push. */
 export const WAIT_NOTICE_ICON = `${DASHBOARD_WORKER_SCOPE}assets/icons/icon-192.png`
 

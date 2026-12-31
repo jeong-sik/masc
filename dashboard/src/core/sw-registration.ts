@@ -4,7 +4,7 @@
  * freshly deployed bundle's worker activates promptly.
  */
 
-import { DASHBOARD_WORKER_SCOPE, DASHBOARD_WORKER_URL } from '../shell/notifications/wait-notice'
+import { DASHBOARD_WORKER_SCOPE, DASHBOARD_WORKER_URL } from './sw-constants'
 import { isServerAway, serverBoot } from './server-boot'
 
 export interface ServiceWorkerRegistrationLike {

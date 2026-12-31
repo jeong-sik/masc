@@ -50,12 +50,13 @@ export interface PickerControls {
 }
 
 /** The caller owns the choice. Only build the samples while the picker is open. */
-export function AppearancePicker({ className, label, title, children, options }: {
+export function AppearancePicker({ className, label, title, children, options, onPreload }: {
   readonly className: string
   readonly label: string
   readonly title: string
   readonly children: ReactNode
   readonly options: (controls: PickerControls) => ReactElement
+  readonly onPreload?: () => void
 }) {
   const [open, setOpen] = useState(false)
   const selectedRef = useRef<HTMLButtonElement>(null)
@@ -64,6 +65,7 @@ export function AppearancePicker({ className, label, title, children, options }:
   return html`
     <button type="button" className=${className} aria-haspopup="dialog"
       aria-expanded=${open} aria-label=${label} title=${label}
+      onPointerEnter=${onPreload} onPointerDown=${onPreload} onFocus=${onPreload}
       onKeyDown=${preventRepeatedEnter} onClick=${(event: MouseEvent<HTMLButtonElement>) => {
         // Safari leaves focus on the previous control after a pointer press.
         event.currentTarget.focus({ preventScroll: true })

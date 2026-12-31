@@ -4,6 +4,8 @@ import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { StructuredPayloadView } from '../../components/primitives/structured-payload'
 import { currentSessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
+import { createPreloadableLazy } from '../../lib/lazy-component'
+import { ShellPart } from '../../shell/shell-part'
 import type { CallNames } from '../runtime/call-words'
 import { summarizeCompact, summarizeToolHistogram, type ChatBlockPrefs, type ParsedTranscriptEntry } from './chat-blocks'
 import type { LiveTurn } from './chat-live-turn'
@@ -17,7 +19,6 @@ import {
 } from './chat-message-labels'
 import { providerRetryLabel, runtimeAttemptLabel, streamNoticePrefix } from './chat-stream-notices'
 import { turnToolsKey } from './chat-tool-reading'
-import { DiscordReplyPanel } from './discord-reply-panel'
 import type { DiscordReply } from './keeper-chat-discord-reply'
 import { KeeperChatDelegations, type DelegationSource } from './keeper-chat-delegations'
 import { OpenWorkRows } from './keeper-chat-live-turn'
@@ -32,6 +33,14 @@ import {
 } from './turn-cache-hit'
 import { canShowEvidence, isAwaitingReply, visibleTrace } from './chat-message-visibility'
 import type { ChatMark } from './use-chat-landmark'
+
+const lazyDiscordReplyPanel = createPreloadableLazy(
+  async () => (await import('./discord-reply-panel')).DiscordReplyPanel,
+)
+
+function preloadDiscordReplyPanel(): void {
+  void lazyDiscordReplyPanel.preload().catch(() => {})
+}
 
 interface MessageProps {
   readonly mark?: ChatMark
@@ -122,6 +131,9 @@ function MessageHead({ entry, keeperName, prefs, names, cards, cacheHit, panel, 
         ${discord.authority && msg.discordReplyOrigin && html`
           <button type="button" className="btn-ghost"
             aria-expanded=${discord.openEntryId === msg.id ? 'true' : 'false'}
+            onPointerEnter=${preloadDiscordReplyPanel}
+            onPointerDown=${preloadDiscordReplyPanel}
+            onFocus=${preloadDiscordReplyPanel}
             onClick=${(event: ReactMouseEvent<HTMLButtonElement>) => discord.toggle(msg.id, event.currentTarget)}>
             Discord 답장
           </button>
@@ -306,13 +318,15 @@ export function KeeperChatMessage(props: MessageProps) {
       ${msg.stoppedTurn && html`<div className="kp-stream-notice" role="status">여기서 멈췄습니다.</div>`}
       ${msg.errorDetail && html`<div className="ap-error">${msg.errorDetail}</div>`}
       ${discord.authority && msg.discordReplyOrigin && discord.openEntryId === msg.id && html`
-        <${DiscordReplyPanel}
-          key=${JSON.stringify([discord.authority, msg.id])}
-          target=${{ keeperName, chatId: msg.id, origin: msg.discordReplyOrigin }}
-          authority=${discord.authority}
-          originLabel=${surfaceLabel ?? undefined}
-          onClose=${discord.close}
-        />
+        <${ShellPart} name="Discord 답장" resetKey=${msg.id} onFail=${discord.close}>
+          <${lazyDiscordReplyPanel.Component}
+            key=${JSON.stringify([discord.authority, msg.id])}
+            target=${{ keeperName, chatId: msg.id, origin: msg.discordReplyOrigin }}
+            authority=${discord.authority}
+            originLabel=${surfaceLabel ?? undefined}
+            onClose=${discord.close}
+          />
+        <//>
       `}
     </article>
   `

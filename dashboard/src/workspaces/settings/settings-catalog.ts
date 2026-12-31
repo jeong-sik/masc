@@ -1,6 +1,15 @@
 import { NAV_SUBTAB_COPY, type BilingualCopy } from '../../lib/copy'
 import { ROUTE } from '../../routes/paths'
 import type { ResolvedRoute } from '../../routes/router'
+import {
+  SETTINGS_PAGE_TITLES,
+  settingsPageIdOf,
+  settingsPagePath,
+  settingsPageTitle,
+  type SettingsPageId,
+} from './settings-page-titles'
+
+export { settingsPagePath, settingsPageTitle, type SettingsPageId }
 
 /** Values a settings page lists under one heading. */
 export interface SettingsSectionSpec {
@@ -53,7 +62,7 @@ export const SETTINGS_PAGES = [
   {
     id: 'connectors',
     group: 'connections',
-    title: { ko: '메신저 · 웹훅', en: 'Messengers & webhooks' },
+    title: SETTINGS_PAGE_TITLES.connectors,
     about: {
       ko: 'Slack, Discord 같은 메신저와 웹훅을 Keeper에게 잇고, 메신저에서 오가는 글과 파일의 한도를 정합니다.',
       en: 'Connect messengers such as Slack and Discord, and webhooks, to Keepers, and limit the messages and files that pass through a messenger.',
@@ -66,14 +75,14 @@ export const SETTINGS_PAGES = [
   {
     id: 'storage',
     group: 'connections',
-    title: { ko: '공유 폴더', en: 'Shared folders' },
+    title: SETTINGS_PAGE_TITLES.storage,
     about: { ko: 'Keeper들이 함께 쓸 폴더와 읽고 쓸 수 있는 Keeper를 정합니다.', en: 'Choose the folders Keepers share, and who may read or write each one.' },
     sections: [],
   },
   {
     id: 'repositories',
     group: 'connections',
-    title: { ko: 'Git 저장소', en: 'Git repositories' },
+    title: SETTINGS_PAGE_TITLES.repositories,
     about: { ko: 'Keeper가 일할 Git 저장소를 등록합니다.', en: 'Register the Git repositories Keepers work on.' },
     sections: [
       { id: 'sync', title: { ko: '자동 동기화', en: 'Automatic sync' }, holds: ['maintenance.repo_sync_interval_sec'], closed: true },
@@ -82,7 +91,7 @@ export const SETTINGS_PAGES = [
   {
     id: 'web-search',
     group: 'connections',
-    title: { ko: '웹 검색', en: 'Web search' },
+    title: SETTINGS_PAGE_TITLES['web-search'],
     about: { ko: 'Keeper가 웹에서 찾을 때 쓰는 서비스를 정합니다.', en: 'Choose the service Keepers search the web with.' },
     sections: [
       { id: 'service', title: { ko: '서비스', en: 'Services' }, note: {
@@ -96,7 +105,7 @@ export const SETTINGS_PAGES = [
   {
     id: 'keepers',
     group: 'keepers',
-    title: { ko: 'Keeper가 일하는 때 · 한 턴', en: 'When Keepers work & turns' },
+    title: SETTINGS_PAGE_TITLES.keepers,
     about: { ko: '모든 Keeper가 스스로 일을 시작하는 때, 한 턴에 담는 것, 대화가 길어질 때 남기는 것을 정합니다.', en: 'Choose when Keepers start work by themselves, what a turn carries, and what stays of a long conversation.' },
     sections: [
       { id: 'start', title: { ko: '일을 시작하는 때', en: 'When a Keeper starts work' }, note: {
@@ -113,7 +122,7 @@ export const SETTINGS_PAGES = [
   {
     id: 'access',
     group: 'keepers',
-    title: { ko: '승인 · 시크릿 · 공개 범위', en: 'Approvals, secrets & who sees what' },
+    title: SETTINGS_PAGE_TITLES.access,
     about: { ko: '도구를 쓰기 전의 승인, 시크릿을 읽는 곳, 서비스 로그인을 기다리는 시간, Keeper 기록을 읽는 사람, 접근 변경을 몇 개까지 보일지 정합니다.', en: 'Set how approvals wait, where secrets are read from, how long a sign-in to a service waits, who reads Keeper records, and how many access changes are shown.' },
     sections: [
       { id: 'approval', title: { ko: '도구를 쓰기 전의 승인', en: 'Approvals before a tool runs' }, note: {
@@ -133,7 +142,7 @@ export const SETTINGS_PAGES = [
   {
     id: 'memory',
     group: 'keepers',
-    title: { ko: 'Keeper 기억 · 스킬 · Wiki', en: 'Keeper memory, Skills & Wiki' },
+    title: SETTINGS_PAGE_TITLES.memory,
     about: { ko: 'Keeper가 턴마다 받는 기억의 크기와 스킬을 찾는 곳, Wiki 목차를 정합니다.', en: 'Choose how much memory a Keeper gets each turn, where Skills are found, and the Wiki contents.' },
     sections: [
       { id: 'each-turn', title: { ko: '턴마다 보내는 기억', en: 'Memory sent each turn' }, holds: ['memory_os.recall', 'memory_os.digest_max_bytes'] },
@@ -148,21 +157,21 @@ export const SETTINGS_PAGES = [
   {
     id: 'prompts',
     group: 'keepers',
-    title: { ko: '공유 프롬프트', en: 'Shared prompts' },
+    title: SETTINGS_PAGE_TITLES.prompts,
     about: { ko: '모든 Keeper와 내부 작업이 함께 받는 글입니다.', en: 'The text every Keeper and internal job receives.' },
     sections: [],
   },
   {
     id: 'presets',
     group: 'keepers',
-    title: { ko: '저장해 둔 모델과 지시문 (프리셋)', en: 'Saved models & instructions (presets)' },
+    title: SETTINGS_PAGE_TITLES.presets,
     about: { ko: 'Keeper마다 쓰는 모델, 내부 작업의 모델, 지시문, 공유 프롬프트를 한 이름으로 저장해 두고 한 번에 되돌립니다.', en: 'Save the models of every Keeper and internal job, the instructions and the shared prompts under one name, and restore them at once.' },
     sections: [],
   },
   {
     id: 'system_one',
     group: 'keepers',
-    title: { ko: '판단 맡기기 (System One)', en: 'System One decisions' },
+    title: SETTINGS_PAGE_TITLES.system_one,
     about: { ko: '모델 순서나 판정 서버를 지정한 용도에만 내용을 보냅니다. 공통 경로 없이 용도별로 정할 수 있습니다. 보드에 경로가 없으면 바로 정밀 판정합니다.', en: 'Only configured routes receive decisions. Each job can have its own route. Without one, the Board goes straight to full review.' },
     sections: [
       { id: 'service', title: { ko: '서비스', en: 'Service' }, holds: ['system_one.enabled', 'system_one.excluded_keepers'] },
@@ -173,7 +182,7 @@ export const SETTINGS_PAGES = [
   {
     id: 'media',
     group: 'keepers',
-    title: { ko: '파일 · 이미지 · 음성의 한도', en: 'Limits of files, images & voice' },
+    title: SETTINGS_PAGE_TITLES.media,
     about: { ko: '채팅에 올리는 파일과 Keeper가 만드는 파일, 이미지 읽기, 음성의 한도를 정합니다.', en: 'Set the limits of files put in a chat or made by a Keeper, of reading images, and of voice.' },
     sections: [
       { id: 'attachments', title: { ko: '받는 첨부 파일', en: 'Received attachments' }, holds: ['attachments'] },
@@ -187,7 +196,7 @@ export const SETTINGS_PAGES = [
   {
     id: 'sandbox',
     group: 'keepers',
-    title: { ko: '샌드박스', en: 'Sandbox' },
+    title: SETTINGS_PAGE_TITLES.sandbox,
     about: { ko: 'Keeper가 일하는 실행 환경의 크기와 격리, 거기서 쓰는 도구의 한도를 정합니다.', en: 'Set the size and isolation of the environment a Keeper works in, and the limits of its tools.' },
     sections: [
       { id: 'microvm', title: { ko: 'microVM에서 일하는 Keeper', en: 'Keepers in a microVM' }, note: {
@@ -213,7 +222,7 @@ export const SETTINGS_PAGES = [
   {
     id: 'server',
     group: 'server',
-    title: { ko: '서버 · 네트워크', en: 'Server & Network' },
+    title: SETTINGS_PAGE_TITLES.server,
     about: { ko: '서버 주소와 인증서, 받아들이는 요청의 양, 밖의 서비스와 프로그램에 알리는 이름을 정합니다.', en: 'Set the server address, its certificate, how many requests it takes, and the names it gives outside services and programs.' },
     sections: [
       { id: 'address', title: { ko: '주소', en: 'Address' }, holds: ['transport.http_base_url', 'transport.host', 'transport.https_port', 'transport.tls_cert_file', 'transport.tls_key_file'] },
@@ -232,7 +241,7 @@ export const SETTINGS_PAGES = [
   {
     id: 'records',
     group: 'server',
-    title: { ko: '기록 남기기 · 지표 보내기', en: 'Keeping records & sending metrics' },
+    title: SETTINGS_PAGE_TITLES.records,
     about: { ko: '기록을 며칠 동안 두고 무엇을 로그에 남길지, 지표를 어디로 보낼지 정합니다.', en: 'Choose how long records are kept, what is logged, and where metrics are sent.' },
     sections: [
       { id: 'days', title: { ko: '보관하는 기간과 수', en: 'How long and how many' }, holds: ['maintenance.jsonl_retention_days', 'maintenance.runtime_manifest_retention_days', 'maintenance.terminal_schedule_retention_days', 'maintenance.task_archive_retention_days', 'maintenance.checkpoint_history_retained', 'maintenance.completion_review_retention_days', 'maintenance.webhook_retention_days', 'patch_walks.answer_retention_days'] },
@@ -245,7 +254,7 @@ export const SETTINGS_PAGES = [
   },
   {
     id: 'file',
-    title: { ko: '설정 파일', en: 'Settings file' },
+    title: SETTINGS_PAGE_TITLES.file,
     about: { ko: 'runtime.toml을 직접 고칩니다.', en: 'Edit runtime.toml itself.' },
     sections: [],
   },
@@ -253,7 +262,7 @@ export const SETTINGS_PAGES = [
     id: 'answers',
     group: 'elsewhere',
     path: ROUTE.modelAnswers,
-    title: NAV_SUBTAB_COPY['model-answers'],
+    title: SETTINGS_PAGE_TITLES.answers,
     about: { ko: '모델이 답하는 방식과 답을 기다리는 시간을 정합니다. 답이 멈췄을 때 다시 부를 시점도 정합니다.', en: 'Set how models answer Keepers, how long to wait, and when to call again after a stall.' },
     sections: [
       { id: 'answers', title: { ko: '답의 성격', en: 'What answers are like' }, note: {
@@ -289,30 +298,14 @@ export const SCREENS_OF_OTHER_MENUS = [
   },
 ] as const satisfies readonly Required<Pick<SettingsPageSpec, 'id' | 'path' | 'title' | 'about'>>[]
 
-export type SettingsPageId = (typeof SETTINGS_PAGES)[number]['id']
-
-/** What the settings menu calls the page. */
-export function settingsPageTitle(id: SettingsPageId): BilingualCopy {
-  return SETTINGS_PAGES.find((page) => page.id === id)!.title
-}
-
 export function settingsSectionTitle(page: SettingsPageId, section: string): BilingualCopy {
   return SETTINGS_PAGES.find((spec) => spec.id === page)!.sections.find((spec) => spec.id === section)!.title
 }
 
-/** The address of the page, with one of its sections open and in sight when it is named. */
-export function settingsPagePath(id: SettingsPageId, section?: string): string {
-  const { path }: SettingsPageSpec = SETTINGS_PAGES.find((page) => page.id === id)!
-  const open = section === undefined ? '' : `open=${section}`
-  if (path !== undefined) return open ? `${path}?${open}` : path
-  return `${ROUTE.settings}?section=${id}${open && `&${open}`}`
-}
-
 /** The page a settings address opens; undefined is the home. */
 export function settingsPageOf(route: Pick<ResolvedRoute, 'subroute' | 'query'>): (typeof SETTINGS_PAGES)[number] | undefined {
-  const named = route.subroute === 'runtime' ? route.query.section : route.subroute
-  const id = named === 'toml' ? 'file' : named
-  return SETTINGS_PAGES.find((page) => page.id === id)
+  const id = settingsPageIdOf(route)
+  return id === undefined ? undefined : SETTINGS_PAGES.find((page) => page.id === id)
 }
 
 /** Values the connection cards set. */

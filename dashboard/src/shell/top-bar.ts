@@ -72,8 +72,8 @@ import { LaneAddonCategoryTitled } from './lane-addon-category-glyph'
 import { laneAddonMenu } from './lane-addon-menu'
 import { ServerBootPill } from './server-boot-view'
 import { ShellIcon } from './icons'
-import { settingsPageTitle, type SettingsPageId } from '../workspaces/settings/settings-catalog'
-import { SettingsLink } from '../workspaces/settings/settings-link'
+import { settingsPageTitle, type SettingsPageId } from '../workspaces/settings/settings-page-titles'
+import { SettingsPageLink } from '../workspaces/settings/settings-page-link'
 import { ThemePicker } from './theme-picker'
 import {
   activeOverlay,
@@ -642,7 +642,7 @@ export function TopBar(): ReactElement {
   }
   const settingsPage = SETTINGS_OF_MENU[route.workspace]
   const menuSettings = settingsPage !== undefined && html`
-    <${SettingsLink} page=${settingsPage} className="ap-menu-settings"
+    <${SettingsPageLink} page=${settingsPage} className="ap-menu-settings"
       icon=${html`<${ShellIcon} name="settings" size=${14} /><span>${resolveCopy(settingsPageTitle(settingsPage), lang)}</span>`} />
   `
   const onSubtabKeyDown = (event: ReactKeyboardEvent) => focusNavigationControl(event, 'a[data-subtab]', 'horizontal')

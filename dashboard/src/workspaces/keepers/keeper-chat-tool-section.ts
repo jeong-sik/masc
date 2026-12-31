@@ -1,13 +1,14 @@
-import type { ReactNode } from 'react'
+import { Suspense, type ReactNode } from 'react'
+import { ErrorBoundary } from '../../components/common/error-boundary'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { decodeSourcePayload } from '../../components/common/source-payload'
 import { shouldDefaultCollapse, StructuredPayloadView } from '../../components/primitives/structured-payload'
 import { html } from '../../lib/html'
+import { CodeLoadError, createPreloadableLazy } from '../../lib/lazy-component'
 import { isMobileViewport } from '../../shell/shell-state'
 import { summarizePayloadLine, toolResultMarkdownPreview } from './chat-blocks'
 import type { TranscriptExpansion } from './keeper-chat-expansion'
 import type { ToolResults } from './keeper-chat-tool-results'
-import { KeeperSourcePayload } from './keeper-code-outline'
 import {
   TOOL_RESULT_MAX_PAGES_PER_BURST,
   formatByteSize,
@@ -16,6 +17,10 @@ import {
   type ToolResultState,
 } from './tool-result-state'
 import type { ChatToolBlock } from './types'
+
+const lazyKeeperSourcePayload = createPreloadableLazy(
+  async () => (await import('./keeper-code-outline')).KeeperSourcePayload,
+)
 
 const UTF8 = new TextEncoder()
 const PREVIEW_CHARS = 120
@@ -170,7 +175,30 @@ export function ToolPayloadSection({ sectionKey, label, text, keeperName, expans
       `
     }
     if (shownSource !== null) {
-      return html`<${KeeperSourcePayload} keeper=${keeperName} payload=${shownSource} offerOutline=${original !== undefined} />`
+      return html`
+        <${ErrorBoundary}
+          label="코드 보기"
+          severity="recoverable"
+          resetKey=${sectionKey}
+          fallback=${(error: Error, reset: () => void) => html`
+            <div className="kp-tool-result-error" data-testid="tool-source-load-error">
+              <span role="alert">
+                ${error instanceof CodeLoadError
+                  ? '코드 개요 모듈을 불러오지 못해 원문을 표시합니다.'
+                  : error.message}
+              </span>
+              <div className="kp-block-subactions">
+                <${SmallButton} onClick=${reset}>다시 시도<//>
+              </div>
+            </div>
+            ${raw}
+          `}
+        >
+          <${Suspense} fallback=${raw}>
+            <${lazyKeeperSourcePayload.Component} keeper=${keeperName} payload=${shownSource} offerOutline=${original !== undefined} />
+          <//>
+        <//>
+      `
     }
     return raw
   }

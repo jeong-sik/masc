@@ -1,4 +1,4 @@
-import { formatPlaybackTime } from '../../components/common/alphatab-score'
+import { formatPlaybackTime } from '../../components/common/attachment-playback-timing'
 import { asRecord, asString } from '../../lib/json-coerce'
 import { isValidYoutubeVideoId } from '../../lib/keeper-media'
 import { portraitSource, resultImage } from './connector-media'

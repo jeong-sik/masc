@@ -5,7 +5,7 @@ import { timeWindow } from '../core/time-window'
 import { createPreloadableLazy, type PreloadableLazy } from '../lib/lazy-component'
 import { memorySurface } from './knowledge/world-memory-location'
 import { LANES_VIEW_QUERY, patchbayPracticeOf } from '../routes/paths'
-import { KEEPER_TIMELINE, currentRoute, type ResolvedRoute } from '../routes/router'
+import { KEEPER_TIMELINE, currentRoute, parseKeeperEntityTab, type ResolvedRoute } from '../routes/router'
 import { preloadRegisteredSubroute } from './subroute-preloaders'
 import { AddonRoute, addonView } from './runtime/addon-route'
 import { connectorTimeline } from './keepers/connector-timeline-entry'
@@ -90,11 +90,51 @@ export const WORKSPACE_LOADERS: Readonly<Record<WorkspaceId, WorkspaceLoaderEntr
   keepers: {
     id: 'keepers',
     title: '3 Keepers',
-    preloadSubroute: async (subroute: string) => {
-      if (subroute === KEEPER_TIMELINE.id) await connectorTimeline.preload()
+    preloadSubroute: async (subroute: string, cause: SubroutePreloadCause) => {
+      if (subroute === KEEPER_TIMELINE.id) {
+        await connectorTimeline.preload()
+        return
+      }
+      if (cause !== 'navigation') return
+      const route = currentRoute.peek()
+      if (route.workspace !== 'keepers') return
+      if (route.query.scope === 'personal') {
+        await Promise.all([
+          import('./keepers/personal-keepers-workspace'),
+          import('./keepers/index').then((mod) => mod.preloadPersonalKeepersWorkspace()),
+        ])
+        return
+      }
+      if (!route.entityId && route.query.view === 'wall') {
+        await Promise.all([
+          import('./keepers/keeper-split-wall'),
+          import('./keepers/index').then((mod) => mod.preloadKeeperSplitWall()),
+        ])
+        return
+      }
+      const tab = parseKeeperEntityTab(route.entityTab)
+      if (tab === 'chat') {
+        await Promise.all([
+          import('./keepers/keeper-chat-tab'),
+          import('./keepers/index').then((mod) => mod.preloadKeeperEntityTab('chat')),
+        ])
+        return
+      }
+      await import('./keepers/index').then((mod) => mod.preloadKeeperEntityTab(tab))
     },
     load: async () => {
-      const mod = await import('./keepers/index')
+      const route = currentRoute.peek()
+      const preloadChat =
+        route.workspace !== 'keepers'
+        || (route.subroute !== KEEPER_TIMELINE.id
+          && route.query.scope !== 'personal'
+          && !(!route.entityId && route.query.view === 'wall')
+          && parseKeeperEntityTab(route.entityTab) === 'chat')
+      const [mod] = await Promise.all([
+        import('./keepers/index'),
+        preloadChat ? import('./keepers/keeper-chat-tab').catch(() => undefined) : Promise.resolve(),
+      ])
+      if (preloadChat) void mod.preloadKeeperEntityTab('chat').catch(() => {})
       return { default: mod.KeepersWorkspace }
     },
   },

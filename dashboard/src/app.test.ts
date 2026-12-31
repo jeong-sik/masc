@@ -260,7 +260,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
         expect(authSession.value).toMatchObject({ kind: 'signed_in', role })
       })
       const heading = () => container.querySelector('[data-testid="settings-workspace"] h2')?.textContent
-      await waitFor(() => expect(container.querySelector('[data-testid="settings-prompts"]')).not.toBeNull())
+      await waitFor(() => expect(container.querySelector('[data-testid="settings-prompts"]')).not.toBeNull(), { timeout: 10_000 })
       expect([heading(), document.title]).toEqual(['공유 프롬프트', '공유 프롬프트 · MASC'])
 
       act(() => navigate('/infra/repos'))

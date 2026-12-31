@@ -63,7 +63,6 @@ import {
   readKeeperIdentityConnections,
 } from './keeper-identity-connections'
 import { closedRosterGroups, groupedLines, keeperLine, rosterGroupKey, type RosterLine } from './keeper-roster-groups'
-import { KeeperGroupSettings } from './keeper-group-settings'
 import { KeeperGroupHeading } from './keeper-roster-heading'
 import { KeeperRosterRow } from './keeper-roster-row'
 import { filterAndSortRoster } from './keeper-roster-view'
@@ -72,6 +71,7 @@ import type { KeeperTurnsObservation } from './turn-elapsed'
 import type { KeeperRosterItem, RosterMode } from './types'
 
 const createKeeperModal = createPreloadableLazy(async () => (await import('./create-keeper-modal')).CreateKeeperModal)
+const keeperGroupSettings = createPreloadableLazy(async () => (await import('./keeper-group-settings')).KeeperGroupSettings)
 
 export interface KeeperRosterProps {
   readonly scopeSlot?: ReactNode
@@ -98,6 +98,7 @@ export interface KeeperRosterProps {
   readonly onTogglePinKeeper?: (name: string) => void
   readonly onToggleSplitWall?: () => void
   readonly onClearPinnedKeepers?: () => void
+  readonly onPreloadSplitWall?: () => void
 }
 
 const ROSTER_MODES: readonly { readonly mode: RosterMode; readonly label: string }[] = [
@@ -462,6 +463,9 @@ export function KeeperRoster(props: KeeperRosterProps) {
                 : props.splitWallActive
                   ? '단일 Keeper 화면으로 돌아가기'
                   : '고정한 Keeper를 분할 월로 보기'}
+              onPointerEnter=${props.onPreloadSplitWall}
+              onPointerDown=${props.onPreloadSplitWall}
+              onFocus=${props.onPreloadSplitWall}
               onClick=${props.onToggleSplitWall}
             >
               <${Columns2} size=${14} aria-hidden="true" />
@@ -603,6 +607,9 @@ export function KeeperRoster(props: KeeperRosterProps) {
                         ? `최대 ${SPLIT_WALL_MAX_PINS}개까지 고정할 수 있습니다`
                         : '분할 월에 고정 (2~4개)'}
                     disabled=${!isPinned && pinLimitReached}
+                    onPointerEnter=${props.onPreloadSplitWall}
+                    onPointerDown=${props.onPreloadSplitWall}
+                    onFocus=${props.onPreloadSplitWall}
                     onClick=${() => props.onTogglePinKeeper?.(keeper.name)}
                   >
                     <${isPinned ? PinOff : Pin} size=${13} aria-hidden="true" />
@@ -616,7 +623,11 @@ export function KeeperRoster(props: KeeperRosterProps) {
       ${props.footerSlot}
     </aside>
 
-      ${settingsOf !== null && html`<${KeeperGroupSettings} key=${settingsOf} groupId=${settingsOf} onClose=${() => setSettingsOf(null)} />`}
+      ${settingsOf !== null && html`
+        <${ShellPart} name="그룹 설정" resetKey=${settingsOf} onFail=${() => setSettingsOf(null)}>
+          <${keeperGroupSettings.Component} key=${settingsOf} groupId=${settingsOf} onClose=${() => setSettingsOf(null)} />
+        <//>
+      `}
 
       ${!adminLocked && createOpen && html`
         <${ShellPart} name="Keeper 만들기" onFail=${closeCreate}>

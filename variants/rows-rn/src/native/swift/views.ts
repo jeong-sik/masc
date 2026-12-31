@@ -122,12 +122,17 @@ extension View {
       if shows { words.lineLimit(many ? nil : 1).fixedSize(horizontal: false, vertical: true).allowsHitTesting(false).accessibilityHidden(true) }
     }
   }
-  /// Whoever touches the box around a field writes in it.
-  func focusesOnTap() -> some View { modifier(FocusesOnTap()) }
+  /// Whoever touches the box around a field writes in it. \`edge\` is how far that box goes on below the line.
+  func focusesOnTap(edge: CGFloat = 0) -> some View { modifier(FocusesOnTap(edge: edge)) }
 }
 struct FocusesOnTap: ViewModifier {
+  var edge: CGFloat
   @FocusState private var isFocused: Bool
-  func body(content: Content) -> some View { content.focused($isFocused).contentShape(Rectangle()).onTapGesture { isFocused = true } }
+  func body(content: Content) -> some View { content.focused($isFocused).contentShape(Rectangle()).onTapGesture { isFocused = true }.focusedValue(\.fieldEdge, edge) }
+}
+extension FocusedValues {
+  /// Of the field that somebody writes in. The page keeps so much room free above the keyboard.
+  @Entry var fieldEdge: CGFloat?
 }
 
 // MARK: - What somebody ticks

@@ -18,6 +18,7 @@ import { type Pixels, readPng } from '../src/eyes/png.ts'
 import type { Family } from '../src/faces.ts'
 import { withCustomFound } from '../src/fonts.ts'
 import type { Loss } from '../src/loss.ts'
+import { drawnFrom } from '../src/native/drawn.ts'
 import { gradientOf } from '../src/native/grounds.ts'
 import { ownFont } from '../src/native/own-font.ts'
 import { ungridded } from '../src/native/plain.ts'
@@ -171,13 +172,37 @@ test('words that go on in another line begin beside what stands before them', { 
   assert.deepEqual([is!.at!.x, is!.at!.y].map(Math.round), [was!.from!, was!.at!.y].map(Math.round))
 })
 
+/** The drawings of a page, as they go to the apps. */
+const drawn = (box: LayoutBox): readonly string[] => [...(box.drawing === undefined ? [] : [box.drawing]), ...box.kids.flatMap(kid => (isWords(kid) ? [] : drawn(kid)))]
+
 test('how much one sees of a colour of a drawing is said beside it', { ...drawing, timeout: 60_000 }, async t => {
   const eyes = await startBrowser(browser!)
   t.after(() => eyes.close())
   const read = await openHand(eyes, noFonts).layout(jobOf('<svg viewBox="0 0 40 40" width="40" height="40" style="color: rgba(176, 108, 52, .4)"><g fill="currentColor"><circle r="16"/><circle r="8" fill-opacity=".5"/></g><path d="M8 20H32" stroke="rgba(43, 26, 16, .6)"/></svg>'), frameOf('390'))
-  const drawn = (box: LayoutBox): readonly string[] => [...(box.drawing === undefined ? [] : [box.drawing]), ...box.kids.flatMap(kid => (isWords(kid) ? [] : drawn(kid)))]
   // A stroke has from its group what it does not say itself.
   assert.deepEqual(drawn(read).flatMap(svg => [...svg.matchAll(/\s((?:fill|stroke)(?:-opacity)?)="([^"]+)"/g)].map(([, what, is]) => `${what}: ${is}`)), ['fill: #b06c34', 'fill-opacity: 0.4', 'fill-opacity: 0.2', 'stroke: #2b1a10', 'stroke-opacity: 0.6'])
+})
+
+test('the dashes of a line are as long as one sees them, however long its author takes it to be', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!)
+  t.after(() => eyes.close())
+  const read = await openHand(eyes, noFonts).layout(jobOf(`<style>.drawn { stroke-dasharray: 1; stroke-dashoffset: .25 }</style><svg viewBox="0 0 40 20" width="80" height="40" fill="none" stroke="#2b1a10"><path class="drawn" pathLength="1" d="M0 5H40"/><g stroke-dasharray="25 5"><path pathLength="100" d="M0 15H40"/></g></svg>`), frameOf('390'))
+  assert.deepEqual(drawn(read).flatMap(svg => [...svg.matchAll(/<path[^>]*>/g)].map(([path]) => [...path.matchAll(/(pathLength|dash\w+)="([^"]+)"/g)].map(([, what, is]) => `${what}: ${is}`))), [['dasharray: 30, 40'], ['dasharray: 10, 2']])
+})
+
+test('a line that draws itself is there once it has, and nothing of it before', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!)
+  t.after(() => eyes.close())
+  const svg = (inside: string) => `<svg viewBox="0 0 40 40" width="40" height="40" fill="none" stroke="#2b1a10" stroke-linecap="round">${inside}</svg>`, tick = 'M4 12L9 17L20 6', bow = 'M4 20A16 16 0 0 1 36 20'
+  const all = drawn(await openHand(eyes, noFonts).layout(jobOf([
+    ...[tick, bow].map(d => svg(`<path pathLength="1" stroke-dasharray="1" d="${d}"/>`)),
+    ...[tick, bow].map(d => svg(`<path pathLength="1" stroke-dasharray="1" stroke-dashoffset="1" d="${d}"/>`)),
+    svg(`<g stroke-dasharray="22.6274" stroke-dashoffset="22.6274"><path d="${tick}"/><path stroke-dashoffset="0" d="${tick}"/></g>`),
+    svg(`<path pathLength="100" stroke-dasharray="72 28" d="${bow}"/>`),
+  ].join('')), frameOf('390')))
+  assert.deepEqual(all.slice(0, 5).map(svg => drawnFrom(svg).shapes.map(({ path }) => path)), [[tick], [bow], [], [], [tick]])
+  // The rest of the last one is a gap, however long a toolkit takes the line to be.
+  assert.equal(drawnFrom(all[5]!).shapes[0]!.path.match(/M/g)!.length, 1)
 })
 
 test('a drawing is as large as the place where it is drawn, whatever room and edge it has around it', { ...drawing, timeout: 60_000 }, async t => {

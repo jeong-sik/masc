@@ -24,9 +24,12 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: macos-26, what: rows-iphone }
-          - { os: ubuntu-24.04, what: rows-android }
+          - { os: ubuntu-24.04, what: typing }
+          - { os: macos-26, what: typing }
+          - { os: ubuntu-24.04, what: typing-rn }
           - { os: ubuntu-24.04, what: rows-rn }
+          - { os: ubuntu-24.04, what: whole-tests }
+          - { os: macos-26, what: phone-script }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

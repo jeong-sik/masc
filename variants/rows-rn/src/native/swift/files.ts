@@ -4,14 +4,15 @@
 import type { Loss } from '../../loss.ts'
 import { block, type Code, typeFor } from '../code.ts'
 import { drawingsBy } from '../drawings.ts'
-import { type Component, type Node, nodesOf } from '../screen.ts'
+import { type Component, type Node, nodesIn, nodesOf } from '../screen.ts'
+import { isWritten } from '../seen.ts'
 import { isDark, type Miss } from '../styles.ts'
 import type { Given, Made } from '../writer.ts'
 import { changed, nameFor, quoted } from './code.ts'
 import { privately, structOf } from './component.ts'
 import { LAYOUTS } from './layouts.ts'
 import { theming } from './theme.ts'
-import { writeScreen } from './view.ts'
+import { EDGE, writeScreen } from './view.ts'
 import { VIEWS } from './views.ts'
 
 export const CATALOG = 'Design.xcassets'
@@ -42,12 +43,14 @@ export function swiftFiles({ name, screen, faces, named, svgs = new Map(), tells
   const keeping = (all: readonly string[]): Code => [...all, ...(all.length ? [''] : [])]
   // A font can have other letters and other spaces for a language, and it is not that of the phone.
   const spoken = screen.lang ? [`.typesettingLanguage(Locale.Language(identifier: ${quoted(screen.lang)}))`] : []
-  const page = ends ? block('ScrollView', [`${type}Content()`, `  .background(${ground})`]) : [`ScrollView { ${type}Content() }`]
+  const moves = ends ? block('ScrollView', [`${type}Content()`, `  .background(${ground})`]) : [`ScrollView { ${type}Content() }`]
+  // It comes to the line that somebody writes in by itself, and leaves what is below that behind the keyboard.
+  const isBoxed = nodesIn(screen.body).some(node => isWritten(node) && node.pad.bottom > 0), page = isBoxed ? changed(moves, ['// The whole box of a field stands above the keyboard, and not only its line.', `.safeAreaPadding(.bottom, ${EDGE} ?? 0)`]) : moves
   const behind = ends ? block('.background', ['// The room below the page goes on in the colour that the page ends in.', ...block('VStack(spacing: 0)', [ground, ends]), '.ignoresSafeArea()']) : [`.background(${ground})`]
   files.set(file, written([
     'import SwiftUI', '',
     ...block(`public struct ${type}Screen: View`, [
-      ...keeping(held.states), 'public init() {}', '',
+      ...keeping([...(isBoxed ? [`@FocusedValue(\\.${EDGE}) private var ${EDGE}`] : []), ...held.states]), 'public init() {}', '',
       ...block('public var body: some View', changed(page, [...held.under, ...behind, ...held.over, ...(held.under.length || held.over.length ? spoken : []), `.preferredColorScheme(${isDark(screen.ground) ? '.dark' : '.light'})`])), ...privately(held.views),
     ]), '',
     ...block(`struct ${type}Content: View`, [

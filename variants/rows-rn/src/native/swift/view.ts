@@ -2,8 +2,8 @@
 // components that it is made of.
 import { block, call, type Code, fine, indented, naming, number } from '../code.ts'
 import { sideOf, TICK } from '../fields.ts'
-import { type Across, type Component, type Drawing, type Edges, type End, type Field, type FieldKind, FILLS, type Free, type Grid, type Inset, leadOf, type Made, type Node, type Part, type Row, type Run, type Screen, type Share, type Sides, type Size, type Slot, type Stack, type Track, type Type, type Use, type Words } from '../screen.ts'
-import { isEmpty, isFill, isHighSeen, isWritten, kidsOf } from '../seen.ts'
+import { type Across, type Component, type Drawing, type Edges, type End, type Field, type FieldKind, FILLS, type Free, type Grid, type Inset, leadOf, type Made, type Node, nodesOf, type Part, type Row, type Run, type Screen, type Share, type Sides, type Size, type Slot, type Stack, type Track, type Type, type Use, type Words } from '../screen.ts'
+import { isEmpty, isFill, isHeldWritten, isHighSeen, isWritten, kidsOf } from '../seen.ts'
 import type { Miss } from '../styles.ts'
 import { changed, nameFor, quoted } from './code.ts'
 import { callOf, doubleOf, type Drawn, FILLS_BY, TOLD, type Views, wordsBy } from './component.ts'
@@ -25,6 +25,8 @@ interface Kept { readonly views: readonly Views[]; readonly states: readonly str
 /** `held` is what stays on the screen while the page moves, on the page and behind it. It is in another view than the page. */
 export interface Written extends Kept { readonly body: Code; readonly held: Kept & { readonly over: Code; readonly under: Code }; readonly components: readonly Drawn[] }
 
+/** What a screen calls how far the box of the field that somebody writes in goes on below its line. */
+export const EDGE = 'fieldEdge'
 /** So many lines of one view are easier to read, and to check for the compiler, under a name of their own. */
 const LONG = 26
 const ACROSS_ROW: Readonly<Record<Across, string>> = { start: '.top', center: '.center', end: '.bottom', stretch: '.top', baseline: '.firstTextBaseline' }
@@ -56,12 +58,12 @@ const stateOf = (name: string, kind: FieldKind, value: string, on: boolean): str
 /** Where a component shows what it is given, for whoever writes that. */
 interface Slotted extends Drawn { readonly slots: ReadonlyMap<string, { readonly way: Way; readonly across: Across }> }
 interface Given { readonly names: Names; readonly measures: Measures; readonly componentAt: (name: string) => Slotted; readonly missAt: (node: Node) => Miss; /** What it writes as a whole, and the component that this is the view of. */ readonly root: Node; readonly own?: Component }
-interface Writing extends Pick<Slotted, 'slots'> { readonly views: Views[]; readonly states: string[]; readonly viewOf: (node: Node, way: Way, across: Across) => Code; readonly freeOf: (one: Free, where: 'overlay' | 'background') => Code }
+interface Writing extends Pick<Slotted, 'slots'> { readonly views: Views[]; readonly states: string[]; readonly viewOf: (node: Node, way: Way, across: Across) => Code; readonly freeOf: (one: Free, where: 'overlay' | 'background', edges?: Edges, isCovered?: boolean) => Code }
 
 function writing({ names: { ink, face, drawing, picture, tells }, measures: { sticksOut, isLoose }, componentAt, missAt, root, own }: Given): Writing {
   const views: Views[] = [], states: string[] = [], slots = new Map<string, { readonly way: Way; readonly across: Across }>(), takes = own?.takes ?? [], say = wordsBy(takes), free = naming()
-  // No view of its own has the name of something that the component is given.
-  if (own) for (const name of ['body', TOLD, ...Object.values(FILLS_BY), ...takes.map(one => one.name)]) free(name)
+  // No view of its own has the name of something that the component is given, or that a screen has already.
+  for (const name of own ? ['body', TOLD, ...Object.values(FILLS_BY), ...takes.map(one => one.name)] : [EDGE]) free(name)
 
   // -- Words --
   /** Words as they are. In a string alone SwiftUI reads marks, so that 4*6*8 loses its stars. */
@@ -141,21 +143,22 @@ function writing({ names: { ink, face, drawing, picture, tells }, measures: { st
   }
 
   // -- What stands freely --
-  const freeOf = ({ from, node }: Free, where: 'overlay' | 'background', edges: Edges = {}): Code => {
+  /** `isCovered` says that the keyboard comes over it. Without a word the system would move it up to there. */
+  const freeOf = ({ from, node }: Free, where: 'overlay' | 'background', edges: Edges = {}, isCovered = false): Code => {
     const { top, right, bottom, left } = from, { width, height, apart } = node, px = (at: Inset | undefined) => (at && 'px' in at ? at.px : 0)
     // A part of a side is one of the room inside its edges.
-    const edge = (side: keyof Edges) => edges[side]?.width ?? 0, inside = (side: keyof Edges, at: Inset | undefined) => far(at && 'px' in at ? { px: at.px - edge(side) } : at)
+    const edge = (side: keyof Edges) => edges[side]?.width ?? 0, inside = (side: keyof Edges, at: Inset | undefined) => far(at && 'px' in at ? { px: at.px - edge(side) } : at), stays = isCovered && bottom ? ['.ignoresSafeArea(.keyboard, edges: .bottom)'] : []
     if (width.is === 'part' || height.is === 'part' || [top, right, bottom, left].some(at => at && 'part' in at)) {
       const whole: Node = { ...node, ...(width.is === 'part' ? { width: FILLS } : {}), ...(height.is === 'part' ? { height: FILLS } : {}) }
       return block(`.${where}`, changed(block(call('Pinned', [
         top && `top: ${inside('top', top)}`, right && `right: ${inside('right', right)}`, bottom && `bottom: ${inside('bottom', bottom)}`, left && `left: ${inside('left', left)}`,
         width.is === 'part' && `width: ${partOf(width, apart.left + apart.right)}`, height.is === 'part' && `height: ${partOf(height, apart.top + apart.bottom)}`,
-      ]), viewOf(whole, 'free', 'start')), paddingOf({ top: edge('top'), right: edge('right'), bottom: edge('bottom'), left: edge('left') })))
+      ]), viewOf(whole, 'free', 'start')), [...paddingOf({ top: edge('top'), right: edge('right'), bottom: edge('bottom'), left: edge('left') }), ...stays]))
     }
     // Less room than none is none, so what ends further out than it is long is moved there.
     const beyond = (end: Inset | undefined, long: number) => (px(end) < -long ? px(end) : 0), x = left ? 0 : beyond(right, node.at?.w ?? 0), y = top ? 0 : beyond(bottom, node.at?.h ?? 0)
     // It is offered all of what it stands on, down to the end of the screen.
-    return block(`.${where}(alignment: ${corner(left ? 'start' : 'end', top ? 'start' : 'end')})`, changed(viewOf(node, 'free', 'start'), [...(reaches(node) ? ['.fixedSize(horizontal: false, vertical: true)'] : []), ...paddingOf({ top: px(top), right: px(right) - x, bottom: px(bottom) - y, left: px(left) }), ...(x || y ? [call('.offset', [x !== 0 && `x: ${number(-x)}`, y !== 0 && `y: ${number(-y)}`])] : [])]))
+    return block(`.${where}(alignment: ${corner(left ? 'start' : 'end', top ? 'start' : 'end')})`, changed(viewOf(node, 'free', 'start'), [...(reaches(node) ? ['.fixedSize(horizontal: false, vertical: true)'] : []), ...paddingOf({ top: px(top), right: px(right) - x, bottom: px(bottom) - y, left: px(left) }), ...(x || y ? [call('.offset', [x !== 0 && `x: ${number(-x)}`, y !== 0 && `y: ${number(-y)}`])] : []), ...stays]))
   }
 
   /** Whether something in it would reach as far down as there is room, although it is only as high as what it holds. A `Flex` and `Tracks` ask each how high it is by itself.
@@ -214,7 +217,7 @@ function writing({ names: { ink, face, drawing, picture, tells }, measures: { st
     // What it holds does not make it as large as that by itself.
     if (ratio !== undefined) code = changed(code, [...(node.is === 'drawing' || node.is === 'picture' || isEmpty(node) ? [] : [`.frame(maxWidth: .infinity, maxHeight: .infinity${holdsAt(node) === '.center' ? '' : `, alignment: ${holdsAt(node)}`})`]), `.aspectRatio(${fine(ratio)}, contentMode: .fit)`])
     const worn = wornBy(node, ink, picture, missAt(node))
-    code = changed(code, [...framesOf(node, way, across), ...partsOf(node, way), ...under.toReversed().flatMap(one => freeOf(one, 'background', look.edges)), ...worn.behind, ...worn.above, ...over.flatMap(one => freeOf(one, 'overlay', look.edges)), ...worn.whole, ...(isWritten(node) && (paddingOf(pad).length || node.height.is !== 'hug') ? ['.focusesOnTap()'] : [])])
+    code = changed(code, [...framesOf(node, way, across), ...partsOf(node, way), ...under.toReversed().flatMap(one => freeOf(one, 'background', look.edges)), ...worn.behind, ...worn.above, ...over.flatMap(one => freeOf(one, 'overlay', look.edges)), ...worn.whole, ...(isWritten(node) && (paddingOf(pad).length || node.height.is !== 'hug') ? [call('.focusesOnTap', [pad.bottom !== 0 && `edge: ${number(pad.bottom)}`])] : [])])
     if (means.button || means.link !== undefined) code = changed(block(means.does === undefined ? 'Button {} label:' : `Button(action: ${means.does})`, look.ground.length ? code : changed(code, ['.contentShape(Rectangle())'])), ['.buttonStyle(.plain)'])
     if (means.silent) code = changed(code, ['.accessibilityHidden(true)'])
     else code = changed(code, [
@@ -265,8 +268,8 @@ function writing({ names: { ink, face, drawing, picture, tells }, measures: { st
   return { views, states, slots, viewOf, freeOf }
 }
 
-export function writeScreen({ frame, body, over, under, components }: Screen, names: Names, missAt: (node: Node, own?: Component) => Miss): Written {
-  const measures = measuring(frame.width), drawn = new Map<string, Slotted>()
+export function writeScreen(screen: Screen, names: Names, missAt: (node: Node, own?: Component) => Miss): Written {
+  const { frame, body, over, under, components } = screen, measures = measuring(frame.width), drawn = new Map<string, Slotted>()
   /** Written once somebody uses it, since that tells how what it is given stands in it. */
   const componentAt = (name: string): Slotted => {
     const known = drawn.get(name)
@@ -276,8 +279,10 @@ export function writeScreen({ frame, body, over, under, components }: Screen, na
     return made
   }
   const { viewOf, freeOf, views, states } = writing({ names, measures, componentAt, missAt, root: body })
+  // As in a browser, the keyboard comes over what stays on the screen while the page moves, unless somebody writes in that.
+  const isCovered = nodesOf(screen).some(isWritten) && !isHeldWritten(screen)
   // The last of a list lies on the others, and the first background of a view is the one next to it.
-  const placed = (all: readonly Free[], isHeld: boolean, where: 'overlay' | 'background') => (where === 'overlay' ? all : all.toReversed()).filter(one => one.held === isHeld).flatMap(one => freeOf(one, where))
+  const placed = (all: readonly Free[], isHeld: boolean, where: 'overlay' | 'background') => (where === 'overlay' ? all : all.toReversed()).filter(one => one.held === isHeld).flatMap(one => freeOf(one, where, {}, isHeld && isCovered))
   // A ScrollView is only as wide as what it holds, so the page says that it is as wide as the screen.
   const written = changed(viewOf(body, 'column', 'center'), [...placed(under, false, 'background'), ...placed(over, false, 'overlay')]), page: Kept = { views: views.splice(0), states: states.splice(0) }
   return { body: written, ...page, held: { over: placed(over, true, 'overlay'), under: placed(under, true, 'background'), views, states }, components: [...drawn.values()].toSorted((a, b) => (a.component.name < b.component.name ? -1 : 1)) }

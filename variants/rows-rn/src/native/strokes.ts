@@ -106,25 +106,29 @@ export function roomOf(steps: readonly Step[]): Area {
 const longOf = (line: readonly Point[]): number => line.reduce((sum, to, i) => (i ? sum + Math.hypot(to.x - line[i - 1]!.x, to.y - line[i - 1]!.y) : 0), 0)
 /** How long all of the strokes are together. */
 export const lengthOf = (steps: readonly Step[]): number => flat(steps).reduce((sum, line) => sum + longOf(line), 0)
-/** The pieces that are left of strokes that are dashed: so far drawn, so far not, and again. None where that would be more pieces than `most`. */
+/** The pieces that are left of strokes that are dashed: so far drawn, so far not, and again. None where that would be more steps than `most`. */
 export function dashedSteps(steps: readonly Step[], dashes: readonly number[], begins: number, most: number): readonly Step[] | undefined {
   const pattern = dashes.length % 2 ? [...dashes, ...dashes] : dashes, whole = pattern.reduce((a, b) => a + b, 0), made: Step[] = []
   if (!(whole > 0) || pattern.some(n => n < 0)) return steps
-  // Asked for the other way round, so that a length without an end is too long as well.
-  if (!((lengthOf(steps) / whole) * pattern.length <= most)) return undefined
   for (const line of flat(steps)) {
-    let i = 0, left = ((begins % whole) + whole) % whole, isOn = false
-    while (left >= pattern[i]!) { left -= pattern[i]!; i = (i + 1) % pattern.length }
+    // So little of a dash can be left at either end of a line only because of how lengths are written and reckoned. It would be a dot, where ends are round.
+    const long = longOf(line), hair = Number.isFinite(long) ? long / 1e4 : 0
+    let i = 0, left = ((begins % whole) + whole) % whole, rest = long, isOn = false
+    while (left > 0 && left >= pattern[i]!) { left -= pattern[i]!; i = (i + 1) % pattern.length }
     left = pattern[i]! - left
+    if (left <= hair && pattern[i]! > hair) { i = (i + 1) % pattern.length; left = pattern[i]! }
     for (const [k, to] of line.entries()) {
       if (!k) continue
       let from = line[k - 1]!
       for (let far = Math.hypot(to.x - from.x, to.y - from.y); far > 0;) {
         const goes = Math.min(left, far), end = { x: from.x + ((to.x - from.x) * goes) / far, y: from.y + ((to.y - from.y) * goes) / far }
-        if (i % 2 === 0) { if (!isOn) made.push({ is: 'M', points: [from] }); made.push({ is: 'L', points: [end] }) }
-        isOn = i % 2 === 0
-        from = end; far -= goes; left -= goes
-        if (left <= 1e-9) { i = (i + 1) % pattern.length; left = pattern[i]!; isOn = false }
+        const isSeen: boolean = i % 2 === 0 && (isOn || rest > hair)
+        if (isSeen) { if (!isOn) made.push({ is: 'M', points: [from] }); made.push({ is: 'L', points: [end] }) }
+        // Counted here, since the pattern begins anew on every stroke. It also ends a stroke without an end.
+        if (made.length > most) return undefined
+        isOn = isSeen
+        from = end; far -= goes; left -= goes; rest -= goes
+        if (left <= 0) { i = (i + 1) % pattern.length; left = pattern[i]!; isOn = false }
       }
     }
   }

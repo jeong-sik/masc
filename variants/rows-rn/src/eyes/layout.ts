@@ -238,10 +238,35 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
       const [fill, fills] = inkOf(s.fill, s.fillOpacity), [stroke, strokes] = inkOf(s.stroke, s.strokeOpacity)
       return { ...Object.fromEntries(Object.keys(PAINTS).map(p => [p, inHex(s.getPropertyValue(p))])), 'fill': fill, 'fill-opacity': fills, 'stroke': stroke, 'stroke-opacity': strokes }
     }
-    const paint = (o: Element, s: CSSStyleDeclaration, around: CSSStyleDeclaration | undefined) => {
+    /**
+     * The dashes of a line as every toolkit draws them. An author can count a line as so long, and hardly any of them knows of that. None of them counts a bend just as long as another does either.
+     * So a line that is seen all along has no dashes here, one that is not seen has no ink, and what is there or is not at the end goes on far behind it.
+     */
+    const dashesOf = (e: Element, s: CSSStyleDeclaration): Style => {
+      const lengths = (said: string) => said.split(', ').map(one => (/^[^()]+px$/.test(one) ? parseFloat(one) : NaN)), dashes = lengths(s.strokeDasharray), [begins = NaN] = lengths(s.strokeDashoffset), whole = dashes.reduce((sum, n) => sum + n, 0) * (dashes.length % 2 ? 2 : 1)
+      // It has none, or they go by how large the drawing is.
+      if (!(e instanceof SVGGeometryElement && whole > 0 && Number.isFinite(begins))) return {}
+      const counted = e.pathLength.baseVal, isCounted = counted > 0, long = isCounted ? counted : e.getTotalLength(), by = isCounted ? e.getTotalLength() / counted : 1, hair = long / 1e4
+      const written = (all: readonly number[]) => all.map(n => `${Number((n * by).toFixed(4))}px`).join(', ')
+      if (whole > long - hair) {
+        // Each of them is seen once at most.
+        const seen: (readonly [from: number, to: number])[] = []
+        for (let i = 0, at = -(((begins % whole) + whole) % whole); at < long - hair; i++) {
+          const to = at + dashes[i % dashes.length]!
+          if (i % 2 === 0 && (to > hair || (at >= 0 && at === to))) seen.push([Math.max(0, at), to > long - hair ? 2 * long : to])
+          at = to
+        }
+        const [first] = seen
+        if (!first) return { 'stroke': 'none', 'stroke-dasharray': 'none', 'stroke-dashoffset': '0px' }
+        if (first[0] <= hair && first[1] > long) return { 'stroke-dasharray': 'none', 'stroke-dashoffset': '0px' }
+        if (isCounted) return { 'stroke-dasharray': written(seen.flatMap(([from, to], k) => [to - from, (seen[k + 1]?.[0] ?? to + long + first[0]) - to])), 'stroke-dashoffset': written([-first[0]]) }
+      }
+      return isCounted ? { 'stroke-dasharray': written(dashes), 'stroke-dashoffset': written([begins]) } : {}
+    }
+    const paint = (o: Element, s: CSSStyleDeclaration, around: CSSStyleDeclaration | undefined, dashes: Style = {}) => {
       // What a stroke has from the group around it is written on that.
       const usual = around ? paintsOf(around) : PAINTS
-      for (const [p, is] of Object.entries(paintsOf(s))) if (is === usual[p]) o.removeAttribute(p); else o.setAttribute(p, bare(is))
+      for (const [p, is] of Object.entries({ ...paintsOf(s), ...dashes })) if (is === usual[p]) o.removeAttribute(p); else o.setAttribute(p, bare(is))
     }
     const strip = (o: Element) => { for (const name of o.getAttributeNames()) if (name.startsWith(OURS) || /^(class|style|role|color|font-.*|aria-.*|data-.*)$/.test(name)) o.removeAttribute(name) }
     for (const name of Object.keys(PAINTS)) copy.removeAttribute(name)
@@ -252,7 +277,8 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
       strip(o)
       if (s.display === 'none') { o.remove(); continue }
       const around = e.parentNode === twin ? undefined : getComputedStyle(e.parentElement!), turn = turnOf(e, s)
-      paint(o, s, around)
+      paint(o, s, around, dashesOf(e, s))
+      o.removeAttribute('pathLength')
       // A style sheet can ask for these as well, and does not go along.
       for (const [name, is] of Object.entries({ 'filter': s.filter, 'clip-path': s.clipPath, 'mask': s.maskImage, 'marker-start': s.markerStart, 'marker-mid': s.markerMid, 'marker-end': s.markerEnd })) if (is !== 'none') o.setAttribute(name, inHex(is).replace(NAMED, 'url(#$1)'))
       if (s.opacity !== '1') o.setAttribute('opacity', s.opacity)

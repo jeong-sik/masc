@@ -1262,6 +1262,31 @@ def an_electron_app_is_used(s: Stage) -> None:
         s.expect(at_rest[-1], "the page rests under another app", at_rest)
 
 
+@contextlib.contextmanager
+def busy() -> Generator[None]:
+    """Other programs take all that the Mac has."""
+    others = [subprocess.Popen(["yes"], stdout=subprocess.DEVNULL) for _ in range(2 * (os.cpu_count() or 1))]
+    try:
+        yield
+    finally:
+        for other in others:
+            other.kill()
+
+
+def nothing_else_is_pressed_on_a_busy_mac(s: Stage) -> None:
+    """There a page at rest goes on saying what it knew, and that was of another place."""
+    with electron(s):
+        window = shown_over_the_app_in_front(s).window
+        s.expect(rests(s, "Electron", window), "the page rests")
+        look = s.worker.look(window)
+        steps = [click(look.place("Message")), click(look.number('button "Below"'), count=2)]
+        for front in (False, True):
+            with busy():
+                tries = [s.worker.run(window, *steps, front=front) for _ in range(5)]
+            s.expect(all(ran.failure is not None and 'button "Below"' in ran.failure for ran in tries),
+                     f"Bar is not pressed for Below, with front {front}", [[ran.failure, ran.words[-200:]] for ran in tries])
+
+
 def a_window_of_the_same_app_lies_over_the_page(s: Stage) -> None:
     with electron(s):
         look = shown_over_the_app_in_front(s)
@@ -1378,6 +1403,7 @@ SCENARIOS: tuple[Scenario, ...] = (
     a_korean_keyboard_changes_nothing, nor_does_it_in_front, keepers_take_turns_in_an_app,
     a_run_that_is_called_off_lets_go, text_edit_saves_a_file, a_panel_saves_a_file, files_of_one_name_are_told_apart,
     a_calculator_calculates, apps_of_macos_are_seen, a_file_is_chosen_by_its_name, an_electron_app_is_used,
+    nothing_else_is_pressed_on_a_busy_mac,
     a_window_of_the_same_app_lies_over_the_page, a_page_that_is_covered_from_the_start_comes_in_front,
     browsers_are_used, pages_are_used_from_another_space,
 )

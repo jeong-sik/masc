@@ -104,8 +104,13 @@ fails, says what lies there, and nothing is pressed.
 A page knows exactly what is at a place. Other apps also tell of what they only draw over
 something else: Chrome has a group without a name over its tabs, and Safari shows an
 address as a text over the field for it. So outside of a page a text, a picture and a group
-without a name count only when they offer to be pressed. About a page, Chrome answers by
-what it knew and finds out for the next time, so it is asked twice.
+without a name count only when they offer to be pressed.
+
+About a page, Chrome answers by what it knew and finds out for the next time. So it is
+asked twice, and for longer when the Keeper knows of something else at that place. A page
+that nothing shows of rests, and on a busy Mac it can go on for more than half a minute
+with what it knew. There the worker goes by the places that the elements have, as in
+another space below.
 
 An app that is not in front leaves undone much of what a click does there. The first
 press only takes the window to the keyboard, and a tool bar or a menu finds no window

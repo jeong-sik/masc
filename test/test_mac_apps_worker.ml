@@ -1892,12 +1892,13 @@ module Page () = struct
   (* Chromium goes by the order of what is in the page, and finds out what is on top for the next time that it is
      asked about this place. *)
   let found_out : element option ref = ref None
+  let finds_out_after = ref 0.05
   let says_is_there spot by_order =
     let is_there it = Option.fold (frame_of it) ~none:false ~some:(fun frame -> holds frame spot) in
     match by_order, !found_out with
     | Some it, before when is_in_the_page it ->
       let on_top = List.find_opt is_there !bar in
-      Mac.after 0.05 (fun () -> found_out := if Option.is_some on_top then on_top else by_order);
+      Mac.after !finds_out_after (fun () -> found_out := if Option.is_some on_top then on_top else by_order);
       if Option.fold before ~none:false ~some:is_there then before else by_order
     | (Some _ | None), _ -> by_order
 
@@ -2162,6 +2163,23 @@ let a_page_finds_out_what_lies_on_top () =
   P.bar := [];
   P.telling () ();
   went_well (P.run write_there)
+
+(* It can take longer than usual. At rest it goes on with what it knew for as long as the Mac is busy, here of the page
+   as a whole. *)
+let a_page_that_finds_out_late_has_nothing_else_pressed () =
+  List.iter (fun is_at_rest ->
+      let module P = Page () in
+      if is_at_rest then P.cover 7;
+      P.finds_out_after := if is_at_rest then 600. else 0.3;
+      P.found_out := Some P.page;
+      P.others := [ P.of_chromium (P.button "Below" (at 1_100. 400. 160. 30.)) ];
+      P.bar := [ P.of_chromium (P.button "Bar" (at 1_150. 400. 60. 30.)) ];
+      P.has ~rich:false "Rye";
+      let told = P.look () in
+      let press_twice called = click [ on (number_of told called); "count", `Int 2 ] in
+      stops_at 0 (P.run [ press_twice "button \"Below\"" ]);
+      P.nothing_is_sent ();
+      went_well (P.run [ press_twice "button \"Send\"" ])) [ false; true ]
 
 let scroll down = step "scroll" (("down", `Int down) :: there (100., 100.))
 
@@ -3473,6 +3491,7 @@ let () =
       case "a field gets no value while letters are on their way" a_field_gets_no_value_while_letters_are_on_their_way;
       case "no line break goes to an app that comes up before it" no_line_break_goes_to_an_app_that_comes_up_before_it;
       case "a page finds out what lies on top" a_page_finds_out_what_lies_on_top;
+      case "and nothing else is pressed when that comes late" a_page_that_finds_out_late_has_nothing_else_pressed;
       case "a covered page that goes on scrolls" a_covered_page_that_goes_on_scrolls;
       case "so does a sheet in another space" a_sheet_in_another_space_scrolls;
       case "a page with nothing in view has come" a_page_with_nothing_in_view_has_come;

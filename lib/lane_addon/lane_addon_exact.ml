@@ -203,9 +203,11 @@ type input_refusal =
 [@@deriving enumerate]
 
 type usage = { input_tokens : int; output_tokens : int }
+type patch_walk_ref = { patch_id : string; walk_id : string }
+type answered_by = Slot of string | Patch_walk of patch_walk_ref
 
 type call_final =
-  | Answered of { output : checked; slot : string; usage : usage option }
+  | Answered of { output : checked; answered_by : answered_by; usage : usage option }
   | Invalid_output of { detail : string }
   | Input_refused of input_refusal
   | Output_limit_reached of { detail : string }
@@ -245,6 +247,7 @@ type provider_refusal =
 type not_final =
   | Lane_unavailable of lane_unavailable
   | Provider_refused of provider_refusal
+  | Patch_walk_unanswered of { patch_walks : patch_walk_ref list }
   | Attempt_in_progress
 
 type attempt =
@@ -262,6 +265,34 @@ let input_refusal_of_string s = List.find_opt (fun v -> String.equal (input_refu
 let usage_to_json { input_tokens; output_tokens } =
   `Assoc [ "input_tokens", `Int input_tokens; "output_tokens", `Int output_tokens ]
 
+let patch_walk_to_json { patch_id; walk_id } =
+  `Assoc [ "patch_id", `String patch_id; "walk_id", `String walk_id ]
+
+let patch_walk_of_json json =
+  let fields = match json with `Assoc fields -> fields | _ -> [] in
+  let* () = Json_decode_fields.object_members ~context:"patch walk" ~required:["patch_id"; "walk_id"] fields in
+  match List.assoc_opt "patch_id" fields, List.assoc_opt "walk_id" fields with
+  | Some (`String patch_id), Some (`String walk_id) -> Ok { patch_id; walk_id }
+  | (None | Some _), (None | Some _) -> Error "a patch walk is named by its patch_id and walk_id strings"
+
+let patch_walks_to_json patch_walks = `List (List.map patch_walk_to_json patch_walks)
+
+(* A record names patch walks only where they ended, so an empty list says
+   nothing a host wrote. *)
+let patch_walks_of_json = function
+  | `List (_ :: _ as values) ->
+    List.fold_right
+      (fun value rest ->
+         let* patch_walk = patch_walk_of_json value in
+         let+ rest = rest in
+         patch_walk :: rest)
+      values (Ok [])
+  | _ -> Error "ended patch walks must be a nonempty list"
+
+let answered_by_field = function
+  | Slot slot -> "slot", `String slot
+  | Patch_walk patch_walk -> "patch_walk", patch_walk_to_json patch_walk
+
 let final_status = function
   | Call_final (Answered _) -> "answered"
   | Call_final (Invalid_output _) -> "invalid_output"
@@ -274,9 +305,9 @@ let final_status = function
 let final_to_json final =
   let status = "status", `String (final_status final) in
   match final with
-  | Call_final (Answered { output; slot; usage }) ->
+  | Call_final (Answered { output; answered_by; usage }) ->
     `Assoc
-      ([ status; "output", output; "slot", `String slot ]
+      ([ status; "output", output; answered_by_field answered_by ]
        @ match usage with None -> [] | Some usage -> [ "usage", usage_to_json usage ])
   | Call_final (Invalid_output { detail }) -> `Assoc [ status; "detail", `String detail ]
   | Call_final (Input_refused kind) ->
@@ -294,7 +325,14 @@ let worker_final_shape json =
   let* status = text "status" in
   match status with
   | "answered" ->
-    let* slot = text "slot" in
+    let* answered_by =
+      match field "slot", field "patch_walk" with
+      | Some (`String slot), None -> Ok (Slot slot)
+      | None, Some patch_walk ->
+        let+ patch_walk = patch_walk_of_json patch_walk in
+        Patch_walk patch_walk
+      | (None | Some _), (None | Some _) -> Error "final slot or patch_walk"
+    in
     let* output = Option.to_result ~none:"final output" (field "output") in
     let* usage =
       match field "usage" with
@@ -303,7 +341,7 @@ let worker_final_shape json =
         Ok (Some { input_tokens; output_tokens })
       | Some _ -> Error "final usage"
     in
-    Ok (Call_final (Answered { output; slot; usage }))
+    Ok (Call_final (Answered { output; answered_by; usage }))
   | "invalid_output" -> let* detail = text "detail" in Ok (Call_final (Invalid_output { detail }))
   | "output_limit_reached" ->
     let* detail = text "detail" in
@@ -328,9 +366,9 @@ let final_shape_of_json json =
 let final_of_json ~schema json =
   let* final = final_shape_of_json json in
   match final with
-  | Call_final (Answered {output;slot;usage}) ->
+  | Call_final (Answered {output;answered_by;usage}) ->
       let* output = Lane_addon_action.validate_input ~schema ~name:"model result" output in
-      Ok (Call_final (Answered {output;slot;usage}))
+      Ok (Call_final (Answered {output;answered_by;usage}))
   | Call_final (Invalid_output _ | Input_refused _ | Output_limit_reached _) | Outcome_unknown | Not_allowed _ | Request_id_reused -> Ok final
 
 (* A granted consumer schema is a provider requirement with a partial shape
@@ -343,9 +381,9 @@ let original_final_of_json ~schema request json =
   | Some _ ->
       let* final = final_shape_of_json json in
       match final with
-      | Call_final (Answered {output;slot;usage}) ->
+      | Call_final (Answered {output;answered_by;usage}) ->
           let* output = validate_consumer_shape ~schema output in
-          Ok (Call_final (Answered {output;slot;usage}))
+          Ok (Call_final (Answered {output;answered_by;usage}))
       | Call_final (Invalid_output _ | Input_refused _ | Output_limit_reached _)
       | Outcome_unknown | Not_allowed _ | Request_id_reused -> Ok final
 
@@ -358,6 +396,7 @@ let not_final_reason = function
   | Provider_refused (Provider_unavailable _) -> "provider_unavailable"
   | Provider_refused (Provider_auth_refused _) -> "provider_auth_refused"
   | Provider_refused (Provider_configuration_refused _) -> "provider_configuration_refused"
+  | Patch_walk_unanswered _ -> "patch_walk_unanswered"
   | Attempt_in_progress -> "attempt_in_progress"
 
 let not_final_to_json not_final =
@@ -366,6 +405,8 @@ let not_final_to_json not_final =
   | Lane_unavailable (Lane_unconfigured | Lane_off | No_admitted_slots) | Attempt_in_progress ->
     `Assoc [ reason ]
   | Lane_unavailable (Every_slot_held { until }) -> `Assoc [ reason; "until", `Float until ]
+  | Patch_walk_unanswered { patch_walks } ->
+    `Assoc [ reason; "patch_walks", patch_walks_to_json patch_walks ]
   | Lane_unavailable (Lane_registry_unavailable { detail })
   | Provider_refused
       ( Provider_unavailable { detail }
@@ -386,6 +427,13 @@ let not_final_of_json json =
   | Some (`String "lane_off") -> bare (Lane_unavailable Lane_off)
   | Some (`String "no_admitted_slots") -> bare (Lane_unavailable No_admitted_slots)
   | Some (`String "attempt_in_progress") -> bare Attempt_in_progress
+  | Some (`String "patch_walk_unanswered") ->
+    let* () = exact ["reason"; "patch_walks"] in
+    let* patch_walks =
+      Option.to_result ~none:"patch_walk_unanswered needs its patch_walks"
+        (List.assoc_opt "patch_walks" fields) in
+    let+ patch_walks = patch_walks_of_json patch_walks in
+    Patch_walk_unanswered { patch_walks }
   | Some (`String "lane_registry_unavailable") ->
     let* detail = detail () in Ok (Lane_unavailable (Lane_registry_unavailable { detail }))
   | Some (`String "every_slot_held") ->
@@ -427,6 +475,9 @@ type recorded_attempt =
   | Started of string
   | Deferred of not_final
   | Completed_call of call_final
+  | Filled of { patch_walks : patch_walk_ref list; final : call_final }
+      (* The ends of these patch walks decided the request. No call was made,
+         so it has no proof. *)
   | Unknown_interrupted
   | Unknown_cut
   | Unknown_raised of string
@@ -439,6 +490,9 @@ let recorded_attempt_to_json =
   | Started incarnation -> `Assoc ["started", `String incarnation]
   | Deferred reason -> not_final_to_json reason
   | Completed_call final -> final_to_json (Call_final final)
+  | Filled {patch_walks; final} ->
+    `Assoc ["filled", `Assoc ["patch_walks", patch_walks_to_json patch_walks;
+      "final", final_to_json (Call_final final)]]
   | Unknown_interrupted -> `Assoc (unknown Interrupted)
   | Unknown_cut -> `Assoc (unknown Cut)
   | Unknown_raised text -> `Assoc (unknown Raised @ ["exception", `String text])
@@ -451,6 +505,18 @@ let recorded_attempt_of_json json =
     | `Assoc ["started", `String incarnation]
         when String.length incarnation = 32 && String.for_all (function
           | '0'..'9' | 'a'..'f' -> true | _ -> false) incarnation -> Ok (Started incarnation)
+    | `Assoc ["filled", `Assoc fields] ->
+        let* () = Json_decode_fields.object_members ~context:"filled Exact attempt"
+          ~required:["patch_walks"; "final"] fields in
+        (match List.assoc_opt "patch_walks" fields, List.assoc_opt "final" fields with
+         | Some patch_walks, Some final ->
+             let* patch_walks = patch_walks_of_json patch_walks in
+             let* final = final_shape_of_json final in
+             (match final with
+              | Call_final final -> Ok (Filled {patch_walks; final})
+              | Outcome_unknown | Not_allowed _ | Request_id_reused ->
+                  Error "a filled Exact attempt ends as a call does")
+         | None, (None | Some _) | Some _, None -> Error "a filled Exact attempt has no final")
     | `Assoc fields when List.assoc_opt "status" fields = Some (`String "outcome_unknown") ->
         let* cause = match List.assoc_opt "cause" fields with
           | Some cause -> cause_of_json cause
@@ -550,25 +616,43 @@ let original_schema ~declaration_id ~schema request =
     | Some _ | None -> Ok () in
   Ok schema
 
+(* An answer is named by what gave it: the slot of a call, or the one patch
+   walk that filled the request. *)
+let answerer_of_attempt = function
+  | Completed_call (Answered {answered_by = Slot _; _}) -> Ok ()
+  | Completed_call (Answered {answered_by = Patch_walk _; _}) ->
+      Error "a called Exact attempt names a patch walk as its answerer"
+  | Filled {patch_walks = [patch_walk]; final = Answered {answered_by = Patch_walk answered; _}}
+    when patch_walk = answered -> Ok ()
+  | Filled {final = Answered {answered_by = Slot _ | Patch_walk _; _}; patch_walks = _} ->
+      Error "a filled Exact answer is not from its one patch walk"
+  | Filled {final = Invalid_output _ | Input_refused _ | Output_limit_reached _; patch_walks = _}
+  | Completed_call (Invalid_output _ | Input_refused _ | Output_limit_reached _)
+  | Started _ | Deferred _ | Unknown_interrupted | Unknown_cut | Unknown_raised _
+  | Delivery_refused _ | Reused -> Ok ()
+
 (* The attempts of a record agree with its final: every attempt before the one
    that decided was deferred, and the final is what that attempt says. Without
    a final only the last attempt may still be started. *)
 let validate_record record =
+  let* () = List.fold_left (fun state attempt -> let* () = state in answerer_of_attempt attempt)
+    (Ok ()) record.attempts in
   let rec deferred_only = function
     | [] -> Ok ()
     | Deferred _ :: rest -> deferred_only rest
-    | (Started _ | Completed_call _ | Unknown_interrupted | Unknown_cut | Unknown_raised _
-      | Delivery_refused _ | Reused) :: _ -> Error "original Exact request has inconsistent attempt order" in
+    | (Started _ | Completed_call _ | Filled _ | Unknown_interrupted | Unknown_cut
+      | Unknown_raised _ | Delivery_refused _ | Reused) :: _ -> Error "original Exact request has inconsistent attempt order" in
   let rec without_delivery_refusals = function
     | Delivery_refused _ :: rest -> without_delivery_refusals rest
-    | ([] | (Started _ | Deferred _ | Completed_call _ | Unknown_interrupted | Unknown_cut
-        | Unknown_raised _ | Reused) :: _) as attempts -> attempts in
+    | ([] | (Started _ | Deferred _ | Completed_call _ | Filled _ | Unknown_interrupted
+        | Unknown_cut | Unknown_raised _ | Reused) :: _) as attempts -> attempts in
   match record.final with
   | None ->
       (match List.rev record.attempts with
        | Started _ :: earlier -> deferred_only earlier
-       | ([] | (Deferred _ | Completed_call _ | Unknown_interrupted | Unknown_cut | Unknown_raised _
-           | Delivery_refused _ | Reused) :: _) as attempts -> deferred_only attempts)
+       | ([] | (Deferred _ | Completed_call _ | Filled _ | Unknown_interrupted | Unknown_cut
+           | Unknown_raised _ | Delivery_refused _ | Reused) :: _) as attempts ->
+           deferred_only attempts)
   | Some final ->
       let attempts = match final with
         | Call_final _ | Outcome_unknown | Request_id_reused ->
@@ -581,7 +665,8 @@ let validate_record record =
         if Yojson.Safe.equal actual expected then Ok ()
         else Error "original Exact final differs from its determining attempt" in
       match attempts, final with
-      | Completed_call call :: earlier, _ -> decided_by ~earlier (Call_final call)
+      | (Completed_call final | Filled {final; patch_walks = _}) :: earlier, _ ->
+          decided_by ~earlier (Call_final final)
       | (Unknown_interrupted | Unknown_cut | Unknown_raised _) :: earlier, _ ->
           decided_by ~earlier Outcome_unknown
       | Delivery_refused {reason} :: earlier, _ -> decided_by ~earlier (Not_allowed {reason})
@@ -631,14 +716,15 @@ let outcome_of_json ~schema request json =
       let* reason = not_final_of_json json in
       (match reason with
        | Provider_refused refusal -> Ok (Call_refused refusal)
-       | Lane_unavailable _ | Attempt_in_progress ->
+       | Lane_unavailable _ | Patch_walk_unanswered _ | Attempt_in_progress ->
            Error "original execution proof cannot grant a never-started call")
   | _ -> Error "original execution outcome must be an object"
 
 let validate_execution (execution : execution_result) =
   match execution.outcome, Keeper_exact_walk_receipt.answered_slot execution.receipt with
-  | Call_ended (Answered {slot; _}), Some observed when String.equal slot observed -> Ok ()
-  | Call_ended (Answered _), (None | Some _) -> Error "original answer differs from its execution receipt"
+  | Call_ended (Answered {answered_by = Slot slot; _}), Some observed when String.equal slot observed -> Ok ()
+  | Call_ended (Answered {answered_by = Slot _ | Patch_walk _; _}), (None | Some _) ->
+      Error "original answer differs from its execution receipt"
   | (Call_ended (Invalid_output _ | Input_refused _ | Output_limit_reached _) | Call_refused _), None -> Ok ()
   | (Call_ended (Invalid_output _ | Input_refused _ | Output_limit_reached _) | Call_refused _), Some _ ->
       Error "original failure cannot retain a successful execution receipt"
@@ -740,6 +826,7 @@ let proof_matches_attempt record (ordinal,_schema,execution) =
   match List.nth_opt record.attempts (ordinal-1) with
   | None -> Error "original execution proof has no matching started attempt"
   | Some (Started _) -> Ok ()
+  | Some (Filled _) -> Error "a request filled by a patch walk has no execution proof"
   | Some (Deferred _ | Completed_call _ | Unknown_interrupted | Unknown_cut | Unknown_raised _
     | Delivery_refused _ | Reused as original) ->
     let* original=Lane_addon_action.canonical (recorded_attempt_to_json original) in
@@ -881,7 +968,7 @@ let retain_proof ~store ~declaration_id bound ~schema ~attempt_ordinal execution
 let latest_attempt_ordinal (record:record) =
   let rec last ordinal = function
     | Delivery_refused _ :: earlier -> last (ordinal-1) earlier
-    | [] | (Started _ | Deferred _ | Completed_call _ | Unknown_interrupted
+    | [] | (Started _ | Deferred _ | Completed_call _ | Filled _ | Unknown_interrupted
         | Unknown_cut | Unknown_raised _ | Reused) :: _ -> ordinal in
   let length=List.length record.attempts in
   match record.final with
@@ -1022,8 +1109,8 @@ let run ~store ~declaration_id ~(package : Lane_addon_types.package) ~runner req
                     let finished=finish {previous with attempts=List.rev earlier} execution.outcome in
                     let* ()=save finished in
                     Ok (finished,Some (attempt_of_outcome execution.outcome))))
-             | [] | (Deferred _ | Completed_call _ | Unknown_interrupted | Unknown_cut | Unknown_raised _
-                 | Delivery_refused _ | Reused) :: _ -> Ok (previous,None))
+             | [] | (Deferred _ | Completed_call _ | Filled _ | Unknown_interrupted | Unknown_cut
+                 | Unknown_raised _ | Delivery_refused _ | Reused) :: _ -> Ok (previous,None))
         | Some (Call_final _ | Outcome_unknown | Not_allowed _ | Request_id_reused) -> Ok (previous,None) in
       let deny reason =
         let refusal = Not_allowed {reason} in
@@ -1047,9 +1134,9 @@ let run ~store ~declaration_id ~(package : Lane_addon_types.package) ~runner req
         let lane_key = Runtime_schema.exact_lane_key (Runtime_schema.Addon lane) in
         let validate = validate_answer ~output:declared request in
         let deliver = function
-          | Call_final (Answered {output; slot; usage}) ->
+          | Call_final (Answered {output; answered_by; usage}) ->
               (match validate (checked_json output) with
-               | Ok output -> Call_final (Answered {output; slot; usage})
+               | Ok output -> Call_final (Answered {output; answered_by; usage})
                | Error detail -> Call_final (Invalid_output
                    {detail = "the retained answer does not match the package or the original request: " ^ detail}))
           | (Call_final (Invalid_output _ | Input_refused _ | Output_limit_reached _) | Outcome_unknown | Not_allowed _ | Request_id_reused)

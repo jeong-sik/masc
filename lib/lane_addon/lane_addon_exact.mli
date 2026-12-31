@@ -109,9 +109,19 @@ type input_refusal =
 
 type usage = { input_tokens : int; output_tokens : int }
 
-(** How a sent call ended the request. *)
+type patch_walk_ref = { patch_id : string; walk_id : string }
+(** A named Keeper walk of a patch ({!Patchbay_walks}). In this module a walk
+    otherwise means the visit of a lane's slots in order. *)
+
+type answered_by =
+  | Slot of string  (** The lane slot whose model answered the call. *)
+  | Patch_walk of patch_walk_ref
+
+(** How the request ended: by a call the host sent, or by the patch walks that
+    were asked instead. Only a call's answer names a slot, and only a patch
+    walk's answer names a walk. *)
 type call_final =
-  | Answered of { output : checked; slot : string; usage : usage option }
+  | Answered of { output : checked; answered_by : answered_by; usage : usage option }
   | Invalid_output of { detail : string }
       (** Every slot answered and no answer matched the schema. *)
   | Input_refused of input_refusal
@@ -169,6 +179,10 @@ type provider_refusal =
 type not_final =
   | Lane_unavailable of lane_unavailable
   | Provider_refused of provider_refusal
+  | Patch_walk_unanswered of { patch_walks : patch_walk_ref list }
+      (** Every patch walk that was asked has ended, none with an answer that
+          counts, and at least one may end otherwise if it is asked again. The
+          list is never empty. *)
   | Attempt_in_progress
       (** This process is running the same request now. *)
 

@@ -16,7 +16,8 @@ let synthetic_cli_receipt ~slot output =
     (Masc.Exact_lane_walk.Answered {slot = cli; value = Slots.Cli_answered {runtime_id = slot; accepted = output}; passed = []})
 let executed outcome =
   let receipt = match outcome with
-    | Exact.Call_ended (Exact.Answered {slot; output; _}) -> synthetic_cli_receipt ~slot output
+    | Exact.Call_ended (Exact.Answered {answered_by = Exact.Slot slot; output; _}) -> synthetic_cli_receipt ~slot output
+    | Exact.Call_ended (Exact.Answered {answered_by = Exact.Patch_walk _; _}) -> fail "a slot answers a call"
     | Exact.Call_ended (Exact.Invalid_output _ | Exact.Input_refused _ | Exact.Output_limit_reached _)
     | Exact.Call_refused _ ->
       Masc.Keeper_exact_walk_receipt.of_walk ~callback_error_to_string:Fun.id ~rejection_to_string:Fun.id
@@ -86,7 +87,7 @@ let runner state : Exact.runner = fun ~before_dispatch:_ ~after_failed_call:_ ~l
   | Answer json ->
       Ok (fun ~validate ->
         match validate json with
-        | Ok output -> executed (Exact.Call_ended (Exact.Answered { output; slot = "fixture"; usage = None }))
+        | Ok output -> executed (Exact.Call_ended (Exact.Answered { output; answered_by = Exact.Slot "fixture"; usage = None }))
         | Error detail -> executed (Exact.Call_ended (Exact.Invalid_output { detail })))
 
 (* A worker that answers once with everything it waits for. *)
@@ -968,7 +969,7 @@ let paged_manifest = manifest_with_world "host_request_pages=true\n"
 
 let answered ~validate =
   match validate (`Assoc [ "question", `String "Q?" ]) with
-  | Ok output -> executed (Exact.Call_ended (Exact.Answered { output; slot = "fixture"; usage = None }))
+  | Ok output -> executed (Exact.Call_ended (Exact.Answered { output; answered_by = Exact.Slot "fixture"; usage = None }))
   | Error detail -> executed (Exact.Call_ended (Exact.Invalid_output { detail }))
 
 (* Every request stays not final, so a cycle is one pass. *)

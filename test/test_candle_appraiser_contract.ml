@@ -185,7 +185,7 @@ let test_real_worker_resumes_the_server_consumer () =
       let output = List.find (fun (output : Lane_addon_types.exact_output) -> output.name = "grade") package.exact_outputs in
       let checked = Lane_addon_exact.validate_answer ~output original (member "output" answer) |> unwrap in
       deliver worker ~request_id:original.request_id (Lane_addon_exact.Call_final (Lane_addon_exact.Answered {
-        output=checked;slot="scripted-original";usage=None}));
+        output=checked;answered_by=Lane_addon_exact.Slot "scripted-original";usage=None}));
       let returned = match run (Exact_lane_run_registry.replay registry_path) with
         | Ok returned -> returned | Error error -> fail (Candle_appraisal.error_to_string error) in
       check string "consumer trace retains the original intent" original.request_id returned.trace.run_id;

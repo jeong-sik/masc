@@ -13,7 +13,8 @@ let synthetic_cli_receipt ~slot output =
     (Masc.Exact_lane_walk.Answered {slot = cli; value = Slots.Cli_answered {runtime_id = slot; accepted = output}; passed = []})
 let executed outcome =
   let receipt = match outcome with
-    | Exact.Call_ended (Exact.Answered {slot; output; _}) -> synthetic_cli_receipt ~slot output
+    | Exact.Call_ended (Exact.Answered {answered_by = Exact.Slot slot; output; _}) -> synthetic_cli_receipt ~slot output
+    | Exact.Call_ended (Exact.Answered {answered_by = Exact.Patch_walk _; _}) -> fail "a slot answers a call"
     | Exact.Call_ended (Exact.Invalid_output _ | Exact.Input_refused _ | Exact.Output_limit_reached _)
     | Exact.Call_refused _ ->
       Masc.Keeper_exact_walk_receipt.of_walk ~callback_error_to_string:Fun.id ~rejection_to_string:Fun.id
@@ -98,7 +99,7 @@ let counting_runner store steps =
            (fun ~validate ->
               sent ();
               match validate json with
-              | Ok output -> executed (Exact.Call_ended (Exact.Answered { output; slot = "s"; usage = None }))
+              | Ok output -> executed (Exact.Call_ended (Exact.Answered { output; answered_by = Exact.Slot "s"; usage = None }))
               | Error detail -> executed (Exact.Call_ended (Exact.Invalid_output { detail }))))
   in
   runner, sends, seen
@@ -342,7 +343,7 @@ let test_a_request_in_flight_is_not_run_twice () =
            Eio.Promise.resolve enter ();
            Eio.Promise.await released;
            match validate question with
-           | Ok output -> executed (Exact.Call_ended (Exact.Answered { output; slot = "s"; usage = None }))
+           | Ok output -> executed (Exact.Call_ended (Exact.Answered { output; answered_by = Exact.Slot "s"; usage = None }))
            | Error detail -> fail detail)
     in
     let first = ref None and second = ref None and other_root = ref None and during = ref [] in
@@ -426,7 +427,7 @@ let test_confirmed_proof_recovers_lost_outcome_publication () =
            require (before_dispatch Exact.Generation);
            Unix.chmod directory 0o500;
            match validate question with
-           | Ok output -> executed (Exact.Call_ended (Exact.Answered { output; slot = "s"; usage = None }))
+           | Ok output -> executed (Exact.Call_ended (Exact.Answered { output; answered_by = Exact.Slot "s"; usage = None }))
            | Error detail -> fail detail)
     in
     let result = Exact.run ~store ~declaration_id ~package ~runner:locking (request "r12") in
@@ -568,7 +569,7 @@ let test_proof_publication_failure_never_exposes_an_answer () =
       incr sends;
       Out_channel.with_open_bin obstruction (fun channel -> output_string channel "not a proof directory");
       let output=require (validate question) in
-      executed (Exact.Call_ended (Exact.Answered {output;slot="synthetic";usage=None}))) in
+      executed (Exact.Call_ended (Exact.Answered {output;answered_by=Exact.Slot "synthetic";usage=None}))) in
     check bool "failed proof publication is an Error" true
       (Result.is_error (Exact.run ~store ~declaration_id ~package ~runner original));
     let record=Option.get (require (Store.load_exact_request store ~declaration_id ~request_id:original.request_id)) in
@@ -595,7 +596,7 @@ let test_malformed_proof_refuses_publication_recovery () =
       require (before_dispatch Exact.Generation);
       let output=require (validate question) in
       Unix.chmod directory 0o500;
-      executed (Exact.Call_ended (Exact.Answered {output;slot="synthetic";usage=None}))) in
+      executed (Exact.Call_ended (Exact.Answered {output;answered_by=Exact.Slot "synthetic";usage=None}))) in
     let result=Exact.run ~store ~declaration_id ~package ~runner original in
     Unix.chmod directory 0o700;
     check bool "actual final publication failed" true (Result.is_error result);
@@ -631,7 +632,7 @@ let test_recovery_refuses_malformed_earlier_attempt () =
       require (before_dispatch Exact.Generation);
       let output=require (validate question) in
       Unix.chmod directory 0o500;
-      executed (Exact.Call_ended (Exact.Answered {output;slot="second";usage=None}))) in
+      executed (Exact.Call_ended (Exact.Answered {output;answered_by=Exact.Slot "second";usage=None}))) in
     let result=Exact.run ~store ~declaration_id ~package ~runner:second original in
     Unix.chmod directory 0o700;
     check bool "second final publication failed after its proof" true (Result.is_error result);
@@ -737,7 +738,7 @@ let test_a_marker_that_cannot_be_taken_back_does_not_end_the_call () =
         kept := attempts store original.request_id;
         require (before_dispatch Exact.Generation);
         let output = require (validate question) in
-        executed (Exact.Call_ended (Exact.Answered { output; slot = "s"; usage = None }))) in
+        executed (Exact.Call_ended (Exact.Answered { output; answered_by = Exact.Slot "s"; usage = None }))) in
     check bool "the next slot answers" true (answered_with question (run_request store runner original));
     check bool "the marker stayed until then" true (one_started_marker !kept);
     check int "one attempt is retained" 1 (List.length (attempts store original.request_id)))
@@ -761,7 +762,7 @@ let test_the_started_marker_is_written_at_the_first_generation_dispatch () =
         require (before_dispatch Exact.Generation);
         again := attempts store original.request_id;
         let output = require (validate question) in
-        executed (Exact.Call_ended (Exact.Answered { output; slot = "s"; usage = None }))) in
+        executed (Exact.Call_ended (Exact.Answered { output; answered_by = Exact.Slot "s"; usage = None }))) in
     check bool "the call answers" true (answered_with question (run_request store runner original));
     (match !entered with
      | Some json ->
@@ -1041,7 +1042,7 @@ let test_request_schema_is_provider_requirement_not_baseline_replacement () =
     let runner ~before_dispatch:_ ~after_failed_call:_ ~lane_key:_ ~schema ~size_refused:_ _request =
       sent_schema:=Some schema;
       Ok (fun ~validate -> match validate (`Assoc ["question",`Null]) with
-        | Ok output -> executed (Exact.Call_ended (Answered {output;slot="fixture";usage=None}))
+        | Ok output -> executed (Exact.Call_ended (Answered {output;answered_by=Exact.Slot "fixture";usage=None}))
         | Error detail -> executed (Exact.Call_ended (Invalid_output {detail}))) in
     (match consumer_run store runner (request ~schema:consumer_schema "baseline") with
      | Exact.Final (Call_final (Invalid_output _)) -> ()
@@ -1348,6 +1349,93 @@ let test_host_record_hard_cut_and_attempt_order ()=with_root (fun root ->
      record [`Assoc ["status",`String "outcome_unknown";"cause",`String "raised"]] unknown;
      record [`Assoc ["status",`String "outcome_unknown";"cause",`String "raised";"exception",`String " "]] unknown;
      record [`Assoc ["status",`String "outcome_unknown";"cause",`String "cut";"exception",`String "not raised"]] unknown])
+
+(* Who answered, as the wire names it. *)
+let by_slot = "slot", `String "s"
+let by_walk walk_id = "patch_walk", `Assoc ["patch_id",`String "quiz-room"; "walk_id",`String walk_id]
+let answer_of answerers = `Assoc (("status",`String "answered") :: ("output",question) :: answerers)
+
+let test_an_answer_names_what_gave_it () =
+  let reads answerers = match Exact.final_of_json ~schema (answer_of answerers) with
+    | Ok (Exact.Call_final (Exact.Answered {answered_by; _}) as final) ->
+      check bool "it is written back as it was read" true
+        (Yojson.Safe.Util.(member "slot" (Exact.final_to_json final), member "patch_walk" (Exact.final_to_json final))
+         = (Option.value (List.assoc_opt "slot" answerers) ~default:`Null,
+            Option.value (List.assoc_opt "patch_walk" answerers) ~default:`Null));
+      Some answered_by
+    | Ok (Exact.Call_final (Exact.Invalid_output _ | Exact.Input_refused _ | Exact.Output_limit_reached _)
+         | Exact.Outcome_unknown | Exact.Not_allowed _ | Exact.Request_id_reused) ->
+      fail "an answer is read as an answer"
+    | Error _ -> None in
+  check bool "a model slot" true (reads [by_slot] = Some (Exact.Slot "s"));
+  check bool "a patch walk" true
+    (reads [by_walk "grader"] = Some (Exact.Patch_walk {patch_id = "quiz-room"; walk_id = "grader"}));
+  List.iter (fun (label, answerers) -> check bool label true (reads answerers = None))
+    [ "nothing", []
+    ; "both", [by_slot; by_walk "grader"]
+    ; "a walk with no patch", ["patch_walk",`Assoc ["walk_id",`String "grader"]] ]
+
+(* A record as the host would write it for this request. *)
+let record_with (original : Exact.request) attempts final =
+  `Assoc ["declaration_id",`String declaration_id; "request_id",`String original.request_id;
+    "digest",`String (Exact.digest original); "request",Exact.request_to_json original;
+    "attempts",`List attempts; "final",final]
+
+let test_a_record_keeps_the_walks_that_ended_its_request () = with_root (fun root ->
+  let store = Store.create ~root in
+  let original = request "filled-by-a-walk" in
+  let record = record_with original in
+  let walks ids = "patch_walks",`List (List.map (fun id -> snd (by_walk id)) ids) in
+  let filled ids final = `Assoc ["filled",`Assoc [walks ids; "final",final]] in
+  let unanswered ids = `Assoc ["reason",`String "patch_walk_unanswered"; walks ids] in
+  let reads wire = Exact.check_retained_record ~store ~first:wire ~proof:None ~second:wire in
+  let by_grader = answer_of [by_walk "grader"] in
+  let too_long = `Assoc ["status",`String "output_limit_reached"; "detail",`String "both walks ran out"] in
+  List.iter (fun (label, wire) -> check bool label true (Result.is_ok (reads wire)))
+    [ "walks that gave no answer leave the request open", record [unanswered ["grader"; "second"]] `Null
+    ; "a walk answers after one that did not",
+      record [unanswered ["grader"]; filled ["grader"] by_grader] by_grader
+    ; "several walks can end it without an answer", record [filled ["grader"; "second"] too_long] too_long ];
+  let unused,_,_ = counting_runner store (ref []) in
+  let refused label wire =
+    check bool label true (Result.is_error (reads wire));
+    require (Store.save_exact_request store ~declaration_id ~request_id:original.request_id wire);
+    check bool (label ^ ", and it is not run") true
+      (Result.is_error (Exact.run ~store ~declaration_id ~package ~runner:unused original)) in
+  refused "no walk is named" (record [filled [] too_long] too_long);
+  refused "no walk is named for want of an answer" (record [unanswered []] `Null);
+  refused "a slot answers what a walk filled"
+    (record [filled ["grader"] (answer_of [by_slot])] (answer_of [by_slot]));
+  refused "another walk answers" (record [filled ["second"] by_grader] by_grader);
+  refused "two walks give one answer" (record [filled ["grader"; "second"] by_grader] by_grader);
+  refused "a walk answers a call" (record [by_grader] by_grader);
+  refused "the final is another" (record [filled ["grader"] by_grader] too_long);
+  refused "an ended request has a final" (record [filled ["grader"] by_grader] `Null);
+  (* No call was made, so the proof of one contradicts the record. *)
+  let called = request "called-then-filled" in
+  let runner,_,_ = counting_runner store (ref [Answer question]) in
+  ignore (run_request store runner called);
+  let wire = record_with called [filled ["grader"] by_grader] by_grader in
+  let with_proof proof = Exact.check_retained_record ~store ~first:wire ~proof ~second:wire in
+  check bool "without a proof it is read" true (Result.is_ok (with_proof None));
+  check bool "with the proof of a call it is not" true
+    (Result.is_error (with_proof (proof_link store called))))
+
+(* The next run gives the retained answer and asks no model. *)
+let test_a_walks_answer_is_replayed () = with_root (fun root ->
+  let store = Store.create ~root in
+  let original = request "walk-answer-replayed" in
+  let by_grader = answer_of [by_walk "grader"] in
+  require (Store.save_exact_request store ~declaration_id ~request_id:original.request_id
+    (record_with original
+       [`Assoc ["filled",`Assoc ["patch_walks",`List [snd (by_walk "grader")]; "final",by_grader]]]
+       by_grader));
+  let unused,sends,_ = counting_runner store (ref []) in
+  (match run_request store unused original with
+   | Exact.Final final -> check bool "the answer and the walk that gave it" true
+       (Yojson.Safe.equal (Yojson.Safe.sort (Exact.final_to_json final)) (Yojson.Safe.sort by_grader))
+   | Exact.Not_final _ -> fail "a filled request is final");
+  check int "no model is asked" 0 !sends)
 
 (* The deploy preflight reads a record with its proof link the way [run] does
    (RFC exact-request-skips-a-slot-that-refused-its-input 3.3). [run] writes
@@ -1766,6 +1854,10 @@ let () =
   run "lane add-on exact requests"
     [ ( "retention"
       , [ test_case "host hard cut validates attempt order and cause evidence" `Quick test_host_record_hard_cut_and_attempt_order
+        ; test_case "an answer names what gave it" `Quick test_an_answer_names_what_gave_it
+        ; test_case "a record keeps the walks that ended its request" `Quick
+            test_a_record_keeps_the_walks_that_ended_its_request
+        ; test_case "a walk's answer is replayed" `Quick test_a_walks_answer_is_replayed
         ; test_case "a record republished during a read is read again" `Quick test_republished_record_is_read_again
         ; test_case "retained before the call and replayed after a restart" `Quick test_retained_before_the_call_and_replayed
         ; test_case "an unavailable lane sends nothing and survives a restart" `Quick

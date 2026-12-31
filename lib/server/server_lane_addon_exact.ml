@@ -297,10 +297,10 @@ let call ~before_dispatch ~after_failed_call ~cli_runner ~base_path ~slots ~size
       | Exact_lane_walk.Answered { slot = _; value = Slots.Http_answered { slot_id; success }; passed = _ } ->
         Addon.Call_ended
           (Addon.Answered
-             { output = success.accepted; slot = slot_id
+             { output = success.accepted; answered_by = Addon.Slot slot_id
              ; usage = Option.map usage_of_api (Exact.flow_success_output success.transport_success).usage })
       | Exact_lane_walk.Answered { slot = _; value = Slots.Cli_answered { runtime_id; accepted }; passed = _ } ->
-        Addon.Call_ended (Addon.Answered { output = accepted; slot = runtime_id; usage = None })
+        Addon.Call_ended (Addon.Answered { output = accepted; answered_by = Addon.Slot runtime_id; usage = None })
       | Exact_lane_walk.Exhausted { passed; standing = _ } -> ending (List.concat_map ruled_out_failures passed)
       | Exact_lane_walk.Stopped { slot; stop; passed } ->
         ending (List.concat_map passed_failures passed @ stop_failures ~slot stop)

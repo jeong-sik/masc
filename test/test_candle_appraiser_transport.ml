@@ -207,6 +207,26 @@ let test_output_limit_retains_failed_original_appraisal_evidence () =
       | _ -> fail "output exhaustion cannot become a successful grade")
   | _ -> fail "the original appraisal must keep one observer identity"
 
+(* A judgment keeps the model slot that gave it, and a patch walk has none. *)
+let test_a_patch_walks_answer_is_no_judgment () =
+  with_workspace @@ fun base_path ->
+  let registry = Runs.create () in
+  let call ~arguments =
+    check string "the walk's answer is only read" "read" (operation arguments);
+    reply (request_id arguments) "finished" ["result",`Assoc ["status",`String "answered";
+      "patch_walk",`Assoc ["patch_id",`String "candles";"walk_id",`String "grader"];
+      "output",`Assoc ["grade",`String "medium"]]] in
+  (match runner ~registry ~base_path ~call grade with
+   | Error (A.Invalid_response _) -> ()
+   | Ok _ | Error (A.Execution_rejected _ | A.Transport_unavailable _ | A.Asked_again _ | A.Judgment_refused _) ->
+     fail "a patch walk's answer must not become a judgment");
+  match Runs.list_runs registry with
+  | [summary] ->
+    (match Runs.get registry ~run_id:summary.run_id with
+     | Some {status=Runs.Completed {outcome=Runs.Failed {code="candle_appraisal_rejected";_};selected_slot=None;_};_} -> ()
+     | Some _ | None -> fail "the refused answer must keep its receipt without a slot")
+  | _ -> fail "the original appraisal must keep one observer identity"
+
 let stored_run registry run_id =
   match Runs.get registry ~run_id with
   | Some run -> run
@@ -556,6 +576,7 @@ let () = run "Candle Add-on consumer"
     test_case "a refused input is named and never asked again" `Quick test_a_refused_input_is_named_and_never_asked_again;
     test_case "a refusal that not every slot gave is a lost judgment" `Quick test_a_refusal_that_not_every_slot_gave_is_a_lost_judgment;
     test_case "output limit preserves the failed original appraisal evidence" `Quick test_output_limit_retains_failed_original_appraisal_evidence;
+    test_case "a patch walk's answer is no judgment" `Quick test_a_patch_walks_answer_is_no_judgment;
     test_case "terminal reread and restart preserve first receipt" `Quick test_terminal_reread_and_restart_preserve_the_first_receipt;
     test_case "failed receipt append retains first terminal time" `Quick test_failed_receipt_append_retries_the_first_terminal_time;
     test_case "conflicting producer receipt preserves original evidence" `Quick test_conflicting_producer_receipt_cannot_be_replaced;

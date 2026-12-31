@@ -133,8 +133,10 @@ lane·clientId·tabId 없이 부르고, 응답의 `clientId`로 이어서 작업
 - ego lite의 Space 하나에 열 수 있는 페이지 수는 정해져 있다. 다 본 탭은 그때그때 `close_tab`으로 닫는다.
   `open_tab`이 `Page budget reached`로 거절되면 그 답에 한도가 적혀 있다. 열린 페이지 목록은
   중간에 잘릴 수 있고 `tabId`가 없으니, 닫을 탭의 `tabId`는 `BrowserTabs`로 확인한다.
-  내가 연 탭은 `open_tab`의 답에서 받은 `tabId`와 맞는 탭이다. 다른 Keeper가 연 탭도 `BrowserTabs`에
-  `egoPage.openedBy: agent`로 나오고 `close_tab`으로 닫힌다. 누가 열었는지 모르는 탭은 닫지 않는다.
+  내가 연 탭은 **같은 `clientId`에서** `open_tab`의 답으로 받은 `tabId`와 맞는 탭이다. 다시 연결되면
+  `clientId`가 바뀌고 탭 번호도 1부터 다시 매겨지므로, 예전 `tabId`로 고르면 남의 탭을 닫을 수 있다.
+  `tabId`를 잃었으면 내 이름의 Space에서, 주소와 제목이 내가 연 페이지와 맞는 탭만 내 탭으로 본다.
+  다른 Keeper가 연 탭도 `BrowserTabs`에 `egoPage.openedBy: agent`로 나오고 `close_tab`으로 닫힌다. 누가 열었는지 모르는 탭은 닫지 않는다.
   다 쓴 내 탭을 닫은 뒤 다시 연다. 닫지 않고 다시 부르면 또 거절된다.
   다른 Space에서 일하다 닫을 수 있는 내 탭이 없으면 `clientId` 없이 `open_tab`을 불러 내 이름의 Space에서 이어 간다.
   꽉 찬 것이 내 이름의 Space라면 그렇게 불러도 같은 곳이니, `open_space`로 Space를 하나 더 연다.

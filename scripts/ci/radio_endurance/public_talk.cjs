@@ -73,6 +73,7 @@ const files={".js":"text/javascript",".css":"text/css",".svg":"image/svg+xml",".
          const btn=el.querySelector("button:not([hidden]):not(:disabled)");
          const rect=btn.getBoundingClientRect();
          return {top:Math.round(box.top),minHeight:Math.round(rect.height),buttonVisible:rect.top>=0&&rect.bottom<=innerHeight,
+           reachable:btn.contains(document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2)),
            pageOverflow:Math.max(document.documentElement.scrollWidth-innerWidth,0),innerOverflow:Math.max(el.scrollWidth-el.clientWidth,0)};
        });
        q.stages.push({stage,...record});
@@ -85,6 +86,12 @@ const files={".js":"text/javascript",".css":"text/css",".svg":"image/svg+xml",".
        assert.equal(await tuned(),false);
        assert.deepEqual(q.requests,[]);assert.deepEqual(await timeline(),[]);
        await screen("#replay-invite","offer");
+       const first=q.stages[0];
+       assert.equal(first.reachable&&first.buttonVisible,true);
+       await page.keyboard.press("Tab");
+       assert.equal(await page.evaluate(()=>document.activeElement.id),"replay-listen");
+       await page.evaluate(()=>window.scrollTo(0,0));
+       await page.screenshot({path:path.join(out,"first-view-"+width+".png")});
        if(live){await page.click("#tune");await page.waitForFunction(()=>window.RadioPlayer.isTuned())}
        await page.focus("#replay-listen");await page.keyboard.press("Enter");
        await page.waitForFunction(()=>events.some(e=>e.name==="playing"));
@@ -125,8 +132,20 @@ const files={".js":"text/javascript",".css":"text/css",".svg":"image/svg+xml",".
        await page.click("#replay-dismiss");
        assert.equal(new URL(page.url()).hash,"");
        assert.equal(await page.isVisible("#replay-invite"),false);
+       mode="listed";
+       await page.locator("#replay-card summary").click();
+       await page.locator("#replay-list .replay-rows button").first().click();
+       await page.waitForFunction(()=>window.RadioReplay.session.active&&document.querySelector("#replay-audio").currentTime>0);
+       assert.equal(await page.locator("#replay-lines li").count(),5);
+       assert.equal(await page.evaluate(()=>document.activeElement.id),"replay-pause");
+       assert.equal(await page.locator("#replay-share").isVisible(),true);
+       await page.click("#replay-share");
+       await page.waitForFunction(()=>document.querySelector("#replay-status").textContent.length>0);
+       assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),url);
+       await page.click("#replay-close");
+       assert.equal(await tuned(),live);q.full=true;
        assert.deepEqual(q.errors,[]);
-       assert.equal(q.stages.every(s=>s.innerOverflow===0&&s.minHeight>=44),true);
+       assert.equal(q.stages.every(s=>s.innerOverflow===0&&s.pageOverflow===0&&s.minHeight>=44),true);
        console.log("Observed",JSON.stringify(q));
      }catch(err){
        q.problem=String(err);q.current=await timeline().catch(()=>[]);console.error(JSON.stringify(q));

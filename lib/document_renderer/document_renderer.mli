@@ -232,7 +232,9 @@ type faint_group =
   ; behind : string
   ; contrast : float
   ; needs : float
-  ; screen : int  (** The first screen that shows one of them. *)
+  ; screen : int option
+    (** The first of the pictures that shows one of them. [None] when they stand
+        elsewhere, because the page has another layout in its dark colors. *)
   ; texts : int
   ; examples : string list  (** The beginnings of the first texts. *)
   }
@@ -240,6 +242,8 @@ type faint_group =
 type faint_letters =
   { count : int  (** How many groups the screens in the pictures hold. *)
   ; listed : faint_group list  (** The faintest of them. *)
+  ; stopped : string option
+    (** Why some letters were not read. The pictures are whole either way. *)
   }
 
 type look =

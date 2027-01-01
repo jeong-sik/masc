@@ -120,6 +120,7 @@ COUNT_FORMULAS = """document.evaluate(
   'count(//@data-masc-formula | //@masc-formula)', document, null, XPathResult.NUMBER_TYPE
 ).numberValue"""
 
+
 @dataclass(frozen=True, slots=True)
 class Look:
     # Each with its number. Empty when the page ends before the first one asked.
@@ -130,8 +131,8 @@ class Look:
     wider_by: int
     # How many formulas for its Excel file the page carries, in a cell or elsewhere.
     formulas: int
-    # Letters on the screens in the pictures that hardly stand out.
-    faint: tuple[page_letters.Faint, ...]
+    # The letters on the screens in the pictures that hardly stand out.
+    faint: page_letters.Read
 
 
 def look(files: dict[str, str], workdir: str, screen: page_browser.Screen, first: int) -> Look:
@@ -139,15 +140,18 @@ def look(files: dict[str, str], workdir: str, screen: page_browser.Screen, first
         page_export.finish_loading(browser)
         # A slide that is still coming in stands somewhere else.
         browser.end_entrances()
-        match browser.run(LAY_THE_WAY % screen.width):
-            case [int(screens), int(wider_by)]:
-                pass
-            case _:
-                raise page_browser.PageError("the page could not be measured")
+
+        def lay_the_way() -> tuple[int, int]:
+            match browser.run(LAY_THE_WAY % screen.width):
+                case [int(stops), int(past_the_edge)]:
+                    return stops, past_the_edge
+                case _:
+                    raise page_browser.PageError("the page could not be measured")
 
         def go_to(number: int) -> None:
             browser.run(GO_TO % (number - 1))
 
+        screens, wider_by = lay_the_way()
         shown = range(first, min(screens, first + PICTURES_IN_ONE_LOOK - 1) + 1)
         pictures: list[tuple[int, bytes]] = []
         for number in shown:
@@ -157,5 +161,5 @@ def look(files: dict[str, str], workdir: str, screen: page_browser.Screen, first
         formulas = browser.run(COUNT_FORMULAS)
         if not isinstance(formulas, int):
             raise page_browser.PageError("the formulas of the page could not be counted")
-        faint = page_letters.faint_letters(browser, shown, go_to)
+        faint = page_letters.read_faint_letters(browser, shown, screens, lambda: lay_the_way()[0], go_to)
     return Look(tuple(pictures), screens, max(0, wider_by), formulas, faint)

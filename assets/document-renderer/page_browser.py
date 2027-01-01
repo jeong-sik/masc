@@ -9,8 +9,12 @@ import base64
 import fcntl
 import json
 import os
+import select
 import signal
 import subprocess
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from types import TracebackType
 
@@ -89,6 +93,8 @@ class PageBrowser:
         self.session: str | None = None
         self.buffer = bytearray()
         self.loaded = False
+        # When to stop waiting for the browser, and why.
+        self.until: tuple[float, str] | None = None
 
     def __enter__(self) -> "PageBrowser":
         browser_in, self.commands = os.pipe()
@@ -167,6 +173,10 @@ class PageBrowser:
 
     def receive(self) -> dict[str, object]:
         while (end := self.buffer.find(b"\0")) < 0:
+            if self.until is not None:
+                moment, reason = self.until
+                if not select.select([self.answers], [], [], max(0, moment - time.monotonic()))[0]:
+                    raise PageError(reason)
             chunk = os.read(self.answers, READ_BYTES)
             if not chunk:
                 raise PageError("the browser ended before it answered")
@@ -174,6 +184,15 @@ class PageBrowser:
         message = json.loads(bytes(self.buffer[:end]))
         del self.buffer[:end + 1]
         return message
+
+    @contextmanager
+    def within(self, seconds: float) -> Iterator[None]:
+        """Whatever still waits for the browser after that time fails."""
+        self.until = (time.monotonic() + seconds, f"it took longer than {seconds:g} seconds")
+        try:
+            yield
+        finally:
+            self.until = None
 
     def step(self) -> dict[str, object]:
         """One message from the browser, after answering what the page asked for."""

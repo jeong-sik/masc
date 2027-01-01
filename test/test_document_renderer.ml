@@ -1252,30 +1252,37 @@ let test_a_look_tells_of_faint_letters () =
     |> Result.to_option
   in
   let check name expected actual = Alcotest.(check bool) name true (actual = expected) in
-  let group ?(colors = {|["light","dark"]|}) ?(texts = 7) () =
+  let group ?(colors = {|["light","dark"]|}) ?(texts = 7) ?(screen = {|,"screen":2|}) () =
     Printf.sprintf
-      {|{"colors":%s,"letters":"#bec9d3","behind":"#ffffff","contrast":1.68,"needs":3,"screen":2,"texts":%d,"examples":["지름","와"]}|}
-      colors texts
+      {|{"colors":%s,"letters":"#bec9d3","behind":"#ffffff","contrast":1.68,"needs":3,"texts":%d,"examples":["지름","와"]%s}|}
+      colors texts screen
   in
   let told count group = Printf.sprintf {|{"count":%d,"listed":[%s]}|} count group in
-  check "all of them can be read" (Some { Document_renderer.count = 0; listed = [] })
+  check "all of them can be read" (Some { Document_renderer.count = 0; listed = []; stopped = None })
     (read no_faint_letters);
+  let in_the_picture =
+    { Document_renderer.reader_colors = [ Light; Dark ]
+    ; letters = "#bec9d3"
+    ; behind = "#ffffff"
+    ; contrast = 1.68
+    ; needs = 3.
+    ; screen = Some 2
+    ; texts = 7
+    ; examples = [ "지름"; "와" ]
+    }
+  in
   check "the first of four groups"
-    (Some
-       { Document_renderer.count = 4
-       ; listed =
-           [ { Document_renderer.reader_colors = [ Light; Dark ]
-             ; letters = "#bec9d3"
-             ; behind = "#ffffff"
-             ; contrast = 1.68
-             ; needs = 3.
-             ; screen = 2
-             ; texts = 7
-             ; examples = [ "지름"; "와" ]
-             }
-           ]
-       })
+    (Some { Document_renderer.count = 4; listed = [ in_the_picture ]; stopped = None })
     (read (told 4 (group ())));
+  check "on no picture, and not read to the end"
+    (Some
+       { Document_renderer.count = 1
+       ; listed = [ { in_the_picture with screen = None; reader_colors = [ Dark ] } ]
+       ; stopped = Some "it took longer than 60 seconds"
+       })
+    (read
+       (Printf.sprintf {|{"count":1,"listed":[%s],"stopped":"it took longer than 60 seconds"}|}
+          (group ~colors:{|["dark"]|} ~screen:"" ())));
   List.iter
     (fun (name, faint_letters) -> check name None (read faint_letters))
     [ "nothing was read", "null"
@@ -1283,6 +1290,8 @@ let test_a_look_tells_of_faint_letters () =
     ; "colors that no device asks for", told 1 (group ~colors:{|["sepia"]|} ())
     ; "no word of the colors", told 1 (group ~colors:"[]" ())
     ; "more examples than texts", told 1 (group ~texts:1 ())
+    ; "a screen without a number", told 1 (group ~screen:{|,"screen":"2"|} ())
+    ; "stopped without a reason", {|{"count":0,"listed":[],"stopped":true}|}
     ]
 ;;
 

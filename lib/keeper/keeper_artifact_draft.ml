@@ -409,23 +409,29 @@ let formulas_to_json { Document_renderer.kept; problem_count; problems; unread }
     ; "unread", `Int unread
     ]
 
-let faint_letters_to_json { Document_renderer.count; listed } =
+let faint_letters_to_json { Document_renderer.count; listed; stopped } =
+  let if_any name to_json = function
+    | None -> []
+    | Some value -> [ name, to_json value ]
+  in
   let group
         { Document_renderer.reader_colors; letters; behind; contrast; needs; screen; texts; examples }
     =
     let strings texts = `List (List.map (fun text -> `String text) texts) in
     `Assoc
-      [ "colors", strings (List.map Document_renderer.reader_colors_to_string reader_colors)
-      ; "letters", `String letters
-      ; "behind", `String behind
-      ; "contrast", `Float contrast
-      ; "needs", `Float needs
-      ; "screen", `Int screen
-      ; "texts", `Int texts
-      ; "examples", strings examples
-      ]
+      ([ "colors", strings (List.map Document_renderer.reader_colors_to_string reader_colors)
+       ; "letters", `String letters
+       ; "behind", `String behind
+       ; "contrast", `Float contrast
+       ; "needs", `Float needs
+       ; "texts", `Int texts
+       ; "examples", strings examples
+       ]
+       @ if_any "screen" (fun number -> `Int number) screen)
   in
-  `Assoc [ "count", `Int count; "listed", `List (List.map group listed) ]
+  `Assoc
+    ([ "count", `Int count; "listed", `List (List.map group listed) ]
+     @ if_any "stopped" (fun reason -> `String reason) stopped)
 
 let look ?renderer ~base_path ~keeper ~start_time ~artifact_id ~revision ~screen ~first () =
   match

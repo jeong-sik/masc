@@ -27,10 +27,13 @@ The pictures show the page in light colors, and a shared link follows the
 reader's device. So faint_letters reads the letters on these screens in light
 and in dark, and lists those with less contrast than WCAG AA asks for: in which
 colors, the color of the letters and the one behind them, the contrast and what
-it needs, how many texts and the first of them. Give such letters another color
-in the next revision, or set the colors of the letters and of what is behind
-them together. Leave them only when they are meant to recede. It does not read
-letters in a folded part or under aria-hidden.
+it needs, how many texts and the first of them, and in screen the first picture
+that shows one. Without screen they stand on no picture, because the page has
+another layout in its dark colors. Give such letters another color in the next
+revision, or set the colors of the letters and of what is behind them together.
+Leave them only when they are meant to recede. stopped says why some letters
+were not read, so there may be more. Letters in a folded part or under
+aria-hidden are never read.
 formulas comes with a page that carries data-masc-formula. kept is
 how many formulas its Excel file holds. problems names the cells that keep a
 fixed number instead, why, and in gives what the formula comes to; it lists the

@@ -1035,7 +1035,7 @@ type faint_group =
   ; behind : string
   ; contrast : float
   ; needs : float
-  ; screen : int
+  ; screen : int option
   ; texts : int
   ; examples : string list
   }
@@ -1043,6 +1043,7 @@ type faint_group =
 type faint_letters =
   { count : int
   ; listed : faint_group list
+  ; stopped : string option
   }
 
 type look =
@@ -1058,14 +1059,16 @@ let expect_count fields name =
   if n >= 0 then Ok n else Error (name ^ " must not be negative")
 ;;
 
+let optional_field fields name expect =
+  match List.assoc_opt name fields with
+  | None -> Ok None
+  | Some value -> expect name value |> Result.map Option.some
+;;
+
 let formula_problem_of_json json =
   let* fields = expect_object json in
   let text name = assoc_field fields name >>= expect_string name in
-  let text_if_any name =
-    match List.assoc_opt name fields with
-    | None -> Ok None
-    | Some value -> expect_string name value |> Result.map Option.some
-  in
+  let text_if_any name = optional_field fields name expect_string in
   let* table = text "table" in
   let* cell = text "cell" in
   let* why = text "why" in
@@ -1108,7 +1111,7 @@ let faint_group_of_json json =
   let* behind = field "behind" expect_string in
   let* contrast = field "contrast" expect_float in
   let* needs = field "needs" expect_float in
-  let* screen = expect_count fields "screen" in
+  let* screen = optional_field fields "screen" expect_int in
   let* texts = expect_count fields "texts" in
   let* shown = field "examples" expect_list in
   let* examples = Masc_result_list.map (expect_string "examples") shown in
@@ -1124,9 +1127,10 @@ let faint_letters_of_json json =
   let* count = expect_count fields "count" in
   let* listed = assoc_field fields "listed" >>= expect_list "listed" in
   let* listed = Masc_result_list.map faint_group_of_json listed in
+  let* stopped = optional_field fields "stopped" expect_string in
   if List.length listed > count
   then Error "more faint letters than count"
-  else Ok { count; listed }
+  else Ok { count; listed; stopped }
 ;;
 
 let validate_look_tar ~first archive =

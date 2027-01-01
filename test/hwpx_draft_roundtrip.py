@@ -229,22 +229,26 @@ class DraftRoundtrip(unittest.TestCase):
         for screen in ("phone", "laptop"):
             with self.subTest("faint letters", screen=screen):
                 faint = told(f"faint-{screen}")["faint_letters"]
-                self.assertEqual(faint["count"], 4)
+                self.assertEqual(faint["count"], 6)
+                self.assertNotIn("stopped", faint)
                 self.assertEqual(
                     [
-                        (group["colors"], group["letters"], group["behind"], group["needs"], group["screen"],
+                        (group["colors"], group["letters"], group["behind"], group["needs"], group.get("screen"),
                          group["texts"], group["examples"])
                         for group in faint["listed"]
                     ],
                     [
+                        (["dark"], "#ffffff", "#ffffff", 4.5, 1, 1, ["바탕과 색이 같은 글"]),
                         (["dark"], "#eeeeee", "#ffffff", 4.5, 1, 1, ["밝은 상자에 남은 글"]),
                         (["light", "dark"], "#333333", "#222222", 4.5, 1, 1, ["층 위의 글"]),
+                        # No picture shows a screen that the page has in the dark alone.
+                        (["dark"], "#888888", "#777777", 4.5, None, 1, ["어두운 화면에만 있는 글"]),
                         (["light", "dark"], "#777777", "#333333", 4.5, 2, 1, ["그림 속 글"]),
-                        (["light", "dark"], "#949494", "#ffffff", 4.5, 1, 2, ["흐린 글", "굵은 글"]),
+                        (["light", "dark"], "#949494", "#ffffff", 4.5, 1, 3, ["흐린 글", "굵은 글", "바탕이 비치는 글"]),
                     ],
                 )
                 # As WCAG 2.2 computes them from the colors above, cut after two places.
-                self.assertEqual([group["contrast"] for group in faint["listed"]], [1.16, 1.25, 2.82, 3.03])
+                self.assertEqual([group["contrast"] for group in faint["listed"]], [1, 1.16, 1.25, 1.26, 2.82, 3.03])
         formulas = told("budget-laptop")["formulas"]
         self.assertEqual((formulas["kept"], formulas["problem_count"], formulas["unread"]), (4, 2, 1))
         self.assertEqual(

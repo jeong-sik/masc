@@ -9,6 +9,9 @@ const voices=ids.map((id,i)=>({kind:"voice",id,started_at:stamp+i*1.5,duration:1
  speaker:i===1?"초대 손님":"진행자",text:["오늘 마지막 한 자리를 비워 뒀어요.","그 옆에 접는 의자 하나 더 놓으면 안 될까요?","그럼 오늘은 두 분 다 들어오세요."][i],
  audio_url:"/replays/voice/"+id+".mp3"}));
 const signal=execFileSync("ffmpeg",["-nostdin","-v","error","-f","lavfi","-i","sine=f=700:r=48000:d=1.5","-af","volume=0.02","-c:a","libmp3lame","-b:a","96k","-f","mp3","pipe:1"]);
+const file=path.join(out,"..","test-pattern.webm"),mediaPath="/media/"+"e".repeat(64);
+execFileSync("ffmpeg",["-nostdin","-v","error","-f","lavfi","-i","testsrc2=size=320x180:rate=12:duration=60","-f","lavfi","-i","sine=f=300:r=48000:d=60","-af","volume=0.01","-c:v","libvpx","-deadline","realtime","-cpu-used","6","-threads","1","-g","12","-b:v","190k","-c:a","libopus","-b:a","32k","-y",file]);
+const videoBytes=fs.readFileSync(file);
 const files={".js":"text/javascript",".css":"text/css",".svg":"image/svg+xml",".html":"text/html",".mjs":"text/javascript"};
 (async()=>{
  const browser=await chromium.launch();
@@ -19,7 +22,7 @@ const files={".js":"text/javascript",".css":"text/css",".svg":"image/svg+xml",".
      await ctx.grantPermissions(["clipboard-read","clipboard-write"],{origin:base});
      const page=await ctx.newPage(), q={width,height,live,language,requests:[],errors:[],otherHosts:[],stages:[]};
      page.setDefaultTimeout(9000);cases.push(q);
-     let mode="all";
+     let mode="all",epoch=0;
      const call=(o)=>o.toString().replace(/[a-f0-9]{64}/g,v=>v.slice(0,1));
      page.on("pageerror",e=>q.errors.push(e.message));
      page.on("console",m=>{if(m.type()==="error"&&/Uncaught/.test(m.text()))q.errors.push(m.text())});
@@ -43,7 +46,18 @@ const files={".js":"text/javascript",".css":"text/css",".svg":"image/svg+xml",".
          assets[name]=crypto.createHash("sha256").update(body).digest("hex");
          return route.fulfill({body,contentType:files[path.extname(name)]+"; charset=utf-8"});
        }
-       if(p==="/station")return json({channels:[channel],station:{name:"MASC FM · Studio",timezone:"Asia/Seoul",language},capabilities:{},selected_channel:"main",schedule:[]});
+       if(p==="/station")return json({channels:[channel],station:{name:"MASC FM · Studio",timezone:"Asia/Seoul",language},capabilities:{stage:true},selected_channel:"main",schedule:[]});
+       if(p===mediaPath){
+         const range=request.headers().range?.match(/^bytes=(\d+)-(\d*)$/),headers={"accept-ranges":"bytes","cache-control":"no-store"};
+         if(!range)return route.fulfill({status:200,body:videoBytes,contentType:"video/webm",headers});
+         const start=Number(range[1]),end=range[2]?Number(range[2]):videoBytes.length-1;
+         return route.fulfill({status:206,body:videoBytes.subarray(start,end+1),contentType:"video/webm",headers:{...headers,"content-range":"bytes "+start+"-"+end+"/"+videoBytes.length}});
+       }
+       if(p==="/on-air"&&mode==="stage"){
+         if(!epoch) epoch=Date.now()-1500;
+         const now=Date.now(),elapsed=(now-epoch)/1000;
+         return json({channel,state:"live",playing:null,up_next:[],now:now/1000,stage:{id:"stage-screen",visual_kind:"video",visual_url:mediaPath,mode:"film",title:"영상 시험 · STUDIO",started_at:epoch/1000,ends_at:epoch/1000+60,duration:60,elapsed,remaining:60-elapsed}});
+       }
        if(p==="/on-air")return json({channel,state:"waiting",playing:null,up_next:[],now:Date.now()/1000});
        if(p==="/playlist"||p==="/scripts")return json({channel:"main",items:[],next_before:null});
        if(p==="/events")return route.fulfill({status:204});
@@ -144,6 +158,45 @@ const files={".js":"text/javascript",".css":"text/css",".svg":"image/svg+xml",".
        assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),url);
        await page.click("#replay-close");
        assert.equal(await tuned(),live);q.full=true;
+       mode="stage";
+       q.stage=[];
+       await page.goto(url,{waitUntil:"domcontentloaded"});
+       await page.waitForFunction(()=>document.title.includes("MASC")&&!!window.RadioReplay?.session&&document.querySelector("#replay-listen").offsetHeight>0);
+       if(!(await tuned()))await page.click("#tune");
+       const movie=async()=>page.evaluate(()=>{
+         const v=document.querySelector("#vault-video");
+         return {ready:v.readyState,paused:v.paused,muted:v.muted,time:+v.currentTime.toFixed(3),at:Date.now(),frames:v.getVideoPlaybackQuality().totalVideoFrames,
+           seen:!v.hidden,stageLink:!document.querySelector("#stage-jump").hidden,live:window.RadioPlayer.isTuned()};
+       });
+       await page.waitForFunction(()=>{const v=document.querySelector("#vault-video");return !v.paused&&v.readyState>=2&&v.currentTime>.12&&!document.querySelector("#stage-jump").hidden});
+       await page.click("#stage-jump");
+       await page.waitForFunction(()=>location.hash==="#broadcast-stage");
+       await page.evaluate(()=>new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(ok))));
+       assert.ok(await page.isVisible("#replay-invite"));
+       const prior=await movie();
+       q.stage.push(prior);
+       assert.ok(prior.seen&&!prior.paused&&prior.live);
+       await page.locator("#broadcast-stage").screenshot({path:path.join(out,"video-"+width+".png")});
+       await page.click("#replay-listen");await page.waitForFunction(()=>events.some(e=>e.name==="playing"));
+       const whileTalking=await movie();
+       q.stage.push(whileTalking);
+       assert.ok(!whileTalking.live&&whileTalking.paused);
+       await page.evaluate(()=>{Object.defineProperty(navigator,"clipboard",{value:{async writeText(){throw new DOMException("refused","NotAllowedError")}},configurable:true})});
+       await page.click("#replay-share");
+       await page.waitForFunction(()=>!document.querySelector("#replay-manual").hidden);
+       await page.waitForFunction(()=>events.some(e=>e.name==="playing"&&e.id==="b"));
+       const selected=await page.locator("#replay-link").evaluate(el=>({value:el.value,start:el.selectionStart,end:el.selectionEnd,focused:document.activeElement===el}));
+       assert.equal(selected.value,url);assert.equal(selected.start,0);assert.equal(selected.end,url.length);assert.ok(selected.focused);
+       await screen("#replay-manual","manual");
+       await page.waitForFunction(()=>events.filter(e=>e.name==="ended").length===3&&!window.RadioReplay.session.active);
+       await page.waitForFunction(()=>{const v=document.querySelector("#vault-video");return window.RadioPlayer.isTuned()&&!v.paused&&v.readyState>=2&&!document.querySelector("#stage-jump").hidden});
+       const returned=await movie();q.stage.push(returned);
+       q.resumeErrorMs=Math.round(Math.abs((returned.time-prior.time)*1000-(returned.at-prior.at)));
+       assert.ok(returned.time>prior.time+4&&returned.frames>0);
+       assert.ok(await page.isVisible("#replay-manual"));assert.equal(await page.inputValue("#replay-link"),url);
+       await page.click("#replay-done");
+       assert.ok(!(await page.isVisible("#replay-manual")));q.manualStayed=true;
+       assert.deepEqual((await timeline()).filter(e=>e.name==="ended").map(e=>e.id),["a","b","c"]);
        assert.deepEqual(q.errors,[]);
        assert.equal(q.stages.every(s=>s.innerOverflow===0&&s.pageOverflow===0&&s.minHeight>=44),true);
        console.log("Observed",JSON.stringify(q));

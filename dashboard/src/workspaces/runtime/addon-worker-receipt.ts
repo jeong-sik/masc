@@ -10,7 +10,8 @@ import type { LaneAddonInstanceRow } from './types'
 type Target = Pick<LaneAddonInstanceRow, 'instance_id' | 'incarnation' | 'addon_id' | 'revision' | 'run_id' | 'configuration'>
 
 function instance(raw: unknown, status: number) {
-  if (status !== 200 || !isRecord(raw) || 'error' in raw || raw.ok === false
+  if (status !== 200 || !isRecord(raw) || 'error' in raw || 'error_code' in raw
+    || ('ok' in raw && raw.ok !== true) || ('success' in raw && raw.success !== true)
     || !isNonBlank(raw.instance_id) || !isNonBlank(raw.incarnation)
     || !isRecord(raw.phase) || !isRecord(raw.lifecycle) || !isNonBlank(raw.phase.kind)
     || raw.phase.kind !== raw.lifecycle.kind) {
@@ -32,7 +33,7 @@ function addressed(raw: unknown, status: number, target: Target) {
 export function attachedWorker(preview: PackagePreview, runId: string, binding: Readonly<Record<string, unknown>>) {
   return (raw: unknown, status: number): string => {
     const { row, id, kind } = instance(raw, status)
-    if (!WORKER_PHASES_BEFORE_STOP.has(kind) || row.incarnation !== id || row.configuration !== null
+    if ((kind !== 'attached' && kind !== 'observing') || row.incarnation !== id || row.configuration !== null
       || row.manifest_path !== preview.manifest_path || row.execution_revision !== preview.execution_revision
       || row.addon_id !== preview.package.id || row.revision !== preview.package.revision || row.run_id !== runId
       || !sameJson(row.binding, binding)) {

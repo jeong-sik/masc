@@ -78,7 +78,8 @@ describe('worker acknowledgements', () => {
     expect(() => read(detached, 202)).toThrow()
     for (const mismatch of [{ phase: { kind: 'detaching' } }, { lifecycle: { kind: 'detached' } },
       { lifecycle: { kind: 'detached', release: { kind: 'native_released', instance_id: 'other', installation_id: 'a' } } },
-      { declaration: {} }, { declaration: { outcome: 'kept', reason: 'unknown' } }, { error: 'failed' }]) {
+      { declaration: {} }, { declaration: { outcome: 'kept', reason: 'unknown' } },
+      { error: 'failed' }, { ok: 'no' }, { success: false }, { error_code: 'denied' }]) {
       expect(() => read({ ...detached, ...mismatch }, 200)).toThrow()
     }
     expect(read({ ...detached, declaration: { outcome: 'kept', reason: 'changed_during_cleanup' } }, 200))
@@ -108,7 +109,8 @@ describe('AddonsTab per-addon detach & observe busy scoping', () => {
     resetAuthStateForTests()
   })
 
-  it('scopes handleDetach busy state per-addon, prevents repeated Enter, and cleans up only the failing addon', async () => {
+  it.each(['worker-a', 'worker-b'])('keeps the unconfirmed result for %s when the other detach succeeds later', async (failedId) => {
+    const otherId = failedId === 'worker-a' ? 'worker-b' : 'worker-a'
     const rack = {
       configuration: { directory: '/ws/.masc/lane-addons', complete: true, issues: [], declarations: [] },
       instances: [
@@ -177,24 +179,23 @@ describe('AddonsTab per-addon detach & observe busy scoping', () => {
     expect(openAdvancedAndGetDetachBtn().disabled).toBe(true)
     expect(openAdvancedAndGetDetachBtn().getAttribute('aria-busy')).toBe('true')
 
-    // Fail worker-a: cleans up only worker-a, keeping worker-b busy.
+    // The second POST may lose its answer first. Its warning belongs to that worker.
     await act(async () => {
-      pendingDetach.get('worker-a')!(json({ error: 'detach failed' }, 500))
+      pendingDetach.get(failedId)!(json({ error: 'detach failed' }, 500))
     })
-    await waitFor(() => expect(container.textContent).toContain('detach failed'))
-    expect(openAdvancedAndGetDetachBtn().disabled).toBe(true)
-    expect(openAdvancedAndGetDetachBtn().getAttribute('aria-busy')).toBe('true')
-
-    // Switching back to worker-a confirms worker-a is re-enabled after its failure.
-    fireEvent.click(moduleBtn('worker-a')!)
-    expect(openAdvancedAndGetDetachBtn().disabled).toBe(false)
+    const warning = `${failedId} 종료 결과를 확인하지 못했습니다`
+    await waitFor(() => expect(container.textContent).toContain(warning))
+    expect(container.textContent).toContain('detach failed')
+    fireEvent.click(moduleBtn(failedId)!)
+    await waitFor(() => expect(openAdvancedAndGetDetachBtn().disabled).toBe(false))
     expect(openAdvancedAndGetDetachBtn().getAttribute('aria-busy')).toBe('false')
 
-    // Complete worker-b cleanly.
-    fireEvent.click(moduleBtn('worker-b')!)
+    fireEvent.click(moduleBtn(otherId)!)
+    expect(openAdvancedAndGetDetachBtn().disabled).toBe(true)
+    expect(openAdvancedAndGetDetachBtn().getAttribute('aria-busy')).toBe('true')
     await act(async () => {
-      pendingDetach.get('worker-b')!(json({
-        ...rack.instances[1], phase: { kind: 'detached' },
+      pendingDetach.get(otherId)!(json({
+        ...rack.instances.find(row => row.instance_id === otherId), phase: { kind: 'detached' },
         lifecycle: { kind: 'detached', release: { kind: 'released', container_id: null, engine: { kind: 'docker', id: 'engine' } } },
         declaration: { outcome: 'not_declared' },
       }))
@@ -202,7 +203,10 @@ describe('AddonsTab per-addon detach & observe busy scoping', () => {
     await waitFor(() => expect(openAdvancedAndGetDetachBtn().disabled).toBe(false))
     expect(detachPosts).toEqual(['worker-a', 'worker-b'])
     expect(shellToasts.peek().filter(toast => toast.tone === 'success').map(toast => toast.message))
-      .toEqual(['worker-b 연결을 해제했습니다.'])
+      .toEqual([`${otherId} 연결을 해제했습니다.`])
+    expect(container.textContent).toContain(warning)
+    fireEvent.click(screen.getByRole('button', { name: `${failedId} 안내 닫기` }))
+    expect(container.textContent).not.toContain(warning)
   })
 
   it('rechecks the rack after a mismatched release and never repeats the POST', async () => {

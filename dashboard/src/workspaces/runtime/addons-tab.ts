@@ -80,6 +80,7 @@ import { PaletteModels, readPaletteAction } from './theme-studio'
 import { canComposePalette, isLivePaletteStudio, isPrivatePaletteSource, THEME_STUDIO_PACKAGE } from './theme-studio-contract'
 import { AddonSchedulesCard } from './addon-schedules-card'
 import { attachedWorker, detachedWorker, observeQueued, restartQueued } from './addon-worker-receipt'
+import { useWorkerNotices } from './addon-worker-notices'
 import {
   buildInitialDeclarationToml,
   DEFAULT_RUN_ID,
@@ -343,6 +344,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }
   const setShowPast = (next: boolean) => setPastOverride(next)
   const [bindingText, setBindingText] = useState(EMPTY_BINDING_TEXT)
+  const workerNotices = useWorkerNotices(epoch, isAdmin, canWriteWorkspaceContent(session))
   const [banner, setBanner] = useState<{ kind: 'err'; text: string } | null>(null)
 
   const mountedRef = useRef(true)
@@ -1000,14 +1002,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
       const res = await apiMutate('POST', '/api/v1/lane-addons/detach', { instance_id: instanceId },
         { decode: detachedWorker(selectedInstance) })
       if (!mountedRef.current || !isEpochCurrent(startEpoch) || detachSendingRef.current.get(instanceId) !== token || !hasAdminAddonAccess()) return
-      if (!res.ok) {
-        setBanner({ kind: 'err', text: `${instanceId} 종료 결과를 확인하지 못했습니다. ${res.error.message}` })
-      } else if (res.value !== null) {
-        setBanner({ kind: 'err', text: `${instanceId} · ${res.value}` })
-      } else {
-        setBanner(null)
-        pushShellToast(`${instanceId} 연결을 해제했습니다.`, 'success')
-      }
+      workerNotices.report(selectedInstance, 'detach', res.ok
+        ? res.value
+        : `종료 결과를 확인하지 못했습니다. ${res.error.message}`)
+      if (res.ok && res.value === null) pushShellToast(`${instanceId} 연결을 해제했습니다.`, 'success')
       await loadAddons('manual', res.ok ? 'manual' : null)
     } finally {
       if (isEpochCurrent(startEpoch) && detachSendingRef.current.get(instanceId) === token) {
@@ -1037,12 +1035,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
       if (!mountedRef.current || !isEpochCurrent(startEpoch) || restartSendingRef.current !== token || !hasAdminAddonAccess()) return
       // Even an unreadable reply may have queued this restart. Retire only its confirmation.
       setRestartConfirm((current) => current === restartConfirm ? null : current)
-      if (!res.ok) {
-        setBanner({ kind: 'err', text: `${instanceId} 재시작 접수를 확인하지 못했습니다. ${res.error.message}` })
-      } else {
-        setBanner(null)
-        pushShellToast(`${instanceId} 다시 시작을 요청했습니다.`, 'success')
-      }
+      workerNotices.report(selectedInstance, 'restart', res.ok
+        ? null
+        : `재시작 접수를 확인하지 못했습니다. ${res.error.message}`)
+      if (res.ok) pushShellToast(`${instanceId} 다시 시작을 요청했습니다.`, 'success')
       await loadAddons('manual', res.ok ? 'manual' : null)
     } finally {
       if (isEpochCurrent(startEpoch) && restartSendingRef.current === token) {
@@ -1063,7 +1059,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
       const res = await apiMutate('POST', '/api/v1/lane-addons/observe', { instance_id: instanceId },
         { decode: observeQueued(selectedInstance) })
       if (!mountedRef.current || !isEpochCurrent(startEpoch) || observingRef.current.get(instanceId) !== token || !canWriteWorkspaceContent(authSession.peek())) return
-      if (!res.ok) setBanner({ kind: 'err', text: `${instanceId} 관측 접수를 확인하지 못했습니다. ${res.error.message}` })
+      workerNotices.report(selectedInstance, 'observe', res.ok
+        ? null
+        : `관측 접수를 확인하지 못했습니다. ${res.error.message}`)
       await loadAddons('manual', res.ok ? 'manual' : null)
     } finally {
       if (isEpochCurrent(startEpoch) && observingRef.current.get(instanceId) === token) {
@@ -2525,6 +2523,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
           <${RefreshButton} label="모듈 목록 다시 불러오기" onRefresh=${() => loadAddons('manual')} />
         </div>
       `}
+      ${workerNotices.messages}
       ${banner && html`
         <div
           role="alert"

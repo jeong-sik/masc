@@ -106,8 +106,9 @@ module Make (Mac : S) : sig
 
   val usable : t -> int -> (Mac.element Tree.item, string) result
   (** The element with this number, if it is still what the Keeper was told and
-      the app confirms it can be used. Some editors omit AXEnabled but
-      offer a writable value or selection. *)
+      the app has not disabled it. An omitted AXEnabled can mean the view
+      does not offer this property. It cannot clear a disabled state. A
+      read error or a malformed answer also prevents the action. *)
 
   val into_view : t -> Mac.element Tree.item -> (Mac.element Tree.item, string) result
   (** After scrolling, check the target and its enabled state again

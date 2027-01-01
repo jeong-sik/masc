@@ -34,12 +34,6 @@ let ids = ref 0
 
 let element ?window ?(takes = []) ?(does = []) role has =
   incr ids;
-  (* A normal view reports a Boolean AXEnabled. Fixtures can supply any
-     response, including Nothing, either here or on the next read. *)
-  let has =
-    if role = "AXWindow" || role = "AXApplication" || List.mem_assoc "AXEnabled" has
-       || (role = "AXTextArea" && List.mem "AXSelectedText" takes) then has
-    else ("AXEnabled", Flag true) :: has in
   { id = !ids; window; has = ("AXRole", Text role) :: has; takes; keeps = None; does; gone = false }
 
 let get it name = Option.value (List.assoc_opt name it.has) ~default:Nothing
@@ -112,6 +106,7 @@ module Make () = struct
   let on_ask : (element -> unit) ref = ref ignore  (* an app is asked what is at a place, and this is *)
   let says_is_there : (point -> element option -> element option) ref = ref (fun _ there -> there)
   let omits_enabled_in_bulk = ref false
+  let enabled_error : trouble option ref = ref None
   let reading_takes = ref 0.  (* seconds, for each element *)
   let busy : (int * float) option ref = ref None  (* this app answers nothing until then *)
   let longest_answer = 2.
@@ -344,7 +339,9 @@ module Make () = struct
     time := !time +. !reading_takes +. Float.min silence longest_answer;
     if it.gone then Error Gone
     else if silence > longest_answer then Error No_answer
-    else
+    else match !enabled_error with
+    | Some trouble when names = [ "AXEnabled" ] -> Error trouble
+    | Some _ | None ->
       let one name = match app_with it, name with
         | _, "AXEnabled" when !omits_enabled_in_bulk && List.length names > 1 -> Nothing
         | Some _, "AXWindows" -> elements (List.filter is_a_window (inside it))

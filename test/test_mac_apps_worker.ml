@@ -129,7 +129,8 @@ module Scene () = struct
 
   let button ?(by_app = true) ?does name place =
     let does = Option.value does ~default:(note name) in
-    element "AXButton" (("AXTitle", Text name) :: place) ~does:(if by_app then [ "AXPress", does ] else [])
+    element "AXButton" (("AXTitle", Text name) :: ("AXEnabled", Flag true) :: place)
+      ~does:(if by_app then [ "AXPress", does ] else [])
 
   let label text place = element "AXStaticText" (("AXValue", Text text) :: place)
 
@@ -1529,7 +1530,7 @@ let a_text_view_can_take_text_without_an_enabled_flag () =
   check bool "the app supplies no AXEnabled for its editor" true (get S.body "AXEnabled" = Nothing);
   went_well (S.run [ click [ on body ]; step "fill" [ on body; "text", `String "Rye" ] ]);
   check string "the writable editor took the text" "Rye" (held S.body);
-  went_well (S.run [ click [ on (number_of told "Label") ] ]);
+  went_well (S.run [ click [ on (number_of told "static text \"Label\"") ] ]);
   check (list string) "a static label still names a place" [ "label" ] !S.pressed;
   set S.body "AXEnabled" (Flag false);
   let disabled = number_of (S.look 1) "text area" in
@@ -1537,7 +1538,25 @@ let a_text_view_can_take_text_without_an_enabled_flag () =
   stops_at 0 (S.run [ step "fill" [ on disabled; "text", `String "Bread" ] ]);
   check string "losing a disabled flag cannot re-enable the editor" "Rye" (held S.body)
 
-let an_unconfirmed_control_is_not_used () =
+let a_view_can_be_pressed_without_an_enabled_flag () =
+  let module S = Scene () in
+  let screen = S.field ~takes_text:false "$ " (at 720. 250. 100. 20.) in
+  set screen "AXTitle" (Text "Shell");
+  screen.does <- [ "AXPress", S.note "terminal" ];
+  let group = element "AXGroup" (("AXTitle", Text "Tools") :: at 720. 280. 100. 20.)
+      ~does:[ "AXPress", S.note "group" ] in
+  add S.window screen;
+  add S.window group;
+  set S.new_note "AXEnabled" Nothing;
+  let told = S.look 1 in
+  let press name = click [ on (number_of told name) ] in
+  List.iter (fun view -> check bool "no enabled flag" true (get view "AXEnabled" = Nothing))
+    [ screen; group; S.new_note ];
+  went_well (S.run [ press "text area \"Shell\""; press "group \"Tools\""; press "button \"New\"" ]);
+  check (list string) "even views that take no text can take a press"
+    [ "terminal"; "group"; "New" ] !S.pressed
+
+let a_control_with_an_unreadable_state_is_not_used () =
   let module S = Scene () in
   let told = S.look 1 in
   let button = number_of told "button \"New\"" and body = number_of told "text area" in
@@ -1550,10 +1569,14 @@ let an_unconfirmed_control_is_not_used () =
       stops_at 0 (S.run [ fill ]);
       check string "the field was not written" "Slow bread" (held S.body);
       S.nothing_is_sent ()) [ Unread; Text "true"; Number 1. ];
-  set S.new_note "AXEnabled" Nothing;
-  stops_at 0 (S.run [ press ]);
-  S.nothing_is_sent ();
   S.Mac.omits_enabled_in_bulk := true;
+  List.iter (fun problem ->
+      S.Mac.enabled_error := Some problem;
+      stops_at 0 (S.run [ press ]);
+      stops_at 0 (S.run [ fill ]);
+      check string "no change after a read error" "Slow bread" (held S.body);
+      S.nothing_is_sent ()) [ No_answer; Gone; Not_offered; Code 19 ];
+  S.Mac.enabled_error := None;
   set S.new_note "AXEnabled" (Flag false);
   stops_at 0 (S.run [ press ]);
   S.nothing_is_sent ();
@@ -4000,7 +4023,8 @@ let () =
       case "a disabled element is not pressed" a_disabled_element_is_not_pressed;
       case "a scrolled control must still be usable" a_scrolled_control_must_still_be_usable;
       case "a writable text view need not report AXEnabled" a_text_view_can_take_text_without_an_enabled_flag;
-      case "an unconfirmed control takes neither a press nor text" an_unconfirmed_control_is_not_used;
+      case "even a read-only view can be pressed without AXEnabled" a_view_can_be_pressed_without_an_enabled_flag;
+      case "an unreadable state prevents a press or fill" a_control_with_an_unreadable_state_is_not_used;
       case "a missing flag does not enable a control" losing_the_flag_does_not_enable_a_control;
       case "a place in a window of another size is not clicked" a_place_in_a_window_of_another_size_is_not_clicked;
       case "a place outside of the window is not clicked" a_place_outside_of_the_window_is_not_clicked;

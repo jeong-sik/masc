@@ -213,12 +213,11 @@ module Make (Mac : S) = struct
                Ok { item with told = { item.told with marks } }
            | Nothing when waiting ->
                refused "the disabled control stopped reporting its state. Look again before retrying"
-           | Nothing when Tree.is_field item &&
-               (Mac.may_write item.element "AXSelectedText" || Mac.may_write item.element "AXValue") ->
-               (* NSTextView may omit AXEnabled. Keep its state unknown in
-                  the list. The app did confirm the editor can take text. *)
+           | Nothing ->
+               (* AXEnabled is absent on some views. They can still take
+                  a click or show a menu, even if they take no text.
+                  Leave the mark unknown. Writing has its own checks. *)
                Ok item
-           | Nothing -> refused "the app gave no enabled state or writable field. Look again or use a visible point"
            | Text _ | Number _ | Unread | Element _ | Many _ | Place _ | Extent _ | Span _ ->
                refused "the app gave no Boolean for AXEnabled. Look at the window again")
       | Ok _ -> refused "the app gave an incomplete answer. Look again"

@@ -40,7 +40,6 @@ let turned = [ "AXCheckBox"; "AXDisclosureTriangle" ]
 (* What is typed goes into one of these. *)
 let text_area = "AXTextArea"
 let fields = [ "AXTextField"; text_area; "AXComboBox" ]
-let is_field (item : _ item) = List.mem item.role fields
 
 (* These have the keyboard as a whole, and a press on something in them chooses it. *)
 let choosers = [ "AXList"; "AXOutline"; "AXTable"; "AXBrowser"; "AXGrid" ]

@@ -24,7 +24,7 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: press-android }
+          - { os: macos-26, what: link-lines }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

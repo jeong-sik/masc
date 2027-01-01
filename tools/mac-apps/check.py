@@ -465,13 +465,18 @@ def what_never_rests_is_named(s: Stage) -> None:
 
 def what_never_rests_holds_a_run_up_once(s: Stage) -> None:
     look = s.look()
-    presses = [click(look.number('button "Save"'))] * 5
-    at_rest = s.run(*presses)
-    s.went_well(at_rest)
+    save = click(look.number('button "Save"'))
+
+    def four_more() -> float:
+        one, five = s.run(save), s.run(*[save] * 5)
+        for ran in (one, five):
+            s.went_well(ran)
+        return five.seconds - one.seconds
+
+    at_rest = four_more()
     s.went_well(s.run(click(look.number('button "Spin"'))))
-    beside_it = s.run(*presses)
-    s.went_well(beside_it)
-    s.expect(beside_it.seconds < at_rest.seconds + 3, "and not with every step", [at_rest.seconds, beside_it.seconds])
+    beside_it = four_more()
+    s.expect(beside_it < at_rest + 2, "and not with every step", [at_rest, beside_it])
 
 
 def a_window_in_the_dock(s: Stage) -> None:

@@ -2144,8 +2144,60 @@ when = "any"
     let edited_patch () = find_row (workflow_preview config off) Item.Patches in
     Alcotest.(check string) "cannot drop the last receiver" "refused" (standing_word (edited_patch ()));
     expect_model_save config restore (output_change config restore);
+    let retire = edited_patch () in
     Alcotest.(check string) "with the output explicitly off the cable can be retired" "change"
-      (standing_word (edited_patch ())))
+      (standing_word retire);
+    let model fields = workflow_file ("version = 1\n" ^ grade_table ^ fields) in
+    let on = model "enabled = true\n" in
+    let assign = output_change config on in
+    let prior = contents () and cable () = read place.config_root "patches/judging.toml" in
+    let before = cable () in
+    (* A new package takes this output exclusively. An old model table
+       still exists on disk, but can no longer replace its receiver. *)
+    put place.masc_root "package.toml"
+      (addon_package ^ Printf.sprintf
+        "[world]\nexact_protocol = %d\n[world.exact_outputs.grade]\nschema = 'grade.json'\nroute = 'patch'\n\
+         [world.exact_outputs.explain]\nschema = 'grade.json'\n"
+        Masc.Lane_addon_types.exact_protocol);
+    let refuse assignment =
+      match (find_row (workflow_preview config assignment) Item.Runtime).standing with
+      | Plan.Refused _ -> ()
+      | Add | Change _ | Same -> Alcotest.fail "the package only accepts a walk for this output" in
+    List.iter refuse [on; restore; model ""];
+    let rejected file row =
+      match workflow_apply config file [row] with
+      | [applied] ->
+        (match applied.outcome with
+         | Apply.Refused _ -> ()
+         | Written | Unchanged | Conflict | Unconfirmed _ ->
+           Alcotest.fail ("expected the package to refuse the old preview, got " ^ outcome_word applied))
+      | [] | _ :: _ :: _ -> Alcotest.fail "expected one receipt for the old preview" in
+    rejected on assign;
+    Alcotest.(check bool) "the old disabled model was not enabled" true
+      (String.equal prior (contents ()) &&
+       Option.fold ~none:false ~some:(fun (j : Runtime_models_edit.job) -> not j.enabled)
+         (job "observer/grade"));
+    (match (edited_patch ()).standing with
+     | Plan.Refused _ -> ()
+     | Add | Change _ | Same -> Alcotest.fail "a stale model table cannot replace the last walk");
+    rejected off retire;
+    Alcotest.(check string) "the last receiving patch was left in place" before (cable ());
+    let recover = Workflow.draft_output ~config ~patch_id:"recover" ~keeper:"alpha"
+        ~instructions:"Review." choice |> ok "draft a handoff for a conflicting table" in
+    ignore (output_change config (workflow_file recover));
+    expect_model_save config file (output_change config file);
+    Alcotest.(check bool) "the working walk can take over from a conflicting table" true
+      (Option.is_none (job "observer/grade"));
+    List.iter refuse [on; restore; model ""];
+    let sibling = workflow_file "version = 1\n[runtime.addon_exact_lanes.observer.explain]\n" in
+    expect_model_save config sibling (output_change config sibling);
+    Alcotest.(check bool) "a different output of the same package can still use a model" true
+      (Option.is_some (job "observer/explain") && Option.is_none (job "observer/grade"));
+    put place.config_root "patches/other-judge.toml" (patch "Review the answer.");
+    (match (edited_patch ()).standing with
+     | Plan.Change _ -> ()
+     | Refused reason -> Alcotest.fail reason
+     | Add | Same -> Alcotest.fail "a second walk lets the operator retire the first"))
 ;;
 
 let test_workflow_retime_wake () =

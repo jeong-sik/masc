@@ -23,22 +23,22 @@ let read ~config ~patches =
   { config; declarations; patches }
 ;;
 
-let declares (lane : Schema.addon_lane) (d : Addon.declaration) =
-  String.equal d.id lane.declaration_id
-  && List.exists (fun (o : Lane_addon_types.exact_output) ->
-       String.equal o.name lane.output) d.package.exact_outputs
+let selected_output rack (lane : Schema.addon_lane) =
+  let+ rows = Lazy.force rack.declarations in
+  List.find_map (fun (d : Addon.declaration) ->
+    if not (String.equal d.id lane.declaration_id) then None
+    else
+      List.find_map (fun (o : Lane_addon_types.exact_output) ->
+        if String.equal o.name lane.output then Some (d, o.route) else None)
+        d.package.exact_outputs) rows
 ;;
 
 let key lane = Schema.exact_lane_key (Schema.Addon lane)
+let missing lane = key lane ^ " · 설치한 Add-on에서 선택한 출력이 아닙니다."
 
 let find_declaration rack lane =
-  let+ rows = Lazy.force rack.declarations in
-  List.find_opt (declares lane) rows
-;;
-
-let declaration rack lane =
-  let* current = find_declaration rack lane in
-  Option.to_result ~none:(key lane ^ " · 설치한 Add-on에서 선택한 출력이 아닙니다.") current
+  let+ selected = selected_output rack lane in
+  Option.map fst selected
 ;;
 
 type path =
@@ -76,7 +76,8 @@ let receiving ~config (lane : Schema.addon_lane) ~run_id patches gates =
 ;;
 
 let handoff rack lane ~run_id =
-  let* d = declaration rack lane in
+  let* current = find_declaration rack lane in
+  let* d = Option.to_result ~none:(missing lane) current in
   if not (d.enabled && String.equal d.run_id run_id) then
     Error (key lane ^ " · 활성 Add-on의 run_id를 확인하세요.")
   else
@@ -103,6 +104,15 @@ let handoff rack lane ~run_id =
           `List [ `String d.revision; `String (Agent_core_sha256.to_hex d.source_revision); `List compared ])
 ;;
 
+let model_revision rack lane ~assigned =
+  let* selected = selected_output rack lane in
+  match selected with
+  | Some (_, Lane_addon_types.Patch_only) ->
+    Error (key lane ^ " · 패치 전용 출력입니다. 비활성 표도 전달을 막습니다. 모델 표를 빼고 patchbay_outputs로 전환하세요.")
+  | Some (d, Lane_or_patch) -> Ok (Some d.revision)
+  | None -> if assigned then Ok None else Error (missing lane)
+;;
+
 let preserve rack ~models ~(existing : Patch.patch_doc) ~(candidate : Patch.patch_doc) =
   if not existing.enabled || existing.walks = [] then Ok () else
   let check (cable : Patchbay_signal.cable) =
@@ -110,11 +120,11 @@ let preserve rack ~models ~(existing : Patch.patch_doc) ~(candidate : Patch.patc
     | None, _ | _, None -> Ok ()
     | Some declaration_id, Some output ->
       let* lane = Schema.addon_lane ~declaration_id ~output in
-      let* declarations = Lazy.force rack.declarations in
-      match List.find_opt (declares lane) declarations with
+      let* selected = selected_output rack lane in
+      match selected with
       | None -> Ok ()
-      | Some d when not d.enabled -> Ok ()
-      | Some d ->
+      | Some (d, _) when not d.enabled -> Ok ()
+      | Some (d, route) ->
         let* before = Lazy.force rack.patches in
         let after = candidate :: List.filter (fun (p : Patch.patch_doc) ->
           not (String.equal p.id existing.id)) before in
@@ -122,9 +132,13 @@ let preserve rack ~models ~(existing : Patch.patch_doc) ~(candidate : Patch.patc
         let reaches patches gates = List.exists admitted (run patches gates) in
         let loses gates = reaches before gates && not (reaches after gates) in
         if not (loses Gate_shuts || loses Gate_opens) then Ok () else
-        let* rules = Lazy.force models in
-        if List.exists (fun (rule : Rules.t) -> Schema.equal_addon_lane rule.lane lane) rules then Ok ()
-        else Error (key lane ^ " · 받을 실행 절차가 사라집니다. 다른 선이나 모델 배정을 먼저 저장하세요.")
+        match route with
+        | Lane_addon_types.Patch_only ->
+          Error (key lane ^ " · 패치 전용 출력의 마지막 실행 절차가 사라집니다. 다른 선을 먼저 저장하세요.")
+        | Lane_or_patch ->
+          let* rules = Lazy.force models in
+          if List.exists (fun (rule : Rules.t) -> Schema.equal_addon_lane rule.lane lane) rules then Ok ()
+          else Error (key lane ^ " · 받을 실행 절차가 사라집니다. 다른 선이나 모델 배정을 먼저 저장하세요.")
   in
   Masc_result_list.iter check existing.cables
 ;;

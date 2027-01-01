@@ -34,8 +34,8 @@ max-concurrent = 1
 # This account uses the replacement key.
 ```
 
-A call of a Keeper or of an internal job that holds the permit makes the other account
-wait. Accounts of one name also share the queue policy. Each endpoint keeps its own
+A call of a Keeper or of an internal job that holds the permit occupies the slot
+for both accounts. Accounts of one name also share the queue policy. Each endpoint keeps its own
 physical ceiling for callers built under an older setting. Accounts with the same
 endpoint and credential must name the same `admission-account`.
 When introducing or renaming one across previously independent pools,
@@ -47,6 +47,27 @@ separate counters. Without `admission-account` the queue goes by the kind, endpo
 credential of the account. An HTTP account without `max-concurrent` runs its calls
 directly.
 A permit covers one provider request and returns before tool execution.
+
+## When a Keeper can use another account
+
+For the first HTTP request on a candidate, a Keeper with another
+callable, untried candidate asks for a free permit before counting input
+tokens and again before generation. If the account or its
+physical endpoint is full, the Keeper records a local `account_busy` refusal
+and continues through its allowed order. The full endpoint receives no
+generation request. A candidate within a provider's stated wait cannot serve
+as the alternative. The usual authorization and tool effect checks still
+apply.
+
+The last callable candidate queues for a permit. If an alternative cannot
+serve the request, the Keeper can return to an account it passed and wait
+there. It checks eligibility again and never sends a turn across an effect
+boundary. Follow-up calls, including
+the call after a tool result, use the normal queue on their current attempt.
+An input token count and generation each take their own permit. No setting
+change is required.
+
+## How a queue is served
 
 An HTTP account that declares `max-concurrent` queues waiting requests in
 three request classes (`Slot_scheduler`):
@@ -92,11 +113,9 @@ class bounds and permit accounting. The scheduler runs its extracted decision
 with one ticket per request. The OCaml scheduler assigns each Background ticket
 to a lane under the same lock. Tests cover this second step separately.
 
-A permit covers execution cleanly without preemption: admission neither
-increases provider concurrency nor interrupts an active request. If all permits
-are already held by running `Background` (or other long-running) calls, an
-arriving Keeper or judgment call still waits until one active request finishes
-and returns its permit.
+An active request keeps its permit until it finishes. If all permits are
+held by running `Background` calls, a caller that stays on that account
+waits until a permit comes back.
 
 `admission-priority-run-limit` is an opt-in starvation-prevention bound for
 `Background` (and `Standard`) on an intentionally shared account — **not** a
@@ -114,8 +133,7 @@ background synthesis whenever possible:
 - Because running `Background` calls are non-preemptive and Librarian
   consolidations hold permits much longer than interactive Keeper turns (around
   14×–57× occupancy asymmetry in live fleet measurements), sharing a single
-  account still blocks arriving Keepers whenever active `Background` calls fill
-  the pool.
+  account can still block a Keeper without an available alternative.
 - Give `[runtime.exact_output_lanes.librarian_exact]` and
   `[runtime.exact_output_lanes.librarian_memory]` `steps` on an account or a model
   server that no Keeper calls. A step can name its accounts, for example
@@ -176,7 +194,7 @@ Read `/api/v1/providers` to verify the enforced slot count. Inspect
 `<base-path>/.masc/agent-core-events/YYYY-MM/DD.jsonl` by provider and
 `admission_class`; the payload states the wait duration and whether a permit
 was granted or the wait expired. The event covers a completed provider
-wait. It omits immediate grants, cancellations, unfinished waits and seats
+wait. It omits immediate grants, candidates passed over while busy, cancellations, unfinished waits and seats
 owned by a local client scheduler. When multiple seats compete, only a
 winning provider endpoint reports a grant. A grant can still be unused.
 

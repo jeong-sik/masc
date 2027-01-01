@@ -258,8 +258,7 @@ type ('candidate, 'value) called =
 (* One saved-tool round may open a second model on this lane attempt. That model
    then owns the answer and leaves the rest of the walk. Offering the model or
    declining a replay does not open an attempt. *)
-let call walk ~idx candidate rest =
-  let ahead = Keeper_walk_standing.ahead walk.standing rest in
+let call walk ~ahead ~idx candidate rest =
   let first = open_attempt walk ~idx candidate in
   let retried = ref None in
   let answer =
@@ -576,7 +575,7 @@ let log_waiting walk ~runtime_id = function
    could happen twice. A suffix names only candidates that no turn has tried,
    so each suffix of a chain is shorter than the one before it and the chain
    ends. *)
-let next_step walk (failed : failed) ~is_last ~settled_only_here ~left_behind ~callable ~waiting =
+let next_step walk (failed : failed) ~is_last ~passed ~settled_only_here ~left_behind ~callable ~waiting =
   let { Keeper_walk_deferral.runtime_id; attempt; error; route; _ } = failed.path in
   let progress_saved = not (walk.allow_retry ~runtime_id ~attempt error) in
   let another_may_serve =
@@ -591,7 +590,7 @@ let next_step walk (failed : failed) ~is_last ~settled_only_here ~left_behind ~c
       another_may_serve ~dispatch:failed.input_dispatch error
   in
   Runtime_walk_laws.next_step
-    (is_untried walk)
+    (fun candidate -> not (passed candidate) && is_untried walk candidate)
     { Runtime_walk_laws.settled_only_here
     ; another_may_serve
     ; progress_saved
@@ -606,8 +605,29 @@ let next_step walk (failed : failed) ~is_last ~settled_only_here ~left_behind ~c
     (List.map (fun (wait : _ Keeper_walk_standing.waiting) -> wait.candidate) waiting)
 ;;
 
-let rec ask walk progress ~idx candidate rest =
-  let called = call walk ~idx candidate rest in
+module Passed = Set.Make (String)
+
+(* A free seat says nothing about whether a later account accepts this
+   request. Keep a full candidate at the end of this walk only. It cannot
+   be passed again, put into a handover suffix, or override a stated wait
+   or a decision to stop after an effect. *)
+let may_wait_in_turn (ahead : Keeper_walk_standing.ahead) (answer : _ attempted) error =
+  ahead.has_remaining_candidates
+  && Keeper_attempt_dispatch.turn answer.contact = Keeper_attempt_dispatch.Rejected_before_dispatch
+  && Keeper_provider_attempt_effect.allows_same_turn_retry answer.effect_disposition
+  && match Keeper_provider_refusal.of_core_error error with
+     | Some (Account_busy _) -> true
+     | None | Some (Key_refused _ | Spawn_refused _) -> false
+;;
+
+let rec ask walk progress ~passed_ids ~idx candidate rest =
+  let was_passed ids c = Passed.mem (walk.standing.runtime_id_of c) ids in
+  let ahead = Keeper_walk_standing.ahead walk.standing ~passed:(was_passed passed_ids) rest in
+  let ahead =
+    if was_passed passed_ids candidate then { ahead with has_remaining_candidates = false }
+    else ahead
+  in
+  let called = call walk ~ahead ~idx candidate rest in
   let runtime_id = called.attempt.runtime_id in
   match called.answer.result with
   | Ok value ->
@@ -626,6 +646,12 @@ let rec ask walk progress ~idx candidate rest =
       ~status:"failed"
       ~decision:(runtime_failed_decision ~idx ~runtime_id error)
       Keeper_runtime_manifest.Runtime_failed;
+    let passed_ids, called =
+      if may_wait_in_turn ahead called.answer error
+      then Passed.add runtime_id passed_ids, { called with rest = called.rest @ [called.candidate] }
+      else passed_ids, called
+    in
+    let passed = was_passed passed_ids in
     let failed = settle walk progress ~idx called error in
     (* Stable demotion retains every declared candidate, including when all are
        observed unavailable; a rest MASC chose only orders. A candidate still
@@ -638,6 +664,7 @@ let rec ask walk progress ~idx candidate rest =
         walk.standing
         (Keeper_walk_standing.demoted walk.standing called.rest)
     in
+    let later, fresh = List.partition passed callable in
     let settled_only_here =
       match walk.attempt_continuation ~dispatch:failed.input_dispatch failed.path.error with
       | Runtime_attempt_dispatch.Next_may_dispatch -> false
@@ -649,9 +676,10 @@ let rec ask walk progress ~idx candidate rest =
         walk
         failed
         ~is_last:(List.is_empty called.rest)
+        ~passed
         ~settled_only_here
         ~left_behind:effect_disposition
-        ~callable
+        ~callable:(fresh @ later)
         ~waiting
     in
     let lane_error =
@@ -673,7 +701,7 @@ let rec ask walk progress ~idx candidate rest =
     in
     (match step with
      | Runtime_walk_laws.Ask (next, others) ->
-       ask walk failed.progress ~idx:(idx + 1) next others
+       ask walk failed.progress ~passed_ids ~idx:(idx + 1) next others
      | Nobody_to_ask ->
        log_waiting walk ~runtime_id waiting;
        end_on_last walk ~before:progress failed waiting
@@ -716,6 +744,7 @@ let run walk candidates =
     ask
       walk
       nothing_asked
+      ~passed_ids:Passed.empty
       ~idx:0
       next
       (others @ List.map (fun (wait : _ Keeper_walk_standing.waiting) -> wait.candidate) waiting)

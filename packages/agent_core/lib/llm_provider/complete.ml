@@ -187,6 +187,7 @@ let complete_prepared_sync
       ?(metrics : Metrics.t option)
       ?body_timeout_s
       ~call_bound
+      ?offer
       ?permit_wait
       ?request_wire_observer
       ?admitted_body
@@ -295,7 +296,7 @@ let complete_prepared_sync
          and names its own knob. *)
       match call_window with
       | Deadline_window.Unbounded ->
-        Provider_admission.with_admission ~config dispatch
+        Provider_admission.with_admission ?offer ~config dispatch
       | Deadline_window.Bounded
           { clock = call_clock; timeout_s = call_timeout_s; deadline_at } ->
         let call_deadline_exceeded ~wrap ~phase ~stage =
@@ -314,6 +315,7 @@ let complete_prepared_sync
         in
         (match
            Provider_admission.with_admission_and_work_until
+             ?offer
              ?wait:permit_wait
              ~clock:call_clock
              ~deadline_at
@@ -390,6 +392,7 @@ let complete_admitted
       ?metrics
       ?body_timeout_s
       ~call_window
+      ?offer
       ?permit_wait
       ?request_wire_observer
       ()
@@ -405,6 +408,7 @@ let complete_admitted
     ?metrics
     ?body_timeout_s
     ~call_bound:(Opened call_window)
+    ?offer
     ?permit_wait
     ?request_wire_observer
     ()
@@ -419,6 +423,7 @@ let complete_serialized
       ?metrics
       ?body_timeout_s
       ?call_timeout_s
+      ?offer
       ?permit_wait
       ?request_wire_observer
       ()
@@ -433,6 +438,7 @@ let complete_serialized
     ?metrics
     ?body_timeout_s
     ~call_bound:(Declared call_timeout_s)
+    ?offer
     ?permit_wait
     ?request_wire_observer
     ()
@@ -444,6 +450,7 @@ let complete_prepared_stream
       ~net
       ?clock
       ~admission_bound
+      ?offer
       ?permit_wait
       ?(transport : Llm_transport.t option)
       ?wire_observer
@@ -592,11 +599,12 @@ let complete_prepared_stream
          queue ends the wait as [Queue] with nothing sent. *)
       match open_admission () with
       | Deadline_window.Unbounded ->
-        Provider_admission.with_admission ~config dispatch
+        Provider_admission.with_admission ?offer ~config dispatch
       | Deadline_window.Bounded
           { clock = admission_clock; timeout_s = admission_timeout_s; deadline_at } ->
         (match
            Provider_admission.with_admission_until
+             ?offer
              ?wait:permit_wait
              ~clock:admission_clock
              ~deadline_at
@@ -691,6 +699,7 @@ let complete_stream_admitted
       ~net
       ?clock
       ~admission_window
+      ?offer
       ?permit_wait
       ?transport
       ?wire_observer
@@ -707,6 +716,7 @@ let complete_stream_admitted
     ~net
     ?clock
     ~admission_bound:(Opened admission_window)
+    ?offer
     ?permit_wait
     ?transport
     ?wire_observer
@@ -724,6 +734,7 @@ let complete_stream_serialized
       ~net
       ?clock
       ?admission_timeout_s
+      ?offer
       ?permit_wait
       ?transport
       ?wire_observer
@@ -739,6 +750,7 @@ let complete_stream_serialized
     ~net
     ?clock
     ~admission_bound:(Declared admission_timeout_s)
+    ?offer
     ?permit_wait
     ?transport
     ?wire_observer

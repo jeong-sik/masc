@@ -48,14 +48,14 @@ type ahead =
   ; has_callable_fallback : bool
   }
 
-let ahead t rest =
+let ahead t ~passed rest =
   let callable, _ = split_by_stated_wait t rest in
   let dispatchable = List.filter t.dispatchable callable in
   { has_remaining_candidates =
       List.exists
         (fun candidate ->
            match t.member_of candidate with
-           | Keeper_walk_order.Untried -> true
+           | Keeper_walk_order.Untried -> not (passed candidate)
            | Keeper_walk_order.Retry_of_tried | Keeper_walk_order.Failed_last -> false)
         dispatchable
   ; has_callable_fallback = not (List.is_empty dispatchable)

@@ -1799,10 +1799,36 @@ let test_a_waiting_candidate_is_not_a_remaining_candidate () =
       [ false ] (seen_by_the_head ()))
 ;;
 
+let test_the_alternative_starts_resting_while_the_first_account_is_full () =
+  with_quota_lane_rests_reset (fun () ->
+    let eligibility = ref [] in
+    let result =
+      Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+        ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id
+        ~on_attempt_context:(fun ~has_remaining_candidates ->
+          eligibility := has_remaining_candidates :: !eligibility)
+        ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+        ~run_attempt:(fun ~idx ~runtime_id _ ->
+          match idx, runtime_id with
+          | 0, "other.test_model" ->
+            note_shared_reset_ahead ();
+            attempt_rejected_before_dispatch
+              (Keeper_provider_refusal.core_error
+                 (Keeper_provider_refusal.Account_busy { provider = "other"; account_id = "other" }))
+          | 1, "other.test_model" -> attempt_without_effect (Ok ()) None
+          | _ -> Alcotest.fail "called a resting account or repeated a refusal")
+        [ "other.test_model"; "shared_a.test_model" ]
+    in
+    Alcotest.(check (list bool)) "only the first call could pass" [true; false] (List.rev !eligibility);
+    Alcotest.(check bool) "the original account served the turn" true (Result.is_ok result))
+;;
+
 let suites =
   [ ( "rests and resets"
     , [ Alcotest.test_case "a rate limit without a stated wait never excludes and success clears"
             `Quick test_rate_limit_order_never_excludes_and_success_clears
+      ; Alcotest.test_case "a newly resting alternative leaves the original account eligible"
+            `Quick test_the_alternative_starts_resting_while_the_first_account_is_full
       ; Alcotest.test_case "a walk leaves a candidate uncalled before its stated reset" `Quick
             test_a_walk_leaves_a_candidate_uncalled_before_its_stated_reset
       ; Alcotest.test_case "a walk calls a candidate once its stated reset has passed" `Quick

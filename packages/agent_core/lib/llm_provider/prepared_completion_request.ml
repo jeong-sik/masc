@@ -110,7 +110,7 @@ let transport_failure error =
   Error (Count_tokens_sync.Input_count_failed (Input_token_count.Transport error))
 ;;
 
-let measure_prepared ?connection_cache ?clock ?timeout_s ~next_stage ?permit_wait ?count_dispatch ~net prepared =
+let measure_prepared ?connection_cache ?clock ?timeout_s ~next_stage ?offer ?permit_wait ?count_dispatch ~net prepared =
   let config = prepared.request.Llm_transport.config in
   let count () =
     Count_tokens_sync.measure_completion_request
@@ -186,12 +186,13 @@ let measure_prepared ?connection_cache ?clock ?timeout_s ~next_stage ?permit_wai
           round trip under it the same way; a declared [timeout_s] still arms
           inside. *)
        (match call_window with
-        | Deadline_window.Unbounded -> Provider_admission.with_admission ~config measured
+        | Deadline_window.Unbounded -> Provider_admission.with_admission ?offer ~config measured
         | Deadline_window.Bounded
             { clock = call_clock; timeout_s = call_timeout_s; deadline_at } ->
           let exceeded = deadline_exceeded ~parameter:"call_timeout_s" ~seconds:call_timeout_s in
           (match
              Provider_admission.with_admission_and_work_until
+               ?offer
                ?wait:permit_wait
                ~clock:call_clock
                ~deadline_at
@@ -270,10 +271,10 @@ let measure_prepared ?connection_cache ?clock ?timeout_s ~next_stage ?permit_wai
           in
           (match admission_window with
            | Deadline_window.Unbounded ->
-             Provider_admission.with_admission ~config (round_trip None)
+             Provider_admission.with_admission ?offer ~config (round_trip None)
            | Deadline_window.Bounded { clock; timeout_s = admission_timeout_s; deadline_at } ->
              (match
-                Provider_admission.with_admission_until ?wait:permit_wait ~clock ~deadline_at ~config (fun () ->
+                Provider_admission.with_admission_until ?offer ?wait:permit_wait ~clock ~deadline_at ~config (fun () ->
                   let left_s = deadline_at -. Eio.Time.now clock in
                   if Float.compare left_s 0.0 <= 0
                   then
@@ -298,6 +299,7 @@ let measure
       ?clock
       ?timeout_s
       ~next_stage
+      ?offer
       ?permit_wait
       ?count_dispatch
       ~net
@@ -321,6 +323,7 @@ let measure
        ?clock
        ?timeout_s
        ~next_stage
+       ?offer
        ?permit_wait
        ?count_dispatch
        ~net

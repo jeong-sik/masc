@@ -118,6 +118,16 @@ let authorize request account =
   |> Result.map_error account_refused
 ;;
 
+let busy_account (runtime : Runtime_instance.t) =
+  let provider = runtime.provider.id in
+  let account_id =
+    match Runtime_execution.provider_account_id runtime.execution with
+    | Some id -> Authz_types.Provider_account_id.to_string id
+    | None -> provider
+  in
+  Keeper_provider_refusal.core_error (Keeper_provider_refusal.Account_busy { provider; account_id })
+;;
+
 let with_call_slot ~has_remaining_candidates ~(runtime : Runtime_instance.t) ~on_busy f =
   match Runtime_execution.provider_account_id runtime.execution with
   | None -> f ()
@@ -140,15 +150,7 @@ let with_call_slot ~has_remaining_candidates ~(runtime : Runtime_instance.t) ~on
     in
     (match acquired with
      | Runtime_account_call.Acquired value -> value
-     | Runtime_account_call.Account_busy busy_id ->
-       let err =
-         Keeper_provider_refusal.core_error
-           (Keeper_provider_refusal.Account_busy
-              { provider = runtime.Runtime_instance.provider.id
-              ; account_id = Authz_types.Provider_account_id.to_string busy_id
-              })
-       in
-       on_busy err)
+     | Runtime_account_call.Account_busy _ -> on_busy (busy_account runtime))
 ;;
 
 let with_account_seat ~has_remaining_candidates ~(runtime : Runtime_instance.t) ~on_busy f =
@@ -156,12 +158,7 @@ let with_account_seat ~has_remaining_candidates ~(runtime : Runtime_instance.t) 
   | None -> f ()
   | Some scheduler ->
     let module Seats = Llm_provider.Slot_scheduler in
-    let busy () =
-      (* One provider is one account: its id names the seats. *)
-      let provider = runtime.Runtime_instance.provider.id in
-      on_busy
-        (Keeper_provider_refusal.core_error
-           (Keeper_provider_refusal.Account_busy { provider; account_id = provider })) in
+    let busy () = on_busy (busy_account runtime) in
     let now () =
       if Seats.try_acquire scheduler
       then Fun.protect ~finally:(fun () -> Seats.release scheduler) f

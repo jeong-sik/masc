@@ -104,6 +104,7 @@ val measure_request
   -> ?clock:'clock Eio.Time.clock
   -> ?timeout_s:float
   -> next_stage:'clock Eio.Time.clock measurement_next_stage
+  -> ?offer:Provider_admission.offer
   -> ?permit_wait:Provider_admission.permit_wait Atomic.t
   -> ?count_dispatch:Count_tokens_sync.dispatch
   -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
@@ -237,6 +238,7 @@ val complete_admitted
   -> ?metrics:Metrics.t
   -> ?body_timeout_s:float
   -> call_window:'a Eio.Time.clock Deadline_window.t
+  -> ?offer:Provider_admission.offer
   -> ?permit_wait:Provider_admission.permit_wait Atomic.t
   -> ?request_wire_observer:Request_wire_observer.try_observe
   -> unit
@@ -254,6 +256,7 @@ val complete_serialized
   -> ?metrics:Metrics.t
   -> ?body_timeout_s:float
   -> ?call_timeout_s:float
+  -> ?offer:Provider_admission.offer
   -> ?permit_wait:Provider_admission.permit_wait Atomic.t
   -> ?request_wire_observer:Request_wire_observer.try_observe
   -> unit
@@ -444,6 +447,7 @@ val complete_stream_admitted
   :  net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
   -> ?clock:'a Eio.Time.clock
   -> admission_window:'a Eio.Time.clock Deadline_window.t
+  -> ?offer:Provider_admission.offer
   -> ?permit_wait:Provider_admission.permit_wait Atomic.t
   -> ?transport:Llm_transport.t
   -> ?wire_observer:Wire_observer.try_observe
@@ -461,6 +465,7 @@ val complete_stream_serialized
   :  net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
   -> ?clock:_ Eio.Time.clock
   -> ?admission_timeout_s:float
+  -> ?offer:Provider_admission.offer
   -> ?permit_wait:Provider_admission.permit_wait Atomic.t
   -> ?transport:Llm_transport.t
   -> ?wire_observer:Wire_observer.try_observe

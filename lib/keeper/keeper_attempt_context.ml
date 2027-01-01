@@ -70,6 +70,7 @@ type try_provider_ctx =
   ; preserve_thinking : bool option
   ; continues : Keeper_turn_log_store.continuation
   ; agent_core_checkpoint : Agent_core.Checkpoint.t option
+  ; refusal_if_busy : unit -> Agent_core.Error.t option
   ; native_dispatch : Keeper_attempt_dispatch.Native.t
   ; provider_returned_at : float option ref
   ; on_request_evidence : (Request_observation.evidence -> unit) option

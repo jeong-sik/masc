@@ -38,6 +38,16 @@
 
     @since 0.216.0 *)
 
+(** A permit for one round trip. It can only be claimed once, for the same
+    physical endpoint and account that granted it. *)
+type offer
+
+val if_available : config:Provider_config.t -> (offer -> 'a) -> ('a, [ `Busy ]) result
+(** Claim the endpoint and its account together without passing queued
+    callers. On [Error `Busy] no work ran and nothing was enqueued. An unused
+    offer goes back when the callback returns or raises. Passing [~offer]
+    to an admission function transfers it for that call only. *)
+
 (** [with_admission ~config f] runs [f] under the endpoint's concurrency
     permit when [config.max_concurrent_requests] is declared, and directly
     otherwise. A waiting request queues as [config.admission_class] in strict
@@ -53,7 +63,7 @@
     the first one admitted would let runtime order decide the limit. The
     raise happens before the permit is taken, so no provider request goes
     out under a limit its caller did not declare. *)
-val with_admission : config:Provider_config.t -> (unit -> 'a) -> 'a
+val with_admission : ?offer:offer -> config:Provider_config.t -> (unit -> 'a) -> 'a
 
 (** {2 Published allowances}
 
@@ -147,7 +157,8 @@ type permit_wait = Slot_scheduler.permit_wait =
     runs at once. [f] itself runs without this deadline, so a caller that
     bounds the whole call arms what is left of it around [f]. *)
 val with_admission_until
-  :  ?wait:permit_wait Atomic.t
+  :  ?offer:offer
+  -> ?wait:permit_wait Atomic.t
   -> clock:_ Eio.Time.clock
   -> deadline_at:float
   -> config:Provider_config.t
@@ -170,7 +181,8 @@ type deadline_expiry =
     phase each expiry is: the first two are queueing, the third is the work.
     The work's own narrower bounds still arm inside it. *)
 val with_admission_and_work_until
-  :  ?wait:permit_wait Atomic.t
+  :  ?offer:offer
+  -> ?wait:permit_wait Atomic.t
   -> clock:_ Eio.Time.clock
   -> deadline_at:float
   -> config:Provider_config.t

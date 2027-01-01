@@ -525,7 +525,7 @@ type 'clock fit =
   | Fits of Complete.admitted_request * 'clock spent
   | Too_large of Failure.detailed_error * 'clock spent
 
-let measure ~clock ~binding ~provider ~strategy
+let measure ~offer ~clock ~binding ~provider ~strategy
       agent position prepared serialized =
   let open Result.Syntax in
   let from_http answer = Result.map_error (Failure.of_http_error ~binding ~provider) answer in
@@ -534,7 +534,7 @@ let measure ~clock ~binding ~provider ~strategy
   in
   let* spent, next_stage = start_measurement ~clock agent strategy position |> from_http in
   let* measured =
-    Complete.measure_request ~net:agent.net ?clock
+    Complete.measure_request ~net:agent.net ?clock ?offer
       ?timeout_s:agent.options.body_timeout_s ~next_stage
       ?permit_wait:agent.options.permit_wait ?count_dispatch:agent.options.count_dispatch serialized
     |> Result.map_error
@@ -591,7 +591,7 @@ type 'clock payload =
   | Serialized of Complete.serialized_request
   | Admitted of Complete.admitted_request * 'clock spent
 
-let complete ~clock agent (strategy : Pipeline_common.api_strategy) payload =
+let complete ?offer ~clock agent (strategy : Pipeline_common.api_strategy) payload =
   let net = agent.net in
   let { transport; body_timeout_s; permit_wait; _ } = agent.options in
   let request_wire_observer = agent.pre_dispatch_serialization_observer in
@@ -599,17 +599,17 @@ let complete ~clock agent (strategy : Pipeline_common.api_strategy) payload =
   | Sync, Serialized serialized ->
     Complete.complete_serialized ~net ?clock ?transport serialized
       ?body_timeout_s ?call_timeout_s:agent.options.call_timeout_s
-      ?permit_wait ?request_wire_observer ()
+      ?offer ?permit_wait ?request_wire_observer ()
   | Sync, Admitted (admitted, spent) ->
     Complete.complete_admitted ~net ?clock ?transport admitted
-      ?body_timeout_s ~call_window:spent.window ?permit_wait ?request_wire_observer ()
+      ?body_timeout_s ~call_window:spent.window ?offer ?permit_wait ?request_wire_observer ()
   | Stream { on_event; on_telemetry }, Serialized serialized ->
     Complete.complete_stream_serialized ~net ?clock
-      ?admission_timeout_s:agent.options.admission_timeout_s ?permit_wait
+      ?admission_timeout_s:agent.options.admission_timeout_s ?offer ?permit_wait
       ?transport serialized ~on_event ?on_telemetry ?request_wire_observer ()
   | Stream { on_event; on_telemetry }, Admitted (admitted, spent) ->
     Complete.complete_stream_admitted ~net ?clock ~admission_window:spent.window
-      ?permit_wait ?transport admitted ~on_event ?on_telemetry ?request_wire_observer ()
+      ?offer ?permit_wait ?transport admitted ~on_event ?on_telemetry ?request_wire_observer ()
 ;;
 
 let dispatch
@@ -704,10 +704,23 @@ let dispatch
             not_sent failure.Failure.error ~own:(fun () ->
               finish (before_completion agent serialized (Error failure)))
           in
+          (* One choice for this request. The count gives its permit back
+             before generation, so another waiter may have taken it. *)
+          let refusal = agent.options.refusal_if_busy () in
+          let admitted run =
+            match refusal with
+            | None -> run None
+            | Some error ->
+              (match Llm_provider.Provider_admission.if_available ~config:provider_config
+                       (fun offer -> run (Some offer)) with
+               | Ok result -> result
+               | Error `Busy -> failed (Failure.of_core_error error))
+          in
           let sent payload =
+            admitted @@ fun offer ->
             let strategy, generating, flush = observe_stream strategy in
             let mapped =
-              complete ~clock agent strategy payload
+              complete ?offer ~clock agent strategy payload
               |> Outcome.map_result (Result.map_error (Failure.of_http_error ~binding ~provider))
             in
             match mapped.result with
@@ -724,7 +737,8 @@ let dispatch
           | Error failure -> failed failure
           | Ok () when not requires_exact_fit -> sent (Serialized serialized)
           | Ok () ->
-            match measure ~clock ~binding ~provider ~strategy
+            admitted @@ fun offer ->
+            match measure ~offer ~clock ~binding ~provider ~strategy
                     agent position prepared serialized with
             | Error failure -> failed failure
             | Ok (Fits (admitted, spent)) -> sent (Admitted (admitted, spent))

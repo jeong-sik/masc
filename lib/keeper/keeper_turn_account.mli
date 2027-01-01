@@ -25,6 +25,9 @@ val with_call_slot :
 (** A walk with a fallback tries the account immediately. A final candidate in
     an Eio turn waits up to the Keeper lane admission budget. *)
 
+val busy_account : Runtime_instance.t -> Agent_core.Error.t
+(** The account's declared capacity is occupied. No request was sent. *)
+
 val with_account_seat :
   has_remaining_candidates:bool -> runtime:Runtime_instance.t ->
   on_busy:(Agent_core.Error.t -> 'a) -> (unit -> 'a) -> 'a

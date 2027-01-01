@@ -86,6 +86,7 @@ val measure
   -> ?clock:'clock Eio.Time.clock
   -> ?timeout_s:float
   -> next_stage:'clock Eio.Time.clock next_stage
+  -> ?offer:Provider_admission.offer
   -> ?permit_wait:Provider_admission.permit_wait Atomic.t
   -> ?count_dispatch:Count_tokens_sync.dispatch
   -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t

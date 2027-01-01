@@ -257,7 +257,7 @@ supports_tools = true
 supports_native_streaming = false
 |}
 
-let spare_run_toml ~spare_endpoint =
+let spare_run_toml ?(primary_endpoint = "http://127.0.0.1:1") ~spare_endpoint () =
   Printf.sprintf
     {|
 [runtime]
@@ -267,12 +267,14 @@ spare = "reserve"
 [providers.own_a]
 display-name = "Own A"
 protocol = "openai-compatible-http"
-endpoint = "http://127.0.0.1:1"
+endpoint = %S
+max-concurrent = 1
 
 [providers.spare_c]
 display-name = "Spare C"
 protocol = "openai-compatible-http"
 endpoint = %S
+max-concurrent = 1
 
 [runtime.orders.main]
 steps = [{ service = "own_a", model = "wide_model" }]
@@ -290,7 +292,128 @@ max-context = 200000
 tools-support = true
 streaming = false
 |}
-    spare_endpoint
+    primary_endpoint spare_endpoint
+
+let test_a_full_http_account_passes_only_a_turn_with_a_spare () =
+  let module Admission = Llm_provider.Provider_admission in
+  let module Fixture = Exact_output_fixture in
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  Masc_test_deps.init_eio_clock ~sw env;
+  let server = Fixture.start_server ~sw ~net:env#net ~clock:env#clock in
+  let answer value = Fixture.openai_response (`Assoc [ "answer", `String value ]) in
+  let lookup =
+    {|{"id":"tool","model":"fixture","choices":[{"index":0,"message":{"role":"assistant",
+       "content":null,"tool_calls":[{"id":"busy-check","type":"function",
+       "function":{"name":"lookup","arguments":"{}"}}]},"finish_reason":"tool_calls"}],
+       "usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}|}
+  in
+  let primary = server (Fixture.Replies [answer "primary"; lookup; answer "done"; answer "returned"]) in
+  let spare = server (Fixture.Reply (answer "spare")) in
+  with_model_catalog_content spare_run_catalog @@ fun () ->
+  with_runtime_config
+    (spare_run_toml ~primary_endpoint:primary.base_url ~spare_endpoint:spare.base_url ())
+  @@ fun () ->
+  let config =
+    match Runtime.get_runtime_by_id "own_a.wide_model" with
+    | Some { execution = Runtime_execution.Agent_core sealed; _ } -> Masc_test_deps.api_config sealed
+    | Some { execution = (Acp _ | Claude_code _ | Codex_app_server _); _ } | None ->
+      Alcotest.fail "expected the primary HTTP account"
+  in
+  let failures = ref [] in
+  let run ?provider_config_transform ?(agent_core_tools = []) trace_id walk_owner =
+    let base_path = Filename.get_temp_dir_name () in
+    match Keeper_turn_driver.run_named
+            ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id })
+            ~raw_trace:None ~walk_owner ~runtime_id:"main" ~keeper_name:"failover-test"
+            ~system_prompt:"You are the runtime failover test Keeper."
+            ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
+            ~on_runtime_attempt_error:(fun ~runtime_id ~attempt:_ ~dispatch error ->
+              failures := (runtime_id, dispatch, Keeper_provider_refusal.of_core_error error) :: !failures)
+            ?provider_config_transform ~agent_core_tools ~goal:"answer once" ~sw ~net:env#net ()
+    with
+    | Ok answered -> answered.selected_runtime_id
+    | Error error -> Alcotest.fail (Agent_core.Error.to_string error)
+  in
+  let operator = Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn in
+  let snapshot () =
+    match Admission.snapshot_for ~config with
+    | Some snapshot -> snapshot
+    | None -> Alcotest.fail "no admission record for the primary account"
+  in
+  let rec await_queue pending =
+    if (snapshot ()).queue_length = 0 then (
+      if Eio.Promise.is_resolved pending then Alcotest.fail "the required request did not wait";
+      Eio.Fiber.yield ();
+      await_queue pending)
+  in
+  Eio.Time.with_timeout_exn env#clock Fixture.fixture_wait_seconds @@ fun () ->
+  (* The holder cannot give back its permit before the operator gets an
+     answer. An admission that waits here deadlocks the case. *)
+  let waiting =
+    Admission.with_admission ~config @@ fun () ->
+    Alcotest.(check string) "the open spare answers" "spare_c.wide_model" (run "busy-own" operator);
+    (match !failures with
+     | [ "own_a.wide_model", Masc.Keeper_attempt_dispatch.Rejected_before_dispatch,
+         Some (Keeper_provider_refusal.Account_busy { provider = "own_a"; _ }) ] -> ()
+     | _ -> Alcotest.fail "the held account must report one local refusal");
+    Alcotest.(check int) "no queued request left behind" 0 (snapshot ()).queue_length;
+    Alcotest.(check int) "no dispatch to the busy account" 0 (Fixture.post_count primary);
+    Alcotest.(check int) "one request to the spare" 1 (Fixture.post_count spare);
+    let pending =
+      Eio.Fiber.fork_promise ~sw (fun () -> run "only-own" Keeper_walk_owner.One_shot_walk)
+    in
+    await_queue pending;
+    pending
+  in
+  Alcotest.(check string) "the last candidate waits for its grant" "own_a.wide_model"
+    (Eio.Promise.await_exn waiting);
+  (* Occupy the only slot between two generations of the same turn. The
+     result of the tool must stay on this attempt, despite a free spare. *)
+  let holding, signal = Eio.Promise.create () in
+  let calls = ref 0 in
+  let tool = Agent_core.Tool.create ~name:"lookup" ~description:"Read a value" ~parameters:[]
+    (fun _ ->
+      incr calls;
+      let seat = Admission.take_first_seat_until
+          ((), Admission.Endpoint_seats config) (Seq.return (Error ())) in
+      if not (Eio.Promise.try_resolve signal seat) then
+        Result.iter (fun ((), permit) -> Admission.release_seat permit) seat;
+      Ok { Agent_core.Types.content = "read once"; content_blocks = None; _meta = None })
+  in
+  let running = Eio.Fiber.fork_promise ~sw (fun () ->
+    run ~agent_core_tools:[tool] "free-own" operator) in
+  (match Eio.Promise.await holding with
+   | Error () -> Alcotest.fail "the model held its permit during tool execution"
+   | Ok ((), seat) ->
+     Fun.protect ~finally:(fun () -> Admission.release_seat seat) (fun () -> await_queue running));
+  Alcotest.(check string) "the follow-up returns to the primary" "own_a.wide_model"
+    (Eio.Promise.await_exn running);
+  Alcotest.(check int) "the tool ran once" 1 !calls;
+  Alcotest.(check int) "one single call and a two-step turn" 3 (Fixture.post_count primary);
+  (* A later candidate's own admission can fail even when it looked
+     callable at selection. The original request still has a viable path. *)
+  let refused = ref false in
+  let reject_spare (provider : Llm_provider.Provider_config.t) =
+    if String.equal provider.base_url spare.base_url then (
+      refused := true;
+      Error (Keeper_account_refusal.core_error Keeper_account_refusal.Account_home_unusable))
+    else Ok provider
+  in
+  let returned =
+    Admission.with_admission ~config @@ fun () ->
+    let pending = Eio.Fiber.fork_promise ~sw (fun () ->
+        run ~provider_config_transform:reject_spare "unavailable-spare" operator) in
+    await_queue pending;
+    Alcotest.(check bool) "the alternative was tried before waiting" true !refused;
+    pending
+  in
+  Alcotest.(check string) "the original account was not lost" "own_a.wide_model"
+    (Eio.Promise.await_exn returned);
+  Alcotest.(check int) "the returned request was sent once" 4 (Fixture.post_count primary);
+  Alcotest.(check int) "no second dispatch to the spare" 1 (Fixture.post_count spare);
+  Alcotest.(check int) "all permits returned" 0 (snapshot ()).active
+;;
 
 (* Long enough that the rest written below does not end during the case. *)
 let spare_run_rest_s = 3600.0
@@ -308,7 +431,7 @@ let test_run_named_spills_only_for_an_operator_turn () =
   in
   with_model_catalog_content spare_run_catalog (fun () ->
     with_runtime_config
-      (spare_run_toml ~spare_endpoint:server.Exact_output_fixture.base_url)
+      (spare_run_toml ~spare_endpoint:server.Exact_output_fixture.base_url ())
       (fun () ->
          Fun.protect ~finally:Runtime_quota_window.reset_for_testing (fun () ->
            (match Runtime.quota_scope_of_runtime_id "own_a.wide_model" with
@@ -374,7 +497,7 @@ let test_native_isolation_in_run_named () =
       | Some path -> Printf.sprintf "account-home = %S" path
       | None -> ""
     in
-    spare_run_toml ~spare_endpoint:server.Exact_output_fixture.base_url
+    spare_run_toml ~spare_endpoint:server.Exact_output_fixture.base_url ()
     ^ Printf.sprintf {|
 [providers.codex]
 protocol = "codex-app-server"
@@ -1545,6 +1668,8 @@ let suites =
   [ ( "spare_lane"
     , [ Alcotest.test_case "an operator walk goes on into the spare lane" `Quick
             test_an_operator_walk_goes_on_into_the_spare_lane
+      ; Alcotest.test_case "a full HTTP account passes only a turn with a spare" `Quick
+            test_a_full_http_account_passes_only_a_turn_with_a_spare
       ; Alcotest.test_case "a short 429 on a lone candidate sends an operator turn to the spare"
             `Quick test_a_short_429_on_a_lone_candidate_sends_an_operator_turn_to_the_spare
       ; Alcotest.test_case "an order off the spare keeps its turns to itself" `Quick

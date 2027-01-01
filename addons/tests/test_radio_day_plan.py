@@ -494,12 +494,19 @@ id = "lounge"''')
 
         self.assign(schedule=schedule("First question"))
         first, = (await self.get())["shows"]
+        self.assertNotIn("reason", first)
         self.assertFalse((await self.file_from_plan(first))["isError"])
         self.assign(schedule=schedule("New angle"))
         changed, = (await self.get())["shows"]
         self.assertEqual(changed["status"], "missing")
+        self.assertEqual(changed["reason"], "programme_changed")
         self.assertEqual(changed["direction"], "New angle")
         self.assertNotIn("New angle", str(self.air.public_on_air("main")))
+        self.assertTrue((await self.file_from_plan(first))["isError"])
+        self.assertFalse((await self.file_from_plan(changed))["isError"])
+        new, = (await self.get())["shows"]
+        self.assertEqual(new["status"], "prepared")
+        self.assertNotIn("reason", new)
 
     async def test_late_receipt_prevents_second_call_after_timezone_edit(self):
         self.assign()

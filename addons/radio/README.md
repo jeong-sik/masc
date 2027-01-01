@@ -965,8 +965,10 @@ announcements and uncovered time between presenter turns and regular songs.
 
 Choose **내일의 방송 준비실** or open `daily-studio/tomorrow.html` for the next
 local date. Review each channel's lineup, planned presenters, guest candidates
-and current production notes. The second tab lists hosted slots without a valid
-note, including withdrawn copy with its text hidden. Readings and unassigned
+and current production notes. The second tab lists hosted slots needing new
+copy. It marks cases where a different production last held the slot. If
+notes were withdrawn, a separate tab lists those shows without their text.
+They do not count toward the work remaining. Readings and unassigned
 slots stay on the full timetable. This view makes no bookings, review decisions
 or music selections. Check the date and refresh time after local midnight.
 The same preview file rolls forward. Future notes stay out of today's HTML and ZIP.
@@ -3392,6 +3394,8 @@ a fresh lookup. After a time zone change, omit the old start and recheck dates
 in existing copy even when the show kept its start time.
 The plan covers only the next station day. Supplying a different start
 returns `no_programme`. Channel arguments use the station's channel ID.
+On a `missing` row, `reason="programme_changed"` means the last edit at
+this hour belongs to another production. Read the new lineup and choices.
 For each `missing` row, its `suggested_call` opens `brief` with the channel
 ID and **the show's** start. This read rechecks access and the current show.
 Leave `prepared` and `withdrawn` rows alone. File `prepare` with

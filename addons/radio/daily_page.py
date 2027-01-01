@@ -312,7 +312,8 @@ class Book:
         return body
 
     def schedule(self, air=(), *, preview=False):
-        current, upcoming, past, rows, missing = [], [], [], [], []
+        current, upcoming, past, rows = [], [], [], []
+        missing, withdrawn = [], []
         starts, selections, related = SongStarts(air), [], []
         lines, solo = _standalone_lines(air), []
         at = self.edition.at
@@ -325,7 +326,12 @@ class Book:
             planned = self.when(row["start"], "%H:%M")
             finish = "24:00" if row["end"] == self.edition.end else self.when(row["end"], "%H:%M")
             active = row["start"] <= at < row["end"]
+            state = row.get("brief_state") if preview else None
             status = "준비 메모 있음" if note else "회차 메모 없음"
+            if state == "withdrawn":
+                status = "제작진이 메모 철회"
+            elif state == "replaced":
+                status = "편성 변경 · 새 메모 필요"
             if not row["key"]:
                 status = "낭독 편성" if row["format"] == "reading" else "진행 미정"
             phase = "현재 시간대" if active else "예정" if row["start"] > at else "지난 시간대"
@@ -341,6 +347,10 @@ class Book:
             prepared = self.when(note.get("prepared_at"), "%m.%d %H:%M")
             if note:
                 body += working_copy(f'제작 메모 {row["version"]}판 · {author} · {prepared}', note["body"])
+            elif state == "withdrawn":
+                body += paragraph("준비 현황", "이 회차의 메모를 철회했습니다. 새 원고 요청에서 제외합니다.")
+            elif state == "replaced":
+                body += paragraph("준비 현황", "이 시간의 편성이 바뀌었습니다. 현재 출연진과 선곡을 보고 새 메모를 준비하세요.")
             elif row["key"]:
                 body += paragraph("준비 현황", "이 회차에 유효한 메모가 아직 없습니다.")
             body += self.solo(row, lines, solo, preview)
@@ -366,7 +376,9 @@ class Book:
                               f'{finish}까지 · {host} · {phase} · {status}',
                               body, opened=active))
             if preview:
-                if row["key"] and not note:
+                if state == "withdrawn":
+                    withdrawn.append(cards[-1])
+                elif row["key"] and not note:
                     missing.append(cards[-1])
                 continue
             rows.append([channel, begin, finish, row["title"], host, panel, row["topic"], row["audience"], row["aim"],
@@ -374,7 +386,9 @@ class Book:
                          prepared, note.get("body"), " ".join(references), planned])
         if preview:
             self.tabs["programmes"] = ("전체 편성", "패널은 초대 후보입니다. 준비한 곡도 방송 중에 바뀔 수 있습니다.", upcoming)
-            self.tabs["missing"] = ("메모 없는 회차", "메모가 없거나 제작진이 철회한 진행 회차입니다.", missing)
+            self.tabs["missing"] = ("메모 없는 회차", "새로 준비할 회차입니다. 철회한 메모는 따로 모았습니다.", missing)
+            if withdrawn:
+                self.tabs["withdrawn"] = (f"철회한 회차 {len(withdrawn)}개", "제작진이 메모를 거둔 회차입니다.", withdrawn)
             return
         # Put today's active and upcoming shows first. The CSV stays in airtime order.
         self.sheets["solo.csv"] = sheet(
@@ -678,7 +692,7 @@ def render_preview(edition) -> bytes:
     hosted = [row for row in edition.programmes if row["key"]]
     prepared = sum(bool(row["note"]) for row in hosted)
     stats = (("채널", len(edition.station.channels)), ("편성", len(edition.programmes)),
-             ("메모 있음", prepared), ("메모 없음", len(hosted) - prepared))
+             ("메모 있음", prepared), ("메모 필요", len(book.tabs["missing"][2])))
     return page(edition, book.tabs, stats, [], local=True, preview=True)
 
 

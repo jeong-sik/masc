@@ -76,6 +76,25 @@ def brief_key(channel, programme, language, host, booking):
     return identity("radio-brief-v1", channel, programme, language, host, booking)
 
 
+def brief_state(db, channel, start, key) -> tuple[str, int]:
+    """The desk and the private preview agree on which slots still need copy."""
+    row = db.execute(
+        """SELECT programme, version, body IS NULL AS withdrawn FROM programme_briefs
+           WHERE channel=? AND slot_start=? ORDER BY version DESC LIMIT 1""", (channel, start)
+    ).fetchone()
+    if not row:
+        return "missing", 0
+    if row["programme"] == key:
+        return ("withdrawn" if row["withdrawn"] else "prepared"), row["version"]
+    # Returning to a prior production honours its withdrawal without reviving its text.
+    previous = db.execute(
+        """SELECT body IS NULL AS withdrawn FROM programme_briefs
+           WHERE channel=? AND slot_start=? AND programme=? ORDER BY version DESC LIMIT 1""",
+        (channel, start, key),
+    ).fetchone()
+    return ("withdrawn" if previous and previous["withdrawn"] else "missing"), row["version"]
+
+
 def latest_brief(db, channel, start, key, *, excerpts_at=None):
     # Only consider the newest edit for this time, even across reschedules.
     row = db.execute(
@@ -137,26 +156,12 @@ class ProgrammeBriefs:
         return start, end, identity("radio-day-plan", ch.id, ch.brief_editor, date)
 
     def _plan_entry(self, slot, day):
-        row = self.store.db.execute(
-            """SELECT programme, version, body IS NULL AS withdrawn FROM programme_briefs
-               WHERE channel=? AND slot_start=? ORDER BY version DESC LIMIT 1""", (slot.channel, slot.start)
-        ).fetchone()
-        if row and row["programme"] == slot.key:
-            return {"status": "withdrawn" if row["withdrawn"] else "prepared"}
-        if row:
-            # Restoring an earlier production cannot bring its prose back.
-            # Its last explicit withdrawal still rules out a new commission.
-            previous = self.store.db.execute(
-                """SELECT body IS NULL AS withdrawn FROM programme_briefs
-                   WHERE channel=? AND slot_start=? AND programme=? ORDER BY version DESC LIMIT 1""",
-                (slot.channel, slot.start, slot.key),
-            ).fetchone()
-            if previous and previous["withdrawn"]:
-                return {"status": "withdrawn"}
-        # A new shift can occupy this hour between consultation and filing.
-        # Key each invitation to the seen production, never to the hour alone.
-        return {"status": "missing", "edition": identity("radio-plan-entry", day[2], slot.key,
-                                                         row["version"] if row else 0)}
+        state, version = brief_state(self.store.db, slot.channel, slot.start, slot.key)
+        if state != "missing":
+            return {"status": state}
+        # Key the invitation to this production even when it occupies a reused hour.
+        return {"status": state, "edition": identity("radio-plan-entry", day[2], slot.key, version),
+                **({"reason": "programme_changed"} if version else {})}
 
     def _day_shows(self, st, ch, day):
         start = day[0]

@@ -63,7 +63,8 @@ val synthesis_to_wire : Panel_types.judge_synthesis -> Yojson.Safe.t
 (** [of_string]이 쓰는 typed field 정의에서 파생된 JSON output schema. *)
 val output_schema : Yojson.Safe.t
 
-(** JSON 문자열 파싱 편의. ```json 코드펜스를 허용하고 벗긴 뒤 [of_json]. *)
+(** JSON 한 건을 읽는다. 언어를 생략하거나 JSON으로 지정한 코드 블록은
+    시작과 끝이 각각 독립된 행일 때만 허용한다. 중복 필드는 거절한다. *)
 val of_string : string -> (Panel_types.judge_synthesis, string) result
 
 type parse_failure = Invalid_json of string | Invalid_synthesis of string

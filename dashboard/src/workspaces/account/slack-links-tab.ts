@@ -12,7 +12,8 @@
 import { html } from '../../lib/html'
 import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { classifyOutboxApiError } from '../../core/mutation-outbox'
+import { useLatestRead, useOneWrite } from '../../lib/use-request'
 import { useUnnamedReads } from '../../core/followed-reads'
 import { pushShellToast } from '../../shell/shell-state'
 import {
@@ -33,10 +34,7 @@ type Read =
   | { readonly kind: 'loaded'; readonly value: SlackLinks }
 
 /** At most one request of the tab is out at a time. The start's ends when the page is handed Slack's address. */
-type Busy =
-  | { readonly kind: 'connecting' }
-  | { readonly kind: 'taking-code' }
-  | { readonly kind: 'unlinking'; readonly linkId: string }
+type Busy = 'connecting' | 'taking-code' | `unlinking:${string}`
 
 /** Leaves the dashboard for Slack. The same tab goes, so the transaction cookie the start set goes with it. */
 function leaveFor(url: string): void {
@@ -45,84 +43,87 @@ function leaveFor(url: string): void {
 
 export function SlackLinksTab(): ReactElement {
   const [read, setRead] = useState<Read>({ kind: 'loading' })
-  const [busy, setBusy] = useState<Busy | null>(null)
+  const { running: busy, run: write } = useOneWrite<Busy>()
+  const { loading, run: readLatest } = useLatestRead()
   const [confirming, setConfirming] = useState<string | null>(null)
   const [banner, setBanner] = useState<string | null>(null)
   const [code, setCode] = useState<SlackLinkCode | null>(null)
-  const mountedRef = useRef(true)
-  const loadAbortRef = useRef<AbortController | null>(null)
+  const visit = useRef(0)
 
-  const reload = useCallback(async () => {
-    loadAbortRef.current?.abort()
-    const ctrl = new AbortController()
-    loadAbortRef.current = ctrl
-    const startEpoch = currentSessionEpoch()
-    setRead((prev) => (prev.kind === 'loaded' ? prev : { kind: 'loading' }))
-    const res = await listSlackLinks(ctrl.signal)
-    if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
-    if (res.ok) setRead({ kind: 'loaded', value: res.value })
-    else if (!isMoot(res.error)) setRead({ kind: 'failed', words: slackLinkFailureWords('read', res.error) })
-  }, [])
-
-  // The workspace keys this tab by the session epoch, so a new session mounts a new tab and reads again.
-  useEffect(() => {
-    mountedRef.current = true
-    void reload()
-    return () => {
-      mountedRef.current = false
-      loadAbortRef.current?.abort()
+  const reload = useCallback(() => readLatest(async (signal, wanted) => {
+    setRead(prev => prev.kind === 'loaded' ? prev : { kind: 'loading' })
+    const res = await listSlackLinks(signal)
+    if (!wanted()) return
+    if (res.ok) {
+      setRead({ kind: 'loaded', value: res.value })
+      setConfirming(id => res.value.links.some(link => link.linkId === id) ? id : null)
+    } else if (!isMoot(res.error)) {
+      setCode(null)
+      setConfirming(null)
+      setRead({ kind: 'failed', words: slackLinkFailureWords('read', res.error) })
     }
+  }), [readLatest])
+
+  // The workspace keys this tab by the session epoch. A page restored from
+  // the back-forward cache is the same component, but a different visit.
+  useEffect(() => {
+    void reload()
+    const hide = () => {
+      visit.current++
+      setCode(null)
+      setConfirming(null)
+    }
+    window.addEventListener('pagehide', hide)
+    return () => window.removeEventListener('pagehide', hide)
   }, [reload])
   useUnnamedReads(() => { void reload() })
 
-  const connect = async () => {
-    if (busy !== null) return
-    const startEpoch = currentSessionEpoch()
-    setBusy({ kind: 'connecting' })
+  useEffect(() => {
+    if (!code) return
+    const timer = setTimeout(() => setCode(old => old === code ? null : old), Math.max(0, code.expiresAtMs - Date.now()))
+    return () => clearTimeout(timer)
+  }, [code])
+
+  const connect = () => write('connecting', async wanted => {
+    const started = visit.current
     setBanner(null)
     const res = await startSlackLink()
-    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    setBusy(null)
-    // The tab is free again once the page has the address: a page that asks before it unloads (unsaved patchbay
-    // or music drafts) can keep the person here, and no event says so. A page restored from the back-forward
-    // cache comes back free as well.
+    if (!wanted() || started !== visit.current) return
     if (res.ok) leaveFor(res.value)
     else if (!isMoot(res.error)) setBanner(slackLinkFailureWords('start', res.error))
-  }
+  })
 
-  const takeCode = async () => {
-    if (busy !== null) return
-    const startEpoch = currentSessionEpoch()
-    setBusy({ kind: 'taking-code' })
+  const takeCode = () => write('taking-code', async wanted => {
+    const started = visit.current
     setBanner(null)
+    // Issuing another code invalidates the previous one, even if we lose
+    // the new answer.
+    setCode(null)
     const res = await takeSlackLinkCode()
-    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    setBusy(null)
+    if (!wanted() || started !== visit.current) return
     if (res.ok) setCode(res.value)
     else if (!isMoot(res.error)) setBanner(slackLinkFailureWords('code', res.error))
-  }
+  })
 
-  const unlink = async (linkId: string) => {
-    if (busy !== null) return
-    const startEpoch = currentSessionEpoch()
-    setBusy({ kind: 'unlinking', linkId })
+  const unlink = (linkId: string) => write(`unlinking:${linkId}`, async wanted => {
+    if (loading) return
     setBanner(null)
     const res = await unlinkSlackLink(linkId)
-    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    setBusy(null)
+    if (!wanted()) return
     setConfirming(null)
     if (res.ok) {
       pushShellToast(words.unlinked, 'success')
-      void reload()
-      return
+    } else {
+      if (isMoot(res.error)) return
+      const uncertain = classifyOutboxApiError(res.error) === 'reconciling'
+      setBanner(uncertain ? 'Slack 연결 해제 결과를 확인하지 못했습니다. 최신 목록을 확인하세요.' : slackLinkFailureWords('unlink', res.error))
+      if (!uncertain && res.error.kind !== 'not_found') return
     }
-    if (isMoot(res.error)) return
-    setBanner(slackLinkFailureWords('unlink', res.error))
-    if (res.error.kind === 'not_found') void reload()
-  }
+    await reload()
+  })
 
   const row = (link: SlackLink) => {
-    const unlinkingHere = busy?.kind === 'unlinking' && busy.linkId === link.linkId
+    const unlinkingHere = busy === `unlinking:${link.linkId}`
     return html`
       <li key=${link.linkId} className="ap-acct-row ap-acct-row--col" data-slack-link-id=${link.linkId}>
         <div className="ap-acct-row-split">
@@ -136,7 +137,7 @@ export function SlackLinksTab(): ReactElement {
                 type="button"
                 className="btn-ghost"
                 data-action="unlink"
-                disabled=${busy !== null}
+                disabled=${busy !== null || loading}
                 onClick=${() => setConfirming(link.linkId)}
               >
                 ${words.unlink}
@@ -152,7 +153,7 @@ export function SlackLinksTab(): ReactElement {
                 type="button"
                 className="btn-primary ap-danger-solid"
                 data-action="confirm-unlink"
-                disabled=${busy !== null}
+                disabled=${busy !== null || loading}
                 onClick=${() => { void unlink(link.linkId) }}
               >
                 ${unlinkingHere ? words.unlinking : words.unlinkConfirm}
@@ -183,10 +184,10 @@ export function SlackLinksTab(): ReactElement {
                 type="button"
                 className="btn-primary"
                 data-action="connect"
-                disabled=${busy !== null}
+                disabled=${busy !== null || loading}
                 onClick=${() => { void connect() }}
               >
-                ${busy?.kind === 'connecting' ? words.connecting : words.connect}
+                ${busy === 'connecting' ? words.connecting : words.connect}
               </button>
             `}
             <${RefreshButton} onRefresh=${reload} />
@@ -220,10 +221,10 @@ export function SlackLinksTab(): ReactElement {
                 type="button"
                 className="btn-ghost"
                 data-action="take-code"
-                disabled=${busy !== null}
+                disabled=${busy !== null || loading}
                 onClick=${() => { void takeCode() }}
               >
-                ${busy?.kind === 'taking-code' ? words.takingCode : code ? words.takeAnotherCode : words.takeCode}
+                ${busy === 'taking-code' ? words.takingCode : code ? words.takeAnotherCode : words.takeCode}
               </button>
             </div>
           </header>

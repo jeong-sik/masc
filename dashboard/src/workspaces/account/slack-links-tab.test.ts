@@ -12,8 +12,9 @@ import { buildPaletteCommands } from '../../shell/command-palette'
 import { AccountWorkspace } from './index'
 import { SLACK_LINK_CODE_PATH, SLACK_LINK_START_PATH, SLACK_LINK_UNLINK_PATH, SLACK_LINKS_PATH } from './slack-links-wire'
 
+const LINK_CODE = 'masc-link-' + '0a'.repeat(16)
 const CSRF = 'csrf-slack-1'
-const SLACK_AUTHORIZE = 'https://slack.com/openid/connect/authorize?state=s&nonce=n'
+const SLACK_AUTHORIZE = 'https://slack.com/openid/connect/authorize?response_type=code&client_id=k&scope=openid&redirect_uri=https%3A%2F%2Fexample.org%2Fauth%2Fslack%2Flink%2Fcallback&state=s&nonce=n'
 
 function jsonResp(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -36,7 +37,7 @@ function slackServer(options: {
   list?: () => Response | Promise<Response>
   start?: () => Response
   unlink?: (linkId: string) => Response
-  code?: () => Response
+  code?: () => Response | Promise<Response>
 } = {}) {
   const links = options.links ?? []
   const sent: Sent[] = []
@@ -138,6 +139,15 @@ describe('Account → Slack (SlackLinksTab)', () => {
     expect(container.querySelector('[role="status"]')).toBeNull()
   })
 
+  it('keeps a provisional list out of both the empty and connected states', async () => {
+    slackServer({ list: () => jsonResp({ slack_links: [LINK_A], connect: true }, 202) })
+    await openTab()
+    await waitFor(() => expect(container.querySelector('[data-testid="slack-link-read-failed"]')).not.toBeNull())
+    expect(button(container, 'connect')).toBeNull()
+    expect(button(container, 'unlink')).toBeNull()
+    expect(container.querySelector('[data-testid="slack-link-empty"]')).toBeNull()
+  })
+
   it('shows a player the tab and the empty state', async () => {
     authSession.value = makePlayerSession()
     const { sent } = slackServer()
@@ -186,6 +196,21 @@ describe('Account → Slack (SlackLinksTab)', () => {
     expect(button(container, 'connect')?.disabled).toBe(false)
   })
 
+  it.each([
+    [202, SLACK_AUTHORIZE],
+    [200, SLACK_AUTHORIZE.replace('slack.com', 'example.org')],
+    [200, SLACK_AUTHORIZE.replace('/authorize', '/another')],
+    [200, SLACK_AUTHORIZE + '&state=another'],
+  ] as const)('stays on the page for an unconfirmed sign-in (%i, %s)', async (status, address) => {
+    const leave = vi.spyOn(window.location, 'assign').mockImplementation(() => {})
+    slackServer({ start: () => jsonResp({ authorization_url: address }, status) })
+    await openTab()
+    await waitFor(() => expect(button(container, 'connect')?.disabled).toBe(false))
+    await act(async () => { fireEvent.click(button(container, 'connect')!) })
+    await waitFor(() => expect(container.querySelector('[data-testid="slack-link-banner"]')).not.toBeNull())
+    expect(leave).not.toHaveBeenCalled()
+  })
+
   it('unlinks only after an inline confirmation, with the CSRF header, and reads the list again', async () => {
     const { sent } = slackServer({ links: [LINK_A, LINK_B] })
     await openTab()
@@ -214,7 +239,33 @@ describe('Account → Slack (SlackLinksTab)', () => {
     expect(shellToasts.value.map(toast => toast.message)).toContain('Slack 계정 연결을 끊었습니다.')
   })
 
-  it('says a link that is gone, and reads the list again', async () => {
+  it.each([200, 202, 503])('rechecks a possibly completed unlink without repeating it (%i)', async status => {
+    let reads = 0
+    let release!: (value: Response) => void
+    const fresh = new Promise<Response>(resolve => { release = resolve })
+    const { sent } = slackServer({
+      list: () => ++reads === 1 ? jsonResp({ slack_links: [LINK_A], connect: true }) : fresh,
+      unlink: () => jsonResp({ ok: true }, status),
+    })
+    await openTab()
+    await waitFor(() => expect(button(container, 'unlink')?.disabled).toBe(false))
+    await act(async () => { fireEvent.click(button(container, 'unlink')!) })
+    const confirm = button(container, 'confirm-unlink')!
+    await act(async () => {
+      fireEvent.click(confirm)
+      fireEvent.click(confirm)
+    })
+    await waitFor(() => expect(reads).toBe(2))
+    expect(button(container, 'unlink')?.disabled).toBe(true)
+    expect(container.querySelector('[data-testid="slack-link-banner"]')).not.toBeNull()
+    expect(shellToasts.value).toHaveLength(0)
+    await act(async () => { release(jsonResp({ slack_links: [LINK_B], connect: true })) })
+    await waitFor(() => expect(container.querySelector('[data-slack-link-id="slack-link-b"]')).not.toBeNull())
+    expect(container.querySelector('[data-slack-link-id="slack-link-a"]')).toBeNull()
+    expect(sent.filter(r => r.method === 'POST')).toHaveLength(1)
+  })
+
+  it('rechecks the link when the server cannot find it for this person', async () => {
     const { sent } = slackServer({
       links: [LINK_A],
       unlink: () => jsonResp({ error: 'this person has no Slack link slack-link-a' }, 404),
@@ -224,7 +275,7 @@ describe('Account → Slack (SlackLinksTab)', () => {
     await act(async () => { fireEvent.click(button(container, 'unlink')!) })
     await act(async () => { fireEvent.click(button(container, 'confirm-unlink')!) })
     await waitFor(() => expect(container.querySelector('[data-testid="slack-link-banner"]')?.textContent)
-      .toBe('이 연결은 이미 없습니다. 목록을 다시 읽습니다.'))
+      .toBe('이 계정에서 해당 연결을 찾지 못했습니다. 목록을 다시 읽습니다.'))
     await waitFor(() => expect(sent.filter(request => request.url === SLACK_LINKS_PATH)).toHaveLength(2))
   })
 
@@ -249,10 +300,10 @@ describe('Account → Slack (SlackLinksTab)', () => {
   })
 
   it('takes a one-time code with the CSRF header and an empty body, and shows it with its warning, without a Slack client', async () => {
-    const CODE = '0123456789abcdef0123456789abcdef'
+    const CODE = LINK_CODE
     const { sent } = slackServer({
       connect: false,
-      code: () => jsonResp({ code: CODE, expires_at_ms: Date.UTC(2026, 11, 17, 12, 10) }),
+      code: () => jsonResp({ code: CODE, expires_at_ms: Date.now() + 60_000 }),
     })
     await openTab()
     await waitFor(() => expect(button(container, 'take-code')).not.toBeNull())
@@ -267,6 +318,58 @@ describe('Account → Slack (SlackLinksTab)', () => {
     expect(sent.filter(request => request.url === SLACK_LINK_CODE_PATH)).toEqual([
       { url: SLACK_LINK_CODE_PATH, method: 'POST', csrf: CSRF, body: {} },
     ])
+  })
+
+  it.each([
+    [202, LINK_CODE, 60_000],
+    [200, LINK_CODE.replace('link', 'owner'), 60_000],
+    [200, LINK_CODE, -1],
+  ] as const)('retires the old code even when its replacement is doubtful (%i, %s, %i)', async (status, code, ttl) => {
+    let issued = 0
+    slackServer({ code: () => ++issued === 1
+      ? jsonResp({ code: LINK_CODE, expires_at_ms: Date.now() + 60_000 })
+      : jsonResp({ code, expires_at_ms: Date.now() + ttl }, status) })
+    await openTab()
+    await waitFor(() => expect(button(container, 'take-code')?.disabled).toBe(false))
+    await act(async () => { fireEvent.click(button(container, 'take-code')!) })
+    await waitFor(() => expect(container.querySelector('[data-testid="slack-link-code"]')).not.toBeNull())
+    await act(async () => { fireEvent.click(button(container, 'take-code')!) })
+    await waitFor(() => expect(container.querySelector('[data-testid="slack-link-banner"]')).not.toBeNull())
+    expect(container.querySelector('[data-testid="slack-link-code"]')).toBeNull()
+    expect(issued).toBe(2)
+  })
+
+  it('discards a late code across pagehide without a second issue', async () => {
+    let release!: (value: Response) => void
+    const pending = new Promise<Response>(resolve => { release = resolve })
+    const { sent } = slackServer({ code: () => pending })
+    await openTab()
+    await waitFor(() => expect(button(container, 'take-code')?.disabled).toBe(false))
+    await act(async () => {
+      fireEvent.click(button(container, 'take-code')!)
+      fireEvent.click(button(container, 'take-code')!)
+      window.dispatchEvent(new Event('pagehide'))
+    })
+    await act(async () => { release(jsonResp({ code: LINK_CODE, expires_at_ms: Date.now() + 60_000 })) })
+    await waitFor(() => expect(button(container, 'take-code')?.disabled).toBe(false))
+    expect(container.querySelector('[data-testid="slack-link-code"]')).toBeNull()
+    expect(sent.filter(r => r.method === 'POST')).toHaveLength(1)
+  })
+
+  it('hides the code on its deadline without another network read', async () => {
+    const { sent } = slackServer({ code: () => jsonResp({ code: LINK_CODE, expires_at_ms: Date.now() + 5000 }) })
+    await openTab()
+    await waitFor(() => expect(button(container, 'take-code')?.disabled).toBe(false))
+    vi.useFakeTimers()
+    try {
+      await act(async () => { fireEvent.click(button(container, 'take-code')!) })
+      expect(container.querySelector('[data-testid="slack-link-code"]')).not.toBeNull()
+      act(() => { vi.advanceTimersByTime(5000) })
+      expect(container.querySelector('[data-testid="slack-link-code"]')).toBeNull()
+      expect(sent).toHaveLength(2)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('says a code it could not take, and shows none', async () => {

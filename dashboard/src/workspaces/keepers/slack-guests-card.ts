@@ -150,6 +150,11 @@ function stillPending(guests: SlackGuests, code: SlackGuestCode | null): boolean
       && invitation.issuedAtMs === ref.issuedAtMs && invitation.expiresAtMs === ref.expiresAtMs)
 }
 
+// Changing tabs can unmount the issuing panel before the server answers.
+// The new panel may await completion, never the one-time value.
+const issuing = new Map<string, Promise<void>>()
+const issueKey = (keeper: string) => JSON.stringify([currentSessionEpoch(), keeper])
+
 export function SlackGuestsCard(props: SlackGuestsCardProps): ReactElement {
   const key = JSON.stringify([sessionEpoch.value, props.keeperName, keeperOwnershipKey(props.ownership)])
   return html`<${OwnerPanel} key=${key} ...${props} />`
@@ -164,6 +169,7 @@ function OwnerPanel({ keeperName, ownership, noBot = false, route }: SlackGuests
   const [banner, setBanner] = useState<{ action: Change; message: string } | null>(null)
   const mountedRef = useRef(true)
   const loadAbortRef = useRef<AbortController | null>(null)
+  const visit = useRef(0)
   const write = useRef<'idle' | 'writing' | 'refresh-after-write'>('idle')
   const guests = read.kind === 'loaded' ? read.guests : null
   const profiles = useSlackProfiles(keeperName, guests)
@@ -182,6 +188,11 @@ function OwnerPanel({ keeperName, ownership, noBot = false, route }: SlackGuests
       setCode(null)
       setOwnerCode(null)
       setConfirming(null)
+    }
+    const previous = issuing.get(issueKey(keeperName))
+    if (previous) {
+      await previous
+      if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
     }
     const res = await listSlackGuests(keeperName, ctrl.signal)
     if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
@@ -211,6 +222,13 @@ function OwnerPanel({ keeperName, ownership, noBot = false, route }: SlackGuests
 
   useEffect(() => {
     mountedRef.current = true
+    const hide = () => {
+      visit.current++
+      setOwnerCode(null)
+      setCode(null)
+      setConfirming(null)
+    }
+    window.addEventListener('pagehide', hide)
     let queued = false
     const stop = followReads(['gate_connectors', 'patchbay'], () => {
       if (queued) return
@@ -223,6 +241,7 @@ function OwnerPanel({ keeperName, ownership, noBot = false, route }: SlackGuests
     })
     void reload()
     return () => {
+      window.removeEventListener('pagehide', hide)
       stop()
       queued = false
       mountedRef.current = false
@@ -292,15 +311,25 @@ function OwnerPanel({ keeperName, ownership, noBot = false, route }: SlackGuests
     finishWrite(stale ? 'reload' : 'if-changed')
   }
 
+  // A 200 can contain the roster but no answer about unused invitations.
+  // Reissuing after a lost reply would add a second invitation.
+  const canIssue = guests?.owner.state === 'active' && guests.invitations !== null
   const takeCode = async () => {
+    if (!canIssue || write.current !== 'idle') return
+    const key = issueKey(keeperName)
+    if (issuing.has(key)) return reload()
     if (!beginWrite({ kind: 'taking-code' })) return
     const startEpoch = currentSessionEpoch()
     setCode(null)
     setConfirming(null)
-    const res = await takeSlackGuestCode(keeperName)
+    const started = visit.current
+    const request = takeSlackGuestCode(keeperName)
+    const finished = () => { issuing.delete(key) }
+    issuing.set(key, request.then(finished, finished))
+    const res = await request
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     if (res.ok) {
-      setCode(res.value)
+      if (started === visit.current) setCode(res.value)
       const invitation = res.value.invitation
       setRead(current => {
         if (current.kind !== 'loaded' || !current.guests.invitations) return current
@@ -344,11 +373,12 @@ function OwnerPanel({ keeperName, ownership, noBot = false, route }: SlackGuests
   const register = async () => {
     if (!beginWrite({ kind: 'registering' })) return
     const epoch = currentSessionEpoch()
+    const started = visit.current
     const res = await registerSlackOwner(keeperName)
     if (!mountedRef.current || !isEpochCurrent(epoch)) return
     if (res.ok) {
       finishWrite('stop')
-      window.location.assign(res.value)
+      if (started === visit.current) window.location.assign(res.value)
     } else mutationFailed('register', res.error)
   }
 
@@ -356,10 +386,11 @@ function OwnerPanel({ keeperName, ownership, noBot = false, route }: SlackGuests
     if (!beginWrite({ kind: 'taking-owner-code' })) return
     const epoch = currentSessionEpoch()
     setOwnerCode(null)
+    const started = visit.current
     const res = await takeSlackOwnerCode(keeperName)
     if (!mountedRef.current || !isEpochCurrent(epoch)) return
     if (res.ok) {
-      setOwnerCode(res.value)
+      if (started === visit.current) setOwnerCode(res.value)
       finishWrite('if-changed')
     } else mutationFailed('owner-code', res.error)
   }
@@ -620,7 +651,7 @@ function OwnerPanel({ keeperName, ownership, noBot = false, route }: SlackGuests
               ${words.reviewMemory}
             </a>
           `}
-          <button type="button" className="btn-primary" data-action="take-code" disabled=${busy !== null}
+          <button type="button" className="btn-primary" data-action="take-code" disabled=${!canIssue || busy !== null}
             onClick=${() => { void takeCode() }}>
             ${busy?.kind === 'taking-code' ? words.takingCode : code ? words.takeAnotherCode : words.takeCode}
           </button>

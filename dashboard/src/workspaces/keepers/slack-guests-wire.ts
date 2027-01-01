@@ -2,6 +2,7 @@
 import { apiReadOnce, apiMutate, type ApiError } from '../../core/transport'
 import type { Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
+import { slackAnswer, slackControlCode, slackRemoval } from '../../lib/slack-control'
 
 export type SlackOwner =
   | { readonly state: 'unregistered' | 'another' | 'suspended' }
@@ -287,18 +288,17 @@ export function decodeSlackProfiles(raw: unknown): SlackProfiles {
 
 export function decodeSlackGuestCode(raw: unknown): SlackGuestCode {
   if (!isRecord(raw)) throw new Error('Invalid Slack guest code')
-  const code = nonEmptyString(raw.code)
-  if (!code || code === raw.invitation_id) throw new Error('Expected a one-time code')
+  const code = slackControlCode('guest', raw.code)
+  if (code === raw.invitation_id) throw new Error('Expected a one-time code')
   const invitation = decodeInvitation(raw)
   return { code, invitation, expiresAtMs: invitation.expiresAtMs, appName: nonEmptyString(raw.app_name) }
 }
 
-// Both removal routes confirm a completed change with 204. In particular,
-// an accepted request or an intermediary's HTML page confirms no removal.
-function removalReceipt(_raw: unknown, status: number): null {
-  if (status !== 204) throw new Error('Missing Slack removal confirmation')
-  return null
-}
+const guestCodeAnswer = slackAnswer(raw => {
+  const issued = decodeSlackGuestCode(raw)
+  if (issued.expiresAtMs <= Date.now()) throw new Error('Slack 초대 코드 만료 시각을 확인하세요.')
+  return issued
+})
 
 export function withdrawSlackInvitation(
   keeperName: string,
@@ -309,7 +309,7 @@ export function withdrawSlackInvitation(
     'DELETE',
     `${SLACK_GUEST_CODES_PATH}/${encodeURIComponent(invitationId)}${keeperQuery(keeperName)}`,
     undefined,
-    { fetchImpl, decode: removalReceipt },
+    { fetchImpl, decode: slackRemoval },
   )
 }
 
@@ -322,7 +322,7 @@ export function listSlackGuests(
   // must never join a read begun by another view before that change.
   return apiReadOnce(
     { method: 'GET', path: `${SLACK_GUESTS_PATH}${keeperQuery(keeperName)}`, cache: 'no-store' },
-    { fetchImpl, signal, decode: decodeSlackGuests },
+    { fetchImpl, signal, decode: slackAnswer(decodeSlackGuests) },
   )
 }
 
@@ -334,7 +334,7 @@ export function readSlackProfiles(
 ): Promise<Result<SlackProfiles, ApiError>> {
   return apiReadOnce(
     { method: 'GET', path: `${SLACK_PROFILES_PATH}${keeperQuery(keeperName)}`, cache: 'no-store' },
-    { fetchImpl, signal, decode: decodeSlackProfiles },
+    { fetchImpl, signal, decode: slackAnswer(decodeSlackProfiles) },
   )
 }
 
@@ -347,7 +347,7 @@ export function revokeSlackGuest(
     'DELETE',
     `${SLACK_GUESTS_PATH}/${encodeURIComponent(grantId)}${keeperQuery(keeperName)}`,
     undefined,
-    { fetchImpl, decode: removalReceipt },
+    { fetchImpl, decode: slackRemoval },
   )
 }
 
@@ -359,6 +359,6 @@ export function takeSlackGuestCode(
     'POST',
     SLACK_GUEST_CODES_PATH,
     { keeper: keeperName },
-    { fetchImpl, decode: decodeSlackGuestCode },
+    { fetchImpl, decode: guestCodeAnswer },
   )
 }

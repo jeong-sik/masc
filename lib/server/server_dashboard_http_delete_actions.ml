@@ -1638,32 +1638,40 @@ let add_delete_action_routes router =
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/dashboard/tasks/delete" (fun state _agent_name req reqd ->
          Http.Request.read_body_async reqd (fun body_str ->
            try
-             let json = Yojson.Safe.from_string body_str in
-             match Safe_ops.json_string_opt "task_id" json with
-             | None ->
-                 respond_error ~request:req reqd (invalid_request "task_id")
-             | Some raw_task_id ->
-             match Masc_domain.task_deletion_task_id_of_string raw_task_id with
-             | Error msg ->
-                 respond_error ~status:`Bad_request ~request:req reqd
-                   (Printf.sprintf "invalid task_id: %s" msg)
-             | Ok validated_task_id ->
-             let task_id = Masc_domain.task_deletion_task_id_to_string validated_task_id in
-             let config = (Mcp_server.workspace_config state) in
-             match Workspace.delete_task_r config ~task_id with
-             | Ok outcome ->
-               let status, errors = match outcome with
-                 | Workspace.Task_deleted -> "deleted", []
-                 | Workspace.Task_already_absent -> "already_absent", []
-                 | Workspace.Task_delete_cleanup_failed errors -> "cleanup_failed", errors in
-               Http.Response.json_value ~request:req
-                 (`Assoc ["ok", `Bool (errors = []); "task_id", `String task_id;
-                   "task_deleted", `Bool true; "status", `String status;
-                   "errors", `List (List.map (fun error -> `String error) errors)]) reqd
-             | Error err ->
-                 respond_error ~status:`Internal_server_error ~request:req reqd
-                   (Printf.sprintf "task delete failed: %s"
-                      (Masc_domain.masc_error_to_string err))
+             let original = Yojson.Safe.from_string body_str in
+             match validate_expected_workspace state original with
+             | Error error -> respond_expected_workspace_error ~request:req reqd error
+             | Ok (config, json) ->
+               let target = match json with
+                 | `Assoc ["task_id", `String id] -> Some id
+                 | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> None in
+               match target with
+               | None -> respond_error ~request:req reqd (invalid_request "task_id")
+               | Some raw_task_id ->
+                 match Masc_domain.task_deletion_task_id_of_string raw_task_id with
+                 | Error msg ->
+                     respond_error ~status:`Bad_request ~request:req reqd
+                       (Printf.sprintf "invalid task_id: %s" msg)
+                 | Ok validated_task_id ->
+                   let task_id = Masc_domain.task_deletion_task_id_to_string validated_task_id in
+                   (* The same captured config passed the root check and performs the deletion.
+                      Older callers omit the precondition and get no workspace acknowledgement. *)
+                   let checked = match Yojson.Safe.Util.member "expected_workspace" original with
+                     | `Assoc _ as roots -> ["workspace", roots]
+                     | `List _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ -> [] in
+                   match Workspace.delete_task_r config ~task_id with
+                   | Ok outcome ->
+                       let status, errors = match outcome with
+                         | Workspace.Task_deleted -> "deleted", []
+                         | Workspace.Task_already_absent -> "already_absent", []
+                         | Workspace.Task_delete_cleanup_failed errors -> "cleanup_failed", errors in
+                       Http.Response.json_value ~request:req
+                         (`Assoc (["ok", `Bool (errors = []); "task_id", `String task_id;
+                           "task_deleted", `Bool true; "status", `String status;
+                           "errors", `List (List.map (fun error -> `String error) errors)] @ checked)) reqd
+                   | Error err ->
+                       respond_error ~status:`Internal_server_error ~request:req reqd
+                         (Printf.sprintf "task delete failed: %s" (Masc_domain.masc_error_to_string err))
            with Yojson.Json_error _ ->
              respond_error ~request:req reqd (invalid_request "task_id")
          )

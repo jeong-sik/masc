@@ -5422,8 +5422,10 @@ describe('workspaces/work', () => {
   })
 
   /** The list reads hold `task-1` only; every other id goes to the inspection read. */
+  const deleteWorkspace = { base_path: '/ws/masc', masc_root: '/ws/masc/.masc' }
   function taskLinkFetch(inspection: () => Response, other?: (url: string) => Response | undefined) {
-    return vi.fn(async (input: RequestInfo | URL) => {
+    return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (isWorkspacePathsRead(input, init)) return workspacePathsReply('/ws/masc')
       const url = String(input)
       const answered = other?.(url)
       if (answered) return answered
@@ -5624,9 +5626,10 @@ describe('workspaces/work', () => {
     expect(adminActions).toContain('Cancel Task')
   })
 
-  it('Tasks reads where a linked task is again after it deletes it', async () => {
+  it.each(['confirmed', 'another task'])('Tasks reads the linked task again after a deletion reply for %s', async receipt => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     let deleted = false
+    let posts = 0
     const fetchMock = taskLinkFetch(
       () => (deleted
         ? taskInspectionResponse('task-past', 'deletion_recorded', {
@@ -5637,8 +5640,12 @@ describe('workspaces/work', () => {
         })),
       (url) => {
         if (!url.startsWith('/api/v1/dashboard/tasks/delete')) return undefined
+        posts++
         deleted = true
-        return jsonResponse({ ok: true, task_id: 'task-past', task_deleted: true, status: 'deleted', errors: [] })
+        return jsonResponse({
+          ok: true, task_id: receipt === 'another task' && posts === 1 ? 'other' : 'task-past',
+          task_deleted: true, workspace: deleteWorkspace, status: posts === 1 ? 'deleted' : 'already_absent', errors: [],
+        })
       },
     )
     globalThis.fetch = fetchMock as typeof fetch
@@ -5669,9 +5676,52 @@ describe('workspaces/work', () => {
     await flushUi(12)
 
     expect(inspectedIds(fetchMock)).toHaveLength(2)
-    expect(container.querySelector('.md-detail [data-testid="task-deletion-recorded"]')).not.toBeNull()
+    const notice = () => container.querySelector('.md-detail [data-testid="task-deletion-recorded"]')
+    expect(notice()).not.toBeNull()
+    expect(posts).toBe(1)
+    if (receipt === 'another task') {
+      expect(shellToasts.value.some(toast => toast.message.includes('task-past 삭제 완료'))).toBe(false)
+      expect(mutationOutbox.isTargetReconciling('task', 'task-past')).toBe(true)
+      expect(notice()?.textContent).toContain('뒤처리 결과 미확인')
+      press(notice(), '뒤처리 다시 하기')
+      await vi.waitFor(() => expect(notice()?.textContent).toContain('뒤처리 끝남'))
+      expect(posts).toBe(2)
+      expect(mutationOutbox.isTargetReconciling('task', 'task-past')).toBe(false)
+    } else {
+      expect(shellToasts.value.some(toast => toast.message.includes('task-past 삭제 완료'))).toBe(true)
+    }
     expect(container.querySelector('.md-detail')!.textContent).not.toContain('Finished last week')
     expect(detailButtonNames()).not.toContain('Delete Task')
+  })
+
+  it('does not issue a deletion after leaving the task during its workspace read', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const read = taskLinkFetch(() => taskInspectionResponse('task-past', 'backlog', {
+      task: gqlTask({ id: 'task-past', title: 'Past task', status: 'done', assignee: null, priority: 2, goalId: null }),
+    }))
+    let finish: ((reply: Response) => void) | undefined
+    const sent: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).startsWith('/api/v1/dashboard/tasks/delete')) sent.push(String(input))
+      if (isWorkspacePathsRead(input, init)) return new Promise<Response>(resolve => { finish = resolve })
+      return read(input, init)
+    }) as typeof fetch
+    const view = render(
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId="task-past" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      { container },
+    )
+    const button = (text: string) =>
+      [...container.querySelectorAll<HTMLButtonElement>('.md-detail button')].find(b => b.textContent?.trim() === text)
+    await vi.waitFor(() => expect(button('Delete Task')).toBeDefined())
+    fireEvent.click(button('Delete Task')!)
+    fireEvent.click(button('삭제 확인')!)
+    await vi.waitFor(() => expect(finish).toBeDefined())
+    view.unmount()
+    await act(async () => {
+      finish!(workspacePathsReply(deleteWorkspace.base_path))
+      await flushUi(6)
+    })
+    expect(sent).toEqual([])
   })
 
   // The deletion record holds the cleanup of links and Keepers. A copy of the
@@ -5696,7 +5746,7 @@ describe('workspaces/work', () => {
           ? { status: 'cleanup_failed', errors: ['goal links unreadable'], cleanup: recorded }
           : { status: 'already_absent', errors: [], cleanup: 'VERIFIED' }
         return jsonResponse({
-          ok: answer.errors.length === 0, task_id: taskId, task_deleted: true, status: answer.status, errors: answer.errors,
+          ok: answer.errors.length === 0, task_id: taskId, task_deleted: true, workspace: deleteWorkspace, status: answer.status, errors: answer.errors,
         })
       },
     ) as typeof fetch
@@ -5722,6 +5772,8 @@ describe('workspaces/work', () => {
     press('뒤처리 다시 하기')
     await flushUi(12)
     expect(deletions).toHaveLength(2)
+    expect(said(`${taskId} 삭제 완료`)).toBe(false)
+    expect(said('이미 없습니다')).toBe(true)
     expect(notice()?.textContent).toContain('뒤처리 끝남')
     expect(detailButtonNames()).not.toContain('뒤처리 다시 하기')
   })
@@ -5734,9 +5786,9 @@ describe('workspaces/work', () => {
     let listed = [gqlTask({ id: 'task-1', title: 'First task', status: 'todo', assignee: null, priority: 1, goalId: null }), kept]
     const read = taskLinkFetch(() => taskInspectionUnavailable(), (url) => (isTasksGql(url) ? gqlTasks(listed) : undefined))
     let answerDeletion: (response: Response) => void = () => {}
-    globalThis.fetch = vi.fn((input: RequestInfo | URL) => (String(input).startsWith('/api/v1/dashboard/tasks/delete')
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => (String(input).startsWith('/api/v1/dashboard/tasks/delete')
       ? new Promise<Response>((resolve) => { answerDeletion = resolve })
-      : read(input))) as typeof fetch
+      : read(input, init))) as typeof fetch
     const onNavigate = vi.fn()
     render(
       html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" onNavigate=${onNavigate} onInspect=${vi.fn()} />`,
@@ -5760,7 +5812,7 @@ describe('workspaces/work', () => {
     expect(container.querySelector('.md-detail h2')!.textContent).toBe('First task')
 
     answerDeletion(jsonResponse({
-      ok: false, task_id: 'task-1', task_deleted: true, status: 'cleanup_failed', errors: ['goal links unreadable'],
+      ok: false, task_id: 'task-1', task_deleted: true, workspace: deleteWorkspace, status: 'cleanup_failed', errors: ['goal links unreadable'],
     }))
     await flushUi(8)
     expect(onNavigate).toHaveBeenCalledWith('/work/tasks/task-1')
@@ -6743,7 +6795,8 @@ describe('workspaces/work', () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     let deleted = false
     let resolveDelete: ((res: Response) => void) | null = null
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (isWorkspacePathsRead(input, init)) return workspacePathsReply('/ws/masc')
       const url = String(input)
       if (url.startsWith('/api/v1/dashboard/tasks/delete')) {
         return new Promise<Response>((resolve) => {
@@ -6825,7 +6878,7 @@ describe('workspaces/work', () => {
     resolveDelete = null
     await act(async () => {
       finishDelete(jsonResponse({
-        ok: true, task_id: 'task-past', task_deleted: true, status: 'deleted', errors: [],
+        ok: true, task_id: 'task-past', task_deleted: true, workspace: deleteWorkspace, status: 'deleted', errors: [],
       }))
     })
     await vi.waitFor(() => {
@@ -6837,7 +6890,8 @@ describe('workspaces/work', () => {
   it('TasksTab restores focus to Delete Task on failed delete without stealing external focus', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     let resolveDelete: ((res: Response) => void) | null = null
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (isWorkspacePathsRead(input, init)) return workspacePathsReply('/ws/masc')
       const url = String(input)
       if (url.startsWith('/api/v1/dashboard/tasks/delete')) {
         return new Promise<Response>((resolve) => {

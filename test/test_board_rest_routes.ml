@@ -782,6 +782,49 @@ let test_dashboard_task_delete_rejects_invalid_task_id () =
   | Error message -> fail ("read_backlog_r failed after invalid delete: " ^ message)
 ;;
 
+let test_dashboard_task_delete_checks_the_selected_workspace () =
+  with_authenticated_activity_router ~prefix:"task-delete-scope-"
+  @@ fun ~fx:_ ~base_path:_ ~config ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor:_ ~admin_post ~worker:_ ~worker_actor:_ ->
+  let router = Server_dashboard_http_delete_actions.add_delete_action_routes router in
+  let post fields =
+    dispatch_json ~router ~headers:admin_post ~path:"/api/v1/dashboard/tasks/delete"
+      ~extra_headers:[] ~body:(Yojson.Safe.to_string (`Assoc fields)) () in
+  let created = Masc_test_deps.add_task config ~title:"selected" ~priority:3 ~description:"workspace check" in
+  let backlog () = Result.get_ok (Masc.Workspace.read_backlog_r config) in
+  let before = backlog () in
+  let id = created.task_id in
+  let address = "task_id", `String id in
+  let base = Unix.realpath config.Masc.Workspace.base_path
+  and root = Unix.realpath (Masc.Workspace.masc_dir config) in
+  let workspace path = `Assoc ["base_path",`String path; "masc_root",`String root] in
+  let current = "expected_workspace", workspace base in
+  List.iter (fun (fields, expected) ->
+      let status, _ = post fields in
+      check int "refused before mutation" expected status;
+      check bool "task and deletion history unchanged" true (backlog () = before))
+    [ [address; "task_id", `String "other"], 400;
+      [address; current; current], 400;
+      [address; "expected_workspace", `Null], 400;
+      [address; "expected_workspace", workspace (base ^ "-other")], 409 ];
+  let open Yojson.Safe.Util in
+  let check_receipt expected =
+    let code, reply = post [current; address] in
+    check int "accepted" 200 code;
+    check string "operation" expected (reply |> member "status" |> to_string);
+    check string "target" id (reply |> member "task_id" |> to_string);
+    check bool "checked roots" true (Yojson.Safe.equal (workspace base) (member "workspace" reply));
+    check bool "no task remains" true (reply |> member "task_deleted" |> to_bool);
+    check bool "cleanup complete" true (reply |> member "ok" |> to_bool);
+    check int "one durable deletion" 1 (List.length (backlog ()).task_deletion_receipts)
+  in
+  check_receipt "deleted";
+  check int "task actually gone" 0 (List.length (backlog ()).tasks);
+  check_receipt "already_absent";
+  let code, legacy = post [address] in
+  check int "older callers can still finish cleanup" 200 code;
+  check bool "no workspace acknowledgement without a precondition" false (List.mem_assoc "workspace" (to_assoc legacy))
+;;
+
 let test_board_pin_receipt () =
   with_authenticated_activity_router
     ~prefix:"board-pin-"
@@ -1641,5 +1684,7 @@ let () =
             "dashboard task delete rejects invalid task_id without writing receipt"
             `Quick
             test_dashboard_task_delete_rejects_invalid_task_id
+        ; test_case "dashboard task delete checks the workspace and distinguishes retries" `Quick
+            test_dashboard_task_delete_checks_the_selected_workspace
         ] )
     ]

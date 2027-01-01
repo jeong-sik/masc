@@ -12,7 +12,7 @@ module Reply = Lane_worker_reply
 
 let protocol = Yojson.Safe.to_string (`Assoc [ "radio_patchbay", `Int 1 ])
 
-let prepare env db ~settings ~now ~max_reply_bytes () =
+let prepare env db ~reader ~settings ~now ~max_reply_bytes () =
   let load () =
     let* settings = Option.to_result settings ~none:"An unprepared question needs its station settings" in
     let+ station = Radio_station.Config.load (Filename.concat settings "station.toml") in
@@ -27,7 +27,7 @@ let prepare env db ~settings ~now ~max_reply_bytes () =
       Radio_outside.Source.read ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env)
         ~domain_mgr:(Eio.Stdenv.domain_mgr env) url in
     { Radio_store.Script_question.title = page.title; text = page.text } in
-  Radio_worker.Intake.prepare db ~load ~now ~max_reply_bytes ~fetch
+  Radio_worker.Intake.prepare ~reader db ~load ~now ~max_reply_bytes ~fetch
 
 let answer ~prepare db ~now ~max_reply_bytes line =
   let invalid () = Reply.text ~is_error:true "Expected a radio host tool and its arguments" in
@@ -38,10 +38,27 @@ let answer ~prepare db ~now ~max_reply_bytes line =
      | Some tool -> Questions.answer ~prepare db ~now ~max_reply_bytes tool arguments)
   | Ok _ | Error _ -> invalid ()
 
-let serve env db ~settings ~max_reply_bytes =
+let serve env ~sw ~state ~settings ~max_reply_bytes =
   let clock = Eio.Stdenv.clock env in
   let now () = Eio.Time.now clock in
-  let prepare = prepare env db ~settings ~now ~max_reply_bytes in
+  let reader = Radio_worker.Intake.reader ~sw ~report:prerr_endline in
+  let connected = ref None in
+  let connect () =
+    match !connected with
+    | Some db -> Ok db
+    | None when not (Sys.file_exists (Filename.concat state "radio.sqlite3")) ->
+      Error "The station has not opened its records"
+    | None ->
+      let+ db = Database.open_ ~state in
+      Eio.Switch.on_release sw (fun () -> Database.close db);
+      connected := Some db;
+      db in
+  let exchange line =
+    match connect () with
+    | Error reason -> Reply.text ~is_error:true reason
+    | Ok db ->
+      let prepare = prepare env db ~reader ~settings ~now ~max_reply_bytes in
+      answer ~prepare db ~now ~max_reply_bytes line in
   let input = Eio.Buf_read.of_flow ~max_size:(max (1024 * 1024) (2 * max_reply_bytes)) (Eio.Stdenv.stdin env) in
   let send text = Eio.Flow.copy_string (text ^ "\n") (Eio.Stdenv.stdout env) in
   let rec read () =
@@ -49,27 +66,23 @@ let serve env db ~settings ~max_reply_bytes =
     | exception End_of_file -> 0
     | exception Eio.Buf_read.Buffer_limit_exceeded -> 1
     | line ->
-      answer ~prepare db ~now ~max_reply_bytes line
+      exchange line
       |> Mcp_protocol.Mcp_types.tool_result_to_yojson
       |> Yojson.Safe.to_string |> send;
       read () in
+  (* The greeting declares protocol compatibility. An unavailable file is
+     a failed exchange. The next request can open it on the same pipe. *)
   send protocol;
   read ()
 
 let run state settings max_reply_bytes =
   if max_reply_bytes <= 0 || max_reply_bytes > Sys.max_string_length / 2 then (
     prerr_endline "Invalid radio reply limit"; 2)
-  else if not (Sys.file_exists (Filename.concat state "radio.sqlite3")) then (
-    prerr_endline "The station has not opened its records"; 1)
   else
     Eio_main.run (fun env ->
       Eio.Switch.run (fun sw ->
         Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
-          match Database.open_ ~state with
-          | Error reason -> prerr_endline reason; 1
-          | Ok db ->
-            Fun.protect ~finally:(fun () -> Database.close db) (fun () ->
-              serve env db ~settings ~max_reply_bytes))))
+          Eio.Switch.run (fun sw -> serve env ~sw ~state ~settings ~max_reply_bytes))))
 
 let command =
   let folder name doc = Arg.(required & opt (some dir) None & info [ name ] ~docv:"DIR" ~doc) in

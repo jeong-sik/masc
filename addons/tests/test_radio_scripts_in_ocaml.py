@@ -991,6 +991,22 @@ default_host = "host-a"
     async def file(self, words):
         return await self.call("host-a", "radio_speak", text=words, consent=True, channel="main")
 
+    async def test_unavailable_station_can_open_on_the_same_pipe(self):
+        state = self.root / "late-opening"
+        state.mkdir(mode=0o700)
+        desk = HostQuestions("masc-addon-worker", state, self.root, self.worker.max_reply_bytes)
+        self.addAsyncCleanup(desk.close)
+        first = await desk.call("lane_host_requests", {})
+        self.assertTrue(first["isError"])
+        self.assertFalse((state / "radio.sqlite3").exists())
+        self.assertTrue(desk.running)
+        self.assertIsNone(desk.refused)
+        store = type(self.store)(state)
+        self.addCleanup(store.close)
+        again = await desk.call("lane_host_requests", {})
+        self.assertFalse(again["isError"])
+        self.assertEqual(again["structuredContent"]["requests"], [])
+
     async def test_revision_round_authority_and_recording(self):
         words = "오늘은 손편지 이야기를 들려드립니다."
         first = await self.file(words)

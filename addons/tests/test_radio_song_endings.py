@@ -53,7 +53,8 @@ class SongEndings(BroadcastCase):
         over = [replace(clip, rotation=Rotation(clip.rotation.kind, end=MINUTE - 86400))
                 for clip in (*self.air.breaks.short, *self.air.breaks.music)]
         ads = [StationClip(name, "Sponsor", f"station-{name}.mp3", AD_SECONDS, None,
-                           Rotation("ad", start=MINUTE - 3600, end=MINUTE + 3600, minute=30)) for name in names]
+                           Rotation("ad", channels=("main",), start=MINUTE - 3600, end=MINUTE + 3600,
+                                    minute=30)) for name in names]
         for ad in ads:
             (self.store.audio_dir / ad.filename).write_bytes(b"ID3EXAMPLE")
         self.air.breaks = StationBreaks(self.store.audio_dir, [*over, *ads])

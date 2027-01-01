@@ -14,12 +14,13 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { type Running, startChromium } from './chromium.ts'
 import { type Fields, type Json, SdkError, reason, toWire } from './errors.ts'
+import { FOCUS_MS, TabFocus } from './focus.ts'
 import { type Home, findChromium, hasScreen } from './place.ts'
 import { type Point, approach } from './pointer.ts'
 import type { Channel, Message } from './protocol.ts'
 import { Signs } from './signs.ts'
 import { type Options, snapshot } from './snapshot.ts'
-import { PROFILE, Space, type Stored, type Tab, stored } from './space.ts'
+import { type Ownership, PROFILE, Space, type Stored, type Tab, stored } from './space.ts'
 import { type Asked, type Told, lines } from './wire.ts'
 import { within } from './within.ts'
 
@@ -55,6 +56,7 @@ export class Host {
   /** Different scripts can work in one space at the same time. */
   readonly #changing = new Map<Space, number>()
   readonly #closing = new Set<Space>()
+  readonly #passing = new Set<Space>()
   readonly #callers = new Set<Caller>()
   /** Where the mouse was last, by the page or the frame of another site that it was in. */
   readonly #mouse = new Map<string, Point>()
@@ -97,7 +99,7 @@ export class Host {
   #heard(method: string, params: Fields): void {
     const info = params['targetInfo'] as { targetId: string; type: string; url: string; title: string; openerId?: string } | undefined
     if (method === 'Target.targetCreated' && info?.type === 'page') {
-      const tab: Tab = { targetId: info.targetId, opener: info.openerId, space: undefined, url: info.url, title: info.title, returning: undefined, used: false, spare: false, closing: false, awake: false, watched: Promise.resolve(undefined), dialog: undefined, kept: undefined }
+      const tab: Tab = { targetId: info.targetId, opener: info.openerId, space: undefined, url: info.url, title: info.title, returning: undefined, used: false, spare: false, closing: false, focus: new TabFocus(), watched: Promise.resolve(undefined), dialog: undefined, kept: undefined }
       this.#tabs.set(tab.targetId, tab)
       tab.watched = this.#watch(tab).catch(() => undefined)
       const opener = info.openerId === undefined ? undefined : this.#tabs.get(info.openerId)
@@ -199,23 +201,13 @@ export class Host {
     // They may have given it back meanwhile.
     return more.length === 0 && space?.ownership === 'agentDelegatedToUser' ? space : undefined
   }
-  /**
-   * A tab with another one in front of it stops drawing, and a click waits for a frame. The pages of a Keeper go on,
-   * and are told that somebody looks at them. Those of a person are not: their site may count what it shows as read.
-   */
-  #wake(space: Space): void {
-    const awake = space.ownership === 'agent'
-    for (const tab of space.tabs) {
-      if (tab.awake === awake) continue
-      tab.awake = awake
-      void tab.watched.then(sessionId => sessionId === undefined ? undefined : this.#protocol.send('Emulation.setFocusEmulationEnabled', { enabled: awake }, sessionId)).catch(() => undefined)
-    }
-  }
-
   #save(): Promise<void> | undefined {
     if (this.#held) return
     // What is to be written down is also what the window shows.
-    for (const space of this.#spaces.values()) { this.#wake(space); this.#signs?.changed(space) }
+    for (const space of this.#spaces.values()) {
+      for (const tab of space.tabs) tab.focus.set(space.ownership === 'agent', tab.watched, this.#protocol)
+      this.#signs?.changed(space)
+    }
     const written = this.#saving.then(async () => {
       const draft = `${this.#place.spaces}.new`
       await writeFile(draft, JSON.stringify({ numbering: this.#numbering, nextSpace: this.#nextSpace, spaces: [...this.#spaces.values()].map(stored) }), { mode: 0o600 })
@@ -304,7 +296,7 @@ export class Host {
     this.#destroyed.set(tab, gone.resolve)
     tab.closing = true
     try {
-      const asked = this.#protocol.send('Target.closeTarget', { targetId }).then(result => {
+      const asked = this.#protocol.send('Target.closeTarget', { targetId }, undefined, END_MS).then(result => {
         if (result['success'] === false) throw new SdkError('the browser refused to close a tab')
         return gone.promise
       })
@@ -315,7 +307,38 @@ export class Host {
     }
   }
 
-  /** A new tab or a handoff that has started must finish before a close. */
+  /** Changing who controls a space is exclusive. A failed save or focus
+   * change must not silently give a person's space back to the agent. */
+  async #transfer(space: Space, owner: Ownership, name?: string): Promise<void> {
+    if (this.#held) throw new SdkError('the browser is ending. Check the space when it starts again')
+    if (this.#changing.has(space)) throw new SdkError('a tab is opening. Check the space before transferring it')
+    this.#passing.add(space)
+    try {
+      if (owner === 'agentDelegatedToUser' && space.active) {
+        await this.#protocol.send('Target.activateTarget', { targetId: space.active.targetId }, undefined, FOCUS_MS)
+      }
+      if (name) space.name = name
+      space.ownership = owner
+      const saved = this.#save()
+      const prefix = `task space ${space.id} now belongs to ${owner}`
+      if (!saved) throw new SdkError(`${prefix} but the browser is ending and could not save it`)
+      const tabs = [...space.tabs]
+      const focus = tabs.map(tab => tab.focus.pending)
+      const [written, ...changes] = await Promise.allSettled([saved, ...focus] as const)
+      const failed = changes.find(change => change.status === 'rejected')
+      const issues: string[] = []
+      if (written.status === 'rejected') issues.push(`saving failed: ${reason(written.reason)}`)
+      if (failed) issues.push(`focus change unconfirmed: ${reason(failed.reason)}`)
+      // A popup can join while its opener is awaiting confirmation. Its
+      // focus and the later write are outside the results collected here.
+      if (space.tabs.size !== tabs.length || tabs.some(tab => !space.tabs.has(tab))) {
+        issues.push('the tabs changed during the transfer')
+      }
+      if (issues.length) throw new SdkError(`${prefix} but ${issues.join(', ')}. Check the space before continuing`)
+    } finally { this.#passing.delete(space) }
+  }
+
+  /** A new tab that has started must finish before a close or transfer. */
   async #change<T>(space: Space, work: () => Promise<T>): Promise<T> {
     this.#changing.set(space, (this.#changing.get(space) ?? 0) + 1)
     try { return await work() }
@@ -365,6 +388,7 @@ export class Host {
   #found(id: Json | undefined): Space {
     const space = typeof id === 'number' ? this.#spaces.get(id) : undefined
     if (space === undefined) throw new SdkError(`Task space not found: ${String(id)}`, 'EGO_TASK_SPACE_NOT_FOUND')
+    if (this.#passing.has(space)) throw new SdkError('control of the task space is changing. Check it when the transfer finishes')
     if (this.#closing.has(space)) throw new SdkError('the task space is closing. Check the remaining tabs when it finishes')
     return space
   }
@@ -394,21 +418,18 @@ export class Host {
         const tab = await this.#open(space, BLANK)
         tab.spare = true
         this.#spaces.set(space.id, space)
-        this.#save()
+        await this.#transfer(space, 'agent')
         return this.#descriptor(space)
       }
       case 'claimTaskSpace': {
         const space = this.#found(first)
-        if (typeof second === 'string' && second !== '') space.name = second
-        space.ownership = 'agent'
-        this.#save()
+        await this.#transfer(space, 'agent', typeof second === 'string' ? second : undefined)
         return this.#descriptor(space)
       }
       case 'takeOverTaskSpace': {
         const space = this.#found(caller.space)
         if (space.ownership === 'user') return this.#descriptor(this.#controlled(caller))
-        space.ownership = 'agent'
-        this.#save()
+        await this.#transfer(space, 'agent')
         return `${space.id} has been taken over by the agent.`
       }
     }
@@ -447,15 +468,10 @@ export class Host {
         return true
       case 'handOffTaskSpace':
         if (this.#headless) throw new SdkError('this browser runs without a window, so there is nothing to hand to a person')
-        return this.#change(space, async () => {
-          if (space.active) await this.#protocol.send('Target.activateTarget', { targetId: space.active.targetId })
-          space.ownership = 'agentDelegatedToUser'
-          this.#save()
-          return `${space.id} has been handed off to the user.`
-        })
+        await this.#transfer(space, 'agentDelegatedToUser')
+        return `${space.id} has been handed off to the user.`
       case 'completeTaskSpace':
-        space.ownership = 'user'
-        this.#save()
+        await this.#transfer(space, 'user')
         return `${space.id} task space completed.`
       case 'closeTaskSpace': return this.#closeSpace(space)
       default: throw new SdkError(`unknown method ${method}`, 'EGO_INVALID_ARGUMENT')

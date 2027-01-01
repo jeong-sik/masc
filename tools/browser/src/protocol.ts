@@ -23,16 +23,26 @@ export class Protocol {
 
   constructor(write: (message: Message) => void) { this.#write = write }
 
-  ask(message: Message, answered: (answer: Message) => void): void {
+  ask(message: Message, answered: (answer: Message) => void, limit?: number): void {
     if (this.#over) { answered({ error: ENDED }); return }
     const id = this.#next++
-    this.#waiting.set(id, answered)
-    this.#write({ ...message, id })
+    let timeout: NodeJS.Timeout | undefined
+    if (limit === undefined) this.#waiting.set(id, answered)
+    else {
+      // A live connection can lose just one reply. A late reply has no
+      // caller, and must not change the result of a later attempt.
+      timeout = setTimeout(() => {
+        if (this.#waiting.delete(id)) answered({ error: { code: -32000, message: `no answer within ${limit}ms` } })
+      }, limit)
+      this.#waiting.set(id, answer => { clearTimeout(timeout); answered(answer) })
+    }
+    try { this.#write({ ...message, id }) }
+    catch (error) { clearTimeout(timeout); this.#waiting.delete(id); throw error }
   }
-  send(method: string, params: Fields = {}, sessionId?: string): Promise<Fields> {
+  send(method: string, params: Fields = {}, sessionId?: string, limit?: number): Promise<Fields> {
     return new Promise((resolve, reject) => {
       this.ask({ method, params, ...(sessionId === undefined ? {} : { sessionId }) },
-        ({ result, error }) => { if (error) reject(new SdkError(`${method}: ${error.message}`)); else resolve(result ?? {}) })
+        ({ result, error }) => { if (error) reject(new SdkError(`${method}: ${error.message}`)); else resolve(result ?? {}) }, limit)
     })
   }
   /** What the browser says by itself to this process, outside of any session. */

@@ -1,6 +1,7 @@
 // A task space: the tabs of one goal, under one name, and who has control.
 // What the pages are called is the SDK's to remember (its page ledger).
 import type { Fields, Json } from './errors.ts'
+import type { TabFocus } from './focus.ts'
 
 /** `agent` works in it, `agentDelegatedToUser` was handed over while its task runs, `user` was left to the person. */
 export type Ownership = 'agent' | 'agentDelegatedToUser' | 'user'
@@ -22,8 +23,7 @@ export interface Tab {
   spare: boolean
   /** A script asked to close it. */
   closing: boolean
-  /** It goes on drawing while another tab is in front of it. */
-  awake: boolean
+  readonly focus: TabFocus
   /** This process's own session in it, which hears of its dialogs. */
   watched: Promise<string | undefined>
   /** The dialog that is open in it. */

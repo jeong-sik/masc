@@ -99,9 +99,8 @@ export function insetsOf(box: LayoutBox, holder: { readonly at: Area; readonly e
   for (const side of ['top', 'right', 'bottom', 'left'] as const) {
     const said = asked[side], margin = px(asked[`margin-${side}`])
     if (said === undefined) continue
-    const part = partIn(said), and = (part?.and ?? 0) + margin, whole = side === 'top' || side === 'bottom' ? inside.bottom - inside.y : inside.right - inside.x
-    // What is not open yet was seen nowhere, so this is reckoned from what was asked where that can be.
-    from[side] = part && !and ? { part: part.of } : { px: (part ? part.of * whole + and : isPx(said) ? px(said) + margin : came?.[side] ?? px(said)) + edges[side] }
+    if (said.endsWith('%') && !margin) { from[side] = { part: px(said) / 100 }; continue }
+    from[side] = { px: (isPx(said) ? px(said) + margin : came?.[side] ?? px(said)) + edges[side] }
   }
   // Between two sides something of a size of its own keeps to the first, or to where its margins send it.
   for (const size of BOTH) {

@@ -14,8 +14,7 @@ const CARRIED = /^(@font-face \{ font-family: "([^"]+)"; font-weight: ([\d ]+); 
 export interface Face { readonly family: string; readonly weight: string; readonly italic: boolean; readonly isLevelled: boolean; rule(address: string): string }
 export interface Fonts {
   readonly files: readonly (readonly [string, Buffer])[]
-  /** The rules that find these files, for a style sheet from where a file of the release is `${way}${file}`. */
-  readonly rules: (way: string) => readonly string[]
+  readonly rules: readonly string[]
   /** The families that have a rule, each with whether that levels it. */
   readonly levelled: ReadonlyMap<string, boolean>
   readonly lost: readonly Loss[]
@@ -36,12 +35,12 @@ export const licenceFile = (family: string): string => `fonts/${inPath(family)}.
 
 /** The fonts of a page as files, and the rules that find them there. `called` is the file of the page itself. */
 export async function fontsOf(page: string, called: string, values: Values | undefined, fonts: WholeFonts): Promise<Fonts> {
-  const files: [string, Buffer][] = [], rules: ((way: string) => string)[] = [], levelled = new Map<string, boolean>(), lost: Loss[] = [], faces = facesIn(page)
+  const files: [string, Buffer][] = [], rules: string[] = [], levelled = new Map<string, boolean>(), lost: Loss[] = [], faces = facesIn(page)
   for (const { family, weight, italic, isLevelled, rule } of faces) {
     const whole = await fonts.whole(family, { weight, italic }), file = `fonts/${inPath(family)}-${inPath(weight)}${italic ? '-italic' : ''}.woff2`
     if (!whole) { lost.push({ in: 'fonts/', what: `${family} ${weight}`, outcome: 'dropped', say: `The font or its licence is not in the font folder. ${called} has its letters inside; everything else is set in the next font of the list.` }); continue }
     files.push([file, whole.data], [licenceFile(whole.family), whole.licence])
-    rules.push(way => rule(`${way}${file}`))
+    rules.push(rule(file))
     levelled.set(family, isLevelled)
   }
   // One family can stand in a list by two names, and the first of them is worn.
@@ -51,5 +50,5 @@ export async function fontsOf(page: string, called: string, values: Values | und
     const family = families.get(name.toLowerCase())
     if (family && !worn.has(family)) lost.push({ in: 'fonts/', what: name, outcome: 'dropped', say: 'No words of the drawing are set in it, so it is not here.' })
   }
-  return { files, rules: way => rules.map(one => one(way)), levelled, lost }
+  return { files, rules, levelled, lost }
 }

@@ -23,7 +23,8 @@ import { drawnFrom } from '../src/native/drawn.ts'
 import { gradientOf } from '../src/native/grounds.ts'
 import { ownFont } from '../src/native/own-font.ts'
 import { ungridded } from '../src/native/plain.ts'
-import { type Node, nodesOf, type Screen, turned, withEach } from '../src/native/screen.ts'
+import { type Node, nodesIn, nodesOf, type Screen, turned, withEach } from '../src/native/screen.ts'
+import { isChoice } from '../src/native/seen.ts'
 import { spaceOf } from '../src/native/spaces.ts'
 import { screenOf } from '../src/native/tree.ts'
 import { OTHER_WIDTHS } from '../src/native/widths.ts'
@@ -73,6 +74,9 @@ const PAGE = `<style>
   .even { grid-auto-rows: 1fr }
   .head { display: grid; grid-template-rows: 48px auto }
   .both { display: grid; gap: 4px; height: 100px }
+  fieldset { display: grid; gap: 8px; min-width: 0; padding: 12px; border: 1px solid #dca }
+  .pick { display: flex; flex-wrap: wrap; padding: 0; border: 0 }
+  legend { margin-bottom: 6px; padding: 0 }
   .chip, .tag { display: grid; place-items: center }
   .chip { height: 44px }
   .tag { min-height: 44px }
@@ -114,11 +118,16 @@ const PAGE = `<style>
   <div class="even"><p>하나</p><p>둘<br>셋</p><p>넷<br>다섯<br>여섯</p></div>
   <div class="head"><p>식빵</p><p>바게트</p></div>
   <div class="both"><p>하나</p><p>둘</p></div>
+  <fieldset><p>받는 날</p><div class="row"><i class="dot"></i><b>오늘</b><span>오전</span></div><p>내일은 오후에만 받습니다. 모레는 쉽니다.</p></fieldset>
+  <fieldset class="pick"><legend>받는 때</legend><button>아침 여덟 시</button><button>낮 열두 시</button><button>저녁 여섯 시</button></fieldset>
+  <fieldset><legend>전할 말</legend><p>문 앞에 두세요</p><p>초인종은 누르지 마세요</p></fieldset>
   <div class="chip">오늘</div><div class="tag">내일</div><button>예약하기</button>
   <div class="mid"><p>가운데</p><p>그 아래</p></div>
   <div class="half"><p>가운데</p><p>그 아래</p></div>
   <div class="send"><input class="write"><button>보내기</button></div>
   <div class="send"><input class="write"><i></i></div>
+  <div class="send"><select class="write"><option>느린 화덕에서 구운 호밀빵</option></select><button>고르기</button></div>
+  <label class="row"><b>포장</b><select><option>종이봉투</option><option selected>상자</option></select></label>
   <textarea class="write" rows="3"></textarea>
   <div class="halves"><p>식빵</p><p>바게트</p></div>
   <div class="reel"><p>오늘</p><p>내일</p></div>
@@ -153,24 +162,6 @@ test('a title is told of that changes when its part opens, and no other', { ...d
   const { screen, lost } = screenOf(read, { frame, pictureAt: () => undefined })
   turned(screen, see)
   assert.deepEqual([parts, lost.map(({ what }) => what.split(':')[0])], [['open', 'closed'], [titles[1]]])
-})
-
-test('what opens over a page is told from what stands on it, and lies where it does once it is open', { ...drawing, timeout: 60_000 }, async t => {
-  const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390')
-  t.after(() => eyes.close())
-  const page = (open: string) => jobOf(`<style>
-    * { margin: 0 } body { font: 16px/1.5 sans-serif } summary { list-style: none } header { display: flex; justify-content: space-between } details, .card { position: relative } header summary { width: 44px; height: 44px }
-    nav { position: absolute; width: 140px; background: #fff } .said nav { top: 48px; right: 0 } .below nav { top: 100%; left: 0; margin-top: 4px } .reckoned nav { top: calc(100% + 6px); right: 0 } .above nav { bottom: 100%; left: 0; margin-bottom: 8px }
-    .card details { position: static } .card b { position: absolute; top: 0; right: 0 }
-  </style><header>${['said', 'below', 'reckoned', 'above'].map(how => `<details class="${how}"${open}><summary>메뉴</summary><nav><p>빵 목록</p><p>오는 길</p></nav></details>`).join('')}</header>
-  <section class="card"><details${open}><summary>남은 빵</summary><p>저녁에 반값입니다.</p><b>열두 개</b></details></section>`)
-  const menus = ['top right', 'top left', 'top right', 'bottom left'].map((sides, i) => ({ opens: true, from: Object.fromEntries(sides.split(' ').map((side, j) => [side, { px: j ? 0 : [48, 48, 50, 52][i]! }])) }))
-  // What only its own part shows, and lies on something around that, is opened by nobody.
-  for (const [open, others, outcome] of [['', [], 'dropped'], [' open', [{ opens: undefined, from: { top: { px: 0 }, right: { px: 0 } } }], 'approximated']] as const) {
-    const { screen, lost } = screenOf(await hand.layout(page(open), frame), { frame, pictureAt: () => undefined })
-    assert.deepEqual(nodesOf(screen).flatMap(({ over }) => over.map(({ opens, from }) => ({ opens, from }))), [...menus, ...others])
-    assert.deepEqual(lost.map(one => one.outcome), [outcome])
-  }
 })
 
 test('a line goes along the words that have it, and along no space beside them', { ...drawing, timeout: 60_000 }, async t => {
@@ -328,6 +319,27 @@ test('a control keeps its name and its state, and words that nobody sees are sai
   assert.deepEqual(lost.map(({ what }) => what.split(':')[0]).toSorted(), ['range', 'h2', 'video', 'progress'].map(tag => marks.get(tag)!).toSorted())
 })
 
+test('a list has what somebody can choose of it, and the room and the arrow that a browser gives it, and what lets a touch through says so', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), frame = frameOf('390'), tags = new Map<string, string>(), wide = new Map<string, number>()
+  t.after(() => eyes.close())
+  const read = await openHand(eyes, noFonts).layout(jobOf(`<style>* { box-sizing: border-box; margin: 0 } body { font: 16px/24px sans-serif } select { font: inherit; color: #2b1a1080 } main, .pick { position: relative } .own { appearance: none; padding: 4px 30px 4px 12px; border: 1px solid #b06c34 }
+      svg, s { position: absolute; inset: 0; pointer-events: none } main::after { content: ''; position: absolute; inset: 0; border: 2px solid #b06c34; pointer-events: none } s b { pointer-events: auto }</style>
+    <main><label>빵 <select><option>호밀빵</option><option selected label="긴 빵">바게트</option><option disabled>식빵</option><option hidden>과자</option></select></label>
+      <div class="pick"><select class="own" aria-label="때"><option>느린화덕빵</option><optgroup label="밤" disabled><option>밤</option></optgroup></select><svg width="12" height="12"><path d="M2 4l4 4 4-4"/></svg></div>
+      <select multiple aria-label="모두"><option>버터</option></select><input aria-label="이름"><p><u>호밀빵</u><ins>느린화덕빵</ins></p><s>가루</s><s><b>여기</b></s></main>`), frame)
+  const walk = (box: LayoutBox): void => { tags.set(box.mark!, box.tag); if (box.at) wide.set(box.tag, box.at.w); for (const kid of box.kids) if (!isWords(kid)) walk(kid) }
+  walk(read)
+  const nodes = nodesOf(screenOf(read, { frame, pictureAt: () => undefined }).screen), fields = nodes.flatMap(node => (node.is === 'field' ? [node] : [])), lists = fields.filter(isChoice)
+  assert.deepEqual(fields.map(({ kind, means, value, offers }) => [kind, means.label, value, offers?.map(one => one.text)]), [['choice', '빵', '긴 빵', ['호밀빵', '긴 빵']], ['choice', '때', '느린화덕빵', ['느린화덕빵']], ['other', '모두', '', undefined], ['text', '이름', '', undefined]])
+  // The longest of its words fit in just what it keeps free, which a browser rounds up. A line of them does in every control, also where only its font says how high that is.
+  const spare = lists.map(({ at, pad }, i) => at!.w - pad.left - pad.right - wide.get(i ? 'ins' : 'u')!), over = fields.filter(({ kind }) => kind !== 'other').map(({ at, pad, type }) => at!.h - pad.top - pad.bottom - type.lead)
+  assert.ok(spare.every(px => px > -0.02 && px <= 1) && over.every(px => Math.abs(px) < 0.1), JSON.stringify({ spare, over }))
+  // A browser draws the arrow of the first one alone, in the colour of its words.
+  assert.deepEqual(lists.map(({ over }) => over.flatMap(({ node }) => nodesIn(node)).flatMap(node => (node.is === 'drawing' ? [/stroke="[^"]+" stroke-opacity="[^"]+"/.exec(node.svg)?.[0]] : []))), [['stroke="#2b1a10" stroke-opacity="0.502"'], []])
+  // Somebody can touch what stands in the last one.
+  assert.deepEqual(nodes.filter(node => node.through).map(({ mark, look }) => (mark === undefined ? (look.edges.top ? 'a line around it' : 'an arrow') : tags.get(mark))).toSorted(), ['a line around it', 'an arrow', 's', 'svg'])
+})
+
 test('what goes with the width of the screen, where no row or column says so, is told', { ...drawing, timeout: 60_000 }, async t => {
   const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390'), marks: string[] = []
   t.after(() => eyes.close())
@@ -337,6 +349,32 @@ test('what goes with the width of the screen, where no row or column says so, is
   const [read, ...others] = await Promise.all([frame.width, ...OTHER_WIDTHS].map(width => hand.layout(job, { ...frame, width }))), walk = (box: LayoutBox): void => { if (/^(h1|section|ul|hr)$/.test(box.tag)) marks.push(box.mark!); for (const kid of box.kids) if (!isWords(kid)) walk(kid) }
   walk(read!)
   assert.deepEqual(screenOf(read!, { frame, pictureAt: () => undefined, others }).lost.map(({ what }) => what.split(':')[0]).toSorted(), marks.toSorted())
+})
+
+/** How many rows of Flutter share a width that nobody says. Each of them is an error there, in the place of the screen. */
+function endless(dart: string): number {
+  const open: { readonly name: string; isWide: boolean }[] = []
+  let found = 0
+  for (const [token, name] of dart.replace(/^ *\/\/.*$/gm, '').matchAll(/'(?:[^'\\]|\\.)*'|(\w*)\(|\)|\bwidth:/g)) {
+    if (token === ')') open.pop()
+    else if (token === 'width:') { const holds = open.at(-1); if (holds) holds.isWide = true }
+    else if (name !== undefined) {
+      const isShare = /^(?:Flexible|Expanded)$/.test(name), around = isShare && open.at(-1)?.name === 'Row' ? open.slice(0, -1).findLast(one => one.isWide || one.name === 'Row') : undefined
+      if (around && !around.isWide) found++
+      open.push({ name, isWide: isShare || name === 'IntrinsicWidth' })
+    }
+  }
+  return found
+}
+test('what gives way in a row of Flutter stands where somebody says how wide that is, also on a narrower phone', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), frame = frameOf('390')
+  t.after(() => eyes.close())
+  // All three have room on this phone. On the narrowest one the first gives way to the others, and in it the words do, which stand in a row of their own.
+  const layout = await openHand(eyes, noFonts).layout(jobOf(`<style>* { margin: 0 } main { padding: 20px; font: 16px monospace } div, label { display: flex; gap: 10px }</style>
+    <main><div>${['rye loaf', 'oat loaf', 'bun tray'].map(one => `<label><input type="checkbox">${one}</label>`).join('')}</div></main>`), frame)
+  const { files } = await nativeOf({ name: 'slow-bread', phone: { frame, layout, others: [], fonts: withCustomFound({ find: async () => undefined, licence: async () => undefined }, []) }, values: undefined, pictures: new Map(), svgs: new Map() })
+  const code = files.get('lib/src/slow_bread_screen.dart') as string
+  assert.deepEqual([code.split('Tick(').length - 1, code.split('Flexible(').length - 1, endless(code)], [3, 2, 0], code)
 })
 
 test('something that stands freely is on every phone as wide as the page has it, where its margins send it, and is told of in the middle', { ...drawing, timeout: 60_000 }, async t => {
@@ -542,7 +580,7 @@ test('the code for apps comes with every file that it asks for, and none of it r
   t.after(() => rm(folder, { recursive: true, force: true }))
   await hello()
   const sheet = `<style>.paper { padding: 20px; background: url(asset:grain.png) } button { border: 0 } .pick { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'%3E%3Cpath d='M1 1h7'/%3E%3C/svg%3E") }</style>
-<main class="paper"><h1>"느린" \\(빵) \${x} {y}</h1><img src="asset:loaf.svg" alt="빵 하나"><img src="asset:oven.png" alt="화덕"><svg width="24" height="24" viewBox="0 0 9 9" id="종"><path d="M1 1h7"/></svg><button class="pick">예약하기</button>${['Public', 'Internal', 'Name', 'Set name', '면적(m²)'].map(label => `<label><input type="checkbox">${label}</label>`).join('')}<label><input type="radio" name="bag">봉투</label><label>받는 날<input type="date"></label><p>자세한 것은 <a href="#more">여기</a>에 있어요</p><section class="slow-bread-screen">${'<p>빵</p>'.repeat(45)}</section><loaf-row name="식빵">4,500원</loaf-row><loaf-row name="바게트">3,800원</loaf-row></main>
+<main class="paper"><h1>"느린" \\(빵) \${x} {y}</h1><img src="asset:loaf.svg" alt="빵 하나"><img src="asset:oven.png" alt="화덕"><svg width="24" height="24" viewBox="0 0 9 9" id="종"><path d="M1 1h7"/></svg><button class="pick">예약하기</button>${['Public', 'Internal', 'Name', 'Set name', '면적(m²)'].map(label => `<label><input type="checkbox">${label}</label>`).join('')}<label><input type="radio" name="bag">봉투</label><label>받는 날<input type="date"></label><select aria-label="크기"><option>작게</option><option>크게</option></select><p>자세한 것은 <a href="#more">여기</a>에 있어요</p><section class="slow-bread-screen">${'<p>빵</p>'.repeat(45)}</section><loaf-row name="식빵">4,500원</loaf-row><loaf-row name="바게트">3,800원</loaf-row></main>
 <nav class="till" style="position: fixed; right: 0; bottom: 0; left: 0"><input aria-label="Note"><label><input type="radio" name="bag">상자</label>${'<p>빵</p>'.repeat(12)}</nav>`, row = '<!-- 빵 한 줄이에요 */ stop() /* -->\n<a href="#" style="display: flex"><b>{name}</b><slot></slot></a>'
   const picture = async (name: string, type: string, data: string | Buffer) => ({ name, type, bytes: await kept.put(data) })
   const draft = { lang: 'ko', order: [], sheet: await kept.put(sheet), parts: [{ name: 'loaf-row', text: await kept.put(row) }], pictures: [await picture('loaf.svg', 'image/svg+xml', LOAF), await picture('grain.png', 'image/png', DOTS[0]), await picture('oven.png', 'image/png', DOTS[1]), await picture('unused.png', 'image/png', DOTS[2])] }

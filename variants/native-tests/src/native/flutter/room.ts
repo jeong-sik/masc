@@ -5,7 +5,7 @@
 import { fine, number } from '../code.ts'
 import { canBreak, isBroken, isShared } from '../rows.ts'
 import { type Across, type End, type FieldKind, isStack, type Node, type Part, type Sides, type Stack } from '../screen.ts'
-import { begins, isEmpty, isFill, isHighSeen, isOutlined } from '../seen.ts'
+import { begins, isChoice, isEmpty, isFill, isHighSeen, isOutlined, leastOf } from '../seen.ts'
 import { type Dart, live, made, px } from './code.ts'
 
 /** A box to tick, or one of several, is as large as a browser draws it. */
@@ -78,6 +78,8 @@ export function softIn({ kids, gap, scrolls }: Stack, least: number): Node | und
   const widest = kids.filter(canBreak).toSorted((a, b) => (b.at?.w ?? 0) - (a.at?.w ?? 0)).toSorted((a, b) => Number(isBroken(b)) - Number(isBroken(a)))[0]
   return widest && (isBroken(widest) || widthOf(kids) + gap * (kids.length - 1) > least) ? widest : undefined
 }
+/** What all the others of a row leave free of it on the narrowest phone, for the one that waits for them. */
+export const leftFor = (soft: Node, { kids, gap }: Stack, least: number): number => least - widthOf(kids.filter(kid => kid !== soft)) - gap * (kids.length - 1)
 /** What waits for nothing has no room there, so all of them have to give way, or go beyond the end. A Row of Flutter asks nobody for that, and takes it for a mistake. */
 export function isCrowded(row: Stack, least: number): boolean {
   const { kids, gap, scrolls } = row, soft = softIn(row, least), pushed = kids.filter(({ pushes }) => pushes.left || pushes.right).length
@@ -115,7 +117,7 @@ function lengthOf(node: Node, name: 'width' | 'height', place: Place): number | 
   // In a line it says by what it stands there how wide it would like to be.
   if (size.is === 'fixed') return size.gives && place.in === 'line' && name === 'width' ? undefined : heldTo(node, name, size.px)
   // A field has no size of its own that anybody would want, and nobody knows a part of nothing.
-  return (size.is === 'hug' && node.is === 'field' && !isTick(node.kind)) || (size.is === 'part' && said === 'nothing' && place.in !== 'line') ? came : undefined
+  return (size.is === 'hug' && node.is === 'field' && !isTick(node.kind) && !(name === 'width' && isChoice(node))) || (size.is === 'part' && said === 'nothing' && place.in !== 'line') ? came : undefined
 }
 /** One of its sides, where it follows from the other. */
 function besides(node: Node, across: number | undefined, down: number | undefined, { wide }: Place): readonly [across: number | undefined, down: number | undefined] {
@@ -126,7 +128,7 @@ function besides(node: Node, across: number | undefined, down: number | undefine
   return at && (width.is === 'hug' || wide === 'nothing') ? [at.w, at.h] : [undefined, undefined]
 }
 export function sizesOf(node: Node, place: Place): Sized {
-  const { width, height, least, most, ratio, apart } = node, { room } = place, isFree = place.in === 'free', [across, down] = besides(node, lengthOf(node, 'width', place), lengthOf(node, 'height', place), place), isShaped = ratio !== undefined && across === undefined
+  const { width, height, most, ratio, apart } = node, { room } = place, isFree = place.in === 'free', least = leastOf(node), [across, down] = besides(node, lengthOf(node, 'width', place), lengthOf(node, 'height', place), place), isShaped = ratio !== undefined && across === undefined
   const isWide = !isShaped && isFill(width) && place.wide === 'at most' && !isLoose(node, place) && (!isLong(node) || most.width !== undefined || node.look.cuts), isHigh = !isShaped && isFill(height) && place.high === 'at most' && isHighSeen(node)
   const limit = (name: 'width' | 'height', isSaid: boolean) => (isSaid ? {} : { [`min${name === 'width' ? 'Width' : 'Height'}`]: least[name] ? px(least[name]) : undefined, [`max${name === 'width' ? 'Width' : 'Height'}`]: most[name] === undefined ? undefined : px(most[name]) })
   const limits = made('BoxConstraints', { ...limit('width', across !== undefined), ...limit('height', down !== undefined) })

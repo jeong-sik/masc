@@ -2,8 +2,8 @@
 // what the lines are for that load it in a page, in a site of React or in an app.
 // DESIGN.md has it before the rest.
 import { snaked } from '../native/flutter/code.ts'
-import { type Component, PAGE, PAGE_OF, withNeeds } from './components/part.ts'
-import { type Begins, type Lines, pageIn, SINCE, screenIn, type Start, stylesOf, type Where, wearing } from './starts.ts'
+import { type Component, PAGE } from './components/part.ts'
+import { type Begins, type Lines, pageIn, SINCE, screenIn, type Start, type Where, wearing } from './starts.ts'
 
 /** All the files together. Somebody can have those for one kind of code alone, so whatever these lack is said to be in this. */
 export const WHOLE = 'whole release'
@@ -16,19 +16,6 @@ function fenced({ at, language, code }: Lines): string[] {
 
 /** The lines for a kind of code, or those of them that go there. */
 type Fenced = (kit: Start['kit'], ...at: readonly Where[]) => string[]
-
-/** The page in a site of React, and a part of it alone. */
-function inReact({ name, foundation, components, called, apps, files }: Begins, parts: readonly Component[], lines: readonly string[]): string[] {
-  const page = `components/${pageIn(called)}`, [one] = parts, alone = one && stylesOf(files, withNeeds([one.name], components)), inOrder = alone && alone.length > 1 ? `${alone.slice(0, -1).map(file => `\`${file}\``).join(', ')} and \`${alone.at(-1)}\`, in this order` : alone?.[0] && `\`${alone[0]}\``
-  return [
-    `### In React ${SINCE.React}`,
-    `The page is a component${parts.length ? `, and so is each part. \`${page}.tsx\` shows them in use` : ''}.${apps ? ` Of the ${WHOLE}, leave \`react-native/\` out of the site: TypeScript reads whatever lies there, and that is for an app.` : ''} Where the page is to be:`,
-    ...lines,
-    `It stands in an element with \`${PAGE_OF}="${name}"\`, which is as wide as its place. \`${page}.css\` has all that it wears and holds in there alone, so what the site says of every \`h1\` does not reach the page, and what the page says does not reach the site. A class of the site does, where the page has one of that name. So does what the site says of a state, such as \`a:hover\`, that the design has nothing for.`,
-    `In the pages router of Next.js, the line that loads the styles goes into \`pages/_app\`. In a site with Tailwind v4 it can stand in the style sheet of the site as \`@import "./${name}/${page}.css" layer(components);\`. Then a class of Tailwind wins on an element of the page.`,
-    ...(one ? [`For a part alone, such as \`<${called.get(one.name)}>\`, ${inOrder ? `load ${inOrder}, where the site begins${foundation ? `, and give an element around it \`${wearing(foundation)}\`` : ''}` : 'nothing else is needed'}.`] : []),
-  ]
-}
 
 /** The page in an app: it scrolls by itself, and what is to happen where somebody taps is still to be written. */
 function inApps({ name, files, isTyped }: Begins, parts: readonly Component[], { called, widgets }: NonNullable<Begins['apps']>, lines: Fenced): string[] {
@@ -58,7 +45,7 @@ function inApps({ name, files, isTyped }: Begins, parts: readonly Component[], {
 }
 
 export function beginning(given: Begins, starts: readonly Start[]): string[] {
-  const { foundation, components, apps } = given, lines: Fenced = (kit, ...at) => starts.filter(one => one.kit === kit).flatMap(one => one.writes.filter(({ at: there }) => !at.length || at.includes(there)).flatMap(fenced))
+  const { foundation, components, called, apps } = given, lines: Fenced = (kit, ...at) => starts.filter(one => one.kit === kit).flatMap(one => one.writes.filter(({ at: there }) => !at.length || at.includes(there)).flatMap(fenced))
   const parts = [...components.values()].filter(c => c.name !== PAGE), alone = lines('web', 'part')
   const worn = foundation ? ` A page that loads its styles wears the design as a whole. Where an element has \`${wearing(foundation)}\`, only that one does, with the paper, ink and text of the page, and the site around it stays as it was.` : ''
   const elsewhere = parts.length ? ['### In another framework', `The ${WHOLE} has the parts as they were written, in \`parts/\`. Carry over their markup and styles. There \`{name}\` stands for the attribute of that name, \`{name=words}\` has the words for when there is none, and \`asset:\` is for a picture in \`pictures/\`.`] : []
@@ -83,7 +70,12 @@ export function beginning(given: Begins, starts: readonly Start[]): string[] {
     ...lines('web', 'address'),
     `It is the page as it was written, with the files beside it. A rule in its head lets it load those files and nothing else, so take that out when the site needs more.${alone.length ? ' A part goes into a page of your own like this:' : ''}`,
     ...alone,
-    ...inReact(given, parts, lines('react')),
+    `### In React ${SINCE.React}`,
+    `The page is a component${parts.length ? `, and so is each part. \`components/${pageIn(called)}.tsx\` shows them in use` : ''}.${apps ? ` Of the ${WHOLE}, leave \`react-native/\` out of the site: TypeScript reads whatever lies there, and that is for an app.` : ''} The style sheets are loaded once, where the site begins, in this order:`,
+    ...lines('react', 'start'),
+    'Where the page is to be:',
+    ...lines('react', 'page'),
+    'In the drawings it stands right in the body. An element between the two, such as the one that React draws in, lays it out the same with `display: contents`.',
     ...(apps ? inApps(given, parts, apps, lines) : []),
     ...elsewhere,
   ]

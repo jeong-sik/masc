@@ -1,7 +1,7 @@
-// The Dart of what people write in or move. It goes with the screens that have
+// The Dart of what people write in, move or choose from. It goes with the screens that have
 // such a field, and is all that needs the Material of Flutter.
 
-export const ENTRIES = `// The fields of the design that people write in, and its sliders. They are those of Material without its look.
+export const ENTRIES = `// The fields of the design that people write in, its sliders and its lists. They are those of Material without its look.
 import 'package:material_ui/material_ui.dart';
 
 import 'design_words.dart';
@@ -47,6 +47,7 @@ class Field extends StatelessWidget {
     this.hintInk,
     this.isLong = false,
     this.isSecret = false,
+    this.isEnabled = true,
     this.label,
     this.padding = EdgeInsets.zero,
   });
@@ -69,6 +70,9 @@ class Field extends StatelessWidget {
 
   /// Whether what somebody writes shows as dots.
   final bool isSecret;
+
+  /// Whether anybody can write in it.
+  final bool isEnabled;
   final String? label;
 
   /// What it keeps free around its words. A tap there is one on the field.
@@ -93,6 +97,7 @@ class Field extends StatelessWidget {
         child: _OnMaterial(
           child: TextField(
             controller: controller,
+            enabled: isEnabled,
             style: style,
             cursorColor: ink,
             obscureText: isSecret,
@@ -105,6 +110,7 @@ class Field extends StatelessWidget {
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
+              disabledBorder: InputBorder.none,
               contentPadding: padding,
               hintText: hint,
               hintStyle: style.copyWith(color: hintInk),
@@ -117,6 +123,53 @@ class Field extends StatelessWidget {
   }
 }
 
+/// A list that opens where somebody touches it. [child] is how it looks while it is closed, with what is [chosen].
+class Choice extends StatelessWidget {
+  const Choice({
+    super.key,
+    required this.chosen,
+    required this.offers,
+    required this.onChanged,
+    this.isEnabled = true,
+    this.label,
+    required this.child,
+  });
+
+  final String chosen;
+  final List<String> offers;
+  final ValueChanged<String> onChanged;
+
+  /// Whether anybody can open it.
+  final bool isEnabled;
+
+  /// What it is called for whoever does not see it.
+  final String? label;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => MergeSemantics(
+    child: Semantics(
+      button: true,
+      enabled: isEnabled,
+      label: label,
+      value: label == null ? null : chosen,
+      child: _OnMaterial(
+        child: PopupMenuButton<String>(
+          initialValue: chosen,
+          onSelected: onChanged,
+          enabled: isEnabled,
+          tooltip: '',
+          itemBuilder: (context) => [
+            for (final offer in offers)
+              PopupMenuItem(value: offer, child: Text(offer)),
+          ],
+          child: label == null ? child : ExcludeSemantics(child: child),
+        ),
+      ),
+    ),
+  );
+}
+
 /// Something to move from one end to the other.
 class Slide extends StatelessWidget {
   const Slide({
@@ -125,6 +178,7 @@ class Slide extends StatelessWidget {
     required this.onChanged,
     this.from = 0,
     this.to = 100,
+    this.isEnabled = true,
     this.tint = const Color(0xFF0075FF),
     this.label,
   });
@@ -133,6 +187,9 @@ class Slide extends StatelessWidget {
   final ValueChanged<double> onChanged;
   final double from;
   final double to;
+
+  /// Whether anybody can move it.
+  final bool isEnabled;
   final Color tint;
   final String? label;
 
@@ -150,7 +207,7 @@ class Slide extends StatelessWidget {
           ),
           child: Slider(
             value: value.clamp(from, to).toDouble(),
-            onChanged: onChanged,
+            onChanged: isEnabled ? onChanged : null,
             min: from,
             max: to,
             activeColor: tint,

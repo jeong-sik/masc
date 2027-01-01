@@ -146,7 +146,7 @@ test('the page is there for React, also beside a part of the same name, and what
   assert.match(text('components/Page.tsx'), /inner/)
   assert.match(text('components/Page_.tsx'), /<Page \/>/)
   assert.match(text('components/Page_.css'), /url\(\.\.\/pictures\/day\.svg\)/)
-  assert.deepEqual(lost.filter(l => l.in === 'components/Page').map(l => l.what), ['title of head'])
+  assert.deepEqual(lost.filter(l => l.in === 'components/Page').map(l => l.what), ['title of head', 'class of body', 'lang of html'])
 })
 
 test('a part and a picture of a release run nothing either, and one that never did goes out as it came', async () => {
@@ -227,10 +227,10 @@ test('whoever does what the guide says loads files that are there, each after wh
   ]
   const { held, text, begin } = await carried({ parts, sheet: '<style>.b { color: red }</style><table><tbody><a-b></a-b></tbody></table><day-row>Thursday</day-row><page></page>' })
   const asked = [...text('DESIGN.md').matchAll(/(?:href="|src="|import '\.\/|from '\.\/)slow-bread\/([^"']+)/g)].map(m => m[1]!), first = ['ground.css', 'foundation.css']
-  // A part that goes into another site has the styles that keep to it. In React the page brings all of its own in one sheet.
+  // In a site of its own the page has the styles of a drawing. A part that goes into another site has those that keep to it.
   assert.deepEqual(asked, [
     ...first, 'components/day-row.scoped.css', 'components/b-c.scoped.css', 'components/day-row.js', 'components/b-c.js',
-    'components/Page_.css', 'components/Page_',
+    ...first, 'components/day-row.css', 'components/b-c.css', 'components/page.css', 'components/Page_.css', 'components/Page_',
   ])
   assert.deepEqual(asked.filter(file => !held.has(file) && !held.has(`${file}.tsx`)), [])
   // A program is told the same lines, and which file to read first.
@@ -271,14 +271,11 @@ test('the board of the studio knows every kind of code that a release can have',
 
 test('the guide names what the styles of the parts can share with a site', async () => {
   const css = `/* It isn't .old */ .card, .a:not(.b) > h3 { content: 'x' } ul li, .day a[href$=".pdf"] { margin: 0.5em } @keyframes rise { 0.5% { top: 0 } }`
-  // The styles of the second one hold everywhere, since nothing of it can say whose it is. So a site has to know that they are about every such li.
-  for (const [markup, isOpen] of [['<p class="card"></p>', false], ['<slot></slot>', true]] as const) {
-    const { text } = await carried({ sheet: '<day-row></day-row>', parts: [{ name: 'day-row', html: `<style>${css}</style>${markup}` }] })
-    // Lines of code stand between fences of the same letter that names stand between.
-    const told = new Set([...text('DESIGN.md').replace(/^(`{3,}).*\n[^]*?\n\1$/gm, '').matchAll(/`([^`]+)`/g)].map(m => m[1]))
-    assert.deepEqual(['card', 'a', 'b', 'day', 'rise'].filter(name => !told.has(name)), [])
-    assert.deepEqual(['pdf', 'old', '5', 'h3', 'ul li'].filter(name => told.has(name)), isOpen ? ['ul li'] : [])
-  }
+  const { text } = await carried({ sheet: '<day-row></day-row>', parts: [{ name: 'day-row', html: `<style>${css}</style><p class="card"></p>` }] })
+  // Lines of code stand between fences of the same letter that names stand between.
+  const told = new Set([...text('DESIGN.md').replace(/^(`{3,}).*\n[^]*?\n\1$/gm, '').matchAll(/`([^`]+)`/g)].map(m => m[1]))
+  assert.deepEqual(['card', 'a', 'b', 'day', 'rise', 'ul li'].filter(name => !told.has(name)), [])
+  assert.deepEqual(['pdf', 'old', '5', 'h3'].filter(name => told.has(name)), [])
 })
 
 test('verify.mjs ships in every release and detects hash drift, missing files, extra files, and token inconsistencies', async t => {

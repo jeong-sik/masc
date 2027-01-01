@@ -9,14 +9,12 @@ const isIn = (files: readonly string[], name: string): boolean => files.some(fil
 const namedIn = (section: string, all: readonly string[]): readonly string[] =>
   section.split(/(?<=[.:])\s/).filter(sentence => !sentence.includes(WHOLE)).flatMap(sentence => [...sentence.matchAll(/`([^`\n]+)`/g)].map(([, name]) => name!)).filter(name => isIn(all, name))
 
-/** Those that build with the parts by what the guide says of each. An app has its own names for them. */
-const SITES: ReadonlySet<Start['kit']> = new Set(['web', 'react'])
 /** What the guide tells somebody to open, to copy or to run who has not got it, for each kind of code. */
 export function missedIn(guide: string, begin: readonly Start[], all: readonly string[]): readonly string[] {
   const sections = guide.split(/^(?=##+ )/m), called = (heading: string) => sections.filter(section => section.startsWith(`${heading}\n`))
   const missed = begin.flatMap(({ kit, writes, takes }) => {
     const own = sections.filter(section => writes.length > 0 && writes.every(({ code }) => section.includes(`\n${code}\n`)))
-    const named = [...called('## How to begin'), ...own, ...called('### In another framework'), ...(SITES.has(kit) ? called('## Components') : [])].flatMap(section => namedIn(section, all))
+    const named = [...called('## How to begin'), ...own, ...called('### In another framework')].flatMap(section => namedIn(section, all))
     assert.ok(own.length === 1 && named.length > 0, `the guide says nothing for ${kit}`)
     return named.filter(name => !isIn(takes, name)).map(name => `${name} for ${kit}`)
   })

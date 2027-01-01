@@ -60,31 +60,34 @@ function component(part: Component, react: string, isPage: boolean, address: Tol
   const named = [...part.slots].filter(Boolean).map(s => code(`slot="${s}"`)).join(', ')
   const about = part.about.map(prose).join(' ')
   const content = [...(part.slots.has('') ? ['What stands inside it is its content.'] : []), ...(named ? [`An element inside it with ${named} goes to a place of its own.`] : [])].join(' ') || 'It takes no content.'
-  return `- ${code(elementOf(part, address))}, in React ${code(`<${react}>`)}${part.element ? '' : ` and nowhere else${isPage ? ': without React a page has its markup written out' : ''}`}.${about ? ` ${about}` : ''} ${content}${part.needs.size ? ` It is built from ${[...part.needs].map(code).join(', ')}.` : ''}`
+  return `- ${code(elementOf(part, address))}, in React ${code(`<${react}>`)}${part.element ? '' : ` and nowhere else${isPage ? `, so ${code('sheet.html')} has its markup written out` : ''}`}.${about ? ` ${about}` : ''} ${content}${part.needs.size ? ` It is built from ${[...part.needs].map(code).join(', ')}.` : ''}`
 }
 
 /** A selector without a name in it finds every such element there is. */
 const NAME = /[.#[]/
-/** How far the style sheets of the components reach: their names, which a site can have too, and what those say of elements by their kind that hold for a whole site. */
+/** How far the style sheets of the components reach: their names, which a site can have too, and what they say of elements by their kind. */
 function reachOf(components: Components): string | undefined {
   const classes = new Set<string>(), animations = new Set<string>(), kinds = new Set<string>()
-  const parts = [...components.values()].filter(c => c.css && c.name !== PAGE), open = parts.filter(c => scopeRootOf(c, components) === undefined), scoped = parts.find(c => !open.includes(c))?.name
-  for (const component of components.values()) for (const { selectors, within } of declarations(component.css, 'sheet')) {
+  let isStyled = false
+  for (const { css } of components.values()) for (const { selectors, within } of declarations(css, 'sheet')) {
     // Words in a selector, such as ".pdf", name nothing.
     const [outer = '', ...inner] = selectors.map(s => s.replace(/"[^"]*"|'[^']*'/g, '""'))
+    isStyled = true
     const moves = within.flatMap(rule => /^@(?:-\w+-)?keyframes\s+(.+)$/i.exec(rule)?.[1] ?? [])
     for (const name of moves) animations.add(name)
     if (moves.length) continue
     for (const [, name = ''] of [outer, ...inner].join(' ').matchAll(/\.((?:[\w\u0080-\u{10ffff}-]|\\[^])+)/gu)) classes.add(name)
-    if (open.includes(component) && !inner.some(s => NAME.test(s))) for (const one of outer.split(/,(?![^(]*\))/)) if (one.trim() && !NAME.test(one)) kinds.add(one.trim())
+    if (!inner.some(s => NAME.test(s))) for (const one of outer.split(/,(?![^(]*\))/)) if (one.trim() && !NAME.test(one)) kinds.add(one.trim())
   }
   const listed = (what: string, names: ReadonlySet<string>) => (names.size ? [`${what} ${[...names].map(code).join(', ')}`] : []), named = [...listed('classes', classes), ...listed('animations', animations)]
-  return [
-    ...(scoped ? [`In a site, the styles of a part are in a sheet such as ${code(`components/${scoped}.scoped.css`)}. Its rules hold inside that part alone: in its element, and in what has ${code(`data-part="${scoped}"`)}, as its component of React has. What is named for a whole page, such as an animation, and what is said of ${code(':root')}, ${code('html')} and ${code('body')} still hold everywhere. Where there is a sheet of the same name without ${code('.scoped')}, that one holds for the whole page that loads it.`] : []),
-    ...listed('What is said for a part holds for the whole site, as it did for the whole page in the drawings, for', new Set(open.map(c => c.name))).map(say => `${say}.`),
-    ...listed('It is about every', kinds).map(say => `${say} there.`),
+  const parts = [...components.values()].filter(c => c.css && c.name !== PAGE), without = parts.filter(c => scopeRootOf(c, components) === undefined), scoped = parts.find(c => !without.includes(c))?.name
+  return isStyled ? [
+    `What the style sheets in ${code('components/')} say holds for the whole site, as it did for the whole page in the drawings.`,
     ...(named.length ? [`Where the site has one of these names for something else, one of the two has to change: ${named.join('; ')}.`] : []),
-  ].join(' ') || undefined
+    ...listed('They speak of every', kinds).map(say => `${say} as well.`),
+    ...(scoped ? [`For a part that stands in another site there is a second sheet, such as ${code(`${scoped}.scoped.css`)}. Its rules hold inside that part alone: in its element, and in what has ${code(`data-part="${scoped}"`)}, as its component of React has. What is named for a whole page, such as an animation, and what is said of ${code(':root')}, ${code('html')} and ${code('body')} still hold everywhere.`] : []),
+    ...(scoped && without.length ? [`There is none for ${without.map(c => code(c.name)).join(', ')}.`] : []),
+  ].join(' ') : undefined
 }
 
 function componentsIn(components: Components, called: ReadonlyMap<string, string>, address: Told['address']): string[] {
@@ -92,7 +95,7 @@ function componentsIn(components: Components, called: ReadonlyMap<string, string
   const isPage = components.has(PAGE), parts = [...components.values()].filter(c => c.name !== PAGE), one = parts.find(c => c.element)?.name, shown = withNeeds([PAGE], components), hidden = parts.filter(p => !shown.includes(p)), reach = reachOf(components)
   const isMeant = [...components.values()].some(c => [...nodesOf(c.tree)].some(n => isElement(n) && attributeOf(n, 'data-meant') !== undefined))
   const about = [
-    ...(!isPage ? ['No page shows them in use yet.'] : parts.length ? [`The page shows them in use${hidden.length ? `, all but ${hidden.map(p => code(p.name)).join(', ')}` : ''}.`] : []),
+    ...(!isPage ? ['No page shows them in use yet.'] : parts.length ? [`${code('sheet.html')} shows them in use${hidden.length ? `, all but ${hidden.map(p => code(p.name)).join(', ')}` : ''}.`] : []),
     ...(one ? [`In a page each needs an end tag, as in ${code(`<${one}></${one}>`)}. A browser takes all that follows ${code(`<${one}/>`)} for its content. It knows one element by each name, so where two designs have a part of the same name, the one that is loaded first draws both.`] : []),
     ...(parts.some(p => [...p.slots].some(Boolean)) ? ['In React, what goes to a slot by its name is a prop of that name.'] : []),
     ...(isMeant ? [`Where an element has ${code('data-meant')}, something that looks like a fault is there on purpose, and it says why.`] : []),

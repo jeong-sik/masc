@@ -3,7 +3,7 @@ import { call, type Code, number } from '../code.ts'
 import { type Field, type FieldKind, leadOf, type Node, type Run, type Taken, type Type, type Words } from '../screen.ts'
 import type { Miss } from '../styles.ts'
 import { type Given, type Links, made, nameFor, quoted, sp, worn } from './code.ts'
-import { changeOf, isTick, type Kept, sayingBy, type Says } from './component.ts'
+import { changeOf, isHeard, isTick, type Kept, sayingBy, type Says } from './component.ts'
 import type { Ink, Theme } from './theme.ts'
 
 /** Writes something once it is known what its modifier begins with. */
@@ -45,24 +45,24 @@ export function wording({ ink, face, once, chosen, takes }: Names, missAt: (node
   }
 
   const keptBy: Writer['keptBy'] = (keeps, of, { called = '', text, on, among, ends }) => {
-    if (keeps !== undefined) return { before: [], now: keeps, ...(isTick(of) ? { change: changeOf(keeps, takes) } : {}) }
+    if (keeps !== undefined) return { before: [], now: keeps, ...(isHeard(of) ? { change: changeOf(keeps, takes) } : {}) }
     const all = among === undefined ? undefined : chosen.get(among)
     if (all !== undefined) return { before: [], now: `${all} == ${quoted(text)}`, change: `{ ${all} = ${quoted(text)} }` }
-    const now = once(nameFor(called) ?? (isTick(of) ? 'isOn' : 'field'))
-    if (isTick(of)) return { before: [`var ${now} by remember { mutableStateOf(${on}) }`], now, change: `{ ${now} = it }` }
+    const now = once(nameFor(called) ?? (isTick(of) ? 'isOn' : of === 'choice' ? 'chosen' : 'field'))
+    if (isHeard(of)) return { before: [`var ${now} by remember { mutableStateOf(${isTick(of) ? on : quoted(text)}) }`], now, change: `{ ${now} = it }` }
     // What stands in a field goes into the saved state of the app, and a password does not.
     return { before: [`val ${now} = ${of === 'range' ? call('rememberSliderState', [`${number(Number(text) || 0)}f`, ends && `trackRange = ${ends.map(end => `${number(end)}f`).join('..')}`]) : of === 'password' ? `remember { TextFieldState(${text ? quoted(text) : ''}) }` : `rememberTextFieldState(${text ? quoted(text) : ''})`}`], now }
   }
   const field = (node: Field, box: Links = []): Draw => {
     const { kind, value, hint, hintInk, type, on: isOn, among, ends, accent, means, called, keeps, made: hinted } = node, other = (what: string, say: string) => missAt(node)(what, say, 'approximated')
-    const label = means.label !== undefined ? says(means.label, means.made) : hint ? says(hint, hinted) : undefined, name = label !== undefined && `name = ${label}`, { before, now, change } = keptBy(keeps, kind, { called: means.label ?? called, text: value, on: isOn, among, ends })
-    if (kind === 'check' || kind === 'one of') return (links, on) => [...before, ...made('Tick', [now, change, kind === 'one of' && 'round = true', name, accent && `tint = ${ink(accent)}`, worn(links, on)])]
+    const label = means.label !== undefined ? says(means.label, means.made) : hint ? says(hint, hinted) : undefined, name = label !== undefined && `name = ${label}`, off = means.disabled && 'enabled = false', { before, now, change } = keptBy(keeps, kind, { called: means.label ?? called, text: value, on: isOn, among, ends })
+    if (kind === 'check' || kind === 'one of') return (links, on) => [...before, ...made('Tick', [now, change, kind === 'one of' && 'round = true', name, accent && `tint = ${ink(accent)}`, off, worn(links, on)])]
     if (kind === 'range') {
       other('a slider', 'It is the one of Material.')
-      return (links, on) => [...before, ...made('Slider', [now, `{ ${now}.value = it }`, accent && `colors = ${call('SliderDefaults.colors', [`thumbColor = ${ink(accent)}`, `activeTrackColor = ${ink(accent)}`])}`, worn(label === undefined ? links : [...links, `.semantics { contentDescription = ${label} }`], on)])]
+      return (links, on) => [...before, ...made('Slider', [now, `{ ${now}.value = it }`, off, accent && `colors = ${call('SliderDefaults.colors', [`thumbColor = ${ink(accent)}`, `activeTrackColor = ${ink(accent)}`])}`, worn(label === undefined ? links : [...links, `.semantics { contentDescription = ${label} }`], on)])]
     }
-    if (kind === 'choice' || kind === 'other') other('a field with a list or a picker', 'It is a field to write in. A menu or a date picker can take its place.')
-    return (links, on) => [...before, ...made('Field', [now, face(type), sp(type.size), `line = ${sp(type.lead)}`, ...apart(letters(type), PLAIN), hint !== '' && `hint = ${says(hint, hinted)}`, hint !== '' && `hintInk = ${ink(hintInk)}`, kind === 'long text' && 'many = true', kind === 'password' && 'secret = true', name, worn(links, on), worn(box, 'Modifier', 'box')])]
+    if (kind === 'other') other('a field with a picker', 'It is a field to write in. A date picker can take its place.')
+    return (links, on) => [...before, ...made('Field', [now, face(type), sp(type.size), `line = ${sp(type.lead)}`, ...apart(letters(type), PLAIN), hint !== '' && `hint = ${says(hint, hinted)}`, hint !== '' && `hintInk = ${ink(hintInk)}`, kind === 'long text' && 'many = true', kind === 'password' && 'secret = true', off, name, worn(links, on), worn(box, 'Modifier', 'box')])]
   }
   return { says, words, field, keptBy }
 }

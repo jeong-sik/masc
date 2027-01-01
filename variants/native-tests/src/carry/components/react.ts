@@ -6,7 +6,6 @@ import { slotOf } from '../../built.ts'
 import { ASSET } from '../../compose.ts'
 import type { Loss } from '../../loss.ts'
 import { attributeOf, isBlank, isComment, isElement, isText } from '../../tree.ts'
-import { inPixels } from '../pixels.ts'
 import { type Kind, typedTag } from './attributes.ts'
 import { onOneLine } from './element.ts'
 import { choosersIn, goesTo, openLists, valueOf } from './lists.ts'
@@ -44,8 +43,7 @@ function merged(nodes: readonly Tree.ChildNode[]): readonly Tree.ChildNode[] {
   return all
 }
 
-/** `rem` is how large one is in the drawings, where that is one size on every screen. */
-export function reactFiles(components: Components, design: string, pictures: ReadonlyMap<string, string>, rem?: number): { readonly files: readonly Written[]; /** What each of them is called there. */ readonly called: ReadonlyMap<string, string>; readonly lost: readonly Loss[] } {
+export function reactFiles(components: Components, design: string, pictures: ReadonlyMap<string, string>): { readonly files: readonly Written[]; /** What each of them is called there. */ readonly called: ReadonlyMap<string, string>; readonly lost: readonly Loss[] } {
   const lists = openLists(components), propsOf = openProps(components, lists), lost: Loss[] = [], taken = new Set(TAKEN.map(name => name.toLowerCase())), called = new Map([...components.keys()].map(name => [name, nameIn(taken, name, 'capital')])), space = spaceIn(components)
   const files = [...components.values()].map((component): Written => {
     const { name, about, css, needs, tree } = component, { given, slots, chosen } = propsOf(name), inReact = called.get(name)!, file = `${inReact}.tsx`, types = new Set<string>(), others = new Map<string, string>(), names = new Set(taken), typed = nameIn(names, `${inReact}Props`, 'capital')
@@ -98,7 +96,7 @@ export function reactFiles(components: Components, design: string, pictures: Rea
           const key = property.startsWith('--') ? quoted(property) : property.toLowerCase().replace(/^-ms-/, 'ms-').replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())
           // Said twice, it counts where it stands last: after a margin-top that a margin takes back.
           said.delete(key)
-          said.set(key, words(rem === undefined ? light : inPixels(light, rem)))
+          said.set(key, words(light))
         } else if (declaration.trim()) lose('style', 'dropped', `React takes a style as names with values, and this is none: ${onOneLine(declaration.trim())}`)
       }
       return `{ ${[...said].map(([property, value]) => `${property}: ${value}`).join(', ')} } as CSSProperties`
@@ -218,8 +216,8 @@ export function reactFiles(components: Components, design: string, pictures: Rea
     const commented = (words: string) => words.trim().replaceAll('*/', '* /')
     const text = (words: string): string => (words === ' ' ? SPACE : isLiteral(words) ? words : `{${quoted(words)}}`)
     const children = (parent: Tree.ParentNode): string[] => {
-      // What is given to a part can stand in the middle of a line there.
-      const within = isElement(parent) ? parent.tagName : '', edge = parent !== tree && !partAt(components, parent) && (space.isBlock(parent) || within === 'button')
+      // What is given to a part can stand in the middle of a line there, and the page stands in a block, its body.
+      const within = isElement(parent) ? parent.tagName : '', edge = parent === tree ? name === PAGE : !partAt(components, parent) && (space.isBlock(parent) || within === 'button')
       const nodes = merged(parent.childNodes)
       return nodes.flatMap((node, i): string[] => {
         if (isElement(node)) return [element(node, parent === tree)]
@@ -245,8 +243,8 @@ export function reactFiles(components: Components, design: string, pictures: Rea
     const taking = [...[...given.values()].map(p => `${p.name}${start(p)}`), ...chosen.values(), ...slotted]
     return { file, text: [
       ...(name === PAGE
-        ? [`// The page of ${design}. All that it wears is in ${inReact}.css, also what its parts do.`]
-        : [`// ${onOneLine(`The part ${name} of ${design}.`)}${css ? ` Its styles are in ${name}${scoped ? '.scoped' : ''}.css, which a site loads once.` : ''}`]),
+        ? [`// The page of ${design}.${css ? ` Its styles are in ${inReact}.css, which a site loads after the others.` : ''}`]
+        : [`// ${onOneLine(`The part ${name} of ${design}.`)}${css ? ` Its styles are in ${name}.css, which a site loads once.` : ''}`]),
       ...(types.size ? [`import type { ${[...types].sort().join(', ')} } from 'react'`] : []),
       ...[...needs].map(n => `import { ${called.get(n)} } from './${called.get(n)}'`),
       ...[...others].map(([tag, constant]) => `\n/** React's types have no such element. */\nconst ${constant} = ${JSON.stringify(tag)} as string as 'div'`),

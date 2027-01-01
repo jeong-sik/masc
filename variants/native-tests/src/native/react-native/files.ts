@@ -8,6 +8,7 @@ import { type Component, type Node, nodesOf } from '../screen.ts'
 import { isHeldWritten, isWritten } from '../seen.ts'
 import { isDark, type Miss } from '../styles.ts'
 import type { Given, Made } from '../writer.ts'
+import { CHOICES } from './choice.ts'
 import { element, nameFor, quoted, returned, valued } from './code.ts'
 import { functionsOf } from './component.ts'
 import { FOLDS } from './folds.ts'
@@ -25,9 +26,9 @@ const themedIn = (code: Code): readonly string[] => THEMED.filter(([, says]) => 
 /** The filters of an SVG that react-native-svg knows by name, and draws nothing of. */
 const UNDRAWN = /<(fe(?:ComponentTransfer|ConvolveMatrix|DiffuseLighting|DisplacementMap|Image|Morphology|SpecularLighting|Tile|Turbulence))\b/
 /** What a view can use that is in a file of the design. */
-const OURS: ReadonlyMap<string, string> = new Map([['Folds', './folds'], ['Tick', './tick'], ['Tiles', './tiles']])
+const OURS: ReadonlyMap<string, string> = new Map([['Choice', './choice'], ['Folds', './folds'], ['Tick', './tick'], ['Tiles', './tiles']])
 /** Styles that the file of every page has. */
-const SHARED = ['screen', 'canvas', 'below', 'held'] as const
+const SHARED = ['screen', 'canvas', 'below', 'clock', 'held'] as const
 
 export function reactNativeFiles({ name, screen, faces, named, svgs = new Map(), tells = false }: Given): Made {
   const theme = theming(faces, named), whole = `${typeFor(name)}Screen`, file = `${whole}.tsx`, lost = new Map<string, Loss>()
@@ -59,9 +60,11 @@ export function reactNativeFiles({ name, screen, faces, named, svgs = new Map(),
   }
   // Only what ends above the keyboard scrolls to the field that somebody writes in. iOS has a word for that, and Android a view.
   const nodes = nodesOf(screen), isTyped = nodes.some(isWritten), outside = isTyped ? 'KeyboardAvoidingView' : 'View', bars = isHeldWritten(screen) ? 'KeyboardAvoidingView' : 'View'
-  for (const one of ['ScrollView', 'StatusBar', outside, ...(isTyped ? ['Platform'] : []), ...(held.length ? [bars] : []), ...(ends ? ['View'] : [])]) sheet.use(one)
+  for (const one of ['ScrollView', 'StatusBar', outside, ...(isTyped ? ['Platform'] : []), ...(held.length ? [bars] : []), 'View']) sheet.use(one)
   const own = [
     `screen: { flex: 1, backgroundColor: ${valued(ground)} },`,
+    '// What moves up ends below the clock, as it ends below the bar of a browser.',
+    `clock: { position: 'absolute', top: 0, right: 0, left: 0, backgroundColor: ${valued(ground)} },`,
     ...(held.length ? ["held: { position: 'absolute', right: 0, left: 0, pointerEvents: 'box-none' },"] : []),
     ...(ends ? [`canvas: { backgroundColor: ${valued(ground)} },`, '// The room below the page goes on in the colour that the page ends in.', `below: { position: 'absolute', right: 0, bottom: 0, left: 0, height: '50%', backgroundColor: ${valued(ends)} },`] : []),
   ]
@@ -70,6 +73,7 @@ export function reactNativeFiles({ name, screen, faces, named, svgs = new Map(),
       ...element(outside, [...(isTyped ? ["enabled={Platform.OS === 'android'}", 'behavior="padding"'] : []), 'style={styles.screen}'], [
         `<StatusBar barStyle="${isDark(screen.ground) ? 'light' : 'dark'}-content" />`, ...(ends ? ['<View style={styles.below} />'] : []),
         ...element('ScrollView', [isTyped && 'automaticallyAdjustKeyboardInsets', 'contentContainerStyle={{ paddingTop: top, paddingBottom: bottom }}'], ends ? element('View', ['style={styles.canvas}'], page) : page),
+        '<View style={[styles.clock, { height: top }]} />',
         ...(held.length ? element(bars, [isHeldWritten(screen) && 'behavior="height"', 'style={[styles.held, { top, bottom }]}'], held) : []),
       ]),
     ])]), '}',
@@ -83,6 +87,7 @@ export function reactNativeFiles({ name, screen, faces, named, svgs = new Map(),
   if (nodes.some(({ means }) => means.link !== undefined)) lost.set('links', { in: file, what: 'where the links lead', outcome: 'dropped', say: 'Each does nothing yet when it is pressed. screen.json has their addresses.' })
   if (nodes.some(node => node.is === 'words' && node.balanced)) lost.set('balanced', { in: file, what: 'lines about as long as each other', outcome: 'approximated', say: 'They are on Android. On iOS a line of theirs ends where there is no more room.' })
   files.set('theme.tsx', written(theme.code([...themed])))
+  if (uses('Choice')) files.set('choice.tsx', CHOICES)
   if (uses('Folds')) files.set('folds.tsx', FOLDS)
   if (uses('Tick')) files.set('tick.tsx', TICKS)
   if (uses('Tiles')) files.set('tiles.tsx', TILES)

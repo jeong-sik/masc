@@ -98,6 +98,7 @@ on:
           - radio-decay
           - radio-paths
           - radio-reserve
+          - radio-rundown
           - radio-programme
           - radio-feature
           - radio-dialogue
@@ -184,6 +185,76 @@ permissions:
   contents: read
 
 jobs:
+  radio-rundown:
+    if: inputs.target == 'radio-rundown'
+    name: Measure the reserve before a station booking
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+      BASE: ${{ inputs.radio_base }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: driver
+          sparse-checkout: scripts/ci/radio_endurance
+          persist-credentials: false
+      - name: Record the two sources and install the radio packages
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          mkdir "$RUNNER_TEMP/proof"
+          git rev-parse HEAD HEAD^ | tee "$RUNNER_TEMP/proof/source.txt"
+          git -C driver rev-parse HEAD | tee -a "$RUNNER_TEMP/proof/source.txt"
+          python3 -m venv "$RUNNER_TEMP/radio"
+          "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
+          git worktree add --detach "$RUNNER_TEMP/before" "$BASE"
+          cp addons/tests/test_radio_show_songs.py "$RUNNER_TEMP/before/addons/tests/"
+      - name: Compare the same schedule and confirmed requests in both workers
+        run: |
+          set -euo pipefail
+          for tree in before after; do
+            (
+              if test "$tree" = before; then cd "$RUNNER_TEMP/before"; fi
+              "$RUNNER_TEMP/radio/bin/python" -B -I "$GITHUB_WORKSPACE/driver/scripts/ci/radio_endurance/rundown.py" "$RUNNER_TEMP/proof/$tree.json" 2>&1 | tee "$RUNNER_TEMP/proof/$tree.log"
+            )
+          done
+          cd "$RUNNER_TEMP/proof"
+          python3 - <<'OBSERVE'
+          import json
+          old,new=(json.load(open(name+'.json')) for name in ['before','after'])
+          for row in (old,new):
+            print('rundown',[(q['room'], q['played_s'], q['uncovered_s'],q['booked_on_time'],q['requested']) for q in row])
+          assert all(x["underway"] and x["booked_on_time"] for x in new[:3])
+          assert [x["played_s"] for x in new]==[183,183,221,0]
+          assert new[3]["requested"]=="pending"
+          assert new[0]["uncovered_s"]<old[0]["uncovered_s"] and new[1]["uncovered_s"]<old[1]["uncovered_s"]
+          OBSERVE
+      - name: Check station music, handoffs, programme timing and planning without skips
+        if: always()
+        run: |
+          set -euo pipefail
+          ret=0
+          for test in reserve reserve_desk reserve_recovery timed_notices programme_music day_plan; do
+            "$RUNNER_TEMP/radio/bin/python" -I scripts/ci/run_tests_without_skips.py "addons/tests/test_radio_${test}.py" 2>&1 | tee "$RUNNER_TEMP/proof/$test.log" || ret=1
+          done
+          exit "$ret"
+      - name: Save the schedule and decisions
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rundown-${{ inputs.candidate_sha }}
+          path: ${{ runner.temp }}/proof
+          retention-days: 14
+          if-no-files-found: error
+
   radio-audio:
     if: inputs.target == 'radio-audio' || inputs.target == 'radio-latecut' || inputs.target == 'radio-sync'
     permissions:

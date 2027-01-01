@@ -929,16 +929,16 @@ let keeper_git_changes ~now ~keeper ~folder ~generation
     (result : (Wire_keeper_git_changes.folder_changes, Msg.http_error) result)
     (m : Model.t) =
   let active_keeper = Model.selected_keeper_name m in
-  match result with
-  | Ok fc -> (
-      match
+  let applied =
+    Result.bind result (fun fc ->
         Keeper_changes_store.apply_changes ~observed_at:now ~active_keeper
           ~keeper ~folder ~generation fc m.keeper_changes
-      with
-      | Keeper_changes_store.Stale_ignored keeper_changes ->
-          ({ m with keeper_changes }, [])
-      | Keeper_changes_store.Applied keeper_changes ->
-          ({ m with keeper_changes }, []))
+        |> Result.map_error (fun reason -> Msg.Decode_error reason))
+  in
+  match applied with
+  | Ok (Keeper_changes_store.Stale_ignored keeper_changes)
+  | Ok (Keeper_changes_store.Applied keeper_changes) ->
+      ({ m with keeper_changes }, [])
   | Error err ->
       if
         not

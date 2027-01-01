@@ -3,8 +3,8 @@
     Checkouts are keyed by Keeper name; per-folder changes are keyed by
     [(keeper_name, folder_path)]. Every reply is guarded by epoch (outer HTTP
     guard + {!leave_old_epoch}), active Keeper name, opened/known folder path,
-    and monotonic request generation so late answers never overwrite a newer
-    target, closed folder, or newer read. *)
+    an outstanding generation (never reused for a pruned folder), and the
+    checkout root named by a successful answer. *)
 
 open Masc_tui_core
 open Masc_tui_protocol
@@ -164,7 +164,9 @@ val apply_changes :
   generation:int ->
   Wire_keeper_git_changes.folder_changes ->
   t ->
-  apply_result
+  (apply_result, string) result
+(** A current answer naming another checkout is a read failure. Older
+    replies are ignored, including a second answer for a settled read. *)
 
 val fail_changes :
   active_keeper:string option ->

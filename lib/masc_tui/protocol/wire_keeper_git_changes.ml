@@ -97,6 +97,41 @@ let equal_uncommitted_kind a b =
   | Repository, (Tracked _ | New_file | Unmerged) ->
       false
 
+module Names = Set.Make (String)
+
+let distinct ~what name rows =
+  let rec go seen = function
+    | [] -> Ok ()
+    | row :: rest ->
+        let key = name row in
+        if Names.mem key seen then Error ("git: duplicate " ^ what)
+        else go (Names.add key seen) rest
+  in
+  go Names.empty rows
+
+let fields_once = function
+  | `Assoc fields -> distinct ~what:"field" fst fields
+  | bad -> field_type_error "git" "an object" bad
+
+let git_body json =
+  let* () = fields_once json in
+  let* metadata, body = unwrap_v2_or_raw json in
+  let* () =
+    match metadata with None -> Ok () | Some _ -> fields_once body
+  in
+  Ok body
+
+let relative_path path =
+  not (String.contains path '\000')
+  && List.for_all
+       (function "" | "." | ".." -> false | _ -> true)
+       (String.split_on_char '/' path)
+
+let checkout_field json name =
+  let* path = required_string_field json name in
+  if String.equal path "" || relative_path path then Ok path
+  else Error "git: invalid checkout path"
+
 let decode_work_folder_head json =
   let* state = required_string_field json "state" in
   match state with
@@ -116,15 +151,19 @@ let decode_work_folder_head json =
   | other -> Error (Printf.sprintf "git checkouts: unknown folder state %S" other)
 
 let decode_work_folder json : (work_folder, string) result =
-  let* path = required_string_field json "path" in
+  let* () = fields_once json in
+  let* path = checkout_field json "path" in
   let* head = decode_work_folder_head json in
   Ok ({ path; head } : work_folder)
 
 let decode_work_folders json =
-  let* _, body = unwrap_v2_or_raw json in
+  let* body = git_body json in
   let* complete = required_bool_field body "complete" in
   let* items = required_list_field body "folders" in
   let* folders = decode_list "folders" decode_work_folder items in
+  let* () =
+    distinct ~what:"checkout" (fun (f : work_folder) -> f.path) folders
+  in
   Ok { folders; complete }
 
 let decode_change_kind = function
@@ -144,10 +183,17 @@ let decode_uncommitted_kind = function
   | "repository" -> Ok Repository
   | other -> Error (Printf.sprintf "git changes: unknown uncommitted kind %S" other)
 
-let decode_changed_files ~context parse_kind json =
+let decode_changed_files ~root ~context parse_kind json =
+  let* () = fields_once json in
+  let prefix = if String.equal root "" then "" else root ^ "/" in
   let* items = required_list_field json "files" in
   let decode_row item =
+    let* () = fields_once item in
     let* path = required_nonempty_string_field item "path" in
+    let* () =
+      if relative_path path && String.starts_with ~prefix path then Ok ()
+      else Error ("git changes: " ^ context ^ " file outside checkout")
+    in
     let* raw = required_string_field item "change" in
     let* change = parse_kind raw in
     Ok { path; change }
@@ -162,7 +208,8 @@ let decode_changed_files ~context parse_kind json =
          context total listed)
   else Ok { files; total; withheld }
 
-let decode_committed json =
+let decode_committed ~root json =
+  let* () = fields_once json in
   let* kind = required_string_field json "kind" in
   match kind with
   | "since_fork" ->
@@ -170,7 +217,7 @@ let decode_committed json =
       let* fork = required_nonblank_string json "fork" in
       let* changes_json = required_object_field json "changes" in
       let* changes =
-        decode_changed_files ~context:"committed.changes" decode_change_kind
+        decode_changed_files ~root ~context:"committed.changes" decode_change_kind
           changes_json
       in
       Ok (Since_fork { default_branch; fork; changes })
@@ -184,13 +231,13 @@ let decode_committed json =
   | other -> Error (Printf.sprintf "git changes: unknown committed kind %S" other)
 
 let decode_folder_changes json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* root = required_string_field body "root" in
+  let* body = git_body json in
+  let* root = checkout_field body "root" in
   let* uncommitted_json = required_object_field body "uncommitted" in
   let* uncommitted =
-    decode_changed_files ~context:"uncommitted" decode_uncommitted_kind
+    decode_changed_files ~root ~context:"uncommitted" decode_uncommitted_kind
       uncommitted_json
   in
   let* committed_json = required_object_field body "committed" in
-  let* committed = decode_committed committed_json in
+  let* committed = decode_committed ~root committed_json in
   Ok { root; uncommitted; committed }

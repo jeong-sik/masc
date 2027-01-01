@@ -60,6 +60,8 @@ let test_work_folders_rejects_malformed () =
       ("missing complete", {|{"folders":[]}|});
       ("non-bool complete", {|{"folders":[],"complete":"yes"}|});
       ("non-list folders", {|{"folders":{},"complete":true}|});
+      ("duplicate checkout", {|{"folders":[{"path":"","state":"detached","branch":null},{"path":"","state":"branch","branch":"main"}],"complete":true}|});
+      ("noncanonical checkout", {|{"folders":[{"path":"repo/../else","state":"detached","branch":null}],"complete":true}|});
       ("missing path", {|{"folders":[{"state":"detached","branch":null}],"complete":true}|});
       ("non-object root", {|[]|});
     ]
@@ -158,6 +160,20 @@ let test_folder_changes_valid_variants () =
   | Ok { committed = Since_unknown; _ } -> ()
   | Ok _ -> Alcotest.fail "expected Since_unknown"
 
+let test_distinct_changes_at_one_path () =
+  let body =
+    parse {|{"root":"work tree","uncommitted":{"files":[
+      {"path":"work tree/a","change":"deleted"},
+      {"path":"work tree/a","change":"new"}
+    ],"total":2,"withheld":1},"committed":{"kind":"since_unknown"}}|}
+  in
+  match Wire_keeper_git_changes.decode_folder_changes body with
+  | Ok { uncommitted = { files = [ { change = Tracked Deleted; _ };
+                                    { change = New_file; _ } ]; withheld = 1; _ }; _ } ->
+      ()
+  | Ok _ -> Alcotest.fail "distinct changes or withheld count lost"
+  | Error reason -> Alcotest.fail reason
+
 let test_folder_changes_rejects_malformed () =
   let bad_cases =
     [
@@ -181,6 +197,14 @@ let test_folder_changes_rejects_malformed () =
         {|{"root":"","uncommitted":{"files":[{"path":"a","change":"modified"}],"total":0,"withheld":0},"committed":{"kind":"since_unknown"}}|} );
       ( "empty file path",
         {|{"root":"","uncommitted":{"files":[{"path":"","change":"modified"}],"total":1,"withheld":0},"committed":{"kind":"since_unknown"}}|} );
+      ( "duplicate root",
+        {|{"root":"","root":"other","uncommitted":{"files":[],"total":0,"withheld":0},"committed":{"kind":"since_unknown"}}|} );
+      ( "sibling checkout shares name prefix",
+        {|{"root":"repo","uncommitted":{"files":[{"path":"repo-2/a","change":"new"}],"total":1,"withheld":0},"committed":{"kind":"since_unknown"}}|} );
+      ( "uncommitted outside root",
+        {|{"root":"","uncommitted":{"files":[{"path":"/a","change":"new"}],"total":1,"withheld":0},"committed":{"kind":"since_unknown"}}|} );
+      ( "committed file outside checkout",
+        {|{"root":"repo","uncommitted":{"files":[],"total":0,"withheld":0},"committed":{"kind":"since_fork","default_branch":"main","fork":"abc","changes":{"files":[{"path":"repo/../b","change":"added"}],"total":1,"withheld":0}}}|} );
       ( "missing root",
         {|{"uncommitted":{"files":[],"total":0,"withheld":0},"committed":{"kind":"since_unknown"}}|} );
     ]
@@ -418,6 +442,8 @@ let () =
             test_work_folders_rejects_malformed;
           Alcotest.test_case "folder_changes valid variants" `Quick
             test_folder_changes_valid_variants;
+          Alcotest.test_case "separate changes for the same path survive" `Quick
+            test_distinct_changes_at_one_path;
           Alcotest.test_case "folder_changes strict reject" `Quick
             test_folder_changes_rejects_malformed;
         ] );

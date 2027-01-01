@@ -4,7 +4,7 @@ import { signalReader } from '../../../patchbay/patchbay-output-fields'
 import { moduleAddrKey } from '../../../lib/patchbay-address'
 import {
   humanModuleTitle, parseOutJack, outEventLabel, verdictBranch,
-  type ParsedOutPort, type PatchbayGroup, type PatchbaySnapshot,
+  type ParsedOutPort, type PatchbayGroup, type PatchbayGroupCheck, type PatchbaySnapshot,
 } from '../../../patchbay/patchbay-model'
 import type { Signal } from './catalog'
 
@@ -17,6 +17,7 @@ export interface Choice {
 }
 
 export interface Output extends Choice {
+  readonly owner: string
   readonly family: 'workspace' | 'keeper' | 'group' | 'module'
 }
 
@@ -33,6 +34,14 @@ export const namedOutputs = [
 
 export function addonSignal(outputId: string): Signal {
   return namedOutputs.find(output => output.outputId === outputId)?.signal ?? 'output'
+}
+
+export function isCheckSignal(kind: Signal) {
+  return kind === 'checked' || kind === 'failed' || kind === 'stopped' || kind === 'invalid'
+}
+
+export function needsCheckSetup(check: PatchbayGroupCheck) {
+  return check.runner === null || check.harnessSha256 === null || check.timeoutSec === null
 }
 
 function signal(port: ParsedOutPort): Signal | null {
@@ -125,8 +134,7 @@ export function indexPorts(inventory: Inventory) {
     const kind = signal(out.port)
     if (kind === null) continue
     const owner = moduleAddrKey(out.owner)
-    if ((kind === 'checked' || kind === 'failed' || kind === 'stopped' || kind === 'invalid')
-        && !checks.has(owner)) continue
+    if (isCheckSignal(kind) && !checks.has(owner)) continue
     const workspace = out.owner.kind === 'domain' && !(out.owner.source === 'board' && out.owner.subBoard)
     const family = workspace ? 'workspace' : out.owner.kind === 'keeper' || out.owner.kind === 'group' ? out.owner.kind : 'module'
     const source = workspace
@@ -134,7 +142,7 @@ export function indexPorts(inventory: Inventory) {
       : targets.get(owner)?.label ?? addonLabels.get(owner) ?? (out.owner.kind === 'addon' || out.owner.kind === 'tool'
         ? owner : humanModuleTitle(out.owner, names))
     const bucket = from.get(kind) ?? []
-    bucket.push({ value: jack, family, label: `${source} · ${outEventLabel(out)}` })
+    bucket.push({ value: jack, owner, family, label: `${source} · ${outEventLabel(out)}` })
     from.set(kind, bucket)
   }
   return { readSignal, examples, tools, from, targets, names, goals, groups, keepers: configuredKeeperNames ?? [], verdictSource }

@@ -179,6 +179,26 @@
 .pb-recipes .pb-recipe-warn, .pb-recipe-guide .pb-recipe-exception strong { color: var(--pb-ochre); }
 .pb-recipe-section, .pb-recipe-exception { padding-top: var(--sp-3); border-top: 1px solid var(--pb-hairline); }
 .pb-recipe-section, .pb-recipe-route { gap: var(--sp-2); }
+.pb-source-needs {
+  display: grid;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding: var(--sp-3);
+  border: 1px solid var(--pb-hairline);
+  border-inline-start: 3px solid var(--pb-blue);
+  border-radius: var(--radius-md);
+  overflow-wrap: anywhere;
+}
+.pb-source-needs :is(h4, p) { margin: 0; }
+.pb-recipes .pb-source-needs a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  width: fit-content;
+  max-width: 100%;
+  color: var(--pb-blue);
+  text-decoration: underline;
+}
 .pb-recipe-section a { display: flex; align-items: center; color: var(--pb-blue); text-decoration: underline; }
 .pb-recipe-wires { padding-inline-start: var(--sp-4); }
 .pb-recipe-wires li::marker { color: var(--pb-blue); }

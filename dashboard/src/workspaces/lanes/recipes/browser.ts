@@ -8,6 +8,7 @@ import { RecipeFilters, empty, findRecipes } from './filters'
 import { CopyText, Guide, instructions } from './guide'
 import { indexPorts, type Inventory } from './ports'
 import { resourceNote } from './wizard'
+import { SourceNeeds } from './source-needs'
 import { panelsOf } from './panels'
 import './recipes.css'
 
@@ -123,6 +124,8 @@ export function RecipeBrowser(props: BrowserProps) {
                 출력이 바뀌어 이 조합은 필터에서 빠졌습니다. 선택한 조합과 입력은 유지합니다.
               </p>`}
               <p className="pb-setup-facts">${resourceNote(ports)}</p>
+              ${props.trial?.kind !== 'example' && html`
+                <${SourceNeeds} signals=${selected.wires.map(([signal]) => signal)} ports=${ports} admin=${props.isAdmin} />`}
               <${Guide} recipe=${selected} ports=${ports} />
               <${CopyText} key=${selected.id} label="업무안 복사" text=${instructions(selected)} />
             </div>

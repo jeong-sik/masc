@@ -3,7 +3,8 @@ import { html } from '../../../lib/html'
 import { DEFAULT_GOAL_PHASE, GOAL_PHASE_OPTIONS, parseOutJack, WAKE_OPTIONS } from '../../../patchbay/patchbay-model'
 import { events, panelPart, type Signal } from './catalog'
 import { audiences, Endpoint, origins, type Guidance } from './endpoint'
-import { namedOutputs, type Ports, type Target } from './ports'
+import { isCheckSignal, namedOutputs, needsCheckSetup, type Ports, type Target } from './ports'
+import { checkSetupNote } from './source-needs'
 import type { Route, RouteActorExclusion } from './wiring'
 
 type Change = ChangeEvent<HTMLSelectElement>
@@ -109,11 +110,11 @@ function SourceNote({ row, ports }: { readonly row: Route; readonly ports: Ports
   if (row.signal === 'turn') return html`<p>턴이 끝날 때마다 받습니다. 수신자가 새 턴을 시작해 같은 경로가 반복되지 않는지 확인하세요.</p>`
   const named = namedOutputs.find(output => output.signal === row.signal)
   if (named) return html`<p>${named.outputId}는 출력 이름입니다. ${named.title} 설치와 이 업무에 연결한 원장을 확인하세요.</p>`
-  if (!['checked', 'failed', 'stopped', 'invalid'].includes(row.signal)) return null
+  if (!isCheckSignal(row.signal)) return null
   if (owner.kind === 'keeper') return html`<p>검사를 시작한 Keeper의 출력입니다. 경로 시험에는 해당 검사를 실행한 그룹의 출력이 필요합니다.</p>`
   if (owner.kind !== 'group') return null
   const checks = ports.groups.find(g => g.id === owner.id)?.checks ?? []
-  const incomplete = checks.filter(c => c.runner === null || c.harnessSha256 === null || c.timeoutSec === null)
+  const incomplete = checks.filter(needsCheckSetup)
   return html`
     <p>이 그룹의 모든 검사에서 위 판정을 받습니다. 등록된 검사 · ${checks.map(c => c.name).join(', ')}</p>
     ${!!incomplete.length && html`<p className="pb-recipe-warn">
@@ -122,12 +123,13 @@ function SourceNote({ row, ports }: { readonly row: Route; readonly ports: Ports
   `
 }
 
-export function RouteEditor({ row, ports, exclusion, recipients, change, fillMissing, panel, setup, isAdmin, guidance }: {
+export function RouteEditor({ row, ports, exclusion, recipients, change, fillMissing, pair, panel, setup, isAdmin, guidance }: {
   readonly row: Route
   readonly ports: Ports
   readonly recipients: readonly Target[]
   readonly change: (fields: Partial<Route>) => void
   readonly fillMissing: (() => void) | null
+  readonly pair: { readonly label: string; readonly apply: () => void } | null
   readonly panel: boolean
   readonly exclusion: RouteActorExclusion | null
   readonly setup: string | null
@@ -171,9 +173,12 @@ export function RouteEditor({ row, ports, exclusion, recipients, change, fillMis
       filters=${guidance ? origins(sources) : undefined}
       value=${row.source} onPick=${(source: string) => change({ source })} />
   `
-  const fill = fillMissing && html`<button type="button" className="pb-btn" onClick=${fillMissing}>
-    같은 사건의 비어 있는 출력 채우기
-  </button>`
+  const fill = html`
+    ${fillMissing && html`<button type="button" className="pb-btn" onClick=${fillMissing}>
+      같은 사건의 비어 있는 출력 채우기
+    </button>`}
+    ${pair && html`<button type="button" className="pb-btn" onClick=${pair.apply}>${pair.label}</button>`}
+  `
   return html`
     <section className="pb-recipe-route" aria-label=${row.role} data-included=${row.included}>
       ${!guidance && html`<label className="pb-recipe-check">
@@ -196,7 +201,8 @@ export function RouteEditor({ row, ports, exclusion, recipients, change, fillMis
           <p className="pb-recipe-warn" role="status">
             ${named
               ? `${named.title} 출력이 보이지 않습니다. 운영자가 ${named.package}에 원장을 연결하고 켰는지 확인하세요. 다른 사건을 선택하거나 이 알림을 제외할 수도 있습니다.`
-              : '이 사건을 내보내는 출력이 보이지 않습니다. 설정과 권한을 확인하거나 다른 사건을 선택하세요.'}
+              : isCheckSignal(row.signal) ? checkSetupNote(ports, true)
+                : '이 사건을 내보내는 출력이 보이지 않습니다. 설정과 권한을 확인하거나 다른 사건을 선택하세요.'}
           </p>
           ${named && setup && html`
             <a className="pb-btn" href=${setup} target="_blank" rel="noopener">Add-on 설정 열기 ↗</a>

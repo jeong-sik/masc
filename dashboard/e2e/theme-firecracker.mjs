@@ -225,7 +225,7 @@ export async function checkFirecracker({ page, size, capture, choose, terminal }
   const data = { worker, selection: 'default', endpoint: 'masc-firecracker', revision: 'example', terminal_revision: 'binding', source,
     worker_memory: { mib: 3072, linux_mib: 1024, declared: false }, internet: true,
     server_started_at: now - 500, server_pid: 78, operation: null, refreshing: false, observed_at: now }
-  let writes = 0
+  const writes = []
   await page.route(url => url.pathname === '/graphql', route => {
     const request = route.request()
     const operation = graphqlOperation(request.url(), { body: request.postData() })
@@ -245,16 +245,33 @@ export async function checkFirecracker({ page, size, capture, choose, terminal }
     }) })
   })
   await page.route(url => url.pathname === '/api/v1/infra/sandboxes/workspace-pool', route => {
-    if (route.request().method() !== 'GET') {
-      writes++
-      return route.abort()
-    }
-    return route.fulfill({ json: { schema_version: 1, data } })
+    const request = route.request()
+    if (request.method() === 'GET') return route.fulfill({ json: { schema_version: 1, data } })
+    const body = request.postDataJSON()
+    writes.push(body)
+    if (request.method() !== 'POST' || body.action !== 'internet_off' || body.revision !== data.revision) return route.abort()
+    data.operation = { action: body.action, id: body.revision, phase: 'running', started_at: now,
+      finished_at: null, progress: { step: 'worker' } }
+    data.revision = 'cutting'
+    return route.fulfill({ json: { schema_version: 1, data: data.operation } })
   })
-  await page.evaluate(path => { location.hash = path }, ROUTE.infraSandboxes)
+  const shortcut = page.getByRole('banner').getByRole('button', { name: 'VM 인터넷 · 긴급 차단으로 이동' })
+  await shortcut.click()
   const consoleView = page.locator('.fc-console')
   const task = consoleView.getByRole('link', { name: 'task-91' })
   await task.waitFor()
+  const cutoff = consoleView.getByRole('button', { name: 'VM 인터넷 긴급 차단' })
+  const internet = consoleView.getByRole('switch', { name: 'VM 인터넷' })
+  const reachable = async () => {
+    // Playwright.click would auto-scroll a buried control into view.
+    assert(await cutoff.evaluate(el => {
+      const r = el.getBoundingClientRect()
+      return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth
+        && el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+    }), size + ' emergency control must be reachable without scrolling')
+  }
+  await reachable()
+  await capture(page, 'firecracker-' + size + '-internet')
   const queue = consoleView.getByRole('meter', { name: 'VM 배정 대기' })
   assert.deepEqual(await queue.evaluate(node => [node.value, node.max]), [2, 4])
   assert.equal(await task.getAttribute('href'), '#' + entityPath(ROUTE.workTasks, 'task-91'))
@@ -292,7 +309,30 @@ export async function checkFirecracker({ page, size, capture, choose, terminal }
   await measure(review, 'review')
   await review.getByRole('button', { name: '취소' }).click()
   await review.waitFor({ state: 'detached' })
-  assert.equal(writes, 0)
+  // Return from deep in the same route. Neither shortcut is allowed to change the pool.
+  await page.getByTestId('cmdk-trigger').click()
+  await page.getByRole('combobox', { name: '명령 검색' }).fill('긴급 차단')
+  await page.locator('[data-command-id="route:vm-internet"]').click()
+  await page.getByRole('dialog', { name: '명령 팔레트' }).waitFor({ state: 'detached' })
+  await consoleView.locator('.fc-internet-anchor:focus').waitFor()
+  await reachable()
+  assert.deepEqual(writes, [])
+  const revision = data.revision
+  await Promise.all([
+    page.waitForResponse(response => response.request().method() === 'POST'
+      && new URL(response.url()).pathname === '/api/v1/infra/sandboxes/workspace-pool'),
+    cutoff.click(),
+  ])
+  await consoleView.locator('[role="switch"][aria-busy="true"]').waitFor()
+  assert.equal(await internet.getAttribute('aria-checked'), 'true')
+  assert(await cutoff.isDisabled())
+  assert.deepEqual(writes, [{ action: 'internet_off', revision }])
+  data.internet = false
+  data.operation = { ...data.operation, phase: 'succeeded', finished_at: now + 1 }
+  await consoleView.getByRole('switch', { name: 'VM 인터넷', checked: false }).waitFor()
+  assert(await cutoff.isDisabled())
+  await capture(page, 'firecracker-' + size + '-cutoff')
+  assert.deepEqual(writes, [{ action: 'internet_off', revision }])
 
   // The lists under the console, where a row changes the internet access of its Keeper.
   const vm = (keeper, backend, network_mode) => ({ keeper, backend, network_mode, guest_name: 'masc-vm-' + keeper,

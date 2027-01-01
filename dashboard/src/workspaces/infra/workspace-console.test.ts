@@ -231,6 +231,7 @@ describe('Firecracker setup in the workspace', () => {
     fireEvent.click(await internet())
     fireEvent.click(await internet())
     await waitFor(() => expect(writes).toEqual([{ action: 'internet_on', revision: 'installed' }]))
+    expect((await internet()).getAttribute('aria-checked')).toBe('false')
     // What was measured stays in view while the setting is saved.
     expect(screen.getByRole('button', { name: '실행 점검' })).toBeTruthy()
     view = { ...installed, internet: true, revision: 'opened',
@@ -241,6 +242,59 @@ describe('Firecracker setup in the workspace', () => {
     expect((await internet()).getAttribute('aria-checked')).toBe('true')
     fireEvent.click(await internet())
     await waitFor(() => expect(writes[1]).toEqual({ action: 'internet_off', revision: 'opened' }))
+  })
+
+  it('cuts only the managed pool, waits for confirmation and never reopens it on a repeated press', async () => {
+    view = { ...installed, selection: 'manual', internet: true }
+    const ui = render(surface(0))
+    const cut = await button('VM 인터넷 긴급 차단') as HTMLButtonElement
+    const internet = screen.getByRole('switch', { name: 'VM 인터넷' })
+    fireEvent.click(cut)
+    fireEvent.click(cut)
+    fireEvent.click(internet)
+    const first = { action: 'internet_off', revision: 'installed' }
+    await waitFor(() => expect(writes).toEqual([first]))
+    expect(cut.disabled).toBe(true)
+    expect(internet.getAttribute('aria-checked')).toBe('true')
+    expect(internet.getAttribute('aria-busy')).toBe('true')
+
+    // A failed worker change must not look like a cut, or replay itself.
+    const change = { ...accepted, action: 'internet_off', progress: { step: 'worker' } } as const
+    view = { ...view, revision: 'retry', operation: { ...change, id: 'installed', phase: 'failed', finished_at: 1788504012 } }
+    ui.rerender(surface(1))
+    await screen.findByRole('alert')
+    expect(internet.getAttribute('aria-checked')).toBe('true')
+    expect(cut.disabled).toBe(false)
+    expect(writes).toEqual([first])
+    fireEvent.click(cut)
+    await waitFor(() => expect(writes).toEqual([first, { action: 'internet_off', revision: 'retry' }]))
+    view = { ...view, internet: false, revision: 'offline',
+      operation: { ...change, id: 'retry', phase: 'succeeded', finished_at: 1788504016 } }
+    ui.rerender(surface(2))
+    await waitFor(() => expect(internet.getAttribute('aria-checked')).toBe('false'))
+    expect(internet.getAttribute('aria-busy')).toBe('false')
+    expect(cut.disabled).toBe(true)
+    fireEvent.click(cut)
+    expect(writes).toHaveLength(2)
+    fireEvent.click(internet)
+    await waitFor(() => expect(writes[2]).toEqual({ action: 'internet_on', revision: 'offline' }))
+  })
+
+  it('retires the cutoff on a stale reading and never sends it to an operator-owned pool', async () => {
+    view = { ...installed, internet: true }
+    const ui = render(surface(0))
+    const cut = await button('VM 인터넷 긴급 차단') as HTMLButtonElement
+    vi.mocked(fetch).mockResolvedValueOnce(envelope({ ...view, internet: null }))
+    ui.rerender(surface(1))
+    await screen.findByRole('alert')
+    expect(cut.disabled).toBe(true)
+    fireEvent.click(cut)
+    fireEvent.click(screen.getByRole('switch', { name: 'VM 인터넷' }))
+    view = { ...view, selection: 'operator', endpoint: 'outside', revision: 'external' }
+    ui.rerender(surface(2))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'VM 인터넷 긴급 차단' })).toBeNull())
+    expect(screen.queryByRole('switch', { name: 'VM 인터넷' })).toBeNull()
+    expect(writes).toEqual([])
   })
 
   it('never treats a verified rollback as a successful upgrade or repeats the previous request', async () => {

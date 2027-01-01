@@ -48,6 +48,13 @@ let confirm scope =
   then Unchanged else Changed
 ;;
 
-let confirm_previous ~previous ~current =
-  if Owners.equal Bool.equal previous current then Ok Unchanged else confirm previous
+(* A Keeper's last comparison source can disappear while the subject
+   itself stays. The current check only covers owners that remain. *)
+let keep_revalidated_search ~previous ~current = function
+  | None -> Ok None
+  | Some _ as search ->
+    if Owners.equal Bool.equal previous current then Ok search
+    else
+      let+ readers = confirm previous in
+      match readers with Unchanged -> search | Changed -> None
 ;;

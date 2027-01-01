@@ -826,11 +826,12 @@ let test_recheck_absent_reader () =
   with_fixture @@ fun ~sw:_ ~net:_ ~clock:_ ~base_path ~config:_ ->
   with_readers base_path @@ fun _ person set ->
   let module Operator = Workspace_memory_operator in
+  let module Search = Workspace_memory_search_plan in
   let capture () =
     let read = get (Workspace_memory_context.collect ~base_path) in
     let raw = Ledger.reconcile Ledger.empty (Workspace_memory_context.keepers read) in
     let scope, visible = get (Operator.capture raw) in
-    scope, List.length visible.new_facts
+    scope, visible.new_facts
   in
   set Authz_keeper_event.Shared_pool;
   commit_facts ~base_path ~keeper_id:"pilot" ["A shared question"];
@@ -838,14 +839,24 @@ let test_recheck_absent_reader () =
   let previous, before = capture () in
   commit_facts ~base_path ~keeper_id:person [];
   let current, after = capture () in
-  check (pair int int) "one source left" (2, 1) (before, after);
-  check bool "a missing source need not mean a lost permission" true
-    (get (Operator.confirm_previous ~previous ~current) = Operator.Unchanged);
+  check (pair int int) "one source left" (2, 1) (List.length before, List.length after);
+  let subject = match after with [only] -> only | _ -> fail "expected one remaining subject" in
+  let id = "f1" in
+  let row = `Assoc [ "fact_id", `String id; "per_query", `Int 1;
+                     "alternatives", `List [`String "shared"] ] in
+  let plan = get (Search.decode ~selected:[id, subject] (`Assoc ["searches", `List [row]])) in
+  let reuse = Operator.keep_revalidated_search ~previous ~current in
+  check bool "the earlier scope still permits these search terms" true
+    (Option.equal (Ledger.Fact_map.equal ( = )) (Some plan) (get (reuse (Some plan))));
   set Authz_keeper_event.Owner_only;
   check bool "the current scope still stands" true
     (get (Operator.confirm current) = Operator.Unchanged);
-  check bool "the earlier authorization no longer stands" true
-    (get (Operator.confirm_previous ~previous ~current) = Operator.Changed)
+  check bool "the earlier decision changed, no terms reach retrieval" true
+    (Option.is_none (get (reuse (Some plan))));
+  Rbac.with_unreadable_zone (fun () ->
+    check bool "unavailable authority is an error, never a fallback" true
+      (Result.is_error (reuse (Some plan)));
+    check bool "a miss needs no old authority read" true (Option.is_none (get (reuse None))))
 ;;
 
 (* No client seat is returned until both the withdrawal and the replacement
@@ -1252,7 +1263,15 @@ let test_molt_during_classification ~remove_subject () =
     check (list (list string)) "no repeated model call for an unrelated change" [[subject]] (asked ());
     let final = get (Ledger.load ~base_path) in
     check bool "only a still-retained subject may commit" (not remove_subject)
-      (Option.is_some (Ledger.disposition final (fact subject)))
+      (Option.is_some (Ledger.disposition final (fact subject)));
+    let work = work_history base_path in
+    check_walk work "classify" (1, 0, 0);
+    check bool "immediate compaction leaves the continuity proof intact" true
+      (member "continuity_checks" work = `Assoc []);
+    if remove_subject then (
+      check int "one superseded pass" 1 (work_count work "withdrawals" "input_committed");
+      check int "the actual subject left" 1 (work_count work "input_checks" "subject"))
+    else check bool "no retirement for an unrelated row" true (member "withdrawals" work = `Assoc [])
 ;;
 
 (* The same writer stream can straddle a Keeper read at different
@@ -1514,7 +1533,10 @@ let test_ordinary_commits ?(archive_gap = false) scenario () =
 let test_evidence_departure change () =
   with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
   let keeper_id = "peer" and subject = "compass" in
-  if change = `Past_member then checkpoint_with_unreadable_entry ~base_path ~config keeper_id;
+  let partial = match change with
+    | `Past_member | `Current_members -> true
+    | `Conflict | `Both | `Shown | `Unrelated -> false in
+  if partial then checkpoint_with_unreadable_entry ~base_path ~config keeper_id;
   let write = settled_writer ~sw ~clock ~base_path ~config keeper_id in
   let keep claim : Ledger.pending_fact =
     ignore (write (Remember { claim; category = Types.Fact; basis = Observed Transcript }));
@@ -1523,7 +1545,7 @@ let test_evidence_departure change () =
   let shown = keep "marigold compass" in
   let other = keep "obsidian" in
   let first, second = match change with
-    | `Conflict | `Both | `Past_member ->
+    | `Conflict | `Both | `Past_member | `Current_members ->
       Ledger.Create_conflict "incompatible readings", Ledger.Join_new_conflict shown.fact
     | `Shown | `Unrelated -> Ledger.Create_claim shown.claim, Ledger.Create_claim other.claim
   in
@@ -1534,11 +1556,11 @@ let test_evidence_departure change () =
   let sibling = "beacon" in
   commit_facts ~base_path ~keeper_id:"observer" [subject; sibling];
   let attempts = Atomic.make [] in
-  let removed = match change with
+  let affected = match change with
     | `Shown | `Both -> shown
-    | `Conflict | `Unrelated | `Past_member -> other in
+    | `Conflict | `Unrelated | `Past_member | `Current_members -> other in
   let retract () =
-    ignore (write (Retract { id = Types.memory_id_of_claim removed.claim; reason = "correction" }))
+    ignore (write (Retract { id = Types.memory_id_of_claim affected.claim; reason = "correction" }))
   in
   (* An unreadable history keeps the absent member in the ledger. A
      later touch attests to the current member alone. *)
@@ -1551,9 +1573,10 @@ let test_evidence_departure change () =
       let before = Atomic.get attempts in
       Atomic.set attempts ((List.sort String.compare sources, List.length conflicts) :: before);
       if before = [] then (
-        if change = `Past_member then ignore (keep shown.claim) else retract ())
+        if partial then ignore (keep shown.claim) else retract ())
       else match change with
         | `Unrelated -> fail "unrelated retraction retired the request"
+        | `Current_members -> fail "a touch left both members current throughout"
         | `Shown -> check_inputs base_path (Inputs.Neighbor_affected, []) ["neighbor"]
         | `Conflict | `Past_member -> check_inputs base_path (Inputs.Conflict_unconfirmed, []) ["conflict"]
         | `Both -> check_inputs base_path (Inputs.Neighbor_affected, [Inputs.Conflict_unconfirmed])
@@ -1566,7 +1589,7 @@ let test_evidence_departure change () =
     let sources = [sibling; subject; shown.claim] in
     let first = [sibling; subject] in
     let attempts_by_subject = match change with
-      | `Unrelated -> [first]
+      | `Unrelated | `Current_members -> [first]
       | `Shown | `Past_member -> [first; [sibling]; [subject]]
       (* A dissolved conflict returns its other member to the fresh pool. *)
       | `Conflict -> [first; [sibling]; [subject; shown.claim]]
@@ -1575,6 +1598,7 @@ let test_evidence_departure change () =
       attempts_by_subject (assigned ());
     let expected = match change with
       | `Unrelated -> [sources, 0]
+      | `Current_members -> [sources, 1]
       | `Shown -> [sources, 0; [subject], 0]
       | `Conflict -> [sources, 1; [subject; shown.claim], 0]
       | `Past_member -> [sources, 1; [subject; shown.claim], 1]
@@ -1583,10 +1607,10 @@ let test_evidence_departure change () =
     check (list (pair (list string) int)) "only changed evidence needs another classification"
       expected (List.rev (Atomic.get attempts));
     let final = get (Ledger.load ~base_path) in
-    check bool "only confirmed departures retire support" (change = `Past_member)
-      (Option.is_some (Ledger.disposition final removed.fact));
+    check bool "only confirmed departures retire support" partial
+      (Option.is_some (Ledger.disposition final affected.fact));
     check int "both subjects and any surviving ungrouped source classified"
-      (if change = `Past_member then 2 else 3) (List.length (Ledger.claims final))
+      (if partial then 2 else 3) (List.length (Ledger.claims final))
 ;;
 
 (* A completed expansion, followed by a withdrawn classification. The
@@ -1594,10 +1618,19 @@ let test_evidence_departure change () =
    Only a fresh index can show that the first one is gone. *)
 let test_search_after_withdrawal scenario () =
   with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
-  let keeper_id = "observer" in
+  let with_peer run =
+    match scenario with
+    | `Last_source | `Revoked ->
+      with_readers base_path (fun _ person set ->
+        set Authz_keeper_event.Shared_pool;
+        run person (Some set))
+    | `Verified | `Unverified | `Archive_gap | `Invalid -> run "peer" None
+  in
+  with_peer @@ fun peer_id readers ->
+  let keeper_id = "pilot" in
   if scenario = `Archive_gap then checkpoint_with_unreadable_entry ~base_path ~config keeper_id;
   let write = settled_writer ~sw ~clock ~base_path ~config keeper_id in
-  let peer = settled_writer ~sw ~clock ~base_path ~config "peer" in
+  let peer = settled_writer ~sw ~clock ~base_path ~config peer_id in
   let remember put claim =
     put (Librarian_direct.Remember { claim; category = Types.Fact; basis = Observed Transcript })
   in
@@ -1607,24 +1640,49 @@ let test_search_after_withdrawal scenario () =
     ignore (remember writer claim);
     { fact = Ordinary { keeper_id; claim_sha256 = Agent_core_sha256.hex claim }; claim }
   in
-  let before = keep peer "peer" removed in
+  let before = keep peer peer_id removed in
   let after = match scenario with
-    | `Last_source ->
-      let other = settled_writer ~sw ~clock ~base_path ~config "translator" in
-      keep other "translator" translated
-    | `Verified | `Unverified | `Archive_gap | `Invalid -> keep peer "peer" translated
+    | `Last_source | `Revoked ->
+      let other = settled_writer ~sw ~clock ~base_path ~config "harbor" in
+      keep other "harbor" translated
+    | `Verified | `Unverified | `Archive_gap | `Invalid -> keep peer peer_id translated
   in
   let ledger = Ledger.apply Ledger.empty ~selected:[before; after]
       [ { fact = before.fact; decision = Create_claim removed }
       ; { fact = after.fact; decision = Create_claim translated } ]
       |> Result.map_error Ledger.apply_error_to_string |> get in
   get (Ledger.save ~base_path ledger);
+  (* Reconciliation announces the committed removal before taking the
+     new operator projection. At that point the withdrawn pass has already
+     retained its expansion and the departed owner has no current row. *)
+  let saw_removal = Atomic.make false in
+  Option.iter (fun set ->
+    let token = Mcp_subscriptions.register
+      ~subscription_id:(`String "curator-reconciliation")
+      ~filter:{ Mcp_transport_protocol.tools_list_changed = false
+              ; prompts_list_changed = false; resources_list_changed = false
+              ; resource_subscriptions = [Mcp_server_eio_resource.world_memory_log_uri] }
+      ~send:(function
+        | Mcp_subscriptions.Closing _ -> true
+        | Mcp_subscriptions.Notification _ ->
+          let now = get (Ledger.load ~base_path) in
+          if Option.is_none (Ledger.disposition now before.fact)
+             && Option.is_some (Ledger.disposition now after.fact)
+             && Atomic.compare_and_set saw_removal false true
+          then (if scenario = `Revoked then set Authz_keeper_event.Owner_only);
+          true)
+    in
+    Eio.Switch.on_release sw (fun () -> Mcp_subscriptions.unregister token)) readers;
   let searches = Atomic.make 0 and attempts = Atomic.make [] in
   let search subjects =
     let first = Atomic.fetch_and_add searches 1 = 0 in
     match scenario with
     | `Invalid when first -> `OK, F.openai_response (`Assoc ["searches", `List []])
-    | `Verified | `Last_source | `Unverified | `Archive_gap | `Invalid ->
+    | `Revoked when not first ->
+      (* The new plan has no translation. Seeing the Korean neighbor
+         again would mean retrieval still used the retired terms. *)
+      search_answer (fun _ -> []) subjects
+    | `Verified | `Last_source | `Revoked | `Unverified | `Archive_gap | `Invalid ->
       search_answer (fun _ -> ["계류 허용"]) subjects
   in
   let classify _ body =
@@ -1642,7 +1700,7 @@ let test_search_after_withdrawal scenario () =
          let keepers_dir = Unix.realpath (Config_dir_resolver.keepers_dir_for_base_path ~base_path) in
          Keeper_memory_commit_notifications.notify_committed
            { keepers_dir; keeper_id; store = Ordinary; revision = original.revision }
-       | `Verified | `Last_source | `Archive_gap | `Invalid -> ());
+       | `Verified | `Last_source | `Revoked | `Archive_gap | `Invalid -> ());
       ignore (peer (Retract { id = Types.memory_id_of_claim removed; reason = "correction" })));
     answered body
   in
@@ -1651,9 +1709,11 @@ let test_search_after_withdrawal scenario () =
   run_scene ~sw ~clock ~base_path ~config @@ fun () ->
     let first, expected = match scenario with
       | `Verified | `Last_source -> [subject; removed; translated], 1
-      | `Unverified | `Archive_gap -> [subject; removed; translated], 2
+      | `Unverified | `Archive_gap | `Revoked -> [subject; removed; translated], 2
       | `Invalid -> [subject; removed], 2
     in
+    check bool "the last-source cases saw the committed removal"
+      (scenario = `Last_source || scenario = `Revoked) (Atomic.get saw_removal);
     check int "only the uninterrupted, complete expansion survives" expected (Atomic.get searches);
     let work = work_history base_path in
     check_walk work "search" (expected, 0, 0);
@@ -1664,9 +1724,10 @@ let test_search_after_withdrawal scenario () =
       (member "search_reuses" work |> Yojson.Safe.Util.to_int);
     check (list (list string)) "the classifier always decides again"
       [[subject]; [subject]] (assigned ());
+    let fresh = if scenario = `Revoked then [subject] else [subject; translated] in
     check (list (pair (list string) bool)) "fresh sources and correct fallback state"
       [ List.sort String.compare first, scenario = `Invalid
-      ; List.sort String.compare [subject; translated], false ]
+      ; List.sort String.compare fresh, false ]
       (List.rev (Atomic.get attempts));
     let final = get (Ledger.load ~base_path) in
     check bool "retracted evidence is absent" true (Option.is_none (Ledger.disposition final before.fact));
@@ -3491,12 +3552,16 @@ let () =
             (test_evidence_departure `Conflict)
         ; test_case "touching a current source cannot vouch for a past conflict member" `Quick
             (test_evidence_departure `Past_member)
+        ; test_case "the same touch preserves a conflict with every member still current" `Quick
+            (test_evidence_departure `Current_members)
         ; test_case "one retraction can affect both retrieved evidence and conflict membership" `Quick
             (test_evidence_departure `Both)
         ; test_case "only search terms survive a neighbor withdrawal" `Quick
             (test_search_after_withdrawal `Verified)
         ; test_case "the last source from a peer can leave without changing read access" `Quick
             (test_search_after_withdrawal `Last_source)
+        ; test_case "revoking the departed owner's access discards the expansion before retrieval" `Quick
+            (test_search_after_withdrawal `Revoked)
         ; test_case "same words after an unverified notice require another search" `Quick
             (test_search_after_withdrawal `Unverified)
         ; test_case "a snapshot without departures cannot carry a search across reads" `Quick

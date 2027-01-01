@@ -20,7 +20,12 @@ val confirm : t -> (readership, string) result
     A changed decision withdraws the request. Only an unavailable authority
     is a read failure. A notification alone cannot authorize reuse. *)
 
-val confirm_previous : previous:t -> current:t -> (readership, string) result
-(** Check the previous projection in addition to the mandatory check of
-    [current]. If the inventory changed owners, reconfirm all previous
-    access decisions, including those for owners no longer represented. *)
+val keep_revalidated_search :
+  previous:t -> current:t ->
+  Workspace_memory_search_plan.t option ->
+  (Workspace_memory_search_plan.t option, string) result
+(** After the input check, withhold the restored terms if a previous
+    read decision changed. Where the inventory changed owners this also
+    rechecks those no longer represented. An unavailable authority is a
+    read failure. The caller must still confirm [current] for the request.
+    With no matching terms there is no previous decision to read. *)

@@ -808,14 +808,8 @@ let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable ~bases
       let queries = compute (fun () ->
         Search.revalidate ~image:(Inputs.search_image read) ~prompt ~selected:batch.selected expansion)
       in
-      (match queries with
-       | None -> Ok None
-       | Some _ ->
-         (* Losing a Keeper's last source can remove its key from this
-            inventory. Ask the authority about it before using any terms. *)
-         let+ readers = Operator.confirm_previous ~previous:prior ~current:scope
-             |> Result.map_error (fun detail -> Reading, detail) in
-         match readers with Operator.Unchanged -> queries | Changed -> None)
+      Operator.keep_revalidated_search ~previous:prior ~current:scope queries
+      |> Result.map_error (fun detail -> Reading, detail)
     | None, _ | Some _, Classify -> Ok None
   in
   let rec ask ?retry ?searched ledger plans pass =

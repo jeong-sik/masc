@@ -25,7 +25,9 @@ val handle_get :
     [origin=world_fact] lookup verifies a captured World Memory by-ID exchange
     and returns the observed fact version from the captured result.
     [origin=world_search] verifies the query and returns just the World facts
-    on the captured page, in result order. [origin=world_recall] reads the
+    on the captured page, in result order. [origin=world_question] verifies
+    the original question and its answer. It returns the observed counts
+    and fact versions without asking another model. [origin=world_recall] reads the
     bound System-context carrier and its recorded versions. Every World
     origin accepts [view=history&fact_id=...] to read the dated ledger
     for one verified captured version and

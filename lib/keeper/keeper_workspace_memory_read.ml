@@ -360,6 +360,12 @@ type captured =
       ; all_terms_count : int option
       ; facts : captured_hit list
       }
+  | Question_page of
+      { question : string
+      ; read_count : int
+      ; left_since_count : int
+      ; facts : World_memory_fact_history.captured list
+      }
 
 let captured ~input ~payload =
   let module World = World_memory_types in
@@ -379,6 +385,24 @@ let captured ~input ~payload =
     then Some {World_memory_fact_history.fact_id; claim; revision; updated_seq}
     else None
   in
+  let distinct_fact seen row =
+    let* hit = fact ~id:"target_id" ~body:"body" row in
+    if Set_util.StringSet.mem hit.fact_id seen then None
+    else Some (hit, Set_util.StringSet.add hit.fact_id seen)
+  in
+  let rec picks seen facts = function
+    | [] -> Some (List.rev facts)
+    | item :: rest ->
+      let* row = fields item in
+      let* kind = Option.bind (text "entry_type" row) World.fts_entry_kind_of_string in
+      (match kind with
+       | Fts_indexed _ -> None
+       | Fts_world_fact ->
+         let* hit, seen = distinct_fact seen row in
+         if List.exists (fun key -> List.mem_assoc key row) ["matched_terms"; "selection_use"; "scope"]
+         then None
+         else picks seen (hit :: facts) rest)
+  in
   let rec page terms complete seen facts = function
     | [] -> if facts = [] then None else Some (List.rev facts)
     | (position, item) :: rest ->
@@ -389,31 +413,41 @@ let captured ~input ~payload =
       match kind with
       | Fts_indexed _ -> page terms complete seen facts rest
       | Fts_world_fact ->
-        let* hit = fact ~id:"target_id" ~body:"body" row in
-        if Set_util.StringSet.mem hit.fact_id seen then None
-        else
-          let row = { position; fact = hit; matched_terms } in
-          page terms complete (Set_util.StringSet.add hit.fact_id seen) (row :: facts) rest
+        let* hit, seen = distinct_fact seen row in
+        page terms complete seen ({ position; fact = hit; matched_terms } :: facts) rest
   in
   let* result = fields payload in
   let* memory = nested "workspace_memory" result in
   if get "ok" result <> Some (`Bool true) || text "backend" result <> Some "sqlite_wal_mvcc"
   then None
   else
-    match selector input with
-    | Some (Detail id) ->
+    match request input with
+    | Some (Ask question) ->
+      (match get "matches" memory, get "read_count" memory, get "left_since_count" memory with
+       | Some (`List rows), Some (`Int read_count), Some (`Int left_since_count)
+         when text "status" memory = Some "available" && text "question" memory = Some question
+              && text "semantic_verification" memory = Some "not_performed"
+              && not (List.exists (fun key -> List.mem_assoc key memory)
+                        ["query"; "total_matches"; "all_terms_count"; "found"; "fact"])
+              && left_since_count >= 0 && read_count >= left_since_count
+              && List.length rows <= read_count - left_since_count ->
+         let* facts = picks Set_util.StringSet.empty [] rows in
+         Some (Question_page {question; read_count; left_since_count; facts})
+       | _ -> None)
+    | Some (Look_up (Detail id)) ->
       let* row = nested "fact" memory in
       let* scope = text "scope" row in
       let* hit = fact ~id:"fact_id" ~body:"claim" row in
       (match World.scope_of_string scope, get "edges" memory with
        | Ok (Shared _), Some (`List _)
-         when get "found" memory = Some (`Bool true) && String.equal hit.fact_id id -> Some (By_id hit)
+         when get "found" memory = Some (`Bool true) && not (List.mem_assoc "question" memory)
+              && String.equal hit.fact_id id -> Some (By_id hit)
        | (Ok (Shared _ | Private _) | Error _), _ -> None)
-    | Some (Search query) ->
+    | Some (Look_up (Search query)) ->
       (match get "matches" memory, get "total_matches" memory with
        | Some (`List rows), Some (`Int total)
          when text "status" memory = Some "available" && text "query" memory = Some query
-              && List.length rows = min search_limit total
+              && not (List.mem_assoc "question" memory) && List.length rows = min search_limit total
               && get "truncated" memory = Some (`Bool (total > List.length rows)) ->
          let* all_terms_count =
            match get "query_truncated" memory, get "all_terms_count" memory with
@@ -428,5 +462,5 @@ let captured ~input ~payload =
          in
          Some (Search_page {query; all_terms_count; facts})
        | _ -> None)
-    | None | Some (Inventory | Index | Conflicts | Briefing) -> None
+    | None | Some (Look_up (Inventory | Index | Conflicts | Briefing)) -> None
 ;;

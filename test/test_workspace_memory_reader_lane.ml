@@ -203,8 +203,14 @@ let test_the_picked_memories_come_word_for_word () =
        rows);
   check int "all three were read" 3 (count "read_count" page);
   check int "none left meanwhile" 0 (count "left_since_count" page);
-  check bool "a question's page is no captured search or fact" true
-    (Option.is_none (Tool.captured ~input:(question text) ~payload));
+  (match Tool.captured ~input:(question text) ~payload with
+   | Some (Tool.Question_page { facts; question = asked; read_count; left_since_count }) ->
+     check string "the question is carried over" text asked;
+     check (pair int int) "read and no longer available" (3, 0) (read_count, left_since_count);
+     check (list (pair string int)) "the returned order and revisions reach the reply"
+       [ storm, 1; ferry, 2 ]
+       (List.map (fun (fact : World_memory_fact_history.captured) -> fact.fact_id, fact.revision) facts)
+   | Some (Tool.By_id _ | Tool.Search_page _) | None -> fail "missing answer for a question");
   match F.request_bodies model with
   | [ body ] ->
     check (list (pair int string)) "every memory, numbered in the order it was first written"
@@ -472,7 +478,14 @@ let test_a_memory_that_changed_meanwhile_is_shown_as_it_stands () =
       picks [ 1; 2 ])
   in
   publish_models base_path [ model ];
-  let page = ask base_path "How do we cross?" in
+  let input = question "How do we cross?" in
+  let payload, page = answered (call base_path input) in
+  (match Tool.captured ~input ~payload with
+   | Some (Tool.Question_page { facts = [fact]; left_since_count = 1; _ }) ->
+     check (pair string int) "only the rechecked edition can open history"
+       (confirmed, 2) (fact.fact_id, fact.revision)
+   | Some (Tool.Question_page _ | Tool.By_id _ | Tool.Search_page _) | None ->
+     fail "wrong facts after revalidation");
   check (list string) "the one that ended is left out" [ "Bicycles ride for free" ] (bodies page);
   check int "and counted" 1 (count "left_since_count" page);
   check (list string) "the other has its new state" [ "canonical" ]

@@ -5,7 +5,7 @@ import { isCount, isRecord } from '../../lib/type-guards'
 import { parseUniqueJson } from '../../lib/json-unique'
 import { KeeperReplyMemoryFormation, type CapturedReply } from './keeper-reply-memory-formation'
 import {
-  capturedWorldFact, capturedWorldPage, KeeperReplyWorldMemory, KeeperReplyWorldSearch,
+  capturedWorldFact, capturedWorldPage, KeeperReplyWorldMemory, KeeperReplyWorldPage,
   type CapturedWorldFact, type CapturedWorldPage,
 } from './keeper-reply-world-memory'
 
@@ -78,7 +78,7 @@ type SearchEvidence = {
 type ReadableBlock =
   | { readonly kind: 'text'; readonly text: string }
   | { readonly kind: 'json'; readonly text: string }
-  | { readonly kind: 'world-search'; readonly page: CapturedWorldPage; readonly text: string }
+  | { readonly kind: 'world-page'; readonly page: CapturedWorldPage; readonly text: string }
   | { readonly kind: 'world'; readonly fact: CapturedWorldFact; readonly text: string }
   | {
       readonly kind: 'memory'
@@ -243,7 +243,7 @@ function readContentBlock(
   const world = soleToolCallId === null ? null : capturedWorldFact(block, textPayload, soleToolCallId)
   if (world !== null) return { kind: 'world', fact: world, text: JSON.stringify(payload, null, 2) }
   const page = soleToolCallId === null ? null : capturedWorldPage(block, textPayload, soleToolCallId)
-  if (page !== null) return { kind: 'world-search', page, text: JSON.stringify(payload, null, 2) }
+  if (page !== null) return { kind: 'world-page', page, text: JSON.stringify(payload, null, 2) }
   const search = soleToolCallId !== null && soleToolCallId === memorySearchToolUseId
     ? capturedMemorySearch(block, textPayload, soleToolCallId) : null
   const memory = readMemoryBlock(payload, block.tool_result_json === null ? undefined : textPayload, search)
@@ -411,15 +411,15 @@ function ReadablePartBlock({ block, capturedReply, index }: {
       return html`<p className="kpt-input-excerpt">${block.text}</p>`
     case 'json':
       return html`<pre className="mono kpt-pre">${block.text}</pre>`
-    case 'world-search':
+    case 'world-page':
       return html`
         <div className="kpt-input-memory">
-          ${capturedReply && html`<${KeeperReplyWorldSearch}
+          ${capturedReply && html`<${KeeperReplyWorldPage}
             key=${JSON.stringify([capturedReply.keeper, capturedReply.turnRef, capturedReply.replyId, index, block.page])}
             keeper=${capturedReply.keeper} turnRef=${capturedReply.turnRef} replyId=${capturedReply.replyId}
             index=${index} page=${block.page}
           />`}
-          <pre className="mono kpt-pre">${block.text}</pre>
+          ${(!capturedReply || block.page.kind === 'search') && html`<pre className="mono kpt-pre">${block.text}</pre>`}
         </div>
       `
     case 'world':

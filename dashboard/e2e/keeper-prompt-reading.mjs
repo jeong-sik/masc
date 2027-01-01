@@ -615,11 +615,21 @@ async function checkWorldTerms({ page, origin, base, capture, size }) {
     matches: [row(facts[0]), { entry_type: 'wiki_page', target_id: 'winter', title: '강설 기록',
       body: '기록지', matched_terms: ['강설'] }, row(facts[1])],
   } }
-  const text = JSON.stringify({ role: 'tool', tool_call_id: 'weather',
-    content_blocks: [{ type: 'tool_result', tool_use_id: 'weather', is_error: false,
-      content: JSON.stringify(result), tool_result_json: result }] })
-  const part = { kind: 'message', role: 'tool', index: 0, bytes: Buffer.byteLength(text),
-    sha256: createHash('sha256').update(text).digest('hex') }
+  const counts = { question: '눈 오는 날에는 어느 능선에서 자료를 받나요?', read_count: 1173, left_since_count: 1 }
+  const picked = facts.map(({ fact_id, claim, revision, updated_seq }) => ({ fact_id, claim, revision, updated_seq })).reverse()
+  const answer = { ok: true, backend: 'sqlite_wal_mvcc', workspace_memory: {
+    status: 'available', semantic_verification: 'not_performed', ...counts, matches: picked.map(row),
+  } }
+  const parts = [result, answer].map((payload, index) => {
+    const call = 'weather-' + index
+    const text = JSON.stringify({ role: 'tool', tool_call_id: call,
+      content_blocks: [{ type: 'tool_result', tool_use_id: call, is_error: false,
+        content: JSON.stringify(payload), tool_result_json: payload }] })
+    const part = { kind: 'message', role: 'tool', index, bytes: Buffer.byteLength(text),
+      sha256: createHash('sha256').update(text).digest('hex') }
+    return { part, text }
+  })
+  let questions = 0
   let proofs = 0
   const now = Math.floor(Date.now() / 1000)
   await page.route(url => url.origin === origin && url.pathname.startsWith(base), route => {
@@ -635,6 +645,12 @@ async function checkWorldTerms({ page, origin, base, capture, size }) {
     if (url.searchParams.get('turn_ref') !== turn_ref) return route.fallback()
     switch (url.pathname.slice(base.length)) {
       case 'provider-input/memory-formation':
+        if (url.searchParams.get('origin') === 'world_question') {
+          assert.equal(url.searchParams.get('index'), '1')
+          assert(!url.searchParams.has('question'))
+          questions++
+          return send({ schema: 'masc.reply-world-question.v1', turn_ref, index: 1, ...counts, facts: picked })
+        }
         assert.equal(url.searchParams.get('origin'), 'world_search')
         assert.equal(url.searchParams.get('index'), '0')
         proofs++
@@ -652,13 +668,13 @@ async function checkWorldTerms({ page, origin, base, capture, size }) {
         runtime_profile: 'local', captured_at: now - 70, reply_request: { node_id: 'weather-request' },
         wire: { phase: 'Pre_dispatch_serialization', capture_id: 'weather', provider: 'openai-compatible',
           model: 'example-model', http_codec: 'responses', stream: true, body_bytes: 8192,
-          body_sha256: 'a'.repeat(64) }, parts: [part],
+          body_sha256: 'a'.repeat(64) }, parts: parts.map(input => input.part),
       }) })
     }
     const partReq = parseProviderInputPartGql(req.url(), init)
     if (partReq && partReq.keeper === keeper && partReq.turnRef === turn_ref) {
       return route.fulfill({ json: providerInputPartRelayData(keeper, turn_ref, {
-        schema: 'masc.provider-input-part.v1', keeper, turn_ref, part, text,
+        schema: 'masc.provider-input-part.v1', keeper, turn_ref, ...parts[partReq.index],
       }) })
     }
     return route.fallback()
@@ -667,7 +683,8 @@ async function checkWorldTerms({ page, origin, base, capture, size }) {
   await page.getByTestId('chat-reply-evidence').click()
   const evidence = page.getByTestId('keeper-reply-evidence-confirmed')
   await evidence.locator('.kp-reply-evidence-inputs > summary').click()
-  await evidence.getByTestId('keeper-prompt-part').locator(':scope > summary').click()
+  const headers = evidence.getByTestId('keeper-prompt-part').locator(':scope > summary')
+  await headers.nth(0).click()
   const proof = evidence.getByRole('button', { name: '공유 기억 검색 결과 대조' })
   await proof.waitFor()
   assert.equal(proofs, 0)
@@ -684,4 +701,23 @@ async function checkWorldTerms({ page, origin, base, capture, size }) {
   await list.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
   assert(await list.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
   await capture(page, size + '-keeper-world-terms')
+
+  await headers.nth(0).click()
+  await headers.nth(1).click()
+  const verify = evidence.getByRole('button', { name: '공유 기억 질문 결과 대조' })
+  await verify.waitFor()
+  assert.equal(questions, 0)
+  await verify.click()
+  const answered = evidence.getByRole('list', { name: '질문으로 받은 공유 기억' })
+  await answered.waitFor()
+  await evidence.getByText(counts.question, { exact: true }).waitFor()
+  assert.equal(questions, 1)
+  for (const [index, fact] of picked.entries()) {
+    const item = answered.getByRole('listitem').nth(index)
+    await item.getByText(fact.claim, { exact: true }).waitFor()
+    await item.getByRole('button', { name: '형성 기록' }).waitFor()
+  }
+  await answered.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  assert(await answered.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
+  await capture(page, size + '-keeper-world-question')
 }

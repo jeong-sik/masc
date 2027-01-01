@@ -63,6 +63,25 @@ function capturedWorld(blocks = [worldToolBlock()], role = 'tool', call = 'actua
 }
 
 const worldSearchLabel = '공유 기억 검색 결과 대조'
+const questionLabel = '공유 기억 질문 결과 대조'
+const question = '출발 전에 어떤 점을 확인하나요?'
+const questionCounts = { question, read_count: 7, left_since_count: 1 }
+function questionResult(changes: Record<string, unknown> = {}) {
+  return {
+    ok: true, backend: 'sqlite_wal_mvcc', workspace_memory: {
+      status: 'available', semantic_verification: 'not_performed', ...questionCounts,
+      matches: [worldFact, secondWorldFact].map(f => ({
+        entry_type: 'world_fact', target_id: f.fact_id, body: f.claim,
+        revision: f.revision, updated_seq: f.updated_seq, lifecycle: 'working',
+      })),
+      ...changes,
+    },
+  }
+}
+
+function questionCapture(payload = questionResult(), mirror = payload) {
+  return capturedWorld([worldToolBlock({ content: JSON.stringify(payload), tool_result_json: mirror })])
+}
 
 function worldPage(override: Record<string, unknown> = {}) {
   const hit = (fact: typeof worldFact) => ({
@@ -231,6 +250,82 @@ describe('captured World Memory input evidence', () => {
     expect(view.getByRole('button', { name: worldLabel }).getAttribute('aria-expanded')).toBe('false')
     expect(view.queryByRole('link', { name: currentWorldLink })).toBeNull()
     expect(request).not.toHaveBeenCalled()
+  })
+
+  it('opens an exact question, its returned facts and only the requested edition on demand', async () => {
+    const reply = { ...capturedReply, replyId: 'question-reply' }
+    const request = vi.fn(async (input: string) => input.includes('view=history')
+      ? worldHistoryProof({ reply_id: reply.replyId })
+      : Response.json({
+          schema: 'masc.reply-world-question.v1', turn_ref: reply.turnRef, reply_id: reply.replyId, index: 8,
+          ...questionCounts, facts: [worldFact, secondWorldFact],
+        }))
+    vi.stubGlobal('fetch', request)
+    const view = render(html`<${KeeperInputPartContent} ...${questionCapture()} capturedReply=${reply} />`)
+    expect(request).not.toHaveBeenCalled()
+    fireEvent.click(view.getByRole('button', { name: questionLabel }))
+    const facts = await view.findByRole('list', { name: '질문으로 받은 공유 기억' })
+    const region = view.getByRole('region', { name: questionLabel })
+    expect(within(region).getByText(question)).toBeTruthy()
+    expect(Array.from(region.querySelectorAll('dd'), row => row.textContent)).toEqual(['7건', '3건', '1건', '2건'])
+    const entries = within(facts).getAllByRole('listitem')
+    expect(entries.map(row => row.querySelector('.kpt-input-excerpt')?.textContent))
+      .toEqual([worldFact.claim, secondWorldFact.claim])
+    expect(request).toHaveBeenCalledTimes(1)
+    const coords = { origin: 'world_question', turn_ref: reply.turnRef, reply_id: reply.replyId, index: '8' }
+    const params = (i: number) => Object.fromEntries(new URL(request.mock.calls[i]![0], 'http://localhost').searchParams)
+    expect(params(0)).toEqual(coords)
+    fireEvent.click(within(entries[0]!).getByRole('button', { name: '형성 기록' }))
+    await view.findByRole('list', { name: '공유 기억 형성 연대기' })
+    expect(params(1)).toEqual({ ...coords, view: 'history', fact_id: worldFact.fact_id })
+    const empty = questionResult({ matches: [] })
+    view.rerender(html`<${KeeperInputPartContent} ...${questionCapture(empty)} capturedReply=${reply} />`)
+    expect(view.queryByRole('link', { name: currentWorldLink })).toBeNull()
+    expect(view.getByRole('button', { name: questionLabel }).getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('keeps an empty answer distinct from a pick lost before delivery', async () => {
+    const answers = [0, 1].map(left_since_count => Response.json({
+      schema: 'masc.reply-world-question.v1', turn_ref: capturedReply.turnRef, index: 8,
+      ...questionCounts, left_since_count, facts: [],
+    }))
+    const request = vi.fn().mockResolvedValueOnce(answers[0]).mockResolvedValueOnce(answers[1])
+    vi.stubGlobal('fetch', request)
+    const result = (left: number) => questionCapture(questionResult({ matches: [], left_since_count: left }))
+    const view = render(html`<${KeeperInputPartContent} ...${result(0)} capturedReply=${capturedReply} />`)
+    for (const left of [0, 1]) {
+      view.rerender(html`<${KeeperInputPartContent} ...${result(left)} capturedReply=${capturedReply} />`)
+      fireEvent.click(view.getByRole('button', { name: questionLabel }))
+      const counts = await view.findByLabelText('공유 기억 질문 처리 내역')
+      expect(Array.from(counts.querySelectorAll('dd'), row => row.textContent))
+        .toEqual(['7건', left + '건', left + '건', '0건'])
+      expect(view.queryByRole('button', { name: '형성 기록' })).toBeNull()
+    }
+  })
+
+  it('declines mixed or impossible question evidence and checks the response again', async () => {
+    const request = vi.fn(async () => Response.json({
+      schema: 'masc.reply-world-question.v1', turn_ref: capturedReply.turnRef, index: 8,
+      ...questionCounts, facts: [secondWorldFact, worldFact],
+    }))
+    vi.stubGlobal('fetch', request)
+    const [first] = questionResult().workspace_memory.matches
+    const view = render(html`<${KeeperInputPartContent} ...${questionCapture()} capturedReply=${capturedReply} />`)
+    for (const input of [
+      questionCapture(questionResult({ read_count: 2 })),
+      questionCapture(questionResult({ matches: [first, first] })),
+      questionCapture(questionResult({ query: 'other' })),
+      questionCapture(questionResult({ matches: [{ ...first, matched_terms: [] }] })),
+      questionCapture(questionResult(), questionResult({ left_since_count: 0 })),
+    ]) {
+      view.rerender(html`<${KeeperInputPartContent} ...${input} capturedReply=${capturedReply} />`)
+      expect(view.queryByRole('button', { name: questionLabel })).toBeNull()
+    }
+    view.rerender(html`<${KeeperInputPartContent} ...${questionCapture()} capturedReply=${capturedReply} />`)
+    fireEvent.click(view.getByRole('button', { name: questionLabel }))
+    await waitFor(() => expect(view.getByRole('status').textContent).toContain('확인할 수 없습니다'))
+    expect(view.queryByRole('link', { name: currentWorldLink })).toBeNull()
+    expect(view.container.textContent).toContain(worldFact.claim)
   })
 
   it('checks a mixed World page only when opened and follows the selected fact at the original reply', async () => {

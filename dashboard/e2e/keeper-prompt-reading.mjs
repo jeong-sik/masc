@@ -591,6 +591,7 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   await form.waitFor({ state: 'detached' })
   assert.deepEqual(posted.map(({ memory_id, claim }) => [memory_id, claim]), [[id, replacement]])
   await capture(page, size + '-keeper-memory-retained')
+  await page.locator('[data-toast-id]').filter({ hasText: '작업 요약' }).waitFor({ state: 'hidden' })
 
   await checkWorldTerms({ page, origin, base, capture, size })
 }

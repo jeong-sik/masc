@@ -231,8 +231,7 @@ export function KeeperCapturedAutomaticMemory({ snapshot, replyId, onOpenSourceT
       <h3 id=${headingId}>보관 입력에서 확인한 기억</h3>
       <p className="kpt-formation-note">${wireRows === undefined
         ? '제공자 요청에서 이 입력의 위치를 확인할 수 없습니다.'
-        : '기억을 담은 입력이 어느 요청 메시지로 변환됐는지 확인할 수 있습니다.'}
-        답변에 영향을 줬는지는 알 수 없습니다.</p>
+        : '기억을 담은 입력이 어느 요청 메시지로 변환됐는지 확인할 수 있습니다.'} 답변에 영향을 줬는지는 알 수 없습니다.</p>
       ${digest && html`
         <article className="kp-reply-evidence-memory-entry">
           <header>

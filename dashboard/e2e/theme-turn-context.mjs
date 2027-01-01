@@ -84,7 +84,8 @@ export async function contextFixture(page, origin, keeper, turnRef, otherRef) {
     await blocks.getByRole('row', { name: /Memory 회상/ }).waitFor()
     await region.getByText(/일반 기억 1건 · 개정 42/).waitFor()
     await region.getByText(/공유 기억 1건/).waitFor()
-    await region.getByRole('region', { name: '보관 입력의 기억' }).getByText(/보관한 순서로 표시합니다/).waitFor()
+    const memory = region.getByRole('region', { name: '보관 입력의 기억' })
+    await memory.getByText(/보관한 순서로 표시합니다/).waitFor()
     const swarm = region.getByRole('region', { name: '위임과 결과 수신' })
     await swarm.getByText(/동시 실행 최대 2턴 · 겹친 시간 8초/).waitFor()
     assert.equal(await swarm.getByRole('button', { name: /#10 수신/ }).count(), 2)
@@ -101,6 +102,8 @@ export async function contextFixture(page, origin, keeper, turnRef, otherRef) {
     await region.getByText(/근거 ID와 버전 2건/).click()
     await region.getByRole('table', { name: '기억 출처와 버전' }).getByText('r3 · 89').waitFor()
     assert.ok(await trace.evaluate(root => root.scrollWidth <= root.clientWidth), 'Fact versions fit the rack')
+    await reveal(memory)
+    await capture(page, size + '-run-memory')
     assert.equal(reads.length, 3, 'Showing attribution does not retrieve prompts or memory bodies')
     await trace.getByRole('button', { name: /협업 접기/ }).click()
   }

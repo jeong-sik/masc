@@ -20,6 +20,13 @@ let draw_evidence_checklist ?(scroll = 0) grid ~(rect : Rect.t)
     let skip = Int.min max_skip (Int.max 0 scroll) in
     let y = ref rect.y in
     let bot = Rect.bottom rect in
+    let warning msg =
+      if !y < bot then begin
+        ignore (Ops_common.put_line ~clip:rect grid ~x:rect.x ~y:!y
+          ~max_w:rect.w ~style:(Typography.status ~bg theme Theme.Status_attention) msg);
+        incr y
+      end
+    in
     List.iter
       (function
         | Work_store.Required_artifact req ->
@@ -60,13 +67,10 @@ let draw_evidence_checklist ?(scroll = 0) grid ~(rect : Rect.t)
                    ev);
               incr y
             end
+        | Work_store.Requirements_issue reason ->
+            warning (Work_store.requirements_issue_text ~lang:model.lang reason)
         | Work_store.Submission_issue gap ->
-            let msg = Work_store.submission_gap_text ~lang:model.lang gap in
-            if !y < bot then begin
-              ignore (Ops_common.put_line ~clip:rect grid ~x:rect.x ~y:!y
-                ~max_w:rect.w ~style:(Typography.status ~bg theme Theme.Status_attention) msg);
-              incr y
-            end
+            warning (Work_store.submission_gap_text ~lang:model.lang gap)
         | Work_store.Projection_issue err ->
             if !y < bot then begin
               Card.draw_left_rail ~bg ~tone:Theme.Status_critical grid

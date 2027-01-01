@@ -392,8 +392,8 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
           ~fetch_tasks:(fun () -> Planning_reads.fetch_planning_tasks ~timeout_sec t ~epoch)
       in
       reply (Reply_planning planning)
-  | Get_verifications { view; generation; _ } ->
-      let result = read Wire_verification.decode_verification_snapshot in
+  | Get_verifications { view; generation; offset; _ } ->
+      let result = read (Wire_verification.decode_verification_snapshot ~view ~offset) in
       reply (Reply_verifications { view; generation; result })
   | Get_schedules _ -> reply (Reply_schedules (read Wire_schedules.decode_schedules_snapshot))
   | Get_schedule_page query ->

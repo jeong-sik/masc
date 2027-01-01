@@ -5,10 +5,10 @@
 let operation_name = "TuiVerificationRequestsQuery"
 
 let query =
-  "query TuiVerificationRequestsQuery($view: VerificationRequestsView!, $limit: Int!, $offset: Int!) {\n  verificationRequests(view: $view, limit: $limit, offset: $offset) {\n    truncated\n    requests {\n      requestId\n      taskId\n      taskTitle\n      createdAt\n      submittedBy\n      completionContract\n      requiredArtifacts\n      submittedEvidence\n      submittedEvidenceError\n      evidenceProjectionError\n      review {\n        state\n        detail\n        actor\n      }\n    }\n    backlogError\n    backlogRecovery\n    awaitingUnresolvedTotal\n    unreadableTotal\n  }\n}\n"
+  "query TuiVerificationRequestsQuery($view: VerificationRequestsView!, $limit: Int!, $offset: Int!) {\n  verificationRequests(view: $view, limit: $limit, offset: $offset) {\n    total\n    truncated\n    requests {\n      requestId\n      taskId\n      taskTitle\n      createdAt\n      submittedBy\n      completionContract\n      requiredArtifacts\n      requiredArtifactsError\n      submittedEvidence\n      submittedEvidenceError\n      evidenceProjectionError\n      review {\n        state\n        detail\n        actor\n      }\n    }\n    backlogError\n    backlogRecovery\n    awaitingUnresolvedTotal\n    unreadableTotal\n  }\n}\n"
 
 let compact_query =
-  "query TuiVerificationRequestsQuery($view:VerificationRequestsView!,$limit:Int!,$offset:Int!){verificationRequests(view:$view,limit:$limit,offset:$offset){truncated requests{requestId taskId taskTitle createdAt submittedBy completionContract requiredArtifacts submittedEvidence submittedEvidenceError evidenceProjectionError review{state detail actor}}backlogError backlogRecovery awaitingUnresolvedTotal unreadableTotal}}"
+  "query TuiVerificationRequestsQuery($view:VerificationRequestsView!,$limit:Int!,$offset:Int!){verificationRequests(view:$view,limit:$limit,offset:$offset){total truncated requests{requestId taskId taskTitle createdAt submittedBy completionContract requiredArtifacts requiredArtifactsError submittedEvidence submittedEvidenceError evidenceProjectionError review{state detail actor}}backlogError backlogRecovery awaitingUnresolvedTotal unreadableTotal}}"
 
 let get_path ~view ~limit ~offset =
   let variables =
@@ -23,4 +23,4 @@ let get_path ~view ~limit ~offset =
           ("offset", `Int offset);
          ])
   in
-  "/graphql?query=query%20TuiVerificationRequestsQuery%28%24view%3AVerificationRequestsView%21%2C%24limit%3AInt%21%2C%24offset%3AInt%21%29%7BverificationRequests%28view%3A%24view%2Climit%3A%24limit%2Coffset%3A%24offset%29%7Btruncated%20requests%7BrequestId%20taskId%20taskTitle%20createdAt%20submittedBy%20completionContract%20requiredArtifacts%20submittedEvidence%20submittedEvidenceError%20evidenceProjectionError%20review%7Bstate%20detail%20actor%7D%7DbacklogError%20backlogRecovery%20awaitingUnresolvedTotal%20unreadableTotal%7D%7D&variables=" ^ Wire_common.percent_encode variables
+  "/graphql?query=query%20TuiVerificationRequestsQuery%28%24view%3AVerificationRequestsView%21%2C%24limit%3AInt%21%2C%24offset%3AInt%21%29%7BverificationRequests%28view%3A%24view%2Climit%3A%24limit%2Coffset%3A%24offset%29%7Btotal%20truncated%20requests%7BrequestId%20taskId%20taskTitle%20createdAt%20submittedBy%20completionContract%20requiredArtifacts%20requiredArtifactsError%20submittedEvidence%20submittedEvidenceError%20evidenceProjectionError%20review%7Bstate%20detail%20actor%7D%7DbacklogError%20backlogRecovery%20awaitingUnresolvedTotal%20unreadableTotal%7D%7D&variables=" ^ Wire_common.percent_encode variables

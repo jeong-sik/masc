@@ -921,7 +921,7 @@ let test_a_newer_verification_generation_takes_the_slot () =
   let second, (view, generation) = sent (backlog_notice ~now:t1 first) in
   let snapshot =
     match
-      Wire_verification.decode_verification_snapshot
+      Wire_verification.decode_verification_snapshot ~view:`Pending ~offset:0
         (empty_verification_page ~awaiting_unresolved_total:0)
     with
     | Ok data -> data

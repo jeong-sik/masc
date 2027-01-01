@@ -16,7 +16,7 @@ let request =
   ; submitted_by = "ocaml-dev"
   ; created_at_unix = None
   ; completion_contract = [ "표적 시험 초록" ]
-  ; required_artifacts = [ "artifact:patch" ]
+  ; required_artifacts = Ok [ "artifact:patch" ]
   ; submitted_evidence = Wire_verification.Submitted [ "artifact:patch" ]
   ; evidence_projection_error = None
   ; review_observation = None }
@@ -57,7 +57,7 @@ let task ?(status = Wire_tasks.Todo) ?(goal_link = Wire_tasks.Unlinked) () =
 let evidence_cases =
   let artifact = "artifact:report.txt" in
   let submitted = [ artifact ^ " (unreadable: missing)"; "note: expected " ^ artifact ] in
-  let req = { request with required_artifacts = [ artifact ];
+  let req = { request with required_artifacts = Ok [ artifact ];
                            submitted_evidence = Wire_verification.Submitted submitted } in
   [ Alcotest.test_case "references never imply a verified artifact" `Quick (fun () ->
         let open Work_store in
@@ -109,6 +109,19 @@ let evidence_cases =
         let missing = { current with submitted_evidence = Wire_verification.Submission_gap gap } in
         Alcotest.(check bool) "unavailable evidence stays unknown" true
           (member "submitted_evidence" (Work_dive_content.json_of_verification missing) = `Null);
+        let both = { missing with required_artifacts = Error error } in
+        let receipt = Work_dive_content.json_of_verification both in
+        Alcotest.(check bool) "a failed list has no reported contents" true
+          (member "required_artifacts" receipt = `Null && member "submitted_evidence" receipt = `Null);
+        List.iter (fun key ->
+            Alcotest.(check string) key error (receipt |> member key |> to_string))
+          [ "required_artifacts_error"; "submitted_evidence_error" ];
+        Alcotest.(check bool) "two failures occupy separate rows" true
+          (Work_store.verification_evidence_rows both =
+             [ Work_store.Requirements_issue error; Work_store.Submission_issue gap ]);
+        let expected, observed = Work_store.verification_diff_text ~lang:Say.Lang_ko both in
+        Alcotest.(check bool) "the missing requirement belongs to the expected side" true
+          (Text_util.contains_ci ~needle:error expected && Text_util.contains_ci ~needle:error observed);
         Alcotest.(check bool) "one issue even when both reads report the same failure" true
           (Work_store.verification_evidence_rows missing =
              [ Work_store.Required_artifact artifact; Work_store.Submission_issue gap ])) ]

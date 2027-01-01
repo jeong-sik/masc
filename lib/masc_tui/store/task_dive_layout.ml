@@ -44,7 +44,8 @@ let verification_for_display (task : Wire_tasks.task)
       in
       { request with
         completion_contract = additional criteria.completion_contract request.completion_contract;
-        required_artifacts = additional criteria.required_evidence request.required_artifacts;
+        required_artifacts =
+          Result.map (additional criteria.required_evidence) request.required_artifacts;
       }
 
 (* The heading comes before the notices when there is no room for both. *)

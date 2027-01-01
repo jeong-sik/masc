@@ -559,12 +559,17 @@ let effective_task_counts t =
 
 type verification_evidence_row =
   | Required_artifact of string
+  | Requirements_issue of string
   | Submitted_reference of string
   | Submission_issue of Wire_verification.submission_gap
   | Projection_issue of string
 
 let verification_evidence_rows (request : Wire_verification.verification_request) =
-  let required = List.map (fun name -> Required_artifact name) request.required_artifacts in
+  let required =
+    match request.required_artifacts with
+    | Ok names -> List.map (fun name -> Required_artifact name) names
+    | Error reason -> [ Requirements_issue reason ]
+  in
   let submitted =
     match request.submitted_evidence with
     | Wire_verification.Submitted refs -> List.map (fun ref_ -> Submitted_reference ref_) refs
@@ -573,6 +578,11 @@ let verification_evidence_rows (request : Wire_verification.verification_request
   required @ submitted @
     (Wire_verification.other_evidence_error request
      |> Option.map (fun error -> Projection_issue error) |> Option.to_list)
+
+let requirements_issue_text ~lang reason =
+  Say.resolve lang
+    (Say.make ~ko:("필수 산출물 확인 불가 · " ^ reason)
+       ~en:("Required artifacts unavailable · " ^ reason))
 
 let submission_gap_text ~lang gap =
   let message =
@@ -593,10 +603,12 @@ let verification_diff_text ~lang (v : Wire_verification.verification_request) =
         v.completion_contract
     in
     let a =
-      List.map
-        (fun s ->
-          say ~ko:("필수 산출물: " ^ s) ~en:("Required: " ^ s))
-        v.required_artifacts
+      match v.required_artifacts with
+      | Error reason -> [ requirements_issue_text ~lang reason ]
+      | Ok names ->
+          List.map
+            (fun s -> say ~ko:("필수 산출물: " ^ s) ~en:("Required: " ^ s))
+            names
     in
     c @ a
   in

@@ -64,7 +64,7 @@ type verification_request = {
   submitted_by : string;
   created_at_unix : float option;
   completion_contract : string list;
-  required_artifacts : string list;
+  required_artifacts : (string list, string) result;
   submitted_evidence : submitted_evidence;
   evidence_projection_error : string option;
   review_observation : review_observation option;
@@ -86,11 +86,9 @@ let submitted_evidence_json = function
   | Submission_gap _ -> `Null
 
 let other_evidence_error request =
-  match request.submitted_evidence, request.evidence_projection_error with
-  | Submission_gap (Submission_unavailable reason), Some aggregate
-    when String.equal reason aggregate -> None
-  | (Submitted _ | Submission_gap (Submission_unavailable _)), aggregate ->
-      aggregate
+  match request.required_artifacts, request.submitted_evidence with
+  | Ok _, Submitted _ -> request.evidence_projection_error
+  | Error _, (Submitted _ | Submission_gap _) | Ok _, Submission_gap _ -> None
 
 (* The server says whether the list could be read in its own field, so an
    empty list with no error is an empty list. *)
@@ -123,6 +121,10 @@ let nonblank_text ~what raw =
     Error (Printf.sprintf "verification request %s must not be blank" what)
   else Ok trimmed
 
+let issue ~what = function
+  | None -> Ok None
+  | Some text -> Result.map Option.some (nonblank_text ~what text)
+
 let decode_verification_request (r : Verification_requests_graphql_t.request) =
   let* request_id = nonblank_text ~what:"requestId" r.request_id in
   let* task_id = nonblank_text ~what:"taskId" r.task_id in
@@ -133,6 +135,14 @@ let decode_verification_request (r : Verification_requests_graphql_t.request) =
     else
       let* ts = parse_rfc3339_unix r.created_at in
       Ok (Some ts)
+  in
+  let* requirements_error = issue ~what:"requiredArtifactsError" r.required_artifacts_error in
+  let* submission_error = issue ~what:"submittedEvidenceError" r.submitted_evidence_error in
+  let* evidence_projection_error = issue ~what:"evidenceProjectionError" r.evidence_projection_error in
+  let required_artifacts =
+    match requirements_error with
+    | Some reason -> Error reason
+    | None -> Ok r.required_artifacts
   in
   let review_observation : review_observation option =
     Some
@@ -149,12 +159,9 @@ let decode_verification_request (r : Verification_requests_graphql_t.request) =
       submitted_by;
       created_at_unix;
       completion_contract = r.completion_contract;
-      required_artifacts = r.required_artifacts;
-      submitted_evidence =
-        submitted_evidence_of_graphql
-          ~error:(nonblank_opt_str r.submitted_evidence_error)
-          r.submitted_evidence;
-      evidence_projection_error = nonblank_opt_str r.evidence_projection_error;
+      required_artifacts;
+      submitted_evidence = submitted_evidence_of_graphql ~error:submission_error r.submitted_evidence;
+      evidence_projection_error;
       review_observation;
     }
 
@@ -176,7 +183,7 @@ type verification_snapshot = {
 
 (* The query can report a backlog read failure and verification record
    coverage in the same receipt. The All view carries no backlog fields. *)
-let decode_verification_snapshot json =
+let decode_verification_snapshot ~view ~offset json =
   let* normalized = Planning_graphql_normalize.extract_normalized_data json in
   let* (root : Verification_requests_graphql_t.query_root) =
     try
@@ -190,16 +197,35 @@ let decode_verification_snapshot json =
         Error ("verification requests GraphQL JSON error: " ^ msg)
   in
   let page = root.verification_requests in
-  let backlog_issue =
-    match nonblank_opt_str page.backlog_error with
-    | Some reason -> Some (Backlog_unreadable reason)
-    | None ->
-        Option.map
-          (fun reason -> Backlog_recovered reason)
-          (nonblank_opt_str page.backlog_recovery)
+  let* failure = issue ~what:"backlogError" page.backlog_error in
+  let* recovery = issue ~what:"backlogRecovery" page.backlog_recovery in
+  let* backlog_issue =
+    match view, page.awaiting_unresolved_total, failure, recovery with
+    | `All, None, None, None | `Pending, Some _, None, None -> Ok None
+    | `Pending, Some _, Some reason, None -> Ok (Some (Backlog_unreadable reason))
+    | `Pending, Some _, None, Some reason -> Ok (Some (Backlog_recovered reason))
+    | `Pending, Some _, Some _, Some _ ->
+        Error "verification backlog cannot be both unavailable and recovered"
+    | `Pending, None, _, _ | `All, Some _, _, _
+    | `All, None, Some _, _ | `All, None, None, Some _ ->
+        Error "verification response does not match the requested view"
   in
   let* requests =
     decode_list "requests" decode_verification_request page.requests
+  in
+  let count = List.length requests in
+  let* () =
+    if page.total < 0 then Error "negative verification request total"
+    else
+      let remaining = max 0 (page.total - max 0 offset) in
+      if count > remaining || page.truncated <> (count < remaining) then
+        Error "verification page disagrees with its total and offset"
+      else Ok ()
+  in
+  let* () =
+    let ids = List.map (fun (r : verification_request) -> r.request_id) requests in
+    if List.length (List.sort_uniq String.compare ids) = count then Ok ()
+    else Error "verification page contains duplicate request ids"
   in
   let non_negative key = function
     | Some n when n < 0 ->

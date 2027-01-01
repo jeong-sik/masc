@@ -258,7 +258,8 @@ let empty_verification_page ~awaiting_unresolved_total =
         `Assoc
           [ ( "verificationRequests",
               `Assoc
-                [ ("truncated", `Bool false);
+                [ ("total", `Int 0);
+                  ("truncated", `Bool false);
                   ("requests", `List []);
                   ("backlogError", `Null);
                   ("backlogRecovery", `Null);

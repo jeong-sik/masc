@@ -68,7 +68,7 @@ let verification state : Wire_verification.verification_request =
     submitted_by = "alpha";
     created_at_unix = None;
     completion_contract = [ "contract" ];
-    required_artifacts = [ "artifact" ];
+    required_artifacts = Ok [ "artifact" ];
     submitted_evidence = Wire_verification.Submitted [ "evidence" ];
     evidence_projection_error = None;
     review_observation = Some { state; detail = "detail"; actor = "judge" };
@@ -406,7 +406,7 @@ let test_selected_task_requirements () =
   let plain = { (task Wire_tasks.Todo) with id = "plain"; description = None } in
   let request =
     { (verification Wire_verification.Review_running) with
-      required_artifacts = [ "artifact"; "review-log" ];
+      required_artifacts = Ok [ "artifact"; "review-log" ];
       submitted_evidence = Wire_verification.Submitted [ "artifact" ];
     }
   in
@@ -450,8 +450,8 @@ let test_selected_task_requirements () =
    | Some { request = shown; _ } ->
        Alcotest.(check (list string)) "no repeated completion criteria" []
          shown.completion_contract;
-       Alcotest.(check (list string)) "extra verification requirements remain"
-         [ "review-log" ] shown.required_artifacts;
+       Alcotest.(check (result (list string) string)) "extra verification requirements remain"
+         (Ok [ "review-log" ]) shown.required_artifacts;
        Alcotest.(check bool) "a requested artifact can also have been submitted" true
          (shown.submitted_evidence = request.submitted_evidence));
   Alcotest.(check bool) "opening verification still finds the full receipt" true

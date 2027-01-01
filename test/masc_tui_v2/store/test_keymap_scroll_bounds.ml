@@ -1127,7 +1127,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
       with
       completion_contract =
         List.init 18 (fun i -> Printf.sprintf "CONTRACT_ITEM_%02d" i);
-      required_artifacts = [ "art-1.log"; "art-2.log" ];
+      required_artifacts = Ok [ "art-1.log"; "art-2.log" ];
       submitted_evidence = Wire_verification.Submitted [ "ev-1.log" ];
       review_observation =
         Some
@@ -1429,7 +1429,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
       completion_contract =
         List.init 25 (fun i -> Printf.sprintf "VD_CONTRACT_%02d" i);
       required_artifacts =
-        List.init 15 (fun i -> Printf.sprintf "vd-art-%02d.log" i);
+        Ok (List.init 15 (fun i -> Printf.sprintf "vd-art-%02d.log" i));
       submitted_evidence = Wire_verification.Submitted [ "vd-art-00.log" ];
       review_observation =
         Some

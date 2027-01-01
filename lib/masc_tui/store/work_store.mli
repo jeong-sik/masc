@@ -245,6 +245,7 @@ val effective_task_counts : t -> Wire_planning.task_backlog_counts option
 
 type verification_evidence_row =
   | Required_artifact of string
+  | Requirements_issue of string
   | Submitted_reference of string
   | Submission_issue of Wire_verification.submission_gap
   | Projection_issue of string
@@ -253,6 +254,7 @@ val verification_evidence_rows : Wire_verification.verification_request -> verif
 (** Requirements and submitted references are display values. Neither contains
     a per-artifact verification decision. *)
 
+val requirements_issue_text : lang:Say.lang -> string -> string
 val submission_gap_text : lang:Say.lang -> Wire_verification.submission_gap -> string
 
 val verification_diff_text : lang:Say.lang -> Wire_verification.verification_request -> string * string

@@ -173,7 +173,7 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
           submitted_by = "alpha-1";
           created_at_unix = None;
           completion_contract = [];
-          required_artifacts = [];
+          required_artifacts = Ok [];
           submitted_evidence = Wire_verification.Submitted [];
           evidence_projection_error = None;
           review_observation = None;
@@ -1376,7 +1376,7 @@ let suites =
               let all, all_read = toggle first_pending in
               let awaiting, pending_now = toggle all in
               let snapshot =
-                match Wire_verification.decode_verification_snapshot
+                match Wire_verification.decode_verification_snapshot ~view:`Pending ~offset:0
                         (empty_verification_page ~awaiting_unresolved_total:1) with
                 | Ok data -> data
                 | Error message -> Alcotest.fail message
@@ -1457,7 +1457,7 @@ let suites =
                   submitted_by = "alpha";
                   created_at_unix = Some 1700000000.0;
                   completion_contract = [];
-                  required_artifacts = [];
+                  required_artifacts = Ok [];
                   submitted_evidence = Wire_verification.Submitted [];
                   evidence_projection_error = None;
                   review_observation = None;
@@ -1616,7 +1616,7 @@ let suites =
                   submitted_by = "alpha";
                   created_at_unix = None;
                   completion_contract = [];
-                  required_artifacts = [];
+                  required_artifacts = Ok [];
                   submitted_evidence = Wire_verification.Submitted [];
                   evidence_projection_error = None;
                   review_observation = None;

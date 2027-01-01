@@ -52,7 +52,8 @@ type verification_request = {
   submitted_by : string;
   created_at_unix : float option;
   completion_contract : string list;
-  required_artifacts : string list;
+  required_artifacts : (string list, string) result;
+  (** The list may have been read successfully and be empty. *)
   submitted_evidence : submitted_evidence;
   evidence_projection_error : string option;
   review_observation : review_observation option;
@@ -66,7 +67,7 @@ val verification_outcome : verification_request -> verification_outcome
     submitted again. *)
 
 val other_evidence_error : verification_request -> string option
-(** Aggregate read warning not already described by the submission gap. *)
+(** Aggregate warning when neither list reports an individual read error. *)
 
 val submitted_evidence_json : submitted_evidence -> Yojson.Safe.t
 
@@ -91,7 +92,10 @@ type verification_snapshot = {
 }
 
 val decode_verification_snapshot :
+  view:[ `Pending | `All ] -> offset:int ->
   Yojson.Safe.t -> (verification_snapshot, string) result
+(** Check the page against the requested view and offset. Only the awaiting
+    view joins the backlog and reports a count of unresolved tasks. *)
 
 val encode_verification_verdict :
   task_id:string ->

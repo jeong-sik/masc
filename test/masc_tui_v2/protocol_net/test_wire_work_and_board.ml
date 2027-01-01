@@ -2,7 +2,7 @@ open Masc_tui_protocol
 open Test_protocol_net_fixture
 
 (* One verification request as [Query.verificationRequests] answers it. *)
-let verification_graphql_row ?(evidence = []) ?evidence_error ?aggregate state =
+let verification_graphql_row ?(evidence = []) ?evidence_error ?required_error ?aggregate state =
   let nullable = function None -> `Null | Some text -> `String text in
   `Assoc
     [ "requestId", `String "v"
@@ -12,6 +12,7 @@ let verification_graphql_row ?(evidence = []) ?evidence_error ?aggregate state =
     ; "submittedBy", `String "composer"
     ; "completionContract", `List []
     ; "requiredArtifacts", `List []
+    ; "requiredArtifactsError", nullable required_error
     ; "submittedEvidence", `List (List.map (fun line -> `String line) evidence)
     ; "submittedEvidenceError", nullable evidence_error
     ; "evidenceProjectionError", nullable aggregate
@@ -21,14 +22,16 @@ let verification_graphql_row ?(evidence = []) ?evidence_error ?aggregate state =
 
 let verification_graphql_page
     ?(requests = []) ?backlog_error ?backlog_recovery ?awaiting_unresolved_total
-    ?(unreadable_total = 0) ?(truncated = false) () =
+    ?(unreadable_total = 0) ?(truncated = false) ?total () =
+  let count = Option.value ~default:(List.length requests) total in
   let nullable = function None -> `Null | Some text -> `String text in
   `Assoc
     [ "data",
       `Assoc
         [ "verificationRequests",
           `Assoc
-            [ "truncated", `Bool truncated
+            [ "total", `Int count
+            ; "truncated", `Bool truncated
             ; "requests", `List requests
             ; "backlogError", nullable backlog_error
             ; "backlogRecovery", nullable backlog_recovery
@@ -42,19 +45,29 @@ let verification_graphql_page
 (* 3. Goal phase, Task strict priority, Verification, Schedules, Asks, Approvals, 15 Candle events *)
 let test_verification_outcome_and_evidence () =
   let open Wire_verification in
-  let request ?evidence ?evidence_error ?aggregate state =
+  let request ?evidence ?evidence_error ?required_error ?aggregate state =
     match
       (expect_ok "verification snapshot"
-         (decode_verification_snapshot
+         (decode_verification_snapshot ~view:`All ~offset:0
             (verification_graphql_page
-               ~requests:[ verification_graphql_row ?evidence ?evidence_error ?aggregate state ]
+               ~requests:[ verification_graphql_row ?evidence ?evidence_error ?required_error ?aggregate state ]
                ()))).requests
     with
     | [ request ] -> request
     | other -> Alcotest.failf "expected one request, got %d" (List.length other)
   in
   let aggregate = "required artifacts unreadable" in
-  let known = request ~aggregate "APPROVED" in
+  let known = request ~aggregate ~required_error:aggregate "APPROVED" in
+  Alcotest.(check (result (list string) string)) "required artifacts unavailable"
+    (Error aggregate) known.required_artifacts;
+  let both = request ~required_error:"unreadable" ~evidence_error:"unreadable"
+      ~aggregate:"unreadable; unreadable" "RUNNING" in
+  Alcotest.(check bool) "both errors survive even when they have the same wording" true
+    (both.required_artifacts = Error "unreadable"
+     && both.submitted_evidence = Submission_gap (Submission_unavailable "unreadable")
+     && other_evidence_error both = None);
+  Alcotest.(check (result (list string) string)) "known empty" (Ok [])
+    (request "APPROVED").required_artifacts;
   Alcotest.(check bool) "other field failed, submission still known empty" true
     (known.submitted_evidence = Submitted []);
   Alcotest.(check bool) "approval survives the evidence warning" true
@@ -253,7 +266,7 @@ let test_wire_work () =
   (* Verification requests with review state + strict verdict allowlist *)
   let ver_reqs =
     expect_ok "verification requests"
-      (Wire_verification.decode_verification_snapshot
+      (Wire_verification.decode_verification_snapshot ~view:`All ~offset:0
          (verification_graphql_page
             ~requests:[ verification_graphql_row ~evidence:[ "test.log" ] "RUNNING" ]
             ()))
@@ -263,8 +276,9 @@ let test_wire_work () =
     ver_reqs.coverage.unreadable_total;
   let recovered =
     expect_ok "recovered verification backlog"
-      (Wire_verification.decode_verification_snapshot
+      (Wire_verification.decode_verification_snapshot ~view:`Pending ~offset:0
          (verification_graphql_page ~backlog_recovery:"last durable backlog"
+            ~requests:[ verification_graphql_row "RUNNING" ] ~total:2
             ~awaiting_unresolved_total:7 ~unreadable_total:2 ~truncated:true ()))
   in
   Alcotest.(check bool) "recovery provenance" true
@@ -273,6 +287,27 @@ let test_wire_work () =
     (Some 7) recovered.coverage.awaiting_unresolved_total;
   Alcotest.(check (option int)) "unreadable records" (Some 2) recovered.coverage.unreadable_total;
   Alcotest.(check bool) "additional rows exist" true recovered.coverage.truncated;
+  let read ?(offset = 0) view page = Wire_verification.decode_verification_snapshot ~view ~offset page in
+  let pending = verification_graphql_page ~awaiting_unresolved_total:0 in
+  let row = verification_graphql_row "RUNNING" in
+  let invalid label result = ignore (expect_err label result : string) in
+  invalid "pending without a join" (read `Pending (verification_graphql_page ()));
+  invalid "unexpected join" (read `All (pending ()));
+  invalid "more rows than total" (read `Pending (pending ~requests:[row] ~total:0 ()));
+  invalid "missing page without truncation" (read `Pending (pending ~total:1 ()));
+  invalid "extra page despite complete result" (read `Pending (pending ~truncated:true ()));
+  invalid "conflicting backlog markers"
+    (read `Pending (pending ~backlog_error:"failed" ~backlog_recovery:"restored" ()));
+  invalid "blank recovery cannot make the receipt writable"
+    (read `Pending (pending ~backlog_recovery:" " ()));
+  invalid "repeated request" (read `Pending (pending ~requests:[row; row] ()));
+  invalid "blank artifact error"
+    (read `Pending (pending ~requests:[verification_graphql_row ~required_error:" " "RUNNING"] ()));
+  let last = expect_ok "last row at a nonzero offset"
+      (read ~offset:4 `Pending (pending ~total:5 ~requests:[row] ())) in
+  Alcotest.(check int) "one last row" 1 (List.length last.requests);
+  ignore (expect_ok "past the end"
+            (read ~offset:6 `Pending (pending ~total:5 ())) : Wire_verification.verification_snapshot);
   let verdict_json =
     Wire_verification.encode_verification_verdict ~task_id:"task-10"
       ~verification_id:"ver-99"
@@ -391,7 +426,7 @@ let test_wire_work () =
              }|})));
   let unreadable =
     expect_ok "unreadable backlog receipt"
-      (Wire_verification.decode_verification_snapshot
+      (Wire_verification.decode_verification_snapshot ~view:`Pending ~offset:0
          (verification_graphql_page ~backlog_error:"backlog file corrupt"
             ~awaiting_unresolved_total:0 ~unreadable_total:2 ()))
   in

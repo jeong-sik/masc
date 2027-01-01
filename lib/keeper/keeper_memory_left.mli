@@ -80,5 +80,11 @@ val read_for_ledger
   -> current:Keeper_memory_os_types.fact list
   -> (t * Librarian_archive.journal, string) result
 
+val single_replacement : Librarian_effects.t -> memory_id:string -> string option
+(** One ordinary claim left by revision or supersession, and only it
+    led to the newly added ordinary claim. No merge, re-observation,
+    personal row or chain traversal. The caller must still establish
+    which commit and current snapshot these effects belong to. *)
+
 val absorbed_to_json : absorbed -> Yojson.Safe.t
 val dropped_to_json : dropped -> Yojson.Safe.t

@@ -27,7 +27,11 @@
     - On success: [ok=true], [rows_written], [outcome], [store].
     - On validation or persistence failure: [ok=false] with the
       corresponding explicit [error_kind]
-      ({!Keeper_tool_memory_validation.memory_write_error_kind}). *)
+      ({!Keeper_tool_memory_validation.memory_write_error_kind}).
+      A [supersedes_not_current] refusal may report [rechecked_replacement]
+      with [into] and [revision]. This is a separate read, after refusal,
+      for comparison when searching current Memory. No claim text, no
+      changed target and no automatic retry. *)
 val write
   :  config:Workspace.config
   -> meta:Keeper_meta_contract.keeper_meta
@@ -38,7 +42,8 @@ val write
     what the write did ([memory_id], [identity_disposition], [outcome], the
     source of a source-bound write, the error of a refused one), without
     snapshot [revision], [recorded_at] and the independent summary's
-    presence. They do not describe a change made by the write.
+    presence or a separate [rechecked_replacement]. They do not describe
+    a change made by the write.
     [None] for output that is not a receipt object. *)
 val answer_of_output : string -> Yojson.Safe.t option
 

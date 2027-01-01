@@ -50,6 +50,33 @@ let sort_removal : Librarian_effects.removal -> sorted = function
   | Molted { reason } -> Ended (Molted { reason })
 ;;
 
+(* A search may follow a chain to a merged fact. A refused correction
+   can only point to a one-to-one replacement created in this commit. *)
+let single_replacement (effects : Librarian_effects.t) ~memory_id =
+  let changes = List.map (fun (fact, why) ->
+    Types.memory_id fact, sort_removal why) effects.removed
+  in
+  let ( let* ) = Option.bind in
+  let* into =
+    match List.filter (fun (id, _) -> String.equal id memory_id) changes with
+    | [ _, Taken ((Revised | Superseded), into) ] -> Some into
+    | [ _, (Taken (Merged, _) | Ended _) ] | [] | _ :: _ :: _ -> None
+  in
+  let names_successor (_, change) =
+    match change with
+    | Taken (_, id) -> String.equal id into
+    | Ended _ -> false
+  in
+  let added = List.map Types.memory_id effects.added in
+  if Types.is_ordinary_memory_id memory_id && Types.is_ordinary_memory_id into
+     && List.length (List.filter names_successor changes) = 1
+     && List.length (List.filter (String.equal into) added) = 1
+     && not (List.mem memory_id added || List.mem_assoc into changes)
+     && not (List.mem into effects.touched || List.mem memory_id effects.touched)
+  then Some into
+  else None
+;;
+
 (* [named] maps a fact that left for another fact to that fact's id. *)
 let rec walk ~current ~named ~passed id =
   if StringSet.mem id current

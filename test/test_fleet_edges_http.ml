@@ -84,19 +84,25 @@ let delegate config ~at source target n =
       { parent_keeper = source; origin_turn_ref = None; operation_id = None } in
   ignore (turn config ~causal_origin ~at target n)
 
-let followup config ~at origin target n =
+let submission (config : Workspace.config) ~worker ~origin_turn_ref =
+  match Verification.create_request ~base_path:config.base_path ~worker ~origin_turn_ref
+          ~task_id:"task-1" ~criteria:["test"] ~output:(`Assoc []) () with
+  | Ok request -> request.id
+  | Error detail -> fail detail
+
+let followup config ~at ?(verification_id = "unrecorded") ?(task_id = "task-1") origin target n =
   let causal_origin = Causal_origin.Verification_followup
-      { task_id = "task-1"; verification_id = "vrf-1"; origin_turn_ref = Some origin } in
+      { task_id; verification_id; origin_turn_ref = Some origin } in
   ignore (turn config ~causal_origin ~at target n)
 
-let passage config ~at ?origin_turn_ref ?(outcome = Passage.Delivered { row_id = None })
+let passage config ~at ?actor ?origin_turn_ref ?(outcome = Passage.Delivered { row_id = None })
     ?(fact = Patchbay_signal.Turn_closed) source target event_id =
   let line : Passage.t =
-    { at; patch_id = "rack"; cable_id = "wire"
+    { at; patch_id = "rack"; patch_revision = None; cable_id = "wire"
     ; ends = { from_end = { FC.owner = source; port = FC.Out_all }
              ; to_end = { FC.target = FC.Mod_keeper target; port = FC.In_keeper_inbox } }
     ; envelope = { event_id; source; subject_key = "private subject"; fact; refs = []
-                 ; actor = Some "untrusted-actor" }
+                 ; actor }
     ; receiver = Passage.Keeper { name = target; wake = FC.Wake_now }
     ; outcome; origin_turn_ref }
   in
@@ -113,16 +119,16 @@ let woken_turn config ~at ~event_id keeper n =
 let tool_chain () =
   with_routes @@ fun ~fx ~config ~get ->
   let at = Time_compat.now () -. 60. in
-  let deliver ~at origin_turn_ref target event_id =
-    passage config ~at ~origin_turn_ref
+  let deliver ~at ~actor origin_turn_ref target event_id =
+    passage config ~at ~actor ~origin_turn_ref
       ~fact:(Patchbay_signal.Tool_succeeded { tool_name = "read" })
       (FC.Mod_tool "read") target event_id
   in
   let alpha = turn config ~at "alpha" 1 in
   let event_id = "tool-opaque-event" in
-  deliver ~at:(at +. 1.) alpha "beta" event_id;
+  deliver ~at:(at +. 1.) ~actor:"alpha" alpha "beta" event_id;
   let beta = woken_turn config ~at:(at +. 2.) ~event_id "beta" 2 in
-  deliver ~at:(at +. 3.) beta "gamma" "tool-next-event";
+  deliver ~at:(at +. 3.) ~actor:"beta" beta "gamma" "tool-next-event";
   let json = get (Fixture.admin_headers fx) "" |> body in
   check edge_list "each delivery uses its sender's turn, even after an opaque wake"
     [ ("beta", "gamma"), ("patchbay", 1); ("alpha", "beta"), ("patchbay", 1) ]
@@ -137,16 +143,17 @@ let aggregate () =
   delegate config ~at:(ago 220.) "alpha" "beta" 2;
   delegate config ~at:(ago 210.) "alpha" "beta" 3;
   delegate config ~at:(ago 200.) "alpha" "alpha" 4;
-  followup config ~at:(ago 180.) origin "gamma" 5;
+  let verification_id = submission config ~worker:"alpha" ~origin_turn_ref:origin in
+  followup config ~at:(ago 180.) ~verification_id origin "gamma" 5;
   passage config ~at:(ago 178.) ~origin_turn_ref:origin
     ~fact:(Patchbay_signal.Verification_verdict
-             { verdict = Patchbay_signal.Verdict_approved; producer = None; flaw_progress = None })
+             { verdict = Patchbay_signal.Verdict_approved; producer = Some "alpha"; flaw_progress = None })
     FC.Mod_verifier "gamma" "verdict-with-ref";
   passage config ~at:(ago 175.)
     ~fact:(Patchbay_signal.Verification_verdict
              { verdict = Patchbay_signal.Verdict_approved; producer = Some "beta"; flaw_progress = None })
     FC.Mod_verifier "gamma" "verdict";
-  passage config ~at:(ago 150.) ~origin_turn_ref:origin
+  passage config ~at:(ago 150.) ~actor:"alpha" ~origin_turn_ref:origin
     ~fact:(Patchbay_signal.Tool_succeeded { tool_name = "read" }) (FC.Mod_tool "read") "beta" "event-1";
   let newest = ago 120. in
   passage config ~at:newest (FC.Mod_keeper "alpha") "beta" "event-2";
@@ -218,7 +225,47 @@ let ambiguous () =
   check edge_list "never guess between two authors of one Turn_ref"
     [ ("alpha", "beta"), ("delegation", 1) ] (edges json);
   check (list string) "unknown links do not make isolated nodes" ["alpha"; "beta"] (strings "nodes" json);
-  check (list string) "damaged source only" ["turn_records"] (strings "degraded_sources" json)
+  check (list string) "a valid local id collision is not damage" [] (strings "degraded_sources" json)
+
+let outside_window () =
+  with_routes @@ fun ~fx ~config ~get ->
+  let at = Time_compat.now () -. 20. in
+  let origin_turn_ref = turn config ~at:(at -. 600.) "alpha" 1 in
+  let verification_id = submission config ~worker:"alpha" ~origin_turn_ref in
+  (* The only copy of this reference in the short window belongs to beta. *)
+  ignore (turn config ~at "beta" 1);
+  followup config ~at ~verification_id origin_turn_ref "gamma" 2;
+  followup config ~at ~verification_id ~task_id:"another" origin_turn_ref "gamma" 3;
+  followup config ~at origin_turn_ref "gamma" 4;
+  let tool ?actor id =
+    passage config ~at ?actor ~origin_turn_ref
+      ~fact:(Patchbay_signal.Tool_succeeded { tool_name = "read" }) (FC.Mod_tool "read") "gamma" id in
+  tool ~actor:"alpha" "alpha-tool";
+  tool "legacy-without-sender";
+  passage config ~at ~actor:"beta" ~origin_turn_ref
+    ~fact:(Patchbay_signal.Verification_verdict
+             { verdict = Patchbay_signal.Verdict_approved; producer = None; flaw_progress = None })
+    FC.Mod_verifier "gamma" "verdict-without-producer";
+  let read query = get (Fixture.admin_headers fx) query |> body |> edges in
+  let verified = ("alpha", "gamma"), ("verification", 1) in
+  check edge_list "the request binds the producer even outside the turn page"
+    [verified] (read "?window_s=300");
+  check edge_list "a wider window confirms only the explicitly named sender"
+    [("alpha", "gamma"), ("patchbay", 1); verified] (read "")
+
+let outside_page () =
+  with_routes @@ fun ~fx ~config ~get ->
+  let at = Time_compat.now () -. 20. in
+  let origin_turn_ref = turn config ~at "alpha" 1 in
+  ignore (turn config ~at "beta" 1);
+  passage config ~at ~actor:"alpha" ~origin_turn_ref
+    ~fact:(Patchbay_signal.Tool_succeeded { tool_name = "read" })
+    (FC.Mod_tool "read") "gamma" "tool-beyond-page";
+  for n = 2 to 258 do delegate config ~at "gamma" "alpha" n done;
+  let page = get (Fixture.admin_headers fx) "" |> body in
+  check bool "a full page stops the source scan" true (Json.member "truncated" page |> Json.to_bool);
+  check edge_list "a missing sender is never substituted by another Keeper with the same turn"
+    [("gamma", "alpha"), ("delegation", 256)] (edges page)
 
 let isolation () =
   with_routes @@ fun ~fx ~config ~get ->
@@ -234,11 +281,12 @@ let isolation () =
   let at = Time_compat.now () -. 40. in
   delegate config ~at "alpha" mine 1;
   let issuer = turn config ~at mine 2 in
-  followup config ~at:(at +. 1.) issuer "gamma" 3;
+  let verification_id = submission config ~worker:mine ~origin_turn_ref:issuer in
+  followup config ~at:(at +. 1.) ~verification_id issuer "gamma" 3;
   let sender = woken_turn config ~at ~event_id:"tool-wake" mine 4 in
   passage config ~at:(at +. 2.) ~origin_turn_ref:sender
     ~fact:(Patchbay_signal.Verification_verdict
-             { verdict = Patchbay_signal.Verdict_approved; producer = None; flaw_progress = None })
+             { verdict = Patchbay_signal.Verdict_approved; producer = Some mine; flaw_progress = None })
     FC.Mod_verifier "gamma" "visible-verdict";
   let before = read () in
   check edge_list "own Person Keeper is visible in either direction"
@@ -250,10 +298,10 @@ let isolation () =
   delegate config ~at "alpha" person 11;
   delegate config ~at person "alpha" 12;
   delegate config ~at "unregistered" "alpha" 13;
-  (* More unjoinable followups than the Turn_ref page holds on the same
-     recipient. They must not evict its own visible outgoing verification. *)
+  (* Followups from another account must not displace visible links. *)
+  let hidden = submission config ~worker:person ~origin_turn_ref:origin in
   for n = 20 to 280 do
-    followup config ~at origin mine n
+    followup config ~at ~verification_id:hidden origin mine n
   done;
   passage config ~at (FC.Mod_keeper person) "alpha" "hidden-source";
   passage config ~at (FC.Mod_keeper "alpha") person "hidden-target";
@@ -356,6 +404,8 @@ let () =
     ; test_case "tool chain after an opaque Patchbay wake" `Quick tool_chain
     ; test_case "at and beyond the 200-edge cap" `Quick capped
     ; test_case "ambiguous Turn_ref" `Quick ambiguous
+    ; test_case "only a namesake turn survives the time window" `Quick outside_window
+    ; test_case "a page cut hides a namesake turn" `Quick outside_page
     ; test_case "both ends private, including shared Person Keepers" `Quick isolation
     ; test_case "damaged private passages do not change another caller's response" `Quick damaged_private_passages
     ; test_case "Read_auth and caller-scoped validators on the wire" `Quick cache

@@ -102,6 +102,24 @@ describe('Keeper collaboration graph', () => {
     expect(getActiveViewStreamKey()).toBeNull()
   })
 
+  it('shows the full identity of similarly named Keepers before a touch opens their chat', async () => {
+    const nodes = ['code-reviewer-brother', 'code-reviewer-mother', 'code-reviewer-father']
+    const edges = nodes.map((source, i) => ({
+      ...snapshot().edges[0]!, source, target: nodes[(i + 1) % nodes.length]!,
+    }))
+    const open = vi.fn()
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ...snapshot(), nodes, edges })))
+    const view = render(pane({ rosterItems: nodes.map(name => makeRosterKeeper({ name })), onOpenKeeper: open }))
+    const drawing = await view.findByRole('group', { name: 'Keeper 협업 관계' })
+    const buttons = Array.from(drawing.querySelectorAll<SVGGElement>('[data-node]'))
+    for (const name of nodes) {
+      const button = buttons.find(el => el.querySelector('text')?.textContent === name)
+      expect(button).toBeDefined()
+      fireEvent.click(button!)
+      expect(open).toHaveBeenLastCalledWith(name)
+    }
+  })
+
   it('removes both directions, incident-only nodes and focused details as soon as roster access changes', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json(snapshot())))
     const view = render(pane())

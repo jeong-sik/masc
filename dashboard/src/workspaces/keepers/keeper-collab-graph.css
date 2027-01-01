@@ -126,6 +126,7 @@
 
 .kp-collab-node {
   cursor: pointer;
+  font-family: var(--font-mono);
   font-weight: 600;
   color: var(--fg-1);
   outline: none;

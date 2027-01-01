@@ -151,7 +151,7 @@ interface DrawingProps {
 function Drawing({ edges, keeper, open }: DrawingProps) {
   const id = useId()
   const layout = useMemo(() => collabLayout(edges), [edges])
-  const { nodes, links, width, height, nodeWidth } = layout
+  const { nodes, links, width, height, nodeWidth, nodeHeight, lineHeight } = layout
   const [hover, setHover] = useState<string | null>(null)
   const [focus, setFocus] = useState<string | null>(null)
   const [stop, setStop] = useState<string | null>(null)
@@ -196,7 +196,7 @@ function Drawing({ edges, keeper, open }: DrawingProps) {
               <text x=${width / 2} y=${y} dy="0.35em">${edge.weight}</text>
             </g>
           `)}
-          ${nodes.map(({ name, x, y }, index) => html`
+          ${nodes.map(({ name, labels, x, y }, index) => html`
             <g key=${name} className="kp-collab-node" role="button"
               data-node=${name} data-current=${keeper === name} data-active=${detail === name}
               tabIndex=${tabStop === name ? 0 : -1}
@@ -207,8 +207,10 @@ function Drawing({ edges, keeper, open }: DrawingProps) {
               onKeyDown=${(event: KeyboardEvent<SVGGElement>) => navigate(event, index, name)}
               onClick=${() => open(name)}>
               <title>${name}</title>
-              <rect x=${x - nodeWidth / 2} y=${y - 16} width=${nodeWidth} height="32" rx="8" />
-              <text x=${x} y=${y} dy="0.35em">${name.length > 14 ? `${name.slice(0, 8)}…${name.slice(-4)}` : name}</text>
+              <rect x=${x - nodeWidth / 2} y=${y - nodeHeight / 2} width=${nodeWidth} height=${nodeHeight} rx="8" />
+              <text>${labels.map((label, i) => html`
+                <tspan key=${i} x=${x} y=${y + (i - (labels.length - 1) / 2) * lineHeight} dy="0.35em">${label}</tspan>
+              `)}</text>
             </g>
           `)}
         </svg>

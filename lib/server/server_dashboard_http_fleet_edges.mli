@@ -3,13 +3,15 @@
     [window_s] defaults to one hour and is clamped to 300..86400 seconds.
     [max_edges] defaults to 200 and is clamped to 1..200.
 
-    Up to 128 readable stores contribute independently bounded pages of
-    256 origin turns, 256 additional sender turns and 256 visible links
-    per Keeper. A sender is identified by its own turn record, regardless
-    of what woke it. Unknown or ambiguous authors contribute no inferred link.
-    [truncated] covers these limits, 4096 distinct visible deliveries and
-    the final edge limit. [degraded_sources] reports read failures, damaged
-    records or ambiguous authors without returning record or Keeper details.
+    One pass per store. Up to 128 readable stores contribute up to 256
+    visible links each. Tool deliveries require both the originating Keeper
+    and a matching turn in that Keeper's store. A verification follow-up
+    uses the named request's worker only when Task and turn also match.
+    A bare turn reference never identifies a sender.
+    [truncated] covers these limits, 4096 distinct verification lookups,
+    4096 distinct delivery candidates and the final edge limit.
+    [degraded_sources] reports read failures and damaged records without
+    returning record or Keeper details.
     A damaged row in the shared passage store is reported only when its
     timestamp and both endpoints can be established within the caller's view. *)
 val handle_get : Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> unit

@@ -4,15 +4,31 @@ import type { FleetEdge } from '../../api/keeper-fleet-edges'
 // parallel connections keep their own badge, even in a two-Keeper graph.
 const WIDTH = 384
 const NODE_WIDTH = 120
-const ROW = 40
+const LINE = 15
+const NAME_COLUMNS = 14
 const LEFT = 12 + NODE_WIDTH / 2
 const RIGHT = WIDTH - LEFT
 const MID = WIDTH / 2
 
 interface Position {
   readonly name: string
+  readonly labels: readonly string[]
   readonly x: number
   readonly y: number
+}
+
+// Keeper names use portable ASCII. Keep every character visible in a
+// monospace label, including the middle that distinguishes siblings.
+function labelRows(name: string) {
+  const labels: string[] = []
+  while (name.length > NAME_COLUMNS) {
+    const boundary = name.lastIndexOf('-', NAME_COLUMNS - 1)
+    const count = boundary > 0 ? boundary + 1 : NAME_COLUMNS
+    labels.push(name.slice(0, count))
+    name = name.slice(count)
+  }
+  labels.push(name)
+  return labels
 }
 
 function compare(a: string, b: string): number {
@@ -35,18 +51,22 @@ export function collabLayout(input: readonly FleetEdge[]) {
       else rows.set(name, [i])
     }
   }
-  const height = Math.max(96, edges.length * ROW + 24)
-  const rowY = (i: number) => height / 2 + (i - (edges.length - 1) / 2) * ROW
+  const names = Array.from(rows, ([name, indices]) => ({ name, indices, labels: labelRows(name) }))
+  const nodeHeight = 32 + LINE * (Math.max(1, ...names.map(n => n.labels.length)) - 1)
+  const row = nodeHeight + 8
+  const height = Math.max(96, edges.length * row + 24)
+  const rowY = (i: number) => height / 2 + (i - (edges.length - 1) / 2) * row
   const nodes: Position[] = []
   for (const x of [LEFT, RIGHT]) {
-    const column = Array.from(rows, ([name, indices]) => ({
-      name, x, y: rowY(indices.reduce((a, b) => a + b, 0) / indices.length),
+    const column = names.map(({ name, labels, indices }) => ({
+      name, labels, x, y: rowY(indices.reduce((a, b) => a + b, 0) / indices.length),
     })).filter(node => side.get(node.name) === x).sort((a, b) => a.y - b.y || compare(a.name, b.name))
-    let previous = 28 - ROW
+    const margin = 12 + nodeHeight / 2
+    let previous = margin - row
     for (const [i, node] of column.entries()) {
-      const last = height - 28 - (column.length - i - 1) * ROW
-      const y = Math.min(last, Math.max(previous + ROW, node.y))
-      nodes.push({ name: node.name, x, y })
+      const last = height - margin - (column.length - i - 1) * row
+      const y = Math.min(last, Math.max(previous + row, node.y))
+      nodes.push({ name: node.name, labels: node.labels, x, y })
       previous = y
     }
   }
@@ -69,5 +89,5 @@ export function collabLayout(input: readonly FleetEdge[]) {
       + ` C ${b.bend} ${y + (loop ? 12 : 0)} ${b.bend} ${b.y} ${b.x} ${b.y}`
     return { edge, path, y }
   })
-  return { width: WIDTH, height, nodeWidth: NODE_WIDTH, nodes, links }
+  return { width: WIDTH, height, nodeWidth: NODE_WIDTH, nodeHeight, lineHeight: LINE, nodes, links }
 }

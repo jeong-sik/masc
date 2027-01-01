@@ -1003,6 +1003,29 @@ summary.kpt-diff-card-head {
   align-items: center;
 }
 
+.kpt-world-objection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-3);
+  padding: var(--sp-2);
+  border-radius: var(--radius-sm);
+  background: var(--warn-soft);
+  color: var(--fg-1);
+  font-size: var(--fs-12);
+}
+
+.kpt-world-objection strong,
+.kpt-world-disagreement {
+  color: var(--warn-fg);
+}
+
+.kpt-world-evidence .kpt-input-excerpt:focus {
+  outline: 2px solid var(--info-fg);
+  outline-offset: 2px;
+  scroll-margin-block: var(--sp-4);
+}
+
 .kpt-world-history-event-label {
   display: grid;
   min-width: 0;

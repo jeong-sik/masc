@@ -303,6 +303,65 @@ describe('captured World Memory input evidence', () => {
     }
   })
 
+  it('moves between returned peers without fetching the absent one or changing the question counts', async () => {
+    const outside = 'wf-' + 'e'.repeat(24)
+    const observations = [
+      { conflicting_fact_ids: [outside, secondWorldFact.fact_id], source_states: ['merged_or_revised'],
+        curator_sources: 'in_conflict' },
+      { conflicting_fact_ids: [worldFact.fact_id], source_states: ['exact_current'], curator_sources: 'one_claim' },
+    ]
+    const payload = questionResult({
+      matches: questionResult().workspace_memory.matches.map((row, i) => ({ ...row, ...observations[i] })),
+    })
+    const request = vi.fn(async () => Response.json({
+      schema: 'masc.reply-world-question.v1', turn_ref: capturedReply.turnRef, index: 8,
+      ...questionCounts, facts: [worldFact, secondWorldFact].map((fact, i) => ({ ...fact, ...observations[i] })),
+    }))
+    vi.stubGlobal('fetch', request)
+    const view = render(html`<${KeeperInputPartContent} ...${questionCapture(payload)} capturedReply=${capturedReply} />`)
+    fireEvent.click(view.getByRole('button', { name: questionLabel }))
+    const list = await view.findByRole('list', { name: '질문으로 받은 공유 기억' })
+    const [one, two] = within(list).getAllByRole('listitem')
+    expect(within(one!).getByText(/출처 간 이견/)).toBeTruthy()
+    expect(within(two!).queryByText(/출처 간 이견/)).toBeNull()
+    expect(within(one!).getByText(/본문이 없는 기록 1건/)).toBeTruthy()
+    expect(list.textContent).not.toContain(outside)
+    fireEvent.click(within(one!).getByRole('button', { description: secondWorldFact.claim, name: /이동/ }))
+    expect(document.activeElement).toBe(within(two!).getByText(secondWorldFact.claim))
+    fireEvent.click(within(two!).getByRole('button', { description: worldFact.claim, name: /이동/ }))
+    expect(document.activeElement).toBe(within(one!).getByText(worldFact.claim))
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(within(list).getAllByRole('button', { name: '형성 기록' })).toHaveLength(2)
+    const counts = view.getByLabelText('공유 기억 질문 처리 내역')
+    expect(Array.from(counts.querySelectorAll('dd'), cell => cell.textContent)).toEqual(['7건', '3건', '1건', '2건'])
+  })
+
+  it.each([
+    { conflicting_fact_ids: ['wf-' + 'd'.repeat(24)] },
+    { curator_sources: 'one_claim' },
+    { source_states: ['exact_current'] },
+    { conflicting_fact_ids: undefined },
+  ])('keeps history closed when only a captured observation changes, %o', async difference => {
+    const noted = {
+      conflicting_fact_ids: ['wf-' + 'e'.repeat(24)], source_states: ['not_current'], curator_sources: 'in_conflict',
+    }
+    const rows = worldPage().workspace_memory.matches
+    const result = worldPage({ matches: [{ ...rows[0], ...noted }, rows[1], { ...rows[2], conflicting_fact_ids: [] }] })
+    const capture = capturedWorld([worldToolBlock({ content: JSON.stringify(result) })])
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      schema: 'masc.reply-world-search.v1', turn_ref: capturedReply.turnRef, index: 8,
+      query: '공유 공차', all_terms_count: 2,
+      facts: [{ ...worldFact, position: 0, ...noted, ...difference },
+        { ...secondWorldFact, position: 2, conflicting_fact_ids: [] }],
+    })))
+    const view = render(html`<${KeeperInputPartContent} ...${capture} capturedReply=${capturedReply} />`)
+    fireEvent.click(view.getByRole('button', { name: worldSearchLabel }))
+    await view.findByText('답변 당시 기록을 확인할 수 없습니다.')
+    expect(view.queryByRole('list', { name: '검색으로 받은 공유 기억' })).toBeNull()
+    expect(view.queryByRole('button', { name: '형성 기록' })).toBeNull()
+    expect(view.queryByRole('link', { name: currentWorldLink })).toBeNull()
+  })
+
   it('declines mixed or impossible question evidence and checks the response again', async () => {
     const request = vi.fn(async () => Response.json({
       schema: 'masc.reply-world-question.v1', turn_ref: capturedReply.turnRef, index: 8,
@@ -316,6 +375,12 @@ describe('captured World Memory input evidence', () => {
       questionCapture(questionResult({ matches: [first, first] })),
       questionCapture(questionResult({ query: 'other' })),
       questionCapture(questionResult({ matches: [{ ...first, matched_terms: [] }] })),
+      questionCapture(questionResult({ matches: [{ ...first, conflicting_fact_ids: [worldFact.fact_id] }] })),
+      questionCapture(questionResult({ matches: [{ ...first, curator_sources: 'toString' }] })),
+      questionCapture(questionResult({ matches: [{ ...first, source_states: ['unresolved', 'unresolved'] }] })),
+      questionCapture(questionResult({ matches: questionResult().workspace_memory.matches.map((item, i) => ({
+        ...item, conflicting_fact_ids: i === 0 ? [secondWorldFact.fact_id] : [],
+      })) })),
       questionCapture(questionResult(), questionResult({ left_since_count: 0 })),
     ]) {
       view.rerender(html`<${KeeperInputPartContent} ...${input} capturedReply=${capturedReply} />`)

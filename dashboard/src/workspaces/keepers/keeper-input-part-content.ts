@@ -421,7 +421,14 @@ function ReadablePartBlock({ block, capturedReply, index }: {
             keeper=${capturedReply.keeper} turnRef=${capturedReply.turnRef} replyId=${capturedReply.replyId}
             index=${index} page=${block.page}
           />`}
-          ${(!capturedReply || block.page.kind === 'search') && html`<pre className="mono kpt-pre">${block.text}</pre>`}
+          ${!capturedReply
+            ? html`<pre className="mono kpt-pre">${block.text}</pre>`
+            : block.page.kind === 'search' && html`
+              <details className="kpt-world-wording-change">
+                <summary>도구 응답 원문</summary>
+                <pre className="mono kpt-pre">${block.text}</pre>
+              </details>
+            `}
         </div>
       `
     case 'world':

@@ -232,7 +232,7 @@ let test_the_picked_memories_come_word_for_word () =
      check (pair int int) "read and no longer available" (3, 0) (read_count, left_since_count);
      check (list (pair string int)) "the returned order and revisions reach the reply"
        [ storm, 1; ferry, 2 ]
-       (List.map (fun (fact : World_memory_fact_history.captured) -> fact.fact_id, fact.revision) facts)
+       (List.map (fun ({ fact; _ } : Tool.page_fact) -> fact.fact_id, fact.revision) facts)
    | Some (Tool.By_id _ | Tool.Search_page _) | None -> fail "missing answer for a question");
   match F.request_bodies model with
   | [ body ] ->
@@ -561,7 +561,7 @@ let test_a_memory_that_changed_meanwhile_is_shown_as_it_stands () =
   let input = question "How do we cross?" in
   let payload, page = answered (call base_path input) in
   (match Tool.captured ~input ~payload with
-   | Some (Tool.Question_page { facts = [fact]; left_since_count = 1; _ }) ->
+   | Some (Tool.Question_page { facts = [{ fact; _ }]; left_since_count = 1; _ }) ->
      check (pair string int) "only the rechecked edition can open history"
        (confirmed, 2) (fact.fact_id, fact.revision)
    | Some (Tool.Question_page _ | Tool.By_id _ | Tool.Search_page _) | None ->

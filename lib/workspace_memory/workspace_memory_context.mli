@@ -12,6 +12,7 @@ type original_state =
   | Archived_by_molt
   | Not_in_snapshot
   | Unresolved
+[@@deriving enumerate]
 
 val observe_originals
   :  base_path:string

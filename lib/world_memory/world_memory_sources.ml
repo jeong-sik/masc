@@ -72,6 +72,7 @@ let of_ledger ledger =
 ;;
 
 type alignment = One_claim | Multiple_claims | In_conflict | Unresolved
+[@@deriving enumerate]
 
 let alignment t (fact : world_fact) =
   if is_private_scope fact.scope then Unresolved

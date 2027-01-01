@@ -2110,6 +2110,17 @@ let test_world_fact_reply_evidence () =
     ; uri = "masc://wiki/service"; summary = "manual"; facets = []; sha256 = None} in
   ignore (require_ok World_memory_db.error_to_string
     (World_memory_index.put ~base_path ~now:100.5 ~actor:keeper_name entry));
+  (* An accessible fact with a real history but no search term. The
+     historical reference alone must never authorize that history. *)
+  let opposing =
+    require_ok World_memory_db.error_to_string
+      (World_memory_facts.put ~base_path ~now:100.6 ~actor:keeper_name ~fact_id:mismatched_id
+         ~claim:"a different fact" ~scope ~category:Types.Fact ~facets:[]
+         ~provenance:fact.provenance ~lifecycle:World.Working)
+  in
+  ignore (require_ok World_memory_db.error_to_string
+    (World_memory_facts.add_edge ~base_path ~now:100.7 ~actor:keeper_name
+       ~from_fact_id:mismatched_id ~to_fact_id:fact_id ~kind:World.Contradicts ~reason:"other observation"));
   let search = `Assoc ["query", `String "service"] in
   let answer = Keeper_workspace_memory_read.handle ~keeper_name ~base_path ~args:search in
   let page = Yojson.Safe.from_string answer.raw_output in
@@ -2178,6 +2189,19 @@ let test_world_fact_reply_evidence () =
   store 34 question_calls page_result;
   store 35 search_calls (answer [returned]);
   store 36 question_calls (answer [modify "matched_terms" (`List []) returned]);
+  let linked to_ids row =
+    modify "conflicting_fact_ids" (`List (List.map (fun id -> `String id) to_ids)) row in
+  let noted = linked [mismatched_id] returned
+    |> modify "curator_sources" (`String "in_conflict")
+    |> modify "source_states" (`List [`String "merged_or_revised"; `String "unresolved"]) in
+  store 37 question_calls (answer [noted]);
+  store 38 question_calls (answer [linked [fact_id] returned]);
+  store 39 search_calls (change_fact (linked [mismatched_id; mismatched_id] hit));
+  let peer = linked [] returned |> modify "target_id" (`String mismatched_id)
+    |> modify "updated_seq" (`Int opposing.updated_seq) |> modify "body" (`String opposing.claim) in
+  store 40 question_calls (answer ~left:0 [noted; peer]);
+  store 41 question_calls (answer [modify "curator_sources" (`String "unknown-group") noted]);
+  store 42 search_calls (change_fact (modify "source_states" (`List [`String "unknown-state"]) hit));
   let corrected = "publish the new service at six" in
   let next =
     require_ok World_memory_db.error_to_string
@@ -2237,7 +2261,8 @@ let test_world_fact_reply_evidence () =
     [ 1, "a by-ID lookup cannot stand in for a page"; 14, "a different search"
     ; 15, "another tool"; 16, "unbound result"; 17, "duplicate fact"; 18, "no recorded sequence"
     ; 19, "malformed identity"; 20, "inactive record"; 22, "word outside the query"
-    ; 23, "reordered words"; 24, "a repeated word"; 25, "partial evidence on a complete hit" ];
+    ; 23, "reordered words"; 24, "a repeated word"; 25, "partial evidence on a complete hit"
+    ; 39, "same opposing fact twice"; 42, "unrecognized source state" ];
   let past = expect "a partial result after correction and retirement" admin (searched 21) 200 |> json_body in
   let old_hit = Yojson.Safe.Util.(past |> member "facts" |> index 0) in
   check string "the capture still opens the original body" claim
@@ -2246,16 +2271,20 @@ let test_world_fact_reply_evidence () =
     Yojson.Safe.Util.(old_hit |> member "matched_terms" |> to_list |> List.map to_string);
   let captured = expect "a verified mixed page" admin (searched 13) 200 |> json_body in
   let module Json = Yojson.Safe.Util in
-  check bool "only the returned World fact and its original version are available" true
+  let recorded_fact =
+    Json.member "fact" (exact 13) |> linked [mismatched_id]
+    |> modify "source_states" (`List [`String "unresolved"])
+    |> modify "curator_sources" (`String "unresolved") in
+  check bool "the search retains the link and source checks without the peer's body" true
     (Yojson.Safe.equal captured
        (`Assoc [ "schema", `String "masc.reply-world-search.v1"
                ; "turn_ref", Ids.Turn_ref.to_yojson (turn_ref 13)
                ; "index", `Int 2; "query", `String "service"; "all_terms_count", `Int 2
                ; "facts", `List [modify "position" (`Int (Option.get (List.find_index is_fact rows)))
-                                   (Json.member "fact" (exact 13))]
+                                   recorded_fact]
                ; "all_terms_positions", `List [`Int 0; `Int 1] ]));
   let page_history id = searched 13 ^ "&view=history&fact_id=" ^ id in
-  ignore (expect "an unrelated ID cannot open history" admin (page_history mismatched_id) 404 : string);
+  ignore (expect "a conflict link cannot open its own history" admin (page_history mismatched_id) 404 : string);
   let sequence = expect "search proves its exact history after retirement" admin
       (page_history fact_id) 200 |> json_body in
   check int "the historical search retained its sequence" fact.updated_seq
@@ -2271,7 +2300,16 @@ let test_world_fact_reply_evidence () =
     [ 27, "different question"; 28, "same fact twice"; 29, "more picks than read"
     ; 30, "a resource"; 31, "negative count"; 33, "unknown sequence"
     ; 34, "search result for a question"; 35, "question result for a search"
-    ; 36, "literal search evidence in a question" ];
+    ; 36, "literal search evidence in a question"; 38, "a self-link"
+    ; 40, "one-sided conflict on a returned pair"; 41, "unknown source classification" ];
+  let with_notes = expect "the question's own observations" admin (response 37) 200 |> json_body in
+  let retained = Json.(with_notes |> member "facts" |> index 0) in
+  List.iter (fun key ->
+    check bool "question observations do not take the search or current state" true
+      (Json.member key retained = Json.member key noted))
+    ["curator_sources"; "source_states"; "conflicting_fact_ids"];
+  ignore (expect "a model selection cannot lend peer history rights" admin
+    (picked_history 37 mismatched_id) 404 : string);
   let verified = expect "question after retirement" admin (response 26) 200 |> json_body in
   check bool "the answer binds its question, counts and returned edition" true
     (Yojson.Safe.equal verified

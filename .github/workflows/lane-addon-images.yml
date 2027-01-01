@@ -259,12 +259,14 @@ jobs:
           name: machine-workers-macos-${{ inputs.source_sha || github.sha }}
           path: machine-workers-macos.tar.gz
           if-no-files-found: error
-      - name: Build the programs that judge for the radio
+      - name: Build the radio publisher and both decision programs from the selected checkout
         if: inputs.mode == 'macos_radio'
         run: |
           set -euo pipefail
-          opam exec -- dune build bin/masc_radio_decide.exe bin/masc_radio_recording.exe
+          opam exec -- dune build bin/masc_addon_worker.exe bin/masc_radio_decide.exe bin/masc_radio_recording.exe
           mkdir radio-programs
+          install -m 755 _build/default/bin/masc_addon_worker.exe radio-programs/masc-addon-worker
+          otool -L radio-programs/masc-addon-worker
           for name in masc-radio-decide masc-radio-recording; do
             install -m 755 "_build/default/bin/${name//-/_}.exe" "radio-programs/$name"
             otool -L "radio-programs/$name"
@@ -276,9 +278,32 @@ jobs:
               raise SystemExit("the program names no keys")
           print(names)'
           done
-          shasum -a 256 radio-programs/*
+          git rev-parse HEAD > radio-programs/SOURCE-COMMIT
+          (cd radio-programs && shasum -a 256 SOURCE-COMMIT masc-* | tee SHA256SUMS)
           # An uploaded folder loses the execute bit. A tar keeps it.
           tar -czf radio-programs-macos.tar.gz radio-programs
+      - name: Preview a radio installation from the unpacked artifact
+        if: inputs.mode == 'macos_radio'
+        run: |
+          set -euo pipefail
+          base=$(mktemp -d "$RUNNER_TEMP/radio.XXXXXXXX")
+          mkdir -m 700 "$base/.masc"
+          tar -xzf radio-programs-macos.tar.gz -C "$base"
+          package="$base/radio-programs"
+          (cd "$package" && shasum -a 256 -c SHA256SUMS)
+          test "$(cat "$package/SOURCE-COMMIT")" = "$(git rev-parse HEAD)"
+          # Model a host that still has an older worker ahead of this one.
+          publisher="$package/masc-addon-worker"
+          mkdir "$base/bin"
+          printf '%s\n' '#!/bin/sh' 'exit 71' > "$base/bin/masc-addon-worker"
+          chmod 755 "$base/bin/masc-addon-worker"
+          export PATH="$base/bin:$PATH"
+          set -- --patchbay-worker "$publisher" --decide "$package/masc-radio-decide" \
+            --recording "$package/masc-radio-recording" --base-path "$base" --masc-port 8935
+          "$publisher" radio-install --checkout "$PWD" "$@" --dry-run > "$base/preview.json"
+          jq -e '.installation == "radio" and .changed and (.publish_id | length > 0)' "$base/preview.json"
+          test ! -e "$base/.masc/config/lane-addons/radio.toml"
+          test ! -e "$base/.masc/config/patches/radio.toml"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: inputs.mode == 'macos_radio'
         with:

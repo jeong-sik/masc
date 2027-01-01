@@ -161,7 +161,8 @@ export function ProgrammeDesk({ session }: { session: RadioVoiceSession }) {
           `)}
         </div>
       </div>
-      <p className="rv-hint">여기에 없는 사람은 station.toml의 [participants]에 먼저 넣어 주세요.</p>
+      <p className="rv-hint">이 프로그램에만 등록된 사람은 편성에서 빼고 저장하면 목록에서도 사라집니다.
+        계속 고를 사람이나 새로 추가할 사람은 station.toml의 [participants]에 먼저 넣어 주세요.</p>
     `
   }
 

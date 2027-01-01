@@ -94,8 +94,9 @@ export function StationSettingsDesk({ session }: { session: RadioVoiceSession })
           ${fields.length > 0 && html`<div className="rset-fields" role="group" aria-label="숫자와 글자 설정">
             ${fields.map(row)}</div>`}
           ${invalid.length > 0 && html`<p role="alert">정수를 확인해 주세요. ${invalid.join(', ')}</p>`}
-          ${outOfRange.length > 0 && html`<p role="alert">${outOfRange.join(', ')} 값이 정수 범위를 벗어났습니다.
-            ${Number.MIN_SAFE_INTEGER}부터 ${Number.MAX_SAFE_INTEGER}까지 입력할 수 있습니다.</p>`}
+          ${outOfRange.length > 0 && html`
+            <p role="alert">${outOfRange.join(', ')}에는 ${Number.MIN_SAFE_INTEGER}부터 ${Number.MAX_SAFE_INTEGER}까지의 정수를 입력해 주세요.</p>
+          `}
           <div className="rv-actions">
             ${dirty && html`<button type="button" onClick=${() => { setDraft(draftOf(data)); setIssue('') }}>변경 취소</button>`}
             <button className="rv-save" type="button" disabled=${!changed.length || invalid.length > 0}

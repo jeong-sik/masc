@@ -70,9 +70,14 @@ class Run(DailyTests):
         await mark("all",5)
         self.clock.advance(end-self.clock())
         await mark("closed",5)
-        self.clock.advance(1)
+        self.clock.advance(86400-10)
+        self.assertTrue(all(x["source"]["expires_at"]<self.clock() for x in items))
         self.store.accept_lead("main",{**items[0]["source"],"title":"Revised headline"},self.clock())
         await mark("after",5,1)
+        self.clock.advance(1)
+        self.store.accept_lead("main",{**items[0]["source"],"title":"Revised headline"},self.clock())
+        await mark("repeated",5,1)
+        self.assertFalse(self.store.unreported_leads("main",self.clock()))
         if version=="change":
             db=self.store.db
             def work():
@@ -83,8 +88,10 @@ class Run(DailyTests):
                     self.assertEqual(len(data),5)
                 finally:db.set_progress_handler(None,0)
                 return len(callbacks)*10
+            work()
             cold=work()
             db.executemany("INSERT INTO newsroom_items(id,channel,kind,author,title,body,created_at,updated_at) VALUES(?,'main','bulletin','station-wire','new','unverified',?,?)",[(str(i),end,end)for i in range(30000)])
+            work()
             more=work()
             print("Observed database steps",cold,more)
             records.append(dict(without=cold,pending=30000,with_pending=more))

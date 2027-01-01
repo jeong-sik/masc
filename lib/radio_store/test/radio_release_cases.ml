@@ -5,6 +5,7 @@ open Radio_desk_fixture
 module Copy = Radio_store.Copy
 module Draft = Radio_script_cases
 module Instant = Radio_store.Instant
+module Json = Yojson.Safe.Util
 module Newsroom = Radio_newsroom_cases
 module Release = Radio_store.Script_release
 module Requests = Radio_store.Requests
@@ -28,13 +29,17 @@ let approve ?actor ?feedback db ~author copy =
 
 (* The whole way of a presenter's script: a patch says yes, and the booth
    records it. Nobody was invited to review it. *)
-let judged db =
+let judge db id =
   let programme = require "no programme" (context db).programme in
   let kept = write db (fun w ->
-    Script.add w ~id:Draft.draft ~channel:"main" ~author:"rin" ~programme ~context:[] (Draft.presenter ()) ~at:100.) in
+    Script.add w ~id ~channel:"main" ~author:"rin" ~programme ~context:[] (Draft.presenter ()) ~at:100.) in
   let asked = write db (fun w ->
     Radio_store.Script_verdict.ask w kept { text = "Judge this"; sources = [] } ~at:101.) in
-  let _asked, _kept = Radio_verdict_cases.settle db asked (Radio_verdict_cases.answer "approve") in
+  let _, approved = Radio_verdict_cases.settle db asked (Radio_verdict_cases.answer "approve") in
+  approved
+
+let judged db =
+  let _ = judge db Draft.draft in
   Retakes.create db
 
 let record station =
@@ -65,19 +70,34 @@ let from_an_invitation db =
   Alcotest.(check bool) "the invitation identifies the review" true (ok (record station));
   Alcotest.(check bool) "the invited review releases the voice" true (Option.is_some (latest db).voice)
 
+let summary db =
+  let page = ok (Database.snapshot db (fun db ->
+    Radio_store.Script_pages.summary db ~refusal:(Fun.const None) (latest db))) in
+  Alcotest.(check bool) "not advertised to the author as ready for audio" true
+    (Json.member "awaiting_recording" page = `Null);
+  page
+
+let withdrawn db =
+  let page = summary db in
+  Alcotest.(check string) "the author sees the withdrawal" "cancelled" Json.(member "state" page |> to_string);
+  Alcotest.(check string) "the author sees why" "invalid_recording_approval"
+    Json.(member "cancellation_reason" page |> to_string);
+  Alcotest.(check bool) "no invalid voice reached the queue" true (Option.is_none (latest db).voice)
+
 (* Keep the already selected copy, then change only the evidence that
-   authorized the decision. Test both a new scan and the waiting reader. *)
+   authorized the decision. Test both the waiting reader and a new scan. *)
 let withheld db station change =
   let selected = Retake.only station now in
   Draft.change db change [];
-  Retake.empty "no other reader may start" station now;
+  let _ = summary db in
   let started = Retakes.run station ~now:(fun () -> now) ~retry_seconds:Retake.retry_seconds selected
       (fun _ -> Alcotest.fail "the stale candidate started recording") in
   Alcotest.(check bool) "the claim was refused" false (ok started);
   let allowed = ok (Database.snapshot db (fun db ->
     Release.material db (Retake.desk station) (latest db))) in
   Alcotest.(check bool) "no material cleared for release" true (allowed = Release.Withheld);
-  Alcotest.(check bool) "the queue stays empty" true (Option.is_none (latest db).voice)
+  Retake.empty "no other reader may start" station now;
+  withdrawn db
 
 let no_evidence db =
   withheld db (judged db) "DELETE FROM radio_script_verdicts"
@@ -97,15 +117,125 @@ let unsettled db =
 let different_review db =
   withheld db (judged db) "UPDATE radio_script_verdicts SET settled_at = settled_at + 1"
 
-let waiting_for_sources db =
-  withheld db (judged db)
-    "INSERT INTO radio_script_patch_requests(script_id, revision, round, requested_at) \
-     SELECT script_id, revision, round + 1, settled_at FROM radio_script_verdicts"
-
 let conflicting_reviews db =
   withheld db (approve db ~author:"rin" (Draft.presenter ()))
     "INSERT INTO radio_script_patch_requests(script_id, revision, round, requested_at) \
      SELECT script_id, revision, 1, submitted_at FROM radio_script_versions"
+
+let second = String.make 64 'e'
+
+let lose_consent db id =
+  Draft.change db "DELETE FROM radio_script_verdicts WHERE script_id = ?" [Addon_database.text id]
+
+let handoff db =
+  Draft.change db
+    "INSERT INTO radio_script_patch_requests(script_id, revision, round, requested_at) \
+     SELECT script_id, revision, round + 1, settled_at FROM radio_script_verdicts WHERE script_id = ?"
+    [Addon_database.text Draft.draft]
+
+let next_question db =
+  Draft.change db
+    "UPDATE radio_script_versions SET reviewer = NULL, decision = NULL, feedback = NULL, reviewed_at = NULL \
+     WHERE script_id = ?" [Addon_database.text Draft.draft];
+  Radio_verdict_cases.ask db (latest db)
+
+let waiting_for_sources db =
+  let station = judged db in
+  let _ = judge db second in
+  let original = latest db in
+  let review = require "missing first approval" original.version.review in
+  let waiting asked_at =
+    Retake.empty "the pending round keeps the first turn" station now;
+    let page = summary db in
+    Alcotest.(check bool) "no withdrawal while waiting" true (Json.member "cancellation_reason" page = `Null);
+    let judgment = Json.member "judgment" page in
+    Alcotest.(check int) "the new round is visible" 2 Json.(member "round" judgment |> to_int);
+    Alcotest.(check string) "still waiting" "waiting" Json.(member "status" judgment |> to_string);
+    Alcotest.(check bool) "the author can distinguish source preparation from a sent question" true
+      (Json.member "asked_at" judgment = asked_at) in
+  let clock () = now in
+  let result = Retakes.run station ~now:clock ~retry_seconds:Retake.retry_seconds original (fun attempt ->
+    handoff db;
+    let released = ok (Release.with_approval attempt ~now:clock
+        (fun _ -> Alcotest.fail "the previous recording outlived its approval")) in
+    Alcotest.(check bool) "the new handoff stops this recording" true (Option.is_none released);
+    Ok Retakes.Settled) in
+  Alcotest.(check bool) "reconsider the recording" true (ok result);
+  waiting `Null;
+  let question = next_question db in
+  (* Keep the old decision while the new request awaits its answer. *)
+  let kept = latest db in
+  let _ = write db (fun w ->
+    Script.ruled w kept (Script.Accepts { feedback = review.feedback }) ~by:review.by ~at:review.decided_at) in
+  waiting (`Float question.asked_at)
+
+let next_after_invalid db =
+  let station = judged db in
+  let _ = judge db second in
+  lose_consent db Draft.draft;
+  let mode value = write db (fun w -> Database.set_meta w "mode" value) in
+  let retained () = Alcotest.(check bool) "the approval is untouched" true
+      ((latest db).script.sc_state = Radio_scripts_laws.In_review) in
+  mode "rehearsal";
+  Retake.empty "nothing records in rehearsal" station now;
+  retained ();
+  mode "live";
+  ignore (Retake.candidates ~channels:["other"] station now);
+  retained ();
+  let chosen = Retake.only station now in
+  Alcotest.(check string) "the next script is available on this same scan" second chosen.script.sc_id;
+  withdrawn db;
+  Alcotest.(check bool) "the next recording is queued" true (ok (record station))
+
+let invalid_during_recording db =
+  let station = judged db in
+  let _ = judge db second in
+  let clock () = now in
+  let result = Retakes.run station ~now:clock ~retry_seconds:Retake.retry_seconds (Retake.only station now)
+      (fun attempt ->
+        lose_consent db Draft.draft;
+        let result = ok (Release.with_approval attempt ~now:clock
+            (fun _ -> Alcotest.fail "an invalid recording reached the writer")) in
+        Alcotest.(check bool) "the recording was rejected" true (Option.is_none result);
+        withdrawn db;
+        Ok Retakes.Settled) in
+  Alcotest.(check bool) "the clock can reconsider" true (ok result);
+  Alcotest.(check string) "the following script gets its turn" second (Retake.only station now).script.sc_id
+
+let repaired_before_withdrawal db other =
+  let station = judged db in
+  let _ = judge db second in
+  let move db by =
+    Draft.change db "UPDATE radio_script_verdicts SET settled_at = settled_at + ? WHERE script_id = ?"
+      [Addon_database.real by; Addon_database.text Draft.draft] in
+  move db 1.;
+  let repaired = ref false in
+  let clock () =
+    (* Another connection can commit while the clock holds its read
+       snapshot. Only the subsequent writer sees the repair. *)
+    if not !repaired then (move other (-1.); repaired := true);
+    now in
+  let selected = ok (Retakes.candidates station ~channels:["main"] ~now:clock) in
+  Alcotest.(check bool) "a second writer repaired the evidence" true !repaired;
+  Alcotest.(check (list string)) "the repaired approval still owns the first turn"
+    [Draft.draft] (List.map (fun (row : Script.kept) -> row.script.sc_id) selected);
+  Alcotest.(check bool) "the writer did not cancel the repaired approval" true
+    (Option.is_none (latest db).reason)
+
+let withdrawal_rollback db =
+  let station = judged db in
+  let _ = judge db second in
+  lose_consent db Draft.draft;
+  lose_consent db second;
+  let _ = write db (fun w -> Database.change w
+      "CREATE TEMP TRIGGER refuse_second AFTER UPDATE OF cancellation_reason ON main.radio_scripts \
+       WHEN (SELECT count(*) FROM radio_scripts WHERE state = 'cancelled') = 2 \
+       BEGIN SELECT RAISE(ABORT, 'cannot withdraw the next script'); END" []) in
+  let selected = Retakes.candidates station ~channels:["main"] ~now:(fun () -> now) in
+  Alcotest.(check bool) "no candidate escapes a failed withdrawal" true (Result.is_error selected);
+  let waiting = ok (Script.outstanding db ~channel:"main" ()) in
+  Alcotest.(check (list string)) "both approvals remain after rollback"
+    [Draft.draft; second] (List.map (fun (row : Script.kept) -> row.script.sc_id) waiting)
 
 let new_round_during_recording db =
   let station = judged db in
@@ -114,9 +244,7 @@ let new_round_during_recording db =
   let result = Retakes.run station ~now:clock ~retry_seconds:Retake.retry_seconds selected (fun attempt ->
     (* A second approval even has the same timestamp and note. Only its
        request identifies which recording owns this turn. *)
-    Draft.change db
-      "UPDATE radio_script_versions SET reviewer = NULL, decision = NULL, feedback = NULL, reviewed_at = NULL" [];
-    let another = Radio_verdict_cases.ask db (latest db) in
+    let another = next_question db in
     let _, current = Radio_verdict_cases.settle db another (Radio_verdict_cases.answer "approve") in
     Alcotest.(check int) "the second round was settled" 2 another.round;
     Alcotest.(check bool) "the script and decision are identical" true (selected.version = current.version);

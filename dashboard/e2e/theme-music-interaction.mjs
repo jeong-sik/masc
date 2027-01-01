@@ -154,6 +154,33 @@ export async function wheel(page, target, amount) {
   } finally { await list.dispose() }
 }
 
+// Start on the bar ruler. The wheel helper moves the pointer to the
+// middle of the paper once, then leaves it there as new lines appear.
+async function dragToEnd(page, paper) {
+  const first = paper.locator('[data-bar="1"] .ms-sheet-range')
+  await first.scrollIntoViewIfNeeded()
+  const box = await first.boundingBox()
+  await page.mouse.move(box.x + box.width / 2, box.y + 8)
+  const finish = await observeGesture(paper)
+  await page.mouse.down()
+  try {
+    await page.mouse.move(box.x + box.width / 2 + 40, box.y + 48, { steps: 10 })
+    assert(await paper.locator('[data-bar="1"].is-selected').count() > 0)
+    const position = await wheel(page, paper, 100000)
+    await paper.locator('[data-bar="' + measures + '"]').waitFor()
+    assert.equal(await first.count(), 0)
+    const selected = paper.locator('[data-bar].is-selected')
+    assert(await selected.count() > 0, 'The range must reach the newly visible music before release')
+    await page.keyboard.press('Escape')
+    assert.equal(await selected.count(), 0)
+    return position
+  } finally {
+    await page.mouse.up()
+    const { dispatch, gaps } = await finish()
+    console.info('MUSIC_DRAG_SCROLL', JSON.stringify({ dispatch, frames: gaps.length, longest: gaps.length ? Math.max(...gaps) : null }))
+  }
+}
+
 async function checkSourceRest(page, app, directory) {
   const reader = new engine.importer.AlphaTexImporter()
   reader.initFromString(String.raw`\track "Guitar" \instrument 25 :1 0.1 | r | r | r | r | 1.1`, new engine.Settings())
@@ -429,11 +456,14 @@ export async function checkInteraction(page, app, directory, fonts) {
     assert.deepEqual([sample.source, sample.paper, sample.lanes, sample.labels], [0, 0, 0, 0])
     assert.equal(sample.harmony, sample.scope)
   }
+  await paper.press('Home')
   const firstId = await notes.first().getAttribute('data-note-id')
-  const [top, visible, length] = await wheel(page, paper, 100000)
+  const [top, visible, length] = await dragToEnd(page, paper)
   assert(top > 0 && top + visible >= length - 1)
   const end = paper.locator('[data-bar="' + measures + '"]')
   await end.waitFor()
+  assert.equal(await paper.locator('.is-selected,.is-picked').count(), 0)
+  assert(await el('copyNotes').isDisabled())
   // A locator click would scroll the page on its own. Check the actual
   // position and the hit target before giving Playwright that chance.
   const lastHit = () => notes.last().evaluate(node => {

@@ -46,7 +46,7 @@ function editor(notes = Array.from({ length: bars }, (_, i) => note(i)), width =
     selectRange: vi.fn(start => draw({ range: range(start), entry: null, picked: new Set() })),
     seek: vi.fn(tick => { surface.position(tick, true); draw({ tick }) }),
     place: vi.fn(entry => draw({ picked: new Set(), entry })),
-    preview: vi.fn(), move: vi.fn(), insert: vi.fn(), message: vi.fn(), command: vi.fn(),
+    preview: vi.fn(), move: vi.fn(), resize: vi.fn(), insert: vi.fn(), message: vi.fn(), command: vi.fn(),
   }
   const surface = scoreSurface(host, actions, inspector)
   onTestFinished(() => {
@@ -99,14 +99,14 @@ function phoneScore() {
   pane.append(inspector)
   let edge = 320
   const box = vi.spyOn(inspector, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, edge, 390, 55))
-  const { host, hit, click, center, surface, scroll, draw } = editor(undefined, 390, inspector)
+  const { host, hit, click, center, surface, scroll, draw, pointer, actions } = editor(undefined, 390, inspector)
   pane.prepend(host)
   document.body.append(pane)
   onTestFinished(() => pane.remove())
   click(hit(0, 'tab'))
   const fret = () => center(hit(0, 'tab')).y
   const controlsAt = top => { edge = top }
-  return { notify, pane, inspector, controlsAt, box, host, hit, center, surface, scroll, fret, draw }
+  return { notify, pane, inspector, controlsAt, box, host, hit, center, surface, scroll, fret, draw, pointer, actions }
 }
 
 it('uses the new control edge for the first TAB entry after a whole-bar selection', () => {
@@ -271,6 +271,121 @@ it('engraves nearby systems, restores a picked TAB cell, and keeps the first lin
   expect(center(previous).y).toBeLessThan(host.clientHeight)
 })
 
+// One bar per line, with the same open string on every downbeat.
+function scrollDrag() {
+  const controls = editor(undefined, 390), { initial, host } = controls
+  const { rows } = scorePage({ ...initial, bars: initial.pages.bars(0) }, host.clientWidth)
+  const point = offset => ({ x: xAt(rows[0].bars[0], offset), y: stringY(rows[0], 1) })
+  const offset = index => rows[index].top - rows[0].top
+  return { ...controls, point, offset }
+}
+
+it('previews the same fret under the pointer as the paper scrolls, including a release before scroll delivery', () => {
+  const { host, draw, hit, actions, pointer, center, scroll, offset } = scrollDrag()
+  const start = hit(0, 'tab'), from = center(start)
+  const to = { x: from.x, y: from.y + 16 }
+  const marker = () => [...host.querySelectorAll('.ms-sheet-cell')].at(-1)
+  const cell = () => center(marker())
+  pointer(start, 'pointerdown', from)
+  pointer(host, 'pointermove', to)
+  expect(cell().y).toBe(to.y)
+  const held = marker()
+  pointer(host, 'pointermove', { x: to.x + 1, y: to.y })
+  expect(marker()).toBe(held)
+  scroll(16)
+  expect(cell().y).toBe(to.y)
+  scroll(offset(6))
+  expect(hit(0)).toBeNull()
+  expect(cell().y).toBe(to.y)
+  draw({ tick: ticks })
+  expect(cell().y).toBe(to.y)
+  expect(actions.move).not.toHaveBeenCalled()
+  host.scrollTop = offset(11)
+  pointer(host, 'pointerup', to)
+  expect(actions.move).toHaveBeenCalledWith(['n0'], { tick: 11 * ticks, pitch: -5, string: 2 })
+  expect(host.querySelector('.ms-sheet-cell')).toBeNull()
+})
+
+it('moves the TAB preview with the outer document and cancels a lost pointer without an edit', () => {
+  const { pane, host, hit, pointer, center, actions } = phoneScore()
+  vi.spyOn(host, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, -pane.scrollTop, 390, 320))
+  const tab = hit(0, 'tab'), { x, y } = center(tab)
+  pointer(tab, 'pointerdown', { x, y })
+  pointer(host, 'pointermove', { x, y: y + 16 })
+  pane.scrollTop = 16
+  pane.dispatchEvent(new Event('scroll'))
+  const cell = [...host.querySelectorAll('.ms-sheet-cell')].at(-1)
+  expect(center(cell).y - pane.scrollTop).toBe(y + 16)
+  pointer(host, 'lostpointercapture', { x, y: y + 16 })
+  expect(host.querySelector('.ms-sheet-cell')).toBeNull()
+  expect(tab.closest('.is-picked')).toBeTruthy()
+  expect(actions.move).not.toHaveBeenCalled()
+})
+
+it.each([480, 517])('keeps a %i-tick note intact when a grip moves only vertically on a fine grid', duration => {
+  const { draw, host, actions, hit, click, pointer, center } = editor([note(0, duration)], 390)
+  draw({ step: 60, scale: 2 })
+  click(hit(0, 'tab'))
+  const grip = () => host.querySelector('[data-grip] .ms-sheet-hit')
+  const start = center(grip())
+  const from = { x: start.x - 8, y: start.y }, to = { x: from.x, y: from.y + 12 }
+  pointer(grip(), 'pointerdown', from)
+  pointer(host, 'pointermove', to)
+  expect(center(grip())).toEqual(start)
+  pointer(host, 'pointerup', to)
+  expect(actions.resize).not.toHaveBeenCalled()
+})
+
+it('keeps the end of a held note in the same place as a later bar comes into view', () => {
+  const { host, actions, hit, click, pointer, center, scroll, point, offset } = scrollDrag()
+  click(hit(0, 'tab'))
+  const grip = () => host.querySelector('[data-grip] .ms-sheet-hit')
+  const to = point(960)
+  const start = center(grip())
+  pointer(grip(), 'pointerdown', start)
+  pointer(host, 'pointermove', to)
+  const held = grip(), before = center(held)
+  expect(before.x).toBeGreaterThan(start.x)
+  pointer(host, 'pointermove', { x: to.x + 1, y: to.y })
+  expect(grip()).toBe(held)
+  scroll(offset(6))
+  expect(center(grip())).toEqual(before)
+  expect(actions.resize).not.toHaveBeenCalled()
+  pointer(host, 'pointerup', to)
+  expect(actions.resize).toHaveBeenCalledWith(['n0'], 6 * ticks + 960 - 480)
+})
+
+it('previews a sweep across bars and back to individual notes, and drops it on Escape', () => {
+  const { host, actions, hit, pointer, press, scroll, point, offset } = scrollDrag()
+  const to = point(0)
+  pointer(host, 'pointerdown', point(960))
+  pointer(host, 'pointermove', to)
+  expect(hit(0).closest('.is-picked')).toBeTruthy()
+  scroll(offset(6))
+  expect(host.querySelector('[data-bar="7"].is-selected')).toBeTruthy()
+  expect(host.querySelector('[data-bar="8"].is-selected')).toBeNull()
+  scroll(0)
+  expect(hit(0).closest('.is-picked')).toBeTruthy()
+  press('Escape')
+  pointer(host, 'pointerup', to)
+  expect(host.querySelector('.is-selected,.is-picked')).toBeNull()
+  expect(actions.pickAt).not.toHaveBeenCalled()
+  expect(actions.selectRange).not.toHaveBeenCalled()
+})
+
+it('extends a bar sweep from the original Shift anchor both before and after release', () => {
+  const { host, draw, pointer, scroll, actions, point, offset } = scrollDrag()
+  draw({ range: range(8 * ticks), rangeAnchor: 8 * ticks })
+  pointer(host, 'pointerdown', point(960), { shiftKey: true })
+  pointer(host, 'pointermove', point(0), { shiftKey: true })
+  scroll(offset(6))
+  expect(host.querySelector('[data-bar="7"].is-selected')).toBeTruthy()
+  expect(host.querySelector('[data-bar="8"].is-selected')).toBeTruthy()
+  expect(host.querySelector('[data-bar="6"].is-selected')).toBeNull()
+  pointer(host, 'pointerup', point(0))
+  expect(actions.selectRange).toHaveBeenCalledWith(8 * ticks, 6 * ticks)
+})
+
 it('keeps the dragged fret when its line scrolls out and the destination line is drawn', () => {
   const { host, initial, draw, hit, pointer, scroll, center, actions } = editor([note(0), note(11)], 390)
   draw({ pages: scorePages(initial.song, 12 * ticks, 12) })
@@ -279,6 +394,7 @@ it('keeps the dragged fret when its line scrolls out and the destination line is
   pointer(tab, 'pointerdown', center(tab))
   scroll(Number(host.querySelector('svg').getAttribute('height')) - host.clientHeight)
   expect(hit(0, 'tab')).toBeNull()
+  expect(host.querySelector('.ms-sheet-cell')).toBeNull()
   const { x, y } = center(hit(11, 'tab'))
   // One string below the other open E, at the start of bar 12.
   pointer(host, 'pointermove', { x, y: y + 16 })

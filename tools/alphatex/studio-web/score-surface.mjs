@@ -77,14 +77,14 @@ export function scoreSurface(host, actions, inspector) {
     const pitch = page.clef.drum ? 38 : page.tab ? openString(state.instrument, 1) : page.compact?.keyAt?.(playhead)?.center ?? 60
     return { tick: playhead, pitch }
   }
-  function point(event) {
+  function point(event, offset = 0) {
     const rect = host.getBoundingClientRect()
-    const x = (event.clientX - rect.left + host.scrollLeft - host.clientLeft) / state.scale
+    const x = (event.clientX - rect.left + host.scrollLeft - host.clientLeft) / state.scale + offset
     const y = (event.clientY - rect.top + host.scrollTop - host.clientTop) / state.scale
     const target = scorePoint(page, state.step, x, y)
     if (!target) return null
     const { row } = target
-    return { ...target, margin: x < row.left || x > row.bars.at(-1).right || y < row.top || y > row.bottom }
+    return { ...target, paperX: x, margin: x < row.left || x > row.bars.at(-1).right || y < row.top || y > row.bottom }
   }
   // To tell a size the browser first lays out all that has changed, and that takes far
   // longer than drawing. One reading serves until the page is scrolled, resized or hidden.
@@ -119,7 +119,10 @@ export function scoreSurface(host, actions, inspector) {
     if (trackingNote() &&
         (view.height !== host.clientHeight || view.paneHeight !== documentPane?.clientHeight)) return
     if (event.currentTarget === host) syncPaper()
-    else edgeChanged()
+    else {
+      edgeChanged()
+      if (drag?.pointer) showPages()
+    }
   }
   function scrollTo(top) {
     look()
@@ -173,6 +176,8 @@ export function scoreSurface(host, actions, inspector) {
   // The end follows the grid of its bar and never passes the start of the note.
   function lengthTo(at) {
     const { note } = drag, { bar, time } = at
+    // An unsnapped release should survive a purely vertical gesture too.
+    if (Math.round(time) === endOf(note)) return endOf(note)
     const end = bar.startTick + Math.round((time - bar.startTick) / state.step) * state.step
     return Math.max(note.tick + Math.min(state.step, note.duration), end)
   }
@@ -199,13 +204,18 @@ export function scoreSurface(host, actions, inspector) {
   }
   function showPages() {
     if (!score || host.hidden) return
-    const next = visible()
-    if (page === next) return
-    page = next
-    drawing.viewport(page, state)
-    showEntry(typed && !typed.invalid ? typed : state.entry)
-    showLength()
-    showHead()
+    const previous = page
+    page = visible()
+    // The paper can move under a stationary pointer, even within a
+    // system. Read its new coordinates before mounting any new lines.
+    const at = drag?.pointer && point(drag.pointer, drag.endOffset)
+    if (page !== previous) {
+      drawing.viewport(page, state)
+      showEntry(typed && !typed.invalid ? typed : state.entry)
+      showLength()
+      showHead()
+    }
+    if (at) previewDrag(at, page !== previous)
   }
   function locate(tick) {
     const here = atTick(page, tick)
@@ -300,12 +310,17 @@ export function scoreSurface(host, actions, inspector) {
         host.replaceChildren(paper)
         if (away) host.scrollTop = host.scrollLeft = 0
       }
-    } else {
-      drawing.pick(state.picked)
-      drawing.highlight(state.range)
     }
-    showEntry(typed && !typed.invalid ? typed : state.entry)
-    showLength()
+    // Playback and the controls can update without changing the sheet.
+    // Keep the preview until the drag ends or a rebuild cancels it.
+    if (!drag?.pointer) {
+      if (!rebuild) {
+        drawing.pick(state.picked)
+        drawing.highlight(state.range)
+      }
+      showEntry(typed && !typed.invalid ? typed : state.entry)
+      showLength()
+    }
     if (!pointing && !drag) {
       if (changed || seek) followTick(selected?.tick ?? state.tick, selected)
       else if (resized && anchor !== undefined) followTick(anchor)
@@ -385,6 +400,9 @@ export function scoreSurface(host, actions, inspector) {
     actions.seek(Math.min(from, to))
     actions.selectRange(from, to)
   }
+  function barAnchor(start) {
+    return start.shift ? state.rangeAnchor ?? start.bar.startTick : start.bar.startTick
+  }
 
   on('pointerdown', e => {
     if (e.button !== 0 || isMenuPress(e) || !state || state.busy || drag) return
@@ -403,7 +421,12 @@ export function scoreSurface(host, actions, inspector) {
     typed = click = undefined
     if (e.target.closest('[data-grip]')) {
       const note = lead()
-      drag = { ...p, note, ids: [...state.picked], length: true, id: e.pointerId, x: e.clientX, y: e.clientY }
+      // The grip sits inside the note, and can be grabbed at either
+      // edge. Move the true end by the distance the pointer travelled.
+      const end = endOf(note), bar = atTick(page, end - 1)?.bar ?? p.bar
+      const endOffset = xAt(bar, end) - p.paperX
+      drag = { ...p, note, ids: [...state.picked], length: true, endOffset,
+        id: e.pointerId, x: e.clientX, y: e.clientY }
       host.setPointerCapture(e.pointerId)
       return
     }
@@ -417,26 +440,39 @@ export function scoreSurface(host, actions, inspector) {
       id: e.pointerId, x: e.clientX, y: e.clientY, shift: e.shiftKey, multi: e.metaKey || e.ctrlKey || e.shiftKey }
     host.setPointerCapture(e.pointerId)
   })
-  on('pointermove', e => {
-    if (!drag || drag.id !== e.pointerId) return
-    drag.moved ||= moved(e)
-    if (!drag.moved) return
-    const at = point(e)
-    if (drag.length) return showLength(lengthTo(at))
+  function previewDrag(at, remounted = false) {
+    // Between grid lines the pointer moves, but the grip and fret stay
+    // put. Repaint them only on a new step or a new set of lines.
+    if (drag.length) {
+      const until = lengthTo(at)
+      if (remounted || drag.until !== until) showLength(until)
+      drag.until = until
+      return
+    }
     if (!drag.note) {
       const notes = swept(drag, at)
       drawing.pick(notes.length ? new Set(notes.map(note => note.id)) : state.picked)
-      drawing.highlight(notes.length ? state.range : rangeOf(drag.bar.startTick, at.bar.startTick))
+      drawing.highlight(notes.length ? state.range : rangeOf(barAnchor(drag), at.bar.startTick))
       return
     }
     if (!state.writable) return
-    const change = scoreMove(page, state, drag, at)
+    const change = scoreMove(page, state, drag, at), previous = drag.change
+    if (!remounted && previous && previous.tick === change.tick &&
+        previous.pitch === change.pitch && previous.string === change.string) return
+    drag.change = change
     showEntry({ tick: drag.note.tick + change.tick, pitch: drag.note.pitch + change.pitch, string: change.string })
+  }
+  on('pointermove', e => {
+    if (!drag || drag.id !== e.pointerId || (!drag.pointer && !moved(e))) return
+    drag.pointer = { clientX: e.clientX, clientY: e.clientY }
+    previewDrag(point(e, drag.endOffset))
   })
   on('pointerup', e => {
     if (!drag || drag.id !== e.pointerId) return
-    const start = drag, movedAway = start.moved || moved(e)
-    const at = movedAway ? point(e) : start
+    const start = drag, movedAway = !!start.pointer || moved(e)
+    // A release can reach us before the native scroll event.
+    if (movedAway && host.scrollTop !== look().top) syncPaper()
+    const at = movedAway ? point(e, start.endOffset) : start
     if (start.length) {
       const by = lengthTo(at) - endOf(start.note)
       cancel()
@@ -461,9 +497,8 @@ export function scoreSurface(host, actions, inspector) {
         actions.pickAt({ ids: notes.map(note => note.id), startTick: start.bar.startTick, tick: notes[0].tick })
         return
       }
-      const from = start.shift ? state.rangeAnchor ?? start.bar.startTick : start.bar.startTick
       if (movedAway || !start.note && (start.shift || start.part === 'ruler')) {
-        selectBars(from, at.bar.startTick)
+        selectBars(barAnchor(start), at.bar.startTick)
         return
       }
       if (start.note) {

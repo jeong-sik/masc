@@ -728,10 +728,12 @@ describe('AddonDeclarationCard (binding.records CAS & runId independence)', () =
     expect(select).toHaveProperty('value', 'all')
     expect(save).toHaveProperty('disabled', true)
     fireEvent.change(select, { target: { value: 'last_read' } })
+    expect(view.getByText('저장 전')).toBeTruthy()
     expect(save).toHaveProperty('disabled', false)
     expect(posts).toEqual([])
     if (outcome === 'changed') revision = 'another-writer'
     await act(async () => { fireEvent.click(save) })
+    expect(view.queryByText('저장 전')).toBeNull()
     if (outcome === 'changed') {
       expect(posts).toEqual([])
       expect(onSaved).not.toHaveBeenCalled()

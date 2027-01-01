@@ -69,6 +69,7 @@ export function StudyFileChoice({ saved, active, locked, revision, onSave }: {
         ${choice === 'all' ? '변경 과정도 노트에 담을 수 있습니다.' : '중간 버전에만 있는 내용은 새 근거에서 빠집니다.'}${' '}
         이미 받은 문제와 복습 노트는 그대로입니다.</p>
       <p role="status">저장한 설정 · ${fileVersionLabel(saved)}
+        ${choice !== saved && html`<strong>저장 전</strong>`}
         ${active !== null && active !== saved && html`<br />현재 적용 · ${fileVersionLabel(active)}. 서버가 설정을 읽은 뒤 시작하는 회차부터 바뀝니다.`}
       </p>
     </section>

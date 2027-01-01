@@ -200,17 +200,35 @@ module Make (Mac : S) = struct
   (* Single-attribute reads can succeed where a bulk read omitted the value.
      Only the target of an action needs the second call. A missing answer
      also cannot end a wait for a disabled button as if it had come on. *)
-  let check_enabled ?number (item : Mac.element Tree.item) =
+  let check_enabled ?number ?(waiting = false) (item : Mac.element Tree.item) =
     if not (List.mem Tree.Enablement_unknown item.told.marks) then Ok item
     else
-      match Value.only Value.flag (Mac.read item.element [ "AXEnabled" ]) with
-      | None -> Error (Words.called ?number item.told ^ ": the app did not say whether it is enabled")
-      | Some enabled ->
-          let marks = List.filter (fun mark -> mark <> Tree.Enablement_unknown) item.told.marks in
-          let marks = if enabled then marks else Tree.Disabled :: marks in
-          Ok { item with told = { item.told with marks } }
+      let refused why = Error (Words.called ?number item.told ^ ": " ^ why) in
+      match Mac.read item.element [ "AXEnabled" ] with
+      | Ok [ value ] ->
+          (match value with
+           | Flag enabled ->
+               let marks = List.filter (fun mark -> mark <> Tree.Enablement_unknown) item.told.marks in
+               let marks = if enabled then marks else Tree.Disabled :: marks in
+               Ok { item with told = { item.told with marks } }
+           | Nothing when waiting ->
+               refused "the disabled control stopped reporting its state. Look again before retrying"
+           | Nothing when Tree.is_field item &&
+               (Mac.may_write item.element "AXSelectedText" || Mac.may_write item.element "AXValue") ->
+               (* NSTextView may omit AXEnabled. Keep its state unknown in
+                  the list. The app did confirm the editor can take text. *)
+               Ok item
+           | Nothing -> refused "the app gave no enabled state or writable field. Look again or use a visible point"
+           | Text _ | Number _ | Unread | Element _ | Many _ | Place _ | Extent _ | Span _ ->
+               refused "the app gave no Boolean for AXEnabled. Look at the window again")
+      | Ok _ -> refused "the app gave an incomplete answer. Look again"
+      | Error No_answer -> refused "the app did not answer. Wait for it and try again"
+      | Error Gone -> refused "the control is gone. Look at the window again"
+      | Error (Not_offered | Code _) -> refused "the state could not be read. Look at the window again"
 
-  let control run number = Result.bind (item run number) (check_enabled ~number)
+  let control ~waiting run number =
+    let* current = item run number in
+    check_enabled ~number ~waiting current
 
   let is_off = function
     | Ok (item : Mac.element Tree.item) -> List.mem Tree.Disabled item.told.marks
@@ -220,8 +238,11 @@ module Make (Mac : S) = struct
      are off until the app takes itself for the one in front, as in the tool bar of Safari, and some as long as their
      window does not show, as in a panel for saving. *)
   let usable run number =
-    let last = ref (control run number) in
-    let comes_on () = last := control run number; not (is_off !last) in
+    let was_disabled =
+      Option.fold (Desk_of.told run.desk number) ~none:false
+        ~some:(fun (_, told) -> List.mem Tree.Disabled told.marks) in
+    let last = ref (control ~waiting:was_disabled run number) in
+    let comes_on () = last := control ~waiting:true run number; not (is_off !last) in
     let* first = !last in
     if not (is_off !last) then !last
     else

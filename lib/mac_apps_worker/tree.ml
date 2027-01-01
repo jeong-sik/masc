@@ -40,6 +40,7 @@ let turned = [ "AXCheckBox"; "AXDisclosureTriangle" ]
 (* What is typed goes into one of these. *)
 let text_area = "AXTextArea"
 let fields = [ "AXTextField"; text_area; "AXComboBox" ]
+let is_field (item : _ item) = List.mem item.role fields
 
 (* These have the keyboard as a whole, and a press on something in them chooses it. *)
 let choosers = [ "AXList"; "AXOutline"; "AXTable"; "AXBrowser"; "AXGrid" ]
@@ -210,10 +211,12 @@ module Make (Mac : S) = struct
   let focused pid = Value.only Value.element (Mac.read (Mac.app pid) [ "AXFocusedUIElement" ])
 
   let marks_of ~has_focus node =
-    (* AXAttributeConstants.h requires AXEnabled on a view but not its window. *)
+    (* A static label describes the place to point at. It is not itself
+       the control, and a window need not report AXEnabled. *)
     let availability =
       match node.enabled with
       | Some true -> []
+      | (Some false | None) when node.role = static_text -> []
       | Some false -> [ Disabled ]
       | None when node.role = window -> []
       | None -> [ Enablement_unknown ] in

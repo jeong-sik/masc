@@ -37,7 +37,8 @@ let element ?window ?(takes = []) ?(does = []) role has =
   (* A normal view reports a Boolean AXEnabled. Fixtures can supply any
      response, including Nothing, either here or on the next read. *)
   let has =
-    if role = "AXWindow" || role = "AXApplication" || List.mem_assoc "AXEnabled" has then has
+    if role = "AXWindow" || role = "AXApplication" || List.mem_assoc "AXEnabled" has
+       || (role = "AXTextArea" && List.mem "AXSelectedText" takes) then has
     else ("AXEnabled", Flag true) :: has in
   { id = !ids; window; has = ("AXRole", Text role) :: has; takes; keeps = None; does; gone = false }
 

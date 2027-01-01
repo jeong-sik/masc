@@ -65,6 +65,8 @@ val on_top : string list
 val web_area : string
 (** The role of a web page. *)
 
+val is_field : _ item -> bool
+
 val text_area : string
 (** The role of a field that has room for several lines. *)
 

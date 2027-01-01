@@ -106,7 +106,8 @@ module Make (Mac : S) : sig
 
   val usable : t -> int -> (Mac.element Tree.item, string) result
   (** The element with this number, if it is still what the Keeper was told and
-      its enabled state is confirmed. *)
+      the app confirms it can be used. Some editors omit AXEnabled but
+      offer a writable value or selection. *)
 
   val into_view : t -> Mac.element Tree.item -> (Mac.element Tree.item, string) result
   (** After scrolling, check the target and its enabled state again

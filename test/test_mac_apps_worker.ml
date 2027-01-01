@@ -1518,6 +1518,25 @@ let a_run_that_nobody_can_make_is_refused_before_anybody_is_asked () =
   refused "a window that is closed" (S.stands_for press);
   S.nothing_is_sent ()
 
+let a_text_view_can_take_text_without_an_enabled_flag () =
+  let module S = Scene () in
+  let label = S.label "Label" (at 520. 210. 80. 20.) in
+  set label "AXEnabled" (Flag false);
+  label.does <- [ "AXPress", S.note "label" ];
+  add S.window label;
+  let told = S.look 1 in
+  let body = number_of told "text area" in
+  check bool "the app supplies no AXEnabled for its editor" true (get S.body "AXEnabled" = Nothing);
+  went_well (S.run [ click [ on body ]; step "fill" [ on body; "text", `String "Rye" ] ]);
+  check string "the writable editor took the text" "Rye" (held S.body);
+  went_well (S.run [ click [ on (number_of told "Label") ] ]);
+  check (list string) "a static label still names a place" [ "label" ] !S.pressed;
+  set S.body "AXEnabled" (Flag false);
+  let disabled = number_of (S.look 1) "text area" in
+  set S.body "AXEnabled" Nothing;
+  stops_at 0 (S.run [ step "fill" [ on disabled; "text", `String "Bread" ] ]);
+  check string "losing a disabled flag cannot re-enable the editor" "Rye" (held S.body)
+
 let an_unconfirmed_control_is_not_used () =
   let module S = Scene () in
   let told = S.look 1 in
@@ -1530,7 +1549,10 @@ let an_unconfirmed_control_is_not_used () =
       stops_at 0 (S.run [ press ]);
       stops_at 0 (S.run [ fill ]);
       check string "the field was not written" "Slow bread" (held S.body);
-      S.nothing_is_sent ()) [ Nothing; Unread; Text "true"; Number 1. ];
+      S.nothing_is_sent ()) [ Unread; Text "true"; Number 1. ];
+  set S.new_note "AXEnabled" Nothing;
+  stops_at 0 (S.run [ press ]);
+  S.nothing_is_sent ();
   S.Mac.omits_enabled_in_bulk := true;
   set S.new_note "AXEnabled" (Flag false);
   stops_at 0 (S.run [ press ]);
@@ -3977,6 +3999,7 @@ let () =
       case "nobody presses a number that they were not told" nobody_presses_a_number_that_they_were_not_told;
       case "a disabled element is not pressed" a_disabled_element_is_not_pressed;
       case "a scrolled control must still be usable" a_scrolled_control_must_still_be_usable;
+      case "a writable text view need not report AXEnabled" a_text_view_can_take_text_without_an_enabled_flag;
       case "an unconfirmed control takes neither a press nor text" an_unconfirmed_control_is_not_used;
       case "a missing flag does not enable a control" losing_the_flag_does_not_enable_a_control;
       case "a place in a window of another size is not clicked" a_place_in_a_window_of_another_size_is_not_clicked;

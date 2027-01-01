@@ -696,6 +696,21 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(shipped.read_bytes(), initial)
         self.assertTrue(os.access(shipped, os.X_OK))
 
+    def test_unchanged_package_must_still_have_a_runnable_companion(self):
+        current = self.install("--no-youtube")
+        folder = Path(current["manifest_path"]).parent
+        worker = folder / "masc-addon-worker"
+        self.git("fetch", "-q", "origin")
+        before = self.declaration.read_bytes(), self.patch.read_bytes(), worker.read_bytes()
+        for mode in (0o600, 0o722):
+            with self.subTest(mode=oct(mode)):
+                worker.chmod(mode)
+                self.assertIn("masc-addon-worker", self.refusal("--no-youtube"))
+                self.assertIn("masc-addon-worker", self.upgrade(refused=True))
+                self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes(), worker.read_bytes()), before)
+        worker.chmod(0o700)
+        self.assertIn("already", self.upgrade())
+
     def test_a_package_runs_the_programs_it_was_published_with(self):
         command = tomllib.loads(Path(self.install()["manifest_path"]).read_text())["command"]
         self.assertFalse({"--decide", "--recording"} & set(command))

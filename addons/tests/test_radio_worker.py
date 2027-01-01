@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from radio_fixture import MULTI_CHANNEL_TOML, RADIO_DIR
+from radio_fixture import MULTI_CHANNEL_TOML, RADIO_DIR, publication_companion
 from radio_broadcast_case import BroadcastCase
 from air import LocalPlayback
 from models import (
@@ -539,6 +539,7 @@ class McpFramingAndBackpressureTests(unittest.IsolatedAsyncioTestCase):
             args = radio_worker.build_parser().parse_args([
                 "--state-dir", str(root / "state"), "--no-youtube",
                 "--base-path", str(root), "--masc-port", "8935",
+                "--patchbay-worker", publication_companion(root),
             ])
             with patch("worker.requests", new=stdio), patch("signal_delivery.deliver", new=deliver):
                 station = asyncio.create_task(radio_worker.serve(args))

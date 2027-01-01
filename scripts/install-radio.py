@@ -1629,16 +1629,22 @@ def install_radio(args, *, upgrade_from: str | None = None) -> dict:
         decl_path = config_dir / "lane-addons" / f"{installation}.toml"
         patch_path = config_dir / "patches" / f"{installation}.toml"
 
-        def prepare():
-            _stage_publication(workspace, installation, releases, decl_path)
+        def check_published_package():
             if target.is_symlink():
                 raise ValueError(f"Package target must not be a symlink: {target}")
-            if target.exists():
-                info = target.lstat()
-                if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
-                    raise ValueError(f"Existing package directory has unsafe permissions: {target}")
-                if _package_digest(target) != digest:
-                    raise ValueError(f"Existing package directory {target.name} does not match expected digest")
+            info = target.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+                raise ValueError(f"Existing package directory has unsafe permissions: {target}")
+            # Content identity alone cannot establish that the worker can run.
+            for name in (PATCHBAY_WORKER, *programs):
+                _validate_regular_no_symlink(target / name, name, executable=True)
+            if _package_digest(target) != digest:
+                raise ValueError(f"Existing package directory {target.name} does not match expected digest")
+
+        def prepare():
+            _stage_publication(workspace, installation, releases, decl_path)
+            if target.exists() or target.is_symlink():
+                check_published_package()
             else:
                 os.replace(staging, target)
                 staging.mkdir(mode=0o700)
@@ -1683,6 +1689,9 @@ def install_radio(args, *, upgrade_from: str | None = None) -> dict:
                 dry_run=args.dry_run, publish=args.publish, prepare=prepare, upgrade_from=upgrade_from,
                 review_routes=routes,
             )
+            if upgrade and args.dry_run and not changed:
+                # This is the last step when the upgrade has nothing to publish.
+                check_published_package()
             gc_summary = None
             if not args.dry_run:
                 try:

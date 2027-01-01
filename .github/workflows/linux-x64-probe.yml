@@ -129,6 +129,7 @@ on:
           - radio-earlier-words
           - radio-replaced-desk
           - radio-while-speaking
+          - radio-wire-laws
           - radio-news-book
           - radio-talk-end
           - radio-catalogue-pair
@@ -1982,6 +1983,49 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  radio-wire-laws:
+    if: inputs.target == 'radio-wire-laws'
+    name: Extract the revised wire decision and prove corrections stay separate from reuse
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Compile only the changed radio news suite with the pinned prover
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          out="$RUNNER_TEMP/wire"
+          mkdir -p "$out"
+          git rev-parse HEAD HEAD^ HEAD > "$out/versions.txt"
+          cp proofs/radio_news/*.v "$out/"
+          cd "$out"
+          sha256sum *.v > sources.txt
+          image="rocq/rocq-prover:9.3.1-ocaml-5.3.0-flambda@sha256:d394424a68ae68936c5497b74db6606f7d984fb0974c1805c0f74a649ac85c38"
+          docker pull -q --platform linux/amd64 "$image"
+          docker run --rm --network none --platform linux/amd64 --entrypoint "" --user "$(id -u):$(id -g)" -e HOME=/tmp -e PATH=/home/rocq/.opam/5.3.0+flambda/bin:/usr/local/bin:/usr/bin:/bin -v "$out:/wire" -w /wire "$image" bash -euo pipefail -c '
+            rocq compile -q -w +deprecated -Q . MascRadioNews RadioNewsLaws.v
+            rocq compile -q -w +deprecated -Q . MascRadioNews Assumptions.v | tee assumptions.txt
+            rocq compile -q -w +deprecated -Q . MascRadioNews Extract.v
+            ocamlopt -c radio_news_laws.mli
+            ocamlopt -c radio_news_laws.ml'
+          sha256sum radio_news_laws.mli radio_news_laws.ml >> sources.txt
+      - name: Keep extracted OCaml and source identities
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: radio-wire-laws-${{ inputs.candidate_sha }}
+          path: |
+            ${{ runner.temp }}/wire/*.txt
+            ${{ runner.temp }}/wire/*.ml
+            ${{ runner.temp }}/wire/*.mli
+          retention-days: 14
+          if-no-files-found: error
   radio-news-book:
     if: inputs.target == 'radio-news-book'
     name: Match five aired headlines to both newsroom editions

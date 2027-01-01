@@ -69,10 +69,13 @@ module Make (Mac : S) = struct
       | [] -> Ok found
       | child :: others ->
         (match Mac.read child [ "AXRole" ] with
-         | Ok [ Text role ] when role = Tree.menu ->
-             if Option.is_some found then Error "the app reported more than one menu"
-             else search (Some child) others
-         | Ok [ Text _ ] -> search found others
+         | Ok [ role ] ->
+             (match Value.text role with
+              | Some name when name = Tree.menu ->
+                  if Option.is_some found then Error "the app reported more than one menu"
+                  else search (Some child) others
+              | Some _ -> search found others
+              | None -> Error unread)
          | Error No_answer -> Error Tree.no_answer
          | Ok _ | Error (Gone | Not_offered | Code _) -> Error unread) in
     search None children
@@ -84,20 +87,28 @@ module Make (Mac : S) = struct
 
   let menu_of element = Result.bind (children element) menu_in
 
+  (* A separator has no title. An unread item may be a second match. *)
+  let title_of = function
+    | Text "" | Nothing -> Ok None
+    | Text title -> Ok (Some title)
+    | Unread | Element _ | Number _ | Flag _ | Many _ | Place _ | Extent _ | Span _ -> Error unread
+
   let rec entries_among = function
     | [] -> Ok []
     | element :: others ->
       (match Mac.read element attributes with
        | Error No_answer -> Error Tree.no_answer
-       | Ok [ Text title; enabled; mark; key; held; children ] when title <> "" ->
-         let* children = elements children in
-         let* opens = menu_in children in
-         let entry =
-           { element; title; enabled = Value.flag enabled;
-             marked = Tree.text mark <> ""; shortcut = shortcut (Tree.text key) held; opens } in
-         Result.map (List.cons entry) (entries_among others)
-       (* A separator has no title. An unread item may be a second match. *)
-       | Ok [ (Text "" | Nothing); _; _; _; _; _ ] -> entries_among others
+       | Ok [ title; enabled; mark; key; held; children ] ->
+         let* name = title_of title in
+         (match name with
+          | None -> entries_among others
+          | Some title ->
+            let* children = elements children in
+            let* opens = menu_in children in
+            let entry =
+              { element; title; enabled = Value.flag enabled;
+                marked = Tree.text mark <> ""; shortcut = shortcut (Tree.text key) held; opens } in
+            Result.map (List.cons entry) (entries_among others))
        | Ok _ | Error (Gone | Not_offered | Code _) -> Error unread)
 
   let entries menu = Result.bind (children menu) entries_among

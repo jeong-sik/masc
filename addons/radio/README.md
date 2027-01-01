@@ -1030,7 +1030,15 @@ at most 960 physical pixels across it draws at 960 × 540 until the listener
 enters full screen. The picture follows the player's handover, including
 a deferred change after speech. It clears
 expired credits and suspends painting while hidden or replaying an earlier
-show. The receiver needs neither a live console nor a connection to the
+show. Between two items, the screen can keep the scheduled programme
+title for up to eight seconds while it waits for a fresh observation.
+The item title, artist, speaker, live badge and progress bar expire at
+the item cut. The programme title expires at the earlier of the scheduled
+change and the eight-second limit, even with reduced motion. Relay breaks
+and items without a known schedule do not extend any credits. This does
+not extend the audio or a published frame.
+
+The receiver needs neither a live console nor a connection to the
 studio. It never sends a video request to the private station. This is an
 automatic visualisation, independent of a producer's manual cuts.
 

@@ -44,7 +44,7 @@ function draw(now) {
 }
 
 function animate(now) {
-  if ((last < clock.cut && now >= clock.cut) || now - last >= (reduced.matches ? 1000 : frameMs)) draw(now);
+  if (clock.crossed(last, now) || now - last >= (reduced.matches ? 1000 : frameMs)) draw(now);
   if (clock) animation = requestAnimationFrame(animate);
 }
 

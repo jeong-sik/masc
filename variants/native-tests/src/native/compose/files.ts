@@ -5,12 +5,13 @@ import type { Loss } from '../../loss.ts'
 import { type Code, indented, typeFor } from '../code.ts'
 import { drawingsBy } from '../drawings.ts'
 import { type Component, type Node, nodesOf } from '../screen.ts'
-import { isHeldWritten, isWritten } from '../seen.ts'
+import { isChoice, isHeldWritten, isWritten } from '../seen.ts'
 import { isDark, type Miss } from '../styles.ts'
 import type { Given, Made } from '../writer.ts'
 import { importsOf, made, nameFor, packageFor, quoted, written } from './code.ts'
 import { functionOf } from './component.ts'
 import { lettersFor } from './letters.ts'
+import { listsFor } from './lists.ts'
 import { theming } from './theme.ts'
 import { DRAWING, DRAWING_USES, vectorOf } from './vector.ts'
 import { writeScreen } from './view.ts'
@@ -55,6 +56,7 @@ export function composeFiles({ name, screen, faces, named, svgs = new Map(), tel
   ]
   const inFile = (held: Code, uses = held) => { const imports = importsOf(uses); return written([`package ${pack}`, '', ...imports, ...(imports.length ? [''] : []), ...held]) }
   const files = new Map([[file, inFile(code)], ...groups.map(({ part, drawn }) => [homeOf(part), inFile(drawn.flatMap((one, i) => [...(i ? [''] : []), ...functionOf(one, tells)]))] as const), ['Theme.kt', inFile(theme.code())], ['DesignWords.kt', written(lettersFor(pack, screen.lang).trimEnd().split('\n'))], ['DesignViews.kt', written(viewsFor(pack, name).trimEnd().split('\n'))]])
+  if (nodes.some(isChoice)) files.set('DesignLists.kt', written(listsFor(pack).trimEnd().split('\n')))
   const all = drawings.all().map(({ name, svg }) => {
     const { code, isLeftOut, lost: more } = vectorOf(name, svg), miss = (what: string, say: string) => lost.set(`${name} ${what}`, { in: 'Drawings.kt', what: `${name}: ${what}`, outcome: 'dropped', say })
     if (isLeftOut) miss('all of the drawing', 'It has more strokes than the code of an app can hold. Its place is there, and is empty.')

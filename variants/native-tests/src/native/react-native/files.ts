@@ -8,6 +8,7 @@ import { type Component, type Node, nodesOf } from '../screen.ts'
 import { isHeldWritten, isWritten } from '../seen.ts'
 import { isDark, type Miss } from '../styles.ts'
 import type { Given, Made } from '../writer.ts'
+import { CHOICES } from './choice.ts'
 import { element, nameFor, quoted, returned, valued } from './code.ts'
 import { functionsOf } from './component.ts'
 import { FOLDS } from './folds.ts'
@@ -25,7 +26,7 @@ const themedIn = (code: Code): readonly string[] => THEMED.filter(([, says]) => 
 /** The filters of an SVG that react-native-svg knows by name, and draws nothing of. */
 const UNDRAWN = /<(fe(?:ComponentTransfer|ConvolveMatrix|DiffuseLighting|DisplacementMap|Image|Morphology|SpecularLighting|Tile|Turbulence))\b/
 /** What a view can use that is in a file of the design. */
-const OURS: ReadonlyMap<string, string> = new Map([['Folds', './folds'], ['Tick', './tick'], ['Tiles', './tiles']])
+const OURS: ReadonlyMap<string, string> = new Map([['Choice', './choice'], ['Folds', './folds'], ['Tick', './tick'], ['Tiles', './tiles']])
 /** Styles that the file of every page has. */
 const SHARED = ['screen', 'canvas', 'below', 'clock', 'held'] as const
 
@@ -86,6 +87,7 @@ export function reactNativeFiles({ name, screen, faces, named, svgs = new Map(),
   if (nodes.some(({ means }) => means.link !== undefined)) lost.set('links', { in: file, what: 'where the links lead', outcome: 'dropped', say: 'Each does nothing yet when it is pressed. screen.json has their addresses.' })
   if (nodes.some(node => node.is === 'words' && node.balanced)) lost.set('balanced', { in: file, what: 'lines about as long as each other', outcome: 'approximated', say: 'They are on Android. On iOS a line of theirs ends where there is no more room.' })
   files.set('theme.tsx', written(theme.code([...themed])))
+  if (uses('Choice')) files.set('choice.tsx', CHOICES)
   if (uses('Folds')) files.set('folds.tsx', FOLDS)
   if (uses('Tick')) files.set('tick.tsx', TICKS)
   if (uses('Tiles')) files.set('tiles.tsx', TILES)

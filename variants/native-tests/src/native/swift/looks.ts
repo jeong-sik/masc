@@ -61,21 +61,20 @@ export interface Worn {
   readonly above: Code
   readonly whole: Code
 }
-/** Something can stand over the edges of one that is `covered`, so they lie under what it holds and not on top. */
-export function wornBy(node: Shown, covered: boolean, ink: Ink, pictureOf: (name: string) => string, miss: Miss): Worn {
+export function wornBy(node: Shown, ink: Ink, pictureOf: (name: string) => string, miss: Miss): Worn {
   const { ground, edges, shades, opacity, cuts, turn } = node.look, shape = shapeOf(node), isPlain = shape === 'Rectangle()', [first] = ground, inner = shades.filter(s => s.inside), outer = shades.filter(s => !s.inside)
   // What is cut to a shape already needs no ground in that shape. With one, SwiftUI rounds the ends of what has a colour inside of it as well.
-  const isWhole = isPlain || cuts, behind: string[] = [], lines: string[] = [], whole: string[] = [], on = covered ? '.background' : '.overlay'
+  const isWhole = isPlain || cuts, behind: string[] = [], above: string[] = [], whole: string[] = []
   if (inner.length && first?.is !== 'colour') miss('a shadow inside it', 'SwiftUI draws one only on a colour, and here is none or something else.')
   if (inner.length && first?.is === 'colour') behind.push(`.background(${ink(first.colour)}${inner.map(s => `.shadow(.inner${shadeOf(s, ink)})`).join('')}, in: ${shape})`)
   else if (ground.length === 1 && first?.is === 'colour') behind.push(isWhole ? `.background(${ink(first.colour)})` : `.background(${ink(first.colour)}, in: ${shape})`)
   else if (ground.length) behind.push(...block('.background', [...(ground.length > 1 ? block('ZStack', ground.toReversed().flatMap(one => paintOf(one, ink, pictureOf))) : paintOf(first!, ink, pictureOf)), ...(isWhole ? [] : [`${'  '.repeat(ground.length > 1 ? 0 : 1)}.clipShape(${shape})`])]))
   const sides = Object.entries(edges) as readonly (readonly [keyof typeof SIDES, Edge])[], same = sides.length === 4 && sides.every(([, e]) => e.width === sides[0]![1].width && e.colour === sides[0]![1].colour && e.dashed === sides[0]![1].dashed)
-  if (same) lines.push(`${on} { ${shape}.${strokeOf(sides[0]![1], ink)} }`)
+  if (same) above.push(`.overlay { ${shape}.${strokeOf(sides[0]![1], ink)} }`)
   // A straight line would stand out of a round corner.
   const bent = same || isPlain ? [] : sides.filter(([, edge]) => !edge.dashed)
-  if (bent.length) lines.push(`${on} { ${call('Edges', [...bent.map(([side, { colour, width }]) => `${SIDES[side][0]}: (${ink(colour)}, ${number(width)})`), `corners: ${radiiOf(node)}`])} }`)
-  if (!same) for (const [side, edge] of sides) if (isPlain || edge.dashed) lines.push(`${on}(alignment: .${SIDES[side][0]}) { ${edge.dashed ? `Dashes(${SIDES[side][1] === 'height' ? '.horizontal' : '.vertical'}, ${ink(edge.colour)}, width: ${number(edge.width)})` : `${ink(edge.colour)}.frame(${SIDES[side][1]}: ${number(edge.width)})`} }`)
+  if (bent.length) above.push(`.overlay { ${call('Edges', [...bent.map(([side, { colour, width }]) => `${SIDES[side][0]}: (${ink(colour)}, ${number(width)})`), `corners: ${radiiOf(node)}`])} }`)
+  if (!same) for (const [side, edge] of sides) if (isPlain || edge.dashed) above.push(`.overlay(alignment: .${SIDES[side][0]}) { ${edge.dashed ? `Dashes(${SIDES[side][1] === 'height' ? '.horizontal' : '.vertical'}, ${ink(edge.colour)}, width: ${number(edge.width)})` : `${ink(edge.colour)}.frame(${SIDES[side][1]}: ${number(edge.width)})`} }`)
   if (cuts) whole.push(isPlain ? '.clipped()' : `.clipShape(${shape})`)
   // It falls from the shape and not from the letters.
   for (const shade of outer) whole.push(`.background { ${shape}.fill(${first?.is === 'colour' ? ink(first.colour) : ink(shade.colour)}).shadow${shadeOf(shade, ink)}${shade.spread ? `.padding(${number(-shade.spread)})` : ''} }`)
@@ -86,5 +85,5 @@ export function wornBy(node: Shown, covered: boolean, ink: Ink, pictureOf: (name
     if (turn.degrees) whole.push(`.rotationEffect(.degrees(${number(turn.degrees)})${about})`)
     if (turn.x || turn.y) whole.push(`.offset(${[turn.x ? `x: ${number(turn.x)}` : '', turn.y ? `y: ${number(turn.y)}` : ''].filter(Boolean).join(', ')})`)
   }
-  return { behind: covered ? [...lines, ...behind] : behind, above: covered ? [] : lines, whole }
+  return { behind, above, whole }
 }

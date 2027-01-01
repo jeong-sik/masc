@@ -5,11 +5,11 @@ import { camel, capped, type Code, indented, naming, number, openedAs, typeFor }
 import { sideOf, TICK } from '../fields.ts'
 import { ungridded } from '../plain.ts'
 import { BARE, type Component, type Drawing, type Field, type FieldKind, type Free, isBare, isStack, leadOf, type Means, type Node, type Run, type Screen, type Sides, type Slot, type Stack, type Type, type Use, type Words } from '../screen.ts'
-import { canBreak, spillOf } from '../rows.ts'
-import { isOpening, isPressed, liftOf } from '../seen.ts'
+import { spillOf } from '../rows.ts'
+import { chosenIn, isChoice, isOpening, isPressed, leastOf, liftOf } from '../seen.ts'
 import type { Miss } from '../styles.ts'
 import { element, giving, nameFor, NAMES, quoted, Said, SHARED, type Style, type Value, valued } from './code.ts'
-import { callOf, changeOf, type Drawn, openOf, sayingBy } from './component.ts'
+import { callOf, changeOf, type Drawn, sayingBy } from './component.ts'
 import { COVERS, layering, ofRoom, PLACES, type Shown } from './layers.ts'
 import { type Sheet, sheeting, wearing } from './sheet.ts'
 import { type Ink, padded, type Place, roomOf, said, wornBy } from './style.ts'
@@ -37,8 +37,6 @@ export interface Written { readonly page: Code; readonly held: Code; readonly st
 /** So many lines of one part are easier to read under a name of their own. */
 const LONG = 40
 const HANGUL = /[\uac00-\ud7a3]/
-/** More than any menu is wide. Yoga gives what hangs on something no more room than that has. */
-const ROOMY = 1000
 const LINED = { under: 'underline', through: 'line-through' } as const
 /** What to call something where its author did not. */
 const USUAL: Readonly<Record<Exclude<Node, { is: 'grid' | 'field' | 'slot' }>['is'], string>> = { row: 'row', column: 'column', words: 'box', drawing: 'icon', picture: 'picture' }
@@ -59,9 +57,7 @@ const letters = ({ ink: colour, tracking, lined, even, italic }: Type, ink: Ink)
 /** What a style has that the one around it does not have. */
 const apartFrom = (own: Style, around: Style): Style => Object.fromEntries(Object.entries(own).filter(([key, value]) => around[key] === undefined || valued(around[key]) !== valued(value)))
 const hasRoom = (pad: Sides): boolean => PLACES.some(side => pad[side] !== 0)
-/** The sides of it that are as long as those of what it stands on. Between two places it is that by itself. */
-const wholeOf = ({ from, node }: Free): readonly ('width' | 'height')[] => ([['width', from.left && from.right], ['height', from.top && from.bottom]] as const).flatMap(([side, isBetween]) => (node[side].is === 'fill' && !isBetween ? [side] : []))
-const hasShare = (one: Free): boolean => one.node.width.is === 'part' || one.node.height.is === 'part' || wholeOf(one).length > 0 || PLACES.some(side => { const far = one.from[side]; return far !== undefined && 'part' in far })
+const hasShare = ({ from, node: { width, height } }: Free): boolean => width.is === 'part' || height.is === 'part' || PLACES.some(side => { const far = from[side]; return far !== undefined && 'part' in far })
 /** Letters that stand out of their lines by less than that look as they should. */
 const FAINT = 0.5
 /** More room above and below, which the margins take back. `isTold` is for a style that has both already where nothing else sets a margin. */
@@ -112,6 +108,7 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, choices,
   const textOf = (node: Words, place: Place, room: Style, called: string, given: Given, isLevel: boolean): Code => {
     const { align, straight, balanced, mostRows, byWord } = node, runs = node.runs.map(inOne(node)), main = runs.reduce((a, b) => (b.text.length > a.text.length ? b : a)), isLined = runs.every(run => JSON.stringify(run.type.lined) === JSON.stringify(main.type.lined))
     if (runs.some(run => run.to !== undefined)) missAt(node)('a link among other words', 'It looks like one, and leads nowhere yet.')
+    if (runs.some(run => run.ground !== undefined)) missAt(node)('a colour behind a few words', 'It is as high as the whole line.', 'approximated')
     // A line with some of the words is not taken back for the others.
     const around = letters(isLined ? main.type : { ...main.type, lined: undefined }, ink)
     const inside = (run: Run): Code => {
@@ -142,7 +139,7 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, choices,
   /** What keeps which one of a group is on. */
   const chosen = new Map<string, Kept>()
   const keeping = ({ called, text, on, among }: Start, of: FieldKind): Kept => {
-    if (among === undefined) return keptAs(nameFor(called ?? '') ?? 'field', of === 'check' || of === 'one of' ? String(on) : quoted(text))
+    if (among === undefined) return keptAs(nameFor(called ?? '') ?? (of === 'choice' ? 'chosen' : 'field'), of === 'check' || of === 'one of' ? String(on) : quoted(text))
     const { now, change } = chosen.get(among) ?? keptAs(nameFor(among) ?? 'choice', quoted(choices.first(among)))
     chosen.set(among, { now, change })
     return { now: `${now} === ${quoted(text)}`, change: `() => ${change}(${quoted(text)})` }
@@ -157,17 +154,17 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, choices,
     }
     // The system puts the words of a field in the middle of its height, and has another height for a line of them. One for many lines has its least height, and grows.
     const isLine = at !== undefined && kind !== 'long text', { height, least, pad } = field
-    const box: Style = { ...room, ...wornBy(look, ink), ...(isLine && height.is === 'hug' ? { height: at.h } : isLine && height.is === 'fill' ? { minHeight: Math.max(least.height ?? 0, Math.min(at.h, type.lead + pad.top + pad.bottom)) } : {}) }
+    const box: Style = { ...room, ...(field.width.is !== 'hug' || !at ? {} : isChoice(field) ? { minWidth: leastOf(field).width ?? at.w } : { width: at.w }), ...wornBy(look, ink), ...(isLine && height.is === 'hug' ? { height: at.h } : isLine && height.is === 'fill' ? { minHeight: Math.max(least.height ?? 0, Math.min(at.h, type.lead + pad.top + pad.bottom)) } : {}) }
     if (kind === 'range') {
       miss('a slider', 'React Native has none of its own. Only its place is here.')
       return element(use('View'), [wearsAt(place, called, { ...box, ...padded(field) }), 'role="slider"', ...saying, isOff && 'aria-disabled', ...(ends ? [`aria-valuemin={${number(ends[0])}}`, `aria-valuemax={${number(ends[1])}}`] : []), `aria-valuenow={${keeps ?? number(Number(value) || 0)}}`], around([]))
     }
-    const { set, style } = setBy(type), words: Style = { ...style, ...letters(type, ink) }
-    if (kind === 'choice') {
-      miss('a list to choose from', 'React Native has none of its own. What is chosen stands here, and a press does nothing yet.', 'approximated')
-      const head = [wearsAt(place, called, { ...box, ...padded(field), justifyContent: 'center' }), 'role="combobox"', ...saying, isOff && 'disabled', keeps !== undefined && `onPress={${openOf(keeps, takes)}}`]
-      return element(use('Pressable'), head, around(element(use('Text'), [wears('chosen', words, set)], [keeps === undefined ? says.shown(value || hint || ' ') : `{${keeps}}`])))
+    if (isChoice(field)) {
+      const { now, change } = kept(), offers = (field.offers ?? []).map(one => says.valued(one.text, one.made))
+      const head = [wearsAt(place, called, { ...box, ...padded(field), justifyContent: 'center' }), ...saying, isOff && 'disabled', `chosen={${now}}`, `offers={[${offers.join(', ')}]}`, `onChange={${change}}`]
+      return element(use('Choice'), head, around(textOf(chosenIn(field, now), { in: 'column', across: 'stretch', hugs: true }, {}, 'chosen', [], false)))
     }
+    const { set, style } = setBy(type), words: Style = { ...style, ...letters(type, ink) }
     if (kind === 'other') miss('a field with a picker', 'It is a field to write in. React Native has no picker of its own.', 'approximated')
     // Android keeps room free in a field and around its letters by itself, and a browser does not make one narrower than it would have it.
     const inside: Style = { padding: 0, includeFontPadding: new Said('false'), ...padded(field), ...(kind === 'long text' ? { textAlignVertical: 'top' } : {}) }, frame: Style = 'flex' in room || 'flexGrow' in room ? { ...box, minWidth: 0 } : box, { now, change } = kept()
@@ -203,12 +200,12 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, choices,
 
   /** Its edges are told from inside the border of what holds it. */
   const freeOf = (one: Free, { look: { edges }, at: on }: Pick<Node, 'look' | 'at'>): Code => {
-    // It is given no more than what it stands on, and its words can be longer than that. Android gives words whole pixels, so in just the room that they had in a browser the last of them would be gone.
-    const { from } = one, spill = spillOf(one, on), isWhole = spill !== undefined && !canBreak(one.node) && one.node.height.is !== 'part'
-    const node: Node = spill === undefined ? one.node : isWhole ? { ...one.node, pushes: {} } : { ...one.node, least: { ...one.node.least, width: Math.ceil(spill) + 1 } }
+    // It is given no more than what it stands on, and its words can be longer than that.
+    const { from } = one, spill = spillOf(one, on), node: Node = spill === undefined ? one.node : { ...one.node, least: { ...one.node.least, width: spill } }
     const at = Object.fromEntries(PLACES.flatMap((side): readonly (readonly [string, Value])[] => { const far = from[side]; return far === undefined ? [] : 'px' in far ? [[side, far.px - (edges[side]?.width ?? 0)]] : [[side, `${Math.round(far.part * 10000) / 100}%`], ...(far.and ? [[`margin${capped(side)}`, far.and] as const] : [])] }))
-    const view = (style: Style) => viewOf(node, { in: 'free', across: 'start', hugs: false }, style), sits: Style = { position: 'absolute', ...at, ...Object.fromEntries(wholeOf(one).map(side => [side, '100%'])) }
-    return isWhole ? element(use('View'), [wears('overhang', { ...sits, width: ROOMY, flexDirection: 'row', ...(from.left ? {} : { justifyContent: said('end') }), pointerEvents: 'box-none' })], view({})) : view(sits)
+    // Between two sides it is that by itself.
+    const whole = ([['width', from.left && from.right], ['height', from.top && from.bottom]] as const).flatMap(([side, isBetween]) => (node[side].is === 'fill' && !isBetween ? [[side, '100%'] as const] : []))
+    return viewOf(node, { in: 'free', across: 'start', hugs: false }, { position: 'absolute', ...at, ...Object.fromEntries(whole) })
   }
 
   /** So much of a page as is easier to read under a name of its own has one. The fields that are in it are kept there, so all of a group have to be. */
@@ -235,15 +232,16 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, choices,
   }))
   /** `whole` is what the tree has there. */
   function drawnOf(drawn: Exclude<Node, Slot | { is: 'grid' }>, place: Place, at: Style, whole: Node): Code {
-    const { node, upper, dashes } = parted(drawn), { look, pad, over: above, under: below, means } = node, room: Style = { ...at, ...roomOf(node, place) }, isTapped = isPressed(node)
-    // A page takes a share for one of how large the box is. React Native takes it for one of the room that the box was offered, and that inside its `padding`. What covers the box is offered just what that is.
-    const laid = (some: readonly Free[]): Code => { const code = some.flatMap(one => freeOf(one, node)); return some.some(hasShare) ? element(use('View'), [wears('cover', { ...COVERS, pointerEvents: 'box-none' })], code) : code }
-    const freely = (some: readonly Free[], opened?: Kept): Code => { const opening = opened ? some.filter(one => one.opens) : []; return [...laid(some.filter(one => !opening.includes(one))), ...(opened && opening.length ? shownWhile(opened.now, [laid(opening)]) : [])] }
+    const { node, upper, dashes } = parted(drawn), { look, pad, over: above, under: below, means } = node, room: Style = { ...at, ...roomOf(node, place), ...(node.through ? { pointerEvents: node.through === 'all' ? 'none' : 'box-none' } : {}) }, isTapped = isPressed(node)
+    // React Native takes a share for one of the room inside `padding`, and a page for one of all of it.
+    const freely = (some: readonly Free[], opened?: Kept): Code => { const code = some.flatMap(one => (one.opens && opened ? shownWhile(opened.now, [freeOf(one, node)]) : freeOf(one, node))); return some.some(hasShare) && Object.keys(padded(node)).length ? element(use('View'), [wears('cover', { ...COVERS, pointerEvents: 'box-none' })], code) : code }
     const beside: Beside | undefined = upper.length || dashes.length || above.length || below.length ? { behind: () => [...layersOf(node, upper), ...dashes, ...freely(below)], above: opened => freely(above, opened) } : undefined
     const isLevel = place.in === 'row' && (node.self ?? place.across) === 'baseline'
     if (node.is === 'field') return fieldOf(node, place, room, beside)
-    if (node.is === 'words' && isBare(look) && !beside && !hasRoom(pad) && !isTapped && place.in !== 'free') return textOf(node, place, room, calledOf(node, means.heading ? 'heading' : 'text'), toldBy(node), isLevel)
-    if (node.is === 'picture' && node.picture !== undefined && !beside && !hasRoom(pad) && !isTapped) return shown(node.picture, node.fit, [wearsAt(place, calledOf(node, 'picture'), { ...ofRoom(room), ...wornBy(look, ink) }), ...toldBy(node)])
+    // Only a view lets a tap through.
+    const isPlain = !beside && !hasRoom(pad) && !isTapped && !node.through
+    if (node.is === 'words' && isBare(look) && isPlain && place.in !== 'free') return textOf(node, place, room, calledOf(node, means.heading ? 'heading' : 'text'), toldBy(node), isLevel)
+    if (node.is === 'picture' && node.picture !== undefined && isPlain) return shown(node.picture, node.fit, [wearsAt(place, calledOf(node, 'picture'), { ...ofRoom(room), ...wornBy(look, ink) }), ...toldBy(node)])
     // The first thing in what opens and closes is its title, so nothing else can stand there with it. Where something opens over what is around it, the page knows of that.
     const isMenu = isOpening(node), folds = isStack(node) && !isMenu ? node.folds : undefined, isOpen = folds === 'open' && 'open', isFolding = folds !== undefined && !beside && !isTapped, isInside = folds !== undefined && !isFolding
     return apartly(whole, () => {

@@ -11,8 +11,8 @@ module Make (Mac : S) : sig
       next time. A visible field that accepts a whole insertion, including on a later retry
       by keys, has to show the text with its surroundings or report the changed value as
       a doubt. Moving the caret alone is insufficient. A field that hides its text has to
-      show the expected number of letters and, for a same-length replacement, the caret
-      behind them. For a hidden field neither the success message nor the report of
+      show the expected number of letters. A reported selection must fit within the
+      mask. For a same-length replacement the caret must be behind the inserted text. For a hidden field neither the success message nor the report of
       an interrupted sequence gives the number of letters typed or requested. *)
 
   val key : run -> Keys.t -> called:string -> times:int -> (Aim.done_, string) result

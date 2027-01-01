@@ -163,9 +163,13 @@ module Make (Mac : S) = struct
   let has_come_in text ~before:(had, chosen) ~now:(has, caret) =
     let count = dots_for text in
     let dots = function Says now -> Some (how_many now) | Has_none -> Some 0 | Unsaid -> None in
-    let is_behind had (from, length) =
-      from >= 0 && length >= 0 && from <= had && length <= had - from
-      && dots has = Some (had - length + count)
+    let fits total (from, length) =
+      from >= 0 && length >= 0 && from <= total && length <= total - from in
+    let is_behind had ((from, length) as range) =
+      fits had range &&
+      let expected = had - length + count in
+      dots has = Some expected
+      && Option.fold caret ~none:true ~some:(fits expected)
       && (count <> length || caret = Some (from + count, 0)) in
     match dots had, chosen with
     | Some had, Some chosen -> is_behind had chosen

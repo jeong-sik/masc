@@ -119,7 +119,8 @@ async function changed(keeper: string) {
 }
 
 function dashboard(initial: unknown[] = [request]) {
-  const data = { pending: initial, status: 200, posts: [] as unknown[], gets: 0, response: (): Response | Promise<Response> => Response.json({ id: request.id, state: 'recorded' }) }
+  const data = { pending: initial, status: 200, posts: [] as unknown[], gets: 0, response: (): Response | Promise<Response> =>
+    Response.json({ id: request.id, state: 'recorded', decision: ['accept'] }) }
   vi.stubGlobal('fetch', vi.fn(async (path: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(path instanceof Request ? path.url : String(path), 'http://localhost')
     if (url.pathname === '/api/v1/connector-inputs') {
@@ -162,7 +163,7 @@ describe('live MCP answers', () => {
   })
 
   it('retains this draft through filters and a refresh, posts only the intended values once', async () => {
-    const { view, data, button, type, refresh, hide } = dashboard([request, { ...request, keeper: 'other', id: 'id-2' }])
+    const { view, data, button, type, refresh, hide, controls } = dashboard([request, { ...request, keeper: 'other', id: 'id-2' }])
     await refresh()
     expect(view.queryAllByRole('link')).toHaveLength(0)
     expect(button('응답 보내기').disabled).toBe(true)
@@ -188,6 +189,7 @@ describe('live MCP answers', () => {
     fireEvent.click(submit)
     await view.findByRole('status')
     await refresh()
+    expect(controls().feedback?.ok).toBe(true)
     expect(data.posts).toEqual([{ id: request.id, response: [{ action: 'accept', content: {
       name: '한글', count: 0, notify: false, region: 'kr', teams: ['db', 'ui'],
     } }] }])
@@ -305,11 +307,18 @@ describe('live MCP answers', () => {
     expect(data.posts).toHaveLength(0)
   })
 
-  it('preserves mixed decisions in order and does not accept an unrelated receipt', async () => {
+  it.each([
+    ['different prompt', 'another', ['decline', 'accept'], 200],
+    ['reversed actions', request.id, ['accept', 'decline'], 200],
+    ['partial actions', request.id, ['decline'], 200],
+    ['different decision', request.id, 'stop', 200],
+    ['missing decision', request.id, undefined, 200],
+    ['provisional answer', request.id, ['decline', 'accept'], 202],
+  ] as const)('keeps mixed decisions in order and rejects %s', async (_case, id, decision, status) => {
     const prompt = { kind: 'forms', forms: [form, { message: '두 번째', fields: [] }] }
     const { data, view, button, refresh, controls } = dashboard([{ ...request, prompt }])
     await refresh()
-    data.response = () => Response.json({ id: 'another', state: 'recorded' })
+    data.response = () => Response.json({ id, state: 'recorded', decision }, { status })
     fireEvent.click(view.getAllByRole('button', { name: '이 질문 거절' })[0]!)
     fireEvent.click(button('응답 보내기'))
     await view.findByRole('status')
@@ -318,12 +327,24 @@ describe('live MCP answers', () => {
   })
 
   it.each([['이어서 실행', 'resume'], ['여기서 중단', 'stop']])('requires an explicit %s for a state-only continuation', async (action, response) => {
-    const { data, button, refresh, view } = dashboard([{ ...request, prompt: { kind: 'state' } }])
+    const { data, button, refresh, view, controls } = dashboard([{ ...request, prompt: { kind: 'state' } }])
+    data.response = () => Response.json({ id: request.id, state: 'recorded', decision: response })
     await refresh()
     expect(data.posts).toEqual([])
     fireEvent.click(button(action))
     await view.findByRole('status')
+    expect(controls().feedback?.ok).toBe(true)
     expect(data.posts).toEqual([{ id: request.id, response }])
+  })
+
+  it('does not treat a resume receipt as stopping the tool for the same prompt', async () => {
+    const { data, button, refresh, view, controls } = dashboard([{ ...request, prompt: { kind: 'state' } }])
+    data.response = () => Response.json({ id: request.id, state: 'recorded', decision: 'resume' })
+    await refresh()
+    fireEvent.click(button('여기서 중단'))
+    await view.findByRole('status')
+    expect(controls().feedback?.ok).toBe(false)
+    expect(data.posts).toEqual([{ id: request.id, response: 'stop' }])
   })
 
   it('can stop the next step when its event arrives before the first receipt', async () => {
@@ -342,14 +363,14 @@ describe('live MCP answers', () => {
     await refresh()
     const stop = button('여기서 중단')
     expect(stop.matches(':disabled')).toBe(false)
-    data.response = () => Response.json({ id: 'step-2', state: 'recorded' })
+    data.response = () => Response.json({ id: 'step-2', state: 'recorded', decision: 'stop' })
     data.pending = []
     fireEvent.click(stop)
     await view.findByRole('status')
     await refresh()
-    expect(controls().feedback?.message).toContain('요청을 중단했습니다.')
-    await act(async () => { complete(Response.json({ id: request.id, state: 'recorded' })) })
-    expect(controls().feedback?.message).toContain('요청을 중단했습니다.')
+    expect(controls().feedback?.message).toContain('중단 요청을 접수했습니다.')
+    await act(async () => { complete(Response.json({ id: request.id, state: 'recorded', decision: ['decline'] })) })
+    expect(controls().feedback?.message).toContain('중단 요청을 접수했습니다.')
     expect(data.posts).toEqual([
       { id: request.id, response: [{ action: 'decline' }] },
       { id: 'step-2', response: 'stop' },
@@ -362,6 +383,7 @@ describe('live MCP answers', () => {
     type('첫 질문')
     fireEvent.click(button(/서울/))
     data.pending = [{ ...request, id: 'another' }]
+    data.response = () => Response.json({ id: request.id, state: 'recorded', decision: 'stop' })
     fireEvent.click(button('여기서 중단'))
     await view.findByRole('status')
     await refresh()

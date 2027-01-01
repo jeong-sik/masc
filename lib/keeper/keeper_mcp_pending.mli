@@ -21,7 +21,9 @@ val visible : base_path:string -> authorize:(keeper:string -> string option) -> 
     authority and return the authorized subject from the same snapshot.
     This check covers both visibility and submission. *)
 
-type result = Recorded | Invalid | Unavailable
+(** The validated decision in prompt order, without any form values. *)
+type decision = Stop | Resume | Actions of Mcp_protocol.Mcp_types.elicitation_action list
+type result = Recorded of decision | Invalid | Unavailable
 val answer :
   base_path:string -> authorize:(keeper:string -> string option) -> id:string ->
   response:Yojson.Safe.t -> result

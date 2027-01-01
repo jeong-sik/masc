@@ -15,7 +15,8 @@ type pending = {
 }
 
 type host = current:(unit -> bool) -> Input.handler
-type result = Recorded | Invalid | Unavailable
+type decision = Stop | Resume | Actions of Mcp_protocol.Mcp_types.elicitation_action list
+type result = Recorded of decision | Invalid | Unavailable
 
 let lock = Stdlib.Mutex.create ()
 let live : (string, pending) Hashtbl.t = Hashtbl.create 8
@@ -69,15 +70,19 @@ let answer ~base_path ~authorize ~id ~response =
     let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name:p.keeper in
     let redact = Keeper_secret_redaction.redact_text redaction in
     let reply = match response with
-      | `String "stop" -> Some (Error Input.Unanswered)
+      | `String "stop" -> Some (Error Input.Unanswered, Stop)
       | _ ->
         match Form.answer ~redact p.form response with
         | Error () -> None
-        | Ok reply -> Some (Ok reply) in
+        | Ok Input.Resume -> Some (Ok Input.Resume, Resume)
+        | Ok (Input.Replies replies as validated) ->
+          let actions = List.map (fun (r : Mcp_protocol.Mcp_types.elicitation_result) ->
+            r.action) replies in
+          Some (Ok validated, Actions actions) in
     if not (available ~base_path ~authorize p) then Unavailable else
     match reply with
     | None -> Invalid
-    | Some value -> if settle p value then Recorded else Unavailable
+    | Some (value, decision) -> if settle p value then Recorded decision else Unavailable
 
 let wait ~clock ~promise p =
   let registered = locked (fun () ->

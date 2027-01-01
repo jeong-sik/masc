@@ -203,19 +203,31 @@ let test_connector_input ~sw ~clock ~base_path ~state ~headers ~actor ~keeper ~f
       changes := (owner,payload.scope) :: !changes
     | _ -> ()) in
   Fun.protect ~finally:unsubscribe (fun () ->
-    let result, finish = Eio.Promise.create () in
-    Eio.Fiber.fork ~sw (fun () ->
-      Eio.Promise.resolve finish (handler.ask ~deadline:(Monotonic_deadline.after ~seconds:30.) prompt));
-    let rec opened () = match !changes with
-      | [] when not (Eio.Promise.is_resolved result) -> Eio.Fiber.yield (); opened ()
-      | _ -> () in
-    opened ();
-    let id = match list headers with
-      | [row] -> U.member "id" row |> U.to_string
-      | _ -> fail "input was not published" in
-    let answer headers fields =
-      let body = Yojson.Safe.to_string (`Assoc (("id",`String id)::fields)) in
-      dispatch_post ~sw ~clock ~state ~headers ~path ~body in
+    let publish question =
+      changes := [];
+      let result, finish = Eio.Promise.create () in
+      Eio.Fiber.fork ~sw (fun () ->
+        Eio.Promise.resolve finish (handler.ask ~deadline:(Monotonic_deadline.after ~seconds:30.) question));
+      let rec opened () = match !changes with
+        | [] when not (Eio.Promise.is_resolved result) -> Eio.Fiber.yield (); opened ()
+        | _ -> () in
+      opened ();
+      let id = match list headers with
+        | [row] -> U.member "id" row |> U.to_string
+        | _ -> fail "input was not published" in
+      let answer headers fields =
+        let body = Yojson.Safe.to_string (`Assoc (("id",`String id)::fields)) in
+        dispatch_post ~sw ~clock ~state ~headers ~path ~body in
+      id, result, answer
+    in
+    let check_receipt id decision received =
+      check int "input received" 200 (status_of_response received);
+      let receipt = Yojson.Safe.from_string (body_of_response received) in
+      check bool "only the id, recording and decisions reach the browser" true
+        (Yojson.Safe.equal receipt (`Assoc [
+           "id", `String id; "state", `String "recorded"; "decision", decision ]))
+    in
+    let id, result, answer = publish prompt in
     let good = "response", `List [`Assoc ["action",`String "accept";"content",`Assoc ["name",`String "operator-input-value"]]] in
     check int "another member sees no prompt" 0 (List.length (list worker));
     check int "another member cannot answer" 409 (status_of_response (answer worker [good]));
@@ -225,9 +237,7 @@ let test_connector_input ~sw ~clock ~base_path ~state ~headers ~actor ~keeper ~f
     check int "input must match form" 400 (status_of_response (answer headers ["response",`String "resume"]));
     let before = latest_seq () in
     let received = answer headers [good] in
-    check int "only the matching answer is admitted" 200 (status_of_response received);
-    check string "receipt reports recording only" "recorded"
-      (Yojson.Safe.from_string (body_of_response received) |> U.member "state" |> U.to_string);
+    check_receipt id (`List [`String "accept"]) received;
     check bool "the owner is attributed without the submitted value" true
       (List.exists (fun (entry : Log.Ring.entry) ->
          Astring.String.is_infix ~affix:id entry.message &&
@@ -240,6 +250,23 @@ let test_connector_input ~sw ~clock ~base_path ~state ~headers ~actor ~keeper ~f
     check bool "reply for the original caller" true
       (match Eio.Promise.await result with
        | Ok (Input.Replies [{action=Accept;content=Some ["name",`String "operator-input-value"]}]) -> true
+       | _ -> false);
+    let id, result, answer = publish Input.State_only in
+    check_receipt id (`String "resume") (answer headers ["response", `String "resume"]);
+    check bool "resume delivered" true (Eio.Promise.await result = Ok Input.Resume);
+    let id, result, answer = publish prompt in
+    check_receipt id (`String "stop") (answer headers ["response", `String "stop"]);
+    check bool "stop answers the local waiter" true (Eio.Promise.await result = Error Input.Unanswered);
+    let mixed = match prompt with
+      | Input.Forms [one] -> Input.Forms [one; one]
+      | Input.Forms _ | Input.State_only -> fail "expected a single form" in
+    let id, result, answer = publish mixed in
+    let actions = [`String "decline"; `String "cancel"] in
+    check_receipt id (`List actions)
+      (answer headers ["response", `List (List.map (fun action -> `Assoc ["action", action]) actions)]);
+    check bool "each action reaches its original position" true
+      (match Eio.Promise.await result with
+       | Ok (Input.Replies [{action=Decline;content=None};{action=Cancel;content=None}]) -> true
        | _ -> false))
 
 (* An ask exists to answer, so the success path — not merely a refusal — is

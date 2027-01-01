@@ -139,7 +139,10 @@ export async function loadInputRequests(signal: AbortSignal) {
   const started = performance.now()
   const response = await apiGet(path, {
     signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS, cache: 'no-store', bodyFormat: 'text',
-    decode: raw => parseInputRequests(raw, started),
+    decode(raw, status) {
+      required(status === 200)
+      return parseInputRequests(raw, started)
+    },
   })
   if (response.ok) return response.value
   // Older hosts have no interactive client. They cannot be holding a form.
@@ -148,14 +151,22 @@ export async function loadInputRequests(signal: AbortSignal) {
   throw new Error('연결 입력을 불러오지 못했습니다.')
 }
 
+function sameDecision(actual: unknown, expected: InputResponse): boolean {
+  if (typeof expected === 'string') return actual === expected
+  return Array.isArray(actual) && actual.length === expected.length
+    && expected.every(({ action }, i) => action === actual[i])
+}
+
 export async function answerInput(item: InputRequest, response: InputResponse) {
   const remaining = Math.ceil(item.expires - performance.now())
   if (remaining <= 0) return { ok: false, discardDraft: true, message: '입력 시간이 지났습니다.' }
-  const result = await apiMutate<unknown>('POST', path, { id: item.id, response }, {
+  const result = await apiMutate<boolean>('POST', path, { id: item.id, response }, {
     timeoutMs: Math.min(remaining, DEFAULT_POST_TIMEOUT_MS),
+    decode: (raw, status) => status === 200 && isRecord(raw)
+      && raw.id === item.id && raw.state === 'recorded' && sameDecision(raw.decision, response),
   })
-  if (result.ok && isRecord(result.value) && result.value.id === item.id && result.value.state === 'recorded') {
-    return { ok: true, message: response === 'stop' ? '요청을 중단했습니다.'
+  if (result.ok && result.value) {
+    return { ok: true, message: response === 'stop' ? '중단 요청을 접수했습니다.'
       : '응답을 접수했습니다. 도구의 실행 결과는 별도로 표시됩니다.' }
   }
   if (!result.ok) {

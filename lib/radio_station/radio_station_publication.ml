@@ -142,3 +142,13 @@ let upgrade ~declaration ~plain ~steered =
   if equal installed plain then Ok false
   else if equal installed steered then Ok true
   else refusal installed plain steered
+
+let guest_additions ~declaration ~planned ~permitted =
+  let* installed = webhooks declaration in
+  let* planned = webhooks planned in
+  let keep id = Ids.mem id installed.rows || not (List.mem id permitted) in
+  let remaining = { order = List.filter keep planned.order;
+                    rows = Ids.filter (fun id _ -> keep id) planned.rows } in
+  if equal installed remaining then Ok ()
+  else Table.error "Connecting only these guests would change other webhooks: %s. Check the roster and --steer."
+         (changes installed remaining)

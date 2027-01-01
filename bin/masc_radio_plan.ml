@@ -33,7 +33,7 @@ let request input =
   let* value = Table.of_json json in
   let* doc = Table.table "radio plan" value in
   let* action = Table.required action doc "action" in
-  let manual = [ "steer"; "review_to"; "patch"; "connect_guests" ] in
+  let manual = [ "steer"; "review_to"; "patch"; "connect_guests"; "declaration" ] in
   let package = [ "source"; "command"; "local_channel" ] in
   let fields = match action with
     | Wiring -> manual
@@ -58,20 +58,43 @@ let request input =
     } in
     Ok (doc, action, installation, policy, roster, channels)
 
+let additions installation original (parsed : Patch.patch_doc) =
+  let* existing = match original with
+    | None -> Ok []
+    | Some old ->
+      let+ patch = Result.map_error Patch.parse_error_to_string (Patch.parse_toml ~id:installation old) in
+      List.map (fun (c : Patchbay_signal.cable) -> c.id) patch.cables in
+  let cable (c : Patchbay_signal.cable) =
+    if List.mem c.id existing then None
+    else Some (`Assoc [
+      "id", `String c.id; "from", `String (FC.out_jack_to_string c.from_jack);
+      "to", `String (FC.in_jack_to_string c.to_jack); "wake", `String (FC.wake_mode_to_string c.wake)
+    ]) in
+  Ok (`List (List.filter_map cable parsed.cables))
+
 let manual doc ~installation ~policy ~roster =
   let* steer = Table.flag doc "steer" in
   let* review_to = Table.texts (Text.plain ~most:240) doc "review_to" in
   let* connect_guests = Table.texts Text.handle doc "connect_guests" in
   let* patch = Table.given text doc "patch" in
   let* plan = Wiring.plan ~policy ~installation ~roster ~review_to ~steer in
+  let* () = match connect_guests with
+    | [] -> Ok ()
+    | _ :: _ ->
+      let* declaration = Table.required text doc "declaration" in
+      let permitted = Wiring.guest_bindings plan connect_guests in
+      Publication.guest_additions ~declaration ~planned:(Wiring.webhooks plan) ~permitted in
   let* result = match patch, connect_guests with
     | None, [] -> Ok (Wiring.patch plan)
     | None, _ :: _ -> Error "Connecting individual guests requires the existing station patch"
     | Some installed, _ -> Wiring.extend plan ~installed ~connect_guests in
   let* parsed = Result.map_error Patch.parse_error_to_string (Patch.parse_toml ~id:installation result) in
-  if not (List.is_empty connect_guests) && (not parsed.enabled || not (Patch.has_operator_authority parsed))
-  then Error "Connecting a guest requires an enabled operator patch"
-  else Ok (plan, [ "patch", `String result ])
+  let* () =
+    if not (List.is_empty connect_guests) && (not parsed.enabled || not (Patch.has_operator_authority parsed))
+    then Error "Connecting a guest requires an enabled operator patch"
+    else Ok () in
+  let+ added = additions installation patch parsed in
+  plan, [ "patch", `String result; "added_cables", added ]
 
 let upgrade doc ~installation ~policy ~roster =
   let* declaration = Table.required text doc "declaration" in
@@ -80,7 +103,7 @@ let upgrade doc ~installation ~policy ~roster =
   let* steered = plan ~steer:true in
   let+ use_returns = Publication.upgrade ~declaration
       ~plain:(Wiring.webhooks plain) ~steered:(Wiring.webhooks steered) in
-  (if use_returns then steered else plain), []
+  (if use_returns then steered else plain), [ "added_cables", `List [] ]
 
 let answer input =
   let* doc, action, installation, policy, roster, channels = request input in

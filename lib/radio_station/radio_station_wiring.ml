@@ -245,6 +245,11 @@ let selected request line =
   | (Panel | Return), Connect names -> Names.mem line.keeper names
   | Panel, Missing_returns | (Microphone | Script | Desk), (Missing_returns | Connect _) -> false
 
+let guest_bindings t names =
+  let request = Connect (Names.of_list names) in
+  List.filter_map (fun line ->
+    if selected request line && Names.mem line.keeper t.guests then Some line.cable.id else None) t.lines
+
 let addition routes request line =
   let cable = line.cable in
   let conflict () = Table.error "Patch already uses %s for a different output. Check its routing." cable.id in

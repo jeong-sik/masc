@@ -15,3 +15,8 @@ val upgrade :
     when only [steered] matches. Compare every typed field and keep the
     order of the connections. A refusal explains the differences without
     granting a new connection or changing a guest's authority. *)
+
+val guest_additions :
+  declaration:string -> planned:string -> permitted:string list -> (unit, string) result
+(** A guest-only edit can add just those webhooks allocated to the named
+    guests. Keep every existing webhook with its ordering and permissions. *)

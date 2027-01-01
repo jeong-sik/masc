@@ -43,6 +43,10 @@ val patch : t -> string
 val bindings : t -> string list
 (** Webhook identifiers in the order of their declarations. *)
 
+val guest_bindings : t -> string list -> string list
+(** The invitations and returns allocated to the supplied panelists.
+    Never includes a person's other roles. *)
+
 val extend : t -> installed:string -> connect_guests:string list -> (string, string) result
 (** Keep the operator's TOML verbatim and append missing cables only.
     With no guests specified, add each planned return whose output has

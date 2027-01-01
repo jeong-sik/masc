@@ -79,15 +79,20 @@ type observation = {
       (** name table as characters — meaningful when the pattern set is a font.
           Empty in GRAPHIC4-7 and the undefined modes, which draw pixels and
           have no name table; read {!screen_view} or the image artifact
-          instead. *)
+          instead. A screen that changes its mode on the way down has an empty
+          line for each such row. *)
   screen_view : string;
       (** a 64x24 luminance ASCII picture of the frame — readable in any mode,
           for a keeper with no vision runtime. Rows are newline-separated. *)
   tiles : string list;
       (** GRAPHIC1/2/3 and MULTICOLOR: rows of 32 name bytes as hex pairs, [..]
-          for name 0. 24 rows, or 27 on a 212-line screen. Other modes: empty. *)
+          for name 0. 24 rows, or 27 on a 212-line screen, as they are on the
+          picture: scrolled, and each from the table of its part of a split
+          screen. A row in another mode is empty, and a screen without tiles has
+          no rows. *)
   sprites : sprite list;
-      (** SAT entries before the end mark; empty with the sprites off *)
+      (** SAT entries before the end mark, from the table of the first line that
+          shows sprites; empty with the sprites off on all of them *)
   cartridge : string option;  (** cartridge file name, if one is plugged in *)
   disk : string option;
       (** floppy image file name (.dsk), if one is in the drive. A load takes

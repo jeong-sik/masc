@@ -35,6 +35,7 @@ for p in (TESTS_DIR, ADDONS_DIR, RADIO_DIR):
 
 from air import AirEngine, LocalPlayback
 from models import LiveConfig, PlaybackMode, ReplyDecision, RequestStatus, SegmentKind, TrackSource
+from radio_fixture import publication_companion
 from radio_page import PLAYER_SCRIPTS
 from search import TrackSearcher
 from station_breaks import Rotation, StationBreaks, StationClip
@@ -126,6 +127,7 @@ class InstallerAndCliTests(unittest.TestCase):
     def _base_args(self, root: Path, data_dir: Path, **overrides):
         ns = self.installer.build_parser().parse_args([
             "--base-path", str(root),
+            "--patchbay-worker", publication_companion(root),
             "--masc-port", "8935",
             "--data-dir", str(data_dir),
             "--web-port", "19424",

@@ -8,7 +8,7 @@ import sqlite3
 import tomllib
 from unittest.mock import AsyncMock, patch
 
-from radio_fixture import _kst_ts
+from radio_fixture import _kst_ts, publication_companion
 from radio_script_desk_case import EDITOR, NOTE, REVISION, STATION, ScriptDeskCase
 from test_radio_web import _load_script
 from models import (AskState, FillSource, SegmentKind, SignalKind, TrackSource)
@@ -804,6 +804,7 @@ class ApprovedRecording(ScriptDeskCase):
         (ws / ".masc").mkdir(parents=True, mode=0o700)
         args = installer.build_parser().parse_args([
             "--base-path", str(ws), "--masc-port", "8935", "--data-dir", str(self.root),
+            "--patchbay-worker", publication_companion(self.root),
             "--review-to", "group:evening-desk.in.dispatch_one",
         ])
         with patch.object(installer, "_release_source", return_value="test-main"):

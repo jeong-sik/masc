@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_web import TestClient, TestServer, _load_script, radio_web, unused_port
-from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
+from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts, publication_companion
 from air import AirEngine
 from hub import BroadcastHub
 from models import LiveConfig, PlaybackMode, SegmentKind, SegmentStatus, StationConfig, TrackSource, identity
@@ -135,6 +135,7 @@ class RecordingTests(unittest.TestCase):
             cfg.write_text(MULTI_CHANNEL_TOML + RECORDINGS)
             cfg.chmod(0o600)
             args = installer.build_parser().parse_args([
+                "--patchbay-worker", publication_companion(root),
                 "--base-path", str(root), "--masc-port", "8935", "--data-dir", str(root)])
             with patch.object(installer, "_release_source", return_value="test-main"):
                 installed = Path(installer.install_radio(args)["manifest_path"]).parent

@@ -516,9 +516,10 @@ let test_code_error_scope_and_path_guards () =
                   file_path = path_b;
                   line_start = 1;
                   line_end = 1;
-                  keeper_id = "beta";
-                  timestamp_ms = 1000;
-                  kind = "write";
+                  origin =
+                    Committed_lines
+                      { hash = String.make 40 'b'; author = "beta";
+                        authored_at = "1970-01-01T00:00:01Z" };
                 };
               ];
         };

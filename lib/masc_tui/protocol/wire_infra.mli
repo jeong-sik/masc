@@ -607,13 +607,15 @@ type git_status_snapshot = {
   changes : git_status_change list;
 }
 
+type git_line_origin =
+  | Committed_lines of { hash : string; author : string; authored_at : string }
+  | Uncommitted_lines
+
 type git_blame_entry = {
   file_path : string;
   line_start : int;
   line_end : int;
-  keeper_id : string;
-  timestamp_ms : int;
-  kind : string;
+  origin : git_line_origin;
 }
 
 type git_log_commit = {

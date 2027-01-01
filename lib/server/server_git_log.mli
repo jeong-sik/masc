@@ -3,6 +3,10 @@
 val valid_commit_hash : string -> bool
 (** A lowercase object name that the diff route can accept. *)
 
+val authored_ms : string -> int option
+(** Git's decimal author date, in seconds, as displayable milliseconds.
+    Used for both a file's history and the commits attributed to its lines. *)
+
 val args : limit:int -> string list
 (** Git log arguments before the pathspec. *)
 

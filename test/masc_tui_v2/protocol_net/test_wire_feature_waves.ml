@@ -1937,12 +1937,28 @@ let test_wave3_live_wire_codecs () =
          (parse_json {|{ "worktrees": [{ "name": "main-wt", "main": true, "head": "abc1234", "state": "branch", "branch": "main", "locked": false, "prunable": false }] }|}))
   in
   Alcotest.(check int) "1 git worktree" 1 (List.length g_wt);
-  let g_bl =
-    expect_ok "decode_git_blame (live bare array)"
-      (Wire_infra.decode_git_blame
-         (parse_json {|[{ "file_path": "lib/main.ml", "line_start": 1, "line_end": 10, "keeper_id": "alpha", "timestamp_ms": 1795254000000, "kind": "edit" }]|}))
+  let span lo hi origin = `Assoc
+      ([ "file_path", `String "lib/main.ml"; "line_start", `Int lo; "line_end", `Int hi ] @ origin) in
+  let committed =
+    [ "kind", `String "commit"; "author", `String "An author"; "hash", `String (String.make 40 'a')
+    ; "timestamp_ms", `Int 0 ]
   in
-  Alcotest.(check int) "1 git blame span" 1 (List.length g_bl);
+  let local = [ "kind", `String "uncommitted" ] in
+  let g_bl = expect_ok "decode_git_blame"
+      (Wire_infra.decode_git_blame (`List [ span 1 3 committed; span 4 4 local ])) in
+  (match g_bl with
+   | [ { origin = Committed_lines { author; _ }; _ }; { origin = Uncommitted_lines; _ } ] ->
+     Alcotest.(check string) "read Git's author" "An author" author
+   | _ -> Alcotest.fail "attribution must distinguish committed and local lines");
+  List.iter (fun raw ->
+      Alcotest.(check bool) "a partial or contradictory attribution is unavailable" true
+        (Result.is_error (Wire_infra.decode_git_blame raw)))
+    [ `Assoc []; `Assoc [ "ok", `Bool false; "entries", `List [] ]
+    ; `List [ span 1 2 (List.remove_assoc "timestamp_ms" committed) ]
+    ; `List [ span 1 2 (("author", `String "invented") :: local) ]
+    ; `List [ span 1 2 local; span 4 5 committed ]; `List [ span 1 2 local; span 2 3 committed ]
+    ; `List [ span 0 0 local ]; `List [ span 1 0 local ]
+    ];
   let g_log =
     expect_ok "decode_git_log"
       (Wire_infra.decode_git_log

@@ -1799,13 +1799,15 @@ type git_status_snapshot = {
   changes : git_status_change list;
 }
 
+type git_line_origin =
+  | Committed_lines of { hash : string; author : string; authored_at : string }
+  | Uncommitted_lines
+
 type git_blame_entry = {
   file_path : string;
   line_start : int;
   line_end : int;
-  keeper_id : string;
-  timestamp_ms : int;
-  kind : string;
+  origin : git_line_origin;
 }
 
 type git_log_commit = {
@@ -2035,26 +2037,56 @@ let decode_git_status json =
   Ok { head; upstream; total; changes }
 
 let decode_git_blame_entry json =
-  let* file_path = required_nonblank_string json "file_path" in
-  let line_start = int_or_zero_infra json "line_start" in
-  let line_end = int_or_zero_infra json "line_end" in
-  let* keeper_id = required_nonblank_string json "keeper_id" in
-  let timestamp_ms = int_or_zero_infra json "timestamp_ms" in
-  let kind =
-    match optional_nonblank_string json "kind" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> "edit"
+  let context = "git/blame" in
+  let* kind = required_string_field json "kind" in
+  let base = [ "file_path"; "line_start"; "line_end"; "kind" ] in
+  let* origin = match kind with
+    | "uncommitted" ->
+      let* _ = object_fields ~context ~required:base json in
+      Ok Uncommitted_lines
+    | "commit" ->
+      let* _ = object_fields ~context ~required:(base @ [ "hash"; "author"; "timestamp_ms" ]) json in
+      let* hash = required_nonblank_string json "hash" in
+      let* author = required_nonblank_string json "author" in
+      let* ms = required_int_field json "timestamp_ms" in
+      let hex = function '0' .. '9' | 'a' .. 'f' -> true | _ -> false in
+      if not ((String.length hash = 40 || String.length hash = 64) && String.for_all hex hash)
+         || String.for_all (Char.equal '0') hash
+      then Error "git/blame: expected a commit object name"
+      else
+        (match Time_codec.rfc3339_of_unix_checked (Float.of_int ms /. 1000.) with
+         | Ok authored_at -> Ok (Committed_lines { hash; author; authored_at })
+         | Error _ -> Error "git/blame: invalid author time")
+    | _ -> Error "git/blame: unknown line origin"
   in
-  Ok { file_path; line_start; line_end; keeper_id; timestamp_ms; kind }
+  let* file_path = required_nonblank_string json "file_path" in
+  let* line_start = required_int_field json "line_start" in
+  let* line_end = required_int_field json "line_end" in
+  if line_start <= 0 || line_end < line_start || line_end = max_int then
+    Error "git/blame: invalid line range"
+  else Ok { file_path; line_start; line_end; origin }
 
 let decode_git_blame json =
-  match json with
-  | `List items -> decode_list "blame" decode_git_blame_entry items
-  | `Assoc _ ->
+  let* items =
+    match json with
+    | `List items -> Ok items
+    | `Assoc _ ->
       let* _, body = unwrap_v2_or_raw json in
-      let* items = optional_list_field body "entries" in
-      decode_list "entries" decode_git_blame_entry items
-  | _ -> Error "git/blame expected JSON array or object"
+      let* _ = object_fields ~context:"git/blame" ~required:[ "entries" ] ~optional:[ "ok" ] body in
+      if has_field body "ok" && required_bool_field body "ok" <> Ok true then
+        Error "git/blame: could not read file attribution"
+      else required_list_field body "entries"
+    | _ -> Error "git/blame expected JSON array or object"
+  in
+  let* spans = decode_list "blame" decode_git_blame_entry items in
+  let rec check path next = function
+    | [] -> Ok spans
+    | span :: more ->
+      if span.line_start <> next || not (Option.for_all (String.equal span.file_path) path)
+      then Error "git/blame: ranges must cover one file in order"
+      else check (Some span.file_path) (span.line_end + 1) more
+  in
+  check None 1 spans
 
 type lsp_location = {
   path : string;

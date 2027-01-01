@@ -129,12 +129,14 @@ let draw_blame (pane : Code_pane.t) =
     ~lines:(fun (_, spans) ->
       List.map
         (fun (span : Wire_infra.git_blame_entry) ->
-          {
-            tone = Some Theme.Status_active;
-            text =
-              Printf.sprintf "L%d-%d  @%s  [%s]  %s" span.line_start
-                span.line_end span.keeper_id span.kind span.file_path;
-          })
+          let by, tone = match span.origin with
+            | Uncommitted_lines ->
+              Code_pane.say pane ~ko:"커밋 전 변경" ~en:"Uncommitted changes", Some Theme.Status_attention
+            | Committed_lines { hash; author; authored_at } ->
+              Printf.sprintf "%s  [%s]  %s" author (H.short_hash ~len:8 hash) authored_at, None
+          in
+          { tone; text = Printf.sprintf "L%d-%d  %s  %s"
+                    span.line_start span.line_end by span.file_path })
         spans)
 
 let draw_log (pane : Code_pane.t) =

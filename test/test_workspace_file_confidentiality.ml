@@ -1238,6 +1238,43 @@ let test_failed_git_reads_answer_a_fixed_500 () =
             (logged (lines ()) detail)))
       failures)
 
+let test_file_attribution_requires_a_readable_history () =
+  with_workspace_read_routes (fun ~base_path ~get ->
+    let path = Filename.concat base_path "notes.txt" in
+    let blame () = get "/api/v1/git/blame" [ "path", "notes.txt" ] in
+    let spans () =
+      let status, body = blame () in
+      check_workspace_http_status "file attribution" 200 status body;
+      Yojson.Safe.Util.to_list body
+    in
+    let run = catalog_git ~cwd:base_path in
+    run [ "init"; "-b"; "main" ];
+    write_file path "first\n";
+    check int "no commit" 0 (List.length (spans ()));
+    commit_git ~cwd:base_path "empty";
+    check int "untracked" 0 (List.length (spans ()));
+    let commit date =
+      run [ "add"; "--"; "notes.txt" ];
+      run [ "-c"; "user.name=Tester"; "-c"; "user.email=tester@example.com"
+          ; "commit"; "--date=" ^ date; "-m"; "add a line" ]
+    in
+    commit "2023-01-01T00:00:00Z";
+    write_file path "first\nsecond\n";
+    commit "2024-01-01T00:00:00Z";
+    write_file path "first\nsecond\nthird\n";
+    (match spans () with
+     | [ a; b; local ] ->
+       let open Yojson.Safe.Util in
+       check string "actual author" "Tester" (member "author" a |> to_string);
+       check bool "the author is not a Keeper identity" false (List.mem_assoc "keeper_id" (to_assoc a));
+       check bool "same author keeps each commit time" true
+         (to_int (member "timestamp_ms" a) < to_int (member "timestamp_ms" b));
+       check string "local change" "uncommitted" (member "kind" local |> to_string)
+     | _ -> fail "expected one span for each version");
+    write_file (Filename.concat base_path ".git/refs/heads/main") "not a commit\n";
+    let status, body = blame () in
+    check_fixed_internal_error "a broken checkout cannot report an empty blame" status body)
+
 (* Git's log exits 128 for a branch with no commit yet and for one it cannot
    read. Only the first is an empty history. *)
 let test_a_log_that_failed_is_not_an_empty_history () =
@@ -1939,6 +1976,8 @@ let () =
             test_failed_git_reads_answer_a_fixed_500
         ; test_case "a search stopped midway keeps found lines out" `Quick
             test_search_stopped_midway_keeps_found_lines_out
+        ; test_case "line attribution keeps commit identity and read failures" `Quick
+            test_file_attribution_requires_a_readable_history
         ; test_case "a log that failed is not an empty history" `Quick
             test_a_log_that_failed_is_not_an_empty_history
         ] )

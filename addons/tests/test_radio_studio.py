@@ -315,7 +315,7 @@ class RecordingWindows(unittest.IsolatedAsyncioTestCase):
         pair, playlist = api["pair"], api["playlist"]
 
         def manifest(key, start, count):
-            header = f'#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:{start}\n#EXT-X-MAP:URI="init_{key}.mp4"\n'
+            header = f'#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:{start}\n#EXT-X-MAP:URI="init_{key}.mp4"\n'
             return (header + "".join(f"#EXTINF:2,\n{key}-{i:09d}.m4s\n" for i in range(start, start + count))).encode()
 
         for a, b in ((0, 0), (15, 16), (16, 15)):
@@ -334,6 +334,51 @@ class RecordingWindows(unittest.IsolatedAsyncioTestCase):
                         b"#EXT-X-DISCONTINUITY\ntv-000000001.m4s"):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 playlist(body.replace(b"tv-000000001.m4s", invalid), "tv")
+        tag = b"#EXTINF:2,"
+        for invalid in (
+            b"#EXT-X-MEDIA-SEQUENCE:0", b"#EXT-X-MEDIA-SEQUENCE:1", b"#EXT-X-TARGETDURATION:2",
+            b'#EXT-X-MAP:URI="init_tv.mp4"', b'#EXT-X-MAP:URI="init_radio.mp4"',
+            b"#EXT-X-ENDLIST", b"#EXT-X-GAP", b"#EXT-X-BYTERANGE:16", b"#EXT-X-KEY:METHOD=NONE", tag,
+        ):
+            with self.subTest(extra=invalid), self.assertRaises(ValueError):
+                playlist(body.replace(tag, invalid + b"\n" + tag, 1), "tv")
+        for invalid in (
+            body.replace(tag, b"", 1), body.replace(tag, b"#EXTINF:0,", 1),
+            body.replace(tag, b"#EXTINF:2.5,", 1), body + tag,
+            body.replace(b"SEQUENCE:0", b"SEQUENCE:+0"),
+            body.replace(b"#EXT-X-TARGETDURATION:2\n", b"") + b"#EXT-X-TARGETDURATION:2\n",
+            manifest("tv", 2**53 - 1, 1),
+        ):
+            with self.subTest(body=invalid), self.assertRaises(ValueError):
+                playlist(invalid, "tv")
+        self.assertIsNone(playlist(body + b"#EXT-X-ENDLIST\n", "tv"))
+
+    async def test_live_input_follows_published_durations_through_the_cut_across_rollover(self) -> None:
+        code = Path(__file__).resolve().parents[2] / "scripts" / "lib" / "radio_recording_window.py"
+        api = runpy.run_path(str(code))
+
+        def manifest(first, lengths):
+            header = (f'#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:{first}\n'
+                      '#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-MAP:URI="init_radio.mp4"\n')
+            return (header + "".join(
+                f"#EXTINF:{length},\n#EXT-X-PROGRAM-DATE-TIME:2026-12-31T00:00:0{i}.000Z\nradio-{i:09d}.m4s\n"
+                for i, length in enumerate(lengths, first)
+            )).replace("\n", "\r\n").encode()
+
+        for lengths, count in [(("0.75", "1.25"), 3), (("0.75", "1"), 3), (("2.005333", "1.984"), 1)]:
+            with self.subTest(durations=lengths):
+                initial = api["playlist"](manifest(3, ("2", *lengths)), "radio")
+                source = api["Input"](4, initial)
+
+                def read(_, name):
+                    return manifest(6, ("1.984",)) if name == "radio.m3u8" else name.encode()
+
+                sink = Mock(drain=AsyncMock())
+                with patch.dict(source.send.__globals__, read=read):
+                    async with asyncio.timeout(5):
+                        await source.send("station", "radio", sink, 2)
+                self.assertEqual([call.args[0] for call in sink.write.call_args_list],
+                                 [b"init_radio.mp4", *(f"radio-{i:09d}.m4s".encode() for i in range(4, 4 + count))])
 
 
 class RelayEnd(unittest.IsolatedAsyncioTestCase):

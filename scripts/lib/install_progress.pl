@@ -75,6 +75,7 @@ my $started = now();
 my $step = start_step('getting ready');
 my (@diagnostics, @warned, @next);
 my $installed;
+my $forward_output = 0;
 
 sub draw {
     return unless $visible && $step;
@@ -99,6 +100,10 @@ sub end_step {
 
 sub printed {
     my ($text) = @_;
+    if ($forward_output) {
+        line($text);
+        return;
+    }
     push @diagnostics, $text;
     shift @diagnostics if @diagnostics > FAILED_LINES;
     return unless $step;
@@ -110,20 +115,30 @@ sub printed {
 # with --from may emit new event kinds. Those still appear in the log.
 sub event {
     my ($kind, $text) = @_;
-    if ($kind eq 'source') {
+    # The selected installer owns its output. Relay its diagnostics until
+    # it sends an actual progress record. A plain installer may never do so.
+    if ($kind eq 'handoff') {
+        $forward_output = 1;
+        $step = undef;
+        @diagnostics = ();
+        line("Installing $text");
+    } elsif ($kind eq 'source') {
         line("Installing $text");
     } elsif ($kind eq 'step') {
+        $forward_output = 0;
         end_step();
         $step = start_step($text);
     } elsif ($kind eq 'done') {
         end_step();
     } elsif ($kind eq 'warn') {
+        $forward_output = 0;
         $step //= start_step('install');
         push @warned, $step unless @{$step->{undone}};
         push @{$step->{undone}}, @{$step->{recent}}, $text;
         printed($text);
         $step->{recent} = [];
     } elsif ($kind eq 'installed') {
+        $forward_output = 0;
         $installed = $text;
     } elsif ($kind eq 'next') {
         push @next, $text;
@@ -137,10 +152,13 @@ sub consume {
     for my $raw (@lines) {
         # A tool may leave its last line unfinished before an event.
         my ($before, $record) = split /\x1e/, $raw, 2;
+        my ($kind, $text) = defined $record ? split(/\t/, decode('UTF-8', $record), 2) : ();
+        if ($forward_output && !defined $text) {
+            line(decode('UTF-8', $raw));
+            next;
+        }
         printed(decode('UTF-8', $before)) if defined($before) && $before =~ /\S/;
-        next unless defined $record;
-        my ($kind, $text) = split /\t/, decode('UTF-8', $record), 2;
-        event($kind // '', $text // '');
+        event($kind, $text) if defined $text;
     }
 }
 
@@ -242,6 +260,14 @@ while (1) {
     sleep REDRAW_SECONDS;
 }
 read_log($reader);
-consume("\n");
-finish($status, $log);
+consume("\n") if length $rest;
+if ($forward_output) {
+    # A plain install has already printed its result. Keep a failed run's
+    # diagnostics, and never attribute a successful publication to it.
+    if ($status || !$visible || !File::Temp::unlink1($reader, $log)) {
+        line(paint(2, 'Full log at ' . decode('UTF-8', $log)));
+    }
+} else {
+    finish($status, $log);
+}
 exit $status;

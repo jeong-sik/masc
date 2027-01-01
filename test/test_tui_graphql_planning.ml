@@ -318,9 +318,9 @@ let test_terminal_work_receipts () =
   let workspace : Wire_common.expected_workspace =
     { base_path = Unix.realpath base_path; masc_root = Unix.realpath (Workspace_utils.masc_dir config) }
   in
-  let deliver body =
+  let deliver ?(sender = Masc_test_deps.operator_principal) body =
     let reply =
-      Masc.Mcp_server_eio.handle_request ~sw ~clock ~sender:Masc_test_deps.operator_principal
+      Masc.Mcp_server_eio.handle_request ~sw ~clock ~sender
         state (Mcp_request_body.parse (Yojson.Safe.to_string body))
     in
     let member = Yojson.Safe.Util.member in
@@ -352,6 +352,34 @@ let test_terminal_work_receipts () =
     | Goal_store.Goal_found value -> value
     | Goal_store.Goal_absent | Goal_store.Store_unavailable _ -> Alcotest.fail "missing saved Goal" in
   let creation_request_id = "stock-task-request" and title = "Count the first shelf" in
+  let read_only =
+    let allowed_effects = Authz_types.Effect_scope.only
+        (Authz_types.Effect.Set.singleton Authz_types.Effect.Read_state) in
+    let scope = { Authz_types.Authorization_scope.all with allowed_effects } in
+    Masc_test_deps.gate_principal ~role:Masc_domain.Admin
+      ~pat_binding:(Authz_types.Pat_binding.Pat { scope; expires_at = None }) "reader"
+  in
+  let before = (Workspace.read_backlog config).version in
+  let must_refuse sender id arguments =
+    let body = Wire_mcp_tools.encode_mcp_tools_call_body ~id:(`String id)
+        ~tool_name:"masc_add_task" ~arguments in
+    let reply = deliver ~sender body in
+    let open Yojson.Safe.Util in
+    let call = reply |> member "result" |> member "_meta" |> member Masc.Mcp_server.tool_call_meta_key in
+    Alcotest.(check string) "the server refused before calling the handler" "proven_pre_effect"
+      (call |> member "effect_disposition" |> to_string);
+    (match Wire_task_write.create ~creation_request_id ~title ~priority:2 ~description:None
+             ~goal_id:(Some goal_id) ~workspace reply with
+     | Ok (Write.Refused reason) -> Alcotest.(check bool) "reason supplied" true (String.trim reason <> "")
+     | Ok (Write.Recorded _) -> Alcotest.fail "refused call reported success"
+     | Ok (Write.Unconfirmed reason) | Error reason -> Alcotest.fail reason);
+    Alcotest.(check int) "refusal left the backlog untouched" before (Workspace.read_backlog config).version
+  in
+  must_refuse read_only "read-only"
+    (Wire_tasks.encode_task_create ~creation_request_id ~title ~priority:2 ~goal_id
+       ~expected_workspace:workspace ());
+  must_refuse Masc_test_deps.operator_principal "bad-field"
+    (`Assoc ["title", `Bool false]);
   let task_id = send creation_request_id "masc_add_task"
       (Wire_tasks.encode_task_create ~creation_request_id ~title ~priority:2 ~goal_id
          ~expected_workspace:workspace ())

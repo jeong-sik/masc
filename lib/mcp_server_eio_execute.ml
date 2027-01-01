@@ -182,6 +182,7 @@ let execute_tool_eio
     Tool_result.make_err
       ~tool_name:name
       ~class_:Tool_result.Policy_rejection
+      ~effect_disposition:Tool_result.Proven_pre_effect
       ~start_time:(Tool_timing.start ())
       ~data:(Mcp_server_eio_helpers.auth_refusal_data err)
       (Masc_domain.masc_error_to_string err)

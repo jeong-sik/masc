@@ -12,12 +12,13 @@ let packet req fields =
   let id = Yojson.Safe.Util.member "id" (Cmd.post_request_body req) in
   `Assoc [ "jsonrpc", `String "2.0"; "id", id; "result", `Assoc fields ]
 
-let response ?(failed = `Bool false) ?(status = "ok") ?(extra = []) ?metadata
+let response ?(failed = `Bool false) ?(status = "ok") ?(extra = []) ?metadata ?disposition
     ?failure ?text req tool data =
   let optional key = function None -> [] | Some value -> [key, value] in
   let envelope = `Assoc ["tool", `String tool; "kind", `String "tool_call"; "status", `String status] in
   let call = `Assoc (["tool", `String tool; "envelope", envelope]
-      @ optional "metadata" metadata @ optional "failure_class" failure) in
+      @ optional "metadata" metadata @ optional "effect_disposition" disposition
+      @ optional "failure_class" failure) in
   let rendered = match text, data with
     | Some s, _ | None, `String s -> s
     | None, _ -> Yojson.Safe.to_string data in
@@ -90,6 +91,13 @@ let creation () =
            && not (List.exists (function Cmd.Http_post _ -> true | _ -> false) cmds)
        | _ -> false))
     ["runtime_failure"; "dependency_unavailable"];
+  let reply, _, _ = send (response ~failed:(`Bool true) ~status:"error"
+      ~failure:(`String "workflow_rejection") ~disposition:(`String "proven_post_effect")
+      task_create tool (`String "event failed")) in
+  Alcotest.(check bool) "a failure after the effect cannot imply refusal" true
+    (match reply with
+     | Msg.Reply_task_create { result = Ok (Wire_mcp_write.Unconfirmed _); _ } -> true
+     | _ -> false);
   let reply, _, _ = send (refused ~failure:(`String "workflow_rejection") data) in
   Alcotest.(check bool) "a refusal with a creation receipt leaves the outcome unknown" true
     (match reply with

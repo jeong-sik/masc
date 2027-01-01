@@ -154,6 +154,10 @@ val handle_call_tool_eio :
     Board fact and [isError] are preserved. Retained-artifact receipt failures
     and Eio cancellation keep their existing propagation policy.
 
+    For failed calls the vendor call metadata records [effect_disposition]
+    when the dispatcher can prove which side of the effect the failure
+    occurred on. Absence provides no evidence about execution.
+
     [protocol] controls the [structuredContent] projection. Stateless requests
     preserve every JSON value as MCP 2026-07-28 permits; legacy requests retain
     the earlier object-only projection. It defaults to [Legacy_protocol] for

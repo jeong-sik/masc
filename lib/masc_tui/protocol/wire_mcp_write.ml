@@ -5,7 +5,7 @@ open Wire_common
 type 'a outcome = Recorded of 'a | Refused of string | Unconfirmed of string
 
 let without_failure json =
-  if has_field json "error" || has_field json "error_code" || has_field json "failure_class"
+  if has_field json "effect_disposition" || has_field json "error" || has_field json "error_code" || has_field json "failure_class"
      || (has_field json "ok" && required_bool_field json "ok" <> Ok true)
      || (has_field json "success" && required_bool_field json "success" <> Ok true)
   then Error "The write response contains conflicting results"
@@ -29,17 +29,24 @@ let matches text data =
        | Error _ -> false)
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ -> false
 
-let rejection_data text data =
-  matches text data &&
-  match data with
-  | `String _ -> true
-  | `Assoc _ ->
-      (not (has_field data "status") || required_string_field data "status" = Ok "error")
-      && (not (has_field data "ok") || required_bool_field data "ok" = Ok false)
-      && (not (has_field data "success") || required_bool_field data "success" = Ok false)
-      && (has_field data "error" || has_field data "error_code")
-      && not (List.exists (has_field data) ["goal_at_recording"; "measurement"; "event_recordings"])
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ -> false
+(* A pre-dispatch refusal can have a plain-language explanation and a
+   separate structured diagnosis. A later failure can carry the same class. *)
+let rejection_data call text data =
+  let proof row = require_string_value row "effect_disposition" "proven_pre_effect" = Ok () in
+  let consistent row =
+    (not (has_field row "status") || required_string_field row "status" = Ok "error")
+    && (not (has_field row "ok") || required_bool_field row "ok" = Ok false)
+    && (not (has_field row "success") || required_bool_field row "success" = Ok false)
+    && (not (has_field row "effect_disposition") || proof row)
+    && not (List.exists (has_field row) ["goal_at_recording"; "measurement"; "event_recordings"])
+  in
+  consistent call && consistent data
+  && (proof call || proof data
+      || (matches text data &&
+          match data with
+          | `String _ -> true
+          | `Assoc _ -> has_field data "error" || has_field data "error_code"
+          | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ -> false))
 
 let decode ~tool ~verify json =
   let* () = without_failure json in
@@ -61,7 +68,7 @@ let decode ~tool ~verify json =
     let* failure = required_string_field call "failure_class" in
     match failure with
     | "policy_rejection" | "workflow_rejection"
-      when rejection_data text (member "structuredContent" result) -> Ok (Refused text)
+      when rejection_data call text (member "structuredContent" result) -> Ok (Refused text)
     | _ -> Ok (Unconfirmed text)
   else
     let* () = without_failure result in

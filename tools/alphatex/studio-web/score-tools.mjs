@@ -78,7 +78,7 @@ export function scoreTools(host, actions) {
         TAB에서 Shift+←→로 여러 박을, Shift+↑↓로 같은 박의 음을 고릅니다.<br>
         M으로 마디 선택 · ←→로 마디 이동 · Shift+←→로 여러 마디 선택 · Esc로 해제<br>
         음을 입력하다가 바로 마디로 이동하려면 ⌘ 또는 Ctrl과 ←→를 누르세요.<br>
-        ⌘C·X·V는 고른 음이나 마디를 다룹니다. 트랙을 바꿔 붙여도 됩니다.<br>
+        ⌘C·X·V로 음이나 마디 편집 · J로 복사한 곳과 방금 있던 곳 오가기<br>
         B로 사본 만들기 · A/B 바꿔 듣기 · K로 고른 마디에 관해 Keeper에게 묻기<br>
         C 같은 음 되풀이 · + 짧게 · - 길게 · . 점 · L 다음 박까지 잇기 · R 쉼표 · Q 격자 맞춤<br>
         ${insertKey} 박 끼우기 · ${takeKey} 박 빼기 · ${takeBeforeKey} 앞 박 빼기<br>

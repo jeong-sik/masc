@@ -373,8 +373,12 @@ export function takenIn(song, file, state, saved, waited) {
 // history does not hold the page up. The dashboard keeps the steps when it closes the page.
 // They are made here, where they cannot keep the page itself in memory, and hold no song
 // with its whole file.
-export const stepTo = state => () => state
-const changedSteps = (steps, change) => steps.map(step => () => change(step()))
+// A pasted or inserted bar can leave the very same meter and tick bounds
+// at an address that now contains a different bar. Keep the edit's intent
+// when a save rewrites the steps, without materializing their states.
+const historyStep = (read, { movesBars = false } = {}) => Object.assign(read, { movesBars })
+export const stepTo = (state, edit) => historyStep(() => state, edit)
+const changedSteps = (steps, change) => steps.map(step => historyStep(() => change(step()), step))
 
 // Makes a state from before a save turned `file` into `saved` one to go to. A note that
 // the file no longer holds needs a fresh ID unless its original MIDI pair

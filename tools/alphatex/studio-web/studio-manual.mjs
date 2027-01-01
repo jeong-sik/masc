@@ -32,6 +32,7 @@ const topics = [
     taught('insert'),
     { title: '마디 지우기', how: '마디를 고르고 「마디 삭제」를 누르세요. 모든 트랙에서 지워지고 뒤가 당겨집니다. 음만 비우려면 「잘라내기」를 쓰세요.' },
     taught('paste', command + 'C · ' + command + 'V'),
+    { title: '복사한 곳으로 돌아가기', keys: 'J', how: '음이나 마디를 복사하고 다른 위치로 이동한 뒤 J로 원래 자리를 보세요. 다시 J를 누르면 방금 있던 트랙과 구간으로 돌아갑니다. 붙여 넣기 전후에 모두 됩니다.' },
     { title: '바로 뒤에 한 번 더', keys: command + 'D', how: '마디를 고르고 「마디 복제」를 누르세요. 음을 골랐으면 「음 복제」입니다.' },
     taught('meter'),
     taught('sign'),

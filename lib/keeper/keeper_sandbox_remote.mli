@@ -502,13 +502,14 @@ val acceptance_name : acceptance_evidence -> string
 type receipt_unavailable =
   | Request_not_sent
   | Request_withheld_at_deadline
-      (** The caller's deadline left no time to start the request, so no byte
-          of it was written. A later call may start; a [Request_not_sent]
+      (** The caller's deadline left no time to start the request, or came
+          before the machine had used the time it has to get ready, so no byte
+          of the request was written. A later call may start; a [Request_not_sent]
           refusal of the request itself would refuse it again. *)
   | Connection_not_ready
-      (** The SSH connection did not open, or the machine never said on it
-          that it was ready, so no byte of the request was written. A later
-          call can find another connection. *)
+      (** The SSH connection did not open, or the machine did not say on it
+          in the time it has that it was ready, so no byte of the request was
+          written. A later call can find another connection. *)
   | Transport_unavailable of acceptance_evidence
   | Peer_receipt_missing
   | Invalid_receipt of string
@@ -712,7 +713,7 @@ val runner :
     [deadline] the wait also ends once only the payload time and the drain
     grace are left. A request that did not get that far ends
     [Transport_failed] with [Connection_not_ready], and the lane keeps the
-    failure. The slot is free again when the request's [ssh] is gone, which
+    failure, unless it was the [deadline] that ended the wait. The slot is free again when the request's [ssh] is gone, which
     can be after a cancelled call has returned. A caller outside the domain of
     the server's root switch is refused.
 
@@ -727,9 +728,8 @@ val runner :
     not start the request. The payload time is then the smaller of
     [timeout_sec] and the time left after {!dispatch_overhead_sec}. An OpenSSH
     request also opens its connection within that wait. Its machine may then
-    take until the deadline, or
-    [answer_timeout_sec], to be ready for the command, and the payload gets
-    what is left. A call that cannot start in time ends [Transport_failed]
+    take until the deadline, or [answer_timeout_sec], to be ready for the
+    command, and the payload gets what is left. A call that cannot start in time ends [Transport_failed]
     with [Request_withheld_at_deadline] and records no lane failure. So does
     one whose machine was not ready by a deadline that came before
     [answer_timeout_sec].

@@ -1694,9 +1694,28 @@ class GuestRelayTest(unittest.TestCase):
         self.assertEqual(received[0][-4:], b"file")
         self.assertEqual(json.loads(received[0][:-4])["stdin_len"], 4)
 
-    def test_a_command_that_says_nothing_ends_once_nobody_waits_for_it(self):
+    def test_a_command_may_report_its_end_after_its_own_limit(self):
         state = Path(self.enterContext(TemporaryDirectory()))
         address = str(state / "relay")
+        ended = {"v": 3, "exit": None, "signal": None, "shim_error": None, "timed_out": True}
+        trailer = b"\x1e" + json.dumps({"masc_exec_result": ended}).encode() + b"\x1e"
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, ThreadPoolExecutor() as pool:
+            listener.bind(address)
+            listener.listen()
+            listener.settimeout(4)
+            command = pool.submit(run_on_guest, address, self.identity, "/masc-work", ["spin"],
+                                  cancellation=Cancellation(), timeout=1, silence=30, within=30)
+            connection, _ = listener.accept()
+            with connection, connection.makefile("rb") as incoming:
+                self.receive_request(connection, incoming)
+                # The shim first lets a command that ignores its limit end.
+                time.sleep(2.5)
+                connection.sendall(struct.pack(">BI", 3, len(trailer)) + trailer
+                                   + struct.pack(">BI", 4, 5) + bytes(5))
+                self.assertTrue(command.result(timeout=10).trailer["timed_out"])
+
+    def test_a_guest_that_stops_answering_is_left_once_nobody_waits_for_it(self):
+        state = Path(self.enterContext(TemporaryDirectory()))
         left = Event()
 
         # As for a VM that boots: nobody cancels it, and each look asks who still waits.
@@ -1705,18 +1724,24 @@ class GuestRelayTest(unittest.TestCase):
                 if left.is_set():
                     raise Cancelled()
 
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, ThreadPoolExecutor() as pool:
-            listener.bind(address)
-            listener.listen()
-            listener.settimeout(4)
-            command = pool.submit(run_on_guest, address, self.identity, "/masc-work", ["sync"],
-                                  cancellation=Waited(), timeout=600, silence=600, within=None)
-            connection, _ = listener.accept()
-            with connection, connection.makefile("rb") as incoming:
-                self.receive_request(connection, incoming)
-                left.set()
-                with self.assertRaises(Cancelled):
-                    command.result(timeout=10)
+        # Nothing at all, half a frame, and output without the end that follows the save.
+        for number, said in enumerate((b"", struct.pack(">BI", 3, 2), struct.pack(">BI", 3, 2) + b"ok")):
+            left.clear()
+            address = str(state / f"relay-{number}")
+            with (self.subTest(said=said), socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener,
+                  ThreadPoolExecutor() as pool):
+                listener.bind(address)
+                listener.listen()
+                listener.settimeout(4)
+                command = pool.submit(run_on_guest, address, self.identity, "/masc-work", ["sync"],
+                                      cancellation=Waited(), timeout=600, silence=600, within=None)
+                connection, _ = listener.accept()
+                with connection, connection.makefile("rb") as incoming:
+                    self.receive_request(connection, incoming)
+                    connection.sendall(said)
+                    left.set()
+                    with self.assertRaises(Cancelled):
+                        command.result(timeout=10)
 
     def test_guest_cancellation_interrupts_reading_the_command_result(self):
         state = Path(self.enterContext(TemporaryDirectory()))

@@ -424,7 +424,7 @@ Rows below are your own previously published posts (newest first).
 ### Your Recent Actions ({{count}} turns)
 
 ### world.own_recent_actions.intro
-Tool calls you already made, oldest turn first. `×N` means N consecutive calls. Attribution compares recorded task IDs with this turn's selected task; null means unknown. A `posted` row reports the connector's result at call time, and `has_receipt` means the service returned an identifier. `started` names a pending receipt. After a lost reply or `effect_unknown`, look at the target before running the call again.
+Tool calls you already made, oldest turn first. `×N` means N consecutive calls. A `posted` row reports the connector's result at call time, and `has_receipt` means the service returned an identifier. `started` names a pending receipt. After a lost reply or `effect_unknown`, look at the target before running the call again.
 
 ### world.own_recent_actions.unavailable (vars: detail)
 ### Your Recent Actions (unavailable)
@@ -433,44 +433,44 @@ Your own tool-call history could not be read this turn ({{detail}}). Check task 
 ### world.own_recent_actions.omitted (vars: turn_id, first, last, count)
 - [turn {{turn_id}}] Details omitted for {{count}} calls (positions {{first}} through {{last}} in this turn). Check existing effects before repeating them.
 
-### world.own_recent_actions.turn_ok_row (vars: provenance, turn_id, tools)
-- [turn {{turn_id}}] {{tools}} -> ok [provenance: {{provenance}}]
+### world.own_recent_actions.turn_ok_row (vars: turn_id, tools)
+- [turn {{turn_id}}] {{tools}} -> ok
 
-### world.own_recent_actions.command_row (vars: provenance, turn_id, tool, execution_id, result, reply_failed)
-- [turn {{turn_id}}] {{tool}} [provenance: {{provenance}}] [execution_id={{execution_id}}, reply_failed={{reply_failed}}] command result {{result}}
+### world.own_recent_actions.command_row (vars: turn_id, tool, execution_id, result, reply_failed)
+- [turn {{turn_id}}] {{tool}} [execution_id={{execution_id}}, reply_failed={{reply_failed}}] command result {{result}}
 
 ### world.own_recent_actions.omitted_commands (vars: counts)
   Commands in this gap {{counts}}
 
-### world.own_recent_actions.turn_post_row (vars: provenance, turn_id, tool, post)
-- [turn {{turn_id}}] {{tool}} -> posted [provenance: {{provenance}}] {{post}}
+### world.own_recent_actions.turn_post_row (vars: turn_id, tool, post)
+- [turn {{turn_id}}] {{tool}} -> posted {{post}}
 
 ### world.delegation_receipt_note
 completion_notice_turn_ref locates a notice. It cannot confirm success. Work may have ended even when the field is absent.
 
-### world.own_recent_actions.turn_delegate_row (vars: provenance, turn_id, tool, lookup, receipt)
-- [turn {{turn_id}}] {{tool}} -> delegation receipt (result lookup via {{lookup}}) [provenance: {{provenance}}] {{receipt}}
+### world.own_recent_actions.turn_delegate_row (vars: turn_id, tool, lookup, receipt)
+- [turn {{turn_id}}] {{tool}} -> delegation receipt (result lookup via {{lookup}}) {{receipt}}
 
-### world.own_recent_actions.turn_delegate_unconfirmed_row (vars: provenance, turn_id, tool)
-- [turn {{turn_id}}] {{tool}} -> admission unconfirmed [provenance: {{provenance}}]
+### world.own_recent_actions.turn_delegate_unconfirmed_row (vars: turn_id, tool)
+- [turn {{turn_id}}] {{tool}} -> admission unconfirmed
 
-### world.own_recent_actions.turn_rejected_row (vars: provenance, turn_id, tool, input)
-- [turn {{turn_id}}] {{tool}} {{input}} -> REJECTED [provenance: {{provenance}}]
+### world.own_recent_actions.turn_rejected_row (vars: turn_id, tool, input)
+- [turn {{turn_id}}] {{tool}} {{input}} -> REJECTED
 
-### world.own_recent_actions.turn_rejected_detail_row (vars: provenance, turn_id, tool, input, detail)
-- [turn {{turn_id}}] {{tool}} {{input}} -> REJECTED: {{detail}} [provenance: {{provenance}}]
+### world.own_recent_actions.turn_rejected_detail_row (vars: turn_id, tool, input, detail)
+- [turn {{turn_id}}] {{tool}} {{input}} -> REJECTED: {{detail}}
 
-### world.own_recent_actions.turn_rejected_artifact_reference_row (vars: provenance, turn_id, tool)
-- [turn {{turn_id}}] {{tool}} -> REJECTED: its input carried the reserved `_blob` key, which stores an earlier call and is no tool's argument [provenance: {{provenance}}]
+### world.own_recent_actions.turn_rejected_artifact_reference_row (vars: turn_id, tool)
+- [turn {{turn_id}}] {{tool}} -> REJECTED: its input carried the reserved `_blob` key, which stores an earlier call and is no tool's argument
 
-### world.own_recent_actions.turn_rejected_unstated_input_row (vars: provenance, turn_id, tool)
-- [turn {{turn_id}}] {{tool}} -> REJECTED (input and reason not shown: this record does not say what form the input had) [provenance: {{provenance}}]
+### world.own_recent_actions.turn_rejected_unstated_input_row (vars: turn_id, tool)
+- [turn {{turn_id}}] {{tool}} -> REJECTED (input and reason not shown: this record does not say what form the input had)
 
-### world.own_recent_actions.turn_deferred_row (vars: provenance, turn_id, tool)
-- [turn {{turn_id}}] {{tool}} -> deferred (not done yet) [provenance: {{provenance}}]
+### world.own_recent_actions.turn_deferred_row (vars: turn_id, tool)
+- [turn {{turn_id}}] {{tool}} -> deferred (not done yet)
 
-### world.own_recent_actions.turn_unrecorded_row (vars: provenance, turn_id, tool)
-- [turn {{turn_id}}] {{tool}} -> outcome not recorded [provenance: {{provenance}}]
+### world.own_recent_actions.turn_unrecorded_row (vars: turn_id, tool)
+- [turn {{turn_id}}] {{tool}} -> outcome not recorded
 
 ### world.pending_messages.heading (vars: count)
 ### Pending Messages ({{count}})
@@ -568,14 +568,14 @@ A row marked `assistant/operator` is a reply your operator wrote and sent from y
 ### observation.rejected_digest_heading
 Rejected already:
 
-### observation.rejected_digest_row (vars: provenance, tool, input, count, last_turn, detail_suffix)
-- {{tool}} {{input}} ×{{count}} (last turn {{last_turn}}){{detail_suffix}} [provenance: {{provenance}}]
+### observation.rejected_digest_row (vars: tool, input, count, last_turn, detail_suffix)
+- {{tool}} {{input}} ×{{count}} (last turn {{last_turn}}){{detail_suffix}}
 
-### observation.rejected_digest_artifact_reference_row (vars: provenance, tool, count, last_turn)
-- {{tool}} with the reserved `_blob` key in its input ×{{count}} (last turn {{last_turn}}) — a `_blob` object is how an earlier call was stored, not a way to call a tool; send only the arguments the tool's schema asks for [provenance: {{provenance}}]
+### observation.rejected_digest_artifact_reference_row (vars: tool, count, last_turn)
+- {{tool}} with the reserved `_blob` key in its input ×{{count}} (last turn {{last_turn}}) — a `_blob` object is how an earlier call was stored, not a way to call a tool; send only the arguments the tool's schema asks for
 
-### observation.rejected_digest_unstated_input_row (vars: provenance, tool, count, last_turn)
-- {{tool}} ×{{count}} (last turn {{last_turn}}) — input and reason not shown: these records do not say what form the input had [provenance: {{provenance}}]
+### observation.rejected_digest_unstated_input_row (vars: tool, count, last_turn)
+- {{tool}} ×{{count}} (last turn {{last_turn}}) — input and reason not shown: these records do not say what form the input had
 
 ### gate_cable.changed (vars: patch, cable)
 This call did not run. Cable {{cable}} of patch {{patch}}, or its judge, changed while the call was being judged, so the verdict was not used. The same call can be made again.

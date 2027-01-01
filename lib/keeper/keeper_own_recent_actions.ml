@@ -16,24 +16,6 @@ type outcome =
   | Deferred_call
   | Unrecorded_call
 
-type provenance = { task_id : string option; trace_id : string option }
-type task_relation = Selected_task | Other_task | Unknown_task
-
-let task_relation ~current_task_id provenance =
-  match provenance.task_id with
-  | None -> Unknown_task
-  | Some task_id ->
-    if current_task_id = Some task_id then Selected_task else Other_task
-
-let provenance_to_json ~current_task_id provenance =
-  let optional = function None -> `Null | Some value -> `String value in
-  let relation = match task_relation ~current_task_id provenance with
-    | Selected_task -> "selected_task" | Other_task -> "other_task"
-    | Unknown_task -> "unknown_task" in
-  `Assoc ["task_relation", `String relation;
-          "task_id", optional provenance.task_id;
-          "trace_id", optional provenance.trace_id]
-
 type input =
   | Arguments of string
   | Artifact_reference
@@ -53,7 +35,7 @@ let compare_input left right =
 type call =
   { tool : string
   ; input : input
-  ; provenance : provenance
+  ; trace_id : string option
   ; source_position : int
   ; outcome : outcome
   }
@@ -153,11 +135,11 @@ let string_field name json =
   | _ -> None
 ;;
 
-let provenance_of_row json =
-  let identity name = match string_field name json with
-    | Some value when String.trim value <> "" -> Some value
-    | Some _ | None -> None in
-  {task_id=identity "task_id"; trace_id=identity "trace_id"}
+let trace_id_of_row json =
+  match string_field "trace_id" json with
+  | Some value when String.trim value <> "" -> Some value
+  | Some _ | None -> None
+;;
 
 (* Only a refusal carries its output. For a post, preserve enough to locate
    the connector result separately from an earlier approval request.
@@ -233,7 +215,7 @@ let call_of_row ~source_position json =
   match string_field "tool" json with
   | None -> None
   | Some tool ->
-    Some { tool; input = input_of_row json; provenance = provenance_of_row json;
+    Some { tool; input = input_of_row json; trace_id = trace_id_of_row json;
            source_position; outcome = outcome_of_row ~tool json }
 ;;
 
@@ -255,29 +237,12 @@ module Turn_key_map = Map.Make (struct
       if c <> 0 then c else Int.compare turn_l turn_r
   end)
 
-let compare_provenance (left : provenance) (right : provenance) =
-  let c = Option.compare String.compare left.task_id right.task_id in
-  if c <> 0
-  then c
-  else Option.compare String.compare left.trace_id right.trace_id
-;;
-
 module Failure_key_map = Map.Make (struct
-    type t = string * input * provenance * int option
+    type t = string * input
 
-    let compare (tool_l, input_l, prov_l, turn_l) (tool_r, input_r, prov_r, turn_r) =
+    let compare (tool_l, input_l) (tool_r, input_r) =
       let c = String.compare tool_l tool_r in
-      if c <> 0
-      then c
-      else (
-        let c = compare_input input_l input_r in
-        if c <> 0
-        then c
-        else (
-          let c = compare_provenance prov_l prov_r in
-          if c <> 0
-          then c
-          else Option.compare Int.compare turn_l turn_r))
+      if c <> 0 then c else compare_input input_l input_r
   end)
 
 (* A missing trace does not authorize joining an earlier equal turn number.
@@ -363,20 +328,18 @@ let turns_of_rows ~keeper_name ~max_turns rows =
    same nonexistent paths every autonomous turn, 61 distinct paths over a
    day, while every one of those refusals was already inside this window).
    The digest lifts the failures out deduped: one row per distinct rejected
-   (tool, input, provenance), counted, with the newest refusal's detail. *)
+   (tool, input), counted, with the newest refusal's detail. *)
 type failure_digest =
   { failure_tool : string
   ; failure_input : input
   ; failure_count : int
   ; failure_detail : string option
-  ; failure_provenance : provenance
   ; failure_last_turn : int
   }
 
 type failure_accumulator =
   { acc_tool : string
   ; acc_input : input
-  ; acc_provenance : provenance
   ; acc_count : int
   ; acc_detail : string option
   ; acc_last_turn : int
@@ -386,50 +349,41 @@ type failure_accumulator =
 let digest_failures ?(limit = 8) (turns : turn list) : failure_digest list =
   (* Grouped turns can interleave in the original log. The source ordinal,
      not traversal order or trace-local turn number, owns recency. *)
-  let _, by_key =
+  let by_key =
     List.fold_left
-      (fun (position, by_key) (turn : turn) ->
-         let by_key =
-           List.fold_left
-             (fun by_key (call : call) ->
-                match call.outcome with
-                | Ok_call | Command_call _ | Delegate_call _ | Posted_call _ | Deferred_call
-                | Unrecorded_call -> by_key
-                | Failed_call detail ->
-                  let unknown_turn =
-                    match call.provenance.task_id, call.provenance.trace_id with
-                    | Some _, Some _ -> None
-                    | None, _ | _, None -> Some position
-                  in
-                  let key = call.tool, call.input, call.provenance, unknown_turn in
-                  let updated =
-                    match Failure_key_map.find_opt key by_key with
-                    | None ->
-                      { acc_tool = call.tool
-                      ; acc_input = call.input
-                      ; acc_provenance = call.provenance
-                      ; acc_count = 1
+      (fun by_key (turn : turn) ->
+         List.fold_left
+           (fun by_key (call : call) ->
+              match call.outcome with
+              | Ok_call | Command_call _ | Delegate_call _ | Posted_call _ | Deferred_call
+              | Unrecorded_call -> by_key
+              | Failed_call detail ->
+                let key = call.tool, call.input in
+                let updated =
+                  match Failure_key_map.find_opt key by_key with
+                  | None ->
+                    { acc_tool = call.tool
+                    ; acc_input = call.input
+                    ; acc_count = 1
+                    ; acc_detail = detail
+                    ; acc_last_turn = turn.turn_id
+                    ; acc_last_position = call.source_position
+                    }
+                  | Some prior ->
+                    if call.source_position > prior.acc_last_position
+                    then
+                      { prior with
+                        acc_count = prior.acc_count + 1
                       ; acc_detail = detail
                       ; acc_last_turn = turn.turn_id
                       ; acc_last_position = call.source_position
                       }
-                    | Some prior ->
-                      if call.source_position > prior.acc_last_position
-                      then
-                        { prior with
-                          acc_count = prior.acc_count + 1
-                        ; acc_detail = detail
-                        ; acc_last_turn = turn.turn_id
-                        ; acc_last_position = call.source_position
-                        }
-                      else { prior with acc_count = prior.acc_count + 1 }
-                  in
-                  Failure_key_map.add key updated by_key)
-             by_key
-             turn.calls
-         in
-         position + 1, by_key)
-      (0, Failure_key_map.empty)
+                    else { prior with acc_count = prior.acc_count + 1 }
+                in
+                Failure_key_map.add key updated by_key)
+           by_key
+           turn.calls)
+      Failure_key_map.empty
       turns
   in
   Failure_key_map.fold
@@ -439,7 +393,6 @@ let digest_failures ?(limit = 8) (turns : turn list) : failure_digest list =
          ; failure_input = entry.acc_input
          ; failure_count = entry.acc_count
          ; failure_detail = entry.acc_detail
-         ; failure_provenance = entry.acc_provenance
          ; failure_last_turn = entry.acc_last_turn
          } )
        :: acc)
@@ -456,7 +409,7 @@ let with_notices ~config ~conversation ~keeper_name turns =
     | Delegate_call (Receipt { admission = `New; _ } as receipt) ->
       Option.map (fun trace_id ->
         Ids.Turn_ref.make ~trace_id ~absolute_turn:turn.turn_id, receipt)
-        call.provenance.trace_id
+        call.trace_id
     | Delegate_call (Receipt { admission = `Existing; _ } | No_receipt)
     | Ok_call | Command_call _ | Posted_call _ | Failed_call _ | Deferred_call
     | Unrecorded_call -> None

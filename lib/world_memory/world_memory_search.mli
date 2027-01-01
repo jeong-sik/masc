@@ -73,3 +73,12 @@ val find
     takes no place in [limit]. A private fact is never a hit.
     The read transaction closes before scoring and sorting the captured
     rows as CPU work. A caller already on a pool worker runs inline. *)
+
+module Before : sig
+  val find
+    :  reads_keeper:(string -> bool)
+    -> base_path:string
+    -> query:string
+    -> limit:int
+    -> (page, World_memory_db.error) result
+end

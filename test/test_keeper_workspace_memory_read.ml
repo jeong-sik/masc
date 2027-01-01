@@ -965,10 +965,20 @@ let profile_relations () =
         "count", "전체기록", 0, visible; "missing", "북쪽갑문", 5, 0 ] in
     let order = Hashtbl.create 4 in
     let measure degree pass (key, query, limit, total) =
-      let bytes = Gc.allocated_bytes () and clock = Unix.gettimeofday () and cpu = Sys.time () in
-      let page = Search.find ~base_path ~reads_keeper ~query ~limit |> world in
-      let time = Unix.gettimeofday () -. clock and elapsed = Sys.time () -. cpu in
-      let allocated = Gc.allocated_bytes () -. bytes in
+      let run find =
+        let bytes = Gc.allocated_bytes () and clock = Unix.gettimeofday () and cpu = Sys.time () in
+        let page = find ~reads_keeper ~base_path ~query ~limit |> world in
+        let time = Unix.gettimeofday () -. clock and elapsed = Sys.time () -. cpu in
+        let allocated = Gc.allocated_bytes () -. bytes in
+        page, time *. 1000., elapsed *. 1000., allocated
+      in
+      let before_first = pass mod 2 = 0 in
+      let baseline, revised =
+        if before_first then (let old = run Search.Before.find in old, run Search.find)
+        else (let current = run Search.find in run Search.Before.find, current) in
+      let expected, before_ms, before_cpu, before_bytes = baseline in
+      let page, after_ms, after_cpu, after_bytes = revised in
+      if page <> expected then failf "a page changed, including its scores or direct opponents: %s" key;
       if page.total_matches <> total || List.length page.hits <> min total limit then
         failf "wrong page for %s (%d/%d, expected %d)" key (List.length page.hits) page.total_matches total;
       let count = ref 0 in
@@ -983,8 +993,11 @@ let profile_relations () =
        | None -> Hashtbl.add order key identity
        | Some first when first = identity -> ()
        | Some _ -> fail "adding edges changed the ranked page");
-      if pass > 0 then Printf.eprintf "EDGE_TRIAL,%d,%d,%s,%d,%d,%d,%d,%.5f,%.5f,%.0f\n%!"
-        size (size * degree) key pass total (List.length identity) !count (time *. 1000.) (elapsed *. 1000.) allocated
+      if pass > 0 then
+        Printf.eprintf "EDGE_PAIR,%d,%d,%s,%d,%d,%d,%d,%s,%.5f,%.5f,%.0f,%.5f,%.5f,%.0f\n%!"
+          size (size * degree) key pass total (List.length identity) !count
+          (if before_first then "before" else "after")
+          before_ms before_cpu before_bytes after_ms after_cpu after_bytes
     in
     List.iter (fun (degree, new_steps) ->
       if new_steps <> [] then write (fun db -> List.iter (connect db) new_steps);

@@ -284,12 +284,17 @@
 ;; ownership and schedule ledger decoding to the same OCaml authorities used
 ;; by the server instead of reimplementing either contract in shell.
 (library
- (name deployment_install)
- (modules deployment_install)
+ (name deployment_lock)
+ (modules deployment_lock)
  (foreign_stubs
   (language c)
   (names deployment_install_stubs))
- (libraries fd_read_exact masc masc.agent_core.digest masc.build_commit masc.fs_compat cmdliner unix))
+ (libraries unix))
+
+(library
+ (name deployment_install)
+ (modules deployment_install)
+ (libraries deployment_lock fd_read_exact masc masc.agent_core.digest masc.build_commit masc.fs_compat cmdliner unix))
 
 (executable
  (name deployment_preflight_helper)

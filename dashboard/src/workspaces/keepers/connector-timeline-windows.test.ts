@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, within } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { ConnectorTimeline } from './connector-timeline'
-import { connectorCalls, receiptRow, type TimelineCall, type TimelineSource } from './connector-timeline-model'
+import { connectorCalls, receiptRow, type TimelineCall, type TimelineRow, type TimelineSource } from './connector-timeline-model'
 import { useTimelinePreferences } from './connector-timeline-preferences'
 import type { KeeperToolCallEntry } from './types'
 
@@ -32,6 +32,9 @@ const onFilter = vi.fn<(rows: readonly TimelineCall[]) => void>()
 const Timeline = () => html`<${ConnectorTimeline} sources=${[source]} rows=${rows} sourcesReady onFilter=${onFilter}
   renderResult=${(row: TimelineCall) => html`<p>result of ${row.entry.execution_id}</p>`}
   preferences=${useTimelinePreferences(key)} />`
+
+const Live = ({ rows: live }: { readonly rows: readonly TimelineRow[] }) => html`<${ConnectorTimeline} sources=${[source]} rows=${live}
+  sourcesReady onFilter=${onFilter} renderResult=${() => null} preferences=${useTimelinePreferences(key)} />`
 
 describe('Timeline lines folded by the clock', () => {
   beforeEach(() => { window.localStorage.clear(); onFilter.mockClear() })
@@ -109,11 +112,13 @@ describe('Timeline lines folded by the clock', () => {
   it('shows the first line of a stretch opened at the end of a page', () => {
     // One message an hour, and two in the hour that ends the first page of 40 lines.
     const hourly = Array.from({ length: 42 }, (_, i) => message(clock(21 - i, 30), 'hour-' + i))
-    const paged = [...hourly.slice(0, 40), message(clock(21 - 39, 10), 'early'), ...hourly.slice(40)]
-    const Paged = () => html`<${ConnectorTimeline} sources=${[source]} rows=${paged} sourcesReady renderResult=${() => null}
-      preferences=${useTimelinePreferences(key)} />`
+    const page = [...hourly.slice(0, 40), message(clock(21 - 39, 10), 'early')]
     window.localStorage.setItem(key, JSON.stringify({ compact: false, webhooks: 'all', window: 60, filters: {} }))
-    const view = render(html`<${Paged} />`)
+    // The list can also end right there.
+    const view = render(html`<${Live} rows=${page} />`)
+    expect(windows(view)).toHaveLength(1)
+    view.getByText('#hour-0')
+    view.rerender(html`<${Live} rows=${[...page, ...hourly.slice(40)]} />`)
     const [last] = windows(view)
     expect(Array.from(view.container.querySelectorAll('[data-ct-nav-index]')).at(-1)!.contains(last!)).toBe(true)
     fireEvent.click(last!)
@@ -129,10 +134,26 @@ describe('Timeline lines folded by the clock', () => {
     expect(asked()).toEqual(['trace#7', 'trace#6'])
     fireEvent.click(view.getByRole('button', { name: /턴 #8/ }))
     expect(asked()).toEqual(['trace#8', 'trace#8', 'trace#7', 'trace#6'])
+    // Closing the stretch closes the turn read in it.
+    fireEvent.click(windows(view)[0]!)
+    expect(asked()).toEqual(['trace#7', 'trace#6'])
     choose(view, '60')
     expect(asked()).toEqual([])
     choose(view, '')
-    expect(asked()).toEqual(['trace#8', 'trace#8', 'trace#7', 'trace#6'])
+    expect(asked()).toEqual(['trace#7', 'trace#6'])
+  })
+
+  it('keeps a line being read in sight when a new record folds its stretch', () => {
+    window.localStorage.setItem(key, JSON.stringify({ compact: false, webhooks: 'all', window: 60, filters: {} }))
+    const turn = connectorCalls(source, [call(clock(21, 14, 9), 8), call(clock(21, 14, 2), 8)])
+    const view = render(html`<${Live} rows=${turn} />`)
+    fireEvent.click(view.getByRole('button', { name: /턴 #8/ }))
+    view.rerender(html`<${Live} rows=${[message(clock(21, 16), 'later'), ...turn]} />`)
+    expect(windows(view)[0]!.getAttribute('aria-expanded')).toBe('true')
+    expect(view.getByRole('button', { name: /턴 #8/ }).getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(windows(view)[0]!)
+    expect(windows(view)[0]!.getAttribute('aria-expanded')).toBe('false')
+    expect(view.queryByRole('button', { name: /턴 #8/ })).toBeNull()
   })
 
   it('walks the keyboard cursor into an open stretch and back to its line when it closes', () => {

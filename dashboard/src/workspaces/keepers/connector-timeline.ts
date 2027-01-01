@@ -251,17 +251,24 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const focusedCitation = useRef<typeof citation>(null)
   const returnScroll = useRef<{ top: number; left: number; columnTop: number } | null>(null)
   const [expanded, toggleRow, setExpanded] = useExpandedRows()
+  const [openReceipts, toggleReceipt, setOpenReceipts] = useExpandedRows()
   const toggleGroup = (group: StreamGroup | TimeWindow) => {
     const reading = origin !== null && group.rows.some(row => row.id === origin)
     if (reading) setCitation(null)
+    // Closing a stretch also closes the receipts read in it.
+    const receipts = group.kind === 'window' ? group.rows.filter(row => openReceipts.has(row.id)) : []
+    if (receipts.length) setOpenReceipts(prev => {
+      const next = new Set(prev)
+      for (const row of receipts) next.delete(row.id)
+      return next
+    })
     setExpanded(prev => {
       const next = new Set(prev)
-      if (!reading && !groupOpen(prev, group)) return next.add(group.id)
+      if (!reading && !receipts.length && !groupOpen(prev, group)) return next.add(group.id)
       for (const key of expansionKeys(group)) next.delete(key)
       return next
     })
   }
-  const [openReceipts, toggleReceipt, setOpenReceipts] = useExpandedRows()
   const rowOpen = (row: TimelineRow) => row.id === origin || (row.flow === 'in' ? openReceipts : expanded).has(row.id)
   const toggleDetail = (row: TimelineRow) => {
     if (row.id === origin) {
@@ -516,7 +523,8 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const foldable = mode === 'stream' && !target && !failureSearch && !beforeWaiting
   const stretch = foldable ? minutes : undefined
   const lines = useMemo(() => timelineLines(ordered, stretch, span =>
-    expanded.has(span.id) || (origin !== null && span.rows.some(row => row.id === origin))), [ordered, stretch, expanded, origin])
+    groupOpen(expanded, span) || span.rows.some(row => row.id === origin || openReceipts.has(row.id))),
+  [ordered, stretch, expanded, openReceipts, origin])
   const cursorIndex = useMemo(() => cursorRow === null ? -1 : lineFor(lines, cursorRow), [lines, cursorRow])
   const sourceGroup = useMemo(() => origin === null ? -1 : lineFor(lines, origin), [lines, origin])
   const browsing = reader !== null && origin === null
@@ -524,7 +532,10 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const readerLine = useMemo(() => reader?.id ? lineFor(lines, reader.id) : -1, [lines, reader?.id])
   const extent = Math.max(limit, cursorIndex + 2, sourceGroup + 1, readerLine + 1)
   // A page never ends between an open window and its first line.
-  const items = useMemo(() => lines.slice(0, extent + Number(lines[extent - 1]?.item.kind === 'window' && lines[extent]?.nested)), [lines, extent])
+  const items = useMemo(() => {
+    const split = lines[extent - 1]?.item.kind === 'window' && lines[extent]?.nested === true
+    return lines.slice(0, split ? extent + 1 : extent)
+  }, [lines, extent])
   // An open window's rows come with its own lines.
   const shown = useMemo(() => items.flatMap<TimelineRow>(({ item }, i) =>
     item.kind === 'row' ? [item.row] : item.kind === 'window' && lines[i + 1]?.nested ? [] : item.rows), [items, lines])

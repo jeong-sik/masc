@@ -101,6 +101,7 @@ export function WindowRow({ span, columns, names, open, toggle }: {
       </span>
       <span className="ct-window-keepers">
         ${keepers.slice(0, shownPortraits).map(({ keeper }) => html`<${Fragment} key=${keeper ?? ''}>${portrait(keeper)}<//>`)}
+        ${keepers.length > shownPortraits && html`<span className="ct-window-rest">+${keepers.length - shownPortraits}</span>`}
         <span>${keepers.slice(0, shownNames).map(({ keeper }) => nameOf(keeper)).join(', ')}${unnamed > 0 && ' 외 ' + unnamed}</span>
       </span>
       <span className="ct-window-state">

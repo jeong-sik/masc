@@ -143,9 +143,10 @@ async function checkTimeWindows({ page, list, size, capture, press }) {
   assert.equal(await list.getByRole('article').count(), 0, 'A folded stretch left a record on the list')
   await capture(page, size + '-connector-windows')
   // The columns hold their place down the list. A phone has no room for them.
-  const columns = await windows.evaluateAll(lines => lines.map(line =>
-    Array.from(line.querySelectorAll('.ct-window-count'), cell => cell.getBoundingClientRect().right).filter(Boolean)))
-  if (size === 'desktop') assert.deepEqual(columns[0], columns[1], 'A service moved to another column between two lines')
+  const [later, earlier] = await windows.evaluateAll(lines => lines.map(line => Object.fromEntries(
+    Array.from(line.querySelectorAll('.ct-window-count[title]'), cell => [cell.title, cell.getBoundingClientRect().right]))))
+  assert(later.Slack && earlier.Slack, 'Both stretches hold Slack records')
+  if (size === 'desktop') assert.equal(later.Slack, earlier.Slack, 'A service moved to another column between two lines')
   for (const line of await windows.all()) {
     assert(await line.evaluate(element => element.scrollWidth <= element.clientWidth + 1), 'A folded stretch runs off its line')
     assert((await line.boundingBox()).height >= 44, 'A folded stretch is too small to tap')

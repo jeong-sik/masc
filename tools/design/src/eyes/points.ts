@@ -10,13 +10,14 @@ import type { Numbers } from './numbers.ts'
 /** What the reader of the page has for it. `pen` measures letters. */
 interface Reader {
   readonly numbers: Numbers
+  readonly literalContent: (e: Element, side: string, content: string) => boolean
   readonly pen: CanvasRenderingContext2D
   readonly wears: (s: CSSStyleDeclaration) => Style
   readonly hex: (css: string) => string
   readonly areaOf: (r: DOMRect) => Area
 }
 
-export function pointOf(e: Element, s: CSSStyleDeclaration, { numbers, pen, wears, hex, areaOf }: Reader): readonly LayoutBox[] {
+export function pointOf(e: Element, s: CSSStyleDeclaration, { numbers, pen, wears, hex, areaOf, literalContent }: Reader): readonly LayoutBox[] {
   const point = getComputedStyle(e, '::marker'), kind = s.listStyleType, isOwn = point.content !== 'normal', isPicture = !isOwn && s.listStyleImage !== 'none'
   if (!s.display.includes('list-item') || point.content === 'none' || (!isOwn && !isPicture && kind === 'none')) return []
   const n = (value: string) => parseFloat(value) || 0, px = (value: number) => `${Math.round(value * 100) / 100}px`, hangs = s.listStylePosition !== 'inside'
@@ -56,11 +57,12 @@ export function pointOf(e: Element, s: CSSStyleDeclaration, { numbers, pen, wear
 
   const { text, left: lost } = isOwn ? numbers.written(e, point.content) : isPicture ? { text: '', left: s.listStyleImage } : numbers.point(e, kind), attributes: Style = lost ? { content: lost } : {}
   const style: Style = { ...wears(point), 'line-height': s.lineHeight }, held = (words: string) => (words ? [{ text: words, rows: 1, tall: high }] : [])
-  if (!hangs) return [{ tag: '::marker', style: { ...style, 'display': 'inline' }, asked: {}, attributes, kids: held(text) }]
+  const literal = isOwn && literalContent(e, '::marker', point.content) ? { literalContent: true as const } : {}
+  if (!hangs) return [{ tag: '::marker', ...literal, style: { ...style, 'display': 'inline' }, asked: {}, attributes, kids: held(text) }]
   // Its last space keeps it away from what it stands before, and ends where that begins.
   const shown = text.trimEnd(), track = n(point.letterSpacing)
   return [{
-    tag: '::marker', style: { ...style, 'position': 'absolute', 'padding-right': px((text.length - shown.length) * (space + track) + n(s.borderLeftWidth)), 'text-wrap-mode': 'nowrap' }, attributes, kids: held(shown),
+    tag: '::marker', ...literal, style: { ...style, 'position': 'absolute', 'padding-right': px((text.length - shown.length) * (space + track) + n(s.borderLeftWidth)), 'text-wrap-mode': 'nowrap' }, attributes, kids: held(shown),
     asked: { right: '100%', top: px(line - up - (lead - high) / 2 - top) },
   }]
 }

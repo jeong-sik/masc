@@ -37,6 +37,8 @@ export interface LayoutBox {
   readonly mark?: string
   /** `::before`, `::after` and `::marker` for these. */
   readonly tag: string
+  /** Only for generated words backed by the same quoted CSS content in all matching declarations. */
+  readonly literalContent?: true
   /** Where it lies without what turns it. None for one that has no box of its own, and for words that the styles write, which nobody can ask for their place. */
   readonly at?: Area
   /** What its styles come to, where that is not what every element begins with. Every colour is in hex. */
@@ -350,10 +352,23 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
   }
   const apart = (list: string) => list.match(/(?:[^,(]|\((?:[^()]|\([^()]*\))*\))+/g) ?? []
   const rules = readRules(MARK, value => value).rules.filter(({ on }) => on), besides = rules.flatMap(({ selector, sets }) => apart(selector).flatMap(one => {
-    const [, of = '', side] = /^\s*(.*?)::?(before|after|(?:-webkit-input-)?placeholder|-webkit-progress-(?:bar|value))\s*$/s.exec(one) ?? []
+    const [, of = '', side] = /^\s*(.*?)::?(before|after|marker|(?:-webkit-input-)?placeholder|-webkit-progress-(?:bar|value))\s*$/s.exec(one) ?? []
     return side ? [{ of: of && !/[\s>+~]$/.test(of) ? of : `${of}*`, side: `::${side}`, sets }] : []
   }))
   const reaches = (e: Element, selector: string) => { try { return e.matches(selector) } catch { return false } }
+  // A browser may have already replaced attr() by a quoted string in
+  // computed style. Reuse the words only when the declarations agree.
+  const literalContent = (e: Element, side: string, content: string): boolean => {
+    if (!/^(?:"(?:[^"\\]|\\.)*"\s*)+$/s.test(content)) return false
+    let found = false
+    for (const { of, side: its, sets } of besides) {
+      const declared = sets['content']
+      if (declared === undefined || its !== side || !reaches(e, of)) continue
+      if (declared.replace(/\s*!important$/, '') !== content) return false
+      found = true
+    }
+    return found
+  }
   const asksBeside = (e: Element, side: string, s: CSSStyleDeclaration): Style => {
     const said = new Map<string, string>()
     for (const { of, side: its, sets } of besides) if (its === side && reaches(e, of)) for (const [name, value] of Object.entries(sets)) {
@@ -368,10 +383,13 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
     if (s.content === 'none' || s.content === 'normal' || s.display === 'none') return []
     numbers.meet(s)
     const { text, left } = numbers.written(e, s.content), style = wears(s)
-    return [{ tag: side, style, asked: asksBeside(e, side, s), attributes: left ? { content: left } : {}, ...behind(style), kids: text ? [{ text, rows: 1 }] : [] }]
+    return [{
+      tag: side, style, asked: asksBeside(e, side, s), attributes: left ? { content: left } : {}, ...behind(style),
+      ...(text && literalContent(e, side, s.content) ? { literalContent: true as const } : {}), kids: text ? [{ text, rows: 1 }] : [],
+    }]
   }
   const heldIn = (e: Element, s: CSSStyleDeclaration): readonly (LayoutBox | Words)[] => [
-    ...pointOf(e, s, { numbers, pen: cell, wears, hex, areaOf }),
+    ...pointOf(e, s, { numbers, pen: cell, wears, hex, areaOf, literalContent }),
     ...beside(e, '::before'),
     ...[...e.childNodes].flatMap((n): readonly (LayoutBox | Words)[] => (n instanceof Text ? wordsOf(n, s) : !(n instanceof Element) || n.localName === 'wbr' ? [] : n.localName === 'br' ? [BREAK] : boxOf(n))),
     ...beside(e, '::after'),

@@ -122,9 +122,13 @@ export function signedIn(layout: LayoutBox, html: string): Signed {
   const signed = (box: LayoutBox): LayoutBox => {
     const element = elementOf(box), words = box.kids.filter((kid): kid is Words => isWords(kid) && kid.text.trim() !== ''), texts = element?.childNodes.filter(isText).filter(({ value }) => unsigned(value).trim()) ?? []
     if (element && box.drawing !== undefined && box.mark !== undefined && isRedrawn(element)) redrawn.add(box.mark)
-    /** What the styles write beside an element can be counted, or an attribute that it was given. */
-    const isOwn = (text: string): boolean => !/\p{N}/u.test(text) && !element?.attrs.some(({ value }) => isSigned(value) && text.includes(unsigned(value).trim()))
-    const beside = (kid: LayoutBox): LayoutBox => (kid.tag.startsWith('::') ? { ...kid, kids: kid.kids.map(one => (isWords(one) && !isOwn(one.text) ? { ...one, text: untold(one.text) } : one)) } : signed(kid))
+    // A list position, counter or attribute can produce any characters.
+    // Without a literal declaration keep the words at this particular use.
+    const beside = (kid: LayoutBox): LayoutBox => {
+      if (!kid.tag.startsWith('::')) return signed(kid)
+      if (kid.literalContent) return kid
+      return { ...kid, kids: kid.kids.map(one => (isWords(one) ? { ...one, text: untold(one.text) } : one)) }
+    }
     const textOf = (word: Words): string => { const at = words.indexOf(word), text = texts[at]; return at < 0 || box.mark === undefined ? word.text : (element && words.length === texts.length && text ? signedAs(word.text, text.value) : undefined) ?? untold(word.text) }
     const isGiven = box.tag === 'progress' && isSigned(element ? attributeOf(element, 'value') ?? '' : '')
     return { ...box, ...(element ? { attributes: attributesOf(box, element) } : {}), ...(box.offers ? { offers: offered(box.offers, element) } : {}), kids: box.kids.map(kid => (isWords(kid) ? { ...kid, text: textOf(kid) } : isGiven ? shared(kid) : beside(kid))) }

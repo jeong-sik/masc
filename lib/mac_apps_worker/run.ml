@@ -180,8 +180,12 @@ module Make (Mac : S) = struct
     let was_there = List.mem (window.number, window.title) run.before_the_step in
     let+ () = work_in run window in
     run.brought_up <- Some window.number;
-    (* It can have its title before anything is in it, as the window of a folder. Its app can still come up. *)
-    if not was_there then rest_before run ~every:Apps.between_glances ~after:step next;
+    (* It can have its title before anything is in it, as the window of a folder. Its app can still come up. What never
+       rested in this window is gone with what it has shown. *)
+    if not was_there then begin
+      run.restless <- None;
+      rest_before run ~every:Apps.between_glances ~after:step next
+    end;
     { Aim.said = Printf.sprintf "opened %s: %s" (Words.name app) (Words.titled window); doubt;
       outcome = Some (Aim.Goes_on_in window) }
 

@@ -2345,10 +2345,14 @@ let a_text_goes_to_no_other_field_when_the_caret_does_not_come () =
   check int "no key goes out" 0 (List.length (P.keys ()))
 
 (* Nobody can read all of it, and its app still says what lies over the button. *)
-let a_large_page_at_rest_takes_presses () =
-  let module P = Page () in
+let more_than_is_read () =
   let much = element "AXGroup" (at 1_100. 500. 40. 20.) in
   set much "AXChildren" (elements (List.init 6_000 (fun _ -> element "AXGroup" (at 1_100. 500. 40. 20.))));
+  much
+
+let a_large_page_at_rest_takes_presses () =
+  let module P = Page () in
+  let much = more_than_is_read () in
   P.others := [ much ];
   P.has ~rich:false "Rye";
   P.cover 7;
@@ -2359,6 +2363,16 @@ let a_large_page_at_rest_takes_presses () =
   P.telling () ();
   stops_at 0 (P.run [ press_twice ]);
   check int "what lies over it gets no press" presses (List.length (P.pointer ()))
+
+(* The app tells only of the uppermost window that it has there. *)
+let a_large_page_under_a_window_of_its_own_app_takes_none () =
+  let module P = Page () in
+  P.others := [ more_than_is_read () ];
+  P.has ~rich:false "Rye";
+  P.cover 30;
+  let send = number_of (P.look ()) "button \"Send\"" in
+  stops_at 0 (P.run [ click [ on send; "count", `Int 2 ] ]);
+  P.nothing_is_sent ()
 
 let scroll down = step "scroll" (("down", `Int down) :: there (100., 100.))
 
@@ -2397,6 +2411,18 @@ let a_covered_page_that_goes_on_scrolls () =
           went_well (P.run [ scroll down ]);
           check int (Printf.sprintf "it stands there after %d more" down) place !P.scrolled)
         [ 300, 300; 300, P.longest_way; 300, P.longest_way; 200 - P.longest_way, 200 ]) [ false; true ]
+
+(* It comes to no harm by that, so the app is asked what lies on top there, as where the page shows. *)
+let a_wheel_goes_to_an_element_that_lies_over_another () =
+  let module P = Page () in
+  let in_the_middle name = P.of_chromium (P.button name (at 1_100. 400. 200. 40.)) in
+  let the_end = P.label "The end of the page" (at 1_100. 1_400. 200. 20.) in
+  P.others := [ in_the_middle "Below"; in_the_middle "Above"; the_end ];
+  P.has ~rich:false "";
+  P.cover 7 ~goes_on:true;
+  let above = number_of (P.look ()) "button \"Above\"" in
+  went_well (P.run [ step "scroll" [ "down", `Int 300; on above ] ]);
+  check int "it scrolls" 300 !P.scrolled
 
 (* macOS gives the picture of its window there for one of the sheet. *)
 let a_sheet_in_another_space_scrolls () =
@@ -3447,6 +3473,24 @@ let what_a_new_window_shows_is_waited_for () =
   let drawing, _, _, _ = drawn (List.hd ran.pictures) in
   check int "the next step sees it" 1 drawing
 
+(* What never rested there belongs to what the window has shown before. *)
+let what_a_file_shows_in_a_window_that_is_there_is_waited_for () =
+  let module S = Scene () in
+  S.Mac.on_disk := [ mail_on_disk ];
+  S.open_mail ();
+  let comes_until = ref infinity in
+  S.Mac.grey := (fun _ x _ -> if x > 20 && x < 80 && !S.Mac.time < !comes_until then S.moving () else 'g');
+  S.Mac.starts := (fun _ _ ->
+      S.Mac.change 200 (fun window -> { window with title = "Recipes" });
+      comes_until := !S.Mac.time +. 1.;
+      S.Mac.after 1. (fun () -> S.Mac.drawing := 1);
+      S.mail.pid);
+  let opens = step "open" [ "app", `String "Mail"; "file", `String "/b/Recipes" ] in
+  let ran = S.run ~window:(Some 200) [ click (there (10., 10.)); opens; screenshot ] in
+  went_well ran;
+  let drawing, _, _, _ = drawn (List.hd ran.pictures) in
+  check int "the next step sees it" 1 drawing
+
 let a_file_that_opens_in_another_space_is_found () =
   let module S = Scene () in
   S.Mac.on_disk := [ mail_on_disk ];
@@ -3712,9 +3756,12 @@ let () =
       case "a page finds out what lies on top" a_page_finds_out_what_lies_on_top;
       case "and nothing else is pressed when that comes late" a_page_that_finds_out_late_has_nothing_else_pressed;
       case "a large page at rest takes presses" a_large_page_at_rest_takes_presses;
+      case "a large page under a window of its own app takes none"
+        a_large_page_under_a_window_of_its_own_app_takes_none;
       case "a text goes to no other field when the caret does not come"
         a_text_goes_to_no_other_field_when_the_caret_does_not_come;
       case "a covered page that goes on scrolls" a_covered_page_that_goes_on_scrolls;
+      case "a wheel goes to an element that lies over another" a_wheel_goes_to_an_element_that_lies_over_another;
       case "so does a sheet in another space" a_sheet_in_another_space_scrolls;
       case "a page with nothing in view has come" a_page_with_nothing_in_view_has_come;
       case "a covered page that goes on comes by itself" a_covered_page_that_goes_on_comes_by_itself;
@@ -3788,6 +3835,8 @@ let () =
       case "a window that tells how far a file has opened is not its own"
         a_window_that_tells_how_far_a_file_has_opened_is_not_its_own;
       case "what a new window shows is waited for" what_a_new_window_shows_is_waited_for;
+      case "what a file shows in a window that is there is waited for"
+        what_a_file_shows_in_a_window_that_is_there_is_waited_for;
       case "a file that opens in another space is found" a_file_that_opens_in_another_space_is_found ];
     "the answer", [
       case "a picture bears the presses that led to it" a_picture_bears_the_presses_that_led_to_it;

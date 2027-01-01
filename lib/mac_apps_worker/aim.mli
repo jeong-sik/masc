@@ -129,14 +129,17 @@ module Make (Mac : S) : sig
   }
 
   val at_item : t -> Mac.element Tree.item -> (spot, string) result
-  (** Its middle. It scrolls into view if it has to. An error when something else of
-      its window stays over it there. *)
+  (** Its middle, for a press. It scrolls into view if it has to. An error when something
+      else of its window stays over it there. *)
 
   val at_coordinates : t -> point -> (spot, string) result
+
   val spot : t -> Steps.place -> (spot, string) result
+  (** For a wheel, or a pointer that presses nothing. What a page at rest says of the place
+      is enough for them. *)
 
   val both : t -> Steps.place -> Steps.place -> (spot * spot, string) result
-  (** In view at the same time. *)
+  (** For a press that ends at the other one. Both are in view at the same time. *)
 
   val reachable : t -> spot -> (unit, string) result
   (** In front nothing else lies over it. In the back an event names its window. *)

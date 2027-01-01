@@ -339,7 +339,7 @@ module Make (Mac : S) = struct
 
   (* What lies over an element would get the press that is meant for it. A page can still be on its way when it has
      scrolled, and its app says a moment later where things are. *)
-  let where_it_is run (item : Mac.element Tree.item) =
+  let where_it_is run ~is_pressed (item : Mac.element Tree.item) =
     let* window = current run in
     let window = own_window item.element ~otherwise:window and shown_in = shown_in run item.element in
     let why = ref (fun () -> out_of_view item) in
@@ -369,10 +369,14 @@ module Make (Mac : S) = struct
           Option.map (fun other () -> at_one_place item other) (beside window all item.element) in
         let there, unread, in_the_way =
           (* A page at rest goes on saying what it knew, on a busy Mac for more than half a minute. *)
-          if window.on_screen && not (Pages_of.may_rest run.pages window) then by_the_app ()
+          if window.on_screen && not (is_pressed && Pages_of.may_rest run.pages window) then by_the_app ()
           else match by_all_that_is_there () with
-            (* Nothing that was read is in the way, and of the rest only the app can know. *)
-            | _, Some _, None when window.on_screen -> by_the_app ()
+            (* Nothing that was read is in the way, and of the rest only the app can know. It tells of the uppermost
+               window that it has there, and that can be another one. *)
+            | (_, Some _, None) as not_all when window.on_screen ->
+              (match by_the_app () with
+               | None, _, _ -> not_all
+               | (Some _, _, _) as all -> all)
             | known -> known in
         match in_the_way with
         | Some it ->
@@ -387,21 +391,26 @@ module Make (Mac : S) = struct
     | Some spot -> Ok spot
     | None -> Error (!why ())
 
-  let at_item run (item : Mac.element Tree.item) =
-    let* item = if Option.is_some item.place then Ok item else into_view run item in
-    where_it_is run item
+  let in_view run (item : Mac.element Tree.item) = if Option.is_some item.place then Ok item else into_view run item
+
+  let at_item run item = Result.bind (in_view run item) (where_it_is run ~is_pressed:true)
 
   let spot run = function
-    | Steps.Element number -> Result.bind (item run number) (at_item run)
+    | Steps.Element number ->
+      let* item = Result.bind (item run number) (in_view run) in
+      where_it_is run item ~is_pressed:false
     | At at -> at_coordinates run at
 
   let both run from to_ =
+    let comes_into_view = function
+      | Steps.Element number -> Result.map ignore (Result.bind (item run number) (in_view run))
+      | At _ -> Ok () in
     let as_it_is = function
-      | Steps.Element number -> Result.bind (item run number) (where_it_is run)
+      | Steps.Element number -> Result.bind (item run number) (where_it_is run ~is_pressed:true)
       | At at -> at_coordinates run at in
     (* To bring one of them into view can move the other. *)
-    let* (_ : spot) = spot run from in
-    let* (_ : spot) = spot run to_ in
+    let* () = comes_into_view from in
+    let* () = comes_into_view to_ in
     let* start = as_it_is from in
     let+ finish = as_it_is to_ in
     start, finish

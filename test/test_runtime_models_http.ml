@@ -288,7 +288,7 @@ let test_observer ?now_ms ?clock (scenario : World_observer_http_cases.scenario)
   let stream_clock = match scenario with
     | World_observer_http_cases.Waiting | Expiry _ ->
       Some (Eio_mock.Clock.make () :> float Eio.Time.clock_ty Eio.Resource.t)
-    | Progress | Memory | Selection | Admission -> None
+    | Progress | Memory | Sources | Selection | Admission -> None
   in
   with_route ?now_ms ?stream_clock (fun { fx; post; events; write; serve; on_disk; base_path; _ } ->
     Masc_test_rbac_fixture.register_operator_keeper fx "writer";
@@ -1420,6 +1420,7 @@ let () =
       ; test_case "expire a queued session without a write" `Quick test_observer_expiry
       ; test_case "select, cite and review the offered records" `Quick (test_observer Selection)
       ; test_case "reread memory rights, versions and conflicts between calls" `Quick (test_observer Memory)
+      ; test_case "recheck Curator membership and visibility across model calls" `Quick (test_observer Sources)
       ]
     ; ( "the model settings route"
       , [ test_case "who may change them" `Quick test_who_may_change_them

@@ -1,4 +1,4 @@
-type scenario = Admission | Selection | Memory | Progress | Waiting | Expiry of (unit -> unit)
+type scenario = Admission | Selection | Memory | Sources | Progress | Waiting | Expiry of (unit -> unit)
 
 (** Exercise the mounted World route and inspect a loopback provider's calls.
     Each scenario uses its own workspace, account and provider.

@@ -18,10 +18,11 @@ type link = private
 type context = Previous of string | Opposing of string
 
 type origin = private
-  | Current_fact of { id : string; revision : int }
+  | Current_fact of { id : string; revision : int; alignment : World_memory_sources.alignment }
   | Claim_change of { seq : int; id : string; revision : int; current_revision : int option }
   | Other_change of int
-(** A change keeps its recorded wording and revision. [current_revision]
+(** Only a current fact carries the current Curator classification of its
+    sources. A change keeps its recorded wording and revision. [current_revision]
     is the active, readable revision of that same id at this read, if any.
     Its absence does not prove a retraction. *)
 
@@ -70,6 +71,10 @@ val checked_period : t -> checked_period option
 
 val find : t -> int -> item option
 (** The item at this position in the original scene, if it was a memory. *)
+
+val observes_curator : t -> bool
+(** Whether changes to the file-backed source classifications can affect
+    this reading while a model is queued. *)
 
 type coverage = Catalog | Used of int list
 

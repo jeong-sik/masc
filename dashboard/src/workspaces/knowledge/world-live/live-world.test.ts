@@ -180,6 +180,9 @@ it('uses the received scalar limit, keeps the full overlong draft, then sends th
   await view.findByRole('button', { name: /· 월드 메모리 · 2건/ })
   log.observerLimits = { questionChars: 3, excerptChars: 17 }
   click('다시 읽기')
+  const preview = (await view.findByText(/해설 서버에 보낼 기록/)).closest('details')!
+  preview.open = true
+  fireEvent(preview, new Event('toggle'))
   await view.findByText(/최대 17자까지 발췌/)
   const question = view.getByRole('textbox')
   fireEvent.change(question, { target: { value: '🌊부두?' } })
@@ -388,6 +391,32 @@ it('opens current memory alone, keeps the chosen sentence across sections and se
   ])
   expect(JSON.stringify(host.requests)).not.toMatch(/mist|분류 원문|점검은 정오/)
   expect(view.queryByRole('button', { name: /근거 .* 지도에서 보기/ })).toBeNull()
+  expect(view.queryByText(/해설 당시 출처/)).toBeNull()
+  const one = { n: 1, revision: 4, curator_sources: 'one_claim' }
+  const two = { n: 2, revision: 2, curator_sources: 'in_conflict' }
+  const ask = (memory_classifications: unknown) => {
+    host.answer = async () => Response.json({
+      text: '제안된 규정을 읽었습니다.', selected: [1, 2], sources: [1], reviewed_memory: [2],
+      selector_runtime_ids: [], runtime_id: 'narrator', reviewer_runtime_id: 'reader', memory_classifications,
+    })
+    click('물어보기')
+  }
+  ask([two, one])
+  await view.findByText('제안된 규정을 읽었습니다.')
+  const cited = within(view.getByRole('list', { name: '해설의 근거' }))
+  expect(cited.getByRole('link').textContent).toContain(west.claim)
+  expect(cited.getByText(/하나의 주장으로 분류/)).toBeTruthy()
+  fireEvent.click(view.getByText('AI 해설 및 근거 검토'))
+  const checked = within(view.getByRole('list', { name: '인용 외에 검토한 기억' }))
+  expect(checked.getByRole('link').textContent).toContain(east.claim)
+  expect(checked.getByText(/출처 간 이견/)).toBeTruthy()
+  for (const bad of [[one], [two, two], [one, { ...two, revision: 3 }], [one, { ...two, curator_sources: 'unknown' }]]) {
+    ask(bad)
+    await view.findByText(/출처 분류와 기억을 대조할 수 없습니다/)
+    expect(view.queryByText('제안된 규정을 읽었습니다.')).toBeNull()
+    expect(view.queryByRole('list', { name: '해설의 근거' })).toBeNull()
+  }
+  expect(host.comparisons).toHaveLength(0)
 })
 
 type PersonalMark = NonNullable<WorldMemorySaid['myReviews']>[number]

@@ -303,7 +303,7 @@
 .wl-guide .wl-imagine input { margin: 0; }
 .wl-report details ul { max-height: 14rem; overflow: auto; padding-inline-start: 1.35rem; }
 .wl-guide .wl-retarget { white-space: normal; height: auto; overflow-wrap: anywhere; text-align: start; }
-.wl-guide form > small, .wl-report > small, .wl-report details small { display: block; margin-block: var(--sp-1); }
+.wl-guide form > small, .wl-guide form details small, .wl-report > small, .wl-report details small { display: block; margin-block: var(--sp-1); }
 .wl-guide details .wl-actions { margin-block-start: var(--sp-2); }
 .wl-guide details [aria-pressed="true"] { background: var(--selection-bg); color: var(--fg-1); }
 .wl-guide form > .wl-subject { min-height: 3em; }
@@ -317,6 +317,8 @@
 .wl-guide details ol:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .wl-guide ol { padding-inline-start: 1.35rem; font-size: var(--fs-13); }
 .wl-report ol { list-style: decimal; }
+.wl-report .wl-source-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1); }
+.wl-report .wl-warning { color: var(--warn-fg); font-weight: 600; }
 .wl-report li button { margin-inline-start: var(--sp-1); }
 .wl-report li button[aria-disabled="true"] { color: var(--fg-2); cursor: progress; }
 .wl-turn-update {

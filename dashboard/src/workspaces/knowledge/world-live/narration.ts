@@ -1,5 +1,6 @@
 import { postObservation, type ObservationProgress } from './observation'
 import { asNonEmptyString, asRecord, asSafeInt } from '../../../lib/json-coerce'
+import { isSourceGroup, type SourceGroup } from '../../../lib/world-memory-sources'
 import type { TaskStatus } from '../../work/types'
 import { relatedMemory } from './current-memory'
 import { participants, PLACES_IN_ORDER, trail, type District, type Place, type RecordView, type Scene } from './scene'
@@ -205,6 +206,7 @@ export interface Story {
   readonly sources: readonly RecordView[]
   readonly reviewedMemory: readonly RecordView[]
   readonly editionsUnconfirmed: boolean
+  readonly classifications: ReadonlyMap<RecordView, SourceGroup>
 }
 
 function positions(raw: unknown, rows: readonly RecordView[]) {
@@ -235,6 +237,27 @@ function checkEditions(raw: unknown, rows: readonly RecordView[], selected: read
   }
   if (pending.size) throw changed()
   return true
+}
+
+// Older observers supplied no classifications. A server that does send
+// them must cover exactly the selected current facts, including any
+// uncited neighbours. Never attach today's grouping to a past change.
+function sourceGroups(raw: unknown, rows: readonly RecordView[], selected: readonly RecordView[]) {
+  const result = new Map<RecordView, SourceGroup>()
+  if (raw === undefined) return result
+  const invalid = () => new Error('해설의 출처 분류와 기억을 대조할 수 없습니다. 다시 읽고 질문해 주세요.')
+  if (!Array.isArray(raw)) throw invalid()
+  const pending = new Set(selected.filter(row => row.place === 'memory' && 'fact_id' in row.address))
+  for (const item of raw) {
+    const entry = asRecord(item)
+    const n = asSafeInt(entry?.n)
+    const row = n === null ? undefined : rows[n - 1]
+    if (!entry || row?.place !== 'memory' || !('fact_id' in row.address) || !pending.delete(row)
+      || row.address.revision !== entry.revision || !isSourceGroup(entry.curator_sources)) throw invalid()
+    result.set(row, entry.curator_sources)
+  }
+  if (pending.size) throw invalid()
+  return result
 }
 
 function readStory(raw: unknown, rows: readonly RecordView[], pick: Selection | null, matches?: number): Story {
@@ -275,7 +298,8 @@ function readStory(raw: unknown, rows: readonly RecordView[], pick: Selection | 
     }
   }
   const editionsUnconfirmed = !checkEditions(value?.memory_editions, rows, selected)
-  return { text, model, reviewer, selectors, selected, sources, reviewedMemory, editionsUnconfirmed }
+  const classifications = sourceGroups(value?.memory_classifications, rows, selected)
+  return { text, model, reviewer, selectors, selected, sources, reviewedMemory, editionsUnconfirmed, classifications }
 }
 
 // Task_status_tag on the server. Goal phases already use the same spelling

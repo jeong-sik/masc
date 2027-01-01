@@ -17,13 +17,6 @@ let state_name = function
   | Unresolved -> "unresolved"
 ;;
 
-let classification_name = function
-  | Sources.One_claim -> "one_claim"
-  | Multiple_claims -> "multiple_claims"
-  | In_conflict -> "in_conflict"
-  | Unresolved -> "unresolved"
-;;
-
 let originals_key = "source_states"
 let classification_key = "curator_sources"
 let peers_key = "conflicting_fact_ids"
@@ -38,7 +31,7 @@ let fields t =
   List.filter_map Fun.id
     [ Option.map conflict_field t.peers
     ; Option.map (fun states -> originals_key, strings state_name states) t.originals
-    ; Option.map (fun group -> classification_key, `String (classification_name group)) t.classification
+    ; Option.map (fun group -> classification_key, `String (Sources.alignment_to_string group)) t.classification
     ]
 ;;
 
@@ -48,7 +41,7 @@ let source_fields states alignment =
 
 let choices name all = Shape.one_of (List.map (fun value -> name value, value) all)
 let states = Shape.many (choices state_name Original.all_of_original_state)
-let alignment = choices classification_name Sources.all_of_alignment
+let alignment = choices Sources.alignment_to_string Sources.all_of_alignment
 let ids = Shape.many Shape.any_text
 
 let recorded ~fact_id row =

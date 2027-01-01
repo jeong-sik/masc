@@ -1,5 +1,6 @@
 module Fields = Json_decode_fields
 module World = World_memory_types
+module Sources = World_memory_sources
 module View = World_memory_view
 module Diff = Memory_diff_projection
 module Changes = World_memory_changes
@@ -32,7 +33,7 @@ type link = { source : int; target : int; kind : World.edge_kind; edge_seq : int
 type context = Previous of string | Opposing of string
 
 type origin =
-  | Current_fact of { id : string; revision : int }
+  | Current_fact of { id : string; revision : int; alignment : Sources.alignment }
   | Claim_change of { seq : int; id : string; revision : int; current_revision : int option }
   | Other_change of int
 
@@ -50,7 +51,11 @@ type item =
   }
 
 type period = { from_unix : float; to_unix : float; expected_missing : int option }
-type t = { items : item Numbers.t; checked_period : (period * int) option }
+type t =
+  { items : item Numbers.t
+  ; checked_period : (period * int) option
+  ; curator : Sources.observation option
+  }
 type checked_period =
   { bounds : period
   ; missing_evidence : int
@@ -60,7 +65,7 @@ type checked_period =
 type error = Invalid | Changed | Unavailable
 type coverage = Catalog | Used of int list
 
-let without_period items = { items; checked_period = None }
+let without_period ?curator items = { items; checked_period = None; curator }
 let checked_period ledger =
   Option.map (fun (bounds, missing_evidence) ->
     let include_time _ item (first, last) =
@@ -81,6 +86,13 @@ let watched positions n =
 ;;
 
 let find ledger n = Numbers.find_opt n ledger.items
+let observes_curator ledger =
+  Numbers.exists (fun _ item ->
+    match item.origin with
+    | Current_fact _ -> true
+    | Claim_change _ | Other_change _ -> false) ledger.items
+;;
+
 let missing_relation ledger = Numbers.exists (fun _ item -> item.missing_relation) ledger.items
 
 let can_compare items ~earlier ~later =
@@ -166,7 +178,7 @@ let history ~reads_keeper ~base_path ~period wanted =
     | Some ({ expected_missing = None; _ }, _) | None -> true
   in
   if gaps_agree && List.length rows = count && Numbers.cardinal items = count
-  then Ok { items; checked_period }
+  then Ok { items; checked_period; curator = None }
   else Error Changed
 ;;
 
@@ -204,28 +216,36 @@ let covers_view ~positions ~target ~wanted ~facts ~edges =
          | Some _, Some _ | None, None -> true) edges)
 ;;
 
-let current ~reads_keeper ~base_path ~positions ~target wanted =
+let current ~previous ~reads_keeper ~base_path ~positions ~target wanted =
   let* view = View.read ~reads_keeper ~base_path |> Result.map_error (fun _ -> Unavailable) in
   match view with
   | View.Missing -> Error Changed
   | Available { facts; edges; _ } ->
-    let add items (fact : World.world_fact) =
+    let requested items (fact : World.world_fact) =
       match Facts.find_opt fact.fact_id wanted with
       | Some (n, revision) when revision = fact.revision || not (watched positions n) ->
-        let item =
-          { state = World.lifecycle_to_string fact.lifecycle; title = fact.claim
-          ; detail = Keeper_memory_os_types.category_to_string fact.category; context = None
-          ; at_ms = None; actor = None; supporters = View.supporting_keepers fact
-          ; origin = Current_fact { id = fact.fact_id; revision }; links = []; missing_relation = false }
-        in
-        Numbers.add n item items
+        Numbers.add n fact items
       | Some _ | None -> items
     in
-    let items = List.fold_left add Numbers.empty facts in
-    if Numbers.cardinal items <> Facts.cardinal wanted
+    let requested = List.fold_left requested Numbers.empty facts in
+    if Numbers.cardinal requested <> Facts.cardinal wanted
        || not (covers_view ~positions ~target ~wanted ~facts ~edges)
     then Error Changed
     else (
+      (* A source classification can change without a World revision. *)
+      let selected = Numbers.fold (fun n fact acc ->
+        if watched positions n then fact :: acc else acc) requested [] in
+      let curator = Sources.reobserve ~previous ~base_path ~reads_keeper selected in
+      let item (fact : World.world_fact) =
+        let origin = Current_fact
+          { id = fact.fact_id; revision = fact.revision
+          ; alignment = Sources.observed_alignment curator fact } in
+        { state = World.lifecycle_to_string fact.lifecycle; title = fact.claim
+        ; detail = Keeper_memory_os_types.category_to_string fact.category; context = None
+        ; at_ms = None; actor = None; supporters = View.supporting_keepers fact
+        ; origin; links = []; missing_relation = false }
+      in
+      let items = Numbers.map item requested in
       let connect items (edge : World.world_edge) =
         match Facts.find_opt edge.from_fact_id wanted, Facts.find_opt edge.to_fact_id wanted with
         | Some (source, _), Some (target, _) when source <> target ->
@@ -238,10 +258,10 @@ let current ~reads_keeper ~base_path ~positions ~target wanted =
           Numbers.update n (Option.map (fun item -> { item with missing_relation = true })) items
         | _ -> items
       in
-      Ok (without_period (List.fold_left connect items edges)))
+      Ok (without_period ?curator (List.fold_left connect items edges)))
 ;;
 
-let resolve ~base_path ~reads_keeper ~target ~positions ~period references =
+let resolve ~previous ~base_path ~reads_keeper ~target ~positions ~period references =
   let rec collect changes facts = function
     | [] ->
       (match Numbers.is_empty changes, Facts.is_empty facts, period with
@@ -250,7 +270,7 @@ let resolve ~base_path ~reads_keeper ~target ~positions ~period references =
          (match target with
           | Matches n when n <> Numbers.cardinal changes -> Error Invalid
           | Matches _ | Scene | Compare _ | Pinned _ -> history ~reads_keeper ~base_path ~period changes)
-       | true, false, None -> current ~reads_keeper ~base_path ~positions ~target facts
+       | true, false, None -> current ~previous ~reads_keeper ~base_path ~positions ~target facts
        | _, false, _ -> Error Invalid)
     | (n, Change seq) :: rest ->
       if Numbers.mem seq changes then Error Invalid
@@ -265,7 +285,7 @@ let resolve ~base_path ~reads_keeper ~target ~positions ~period references =
 let read ~base_path ~reads_keeper ~target ~period references =
   if Option.exists (fun p -> target <> Scene || p.to_unix > Time_compat.now ()) period
   then Error Invalid
-  else resolve ~base_path ~reads_keeper ~target ~positions:None ~period references
+  else resolve ~previous:None ~base_path ~reads_keeper ~target ~positions:None ~period references
 ;;
 
 let recheck ~base_path ~reads_keeper ~target references previous coverage =
@@ -274,7 +294,8 @@ let recheck ~base_path ~reads_keeper ~target references previous coverage =
     | Used ns, Scene -> Some (Positions.of_list ns)
   in
   let period = Option.map fst previous.checked_period in
-  let* items = resolve ~base_path ~reads_keeper ~target ~positions ~period references in
+  let* items = resolve ~previous:previous.curator ~base_path ~reads_keeper ~target
+      ~positions ~period references in
   let agrees n before =
     match find items n with
     | None -> false

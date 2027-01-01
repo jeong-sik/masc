@@ -1103,8 +1103,19 @@ it('extends by whole TAB attacks from a pending fret and shrinks back without mo
   expect(picked()).toBe(1)
   type(field, 'Shift+ArrowLeft', 'Control+c', 'Control+ArrowRight', 'Control+v')
   const { notes, sheet } = await saved()
-  expect(notes.Lead).toEqual([0, 1920].flatMap(at => [[at, 64, 480], [at, 62, 480], [at + 960, 76, 480]]))
-  expect(sheet.staves[0].positions.map(p => p.string).sort()).toEqual([1, 1, 1, 1, 2, 2])
+  expect(notes.Lead).toEqual([0, 1920].flatMap(at => [[at, 64, 480], [at, 62, 480], [at + 960, 71, 480]]))
+  expect(sheet.staves[0].positions.map(p => p.string).sort()).toEqual([1, 1, 2, 2, 2, 2])
+})
+
+it('keeps a chosen low string across bar navigation, including the unwritten bar', async () => {
+  const { field, bar, saved } = await studio([lead([])])
+  bar(1)
+  field('snap').value = '4'
+  field('snap').dispatchEvent(new Event('change'))
+  type(field, 'ArrowDown', 'ArrowDown', '0', 'm', 'ArrowRight', '7', 'Meta+ArrowRight', '1', '2', 'Enter')
+  const { notes, sheet } = await saved()
+  expect(notes.Lead).toEqual([[0, 55, 480], [1920, 62, 480], [3840, 67, 480]])
+  expect(sheet.staves[0].positions.map(p => p.string)).toEqual([3, 3, 3])
 })
 
 it('copies the just-finished bar, pastes after the song and reverses that paste in a single step', async () => {

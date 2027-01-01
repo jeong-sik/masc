@@ -590,9 +590,9 @@ export function mountStudio(host, bridge) {
   const played = () => loop ?? { startTick: 0, endTick: maxTick }
   // The page can stand before the range that repeats, or at the end, where nothing begins any more.
   const standing = () => clamp(tick, played().startTick, played().endTick - 1)
-  function seek(value, follow = true, refresh = drawRoll) {
+  function seek(value, follow = true, refresh = drawRoll, cursor = null) {
     pausedTick = null
-    entry = null
+    entry = cursor
     const page = first
     updateTime(value, follow)
     player.move(songMidi, wish(), standing())
@@ -758,6 +758,20 @@ export function mountStudio(host, bridge) {
   const palette = () => colors
   const canAppendBar = () => view === 'score' && mode === 'idle' && writable() &&
     !song.id.startsWith('native-') && ['phrase', 'midi', 'dawproject'].includes(song.kind)
+  // Keep the chosen TAB string even when the caret and playhead have
+  // different jobs. A future bar is a place to write, not yet to play.
+  function focusBar(at) {
+    const note = lead() ?? insertionPoint()
+    const string = view === 'score' ? entry?.string ?? (note.id && notation.stringOf(note.id)) : undefined
+    const cursor = string || at >= maxTick ? { tick: at, pitch: note.pitch, velocity: note.velocity, string, bar: true } : null
+    picked = []
+    if (at < maxTick) seek(at, true, drawRoll, cursor)
+    else {
+      entry = cursor
+      markRange(selectedTrack, at, at)
+      drawRoll()
+    }
+  }
   // Both the timeline and the score address the whole song, including
   // bars beyond the rendered page. Keep one end fixed while extending.
   function rangeKey(id, direction, extend, byBar = false) {
@@ -772,14 +786,10 @@ export function mountStudio(host, bridge) {
     if (target >= maxTick && !(byBar && target === maxTick && canAppendBar())) return
     const next = selectionBar(timing, target, Math.max(maxTick, target + 1))
     if (!next) return
-    if (target >= maxTick) {
-      const note = lead() ?? insertionPoint()
-      const string = entry?.string ?? notation.stringOf(note.id)
-      entry = { tick: next.startTick, pitch: note.pitch, velocity: note.velocity, string, bar: true }
-      picked = []
+    if (target >= maxTick) return focusBar(next.startTick)
+    if (byBar) {
       markRange(id, next.startTick, next.startTick)
-      drawRoll()
-      return
+      return focusBar(next.startTick)
     }
     picked = []
     entry = null
@@ -950,11 +960,7 @@ export function mountStudio(host, bridge) {
       if (picked.length) markPickedBars()
       else if (!range) markRange(selectedTrack, tick, tick)
       if (!range) return
-      picked = []
-      if (entry && range.startTick >= maxTick) {
-        entry = { ...entry, tick: range.startTick, bar: true }
-        drawRoll()
-      } else seek(range.startTick)
+      focusBar(range.startTick)
     },
     moveKey(semitones) {
       if (busy || !range || !semitones) return
@@ -2092,7 +2098,7 @@ export function mountStudio(host, bridge) {
     writeLabel(ui.entryHint, view !== 'score' || n || !writable() ? ''
       : ui.profile.value === 'numbered' ? '1~7로 음을 고르고 Enter나 화살표로 넣으세요.'
         : !frets ? '넣을 자리를 누르고 Enter를 누르세요.'
-          : entry ? '프렛 번호 → · Shift+←→ 음 선택 · M 마디 선택' : '숫자로 프렛 입력 · ←→ 마디 이동 · Shift+←→ 마디 선택')
+          : entry && !entry.bar ? '프렛 번호 → · Shift+←→ 음 선택 · M 마디 선택' : '숫자로 프렛 입력 · ←→ 마디 이동 · Shift+←→ 마디 선택')
   }
   function drawScore(updateCursor = true) {
     if (inspecting || view !== 'source' || !score || !song) return
@@ -2184,7 +2190,7 @@ export function mountStudio(host, bridge) {
     if (busy || inspecting || !song || song.kind === 'audio' || !track()) return
     if (under) pickUnder(under)
     if (!picked.length && !range) return
-    pointed.open(event, picked.length ? 'notes' : entry ? 'place' : 'bars', { hears: view === 'score' })
+    pointed.open(event, picked.length ? 'notes' : entry && !entry.bar ? 'place' : 'bars', { hears: view === 'score' })
   }
   function openRangeMenu(id) {
     if (busy || !song || !proposals) return false

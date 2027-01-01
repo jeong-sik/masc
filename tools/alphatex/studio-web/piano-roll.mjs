@@ -165,24 +165,41 @@ export function observeStudioGestures(host, unsupported) {
   }
 }
 
-// Only the position and shape of the marks appear in the track overview.
-function sameLane(a, b) {
-  return a === b || (a.length === b.length && a.every((n, i) => {
-    const other = b[i]
-    return n === other || (n.tick === other.tick && n.duration === other.duration && n.pitch === other.pitch)
-  }))
+// One buffer per painted row, shared by the extent and drawing passes.
+// Keep source coordinates (pitch, tick, duration) so a resize needs no
+// rebuild. Neither the notes nor the undo history own this buffer.
+const valuesPerNote = 3
+function updatePoints(points, notes, previous) {
+  let changed = false
+  for (let i = 0, j = 0; i < notes.length; i++, j += valuesPerNote) {
+    const n = notes[i]
+    if (n === previous?.[i]) continue
+    if (points[j] === n.pitch && points[j + 1] === n.tick && points[j + 2] === n.duration) continue
+    points[j] = n.pitch
+    points[j + 1] = n.tick
+    points[j + 2] = n.duration
+    changed = true
+  }
+  return changed
 }
 
-function paintLaneNotes({ ctx, width, height }, notes, scale, low, high) {
+function updateLaneNotes(row, notes) {
+  const previous = row.track?.notes
+  if (previous === notes) return false
+  if (previous?.length !== notes.length) row.points = undefined
+  return !row.points || updatePoints(row.points, notes, previous)
+}
+
+function paintLaneNotes({ ctx, width, height }, points, scale, low, high) {
   // When even the shortest marks cannot fit side by side, keep one
   // overlapping span per pixel row. An edit can move a note backwards
   // in time, so check both ends before joining. Never fill a gap.
   const minWidth = 1.5
-  const spans = notes.length * minWidth > width ? new Map() : null
-  for (const n of notes) {
-    const y = Math.round(height - 7 - (high === low ? 0.5 : (n.pitch - low) / (high - low)) * (height - 15))
-    const x = n.tick * scale
-    const size = Math.max(minWidth, n.duration * scale - 0.6)
+  const spans = points.length / valuesPerNote * minWidth > width ? new Map() : null
+  for (let j = 0; j < points.length; j += valuesPerNote) {
+    const y = Math.round(height - 7 - (high === low ? 0.5 : (points[j] - low) / (high - low)) * (height - 15))
+    const x = points[j + 1] * scale
+    const size = Math.max(minWidth, points[j + 2] * scale - 0.6)
     if (!spans) {
       ctx.fillRect(x, y, size, 2)
       continue
@@ -253,15 +270,20 @@ export function arrangementView(root, ruler, palette, actions) {
     ctx.fillStyle = colors.grid
     for (const mark of marks(width)) ctx.fillRect(Math.round(mark.tick * scale), 0, 1, height)
     if (!track.notes.length) return
+    if (!row.points) {
+      row.points = new Float64Array(track.notes.length * valuesPerNote)
+      updatePoints(row.points, track.notes)
+    }
+    const points = row.points
     let low = 127,
       high = 0,
       start = Infinity,
       end = 0
-    for (const n of track.notes) {
-      low = Math.min(low, n.pitch)
-      high = Math.max(high, n.pitch)
-      start = Math.min(start, n.tick)
-      end = Math.max(end, n.tick + n.duration)
+    for (let j = 0; j < points.length; j += valuesPerNote) {
+      low = Math.min(low, points[j])
+      high = Math.max(high, points[j])
+      start = Math.min(start, points[j + 1])
+      end = Math.max(end, points[j + 1] + points[j + 2])
     }
     const x = start * scale,
       w = Math.max(1, (end - start) * scale)
@@ -270,7 +292,7 @@ export function arrangementView(root, ruler, palette, actions) {
     ctx.fillRect(x, 3, w, height - 6)
     ctx.globalAlpha = 0.85
     ctx.fillRect(x, 3, Math.max(w, 1), 2)
-    paintLaneNotes(result, track.notes, scale, low, high)
+    paintLaneNotes(result, points, scale, low, high)
     ctx.globalAlpha = 1
   }
   const laneLabel = name => name + ' 구간 선택. 위아래로 트랙 이동, 좌우로 마디 이동, Shift+좌우로 선택.' +
@@ -384,7 +406,8 @@ export function arrangementView(root, ruler, palette, actions) {
         rows.set(t.id, item)
       }
       live.add(t.id)
-      if (gridChanged || item.index !== index || !sameLane(item.track.notes, t.notes)) changed.push(item)
+      const notesChanged = updateLaneNotes(item, t.notes)
+      if (gridChanged || item.index !== index || notesChanged) changed.push(item)
       if (item.index !== index) {
         writeLabel(item.number, String(index + 1).padStart(2, '0'))
         item.row.style.setProperty('--track', trackColor(index))
@@ -847,8 +870,10 @@ export function pianoRoll(container, palette, actions) {
       drawLoop()
       showSelection()
     }
-    if (ended?.change) {
-      if (restore) redraw()
+    // A drop paints the new selection synchronously. Writing the old
+    // coordinates first can force layout at the next canvas text draw.
+    if (ended?.change && restore) {
+      redraw()
       showSelection()
     }
     return ended
@@ -894,7 +919,10 @@ export function pianoRoll(container, palette, actions) {
       actions.change(effect(start, p, grid), moved || p.velocity !== start.velocity)
       // An accepted edit already painted the new state. Restore a preview
       // when the edit was refused or the pointer returned to its origin.
-      if (start.change && state === before) redraw()
+      if (start.change && state === before) {
+        redraw()
+        showSelection()
+      }
     }
   }
   canvas.onpointercancel = canvas.onlostpointercapture = (e) => {

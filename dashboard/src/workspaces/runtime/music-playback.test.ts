@@ -275,7 +275,23 @@ it('shows the snapped roll edit before release, then discards a cancelled move o
   expect(read('pitch')).toContain('C4')
   expect(field('undo').disabled).toBe(true)
   await move()
+  // Releasing back at the origin accepts no edit but must end the preview.
+  pointer('pointerup', 80, 150)
+  expect(read('pitch')).toContain('C4')
+  expect(field('undo').disabled).toBe(true)
+  await move()
+  // The preview already has the correct coordinates. A trip through
+  // the old ones here makes the canvas lay out the editor again.
+  const observer = new MutationObserver(() => {})
+  for (const part of ['pitch', 'time']) {
+    observer.observe(host.querySelector('.ms-roll-' + part)!, { characterData: true, childList: true, subtree: true })
+  }
   pointer('pointerup', 332, 130)
+  const changes = observer.takeRecords()
+  observer.disconnect()
+  expect(changes).toHaveLength(0)
+  expect(read('pitch')).toContain('D4')
+  expect(field('pitch').valueAsNumber).toBe(62)
   expect(field('tick').valueAsNumber).toBe(1.25)
   // A lost pointer while stretching must leave the move intact.
   pointer('pointerdown', 410, 130)
@@ -294,6 +310,33 @@ it('shows the snapped roll edit before release, then discards a cancelled move o
   field('stop').click()
   field('save').click()
   await vi.waitFor(() => expect(kept.notes()).toEqual([[[600, 62]]]))
+})
+
+it('restores the selected note and its properties after a drop onto an occupied pitch', async () => {
+  const kept = savedSong(midiSourceFromTracks([[...track(0, 'Keys', 60).slice(0, -1),
+    { kind: 'channel', tick: 480, bytes: [0x90, 62, 90] },
+    { kind: 'channel', tick: 720, bytes: [0x80, 62, 0] },
+    { kind: 'meta', tick: 1920, type: 0x2f, data: [] },
+  ]], { ppq: 480 }))
+  const { host, field, files } = await studio(kept.open(), 'Keys', kept.reply)
+  const { pointer } = notesOf(field)
+  const properties = host.querySelector<HTMLButtonElement>('.ms-roll-properties')!
+  const pitch = host.querySelector('.ms-roll-pitch')!
+  pointer('pointerdown', 80, 150)
+  pointer('pointermove', 280, 130)
+  await vi.waitFor(() => expect(pitch.textContent).toContain('D4'))
+  expect(properties.hidden).toBe(true)
+  pointer('pointerup', 280, 130)
+  expect(field('message').textContent).toContain('겹칩니다')
+  expect(properties.hidden).toBe(false)
+  expect(pitch.textContent).toContain('C4')
+  expect(field('pitch').valueAsNumber).toBe(60)
+  expect(field('tick').valueAsNumber).toBe(0)
+  expect(field('undo').disabled).toBe(true)
+  field('play').click()
+  await vi.waitFor(() => expect(files.at(-1)?.notes).toMatchObject([
+    { start: 0, pitch: 60 }, { start: 480, pitch: 62 },
+  ]))
 })
 
 it('keeps a moved note addressable across distant pages, deletion, undo and reselecting its neighbour', async () => {

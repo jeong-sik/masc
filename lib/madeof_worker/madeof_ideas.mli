@@ -7,7 +7,9 @@ module Laws = Madeof_ideas_laws
 (** {1 Facts} *)
 
 type sheet = private { text : string; ids : string list }
-(** A Markdown text with tables whose first column numbers the facts. *)
+(** A Markdown text and the unambiguous spellings of its fact numbers.
+    Only a table data row with content beyond its first cell is a fact.
+    A number in emphasis or code also accepts its plain spelling. *)
 
 val sheet : string -> (sheet, string) result
 (** The refusal continues a sentence that begins with what holds the facts. *)

@@ -257,6 +257,36 @@ let a_restart_loses_nothing state_folder =
   Alcotest.(check string) "the same call is the same page" name (gather client page);
   names "and asks nobody again" [ "idea_2"; "idea_3" ] (outputs (waiting client))
 
+let facts_are_numbered_by_data_rows state_folder =
+  let header = "| 번호 | 사실 |\n| --- | --- |\n" in
+  let example = "```markdown\n" ^ header ^ "| F9 | 예시 |\n```\n" in
+  let with_facts text = ("facts", `String text) :: List.remove_assoc "facts" page in
+  let name = run state_folder (fun client ->
+      ignore (observe client);
+      List.iter (fun text -> refused client "madeof_ideas" (with_facts text))
+        [ example; header; header ^ "| F1 |   |\n"; header ^ "| F1 |　|\n";
+          sheet ^ "\n" ^ header ^ "| F2 | 다른 사실 |\n" ];
+      let file = [ "example", { Call.mime_type = "text/markdown"; bytes = example } ] in
+      refused client "madeof_ideas" ~files:file (("facts_file", `String "example") :: List.remove_assoc "facts" page);
+      names "no questions about examples, empty rows or ambiguous numbers" [] (outputs (waiting client));
+      let text = example ^ "\n" ^ sheet ^ "| `A|B` | 첫 번째 관찰 |\n\n" ^ header ^ "| F 3 | 다른 관찰 |\n" in
+      let name = gather client (with_facts text) in
+      List.iter (fun (part, id) ->
+          let before = asked part (waiting client) in
+          answer client before (idea ~facts:[ id ] "근거가 없는 시안");
+          let again = asked part (waiting client) in
+          check "ask again about the unsupported citation" false (String.equal before.request_id again.request_id);
+          check "give the reason" true (has "last_answer_was_not_usable" (told again)))
+        [ "idea_1", "F9"; "idea_2", "F*1"; "idea_3", "F3" ];
+      name) in
+  run state_folder @@ fun client ->
+  let reply part facts title = answer client (asked part (waiting client)) (idea ~facts title) in
+  reply "idea_1" [ "F2"; "A|B" ] "첫 시안";
+  reply "idea_2" [ "**F2**"; "F 3" ] "둘째 시안";
+  reply "idea_3" [ "번호" ] "제목을 인용한 시안";
+  names "only data rows support a retained idea" [ "첫 시안"; "둘째 시안" ] (kept (read client name));
+  names "the header is not a third fact" [] (outputs (waiting client))
+
 let a_sheet_can_be_a_file state_folder =
   run state_folder @@ fun client ->
   refused client "madeof_ideas" page;  (* The settings come with the first observation. *)
@@ -369,6 +399,7 @@ let () =
       case "a page goes on when nobody can answer" a_page_goes_on_when_nobody_can_answer;
       case "a restart loses nothing" a_restart_loses_nothing ];
     "what it is given", [
+      case "only data rows number the facts" facts_are_numbered_by_data_rows;
       case "a sheet can be a file" a_sheet_can_be_a_file;
       case "an installation brings its preset" an_installation_brings_its_preset;
       case "the ways that suit a question go first" the_ways_that_suit_a_question_go_first;

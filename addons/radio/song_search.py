@@ -11,11 +11,11 @@ from typing import assert_never
 from air import AirEngine
 from hub import BroadcastHub
 from inputs import Refusal, require_enum, require_int, require_str
-from models import SegmentKind, TrackSource, apple_song_id, keeper_track, plain, slug, spotify_track_uri, video_id
+from models import TrackSource, apple_song_id, keeper_track, plain, slug, spotify_track_uri, video_id
 import reserve_desk
 from search import AutomaticFiles, ComparisonPool, Gaps, TrackSearcher, Unregistered, _probe_duration_sync
 from song_choices import unified_song_choices
-from station_status import status_payload
+from station_status import PresenterClock, status_payload
 
 LOG = logging.getLogger("radio.search")
 
@@ -226,18 +226,18 @@ def _presenter_result(air: AirEngine, hub: BroadcastHub, actor: str | None, revi
     context = air.scripts.music_context(ch, actor, now) if "comparison" in result else None
     if context:
         result["music_context"] = context
-    offer = context and reserve_desk.has_proposal(air, ch, actor, now)
     rows = result["tracks"] + result.get("comparison", {}).get("tracks", [])
-    timing = (rows and ch.shows and air.breaks and air.effective_host(ch, now, station.tz())[0] == actor
-              and (playing := air.current_air(ch, now, observe=True)) and playing["kind"] == SegmentKind.TRACK)
-    if not (offer or timing):
-        return result
-    # Reuse the microphone's actual decision, including pending requests and
-    # panel turns. Never attach the rest of the station view to a search.
-    channel = status_payload(air, hub, actor, channel_id, station, 0, files=files, now=now)["channel"]
-    if offer and (choice := channel.get("music_reserve", {}).get("curation", {}).get("offer")):
-        context["music_offer"] = choice
-    if timing and (notice := channel["next_break"].get("timed_notice")):
+    notice = None
+    if context and reserve_desk.has_proposal(air, ch, actor, now):
+        # Returning from a guest can make an existing offer readable
+        # before the desk may cue the mic. Use the same authorized view.
+        channel = status_payload(air, hub, actor, channel_id, station, 0, files=files, now=now)["channel"]
+        if choice := channel.get("music_reserve", {}).get("curation", {}).get("offer"):
+            context["music_offer"] = choice
+        notice = channel["next_break"].get("timed_notice")
+    elif rows and ch.shows and air.breaks and air.effective_host(ch, now, station.tz())[0] == actor:
+        notice = PresenterClock(air, station, ch, now, actor).notice()
+    if rows and notice:
         result["timed_notice"] = notice
         for row in rows:
             row["notice_margin_seconds"] = notice["seconds_after_track"] - row["seconds"]

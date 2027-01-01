@@ -384,7 +384,8 @@ let test_capture_receipt_follows_the_final_attempt () =
       Alcotest.(check bool) "no borrowed input" true (member "input_tokens" result = `Null)
     in
     let link receipt =
-      "prompt_capture_id", Json_encode.option (fun d -> `String (Agent_core_sha256.to_hex d)) receipt
+      "prompt_capture_id",
+      (match receipt with None -> `Null | Some d -> `String (Agent_core_sha256.to_hex d))
     in
     publish [];
     Alcotest.(check string) "old settlements describe the turn only" "turn"

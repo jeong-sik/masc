@@ -363,7 +363,7 @@ let with_spawned_client ?(on_context_submission = fun _ -> ()) ?authorize_input 
       ~finally:(fun () -> terminate_spawned_process ~sw ~clock proc stdin_w)
       (fun () ->
          run
-           { send
+           { Runtime_codex_wire.send
            ; send_context
            ; receive
            ; turn_dispatched

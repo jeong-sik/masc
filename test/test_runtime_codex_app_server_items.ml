@@ -202,6 +202,9 @@ let test_image_echo_bounds () =
   refused "changed bytes" (after (user_message "item/completed" [a; a] ^ "\n"));
   refused "no credit for an omitted image" (after (user_message "item/completed" [a] ^ "\n"));
   refused "wrong notification" (after (user_message "other" urls ^ "\n"));
+  let request = user_message "item/tool/call" urls in
+  refused "server tool request with the same images"
+    (after ({|{"id":5,|} ^ String.sub request 1 (String.length request - 1) ^ "\n"));
   refused "duplicate JSON keys in an echo"
     (after ({|{"method":"item/completed",|} ^ String.sub echo 1 (String.length echo - 1) ^ "\n"));
   refused "text outside the ordinary limit"

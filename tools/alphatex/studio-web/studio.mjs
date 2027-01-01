@@ -1289,7 +1289,12 @@ export function mountStudio(host, bridge) {
     return kept === sections ? next : { ...next, sheet: { ...next.sheet, sections: kept } }
   }
   const settled = next => next.audioEdit ? next : inKeyToTheEnd(keptNotation(next))
-  function commit(next, edit) { takeStep(settled(next), stepHere(edit)) }
+  function preparedEdit(next) {
+    const state = settled(next)
+    takes?.checkShared(draft, state)
+    return state
+  }
+  function commit(next, edit) { takeStep(preparedEdit(next), stepHere(edit)) }
   function stepHere(edit) {
     const step = stepTo(draft, edit)
     return takes?.marks(step) ?? step
@@ -1959,7 +1964,7 @@ export function mountStudio(host, bridge) {
   // Notes for some tracks in the place of what sounds there between two ticks.
   // What a note held past them has left keeps its string.
   function inPlace({ startTick, endTick }, lanes, within = draft) {
-    if (within === draft) takes?.checkPlacement(draft, startTick, endTick, lanes, { replace: true })
+    if (within === draft) takes?.checkPlacement(startTick, endTick, lanes)
     const edits = new Map(), positions = new Map(), cutShort = [], fragments = []
     for (const { t, notes, fingers = [] } of lanes) {
       const strings = stringsFor(within.sheet, t), joins = joinsFor(within.sheet, t), held = []
@@ -1992,12 +1997,13 @@ export function mountStudio(host, bridge) {
     if (song.midi) checkedDraft(song, next)
     if (fragments && takes && startTick >= takes.range.startTick && endTick <= takes.range.endTick)
       takes.include(fragments)
+    const state = preparedEdit(next)
     notePlayer.stop()
     picked = []
     entry = cursor
     rangeAnchor = startTick
     rangeFocus = endTick - 1
-    commit(next, edit)
+    takeStep(state, stepHere(edit))
   }
   // Bars of one track go to the track that is chosen now, and bars of every track to their own.
   function pasteBars(insert = false) {
@@ -2051,7 +2057,7 @@ export function mountStudio(host, bridge) {
     if (takes && added.length) {
       const start = added.reduce((min, note) => Math.min(min, note.tick), Infinity)
       const end = added.reduce((max, note) => Math.max(max, note.tick + note.duration), 0)
-      takes.checkPlacement(draft, start, end, [{ t, notes: added }], { replace: false })
+      takes.checkPlacement(start, end)
     }
     if (editOverlaps(draft, t, added.map((n) => [undefined, n]))) {
       message('붙일 자리에 같은 높이의 음이 이미 있습니다. 그 음을 지우거나 다른 자리를 고르세요.')

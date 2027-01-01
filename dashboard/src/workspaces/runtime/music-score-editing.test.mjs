@@ -72,7 +72,7 @@ it('picks the notes that a drag passes within one bar, and whole bars once it le
 })
 
 const press = (host, id) => {
-  host.querySelector('[data-el=paper] [data-note-id=' + id + '] rect').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 }))
+  host.querySelector('[data-el=paper] [data-note-id="' + id + '"] rect').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 }))
   host.querySelector('[data-el=paper]').dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 1 }))
 }
 
@@ -250,6 +250,37 @@ it('refuses to overwrite a split tail, then lets the original ring across it aft
   type(field, 'Control+v', 'a')
   expect(field('takes').querySelector('[data-take=A]').getAttribute('aria-pressed')).toBe('true')
   expect((await saved()).notes.Lead).toEqual([[0, 64, 4800], [5760, 64, 480]])
+})
+
+it('checks a typed fret and its properties against the inactive sustain after moving the split tail', async () => {
+  const { host, field, bar, saved } = await studio([lead([note('through', 0, 64, 4800)])])
+  const frets = () => [...field('paper').querySelectorAll('[data-part=tab]')].map(node => node.dataset.noteId)
+  bar(2)
+  type(field, 'b', 'Control+x')
+  const tail = frets().find(id => id !== 'through')
+  press(host, tail)
+  type(field, 'ArrowUp')
+  bar(3)
+  field('snap').value = '4'
+  field('snap').dispatchEvent(new Event('change'))
+  // B freed the open E string here. A still holds E into the third bar.
+  type(field, '0', 'Enter')
+  expect(field('notice').classList.contains('is-error')).toBe(true)
+  expect(new Set(frets())).toEqual(new Set(['through', tail]))
+  type(field, '2', 'Enter')
+  const added = frets().find(id => id !== 'through' && id !== tail)
+  press(host, added)
+  expect(field('pitch').value).toBe('66')
+  type(field, 'i')
+  field('pitch').value = '64'
+  field('pitch').dispatchEvent(new Event('input', { bubbles: true }))
+  field('apply').click()
+  expect(field('notice').classList.contains('is-error')).toBe(true)
+  field('cancelProperties').click()
+  expect(field('pitch').value).toBe('66')
+  type(field, 'a')
+  expect(field('takes').querySelector('[data-take=A]').getAttribute('aria-pressed')).toBe('true')
+  expect((await saved()).notes.Lead).toEqual([[0, 64, 4800], [3840, 66, 480]])
 })
 
 it('keeps a key free for an inactive longer take and allows other pitches at that beat', async () => {

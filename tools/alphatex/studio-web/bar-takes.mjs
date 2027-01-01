@@ -5,8 +5,7 @@ import { emptySheet, instrumentFor, joinsFor, playable, sameScoreValue, stringsF
 import { fields, fingering, keptNotation, notesIn, rewritten, withJoins } from './score-draft.mjs'
 import { joined } from './section-keys.mjs'
 import { isSameState } from './song-merge.mjs'
-import { noteCandidates, notesFor } from './note-index.mjs'
-import { keyIn, meets } from './note-edits.mjs'
+import { noteById, noteCandidates, notesFor } from './note-index.mjs'
 
 export const takeNames = ['A', 'B', 'C']
 export const takeKeys = takeNames.map(name => name.toLowerCase())
@@ -89,6 +88,18 @@ export function barTakes(range, draft, { past, future, loop }) {
   // outside the selection. Only those fragments travel with the take.
   const fragments = new Map()
   const isIn = (name, state) => withBarsOf(state, left.get(name), range, fragments) === state
+  // Edits within a take and changes to its cut notes do not add a shared
+  // attack. Only check other versions when a shared key or time changes.
+  function changesSharedNotes(track, before) {
+    if (track.notes === before?.notes) return false
+    const linked = fragments.get(track.id)
+    return track.notes.some((note, index) => {
+      if (note === before?.notes[index] || linked?.has(note.id) ||
+        note.tick >= range.startTick && note.tick < range.endTick) return false
+      const was = before && noteById(before.notes, note.id)
+      return !was || was.pitch !== note.pitch || was.tick !== note.tick || was.duration !== note.duration
+    })
+  }
   return {
     range, loop,
     same: (a, b) => isSameIn(range, a, b, fragments),
@@ -99,15 +110,26 @@ export function barTakes(range, draft, { past, future, loop }) {
       }
     },
     renamed: renameFragments(fragments),
-    // A whole bar clears every sound on the target track. A note paste
-    // only needs the same MIDI key to be free. Check inactive versions
-    // too, since they can still hold the original unsplit note.
-    checkPlacement(draft, start, end, targets, { replace }) {
+    // Use the switch itself to validate new notes, moves, resizes, chords
+    // and pasted notes alike. No history or active take is changed here.
+    checkShared(before, next) {
+      if (left.size < 2) return
+      const prior = new Map(lanes(before).map(track => [track.id, track]))
+      if (!lanes(next).some(track => changesSharedNotes(track, prior.get(track.id)))) return
+      for (const [name, version] of left) {
+        if (name === active) continue
+        try { withBarsOf(next, version, range, fragments) }
+        catch (error) { throw new Error(name + '안과 함께 쓸 수 없습니다. ' + error.message, { cause: error }) }
+      }
+    },
+    // Whole bars also erase what used to sound there, including the
+    // silent part of a pasted bar. Protect the other side of a cut.
+    checkPlacement(start, end, replacements = []) {
       if (start >= range.startTick && end <= range.endTick) return
       if (start < range.endTick && end > range.startTick)
         throw new Error('비교 구간의 경계를 넘습니다. 구간 안에 맞추거나 비교를 끝내고 다시 시도하세요.')
-      for (const { t, notes } of targets) {
-        const linked = fragments.get(t.id), key = keyIn(draft, t)
+      for (const { t } of replacements) {
+        const linked = fragments.get(t.id)
         for (const [name, version] of left) {
           const track = name === active ? t : lanes(version).find(other => other.id === t.id)
           if (!track) continue
@@ -115,8 +137,7 @@ export function barTakes(range, draft, { past, future, loop }) {
             const until = note.tick + note.duration
             if (note.tick >= end || until <= start) continue
             if (!linked?.has(note.id) && (note.tick >= range.endTick || until <= range.startTick)) continue
-            if (replace || notes.some(added => key(note) === key(added) && meets(note, added)))
-              throw new Error(t.name + ' 트랙에서 비교하는 마디와 이어진 음이 있습니다. 비교를 끝내거나 이어진 마디를 함께 비교하세요.')
+            throw new Error(t.name + ' 트랙에서 비교하는 마디와 이어진 음이 있습니다. 비교를 끝내거나 이어진 마디를 함께 비교하세요.')
           }
         }
       }

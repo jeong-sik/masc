@@ -348,4 +348,20 @@ export async function checkGuitarKeys(page, app, directory) {
     await el('duration').press('Escape')
     assert(await paper.evaluate(node => document.activeElement === node))
   }
+
+  // B can move its shortened note up a semitone. A still holds the
+  // original pitch. A new attack on string 2 would be shared by both.
+  await keys('1', '7', 'Enter')
+  assert.equal(await fret(), '17')
+  await keys('Escape')
+  await app.locator('[data-tool=palette] button[title="8분음표"]').click()
+  await keys('ArrowDown', '1', '2', 'Enter')
+  assert(await el('notice').evaluate(node => node.classList.contains('is-error')))
+  await keys('1', '1', 'Enter')
+  const writtenFrets = () => paper.locator('[data-part=tab] .ms-sheet-number').allTextContents()
+  assert((await writtenFrets()).includes('11'))
+  await paper.press('a')
+  await el('stop').click()
+  const restored = await writtenFrets()
+  assert(restored.includes('11') && restored.includes('16') && !restored.includes('17'))
 }

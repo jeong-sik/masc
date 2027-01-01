@@ -35,7 +35,7 @@ function laneIn({ parts }, track) {
   const lane = partLane(track)
   return () => lane
 }
-export function keyIn(song, track) {
+function keyIn(song, track) {
   const laneOf = laneIn(song, track)
   return note => laneOf(note) + ' ' + note.pitch
 }

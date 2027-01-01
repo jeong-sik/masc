@@ -52,6 +52,32 @@ it('spans the earliest attack through the longest release across moved notes', (
   expect(interval()).toEqual([70, 75])
 })
 
+it('centers a single pitch again after undoing an edit that widened the pitch range', () => {
+  const { draw, interval, marks, covers } = lane()
+  const first = { tick: 0, duration: 100, pitch: 0 }
+  const held = { tick: 200, duration: 500, pitch: 0 }
+  const last = { tick: 900, duration: 100, pitch: 0 }
+  const original = [first, held, last]
+  draw(original)
+  const middle = marks[0].y
+  function expectOriginal() {
+    expect(interval()).toEqual([0, 100])
+    for (const x of [1, 21, 91]) expect(covers(x, middle)).toBe(true)
+  }
+  expectOriginal()
+
+  // Both outer attacks move inside the held note. Its release now ends
+  // the strip, even though the highest note has a later attack.
+  draw([{ ...first, tick: 500, pitch: 127 }, held, { ...last, tick: 300 }])
+  expect(interval()).toEqual([20, 70])
+  expect(covers(51, marks.find(({ y }) => y < middle)?.y)).toBe(true)
+  expect(covers(68, marks.find(({ y }) => y > middle)?.y)).toBe(true)
+  expect(covers(51, middle)).toBe(false)
+
+  draw(original)
+  expectOriginal()
+})
+
 it('keeps rests and pitch rows separate even after notes cross in both directions', () => {
   const { draw, marks, covers } = lane()
   const notes = Array.from({ length: 200 }, (_, i) => [

@@ -190,6 +190,21 @@ function updateLaneNotes(row, notes) {
   return !row.points || updatePoints(row.points, notes, previous)
 }
 
+function laneExtent(points) {
+  let low = 127,
+    high = 0,
+    start = Infinity,
+    end = 0
+  for (let j = 0; j < points.length; j += valuesPerNote) {
+    const pitch = points[j], tick = points[j + 1], release = tick + points[j + 2]
+    if (pitch < low) low = pitch
+    if (pitch > high) high = pitch
+    if (tick < start) start = tick
+    if (release > end) end = release
+  }
+  return { low, high, start, end }
+}
+
 function paintLaneNotes({ ctx, width, height }, points, scale, low, high) {
   // When even the shortest marks cannot fit side by side, keep one
   // overlapping span per pixel row. An edit can move a note backwards
@@ -275,16 +290,7 @@ export function arrangementView(root, ruler, palette, actions) {
       updatePoints(row.points, track.notes)
     }
     const points = row.points
-    let low = 127,
-      high = 0,
-      start = Infinity,
-      end = 0
-    for (let j = 0; j < points.length; j += valuesPerNote) {
-      low = Math.min(low, points[j])
-      high = Math.max(high, points[j])
-      start = Math.min(start, points[j + 1])
-      end = Math.max(end, points[j + 1] + points[j + 2])
-    }
+    const { low, high, start, end } = laneExtent(points)
     const x = start * scale,
       w = Math.max(1, (end - start) * scale)
     ctx.globalAlpha = 0.17

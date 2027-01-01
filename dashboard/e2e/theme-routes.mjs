@@ -557,19 +557,24 @@ export async function checkWebhookConditions({ page, size, capture, visit }) {
   const repo = await add(3, '/repository/full_name', 'exact')
   await repo.getByRole('textbox', { name: '비교할 문자열', exact: true }).fill('team/project', wait)
   const context = form.getByLabel('Keeper에 전달할 정보')
-  await context.selectOption('github_public_pull_request', wait)
-  await context.scrollIntoViewIfNeeded(wait)
-  await capture(page, 'webhook-context-' + size)
   const endpoint = '**/api/v1/lane-addons/declaration/edit'
   await page.route(endpoint, route => route.fulfill({ status: 400, json: { error: 'Preview only' } }))
-  const preview = page.waitForRequest(endpoint, wait)
-  await form.getByTestId('pb-wiz-submit').click(wait)
-  const { change } = (await preview).postDataJSON()
-  assert.equal(change.fields.protocol, 'github_v1')
-  assert.equal(change.fields.turn_context, 'github_public_pull_request')
-  assert.deepEqual(change.fields.deliver_when, {
-    '/action': actions, '/pull_request/draft': false, '/repository/full_name': 'team/project',
-  })
+  for (const [choice, view] of [
+    ['github_public_pull_request_receipt', 'webhook-receipt-'],
+    ['github_public_pull_request', 'webhook-context-'],
+  ]) {
+    await context.selectOption(choice, wait)
+    await context.scrollIntoViewIfNeeded(wait)
+    await capture(page, view + size)
+    const preview = page.waitForResponse(endpoint, wait)
+    await form.getByTestId('pb-wiz-submit').click(wait)
+    const { change } = (await preview).request().postDataJSON()
+    assert.equal(change.fields.protocol, 'github_v1')
+    assert.equal(change.fields.turn_context, choice)
+    assert.deepEqual(change.fields.deliver_when, {
+      '/action': actions, '/pull_request/draft': false, '/repository/full_name': 'team/project',
+    })
+  }
 
   await drawer.getByTestId('pb-wh-mode-webhooks').click(wait)
   const guest = drawer.locator('[data-webhook-id="studio"]').getByText(booth.fork.guest, { exact: true })

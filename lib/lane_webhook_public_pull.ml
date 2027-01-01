@@ -98,8 +98,17 @@ let facts pr =
   ; "draft", `Bool pr.draft
   ; "state", `String (match pr.state with Open -> "open" | Closed -> "closed") ]
 
-let describe { repo; action; received } observation =
-  let status s fields = `Assoc (("status", `String s) :: fields) in
+let status s fields = `Assoc (("status", `String s) :: fields)
+
+let with_current { repo; action; received } current =
+  `Assoc [ "repository", `String repo.slug; "repository_id", `Int received.repo_id
+         ; "number", `Int received.number; "pull_request_id", `Int received.id
+         ; "action", `String action; "received", `Assoc (facts received)
+         ; "current", current ]
+
+let receipt request = with_current request (status "not_requested" [])
+
+let describe ({ received; _ } as request) observation =
   let current = match observation with
     | Read {pull = now; observed_at}
       when now.repo_id = received.repo_id && now.number = received.number && now.id = received.id ->
@@ -111,7 +120,4 @@ let describe { repo; action; received } observation =
     | Http_error code -> status "unavailable" ["http_status", `Int code]
     | Rate_limited -> status "rate_limited" []
     | Unavailable -> status "unavailable" [] in
-  `Assoc [ "repository", `String repo.slug; "repository_id", `Int received.repo_id
-         ; "number", `Int received.number; "pull_request_id", `Int received.id
-         ; "action", `String action; "received", `Assoc (facts received)
-         ; "current", current ]
+  with_current request current

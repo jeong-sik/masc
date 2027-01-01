@@ -14,7 +14,7 @@ flowchart TD
   E --> R{"수신 권한과 연결 버전 확인"}
   R -->|"공개 PR 조회 설정"| P["GitHub 현재 상태 조회"]
   P --> F["6 · 이벤트별 턴 입력"]
-  R -->|"다른 설정 또는 조회 불가"| F
+  R -->|"수신 정보만 전달하거나 조회 불가"| F
   F --> G["7 · 도구 승인과 턴 종료 결과"]
   F -. "검토를 게시한 경우" .-> H["8 · GitHub에 게시된 검토"]
   A -->|"저장소·PR·전체 커밋 SHA 대조"| H
@@ -35,7 +35,7 @@ flowchart TD
 
 ## 수신 조건과 배선
 
-1. 서버와 대시보드 모두 문자열 목록과 불리언 조건을 지원하는지 확인합니다. 아래 예시의 `turn_context`는 공개 GitHub.com PR을 조회할 때만 사용합니다. 비공개 저장소 또는 이 옵션을 지원하지 않는 서버에서는 해당 줄을 뺍니다. [Webhook 설치 선언](lane-webhooks.md#install-the-webhook-lane)에 아래 연결을 추가합니다. `owner/project` 두 곳을 실제 저장소 이름으로 바꾸고, 저장소마다 바인딩과 서명 키를 구분합니다.
+1. 서버와 대시보드에서 선택한 전달 방식을 지원하는지 확인합니다. 아래 예시는 공개 GitHub.com PR의 수신 정보를 전달합니다. 최신 상태도 조회하려면 `turn_context`를 `"github_public_pull_request"`로 바꿉니다. 비공개 저장소 또는 이 옵션을 지원하지 않는 서버에서는 해당 줄을 뺍니다. [Webhook 설치 선언](lane-webhooks.md#install-the-webhook-lane)에 아래 연결을 추가합니다. `owner/project` 두 곳을 실제 저장소 이름으로 바꾸고, 저장소마다 바인딩과 서명 키를 구분합니다.
 2. [설치의 비공개 키](lane-webhooks.md#credentials-and-identities)를 준비합니다. GitHub 저장소의 **Settings → Webhooks**에서 수신 주소를 `https://<서버>/api/v1/lane-webhooks/<설치 ID>/github-pull-request`로 지정합니다. JSON, SSL 검증, 동일한 Secret을 사용하고 **Pull requests**만 구독합니다.
 3. GitHub의 연결 확인용 `ping`이 202를 받는지 확인합니다. 조건을 만족하지 않으므로 Keeper를 깨우지 않습니다.
 4. Patchbay에서 `github_pull_request` 출력을 검토 담당 Keeper의 받은함과 잇습니다. [깨울 시점](patchbay-walkthrough.md#keeper에게-전달하는-시점)은 케이블에서 정합니다. 한 저장소에 같은 알림을 보내는 경로를 두 개 켜지 마세요.
@@ -48,7 +48,7 @@ protocol = "github_v1"
 identity = { kind = "installation" }
 output_id = "github_pull_request"
 secret_name = "signing"
-turn_context = "github_public_pull_request"
+turn_context = "github_public_pull_request_receipt"
 deliver_when = { "/repository/full_name" = "owner/project", "/pull_request/head/repo/full_name" = "owner/project", "/pull_request/state" = "open", "/pull_request/draft" = false, "/action" = ["opened", "reopened", "ready_for_review", "synchronize", "review_requested"] }
 ```
 
@@ -99,15 +99,19 @@ python3 -I scripts/review/wake-trace.py owner/project 8 \
 
 ## 리뷰어가 받은 요청을 확인하는 방법
 
-새 연결은 **빠른 연결 → 고급 설정**, 기존 연결은 **Webhook → 편집**에서 **Keeper에 전달할 정보 → 공개 GitHub PR 상태 조회**를 선택합니다. 6단계에서 서버가 수신자의 권한을 확인하고 [공개 PR을 조회](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request)합니다. 공개 GitHub.com 저장소 한 곳의 설치 공용 연결에서만 켜세요. 서버가 GitHub에 보내는 정보는 설정한 저장소 이름과 PR 번호입니다. 계정 토큰이나 Webhook 서명 키는 보내지 않습니다.
+새 연결은 **빠른 연결 → 고급 설정**, 기존 연결은 **Webhook → 편집**에서 **Keeper에 전달할 정보**를 선택합니다. 아래 두 방식은 모두 공개 GitHub.com 저장소 한 곳의 설치 공용 연결에서만 쓸 수 있습니다. 6단계에서 수신자의 권한과 알림에 들어 있는 PR의 식별 정보를 확인합니다.
 
-한 번에 같은 PR의 알림을 여러 건 받으면 현재 상태를 한 번만 조회합니다. 수신 권한과 연결 버전은 알림마다 확인하고 외부 조회가 끝나면 다시 확인합니다. 처리 도중 연결이나 서명 키가 바뀌면 이전 알림에는 이벤트 ID만 남을 수 있습니다.
+- **공개 GitHub PR 수신 정보만**을 선택하면 서명된 알림에서 PR 번호와 동작, 수신 당시의 커밋과 상태를 전달합니다. 서버는 GitHub에 요청을 보내지 않고, 같은 턴의 다른 연결이 조회한 결과도 쓰지 않습니다. 열린 PR 목록을 따로 확인하는 팀은 이 정보로 각 알림의 커밋을 대조할 수 있습니다.
+- **공개 GitHub PR 상태 조회**를 선택하면 서버가 [공개 PR을 조회](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request)합니다. 서버가 GitHub에 보내는 정보는 설정한 저장소 이름과 PR 번호입니다. 계정 토큰이나 Webhook 서명 키는 보내지 않습니다.
+
+상태 조회를 선택한 알림은 같은 턴에 같은 PR이 여러 번 들어와도 한 번만 조회합니다. 수신 권한과 연결 버전은 알림마다 확인하고 외부 조회가 끝나면 다시 확인합니다. 처리 도중 연결이나 서명 키가 바뀌면 이전 알림에는 이벤트 ID만 남을 수 있습니다.
 
 각 `webhook_context`의 `event_id`, 수신 시각 `received_at`과 `context.github_pull_request`를 함께 읽습니다. 아래 표는 `context.github_pull_request` 안의 값입니다. 예를 들어 A 커밋에서 PR을 연 뒤 B를 푸시했다면 두 행의 `received.head`는 각각 A와 B입니다. 조회 시 B였다면 `current.same_head`는 각각 거짓과 참입니다. 같은 커밋의 재검토 요청도 별도 행으로 남습니다.
 
 | 확인할 값 | 판단과 다음 행동 |
 |---|---|
 | `repository`, `number`, `action`, `received.head` | 어떤 PR의 어느 커밋에 들어온 요청인지 구분합니다. |
+| `current.status = not_requested` | 수신 정보만 전달했습니다. 검토 전에 GitHub에서 현재 커밋, 열림 여부, 초안 상태와 재검토 요청을 확인합니다. |
 | `current.status = observed` | 저장소와 PR의 고유 ID, 번호를 대조했습니다. 조회 시각 `current.observed_at`과 `current` 안의 `state`, `draft`, `head`, `same_head`로 닫힘, 초안 전환, 커밋 변경을 확인합니다. |
 | `status = invalid_source` | 공개 저장소의 같은 프로젝트에서 나온 PR인지 검증하지 못해 조회를 생략했습니다. |
 | `current.status`가 `identity_mismatch`, `invalid_response`, `unavailable` 중 하나 | 최신 상태는 미확인입니다. 권한 있는 경로로 다시 확인합니다. `http_status`는 HTTP 실패 응답이 있을 때만 표시됩니다. |

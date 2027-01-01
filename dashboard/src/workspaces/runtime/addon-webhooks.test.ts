@@ -156,23 +156,28 @@ describe('전달 조건', () => {
     }
   })
 
-  it('공개 PR 조회는 설치 공용 GitHub 연결의 고정 저장소와 동작 목록을 요구한다', () => {
-    const turnContext = 'github_public_pull_request' as const
-    const binding = { ...held, turnContext, deliverWhen: {
-      '/repository/full_name': 'team/project', '/action': { oneOf: ['opened', 'synchronize'] },
-    } }
-    const checked = validateWebhookDraft(draft, [binding], 'gh')
-    if (!checked.ok) throw new Error(checked.error)
-    expect(changeBody({ kind: 'replace_webhook', webhookId: 'gh', webhook: checked.value.spec }))
-      .toMatchObject({ fields: { turn_context: turnContext } })
-    expect(validateWebhookDraft({ ...draft, conditions: [] }, [binding], 'gh').ok).toBe(false)
-    expect(validateWebhookDraft({ ...draft, protocol: 'masc_v1' }, [binding], 'gh').ok).toBe(false)
-    expect(validateWebhookDraft({ ...draft, identityKind: 'keeper', keeperName: 'maker' },
-      [{ ...binding, identity: { kind: 'keeper', keeper: 'maker' } }], 'gh').ok).toBe(false)
-    expect(validateWebhookDraft(draft, [{ ...binding, deliverWhen: { '/action': 'opened' } }], 'gh').ok).toBe(false)
-    expect(validateWebhookDraft(draft,
-      [{ ...binding, deliverWhen: { '/repository/full_name': 'team/project' } }], 'gh').ok).toBe(false)
-  })
+  it.each(['github_public_pull_request_receipt', 'github_public_pull_request'] as const)(
+    '공개 PR 전달 방식 %s는 설치 공용 GitHub 연결의 고정 저장소와 동작 목록을 요구한다', (turnContext) => {
+      const binding = { ...held, turnContext, deliverWhen: {
+        '/repository/full_name': 'team/project', '/action': { oneOf: ['opened', 'synchronize'] },
+      } }
+      const restored = decodeTurnContext(turnContext, 'binding')
+      const checked = validateWebhookDraft(draft, [{ ...binding, turnContext: restored }], 'gh')
+      if (!checked.ok) throw new Error(checked.error)
+      expect(changeBody({ kind: 'replace_webhook', webhookId: 'gh', webhook: checked.value.spec }))
+        .toMatchObject({ fields: { turn_context: turnContext } })
+      const remove = validateWebhookDraft({ ...draft, turnContext: { kind: 'none' } }, [binding], 'gh')
+      if (!remove.ok) throw new Error(remove.error)
+      expect(changeBody({ kind: 'replace_webhook', webhookId: 'gh', webhook: remove.value.spec }).fields)
+        .not.toHaveProperty('turn_context')
+      expect(validateWebhookDraft({ ...draft, conditions: [] }, [binding], 'gh').ok).toBe(false)
+      expect(validateWebhookDraft({ ...draft, protocol: 'masc_v1' }, [binding], 'gh').ok).toBe(false)
+      expect(validateWebhookDraft({ ...draft, identityKind: 'keeper', keeperName: 'maker' },
+        [{ ...binding, identity: { kind: 'keeper', keeper: 'maker' } }], 'gh').ok).toBe(false)
+      expect(validateWebhookDraft(draft, [{ ...binding, deliverWhen: { '/action': 'opened' } }], 'gh').ok).toBe(false)
+      expect(validateWebhookDraft(draft,
+        [{ ...binding, deliverWhen: { '/repository/full_name': 'team/project' } }], 'gh').ok).toBe(false)
+    })
 
   function readCondition(value: unknown) {
     const data = decodeKeeperWebhooksPayload({

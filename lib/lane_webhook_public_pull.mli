@@ -10,8 +10,13 @@ type request
 val request :
   repository -> event:Lane_webhook_github_event.t option ->
   payload:Yojson.Safe.t -> request option
-(** The sole way to select a public lookup. [None] if the event, action,
-    repository or public pull identity does not match. *)
+(** Validate the signed receipt before exposing a PR or selecting a lookup.
+    [None] if the event, action, repository or public pull identity does
+    not match. *)
+
+val receipt : request -> Yojson.Safe.t
+(** Only the validated facts at delivery. [current.status] is [not_requested].
+    No PR observation or cached result is needed. *)
 
 val target : request -> string * int
 (** Configured repository and positive PR number. *)

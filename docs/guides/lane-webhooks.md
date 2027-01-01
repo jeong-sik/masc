@@ -272,17 +272,22 @@ delivery conditions.
 
 For one public GitHub.com project, an installation-owned `github_v1` input
 can instead use the [PR review example](keeper-review-wake.md).
-`turn_context = "github_public_pull_request"` requires one repository
-at `/repository/full_name` and allowed strings at `/action`. The server
-checks the event, the signed base and head repositories, public visibility,
-PR identifiers and commit before [reading the PR](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request).
-Only the `pull_request` [event type](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks#check-the-event-type-and-action-before-processing-the-event)
-can select this lookup. Other event names stay in their receipts. Even
-an identical body on `pull_request_review` yields `invalid_source` before
-the intake can use a cached result or contact GitHub.
-It sends an anonymous GET to the GitHub.com API with the configured project
-and PR number. It follows no redirects. Use the list option for private
-projects, other hosts and forks.
+Both PR modes require one repository at `/repository/full_name` and allowed
+strings at `/action`. The server checks the `pull_request`
+[event type](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks#check-the-event-type-and-action-before-processing-the-event),
+the signed base and head repositories, public visibility, PR identifiers and
+commit. Even an identical body on `pull_request_review` yields
+`invalid_source`. Use the list option for private projects, other hosts and forks.
+
+- `turn_context = "github_public_pull_request_receipt"` passes the repository,
+  PR number, identifiers, action and `received` facts from the signed event.
+  `current.status` is `not_requested`. The server makes no request and uses no
+  cached observation. The reviewer can compare each `received.head` with a
+  separate current read, including when several pushes arrive in one turn.
+- `turn_context = "github_public_pull_request"` also
+  [reads the PR](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request)
+  with an anonymous GET to the GitHub.com API using the configured project
+  and PR number. It follows no redirects.
 
 The `context.github_pull_request` object separates the signed `received`
 state from `current`. Only `current.status = "observed"` includes a verified

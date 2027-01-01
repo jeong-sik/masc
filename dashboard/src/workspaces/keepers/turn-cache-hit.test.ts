@@ -17,6 +17,7 @@ function makeRecord(overrides: Partial<TurnRecordEntry> = {}): TurnRecordEntry {
     keeper: 'code-reviewer',
     agent_name: 'keeper-code-reviewer-agent',
     turn_ref: 'trace-1#10',
+    turn_ref_status: 'unique',
     trace_id: 'trace-1',
     absolute_turn: 10,
     ts: 1_800_000_000,
@@ -137,6 +138,29 @@ describe('turn-cache-hit', () => {
     expect(historyCacheReader([record], null, new Map())(record)).toBeNull()
     expect(checkedPromptRecord(null, rows, new Map()).row).toBeNull()
   })
+
+  it.each(['multiple', 'unverified', undefined] as const)(
+    'never treats one visible row as proof of a unique turn (%s)', status => {
+      const record = makeRecord({
+        turn_ref_status: status, prompt_capture_id: A, cache_read_input_tokens: 100_000, cache_creation_input_tokens: 0,
+      })
+      const good = makeRecord({ turn_ref: 'trace-2#10', trace_id: 'trace-2' })
+      const rows = [record, good].map(record => ({ record, diff_vs_prev: null }))
+      const chat = indexTurnCacheHitsByRef(rows)
+      expect(chat.has(record.turn_ref)).toBe(false)
+      expect(chat.get(good.turn_ref)?.hitPct).toBe(80)
+      const standalone = historyCacheReader([record, good], null, new Map())
+      expect(standalone(record)).toBeNull()
+      expect(standalone(good)?.hitPct).toBe(80)
+
+      // Receipt A is unique even when another retained attempt used B.
+      const [index] = comparison(A, {})
+      expect(checkedPromptRecord(index, [rows[0]!], new Map()).link).toBe('exact')
+      expect(historyCacheReader([record], [index], new Map())(record)?.hitPct).toBe(100)
+      const legacy = { ...record, prompt_capture_id: undefined }
+      expect(checkedPromptRecord(index, [{ record: legacy }], new Map()).row).toBeNull()
+    },
+  )
 
   it('does not chart an earlier positive request after a measured zero settlement', () => {
     const [entry, body] = comparison(A, {

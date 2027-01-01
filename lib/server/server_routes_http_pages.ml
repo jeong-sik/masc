@@ -696,6 +696,7 @@ let accepts_addon_start_wait request =
   | Ok (None | Some _) | Error (`Duplicate _) -> false
 
 let accepts_input_prompt_link = Server_utils.accepts_input_prompt_link
+let accepts_turn_evidence = Server_utils.accepts_turn_evidence
 
 let with_graphql_caller state request reqd f =
   match Server_auth_context.current () with
@@ -720,6 +721,7 @@ let with_graphql_caller state request reqd f =
         ; observer_instance_id = Server_observer_instance.id
         ; include_addon_start_wait = accepts_addon_start_wait request
         ; include_input_prompt_link = accepts_input_prompt_link request
+        ; include_turn_evidence = accepts_turn_evidence request
         }
       in
       f ~config ~caller ~sources

@@ -12,11 +12,14 @@ val read :
 val client_encoder :
   store:Dated_jsonl.t ->
   include_prompt_link:bool ->
+  include_turn_evidence:bool ->
   (Turn_record.t -> Yojson.Safe.t)
 (** Construct once for the rows in a response. Only the opt-in projection
     checks the receipt against the whole retained store. [prompt_capture_issue]
-    distinguishes a duplicate from unavailable proof. The original record,
-    its independent usage and the default client projection stay intact. *)
+    distinguishes a duplicate from unavailable proof. The separate
+    [turn_ref_status] projection checks turn references across retained
+    rows even when the candidates have distinct or absent receipts.
+    The default projection and durable record stay intact. *)
 
 type exact_error =
   | Store_read_failed of Dated_jsonl.read_error

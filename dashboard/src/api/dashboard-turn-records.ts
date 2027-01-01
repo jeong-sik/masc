@@ -136,6 +136,8 @@ export type TurnRecordEntry = {
   prompt_capture_id?: string | null
   /** Read-time evidence across retained rows, including those outside this page. */
   prompt_capture_issue?: 'duplicate' | 'unverified'
+  /** Retained claims for the turn, independent of the receipt. */
+  turn_ref_status?: 'unique' | 'multiple' | 'unverified'
   blocks: TurnBlock[]
   // null means the producer reached no exact composition observation; an
   // observed empty input remains [].
@@ -601,6 +603,7 @@ function decodeTurnRecordEntry(raw: unknown): TurnRecordEntry | null {
     'turn_ref',
     'prompt_capture_id',
     'prompt_capture_issue',
+    'turn_ref_status',
     'blocks',
     'input_components',
     'tool_surface_ref',
@@ -653,6 +656,9 @@ function decodeTurnRecordEntry(raw: unknown): TurnRecordEntry | null {
   const absolute_turn = asNumber(raw.absolute_turn)
   const turn_ref = decodeExactNonEmptyString(raw.turn_ref)
   const prompt_capture_id = raw.prompt_capture_id
+  const turn_ref_status = raw.turn_ref_status
+  if (Object.hasOwn(raw, 'turn_ref_status') && turn_ref_status !== 'unique'
+    && turn_ref_status !== 'multiple' && turn_ref_status !== 'unverified') return null
   const prompt_capture_issue = raw.prompt_capture_issue
   if (Object.hasOwn(raw, 'prompt_capture_issue')
     && (typeof prompt_capture_id !== 'string'
@@ -778,6 +784,8 @@ function decodeTurnRecordEntry(raw: unknown): TurnRecordEntry | null {
     trace_id,
     absolute_turn,
     turn_ref,
+    ...(turn_ref_status === 'unique' || turn_ref_status === 'multiple' || turn_ref_status === 'unverified'
+      ? { turn_ref_status } : {}),
     ...(prompt_capture_issue === 'duplicate' || prompt_capture_issue === 'unverified' ? { prompt_capture_issue } : {}),
     ...(prompt_capture_id === null || typeof prompt_capture_id === 'string' ? { prompt_capture_id } : {}),
     blocks,

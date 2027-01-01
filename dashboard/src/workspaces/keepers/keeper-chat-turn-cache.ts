@@ -51,7 +51,9 @@ export function useTurnCacheHits(
   // needs its own read even when the cached page contains that number.
   const target = useMemo(() => id && turnRef ? { keeperName, epoch, id, turnRef } : null,
     [keeperName, epoch, id, turnRef])
-  const [confirmed, setConfirmed] = useState<typeof target>(null)
+  // A fast refresh can clear and confirm the same target in a single
+  // React batch. Commit each answer independently of the reply identity.
+  const [confirmed, setConfirmed] = useState<{ target: NonNullable<typeof target> } | null>(null)
   const sequence = useRef(0)
   const reload = useCallback(async (reason: 'mount' | 'sse' | 'manual') => {
     const request = ++sequence.current
@@ -64,7 +66,7 @@ export function useTurnCacheHits(
     const wanted = () => sequence.current === request && isEpochCurrent(target.epoch)
       && !resourceCache.accessDenied(cacheKey)
     const result = await loadTurnRecords(target.keeperName, TURN_RECORD_ROWS, reason, wanted)
-    if (wanted() && result.kind === 'value') setConfirmed(target)
+    if (wanted() && result.kind === 'value') setConfirmed({ target })
   }, [cacheKey, target])
 
   useEffect(() => {
@@ -82,7 +84,7 @@ export function useTurnCacheHits(
     return true
   })
 
-  const hits = useMemo(() => target && confirmed === target && records.kind === 'value' && !records.refreshError
+  const hits = useMemo(() => target && confirmed?.target === target && records.kind === 'value' && !records.refreshError
     ? indexTurnCacheHitsByRef(records.data.entries) : null, [target, confirmed, records])
   return useCallback((entry: ChatTranscriptEntry) => {
     const ref = completedTurn(entry)

@@ -113,6 +113,7 @@ type sources = {
      identity, version, authorization and query document. *)
   include_addon_start_wait : bool;
   include_input_prompt_link : bool;
+  include_turn_evidence : bool;
 }
 
 type live_ctx = {

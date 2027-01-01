@@ -15,7 +15,7 @@ const answer: ChatTranscriptEntry = {
   deliveryState: 'Delivered', turnRef: 'trace-one#7',
 }
 const older = { ...answer, id: 'reply-6', turnRef: 'trace-one#6' }
-const recordsUrl = '/api/v1/keepers/albini/turn-records?keeperInputPreparation=promptCaptureId&limit=60'
+const recordsUrl = '/api/v1/keepers/albini/turn-records?keeperInputPreparation=promptCaptureId&keeperTurnEvidence=retained&limit=60'
 
 function page(read: number, issue?: 'duplicate' | 'unverified') {
   const data = measuredTurns()
@@ -63,6 +63,7 @@ describe('chat cache readings', () => {
     await waitFor(() => expect(result.current(older)?.hitPct).toBe(0))
     expect(result.current(answer)).toBeNull()
     await changed('albini')
+    await waitFor(() => expect(reads).toHaveBeenCalledTimes(3))
     await waitFor(() => expect(result.current(answer)?.hitPct).toBe(71))
     act(() => { rereadMountedViews() })
     await waitFor(() => expect(result.current(answer)?.hitPct).toBe(0))
@@ -70,6 +71,17 @@ describe('chat cache readings', () => {
       const parsed = new URL(String(url), 'http://localhost')
       return parsed.pathname + parsed.search
     })).toEqual(Array(4).fill(recordsUrl))
+  })
+
+  it('requires a unique turn when a second retained attempt with another receipt is off the page', async () => {
+    const data = measuredTurns()
+    Object.assign(data.entries[0]!.record, { prompt_capture_id: 'a'.repeat(64), turn_ref_status: 'multiple' })
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    ))
+    const { result } = mount([older, answer])
+    await waitFor(() => expect(result.current(older)?.hitPct).toBe(0))
+    expect(result.current(answer)).toBeNull()
   })
 
   it('waits for an explicit reply state, and rechecks a retry even at the same turn and time', async () => {

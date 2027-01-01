@@ -502,10 +502,14 @@ let test_populated_unified_read_and_no_response_cache () =
     (mf_json |> member "parts" |> to_list |> List.length);
   Alcotest.(check bool) "legacy clients still see their exact manifest shape" false
     (List.mem_assoc "prompt_capture_id" (to_assoc mf_json));
-  let manifest_at ?issue path =
+  let manifest_at ?issue ?turn_status ?(record_receipt = receipt) path =
     let sources = Masc_test_graphql.sources ~reads_keeper:(String.equal keeper) () in
-    let sources = { sources with include_input_prompt_link =
-        Server_routes_http_pages.accepts_input_prompt_link (Httpun.Request.create `GET path) } in
+    let request = Httpun.Request.create `GET path in
+    let sources =
+      { sources with
+        include_input_prompt_link = Server_routes_http_pages.accepts_input_prompt_link request
+      ; include_turn_evidence = Server_routes_http_pages.accepts_turn_evidence request }
+    in
     let caller = make_worker_caller ~narrowing:Auth.Unnarrowed () in
     let response = Graphql_api.handle_query_http ~config ~caller ~sources
         ~allow_mutations:false ~variables_json:vars ~query:full_diagnostics_query ()
@@ -516,9 +520,11 @@ let test_populated_unified_read_and_no_response_cache () =
         |> to_string |> Yojson.Safe.from_string in
     Alcotest.(check (option string)) "receipt uniqueness across all retained turns"
       issue (record_json |> member "prompt_capture_issue" |> to_string_option);
+    Alcotest.(check (option string)) "turn membership is an independent projection"
+      turn_status (record_json |> member "turn_ref_status" |> to_string_option);
     if sources.include_input_prompt_link then
-      Alcotest.(check string) "turn and provider use the same preparation"
-        (Agent_core_sha256.to_hex receipt)
+      Alcotest.(check string) "the turn supplies its own preparation"
+        (Agent_core_sha256.to_hex record_receipt)
         (record_json |> member "prompt_capture_id" |> to_string)
     else
       Alcotest.(check bool) "old clients keep the closed turn record" false
@@ -537,6 +543,20 @@ let test_populated_unified_read_and_no_response_cache () =
     (List.mem_assoc "prompt_capture_id" (to_assoc (exact_record "")));
   Alcotest.(check string) "REST preparation" (Agent_core_sha256.to_hex receipt)
     (exact_record "&keeperInputPreparation=promptCaptureId" |> member "prompt_capture_id" |> to_string);
+  let both = "keeperInputPreparation=promptCaptureId&keeperTurnEvidence=retained" in
+  let query = "/graphql?" ^ both in
+  let single = exact_record "&keeperTurnEvidence=retained" in
+  Alcotest.(check string) "one retained turn" "unique"
+    (single |> member "turn_ref_status" |> to_string);
+  Alcotest.(check bool) "turn evidence does not opt into the receipt" false
+    (List.mem_assoc "prompt_capture_id" (to_assoc single));
+  List.iter (fun opt ->
+    Alcotest.(check bool) "no implicit turn evidence" false
+      (List.mem_assoc "turn_ref_status" (to_assoc (exact_record opt))))
+    [ ""; "&keeperInputPreparation=promptCaptureId"; "&keeperTurnEvidence=other"
+    ; "&keeperTurnEvidence=retained&keeperTurnEvidence=retained" ];
+  ignore (manifest_at ~turn_status:"unique" query);
+  ignore (manifest_at "/graphql?keeperTurnEvidence=retained&keeperTurnEvidence=retained");
   let opted = manifest_at "/graphql?keeperInputPreparation=promptCaptureId" in
   Alcotest.(check string) "preparation from the archive" (Agent_core_sha256.to_hex receipt)
     (opted |> member "prompt_capture_id" |> to_string);
@@ -566,24 +586,52 @@ let test_populated_unified_read_and_no_response_cache () =
   let hits_after = Graphql_response_cache.For_testing.response_cache_hit_count () in
   Alcotest.(check int) "keeperTurnDiagnostics excluded from response cache"
     hits_before hits_after;
-  (* Two different closing requests claim the same receipt. Check the
-     boundary of a recent page, then push both rows off that page. *)
+  (* Retained turn multiplicity and reuse of a preparation are separate.
+     A one-row page must not make two different receipts look unambiguous. *)
   let store = Keeper_types_support.keeper_turn_record_store config keeper in
-  let retry = { record with usage = { record.usage with cache_read_input_tokens = Some 100 } } in
-  Dated_jsonl.append store (Turn_record.to_json retry);
   let newest () =
     match Server_keeper_turn_records.read ~store ~limit:1 with
     | Ok ([newest], 0) -> newest
     | _ -> Alcotest.fail "expected one recent row"
   in
-  let projected = Server_keeper_turn_records.client_encoder
-      ~store ~include_prompt_link:true (newest ()) in
+  let project () = Server_keeper_turn_records.client_encoder
+      ~store ~include_prompt_link:true ~include_turn_evidence:true (newest ()) in
+  let other = Agent_core_sha256.digest_string "another preparation" in
+  let different = { record with prompt_link = Prompt_capture_link.Prompt_receipt other } in
+  Dated_jsonl.append store (Turn_record.to_json different);
+  let projected = project () in
+  Alcotest.(check string) "second attempt exists outside the page" "multiple"
+    (projected |> member "turn_ref_status" |> to_string);
+  Alcotest.(check string) "selected receipt remains exact" (Agent_core_sha256.to_hex other)
+    (projected |> member "prompt_capture_id" |> to_string);
+  Alcotest.(check bool) "separate receipts are not duplicate claims" false
+    (List.mem_assoc "prompt_capture_issue" (to_assoc projected));
+  Alcotest.(check string) "exact REST sees retained attempts" "multiple"
+    (exact_record ("&" ^ both) |> member "turn_ref_status" |> to_string);
+  ignore (manifest_at ~record_receipt:other ~turn_status:"multiple" query);
+  let retry = { record with usage = { record.usage with cache_read_input_tokens = Some 100 } } in
+  Dated_jsonl.append store (Turn_record.to_json retry);
+  let projected = project () in
+  Alcotest.(check string) "reused receipt also has a repeated turn" "multiple"
+    (projected |> member "turn_ref_status" |> to_string);
   Alcotest.(check string) "the other claim lies outside the recent page"
     "duplicate" (projected |> member "prompt_capture_issue" |> to_string);
   Dated_jsonl.append store (Turn_record.to_json
     (make_turn_record ~keeper ~trace_id ~absolute_turn:(absolute_turn + 1) ()));
   Alcotest.(check int) "the selected turn is no longer recent" (absolute_turn + 1)
     (newest ()).absolute_turn;
+  Alcotest.(check string) "the unrelated turn stays unique" "unique"
+    (project () |> member "turn_ref_status" |> to_string);
+  let absent = make_turn_record ~keeper ~trace_id ~absolute_turn:(absolute_turn + 2) () in
+  let outside = Server_keeper_turn_records.client_encoder
+      ~store ~include_prompt_link:false ~include_turn_evidence:true absent in
+  Alcotest.(check string) "the retained index must witness the candidate" "unverified"
+    (outside |> member "turn_ref_status" |> to_string);
+  let legacy = newest () in
+  Dated_jsonl.append store (Turn_record.to_json legacy);
+  Alcotest.(check string) "legacy rows count even without a preparation id" "multiple"
+    (project () |> member "turn_ref_status" |> to_string);
+  ignore (manifest_at ~issue:"duplicate" ~turn_status:"multiple" query);
   ignore (manifest_at ~issue:"duplicate" "/graphql?keeperInputPreparation=promptCaptureId");
   let historical = exact_record "&keeperInputPreparation=promptCaptureId" in
   Alcotest.(check string) "REST exact lookup reports the same duplicate" "duplicate"

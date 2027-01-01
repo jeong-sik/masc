@@ -264,7 +264,7 @@ const PROVIDER_7 = '/api/v1/keepers/albini/provider-input?turn_ref=trace-one%237
 const PART_ZERO = '/api/v1/keepers/albini/provider-input/part?turn_ref=trace-one%237&index=0'
 
 const INDEX = '/api/v1/keepers/albini/prompt-captures?limit=60'
-const RECORDS = '/api/v1/keepers/albini/turn-records?keeperInputPreparation=promptCaptureId&limit=60'
+const RECORDS = '/api/v1/keepers/albini/turn-records?keeperInputPreparation=promptCaptureId&keeperTurnEvidence=retained&limit=60'
 const resolvedTurn = {
   state: 'measured', scope: 'conversation_delta', position: 'fresh', runtime_id: 'runtime-a',
   turn_boundary: 'aligned', input_tokens: 668_816, cache_read_input_tokens: 547_559, cache_creation_input_tokens: 0,

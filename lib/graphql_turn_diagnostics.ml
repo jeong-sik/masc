@@ -10,6 +10,7 @@ type authorized =
   { config : Workspace.config
   ; reads_keeper : string -> bool
   ; include_input_prompt_link : bool
+  ; include_turn_evidence : bool
   }
 
 type diagnostics_scope =
@@ -17,6 +18,7 @@ type diagnostics_scope =
   ; td_keeper : string
   ; td_turn_ref : Ids.Turn_ref.t
   ; td_include_input_prompt_link : bool
+  ; td_include_turn_evidence : bool
   }
 
 (* ------------------------------------------------------------------------- *)
@@ -529,7 +531,8 @@ let make_fields (type ctx)
                     ; tr_record_json =
                         Yojson.Safe.to_string
                           (Server_keeper_turn_records.client_encoder ~store
-                             ~include_prompt_link:s.td_include_input_prompt_link record)
+                             ~include_prompt_link:s.td_include_input_prompt_link
+                             ~include_turn_evidence:s.td_include_turn_evidence record)
                     })
         ; Schema.field "turnTranscript"
             ~typ:(Schema.non_null transcript_result_typ)
@@ -680,6 +683,7 @@ let make_fields (type ctx)
               ; td_keeper = keeper
               ; td_turn_ref = parsed
               ; td_include_input_prompt_link = auth.include_input_prompt_link
+              ; td_include_turn_evidence = auth.include_turn_evidence
               })
   ]
 ;;

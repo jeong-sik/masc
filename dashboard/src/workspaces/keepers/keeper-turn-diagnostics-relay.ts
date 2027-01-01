@@ -199,7 +199,10 @@ export async function fetchKeeperTurnRecordRelay(
   const res = await fetchRelaySnapshot<KeeperTurnRecordRelayQuery>(
     keeperTurnRecordRelayQuery,
     { keeper, turnRef },
-    { signal, noStore: true, timeoutMs: DEFAULT_GET_TIMEOUT_MS, keeperInputPreparation: 'promptCaptureId' },
+    {
+      signal, noStore: true, timeoutMs: DEFAULT_GET_TIMEOUT_MS,
+      keeperInputPreparation: 'promptCaptureId', keeperTurnEvidence: 'retained',
+    },
   )
   if (!res.ok) return res
   return mapRelayTurnRecord(res.value, keeper, turnRef)

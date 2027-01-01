@@ -20,43 +20,75 @@ let read ~store ~limit =
    artifacts. One receipt cannot identify two closing requests, including
    when a page boundary separates the two claims. Keep no record bodies. *)
 module Receipts = Map.Make (Agent_core_sha256)
+module Turns = Map.Make (String)
 
 type occurrence = Once | Repeated
 
-let receipts =
+type retained_claims =
+  { receipts : occurrence Receipts.t
+  ; turns : occurrence Turns.t
+  }
+
+let add_claim = function
+  | None -> Some Once
+  | Some (Once | Repeated) -> Some Repeated
+;;
+
+(* One fold, two identities. A and B may be individually unique while
+   both name the same turn. Count a named claim even if its usage cannot
+   be decoded. Keep neither request bodies nor complete turn records. *)
+let retained_claims =
   let claim index = function
     | "prompt_capture_id", raw ->
       (match Prompt_capture_link.of_json raw with
        | Ok (Prompt_receipt id) ->
-         Receipts.update id (function
-           | None -> Some Once
-           | Some (Once | Repeated) -> Some Repeated) index
+         { index with receipts = Receipts.update id add_claim index.receipts }
        | Ok (Legacy_prompt_link | No_prompt_receipt) | Error _ -> index)
+    | "turn_ref", raw ->
+      (match Ids.Turn_ref.of_yojson raw with
+       | Ok turn_ref ->
+         let key = Ids.Turn_ref.to_string turn_ref in
+         { index with turns = Turns.update key add_claim index.turns }
+       | Error _ -> index)
     | _, _ -> index
   in
-  Dated_jsonl.fold_parsed_rows ~name:"turn_prompt_receipts" ~init:Receipts.empty
+  Dated_jsonl.fold_parsed_rows ~name:"turn_prompt_receipts"
+    ~init:{ receipts = Receipts.empty; turns = Turns.empty }
     ~f:(fun index -> function
       | `Assoc fields -> List.fold_left claim index fields
       | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> index)
 ;;
 
-let client_encoder ~store ~include_prompt_link =
-  let claims = lazy (Dated_jsonl.read_fact store receipts) in
+let client_encoder ~store ~include_prompt_link ~include_turn_evidence =
+  let claims = lazy (
+    match Dated_jsonl.read_fact store retained_claims with
+    | Fact_cell.Held index | Read_and_kept index | Read_not_kept index -> Some index
+    | Read_failed _ -> None)
+  in
+  let find lookup = Option.bind (Lazy.force claims) lookup in
   fun (record : Turn_record.t) ->
     let json = Turn_record.to_client_json ~include_prompt_link record in
-    let issue reason =
-      `Assoc (("prompt_capture_issue", `String reason) :: Yojson.Safe.Util.to_assoc json)
+    let add json name value =
+      `Assoc ((name, `String value) :: Yojson.Safe.Util.to_assoc json)
     in
-    match include_prompt_link, record.prompt_link with
-    | true, Prompt_receipt id ->
-      (match Lazy.force claims with
-       | Fact_cell.Held index | Read_and_kept index | Read_not_kept index ->
-         (match Receipts.find_opt id index with
-          | Some Once -> json
-          | Some Repeated -> issue "duplicate"
-          | None -> issue "unverified")
-       | Read_failed _ -> issue "unverified")
-    | false, _ | true, (Legacy_prompt_link | No_prompt_receipt) -> json
+    let json =
+      match include_prompt_link, record.prompt_link with
+      | true, Prompt_receipt id ->
+        (match find (fun index -> Receipts.find_opt id index.receipts) with
+         | Some Once -> json
+         | Some Repeated -> add json "prompt_capture_issue" "duplicate"
+         | None -> add json "prompt_capture_issue" "unverified")
+      | false, _ | true, (Legacy_prompt_link | No_prompt_receipt) -> json
+    in
+    if not include_turn_evidence then json
+    else
+      let key = Ids.Turn_ref.to_string record.turn_ref in
+      let status = match find (fun index -> Turns.find_opt key index.turns) with
+        | Some Once -> "unique"
+        | Some Repeated -> "multiple"
+        | None -> "unverified"
+      in
+      add json "turn_ref_status" status
 ;;
 
 type exact_error =

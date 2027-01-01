@@ -22,7 +22,17 @@ export function selectPromptRecord<T extends { readonly record: TurnRecordEntry 
   entry: PromptCaptureIndexEntry | null | undefined, rows: readonly T[],
 ): { row: T | null; link: RecordLink } {
   if (!rows.length) return { row: null, link: 'missing' }
-  const checked = (row: T, link: 'exact' | 'standalone'): { row: T | null; link: RecordLink } => {
+  const checked = (row: T, link: 'exact' | 'standalone' | 'turn'): { row: T | null; link: RecordLink } => {
+    // A page may omit a second attempt with a different receipt. Only
+    // a turn-only join needs retained uniqueness of the turn itself.
+    if (link !== 'exact') {
+      switch (row.record.turn_ref_status) {
+        case 'multiple': return { row: null, link: 'ambiguous' }
+        case 'unverified':
+        case undefined: return { row: null, link: 'unlinked' }
+        case 'unique': break
+      }
+    }
     switch (row.record.prompt_capture_issue) {
       case 'duplicate': return { row: null, link: 'ambiguous' }
       case 'unverified': return { row: null, link: 'unlinked' }
@@ -47,5 +57,5 @@ export function selectPromptRecord<T extends { readonly record: TurnRecordEntry 
   const legacy = candidates[0]!
   return legacy.record.ts < entry.captured_at
     ? { row: null, link: 'earlier' }
-    : { row: legacy, link: 'turn' }
+    : checked(legacy, 'turn')
 }

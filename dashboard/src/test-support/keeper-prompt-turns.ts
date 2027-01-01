@@ -41,7 +41,7 @@ export function measuredTurns(keeper = 'albini') {
   const entries = [7, 6].map(turn => ({
     diff_vs_prev: null,
     record: {
-      ...writerRow, keeper, trace_id: 'trace-one', absolute_turn: turn,
+      ...writerRow, keeper, turn_ref_status: 'unique' as const, trace_id: 'trace-one', absolute_turn: turn,
       turn_ref: `trace-one#${turn}`, ts: 1_800_000_000 + turn,
       runtime_profile: 'runtime-a', selected_model: 'example-model', context_window: 400_000, provider_context_window: 380_000,
       request_runtime_profile: null, request_body_bytes: null, request_observations: [], input_components: null,

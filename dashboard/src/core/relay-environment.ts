@@ -335,6 +335,7 @@ function executeGraphqlOperation(
     const preparation = isQuery ? [
       cacheConfig.metadata?.keeperTurnPreparation === 'addonStartWait' && 'keeperTurnPreparation=addonStartWait',
       cacheConfig.metadata?.keeperInputPreparation === 'promptCaptureId' && 'keeperInputPreparation=promptCaptureId',
+      cacheConfig.metadata?.keeperTurnEvidence === 'retained' && 'keeperTurnEvidence=retained',
     ].filter(Boolean).join('&') : ''
 
     const options = { headers: GRAPHQL_CLIENT_HEADERS, signal: controller.signal, timeoutMs, fetchImpl }
@@ -446,6 +447,7 @@ export interface FetchRelayQueryOptions<TResponse = unknown> {
   readonly keeperTurnPreparation?: 'addonStartWait'
   /** Opt into prompt receipts on provider manifests with strict legacy readers. */
   readonly keeperInputPreparation?: 'promptCaptureId'
+  readonly keeperTurnEvidence?: 'retained'
   readonly signal?: AbortSignal
   /** Total wait for this caller, including a document retry. Only the
    * last subscriber leaving cancels the request. Disabled by default. */
@@ -541,6 +543,7 @@ function runRelayQuery<TQuery extends OperationType>(
   const metadata: Record<string, unknown> = {}
   if (opts.keeperTurnPreparation) metadata.keeperTurnPreparation = opts.keeperTurnPreparation
   if (opts.keeperInputPreparation) metadata.keeperInputPreparation = opts.keeperInputPreparation
+  if (opts.keeperTurnEvidence) metadata.keeperTurnEvidence = opts.keeperTurnEvidence
   if (opts.fetchImpl) metadata.fetchImpl = opts.fetchImpl
   if (policy === 'private-input') metadata.privateVariables = true
   if (policy === 'no-store') metadata.noStore = true

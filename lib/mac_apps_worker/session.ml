@@ -688,7 +688,9 @@ module Make (Mac : S) = struct
       wait_until has_slid ~most:Aim.longest_slide;
       look_there run;
       let is_put_back =
-        if is_in_view number then
+        (* They can have gone to another app in the meantime. *)
+        if Mac.app_in_front () <> Some pid then false
+        else if is_in_view number then
           see_to_what_has_come_over run turn theirs ~can_wait:true
             ~by_a_press:(has_taken_it && Mac.brings_up_what_is_pressed ())
         else if has_taken_them_away () || not (is_theirs run pid) then begin

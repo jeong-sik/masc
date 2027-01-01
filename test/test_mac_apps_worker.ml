@@ -772,6 +772,25 @@ let somebody_in_the_same_app_stays_in_their_space () =
        [ Opens_a_sheet, 0.; Opens_a_sheet, 0.5; Closes_the_sheet, 0.; Closes_the_sheet, 0.5; Brings_another_app, 0.5;
          Brings_another_app, 2.5 ])
 
+(* macOS is still on its way to the space of what the step has opened. *)
+let whoever_leaves_while_the_spaces_slide_stays_away () =
+  let module S = Scene () in
+  let (_ : element) = S.Mac.window S.notes ~number:2 ~title:"Recipes" { S.frame with left = 1_000. } [] in
+  S.Mac.bring_up S.notes.pid;
+  let number = number_of (S.look 1) "button \"New\"" in
+  S.Mac.raise_window 2;
+  S.Mac.goes_to_another_space 1;
+  S.Mac.sliding_takes := 0.7;
+  let place = { left = 300.; top = 300.; wide = 400.; high = 300. } in
+  S.new_note.does <- [ "AXPress", (fun () ->
+      add S.window (S.Mac.window S.notes ~number:3 ~role:"AXSheet" place []);
+      S.Mac.goes_to_another_space 3;
+      S.Mac.raise_window 3;
+      S.Mac.after 0.3 (fun () -> S.Mac.by_hand (); S.Mac.bring_up S.terminal.pid);
+      Ok ()) ];
+  went_well (S.run [ click [ on number ]; wait 2_000 ]);
+  check int "they are in the app that they have gone to" S.terminal.pid !S.Mac.front
+
 (* A window comes up together with the sheet that opens in it, and by itself when that one closes. *)
 type what_comes_up = With_a_sheet | Without_the_sheet | A_new_window | One_that_was_there
 
@@ -4961,6 +4980,7 @@ let () =
       case "somebody in the same app has the keyboard again" somebody_in_the_same_app_has_the_keyboard_again;
       case "somebody in the same app has their window in front again" somebody_in_the_same_app_has_their_window_in_front_again;
       case "somebody in the same app stays in their space" somebody_in_the_same_app_stays_in_their_space;
+      case "whoever leaves while the spaces slide stays away" whoever_leaves_while_the_spaces_slide_stays_away;
       case "what comes up in a run does not take their keyboard" what_comes_up_in_a_run_does_not_take_their_keyboard;
       case "whoever goes somewhere stays there" whoever_goes_somewhere_stays_there;
       case "what comes up stays until they write" what_comes_up_stays_until_they_write;

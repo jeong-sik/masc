@@ -118,6 +118,64 @@ class Press extends StatelessWidget {
   );
 }
 
+/// What opens and closes something with a press.
+class Opens extends StatelessWidget {
+  const Opens({
+    super.key,
+    required this.isOpen,
+    required this.onTap,
+    required this.child,
+  });
+
+  final bool isOpen;
+  final VoidCallback onTap;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    button: true,
+    expanded: isOpen,
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: child,
+    ),
+  );
+}
+
+/// Lets [over] stand on [child] while [controller] shows it, and over all else on the screen. No box of Flutter hears
+/// of a finger beyond its own sides.
+class Opened extends StatelessWidget {
+  const Opened({
+    super.key,
+    required this.controller,
+    required this.over,
+    required this.child,
+  });
+
+  final OverlayPortalController controller;
+  final List<Widget> over;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => OverlayPortal.overlayChildLayoutBuilder(
+    controller: controller,
+    overlayChildBuilder: (context, info) {
+      final at = MatrixUtils.transformRect(
+        info.childPaintTransform,
+        Offset.zero & info.childSize,
+      );
+      return Stack(
+        children: [
+          for (final one in over) Positioned.fromRect(rect: at, child: one),
+        ],
+      );
+    },
+    child: child,
+  );
+}
+
 /// A part of the screen that its title opens and closes.
 class Folds extends StatefulWidget {
   const Folds({
@@ -146,15 +204,10 @@ class _FoldsState extends State<Folds> {
     mainAxisSize: MainAxisSize.min,
     spacing: widget.spacing,
     children: [
-      Semantics(
-        container: true,
-        button: true,
-        expanded: _isOpen,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => setState(() => _isOpen = !_isOpen),
-          child: widget.title,
-        ),
+      Opens(
+        isOpen: _isOpen,
+        onTap: () => setState(() => _isOpen = !_isOpen),
+        child: widget.title,
       ),
       if (_isOpen) ...widget.children,
     ],
@@ -594,6 +647,14 @@ class RenderPinned extends RenderFitted<PinnedHow> {
 
   @override
   Size sizeOf(Size held, BoxConstraints constraints) => constraints.biggest;
+
+  /// What it holds can lie beyond its own sides.
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    if (!hitTestChildren(result, position: position)) return false;
+    result.add(BoxHitTestEntry(this, position));
+    return true;
+  }
 
   @override
   Offset placeOf(Size held, Size size) => Offset(

@@ -51,6 +51,7 @@ const FROM: Readonly<Record<string, string>> = {
   'androidx.compose.ui.geometry': 'Offset',
   'androidx.compose.ui.graphics': 'Brush Color CompositingStrategy PathFillType RectangleShape SolidColor StrokeCap StrokeJoin TransformOrigin graphicsLayer',
   'androidx.compose.ui.graphics.vector': 'ImageVector addPathNodes rememberVectorPainter',
+  'androidx.compose.ui.input.pointer': 'pointerInput',
   'androidx.compose.ui.layout': 'ContentScale',
   'androidx.compose.ui.semantics': 'ProgressBarRangeInfo Role clearAndSetSemantics contentDescription heading progressBarRangeInfo semantics',
   'androidx.compose.ui.text': 'buildAnnotatedString',

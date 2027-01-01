@@ -46,7 +46,7 @@ const FROM: Readonly<Record<string, string>> = {
   'androidx.compose.foundation.text.input': 'TextFieldState rememberTextFieldState',
   'androidx.compose.material3': 'Slider SliderDefaults SliderState rememberSliderState',
   'androidx.compose.runtime': 'Composable mutableStateOf remember',
-  'androidx.compose.ui': 'Alignment Modifier',
+  'androidx.compose.ui': 'Alignment Modifier zIndex',
   'androidx.compose.ui.draw': 'alpha clip dropShadow innerShadow',
   'androidx.compose.ui.geometry': 'Offset',
   'androidx.compose.ui.graphics': 'Brush Color CompositingStrategy PathFillType RectangleShape SolidColor StrokeCap StrokeJoin TransformOrigin graphicsLayer',

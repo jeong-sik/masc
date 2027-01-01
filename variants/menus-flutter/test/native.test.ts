@@ -23,7 +23,8 @@ import { drawnFrom } from '../src/native/drawn.ts'
 import { gradientOf } from '../src/native/grounds.ts'
 import { ownFont } from '../src/native/own-font.ts'
 import { ungridded } from '../src/native/plain.ts'
-import { type Node, nodesOf, type Screen, turned, withEach } from '../src/native/screen.ts'
+import { isStack, type Node, nodesOf, type Screen, turned, withEach } from '../src/native/screen.ts'
+import { liftOf } from '../src/native/seen.ts'
 import { spaceOf } from '../src/native/spaces.ts'
 import { screenOf } from '../src/native/tree.ts'
 import { OTHER_WIDTHS } from '../src/native/widths.ts'
@@ -170,6 +171,9 @@ test('what opens over a page is told from what stands on it, and lies where it d
     const { screen, lost } = screenOf(await hand.layout(page(open), frame), { frame, pictureAt: () => undefined })
     assert.deepEqual(nodesOf(screen).flatMap(({ over }) => over.map(({ opens, from }) => ({ opens, from }))), [...menus, ...others])
     assert.deepEqual(lost.map(one => one.outcome), [outcome])
+    // Any of those beside each other lies over all that come after it, and they open as well.
+    const { kids } = nodesOf(screen).filter(isStack).find(one => one.kids.length === 4)!, lifts = kids.map((_, i) => liftOf(kids, i))
+    assert.ok(lifts.every((lift, i) => lifts.slice(i + 1).every(later => lift > later)), lifts.join(' '))
   }
 })
 

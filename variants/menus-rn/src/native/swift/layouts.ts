@@ -236,12 +236,12 @@ extension View {
 
 // MARK: - Things that take a part of what holds them, or stand at its edges
 
-/// As wide as what it holds, as far as there is room, and no wider than \`most\`. What it holds can fill that. One that \`fills\` takes all of the room.
+/// As wide as what it holds, as far as there is room, no wider than \`most\` and no narrower than \`least\`. What it holds can fill that. One that \`fills\` takes all of the room.
 struct Fit: Layout {
-  var most: CGFloat?, fills = false
+  var least: CGFloat?, most: CGFloat?, fills = false
   private func offered(_ proposal: ProposedViewSize, _ view: LayoutSubview) -> ProposedViewSize {
     let own = fills ? proposal.width : nil
-    return ProposedViewSize(width: min(own ?? view.sizeThatFits(ProposedViewSize(width: nil, height: proposal.height)).width, proposal.width ?? .infinity, most ?? .infinity), height: proposal.height)
+    return ProposedViewSize(width: max(least ?? 0, min(own ?? view.sizeThatFits(ProposedViewSize(width: nil, height: proposal.height)).width, proposal.width ?? .infinity, most ?? .infinity)), height: proposal.height)
   }
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { subviews.first.map { $0.sizeThatFits(offered(proposal, $0)) } ?? .zero }
   func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) { subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size)) }

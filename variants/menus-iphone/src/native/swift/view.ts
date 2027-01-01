@@ -3,8 +3,9 @@
 import { type Choices, choicesOf } from '../choices.ts'
 import { block, call, type Code, fine, indented, naming, number, openedAs } from '../code.ts'
 import { sideOf, TICK } from '../fields.ts'
-import { type Across, type Component, type Drawing, type Edges, type End, type Field, type FieldKind, FILLS, type Free, type Grid, type Inset, leadOf, type Made, type Node, nodesOf, type Part, type Row, type Run, type Screen, type Share, type Sides, type Size, type Slot, type Stack, type Track, type Type, type Use, type Words } from '../screen.ts'
-import { isEmpty, isFill, isHeldWritten, isHighSeen, isLifted, isOpening, isWritten, kidsOf } from '../seen.ts'
+import { type Across, BARE, type Component, type Drawing, type Edges, type End, type Field, type FieldKind, FILLS, type Free, type Grid, type Inset, leadOf, type Made, type Node, nodesOf, type Part, type Row, type Run, type Screen, type Share, type Sides, type Size, type Slot, type Stack, type Track, type Type, type Use, type Words } from '../screen.ts'
+import { isEmpty, isFill, isHeldWritten, isHighSeen, isOpening, isWritten, kidsOf, liftOf } from '../seen.ts'
+import { canBreak, spillOf } from '../rows.ts'
 import type { Miss } from '../styles.ts'
 import { changed, nameFor, quoted } from './code.ts'
 import { callOf, doubleOf, type Drawn, FILLS_BY, TOLD, type Views, wordsBy } from './component.ts'
@@ -60,7 +61,7 @@ const stateOf = (name: string, kind: FieldKind, value: string, on: boolean): str
 /** Where a component shows what it is given, for whoever writes that. */
 interface Slotted extends Drawn { readonly slots: ReadonlyMap<string, { readonly way: Way; readonly across: Across }> }
 interface Given { readonly names: Names; readonly measures: Measures; readonly choices: Choices; readonly componentAt: (name: string) => Slotted; readonly missAt: (node: Node) => Miss; /** What it writes as a whole, and the component that this is the view of. */ readonly root: Node; readonly own?: Component }
-interface Writing extends Pick<Slotted, 'slots'> { readonly views: Views[]; readonly states: string[]; readonly viewOf: (node: Node, way: Way, across: Across) => Code; readonly freeOf: (one: Free, where: 'overlay' | 'background', edges?: Edges, isCovered?: boolean) => Code }
+interface Writing extends Pick<Slotted, 'slots'> { readonly views: Views[]; readonly states: string[]; readonly viewOf: (node: Node, way: Way, across: Across) => Code; readonly freeOf: (one: Free, where: 'overlay' | 'background', on: Pick<Node, 'look' | 'at'>, isCovered?: boolean) => Code }
 
 function writing({ names: { ink, face, drawing, picture, tells }, measures: { sticksOut, isLoose }, choices, componentAt, missAt, root, own }: Given): Writing {
   const views: Views[] = [], states: string[] = [], slots = new Map<string, { readonly way: Way; readonly across: Across }>(), takes = own?.takes ?? [], say = wordsBy(takes), free = naming()
@@ -85,7 +86,7 @@ function writing({ names: { ink, face, drawing, picture, tells }, measures: { st
   const shareOf = ({ takes: name, of }: Share): string => `${doubleOf(name, takes)}, of: ${number(of)}`
   const partOf = ({ of, and, by }: Part, more = 0): string => { const all = (and ?? 0) + more; return by ? `Share(${shareOf(by)})` : Math.abs(all) < 0.05 ? fine(of) : `Share(${fine(of)}, and: ${number(all)})` }
   /** What something opens in it lies over what comes after it. */
-  const lifting = (kids: readonly Node[], i: number): Code => (isLifted(kids, i) ? ['.zIndex(1)'] : [])
+  const lifting = (kids: readonly Node[], i: number): Code => { const lift = liftOf(kids, i); return lift ? [`.zIndex(${lift})`] : [] }
   const lineOf = (row: Stack): Code => {
     const { kids, gap, along, across, wraps } = row
     if (isShared(row)) return block(call('Flex', [gap !== 0 && `gap: ${number(gap)}`, wraps !== undefined && `wraps: ${number(wraps)}`, along !== 'start' && `along: .${along}`, across !== 'stretch' && `across: .${across}`]), kids.flatMap((kid, i) => changed(viewOf(kid, 'flex', across), lifting(kids, i))))
@@ -111,10 +112,10 @@ function writing({ names: { ink, face, drawing, picture, tells }, measures: { st
     const button = changed(block(`Button { ${opened}.toggle() } label:`, changed(head, ['.contentShape(Rectangle())'])), ['.buttonStyle(.plain)'])
     return held.length ? block(call('VStack', ['alignment: .leading', `spacing: ${number(gap)}`]), [...button, ...block(`if ${opened}`, held)]) : button
   }
-  const gridOf = ({ columns, rows, height, least, pad, gapX, gapY, cells }: Grid): Code => block(call('Tracks', [`columns: [${columns.map(trackOf).join(', ')}]`, rows && `rows: [${rows.map(rowOf).join(', ')}]`, height.is !== 'hug' && 'fills: true', least.height !== undefined && least.height > pad.top + pad.bottom && `least: ${number(least.height - pad.top - pad.bottom)}`, gapX !== 0 && `gapX: ${number(gapX)}`, gapY !== 0 && `gapY: ${number(gapY)}`]), cells.flatMap(({ column, row, across, down, x, y, node }) => {
+  const gridOf = ({ columns, rows, height, least, pad, gapX, gapY, cells }: Grid): Code => block(call('Tracks', [`columns: [${columns.map(trackOf).join(', ')}]`, rows && `rows: [${rows.map(rowOf).join(', ')}]`, height.is !== 'hug' && 'fills: true', least.height !== undefined && least.height > pad.top + pad.bottom && `least: ${number(least.height - pad.top - pad.bottom)}`, gapX !== 0 && `gapX: ${number(gapX)}`, gapY !== 0 && `gapY: ${number(gapY)}`]), cells.flatMap(({ column, row, across, down, x, y, node }, i) => {
     // What reaches to the ends of its cell stands nowhere else in it.
     const width = x === 'stretch' && node.width.is === 'hug' ? FILLS : node.width, height = y === 'stretch' && node.height.is === 'hug' ? FILLS : node.height
-    return changed(viewOf({ ...node, width, height }, 'grid', y), [`.${call('cell', [`${column}`, `${row}`, across > 1 && `across: ${across}`, down > 1 && `down: ${down}`, !isFill(width) && `x: .${x}`, !isFill(height) && `y: .${y}`])}`])
+    return changed(viewOf({ ...node, width, height }, 'grid', y), [`.${call('cell', [`${column}`, `${row}`, across > 1 && `across: ${across}`, down > 1 && `down: ${down}`, !isFill(width) && `x: .${x}`, !isFill(height) && `y: .${y}`])}`, ...lifting(cells.map(cell => cell.node), i)])
   }))
 
   // -- Fields --
@@ -161,8 +162,11 @@ function writing({ names: { ink, face, drawing, picture, tells }, measures: { st
 
   // -- What stands freely --
   /** `isCovered` says that the keyboard comes over it. Without a word the system would move it up to there. `opened` keeps whether somebody has opened it. */
-  const freeOf = ({ from, opens, node }: Free, where: 'overlay' | 'background', edges: Edges = {}, isCovered = false, opened?: string): Code => {
+  const freeOf = (one: Free, where: 'overlay' | 'background', { look: { edges }, at: on }: Pick<Node, 'look' | 'at'>, isCovered = false, opened?: string): Code => {
+    const { from, opens, node } = one, spill = spillOf(one, on), isWhole = spill !== undefined && !canBreak(node)
     const shown = (code: Code): Code => (opens && opened !== undefined ? block(`if ${opened}`, code) : code)
+    /** It is offered no more than what it stands on, and its words can be longer than that. */
+    const sizedTo = (isHigh: boolean): Code => [...(spill !== undefined && !isWhole ? [`.frame(minWidth: ${number(spill)}, alignment: .topLeading)`] : []), ...(isWhole && isHigh ? ['.fixedSize()'] : isWhole || isHigh ? [`.fixedSize(horizontal: ${isWhole}, vertical: ${isHigh})`] : [])]
     const { top, right, bottom, left } = from, { width, height, apart } = node, px = (at: Inset | undefined) => (at && 'px' in at ? at.px : 0)
     // A part of a side is one of the room inside its edges.
     const edge = (side: keyof Edges) => edges[side]?.width ?? 0, inside = (side: keyof Edges, at: Inset | undefined) => far(at && 'px' in at ? { px: at.px - edge(side) } : at), stays = isCovered && bottom ? ['// The keyboard comes over it.', '.ignoresSafeArea(.keyboard, edges: .bottom)'] : []
@@ -171,7 +175,7 @@ function writing({ names: { ink, face, drawing, picture, tells }, measures: { st
       return block(`.${where}`, shown(changed(block(call('Pinned', [
         top && `top: ${inside('top', top)}`, right && `right: ${inside('right', right)}`, bottom && `bottom: ${inside('bottom', bottom)}`, left && `left: ${inside('left', left)}`,
         width.is === 'part' && `width: ${partOf(width, apart.left + apart.right)}`, height.is === 'part' && `height: ${partOf(height, apart.top + apart.bottom)}`,
-      ]), viewOf(whole, 'free', 'start')), [...paddingOf({ top: edge('top'), right: edge('right'), bottom: edge('bottom'), left: edge('left') }), ...stays])))
+      ]), changed(viewOf(whole, 'free', 'start'), sizedTo(false))), [...paddingOf({ top: edge('top'), right: edge('right'), bottom: edge('bottom'), left: edge('left') }), ...stays])))
     }
     // Less room than none is none, so what ends further out than it is long is moved there.
     const beyond = (end: Inset | undefined, long: number) => (px(end) < -long ? px(end) : 0), x = left ? 0 : beyond(right, node.at?.w ?? 0), y = top ? 0 : beyond(bottom, node.at?.h ?? 0)
@@ -179,7 +183,7 @@ function writing({ names: { ink, face, drawing, picture, tells }, measures: { st
     const at = corner(left ? 'start' : 'end', top ? 'start' : 'end')
     // What is only as high as itself stays above the keyboard. What reaches down to the edge goes on behind it.
     // What opens is as high as it is, and not as what it opens on.
-    return block(`.${where}(alignment: ${at})`, shown(changed(viewOf(node, 'free', 'start'), [...((opens && node.height.is === 'hug') || reaches(node) ? ['.fixedSize(horizontal: false, vertical: true)'] : []), ...paddingOf({ top: px(top), right: px(right) - x, bottom: px(bottom) - y, left: px(left) }), ...(x || y ? [call('.offset', [x !== 0 && `x: ${number(-x)}`, y !== 0 && `y: ${number(-y)}`])] : []), ...(stays.length ? [`.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: ${at})`, ...stays] : [])])))
+    return block(`.${where}(alignment: ${at})`, shown(changed(viewOf(node, 'free', 'start'), [...sizedTo((opens && node.height.is === 'hug') || reaches(node)), ...paddingOf({ top: px(top), right: px(right) - x, bottom: px(bottom) - y, left: px(left) }), ...(x || y ? [call('.offset', [x !== 0 && `x: ${number(-x)}`, y !== 0 && `y: ${number(-y)}`])] : []), ...(stays.length ? [`.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: ${at})`, ...stays] : [])])))
   }
 
   /** Whether something in it would reach as far down as there is room, although it is only as high as what it holds. A `Flex` and `Tracks` ask each how high it is by itself.
@@ -230,16 +234,16 @@ function writing({ names: { ink, face, drawing, picture, tells }, measures: { st
   /** What a test calls the element with that mark. The view of a component says it after the place that it stands at. */
   const toldAt = (mark: string): string => (!own ? quoted(mark) : mark ? `"\\(${TOLD})/${mark}"` : TOLD)
   function drawnOf(node: Exclude<Node, Slot>, way: Way, across: Across): Code {
-    const { width, most, pad, over, under, look, means, ratio, mark } = node
+    const { width, least, most, pad, over, under, look, means, ratio, mark } = node
     const opened = isOpening(node) && 'folds' in node ? keptAs(openedAs(nameFor(node.called ?? '')), 'check', '', node.folds === 'open') : undefined
     let code = node.is === 'row' && node.scrolls ? contentOf(node) : changed(contentOf(node, opened), paddingOf(pad))
     // A block is as wide as there is room. One that hugs is as wide as the widest that it holds, and those fill that.
     const kids = kidsOf(node), isHugging = width.is === 'hug' && (most.width !== undefined || ('folds' in node && node.folds !== undefined) || (node.is === 'row' && isSpread(node) && kids.length > 1) || kids.some(k => k.width.is === 'part' || (k.width.is === 'fill' && !(node.is === 'column' && isLoose(k, 'column', node.across))))) && !(node.is === 'row' && node.scrolls)
-    if (isHugging) code = block(call('Fit', [most.width !== undefined && `most: ${number(most.width)}`, node === root && own?.fills.includes('width') && `fills: ${FILLS_BY.width}`]).replace('()', ''), code)
+    if (isHugging) code = block(call('Fit', [least.width !== undefined && `least: ${number(least.width)}`, most.width !== undefined && `most: ${number(most.width)}`, node === root && own?.fills.includes('width') && `fills: ${FILLS_BY.width}`]).replace('()', ''), code)
     // What it holds does not make it as large as that by itself.
     if (ratio !== undefined) code = changed(code, [...(node.is === 'drawing' || node.is === 'picture' || isEmpty(node) ? [] : [`.frame(maxWidth: .infinity, maxHeight: .infinity${holdsAt(node) === '.center' ? '' : `, alignment: ${holdsAt(node)}`})`]), `.aspectRatio(${fine(ratio)}, contentMode: .fit)`])
     const worn = wornBy(node, ink, picture, missAt(node))
-    code = changed(code, [...framesOf(node, way, across), ...partsOf(node, way), ...under.toReversed().flatMap(one => freeOf(one, 'background', look.edges)), ...worn.behind, ...worn.above, ...over.flatMap(one => freeOf(one, 'overlay', look.edges, false, opened)), ...worn.whole, ...(isWritten(node) && (paddingOf(pad).length || node.height.is !== 'hug') ? [call('.focusesOnTap', [pad.bottom !== 0 && `edge: ${number(pad.bottom)}`])] : [])])
+    code = changed(code, [...framesOf(node, way, across), ...partsOf(node, way), ...under.toReversed().flatMap(one => freeOf(one, 'background', node)), ...worn.behind, ...worn.above, ...over.flatMap(one => freeOf(one, 'overlay', node, false, opened)), ...worn.whole, ...(isWritten(node) && (paddingOf(pad).length || node.height.is !== 'hug') ? [call('.focusesOnTap', [pad.bottom !== 0 && `edge: ${number(pad.bottom)}`])] : [])])
     if (means.button || means.link !== undefined) code = changed(block(means.does === undefined ? 'Button {} label:' : `Button(action: ${means.does})`, look.ground.length ? code : changed(code, ['.contentShape(Rectangle())'])), ['.buttonStyle(.plain)'])
     if (means.silent) code = changed(code, ['.accessibilityHidden(true)'])
     else code = changed(code, [
@@ -304,7 +308,7 @@ export function writeScreen(screen: Screen, names: Names, missAt: (node: Node, o
   // As in a browser, the keyboard comes over what stays on the screen while the page moves, unless somebody writes in that.
   const isCovered = nodesOf(screen).some(isWritten) && !isHeldWritten(screen)
   // The last of a list lies on the others, and the first background of a view is the one next to it.
-  const placed = (all: readonly Free[], isHeld: boolean, where: 'overlay' | 'background') => (where === 'overlay' ? all : all.toReversed()).filter(one => one.held === isHeld).flatMap(one => freeOf(one, where, {}, isHeld && isCovered))
+  const placed = (all: readonly Free[], isHeld: boolean, where: 'overlay' | 'background') => (where === 'overlay' ? all : all.toReversed()).filter(one => one.held === isHeld).flatMap(one => freeOf(one, where, { look: BARE }, isHeld && isCovered))
   // A ScrollView is only as wide as what it holds, so the page says that it is as wide as the screen.
   const written = changed(viewOf(body, 'column', 'center'), [...placed(under, false, 'background'), ...placed(over, false, 'overlay')]), page: Kept = { views: views.splice(0), states: states.splice(0) }
   return { body: written, ...page, held: { over: placed(over, true, 'overlay'), under: placed(under, true, 'background'), views, states }, components: [...drawn.values()].toSorted((a, b) => (a.component.name < b.component.name ? -1 : 1)) }

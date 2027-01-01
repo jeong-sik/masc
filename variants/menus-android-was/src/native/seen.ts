@@ -18,6 +18,14 @@ export const hasLine = (node: Node): boolean => node.is === 'words' || node.is =
 
 /** Whether it shows where it ends by itself, whatever it holds. */
 export const isOutlined = (node: Node): boolean => !isBare(node.look) || node.over.length > 0 || node.under.length > 0 || isPressed(node)
+/** Whether something opens on it, over what is around it. */
+export const isOpening = ({ over }: Node): boolean => over.some(one => one.opens)
+const holdsOpening = (node: Node): boolean => nodesIn(node).some(isOpening)
+/** How high it is drawn over those that come after it, since something in it opens there. Of some that do, each can lie over the next. */
+export function liftOf(kids: readonly Node[], i: number): number {
+  const all = kids.slice(i, -1)
+  return all[0] && holdsOpening(all[0]) ? all.filter(holdsOpening).length : 0
+}
 /** Whether anybody sees how high it is, where that is more than what it holds takes. */
 export function isHighSeen(node: Node): boolean {
   if (isOutlined(node)) return true

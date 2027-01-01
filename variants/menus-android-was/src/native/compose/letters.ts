@@ -369,6 +369,11 @@ fun Tick(isOn: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifi
 private fun DrawScope.drawBox(color: Color, from: Float, side: Float, corner: Float) =
   drawRoundRect(color, Offset(from, from), Size(side, side), CornerRadius(corner))
 
+/** A press on it opens and closes something. */
+fun Modifier.opens(isOpen: Boolean, change: (Boolean) -> Unit): Modifier =
+  semantics { if (isOpen) collapse { change(false); true } else expand { change(true); true } }
+    .clickable(role = Role.Button) { change(!isOpen) }
+
 /** A part of the screen that its title opens and closes. */
 @Composable
 fun Folds(
@@ -379,9 +384,8 @@ fun Folds(
   content: @Composable ColumnScope.() -> Unit,
 ) {
   var open by rememberSaveable { mutableStateOf(isOpen) }
-  val says = Modifier.semantics { if (open) collapse { open = false; true } else expand { open = true; true } }
   Column(modifier, verticalArrangement = Arrangement.spacedBy(gap)) {
-    Box(says.clickable(role = Role.Button) { open = !open }, propagateMinConstraints = true) { title() }
+    Box(Modifier.opens(open) { open = it }, propagateMinConstraints = true) { title() }
     if (open) content()
   }
 }

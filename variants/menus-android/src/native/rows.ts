@@ -1,6 +1,7 @@
 // Things beside each other, and above each other, that give way to each other in
 // a browser. A toolkit whose rows ask one after the other has to know of them.
-import { FILLS, HUGS, type Node, type Part, type Stack, type Words } from './screen.ts'
+import type { Area } from '../eyes/layout.ts'
+import { FILLS, type Free, HUGS, type Inset, type Node, type Part, type Stack, type Words } from './screen.ts'
 import { isFill, kidsOf } from './seen.ts'
 
 /** It has words that took more than one line, so its width was not its own to choose. */
@@ -8,6 +9,12 @@ export const isBroken = (node: Node): boolean => (node.is === 'words' ? node.row
 const hasBreak = (node: Words): boolean => !node.straight && /\s/.test(node.runs.map(run => run.text).join('').trim())
 /** Whether some of its words can go on in the next line. */
 export const canBreak = (node: Node): boolean => (node.is === 'words' ? hasBreak(node) : node.width.is !== 'fixed' && kidsOf(node).some(canBreak))
+/** How wide something came out that hangs on something narrower. A browser gives it the room that there is, and never less than its longest word. */
+export function spillOf({ from: { left, right }, node: { width, least, at } }: Free, on: Area | undefined): number | undefined {
+  if (width.is !== 'hug' || !at || !on) return undefined
+  const kept = (far: Inset | undefined): number => (!far ? 0 : 'px' in far ? far.px : far.part * on.w)
+  return at.w > Math.max(on.w - kept(left) - kept(right), least.width ?? 0) + 1 ? at.w : undefined
+}
 
 /** The part of a row that something asks for, before that is shared. */
 const partOf = ({ width }: Node): Part | undefined => { const asked = isFill(width) ? width.from : width; return typeof asked === 'object' && asked.is === 'part' ? asked : undefined }

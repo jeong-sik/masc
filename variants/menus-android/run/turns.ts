@@ -12,7 +12,8 @@ type Turn = readonly [what: 'press' | 'tick' | 'over' | 'scroll', at: string]
 const TURNS: readonly Turn[] = [
   ['press', '메뉴'], ['over', '아침 배달'], ['tick', '조용히 보기'], ['press', '메뉴'], ['tick', '아침 배달'],
   ['press', '호밀빵 더 보기'], ['over', '바게트 더 보기'], ['scroll', '호밀빵 더 보기'], ['press', '호밀빵 더 보기'], ['press', '바게트 더 보기'], ['press', '바게트 더 보기'],
-  ['press', '지점'], ['press', '지점'], ['press', '정렬'], ['press', '정렬'], ['press', '몇 시에 여나요?'], ['press', '오늘의 빵'], ['press', '오늘의 빵'],
+  ['press', '치아바타 더 보기'], ['over', '봉투 빼기'], ['press', '치아바타 더 보기'], ['press', '지점'], ['press', '지점'], ['press', '정렬'], ['over', '식빵 고르기'], ['press', '정렬'],
+  ['press', '식빵 고르기'], ['over', '옥수수빵 고르기'], ['press', '식빵 고르기'], ['press', '몇 시에 여나요?'], ['press', '오늘의 빵'], ['press', '오늘의 빵'],
 ]
 const [told] = process.argv.slice(2), out = join(told!, '../menus')
 const html = await readFile('run/pages/menus.html', 'utf8'), parts = await Promise.all((await readdir('run/parts/menus')).map(async file => ({ name: basename(file, '.html'), html: await readFile(join('run/parts/menus', file), 'utf8') })))
@@ -34,11 +35,11 @@ function after(what: string, at: string) {
     if (met && !met.closest('a')) met.click()
   }
   const isOpen = (one: Element) => (one.parentElement as HTMLDetailsElement).open
-  const items = (one: Element) => [...one.parentElement!.querySelectorAll('a, button, p')]
+  const items = (one: Element) => [...one.parentElement!.querySelectorAll('a, button, p, input')], called = (one: Element) => (one instanceof HTMLInputElement ? tickName(one) : nameOf(one))
   return {
     open: Object.fromEntries(titles.map(one => [nameOf(one), isOpen(one)])), ticks: Object.fromEntries(ticks.map(one => [tickName(one), one.checked])),
-    items: Object.fromEntries(titles.map(one => [nameOf(one), items(one).map(nameOf)])),
-    lies: Object.fromEntries(titles.filter(isOpen).map(one => [nameOf(one), Object.fromEntries(items(one).map(item => { const a = middle(one), b = middle(item); return [nameOf(item), { x: b.x - a.x, y: b.y - a.y }] }))])),
+    items: Object.fromEntries(titles.map(one => [nameOf(one), items(one).map(called)])),
+    lies: Object.fromEntries(titles.filter(isOpen).map(one => [nameOf(one), Object.fromEntries(items(one).map(item => { const a = middle(one), b = middle(item); return [called(item), { x: b.x - a.x, y: b.y - a.y }] }))])),
     y: Object.fromEntries(titles.map(one => [nameOf(one), middle(one).y + scrollY])), high: document.documentElement.scrollHeight, title: document.querySelector('h1')!.textContent,
   }
 }

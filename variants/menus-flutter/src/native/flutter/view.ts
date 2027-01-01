@@ -278,7 +278,7 @@ function writing({ names: { face, drawing, paints, tells }, choices, wide: frame
     if (alone) return viewOf(alone, place, isSoft)
     const from = kept.length, body = rootOf(node, its)
     // What keeps which one of a group is on is where all of them are.
-    if (own || linesIn(body) <= LONG || choices.isTorn(whole)) return around(apartBy(node.apart, body))
+    if (own || linesIn(body) <= LONG || choices.isTorn(whole) || choices.isOpened(whole)) return around(apartBy(node.apart, body))
     const name = oncePart(`_${widgetFor(node.called ?? '') ?? 'Section'}`)
     parts.push({ name, body, kept: kept.splice(from) })
     return around(apartBy(node.apart, made(name, {})))

@@ -5,7 +5,8 @@ import { camel, capped, type Code, indented, naming, number, openedAs, typeFor }
 import { sideOf, TICK } from '../fields.ts'
 import { ungridded } from '../plain.ts'
 import { BARE, type Component, type Drawing, type Field, type FieldKind, type Free, isBare, isStack, leadOf, type Node, type Run, type Screen, type Sides, type Slot, type Stack, type Type, type Use, type Words } from '../screen.ts'
-import { isLifted, isOpening, isPressed } from '../seen.ts'
+import { spillOf } from '../rows.ts'
+import { isOpening, isPressed, liftOf } from '../seen.ts'
 import type { Miss } from '../styles.ts'
 import { element, giving, nameFor, NAMES, quoted, Said, SHARED, type Style, type Value, valued } from './code.ts'
 import { callOf, changeOf, type Drawn, openOf, sayingBy } from './component.ts'
@@ -70,7 +71,7 @@ function roomier(room: Style, by: number, isTold: boolean): Style {
 interface Slotted extends Drawn { readonly slots: ReadonlyMap<string, Place> }
 interface Known extends Group { readonly drawn: readonly Slotted[] }
 interface Around { readonly names: Names; readonly choices: Choices; readonly sheet: Sheet; readonly componentAt: (name: string) => Slotted; readonly missAt: (node: Node) => Miss; /** The component that this is the view of, or else what of a page needs no name of its own. */ readonly own?: Component; readonly page?: readonly Node[]; /** Names that its pieces cannot have. */ readonly taken?: readonly string[] }
-interface Writing { readonly viewOf: (node: Node, place: Place) => Code; readonly freeOf: (one: Free, around: Pick<Node, 'look'>) => Code; readonly slots: ReadonlyMap<string, Place>; readonly parts: readonly Part[]; readonly states: () => Code }
+interface Writing { readonly viewOf: (node: Node, place: Place) => Code; readonly freeOf: (one: Free, on: Pick<Node, 'look' | 'at'>) => Code; readonly slots: ReadonlyMap<string, Place>; readonly parts: readonly Part[]; readonly states: () => Code }
 
 function writing({ names: { ink, face, tall, drawing, picture, tells }, choices, sheet, componentAt, missAt, own, page = [], taken = [] }: Around): Writing {
   const { styled, use } = sheet, { shown, parted, layersOf } = layering(sheet, { ink, drawing, picture }, missAt), takes = own?.takes ?? [], says = sayingBy(takes), slots = new Map<string, Place>(), parts: Part[] = [], once = naming(), free = naming()
@@ -177,7 +178,7 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, choices,
     ...(is === 'row' ? { flexDirection: 'row' } : {}), ...(wraps === undefined ? {} : { flexWrap: 'wrap' }), ...(kids.length < 2 && !kids.some(kid => kid.is === 'slot') ? {} : wraps === undefined || wraps === gap ? (gap ? { gap } : {}) : { ...(gap ? { columnGap: gap } : {}), ...(wraps ? { rowGap: wraps } : {}) }),
     ...(along === 'start' ? {} : { justifyContent: said(along) }), ...(across === 'stretch' ? {} : { alignItems: said(across) }),
   })
-  const kidsIn = ({ is, across, height, kids }: Stack): readonly Code[] => kids.map((kid, i) => viewOf(kid, { in: is, across, hugs: is === 'column' && height.is === 'hug' }, isLifted(kids, i) ? { zIndex: 1 } : {}))
+  const kidsIn = ({ is, across, height, kids }: Stack): readonly Code[] => kids.map((kid, i) => { const lift = liftOf(kids, i); return viewOf(kid, { in: is, across, hugs: is === 'column' && height.is === 'hug' }, lift ? { zIndex: lift } : {}) })
   /** What is only there while that is so. */
   const shownWhile = (now: string, all: readonly Code[]): Code => {
     const [only = [], second] = all, code = second === undefined && only[0]?.startsWith('<') ? only : element('', [], all.flat())
@@ -190,7 +191,9 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, choices,
   }
 
   /** Its edges are told from inside the border of what holds it. */
-  const freeOf = ({ from, node }: Free, { look: { edges } }: Pick<Node, 'look'>): Code => {
+  const freeOf = (one: Free, { look: { edges }, at: on }: Pick<Node, 'look' | 'at'>): Code => {
+    // It is given no more than what it stands on, and its words can be longer than that.
+    const { from } = one, spill = spillOf(one, on), node: Node = spill === undefined ? one.node : { ...one.node, least: { ...one.node.least, width: spill } }
     const at = Object.fromEntries(PLACES.flatMap((side): readonly (readonly [string, Value])[] => { const far = from[side]; return far === undefined ? [] : [[side, 'px' in far ? far.px - (edges[side]?.width ?? 0) : `${Math.round(far.part * 10000) / 100}%`]] }))
     // Between two sides it is that by itself.
     const whole = ([['width', from.left && from.right], ['height', from.top && from.bottom]] as const).flatMap(([side, isBetween]) => (node[side].is === 'fill' && !isBetween ? [[side, '100%'] as const] : []))
@@ -202,7 +205,7 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, choices,
     const before = states
     states = []
     const code = made()
-    if (own || code.length <= LONG || page.includes(node) || choices.isTorn(node)) { states = [...before, ...states]; return code }
+    if (own || code.length <= LONG || page.includes(node) || choices.isTorn(node) || choices.isOpened(node)) { states = [...before, ...states]; return code }
     const name = once(typeFor(node.called ?? node.is))
     parts.push({ name, states, code })
     states = before

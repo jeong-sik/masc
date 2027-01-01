@@ -23,7 +23,8 @@ import { drawnFrom } from '../src/native/drawn.ts'
 import { gradientOf } from '../src/native/grounds.ts'
 import { ownFont } from '../src/native/own-font.ts'
 import { ungridded } from '../src/native/plain.ts'
-import { type Node, nodesOf, type Screen, turned, withEach } from '../src/native/screen.ts'
+import { isStack, type Node, nodesOf, type Screen, turned, withEach } from '../src/native/screen.ts'
+import { liftOf } from '../src/native/seen.ts'
 import { spaceOf } from '../src/native/spaces.ts'
 import { screenOf } from '../src/native/tree.ts'
 import { OTHER_WIDTHS } from '../src/native/widths.ts'
@@ -153,6 +154,27 @@ test('a title is told of that changes when its part opens, and no other', { ...d
   const { screen, lost } = screenOf(read, { frame, pictureAt: () => undefined })
   turned(screen, see)
   assert.deepEqual([parts, lost.map(({ what }) => what.split(':')[0])], [['open', 'closed'], [titles[1]]])
+})
+
+test('what opens over a page is told from what stands on it, and lies where it does once it is open', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390')
+  t.after(() => eyes.close())
+  const page = (open: string) => jobOf(`<style>
+    * { margin: 0 } body { font: 16px/1.5 sans-serif } summary { list-style: none } header { display: flex; justify-content: space-between } details, .card { position: relative } header summary { width: 44px; height: 44px }
+    nav { position: absolute; width: 140px; background: #fff } .said nav { top: 48px; right: 0 } .below nav { top: 100%; left: 0; margin-top: 4px } .reckoned nav { top: calc(100% + 6px); right: 0 } .above nav { bottom: 100%; left: 0; margin-bottom: 8px }
+    .card details { position: static } .card b { position: absolute; top: 0; right: 0 }
+  </style><header>${['said', 'below', 'reckoned', 'above'].map(how => `<details class="${how}"${open}><summary>메뉴</summary><nav><p>빵 목록</p><p>오는 길</p></nav></details>`).join('')}</header>
+  <section class="card"><details${open}><summary>남은 빵</summary><p>저녁에 반값입니다.</p><b>열두 개</b></details></section>`)
+  const menus = ['top right', 'top left', 'top right', 'bottom left'].map((sides, i) => ({ opens: true, from: Object.fromEntries(sides.split(' ').map((side, j) => [side, { px: j ? 0 : [48, 48, 50, 52][i]! }])) }))
+  // What only its own part shows, and lies on something around that, is opened by nobody.
+  for (const [open, others, outcome] of [['', [], 'dropped'], [' open', [{ opens: undefined, from: { top: { px: 0 }, right: { px: 0 } } }], 'approximated']] as const) {
+    const { screen, lost } = screenOf(await hand.layout(page(open), frame), { frame, pictureAt: () => undefined })
+    assert.deepEqual(nodesOf(screen).flatMap(({ over }) => over.map(({ opens, from }) => ({ opens, from }))), [...menus, ...others])
+    assert.deepEqual(lost.map(one => one.outcome), [outcome])
+    // Any of those beside each other lies over all that come after it, and they open as well.
+    const { kids } = nodesOf(screen).filter(isStack).find(one => one.kids.length === 4)!, lifts = kids.map((_, i) => liftOf(kids, i))
+    assert.ok(lifts.every((lift, i) => lifts.slice(i + 1).every(later => lift > later)), lifts.join(' '))
+  }
 })
 
 test('a line goes along the words that have it, and along no space beside them', { ...drawing, timeout: 60_000 }, async t => {

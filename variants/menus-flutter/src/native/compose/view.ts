@@ -6,7 +6,7 @@ import { block, call, type Code, fine, naming, number, openedAs } from '../code.
 import { alongEnd, endOf, pushedBy } from '../ends.ts'
 import { isHeaped, isShared } from '../rows.ts'
 import { BARE, type Component, type Drawing, type Edges, type Field, FILLS, type Free, type Grid, heldBy, HUGS, isStack, NARROWEST, type Node, nodesIn, NOWHERE, type Screen, type Slot, type Stack, type Use } from '../screen.ts'
-import { isEmpty, isFill, isHighSeen, isLifted, isOpening, isPressed, isWritten, kidsOf } from '../seen.ts'
+import { isEmpty, isFill, isHighSeen, isOpening, isPressed, isWritten, kidsOf, liftOf } from '../seen.ts'
 import type { Miss } from '../styles.ts'
 import { dp, type Links, made, nameFor, quoted, viewFor, worn } from './code.ts'
 import { callOf, type Drawn, tapOf, TOLD } from './component.ts'
@@ -85,7 +85,7 @@ function writing({ names: { ink, face, drawing, picture, tells }, choices, wide:
 
   // -- Rows and columns --
   /** What something opens in it lies over what comes after it. */
-  const lifting = (kids: readonly Node[], i: number): Links => (isLifted(kids, i) ? ['.zIndex(1f)'] : [])
+  const lifting = (kids: readonly Node[], i: number): Links => { const lift = liftOf(kids, i); return lift ? [`.zIndex(${lift}f)`] : [] }
   const spaced = ({ is, along, gap }: Pick<Stack, 'is' | 'along' | 'gap'>, hasRoom: boolean): string | undefined => {
     const at = hasRoom ? along : 'start', end = alongEnd(at), to = is === 'row' ? ACROSS_COLUMN[end] : ACROSS_ROW[end], name = is === 'row' ? 'horizontalArrangement' : 'verticalArrangement'
     if (at === 'between') return `${name} = ${gap ? `between(${dp(gap)})` : 'Arrangement.SpaceBetween'}`
@@ -127,7 +127,7 @@ function writing({ names: { ink, face, drawing, picture, tells }, choices, wide:
   }
   /** `opened` keeps whether somebody has opened it, where something opens over what is around it. */
   const foldsOf = ({ kids: [title, ...rest], folds, gap, across }: Stack, opened?: string): Draw => {
-    const place: Place = { in: 'column', across, hugs: true }, head = title ? viewOf(title, { ...place, in: 'box' }) : [], held = rest.flatMap((kid, i) => viewOf(kid, place, false, lifting(rest, i)))
+    const place: Place = { in: 'column', across, hugs: true }, head = title ? viewOf(title, { ...place, in: 'box', ...(opened === undefined ? {} : { alone: true }) }) : [], held = rest.flatMap((kid, i) => viewOf(kid, place, false, lifting(rest, i)))
     if (opened !== undefined) {
       const button: Draw = (links, on) => made('Box', [worn([...links, `.opens(${opened}) { ${opened} = it }`], on, ''), 'propagateMinConstraints = true'], head)
       return held.length ? (links, on) => made('Column', [worn(links, on, ''), gap !== 0 && `verticalArrangement = Arrangement.spacedBy(${dp(gap)})`], [...button([], 'Modifier'), ...shownWhile(opened, held)]) : button
@@ -144,12 +144,12 @@ function writing({ names: { ink, face, drawing, picture, tells }, choices, wide:
   }
 
   const gridOf = (grid: Grid): Draw => {
-    const { config, props, cells } = griddedIn(grid, missAt), held = together('GridScope', grid, [...props.map(one => [one]), ...cells.map(({ node, at }) => viewOf(node, { in: 'grid', across: 'start', hugs: false }, false, at))])
+    const { config, props, cells } = griddedIn(grid, missAt), held = together('GridScope', grid, [...props.map(one => [one]), ...cells.map(({ node, at }, i) => viewOf(node, { in: 'grid', across: 'start', hugs: false }, false, [...at, ...lifting(cells.map(cell => cell.node), i)]))])
     return (links, on) => made('Grid', [{ head: 'config =', held: config }, worn(links, on)], held)
   }
 
   // -- What stands freely --
-  const freeOf = ({ from, node }: Free, edges: Edges = {}): Code => {
+  const freeOf = ({ from, node, opens }: Free, edges: Edges = {}): Code => {
     const { width, height, least, most, pushes } = node, given: string[] = [], parts: string[] = [], edge = (side: keyof Edges) => edges[side]?.width ?? 0
     const isPart = width.is === 'part' || height.is === 'part' || SIDES.some(([side]) => { const at = from[side]; return at && 'part' in at })
     for (const [side, name] of SIDES) {
@@ -173,7 +173,9 @@ function writing({ names: { ink, face, drawing, picture, tells }, choices, wide:
     const at = areaOf(node), whole: Node = { ...node, ...(at ? { at } : {}), width: width.is === 'hug' ? width : FILLS, height: height.is === 'hug' ? height : FILLS, least: own(least), most: own(most) }
     // Something that has a limit takes no more than that of the room it is given.
     const isLimited = (['width', 'height'] as const).some(name => node[name].is !== 'hug' && (whole.least[name] ?? whole.most[name]) !== undefined), corner = cornerOf(pushedBy(pushes.left, pushes.right, from.left ? 'start' : 'end'), pushedBy(pushes.top, pushes.bottom, from.top ? 'start' : 'end'))
-    const held = isLimited ? made('Box', [corner !== 'Alignment.TopStart' && `contentAlignment = ${corner}`], viewOf(whole, { in: 'box', across: 'start', hugs: height.is === 'hug' })) : viewOf(whole, { in: 'free', across: 'start', hugs: false })
+    // A finger on a place in it that does nothing would reach what it lies over.
+    const stops: Links = opens ? ['.pointerInput(Unit) {}'] : []
+    const held = isLimited ? made('Box', [corner !== 'Alignment.TopStart' && `contentAlignment = ${corner}`], viewOf(whole, { in: 'box', across: 'start', hugs: height.is === 'hug' }, false, stops)) : viewOf(whole, { in: 'free', across: 'start', hugs: false }, false, stops)
     return made('Pinned', [...given, parts.length > 0 && `parts = Parts(${parts.join(', ')})`, worn(isPart ? paddingOf({ top: edge('top'), right: edge('right'), bottom: edge('bottom'), left: edge('left') }) : [])], held)
   }
 
@@ -258,7 +260,7 @@ function writing({ names: { ink, face, drawing, picture, tells }, choices, wide:
     const alone = isUse || outer.length || node.over.length || node.under.length || Object.values(wearsOf(node, place)).some(all => all.length) || paddingOf(node.pad).length ? undefined : aloneIn(node, place)
     if (alone) return viewOf(alone, place)
     const kept = keeping(choices.begunIn(whole)), draw = rootOf(node, place), code = [...kept, ...draw(outer, 'Modifier')]
-    if (own || code.length <= LONG || choices.isTorn(whole)) return code
+    if (own || code.length <= LONG || choices.isTorn(whole) || choices.isOpened(whole)) return code
     const name = oncePart(viewFor(node.called ?? '') ?? 'Section')
     parts.push({ name, code: [...kept, ...draw([], 'modifier')] })
     return made(name, [worn(outer, 'Modifier', '')])

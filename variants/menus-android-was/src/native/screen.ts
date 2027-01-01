@@ -153,8 +153,8 @@ export type Gift =
   | { readonly is: 'nodes'; readonly nodes: readonly Node[] }
   /** Only in another component: what that one is given for a tap. */
   | { readonly is: 'action'; readonly does: string }
-/** Something that stands at the edges of what it lies on. `held` stays on the screen while the page moves. */
-export interface Free { readonly from: { readonly top?: Inset; readonly right?: Inset; readonly bottom?: Inset; readonly left?: Inset }; readonly held: boolean; readonly node: Node }
+/** Something that stands at the edges of what it lies on. `held` stays on the screen while the page moves. What `opens` is only there while what it lies on is open, and then it lies over all that comes after that. */
+export interface Free { readonly from: { readonly top?: Inset; readonly right?: Inset; readonly bottom?: Inset; readonly left?: Inset }; readonly held: boolean; readonly opens?: true; readonly node: Node }
 export type Inset = { readonly px: number } | { readonly part: number }
 
 export type Track = Size
@@ -168,7 +168,7 @@ export type Stack = Placed & {
   readonly wraps?: number
   /** It is as wide as what holds it, and what it holds goes on to the side, where somebody drags it in. */
   readonly scrolls: boolean
-  /** Its first thing opens and closes the others, which lie as they do once they are open. */
+  /** Its first thing opens and closes the others, and what `opens` of those that stand on it. All of them lie as they do once it is open. */
   readonly folds?: 'open' | 'closed'
   readonly kids: readonly Node[]
 }

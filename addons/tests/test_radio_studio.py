@@ -50,10 +50,16 @@ FIRST = b"\xff\xd8\xffone\xff\xd9"
 SECOND = b"\xff\xd8\xffsecond\xff\xd9"
 
 
+# Keep literal paths at the call sites so CI can follow the same inputs
+# as the other radio tests without evaluating test code.
+def _load_script(name: str):
+    return runpy.run_path(str(Path(__file__).resolve().parents[2] / "scripts" / name))
+
+
 class CaptionExport(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.script = runpy.run_path(str(Path(__file__).resolve().parents[2] / "scripts" / "radio-caption.py"))
+        cls.script = _load_script("radio-caption.py")
 
     def test_two_vtt_clocks_keep_the_same_utterance_and_pause(self) -> None:
         parse = self.script["parse"]
@@ -93,16 +99,14 @@ class CaptionExport(unittest.TestCase):
 
 class RecordedInput(unittest.TestCase):
     def test_old_station_cannot_describe_an_ongoing_silent_run(self) -> None:
-        module = Path(__file__).resolve().parents[2] / "scripts" / "lib" / "radio_input_silence.py"
-        journal = runpy.run_path(str(module))["Journal"]()
+        journal = _load_script("lib/radio_input_silence.py")["Journal"]()
         output = {"frames": 30, "silence_history": {"completed": 0, "recent": []}}
         self.assertIsNone(journal.finish({**output, "silent_ms": 100}))
         self.assertEqual(journal.finish({**output, "silent_ms": 0}),
                          {"completed": 0, "intervals": [], "ongoing": None})
 
     def test_rolling_history_keeps_old_events_and_maps_only_verifiable_intersections(self) -> None:
-        module = Path(__file__).resolve().parents[2] / "scripts" / "lib" / "radio_input_silence.py"
-        api = runpy.run_path(str(module))
+        api = _load_script("lib/radio_input_silence.py")
         journal = api["Journal"]()
         first = {"state": "unapproved", "start_frame": 90, "end_frame": 120, "path": "never store"}
         second = {"state": "unreadable", "start_frame": 120, "end_frame": 150}
@@ -152,9 +156,8 @@ class RecordedInput(unittest.TestCase):
 
 class ProgrammeLimits(unittest.TestCase):
     def test_decoded_sides_have_independent_boundaries_and_a_mono_check(self) -> None:
-        folder = Path(__file__).resolve().parents[2] / "scripts" / "lib"
-        scan = runpy.run_path(str(folder / "radio_channel_levels.py"))["scan"]
-        policy = runpy.run_path(str(folder / "radio_programme_limits.py"))
+        scan = _load_script("lib/radio_channel_levels.py")["scan"]
+        policy = _load_script("lib/radio_programme_limits.py")
         limits, check = policy["Limits"], policy["check"]
         # Cross a block boundary. +32 and -32 are below -60 dBFS, 33 is above it.
         raw = (struct.pack("<hh", 33, 33) * 10 + struct.pack("<hh", -32, 500) * 24001
@@ -190,9 +193,8 @@ class ProgrammeLimits(unittest.TestCase):
                 self.assertAlmostEqual(row["value"], expected)
 
     def test_mono_meter_covers_the_tail_and_cannot_pass_an_absent_reference(self) -> None:
-        folder = Path(__file__).resolve().parents[2] / "scripts" / "lib"
-        scan = runpy.run_path(str(folder / "radio_channel_levels.py"))["scan"]
-        api = runpy.run_path(str(folder / "radio_programme_limits.py"))
+        scan = _load_script("lib/radio_channel_levels.py")["scan"]
+        api = _load_script("lib/radio_programme_limits.py")
         raw = struct.pack("<hh", 250, 250) * 101 + struct.pack("<hh", 250, -250) * 24000
         class Pieces(BytesIO):
             def read(self, size: int | None = -1, /) -> bytes:
@@ -216,8 +218,7 @@ class ProgrammeLimits(unittest.TestCase):
                 scan(BytesIO(samples), n)
 
     def test_last_picture_and_reported_frame_numbers_set_the_edges(self) -> None:
-        folder = Path(__file__).resolve().parents[2] / "scripts"
-        intervals = runpy.run_path(str(folder / "radio-aircheck.py"))["intervals"]
+        intervals = _load_script("radio-aircheck.py")["intervals"]
         tracks = {"video": {"avg_frame_rate": "30/1", "nb_read_frames": "120", "start_time": "0.021029"}}
         log = """
         frame:0 pts:323 pts_time:0.0210286
@@ -235,8 +236,7 @@ class ProgrammeLimits(unittest.TestCase):
         self.assertEqual(result["freeze"], [[1.021029, 3.021029]])
 
     def test_programme_results_are_separate_from_the_delivery_verdict(self) -> None:
-        folder = Path(__file__).resolve().parents[2] / "scripts"
-        api = runpy.run_path(str(folder / "lib" / "radio_programme_limits.py"))
+        api = _load_script("lib/radio_programme_limits.py")
         limits, check = api["Limits"], api["check"]
         quiet = [[2.8, 3.1], [7.1, 7.7], [8.2, 8.7]]
         track = {"integrated_lufs": -24., "true_peak_dbtp": -2., "intervals_s": {"silence": quiet}}
@@ -270,8 +270,7 @@ class ProgrammeLimits(unittest.TestCase):
 
 class RecordingWindows(unittest.IsolatedAsyncioTestCase):
     async def test_early_child_exit_releases_a_stalled_feed_and_its_sibling(self) -> None:
-        script = Path(__file__).resolve().parents[2] / "scripts" / "radio-aircheck.py"
-        record = runpy.run_path(str(script))["record"]
+        record = _load_script("radio-aircheck.py")["record"]
         spawn = asyncio.create_subprocess_exec
         children: list[asyncio.subprocess.Process] = []
         waiting = asyncio.Event()
@@ -310,8 +309,7 @@ class RecordingWindows(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(p.returncode is not None for p in children))
 
     async def test_rollover_can_change_either_start_but_not_the_next_fragment(self) -> None:
-        code = Path(__file__).resolve().parents[2] / "scripts" / "lib" / "radio_recording_window.py"
-        api = runpy.run_path(str(code))
+        api = _load_script("lib/radio_recording_window.py")
         pair, playlist = api["pair"], api["playlist"]
 
         def manifest(key, start, count):
@@ -361,8 +359,7 @@ class RelayEnd(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(active)
 
     async def test_forwarding_bytes_requires_an_ordered_close_for_this_channel(self) -> None:
-        script = Path(__file__).resolve().parents[2] / "scripts" / "radio-aircheck.py"
-        finish = runpy.run_path(str(script))["finish_rtmp"]
+        finish = _load_script("radio-aircheck.py")["finish_rtmp"]
         received: list[bytes] = []
         loop = asyncio.get_running_loop()
 

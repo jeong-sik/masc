@@ -289,6 +289,7 @@ class RadioInputs:
 
     web: tuple[str, ...]
     programs: tuple[str, ...]
+    web_inputs: tuple[str, ...]
     inputs: tuple[str, ...]
     executables: Mapping[str, str]
 
@@ -323,15 +324,11 @@ def radio_inputs() -> RadioInputs:
         raise ValueError(f"{RADIO_MANIFEST} needs the executables the program tests ask")
     executables = {entry("executables", name): entry("executables", target)
                    for name, target in cast("dict[object, object]", built).items()}
-    return RadioInputs(web, programs, paths("inputs"), MappingProxyType(executables))
+    return RadioInputs(web, programs, paths("web_inputs"), paths("inputs"), MappingProxyType(executables))
 
 
-def is_radio_web_input(path: str) -> bool:
-    """True for what the page, installer and command line tests read.
-
-    They run in `changes`, where nothing compiles OCaml and every other job
-    waits for them, so no OCaml source selects them.
-    """
+def is_radio_shared_input(path: str) -> bool:
+    """Inputs to both groups, including the add-on and its installer."""
     radio = radio_inputs()
     return (
         path == RADIO_MANIFEST
@@ -339,6 +336,12 @@ def is_radio_web_input(path: str) -> bool:
         or path in radio.web
         or path in radio.inputs
     )
+
+
+def is_radio_web_input(path: str) -> bool:
+    # The Studio tests execute these Python scripts directly. A change
+    # to one does not require building the OCaml radio programs.
+    return is_radio_shared_input(path) or path in radio_inputs().web_inputs
 
 
 def is_radio_program_input(path: str) -> bool:
@@ -349,7 +352,7 @@ def is_radio_program_input(path: str) -> bool:
     2026-12-27T10:42Z to 2026-12-29T13:00Z, and none of the 92 failed one.
     """
     return (
-        is_radio_web_input(path)
+        is_radio_shared_input(path)
         or path.startswith(RADIO_OCAML)
         or path in radio_inputs().programs
         or RADIO_IN_OCAML.fullmatch(path) is not None

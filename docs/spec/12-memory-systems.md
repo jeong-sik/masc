@@ -955,6 +955,20 @@ The dashboard checks that the counts are distinct by kind and stage
 and add up before showing the breakdown. A failed check leaves the
 other progress figures visible.
 
+`assignment_history.join_support_gains` counts distinct new Keeper/claim
+memberships supplied by joins in each committed batch. The locked ledger
+compares the set of supporters before and after application. The creator
+supplies the first supporter of a new claim. A second fact from that
+Keeper adds no supporter, even if it raises the group's stage. A Keeper
+can add support to several claims. Losing the last membership and later
+rejoining adds support again. A previous fact still supporting the claim
+during a revision keeps its Keeper in the prior set.
+
+Only the aggregate count reaches the operator. It can be zero even when
+many assignments belong to multi-Keeper claims. The count cannot exceed
+the joins in groups ending the batch with multiple Keepers. A reader
+without the aggregate cannot infer it from assignment stages.
+
 `drained` and `nothing_pending` describe the work found in the readable
 inventory. Either can accompany a partial read. The maintenance tick
 retries a partial read even if classification was off. Other reasons

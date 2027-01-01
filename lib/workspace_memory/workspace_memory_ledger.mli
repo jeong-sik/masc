@@ -332,8 +332,17 @@ type applied_assignment = private
   | Conflict_joined of { fact : fact_ref; conflict_id : string }
   | Fact_excluded of { fact : fact_ref; reason : string }
 
+type applied_batch = private
+  { changes : applied_assignment list
+  ; join_support_gains : int
+    (** Distinct Keeper/claim memberships added by joins. The creator
+        provides the first supporter of a new claim. Additional sources
+        from that Keeper or an existing supporter do not increase this
+        count. A Keeper can add support to more than one claim. *)
+  }
+
 val apply_plan_locked :
-  base_path:string -> plan -> (t * applied_assignment list, string) result
+  base_path:string -> plan -> (t * applied_batch, string) result
 (** Check the plan on the locked ledger, resolve each assignment against
     the resulting snapshot, then save. The caller gets the same order as
     {!assignments} and final group stages only after the save succeeds.

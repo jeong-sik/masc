@@ -1018,10 +1018,11 @@ let test_locked_assignment_destinations () =
       [ { Ledger.fact = file.fact; decision = Ledger.Join_new_claim creator.fact }
       ; { Ledger.fact = creator.fact; decision = Ledger.Create_claim creator.claim }
       ; { Ledger.fact = aside.fact; decision = Ledger.Exclude "out of scope" } ] in
-  let saved, changes = Ledger.apply_plan_locked ~base_path plan |> require in
+  let saved, batch = Ledger.apply_plan_locked ~base_path plan |> require in
+  Alcotest.(check int) "one supporter beyond the founder" 1 batch.join_support_gains;
   let stored = Ledger.load ~base_path |> require in
   Alcotest.check json "the result is the saved snapshot" (Ledger.to_json stored) (Ledger.to_json saved);
-  let claim_id = match changes with
+  let claim_id = match batch.changes with
     | [ Ledger.Claim_created (source, claim); Fact_excluded { fact; reason }; Claim_joined (proof, joined) ] ->
       Alcotest.(check bool) "the source identities stayed attached" true
         (source = creator.fact && fact = aside.fact && proof = file.fact);
@@ -1034,12 +1035,29 @@ let test_locked_assignment_destinations () =
     | _ -> Alcotest.fail "missing resolved assignments" in
   let extra = pending "west" "Opens at twelve" in
   let join = make [extra] [{ Ledger.fact = extra.fact; decision = Ledger.Join_claim claim_id }] in
-  let latest, joined = Ledger.apply_plan_locked ~base_path join |> require in
-  (match joined with
+  let _, joined = Ledger.apply_plan_locked ~base_path join |> require in
+  Alcotest.(check int) "a new Keeper on an existing claim" 1 joined.join_support_gains;
+  (match joined.changes with
    | [Ledger.Claim_joined (fact, entry)] ->
      Alcotest.(check bool) "an existing destination reflects the latest join" true
        (fact = extra.fact && entry.claim_id = claim_id && entry.support_count = 3)
    | _ -> Alcotest.fail "missing join");
+  let again = pending "west" "The midday update" in
+  let first = pending "east" "The noon opening is confirmed" in
+  let second = pending "east" "The noon opening was announced" in
+  let join_many facts =
+    let rows = List.map (fun (item : Ledger.pending_fact) ->
+      { Ledger.fact = item.fact; decision = Ledger.Join_claim claim_id }) facts in
+    Ledger.apply_plan_locked ~base_path (make facts rows) |> require
+  in
+  let _, mixed = join_many [second; again; first] in
+  Alcotest.(check int) "two facts from a new Keeper and one from a prior supporter"
+    1 mixed.join_support_gains;
+  let latest, more = join_many [pending "east" "The noon schedule has a second source"] in
+  Alcotest.(check int) "another source from a supporter adds no Keeper" 0 more.join_support_gains;
+  let final = Option.get (Ledger.claim_provenance latest ~claim_id) in
+  Alcotest.(check (list string)) "the stored set agrees with all three gains"
+    ["east"; "north"; "south"; "west"] final.supporting_keepers;
   let another = pending "north" "A new decision" in
   let stale = make [another; extra]
       [ { Ledger.fact = another.fact; decision = Ledger.Create_claim another.claim }

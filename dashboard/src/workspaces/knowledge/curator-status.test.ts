@@ -138,14 +138,18 @@ it('keeps assignment outcomes separate from claim counts, totals and the reader 
     { kind: 'conflict_joined', confirmed: 1 },
     { kind: 'fact_excluded', confirmed: 2 },
   ]
-  const report = (rows: unknown) => ({ owner: { ...owner, assignment_history: { ...history, outcomes: rows } } })
-  answer = report(outcomes)
+  const report = (rows: unknown, gains?: unknown) => ({
+    owner: { ...owner, assignment_history: { ...history, outcomes: rows, join_support_gains: gains } },
+  })
+  answer = report(outcomes, 0)
   const view = render(html`<${CuratorStatus} />`)
   const list = () => view.queryByRole('list', { name: '확정 당시 분류 내역' })
   const values = (node: Element) => Array.from(node.querySelectorAll('data'), n => Number(n.value))
   const refresh = () => act(() => { rereadMountedViews() })
   const reveal = await view.findByRole('button', { name: /주장 분류/, expanded: false })
   expect(values(reveal)).toEqual([25, 3])
+  const change = () => view.queryByRole('group', { name: '주장별 지지 변화' })
+  expect(values(change()!)).toEqual([14, 0])
   expect(list()).toBeNull()
   fireEvent.click(reveal)
   const rows = await view.findByRole('list', { name: '확정 당시 분류 내역' })
@@ -153,6 +157,15 @@ it('keeps assignment outcomes separate from claim counts, totals and the reader 
   expect(values(rows)).toEqual([10, 1, 12, 1, 1, 1, 1, 2])
   expect(values(view.getByText('주장에 합류 · 한 Keeper').closest('li')!)).toEqual([12])
   expect(values(view.getByText('주장에 합류 · 여러 Keeper').closest('li')!)).toEqual([1])
+  answer = report(outcomes, 2)
+  refresh()
+  await waitFor(() => expect(values(change()!)).toEqual([14, 2]))
+  // Only two joins in these batches could have added another Keeper.
+  answer = report(outcomes, 3)
+  refresh()
+  await view.findByText('지지 Keeper 추가 건수를 확인할 수 없습니다.')
+  expect(change()).toBeNull()
+  expect(values(list()!)).toEqual([10, 1, 12, 1, 1, 1, 1, 2])
   for (const broken of [
     [single],
     [single, { ...single, confirmed: history.confirmed - single.confirmed }],
@@ -180,7 +193,8 @@ it('keeps assignment outcomes separate from claim counts, totals and the reader 
   refresh()
   fireEvent.click(await view.findByRole('button', { name: /주장 분류/, expanded: false }))
   await waitFor(() => expect(list()).not.toBeNull())
-  answer = { owner: { ...owner, phase: 'reading', assignment_history: { ...history, outcomes } } }
+  expect(change()).toBeNull()
+  answer = { owner: { ...owner, phase: 'reading', assignment_history: { ...history, outcomes, join_support_gains: 2 } } }
   refresh()
   await view.findByRole('status')
   expect(list()).toBeNull()

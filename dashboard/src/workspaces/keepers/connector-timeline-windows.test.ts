@@ -51,7 +51,7 @@ describe('Timeline lines folded by the clock', () => {
     // The line counts the records of each service and names who acted.
     const line = within(quarter!)
     line.getByText('21:00–21:15')
-    line.getByText('3줄')
+    line.getByText('4건')
     line.getByText('실패 1')
     expect(line.getByText('Atlassian').parentElement!.textContent).toMatch(/2\s*$/)
     expect(line.getByText('Discord').parentElement!.textContent).toMatch(/2\s*$/)
@@ -74,7 +74,7 @@ describe('Timeline lines folded by the clock', () => {
     const again = render(html`<${Timeline} />`)
     again.getByText('21:00–21:15')
     choose(again, '60')
-    within(windows(again)[0]!).getByText('4줄')
+    within(windows(again)[0]!).getByText('5건')
     choose(again, '')
     expect(windows(again)).toHaveLength(0)
     again.getByText('#first')

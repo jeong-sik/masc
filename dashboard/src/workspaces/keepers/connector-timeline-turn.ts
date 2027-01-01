@@ -106,7 +106,7 @@ export function WindowRow({ span, columns, names, open, toggle }: {
       <span className="ct-window-state">
         ${failed > 0 && html`<span data-state="failed">실패 ${failed.toLocaleString()}</span>`}
         ${waiting > 0 && html`<span data-state="waiting">응답 대기 ${waiting.toLocaleString()}</span>`}
-        <span>${span.items.length.toLocaleString()}줄</span>
+        <span>${span.rows.length.toLocaleString()}건</span>
       </span>
     </button>
     ${open && html`<ul className="ct-window-did" aria-label="Keeper별로 한 일">

@@ -55,7 +55,7 @@
 .ct-window {
   width: 100%;
   min-height: var(--mobile-touch-target-min, 44px);
-  padding: var(--sp-2) 0;
+  padding: var(--sp-2) var(--sp-2) var(--sp-2) 0;
   border: 0;
   border-block-start: 1px solid var(--ct-rule);
   background: transparent;
@@ -78,8 +78,10 @@
 :is(.ct-window, .ct-window-head, .ct-window-did) { --identity-mark-size: 16px; }
 :is(.ct-window, .ct-window-head, .ct-window-did) svg { flex: none; }
 :is(.ct-window-count, .ct-window-did li > span > span) > svg { width: 16px; height: 16px; }
-.ct-window-keepers { display: flex; align-items: center; gap: var(--sp-0); min-width: 0; padding-inline-start: var(--sp-4); }
-.ct-window-keepers > span:last-child { min-width: 0; margin-inline-start: var(--sp-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ct-muted); font-size: var(--fs-13); }
+.ct-window-keepers { display: flex; align-items: center; min-width: 0; padding-inline-start: var(--sp-4); }
+.ct-window-keepers > :not(:first-child, :last-child) { margin-inline-start: calc(-1 * var(--sp-2)); }
+.ct-window-keepers :is(.kb-sigil, .kb-portrait, .ct-window-shared) { border-radius: 50%; box-shadow: 0 0 0 2px var(--bg-1); }
+.ct-window-keepers > span:last-child { min-width: 0; margin-inline-start: var(--sp-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ct-muted); font-size: var(--fs-13); }
 :is(.ct-window, .ct-window-did) :is(.kb-sigil, .kb-portrait, .ct-window-shared) { width: 22px; height: 22px; flex: none; }
 .ct-window-shared { display: inline-grid; place-items: center; border-radius: 50%; background: var(--bg-3); color: var(--ct-muted); }
 .ct-window-state { justify-content: flex-end; color: var(--ct-muted); font-size: var(--fs-12); }

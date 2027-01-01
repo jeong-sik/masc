@@ -7,7 +7,7 @@ import { resolve } from 'node:path'
 import { act, cleanup, fireEvent, isInaccessible, render, waitFor, within } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { useState } from 'react'
-import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   decodeAttachmentRef,
   dedupeAttachments,
@@ -85,7 +85,10 @@ function makeAttachmentRef(overrides: Partial<AttachmentRef> = {}): AttachmentRe
  * A download lets go of its address a second after the click. A test that ended
  * before that would leave the call to whichever test runs then.
  */
-async function downloadsLetGo(revoke: Mock<(url: string) => void>, addresses: readonly string[]): Promise<void> {
+async function downloadsLetGo(
+  revoke: { readonly mock: { readonly calls: readonly (readonly unknown[])[] } },
+  addresses: readonly string[],
+): Promise<void> {
   await waitFor(() => {
     expect(revoke.mock.calls.flat()).toEqual(expect.arrayContaining([...addresses]))
   }, { timeout: 3_000 })

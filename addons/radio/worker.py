@@ -12,9 +12,11 @@ import argparse
 import asyncio
 from collections.abc import Callable, Mapping
 import contextlib
+import json
 import logging
 import os
 from pathlib import Path
+import shutil
 import signal
 import sqlite3
 import sys
@@ -37,14 +39,16 @@ from inputs import GuestQuestionFields, Refusal, fields, require_bool, require_e
 from listener_tally import SECONDS_PER_HOUR, ListenerSampler, hour_start
 from media_vault import ASSET_KINDS, ORIGINS
 from models import (
-    AIR_TICK_SECONDS, LISTENER_REPORT_SECONDS_MIN, PRIVATE_NOTE_MAX, ControlCommand, Delivery, LiveConfig,
-    PlaybackMode, ReplyDecision, RequestStatus, SegmentStatus, directory, handle, load_spotify_toml,
+    AIR_TICK_SECONDS, HOST_PIPE_TIMEOUT_SECONDS, LISTENER_REPORT_SECONDS_MIN, PRIVATE_NOTE_MAX,
+    STATION_HANDSHAKE_TIMEOUT, ControlCommand, Delivery, LiveConfig,
+    PlaybackMode, PresenterReview, ReplyDecision, RequestStatus, SegmentStatus, directory, handle, load_spotify_toml,
     plain, read_private_file, slug, token, workspace_root,
 )
 from news_wire import news_loop, sync_feeds
 from newsroom import handle_newsroom
 from panel_inbox import inbox_payload, panel_delivery
-from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, stable_id, validate_json
+from patchbay_signal import compatible
+from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, decode_json, stable_id, validate_json
 from radio_mcp import after_send, closed, requests, tool_description, tool_result
 from radio_tools import (
     CALL, CONFIGURE_ACTIONS, NAME, OPERATOR, OPERATOR_ONLY_TOOLS, PANEL_REPORT, READ_TOOLS,
@@ -65,6 +69,7 @@ from spot_mix import _resolve_ffprobe
 from spotify_bridge import Soloist, SpotifySync
 from station_files import reading_loop, reload_readings, reload_station_breaks, station_break_loop
 from station_settings import StationSettings
+from stdio_decider import ExchangeFailure, StdioLineProcess
 from station_status import listeners_payload, status_payload
 from store import MAX_SEED_BYTES, RadioStore
 from traffic import traffic_loop
@@ -103,6 +108,34 @@ def _load_wired_outputs(manifest_path: Path) -> tuple[str, set[str]]:
     return version, outputs
 
 
+class HostQuestions(StdioLineProcess[str]):
+    """The native desk owns requests and results, including retries after a lost reply."""
+
+    def __init__(self, program: str, state: Path, settings: Path | None, limit: int):
+        super().__init__(
+            program, name="radio-patchbay", logger=LOG, greeting_timeout=STATION_HANDSHAKE_TIMEOUT,
+            same_names=compatible,
+            not_runnable="unavailable", other_names="incompatible",
+            arguments=("radio-patchbay", "--state", str(state), "--max-reply-bytes", str(limit),
+                       *(("--settings", str(settings)) if settings else ())),
+            stream_limit=limit,
+        )
+
+    async def call(self, name: str, args: dict) -> dict:
+        line = json.dumps([name, args], ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        reply = await self.request_until(line, asyncio.get_running_loop().time() + HOST_PIPE_TIMEOUT_SECONDS)
+        if isinstance(reply, ExchangeFailure):
+            raise OSError("The station could not reach its questions desk")
+        try:
+            response = decode_json(reply.decode("utf-8"))
+            validate_json(response)
+        except ValueError as exc:
+            raise OSError("The station lost its questions desk reply") from exc
+        if not isinstance(response, dict) or type(response.get("isError")) is not bool:
+            raise OSError("The station received an invalid questions desk reply")
+        return response
+
+
 class RadioWorker:
     tools = [
         tool_description(
@@ -117,10 +150,8 @@ class RadioWorker:
         tool_description("lane_tool_effects", "Private observation effects for the host.", {
             **closed({}), "x-io.github.jeong-sik/masc.observation-effects": {"version": 1},
         }, True),
-        # The package declares a question that only the OCaml station asks. The
-        # host expects these two of every package that declares one.
-        tool_description("lane_host_requests", "Questions this station waits for: none.",
-                         closed({"after": {"type": "string"}}), True),
+        tool_description("lane_host_requests", "List the station's pending questions for the patch.",
+                         closed({"after": {"type": "string"}})),
         tool_description("lane_host_result", "Take the answer to a question of this station.",
                          closed({"request_id": {"type": "string"}, "result": {"type": "object"}},
                                 ("request_id", "result"))),
@@ -141,10 +172,12 @@ class RadioWorker:
         hub: BroadcastHub | None = None,
         max_reply_bytes: int = 524288,
         receiver: ReceiverWatch | None = None,
+        questions: HostQuestions | None = None,
         build: Mapping[str, str] | None = None,
     ):
         self.store = store
         self.receiver = receiver
+        self.questions = questions
         # Which radio this is. A publish starts a new worker, so it holds for the process.
         self.build = build or {}
         self.config = config
@@ -822,12 +855,11 @@ class RadioWorker:
                 # The host asks this last. With this answer it offers the tools.
                 after_send(self.host_has_tools.set if host_ready is None else host_ready)
                 return tool_result({"tools": {"radio_status": "reads_only"}})
-            if name == "lane_host_requests":
-                fields(args, (), ("after",))
-                return tool_result({"requests": []})
-            if name == "lane_host_result":
-                fields(args, ("request_id", "result"))
-                return tool_result({"accepted": False})
+            if name in ("lane_host_requests", "lane_host_result"):
+                if self.questions is None:
+                    raise OSError("The radio questions desk is unavailable")
+                mark_effect()
+                return await self.questions.call(name, args)
             if operator:
                 fields(args, OPERATOR["required"])
                 actor = None
@@ -965,6 +997,14 @@ async def serve(args):
 async def run_station(args, sock):
     version, wired_outputs = _load_wired_outputs(HERE / "lane.toml")
     workspace = workspace_root(args.base_path) if args.base_path else None
+    review = args.presenter_review
+    if review == PresenterReview.PATCH and args.data_dir is None:
+        raise ValueError("script_verdict needs --data-dir with station.toml")
+    program = args.patchbay_worker
+    if (workspace and args.masc_port) or review == PresenterReview.PATCH:
+        program = shutil.which(program)
+        if program is None:
+            raise ValueError("Install masc-addon-worker or pass --patchbay-worker")
     store = RadioStore(args.state_dir)
     tasks: list[asyncio.Task] = []
     web_shutdown = None
@@ -1085,6 +1125,7 @@ async def run_station(args, sock):
             vault=hub.vault,
             local_channel=args.local_channel,
             wired_outputs=wired_outputs,
+            presenter_review=review,
             installation=args.installation,
             stage_active_fn=hub.stage.has_audio,
             on_track_queued=_on_track_queued,
@@ -1099,9 +1140,12 @@ async def run_station(args, sock):
         receiver = ReceiverWatch(HERE) if args.web_port else None
         notes = NotesShelf(args.data_dir / "song-notes.sqlite3") if args.data_dir else None
         air.song_cards = SongCards(store.db, notes) if notes else None
+        # The first host call opens the process. A web-only station has no caller.
+        questions = HostQuestions(program, args.state_dir, args.data_dir, args.max_reply_bytes)
+        connections.push_async_callback(questions.close)
         # Bind the installed media capabilities before reconciling any reviewed excerpts.
         worker = RadioWorker(store, config, search, air, hub=hub, max_reply_bytes=args.max_reply_bytes,
-                             receiver=receiver, build=build_version.readings(HERE, os.environ))
+                             questions=questions, receiver=receiver, build=build_version.readings(HERE, os.environ))
         air.reconcile_on_boot()
         for ch in config.station.channels:
             if not ch.enabled:
@@ -1142,7 +1186,7 @@ async def run_station(args, sock):
             asyncio.create_task(traffic_loop(air, args.data_dir)),
             asyncio.create_task(reserve_loop(air, args.data_dir)),
             asyncio.create_task(signal_loop(air, workspace, args.masc_port, args.installation,
-                                            host_has_tools=worker.host_has_tools)),
+                                            host_has_tools=worker.host_has_tools, program=program)),
             asyncio.create_task(listener_loop(air)),
         ]
         if air.song_cards:
@@ -1200,6 +1244,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--station-socket", type=Path, help="Private Unix socket of a separately supervised station")
     parser.add_argument("--station-service", action="store_true", help="Own the station independently of MCP stdio")
     parser.add_argument("--max-reply-bytes", type=int, default=524288)
+    parser.add_argument("--patchbay-worker", default="masc-addon-worker")
+    parser.add_argument("--presenter-review", type=PresenterReview, choices=list(PresenterReview),
+                        default=PresenterReview.INVITATION)
     parser.add_argument("--base-path", type=Path)
     parser.add_argument("--masc-port", type=int)
     parser.add_argument("--installation", default=NAME)

@@ -8,6 +8,7 @@
  (libraries
   eio
   eio.unix
+  masc.addon_database
   masc.addon_records
   masc.json_field
   masc.kept_request_laws
@@ -19,6 +20,7 @@
   masc.lane_worker_server
   masc.masc_log
   masc.radio_newsroom
+  masc.radio_scripts_laws
   masc.radio_search
   masc.radio_sounds
   masc.radio_station

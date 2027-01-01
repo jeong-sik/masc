@@ -47,6 +47,7 @@ from models import (
     ChannelConfig,
     LiveConfig,
     PlaybackMode,
+    PresenterReview,
     SegmentKind,
     StationConfig,
 )
@@ -102,6 +103,7 @@ class AirEngine(
         local_playback: LocalPlayback | None = None,
         local_channel: str | None = None,
         wired_outputs: set[str] | None = None,
+        presenter_review: PresenterReview = PresenterReview.INVITATION,
         installation: str = "radio",
         stage_active_fn=None,
         vault: MediaVault | None = None,
@@ -128,7 +130,7 @@ class AirEngine(
         self.installation = installation
         self.briefs = ProgrammeBriefs(self)
         self.show_songs = ShowSongs(self)
-        self.scripts = ScriptDesk(self, installation)
+        self.scripts = ScriptDesk(self, installation, presenter_review=presenter_review)
         self._tick_lock = asyncio.Lock()
         self._next_tick_done: asyncio.Event | None = None
         self._host_turns: dict[str, _Booth] = {}

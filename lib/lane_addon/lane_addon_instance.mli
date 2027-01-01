@@ -193,6 +193,7 @@ type host_wait_reason =
   | Exact_waiting of exact_wait
 
 type host_status = { cycles : int; waiting : (string * host_wait_reason) list;
+  preparing : bool;  (** Set by the last valid first page, retained across continuations. *)
   omitted_waits : bool;
   exact_waiting : exact_wait list; observed_at : float option; issue : host_issue option;
   (* For Inspect only. While the next cycle runs, a visited id supersedes its

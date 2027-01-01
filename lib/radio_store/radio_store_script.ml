@@ -215,12 +215,12 @@ let at_the_head db kept =
 
 let asked_of_a_patch db ~programme =
   Database.rows db
-    "SELECT DISTINCT script_id FROM radio_script_verdicts JOIN radio_scripts USING(script_id, revision) \
-     WHERE programme = ?"
+    "SELECT s.script_id FROM radio_scripts s WHERE s.programme = ? AND EXISTS \
+       (SELECT 1 FROM radio_script_patch_rounds p WHERE p.script_id = s.script_id AND p.revision = s.revision)"
     [ Db.text programme ] (fun row -> Db.text_at row 0)
 
-(* The editor reads one script at a time. What a patch was asked about is not
-   for the editor, and keeps nobody waiting there. *)
+(* A handoff takes the copy out of the editor's line immediately, even
+   while the station is still fetching the source cited by its author. *)
 let editors_line db kept =
   let* there = beside_it db kept in
   let+ asked = asked_of_a_patch db ~programme:kept.script.sc_programme in

@@ -18,6 +18,20 @@ for p in (TESTS_DIR, ADDONS, RADIO_DIR):
 from voice import SpeechTiming, VoiceSynthesizer
 
 
+def publication_companion(folder: Path) -> str:
+    """A version handshake only, for packaging tests that build no binaries.
+
+    The programs suite exercises the real companion, routes, signals and desk.
+    """
+    program = folder / "fixture-addon-worker"
+    program.write_text("""#!/bin/sh
+[ "$#" -eq 2 ] && [ "$1" = radio-patchbay ] && [ "$2" = --protocol ] || exit 2
+echo '{"radio_patchbay": 1}'
+""", encoding="utf-8")
+    program.chmod(0o700)
+    return str(program)
+
+
 MULTI_CHANNEL_TOML = """
 [station]
 name = "Test Network FM"

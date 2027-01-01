@@ -22,9 +22,22 @@ let most = 2048
 let patience ~tried = if tried then 20.0 else 5.0
 
 let key t ~output =
-  let folder = List.fold_left Filename.concat t.workspace [ "secrets"; "lane-webhooks"; t.installation; output ] in
-  let* key = Radio_station.File.secret (Filename.concat folder "signing") ~most:longest_key in
-  Option.to_result key ~none:"nobody made a key for this output"
+  (* Recheck the whole private path from the workspace on each attempt.
+     A parent of the output folder may have been replaced since installation. *)
+  let path = List.fold_left Filename.concat t.workspace
+      [ "secrets"; "lane-webhooks"; t.installation; output; "signing" ] in
+  let ownership_root = t.workspace and owner_uid = Unix.geteuid () in
+  (* Reject oversized files before allocating their contents. Check the
+     actual read against the same descriptor metadata, including its mode. *)
+  match Fs_compat.observe_owned_regular_file ~owner_uid ~ownership_root path with
+  | Error _ -> Error "cannot read the private signing key"
+  | Ok None -> Error "nobody made a key for this output"
+  | Ok (Some seen) when seen.permissions land 0o077 <> 0 || seen.file_size < 1 || seen.file_size > longest_key ->
+    Error "invalid private signing key"
+  | Ok (Some seen) ->
+    match Fs_compat.load_owned_regular_file_with_snapshot ~owner_uid ~single_link:true ~ownership_root path with
+    | Ok (Some file) when Fs_compat.equal_owned_regular_file_snapshot seen file.snapshot -> Ok file.content
+    | Error _ | Ok (None | Some _) -> Error "could not confirm the private signing key"
 
 let status = function
   | 202 -> Laws.S_kept
@@ -33,17 +46,17 @@ let status = function
 
 let receipt ~event body =
   match Json.of_string body with
-  | Ok (`Assoc said) ->
+  | Ok (`Assoc said) when Option.is_none (Json.repeated (List.map fst said)) ->
     (match Signal.text_in said "state", Signal.text_in said "event_id" with
      | Some ("retained" | "already_retained"), Some name ->
        if String.equal name event then Laws.T_own else if String.equal name "" then Laws.T_none else Laws.T_other
      | (Some _ | None), (Some _ | None) -> Laws.T_none)
-  | Ok (`Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _) | Error _ -> Laws.T_none
+  | Ok (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _) | Error _ -> Laws.T_none
 
 let answered ~event (reply : Masc_http_client.response) =
   Laws.A_said (status reply.status, receipt ~event reply.body), Printf.sprintf "MASC answered %d" reply.status
 
-let ask t ~output ~key ~completed ({ body; event } : Letter.t) =
+let ask t ~key ~completed ({ output; body; event } : Letter.t) =
   let signature = Digestif.SHA256.(to_hex (hmac_string ~key body)) in
   match
     Masc_http_client.request_with_completion ~completed ~max_body_bytes:most ~method_:`POST
@@ -57,11 +70,10 @@ let ask t ~output ~key ~completed ({ body; event } : Letter.t) =
       | Masc_http_client.Maybe_sent -> Laws.A_nothing in
     answer, Masc_http_client.failure_to_string failure
 
-let post t (kept : Signal.kept) ~completed letter =
-  let output = Signal.line kept in
-  match key t ~output with
+let post t ~completed (letter : Letter.t) =
+  match key t ~output:letter.output with
   | Error reason -> Laws.A_no_line, reason
-  | Ok key -> ask t ~output ~key ~completed letter
+  | Ok key -> ask t ~key ~completed letter
 
 (* -- What becomes of the signal. -- *)
 
@@ -174,9 +186,8 @@ let combine first last =
    its own winner. Arm the one request window here, including the
    HTTP timeout, instead of nesting it in the client. Install the
    watchers before starting any work on the line. *)
-let transmit clock t (kept : Signal.kept) letter ~until ~now ~stop =
-  let window = patience ~tried:(kept.signal.sg_attempts > 0) in
-  let left = Option.map (fun instant -> instant -. now ()) until in
+let transmit clock t letter ~tried ~left ~stop =
+  let window = patience ~tried in
   let delay, on_expiry = match left with
     | Some remaining when remaining <= window -> remaining, Deadline
     | None | Some _ -> window, Timed_out in
@@ -184,7 +195,7 @@ let transmit clock t (kept : Signal.kept) letter ~until ~now ~stop =
   let received, completed = Eio.Promise.create () in
   let send () =
     Eio.Fiber.check ();
-    let answer, trouble = post t kept ~completed letter in
+    let answer, trouble = post t ~completed letter in
     Answer (answer, trouble) in
   let run () =
     if delay <= 0. then Deadline
@@ -205,6 +216,11 @@ let transmit clock t (kept : Signal.kept) letter ~until ~now ~stop =
     | Some reply ->
       let answer, trouble = answered ~event:letter.event reply in
       Answer (answer, trouble)
+
+let send_reserved clock t ~retry letter =
+  match transmit clock t letter ~tried:retry ~left:None ~stop:None with
+  | Answer (answer, _) -> Laws.learned answer
+  | Timed_out | Deadline | Preempted -> Laws.O_unknown
 
 let send clock db t ~now ~connections ~check ~stop (kept : Signal.kept) =
   let* start, publish = start db t kept ~check ~now in
@@ -228,7 +244,8 @@ let send clock db t ~now ~connections ~check ~stop (kept : Signal.kept) =
         record db kept ~event:letter.event ~reconnected ~at:(now ()) outcome)
         |> Result.map_error (fun why -> "could not record the radio call outcome: " ^ why) in
       Ok (Called { outcome; counts; trouble = (if outcome = Laws.O_arrived then None else Some trouble) }) in
-    match transmit clock t kept letter ~until ~now ~stop with
+    let left = Option.map (fun instant -> instant -. now ()) until in
+    match transmit clock t letter ~tried:(kept.signal.sg_attempts > 0) ~left ~stop with
     | Preempted -> Ok Not_now
     | Deadline -> Database.transaction db (fun db -> give_up db kept)
     | Timed_out -> finish Laws.A_nothing "MASC did not answer the radio call before its timeout"

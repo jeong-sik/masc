@@ -1486,6 +1486,7 @@ fi
 if [ -f "$repo/scripts/install-radio.py" ] && [ -f "$workspace_root/.masc/config/lane-addons/radio.toml" ]; then
   step "radio station"
   python3 "$repo/scripts/install-radio.py" upgrade --base-path "$workspace_root" \
+    --patchbay-worker "$build_dir/masc_addon_worker.exe" \
     --decide "$build_dir/masc_radio_decide.exe" --recording "$build_dir/masc_radio_recording.exe" ||
     warn "the radio station of $workspace_root was not replaced by the one of this build; the lines above say why"
   step_done

@@ -77,6 +77,29 @@ class ManualRadioTests(unittest.TestCase):
 
 
 class RunnerTests(unittest.TestCase):
+    def test_only_the_selected_directory_supplies_sibling_fixtures(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        tests = root / "tests"
+        tests.mkdir()
+        (root / "ambient_only.py").write_text("raise AssertionError('ambient import')\n")
+        (tests / "fixture_one.py").write_text("VALUE = 2\n")
+        (tests / "fixture_two.py").write_text("VALUE = 3\n")
+        suite = tests / "test_example.py"
+        suite.write_text(textwrap.dedent("""
+            import unittest
+            from fixture_one import VALUE
+
+            class Siblings(unittest.TestCase):
+                def test_late_import(self):
+                    import fixture_two
+                    self.assertEqual(VALUE + fixture_two.VALUE, 5)
+                    with self.assertRaises(ModuleNotFoundError):
+                        import ambient_only
+        """))
+        run = subprocess.run([sys.executable, "-I", str(RUNNER), str(suite.relative_to(root))],
+                             cwd=root, env={**os.environ, "PYTHONPATH": str(root)}, text=True, capture_output=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+
     def run_suite(self, body: str, *allowed: str) -> subprocess.CompletedProcess[str]:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "test_sample.py"

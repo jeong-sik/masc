@@ -35,6 +35,7 @@ for p in (TESTS_DIR, ADDONS_DIR, RADIO_DIR):
 
 from air import AirEngine, LocalPlayback
 from models import LiveConfig, PlaybackMode, ReplyDecision, RequestStatus, SegmentKind, TrackSource
+from radio_fixture import publication_companion
 from radio_page import PLAYER_SCRIPTS
 from search import TrackSearcher
 from station_breaks import Rotation, StationBreaks, StationClip
@@ -126,6 +127,7 @@ class InstallerAndCliTests(unittest.TestCase):
     def _base_args(self, root: Path, data_dir: Path, **overrides):
         ns = self.installer.build_parser().parse_args([
             "--base-path", str(root),
+            "--patchbay-worker", publication_companion(root),
             "--masc-port", "8935",
             "--data-dir", str(data_dir),
             "--web-port", "19424",
@@ -413,8 +415,18 @@ class InstallerAndCliTests(unittest.TestCase):
             published = install(steer=True, publish=plan["publish_id"])
             self.assertEqual(published["patch_toml"], plan["patch_toml"])
             self.assertTrue(published["patch_toml"].startswith(manual))
-            returns = [c for c in tomllib.loads(patch_path.read_text())["cables"] if ".out.return-" in c["from"]]
-            self.assertCountEqual([c["wake"] for c in returns], ["now", "steer", "steer"])
+            original = tomllib.loads(manual)["cables"]
+            cables = tomllib.loads(patch_path.read_text())["cables"]
+            self.assertEqual(cables[:len(original)], original)
+            self.assertCountEqual([(c["from"], c["to"], c["wake"]) for c in cables[len(original):]], [
+                ("addon:radio/radio.out.return-host-b", "keeper:host-b.in.inbox", "steer"),
+                ("addon:radio/radio.out.return-guest-c", "keeper:guest-c.in.inbox", "steer"),
+            ])
+            # The same planned return can intentionally wake its recipient differently.
+            planned = self.installer._ReturnCable("new", "addon:radio/radio.out.return-guest-d",
+                                                  "keeper:guest-d.in.inbox", "now")
+            more = self.installer._add_return_cables(manual, [planned])
+            self.assertEqual(tomllib.loads(more)["cables"][-1]["wake"], "now")
             repeat = install(steer=True, dry_run=True)
             self.assertTrue(repeat["patch_preserved"])
             self.assertEqual(repeat["patch_toml"], published["patch_toml"])

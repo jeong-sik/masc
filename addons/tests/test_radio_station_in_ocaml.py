@@ -1,4 +1,4 @@
-"""masc-addon-worker radio-settings reads a station.toml as models.py reads it.
+"""The station settings and publication checks of masc-addon-worker.
 
 Each case is a station.toml made from a seed. The program and models.py must
 both take it or both refuse it. For one they take, the identity of the settings
@@ -17,11 +17,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from zoneinfo import ZoneInfo
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 
+import test_radio_publication as publication  # noqa: E402
 from models import ChannelConfig, SlotFormat, StationConfig  # noqa: E402
 
 PROGRAM = "masc-addon-worker"
@@ -320,6 +323,320 @@ class StationInOcaml(unittest.TestCase):
                 else:
                     self.assertEqual(answer.get("revision"), case.config.revision, (answer, case.path.read_text()))
         self.assertGreater(refused, BROKEN // 4)
+
+
+JACK = "addon:radio/radio.out.exact:script_verdict"
+JUDGE = "walk:listen.in.run"
+PRIVATE = "private-station-instructions"
+
+
+def judge_patch(*cables: tuple[str, str], enabled: bool = True, keeper: str = "reader",
+                instructions: str = PRIVATE, gate: str | None = None, memory: str = "none") -> str:
+    text = f"""[patch]
+name = "Story desk"
+description = ""
+operator_authority = true
+enabled = {toml(enabled)}
+[[walks]]
+id = "listen"
+keeper = {toml(keeper)}
+instructions = {toml(instructions)}
+memory = {toml(memory)}
+tools = []
+[[walks]]
+id = "backup"
+keeper = "second-reader"
+instructions = "Review the story."
+tools = []
+"""
+    if gate is not None:
+        text += f"""[[utilities]]
+id = "door"
+kind = "gate"
+gate = {toml(gate)}
+[[utilities]]
+id = "choose"
+kind = "switch"
+branches = ["take=any"]
+"""
+    for number, (source, target) in enumerate(cables):
+        text += f"""[[cables]]
+id = "line-{number}"
+from = {toml(source)}
+to = {toml(target)}
+wake = "now"
+when = "any"
+exclude_actor = false
+"""
+    return text
+
+
+@unittest.skipUnless(shutil.which(PROGRAM), f"{PROGRAM} is not installed")
+class RadioRoutes(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        self.patches = self.root / "patches"
+        self.patches.mkdir()
+        self.runtime = self.root / "runtime.toml"
+
+    def routes(self, installation: str = "radio", *, replace: bool = False,
+               refused: bool = False) -> list[dict[str, str]]:
+        command = [PROGRAM, "radio-patchbay", "--routes", "--config-root", str(self.root),
+                   "--installation", installation]
+        if replace:
+            command.append("--replace-station-patch")
+        result = subprocess.run(command, text=True, capture_output=True, timeout=ANSWER_SECONDS, check=False)
+        self.assertNotIn(PRIVATE, result.stdout + result.stderr)
+        if refused:
+            self.assertEqual(result.returncode, 1)
+            self.assertFalse(result.stdout)
+            self.assertTrue(result.stderr.strip())
+            return []
+        self.assertEqual(result.returncode, 0, result.stderr)
+        routes = json.loads(result.stdout)
+        self.assertIsInstance(routes, list)
+        judges = []
+        for route in routes:
+            self.assertEqual(set(route), {"patch", "inputs", "walks", "digest"})
+            self.assertTrue(route["inputs"])
+            for walk in route["walks"]:
+                self.assertEqual(set(walk), {"walk", "keeper"})
+                judges.append({"patch": route["patch"], "digest": route["digest"], **walk})
+            digest = bytes.fromhex(route["digest"])
+            self.assertEqual(len(digest), 32)
+            self.assertEqual(digest.hex(), route["digest"])
+        return judges
+
+    def test_only_the_connected_walk_gets_the_script_and_the_publication_binds_its_instructions(self) -> None:
+        patch = self.patches / "evening.toml"
+        self.assertEqual(self.routes(), [])
+        original = judge_patch((JACK, JUDGE))
+        patch.write_text(original)
+        first, = self.routes()
+        self.assertEqual((first["patch"], first["walk"], first["keeper"]), ("evening", "listen", "reader"))
+        patch.write_text("# desk notes\n" + original)
+        self.assertEqual(self.routes(), [first])
+        patch.write_text(judge_patch((JACK, JUDGE), instructions=PRIVATE + " changed"))
+        revised, = self.routes()
+        self.assertNotEqual(first["digest"], revised["digest"])
+        patch.write_text(judge_patch((JACK, "walk:backup.in.run")))
+        rewired, = self.routes()
+        self.assertEqual((rewired["walk"], rewired["keeper"]), ("backup", "second-reader"))
+        self.assertNotEqual(first["digest"], rewired["digest"])
+        patch.write_text(judge_patch((JACK, JUDGE), keeper="new-reader"))
+        changed, = self.routes()
+        self.assertEqual(changed["keeper"], "new-reader")
+        self.assertNotEqual(first["digest"], changed["digest"])
+
+    def test_exact_owner_and_jack_are_required_even_when_another_cable_or_walk_exists(self) -> None:
+        patch = self.patches / "evening.toml"
+        for source, target in (
+            ("addon:other/radio.out.exact:script_verdict", JUDGE),
+            ("addon:radio/other.out.exact:script_verdict", JUDGE),
+            ("addon:radio/radio.out.script_verdict", JUDGE), (JACK + "_old", JUDGE),
+            ("addon:radio/radio.out.script_review", JUDGE), (JACK, "keeper:reader.in.inbox"),
+        ):
+            with self.subTest(source=source, target=target):
+                patch.write_text(judge_patch((source, target)))
+                self.assertEqual(self.routes(), [])
+        patch.write_text(judge_patch((JACK, JUDGE), enabled=False))
+        self.assertEqual(self.routes(), [])
+        patch.write_text(judge_patch((JACK, JUDGE), memory="digest"))
+        self.assertEqual(self.routes(), [])
+        patch.write_text(judge_patch(("addon:radio-fm/radio-fm.out.exact:script_verdict", JUDGE)))
+        self.assertEqual(self.routes(), [])
+        self.assertEqual([r["keeper"] for r in self.routes("radio-fm")], ["reader"])
+        self.routes("../radio", refused=True)
+
+    def test_static_gate_and_switch_routes_are_checked_without_running_a_keeper(self) -> None:
+        patch = self.patches / "gate.toml"
+        cables = [(JACK, "utility:door.in.trigger"), ("utility:door.out.fire", "utility:choose.in.trigger"),
+                  ("utility:choose.out.branch:take", JUDGE)]
+        for gate in ("true", "goal_phase:no-such-goal=completed"):
+            with self.subTest(gate=gate):
+                patch.write_text(judge_patch(*cables, gate=gate))
+                self.assertEqual([r["walk"] for r in self.routes()], ["listen"])
+        patch.write_text(judge_patch(*cables, gate="false"))
+        self.assertEqual(self.routes(), [])
+
+    def test_replacement_omits_only_the_station_patch_and_never_changes_files(self) -> None:
+        station = self.patches / "radio.toml"
+        station.write_text(judge_patch((JACK, JUDGE)))
+        self.assertEqual(self.routes(replace=True), [])
+        (self.patches / "radio-desk.toml").write_text(judge_patch((JACK, JUDGE), (JACK, "walk:backup.in.run")))
+        before = self.routes()
+        self.assertEqual([(r["patch"], r["walk"]) for r in before],
+                         [("radio", "listen"), ("radio-desk", "backup"), ("radio-desk", "listen")])
+        self.assertEqual(self.routes(replace=True), before[1:])
+        self.assertEqual(self.routes(), before)
+        self.assertEqual(before[1]["digest"], before[2]["digest"])
+
+    def test_a_runtime_lane_wins_even_when_disabled_or_written_inline(self) -> None:
+        (self.patches / "desk.toml").write_text(judge_patch((JACK, JUDGE)))
+        for source in (
+            '[runtime.addon_exact_lanes.radio.script_verdict]\nenabled = false',
+            '[runtime.addon_exact_lanes."radio"."script_verdict"]',
+            'runtime = {addon_exact_lanes = {radio = {script_verdict = {enabled = true}}}}',
+            'runtime.addon_exact_lanes.radio.script_verdict.enabled = false',
+        ):
+            self.runtime.write_text(source + "\n")
+            self.routes(refused=True)
+        self.runtime.write_text(
+            '# [runtime.addon_exact_lanes.radio.script_verdict]\n'
+            '[runtime.addon_exact_lanes.radio.script_verdict_old]\nenabled = false\n'
+            '[runtime.addon_exact_lanes.other.script_verdict]\nenabled = false\n')
+        self.assertEqual([r["keeper"] for r in self.routes()], ["reader"])
+        self.routes("other", refused=True)
+
+    def test_read_failures_stop_the_check_and_quarantined_documents_do_not_route(self) -> None:
+        keeper = self.patches / "valid.toml"
+        keeper.write_text(judge_patch((JACK, JUDGE)))
+        broken = self.patches / "broken.toml"
+        broken.write_text(judge_patch((JACK, "walk:no-such-walk.in.run")))
+        self.assertEqual([r["patch"] for r in self.routes()], ["valid"])
+        broken.write_text(f'[patch]\nname = "{PRIVATE}')
+        self.assertEqual([r["patch"] for r in self.routes()], ["valid"])
+        for invalid in (f'[runtime\nkey = "{PRIVATE}"', f'runtime = "{PRIVATE}"'):
+            self.runtime.write_text(invalid)
+            self.routes(refused=True)
+        self.runtime.write_bytes(b"# \xff\n")
+        self.routes(refused=True)
+        self.runtime.unlink()
+        self.runtime.mkdir()
+        self.routes(refused=True)
+        self.runtime.rmdir()
+        self.patches.rename(self.root / "disabled")
+        self.patches.write_text(PRIVATE)
+        self.routes(refused=True)
+
+
+class PublishedReview(unittest.TestCase):
+    """Publish in a private checkout and speak MCP to that immutable package."""
+    git = publication.PublishTests.git
+    install = publication.PublishTests.install
+    refusal = publication.PublishTests.refusal
+    upgrade = publication.PublishTests.upgrade
+
+    def setUp(self):
+        publication.PublishTests.setUp(self)
+        self.companion = shutil.which(PROGRAM)
+        self.assertIsNotNone(self.companion)
+        self.command[self.command.index("--patchbay-worker") + 1] = self.companion
+        self.patch.parent.mkdir(parents=True, mode=0o700)
+        self.judge = self.patch.with_name("evening.toml")
+        station = self.base / "station"
+        station.mkdir(mode=0o700)
+        settings = station / "station.toml"
+        settings.write_text("""
+[station]
+script_delivery = "scripted"
+timezone = "UTC"
+[participants]
+hosts = ["host-a"]
+[[channels]]
+id = "main"
+name = "Main"
+default_host = "host-a"
+""", encoding="utf-8")
+        settings.chmod(0o600)
+        self.flags = ["--data-dir", str(station), "--no-youtube", "--presenter-review", "script_verdict"]
+
+    def test_an_additional_recipient_without_a_walk_invalidates_publication(self):
+        extra = self.patch.with_name("additional.toml")
+        inbox = "keeper:reader.in.inbox"
+        extra.write_text(judge_patch((JACK, inbox)))
+        self.install(*self.flags, "--dry-run", refused=True)
+        extra.unlink()
+        self.judge.write_text(judge_patch((JACK, JUDGE)))
+        old = self.install(*self.flags, "--dry-run")
+        extra.write_text(judge_patch((JACK, inbox)))
+        self.install(*self.flags, "--publish", old["publish_id"], refused=True)
+        self.assertFalse(self.declaration.exists())
+        next_plan = self.install(*self.flags, "--dry-run")
+        recipients = {r["patch"]: r for r in next_plan["presenter_routes"]}
+        self.assertEqual(recipients["additional"]["inputs"], [inbox])
+        self.assertEqual(recipients["additional"]["walks"], [])
+        self.assertNotEqual(next_plan["publish_id"], old["publish_id"])
+        extra.write_text(judge_patch((JACK, "keeper:someone-else.in.inbox")))
+        self.install(*self.flags, "--publish", next_plan["publish_id"], refused=True)
+        self.assertFalse(self.declaration.exists())
+
+    def test_publish_id_covers_the_walk_and_the_worker_uses_the_selected_output(self):
+        self.install(*self.flags, "--dry-run", refused=True)
+        self.judge.write_text(judge_patch((JACK, JUDGE)))
+        old = self.install(*self.flags, "--dry-run")
+        self.assertEqual(old["presenter_routes"][0]["walks"], [{"walk": "listen", "keeper": "reader"}])
+        self.judge.write_text(judge_patch((JACK, "walk:backup.in.run")))
+        self.install(*self.flags, "--publish", old["publish_id"], refused=True)
+        self.assertFalse(self.declaration.exists())
+        preview = self.install(*self.flags, "--dry-run")
+        self.assertNotEqual(preview["publish_id"], old["publish_id"])
+        self.assertEqual(preview["presenter_routes"][0]["walks"], [{"walk": "backup", "keeper": "second-reader"}])
+        receipt = self.install(*self.flags, "--publish", preview["publish_id"])
+        self.assertEqual(receipt["presenter_routes"], preview["presenter_routes"])
+        installed = Path(receipt["manifest_path"])
+        manifest = tomllib.loads(installed.read_text(encoding="utf-8"))
+        self.assertEqual(manifest["world"]["exact_outputs"]["script_verdict"]["route"], "patch")
+        before = self.judge.read_bytes(), self.patch.read_bytes()
+        self.upgrade()
+        self.assertEqual((self.judge.read_bytes(), self.patch.read_bytes()), before)
+        state = self.base / "state"
+        values = {"{state_dir}": str(state), "{max_reply_bytes}": str(manifest["resources"]["max_reply_bytes"])}
+        command = [values.get(arg, arg) for arg in manifest["command"]]
+        script = "오늘은 오래된 극장의 마지막 상영을 이야기합니다."
+        # Do not advertise a connected host for signal delivery. The test reads
+        # and settles requests on the private controller connection only.
+        tools = [
+            ("lane_host_requests", {}),
+            ("lane_host_result", {"request_id": "script-1-1", "result": {"status": "invalid_output"}}),
+            ("lane_call", {"tool": "radio_speak", "caller": {"kind": "keeper", "name": "host-a"},
+                           "arguments": {"text": script, "consent": True, "channel": "main"}}),
+            ("lane_host_requests", {}),
+        ]
+        def session(calls):
+            commands = "".join(json.dumps({"jsonrpc": "2.0", "id": index, "method": "tools/call",
+                                           "params": {"name": name, "arguments": arguments}}) + "\n"
+                               for index, (name, arguments) in enumerate(calls))
+            run = subprocess.run(command, cwd=installed.parent, env=self.env, capture_output=True, text=True,
+                                 input=commands, timeout=ANSWER_SECONDS, check=True)
+            replies = [json.loads(line) for line in run.stdout.splitlines()]
+            self.assertEqual([reply["id"] for reply in replies], list(range(len(calls))))
+            return [reply["result"] for reply in replies]
+
+        empty, unknown, draft, page = session(tools)
+        for reply in (empty, unknown, draft, page):
+            self.assertFalse(reply["isError"], reply)
+        self.assertEqual(empty["structuredContent"], {"requests": []})
+        self.assertEqual(unknown["structuredContent"], {"accepted": False})
+        first = draft["structuredContent"]
+        self.assertIsNone(first["delivery"])
+        question, = page["structuredContent"]["requests"]
+        self.assertEqual(question["request_id"], f"{first['script_id']}-1-1")
+        self.assertEqual(question["output"], "script_verdict")
+        self.assertEqual(json.loads(question["messages"][0]["text"])["draft"]["copy"]["text"], script)
+        # Restart from the package alone and deliver a synthetic walk result
+        # twice. There is no provider, broadcast or speech service in this test.
+        listener, = receipt["presenter_routes"]
+        judge, = listener["walks"]
+        answer = {"status": "answered", "patch_walk": {"patch_id": listener["patch"], "walk_id": judge["walk"]},
+                  "output": {"verdict": "revise", "note": "극장 이름을 알려주세요.", "sources": [], "excerpt": ""}}
+        settle = ("lane_host_result", {"request_id": question["request_id"], "result": answer})
+        detail = ("lane_call", {"caller": {"kind": "keeper", "name": "host-a"}, "tool": "radio_scripts",
+                                "arguments": {"script_id": first["script_id"]}})
+        relisted, one, repeat, final, read = session([("lane_host_requests", {}), settle, settle,
+                                                     ("lane_host_requests", {}), detail])
+        for reply in (relisted, one, repeat, final, read):
+            self.assertFalse(reply["isError"], reply)
+        self.assertEqual(relisted["structuredContent"]["requests"], [question])
+        self.assertEqual([r["structuredContent"]["accepted"] for r in (one, repeat)], [True, True])
+        self.assertEqual(final["structuredContent"]["requests"], [])
+        saved = read["structuredContent"]
+        self.assertEqual((saved["state"], saved["judgment"]["outcome"]), ("changes_requested", "revise"))
+        self.assertEqual(saved["judgment"]["request_id"], question["request_id"])
+        self.assertEqual(saved["history"][0]["feedback"], answer["output"]["note"])
+        self.assertIsNone(saved["voice_segment_id"])
 
 
 if __name__ == "__main__":

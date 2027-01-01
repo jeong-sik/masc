@@ -3545,10 +3545,15 @@ before publishing. Adoption of an existing directory requires atomic name
 exchange on macOS or Linux. If this step fails, the new declaration is
 already active. Keep other installers stopped and rerun the publisher. Keep the declaration and patch as regular files.
 
-Two programs judge for the station, and the package carries a copy of each.
-Build them from the commit you publish. The installer compares the names they
-answer with the package, but it cannot tell which commit a program came from.
-GitHub Actions builds both for a Mac with Apple silicon:
+The publisher copies `masc-addon-worker` from the MASC installation into the
+immutable station package. It checks the radio protocol and includes the
+executable bytes in the package digest. Pass `--patchbay-worker PATH` to
+select a particular build. Both private host calls and signed signals use
+that copy. The station still owns its clock, outbox reservations and retries.
+
+Build the optional clock and recording programs from the commit you publish.
+The installer checks their keys and radio source IDs. GitHub Actions builds
+both for a Mac with Apple silicon.
 
 ```bash
 commit=$(git rev-parse origin/main)
@@ -3569,6 +3574,7 @@ operator's private workspace for subsequent updates.
 
 ```bash
 set -- \
+  --patchbay-worker "$(command -v masc-addon-worker)" \
   --decide "$PWD/radio-programs/masc-radio-decide" \
   --recording "$PWD/radio-programs/masc-radio-recording" \
   --base-path /path/to/masc-workspace \
@@ -3622,9 +3628,64 @@ The package declares the question `script_verdict`. It leaves from the jack
 that jack answers it. The template `config/patch-templates/preset-radio-script-judge`
 connects one.
 
-The station on air, which runs in Python, does not ask this question yet. Keep the
-`script_review` cable to your editors until the station runs in OCaml. Both cables
-can stay connected: each script is reviewed once.
+1. In Patchbay, copy the template to an operator patch. Set its `keeper` to
+   the independent editor. Set the two IDs in the source jack to the station's
+   run ID and installation ID. Save and enable it. Keep `script_review` for
+   bulletins, guest replies and invitations that have already been issued.
+2. Use the same installation options as before. Include `--data-dir` with
+   `station.toml` and add `--presenter-review script_verdict` to the preview.
+   Without this option new copy goes to the invitation desk.
+3. Inspect `presenter_routes` in the preview. Check the direct `inputs` of
+   every enabled patch wired to this jack, including those with no answering
+   `walks`. A panel can receive the same material and use another model.
+   The station uses MASC's parser and walk search. A gate can still close
+   when a question arrives. Confirm actual delivery in Patchbay. Adding,
+   removing or rewiring a listener invalidates the preview. Publish its ID
+   with the same options between programmes.
+
+```bash
+masc-addon-worker radio-patchbay --routes --config-root "$BASE/.masc/config" --installation radio
+python3 scripts/install-radio.py "$@" --presenter-review script_verdict --dry-run
+```
+
+The station commits the handoff with the new presenter revision. It fetches
+cited articles outside the write transaction and checks the programme,
+revision and permissions again before keeping the question. While it reads,
+the first request page carries `preparing: true` even if its list is empty.
+The host asks again during routine maintenance. Neither a new submission
+nor another tool call is needed. `radio_scripts`
+shows the requested round, question ID, times and outcome under `judgment`.
+For a prepared question, the author and operator can inspect
+`judgment.sources_not_fetched` for this round's original URLs and failure
+reasons. The station checks excerpt rights again on every page. If rights
+are withdrawn, the host cannot retrieve that excerpt on a later page. If
+the excerpt is still unavailable on the next playout check, `radio_scripts`
+shows `cancellation_reason = "excerpt_withdrawn"`. The station drops the open
+question and the next approved script can be recorded.
+`delivery` describes a separate notice. A missing notice says nothing about
+the judgment. Editing the patch changes who can receive the next question.
+
+After a restart the host can list the original question again. If the host
+cannot obtain a judgment, the author can change the words or submit the same
+words for another round. A late answer cannot approve that new round.
+Recording checks the exact approval and follows submission order.
+Withdrawing a script closes the station's question and clears its stored
+request body there. It cannot recall a request already in flight or erase
+the host's retained request, receipts or a provider's copy.
+To return new presenter copy to invitations, publish with
+`--presenter-review script_review`. Keep the judge connected until earlier
+questions have been answered or their authors cancel them. Once the station
+uses invitations, revise any unjudged draft for the editor or cancel it.
+Submitting the same words cannot open a new round on the old patch.
+
+**Before rolling the server back**, finish or cancel every outstanding patch
+review and let approved scripts finish recording. Re-publish the previous
+compatible station package with its matching publisher and worker while
+the current server is still running. Check that the server can load that
+package and see the station's tools before switching server versions.
+Changing only `--presenter-review` leaves `route = "patch"` in the new
+package. An older server that does not recognize the field will reject
+that manifest even in invitation mode.
 
 - The walk judges with the instructions and the models of the Keeper that its
   `keeper` names. Name a Keeper who writes scripts, and that Keeper approves their
@@ -3640,8 +3701,13 @@ can stay connected: each script is reviewed once.
   and the script keeps waiting.
 - An approval counts when it gives a reason, when it confirms every source of the
   script, and when the station could fetch the text of each of them.
-- With a table `[runtime.addon_exact_lanes.radio.script_verdict]` in `runtime.toml`,
-  the models of that table answer and the jack stays silent.
+- The package declares `route = "patch"` on this exact output. The publisher
+  refuses patch review when `runtime.toml` has a
+  `[runtime.addon_exact_lanes.radio.script_verdict]` table, including a disabled
+  table. The host checks the live registry on dispatch. A conflicting table
+  returns `not_allowed` before any model call. A previously recorded direct
+  model answer cannot authorize a recording. Use a server that understands
+  this route before publishing the package.
 
 ### Run the station independently of MASC
 
@@ -4446,9 +4512,11 @@ Change it between programmes because a policy change retires pending drafts.
    `publisher`, station-local `published_on` date (YYYY-MM-DD), public
    HTTPS `url` and a short `fact` in your own words. Give the date and
    credit in the spoken introduction. Keep supporting links and other
-   viewpoints in the private preparation note. The station never fetches
-   a URL supplied in this field. Even an ad lib opening goes to review.
-2. The assigned reviewer reads `history[0].copy.panel_report` in
+   viewpoints in the private preparation note. Even an ad lib opening goes to review.
+2. With `script_verdict` the station reads the public HTTPS source and sends
+   the citation, draft and retrieved text to the model provider selected by the
+   patch. A source the station cannot read prevents approval. With `script_review`
+   the station leaves the link to the assigned editor. That editor reads `history[0].copy.panel_report` in
    `radio_scripts`. Check the date, corrections and attributed statements.
    Approve the exact revision through `radio_script_review` with
    `verified_source=true` and `feedback` about the evidence. Ask for
@@ -4461,7 +4529,7 @@ Change it between programmes because a policy change retires pending drafts.
    `radio_inbox.questions[].panel_report`. Follow the answer using the
    same `thread_id` without resubmitting the citation. Start a new thread
    for another issue. No report is required for solo speech or music.
-   Private references stay out of the player, spoken audio and Patchbay payload.
+   The player, spoken audio and signed wake signals exclude the private references.
 
 ### Checking a fact in a presenter's own story
 
@@ -4482,7 +4550,8 @@ library may accept book returns on a holiday while its indoor box is closed.
 ```
 
 `checked_on` is the day the presenter read the source in station time.
-The assigned reviewer reads
+With `script_verdict` the station fetches and shares this source with the
+model provider just as it does for `panel_report`. With `script_review` the assigned editor reads
 `radio_scripts.history[0].copy.script_source` as untrusted material and
 opens the original independently. Check the date of the event, who did
 what, and exceptions to any advice. Approve the exact revision with

@@ -59,7 +59,13 @@ def tool_result(result, *, error=False, effect="proven_pre_effect",
     return reply
 
 
+class _HostFrame(dict):
+    """The native questions desk measures the compact UTF-8 JSON-RPC envelope."""
+
+
 def frame_bytes(reply) -> bytes:
+    if isinstance(reply, _HostFrame):
+        return (json.dumps(reply, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n").encode("utf-8")
     return (encode_output(reply) + "\n").encode("utf-8")
 
 
@@ -141,6 +147,8 @@ async def response(worker, raw, name, version, *, limit=None):
                 tool, args = params.get("name"), params.get("arguments", {})
                 called = worker.call(tool, args)
                 result = await called if asyncio.iscoroutine(called) else called
+                if tool in ("lane_host_requests", "lane_host_result"):
+                    return _HostFrame(envelope, result=result)
                 if (limit is not None and tool in ("lane_call", "lane_operator")
                         and isinstance(args, dict)
                         and (args.get("tool") == "radio_scripts" or

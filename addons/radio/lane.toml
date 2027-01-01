@@ -55,9 +55,10 @@ read_tools = [
 [world.skills]
 directory = "skills"
 
-# A patch answers on out.exact:script_verdict. The Python station never asks.
+# Presenter review can use a walk on out.exact:script_verdict.
 [world.exact_outputs.script_verdict]
-description = "방송에 낼 대본을 판정합니다. 지금 방송은 아직 묻지 않으니 모델을 정하지 않아도 됩니다."
+route = "patch"
+description = "진행자 원고 검수를 script_verdict로 선택하면 이 출력에 연결된 walk가 원고와 인용 자료를 받아 해당 판본을 심사합니다."
 schema = "schemas/script-verdict.json"
 
 [world.outputs.air]

@@ -67,11 +67,13 @@ type replacement_check = {
 type tool_hook = Validate_input | Validate_output
 type worker_service = Mcp_tools | Browser_service of Browser_lane.Backend.t
 type request_schema_policy = Package_schema_only | Consumer_request_schema
+type exact_route = Lane_or_patch | Patch_only
 type exact_output = {
   name : string;
   description : string option;
   schema : Yojson.Safe.t;
   request_schema : request_schema_policy;
+  route : exact_route;
 }
 type host_request_listing = One_answer | Pages
 type package = {
@@ -349,6 +351,7 @@ let package_to_json (p : package) =
     @ (match p.exact_outputs with [] -> []
       | outputs -> ["exact_outputs", `Assoc (List.map (fun output -> output.name,
           `Assoc ((match output.description with None -> [] | Some words -> ["description", string words])
+            @ (match output.route with Lane_or_patch -> [] | Patch_only -> ["route", string "patch"])
             @ ["schema",output.schema;"request_schema",`Bool (match output.request_schema with
             | Package_schema_only -> false | Consumer_request_schema -> true)])) outputs)])
     @ (if p.operator_asks then ["operator_asks", `Bool true] else [])

@@ -225,12 +225,22 @@ let verdict decision feedback =
   | Laws.Revise -> Script.Wants_changes { other_song = false; feedback; suggestion = None }
   | Laws.Reselect -> Script.Wants_changes { other_song = true; feedback; suggestion = None }
 
+let answering_walk fields =
+  let* () = Fields.only [ "status"; "output"; "patch_walk"; "usage" ] fields in
+  Fields.need (Fields.as_object (fun walk ->
+    let* () = Fields.only [ "patch_id"; "walk_id" ] walk in
+    let* patch = Fields.need Fields.as_text "patch_id" walk in
+    let* id = Fields.need Fields.as_text "walk_id" walk in
+    if Json.is_blank patch || Json.is_blank id then Error "A script answer must name its patch and walk"
+    else Ok ())) "patch_walk" fields
+
 (* What the result comes to: the decision with its reason, or why there is
    none. *)
 let judged asked copy result =
   let* fields = Fields.as_object Result.ok "the result of the question" result in
   let* status = Fields.need Fields.as_text "status" fields in
   if String.equal status "answered" then
+    let* () = answering_walk fields in
     let* given = Fields.need (fun _ value -> Ok value) "output" fields in
     match answer_of given with
     | Error _ -> Ok (Error Invalid_output)

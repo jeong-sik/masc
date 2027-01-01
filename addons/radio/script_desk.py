@@ -31,7 +31,7 @@ from inputs import (
 )
 from models import (
     AIR_TICK_SECONDS, LIVE_QUEUE, PRIVATE_NOTE_MAX, AskState, Delivery, NewsroomKind, NewsroomStatus, PanelQueue,
-    PlaybackMode, QueueRemoval, ReplyDecision, RequestStatus, SegmentKind, SegmentStatus, SignalKind,
+    PlaybackMode, PresenterReview, QueueRemoval, ReplyDecision, RequestStatus, SegmentKind, SegmentStatus, SignalKind,
     binding_id, identity, plain, spoken, token,
 )
 from news_wire import active_sources, publication_check, selected_article
@@ -112,8 +112,9 @@ class Approval:
     script_id: str
     revision: int
     reviewer: str
-    event_id: str
+    event_id: str | None
     feedback: str | None
+    patch_request: str | None = None
 
 
 @dataclass(slots=True)
@@ -162,7 +163,7 @@ def _without_track(copy: dict) -> dict:
 
 
 def checked_reference(value: dict, today: date, stamp_key: Literal["published_on", "checked_on"]) -> dict:
-    """A private citation for editorial review. The station never fetches this URL."""
+    """A citation for the editor, or the source read by the patch review desk."""
     row = fields(value, ("publisher", stamp_key, "url", "fact"))
     stamp = plain(row[stamp_key], 10)
     day = date.fromisoformat(stamp)
@@ -180,10 +181,11 @@ def checked_reference(value: dict, today: date, stamp_key: Literal["published_on
 class ScriptDesk:
     """Use the air store for drafts, decisions, segment references and Patchbay outbox."""
 
-    def __init__(self, air: AirEngine, installation: str):
+    def __init__(self, air: AirEngine, installation: str, *, presenter_review: PresenterReview = PresenterReview.INVITATION):
         self.air = air
         self.store = air.store
         self.installation = installation
+        self.presenter_review = presenter_review
         # Copies approved while no engine spoke, by channel, and the attempts under way.
         self._retakes: dict[str, dict[tuple[str, int], _Retake]] = {}
         self.recordings: dict[tuple[str, int], asyncio.Task[None]] = {}
@@ -237,20 +239,34 @@ class ScriptDesk:
         """The editor has decided. Only the audio is missing."""
         return row["state"] == State.REVIEW and row["decision"] == Verdict.APPROVE
 
-    def _first(self, programme: str) -> str | None:
+    def _patch_request(self, row: dict | Row) -> Row | None:
+        """A submitted round can be waiting for the station to prepare its question."""
+        return self.db.execute(
+            """SELECT round, requested_at, request_id, asked_at, outcome, settled_at
+               FROM radio_script_patch_rounds WHERE script_id=? AND revision=?
+               ORDER BY round DESC LIMIT 1""", (row["script_id"], row["revision"]),
+        ).fetchone()
+
+    def _first(self, programme: str, *, editor: bool = False) -> str | None:
+        """Recording stays in submission order. The editor has a separate line."""
         row = self.db.execute(
-            """SELECT script_id FROM radio_scripts WHERE programme = ? AND state IN (?, ?)
-               ORDER BY rowid LIMIT 1""", (programme, State.REVIEW, State.CHANGES),
+            """SELECT s.script_id FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
+               WHERE s.programme=? AND (s.state=? OR (s.state=? AND v.decision IS NOT NULL))
+                 AND (NOT ? OR NOT EXISTS (SELECT 1 FROM radio_script_patch_rounds p
+                                          WHERE p.script_id=s.script_id AND p.revision=s.revision))
+               ORDER BY s.rowid LIMIT 1""", (programme, State.REVIEW, State.CHANGES, editor),
         ).fetchone()
         return row["script_id"] if row else None
 
     def _pending(self, script_id: str, revision: int, state: State, now: float,
-                 *, admitted_voice: str | None = None) -> dict:
+                 *, admitted_voice: str | None = None, recording: bool = False) -> dict:
         row = self._get(script_id)
         if row["revision"] != revision or State(row["state"]) != state:
             raise ValueError("Stale script revision or decision. Read radio_scripts again.")
+        # A patch can return the later of two drafts to its author first.
+        returned = state == State.CHANGES and self._patch_request(row) is not None
         if (self._stale_reason(row, json.loads(row["copy_json"]), now, admitted_voice=admitted_voice)
-                or self._first(row["programme"]) != script_id):
+                or (not returned and self._first(row["programme"], editor=not recording) != script_id)):
             raise ValueError("Review the first outstanding script of the current programme")
         return row
 
@@ -266,7 +282,8 @@ class ScriptDesk:
         )
 
     def _first_host_copy(self, channel: str, *, programme: str | None = None, host: str | None = None) -> Row | None:
-        return self._host_copies(channel, programme=programme, host=host).fetchone()
+        return next((row for row in self._host_copies(channel, programme=programme, host=host)
+                     if row["state"] != State.CHANGES or row["decision"] is not None), None)
 
     def can_offer_panel_return(self, ch: ChannelConfig, host: str, exchange: dict, now: float) -> bool:
         """The desk can take a presenter script responding to this finished answer."""
@@ -346,13 +363,18 @@ class ScriptDesk:
         rewriting = row["state"] == State.CHANGES
         if front["state"] != State.REVIEW and not (rewriting and front is row):
             return None
-        delivery = self._delivery(front)
-        if delivery is None or delivery["status"] in (DeliveryState.FAILED, DeliveryState.WITHDRAWN):
-            return None
-        # fail_signal records unsuccessful sends even while the outbox can retry.
-        if delivery["status"] == DeliveryState.PENDING and delivery["attempts"]:
-            return None
-        if rewriting or delivery["status"] == DeliveryState.RETAINED:
+        # A submitted patch question needs no editor invitation. Once the
+        # station holds the draft, only the programme can cover the wait.
+        handed_over = front["state"] == State.REVIEW and self._patch_request(front) is not None
+        if not handed_over:
+            delivery = self._delivery(front)
+            if delivery is None or delivery["status"] in (DeliveryState.FAILED, DeliveryState.WITHDRAWN):
+                return None
+            # An unsuccessful send can remain in the outbox for another attempt.
+            if delivery["status"] == DeliveryState.PENDING and delivery["attempts"]:
+                return None
+            handed_over = delivery["status"] == DeliveryState.RETAINED
+        if rewriting or handed_over:
             ch = self.air.config.station.channel(row["channel"])
             current = self.air.current_air(ch, now)
             # Whatever was already on air when the copy changed hands covers
@@ -366,6 +388,8 @@ class ScriptDesk:
 
     def _signal(self, row: dict, kind: SignalKind, now: float, *, replaces: str | None = None):
         review = kind == SignalKind.SCRIPT_REVIEW
+        if review and (self._awaiting_recording(row) or self._patch_request(row) is not None):
+            raise ValueError("This revision cannot be invited for an editorial decision")
         # A guest already has a dedicated private invitation line. A panel-only
         # Keeper need not be declared as a presenter to receive an edit.
         author_line = "panel" if "panel_reply" in json.loads(row["copy_json"]) else "script"
@@ -466,12 +490,12 @@ class ScriptDesk:
         return host
 
     def _wake_next(self, programme: str, now: float):
-        first = self._first(programme)
+        first = self._first(programme, editor=True)
         if first:
             row = self._get(first)
             if not self._current(row, now):
                 return
-            if row["state"] == State.REVIEW and row["review_event_id"] is None:
+            if row["state"] == State.REVIEW and row["decision"] is None and row["review_event_id"] is None:
                 self._signal(row, SignalKind.SCRIPT_REVIEW, now)
             if self._retire_calls(self._first_host_copy(row["channel"], programme=programme), now):
                 # The editor may receive this new invitation before the next
@@ -571,12 +595,25 @@ class ScriptDesk:
         row = self._opening_report(channel, thread)
         return bool(row and row["started_at"] is None and not row["report"])
 
-    def _summary(self, row: dict) -> dict:
+    def _summary(self, row: dict, *, show_sources: bool = False) -> dict:
         out = {key: row[key] for key in (
             "script_id", "revision", "author", "channel", "state",
             "voice_segment_id", "track_segment_id", "cancellation_reason",
         )}
         out["delivery"] = self._delivery(row)
+        if request := self._patch_request(row):
+            # Show the actual handoff, question and outcome. A delivery
+            # receipt refers only to a separate notice sent to the author.
+            out["judgment"] = dict(request)
+            if show_sources and request["request_id"] is not None:
+                missing = self.db.execute(
+                    """SELECT json_extract(source.value, '$.url') AS url,
+                              json_extract(source.value, '$.not_fetched') AS reason
+                         FROM radio_script_verdicts q, json_each(q.sources_json) source
+                        WHERE q.request_id=? AND json_type(source.value, '$.not_fetched')='text'
+                        ORDER BY source.key""", (request["request_id"],),
+                )
+                out["judgment"]["sources_not_fetched"] = [dict(source) for source in missing]
         copy = json.loads(row["copy_json"])
         out["track_id"] = copy["track_id"]
         if reply := copy.get("panel_reply"):
@@ -597,7 +634,8 @@ class ScriptDesk:
             if retake and retake.refusal:
                 out["last_refusal"] = retake.refusal
         out["next_for_review"] = (
-            State(row["state"]) == State.REVIEW and not recording and self._first(row["programme"]) == row["script_id"]
+            State(row["state"]) == State.REVIEW and not recording
+            and self._first(row["programme"], editor=True) == row["script_id"]
         )
         for name in ("voice", "track"):
             sid = row[f"{name}_segment_id"]
@@ -765,6 +803,11 @@ class ScriptDesk:
             # reconciliation. Check it without changing the script or queue.
             now = float(self.air.clock())
             if expected == State.CHANGES:
+                request = self._patch_request(current)
+                if request is not None:
+                    latest = self._delivery(current)
+                    if request["settled_at"] is None or not latest or latest["delivery_id"] != signal["id"]:
+                        return None
                 self._pending(current["script_id"], current["revision"], State.CHANGES, now)
             else:
                 pair = self._queued(current["voice_segment_id"])
@@ -857,7 +900,8 @@ class ScriptDesk:
                     if previous := self.previous_exchange(row["author"], row["channel"], copy):
                         copy["previous_exchange"] = previous
                 history.append(item)
-            detail = {**self._summary(row), "programme": json.loads(row["context_json"]),
+            detail = {**self._summary(row, show_sources=actor in (None, row["author"])),
+                      "programme": json.loads(row["context_json"]),
                       "history": history, "untrusted_content": True}
             if history and history[-1]["revision"] > 1:
                 detail["next_before_revision"] = history[-1]["revision"]
@@ -975,7 +1019,7 @@ class ScriptDesk:
         for row in rows:
             if not include_closed and not self._current(row, self.air.clock()):
                 continue
-            items.append(self._summary(row))
+            items.append(self._summary(row, show_sources=True))
             if len(items) == 50:
                 break
         result = {"scripts": items, "count": len(items),
@@ -1194,7 +1238,8 @@ class ScriptDesk:
             if pending["script_id"] == revising:
                 continue
             saved = json.loads(pending["copy_json"])
-            if not compare and "self_review" not in saved and "script_source" not in saved:
+            unanswered = pending["state"] == State.CHANGES and pending["decision"] is None
+            if not (compare or unanswered) and "self_review" not in saved and "script_source" not in saved:
                 continue
             # An ordinary reconnect can retry the same question without
             # carrying a suggestion. Keep the original draft's reply binding.
@@ -1239,6 +1284,13 @@ class ScriptDesk:
             if panel_reply_id is not None:
                 version["panel_reply_id"] = panel_reply_id
             if pending := self._matching_submission(channel, programme, author, version, now):
+                # Only a fresh submission of the same words asks again.
+                # A poll, reconnect or repeated result never creates a round.
+                if (pending["state"] == State.CHANGES and pending["decision"] is None
+                        and (last := self._patch_request(pending)) and last["settled_at"] is not None):
+                    if self.presenter_review != PresenterReview.PATCH:
+                        raise ValueError("Patch review is off. Revise this script for the editor or cancel it first.")
+                    self._request_round(pending["script_id"], pending["revision"], last["round"] + 1, now)
                 return self._summary(pending)
             # The queue version tracks recordings. A second choice with
             # different words can still race the first draft before approval.
@@ -1280,7 +1332,7 @@ class ScriptDesk:
             )
             self._version(script_id, 1, version, now)
             row = self._get(script_id)
-            if self._first(programme) == script_id:
+            if self._first(programme, editor=True) == script_id:
                 self._signal(row, SignalKind.SCRIPT_REVIEW, now)
             first = self._first_host_copy(channel, programme=programme) if "newsroom" not in copy else None
             host_response = first is not None and first["script_id"] == script_id
@@ -1313,6 +1365,15 @@ class ScriptDesk:
                VALUES(?, ?, ?, ?, ?)""",
             (script_id, revision, json.dumps(copy, ensure_ascii=False), now, turn["id"] if turn else None),
         )
+        if self.presenter_review == PresenterReview.PATCH and "newsroom" not in copy and "panel_reply" not in copy:
+            self._request_round(script_id, revision, 1, now)
+
+    def _request_round(self, script_id: str, revision: int, round_number: int, now: float) -> None:
+        self.db.execute(
+            """INSERT INTO radio_script_patch_requests(script_id, revision, round, requested_at)
+               VALUES(?, ?, ?, ?)""", (script_id, revision, round_number, now),
+        )
+        self._recall_notices(script_id, now)
 
     def _music_origin(self, row, copy, now):
         if not (song := copy.get("recording")):
@@ -1358,7 +1419,7 @@ class ScriptDesk:
                 cue = None
             else:
                 cue = spoken(listen_for, 180) if listen_for is not None else copy["listen_for"]
-            replacing = Verdict(row["decision"]) == Verdict.RESELECT
+            replacing = row["decision"] == Verdict.RESELECT
             copy.pop("same_recording", None)
             if drop_track:
                 if replacing or not copy["track_id"] or copy["request_id"]:
@@ -1459,7 +1520,10 @@ class ScriptDesk:
             self.db.execute("UPDATE radio_scripts SET state=?, revision=? WHERE script_id=?",
                             (State.REVIEW, revision + 1, script_id))
             updated = self._get(script_id)
-            self._signal(updated, SignalKind.SCRIPT_REVIEW, now)
+            if self._first(row["programme"], editor=True) == script_id:
+                self._signal(updated, SignalKind.SCRIPT_REVIEW, now)
+            else:
+                self._wake_next(row["programme"], now)
             if "panel_reply" not in copy:
                 self._retire_calls(updated, now)
             result = self._summary(updated)
@@ -1485,10 +1549,18 @@ class ScriptDesk:
             self.store._withdraw_question(reply["ask_id"], reason, float(self.air.clock()))
         self.db.execute("UPDATE radio_scripts SET state=?, cancellation_reason=? WHERE script_id=?",
                         (State.CANCELLED, reason, row["script_id"]))
+        now = float(self.air.clock())
+        self.db.execute(
+            """UPDATE radio_script_verdicts SET outcome='dropped', settled_at=?, request_json=NULL
+               WHERE script_id=? AND settled_at IS NULL""", (now, row["script_id"]),
+        )
+        self._recall_notices(row["script_id"], now)
+
+    def _recall_notices(self, script_id: str, now: float):
         self.db.execute(
             """UPDATE signals SET delivered_at=?, receipt_id='superseded'
                WHERE coalesce_key=? AND delivered_at IS NULL AND terminal_error IS NULL""",
-            (float(self.air.clock()), f"script:{row['script_id']}"),
+            (now, f"script:{script_id}"),
         )
 
     def pending_channels(self) -> set[str]:
@@ -1646,7 +1718,8 @@ class ScriptDesk:
                 reason = self._cast_reason(row, copy, now) or self._recording_reason(row, copy)
             if reason:
                 stale.append((row, reason))
-            elif first is None and "newsroom" not in copy and "panel_reply" not in copy:
+            elif (first is None and "newsroom" not in copy and "panel_reply" not in copy
+                  and (row["state"] != State.CHANGES or row["decision"] is not None)):
                 first = row
         if stale:
             with self.store.transaction():
@@ -2054,7 +2127,7 @@ class ScriptDesk:
             mark_effect()
             return result
         approval = Approval(script_id, revision, actor, grant, note)
-        if self._awaiting_recording(row):
+        if self._awaiting_recording(row) or self._first(row["programme"]) != script_id:
             # Approving again asks for the next attempt now. The pause may have grown long.
             self._keep_approval(approval)
             mark_effect()
@@ -2120,7 +2193,7 @@ class ScriptDesk:
         """The decision stands without audio. The station clock records the copy later."""
         now = float(self.air.clock())
         with self.store.transaction():
-            row = self.check_approval(approval, now)
+            row = self.check_approval(approval, now, recording=False)
             # Approving again without a word leaves the first decision as it is.
             if approval.feedback or not self._awaiting_recording(row):
                 self._save_approval(approval, now)
@@ -2144,12 +2217,13 @@ class ScriptDesk:
 
     def _unrecorded(self, channel: str) -> list[Row]:
         """Approved copies that have no audio yet, oldest first."""
-        return self.db.execute(
+        approved = self.db.execute(
             """SELECT s.*, v.copy_json, v.review_event_id, v.reviewer
                FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
                WHERE s.channel=? AND s.state=? AND v.decision=? ORDER BY s.rowid""",
             (channel, State.REVIEW, Verdict.APPROVE),
         ).fetchall()
+        return [row for row in approved if self._first(row["programme"]) == row["script_id"]]
 
     def record_approved(self, channel: str, now: float) -> None:
         """Record the approved copies that have no audio yet, each at its own pace.
@@ -2172,8 +2246,11 @@ class ScriptDesk:
         """One attempt beside the presenter. Slow engines must not hold the microphone."""
         key = row["script_id"], row["revision"]
         try:
-            await self._record(row, Approval(*key, row["reviewer"], row["review_event_id"], feedback=None),
-                               turn=self.air._side_turn(row["channel"]))
+            request = self._patch_request(row)
+            approval = Approval(*key, row["reviewer"], row["review_event_id"], feedback=None,
+                                patch_request=request["request_id"] if request else None)
+            self.check_approval(approval, float(self.air.clock()))
+            await self._record(row, approval, turn=self.air._side_turn(row["channel"]))
         except (ValueError, OSError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as exc:
             self._refuse_retake(row, retake, exc)
         finally:
@@ -2226,10 +2303,20 @@ class ScriptDesk:
         track_id = copy["track_id"]
         return _recording(self.store.get_track(track_id)) if track_id else None
 
-    def check_approval(self, approval: Approval, now: float, *, admitted_voice: str | None = None) -> dict:
-        row = self._pending(approval.script_id, approval.revision, State.REVIEW, now, admitted_voice=admitted_voice)
-        if (self.store.mode() != PlaybackMode.LIVE or approval.event_id != row["review_event_id"]
-                or approval.reviewer == row["author"]):
+    def check_approval(self, approval: Approval, now: float, *, admitted_voice: str | None = None,
+                       recording: bool = True) -> dict:
+        row = self._pending(approval.script_id, approval.revision, State.REVIEW, now,
+                            admitted_voice=admitted_voice, recording=recording)
+        request = self._patch_request(row)
+        if request is not None:
+            granted = (approval.patch_request is not None and approval.patch_request == request["request_id"]
+                       and request["outcome"] == Verdict.APPROVE and request["settled_at"] is not None
+                       and approval.event_id is None and row["review_event_id"] is None
+                       and self._awaiting_recording(row))
+        else:
+            granted = (approval.event_id is not None and approval.event_id == row["review_event_id"]
+                       and approval.patch_request is None and approval.reviewer != row["author"])
+        if self.store.mode() != PlaybackMode.LIVE or not granted:
             raise ValueError("The programme, recording or approved copy changed")
         copy = json.loads(row["copy_json"])
         # The station can enable review while the presenter is recording.
@@ -2238,7 +2325,8 @@ class ScriptDesk:
                 PermanentRefusalCode.REVIEW_POLICY_CHANGED,
                 "Explain what the question opens, what the answer adds, or what needs rewriting.",
             )
-        row["music_offer"] = self._reviewed_origin(row, copy, approval.reviewer, now)
+        row["music_offer"] = (self._music_origin(row, copy, now) if request is not None
+                              else self._reviewed_origin(row, copy, approval.reviewer, now))
         return row
 
     def commit(self, approval: Approval, voice: dict, track: dict | None, now: float):

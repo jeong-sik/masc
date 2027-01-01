@@ -11,7 +11,6 @@ from test_radio_news_handoff import NewsDeskCase
 from air import AirEngine
 from models import LiveConfig, PlaybackMode
 from store import RadioStore
-from patchbay_signal import delivery_body
 from signal_delivery import pump_signals_once
 
 
@@ -127,9 +126,10 @@ id = "lounge"''')
         with patch("signal_delivery.deliver", return_value=("accepted", False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
             self.assertEqual(send.await_count, 1)
-            body = delivery_body("test", signal["kind"], context=send.call_args.kwargs["context"], script_ref=None)
-            self.assertEqual(json.loads(body)["payload"], {
-                "channel": "main", "kind": "radio_newsroom_brief", "reason": "day_plan",
+            self.assertEqual(send.call_args.args[3:6], ("desk-news-cal", signal["id"], "radio_newsroom_brief"))
+            self.assertEqual(send.call_args.kwargs["context"], {
+                "channel": "main", "source": "editorial", "reason": "day_plan", "recipient": "news-cal",
+                "edition": json.loads(signal["payload_json"])["edition"],
                 "slot_start": self.midnight, "slot_end": self.midnight + 86400})
             self.air.briefs.request_day_plans()
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)

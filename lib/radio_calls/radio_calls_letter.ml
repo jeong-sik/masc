@@ -5,7 +5,7 @@ module Signal = Radio_store.Signal
 
 open Result.Syntax
 
-type t = { body : string; event : string }
+type t = { output : string; body : string; event : string }
 
 let call = function
   | Kinds.Script_review | Kinds.Script_changes | Kinds.Script_queued -> Laws.C_script
@@ -47,15 +47,27 @@ let value payload word =
   | Some (`Bool true) -> Laws.V_yes
   | Some (`Assoc _ | `Bool false | `Float _ | `Intlit _ | `List _ | `Null) | None -> Laws.V_private
 
-let write ~installation (kept : Signal.kept) =
-  let kind = kept.signal.sg_call.cl_kind in
-  let told word = Option.map (fun value -> name word, value) (List.assoc_opt (name word) kept.payload) in
-  let payload =
-    ("kind", `String (Signal.kind_to_string kind))
-    :: List.filter_map told (Laws.said (call kind) (value kept.payload)) in
+let reserved ~installation ~output ~delivery_id kind fields =
+  let what = call kind in
+  (* Before a station kept programme ownership its non-script calls only
+     named their kind. Even a row with no recorded attempt can have reached
+     the receiver just before a restart. *)
+  let fields =
+    if what <> Laws.C_script && List.assoc_opt "kind_only" fields = Some (`Int 1) then []
+    else fields in
+  let words = Laws.said what (value fields) in
+  let* () =
+    if what = Laws.C_script && words <> Laws.words Laws.C_script Laws.V_private
+    then Error "incomplete radio script reference"
+    else Ok () in
+  let told word = Option.map (fun value -> name word, value) (List.assoc_opt (name word) fields) in
+  let payload = ("kind", `String (Signal.kind_to_string kind)) :: List.filter_map told words in
   let* body =
     Result.map_error Json.describe
       (Json.dumps ~sort_keys:false ~separators:Json.Compact ~allow_nan:false
-         (`Assoc [ "delivery_id", `String kept.id; "payload", `Assoc payload ])) in
-  let* event = Signal.event ~installation ~output:(Signal.line kept) kept.id in
-  Ok { body; event }
+         (`Assoc [ "delivery_id", `String delivery_id; "payload", `Assoc payload ])) in
+  let* event = Signal.event ~installation ~output delivery_id in
+  Ok { output; body; event }
+
+let write ~installation (kept : Signal.kept) =
+  reserved ~installation ~output:(Signal.line kept) ~delivery_id:kept.id kept.signal.sg_call.cl_kind kept.payload

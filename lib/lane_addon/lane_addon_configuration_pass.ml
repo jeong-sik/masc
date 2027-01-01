@@ -551,13 +551,13 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
   if declared_changed || notices_changed
   then Workspace_dataset_event.announce Workspace_dataset_event.Lane_addon_declarations;
   Lane_addon_superseded_removal.remove_superseded m (Lane_addon_superseded_removal.keep_owed_receipts m ~config removal);
-  (* A bounded page walk with no deliveries resumes once per maintenance
-     pass. Continuing its tail is not a new request to revisit the head. *)
+  (* A bounded page walk keeps its cursor. After the last page, only
+     explicit preparation asks for a new head on a maintenance pass. *)
   List.iter (fun (e : Lane_addon_instance.entry) ->
     if e.running && not e.stopping then
       match e.host_listing with
-      | From_start -> ()
-      | Continue_after _ | Recheck_head _ | Resume_tail _ ->
+      | From_start when not e.host_status.preparing -> ()
+      | From_start | Continue_after _ | Recheck_head _ | Resume_tail _ ->
           match e.host_progress with
           | Quiet | Finishing false -> Lane_addon_instance.host_event e Lane_host_progress_laws.Request
           | Requested | Walking _ | Batching _ | Finishing true | Retired -> ())

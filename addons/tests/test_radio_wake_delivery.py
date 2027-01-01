@@ -19,6 +19,15 @@ from panel_inbox import inbox_payload
 
 
 class WakeDelivery(BroadcastCase):
+    def _assert_panel_reservation(self, call):
+        row = self.store.db.execute(
+            "SELECT binding,return_binding,payload_json FROM signals WHERE id=?", (call.args[4],)
+        ).fetchone()
+        self.assertEqual(call.args[3], row["return_binding"] or row["binding"])
+        context = call.kwargs["context"]
+        self.assertEqual(context, json.loads(row["payload_json"]))
+        self.assertEqual((context["channel"], context["guest"]), ("main", "guest-c"))
+
     async def test_prepared_panel_wake_bypasses_a_busy_desk_without_duplicating_a_delivery(self):
         from signal_delivery import _SignalDeliveries, pump_signals_once
 
@@ -87,9 +96,12 @@ class WakeDelivery(BroadcastCase):
                 self.now = min(due, airtime) if self.now < airtime else due
         self.assertEqual(len(received), 1)
         self.assertEqual(len({(binding, sid) for _, binding, sid, _ in attempts}), 1)
-        self.assertEqual(attempts[0][3], {"context": {"channel": "main"}})
+        first = attempts[0][3]
+        self.assertEqual(first["context"]["channel"], "main")
+        self.assertEqual(first["context"]["ask_id"], turn["panel_ask"]["ask_id"])
+        self.assertNotIn("retry", first)
         for _, _, _, options in attempts[1:]:
-            self.assertEqual(options, {"context": {"channel": "main"}, "retry": True})
+            self.assertEqual(options, {**first, "retry": True})
         return received[0]
 
     async def test_prepared_wake_recovers_on_air_after_a_music_outage(self):
@@ -184,17 +196,20 @@ class WakeDelivery(BroadcastCase):
             "ask_id": aid, "decision": "accept", "consent": True, "text": "다른 질문이에요."})
         self.assertTrue(reply["isError"])
 
-    async def _live_panel_during_backoff(self, first_error):
+    async def _live_panel_during_backoff(self, first_response):
         await self.air.speak(actor="host-a", text="첫 음이 뭔가요?", consent=True, ask_guest="guest-c")
         start = self.now
         for elapsed in (0, 2, 6, 14, 30, 62):
             self.now = start + elapsed
-            sid = await self._attempt_panel_wake(first_error if elapsed == 0 else 7)
+            if elapsed == 0:
+                sid = await self._attempt_panel_wake(response=first_response)
+            else:
+                self.assertEqual(await self._attempt_panel_wake(), sid)
         self.now = start + 63
         return sid
 
     async def test_live_invitation_can_change_output_before_private_backoff_expires(self):
-        sid = await self._live_panel_during_backoff(7)
+        sid = await self._live_panel_during_backoff(b'{"outcome":"never_left"}')
         # The next attempt on the private output is due at 126s. The question
         # closes at 120s. Reopening with the same output must keep its backoff.
         await self._restart_for_panel(connected=True)
@@ -206,8 +221,8 @@ class WakeDelivery(BroadcastCase):
         self.assertNotEqual(shared.args[4], sid)
         self.assertEqual(await self._pump_invitations(), [])
 
-    async def test_live_invitation_backoff_survives_reinstall_after_timeout(self):
-        sid = await self._live_panel_during_backoff(28)
+    async def test_live_invitation_backoff_survives_reinstall_after_uncertain_delivery(self):
+        sid = await self._live_panel_during_backoff(b'{"outcome":"unknown"}')
         await self._restart_for_panel(connected=False)
         self.assertEqual(await self._pump_invitations(), [])
         self.assertEqual(await self._pump_invitations(), [])
@@ -245,7 +260,7 @@ class WakeDelivery(BroadcastCase):
         self.assertEqual(await self._pump_invitations(), [])
         notice, = await self._pump_invitations()
         self.assertEqual(notice.args[3], "cue")
-        self.assertEqual(notice.kwargs["context"], {"channel": "main"})
+        self._assert_panel_reservation(notice)
         self.assertEqual(await self._pump_invitations(), [])
 
     async def test_live_invitation_empty_outputs_hold_a_retry_on_its_original_route(self):
@@ -284,7 +299,7 @@ class WakeDelivery(BroadcastCase):
         await self._restart_for_panel(connected=True)
         sent = await self._pump_invitations()
         self.assertEqual([call.args[3] for call in sent], ["cue"])
-        self.assertEqual(sent[0].kwargs["context"], {"channel": "main"})
+        self._assert_panel_reservation(sent[0])
         self.assertEqual(await self._pump_invitations(), [])
 
     async def test_live_invitation_local_refusal_before_reinstall_uses_cue_once(self):
@@ -361,7 +376,7 @@ class WakeDelivery(BroadcastCase):
         shared, = await self._pump_invitations()
         self.assertEqual(shared.args[3], "cue")
         self.assertNotEqual(shared.args[4], stale["id"])
-        self.assertEqual(shared.kwargs["context"], {"channel": "main"})
+        self._assert_panel_reservation(shared)
         self.assertEqual(await self._pump_invitations(), [])
         inbox, = inbox_payload(self.worker.air, "guest-c", "main", True)["questions"]
         self.assertEqual((inbox["ask_id"], inbox["phase"]), (question["panel_ask"]["ask_id"], "live"))
@@ -398,7 +413,7 @@ class WakeDelivery(BroadcastCase):
         await self.finish_current()
         shared, = await self._pump_invitations()
         self.assertEqual(shared.args[3], "cue")
-        self.assertEqual(shared.kwargs["context"], {"channel": "main"})
+        self._assert_panel_reservation(shared)
 
     async def test_prepared_wake_without_either_private_output_after_playout(self):
         self.air.wired_outputs.add("return-guest-c")
@@ -506,7 +521,7 @@ class WakeDelivery(BroadcastCase):
         shared, = await self._pump_invitations()
         self.assertEqual(shared.args[3], "cue")
 
-    async def _attempt_panel_wake(self, exit_code, *, response=b"\n000", spawn_error=None):
+    async def _attempt_panel_wake(self, *, response=b'{"outcome":"never_left"}', spawn_error=None):
         import patchbay_signal
         from signal_delivery import deliver_signal
 
@@ -514,23 +529,21 @@ class WakeDelivery(BroadcastCase):
                     if s["kind"] == SignalKind.PANEL_ASK]
 
         class NoResponse:
-            returncode = exit_code
+            returncode = 0
 
             async def communicate(self, _config):
                 if isinstance(response, OSError):
                     raise response
                 return response, b""
 
-        with (patch.object(patchbay_signal, "signing_key", return_value=b"k" * 32),
-              patch.object(patchbay_signal.shutil, "which", return_value="curl"),
-              patch.object(patchbay_signal.asyncio, "create_subprocess_exec",
-                           side_effect=spawn_error, return_value=NoResponse())):
+        with patch.object(patchbay_signal.asyncio, "create_subprocess_exec",
+                          side_effect=spawn_error, return_value=NoResponse()):
             await deliver_signal(self.air, self.root, 8935, "radio", pending)
         return pending["id"]
 
-    async def test_prepared_wake_can_switch_if_curl_cannot_start(self):
+    async def test_prepared_wake_can_switch_if_the_sender_cannot_start(self):
         await self._question_during_music()
-        await self._attempt_panel_wake(None, spawn_error=FileNotFoundError())
+        await self._attempt_panel_wake(spawn_error=FileNotFoundError())
         await self._restart_for_panel(connected=False)
         self.assertEqual(await self._pump_invitations(), [])
         await self.finish_current()
@@ -540,7 +553,7 @@ class WakeDelivery(BroadcastCase):
 
     async def test_prepared_wake_cannot_switch_after_a_pipe_error(self):
         await self._question_during_music()
-        original = await self._attempt_panel_wake(1, response=BrokenPipeError())
+        original = await self._attempt_panel_wake(response=BrokenPipeError())
         await self._restart_for_panel(connected=False)
         await self.finish_current()
         self.assertEqual(await self._pump_invitations(), [])
@@ -551,21 +564,21 @@ class WakeDelivery(BroadcastCase):
 
     async def test_prepared_wake_can_switch_after_connection_refused(self):
         await self._question_during_music()
-        await self._attempt_panel_wake(7)
+        await self._attempt_panel_wake()
         self.now += 2
-        await self._attempt_panel_wake(7)
+        await self._attempt_panel_wake()
         await self._restart_for_panel(connected=False)
         self.assertEqual(await self._pump_invitations(), [])
         await self.finish_current()
         shared, = await self._pump_invitations()
         self.assertEqual(shared.args[3], "cue")
-        self.assertEqual(shared.kwargs["context"], {"channel": "main"})
+        self._assert_panel_reservation(shared)
 
     async def _try_local_panel_attempts(self, count=MAX_SIGNAL_ATTEMPTS):
         self.store.db.execute("UPDATE tracks SET seconds=3600 WHERE id=?", (self.track["id"],))
         turn = await self._question_during_music()
         for _ in range(count):
-            sid = await self._attempt_panel_wake(7)
+            sid = await self._attempt_panel_wake()
             self.now = self.store.db.execute("SELECT next_attempt_at FROM signals WHERE id=?", (sid,)).fetchone()[0]
         self.assertLess(self.now, self.store.current_segment("main")["ends_at"])
         return turn["panel_ask"]["ask_id"], sid
@@ -606,9 +619,9 @@ class WakeDelivery(BroadcastCase):
         self.assertEqual(shared.args[3], "cue")
         self.assertEqual(await self._pump_invitations(), [])
 
-    async def test_prepared_wake_partial_http_receipt_never_reopens_routing(self):
+    async def test_prepared_wake_partial_sender_reply_never_reopens_routing(self):
         original_turn = await self._question_during_music()
-        original = await self._attempt_panel_wake(0, response=b'{"state":\n202')
+        original = await self._attempt_panel_wake(response=b'{"outcome":')
         await self._restart_for_panel(connected=False)
         await self.finish_current()
         self.assertEqual(await self._pump_invitations(), [])
@@ -620,9 +633,9 @@ class WakeDelivery(BroadcastCase):
 
     async def test_prepared_wake_connection_refused_cannot_erase_an_earlier_timeout(self):
         await self._question_during_music()
-        original = await self._attempt_panel_wake(28)
+        original = await self._attempt_panel_wake(response=b'{"outcome":"unknown"}')
         self.now += 2
-        self.assertEqual(await self._attempt_panel_wake(7), original)
+        self.assertEqual(await self._attempt_panel_wake(), original)
         await self._restart_for_panel(connected=False)
         await self.finish_current()
         self.assertEqual(await self._pump_invitations(), [])
@@ -636,7 +649,7 @@ class WakeDelivery(BroadcastCase):
         from signal_delivery import pump_signals_once
 
         await self._question_during_music()
-        with patch.object(patchbay_signal, "signing_key", side_effect=FileNotFoundError):
+        with patch("signal_delivery.deliver", side_effect=patchbay_signal.NotSent()):
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         await self._restart_for_panel(connected=False)
         await self.finish_current()
@@ -672,7 +685,7 @@ class WakeDelivery(BroadcastCase):
         self.assertEqual(pending["attempts"], 1)
         retried, = await self._pump_invitations()
         self.assertEqual(retried.args, first.args)
-        self.assertEqual(retried.kwargs["context"], {"channel": "main"})
+        self._assert_panel_reservation(retried)
         self.assertEqual(await self._pump_invitations(), [])
 
     async def test_prepared_wake_wire_recovery_respects_the_live_deadline(self):
@@ -711,7 +724,7 @@ class WakeDelivery(BroadcastCase):
         await self.finish_current()
         call, = await self._pump_invitations()
         self.assertEqual(call.args[3], "return-guest-c")
-        self.assertEqual(call.kwargs["context"], {"channel": "main"})
+        self._assert_panel_reservation(call)
         self.assertEqual(await self._pump_invitations(), [])
 
     async def test_prepared_wake_resumes_a_superseded_invitation_on_its_original_wire(self):
@@ -770,7 +783,8 @@ class WakeDelivery(BroadcastCase):
         expected = patchbay_signal.event_id("radio", first["return_binding"], first["id"])
         wrong = patchbay_signal.event_id("radio", first["binding"], first["id"])
         replies = iter([
-            ("retained", wrong), ("already_retained", wrong), ("already_retained", expected),
+            {"outcome": "taken_for_another"}, {"outcome": "taken_for_another"},
+            {"outcome": "arrived", "event_id": expected},
         ])
         sent = []
 
@@ -778,13 +792,10 @@ class WakeDelivery(BroadcastCase):
             returncode = 0
 
             async def communicate(self, data):
-                sent.append(data)
-                state, event = next(replies)
-                return json.dumps({"state": state, "event_id": event}).encode() + b"\n202", b""
+                sent.append(json.loads(data))
+                return json.dumps(next(replies)).encode(), b""
 
-        with (patch.object(patchbay_signal, "signing_key", return_value=b"k" * 32),
-              patch.object(patchbay_signal.shutil, "which", return_value="curl"),
-              patch.object(patchbay_signal.asyncio, "create_subprocess_exec", return_value=Receiver()),
+        with (patch.object(patchbay_signal.asyncio, "create_subprocess_exec", return_value=Receiver()),
               self.assertLogs("radio", level="INFO") as logs):
             for attempt in (1, 2):
                 await deliver_signal(self.air, self.root, 8935, "radio", pending())
@@ -799,8 +810,9 @@ class WakeDelivery(BroadcastCase):
                 self.now = row["next_attempt_at"]
             await deliver_signal(self.air, self.root, 8935, "radio", pending())
             self.assertEqual(await reporting(), 0)
-        self.assertEqual(len(sent), 3)
-        self.assertEqual(len(set(sent)), 1)
+        self.assertEqual([call.pop("retry") for call in sent], [False, True, True])
+        self.assertEqual(sent, [sent[0]] * 3)
+        self.assertEqual(sent[0]["binding"], "return-guest-c")
         self.assertEqual(self.store.db.execute(
             "SELECT receipt_id FROM signals WHERE id=?", (first["id"],)
         ).fetchone()[0], expected)
@@ -970,36 +982,29 @@ class WakeDelivery(BroadcastCase):
     async def test_late_receipt_mismatch_after_a_stopped_decline_is_not_pending(self):
         await self._withdraw_while_waiting_for_receipt(matches=False, reply=True, stop=True, decline=True)
 
-    async def test_only_a_retained_foreign_id_is_a_receipt_mismatch(self):
+    async def test_an_incomplete_or_failed_sender_never_confirms_delivery(self):
         import patchbay_signal
 
-        class Receiver:
-            returncode = 0
-
+        class Sender:
             async def communicate(self, _):
                 return response, b""
 
-        with (patch.object(patchbay_signal, "signing_key", return_value=b"k" * 32),
-              patch.object(patchbay_signal.shutil, "which", return_value="curl"),
-              patch.object(patchbay_signal.asyncio, "create_subprocess_exec", return_value=Receiver())):
-            for response, terminal in [
-                (b'incomplete\n202', False), (b'{"state":"retained"}\n202', False),
-                (b'{"state":"retained","event_id":42}\n202', False),
-                (b'{"state":"retained","event_id":""}\n202', False),
-                (b'{"state":"accepted","event_id":"other"}\n202', False),
-                (b'{"state":"retained","event_id":"other"}\n503', False),
-                (b'{"state":"retained","event_id":"other"}\n409', True),
+        receipt = patchbay_signal.event_id("radio", "mic-host-a", "d1")
+        complete = json.dumps({"outcome": "arrived", "event_id": receipt}).encode()
+        sender = Sender()
+        with patch.object(patchbay_signal.asyncio, "create_subprocess_exec", return_value=sender):
+            for sender.returncode, response in [
+                (1, complete), (0, b""), (0, b'{"outcome":"arrived"}'),
+                (0, b'{"outcome":"arrived","event_id":"wrong"}'),
+                (0, b'{"outcome":"refused","outcome":"never_left"}'),
+                (0, complete[:-1] + b',"outcome":"arrived"}'),
+                (0, b'{"outcome":"never_left","event_id":"wrong"}'),
             ]:
                 self.assertEqual(await patchbay_signal.deliver(
                     self.root, 8935, "radio", "mic-host-a", "d1", "radio_break_due",
-                ), (None, terminal))
-            response = b'{"state":"already_retained","event_id":"other"}\n202'
-            with self.assertRaises(patchbay_signal.ReceiptMismatch):
-                await patchbay_signal.deliver(
-                    self.root, 8935, "radio", "mic-host-a", "d1", "radio_break_due",
-                )
+                ), (None, False))
 
-    async def test_prepared_wake_retries_the_same_signed_bytes_when_the_receipt_is_lost(self):
+    async def test_prepared_wake_retries_the_same_reservation_when_the_receipt_is_lost(self):
         import patchbay_signal
         from signal_delivery import deliver_signal
 
@@ -1010,23 +1015,20 @@ class WakeDelivery(BroadcastCase):
         sends = []
 
         class Receiver:
-            def __init__(self, *args, **kwargs):
-                self.timeout = args[args.index("--max-time") + 1]
+            returncode = 0
 
             async def communicate(self, body):
-                sends.append((self.timeout, body))
-                self.returncode = 28 if len(sends) == 1 else 0
-                return json.dumps({"state": "already_retained", "event_id": expected}).encode() + b"\n202", b""
+                sends.append(json.loads(body))
+                reply = {"outcome": "unknown"} if len(sends) == 1 else {"outcome": "arrived", "event_id": expected}
+                return json.dumps(reply).encode(), b""
 
-        with (patch.object(patchbay_signal, "signing_key", return_value=b"k" * 32),
-              patch.object(patchbay_signal.shutil, "which", return_value="curl"),
-              patch.object(patchbay_signal.asyncio, "create_subprocess_exec", side_effect=Receiver)):
+        with patch.object(patchbay_signal.asyncio, "create_subprocess_exec", return_value=Receiver()):
             await deliver_signal(self.air, self.root, 8935, "radio", first)
             await self.finish_current()
             retry, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.PANEL_ASK]
             await deliver_signal(self.air, self.root, 8935, "radio", retry)
-        self.assertEqual([t for t, _ in sends], ["5", "20"])
-        self.assertEqual(sends[0][1], sends[1][1])
+        self.assertEqual([call.pop("retry") for call in sends], [False, True])
+        self.assertEqual(sends[0], sends[1])
         self.assertFalse(self.store.signal_pending(first["id"]))
 
     async def test_prepared_wake_does_not_revive_a_permanent_rejection(self):

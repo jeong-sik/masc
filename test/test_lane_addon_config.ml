@@ -950,6 +950,34 @@ schema = "schemas/author.json"
     ((List.hd declared.package.exact_outputs).schema = Yojson.Safe.from_string author);
   check bool "declaring exact outputs changes the configuration identity" false
     (initial.revision = declared.revision);
+  let select route =
+    with_outputs (Printf.sprintf {|[world.exact_outputs.grade]
+schema = "schemas/grade.json"
+[world.exact_outputs.author]
+schema = "schemas/author.json"
+route = %S
+|} route);
+    unwrap (load_declaration ~path) in
+  let restricted = select "patch" in
+  check bool "only the named output requires a patch" true
+    (List.map (fun (o : Lane_addon_types.exact_output) -> o.route) restricted.package.exact_outputs
+     = [Lane_addon_types.Patch_only; Lane_addon_types.Lane_or_patch]);
+  check bool "the routing contract is in the revision" true (restricted.revision <> declared.revision);
+  let ordinary = select "lane_or_patch" in
+  check bool "the ordinary route keeps the package value" true
+    (Lane_addon_types.package_to_json ordinary.package = Lane_addon_types.package_to_json declared.package);
+  (match Lane_addon_inventory.asked_in ordinary with
+   | [_author; grade] ->
+       check bool "only grade needs a direct model setting" true
+         (Lane_addon_inventory.asked_in restricted = [grade])
+   | _ -> fail "the ordinary package has two direct model jobs");
+  check bool "a disabled installation needs no direct settings" true
+    (Lane_addon_inventory.asked_in {restricted with enabled = false} = []);
+  with_outputs {|[world.exact_outputs.grade]
+schema = "schemas/grade.json"
+[world.exact_outputs.author]
+schema = "schemas/author.json"
+|};
   write (Filename.concat schemas "grade.json") {|{"type":"object","properties":{"verdict":{"type":"string"}},"additionalProperties":false}|};
   let edited = unwrap (load_declaration ~path) in
   check bool "editing a schema file changes the configuration identity" false
@@ -988,6 +1016,8 @@ schema = "schemas/author.json"
       "a description of two lines", "[world.exact_outputs.author]\nschema = \"schemas/author.json\"\ndescription = \"one\\ntwo\"\n";
       "a description that is no string", "[world.exact_outputs.author]\nschema = \"schemas/author.json\"\ndescription = 1\n";
       "non-boolean schema grant", "[world.exact_outputs.author]\nschema = \"schemas/author.json\"\nrequest_schema = \"true\"\n";
+      "unknown route", "[world.exact_outputs.author]\nschema = \"schemas/author.json\"\nroute = \"patchwork\"\n";
+      "non-string route", "[world.exact_outputs.author]\nschema = \"schemas/author.json\"\nroute = true\n";
       "an empty table", "[world.exact_outputs]\n";
       "a parent path", "[world.exact_outputs.author]\nschema = \"../outside.json\"\n";
       "an absolute path", Printf.sprintf "[world.exact_outputs.author]\nschema = %S\n" (Filename.concat root "outside.json");

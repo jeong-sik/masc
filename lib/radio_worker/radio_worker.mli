@@ -2,6 +2,7 @@
     host connection only. The caller cannot select an identity in tool arguments. *)
 
 module Configure = Radio_worker_configure
+module Intake = Radio_worker_intake
 module Questions = Radio_worker_questions
 
 type t

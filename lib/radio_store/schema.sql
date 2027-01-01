@@ -1,9 +1,9 @@
 -- The radio station's records, radio.sqlite3. These are the tables that
 -- addons/radio/store_schema.py makes, with the columns its upgrades add. A
 -- test compares the two. Until the station runs in OCaml neither may change
--- alone (radio RFC #60381: no new table or column before layer 6). The
--- exception is radio_script_verdicts, which only the OCaml station reads or
--- writes. The Python station makes it, so that either can open the file.
+-- alone. The script judgment RFC adds the handoff and the questions in
+-- layer 4, without changing an existing table. Only the native desk
+-- prepares and settles the questions.
 
 CREATE TABLE meta (
     key TEXT PRIMARY KEY,
@@ -537,6 +537,16 @@ CREATE TABLE radio_script_versions (
     PRIMARY KEY(script_id, revision)
 );
 
+-- An explicit handoff to the patch, committed with this version. Until
+-- the station can fetch the sources there is no question to send yet.
+CREATE TABLE radio_script_patch_requests (
+    script_id TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    round INTEGER NOT NULL CHECK (round > 0),
+    requested_at REAL NOT NULL,
+    PRIMARY KEY(script_id, revision, round),
+    FOREIGN KEY(script_id, revision) REFERENCES radio_script_versions(script_id, revision)
+);
 CREATE TABLE radio_script_verdicts (
     request_id TEXT PRIMARY KEY,
     script_id TEXT NOT NULL REFERENCES radio_scripts(script_id),
@@ -552,6 +562,18 @@ CREATE TABLE radio_script_verdicts (
 );
 
 CREATE INDEX idx_script_verdicts_open ON radio_script_verdicts(asked_at) WHERE settled_at IS NULL;
+
+-- This station can also open a file in which the native submission desk
+-- asked directly. Such a round has an asked_at but no separate handoff.
+CREATE VIEW radio_script_patch_rounds AS
+SELECT p.script_id, p.revision, p.round, p.requested_at, q.request_id, q.asked_at, q.outcome, q.settled_at
+  FROM radio_script_patch_requests p LEFT JOIN radio_script_verdicts q USING(script_id, revision, round)
+UNION ALL
+SELECT q.script_id, q.revision, q.round, NULL, q.request_id, q.asked_at, q.outcome, q.settled_at
+  FROM radio_script_verdicts q WHERE NOT EXISTS (
+    SELECT 1 FROM radio_script_patch_requests p
+    WHERE p.script_id=q.script_id AND p.revision=q.revision AND p.round=q.round
+);
 
 CREATE TABLE shift_reflections (
     shift_id TEXT PRIMARY KEY,

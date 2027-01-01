@@ -1,8 +1,8 @@
-"""The OCaml station calls its presenters as the Python station does.
+"""The station hands a reserved call to the native sender.
 
 A server on this computer stands in for MASC. It keeps the call, says so for another
-one, refuses it, or gives no whole answer. radio-store-driver and signal_delivery.py make the
-same calls, and must send the same bytes and leave the same signals.
+one, refuses it, or gives no whole answer. Fixed examples check the actual signed bytes.
+The two outbox owners must make the same calls and leave the same signals.
 """
 
 from __future__ import annotations
@@ -120,6 +120,24 @@ def answer(manner: str, event: str) -> tuple[int, bytes]:
             return 202, json.dumps({"state": "already_retained", "event_id": event}).encode()
         case "another":
             return 202, json.dumps({"state": "retained", "event_id": "webhook:" + "0" * 64}).encode()
+        case "another before":
+            return 202, b'{"state":"already_retained","event_id":"another"}'
+        case "other state":
+            return 202, b'{"state":"accepted","event_id":"another"}'
+        case "other busy":
+            return 503, b'{"state":"retained","event_id":"another"}'
+        case "other conflict":
+            return 409, b'{"state":"retained","event_id":"another"}'
+        case "number":
+            return 202, b'{"state":"retained","event_id":42}'
+        case "duplicate":
+            return 202, kept[:-1] + b',"event_id":"another"}'
+        case "unauthenticated":
+            return 401, kept
+        case "denied":
+            return 403, kept
+        case "missing":
+            return 404, kept
         case "no name":
             return 202, json.dumps({"state": "retained", "event_id": ""}).encode()
         case "no state":
@@ -189,9 +207,12 @@ class Station(signals.Station):
 
 
 def keys(folder: Path) -> Path:
+    root = folder / "secrets" / "lane-webhooks" / STATION
+    for directory in (folder, folder / "secrets", root.parent, root):
+        directory.mkdir(mode=0o700, exist_ok=True)
     for output in OUTPUTS:
-        place = folder / "secrets" / "lane-webhooks" / STATION / output
-        place.mkdir(parents=True, mode=0o700)
+        place = root / output
+        place.mkdir(mode=0o700)
         (place / "signing").write_bytes(KEY)
         (place / "signing").chmod(0o600)
     return folder
@@ -304,6 +325,179 @@ def answering(server: Masc) -> Iterator[Masc]:
 def to(port: int, requests: list[Request], from_port: int) -> list[Request]:
     return [[*request[:2], port, *request[3:]] if request[0] == "make a call" and request[2] == from_port
             else request for request in requests]
+
+
+class Protocol(unittest.TestCase):
+    def test_only_one_integer_version_identifies_the_program(self) -> None:
+        self.assertTrue(patchbay_signal.compatible(' \n { "radio_patchbay" : 1 } \r\n'))
+        for invalid in (
+            '', 'null', '[]', '{}', '{"version":1}', '{"radio_patchbay":2}', '{"radio_patchbay":true}',
+            '{"radio_patchbay":1.0}', '{"radio_patchbay":1e0}', '{"radio_patchbay":"1"}',
+            '{"radio_patchbay":1,"radio_patchbay":1}', '{"radio_patchbay":1,"extra":false}',
+            '{"radio_patchbay":1}\n{"radio_patchbay":1}',
+        ):
+            with self.subTest(line=invalid):
+                self.assertFalse(patchbay_signal.compatible(invalid))
+
+
+@unittest.skipUnless(shutil.which("masc-addon-worker"), "masc-addon-worker is not built")
+class ReservedCalls(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.workspace = keys(Path(folder.name).resolve() / "masc")
+
+    async def test_only_public_fields_reach_the_selected_line(self) -> None:
+        # Programme, reserve, reminder and invitation tests exercise the
+        # private outbox. Check the corresponding public bytes on the wire.
+        clock = {"channel": "main", "slot_start": DAWN, "slot_end": DAWN + 3600}
+        private = {"host": "ann", "guest": "dee", "note": "밤편지", "text": "Main Street",
+                   "recipient": "dee", "edition": "private", "source": "editorial", "tools": ["radio_status"]}
+        script = {"script_id": "a" * 64, "revision": 4, "channel": "main"}
+        reminder = {**clock, "reason": "station_fill"}
+        music = {**clock, "reason": "prepare_script"}
+        cases = [
+            (SignalKind.SHIFT_PREPARE, clock, clock),
+            (SignalKind.SHIFT_START, {**clock, "kind_only": 1}, {}),
+            *((SignalKind.BREAK_DUE, {"channel": channel}, {"channel": channel})
+              for channel in ("main", "late-night-2", "a" * 64)),
+            *((SignalKind.BREAK_DUE, {"channel": channel}, {})
+              for channel in ("bad_slug", "bad-", "a--b", "a" * 65)),
+            (SignalKind.STANDBY_OFFER, {"channel": "main", "topic": "private"}, {"channel": "main"}),
+            (SignalKind.PANEL_REPLY, {**clock, "reason": "news_review"}, {"channel": "main"}),
+            (SignalKind.PANEL_ASK, {**clock, "ask_id": "private"}, {"channel": "main"}),
+            (SignalKind.BREAK_REMINDER, {**reminder, "fill_call_id": "private"}, reminder),
+            (SignalKind.BREAK_REMINDER, {**reminder, "standby_unfilled": True},
+             {**reminder, "standby_unfilled": True}),
+            (SignalKind.BREAK_DUE, {**music, "prepare_story": 1, "prepare_panel": "private", "check_requests": 1},
+             music),
+            (SignalKind.BREAK_DUE, {**music, "prepare_story": True, "body": "private", "story_after_songs": 2},
+             {**music, "prepare_story": True}),
+            (SignalKind.BREAK_DUE, {**music, "prepare_panel": True, "previous_show_handover": {"text": "private"}},
+             {**music, "prepare_panel": True}),
+            (SignalKind.BREAK_DUE, {**music, "check_requests": True, "request_id": "private"},
+             {**music, "check_requests": True}),
+            (SignalKind.BREAK_DUE, {**music, "check_requests": True, "prepare_panel": True, "query_text": "private"},
+             {**music, "prepare_panel": True, "check_requests": True}),
+            *((kind, {**clock, **script, "kind_only": 1}, script) for kind in SCRIPTS),
+            *((SignalKind.NEWSROOM_BRIEF, {**clock, "reason": reason}, {**clock, "reason": reason})
+              for reason in ("music_research", "day_plan")),
+            *((SignalKind.NEWSROOM_BRIEF, {"channel": "main", "reason": reason, "replaces": "private"},
+               {"channel": "main", "reason": reason}) for reason in ("reserve_needed", "reserve_offer")),
+        ]
+        with answering(Masc(["kept"] * len(cases))) as server:
+            for number, (kind, payload, public) in enumerate(cases):
+                with self.subTest(kind=kind, number=number):
+                    delivery = f"reserved-{number}"
+                    options = {"script_ref" if kind in SCRIPTS else "context": {**private, **payload}}
+                    expected = patchbay_signal.event_id(STATION, "return-dee", delivery)
+                    result = await patchbay_signal.deliver(self.workspace, server.server_port, STATION,
+                                                           "return-dee", delivery, kind, **options)
+                    self.assertEqual(result, (expected, False))
+                    body = json.dumps({"delivery_id": delivery, "payload": {"kind": kind, **public}},
+                                      separators=(",", ":")).encode()
+                    signature = "sha256=" + hmac.new(KEY, body, hashlib.sha256).hexdigest()
+                    self.assertEqual(server.calls[number], ("/api/v1/lane-webhooks/radio/return-dee",
+                                                            "application/json", signature, body))
+        self.assertEqual(len(server.calls), len(cases))
+
+    async def test_the_station_uses_only_its_published_sender(self) -> None:
+        program = shutil.which("masc-addon-worker")
+        assert program is not None
+        station = Station(self.workspace.parent / "state")
+        self.addCleanup(station.store.close)
+        signal = station.store.enqueue_signal(
+            binding="mic-ann", kind=SignalKind.SCRIPT_CHANGES, dedup_key="correction", now=1.0,
+            payload={"channel": "main", "script_id": "c" * 64, "revision": 3})
+        with answering(Masc(["kept"])) as server:
+            async def pump(sender: Path, now: float) -> None:
+                count = await signal_delivery.pump_signals_once(
+                    station.store, self.workspace, server.server_port, STATION, now=now, program=sender)
+                self.assertEqual(count, 1)
+
+            # The sender on PATH works, so using it after a failed launch
+            # would acknowledge this signal on the first attempt.
+            await pump(self.workspace / "unpublished", 1.0)
+            self.assertFalse(server.calls)
+            row = station.row(signal)
+            assert row is not None
+            self.assertIsNone(row["receipt_id"])
+            self.assertEqual(row["attempts"], 1)
+            await pump(Path(program), row["next_attempt_at"])
+            row = station.row(signal)
+            assert row is not None
+            self.assertEqual(row["receipt_id"], patchbay_signal.event_id(STATION, "mic-ann", signal))
+            self.assertEqual(len(server.calls), 1)
+
+    async def test_invalid_reservations_never_reach_the_webhook(self) -> None:
+        with answering(Masc(["kept"])) as server:
+            request = {"workspace": str(self.workspace), "port": server.server_port, "installation": STATION,
+                       "binding": "cue", "delivery_id": "first", "kind": "radio_shift_start",
+                       "retry": False, "payload": {"channel": "main"}}
+            invalid = [
+                json.dumps({**request, **change}) for change in (
+                    {"binding": "../cue"}, {"installation": "../radio"}, {"port": True}, {"retry": 1},
+                    {"delivery_id": ""}, {"kind": "not_a_radio_signal"}, {"kind": "radio_script_changes"},
+                    {"payload": []}, {"key": "private"})
+            ]
+            invalid += [json.dumps(request)[:-1] + ',"binding":"cue"}', '{"payload":']
+            for body in invalid:
+                process = await asyncio.create_subprocess_exec(
+                    "masc-addon-worker", "radio-signal", stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+                output, error = await process.communicate(body.encode())
+                self.assertEqual(process.returncode, 0)
+                self.assertEqual(json.loads(output), {"outcome": "refused"})
+                self.assertNotIn(b"private", error)
+            self.assertFalse(server.calls)
+
+    async def test_only_the_retained_id_settles_a_retry(self) -> None:
+        uncertain = ["no name", "no state", "number", "duplicate", "other state", "not json", "a list",
+                     "busy", "other busy", "unauthenticated", "denied", "missing", "broken", "half", "too long"]
+        refused = ["bad", "conflict", "other conflict"]
+        mismatched = ["another", "another before"]
+        manners = [*uncertain, *refused, *mismatched, "kept before"]
+        program = shutil.which("masc-addon-worker")
+        assert program is not None
+        with answering(Masc(manners)) as server:
+            for number, manner in enumerate(manners):
+                with self.subTest(manner=manner):
+                    call = patchbay_signal.deliver(
+                        self.workspace, server.server_port, STATION, "panel-dee", "wake", SignalKind.PANEL_ASK,
+                        context={"channel": "main", "guest": "dee", "prepare": number == 0, "slot_start": number},
+                        retry=number > 0, program=program)
+                    if manner in mismatched:
+                        with self.assertRaises(patchbay_signal.ReceiptMismatch):
+                            await call
+                    else:
+                        event = patchbay_signal.event_id(STATION, "panel-dee", "wake") if manner == "kept before" else None
+                        self.assertEqual(await call, (event, manner in refused))
+        self.assertEqual(len(server.calls), len(manners))
+        self.assertEqual(len(set(server.calls)), 1)
+
+    async def test_unavailable_or_replaced_key_sends_nothing(self) -> None:
+        async def send(output: str) -> tuple[str | None, bool]:
+            return await patchbay_signal.deliver(self.workspace, server.server_port, STATION, output,
+                                                 "wake", SignalKind.SHIFT_INVITE)
+
+        with answering(Masc(["kept"])) as server:
+            with self.assertRaises(patchbay_signal.NotSent):
+                await send(WITHOUT_KEY)
+            secrets = self.workspace / "secrets"
+            moved = secrets.rename(self.workspace / "elsewhere")
+            secrets.symlink_to(moved, target_is_directory=True)
+            with self.assertRaises(patchbay_signal.NotSent):
+                await send("mic-ann")
+            self.assertFalse(server.calls)
+            secrets.unlink()
+            moved.rename(secrets)
+            key = secrets / "lane-webhooks" / STATION / "mic-ann" / "signing"
+            key.write_bytes(b"x" * 4097)
+            with self.assertRaises(patchbay_signal.NotSent):
+                await send("mic-ann")
+            self.assertFalse(server.calls)
+            key.write_bytes(KEY)
+            self.assertEqual(await send("mic-ann"), (patchbay_signal.event_id(STATION, "mic-ann", "wake"), False))
 
 
 @unittest.skipUnless(shutil.which(records.PROGRAM), f"{records.PROGRAM} is not built")

@@ -101,11 +101,17 @@ type tool_hook = Validate_input | Validate_output
 type worker_service = Mcp_tools | Browser_service of Browser_lane.Backend.t
 
 type request_schema_policy = Package_schema_only | Consumer_request_schema
+type exact_route = Lane_or_patch | Patch_only
+(** An exact output normally takes its installation's lane and can ask
+    the Patchbay when the lane has no table. [Patch_only] requires that
+    absence. A conflicting lane never gets the input or supplies an answer. *)
+
 type exact_output = {
   name : string;
   description : string option;
   schema : Yojson.Safe.t;
   request_schema : request_schema_policy;
+  route : exact_route;
 }
 (** A named exact output the package asks the host to run: [[world.exact_outputs.<name>]]
     in the manifest, with the JSON Schema read from the package file it names.
@@ -122,10 +128,11 @@ type host_request_listing =
           requests the worker waits for (RFC operator-quiz §4.4). *)
   | Pages
       (** [[world] host_request_pages = true]: the worker answers one page per
-          call. A page is exactly [{"requests": [...]}] and lists, in rising
+          call. A page is [{"requests": [...]}] and lists, in rising
           request id order, the pending requests after the cursor it was asked
           with. The host asks for the next page after the last id of each page
-          and stops at an empty page. *)
+          and stops at an empty page. Only the first page may also carry
+          [preparing: true] to request another pass during maintenance. *)
 
 type package = {
   id : string;

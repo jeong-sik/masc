@@ -767,7 +767,8 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertNotIn("reason", decline)
         with patch("signal_delivery.deliver", return_value=("receipt", False)) as send:
             await deliver_signal(self.air, self.root, 8935, "radio", notice)
-            self.assertEqual(send.await_args.kwargs["context"], {"channel": "main"})
+            self.assertEqual(send.await_args.kwargs["context"], payload)
+            self.assertEqual(send.await_args.args[4:6], (notice["id"], SignalKind.PANEL_REPLY))
         await self.air.tick()
         self.assertTrue(self.air.signal_current(notice, payload, self.now))
         self.assertEqual(await self._prepared_decisions("host-a"), [decline])

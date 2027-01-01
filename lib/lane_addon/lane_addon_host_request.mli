@@ -52,6 +52,14 @@ val page_of_json : after:string option -> Yojson.Safe.t -> (t list, string) resu
     ([String.compare]), the first one above [after]. An empty page ends the
     listing. *)
 
+type first_page = { requests : t list; preparing : bool }
+
+val first_page_of_json : Yojson.Safe.t -> (first_page, string) result
+(** The first page of a paged listing may also carry a boolean [preparing].
+    True asks the host to list again at the next maintenance pass, even
+    when this page is empty. Omission and false end that request. Pages
+    with a cursor cannot set or clear it. *)
+
 val listing_arguments : after:string option -> Yojson.Safe.t
 (** The [lane_host_requests] arguments: [{}] for the first page, and
     [{"after": id}] for the page after the one whose last request had [id]. *)

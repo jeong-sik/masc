@@ -39,6 +39,7 @@ class RadioFollows(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             result, build, base, call = self.install(Path(temporary).resolve(), declared=True)
             self.assertEqual(call, ["upgrade", "--base-path", str(base),
+                                    "--patchbay-worker", str(build / "masc_addon_worker.exe"),
                                     "--decide", str(build / "masc_radio_decide.exe"),
                                     "--recording", str(build / "masc_radio_recording.exe")])
             self.assertNotIn("radio station", result.stderr)

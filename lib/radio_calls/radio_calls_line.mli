@@ -6,6 +6,13 @@ type t = {
   installation : string;
 }
 
+val send_reserved :
+  _ Eio.Time.clock -> t -> retry:bool -> Radio_calls_letter.t -> Radio_calls_laws.outcome
+(** One attempt for a station that has already reserved the signal. The
+    caller owns its deadline, interruption and all database changes.
+    Uses the same request window and receipt checks as {!deliver}. Run
+    inside {!Masc_http_client.with_scoped_pool}. *)
+
 type ended =
   | Not_now  (** It was sent or stopped since it was read, or the station does not play. *)
   | Too_late  (** The shift that it announces began before MASC had it. *)

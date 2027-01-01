@@ -1083,6 +1083,18 @@ let ring_of attempts =
     | Started _ | Completed_call _ | Filled _ | Unknown_interrupted | Unknown_cut
     | Unknown_raised _ | Delivery_refused _ | Reused -> false) attempts)
 
+let answered_by_lane = function
+  | Call_final (Answered { answered_by = Slot _; _ }) -> true
+  | Call_final (Answered { answered_by = Patch_walk _; _ }
+               | Invalid_output _ | Input_refused _ | Output_limit_reached _)
+  | Outcome_unknown | Not_allowed _ | Request_id_reused -> false
+
+(* Resolution has not sent anything yet. A missing registry is temporary,
+   and cannot establish the presence or absence of a table. *)
+let has_table = function
+  | Ok _ | Error (Lane_off | No_admitted_slots | Every_slot_held _) -> true
+  | Error (Lane_unconfigured | Lane_registry_unavailable _) -> false
+
 let run_with ~ended ~without_table ~store ~declaration_id
     ~(package : Lane_addon_types.package) ~runner request =
   let request_id = request.request_id in
@@ -1165,6 +1177,9 @@ let run_with ~ended ~without_table ~store ~declaration_id
           | (Call_final (Invalid_output _ | Input_refused _ | Output_limit_reached _) | Outcome_unknown | Not_allowed _ | Request_id_reused)
             as final -> final in
         match previous.final, recovered with
+        | Some final, (None | Some _)
+          when declared.route = Lane_addon_types.Patch_only && answered_by_lane final ->
+            ended_as (deny ("exact output " ^ request.output ^ " requires an answer from a patch walk"))
         | Some final, (None | Some _) -> Ok (ended (Final (deliver final)))
         | None, Some attempt -> Ok (ended attempt)
         | None, None ->
@@ -1208,6 +1223,10 @@ let run_with ~ended ~without_table ~store ~declaration_id
               Eio.Fiber.check () in
           match runner ~before_dispatch ~after_failed_call ~lane_key ~schema
                   ~size_refused:(size_refused_slots ~schema proofs) request with
+          | resolved when declared.route = Lane_addon_types.Patch_only && has_table resolved ->
+            (* Resolution reads the live registry. Do not enter the returned
+               call or ring around an operator's existing lane, even if off. *)
+            ended_as (deny ("exact output " ^ request.output ^ " requires a patch but " ^ lane_key ^ " has a table"))
           | Error unavailable ->
             let defer reason =
               let* () = save {previous with attempts = previous.attempts @ [Deferred reason]} in

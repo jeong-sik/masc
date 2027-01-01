@@ -19,7 +19,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "addons/radio"), str(ROOT / "addons/tests")]
 import clock_model  # noqa: E402
-from radio_fixture import MULTI_CHANNEL_TOML  # noqa: E402
+from radio_fixture import MULTI_CHANNEL_TOML, publication_companion  # noqa: E402
 import recording_decider  # noqa: E402
 
 
@@ -50,7 +50,9 @@ class PublishTests(unittest.TestCase):
         self.git("switch", "-qc", "main")
         self.git("clone", "-q", "--bare", ".", str(self.base / "remote.git"))
         self.git("remote", "add", "origin", str(self.base / "remote.git"))
+        self.companion = publication_companion(self.base)
         self.command = [sys.executable, "-B", str(self.repo / "scripts/install-radio.py"),
+                        "--patchbay-worker", self.companion,
                         "--base-path", str(self.base), "--masc-port", "8935"]
         self.declaration = self.workspace / "config/lane-addons/radio.toml"
         self.patch = self.workspace / "config/patches/radio.toml"
@@ -77,7 +79,7 @@ class PublishTests(unittest.TestCase):
     def upgrade(self, *args, refused=False) -> str:
         """What an upgrade says, on the stream that says it."""
         result = subprocess.run([sys.executable, "-B", str(self.repo / "scripts/install-radio.py"), "upgrade",
-                                 "--base-path", str(self.base), *args],
+                                 "--base-path", str(self.base), "--patchbay-worker", self.companion, *args],
                                 cwd=self.base, env=self.env, capture_output=True, text=True)
         self.assertEqual(result.returncode != 0, refused, result.stderr)
         return result.stderr if refused else result.stdout
@@ -676,6 +678,38 @@ class PublishTests(unittest.TestCase):
 
     def test_upgrade_cannot_mix_the_previewed_programs_with_a_new_revision(self):
         self._advance_during_staging(upgrade=True)
+
+    def test_a_package_keeps_its_native_sender_and_refuses_a_changed_or_incompatible_one(self):
+        preview = self.install("--dry-run")
+        sender = Path(self.companion)
+        initial = sender.read_bytes()
+        sender.write_bytes(initial + b"# another release\n")
+        self.install("--publish", preview["publish_id"], refused=True)
+        self.assertFalse(self.declaration.exists())
+        sender.write_bytes(initial)
+        package = Path(self.install("--publish", preview["publish_id"])["manifest_path"]).parent
+        command = tomllib.loads((package / "lane.toml").read_text())["command"]
+        shipped = package / command[command.index("--patchbay-worker") + 1]
+        self.assertEqual(shipped.parent, package)
+        sender.write_bytes(b"#!/bin/sh\necho '{\"radio_patchbay\": true}'\n")
+        self.assertIn("protocol", self.refusal("--dry-run"))
+        self.assertEqual(shipped.read_bytes(), initial)
+        self.assertTrue(os.access(shipped, os.X_OK))
+
+    def test_unchanged_package_must_still_have_a_runnable_companion(self):
+        current = self.install("--no-youtube")
+        folder = Path(current["manifest_path"]).parent
+        worker = folder / "masc-addon-worker"
+        self.git("fetch", "-q", "origin")
+        before = self.declaration.read_bytes(), self.patch.read_bytes(), worker.read_bytes()
+        for mode in (0o600, 0o722):
+            with self.subTest(mode=oct(mode)):
+                worker.chmod(mode)
+                self.assertIn("masc-addon-worker", self.refusal("--no-youtube"))
+                self.assertIn("masc-addon-worker", self.upgrade(refused=True))
+                self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes(), worker.read_bytes()), before)
+        worker.chmod(0o700)
+        self.assertIn("already", self.upgrade())
 
     def test_a_package_runs_the_programs_it_was_published_with(self):
         command = tomllib.loads(Path(self.install()["manifest_path"]).read_text())["command"]

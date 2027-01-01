@@ -1434,6 +1434,42 @@ let test_host_cycle_bounds_passes_and_services_queued_action () =
       check int "all 70 chained requests completed across bounded cycles" 70
         (List.length !(worker.delivered)))
 
+let test_maintenance_delivers_after_preparation () =
+  let reading = ref true in
+  let page ~after requests =
+    match after with
+    | None when !reading -> `Assoc ["requests", `List []; "preparing", `Bool true]
+    | None | Some _ -> pages_of 1 ~after requests in
+  with_installation ~manifest:paged_manifest ~page
+    (fun clock config worker state root ->
+      let entry = List.hd (Lane_addon_instance.entries (Lane_addon_instance.manager config)) in
+      let quiet () = entry.host_progress = Lane_host_progress_laws.Quiet in
+      let directory = Filename.concat root ".masc/config/lane-addons" in
+      let maintain () = Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap in
+      await clock (fun () -> cycles config >= 1 && !(worker.observations) >= 1 && quiet ());
+      let waiting = host_requests config in
+      check bool "there is more work despite the empty page" true
+        (member "preparing" waiting = `Bool true && member "waiting_complete" waiting = `Bool false);
+      check int "the empty page did not dispatch a model" 0 !(state.resolutions);
+      let before = cycles config in
+      maintain ();
+      await clock (fun () -> cycles config > before && quiet ());
+      check int "another empty page waits for another maintenance pass" (before + 1) (cycles config);
+      (* Finishing the remote read changes only the worker's listing.
+         No publication, tool call or wake is injected into the host. *)
+      worker.listing := [exact "prepared"];
+      reading := false;
+      maintain ();
+      await clock (fun () -> !(worker.delivered) <> [] && quiet ());
+      check (list string) "the prepared request was answered once" ["prepared"]
+        (List.map (text "request_id") !(worker.delivered));
+      check int "only one resolution" 1 !(state.resolutions);
+      let complete = host_requests config in
+      check bool "the next head ended preparation" true
+        (member "preparing" complete = `Bool false && member "waiting_complete" complete = `Bool true);
+      maintain ();
+      check bool "maintenance no longer requests a listing" true (quiet ()))
+
 let test_maintenance_reaches_a_ready_tail () =
   let id n = Printf.sprintf "page-%03d" n in
   let listing = List.init 65 (fun index -> exact (id (index + 1))) in
@@ -3439,6 +3475,8 @@ let () =
             test_host_cycle_bounds_passes_and_services_queued_action
         ; test_case "page bound stops an endless waiting listing without starving observe" `Quick
             test_host_cycle_bounds_endless_pages
+        ; test_case "an empty preparing page is revisited without a new host event" `Quick
+            test_maintenance_delivers_after_preparation
         ; test_case "a finite listing continues after a full window of waiting pages" `Quick
             test_maintenance_reaches_a_ready_tail
         ; test_case "a new hint revisits the head and resumes an interrupted tail" `Quick

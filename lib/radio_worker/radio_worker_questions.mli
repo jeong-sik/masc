@@ -4,6 +4,7 @@
     answer need not hold all the questions. *)
 
 type tool = List_requests | Take_result
+type preparation = Ready | Preparing
 
 val tool : string -> tool option
 
@@ -12,9 +13,19 @@ val carries : max_reply_bytes:int -> Yojson.Safe.t -> bool
     {!Radio_store.Script_question}. The host gets to see what this admits. *)
 
 val answer :
+  ?prepare:(unit -> (preparation, string) result) ->
+  may_send:(Radio_store.Script_verdict.asked -> (bool, string) result) ->
   Radio_store.Database.t -> now:(unit -> float) -> max_reply_bytes:int -> tool -> Yojson.Safe.t ->
   Mcp_protocol.Mcp_types.tool_result
-(** [List_requests]: the next page, in the order of the request ids. An earlier
+(** [List_requests]: the next page, in the order of the request ids.
+    Only the first page of a valid listing calls [prepare]. [Preparing]
+    asks the host for a later pass even when this page has no questions.
+    Every listing
+    checks [may_send] before disclosing a stored question. An unavailable
+    permission withholds that question without rewriting it. Report a
+    preparation error when there are no kept questions to return. A broken
+    source must not prevent delivery or settlement of other questions.
+    An earlier
     package may have allowed larger answers than this one. A question that no
     page can carry any more ends as refused for its size, and its author is told.
 

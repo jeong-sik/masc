@@ -75,8 +75,9 @@ let package_items (p : Package.package) =
     item Output name ~detail
   in
   let exact (e : Package.exact_output) =
+    let source = match e.route with Package.Lane_or_patch -> "모델 응답" | Package.Patch_only -> "패치의 walk 응답" in
     item Output e.name ~detail:(match e.description with
-      | None -> "모델 응답" | Some text -> "모델 응답 · " ^ text)
+      | None -> source | Some text -> source ^ " · " ^ text)
   in
   let tool name =
     let detail = match p.worker_service with

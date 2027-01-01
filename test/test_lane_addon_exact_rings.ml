@@ -24,7 +24,7 @@ let package : Types.package =
   ; state_storage = Types.Ephemeral; tool_invocation = Types.Direct; tool_callers = Types.Any_caller
   ; replacement_check = None; tool_hooks = []; worker_service = Types.Mcp_tools; exported_tools = []
   ; read_tools = []; outputs = []; refresh_policy = Types.Every_hint; model_access = Types.Model_disabled
-  ; exact_outputs = [ { Types.name = "author"; description = None; schema; request_schema = Types.Package_schema_only } ]
+  ; exact_outputs = [ { Types.name = "author"; description = None; schema; route = Types.Lane_or_patch; request_schema = Types.Package_schema_only } ]
   ; operator_asks = false; web_search = false; shared_storage = false
   ; host_request_listing = Types.One_answer; binding_schema = None
   ; presentation = Masc.Lane_addon_presentation.empty
@@ -75,7 +75,7 @@ let no_table ~before_dispatch:_ ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size
   Error Exact.Lane_unconfigured
 
 (* One host cycle's run of the request. *)
-let run ?(runner = no_table) host (original : Exact.request) =
+let run ?(runner = no_table) ?(package = package) host (original : Exact.request) =
   let port =
     { Rings.ring = (fun asked ~on_done ->
         host.rung <- host.rung @ [ asked.Rings.ring ];
@@ -327,6 +327,23 @@ let test_a_late_result_is_of_its_own_ring () = with_host (fun host ->
   !late (Rings.Unheard Rings.No_walk_took);
   check string "the new one is" "patch_walk_unheard" (came_to (ring ())))
 
+let test_patch_only_respects_live_tables () = with_host (fun host ->
+  let output = { (List.hd package.exact_outputs) with route = Types.Patch_only } in
+  let package = { package with exact_outputs = [output] } in
+  walks host [ "grader", good ];
+  List.iteri (fun i unavailable ->
+    let runner ~before_dispatch:_ ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+      Error unavailable in
+    check string "never bypass the table" "not_allowed"
+      (came_to (run ~package ~runner host (request (Printf.sprintf "declared-%d" i)))))
+    [ Exact.Lane_off; Exact.No_admitted_slots; Exact.Every_slot_held { until = 5. } ];
+  rung host [];
+  let asked = request "use-patch" in
+  check string "no table" "patch_walk_ringing" (came_to (run ~package host asked));
+  check string "a walk answered" "answered" (came_to (run ~package host asked));
+  check string "a walk answer can be replayed" "answered" (came_to (run ~package host asked));
+  rung host [1])
+
 let test_only_a_missing_table_rings () = with_host (fun host ->
   walks host [ "grader", good ];
   List.iteri (fun i (unavailable, expected) ->
@@ -358,4 +375,5 @@ let () =
         ; test_case "a receipt that cannot be read is read again" `Quick
             test_a_receipt_that_cannot_be_read_is_read_again
         ; test_case "a late result is of its own ring" `Quick test_a_late_result_is_of_its_own_ring
-        ; test_case "only a missing table rings" `Quick test_only_a_missing_table_rings ] ) ]
+        ; test_case "only a missing table rings" `Quick test_only_a_missing_table_rings
+        ; test_case "a patch-only output respects live lane tables" `Quick test_patch_only_respects_live_tables ] ) ]

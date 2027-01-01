@@ -837,28 +837,29 @@ enabled = {str(lounge).lower()}''')
         expired, = self._preparations()
         self.assertEqual(expired["terminal_error"], "superseded")
 
-    async def test_incoming_shift_return_transmits_only_the_channel_and_schedule(self):
+    async def test_incoming_shift_return_hands_the_sender_the_reserved_slot(self):
         import patchbay_signal
+
         cut = self._handover_to()
         await self.air.tick()
         event, = self._preparations()
-        payloads = []
 
-        class OfflineWebhook:
+        class Sender:
             returncode = 0
 
-            async def communicate(_, data):
-                request = json.loads(json.loads(data.decode().splitlines()[1].split(" = ", 1)[1]))
-                payloads.append(request["payload"])
-                return b"body\n403", b""
+            async def communicate(self, data):
+                self.request = json.loads(data)
+                return b'{"outcome":"unknown"}', b""
 
-        with patch.object(patchbay_signal, "signing_key", return_value=b"k" * 32), \
-             patch.object(patchbay_signal.shutil, "which", return_value="/usr/bin/curl"), \
-             patch.object(patchbay_signal.asyncio, "create_subprocess_exec", return_value=OfflineWebhook()):
-            await patchbay_signal.deliver(self.root, 8935, "radio", event["return_binding"], event["id"],
-                                          event["kind"], context=json.loads(event["payload_json"]))
-        self.assertEqual(payloads, [{"kind": "radio_shift_prepare", "channel": "main",
-                                     "slot_start": cut, "slot_end": cut + 7200}])
+        sender = Sender()
+        with patch.object(patchbay_signal.asyncio, "create_subprocess_exec", return_value=sender):
+            result = await patchbay_signal.deliver(self.root, 8935, "radio", event["return_binding"], event["id"],
+                                                   event["kind"], context=json.loads(event["payload_json"]))
+        self.assertEqual(result, (None, False))
+        self.assertEqual(sender.request["binding"], event["return_binding"])
+        self.assertEqual(sender.request["kind"], SignalKind.SHIFT_PREPARE)
+        fields = sender.request["payload"]
+        self.assertEqual((fields["channel"], fields["slot_start"], fields["slot_end"]), ("main", cut, cut + 7200))
 
     async def test_queued_return_waits_for_actual_question_playout(self):
         self._arm_returns()
@@ -2044,24 +2045,25 @@ id = "lounge"''',
                    if row["kind"] == SignalKind.STANDBY_OFFER and row["binding"] == "mic-relief-e"]
         sent = []
 
-        class Transport:
+        class Sender:
             returncode = 0
 
-            async def communicate(self, config):
-                body = json.loads(json.loads(config.decode().split("data-binary = ", 1)[1]))
-                sent.append(body["payload"])
-                event = patchbay_signal.event_id("radio", signal["binding"], body["delivery_id"])
-                return json.dumps({"state": "retained", "event_id": event}).encode() + b"\n202", b""
+            async def communicate(self, data):
+                request = json.loads(data)
+                sent.append(request)
+                event = patchbay_signal.event_id("radio", signal["binding"], signal["id"])
+                return json.dumps({"outcome": "arrived", "event_id": event}).encode(), b""
 
-        with patch.object(patchbay_signal, "signing_key", return_value=b"k" * 32), \
-             patch.object(patchbay_signal.shutil, "which", return_value="/usr/bin/curl"), \
-             patch.object(patchbay_signal.asyncio, "create_subprocess_exec", return_value=Transport()):
+        with patch.object(patchbay_signal.asyncio, "create_subprocess_exec", return_value=Sender()):
             await deliver_signal(self.air, self.root, 8935, "radio", signal)
-        self.assertEqual(sent, [{"kind": "radio_standby_offer", "channel": "main"}])
+        request, = sent
+        self.assertEqual((request["kind"], request["binding"]), ("radio_standby_offer", "mic-relief-e"))
+        self.assertEqual(request["payload"]["channel"], "main")
+        self.assertFalse(self.store.signal_pending(signal["id"]))
         self.clock.advance(102.25)
-        inbox = (await self._keeper("relief-e", "radio_inbox", {"channel": sent[0]["channel"]}))["structuredContent"]
+        inbox = (await self._keeper("relief-e", "radio_inbox", {"channel": request["payload"]["channel"]}))["structuredContent"]
         offer, = inbox["standby_offers"]
-        self.assertEqual(offer["channel"], sent[0]["channel"])
+        self.assertEqual(offer["channel"], request["payload"]["channel"])
         self.assertEqual(offer["expires_at"], self.clock() + 17.75)
         self.assertEqual(offer["remaining_seconds"], 17)
         self.assertEqual(offer["show_title"], "Evening Talk")
@@ -3528,7 +3530,7 @@ end_hour = 24"""
             starts = [c for c in send.call_args_list
                       if c.args[3] == "mic-host-a" and c.args[5] == SignalKind.SHIFT_START]
             self.assertEqual([c.args[4] for c in starts], [issued])
-            self.assertIsNone(starts[0].kwargs.get("context"))
+            self.assertEqual(starts[0].kwargs["context"]["kind_only"], 1)
             self.assertEqual(upgraded.db.execute(
                 "SELECT COUNT(*) FROM signals WHERE binding='mic-host-a' AND kind=?",
                 (SignalKind.SHIFT_START,),
@@ -4783,7 +4785,7 @@ panelists = ["guest-d"]
         self.assertEqual(stopped, set(seen))
         self.assertEqual(self.store.pending_signals_count(), count)
 
-    async def test_signal_retry_keeps_the_signed_event_and_checks_the_late_receipt(self):
+    async def test_signal_retry_keeps_the_reservation_and_checks_the_late_receipt(self):
         import patchbay_signal
 
         sid = self.store.enqueue_signal(binding="mic-host-a", kind=SignalKind.SHIFT_INVITE,
@@ -4792,23 +4794,18 @@ panelists = ["guest-d"]
         bodies = []
 
         class SlowReceiver:
-            def __init__(self, *args, **_kwargs):
-                self.returncode = None
-                self.timeout = float(args[args.index("--max-time") + 1])
+            returncode = 0
 
             async def communicate(self, body):
-                bodies.append(body)
-                if self.timeout < 9:
-                    self.returncode = 28
-                    return b"", b""
-                self.returncode = 0
-                receipt = {"state": "already_retained", "event_id": expected}
-                return json.dumps(receipt).encode() + b"\n202", b""
+                request = json.loads(body)
+                retry = request.pop("retry")
+                bodies.append(request)
+                if not retry:
+                    return b'{"outcome":"unknown"}', b""
+                return json.dumps({"outcome": "arrived", "event_id": expected}).encode(), b""
 
-        with patch.object(patchbay_signal, "signing_key", return_value=b"k" * 32), \
-             patch.object(patchbay_signal.shutil, "which", return_value="/usr/bin/curl"), \
-             patch.object(patchbay_signal.asyncio, "create_subprocess_exec", side_effect=SlowReceiver), \
-             patch.object(self.air, "signal_current", return_value=True):
+        with (patch.object(patchbay_signal.asyncio, "create_subprocess_exec", return_value=SlowReceiver()),
+              patch.object(self.air, "signal_current", return_value=True)):
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
             self.assertTrue(self.store.signal_pending(sid))
             self.clock.advance(3)
@@ -4896,11 +4893,14 @@ panelists = ["guest-d"]
                 self.assertEqual(self.store.pending_signals_count(), 0)
 
     async def test_installer_wires_newsroom_desk_and_standby_outputs(self):
+        from radio_fixture import publication_companion
+
         ws = self.root / "ws"
         (ws / ".masc").mkdir(parents=True, mode=0o700)
         proc = subprocess.run(
             [
                 sys.executable, str(INSTALL_SCRIPT),
+                "--patchbay-worker", publication_companion(self.root),
                 "--base-path", str(ws),
                 "--masc-port", "8935",
                 "--data-dir", str(self.data_dir),
@@ -4908,10 +4908,7 @@ panelists = ["guest-d"]
             ],
             capture_output=True, text=True, check=True,
         )
-        out = proc.stdout
-        self.assertIn("desk-news-cal", out)
-        self.assertIn("desk-news-ed", out)
-        self.assertIn("mic-relief-e", out)
+        self.assertTrue({"desk-news-cal", "desk-news-ed", "mic-relief-e"} <= set(json.loads(proc.stdout)["webhooks"]))
 
 
 @unittest.skipUnless(HAS_AIOHTTP, "aiohttp not installed")

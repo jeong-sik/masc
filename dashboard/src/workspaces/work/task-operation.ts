@@ -2,6 +2,7 @@ import { classifyOutboxApiError, runOutboxMutation } from '../../core/mutation-o
 import { apiMutate, type ApiError } from '../../core/transport'
 import { sameJson } from '../../lib/json-equality'
 import { expectWireRecord } from '../../lib/wire-decode'
+import { taskWorkspaceKey } from './task-call'
 import { verdictTarget } from './verification-verdict'
 import type { ExpectedWorkspace } from './types'
 
@@ -52,6 +53,7 @@ export function cancelTask(taskId: string, reason: string, workspace: ExpectedWo
     {
       domain: 'task',
       actionKind: 'task_cancel',
+      expectedRevision: taskWorkspaceKey(workspace),
       targetId: taskId,
       payload: body,
     },
@@ -74,6 +76,7 @@ export function linkGoal(taskId: string, goalId: string, workspace: ExpectedWork
     {
       domain: 'task',
       actionKind: 'task_link_goal',
+      expectedRevision: taskWorkspaceKey(workspace),
       targetId: taskId,
       payload: body,
     },

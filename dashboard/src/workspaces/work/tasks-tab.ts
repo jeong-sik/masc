@@ -31,11 +31,12 @@ import { fetchRelayQuery } from '../../core/relay-environment'
 import type { TasksTabVerificationEvidenceQuery } from '../../__generated__/TasksTabVerificationEvidenceQuery.graphql'
 import { routedTaskFilter } from '../../routes/work-tasks-view'
 import { useLateRead } from '../../core/late-read'
-import { mutationOutbox, runOutboxMutation } from '../../core/mutation-outbox'
+import { mutationOutbox } from '../../core/mutation-outbox'
 import { resourceCache } from '../../core/resource-cache'
 import { acceptsVerdict, beginVerdictRead, pendingVerdictTargets, verdictTarget } from './verification-verdict'
 import { checkCreation, createTask, pendingCreation, stopCheckingCreation } from './task-creation'
 import { cancelTask, linkGoal, submitVerdict, taskWriteFailure } from './task-operation'
+import { pendingTaskChange, recheckTaskChange, sameTaskState, transitionTask } from './task-change'
 import { VerificationEvidenceFiles } from './verification-evidence-files'
 import { HarnessCorrections } from './harness-corrections'
 import { TaskCriteria, VerificationSubmission } from './verification-submission'
@@ -50,7 +51,6 @@ import { createButtonFace } from '../../components/common/list-head-buttons'
 import { ReadState } from '../../components/common/read-state'
 import { useFollowedReads } from '../../core/followed-reads'
 import {
-  callMcpToolViaCore,
   checkTaskGoalLinkable,
   computeTaskFilterCounts,
   filterTasksByChip,
@@ -526,17 +526,7 @@ export function TasksTab(props: TasksTabProps) {
     if (props.readsOwnedByWorkspace) void loadTaskSources('mount', 'retryable-failures')
   }, [props.readsOwnedByWorkspace, epoch])
   useEffect(() => {
-    if (tasksCurrent && !partial) {
-      const planningStart = resourceCache.readStartedAt(planningKey)
-      const executionStart = resourceCache.readStartedAt(executionKey)
-      if (planningStart !== null && executionStart !== null) {
-        mutationOutbox.reconcileDomain('task', 'not_applied', {
-          actionKinds: ['task_claim', 'task_start', 'task_release', 'task_cancel', 'task_link_goal'],
-          readStartedAt: Math.min(planningStart, executionStart),
-        })
-      }
-      markViewSynced()
-    }
+    if (tasksCurrent && !partial) markViewSynced()
   }, [planningObs, executionObs, tasksCurrent, partial])
   useFollowedReads(VERIFICATION_READS, () => setVerifRefreshTick(tick => tick + 1))
 
@@ -597,6 +587,8 @@ export function TasksTab(props: TasksTabProps) {
   const cleanupUnconfirmed = mutationOutbox.entries.value.some(entry =>
     (entry.state.kind === 'in_flight' || entry.state.kind === 'reconciling')
     && entry.domain === 'task' && entry.actionKind === 'task_delete' && entry.targetId === unlistedTaskId)
+  const currentTask = useRef<TaskItem | null>(null)
+  currentTask.current = selectedTaskArchived ? null : selectedTask
   const selectedTaskKey = selectedTask?.id ?? null
   const awaitingId = selectedTask?.status === 'AwaitingVerification' && !selectedTaskArchived
     ? selectedTask.verificationId : null
@@ -845,47 +837,7 @@ export function TasksTab(props: TasksTabProps) {
     }
   }
 
-  const handleTaskTransition = async (task: TaskItem, action: 'claim' | 'start' | 'release') => {
-    if (!canWriteWorkspaceContent(authSession.peek()) || actionBusyRef.current || deleteBusyRef.current) return
-    const startEpoch = currentSessionEpoch()
-    actionBusyRef.current = true
-    setBusyAction(action)
-    setFeedback(null)
-    let res: Awaited<ReturnType<typeof callMcpToolViaCore>>
-    try {
-      const payload = { task_id: task.id, action }
-      res = await runOutboxMutation(
-        {
-          domain: 'task',
-          actionKind: `task_${action}`,
-          targetId: task.id,
-          payload,
-        },
-        () => callMcpToolViaCore('masc_transition', payload),
-      )
-    } finally {
-      if (isEpochCurrent(startEpoch)) {
-        actionBusyRef.current = false
-        if (mountedRef.current) setBusyAction(null)
-      }
-    }
-    if (!isEpochCurrent(startEpoch)) return
-    if (!res.ok) {
-      if (mountedRef.current) setFeedback({ kind: 'err', message: `전환 실패 (${action}): ${res.error.message}` })
-      if (mutationOutbox.isTargetReconciling('task', task.id)) {
-        resourceCache.invalidateTopic('tasks')
-        void loadTaskSources('manual')
-      }
-      return
-    }
-    if (mountedRef.current) setFeedback(null)
-    pushShellToast(`${task.id} → ${action} 적용됨`, 'success')
-    resourceCache.invalidateTopic('tasks')
-    await loadTaskSources('manual')
-  }
-
   const handleLinkGoal = async (task: TaskItem) => {
-    if (!canManageWorkspaceContent(authSession.peek()) || actionBusyRef.current || deleteBusyRef.current) return
     const linkable = checkTaskGoalLinkable(task)
     if (!linkable.ok) {
       setFeedback({
@@ -901,79 +853,79 @@ export function TasksTab(props: TasksTabProps) {
       setFeedback({ kind: 'err', message: '연결할 Goal을 선택하세요.' })
       return
     }
-    const startEpoch = currentSessionEpoch()
-    actionBusyRef.current = true
-    setBusyAction('link-goal')
-    setFeedback(null)
-    let wsRes: Awaited<ReturnType<typeof readWorkspacePrecondition>>
-    let res: Awaited<ReturnType<typeof linkGoal>> | null = null
-    try {
-      wsRes = await readWorkspacePrecondition()
-      if (!isEpochCurrent(startEpoch)) return
-      if (!wsRes.ok) {
-        if (mountedRef.current) setFeedback({ kind: 'err', message: wsRes.error.message })
-        return
-      }
-      res = await linkGoal(task.id, targetGoalId, wsRes.value)
-    } finally {
-      if (isEpochCurrent(startEpoch)) {
-        actionBusyRef.current = false
-        if (mountedRef.current) setBusyAction(null)
-      }
-    }
-    if (!isEpochCurrent(startEpoch) || res === null) return
-    if (!res.ok) {
-      const { message, reread } = taskWriteFailure('Goal 연결', res.error)
-      if (mountedRef.current) setFeedback({ kind: 'err', message })
-      if (reread) void loadTaskSources('manual')
-      return
-    }
-    if (mountedRef.current) {
-      setLinkGoalId('')
-      setFeedback(null)
-    }
-    pushShellToast(`${task.id} → Goal ${targetGoalId} 연결 완료`, 'success')
-    resourceCache.invalidateTopic('tasks')
-    await loadTaskSources('manual')
+    await handleTaskChange(task, 'link-goal')
   }
 
-  const handleCancelTask = async (task: TaskItem) => {
-    if (!canManageWorkspaceContent(authSession.peek()) || actionBusyRef.current || deleteBusyRef.current) return
-    const startEpoch = currentSessionEpoch()
+  const handleTaskChange = async (
+    task: TaskItem, action: 'claim' | 'start' | 'release' | 'cancel' | 'link-goal' | 'recheck',
+  ) => {
+    const canAct = action === 'link-goal' || action === 'cancel' ? canManageWorkspaceContent : canWriteWorkspaceContent
+    const workspaceId = activeWorkspaceId.peek()
+    const here = () => mountedRef.current && isEpochCurrent(epoch) && workspaceId === activeWorkspaceId.peek()
+      && selectedTaskKeyRef.current === task.id
+    const current = () => here() && canAct(authSession.peek()) && sameTaskState(currentTask.current, task)
+    if (!current() || actionBusyRef.current || deleteBusyRef.current) return
+    if (pendingTaskChange(task.id) !== (action === 'recheck')) return
     actionBusyRef.current = true
-    setBusyAction('cancel')
+    setBusyAction(action)
     setFeedback(null)
-    let wsRes: Awaited<ReturnType<typeof readWorkspacePrecondition>>
-    let res: Awaited<ReturnType<typeof cancelTask>> | null = null
     try {
-      wsRes = await readWorkspacePrecondition()
-      if (!isEpochCurrent(startEpoch)) return
-      if (!wsRes.ok) {
-        if (mountedRef.current) setFeedback({ kind: 'err', message: wsRes.error.message })
+      if (action === 'recheck') {
+        const ready = await recheckTaskChange(task, current)
+        if (!here()) return
+        if (ready) {
+          pushShellToast(`${task.id} 현재 상태를 확인했습니다. 새 요청은 보내지 않았습니다.`, 'info')
+        } else {
+          setFeedback({ kind: 'warn', message: '원장의 현재 상태와 화면이 일치하는지 확인하지 못했습니다. 목록을 갱신한 뒤 다시 확인하세요.' })
+          await loadTaskSources('manual')
+        }
         return
       }
-      res = await cancelTask(task.id, cancelReason.trim(), wsRes.value)
+      const workspace = await readWorkspacePrecondition()
+      if (!current() || pendingTaskChange(task.id)) return
+      if (!workspace.ok) {
+        setFeedback({ kind: 'err', message: workspace.error.message })
+        return
+      }
+      const res = action === 'link-goal'
+        ? await linkGoal(task.id, linkGoalId.trim(), workspace.value)
+        : action === 'cancel'
+          ? await cancelTask(task.id, cancelReason.trim(), workspace.value)
+          : await transitionTask(task.id, action, workspace.value)
+      if (!isEpochCurrent(epoch)) return
+      if (!res.ok) {
+        const label = action === 'link-goal' ? 'Goal 연결' : action === 'cancel' ? 'Task 취소' : `Task 전환 (${action})`
+        const { message, reread } = taskWriteFailure(label, res.error)
+        const pending = pendingTaskChange(task.id)
+        if (here()) setFeedback(pending
+          ? { kind: 'warn', message: `${label} 결과를 확인하지 못했습니다. 다시 보내기 전에 현재 상태를 확인하세요.` }
+          : { kind: 'err', message })
+        if (reread || pending) {
+          resourceCache.invalidateTopic('tasks')
+          await loadTaskSources('manual')
+        }
+        return
+      }
+      if (action === 'link-goal') {
+        if (here()) setLinkGoalId('')
+        pushShellToast(`${task.id} → Goal ${res.value} 연결 완료`, 'success')
+      } else if (action === 'cancel') {
+        if (here()) setCancelReason('')
+        if (res.value === 'already_cancelled') pushShellToast(`Task ${task.id}은 이미 취소됐습니다.`, 'info')
+        else pushShellToast(`Task ${task.id} 취소 완료`, 'success')
+      } else if (res.value === 'unchanged') {
+        pushShellToast(`${task.id} → ${action} · 이미 반영된 상태입니다.`, 'info')
+      } else {
+        pushShellToast(`${task.id} → ${action} 적용됨`, 'success')
+      }
+      resourceCache.invalidateTopic('tasks')
+      await loadTaskSources('manual')
     } finally {
-      if (isEpochCurrent(startEpoch)) {
+      if (isEpochCurrent(epoch)) {
         actionBusyRef.current = false
         if (mountedRef.current) setBusyAction(null)
       }
     }
-    if (!isEpochCurrent(startEpoch) || res === null) return
-    if (!res.ok) {
-      const { message, reread } = taskWriteFailure('Task 취소', res.error)
-      if (mountedRef.current) setFeedback({ kind: 'err', message })
-      if (reread) void loadTaskSources('manual')
-      return
-    }
-    if (mountedRef.current) {
-      setCancelReason('')
-      setFeedback(null)
-    }
-    if (res.value === 'already_cancelled') pushShellToast(`Task ${task.id}은 이미 취소됐습니다.`, 'info')
-    else pushShellToast(`Task ${task.id} 취소 완료`, 'success')
-    resourceCache.invalidateTopic('tasks')
-    await loadTaskSources('manual')
   }
 
   // Deletes the task, or finishes the cleanup of one that is already deleted.
@@ -1317,6 +1269,8 @@ export function TasksTab(props: TasksTabProps) {
           // Every control below changes the backlog, and none of them reaches
           // a task the archive holds.
           const canWriteTask = canWriteTasks && !selectedTaskArchived
+          const changePending = pendingTaskChange(selectedTask.id)
+          const changeBlocked = changePending || busyAction !== null
           const canAdminThisTask = canAdminTask && !selectedTaskArchived
           // The server starts and releases a Task only for the account that
           // holds it.
@@ -1433,22 +1387,29 @@ export function TasksTab(props: TasksTabProps) {
 
               <section className="wk-section" aria-label="Task 작업 제어">
                 <h3 className="wk-section-title">Task 상태 바꾸기</h3>
+                ${changePending && canWriteTask && html`
+                  <div className="wk-notice">
+                    이전 요청의 결과가 불확실합니다. 원장에서 이 작업을 다시 읽은 뒤 다음 동작을 선택하세요.
+                    <button type="button" className="btn-ghost" disabled=${busyAction !== null}
+                      onClick=${() => void handleTaskChange(selectedTask, 'recheck')}>Task 상태 다시 확인</button>
+                  </div>
+                `}
                 <div className="wk-actions">
                   ${canWriteTask && selectedTask.status === 'Todo' && html`
-                    <button type="button" className="btn-primary" disabled=${busyAction !== null} onClick=${() => void handleTaskTransition(selectedTask, 'claim')}>
+                    <button type="button" className="btn-primary" disabled=${changeBlocked} onClick=${() => void handleTaskChange(selectedTask, 'claim')}>
                       Claim (담당 잡기)
                     </button>
                   `}
                   ${canWriteTask && heldByViewer && selectedTask.status === 'Claimed' && html`
-                    <button type="button" className="btn-primary" disabled=${busyAction !== null} onClick=${() => void handleTaskTransition(selectedTask, 'start')}>
+                    <button type="button" className="btn-primary" disabled=${changeBlocked} onClick=${() => void handleTaskChange(selectedTask, 'start')}>
                       Start (진행 시작)
                     </button>
-                    <button type="button" className="btn-ghost" disabled=${busyAction !== null} onClick=${() => void handleTaskTransition(selectedTask, 'release')}>
+                    <button type="button" className="btn-ghost" disabled=${changeBlocked} onClick=${() => void handleTaskChange(selectedTask, 'release')}>
                       Release (담당 해제)
                     </button>
                   `}
                   ${canWriteTask && heldByViewer && selectedTask.status === 'InProgress' && html`
-                    <button type="button" className="btn-ghost" disabled=${busyAction !== null} onClick=${() => void handleTaskTransition(selectedTask, 'release')}>
+                    <button type="button" className="btn-ghost" disabled=${changeBlocked} onClick=${() => void handleTaskChange(selectedTask, 'release')}>
                       Release
                     </button>
                   `}
@@ -1474,12 +1435,12 @@ export function TasksTab(props: TasksTabProps) {
                       placeholder="취소 사유 (선택)"
                       value=${cancelReason}
                       onInput=${(e: SyntheticEvent) => setCancelReason((e.target as HTMLInputElement).value)}
-                      aria-label="Task 취소 사유"
+                      disabled=${busyAction !== null} aria-label="Task 취소 사유"
                     />
-                    <button type="button" className="wk-btn-warn" disabled=${busyAction !== null} onClick=${() => void handleCancelTask(selectedTask)}>
+                    <button type="button" className="wk-btn-warn" disabled=${changeBlocked} onClick=${() => void handleTaskChange(selectedTask, 'cancel')}>
                       Cancel Task
                     </button>
-                    <button type="button" ref=${deleteButtonRef} className="wk-btn-danger" disabled=${busyAction !== null}
+                    <button type="button" ref=${deleteButtonRef} className="wk-btn-danger" disabled=${changeBlocked}
                       aria-expanded=${deleteAskedFor === selectedTask.id ? 'true' : 'false'}
                       onClick=${() => setDeleteAskedFor(selectedTask.id)}>
                       Delete Task
@@ -1488,7 +1449,7 @@ export function TasksTab(props: TasksTabProps) {
                 `}
                 ${canAdminThisTask && (selectedTask.status === 'Done' || selectedTask.status === 'Cancelled') && html`
                   <div className="wk-actions wk-mt-1">
-                    <button type="button" ref=${deleteButtonRef} className="wk-btn-danger" disabled=${busyAction !== null}
+                    <button type="button" ref=${deleteButtonRef} className="wk-btn-danger" disabled=${changeBlocked}
                       aria-expanded=${deleteAskedFor === selectedTask.id ? 'true' : 'false'}
                       onClick=${() => setDeleteAskedFor(selectedTask.id)}>
                       Delete Task
@@ -1690,7 +1651,7 @@ export function TasksTab(props: TasksTabProps) {
                           className="wk-select wk-flex-input"
                           value=${linkGoalId}
                           onChange=${(e: SyntheticEvent) => setLinkGoalId((e.target as HTMLSelectElement).value)}
-                          aria-label="연결할 Goal 선택"
+                          disabled=${busyAction !== null} aria-label="연결할 Goal 선택"
                         >
                           <option value="">Goal 선택…</option>
                           ${goalSelectChoices(planning?.goals ?? [], linkGoalId).map((g) => html`<option key=${g.id} value=${g.id}>${goalChoiceLabel(g)}</option>`)}
@@ -1698,7 +1659,7 @@ export function TasksTab(props: TasksTabProps) {
                         <button
                           type="button"
                           className="btn-primary"
-                          disabled=${busyAction !== null || !linkGoalId}
+                          disabled=${changeBlocked || !linkGoalId}
                           onClick=${() => void handleLinkGoal(selectedTask)}
                         >
                           Goal 연결

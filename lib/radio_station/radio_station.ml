@@ -9,3 +9,5 @@ module Desk = Radio_station_desk
 module Schedule = Radio_station_schedule
 module Lineup = Radio_station_lineup
 module Inspect = Radio_station_inspect
+module Publication = Radio_station_publication
+module Wiring = Radio_station_wiring

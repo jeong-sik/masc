@@ -475,7 +475,7 @@ let checkpoint_matches_selected_turn
     ~runtime_id
     ?turn_id
     ?selected_turn_id
-    ?full_scan
+    ?unfiltered_latest_turn_id
     ~active_trace_matches
     ~(meta_opt : Keeper_meta_contract.keeper_meta option)
     ~(scan : Scan.runtime_manifest_scan)
@@ -502,33 +502,55 @@ let checkpoint_matches_selected_turn
       selected_tc > 0 && Int.equal checkpoint_turn_count selected_tc
     | None -> false
   in
-  let active_meta_turn_matches =
-    match meta_opt with
-    | Some meta when active_trace_matches ->
-      (match effective_turn with
-       | Some sel ->
-         meta.runtime.usage.total_turns > 0
-         && Int.equal sel meta.runtime.usage.total_turns
-       | None -> false)
-    | Some _ | None -> true
-  in
-  let full_scan_turn_matches =
-    match effective_turn, full_scan with
-    | Some sel, Some (full : Scan.runtime_manifest_scan) ->
-      (match max_int_in full.keeper_turn_ids with
-       | Some max_turn -> Int.equal sel max_turn
-       | None -> false)
-    | Some _, None -> true
-    | None, (Some _ | None) -> false
+  let latest_turn_matches =
+    match effective_turn with
+    | None -> false
+    | Some sel ->
+      (match meta_opt with
+       | Some meta when active_trace_matches ->
+         let meta_matches =
+           meta.runtime.last_turn_id > 0
+           && Int.equal sel meta.runtime.last_turn_id
+         in
+         let unfiltered_consistent =
+           match unfiltered_latest_turn_id with
+           | Some max_turn -> max_turn > 0 && Int.equal sel max_turn
+           | None -> true
+         in
+         meta_matches && unfiltered_consistent
+       | Some _ | None ->
+         (match unfiltered_latest_turn_id with
+          | Some max_turn -> max_turn > 0 && Int.equal sel max_turn
+          | None -> false))
   in
   let runtime_matches =
     String.equal checkpoint_agent_name ("agent_core-" ^ runtime_id)
   in
   has_observed_rows
   && agent_core_turn_matches
-  && active_meta_turn_matches
-  && full_scan_turn_matches
+  && latest_turn_matches
   && runtime_matches
+
+let resolve_unfiltered_latest_turn_id ~config ~keeper_name ~trace_id
+    ?turn_id ?full_scan ~active_trace_matches () =
+  match turn_id with
+  | None ->
+    Option.bind full_scan (fun (full : Scan.runtime_manifest_scan) ->
+      max_int_in full.keeper_turn_ids)
+  | Some _ ->
+    (* When [turn_id] is specified, [full_scan] is already filtered to that
+       single turn and cannot prove trace-wide recency. Active traces verify
+       against [meta.runtime.last_turn_id]; archived traces read the newest
+       unfiltered manifest row directly. *)
+    if active_trace_matches then None
+    else
+      let unfiltered =
+        Scan.read_runtime_manifest_scan
+          ~config ~keeper_name ~trace_id ~limit:1 ()
+      in
+      (match unfiltered.window with
+       | Ok _ -> max_int_in unfiltered.keeper_turn_ids
+       | Error _ -> None)
 
 let read ~config ~keeper_name ~trace_id ?turn_id ?selected_turn_id ?full_scan
     ~(scan : Scan.runtime_manifest_scan) () =
@@ -573,12 +595,22 @@ let read ~config ~keeper_name ~trace_id ?turn_id ?selected_turn_id ?full_scan
                   Keeper_checkpoint_store.load_agent_core ~session_dir ~session_id:trace_id
                 with
                 | Ok checkpoint ->
+                  let unfiltered_latest_turn_id =
+                    resolve_unfiltered_latest_turn_id
+                      ~config
+                      ~keeper_name
+                      ~trace_id
+                      ?turn_id
+                      ?full_scan
+                      ~active_trace_matches
+                      ()
+                  in
                   if not
                        (checkpoint_matches_selected_turn
                           ~runtime_id
                           ?turn_id
                           ?selected_turn_id
-                          ?full_scan
+                          ?unfiltered_latest_turn_id
                           ~active_trace_matches
                           ~meta_opt
                           ~scan

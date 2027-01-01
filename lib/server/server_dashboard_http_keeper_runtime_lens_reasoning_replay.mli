@@ -129,7 +129,7 @@ val checkpoint_matches_selected_turn :
   runtime_id:string ->
   ?turn_id:int ->
   ?selected_turn_id:int ->
-  ?full_scan:Server_dashboard_http_keeper_runtime_manifest_scan.runtime_manifest_scan ->
+  ?unfiltered_latest_turn_id:int ->
   active_trace_matches:bool ->
   meta_opt:Keeper_meta_contract.keeper_meta option ->
   scan:Server_dashboard_http_keeper_runtime_manifest_scan.runtime_manifest_scan ->
@@ -139,9 +139,13 @@ val checkpoint_matches_selected_turn :
   bool
 (** Require positive evidence linking the saved canonical checkpoint
     ([checkpoint_turn_count], [checkpoint_agent_name]) to the selected turn
-    and resolved [runtime_id]. Missing/zero turn evidence, future turns
-    ([sel > total_turns]), older turns ([sel < total_turns]), absent manifest
-    rows for an explicit [turn_id], or runtime mismatch return [false]. *)
+    and resolved [runtime_id]. On active traces, compares the selected turn
+    against [meta.runtime.last_turn_id] (the Owner-allocated turn id, not
+    [usage.total_turns]). On non-active/archived traces, requires an
+    unfiltered [unfiltered_latest_turn_id] match rather than trusting a
+    [?turn_id=]-filtered scan. Missing/zero turn evidence, future turns,
+    older turns, absent manifest rows for an explicit [turn_id], or runtime
+    mismatch return [false]. *)
 
 val read :
   config:Workspace.config ->

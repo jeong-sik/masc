@@ -58,6 +58,11 @@ let runtime_lens_json ~config ~keeper_name ~trace_id ?turn_id scan =
     Tools.read
       ~config ~keeper_name ~trace_id ~keeper_turn_id
   in
+  let unfiltered_scan =
+    match turn_id with
+    | None -> Some scan
+    | Some _ -> None
+  in
   let reasoning_replay =
     Reasoning_replay.read
       ~config
@@ -65,7 +70,7 @@ let runtime_lens_json ~config ~keeper_name ~trace_id ?turn_id scan =
       ~trace_id
       ?turn_id
       ?selected_turn_id:keeper_turn_id
-      ~full_scan:scan
+      ?full_scan:unfiltered_scan
       ~scan:swimlane_scan
       ()
   in

@@ -74,10 +74,11 @@ let set_turn_context
       ?causal_origin
       ()
   =
+  let current = !cell in
   let causal_origin =
     match causal_origin with
     | Some _ as explicit -> explicit
-    | None -> !cell.causal_origin
+    | None -> current.causal_origin
   in
   cell
   := { agent_name

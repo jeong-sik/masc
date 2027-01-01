@@ -422,7 +422,13 @@ export function decodeMembersList(raw: unknown): MembersList {
 }
 
 export function listMembers(fetchImpl?: typeof fetch, signal?: AbortSignal): Promise<Result<MembersList, ApiError>> {
-  return apiGet<MembersList>('/api/v1/auth/members', { fetchImpl, signal, decode: decodeMembersList })
+  return apiGet<MembersList>('/api/v1/auth/members', {
+    fetchImpl, signal,
+    decode(raw, status) {
+      if (status !== 200) throw new Error('구성원 목록을 확인하지 못했습니다.')
+      return decodeMembersList(raw)
+    },
+  })
 }
 
 // These routes return only the affected user and the committed change.
@@ -922,7 +928,10 @@ export function listPermissionSets(
     fetchImpl,
     signal,
     cache: 'no-store',
-    decode: decodePermissionSetsList,
+    decode(raw, status) {
+      if (status !== 200) throw new Error('권한 묶음 목록을 확인하지 못했습니다.')
+      return decodePermissionSetsList(raw)
+    },
   })
 }
 

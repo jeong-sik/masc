@@ -264,7 +264,13 @@ export function decodeStandingCredentials(raw: unknown): StandingCredentials {
 }
 
 export function listStandingCredentials(signal: AbortSignal): Promise<Result<StandingCredentials, ApiError>> {
-  return apiGet<StandingCredentials>('/api/v1/auth/credentials', { signal, decode: decodeStandingCredentials })
+  return apiGet<StandingCredentials>('/api/v1/auth/credentials', {
+    signal, cache: 'no-store',
+    decode(raw, status) {
+      if (status !== 200) throw new Error('로그인과 토큰 목록을 확인하지 못했습니다.')
+      return decodeStandingCredentials(raw)
+    },
+  })
 }
 
 /** How many sessions and tokens of a person a request ended. */

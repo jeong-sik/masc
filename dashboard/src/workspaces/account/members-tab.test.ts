@@ -6,7 +6,7 @@ import { resetObserverStateForTests } from '../../core/observer'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { routed } from '../../test-support/routed-screen'
-import { answer, answering, NO_CONTENT, RECORDED_SINCE_MS, writes } from './credentials.test-fixture'
+import { answer, answering, NO_CONTENT, RECORDED_SINCE_MS, wireCredentials, wirePerson, wireSession, writes } from './credentials.test-fixture'
 import { AccountWorkspace } from './index'
 import { wireAccess, wireMember, wireMembers, wirePermissionSet, wirePermissionSets } from './members.test-fixture'
 import { endedWords, formatUtcTime, HELD_WORDS, THIS_BROWSER_ENDS_WORDS } from './words'
@@ -112,6 +112,39 @@ describe('Account → 구성원', () => {
     await waitFor(() => expect(shellToasts.value.at(-1)?.tone).toBe('warning'))
     expect(writes(sent)).toEqual([END_ALL(MEMBER)])
     expect(action(MEMBER, 'confirm-end-credentials')).toBeNull()
+  })
+
+  it('keeps an unknown credential end locked through failed and interim reads', async () => {
+    let sentEnd = false, membersReady = false, credentialsReady = false
+    const current = wireCredentials({
+      people: [wirePerson(MEMBER)],
+      sessions: [wireSession('after-the-request', { user_id: MEMBER })],
+    })
+    const sent = await openWith({
+      'GET /api/v1/auth/members': () => sentEnd && !membersReady
+        ? answer({ error: 'members unavailable' }, 503)
+        : answer(wireMembers(wireMember(MEMBER), wireMember(ME, { role: 'admin' }))),
+      'GET /api/v1/auth/credentials': () => answer(current, credentialsReady ? 200 : 202),
+      [END_ALL(MEMBER)]: () => { sentEnd = true; throw new Error('response lost') },
+    })
+    const refresh = () => act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="account-members-tab"] .refresh-btn')!)
+    })
+    await press(MEMBER, 'open-end-credentials')
+    await press(MEMBER, 'confirm-end-credentials')
+    await waitFor(() => expect(action(MEMBER, 'open-end-credentials')?.disabled).toBe(true))
+    expect(action(ME, 'open-end-credentials')?.disabled).toBe(false)
+    await press(MEMBER, 'open-end-credentials')
+    expect(action(MEMBER, 'confirm-end-credentials')).toBeNull()
+    membersReady = true
+    await refresh()
+    await waitFor(() => expect(action(MEMBER, 'open-end-credentials')?.disabled).toBe(true))
+    credentialsReady = true
+    await refresh()
+    await waitFor(() => expect(action(MEMBER, 'open-end-credentials')?.disabled).toBe(false))
+    expect(shellToasts.value.at(-1)).toMatchObject({ tone: 'info', message: expect.stringContaining('로그인 1개') })
+    expect(action(MEMBER, 'confirm-end-credentials')).toBeNull()
+    expect(writes(sent)).toEqual([END_ALL(MEMBER)])
   })
 
   it('does not report a grant on a member role or a deletion on 200', async () => {

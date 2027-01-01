@@ -36,7 +36,7 @@ import {
   useAccountListNav,
   useAccountSlashSearchFocus,
 } from './account-keyboard'
-import { credentialsEndedBefore, endMemberCredentials, type EndedCredentials } from './credentials-wire'
+import { credentialsEndedBefore, endMemberCredentials, listStandingCredentials, type EndedCredentials } from './credentials-wire'
 import { MemberAccessPanel } from './member-access'
 import { MemberLeavingLists } from './member-leaving'
 import {
@@ -77,6 +77,7 @@ const STATUS_WORDS: Readonly<Record<MemberStatus, string>> = Object.freeze({
 
 // The row actions that wait for a second click. One confirmation is open at a
 // time, so opening one closes whichever was open.
+type Recheck = 'member' | 'permissions' | 'credentials'
 type ConfirmAction = 'disable' | 'end-credentials' | 'grant-admin' | 'revoke-admin' | 'detach-permission-set' | 'delete'
 
 interface Confirming {
@@ -118,6 +119,9 @@ export function MembersTab(): ReactElement {
   const [error, setError] = useState<string | null>(null)
   const [busyUserIds, setBusyUserIds] = useState<ReadonlySet<string>>(() => new Set())
   const activeWrites = useRef(new Map<string, symbol>())
+  // The lock outlives the HTTP write if its follow-up read also failed.
+  const unresolved = useRef(new Map<string, Recheck>())
+  const [blocked, setBlocked] = useState<ReadonlySet<string>>(() => new Set())
   const [confirming, setConfirming] = useState<Confirming | null>(null)
   const [revokeCause, setRevokeCause] = useState<RevokeAdminCause | ''>('')
   const [loadedOnce, setLoadedOnce] = useState(false)
@@ -135,14 +139,32 @@ export function MembersTab(): ReactElement {
     const startEpoch = currentSessionEpoch()
     setLoading(true)
     setError(null)
-    const [membersRes, setsRes] = await Promise.all([
+    const checking = new Map(unresolved.current)
+    const [membersRes, setsRes, credentials] = await Promise.all([
       listMembers(undefined, ctrl.signal),
       listPermissionSets(undefined, ctrl.signal),
+      [...checking.values()].includes('credentials') ? listStandingCredentials(ctrl.signal) : null,
     ])
     if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
     if (membersRes.ok) {
       setList(membersRes.value)
       setLoadedOnce(true)
+      for (const [userId, need] of checking) {
+        const member = membersRes.value.members.find(row => row.userId === userId)
+        if (member) {
+          if (need === 'permissions' && !setsRes.ok) continue
+          if (need === 'credentials') {
+            if (!credentials?.ok) continue
+            if (credentials.value.identities.has(userId)) {
+              const person = credentials.value.people.find(row => row.userId === userId)
+              const counts = { sessions: person?.sessions.length ?? 0, pats: person?.pats.length ?? 0 }
+              pushShellToast(`${userId} · 다시 확인한 현재 로그인 ${counts.sessions}개, 토큰 ${counts.pats}개`, 'info')
+            } else if (member.status === 'active' && member.held.length === 0) continue
+          }
+        }
+        unresolved.current.delete(userId)
+      }
+      if (checking.size) setBlocked(new Set(unresolved.current.keys()))
     } else if (membersRes.error.kind !== 'epoch_stale' && membersRes.error.kind !== 'aborted') {
       setError(membersRes.error.message)
     }
@@ -178,6 +200,8 @@ export function MembersTab(): ReactElement {
     setLoadedOnce(false)
     setError(null)
     activeWrites.current.clear()
+    unresolved.current.clear()
+    setBlocked(new Set())
     setBusyUserIds(new Set())
     setConfirming(null)
     setRevokeCause('')
@@ -198,7 +222,7 @@ export function MembersTab(): ReactElement {
     send: () => Promise<Result<T, ApiError>>,
     tell: (res: Result<T, ApiError>, shown: boolean) => Promise<void>,
   ) => {
-    if (!mountedRef.current || !isEpochCurrent(epoch) || activeWrites.current.has(userId)) return
+    if (!mountedRef.current || !isEpochCurrent(epoch) || activeWrites.current.has(userId) || unresolved.current.has(userId)) return
     const startEpoch = currentSessionEpoch()
     const token = Symbol()
     activeWrites.current.set(userId, token)
@@ -243,15 +267,19 @@ export function MembersTab(): ReactElement {
     await reload()
   }
 
-  const unknownAction = (userId: string, label: string, error: ApiError, shown: boolean) => {
+  const unknownAction = (userId: string, label: string, error: ApiError, shown: boolean, need: Recheck) => {
+    if (shown) {
+      unresolved.current.set(userId, need)
+      setBlocked(new Set(unresolved.current.keys()))
+    }
     const detail = error.kind === 'server' ? ' ' + error.message : ''
     return finishAction(userId, `${userId} · ${label} 결과를 확인하지 못했습니다. 다시 시도하기 전에 현재 상태를 확인하세요.${detail}`, shown, false)
   }
 
-  const runAction = (userId: string, label: string, send: () => Promise<Result<unknown, ApiError>>) =>
+  const runAction = (userId: string, label: string, send: () => Promise<Result<unknown, ApiError>>, need: Recheck = 'member') =>
     actOn(userId, send, async (res, shown) => {
       if (res.ok) await finishAction(userId, `${label}: ${userId}`, shown, true)
-      else if (classifyOutboxApiError(res.error) === 'reconciling') await unknownAction(userId, label, res.error, shown)
+      else if (classifyOutboxApiError(res.error) === 'reconciling') await unknownAction(userId, label, res.error, shown, need)
       else if (shown) setError(res.error.message)
       else pushShellToast(`${label} 실패: ${res.error.message}`, 'error')
     })
@@ -263,7 +291,7 @@ export function MembersTab(): ReactElement {
     }
     const ended = credentialsEndedBefore(res.error)
     if (!ended && classifyOutboxApiError(res.error) === 'reconciling') {
-      await unknownAction(userId, '로그인과 토큰 종료', res.error, shown)
+      await unknownAction(userId, '로그인과 토큰 종료', res.error, shown, 'credentials')
       return
     }
     const said = ended ? endCredentialsFailedWords(res.error, ended) : res.error.message
@@ -353,7 +381,8 @@ export function MembersTab(): ReactElement {
             : html`
               <ul className="ap-acct-list">
                 ${filteredMembers.map((member) => {
-                  const busy = busyUserIds.has(member.userId)
+                  const waiting = blocked.has(member.userId)
+                  const busy = waiting || busyUserIds.has(member.userId)
                   const confirmingHere = confirming !== null && confirming.userId === member.userId ? confirming.action : null
                   const attachedSet = member.role === 'player' ? undefined : holderToSet.get(member.userId)
                   const rawSelected = selectedSetByUser[member.userId]
@@ -418,6 +447,7 @@ export function MembersTab(): ReactElement {
                           `}
                         </div>
 
+                        ${waiting && html`<p role="status">변경 후 상태를 읽지 못했습니다. 새로고침하면 다시 확인합니다.</p>`}
                         <div className="ap-acct-actions">
                           <button
                             type="button"
@@ -465,7 +495,7 @@ export function MembersTab(): ReactElement {
                                 const targetSet = permissionSets.find((ps) => ps.id === chosenSetId)
                                 if (!targetSet) return
                                 const setName = targetSet.name
-                                void runAction(member.userId, `권한 ${attachWord} (${setName})`, () => attachMemberPermissionSet(member.userId, chosenSetId))
+                                void runAction(member.userId, `권한 ${attachWord} (${setName})`, () => attachMemberPermissionSet(member.userId, chosenSetId), 'permissions')
                               }}
                             >
                               ${attachWord}
@@ -556,7 +586,7 @@ export function MembersTab(): ReactElement {
                               disabled=${busy}
                               data-action="confirm-detach-permission-set"
                               onClick=${() => {
-                                void runAction(member.userId, `권한 묶음 떼기 (${attachedSet.name})`, () => detachMemberPermissionSet(member.userId))
+                                void runAction(member.userId, `권한 묶음 떼기 (${attachedSet.name})`, () => detachMemberPermissionSet(member.userId), 'permissions')
                               }}
                             >
                               묶음 떼기 확인

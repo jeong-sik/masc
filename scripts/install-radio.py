@@ -7,14 +7,13 @@ inside the MASC repository), stages an immutable package digest under
 signing keys, and writes the Lane Add-on declaration and Patchbay patch TOMLs.
 
 `install-radio.py upgrade` puts this checkout's radio in the place of an
-installed one, which keeps its options and its cables. The webhooks follow the
-people of station.toml.
+installed one, which keeps its options, webhooks and cables.
 """
 
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from contextlib import contextmanager
 import errno
 import fcntl
@@ -31,7 +30,6 @@ import subprocess
 import sys
 import tempfile
 import tomllib
-from typing import NamedTuple
 from urllib.parse import urlsplit
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -45,8 +43,8 @@ for p in (str(RADIO_PKG_DIR), str(ADDONS_DIR), str(SCRIPTS_LIB_DIR)):
 
 import build_version
 import clock_model
-from models import (MAX_CONFIG_BYTES, PROGRAMME_ENDED, REQUEST_RECEIVED, PresenterReview, StationConfig, binding_id,
-                    directory, load_spotify_toml, plain, read_private_file, slug, workspace_root)
+from models import (MAX_CONFIG_BYTES, PresenterReview, directory, load_spotify_toml,
+                    read_private_file, slug, workspace_root)
 from patchbay_signal import compatible, signing_key
 import recording_decider
 from stable_executable import (
@@ -879,26 +877,19 @@ def _keep_clock_owner(declaration: Path, station_socket: Path | None, *, embedde
         )
 
 
-class _UpgradeFrom(NamedTuple):
-    """The installed station that an upgrade read, and the webhooks it is to have."""
-    declaration: str
-    outputs: frozenset[str]
-    webhooks: list[dict[str, object]]
-
-
 def _publish_pair(declaration: Path, patch: Path, next_declaration: str, next_patch: str | None,
                   *, dry_run: bool, publish: str | None, prepare,
-                  upgrade_from: _UpgradeFrom | None = None, review_routes=()) -> tuple[str, bool]:
+                  upgrade_from: str | None = None, review_routes=()) -> tuple[str, bool]:
     # The preview binds both the current and proposed pair, including the
     # immutable manifest path. A stale plan must never overwrite a newer one.
     old_declaration, old_patch = _installed_text(declaration), _installed_text(patch)
     # An upgrade takes its options from the station *before* it stages a
     # preview. The preview ID alone cannot detect a change in that interval.
     if upgrade_from is not None:
-        if old_declaration != upgrade_from.declaration:
+        if old_declaration != upgrade_from:
             raise ValueError("The radio installation changed while preparing the upgrade.")
-        if tomllib.loads(next_declaration).get("webhooks", []) != upgrade_from.webhooks:
-            raise ValueError("The people of station.toml changed while preparing the upgrade.")
+        if tomllib.loads(upgrade_from).get("webhooks", []) != tomllib.loads(next_declaration).get("webhooks", []):
+            raise ValueError("The upgrade would change the station's webhooks.")
     plan = json.dumps([str(declaration), old_declaration, old_patch, next_declaration, next_patch, review_routes])
     publish_id = hashlib.sha256(plan.encode()).hexdigest()
     changed = (old_declaration, old_patch) != (next_declaration, next_patch)
@@ -936,212 +927,7 @@ def _publish_pair(declaration: Path, patch: Path, next_declaration: str, next_pa
     return publish_id, changed
 
 
-def _toml_key(value: str) -> str:
-    if value and all(c.isalnum() or c in "-_" for c in value):
-        return value
-    return _quote(value)
-
-
-def _cable_text(cable_id: str, source: str, target: str, wake: str) -> str:
-    return (
-        f'\n[[cables]]\nid = {_quote(cable_id)}\n'
-        f'from = {_quote(source)}\n'
-        f'to = {_quote(target)}\n'
-        f'wake = {_quote(wake)}\nwhen = "any"\nexclude_actor = false\n'
-    )
-
-
-class _Cable(NamedTuple):
-    id: str
-    source: str
-    target: str
-    wake: str
-    shared: bool = False
-
-
-def _add_cables(installed: str, planned: Iterable[_Cable]) -> str:
-    """Connect the planned outputs. An output that is one person's own keeps the cable it has.
-
-    Wake never identifies a cable's role.
-    """
-    cables = tomllib.loads(installed).get("cables", [])
-    ids = {c["id"] for c in cables}
-    additions = []
-    for cable in planned:
-        if any(c["from"] == cable.source and (not cable.shared or c["to"] == cable.target) for c in cables):
-            continue
-        if cable.id in ids:
-            raise ValueError(f"Patch already uses {cable.id} for a different output. Check its routing.")
-        additions.append(_cable_text(cable.id, cable.source, cable.target, cable.wake))
-    return installed + "".join(additions)
-
-
-def _is_header(line: str) -> bool:
-    try:
-        return line.lstrip().startswith("[") and bool(tomllib.loads(line))
-    except tomllib.TOMLDecodeError:
-        return False
-
-
-def _without_cables(installed: str, gone: set[str]) -> str:
-    """Take whole [[cables]] blocks out of the patch. What is written between blocks stays."""
-    expected = tomllib.loads(installed)
-    expected["cables"] = [cable for cable in expected["cables"] if cable["id"] not in gone]
-    lines = installed.splitlines(keepends=True)
-    starts = [*(i for i, line in enumerate(lines) if _is_header(line)), len(lines)]
-    cut: set[int] = set()
-    for start, end in zip(starts, starts[1:]):
-        while not lines[end - 1].strip() or lines[end - 1].lstrip().startswith("#"):
-            end -= 1
-        try:
-            cables = tomllib.loads("".join(lines[start:end])).get("cables", [])
-        except tomllib.TOMLDecodeError:
-            continue
-        if len(cables) == 1 and cables[0].get("id") in gone:
-            blank_above = start > 0 and not lines[start - 1].strip()
-            cut.update(range(start - blank_above, end))
-    rest = "".join(line for i, line in enumerate(lines) if i not in cut)
-    if {"cables": [], **tomllib.loads(rest)} != expected:
-        raise ValueError("Cannot take the cables of a person who left out of the patch. Check its layout.")
-    return rest
-
-
-# The prefixes of the outputs that belong to one person.
-LINE_ROLES = ("mic", "script", "panel", "desk", "return")
-
-
-def _output(installation: str, name: str) -> str:
-    return f"addon:{installation}/{installation}.out.{name}"
-
-
-def _inbox(keeper: str) -> str:
-    return f"keeper:{keeper}.in.inbox"
-
-
-class _PrivateLine(NamedTuple):
-    keeper: str
-    wake: str
-    receives_questions: bool
-
-
-class _Wiring(NamedTuple):
-    outputs: str
-    webhooks: str
-    patch: str
-    lines: dict[str, _PrivateLine | None]
-    cables: dict[str, list[_Cable]]
-    returns: list[str]
-
-
-def _render_outputs_and_cables(
-    installation: str, station: StationConfig, review_to: tuple[str, ...] = (), *, steer: bool = False,
-) -> _Wiring:
-    hosts, panelists = station.all_participants()
-    standby_hosts = station.all_standby_hosts()
-    newsroom = station.all_newsroom()
-    output_blocks: list[str] = []
-    webhook_blocks: list[str] = []
-    cable_blocks: list[str] = []
-    returns: list[str] = []
-    # Port allocation happens once. Both the cable and the operator's
-    # invitation declaration use this plan, including on a return line.
-    lines: dict[str, _PrivateLine | None] = {
-        "cue": None, "requests": None, REQUEST_RECEIVED: None, PROGRAMME_ENDED: None, "script_review": None,
-    }
-
-    # The cables that come with a person's line.
-    cables: dict[str, list[_Cable]] = {}
-
-    def cable(cable_id: str, output: str, target: str, wake: str = "now", *, shared: bool = False) -> _Cable:
-        made = _Cable(cable_id, _output(installation, output), target, wake, shared)
-        cable_blocks.append(_cable_text(made.id, made.source, made.target, made.wake))
-        return made
-
-    def route(prefix: str, name: str, wake: str = "now", *, receives_questions: bool = False) -> str:
-        b = binding_id(prefix, name)
-        line = _PrivateLine(name, wake, receives_questions)
-        if b in lines and lines[b] != line:
-            raise ValueError(f"Conflicting recipients or delivery roles for output {b}")
-        lines[b] = line
-        return b
-
-    for index, target in enumerate(dict.fromkeys(review_to), 1):
-        cable(f"review-route-{index}", "script_review", plain(target))
-
-    for name in [*hosts, *standby_hosts]:
-        route("mic", name)
-    for name in [*hosts, *standby_hosts, *newsroom]:
-        route("script", name)
-    for name in panelists:
-        route("panel", name, receives_questions=True)
-    for name in newsroom:
-        route("desk", name)
-    if steer:
-        # One return line per person across channels and roles. Invitations,
-        # newsroom pitches, listener messages and idle notices stay separate.
-        guests = set(panelists)
-        for name in [*hosts, *standby_hosts, *panelists]:
-            returns.append(route("return", name, "steer", receives_questions=name in guests))
-
-    for b, line in lines.items():
-        if line is None:
-            continue
-        output_blocks.append(f'\n[world.outputs.{_toml_key(b)}]\nlanes = [{_quote(f"radio/{b}")}]\n')
-        cables[b] = [cable(b, b, _inbox(line.keeper), line.wake)]
-
-    for h in hosts:
-        cables[binding_id("mic", h)].append(
-            cable(binding_id("requests", h), "requests", _inbox(h), "carry", shared=True))
-
-    for b, line in lines.items():
-        fork = (f'fork = {{ kind = "radio_panel", guest = {_quote(line.keeper)} }}\n'
-                if line is not None and line.receives_questions else "")
-        webhook_blocks.append(
-            f'\n[[webhooks]]\nid = {_quote(b)}\n'
-            'direction = "inbound"\nprotocol = "masc_v1"\n'
-            'identity = { kind = "installation" }\n'
-            f'output_id = {_quote(b)}\n'
-            'secret_name = "signing"\n'
-            + fork
-        )
-
-    # A personal Keeper takes rows only from an operator patch. The operator
-    # who runs the installer writes this file for a new station, so hosts,
-    # panelists and editors with an account owner receive its cables. A
-    # reinstall keeps an existing patch as it is (see preserve_patch).
-    patch_toml = (
-        "[patch]\n"
-        f"name = {_quote(station.name)}\n"
-        f"description = {_quote(station.motto or 'Multi-channel radio broadcast patch')}\n"
-        "enabled = true\n"
-        "operator_authority = true\n"
-        + "".join(cable_blocks)
-    )
-    return _Wiring("".join(output_blocks), "".join(webhook_blocks), patch_toml, lines, cables,
-                   list(dict.fromkeys(returns)))
-
-
-def _follow_people(installation: str, installed: str, wiring: _Wiring, outputs: frozenset[str]) -> str:
-    """Connect the people who came since [outputs] were published, and disconnect those who left.
-
-    Only a cable as this script writes it goes. One that the operator drew stays.
-    """
-    cables = {c["id"]: (c["from"], c["to"]) for c in tomllib.loads(installed).get("cables", [])}
-    gone: set[str] = set()
-    for name, (source, target) in cables.items():
-        who = target.removeprefix("keeper:").removesuffix(".in.inbox")
-        if (name not in outputs or name in wiring.lines or source != _output(installation, name)
-                or target != _inbox(who) or all(name != binding_id(role, who) for role in LINE_ROLES)):
-            continue
-        gone.add(name)
-        requests = binding_id("requests", who)
-        if name == binding_id("mic", who) and cables.get(requests) == (_output(installation, "requests"), target):
-            gone.add(requests)
-    rest = _without_cables(installed, gone) if gone else installed
-    return _add_cables(rest, (cable for line, made in wiring.cables.items() if line not in outputs for cable in made))
-
-
-def _render_manifest(
+def _worker_command(
     *,
     source: str,
     installation: str,
@@ -1168,7 +954,6 @@ def _render_manifest(
     local_audio: bool,
     local_channel: str | None,
     no_youtube: bool,
-    extra_outputs: str,
     dialogue_model: str | None = None,
     dialogue_chime: bool = False,
     station_socket: Path | None = None,
@@ -1176,9 +961,8 @@ def _render_manifest(
     recording: str | None = None,
     prepare_panel: bool = False,
     presenter_review: PresenterReview = PresenterReview.INVITATION,
-) -> str:
-    parsed = tomllib.loads(source)
-    cmd = list(parsed["command"])
+) -> list[str]:
+    cmd = list(tomllib.loads(source)["command"])
     cmd[0] = python_bin
     # The published package owns the sender even after the next MASC upgrade.
     cmd.extend(["--patchbay-worker", f"./{PATCHBAY_WORKER}"])
@@ -1238,183 +1022,42 @@ def _render_manifest(
     if no_youtube:
         cmd.append("--no-youtube")
 
-    # Update only root-table `id` and `command` declarations (never inside
-    # multiline strings, arrays, or `[table]` / `[[array-of-tables]]` sections)
-    # and verify full TOML round-trip parity for all untouched root keys.
-    original = tomllib.loads(source)
-    rewritten = _rewrite_root_toml_keys(
-        source,
-        {
-            "id": _quote(installation),
-            "command": json.dumps(cmd, ensure_ascii=False),
-        },
-    )
-    verified_base = tomllib.loads(rewritten)
-    if verified_base.get("id") != installation or verified_base.get("command") != cmd:
-        raise ValueError("rendered lane.toml failed root id/command round-trip verification")
-    for key, val in original.items():
-        if key in ("id", "command"):
-            continue
-        if verified_base.get(key) != val:
-            raise ValueError(f"rendered lane.toml unexpectedly altered root key {key!r}")
-    if not rewritten.endswith("\n"):
-        rewritten += "\n"
-    rendered = rewritten + extra_outputs
-    verified = tomllib.loads(rendered)
-    if verified.get("id") != installation or verified.get("command") != cmd:
-        raise ValueError("rendered lane.toml failed final round-trip verification")
-    return rendered
+    return cmd
 
 
-def _scan_toml_string(src: str, pos: int) -> int:
-    """Return index immediately after a TOML string literal starting at `pos`."""
-    n = len(src)
-    if src.startswith('"""', pos):
-        i = pos + 3
-        while i < n:
-            if src[i] == "\\":
-                i += 2
-                continue
-            if src.startswith('"""', i):
-                # Consume up to 2 extra quotes belonging to the string tail (TOML spec).
-                end = i + 3
-                while end < n and end - (i + 3) < 2 and src[end] == '"':
-                    end += 1
-                return end
-            i += 1
-        raise ValueError("unterminated TOML multiline basic string")
-    if src.startswith("'''", pos):
-        found = src.find("'''", pos + 3)
-        if found == -1:
-            raise ValueError("unterminated TOML multiline literal string")
-        close_end = found + 3
-        end = close_end
-        while end < n and end - close_end < 2 and src[end] == "'":
-            end += 1
-        return end
-    quote = src[pos]
-    i = pos + 1
-    while i < n:
-        ch = src[i]
-        if ch == "\\" and quote == '"':
-            i += 2
-            continue
-        if ch == quote:
-            return i + 1
-        if ch in "\r\n":
-            raise ValueError("unterminated TOML single-line string")
-        i += 1
-    raise ValueError("unterminated TOML string")
+def _station_source(path: Path | None) -> str:
+    if path is None:
+        return ""
+    return read_private_file(path, max_bytes=MAX_CONFIG_BYTES, secret=False).decode("utf-8")
 
 
-def _scan_toml_value_end(src: str, pos: int) -> int:
-    """Return index at the end of a TOML value expression (before newline/EOF)."""
-    n = len(src)
-    i = pos
-    bracket_depth = 0
-    brace_depth = 0
-    while i < n:
-        ch = src[i]
-        if ch in ('"', "'"):
-            i = _scan_toml_string(src, i)
-            continue
-        if ch == "#":
-            while i < n and src[i] not in "\r\n":
-                i += 1
-            if bracket_depth == 0 and brace_depth == 0:
-                return i
-            continue
-        if ch == "[":
-            bracket_depth += 1
-        elif ch == "]":
-            bracket_depth = max(0, bracket_depth - 1)
-        elif ch == "{":
-            brace_depth += 1
-        elif ch == "}":
-            brace_depth = max(0, brace_depth - 1)
-        elif ch in "\r\n" and bracket_depth == 0 and brace_depth == 0:
-            return i
-        i += 1
-    return i
-
-
-def _rewrite_root_toml_keys(source: str, replacements: dict[str, str]) -> str:
-    """Replace top-level TOML keys strictly in the root table, preserving everything else."""
-    n = len(source)
-    i = 0
-    out: list[str] = []
-    replaced: set[str] = set()
-    while i < n:
-        line_start = i
-        while i < n and source[i] in " \t":
-            i += 1
-        if i >= n:
-            out.append(source[line_start:i])
-            break
-        ch = source[i]
-        if ch in "\r\n":
-            i += 1
-            out.append(source[line_start:i])
-            continue
-        if ch == "#":
-            while i < n and source[i] not in "\r\n":
-                i += 1
-            if i < n and source[i] == "\r":
-                i += 1
-            if i < n and source[i] == "\n":
-                i += 1
-            out.append(source[line_start:i])
-            continue
-        if ch == "[":
-            # First table / array-of-tables header ends the root table.
-            out.append(source[line_start:])
-            break
-
-        # Parse a root-table key (bare or quoted; ignore dotted keys by checking `=`).
-        key_start = i
-        if ch in ('"', "'"):
-            key_end = _scan_toml_string(source, i)
-            key_name = tomllib.loads(f"{source[key_start:key_end]} = 0")
-            key_str = next(iter(key_name))
-            i = key_end
-        else:
-            while i < n and (source[i].isalnum() or source[i] in "_-"):
-                i += 1
-            key_str = source[key_start:i]
-
-        while i < n and source[i] in " \t":
-            i += 1
-        if i >= n or source[i] != "=":
-            # Dotted key or non-target syntax: skip the whole statement verbatim.
-            stmt_end = _scan_toml_value_end(source, i)
-            if stmt_end < n and source[stmt_end] == "\r":
-                stmt_end += 1
-            if stmt_end < n and source[stmt_end] == "\n":
-                stmt_end += 1
-            out.append(source[line_start:stmt_end])
-            i = stmt_end
-            continue
-
-        i += 1
-        while i < n and source[i] in " \t":
-            i += 1
-        val_end = _scan_toml_value_end(source, i)
-        nl_start = val_end
-        if val_end < n and source[val_end] == "\r":
-            val_end += 1
-        if val_end < n and source[val_end] == "\n":
-            val_end += 1
-        if key_str in replacements and key_str not in replaced:
-            out.append(f"{key_str} = {replacements[key_str]}{source[nl_start:val_end]}")
-            replaced.add(key_str)
-        else:
-            out.append(source[line_start:val_end])
-        i = val_end
-
-    missing = sorted(set(replacements) - replaced)
-    if missing:
-        raise ValueError(f"lane.toml missing root key(s): {', '.join(missing)}")
-    return "".join(out)
+def _plan(program: Path, request: dict) -> dict:
+    """Keep publication decisions in the exact companion that the package will run."""
+    try:
+        result = subprocess.run(
+            [program, "radio-patchbay", "--plan"], cwd=program.parent, capture_output=True,
+            input=json.dumps(request, ensure_ascii=False).encode(), timeout=PROGRAM_GREETING_SECONDS,
+        )
+        if result.returncode:
+            raise ValueError(f"Radio plan refused: {result.stderr.decode('utf-8', 'replace').strip()}")
+        plan = json.loads(result.stdout)
+    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
+        raise ValueError("Cannot read this build's radio publication plan") from exc
+    fields = {"manifest", "webhooks", "bindings", "channels"}
+    if request["action"] == "publish":
+        fields.add("patch")
+    if (not isinstance(plan, dict) or set(plan) != fields
+            or not all(isinstance(plan[k], str) for k in fields - {"bindings", "channels"})
+            or not all(isinstance(plan[k], list) and all(isinstance(v, str) and v for v in plan[k])
+                       for k in ("bindings", "channels"))):
+        raise ValueError("Invalid radio publication plan")
+    manifest = tomllib.loads(plan["manifest"])
+    hooks = tomllib.loads(plan["webhooks"]).get("webhooks")
+    if (manifest.get("id") != request["installation"] or manifest.get("command") != request["command"]
+            or not isinstance(hooks, list) or not hooks or not all(isinstance(h, dict) for h in hooks)
+            or [h.get("id") for h in hooks] != plan["bindings"]):
+        raise ValueError("Radio plan does not match its command or bindings")
+    return plan
 
 
 def _resolve_config_dir(workspace: Path, explicit: Path | None) -> Path:
@@ -1506,7 +1149,7 @@ def _review_routes(program: Path, config: Path, installation: str, *, replacing:
     return routes
 
 
-def install_radio(args, *, upgrade_from: _UpgradeFrom | None = None) -> dict:
+def install_radio(args, *, upgrade_from: str | None = None) -> dict:
     upgrade = upgrade_from is not None
     installation = slug(args.installation, "installation")
     keep_releases = _validate_keep_releases(getattr(args, "keep_releases", DEFAULT_KEEP_RELEASES))
@@ -1595,17 +1238,12 @@ def install_radio(args, *, upgrade_from: _UpgradeFrom | None = None) -> dict:
     config_dir = _resolve_config_dir(workspace, args.config_dir)
 
     station_toml_path = (data_dir / "station.toml") if data_dir is not None else None
-    station = StationConfig.load(station_toml_path)
-    if local_channel is not None:
-        station.channel(local_channel)
-
-    wiring = _render_outputs_and_cables(
-        installation, station, tuple(getattr(args, "review_to", ())), steer=getattr(args, "steer", False),
-    )
-    extra_outputs, webhook_blocks = wiring.outputs, wiring.webhooks
-    patch_toml, bindings = wiring.patch, list(wiring.lines)
+    station = _station_source(station_toml_path)
+    patch_path = config_dir / "patches" / f"{installation}.toml"
+    installed = _installed_text(patch_path)
+    replacing = not upgrade and (installed is None or args.replace_patch)
     manifest_source = (RADIO_PKG_DIR / "lane.toml").read_bytes()
-    manifest_text = _render_manifest(
+    command = _worker_command(
         source=manifest_source.decode("utf-8"),
         installation=installation,
         python_bin=python_bin,
@@ -1638,7 +1276,6 @@ def install_radio(args, *, upgrade_from: _UpgradeFrom | None = None) -> dict:
         local_audio=bool(args.local_audio),
         local_channel=local_channel,
         no_youtube=bool(args.no_youtube),
-        extra_outputs=extra_outputs,
     )
 
     stage_parent = None if args.dry_run else workspace
@@ -1674,6 +1311,24 @@ def install_radio(args, *, upgrade_from: _UpgradeFrom | None = None) -> dict:
         for name, source in programs.items():
             _carry_program(name, source, staging, expected_source=expected_source)
         companion = _carry_patchbay(args.patchbay_worker, staging)
+        request = {
+            "action": "upgrade" if upgrade else "publish", "installation": installation,
+            "station": station, "source": manifest_source.decode("utf-8"), "command": command,
+            "policy": (staging / "patchbay.toml").read_text(encoding="utf-8"),
+        }
+        if local_channel is not None:
+            request["local_channel"] = local_channel
+        if upgrade:
+            request["declaration"] = upgrade_from
+        else:
+            request.update(steer=args.steer, review_to=args.review_to, connect_guests=args.connect_guest)
+            if not replacing:
+                request["patch"] = installed
+        plan = _plan(companion, request)
+        manifest_text, webhook_blocks = plan["manifest"], plan["webhooks"]
+        bindings = plan["bindings"]
+        patch_toml = installed if upgrade else plan["patch"]
+        preserve_patch = not replacing and installed == patch_toml
 
         (staging / "lane.toml").write_text(manifest_text, encoding="utf-8")
         os.chmod(staging / "lane.toml", 0o600)
@@ -1700,7 +1355,6 @@ def install_radio(args, *, upgrade_from: _UpgradeFrom | None = None) -> dict:
             + "\n[binding]\nsources = []\n"
         )
         decl_path = config_dir / "lane-addons" / f"{installation}.toml"
-        patch_path = config_dir / "patches" / f"{installation}.toml"
 
         def check_published_package():
             if target.is_symlink():
@@ -1723,7 +1377,7 @@ def install_radio(args, *, upgrade_from: _UpgradeFrom | None = None) -> dict:
                 staging.mkdir(mode=0o700)
             for binding in bindings:
                 signing_key(workspace, installation, binding, create=True)
-            if StationConfig.load(station_toml_path).revision != station.revision:
+            if _station_source(station_toml_path) != station:
                 raise ValueError("The station roster changed during preparation. Preview again.")
             if review == PresenterReview.PATCH and routes != _review_routes(
                 target / PATCHBAY_WORKER, config_dir, installation, replacing=replacing,
@@ -1736,24 +1390,11 @@ def install_radio(args, *, upgrade_from: _UpgradeFrom | None = None) -> dict:
                 staging, manifest_source, package_files,
                 upgrade=upgrade, expected_head=source_head, source_record_text=source_record_text,
             )
-            # Resolve the operator's current routing under the publication lock.
-            installed = _installed_text(patch_path)
-            preserve_patch = upgrade or (installed is not None and not getattr(args, "replace_patch", False))
-            replacing = not preserve_patch
+            # The plan was built from these exact bytes before taking the lock.
+            if _installed_text(patch_path) != installed or _station_source(station_toml_path) != station:
+                raise ValueError("Station configuration changed while planning. Preview again.")
             routes = (_review_routes(companion, config_dir, installation, replacing=replacing)
                       if review == PresenterReview.PATCH else [])
-            if upgrade_from is not None:
-                # The cables are the operator's, down to a station that has none.
-                patch_toml = (None if installed is None
-                              else _follow_people(installation, installed, wiring, upgrade_from.outputs))
-                preserve_patch = patch_toml == installed
-            elif preserve_patch:
-                if getattr(args, "steer", False):
-                    patch_toml = _add_cables(installed, (cable for b in wiring.returns for cable in wiring.cables[b]))
-                    preserve_patch = patch_toml == installed
-                else:
-                    tomllib.loads(installed)
-                    patch_toml = installed
             # The next install must be able to read every file it inspects.
             for kind, content in (("declaration", declaration_toml), ("manifest", manifest_text),
                                   ("patch", patch_toml)):
@@ -1800,7 +1441,7 @@ def install_radio(args, *, upgrade_from: _UpgradeFrom | None = None) -> dict:
         "patch_preserved": preserve_patch,
         "presenter_review": review.value,
         "presenter_routes": routes,
-        "channels": [ch.id for ch in station.channels],
+        "channels": plan["channels"],
         "webhooks": bindings,
         "manifest_toml": manifest_text,
         "declaration_toml": declaration_toml,
@@ -1814,85 +1455,6 @@ def install_radio(args, *, upgrade_from: _UpgradeFrom | None = None) -> dict:
 def _options(command: list[str]) -> list[str]:
     """What _render_manifest put after the words of the template."""
     return command[min(command.index(first) for first in ("--station-socket", "--base-path") if first in command):]
-
-
-def _webhooks_by_id(webhooks: list[dict[str, object]]) -> dict[str, dict[str, object]]:
-    indexed: dict[str, dict[str, object]] = {}
-    for webhook in webhooks:
-        name = webhook.get("id")
-        if not isinstance(name, str) or not name.strip():
-            raise ValueError("The station has a webhook without an id.")
-        if name in indexed:
-            raise ValueError(f"The station has a duplicate webhook id: {name}.")
-        indexed[name] = webhook
-    return indexed
-
-
-def _webhook_changes(old: dict[str, dict[str, object]], new: dict[str, dict[str, object]]) -> str:
-    """Explain the ordered comparison made again by _publish_pair before writing."""
-    # Inserting or removing one name does not reorder the remaining webhooks.
-    before = (name for name in old if name in new)
-    after = (name for name in new if name in old)
-    found = {
-        "add": [name for name in new if name not in old],
-        "remove": [name for name in old if name not in new],
-        "change": [name for name in old if name in new and old[name] != new[name]],
-        "reorder": [target for source, target in zip(before, after, strict=True) if source != target],
-    }
-    return "; ".join(f"{verb} {', '.join(names)}" for verb, names in found.items() if names)
-
-
-def _upgrade_steer(station: StationConfig, outputs: frozenset[str]) -> bool | None:
-    """Whether the package was published with return lines. None when nobody who could tell is left."""
-    hosts, panelists = station.all_participants()
-    people = [*hosts, *station.all_standby_hosts(), *panelists]
-    stayed = [name for name in people if {binding_id("mic", name), binding_id("panel", name)} & outputs]
-    if people and not stayed:
-        return None
-    return any(binding_id("return", name) in outputs for name in stayed)
-
-
-def _upgrade_webhooks(installation: str, station: StationConfig, webhooks: list[dict[str, object]],
-                      outputs: list[str]) -> tuple[bool, list[dict[str, object]]]:
-    """The webhooks for the people of station.toml. Refuses when that would undo the operator's own edit.
-
-    The installed package offers [outputs]. A webhook that it offers and the
-    declaration lacks was taken out by hand. One that it does not offer was
-    added by hand.
-    """
-    old, published = _webhooks_by_id(webhooks), frozenset(outputs)
-    steer = _upgrade_steer(station, published)
-    wiring = _render_outputs_and_cables(installation, station, steer=bool(steer))
-    wanted = tomllib.loads(wiring.webhooks)["webhooks"]
-    new = _webhooks_by_id(wanted)
-
-    def before(name: str) -> dict[str, object]:
-        """A return line names its guest only while that person is on the panel."""
-        line, hook = wiring.lines[name], new[name]
-        if line is None or name not in wiring.returns:
-            return hook
-        plain = {key: value for key, value in hook.items() if key != "fork"}
-        on_panel = binding_id("panel", line.keeper) in published
-        return plain | {"fork": {"kind": "radio_panel", "guest": line.keeper}} if on_panel else plain
-
-    fixed = [name for name, line in wiring.lines.items() if line is None]
-    order = [*fixed, *(name for name in outputs if name not in fixed)]
-    edited = (any(name in published and name not in old for name in new)
-              or any(name not in published and name not in new for name in old)
-              or any(name in new and hook != before(name) for name, hook in old.items())
-              or [name for name in old if name in published] != [name for name in order if name in old])
-    if steer is not None and not edited:
-        return steer, wanted
-
-    subject = "The station's webhooks"
-    publish = "Publish it once by hand with its options" + (" and --steer" if steer else "")
-    if steer is None and old.keys() - new.keys():
-        # With a completely new roster nothing tells whether --steer was used.
-        returns = tomllib.loads(_render_outputs_and_cables(installation, station, steer=True).webhooks)["webhooks"]
-        subject = "Without --steer the station's webhooks"
-        publish += (". If you used --steer, keep it. With --steer the changes are: "
-                    + _webhook_changes(old, _webhooks_by_id(returns)))
-    raise ValueError(f"{subject} would change: {_webhook_changes(old, new)}. {publish}. After that it follows MASC again.")
 
 
 def upgrade_radio(args) -> str:
@@ -1917,8 +1479,7 @@ def upgrade_radio(args) -> str:
         raise ValueError(f"The installed radio has changes that this checkout lacks "
                          f"({installed.commit[:build_version.SHORT_COMMIT]}).")
 
-    package = tomllib.loads(read_private_file(manifest).decode("utf-8"))
-    command, outputs = package["command"], list(package["world"]["outputs"])
+    command = tomllib.loads(read_private_file(manifest).decode("utf-8"))["command"]
     try:
         options = build_parser().parse_args(["--python", command[0], *_options(command)])
     except SystemExit as exc:
@@ -1937,26 +1498,19 @@ def upgrade_radio(args) -> str:
                 raise ValueError(f"The installed radio runs masc-radio-{name}. Pass this build's with --{name}.")
             setattr(options, name, getattr(args, name))
 
-    station = StationConfig.load(options.data_dir / "station.toml" if options.data_dir else None)
-    webhooks = tomllib.loads(text).get("webhooks", [])
-    if not isinstance(webhooks, list) or any(not isinstance(row, dict) for row in webhooks):
-        raise ValueError("The station's webhooks must be a list of tables.")
-    options.steer, wanted = _upgrade_webhooks(installation, station, webhooks, outputs)
-    upgrade_from = _UpgradeFrom(text, frozenset(outputs), wanted)
-
     options.dry_run = True
-    plan = install_radio(options, upgrade_from=upgrade_from)
+    plan = install_radio(options, upgrade_from=text)
     planned = tomllib.loads(plan["manifest_toml"])["command"]
     if [planned[0], *_options(planned)] != [command[0], *_options(command)]:
         raise ValueError("The upgrade would change the options of the installed radio.")
+    if args.dry_run:
+        return json.dumps(_summary(plan), ensure_ascii=False, indent=2)
     if not plan["changed"]:
         return f"The installed radio is this one already ({plan['digest'][:12]})."
     options.dry_run, options.publish = False, plan["publish_id"]
-    result = install_radio(options, upgrade_from=upgrade_from)
-    followed = _webhook_changes(_webhooks_by_id(webhooks), _webhooks_by_id(wanted))
+    result = install_radio(options, upgrade_from=text)
     return (f"Published the radio of {result['source_commit'][:build_version.SHORT_COMMIT]} "
-            f"({result['digest'][:12]}). A running MASC starts it now."
-            + (f" Its webhooks follow station.toml: {followed}." if followed else ""))
+            f"({result['digest'][:12]}). A running MASC starts it now.")
 
 
 def build_upgrade_parser() -> argparse.ArgumentParser:
@@ -1965,6 +1519,7 @@ def build_upgrade_parser() -> argparse.ArgumentParser:
     parser.add_argument("--installation", default="radio", help="Lane Add-on installation slug")
     parser.add_argument("--decide", type=str, help="masc-radio-decide built from this checkout")
     parser.add_argument("--recording", type=str, help="masc-radio-recording built from this checkout")
+    parser.add_argument("--dry-run", action="store_true", help="Preview the installed station upgrade without publishing")
     parser.add_argument("--patchbay-worker", default=PATCHBAY_WORKER, help="MASC companion for signals and host requests")
     return parser
 
@@ -2019,6 +1574,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Route live mic handovers and panel calls to active turns (needs Patchbay steer)")
     parser.add_argument("--review-to", action="append", default=[], metavar="PATCHBAY_INPUT",
                         help="Initial script_review destination, e.g. group:editors.in.dispatch_one (repeatable)")
+    parser.add_argument("--connect-guest", action="append", default=[], metavar="KEEPER",
+                        help="Connect only this panelist's invitation and planned return to the existing patch (repeatable)")
     parser.add_argument("--replace-patch", action="store_true",
                         help="Explicitly replace edited station wiring with a new generated patch")
     parser.add_argument("--keep-releases", type=int, default=DEFAULT_KEEP_RELEASES,
@@ -2028,6 +1585,10 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--publish", metavar="ID", help="Publish the exact replacement previewed with --dry-run")
     mode.add_argument("--dry-run", action="store_true", help="Stage package and print summary without writing declaration/patch")
     return parser
+
+
+def _summary(result):
+    return {k: v for k, v in result.items() if k not in ("manifest_toml", "declaration_toml", "patch_toml")}
 
 
 def main():
@@ -2047,8 +1608,7 @@ def main():
         result = install_radio(args)
     except (OSError, ValueError) as exc:
         raise SystemExit(f"Radio installation refused. {exc}") from exc
-    summary = {k: v for k, v in result.items() if k not in ("manifest_toml", "declaration_toml", "patch_toml")}
-    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    print(json.dumps(_summary(result), ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

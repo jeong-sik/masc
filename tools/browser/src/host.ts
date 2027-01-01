@@ -25,7 +25,7 @@ import { within } from './within.ts'
 
 // How long the browser has to outlive a closed tab for the tab to count as closed.
 const OUTLIVED_MS = 2_000
-// How long the browser may take to write its profile down and end.
+// How long the browser may take to close a page, or to write its profile down and end.
 const END_MS = 10_000
 /** How long the first window may take to show something. */
 const FIRST_FRAME_MS = 10_000
@@ -51,6 +51,10 @@ async function program(): Promise<Program> {
 export class Host {
   readonly #spaces = new Map<number, Space>()
   readonly #tabs = new Map<string, Tab>()
+  readonly #destroyed = new Map<Tab, () => void>()
+  /** Different scripts can work in one space at the same time. */
+  readonly #changing = new Map<Space, number>()
+  readonly #closing = new Set<Space>()
   readonly #callers = new Set<Caller>()
   /** Where the mouse was last, by the page or the frame of another site that it was in. */
   readonly #mouse = new Map<string, Point>()
@@ -114,6 +118,7 @@ export class Host {
       if (tab === undefined) return
       this.#tabs.delete(tab.targetId)
       tab.space?.leave(tab)
+      this.#destroyed.get(tab)?.()
       // The SDK leaves an empty tab when a script closes the last page.
       const [last, ...more] = tab.space?.tabs ?? []
       if (!tab.spare && last && more.length === 0 && !last.used && last.url === BLANK && !last.returning) last.spare = true
@@ -207,15 +212,17 @@ export class Host {
     }
   }
 
-  #save(): void {
+  #save(): Promise<void> | undefined {
     if (this.#held) return
     // What is to be written down is also what the window shows.
     for (const space of this.#spaces.values()) { this.#wake(space); this.#signs?.changed(space) }
-    this.#saving = this.#saving.then(async () => {
+    const written = this.#saving.then(async () => {
       const draft = `${this.#place.spaces}.new`
       await writeFile(draft, JSON.stringify({ numbering: this.#numbering, nextSpace: this.#nextSpace, spaces: [...this.#spaces.values()].map(stored) }), { mode: 0o600 })
       await rename(draft, this.#place.spaces)
-    }).catch((error: unknown) => { console.error(`the spaces were not saved: ${reason(error)}`) })
+    })
+    this.#saving = written.catch((error: unknown) => { console.error(`the spaces were not saved: ${reason(error)}`) })
+    return written
   }
   /** Nothing is written down after this. */
   async settled(): Promise<void> { this.#held = true; await this.#saving }
@@ -288,17 +295,68 @@ export class Host {
       if (result?.['value'] !== true) throw new SdkError('the browser did not take the content into its clipboard')
     } finally { await this.#protocol.send('Target.closeTarget', { targetId: page }).catch(() => undefined) }
   }
-  async #close(tabs: Tab[]): Promise<void> {
-    for (const tab of tabs) tab.space?.leave(tab)
-    await this.#signs?.release(tabs)
-    await Promise.all(tabs.map(({ targetId }) => this.#protocol.send('Target.closeTarget', { targetId }).catch(() => undefined)))
+  /** The command can be answered before the tab disappears. Only the
+   *  destruction event removes a tab from its space, including on failure. */
+  async #closeTab(tab: Tab): Promise<void> {
+    const { targetId } = tab
+    if (this.#tabs.get(targetId) !== tab) return
+    const gone = Promise.withResolvers<void>()
+    this.#destroyed.set(tab, gone.resolve)
+    tab.closing = true
+    try {
+      const asked = this.#protocol.send('Target.closeTarget', { targetId }).then(result => {
+        if (result['success'] === false) throw new SdkError('the browser refused to close a tab')
+        return gone.promise
+      })
+      await within(END_MS, Promise.race([gone.promise, asked]), () => { throw new SdkError('the browser did not confirm that a tab closed') })
+    } finally {
+      this.#destroyed.delete(tab)
+      tab.closing = false
+    }
+  }
+
+  /** A new tab or a handoff that has started must finish before a close. */
+  async #change<T>(space: Space, work: () => Promise<T>): Promise<T> {
+    this.#changing.set(space, (this.#changing.get(space) ?? 0) + 1)
+    try { return await work() }
+    finally {
+      const left = (this.#changing.get(space) ?? 1) - 1
+      if (left === 0) this.#changing.delete(space)
+      else this.#changing.set(space, left)
+    }
+  }
+
+  async #closeSpace(space: Space): Promise<string> {
+    if (this.#held) throw new SdkError('the browser is ending. Check the space when it starts again')
+    if (this.#changing.has(space)) throw new SdkError('the task space is changing. Check its tabs before closing it')
+    this.#closing.add(space)
+    try {
+      const tabs = [...space.tabs]
+      await this.#signs?.release(tabs)
+      const answers = await Promise.allSettled(tabs.map(tab => this.#closeTab(tab)))
+      if (space.tabs.size > 0) {
+        const failure = answers.find(answer => answer.status === 'rejected')
+        const why = failure ? reason(failure.reason) : 'another tab opened'
+        throw new SdkError(`task space ${space.id} was not closed: ${why}. Check the remaining tabs`)
+      }
+      this.#spaces.delete(space.id)
+    } catch (error) {
+      this.#save()
+      throw error
+    } finally {
+      this.#closing.delete(space)
+    }
+    const saved = this.#save()
+    if (!saved) throw new SdkError('the browser is ending and could not save the closed space')
+    try { await saved }
+    catch (error) { throw new SdkError(`the tabs closed but the saved space could not be updated: ${reason(error)}`) }
+    return `${space.id} task space closed.`
   }
 
   /** The space a script works in, while it is the agent's. */
   #controlled(caller: Caller): Space {
     if (caller.space === undefined) throw new SdkError('no task space is selected', 'EGO_TASK_SPACE_NOT_SELECTED')
-    const space = this.#spaces.get(caller.space)
-    if (space === undefined) throw new SdkError(`Task space not found: ${caller.space}`, 'EGO_TASK_SPACE_NOT_FOUND')
+    const space = this.#found(caller.space)
     if (space.ownership === 'user') throw new SdkError(`task space ${space.id} is not assigned to the agent`, 'EGO_TASK_SPACE_INACTIVE')
     // The key by which the SDK chooses what it tells the script.
     if (space.ownership === 'agentDelegatedToUser') throw new SdkError('manual_takeover', 'EGO_TASK_SPACE_USER_IN_CONTROL')
@@ -307,6 +365,7 @@ export class Host {
   #found(id: Json | undefined): Space {
     const space = typeof id === 'number' ? this.#spaces.get(id) : undefined
     if (space === undefined) throw new SdkError(`Task space not found: ${String(id)}`, 'EGO_TASK_SPACE_NOT_FOUND')
+    if (this.#closing.has(space)) throw new SdkError('the task space is closing. Check the remaining tabs when it finishes')
     return space
   }
   #tabOf(space: Space, targetId: Json | undefined): Tab {
@@ -356,12 +415,19 @@ export class Host {
     const space = this.#controlled(caller)
     switch (method) {
       case 'listTabs': await this.#titles(); return { tabs: space.listTabs() }
-      case 'createTab': {
-        const spares = [...space.tabs].filter(tab => tab.spare)
+      case 'createTab': return this.#change(space, async () => {
+        const spares = [...space.tabs].filter(tab => tab.spare && !tab.closing)
         const { targetId } = await this.#open(space, typeof first === 'string' ? first : BLANK)
-        await this.#close(spares.filter(tab => tab.spare))
+        // A leftover blank tab is still a tab. If cleanup fails, keep it
+        // listed and return the new page that was successfully opened.
+        try {
+          await this.#signs?.release(spares.filter(tab => tab.spare))
+          const answers = await Promise.allSettled(spares.filter(tab => tab.spare && !tab.closing).map(tab => this.#closeTab(tab)))
+          const failure = answers.find(answer => answer.status === 'rejected')
+          if (failure) throw failure.reason
+        } catch (error) { console.error(`a spare tab could not be closed: ${reason(error)}`); this.#save() }
         return { targetId }
-      }
+      })
       case 'keepToHosts':
         if (!Array.isArray(second) || second.length === 0) throw new SdkError('a page is kept to at least one host', 'EGO_INVALID_ARGUMENT')
         return void await this.#keep(this.#tabOf(space, first), new Set(second.map(String)))
@@ -381,19 +447,17 @@ export class Host {
         return true
       case 'handOffTaskSpace':
         if (this.#headless) throw new SdkError('this browser runs without a window, so there is nothing to hand to a person')
-        if (space.active) await this.#protocol.send('Target.activateTarget', { targetId: space.active.targetId })
-        space.ownership = 'agentDelegatedToUser'
-        this.#save()
-        return `${space.id} has been handed off to the user.`
+        return this.#change(space, async () => {
+          if (space.active) await this.#protocol.send('Target.activateTarget', { targetId: space.active.targetId })
+          space.ownership = 'agentDelegatedToUser'
+          this.#save()
+          return `${space.id} has been handed off to the user.`
+        })
       case 'completeTaskSpace':
         space.ownership = 'user'
         this.#save()
         return `${space.id} task space completed.`
-      case 'closeTaskSpace':
-        this.#spaces.delete(space.id)
-        await this.#close([...space.tabs])
-        this.#save()
-        return `${space.id} task space closed.`
+      case 'closeTaskSpace': return this.#closeSpace(space)
       default: throw new SdkError(`unknown method ${method}`, 'EGO_INVALID_ARGUMENT')
     }
   }

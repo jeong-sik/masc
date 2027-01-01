@@ -28,6 +28,11 @@
   // The rest of the opening lag is left for the next song to load.
   const SONG_ENDING_SECONDS = 8;
   const SPOKEN_FETCH_SECONDS = 1;
+  // A song that the station ends before its recording does goes quiet over this long.
+  const CUT_SONG_FADE_SECONDS = 6;
+  const FADE_STEP_MS = 100;
+  // The clock rounds. Less than this missing from a recording is not a cut.
+  const CUT_SONG_MISSING_SECONDS = 1;
 
   let tuned = false;
   let awaitingTuneAt = null;
@@ -92,6 +97,8 @@
   let lastSyncAt = 0;
   let lastSyncExtraDrift = 0;
   let songCut = null;
+  let fadeTimer = null;
+  let fadedSong = false;
   const expiredSongCards = new WeakSet();
 
   let lastVideoVisible = null;
@@ -167,7 +174,7 @@
       seq, tuned, source: activeSource, channel: activeChannelId, segment: activeSegId,
       onAir: lastSyncOnAir, route: activeRoute, returning: awaitingFirstSnapshot,
     }),
-    level: musicOutput, fader: musicLevel, isSilent: musicSilent, songPosition, openSongAt, openedAt,
+    level: songOutput, fader: songLevel, isSilent: musicSilent, songPosition, openSongAt, openedAt,
     clock: (part, previous = null) => playbackClock(part, lastSyncAt, lastSyncExtraDrift, previous),
     draw: drawSong, syncAgain, retry: retryPlayer,
     // The button that starts a song which the browser did not let start.
@@ -291,14 +298,58 @@
     return (remSpeech > 0.15 && remSpeech <= 6.5) ? remSpeech : null;
   }
 
+  function isCutShort(song) {
+    return song?.kind === "track" && !song.programme_music
+      && song.track?.seconds - (song.ends_at - song.started_at) > CUT_SONG_MISSING_SECONDS;
+  }
+
+  function secondsBeforeCut() {
+    const song = lastSyncOnAir?.playing;
+    if (!tuned || lastSyncOnAir?.continuity || song?.id !== activeSegId || !isCutShort(song)) return null;
+    return song.ends_at - lastSyncOnAir.now - driftNow();
+  }
+
+  // The part of its level that the song on air keeps while it goes quiet.
+  function songFade() {
+    const left = secondsBeforeCut();
+    return left === null ? 1 : Math.min(1, Math.max(0, left / CUT_SONG_FADE_SECONDS));
+  }
+
+  // Apart from the listener's own level, whose 0 means muted and stops players.
+  function songLevel() {
+    return musicLevel() * songFade();
+  }
+
+  function songOutput() {
+    return musicOutput() * songFade();
+  }
+
+  function followFade() {
+    window.clearTimeout(fadeTimer);
+    fadeTimer = null;
+    const left = secondsBeforeCut();
+    if (left === null) {
+      // The next song can use the same player. Give it the full level back.
+      if (fadedSong) applySongLevel();
+      fadedSong = false;
+      return;
+    }
+    if (left <= 0) return;
+    fadedSong = true;
+    applySongLevel();
+    fadeTimer = window.setTimeout(followFade,
+      Math.max(FADE_STEP_MS, (left - CUT_SONG_FADE_SECONDS) * 1000));
+  }
+
   // A song that took seconds to load has not reached its ending when the
-  // station moves on. Nothing is owed to a song that a presenter cut short.
+  // station moves on. Nothing is owed to a song that was cut short: it has
+  // gone quiet by then, and the next item starts on time.
   function remainingSongTailSec(onAir, drift) {
     const song = lastSyncOnAir?.playing;
     if (!tuned || awaitingFirstSnapshot || !onAir || onAir.continuity || lastSyncOnAir?.continuity
         || !["live", "waiting", "off_schedule"].includes(onAir.state) || onAir.channel?.id !== activeChannelId
         || song?.kind !== "track" || song.id !== activeSegId || onAir.playing?.id === song.id
-        || musicSilent()) return null;
+        || isCutShort(song) || musicSilent()) return null;
     const next = onAir.playing;
     const over = onAir.now + drift - song.ends_at;
     if (!(over >= 0)) return null;
@@ -1005,7 +1056,7 @@
     embeds.stop();
     const clock = widgetClock(start);
     return embeds.playSoundCloud(page, {
-      clock, level: musicOutput,
+      clock, level: songOutput,
       current: () => mySeq === seq && tuned && activeSource === "soundcloud"
         && !outputSilent() && clock.position() < clock.end,
     });
@@ -1014,34 +1065,40 @@
   function applyDirectVolume() {
     if (directAudio && directAudio === directElement) {
       try {
+        const fade = directBus === "music" ? songFade() : 1;
         if (directInput) {
-          directAudio.volume = 1;
+          directAudio.volume = fade;
           directAudio.muted = false;
         } else {
-          directAudio.volume = volume * (mixer?.gain(directBus) ?? 1);
-          directAudio.muted = muted || directAudio.volume === 0;
+          const level = volume * (mixer?.gain(directBus) ?? 1);
+          directAudio.volume = level * fade;
+          directAudio.muted = muted || level === 0;
         }
       } catch (_) {}
     }
   }
 
-  function applyVolume() {
-    expireOfflineInterval();
-    const eff = muted ? 0 : volume;
-    const music = musicOutput();
-    if (gainNode && audioCtx) {
-      gainNode.gain.setValueAtTime(eff, audioCtx.currentTime);
-    }
+  function applySongLevel() {
+    const music = songOutput();
     applyDirectVolume();
     if (vaultVideo) {
       try {
-        vaultVideo.volume = musicLevel();
-        vaultVideo.muted = music === 0 || vaultVideoMuteOverride;
+        vaultVideo.volume = songLevel();
+        vaultVideo.muted = musicSilent() || vaultVideoMuteOverride;
       } catch (_) {}
     }
     apple.setVolume(music);
     if (!outputSilent()) embeds.setVolume(music);
     youtube.applyVolume();
+  }
+
+  function applyVolume() {
+    expireOfflineInterval();
+    const eff = muted ? 0 : volume;
+    if (gainNode && audioCtx) {
+      gainNode.gain.setValueAtTime(eff, audioCtx.currentTime);
+    }
+    applySongLevel();
     if (outputSilent()) nextLine.discard();
     if (hearBtn && gestureSilent()) hearBtn.hidden = true;
     if (musicSilent()) {
@@ -2443,6 +2500,7 @@
     },
     sync(onAir, extraDriftSec, opts) {
       const res = syncImpl(onAir, extraDriftSec, opts);
+      followFade();
       mini.sync();
       return res;
     },

@@ -884,6 +884,19 @@ summary.kpt-diff-card-head {
   margin: 0;
 }
 
+.kpt-memory-question {
+  min-width: 0;
+  font-size: var(--fs-13);
+  padding-bottom: var(--sp-2);
+  border-bottom: 1px solid var(--line-quiet);
+}
+
+.kpt-memory-question > strong {
+  display: block;
+  margin-top: var(--sp-2);
+  color: var(--fg-1);
+}
+
 .kpt-input-memory-matches > li + li {
   border-top: 1px solid var(--line-quiet);
   padding-top: var(--sp-2);

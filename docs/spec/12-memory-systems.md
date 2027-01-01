@@ -383,6 +383,21 @@ Keeper must record that version and the same query or browse. A later
 reply can contain that earlier exchange. Reading it cannot establish that
 the claim is still current.
 
+When the search includes a question, a verified reply capture shows the
+model's judgment alongside the exact claims it returned. Each citation
+reports the rank within the original keyword search or the question's
+own search, or identifies a hit only reached by a model's rewording.
+For a conflict,
+the two letters group claims by the account they describe. Neither group
+has priority. A return limit may leave out selected evidence without
+offering a next page. The tool log shows the question and omits claim
+text. A partial log cannot establish a judgment. On request the dashboard
+can verify a shortened result against the complete recorded execution,
+using its existing private reader and checking the source across pages.
+The verdict and counts require a complete result for the same question
+and search. The reader does not follow a separate artifact reference.
+Reading either view never repeats the model call.
+
 A World by-ID read binds the ID, public revision and change sequence to the
 captured response. For a World search use `origin=world_search` at the same
 private `provider-input/memory-formation` endpoint. It verifies the original

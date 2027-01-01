@@ -1056,6 +1056,97 @@ describe('captured memory input evidence', () => {
     }
   })
 
+  it('keeps both accounts and opens the captured version of the chosen side without sending the question', async () => {
+    const matches = [currentMemory(), currentMemory({
+      text: '다른 검수표에는 8300µs로 적혀 있습니다.', memory_id: 'sha256:' + '1'.repeat(64),
+      fact_version: 'sha256:' + '2'.repeat(64),
+    })]
+    const judgment = {
+      store: 'current_memory_snapshot', verdict: 'conflicting', search_count: 3, considered_count: 6,
+      more_hits: true, selected_count: 3,
+      citations: [{ via: 'query', rank: 4, side: 'a' }, { via: 'expansion', side: 'b' }],
+    }
+    const result = { source: 'current', question: '승인된 값은 얼마입니까?', total_candidates: 17,
+      truncated: true, judgment }
+    const scene = (data: Record<string, unknown>, rows = matches) => html`
+      <${KeeperInputPartContent} ...${capturedSearch(rows, retrievalId, rows, { result: data })}
+        capturedReply=${capturedReply} memorySearchToolUseId=${searchToolUseId} />`
+    const request = vi.fn<(input: string) => Promise<Response>>().mockImplementation(async () =>
+      formationResponse({ memory_id: matches[1]!.memory_id, fact_version: matches[1]!.fact_version }))
+    vi.stubGlobal('fetch', request)
+    const view = render(scene(result))
+    const panel = within(view.getByRole('region', { name: '현재 기억 질문과 근거' }))
+    expect(panel.getByText(result.question)).toBeTruthy()
+    expect(panel.getByText('근거가 서로 엇갈립니다.')).toBeTruthy()
+    expect(panel.getByText('후보 6건 검토 · 3건 선택 · 2건 반환')).toBeTruthy()
+    expect(panel.getByText(/반환 한도/)).toBeTruthy()
+    expect(panel.getByText(/첫 페이지를 넘는/)).toBeTruthy()
+    expect(view.queryByText(/다음 페이지/)).toBeNull()
+    const [left, right] = within(view.getByRole('list', { name: '기억 검색 반환 순서' })).getAllByRole('listitem')
+    expect(within(left!).getByText('입장 A · 처음 검색 4위')).toBeTruthy()
+    expect(within(left!).getByText(matches[0]!.text)).toBeTruthy()
+    expect(within(right!).getByText('입장 B · 모델이 제안한 표현으로 찾음')).toBeTruthy()
+    expect(within(right!).getByText(matches[1]!.text)).toBeTruthy()
+    expect(request).not.toHaveBeenCalled()
+    fireEvent.click(within(right!).getByRole('button', { name: '형성 기록' }))
+    expect(await within(right!).findByRole('list', { name: '기억 형성 연대기' })).toBeTruthy()
+    expect(within(left!).queryByRole('list', { name: '기억 형성 연대기' })).toBeNull()
+    expect(request).toHaveBeenCalledTimes(1)
+    const url = new URL(request.mock.calls[0]![0], 'http://localhost')
+    expect(url.searchParams.get('retrieval_id')).toBe(retrievalId)
+    expect(url.searchParams.get('memory_id')).toBe(matches[1]!.memory_id)
+    expect(url.searchParams.get('fact_version')).toBe(matches[1]!.fact_version)
+    expect(url.searchParams.has('question')).toBe(false)
+
+    const original = judgment.citations[0]!
+    const asked = { via: 'question', rank: 4, side: 'b' }
+    view.rerender(scene({ ...result, judgment: { ...judgment, citations: [original, asked] } }))
+    expect(view.getByText('입장 B · 질문 문장 검색 4위')).toBeTruthy()
+    for (const invalid of [
+      { ...result, judgment: undefined }, { ...result, question: undefined },
+      { ...result, source: 'all' }, { ...result, truncated: false }, { ...result, no_match: true },
+      { ...result, next_cursor: 'other-page' },
+      ...[
+        { verdict: 'supported' }, { verdict: 'unknown' }, { citations: [original, original] },
+        { citations: [asked] }, { citations: [original, { ...asked, via: 'query' }] },
+        { citations: [original, { ...asked, via: 'expansion' }] },
+        { citations: [original, { ...asked, via: 'unknown' }] },
+        { citations: [original, { ...asked, rank: 0 }] },
+        { considered_count: 2 }, { search_count: 1 }, { selected_count: 1 },
+      ].map(change => ({ ...result, judgment: { ...judgment, ...change } })),
+    ]) {
+      view.rerender(scene(invalid))
+      expect(view.getByText(matches[0]!.text)).toBeTruthy()
+      expect(view.getByText(/연결을 확인할 수 없습니다/)).toBeTruthy()
+      expect(view.queryByText(/다음 페이지|입장 A|근거가 서로 엇갈립니다/)).toBeNull()
+    }
+    view.rerender(scene(result, [matches[0]!, matches[0]!]))
+    expect(view.queryByRole('region', { name: '현재 기억 질문과 근거' })).toBeNull()
+  })
+
+  it('distinguishes an empty search from a model that read the evidence and abstained', () => {
+    const scene = (verdict: string, considered: number) => {
+      const judgment = {
+        store: 'current_memory_snapshot', verdict, search_count: 1, considered_count: considered,
+        more_hits: false, selected_count: 0, citations: [],
+      }
+      const result = { source: 'current', question: '검수는 끝났나요?', total_candidates: 7,
+        truncated: false, judgment }
+      return html`<${KeeperInputPartContent} ...${capturedSearch([], undefined, [], { result })}
+        capturedReply=${capturedReply} memorySearchToolUseId=${searchToolUseId} />`
+    }
+    const view = render(scene('no_candidates', 0))
+    expect(view.getByText('검토할 후보를 찾지 못했습니다.')).toBeTruthy()
+    expect(view.queryByText(/모델 판단/)).toBeNull()
+    view.rerender(scene('insufficient', 2))
+    expect(view.getByText('검토한 근거만으로 판단하기 어렵습니다.')).toBeTruthy()
+    expect(view.getByText(/후보 2건 검토/)).toBeTruthy()
+    expect(view.getByText(/없다고 단정할 수 없습니다/)).toBeTruthy()
+    expect(view.queryByRole('list', { name: '기억 검색 반환 순서' })).toBeNull()
+    view.rerender(scene('no_candidates', 2))
+    expect(view.getByText(/연결을 확인할 수 없습니다/)).toBeTruthy()
+  })
+
   it('tells the words of the Keeper from the words said to it in a conversation search', () => {
     const matches = [
       { author: 'other_side', text: '공차를 얼마로 정했나요?' },

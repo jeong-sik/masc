@@ -508,6 +508,148 @@ function replacementPage(turnRef: string, executionId: string) {
   }
 }
 
+it('ties the judgment in a tool log to the complete search request and keeps evidence text private', async () => {
+  authSession.value = makeSignedInSession({ role: 'admin' })
+  const turnRef = 'review#3'
+  const question = '센서 교체를 승인했나요?'
+  const input = { query: '센서 교체', question }
+  const call = { turnRef, tool: 'keeper_memory_search', input }
+  const store = 'current_memory_snapshot'
+  const result = {
+    ...input, source: 'current', total_candidates: 8, truncated: false, match_count: 1,
+    matches: [{ store, memory_id: a, fact_version: b, text: '검수 전까지 보류한 내부 결정' }],
+    judgment: { store, verdict: 'refuted', search_count: 2, considered_count: 3, more_hits: false,
+      selected_count: 1, citations: [{ via: 'question', rank: 1 }] },
+  }
+  const output = JSON.stringify(result)
+  vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL, init?: RequestInit) =>
+    toolCallsReply(toolCallsRead(url, init)!, { from: 100, until: 130, calls: [
+      { ...call, executionId: 'complete', output },
+      { ...call, executionId: 'preview', output, truncatedTo: 100 },
+      { ...call, executionId: 'mismatch', output: JSON.stringify({ ...result, question: '다른 질문' }) },
+      { ...call, executionId: 'query', output: JSON.stringify({ ...result, query: '다른 검색' }) },
+      { ...call, executionId: 'duplicate', output: '{"question":"바꿔 쓴 질문",' + output.slice(1) },
+      { ...call, executionId: 'wrong-scope', output, input: { ...input, source: 'history' } },
+      { ...call, executionId: 'failure', output, outcome: 'FAILED' },
+      { ...call, executionId: 'lookup', input: { query: input.query }, output },
+    ] })))
+  const view = render(html`<${MemoryTurnTools} keeper="test" turnRef=${turnRef} />`)
+  fireEvent.click(view.getByRole('button', { name: '기억 도구 기록 보기' }))
+  const list = await view.findByRole('list', { name: '기억 도구 실행 기록' })
+  const entries = within(list).getAllByRole('listitem')
+  expect(within(entries[0]!).getByText(question)).toBeTruthy()
+  expect(entries[0]!.textContent).toContain('질문의 전제와 어긋나는 근거')
+  expect(entries[0]!.textContent).toContain('후보 3건 검토 · 1건 선택 · 1건 반환')
+  expect(entries[1]!.textContent).toContain('결과 일부만')
+  for (const row of entries.slice(2, 6)) {
+    expect(within(row).getByText(question)).toBeTruthy()
+    expect(row.textContent).toContain('판정과 근거 수를 확인할 수 없습니다')
+  }
+  expect(entries[6]!.querySelector('[data-outcome="failed"]')).not.toBeNull()
+  expect(within(entries[7]!).getByText(input.query)).toBeTruthy()
+  expect(within(list).getAllByText(/모델 판단/)).toHaveLength(1)
+  expect(list.textContent).not.toContain('검수 전까지 보류한 내부 결정')
+  expect(list.textContent).not.toContain('다른 질문')
+})
+
+it('recovers only a complete judgment from the same recorded execution after the ledger cut', async () => {
+  authSession.value = makeSignedInSession({ role: 'admin' })
+  const turnRef = 'trace#9'
+  const input = { query: '시운전', question: '새 설비의 시운전은 끝났나요?' }
+  const store = 'current_memory_snapshot'
+  const result = {
+    ...input, source: 'current', total_candidates: 2, truncated: false, match_count: 2,
+    matches: [a, b].map((memory_id, i) => ({
+      store, memory_id, fact_version: i ? a : b, text: '별도 검수표의 수치와 원문. '.repeat(80),
+    })),
+    judgment: { store, verdict: 'supported', search_count: 1, considered_count: 2,
+      more_hits: false, selected_count: 2, citations: [{ via: 'query', rank: 2 }, { via: 'query', rank: 1 }] },
+  }
+  const bytes = (s: string) => new TextEncoder().encode(s).length
+  const raw = JSON.stringify(result)
+  const cut = 4000
+  expect(bytes(raw)).toBeGreaterThan(cut)
+  const partial = { ...result, matches: [{ _truncated: true }] }
+  const output = JSON.stringify(partial)
+  const call = { turnRef, tool: 'keeper_memory_search', input, output, truncatedTo: cut, resultBytes: bytes(raw) }
+  const requests: URL[] = []
+  const source = 'c'.repeat(64)
+  let changedSource = true
+  let pending = true
+  let release!: () => void
+  const reply = new Promise<void>(resolve => { release = resolve })
+  vi.stubGlobal('fetch', vi.fn(async (path: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(path instanceof Request ? path.url : String(path), window.location.origin)
+    if (url.pathname === '/api/v1/keepers/test/tool-result') {
+      requests.push(url)
+      const id = url.searchParams.get('execution_id')!
+      const next = url.searchParams.has('offset')
+      if (id === 'late') await reply
+      if (id === 'pending' && next && pending) {
+        return Response.json({ keeper: 'test', execution_id: id, state: 'pending' })
+      }
+      if (id === 'gone' && next) {
+        return Response.json({ keeper: 'test', execution_id: id, state: 'unavailable', reason: 'original_not_retained' })
+      }
+      const body = id === 'other' ? JSON.stringify({ ...result, question: '다른 질문' }) : raw
+      const half = Math.floor(body.length / 2)
+      const offset = next ? bytes(body.slice(0, half)) : 0
+      const content = next ? body.slice(half) : body.slice(0, half)
+      return Response.json({
+        keeper: 'test', execution_id: id, state: 'page', is_error: false,
+        source_id: next && id === 'changed' && changedSource ? 'd'.repeat(64) : source, recorded_bytes: bytes(body),
+        page: { ok: true, offset, next_offset: offset + bytes(content), total_bytes: bytes(body),
+          encoding: 'utf-8', content, eof: next },
+      })
+    }
+    return toolCallsReply(toolCallsRead(path, init)!, { from: 90, until: 110, calls:
+      ['valid', 'changed', 'other', 'pending', 'gone', 'late'].map(executionId => ({ ...call, executionId })) })
+  }))
+  const view = render(html`<${MemoryTurnTools} keeper="test" turnRef=${turnRef} />`)
+  fireEvent.click(view.getByRole('button', { name: '기억 도구 기록 보기' }))
+  const list = await view.findByRole('list', { name: '기억 도구 실행 기록' })
+  const [valid, changed, other, waiting, gone, late] = within(list).getAllByRole('listitem')
+  expect(requests).toEqual([])
+  const open = (row: HTMLElement) => fireEvent.click(within(row).getByRole('button', { name: '실행 원본에서 판정 확인' }))
+  open(valid!)
+  expect(await within(valid!).findByText(/모델 판단.*2건 반환/)).toBeTruthy()
+  expect(requests.map(url => url.searchParams.get('execution_id'))).toEqual(['valid', 'valid'])
+  expect(requests[1]!.searchParams.get('source_id')).toBe(source)
+  expect(Number(requests[1]!.searchParams.get('offset'))).toBe(bytes(raw.slice(0, Math.floor(raw.length / 2))))
+  expect(requests.some(url => url.searchParams.has('question') || url.searchParams.has('query'))).toBe(false)
+  open(changed!)
+  const retry = await within(changed!).findByRole('button', { name: '실행 원본 다시 불러오기' })
+  expect(within(changed!).queryByText(/모델 판단/)).toBeNull()
+  open(other!)
+  expect(await within(other!).findByText(/같은 질문의 판정과 근거 수를 확인할 수 없습니다/)).toBeTruthy()
+  expect(within(list).getAllByText(/모델 판단/)).toHaveLength(1)
+  expect(list.textContent).not.toContain('별도 검수표')
+  changedSource = false
+  fireEvent.click(retry)
+  expect(await within(changed!).findByText(/모델 판단.*2건 반환/)).toBeTruthy()
+  expect(requests.filter(url => url.searchParams.get('execution_id') === 'changed')
+    .map(url => url.searchParams.has('offset'))).toEqual([false, true, false, true])
+  open(waiting!)
+  const check = await within(waiting!).findByRole('button', { name: '원본 다시 확인' })
+  expect(within(waiting!).queryByText(/모델 판단/)).toBeNull()
+  pending = false
+  fireEvent.click(check)
+  expect(await within(waiting!).findByText(/모델 판단.*2건 반환/)).toBeTruthy()
+  expect(requests.filter(url => url.searchParams.get('execution_id') === 'pending')
+    .map(url => url.searchParams.has('offset'))).toEqual([false, true, false, true])
+  open(gone!)
+  expect(await within(gone!).findByText(/이 원본이 더 이상 없습니다/)).toBeTruthy()
+  expect(within(gone!).queryByRole('button', { name: /다시/ })).toBeNull()
+  expect(within(gone!).queryByText(/모델 판단/)).toBeNull()
+  open(late!)
+  await waitFor(() => expect(requests.at(-1)?.searchParams.get('execution_id')).toBe('late'))
+  act(() => { bumpPermissionRevision() })
+  await waitFor(() => expect(view.queryByRole('list', { name: '기억 도구 실행 기록' })).toBeNull())
+  await act(async () => { release(); await reply })
+  expect(requests.filter(url => url.searchParams.get('execution_id') === 'late')).toHaveLength(1)
+  expect(view.queryByText(/모델 판단/)).toBeNull()
+})
+
 it('recovers from a missing turn and checks a preview against the exact private execution on demand', async () => {
   authSession.value = makeSignedInSession({ role: 'admin' })
   const turnRef = 'trace#7'

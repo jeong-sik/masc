@@ -328,6 +328,16 @@ let test_any_other_call_lets_a_held_key_go () =
     check string "up as the step begins" "9╣" (keys_seen stepped))
 ;;
 
+let test_a_held_key_goes_up_before_it_is_typed () =
+  with_key_watcher (fun base_path ->
+    ignore (press_timed ~base_path [ "x" ] ~hold:10 ~frames:10 : Tool_result.result);
+    let typed =
+      dispatch ~base_path "masc_dos_press"
+        [ ("keys", `List [ `String "x" ]); ("steps", `Int 400_000); ("until_ready", `Bool false) ]
+    in
+    check string "one whole stroke after the held one" "-\u{a1}-\u{a1}" (keys_seen typed))
+;;
+
 let test_keys_go_down_together_or_in_turn () =
   with_key_watcher (fun base_path ->
     let chord = press_timed ~base_path [ "x"; "space" ] ~hold:5 ~frames:10 in
@@ -799,6 +809,8 @@ let suites =
       ; test_case "a held key stays down between calls" `Quick
           test_a_key_stays_down_from_one_call_to_the_next
       ; test_case "another call lets a held key go" `Quick test_any_other_call_lets_a_held_key_go
+      ; test_case "a held key goes up before it is typed" `Quick
+          test_a_held_key_goes_up_before_it_is_typed
       ; test_case "keys together or in turn" `Quick test_keys_go_down_together_or_in_turn
       ; test_case "a timed press that cannot be" `Quick test_a_timed_press_that_cannot_be_is_refused
       ; test_case "a timed press gives a character" `Quick

@@ -371,7 +371,7 @@ readonly OCAML_MSX_SHA="db10afc4f79dfe876f6662a5602af5b53320d59a"
 # synthesizer is not saved, so a restored machine's held notes are silent until
 # keyed again. Also brings #236 (COMMAND.COM redirects stdout) and #244
 # (protected-mode interrupts through the IDT).
-# 25cb57d = ocaml-dos #279: Dos_machine.hold_keys keeps keys down until the
+# c4fde4d = ocaml-dos main after #279: Dos_machine.hold_keys keeps keys down until the
 # host lets them go, shift, ctrl and alt alone included, and watches_keys says
 # whether the program took the keyboard interrupt. Also brings the sound devices
 # of #246-#274 (Sound Blaster Pro 2 and 16, OPL3, Tandy, the parallel-port DACs,
@@ -379,7 +379,7 @@ readonly OCAML_MSX_SHA="db10afc4f79dfe876f6662a5602af5b53320d59a"
 # Dos_audio.wav_header now takes ~channels. A newline named as one character is
 # Enter (#276), and opening a name DOS cannot hold is error 2 (#277). Snapshot
 # format stays 45.
-readonly OCAML_DOS_SHA="25cb57d5a0559054c1e4f76a7544e56e470ae258"
+readonly OCAML_DOS_SHA="c4fde4d814984b5bbe84a7646a63e633f6ae27eb"
 # cohttp-eio 6.2.1 carries the partial body read fix and typed response-head
 # errors. The latter lets browser-host distinguish peer EOF (retryable) from
 # malformed HTTP (answered, do not replay). Keep this pin until both changes

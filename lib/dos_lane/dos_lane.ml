@@ -1645,6 +1645,9 @@ let press_resolved st ~who ~keys ~budget ~until_ready =
         match append_entry st { at_step = st.steps; who; key_name = name } with
         | Error message -> not_taken := Some message
         | Ok () ->
+          (* A timed press can have left this very key down. It goes up before
+             it is typed, not in the middle of the new stroke. *)
+          Dos_machine.hold_keys st.m [];
           Dos_machine.push_key st.m word;
           let ran = advance st ~budget:(min budget left) ~stop in
           total := !total + ran.steps_run;
@@ -1780,6 +1783,10 @@ let press_timed_on st ~who ~keys timed =
           match deed with
           | Play.Press (_, finger) -> down @ [ finger ], ran
           | Play.Release (_, finger) -> List.filter (fun other -> other <> finger) down, ran
+          (* What is left of a call whose hold fills it. No time passes, so the
+             program sees nothing; a run that named the keys here would let go
+             of them, and holding on from call to call would tap instead. *)
+          | Play.Run 0 -> down, ran
           | Play.Run frames ->
             let more = run_frames st ~down ~frames in
             ( down

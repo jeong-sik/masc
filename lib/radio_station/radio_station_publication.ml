@@ -118,22 +118,12 @@ let changes before after =
     | verb, names -> Some (verb ^ " " ^ String.concat ", " names))
   |> String.concat "; "
 
-(* This explanation is reached only after both comparisons have refused
-   publication. No connection's name or wake mode selects an upgrade. *)
-let refusal installed plain steered =
-  let publish = "Publish it once by hand with its options" in
-  let subject = "The station's webhooks" in
-  let who, difference, action =
-    if equal plain steered then subject, changes installed plain, publish
-    else
-      match absent_from plain installed, absent_from steered installed with
-      | [], _ when absent_from installed plain = [] && absent_from plain steered <> [] ->
-        subject, changes installed plain, publish
-      | _ :: _, [] -> subject, changes installed steered, publish ^ " and --steer"
-      | [], _ | _ :: _, _ :: _ ->
-        "Without --steer the station's webhooks", changes installed plain,
-        publish ^ ". If you used --steer, keep it. With --steer the changes are: " ^ changes installed steered in
-  Table.error "%s would change: %s. %s. After that it follows MASC again." who difference action
+let publish ~steer =
+  "Publish it once by hand with its options" ^ (if steer then " and --steer" else "")
+
+let refusal ~steer installed planned =
+  Table.error "The station's webhooks would change: %s. %s. After that it follows MASC again."
+    (changes installed planned) (publish ~steer)
 
 let upgrade ~declaration ~plain ~steered =
   let* installed = webhooks declaration in
@@ -141,7 +131,24 @@ let upgrade ~declaration ~plain ~steered =
   let* steered = webhooks steered in
   if equal installed plain then Ok false
   else if equal installed steered then Ok true
-  else refusal installed plain steered
+  else if equal plain steered then refusal ~steer:false installed plain
+  else
+    Table.error
+      "Without --steer the station's webhooks would change: %s. %s. If you used --steer, keep it. \
+       With --steer the changes are: %s. After that it follows MASC again."
+      (changes installed plain) (publish ~steer:false) (changes installed steered)
+
+let follow ~declaration ~previous ~planned ~steer =
+  let* installed = webhooks declaration in
+  let* previous = webhooks previous in
+  let* planned = webhooks planned in
+  if equal installed previous then Ok (changes installed planned)
+  else if equal installed planned then
+    (* The new roster can coincide with an operator edit. This still
+       provides no authority to replace the installed declaration. *)
+    Table.error "The station's webhooks differ from the previous package: %s. %s."
+      (changes previous installed) (publish ~steer)
+  else refusal ~steer installed planned
 
 let guest_additions ~declaration ~planned ~permitted =
   let* installed = webhooks declaration in

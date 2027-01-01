@@ -53,3 +53,11 @@ val extend : t -> installed:string -> connect_guests:string list -> (string, str
     no cable. With explicit guests, consider just their invitations and
     planned returns. Each such output must be unused or connected once
     to that guest's inbox. Refuse unknown panelists and conflicting ids. *)
+
+val follow : before:t -> after:t -> installed:string -> (string, string) result
+(** Follow a change in the roster of one installation. Add new private
+    outputs and listener request destinations. Remove a departed route
+    only if its complete installed table still matches [before]. Leave
+    review routes, operator edits and deliberate omissions alone, even
+    when [after] changes the wake policy. Refuse conflicting connections
+    and any edit that would lose comments or change unrelated TOML. *)

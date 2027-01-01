@@ -989,7 +989,8 @@ def _without_cables(installed: str, gone: set[str]) -> str:
     expected["cables"] = [cable for cable in expected["cables"] if cable["id"] not in gone]
     lines = installed.splitlines(keepends=True)
     starts = [*(i for i, line in enumerate(lines) if _is_header(line)), len(lines)]
-    for start, end in reversed([*zip(starts, starts[1:])]):
+    cut: set[int] = set()
+    for start, end in zip(starts, starts[1:]):
         while not lines[end - 1].strip() or lines[end - 1].lstrip().startswith("#"):
             end -= 1
         try:
@@ -997,10 +998,9 @@ def _without_cables(installed: str, gone: set[str]) -> str:
         except tomllib.TOMLDecodeError:
             continue
         if len(cables) == 1 and cables[0].get("id") in gone:
-            if start > 0 and not lines[start - 1].strip():
-                start -= 1
-            del lines[start:end]
-    rest = "".join(lines)
+            blank_above = start > 0 and not lines[start - 1].strip()
+            cut.update(range(start - blank_above, end))
+    rest = "".join(line for i, line in enumerate(lines) if i not in cut)
     if {"cables": [], **tomllib.loads(rest)} != expected:
         raise ValueError("Cannot take the cables of a person who left out of the patch. Check its layout.")
     return rest

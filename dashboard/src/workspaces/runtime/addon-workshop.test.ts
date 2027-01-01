@@ -309,6 +309,35 @@ it('lists every page of one\'s own space from the newest, by state, with its pag
   expect(posts).toHaveLength(0)
 })
 
+it('rejects inconsistent worker entries instead of opening the same run for two pages or inventing a date', () => {
+  for (const wrong of [
+    { ...publicPage, run: waitingPage.run },
+    { ...pausedPage, key: '@studio/other', run: waitingPage.run },
+    { ...pausedPage, key: waitingPage.key },
+    { ...publicPage, run: false }, { ...pausedPage, key: 1 },
+    { ...publicPage, revised: '2026-02-29' }, { ...publicPage, revised: '2024-02-30' },
+    { ...publicPage, revised: 'yesterday' }, { ...publicPage, worked_at: '0' },
+    { ...publicPage, worked_at: Number.MAX_VALUE }, { ...pausedPage, headline: 12 },
+  ]) {
+    expect(shelfOf('studio', [shelf([waitingPage, wrong])])).toBe('unreadable')
+  }
+  expect(shelfOf('studio', [{ ...shelf([publicPage]), observed_at: Number.MAX_VALUE }])).toBe('unreadable')
+  const view = render(form([documents, row, shelf([waitingPage, { ...publicPage, run: waitingPage.run }])]))
+  fireEvent.click(view.getByRole('button', { name: '내 페이지' }))
+  const own = within(view.getByRole('region', { name: '내 페이지' }))
+  expect(own.queryByRole('listitem')).toBeNull()
+  fireEvent.click(own.getByRole('button', { name: '목록 다시 불러오기' }))
+  expect(refresh).toHaveBeenCalledTimes(1)
+
+  const leapDay = { ...publicPage, revised: '2024-02-29', worked_at: null, run: null }
+  const older = { ...waitingPage, revised: null, worked_at: new Date(2024, 1, 28, 23, 59).getTime() / 1000 }
+  view.rerender(form([documents, row, shelf([older, leapDay])]))
+  const items = within(view.getByRole('region', { name: '내 페이지' })).getAllByRole('listitem')
+  expect(items.map(item => item.querySelector('strong')!.textContent)).toEqual(['기어', '달의 한쪽'])
+  expect(within(items[0]!).getByText(/2월 29일/)).toBeTruthy()
+  expect(within(items[1]!).getByText(/2월 28일/)).toBeTruthy()
+})
+
 it('tells a list it cannot read from a worker that offers none, also to who opens the workshop then', () => {
   for (const wrong of [{ ...waitingPage, work: 'elsewhere' }, { ...waitingPage, work: undefined }, { ...waitingPage, work: null }, { ...publicPage, key: undefined }, publicPage]) {
     expect(shelfOf('studio', [shelf([publicPage, JSON.parse(JSON.stringify(wrong))])])).toBe('unreadable')

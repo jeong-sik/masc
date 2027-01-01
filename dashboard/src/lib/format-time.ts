@@ -77,6 +77,13 @@ function parseIsoMs(raw: string): number {
   return parsed
 }
 
+/** A civil date at UTC midnight. Reject dates that would roll into another month. */
+export function calendarDayUtc(value: string): Date | undefined {
+  if (!CALENDAR_DAY_PATTERN.test(value)) return
+  const date = new Date(value)
+  return Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === value ? date : undefined
+}
+
 /** Local midnight of `YYYY-MM-DD`, or null when it names no real day (`2026-02-30`). */
 function localMidnightOfCalendarDay(raw: string): number | null {
   const match = CALENDAR_DAY_PATTERN.exec(raw)

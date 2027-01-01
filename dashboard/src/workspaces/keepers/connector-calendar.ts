@@ -1,4 +1,5 @@
 import { googleCollection, googleRows } from './connector-google'
+import { calendarDayUtc } from '../../lib/format-time'
 import { asRecord, asString } from '../../lib/json-coerce'
 import { hasError, list, meta, operations, serviceLink, single, type ConnectorItem, type Registration, type Row, type Template } from './connector-model'
 
@@ -34,17 +35,11 @@ function repeatedTime(date: Date) {
   })
 }
 
-function day(value: string) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return
-  const d = new Date(value)
-  return Number.isFinite(d.valueOf()) && d.toISOString().slice(0, 10) === value ? d : undefined
-}
-
 // Calendar all-day dates are civil dates. Applying the browser time zone
 // here would move a date to the previous day in some workspaces.
 function dates(start: string, end?: string) {
-  const first = day(start)
-  const last = end && day(end)
+  const first = calendarDayUtc(start)
+  const last = end && calendarDayUtc(end)
   if (!first || (end && (!last || last <= first))) return
   if (last) last.setUTCDate(last.getUTCDate() - 1)
   const through = last && last.toISOString().slice(0, 10)
@@ -53,7 +48,7 @@ function dates(start: string, end?: string) {
 
 function moment(raw: string, zone?: string) {
   const parts = /^(\d{4}-\d\d-\d\d)T([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d(?:\.\d+)?)?(Z|[+-]\d\d:\d\d)?$/.exec(raw)
-  if (!parts || !day(parts[1]!)) return
+  if (!parts || !calendarDayUtc(parts[1]!)) return
   if (!parts[4]) {
     // A wall time supplied with an IANA zone cannot be safely interpreted
     // as a browser-local instant. Keep its given date and time together.

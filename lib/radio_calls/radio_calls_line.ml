@@ -21,12 +21,12 @@ let longest_key = 4096
 let most = 2048
 let patience ~tried = if tried then 20.0 else 5.0
 
-let key t ~output =
+let key ~workspace ~installation ~output =
   (* Recheck the whole private path from the workspace on each attempt.
      A parent of the output folder may have been replaced since installation. *)
-  let path = List.fold_left Filename.concat t.workspace
-      [ "secrets"; "lane-webhooks"; t.installation; output; "signing" ] in
-  let ownership_root = t.workspace and owner_uid = Unix.geteuid () in
+  let path = List.fold_left Filename.concat workspace
+      [ "secrets"; "lane-webhooks"; installation; output; "signing" ] in
+  let ownership_root = workspace and owner_uid = Unix.geteuid () in
   (* Reject oversized files before allocating their contents. Check the
      actual read against the same descriptor metadata, including its mode. *)
   match Fs_compat.observe_owned_regular_file ~owner_uid ~ownership_root path with
@@ -38,6 +38,10 @@ let key t ~output =
     match Fs_compat.load_owned_regular_file_with_snapshot ~owner_uid ~single_link:true ~ownership_root path with
     | Ok (Some file) when Fs_compat.equal_owned_regular_file_snapshot seen file.snapshot -> Ok file.content
     | Error _ | Ok (None | Some _) -> Error "could not confirm the private signing key"
+
+let check_key ~workspace ~installation ~output =
+  let+ _ = key ~workspace ~installation ~output in
+  ()
 
 let status = function
   | 202 -> Laws.S_kept
@@ -71,7 +75,7 @@ let ask t ~key ~completed ({ output; body; event } : Letter.t) =
     answer, Masc_http_client.failure_to_string failure
 
 let post t ~completed (letter : Letter.t) =
-  match key t ~output:letter.output with
+  match key ~workspace:t.workspace ~installation:t.installation ~output:letter.output with
   | Error reason -> Laws.A_no_line, reason
   | Ok key -> ask t ~key ~completed letter
 

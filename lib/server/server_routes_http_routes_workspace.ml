@@ -937,14 +937,37 @@ let git_printed_too_much ~path detail =
   observe_workspace_route_failure ~site:"git_run" ~path (Failure detail);
   `Payload_too_large, json_error detail
 
-(* A blame that fails reads as no history: Git refuses to blame a file it does
-   not track yet. One that ran out of time or printed too much says so instead. *)
-let git_blame_answer ~cwd args answer =
-  match git_read ~cwd args with
-  | Ok lines -> `OK, answer lines
+let blame_answer ~path lines =
+  match Server_git_blame.response ~file_path:path lines with
+  | Ok body -> `OK, body
+  | Error detail ->
+    observe_workspace_route_failure ~site:"git_blame" ~path (Failure detail);
+    `Internal_server_error, json_error Http_error_body.internal_server_error
+
+(* An untracked file and a branch with no commit have no attribution.
+   A failed Git command alone establishes neither. *)
+let no_blame_source ~unborn ~index =
+  match unborn () with
+  | Ok true -> true
+  | Error _ -> false
+  | Ok false ->
+    match index () with
+    | Ok [] -> true
+    | Ok (_ :: _) | Error _ -> false
+
+let git_blame_answer ~cwd rel =
+  let read args = git_read ~cwd (args @ [ "--"; rel ]) in
+  match read Server_git_blame.args with
+  | Ok lines -> blame_answer ~path:rel lines
   | Error (Repo_git.Read_failed detail) ->
-    observe_workspace_route_failure ~site:"git_run" ~path:cwd (Failure detail);
-    `OK, answer []
+    if no_blame_source
+         ~unborn:(fun () -> Repo_git.no_commit_yet_at ~local_path:cwd ())
+         ~index:(fun () -> read Server_git_blame.index_args)
+    then blame_answer ~path:rel []
+    else begin
+      observe_workspace_route_failure ~site:"git_blame" ~path:cwd (Failure detail);
+      `Internal_server_error, json_error Http_error_body.internal_server_error
+    end
   | Error (Repo_git.Read_timed_out detail) -> git_timed_out ~path:cwd detail
   | Error (Repo_git.Read_too_large detail) -> git_printed_too_much ~path:cwd detail
 
@@ -2052,122 +2075,6 @@ module For_testing = struct
   let save_workspace_file_before_publication = save_workspace_file_before_publication
 end
 
-(* --- Blame parsing: collect per-line then group adjacent same-author ranges --- *)
-
-type blame_entry = { bl_line: int; bl_author: string; bl_time: int64 }
-
-(* [git blame --porcelain] emits one header line per source line:
-   "<40-hex sha> <orig-line> <final-line>[ <group-size>]". The commit
-   metadata block (author, author-time, ...) follows only the FIRST header
-   of each sha; later occurrences repeat the bare header. So line->commit
-   pairs and sha->metadata must be collected separately and joined at the
-   end — attributing metadata to whichever header happened to precede it
-   assigns lines to the wrong commit. *)
-let is_hex_digit = function '0' .. '9' | 'a' .. 'f' -> true | _ -> false
-
-let parse_blame_header line =
-  match String.split_on_char ' ' line with
-  | sha :: _orig_line :: final_line :: rest
-    when String.length sha = 40 && String.for_all is_hex_digit sha -> (
-      match int_of_string_opt final_line with
-      | Some n when n > 0 ->
-        let group_size = match rest with
-          | gs :: _ -> (match int_of_string_opt gs with Some g when g > 0 -> g | _ -> 1)
-          | [] -> 1
-        in
-        Some (sha, n, group_size)
-      | Some _ | None -> None)
-  | _ -> None
-
-module Sha_map = Map.Make (String)
-
-let parse_blame_porcelain lines =
-  let update_metadata metadata sha f =
-    let current =
-      match Sha_map.find_opt sha metadata with
-      | Some value -> value
-      | None -> (None, None)
-    in
-    Sha_map.add sha (f current) metadata
-  in
-  let rec collect cur_sha metadata acc remaining =
-    match remaining with
-    | [] -> metadata, List.rev acc
-    | hd :: tl -> (
-      match parse_blame_header hd with
-      | Some (sha, final_line, _group_size) ->
-        (* Porcelain still emits a header for every final line. The counted
-           first header only scopes the following metadata block; expanding it
-           would duplicate the later bare headers and corrupt attribution. *)
-        collect (Some sha) metadata ((final_line, sha) :: acc) tl
-      | None ->
-        let metadata =
-          match cur_sha with
-          | Some sha when String.starts_with ~prefix:"author " hd ->
-            let author = String.sub hd 7 (String.length hd - 7) in
-            update_metadata metadata sha (fun (_, time) -> (Some author, time))
-          | Some sha when String.starts_with ~prefix:"author-time " hd ->
-            let ts = String.sub hd 12 (String.length hd - 12) in
-            (match Int64.of_string_opt ts with
-             | Some n -> update_metadata metadata sha (fun (author, _) -> (author, Some n))
-             | None -> metadata)
-          | Some _ | None -> metadata
-        in
-        collect cur_sha metadata acc tl)
-  in
-  let metadata, line_shas = collect None Sha_map.empty [] lines in
-  line_shas
-  |> List.filter_map (fun (line, sha) ->
-       match Sha_map.find_opt sha metadata with
-       | Some (Some author, Some time) ->
-         Some { bl_line = line; bl_author = author; bl_time = time }
-       | Some (None, _) | Some (_, None) | None -> None)
-
-let blame_entry_to_json file_path ~line_start ~line_end ~author ~time =
-  `Assoc [ ("file_path", `String file_path)
-         ; ("line_start", `Int line_start); ("line_end", `Int line_end)
-         ; ("keeper_id", `String author)
-         ; ("timestamp_ms", `Int (Int64.to_int time * 1000))
-         ; ("kind", `String "edit") ]
-
-let group_blame_entries file_path entries =
-  let sorted = List.sort (fun a b -> Int.compare a.bl_line b.bl_line) entries in
-  let rec go current_start current_end current_author current_time acc remaining =
-    match remaining with
-    | [] ->
-      (match current_start with
-       | Some s ->
-         let json = blame_entry_to_json file_path
-           ~line_start:s ~line_end:current_end
-           ~author:current_author ~time:current_time in
-         List.rev (json :: acc)
-       | None -> List.rev acc)
-    | hd :: tl ->
-      match current_start with
-      | Some s when hd.bl_author = current_author && hd.bl_line = current_end + 1 ->
-        go (Some s) hd.bl_line current_author hd.bl_time acc tl
-      | Some s ->
-        let json = blame_entry_to_json file_path
-          ~line_start:s ~line_end:current_end
-          ~author:current_author ~time:current_time in
-        go (Some hd.bl_line) hd.bl_line hd.bl_author hd.bl_time (json :: acc) tl
-      | None ->
-        go (Some hd.bl_line) hd.bl_line hd.bl_author hd.bl_time acc tl
-  in
-  go None 0 "" 0L [] sorted
-
-module For_testing_blame = struct
-  type entry = blame_entry = {
-    bl_line : int;
-    bl_author : string;
-    bl_time : int64;
-  }
-
-  let parse_blame_header = parse_blame_header
-  let parse_blame_porcelain = parse_blame_porcelain
-  let group_blame_entries = group_blame_entries
-end
-
 (* --- Log parsing --- *)
 
 module For_testing_sandbox = struct
@@ -2712,6 +2619,38 @@ let handle_workspace_file_post
        | _ -> invalid ())
     | _ -> invalid ())
 
+let sandbox_no_commit_yet ~state ~name ~base ~path =
+  let open Result.Syntax in
+  let* host_dir, _file_name = sandbox_file ~base path in
+  let* answer =
+    sandbox_git ~state ~name ~host_dir ~pathspec:Keeper_sandbox_tree_search.No_path
+      ~max_bytes:sandbox_git_list_max_bytes Repo_git.no_commit_yet_args
+  in
+  Result.map_error (fun detail -> Sandbox_unreadable detail)
+    (Repo_git.no_commit_yet_of_porcelain_v2_z answer.git_output)
+
+let sandbox_blame_lines ~state ~name ~base ~path =
+  match
+    sandbox_file_view_with_history ~state ~name ~base ~path ~must_exist:true
+      ~max_bytes:sandbox_git_text_max_bytes ~history:sandbox_blame_history_args
+      Server_git_blame.args
+  with
+  | Error (Sandbox_git_failed _) as failure ->
+    let index () =
+      sandbox_file_view ~state ~name ~base ~path ~must_exist:true
+        ~max_bytes:sandbox_git_list_max_bytes Server_git_blame.index_args
+      |> Result.map fst
+    in
+    if no_blame_source ~unborn:(fun () -> sandbox_no_commit_yet ~state ~name ~base ~path) ~index
+    then Ok ([], path)
+    else failure
+  | Ok _ as result -> result
+  | Error
+      (( Sandbox_invalid_path | Sandbox_directory_unavailable | Sandbox_repository_unavailable
+      | Sandbox_no_git | Sandbox_keeper_unavailable | Sandbox_file_missing
+      | Sandbox_history_missing | Sandbox_not_running _ | Sandbox_unreadable _ ) as failure) ->
+    Error failure
+
 let handle_git_blame_get
     (state : Server_route.state)
     (request : Httpun.Request.t)
@@ -2735,23 +2674,11 @@ let handle_git_blame_get
   else
     match source with
     | `Sandbox name ->
-      (match
-         sandbox_file_view_with_history ~state ~name ~base ~path:file_path ~must_exist:true
-           ~max_bytes:sandbox_git_text_max_bytes ~history:sandbox_blame_history_args
-           [ "blame"; "--porcelain"; "--no-textconv" ]
-       with
+      (match sandbox_blame_lines ~state ~name ~base ~path:file_path with
        | Ok (lines, rel) ->
-         json_response_with_source ~status:`OK ~source request reqd
-           (`List (group_blame_entries rel (parse_blame_porcelain lines)))
-       | Error (Sandbox_git_failed detail) ->
-         (* As on the host: a file Git cannot blame has no attribution. *)
-         observe_workspace_route_failure ~site:"sandbox_blame" ~path:file_path (Failure detail);
-         json_response_with_source ~status:`OK ~source request reqd (`List [])
-       | Error
-           (( Sandbox_invalid_path | Sandbox_directory_unavailable | Sandbox_repository_unavailable
-            | Sandbox_no_git | Sandbox_keeper_unavailable | Sandbox_file_missing
-            | Sandbox_history_missing | Sandbox_not_running _ | Sandbox_unreadable _ ) as
-            failure) ->
+         let status, body = blame_answer ~path:rel lines in
+         json_response_with_source ~status ~source request reqd body
+       | Error failure ->
          respond_sandbox_failure ~site:"sandbox_blame" ~path:file_path
            ~repository_message:"No git repository under this scope owns that path" request reqd
            failure)
@@ -2771,9 +2698,7 @@ let handle_git_blame_get
          let rel = rel_under repo_root safe.lexical_path in
          respond_work_with_source ~source request reqd
            (Pool_work.io ~name:__FUNCTION__ (fun () ->
-              git_blame_answer ~cwd:repo_root [ "blame"; "--porcelain"; "--"; rel ]
-                (fun lines ->
-                   `List (group_blame_entries rel (parse_blame_porcelain lines)))))))
+              git_blame_answer ~cwd:repo_root rel))))
 
 let git_log_answer ~path lines =
   match Server_git_log.response lines with
@@ -2786,21 +2711,16 @@ let git_log_answer ~path lines =
    fails both where the branch has no commit yet, which is an empty history,
    and where it cannot read the checkout, which is not. *)
 let sandbox_log_lines ~state ~name ~base ~path ~limit =
-  let open Result.Syntax in
   match
     sandbox_file_view ~state ~name ~base ~path ~must_exist:false ~max_bytes:sandbox_git_log_max_bytes
       (Server_git_log.args ~limit)
   with
   | Ok (lines, _rel) -> Ok lines
   | Error (Sandbox_git_failed _ as failure) ->
-    let* host_dir, _file_name = sandbox_file ~base path in
-    let* answer =
-      sandbox_git ~state ~name ~host_dir ~pathspec:Keeper_sandbox_tree_search.No_path
-        ~max_bytes:sandbox_git_list_max_bytes Repo_git.no_commit_yet_args
-    in
-    (match Repo_git.no_commit_yet_of_porcelain_v2_z answer.git_output with
+    (match sandbox_no_commit_yet ~state ~name ~base ~path with
      | Ok true -> Ok []
-     | Ok false | Error _ -> Error failure)
+     | Ok false -> Error failure
+     | Error status_failure -> Error status_failure)
   | Error
       (( Sandbox_invalid_path | Sandbox_directory_unavailable | Sandbox_repository_unavailable
       | Sandbox_no_git | Sandbox_keeper_unavailable | Sandbox_file_missing

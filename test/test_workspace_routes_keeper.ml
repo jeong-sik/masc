@@ -444,7 +444,7 @@ let test_valid_ref_rejects_oversize () =
 
 (* --- blame --porcelain parsing --- *)
 
-module B = W.For_testing_blame
+module B = Server_git_blame
 
 let sha_a = "4f03f7437bab0d9926bf5f373d7e39259a663a8a"
 let sha_b = "9b2c33d4e5f60718293a4b5c6d7e8f9012345678"
@@ -475,74 +475,72 @@ let porcelain_fixture =
   ; "\tline four"
   ]
 
-let test_blame_header_with_count () =
-  Alcotest.(check (option (triple string int int)))
-    "header with group size parses final line"
-    (Some (sha_a, 1, 2))
-    (B.parse_blame_header (sha_a ^ " 1 1 2"))
-
-let test_blame_header_without_count () =
-  Alcotest.(check (option (triple string int int)))
-    "bare repeated header parses final line"
-    (Some (sha_a, 2, 1))
-    (B.parse_blame_header (sha_a ^ " 2 2"))
-
-let test_blame_header_rejects_non_headers () =
-  List.iter
-    (fun line ->
-      Alcotest.(check (option (triple string int int)))
-        (Printf.sprintf "non-header rejected: %S" line)
-        None
-        (B.parse_blame_header line))
-    [ "author Alice"
-    ; "author-time 1700000100"
-    ; "\tline content 12 34"
-    ; "filename file.txt"
-    ; String.sub sha_a 0 39 ^ " 1 1"
-    ; sha_a ^ " 1 zero"
-    ; sha_a
-    ]
+let blame_spans lines =
+  match B.response ~file_path:"file.txt" lines with
+  | Error reason -> Alcotest.fail reason
+  | Ok body -> Yojson.Safe.Util.to_list body
 
 let test_blame_porcelain_sha_join () =
-  let entries = B.parse_blame_porcelain porcelain_fixture in
-  Alcotest.(check int) "all four lines attributed" 4 (List.length entries);
-  let by_line n = List.find (fun e -> e.B.bl_line = n) entries in
-  Alcotest.(check string) "line 1 author" "Alice" (by_line 1).B.bl_author;
-  Alcotest.(check string) "line 2 author from repeated bare header" "Alice"
-    (by_line 2).B.bl_author;
-  Alcotest.(check string) "line 3 author" "Bob" (by_line 3).B.bl_author;
-  Alcotest.(check int64) "line 1 time" 1700000100L (by_line 1).B.bl_time;
-  Alcotest.(check int64) "line 3 time" 1700000200L (by_line 3).B.bl_time
+  let open Yojson.Safe.Util in
+  let spans = blame_spans porcelain_fixture in
+  let ranges =
+    List.map (fun row ->
+        (member "line_start" row |> to_int, member "line_end" row |> to_int,
+         member "author" row |> to_string)) spans in
+  Alcotest.(check (list (triple int int string))) "repeated headers refer to the right commit"
+    [ 1, 2, "Alice"; 3, 3, "Bob"; 4, 4, "Alice" ] ranges;
+  Alcotest.(check (list int)) "each commit keeps its time"
+    [ 1_700_000_100_000; 1_700_000_200_000; 1_700_000_100_000 ]
+    (List.map (fun row -> member "timestamp_ms" row |> to_int) spans)
 
-let test_blame_porcelain_repeated_sha () =
-  let entries = B.parse_blame_porcelain porcelain_fixture in
-  let line4 = List.find (fun e -> e.B.bl_line = 4) entries in
-  Alcotest.(check string)
-    "line 4 (bare repeated sha_a header after Bob's metadata) is Alice's"
-    "Alice" line4.B.bl_author;
-  Alcotest.(check int64) "line 4 keeps sha_a's time" 1700000100L line4.B.bl_time
+let test_blame_refuses_incomplete_groups () =
+  let first = [ sha_a ^ " 1 1 1"; "author Alice"; "author-time 1"; "\tfirst" ] in
+  let detail = [ "author Bob"; "author-time 2"; "\tsecond" ] in
+  let head = sha_b ^ " 2 2 1" in
+  let refuses lines =
+    Alcotest.(check bool) "no successful subsequence of a broken blame" true
+      (Result.is_error (B.response ~file_path:"a.txt" lines)) in
+  List.iter (fun group -> refuses (first @ group))
+    [ [ head; "author Bob"; "\tsecond" ]
+    ; [ head; "author-time 2"; "\tsecond" ]
+    ; [ head; "author Bob"; "author-time 2" ]
+    ; [ head; "author Bob"; "author Eve"; "author-time 2"; "\tsecond" ]
+    ; [ head; "author Bob"; "author-time " ^ string_of_int max_int; "\tsecond" ]
+    ; [ sha_a ^ " 2 2 1"; "author Eve"; "author-time 2"; "\tsecond" ]
+    ; (sha_b ^ " 2 2 2") :: detail
+    ; (sha_b ^ " 2 2 2") :: (detail @ [ sha_a ^ " 3 3"; "\tthird" ])
+    ; (sha_b ^ " 2 2 2") :: (detail @ [ sha_b ^ " 3 4"; "\tthird" ])
+    ; (sha_b ^ " 2 1 1") :: detail
+    ; (sha_b ^ " 2 3 1") :: detail
+    ; (sha_b ^ " 2 2 0") :: detail
+    ; (sha_b ^ " 2 2 bogus") :: detail
+    ; (sha_b ^ " 0 2 1") :: detail
+    ; [ "author Alice" ]; [ "author-time 1700000100" ]; [ "\tline content 12 34" ]
+    ; [ "filename file.txt" ]; [ String.sub sha_a 0 39 ^ " 1 2 1" ]
+    ; [ sha_a ^ " 1 zero" ]; [ sha_a ]; [ sha_a ^ " 2 2"; "\tbare header" ]
+    ];
+  refuses [ sha_b ^ " 1 1 1"; "\tno earlier metadata" ]
 
-let test_blame_porcelain_omits_incomplete_metadata () =
-  let lines =
-    [ sha_a ^ " 1 1 1"
-    ; "author Alice"
-    ; "\tline one"
-    ; sha_b ^ " 2 2 1"
-    ; "author-time 1700000200"
-    ; "\tline two"
-    ]
+let test_blame_distinct_commits_and_worktree () =
+  let open Yojson.Safe.Util in
+  let group name line time =
+    [ Printf.sprintf "%s 1 %d 1" name line; "author Alice"; "author-time " ^ time; "\t" ] in
+  let spans =
+    blame_spans (group sha_a 1 "100" @ group sha_b 2 "100" @ group (String.make 40 '0') 3 "110")
   in
-  Alcotest.(check int)
-    "no fabricated author or timestamp for incomplete metadata"
-    0
-    (List.length (B.parse_blame_porcelain lines))
-
-let test_blame_group_adjacent () =
-  let entries = B.parse_blame_porcelain porcelain_fixture in
-  let grouped = B.group_blame_entries "file.txt" entries in
-  Alcotest.(check int)
-    "lines 1-2 fold into one range; 3 and 4 stay separate" 3
-    (List.length grouped)
+  match spans with
+  | [ a; b; local ] ->
+    Alcotest.(check string) "first" sha_a (member "hash" a |> to_string);
+    Alcotest.(check string) "second" sha_b (member "hash" b |> to_string);
+    Alcotest.(check string) "no commit" "uncommitted" (member "kind" local |> to_string);
+    List.iter (fun key ->
+        Alcotest.(check bool) "a worktree line has no commit metadata" false
+          (List.mem_assoc key (to_assoc local))) [ "hash"; "timestamp_ms"; "author"; "keeper_id" ];
+    let longer = String.make 64 'b' in
+    let long = blame_spans (group longer 1 "0") in
+    Alcotest.(check (list string)) "full 64-digit object name" [longer]
+      (List.map (fun row -> member "hash" row |> to_string) long)
+  | _ -> Alcotest.fail "a commit boundary disappeared"
 
 (* ─── a Keeper whose tree is in its sandbox (#57136) ──────────── *)
 
@@ -1136,11 +1134,11 @@ let test_git_views_on_a_checkout () =
      | Ok body ->
        Alcotest.(check int) "the file's one commit" 1
          Yojson.Safe.Util.(member "commits" body |> to_list |> List.length));
-    let blame = viewed "blame" (git_view ~root ~dir:sub ~pathspec:file [ "blame"; "--porcelain"; "--no-textconv" ]) in
+    let blame = viewed "blame" (git_view ~root ~dir:sub ~pathspec:file B.args) in
     Alcotest.(check string) "the path below the checkout" "sub/b.ml"
       (W.For_testing_sandbox_git.sandbox_git_rel blame "b.ml");
     Alcotest.(check int) "its one line attributed" 1
-      (List.length (B.parse_blame_porcelain (W.For_testing_sandbox_git.git_output_lines blame.git_output)));
+      (List.length (blame_spans (W.For_testing_sandbox_git.git_output_lines blame.git_output)));
     let diff =
       viewed "diff"
         (git_view ~root ~dir:sub ~pathspec:(S.File { name = "b.ml"; must_exist = false })
@@ -1729,20 +1727,10 @@ let () =
             test_workspace_failure_observer_reraises_cancelled
         ] )
     ; ( "blame_porcelain"
-      , [ Alcotest.test_case "header with group count" `Quick
-            test_blame_header_with_count
-        ; Alcotest.test_case "header without group count" `Quick
-            test_blame_header_without_count
-        ; Alcotest.test_case "rejects non-header lines" `Quick
-            test_blame_header_rejects_non_headers
-        ; Alcotest.test_case "attributes lines via sha table" `Quick
-            test_blame_porcelain_sha_join
-        ; Alcotest.test_case "repeated sha inherits its own metadata" `Quick
-            test_blame_porcelain_repeated_sha
-        ; Alcotest.test_case "omits incomplete metadata" `Quick
-            test_blame_porcelain_omits_incomplete_metadata
-        ; Alcotest.test_case "groups adjacent same-author lines" `Quick
-            test_blame_group_adjacent
+      , [ Alcotest.test_case "one commit returns after another" `Quick test_blame_porcelain_sha_join
+        ; Alcotest.test_case "no partial line history" `Quick test_blame_refuses_incomplete_groups
+        ; Alcotest.test_case "same author and independent local edit" `Quick
+            test_blame_distinct_commits_and_worktree
         ] )
     ; ( "valid_git_ref"
       , [ Alcotest.test_case "main"              `Quick test_valid_ref_main

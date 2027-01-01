@@ -863,6 +863,7 @@ let () =
         station "a substitute sees only complete turns accepted for this slot" test_relief_history;
         station "a closed microphone clears recent citations" Radio_aircheck_cases.interruption;
         station "no private report without both start numbers" Radio_aircheck_cases.incomplete;
+        station "a report sets the chosen songs beside the played ones" Radio_aircheck_cases.songs;
         station "zero is a boundary but corrupt numbers are storage errors" Radio_aircheck_cases.corrupt;
         case "a reflection survives reopening and an identical retry"
           (fun ~state ~file:_ -> Radio_aircheck_cases.retry (using state)) ];

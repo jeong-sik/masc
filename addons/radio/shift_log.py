@@ -574,6 +574,35 @@ def _exchange(row, host_lines, start, end, continuous):
     }
 
 
+def chosen_songs(db, channel, start, end):
+    """The songs the team left for these hours, whoever presented them in the end."""
+    return [dict(row) for row in db.execute(
+        """SELECT c.track_id, t.artist, t.title, c.reason, c.chosen_by
+             FROM show_songs c JOIN tracks t ON t.id=c.track_id
+            WHERE c.channel=? AND c.slot_start=? AND c.slot_end=? ORDER BY c.position""",
+        (channel, start, end))]
+
+
+def played_songs(db, channel, start, end):
+    """What the channel played in the same hours, under the names it aired with.
+
+    The counts of a report stop where its presenter's turn does. A song the
+    team chose can have played before that turn, so this list goes by the hours.
+    """
+    return [dict(row) for row in db.execute(
+        """SELECT s.started_at, s.status,
+                  CASE WHEN s.status!='playing' THEN MIN(s.ends_at, s.started_at + s.duration) - s.started_at
+                  END AS seconds,
+                  s.track_id, COALESCE(c.artist, t.artist) AS artist, COALESCE(c.title, t.title) AS title,
+                  s.speaker AS played_by
+             FROM segments s
+             LEFT JOIN track_air_credits c ON c.segment_id=s.id
+             LEFT JOIN tracks t ON t.id=s.track_id
+            WHERE s.channel=? AND s.kind='track' AND s.started_at>=? AND s.started_at<?
+              AND s.ends_at>s.started_at AND s.status IN ('playing', 'finished', 'skipped')
+            ORDER BY s.started_at, s.rowid""", (channel, start, end))]
+
+
 def report(store, shift, *, offset, limit):
     channel, start, end = shift["channel"], shift["slot_start"], shift["slot_end"]
     # Public programme totals can use the booked occurrence. Only the
@@ -667,6 +696,8 @@ def report(store, shift, *, offset, limit):
                   "identity_source": "airtime" if recorded else "booking"},
         "presenter_starts": dict(presenter_starts),
         "tracks_started": tracks, "tracks_with_intro": introduced,
+        "song_list": chosen_songs(store.db, channel, start, end),
+        "songs": played_songs(store.db, channel, start, end),
         "station_breaks": dict(breaks), "originals_started": originals, "bulletins_started": bulletins,
         "questions_started": sum(r["asked_at"] >= start for r in turns),
         "answers_started": sum(r["replied_at"] is not None for r in turns),

@@ -138,6 +138,32 @@ let returned t ~host ~after ~question =
   | None -> None
   | Some turns -> List.find_opt (fun (at, id) -> at >= after && not (String.equal id question)) turns
 
+let song row =
+  let* at = Db.real_at row 0 in
+  let* status = Db.text_at row 1 in
+  let* seconds = Column.real_or_null_at row 2 in
+  let* track = Db.text_or_null_at row 3 in
+  let* artist = Db.text_or_null_at row 4 in
+  let* title = Db.text_or_null_at row 5 in
+  let+ speaker = Db.text_or_null_at row 6 in
+  let text = Option.fold ~none:`Null ~some:(fun value -> `String value) in
+  `Assoc [ "started_at", `Float at; "status", `String status;
+           "seconds", Option.fold ~none:`Null ~some:(fun value -> `Float value) seconds;
+           "track_id", text track; "artist", text artist; "title", text title; "played_by", text speaker ]
+
+let songs db ~channel ~start ~past =
+  Database.rows db
+    "SELECT s.started_at, s.status, \
+            CASE WHEN s.status!='playing' THEN MIN(s.ends_at,s.started_at+s.duration)-s.started_at END, \
+            s.track_id, COALESCE(c.artist,t.artist), COALESCE(c.title,t.title), s.speaker \
+     FROM segments s \
+     LEFT JOIN track_air_credits c ON c.segment_id=s.id \
+     LEFT JOIN tracks t ON t.id=s.track_id \
+     WHERE s.channel=? AND s.kind='track' AND s.started_at>=? AND s.started_at<? \
+       AND s.ends_at>s.started_at AND s.status IN ('playing','finished','skipped') \
+     ORDER BY s.started_at,s.rowid"
+    [ Db.text channel; Db.number start; Db.number past ] song
+
 let fields t ~observed =
   let counts table = `Assoc (List.map (fun (name, n) -> name, `Int n) (Names.bindings table)) in
   let c = t.coverage in

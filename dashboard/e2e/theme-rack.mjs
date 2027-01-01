@@ -613,6 +613,11 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
     cables: ['docs', 'ledger', 'machine', 'mail', 'secretary'].map(name =>
       wire(name, outJack(source, 'office-' + name), 'office-' + name)),
   }
+  const fan = {
+    ...patch, id: 'announce-work', name: '팀에 작업 전달',
+    cables: ['dawn', 'mist', 'office-docs', 'office-ledger', 'office-machine', 'office-mail', 'office-secretary']
+      .map(name => wire('fan-' + name, patch.cables[0].fromJack, name)),
+  }
   const saves = []
   const newer = { ...office, name: '서버에서 바꾼 결과 전달', revision: 'e'.repeat(64) }
   await page.route(url => url.origin === origin && url.pathname === '/graphql', async route => {
@@ -629,7 +634,7 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
       ...patch, id: 'inbound-docs', name: '작업 기록 보관',
       cables: [wire('archive', patch.cables[0].fromJack, 'office-docs', 'approval_clear')],
     }
-    json.data.patchbay.patches = [patch, saves.length ? newer : office, neighbour].map(p => ({ ...p, toml: renderPatchToml(p) }))
+    json.data.patchbay.patches = [patch, saves.length ? newer : office, neighbour, fan].map(p => ({ ...p, toml: renderPatchToml(p) }))
     const offer = (jack, exampleInput, ...signalCases) => ({ jack, produced: true, exampleInput, signalCases })
     const submission = { canNameActor: true, filters: ['GOAL_ID'], references: ['TASK', 'GOAL', 'VERIFICATION'] }
     const accepted = { ...submission, canNameActor: false, filters: ['GOAL_ID', 'VERDICT_APPROVED'] }
@@ -857,6 +862,34 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
   await connected.getByTestId('patchbay-cable-docs').waitFor({ state: 'attached' })
   assert.equal(await wires.count(), office.cables.length)
   assert.equal(saves.length, 1, 'Only the explicit save should have issued a write')
+
+  await page.getByTestId('patchbay-patch-select').selectOption(fan.id)
+  await page.getByTestId('patchbay-cable-fan-dawn').waitFor({ state: 'attached' })
+  if (await connected.count()) await page.getByTestId('pb-view-horizontal').click()
+  const corridor = shelf.locator('[data-pb-corridor]')
+  await corridor.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  // Find a place to pick every branch without hitting a neighbour, even on
+  // a phone where the receiver bank scrolls past the side of the chassis.
+  await page.waitForFunction(ids => {
+    const root = document.querySelector('[data-testid="patchbay-chassis"]')
+    const paths = ids.map(id => root.querySelector('[data-cable-id="' + id + '"] .pb-cable-hit'))
+    if (paths.some(path => !path)) return false
+    const { top, bottom } = root.querySelector('[data-pb-corridor]').getBoundingClientRect()
+    return paths.every(path => {
+      const length = path.getTotalLength()
+      const matrix = path.getScreenCTM()
+      const radius = parseFloat(getComputedStyle(path).strokeWidth) / 2
+      if (!(radius > 0)) return false
+      for (let d = 0; d < length; d += radius) {
+        const p = path.getPointAtLength(d)
+        const { y } = p.matrixTransform(matrix)
+        if (y > top + radius && y < bottom - radius
+          && !paths.some(other => other !== path && other.isPointInStroke(p))) return true
+      }
+      return false
+    })
+  }, fan.cables.map(c => c.id))
+  await capture(page, size + '-rack-fan-out')
 }
 
 export async function wireContrast(rack, name, state) {

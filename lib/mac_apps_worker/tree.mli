@@ -41,6 +41,10 @@ val holds_the_same : told -> _ item -> bool
 (** Nor is what it holds another by now, for one without a name. It is known by
     nothing else. *)
 
+val is_a_hint : hint:string -> chosen:(int * int) option -> string -> bool
+(** Whether this is no value of a field for a password. An empty one of Safari gives its
+    hint, and the caret is at the start then. *)
+
 val cut : frame -> frame -> frame option
 (** What of the second one is in the first. *)
 

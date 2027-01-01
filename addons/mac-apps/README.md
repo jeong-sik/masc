@@ -196,10 +196,14 @@ next text goes in there key by key. A field that does not tell both gets only ke
 start.
 
 A fill fails, too, when the field still holds what it did before, holds nothing, or does not
-say what it holds. What comes next would send that. When a field hides its text, or has made
-something else of it, as of a phone number that gets its dashes, the answer says so and the
-run goes on. A new password can be as long as the old one. The worker empties such a field
-first, and sees the new one come in.
+say what it holds. What comes next would send that. When an app has made something else of
+the text, as of a phone number that gets its dashes, the answer says so and the run goes on.
+
+A field for a password shows a dot for each letter, and not which one it is. The answer says
+so, and the run goes on when there are as many as there should be. One that was cut short is
+not sent. When the new password has as many letters as the old one, a fill empties the field
+first, and after keys the caret has to stand behind the text. Safari tells its page nothing of
+a password that is put there as a whole, so the worker types it there.
 
 After the keys for a page the worker compares the whole field with what it should hold. The
 step fails when the field still holds what it did before, holds nothing, or no longer says

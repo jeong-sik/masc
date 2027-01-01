@@ -2,6 +2,9 @@
     and after the selection left intact. *)
 type t
 
+val units : string -> int
+(** How far a range of macOS goes over this text: its UTF-16 code units. *)
+
 val expect :
   before:string -> selected:string option -> range:(int * int) option ->
   no_children:bool -> text:string -> t option

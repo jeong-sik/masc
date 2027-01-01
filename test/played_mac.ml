@@ -319,9 +319,11 @@ module Make () = struct
     if is_a_window it then Element it
     else match get it "AXParent" with Element parent -> listed_window parent | _ -> Nothing
 
-  (* macOS tells a text with its letters whole, and of a password only how many it has. *)
+  (* macOS tells a text with its letters whole, and of a password only how many it has. While there is none, Safari
+     tells the hint. *)
   let told it name = match get it name with
-    | Text text when name = "AXValue" && get it "AXSubrole" = Text "AXSecureTextField" ->
+    | Text text when name = "AXValue" && get it "AXSubrole" = Text "AXSecureTextField"
+                     && get it "AXPlaceholderValue" <> Text text ->
       Text (String.concat "" (List.map (Fun.const "\u{F79A}") (List.of_seq (String.to_seq text))))
     | Text text -> Text (Uunf_string.normalize_utf_8 `NFC text)
     | value -> value

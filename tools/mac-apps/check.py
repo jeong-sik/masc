@@ -211,6 +211,9 @@ def texts_go_in_as_they_are(s: Stage) -> None:
                       click(look.number('button "Save"'))))
     s.expect(s.texts() == {"Name": MIXED, "Notes": lines, "Secret": "s3cret"}, "fill replaces what is there", s.texts())
     s.expect(s.target.names("pressed") == ["Save"], "and the run goes on after a field that hides it", s.target.rows())
+    secret = look.number('secure text field "Secret"')
+    s.went_well(s.run(click(secret), press("Meta+a"), write("h1dden"), write("!")))
+    s.expect(s.texts().get("Secret") == "h1dden!", "so does a password that is typed", s.texts())
     s.went_well(s.run(click(notes), press("Meta+ArrowDown"), write(" 셋"), press("Backspace"), write("3")))
     s.expect(s.texts().get("Notes") == f"{lines} 3", "keys go where the caret is", s.texts())
     s.went_well(s.run(click(name), press("Meta+a"), write("Oat")))
@@ -1259,6 +1262,8 @@ class Way(NamedTuple):
     """What the page says afterwards of the last thing that has reached it: a pattern."""
     is_refused: bool = False
     """The page does not say so then."""
+    is_hidden: bool = False
+    """The answer says that the field hides it."""
 
 
 def shown(lines: list[str]) -> str:
@@ -1267,7 +1272,8 @@ def shown(lines: list[str]) -> str:
 
 
 def text_ways(look: Answer) -> list[Way]:
-    message, draft, everything = look.named("Message"), look.named("Draft"), press("Meta+a")
+    message, draft, secret = look.named("Message"), look.named("Draft"), look.named("Secret")
+    everything = press("Meta+a")
     others = LINES[::-1]
     return [
         Way("types many lines", [click(draft), write("\n".join(LINES))], f"text Draft {shown(LINES)}"),
@@ -1279,6 +1285,11 @@ def text_ways(look: Answer) -> list[Way]:
         Way("types over a rich text", [click(draft), everything, write("\n".join(others))], f"text Draft {shown(others)}"),
         Way("empties a rich text", [step("fill", element=draft, text="")], "text Draft[ /]*"),
         Way("empties a field", [step("fill", element=message, text="")], "text Message ?"),
+        # A field shows as many dots for each of these as its hint has letters, and two for the picture of rice.
+        Way("fills a password", [step("fill", element=secret, text="s3cret")], "text Secret s3cret", is_hidden=True),
+        Way("fills another one", [step("fill", element=secret, text="f1lled")], "text Secret f1lled", is_hidden=True),
+        Way("types over it", [click(secret), everything, write("h1🌾en")], "text Secret h1🌾en", is_hidden=True),
+        Way("empties it", [step("fill", element=secret, text="")], "text Secret ?", is_hidden=True),
     ]
 
 
@@ -1308,7 +1319,8 @@ def use_a_page(s: Stage, name: str, window: int, ways: list[Way], *, front: bool
         is_told = re.fullmatch(way.told, last) is not None
         # The answer names the field that has the keyboard, if the app does.
         typed = re.findall(r"typed \d+ letters[^\n]*", ran.words)
-        is_done = ran.failure is None and not ran.doubts and is_told and all(" into " in where for where in typed)
+        is_known = bool(ran.doubts) == way.is_hidden and all(" into " in where for where in typed)
+        is_done = ran.failure is None and is_known and is_told
         s.expect(ran.failure is not None and not is_told if way.is_refused else is_done, f"{name}: {way.what}",
                  [ran.failure, ran.doubts, last, *typed])
 
@@ -1326,6 +1338,7 @@ def use_a_page_in_every_way(s: Stage, name: str, window: int, *, of_chromium: bo
     """Whether the page was at rest each time. Only a page that is does not scroll."""
     look = s.worker.look(window)
     s.expect(look.tells('button "Send"'), f"{name}: the first look has what is in the page", look.words)
+    s.expect('"Secret" = ' not in look.words, f"{name}: a hint is not told as a password", look.words)
     at_rest = list[bool]()
     # The app that was in front comes back over the window, so the page can be at rest the second time, too.
     for where in ("in the back", "in front", "behind the other app") if of_chromium else ("in the back", "in front"):
@@ -1385,8 +1398,10 @@ def a_run_goes_on_where_a_field_does_not_show_its_text(s: Stage) -> None:
         s.expect([row["holds"] for row in diary.rows("command")] == ["ls -l"], "the next run sends the command, once",
                  diary.rows("key", "command"))
         deaf = s.worker.run(look.window, click(look.number('text field "Deaf"')), write("ls -l"), send)
-        s.expect(deaf.failure is not None and diary.names("pressed").count("Send") == 3,
-                 "nothing is sent from a field that stays empty", [deaf.failure, diary.rows("pressed")])
+        cut = s.worker.run(look.window, click(secret), press("Meta+a"), write("far too long"), send)
+        s.expect(deaf.failure is not None and cut.failure is not None and diary.names("pressed").count("Send") == 3,
+                 "nothing is sent from a field that stays empty, nor a password that is cut short",
+                 [deaf.failure, cut.failure, diary.rows("text", "pressed")])
         put_up_cover(s.cover)
         s.expect(rests(s, "Electron", look.window), "the page rests")
         unseen = s.worker.run(look.window, *command)

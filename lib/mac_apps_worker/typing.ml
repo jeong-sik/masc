@@ -28,8 +28,12 @@ let strokes_for text ~in_lines =
 
 (* A page has a line break of its own behind the last line of a rich text, and letters that nobody sees in an empty one. *)
 let invisible = [ "\n"; "\u{200B}"; "\u{FEFF}" ]
-let how_many text = List.length (List.filter (fun letter -> not (List.mem letter invisible)) (letters text))
+let visible text = List.filter (fun letter -> not (List.mem letter invisible)) (letters text)
+let how_many text = List.length (visible text)
 let is_blank text = how_many text = 0
+
+(* A browser shows so many dots for a text that it hides. *)
+let dots_for text = Page_insertion.units (String.concat "" (visible text))
 
 let unsure = "the app stopped answering while it took the text: look at what it holds"
 
@@ -139,6 +143,30 @@ module Make (Mac : S) = struct
 
   let held element = match answer element with Says now -> Some now | Has_none | Unsaid -> None
 
+  (* A field that hides its text still shows its dots, and the range of those that are chosen. *)
+  let hidden element = match Mac.read element [ "AXValue"; "AXPlaceholderValue"; "AXSelectedTextRange" ] with
+    | Ok [ value; hint; range ] ->
+      let chosen = Value.span range in
+      (match in_words value with
+       | Says now when Tree.is_a_hint ~hint:(Tree.text hint) ~chosen now -> Says "", chosen
+       | (Says _ | Has_none | Unsaid) as said -> said, chosen)
+    | Ok _ | Error _ -> Unsaid, None
+
+  let answer_of (item : Mac.element Tree.item) =
+    if item.hides then fst (hidden item.element) else answer item.element
+
+  (* All of a hidden text is in when the caret stands behind it, or when there are as many dots more. Where it takes the
+     place of as many others, only the caret tells. *)
+  let has_come_in text ~before:(had, chosen) ~now:(has, caret) =
+    let count = dots_for text in
+    let dots = function Says now -> Some (how_many now) | Has_none -> Some 0 | Unsaid -> None in
+    let is_behind had (from, length) =
+      caret = Some (from + count, 0) || (count <> length && dots has = Some (had - length + count)) in
+    match dots had, chosen with
+    | Some had, Some chosen -> is_behind had chosen
+    | Some 0, None -> is_behind 0 (0, 0)
+    | (Some _ | None), (Some _ | None) -> false
+
   (* Chromium says that it takes one, and does nothing with it. So does WebKit:
      https://github.com/WebKit/WebKit/blob/safari-7626-branch/Source/WebCore/accessibility/AccessibilityObject.h#L575 *)
   let takes_a_text (run : Aim_of.t) element =
@@ -186,8 +214,12 @@ module Make (Mac : S) = struct
     Words.same_text wanted now
     || (Words.same_text (wanted ^ "\n") now && Tree_of.is_in_a_page element)
 
-  let holds element text = Option.fold (held element) ~none:false ~some:(is_the_text element text)
-  let holds_nothing element = Option.fold (held element) ~none:false ~some:is_blank
+  let holds (item : Mac.element Tree.item) text = match answer_of item with
+    | Says now when item.hides -> how_many now = dots_for text
+    | Says now -> is_the_text item.element text now
+    | Has_none | Unsaid -> false
+
+  let holds_nothing item = match answer_of item with Says now -> is_blank now | Has_none | Unsaid -> false
 
   (* What is selected makes way for what is typed. *)
   let letters_that_stay element = match Mac.read element [ "AXValue"; "AXSelectedText" ] with
@@ -260,10 +292,23 @@ module Make (Mac : S) = struct
     let into = Option.fold at ~none:"" ~some:(fun (item : Mac.element Tree.item) -> " into " ^ Words.called item.told) in
     let typed = Printf.sprintf "typed %d letters%s" (List.length (letters text)) into in
     let outcome = Option.bind at (Aim_of.landing run) in
+    let hides = Option.fold at ~none:false ~some:(fun (item : Mac.element Tree.item) -> item.hides) in
+    let hidden_before = if hides then Option.map hidden field else None in
+    let all_letters_show field () =
+      Option.fold hidden_before ~none:false ~some:(fun before -> has_come_in text ~before ~now:(hidden field)) in
+    let lacks_letters sent =
+      sent ^ ", and it does not show as many letters as it should have now. Look at the picture: if all of them are \
+              there, go on from there, and if not, press Meta+a and type the whole text again" in
     (* A field that does not tell both what it holds and where its caret is could have the text and not show it. *)
     let tells_of_it field = Option.is_some (caret field) && Option.is_some (held field) in
     let as_a_whole field =
-      if takes_a_text run field && tells_of_it field then insert run field text else Did_not_take in
+      if not (takes_a_text run field && tells_of_it field) then Did_not_take
+      else match insert run field text with
+        | Took _ when hides ->
+          if Aim_of.shows run field ~most:longest_for_a_text_to_show (all_letters_show field) then
+            Took (Some Doubt.Value_hidden)
+          else Broke_off (lacks_letters ("sent the text" ^ into))
+        | (Took _ | Shows_nothing | Did_not_take | Broke_off _) as took -> took in
     match Option.fold field ~none:Did_not_take ~some:as_a_whole with
     | Took doubt -> Ok { Aim.said = typed; doubt; outcome }
     | Shows_nothing ->
@@ -288,49 +333,45 @@ module Make (Mac : S) = struct
                   ^ "click the field right before you type, or press Enter or Tab between the parts")
        | Some strokes ->
          let break = Option.fold field ~none:at_once ~some:(breaks_in run) in
-         let hides = Option.fold at ~none:false ~some:(fun (item : Mac.element Tree.item) -> item.hides) in
          let before = Option.fold in_a_page ~none:Unsaid ~some:answer in
          let stay = Option.fold in_a_page ~none:0 ~some:letters_that_stay in
-         let caret_before = Option.bind in_a_page caret in
-         let expected = if hides then None else Option.bind in_a_page (fun field -> expected_insertion field text) in
+         let expected = Option.bind in_a_page (fun field -> expected_insertion field text) in
          let* () = type_all run window strokes ~break in
          let went_in = Ok { Aim.said = typed ^ ", key by key"; doubt = (if Option.is_some doubt then doubt else unsaid);
                             outcome } in
+         let may_rest = Pages_of.may_rest run.pages window in
+         let sent = "sent keys" ^ into and at_rest = if may_rest then " (" ^ Pages.at_rest ^ ")" else "" in
+         let wait_for field is_there =
+           let most = if may_rest then longest_for_a_text_to_show else longest_for_a_line_to_show in
+           gets_there run field ~most ~left:(List.length strokes) is_there in
+         let after_hidden_keys field =
+           wait_for field (all_letters_show field);
+           if all_letters_show field () then Ok { Aim.said = sent; doubt = Some Doubt.Value_hidden; outcome }
+           else Error (lacks_letters (sent ^ at_rest)) in
          let after_keys field =
-           let has_as_many () = letters_that_stay field = stay + how_many text in
            let shows expected now = match Page_insertion.compare_value expected now with
              | Match -> true
              | Needs_rich_text -> is_a_text_area && is_rich field
              | Different -> false in
-           let has_it () = match expected with
-             | Some expected -> Option.fold (held field) ~none:false ~some:(fun now ->
-                 Page_insertion.has_changed expected now && shows expected now)
-             | None -> has_as_many () in
-           let may_rest = Pages_of.may_rest run.pages window in
-           let most = if may_rest then longest_for_a_text_to_show else longest_for_a_line_to_show in
-           gets_there run field ~most ~left:(List.length strokes) has_it;
+           wait_for field (fun () -> match expected with
+               | Some expected -> Option.fold (held field) ~none:false ~some:(fun now ->
+                   Page_insertion.has_changed expected now && shows expected now)
+               | None -> letters_that_stay field = stay + how_many text);
            let now = answer field in
            let is_there = match expected, now with
              | Some expected, Says now -> shows expected now
              | (Some _ | None), (Says _ | Has_none | Unsaid) -> false in
-           (* As many letters as were chosen can have taken their place. The caret is behind them then. *)
-           let have_taken_the_place () = match caret_before, caret field with
-             | Some (all, from, length), Some now -> length = how_many text && now = (all, from + length, 0)
-             | (Some _ | None), (Some _ | None) -> false in
            match before, now with
            | _ when is_there -> went_in
-           | (Says _ | Has_none), Says held
-             when not (is_blank held) && (now <> before || (hides && have_taken_the_place ())) ->
-             Ok { Aim.said = "sent keys" ^ into;
-                  doubt = Some (if hides then Doubt.Value_hidden else Doubt.Holds held); outcome }
+           | (Says _ | Has_none), Says held when not (is_blank held) && now <> before ->
+             Ok { Aim.said = sent; doubt = Some (Doubt.Holds held); outcome }
            (* A terminal in a page hands its keys on to a shell, and its field stays empty. So does a field that makes
               nothing of them. The Keeper can tell the two apart in the picture. *)
            | (Says _ | Has_none | Unsaid), (Says _ | Has_none | Unsaid) ->
-             let at_rest = if may_rest then " (" ^ Pages.at_rest ^ ")" else "" in
-             Error ("sent keys" ^ into ^ ", and the field does not show that they went in" ^ at_rest
-                    ^ ". Look at the picture: if the text is there, as in a terminal, go on from there, and if it is \
-                       not, type it again") in
-         Option.fold in_a_page ~none:went_in ~some:after_keys)
+             Error (sent ^ at_rest
+                    ^ ", and the field does not show that they went in. Look at the picture: if the text is there, as \
+                       in a terminal, go on from there, and if it is not, type it again") in
+         Option.fold in_a_page ~none:went_in ~some:(if hides then after_hidden_keys else after_keys))
 
   let key run (key : Keys.t) ~called ~times =
     let* unsaid, (_ : Mac.element option) = find_the_caret run in
@@ -387,25 +428,35 @@ module Make (Mac : S) = struct
        | (Some _ | None), _ -> false)
     | Ok _ | Error _ -> false
 
-  let select_all run element =
-    match Value.only character_count (Mac.read element [ "AXNumberOfCharacters" ]) with
-    | Some 0 ->
-      (match held element with
-       | Some current -> is_the_text element "" current
-       | None -> true)
-    | Some characters when Mac.may_write element "AXSelectedTextRange" ->
-      let is_selected () = match caret element with
-        | Some (count, 0, length) when count = characters && count > 0 ->
-          length = count || (length >= 0 && length < count && selected_all_text element)
-        | Some _ | None -> false in
-      Result.is_ok (Mac.write element "AXSelectedTextRange" (Span (0, characters)))
-      && Aim_of.shows run element ~most:longest_for_a_text_to_show is_selected
-    | Some _ | None -> false
+  let select_all run (item : Mac.element Tree.item) =
+    let element = item.element in
+    let select characters is_selected =
+      Mac.may_write element "AXSelectedTextRange"
+      && Result.is_ok (Mac.write element "AXSelectedTextRange" (Span (0, characters)))
+      && Aim_of.shows run element ~most:longest_for_a_text_to_show is_selected in
+    if item.hides then
+      (* Safari does not say how many characters such a field has. *)
+      match hidden element with
+      | Says now, _ when is_blank now -> true
+      | Says now, _ -> let all = how_many now in select all (fun () -> snd (hidden element) = Some (0, all))
+      | (Has_none | Unsaid), _ -> false
+    else
+      match Value.only character_count (Mac.read element [ "AXNumberOfCharacters" ]) with
+      | Some 0 ->
+        (match held element with
+         | Some current -> is_the_text element "" current
+         | None -> true)
+      | Some characters ->
+        select characters (fun () -> match caret element with
+            | Some (count, 0, length) when count = characters && count > 0 ->
+              length = count || (length >= 0 && length < count && selected_all_text element)
+            | Some _ | None -> false)
+      | None -> false
 
   (* As if somebody selected all that is there and typed over it, so that the app hears of it. *)
-  let type_over run element text =
-    if takes_a_text run element && select_all run element then
-      writing run element text (fun () -> insert run element text)
+  let type_over run (item : Mac.element Tree.item) text =
+    if takes_a_text run item.element && select_all run item then
+      writing run item.element text (fun () -> insert run item.element text)
     else Did_not_take
 
   (* The same with keys. *)
@@ -415,17 +466,17 @@ module Make (Mac : S) = struct
     let comes () = Aim_of.shows run element ~most:longest_for_a_text_to_show has_the_keyboard in
     match strokes_for text ~in_lines:(item.role = Tree.text_area) with
     | Some strokes when comes () ->
-      let is_empty = holds_nothing element in
+      let is_empty = holds_nothing item in
       (match keyboard_for_a_text run with
        | Error _ -> Did_not_take
        | Ok _ when is_empty && List.is_empty strokes -> Took None
-       | Ok _ when not (is_empty || select_all run element) -> Did_not_take
+       | Ok _ when not (is_empty || select_all run item) -> Did_not_take
        | Ok { window; field = _; doubt = _ } ->
          let strokes = if List.is_empty strokes then [ Press Keys.backspace ] else strokes in
          match type_all run window strokes ~break:(breaks_in run element) with
          | Error why -> Broke_off why
          | Ok () ->
-           let is_all_there () = holds element text in
+           let is_all_there () = holds item text in
            gets_there run element ~most:longest_for_a_text_to_show ~left:(List.length strokes) is_all_there;
            (* The letters that are still on their way would come in behind a value. *)
            (match run.in_time () with
@@ -439,12 +490,15 @@ module Make (Mac : S) = struct
   let write_over run (item : Mac.element Tree.item) text =
     let element = item.element in
     let set_it () = set run element (Text text) ~wanted:text in
-    match type_over run element text with
+    match type_over run item text with
     | (Took _ | Shows_nothing | Broke_off _) as took -> took
-    | Did_not_take when item.hides || not (Tree_of.is_in_a_page element) -> set_it ()
-    | Did_not_take when is_rich element -> by_hand run item text
+    | Did_not_take when not (Tree_of.is_in_a_page element) -> set_it ()
+    (* Safari tells its page nothing of a value that it puts into a field for a password:
+       https://github.com/WebKit/WebKit/blob/safari-7626-branch/Source/WebCore/html/HTMLInputElement.h *)
+    | Did_not_take when is_rich element || (item.hides && Pages_of.is_of_webkit element) -> by_hand run item text
+    | Did_not_take when item.hides -> set_it ()
     | Did_not_take ->
-      (match if holds_nothing element then by_hand run item text else Did_not_take with
+      (match if holds_nothing item then by_hand run item text else Did_not_take with
        | Broke_off _ as took -> took
        | Took _ as took when Option.fold (held element) ~none:true ~some:(is_the_text element text)
                               || is_rich element -> took
@@ -465,14 +519,13 @@ module Make (Mac : S) = struct
     let filled doubt =
       let said = (if Option.is_none doubt then "filled " else "sent a value to ") ^ called in
       { Aim.said; doubt; outcome = Aim_of.landing run item } in
-    (* A field that hides its text still tells how many letters it has. *)
     let is_it wanted now =
-      if item.hides then how_many now = how_many wanted
+      if item.hides then how_many now = dots_for wanted
       else is_the_text item.element wanted now || (is_blank wanted && is_blank now) in
     (* An app can make something else of a text, as when a phone number gets its dashes. One that leaves the field as it
        was, or empty, has not taken the text, whatever it says. *)
     let put wanted ~refused ~instead write =
-      let before = answer item.element in
+      let before = answer_of item in
       match write () with
       | Broke_off why -> Error (called ^ ": " ^ why)
       | Did_not_take ->
@@ -481,12 +534,18 @@ module Make (Mac : S) = struct
         Error (called ^ Result.fold (Aim_of.still_in_front run) ~ok:refused ~error:(fun why -> ": " ^ why))
       | (Took _ | Shows_nothing) as took ->
         let missing what = Error (called ^ what ^ ", though the app says that it took the value" ^ instead) in
+        (* Its letters can come one after the other, and only their number tells when all of them are there. *)
+        let has_it () = match answer_of item with
+          | Says now -> is_it wanted now
+          | Has_none -> is_blank wanted
+          | Unsaid -> false in
+        if item.hides then ignore (Aim_of.shows run item.element ~most:longest_for_a_text_to_show has_it : bool);
         let said_one = match before with Says _ -> true | Has_none | Unsaid -> false in
         let can_be_as_it_was now = before = Unsaid || Says now = before in
-        match answer item.element with
+        match answer_of item with
         (* Another password can have as many letters. *)
         | Says now when item.hides && not (is_blank now) && can_be_as_it_was now ->
-          missing " holds as many letters as before"
+          missing " can still hold what it did before"
         | Says now when is_it wanted now ->
           let doubt = match took with
             | Took doubt -> doubt
@@ -494,7 +553,7 @@ module Make (Mac : S) = struct
           Ok (if item.hides then Some Doubt.Value_hidden else doubt)
         | Says now when is_blank now -> missing " is empty"
         | Says now when can_be_as_it_was now -> missing (" holds " ^ Words.name now)
-        | Says _ when item.hides -> Ok (Some Doubt.Value_hidden)
+        | Says _ when item.hides -> missing " shows another number of letters than the text has"
         | Says now -> Ok (Some (Doubt.Holds now))
         | Has_none when is_blank wanted && said_one -> Ok (Some Doubt.Value_unsaid)
         | Has_none | Unsaid -> missing " does not say what it holds" in
@@ -510,14 +569,9 @@ module Make (Mac : S) = struct
       let put_text text =
         put text ~refused:" does not take a text as a whole" ~instead:by_keys (fun () -> write_over run item text) in
       (* Only an empty field between two passwords of as many letters tells that the app has taken the second one. *)
-      let hides_as_many =
-        item.hides && Option.fold (held item.element) ~none:false ~some:(fun now ->
-            not (is_blank now) && how_many now = how_many text) in
-      let is_empty () = match answer item.element with
-        | Says now -> is_blank now
-        | Has_none | Unsaid -> false in
+      let hides_as_many = item.hides && not (holds_nothing item) && holds item text in
       let* (_ : Doubt.t option) = if hides_as_many then put_text "" else Ok None in
-      if hides_as_many && not (is_empty ()) then
+      if hides_as_many && not (holds_nothing item) then
         Error (called ^ " does not say that it is empty, and the new text has as many letters as the old one" ^ by_keys)
       else Result.map filled (put_text text)
 end

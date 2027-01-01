@@ -15,6 +15,15 @@ let advance value index units =
   in
   next index units
 
+let units text =
+  let rec from at so_far =
+    if at >= String.length text then so_far
+    else
+      let letter = String.get_utf_8_uchar text at in
+      from (at + Uchar.utf_decode_length letter)
+        (so_far + (Uchar.utf_16_byte_length (Uchar.utf_decode_uchar letter) / 2)) in
+  from 0 0
+
 let expect ~before ~selected ~range ~no_children ~text =
   let open Option.Syntax in
   let whole = match selected with

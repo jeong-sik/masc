@@ -488,6 +488,63 @@ type append_failure =
   | Append_declined
   | Append_raised of string
 
+let append_entry ~masc_root ~agent_name entry =
+  let store = Cost_ledger.store_of_masc_root masc_root in
+  let dropped detail =
+    Otel_metric_store.inc_counter
+      Keeper_metrics.(to_string MetricEmitDropped)
+      ~labels:[(label_keeper, agent_name); (label_site, Keeper_metric_emit_dropped_site.(to_label Cost_event_write))]
+      ();
+    Log.Keeper.error "emit_cost_event: failed to write %s: %s"
+      (Dated_jsonl.base_dir store) detail
+  in
+  (* The commit notice is what says the row is in the file. A row the append
+     guard declined, or an append that raised before the row landed, is a row
+     the ledger does not have; an exception after it landed (retention
+     pruning) leaves it written. *)
+  let landed = ref false in
+  let result =
+    match
+      Dated_jsonl.append_notifying_commit store entry
+        ~on_committed:(fun () -> landed := true)
+    with
+    | () -> Ok ()
+    | exception (Eio.Cancel.Cancelled _ as e) -> raise e
+    | exception Dated_jsonl.Append_guard_skipped ->
+      dropped "the append guard declined the append";
+      Error Append_declined
+    | exception exn when !landed ->
+      Log.Keeper.warn "emit_cost_event: wrote a row to %s, then: %s"
+        (Dated_jsonl.base_dir store) (Printexc.to_string exn);
+      Ok ()
+    | exception exn ->
+      let detail = Printexc.to_string exn in
+      dropped detail;
+      Error (Append_raised detail)
+  in
+  (match result with
+   | Ok () -> Cost_ledger_row_signal.appended ~masc_root
+   | Error _ -> ());
+  result
+
+let retry_publication ~masc_root (r : Keeper_spend_publication.t) =
+  append_entry ~masc_root ~agent_name:r.agent r.payload
+;;
+
+let publish ~masc_root ~agent_name (assembled : assembled_cost_event_payload) =
+  Otel_metric_store.inc_counter
+    Otel_metric_store.metric_cost_ledger_status
+    ~labels:
+      [
+        (label_provider, assembled.provider);
+        (label_status, assembled.cost_status_label);
+        (label_reason, assembled.cost_status_reason_label);
+      ]
+    ();
+  record_cost_emit_source assembled.cost_usd_source;
+  append_entry ~masc_root ~agent_name assembled.payload
+;;
+
 let emit_cost_event
     ~(masc_root : string)
     ~(agent_name : string)
@@ -509,7 +566,6 @@ let emit_cost_event
     ?terminal_usage_reported
     ?(telemetry : Agent_core.Types.inference_telemetry option)
     () : (unit, append_failure) result =
-  let store = Cost_ledger.store_of_masc_root masc_root in
   let usage, partial_usage =
     match usage with
     | Sample sample -> sample, None
@@ -549,53 +605,8 @@ let emit_cost_event
       ?telemetry
       ()
   in
-  Otel_metric_store.inc_counter
-    Otel_metric_store.metric_cost_ledger_status
-    ~labels:
-      [
-        (label_provider, assembled.provider);
-        (label_status, assembled.cost_status_label);
-        (label_reason, assembled.cost_status_reason_label);
-      ]
-    ();
-  record_cost_emit_source assembled.cost_usd_source;
-  let entry = assembled.payload in
-  let dropped detail =
-    Otel_metric_store.inc_counter
-      Keeper_metrics.(to_string MetricEmitDropped)
-      ~labels:[(label_keeper, agent_name); (label_site, Keeper_metric_emit_dropped_site.(to_label Cost_event_write))]
-      ();
-    Log.Keeper.error "emit_cost_event: failed to write %s: %s"
-      (Dated_jsonl.base_dir store) detail
-  in
-  (* The commit notice is what says the row is in the file. A row the append
-     guard declined, or an append that raised before the row landed, is a row
-     the ledger does not have; an exception after it landed (retention
-     pruning) leaves it written. *)
-  let landed = ref false in
-  let result =
-    match
-      Dated_jsonl.append_notifying_commit store entry
-        ~on_committed:(fun () -> landed := true)
-    with
-    | () -> Ok ()
-    | exception (Eio.Cancel.Cancelled _ as e) -> raise e
-    | exception Dated_jsonl.Append_guard_skipped ->
-      dropped "the append guard declined the append";
-      Error Append_declined
-    | exception exn when !landed ->
-      Log.Keeper.warn "emit_cost_event: wrote a row to %s, then: %s"
-        (Dated_jsonl.base_dir store) (Printexc.to_string exn);
-      Ok ()
-    | exception exn ->
-      let detail = Printexc.to_string exn in
-      dropped detail;
-      Error (Append_raised detail)
-  in
-  (match result with
-   | Ok () -> Cost_ledger_row_signal.appended ~masc_root
-   | Error _ -> ());
-  result
+  publish ~masc_root ~agent_name assembled
+;;
 
 (* Defined after the writer so these labels never stand for the telemetry
    fields the writer reads by the same names. *)

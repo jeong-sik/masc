@@ -539,16 +539,18 @@ let run_turn
   in
   let ctx_work = prompt_ctx.Keeper_run_prompt.ctx_work in
   (* 7. Set up agent — delegated to Keeper_run_tools_setup *)
-  (* An execution that ended without committing -- a server stop, a Keeper
-     stopped mid-turn -- left its readings as raw ledger rows only. They are
-     settled under their own turn before this execution starts counting. The
-     settlement carries what this returns to the commit, which hands it back
-     when every row is in the file. *)
+  (* Take the ledger suffix before writing this execution's observations.
+     Its running counters move with the next Owner commit, even if this
+     execution starts a different conversation. *)
   let settled_start =
     Keeper_unsettled_spend.settle_before_execution
+      ~cursor:meta.runtime.usage_cursor
       ~masc_root:(Common.masc_dir_from_base_path ~base_path:config.base_path)
       ~agent_name:meta.name
       ~created_at:meta.created_at
+  in
+  let before_dispatch error =
+    { (Keeper_agent_result.not_dispatched error) with settled_start }
   in
   let outside_text =
     Keeper_outside_text.create ~config ~config_root ~meta ~principal ~chat_writer ~stimuli
@@ -642,8 +644,7 @@ let run_turn
      degraded-retry lane settled. This arm is checked before the one below and
      so fixes the match's type -- which is why an inferred return type let the
      compiler blame the block's last expression a thousand lines down. *)
-  | Error e ->
-    Keeper_agent_result.not_dispatched e
+  | Error e -> before_dispatch e
   | Ok (s, on_review) ->
     let identity_tool_index = s.Keeper_run_tools_hooks.identity_tool_index in
     let unattended =
@@ -693,8 +694,7 @@ let run_turn
     (* The answers could not be saved, so the turn never dispatched. Same shape
        as the setup and context-preparation exits above: no receipt, no lanes. *)
     | Error detail ->
-      Keeper_agent_result.not_dispatched
-        (checkpoint_persistence_error ~keeper_name:meta.name ~detail)
+      before_dispatch (checkpoint_persistence_error ~keeper_name:meta.name ~detail)
     | Ok input ->
     let { Keeper_turn_input.context = ctx_work
         ; history

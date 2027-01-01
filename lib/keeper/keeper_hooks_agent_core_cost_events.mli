@@ -80,6 +80,14 @@ type reading =
   | Sample of Keeper_usage_resolution.sample option
   | Partial of Cost_ledger.observed_usage
 
+val publish : masc_root:string -> agent_name:string -> assembled_cost_event_payload ->
+  (unit, append_failure) result
+(** Publish an event prepared before an Owner commit. *)
+
+val retry_publication : masc_root:string -> Keeper_spend_publication.t ->
+  (unit, append_failure) result
+(** Append the original payload verbatim after a restart. *)
+
 val emit_cost_event
   :  masc_root:string
   -> agent_name:string

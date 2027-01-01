@@ -202,6 +202,7 @@ let settled ?(rows = rows) masc_root =
 let settle_born ~born_at masc_root =
   match
     Keeper_unsettled_spend.settle ~masc_root ~agent_name:keeper ~born_at
+      ~cursor:Keeper_usage_resolution.empty_cursors
       ~observed_at:(Unix.gettimeofday ())
   with
   | Ok outcome -> outcome
@@ -296,18 +297,26 @@ let test_a_committed_turns_requests_are_left_alone () =
     check settled_entry "no attempt readings" [] (flatten (settled masc_root)))
 ;;
 
-(* A conversation count is read against the committed cursor; the next count
-   of the same conversation covers it. *)
-let test_conversation_counts_are_left_to_the_cursor () =
+(* A later request must not end the scan in front of its uncommitted
+   sibling. Even a second interruption must find both readings. *)
+let test_mixed_recovery_waits_for_the_owner () =
   with_ledger (fun masc_root ->
     committed ~masc_root ~turn:10 ~ordinal:4 ~input:90 ();
     raw ~masc_root ~scope:Runtime_usage_scope.Conversation_cumulative
       ~client:("resp-1", "thread-1") ~turn:11 ~ordinal:1 ~run:"run-b" ~input:5000 ();
     raw ~masc_root ~turn:11 ~ordinal:6 ~run:"run-b" ~input:200 ();
-    let outcome = settle masc_root in
-    check int "only the request" 1 outcome.settled_readings;
-    check settled_entry "the per-request reading"
-      (flatten [ 11, "run-b", 0, 0, 200, 100 ]) (flatten (settled masc_root)))
+    ignore (settle masc_root);
+    check settled_entry "no premature settlement" [] (flatten (settled masc_root));
+    let cursor = Keeper_usage_resolution.empty_cursors in
+    let start = Keeper_unsettled_spend.settle_before_execution ~masc_root ~agent_name:keeper
+        ~created_at:"2020-01-01T00:00:00Z" ~cursor in
+    let recovery = Keeper_unsettled_spend.prepare start ~cursor ~observed_at:1. in
+    let inputs = Keeper_unsettled_spend.readings recovery |> List.map
+        (fun (r : Keeper_turn_spend.resolved) ->
+           Option.map (fun (s : Keeper_usage_resolution.sample) -> s.input_tokens)
+             r.resolution.delta) in
+    check (list (option int)) "both readings remain in order"
+      [Some 5000; Some 200] inputs)
 ;;
 
 (* A client restates its running turn count; the last count is the reading,
@@ -627,6 +636,7 @@ let created_at = "2020-01-01T00:00:00Z"
 
 let start_execution ?(created_at = created_at) masc_root =
   Keeper_unsettled_spend.settle_before_execution ~masc_root ~agent_name:keeper ~created_at
+    ~cursor:Keeper_usage_resolution.empty_cursors
 ;;
 
 let started masc_root =
@@ -696,8 +706,8 @@ let () =
         ; test_case "settling again writes nothing" `Quick test_settling_again_writes_nothing
         ; test_case "a committed turn's requests are left alone" `Quick
             test_a_committed_turns_requests_are_left_alone
-        ; test_case "conversation counts are left to the cursor" `Quick
-            test_conversation_counts_are_left_to_the_cursor
+        ; test_case "a mixed suffix waits for the cursor commit" `Quick
+            test_mixed_recovery_waits_for_the_owner
         ; test_case "a client turn keeps its last count" `Quick
             test_a_client_turn_keeps_its_last_count
         ; test_case "another keeper's rows are not settled" `Quick

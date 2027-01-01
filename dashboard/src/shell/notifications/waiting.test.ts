@@ -33,6 +33,10 @@ import { watchWaitingNotifications, type WaitingNotifications } from './waiting'
 const WORKSPACE = 'ws-1'
 const ASKED_AT = 1_797_000_000
 
+function waitId(askId: string) {
+  return 'ask:waiting:' + JSON.stringify(['keeper_ask', 'sangsu', askId])
+}
+
 function ask(askId: string): PendingAskItem {
   return makePendingAsk({ askId, prompt: '이대로 갈까요?', askedAt: ASKED_AT, workspaceId: WORKSPACE, pushedToOperator: true })
 }
@@ -136,7 +140,7 @@ describe('what began to wait for a person', () => {
     const question = { ...ask('unicode'), prompt: '질문\n  ' + '가'.repeat(135) + '👩🏽‍💻 확인' }
     readAsks(question)
     await settle()
-    const path = inboxItemPath('keeper_ask', 'unicode')
+    const path = inboxItemPath('keeper_ask', 'unicode', 'sangsu')
     expect(shellNotifications.value).toMatchObject([{ href: path, body: prefix + '…' }])
     expect(worker.shown).toMatchObject([{ options: { body: prefix + '…', tag: waitNoticeTag(path) } }])
     expect(pendingAsks.value[0]?.prompt).toBe(question.prompt)
@@ -156,7 +160,7 @@ describe('what began to wait for a person', () => {
     await readAwaitingGoals(goal('goal-1', '2026-12-17T10:00:00Z'), goal('goal-2', '2026-12-17T11:00:00Z'))
     const links = () => Object.fromEntries(shellNotifications.value.map((item) => [item.href, [item.kind, item.at]]))
     const told = {
-      '/work/inbox/ask-2': ['ask', ASKED_AT * 1000],
+      '/work/inbox/ask-2?keeper=sangsu': ['ask', ASKED_AT * 1000],
       '/work/inbox/ap-2?source=tool_approval': ['approval', ASKED_AT * 1000],
       '/work/inbox/gate-2?source=channel_gate': ['approval', ASKED_AT * 1000],
       '/work/inbox/goal-2?source=goal_confirmation': ['approval', Date.parse('2026-12-17T11:00:00Z')],
@@ -231,7 +235,7 @@ describe('what began to wait for a person', () => {
       expect(shellNotifications.value).toEqual([])
       readAsks(ask('already-here'), ask('new'))
       authSession.value = makeSignedInSession({ accountId: 'other', role: 'worker' })
-      expect(ids()).toEqual(['ask:waiting:new'])
+      expect(ids()).toEqual([waitId('new')])
     } finally {
       resourceCache.clearKey(LANE_ADDON_ASKS_KEY)
     }
@@ -389,6 +393,33 @@ describe('what began to wait for a person', () => {
     })
   })
 
+  it('closes a Keeper-specific notice on its own and a legacy notice only when both questions end', async () => {
+    const one = ask('shared')
+    const two = { ...one, keeper: 'beta' }
+    const first = waitNotice('asks', '/work/inbox/shared?keeper=sangsu')
+    const second = waitNotice('asks', '/work/inbox/shared?keeper=beta')
+    const legacy = waitNotice('asks', '/work/inbox/shared')
+    const notices: WorkerNotice[] = []
+    stubWorker(notices)
+    readAsks()
+    await settle()
+    readAsks(one, two)
+    await settle()
+    expect(unread()).toHaveLength(2)
+    notices.push(first, second, legacy)
+    readAsks(two)
+    await settle()
+    expect(first.close).toHaveBeenCalledOnce()
+    expect(second.close).not.toHaveBeenCalled()
+    expect(legacy.close).not.toHaveBeenCalled()
+    expect(shellNotifications.value.filter(n => !n.read).map(n => n.href)).toEqual(['/work/inbox/shared?keeper=beta'])
+    readAsks()
+    await settle()
+    expect(unread()).toHaveLength(0)
+    expect(second.close).toHaveBeenCalledOnce()
+    expect(legacy.close).toHaveBeenCalledOnce()
+  })
+
   it('closes the notice of a wait that ended, and of nothing else', async () => {
     const ended = waitNotice('asks', '/work/inbox/ask-1')
     const others = [
@@ -474,7 +505,7 @@ describe('what began to wait for a person', () => {
     grant()
     readAsks()
     await settle()
-    const next = waitNotice('asks', '/work/inbox/ask-1')
+    const next = waitNotice('asks', '/work/inbox/ask-1?keeper=sangsu')
     let finish = () => {}
     worker.registration.getNotifications.mockImplementationOnce(() => new Promise<WorkerNotice[]>((resolve) => {
       finish = () => resolve([next])
@@ -553,12 +584,12 @@ describe('what began to wait for a person', () => {
     readAsks(ask('ask-1'))
     await settle()
     expect(worker.shown).toHaveLength(0)
-    expect(unread()).toEqual(['ask:waiting:ask-1'])
+    expect(unread()).toEqual([waitId('ask-1')])
     // A session that is not an Admin gets no push, so the page tells it.
     authSession.value = makeSignedInSession({ role: 'worker' })
     readAsks(ask('ask-1'), ask('ask-2'))
     await settle()
-    expect(worker.shown.map((item) => item.options.tag)).toEqual(['masc.wait:/work/inbox/ask-2'])
+    expect(worker.shown.map((item) => item.options.tag)).toEqual(['masc.wait:/work/inbox/ask-2?keeper=sangsu'])
   })
 
   it('leaves to the push only the waits whose rows say the server pushes them', async () => {
@@ -578,7 +609,7 @@ describe('what began to wait for a person', () => {
     await readAwaitingGoals(goal('goal-pushed', '2026-12-18T00:00:00Z'), goal('goal-unsaid', '2026-12-18T00:00:00Z', null))
     await settle()
     expect(worker.shown.map((item) => item.options.tag).sort()).toEqual([
-      waitNoticeTag(inboxItemPath('keeper_ask', 'ask-of-a-person')),
+      waitNoticeTag(inboxItemPath('keeper_ask', 'ask-of-a-person', 'sangsu')),
       waitNoticeTag(inboxItemPath('tool_approval', 'ap-unsaid')),
       waitNoticeTag(inboxItemPath('channel_gate', 'gate-of-a-person')),
       waitNoticeTag(inboxItemPath('goal_confirmation', 'goal-unsaid')),
@@ -634,7 +665,7 @@ describe('what began to wait for a person', () => {
       readAsks(ask('ask-1'))
       await settle()
       expect(worker.shown).toHaveLength(0)
-      expect(unread()).toEqual(['ask:waiting:ask-1'])
+      expect(unread()).toEqual([waitId('ask-1')])
     } finally {
       stopLead()
       Reflect.deleteProperty(navigator, 'locks')
@@ -704,7 +735,7 @@ describe('what began to wait for a person', () => {
     expect(worker.registration.showNotification).toHaveBeenCalledOnce()
     readAsks()
     await settle()
-    const path = inboxItemPath('keeper_ask', 'ask-5')
+    const path = inboxItemPath('keeper_ask', 'ask-5', 'sangsu')
     const tag = waitNoticeTag(path)
     // A worker with Web Locks can also meet a page that was refused one.
     const pushed = locks.request(tag, async () => display(tag, { kind: 'wait', source: 'asks', path }))
@@ -733,7 +764,7 @@ describe('what began to wait for a person', () => {
     await settle()
     readAsks()
     await settle()
-    const pushed = waitNotice('asks', '/work/inbox/ask-5')
+    const pushed = waitNotice('asks', '/work/inbox/ask-5?keeper=sangsu')
     notices.push(pushed)
     finish()
     await settle()
@@ -765,7 +796,7 @@ describe('what began to wait for a person', () => {
     expect(unread()).toHaveLength(2)
     readAsks(ask('ask-2'))
     expect(ids()).toHaveLength(2)
-    expect(unread()).toEqual(['ask:waiting:ask-2'])
+    expect(unread()).toEqual([waitId('ask-2')])
   })
 
   it('leaves out a Gate row that waits for the Auto Judge, and tells it each time a person is needed', () => {
@@ -804,7 +835,7 @@ describe('what began to wait for a person', () => {
     read('asks', () => {}, { kind: 'failed', message: 'offline' })
     expect(ids()).toEqual([])
     readAsks(ask('ask-1'), ask('ask-2'))
-    expect(ids()).toEqual(['ask:waiting:ask-2'])
+    expect(ids()).toEqual([waitId('ask-2')])
   })
 
   it('primes again after a reset', () => {
@@ -813,6 +844,6 @@ describe('what began to wait for a person', () => {
     readAsks(ask('ask-1'))
     expect(ids()).toEqual([])
     readAsks(ask('ask-1'), ask('ask-2'))
-    expect(ids()).toEqual(['ask:waiting:ask-2'])
+    expect(ids()).toEqual([waitId('ask-2')])
   })
 })

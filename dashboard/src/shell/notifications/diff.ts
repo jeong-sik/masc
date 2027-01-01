@@ -23,6 +23,7 @@
  * catch it.
  */
 
+import { askTarget } from '../../api/keeper-ask-target'
 import type { FeedBoardPostsQuery$data } from '../../__generated__/FeedBoardPostsQuery.graphql'
 import { NAV_SUBTAB_COPY, type BilingualCopy } from '../../lib/copy'
 import { ROUTE, entityPath } from '../../routes/paths'
@@ -379,19 +380,19 @@ export class NotificationDiffer {
    */
   ingestOpenAsks(rows: readonly OpenAskFeedRow[]): OpenAskFeedRow[] {
     const next = new Map<string, OpenAskFeedRow>()
-    for (const row of rows) next.set(row.askId, row)
+    for (const row of rows) next.set(askTarget(row), row)
     const settled: OpenAskFeedRow[] = []
     if (this.asks !== null) {
-      for (const [askId, row] of this.asks) {
-        if (!next.has(askId)) settled.push(row)
+      for (const [key, row] of this.asks) {
+        if (!next.has(key)) settled.push(row)
       }
     }
     if (next.size > MAX_ASK_MEMORY) {
       // Open asks come first in the feed's own order; keep the newest ids.
       const trimmed = new Map<string, OpenAskFeedRow>()
-      for (const [askId, row] of next) {
+      for (const [key, row] of next) {
         if (trimmed.size >= MAX_ASK_MEMORY) break
-        trimmed.set(askId, row)
+        trimmed.set(key, row)
       }
       this.asks = trimmed
     } else {
@@ -493,7 +494,7 @@ export function askSeed(
   const question = { ko: asked || '(질문 없음)', en: asked || '(No question)' }
   if (resolution === null) {
     return {
-      id: `ask:settled:${row.askId}`,
+      id: `ask:settled:${askTarget(row)}`,
       kind: 'ask',
       title: named({ ko: '질문 대기 종료', en: 'Question no longer pending' }, row.keeper),
       body: {
@@ -507,7 +508,7 @@ export function askSeed(
   if (resolution.state === 'withdrawn') {
     const reason = resolution.reason ? ` — ${clipNotificationText(resolution.reason, 100)}` : ''
     return {
-      id: `ask:withdrawn:${row.askId}`,
+      id: `ask:withdrawn:${askTarget(row)}`,
       kind: 'ask',
       title: named({ ko: 'Ask 철회', en: 'Question withdrawn' }, row.keeper),
       body: { ko: question.ko + reason, en: question.en + reason },
@@ -516,7 +517,7 @@ export function askSeed(
     }
   }
   return {
-    id: `ask:answered:${row.askId}`,
+    id: `ask:answered:${askTarget(row)}`,
     kind: 'ask',
     title: named({ ko: 'Ask 답변 도착', en: 'Question answered' }, row.keeper),
     body: { ko: `${question.ko} — 답변이 기록됐습니다.`, en: `${question.en} — An answer was recorded.` },

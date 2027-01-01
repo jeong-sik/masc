@@ -20,6 +20,8 @@ type screen =
   | Addon of string  (** An installation id. *)
   | Inbox
   | Inbox_item of inbox_list * string
+  | Keeper_question of { keeper : string; ask_id : string }
+      (** The Keeper identifies the journal that issued the Ask ID. *)
   | Artifact of { id : string; revision : int option }
   | Keeper of string
   | Keeper_connections of string

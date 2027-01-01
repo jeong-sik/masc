@@ -13,6 +13,7 @@ type screen =
   | Addon of string
   | Inbox
   | Inbox_item of inbox_list * string
+  | Keeper_question of { keeper : string; ask_id : string }
   | Artifact of { id : string; revision : int option }
   | Keeper of string
   | Keeper_connections of string
@@ -30,6 +31,10 @@ let with_query route = function
 ;;
 
 let inbox = "/work/inbox"
+
+(* Wait notifications close by exact path. Match encodeURIComponent for
+   both path segments and the value of the Keeper query parameter. *)
+let inbox_component = Uri.pct_encode ~component:(`Custom (`Generic, "!'()*", ""))
 let keeper name = "/keepers/" ^ segment name
 
 (* An id does not say which list it is from. The dashboard reads one without a
@@ -49,11 +54,13 @@ let route = function
   | Patchbay -> with_query "/lanes" [ "view", "patchbay" ]
   | Addon installation -> "/lanes/addons/" ^ segment installation
   | Inbox -> inbox
+  | Keeper_question { keeper; ask_id } ->
+    inbox ^ "/" ^ inbox_component ask_id ^ "?keeper=" ^ inbox_component keeper
   | Inbox_item (list, id) ->
     (* Both the service worker and the page close a wait by its exact URL.
        Match encodeURIComponent for the pair of installation and question. *)
     let key = match list with
-      | Addon_questions -> Uri.pct_encode ~component:(`Custom (`Generic, "!'()*", "")) id
+      | Addon_questions -> inbox_component id
       | Questions | Tool_approvals | Channel_gate | Goal_confirmations -> segment id in
     with_query (inbox ^ "/" ^ key) (source_query list)
   | Artifact { id; revision } ->

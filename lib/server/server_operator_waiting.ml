@@ -178,8 +178,8 @@ let screen = function
   | Installation_question { declaration_id; ask_id; _ } ->
     let key = Yojson.Safe.to_string (`List [`String declaration_id; `String ask_id]) in
     Dashboard_link.(Inbox_item (Addon_questions, key))
-  | Question { ask_id; keeper_name = (_ : string); prompts = (_ : string list) } ->
-    Dashboard_link.(Inbox_item (Questions, ask_id))
+  | Question { ask_id; keeper_name; prompts = (_ : string list) } ->
+    Dashboard_link.Keeper_question { keeper = keeper_name; ask_id }
   | Held_tool_call { approval_id; keeper_name = (_ : string); tool_name = (_ : string) } ->
     Dashboard_link.(Inbox_item (Tool_approvals, approval_id))
   | Gate_request { approval_id; _ } ->

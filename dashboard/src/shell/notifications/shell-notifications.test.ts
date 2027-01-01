@@ -174,7 +174,7 @@ describe('shell notifications · feeds to badge to panel', () => {
     await refreshShellNotifications('manual')
 
     expect([...shellNotifications.value.map((item) => item.id)].sort()).toEqual([
-      'ask:settled:ask-2',
+      'ask:settled:["keeper_ask","sangsu","ask-2"]',
       'board:comment:p-1:2',
       'board:post:p-2',
       'schedule:run:sched-1:att-1:delivered',
@@ -451,7 +451,7 @@ describe('shell notifications · feeds to badge to panel', () => {
       readAsks('ask-2', 'ask-3')
       expect(shellNotifications.value).toEqual([])
       readAsks('ask-2', 'ask-3', 'ask-4')
-      expect(shellNotifications.value.map((item) => item.href)).toEqual(['/work/inbox/ask-4'])
+      expect(shellNotifications.value.map((item) => item.href)).toEqual(['/work/inbox/ask-4?keeper=sangsu'])
     } finally {
       stop()
     }

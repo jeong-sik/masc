@@ -8,6 +8,7 @@
  * a list only primes it.
  */
 
+import { askTarget } from '../../api/keeper-ask-target'
 import { effect } from '@preact/signals-react'
 import { addonAsks, addonAskKey } from '../../workspaces/runtime/addon-asks-read'
 import { authSession, canManageWorkspaceContent } from '../../core/auth'
@@ -42,6 +43,8 @@ interface WaitingItem {
   readonly key: string
   /** The Inbox item: a Gate row keeps it while its phase changes. */
   readonly path: string
+  /** Older pushes linked a question without its Keeper. */
+  readonly previousPath?: string
   readonly seed: ShellNotificationSeed
   /** The server pushes it; a row that cannot say counts as not. */
   readonly pushed: boolean
@@ -52,8 +55,9 @@ function waitingItem(
   seed: Omit<ShellNotificationSeed, 'href'>,
   path: string,
   pushedToOperator: boolean | null,
+  previousPath?: string,
 ): WaitingItem {
-  return { key, path, seed: { ...seed, href: path }, pushed: pushedToOperator === true }
+  return { key, path, ...(previousPath && { previousPath }), seed: { ...seed, href: path }, pushed: pushedToOperator === true }
 }
 
 const MS_PER_SECOND = 1000
@@ -63,13 +67,15 @@ function askedAtMs(seconds: number | null, observedAt: number): number {
 }
 
 function askWaiting(ask: PendingAskItem, observedAt: number): WaitingItem {
-  return waitingItem(ask.askId, {
-    id: `ask:waiting:${ask.askId}`,
+  const key = askTarget(ask)
+  return waitingItem(key, {
+    id: `ask:waiting:${key}`,
     kind: 'ask',
     title: questionTitle(ask.keeper),
     body: clipNotificationText(ask.prompt),
     at: askedAtMs(ask.askedAt, observedAt),
-  }, inboxItemPath('keeper_ask', ask.askId), ask.pushedToOperator)
+  }, inboxItemPath('keeper_ask', ask.askId, ask.keeper), ask.pushedToOperator,
+    inboxItemPath('keeper_ask', ask.askId))
 }
 
 function installationWaiting(ask: LaneAddonAskRow): WaitingItem {
@@ -160,7 +166,9 @@ export function watchWaitingNotifications(): WaitingNotifications {
     }
     seen.set(source, now)
     const waitedBefore = waitingPaths.get(source)
-    const waitingNow = new Set(items.map((item) => item.path))
+    // A notice from an older server can be closed only after the last
+    // possible question it refers to leaves the visible queue.
+    const waitingNow = new Set(items.flatMap(item => item.previousPath ? [item.path, item.previousPath] : [item.path]))
     waitingPaths.set(source, waitingNow)
     const current = generation
     // After the first read only a wait this page saw end is closed: a push

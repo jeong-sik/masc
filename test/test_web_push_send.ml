@@ -138,7 +138,7 @@ let test_a_began_wait_is_one_readable_request () =
     let json = Yojson.Safe.from_string (decrypt request.body) in
     let field name = Yojson.Safe.Util.(to_string (member name json)) in
     Alcotest.(check string) "source" "asks" (field "source");
-    Alcotest.(check string) "path" "/work/inbox/ask-1" (field "path");
+    Alcotest.(check string) "path" "/work/inbox/ask-1?keeper=keeper-a" (field "path");
     Alcotest.(check string) "title" "Question from keeper-a" (field "title");
     Alcotest.(check string) "body" "Which way?" (field "body")
   | sent -> Alcotest.failf "%d requests, not 1" (List.length sent)
@@ -355,7 +355,7 @@ let with_body_budget run_case =
     let _, json = receive ~dir (push_question ~keeper_name:"keeper-a" prompt) in
     let field name = Yojson.Safe.Util.(to_string (member name json)) in
     Alcotest.(check string) "source" "asks" (field "source");
-    Alcotest.(check string) "path" "/work/inbox/ask-2" (field "path");
+    Alcotest.(check string) "path" "/work/inbox/ask-2?keeper=keeper-a" (field "path");
     Alcotest.(check string) "title" "Question from keeper-a" (field "title");
     json, field "body"
   in

@@ -435,7 +435,7 @@ export function useComposerMenuSources(opts: {
   ).length
 
   const rosterObs = resourceCache.observe<KeeperListing>(keeperRosterSources.listing).value
-  const keepers = isMember && rosterObs.kind === 'value' && !rosterObs.stale ? rosterObs.data.rows : []
+  const keepers = isMember && rosterObs.kind === 'value' ? rosterObs.data.rows : []
   const files = useMentionFiles(keeper.name, mentionOpen && canReadPrivate)
   const changedFiles = collectChangedFiles(files.changes)
 
@@ -445,9 +445,15 @@ export function useComposerMenuSources(opts: {
     if (listing?.kind !== 'value' || listing.stale) void loadKeeperRoster('mount')
   }, [mentionOpen, epoch, isMember])
 
-  const rosterNotice = !isMember || !mentionOpen || (rosterObs.kind === 'value' && !rosterObs.stale)
-    ? null
-    : rosterObs.kind === 'loading' ? 'Keeper 명단을 읽는 중입니다' : 'Keeper 명단을 확인하지 못했습니다'
+  let rosterNotice: string | null = null
+  if (isMember && mentionOpen) {
+    if (rosterObs.kind === 'loading') rosterNotice = 'Keeper 명단을 읽는 중입니다'
+    else if (rosterObs.kind !== 'value') rosterNotice = 'Keeper 명단을 확인하지 못했습니다'
+    else if (rosterObs.stale) {
+      const detail = rosterObs.refreshError ? '갱신 실패' : resourceCache.isFetching(keeperRosterSources.listing) ? '갱신 중' : '갱신 필요'
+      rosterNotice = `이전 Keeper 명단 · ${detail}`
+    }
+  }
   const mentionNotice = [rosterNotice, files.notice].filter(Boolean).join(' · ') || null
 
   return { pendingApprovalCount, keepers, changedFiles, mentionNotice, moreFolders: files.more }

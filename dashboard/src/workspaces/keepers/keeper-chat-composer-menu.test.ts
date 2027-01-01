@@ -13,7 +13,7 @@ import { pendingApprovals, resetShellStateForTests, shellToasts } from '../../sh
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { keeperRosterRows } from '../../test-support/keeper-rows'
 import { describeLiveTurn, type LiveTurn } from './chat-live-turn'
-import { folderChangesKey } from './keeper-changed-files-api'
+import { folderChangesKey, loadWorkFolders, workFoldersKey } from './keeper-changed-files-api'
 import { KEEPER_CHAT_INPUT_LABEL, KeeperChatComposer } from './keeper-chat-composer'
 import {
   detectComposerTrigger,
@@ -402,13 +402,16 @@ describe('KeeperChatComposer `/` slash & `@` mention menu', () => {
   })
 
   it('offers the next folders on demand and inserts a file beyond the first group', async () => {
+    let worked = 100
     const folders = Array.from({ length: 10 }, (_, i) => ({
       path: 'work' + i, state: 'branch', branch: 'main', worked_at_ms: null,
     }))
     const read: string[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), window.location.origin)
-      if (url.pathname === '/api/v1/git/checkouts') return Response.json({ folders, complete: true })
+      if (url.pathname === '/api/v1/git/checkouts') return Response.json({
+        folders: folders.map(folder => ({ ...folder, worked_at_ms: worked })), complete: true,
+      })
       if (url.pathname === '/api/v1/git/changes') {
         const root = url.searchParams.get('path')
         if (!root) throw new Error('missing checkout')
@@ -429,11 +432,27 @@ describe('KeeperChatComposer `/` slash & `@` mention menu', () => {
     expect(screen.getByText(/작업 폴더 8\/10개 확인/)).toBeTruthy()
     expect(screen.queryByRole('option', { name: /late\.ml/ })).toBeNull()
     fireEvent.click(more)
-    const file = await screen.findByRole('option', { name: /@work9\/late\.ml/ })
+    const late = { name: /@work9\/late\.ml/ }
+    await screen.findByRole('option', late)
     expect(read.slice(8).sort()).toEqual(['work8', 'work9'])
     expect(document.activeElement).toBe(textarea)
     expect(screen.queryByRole('button', { name: /다음 .*폴더 읽기/ })).toBeNull()
-    fireEvent.click(file)
+    act(() => { resourceCache.invalidateKey(workFoldersKey('scout')) })
+    expect(await screen.findByText(/이전 조회의 작업 폴더/)).toBeTruthy()
+    expect(screen.queryByRole('option', late)).toBeNull()
+    worked++
+    await act(async () => { await loadWorkFolders('scout', 'manual') })
+    expect(await screen.findByRole('option', late)).toBeTruthy()
+    expect(read).toHaveLength(10)
+    expect(screen.queryByRole('button', { name: /다음 .*폴더 읽기/ })).toBeNull()
+
+    folders[9]!.branch = 'next'
+    await act(async () => { await loadWorkFolders('scout', 'manual') })
+    const again = await screen.findByRole('button', { name: '다음 2개 폴더 읽기' })
+    expect(screen.queryByRole('option', late)).toBeNull()
+    fireEvent.click(again)
+    fireEvent.click(await screen.findByRole('option', late))
+    expect(read.slice(10)).toEqual(['work9'])
     expect(draft.text.peek()).toBe('참고 @work9/late.ml ')
     expect(onSubmit).not.toHaveBeenCalled()
   })
@@ -464,6 +483,11 @@ describe('KeeperChatComposer `/` slash & `@` mention menu', () => {
     expect(info?.textContent).toContain('일부 파일')
     expect(info?.textContent).toContain('숨겨진')
     expect(info?.textContent).toContain('커밋 범위 미확인')
+    fireEvent.input(textarea, { target: { value: '@' } })
+    act(() => { resourceCache.invalidateKey(keeperRosterSources.listing) })
+    expect(await screen.findByText(/이전 Keeper 명단/)).toBeTruthy()
+    expect(screen.getByRole('option', { name: /@scout/ })).toBeTruthy()
+    expect(screen.getByRole('option', { name: /kept\.ts/ })).toBeTruthy()
     act(() => { authSession.value = WORKER })
     await waitFor(() => expect(screen.queryByRole('option', { name: /kept\.ts/ })).toBeNull())
     expect(screen.queryByText(/커밋 범위 미확인/)).toBeNull()

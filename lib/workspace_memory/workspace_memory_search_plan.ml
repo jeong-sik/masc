@@ -155,14 +155,37 @@ let resolve rows =
 
 let key = "searches"
 
-(* Array size and integer bounds alone cannot express the sums checked by
-   [resolve]. Give the writer the same live limits beside the fields it fills. *)
+(* LF separates independent searches. Each line costs at least one
+   word. Bound the split even for a reply consisting entirely of LFs. *)
+let phrases text =
+  let open Result.Syntax in
+  let length = String.length text in
+  let rec collect first left acc =
+    if left = 0 then Error "has too many search phrases"
+    else
+      let stop = Option.value ~default:length (String.index_from_opt text first '\n') in
+      let line = String.sub text first (stop - first) in
+      let* phrase = Shape.read Shape.text "search phrase" (`String line) in
+      if stop = length then Ok (List.rev (phrase :: acc))
+      else collect (stop + 1) (left - 1) (phrase :: acc)
+  in
+  if length = 0 then Ok [] else collect 0 Limits.max_words []
+;;
+
+(* A limit on the number of phrases cannot bound the words inside them.
+   Offer one spelling with a single space within a phrase and LF between
+   phrases. The reader counts the raw bytes and Unicode words independently
+   even when the client does not enforce a pattern. *)
 let terms_shape =
-  Shape.many ~most:Limits.max_words Shape.text
+  let pattern = Printf.sprintf {|^([^\s]+([ \n][^\s]+){0,%d})?$|} (Limits.max_words - 1) in
+  Shape.any_text
+  |> Shape.checked phrases
+  |> Shape.marked ("pattern", `String pattern)
   |> Shape.told
        (Printf.sprintf
-          "All phrases in this row together may use at most %d whitespace-separated words \
-           and %d UTF-8 bytes, counting repeats. Keep the most useful phrases that fit."
+          "One phrase per line, or the empty string for no extra searches. \
+           Use a single space between words. All lines together may use at most \
+           %d words and %d UTF-8 bytes, counting repeats and excluding line breaks."
           Limits.max_words Limits.max_query_bytes)
 ;;
 
@@ -184,7 +207,7 @@ let proposals ~selected =
     let row = closed (
       let+ subject = need "fact_id" (one_of selected)
       and+ per_query = need "per_query" depth_shape
-      and+ terms = need "alternatives" terms_shape in
+      and+ terms = need "alternative_lines" terms_shape in
       subject, per_query, terms)
     in
     closed (let+ rows = need key (many ~least:size ~most:size row) in resolve rows)

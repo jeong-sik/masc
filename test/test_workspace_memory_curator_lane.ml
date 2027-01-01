@@ -257,7 +257,7 @@ let not_json =
 let search_answer probes subjects =
   let row subject =
     `Assoc [ "fact_id", member "id" subject; "per_query", `Int 1;
-             "alternatives", `List (List.map (fun text -> `String text) (probes subject)) ]
+             "alternative_lines", `String (String.concat "\n" (probes subject)) ]
   in
   `OK, F.openai_response (`Assoc [ "searches", `List (List.rev_map row subjects) ])
 ;;
@@ -887,7 +887,7 @@ let test_recheck_absent_reader () =
   let subject = match after with [only] -> only | _ -> fail "expected one remaining subject" in
   let id = "f1" in
   let row = `Assoc [ "fact_id", `String id; "per_query", `Int 1;
-                     "alternatives", `List [`String "shared"] ] in
+                     "alternative_lines", `String "shared" ] in
   let plan = get (Search.decode ~selected:[id, subject] (`Assoc ["searches", `List [row]])) in
   let reuse = Operator.keep_revalidated_search ~previous ~current in
   check bool "the earlier scope still permits these search terms" true
@@ -2163,7 +2163,7 @@ let test_evidence_preflight scenario () =
        | `List [item] ->
          ignore (Atomic.fetch_and_add plans 1);
          let search = `Assoc ["fact_id", member "id" item; "per_query", `Int depth;
-                              "alternatives", `List [`String "Harbor"]] in
+                              "alternative_lines", `String "Harbor"] in
          answer (`Assoc ["searches", `List [search]])
        | `Null ->
          if target then note dispatched (slot, evidence input);

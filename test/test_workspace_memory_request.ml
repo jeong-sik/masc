@@ -53,7 +53,7 @@ let current = [changed; second; shared; disputed; unrelated; third]
 
 let lookup id depth terms =
   `Assoc [ "fact_id", `String id; "per_query", `Int depth;
-           "alternatives", `List (List.map (fun text -> `String text) terms) ]
+           "alternative_lines", `String (String.concat "\n" terms) ]
 
 let decode selected entries = Search.decode ~selected (`Assoc [ "searches", `List entries ])
 
@@ -236,10 +236,24 @@ let test_curator_query_spaces () =
   let accepted expression = Result.is_ok (decode selected [lookup "new" 1 [expression]]) in
   let words n = String.concat "\u{3000}" (List.init n (fun _ -> "a")) in
   Alcotest.(check bool) "the last word is within the allowance" true (accepted (words Limits.max_words));
+  let phrases = List.init Limits.max_words string_of_int in
+  Alcotest.(check bool) "each one-word line is a separate query in the order sent" true
+    (match decode selected [lookup "new" 1 phrases] with
+     | Error _ -> false
+     | Ok plan -> (Ledger.Fact_map.find subject.fact plan).alternatives = phrases);
+  List.iter (fun text ->
+    Alcotest.(check bool) "blank lines never create a partial search" true
+      (refused selected [lookup "new" 1 [text]] Search.Wrong_shape))
+    ["\nnight"; "night\n"; "night\n\u{3000}\nharbor"; "a\n\nb"];
   Alcotest.(check bool) "a wide separator cannot hide an extra word" true
     (refused selected [lookup "new" 1 [words (Limits.max_words + 1)]] Search.Alternative_words);
   let suffix = "\u{3000}c" in
   let bytes n = String.make (n - String.length suffix) 'b' ^ suffix in
+  let pair n = lookup "new" 1 [bytes (n - String.length "항구"); "항구"] in
+  Alcotest.(check bool) "the phrase separator is outside the byte allowance" true
+    (Result.is_ok (decode selected [pair Limits.max_query_bytes]));
+  Alcotest.(check bool) "raw UTF-8 bytes on both lines share one allowance" true
+    (refused selected [pair (Limits.max_query_bytes + 1)] Search.Alternative_bytes);
   Alcotest.(check bool) "original UTF-8 bytes at the boundary fit" true (accepted (bytes Limits.max_query_bytes));
   Alcotest.(check bool) "a separator costs all its original bytes" true
     (refused selected [lookup "new" 1 [bytes (Limits.max_query_bytes + 1)]] Search.Alternative_bytes)
@@ -311,7 +325,7 @@ let test_searches_reach_sources_by_identity () =
      [keep; lookup "new" 1 [String.concat " " (List.init (Limits.max_words + 1) string_of_int)]];
      [keep; lookup "new" 1 (List.init (Limits.max_words + 1) string_of_int)];
      [keep; `Assoc ["fact_id", `String "new"; "per_query", `Int 1;
-                    "alternatives", `List []; "keeper", `String "pilot"]]];
+                    "alternative_lines", `String ""; "keeper", `String "pilot"]]];
   let reference = run ~pending:[dock]
     (Request.Planned (Search.originals ~because:(Search.Walk_unavailable, []) [dock])) in
   let frame = String.length reference.rendered_prompt in

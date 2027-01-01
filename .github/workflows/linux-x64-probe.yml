@@ -100,6 +100,7 @@ on:
           - radio-paths
           - radio-reserve
           - radio-rundown
+          - radio-song-edits
           - radio-programme
           - radio-feature
           - radio-dialogue
@@ -186,6 +187,64 @@ permissions:
   contents: read
 
 jobs:
+  radio-song-edits:
+    if: inputs.target == 'radio-song-edits'
+    name: Compare concurrent changes to the programme running order
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+      BASE: ${{ inputs.radio_base }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: driver
+          sparse-checkout: scripts/ci/radio_endurance
+          persist-credentials: false
+      - name: Record the two sources and install the radio packages
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          mkdir "$RUNNER_TEMP/proof"
+          git rev-parse HEAD HEAD^ | tee "$RUNNER_TEMP/proof/source.txt"
+          git -C driver rev-parse HEAD | tee -a "$RUNNER_TEMP/proof/source.txt"
+          python3 -m venv "$RUNNER_TEMP/radio"
+          "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
+          git worktree add --detach "$RUNNER_TEMP/before" "$BASE"
+      - name: Apply the same interleaved edits to each version
+        run: |
+          set -euo pipefail
+          for tree in before after; do
+            (
+              if test "$tree" = before; then cd "$RUNNER_TEMP/before"; fi
+              "$RUNNER_TEMP/radio/bin/python" -B -I "$GITHUB_WORKSPACE/driver/scripts/ci/radio_endurance/song_edits.py" "$RUNNER_TEMP/proof/$tree.json" 2>&1 | tee "$RUNNER_TEMP/proof/$tree.log"
+            )
+          done
+      - name: Check daily plans, individual programme briefs and newsroom roles
+        if: always()
+        run: |
+          set -euo pipefail
+          ret=0
+          for test in day_plan programme_briefs desk_newsroom; do
+            PYTHONPATH="$PWD/addons/tests" "$RUNNER_TEMP/radio/bin/python" -B scripts/ci/run_tests_without_skips.py "addons/tests/test_radio_${test}.py" 2>&1 | tee "$RUNNER_TEMP/proof/$test.log" || ret=1
+          done
+          exit "$ret"
+      - name: Save the schedule and decisions
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: song-edits-${{ inputs.candidate_sha }}
+          path: ${{ runner.temp }}/proof
+          retention-days: 14
+          if-no-files-found: error
+
   radio-rundown:
     if: inputs.target == 'radio-rundown'
     name: Measure the reserve before a station booking

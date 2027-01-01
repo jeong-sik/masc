@@ -1,3 +1,7 @@
+### Upgrade notes
+
+- `dos-machine`을 컨테이너로 돌리는 곳은 `masc-lane-dos-machine:0.2.9` 이미지가 필요합니다. 호스트에서 돌리는 `dos-machine-host`는 서버와 같은 커밋에서 `scripts/install-local-build.sh --machine-workers`를 실행해야 바뀝니다.
+
 ### Added
 
 - DOS 게임에서도 키를 길게 누를 수 있습니다. 페르시아의 왕자처럼 키가 눌려 있는지를 직접 보는 게임에서는, 대시보드에서 누르고 있는 동안 게임에서도 키가 눌려 있습니다. 여러 키를 함께 누르는 것도 됩니다. 삼국지 3처럼 글자를 기다리는 게임은 전처럼 친 순서대로 들어갑니다.

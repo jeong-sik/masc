@@ -718,6 +718,8 @@ let test_compact_log_preserves_promotions_across_reboot_and_archive_read () =
     | Ok s -> s
     | Error _ -> fail "reboot after compact_log failed"
   in
+  check bool "reopening a checkpoint cannot attest to a prior live read"
+    true (Option.is_none (Store.last_rewrite rebooted));
   (match Store.last_promotions rebooted with
    | Some (checkpoint_seq, [ recovered ]) ->
      check string "recovered promotion claim after compact_log reboot"

@@ -58,12 +58,19 @@ let affected_ids effects =
   |> List.sort_uniq String.compare
 ;;
 
-let notify_rewrite ~keepers_dir ~keeper_id ~before ~after ~effects =
+let rewrite ~before ~after ~effects =
   let prior, basis = before and revision, digest = after in
-  let event = { keepers_dir; keeper_id; store = Ordinary; revision } in
   if Librarian_delivery_laws.number_after Int.max_int prior = Some revision && digest <> basis
-  then dispatch event (Some { before; after; affected = affected_ids effects })
-  else notify_committed event
+  then Some { before; after; affected = affected_ids effects }
+  else None
+;;
+
+let notify_ordinary ~keepers_dir ~keeper_id ~before ~after proof =
+  let event = { keepers_dir; keeper_id; store = Ordinary; revision = fst after } in
+  match before, proof with
+  | Some prior, Some step when prior = step.before && after = step.after ->
+    dispatch event (Some step)
+  | None, _ | Some _, (None | Some _) -> notify_committed event
 ;;
 
 module Publication = Keeper_memory_budget_laws.Publication

@@ -37,12 +37,14 @@ type t =
   ; memory : Current.t
   ; digest : Digest.digest
   ; last_promotions : (int * Librarian_lifecycle.world_promotion list) option
+  ; last_rewrite : Keeper_memory_commit_notifications.rewrite option
   }
 
 let memory t = t.memory
 let tail t = t.tail
 let log_end t = t.log_end
 let last_promotions t = t.last_promotions
+let last_rewrite t = t.last_rewrite
 let same (a : Digest.digest) (b : Digest.digest) = String.equal (a :> string) (b :> string)
 
 type tip = int * Digest.digest
@@ -217,6 +219,7 @@ let first_boot ~location ~log_path ~snapshot_path ~turn_log_path ~at =
       ; memory
       ; digest
       ; last_promotions = None
+      ; last_rewrite = None
       }
   | Error _ -> Error Store_unwritable
 ;;
@@ -234,7 +237,7 @@ let recover ~location ~log_path ~snapshot_path ~log_end ~row_sha ~(tail : Log.li
     let diverged = Error (Log_diverged { expected; observed }) in
     let opened memory digest =
       Ok { location; log_path; snapshot_path; log_end; row_sha; tail; memory; digest;
-           last_promotions = promotions_of_tail tail }
+           last_promotions = promotions_of_tail tail; last_rewrite = None }
     in
     let revision, basis =
       match tail with
@@ -531,7 +534,14 @@ let commit ?promotion t ~at ~cause ~(effects : Librarian_effects.t) ~reading =
            | Unchanged -> Committed { store; line }
            | Rewritten { snapshot; bytes } ->
              (match write_snapshot t.snapshot_path bytes with
-              | Ok () -> Committed { store = { store with memory = snapshot; digest = after }; line }
+              | Ok () ->
+                (* A following checkpoint replaces the tail before the
+                   writer announces this event. Keep just the confirmed
+                   snapshot transition, never the old journal row. *)
+                let last_rewrite = Keeper_memory_commit_notifications.rewrite
+                    ~before:(t.memory.revision, t.digest)
+                    ~after:(snapshot.revision, after) ~effects:line.effects in
+                Committed { store = { store with memory = snapshot; digest = after; last_rewrite }; line }
               | Error () -> Recovery_required (Snapshot_pending line)))))
 ;;
 
@@ -761,6 +771,7 @@ let name_snapshot ~location ~log_path ~snapshot_path ~found ~at ~by ~(memory : C
         ; memory
         ; digest = observed
         ; last_promotions = None
+        ; last_rewrite = None
         }
       , predecessor )
   | Error _ -> Error Store_unwritable

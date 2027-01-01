@@ -77,6 +77,12 @@ val same_line : Librarian_log.line -> Librarian_log.line -> bool
     receipt continues to name its original commit across {!compact_log}. *)
 val last_promotions : t -> (int * Librarian_lifecycle.world_promotion list) option
 
+val last_rewrite : t -> Keeper_memory_commit_notifications.rewrite option
+(** The last snapshot installed by this open store, even after a journal
+    checkpoint. Holds only the two images and affected ordinary IDs.
+    [None] on opening, adoption, recovery or an unverified transition.
+    The writer must match both ends to its event before publication. *)
+
 (** [memory_dir] holds the snapshot and the commit log, [turns_dir] the turn
     log.
 

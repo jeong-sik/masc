@@ -10,6 +10,12 @@ module F = Exact_output_fixture
 module Rbac = Masc_test_rbac_fixture
 
 let get = function Ok value -> value | Error detail -> fail detail
+
+let notify_rewrite ~keepers_dir ~keeper_id ~before ~after ~effects =
+  let module Commits = Keeper_memory_commit_notifications in
+  Commits.notify_ordinary ~keepers_dir ~keeper_id ~before:(Some before) ~after
+    (Commits.rewrite ~before ~after ~effects)
+;;
 let member = Yojson.Safe.Util.member
 let () = Mirage_crypto_rng_unix.use_default ()
 
@@ -1094,6 +1100,85 @@ let settled_writer ~sw ~clock ~base_path ~config keeper_id =
     | Refused _ | Not_a_snapshot _ | Unavailable _ -> fail "expected a durable memory change"
 ;;
 
+(* Exercise the real writer, journal compaction, subscriber and admission
+   guard. The curator asks about one fact while a molt removes either
+   that fact or a different one in the same writer's store. *)
+let test_molt_during_classification ~remove_subject () =
+  with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
+  let keeper_id = "harbor" and subject = "Harbor tide" and spare = "Old route" in
+  let remove = if remove_subject then subject else spare in
+  let module Writers = Librarian_writers in
+  let module Commits = Keeper_memory_commit_notifications in
+  let slot = "fixture.cleanup" in
+  let ask_room (input : Librarian_ask.room_input) : Librarian_room_result.t =
+    let line = Option.get (input.tail ()) in
+    let id = Option.get (Librarian_question_id.of_halves
+        ~front:(String.make 32 '1') ~back:(String.make 32 '2')) in
+    let question : Librarian_room_result.question =
+      { id; memory = ["retire", Types.memory_id_of_claim remove]; shared = []
+      ; shown_memory = None; basis = Librarian_log.snapshot_after line; trace = input.asked.trace }
+    in
+    let answer : Librarian_answer.t =
+      { question = id; working_state = Keep; ops = [Molt { refs = ["retire"]; reason = "archived" }] }
+    in
+    Room_answered { question; answer; slot }
+  in
+  let writers = Keeper_memory_writers.start ~sw ~config ~ask:Masc_test_deps.never_asks
+      ~ask_room ~start_turn_log:(Keeper_turn_log_store_start.run config) in
+  let declaration : Librarian_machine.declared =
+    let target : Librarian_memory_lane.target =
+      Cli { runtime_id = slot; api_name = slot; binding = Agent_core.Checkpoint_objects.digest_of_bytes slot }
+    in
+    let schema = `Assoc ["type", `String "object"] in
+    { value =
+        { question = { prompt = "cleanup"; answer_schemas = { range = schema; item_alone = schema; room = schema }
+                     ; max_output_tokens = F.fixture_max_output_tokens }
+        ; slots = [{ id = slot; target; window = 200_000 }]; unadmitted = [] }
+    ; resolved = { slots = [] } }
+  in
+  Writers.declaration_changed writers (Some declaration);
+  let write = settled_writer ~sw ~clock ~base_path ~config keeper_id in
+  let add claim = write (Remember { claim; category = Types.Fact; basis = Observed Transcript }) in
+  ignore (add spare);
+  let start = add subject in
+  let fact claim = Ledger.Ordinary { keeper_id; claim_sha256 = Agent_core_sha256.hex claim } in
+  let prior = Ledger.apply Ledger.empty ~selected:[{ fact = fact spare; claim = spare }]
+      [{ fact = fact spare; decision = Create_claim spare }]
+      |> Result.map_error Ledger.apply_error_to_string |> get in
+  get (Ledger.save ~base_path prior);
+  let notices = Atomic.make [] in
+  let unsubscribe = Commits.subscribe_with_rewrites (fun event proof ->
+    if String.equal event.keeper_id keeper_id then Atomic.set notices (proof :: Atomic.get notices)) in
+  Eio.Switch.on_release sw unsubscribe;
+  let classify _ body =
+    if Atomic.get notices = [] then (
+      Writers.compaction_epoch_advanced writers keeper_id ~epoch_id:1;
+      await_owner clock (fun () ->
+        match Writers.observe writers keeper_id with
+        | Published (_, Committed { cause = Checkpoint _; _ }) -> true
+        | Published (_, (Started _ | Committed _)) | Unchecked _ -> false));
+    answered body
+  in
+  let server, asked = scene_server ~sw ~net ~clock classify in
+  publish_lane base_path [server.base_url];
+  run_scene ~sw ~clock ~base_path ~config @@ fun () ->
+    let checkpoint = match Writers.observe writers keeper_id with
+      | Published (_, Committed ({ cause = Checkpoint _; _ } as row)) -> row
+      | Published (_, (Started _ | Committed _)) | Unchecked _ -> fail "expected the installed checkpoint" in
+    (match Atomic.get notices with
+     | [Some proof] ->
+       check bool "the notice spans the actual installation" true
+         (proof.before = (start.revision, start.after)
+          && proof.after = (checkpoint.revision, checkpoint.after));
+       check (list string) "the checkpoint did not hide the removal"
+         [Types.memory_id_of_claim remove] proof.affected
+     | _ -> fail "expected exactly one attested rewrite");
+    check (list (list string)) "no repeated model call for an unrelated change" [[subject]] (asked ());
+    let final = get (Ledger.load ~base_path) in
+    check bool "only a still-retained subject may commit" (not remove_subject)
+      (Option.is_some (Ledger.disposition final (fact subject)))
+;;
+
 (* The same writer stream can straddle a Keeper read at different
    boundaries. Capture actual journals, projections and requests and
    vary when the owner installs the read without racing a scheduler. *)
@@ -1145,7 +1230,7 @@ let test_collection_overlap () =
      notice, where we can simulate a faulty publisher independently. *)
   let keepers_dir = Unix.realpath (Config_dir_resolver.keepers_dir_for_base_path ~base_path) in
   Atomic.set seen Inputs.empty;
-  Commits.notify_rewrite ~keepers_dir ~keeper_id ~effects:landing.effects
+  notify_rewrite ~keepers_dir ~keeper_id ~effects:landing.effects
     ~before:(landing.revision - 1, landing.basis) ~after:(landing.revision, upper.after);
   check bool "a revision cannot be matched to another image in the chain" true
     (middle (Atomic.get seen) = unconfirmed Read_outside_chain);
@@ -1213,7 +1298,7 @@ let test_ordinary_commits scenario () =
         match scenario with
         | `Continuous ->
           (* Receiving an identical notice twice must not break the chain. *)
-          Commits.notify_rewrite ~keepers_dir ~keeper_id ~effects:next.effects
+          notify_rewrite ~keepers_dir ~keeper_id ~effects:next.effects
             ~before:(next.revision - 1, next.basis) ~after:(next.revision, next.after);
           ignore (add initial)
         | `Restored ->
@@ -1224,7 +1309,7 @@ let test_ordinary_commits scenario () =
           Commits.notify_committed { keepers_dir; keeper_id; store = Ordinary; revision = next.revision }
         | `Gap ->
           (* A delayed notice cannot bridge a missing transition. *)
-          Commits.notify_rewrite ~keepers_dir ~keeper_id ~effects:next.effects
+          notify_rewrite ~keepers_dir ~keeper_id ~effects:next.effects
             ~before:(next.revision, start.basis) ~after:(next.revision + 1, next.after);
           Commits.notify_committed { keepers_dir; keeper_id; store = Ordinary; revision = next.revision })
       else (match scenario with
@@ -3228,6 +3313,10 @@ let () =
             (test_previous_claims `Contributing)
         ; test_case "a removed then restored fact still withdraws the search" `Quick
             (test_ordinary_commits `Restored)
+        ; test_case "a molt checkpoint preserves an unrelated classification" `Quick
+            (test_molt_during_classification ~remove_subject:false)
+        ; test_case "a molt checkpoint still withdraws the removed subject" `Quick
+            (test_molt_during_classification ~remove_subject:true)
         ; test_case "a commit with the expected revision but a different basis withdraws" `Quick
             (test_ordinary_commits `Gap)
         ; test_case "a recovery without confirmation withdraws even for an observed revision" `Quick

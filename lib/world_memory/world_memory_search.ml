@@ -268,8 +268,8 @@ let rank words terms (documents, ranking) =
   Hashtbl.iter (fun key (row, subject) ->
     let full_text = Hashtbl.find_opt scores key in
     if Option.is_some full_text || words.short <> [] then (
-      let text = searchable row in
-      Fts5_query.observe scan ~full_text ~text (fun () ->
+      Fts5_query.observe scan ~full_text ~columns:[row.title; row.body; row.facets] (fun () ->
+        let text = searchable row in
         let complete = List.for_all (String_util.contains_query_term_ci text) terms in
         fun ~score -> { row; subject; score; complete })))
     documents;

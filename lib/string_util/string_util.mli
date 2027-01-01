@@ -30,8 +30,17 @@ val query_token_is_whole_word : string -> bool
 (** Whether {!contains_query_term_ci} accepts this token of {!query_tokens}
     only where no ASCII letter or digit touches it. *)
 
+val query_token_boundaries_at : string -> token:string -> at:int -> bool
+(** For a token already matched at byte offset [at], check both word
+    boundaries as in {!contains_query_term_ci}. This checks no spelling. *)
+
 val find_query_term_ci : string -> string -> int option
 (** The byte index of the first match {!contains_query_term_ci} accepts. *)
+
+val query_term_frequency_ci : string -> string -> int
+(** [query_term_frequency_ci text] counts matching start positions of each
+    term, including overlaps. It shares the ASCII fold of [text] across
+    terms and uses the same boundaries as {!find_query_term_ci}. *)
 
 val contains_all_query_terms_ci : string -> string -> bool
 (** Like [contains_all_tokens_ci], using [contains_query_term_ci] for each

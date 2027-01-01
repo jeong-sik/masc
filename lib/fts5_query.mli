@@ -34,18 +34,29 @@ val full_text_score : Sqlite3.stmt -> int -> (float option, string) result
 (** A column that holds a bm25 score, or NULL for a row the expression did not
     match. *)
 
-val add_short_scores : words -> postings:(string -> int array) -> float option array -> unit
+type lengths
+
+val lengths : string array -> lengths
+(** Trigram token counts for an index with one searchable field per row.
+    Compute once if any query needs short terms. *)
+
+type posting = { ordinal : int; frequency : int }
+
+val add_short_scores :
+  words -> lengths:lengths -> postings:(string -> posting array) -> float option array -> unit
 (** Extend the FTS5 scores in place. One cell per document, [None] for
-    no full-text hit. [postings] supplies the distinct ordinals holding a
-    short word. Each matching query term contributes its FTS5 inverse
-    document frequency once. Lower is better. *)
+    no full-text hit. [postings] supplies one positive frequency per matching
+    ordinal in the same corpus as [lengths]. Score by FTS5 BM25 using the
+    corpus before result exclusions. If no document has any trigrams, all
+    lengths are equal and the frequency factor uses neutral length. *)
 
 type 'a scan
 val scan : words -> 'a scan
-val observe : 'a scan -> full_text:float option -> text:string -> (unit -> 'a) -> unit
+val observe : 'a scan -> full_text:float option -> columns:string list -> (unit -> 'a) -> unit
 (** Supply one row of the search corpus, including non-matches when
-    short words are present. The callback extracts a match while the
-    SQLite statement still points at the row. *)
+    short words are present. Supply the searchable columns separately:
+    neither occurrences nor trigrams bridge a column boundary. The callback
+    extracts a match while the SQLite statement still points at the row. *)
 
 val scored : 'a scan -> make:('a -> score:float -> 'b) -> 'b list
 (** Finish the scan using the same short-term weights as

@@ -54,23 +54,44 @@ let test_owner_filter_and_index_cost () =
        Alcotest.(check int) "zero neighbors build no table" 0 empty_stats.index_builds
      | Error error -> Alcotest.fail (Index.error_to_string error))
 
-(* At one occurrence and average length, the score of a single phrase
-   is its negative IDF. Let SQLite itself supply that reference, including
-   its treatment of a phrase in exactly half the documents or more. *)
-let test_short_term_document_frequency () =
+(* An indexed phrase with the same hit counts lets SQLite score the
+   same documents. Exercise both the direct and batched index. *)
+let test_short_term_bm25 () =
   let rank query rows =
     match Index.rank ~query rows with
     | Ok hits -> hits
     | Error error -> Alcotest.fail (Index.error_to_string error)
   in
+  let same ~short ~indexed ~matches rows =
+    let reference = rank indexed rows in
+    Alcotest.(check int) "one SQLite hit per matching document" matches (List.length reference);
+    let check = Alcotest.(check (list (pair int (float Float.epsilon)))) in
+    check "short word has the native BM25 order and scores" reference (rank short rows);
+    let texts = List.map (fun row -> "keeper", row) rows in
+    let batch, _ = with_rankings ~texts (fun ~rank ->
+      rank (probes (List.length rows) ["reader", short])) in
+    match batch with
+    | Ok [hits] -> check "shared postings have the same scores" reference hits
+    | Ok _ -> Alcotest.fail "expected one query"
+    | Error error -> Alcotest.fail (Index.error_to_string error)
+  in
   List.iter (fun holding ->
-    let rows yes no = List.init 4 (fun i -> if i < holding then yes else no) in
-    let reference = rank "hit" (rows "hit" "off") in
-    Alcotest.(check int) "one SQLite hit per matching document" holding (List.length reference);
-    Alcotest.(check (list (pair int (float Float.epsilon))))
-      "the short word uses SQLite's weight, even when repeated in a document"
-      reference (rank "rc" (rows "RC rc" "NO")))
+    same ~short:"rc" ~indexed:"RC가" ~matches:holding
+      (List.init 4 (fun i -> if i < holding then "RC가 rc가 SRC" else "src rc1")))
     [0; 1; 2; 3; 4];
+  same ~short:"계류" ~indexed:"계류장" ~matches:3
+    ["계류장 부두 안내 이후 다른 항만들도 함께 소개합니다"; "계류장 계류장"; "계류장 야영장";
+     "기타"; "다른 안내 사항"; "문의"; "연락처"; "긴 공지에만 나오는 안내"];
+  same ~short:"안내문 계류" ~indexed:"안내문 계류장" ~matches:3
+    ["계류장 안내문"; "계류장 계류장"; "안내문 제목"; "항구"; "승선"; "출항"];
+  (* Three overlapping bigrams in the first row and one in the second. *)
+  same ~short:"가가" ~indexed:"나나나" ~matches:2
+    ["가가가가. 나나나나나"; "가가 나나나"; "대기"; "바다"; "북극성"];
+  let tiny = rank "가" ["가"; "가가"; "나"; ""] in
+  Alcotest.(check (list int)) "a corpus without trigrams still ranks occurrences"
+    [1; 0] (List.map fst tiny);
+  Alcotest.(check bool) "finite scores for empty token streams" true
+    (List.for_all (fun (_, score) -> Float.is_finite score) tiny);
   let order query rows = List.map fst (rank query rows) in
   Alcotest.(check (list int)) "rare first, ties in source order"
     [3; 0; 1; 2] (order "오늘 야간" ["오늘 기록"; "오늘 준비"; "오늘 공유"; "야간 작업"]);
@@ -317,7 +338,7 @@ let test_short_terms_looked_up_together_rank_the_same () =
     ; "reviewer", "가나다 PR12 ci"
     ; "auditor", "CI가 끝났다. É é a"
     ; "writer", "broken \xEA\xB0 가\xFF나 bytes"
-    ; "reviewer", "db\xFFci DB"
+    ; "reviewer", "db\xFFci DB DB가 SRC 가나가나"
     ; "auditor", ""
     ]
   in
@@ -360,7 +381,7 @@ let test_transient_ranks_like_the_persistent_index () =
     ; "RC는 보류한다"
     ; "SRC policy"
     ; "RC-12 release DB"
-    ; "CI가 끝났다"
+    ; "CI가 끝났다. CI도 성공했다"
     ; "city notes on schema"
     ]
   in
@@ -393,7 +414,7 @@ let test_transient_ranks_like_the_persistent_index () =
   Alcotest.(check (list string)) "both terms, the rarer term, then the common one"
     (List.map (List.nth claims) [5; 3; 0; 2]) (List.map fst (persistent "DB rc"));
   let many_short = String.concat " " (List.init 1001 (fun _ -> "db")) in
-  Alcotest.(check (list int)) "1001 short terms rank without a LIKE expression" [ 0; 2; 5 ]
+  Alcotest.(check (list int)) "1001 short terms still favor the shorter DB record" [ 5; 0; 2 ]
     (match Index.rank ~query:many_short claims with
      | Ok hits -> List.map fst hits
      | Error error -> fail error);
@@ -459,8 +480,8 @@ let () =
       test_many_queries_share_one_snapshot;
       Alcotest.test_case "owner filter precedes limit and reports build cost" `Quick
       test_owner_filter_and_index_cost;
-      Alcotest.test_case "short words use the document frequency of this corpus" `Quick
-        test_short_term_document_frequency;
+      Alcotest.test_case "short words agree with native BM25 on the same evidence" `Quick
+        test_short_term_bm25;
       Alcotest.test_case "one table serves several rankings" `Quick
       test_one_table_serves_several_rankings;
       Alcotest.test_case "short (<3-char) and mixed queries match under owner filter and pooled close" `Quick

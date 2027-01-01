@@ -55,10 +55,9 @@ let full_text_score statement column =
   | Sqlite3.Data.(NONE | TEXT _ | BLOB _) -> Error "the full-text score is not a number"
 ;;
 
-(* One or two characters form no trigram. Their evidence is binary per
-   document, so use the FTS5 IDF for one occurrence at neutral length.
-   The half-count correction and non-positive IDF floor are SQLite's,
-   not a tuned bonus for a spelling or a language. See fts5Bm25GetData:
+(* The short phrases have no postings in SQLite. Count their matches
+   ourselves, using the same document sizes, constants and BM25 as the
+   indexed phrases. See fts5Bm25GetData and fts5Bm25Function in
    https://github.com/sqlite/sqlite/blob/master/ext/fts5/fts5_aux.c *)
 let short_weight ~documents ~holding ~copies =
   let half_count = 0.5 and common_idf = 1e-6 in
@@ -68,6 +67,37 @@ let short_weight ~documents ~holding ~copies =
   in
   Float.of_int copies *. (if idf <= 0. then common_idf else idf)
 ;;
+
+let tokens text = max 0 (String_util.utf8_length text - trigram_length + 1)
+
+let average ~documents ~total =
+  if documents = 0 then 0. else Float.of_int total /. Float.of_int documents
+;;
+
+let k1 = 1.2
+let b = 0.75
+
+let length_factor ~average size =
+  (* A short term can occur even if the entire table has zero trigrams.
+     With all documents the same length there is no relative penalty. *)
+  if average = 0. then k1
+  else k1 *. (1. -. b +. b *. Float.of_int size /. average)
+;;
+
+let contribution ~weight ~factor frequency =
+  let f = Float.of_int frequency in
+  weight *. (f *. (k1 +. 1.) /. (f +. factor))
+;;
+
+type lengths = float array
+
+let lengths claims =
+  let sizes = Array.map tokens claims in
+  let average = average ~documents:(Array.length sizes) ~total:(Array.fold_left ( + ) 0 sizes) in
+  Array.map (length_factor ~average) sizes
+;;
+
+type posting = { ordinal : int; frequency : int }
 
 (* Match each distinct spelling once. The stable order also makes the
    sum identical for the SQLite scan and the Curator's cached postings. *)
@@ -81,42 +111,62 @@ let short_terms words =
   |> Terms.bindings
 ;;
 
-let add_short_scores words ~postings scores =
+let add_short_scores words ~lengths ~postings scores =
   let documents = Array.length scores in
   List.iter
     (fun (term, copies) ->
        let rows = postings term in
        let weight = short_weight ~documents ~holding:(Array.length rows) ~copies in
-       Array.iter (fun row ->
-         scores.(row) <- Some (Option.value ~default:0. scores.(row) -. weight)) rows)
+       Array.iter (fun { ordinal; frequency } ->
+         let score = contribution ~weight ~factor:lengths.(ordinal) frequency in
+         scores.(ordinal) <- Some (Option.value ~default:0. scores.(ordinal) -. score)) rows)
     (short_terms words)
 ;;
 
-(* A SQL scan learns document frequencies only at the end. Hold the
-   matching rows and their phrase indices, never an unmatched body or a
-   SQLite statement. The empty set of short terms needs only the FTS hits. *)
+(* A scan learns average size and document frequencies only at the end.
+   Retain each hit's size and occurrence counts, never an unmatched body
+   or a SQLite statement. Long-only queries need just the FTS hits. *)
+type 'a hit =
+  { row : 'a
+  ; initial : float
+  ; size : int
+  ; occurrences : (int * int) list
+  }
+
 type 'a scan =
   { terms : (string * int) array
   ; holding : int array
   ; mutable documents : int
-  ; mutable hits : ('a * float * int list) list
+  ; mutable total : int
+  ; mutable hits : 'a hit list
   }
 
 let scan words =
   let terms = Array.of_list (short_terms words) in
-  { terms; holding = Array.make (Array.length terms) 0; documents = 0; hits = [] }
+  { terms; holding = Array.make (Array.length terms) 0; documents = 0; total = 0; hits = [] }
 ;;
 
-let observe scan ~full_text ~text row =
-  scan.documents <- scan.documents + 1;
-  let held = ref [] in
-  for i = Array.length scan.terms - 1 downto 0 do
-    if String_util.contains_query_term_ci text (fst scan.terms.(i)) then (
-      scan.holding.(i) <- scan.holding.(i) + 1;
-      held := i :: !held)
-  done;
-  if Option.is_some full_text || !held <> [] then
-    scan.hits <- (row (), Option.value ~default:0. full_text, !held) :: scan.hits
+let observe scan ~full_text ~columns row =
+  let save size occurrences =
+    if Option.is_some full_text || occurrences <> [] then
+      let hit = { row = row (); initial = Option.value ~default:0. full_text; size; occurrences } in
+      scan.hits <- hit :: scan.hits
+  in
+  if Array.length scan.terms = 0 then save 0 []
+  else (
+    let size = List.fold_left (fun n field -> n + tokens field) 0 columns in
+    scan.documents <- scan.documents + 1;
+    scan.total <- scan.total + size;
+    let count = List.map String_util.query_term_frequency_ci columns in
+    let held = ref [] in
+    for i = Array.length scan.terms - 1 downto 0 do
+      let term, _ = scan.terms.(i) in
+      let frequency = List.fold_left (fun n occurrences -> n + occurrences term) 0 count in
+      if frequency > 0 then (
+        scan.holding.(i) <- scan.holding.(i) + 1;
+        held := (i, frequency) :: !held)
+    done;
+    save size !held)
 ;;
 
 let scored scan ~make =
@@ -124,9 +174,12 @@ let scored scan ~make =
     Array.mapi (fun i (_, copies) ->
       short_weight ~documents:scan.documents ~holding:scan.holding.(i) ~copies) scan.terms
   in
+  let average = average ~documents:scan.documents ~total:scan.total in
   List.rev_map
-    (fun (row, initial, held) ->
-       let score = List.fold_left (fun score i -> score -. weights.(i)) initial held in
+    (fun { row; initial; size; occurrences } ->
+       let factor = length_factor ~average size in
+       let score = List.fold_left (fun score (i, frequency) ->
+         score -. contribution ~weight:weights.(i) ~factor frequency) initial occurrences in
        make row ~score)
     scan.hits
 ;;

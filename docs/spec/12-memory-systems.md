@@ -294,11 +294,13 @@ ordinary claims precede file claims. An exact file path or basename can supply
 a term. SQLite FTS5 trigram BM25 orders indexed fragments within a group.
 One- and two-character terms use literal matching with ASCII word boundaries
 for short ASCII words. The trigram tokenizer cannot score these terms.
-For each such match `Fts5_query` uses the inverse document frequency from
-[SQLite FTS5 BM25](https://sqlite.org/fts5.html#the_bm25_function) for one
-occurrence in an average-length document. Repeating a word in the document
-does not increase this contribution. World search ranks both kinds of
-term over distinct visible indexed documents before pagination.
+For these terms `Fts5_query` applies [SQLite FTS5 BM25](https://sqlite.org/fts5.html#the_bm25_function)
+to the count of matching starts in each document, including overlaps.
+Document size is the number of trigrams summed across the indexed fields.
+Matches and trigrams stay within a field. Documents with no match still
+contribute to average length. When the entire corpus has zero trigrams,
+all documents have equal length and only the length adjustment is neutral.
+World search ranks both kinds of term over distinct visible indexed documents before pagination.
 A duplicate of a match or a miss counts once. Keeper search computes
 frequencies over the indexed claims. If ranking fails, a partial scan keeps store order within each group
 and indicates incomplete coverage. For current results the ordered
@@ -642,8 +644,9 @@ facts. Personal observations stay outside the index. Before applying its
 depth, each query excludes its subject's Keeper and all source identities
 already selected for classification. When the frame or a provider refusal
 shortens the batch, a source outside that prefix can be a neighbor again.
-The index keeps the same corpus while measuring the frame, including the
-frequencies of short terms. The host takes one result
+The index keeps the same corpus while measuring the frame. It shares
+document lengths and short-term occurrence counts across queries.
+The host takes one result
 from each list in turn, starting with the original query, and keeps each
 source identity once. Different paths can support the same wording.
 The classifier sees the stored statements and their ledger memberships.

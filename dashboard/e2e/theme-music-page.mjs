@@ -23,6 +23,7 @@ import { checkBacking } from './theme-music-backing.mjs'
 import { checkGpBacking } from './theme-music-gp-backing.mjs'
 import { openTab } from './theme-music-tabs.mjs'
 import { checkLesson } from './theme-music-lesson.mjs'
+import { checkGuitarKeys } from './theme-music-guitar-keys.mjs'
 import { midiSourceFromTracks } from '../../tools/alphatex/midi-source.mjs'
 
 const installation = 'studio-preview'
@@ -73,6 +74,7 @@ const withKeepers = studio => `export * from ${studio}
 export async function checkStudioPage(parent, options) {
   await studioSession(parent, options)
   await studioSession(parent, options, checkInteraction)
+  await studioSession(parent, options, checkGuitarKeys)
   await studioSession(parent, { ...options, keepers: true }, checkLesson)
 }
 
@@ -137,6 +139,11 @@ async function studioSession(parent, { prefix, url, serveScore, directory, keepe
           return reply(song)
         }
         const saved = projects.get(command.id)
+        if (command.op === 'save' && saved?.id === 'new-guitar' && saved.revision === command.revision) {
+          const next = { ...saved, parts: command.parts, sheet: command.sheet, revision: 'd'.repeat(64) }
+          projects.set(next.id, next)
+          return reply(next)
+        }
         if (command.op === 'open' && saved) return reply(saved)
         // Asked when a song with unsaved changes is opened again.
         if (command.op === 'revision' && saved) return reply({ revision: saved.revision })

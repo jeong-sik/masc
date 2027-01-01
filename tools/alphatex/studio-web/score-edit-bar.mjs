@@ -93,7 +93,7 @@ export function scoreEditBar(host, actions) {
         <p data-edit="varyHint" role="status"></p>
       </div>
     </details>
-    <button data-edit="toBars" title="음 대신 이 음이 있는 마디를 고릅니다">마디 고치기</button>`
+    <button data-edit="toBars" aria-keyshortcuts="M" title="고른 음이 있는 마디 전체를 선택합니다 (M)">마디 선택 M</button>`
   const ui = Object.fromEntries([...host.querySelectorAll('[data-edit]')].map(el => [el.dataset.edit, el]))
   for (const name of ['duplicate', 'convert']) ui[name] = host.querySelector('[data-tool=' + name + ']')
   const menus = [ui.meterMenu, ui.signMenu, ui.keyMenu, ui.varyMenu]

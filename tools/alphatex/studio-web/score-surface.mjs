@@ -1,4 +1,5 @@
 import { noteById, notesFor } from './note-index.mjs'
+import { selectBeats, struckBefore } from './note-beats.mjs'
 import { atTick, paintScore } from './score-engraving.mjs'
 import { watchScoreWidth } from './score-width.mjs'
 import { fretAt, scoreLayout, staffSpace, staffY, stringSpace, stringY, tickAt, xAt } from './score-layout.mjs'
@@ -273,7 +274,7 @@ export function scoreSurface(host, actions, inspector) {
       host.setAttribute('aria-description', activePart === 'numbered'
         ? '1~7로 음을 고르세요. +와 -는 반음, 대괄호는 옥타브 이동입니다. Enter로 입력하고 0으로 쉽니다.'
         : activePart === 'slash' ? '슬래시를 끌면 음높이를 유지한 채 박이 바뀝니다. Enter로 입력합니다.'
-          : '빈 칸을 누르고 화살표로 이동하세요. TAB에서 프렛 번호를 누르고 Enter나 화살표로 입력합니다. 마디는 드래그로 고릅니다.')
+          : 'TAB에서 프렛 번호와 Enter로 입력합니다. Shift와 좌우 화살표로 음을 고르고 M으로 마디를 고릅니다. 마디 이동은 Ctrl 또는 Command와 좌우 화살표입니다.')
     }
     if (drag && (rebuild || next.busy)) cancel()
     const seen = look(), away = changed && (seen.top || seen.left)
@@ -513,6 +514,7 @@ export function scoreSurface(host, actions, inspector) {
   })
 
   function enterDigit(digit) {
+    activePart = 'tab'
     const source = cursor(), string = fingerOf(source) || 1
     const fret = (typed?.fret ?? 0) * 10 + digit
     const pitch = pitchOn(state.instrument, string, fret)
@@ -562,8 +564,8 @@ export function scoreSurface(host, actions, inspector) {
       const { tick, pitch, string } = typed
       typed = undefined
       showEntry(state.entry)
-      if (selected) actions.move([selected.id], { tick: 0, pitch: pitch - selected.pitch, string })
-      else actions.insert({ tick, pitch, string })
+      if (selected) return actions.move([selected.id], { tick: 0, pitch: pitch - selected.pitch, string })
+      return actions.insert({ tick, pitch, string })
     } else if (selected) actions.command('insert')
     else {
       const { tick, pitch, string } = cursor()
@@ -583,9 +585,27 @@ export function scoreSurface(host, actions, inspector) {
     }
     actions.message('이 방향에 같은 음을 낼 수 있는 줄이 없습니다.')
   }
+  // A rejected fret must not fall through to a move, cut or paste.
+  function finishNumber() {
+    if (!typed) return true
+    if (typed.invalid) { cancel(); return false }
+    return enter() !== false
+  }
+  function extendNotes(horizontal) {
+    const { picked, entry, track: { notes } } = state
+    const focus = lead()?.tick ?? entry?.writtenTick ??
+      (entry?.isBehind ? struckBefore(notes, entry.tick)[0]?.tick : undefined) ?? entry?.tick
+    if (focus === undefined) return
+    const anchor = horizontal && picked.size ? noteById(notes, picked.values().next().value).tick : focus
+    const ids = selectBeats(notes, anchor, focus, horizontal)
+    if (ids.length) actions.selectBeats(ids)
+  }
   function arrow(horizontal, vertical, expand, source = cursor()) {
     const { instrument, step, picked } = state
+    const onNotes = picked.size || state.entry && !state.entry.bar
+    if (activePart === 'tab' && expand && onNotes) return extendNotes(horizontal)
     if (expand && horizontal && state.range) return actions.extend(horizontal)
+    if (activePart === 'tab' && !onNotes && horizontal && state.range) return actions.go(horizontal)
     if (page.compact?.part === 'slash' && vertical) return
     if (picked.size) {
       if (state.writable) actions.move([...picked], { tick: horizontal * step, pitch: vertical })
@@ -621,6 +641,14 @@ export function scoreSurface(host, actions, inspector) {
     }
     if (drag) return
     if ((e.ctrlKey || e.metaKey) && !isInsertKey(e)) {
+      if (key === 'ArrowLeft' || key === 'ArrowRight') {
+        e.preventDefault()
+        if (!finishNumber()) return
+        const direction = key === 'ArrowRight' ? 1 : -1
+        if (e.shiftKey) actions.extend(direction)
+        else actions.go(direction)
+        return
+      }
       const edit = { a: () => actions.select(state.track.notes.map(n => n.id)),
         c: actions.copy, x: actions.cut, v: actions.paste, d: actions.repeat }[key]
       if (e.shiftKey) return
@@ -629,7 +657,12 @@ export function scoreSurface(host, actions, inspector) {
       if (!edit) return
       e.preventDefault()
       // Holding the key down must not go on from the notes that were cut to the next ones.
-      if (key !== 'x' || !e.repeat) edit()
+      if ((key !== 'x' || !e.repeat) && finishNumber()) edit()
+      return
+    }
+    if (key === 'm' && !e.shiftKey) {
+      e.preventDefault()
+      if (!e.repeat && finishNumber()) actions.editBar()
       return
     }
     if (key === 'Home' || key === 'End' || key === 'PageUp' || key === 'PageDown') {
@@ -677,10 +710,10 @@ export function scoreSurface(host, actions, inspector) {
     } else if (direction || command) {
       e.preventDefault()
       const cell = typed && !typed.invalid ? typed : null, note = lead()
-      if (cell) enter()
+      if (!finishNumber()) return
       cancel()
       if (command) actions.command(command)
-      else if (!cell) arrow(...direction, e.shiftKey)
+      else if (!cell || e.shiftKey) arrow(...direction, e.shiftKey)
       // Putting a note in goes one step to the right. The other ways start from the note.
       else if (!note && key !== 'ArrowRight') arrow(...direction, false, cell)
     } else if (key === ' ' || key === 'v' || state.comparing && takeKeys.includes(key)) keepTyped()

@@ -46,7 +46,7 @@ const notes = [
   ],
   [
     entry('음표 속성…', '[data-tool=properties]', 'I'),
-    entry('이 마디 고르기', '[data-edit=toBars]'),
+    entry('이 마디 고르기', '[data-edit=toBars]', 'M'),
     entry('지우기', '[data-el=delete]', 'Delete'),
   ],
 ]

@@ -1637,22 +1637,34 @@ let a_window_rests_once_for_all_that_look_at_it () =
   let rests_after = Yojson.Safe.Util.to_number (member "rests_after_ms" (List.hd (rows "completed" ran))) in
   check (Alcotest.float 0.01) "nor for the last picture" (rests_after /. 1000.) (!S.Mac.time -. began)
 
-let fields_are_filled_in_right_after_each_other () =
+(* It fills in another field, and a button goes by what it knows. *)
+let an_app_goes_by_a_text_before_the_next_step () =
   let module S = Scene () in
   let field called top =
     let it = S.field "" (at 720. top 100. 20.) in
     set it "AXTitle" (Text called);
     add S.window it;
     it in
-  let name = field "Name" 250. in
-  let city = field "City" 290. in
+  let code = field "Code" 250. and town = field "Town" 290. in
+  let known = ref "" and saved = ref "" in
+  let holds_now it text =
+    set it "AXSelectedTextRange" (Span (0, String.length (held it)));
+    S.Mac.write_over it text in
+  code.keeps <- Some (fun name value -> match name, value with
+      | "AXSelectedText", Text text ->
+        S.Mac.write_over code text;
+        S.Mac.after 0.15 (fun () -> known := held code; holds_now town "Rome")
+      | "AXFocused", Flag true -> S.Mac.put_caret code
+      | _ -> set code name value);
+  add S.window (S.button "Save" (at 720. 330. 100. 20.) ~does:(fun () -> saved := !known; Ok ()));
   let told = S.look 1 in
   let fill called text = step "fill" [ on (number_of told (Printf.sprintf "text area %S" called)); "text", `String text ] in
-  (* The app gets the keyboard once. *)
-  let (_ : float) = S.time_of [ fill "City" "Rome" ] in
-  let one = S.time_of [ fill "Name" "Ada" ] in
-  check (Alcotest.float 0.01) "two take no longer than one" one (S.time_of [ fill "City" "Paris"; fill "Name" "Eve" ]);
-  check (list string) "each has its text" [ "Eve"; "Paris" ] (List.map held [ name; city ])
+  let save = click [ on (number_of told "button \"Save\"") ] in
+  went_well (S.run [ fill "Code" "00100"; fill "Town" "Ostia" ]);
+  check string "the text of the run stays" "Ostia" (held town);
+  List.iter (fun (writes, whole) ->
+      went_well (S.run [ writes; save ]);
+      check string "all of it is saved" whole !saved) [ fill "Code" "00200", "00200"; write "1", "002001" ]
 
 (* Both sides of the window move without an end, and what is between them for a while after a press. The last look of a
    run waits for them, too. *)
@@ -3717,7 +3729,7 @@ let () =
       case "is not held up by what never rests" what_never_rests_does_not_hold_a_run_up;
       case "takes a caret that blinks for no movement" a_caret_that_blinks_is_no_movement;
       case "waits once for a window to rest" a_window_rests_once_for_all_that_look_at_it;
-      case "fills in fields right after each other" fields_are_filled_in_right_after_each_other;
+      case "lets its app go by a text before the next step" an_app_goes_by_a_text_before_the_next_step;
       case "is held up once by what never rests" what_never_rests_holds_a_run_up_once;
       case "waits for what comes where something has moved" what_comes_where_something_has_moved_is_waited_for;
       case "waits in the end for what its last step has started" the_last_look_waits_for_what_the_last_step_has_started;

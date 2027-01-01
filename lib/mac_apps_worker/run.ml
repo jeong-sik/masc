@@ -120,32 +120,30 @@ module Make (Mac : S) = struct
       quiet
 
   (* How long the window rests before a step. An element says itself whether it can be used, and when its app presses it
-     nobody has to know where it is. *)
+     nobody has to know where it is. But an app waits for the end of a text before it goes by it, and can fill in
+     another field then. *)
   let still_before run ~after (next : Steps.t option) =
-    let is_filled = match (after : Steps.t) with
-      | Fill _ -> true
-      | Open _ | Click _ | Drag _ | Hover _ | Scroll _ | Type _ | Press _ | Menu _ | Wait _ | Wait_for_quiet _
-      | Wait_for_text _ | Wait_for_window _ | Picture _ -> false in
+    let has_written = match (after : Steps.t) with
+      | Fill _ | Type _ | Press _ -> true
+      | Open _ | Click _ | Drag _ | Hover _ | Scroll _ | Menu _ | Wait _ | Wait_for_quiet _ | Wait_for_text _
+      | Wait_for_window _ | Picture _ -> false in
     let is_for_its_app number press =
       let element = Result.fold (window run) ~error:(Fun.const None) ~ok:(fun (window : window) ->
           Desk_of.find run.desk ~pid:window.pid number) in
       Option.fold element ~none:false ~some:(fun (element, _) ->
           Hand_of.is_pressed_by_its_app element press ~front:run.front) in
-    let goes_by_no_place = match next with
+    let goes_by_no_place () = match next with
       | Some (Fill _) -> true
       | Some (Click { on = Element number; press }) -> is_for_its_app number press
       | None
       | Some (Open _ | Click { on = At _; press = _ } | Drag _ | Hover _ | Scroll _ | Type _ | Press _ | Menu _ | Wait _
              | Wait_for_quiet _ | Wait_for_text _ | Wait_for_window _ | Picture _) -> false in
-    if not goes_by_no_place then Some still_between
-    (* What the field holds was read when it was filled in. *)
-    else if is_filled then None
-    else Some still_before_an_element
+    if has_written || not (goes_by_no_place ()) then still_between else still_before_an_element
 
   (* What never rests holds the run up once. *)
   let rest_before ?every run ~after next =
-    let rest still = ignore (watch ?besides:run.restless ?every run ~still ~most:longest_between : Eye.quiet) in
-    Option.iter rest (still_before run ~after next)
+    let still = still_before run ~after next in
+    ignore (watch ?besides:run.restless ?every run ~still ~most:longest_between : Eye.quiet)
 
   (* A thing that has come to rest meanwhile is waited for when the step moves it again. *)
   let see_what_rests run =

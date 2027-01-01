@@ -14,6 +14,8 @@
    (cat broadcast.sql)
    (echo "|sql}\nlet notes = {sql|")
    (cat notes.sql)
+   (echo "|sql}\nlet recording_approval = {sql|")
+   (cat ../../addons/radio/recording-approval.sql)
    (echo "|sql}\n"))))
 
 (library

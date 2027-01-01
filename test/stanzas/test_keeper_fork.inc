@@ -77,7 +77,7 @@
  (alias runtest-test_keeper_fork_station)
  (deps ../addons/tests/radio_fixture.py ../addons/tests/radio_script_desk_case.py
        ../addons/protocol.py (glob_files ../addons/radio/*.py)
-       ../addons/radio/clock-material.toml
+       ../addons/radio/clock-material.toml ../addons/radio/recording-approval.sql
        ../scripts/install-radio.py ../scripts/lib/stable_executable.py)
  (action
   (run python3 -E -S -B %{dep:../addons/tests/keeper_fork_station.py}

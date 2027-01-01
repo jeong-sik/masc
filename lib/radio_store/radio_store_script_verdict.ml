@@ -158,32 +158,44 @@ let same_consent one other = match one, other with
   | Invitation a, Invitation b | Patch a, Patch b -> String.equal a b
   | Invitation _, Patch _ | Patch _, Invitation _ -> false
 
-(* A requested round already takes the place of the preceding one, even
-   before the station has gathered the sources and sent its question. *)
-let recording_consent db (kept : Script.kept) =
-  match kept.version.review with
-  | Some review when Laws.to_record kept.script ->
-    let+ latest = Database.rows db
-        "SELECT round, request_id, outcome, settled_at FROM radio_script_patch_rounds \
-         WHERE script_id = ? AND revision = ? ORDER BY round DESC LIMIT 1"
-        [ Db.text kept.script.sc_id; Db.number kept.script.sc_revision ] (fun row ->
-          let* round = Db.number_at row 0 in
-          let* request = Db.text_or_null_at row 1 in
-          let* outcome = Db.text_or_null_at row 2 in
-          let+ settled = Column.real_or_null_at row 3 in
-          round, request, outcome, settled) in
-    let writer = Option.map (fun (story : Copy.story) -> story.author) (Copy.story kept.version.copy) in
-    (match kept.version.event, latest with
-     | Some event, [] when not (Json.is_blank event) && Laws.independent kept.script.sc_author writer review.by ->
-       Some (Invitation event)
-     | None, [ (round, Some id, Some outcome, Some at) ]
-       (* [settle] writes the verdict and the review at the same instant. *)
-       when Script.is_presenters kept && round > 0 && String.equal id (name kept ~round)
-            && String.equal outcome (outcome_to_string (Ruled Laws.Approve))
-            && Float.equal at review.decided_at ->
-       Some (Patch id)
-     | Some _, _ | None, [] | None, _ :: _ -> None)
-  | None | Some _ -> Ok None
+type recording_status =
+  | Authorized of recording_consent
+  | Pending of { round : int; asked_at : float option }
+  | Invalid
+  | Not_approved
+
+let status row =
+  let* kind = Db.text_at row 0 in
+  match kind with
+  | "invitation" ->
+    let+ event = Db.text_at row 1 in
+    Authorized (Invitation event)
+  | "patch" ->
+    let+ id = Db.text_at row 2 in
+    Authorized (Patch id)
+  | "pending" ->
+    let* round = Db.number_at row 3 in
+    let+ asked_at = Column.real_or_null_at row 4 in
+    Pending { round; asked_at }
+  | "invalid" -> Ok Invalid
+  | "not_approved" -> Ok Not_approved
+  | _ -> Error "Unknown radio recording approval status"
+
+let recording_status db (kept : Script.kept) =
+  if not (Laws.to_record kept.script) then Ok Not_approved
+  else
+    let* rows = Database.rows db Radio_store_ddl.recording_approval
+        [ Db.text kept.script.sc_id; Db.number kept.script.sc_revision ] status in
+    match rows with
+    | [] -> Ok Not_approved
+    | [ one ] -> Ok one
+    | _ :: _ :: _ -> Error "Conflicting radio recording approvals"
+
+let recording_consent db kept =
+  let+ status = recording_status db kept in
+  match status with
+  | Authorized consent -> Some consent
+  | Pending _ | Invalid | Not_approved -> None
 
 let add db (kept : Script.kept) ~round ({ text; sources } : question) ~at =
   let script = kept.script.sc_id and revision = kept.script.sc_revision in

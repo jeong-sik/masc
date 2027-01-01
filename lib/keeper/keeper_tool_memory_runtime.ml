@@ -109,7 +109,6 @@ let path_of_row = function Ordinary_row _ -> None | Bound_row fact -> Some fact.
 type current_answer =
   { facts : Keeper_memory_os_types.fact list
   ; files : Keeper_memory_source_current.fact list
-  ; total : int
   ; coverage : Query_match.coverage
   ; verification : Keeper_memory_search_verification.t
   ; changed_sources : int
@@ -152,6 +151,8 @@ let current_rows answer =
   @ List.map (fun file -> Bound_row file) answer.files
 ;;
 
+let current_candidates answer = List.length answer.facts + List.length answer.files
+
 (* Select the files that need verification without opening unrelated
    files. The caller ranks the eligible records together for its scope. *)
 let search_durable_facts
@@ -189,7 +190,6 @@ let search_durable_facts
   (* A retained claim is not a verified search result. Recall exposes only
      deferred source identities until this read boundary can validate bytes. *)
   let unverified_paths = StringSet.of_list source_projection.unverified_paths in
-  let total_candidates = List.length facts + List.length source_projection.facts in
   (* A rewritten claim is not the one selected, even with the same file digest. *)
   let current_by_path = List.fold_left
       (fun indexed (fact : Keeper_memory_source_current.fact) ->
@@ -223,7 +223,6 @@ let search_durable_facts
   Ok
     { facts
     ; files
-    ; total = total_candidates
     ; coverage = source_selection.coverage
     ; verification =
         { Keeper_memory_search_verification.deferred = deferred_sources
@@ -731,7 +730,8 @@ let keeper_memory_search_with_outcome
     let current_stores cursor =
       match search_current ~config ~keepers_dir ~meta ~query with
       | Error _ as error -> error
-      | Ok (read, ({ total = fact_total; verification; corpus_revision; changed_sources; _ } as answer)) ->
+      | Ok (read, ({ verification; corpus_revision; changed_sources; _ } as answer)) ->
+        let fact_total = current_candidates answer in
         let matches, duplicates_removed, coverage =
           rank_current ~keepers_dir ~keeper_id:meta.name ~query answer in
         (* Rank the complete current answer before slicing. The per-page bound
@@ -781,7 +781,7 @@ let keeper_memory_search_with_outcome
     let all_stores () =
       match search_current ~config ~keepers_dir ~meta ~query with
       | Error _ as error -> error
-      | Ok (read, ({ facts; total = fact_total; verification; coverage = current_coverage; _ } as answer)) ->
+      | Ok (read, ({ facts; verification; coverage = current_coverage; _ } as answer)) ->
         (
            let left, journal, unavailable =
              match read_left ~keepers_dir ~keeper_id:meta.name ~current:facts with
@@ -820,7 +820,7 @@ let keeper_memory_search_with_outcome
              || unavailable <> None
            in
            durable_answer ?journal read ~fact_jsons:facts
-             ~fact_total:(fact_total + left_total) ~coverage ~read_errors
+             ~fact_total:(current_candidates answer + left_total) ~coverage ~read_errors
              ~read_error_fields:(["left_guidance", `String left_guidance]
                @ left_fields ~left ~unavailable @ history_read_error_fields history
                @ verification_report.fields)

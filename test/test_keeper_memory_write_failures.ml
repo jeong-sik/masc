@@ -193,6 +193,8 @@ let test_one_unreadable_source_does_not_stop_the_pass () =
             |> Yojson.Safe.from_string in
         Alcotest.(check (list string)) "search returns only revalidated source claims"
           ["claim about " ^ unchanged] (match_texts search);
+        Alcotest.(check int) "only the verified file entered the ranking" 1
+          (int_field "total_candidates" search);
         Alcotest.(check string) "partial search reports incomplete verification" "incomplete"
           (string_field "status" (json_field "source_verification" search));
         check_current_search_selection ~source_unverified:1 ~eligible:1 ~offset:0
@@ -205,6 +207,8 @@ let test_one_unreadable_source_does_not_stop_the_pass () =
               |> Yojson.Safe.from_string in
           Alcotest.(check (list string)) "unverified-only search supplies no claim" []
             (match_texts result);
+          Alcotest.(check int) "neither a withheld nor an unrelated file is a candidate" 0
+            (int_field "total_candidates" result);
           (* The producer either asserts no_match = true or omits the key
              (keeper_tool_memory_runtime.ml); it never writes null, and
              json_field fails on an absent key. A non-definitive miss is the
@@ -228,6 +232,8 @@ let test_one_unreadable_source_does_not_stop_the_pass () =
             |> Yojson.Safe.from_string in
         (* An unrelated query has neither a deferred source nor a newly
            invalidated one. No verification metadata is needed. *)
+        Alcotest.(check int) "no files were submitted for an unrelated query" 0
+          (int_field "total_candidates" unrelated);
         Alcotest.(check bool) "unselected unreadable sources do not make a lookup incomplete" true
           ((match unrelated with
             | `Assoc fields -> not (List.mem_assoc "source_verification" fields)

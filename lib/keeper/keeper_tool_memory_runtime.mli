@@ -29,6 +29,8 @@ val keeper_memory_search_with_outcome
     the stored locator; the file's bytes are revalidated before returning a match.
 
     [current] scores ordinary and verified file candidates together.
+    [total_candidates] counts the durable rows entering that ranking,
+    before the result limit. Unverified files and conversations are excluded.
     [all] includes the historical stores and one full page of matching
     conversation in the same BM25 ranking, before the result limit.
     A predecessor is eligible even when its replacement

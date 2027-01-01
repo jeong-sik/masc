@@ -525,7 +525,7 @@ type 'clock fit =
   | Fits of Complete.admitted_request * 'clock spent
   | Too_large of Failure.detailed_error * 'clock spent
 
-let measure ~clock ~binding ~provider ~strategy
+let measure ~offer ~clock ~binding ~provider ~strategy
       agent position prepared serialized =
   let open Result.Syntax in
   let from_http answer = Result.map_error (Failure.of_http_error ~binding ~provider) answer in
@@ -534,7 +534,7 @@ let measure ~clock ~binding ~provider ~strategy
   in
   let* spent, next_stage = start_measurement ~clock agent strategy position |> from_http in
   let* measured =
-    Complete.measure_request ~net:agent.net ?clock
+    Complete.measure_request ~net:agent.net ?clock ?offer
       ?timeout_s:agent.options.body_timeout_s ~next_stage
       ?permit_wait:agent.options.permit_wait ?count_dispatch:agent.options.count_dispatch serialized
     |> Result.map_error
@@ -704,20 +704,24 @@ let dispatch
             not_sent failure.Failure.error ~own:(fun () ->
               finish (before_completion agent serialized (Error failure)))
           in
+          (* One choice for this request. The count gives its permit back
+             before generation, so another waiter may have taken it. *)
+          let refusal = agent.options.refusal_if_busy () in
+          let admitted run =
+            match refusal with
+            | None -> run None
+            | Some error ->
+              (match Llm_provider.Provider_admission.if_available ~config:provider_config
+                       (fun offer -> run (Some offer)) with
+               | Ok result -> result
+               | Error `Busy -> failed (Failure.of_core_error error))
+          in
           let sent payload =
+            admitted @@ fun offer ->
             let strategy, generating, flush = observe_stream strategy in
-            let run ?offer () =
+            let mapped =
               complete ?offer ~clock agent strategy payload
               |> Outcome.map_result (Result.map_error (Failure.of_http_error ~binding ~provider))
-            in
-            let mapped =
-              match agent.options.refusal_if_busy () with
-              | None -> run ()
-              | Some refusal ->
-                (match Llm_provider.Provider_admission.if_available ~config:provider_config
-                         (fun offer -> run ~offer ()) with
-                 | Ok response -> response
-                 | Error `Busy -> before_completion agent serialized (Error (Failure.of_core_error refusal)))
             in
             match mapped.result with
             | Error refusal
@@ -733,7 +737,8 @@ let dispatch
           | Error failure -> failed failure
           | Ok () when not requires_exact_fit -> sent (Serialized serialized)
           | Ok () ->
-            match measure ~clock ~binding ~provider ~strategy
+            admitted @@ fun offer ->
+            match measure ~offer ~clock ~binding ~provider ~strategy
                     agent position prepared serialized with
             | Error failure -> failed failure
             | Ok (Fits (admitted, spent)) -> sent (Admitted (admitted, spent))

@@ -41,7 +41,10 @@ type ahead =
   ; has_callable_fallback : bool  (** Any candidate the walk can go on to. *)
   }
 
-val ahead : 'candidate t -> 'candidate list -> ahead
+val ahead : 'candidate t -> passed:('candidate -> bool) -> 'candidate list -> ahead
+(** An account passed while full may still serve the request, but cannot
+    make the last untried candidate pass its own queue in turn. *)
+
 val held : 'candidate t -> 'candidate waiting -> Keeper_runtime_walk_evidence.held
 
 (** The wait that ends first. On equal dates the checked ones come before the

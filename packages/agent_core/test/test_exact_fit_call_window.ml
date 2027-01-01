@@ -187,11 +187,12 @@ let agent_config_of_provider (pc : Provider_config.t) : Agent_core.Types.agent_c
   }
 ;;
 
-let build_agent ~net ~provider_config ~transport ~bounds =
+let build_agent ~net ~provider_config ~transport ~bounds ~refusal_if_busy =
   let options =
     { Agent_core.Agent.default_options with
       provider_config = Some provider_config
     ; transport = Some transport
+    ; refusal_if_busy
     }
   in
   let options =
@@ -222,7 +223,8 @@ let describe = function
   | Ended (Error error) -> Agent_core.Error.to_string error
 ;;
 
-let run_case ?(bounds = Call_deadline) ?(config = config) ~behaviour ~holder f =
+let run_case ?(bounds = Call_deadline) ?(config = config)
+      ?(refusal_if_busy = Fun.const None) ~behaviour ~holder f =
   Eio_main.run
   @@ fun env ->
   let clock = Eio.Stdenv.clock env in
@@ -252,6 +254,7 @@ let run_case ?(bounds = Call_deadline) ?(config = config) ~behaviour ~holder f =
   let agent =
     build_agent
       ~net
+      ~refusal_if_busy
       ~provider_config
       ~transport:(recording_transport ~clock ~dispatched ~stream_first_event_s)
       ~bounds
@@ -277,6 +280,28 @@ let run_case ?(bounds = Call_deadline) ?(config = config) ~behaviour ~holder f =
     ~count_posts:(Atomic.get listener.count_posts)
     ~stream_first_event_s:!stream_first_event_s;
   Eio.Promise.resolve resolve_release ()
+;;
+
+type Agent_core.Error.carrier += Full_endpoint
+
+let test_busy_before_or_after_count bounds () =
+  let check_pass holder behaviour expected_posts =
+    let available = ref true in
+    let refusal_if_busy () =
+      if not !available then fail "the same request asked for the admission policy twice";
+      available := false;
+      Some (Agent_core.Error.Internal_carried { message = "full"; carrier = Full_endpoint })
+    in
+    run_case ~bounds ~refusal_if_busy ~behaviour ~holder
+    @@ fun ~outcome ~elapsed:_ ~dispatched ~count_posts ~stream_first_event_s:_ ->
+    (match outcome with
+     | Ended (Error (Agent_core.Error.Internal_carried { carrier = Full_endpoint; _ })) -> ()
+     | other -> failf "expected the local refusal, got %s" (describe other));
+    check int "only an available account saw a count request" expected_posts count_posts;
+    check bool "the full endpoint never received generation" false dispatched
+  in
+  check_pass From_the_start Answers_at_once 0;
+  check_pass Once_the_measurement_is_in_flight (Answers_after count_tokens_delay_s) 1
 ;;
 
 (* The phase, and the stage the message names, together say where the
@@ -500,7 +525,13 @@ let test_a_request_that_does_not_fit_is_refused_as_one_however_the_windows_stand
 let () =
   Alcotest.run
     "exact-fit call window"
-    [ ( "ahead of a stream"
+    [ ( "pass a busy endpoint"
+      , [ test_case "before counting or before a stream" `Quick
+            (test_busy_before_or_after_count Stream_budgets)
+        ; test_case "before counting or before a sync completion" `Quick
+            (test_busy_before_or_after_count Call_deadline)
+        ] )
+    ; ( "ahead of a stream"
       , [ test_case
             "the measurement's permit wait ends at the admission budget"
             `Quick

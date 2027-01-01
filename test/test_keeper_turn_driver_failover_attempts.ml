@@ -1644,6 +1644,47 @@ let candidate_access_errors =
   ]
 ;;
 
+let test_a_busy_candidate_can_serve_after_a_spare_refusal () =
+  let module Effect = Masc.Keeper_provider_attempt_effect in
+  let busy = Keeper_provider_refusal.core_error
+      (Keeper_provider_refusal.Account_busy { provider = "shared"; account_id = "shared" }) in
+  let run ~failure ~effect =
+    let eligible = ref [] in
+    let attempts = ref [] in
+    let result =
+      Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+        ~runtime_id:"busy-lane" ~runtime_id_of:Fun.id
+        ~candidate_dispatchable:(Fun.const true)
+        ~on_attempt_context:(fun ~has_remaining_candidates ->
+          eligible := has_remaining_candidates :: !eligible)
+        ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+        ~run_attempt:(fun ~idx ~runtime_id _ ->
+          attempts := runtime_id :: !attempts;
+          match idx, runtime_id with
+          | 0, "primary" | 1, "secondary" -> attempt_rejected_before_dispatch busy
+          | 2, "spare" -> Error failure, None, effect, Masc.Keeper_attempt_dispatch.Dispatched
+          | 3, "primary" -> attempt_without_effect (Ok ()) None
+          | _ -> Alcotest.failf "unexpected dispatch %d to %s" idx runtime_id)
+        [ "primary"; "secondary"; "spare" ]
+    in
+    List.rev !attempts, List.rev !eligible, Result.is_ok result
+  in
+  List.iter (fun (label, failure) ->
+    let attempts, eligible, answered = run ~failure ~effect:Effect.No_effect_observed in
+    Alcotest.(check (list string)) label ["primary"; "secondary"; "spare"; "primary"] attempts;
+    Alcotest.(check (list bool)) "passed accounts do not send one another back to the queue"
+      [true; true; false; false] eligible;
+    Alcotest.(check bool) "the primary answered after admission" true answered)
+    [ "invalid spare credential", access_error_from_http 401
+    ; "small context on the spare", context_overflow_error "small spare" ];
+  List.iter (fun effect ->
+    let attempts, _, answered = run ~failure:(access_error_from_http 401) ~effect in
+    Alcotest.(check (list string)) "an effect rules out another call"
+      ["primary"; "secondary"; "spare"] attempts;
+    Alcotest.(check bool) "no answer after a possible effect" false answered)
+    [Effect.Effect_attempted; Effect.Observation_unavailable]
+;;
+
 let test_candidate_access_denial_reaches_the_next_declared_runtime () =
   List.iter (fun (label, denied) ->
     let attempts = ref [] in
@@ -1884,6 +1925,8 @@ let suites =
             test_unmodeled_empty_response_does_not_replay_candidates
       ; Alcotest.test_case "candidate access denial tries the next runtime" `Quick
             test_candidate_access_denial_reaches_the_next_declared_runtime
+      ; Alcotest.test_case "a full candidate can serve after a spare refusal" `Quick
+            test_a_busy_candidate_can_serve_after_a_spare_refusal
       ; Alcotest.test_case "access failover preserves effect and caller authority" `Quick
             test_access_failover_preserves_effect_and_caller_authority
       ; Alcotest.test_case "access exhaustion rotates and deterministic requests remain terminal" `Quick

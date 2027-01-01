@@ -6,11 +6,13 @@ module Http = Http_server_eio
 let path = Dashboard_link.under_root ^ "page-frame"
 let shared_path = "/shared/page-frame"
 
-let policy =
-  String.split_on_char '\n' Page_frame_source.policy
+let policy_of_lines text =
+  String.split_on_char '\n' text
   |> List.filter (fun directive -> not (String.equal directive ""))
   |> String.concat "; "
 ;;
+
+let policy = policy_of_lines Page_frame_source.policy
 
 (* No address, not even by WebRTC, which connect-src does not cover. Chromium
    reads it; a browser that does not know the header ignores it. *)

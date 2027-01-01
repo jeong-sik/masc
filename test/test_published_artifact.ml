@@ -952,10 +952,17 @@ let test_workspace_http_permissions () = with_base (fun base_path ->
              Alcotest.(check bool) "only the drawing is a script of the document" true
                (String.starts_with ~prefix:"var mascCharts = {}" (Markup_document.text_content script));
              Alcotest.(check bool) "and only its nonce may run" true
-               (nonce <> "" && has (Printf.sprintf "script-src 'nonce-%s';" nonce) headers)
+               (nonce <> ""
+                && List.exists
+                     (fun line ->
+                       String.ends_with ~suffix:(Printf.sprintf "; script-src 'nonce-%s'" nonce)
+                         (String.trim line))
+                     (String.split_on_char '\n' headers))
            | scripts -> Alcotest.failf "expected one script, got %d" (List.length scripts));
           List.iter (fun (label, text) -> Alcotest.(check bool) label true (has text headers))
             [ "a document without an origin", "content-security-policy: sandbox allow-scripts; default-src 'none';"
+            ; "it sends no form", "form-action 'none';"
+            ; "its links keep their own base", "base-uri 'none';"
             ; "it is not framed itself", "frame-ancestors 'none'"
             ; "a page with a nonce is not stored", "cache-control: no-store"
             ]);

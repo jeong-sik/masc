@@ -288,6 +288,8 @@
    (progn
     (echo "let script = {shared|")
     (cat %{dep:shared_chart_page.js})
+    (echo "|shared}\nlet policy = {shared|")
+    (cat %{dep:shared_chart_page_policy.txt})
     (echo "|shared}\n")))))
 
 ; The script of the Play page. The page admits only its own inline script, so

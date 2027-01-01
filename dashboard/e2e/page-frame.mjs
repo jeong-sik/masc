@@ -31,7 +31,9 @@ if (!launch) throw new Error('Choose chrome, firefox or webkit')
 
 const server = new URL('../../lib/server/', import.meta.url)
 const frameDocument = await readFile(new URL('page_frame.html', server), 'utf8')
-const policy = (await readFile(new URL('page_frame_policy.txt', server), 'utf8')).trim().split('\n').join('; ')
+const policyIn = async name => (await readFile(new URL(name, server), 'utf8')).trim().split('\n').join('; ')
+const policy = await policyIn('page_frame_policy.txt')
+const chartPolicy = `${await policyIn('shared_chart_page_policy.txt')}; script-src 'nonce-check'`
 const sharedScript = await readFile(new URL('shared_scripted_page.js', server), 'utf8')
 const drawsCharts = `${await sharedChartsScript()}\n${await readFile(new URL('shared_chart_page.js', server), 'utf8')}`
 
@@ -191,8 +193,7 @@ const charted = (from, base) => {
 }
 
 /** A shared page with charts, as in lib/server/server_shared_chart_page.ml. */
-const drawn = page => ({ headers: { 'content-security-policy': () => "sandbox allow-scripts; default-src 'none'; "
-  + "script-src 'nonce-check'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'" },
+const drawn = page => ({ headers: { 'content-security-policy': () => chartPolicy },
   body: () => `<!doctype html><meta charset="utf-8"><body><iframe sandbox="" srcdoc="${page.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"></iframe>
 <script nonce="check">${drawsCharts}</script>` })
 
@@ -215,6 +216,8 @@ const pages = new Map([
   ['/shared/webrtc', shared(call(sockets.shared.address().port))],
   ['/shared/greedy', shared(greedy)],
   ['/shared/charts', drawn(charted('charts', base))],
+  ['/shared/shadow', drawn('<!doctype html><title>판매</title><div><template shadowrootmode="open">속</template></div>'
+    + '<figure data-masc-chart="bar"><table><tr><th>달</th><th>수</th></tr><tr><td>1월</td><td>10</td></tr></table></figure>')],
   ['/open/requests', requests('open', base)],
   ['/open/popup', popup('open', base)],
   ['/open/webrtc', call(sockets.open.address().port)],
@@ -303,6 +306,7 @@ const sharedAsked = await open('/shared/requests')
 const sharedPopped = await open('/shared/popup')
 const sharedCalled = await open('/shared/webrtc')
 const charts = await open('/shared/charts', seen)
+const shadowed = await open('/shared/shadow', seen)
 const filled = await open('/framed/greedy', fillScreen)
 const sharedFilled = await open('/shared/greedy', fillScreen)
 const looped = await open('/framed/loop')
@@ -334,6 +338,7 @@ assert(arrived.open.has('refresh-in-noscript') && arrived.open.has('script-tag')
   'the check does not see a page with charts leave even without the policy')
 assert.deepEqual(charts.acted, { title: '판매', charts: 1, table: 1, 'the page itself': true },
   'the shared page did not draw its chart')
+assert.equal(shadowed.acted['the page itself'], false, 'a page with a shadow root lost its frame')
 assert.deepEqual([...arrived.charts], [], 'a shared page with charts ran a script or left by itself')
 assert.equal(asked.heard?.length, 1, 'the page did not run in the frame')
 if (values.browser === 'chrome') assert.equal(asked.heard[0]['its own sound'], 'plays', 'the page cannot play its own sound')

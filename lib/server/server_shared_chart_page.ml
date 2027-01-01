@@ -18,11 +18,11 @@ let escaped text =
 ;;
 
 (* The page takes the place of this document, so the policy admits what the
-   shared view of a page without charts does, and the one script. *)
+   shared view of a page without charts does, and the one script. The browser
+   check (dashboard/e2e/page-frame.mjs) reads the same file. *)
 let policy nonce =
-  Printf.sprintf
-    "sandbox allow-scripts; default-src 'none'; script-src %s; style-src 'unsafe-inline'; \
-     img-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+  Printf.sprintf "%s; script-src %s"
+    (Server_page_frame.policy_of_lines Shared_chart_page_source.policy)
     (Csp_nonce.source nonce)
 ;;
 

@@ -141,14 +141,15 @@ let insertion_offset html =
   in
   scan (if at 0 "\xEF\xBB\xBF" then 3 else 0)
 
-let asks_for_charts html =
+(* The name of an attribute cannot be written with character references, so a
+   page without these letters has no chart. Reading the tree to be sure of the
+   others would take seconds for a misnested page (see root_html_attribute). *)
+let may_have_charts html =
+  String_util.contains_substring_ci html "data-masc-chart"
+  &&
   match mode_of_document html with
   | Off -> false
-  | Themed | Plain ->
-    Markup_document.(
-      parse_html_text html
-      |> elements_named "figure"
-      |> List.exists (fun figure -> Option.is_some (attribute "data-masc-chart" figure)))
+  | Themed | Plain -> true
 
 let inject html =
   match stylesheet (mode_of_document html) with

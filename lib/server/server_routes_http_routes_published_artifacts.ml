@@ -329,11 +329,11 @@ let render_document (selected : Published_artifact.revision) content =
        ^ "<main class=\"masc-doc\"><article class=\"masc-section\">\n"
        ^ body ^ "</article></main>")
 
-(* A page without charts is answered as it is, and so is one whose drawing this
-   server cannot give: the reader gets the numbers in their tables. *)
+(* A page without charts is answered as it is, and so is one with charts when
+   this server has no drawing: the reader gets the numbers in their tables. *)
 let drawing_for page =
   Systhread_host.run ~label:__FUNCTION__ (fun () ->
-    if not (Artifact_foundation.asks_for_charts page) then None
+    if not (Artifact_foundation.may_have_charts page) then None
     else
       match Server_shared_chart_page.drawing () with
       | Ok drawing -> Some drawing

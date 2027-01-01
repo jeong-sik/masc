@@ -132,9 +132,12 @@ let legacy_candidates ~installation ~declaration ~patch =
     | Some text ->
       let+ parsed = parse_patch installation text in
       List.filter_map (fun (c : Patchbay_signal.cable) ->
-        match c.to_jack with
-        | { target = FC.Mod_keeper name; port = FC.In_keeper_inbox } when Result.is_ok (Text.handle name) -> Some name
-        | _ -> None) parsed.cables in
+        match c.to_jack.target with
+        | FC.Mod_keeper name ->
+          if FC.equal_in_port c.to_jack.port FC.In_keeper_inbox && Result.is_ok (Text.handle name)
+          then Some name else None
+        | FC.(Mod_group _ | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_panel _ | Mod_board _
+             | Mod_schedule _ | Mod_addon _ | Mod_tool _ | Mod_utility _ | Mod_walk _) -> None) parsed.cables in
   List.filter_map Fun.id guests @ destinations
 
 let require_handoff ~installation ~policy ~roster ~declaration =

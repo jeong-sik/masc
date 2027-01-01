@@ -261,7 +261,14 @@ feeds the same rule. Tool call IDs and standard compaction IDs are separate.
   unresolved status or an unreadable update triggers a fresh rendering of
   the current context without held receipts. It keeps the same session and
   validates the replacement before writing. A different session ID in a
-  load or resume reply cannot inherit that input.
+  load or resume reply cannot inherit that input. Both the
+  [v1 null acknowledgement](https://github.com/agentclientprotocol/agent-client-protocol/blob/v0.10.0/docs/protocol/session-setup.mdx#L157-L165)
+  and the [empty object](https://agentclientprotocol.com/protocol/v1/session-setup)
+  keep the requested identity.
+- When the restored prompt exceeds the driver's measured message limit,
+  the writer sends neither candidate. The usual local fit can still
+  replace prior fork history with a reference. Without a reduction, the
+  refusal leaves another runtime eligible if the turn permits failover.
 - While the prompt runs, a completion takes precedence over occupancy
   and host journal observations. An unresolved signal also clears the
   holding at settlement. A failure or cancellation resolves only its own

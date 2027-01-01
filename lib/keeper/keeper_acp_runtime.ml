@@ -706,6 +706,12 @@ let run_without_lifecycle
     Claim.fails_as claim (Keeper_acp_error.session_failure_of_acp_error error);
     Keeper_acp_error.acp_error_to_core_error error
   in
+  let prompt_over_client_limit over =
+    (* Both the prepared delta and a replacement chosen under the writer
+       lock can hit the local limit. Neither request reached the agent. *)
+    ignore (reduce_previous () : bool);
+    over_client_limit over
+  in
   let open_with ~use_meta_append range =
     Start_range.open_with start_turn ~reduce_previous ~use_meta_append range
     |> Result.map_error (function
@@ -797,9 +803,7 @@ let run_without_lifecycle
         Runtime_acp_profile.check_message_bytes
           config.driver
           ~message_bytes:(Runtime_acp_client.prompt_text_bytes prompt_blocks)
-        |> Result.map_error (fun over ->
-          ignore (reduce_previous () : bool);
-          over_client_limit over)
+        |> Result.map_error prompt_over_client_limit
       in
       let allowed_tool_names =
         List.map (fun (tool : Host.dynamic_tool) -> tool.name) dynamic_tools
@@ -839,12 +843,15 @@ let run_without_lifecycle
       let record_input () =
         results.record_delivery model_input;
         on_transmitted_model_input model_input in
-      (* Under Native_full, built-in CLI tools can perform side effects outside
-         MASC's host handlers before a crash or timeout, so fence same-turn
-         retry immediately prior to dispatch. *)
-      (match native_posture with
-       | Runtime_native_tools.Native_full -> Effect_cell.unobserved effect_cell
-       | Runtime_native_tools.Native_none | Runtime_native_tools.Native_read -> ());
+      (* The native host can act once a prompt write starts, even if the
+         write subsequently fails. Admission and revalidation happen first.
+         Never clear evidence of an earlier attempt on a local refusal. *)
+      let begin_prompt_write () =
+        (match native_posture with
+         | Runtime_native_tools.Native_full -> Effect_cell.unobserved effect_cell
+         | Runtime_native_tools.Native_none | Runtime_native_tools.Native_read -> ());
+        on_prompt_write_start ()
+      in
       let permission_policy =
         Runtime_acp_permission.permission_policy_of_posture
           ~mcp_server_name:(Runtime_official_client_mcp_http.server_name entry.bridge)
@@ -885,7 +892,7 @@ let run_without_lifecycle
           ; permission_policy
           ; stream
           ; before_send
-          ; on_prompt_write_start
+          ; on_prompt_write_start = begin_prompt_write
           ; on_sent = record_input
           }
       with
@@ -940,6 +947,8 @@ let run_without_lifecycle
           Option.map Keeper_client_tool_outbox.close_delivery_frontier result_producer
         in
         Ok (prompted (Answered { answer; compacted; rollover; delivered }))
+      | Exchange.Failed (Runtime_acp_error.Message_over_client_limit over) ->
+        Error (prompt_over_client_limit over)
       | Exchange.Failed error ->
         if (not host.pooled)
            || Keeper_acp_error.should_evict_persistent_child_on_error error

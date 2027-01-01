@@ -324,7 +324,11 @@ let send_frame ?before_send ?on_write_start ?request_method ?refresh_frame t jso
           | Some check -> check () |> Result.map_error (fun detail -> Runtime_acp_error.Invalid_config detail)
         in
         let* frame =
-          match refresh_frame with None -> Ok None | Some refresh -> refresh ()
+          match refresh_frame with
+          | None -> Ok None
+          | Some refresh ->
+            Eio.Fiber.check ();
+            refresh ()
         in
         Eio.Fiber.check ();
         Ok (match frame with None -> line | Some updated -> wire_line updated) in

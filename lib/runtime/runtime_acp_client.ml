@@ -1057,9 +1057,11 @@ let prompt
      a prompt cancelled there leaves no turn behind. *)
   let journal_mark = mark_usage_journal t ~session_id in
   let compaction_mark = ref (mark_compaction_journal t ~session_id ~blocks) in
+  let write_started = ref false in
   (* A refused projection has no corresponding journal submission. Only
      publish the chosen fingerprint as the line starts going out. *)
   let on_write_start () =
+    write_started := true;
     (match !compaction_mark with
      | Some (counted_to, Ok cursor) -> Hashtbl.replace counted_to session_id cursor
      | Some (_, Error _) | None -> ());
@@ -1128,17 +1130,16 @@ let prompt
      not read or its stdout closes (the reader then ends every pending
      request), or when the caller cancels this fiber. *)
   let wait_prompt promise = Ok (Eio.Promise.await promise) in
-  let sent = ref false in
-  let on_sent () = sent := true; Option.iter (fun f -> f ()) on_prompt_sent in
   let result =
     Fun.protect ~finally:clear_active_turn (fun () ->
-      try Runtime_acp_connection.rpc_call_with_wait ?before_send ?refresh_params ~on_sent
+      try Runtime_acp_connection.rpc_call_with_wait ?before_send ?refresh_params ?on_sent:on_prompt_sent
             ~on_write_start
             ?on_write_unknown:on_prompt_delivery_unknown t
             ~method_name:"session/prompt" ~params:(params blocks) ~decoder ~wait:wait_prompt with
       | Eio.Cancel.Cancelled _ as exn ->
-        (* A cancelled local authorization has no remote prompt to stop. *)
-        if (Option.is_some before_send || Option.is_some refresh_params) && not !sent then raise exn;
+        (* Admission can be cancelled before any write. Once writing began,
+           losing the completion callback cannot prove the host saw nothing. *)
+        if not !write_started then raise exn;
         Log.Runtime_agent.info
           "ACP session/prompt %s cancelled by its caller; %s"
           session_id

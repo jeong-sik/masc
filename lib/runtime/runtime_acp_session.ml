@@ -608,8 +608,9 @@ let attach_existing_session
   let decoder =
     { Runtime_acp_protocol.decode =
         (fun json ->
-           (* The replay, previous holding and next prompt must all name the
-              requested session. A bare acknowledgement is valid in ACP v1. *)
+           (* ACP v1 permits a bare acknowledgement (null or {}). An
+              explicit id must agree with the replay and next prompt. *)
+           let json = match json with `Null -> `Assoc [] | value -> value in
            match json with
            | `Assoc fields ->
              (match List.filter (fun (key, _) -> String.equal key "sessionId") fields with

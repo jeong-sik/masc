@@ -106,5 +106,8 @@ let send
       (Stopped
          { stop; answer = Result.to_option reply; resumable = put_down reply && can_be_kept stop })
   | Came_back (at, Ok answer), None -> ended ~at (Answered answer)
+  | Came_back (_, Error (Runtime_acp_error.Message_over_client_limit _ as error)), None ->
+    (* A local projection refusal has no provider response time. *)
+    Failed error
   | Came_back (at, Error error), None -> ended ~at (Failed error)
 ;;

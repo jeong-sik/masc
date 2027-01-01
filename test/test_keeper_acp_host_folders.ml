@@ -158,6 +158,8 @@ for line in sys.stdin:
             "sessionId": session, "configOptions": []}})
     elif method in ("session/resume", "session/load"):
         session = msg["params"]["sessionId"]
+        if scenario == "memory":
+            stamp(method)
         compaction_frames(method)
         send({"jsonrpc": "2.0", "id": req_id, "result": {"configOptions": []}})
     elif method == "session/prompt":
@@ -1169,9 +1171,9 @@ let test_cancelled_admission () =
         start_client ~fs:env#fs ~clock:env#clock ~sw ~base_path ~script ~cwd_marker "fork" in
       let session = unwrap (Runtime_acp_session.new_session client ~cwd:base_path ()) in
       let writes = ref 0 in
-      let prompt before_send =
+      let prompt ?project_context before_send =
         Runtime_acp_client.prompt client ~session_id:session.session_id ~blocks:[Text_block "fixture"]
-          ~before_send ~on_prompt_sent:(fun () -> incr writes) () in
+          ~before_send ?project_context ~on_prompt_sent:(fun () -> incr writes) () in
       (* Even a non-cancellable observation may return after cancellation.
          It cannot turn a cancelled wait into a write. *)
       let waiting, entered = Eio.Promise.create () and finish, resume = Eio.Promise.create () in
@@ -1181,7 +1183,9 @@ let test_cancelled_admission () =
           Eio.Promise.await finish);
         Ok () in
       Eio.Fiber.first
-        (fun () -> ignore (prompt delayed); fail "cancelled admission returned")
+        (fun () ->
+           ignore (prompt ~project_context:(fun _ -> fail "refreshed a cancelled prompt") delayed);
+           fail "cancelled admission returned")
         (fun () -> Eio.Promise.await waiting; Eio.Promise.resolve resume ());
       check int "no prompt was sent" 0 !writes;
       check (list string) "only session setup reached the client"
@@ -1638,6 +1642,92 @@ let test_acp_memory_compaction ~driver ~vibe_checkpoint () =
         step ~replay:[checkpoint "replayed" "completed"]
           "a replayed checkpoint is driver-specific" [] after_checkpoint true;
         step "the replayed checkpoint is covered" [] held true)))
+;;
+
+(* Each half fits the host's message limit. A settled Keeper would send
+   only the second half. A completion during load makes the actual prompt
+   include both, after the original size check. *)
+let test_compaction_at_client_limit ~reducible () =
+  let module Access = Keeper_request_tool_access in
+  let keeper_name = if reducible then "acp-replay-fit" else "acp-replay-refused" in
+  with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
+    let modes = Keeper_tool_approval_mode.shared () in
+    let set mode =
+      match Keeper_tool_approval_mode.set modes ~base_path ~actor:"fixture" ~keeper_name mode with
+      | Ok _ -> ()
+      | Error detail -> fail detail
+    in
+    let previous = Keeper_tool_approval_mode.resolve modes ~keeper_name in
+    Fun.protect ~finally:(fun () -> set previous) @@ fun () ->
+    set Keeper_tool_approval_mode.Yolo;
+    Eio_main.run (fun env ->
+      let half = Runtime_acp_driver.antigravity_message_max_bytes / 2 in
+      let body = "MEMORY-REPLAY" ^ String.make half 'm' in
+      let send ?fork_history ~replay ~extra ~check_attempt () =
+        Yojson.Safe.to_file (cwd_marker ^ ".frames")
+          (`Assoc [ "session/load", `List replay; "session/prompt", `List [] ]);
+        let issued = ref None in
+        let prepare _ =
+          let blocks = (Prompt_block_id.Memory_os_recall, body) :: extra () in
+          let assembly = Keeper_context_assembly.assemble ~dynamic_context_partition:None
+              ~existing_extra_system_context:None ~blocks in
+          issued := Some assembly;
+          Agent_core.Hooks.AdjustParams { Agent_core.Hooks.default_turn_params with
+            extra_system_context = assembly.extra_system_context }
+        in
+        let hooks = { Agent_core.Hooks.empty with before_turn_params = Some prepare } in
+        ignore (run_turn ~env ~base_path ~keeper_name ~script ~cwd_marker ~lock:false
+          ~posture:Runtime_native_tools.Native_full ~scenario:"memory" ~hooks ?fork_history
+          ~composed_context:(fun () -> !issued) ~check_attempt Root_switch)
+      in
+      send ~replay:[] ~extra:(fun () -> []) ~check_attempt:expect_answer ();
+      let fork_history = if reducible then Some (Access.fork_history ()) else None in
+      let extra () =
+        let attach =
+          match fork_history with
+          | None -> true
+          | Some history ->
+            Access.begin_request history;
+            let access = Access.create ~offered:[] ~deferred_names:[] ~loader_alive:false
+              |> Access.with_fork_history history in
+            Access.attach_previous access
+        in
+        [ Prompt_block_id.Temporal_summary,
+          (if attach then "FORK-PRIOR" ^ String.make half 'p' else "FORK-REFERENCE") ]
+      in
+      let check_attempt (outcome : Keeper_official_client_attempt.outcome) =
+        if reducible then expect_answer outcome
+        else (
+          let refusal =
+            match outcome.result with
+            | Error (Agent_core.Error.Api (Llm_provider.Retry.InvalidRequest
+                { reason = Llm_provider.Retry.Attempt_rejected; _ }) as error) -> error
+            | Error error -> fail (Agent_core.Error.to_string error)
+            | Ok _ -> fail "the client would truncate the restored prompt"
+          in
+          check bool "no write began" true (outcome.dispatch = Rejected_before_dispatch);
+          check bool "eligible for another runtime" true
+            (Keeper_lane_walk.another_may_serve ~dispatch:outcome.dispatch refusal);
+          check bool "no native effect fence on an unsent prompt" true
+            (outcome.effect_disposition = No_effect_observed);
+          check bool "there was no provider response" true (Option.is_none outcome.provider_returned_at))
+      in
+      let replay = [ `Assoc ["update", `Assoc [ "sessionUpdate", `String "compaction_update"
+                                            ; "compactionId", `String "load-pressure"
+                                            ; "status", `String "completed" ]] ] in
+      send ?fork_history ~replay ~extra ~check_attempt ();
+      check bool "the prepared delta got as far as session/load" true
+        (List.mem_assoc "session/load" (events cwd_marker));
+      match In_channel.with_open_bin (cwd_marker ^ ".prompts") In_channel.input_lines with
+      | [ opening ] when not reducible ->
+        check bool "only the initial memory went out" true (String_util.contains_substring opening body)
+      | [ _; submitted ] when reducible ->
+        check bool "full current memory survived reduction" true (String_util.contains_substring submitted body);
+        check bool "previous work reached the peer by reference" true
+          (String_util.contains_substring submitted "FORK-REFERENCE");
+        check bool "no oversized body reached the peer" false
+          (String_util.contains_substring submitted "FORK-PRIOR")
+      | sent -> failf "unexpected prompts on the wire: %d" (List.length sent)))
 ;;
 
 let test_recovered_session host_switch () =
@@ -2136,7 +2226,11 @@ let () =
            ; test_case "Antigravity uses standard compaction and ignores Vibe checkpoints" `Quick
                (test_acp_memory_compaction ~driver:Antigravity ~vibe_checkpoint:false)
            ; test_case "Vibe checkpoints and standard compactions invalidate recall independently" `Quick
-               (test_acp_memory_compaction ~driver:Mistral_vibe ~vibe_checkpoint:true) ]
+               (test_acp_memory_compaction ~driver:Mistral_vibe ~vibe_checkpoint:true)
+           ; test_case "a local refresh refusal leaves the next runtime eligible" `Quick
+               (test_compaction_at_client_limit ~reducible:false)
+           ; test_case "after a refresh the prior fork can still move to a reference" `Quick
+               (test_compaction_at_client_limit ~reducible:true) ]
        ; "a Muse Code home"
          , [ test_case "a turn resumes in a home without unnamed sessions" `Quick
                (test_muse_resume_cleanup ~saved:true)

@@ -92,6 +92,7 @@ for line in sys.stdin:
             update([])
             reply = {
                 "replay-foreign": {"sessionId": "another-session"},
+                "replay-null": None,
                 "replay-empty": {"configOptions": []},
                 "replay-reset": {"configOptions": model("")},
                 "replay-config": {"configOptions": model("configured")},
@@ -330,7 +331,8 @@ for line in sys.stdin:
            | Ok _ -> fail "an unrelated session cannot receive a delta for the requested session");
           List.iter (fun (id, expected) ->
             check bool (id ^ " cleared the menu") true (replay ~resume id expected = []))
-            ["replay-ack", Some "served"; "replay-empty", Some "served"; "replay-blank", None];
+            ["replay-ack", Some "served"; "replay-null", Some "served";
+             "replay-empty", Some "served"; "replay-blank", None];
           ignore (replay ~resume "replay-reset" None);
           ignore (replay ~resume "replay-config" (Some "configured"));
           ignore (replay ~resume "replay-current" (Some "current")))

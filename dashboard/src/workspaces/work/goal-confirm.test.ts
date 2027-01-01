@@ -107,7 +107,8 @@ const unreadableStore: Fixture = {
 function serve(
   goals: readonly ReturnType<typeof goal>[],
   answer: () => Fixture,
-  { hold = () => null, storeReadable = () => true, areAway = () => false }: {
+  { hold = () => null, storeReadable = () => true, areAway = () => false, fullAnswer }: {
+    readonly fullAnswer?: () => Fixture
     readonly hold?: (operation: string) => Promise<void> | null
     readonly storeReadable?: () => boolean
     /** Whether the server fails to answer for the Goals of both lists. */
@@ -133,7 +134,7 @@ function serve(
       return Response.json({ error: 'the Goals are away' }, { status: 503 })
     }
     switch (asked?.op) {
-      case 'GoalsTabGoalsQuery': return reply({ goals: { __typename: 'GoalsSnapshot', goals } })
+      case 'GoalsTabGoalsQuery': return reply({ goals: fullAnswer?.() ?? { __typename: 'GoalsSnapshot', goals } })
       case 'InboxGoalsQuery':
         return reply(planning(goals.filter(({ phase }) => phase.kind === 'AWAITING_CONFIRMATION')))
       case 'WorkflowsTabQuery': return reply(planning(goals))
@@ -339,6 +340,39 @@ describe('confirming a proven Goal', () => {
       expect(measurements()).toHaveLength(0)
     }
     expect(confirmations).toHaveLength(1)
+  })
+
+  it('keeps a failed full read visible with a read-only retry after the waiting row disappears', async () => {
+    const rows = [goal('g', 'AWAITING_CONFIRMATION', proven('g'))]
+    const fullAnswer = vi.fn()
+      .mockReturnValueOnce({ __typename: 'ApprovalQueueUnavailable', title: '검증', operatorDetail: 'ledger unavailable' })
+      .mockReturnValueOnce({ __typename: 'GoalsSnapshot', goals: [] })
+      .mockReturnValueOnce({ __typename: 'GoalsSnapshot', goals: [goal('g', 'COMPLETED', confirmed('another'))] })
+      .mockImplementation(() => ({ __typename: 'GoalsSnapshot', goals: rows }))
+    const confirmations = serve(rows, () => {
+      rows[0] = goal('g', 'COMPLETED', confirmed('g'))
+      throw new TypeError('lost answer')
+    }, { fullAnswer })
+    const inbox = await openInbox(1)
+    fireEvent.click(inbox.row('Goal g')!)
+    await act(async () => inbox.press())
+    const notice = () => inbox.view.queryByTestId('inbox-goal-check')
+    const retry = () => inbox.view.getByRole('button', { name: '목표 결과 다시 읽기' })
+    await waitFor(() => expect(notice()?.textContent).toContain('ledger unavailable'))
+    expect(inbox.row('Goal g')).toBeUndefined()
+    for (const expected of [2, 3]) {
+      await act(async () => { fireEvent.click(retry()) })
+      await waitFor(() => expect(fullAnswer).toHaveBeenCalledTimes(expected))
+      expect(notice()).not.toBeNull()
+      expect(notice()?.textContent).not.toContain('ledger unavailable')
+      expect(mutationOutbox.isTargetReconciling('goal', 'g')).toBe(true)
+    }
+    await act(async () => { fireEvent.click(retry()) })
+    await waitFor(() => expect(notice()).toBeNull())
+    expect(fullAnswer).toHaveBeenCalledTimes(4)
+    expect(mutationOutbox.isTargetReconciling('goal', 'g')).toBe(false)
+    expect(confirmations).toHaveLength(1)
+    expect(measurements()).toHaveLength(0)
   })
 
   it('blocks a measurement while the Inbox rechecks a mismatched confirmation', async () => {

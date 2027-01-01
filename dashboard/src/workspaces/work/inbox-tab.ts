@@ -42,6 +42,7 @@ import { GoalConfirm } from './goal-confirm'
 import { useSettledDecision } from './settled-decision'
 import { inboxGoalsRead, useAwaitingGoals } from './inbox-goals'
 import { refreshGoalList } from './goals-tab-reads'
+import { goalsToCheck, InboxGoalCheck } from './inbox-goal-check'
 import { readGoalMeasureText } from './planning-relay'
 import {
   activeWorkspaceId,
@@ -954,7 +955,7 @@ export function InboxTab(props: WorkspaceViewProps) {
       // list cannot attest to a completed proof or a measurement. Follow a
       // manual check or a visit with the complete read only if still needed.
       if (source === 'goal_confirmation' && reason !== 'sse' && result.kind === 'value'
-        && mutationOutbox.hasReconciling('goal') && canAccessMemberWorkspace(authSession.peek())) {
+        && goalsToCheck().size > 0 && canAccessMemberWorkspace(authSession.peek())) {
         await refreshGoalList('manual')
       }
       return result
@@ -2159,6 +2160,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     <div ref=${inboxRootRef} className="wk-inbox-shell">
       ${chipsBar}
       ${accessNotice}
+      ${canReadMember && html`<${InboxGoalCheck} epoch=${epoch} />`}
       ${failureOf(null)}
       ${gateAdminControls}
       <div className="wk-pane-grow">

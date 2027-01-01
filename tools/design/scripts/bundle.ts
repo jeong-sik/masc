@@ -10,7 +10,7 @@ import { versionString } from 'harfbuzzjs'
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { subsetter } from '../src/assets.ts'
+import { screenTypes, subsetter } from '../src/assets.ts'
 
 const here = fileURLToPath(new URL('..', import.meta.url)), target = resolve(process.argv[2] ?? join(here, '..', '..', 'addons', 'design-studio', 'engine'))
 const cutter = fileURLToPath(subsetter)
@@ -22,7 +22,7 @@ const { outputFiles, metafile } = await build({
   // renamed after the fact or wrapped. That rules out minify and keepNames.
   plugins: [{
     name: 'files-beside-the-program',
-    setup: ({ onLoad }) => { onLoad({ filter: /\/src\/assets\.ts$/ }, () => ({ contents: `export const subsetter = new URL('./${basename(cutter)}', import.meta.url)` })) },
+    setup: ({ onLoad }) => { onLoad({ filter: /\/src\/assets\.ts$/ }, () => ({ contents: `export const subsetter = new URL('./${basename(cutter)}', import.meta.url), screenTypes = ${JSON.stringify(screenTypes)}` })) },
   }],
 })
 

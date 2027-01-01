@@ -183,6 +183,25 @@ it.each([
   expect((await opened('시안 2')).getByRole('radio', { name: '웹' })).toBeTruthy()
 })
 
+it('has words to ask an agent with where it has no code to copy, and they name a file that comes along', async () => {
+  const other: Start = { kit: 'other', needs: [], opens: 'screen.d.ts', writes: [], takes: ['DESIGN.md', 'screen.d.ts', 'screen.json'] }
+  const { tar } = await packed({ 'sheet.html': '', 'DESIGN.md': '# slow-bread', 'screen.d.ts': 'export interface Screen {}', 'screen.json': '{}' }, [page, other])
+  pack = () => tar
+  const copied = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
+  openAt(designDraftLink(board, 'slow-bread', 2))
+  fireEvent.click(await screen.findByRole('button', { name: '코드 받기' }))
+  const dialog = await opened('시안 2')
+
+  fireEvent.click(dialog.getByRole('radio', { name: '그 밖의 앱' }))
+  await dialog.findByRole('link', save)
+  expect(shown()).toBe('export interface Screen {}')
+  fireEvent.click(within(dialog.getAllByRole('listitem')[1]!).getByRole('button'))
+  await waitFor(() => expect(copied).toHaveBeenCalledOnce())
+  const named = Array.from(copied.mock.calls[0]![0].matchAll(/slow-bread\/([\w.-]+)/g), ([, path]) => path!)
+  expect(named.length).toBeGreaterThan(0)
+  expect(other.takes).toEqual(expect.arrayContaining(named))
+})
+
 it('asks again while the studio packs, holds up nothing else meanwhile, and asks no more once nobody waits', async () => {
   const { tar, bytes } = await packed({ 'sheet.html': '<h1>느린빵</h1>' }, [page])
   const { entries, begin } = files.get(tar)!

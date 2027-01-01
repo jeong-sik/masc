@@ -1,5 +1,6 @@
 // What a release has for apps: the page as its elements came out on a phone, in
 // a form that any program can read, and that page as code for each toolkit.
+import { screenTypes } from '../assets.ts'
 import type { Hex } from '../colour.ts'
 import type { LayoutBox } from '../eyes/layout.ts'
 import type { Frame } from '../eyes/look.ts'
@@ -18,7 +19,7 @@ import { nodesOf, type Screen } from '../native/screen.ts'
 import { isWritten } from '../native/seen.ts'
 import { swiftFiles } from '../native/swift/files.ts'
 import { PACKAGE } from '../native/swift/package.ts'
-import { SCREEN_JSON, screenOf } from '../native/tree.ts'
+import { SCREEN_JSON, SCREEN_TYPES, screenOf } from '../native/tree.ts'
 import { dressed, type Names } from '../native/typeface.ts'
 import { OTHER_WIDTHS } from '../native/widths.ts'
 import type { Made } from '../native/writer.ts'
@@ -107,13 +108,14 @@ export async function nativeOf({ name, phone: { frame, layout, others, fonts }, 
   const { screen, faces, lost: unset } = await dressed(read, fonts, namesFor(name))
   const given = { name, screen, faces, named: values ? colourNames(values, screen.frame.dark) : new Map<Hex, string>(), svgs, tells }, swift = swiftFiles(given), native = reactNativeFiles(given), compose = composeFiles(given), dart = forFlutter(screen, name), flutter = flutterFiles({ ...given, screen: dart })
   const put = (all: Made['files'], folder = ''): readonly string[] => [...all].map(([file, data]) => { files.set(`${folder}${file}`, data); return `${folder}${file}` })
-  files.set(SCREEN_JSON, `${JSON.stringify(screen, null, 1)}\n`).set(GRADLE, gradleFile({ design: name, code: COMPOSE, files: compose.files, asks: asksOf(compose) })).set(PUBSPEC, pubspecFile(name, flutter))
+  files.set(SCREEN_JSON, `${JSON.stringify(screen, null, 1)}\n`).set(SCREEN_TYPES, screenTypes).set(GRADLE, gradleFile({ design: name, code: COMPOSE, files: compose.files, asks: asksOf(compose) })).set(PUBSPEC, pubspecFile(name, flutter))
   const takes = new Map<Kit, ReadonlySet<string>>([
     ['swiftui', takenBy([PACKAGE, ...put(swift.files, SWIFT)], swift)],
     ['compose', takenBy([GRADLE, ...put(compose.files, COMPOSE)], compose)],
     ['react-native', takenBy(put(native.files, REACT_NATIVE), native)],
     // Flutter has its code where it wants it, and in no folder that we name.
     ['flutter', takenBy([PUBSPEC, ...put(flutter.files)], flutter)],
+    ['other', new Set([SCREEN_TYPES, ...[swift, native, compose, flutter].flatMap(one => [...takenBy([], one)])])],
   ])
   const made = new Map([...faces.values()].map(face => [`fonts/${face.file}`, face]))
   for (const [file, { family, font, licence }] of made) files.set(file, font.bytes).set(licenceFile(family), licence)

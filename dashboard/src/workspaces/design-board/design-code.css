@@ -167,6 +167,12 @@
   font-family: var(--font-mono);
 }
 
+/* Words to ask with are read as words. */
+.db-code-steps .db-code-ask {
+  white-space: pre-wrap;
+  font-family: inherit;
+}
+
 /* ── What stands in it ── */
 
 .db-code-read {

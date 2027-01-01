@@ -23,23 +23,25 @@ import { allOf, codeOf, filesOf, readFile, readTar, someOf, type Content, type C
 type Kit = Start['kit']
 type Lines = Start['writes'][number]
 
-/** What each kind of code is called here, and where its folder goes. */
-const KITS: Readonly<Record<Kit, { readonly name: string; readonly folder: string }>> = {
+/** What each kind of code is called here, and where its folder goes. Where there are no lines to copy, an agent can be `ask`ed to write them. */
+const KITS: Readonly<Record<Kit, { readonly name: string; readonly folder: string; readonly ask?: (design: string) => string }>> = {
   'web': { name: '웹', folder: '페이지 옆에 둡니다.' },
   'react': { name: 'React', folder: '소스 폴더에 넣습니다.' },
   'swiftui': { name: 'iOS', folder: 'Xcode의 File → Add Package Dependencies… → Add Local…에서 고릅니다.' },
   'compose': { name: 'Android', folder: '앱 프로젝트에 넣습니다.' },
   'react-native': { name: 'React Native', folder: '소스 폴더에 넣습니다.' },
   'flutter': { name: 'Flutter', folder: '앱 폴더에 넣습니다.' },
+  'other': { name: '그 밖의 앱', folder: '앱 프로젝트에 넣습니다.', ask: design => `${design}/DESIGN.md를 읽고, 이 프로젝트에 ${design} 화면을 만들어 줘.` },
 }
 /** What to do with lines that name no file. */
-const PLACES: Readonly<Record<Extract<Lines['at'], string>, string>> = {
+const PLACES: Readonly<Record<Extract<Lines['at'], string> | 'ask', string>> = {
   'start': '앱이 시작하는 파일에 한 번만 적습니다.',
   'page': '디자인을 보여 줄 곳에 적습니다.',
   'address': '화면 전체는 이 주소로 열립니다.',
   'part': '부품 하나만 쓸 때는 보여 줄 곳에 적습니다.',
   'shell': '터미널을 열고 앱 폴더에서 실행합니다.',
   'shell-without-expo': 'Expo 없이 만든 앱이면 앱 폴더에서 먼저 실행합니다.',
+  'ask': 'AI에게 이렇게 부탁합니다.',
 }
 const needed = ({ name, from, or }: Start['needs'][number]) => `${name} ${from} 이상${or ? ` 또는 ${or.name} ${or.from} 이상` : ''}`
 /** Whoever takes the code of one design for an app takes that of the next one for the same app. */
@@ -93,7 +95,7 @@ function Download({ line, code, cut, name, say, className }: Tar & { say: string
 }
 
 /** Where some lines go, and the lines to copy. */
-function Step({ at, language, code }: Lines) {
+function Step({ at, language, code }: Omit<Lines, 'at'> & { at: Lines['at'] | 'ask' }) {
   const tokens = useCodeTokens(code, language)
   const { feedback, copy } = useCopyFeedback({ recordFailure: true })
   const button = useId(), place = useId()
@@ -104,7 +106,7 @@ function Step({ at, language, code }: Lines) {
         onClick=${({ currentTarget }: MouseEvent<HTMLButtonElement>) => { void copy('default', code, currentTarget.parentElement ?? undefined) }}>
         ${feedback === null ? '복사' : feedback.ok ? '복사됨' : '복사 안 됨'}
       </button>
-      <pre tabIndex=${0}><code>${code.split('\n').map((line, index) => html`
+      <pre className=${at === 'ask' ? 'db-code-ask' : undefined} tabIndex=${0}><code>${code.split('\n').map((line, index) => html`
         <${Fragment} key=${index}>${index > 0 && '\n'}${codeLineContent(tokens, index, line)}<//>`)}</code></pre>
     </li>`
 }
@@ -255,6 +257,7 @@ export function TakeCode({ board: { line }, design, draft, release, className }:
               ...${{ ...all, cut: someOf(code, start.takes), name: `${saves}-${start.kit}.tar` }} />
           </li>
           ${start.writes.map((lines, index) => html`<${Step} key=${`${start.kit} ${index}`} ...${lines} />`)}
+          ${kit.ask && html`<${Step} key=${start.kit} at="ask" language="text" code=${kit.ask(design)} />`}
         </ol>`}
       <section className="db-code-read" aria-label="코드 보기">
         <div className="db-code-file">

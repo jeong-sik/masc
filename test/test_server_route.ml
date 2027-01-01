@@ -880,6 +880,109 @@ let test_memprof_numeric_routes_preserve_operator_read_authority () =
       check int "workspace precondition is still enforced" 409 mismatch.status) paths)
 ;;
 
+(* Vary just the routing policy on an otherwise accepted HTTP request.
+   A missing installation would give the same 400 for every input. *)
+let check_workflow_output_drafts ~config_root ~(post : string -> string -> response) ~uncached =
+  let put name content =
+    let path = Filename.concat config_root name in
+    Fs_compat.mkdir_p (Filename.dirname path);
+    match Fs_compat.save_file_atomic path content with
+    | Ok () -> () | Error detail -> fail detail
+  in
+  put "runtime.toml" {|
+[providers.fixture]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1"
+[runtime]
+default = "main"
+[runtime.orders.main]
+steps = [{service = "fixture", model = "test"}]
+[runtime.services.fixture.models.test]
+max-context = 8192
+tools-support = false
+[runtime.addon_exact_lanes.editor.check]
+enabled = false
+[runtime.addon_exact_lanes.editor.signoff]
+enabled = false
+|};
+  put "verdict.json"
+    {|{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}|};
+  put "editor-package.toml" (Printf.sprintf {|
+id = "editor-package"
+revision = "1"
+title = "Editor"
+contributions = ["observe"]
+image = "fixture/editor"
+command = ["fixture"]
+[resources]
+cpus = 0.5
+memory_bytes = 67108864
+pids = 16
+max_reply_bytes = 4096
+[world]
+exact_protocol = %d
+[world.exact_outputs.check]
+schema = "verdict.json"
+[world.exact_outputs.signoff]
+schema = "verdict.json"
+route = "patch"
+|} Lane_addon_types.exact_protocol);
+  put "lane-addons/editor.toml" {|
+id = "editor"
+run_id = "office"
+manifest_path = "../editor-package.toml"
+[binding]
+sources = []
+|};
+  let open Yojson.Safe.Util in
+  let options = post "output-options" "{}" in
+  check int "an Admin can list the installed outputs" 200 options.status;
+  uncached "the offered outputs are uncached" options;
+  let listing = Yojson.Safe.from_string options.body in
+  check bool "the host is offered" true
+    (listing |> member "keepers" |> to_list |> List.mem (`String "alpha"));
+  let offered name =
+    let rows = listing |> member "outputs" |> to_list in
+    match List.find_opt (fun row -> row |> member "output" |> to_string = name) rows with
+    | Some row -> to_assoc row
+    | None -> failf "editor output %s was not offered" name
+  in
+  let draft fields =
+    post "output-draft" (Yojson.Safe.to_string (`Assoc
+      (("patch", `String "review") :: ("keeper", `String "alpha")
+       :: ("instructions", `String "Review.") :: fields)))
+  in
+  let check_output name patch_only =
+    let row = offered name in
+    check bool "the package declares the path" patch_only
+      (List.assoc "patch_only" row |> to_bool);
+    let accepted = draft row in
+    check int "posting the offered choice produces a draft" 200 accepted.status;
+    uncached "output drafts are uncached" accepted;
+    let toml = Yojson.Safe.from_string accepted.body |> member "toml" in
+    let comparison = post "preview" (Yojson.Safe.to_string (`Assoc [ "toml", toml ])) in
+    check int "draft can be compared" 200 comparison.status;
+    uncached "the output comparison is uncached" comparison;
+    check (list (pair string string)) "new patch followed by the existing model assignment"
+      [ "patches", "add"; "runtime", "change" ]
+      (Yojson.Safe.from_string comparison.body |> member "rows" |> to_list
+       |> List.map (fun line ->
+         let item = line |> member "item" |> to_string in
+         item, line |> member "standing" |> member "kind" |> to_string));
+    let legacy = List.remove_assoc "patch_only" row in
+    check int "old clients may choose only ordinary outputs"
+      (if patch_only then 400 else 200) (draft legacy).status;
+    let refused value =
+      let reply = draft (("patch_only", value) :: legacy) in
+      check int "the flag must match the type and value offered" 400 reply.status;
+      uncached "a refused draft stays private" reply
+    in
+    List.iter refused [ `Bool (not patch_only); `String (string_of_bool patch_only); `Null ]
+  in
+  check_output "check" false;
+  check_output "signoff" true
+;;
+
 let test_settings_transfer_routes () =
   with_authentication @@ fun ~base_path ~fx ~clock:_ ->
   let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
@@ -934,10 +1037,6 @@ let test_settings_transfer_routes () =
   in
   check int "draft only for a current assignment" 400 stale_output.status;
   uncached "output drafts are uncached" stale_output;
-  let malformed = post_to (workflow "output-draft")
-      {|{"patch":"review","installation_id":"editor","run_id":"office","output":"check","enabled":false,"patch_only":"false","keeper":"alpha","instructions":"Review."}|} in
-  check int "require a boolean routing policy" 400 malformed.status;
-  uncached "an invalid routing policy stays private" malformed;
   let post = post_to export in
   let exported = post body in
   check int "Admin export" 200 exported.status;
@@ -1054,6 +1153,7 @@ when = "any"
       (String_util.contains_substring response.body "fixture-value"
        || String_util.contains_substring response.body (Base64.encode_string "fixture-value")))
     [ secrets_file; secrets_read ];
+  check_workflow_output_drafts ~config_root ~post:(fun endpoint -> post_to (workflow endpoint)) ~uncached;
   write "broken.toml" "[keeper]\ninstructions = [\n";
   let failed = post body in
   check int "a broken declaration is not left out" 422 failed.status;

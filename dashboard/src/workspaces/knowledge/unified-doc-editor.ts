@@ -23,7 +23,7 @@ import { html } from '../../lib/html'
 import { tCommon } from '../../lib/copy'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { useManualTabs } from '../../components/primitives/use-manual-tabs'
-import { useEagerState } from '../../lib/eager-state'
+import { useEagerState, type SetEagerState } from '../../lib/eager-state'
 import {
   artifactSaveInFlight,
   beginArtifactSave,
@@ -37,6 +37,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -502,7 +503,7 @@ export function ArtifactDraftEditor({
   // trigger server 3-way diff3 instead of silently overwriting remote commits.
   // The unsaved edits. Saving reads `dirtyRef` on the line after it changes them, so the
   // setter applies each change at once and `dirtyRef` holds the newest map before React renders it.
-  const [dirtyTextByBlock, setDirtyTextByBlock, dirtyRef] = useEagerState<DraftDirtyBlockMap>(() =>
+  const [dirtyTextByBlock, setLocalEdits, dirtyRef] = useEagerState<DraftDirtyBlockMap>(() =>
     initialDirtyBlocks ? { ...initialDirtyBlocks } : {},
   )
   const [remoteChangedDirtyIds, setRemoteChangedDirtyIds] = useState<readonly string[]>([])
@@ -596,17 +597,25 @@ export function ArtifactDraftEditor({
     onDirtyChangeRef.current?.(hasDirty)
   }, [hasDirty])
 
-  useEffect(() => {
-    onDirtyBlocksChangeRef.current?.(dirtyTextByBlock, artifactId)
-  }, [dirtyTextByBlock, artifactId])
+  // A tab can close or reopen this draft before a passive effect runs.
+  // Publish the same map that save reads, including a confirmation that
+  // clears it. An old editor must never repopulate the new session's cache.
+  const editorEpoch = useRef(currentSessionEpoch())
+  const setDirtyTextByBlock = useCallback<SetEagerState<DraftDirtyBlockMap>>((next) => {
+    if (!mountedRef.current || !isEpochCurrent(editorEpoch.current)) return
+    const before = dirtyRef.current
+    setLocalEdits(next)
+    if (before !== dirtyRef.current) onDirtyBlocksChangeRef.current?.(dirtyRef.current, artifactId)
+  }, [artifactId, dirtyRef, setLocalEdits])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     mountedRef.current = true
+    if (isEpochCurrent(editorEpoch.current)) onDirtyBlocksChangeRef.current?.(dirtyRef.current, artifactId)
     return () => {
       mountedRef.current = false
       downloadingExportTokensRef.current.clear()
     }
-  }, [])
+  }, [artifactId, dirtyRef])
 
   // Open or resume shared draft on mount
   const loadOrOpen = useCallback(async (signal?: AbortSignal) => {
@@ -765,7 +774,8 @@ export function ArtifactDraftEditor({
     }
   }, [artifactId, applyDraftView, awaitingRef, finishWhenVisible])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (!isEpochCurrent(editorEpoch.current)) return
     const release = takeSettledSaves(artifactId, takeEarlierSave)
     return () => {
       release()
@@ -949,7 +959,7 @@ export function ArtifactDraftEditor({
     } finally {
       saveAnswered()
     }
-  }, [artifactId, draft?.target.generation, applyDraftView, finishWhenVisible, loadOrOpen, syncFromServer, awaitingRef, draftId])
+  }, [artifactId, draft?.target.generation, applyDraftView, finishWhenVisible, loadOrOpen, syncFromServer, awaitingRef, draftId, setDirtyTextByBlock])
 
   // Keep the queue across saves, but never append the next file to a new generation.
   const mediaUpload = useWorkspaceMediaComposer({
@@ -1037,7 +1047,7 @@ export function ArtifactDraftEditor({
     })
     setRemoteChangedDirtyIds((prev) => prev.filter((id) => id !== blockId))
     setSaveError(null)
-  }, [])
+  }, [setDirtyTextByBlock])
 
   const reinsertOrphanedDirtyBlock = useCallback(async (
     blockId: string,

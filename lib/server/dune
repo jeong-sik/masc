@@ -304,6 +304,7 @@
   (with-stdout-to %{target}
    (progn
     (cat %{dep:../../dashboard/src/lib/sse-wire.mjs})
+    (cat %{dep:../../dashboard/src/lib/play-room-receipt.mjs})
     (cat %{dep:../../assets/play/play-keys.mjs})
     (cat %{dep:../../assets/play/play-answers.mjs})
     (cat %{dep:../../assets/play/play-sound.mjs})

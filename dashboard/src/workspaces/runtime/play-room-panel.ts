@@ -4,6 +4,7 @@ import { isEpochCurrent } from '../../core/auth'
 import { subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { apiGet, apiMutate } from '../../core/transport'
 import { formatTimeHms } from '../../lib/format-time'
+import type { RoomSend } from '../../lib/play-room-receipt.mjs'
 import { isImeComposing } from '../../lib/keyboard'
 import {
   decodeRoomPage, isPlayRoomChange, mergeMessages, roomIdentifier, ROOM_TEXT_MAX_BYTES,
@@ -74,10 +75,8 @@ export function PlayRoomPanel({ machine, label, epoch }: { machine: PlayMachine;
   const [sending, setSending] = useState(false)
   const [status, setStatus] = useState('')
   const [readingOlder, setReadingOlder] = useState(false)
-  // A failed send keeps its id and machine: the same text sent again is posted
-  // once, even after the viewer moved to the other machine. The server refuses
-  // a known id that comes with another machine.
-  const pending = useRef<{ readonly id: string; readonly text: string; readonly machine: PlayMachine } | null>(null)
+  // The editor can already hold the next draft when the previous reply is lost.
+  const [pending, setPending] = useState<RoomSend | null>(null)
   const list = useRef<HTMLOListElement>(null)
   const pinned = useRef(true)
   const mountedRef = useRef(true)
@@ -100,6 +99,10 @@ export function PlayRoomPanel({ machine, label, epoch }: { machine: PlayMachine;
   useEffect(() => {
     if (prevEpochRef.current !== epoch) {
       prevEpochRef.current = epoch
+      setPending(null)
+      setDraft('')
+      setStatus('')
+      setRoom({ kind: 'loading' })
       readingOlderRef.current = false
       sendingRef.current = false
       setReadingOlder(false)
@@ -186,37 +189,40 @@ export function PlayRoomPanel({ machine, label, epoch }: { machine: PlayMachine;
   }
 
   const send = async () => {
-    const text = draft
+    const text = pending?.text ?? draft
     if (sendingRef.current || sending || text.trim() === '') return
     if (encoder.encode(text).length > ROOM_TEXT_MAX_BYTES) {
       setStatus('한 번에 ' + ROOM_TEXT_MAX_BYTES + '바이트까지 보낼 수 있습니다.')
       return
     }
-    const retry = pending.current?.text === text ? pending.current : null
-    const sent = retry ?? { id: roomIdentifier('say'), text, machine }
-    pending.current = sent
+    const request = pending ?? { client_id: clientId, message_id: roomIdentifier('say'), text, machine }
     sendingRef.current = true
     setSending(true)
     setStatus('보내는 중…')
     try {
-      const result = await apiMutate<unknown>('POST', ROOM_PATH, {
-        action: 'say', client_id: clientId, machine: sent.machine, message_id: sent.id, text,
+      const result = await apiMutate('POST', ROOM_PATH, { action: 'say', ...request }, {
+        decode: (raw, status) => status === 200 ? decodeRoomPage(raw, request) : null,
       })
       if (!mountedRef.current || !isEpochCurrent(epoch)) return
-      if (!result.ok) {
-        // The server refused this message as sent; another try needs a new id.
-        const refused = result.error.status !== null && result.error.status >= 400 && result.error.status < 500
-        if (refused) pending.current = null
-        setStatus('보내지 못했습니다: ' + result.error.message
-          + (refused ? '' : ' 같은 글을 다시 보내도 한 번만 올라갑니다.'))
+      if (!result.ok || result.value === null) {
+        const code = result.ok ? null : result.error.status
+        // A rejected retry alone says nothing about the first attempt.
+        if (!result.ok && code !== null && code >= 400 && code < 500 && code !== 408
+            && (pending === null || code === 409)) {
+          setPending(null)
+          setStatus('보내지 못했습니다. ' + result.error.message)
+        } else {
+          setPending(request)
+          setStatus('전송 결과를 확인하지 못했습니다. 이전 전송을 먼저 확인하세요. 새 초안은 남습니다.')
+        }
         return
       }
-      pending.current = null
+      const page = result.value
+      setPending(null)
       pinned.current = true
       setDraft(current => current === text ? '' : current)
       setStatus('')
-      const page = decodeRoomPage(result.value)
-      if (page !== null) setRoom(held => withLatest(held, page))
+      setRoom(held => withLatest(held, page))
     } finally {
       if (isEpochCurrent(epoch)) {
         sendingRef.current = false
@@ -296,8 +302,8 @@ export function PlayRoomPanel({ machine, label, epoch }: { machine: PlayMachine;
           void send()
         }} />
       <div style=${{ display: 'flex', gap: 'var(--sp-1)', alignItems: 'center' }}>
-        <button type="button" className="btn-ghost" disabled=${sending || draft.trim() === ''}
-          onClick=${() => { void send() }}>대화 보내기</button>
+        <button type="button" className="btn-ghost" disabled=${sending || (pending === null && draft.trim() === '')}
+          onClick=${() => { void send() }}>${pending ? '이전 전송 확인' : '대화 보내기'}</button>
         <span aria-live="polite" style=${{ fontSize: 'var(--fs-12)' }}>${status}</span>
       </div>
     </section>

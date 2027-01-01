@@ -603,6 +603,7 @@ class SkippedTypeCheck(unittest.TestCase):
 
     def test_a_skip_on_a_scope_with_sources_is_held_and_never_armed(self):
         scopes = {
+            'Play client shared with the dashboard': ['dashboard/src/lib/play-room-receipt.mjs'],
             'server input in a UI change': ['dashboard/a.ts', 'dashboard/src/lib/sse-wire.mjs'],
             'moved server stylesheet': [
                 {'filename': 'dashboard/ordinary.css', 'status': 'renamed',

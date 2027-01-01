@@ -5,7 +5,20 @@ type message = {
   machine : Machine_lane.t; text : string;
 }
 type member = { name : string; speaker : speaker; machine : Machine_lane.t; seen_at : float }
-type snapshot = { messages : message list; members : member list; has_more : bool }
+type posting = {
+  sender : string;
+  client_id : string;
+  message_id : string;
+  row_id : int;
+  on_machine : Machine_lane.t;
+  body : string;
+}
+type snapshot = {
+  messages : message list;
+  members : member list;
+  has_more : bool;
+  posting : posting option;
+}
 type change = {
   machine : Machine_lane.t;
   message_committed : bool;
@@ -160,7 +173,7 @@ let snapshot db ~now ~before =
         let* machine = stored_machine stmt 2 in
         Ok {name = Sqlite3.column_text stmt 0; speaker; machine; seen_at = Sqlite3.column_double stmt 3}) in
   Ok { messages = List.rev (List.take history_page_size messages); members;
-       has_more = List.length messages > history_page_size }
+       has_more = List.length messages > history_page_size; posting = None }
 
 let public_membership snapshot =
   snapshot.members
@@ -177,22 +190,28 @@ let perform_with_change ~base_path ~who ~speaker ~now action = with_db ~base_pat
   Sql.transaction db Write (fun () ->
     let* previous = previous_observation db ~now in
     let* before = snapshot db ~now:previous ~before:None in
-    let* message_committed = match action.operation with
+    let* message_committed, posting = match action.operation with
       | Say {message_id; text = body} ->
+        let accepted ~inserted row_id =
+          let posting = { sender = who; client_id = action.client_id; message_id; row_id;
+                          on_machine = action.machine; body } in
+          Ok (inserted, Some posting)
+        in
         let* existing = Sql.rows db ~operation:"look for the message"
-            "SELECT machine,text FROM messages WHERE who=? AND client_id=? AND message_id=?"
+            "SELECT id,machine,text FROM messages WHERE who=? AND client_id=? AND message_id=?"
             [text who; text action.client_id; text message_id]
-            (fun stmt -> Ok (Sqlite3.column_text stmt 0, Sqlite3.column_text stmt 1)) in
+            (fun stmt -> Ok (Sqlite3.column_int stmt 0, Sqlite3.column_text stmt 1, Sqlite3.column_text stmt 2)) in
         (match existing with
          | [] ->
              let* () = Sql.run db ~operation:"keep the message"
                  "INSERT INTO messages(at,who,speaker,machine,text,client_id,message_id) VALUES (?,?,?,?,?,?,?)"
                  [FLOAT now; text who; text (speaker_name speaker); text (Machine_lane.to_wire action.machine);
                   text body; text action.client_id; text message_id] in
-             Ok true
-         | [(machine, previous)] when machine = Machine_lane.to_wire action.machine && previous = body -> Ok false
+             accepted ~inserted:true (Int64.to_int (Sqlite3.last_insert_rowid db))
+         | [(row_id, machine, previous)] when machine = Machine_lane.to_wire action.machine && previous = body ->
+             accepted ~inserted:false row_id
          | _ -> Error (Conflict "message_id already names a different message; keep the original id only for an identical retry"))
-      | Join | Read _ | Leave -> Ok false in
+      | Join | Read _ | Leave -> Ok (false, None) in
     let* () = match action.operation with
       | Leave -> Sql.run db ~operation:"leave" "DELETE FROM members WHERE who=? AND client_id=?" [text who; text action.client_id]
       | Join -> Sql.run db ~operation:"join"
@@ -210,7 +229,7 @@ let perform_with_change ~base_path ~who ~speaker ~now action = with_db ~base_pat
       ; membership_changed = public_membership before <> public_membership after
       }
     in
-    Ok (after, change)))
+    Ok ({ after with posting }, change)))
 
 let perform ~base_path ~who ~speaker ~now action =
   perform_with_change ~base_path ~who ~speaker ~now action |> Result.map fst
@@ -220,7 +239,20 @@ let read ~base_path ~now ~before =
   | Some n when n <= 0 -> Error (Invalid_request "before must be a positive message id")
   | None | Some _ -> with_db ~base_path (fun db -> snapshot db ~now ~before)
 
-let snapshot_json ?viewer snapshot = `Assoc ((match viewer with
+let snapshot_json ?viewer snapshot =
+  let posted = match viewer, snapshot.posting with
+    | Some name, Some sent when String.equal sent.sender name ->
+      [ "posted", `Assoc
+          [ "client_id", `String sent.client_id
+          ; "message_id", `String sent.message_id
+          ; "who", `String sent.sender
+          ; "row_id", `Int sent.row_id
+          ; "machine", `String (Machine_lane.to_wire sent.on_machine)
+          ; "text", `String sent.body
+          ] ]
+    | (None | Some _), (None | Some _) -> []
+  in
+  `Assoc (posted @ (match viewer with
   | None -> [] | Some name -> ["viewer", `String name]) @ [
   "messages", `List (List.map (fun (m : message) -> `Assoc [
     "id", `Int m.id; "at", `Float m.at; "who", `String m.who;

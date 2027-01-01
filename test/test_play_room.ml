@@ -154,7 +154,13 @@ let test_pagination () = workspace (fun base ->
   check bool "older messages indicated" true latest.has_more;
   let older = read base ~before:(List.hd latest.messages).id () in
   check (list string) "older message remains available" ["1"] (texts older);
-  check bool "history ends" false older.has_more)
+  check bool "history ends" false older.has_more;
+  let retry, change = perform_change ~base_path:base "alice" (action ~id:"1" ~text:"1" "say") in
+  check bool "an old retry inserts no second row" false change.message_committed;
+  let posted viewer = Room.snapshot_json ~viewer retry |> Yojson.Safe.Util.member "posted" in
+  check int "acknowledges a row before the latest page" (List.hd older.messages).id
+    Yojson.Safe.Util.(posted "alice" |> member "row_id" |> to_int);
+  check bool "another viewer cannot see the sender address" true (posted "bob" = `Null))
 
 let test_concurrent () = workspace (fun base ->
   ignore (read base ());

@@ -103,6 +103,7 @@ NAMED_BUILD_INPUTS = frozenset({
     "dashboard/src/lib/artifact-foundation/tokens.json",
     "dashboard/src/lib/artifact-masc-charts.ts",
     "dashboard/src/lib/diagram-fence-tags.json",
+    "dashboard/src/lib/play-room-receipt.mjs",
     "dashboard/src/lib/sse-wire.mjs",
     "scripts/account-login-transport.py",
     "scripts/check-runtime-deployment-preflight.sh",

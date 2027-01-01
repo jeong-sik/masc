@@ -18,21 +18,6 @@ export function validParticipants(roster) {
     && roster.participants.every(name => typeof name === 'string');
 }
 
-// /api/v1/play/room, for a read and for a message
-export function validRoom(snapshot) {
-  const machine = value => value === 'msx' || value === 'dos';
-  const speaker = value => value === 'keeper' || value === 'participant';
-  return snapshot && typeof snapshot.viewer === 'string' && snapshot.viewer !== ''
-    && typeof snapshot.has_more === 'boolean'
-    && Array.isArray(snapshot.messages) && snapshot.messages.every(message =>
-      Number.isSafeInteger(message.id) && message.id > 0 && Number.isFinite(message.at)
-      && typeof message.who === 'string' && typeof message.text === 'string'
-      && machine(message.machine) && speaker(message.speaker))
-    && Array.isArray(snapshot.members) && snapshot.members.every(member =>
-      typeof member.name === 'string' && Number.isFinite(member.seen_at)
-      && machine(member.machine) && speaker(member.speaker));
-}
-
 // GET /api/v1/lane-addons/live
 export function validLive(live) {
   if (live.state === 'no_machine') return true;

@@ -2,7 +2,6 @@ module Config = Radio_station.Config
 module Database = Radio_store_database
 module Db = Addon_database
 module Schedule = Radio_station.Schedule
-module Text = Radio_station.Text
 open Result.Syntax
 
 type t = { host : string option; details : Radio_store_fields.fields }
@@ -39,10 +38,15 @@ let last_song db channel ~since ~before ~reading =
   Option.join title
 
 let presenter db channel before =
+  (* A cut can finish a partial recording. Keep that speaker, but never
+     substitute an older line for words the station did not finish. *)
   let* voice =
     first db
-      "SELECT speaker, speaker_name, text FROM segments \
-       WHERE channel = ? AND kind = 'voice' AND status IN ('finished', 'playing') AND started_at < ? \
+      "SELECT speaker, speaker_name, \
+              CASE WHEN status = 'finished' AND duration > 0 AND ends_at >= started_at + duration \
+                        AND ends_at <= ?2 THEN substr(text, -240) END \
+       FROM segments \
+       WHERE channel = ?1 AND kind = 'voice' AND started_at < ?2 \
          AND is_panel = 0 AND audio_file IS NOT NULL AND speaker <> 'station' \
          AND (NOT EXISTS (SELECT 1 FROM newsroom_items n WHERE n.aired_segment_id = segments.id) \
            OR EXISTS (SELECT 1 FROM newsroom_host_reads r WHERE r.segment_id = segments.id)) \
@@ -52,7 +56,7 @@ let presenter db channel before =
         let* speaker = Db.text_at row 0 in
         let* name = Db.text_or_null_at row 1 in
         let+ words = Db.text_or_null_at row 2 in
-        Some speaker, name, Some (Text.beginning ~most:240 (Option.value words ~default:""))) in
+        Some speaker, name, words) in
   let+ song = last_song db channel ~since:neg_infinity ~before ~reading:false in
   if Option.is_none voice && Option.is_none song then None
   else

@@ -20,6 +20,41 @@ from shift_booking import handle_shifts
 
 
 class Shifts(BroadcastCase):
+    async def _main_handover(self, seconds, words, *, interrupted=None):
+        self.now = _kst_ts(23, 59) + 60
+        for host, offset, length, text in (("host-b", 180, 10, "An earlier introduction"),
+                                           ("host-a", seconds, 59.42, words)):
+            start = self.now - offset
+            clip = self.store.enqueue_segment(channel="main", kind=SegmentKind.VOICE, speaker=host,
+                                              audio_file=host + ".mp3", text=text, duration=length, now=start)
+            self.store.start_segment(clip["id"], start, until=self.now)
+            if host == "host-a" and interrupted is not None:
+                self.store.finish_segment(clip["id"], interrupted, now=start + 10)
+            else:
+                self.store.finish_segment(clip["id"], now=min(self.now, start + length))
+        await self.air.tick()
+        signal, = (s for s in self.store.due_signals(self.now)
+                   if s["kind"] == SignalKind.SHIFT_START and s["binding"] == "mic-host-a")
+        cue = json.loads(signal["payload_json"])["previous_show_handover"]
+        view = await self._call_keeper("host-a", "radio_status", {"channel": "main"})
+        status = view["structuredContent"]["channel"]["active_shift"]["previous_show_handover"]
+        self.assertEqual(cue["previous_host"], "host-a")
+        self.assertEqual(status["closing_words"], cue["closing_words"])
+        return cue["closing_words"]
+
+    async def test_unfinished_goodbye_does_not_pass_the_script_or_an_earlier_presenter_to_the_next_show(self):
+        self.assertIsNone(await self._main_handover(8.346, "The part after the cut was never spoken."))
+
+    async def test_skipping_the_last_line_keeps_its_speaker_without_the_words(self):
+        self.assertIsNone(await self._main_handover(60, "Skipped.", interrupted=SegmentStatus.SKIPPED))
+
+    async def test_failure_after_a_start_cannot_restore_an_earlier_goodbye(self):
+        self.assertIsNone(await self._main_handover(60, "Failed.", interrupted=SegmentStatus.FAILED))
+
+    async def test_the_next_show_can_pick_up_the_last_words_of_a_long_recording(self):
+        tail = "마지막 인사입니다. 🌙" * 22
+        self.assertEqual(await self._main_handover(59.42, "도입입니다. " * 16 + tail), tail[-240:])
+
     async def test_status_previews_the_next_occurrence_without_booking_it(self):
         self.now = _kst_ts(15, 59)
         self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace(

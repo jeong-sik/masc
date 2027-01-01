@@ -10,5 +10,6 @@ val read :
 val before :
   Radio_store_database.t -> Iana_zone.t -> Radio_station.Config.channel -> int ->
   (Yojson.Safe.t, string) result
-(** The previous presenter's words and last song, or a reading's last
-    book and song. JSON null when neither was heard. *)
+(** The last presenter and song, or a reading's last book and song. JSON
+    null when neither was heard. The closing words are the last 240
+    characters of a line completed by the cut, or null if unconfirmed. *)

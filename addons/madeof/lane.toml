@@ -39,7 +39,7 @@ schema = "schemas/idea.json"
 description = "시안 셋을 견주어 차례를 매깁니다."
 schema = "schemas/pick.json"
 
-# A row comes once per page, when its ideas are ready to be read.
+# A row comes when the ideas of a page are ready to be read.
 [world.outputs.ready]
 lanes = ["madeof/ready"]
 
@@ -50,7 +50,8 @@ max_reply_bytes = 8388608
 [interface]
 presentation = '''{"description":"페이지마다 시안 셋을 따로 받아 견준 결과입니다.","readings":[
   {"lane_id":"madeof/ready","path":["ideas"],"label":"묶음","format":"text"},
-  {"lane_id":"madeof/ready","path":["first"],"label":"가장 나은 시안","format":"text"},
+  {"lane_id":"madeof/ready","path":["first"],"label":"첫 시안","format":"text"},
+  {"lane_id":"madeof/ready","path":["ranked"],"label":"순위","format":"text"},
   {"lane_id":"madeof/ready","path":["came"],"label":"받은 시안","unit":"개","format":"number"}
 ]}'''
 binding_schema = '''{

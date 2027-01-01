@@ -143,6 +143,11 @@ let hear state = function
   | Idea_told (slot, told) -> { state with ideas = at slot (heard told) state.ideas }
   | Ranking_told (round, told) -> { state with rankings = at round (heard told) state.rankings }
 
+let reopen { ideas; rankings } =
+  let open_again (key, asked) =
+    key, if Option.is_some asked.said then asked else { said = None; missed = []; over = false } in
+  { ideas = List.map open_again ideas; rankings = List.map open_again rankings }
+
 type ask = { part : part; attempt : int; again : string option }
 type next = Ask of ask list | Keep of slot list
 
@@ -154,6 +159,8 @@ let idea { ideas; _ } slot = Option.bind (List.assoc_opt slot ideas) (fun asked 
 let came state = List.filter (fun slot -> Option.is_some (idea state slot)) slots
 
 let ranked { rankings; _ } = List.filter_map (fun (_, asked) -> asked.said) rankings
+
+let is_ranked state = not (List.is_empty (ranked state))
 
 (* Kept of three ideas that were ranked. *)
 let kept = 2

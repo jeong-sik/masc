@@ -55,6 +55,9 @@ val begun : t
 val hear : t -> answer -> t
 (** The first usable answer to a question stays. *)
 
+val reopen : t -> t
+(** Every question without an answer can be asked again, as if it never had been. *)
+
 type ask = { part : part; attempt : int; again : string option }
 (** [again]: why the last answer could not be used. *)
 
@@ -68,6 +71,10 @@ val next : t -> next
 
 val idea : t -> slot -> idea option
 val came : t -> slot list
+
+val is_ranked : t -> bool
+(** Without a ranking, the order of the ideas that are kept says nothing. *)
+
 val notes : t -> slot -> note list
 val misses : t -> (part * string) list
 (** Why each answer that could not be used could not. *)

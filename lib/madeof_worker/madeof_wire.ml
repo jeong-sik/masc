@@ -78,11 +78,11 @@ let gather_says =
   "Gather ideas for a page that explains something with pictures. Three are thought up apart from each other, then \
    ranked twice, and the best two are kept with what is strong and weak in them. The answer names the gathering. It \
    goes on by itself: read it with madeof_ideas_read when its row comes out of the output ready. The same call again \
-   gives the same gathering."
+   gives the same gathering. When that ended without a ranking, the call asks again for what is missing."
 
 let read_says =
-  "Read the ideas of one page: the kept ones, better one first, or how far the gathering is. An idea that is not kept \
-   can still have something worth taking."
+  "Read the ideas of one page: the kept ones, or how far the gathering is. When they were ranked the better one comes \
+   first, and the one that is left out can still have something worth taking."
 
 let tools =
   [ tool observe "Read the pages whose ideas are ready." (schema observation) ~read_only:true
@@ -119,7 +119,7 @@ let told_of ({ gathering; questions; state } : Store.view) : Yojson.Safe.t =
   let how_far = match Ideas.next state with
     | Ask asks -> [ "state", `String "gathering"; "came", `Int (List.length came); "waiting", `Int (List.length asks) ]
     | Keep kept ->
-      [ "state", `String "ready"; "came", `Int (List.length came);
+      [ "state", `String "ready"; "came", `Int (List.length came); "ranked", `Bool (Ideas.is_ranked state);
         "kept", `List (List.filter_map whole kept);
         "left_out", `List (List.filter_map in_short (List.filter (fun slot -> not (List.mem slot kept)) came)) ] in
   `Assoc (of_page @ how_far @ (match misses with [] -> [] | _ :: _ -> [ "unusable_answers", `List misses ]))
@@ -127,18 +127,19 @@ let told_of ({ gathering; questions; state } : Store.view) : Yojson.Safe.t =
 let listing (preset : Preset.t) ready : Yojson.Safe.t =
   `Assoc [
     "kinds", `List (words (List.map (fun { Preset.name; _ } -> name) preset.kinds));
-    "ready", `List (List.map (fun ({ name; question; best; _ } : Store.ready) ->
-        `Assoc (("ideas", `String name) :: ("question", `String (clipped question))
-                :: Option.to_list (Option.map (fun best -> "first", `String best) best))) ready) ]
+    "ready", `List (List.map (fun ({ name; question; ranked; first; _ } : Store.ready) ->
+        `Assoc (("ideas", `String name) :: ("question", `String (clipped question)) :: ("ranked", `Bool ranked)
+                :: Option.to_list (Option.map (fun first -> "first", `String first) first))) ready) ]
 
 let lane = "madeof/ready"
 
-let row ({ name; who; question; at; came; best } : Store.ready) : Yojson.Safe.t =
+(* A page whose ideas are gathered anew comes out as a row of its own. *)
+let row ({ name; calls; who; question; at; came; ranked; first } : Store.ready) : Yojson.Safe.t =
   `Assoc [
-    "id", `String name; "kind", `String "event"; "lane_id", `String lane; "title", `String (clipped question);
+    "id", `String (Printf.sprintf "%s:%d" name calls); "kind", `String "event"; "lane_id", `String lane; "title", `String (clipped question);
     "subject_id", `String name; "observed_at", `Float at; "clock", `Null; "actor", `String who;
-    "fields", `Assoc [ "ideas", `String name; "first", `String (Option.fold best ~none:"없음" ~some:clipped);
-                       "came", `Int came ];
+    "fields", `Assoc [ "ideas", `String name; "first", `String (Option.fold first ~none:"없음" ~some:clipped);
+                       "came", `Int came; "ranked", `String (if ranked then "매김" else "못 매김") ];
     "evidence", `List []; "related_ids", `List [] ]
 
 let rows ready : Yojson.Safe.t = `Assoc [ "rows", `List (List.map row ready); "coverage", `List [] ]

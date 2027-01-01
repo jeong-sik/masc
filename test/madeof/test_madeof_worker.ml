@@ -200,7 +200,22 @@ let an_unusable_answer_is_asked_once_more state_folder =
   names "two ideas are not ranked" [] (outputs (waiting client));
   let view = read client name in
   names "both are kept" [ "펴 보기"; "짐작하기" ] (kept view);
-  count "what went wrong is told" 2 (List.length (items (get "unusable_answers" view)))
+  check "in no order" true (get "ranked" view = `Bool false);
+  count "what went wrong is told" 2 (List.length (items (get "unusable_answers" view)));
+  let row_before = (one (observe client).rows).id in
+  Alcotest.(check string) "the same call is the same page" name (gather client page);
+  names "only what is missing is asked for" [ "idea_2" ] (outputs (waiting client));
+  let anew = asked "idea_2" (waiting client) in
+  check "as a question of its own" false (List.mem anew.request_id [ before.request_id; again.request_id ]);
+  check "that starts afresh" false (has "last_answer_was_not_usable" (told anew));
+  answer client anew (idea "따라가기");
+  List.iter (fun request -> ignore (rank client request [ "따라가기"; "펴 보기"; "짐작하기" ])) (waiting client);
+  let view = read client name in
+  names "now they are ranked" [ "따라가기"; "펴 보기" ] (kept view);
+  check "and it says so" true (get "ranked" view = `Bool true);
+  check "whoever waits is told again" false (String.equal row_before (one (observe client).rows).id);
+  ignore (gather client page);
+  names "a page that was ranked stays as it is" [] (outputs (waiting client))
 
 let a_page_goes_on_when_nobody_can_answer state_folder =
   run state_folder @@ fun client ->
@@ -211,7 +226,14 @@ let a_page_goes_on_when_nobody_can_answer state_folder =
   let view = read client name in
   Alcotest.(check string) "it is over" "ready" (state view);
   names "without ideas" [] (kept view);
-  count "and whoever waits is told" 1 (ready (observe client))
+  count "and whoever waits is told" 1 (ready (observe client));
+  (* The operator connects somebody, and the Keeper calls again. *)
+  Alcotest.(check string) "the same call is the same page" name (gather client page);
+  names "all three are asked for again" [ "idea_1"; "idea_2"; "idea_3" ] (outputs (waiting client));
+  count "until then nothing is ready" 0 (ready (observe client));
+  answer_ideas client;
+  List.iter (fun request -> ignore (rank client request [ "짐작하기"; "펴 보기"; "따라가기" ])) (waiting client);
+  names "and now there are ideas" [ "짐작하기"; "펴 보기" ] (kept (read client name))
 
 let a_restart_loses_nothing state_folder =
   let name, requests = run state_folder (fun client ->

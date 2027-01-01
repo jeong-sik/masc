@@ -4,6 +4,7 @@ import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { mutationOutbox } from '../../core/mutation-outbox'
+import { recordMeasurement } from './goal-measurement-entry'
 import { proofRevision } from './goal-read-evidence'
 import { resourceCache } from '../../core/resource-cache'
 import { READ_ONLY_DECISION_LOCKED } from '../../lib/gate-approval-labels'
@@ -106,7 +107,8 @@ const unreadableStore: Fixture = {
 function serve(
   goals: readonly ReturnType<typeof goal>[],
   answer: () => Fixture,
-  { hold = () => null, storeReadable = () => true, areAway = () => false }: {
+  { hold = () => null, storeReadable = () => true, areAway = () => false, fullAnswer }: {
+    readonly fullAnswer?: () => Fixture
     readonly hold?: (operation: string) => Promise<void> | null
     readonly storeReadable?: () => boolean
     /** Whether the server fails to answer for the Goals of both lists. */
@@ -118,6 +120,10 @@ function serve(
     ({ planning: storeReadable() ? { __typename: 'PlanningSnapshot', goals: listed } : unreadableStore })
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input) === '/api/v1/lane-addons/asks') return Response.json({ asks: [] })
+    if (String(input).endsWith('/mcp')) {
+      const { id } = JSON.parse(String(init?.body))
+      return Response.json({ jsonrpc: '2.0', id, result: {} })
+    }
     const asked = parseGraphqlRequest(input, init)
     const reply = async (data: unknown) => {
       const made = Response.json({ data })
@@ -128,7 +134,7 @@ function serve(
       return Response.json({ error: 'the Goals are away' }, { status: 503 })
     }
     switch (asked?.op) {
-      case 'GoalsTabGoalsQuery': return reply({ goals: { __typename: 'GoalsSnapshot', goals } })
+      case 'GoalsTabGoalsQuery': return reply({ goals: fullAnswer?.() ?? { __typename: 'GoalsSnapshot', goals } })
       case 'InboxGoalsQuery':
         return reply(planning(goals.filter(({ phase }) => phase.kind === 'AWAITING_CONFIRMATION')))
       case 'WorkflowsTabQuery': return reply(planning(goals))
@@ -221,6 +227,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  mutationOutbox.clearAll()
   resourceCache.clearAll()
 })
 
@@ -235,7 +242,7 @@ describe('confirming a proven Goal', () => {
       hold: () => { started.open(); return stalled ? response.opened : null },
     })
     const request = {
-      domain: 'goal' as const, actionKind: 'goal_confirm', targetId: nodeId('g'),
+      domain: 'goal' as const, actionKind: 'goal_confirm', targetId: 'g',
       expectedRevision: proofRevision({ criterionRevision: revision, requestId: 'vr-g', verificationRunId: 'vrun-g' }),
       payload: { decision: 'confirm' },
     }
@@ -273,6 +280,124 @@ describe('confirming a proven Goal', () => {
     }
   })
 
+  const measure = () => recordMeasurement('g', {
+    action: 'measure', criterion_revision: revision, observed_value: '1', evidence: 'note:count',
+  }, { base_path: '/repo', masc_root: '/repo/.masc' })
+  const measurements = () => vi.mocked(globalThis.fetch).mock.calls.filter(([url]) => String(url).endsWith('/mcp'))
+
+  it('rechecks the full Goal for a lost measurement from the Inbox itself', async () => {
+    const fullList = gate()
+    const confirmations = serve([goal('g', 'AWAITING_CONFIRMATION', proven('g'))], () =>
+      ({ __typename: 'GoalConfirmationFailed', detail: 'changed' }),
+    { hold: op => op === 'GoalsTabGoalsQuery' ? fullList.opened : null })
+    const inbox = await openInbox(1)
+    fireEvent.click(inbox.row('Goal g')!)
+    expect(await measure()).toMatchObject({ ok: false, error: { kind: 'decode' } })
+    expect(measurements()).toHaveLength(1)
+    expect(inbox.button().disabled).toBe(false)
+    try {
+      await act(async () => inbox.press())
+      await waitFor(() => expect(inbox.detail().textContent).toContain('이전 요청 결과'))
+      expect(confirmations).toHaveLength(0)
+      expect(mutationOutbox.isTargetReconciling('goal', 'g')).toBe(true)
+    } finally {
+      await act(async () => fullList.open())
+    }
+    await waitFor(() => expect(mutationOutbox.isTargetReconciling('goal', 'g')).toBe(false))
+    await waitFor(() => expect(inbox.button().disabled).toBe(false))
+    await act(async () => inbox.press())
+    await waitFor(() => expect(confirmations).toHaveLength(1))
+    expect(confirmations[0]).toMatchObject({ input: { goalId: nodeId('g') } })
+  })
+
+  it.each(['g', 'other'])('checks the completed proof for %s after a lost answer leaves the Inbox empty', async proof => {
+    const rows = [goal('g', 'AWAITING_CONFIRMATION', proven('g'))]
+    const full = gate()
+    const confirmations = serve(rows, () => {
+      rows[0] = goal('g', 'COMPLETED', confirmed(proof))
+      throw new TypeError('connection lost after commit')
+    }, { hold: op => op === 'GoalsTabGoalsQuery' ? full.opened : null })
+    const inbox = await openInbox(1)
+    fireEvent.click(inbox.row('Goal g')!)
+    try {
+      await act(async () => inbox.press())
+      await waitFor(() => expect(inbox.row('Goal g')).toBeUndefined())
+      await waitFor(() => expect(vi.mocked(globalThis.fetch).mock.calls.some(
+        ([url, init]) => parseGraphqlRequest(url, init)?.op === 'GoalsTabGoalsQuery',
+      )).toBe(true))
+      expect(confirmations).toHaveLength(1)
+      expect(await measure()).toMatchObject({ ok: false, error: { code: 'outbox_reconciling' } })
+      expect(measurements()).toHaveLength(0)
+    } finally {
+      await act(async () => full.open())
+    }
+    if (proof === 'g') {
+      await waitFor(() => expect(mutationOutbox.isTargetReconciling('goal', 'g')).toBe(false))
+      expect(await measure()).toMatchObject({ ok: false, error: { kind: 'decode' } })
+      expect(measurements()).toHaveLength(1)
+    } else {
+      expect(await measure()).toMatchObject({ ok: false, error: { code: 'outbox_reconciling' } })
+      expect(measurements()).toHaveLength(0)
+    }
+    expect(confirmations).toHaveLength(1)
+  })
+
+  it('keeps a failed full read visible with a read-only retry after the waiting row disappears', async () => {
+    const rows = [goal('g', 'AWAITING_CONFIRMATION', proven('g'))]
+    const fullAnswer = vi.fn()
+      .mockReturnValueOnce({ __typename: 'ApprovalQueueUnavailable', title: '검증', operatorDetail: 'ledger unavailable' })
+      .mockReturnValueOnce({ __typename: 'GoalsSnapshot', goals: [] })
+      .mockReturnValueOnce({ __typename: 'GoalsSnapshot', goals: [goal('g', 'COMPLETED', confirmed('another'))] })
+      .mockImplementation(() => ({ __typename: 'GoalsSnapshot', goals: rows }))
+    const confirmations = serve(rows, () => {
+      rows[0] = goal('g', 'COMPLETED', confirmed('g'))
+      throw new TypeError('lost answer')
+    }, { fullAnswer })
+    const inbox = await openInbox(1)
+    fireEvent.click(inbox.row('Goal g')!)
+    await act(async () => inbox.press())
+    const notice = () => inbox.view.queryByTestId('inbox-goal-check')
+    const retry = () => inbox.view.getByRole('button', { name: '목표 결과 다시 읽기' })
+    await waitFor(() => expect(notice()?.textContent).toContain('ledger unavailable'))
+    expect(inbox.row('Goal g')).toBeUndefined()
+    for (const expected of [2, 3]) {
+      await act(async () => { fireEvent.click(retry()) })
+      await waitFor(() => expect(fullAnswer).toHaveBeenCalledTimes(expected))
+      expect(notice()).not.toBeNull()
+      expect(notice()?.textContent).not.toContain('ledger unavailable')
+      expect(mutationOutbox.isTargetReconciling('goal', 'g')).toBe(true)
+    }
+    await act(async () => { fireEvent.click(retry()) })
+    await waitFor(() => expect(notice()).toBeNull())
+    expect(fullAnswer).toHaveBeenCalledTimes(4)
+    expect(mutationOutbox.isTargetReconciling('goal', 'g')).toBe(false)
+    expect(confirmations).toHaveLength(1)
+    expect(measurements()).toHaveLength(0)
+  })
+
+  it('blocks a measurement while the Inbox rechecks a mismatched confirmation', async () => {
+    const response = gate()
+    let reviewing = false
+    const confirmations = serve([goal('g', 'AWAITING_CONFIRMATION', proven('g'))], () => {
+      reviewing = true
+      return { __typename: 'GoalConfirmed', goal: { ...goal('g', 'COMPLETED', confirmed('g')), goalId: 'other' } }
+    }, { hold: op => reviewing && op === 'InboxGoalsQuery' ? response.opened : null })
+    const inbox = await openInbox(1)
+    fireEvent.click(inbox.row('Goal g')!)
+    try {
+      await act(async () => inbox.press())
+      await waitFor(() => expect(mutationOutbox.isTargetReconciling('goal', 'g')).toBe(true))
+      expect(confirmations).toHaveLength(1)
+      expect(await measure()).toMatchObject({ ok: false, error: { code: 'outbox_reconciling' } })
+      expect(measurements()).toHaveLength(0)
+    } finally {
+      await act(async () => response.open())
+    }
+    await waitFor(() => expect(mutationOutbox.isTargetReconciling('goal', 'g')).toBe(false))
+    expect(await measure()).toMatchObject({ ok: false, error: { kind: 'decode' } })
+    expect(measurements()).toHaveLength(1)
+  })
+
   it.each(['another goal', 'another proof', 'still pending'])('does not apply a confirmation for %s', async mismatch => {
     const confirmations = serve(
       [goal('g', 'AWAITING_CONFIRMATION', proven('g'))],
@@ -282,7 +407,7 @@ describe('confirming a proven Goal', () => {
     )
     const { section, press } = await openGoalsTab('g')
     await press()
-    await waitFor(() => expect(mutationOutbox.isTargetReconciling('goal', nodeId('g'))).toBe(true))
+    await waitFor(() => expect(mutationOutbox.isTargetReconciling('goal', 'g')).toBe(true))
     expect(confirmations).toHaveLength(1)
     expect(section().textContent).toContain('Rows of g counted')
     expect(shellToasts.value.some(toast => toast.tone === 'success')).toBe(false)

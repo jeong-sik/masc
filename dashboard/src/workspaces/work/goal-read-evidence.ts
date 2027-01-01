@@ -10,7 +10,7 @@ export function proofRevision(proof: Proof): string {
 }
 
 // Read the network answer before fragments in other queries can fill in
-// missing fields. Confirmation uses Relay Node.id. Other writes use goalId.
+// missing fields. The mutation addresses Node.id. Every write locks goalId.
 function proofOf(goal: Record<string, unknown>, phase: 'AWAITING_CONFIRMATION' | 'COMPLETED') {
   if (!isNonBlank(goal.id) || !isRecord(goal.phase) || goal.phase.kind !== phase
     || !isRecord(goal.verification) || goal.verification.__typename !== 'GoalVerificationRecord') return null
@@ -31,10 +31,10 @@ function proofOf(goal: Record<string, unknown>, phase: 'AWAITING_CONFIRMATION' |
 }
 
 /** Refuse a mismatched success before Relay can apply its updater. */
-export function confirmationRefusal(input: ConfirmGoalInput, answer: unknown): string | null {
+export function confirmationRefusal(goalId: string, input: ConfirmGoalInput, answer: unknown): string | null {
   const result = isRecord(answer) ? answer.confirmGoal : null
   if (!isRecord(result) || result.__typename !== 'GoalConfirmed') return null
-  const proof = isRecord(result.goal) ? proofOf(result.goal, 'COMPLETED') : null
+  const proof = isRecord(result.goal) && result.goal.goalId === goalId ? proofOf(result.goal, 'COMPLETED') : null
   return proof && proof.id === input.goalId && proof.revision === proofRevision(input)
     ? null : '확정한 목표와 검증 기록이 요청과 일치하지 않습니다.'
 }
@@ -52,19 +52,19 @@ export function beginGoalCheck(source: 'planning' | 'goals'): CheckStoreAnswer |
     if (!isRecord(list) || !Array.isArray(list.goals)
       || (source === 'planning' ? list.__typename !== 'PlanningSnapshot'
         : list.__typename !== 'GoalsSnapshot' && list.__typename !== 'GoalTaskLinksUnavailable')) return () => {}
-    const proofs: { readonly id: string; readonly revision: string }[] = []
+    const proofs: { readonly goalId: string; readonly revision: string }[] = []
     const ids: string[] = []
     const nodes = new Set<string>()
     for (const goal of list.goals) {
       if (!isRecord(goal) || !isNonBlank(goal.id) || !isNonBlank(goal.goalId) || nodes.has(goal.id)) return () => {}
       nodes.add(goal.id)
       ids.push(goal.goalId)
-      const proof = proofOf(goal, 'AWAITING_CONFIRMATION')
-      if (proof) proofs.push(proof)
+      const proof = proofOf(goal, 'AWAITING_CONFIRMATION') ?? proofOf(goal, 'COMPLETED')
+      if (proof) proofs.push({ goalId: goal.goalId, revision: proof.revision })
     }
     if (new Set(ids).size !== ids.length) return () => {}
     return () => {
-      for (const proof of proofs) check.release(['goal_confirm'], [proof.id], proof.revision)
+      for (const proof of proofs) check.release(['goal_confirm'], [proof.goalId], proof.revision)
       if (source === 'goals') check.release(goalEdits, ids)
     }
   }

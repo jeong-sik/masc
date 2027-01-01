@@ -4,14 +4,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
+import { mutationOutbox } from '../../core/mutation-outbox'
 import { h } from '../../lib/html'
 import { dismissShellToast, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { GoalsTab } from '../../test-support/ready-goals-tab'
 import { routed } from '../../test-support/routed-screen'
 import { isWorkspacePathsRead, workspacePathsReply } from '../../test-support/workspace-paths-graphql'
+import { goalToolResult } from '../../test-support/goal-tool'
 import { goal, quantityGoal, notRecorded, reported, revision } from '../../test-support/goal-measurement'
-import { GoalMeasurementEntry, type MeasurementDraft } from './goal-measurement-entry'
+import { GoalMeasurementEntry, recordMeasurement, type MeasurementDraft } from './goal-measurement-entry'
 
 type Fixture = Record<string, unknown>
 
@@ -38,6 +40,17 @@ function text(element: Element | null): string {
 
 const workspace = { base_path: '/selected', masc_root: '/selected/.masc' }
 
+function replyFor(data: unknown, refusal: boolean) {
+  const tool = 'masc_goal_measure'
+  const result = goalToolResult(tool, data)
+  return refusal ? {
+    ...result, isError: true,
+    _meta: { 'com.github.yousleepwhen.masc/call': {
+      tool, envelope: { kind: 'tool_call', tool, status: 'error' }, failure_class: 'workflow_rejection',
+    } },
+  } : result
+}
+
 interface MeasurementResponse {
   readonly goals: readonly Fixture[]
   readonly isError: boolean
@@ -59,9 +72,7 @@ async function openGoal(
       const rpc: { id: string; params: unknown } = JSON.parse(String(init?.body))
       const { goals: next, isError, result } = measure(rpc.params)
       current = next
-      return Response.json({ jsonrpc: '2.0', id: rpc.id, result: {
-        isError, content: [{ type: 'text', text: JSON.stringify(result) }],
-      } })
+      return Response.json({ jsonrpc: '2.0', id: rpc.id, result: replyFor(result, isError) })
     }
     if (operation === 'GoalsTabReadsVerificationRequestsQuery') {
       return Response.json({
@@ -97,6 +108,7 @@ describe('Goals tab: the latest measurement and its evidence', () => {
   afterEach(() => {
     // Unsubscribe the open Goal and its materials before clearing the shared cache.
     cleanup()
+    mutationOutbox.clearAll()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
     for (const toast of shellToasts.peek()) dismissShellToast(toast.id)
@@ -245,7 +257,48 @@ describe('Goals tab: the latest measurement and its evidence', () => {
     expect(view.getByRole('button', { name: '일시정지' })).toBeTruthy()
   })
 
+  it('releases a typed measurement refusal for an explicit correction', async () => {
+    const send = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const { id } = JSON.parse(String(init?.body))
+      return Response.json({ jsonrpc: '2.0', id, result: replyFor({
+        status: 'error', error_code: 'validation_error', message: 'invalid observation',
+      }, true) })
+    })
+    vi.stubGlobal('fetch', send)
+    const measure = (value: string) => recordMeasurement('g', {
+      action: 'measure', criterion_revision: revision, observed_value: value, evidence: 'note:No parcels',
+    }, workspace)
+    expect(await measure('x')).toMatchObject({ ok: false, error: { code: 'tool_rejected' } })
+    expect(mutationOutbox.isTargetReconciling('goal', 'g')).toBe(false)
+    expect(send).toHaveBeenCalledTimes(1)
+    await measure('0')
+    expect(send).toHaveBeenCalledTimes(2)
+  })
+
   it.each([
+    ['a different goal', replyFor({ ...saved, measurement: { ...saved.measurement, goal_id: 'another' } }, false)],
+    ['isError with a saved measurement', { ...replyFor(saved, false), isError: true }],
+    ['a refusal claiming to have saved', replyFor(saved, true)],
+    ['a different tool', goalToolResult('masc_goal_upsert', saved)],
+    ['a missing result envelope', { isError: false, content: [{ type: 'text', text: JSON.stringify(saved) }] }],
+    ['a conflicting body', { ...replyFor(saved, false), structuredContent: { status: 'error' } }],
+  ] as const)('does not confirm or repeat a measurement with %s', async (_reason, result) => {
+    const send = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const request = JSON.parse(String(init?.body))
+      return Response.json({ jsonrpc: '2.0', id: request.id, result })
+    })
+    vi.stubGlobal('fetch', send)
+    const measure = () => recordMeasurement('g', {
+      action: 'measure', criterion_revision: revision, observed_value: '0', evidence: 'note:No parcels',
+    }, workspace)
+    expect(await measure()).toMatchObject({ ok: false, error: { kind: 'decode' } })
+    expect(mutationOutbox.isTargetReconciling('goal', 'g')).toBe(true)
+    expect(await measure()).toMatchObject({ ok: false, error: { code: 'outbox_reconciling' } })
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    { ...saved, ok: false }, { ...saved, error: 'failed' },
     { ...saved, measurement: { ...saved.measurement, goal_id: 'other' } },
     { ...saved, measurement: { ...saved.measurement, evidence: 'note:Earlier' } },
     { ...saved, measurement: { ...saved.measurement, observed_value: '1' } },
@@ -334,7 +387,7 @@ describe('Goals tab: the latest measurement and its evidence', () => {
 
   it('does not submit a rejected reading under a revised criterion', async () => {
     const latest = { ...initial, criterionRevision: 'next', measurement: { ...notRecorded, criterionRevision: 'next' } }
-    const write = vi.fn(() => ({ goals: [latest], result: { error: 'criterion changed' }, isError: true }))
+    const write = vi.fn(() => ({ goals: [latest], result: { status: 'error', error_code: 'conflict', message: 'criterion changed' }, isError: true }))
     const { view, save } = await start(write)
     fireEvent.change(view.getByLabelText('근거 유형'), { target: { value: 'task' } })
     expect(save.disabled).toBe(true)

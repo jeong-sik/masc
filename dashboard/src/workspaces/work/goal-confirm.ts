@@ -142,6 +142,8 @@ function rereadAfterConfirmation(): void {
 
 export interface GoalConfirmProps {
   readonly goal: GoalConfirm_goal$key
+  /** The domain ID shared with measurements, edits and transitions. */
+  readonly goalId: string
   /** Whether it can be confirmed from here. Without, only the proof is shown. */
   readonly canConfirm: boolean
   /** Whether the reader sees this. A phone mounts it behind the list. */
@@ -158,7 +160,7 @@ export interface GoalConfirmProps {
 }
 
 function GoalProof(props: Omit<GoalConfirmProps, 'goal'> & {
-  readonly goalId: string
+  readonly nodeId: string
   readonly verdict: GoalConfirmProof_verdict$key
 }) {
   const verdict = useFragment(verdictFragment, props.verdict)
@@ -167,13 +169,15 @@ function GoalProof(props: Omit<GoalConfirmProps, 'goal'> & {
       ...config,
       cacheConfig: { metadata: {
         timeoutMs: DEFAULT_POST_TIMEOUT_MS,
-        refusal: (answer: unknown) => confirmationRefusal(config.variables.input, answer),
+        refusal: (answer: unknown) => confirmationRefusal(props.goalId, config.variables.input, answer),
       } },
     }),
   )
   const confirming = props.confirming ?? confirmingHere
   const evidence = evidenceText(verdict.evidence)
-  const decide = useSettledDecision(`${props.visible} ${verdict.requestId}`)
+  const decide = useSettledDecision(JSON.stringify([
+    props.visible, props.goalId, props.nodeId, verdict.criterion.revision, verdict.requestId, verdict.verificationRunId,
+  ]))
 
   const press = () => {
     const epoch = currentSessionEpoch()
@@ -183,7 +187,7 @@ function GoalProof(props: Omit<GoalConfirmProps, 'goal'> & {
       if (refusal === null) rereadAfterConfirmation()
     }
     const input = {
-      goalId: props.goalId,
+      goalId: props.nodeId,
       criterionRevision: verdict.criterion.revision,
       requestId: verdict.requestId,
       verificationRunId: verdict.verificationRunId,
@@ -232,7 +236,7 @@ function GoalProof(props: Omit<GoalConfirmProps, 'goal'> & {
           confirm({
             variables: { input },
             updater: (store, answer) => {
-              if (answer?.confirmGoal.__typename === 'GoalConfirmed') takeOffAwaitingGoals(store, props.goalId)
+              if (answer?.confirmGoal.__typename === 'GoalConfirmed') takeOffAwaitingGoals(store, props.nodeId)
             },
             onError: (error) => resolve(err(apiErrorOf(error))),
             onCompleted: (response) => resolve(ok(response)),
@@ -294,7 +298,7 @@ export function GoalConfirm({ goal: goalKey, ...card }: GoalConfirmProps) {
                 확정은 기록됐지만 목표가 아직 완료되지 않았습니다. 다시 확정하면 이어서 끝납니다.
               </div>
             `}
-            <${GoalProof} goalId=${id} verdict=${completion.verdict} ...${card} />
+            <${GoalProof} nodeId=${id} verdict=${completion.verdict} ...${card} />
           `
         // Not asked yet, pending, refuted, or of an older criterion.
         default: {

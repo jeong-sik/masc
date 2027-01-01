@@ -33,15 +33,16 @@ import type { GoalVerificationRunsProof_goal$key } from '../../__generated__/Goa
 import { GoalConfirm } from './goal-confirm'
 import { GoalLatestMeasurement } from './goal-evidence'
 import {
-  GoalMeasurementEntry, measured, recordMeasurement, type MeasurementDraft, type MeasurementRequest,
+  GoalMeasurementEntry, recordMeasurement, type MeasurementDraft, type MeasurementRequest,
 } from './goal-measurement-entry'
 import { GoalEditor } from './goal-editor'
 import { canEditGoal, type GoalEditorTarget } from './goal-editor-fields'
 import { randomUuid } from '../../lib/uuid'
 import { GoalProofRun, GoalVerificationRuns } from './goal-verification-runs'
 import { GoalProofSources, type ProofDraft } from './goal-proof-sources'
-import { proofFailure, proofReceipt, type ProofRequest } from './goal-proof-request'
-import { phaseReceipt, phaseRequest, type GoalDelivery, type PhaseAction, type PhaseRequest } from './goal-transition'
+import { proofFailure, type ProofRequest } from './goal-proof-request'
+import { submitGoalTransition } from './goal-transition-write'
+import { phaseRequest, type GoalDelivery, type PhaseAction, type PhaseRequest } from './goal-transition'
 import { useOneWrite } from '../../lib/use-request'
 import { mapRelayGoalToItem, mapRelayWorkGoalToItem, readGoalsTabCoreGoal } from './planning-relay'
 import {
@@ -54,8 +55,7 @@ import {
   observedAbsent, observedFailed, observedLoading, observedUnreported, observedValue,
   resourceCache, type FetchReason, type Observed,
 } from '../../core/resource-cache'
-import { runOutboxMutation } from '../../core/mutation-outbox'
-import { apiMutate, type ApiError } from '../../core/transport'
+import type { ApiError } from '../../core/transport'
 import { acceptsVerdict, pendingVerdictTargets, verdictTarget } from './verification-verdict'
 import { submitVerdict, taskWriteFailure } from './task-operation'
 import { KeeperBadge } from '../../components/keeper-badge'
@@ -655,45 +655,23 @@ export function GoalsTab(props: GoalsTabProps) {
       if (!wsRes.ok) return reportFailure(wsRes.error.message)
       const res = input.action === 'measure'
         ? await recordMeasurement(goal.id, input, wsRes.value)
-        : await runOutboxMutation<unknown>(
-            {
-              domain: 'goal',
-              actionKind: `goal_${input.action}`,
-              targetId: goal.id,
-              expectedRevision: goal.criterionRevision ?? null,
-              payload: { goal_id: goal.id, ...input, expected_workspace: wsRes.value },
-            },
-            () =>
-              apiMutate<unknown>('POST', '/api/v1/tools/masc_goal_transition', {
-                goal_id: goal.id, ...input, expected_workspace: wsRes.value,
-              }),
-          )
+        : await submitGoalTransition(goal, input, wsRes.value)
       if (!isEpochCurrent(epoch)) return
       if (!res.ok) {
         reportFailure(input.action === 'request_complete' ? proofFailure(res.error.message, input.evidence_refs) : res.error.message)
-      } else if (input.action === 'measure') {
-        if (measured(res.value, goal.id, input)) {
-          if (wanted()) changeDraft(goal.id, { measurement: null })
-          pushShellToast(`${goal.title} · 측정값을 기록했습니다.`, 'success')
-        } else reportFailure('저장 결과를 확인하지 못했습니다. 다시 보내기 전에 최근 측정을 확인하세요.')
-      } else if (input.action === 'request_complete') {
-        const proof = proofReceipt(res.value, goal.id, input)
-        if (proof) {
-          if (wanted()) changeDraft(goal.id, { proof: null })
-          reportSaved(proof.delivery, '완료 검증 요청을 보냈습니다.', 'success')
-        } else reportFailure('검증 접수를 확인하지 못했습니다. 다시 보내기 전에 목표의 검증 기록을 확인해 주세요.')
-      } else {
-        const saved = phaseReceipt(res.value, goal, input)
-        if (!saved) {
-          reportFailure('목표의 변경 결과를 확인하지 못했습니다. 다시 보내기 전에 목표의 단계와 사유를 확인해 주세요.')
-        } else if (saved.change === 'applied') {
-          if (wanted()) changeDraft(goal.id, { note: '' })
-          reportSaved(saved.delivery, `${actionLabel(input.action)} 요청을 반영했습니다.`, 'success')
-        } else if (input.note) {
-          reportFailure('목표가 이미 요청한 단계여서 입력한 사유는 저장되지 않았습니다.'
-            + (saved.delivery === 'deferred' ? retryNotice : ''))
-        } else reportSaved(saved.delivery, '이미 요청한 단계입니다.', 'info')
-      }
+      } else if (res.value.action === 'measure') {
+        if (wanted()) changeDraft(goal.id, { measurement: null })
+        pushShellToast(`${goal.title} · 측정값을 기록했습니다.`, 'success')
+      } else if (res.value.action === 'request_complete') {
+        if (wanted()) changeDraft(goal.id, { proof: null })
+        reportSaved(res.value.delivery, '완료 검증 요청을 보냈습니다.', 'success')
+      } else if (res.value.change === 'applied') {
+        if (wanted()) changeDraft(goal.id, { note: '' })
+        reportSaved(res.value.delivery, `${actionLabel(res.value.action)} 요청을 반영했습니다.`, 'success')
+      } else if ('note' in input && input.note) {
+        reportFailure('목표가 이미 요청한 단계여서 입력한 사유는 저장되지 않았습니다.'
+          + (res.value.delivery === 'deferred' ? retryNotice : ''))
+      } else reportSaved(res.value.delivery, '이미 요청한 단계입니다.', 'info')
       // A write can commit before its reply is lost. Retire the previous
       // actions even on transport failure. Only a fresh read enables them.
       resourceCache.invalidateTopic('goals')
@@ -1185,6 +1163,7 @@ export function GoalsTab(props: GoalsTabProps) {
               <${GoalConfirm}
                 key=${selectedGoal.id}
                 goal=${selectedDetailRef}
+                goalId=${selectedGoal.id}
                 canConfirm=${canAdminGoal}
                 visible=${detailVisible}
                 disabled=${actionBusy !== null || goalsDoubted}

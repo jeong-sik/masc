@@ -189,7 +189,9 @@ describe('dashboard production bundle preloads', () => {
 
     const identity = JSON.parse(readFileSync(join(outDir, '.build-identity.json'), 'utf8'))
     const repoRoot = resolve(__dirname, '../..')
-    const probeEnv = execFileSync('sh', [join(repoRoot, 'lib/build_commit/probe-commit.sh'), '--print-env'], {
+    // Keep the relative path visible to the test selector when only the probe changes.
+    const probe = resolve(__dirname, '../../lib/build_commit/probe-commit.sh')
+    const probeEnv = execFileSync('sh', [probe, '--print-env'], {
       cwd: repoRoot,
       encoding: 'utf8',
     })

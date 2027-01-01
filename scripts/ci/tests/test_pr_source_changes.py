@@ -79,7 +79,7 @@ class DashboardOutsideFiles(unittest.TestCase):
     def test_the_job_starts_for_the_files_dashboard_tests_read(self) -> None:
         # A path nothing reads any more only starts the job once too often. A
         # dashboard change does not run this file, so it is not refused here.
-        self.assertEqual(OUTSIDE.unlisted(OUTSIDE.reads(ROOT)), [], "Add these to DASHBOARD_INPUTS")
+        self.assertEqual(OUTSIDE.unlisted(OUTSIDE.reads(ROOT)), [], "Add these to DASHBOARD_DIRS or DASHBOARD_FILES")
         self.assertEqual(OUTSIDE.unlisted({"dashboard/src/a.test.ts": frozenset({
             "config/new.toml", "config/identity", "schema.graphql", "lib", "tools/alphatex/score.mjs",
         })}), ["config/new.toml"])
@@ -575,6 +575,21 @@ class PullRequestChecks(unittest.TestCase):
         base = self.run_git("rev-parse", "HEAD")
         change = self.commit("config/patch-templates/preset.toml", "[patch]\n")
         self.assertEqual(self.decision(change)["dashboard_since"], base)
+
+    def test_a_probe_change_selects_the_dashboard_build_identity_test(self) -> None:
+        probe = "lib/build_commit/probe-commit.sh"
+        base = self.run_git("rev-parse", "HEAD")
+        change = self.commit(probe, "exit 0\n")
+        self.assertEqual(self.decision(change)["dashboard_since"], base)
+        # Pass the actual change to the reader selector, in the same form
+        # and working directory as the dashboard action.
+        selected = subprocess.run(
+            [sys.executable, "-I", str(ROOT / ".github/actions/check-dashboard/outside_readers.py")],
+            cwd=ROOT / "dashboard", env=self.env, input=self.paths.read_bytes(),
+            capture_output=True, check=True,
+        ).stdout.split(b"\0")
+        self.assertIn(b"src/dashboard-bundle-preload.test.ts", selected)
+        self.assertIsNone(self.decision(self.commit(probe + ".old", "unused\n"))["dashboard_since"])
 
     def test_the_dashboard_action_runs_its_checks_without_selecting_proofs(self) -> None:
         base = self.run_git("rev-parse", "HEAD")

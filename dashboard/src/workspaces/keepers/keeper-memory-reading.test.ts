@@ -508,6 +508,49 @@ function replacementPage(turnRef: string, executionId: string) {
   }
 }
 
+it('ties the judgment in a tool log to the complete search request and keeps evidence text private', async () => {
+  authSession.value = makeSignedInSession({ role: 'admin' })
+  const turnRef = 'review#3'
+  const question = '센서 교체를 승인했나요?'
+  const input = { query: '센서 교체', question }
+  const call = { turnRef, tool: 'keeper_memory_search', input }
+  const store = 'current_memory_snapshot'
+  const result = {
+    ...input, source: 'current', total_candidates: 8, truncated: false, match_count: 1,
+    matches: [{ store, memory_id: a, fact_version: b, text: '검수 전까지 보류한 내부 결정' }],
+    judgment: { store, verdict: 'refuted', search_count: 2, considered_count: 3, more_hits: false,
+      selected_count: 1, query_ranks: [null] },
+  }
+  const output = JSON.stringify(result)
+  vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL, init?: RequestInit) =>
+    toolCallsReply(toolCallsRead(url, init)!, { from: 100, until: 130, calls: [
+      { ...call, executionId: 'complete', output },
+      { ...call, executionId: 'preview', output, truncatedTo: 100 },
+      { ...call, executionId: 'mismatch', output: JSON.stringify({ ...result, question: '다른 질문' }) },
+      { ...call, executionId: 'query', output: JSON.stringify({ ...result, query: '다른 검색' }) },
+      { ...call, executionId: 'duplicate', output: '{"question":"바꿔 쓴 질문",' + output.slice(1) },
+      { ...call, executionId: 'wrong-scope', output, input: { ...input, source: 'history' } },
+      { ...call, executionId: 'failure', output, outcome: 'FAILED' },
+      { ...call, executionId: 'lookup', input: { query: input.query }, output },
+    ] })))
+  const view = render(html`<${MemoryTurnTools} keeper="test" turnRef=${turnRef} />`)
+  fireEvent.click(view.getByRole('button', { name: '기억 도구 기록 보기' }))
+  const list = await view.findByRole('list', { name: '기억 도구 실행 기록' })
+  const entries = within(list).getAllByRole('listitem')
+  expect(within(entries[0]!).getByText(question)).toBeTruthy()
+  expect(entries[0]!.textContent).toContain('질문의 전제와 어긋나는 근거')
+  expect(entries[0]!.textContent).toContain('후보 3건 검토 · 1건 선택 · 1건 반환')
+  for (const row of entries.slice(1, 6)) {
+    expect(within(row).getByText(question)).toBeTruthy()
+    expect(row.textContent).toContain('판정과 근거 수를 확인할 수 없습니다')
+  }
+  expect(entries[6]!.querySelector('[data-outcome="failed"]')).not.toBeNull()
+  expect(within(entries[7]!).getByText(input.query)).toBeTruthy()
+  expect(within(list).getAllByText(/모델 판단/)).toHaveLength(1)
+  expect(list.textContent).not.toContain('검수 전까지 보류한 내부 결정')
+  expect(list.textContent).not.toContain('다른 질문')
+})
+
 it('recovers from a missing turn and checks a preview against the exact private execution on demand', async () => {
   authSession.value = makeSignedInSession({ role: 'admin' })
   const turnRef = 'trace#7'

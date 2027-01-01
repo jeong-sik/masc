@@ -21,6 +21,20 @@ import {
 } from '../src/test-support/turn-diagnostics-graphql.ts'
 
 const keeper = 'dawn'
+const stationInput = { query: '센서 설치', question: '이번 관측용 센서는 어느 관측소에 설치하나요?', limit: 2 }
+const stationStore = 'current_memory_snapshot'
+const stationAnswer = {
+  query: stationInput.query, question: stationInput.question, source: 'current',
+  match_count: 2, total_candidates: 23, truncated: true,
+  matches: ['새 장비는 북쪽 관측소에 배치합니다.', '센서 설치 장소는 남쪽 관측소로 정했습니다.'].map((text, i) => ({
+    text, store: stationStore, memory_id: 'sha256:' + createHash('sha256').update(text).digest('hex'),
+    fact_version: 'sha256:' + (i ? 'e' : 'c').repeat(64),
+  })),
+  judgment: {
+    store: stationStore, verdict: 'conflicting', search_count: 3, considered_count: 7,
+    more_hits: false, selected_count: 3, query_ranks: [null, 1], conflict_sides: ['a', 'b'],
+  },
+}
 const turns = measuredTurns(keeper)
 const counts = (input, read, write) => ({
   input_tokens: input, cache_read_input_tokens: read, cache_creation_input_tokens: write,
@@ -546,6 +560,8 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
       return route.fulfill({ json: { data: toolCallsData(read, { from: at - 60, until: at + 30, calls: [
         { tool: 'keeper_workspace_memory_read', turnRef, executionId: 'ask', durationMs: 7654,
           input: { question: questionText }, truncatedTo: 4000, output: '{"_truncated":true}' },
+        { tool: 'keeper_memory_search', turnRef, executionId: 'station', durationMs: 4321,
+          input: stationInput, output: JSON.stringify(stationAnswer) },
         { tool: 'keeper_memory_write', turnRef, executionId: 'edit', durationMs: 17,
           input: { supersedes: id, content: '다음 주부터 관측 장소가 바뀝니다.' } },
         { tool: 'keeper_memory_write', turnRef, executionId: 'short-write', durationMs: 26,
@@ -605,6 +621,9 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   await reader.getByRole('button', { name: '기억 도구 기록 보기' }).click()
   const activities = reader.getByRole('list', { name: '기억 도구 실행 기록' })
   await activities.getByText(questionText, { exact: true }).waitFor()
+  const asked = activities.getByRole('listitem').filter({ hasText: stationInput.question })
+  await asked.getByText(/근거가 서로 엇갈립니다.*후보 7건 검토/).waitFor()
+  assert.equal(await activities.getByText(stationAnswer.matches[0].text).count(), 0)
   assert.deepEqual(memoryRequests, [samples.find(item => item.index.absolute_turn === 1).index.turn_ref])
   assert.equal(await activities.locator('[data-outcome=failed]').count(), 1)
   await activities.getByText('기억 작성·교체', { exact: true }).waitFor()
@@ -833,6 +852,7 @@ async function checkChatPositions({ page, origin, base, capture, size }) {
   const turn_ref = 'forecast#9'
   const now = Math.floor(Date.now() / 1000)
   const searchId = 'station-deploy'
+  const questionId = 'station-placement'
   const search = {
     query: 'deploy', source: 'current', match_count: 1, truncated: false,
     matches: [{ store: 'current_memory_snapshot', memory_id: 'sha256:' + 'd'.repeat(64),
@@ -850,6 +870,9 @@ async function checkChatPositions({ page, origin, base, capture, size }) {
     { role: 'assistant', blocks: [{ type: 'tool_use', name: 'keeper_memory_search', id: searchId, input: { query: search.query } }] },
     { role: 'tool', call: searchId, blocks: [{ type: 'tool_result', tool_use_id: searchId, is_error: false,
       content: JSON.stringify(search), tool_result_json: search }] },
+    { role: 'assistant', blocks: [{ type: 'tool_use', name: 'keeper_memory_search', id: questionId, input: stationInput }] },
+    { role: 'tool', call: questionId, blocks: [{ type: 'tool_result', tool_use_id: questionId, is_error: false,
+      content: JSON.stringify(stationAnswer), tool_result_json: stationAnswer }] },
   ].map((sample, index) => {
     const text = sample.kind ? sample.text : JSON.stringify({
       role: sample.role, tool_call_id: sample.call, content_blocks: sample.blocks ?? [{ type: 'text', text: sample.text }],
@@ -881,7 +904,7 @@ async function checkChatPositions({ page, origin, base, capture, size }) {
         parts: parts.map(row => row.part),
         automatic_memory_digest: { part_index: 4, snapshot_revision: 9,
           facts: [{ memory_id: 'sha256:' + 'a'.repeat(64), fact_version: 'sha256:' + 'f'.repeat(64) }] },
-        wire_message_rows: { chat: { history_length: 6, system_prefix: true, source_by_row: [0, 1, 2, 2, 3, 4, 5] } },
+        wire_message_rows: { chat: { history_length: 8, system_prefix: true, source_by_row: [0, 1, 2, 2, 3, 4, 5, 6, 7] } },
       } })
     }
     if (url.pathname === base + 'reply-evidence/part') {
@@ -900,7 +923,7 @@ async function checkChatPositions({ page, origin, base, capture, size }) {
   await evidence.locator('.kp-wire-order > summary').click()
   const list = evidence.getByRole('list', { name: '실제 요청 메시지 순서' })
   await list.getByText('대화 앞에 따로 넣은 시스템 메시지').waitFor()
-  const row = n => list.getByRole('listitem', { name: '요청 메시지 0' + n })
+  const row = n => list.getByRole('listitem', { name: '요청 메시지 ' + String(n).padStart(2, '0') })
   for (const n of [4, 5]) await row(n).getByRole('button', { name: '입력 04 · 도구 결과' }).waitFor()
   await row(6).getByRole('button', { name: '입력 05 · 자동 기억' }).waitFor()
   assert.deepEqual(reads, [])
@@ -924,4 +947,21 @@ async function checkChatPositions({ page, origin, base, capture, size }) {
   assert(await hits.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
   assert.deepEqual(reads, [3, 4, 6])
   await capture(page, size + '-keeper-memory-spelling')
+  await row(10).getByRole('button').click()
+  const review = evidence.getByRole('region', { name: '현재 기억 질문과 근거' })
+  await review.getByText(stationInput.question, { exact: true }).waitFor()
+  await review.getByText('근거가 서로 엇갈립니다.').waitFor()
+  await review.getByText('후보 7건 검토 · 3건 선택 · 2건 반환').waitFor()
+  await review.getByText(/반환 한도/).waitFor()
+  const citations = hits.filter({ hasText: stationAnswer.matches[0].text }).getByRole('listitem')
+  for (const [i, label] of ['입장 A · 추가 검색으로 찾음', '입장 B · 처음 검색 1위'].entries()) {
+    await citations.nth(i).getByText(label, { exact: true }).waitFor()
+    await citations.nth(i).getByText(stationAnswer.matches[i].text, { exact: true }).waitFor()
+  }
+  const panel = review.locator('..')
+  assert.equal(await panel.getByText(/다음 페이지/).count(), 0)
+  assert.deepEqual(reads, [3, 4, 6, 8])
+  await panel.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  assert(await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
+  await capture(page, size + '-keeper-memory-question')
 }

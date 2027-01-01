@@ -1,0 +1,83 @@
+import { isMemoryOsMemoryId } from '../../api/dashboard-turn-records'
+import { isCount, isNonBlank, isRecord } from '../../lib/type-guards'
+
+const VERDICTS = {
+  supported: '답을 뒷받침하는 근거가 있습니다.',
+  refuted: '질문의 전제와 어긋나는 근거가 있습니다.',
+  conflicting: '근거가 서로 엇갈립니다.',
+  insufficient: '검토한 근거만으로 판단하기 어렵습니다.',
+  no_candidates: '검토할 후보를 찾지 못했습니다.',
+} as const
+
+type Verdict = keyof typeof VERDICTS
+type Citation = { readonly rank: number | null; readonly side: 'a' | 'b' | null }
+
+export interface MemoryQuestion {
+  readonly query: string
+  readonly question: string
+  readonly verdict: Verdict
+  readonly searches: number
+  readonly considered: number
+  readonly selected: number
+  readonly moreHits: boolean
+  readonly citations: readonly Citation[]
+}
+
+function isVerdict(value: unknown): value is Verdict {
+  return typeof value === 'string' && Object.hasOwn(VERDICTS, value)
+}
+
+// Only attribute a judgment to the ordinary claims in the same complete
+// response. Neither a search page nor a shortened tool log carries that proof.
+export function recordedMemoryQuestion(value: unknown): MemoryQuestion | null {
+  if (!isRecord(value) || value.source !== 'current' || !isNonBlank(value.query)
+    || !isNonBlank(value.question) || !isRecord(value.judgment)
+    || !Array.isArray(value.matches) || value.matches.length !== value.match_count
+    || !isCount(value.total_candidates) || 'selection_evidence' in value || 'next_cursor' in value
+    || 'no_match' in value || 'error' in value || 'error_kind' in value || 'source_verification' in value
+    || 'ranking_unavailable' in value) return null
+  const { query, question, matches, total_candidates: total } = value
+  const {
+    store, verdict, search_count: searches, considered_count: considered, more_hits: moreHits,
+    selected_count: selected, query_ranks: ranks, conflict_sides: sides,
+  } = value.judgment
+  const count = matches.length
+  if (store !== 'current_memory_snapshot' || !isVerdict(verdict) || !isCount(searches)
+    || !isCount(considered) || !isCount(selected) || typeof moreHits !== 'boolean'
+    || !Array.isArray(ranks) || ranks.length !== count || count > selected || selected > considered
+    || considered > total || value.truncated !== (selected > count) || (value.truncated && count < 2)
+    || (searches === 0) !== (total === 0) || (considered === 0) !== (verdict === 'no_candidates')
+    || (considered === 0 && moreHits) || (count === 0) !== (selected === 0)
+    || (count === 0) !== (verdict === 'insufficient' || verdict === 'no_candidates')) return null
+  if (verdict === 'conflicting') {
+    if (!Array.isArray(sides) || sides.length !== count || sides[0] !== 'a' || sides[1] !== 'b') return null
+  } else if (sides !== undefined) return null
+
+  const ids = new Set<string>()
+  const original = new Set<number>()
+  const citations: Citation[] = []
+  for (const [i, match] of matches.entries()) {
+    if (!isRecord(match) || match.store !== store || !isMemoryOsMemoryId(match.memory_id)
+      || ids.has(match.memory_id) || !isMemoryOsMemoryId(match.fact_version)
+      || !isNonBlank(match.text) || 'source' in match) return null
+    ids.add(match.memory_id)
+    const rank: unknown = ranks[i]
+    if (rank !== null) {
+      if (!isCount(rank) || rank === 0 || rank > considered || original.has(rank)) return null
+      original.add(rank)
+    } else if (searches < 2) return null
+    const side: unknown = Array.isArray(sides) ? sides[i] : null
+    if (side !== null && side !== 'a' && side !== 'b') return null
+    if (verdict === 'conflicting' && side === null) return null
+    citations.push({ rank, side })
+  }
+  return { query, question, verdict, searches, considered, selected, moreHits, citations }
+}
+
+export function memoryVerdict(review: MemoryQuestion): string {
+  return VERDICTS[review.verdict]
+}
+
+export function memoryReviewCounts(review: MemoryQuestion): string {
+  return `후보 ${review.considered}건 검토 · ${review.selected}건 선택 · ${review.citations.length}건 반환`
+}

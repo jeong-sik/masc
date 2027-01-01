@@ -1,6 +1,7 @@
 import { html } from '../../lib/html'
 import { useMemo } from 'react'
 import type { ProviderInputPart } from '../../api/dashboard-provider-input'
+import { isMemoryOsMemoryId } from '../../api/dashboard-turn-records'
 import { isCount, isRecord } from '../../lib/type-guards'
 import { parseUniqueJson } from '../../lib/json-unique'
 import { KeeperReplyMemoryFormation, type CapturedReply } from './keeper-reply-memory-formation'
@@ -9,6 +10,9 @@ import {
   type CapturedWorldPage,
 } from './keeper-reply-world-memory'
 import type { CapturedWorldFact } from './keeper-world-page'
+import {
+  memoryReviewCounts, memoryVerdict, recordedMemoryQuestion, type MemoryQuestion,
+} from './keeper-memory-question'
 
 function parseJson(text: string): unknown {
   try {
@@ -74,8 +78,11 @@ type SearchEvidence = {
   readonly matchCount: number
   readonly truncated: boolean
   readonly sourceIncomplete: boolean
-  readonly selection: SearchSelection | null
-}
+} & (
+  | { readonly kind: 'lookup'; readonly selection: SearchSelection | null }
+  | { readonly kind: 'question'; readonly review: MemoryQuestion }
+  | { readonly kind: 'unconfirmed' }
+)
 
 type ReadableBlock =
   | { readonly kind: 'text'; readonly text: string }
@@ -93,7 +100,6 @@ type ReadableBlock =
 type FormationContext = CapturedReply & { readonly index: number; readonly retrievalId: string }
 
 const CAPTURED_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/
-const SHA256_DIGEST = /^sha256:[0-9a-f]{64}$/
 const MEMORY_TIME = new Intl.DateTimeFormat('ko-KR', {
   year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit',
   minute: '2-digit', second: '2-digit', hourCycle: 'h23',
@@ -128,9 +134,7 @@ function readMemoryMatch(row: unknown, searchSource: string): MemoryMatch | null
         text: row.text,
         firstSeen: capturedInstant(row.first_seen),
         lastSeen: capturedInstant(row.last_seen),
-        version: typeof row.fact_version === 'string' && SHA256_DIGEST.test(row.fact_version)
-          ? row.fact_version
-          : null,
+        version: isMemoryOsMemoryId(row.fact_version) ? row.fact_version : null,
       }
     case 'absorbed_memory':
       return { kind: 'archived', text: row.text, id: row.memory_id, label: '이전 기억' }
@@ -188,12 +192,19 @@ function capturedMemorySearch(
     return null
   }
 
-  return {
+  const common = {
     query: visible.query,
     scope: visible.source,
     matchCount: visible.matches.length,
     truncated: visible.truncated === true,
     sourceIncomplete: verification !== undefined,
+  }
+  if ('question' in visible || 'judgment' in visible) {
+    const review = recordedMemoryQuestion(visible)
+    return review ? { ...common, kind: 'question', review } : { ...common, kind: 'unconfirmed' }
+  }
+  return {
+    ...common, kind: 'lookup',
     selection: visible.source === 'current'
       ? readSearchSelection(visible.selection_evidence, visible.query, visible.matches.length, visible.truncated, deferredSources)
       : null,
@@ -293,7 +304,7 @@ function MemoryDates({ firstSeen, lastSeen }: Pick<CurrentMemory, 'firstSeen' | 
 function MemorySearchMatch({ match, formation }: { readonly match: MemoryMatch; readonly formation: FormationContext | null }) {
   switch (match.kind) {
     case 'current': {
-      const target = formation !== null && match.version !== null && SHA256_DIGEST.test(match.id)
+      const target = formation !== null && match.version !== null && isMemoryOsMemoryId(match.id)
         ? { ...formation, memoryId: match.id, factVersion: match.version }
         : null
       return html`
@@ -347,7 +358,52 @@ function hasSingleVersionInCapture(match: MemoryMatch, block: Extract<ReadableBl
     && isRecord(version) && version.text === match.text
 }
 
+function QuestionDetails({ review }: { readonly review: MemoryQuestion }) {
+  return html`
+    <section className="kpt-memory-question" aria-label="현재 기억 질문과 근거">
+      <p className="kpt-input-excerpt">${review.question}</p>
+      <strong>${memoryVerdict(review)}</strong>
+      <p className="kpt-formation-note">${memoryReviewCounts(review)}</p>
+      <dl className="kpt-input-memory-dates">
+        <div><dt>처음 검색어</dt><dd className="kpt-input-excerpt">${review.query}</dd></div>
+        <div><dt>검색 횟수</dt><dd>${review.searches}회</dd></div>
+        <div><dt>검색 범위</dt><dd>당시 Keeper의 일반 기억</dd></div>
+      </dl>
+      ${review.selected > review.citations.length && html`
+        <p className="kpt-formation-note">반환 한도에 따라 선택한 근거 중 일부만 보냈습니다.</p>
+      `}
+      ${review.moreHits && html`
+        <p className="kpt-formation-note">일부 검색에서 첫 페이지를 넘는 결과가 있었습니다.</p>
+      `}
+      ${!review.citations.length && html`
+        <p className="kpt-formation-note">이 결과만으로 기억이 없다고 단정할 수 없습니다.</p>
+      `}
+    </section>
+  `
+}
+
+function matchLabel(search: SearchEvidence | null, index: number): string | null {
+  if (search?.kind === 'lookup') {
+    const reason = search.selection?.reasons[index]
+    return reason ? SEARCH_MATCH_REASONS[reason] : null
+  }
+  if (search?.kind !== 'question') return null
+  const citation = search.review.citations[index]
+  if (!citation) return null
+  const side = citation.side === null ? '' : `입장 ${citation.side.toUpperCase()} · `
+  return side + (citation.rank === null ? '추가 검색으로 찾음' : `처음 검색 ${citation.rank}위`)
+}
+
+function searchTitle(search: SearchEvidence | null): string {
+  if (search?.kind !== 'question') return '기억 검색 결과'
+  return search.review.verdict === 'no_candidates' ? '기억 질문 결과' : '기억 질문 · 모델 판단'
+}
+
 function CapturedSearchDetails({ search }: { readonly search: SearchEvidence }) {
+  if (search.kind === 'question') return html`<${QuestionDetails} review=${search.review} />`
+  if (search.kind === 'unconfirmed') {
+    return html`<p className="kpt-formation-note">기록에서 질문과 근거의 연결을 확인할 수 없습니다.</p>`
+  }
   const { selection } = search
   const pageEnd = selection === null ? 0 : selection.pageOffset + search.matchCount
   const afterPage = selection === null ? 0 : selection.eligibleMatches - pageEnd
@@ -442,14 +498,14 @@ function ReadablePartBlock({ block, capturedReply, index }: {
         : null
       return html`
         <div className="kpt-input-memory">
-          <span className="kpt-input-memory-label">기억 검색 결과</span>
+          <span className="kpt-input-memory-label">${searchTitle(block.search)}</span>
           ${block.search !== null && html`<${CapturedSearchDetails} search=${block.search} />`}
           ${block.matches.length > 0 && html`<ol className="kpt-input-memory-matches" role="list" aria-label="기억 검색 반환 순서">
             ${block.matches.map((match, index) => {
-              const reason = block.search?.selection?.reasons[index]
+              const label = matchLabel(block.search, index)
               return html`
                 <li key=${index}>
-                  ${reason && html`<div className="kpt-input-memory-label">${SEARCH_MATCH_REASONS[reason]}</div>`}
+                  ${label && html`<div className="kpt-input-memory-label">${label}</div>`}
                   <${MemorySearchMatch}
                     match=${match}
                     formation=${formation && hasSingleVersionInCapture(match, block) ? formation : null}

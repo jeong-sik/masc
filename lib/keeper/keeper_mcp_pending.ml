@@ -12,10 +12,12 @@ type pending = {
   details : (string * Yojson.Safe.t) list;
   form : Form.t;
   resolve : (Input.reply, Input.stop) result Eio.Promise.u;
+  received : bool Eio.Promise.t;
 }
 
 type host = current:(unit -> bool) -> Input.handler
-type result = Recorded | Invalid | Unavailable
+type decision = Stop | Resume | Actions of Mcp_protocol.Mcp_types.elicitation_action list
+type result = Recorded of decision | Invalid | Unavailable
 
 let lock = Stdlib.Mutex.create ()
 let live : (string, pending) Hashtbl.t = Hashtbl.create 8
@@ -36,6 +38,7 @@ let take p =
 
 let settle p result =
   if not (take p) then false
+  else if Eio.Promise.is_resolved p.received then false
   else if Monotonic_deadline.passed p.deadline then (
     Eio.Promise.resolve p.resolve (Error Input.Expired);
     false)
@@ -69,28 +72,45 @@ let answer ~base_path ~authorize ~id ~response =
     let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name:p.keeper in
     let redact = Keeper_secret_redaction.redact_text redaction in
     let reply = match response with
-      | `String "stop" -> Some (Error Input.Unanswered)
+      | `String "stop" -> Some (Error Input.Unanswered, Stop)
       | _ ->
         match Form.answer ~redact p.form response with
         | Error () -> None
-        | Ok reply -> Some (Ok reply) in
+        | Ok Input.Resume -> Some (Ok Input.Resume, Resume)
+        | Ok (Input.Replies replies as validated) ->
+          let actions = List.map (fun (r : Mcp_protocol.Mcp_types.elicitation_result) ->
+            r.action) replies in
+          Some (Ok validated, Actions actions) in
     if not (available ~base_path ~authorize p) then Unavailable else
     match reply with
     | None -> Invalid
-    | Some value -> if settle p value then Recorded else Unavailable
+    | Some (value, decision) ->
+      (* Winning the live id only grants the right to offer a reply.
+         Cancellation may still win inside the waiter's timeout. *)
+      if settle p value && Eio.Promise.await p.received then Recorded decision
+      else Unavailable
 
-let wait ~clock ~promise p =
+let wait ~clock ~promise ~acknowledge p =
   let registered = locked (fun () ->
       if Hashtbl.mem live p.id then false
       else (Hashtbl.add live p.id p; true)) in
   if not registered then Error Input.Unanswered else
-  Fun.protect ~finally:(fun () -> ignore (take p)) (fun () ->
+  (* Only this fiber acknowledges. Cleanup also releases an answerer
+     that already removed the entry before the wait was cancelled. *)
+  let received = ref false in
+  let finish () =
+    Eio.Promise.resolve acknowledge !received;
+    ignore (take p) in
+  Fun.protect ~finally:finish (fun () ->
     changed p;
     let remaining = Monotonic_deadline.remaining_seconds p.deadline in
     if remaining <= 0. then Error Input.Expired
     else match Eio.Time.with_timeout clock remaining (fun () -> Ok (Eio.Promise.await promise)) with
       | Error `Timeout -> Error Input.Expired
-      | Ok reply -> reply)
+      | Ok reply ->
+        Eio.Fiber.check ();
+        if Monotonic_deadline.passed p.deadline then Error Input.Expired
+        else (received := true; reply))
 
 let host ~clock ~base_path ~keeper ~(provider : Keeper_oauth_provider.t)
     ~account ~tool ~arguments ~declared =
@@ -127,9 +147,10 @@ let host ~clock ~base_path ~keeper ~(provider : Keeper_oauth_provider.t)
              "requested_at", `String (Time_codec.rfc3339_of_unix_ms (Time_compat.now ()))] in
           if not (current ()) then Error Input.Superseded else
           let promise, resolve = Eio.Promise.create () in
+          let received, acknowledge = Eio.Promise.create () in
           let id = Random_id.uuid_v7 () in
-          wait ~clock ~promise
-            { id; base_path; keeper; subject; current; deadline; details; form; resolve }
+          wait ~clock ~promise ~acknowledge
+            { id; base_path; keeper; subject; current; deadline; details; form; resolve; received }
       in
       { Input.current; ask }
     in

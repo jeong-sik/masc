@@ -26,6 +26,12 @@ let list state request reqd =
     let pending = Pending.visible ~base_path:config.base_path ~authorize in
     reply request reqd `OK (`Assoc ["pending", `List pending]))
 
+let decision_json = function
+  | Pending.Stop -> `String "stop"
+  | Pending.Resume -> `String "resume"
+  | Pending.Actions actions ->
+    `List (List.map Mcp_protocol.Mcp_types.elicitation_action_to_yojson actions)
+
 let answer state actor request reqd =
   with_session reqd (fun ~authorize ->
     let config = Mcp_server.workspace_config state in
@@ -42,9 +48,10 @@ let answer state actor request reqd =
          | Ok (`Assoc (["id", `String id; "response", response]
                      | ["response", response; "id", `String id])) ->
            (match Pending.answer ~base_path:config.base_path ~authorize ~id ~response with
-            | Recorded ->
+            | Recorded decision ->
               Log.Keeper.info "connector input recorded id=%s actor=%s" id actor;
-              reply request reqd `OK (`Assoc ["id", `String id; "state", `String "recorded"])
+              reply request reqd `OK (`Assoc [
+                "id", `String id; "state", `String "recorded"; "decision", decision_json decision ])
             | Invalid -> invalid ()
             | Unavailable ->
               reply request reqd `Conflict (Server_refusal.json "this input request is no longer available"))

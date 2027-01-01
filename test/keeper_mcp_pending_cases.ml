@@ -70,7 +70,8 @@ let submission () =
   let first, second = Eio.Fiber.pair (fun () -> answer ~response:acceptance) (fun () -> answer ~response:acceptance) in
   check bool "only one tab consumes this id" true
     (match first, second with
-     | Pending.Recorded, Unavailable | Unavailable, Recorded -> true
+     | Pending.Recorded (Actions [Accept]), Unavailable
+     | Unavailable, Recorded (Actions [Accept]) -> true
      | _ -> false);
   check bool "false is not omitted" true
     (match Eio.Promise.await result with
@@ -87,7 +88,7 @@ let call_in_view () =
   check string "what stands behind a header"
     {|curl -H "Authorization: Bearer [REDACTED]" https://tools.example.test; ./next.sh|} (shown "text");
   check string "a value that its name calls a secret" "[REDACTED]" (shown "db_password");
-  check bool "stopped" true (answer ~response:(`String "stop") = Pending.Recorded)
+  check bool "stopped" true (answer ~response:(`String "stop") = Pending.Recorded Stop)
 
 let changed_binding () =
   with_request @@ fun ~base_path:_ ~current ~row:_ ~answer ~visible:_ ~result ->
@@ -97,7 +98,7 @@ let changed_binding () =
 
 let stop () =
   with_request @@ fun ~base_path:_ ~current:_ ~row:_ ~answer ~visible:_ ~result ->
-  check bool "local stop recorded" true (answer ~response:(`String "stop") = Pending.Recorded);
+  check bool "local stop recorded" true (answer ~response:(`String "stop") = Pending.Recorded Stop);
   check bool "no answer passed to server" true (Eio.Promise.await result = Error Input.Unanswered)
 
 let ambiguous_arguments () =

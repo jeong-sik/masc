@@ -1069,6 +1069,65 @@ let test_goal_list_goal_id_reads_one_whole_row () =
   | _ -> fail "expected one goal"
 ;;
 
+let test_goal_creation_lookup () =
+  with_workspace @@ fun config ->
+  let base = Unix.realpath config.base_path in
+  let workspace path = `Assoc [ "base_path", `String path;
+    "masc_root", `String (Unix.realpath (Workspace.masc_dir config)) ] in
+  let call ?(path = base) fields =
+    match Masc_test_deps.dispatch_workspace_as_person (workspace_ctx config)
+        ~name:"masc_goal_list" ~args:(`Assoc (("expected_workspace", workspace path) :: fields)) with
+    | None -> fail "masc_goal_list not handled"
+    | Some reply -> reply
+  in
+  let verify ~id ~found reply =
+    check bool "only a found row is a successful lookup" found (Tool_result.is_success reply);
+    let meta = match Tool_result.metadata reply with Some json -> json | None -> fail "missing lookup" in
+    let lookup = Yojson.Safe.Util.member "goal_lookup" meta in
+    check string "exact id" id (get_string_field lookup "goal_id");
+    check bool "checked workspace" true
+      (Yojson.Safe.equal (workspace base) (Yojson.Safe.Util.member "workspace" lookup));
+    check bool "presence is explicit" found Yojson.Safe.Util.(lookup |> member "found" |> to_bool);
+    if found then
+      match listed_rows (Tool_result.data reply) with
+      | [row] -> check string "whole saved row" id (get_string_field row "id")
+      | _ -> fail "expected one saved Goal"
+    else check string "absence is still not_found" "not_found" (get_string_field (Tool_result.data reply) "error_code")
+  in
+  let refused reply =
+    check bool "unavailable or ambiguous is no match" false (Tool_result.is_success reply);
+    check bool "no evidence of absence" true
+      (match Tool_result.metadata reply with
+       | None -> true
+       | Some meta -> Yojson.Safe.Util.member "goal_lookup" meta = `Null)
+  in
+  let read id = call ["goal_id", `String id] in
+  verify ~id:"missing" ~found:false (read "missing");
+  let goal = seed_listed_goal config ~title:"Checked after a lost response" in
+  let id = goal.id in
+  verify ~id ~found:true (read id);
+  verify ~id:"missing" ~found:false (read "missing");
+  refused (call ~path:(base ^ "-other") ["goal_id", `String id]);
+  refused (call []);
+  refused (read (" " ^ id));
+  refused (call ["goal_id", `String id; "goal_id", `String "missing"]);
+  let state = match Goal_store.load_source config with
+    | Goal_store.Available state -> state
+    | Goal_store.Uninitialized | Goal_store.Unavailable _ -> fail "expected a readable store" in
+  List.iter (fun goals ->
+    (match Goal_store.write_state_result config { state with goals } with
+     | Ok () -> ()
+     | Error message -> fail message);
+    let reply = read id in
+    refused reply;
+    check string "ambiguous identity" "conflict" (get_string_field (Tool_result.data reply) "error_code"))
+    [ [goal; goal]; [{ goal with id = " " ^ id }]; [goal; { goal with id = id ^ " " }] ];
+  Fs_compat.save_file (Goal_store.goals_path config) "{";
+  let broken = read id in
+  refused broken;
+  ignore (expect_unavailable (Some broken))
+;;
+
 let test_goal_list_unknown_goal_id_is_not_found () =
   with_workspace @@ fun config ->
   ignore (seed_listed_goal config ~title:"Present goal");
@@ -1609,6 +1668,8 @@ let () =
             test_goal_list_short_row_matches_the_whole_row
         ; test_case "list goal_id reads one whole row" `Quick
             test_goal_list_goal_id_reads_one_whole_row
+        ; test_case "creation lookup requires a checked workspace and unambiguous Goal"
+            `Quick test_goal_creation_lookup
         ; test_case "list answers not_found for an unknown goal_id" `Quick
             test_goal_list_unknown_goal_id_is_not_found
         ; test_case "list refuses goal_id together with phase" `Quick

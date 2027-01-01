@@ -230,6 +230,14 @@ type lookup =
 
 val find_goal : Workspace_utils.config -> goal_id:string -> lookup
 
+type creation_row = Creation_absent | Creation_found of goal | Creation_ambiguous
+
+val read_creation :
+  Workspace_utils.config -> goal_id:string -> (creation_row, unavailable) result
+(** Looks up a canonical ID using the same identity rule as [Require_absent].
+    A padded alias or a duplicate prevents a reliable match. This read reserves
+    nothing. A retry still has to request [Require_absent] under the write lock. *)
+
 val unavailable_to_string : unavailable -> string
 (** {!Goal_store_unavailable.to_string}: one line naming the reason
     constructor, the field when there is one, the file, the mirror status and

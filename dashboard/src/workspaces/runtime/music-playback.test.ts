@@ -160,6 +160,51 @@ function notesOf(field: (id: string) => HTMLInputElement) {
     roll.dispatchEvent(new PointerEvent(type, { button: 0, buttons: type === 'pointerup' ? 0 : 1, pointerId: 1, clientX, clientY })) }
 }
 
+it('moves pending note preparation to the chosen track and releases it when the editor closes', async () => {
+  const pending = new Set<number>()
+  let token = 0
+  vi.stubGlobal('requestIdleCallback', () => {
+    pending.add(token)
+    return token++
+  })
+  vi.stubGlobal('cancelIdleCallback', (id: number) => pending.delete(id))
+  const sequence = (channel: number, name: string, pitch: number) => {
+    const events = track(channel, name, pitch)
+    return [
+      ...events.slice(0, 1),
+      ...Array.from({ length: 96 }, (_, i) =>
+        events.slice(1, 3).map(event => ({ ...event, tick: event.tick + i * 480 }))).flat(),
+      { tick: 96 * 480, kind: 'meta', type: 0x2f, data: [] },
+    ]
+  }
+  const song = savedSong(midiSourceFromTracks([sequence(0, 'Keys', 60), sequence(1, 'Lead', 72)], { ppq: 480 }))
+  const { host, field } = await studio(song.open(), 'Keys', song.reply)
+  expect(pending.size).toBe(1)
+  const [first] = pending
+  const menu = host.querySelector<HTMLSelectElement>('[data-el=trackChoice]')!
+  const choose = (i: number) => {
+    menu.value = menu.options[i]!.value
+    menu.dispatchEvent(new Event('change'))
+  }
+  choose(1)
+  expect(pending.has(first!)).toBe(false)
+  expect(pending.size).toBe(1)
+  // No idle callback has run. Pick and edit the note immediately.
+  const { roll, pointer } = notesOf(field)
+  pointer('pointerdown', 68, 150)
+  pointer('pointerup', 68, 150)
+  expect(field('pitch').valueAsNumber).toBe(72)
+  roll.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp' }))
+  expect(field('pitch').valueAsNumber).toBe(73)
+  field('undo').click()
+  expect(field('pitch').valueAsNumber).toBe(72)
+  choose(0)
+  expect(pending.size).toBe(1)
+  close?.()
+  close = undefined
+  expect(pending.size).toBe(0)
+})
+
 it('chooses by track ID while collapsed and keeps the scrolled page and its register through an edit', async () => {
   const split = [...track(1, 'Keys', 36).slice(0, 3),
     ...track(1, 'Keys', 84).slice(1).map(event => ({ ...event, tick: event.tick + 1920 }))]

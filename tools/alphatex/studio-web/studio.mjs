@@ -29,7 +29,7 @@ import { scoreWorkspace } from './score-workspace.mjs'
 import { scoreLesson, steps } from './score-lesson.mjs'
 import { manual } from './studio-manual.mjs'
 import { fingersFor, fretAt } from './score-fingering.mjs'
-import { noteById, noteCandidates, notesFor, noteInView, replaceNoteValues } from './note-index.mjs'
+import { noteById, noteCandidates, notesFor, noteInView, prepareTrackPositions, replaceNoteValues } from './note-index.mjs'
 import { beatFrom, beatUntil, spanOf, struckAt, struckBefore, struckIn, withoutBeats, withRoom } from './note-beats.mjs'
 import { noteTime } from './roll-readout.mjs'
 import { openMidiScore } from './midi-score.mjs'
@@ -375,6 +375,7 @@ export function mountStudio(host, bridge) {
     takePlayer?.stop()
     proposals?.listening(null)
   }
+  const preparePositions = prepareTrackPositions()
   const all = () => [...draft.tracks, ...draft.parts]
   const isCurrent = t => t.id === selectedTrack
   const track = () => draft.tracks.find(isCurrent) ?? draft.parts.find(isCurrent)
@@ -2275,6 +2276,7 @@ export function mountStudio(host, bridge) {
   }
   function render() {
     const audio = song?.kind === 'audio'
+    if (inspecting || !song || audio) preparePositions()
     updateControl(ui.document, { hidden: !song || inspecting || audio })
     updateControl(ui.audio, { hidden: !audio || inspecting })
     updateControl(ui.start, { hidden: !!song || inspecting })
@@ -2316,6 +2318,7 @@ export function mountStudio(host, bridge) {
     timing = scoreSong(song, draft)
     keepPicked()
     const tracks = all(), selected = track()
+    preparePositions(selected?.notes)
     showTrack(tracks, selected, busy)
     ui.trackHeading.style.setProperty('--track', trackColor(Math.max(0, tracks.indexOf(selected))))
     drawSound()
@@ -3613,6 +3616,7 @@ export function mountStudio(host, bridge) {
     for (const one of [player, notePlayer, takePlayer, samples]) one?.close()
     waveEditor?.close()
     cubaseView?.close()
+    preparePositions()
     roll.close()
     host.removeEventListener('focusin', focused)
     host.removeEventListener('click', activated, true)

@@ -1527,6 +1527,43 @@ let test_usage_cost_only_zero_survives_omission () =
     Alcotest.(check (option (float 0.0))) "zero charge survives" (Some 0.0) measured.cost_usd
 ;;
 
+let test_sparse_token_presence_reaches_pricing () =
+  let module Provider = Llm_provider in
+  let source =
+    Provider.Pricing.of_catalog ~catalog:None
+      ~provider:(Provider.Model_catalog.Anonymous_wire Anthropic)
+  in
+  let check name updates input output =
+    let acc = Streaming.create_stream_acc () in
+    let push = Streaming.accumulate_event acc in
+    push (MessageStart { id = "reply"; model = "m"; usage = None });
+    List.iter (fun usage -> push (MessageDelta { stop_reason = None; usage = Some usage })) updates;
+    push (MessageDelta { stop_reason = Some EndTurn; usage = None });
+    push MessageStop;
+    let response =
+      match Streaming.finalize_stream_acc acc with
+      | Error err -> fail_unexpected_stream_error err
+      | Ok response -> Provider.Pricing.annotate_response_cost ~source response
+    in
+    let counted = Provider.Types.reported_tokens response in
+    Alcotest.(check (option int)) (name ^ " input") input counted.reported_input_tokens;
+    Alcotest.(check (option int)) (name ^ " output") output counted.reported_output_tokens;
+    match response.telemetry with
+    | None -> Alcotest.fail "missing usage observations"
+    | Some telemetry ->
+      Alcotest.(check bool) (name ^ " missing counters reach pricing")
+        (Option.is_none input || Option.is_none output)
+        (List.mem Provider.Types.Unreported_token_counts telemetry.pricing_issues)
+  in
+  let prompt = { empty_delta_usage with input_tokens = Some 5 } in
+  let zero = { empty_delta_usage with output_tokens = Some 0 } in
+  let cache = { empty_delta_usage with cache_read_input_tokens = Some 3 } in
+  check "only prompt" [ prompt; cache ] (Some 5) None;
+  check "only output" [ zero; empty_delta_usage ] None (Some 0);
+  check "only cache" [ cache ] None None;
+  check "separate packets" [ prompt; zero; empty_delta_usage ] (Some 5) (Some 0)
+;;
+
 let test_usage_replayed_prelude_keeps_newer_cumulative_fields () =
   let start = MessageStart { id = "m"; model = "m"; usage = Some (make_usage 100 0) } in
   let first : delta_usage =
@@ -1798,6 +1835,7 @@ let () =
         ; Alcotest.test_case "explicit zero delta" `Quick test_usage_explicit_zero_is_reported
         ; Alcotest.test_case "explicit zero prelude" `Quick test_usage_zero_start_is_reported
         ; Alcotest.test_case "cost-only zero survives omission" `Quick test_usage_cost_only_zero_survives_omission
+        ; Alcotest.test_case "sparse token presence reaches pricing" `Quick test_sparse_token_presence_reaches_pricing
         ; Alcotest.test_case "prelude replay keeps newer cumulative fields" `Quick test_usage_replayed_prelude_keeps_newer_cumulative_fields
         ; Alcotest.test_case "reasoning tokens propagate to telemetry" `Quick test_usage_reasoning_tokens_propagates_to_telemetry
         ] )

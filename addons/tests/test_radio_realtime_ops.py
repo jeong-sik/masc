@@ -44,7 +44,6 @@ from models import (
     TrackSource,
 )
 from search import TrackSearcher
-from radio_fixture import publisher
 from store import MAX_SIGNAL_ATTEMPTS, RadioStore
 from signal_delivery import SIGNAL_POLL_SECONDS, pump_signals_once, signal_loop
 from worker import HostLogFormatter, RadioWorker
@@ -4892,13 +4891,6 @@ panelists = ["guest-d"]
                             await task
                 self.assertGreaterEqual(attempts[1] - attempts[0], SIGNAL_POLL_SECONDS * 0.95)
                 self.assertEqual(self.store.pending_signals_count(), 0)
-
-    async def test_installer_wires_newsroom_desk_and_standby_outputs(self):
-        station = publisher(self)
-        preview = station.install("--data-dir", str(self.data_dir), "--dry-run")
-        self.assertTrue({"desk-news-cal", "desk-news-ed", "mic-relief-e"} <= set(preview["webhooks"]))
-        self.assertFalse(station.declaration.exists())
-        self.assertFalse(station.patch.exists())
 
 
 @unittest.skipUnless(HAS_AIOHTTP, "aiohttp not installed")

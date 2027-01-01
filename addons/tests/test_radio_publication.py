@@ -893,6 +893,53 @@ exclude_actor = false
         self.install("--publish", plan["publish_id"], refused=True)
         self.assertEqual(self.declaration.read_text(), edit)
 
+    def test_review_output_is_installed_and_manual_rewiring_survives(self):
+        from radio_script_desk_case import STATION
+
+        config = self.multi_channel_station(STATION)
+        args = ("--data-dir", str(config.parent), "--review-to", "group:evening-desk.in.dispatch_one")
+        res = self.install(*args)
+        installed = Path(res["manifest_path"])
+        self.assertTrue((installed.parent / "script_desk.py").is_file())
+        manifest = tomllib.loads(installed.read_text())
+        self.assertIn("radio_script_review", manifest["world"]["tools"]["export"])
+        self.assertIn("script_review", manifest["world"]["outputs"])
+        patch_path = Path(res["patch_path"])
+        cables = tomllib.loads(patch_path.read_text(encoding="utf-8"))["cables"]
+        endpoints = {c["from"]: c["to"] for c in cables}
+        self.assertEqual(endpoints["addon:radio/radio.out.script_review"], "group:evening-desk.in.dispatch_one")
+        self.assertEqual(endpoints["addon:radio/radio.out.script-host-a"], "keeper:host-a.in.inbox")
+
+        rewired = patch_path.read_text().replace("group:evening-desk.in.dispatch_one", "keeper:another.in.inbox")
+        patch_path.write_text(rewired, encoding="utf-8")
+        again = self.install(*args)
+        self.assertTrue(again["patch_preserved"])
+        self.assertEqual(patch_path.read_text(), rewired)
+        self.assertEqual(again["digest"], res["digest"])
+
+    def test_immutable_installer_contains_audio_resolver_and_receiver(self):
+        from test_radio_listening import RECORDINGS
+
+        cfg = self.multi_channel_station(MULTI_CHANNEL_TOML + RECORDINGS)
+        result = self.install("--data-dir", str(cfg.parent))
+        installed = Path(result["manifest_path"]).parent
+        self.assertEqual(installed.name, result["digest"])
+        for name in ("listening.py", "site/listening.js", "site/mixer.js"):
+            with self.subTest(file=name):
+                asset = installed / name
+                self.assertTrue(asset.is_file())
+                self.assertFalse(asset.is_symlink())
+                self.assertEqual(asset.read_bytes(), (self.repo / "addons/radio" / name).read_bytes())
+
+    def test_installer_wires_newsroom_desk_and_standby_outputs(self):
+        from test_radio_realtime_ops import STATION_TOML
+
+        config = self.multi_channel_station(STATION_TOML)
+        preview = self.install("--data-dir", str(config.parent), "--dry-run")
+        self.assertTrue({"desk-news-cal", "desk-news-ed", "mic-relief-e"} <= set(preview["webhooks"]))
+        self.assertFalse(self.declaration.exists())
+        self.assertFalse(self.patch.exists())
+
     def test_package_ships_every_radio_module_that_a_shipped_module_imports(self):
         # A missing module stops the installed worker at import time, and the CLI start below
         # loads only the receiver. Read imports from the source so lazy imports count too.

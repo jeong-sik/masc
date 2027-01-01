@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_web import TestClient, TestServer, _load_script, radio_web, unused_port
-from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts, publisher
+from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from air import AirEngine
 from hub import BroadcastHub
 from models import LiveConfig, PlaybackMode, SegmentKind, SegmentStatus, StationConfig, TrackSource, identity
@@ -125,23 +125,6 @@ class RecordingTests(unittest.TestCase):
                 stage("manual")
             self.assertEqual(candidate.read_bytes(), saved)
             self.assertTrue(all(p.read_bytes() == b"approved" for p in current))
-
-    def test_immutable_installer_contains_audio_resolver_and_receiver(self):
-        station = publisher(self)
-        data = station.base / "station"
-        data.mkdir(mode=0o700)
-        cfg = data / "station.toml"
-        cfg.write_text(MULTI_CHANNEL_TOML + RECORDINGS, encoding="utf-8")
-        cfg.chmod(0o600)
-        result = station.install("--data-dir", str(data))
-        installed = Path(result["manifest_path"]).parent
-        self.assertEqual(installed.name, result["digest"])
-        for name in ("listening.py", "site/listening.js", "site/mixer.js"):
-            with self.subTest(file=name):
-                asset = installed / name
-                self.assertTrue(asset.is_file())
-                self.assertFalse(asset.is_symlink())
-                self.assertEqual(asset.read_bytes(), (station.repo / "addons/radio" / name).read_bytes())
 
 
 @unittest.skipIf(TestClient is None, "requires aiohttp")

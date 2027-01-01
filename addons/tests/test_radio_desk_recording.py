@@ -3,12 +3,10 @@
 import asyncio
 import json
 import math
-from pathlib import Path
 import sqlite3
-import tomllib
 from unittest.mock import AsyncMock, patch
 
-from radio_fixture import _kst_ts, publisher
+from radio_fixture import _kst_ts
 from radio_script_desk_case import EDITOR, NOTE, REVISION, STATION, ScriptDeskCase
 from models import (AskState, FillSource, SegmentKind, SignalKind, TrackSource)
 from signal_delivery import pump_signals_once
@@ -815,37 +813,18 @@ class ApprovedRecording(ScriptDeskCase):
         self.assertFalse(list(self.store.audio_dir.iterdir()))
         self.assertEqual((await self.call("host-a", "radio_scripts"))["count"], 1)
 
-    async def test_installation_and_signed_webhook_send_only_script_reference(self):
-        station = publisher(self)
-        args = ("--data-dir", str(self.root), "--review-to", "group:evening-desk.in.dispatch_one")
-        res = station.install(*args)
-        installed = Path(res["manifest_path"])
-        self.assertTrue((installed.parent / "script_desk.py").is_file())
-        manifest = tomllib.loads(installed.read_text())
-        self.assertIn("radio_script_review", manifest["world"]["tools"]["export"])
-        self.assertIn("script_review", manifest["world"]["outputs"])
-        patch_path = Path(res["patch_path"])
-        cables = tomllib.loads(patch_path.read_text(encoding="utf-8"))["cables"]
-        endpoints = {c["from"]: c["to"] for c in cables}
-        self.assertEqual(endpoints["addon:radio/radio.out.script_review"], "group:evening-desk.in.dispatch_one")
-        self.assertEqual(endpoints["addon:radio/radio.out.script-host-a"], "keeper:host-a.in.inbox")
-
-        rewired = patch_path.read_text().replace("group:evening-desk.in.dispatch_one", "keeper:another.in.inbox")
-        patch_path.write_text(rewired, encoding="utf-8")
-        again = station.install(*args)
-        self.assertTrue(again["patch_preserved"])
-        self.assertEqual(patch_path.read_text(), rewired)
-        self.assertEqual(again["digest"], res["digest"])
-
+    async def test_signed_webhook_sends_only_script_reference(self):
+        workspace = self.root / ".masc"
+        workspace.mkdir(mode=0o700)
         ref = await self.draft()
         sender = AsyncMock(returncode=0)
         sender.communicate.return_value = (b'{"outcome":"unknown"}', b"")
         with (patch("patchbay_signal.asyncio.create_subprocess_exec", return_value=sender),
               patch("signal_delivery.time.time", return_value=self.now)):
-            await pump_signals_once(self.store, station.workspace, 8935, "radio", now=self.now)
+            await pump_signals_once(self.store, workspace.resolve(), 8935, "radio", now=self.now)
         sender.communicate.assert_awaited_once()
         request = json.loads(sender.communicate.call_args.args[0])
-        self.assertEqual(request["workspace"], str(station.workspace))
+        self.assertEqual(request["workspace"], str(workspace.resolve()))
         self.assertEqual((request["binding"], request["kind"]), ("script_review", SignalKind.SCRIPT_REVIEW))
         self.assertEqual(request["payload"], {"channel": "main", **ref})
         self.assertEqual(len(self.store.due_signals(self.now + 30)), 1)

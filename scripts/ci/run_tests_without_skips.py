@@ -44,6 +44,10 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--allow-skip", action="append", default=[], metavar="CLASS.TEST",
                         help="a test that may skip on this runner; repeat for more")
     args = parser.parse_args(argv)
+    # -I omits even the selected file's own directory. Fixtures beside
+    # that file can be imported during collection or by an individual case.
+    # Keep the caller's working directory and PYTHONPATH out of the search.
+    sys.path.insert(0, str(args.file.resolve().parent))
     module, suite = load(args.file)
 
     def name(test: unittest.TestCase) -> str:

@@ -591,6 +591,33 @@ it('picks the model the keys were at, though the list has changed meanwhile', as
   expect(within(editor()).getByRole('option', { selected: true }).textContent).toContain('luna')
 })
 
+it.each([
+  ['the service loses the offer', 'a', ['sol', 'terra'], 200_000],
+  ['the account changes', 'other', ['sol', 'terra', 'luna'], 200_000],
+  ['the context limit changes', 'a', ['sol', 'terra', 'luna'], 64_000],
+] as const)('requires a new keyboard choice after %s, even if the original settings return', async (_, account, names, size) => {
+  open()
+  await openStep('main', 'terra')
+  const search = within(editor()).getByRole('combobox')
+  const key = (key: string) => fireEvent.keyDown(search, { key })
+  key('ArrowDown')
+  const target = () => within(editor()).getByRole('option', { name: /^luna/ })
+  expect(search.getAttribute('aria-activedescendant')).toBe(target().id)
+  const offers = names.map((model) => makeOffer(model, model === 'luna' ? { window: size } : {}))
+  act(() => { server.held.value = at('r2', { services: [makeService('codex', [makeAccount(account, 0)], { offers })] }) })
+  expect(search.hasAttribute('aria-activedescendant')).toBe(false)
+  act(() => { server.held.value = first })
+  key('Enter')
+  expect(search.hasAttribute('aria-activedescendant')).toBe(false)
+  expect(target().getAttribute('aria-selected')).toBe('false')
+  expect(server.sent).toHaveLength(0)
+  key('ArrowDown')
+  key('ArrowDown')
+  key('ArrowDown')
+  key('Enter')
+  expect(target().getAttribute('aria-selected')).toBe('true')
+})
+
 it('shows the models of a job that is off: they may have to be changed before it can be turned on', async () => {
   server.begin(at('r1', { jobs: [makeJob('librarian_memory', [terra], { enabled: false })] }))
   open()

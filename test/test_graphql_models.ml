@@ -180,7 +180,7 @@ let query =
           calls { account runtimeId enabled standing { state cause until { at by } } } }
         answersNow { step account runtimeId } }
       services { name label kind start undecided
-        accounts { name label place enabled billing login loginCommand sameLoginAs scopeId maxConcurrent listsModels
+        accounts { name label place enabled billing login loginCommand sameLoginAs scopeId routeRevision maxConcurrent listsModels
           standing { state } accountFactNotedAt usage { window minutes label usedFraction resetsAt observedAt } }
         offers { model window efforts unverifiedEfforts thinkingSwitch takesTools takesImages makesImages described }
         unknownModelEfforts }
@@ -852,6 +852,71 @@ let test_a_narrow_spare_is_not_gone_on_into () =
   let follower = settings |> member "keepers" |> named "follower" in
   check json "its Keeper waits" `Null (member "next" follower);
   check (float 1.) "for its own order" (now +. 3600.) (follower |> member "resumesAt" |> to_float)
+;;
+
+let test_the_route_of_an_account () =
+  let http ?(endpoint = "http://127.0.0.1:9/v1") ?(label = "Own server") path =
+    let text =
+      with_part
+        {|display-name = "Own server"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:9/v1"|}
+        (Printf.sprintf
+           {|display-name = %S
+protocol = "openai-compatible-http"
+endpoint = %S
+request-path = %S|}
+           label endpoint path)
+    in
+    with_settings ~text
+    @@ fun ~config ~config_path:_ ->
+    let account =
+      settings config |> member "services" |> named "own" |> member "accounts" |> named "own"
+    in
+    let route = account |> member "routeRevision" |> to_string in
+    check bool "each route is identified" true (String.length route > 0);
+    route
+  in
+  let path = "/v1/chat/completions" in
+  let original = http path in
+  check string "a label does not change the route" original (http ~label:"New label" path);
+  check bool "a different request path under the same account" false
+    (String.equal original (http "/other/chat/completions"));
+  check bool "a different endpoint under the same account" false
+    (String.equal original (http ~endpoint:"http://127.0.0.1:8/v1" path))
+;;
+
+let test_acp_route () =
+  let route ~args ~strip =
+    let text =
+      settings_text
+      ^ Printf.sprintf
+          {|
+[providers.muse]
+protocol = "acp"
+driver = "muse_code"
+command = "/usr/bin/true"
+args = [%s]
+strip-env = [%S]
+|}
+          args strip
+    in
+    with_settings ~text
+    @@ fun ~config ~config_path:_ ->
+    let accounts =
+      settings config
+      |> member "services"
+      |> to_list
+      |> List.concat_map (fun service -> service |> member "accounts" |> to_list)
+    in
+    `List accounts |> named "muse" |> member "routeRevision" |> to_string
+  in
+  let args = {|"--profile", "one"|} and strip = "EXAMPLE_A" in
+  let original = route ~args ~strip in
+  check bool "argument boundaries on the same executable" false
+    (String.equal original (route ~args:{|"--profile one"|} ~strip));
+  check bool "removed environment names are part of the route" false
+    (String.equal original (route ~args ~strip:"EXAMPLE_B"))
 ;;
 
 let test_what_the_file_says_of_accounts_and_models () =
@@ -2149,6 +2214,8 @@ let () =
             "a narrow spare is not gone on into"
             `Quick
             test_a_narrow_spare_is_not_gone_on_into
+        ; test_case "ACP arguments identify a route" `Quick test_acp_route
+        ; test_case "a model route follows the endpoint and path" `Quick test_the_route_of_an_account
         ; test_case
             "what the file says of accounts and models"
             `Quick

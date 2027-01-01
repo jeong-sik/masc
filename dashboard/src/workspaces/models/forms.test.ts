@@ -131,6 +131,9 @@ it('makes an order of what was typed in one line, and has every Keeper use it in
   await enter('sol high 128k')
   await enter('terra 96k')
   await enter('nova low 160k')
+  expect(search.hasAttribute('aria-activedescendant')).toBe(false)
+  await act(async () => { fireEvent.keyDown(search, { key: 'ArrowDown' }) })
+  await act(async () => { fireEvent.keyDown(search, { key: 'Enter' }) })
   server.saves(at('r2'))
   await press(form.getByRole('button', { name: '모든 Keeper에 적용' }))
   expect(server.sent.map(({ changes }) => changes)).toMatchObject([[
@@ -139,6 +142,106 @@ it('makes an order of what was typed in one line, and has every Keeper use it in
     { change: 'set_default', order: 'sol' },
     { change: 'assign', keepers: ['writer'], order: null },
   ]])
+})
+
+it('requires a service for an unlisted model even when one offers a similar name', async () => {
+  const services = [
+    makeService('alpha', [makeAccount('a', 0)], { offers: [makeOffer('alpha-one')] }),
+    makeService('beta', [makeAccount('b', 0)], { offers: [makeOffer('nova-one')] }),
+  ]
+  const original = makeStep('beta', 'nova-one')
+  act(() => { server.held.value = server.now = at('r1', { services, orders: [makeOrder('main', [original])], jobs: [] }) })
+  await press(screen.getByRole('button', { name: '새 순서' }))
+  const form = within(screen.getByTestId('models-new-order'))
+  const search = form.getByRole('combobox')
+  const key = async (key: string) => act(async () => { fireEvent.keyDown(search, { key }) })
+  await type(search, 'nova')
+  expect(form.getByRole('option', { name: /^nova-one/ })).toBeTruthy()
+  await key('Enter')
+  expect(form.queryByRole('button', { name: /nova-one 제거/ })).toBeNull()
+  expect(search.hasAttribute('aria-activedescendant')).toBe(false)
+  await type(search, 'nova-new 160k')
+  const similar = form.getByRole('option', { name: /beta/ })
+  fireEvent.pointerMove(similar)
+  await key('Enter')
+  expect(form.queryByRole('button', { name: /nova-new/ })).toBeNull()
+  expect(server.sent).toHaveLength(0)
+  await key('ArrowDown')
+  await type(search, 'nova-next 192k')
+  await key('Enter')
+  expect(form.queryByRole('button', { name: /nova-next/ })).toBeNull()
+  await press(form.getByRole('option', { name: /alpha/ }))
+  server.saves(at('r2', {
+    services, jobs: [], orders: [makeOrder('main', [original]), makeOrder('nova-next', [makeStep('alpha', 'nova-next')])],
+  }))
+  await press(form.getByRole('button', { name: /^만들기/ }))
+  expect(server.sent.map(({ changes }) => changes)).toMatchObject([[
+    { change: 'describe_model', service: 'alpha', model: 'nova-next', max_context: 192_000 },
+    { change: 'set_order', steps: [{ service: 'alpha', model: 'nova-next' }] },
+  ]])
+})
+
+it('waits through a failed read and keeps a keyboard choice on the same route', async () => {
+  await press(screen.getByRole('button', { name: '새 순서' }))
+  const form = within(screen.getByTestId('models-new-order'))
+  const search = form.getByRole('combobox')
+  const key = (key: string) => act(async () => { fireEvent.keyDown(search, { key }) })
+  await key('ArrowDown')
+  const target = form.getByRole('option', { name: /^sol/ })
+  expect(search.getAttribute('aria-activedescendant')).toBe(target.id)
+  await act(async () => { isBehind.value = true })
+  await key('Enter')
+  await press(target)
+  expect(form.queryByRole('button', { name: 'sol 제거' })).toBeNull()
+  await hold(at('r1'))
+  await act(async () => { isBehind.value = false })
+  await key('Enter')
+  expect(form.getByRole('button', { name: 'sol 제거' })).toBeTruthy()
+})
+
+it('requires another choice if only the HTTP route changed under the same account', async () => {
+  const settings = (revision: string, routeRevision: string) => at(revision, { services: [
+    makeService('router', [makeAccount('r', 0, { routeRevision })], { kind: 'API', offers: [makeOffer('nova')] }),
+  ], orders: [], jobs: [], defaultOrder: null, keepers: [] })
+  await hold(settings('r1', 'original'))
+  await press(screen.getByRole('button', { name: '새 순서' }))
+  const form = within(screen.getByTestId('models-new-order'))
+  const search = form.getByRole('combobox')
+  const key = (key: string) => act(async () => { fireEvent.keyDown(search, { key }) })
+  await key('ArrowDown')
+  const target = () => form.getByRole('option', { name: /^nova/ })
+  expect(search.getAttribute('aria-activedescendant')).toBe(target().id)
+  await hold(settings('r2', 'original'))
+  expect(search.getAttribute('aria-activedescendant')).toBe(target().id)
+  await hold(settings('r3', 'moved'))
+  await key('Enter')
+  expect(search.hasAttribute('aria-activedescendant')).toBe(false)
+  expect(form.queryByRole('button', { name: 'nova 제거' })).toBeNull()
+  await key('ArrowDown')
+  await key('Enter')
+  expect(form.getByRole('button', { name: 'nova 제거' })).toBeTruthy()
+})
+
+it('does not revive a manual choice after a matching offer appears and disappears', async () => {
+  const before = at('r1')
+  await hold(before)
+  await press(screen.getByRole('button', { name: '새 순서' }))
+  const form = within(screen.getByTestId('models-new-order'))
+  const search = form.getByRole('combobox')
+  const key = (key: string) => act(async () => { fireEvent.keyDown(search, { key }) })
+  await type(search, 'nova 192k')
+  await key('ArrowDown')
+  expect(search.getAttribute('aria-activedescendant')).toBe(form.getByRole('option', { name: /codex/ }).id)
+  await hold(at('r2', { services: before.services.map((service) => service.name === 'codex'
+    ? { ...service, offers: [...service.offers, makeOffer('nova')] } : service) }))
+  expect(form.getByRole('option', { name: /^nova/ })).toBeTruthy()
+  await hold(before)
+  await key('Enter')
+  expect(form.queryByRole('button', { name: /nova 제거/ })).toBeNull()
+  expect(search.hasAttribute('aria-activedescendant')).toBe(false)
+  await key('ArrowDown')
+  await key('Enter')
+  expect(form.getByRole('button', { name: 'nova 제거' })).toBeTruthy()
 })
 
 /** Two Keepers, and `writer` on an order that is given. */

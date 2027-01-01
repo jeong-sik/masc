@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { makeAccount, makeOffer, makeOrder, makeService, makeSettings, makeStep } from '../../test-support/model-settings'
 import type { ListedModel } from './connect/listed-models'
 import type { Listings } from './listings'
-import { groupsFor, indexModels, NOT_TAKEN, readTyped, unfitServices, type Group, type ModelRow } from './model-groups'
+import { exactModel, groupsFor, indexModels, NOT_TAKEN, readTyped, unfitServices, type Group, type ModelRow } from './model-groups'
 import type { ModelAccount, ModelSettings, ModelUsage } from './model-types'
 import { placesOfModel } from './parts'
 import { foundApartAt } from './replace-edit'
@@ -14,16 +14,16 @@ const accounts = ['a', 'b'].map((name, place) => makeAccount(name, place, { list
 const settings = makeSettings({ services: [makeService('box', accounts, { kind: 'API', offers: [makeOffer('sol'), makeOffer('unsized', { window: null })] })] })
 const heard = (...models: readonly (readonly ListedModel[])[]): Listings =>
   new Map(models.map((listed, index) => [accounts[index]?.name ?? '', { kind: 'listed', models: listed }]))
-function groups(of: ModelSettings, listings: Listings, query = '', calls: readonly string[] = [], takesLimit = false): readonly Group[] {
+function groups(of: ModelSettings, listings: Listings, query = '', takesLimit = false): readonly Group[] {
   const services = indexModels(of.services, listings)
-  return groupsFor(of, 0, services, { typed: readTyped(services, query), uses: ['order'], takesLimit }, calls)
+  return groupsFor(of, 0, services, { typed: readTyped(services, query), uses: ['order'], takesLimit })
 }
 const modelsIn = (found: readonly Group[]): readonly ModelRow[] => found.flatMap((group) => group.rows).flatMap((row) => (row.kind === 'model' ? [row] : []))
 const rows = (listings: Listings): readonly ModelRow[] => modelsIn(groups(settings, listings))
 
-it('lists a model once that two accounts have, with both of them and the size either says', () => {
+it('lists a shared model once and keeps the common window unknown if one account omitted it', () => {
   const found = rows(heard([model('nova', { window: null })], [model('nova', { window: 128_000 }), model('sol')])).filter((row) => row.model === 'nova')
-  expect(found).toMatchObject([{ window: 128_000, listed: { window: 128_000 }, foundOn: ['a', 'b'] }])
+  expect(found).toMatchObject([{ window: null, listed: { window: null }, foundOn: ['a', 'b'] }])
   expect(rows(heard([model('nova')], [])).find((row) => row.model === 'nova')?.foundOn).toEqual(['a'])
 })
 
@@ -94,18 +94,30 @@ it('knows it of each step a found model replaces another in: within a service a 
   expect(placesOfModel(aside, 'box', 'sol').map((place) => foundApartAt(aside, place, nova))).toEqual([null, 'calls_none', 'calls_none'])
 })
 
-it('puts a name nobody lists first through a service that is called there, and before that through one with others of its family', () => {
+it('does not infer a service from the prefix of an offer or an account listing', () => {
   const three = makeSettings({ services: [
     makeService('claude', [makeAccount('one', 0)], { offers: [makeOffer('claude-opus-5-6')] }),
     makeService('codex', [makeAccount('two', 0)], { offers: [makeOffer('gpt-6.2-sol')] }),
     makeService('box', [makeAccount('three', 0)], { kind: 'API' }),
   ] })
-  const first = (typed: string, calls: readonly string[], listings: Listings = new Map()) =>
-    groups(three, listings, typed, calls).flatMap((group) => group.rows).find((row) => row.kind === 'model' && row.isTyped)?.id
-  expect([first('gpt-nova-7', []), first('gpt-nova-7', ['claude', 'codex']), first('gpt-oss-20b', ['box']), first('nova', ['box', 'codex'])])
-    .toEqual(['?codex', '?codex', '?box', '?box'])
-  // What an account said it has counts as much as what the catalog lists.
-  expect(first('llama-9', [], new Map([['three', { kind: 'listed', models: [model('llama-8')] }]]))).toBe('?box')
+  const through = (typed: string, listings: Listings = new Map()) =>
+    modelsIn(groups(three, listings, typed)).filter((row) => row.isTyped).map((row) => row.service)
+  const services = three.services.map(({ name }) => name)
+  expect(through('gpt-nova-7')).toEqual(services)
+  expect(through('llama-9', new Map([['three', { kind: 'listed', models: [model('llama-8')] }]]))).toEqual(services)
+})
+
+it('prefers a single literal name over a partial match and does not choose between services', () => {
+  const offered = makeSettings({ services: [
+    makeService('first', [], { offers: [makeOffer('nova-one'), makeOffer('sol')] }),
+    makeService('second', [], { offers: [makeOffer('nova'), makeOffer('sol')] }),
+  ] })
+  const services = indexModels(offered.services, new Map())
+  const direct = (name: string) => exactModel(groups(offered, new Map(), name), readTyped(services, name))
+  expect(direct('nov')).toBeUndefined()
+  expect(direct('nova')?.service).toBe('second')
+  expect(direct('sol')).toBeUndefined()
+  expect(direct('first sol')?.service).toBe('first')
 })
 
 const none: Listings = new Map()
@@ -131,13 +143,13 @@ it.each<[string, string, readonly unknown[]]>([
   ['a name nobody lists', 'nova high 64k', [['?claude', 'high', 64_000, null], ['?MiniMax', 'high', 64_000, null], ['?box', 'high', 64_000, null]]],
   ['a version, which is no size', 'opus 5', []],
 ])('reads what is typed after a name: %s', (_, query, found) => {
-  expect(modelsOf(groups(wide, none, query, [], true)).map((row) => [row.id, row.wanted.effort, row.wanted.window, row.wanted.limit])).toEqual(found)
+  expect(modelsOf(groups(wide, none, query, true)).map((row) => [row.id, row.wanted.effort, row.wanted.window, row.wanted.limit])).toEqual(found)
 })
 
 it('offers nothing in the place of a model that does not take what was typed after its name, and says so', () => {
   // Enter would choose the longer name, or the same one through a service that never heard of it.
   const said = (query: string, takesLimit = false) => {
-    const found = groups(wide, none, query, [], takesLimit)
+    const found = groups(wide, none, query, takesLimit)
     return [modelsOf(found).map(({ id }) => id), found.some(({ id, note }) => id === NOT_TAKEN && note !== null)]
   }
   expect(said('m3 low')).toEqual([[], true])

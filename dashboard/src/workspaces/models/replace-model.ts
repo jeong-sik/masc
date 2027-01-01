@@ -181,7 +181,6 @@ export function ReplaceModel({ onClose }: { readonly onClose: () => void }) {
               <span className="mdl-label">${say('새 모델', 'New model')}</span>
               <${ModelPicker}
                 uses=${uses}
-                calls=${used ? [used.service] : []}
                 isPicked=${(service: string, model: string) => draft?.service === service && draft.model === model}
                 onPick=${saving.field((ref: ModelRef, wanted: Wanted) => {
                   setChosen(withWanted(withModel(stored, null, ref), wanted))

@@ -641,6 +641,58 @@ describe('SlackConnectorSection', () => {
     { ...base, gateway: { ...base.gateway!, slackApps: { apps: [], stray_files: [], folder_error: null } } }
   )
 
+  it('does not carry a refused draft to a different Keeper', async () => {
+    const send = vi.fn(async () => jsonResponse({
+      ok: false, token_check: { token: 'bot', outcome: 'refused', detail: 'invalid_auth' },
+    }, 400))
+    globalThis.fetch = send as typeof fetch
+    const view = render(cleanupView(vi.fn(), true, 0, withoutBots(sampleSlackRow())))
+    const picker = view.getByLabelText('봇을 붙일 Keeper')
+    const app = view.getByTestId('keeper-slack-app-token') as HTMLInputElement
+    const bot = view.getByTestId('keeper-slack-bot-token') as HTMLInputElement
+    fireEvent.change(picker, { target: { value: 'sangsu' } })
+    fireEvent.change(app, { target: { value: 'xapp-1-synthetic' } })
+    fireEvent.change(bot, { target: { value: 'xoxb-1-synthetic' } })
+    fireEvent.submit(view.getByTestId('keeper-slack-bot-form'))
+    await view.findByTestId('keeper-slack-bot-form-error')
+    expect(bot.value).not.toBe('')
+    fireEvent.change(picker, { target: { value: 'luna' } })
+    expect(app.value).toBe('')
+    expect(bot.value).toBe('')
+    expect(view.queryByTestId('keeper-slack-bot-form-error')).toBeNull()
+    fireEvent.submit(view.getByTestId('keeper-slack-bot-form'))
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['selection', 'roster', 'return'] as const)('a save outlives its original %s without changing the next form', async change => {
+    let finish!: (response: Response) => void
+    globalThis.fetch = vi.fn(() => new Promise<Response>(resolve => { finish = resolve })) as typeof fetch
+    const onMutated = vi.fn()
+    const section = (keeper: string, keeperNames = ['sangsu', 'luna']) => html`
+      <${SlackConnectorSection} row=${withoutBots(sampleSlackRow())} canAdmin=${true} keeperNames=${keeperNames}
+        preselectedKeeper=${keeper} refreshNonce=${0} onMutated=${onMutated} />`
+    const view = render(section('sangsu'))
+    const input = () => view.getByTestId('keeper-slack-app-token') as HTMLInputElement
+    fireEvent.change(input(), { target: { value: 'xapp-1-synthetic' } })
+    fireEvent.change(view.getByTestId('keeper-slack-bot-token'), { target: { value: 'xoxb-1-synthetic' } })
+    fireEvent.submit(view.getByTestId('keeper-slack-bot-form'))
+    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(1))
+    view.rerender(change === 'roster' ? section('sangsu', ['luna']) : section('luna'))
+    if (change === 'return') view.rerender(section('sangsu'))
+    expect(input().value).toBe('')
+    expect(input().disabled).toBe(false)
+    fireEvent.change(input(), { target: { value: 'xapp-1-next' } })
+    await act(async () => { finish(jsonResponse({
+      channel: 'slack', status: 'disconnected',
+      slack_app_change: { keeper_name: 'sangsu', result: 'saved' },
+      slack_apps: { apps: [{ keeper_name: 'sangsu' }], stray_files: [] },
+    })) })
+    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(1))
+    expect(view.queryByTestId('slack-bot-added')).toBeNull()
+    expect(input().value).toBe('xapp-1-next')
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1)
+  })
+
   it('gives a Keeper its bot from the two tokens typed here, then leads to who owns it', async () => {
     const posts: unknown[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

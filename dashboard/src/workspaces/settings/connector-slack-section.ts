@@ -60,7 +60,8 @@ export function SlackConnectorSection({
   const connectorUnavailable = slackDisabled || configInvalidReason !== null
   const everyAppListed = everySlackAppListed(row)
   const keepersWithoutBot = keeperNames.filter((name) => !keeperApps.some((app) => app.keeper_name === name))
-  const botKeeper = keepersWithoutBot.find((name) => name === (pickedKeeper ?? preselectedKeeper?.trim())) ?? ''
+  const selected = pickedKeeper ?? preselectedKeeper?.trim() ?? ''
+  const botKeeper = keepersWithoutBot.includes(selected) ? selected : ''
   const power = useConnectorSwitch({ row, canAdmin, testPrefix: 'slack', onMutated })
 
   const epoch = sessionEpoch.value
@@ -193,6 +194,7 @@ export function SlackConnectorSection({
             <${KeeperSlackBotForm}
               key=${epoch}
               keeperName=${botKeeper}
+              unavailableKeeper=${botKeeper ? '' : selected}
               noKeeperLeft=${keepersWithoutBot.length === 0}
               keeperPicker=${(isSaving: boolean) => html`
                 <div className="conn-row-actions">

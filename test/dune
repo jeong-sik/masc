@@ -4701,7 +4701,7 @@
 ; A local install rebuilds a workspace guest shim of another source from the
 ; same checkout before it replaces the server (#53164). The suite borrows the
 ; fixtures of test_install_local_build.py and stands a fake in for
-; scripts/remote-ssh/build-shim.sh, which needs Docker.
+; scripts/remote-ssh/build-shim.sh, which needs a container engine.
 (rule
  (alias runtest-test_install_local_build_checkout_shim)
  (deps
@@ -4717,6 +4717,25 @@
 (alias
  (name runtest)
  (deps (alias runtest-test_install_local_build_checkout_shim)))
+
+; scripts/remote-ssh/build-shim.sh with stand-ins for the engines: a Mac builds
+; the shim in Apple Container and Linux in Docker.
+(rule
+ (alias runtest-test_build_shim_engine)
+ (deps
+  test_build_shim_engine.py
+  ../bin/deployment_preflight_helper.exe
+  ../dune-project
+  ../masc.opam.locked
+  ../lib/build_commit/probe-commit.sh
+  ../scripts/remote-ssh/build-shim.sh
+  ../scripts/remote-ssh/Dockerfile.shim-builder)
+ (action
+  (run python3 %{dep:test_build_shim_engine.py})))
+
+(alias
+ (name runtest)
+ (deps (alias runtest-test_build_shim_engine)))
 
 ; A local install refreshes the Pele helper its prefix already holds
 ; (#47301). The suite borrows the build fixtures of test_install_local_build.py.

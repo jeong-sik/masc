@@ -314,6 +314,7 @@
   masc.config_dir_resolver
   masc.skill_config
   cmdliner
+  ipaddr
   mtime.clock
   unix
   yojson))

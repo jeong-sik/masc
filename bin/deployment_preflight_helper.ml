@@ -1308,6 +1308,28 @@ let resolve_workspace_cmd =
     Term.(const resolve_workspace $ requested_base_path)
 ;;
 
+(* install-local-build.sh passes this to the VM that prepares the guest shim's
+   builder image on a Mac. The rule is the one a guest boots by. *)
+let microvm_dns base_path =
+  let address =
+    match Keeper_runtime_config.load_and_apply ~base_path with
+    | Error failure -> Error (Keeper_runtime_config.load_failure_to_string failure)
+    | Ok (_ : int) -> Env_config_sandbox.Runtime.microvm_dns ()
+  in
+  match address with
+  | Ok address -> print_endline (Ipaddr.to_string address)
+  | Error reason ->
+    prerr_endline reason;
+    exit 1
+;;
+
+let microvm_dns_cmd =
+  let doc = "print the nameserver a VM of this workspace is given" in
+  Cmd.v
+    (Cmd.info "microvm-dns" ~doc)
+    Term.(const microvm_dns $ workspace_arg "Workspace whose runtime.toml is read.")
+;;
+
 (* A hard-cut field leaves rows no current decoder can read. [replay] refuses
    to compact while such a row is on disk and the row only leaves through
    compaction, so the store keeps it and its retention bound stops applying —
@@ -1488,5 +1510,6 @@ let () =
           ; validate_runtime_config_cmd
           ; preview_runtime_config_cmd
           ; resolve_workspace_cmd
+          ; microvm_dns_cmd
           ])))
 ;;

@@ -34,6 +34,7 @@
   masc.skill_config
   fs_compat
   cmdliner
+  ipaddr
   mtime.clock.os
   unix
   yojson))

@@ -34,7 +34,7 @@ EM_ARM = 0x28
 GUEST_ARCHES = ((EM_AARCH64, "arm64"), (EM_X86_64, "amd64"))
 BY_HAND = "scripts/remote-ssh/build-shim.sh --arch"
 
-# Stands in for scripts/remote-ssh/build-shim.sh, which needs Docker. It
+# Stands in for scripts/remote-ssh/build-shim.sh, which needs an engine. It
 # records the directory it runs in and its arguments as one line in
 # build-shim-calls at the checkout root. Like the real script it writes to
 # <checkout>/<--out>/masc-exec-shim-linux-<arch>, so an --out that is not

@@ -1,0 +1,23 @@
+(** The questions about presenters' scripts that the host carries to the patch,
+    and the answers that it brings back. The host alone calls these tools; no
+    Keeper is offered them. The package declares [host_request_pages], so one
+    answer need not hold all the questions. *)
+
+type tool = List_requests | Take_result
+
+val tool : string -> tool option
+
+val carries : max_reply_bytes:int -> Yojson.Safe.t -> bool
+(** Whether one answer can hold this request, for the desk of
+    {!Radio_store.Script_question}. The host gets to see what this admits. *)
+
+val answer :
+  Radio_store.Database.t -> now:(unit -> float) -> max_reply_bytes:int -> tool -> Yojson.Safe.t ->
+  Mcp_protocol.Mcp_types.tool_result
+(** [List_requests]: the next page, in the order of the request ids. An earlier
+    package may have allowed larger answers than this one. A question that no
+    page can carry any more ends as refused for its size, and its author is told.
+
+    [Take_result]: accepted once the answer is on disk, also when the script went
+    on without it. Not accepted when the station never asked. After an error the
+    question stays open, and the host brings the answer again. *)

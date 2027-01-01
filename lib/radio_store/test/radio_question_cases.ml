@@ -93,8 +93,9 @@ let whole db =
 let room db =
   lines db;
   let kept = Radio_verdict_cases.script db ~copy:(copy "The last bus leaves at eight") () in
-  let size = String.length (ok (compose db kept)).text in
-  let at_most most text = String.length text <= most in
+  let bytes request = String.length (Yojson.Safe.to_string request) in
+  let size = bytes (Verdict.widest_request kept (ok (compose db kept)).text) in
+  let at_most most request = bytes request <= most in
   let tight = ok (compose db kept ~fits:(at_most (size - 1))) in
   sources "the source stays" [ url, None ] (not_fetched tight.sources);
   texts "and the last line" [ "Good morning" ] (strings "text" (list "recently_aired" (shown tight)));

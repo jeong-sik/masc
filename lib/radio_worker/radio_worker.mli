@@ -2,6 +2,7 @@
     host connection only. The caller cannot select an identity in tool arguments. *)
 
 module Configure = Radio_worker_configure
+module Questions = Radio_worker_questions
 
 type t
 
@@ -22,11 +23,11 @@ val create :
 val call :
   t -> previous_pending:bool -> ?id:Mcp_protocol.Jsonrpc.id ->
   string -> Yojson.Safe.t option -> Mcp_protocol.Mcp_types.tool_result
-(** Handle [lane_operator] and [lane_call] on the host's serialized connection.
-    These desks cover settings, voices, configuration status and reload, opening
+(** Handle the host's serialized connection: [lane_operator], [lane_call] and the
+    two tools of {!Questions}. The desks of the first two cover settings, voices, configuration status and reload, opening
     channels, replacing and clearing timetables, listener counts, shift
     bookings and replies to listener requests. They cannot consume a webhook grant. A
     direct call to an exported name grants no authority.
 
     [previous_pending] is the controller's report about the preceding
-    operation. [id] is the actual JSON-RPC id used to measure a reply. *)
+    operation. An answer of the patch does not wait for that. [id] is the actual JSON-RPC id used to measure a reply. *)

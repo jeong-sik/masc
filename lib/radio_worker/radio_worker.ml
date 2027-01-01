@@ -7,6 +7,7 @@ module Hours = Radio_store.Listener_hours
 module Laws = Radio_worker_laws
 module Press = Radio_newsroom.Press
 module Programmes = Radio_store.Programmes
+module Questions = Radio_worker_questions
 module Reply = Radio_worker_reply
 module Requests = Radio_store.Requests
 module Rota = Radio_store.Rota
@@ -184,19 +185,23 @@ let respond worker port ?id ~previous_pending args =
       changing (fun ~mark_effect ->
         Requests.invoke worker.db ~load:(load worker) ~by ~now:worker.now ~mark_effect request))
 
-let call worker ~previous_pending ?id name arguments =
+let at_a_desk worker ~previous_pending ?id name args =
   let port = if String.equal name Call.operator_tool then Reply.Operator else Reply.Keeper in
-  let reply =
-    try
-      if not (String.equal name Call.operator_tool || String.equal name Call.tool_name)
-      then Reply.refused port ~code:"invalid_entrypoint" ~reason:"Use a MASC host connection"
-      else
-        let args = Option.value arguments ~default:(`Assoc []) in
-        match respond worker port ?id ~previous_pending args with
-        | Ok ready -> ready
-        | Error (Refused { code; reason }) -> Reply.refused port ~code ~reason
-        | Error (Failed _) -> Reply.unavailable port
-    with
-    | (Eio.Cancel.Cancelled _ | Out_of_memory | Stack_overflow | Sys.Break) as exn -> raise exn
-    | _ -> Reply.unavailable port in
+  try
+    if not (String.equal name Call.operator_tool || String.equal name Call.tool_name)
+    then Reply.refused port ~code:"invalid_entrypoint" ~reason:"Use a MASC host connection"
+    else
+      match respond worker port ?id ~previous_pending args with
+      | Ok ready -> ready
+      | Error (Refused { code; reason }) -> Reply.refused port ~code ~reason
+      | Error (Failed _) -> Reply.unavailable port
+  with
+  | (Eio.Cancel.Cancelled _ | Out_of_memory | Stack_overflow | Sys.Break) as exn -> raise exn
+  | _ -> Reply.unavailable port
+
+let call worker ~previous_pending ?id name arguments =
+  let args = Option.value arguments ~default:(`Assoc []) in
+  let reply = match Questions.tool name with
+    | Some tool -> Questions.answer worker.db ~now:worker.now ~max_reply_bytes:worker.max_reply_bytes tool args
+    | None -> at_a_desk worker ~previous_pending ?id name args in
   Lane_worker_server.bounded ?id ~max_reply_bytes:worker.max_reply_bytes reply

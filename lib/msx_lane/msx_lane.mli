@@ -73,6 +73,8 @@ val sound_cartridge_of_string : string -> (sound_cartridge, string) result
 type observation = {
   frame : int;  (** frames stepped since power-on *)
   mode : Msx.display_mode;
+      (** the mode at this moment: the game may have set that of the next picture
+          already *)
   pc : int;
   halted : bool;
   screen_text : string;

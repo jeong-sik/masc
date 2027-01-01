@@ -73,7 +73,7 @@ console.info('Captures', directory)
 const fixtures = await themeFixtures()
 process.env.MASC_DASHBOARD_PROXY_TARGET = fixtures.origin
 let vite
-let browser
+let browser, stopAudio
 const errors = []
 
 // A page that is stuck may keep its context and its browser from closing.
@@ -460,10 +460,27 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
   }
 }
 
+// A browser can fetch its worker script outside Playwright's route handler.
+// Serve the built worker only during the push test, including for journeys
+// that open their own contexts (such as Music Studio).
+let testingPush = false
+const isolateWorker = {
+  name: 'theme-preview-worker',
+  configurePreviewServer(server) {
+    server.middlewares.use((request, response, next) => {
+      if (!testingPush && request.url.split('?')[0] === DASHBOARD_WORKER_URL) {
+        response.writeHead(404, { 'Cache-Control': 'no-store' }).end()
+        return
+      }
+      next()
+    })
+  },
+}
+
 try {
   const local = { host: '127.0.0.1', port: 0 }
   if (values.built) {
-    vite = await preview({ preview: local, logLevel: 'error' })
+    vite = await preview({ preview: local, plugins: [isolateWorker], logLevel: 'error' })
   } else {
     vite = await createServer({ server: { ...local, hmr: false, watch: null }, logLevel: 'error' })
     await vite.listen()
@@ -473,15 +490,44 @@ try {
   // Share the full browser process, with a fresh context for each journey.
   const testPush = values.built && engine === chromium && !values.constitution
   const channel = testPush ? 'chromium' : undefined
-  browser = await engine.launch({ headless: !values.headed, channel })
+  const runAudio=engine===firefox&&process.platform==='linux'&&process.env.RUNNER_ENVIRONMENT==='github-hosted'
+  if(runAudio){
+    const {spawn}=await import('node:child_process')
+    const {once}=await import('node:events')
+    const stream=spawn('pacat',['--playback','--raw','--format=s16le','--rate=48000','--channels=2','--latency-msec=20','--device=dashboard','/dev/zero'],{stdio:['ignore','ignore','inherit']})
+    await once(stream,'spawn')
+    process.on('exit',()=>{stream.kill()})
+    stopAudio=()=>{stream.kill()}
+    console.info('Active silent client on the provided dashboard sink')
+  }
+  const headless=runAudio||!values.headed
+  browser = await engine.launch({ headless, channel })
+  if(runAudio){
+    const watchdog=setTimeout(()=>{
+      console.error('No page progress for 150s')
+      process.exitCode=1
+      browser.close().catch(console.error)
+      setTimeout(()=>process.exit(1),16000).unref()
+    },150000).unref()
+    const info=console.info
+    console.info=(...args)=>{if(args[0]!=='DAW_BEGIN')watchdog.refresh();info(...args)}
+    browser.on('disconnected',()=>{clearTimeout(watchdog);console.info=info})
+  }
   // The built worker is a separate entry point. Keep it out of every
   // screenshot context and use Chromium's local push event for this check.
   if (testPush) {
     try {
+      testingPush = true
       await checkClosedWaitPush(browser, origin)
     } catch (error) {
       recordFailure('wait-push', 'closed dashboard', error)
+    } finally {
+      testingPush = false
     }
+  }
+  if (values.built) {
+    const worker = await fetch(origin + DASHBOARD_WORKER_URL, { method: 'HEAD' })
+    assert.equal(worker.status, 404, 'The preview server must keep the push worker out of screenshot contexts')
   }
   // Walked in this order. --journeys chooses some of them.
   const journeys = [
@@ -545,7 +591,7 @@ try {
   )
   const runtime = {
     browser: engine.name(), channel, version: browser.version(), platform: process.platform, arch: process.arch,
-    built: Boolean(values.built), headed: Boolean(values.headed), journeys: walked,
+    built: Boolean(values.built), headed: !headless, journeys: walked,
   }
   console.info('Theme browser', runtime)
   await writeFile(join(directory, 'browser.json'), JSON.stringify(runtime, null, 2))
@@ -602,6 +648,7 @@ try {
     'Check the example responses and the browser scenarios')
 } finally {
   if (browser) await closeOrLeave(browser)
+  stopAudio?.()
   fixtures.close()
   await vite?.close()
 }

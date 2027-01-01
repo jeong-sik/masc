@@ -2964,6 +2964,20 @@ source the public player can try without a connected service. Provider
 availability on any listener device still varies. With no suitable recording
 or new voice, the ordinary station rotation continues.
 
+With `timed_minutes` and a scheduled show, the reserve can play while the
+host's own next song is in review. The editor's show list keeps its order.
+For the remaining choice, the station prefers a fresh song that leaves
+time for the host's estimated introduction, earlier spoken lines awaiting
+review and full recording before handover. It keeps an unannounced backup
+ready while recording a shorter alternative. Even the first draw gets
+a second choice if its measured introduction puts it over the estimate.
+The station switches only when the new pair fits. If no fresh recording
+alone fits that estimate on the first draw, it takes the shortest eligible
+one. A draft never blocks playback.
+A late review, a long recording or a lack of alternatives can still
+leave part of the host's song unheard.
+Listener requests, guest conversations and booked spots keep their priority.
+
 For a configured channel, the presenter, newsroom and operator can read
 `radio_status.channel.music_reserve`. The assigned reviewer sees the same
 counts on the current song script. Each past approved and completed catalog

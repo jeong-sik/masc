@@ -114,7 +114,7 @@ let test_task_inject_executes_after_confirmation () =
       let tasks = Workspace.get_tasks_raw config in
       Alcotest.(check int) "task not injected before confirmation" 0
         (List.length tasks);
-      let confirm_json =
+      let confirm () =
         Operator_control.confirm_json ~keeper_caller:Keeper_access.Operator_keeper_turn ctx
           (`Assoc
             [
@@ -124,9 +124,12 @@ let test_task_inject_executes_after_confirmation () =
             ])
       in
       let confirm_json =
-        match confirm_json with
-        | Ok json -> json
-        | Error err -> Alcotest.fail (Operator_control.confirm_error_to_string err)
+        match Eio.Fiber.pair confirm confirm with
+        | Ok json, Error (Operator_control.Request_rejected _)
+        | Error (Operator_control.Request_rejected _), Ok json -> json
+        | Ok _, Ok _ -> Alcotest.fail "one stage was executed twice"
+        | Error err, _ | _, Error err ->
+            Alcotest.fail (Operator_control.confirm_error_to_string err)
       in
       Alcotest.(check string) "confirmation decision" "confirm"
         Yojson.Safe.Util.(confirm_json |> member "decision" |> to_string);
@@ -1073,6 +1076,8 @@ let () =
             "unknown decision value is rejected"
             `Quick
             Test_operator_control_confirm.test_confirm_rejects_unknown_decision
+        ; Alcotest.test_case "only the same live preview can be consumed once" `Quick
+            Test_operator_control_confirm.test_consume_reviewed_entry
         ; Alcotest.test_case
             "a confirmed keeper message delegates by Keeper name"
             `Quick

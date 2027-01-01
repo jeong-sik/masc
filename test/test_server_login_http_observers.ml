@@ -572,7 +572,25 @@ let browser_operator_confirmations () =
          Refused, it leaves the confirmation to be answered. *)
       ignore (post ~expected:400 "/api/v1/operator/confirm"
                 (`Assoc [ "confirm_token", `String token; "decison", `String "deny" ]));
-      assert_origin current Masc_domain.Authenticated_operator (confirm_in_browser token);
+      let staged = waiting token in
+      let sent = confirm_in_browser token in
+      let () =
+        let open Yojson.Safe.Util in
+        let action = member "executed_action" sent in
+        let saved = member "result" sent |> member "result" in
+        Alcotest.(check string) "trace survives confirmation" staged.trace_id (member "trace_id" sent |> to_string);
+        Alcotest.(check string) "execution trace" staged.trace_id (member "trace_id" action |> to_string);
+        Alcotest.(check string) "consumed the requested preview" token (member "confirm_token" action |> to_string);
+        Alcotest.(check string) "previewed text" current (member "payload" action |> member "message" |> to_string);
+        Alcotest.(check string) "stored text" current (member "content" saved |> to_string);
+        Alcotest.(check string) "stored actor" actor (member "from_agent" saved |> to_string);
+        Alcotest.(check bool) "a numbered message was saved" true (to_int (member "seq" saved) > 0);
+        Alcotest.(check bool) "passive delivery" true (member "ok" saved |> to_bool);
+        Alcotest.(check string) "no mention" "passive"
+          (member "mention_delivery" saved |> member "kind" |> to_string)
+      in
+      assert_origin current Masc_domain.Authenticated_operator sent;
+      ignore (post ~expected:400 "/api/v1/operator/confirm" (confirm_args token));
       let legacy = "old staging row with no authenticated person evidence" in
       let token = stage legacy in
       Operator_pending_confirm.upsert_pending_confirm config

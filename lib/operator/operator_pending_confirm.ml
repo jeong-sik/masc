@@ -359,9 +359,13 @@ let write_pending_confirms_with ~on_attempt config (entries : pending_confirm li
   with
   | Error _ as error -> error
   | Ok validated_entries ->
-    on_attempt ();
-    Workspace_utils.write_json_result config (pending_confirms_path config)
-      (pending_confirms_to_yojson validated_entries)
+    let path = pending_confirms_path config in
+    let json = pending_confirms_to_yojson validated_entries in
+    (match Workspace_utils.commit_under_held_lease config path (fun () ->
+       on_attempt ();
+       Workspace_utils.write_json_result config path json) with
+     | Ok result -> result
+     | Error refusal -> Error (Workspace_utils.lease_commit_refusal_to_string refusal))
 
 (* A write can fail after reaching the store. Wake once after an attempted
    publication, including uncertain failures, and only after the store lock
@@ -390,17 +394,18 @@ let with_observed_write config f =
     Printexc.raise_with_backtrace exn backtrace
 ;;
 
-let write_pending_confirms config entries =
-  with_observed_write config (fun write -> write entries)
-;;
-
-let with_store_lock config f =
-  File_lock_eio.with_mutex (pending_confirms_path config) f
-;;
-
+(* All changes, including shutdown withdrawal and expiry cleanup, serialize
+   against the same backend key. Notify readers only after releasing it. *)
 let with_observed_store_lock config f =
   with_observed_write config (fun write ->
-    with_store_lock config (fun () -> f write))
+    match Workspace_utils.with_file_lock_r config (pending_confirms_path config)
+            (fun () -> f write) with
+    | Ok result -> result
+    | Error error -> Error (Masc_domain.masc_error_to_string error))
+;;
+
+let write_pending_confirms config entries =
+  with_observed_store_lock config (fun write -> write entries)
 ;;
 
 let pending_confirm_expired (entry : pending_confirm) =
@@ -428,8 +433,13 @@ let read_pending_confirms_result_unlocked ~write config =
   else Ok active
 
 let read_pending_confirms_result config =
-  with_observed_store_lock config (fun write ->
-    read_pending_confirms_result_unlocked ~write config)
+  (* An ordinary read takes no write lease. Expiry must inspect the current
+     document again after acquiring it, including entries staged meanwhile. *)
+  match raw_pending_confirms_result config with
+  | Ok entries when List.exists pending_confirm_expired entries ->
+      with_observed_store_lock config (fun write ->
+        read_pending_confirms_result_unlocked ~write config)
+  | result -> result
 ;;
 
 let read_pending_confirms config : pending_confirm list =
@@ -454,6 +464,19 @@ let upsert_pending_confirm config entry =
              not (String.equal existing.confirm_token entry.confirm_token))
     in
     write (entry :: remaining))
+
+let consume_pending_confirm config (expected : pending_confirm) =
+  with_observed_store_lock config (fun write ->
+    let open Result.Syntax in
+    let* entries = read_pending_confirms_result_unlocked ~write config in
+    let same_token (current : pending_confirm) =
+      String.equal current.confirm_token expected.confirm_token in
+    match List.find_opt same_token entries with
+    | None -> Error "pending confirmation not found or expired"
+    | Some current when current <> expected ->
+        Error "pending confirmation changed since review"
+    | Some _ -> write (List.filter (fun entry -> not (same_token entry)) entries))
+;;
 
 let remove_pending_confirm config confirm_token =
   with_observed_store_lock config (fun write ->

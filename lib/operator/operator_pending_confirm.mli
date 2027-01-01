@@ -54,6 +54,7 @@ val replace_change_observer_if_current :
 
 val pending_confirm_to_yojson : pending_confirm -> Yojson.Safe.t
 val pending_confirm_of_yojson : Yojson.Safe.t -> (pending_confirm, string) result
+val raw_pending_confirms_result : Workspace.config -> (pending_confirm list, string) result
 val raw_pending_confirms : Workspace.config -> pending_confirm list
 val write_pending_confirms :
   Workspace.config -> pending_confirm list -> (unit, string) result
@@ -63,6 +64,9 @@ val read_pending_confirms_result :
 val read_pending_confirms : Workspace.config -> pending_confirm list
 val upsert_pending_confirm :
   Workspace.config -> pending_confirm -> (unit, string) result
+val consume_pending_confirm : Workspace.config -> pending_confirm -> (unit, string) result
+(** Remove the exact live entry that was reviewed. A competing decision, a
+    changed entry or expiration prevents execution. *)
 val remove_pending_confirm : Workspace.config -> string -> (unit, string) result
 val remove_pending_confirms_by_target :
   Workspace.config -> target_type:string -> target_id:string option -> (int, string) result

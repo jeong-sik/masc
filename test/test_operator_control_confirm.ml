@@ -171,7 +171,7 @@ let test_confirm_rejects_unknown_decision () =
                        ( "target_type"
                        , `String Operator_action_constants.workspace_target_type );
                        ("target_id", `Null);
-                       ("payload", `Assoc []);
+                       ("payload", `Assoc ["message", `String "only after explicit authorization"]);
                        ("delegated_tool", `String "masc_broadcast");
                        ("created_at", `String (iso_in_minutes (-5)));
                        ("expires_at", `String (iso_in_minutes 30));
@@ -186,6 +186,15 @@ let test_confirm_rejects_unknown_decision () =
       in
       Alcotest.(check bool) "fixture token is pending before the call" true
         (token_still_pending ());
+      let token = "confirm_token", `String "live-token" in
+      List.iter (fun fields ->
+        let result = Operator_control.confirm_json ~keeper_caller:Keeper_access.Operator_keeper_turn
+                       ctx (`Assoc (token :: fields)) in
+        Alcotest.(check bool) "invalid fields are not implicit confirmation" true (Result.is_error result);
+        Alcotest.(check bool) "invalid fields left the token pending" true (token_still_pending ()))
+        [ ["decision", `Null]; ["decision", `Bool true]; ["decision", `String " "];
+          ["decision", `String ""]; ["decision", `String "deny"; "decision", `String "confirm"];
+          [token; "decision", `String "deny"] ];
       match
         Operator_control.confirm_json ~keeper_caller:Keeper_access.Operator_keeper_turn ctx
           (`Assoc
@@ -208,6 +217,50 @@ let test_confirm_rejects_unknown_decision () =
           Alcotest.(check bool) "pending confirm not consumed by bad decision"
             true
             (token_still_pending ()))
+
+let test_consume_reviewed_entry () =
+  Eio_main.run @@ fun env ->
+  Eio_guard.enable ();
+  ensure_fs env;
+  Eio.Switch.run @@ fun sw ->
+  let base_dir = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base_dir) @@ fun () ->
+  let module Store = Operator_pending_confirm in
+  let config = Workspace.default_config base_dir in
+  ignore (Workspace.init config ~agent_name:(Some "operator"));
+  let ctx = operator_ctx env sw config "operator" in
+  let stage message =
+    ignore (Operator_control.action_json ctx
+      (`Assoc ["action_type", `String "broadcast"; "actor", `String "operator";
+        "payload", `Assoc ["message", `String message]]) |> Result.get_ok)
+  in
+  stage "original";
+  let original = List.hd (Store.raw_pending_confirms config) in
+  let revised = { original with payload = `Assoc ["message", `String "updated"] } in
+  Store.upsert_pending_confirm config revised |> Result.get_ok;
+  Alcotest.(check bool) "stale payload does not consume a replacement" true
+    (Result.is_error (Store.consume_pending_confirm config original));
+  Alcotest.(check bool) "revised payload remains" true (Store.raw_pending_confirms config = [revised]);
+  stage "independent";
+  let other = Workspace.default_config (Filename.concat base_dir ".") in
+  (* Both callers present the same snapshot, even if one reaches the lock
+     only after the other has finished. *)
+  let a, b = Eio.Fiber.pair
+    (fun () -> Store.consume_pending_confirm config revised)
+    (fun () -> Store.consume_pending_confirm other revised) in
+  Alcotest.(check int) "one claimant" 1 (List.length (List.filter Result.is_ok [a; b]));
+  let remaining = Store.raw_pending_confirms config in
+  Alcotest.(check int) "unrelated entry preserved" 1 (List.length remaining);
+  let last = List.hd remaining in
+  Alcotest.(check bool) "independent request remains" false (String.equal last.confirm_token revised.confirm_token);
+  Store.remove_pending_confirm other last.confirm_token |> Result.get_ok;
+  Alcotest.(check bool) "a withdrawn entry is not executable" true
+    (Result.is_error (Store.consume_pending_confirm config last));
+  let expired = { last with created_at = iso_in_minutes (-2); expires_at = Some (iso_in_minutes (-1)) } in
+  Store.write_pending_confirms config [expired] |> Result.get_ok;
+  Alcotest.(check bool) "expiry is checked again at consumption" true
+    (Result.is_error (Store.consume_pending_confirm config expired));
+  Alcotest.(check int) "expired stage retired" 0 (List.length (Store.raw_pending_confirms config))
 
 let test_confirm_keeper_policy_rejection_is_typed () =
   Eio_main.run @@ fun env ->

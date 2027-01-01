@@ -390,7 +390,7 @@ let run ~(config : Workspace.config) ~keeper_name ~(binding : Keeper_memory_writ
     let original = Workspace_memory_terms.for_index query in
     let* alternatives =
       ask ~stage:Expand
-        ~shape:(Shape.closed (Shape.need "alternative_lines"
+        ~shape:(Shape.closed (Shape.need "queries"
           (Workspace_memory_search_plan.alternate_queries ~original)))
         [ "query", `String query; "question", `String question
         ; "max_words", `Int Workspace_memory_terms.max_words

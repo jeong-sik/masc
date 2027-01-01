@@ -53,9 +53,9 @@ val input : (string * Workspace_memory_ledger.pending_fact) list -> Yojson.Safe.
     No source paths, ledger IDs, Keeper names or previously classified text. *)
 
 val alternate_queries : original:string -> string list Argument_shape.t
-(** The same [alternative_lines] field for a single search without a
-    Curator ledger identity. Enforce the shared word and byte allowances
-    before removing index-equivalent spellings, including the original. *)
+(** A JSON array of nonblank queries for one Keeper question. Use the
+    Curator's total word and byte allowances before removing index-equivalent
+    spellings, including the original. No line-oriented encoding. *)
 
 val originals : because:(problem * problem list) -> Workspace_memory_ledger.pending_fact list -> t
 (** If expansion failed, look up the stored words at the standard depth.

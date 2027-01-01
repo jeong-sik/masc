@@ -113,7 +113,7 @@ let sources body =
   |> List.map (fun (n, row) -> string_field "text" row, int_of_string n)
 ;;
 
-let plan lines = `Assoc [ "alternative_lines", `String lines ]
+let plan queries = `Assoc [ "queries", `List (List.map (fun query -> `String query) queries) ]
 let verdict ?opposing word numbers =
   let refs ids = `List (List.map (fun i -> `Int i) ids) in
   let other = match opposing with None -> [] | Some ids -> ["opposing_sources", refs ids] in
@@ -155,7 +155,7 @@ let alternate_only () =
        | Already_absent -> ()
        | Written _ | Already_done | Already_held | Refused _ | Not_a_snapshot _
        | Recovery_required _ | Unavailable _ -> fail "expected an unchanged snapshot");
-      plan "차량\n일몰\n차량"
+      plan ["차량"; "일몰"; "차량"; query]
     | 1 -> verdict "supported" [List.assoc target (sources body)]
     | _ -> fail "unexpected dispatch") in
   let before = search (`Assoc [ "query", `String query ]) |> success in
@@ -165,6 +165,7 @@ let alternate_only () =
   let result = search args |> success in
   let judgments = json_field "judgment" result in
   check string "verdict" "supported" (string_field "verdict" judgments);
+  check int "one original and two additional queries" 3 (int_field "search_count" judgments);
   check bool "outside original page" true (json_field "query_ranks" judgments = `List [`Null]);
   check (list string) "stored evidence" [target] (match_texts result);
   (match F.request_bodies server with
@@ -206,6 +207,11 @@ let transport_refusals () =
   in
   with_reader ~two_models:true ~respond @@ fun ~fx:_ ~remember ~serve ~search ~events ->
   let server = serve (fun _ _ -> fail "no usable answer") in
+  let unstarted = search ask in
+  refused Tool_result.Dependency_unavailable "memory_question_writer_unconfirmed" unstarted;
+  check string "an unverified store cannot claim emptiness" "not_started"
+    (string_field "state" (json_field "memory_writer" (raw unstarted)));
+  remember ~basis:(personal_memory_fixture_basis ()) "Private permit assignment";
   let empty = search ask |> success |> json_field "judgment" in
   check string "the empty store" "no_candidates" (string_field "verdict" empty);
   check int "no plan for the empty store" 0 (F.post_count server);
@@ -222,7 +228,7 @@ let strict_answers () =
   let duplicate_view = "The office confirms today's permit is valid." in
   List.iter (fun claim -> remember claim) [issued; revoked; duplicate_view];
   let answer = ref (verdict "insufficient" []) in
-  let expansion = ref (plan "") in
+  let expansion = ref (plan []) in
   let server = serve (fun _ body ->
     match Json.member "memories" (input body) with
     | `Null -> !expansion
@@ -242,10 +248,15 @@ let strict_answers () =
     ; verdict ~opposing:[2] "supported" [1]; verdict ~opposing:[] "conflicting" [1;2]
     ; verdict "insufficient" [2]; verdict "other" []
     ; `Assoc ["verdict", `String "supported"; "sources", `List [`Int 1]; "text", `String "invented"] ];
-  expansion := plan "one\n\ntwo";
-  refused Tool_result.Dependency_unavailable "memory_question_expansion_failed" (search ask);
+  let many = List.init Workspace_memory_terms.max_words (fun _ -> "word") in
+  List.iter (fun bad ->
+    expansion := bad;
+    refused Tool_result.Dependency_unavailable "memory_question_expansion_failed" (search ask))
+    [ `Assoc [ "queries", `String "one\ntwo" ]; plan ["one"; " "; "two"]; plan ["x\000y"]
+    ; plan ["one"; String.concat " " many]; plan ("word" :: many)
+    ; plan [String.make Workspace_memory_terms.max_query_bytes 'a'; "b"] ];
   check bool "no events for invalid or absent evidence" true (List.is_empty (events ()));
-  expansion := plan "";
+  expansion := plan [];
   let rows = sources (List.nth (F.request_bodies server) 1) in
   let number text = List.assoc text rows in
   answer := verdict ~opposing:[number revoked] "conflicting" [number issued; number duplicate_view];
@@ -274,7 +285,7 @@ let changed ~during_plan =
   remember "The permit is valid today.";
   let server = serve (fun i _ ->
     match i with
-    | 0 -> if during_plan then Rbac.stop_log fx; plan ""
+    | 0 -> if during_plan then Rbac.stop_log fx; plan []
     | 1 -> remember "The permit was revoked."; verdict "supported" [1]
     | _ -> fail "unexpected dispatch") in
   if during_plan then (
@@ -297,7 +308,7 @@ let original_page () =
   let last = List.hd (List.rev original) in
   let _server = serve (fun i body ->
     match i with
-    | 0 -> plan ""
+    | 0 -> plan []
     | 1 ->
       let offered = sources body in
       check (list string) "the entire original page participates"
@@ -339,7 +350,7 @@ let order_withdrawn () =
     (match Registry.unpublish () with
      | Ok () -> ()
      | Error error -> fail (Registry.publication_error_to_string error));
-    plan "") in
+    plan []) in
   let response = search ask in
   refused Tool_result.Dependency_unavailable "memory_question_order_unavailable" response;
   check bool "planning was sent" true
@@ -354,7 +365,7 @@ let cancellation () =
   let asked, send = Eio.Promise.create () in
   let _server = serve (fun i _ ->
     match i with
-    | 0 -> plan ""
+    | 0 -> plan []
     | 1 -> Eio.Promise.resolve send (); Eio.Fiber.await_cancel ()
     | _ -> fail "unexpected dispatch") in
   let finished = ref None in

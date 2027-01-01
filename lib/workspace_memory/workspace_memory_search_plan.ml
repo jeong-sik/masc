@@ -190,9 +190,9 @@ let terms_shape =
 ;;
 
 let alternate_queries ~original =
-  terms_shape
-  |> Shape.checked (fun lines ->
-    alternatives lines |> Result.map_error explain |> Result.map (distinct ~original))
+  Shape.many ~most:Limits.max_words Shape.text
+  |> Shape.checked (fun queries ->
+    alternatives queries |> Result.map_error explain |> Result.map (distinct ~original))
 ;;
 
 let depth_shape =

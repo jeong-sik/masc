@@ -901,7 +901,9 @@ let request_not_ready ?connection ~waited_sec (cause : Keeper_ssh_connection.unr
       Printf.sprintf "ssh %s before the machine was ready" (Process_exit_text.of_status status)
     | Ended_before_ready None -> "the connection closed before the machine was ready"
     | Failed_before_ready reason -> "ssh failed before the machine was ready: " ^ reason
-    | Ended_before_input -> "the SSH channel ended while waiting for a command slot"
+    | Ended_before_input None -> "the SSH channel ended while waiting for a command slot"
+    | Ended_before_input (Some status) ->
+      Printf.sprintf "ssh %s while waiting for a command slot" (Process_exit_text.of_status status)
     | Withdrawn reason -> reason
   in
   String.concat "; "
@@ -2343,7 +2345,7 @@ let send_over_ssh (openssh : openssh) lease ~base_path ~trace ~(answer : probe_a
        in
        if ready_within_sec < patience_sec then Wire_withheld { detail; raw_stderr }
        else Wire_not_ready { detail; raw_stderr }
-     | Other_first_line _ | Ended_before_ready _ | Ended_before_input | Failed_before_ready _ ->
+     | Other_first_line _ | Ended_before_ready _ | Ended_before_input _ | Failed_before_ready _ ->
        Wire_not_ready { detail; raw_stderr })
   | Exited { status; stdout; stderr; connection } ->
     let ended =

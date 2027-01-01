@@ -294,7 +294,7 @@ let test_pool_session_exits_while_waiting_for_admission () =
 case "$2" in
   open) masc-exec-shim --probe && exec cat ;;
   probe) echo ready && exec masc-exec-shim --probe ;;
-  run) echo ready && exit 255 ;;
+  run) echo ready; echo slot-lost >&2; exit 255 ;;
   *) exit 1 ;;
 esac
 |};
@@ -325,11 +325,15 @@ esac
   in
   let receipts = ref [] in
   let on_receipt value = receipts := value :: !receipts in
+  let heard = Buffer.create 32 in
   let result = Fun.protect ~finally:(fun () -> Eio.Promise.resolve finish ()) (fun () ->
-      invoke pending ~on_dispatch ~on_receipt
+      invoke pending ~on_dispatch ~on_receipt ~on_stderr_chunk:(Buffer.add_string heard)
         (fun ~input:_ ~output:_ -> fail "a lost channel was given a request")) in
   (match result with
-   | Error (Stdio.Connection_not_ready _) -> ()
+   | Error (Stdio.Connection_not_ready detail) ->
+     check bool "reported the session exit" true (String_util.contains_substring detail "255");
+     check bool "the caller heard the channel's error" true
+       (String_util.contains_substring (Buffer.contents heard) "slot-lost")
    | Error _ | Ok _ -> fail "the exited channel did not end its own wait");
   check bool "one unsent receipt before the holder returned" true
     (!receipts = [Remote.Execution_unavailable Remote.Connection_not_ready]);

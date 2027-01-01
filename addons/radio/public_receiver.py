@@ -614,7 +614,7 @@ def main(argv=None):
                              "take the page the station publishes while connected, and serve the copy "
                              "online and during a disconnect")
     parser.add_argument("--packages", type=Path,
-                        help="Published radio packages (<base>/.masc/packages/.<installation>.published). "
+                        help="Use receiver_packages from this station's publication receipt. "
                              "When a publish changes the receiver's code, this process replaces itself with "
                              "the receiver in the package the station runs from")
     parser.add_argument("--ffmpeg", type=str, help="Path to ffmpeg binary")

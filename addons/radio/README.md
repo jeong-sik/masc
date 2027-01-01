@@ -3824,8 +3824,10 @@ Each new package includes `radio-retention.toml` in its digest. Only packages
 whose record names the current declaration path by SHA-256 count towards
 `--keep-releases`. Before removing an older candidate the publisher checks
 its complete package digest. An unmarked release stays in place, even after
-the default station is published again with identical options. The public
-receiver can keep using its existing `--packages` directory.
+the default station is published again with identical options. The default
+station keeps its public receiver directory. When republishing an older
+station with a separate `--config-dir`, [move its receiver to the directory
+in the receipt](#move-a-receiver-to-a-separate-configuration).
 
 The publisher copies `masc-addon-worker` from the MASC installation into the
 immutable station package. It asks that copy for the publication plan,
@@ -3880,14 +3882,21 @@ to the reviewed ID and apply it between DJ turns.
 
 ```bash
 scripts/install-radio "$@" --dry-run
-scripts/install-radio "$@" --publish "$publish_id"
+receipt=$(scripts/install-radio "$@" --publish "$publish_id") || exit 1
+printf '%s\n' "$receipt"
 ```
+
+The preview and receipt both give `receiver_packages`, the directory
+the public receiver uses for `--packages`. The published `manifest_path`
+is `<receiver_packages>/<digest>/lane.toml`. A preview does not create
+that directory. Change the supervisor only after a successful publication.
 
 The ID covers the existing declaration and patch and their proposed contents.
 If either has changed, inspect a fresh preview. Concurrent publishers serialize
 on the configuration directory. An unchanged installation keeps both files.
 The installer writes the patch first and restores it if the declaration write
-fails. After a process crash, inspect both files and preview again. The
+fails. If a preview reports an interrupted publication, follow the recovery
+procedure above before preparing a new plan. The
 receipt proves publication on disk. Check the active worker and the live
 queue separately before sending a new segment. To roll back, revert the
 change on main and publish the reviewed revision through the same path.
@@ -5075,8 +5084,11 @@ requests follow their usual routes.
 The receiver's own release still answers schedule and on-air requests
 during a disconnect. A publish that changes those answers, or adds or
 removes a page file, needs the receiver's code replaced as well. Add
-`--packages <base>/.masc/packages/.<installation>.published` to the receiver
-command and it does that itself. The station names the package it runs from
+`--packages "$RECEIVER_PACKAGES"` to the receiver command. Use the absolute
+`receiver_packages` value from the publication receipt for this station.
+The default configuration uses `<base>/.masc/packages/.<installation>.published`.
+An installation with a separate configuration has its own directory under
+`<base>/.masc/packages`. The station names the package it runs from
 on each schedule answer. When that package holds other receiver code, the
 receiver starts it with `--check`. After the check finishes, a new schedule
 request must confirm the same package before the receiver switches. The
@@ -5105,14 +5117,49 @@ to a new directory outside the publish tree. Keep that copy as `PACKAGE` in
 the supervisor command on every restart.
 
 ```sh
-"$PYTHON" -B - "$PACKAGE" "$RADIO_HOME/public-receiver/start" <<'PY'
-import shutil
-import sys
-
-shutil.copytree(sys.argv[1], sys.argv[2])
-PY
-PACKAGE="$RADIO_HOME/public-receiver/start"
+START="$RADIO_HOME/public-receiver/start"
+(
+  umask 077
+  mkdir -p "$RADIO_HOME/public-receiver" &&
+    mkdir "$START" &&
+    cp -RPp "$PACKAGE/." "$START/"
+) || exit 1
+PACKAGE="$START"
 ```
+
+### Move a receiver to a separate configuration
+
+Before the first republication of a station with a separate `--config-dir`,
+its receiver may still use the default station's directory. Keep a copy of
+its original supervisor command and its startup release. The station installer
+does not edit or restart the supervisor.
+
+1. Preview with the station's existing options, including `--config-dir`.
+   Compare `receiver_packages` with the receiver's current `--packages` value.
+   The preview names the destination. The running receiver still uses its old
+   directory.
+2. Publish using the reviewed ID and save the receipt as shown above.
+   Read the path from that receipt. A receiver pointed at the shared directory
+   cannot find the new digest. It keeps running its original code.
+3. Check the published receiver with its own directory and the station's real
+   origin, ports and data path. The command below opens no listening socket.
+
+```sh
+RECEIVER_PACKAGES=$(printf '%s\n' "$receipt" | jq -er '.receiver_packages') || exit 1
+DIGEST=$(printf '%s\n' "$receipt" | jq -er '.digest') || exit 1
+"$PYTHON" -B "$RECEIVER_PACKAGES/$DIGEST/public_receiver.py" \
+  --origin https://radio.example.org --public-port 19424 \
+  --listen-port 19426 --data-dir "$RADIO_HOME" --serve-site \
+  --packages "$RECEIVER_PACKAGES" --check
+```
+
+4. After that check succeeds, put the literal absolute path from
+   `RECEIVER_PACKAGES` in the supervisor's `--packages` argument. Keep its
+   separate startup copy, the tunnel and the other arguments. Restart only
+   this receiver. Verify **Public receiver code** and **Public receiver page**
+   on the station after the next schedule polls. Later publications of this
+   configuration keep this directory. If you restore the old station
+   declaration, also restore the receiver's previous `--packages` value.
 
 If the log shows the same handover again and again, the published receiver
 loads but stops after it starts. Publish the previous radio to end it.

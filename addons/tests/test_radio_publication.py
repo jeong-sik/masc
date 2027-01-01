@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import ast
+import asyncio
 import filecmp
 import hashlib
 import json
@@ -234,6 +235,8 @@ class PublishTests(unittest.TestCase):
         result = self.install(*args, "--publish", preview["publish_id"])
         self.assertEqual(result["gc"]["errors"], [])
         manifest = Path(result["manifest_path"])
+        self.assertEqual(result["receiver_packages"], preview["receiver_packages"])
+        self.assertEqual(Path(result["receiver_packages"]) / result["digest"] / "lane.toml", manifest)
         os.utime(manifest.parent, (port, port))
         return manifest
 
@@ -290,13 +293,17 @@ class PublishTests(unittest.TestCase):
         self.assertEqual({p.name for p in published.iterdir()}, {seed[-1], summary["digest"]})
         self.assertEqual({p.name for p in receiver.iterdir()}, {f"{3:064x}", f"{4:064x}"})
 
-    def test_shared_package_of_an_older_custom_declaration_survives_primary_retention(self):
+    def shared_installations(self):
         primary = self.publish_version(19001)
-        other = self.base / "outside" / "alternate-config"
+        other = self.base / "outside" / "alternate config"
         custom = self.publish_version(19002, "--config-dir", str(other))
         declaration = other / "lane-addons" / "radio.toml"
         legacy = self.earlier_package(declaration, custom, ("radio-retention.toml",))
         self.assertEqual(legacy.parents[1], primary.parents[1])
+        return primary, other, declaration, legacy
+
+    def test_shared_package_of_an_older_custom_declaration_survives_primary_retention(self):
+        primary, _, declaration, legacy = self.shared_installations()
         os.utime(legacy.parent, (1, 1))
         prior = declaration.read_bytes(), legacy.stat().st_ino, legacy.read_bytes()
         public = self.workspace / "packages" / "radio"
@@ -313,6 +320,59 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(Path(tomllib.loads(declaration.read_text())["manifest_path"]).resolve(strict=True), legacy)
         self.assertFalse((legacy.parent / "radio-retention.toml").exists())
         self.assertTrue((public / legacy.parent.name / "lane.toml").samefile(legacy))
+
+    def test_receiver_can_follow_the_first_republication_of_a_custom_station(self):
+        from public_receiver import Successor
+        from receiver_version import offered_package, package_code, package_headers
+
+        primary, other, declaration, legacy = self.shared_installations()
+        shared = legacy.parents[1]
+        startup = self.base / "receiver-start"
+        shutil.copytree(legacy.parent, startup)
+        code = package_code(startup, ["public_receiver", "web", "store"])
+        self.assertIn("public_receiver", code)
+        checked = []
+
+        def listener(packages):
+            def command(script):
+                checked.append(script)
+                return [sys.executable, "-B", str(script), "--origin", "https://radio.example",
+                        "--public-port", "19002", "--listen-port", "19003", "--data-dir", str(self.base),
+                        "--serve-site", "--packages", str(packages)]
+            return Successor(packages, code, command)
+
+        running = listener(shared)
+        initial = offered_package(package_headers(legacy.parent))
+        self.assertEqual(initial, legacy.parent.name)
+        asyncio.run(running.prepare(initial))
+        self.assertIsNone(running.checked_package)
+        with (self.repo / "addons/radio/public_receiver.py").open("a", encoding="utf-8") as source:
+            source.write("\n# A new receiver release.\n")
+        self.release("Publish new receiver code for the custom station")
+        args = ["--config-dir", str(other), "--web-port", "19002"]
+        before = declaration.read_bytes()
+        plan = self.install(*args, "--dry-run")
+        self.assertEqual(declaration.read_bytes(), before)
+        report = self.install(*args, "--publish", plan["publish_id"])
+        packages = Path(report["receiver_packages"])
+        self.assertEqual(packages, Path(plan["receiver_packages"]))
+        self.assertNotEqual(packages, shared)
+        current = Path(tomllib.loads(declaration.read_text())["manifest_path"]).parent
+        offered = offered_package(package_headers(current))
+        self.assertEqual(offered, report["digest"])
+        self.assertEqual(current, packages / offered)
+        # The old process stays restricted to its configured directory.
+        # Build the successor for that same startup copy with the new path.
+        # Its actual --check subprocess opens no listening socket.
+        asyncio.run(running.prepare(offered))
+        self.assertIsNone(running.checked_package)
+        self.assertEqual(checked, [])
+        restarted = listener(packages)
+        asyncio.run(restarted.prepare(offered))
+        self.assertEqual(restarted.checked_package, offered)
+        self.assertEqual(checked, [current / "public_receiver.py"])
+        self.assertTrue(legacy.is_file())
+        self.assertTrue(primary.is_file())
 
     def test_retention_cannot_retire_another_configuration_of_the_same_station(self):
         other = ["--config-dir", str(self.base / "studio-config")]

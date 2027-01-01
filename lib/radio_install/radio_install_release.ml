@@ -52,6 +52,7 @@ let report ~(options : Options.t) ~(plan : Plan.t) ~manifest_path ~digest ~sourc
     "source_commit", (match source_commit with Some commit -> `String commit | None -> `Null);
     "publish_id", `String receipt.publish_id; "changed", `Bool receipt.changed;
     "manifest_path", `String manifest_path; "declaration_path", `String (declaration home);
+    "receiver_packages", `String (releases home);
     "patch_path", `String (patch home); "patch_preserved", `Bool preserved;
     "added_cables", plan.added_cables; "removed_cables", plan.removed_cables;
     "webhook_changes", `String plan.webhook_changes;

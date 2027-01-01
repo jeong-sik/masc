@@ -1,3 +1,4 @@
+import { isHostClock } from './host-clock.mjs'
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { createInterface } from 'node:readline'
@@ -145,10 +146,10 @@ export function openPlayback({ path, output, midiOutput, midiBindings, midiClipP
             || event.source?.ppq !== midiClipSource.ppq || clipDuration !== null && clipDuration !== event.durationNanoseconds
             || clipSetup !== null && clipSetup !== event.setupNanoseconds) throw new Error('Native Clip state differs from the admitted clock, source or protocol')
       }
-      if (mixed && (event.format !== format || event.clock?.kind !== 'mach-host-time')) throw new Error('Missing combined arrangement clock')
+      if (mixed && (event.format !== format || !isHostClock(event.clock))) throw new Error('Missing combined arrangement clock')
       if (frameRange && (event.frameRange?.offsetFrames !== frameRange.offsetFrames
           || event.frameRange?.frameCount !== frameRange.frameCount)) throw new Error('Playback PCM window differs from the selected source frames')
-      if (format === 'capture-audio-arrangement' && (event.format !== format || event.clock?.kind !== 'mach-host-time')) throw new Error('Missing captured audio arrangement clock')
+      if (format === 'capture-audio-arrangement' && (event.format !== format || !isHostClock(event.clock))) throw new Error('Missing captured audio arrangement clock')
       if (midiBindings !== undefined) {
         if (loop && ['capture-arrangement', 'hybrid-arrangement'].includes(format)) {
           // Only reached raw-UMP effects open destinations. The native owner

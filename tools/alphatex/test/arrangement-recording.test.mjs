@@ -45,6 +45,20 @@ test('recording after seek uses the actual offset and nanosecond MIDI epoch with
   assert.ok(BigInt(fractional.alignment.roundingHostTicks.numerator) >= 0n)
   assert.ok(BigInt(fractional.alignment.roundingHostTicks.numerator) < BigInt(fractional.alignment.roundingHostTicks.denominator))
 })
+test('places Linux audio in local nanoseconds and rejects a Mach anchor at the same nominal rate', () => {
+  const project = newArrangement({ tempo: 120 }), asset = source()
+  const linux = { kind: 'linux-monotonic', numer: 1, denom: 1 }
+  Object.assign(asset.manifest.clock, linux)
+  const clock = { ...linux, anchor: String(origin), position: 0 }
+  const region = recordedRegion(project, asset, { duration: 10, clock })
+  assert.equal(region.position, 0)
+  assert.equal(region.offset, '0')
+  for (const kind of ['mach-host-time', 'mach-nanoseconds']) {
+    assert.throws(() => recordedRegion(project, asset, { duration: 10, clock: { ...clock, kind } }), /timebases/)
+  }
+  assert.throws(() => recordingEpoch({ kind: 'playing', duration: 10, clock: { ...clock, numer: 125 } }))
+})
+
 test('no floating or mismatched clock can admit arrangement recording', () => {
   for (const event of [{ kind: 'paused' }, { kind: 'playing', clock: { kind: 'mach-host-time', anchor: Number(origin), position: 0, numer: 125, denom: 3 } },
     { kind: 'playing', loop: true, ...epoch(origin) }, { kind: 'playing', ...epoch(origin), clock: { ...epoch(origin).clock, denom: 0 } }]) assert.throws(() => recordingEpoch(event))

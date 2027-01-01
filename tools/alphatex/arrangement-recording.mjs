@@ -1,3 +1,4 @@
+import { isHostClock, sameHostTimebase } from './host-clock.mjs'
 import { captureRange, captureRegionTime } from './capture-time.mjs'
 import { editArrangement, validateArrangement } from './arrangement.mjs'
 import { validateLoop } from './arrangement-loop.mjs'
@@ -21,10 +22,9 @@ const uint64 = value => {
 }
 export function recordingEpoch(event) {
   const clock = event?.clock
-  if (event?.kind !== 'playing' || !['mach-host-time', 'mach-nanoseconds'].includes(clock?.kind)) throw new Error('Start arrangement playback before recording')
+  if (event?.kind !== 'playing' || (clock?.kind !== 'mach-nanoseconds' && !isHostClock(clock))) throw new Error('Start arrangement playback before recording')
   uint64(clock.anchor); rational(clock.position); rational(event.duration)
   if (clock.position >= event.duration) throw new Error('Arrangement playback has ended')
-  if (clock.kind === 'mach-host-time' && ![clock.numer, clock.denom].every(value => Number.isSafeInteger(value) && value > 0)) throw new Error('Missing playback clock timebase')
   if (event.loop) {
     const cycle = clock.cycle
     if (cycle?.kind === 'project') {
@@ -37,6 +37,15 @@ export function recordingEpoch(event) {
   return { clock: structuredClone(clock), duration: event.duration, ...(event.loop ? { loop: true } : {}), ...(event.end === undefined ? {} : { end: event.end }) }
 }
 
+// Only the Darwin MIDI transport publishes an already converted uptime.
+// Other transport anchors and end points are in native capture ticks.
+function checkPlaybackClock(clock, source) {
+  const same = clock.kind === 'mach-nanoseconds'
+    ? isHostClock(source) && source.kind === 'mach-host-time'
+    : sameHostTimebase(clock, source)
+  if (!same) throw new Error('Recording and playback timebases disagree')
+}
+
 // Inward placement on the document's quarter-note tick lattice. The complete
 // take remains an asset; only its placed region loses sub-tick pre-roll/tail.
 // Return the measured rounding error as a rational host-tick count for audit.
@@ -45,7 +54,7 @@ export function recordedRegion(project, asset, epoch) {
   const checked = recordingEpoch({ kind: 'playing', loop: false, ...epoch })
   const { clock, duration } = checked, source = asset.manifest.clock
   const range = captureRange(asset), origin = BigInt(range.origin), n = BigInt(source.numer), d = BigInt(source.denom)
-  if (clock.kind === 'mach-host-time' && (clock.numer !== source.numer || clock.denom !== source.denom)) throw new Error('Recording and playback timebases disagree')
+  checkPlaybackClock(clock, source)
   // Express the playback anchor in the source clock as a rational, including
   // the nanosecond epoch used by a standalone MIDI arrangement.
   const an = uint64(clock.anchor) * (clock.kind === 'mach-nanoseconds' ? d : 1n)
@@ -89,14 +98,14 @@ export function recordedLoopRegions(project, asset, epoch, correction = { kind: 
   const loop = validateLoop(project.playbackLoop), { clock } = checked, source = asset.manifest.clock
   const cycle = clock.cycle
   if (cycle.kind === 'project' && (cycle.start !== loop.start || cycle.end !== loop.end || cycle.ppq !== project.ppq || cycle.tempo !== project.tempo)) throw new Error('Project changed its recording cycle')
-  if (clock.kind === 'mach-host-time' && (clock.numer !== source.numer || clock.denom !== source.denom)) throw new Error('Recording and playback timebases disagree')
+  checkPlaybackClock(clock, source)
   validateRecordingCorrection(correction); recordingCorrectionCapture(correction, asset.manifest)
   const range = captureRange(asset), origin = BigInt(range.origin)
   let extent = BigInt(range.extent)
   const nativeTick = ratio(BigInt(source.numer), BigInt(source.denom))
-  const anchor = clock.kind === 'mach-host-time' ? multiply([uint64(clock.anchor), 1n], nativeTick) : [uint64(clock.anchor), 1n]
+  const anchor = clock.kind !== 'mach-nanoseconds' ? multiply([uint64(clock.anchor), 1n], nativeTick) : [uint64(clock.anchor), 1n]
   if (checked.end !== undefined) {
-    const end = clock.kind === 'mach-host-time' ? multiply([uint64(checked.end), 1n], nativeTick) : [uint64(checked.end), 1n]
+    const end = clock.kind !== 'mach-nanoseconds' ? multiply([uint64(checked.end), 1n], nativeTick) : [uint64(checked.end), 1n]
     const stop = divide(subtract(end, multiply([origin, 1n], nativeTick)), nativeTick)
     const bound = ceil(...stop); if (bound < extent) extent = bound
   }

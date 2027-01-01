@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, copyFile, symlink, writeFile, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, readdir, copyFile, symlink, writeFile, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, dirname, delimiter } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
@@ -19,9 +19,12 @@ const packet = words => ({ kind: 'midi', source: '10', protocol: 2, timestampOri
 async function runtime({ pcm = 'paced', vst = 'valid' } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'monitor-worker-'))
   const trace = join(directory, 'events.jsonl'), workers = []
-  for (const file of ['synth-stream.mjs', 'soundfont-stream.mjs', 'soundfont_stream.py', 'soundfont_host.py', 'step-monitor.mjs', 'step-monitor-worker.mjs', 'step-monitor-session.mjs',
-    'render-midi-clock.mjs', 'exact-time.mjs', 'phrase-backing.mjs', 'sequencer-project.mjs', 'tick-units.mjs', 'note-quantize.mjs', 'note-overlap.mjs', 'project-sound.mjs', 'pcm-output.mjs', 'vst-stream.mjs', 'vst-host.mjs', 'session-data.mjs', 'ump-packets.mjs', 'capture-time.mjs', 'wave-file.mjs']) {
-    await copyFile(new URL(`../${file}`, import.meta.url), join(directory, file))
+  // Mirror the installer's top-level JS and Python runtime. Keep each
+  // worker isolated without maintaining a second list of transitive imports.
+  const source = fileURLToPath(new URL('../', import.meta.url))
+  for (const file of await readdir(source, { withFileTypes: true })) {
+    if (!file.isFile() || !(file.name.endsWith('.mjs') || file.name.endsWith('.py'))) continue
+    await copyFile(join(source, file.name), join(directory, file.name))
   }
   await symlink(fileURLToPath(new URL('../node_modules', import.meta.url)), join(directory, 'node_modules'), 'dir')
   // Both fakes sit where the installed runtime keeps the real helpers.

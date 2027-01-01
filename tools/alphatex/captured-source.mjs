@@ -1,3 +1,4 @@
+import { isHostClock } from './host-clock.mjs'
 import { captureRange } from './capture-time.mjs'
 import { recordingCorrectionCapture } from './recording-correction.mjs'
 import { validateUmpEdits } from './ump-source.mjs'
@@ -19,8 +20,7 @@ export function validateCaptureManifest(manifest) {
       || manifest.state === 'recorded' && manifest.failure != null
       || manifest.state === 'failed' && (typeof manifest.failure !== 'string' || !manifest.failure)) throw new Error('Invalid captured take manifest')
   const clock = manifest.clock
-  if (clock?.kind !== 'mach-host-time' || !Number.isSafeInteger(clock.numer) || clock.numer <= 0
-      || !Number.isSafeInteger(clock.denom) || clock.denom <= 0) throw new Error('Invalid captured host clock')
+  if (!isHostClock(clock)) throw new Error('Invalid captured host clock')
   uint64(clock.requestedStart); uint64(manifest.audioFrames); uint64(manifest.midiPacketCount)
   if (clock.firstAudioHostTime !== null) uint64(clock.firstAudioHostTime)
   if ((BigInt(manifest.audioFrames) > 0n) !== (clock.firstAudioHostTime !== null)) throw new Error('Captured audio origin disagrees with frame total')

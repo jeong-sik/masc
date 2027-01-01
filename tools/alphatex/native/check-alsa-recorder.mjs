@@ -43,6 +43,8 @@ try {
     const directory = join(root, 'take')
     const take = native('record', '--input', found.id, '--directory', directory, '--midi', through.id)
     await take.until(has(take, 'recording'), 'recording')
+    const started = take.json().find(event => event.kind === 'recording').clock
+    assert.deepEqual([started.kind, started.numer, started.denom], ['linux-monotonic', 1, 1])
     const [destination] = JSON.parse(spawnSync(join(installed, 'music-midi'), ['destinations'], { encoding: 'utf8' }).stdout).destinations
       .filter(entry => entry.name === 'Midi Through Port-0')
     const timeline = join(root, 'phrase.json')
@@ -61,6 +63,8 @@ try {
     const session = JSON.parse(await readFile(join(directory, 'session.json'), 'utf8'))
     assert.deepEqual([session.state, session.failure, session.sampleRate, session.channels], ['recorded', null, rate, 2])
 
+    assert.deepEqual([session.clock.kind, session.clock.numer, session.clock.denom, session.clock.requestedStart],
+      [started.kind, started.numer, started.denom, started.requestedStart])
     const samples = await recorded(directory)
     assert.equal(String(samples.length), session.audioFrames)
     assert.ok(samples.length > rate / 2)

@@ -1,6 +1,7 @@
 // Captured regions use the original host-clock tick domain. Absolute UInt64
 // origins and source frame counts never pass through Number. Only derived
 // display/scheduling seconds cross that boundary.
+import { sameHostTimebase } from './host-clock.mjs'
 import { binary } from './exact-time.mjs'
 import { validateRenderClock } from './render-midi-clock.mjs'
 
@@ -15,9 +16,7 @@ export function validatePracticeMetadata(value) {
       || typeof input.source?.id !== 'string' || !Number.isInteger(Number(input.source.id))
       || String(Number(input.source.id)) !== input.source.id || Number(input.source.id) < -2147483648 || Number(input.source.id) > 2147483647
       || typeof input.source.name !== 'string') throw new Error('Invalid practice MIDI source')
-  const clock = input.clock, output = value.renderClock.clock
-  if (clock?.kind !== 'mach-host-time' || ![clock.numer, clock.denom].every(n => Number.isInteger(n) && n > 0 && n <= 0xffffffff)
-      || BigInt(clock.numer) * BigInt(output.denom) !== BigInt(output.numer) * BigInt(clock.denom)) throw new Error('Practice host timebases disagree')
+  if (!sameHostTimebase(input.clock, value.renderClock.clock)) throw new Error('Practice host timebases disagree')
   const count = practiceUnsigned(value.packets), frames = practiceUnsigned(value.renderedFrames)
   if (frames < practiceUnsigned(value.renderClock.anchor.frame)) throw new Error('Practice render total precedes its anchor')
   if (!value.midiTime || Object.keys(value.midiTime).length !== 2) throw new Error('Invalid practice MIDI bounds')

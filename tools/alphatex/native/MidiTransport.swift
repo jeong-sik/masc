@@ -1506,7 +1506,12 @@ final class MidiTransport {
                                   "loop": loop, "maximumLateness": maximumLateness]
         if let destination { value["device"] = destination.json }
         if timeline.arrangement { value["format"] = "midi-arrangement"; value["regions"] = timeline.regions.count }
-        if timeline.arrangement { value["clock"] = ["kind": "mach-nanoseconds", "anchor": String(anchor), "position": offset] }
+        if timeline.arrangement {
+            var clock = HostClock.uptimeJSON
+            clock["anchor"] = String(anchor)
+            clock["position"] = offset
+            value["clock"] = clock
+        }
         if timeline.arrangement, loop, var clock = value["clock"] as? [String: Any] {
             clock["cycle"] = ["kind": "seconds", "duration": timeline.duration]; value["clock"] = clock
         }

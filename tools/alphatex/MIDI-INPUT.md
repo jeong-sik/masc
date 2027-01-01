@@ -25,6 +25,11 @@ The `ready` promise resolves to:
 {"kind":"midi-input","schemaVersion":1,"protocol":2,"source":{"id":"10","name":"Keyboard"},"clock":{"kind":"mach-host-time","numer":125,"denom":3}}
 ```
 
+This example uses Darwin host ticks. Linux uses
+`{"kind":"linux-monotonic","numer":1,"denom":1}` for nanoseconds from
+`CLOCK_MONOTONIC`. Use the same clock domain when pairing MIDI events with
+a PCM render anchor, including when both timebases have a 1:1 ratio.
+
 The port requests MIDI protocol 2. CoreMIDI converts source protocols as needed;
 this does not assert that a connected keyboard speaks native MIDI 2. Every
 CoreMIDI-delivered UMP word is retained, including messages other than notes.

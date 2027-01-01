@@ -53,6 +53,17 @@ control thread emits one source-render clock observation:
 {"kind":"clock","schemaVersion":1,"device":{"id":"UID","name":"Output"},"sampleRate":48000,"clock":{"kind":"mach-host-time","numer":125,"denom":3},"anchor":{"frame":"0","hostTime":"9007199254740997"}}
 ```
 
+The example shows Darwin host ticks. Linux emits
+`{"kind":"linux-monotonic","numer":1,"denom":1}` for ALSA frame anchors,
+MIDI, and recording timestamps. The timestamps are local to the running
+host. A clock kind alone cannot establish that two files were captured on
+the same machine or during the same boot.
+
+Older Linux recordings labeled their nanoseconds as `mach-host-time`.
+Read those files using their stored units. Do not infer a platform from a
+1:1 ratio or join an old clock to a new live Linux anchor. Upgrade the
+native programs and the JS reader together.
+
 The values above are illustrative. `anchor.frame` is the consumed PCM offset at
 the start of that callback; an earlier callback without a valid host timestamp
 can make it nonzero. `anchor.hostTime` comes from the callback's `AudioTimeStamp`,

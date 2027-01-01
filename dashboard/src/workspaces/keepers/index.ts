@@ -561,6 +561,8 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     unpin: unpinSplitWallKeeper,
     setActive: setSplitWallActiveState,
     setLayout: setSplitWallLayoutState,
+    applyPreset: applySplitWallPreset,
+    openGraphKeeper,
     setPaneKind: setSplitWallPaneKindState,
     clearPins: clearSplitWallPinsState,
   } = splitWall
@@ -702,13 +704,21 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   }, [clearSplitWallPinsState, routeWall])
 
   const handleChangeSplitWallLayout = useCallback(
-    (nextLayout: SplitWallLayout) => {
-      setSplitWallLayoutState(nextLayout)
+    (nextLayout: SplitWallLayout, candidates: readonly string[]) => {
+      applySplitWallPreset(nextLayout, candidates)
       if (routeWall) {
         navigate(splitWallPath(nextLayout), { replace: true })
       }
     },
-    [setSplitWallLayoutState, routeWall],
+    [applySplitWallPreset, routeWall],
+  )
+
+  const handleGraphKeeper = useCallback(
+    (from: string, name: string) => {
+      const next = openGraphKeeper(from, name)
+      if (routeWall && next !== splitWall.state.layout) navigate(splitWallPath(next), { replace: true })
+    },
+    [openGraphKeeper, routeWall, splitWall.state.layout],
   )
 
   const handleOpenFullChatFromWall = useCallback(
@@ -956,6 +966,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
           ? html`
               <${Suspense} fallback=${html`<div className="kp-scroll-pane"><p className="kp-empty" role="status">분할 월을 여는 중…</p></div>`}>
                 <${keeperSplitWall.Component}
+                  key=${`${splitWallKey}:${epoch}`}
                   pinnedNames=${splitWall.state.pinned}
                   rosterItems=${rosterItems}
                   rosterStatus=${roster.kind}
@@ -972,6 +983,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
                   rosterCollapsed=${!mobile && rosterCollapsed}
                   onToggleRoster=${toggleRosterCollapsed}
                   onLayoutChange=${handleChangeSplitWallLayout}
+                  onOpenGraphKeeper=${handleGraphKeeper}
                   onUnpinKeeper=${handleUnpinKeeperFromWall}
                   onOpenFullChat=${handleOpenFullChatFromWall}
                   onExitSplitWall=${handleExitSplitWall}

@@ -56,6 +56,8 @@ let add_routes ~sw ~clock router =
   in
   router
   |> Server_connector_changes.add_routes ~sw ~clock
+  |> Server_route.get Server_route.Read_auth "/api/v1/keepers/fleet-edges"
+       Server_dashboard_http_fleet_edges.handle_get
   |> Server_route.post
        (Server_route.Private_token_permission Masc_domain.CanAdmin)
        "/api/v1/keepers/discord/reply"

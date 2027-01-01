@@ -10,9 +10,11 @@ import {
   makeSignedOutSession,
 } from '../../test-support/auth-session'
 import {
+  applyWorkbenchPreset,
   canActivateSplitWall,
   clearSplitWallPins,
   EMPTY_SPLIT_WALL_STATE,
+  openGraphKeeper,
   paneKindOf,
   parseSplitWallLayout,
   parseSplitWallState,
@@ -47,7 +49,7 @@ describe('keeper-split-wall-state (4-preset workbench & PaneKind persistence)', 
 
   it('exposes exactly the 4 fixed-grid presets and only implemented Stage-3 PaneKinds (zero stubs)', () => {
     expect(WORKBENCH_GRID_PRESETS).toEqual(['1+1', '2-col', '1+2', '2x2'])
-    expect(WORKBENCH_PANE_KINDS).toEqual(['chat', 'code_diff', 'patchbay_monitor'])
+    expect(WORKBENCH_PANE_KINDS).toEqual(['chat', 'code_diff', 'patchbay_monitor', 'collab_graph'])
 
     for (const preset of WORKBENCH_GRID_PRESETS) {
       expect(parseSplitWallLayout(preset)).toBe(preset)
@@ -63,10 +65,53 @@ describe('keeper-split-wall-state (4-preset workbench & PaneKind persistence)', 
     for (const kind of WORKBENCH_PANE_KINDS) {
       expect(parseWorkbenchPaneKind(kind)).toBe(kind)
     }
-    // Future-stage kinds must NOT be accepted in Stage 3 PR 4A
-    expect(parseWorkbenchPaneKind('collab_graph')).toBeNull()
     expect(parseWorkbenchPaneKind('sandbox_pty')).toBeNull()
     expect(parseWorkbenchPaneKind('unknown')).toBeNull()
+  })
+
+  it('applies pane layouts in pin order, fills vacancies and persists a graph without losing other pins', () => {
+    const key = splitWallStorageKey(makeSignedInSession(), 'operator')
+    const start = { ...EMPTY_SPLIT_WALL_STATE, active: true, pinned: ['b', 'a'] }
+    const monitor = applyWorkbenchPreset(start, '1+2', ['a', 'b', 'c', 'd'])
+    expect(monitor).toEqual({
+      pinned: ['b', 'a', 'c'], active: true, layout: '1+2',
+      paneKinds: { a: 'collab_graph', c: 'patchbay_monitor' },
+    })
+    writeSplitWallState(key, monitor)
+    expect(readSplitWallState(key)).toEqual(monitor)
+    const four = applyWorkbenchPreset(monitor, '2x2', ['c', 'd', 'e'])
+    expect(four.pinned).toEqual(['b', 'a', 'c', 'd'])
+    expect(four.paneKinds).toEqual({ a: 'code_diff', c: 'collab_graph', d: 'patchbay_monitor' })
+    const code = applyWorkbenchPreset(four, '1+1', [])
+    expect(code.pinned).toEqual(four.pinned)
+    expect(code.paneKinds).toEqual({ a: 'code_diff' })
+    expect(applyWorkbenchPreset(code, '2-col', []).paneKinds).toEqual({})
+    expect(applyWorkbenchPreset(start, '1+2', []).pinned).toEqual(start.pinned)
+  })
+
+  it('keeps legal Keeper names distinct from inherited object properties', () => {
+    const graph = applyWorkbenchPreset({
+      ...EMPTY_SPLIT_WALL_STATE, active: true, pinned: ['constructor', '__proto__', 'beta'],
+    }, '1+2', [])
+    const saved = parseSplitWallState(JSON.stringify(graph))
+    expect(paneKindOf(saved.paneKinds, 'constructor')).toBe('chat')
+    expect(paneKindOf(saved.paneKinds, '__proto__')).toBe('collab_graph')
+    expect(openGraphKeeper(saved, '__proto__', '__proto__').paneKinds).toEqual({ beta: 'patchbay_monitor' })
+  })
+
+  it('opens a graph peer once, uses a free slot, then reuses only the graph slot on a full wall', () => {
+    const graph = applyWorkbenchPreset({
+      ...EMPTY_SPLIT_WALL_STATE, active: true, pinned: ['a', 'b', 'c'],
+    }, '1+2', [])
+    expect(openGraphKeeper(graph, 'b', 'a')).toBe(graph)
+    expect(openGraphKeeper(graph, 'b', 'c').paneKinds).toEqual({ b: 'collab_graph' })
+    const four = openGraphKeeper(graph, 'b', 'd')
+    expect(four.pinned).toEqual(['a', 'b', 'c', 'd'])
+    expect(four.layout).toBe('2x2')
+    const replaced = openGraphKeeper(four, 'b', 'e')
+    expect(replaced.pinned).toEqual(['a', 'e', 'c', 'd'])
+    expect(replaced.paneKinds).toEqual({ c: 'patchbay_monitor' })
+    expect(openGraphKeeper(replaced, 'b', 'other')).toBe(replaced)
   })
 
   it('enforces bounded 2..4 pin invariants, auto-activation, 4-preset layout transitions, paneKinds, and refusal at limit', () => {
@@ -192,12 +237,6 @@ describe('keeper-split-wall-state (4-preset workbench & PaneKind persistence)', 
     })
     expect(parseSplitWallState(JSON.stringify({ pinned: [123], active: false, layout: '2-col' }))).toEqual(EMPTY_SPLIT_WALL_STATE)
     expect(parseSplitWallState(JSON.stringify({ pinned: ['a', 'b'], active: 'yes', layout: '2-col' }))).toEqual(EMPTY_SPLIT_WALL_STATE)
-    expect(parseSplitWallState(JSON.stringify({
-      pinned: ['a', 'b'],
-      active: true,
-      layout: '2-col',
-      paneKinds: { a: 'collab_graph' },
-    }))).toEqual(EMPTY_SPLIT_WALL_STATE)
     expect(parseSplitWallState(JSON.stringify({
       pinned: ['a', 'b'],
       active: true,

@@ -2,8 +2,6 @@
  * Keepers 4-Preset Fixed-Grid Docking Workbench (`1+1`, `2-col`, `1+2`, `2×2`).
  *
  * - Builds on `KeeperSplitWall` without introducing any new top-level route.
- * - Exposes ONLY implemented Stage-3 `WorkbenchPaneKind`s:
- *   `'chat' | 'code_diff' | 'patchbay_monitor'` (zero stub/placeholder kinds).
  * - Enforces strict per-workbench stream-cap protection via `useWorkbenchStreamPlan`
  *   (`WORKBENCH_LIVE_STREAM_CAP = 2`, backing off to `1` when `view-stream-slot` is
  *   occupied externally, `1` on mobile single-slot mode, `0` when tab is hidden),
@@ -21,6 +19,7 @@ import {
   ExternalLink,
   LayoutGrid,
   MessageSquare,
+  Network,
   PanelLeftOpen,
   PanelTop,
   PinOff,
@@ -31,6 +30,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -87,6 +87,7 @@ import {
 } from './keeper-chat-draft'
 import { OpenWorkRows } from './keeper-chat-live-turn'
 import type { KeeperCodeSidePanelProps } from './keeper-code-side-panel'
+import type { KeeperCollabGraphPaneProps } from './keeper-collab-graph'
 import { keeperHealthLabel, keeperHealthTone, NOT_STARTED_LABEL } from './keeper-health'
 import { interruptKeeperTurnAction } from './keeper-lifecycle-api'
 import { actionNotice, failedAction } from './keeper-lifecycle-feedback'
@@ -100,10 +101,12 @@ import {
   observeRosterContextPct,
 } from './keeper-roster-view'
 import {
+  applyWorkbenchPreset,
   paneKindOf,
   SPLIT_WALL_MAX_PINS,
   WORKBENCH_GRID_PRESETS,
   WORKBENCH_PANE_KINDS,
+  WORKBENCH_PRESET_PANES,
   type SplitWallLayout,
   type WorkbenchPaneKind,
 } from './keeper-split-wall-state'
@@ -128,6 +131,10 @@ const workbenchPatchbayPane = createPreloadableLazy<KeeperWorkbenchPatchbayPaneP
   async () => (await import('./keeper-workbench-patchbay-pane')).KeeperWorkbenchPatchbayPane,
 )
 
+const workbenchGraphPane = createPreloadableLazy<KeeperCollabGraphPaneProps>(
+  async () => (await import('./keeper-collab-graph')).KeeperCollabGraphPane,
+)
+
 function preloadPaneKind(kind: WorkbenchPaneKind): void {
   switch (kind) {
     case 'chat':
@@ -138,20 +145,24 @@ function preloadPaneKind(kind: WorkbenchPaneKind): void {
     case 'patchbay_monitor':
       void workbenchPatchbayPane.preload().catch(() => {})
       return
+    case 'collab_graph':
+      void workbenchGraphPane.preload().catch(() => {})
+      return
   }
 }
 
 const PRESET_META: Readonly<Record<SplitWallLayout, { readonly label: string; readonly title: string }>> = Object.freeze({
-  '1+1': { label: '1+1', title: '상하 1+1 가로 분할' },
-  '2-col': { label: '2열', title: '좌우 2열 분할' },
-  '1+2': { label: '1+2', title: '주 슬롯 1 + 보조 2 스택' },
-  '2x2': { label: '2×2', title: '2×2 4분할 그리드' },
+  '1+1': { label: '코드·채팅', title: '상하 1+1 · 위쪽 채팅, 아래쪽 코드 변경' },
+  '2-col': { label: '듀오 채팅', title: '좌우 2열 · 채팅 두 개' },
+  '1+2': { label: '협업 모니터', title: '1+2 · 채팅, 협업 그래프, 패치베이' },
+  '2x2': { label: '관제 2×2', title: '2×2 · 채팅, 코드 변경, 협업 그래프, 패치베이' },
 })
 
 const PANE_KIND_META: Readonly<Record<WorkbenchPaneKind, { readonly label: string; readonly title: string }>> = Object.freeze({
   chat: { label: '채팅', title: 'Keeper 실시간 대화 · 빠른 전송' },
   code_diff: { label: '코드 · Diff', title: 'Keeper 작업 공간 변경 파일과 Diff' },
   patchbay_monitor: { label: '패치베이', title: '읽기 전용 패치베이 케이블 · 전달 모니터' },
+  collab_graph: { label: '협업', title: 'Keeper 간 위임, 패치베이 전달, 검증 관계' },
 })
 
 function PresetIcon({ preset }: { readonly preset: SplitWallLayout }) {
@@ -175,6 +186,8 @@ function PaneKindIcon({ kind }: { readonly kind: WorkbenchPaneKind }) {
       return html`<${Code2} size=${12} aria-hidden="true" />`
     case 'patchbay_monitor':
       return html`<${Activity} size=${12} aria-hidden="true" />`
+    case 'collab_graph':
+      return html`<${Network} size=${12} aria-hidden="true" />`
   }
 }
 
@@ -256,6 +269,8 @@ export function splitWallAcceptedFeedback(state: KeeperOperationState): TileFeed
 
 export interface SplitWallTileProps {
   readonly keeper: KeeperRosterItem
+  readonly rosterItems?: readonly KeeperRosterItem[]
+  readonly onOpenGraphKeeper?: (from: string, name: string) => void
   readonly turnPreviews: ReadonlySignal<FleetTurnPreviews>
   readonly turnsObservation: KeeperTurnsObservation | null
   readonly turnSnapshot?: TurnSnapshot
@@ -706,6 +721,20 @@ export function SplitWallTile(props: SplitWallTileProps) {
             />
           <//>
         `
+      case 'collab_graph':
+        return html`
+          <${Suspense} fallback=${html`<p role="status">협업 그래프를 여는 중…</p>`}>
+            <${workbenchGraphPane.Component}
+              keeperName=${name}
+              rosterItems=${props.rosterItems ?? [keeper]}
+              streamMode=${streamMode}
+              onOpenKeeper=${(target: string) => {
+                if (props.onOpenGraphKeeper) props.onOpenGraphKeeper(name, target)
+                else onOpenFullChat(target)
+              }}
+            />
+          <//>
+        `
       case 'chat':
         return !canChat
           ? html`
@@ -915,6 +944,7 @@ export function SplitWallTile(props: SplitWallTileProps) {
                   className="kp-wall-pane-btn"
                   data-testid=${`workbench-pane-btn-${kind}`}
                   data-pane-option=${kind}
+                  aria-label=${PANE_KIND_META[kind].label}
                   aria-pressed=${paneKind === kind}
                   title=${PANE_KIND_META[kind].title}
                   onPointerEnter=${() => preloadPaneKind(kind)}
@@ -1073,7 +1103,8 @@ export interface KeeperSplitWallProps {
   readonly patchbayTransport?: Pick<PatchbayTransport, 'loadSnapshot'>
   readonly rosterCollapsed?: boolean
   readonly onToggleRoster?: () => void
-  readonly onLayoutChange: (layout: SplitWallLayout) => void
+  readonly onLayoutChange: (layout: SplitWallLayout, candidates: readonly string[]) => void
+  readonly onOpenGraphKeeper?: (from: string, name: string) => void
   readonly onUnpinKeeper: (name: string) => void
   readonly onOpenFullChat: (name: string) => void
   readonly onExitSplitWall: () => void
@@ -1109,21 +1140,24 @@ export function KeeperSplitWall(props: KeeperSplitWallProps) {
   const epoch = sessionEpoch.value
   const layoutBar = useToggleToolbar(layout)
   const wallRef = useRef<HTMLElement>(null)
+  const [pendingChatFocus, setPendingChatFocus] = useState<string | null>(null)
 
   const [focusedSlotId, setFocusedSlotId] = useState<string | null>(() => pinnedNames[0] ?? null)
   const [recencyOrder, setRecencyOrder] = useState<readonly string[]>(() => pinnedNames.slice(0, 2))
   const [localPaneKinds, setLocalPaneKinds] = useState<Readonly<Record<string, WorkbenchPaneKind>>>(() => paneKinds)
 
   const effectivePaneKinds = onPaneKindChange ? paneKinds : localPaneKinds
+  const template = WORKBENCH_PRESET_PANES[layout]
+  const matchesPreset = pinnedNames.length >= template.length
+    && pinnedNames.every((name, i) => paneKindOf(effectivePaneKinds, name) === (template[i] ?? 'chat'))
   const handlePaneKindChange = useCallback(
     (keeperName: string, kind: WorkbenchPaneKind) => {
       if (onPaneKindChange) {
         onPaneKindChange(keeperName, kind)
       } else {
         setLocalPaneKinds((prev) => {
-          const next = { ...prev }
+          const next = { ...prev, [keeperName]: kind }
           if (kind === 'chat') delete next[keeperName]
-          else next[keeperName] = kind
           return next
         })
       }
@@ -1140,7 +1174,7 @@ export function KeeperSplitWall(props: KeeperSplitWallProps) {
     setFocusedSlotId(name)
     setRecencyOrder((prev) => {
       if (prev[0] === name) return prev
-      return [name, ...prev.filter((item) => item !== name)]
+      return [name, ...prev.filter((item) => item !== name)].slice(0, SPLIT_WALL_MAX_PINS)
     })
   }, [])
 
@@ -1189,6 +1223,43 @@ export function KeeperSplitWall(props: KeeperSplitWallProps) {
     () => new Map(rosterItems.map((item) => [item.name, item])),
     [rosterItems],
   )
+
+  const applyPreset = (preset: SplitWallLayout) => {
+    const session = authSession.peek()
+    const candidates = rosterItems.filter(item => !item.declaration && canAccessKeeperChat(item.ownership, session))
+      .map(item => item.name)
+    if (new Set([...pinnedNames, ...candidates]).size < WORKBENCH_PRESET_PANES[preset].length) {
+      pushShellToast('사용할 수 있는 Keeper가 부족해 일부 패널만 열었습니다.', 'warning')
+    }
+    if (!onPaneKindChange) {
+      setLocalPaneKinds(applyWorkbenchPreset({
+        pinned: pinnedNames, active: true, layout, paneKinds: effectivePaneKinds,
+      }, preset, []).paneKinds)
+    }
+    onLayoutChange(preset, candidates)
+  }
+
+  const openGraphKeeper = (from: string, name: string) => {
+    if (!canAccessKeeperChat(rosterByName.get(name)?.ownership, authSession.peek())) return
+    if (!props.onOpenGraphKeeper && !pinnedNames.includes(name)) {
+      onOpenFullChat(name)
+      return
+    }
+    setPendingChatFocus(name)
+    if (props.onOpenGraphKeeper) props.onOpenGraphKeeper(from, name)
+    else handlePaneKindChange(name, 'chat')
+    promoteSlotFocus(name)
+  }
+
+  // A newly pinned Keeper and the mobile single-slot view mount on commit.
+  useLayoutEffect(() => {
+    if (!pendingChatFocus || !wallRef.current) return
+    const tile = Array.from(wallRef.current.querySelectorAll<HTMLElement>('.kp-wall-tile'))
+      .find(item => item.dataset.keeper === pendingChatFocus)
+    const target = tile?.querySelector<HTMLTextAreaElement>('.kp-wall-tile-input:enabled') ?? tile
+    target?.focus()
+    setPendingChatFocus(null)
+  }, [pendingChatFocus])
 
   const budgetTone = streamPlan.documentHidden
     ? 'warn'
@@ -1268,9 +1339,10 @@ export function KeeperSplitWall(props: KeeperSplitWallProps) {
                   className="kp-wall-layout-btn"
                   data-testid=${`split-wall-layout-${preset}`}
                   data-preset=${preset}
-                  title=${PRESET_META[preset].title}
+                  title=${`${PRESET_META[preset].title} · 빈 칸은 목록 순서로 고정하고 남는 칸은 채팅으로 표시`}
                   ...${layoutBar.toggle(preset)}
-                  onClick=${() => onLayoutChange(preset)}
+                  aria-pressed=${matchesPreset && layout === preset}
+                  onClick=${() => applyPreset(preset)}
                 >
                   <${PresetIcon} preset=${preset} />
                   <span>${PRESET_META[preset].label}</span>
@@ -1422,6 +1494,8 @@ export function KeeperSplitWall(props: KeeperSplitWallProps) {
             <${SplitWallTile}
               key=${`tile:${epoch}:${name}`}
               keeper=${keeper}
+              rosterItems=${rosterItems}
+              onOpenGraphKeeper=${openGraphKeeper}
               turnPreviews=${turnPreviews}
               turnsObservation=${turnsObservation}
               turnSnapshot=${turnSnapshot}

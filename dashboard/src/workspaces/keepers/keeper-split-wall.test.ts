@@ -36,7 +36,7 @@ import {
   splitWallAcceptedFeedback,
   SplitWallTile,
 } from './keeper-split-wall'
-import { splitWallStorageKey, writeSplitWallState } from './keeper-split-wall-state'
+import { readSplitWallState, splitWallStorageKey, writeSplitWallState } from './keeper-split-wall-state'
 import { WORKBENCH_PATCHBAY_CACHE_KEY } from './keeper-workbench-patchbay-pane'
 import { WORKBENCH_LIVE_STREAM_CAP } from './keeper-workbench-stream-budget'
 import type { TurnListItem } from './keeper-turns-relay'
@@ -1265,7 +1265,7 @@ describe('KeeperSplitWall & SplitWallTile', () => {
   })
 
   it('switches among all 4 fixed-grid presets with URL replace:true sync, ?view=wall backward compat, and 0 cross-account bleed', async () => {
-    const names = ['alpha', 'beta', 'gamma']
+    const names = ['alpha', 'beta', 'gamma', 'delta', 'epsilon']
     const rosterPayload = {
       keepers: names.map((name) => ({
         name,
@@ -1284,6 +1284,13 @@ describe('KeeperSplitWall & SplitWallTile', () => {
 
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      if (url.includes('/api/v1/keepers/fleet-edges')) {
+        return Response.json({
+          window_s: 3600, max_edges: 200, scope_notice: '현재 권한 범위 내 협업만 표시',
+          truncated: false, degraded_sources: [], nodes: ['alpha', 'epsilon'],
+          edges: [{ source: 'alpha', target: 'epsilon', kind: 'delegation', weight: 2, last_at: Date.now() / 1000 }],
+        })
+      }
       if (isKeepersRosterGqlUrl(url, init)) {
         return Response.json(makeKeepersRosterGqlEnvelope(rosterPayload))
       }
@@ -1319,25 +1326,44 @@ describe('KeeperSplitWall & SplitWallTile', () => {
     const wall = await waitFor(() => view.getByTestId('keeper-split-wall'))
     expect(wall.getAttribute('data-layout')).toBe('1+2')
 
-    // All 4 presets exist in toolbar
-    const presets = ['1+1', '2-col', '1+2', '2x2'] as const
-    for (const preset of presets) {
-      expect(view.getByTestId(`split-wall-layout-${preset}`)).toBeTruthy()
-    }
+    await view.findByTestId('split-wall-tile-beta')
+    // The saved grid is 1+2, but its three chats do not match the monitor preset.
+    expect(view.getByTestId('split-wall-layout-1+2').getAttribute('aria-pressed')).toBe('false')
 
     pushSpy.mockClear()
     replaceSpy.mockClear()
 
     // Switching presets updates grid layout + URL via replace:true (0 history push pollution)
-    for (const preset of ['1+1', '2-col', '2x2', '1+2'] as const) {
+    const arrangements = [
+      ['1+1', ['chat', 'code_diff', 'chat']],
+      ['2-col', ['chat', 'chat', 'chat']],
+      ['2x2', ['chat', 'code_diff', 'collab_graph', 'patchbay_monitor']],
+      ['1+2', ['chat', 'collab_graph', 'patchbay_monitor', 'chat']],
+    ] as const
+    for (const [preset, kinds] of arrangements) {
       fireEvent.click(view.getByTestId(`split-wall-layout-${preset}`))
       await waitFor(() => expect(view.getByTestId('keeper-split-wall').getAttribute('data-layout')).toBe(preset))
       expect(view.getByTestId('split-wall-grid').getAttribute('data-layout')).toBe(preset)
+      const grid = view.getByTestId('split-wall-grid')
+      expect(Array.from(grid.children, tile => tile.getAttribute('data-pane-kind'))).toEqual(kinds)
+      expect(view.getByTestId(`split-wall-layout-${preset}`).getAttribute('aria-pressed')).toBe('true')
     }
     expect(replaceSpy).toHaveBeenCalled()
     expect(pushSpy).not.toHaveBeenCalled()
     expect(window.location.hash).toContain('view=wall')
     expect(window.location.hash).toContain('preset=1%2B2')
+    const graph = await within(view.getByTestId('split-wall-tile-beta')).findByTestId('keeper-collab-graph')
+    const alpha = await within(graph).findByRole('button', { name: 'alpha 채팅 열기' })
+    fireEvent.keyDown(alpha, { key: 'Enter' })
+    const alphaTile = view.getByTestId('split-wall-tile-alpha')
+    expect(alphaTile.dataset.focused).toBe('true')
+    expect(alphaTile.contains(document.activeElement)).toBe(true)
+    expect(readSplitWallState(keyA).paneKinds.beta).toBe('collab_graph')
+    fireEvent.click(within(graph).getByRole('button', { name: 'epsilon 채팅 열기' }))
+    const peer = await view.findByTestId('split-wall-tile-epsilon')
+    expect(peer.dataset.paneKind).toBe('chat')
+    expect(peer.contains(document.activeElement)).toBe(true)
+    expect(readSplitWallState(keyA).pinned).toEqual(['alpha', 'epsilon', 'gamma', 'delta'])
 
     // 2. Switching to account B yields 0 cross-account bleed (wall exits cleanly, account A state intact)
     const acctB = makeSignedInSession({ accountId: 'acct-b', workspaceId: 'ws-1', role: 'admin', csrfToken: 'csrf-b' })
@@ -1410,6 +1436,13 @@ describe('KeeperSplitWall & SplitWallTile', () => {
 
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
+      if (url.includes('/api/v1/keepers/fleet-edges')) {
+        return Response.json({
+          window_s: 3600, max_edges: 200, scope_notice: '현재 권한 범위 내 협업만 표시',
+          truncated: false, degraded_sources: [], nodes: ['alpha', 'beta'],
+          edges: [{ source: 'alpha', target: 'beta', kind: 'patchbay', weight: 1, last_at: Date.now() / 1000 }],
+        })
+      }
       if (url.includes('/api/v1/git/checkouts')) {
         return Response.json({ folders: [{ path: '.', label: 'repo', changes_count: 1 }] })
       }
@@ -1444,12 +1477,13 @@ describe('KeeperSplitWall & SplitWallTile', () => {
     const alphaTile = view.getByTestId('split-wall-tile-alpha')
     const betaTile = view.getByTestId('split-wall-tile-beta')
 
-    // Strictly 3 honest PaneKinds — zero stub collab_graph or sandbox_pty buttons
-    const options = Array.from(
-      within(alphaTile).getByTestId('workbench-pane-kind-switcher').querySelectorAll('button'),
-    ).map((btn) => btn.getAttribute('data-pane-option'))
-    expect(options).toEqual(['chat', 'code_diff', 'patchbay_monitor'])
-    expect(view.container.querySelector('[data-pane-option="collab_graph"]')).toBeNull()
+    fireEvent.click(within(alphaTile).getByTestId('workbench-pane-btn-collab_graph'))
+    const graph = await within(alphaTile).findByTestId('keeper-collab-graph')
+    const openBeta = await within(graph).findByRole('button', { name: 'beta 채팅 열기' })
+    fireEvent.keyDown(openBeta, { key: 'Enter' })
+    expect(betaTile.contains(document.activeElement)).toBe(true)
+    expect(alphaTile.dataset.paneKind).toBe('collab_graph')
+    expect(within(alphaTile).queryByTestId('split-tile-composer')).toBeNull()
     expect(view.container.querySelector('[data-pane-option="sandbox_pty"]')).toBeNull()
 
     // Switch alpha -> code_diff: embeds live KeeperCodeSidePanel

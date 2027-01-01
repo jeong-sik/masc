@@ -1,0 +1,175 @@
+.kp-collab {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+  color: var(--fg-2);
+  font: var(--fs-12) / 1.5 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.kp-collab-head,
+.kp-collab-legend,
+.kp-collab-legend span {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.kp-collab-head {
+  justify-content: space-between;
+}
+
+.kp-collab-head button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-md);
+  color: var(--fg-2);
+  background: var(--bg-1);
+  cursor: pointer;
+}
+
+.kp-collab-head button:hover {
+  background: var(--bg-3);
+  color: var(--fg-1);
+}
+
+.kp-collab-head button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.kp-collab-legend {
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-3);
+}
+
+.kp-collab-legend span {
+  gap: var(--sp-1);
+}
+
+.kp-collab [data-kind="delegation"] { color: var(--info-fg); }
+.kp-collab [data-kind="patchbay"] { color: var(--ok-fg); }
+.kp-collab [data-kind="verification"] { color: var(--warn-fg); }
+
+.kp-collab-legend span::before {
+  content: "";
+  width: 22px;
+  border-top: 2px solid currentColor;
+}
+
+.kp-collab-legend [data-kind="patchbay"]::before { border-top-style: dashed; }
+.kp-collab-legend [data-kind="verification"]::before { border-top-style: dotted; }
+
+.kp-collab p {
+  margin: auto;
+  padding: var(--sp-3);
+}
+
+.kp-collab [role="alert"] { color: var(--err-fg); }
+
+.kp-collab-partial {
+  display: grid;
+  color: var(--warn-fg);
+}
+
+.kp-collab-drawing {
+  min-width: 0;
+  background: var(--bg-0);
+  border: 1px solid var(--line-quiet);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.kp-collab-scroll {
+  display: grid;
+  align-items: center;
+  max-height: 24rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.kp-collab-scroll svg {
+  display: block;
+  margin-inline: auto;
+  width: clamp(22rem, 100%, 29rem);
+  height: auto;
+  text-anchor: middle;
+}
+
+.kp-collab-scroll text,
+.kp-collab-scroll marker path {
+  fill: currentColor;
+}
+
+.kp-collab-link path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+}
+
+.kp-collab-link[data-kind="patchbay"] path { stroke-dasharray: 6 3; }
+.kp-collab-link[data-kind="verification"] path { stroke-dasharray: 2 3; }
+.kp-collab-link[data-muted="true"] { opacity: 0.36; }
+
+.kp-collab-link rect {
+  stroke: currentColor;
+  fill: var(--bg-1);
+}
+
+.kp-collab-node {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--fg-1);
+  outline: none;
+}
+
+.kp-collab-node rect {
+  fill: var(--bg-2);
+  stroke: var(--line-3);
+}
+
+.kp-collab-node[data-current="true"] rect {
+  stroke: var(--theme-accent);
+}
+
+.kp-collab-node[data-active="true"] rect,
+.kp-collab-node:focus-visible rect {
+  stroke: var(--focus);
+  stroke-width: 3;
+  fill: var(--selection-bg);
+}
+
+.kp-collab-detail {
+  display: grid;
+  align-content: start;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-3);
+  border-top: 1px solid var(--line-quiet);
+  background: var(--bg-1);
+  max-height: 8rem;
+  overflow-y: auto;
+}
+
+.kp-collab-detail strong { color: var(--fg-1); }
+
+@media (forced-colors: active) {
+  .kp-collab-scroll svg { forced-color-adjust: none; }
+  .kp-collab-scroll text,
+  .kp-collab-scroll marker path { fill: CanvasText; }
+  .kp-collab-link path { stroke: CanvasText; }
+  .kp-collab-link rect,
+  .kp-collab-node rect { stroke: CanvasText; fill: Canvas; }
+  .kp-collab-link[data-muted="true"] { opacity: 1; }
+  .kp-collab-node[data-current="true"] rect { stroke: LinkText; }
+  .kp-collab-node[data-active="true"] rect,
+  .kp-collab-node:focus-visible rect { stroke: Highlight; fill: Canvas; }
+  .kp-collab-head button:focus-visible { outline-color: Highlight; }
+}

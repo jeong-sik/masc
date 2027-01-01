@@ -24,18 +24,21 @@ export const WORKBENCH_GRID_PRESETS: readonly SplitWallLayout[] = Object.freeze(
   '2x2',
 ])
 
-/**
- * Closed union of implemented Stage-3 workbench pane kinds.
- * Future stages extend this union directly (PR 4B: 'collab_graph', Stage 4 PR 1D: 'sandbox_pty')
- * without exposing unimplemented stubs in the live UI.
- */
-export type WorkbenchPaneKind = 'chat' | 'code_diff' | 'patchbay_monitor'
+export type WorkbenchPaneKind = 'chat' | 'code_diff' | 'patchbay_monitor' | 'collab_graph'
 
 export const WORKBENCH_PANE_KINDS: readonly WorkbenchPaneKind[] = Object.freeze([
   'chat',
   'code_diff',
   'patchbay_monitor',
+  'collab_graph',
 ])
+
+export const WORKBENCH_PRESET_PANES: Readonly<Record<SplitWallLayout, readonly WorkbenchPaneKind[]>> = {
+  '2-col': ['chat', 'chat'],
+  '1+1': ['chat', 'code_diff'],
+  '1+2': ['chat', 'collab_graph', 'patchbay_monitor'],
+  '2x2': ['chat', 'code_diff', 'collab_graph', 'patchbay_monitor'],
+}
 
 export type SplitWallScope = 'operator' | 'personal'
 
@@ -95,8 +98,7 @@ export function parseSplitWallLayout(raw: unknown): SplitWallLayout | null {
 }
 
 export function parseWorkbenchPaneKind(raw: unknown): WorkbenchPaneKind | null {
-  if (raw === 'chat' || raw === 'code_diff' || raw === 'patchbay_monitor') return raw
-  return null
+  return WORKBENCH_PANE_KINDS.find(kind => raw === kind) ?? null
 }
 
 export function splitWallPath(preset?: SplitWallLayout): string {
@@ -109,7 +111,7 @@ export function paneKindOf(
   paneKinds: Readonly<Record<string, WorkbenchPaneKind>> | undefined,
   keeperName: string,
 ): WorkbenchPaneKind {
-  return paneKinds?.[keeperName] ?? 'chat'
+  return paneKinds && Object.hasOwn(paneKinds, keeperName) ? paneKinds[keeperName] ?? 'chat' : 'chat'
 }
 
 function normalizePinned(raw: unknown): readonly string[] | null {
@@ -134,7 +136,7 @@ function normalizePaneKinds(
   if (raw === undefined) return EMPTY_PANE_KINDS
   if (!isRecord(raw)) return null
   const pinnedSet = new Set(pinned)
-  const out: Record<string, WorkbenchPaneKind> = {}
+  const out: Record<string, WorkbenchPaneKind> = Object.create(null)
   let count = 0
   for (const [key, value] of Object.entries(raw)) {
     const kind = parseWorkbenchPaneKind(value)
@@ -153,7 +155,7 @@ function retainPaneKinds(
   const keys = Object.keys(paneKinds)
   if (keys.length === 0) return EMPTY_PANE_KINDS
   const pinnedSet = new Set(pinned)
-  const out: Record<string, WorkbenchPaneKind> = {}
+  const out: Record<string, WorkbenchPaneKind> = Object.create(null)
   let changed = false
   let count = 0
   for (const key of keys) {
@@ -322,16 +324,45 @@ export function setSlotPaneKind(
   if (!state.pinned.includes(keeperName)) return state
   const current = paneKindOf(state.paneKinds, keeperName)
   if (current === kind) return state
-  const next: Record<string, WorkbenchPaneKind> = { ...state.paneKinds }
+  const next: Record<string, WorkbenchPaneKind> = { ...state.paneKinds, [keeperName]: kind }
   if (kind === 'chat') {
     delete next[keeperName]
-  } else {
-    next[keeperName] = kind
   }
   return {
     ...state,
     paneKinds: Object.keys(next).length === 0 ? EMPTY_PANE_KINDS : next,
   }
+}
+
+/** Apply the layout and its contents in a single storage update. Keep existing
+ * pins in order, filling vacancies only from the current readable roster. */
+export function applyWorkbenchPreset(
+  state: SplitWallState,
+  layout: SplitWallLayout,
+  candidates: readonly string[],
+): SplitWallState {
+  const kinds = WORKBENCH_PRESET_PANES[layout]
+  const pinned = [...state.pinned]
+  for (const candidate of candidates) {
+    if (pinned.length >= kinds.length) break
+    if (candidate.trim() !== '' && !pinned.includes(candidate)) pinned.push(candidate)
+  }
+  const paneKinds = Object.fromEntries(pinned.flatMap((name, i) => {
+    const kind = kinds[i] ?? 'chat'
+    return kind === 'chat' ? [] : [[name, kind] as const]
+  }))
+  return { ...state, layout, pinned, paneKinds }
+}
+
+/** A full wall reuses the graph's own slot. Other Keepers' panes and drafts
+ * stay where the operator left them. */
+export function openGraphKeeper(state: SplitWallState, from: string, name: string): SplitWallState {
+  if (!state.pinned.includes(from) || paneKindOf(state.paneKinds, from) !== 'collab_graph'
+    || name.trim() === '') return state
+  if (state.pinned.includes(name)) return setSlotPaneKind(state, name, 'chat')
+  if (state.pinned.length < SPLIT_WALL_MAX_PINS) return togglePinnedKeeper(state, name).state
+  const pinned = state.pinned.map(pin => pin === from ? name : pin)
+  return { ...state, pinned, paneKinds: retainPaneKinds(state.paneKinds, pinned) }
 }
 
 export function clearSplitWallPins(state: SplitWallState): SplitWallState {
@@ -371,6 +402,8 @@ export interface SplitWallController {
   readonly unpin: (name: string) => void
   readonly setActive: (active: boolean) => void
   readonly setLayout: (layout: SplitWallLayout) => void
+  readonly applyPreset: (layout: SplitWallLayout, candidates: readonly string[]) => void
+  readonly openGraphKeeper: (from: string, name: string) => SplitWallLayout
   readonly setPaneKind: (keeperName: string, kind: WorkbenchPaneKind) => void
   readonly clearPins: () => void
 }
@@ -437,11 +470,12 @@ export function useSplitWallState(
         ? scopedRef.current.state
         : readSplitWallState(storageKey)
       const next = updater(base)
-      if (next === base && scopedRef.current.scopeKey === storageKey) return
+      if (next === base && scopedRef.current.scopeKey === storageKey) return base
       writeSplitWallState(storageKey, next)
       const nextScoped = { scopeKey: storageKey, state: next }
       scopedRef.current = nextScoped
       setScoped(nextScoped)
+      return next
     },
     [storageKey],
   )
@@ -466,6 +500,15 @@ export function useSplitWallState(
   const unpin = useCallback((name: string) => commit((prev) => unpinKeeper(prev, name)), [commit])
   const setActive = useCallback((active: boolean) => commit((prev) => setSplitWallActive(prev, active)), [commit])
   const setLayout = useCallback((layout: SplitWallLayout) => commit((prev) => setSplitWallLayout(prev, layout)), [commit])
+  const applyPreset = useCallback(
+    (layout: SplitWallLayout, candidates: readonly string[]) =>
+      commit(prev => applyWorkbenchPreset(prev, layout, candidates)),
+    [commit],
+  )
+  const openFromGraph = useCallback(
+    (from: string, name: string) => commit(prev => openGraphKeeper(prev, from, name)).layout,
+    [commit],
+  )
   const setPaneKind = useCallback(
     (keeperName: string, kind: WorkbenchPaneKind) => commit((prev) => setSlotPaneKind(prev, keeperName, kind)),
     [commit],
@@ -478,6 +521,8 @@ export function useSplitWallState(
     unpin,
     setActive,
     setLayout,
+    applyPreset,
+    openGraphKeeper: openFromGraph,
     setPaneKind,
     clearPins,
   }

@@ -1,5 +1,6 @@
 /** What waits for a Keeper. */
 
+import { DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import type { Result } from '../../lib/result'
 import { type ApiError, apiGet, apiMutate } from '../../core/transport'
 import { waitingRowDetailLines } from './turn-context'
@@ -80,11 +81,14 @@ export function fetchKeeperWaitingInventoryApi(
 ): Promise<Result<KeeperWaitingInventoryData, ApiError>> {
   return apiGet<KeeperWaitingInventoryData>(
     `/api/v1/keepers/${encodeURIComponent(keeper)}/waiting-inventory`,
-    { signal, decode: (raw, status) => decodeWaitingInventory(raw, status, keeper) },
+    { signal, cache: 'no-store', timeoutMs: DEFAULT_GET_TIMEOUT_MS, decode: (raw, status) => decodeWaitingInventory(raw, status, keeper) },
   )
 }
 
-export type Cancellation = { readonly followedUp: boolean; readonly audited: boolean }
+export type Cancellation = {
+  readonly status: 'applied' | 'already_applied' | 'committed_followup_failed'
+  readonly audited: boolean
+}
 
 /** Cancellation can commit before projection or the audit log fails. Neither
  * a generic HTTP success nor an unrelated transition confirms this event. */
@@ -102,8 +106,8 @@ function cancellation(
     case 'applied':
     case 'already_applied':
       if (Object.keys(result).length !== 2) return null
-      return { followedUp: true, audited }
-    case 'committed_followup_failed': return { followedUp: false, audited }
+      return { status: result.status, audited }
+    case 'committed_followup_failed': return { status: result.status, audited }
     default: return null
   }
 }
@@ -117,5 +121,5 @@ export function cancelQueuedEvent(keeper: string, event: QueuedEvent): Promise<R
     source_incarnation: event.source_incarnation,
     operator_operation_id: id,
     reason: 'cancelled on the dashboard',
-  }, { decode: (raw, status) => cancellation(raw, status, keeper, event, id) })
+  }, { timeoutMs: DEFAULT_POST_TIMEOUT_MS, decode: (raw, status) => cancellation(raw, status, keeper, event, id) })
 }

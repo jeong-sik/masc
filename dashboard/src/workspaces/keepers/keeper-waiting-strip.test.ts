@@ -3,7 +3,7 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { resetShellStateForTests } from '../../shell/shell-state'
+import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { fetchKeeperWaitingInventoryApi } from './keeper-waiting-inventory-api'
 import { compactWaitingPreviewText, groupMembers, groupWaitingRows, KeeperWaitingStrip } from './keeper-waiting-strip'
 import type { KeeperWaitingInventoryData, KeeperWaitingRow } from './types'
@@ -278,7 +278,7 @@ describe('taking events out of the queue', () => {
     render(html`
       <${KeeperWaitingStrip}
         inventory=${inventory(rows)}
-        cancel=${cancel && { keeperName: 'sangsu', ...cancel }}
+        cancel=${cancel && { keeperName: 'sangsu', refreshing: false, ...cancel }}
       />
     `, { container: host })
     return [...host.querySelectorAll('button')]
@@ -337,7 +337,6 @@ describe('taking events out of the queue', () => {
     await waitFor(() => expect(host!.querySelector('[role=alert]')?.textContent).toContain('keeper owner is busy'))
     expect(sent).toHaveLength(1)
     expect(onDone).toHaveBeenCalledTimes(1)
-    expect(button!.disabled).toBe(false)
   })
 
   const three = () => [
@@ -373,6 +372,7 @@ describe('taking events out of the queue', () => {
     fireEvent.click(button!)
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1))
     expect(sent.map(([, , body]) => body.source_incarnation)).toEqual([event.source_incarnation, '7'])
+    expect(shellToasts.value.at(-1)?.message).toContain('이전에 적용된 요청 2건을 다시 확인했습니다.')
   })
 
   it.each([
@@ -421,7 +421,7 @@ describe('taking events out of the queue', () => {
     if (cause === 'unmount') unmount()
     else if (cause === 'session') act(() => { bumpSessionEpoch() })
     else render(html`<${KeeperWaitingStrip} inventory=${inventory(rows)}
-      cancel=${{ keeperName: 'sangsu', isTurnRunning: true, onDone }} />`, { container: host! })
+      cancel=${{ keeperName: 'sangsu', refreshing: false, isTurnRunning: true, onDone }} />`, { container: host! })
     await act(async () => { answer() })
     expect(sent).toHaveLength(1)
     expect(onDone).toHaveBeenCalledTimes(cause === 'turn' ? 1 : 0)

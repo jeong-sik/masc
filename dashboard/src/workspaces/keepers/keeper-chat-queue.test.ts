@@ -216,10 +216,90 @@ describe('the queue of a Keeper chat', () => {
       expect(strip()?.textContent).toContain('Board 알림 대기')
       // The previous inventory can be read but cannot authorize a write.
       expect(strip()?.querySelector('button')).toBeNull()
+      // A manual read can recover even if no further change is announced.
       // Who may no longer read the list does not keep it.
-      change()
+      fireEvent.click(chat.getByRole('button', { name: '대기 목록 다시 읽기' }))
       await waitFor(() => expect(strip()).toBeNull())
       expect(problem()).toBe('기다리는 일을 읽지 못했습니다: not yours')
+    } finally {
+      await finishObserver(observer, stream)
+    }
+  })
+
+  it.each(['refused', 'not confirmed'])('waits for a post-write list after a %s cancellation, ignoring an older read', async outcome => {
+    const keeper = makeRosterKeeper()
+    const event = (id: string) => ({ source_ref: id.repeat(64), source_incarnation: '1' })
+    const list = (ids: string[]) => {
+      const members = ids.map(event)
+      const rows = ids.length ? [{
+        keeper_name: keeper.name, source: 'event_queue_pending', waiting_on: 'board_signal',
+        what: 'Board 알림 대기', next_action: '', since: null, due_at: null,
+        detail: { ...members[0], group_count: members.length, group_members: members },
+      }] : []
+      return Response.json({ rows, total_row_count: rows.length, oldest_age_seconds: null })
+    }
+    let observer!: ReadableStreamDefaultController<Uint8Array>
+    let finishSecond!: (response: Response) => void
+    let reads = 0
+    let finishOldRead!: (response: Response) => void
+    let finishLatest!: (response: Response) => void
+    let oldSignal: AbortSignal | null | undefined
+    const sent: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/auth/events') {
+        return new Response(new ReadableStream({ start(c) { observer = c } }), { headers: observerHeaders })
+      }
+      if (url.includes('/waiting-inventory')) {
+        switch (++reads) {
+          case 1: return list(['a', 'b', 'c'])
+          case 2:
+            oldSignal = init?.signal
+            return new Promise<Response>(resolve => { finishOldRead = resolve })
+          case 3: return new Promise<Response>(resolve => { finishLatest = resolve })
+          default: return list([])
+        }
+      }
+      if (url.endsWith('/events/operator')) {
+        const operation = JSON.parse(String(init?.body))
+        sent.push(operation.source_ref)
+        if (sent.length === 2) return new Promise<Response>(resolve => { finishSecond = resolve })
+        return Response.json({
+          schema: 'keeper_event_queue.operator.result.v1', keeper_name: keeper.name, ok: true, operation,
+          result: { status: 'applied', transition_id: 'transition-' + sent.length }, audit: { recorded: true },
+        })
+      }
+      if (url.includes('/chat/operations')) return Response.json(queuedOperations())
+      return Response.json({ messages: [], has_more: false, next_cursor: null })
+    }))
+    const stream = startObserverStream({ autoReconnect: false, fetchImpl: globalThis.fetch })
+    try {
+      await waitFor(() => expect(observerConnected.value).toBe(true))
+      const chat = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+      const strip = await chat.findByTestId('chat-waiting-strip')
+      const button = () => strip.querySelector('button')!
+      fireEvent.click(button())
+      await waitFor(() => expect(sent).toEqual([event('a').source_ref, event('b').source_ref]))
+      observer.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({
+        type: 'keeper_waiting_inventory_changed', keeper_name: keeper.name, queue_kind: 'event_queue',
+      })}\n\n`))
+      await waitFor(() => expect(reads).toBe(2))
+      await act(async () => {
+        finishSecond(outcome === 'refused' ? Response.json({ error: 'busy' }, { status: 409 }) : Response.json({}))
+      })
+      await waitFor(() => expect(reads).toBe(3))
+      expect(oldSignal?.aborted).toBe(true)
+      expect(button().disabled).toBe(true)
+      fireEvent.click(button())
+      await act(async () => { finishOldRead(list(['a', 'b', 'c'])) })
+      expect(button().disabled).toBe(true)
+      fireEvent.click(button())
+      expect(sent).toHaveLength(2)
+      await act(async () => { finishLatest(list(['c'])) })
+      await waitFor(() => expect(button().disabled).toBe(false))
+      fireEvent.click(button())
+      await waitFor(() => expect(chat.queryByTestId('chat-waiting-strip')).toBeNull())
+      expect(sent).toEqual(['a', 'b', 'c'].map(id => event(id).source_ref))
     } finally {
       await finishObserver(observer, stream)
     }

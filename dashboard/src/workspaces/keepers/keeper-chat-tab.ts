@@ -866,8 +866,10 @@ function KeeperChatView(props: KeeperChatTabProps) {
         </div>
 
         ${waiting.problem !== null && html`
-          <div className="ap-error" role="alert" data-testid="chat-waiting-problem">
-            기다리는 일을 읽지 못했습니다: ${waiting.problem}${isStripShown ? ' 아래는 그 전에 읽은 목록입니다.' : ''}
+          <div className="ap-error" role="alert">
+            <span data-testid="chat-waiting-problem">기다리는 일을 읽지 못했습니다: ${waiting.problem}${isStripShown ? ' 아래는 그 전에 읽은 목록입니다.' : ''}</span>
+            <button type="button" className="btn-ghost" disabled=${waiting.refreshing}
+              onClick=${() => reads.restart('waiting')}>대기 목록 다시 읽기</button>
           </div>
         `}
         ${isStripShown && html`
@@ -875,7 +877,9 @@ function KeeperChatView(props: KeeperChatTabProps) {
             key=${JSON.stringify([epoch, keeperName])}
             inventory=${waiting.inventory}
             cancel=${canAdminKeeper && waiting.problem === null
-              ? { keeperName, isTurnRunning: turn.isWorking, onDone: () => reads.refresh('waiting') }
+              ? { keeperName, isTurnRunning: turn.isWorking, refreshing: waiting.refreshing,
+                  // Discard even a pending observer read started before the write finished.
+                  onDone: () => reads.restart('waiting') }
               : undefined}
           />
         `}

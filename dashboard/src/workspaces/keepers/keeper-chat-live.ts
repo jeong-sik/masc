@@ -54,11 +54,13 @@ export function useChatRefresh(): ChatRefresh {
 export interface WaitingRead {
   /** The last list that could be read. It stays when a later read fails. */
   readonly inventory: KeeperWaitingInventoryData | null
+  /** A read requested since this list was received must settle before a write. */
+  readonly refreshing: boolean
   /** Why the latest read failed. */
   readonly problem: string | null
 }
 
-const NOT_READ: WaitingRead = { inventory: null, problem: null }
+const NOT_READ: WaitingRead = { inventory: null, problem: null, refreshing: false }
 
 /**
  * Keeps the chat of one Keeper current: reads what it shows, and reads again
@@ -110,18 +112,19 @@ export function useChatLive(keeperName: string, ownership: KeeperOwnership | und
       const result = await fetchKeeperWaitingInventoryApi(keeperName, run.signal)
       if (!run.isCurrent()) return
       if (result.ok) {
-        setWaiting({ inventory: result.value, problem: null })
+        setWaiting({ inventory: result.value, problem: null, refreshing: reads.isAskedAgain('waiting') })
         return
       }
       const { error } = result
       if (isMoot(error)) return
-      setWaiting(({ inventory }) => ({ inventory: accessLost(error) ? null : inventory, problem: error.message }))
+      setWaiting(({ inventory }) => ({ inventory: accessLost(error) ? null : inventory, problem: error.message, refreshing: false }))
     }
 
     const reads = createChatReads({
       isShown: () => scope.shows(keeperName),
       onAsked: (asked) => {
         if (asked.includes('queue')) markQueueAsked()
+        if (asked.includes('waiting')) setWaiting(last => last.refreshing ? last : { ...last, refreshing: true })
       },
       // Returns the read itself. A read asked for again goes out when the one
       // before it settles, and another `async` around it would delay that.

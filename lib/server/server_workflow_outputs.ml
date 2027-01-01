@@ -93,13 +93,15 @@ type comparison =
   ; standing : Plan.standing
   }
 
-let compare_models ~config ~patches rules =
-  let* () =
-    if rules = [] then Error "파일에 모델 배정이 없습니다."
-    else Masc_result_list.iter (fun rule ->
-      let* permitted = shared ~purpose:Store.Editing ~config rule in
-      if permitted then Ok () else Error "개인 소유 Add-on의 모델 배정은 변경할 수 없습니다.") rules
-  in
+let check_owners ~config ~purpose rules =
+  if rules = [] then Error "파일에 모델 배정이 없습니다."
+  else Masc_result_list.iter (fun rule ->
+    let* permitted = shared ~purpose ~config rule in
+    if permitted then Ok () else Error "개인 소유 Add-on의 모델 배정은 변경할 수 없습니다.") rules
+;;
+
+let compare_models ~config ~purpose ~patches rules =
+  let* () = check_owners ~config ~purpose rules in
   let* source = read ~config in
   let rack = Walks.read ~config ~patches in
   let* routes = Masc_result_list.map (effects rack ~stored:source.rules) rules in
@@ -142,7 +144,7 @@ let plan ~config (file : Server_workflow_toml.t) =
       |> Option.to_result ~none:"invalid name for the model tables" in
   let patches = lazy (Store.projected ~config file.documents) in
   let standing, seen =
-    match compare_models ~config ~patches file.outputs with
+    match compare_models ~config ~purpose:Store.Editing ~patches file.outputs with
     | Ok planned -> planned.standing, Some planned.seen
     | Error reason -> Plan.Refused reason, None
   in
@@ -172,9 +174,9 @@ let apply ~config ~agent rules selections =
   let needs_rack = List.exists (fun (rule : Rules.t) ->
     match rule.route with Patchbay _ -> true | Model _ -> false) rules in
   List.map (fun (row : Apply.chosen) ->
-    let write () =
+    let write ~purpose () =
       let patches = lazy (Store.active_patches ~config) in
-      let+ comparison = compare_models ~config ~patches rules in
+      let+ comparison = compare_models ~config ~purpose ~patches rules in
       if not (Option.equal String.equal row.seen (Some comparison.seen)) then Apply.Conflict
       else match comparison.standing with
         | Plan.Same -> Apply.Unchanged
@@ -183,9 +185,12 @@ let apply ~config ~agent rules selections =
     in
     Store.recorded ~config ~agent row (fun () ->
       if not (String.equal row.name label) then Error "이름이 지정된 Add-on 모델 배정만 저장할 수 있습니다."
-      else if not needs_rack then write ()
+      else if not needs_rack then write ~purpose:Store.Editing ()
       else
+        (* A configuration pass can wait for a container. Let it finish
+           before holding the shared rack, then read the owners again. *)
+        let* () = check_owners ~config ~purpose:Store.Editing rules in
         let config_root = Patchbay_patch_store.config_root_of config in
-        let* result = Patchbay_patch_files.with_lock ~config_root write in
+        let* result = Patchbay_patch_files.with_lock ~config_root (write ~purpose:Store.Rechecking) in
         result)) selections
 ;;

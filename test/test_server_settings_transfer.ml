@@ -2018,6 +2018,12 @@ let test_workflow_personal_output () =
       (standing_word (find_row (workflow_preview config edit) Item.Runtime));
     Alcotest.(check (list string)) "the original preview no longer permits a save" ["refused"]
       (List.map outcome_word (workflow_apply config edit [compared]));
+    let transfer = workflow_file ("version = 1\n" ^ grade_release) in
+    let lock = File_lock_eio.lock_file_path (Patchbay_toml.patches_dir ~config_root:place.config_root) in
+    Alcotest.(check bool) "the rack has not been locked" false (Sys.file_exists lock);
+    Alcotest.(check (list string)) "private output cannot be released" ["refused"]
+      (List.map outcome_word (workflow_apply config transfer [compared]));
+    Alcotest.(check bool) "owner refusal precedes the shared patch lock" false (Sys.file_exists lock);
     Alcotest.(check string) "kept the person's model" original (contents ()))
 ;;
 
@@ -2097,7 +2103,7 @@ when = "any"
           Alcotest.(check string) "instructions as typed" instructions walk.instructions;
           Alcotest.(check bool) "no tools, sites, or memories" true
             (walk.tools = [] && walk.sites = [] && walk.memory = Memory_none);
-          Alcotest.(check bool) "operator authority is explicit" true (Masc.Patchbay_toml.has_operator_authority saved)
+          Alcotest.(check bool) "operator authority is explicit" true (Patchbay_toml.has_operator_authority saved)
         | _ -> Alcotest.fail "one walk")
      | _ -> Alcotest.fail "one patch");
     let proposed = output_change config together in

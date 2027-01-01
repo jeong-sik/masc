@@ -1,10 +1,10 @@
 open Result.Syntax
 
-type purpose = Listing | Editing
+type purpose = Listing | Editing | Rechecking
 
 let shared_addon ~purpose ~config ~installation_id =
   let owner_of = match purpose with
-    | Listing -> Lane_addon_installation_keeper.installation_keeper_owner_now
+    | Listing | Rechecking -> Lane_addon_installation_keeper.installation_keeper_owner_now
     | Editing -> Lane_addon_installation_keeper.installation_keeper_owner in
   let* owner = owner_of ~config ~installation_id in
   match owner with

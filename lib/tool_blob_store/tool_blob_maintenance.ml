@@ -1268,11 +1268,12 @@ let is_foreign_to_dated_tree ~root ~is_day_file ~is_side_file path =
   not (written_by_the_store || is_skippable_scan_name name)
 ;;
 
+type missing_lookup = First | Recheck
+
 (* A first ENOENT cannot settle a listed run: a new input can already be
-   public while its registration still waits to append. After the visit,
-   require both the owner's observation and a second lookup under the
-   original root. Any reappearance, including a link, stops the scan. *)
-let check_removals ~base_path ~path ~directory ~removed entries =
+   public while its registration still waits to append. Keep observing
+   writers through the second lookup and the final root check. *)
+let check_absences ~base_path ~path ~directory ~after_missing entries =
   let open Result.Syntax in
   let failed path reason = Error (Durable_source_stat_failed { path; reason }) in
   let check_root () =
@@ -1286,13 +1287,12 @@ let check_removals ~base_path ~path ~directory ~removed entries =
   in
   let check result entry =
     let* () = result in
-    if not (removed (Filename.basename entry))
-    then failed entry "missing run without a current removal"
-    else
-      match Unix.lstat entry with
-      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
-      | exception Unix.Unix_error (code, fn, arg) -> failed entry (unix_reason fn arg code)
-      | _ -> failed entry "removed run reappeared during scan"
+    match Unix.lstat entry with
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+      after_missing Recheck entry;
+      Ok ()
+    | exception Unix.Unix_error (code, fn, arg) -> failed entry (unix_reason fn arg code)
+    | _ -> failed entry "removed run reappeared during scan"
   in
   match entries with
   | [] -> Ok ()
@@ -1353,7 +1353,7 @@ let scan_live_references ~mode ~on_foreign_file ~after_readdir ~after_missing ~b
       | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
         (match on_missing with
          | Some remember ->
-           after_missing path;
+           after_missing First path;
            remember path;
            Ok references
          | None ->
@@ -1469,12 +1469,22 @@ let scan_live_references ~mode ~on_foreign_file ~after_readdir ~after_missing ~b
       (match retention with
        | No_evictions -> visit ()
        | Observed_evictions { during_scan } ->
+         let open Result.Syntax in
          let missed = ref [] in
          let on_missing entry = missed := entry :: !missed in
-         let result, removed = during_scan ~root:path (visit ~on_missing) in
-         Result.bind result (fun live ->
-           check_removals ~base_path ~path ~directory ~removed !missed
-           |> Result.map (fun () -> live)))
+         let result, removed =
+           during_scan ~root:path (fun () ->
+             let* live = visit ~on_missing () in
+             let* () = check_absences ~base_path ~path ~directory ~after_missing !missed in
+             Ok live)
+         in
+         let* live = result in
+         (* The owner's observation is closed. Use only that immutable
+            evidence to decide which absences it accounts for. *)
+         match List.find_opt (fun entry -> not (removed (Filename.basename entry))) !missed with
+         | None -> Ok live
+         | Some path ->
+           Error (Durable_source_stat_failed { path; reason = "missing run without a current removal" }))
   in
   let context =
     { durable_context with
@@ -1790,9 +1800,11 @@ let scan_resilient ~after_readdir ~after_missing ~base_path ~scope =
     ~scope
 ;;
 
-let live_references_resilient = scan_resilient ~after_readdir:ignore ~after_missing:ignore
+let ignore_missing _ _ = ()
+let live_references_resilient = scan_resilient ~after_readdir:ignore ~after_missing:ignore_missing
 
 module For_testing = struct
+  type nonrec missing_lookup = missing_lookup = First | Recheck
   let live_references_resilient = scan_resilient
 end
 
@@ -1804,7 +1816,7 @@ let live_references ~base_path ~scope =
     collect_live_references
       ~mode_of:(fun _ -> Strict_structured)
       ~after_readdir:ignore
-      ~after_missing:ignore
+      ~after_missing:ignore_missing
       ~base_path
       ~scope
   in

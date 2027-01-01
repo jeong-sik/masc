@@ -528,30 +528,45 @@ module Payload_removals = struct
   type t =
     { mutex : Stdlib.Mutex.t
     ; mutable readers : event String_map.t ref list
+    ; writers : (string, unit) Hashtbl.t
     }
 
-  let create () = { mutex = Stdlib.Mutex.create (); readers = [] }
+  let create () = { mutex = Stdlib.Mutex.create (); readers = []; writers = Hashtbl.create 8 }
 
-  let note t name event =
-    Stdlib.Mutex.protect t.mutex (fun () ->
-      List.iter
-        (fun names ->
-           (* A registration can write outside the observation lock. Its
-              input and an older removal can cross in either order. *)
-           match String_map.find_opt name !names with
-           | Some Registering -> ()
-           | Some Removed | None -> names := String_map.add name event !names)
+  let locked t f = Stdlib.Mutex.protect t.mutex f
+
+  let removed t name =
+    locked t (fun () ->
+      List.iter (fun names ->
+        match String_map.find_opt name !names with
+        | Some Registering -> ()
+        | Some Removed | None -> names := String_map.add name Removed !names)
         t.readers)
+  ;;
+
+  (* Register before publishing bytes. Readers opening during the write
+     also see the id. Each writer adds and removes one binding, so one
+     writer finishing leaves a concurrent use of the same id visible. *)
+  let registering t name write =
+    locked t (fun () ->
+      Hashtbl.add t.writers name ();
+      List.iter (fun names -> names := String_map.add name Registering !names) t.readers);
+    Fun.protect
+      ~finally:(fun () -> locked t (fun () -> Hashtbl.remove t.writers name))
+      write
   ;;
 
   let observe t read =
     let names = ref String_map.empty in
-    let locked f = Stdlib.Mutex.protect t.mutex f in
-    locked (fun () -> t.readers <- names :: t.readers);
+    locked t (fun () ->
+      Hashtbl.iter (fun id () -> names := String_map.add id Registering !names) t.writers;
+      t.readers <- names :: t.readers);
     let result =
       Fun.protect
         ~finally:(fun () ->
-          locked (fun () ->
+          (* Close under the writer admission lock after all the reader's
+             filesystem checks. The map is immutable from this point. *)
+          locked t (fun () ->
             t.readers <- List.filter (fun entry -> entry != names) t.readers))
         read
     in
@@ -970,7 +985,7 @@ let apply_projection_delta t ~run_id ~(delta : Store.mutation_delta) =
              (remove_payload_dir ~log_path ~run_id:evicted_id
                 ~on_unlink:(fun () -> ())
                 ~on_directory_removed:(fun () ->
-                  Payload_removals.note t.payload_removals evicted_id Removed)))
+                  Payload_removals.removed t.payload_removals evicted_id)))
       evicted
 ;;
 
@@ -1154,7 +1169,7 @@ let startup_observation t = t.startup_observation
 let register_running t ~run_id ~lane ~actor ~started_at ~input =
   if not (run_id_is_a_segment run_id)
   then invalid_arg (Printf.sprintf "exact lane run id %S is not a path segment" run_id);
-  Payload_removals.note t.payload_removals run_id Registering;
+  Payload_removals.registering t.payload_removals run_id @@ fun () ->
   (* Outside the lock: the file name carries its digest, so this write shares
      nothing with another run's or with this run's earlier files. *)
   let input_source =
@@ -1166,8 +1181,6 @@ let register_running t ~run_id ~lane ~actor ~started_at ~input =
        | Error detail -> raise (Sys_error detail))
   in
   Cross_context_mutex.with_durable_lock t.observation_mutex (fun () ->
-    (* Also cover readers that opened during the input write. *)
-    Payload_removals.note t.payload_removals run_id Registering;
     let delta =
       Store.register_with_delta
         t.store

@@ -374,16 +374,18 @@ val live_references_resilient :
     blocks deletion fail-closed. Unreadable stores still return [Error]. *)
 
 module For_testing : sig
+  type missing_lookup = First | Recheck
+
   val live_references_resilient :
     after_readdir:(string -> unit) ->
-    after_missing:(string -> unit) ->
+    after_missing:(missing_lookup -> string -> unit) ->
     base_path:string ->
     scope:scope ->
     (live_references * malformed_reference_warning list, error) result
   (** The sweep's reference scan. [after_readdir path] can change a store
       between listing [path] and checking that the listing is stable.
-      [after_missing path] runs after the first lookup of a listed entry
-      finds it missing, before considering the owner's removal record. *)
+      [after_missing lookup path] runs after either lookup of a listed
+      entry finds it missing, before closing the owner's observation. *)
 end
 
 val foreign_files : live_references -> string list

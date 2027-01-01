@@ -152,8 +152,9 @@ val with_payload_removals
   -> 'a * (string -> bool)
 (** [with_payload_removals t ~root read] returns [read ()] and the names
     this registry actually removed from its own payload root during that
-    read. Any registration of an id in the interval rules it out, even
-    before publication of its input finishes. A missing path, a failed
+    read. Any registration overlapping the read rules the id out, even
+    one already writing when the read began. The end of the observation
+    and entry to registration share one lock. A missing path, a failed
     removal or a startup cleanup does not count. No lock spans [read]. *)
 
 val max_completed_retained : int

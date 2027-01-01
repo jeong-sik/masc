@@ -1542,7 +1542,7 @@ let with_payload_scan f =
       let scan change =
         Unix.utimes root 1. 1.;
         Tool_blob_maintenance.For_testing.live_references_resilient ~base_path ~scope
-          ~after_missing:ignore
+          ~after_missing:(fun _ _ -> ())
           ~after_readdir:(fun path -> if String.equal path root then change ())
       in
       f base_path root scan)
@@ -1641,7 +1641,7 @@ let test_only_the_registry_can_confirm_a_missing_run () =
           Alcotest.(check bool) "the registry removed the old directory" false
             (Sys.file_exists old)
       in
-      let scan ?(after_missing = ignore) change =
+      let scan ?(after_missing = fun _ _ -> ()) change =
         (* The root list is stable and includes both runs. Change the
            second while the scanner is inside the first. *)
         let after_readdir path =
@@ -1657,6 +1657,10 @@ let test_only_the_registry_can_confirm_a_missing_run () =
         | Error error -> Alcotest.fail (Tool_blob_maintenance.error_to_string error)
         | Ok _ -> Alcotest.fail "a disappearance without a current removal passed the scan"
       in
+      let first change = function
+        | Tool_blob_maintenance.For_testing.First -> change
+        | Recheck -> ignore
+      in
       register id `Null;
       (match scan evict with
        | Error error -> Alcotest.fail (Tool_blob_maintenance.error_to_string error)
@@ -1668,9 +1672,9 @@ let test_only_the_registry_can_confirm_a_missing_run () =
       Unix.mkdir old 0o700;
       refuses_missing (fun () -> Unix.rmdir old);
       register id `Null;
-      refuses_missing ~after_missing:(fun _ ->
+      refuses_missing ~after_missing:(first (fun _ ->
         register id (`String "new use of the same id");
-        Fs_compat.remove_tree old) evict;
+        Fs_compat.remove_tree old)) evict;
       (* Freeze a writer between publishing the new input and appending
          its registration. Even if the only observation is the previous
          eviction, the second lookup must find this directory again. *)
@@ -1684,20 +1688,32 @@ let test_only_the_registry_can_confirm_a_missing_run () =
       in
       let input = Filename.concat old ("input-" ^ Agent_core_sha256.hex bytes ^ ".json") in
       register id `Null;
-      refuses_missing ~after_missing:(fun path ->
+      refuses_missing ~after_missing:(first (fun path ->
         if String.equal path old then (
           Unix.mkdir old 0o700;
-          Fs_compat.save_file input bytes)) evict;
+          Fs_compat.save_file input bytes))) evict;
       Alcotest.(check bool) "the new input arrived in the gap" true (Sys.file_exists input);
       ignore (sweep_ok ~base_path);
       Alcotest.(check (list bool)) "the next scan keeps only the named old result"
         [ true; false ] (List.map (on_disk store) [ previous; idle ]);
+      (* Both lookups see ENOENT. Register before the last root check.
+         Only the still-open registry observation can catch this write. *)
+      register id `Null;
+      let after_missing lookup path =
+        match lookup with
+        | Tool_blob_maintenance.For_testing.First -> ()
+        | Recheck ->
+          if String.equal path old then register id (Yojson.Safe.from_string bytes)
+      in
+      refuses_missing ~after_missing evict;
+      Alcotest.(check bool) "the registration finished after the second miss" true
+        (Sys.file_exists old && Option.is_some (Runs.get registry ~run_id:id));
       register id `Null;
       let replace_root _ =
         Unix.rename root (root ^ "-moved");
         Unix.mkdir root 0o700
       in
-      match scan ~after_missing:replace_root evict with
+      match scan ~after_missing:(first replace_root) evict with
       | Error (Tool_blob_maintenance.Durable_source_stat_failed { path; _ })
         when String.equal root path -> ()
       | Error error -> Alcotest.fail (Tool_blob_maintenance.error_to_string error)

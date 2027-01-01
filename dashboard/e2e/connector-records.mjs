@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { connectorTimelinePath, keeperSlackBotPath } from '../src/routes/paths.ts'
 import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 import { toolCallsData, toolCallsRead } from '../src/test-support/tool-calls-graphql.ts'
@@ -520,13 +521,40 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
   assert(!page.url().includes('d'.repeat(64)))
   await study.getByLabel('비교할 업무 조합').selectOption('55')
   const button = name => study.getByRole('button', { name, exact: true })
+  // The action bar is above the expanded receipt. Finish the scroll before
+  // tapping and verify its centre is reachable on the painted frame.
+  const reach = async control => {
+    await control.evaluate(async element => {
+      element.scrollIntoView({ block: 'center', behavior: 'instant' })
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      const rect = element.getBoundingClientRect()
+      const point = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+      if (!point || !element.contains(point)) throw new Error('Study control covered: ' + element.textContent)
+    })
+  }
+  const useControl = async control => {
+    await reach(control)
+    await press(control)
+  }
+  const exported = async () => {
+    const download = button('기록 내보내기')
+    await reach(download)
+    const [file] = await Promise.all([page.waitForEvent('download'), press(download)])
+    const path = await file.path()
+    assert.ok(path)
+    return JSON.parse(await readFile(path, 'utf8'))
+  }
   await press(button('과거 기록 비교'))
   await press(button('비교 시작'))
   await study.getByLabel('업무 ID').fill('example-review')
   await study.getByLabel('입력 구분').selectOption('practice')
   await study.getByLabel('관찰한 집단').selectOption('candidate')
   await press(button('업무 등록'))
-  await press(button('이 업무에 신호 연결'))
+  await study.getByText('내보내기 형식 · v1', { exact: true }).waitFor()
+  const initial = await exported()
+  assert.equal(initial.format, 'masc.patchbay.study.v1')
+  assert.ok(!('passages' in initial.entries[0]))
+  await useControl(button('이 업무에 신호 연결'))
   const linked = study.getByRole('region', { name: '업무의 신호 근거' })
   await linked.getByText(/집계와 업무 상태는 그대로/).waitFor()
   await press(linked.locator('summary').first())
@@ -538,8 +566,21 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
   await linked.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
   assert(await linked.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
   await capture(page, size + '-connector-study-evidence')
-  await press(button('비교 닫기'))
-  await press(button('이 탭의 비교 기록 지우기'))
+  await useControl(button('비교 닫기'))
+  await button('이 탭의 비교 기록 지우기').waitFor()
+  await useControl(button('계속 작성'))
+  await button('이 탭의 비교 기록 지우기').waitFor({ state: 'detached' })
+  await linked.getByText('d'.repeat(64)).waitFor()
+  await study.getByText(/내보내기 형식 · v2/).waitFor()
+  const attached = await exported()
+  assert.equal(attached.format, 'masc.patchbay.study.v2')
+  assert.equal(attached.entries[0].passages[0].event, 'd'.repeat(64))
+  assert.equal(attached.entries[0].passages[0].patchRevision, 'e'.repeat(64))
+  await useControl(linked.getByRole('button', { name: '업무에서 신호 연결 해제' }))
+  await study.getByText('내보내기 형식 · v1', { exact: true }).waitFor()
+  assert.deepEqual(await exported(), initial)
+  await useControl(button('비교 닫기'))
+  await useControl(button('이 탭의 비교 기록 지우기'))
   await button('비교 시작').waitFor()
 
   // A failed read must preserve the saved service. A deep link would keep

@@ -100,7 +100,18 @@ export function readStudy(raw: unknown, recipe: string): Result<Study, string> {
       lastAt = fact.at
     }
   }
-  return ok(study)
+  // Older readers reject even an empty passages field. Check the declared
+  // format first, then keep only the version the remaining evidence needs.
+  if (study.format === original) return ok(study)
+  return ok({
+    ...study, format: passages.size ? withPassages : original,
+    entries: study.entries.map(({ passages: lines, ...entry }) =>
+      lines?.length ? { ...entry, passages: lines } : entry),
+  })
+}
+
+export function fileVersion(study: Study) {
+  return study.format === withPassages ? 'v2' : 'v1'
 }
 
 export function startStudy(recipe: string, settings: Plan) {

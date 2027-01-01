@@ -5,7 +5,7 @@ import { patchbayCoursePath, patchbayRecipePath, patchbayStudyPath } from '../..
 import { navigate } from '../../../../routes/router'
 import { recipes, type Recipe } from '../../recipes/catalog'
 import { Evidence, PlanForm, Register } from './forms'
-import { origins, stages, qualities, type Entry, type Origin, type Study } from './ledger'
+import { fileVersion, origins, stages, qualities, type Entry, type Origin, type Study } from './ledger'
 import { number, Report } from './report'
 import { PassageLinks, PendingPassage } from './passages'
 import { current, downloadStudy, keep, readFile } from './workspace'
@@ -36,6 +36,7 @@ function Records({ study, write, close }: {
   study: Study; write: (result: Result<Study, string>) => void; close: () => void
 }) {
   const { plan, entries } = study
+  const version = fileVersion(study)
   const [origin, focus] = useState<Origin>(entries[0]?.origin ?? 'live')
   const [id, pick] = useState<string>('')
   const [closing, confirm] = useState(false)
@@ -78,14 +79,17 @@ function Records({ study, write, close }: {
         <h3>${plan.design === 'random' ? '사전 무작위 배정' : '과거 기록 비교'} · ${entries.length}건 등록</h3>
         <p>${plan.population}</p>
         <small>기간 · ${plan.horizon} &nbsp; / &nbsp; 품질 · ${plan.safeguard}</small>
+        <small>내보내기 형식 · ${version}${version === 'v2'
+          ? ' · 신호 연결을 포함합니다. 마지막 연결을 해제하면 v1로 내보냅니다.' : ''}</small>
         <div className="pc-actions">
           <button type="button" className="pb-btn" onClick=${download}>기록 내보내기</button>
-          ${closing ? html`
-            <button type="button" className="pb-btn" onClick=${() => confirm(false)}>계속 작성</button>
-            <button type="button" className="pb-btn" onClick=${close}>이 탭의 비교 기록 지우기</button>
-          ` : html`<button type="button" className="pb-btn" onClick=${() => confirm(true)}>비교 닫기</button>`}
+          <button type="button" className="pb-btn" aria-expanded=${closing}
+            onClick=${() => confirm(open => !open)}>${closing ? '계속 작성' : '비교 닫기'}</button>
         </div>
-        ${closing && html`<p>파일에 저장하지 않은 배정과 근거를 잃게 됩니다. 내보낸 파일은 남습니다.</p>`}
+        ${closing && html`
+          <p>파일에 저장하지 않은 배정과 근거를 잃게 됩니다. 내보낸 파일은 남습니다.</p>
+          <button type="button" className="pb-btn" onClick=${close}>이 탭의 비교 기록 지우기</button>
+        `}
         <small role="status">${notice?.study === study ? notice.message : '비교 기록이 열렸습니다. 이 탭에서 작성할 수 있습니다.'}</small>
       </section>
       <section className="pc-box pc-stack">

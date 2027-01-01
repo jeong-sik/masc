@@ -19,6 +19,7 @@ import {
   parseTurnTranscriptGql,
   turnTranscriptRelayData,
 } from '../../test-support/turn-diagnostics-graphql'
+import { toolCallsRead, toolCallsReply } from '../../test-support/tool-calls-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { decodePromptCaptureIndex } from './prompt-capture-wire'
 
@@ -390,4 +391,90 @@ it('filters by block decision, keeps per-turn identity and separates searches fr
   click('자주 찾은 기억')
   expect(view.getByRole('button', { name: '서쪽 바람' }).getAttribute('aria-pressed')).toBe('true')
   expect(refs()).toEqual(['run#6'])
+})
+
+it('opens recorded actions of the selected turn without inferring use from its prompt', async () => {
+  authSession.value = makeSignedInSession({ role: 'admin' })
+  const facts = await factsOf({ ordinary: { present: true, facts: [
+    { memory_id: a, claim: '출발 기록' },
+  ] } })
+  const entries = [2, 1].map(turn => ({
+    turn_ref: 'trace#' + turn, trace_id: 'trace', absolute_turn: turn, captured_at: turn * 100,
+    ordinary_memory_ids: [a], block_count: 1, total_block_bytes: 1, assembled_bytes: 1,
+    has_assembled: true, has_system_prompt: false, system_prompt_bytes: 0,
+    blocks: [{ id: 'memory_os_recall', bytes: 1, sha256: 'x', destination: 'extra_context' }],
+  }))
+  const captures = decodePromptCaptureIndex({ schema: 'masc.prompt-capture-index.v1', keeper: 'test', count: 2, skipped_rows: 0, entries })
+  const reads: string[] = []
+  const question = '어제 언제 출발했나요?'
+  const answer = JSON.stringify({ ok: true, backend: 'sqlite_wal_mvcc', workspace_memory: {
+    question, status: 'available', semantic_verification: 'not_performed',
+    read_count: 23, left_since_count: 1, matches: [
+      { entry_type: 'world_fact', target_id: 'wf-' + 'a'.repeat(24), revision: 2, updated_seq: 92,
+        lifecycle: 'working', body: 'Unneeded result body' },
+    ],
+  } })
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const read = toolCallsRead(input, init)
+    if (!read) {
+      const transcript = parseTurnTranscriptGql(input, init)!
+      return Response.json(turnTranscriptRelayData('test', transcript.turnRef, {
+        found: true, user: [], assistant: [{ role: 'assistant', ts: 2, content: transcript.turnRef }],
+      }))
+    }
+    expect(read.kind).toBe('turn')
+    reads.push(read.turnRef)
+    const turnRef = read.turnRef
+    const tool = 'keeper_workspace_memory_read'
+    if (turnRef === 'trace#1') {
+      await pending
+      return toolCallsReply(read, { from: 90, until: 110, calls: [
+        { turnRef, tool, executionId: 'late', input: { query: 'late result' } },
+      ] })
+    }
+    return toolCallsReply(read, { from: 190, until: 210, health: 'stale', calls: [
+      { turnRef, tool, executionId: 'q', input: { question }, output: answer, durationMs: 7500 },
+      { turnRef, tool, executionId: 'q2', input: { question }, output: answer, truncatedTo: 4000 },
+      { turnRef, tool, executionId: 'q3', input: { question: '다른 질문' }, output: answer },
+      { turnRef, tool: 'keeper_memory_write', executionId: 'replace', input: { supersedes: a, content: 'other text' } },
+      { turnRef, tool: 'keeper_memory_retract', executionId: 'retract', input: { memory_id: b }, outcome: 'FAILED' },
+      { turnRef, tool, executionId: 'wrong', input: { query: 'duplicated' } },
+      { turnRef, tool, executionId: 'wrong', input: { query: 'duplicated' } },
+      { turnRef: 'trace#1', tool, executionId: 'alien', input: { query: 'foreign input' } },
+      { turnRef, tool: 'Execute', executionId: 'shell', input: { query: 'other input' } },
+      { turnRef, tool, executionId: 'q', recordKind: 'LIFECYCLE_EVENT', input: { query: 'internal step' } },
+    ] })
+  }))
+  const scene = (access: boolean) => html`<${KeeperMemoryReading} keeper="test" journal=${null} query=""
+    captures=${captures} facts=${facts} canReadChat=${access} dive=${vi.fn()} />`
+  const view = render(scene(true))
+  await view.findByText('trace#2')
+  expect(reads).toEqual([])
+  const open = () => fireEvent.click(view.getByRole('button', { name: '기억 도구 기록 보기' }))
+  open()
+  const activities = await view.findByRole('list', { name: '기억 도구 실행 기록' })
+  const rows = within(activities).getAllByRole('listitem')
+  expect(reads).toEqual(['trace#2'])
+  expect(rows[0]!.textContent).toContain(question)
+  expect(rows[0]!.textContent).toContain('23건')
+  expect(rows[0]!.textContent).toContain('2건')
+  expect(rows[1]!.textContent).not.toContain('23건')
+  expect(rows[2]!.textContent).not.toContain('23건')
+  expect(rows[3]!.textContent).toContain('선택한 기억의 ID')
+  expect(rows[4]!.textContent).not.toContain('선택한 기억의 ID')
+  expect(rows[4]!.querySelector('[data-outcome="failed"]')).not.toBeNull()
+  for (const text of ['Unneeded result body', 'other text', 'duplicated', 'foreign input', 'other input', 'internal step']) {
+    expect(activities.textContent).not.toContain(text)
+  }
+  const select = view.getByRole('combobox', { name: '기억이 등장한 턴' })
+  fireEvent.change(select, { target: { value: 'trace#1' } })
+  expect(view.queryByRole('list', { name: '기억 도구 실행 기록' })).toBeNull()
+  open()
+  await waitFor(() => expect(reads).toEqual(['trace#2', 'trace#1']))
+  view.rerender(scene(false))
+  await act(async () => { release(); await pending })
+  expect(view.queryByText('late result')).toBeNull()
+  expect(view.queryByRole('button', { name: '기억 도구 기록 보기' })).toBeNull()
 })

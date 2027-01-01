@@ -171,6 +171,13 @@ async function readRecent(keeper: string, limit: number, options: ReadOptions): 
   })
 }
 
+// Keeper_tool_call_view.max_limit is the largest window the server returns.
+export const KEEPER_TOOL_CALL_LIMIT = 200
+
+export function readKeeperTurnToolCalls(keeper: string, turnRef: string, signal: AbortSignal) {
+  return readTurn(keeper, turnRef, KEEPER_TOOL_CALL_LIMIT, { signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS })
+}
+
 async function readTurn(
   keeper: string, turnRef: string, limit: number, options: ReadOptions, bounds?: { readonly from: number; readonly until: number },
 ): Promise<Result<KeeperToolCallsData, ApiError>> {

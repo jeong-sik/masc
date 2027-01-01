@@ -1,15 +1,14 @@
 import { html } from '../../lib/html'
 import { useEffect, useId, useMemo, useState } from 'react'
-import { decodeCapturedWorldFactVersion, type AutomaticWorldRecall, type CapturedWorldFactVersion } from '../../api/dashboard-provider-input'
+import type { AutomaticWorldRecall, CapturedWorldFactVersion } from '../../api/dashboard-provider-input'
 import { isCount, isRecord } from '../../lib/type-guards'
 import { parseUniqueJson } from '../../lib/json-unique'
 import { apiGet } from '../../core/transport'
 import { useMemoryDisclosure, type CapturedReply, type MemoryOpenRequest } from './keeper-reply-memory-formation'
+import {
+  decodeWorldFact, distinctFact, recordedQuestion, type CapturedWorldFact, type QuestionPage,
+} from './keeper-world-page'
 import { WorldFactActions } from './keeper-reply-world-history'
-
-export interface CapturedWorldFact extends CapturedWorldFactVersion {
-  readonly claim: string
-}
 
 const SELECTION_LABELS = {
   current_decision: '현재 판단에 참고',
@@ -23,12 +22,6 @@ const WORLD_MEMORY_LABEL = '답변 당시 공유 기억'
 const WORLD_RECALL_LABEL = '답변에 자동 포함된 공유 기억'
 const WORLD_SEARCH_LABEL = '공유 기억 검색 결과 대조'
 const WORLD_QUESTION_LABEL = '공유 기억 질문 결과 대조'
-
-function decodeWorldFact(value: unknown): CapturedWorldFact | null {
-  if (!isRecord(value) || typeof value.claim !== 'string' || !value.claim.trim()) return null
-  const version = decodeCapturedWorldFactVersion(value)
-  return version === null ? null : { ...version, claim: value.claim }
-}
 
 function sameWorldVersion(first: CapturedWorldFactVersion, second: CapturedWorldFactVersion): boolean {
   return first.factId === second.factId && first.revision === second.revision && first.updatedSeq === second.updatedSeq
@@ -65,42 +58,7 @@ interface WordSearchPage {
   })[]
 }
 
-interface QuestionPage {
-  readonly kind: 'question'
-  readonly question: string
-  readonly readCount: number
-  readonly leftSinceCount: number
-  readonly facts: readonly CapturedWorldFact[]
-}
-
 export type CapturedWorldPage = WordSearchPage | QuestionPage
-
-function distinctFact(hit: Record<string, unknown>, seen: Set<string>): CapturedWorldFact | null {
-  if (hit.lifecycle !== 'working' && hit.lifecycle !== 'consolidated' && hit.lifecycle !== 'canonical') return null
-  const fact = decodeWorldFact({
-    fact_id: hit.target_id, claim: hit.body, revision: hit.revision, updated_seq: hit.updated_seq,
-  })
-  if (fact === null || seen.has(fact.factId)) return null
-  seen.add(fact.factId)
-  return fact
-}
-
-function questionPage(page: Record<string, unknown>, rows: readonly unknown[]): QuestionPage | null {
-  const { question, read_count: readCount, left_since_count: leftSinceCount } = page
-  if (typeof question !== 'string' || !question.trim() || page.semantic_verification !== 'not_performed'
-    || 'query' in page || 'total_matches' in page || 'all_terms_count' in page || 'found' in page || 'fact' in page
-    || !isCount(readCount) || !isCount(leftSinceCount) || rows.length > readCount - leftSinceCount) return null
-  const facts: CapturedWorldFact[] = []
-  const seen = new Set<string>()
-  for (const hit of rows) {
-    if (!isRecord(hit) || hit.entry_type !== 'world_fact'
-      || 'matched_terms' in hit || 'selection_use' in hit || 'scope' in hit) return null
-    const fact = distinctFact(hit, seen)
-    if (fact === null) return null
-    facts.push(fact)
-  }
-  return { kind: 'question', question, readCount, leftSinceCount, facts }
-}
 
 // Only offer a comparison here. The server checks the actual assistant call
 // and matching page before returning any history coordinates.
@@ -120,7 +78,7 @@ export function capturedWorldPage(
     return null
   }
 
-  if ('question' in page) return questionPage(page, page.matches)
+  if ('question' in page) return recordedQuestion(payload)
   if (typeof page.query !== 'string' || !page.query.trim() || !isCount(page.total_matches)
     || page.matches.length > page.total_matches || page.truncated !== (page.matches.length < page.total_matches)) return null
   const all = page.all_terms_count

@@ -9,6 +9,7 @@ import {
   readArtifactFoundationTheme,
   readDashboardStyleNonce,
 } from './artifact-html-foundation'
+import KIND_CSS from './artifact-foundation/kinds.css?raw'
 import { estimateTextWidthPx } from './artifact-masc-charts'
 
 afterEach(() => {
@@ -144,6 +145,26 @@ describe('HTML artifact surfaces', () => {
       expect(tokens.getPropertyValue('--look-panel')).toBe('')
       expect(tokens.getPropertyValue('--cta-bg')).toBe('')
       expect(applies('.masc-action', 'display')).toBe(true)
+    }
+  })
+})
+
+describe('the steps of a lesson', () => {
+  // Pages set the padding of a list and its numbers. A number the sheet draws
+  // beside the words does not follow them, and lands on the words.
+  it('are numbered by the list, not by something drawn beside it', () => {
+    const sheet = new CSSStyleSheet()
+    sheet.replaceSync(KIND_CSS)
+    const steps = document.createElement('ol')
+    steps.className = 'masc-steps'
+    steps.innerHTML = '<li>쌀을 넣는다</li><li>예약을 누른다</li>'
+    const matching = (element: Element) => Array.from(sheet.cssRules).filter((rule): rule is CSSStyleRule =>
+      rule instanceof CSSStyleRule && element.matches(rule.selectorText.replace(/::[\w-]+$/, '')))
+    expect(matching(steps).map(rule => rule.style.getPropertyValue('list-style'))).not.toContain('none')
+    for (const step of steps.children) {
+      const rules = matching(step)
+      expect(rules.length).toBeGreaterThan(0)
+      expect(rules.filter(rule => rule.style.getPropertyValue('content') !== '').map(rule => rule.selectorText)).toEqual([])
     }
   })
 })

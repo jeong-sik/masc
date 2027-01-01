@@ -321,43 +321,23 @@
   font-weight: 700;
 }
 
+/* An ordinary numbered list. Pages give a list the spacing and the numbers they
+   like, and a number drawn beside the list would stay behind, on the words. */
 .masc-steps {
   margin-block-end: 0;
-  padding: 0;
-  list-style: none;
-  counter-reset: masc-step;
+  padding-inline-start: 1.9em;
 }
 
 .masc-steps > li {
-  position: relative;
-  min-height: 34px;
   margin: 0;
-  padding: 2px 0 22px 46px;
-  counter-increment: masc-step;
+  padding: 2px 0 22px 0.4em;
 }
 
-.masc-steps > li::before {
-  content: counter(masc-step);
-  position: absolute;
-  inset: 0 auto auto 0;
-  width: 30px;
-  height: 30px;
-  display: grid;
-  place-items: center;
-  border: 1px solid var(--brass-border);
-  border-radius: 50%;
-  background: var(--brass-soft);
-  color: var(--fg-1);
-  font-size: 14px;
+.masc-steps > li::marker {
+  color: var(--brass-1);
+  font-size: 1.15em;
+  font-variant-numeric: tabular-nums;
   font-weight: 700;
-  line-height: 1;
-}
-
-.masc-steps > li:not(:last-child)::after {
-  content: "";
-  position: absolute;
-  inset: 34px auto 4px 15px;
-  border-inline-start: 1px solid var(--line-2);
 }
 
 /* A question whose answers explain themselves. Each label is followed by its
@@ -417,7 +397,7 @@
   }
 
   /* A section that holds its floats would clip the remark's column. */
-  .masc-course :is(.masc-section, .masc-steps > li) { display: block; }
+  .masc-course .masc-section { display: block; }
 }
 
 /* ── Story: one thing at a time, large ── */
@@ -574,7 +554,6 @@ body:has(> .masc-story) { padding: 0; }
 
 @media (max-width: 640px) {
   .masc-paper { padding: 20px 16px; }
-  .masc-steps > li { padding-inline-start: 40px; }
 }
 
 @media (forced-colors: active) {

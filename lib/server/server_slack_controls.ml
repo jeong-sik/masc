@@ -318,13 +318,16 @@ let handle_tool_approval_action ~(app : Server_slack_gateway_app.gateway_app) ~i
 (* The ephemeral a writer the sender gate turns away is told, posted on the
    Keeper's lane like every other notice of the gateway. *)
 
-let tell_sender ~context_cache ~ingress ~post_ephemeral ~keeper_name ~channel_id ~thread_ts ~event_id
+let tell_sender ~notice_history ~ingress ~post_ephemeral ~keeper_name ~channel_id ~thread_ts ~event_id
     ~user_id ~after_notice text =
   let run () =
     (* Slack can send both a message and an app_mention for this timestamp.
        Claim inside the callback so a failed handoff leaves no claim. A
        failed post can have reached Slack, so retain the claim on error. *)
-    if Slack_context_cache.claim_sender_notice context_cache ~keeper_name ~channel_id ~message_ts:event_id
+    if Option.fold ~none:true
+         ~some:(fun cache ->
+           Slack_context_cache.claim_sender_notice cache ~keeper_name ~channel_id ~message_ts:event_id)
+         notice_history
     then (
       (match post_ephemeral ~channel_id ~user_id ?thread_ts ~text () with
        | Ok () -> ()

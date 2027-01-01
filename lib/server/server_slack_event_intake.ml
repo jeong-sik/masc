@@ -152,9 +152,14 @@ let submit_event ~(app : Server_slack_gateway_app.gateway_app) ?prior_join ?deli
             ~base_path:base_dir ~team_id:app.Server_slack_gateway_app.team_id ~bot_token:app.Server_slack_gateway_app.bot_token
             ~authorize ~directory:user_directory
             { keeper_name; grant_id; sender_team_id; user_id }
-        | Guest_by_code _, None | (Information _ | Linked_by_code _ | Owner_by_code _), _ -> ()
+        | Guest_by_code _, None | (Information _ | Sender_refused _ | Linked_by_code _ | Owner_by_code _), _ -> ()
       in
-      Server_slack_controls.tell_sender ~context_cache ~ingress ~post_ephemeral:(ephemeral authorize) ~keeper_name ~channel_id
+      let notice_history =
+        match notice with
+        | Sender_refused _ -> Some context_cache
+        | Information _ | Linked_by_code _ | Owner_by_code _ | Guest_by_code _ -> None
+      in
+      Server_slack_controls.tell_sender ~notice_history ~ingress ~post_ephemeral:(ephemeral authorize) ~keeper_name ~channel_id
         ~thread_ts ~event_id ~user_id ~after_notice (Server_slack_sender_gate.notice_text notice)
     in
     let is_app_mention, direct_mention =

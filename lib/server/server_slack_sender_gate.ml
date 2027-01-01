@@ -66,12 +66,13 @@ let asked ~environment ~keeper_name ~sender_team_id ~place () =
 
 type notice =
   | Information of string
+  | Sender_refused of string
   | Linked_by_code of { person : Authz_types.User_id.t; link_id : Authz_types.Slack_link_id.t }
   | Owner_by_code of { person : Authz_types.User_id.t; link_id : Authz_types.Slack_link_id.t }
   | Guest_by_code of Authz_types.Slack_guest_grant_id.t
 
 let notice_text = function
-  | Information text -> text
+  | Information text | Sender_refused text -> text
   | Linked_by_code { person; link_id = _ } ->
     "이 Slack 계정을 MASC 사용자 "
     ^ Authz_types.User_id.to_string person
@@ -85,7 +86,7 @@ let notice_text = function
 ;;
 
 let notice_current ~keeper_name ~app_workspace ~sender_team_id ~user_id = function
-  | Information _ -> true
+  | Information _ | Sender_refused _ -> true
   | Linked_by_code { person; link_id } ->
     let environment = Runtime_account_access.keeper_access_environment () in
     (match environment, Access.account ~sender_team_id ~sender_user_id:user_id with
@@ -547,7 +548,7 @@ let judged
        (path_label path) keeper_name channel_id event_id);
   let verdict = verdict ~path ~asked:(asked ~environment ~keeper_name ~sender_team_id ~place) decision in
   (match verdict with
-   | Turned_away { notice = Some text; receipt = _ } -> tell (Information text)
+   | Turned_away { notice = Some text; receipt = _ } -> tell (Sender_refused text)
    | Turned_away { notice = None; receipt = _ } | Admitted -> ()
    | Guest_admitted (_ : Access.grant) -> ());
   verdict

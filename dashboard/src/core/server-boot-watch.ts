@@ -3,12 +3,13 @@ import { effect, signal, type ReadonlySignal } from '@preact/signals-react'
 import { authSession, currentSessionEpoch, isEpochCurrent, resolveWorkspaceUrl, sessionEpoch } from './auth'
 import { observerConnected, observerStreamLost } from './observer'
 import { decodeReadiness, serverBoot, setServerBoot, type ServerBoot } from './server-boot'
+import { READINESS_PATH, SERVER_BOOT_PROBE_TIMEOUT_MS } from './server-readiness'
+
+export { SERVER_BOOT_PROBE_TIMEOUT_MS }
 
 /** Minimum wait before an automatic readiness retry. */
 export const SERVER_BOOT_POLL_MS = 1_000
-export const SERVER_BOOT_PROBE_TIMEOUT_MS = 3_000
 
-const READINESS_PATH = '/health/ready'
 const MAX_TIMEOUT_MS = 2 ** 31 - 1
 
 function readNavigatorOnline(): boolean {

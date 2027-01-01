@@ -47,19 +47,81 @@ function workerFetch(outDir: string) {
     location: { origin },
     addEventListener: (name: string, listener: (event: unknown) => void) => listeners.set(name, listener),
   }
-  const fetch = async (request: { url: string }) => new Response(request.url)
+  const fetch = async (request: { url: string, mode: string }) => {
+    if (request.mode === 'navigate') throw new TypeError('offline')
+    return new Response(request.url)
+  }
   runInNewContext(readFileSync(join(outDir, 'sw.js'), 'utf8'), { self, URL, Response, fetch })
   const handle = listeners.get('fetch')
   if (!handle) throw new Error('the built service worker did not register for fetches')
-  return (name: string) => {
+  return (name: string, mode: 'navigate' | 'same-origin' = 'same-origin') => {
     const url = new URL(name, origin).href
     let handled: Promise<Response> | undefined
     handle({
-      request: { url, method: 'GET', mode: 'same-origin' },
+      request: { url, method: 'GET', mode },
       respondWith: (reply: Promise<Response>) => { handled = reply },
     })
     return handled
   }
+}
+
+// Exercise the page as returned by the worker, with no app modules or
+// external scripts. A deadline is cancelled on every completed probe.
+// Only an automatic reload should leave a timer behind.
+async function exerciseReconnect(html: string, ready: object) {
+  const page = new DOMParser().parseFromString(html, 'text/html')
+  const scripts = page.querySelectorAll('script')
+  expect(scripts).toHaveLength(1)
+  const code = scripts[0]?.textContent
+  if (!code || scripts[0]?.hasAttribute('src')) throw new Error('missing inline reconnect script')
+  const timers = new Map<number, () => void>()
+  const callbacks: { poll?: () => Promise<void>; online?: () => Promise<void> } = {}
+  let next = 0
+  let reloads = 0
+  let firstDone!: () => void
+  const initial = new Promise<void>(resolve => { firstDone = resolve })
+  const window = {
+    location: { reload: () => { reloads++ } },
+    addEventListener(name: string, run: () => Promise<void>) { if (name === 'online') callbacks.online = run },
+    setTimeout(run: () => void) { timers.set(++next, run); return next },
+    clearTimeout(id: number) { timers.delete(id); firstDone() },
+    setInterval(run: () => Promise<void>) { callbacks.poll = run },
+  }
+  const requests: Array<[string, RequestCache | undefined, RequestRedirect | undefined]> = []
+  let reply = new Response(JSON.stringify({ ready: false }))
+  const fetch = async (path: string, init: RequestInit) => {
+    requests.push([path, init.cache, init.redirect])
+    return reply
+  }
+  runInNewContext(code, { window, document: page, navigator: { onLine: true }, AbortController, fetch })
+  expect(requests).toEqual([['/health/ready', 'no-store', 'error']])
+  await initial
+  expect(timers.size).toBe(0)
+  if (!callbacks.poll || !callbacks.online) throw new Error('missing automatic recovery')
+  for (const [status, body] of [
+    [200, '<html>not ready</html>'],
+    [200, { ready: 'true' }],
+    [200, { ready: true, phase: 'blocking' }],
+    [200, { ready: true, phase: 'ready', step: 'initializing' }],
+    [202, { ready: true }],
+    [503, { ready: true }],
+    [503, { ready: false, phase: 'blocking' }],
+  ] as const) {
+    reply = new Response(typeof body === 'string' ? body : JSON.stringify(body), { status })
+    const before = requests.length
+    await callbacks.poll()
+    expect(requests).toHaveLength(before + 1)
+    expect(timers.size).toBe(0)
+    expect(reloads).toBe(0)
+  }
+  reply = new Response(JSON.stringify(ready))
+  await callbacks.online()
+  const accepted = requests.length
+  await callbacks.poll()
+  expect(requests).toHaveLength(accepted)
+  expect(timers.size).toBe(1)
+  for (const run of timers.values()) run()
+  expect(reloads).toBe(1)
 }
 
 function staticChunkClosure(
@@ -183,6 +245,12 @@ describe('dashboard production bundle preloads', () => {
     expect(missed).toEqual([])
     expect(fromWorker('/dashboard/assets/not-emitted-AbC12345.js')).toBeUndefined()
     expect(fromWorker('/dashboard/assets/icons/icon-192.png')).toBeUndefined()
+    const offline = await fromWorker('/dashboard/keepers', 'navigate')
+    if (offline?.status !== 503) throw new Error('the worker did not provide an offline page')
+    const recovery = await offline.text()
+    for (const ready of [{ ready: true }, { ready: true, phase: 'ready' }, { ready: true, phase: 'degraded' }]) {
+      await exerciseReconnect(recovery, ready)
+    }
     // A runtime helper bundled with a React class can make vendor load that
     // class before React.Component exists. Check the emitted import graph.
     const runtime = chunks.find(chunk => chunk.fileName === vendorEntry.file)

@@ -28,6 +28,7 @@ import { clickPlan, pushNoticePlan, pushNoticeTag, readPushedWait } from './push
 declare const self: ServiceWorkerGlobalScope
 declare const __MASC_SW_CACHE_VERSION__: string | undefined
 declare const __MASC_SW_BUILD_ASSETS__: readonly string[] | undefined
+declare const __MASC_SW_RECONNECT_SCRIPT__: string
 
 const WINDOWS = { type: 'window', includeUncontrolled: true } as const satisfies ClientQueryOptions
 
@@ -170,79 +171,7 @@ const OFFLINE_FALLBACK_HTML = `<!doctype html>
     <p id="masc-offline-status" class="status" role="status" aria-live="polite">연결 상태를 확인하는 중입니다…</p>
     <button id="masc-offline-reload" type="button">지금 다시 시도</button>
   </main>
-  <script>
-    (function () {
-      var statusEl = document.getElementById('masc-offline-status');
-      var reloadBtn = document.getElementById('masc-offline-reload');
-      var probing = false;
-      var loadedAt = Date.now();
-      var PROBE_TIMEOUT_MS = 3000;
-      var MIN_AUTO_RELOAD_MS = 1500;
-      var reloadScheduled = false;
-
-      function setStatus(text) {
-        if (statusEl) statusEl.textContent = text;
-      }
-
-      function isBrowserOffline() {
-        return typeof navigator !== 'undefined' && navigator.onLine === false;
-      }
-
-      function scheduleAutoReload() {
-        if (reloadScheduled) return;
-        reloadScheduled = true;
-        var waitMs = Math.max(0, MIN_AUTO_RELOAD_MS - (Date.now() - loadedAt));
-        window.setTimeout(function () {
-          window.location.reload();
-        }, waitMs);
-      }
-
-      function probe() {
-        if (probing) return;
-        probing = true;
-        if (reloadBtn) reloadBtn.disabled = true;
-        setStatus('서버 준비 상태(/health/ready)를 확인하는 중입니다…');
-        var controller = typeof AbortController === 'function' ? new AbortController() : null;
-        var timer = controller ? window.setTimeout(function () { controller.abort(); }, PROBE_TIMEOUT_MS) : null;
-        var init = { method: 'GET', cache: 'no-store', credentials: 'same-origin' };
-        if (controller) init.signal = controller.signal;
-        fetch('/health/ready', init)
-          .then(function (res) {
-            if (res.ok) {
-              setStatus('서버가 응답했습니다. 대시보드를 새로고침합니다…');
-              scheduleAutoReload();
-              return;
-            }
-            if (res.status === 503) {
-              setStatus('서버가 시작 중입니다. 준비되면 자동으로 새로고침합니다.');
-            } else {
-              setStatus('서버가 응답했지만 아직 준비되지 않았습니다 (HTTP ' + res.status + ').');
-            }
-          })
-          .catch(function () {
-            if (isBrowserOffline()) {
-              setStatus('브라우저가 오프라인 상태이며 서버에 연결할 수 없습니다. 잠시 후 다시 확인합니다.');
-            } else {
-              setStatus('아직 서버에 연결되지 않았습니다. 잠시 후 다시 확인합니다.');
-            }
-          })
-          .finally(function () {
-            if (timer !== null) window.clearTimeout(timer);
-            probing = false;
-            if (reloadBtn) reloadBtn.disabled = false;
-          });
-      }
-
-      if (reloadBtn) {
-        reloadBtn.addEventListener('click', function () {
-          window.location.reload();
-        });
-      }
-      window.addEventListener('online', probe);
-      probe();
-      window.setInterval(probe, 3000);
-    })();
-  </script>
+  <script>${__MASC_SW_RECONNECT_SCRIPT__}</script>
 </body>
 </html>`
 

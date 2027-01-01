@@ -7,7 +7,7 @@
 
 import '../styles/features/command-palette.css'
 import { html } from '../lib/html'
-import { connectorSetupPath, connectorTimelineTarget, patchbayPath, patchbayTriggersPath, ROUTE, RUNTIME_TOML_PATH, settingsSearchPath } from '../routes/paths'
+import { connectorSetupPath, connectorTimelineTarget, patchbayPath, patchbayTriggersPath, ROUTE, RUNTIME_TOML_PATH, settingsSearchPath, VM_INTERNET_PATH } from '../routes/paths'
 import { useBackdropPress } from '../lib/backdrop-press'
 import { NAV_ACCESS_COPY, currentUiLang, resolveCopy, type BilingualCopy } from '../lib/copy'
 import { SETTINGS_PAGES, settingsPagePath } from '../workspaces/settings/settings-catalog'
@@ -184,6 +184,17 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
       run: () => navigate(entry.path),
     })
   }
+
+  if (canAccessAdmin(session)) cmds.push({
+    id: 'route:vm-internet',
+    label: resolveCopy({ ko: 'VM 인터넷 · 긴급 차단으로 이동', en: 'VM internet · Go to emergency cutoff' }),
+    category: menuName('observability'),
+    keywords: ['Firecracker', 'VM', '인터넷', '긴급 차단', '비상', '이머전시', 'internet', 'emergency', 'kill switch', 'offline'],
+    group: 'Route',
+    destination: VM_INTERNET_PATH,
+    locked: false,
+    run: () => navigate(VM_INTERNET_PATH),
+  })
 
   const rack = patchbayPath()
   cmds.push({

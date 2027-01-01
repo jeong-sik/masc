@@ -4,7 +4,7 @@ import { WorkspaceConsole } from './workspace-console'
 import type { MicroVmGuest, SshPool } from './sandboxes-model'
 import { MEASURE_AGAIN } from './sandbox-fleet-read'
 import { poolShimWord, presenceWord, reachabilityWord, type Word } from './sandboxes-words'
-import { formatUnixTs } from './types'
+import { formatUnixTs, type WorkspaceViewProps } from './types'
 
 export function poolChannelLabel(pool: SshPool): string | null {
   switch (pool.channel) {
@@ -116,8 +116,9 @@ function DirectGuests({ guests, measuredAt }: { guests: readonly MicroVmGuest[];
 }
 
 export function FirecrackerWorkspaces({
-  pools, visiblePools = pools, guests = [], measuredAt = null, filtering, complete, refreshKey, onSettled, onOpen,
+  route, pools, visiblePools = pools, guests = [], measuredAt = null, filtering, complete, refreshKey, onSettled, onOpen,
 }: {
+  readonly route: WorkspaceViewProps['route']
   readonly pools: readonly SshPool[]
   readonly visiblePools?: readonly SshPool[]
   readonly guests?: readonly MicroVmGuest[]
@@ -140,10 +141,10 @@ export function FirecrackerWorkspaces({
     <section className=${shellOnly ? 'sbx-fc wka-card sbx-fc-help' : 'sbx-fc wka-card'} aria-label="Firecracker 작업 공간">
       <h2 className="fc-heading">Firecracker 작업 공간</h2>
       <p>관리 풀은 요청이 오면 VM을 켭니다. VM이 꺼져도 파일은 Keeper별로 보관합니다.</p>
-      ${direct.length > 0 && html`<${DirectGuests} guests=${direct} measuredAt=${measuredAt} />`}
-      <${WorkspaceConsole} key=${sessionEpoch.value}
+      <${WorkspaceConsole} key=${sessionEpoch.value} route=${route}
         pools=${pools} complete=${complete} onOpen=${onOpen}
         refreshKey=${refreshKey} onSettled=${onSettled} />
+      ${direct.length > 0 && html`<${DirectGuests} guests=${direct} measuredAt=${measuredAt} />`}
       ${!empty && html`<details className="fc-evidence-log" open=${filtering || undefined}>
       <summary>SSH 연결과 최근 명령 · 풀 ${workspaces.length}개</summary>
       ${workspaces.map((pool, index) => {

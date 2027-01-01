@@ -102,7 +102,7 @@ function MissingList({ items }: { readonly items: readonly Unobserved[] }) {
   `
 }
 
-export function SandboxesTab({ onNavigate }: WorkspaceViewProps) {
+export function SandboxesTab({ route, onNavigate }: WorkspaceViewProps) {
   const reading = useSandboxFleet()
   const { fleet, mayRead } = reading
   const [problem, setProblem] = useState<string | null>(null)
@@ -261,7 +261,7 @@ export function SandboxesTab({ onNavigate }: WorkspaceViewProps) {
       </header>
 
       ${problem !== null && html`<div role="alert" className="ap-error">${problem}</div>`}
-      ${mayRead && html`<${FirecrackerWorkspaces} pools=${fleet?.pools ?? []}
+      ${mayRead && html`<${FirecrackerWorkspaces} route=${route} pools=${fleet?.pools ?? []}
         visiblePools=${filteredPools} filtering=${filterActive}
         guests=${filteredGuests} measuredAt=${measuredAt} onOpen=${openKeeperSandboxConfig}
         refreshKey=${poolRefresh} onSettled=${reading.again}

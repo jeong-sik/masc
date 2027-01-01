@@ -19,10 +19,11 @@ type t =
    nobody sent in the usage ledger. The whole frame is refused: its [total]
    was counted the same way. *)
 let misnested (usage : Runtime_codex_turn.token_usage) =
-  let cached =
-    usage.cached_input_tokens + Option.value usage.cache_write_input_tokens ~default:0
+  let partition =
+    Prompt_cache_counts.make ~input:usage.input_tokens
+      ~read:(Some usage.cached_input_tokens) ~write:usage.cache_write_input_tokens
   in
-  if cached > usage.input_tokens
+  if Option.is_none partition
   then Some "more cache reads and writes than input"
   else if usage.reasoning_output_tokens > usage.output_tokens
   then Some "more reasoning than output"

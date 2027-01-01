@@ -19,6 +19,13 @@ type counter_boundary =
 
 val boundary_to_string : counter_boundary -> string
 
+val check_counter_writes :
+  observation:Keeper_usage_resolution.sample option ->
+  total:counts -> counter_boundary -> counter_boundary
+(** The cumulative reading, its delta and the attributed first request
+    must agree on whether the client reports writes. Applied both at
+    capture and when reading a saved counter. *)
+
 type source =
   | Counter of counter_boundary
   | Client of counts option

@@ -667,6 +667,34 @@ let test_timeline_cache_windows () =
     let writing_cursor = verified (sample ~write:10 1000 (Some 600)) in
     save ~cursor:writing_cursor ~opening_request:(opening ~write:6 ~at_write:16 1120) 25 with_writes;
     save ~cursor:writing_cursor ~opening_request:(opening ~write:6 ~at_write:15 1120) 26 with_writes;
+    (* The prior counter, opening request and simultaneous reading all
+       report writes, or none of them do. A missing write is not zero. *)
+    let unverified (window : Window.t) =
+      (match window.source with
+       | Counter Unverified -> ()
+       | _ -> Alcotest.fail "incomplete writes attributed a first request at capture");
+      Window.to_json window
+    in
+    let partial ~cursor request n usage =
+      save ~cursor ~opening_request:request ~encode_window:unverified n usage
+    in
+    partial ~cursor:writing_cursor (opening ~at_write:16 1120) 52 with_writes;
+    partial ~cursor:writing_cursor (opening ~write:6 1120) 53 with_writes;
+    partial ~cursor:writing_cursor (opening 1120) 54 with_writes;
+    partial ~cursor (opening 1120) 55 with_writes;
+    partial ~cursor:writing_cursor (opening 1120) 56 conversation;
+    partial ~cursor (opening ~write:0 ~at_write:0 1120) 57 conversation;
+    (* Even if the next frame fits, a missing write on the echoed cursor
+       leaves the opening unverified. *)
+    let partial_echo =
+      match opening ~write:6 ~at_write:16 ~at_output:2 ~next:1120 1000 with
+      | O.Counter_request echo ->
+        O.Counter_request { echo with first = { echo.first with at_write = None } }
+      | Client_request _ -> Alcotest.fail "expected an opening counter"
+    in
+    partial ~cursor:writing_cursor partial_echo 58 with_writes;
+    let writing_zero = start "client" S.empty |> client (sample ~write:10 ~output:4 1620 (Some 1100)) in
+    save ~cursor:writing_cursor ~opening_request:(opening ~write:0 ~at_write:10 1120) 59 writing_zero;
     (* A previous host stop left a cursor short of the session counter.
        Nothing here establishes how many requests belonged to that stop. *)
     let lower = sample ~output:7524 5_474_494 (Some 5_274_776) in
@@ -744,8 +772,18 @@ let test_timeline_cache_windows () =
                                       ; cache_creation_input_tokens = None } }
     in
     save ~source:"claude_code" ~client_session ~opening_request:root 51 turn;
+    (* Older writers could declare an aligned opening whose write count
+       was absent on just one side of the stored receipt. *)
+    let older_counter write _window =
+      `Assoc [ "kind", `String "counter"; "turn_boundary", `String "aligned"
+             ; "excluded_attempts", `Int 0; "excluded_readings", `Int 0
+             ; "first", `Assoc [ "input_tokens", `Int 120; "cache_read_input_tokens", `Int 0
+                               ; "cache_creation_input_tokens", write ] ]
+    in
+    save ~cursor:writing_cursor ~encode_window:(older_counter `Null) 60 with_writes;
+    save ~cursor ~encode_window:(older_counter (`Int 0)) 61 conversation;
     let page = Client_cache.read_page ~store ~keeper
-        (List.init 51 (fun i -> ref_of (i + 1), now -. 1.)) in
+        (List.init 61 (fun i -> ref_of (i + 1), now -. 1.)) in
     let read n = Client_cache.find page (ref_of n) |> Client_cache.to_json in
     let field n = Client_cache.find page (ref_of n) |> Client_cache.response_field |> fst in
     Alcotest.(check string) "response sums do not change client usage decoding" "request_cache" (field 1);
@@ -790,7 +828,27 @@ let test_timeline_cache_windows () =
         Alcotest.(check string) ("counter start at " ^ string_of_int n) state
           (read n |> member "turn_boundary" |> to_string)) rows
     in
-    boundaries "aligned" [ 4; 10; 25; 34 ];
+    boundaries "aligned" [ 4; 10; 25; 34; 59 ];
+    check "measured zero writes" 0 (read 59 |> member "first_request") "cache_creation_input_tokens";
+    check "measured writes" 6 (read 25 |> member "first_request") "cache_creation_input_tokens";
+    let partial = [ 52; 53; 54; 55; 56; 57; 58; 60; 61 ] in
+    boundaries "unverified" partial;
+    List.iter (fun n ->
+        let row = read n in
+        check "session input survives" 620 row "input_tokens";
+        check "session reads survive" 500 row "cache_read_input_tokens";
+        let write = if List.mem n [ 52; 53; 54; 58; 60 ] then `Int 6 else `Null in
+        let single =
+          Client_cache.read ~store ~keeper ~turn_ref:(ref_of n) ~captured_at:(now -. 1.)
+          |> Client_cache.to_json
+        in
+        List.iter (fun view ->
+            Alcotest.(check bool) "preserve the available delta without a first request" true
+              (member "cache_creation_input_tokens" view = write
+               && member "first_request" view = `Null
+               && member "turn_boundary" view = `String "unverified"))
+          [ row; single ])
+      partial;
     boundaries "discontinuous" [ 6; 13; 14; 15; 16; 24; 26; 27 ];
     boundaries "unverified" [ 5; 8; 9; 11; 12; 22; 23; 28; 29; 30; 31; 32; 33 ];
     boundaries "unverified" [49; 50];

@@ -33,7 +33,7 @@ type t =
 (* A single resolved request is not a total over tool rounds. Only the
    writer, which saw every reading and the winning attempt, can give that
    total. The last request must fit in it even when a row is damaged. *)
-let paired ~basis ~runtime_id ~client_session ~window (sample : Resolution.sample) =
+let paired ~basis ~observation ~runtime_id ~client_session ~window (sample : Resolution.sample) =
   let measured basis counts =
     let exclusions =
       Option.map (fun (w : Window.t) ->
@@ -47,6 +47,9 @@ let paired ~basis ~runtime_id ~client_session ~window (sample : Resolution.sampl
       match boundary with
       | Window.Aligned first when not (Window.contains total first) -> Unreadable
       | Aligned _ | Discontinuous | Unverified ->
+        (* Older counters could carry an opening even though writes
+           were present on just one side. Keep the measured increase. *)
+        let boundary = Window.check_counter_writes ~observation ~total boundary in
         measured (Conversation { position; session = client_session; boundary }) total
   in
   let detail = Option.map (fun (w : Window.t) -> w.source) window in
@@ -137,7 +140,7 @@ let of_turn row =
      | Baseline_missing | Counter_regressed | Invalid_observation | Scope_unavailable ->
        Unresolved status
      | Exact | Exact_cost_unavailable -> Unreadable)
-  | Reported { delta = Some sample; basis; _ } ->
+  | Reported { delta = Some sample; basis; observation; _ } ->
     match reading.cache, Usage.values "runtime" row with
     | Unread, _ -> Unreadable
     | Unreported, _ when Option.is_some sample.cache_read_input_tokens -> Unreported
@@ -147,7 +150,7 @@ let of_turn row =
        | [] | [ `Null ] -> Unreported
        | [ `String runtime_id ] when String.trim runtime_id <> "" ->
          let client_session = session_of_runtime ~basis runtime in
-         let paired = paired ~basis ~runtime_id ~client_session in
+         let paired = paired ~basis ~observation ~runtime_id ~client_session in
          (match Usage.values "cache_window" row with
           | [] | [ `Null ] -> paired ~window:None sample
           | [ value ] ->

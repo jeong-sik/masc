@@ -197,6 +197,21 @@ module Make (Mac : S) = struct
     | Some state -> why ^ ": " ^ state
     | None -> if run.front then why else why ^ ": set front to true"
 
+  (* Single-attribute reads can succeed where a bulk read omitted the value.
+     Only the target of an action needs the second call. A missing answer
+     also cannot end a wait for a disabled button as if it had come on. *)
+  let check_enabled ?number (item : Mac.element Tree.item) =
+    if not (List.mem Tree.Enablement_unknown item.told.marks) then Ok item
+    else
+      match Value.only Value.flag (Mac.read item.element [ "AXEnabled" ]) with
+      | None -> Error (Words.called ?number item.told ^ ": the app did not say whether it is enabled")
+      | Some enabled ->
+          let marks = List.filter (fun mark -> mark <> Tree.Enablement_unknown) item.told.marks in
+          let marks = if enabled then marks else Tree.Disabled :: marks in
+          Ok { item with told = { item.told with marks } }
+
+  let control run number = Result.bind (item run number) (check_enabled ~number)
+
   let is_off = function
     | Ok (item : Mac.element Tree.item) -> List.mem Tree.Disabled item.told.marks
     | Error _ -> false
@@ -205,8 +220,8 @@ module Make (Mac : S) = struct
      are off until the app takes itself for the one in front, as in the tool bar of Safari, and some as long as their
      window does not show, as in a panel for saving. *)
   let usable run number =
-    let last = ref (item run number) in
-    let comes_on () = last := item run number; not (is_off !last) in
+    let last = ref (control run number) in
+    let comes_on () = last := control run number; not (is_off !last) in
     let* first = !last in
     if not (is_off !last) then !last
     else
@@ -316,7 +331,7 @@ module Make (Mac : S) = struct
     Words.called item.told ^ " is scrolled out of view: scroll until it shows"
 
   (* A page slides there, so it has come to rest when it is twice in the same place. *)
-  let into_view run (item : Mac.element Tree.item) =
+  let scroll_into_view run (item : Mac.element Tree.item) =
     try_to item.element "AXScrollToVisible";
     let was = ref None and found = ref (Error (out_of_view item)) in
     let has_come_to_rest () = match Tree_of.alone item.element with
@@ -325,6 +340,16 @@ module Make (Mac : S) = struct
       | Ok now -> was := now.place; false in
     let (_ : bool) = shows run item.element ~most:longest_scrolling has_come_to_rest in
     !found
+
+  let into_view run (item : Mac.element Tree.item) =
+    let* moved = scroll_into_view run item in
+    let row = if item.told.row = "" then "" else Tree_of.row_of moved.element in
+    let* now = check_enabled { moved with told = { moved.told with row } } in
+    if not (Tree.is_the_same item.told now && Tree.holds_the_same item.told now) then
+      Error (Words.known item.told ^ " changed while scrolling: look at the window again")
+    else if List.mem Tree.Disabled now.told.marks then
+      Error (Words.called now.told ^ " is disabled")
+    else Ok now
 
   let out_of_reach (item : Mac.element Tree.item) (over : Mac.element Tree.item) =
     Printf.sprintf "%s lies over the middle of %s: move it away, or give x and y of a part that shows"
@@ -395,19 +420,20 @@ module Make (Mac : S) = struct
     | Some spot -> Ok spot
     | None -> Error (!why ())
 
-  let in_view run (item : Mac.element Tree.item) = if Option.is_some item.place then Ok item else into_view run item
+  let in_view scroll run (item : Mac.element Tree.item) =
+    if Option.is_some item.place then Ok item else scroll run item
 
-  let at_item run item = Result.bind (in_view run item) (where_it_is run ~is_pressed:true)
+  let at_item run item = Result.bind (in_view into_view run item) (where_it_is run ~is_pressed:true)
 
   let spot run = function
     | Steps.Element number ->
-      let* item = Result.bind (item run number) (in_view run) in
+      let* item = Result.bind (item run number) (in_view scroll_into_view run) in
       where_it_is run item ~is_pressed:false
     | At at -> at_coordinates run at
 
   let both run from to_ =
     let comes_into_view = function
-      | Steps.Element number -> Result.map ignore (Result.bind (item run number) (in_view run))
+      | Steps.Element number -> Result.map ignore (Result.bind (item run number) (in_view scroll_into_view run))
       | At _ -> Ok () in
     let as_it_is = function
       | Steps.Element number -> Result.bind (item run number) (where_it_is run ~is_pressed:true)

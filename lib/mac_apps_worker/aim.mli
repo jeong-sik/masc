@@ -106,10 +106,11 @@ module Make (Mac : S) : sig
 
   val usable : t -> int -> (Mac.element Tree.item, string) result
   (** The element with this number, if it is still what the Keeper was told and
-      is not disabled. *)
+      its enabled state is confirmed. *)
 
   val into_view : t -> Mac.element Tree.item -> (Mac.element Tree.item, string) result
-  (** Where it has come to rest, scrolled into view. *)
+  (** After scrolling, check the target and its enabled state again
+      before sending input. *)
 
   type unread = {
     why : string;

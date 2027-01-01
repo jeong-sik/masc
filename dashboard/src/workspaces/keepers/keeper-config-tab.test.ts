@@ -2327,19 +2327,23 @@ describe('KeeperConfigTab categories', () => {
 
   it('requires a listed connection when switching to SSH with a missing endpoint', async () => {
     const profile = { ...keeperField('sandbox_profile', 'enum', 'docker'), enum_values: ['docker', 'remote_ssh'] }
+    const network = { ...keeperField('network_mode', 'enum', 'inherit'), policy_backends: [], enum_values: ['none', 'inherit'] }
     const endpoint = { ...keeperField('remote_endpoint', 'enum', 'former'), enum_values: ['builder'], workspace_pools: ['builder'] }
     const api = stubConfigApi({ readSchema: () => envelope({
       ...CONTEXT_AND_ACTIVATION_SCHEMA,
-      categories: [category('sandbox_infra', [profile, endpoint])],
+      categories: [category('sandbox_infra', [profile, network, endpoint])],
     }) })
     const { view, apply } = renderAlpha()
     fireEvent.change(await view.findByLabelText(nameOf(profile)), { target: { value: 'remote_ssh' } })
     apply()
     expect(api.patchBodies).toHaveLength(0)
     const picker = view.getByRole('combobox', { name: nameOf(endpoint) }) as HTMLSelectElement
+    const inherited = () => (view.getByLabelText(nameOf(network)) as HTMLSelectElement).selectedOptions[0]?.textContent
     expect(picker.value).toBe('former')
+    expect(inherited()).toContain('연결 종류 미확인')
     expect(view.getByRole('option', { name: 'builder · Firecracker VM' })).toBeTruthy()
     fireEvent.change(picker, { target: { value: 'builder' } })
+    expect(inherited()).toBe('VM 인터넷 설정을 따름')
     apply()
     await waitFor(() => expect(api.patchBodies[0]?.changes).toMatchObject([
       { op: 'set_string', full_key: profile.full_key, value: 'remote_ssh' },
@@ -2390,6 +2394,7 @@ describe('KeeperConfigTab categories', () => {
     apply()
     expect(api.patchBodies).toHaveLength(0)
     fireEvent.change(select(), { target: { value: 'inherit' } })
+    expect(select().selectedOptions[0]?.textContent).toContain('연결 종류 미확인')
     apply()
     await waitFor(() => expect(api.patchBodies[0]?.changes).toHaveLength(2))
   })
@@ -2412,7 +2417,7 @@ describe('KeeperConfigTab categories', () => {
     seen.push(await words())
     fireEvent.change(view.getByLabelText(nameOf(endpoint)), { target: { value: 'builder' } })
     seen.push(await words())
-    expect(new Set(seen).size).toBe(3)
+    expect(seen).toEqual(['제한 없음', '기기의 인터넷 그대로', 'VM 인터넷 설정을 따름'])
   })
 
   it.each(['firecracker', 'apple_container'])('saves policy on %s and opens the separate allowed hosts editor', async runtime => {

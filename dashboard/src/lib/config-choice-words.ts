@@ -55,7 +55,11 @@ export function configChoiceWord(fullKey: string, value: string): string {
 
 /** What `inherit` gives a Keeper on remote SSH: the internet of the machine, which for the VMs of a Firecracker pool is
  *  the pool's own switch. */
-export function sshInternetWord(from: 'machine' | 'pool'): string {
+export function sshInternetWord(from: 'machine' | 'pool' | 'unknown'): string {
+  if (from === 'unknown') return resolveCopy({
+    ko: 'SSH 연결 설정을 따름 · 연결 종류 미확인',
+    en: 'Follows SSH settings · Endpoint type unknown',
+  })
   return from === 'machine'
     ? resolveCopy({ ko: '기기의 인터넷 그대로', en: 'What the machine has' })
     : resolveCopy({ ko: 'VM 인터넷 설정을 따름', en: 'What the VM pool allows' })

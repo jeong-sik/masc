@@ -10,10 +10,9 @@
   5 seconds of its deadline for the login and the start. They take what they
   take, and the request gets the rest.
 - A Firecracker VM that hangs while it saves its first command ends as soon as
-  nobody waits for it.
-
-The fixes in the worker reach one that is already set up with its next update
-(**워커 서비스와 게스트 업데이트** on the Sandboxes page).
+  nobody waits for it. This and the other fixes in the worker reach one that is
+  already set up with its next update (**워커 서비스와 게스트 업데이트** on the
+  Sandboxes page).
 
 ### Changed
 

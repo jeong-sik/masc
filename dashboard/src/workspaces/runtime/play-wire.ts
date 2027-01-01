@@ -1,5 +1,5 @@
 import { randomUuid } from '../../lib/uuid'
-import { isRecord } from '../../lib/type-guards'
+import { isNonBlank, isRecord } from '../../lib/type-guards'
 
 // Wire shapes of the shared game room (`/api/v1/play/*`). The server writes
 // them in lib/play/play_room.ml and lib/server/server_routes_http_routes_play.ml.
@@ -83,36 +83,72 @@ export function isPlayRoomChange(data: unknown): boolean {
 /** A room message's text limit in UTF-8 bytes (play_room.ml `parse_action`). */
 export const ROOM_TEXT_MAX_BYTES = 4096
 
-export type Invite = { readonly name: string; readonly expiresAt: string; readonly expired: boolean }
+// The server revokes all open invitations for one name, including expired
+// ones. Every row for that name carries the same revision of the set.
+export type InviteTarget = { readonly name: string; readonly revision: string }
+export type Invite = InviteTarget & { readonly expiresAt: string; readonly expired: boolean }
 
-export function decodeInvites(value: unknown): readonly Invite[] | null {
-  if (!isRecord(value)) return null
+export const INVITE_NAME_MAX = 32 // lib/play/play_invite.ml
+const inviteName = (s: unknown): s is string =>
+  typeof s === 'string' && s.length <= INVITE_NAME_MAX && /^[a-z][a-z0-9]*$/.test(s)
+
+// iso8601_of_ms on the server emits a UTC timestamp at second precision.
+function inviteExpiry(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  const date = new Date(value)
+  return Number.isFinite(date.getTime()) && date.toISOString().replace('.000Z', 'Z') === value
+}
+
+export function decodeInvites(value: unknown, status: number): readonly Invite[] | null {
+  if (status !== 200 || !isRecord(value) || value.ok === false || 'error' in value) return null
+  const groups = new Map<string, string>()
   return decodeAll(value.invites, (entry): Invite | null => {
     if (!isRecord(entry)) return null
-    const { name, expires_at: expiresAt, expired } = entry
-    return typeof name === 'string' && typeof expiresAt === 'string' && typeof expired === 'boolean'
-      ? { name, expiresAt, expired } : null
+    const { name, revision, expires_at: expiresAt, expired } = entry
+    if (!inviteName(name) || typeof revision !== 'string' || !/^[0-9a-f]{64}$/.test(revision)
+      || !inviteExpiry(expiresAt) || typeof expired !== 'boolean') return null
+    if (groups.has(name) && groups.get(name) !== revision) return null
+    groups.set(name, revision)
+    return { name, revision, expiresAt, expired }
   })
 }
 
-/** The only answer that carries an invite's link; the list never does. */
 export type IssuedInvite = { readonly name: string; readonly expiresAt: string; readonly link: string }
 
-/** `DELETE /api/v1/play/invites/<name>`: whether the guest's DOS controller was let go too. */
-export type RevokedInvite = { readonly releasedController: boolean; readonly releaseError: string | null }
+type RevokedInvite =
+  | { readonly kind: 'revoked' | 'released' }
+  | { readonly kind: 'release-failed'; readonly reason: string }
 
-export function decodeRevokedInvite(value: unknown): RevokedInvite | null {
-  if (!isRecord(value) || typeof value.released_controller !== 'boolean') return null
-  const releaseError = value.release_error === undefined ? null : value.release_error
-  return releaseError === null || typeof releaseError === 'string'
-    ? { releasedController: value.released_controller, releaseError } : null
+export function decodeRevokedInvite(value: unknown, status: number, target: InviteTarget): RevokedInvite | null {
+  if (status !== 200 || !isRecord(value) || value.name !== target.name || value.revision !== target.revision
+    || typeof value.released_controller !== 'boolean'
+    || !Object.keys(value).every(key => ['name', 'revision', 'revoked', 'released_controller', 'release_error'].includes(key))) return null
+  if (target.revision === 'none') {
+    return value.revoked === false && value.released_controller && !('release_error' in value)
+      ? { kind: 'released' } : null
+  }
+  if (value.revoked !== true) return null
+  if (!('release_error' in value)) return { kind: 'revoked' }
+  return !value.released_controller && isNonBlank(value.release_error)
+    ? { kind: 'release-failed', reason: value.release_error } : null
 }
 
-export function decodeIssuedInvite(value: unknown): IssuedInvite | null {
-  if (!isRecord(value)) return null
-  const { name, expires_at: expiresAt, link } = value
-  return typeof name === 'string' && typeof expiresAt === 'string' && typeof link === 'string'
-    ? { name, expiresAt, link } : null
+function playLink(value: unknown): value is string {
+  if (!isNonBlank(value) || /\s/.test(value)) return false
+  try {
+    const url = new URL(value)
+    return (url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password
+      && url.pathname === '/play' && !url.search && url.hash.length > 1
+  } catch { return false }
+}
+
+export function decodeIssuedInvite(
+  value: unknown, status: number, request: { name: string; hours: number },
+): IssuedInvite | null {
+  if (status !== 201 || !isRecord(value) || Object.keys(value).length !== 4) return null
+  const { name, hours, expires_at: expiresAt, link } = value
+  return inviteName(name) && name === request.name && hours === request.hours
+    && inviteExpiry(expiresAt) && playLink(link) ? { name, expiresAt, link } : null
 }
 
 // Room client and message ids: 1..128 of [A-Za-z0-9._-] (play_room.ml `identifier`).

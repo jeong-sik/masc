@@ -5,13 +5,15 @@ import { copyToClipboard } from '../../components/common/copyable-code'
 import { isEpochCurrent } from '../../core/auth'
 import { useUnnamedReads } from '../../core/followed-reads'
 import { apiGet, apiMutate } from '../../core/transport'
-import { decodeInvites, decodeIssuedInvite, decodeRevokedInvite, type Invite, type IssuedInvite } from './play-wire'
+import { isRecord } from '../../lib/type-guards'
+import {
+  decodeInvites, decodeIssuedInvite, decodeRevokedInvite, INVITE_NAME_MAX,
+  type Invite, type InviteTarget, type IssuedInvite,
+} from './play-wire'
 
 const INVITES_PATH = '/api/v1/play/invites'
 // What the form starts with; the server decides the allowed range.
 const DEFAULT_INVITE_HOURS = '24'
-// lib/play/play_invite.ml `max_name_length`; the server refuses a longer name.
-const INVITE_NAME_MAX = 32
 
 type InviteList =
   | { readonly kind: 'unread' }
@@ -49,10 +51,11 @@ export function PlayInvitesPanel({ epoch }: { epoch: number }) {
   const [hours, setHours] = useState(DEFAULT_INVITE_HOURS)
   const [busy, setBusy] = useState(false)
   const [issued, setIssued] = useState<IssuedInvite | null>(null)
-  const [confirming, setConfirming] = useState<string | null>(null)
+  const [confirming, setConfirming] = useState<InviteTarget | null>(null)
   const [status, setStatus] = useState('')
-  // A revoke that let the invite go but not the DOS controller: sending it again releases again.
-  const [unreleased, setUnreleased] = useState<string | null>(null)
+  // A release retry may only run while there is no open invitation.
+  const [unreleased, setUnreleased] = useState<readonly string[]>([])
+  const operation = useRef(0)
   const loads = useRef(0)
   const mountedRef = useRef(true)
   const busyRef = useRef(false)
@@ -67,9 +70,11 @@ export function PlayInvitesPanel({ epoch }: { epoch: number }) {
   const load = async () => {
     const reading = ++loads.current
     setList(held => held.kind === 'read' ? held : { kind: 'loading' })
-    const result = await apiGet<unknown>(INVITES_PATH)
+    const result = await apiGet(INVITES_PATH, { decode: decodeInvites })
     if (!mountedRef.current || !isEpochCurrent(epoch) || reading !== loads.current) return
-    const invites = result.ok ? decodeInvites(result.value) : null
+    const invites = result.ok ? result.value : null
+    setConfirming(held => held && invites?.some(invite =>
+      invite.name === held.name && invite.revision === held.revision) ? held : null)
     setList(invites !== null
       ? { kind: 'read', invites }
       : { kind: 'unreadable', reason: result.ok ? '초대 목록의 형식을 읽을 수 없습니다.' : result.error.message })
@@ -80,23 +85,31 @@ export function PlayInvitesPanel({ epoch }: { epoch: number }) {
   const issue = async () => {
     if (busyRef.current) return
     const count = Number(hours)
-    if (!Number.isInteger(count)) {
+    if (!Number.isSafeInteger(count) || count < 1) {
       setStatus('유효 시간은 정수 시간으로 적어 주세요.')
       return
     }
     busyRef.current = true
     setBusy(true)
+    operation.current++
     setStatus('초대를 만드는 중…')
     try {
-      const result = await apiMutate<unknown>('POST', INVITES_PATH, { name: name.trim(), hours: count })
+      const sent = { name: name.trim(), hours: count }
+      const result = await apiMutate('POST', INVITES_PATH, sent, {
+        decode: (raw, status) => decodeIssuedInvite(raw, status, sent),
+      })
       if (!mountedRef.current || !isEpochCurrent(epoch)) return
-      const invite = result.ok ? decodeIssuedInvite(result.value) : null
+      const invite = result.ok ? result.value : null
       if (invite === null) {
-        setStatus('초대를 만들지 못했습니다: ' + (result.ok ? '응답의 형식을 읽을 수 없습니다.' : result.error.message))
-        // An answer that was lost or unreadable may still have made the invite; the list shows it.
+        const refused = !result.ok && result.error.status !== null
+          && result.error.status >= 400 && result.error.status < 500 && result.error.status !== 408
+        setStatus(refused
+          ? '초대를 만들지 못했습니다: ' + result.error.message
+          : sent.name + ' 초대가 만들어졌는지 확인하지 못했습니다. 다시 만들기 전에 목록을 확인하세요.')
         void load()
         return
       }
+      setUnreleased(held => held.filter(guest => guest !== invite.name))
       setIssued(invite)
       setName('')
       setStatus('')
@@ -107,31 +120,43 @@ export function PlayInvitesPanel({ epoch }: { epoch: number }) {
     }
   }
 
-  const revoke = async (target: string) => {
+  const revoke = async (target: InviteTarget) => {
     if (busyRef.current) return
+    const guest = target.name
+    const releaseOnly = target.revision === 'none'
+    const done = () => setUnreleased(held => held.filter(item => item !== guest))
     busyRef.current = true
+    operation.current++
     setBusy(true)
-    setStatus(target + ' 초대를 취소하는 중…')
+    setStatus(guest + (releaseOnly ? ' 님의 조종권을 놓는 중…' : ' 초대를 취소하는 중…'))
     try {
-      const result = await apiMutate<unknown>('DELETE', INVITES_PATH + '/' + encodeURIComponent(target))
+      const path = INVITES_PATH + '/' + encodeURIComponent(guest)
+        + '?expected_revision=' + encodeURIComponent(target.revision)
+      const result = await apiMutate('DELETE', path, undefined, {
+        decode: (raw, status) => decodeRevokedInvite(raw, status, target),
+      })
       if (!mountedRef.current || !isEpochCurrent(epoch)) return
       setConfirming(null)
-      const revoked = result.ok ? decodeRevokedInvite(result.value) : null
-      if (!result.ok && result.error.status === 404) {
-        // Nothing open and no controller held under that name: nothing is left to let go.
-        setUnreleased(held => held === target ? null : held)
-        setStatus(target + ' 이름으로 열린 초대도 쥔 조종권도 없습니다.')
-      } else if (revoked === null) {
-        setStatus(target + ' 초대를 취소하지 못했습니다: '
-          + (result.ok ? '응답의 형식을 읽을 수 없습니다.' : result.error.message))
-      } else if (revoked.releaseError !== null) {
-        setUnreleased(target)
-        setStatus(target + ' 초대는 취소했지만 DOS 조종권을 놓지 못했습니다: ' + revoked.releaseError)
+      const receipt = result.ok ? result.value : null
+      if (!result.ok && result.error.status === 409 && result.error.code === 'revision_conflict') {
+        done()
+        setStatus(guest + ' 초대 목록이 바뀌어 처리하지 않았습니다. 목록을 다시 확인하세요.')
+      } else if (!result.ok && result.error.status === 404 && result.error.code === 'no_such_invite'
+          && isRecord(result.error.body) && result.error.body.name === guest
+          && result.error.body.revision === target.revision && releaseOnly) {
+        done()
+        setStatus(guest + ' 이름으로 열린 초대도 쥔 조종권도 없습니다.')
+      } else if (receipt === null) {
+        setStatus(guest + (releaseOnly ? ' 님의 조종권 반환' : ' 초대 취소')
+          + ' 결과를 확인하지 못했습니다. 목록을 다시 확인하세요.')
+      } else if (receipt.kind === 'release-failed') {
+        setUnreleased(held => held.includes(guest) ? held : [...held, guest])
+        setStatus(guest + ' 초대는 취소했지만 DOS 조종권을 놓지 못했습니다: ' + receipt.reason)
       } else {
-        setUnreleased(held => held === target ? null : held)
-        setStatus(target + ' 초대를 취소했습니다.')
+        done()
+        setStatus(guest + (receipt.kind === 'released' ? ' 님의 조종권을 놓았습니다.' : ' 초대를 취소했습니다.'))
       }
-      if (result.ok && issued?.name === target) setIssued(null)
+      if (!releaseOnly && issued?.name === guest) setIssued(null)
       void load()
     } finally {
       busyRef.current = false
@@ -140,13 +165,15 @@ export function PlayInvitesPanel({ epoch }: { epoch: number }) {
   }
 
   const copy = async (link: string) => {
-    if (await copyToClipboard(link)) {
-      setStatus('링크를 복사했습니다.')
-    } else {
-      setStatus('링크를 복사하지 못했습니다. 직접 선택해 복사해 주세요.')
+    const id = ++operation.current
+    const copied = await copyToClipboard(link)
+    if (mountedRef.current && isEpochCurrent(epoch) && id === operation.current) {
+      setStatus(copied ? '링크를 복사했습니다.' : '링크를 복사하지 못했습니다. 직접 선택해 복사해 주세요.')
     }
   }
 
+  const confirms = (invite: Invite) =>
+    confirming?.name === invite.name && confirming.revision === invite.revision
   const withAction = list.kind === 'read' ? actionRows(list.invites) : new Set<Invite>()
 
   return html`
@@ -160,9 +187,9 @@ export function PlayInvitesPanel({ epoch }: { epoch: number }) {
         </div>
         <form style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)', alignItems: 'center' }}
           onSubmit=${(event: { preventDefault(): void }) => { event.preventDefault(); void issue() }}>
-          <input aria-label="초대할 사람 이름" className="ap-input" placeholder="이름" value=${name} maxLength=${INVITE_NAME_MAX}
+          <input aria-label="초대할 사람 이름" className="ap-input" placeholder="이름" disabled=${busy} value=${name} maxLength=${INVITE_NAME_MAX}
             onChange=${(event: { currentTarget: HTMLInputElement }) => setName(event.currentTarget.value)} />
-          <input aria-label="유효 시간(시간)" className="ap-input" type="number" min=${1} step=${1} value=${hours} style=${{ width: '6em' }}
+          <input aria-label="유효 시간(시간)" className="ap-input" type="number" min=${1} step=${1} disabled=${busy} value=${hours} style=${{ width: '6em' }}
             onChange=${(event: { currentTarget: HTMLInputElement }) => setHours(event.currentTarget.value)} />
           <span style=${{ fontSize: 'var(--fs-12)' }}>시간</span>
           <button type="submit" className="btn-ghost" disabled=${busy || name.trim() === ''}>초대 링크 만들기</button>
@@ -175,7 +202,7 @@ export function PlayInvitesPanel({ epoch }: { epoch: number }) {
             <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
               <input aria-label="초대 링크" className="ap-input" readOnly value=${issued.link} style=${{ flex: 1, minWidth: 0 }}
                 onFocus=${(event: { currentTarget: HTMLInputElement }) => event.currentTarget.select()} />
-              <button type="button" className="btn-ghost" onClick=${() => { void copy(issued.link) }}>복사</button>
+              <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => { void copy(issued.link) }}>복사</button>
             </div>
           </div>
         `}
@@ -183,10 +210,10 @@ export function PlayInvitesPanel({ epoch }: { epoch: number }) {
         ${list.kind === 'unreadable' && html`
           <div role="alert" style=${{ fontSize: 'var(--fs-12)' }}>초대 목록을 읽지 못했습니다: ${list.reason}</div>
         `}
-        ${unreleased !== null && html`
-          <button type="button" className="btn-ghost" style=${{ justifySelf: 'start' }} disabled=${busy}
-            onClick=${() => { void revoke(unreleased) }}>${unreleased} 님의 조종권 다시 놓기</button>
-        `}
+        ${unreleased.map(guest => html`
+          <button key=${guest} type="button" className="btn-ghost" style=${{ justifySelf: 'start' }} disabled=${busy}
+            onClick=${() => { void revoke({ name: guest, revision: 'none' }) }}>${guest} 님의 조종권 다시 놓기</button>
+        `)}
         ${list.kind === 'read' && (list.invites.length === 0
           ? html`<div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>열린 초대가 없습니다.</div>`
           : html`
@@ -195,7 +222,7 @@ export function PlayInvitesPanel({ epoch }: { epoch: number }) {
                 <li
                   key=${invite.name + '\0' + invite.expiresAt + '\0' + index}
                   style=${{ display: 'flex', gap: 'var(--sp-1)', alignItems: 'center', fontSize: 'var(--fs-12)' }}
-                  onKeyDown=${confirming === invite.name ? (e: ReactKeyboardEvent) => {
+                  onKeyDown=${confirms(invite) ? (e: ReactKeyboardEvent) => {
                     if (!isDismissEscape(e)) return
                     e.preventDefault()
                     e.stopPropagation()
@@ -206,16 +233,16 @@ export function PlayInvitesPanel({ epoch }: { epoch: number }) {
                 >
                   <span style=${{ flex: 1 }}>${invite.name}
                     <span style=${{ color: 'var(--fg-2)' }}>${' · ' + expiryText(invite)}</span></span>
-                  ${!withAction.has(invite) ? null : confirming === invite.name
+                  ${!withAction.has(invite) ? null : confirms(invite)
                     ? html`
                       <button type="button" className="btn-ghost" disabled=${busy}
                         onKeyDown=${preventRepeatedEnter}
-                        onClick=${() => { void revoke(invite.name) }}>취소 확정</button>
+                        onClick=${() => { void revoke(invite) }}>취소 확정</button>
                       <button type="button" className="btn-ghost" disabled=${busy}
                         onClick=${() => setConfirming(null)}>그대로 두기</button>
                     `
                     : html`<button type="button" className="btn-ghost" disabled=${busy}
-                        onClick=${() => setConfirming(invite.name)}>${invite.expired ? '목록에서 지우기' : '초대 취소'}</button>`}
+                        onClick=${() => setConfirming(invite)}>${invite.expired ? '목록에서 지우기' : '초대 취소'}</button>`}
                 </li>
               `)}
             </ul>

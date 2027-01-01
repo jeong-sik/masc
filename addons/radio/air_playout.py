@@ -794,7 +794,7 @@ class AirPlayoutMixin(StationTiming):
         return binding_id("panel", guest) in self.wired_outputs or "cue" in self.wired_outputs
 
     def check_panel_choice(self, ch: ChannelConfig, host: str, thread: str, guest: str | None,
-                           reply_id: str, now: float, *, delivery: Delivery):
+                           reply_id: str, now: float, *, delivery: Delivery, comment: bool = False):
         """Recheck a versioned choice after retry matching and before accepting new work."""
         if self.scripts.pending_host_script(ch.id, host, now):
             raise Refusal("pending_script", "Check your current draft before continuing this discussion")
@@ -807,11 +807,14 @@ class AirPlayoutMixin(StationTiming):
         if reply and reply["status"] == SegmentStatus.QUEUED:
             if delivery != Delivery.SCRIPTED:
                 raise Refusal("review_required", "Send a prepared follow-up with delivery=scripted.")
+            if comment and not guest and self.prepared_comment_ready(ch, ask, now):
+                return
             if (guest and self.scripts.has_review_outputs(host)
                     and any(p["handle"] == guest for p in self.preparable_panelists(ch, host, now))
                     and self.prepared_followup_ready(ch, ask, now)):
                 return
         elif ((not guest or self.followup_route(guest))
+              and (not comment or self.scripts.heard_pair(ch.id, reply_id, now))
               and self.store.completed_panel_return(ch.id, ask["id"], thread, now)):
             return
         raise Refusal("queue_changed", "Check the answer and available guests in radio_status again.")
@@ -822,11 +825,28 @@ class AirPlayoutMixin(StationTiming):
         cut = self.prepared_answer_end(ch, ask, now, end)
         return cut is not None and cut + 1.0 + self._air_tick_seconds() < end
 
-    def prepared_answer_end(self, ch: ChannelConfig, ask: dict, now: float, end: int) -> float | None:
+    def prepared_comment_ready(self, ch: ChannelConfig, ask: dict, now: float) -> bool:
+        """Allow a reviewed closing thought behind this recorded answer, including during its question."""
+        st = self.config.station
+        host, shift, _, end = self.effective_host(ch, now, st.tz())
+        if (not ch.shows or self.config.last_error or self.store.mode() != PlaybackMode.LIVE
+                or not host or host != ask["host"] or not self._presenter_on_air(ch, host, shift)
+                or end - now <= st.handover_seconds or (self.stage_active_fn and self.stage_active_fn(ch.id, now))
+                or not ask["reply_review_id"] or ask["callout_guest"] or self.store.count_open_panel_asks(ch.id)
+                or not self.scripts.has_review_outputs(host) or self.scripts.next_song_reserved(ch.id)):
+            return False
+        cut = self.prepared_answer_end(ch, ask, now, end, comment=True)
+        return cut is not None and cut + 1.0 + self._air_tick_seconds() < end
+
+    def prepared_answer_end(self, ch: ChannelConfig, ask: dict, now: float, end: int, *,
+                            comment: bool = False) -> float | None:
         """Check the recorded path to this answer without advancing the station clock."""
         key = self._programme_key(ch, now)
-        cut = self.music.next_handoff(self._scheduled_segment(ch, now), now)
-        question_seen = False
+        current = self._scheduled_segment(ch, now)
+        cut = self.music.next_handoff(current, now)
+        question_seen = bool(comment and current and current["id"] == ask["ask_segment_id"])
+        if comment and not question_seen and not self.prepared_panel_decisions(ch, ask["host"], now, ask_id=ask["id"]):
+            return None
         with self.store.playout_queue(ch.id) as queue:
             for line in queue:
                 if not self._matches_programme(line, ch, key, now):
@@ -842,6 +862,8 @@ class AirPlayoutMixin(StationTiming):
                 if line["is_panel"] and self._scheduled_conflict(line["speaker"], ch.id, int(cut), math.ceil(done)):
                     return None
                 if line["id"] == ask["reply_segment_id"]:
+                    if comment and (next(queue, None) is not None or not self.scripts.approved_reply(ask, line)):
+                        return None
                     return done if question_seen else None
                 question_seen = line["id"] == ask["ask_segment_id"]
                 cut = done

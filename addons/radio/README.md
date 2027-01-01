@@ -4306,7 +4306,7 @@ Use `ask_guest` to invite someone into the conversation. Put the whole
 spoken line in `text`. A guest can pick up a thought or disagree with it.
 The optional `question` is a private prompt. Repeat `ask_guest` alongside the
 returned `thread_id` whenever you want another reply. If the guest asks
-you a question, your answer can stand on its own. After the reply airs,
+you a question, your answer can stand on its own. Before or after the guest speaks,
 `panel_comment` can offer a reviewed response with `no_reply=true` and no
 song, even on shows that do not review music breaks. Automatic music may
 resume after that line. Each guest still
@@ -4821,9 +4821,14 @@ uses just the queue revision for ordinary speech. Supply the
 
 For `basis=prepared`, read the matching `reply_segment_id` in `queued`. The
 answer has yet to air. You can submit the next question for review now.
-After the guest finishes, a scheduled show with the script reviewer and
-presenter return wired can offer `channel.next_break.panel_comment.suggested_call`.
-The assigned editor can read the finished exchange in `aired_dialogue`.
+A scheduled show with the script reviewer and presenter return wired can
+also offer `channel.next_break.panel_comment.suggested_call`. This lets the
+presenter write a closing thought while an approved recording is last in
+the queue, including during the invitation. Keep the guest's private words
+out of the new script. The editor sees no advance copy of the answer via
+this choice. Both the invitation and that answer must play in full before
+the new line can start. With `basis=aired`, the guest has finished and the
+assigned editor can read the completed exchange in `aired_dialogue`.
 Supply the host's own words and consent. Keep `delivery=scripted`. This submits a script with
 `no_reply=true` for independent review. It leaves the guest free and the
 music schedule unchanged. An ordinary solo line without `panel_reply_id`

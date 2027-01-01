@@ -94,27 +94,39 @@ def _followup_call(ch: ChannelConfig, ask: dict, revision: str, *, prepared: boo
     }
 
 
-def _prepared_followup(air: AirEngine, ch: ChannelConfig, host: str, now: float, focus: dict) -> dict | None:
+def _comment_call(ch: ChannelConfig, ask: dict, revision: str, *, prepared: bool) -> dict:
+    return {
+        "basis": "prepared" if prepared else "aired",
+        "reply_segment_id": ask["reply_segment_id"],
+        "suggested_call": {
+            "tool": "radio_speak", "channel": ch.id, "thread_id": ask["thread_id"], "no_reply": True,
+            "panel_reply_id": ask["reply_segment_id"], "delivery": Delivery.SCRIPTED, "queue_revision": revision,
+        },
+        "required": ["text", "consent"],
+        "guidance": ("Read this queued answer. You can prepare your own thought for review before it airs. "
+                     "Leave private words out. The line can play only after the complete answer."
+                     if prepared else "React in your own words to what you just heard. "
+                     "This line invites nobody and schedules no music."),
+    }
+
+
+def _recorded_answer(air: AirEngine, ch: ChannelConfig, host: str, now: float, focus: dict) -> dict | None:
     """Match an actual recorded tail, never just a notification or an older answer."""
-    if (not focus["next_break"]["script_ready"] or not focus["queued"] or focus["next_queue_offset"] is not None
+    if (not focus["queued"] or focus["next_queue_offset"] is not None
             or focus["preparing_panel_asks"] or focus["open_panel_asks"] or focus["pending_panel_callout"]):
         return None
     tail = focus["queued"][-1]
-    if (not tail["is_panel"] or not tail["thread_id"] or tail["kind"] != SegmentKind.VOICE
-            or not any(p["handle"] == tail["speaker"] for p in focus["preparable_panelists"])):
+    if not tail["is_panel"] or not tail["thread_id"] or tail["kind"] != SegmentKind.VOICE:
         return None
     latest = air.store.thread_meta(tail["thread_id"])
     if (not latest or latest["host"] != host or latest["reply_segment_id"] != tail["id"]
             or not air.thread_current(tail["thread_id"], ch, now)):
         return None
     ask = air.store.question_for_segment(latest["ask_segment_id"])
-    if (not ask or ask["callout_guest"] or ask["guest"] != tail["speaker"]
-            or not any(d["ask_id"] == ask["id"] and d["decision"] == "accept"
-                       for d in focus["prepared_panel_decisions"])):
+    if not ask or ask["callout_guest"] or ask["guest"] != tail["speaker"]:
         return None
     if (not air.scripts.has_review_outputs(host) or air.store.count_open_panel_asks(ch.id)
-            or air.scripts.pending_host_script(ch.id, host, now) or air.scripts.next_song_reserved(ch.id)
-            or not air.prepared_followup_ready(ch, ask, now)):
+            or air.scripts.pending_host_script(ch.id, host, now) or air.scripts.next_song_reserved(ch.id)):
         return None
     return ask
 
@@ -405,18 +417,9 @@ def status_payload(
         and air.scripts.can_offer_panel_return(ch, actor, exchange, now)
     )
     if panel_return and show and (answered := air.store.get_panel_ask(exchange["ask_id"])):
-        solo = {
-            "tool": "radio_speak", "channel": ch.id,
-            "thread_id": exchange["thread_id"], "no_reply": True,
-            "panel_reply_id": answered["reply_segment_id"],
-            "delivery": Delivery.SCRIPTED, "queue_revision": revision,
-        }
-        channel_break["panel_comment"] = {
-            "suggested_call": solo,
-            "required": ["text", "consent"],
-            "guidance": "React in your own words to what you just heard. "
-                        "This line invites nobody and schedules no music.",
-        }
+        solo = _comment_call(ch, answered, revision, prepared=False)
+        if air.scripts.heard_pair(ch.id, answered["reply_segment_id"], now):
+            channel_break["panel_comment"] = solo
         if show.review_music_breaks:
             if (air.followup_route(exchange["guest"])
                     and any(p["handle"] == exchange["guest"] for p in avail_panelists)
@@ -430,7 +433,7 @@ def status_payload(
                 required.append("allow_station_music")
                 request_hint = "For a listener pick, supply request_id instead of allow_station_music."
             channel_break["panel_song_intro"] = {
-                "suggested_call": dict(solo),
+                "suggested_call": dict(solo["suggested_call"]),
                 "required": required,
                 "guidance": "If you choose music, verify a recording with radio_search first. "
                             "Answer the guest and introduce the song in the same text. "
@@ -629,8 +632,15 @@ def status_payload(
     if (actor and active_host == actor and count and show and ch.enabled and not air.config.last_error
             and slot_end - now > st.handover_seconds
             and not (air.stage_active_fn and air.stage_active_fn(ch.id, now))
-            and (answer := _prepared_followup(air, ch, actor, now, focus))):
-        channel_break["panel_followup"] = _followup_call(ch, answer, revision, prepared=True)
+            and (answer := _recorded_answer(air, ch, actor, now, focus))):
+        if air.prepared_comment_ready(ch, answer, now):
+            channel_break["panel_comment"] = _comment_call(ch, answer, revision, prepared=True)
+        if (channel_break["script_ready"]
+                and any(p["handle"] == answer["guest"] for p in focus["preparable_panelists"])
+                and any(d["ask_id"] == answer["id"] and d["decision"] == "accept"
+                        for d in focus["prepared_panel_decisions"])
+                and air.prepared_followup_ready(ch, answer, now)):
+            channel_break["panel_followup"] = _followup_call(ch, answer, revision, prepared=True)
     if (exchange and actor is not None and actor == exchange["host"] and active_host in (None, actor)
             and air.thread_current(exchange["thread_id"], ch, now)):
         # On-demand channels can have a presenter without a scheduled host.

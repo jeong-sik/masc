@@ -864,6 +864,10 @@ class ScriptDesk:
         now = float(self.air.clock())
         show, start, end = ch.current_show(now, station.tz())
         comment = copy.get("panel_reply_id") and not copy.get("ask_guest") and not copy.get("track_id")
+        # A previous turn in the same discussion cannot stand in for a
+        # recording which is still waiting to air.
+        if comment and not self._return_to_reply(ch.id, copy, now):
+            return None
         if (show and (show.review_music_breaks or "panel_reply" in copy or comment)
                 and (key := self.air._programme_key(ch, now))):
             return aired_dialogue(self.store, ch.id, start, end, key, host, copy.get("thread_id"), now)
@@ -1390,7 +1394,8 @@ class ScriptDesk:
             station = self.air.config.station
             if panel_reply_id is not None:
                 self.air.check_panel_choice(station.channel(channel), author, copy["thread_id"], copy["ask_guest"],
-                                            panel_reply_id, now, delivery=delivery)
+                                            panel_reply_id, now, delivery=delivery,
+                                            comment=not (track or copy["ask_guest"] or copy["request_id"]))
             if "self_review" in copy:
                 self._check_self_review(channel, author, copy["self_review"], now)
             if track:
@@ -1974,10 +1979,29 @@ class ScriptDesk:
         request = json.loads(row["copy_json"]).get("request_id")
         return bool(request and self._request_pending(request))
 
+    def heard_pair(self, channel: str, reply: str, now: float) -> bool:
+        """A scripted reaction needs both recordings in full, even after the floor returns.
+
+        Read the recorded lengths here. The ordinary segment view reports
+        elapsed airtime and can make a cut sound complete.
+        """
+        return self.db.execute(
+            """SELECT 1 FROM panel_asks a JOIN segments q ON q.id=a.ask_segment_id
+               JOIN segments r ON r.id=a.reply_segment_id
+               WHERE a.reply_segment_id=? AND a.channel=? AND q.channel=a.channel AND r.channel=a.channel
+                 AND q.programme_key=r.programme_key AND q.thread_id=a.thread_id AND r.thread_id=a.thread_id
+                 AND q.status='finished' AND q.duration>0 AND q.ends_at>=q.started_at+q.duration AND q.ends_at<=?
+                 AND r.status='finished' AND r.duration>0 AND r.ends_at>=r.started_at+r.duration AND r.ends_at<=?""",
+            (reply, channel, now, now),
+        ).fetchone() is not None
+
     def _return_to_reply(self, channel: str, copy: dict, now: float) -> bool:
         """An approved follow-up creates a new turn. Check actual airtime at the microphone."""
         key = self.air._programme_key(self.air.config.station.channel(channel), now)
         pickup = key and self.store.panel_pickup(channel, key)
+        if (not copy.get("ask_guest") and not copy.get("track_id")
+                and not self.heard_pair(channel, copy["panel_reply_id"], now)):
+            return False
         return bool(pickup and self.store.completed_panel_return(
             channel, pickup["ask_id"], copy["thread_id"], now, reply_id=copy["panel_reply_id"],
         ))

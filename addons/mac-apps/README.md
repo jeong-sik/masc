@@ -109,8 +109,9 @@ without a name count only when they offer to be pressed.
 About a page, Chrome answers by what it knew and finds out for the next time. So it is
 asked twice, and for longer when the Keeper knows of something else at that place. A page
 that nothing shows of rests, and on a busy Mac it can go on for more than half a minute
-with what it knew. There the worker goes by the places that the elements have, as in
-another space below.
+with what it knew. Before the mouse presses an element there, the worker goes by the places
+that the elements have, as in another space below. In a page with more of them than it can
+read, it asks Chrome, too.
 
 An app that is not in front leaves undone much of what a click does there. The first
 press only takes the window to the keyboard, and a tool bar or a menu finds no window

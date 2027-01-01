@@ -829,6 +829,19 @@ who triggered playback or whether a listener heard it. Use `playlist.csv` for
 the actual order and credits captured at airtime. A candidate's artist and
 title come from the catalogue at publication.
 
+`choices.csv` counts only the selected track ID. The same time limits also
+apply to `choice-references.csv`, which lists starts on another service with
+the same ISRC in the catalogue when the report was made. It shows both
+service IDs and the start time. Missing codes and codes shared by several
+candidates give no attribution. These references can change with catalogue
+corrections on either side, including corrections after the day closes.
+The other service can be Apple Music, Spotify, YouTube or SoundCloud.
+Local and vault IDs stay out of this comparison. References never revise
+airtime credits, playback decisions, or the count for the selected ID.
+On upgrade, closed days retain their earlier receipt unless a cross-service
+reference is possible in a saved programme window. An unrelated catalogue
+correction does not regenerate the archive.
+
 For a completed scripted presenter line, **방송 원고** and `spoken.csv`
 show the aired revision and seconds from its submission to creation of
 the final review invitation, from creation to confirmed delivery, from

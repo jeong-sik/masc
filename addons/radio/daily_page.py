@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from daily_view import page
-from models import APPLE_SONG_RE, soundcloud_track_url, spotify_track_uri, video_id
+from models import APPLE_SONG_RE, normalize_isrc, soundcloud_track_url, spotify_track_uri, video_id
 
 
 CATEGORIES = {"ad": "제품 광고", "campaign": "캠페인", "promo": "짧은 코너", "original": "테마곡",
@@ -149,6 +149,48 @@ def _presenter_timing(row):
             (revision, dispatch, delivery, recording, wait))
 
 
+_SERVICES = {"apple_music": "Apple Music", "spotify": "Spotify", "youtube": "YouTube", "soundcloud": "SoundCloud"}
+
+
+class SongStarts:
+    """Keep starts of a particular ID separate from comparisons using mutable catalogue data."""
+
+    def __init__(self, air):
+        self.exact = {}
+        self.by_isrc = {}
+        for item in air:
+            if (item["kind"] != "track" or not item["track_id"] or item["ends_at"] is None
+                    or item["ends_at"] <= item["started_at"]):
+                continue
+            channel = item["channel"]
+            self.exact.setdefault((channel, item["track_id"]), []).append(item)
+            if item.get("source") in _SERVICES and (code := normalize_isrc(item.get("catalogue_isrc"))):
+                self.by_isrc.setdefault((channel, code), []).append(item)
+
+    def comparisons(self, row, at):
+        codes = Counter(normalize_isrc(song.get("catalogue_isrc")) for song in row["choices"])
+        for song in row["choices"]:
+            code = normalize_isrc(song.get("catalogue_isrc"))
+            direct, others = self._compare(row, song, at, code if codes[code] == 1 else None)
+            yield song, code, direct, others
+
+    def _compare(self, row, song, at, code):
+        channel = row["channel"]
+        begin = row.get("from", row["start"])
+
+        def within(item):
+            t = item["started_at"]
+            return begin <= t < row["end"] and song["chosen_at"] < t <= at
+
+        direct = [item["started_at"] for item in self.exact.get((channel, song["track_id"]), ()) if within(item)]
+        # Do not attribute a single start to several suggestions for the same ISRC.
+        if not code or song.get("source") not in _SERVICES:
+            return direct, []
+        others = [item for item in self.by_isrc.get((channel, code), ())
+                  if item["source"] != song["source"] and item["track_id"] != song["track_id"] and within(item)]
+        return direct, sorted(others, key=lambda item: item["started_at"])
+
+
 class Book:
     def __init__(self, edition):
         self.edition = edition
@@ -167,7 +209,7 @@ class Book:
         self.tabs[key] = label, hint, cards
         self.sheets[key + ".csv"] = sheet(headers, rows)
 
-    def choices(self, row, starts, export):
+    def choices(self, row, starts, export, related):
         chosen = row.get("choices")
         if not chosen:
             return ""
@@ -175,11 +217,7 @@ class Book:
         begin = row.get("from", row["start"])
         detail, matches = [], 0
         dated = "%Y-%m-%d %H:%M:%S %z"
-        for position, song in enumerate(chosen, 1):
-            # A cover can have the same title. A recording can also have
-            # started before the list was replaced, or in a different show.
-            times = [t for t in starts.get((channel, song["track_id"]), ())
-                     if begin <= t < row["end"] and song["chosen_at"] < t <= self.edition.at]
+        for position, (song, code, times, others) in enumerate(starts.comparisons(row, self.edition.at), 1):
             by = self.credit(song["chosen_by"])
             saved = self.when(song["chosen_at"], "%m.%d %H:%M")
             label = f'{position}. {song["artist"]} · {song["title"]}'
@@ -190,7 +228,18 @@ class Book:
                 if len(times) > 1:
                     caption += f" 외 {len(times) - 1}회"
             elif begin <= self.edition.at:
-                caption += " · 일치 기록 없음"
+                caption += " · 선택한 ID로 시작한 기록 없음"
+            if others:
+                source = _SERVICES[song["source"]]
+                first = others[0]
+                caption += (f" · 다른 서비스에서 같은 ISRC {code} · {source} → {_SERVICES[first['source']]} "
+                            f"{self.when(first['started_at'])}")
+                if len(others) > 1:
+                    caption += f" 외 {len(others) - 1}회"
+                for item in others:
+                    related.append([channel, self.when(row["start"], dated), row["title"], position,
+                                    source, song["track_id"], code, _SERVICES[item["source"]], item["track_id"],
+                                    self.when(item["started_at"], dated)])
             detail.append('<article class="box">' + paragraph(label, song["reason"])
                           + f'<small>{text(caption)}</small></article>')
             export.append([channel, self.when(row["start"], dated), row["title"], position, song["track_id"],
@@ -199,15 +248,12 @@ class Book:
         intro = f"선곡 후보 {len(chosen)}개"
         if begin <= self.edition.at:
             intro += f" · 마지막 목록 변경 이후 이 시간대에 시작한 녹음 {matches}개"
-        return paragraph(intro, "방송 순서는 달라질 수 있습니다. 같은 녹음의 시작 시각만 대조합니다.") + "".join(detail)
+        return paragraph(intro, "선택한 ID로 시작한 횟수입니다. 다른 서비스의 ISRC 일치는 보고서 작성 시점의 "
+                         "카탈로그를 대조한 참고 정보로만 표시합니다.") + "".join(detail)
 
     def schedule(self, air=(), *, preview=False):
         current, upcoming, past, rows, missing = [], [], [], [], []
-        starts, selections = {}, []
-        for item in air:
-            if (item["kind"] == "track" and item["track_id"] and item["ends_at"] is not None
-                    and item["ends_at"] > item["started_at"]):
-                starts.setdefault((item["channel"], item["track_id"]), []).append(item["started_at"])
+        starts, selections, related = SongStarts(air), [], []
         at = self.edition.at
         for row in sorted(self.edition.programmes, key=lambda r: (r.get("from", r["start"]), r["channel"])):
             note = row["note"]
@@ -236,7 +282,7 @@ class Book:
                 body += working_copy(f'제작 메모 {row["version"]}판 · {author} · {prepared}', note["body"])
             elif row["key"]:
                 body += paragraph("준비 현황", "이 회차에 유효한 메모가 아직 없습니다.")
-            body += self.choices(row, starts, selections)
+            body += self.choices(row, starts, selections, related)
             if row.get("choices"):
                 status += f' · 선곡 후보 {len(row["choices"])}개'
             body += direction
@@ -272,6 +318,9 @@ class Book:
         self.sheets["choices.csv"] = sheet(
             ("채널", "편성 시작", "프로그램", "후보 순서", "녹음 ID", "가수", "곡", "선곡자", "목록 변경", "선곡 이유",
              "변경 후 회차 내 시작 횟수", "첫 시작"), selections)
+        self.sheets["choice-references.csv"] = sheet(
+            ("채널", "편성 시작", "프로그램", "후보 순서", "선곡 서비스", "선곡 ID", "발행 시점 카탈로그 ISRC",
+             "송출 서비스", "송출 ID", "시작"), related)
         self.section("programmes", "방송별 준비", "현재 시간대와 다음 순서부터 보입니다. 실제 출연은 대담과 송출 기록에서 확인하세요.",
                      current + upcoming + past, ("채널", "시작", "종료", "방송", "진행", "패널 후보", "주제", "청취자", "목표", "콘셉트",
                              "음악", "관점", "진행 방향", "판본", "작성", "작성 시각", "제작 메모", "취재 자료", "편성 시작"), rows)

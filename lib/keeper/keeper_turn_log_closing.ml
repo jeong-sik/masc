@@ -63,7 +63,7 @@ let close_if ~eligible (place : Keeper_turn_log_recorder.place) =
 let close_open place = close_if ~eligible:(fun _ -> true) place
 
 let close_retry_input ~expected:(reference : Keeper_checkpoint_ref.t) place =
-  (* The admission appended exactly one instruction at the end. A client
+  (* The admitted history ends in the retry's own instruction. A client
      answer cannot settle any older open messages beside it. The existing
      installation CAS also guards the interval after this read. *)
   let eligible (known : Keeper_checkpoint_store_canonical.known_canonical) =

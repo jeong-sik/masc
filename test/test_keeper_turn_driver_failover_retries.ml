@@ -744,7 +744,7 @@ let finish_retry_with_client ~base_path ~session_dir ~stored resumed =
 
 (* [from] is the message the retry reads the Keeper's history back to: 0 for
    the whole, or the end of the turn the retry stopped at. *)
-let test_direct_retry_resumes_after_another_operation ~remove_candidate ~from () =
+let with_loaded_direct_retry ~remove_candidate ~from body =
   let open Masc in
   let module Store = Keeper_checkpoint_store in
   let module Retry = Keeper_direct_runtime_continuation in
@@ -799,12 +799,60 @@ let test_direct_retry_resumes_after_another_operation ~remove_candidate ~from ()
      Alcotest.(check bool) "the instruction carries the original input" true
        (contains ~needle:stopped_request (Agent_core.Types.text_of_message resume))
    | _ -> Alcotest.fail "expected one recovery instruction after the newer history");
+  body ~owner ~base_path ~session_dir ~load ~stored resumed
+;;
+
+let test_direct_retry_resumes_after_another_operation ?(readmit = false) ~remove_candidate ~from () =
+  let open Masc in
+  let module Retry = Keeper_direct_runtime_continuation in
+  let keeper_name = stopped_keeper and operation_id = stopped_operation_id in
+  with_loaded_direct_retry ~remove_candidate ~from
+  @@ fun ~owner ~base_path ~session_dir ~load ~stored first ->
+  let resumed =
+    if not readmit then first
+    else (
+      (* The checkpoint survived, the Owner has yet to consume the retry,
+         and the first admission is lost. *)
+      let second = load () |> require "load the still pending retry" |> Option.get in
+      check_holds_the_end ~session_dir ~from (Retry.installed second);
+      Alcotest.(check bool) "the second admission does not append another instruction" true
+        (stored_messages ~session_dir = stored);
+      second)
+  in
   Retry.consume ~base_path ~keeper_name ~operation_id resumed |> require "consume once";
   Alcotest.(check bool) "no pending retry after consumption" true
     (load () |> require "read consumed retry" = None);
   finish_retry_with_client ~base_path ~session_dir ~stored resumed;
   Keeper_owner.succeed_running_operation owner ~operation_id ~outcome_ref:"turn:resumed"
   |> require "complete resumed operation" |> ignore
+;;
+
+let test_direct_retry_does_not_claim_matching_prose () =
+  let open Masc in
+  let module Store = Keeper_checkpoint_store in
+  let session_id = stopped_session in
+  with_loaded_direct_retry ~remove_candidate:false ~from:2
+  @@ fun ~owner:_ ~base_path:_ ~session_dir ~load ~stored _ ->
+  let instruction = List.hd (List.rev stored) in
+  let check metadata =
+    let source = Store.load_agent_core_exact_snapshot ~session_dir ~session_id
+      |> require "read the active retry scope" in
+    let checkpoint = Store.exact_snapshot_checkpoint source in
+    let earlier = List.take (List.length stored - 1) checkpoint.messages in
+    let messages = earlier @ [{ instruction with metadata }] in
+    Store.save_agent_core_over_snapshot ~session_dir ~source
+      ~boundary:Agent_core.Checkpoint_objects.Turn_continues { checkpoint with messages }
+    |> Store.require_confirmed_installation |> require "replace the last instruction" |> ignore;
+    let resumed = load () |> require "re-admit over the same text" |> Option.get in
+    Alcotest.(check bool) "same scope and prose cannot establish input ownership" true
+      (Option.is_none (Keeper_direct_runtime_continuation.recovery_input resumed));
+    let head = Keeper_turn_log_head.read ~session_dir ~session_id |> require "inspect the tail" in
+    Alcotest.(check int) "the unrelated instruction remains open" 1 head.open_messages;
+    Alcotest.(check bool) "the retry leaves the messages alone" true
+      (stored_messages ~session_dir = messages)
+  in
+  check (List.map (fun (key, _) -> key, `String "another-operation") instruction.metadata);
+  check []
 ;;
 
 (* A turn that handed over at its input limit goes on the same way, and adds
@@ -1483,6 +1531,10 @@ let suites =
             (test_direct_retry_resumes_after_another_operation ~remove_candidate:false ~from:0)
       ; Alcotest.test_case "direct retry goes on from the end of the newer history" `Quick
             (test_direct_retry_resumes_after_another_operation ~remove_candidate:false ~from:2)
+      ; Alcotest.test_case "a second retry load closes its one answered instruction" `Quick
+            (test_direct_retry_resumes_after_another_operation ~readmit:true ~remove_candidate:false ~from:2)
+      ; Alcotest.test_case "a second retry load leaves an unrelated instruction open" `Quick
+            test_direct_retry_does_not_claim_matching_prose
       ; Alcotest.test_case "a handed-over turn goes on from the whole newer history" `Quick
             (test_a_handed_over_turn_goes_on_after_another_operation ~from:0)
       ; Alcotest.test_case "a handed-over turn goes on from the end of the newer history" `Quick

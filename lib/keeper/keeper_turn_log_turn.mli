@@ -86,7 +86,7 @@ val note_settled_client : t -> unit
     client-turn ledger, so its answer remains available to the bridge. *)
 
 val note_answered_retry : t -> Keeper_checkpoint_ref.t -> unit
-(** Pass the reference produced when this runtime retry appended its
+(** Pass the installed reference ending in this runtime retry's own
     recovery instruction, only for its final visible reply. Without a
     recorded client session, a successful turn exit and exactly that
     single open input, the turn makes no extra save. *)

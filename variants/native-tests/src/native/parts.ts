@@ -57,23 +57,32 @@ function alikeIn(all: readonly Standing[]): readonly (readonly [Standing, ...Sta
   }
   return groups
 }
-/** Those that can name all of them, the first one before the next. They are on where one of them is, and else off because of what is around them where that is so for any. Each is one of the most that were given the same for how they look. */
+/** One of each that were given the same for how they look, and any of these can name them all. What most were given comes first. All of them are on where one of them is. Else what is around them turns them off where that is so for any, and then comes what they were given for that. */
 function namesakes(group: readonly Standing[]): readonly Standing[] {
-  const shuts: readonly Standing['shut'][] = group.some(one => !one.shut) ? [undefined] : ['around', 'itself']
-  return shuts.flatMap(shut => [...Map.groupBy(group.filter(one => one.shut === shut), ({ kind }) => kind).values()].toSorted((a, b) => b.length - a.length)[0]?.slice(0, 1) ?? [])
+  const isOn = group.some(one => !one.shut)
+  const by = (shut: Standing['shut']): readonly Standing[] => [...Map.groupBy(group.filter(one => one.shut === shut), ({ kind }) => kind).values()].toSorted((a, b) => b.length - a.length).flatMap(same => same.slice(0, 1))
+  return isOn ? [...by(undefined), ...by('around')].map(one => ({ ...one, shut: undefined })) : [...by('around'), ...by('itself')]
+}
+/** How many of them can go by one of their names that no other goes by. */
+function namedIn(all: readonly (readonly string[])[]): number {
+  const owners = new Map<string, readonly string[]>()
+  /** Whether it gets one. The owner of a name can go by another of its own. */
+  const give = (names: readonly string[], asked: Set<string>): boolean => names.some(name => {
+    const owner = owners.get(name), isFree = !asked.has(name) && (!owner || give(owner, asked.add(name)))
+    if (isFree) owners.set(name, names)
+    return isFree
+  })
+  return all.filter(names => give(names, new Set())).length
 }
 /** One of its own names for each, that no other has, and for as many of them as can be. Those that come first have their first one, as far as nobody goes without for that. */
 export function namesFor<T extends { readonly names: ReadonlyMap<string, unknown> }>(all: readonly T[]): ReadonlyMap<T, string> {
-  const owners = new Map<string, T>()
-  /** Whether it gets one. Where each of its names has an owner, one of those can go by another of its own. */
-  const give = (one: T, asked: Set<string>): boolean => {
-    const names = [...one.names.keys()].filter(name => !asked.has(name))
-    const name = names.find(name => !owners.has(name)) ?? names.find(name => !asked.has(name) && give(owners.get(name)!, asked.add(name)))
-    if (name !== undefined) owners.set(name, one)
-    return name !== undefined
-  }
-  for (const one of all) give(one, new Set())
-  return new Map([...owners].map(([name, one]) => [one, name]))
+  const left = all.map(({ names }): readonly string[] => [...names.keys()]), most = namedIn(left), goes = new Map<T, string>()
+  all.forEach((one, i) => {
+    const taken = new Set(goes.values()), name = left[i]!.find(name => !taken.has(name) && namedIn(left.with(i, [name])) === most)
+    left[i] = name === undefined ? [] : [name]
+    if (name !== undefined) goes.set(one, name)
+  })
+  return goes
 }
 
 const isWhole = (words: string): boolean => /^-?\d+$/.test(words)

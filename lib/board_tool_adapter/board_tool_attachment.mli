@@ -81,6 +81,10 @@ val of_post_meta : Yojson.Safe.t option -> t list
 (** The entries a post stores under [meta.attachments], in order. An entry
     {!to_json} did not write is left out. No blob is read. *)
 
+val for_evidence : Yojson.Safe.t option -> t list option
+(** Only a complete, unambiguous list can establish that no source
+    overlaps another post. A missing list is empty. No blob is read. *)
+
 val post_attachment_lines : Yojson.Safe.t option -> string list
 (** One descriptive line for each entry of {!of_post_meta}. Artifact lines
     expose the content address and size without rendering a structured blob

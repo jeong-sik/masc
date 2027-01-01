@@ -879,14 +879,15 @@ let test_proposal_origins () =
   Fun.protect ~finally:reset @@ fun () ->
   Dispatch.init_jsonl ~base_path ~recipient_lookup:Masc.Recipient_lookup.none_declared ()
   |> Result.get_ok;
-  let post content =
+  let post ?origin ?thread_id ?attachment_ids ?meta_json content =
     let p = Dispatch.create_post ~author:"observer" ~content ~post_kind:Board.Human_post
+        ?origin ?thread_id ?attachment_ids ?meta_json
         ~visibility:Board.Public () |> Result.get_ok in
     Board.Post_id.to_string p.id
   in
-  let comment_id post_id content =
+  let comment_id ?attachment_ids post_id content =
     let c = Dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator
-        ~author:"reader" ~content ~post_id () |> Result.get_ok in
+        ~author:"reader" ~content ~post_id ?attachment_ids () |> Result.get_ok in
     Board.Comment_id.to_string c.id
   in
   let claim = "The nightly backup uses the cold volume" in
@@ -903,6 +904,59 @@ let test_proposal_origins () =
     | _ -> fail "World declined the promotion"
   in
   let index () = world (Masc.World_memory_librarian_index.read ~reads_keeper ~base_path) in
+  let dependent claim left right =
+    let submit keeper_id at observation =
+      let proposal = propose_from ~keeper_id ~claim [observation] in
+      check bool "each overlapping observation has a complete receipt" true
+        (Option.is_some (Option.get proposal.receipt).board_threads);
+      apply keeper_id at proposal in
+    ignore (submit "alpha" 8. left);
+    let shared = submit "beta" 9. right in
+    check bool claim true (shared.lifecycle = Consolidated && Option.is_none (index ()))
+  in
+  let turn_ref = Ids.Turn_ref.make ~trace_id:"observation" ~absolute_turn:2 in
+  let origin = Board.keeper_authored_origin ~turn_ref ~source:"observation" () in
+  dependent "Two reports from one producing turn"
+    (comment (post ~origin "First report") "First reading")
+    (comment (post ~origin "Second report") "Second reading");
+  let thread_id = "planning" in
+  dependent "Two posts linked to one conversation"
+    (comment (post ~thread_id "Incident notes") "Cause")
+    (comment (post ~thread_id:(thread_id ^ " ") "Follow-up notes") "Effect");
+  let attachment_ids = ["att_" ^ String.make 64 'c'] in
+  let shared_file = post ~attachment_ids "Original checklist" in
+  let copy = post "Checklist follow-up" in
+  dependent "A post and a comment cite the same attachment"
+    (comment shared_file "Checklist reviewed")
+    (cite copy (comment_id ~attachment_ids copy "Same checklist again"));
+  let attachment entry =
+    Board_tool_format.normalize_board_post_meta ~attachments:[entry] (`Assoc []) |> Option.get in
+  let reference = Tool_blob_store.put_durable (Tool_blob_store.create ~base_path)
+      ~bytes:"verified inventory" ~mime:"text/plain" in
+  let from_artifact name = attachment
+      (Board_tool_attachment.Artifact { kind = File; reference; name = Some name }) in
+  let inventory = post ~meta_json:(from_artifact "report.txt") "Inventory" in
+  dependent "Two names for the same stored artifact"
+    (comment inventory "Included inventory")
+    (comment (post ~meta_json:(from_artifact "renamed.txt") "Inventory copy") "Included copy");
+  dependent "A direct attachment and an artifact identify the same file"
+    (comment inventory "Original")
+    (comment (post ~attachment_ids:[Attachment_store.id_of_sha256 reference.sha256]
+      "Inventory download") "Downloaded");
+  let url = "https://example.org/inventory?edition=3" in
+  let cited = Board_tool_format.merge_sources_into_meta None
+      [`Assoc ["url", `String url; "quote", `String "first part"]] |> Option.get in
+  let linked = attachment (Board_tool_attachment.Url { kind = External_link; url; name = None }) in
+  dependent "An attached URL and an explicit citation refer to one source"
+    (comment (post ~meta_json:cited "Inventory citation") "First passage")
+    (comment (post ~meta_json:linked "Inventory link") "Second passage");
+  List.iter (fun meta_json ->
+    let broken = post ~meta_json "Unresolved material" in
+    let proposal = propose_from ~keeper_id:"gamma" ~claim [comment broken "Unknown"] in
+    check bool "malformed evidence cannot prove independence" true
+      (Option.is_none (Option.get proposal.receipt).board_threads))
+    [`Assoc ["attachments", `List [`Assoc []]];
+     `Assoc ["sources", `List [`Assoc ["url", `Null]]]];
   let promote keeper_id at observations =
     apply keeper_id at (propose_from ~keeper_id ~claim observations)
   in
@@ -924,6 +978,16 @@ let test_proposal_origins () =
   let other = propose_from ~keeper_id:"beta" ~claim [comment c "Verified backup"] in
   let mismatched = apply "beta" 14. { other with source_fact_ids = [ Types.memory_id_of_claim "changed" ] } in
   check bool "a receipt for other sources gives no support" true (mismatched.lifecycle = Consolidated);
+  let module Origins = Masc.World_memory_origins in
+  let receipt = Option.get other.receipt in
+  let posts = Option.get receipt.board_threads |> Origins.to_json |> Yojson.Safe.Util.member "posts" in
+  let legacy = Origins.of_json posts |> Result.get_ok in
+  let old = { other with receipt = Some { receipt with board_threads = Some legacy } } in
+  let retained = apply "beta" 14.5 old in
+  check bool "post-only evidence survives storage but cannot certify missing links" true
+    (retained.lifecycle = Consolidated && Option.is_none (index ())
+     && List.exists (fun (p : WM_types.proposal) -> List.mem legacy p.board_threads)
+       (WM_types.proposals_of_provenance retained.provenance));
   let current = apply "beta" 15. other in
   check bool "a complete independent observation reaches sibling memory" true
     (current.lifecycle = Canonical && Option.is_some (index ()));

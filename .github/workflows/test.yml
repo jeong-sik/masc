@@ -64,6 +64,8 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Select host tools and Keeper sandbox image for these suites
         id: setup
@@ -345,6 +347,96 @@ jobs:
           fi
           scripts/ci-run-targeted-tests.sh
 
+      - name: Measure Keeper questions with Qwen3.5-4B
+        if: github.event_name == 'workflow_dispatch' && github.ref_name == 'exp/keeper-question-4b-0101'
+        run: |
+          set -euo pipefail
+          export DUNE_SOURCEROOT="$GITHUB_WORKSPACE"
+          trial="$GITHUB_WORKSPACE/scripts/bench/question_trial"
+          model="$RUNNER_TEMP/qwen.gguf"
+          opam exec -- dune build -j 4 test/test_keeper_memory_write.exe
+          python3.12 -m venv "$RUNNER_TEMP/qwen"
+          python="$RUNNER_TEMP/qwen/bin/python"
+          "$python" -m pip install --no-deps --only-binary=:all: --require-hashes --disable-pip-version-check -r "$trial/pinned.txt"
+          curl -fsSL --retry 3 --max-time 600 --proto '=https' --proto-redir '=https' \
+            -o "$model" 'https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF/resolve/8d43d974efc48399cb58957ad49c8b26bf5a109c/Qwen3.5-4B-Q4_K_M.gguf'
+          echo "217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14  $model" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/original"
+          opam exec -- _build/default/test/test_keeper_memory_write.exe measure original \
+            "$python" "$trial/model.py" "$model" "$trial/cases.json" "$RUNNER_TEMP/original/questions.jsonl"
+
+      - name: Keep Qwen3.5 first storage order with paired control readings
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref_name == 'exp/keeper-question-4b-0101'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: keeper-questions-first
+          path: ${{ runner.temp }}/original/questions.jsonl
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Reverse the corpus and run independent paired scenarios
+        if: github.event_name == 'workflow_dispatch' && github.ref_name == 'exp/keeper-question-4b-0101'
+        run: |
+          set -euo pipefail
+          export DUNE_SOURCEROOT="$GITHUB_WORKSPACE"
+          trial="$GITHUB_WORKSPACE/scripts/bench/question_trial"
+          opam exec -- _build/default/test/test_keeper_memory_write.exe measure controls \
+            "$RUNNER_TEMP/qwen/bin/python" "$trial/model.py" "$RUNNER_TEMP/qwen.gguf" \
+            "$trial/cases.json" "$RUNNER_TEMP/controls.jsonl"
+          cat "$RUNNER_TEMP/original/questions.jsonl" "$RUNNER_TEMP/controls.jsonl" > "$RUNNER_TEMP/questions.jsonl"
+
+      - name: Keep synthetic requests and numbered evidence
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref_name == 'exp/keeper-question-4b-0101'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: keeper-questions
+          path: ${{ runner.temp }}/questions.jsonl
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Use the same build for the Qwen3-4B comparison
+        if: github.event_name == 'workflow_dispatch' && github.ref_name == 'exp/keeper-question-4b-0101'
+        run: |
+          set -euo pipefail
+          export DUNE_SOURCEROOT="$GITHUB_WORKSPACE"
+          trial="$GITHUB_WORKSPACE/scripts/bench/question_trial"
+          model="$RUNNER_TEMP/qwen.gguf"
+          python="$RUNNER_TEMP/qwen/bin/python"
+          curl -fsSL --retry 3 --max-time 600 --proto '=https' --proto-redir '=https' \
+            -o "$model" 'https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf'
+          echo "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5  $model" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/other"
+          opam exec -- _build/default/test/test_keeper_memory_write.exe measure original \
+            "$python" "$trial/model.py" "$model" "$trial/cases.json" "$RUNNER_TEMP/other/questions.jsonl"
+
+      - name: Keep Qwen3 first storage order with paired control readings
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref_name == 'exp/keeper-question-4b-0101'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: keeper-questions-qwen3-first
+          path: ${{ runner.temp }}/other/questions.jsonl
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Reverse the corpus and run independent paired scenarios
+        if: github.event_name == 'workflow_dispatch' && github.ref_name == 'exp/keeper-question-4b-0101'
+        run: |
+          set -euo pipefail
+          export DUNE_SOURCEROOT="$GITHUB_WORKSPACE"
+          trial="$GITHUB_WORKSPACE/scripts/bench/question_trial"
+          opam exec -- _build/default/test/test_keeper_memory_write.exe measure controls \
+            "$RUNNER_TEMP/qwen/bin/python" "$trial/model.py" "$RUNNER_TEMP/qwen.gguf" \
+            "$trial/cases.json" "$RUNNER_TEMP/additional.jsonl"
+          cat "$RUNNER_TEMP/other/questions.jsonl" "$RUNNER_TEMP/additional.jsonl" > "$RUNNER_TEMP/comparison.jsonl"
+
+      - name: Keep synthetic requests and numbered evidence
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref_name == 'exp/keeper-question-4b-0101'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: keeper-questions-qwen3
+          path: ${{ runner.temp }}/comparison.jsonl
+          if-no-files-found: warn
+          retention-days: 14
       - name: Set up Node for manual Patchbay recipe replay
         if: github.event_name == 'workflow_dispatch' && inputs.patchbay_recipes
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

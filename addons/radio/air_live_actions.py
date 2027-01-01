@@ -56,6 +56,7 @@ from news_wire import selected_article
 from panel_mix import Backchannel
 from programme_music import Opening
 from reading_clock import ReadingEnd, SongReady
+from request_search import Recording
 from script_desk import MUSIC_BREAK_GUIDANCE, Approval, checked_reference
 from voice import DialogueVoices, SpeechTiming, VoiceSynthesizer
 
@@ -72,8 +73,7 @@ class AirLiveActionsMixin:
             )
         if track is not None:
             latest = self.store.get_track(track["id"])
-            fields = ("source", "artist", "title", "seconds", "url", "local_path")
-            if latest is None or any(track[k] != latest[k] for k in fields):
+            if latest is None or Recording.of(track) != Recording.of(latest):
                 raise RetryableRefusal(
                     "recording_changed",
                     "Selected recording changed during synthesis; review the introduction",
@@ -460,7 +460,7 @@ class AirLiveActionsMixin:
         if allow_station_music and (not track or request_id or (approval is None and delivery != Delivery.SCRIPTED)):
             raise ValueError("Station alternatives require a scripted song without a listener request")
 
-        def check_music_break(station: StationConfig, current: ChannelConfig, at: float):
+        def check_music_break(station: StationConfig, current: ChannelConfig, at: float, request: dict | None):
             if not (track and actor):
                 return
             show = current.current_show(at, station.tz())[0]
@@ -468,9 +468,11 @@ class AirLiveActionsMixin:
                 return
             if clean_guest:
                 raise ValueError("Ask the guest without track_id. Hear the answer before choosing a music break.")
-            # The listener is the reason for the song. `check_listener_request`
-            # has refused a recording other than the one they selected.
-            if req_row is not None:
+            # A selected recording has already been checked by the store.
+            # A written request can skip review only for a result the host saw.
+            if request is not None:
+                if delivery == Delivery.AD_LIB and request["track_id"] is None:
+                    self.request_searches.require(request, actor, issued, self.store.controller_generation, track)
                 return
             if delivery != Delivery.SCRIPTED or break_note is None:
                 raise ValueError(MUSIC_BREAK_GUIDANCE)
@@ -478,7 +480,7 @@ class AirLiveActionsMixin:
         def submit_if_needed(station: StationConfig, current: ChannelConfig, at: float) -> dict | None:
             if approval is not None:
                 return None
-            check_music_break(station, current, at)
+            check_music_break(station, current, at, req_row)
             if break_note is not None and (not track or delivery != Delivery.SCRIPTED):
                 raise ValueError("A private break_note belongs to a scripted song introduction")
             if self_review is not None and delivery != Delivery.SCRIPTED:
@@ -530,8 +532,11 @@ class AirLiveActionsMixin:
                     )
                 self._check_music_turn(current, issued, at)
             self._check_intro(ch.id, track, previous_id, now=at)
+            current_request = None
             if req_row:
-                self.store.check_listener_request(req_row["id"], ch.id, track_id)
+                current_request = self.store.check_listener_request(req_row["id"], ch.id, track_id)
+                if track and current_request["track_id"] != req_row["track_id"]:
+                    raise Refusal("request_changed", "The listener's selection changed. Read radio_requests again.")
             if approval is not None:
                 self.scripts.check_approval(approval, at)
                 if clean_guest and self.config.station.review_prepared_replies and not self._preparation_wired(clean_guest):
@@ -540,9 +545,8 @@ class AirLiveActionsMixin:
                         "A prepared answer requires the guest's direct panel output and --prepare-panel",
                     )
             else:
-                # The station can change during synthesis.
-                if duration is not None:
-                    check_music_break(self.config.station, current, at)
+                # Check again before synthesis and inside the queue transaction.
+                check_music_break(self.config.station, current, at, current_request)
                 if actor and track and reserve_desk.origin(self, current, actor, track, at):
                     raise ValueError("An offered recording requires a scripted introduction and independent review")
                 if track_id:

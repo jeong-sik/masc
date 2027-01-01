@@ -41,6 +41,7 @@ from air_signals import AirSignalsMixin
 from chapter_break import PreparedStep
 from editorial import Preview
 from media_vault import MediaVault
+from request_search import RequestSearches
 from models import (
     AIR_TICK_SECONDS,
     HANDOVER_SECONDS,
@@ -111,6 +112,7 @@ class AirEngine(
         on_track_queued: Callable[[str], None] | None = None,
     ):
         self.store = store
+        self.request_searches = RequestSearches()
         self.config = config
         self.voice = voice
         self.dialogue_voice = dialogue_voice

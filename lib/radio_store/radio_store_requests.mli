@@ -114,6 +114,24 @@ val claimable :
 (** Like [check] before taking a reservation. Keep an ordinary refusal
     distinct from an unreadable request. *)
 
+type lookup
+(** A pending written request in the presenter's current programme. *)
+
+val lookup :
+  Radio_store_database.t -> channel:string -> presenter:string -> programme:string -> string ->
+  (lookup, Radio_store_command.trouble) result
+val query : lookup -> string
+val after_search :
+  Radio_store_database.t -> lookup -> Radio_store_tracks.kept list ->
+  (unit -> unit, Radio_store_command.trouble) result
+(** Prepare an observation of just the primary recordings returned on this
+    page. Run the callback only after the controller receives it. *)
+val require_choice :
+  Radio_store_database.t -> kept -> presenter:string -> programme:string -> Radio_station.Track.t ->
+  (unit, Radio_store_command.trouble) result
+(** For a written request just read with {!claimable}, the recording must
+    still be the same one on the page sent to this presenter. *)
+
 val check :
   Radio_store_database.t -> string -> channel:string -> ?song:string -> unit -> (kept, string) result
 (** Whether a piece with this song, or without one, may answer the request. *)

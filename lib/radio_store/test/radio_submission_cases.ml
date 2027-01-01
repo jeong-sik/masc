@@ -223,7 +223,7 @@ let requested_in_a_planned_show db =
     submit ~station:reviews_music ~offered ~delivery ~about db in
   let request ?(channel = "main") ?song () =
     match write db (fun w ->
-      Requests.add w ~channel ~listener:"listener" ~query:"A quiet song"
+      Requests.add w ~channel ~listener:"listener" ~query:"Catalogue entry"
         ~note:"" ?song ~accepting:true ~at:99. ()) with
     | Requests.Added kept -> { about with request = Some kept.id }
     | Requests.Full | Requests.Closed | Requests.Repeated _ | Requests.Submission_mismatch ->
@@ -235,11 +235,39 @@ let requested_in_a_planned_show db =
   let guest : Copy.invitation = { guest = "editor"; question = None } in
   refused "invalid_input" (send { chosen with invites = Some guest });
   refused "review_required" (send ~offered:true chosen);
+  let module Results = Radio_search.Results in
+  let module Catalog = Radio_catalog_cases in
+  let id = require "request" written.request in
+  let lookup = [ "request_id", `String id; "channel", `String "main"; "source", `String "catalog" ] in
+  refused "invalid_input" (Results.request (`Assoc (("query", `String "a different song") :: lookup)));
+  refused "invalid_input" (Results.request (`Assoc (("compare_with", `String "another") :: lookup)));
+  let ask () = Eio_mock.Backend.run_full (fun _ ->
+    let by = Some author in
+    let context db = ok (Clock.inspect db reviews_music (Radio_recipient_cases.main reviews_music) ~at:now) in
+    let form = accepted (Results.request (`Assoc lookup)) in
+    let batch = ok (Results.collect ~context:(context db) db (Catalog.services ()) ~by Catalog.station form) in
+    let authorize _ ~by:_ ~at:_ = Ok Catalog.station in
+    let pages = accepted (Results.publish batch ~now:(fun () -> now) ~authorize) in
+    let airplay _ = Ok (fun _ -> Ok `Null) in
+    accepted (Command.read db (fun reading ->
+      Results.read ~context:(context reading) reading ~by Catalog.station pages ~airplay))) in
+  refused "request_search_required" (send written);
+  let page = ask () in
+  refused "request_search_required" (send written);
+  Alcotest.(check string) "returned the chosen recording" recording
+    Json.(member "tracks" (`Assoc page.fields) |> index 0 |> member "id" |> to_string);
+  page.delivered ();
+  refused "request_search_required" (send (request ()));
+  refused "review_required" (send ~offered:true written);
   List.iter (fun asked ->
     match accepted (send asked) with
     | Submission.No_review -> ()
     | Filed _ | Repeated _ -> Alcotest.fail "the presenter can introduce a listener's song live")
     [ chosen; written ];
+  let delayed = ask () in
+  Radio_store.Review_turns.controller_ready db ~generation:1;
+  delayed.delivered ();
+  refused "request_search_required" (send written);
   Alcotest.(check (list string)) "no draft for a live introduction or a refusal" [] (scripts db);
   let id = submitted (send ~delivery:Scripted written) in
   Alcotest.(check (list string)) "the presenter can still request review" [id] (scripts db)

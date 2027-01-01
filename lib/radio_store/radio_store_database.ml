@@ -3,11 +3,33 @@ module Unread = Radio_store_unread
 
 type owner = Fiber of Eio.Private.Fiber_context.t | Thread of int
 
+module Page = struct
+  type lookup = {
+    request : string;
+    channel : string;
+    presenter : string;
+    programme : string;
+    controller : int;
+    query : string;
+    created_at : float;
+    updated_at : float;
+  }
+  type recording = {
+    id : Radio_station.Track.t;
+    address : string;
+    artist : string;
+    title : string;
+    seconds : int;
+    file : string option;
+  }
+end
+
 type t = {
   sql : Db.db;
   serial : Cross_context_mutex.t;
   owner : owner option Atomic.t;
   mutable unread : Unread.t;
+  mutable pages : (Page.lookup * Page.recording list) list;
 }
 
 type writing = { file : t; mutable over : bool; mutable staged : Unread.t }
@@ -42,7 +64,9 @@ let serialized db work = using db (fun _ -> work ())
 let close_file db = ignore (Sqlite3.db_close db : bool)
 let close db = using db close_file
 
-let handle sql = { sql; serial = Cross_context_mutex.create (); owner = Atomic.make None; unread = Unread.empty }
+let handle sql =
+  { sql; serial = Cross_context_mutex.create (); owner = Atomic.make None;
+    unread = Unread.empty; pages = [] }
 
 let connect ~state ~durable = Result.map handle (Radio_store_files.station ~state ~durable)
 let archive ~state = Result.map handle (Radio_store_files.archive ~state)
@@ -112,6 +136,31 @@ let invitations writing update =
 
 let observe db update =
   serialized db (fun () -> db.unread <- update db.unread)
+
+(* Delivery is an observation of a complete reply, outside the transaction
+   that selected the songs. A reopened station starts without those replies. *)
+module Request_pages = struct
+  include Page
+  module Ids = Set.Make (String)
+
+  let controller db = serialized db (fun () -> Unread.controller db.unread)
+
+  let delivered db lookup songs ~pending =
+    serialized db (fun () ->
+      if lookup.controller = Unread.controller db.unread then (
+        let pending = Ids.of_list pending in
+        let retain (other, _) =
+          other.controller = lookup.controller
+          && (other.channel <> lookup.channel || Ids.mem other.request pending)
+          && (other.request <> lookup.request || other.presenter <> lookup.presenter) in
+        let kept = List.filter retain db.pages in
+        db.pages <- match songs with [] -> kept | _ :: _ -> (lookup, songs) :: kept))
+
+  let includes db lookup song =
+    serialized db (fun () ->
+      lookup.controller = Unread.controller db.unread
+      && List.exists (fun (key, songs) -> key = lookup && List.mem song songs) db.pages)
+end
 
 let fresh_id writing =
   Result.bind (rows (reading writing) "SELECT lower(hex(randomblob(32)))" [] (fun row -> Db.text_at row 0)) Db.only

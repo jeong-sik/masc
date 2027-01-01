@@ -275,6 +275,44 @@ let claimable db id ~channel ?song () =
      | None -> Ok kept
      | Some refusal -> refuse refusal)
 
+module Pages = Database.Request_pages
+type lookup = Pages.lookup
+
+let written db kept ~presenter ~programme =
+  match kept.request.rq_song with
+  | Some _ -> Command.refused "listener_selected" "Use the recording selected by the listener"
+  | None ->
+    Ok { Pages.request = kept.id; channel = kept.request.rq_channel; presenter; programme;
+         controller = Pages.controller db;
+         query = kept.query; created_at = kept.created_at; updated_at = kept.updated_at }
+
+let lookup db ~channel ~presenter ~programme id =
+  let* kept = claimable db id ~channel () in
+  written db kept ~presenter ~programme
+
+let query (asked : lookup) = asked.query
+
+let recording (row : Radio_store_tracks.kept) =
+  { Pages.id = row.id; address = row.address; artist = row.about.de_artist; title = row.about.de_title;
+    seconds = row.about.de_seconds; file = row.about.de_file }
+
+let after_search db (asked : lookup) rows =
+  let+ pending = Command.failed (Database.rows db
+    "SELECT id FROM listener_requests WHERE channel = ? AND status = ?"
+    [ Db.text asked.channel; Db.text (state_to_string Laws.Pending) ]
+    (fun row -> Db.text_at row 0)) in
+  let choices = List.map recording rows in
+  fun () -> Pages.delivered db asked choices ~pending
+
+let require_choice db kept ~presenter ~programme track =
+  let* asked = written db kept ~presenter ~programme in
+  let* current = Command.failed (Radio_store_tracks.find db track) in
+  match current with
+  | Some row when Pages.includes db asked (recording row) -> Ok ()
+  | Some _ | None ->
+    Command.refused "request_search_required"
+      "Look up this request_id with radio_search and select a returned recording or submit a script for review"
+
 let check db id ~channel ?song () =
   claimable db id ~channel ?song ()
   |> Result.map_error (function Command.Refused { reason; _ } | Failed reason -> reason)

@@ -62,6 +62,32 @@ val change : writing -> string -> Addon_database.value list -> (int, string) res
 
 (** {1 Observations on this connection} *)
 
+module Request_pages : sig
+  type lookup = {
+    request : string;
+    channel : string;
+    presenter : string;
+    programme : string;
+    controller : int;
+    query : string;
+    created_at : float;
+    updated_at : float;
+  }
+  type recording = {
+    id : Radio_station.Track.t;
+    address : string;
+    artist : string;
+    title : string;
+    seconds : int;
+    file : string option;
+  }
+  val controller : t -> int
+  val delivered : t -> lookup -> recording list -> pending:string list -> unit
+  (** Accept only for the controller that commissioned this search. A
+      replacement page, even an empty one, supersedes its earlier choices. *)
+  val includes : t -> lookup -> recording -> bool
+end
+
 val invitations : writing -> (Radio_store_unread.t -> Radio_store_unread.t) -> (unit, string) result
 val edit_invitations :
   writing -> (Radio_store_unread.t -> Radio_store_unread.t * 'a) -> ('a, string) result

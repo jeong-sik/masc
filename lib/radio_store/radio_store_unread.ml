@@ -16,6 +16,7 @@ type invitation = {
 type t = { controller : int; pending : invitation Index.t }
 
 let empty = { controller = 0; pending = Index.empty }
+let controller t = t.controller
 let clear t = { t with pending = Index.empty }
 let attach generation t = { t with controller = Int.max generation t.controller }
 let remove script t = { t with pending = Index.remove script t.pending }

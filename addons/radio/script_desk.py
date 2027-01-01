@@ -76,7 +76,8 @@ _SONG_SCRIPT_IDS = """
 MUSIC_BREAK_GUIDANCE = (
     "When show.review_music_breaks is on, a song you choose needs delivery=scripted with a private break_note. "
     "For a listener's song, send its request_id to use delivery=ad_lib or scripted without a break_note. "
-    "If the request has only a title or link, check the version with radio_search first. "
+    "For a title or link without a track, call radio_search(channel, request_id) before ad_lib. "
+    "Check the version and use one of that reply's tracks[].id. You can still choose scripted review directly. "
     "Curator offers still need review."
 )
 

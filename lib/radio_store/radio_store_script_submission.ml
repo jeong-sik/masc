@@ -166,16 +166,21 @@ let credit db desk (about : Copy.presenter) =
       let* offer = Command.failed (desk.origin { song with offer = None }) in
       Ok { about with song = Some { song with offer } }
 
-(* The listener is the reason for a requested song, selected or written.
-   [claimable] refuses a recording other than the one they selected. *)
-let check_break db ~channel ~scripted ~has_note ~question (about : Copy.presenter) =
+(* A selected track is already bound to the request. For an unscripted
+   written request use only a recording shown to this programme's host. *)
+let check_break db (ctx : Clock.context) ~author ~scripted ~has_note ~question (about : Copy.presenter) =
   match about.song, about.request with
   | None, _ -> Ok ()
   | Some _, _ when Laws.planned_break scripted has_note question -> Ok ()
   | Some song, Some id when not question ->
+    let channel = ctx.place.channel.id in
     let selected = Track.to_string song.recording.track in
-    let+ (_ : Requests.kept) = Requests.claimable db id ~channel ~song:selected () in
-    ()
+    let* request = Requests.claimable db id ~channel ~song:selected () in
+    (match scripted, request.request.rq_song, ctx.programme with
+     | true, _, _ | false, Some _, _ -> Ok ()
+     | false, None, None -> invalid "This request needs a current programme"
+     | false, None, Some programme ->
+       Requests.require_choice db request ~presenter:author ~programme song.recording.track)
   | Some _, _ ->
     invalid "Submit a planned music break with a script and a private reason, after the guest has answered"
 
@@ -199,7 +204,7 @@ let present writer (ctx : Clock.context) ~desk ~author ~delivery ~consent ~mark_
   else if not scripted && (has_note || Option.is_some reflection || Option.is_some about.excerpt) then
     invalid "Notes, excerpts and personal observations belong to scripted delivery"
   else
-    let* () = if planned then check_break db ~channel:ctx.place.channel.id ~scripted ~has_note ~question about
+    let* () = if planned then check_break db ctx ~author ~scripted ~has_note ~question about
       else Ok () in
     let* () = match Form.eligible ~scripted ~needs_report about.citation with
       | Error why -> invalid why

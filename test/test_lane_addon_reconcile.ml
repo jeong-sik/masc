@@ -2824,11 +2824,14 @@ let test_a_dead_servers_containers_are_swept_once_the_engine_answers () =
     ignore (Fake.add state.home ~id:"other-servers-container" ~name:"masc-lane-elsewhere"
       ~labels:["masc.lane.instance", "elsewhere"; Lane_addon_engine.scope_label, "another base path"] ());
     Fake.set_up state.home false;
+    write (Filename.concat directory "idle.toml") (declaration ~enabled:false ~id:"idle" ~manifest ());
     let result = reconcile config directory in
     let refused_attempt = declared_instance config "observer" |> text "instance_id" in
     (* A pass keeps a worker whose run has not ended, so the next one retires
        this attempt only after its run has. *)
     await_failed_start clock config refused_attempt;
+    check_application config "observer" "failed";
+    check_application config "idle" "inactive";
     check int "the sweep was asked once, while the engine was down" 1 !(state.sweeps);
     check bool "the unreachable engine is reported as an issue of this beat" true
       (values "issues" result <> []);
@@ -2874,6 +2877,36 @@ let add_dead_servers_container state =
   ignore (Fake.add state.home ~id:"dead-server-container"
     ~name:(Lane_addon_engine.owned_name Types.Docker "dead-server-instance")
     ~labels:["masc.lane.instance", "dead-server-instance"; Lane_addon_engine.scope_label, Fake.scope_of_world] ())
+
+(* A disabled declaration can lead to a container whose server died before
+   saving its binding. Once found, an outstanding removal belongs to the
+   engine even if the operator removes that last declaration. *)
+let test_a_sweep_retry_outlives_the_disabled_declaration () =
+  with_fixture (fun _ _ config directory packages state ->
+    let path = Filename.concat directory "idle.toml" in
+    write path (declaration ~enabled:false ~id:"idle" ~manifest:(package packages "ready") ());
+    add_dead_servers_container state;
+    Fake.set_up state.home false;
+    let issues () = values "issues" (reconcile config directory) |> List.map (text "message") in
+    check (list string) "nothing requests a worker on the absent engine" [] (issues ());
+    check_application config "idle" "inactive";
+    Fake.set_up state.home true;
+    Fake.refuse_removal state.home "dead-server-container";
+    let retry = issues () in
+    check int "the operator sees the failed removal" 1 (List.length retry);
+    check_application config "idle" "inactive";
+    check (list string) "no worker was started" [] (starts state);
+    Sys.remove path;
+    Fake.set_up state.home false;
+    let unavailable = issues () in
+    check int "both the pending removal and its unreachable engine are reported" 2
+      (List.length unavailable);
+    check bool "the same retry is still outstanding" true (List.mem (List.hd retry) unavailable);
+    Fake.set_up state.home true;
+    Fake.allow_removal state.home "dead-server-container";
+    check (list string) "the retry is resolved" [] (issues ());
+    check bool "the container is gone without a declaration or binding" false
+      (Fake.holds state.home "dead-server-container"))
 
 (* A host may drop an engine once its last worker is released. Its absence is
    then no fault, but what it holds is still cleaned if it comes back. *)
@@ -2970,6 +3003,9 @@ let test_a_sweep_that_could_not_remove_is_run_again () =
       (values "issues" second_report |> List.map (text "message"));
     check int "unchanged refusal does not repeat WARN on the next beat" 0
       (List.length (sweep_logs ~since_seq:seq1 Log.Warn));
+    let id = declared_instance config "observer" |> text "instance_id" in
+    await_ready clock config id;
+    check_application config "observer" "applied";
     Fake.allow_removal state.home "dead-server-container";
     let third_report = reconcile config directory in
     let seq3 = (Log.Ring.bounds ()).total - 1 in
@@ -2986,8 +3022,6 @@ let test_a_sweep_that_could_not_remove_is_run_again () =
     ignore (reconcile config directory);
     ignore (reconcile config directory);
     check int "a sweep with nothing left to retry is not repeated" 3 !(state.sweeps);
-    let id = declared_instance config "observer" |> text "instance_id" in
-    await_ready clock config id;
     detach clock config id)
 
 let test_a_sweep_that_refused_a_foreign_container_is_not_repeated () =
@@ -3247,6 +3281,8 @@ let () = run "Lane Add-on TOML reconciliation" [
     test_a_foreign_holder_makes_the_attempt_wait_for_the_holder_to_change;
   test_case "a dead server's containers are swept once the engine answers" `Quick
     test_a_dead_servers_containers_are_swept_once_the_engine_answers;
+  test_case "a sweep retry outlives the disabled declaration without any saved workers" `Quick
+    test_a_sweep_retry_outlives_the_disabled_declaration;
   test_case "an absent engine of detached records is no issue" `Quick
     test_an_absent_engine_of_detached_records_is_no_issue;
   test_case "an absent engine of an unfinished record is an issue" `Quick

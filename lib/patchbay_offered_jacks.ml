@@ -697,7 +697,7 @@ let addon_issue_reason :
   | Lane_addon_config.Invalid_declaration ->
       Some Patchbay_toml.Refused_invalid_schema
   | Lane_addon_config.Duplicate_id -> Some Patchbay_toml.Refused_duplicate_id
-  | Lane_addon_config.Reconciliation_notice -> None
+  | Lane_addon_config.Reconciliation_notice | Lane_addon_config.Container_sweep_notice -> None
 
 (* The operator reads every issue. Another reader is not told about an
    invalid or duplicate file: which add-on it would have been cannot be
@@ -719,7 +719,8 @@ let refused_addons ~(access : Lane_addon_sources.access)
          | Lane_addon_config.Unreadable -> true
          | Lane_addon_config.Invalid_declaration
          | Lane_addon_config.Duplicate_id
-         | Lane_addon_config.Reconciliation_notice ->
+         | Lane_addon_config.Reconciliation_notice
+         | Lane_addon_config.Container_sweep_notice ->
              false)
   |> List.filter_map (fun (issue : Lane_addon_config.issue) ->
          Option.map

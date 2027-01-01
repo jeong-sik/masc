@@ -58,6 +58,9 @@ type issue_kind =
   | Duplicate_id
   | Unreadable
   | Reconciliation_notice
+  | Container_sweep_notice
+      (** An engine cleanup issue for the operator. It says nothing about
+          whether any particular declaration's worker is running. *)
 
 type issue = {
   source_path : string;

@@ -91,9 +91,9 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
         | Error _ -> None) snapshot.declarations;
     let issues = ref snapshot.issues in
     let cleanup_failed = ref [] in
-    let add_issue ?id source_path message =
+    let add_issue ?id ?(kind = Lane_addon_config.Reconciliation_notice) source_path message =
       issues :=
-        { Lane_addon_config.source_path; id; kind = Reconciliation_notice; message } :: !issues in
+        { Lane_addon_config.source_path; id; kind; message } :: !issues in
     let owned e id = match e.Lane_addon_instance.configuration with
       | Some owner -> String.equal owner.Lane_addon_retained_binding.id id | None -> false in
     let live_for id = List.filter (fun e -> owned e id) (Lane_addon_instance.entries m) in
@@ -164,15 +164,29 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
        removal itself failed). A refusal that waits for a condition, such as a
        foreign holder, ends the sweep for this process. An engine that does
        not answer is an issue of this beat while something still needs it: a
-       declaration, an unfinished record or a removal to retry. Detached
-       records alone do not: the host may have dropped their engine. Why it did
+       request to run a worker, an unfinished record or a removal to
+       retry. Disabled declarations and detached records can still lead to
+       orphans but the host may have dropped their engine. Why it did
        not answer is then logged once, since a refused permission looks the
        same here, and it is still swept if it answers again. *)
-    let needed_runtimes =
+    let declared_runtimes declarations =
       List.filter_map (fun (d : Lane_addon_config.declaration) ->
-        Lane_addon_types.container_runtime d.package) snapshot.declarations
-      @ List.filter_map Lane_addon_pass_records.runtime_of_record records.unfinished in
-    let runtimes_in_use = List.sort_uniq Stdlib.compare (needed_runtimes @ records.runtimes) in
+        Lane_addon_types.container_runtime d.package) declarations in
+    let enabled, disabled =
+      List.partition (fun (d : Lane_addon_config.declaration) -> d.enabled) snapshot.declarations in
+    let needed_runtimes =
+      declared_runtimes enabled
+      @ List.filter_map Lane_addon_pass_records.runtime_of_record records.unfinished
+      @ List.of_seq (Hashtbl.to_seq_keys m.Lane_addon_instance.sweep_retries) in
+    let runtimes_in_use =
+      List.sort_uniq Stdlib.compare (needed_runtimes @ declared_runtimes disabled @ records.runtimes) in
+    let sweep_notice message =
+      add_issue ~kind:Lane_addon_config.Container_sweep_notice directory message in
+    let report_retry (retry : Lane_addon_instance.sweep_retry) =
+      sweep_notice (Printf.sprintf
+        "Orphan container sweep retrying container %s (incarnation %s, first refused at %s): %s"
+        retry.container_id (Option.value ~default:"none" retry.instance)
+        retry.first_refused_at (Lifecycle.failure_to_string retry.failure)) in
     if can_apply then
       List.iter (fun runtime ->
         if not (List.mem runtime m.Lane_addon_instance.swept) then
@@ -228,16 +242,7 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
                 m.Lane_addon_instance.swept <- runtime :: m.Lane_addon_instance.swept)
               else (
                 Hashtbl.replace m.Lane_addon_instance.sweep_retries runtime next_retries;
-                List.iter
-                  (fun (retry : Lane_addon_instance.sweep_retry) ->
-                    add_issue directory
-                      (Printf.sprintf
-                         "Orphan container sweep retrying container %s (incarnation %s, first refused at %s): %s"
-                         retry.Lane_addon_instance.container_id
-                         (Option.value ~default:"none" retry.Lane_addon_instance.instance)
-                         retry.Lane_addon_instance.first_refused_at
-                         (Lifecycle.failure_to_string retry.Lane_addon_instance.failure)))
-                  next_retries);
+                List.iter report_retry next_retries);
               List.iter
                 (fun (item : Lane_addon_slot.sweep_item) ->
                   match item.verdict with
@@ -281,29 +286,18 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
                       prev.Lane_addon_instance.first_refused_at)
                 previous_retries
           | Error failure ->
-              let needed = List.mem runtime needed_runtimes || Hashtbl.mem m.Lane_addon_instance.sweep_retries runtime in
+              let needed = List.mem runtime needed_runtimes in
               let not_run = "Orphan container sweep did not run: " ^ Lifecycle.failure_to_string failure in
               (match Lifecycle.heal failure with
                | Lifecycle.Wait_until Lifecycle.Engine_reachable when not needed ->
                    if Hashtbl.find_opt m.Lane_addon_instance.sweep_unanswered runtime <> Some failure then (
                      Hashtbl.replace m.Lane_addon_instance.sweep_unanswered runtime failure;
-                     Log.Misc.warn "%s (only released Lane Add-ons used this engine)" not_run)
+                     Log.Misc.warn "%s (only disabled declarations or released Lane Add-ons refer to this engine)" not_run)
                | Lifecycle.Wait_until (Lifecycle.Engine_reachable | Lifecycle.Engine_is _ | Lifecycle.Holder_changes _)
                | Lifecycle.Retry ->
-                   add_issue directory not_run);
-              (match Hashtbl.find_opt m.Lane_addon_instance.sweep_retries runtime with
-               | None -> ()
-               | Some retries ->
-                   List.iter
-                     (fun (retry : Lane_addon_instance.sweep_retry) ->
-                       add_issue directory
-                         (Printf.sprintf
-                            "Orphan container sweep retrying container %s (incarnation %s, first refused at %s): %s"
-                            retry.Lane_addon_instance.container_id
-                            (Option.value ~default:"none" retry.Lane_addon_instance.instance)
-                            retry.Lane_addon_instance.first_refused_at
-                            (Lifecycle.failure_to_string retry.Lane_addon_instance.failure)))
-                     retries))
+                   sweep_notice not_run);
+              Option.iter (List.iter report_retry)
+                (Hashtbl.find_opt m.Lane_addon_instance.sweep_retries runtime))
         runtimes_in_use;
     let protected owner =
       List.exists (fun (d : Lane_addon_config.declaration) -> d.id = owner.Lane_addon_retained_binding.id) snapshot.declarations

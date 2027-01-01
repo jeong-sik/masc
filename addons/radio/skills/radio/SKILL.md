@@ -59,6 +59,10 @@ Use the current channel, local slot, host and guest assignments from `radio_stat
 그 안에 들어갈지 가늠하세요. 빠듯하면 멘트만 준비해도 됩니다. 0이면 1초도 남지 않습니다.
 안내가 없어도 시간이 비었다고 단정하지 마세요. 방송 중인 곡을 끊거나 사연과 대화를 재촉하지 마세요.
 
+`radio_search`에 `timed_notice`가 있으면 두 검색 목록 모두에서 후보별 `notice_margin_seconds`를 봅니다.
+소개에 쓸 수 있는 초입니다. 예를 들어 17이면 소개까지 17초 안에 들어가야 하고, −28이면 곡만으로도
+28초가 넘칩니다. 모두 빠듯하면 더 짧은 판본을 찾아보거나 대화를 이어 가세요. 검색은 예약이 아닙니다.
+
 곡이 흐르는 동안 대담을 말로 마무리해 `radio_script_queued`를 받으면
 `radio_status(discussion=true)`로 같은 채널의 순서를 다시 봅니다.
 `channel.next_break.after_discussion.seconds_before_notice`는 대담 녹음이 모두 끝나고

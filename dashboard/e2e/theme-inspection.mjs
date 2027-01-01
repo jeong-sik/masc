@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import { PICTURE_THEMES, THEME_PRESETS, isPictureTheme } from '../src/lib/appearance-names.ts'
 
 /**
- * Fills a page with this HTML and waits until the browser has painted it. Playwright lets Chromium take a picture
+ * Fills a page with this HTML and waits for the first paint of the page. Playwright lets Chromium take a picture
  * without waiting for a frame, and a new page that has none yet refuses it at once with "Unable to capture screenshot".
+ * A page that is filled again has painted before, and nothing waits for the new HTML.
  * https://github.com/microsoft/playwright/issues/44327
  */
 export async function showPage(page, html) {

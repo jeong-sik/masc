@@ -10,6 +10,8 @@ const pressOf = (action: string): string => (action === ACTION ? 'onPress' : `on
 const isTicked = (of: FieldKind): boolean => of === 'check' || of === 'one of'
 /** What hears of something else in a field. */
 export const changeOf = (state: string, takes: readonly Taken[]): string => `onChange${takes.filter(one => one.is === 'state').length > 1 ? capped(state) : ''}`
+/** What opens a list, which nothing here does by itself. */
+export const openOf = (state: string, takes: readonly Taken[]): string => `onPress${takes.filter(one => one.is === 'action' || (one.is === 'state' && one.of === 'choice')).length > 1 ? capped(state) : ''}`
 
 /** A component passes on what it has, and that can be nothing. */
 const PRESS = '(() => void) | undefined'
@@ -23,6 +25,7 @@ function propsOf(taken: Taken, takes: readonly Taken[]): readonly Prop[] {
     case 'action': return [{ name, type: PRESS, isFree: true }]
     case 'state': {
       if (taken.of === 'range') return [{ name, type: 'number' }]
+      if (taken.of === 'choice') return [{ name, type: 'string' }, { name: openOf(taken.name, takes), type: PRESS, isFree: true }]
       const type = isTicked(taken.of) ? 'boolean' : 'string'
       return [{ name, type }, { name: changeOf(taken.name, takes), type: `(${name}: ${type}) => void` }]
     }
@@ -33,15 +36,15 @@ const rankOf = (taken: Taken): number => (propOf(taken) === 'children' ? 3 : tak
 const LATE = 2
 const inOrder = (all: readonly Taken[]): readonly Taken[] => all.toSorted((a, b) => rankOf(a) - rankOf(b))
 
-/** The code of a component, what it keeps itself, and the kind of style that its outer view takes. */
-export interface Drawn { readonly component: Component; readonly states: Code; readonly code: Code; readonly wears: 'ViewStyle' | 'TextStyle' | 'ImageStyle' }
+/** The code of a component, and the kind of style that its outer view takes. */
+export interface Drawn { readonly component: Component; readonly code: Code; readonly wears: 'ViewStyle' | 'TextStyle' | 'ImageStyle' }
 const WIDE = 100
 /** All the ways that a part looks. Those that take the same say so once. */
 export function functionsOf(all: readonly Drawn[], tells: boolean): Code {
   const known = new Map<string, string>()
   return all.flatMap((one, i) => [...(i ? [''] : []), ...functionOf(one, tells, known)])
 }
-function functionOf({ component: { name, part, about, takes }, states, code, wears }: Drawn, tells: boolean, known: Map<string, string>): Code {
+function functionOf({ component: { name, part, about, takes }, code, wears }: Drawn, tells: boolean, known: Map<string, string>): Code {
   const all = inOrder(takes), of = (some: readonly Taken[]) => some.flatMap(one => propsOf(one, takes))
   const props: readonly Prop[] = [...of(all.filter(one => rankOf(one) < LATE)), { name: 'style', type: `StyleProp<${wears}>`, isFree: true }, ...(tells ? [{ name: 'testID', type: 'string' }] : []), ...of(all.filter(one => rankOf(one) >= LATE))]
   const taken = props.map(one => (one.otherwise === undefined ? one.name : `${one.name} = ${one.otherwise}`))
@@ -50,12 +53,12 @@ function functionOf({ component: { name, part, about, takes }, states, code, wea
   return [
     ...(isNew ? [`export interface ${type} {`, ...indented(typed), '}'] : []),
     ...remark(about, part),
-    ...(head.length <= WIDE ? [head] : [`export function ${name}({`, ...indented(taken.map(one => `${one},`)), `}: ${type}) {`]), ...indented([...states, ...returned(code)]), '}',
+    ...(head.length <= WIDE ? [head] : [`export function ${name}({`, ...indented(taken.map(one => `${one},`)), `}: ${type}) {`]), ...indented(returned(code)), '}',
   ]
 }
 
 /** Words as the code has them, which in a component are made of what it is given. */
-export interface Says { readonly shown: (text: string, made?: Made) => string; /** With its `=`. */ readonly given: (name: string, text: string, made?: Made) => string; /** As a value among others. */ readonly valued: (text: string, made?: Made) => string; readonly named: (takes: string) => string }
+export interface Says { readonly shown: (text: string, made?: Made) => string; /** With its `=`. */ readonly given: (name: string, text: string, made?: Made) => string; readonly named: (takes: string) => string }
 export function sayingBy(takes: readonly Taken[]): Says {
   const props = new Map(takes.map(one => [one.name, propOf(one)])), named = (name: string) => props.get(name) ?? name
   const valueOf = (made: Made): string => { const [first, more] = made; return typeof first === 'object' && more === undefined ? named(first.takes) : templated(made.map(piece => (typeof piece === 'string' ? piece : { is: named(piece.takes) }))) }
@@ -67,7 +70,6 @@ export function sayingBy(takes: readonly Taken[]): Says {
       return worded(plain) === plain ? made.map(piece => (typeof piece === 'string' ? piece : `{${named(piece.takes)}}`)).join('') : `{${valueOf(made)}}`
     },
     given: (name, text, made) => `${name}=${made ? `{${valueOf(made)}}` : told(text)}`,
-    valued: (text, made) => (made ? valueOf(made) : quoted(text)),
   }
 }
 
@@ -92,6 +94,7 @@ export function callOf({ name, takes: all }: Component, { use: { gives = {} }, s
     if (gift?.is === 'number' && taken.is === 'number' && (gift.by || gift.number !== taken.otherwise)) early.push(`${prop}={${gift.by ? says.named(gift.by.takes) : gift.number}}`)
     if (gift?.is === 'state' && taken.is === 'state') {
       if (taken.of === 'range') early.push(`${prop}={${gift.keeps ?? (Number(gift.text) || 0)}}`)
+      else if (taken.of === 'choice') early.push(gift.keeps === undefined ? says.given(prop, gift.text) : `${prop}={${gift.keeps}}`, ...(gift.keeps === undefined ? [] : [`${openOf(taken.name, all)}={${openOf(gift.keeps, takes)}}`]))
       else { const { now, change } = keeps(gift, taken.of); early.push(`${prop}={${now}}`, `${changeOf(taken.name, all)}={${change}}`) }
     }
     if (gift?.is === 'action') late.push(`${prop}={${pressOf(gift.does)}}`)

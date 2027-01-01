@@ -1,7 +1,7 @@
-// The Dart of what people write in, move or choose from. It goes with the screens that have
+// The Dart of what people write in or move. It goes with the screens that have
 // such a field, and is all that needs the Material of Flutter.
 
-export const ENTRIES = `// The fields of the design that people write in, its sliders and its lists. They are those of Material without its look.
+export const ENTRIES = `// The fields of the design that people write in, and its sliders. They are those of Material without its look.
 import 'package:material_ui/material_ui.dart';
 
 import 'design_words.dart';
@@ -121,53 +121,6 @@ class Field extends StatelessWidget {
       ),
     );
   }
-}
-
-/// A list that opens where somebody touches it. [child] is how it looks while it is closed, with what is [chosen].
-class Choice extends StatelessWidget {
-  const Choice({
-    super.key,
-    required this.chosen,
-    required this.offers,
-    required this.onChanged,
-    this.isEnabled = true,
-    this.label,
-    required this.child,
-  });
-
-  final String chosen;
-  final List<String> offers;
-  final ValueChanged<String> onChanged;
-
-  /// Whether anybody can open it.
-  final bool isEnabled;
-
-  /// What it is called for whoever does not see it.
-  final String? label;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => MergeSemantics(
-    child: Semantics(
-      button: true,
-      enabled: isEnabled,
-      label: label,
-      value: label == null ? null : chosen,
-      child: _OnMaterial(
-        child: PopupMenuButton<String>(
-          initialValue: chosen,
-          onSelected: onChanged,
-          enabled: isEnabled,
-          tooltip: '',
-          itemBuilder: (context) => [
-            for (final offer in offers)
-              PopupMenuItem(value: offer, child: Text(offer)),
-          ],
-          child: label == null ? child : ExcludeSemantics(child: child),
-        ),
-      ),
-    ),
-  );
 }
 
 /// Something to move from one end to the other.

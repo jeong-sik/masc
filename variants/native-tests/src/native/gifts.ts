@@ -80,18 +80,6 @@ function nameFrom(element: Tree.Element, all: readonly Tree.Element[]): string {
 }
 
 const SAID = ['aria-label', 'alt', 'placeholder'] as const
-const textIn = (element: Tree.Element): string => [...nodesOf(element)].filter(isText).map(({ value }) => value).join('')
-/** What a list offers, with its signs. The page also has those that nobody can choose. */
-function offered(offers: readonly string[], element: Tree.Element | undefined): readonly string[] {
-  const all = element ? [...nodesOf(element)].filter(isElement).filter(({ tagName }) => tagName === 'option').map(one => attributeOf(one, 'label') || textIn(one)) : []
-  let from = 0
-  return offers.map(drawn => {
-    const at = all.findIndex((text, i) => i >= from && signedAs(drawn, text) !== undefined)
-    if (at < 0) return untold(drawn)
-    from = at + 1
-    return signedAs(drawn, all[at]!)!
-  })
-}
 /** Something in a drawing beside what it is called, and beside a class, which its styles know. */
 const isRedrawn = (svg: Tree.Element): boolean => [...nodesOf(svg)].some(node => (isElement(node) ? node.attrs.some(({ name, value }) => isSigned(value) && !/^(class|id|role|aria-label)$/.test(name)) : isText(node) && isSigned(node.value)))
 /** In a page with signs, the part of a bar that shows how far something is has this share of it. No page asks for that. */
@@ -127,7 +115,7 @@ export function signedIn(layout: LayoutBox, html: string): Signed {
     const beside = (kid: LayoutBox): LayoutBox => (kid.tag.startsWith('::') ? { ...kid, kids: kid.kids.map(one => (isWords(one) && !isOwn(one.text) ? { ...one, text: untold(one.text) } : one)) } : signed(kid))
     const textOf = (word: Words): string => { const at = words.indexOf(word), text = texts[at]; return at < 0 || box.mark === undefined ? word.text : (element && words.length === texts.length && text ? signedAs(word.text, text.value) : undefined) ?? untold(word.text) }
     const isGiven = box.tag === 'progress' && isSigned(element ? attributeOf(element, 'value') ?? '' : '')
-    return { ...box, ...(element ? { attributes: attributesOf(box, element) } : {}), ...(box.offers ? { offers: offered(box.offers, element) } : {}), kids: box.kids.map(kid => (isWords(kid) ? { ...kid, text: textOf(kid) } : isGiven ? shared(kid) : beside(kid))) }
+    return { ...box, ...(element ? { attributes: attributesOf(box, element) } : {}), kids: box.kids.map(kid => (isWords(kid) ? { ...kid, text: textOf(kid) } : isGiven ? shared(kid) : beside(kid))) }
   }
   return { layout: signed(layout), counted, kept, redrawn }
 }

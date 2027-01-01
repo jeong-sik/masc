@@ -10,7 +10,6 @@ import { wordsOf } from './gifts.ts'
 import { isOff } from './means.ts'
 import { type Described, HOLE, isMade, joined, keyOf, type Placed, readAt, type Reads, seenAt, type Signing, SLOT, WHY, wovenIn } from './places.ts'
 import { type Component, FILLS, type Gift, HUGS, type Made, type Node, nodesIn, nodesOf, type Run, type Screen, type Taken, turned, type Use, withEach } from './screen.ts'
-import { isChoice } from './seen.ts'
 import { boxesIn } from './widths.ts'
 
 type Side = 'width' | 'height'
@@ -58,8 +57,24 @@ function alikeIn(all: readonly Standing[]): readonly (readonly [Standing, ...Sta
   }
   return groups
 }
-/** One of the most that were given the same for how they look, and are off for the same reason. */
-const mostOf = (group: readonly [Standing, ...Standing[]]): Standing => [...Map.groupBy(group, ({ shut, kind }) => `${shut} ${kind}`).values()].toSorted((a, b) => b.length - a.length)[0]?.[0] ?? group[0]
+/** Those that can name all of them, the first one before the next. They are on where one of them is, and else off because of what is around them where that is so for any. Each is one of the most that were given the same for how they look. */
+function namesakes(group: readonly Standing[]): readonly Standing[] {
+  const shuts: readonly Standing['shut'][] = group.some(one => !one.shut) ? [undefined] : ['around', 'itself']
+  return shuts.flatMap(shut => [...Map.groupBy(group.filter(one => one.shut === shut), ({ kind }) => kind).values()].toSorted((a, b) => b.length - a.length)[0]?.slice(0, 1) ?? [])
+}
+/** One of its own names for each, that no other has, and for as many of them as can be. Those that come first have their first one, as far as nobody goes without for that. */
+export function namesFor<T extends { readonly names: ReadonlyMap<string, unknown> }>(all: readonly T[]): ReadonlyMap<T, string> {
+  const owners = new Map<string, T>()
+  /** Whether it gets one. Where each of its names has an owner, one of those can go by another of its own. */
+  const give = (one: T, asked: Set<string>): boolean => {
+    const names = [...one.names.keys()].filter(name => !asked.has(name))
+    const name = names.find(name => !owners.has(name)) ?? names.find(name => !asked.has(name) && give(owners.get(name)!, asked.add(name)))
+    if (name !== undefined) owners.set(name, one)
+    return name !== undefined
+  }
+  for (const one of all) give(one, new Set())
+  return new Map([...owners].map(([name, one]) => [one, name]))
+}
 
 const isWhole = (words: string): boolean => /^-?\d+$/.test(words)
 /** What a component takes: what its markup names first, and in that order. */
@@ -81,11 +96,9 @@ function takenBy(places: readonly Placed[], { holes }: Described): readonly Take
 const rowsIn = ({ body }: Placed): number => nodesIn(body).reduce((sum, node) => sum + (node.is === 'words' ? node.rows : 0), 0)
 /** The body with every letter that a place gives, since these tell which fonts it needs. */
 function lettered(from: Placed, places: readonly Placed[]): Node {
-  const letters = new Map<Run | Node, Set<string>>(), all = places.map(({ body }) => nodesIn(body))
+  const letters = new Map<Run, Set<string>>(), all = places.map(({ body }) => nodesIn(body))
   nodesIn(from.body).forEach((node, i) => { if (node.is === 'words') node.runs.forEach((run, j) => { if (run.made) letters.set(run, new Set(all.flatMap(nodes => { const its = nodes[i]; return its?.is === 'words' ? [...its.runs[j]?.text ?? ''] : [] }))) }) })
-  nodesIn(from.body).forEach((node, i) => { if (isChoice(node)) letters.set(node, new Set(all.flatMap(nodes => { const its = nodes[i]; return its && isChoice(its) ? [...its.value, ...(its.offers ?? []).flatMap(({ text }) => [...text])] : [] }))) })
-  const said = (one: Run | Node): { readonly letters?: string } => { const its = letters.get(one); return its ? { letters: [...its].join('') } : {} }
-  const turn = (node: Node): Node => { const held = withEach(node, turn); return held.is === 'words' ? { ...held, runs: held.runs.map(run => ({ ...run, ...said(run) })) } : held.is === 'field' ? { ...held, ...said(node) } : held }
+  const turn = (node: Node): Node => { const held = withEach(node, turn); return held.is === 'words' ? { ...held, runs: held.runs.map(run => { const its = letters.get(run); return its ? { ...run, letters: [...its].join('') } : run }) } : held }
   return turn(from.body)
 }
 /** A component, and the place that shows how it looks. */
@@ -126,16 +139,24 @@ export function parted(screen: Screen, signing: Signing, built: Built, parts: Re
     const read = (withNodes: ReadonlySet<string>): readonly Standing[] => all.map(({ node, use, fills }) => ({ place: readAt(node, use, reads, withNodes), fills, shut: shuts.get(use.at), kind: kindOf(use.at, described.looks) }))
     const first = read(new Set()), withNodes = new Set(first.flatMap(({ place }) => [...place.holds].flatMap(([key, { raw }]) => (raw.is === 'nodes' ? [key] : [])))), standing = withNodes.size ? read(withNodes) : first
     for (const { place } of standing) if (place.why !== undefined) leave(part, place.at, place.why)
-    const groups = alikeIn(standing.filter(({ place }) => place.why === undefined)), taken = new Set<string>(), nameOf = (kind: string, shut?: Shut) => typeFor(`${part} ${kind}${shut === 'around' ? ' off' : ''}`), alone = nameOf('')
+    const groups = alikeIn(standing.filter(({ place }) => place.why === undefined)), nameOf = (kind: string, shut?: Shut) => typeFor(`${part} ${kind}${shut === 'around' ? ' off' : ''}`), alone = nameOf('')
     // What they were given for their look tells them from each other. One that is off always says so, by the word that it was given for that, or because of what is around it. Only a part that is never on has no word for it: that is how it is.
-    const named = groups.map(group => { const { place, shut, ...most } = mostOf(group), kind = groups.length > 1 ? most.kind : shut === 'itself' ? kindOf(place.at, described.shuts) : ''; return { group, kind, shut, name: nameOf(kind, shut) } })
+    const looks = groups.map(group => ({ group, names: new Map(namesakes(group).map(({ place, shut, kind: given }) => {
+      const kind = groups.length > 1 ? given : shut === 'itself' ? kindOf(place.at, described.shuts) : ''
+      return [`${shut} ${kind}`, { shut, name: nameOf(kind, shut) }] as const
+    })) }))
+    // Where there are fewer names than looks, those that most places have get one. Which one that is does not hang on how many they are.
+    const kept = namesFor(looks.toSorted((a, b) => b.group.length - a.group.length)), goes = namesFor(looks.filter(look => kept.has(look)))
+    const named = looks.flatMap(look => {
+      const its = look.names.get(goes.get(look) ?? '')
+      if (its) return [{ group: look.group, ...its }]
+      for (const { place } of look.group) leave(part, place.at, WHY.other)
+      return []
+    })
     // The file of a part is called as the first of them. So that one goes without a word of its own that cannot stand in the name of a file.
     const leads = named.map(({ name }) => name).toSorted()[0]
     // Those that were given nothing are what the part is by itself, and then come those that most places have.
-    for (const { group, kind, shut, name } of named.toSorted((a, b) => Number(a.name !== alone) - Number(b.name !== alone) || b.group.length - a.group.length)) {
-      const key = `${shut} ${kind}`
-      if (taken.has(key)) { for (const { place } of group) leave(part, place.at, WHY.other); continue }
-      taken.add(key)
+    for (const { group, shut, name } of named.toSorted((a, b) => Number(a.name !== alone) - Number(b.name !== alone) || b.group.length - a.group.length)) {
       // The name that another part has by itself stays with that one.
       const wanted = name === leads && plainly(name) !== name ? nameOf('', shut) : name, one = componentOf(group, once(wanted !== alone && theirs.has(wanted) ? `${wanted}2` : wanted), described)
       made.push(one)

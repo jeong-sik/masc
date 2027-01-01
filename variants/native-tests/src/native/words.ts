@@ -96,14 +96,11 @@ export function piecesOf(kids: readonly (LayoutBox | Said)[], around: Around, go
     if (isWhole(kid, goesOn)) return [{ whole: kid, raised }]
     if (kid.style['background-image'] !== undefined) miss('a ground behind words', 'A picture or a gradient lies behind a few words of a line, and nothing here draws it.')
     const lined = typeOf(kid.style, undefined).lined ?? around.lined
-    const own = kid.style, size = px(own['font-size']), its = colourOf(own['background-color']), roomOf = (side: 'left' | 'right') => ({ out: px(own[`margin-${side}`]), pad: px(own[`padding-${side}`]) })
-    const space = (room: number, ground = around.ground): readonly Piece[] => { const text = spaceOf(room, size); return text ? [{ run: { text, type: typeOf(own, undefined), ...(ground ? { ground } : {}) }, at: undefined, rows: 1 }] : [] }
-    /** From the outside to the inside. What it keeps free within its own colour has that too. */
-    const beside = (side: 'left' | 'right'): readonly Piece[] => { const { out, pad } = roomOf(side); return its ? [...space(out), ...space(pad, its)] : space(out + pad) }
+    const own = kid.style, size = px(own['font-size']), beside = (side: 'left' | 'right'): readonly Piece[] => { const text = spaceOf(px(own[`margin-${side}`]) + px(own[`padding-${side}`]), size); return text ? [{ run: { text, type: typeOf(own, undefined) }, at: undefined, rows: 1 }] : [] }
     if (spaceIn(own)) miss('room beside a few words', 'A space of about that width keeps it free.', 'approximated')
     const link = kid.tag === 'a' ? kid.attributes['href'] : undefined, isOff = link !== undefined && kid.attributes['disabled'] !== undefined
     if (isOff) miss('a link among words that is turned off', 'It is words alone there, and nobody hears that it is a link.', 'approximated')
-    return [...beside('left'), ...piecesOf(kid.kids, { style: own, to: isOff ? undefined : link ?? around.to, ground: its ?? around.ground, lined, raised }, goesOn, miss), ...beside('right').toReversed()]
+    return [...beside('left'), ...piecesOf(kid.kids, { style: own, to: isOff ? undefined : link ?? around.to, ground: colourOf(own['background-color']) ?? around.ground, lined, raised }, goesOn, miss), ...beside('right')]
   })
 }
 
@@ -116,12 +113,11 @@ export function tidied(runs: readonly Run[]): Run[] {
     if (last && text.startsWith('\n')) all[all.length - 1] = { ...last, text: last.text.replace(/ +$/, '') }
     if (!text) continue
     const end = all.at(-1)
-    // A space or a break looks the same in any type, but for what is drawn along it or behind it.
-    if (end && (alike(end, run) || (!text.trim() && !end.type.lined && !end.ground && !run.ground))) all[all.length - 1] = { ...end, text: end.text + text }
+    // A space or a break looks the same in any type, but for what is drawn along it.
+    if (end && (alike(end, run) || (!text.trim() && !end.type.lined && !end.ground))) all[all.length - 1] = { ...end, text: end.text + text }
     else all.push({ ...run, text })
   }
   const last = all.at(-1)
-  // Room that has a colour is seen at the end as well.
-  if (last) all[all.length - 1] = { ...last, text: last.ground ? last.text.replace(/[ \n]+$/, '') : last.text.trimEnd() }
+  if (last) all[all.length - 1] = { ...last, text: last.text.trimEnd() }
   return all.filter(({ text }) => text)
 }

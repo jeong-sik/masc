@@ -863,9 +863,77 @@ let test_unreadable_source_path_is_the_callers_to_fix () =
     (write "../../outside.txt")
 ;;
 
+(* Synthetic retrieval comparison. Each target is fixed before indexing. *)
+let test_memory_retrieval_comparison () =
+  with_temp_dir @@ fun base_path ->
+  let config = Masc.Workspace.default_config base_path in
+  let meta = make_meta "memory-order-probe" in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let cases =
+    [ "token", "cat", "A cat sleeps in the second reading room.", "concatenate"
+    ; "token", "task-1", "Task-1을 승인한 담당자는 은우다.", "task-10"
+    ; "token", "API", "연락할 때는 API 담당 채널을 사용한다.", "rapid"
+    ; "token", "node42", "오늘 아침 Node42 서비스의 점검은 완료됐다.", "NODE420"
+    ; "token", "ABC-212", "[ABC-212] 환불 영수증의 레이아웃 수정", "ABC-2121"
+    ; "token", "east-3", "접속할 때 east-3에서 인증을 처리한다.", "northeast-3"
+    ; "order", "창고 재고", "재고 현황은 창고 장부 9번.", "지난달 회고를 위한 자료의 제목이 창고 재고였고 현재 상황은 다루지 않는다."
+    ; "order", "saffron quota", "Quota for saffron is 64.", "Training sample from the retired saffron quota discussion, with no amount specified."
+    ; "order", "기차 승강장", "승강장 5번에 기차가 들어온다.", "작년 기차 승강장 관련 행사 사진과 장식으로 꾸민 회고록."
+    ; "order", "hazel owner", "Hazel owner is Lina.", "Long abandoned hazel owner assignment draft, archived for audit, with no decision about the assignee."
+    ; "order", "배차 시간", "배차 시간은 평일 오전 7시로 바뀌었고 주말은 예외다.", "시간 외 배차 문의."
+    ; "order", "poppy region", "Poppy region is West according to the signed assignment.", "Region for Poppy?"
+    ; "control", "RC", "RC는 아래 문서의 절차를 따른다.", "SRC policy"
+    ; "control", "DB", "DB 복구는 리허설 뒤 결정한다.", "RDBMS"
+    ; "control", "계류", "계류장은 주말에 쉰다.", "항만은 두 곳이다."
+    ; "control", "금요일", "검토자가 금요일까지 자료를 확인하기로 했다.", "검토자 한 명이 휴가 중이다."
+    ; "meaning", "북문 개방", "북문은 닫혀 있고 다음 교대조가 열기로 했다.", "북문 개방 훈련 완료."
+    ; "meaning", "우산 보관함", "비를 막으려고 펼치는 물건은 36번 칸에 둔다.", "우산 보관함 전시용 모형 99번."
+    ; "meaning", "도선 복귀", "배가 오늘 부두로 돌아왔다.", "도선 복귀 예상 시간 논의."
+    ; "meaning", "출입 허용", "오늘은 출입이 금지되어 누구도 들어갈 수 없다.", "지난해 출입 허용 공지."
+    ; "meaning", "첫차 출발", "첫차 시각은 정정되어 지금은 7시 10분이다.", "첫차 출발 6시 40분이라는 옛 공지."
+    ; "meaning", "신규 배포", "오늘 새 버전은 올리지 않았다.", "신규 배포 계획 초안."
+    ]
+  in
+  let id = Masc.Keeper_memory_os_types.memory_id in
+  let pairs = List.map (fun (group,query,a,b) -> group, query, fact a, fact b) cases in
+  let rows = List.concat_map (fun (_,_,a,b) -> [b;a]) pairs in
+  let search query =
+    let response = Runtime.keeper_memory_search_json ~config ~meta ~ctx_work:(empty_ctx ())
+       ~args:(`Assoc ["source", `String "current"; "query", `String query; "limit", `Int 10])
+       |> Yojson.Safe.from_string in
+    let items = json_field "matches" response |> Yojson.Safe.Util.to_list in
+    let identifiers = List.map (string_field "memory_id") items in
+    if Yojson.Safe.Util.member "ranking_unavailable" response = `Bool true then
+      Alcotest.fail "unexpected incomplete coverage";
+    identifiers
+  in
+  List.iter (fun size ->
+    let more = List.init (size - List.length rows) (fun i ->
+      fact (Printf.sprintf "운송 문서 %04d. Ledger %d describes the service rota for last week." i (i mod 97))) in
+    List.iter (fun reversed ->
+      let corpus = rows @ more in
+      let corpus = if reversed then List.rev corpus else corpus in
+      replace_current_facts ~keepers_dir ~keeper_id:meta.name corpus;
+      ignore (search "Ledger");
+      List.iteri (fun i (group, query, target, distractor) ->
+        let start = Unix.gettimeofday () in
+        let found = search query in
+        let elapsed = (Unix.gettimeofday () -. start) *. 1000. in
+        let rank memory =
+          match List.find_index (String.equal (id memory)) found with
+          | None -> 0
+          | Some index -> index + 1 in
+        Printf.eprintf "LOOKUP_TRIAL,%d,%b,%s,%d,%d,%d,%d,%.3f\n%!"
+          size reversed group (i + 1) (rank target) (rank distractor) (List.length found) elapsed)
+        pairs)
+      [false;true])
+    [List.length rows; 2000]
+;;
+
 let suites =
   [ ( "failure class"
-    , [ tool_case
+    , [ tool_case "synthetic retrieval trial" `Quick test_memory_retrieval_comparison
+      ; tool_case
             "corrupt snapshot is a dependency failure"
             `Quick
             test_corrupt_snapshot_is_a_dependency_failure

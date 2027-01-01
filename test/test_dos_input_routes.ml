@@ -296,12 +296,19 @@ let test_a_person_plays_in_turn () =
             (status_of (post "/api/v1/dos/press" {|{"keys":["x"]}|}));
           let before = change_count () in
           let early = post ~headers:player "/api/v1/dos/press" {|{"keys":["x"]}|} in
+          let check_rejection reply =
+            check string "the caller can distinguish refusal from a lost outcome" "proven_pre_effect"
+              Yojson.Safe.Util.(body_of reply |> member "effect_disposition" |> to_string)
+          in
           check int "a press out of turn is refused" 400 (status_of early);
+          check_rejection early;
           check bool "and the refusal names who holds it" true (contains ~sub:operator_actor (message_of early));
           check int "and the machine did not move" before (change_count ());
           List.iter
             (fun (target, body, what) ->
-              check int what 400 (status_of (post ~headers:operator target body));
+              let refused = post ~headers:operator target body in
+              check int what 400 (status_of refused);
+              check_rejection refused;
               check int (what ^ " moves nothing") before (change_count ()))
             [ "/api/v1/dos/press", {|{"keys":"x"}|}, "keys as a string is a 400"
             ; "/api/v1/dos/press", {|{"keys":["x"],"steps":"100"}|}, "text steps is a 400"
@@ -357,8 +364,9 @@ let test_a_person_plays_in_turn () =
           check (option string) "the operator holds it again" (Some operator_actor) (controller ());
           let before_detach = change_count () in
           detach ();
-          check int "detached worker input is unavailable" 503
-            (status_of (post ~headers:operator "/api/v1/dos/step" {|{"steps":1}|}));
+          let missing = post ~headers:operator "/api/v1/dos/step" {|{"steps":1}|} in
+          check int "detached worker input is unavailable" 503 (status_of missing);
+          check_rejection missing;
           check int "host does not fall back to the process-local machine" before_detach (change_count ()))))
 
 (* A machine loaded by the operator, with [holder_headers] for "minsu" and

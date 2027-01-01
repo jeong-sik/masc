@@ -1,10 +1,10 @@
 (** The masc pad over HTTP.
 
     [GET /api/v1/play/pad] answers the layout of the program loaded now:
-    [{saves_name, source, buttons: [{button, label, keys}]}]. It needs
+    [{saves_name, source, revision, buttons: [{button, label, keys}]}]. It needs
     [CanPlayMachine] from a bearer.
 
-    [POST /api/v1/play/pad] [{button, saves_name}] presses the keys that
+    [POST /api/v1/play/pad] [{button, saves_name, expected_revision}] presses the keys that
     button stands for in that layout, as [POST /api/v1/dos/press] would under
     the same credential: the ledger records machine keys. [saves_name] is the
     one the GET answered: the layout the person was looking at. Another
@@ -66,12 +66,24 @@ let current_layout ~config =
            | _ -> failure Server_refusal.Code.(Play Layout_invalid) "unknown worker pad result")
       | _ -> failure Server_refusal.Code.(Play Layout_invalid) "worker omitted pad information"
 
-let layout_json = Machine_pad_layout.to_json
+(* Bind the button to the layout the player saw. The keys passed into the
+   worker come from this very same read, never from the request. *)
+let layout_and_revision ~saves_name ~source layout =
+  let json = Machine_pad_layout.to_json ~saves_name ~source layout in
+  let revision =
+    Yojson.Safe.to_string json |> Agent_core_sha256.digest_string |> Agent_core_sha256.to_hex
+  in
+  json, revision
+
+let with_revision revision json =
+  `Assoc (("revision", `String revision) :: Yojson.Safe.Util.to_assoc json)
 
 let get_response ~config =
   match current_layout ~config with
   | Refused (status, json) -> status, json
-  | Layout { saves_name; source; layout } -> `OK, layout_json ~saves_name ~source layout
+  | Layout { saves_name; source; layout } ->
+    let json, revision = layout_and_revision ~saves_name ~source layout in
+    `OK, with_revision revision json
 
 let string_field fields name =
   match List.assoc_opt name fields with
@@ -80,20 +92,20 @@ let string_field fields name =
   | Some (`Int _ | `Intlit _ | `Float _ | `Bool _ | `Null | `List _ | `Assoc _) ->
     Error (name ^ " must be a string")
 
-(* [{button, saves_name}]: the button, and the saves name of the layout it
-   was pressed on. *)
 let decode_press body =
+  let open Result.Syntax in
   match Yojson.Safe.from_string body with
   | exception Yojson.Json_error message -> Error ("body is not JSON: " ^ message)
-  | `Assoc fields ->
-    (match List.remove_assoc "saves_name" (List.remove_assoc "button" fields) with
-     | (field, _) :: _ -> Error (Printf.sprintf "unknown field %S (button, saves_name)" field)
-     | [] ->
-       Result.bind (string_field fields "button") (fun name ->
-         Result.bind (Machine_pad_layout.button_of_string name) (fun button ->
-           Result.map (fun saves_name -> button, saves_name) (string_field fields "saves_name"))))
-  | `Int _ | `Intlit _ | `Float _ | `String _ | `Bool _ | `Null | `List _ ->
-    Error "body must be a JSON object"
+  | json ->
+    let* fields = Json_decode_fields.object_fields ~context:"pad press"
+      ~required:["button"; "saves_name"; "expected_revision"] json in
+    let* name = string_field fields "button" in
+    let* button = Machine_pad_layout.button_of_string name in
+    let* saves_name = string_field fields "saves_name" in
+    let* revision = string_field fields "expected_revision" in
+    if Result.is_ok (Agent_core_sha256.of_hex revision)
+    then Ok (button, saves_name, revision)
+    else Error "expected_revision must be a pad revision"
 
 (* The saves name is compared twice. Here, so a pad read for another program
    gets its own answer rather than that program's layout's; and again by
@@ -103,10 +115,11 @@ let press_response ~config ~who ~body =
   match decode_press body with
   | Error message ->
     Server_refusal.to_status_and_json (Server_refusal.make Server_refusal.Code.Invalid_request message)
-  | Ok (button, read_for) ->
+  | Ok (button, read_for, expected) ->
     (match current_layout ~config with
      | Refused (status, json) -> status, json
-     | Layout { saves_name; layout; _ } ->
+     | Layout { saves_name; layout; source } ->
+       let _, revision = layout_and_revision ~saves_name ~source layout in
        if not (String.equal saves_name read_for) then
          Server_refusal.to_status_and_json
            (Server_refusal.make
@@ -114,6 +127,10 @@ let press_response ~config ~who ~body =
               Server_refusal.Code.(Play Program_changed)
               (Printf.sprintf "the pad was read for %s and %s is loaded now; nothing was pressed"
                  read_for saves_name))
+       else if not (String.equal revision expected) then
+         Server_refusal.to_status_and_json
+           (Server_refusal.make Server_refusal.Code.(Play Layout_changed)
+              "the pad has changed; read the layout again before pressing")
        else
          (match Machine_pad_layout.binding layout button with
           | None ->
@@ -122,6 +139,7 @@ let press_response ~config ~who ~body =
                  (Printf.sprintf "%s does nothing in the %s layout" (Machine_pad_layout.button_to_string button) saves_name))
           | Some { Machine_pad_layout.keys; _ } ->
             let status, json = Server_routes_http_routes_dos.press_into ~config ~who ~saves_name ~keys in
+            let json = if status = `OK then with_revision revision json else json in
             ((status :> Httpun.Status.t), json)))
 
 let add_routes router =

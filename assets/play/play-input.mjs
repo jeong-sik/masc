@@ -6,22 +6,29 @@ let seatRefreshAfterInputs = false;
 let sending = Promise.resolve();
 let textSending = false;
 
-function send(path, body) {
+let inputBatch = 0;
+
+function send(path, body, expectedKeys) {
   if (viewMachine !== 'dos') return Promise.resolve(null);
   const inputView = viewRevision;
+  const batch = inputBatch;
   queuedInputs += 1;
   sending = sending.then(async () => {
-    if (inputView !== viewRevision || !canMove()) return null;
-    const r = await mutate(path, body);
-    if (ended || r === null) return null;
-    const applied = r.status >= 200 && r.status < 300 && r.json && r.json.ok === true;
+    if (inputView !== viewRevision || batch !== inputBatch || !canMove()) return null;
+    const r = await mutate(path, body, expectedKeys);
+    if (ended || r === null) { inputBatch += 1; return null; }
+    const applied = r.result.kind === 'done';
+    // Queued controller inputs were intended for the state after this one.
+    if (!applied || r.result.notice) inputBatch += 1;
+    if (!applied && path === PAD_PATH) padRejected(inputView, body, r.json?.code);
     if (!applied) setStatus('action', (r.json && (r.json.message || r.json.error)) || ('요청이 거절되었습니다 (' + r.status + ')'));
-    else setStatus('action', '');
+    else setStatus('action', r.result.notice);
     // Defer our projection refresh until serialized input drains. Otherwise
     // its pending-authority state would silently discard the next queued key.
     seatRefreshAfterInputs = true;
-    return applied ? r.json : null;
+    return applied ? r.result : null;
   }).catch(() => {
+    inputBatch += 1;
     setStatus('action', '요청 뒤 화면을 갱신하지 못했습니다. 다시 읽고 있습니다.');
     return null;
   }).finally(() => {
@@ -73,7 +80,7 @@ async function disconnect() {
     const r = await mutate(SESSION_PATH, { connected:false });
     if (ended) return;
     if (r === null) { setStatus('disconnect', ''); return; }
-    if (!(r.status >= 200 && r.status < 300 && r.json?.ok === true && r.json.connected === false)) {
+    if (r.result.kind !== 'done') {
       sessionStorage.removeItem(DEPARTURE_KEY);
       retainedDeparture = false;
       setStatus('disconnect', '서버의 연결 종료를 확인하지 못했습니다. 초대 연결을 유지했으니 다시 연결 끊기를 눌러 주세요.');
@@ -123,26 +130,7 @@ el('send-text').addEventListener('click', () => {
   if (text === '' || textSending) return;
   textSending = true;
   send('/api/v1/dos/type', { text }).then(result => {
-    if (!result) return;
-    const count = result.data?.keys_pressed;
-    const encoder = new TextEncoder();
-    if (!Number.isSafeInteger(count) || count < 0 || count > encoder.encode(text).length) {
-      setStatus('action', '입력된 글자 수를 확인하지 못했습니다. 초안을 유지했으니 게임 화면을 확인해 주세요.');
-      return;
-    }
-    let bytes = 0, offset = 0;
-    for (const character of text) {
-      const next = bytes + encoder.encode(character).length;
-      if (next > count) break;
-      bytes = next;
-      offset += character.length;
-    }
-    if (bytes !== count) {
-      setStatus('action', '입력이 글자 중간에서 멈췄습니다. 초안을 유지했으니 게임 화면을 확인해 주세요.');
-      return;
-    }
-    if (el('text').value === text) el('text').value = text.slice(offset);
-    if (offset < text.length) setStatus('action', '일부만 입력되었습니다. 남은 글자를 확인한 뒤 직접 보내 주세요.');
+    if (result && el('text').value === text) el('text').value = result.remaining;
   }).finally(() => { textSending = false; });
 });
 el('text').addEventListener('keydown', (event) => { if (event.key === 'Enter') el('send-text').click(); });

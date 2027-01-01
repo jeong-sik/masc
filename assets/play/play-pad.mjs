@@ -15,15 +15,15 @@ const GAMEPAD_BUTTONS = {
 // failed). The pad is read again while the two differ.
 let seatSavesName = null;
 let padFor = undefined;
-let padBound = new Set();
+let padBound = new Map();
 let framePadRequest = null;
 const gamepadHeld = new Set();
 let gamepadLoop = false;
 
-function showPad(savesName, buttons) {
+function showPad(savesName, buttons, revision) {
   const pad = el('pad');
   padFor = savesName;
-  padBound = new Set(buttons.map((b) => b.button));
+  padBound = new Map(buttons.map((b) => [b.button, { revision, count:b.keys.length }]));
   for (const node of pad.querySelectorAll('button[data-button]')) {
     const binding = buttons.find((b) => b.button === node.dataset.button);
     node.hidden = binding === undefined;
@@ -62,7 +62,9 @@ async function syncPad(signal) {
     setStatus('pad', '게임이 바뀌어 패드 배치를 다시 읽고 있습니다.');
     return;
   }
-  if (r.status === 200 && named && Array.isArray(r.json.buttons)) showPad(r.json.saves_name, r.json.buttons);
+  if (r.status === 200 && named && typeof r.json.revision === 'string'
+      && /^[0-9a-f]{64}$/.test(r.json.revision) && validPadButtons(r.json.buttons))
+    showPad(r.json.saves_name, r.json.buttons, r.json.revision);
   else if (r.status === 404 && named) showPad(r.json.saves_name, []);
   else {
     setStatus('pad', '패드 배치를 읽지 못했습니다 (' + r.status + '). 다시 읽고 있습니다.');
@@ -88,11 +90,20 @@ function refreshFramePad(revision, signal) {
   });
 }
 
-// The saves name goes with the button: a program loaded since the pad was
-// read is refused by the server rather than sent this layout's keys.
+// A layout can change even when its program and the key count do not.
 function padPress(button) {
-  if (ended || !padBound.has(button)) return;
-  send(PAD_PATH, { button, saves_name: padFor });
+  const binding = padBound.get(button);
+  if (ended || !binding) return;
+  send(PAD_PATH, { button, saves_name:padFor, expected_revision:binding.revision }, binding.count);
+}
+
+function padRejected(view, request, code) {
+  if (view !== viewRevision || viewMachine !== 'dos' || request.saves_name !== padFor
+      || request.expected_revision !== padBound.get(request.button)?.revision
+      || !['layout_changed', 'layout_invalid', 'no_layout', 'unbound', 'program_changed'].includes(code)) return;
+  retirePadRead();
+  showPad(undefined, []);
+  if (frameAbort && !frameAbort.signal.aborted) refreshFramePad(view, frameAbort.signal);
 }
 
 // Rising edges only, so a held button presses once.

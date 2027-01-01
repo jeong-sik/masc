@@ -5,6 +5,71 @@ const {
   seatOf, seat, roster, PARTICIPANTS_PATH, frame, layout, response, gameReply, fixture, normalReply, stall,
 } = require('./fixture.cjs');
 
+for (const [reason, buttons] of [
+  ['a repeated binding', [...layout.buttons, ...layout.buttons]],
+  ['a missing key list', [{ ...layout.buttons[0], keys:null }]],
+  ['no keys', [{ ...layout.buttons[0], keys:[] }]],
+]) {
+  test(`a pad with ${reason} cannot authorize a button press`, async () => {
+    let fixed = false;
+    const page = fixture(request => request.url === '/api/v1/play/pad'
+      ? response(fixed ? layout : { ...layout, buttons }) : normalReply(request));
+    await page.settle();
+    page.padButton.handlers.click();
+    await page.settle();
+    assert.equal(page.requests.some(request => request.method === 'POST'), false);
+    fixed = true;
+    await page.reconnect();
+    page.padButton.handlers.click();
+    await page.settle();
+    assert.deepEqual(page.requests.filter(r => r.method === 'POST').map(r => r.body),
+      [{ button:'BTN_SOUTH', saves_name:'game', expected_revision:layout.revision }]);
+  });
+}
+
+test('a changed binding in the same game drops the queue and reads the new layout before another press', async () => {
+  const storage = new Map();
+  const newer = { saves_name:layout.saves_name, revision:'b'.repeat(64),
+    buttons:[{ ...layout.buttons[0], keys:['space'], label:'Jump' }] };
+  const pressed = [];
+  let active = layout;
+  const page = fixture(request => {
+    if (request.url !== '/api/v1/play/pad') return normalReply(request);
+    if (request.method === 'GET') return response(active);
+    pressed.push(request.body.expected_revision);
+    if (request.body.expected_revision !== active.revision)
+      return response({ code:'layout_changed', error:'layout changed' }, 409);
+    return normalReply(request);
+  }, { storage });
+  await page.settle();
+  active = newer;
+  page.padButton.handlers.click();
+  page.padButton.handlers.click();
+  await page.settle();
+  assert.deepEqual(pressed, [layout.revision]);
+  assert.equal(storage.has('masc.play.pending'), false);
+  assert.equal(page.padButton.textContent, 'Jump');
+  assert.equal(page.padButton.title, 'space');
+  page.padButton.handlers.click();
+  await page.settle();
+  assert.deepEqual(pressed, [layout.revision, newer.revision]);
+  assert.equal(storage.has('masc.play.pending'), false);
+});
+
+test('a partial move under the displayed multi-key binding is terminal without replaying its suffix', async () => {
+  const storage = new Map();
+  const twoKeys = { ...layout, buttons:[{ ...layout.buttons[0], keys:['1', 'return'] }] };
+  const page = fixture(request => request.url === '/api/v1/play/pad' && request.method === 'GET'
+    ? response(twoKeys) : normalReply(request), { storage });
+  await page.settle();
+  page.padButton.handlers.click();
+  page.padButton.handlers.click();
+  await page.settle();
+  assert.equal(page.requests.filter(request => request.method === 'POST').length, 1);
+  assert.match(page.get('status').textContent, /일부만 입력/);
+  assert.equal(storage.has('masc.play.pending'), false);
+});
+
 test('machine events progress frames while preserving an unsettled healthy pad read', async () => {
   let held;
   const page = fixture((request, signal) => {
@@ -99,7 +164,7 @@ for (const replacement of ['no_machine then new program', 'new incarnation with 
     let oldRequest;
     const oldPad = new Promise(resolve => { releaseOld = resolve; });
     const newProgram = replacement === 'no_machine then new program' ? 'program-B' : seat.saves_name;
-    const newLayout = { saves_name: newProgram,
+    const newLayout = { revision:'b'.repeat(64), saves_name: newProgram,
       buttons: [{ ...layout.buttons[0], label: 'new-layout' }] };
     const page = fixture(request => {
       const { url } = request;
@@ -139,7 +204,7 @@ for (const replacement of ['no_machine then new program', 'new incarnation with 
 test('a seat that reports a new program retires the stalled pad read before live does', async () => {
   let program = seat.saves_name;
   const pads = [];
-  const newLayout = { saves_name: 'program-B', buttons: [{ ...layout.buttons[0], label: 'new-layout' }] };
+  const newLayout = { revision:'b'.repeat(64), saves_name: 'program-B', buttons: [{ ...layout.buttons[0], label: 'new-layout' }] };
   const page = fixture(request => {
     if (request.url === '/api/v1/play/seat') return response(seatOf({ saves_name: program }));
     if (request.url === PARTICIPANTS_PATH) return response(roster);
@@ -188,7 +253,7 @@ test('an incarnation replaced during a refused disconnect keeps stale controls c
     if (request.url === '/api/v1/play/seat') return response(seat);
     if (request.url === '/api/v1/play/pad') return response(layout);
     if (request.url === PARTICIPANTS_PATH) return response(roster);
-    if (request.method === 'POST') return response({ ok: true });
+    if (request.method === 'POST') return normalReply(request);
     return response({ ...frame, incarnation });
   }, { sessionReply: () => new Promise(resolve => { releaseSession = resolve; }) });
   await page.settle();

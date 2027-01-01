@@ -157,7 +157,7 @@ async function refreshSeat(signal, authorityCurrent = () => true) {
       joinInFlight = true;
       connecting = mutate(SESSION_PATH, { connected:true }).finally(() => { joinInFlight = false; });
       const joined = await connecting;
-      if (!ended && joined?.status === 200 && joined.json?.ok === true && joined.json.connected === true) {
+      if (!ended && joined?.result.kind === 'done') {
         if (retainedDeparture) sessionStorage.removeItem(DEPARTURE_KEY);
         retainedDeparture = false;
         initialConnectIntent = false;

@@ -6,7 +6,7 @@
     request. The ledger, the controller and the board therefore see the same
     call a Keeper's tool makes, under the name the credential carries. A field
     of the wrong type is a 400 naming the field and nothing runs. The answer is
-    [{ok, message, data}]: 200 when the tool succeeded, 400 when it refused
+    [{ok, message, data}]: 200 when the tool succeeded, 400 on a tool error
     (another player holds the controller, no machine is loaded, an unknown
     key).
 
@@ -48,8 +48,13 @@ let schema = function
 
 let moves = List.map (fun route -> path route, schema route) all_routes
 
-let result_json ~ok ~message data =
-  `Assoc [ ("ok", `Bool ok); ("message", `String message); ("data", data) ]
+(* A fault can follow a game step. Only the host or the worker that
+   refused the call knows whether that step ran. *)
+let failure disposition ~message data =
+  `Assoc [ "ok", `Bool false; "message", `String message; "data", data
+         ; "effect_disposition", `String (Tool_result.failure_effect_disposition_to_string disposition) ]
+
+let refused_before_dispatch ~message data = failure Tool_result.Proven_pre_effect ~message data
 
 (* A person's input to the shared machine leaves one line. Typed text is
    recorded by its length only. *)
@@ -81,17 +86,20 @@ let invoke_response ~config ~who ~name ~args =
   let ((status, _) as response) = match result with
   | Error (Lane_addon_exports.Unavailable message
           | Lane_addon_exports.Host_refusal (Lane_addon_call_context.Unavailable message)) ->
-      `Service_unavailable, result_json ~ok:false ~message `Null
+      `Service_unavailable, refused_before_dispatch ~message `Null
   | Error (Lane_addon_exports.Host_refusal (Lane_addon_call_context.Rejected message | Activity_disabled message | Activity_unobserved message)) ->
-      `Bad_request, result_json ~ok:false ~message `Null
+      `Bad_request, refused_before_dispatch ~message `Null
   | Error (Lane_addon_exports.Outcome_unknown message) ->
-      `Service_unavailable, result_json ~ok:false
+      `Service_unavailable, failure Tool_result.Effect_outcome_unknown
         ~message:(message ^ "; inspect the current machine before retrying") `Null
   | Ok result ->
-      let ok = result.Mcp_protocol.Mcp_types.is_error <> Some true in
-      (if ok then `OK else `Bad_request),
-      result_json ~ok ~message:(Agent_core.Mcp.text_of_tool_result result)
-        (Option.value ~default:`Null result.structured_content)
+      let message = Agent_core.Mcp.text_of_tool_result result in
+      let data = Option.value ~default:`Null result.Mcp_protocol.Mcp_types.structured_content in
+      if result.is_error = Some true then
+        let _, disposition = Lane_addon_tool_result.failure result in
+        `Bad_request, failure disposition ~message data
+      else
+        `OK, `Assoc [ "ok", `Bool true; "message", `String message; "data", data ]
   in
   Log.Server.info "machine input: actor=%s tool=%s %s status=%d"
     who name (input_summary args)
@@ -112,7 +120,7 @@ let machine_changed ~config =
 
 let run_response ~config ~who ~route ~body =
   let name = tool_name route in
-  let rejected message = `Bad_request, result_json ~ok:false ~message `Null in
+  let rejected message = `Bad_request, refused_before_dispatch ~message `Null in
   match Yojson.Safe.from_string body with
   | exception Yojson.Json_error message -> rejected ("body is not JSON: " ^ message)
   | args ->

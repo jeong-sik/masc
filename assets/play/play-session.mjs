@@ -194,7 +194,7 @@ function participationClosed() {
   return connected === false && !initialConnectIntent;
 }
 
-async function mutate(path, body) {
+async function mutate(path, body, expectedKeys) {
   if (!connectionSettled()) return null;
   let pending;
   try {
@@ -211,16 +211,14 @@ async function mutate(path, body) {
   let authEnded = false;
   try {
     const r = await api('POST', path, body);
-    const success = r.status >= 200 && r.status < 300 && r.json?.ok === true;
-    // The request reader rejects an oversized body before route dispatch and
-    // may answer text/plain. This response proves no mutation was admitted.
-    const refusal = r.status === 413 || r.status === 429 || (r.status >= 400 && r.status < 600 && r.json &&
-      (r.json.ok === false || typeof r.json.auth_error_code === 'string' ||
-       (typeof r.json.code === 'string' && typeof r.json.error === 'string')));
-    if (!success && !refusal) throw new Error('unconfirmed operation response');
+    const result = playMutationResult(path, body, expectedKeys, r);
+    if (result.kind === 'unknown') {
+      setStatus('action', result.reason ? result.reason + ' ' + UNKNOWN_MESSAGE : UNKNOWN_MESSAGE);
+      return null;
+    }
     // A 401/403 refusal comes before any route changes state, so it ends this
     // bearer even when the acknowledgement below cannot reach storage.
-    authEnded = refusal && (r.status === 401 || r.status === 403);
+    authEnded = result.kind === 'refused' && (r.status === 401 || r.status === 403);
     // Only this operation's terminal response clears its marker. Seat/frame
     // reads are not ordered behind it, and cannot acknowledge it instead.
     if (!documentCurrent() || sessionStorage.getItem(PENDING_KEY) !== pending)
@@ -230,7 +228,7 @@ async function mutate(path, body) {
     // This write's own 401/403, or a read rejected while it was in flight,
     // deferred the terminal cleanup until the marker above was cleared.
     if (authRejected) end(AUTH_ENDED_MESSAGE);
-    return r;
+    return { ...r, result };
   } catch (_) {
     // Without this the marker stays set, every later 401 read is skipped as
     // unsettled, and the rejected bearer polls forever.

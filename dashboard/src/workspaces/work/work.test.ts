@@ -97,7 +97,7 @@ import {
 } from './index'
 import { workTabs } from './subroutes'
 import { refreshGoalList, refreshVerificationList } from './goals-tab-reads'
-import { submitVerdict } from './task-operation'
+import { cancelTask, linkGoal, submitVerdict } from './task-operation'
 import { transitionTask } from './task-change'
 import { loadTaskSources } from './task-sources'
 import { callMcpToolViaCore, filterTasksByChip, readWorkspacePrecondition } from './types'
@@ -7226,6 +7226,135 @@ describe('workspaces/work', () => {
     fireEvent.click(claim())
     await vi.waitFor(() => expect(shellToasts.value.some(t => t.tone === 'success' && t.message.includes(taskId))).toBe(true))
     expect(posts).toHaveLength(2)
+  })
+
+  it.each([400, 502])('reports a delayed failure for the original Task after selecting another (%i)', async status => {
+    const answers: Array<(response: Response) => void> = []
+    const read = taskLinkFetch(taskInspectionUnavailable, url => isTasksGql(url)
+      ? gqlTasks([gqlTask({ id: 'task-a', title: 'First' }), gqlTask({ id: 'task-b', title: 'Second' })])
+      : undefined)
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith('/mcp') && init?.method === 'POST'
+        ? new Promise<Response>(resolve => answers.push(resolve)) : read(input, init)) as typeof fetch
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId="task-a"
+      onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    fireEvent.click(await within(container).findByRole('button', { name: 'Claim (담당 잡기)' }))
+    await vi.waitFor(() => expect(answers).toHaveLength(1))
+    const other = container.querySelector<HTMLButtonElement>('button.wk-row-btn[title="task-b"]')!
+    fireEvent.click(other)
+    await vi.waitFor(() => expect(other.dataset.selected).toBe('true'))
+    await act(async () => { answers[0]!(jsonResponse({ error: 'cannot claim' }, status)) })
+    await vi.waitFor(() => expect(shellToasts.value.some(t => t.message.includes('task-a')
+      && t.tone === (status === 400 ? 'error' : 'warning'))).toBe(true))
+    expect(mutationOutbox.isTargetReconciling('task', 'task-a')).toBe(status === 502)
+    expect(mutationOutbox.isTargetReconciling('task', 'task-b')).toBe(false)
+    expect(container.querySelector('.md-detail .wk-notice[role="alert"]')).toBeNull()
+  })
+
+  it.each(['cancel', 'link-goal', 'claim'])('rechecks applied %s on the primary after a lost reply and list refresh', async action => {
+    const id = 'task-73'
+    const row = { id, title: 'Applied on the server' }
+    const changed = action === 'cancel' ? gqlTask({ ...row, status: 'cancelled', cancelledBy: 'admin' })
+      : action === 'claim' ? gqlTask({ ...row, status: 'claimed', assignee: 'admin' })
+      : gqlTask({ ...row, goalId: 'goal-8' })
+    let posts = 0
+    let inspected = 0
+    const read = taskLinkFetch(() => {
+      inspected++
+      return taskInspectionResponse(id, 'backlog', { task: changed })
+    }, url => isTasksGql(url) ? gqlTasks([posts ? changed : gqlTask(row)]) : undefined)
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST' && /\/(mcp|cancel|link-goal)$/.test(String(input))) {
+        posts++
+        throw new TypeError('lost reply')
+      }
+      return read(input, init)
+    }) as typeof fetch
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId=${id}
+      onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const view = within(container)
+    const claim = await view.findByRole('button', { name: 'Claim (담당 잡기)' })
+    if (action === 'claim') fireEvent.click(claim)
+    else {
+      await act(async () => {
+        const result = action === 'cancel' ? await cancelTask(id, 'finished', taskWorkspace)
+          : await linkGoal(id, 'goal-8', taskWorkspace)
+        expect(result.ok).toBe(false)
+        resourceCache.invalidateTopic('tasks')
+        await loadTaskSources('manual')
+      })
+    }
+    const recheck = () => view.getByRole<HTMLButtonElement>('button', { name: 'Task 상태 다시 확인' })
+    await vi.waitFor(() => expect(recheck().disabled).toBe(false))
+    expect(mutationOutbox.isTargetReconciling('task', id)).toBe(true)
+    expect(inspected).toBe(0)
+    fireEvent.click(recheck())
+    await vi.waitFor(() => expect(mutationOutbox.isTargetReconciling('task', id)).toBe(false))
+    expect(inspected).toBe(1)
+    expect(posts).toBe(1)
+  })
+
+  it('verifies the same deletion before allowing a separate cleanup after a lost Task change', async () => {
+    const id = 'task-past'
+    let deletedAt = '2026-12-01T00:00:00Z'
+    const posts: string[] = []
+    globalThis.fetch = taskLinkFetch(
+      () => taskInspectionResponse(id, 'deletion_recorded', { requestedAt: deletedAt, cleanup: 'REQUIRED' }),
+      url => {
+        if (url.endsWith('/cancel')) {
+          posts.push('cancel')
+          throw new TypeError('lost reply')
+        }
+        if (url.endsWith('/tasks/delete')) {
+          posts.push('cleanup')
+          return jsonResponse({ ok: true, task_id: id, task_deleted: true, workspace: taskWorkspace, status: 'already_absent', errors: [] })
+        }
+      }) as typeof fetch
+    expect((await cancelTask(id, 'explanation', taskWorkspace)).ok).toBe(false)
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId=${id}
+      onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const view = within(container)
+    const button = () => view.getByRole<HTMLButtonElement>('button', { name: '삭제 상태 다시 확인' })
+    await vi.waitFor(() => expect(button().disabled).toBe(false))
+    expect(detailButtonNames()).not.toContain('뒤처리 다시 하기')
+    deletedAt = '2026-12-02T00:00:00Z'
+    fireEvent.click(button())
+    await vi.waitFor(() => expect(container.querySelector('.md-detail [role="alert"]')).toBeTruthy())
+    expect(mutationOutbox.isTargetReconciling('task', id)).toBe(true)
+    await vi.waitFor(() => expect(button().disabled).toBe(false))
+    fireEvent.click(button())
+    const cleanupButton = await view.findByRole<HTMLButtonElement>('button', { name: '뒤처리 다시 하기' })
+    expect(mutationOutbox.isTargetReconciling('task', id)).toBe(false)
+    expect(posts).toEqual(['cancel'])
+    await vi.waitFor(() => expect(cleanupButton.disabled).toBe(false))
+    fireEvent.click(cleanupButton)
+    await vi.waitFor(() => expect(posts).toEqual(['cancel', 'cleanup']))
+  })
+
+  it('requires an explicit choice to stop tracking an earlier workspace without interpreting a namesake as proof', async () => {
+    const id = 'task-moved'
+    const row = gqlTask({ id, title: 'Another workspace' })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    const fetchMock = taskLinkFetch(() => taskInspectionResponse(id, 'backlog', { task: row }), url => {
+      if (url.endsWith('/cancel')) throw new TypeError('lost reply')
+      if (isTasksGql(url)) return gqlTasks([row])
+    })
+    globalThis.fetch = fetchMock as typeof fetch
+    expect((await cancelTask(id, '', { ...taskWorkspace, masc_root: '/previous/.masc' })).ok).toBe(false)
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId=${id}
+      onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const button = () => within(container).getByRole<HTMLButtonElement>('button', { name: 'Task 상태 다시 확인' })
+    await vi.waitFor(() => expect(button().disabled).toBe(false))
+    fireEvent.click(button())
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(button().disabled).toBe(false))
+    expect(mutationOutbox.isTargetReconciling('task', id)).toBe(true)
+    fireEvent.click(button())
+    await vi.waitFor(() => expect(mutationOutbox.isTargetReconciling('task', id)).toBe(false))
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(inspectedIds(fetchMock)).toEqual([])
+    expect(requestedUrls(fetchMock, '/api/v1/dashboard/tasks/cancel')).toHaveLength(1)
+    expect(shellToasts.value.some(t => t.tone === 'warning' && t.message.includes(id))).toBe(true)
   })
 
   it('TasksTab guards same-tick double-submit on transition/cancel and clears busyAction on sessionEpoch advance', async () => {

@@ -10,9 +10,13 @@ const changes = ['task_claim', 'task_start', 'task_release', 'task_cancel', 'tas
 const actions = new Set<string>(changes)
 const transition = 'masc_transition'
 
-export function pendingTaskChange(taskId: string): boolean {
-  return mutationOutbox.reconcilingEntries.value.some(entry =>
+function pendingFor(taskId: string) {
+  return mutationOutbox.reconcilingEntries.value.find(entry =>
     entry.domain === 'task' && entry.targetId === taskId && actions.has(entry.actionKind))
+}
+
+export function pendingTaskChange(taskId: string): boolean {
+  return pendingFor(taskId) !== undefined
 }
 
 export function sameTaskState(current: TaskItem | null, selected: TaskItem): boolean {
@@ -22,17 +26,36 @@ export function sameTaskState(current: TaskItem | null, selected: TaskItem): boo
     && current.updatedAt === selected.updatedAt
 }
 
-/** The list may come from a recovery copy. Only a fresh primary inspection
- * of the displayed Task allows the operator to decide what to send next. */
-export async function recheckTaskChange(selected: TaskItem, stillSelected: () => boolean): Promise<boolean> {
+export type DeletedTask = { id: string; requestedAt: string; cleanup: 'required' | 'verified' }
+type Recheck = 'checked' | 'unconfirmed' | 'different_workspace' | 'stopped'
+
+/** A list may come from a recovery copy. Compare the selected row or deletion
+ * with the primary record. Dropping tracking across workspaces is a separate,
+ * explicit choice and never evidence about the original write. */
+export async function recheckTaskChange(
+  selected: TaskItem | DeletedTask, stillSelected: () => boolean, stopTracking: () => boolean,
+): Promise<Recheck> {
   const attempts = mutationOutbox.captureRead('task', changes)
-  if (!attempts.pending || !pendingTaskChange(selected.id) || !stillSelected()) return false
-  const workspace = await readWorkspacePrecondition()
-  if (!workspace.ok || !stillSelected()) return false
+  const entry = pendingFor(selected.id)
+  const original = entry?.expectedRevision
+  if (!entry || !original || !stillSelected()) return 'unconfirmed'
+  const current = () => stillSelected() && pendingFor(selected.id) === entry
+  const release = () => current() && attempts.release(changes, [selected.id], original) === 1
+  const workspace = await readWorkspacePrecondition(undefined, { noStore: true })
+  if (!workspace.ok || !current()) return 'unconfirmed'
+  if (taskWorkspaceKey(workspace.value) !== original) {
+    return stopTracking() && release() ? 'stopped' : 'different_workspace'
+  }
   const result = await readTaskInspection(selected.id, { noStore: true })
-  if (!stillSelected() || !result.ok || result.value.observation !== 'backlog'
-    || !sameTaskState(result.value.task, selected)) return false
-  return attempts.release(changes, [selected.id], taskWorkspaceKey(workspace.value)) === 1
+  if (!result.ok || !current()) return 'unconfirmed'
+  const observed = result.value
+  const matches = 'requestedAt' in selected
+    ? observed.observation === 'deletion_recorded' && observed.requestedAt === selected.requestedAt
+      && observed.cleanup === selected.cleanup
+    : observed.observation === 'backlog' && sameTaskState(observed.task, selected)
+  if (!matches) return 'unconfirmed'
+  const after = await readWorkspacePrecondition(undefined, { noStore: true })
+  return after.ok && taskWorkspaceKey(after.value) === original && release() ? 'checked' : 'unconfirmed'
 }
 
 type Action = 'claim' | 'start' | 'release'

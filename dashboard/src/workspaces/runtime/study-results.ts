@@ -9,7 +9,7 @@ import { err, ok, type Result } from '../../lib/result'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { expectRequiredArrayField, expectRequiredNumberField, expectRequiredRecordField,
   expectRequiredStringField, expectStringElements, expectWireRecord } from '../../lib/wire-decode'
-import type { StudyAddress } from './types'
+import type { StudyAddress, StudyNote } from './types'
 
 export interface StudyTarget {
   readonly declarationId: string
@@ -34,6 +34,7 @@ export interface Feedback {
   readonly verdict: Verdict
   readonly grading: string | null
   readonly explanation: string | null
+  readonly studyNote: Pick<StudyNote, 'topic' | 'summary'> | null
   readonly judgmentId: string | null
   readonly rationale: string | null
   readonly sources: readonly Citation[]
@@ -117,6 +118,15 @@ function words(f: Fields, key: string): readonly string[] {
   return expectStringElements(array(f, key), key, 'study')
 }
 
+function studyNoteOf(fields: Fields): Feedback['studyNote'] {
+  if (fields.study_note === undefined) return null
+  const note = child(fields, 'study_note')
+  const topic = text(note, 'topic')
+  const summary = text(note, 'summary')
+  if (!topic.trim() || !summary.trim()) throw new Error('출제 당시 노트의 주제나 본문이 비었습니다.')
+  return { topic, summary }
+}
+
 function feedback(row: Fields, kind: 'answer' | 'review'): Feedback {
   const f = child(row, 'fields')
   const question = child(f, 'question')
@@ -164,6 +174,7 @@ function feedback(row: Fields, kind: 'answer' | 'review'): Feedback {
     judgmentId: last === undefined ? null : text(record(last), 'request_id'),
     rationale: last === undefined ? null : text(record(last), 'rationale'),
     explanation: !teachKey || f.explanation === undefined ? null : text(f, 'explanation'),
+    studyNote: teachKey ? studyNoteOf(f) : null,
     grading: kind === 'review' ? null : gradingOf(f.grading),
     sources: array(f, 'sources').map((value) => {
       const source = record(value)

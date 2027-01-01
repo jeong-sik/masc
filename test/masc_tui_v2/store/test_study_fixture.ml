@@ -88,7 +88,7 @@ let card item_id verdict : Wire_study.card =
     topic = "Wiki"; prompt = "What changed?"; choices = ["one"; "two"];
     response = Some ["two"]; expected = Wire_study.Choices ["one"]; verdict;
     sources = [{ source_id = "wiki"; pin = "demo@1"; quote = "one" }];
-    grading_problem = None; rationale = None; explanation = None }
+    grading_problem = None; rationale = None; explanation = None; study_note = None }
 
 let report review : Wire_study.report =
   { round = [card "current" Incorrect]; review; measures =

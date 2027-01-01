@@ -2,11 +2,43 @@
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
+import { isRecord } from '../../lib/type-guards'
 import { StudyFeedback } from './study-feedback'
 import { readStudyRows } from './study-results'
 import { address, rows } from './study.test-fixture'
 
 afterEach(cleanup)
+
+it('finds an original note, then hides it until recall without another submission', async () => {
+  const note = { topic: 'Handover', summary: 'Pin the receipt.\n\nKeep <original> text.' }
+  const withNotes = (study_note: unknown) => rows.map(row =>
+    'fields' in row && isRecord(row.fields) && row.fields.item_id === 'keepers'
+      ? { ...row, fields: { ...row.fields, study_note } } : row)
+  for (const invalid of ['raw', { ...note, topic: ' ' }, { ...note, summary: null }]) {
+    expect(() => readStudyRows(withNotes(invalid), address)).toThrow()
+  }
+  const data = readStudyRows(withNotes(note), address)
+  const view = render(html`<${StudyFeedback} data=${data} askId=${null} onLeave=${vi.fn()} />`)
+  const search = view.getByRole('searchbox', { name: '풀이 검색' })
+  for (const term of ['HANDOVER', 'receipt']) {
+    fireEvent.input(search, { target: { value: term } })
+    await waitFor(() => expect(view.container.querySelectorAll('details[data-verdict]')).toHaveLength(1))
+  }
+  const answer = view.container.querySelector('details[data-verdict] > summary')
+  if (!answer) throw new Error('no answer')
+  fireEvent.click(answer)
+  const disclosure = () => view.container.querySelector<HTMLDetailsElement>('.study-original')
+  await waitFor(() => expect(disclosure()?.open).toBe(true))
+  expect(disclosure()?.querySelector('p')?.textContent).toBe(note.summary)
+  expect(disclosure()?.querySelector('original')).toBeNull()
+  fireEvent.click(view.getByRole('button', { name: '이 문제부터 복습' }))
+  expect(disclosure()).toBeNull()
+  fireEvent.click(view.getByRole('button', { name: '답과 근거 보기' }))
+  expect(disclosure()?.open).toBe(false)
+  fireEvent.click(view.getByText('출제 노트 · Handover'))
+  expect(disclosure()?.open).toBe(true)
+  expect(disclosure()?.querySelector('p')?.textContent).toBe(note.summary)
+})
 
 it('searches the original citation and practices a current miss without another request', async () => {
   const data = readStudyRows(rows, address)

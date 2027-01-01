@@ -41,6 +41,9 @@ const words = '지난 문제의 근거를 다시 쓰므로 새 자료를 읽지 
 const wikiQuote = '퀴즈가 인용한 글은 출제 당시의 근거로 보관한다.'
 const memoryQuote = '문서가 바뀐 뒤에도 판단한 시점의 근거를 남긴다.'
 const taskQuote = 'Wiki 수정 뒤에도 출제할 때 인용한 문장이 남는지 확인했다.'
+const readingNote = { topic: '인용', summary: '지난 판단을 검토하려면 그때 읽은 문장이 필요합니다.\n\nWiki가 바뀌어도 원래 인용은 남습니다.' }
+const writingNote = { topic: '복습', summary: '복습은 이전에 놓친 문항과 근거를 다시 사용합니다.' }
+const reviewQuote = '오답을 다시 낼 때는 새 자료를 읽거나 읽은 위치를 바꾸지 않는다.'
 const target = { declaration_id: installation, ask_id: askId }
 const answers = [
   { question_id: reading.question_id, response: { kind: 'chose', choice_ids: ['current'] } },
@@ -58,6 +61,7 @@ function feedback(graded, at) {
   })
   const miss = {
     ...attempt(reading, answers[0]), verdict: 'incorrect', key: { kind: 'choices', choice_ids: ['pinned'] },
+    study_note: readingNote,
     explanation: '페이지 내용이 달라져도 그때의 판정을 확인할 수 있어요.',
     sources: [
       { kind: 'wiki_page', source_id: 'Wiki', pin: 'study-notes@3', quote: wikiQuote },
@@ -74,11 +78,11 @@ function feedback(graded, at) {
     row(address.questions_lane, miss),
     row(address.questions_lane, {
       ...attempt(writing, answers[1]), verdict: graded ? 'correct' : 'awaiting_judgment',
+      study_note: writingNote,
       key: { kind: 'rubric', points: ['지난 근거를 사용하고 새 자료는 읽지 않는다.'] },
       grading: graded ? null : { state: 'waiting' },
       judgments: graded ? [{ request_id: 'result', rationale: '어떤 자료를 다시 쓰는지 설명했어요.' }] : [],
-      sources: [{ kind: 'artifact', source_id: 'Artifact', pin: 'review-plan@2',
-        quote: '오답을 다시 낼 때는 새 자료를 읽거나 읽은 위치를 바꾸지 않는다.' }],
+      sources: [{ kind: 'artifact', source_id: 'Artifact', pin: 'review-plan@2', quote: reviewQuote }],
     }),
     row(address.review_lane, { ...miss, latest: miss.verdict }),
     row(address.measures_lane, { score, recovery: { n: 0, d: 0 }, participation: { n: score.d, d: 2 } }),
@@ -185,10 +189,8 @@ export function studyInvitation(at) {
 async function answerAndReview({ page, mobile, size, choose, capture, notify }) {
   const at = Math.floor(Date.now() / 1000)
   const ask = { ...studyInvitation(at), study_notes: [
-    { question_id: reading.question_id, topic: '인용', summary: '지난 판단을 검토하려면 그때 읽은 문장이 필요합니다.',
-      quotes: [wikiQuote, memoryQuote] },
-    { question_id: writing.question_id, topic: '복습', summary: '복습은 이전에 놓친 문항과 근거를 다시 사용합니다.',
-      quotes: ['오답을 다시 낼 때는 새 자료를 읽거나 읽은 위치를 바꾸지 않는다.'] },
+    { question_id: reading.question_id, ...readingNote, quotes: [wikiQuote, memoryQuote, taskQuote] },
+    { question_id: writing.question_id, ...writingNote, quotes: [reviewQuote] },
   ] }
   let study = ask.study
   const announce = () => notify({ dataset: 'dashboard_observation', topic: 'installation_asks' })
@@ -428,6 +430,15 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
     const search = panel.getByRole('searchbox', { name: '풀이 검색' })
     const miss = panel.locator('details[data-verdict=incorrect]')
     await miss.waitFor()
+    await search.fill('그때 읽은 문장')
+    await panel.locator('details[data-verdict=correct]').waitFor({ state: 'detached' })
+    await miss.locator(':scope > summary').press('Enter')
+    const matched = miss.locator('.study-original[open] p')
+    await matched.waitFor()
+    assert.equal(await matched.textContent(), ask.study_notes[0].summary)
+    await matched.evaluate(el => el.scrollIntoView({ block: 'center' }))
+    await fits(miss)
+    await capture(page, size + '-study-review-note')
     await search.fill('review-plan@2')
     await miss.waitFor({ state: 'detached' })
     assert.equal(await panel.locator('details[data-verdict=correct]').count(), 1)
@@ -459,10 +470,18 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
     await capture(page, size + '-study-recall')
     assert.equal(await panel.getByText(wikiQuote, { exact: true }).count(), 0)
     assert.equal(await practice.locator('blockquote').count(), 0)
+    assert.equal(await practice.locator('.study-original').count(), 0)
     await press(reading.choices[1].label)
     await practice.locator('.study-guide[data-pose=answer]').waitFor()
     await press('답과 근거 보기')
     await practice.locator('.study-guide[data-pose=review]').waitFor()
+    const reviewNote = practice.locator('.study-original')
+    const toggleNote = reviewNote.locator('summary')
+    assert.equal(await reviewNote.evaluate(el => el.open), false)
+    await toggleNote.press('Enter')
+    assert.equal(await reviewNote.locator('p').textContent(), ask.study_notes[0].summary)
+    await fits(reviewNote)
+    await toggleNote.press('Enter')
     await panel.getByText(wikiQuote, { exact: true }).waitFor()
     for (const [quote, link, pin] of [
       [memoryQuote, '#/knowledge/memory?claim=claim-notes', 'claim-notes@' + 'a'.repeat(64)],

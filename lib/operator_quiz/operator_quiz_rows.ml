@@ -123,6 +123,13 @@ let header (posed : Event.Posed.t) =
   | Some ((`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) as other) -> Ok (Json.repr other)
   | None -> Error (`Log_error (Printf.sprintf "question %s of ask %s has no header" posed.question_id posed.ask_id))
 
+let lesson_fields (posed : Event.Posed.t) =
+  let explanation = Event.Posed.explanation_fields posed in
+  match posed.study_note with
+  | None -> explanation
+  | Some summary ->
+    ("study_note", `Assoc [ "topic", `String posed.topic; "summary", `String summary ]) :: explanation
+
 let question_rows ?grant_scopes ?grade_delivery (session : Session.t) =
   match session.state with
   | Session.Writing | Session.Asked | Session.Failed _ | Session.Superseded _ -> Ok []
@@ -146,7 +153,7 @@ let question_rows ?grant_scopes ?grade_delivery (session : Session.t) =
           "disputes", `List (List.map (fun (disputed : Event.Disputed.t) ->
               `Assoc [ "note", `String disputed.note; "action_request_id", `String disputed.action_request_id ])
               (Session.disputes_of session posed.question_id));
-          "sources", sources posed.sources ] @ Event.Posed.explanation_fields posed in
+          "sources", sources posed.sources ] @ lesson_fields posed in
       (* The presentation's dispute row action reads these two values, so a
          row carries them exactly when the flow would take the dispute. *)
       let fields = match Session.dispute_standing session posed.question_id with

@@ -26,6 +26,8 @@ type expectation =
 
 type grading_problem = Grade_failed of string | Grants_changed | Body_unavailable | Exceeds_frame
 
+type study_note = { topic : string; summary : string }
+
 type card = {
   item_id : string;
   observed_at : float; (** The row's answer time distinguishes new attempts at the same item. *)
@@ -39,6 +41,7 @@ type card = {
   grading_problem : grading_problem option;
   rationale : string option;
   explanation : string option;
+  study_note : study_note option; (** The note offered with this attempt, hidden for a withheld key. *)
   sources : citation list;
 }
 

@@ -37,6 +37,12 @@ the quiz. Keys, rubrics and explanations stay with the worker until the
 operator answers. Checking the exact quotations does not certify the model's
 interpretation. The operator can compare the excerpts and dispute a grade.
 
+Since 0.10.1, an answered `quiz/questions` row and its `quiz/review` card
+include `study_note` with the saved topic and summary when present. Both
+carry the citations of that attempt. The item's original topic still groups
+review cards. `quiz/items` retains the citations across attempts. Older
+questions without a note keep their previous representation.
+
 Update the host, worker, package and clients together. Already posed
 questions retain their original ask. A question without a note can still
 be answered and graded. A new direct review requires a saved note.

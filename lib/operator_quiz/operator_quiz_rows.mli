@@ -32,6 +32,11 @@ type delivery_issue =
 
 type grade_delivery = Event.Grade_requested.t -> delivery_issue option
 
+val lesson_fields : Event.Posed.t -> (string * Yojson.Safe.t) list
+(** The explanation and open book for this particular answered question.
+    The note's topic can differ from the item's original grouping. Older
+    questions without a note do not acquire one from a later attempt. *)
+
 val question_rows : ?grant_scopes:Operator_quiz_parts.Study.scopes -> ?grade_delivery:grade_delivery ->
   Session.t -> (Operator_quiz_row.t list, [> error ]) result
 (** The [quiz/questions] row of each question of an answered session, with

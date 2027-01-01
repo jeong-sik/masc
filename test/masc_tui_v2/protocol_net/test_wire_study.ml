@@ -59,7 +59,9 @@ let observation ?explanation instance_id =
     let fields = match name, explanation with
       | ("quiz/questions" | "quiz/review"), Some text ->
           let data = Yojson.Safe.Util.to_assoc (json_field "fields" row) in
-          ("fields", `Assoc (("explanation", `String text) :: data)) :: List.remove_assoc "fields" fields
+          let note = `Assoc ["topic", `String "History"; "summary", `String "Keep the original evidence."] in
+          ("fields", `Assoc (("study_note", note) :: ("explanation", `String text) :: data))
+          :: List.remove_assoc "fields" fields
       | _, (None | Some _) -> fields
     in
     `Assoc (("lane_id", `String (instance_id ^ "/" ^ name)) :: fields)
@@ -224,22 +226,23 @@ let read_observation () =
   let json = observation ~explanation:"Original reasoning" study.instance_id in
   (match (report ~json "s04-ask").round with
    | [{ item_id = "twice"; verdict = Incorrect; expected = Choices ["Facts"];
-        response = Some ["Plans"]; explanation = Some "Original reasoning"; _ }] -> ()
+        response = Some ["Plans"]; explanation = Some "Original reasoning";
+        study_note = Some { topic = "History"; summary = "Keep the original evidence." }; _ }] -> ()
    | _ -> Alcotest.fail "the answer marked by the original key must retain its lesson");
   (match (report ~json "s02-ask").round, (report ~json "s03-ask").round with
-   | [ { verdict = Correct; expected = Withheld; explanation = None;
+   | [ { verdict = Correct; expected = Withheld; explanation = None; study_note = None;
          response = Some ["Plans"]; rationale = Some "both are in the post";
          sources = [{ pin = "p-3"; _ }]; _ } ],
-     [ { verdict = Incorrect; expected = Withheld; explanation = None;
+     [ { verdict = Incorrect; expected = Withheld; explanation = None; study_note = None;
          response = Some ["Facts"]; rationale = Some "facts only";
          sources = [{ pin = "p-3"; _ }]; _ } ] -> ()
    | _ -> Alcotest.fail "a reversed judgment must replace the author's lesson in both directions");
   (match report ~json "s01-ask" with
    | { round = [ { expected = Choices _; explanation = Some "Original reasoning"; _ };
-                 { expected = Withheld; explanation = None; _ };
+                 { expected = Withheld; explanation = None; study_note = None; _ };
                  { verdict = Skipped; expected = Choices _; explanation = Some _; _ } ];
-       review = [ { expected = Choices _; explanation = Some _; _ };
-                  { item_id = "twice-judged"; expected = Withheld; explanation = None;
+       review = [ { expected = Choices _; explanation = Some _; study_note = Some _; _ };
+                  { item_id = "twice-judged"; expected = Withheld; explanation = None; study_note = None;
                     rationale = Some "facts only"; response = Some ["Facts"]; _ };
                   { item_id = "twice"; expected = Choices ["Facts"]; response = Some ["Plans"];
                     explanation = Some "Original reasoning"; _ } ]; _ } -> ()

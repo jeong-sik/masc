@@ -132,8 +132,6 @@ class Server(socketserver.UnixStreamServer):
 
 
 class Request(socketserver.StreamRequestHandler):
-    timeout = 10
-
     def handle(self):
         try:
             server = cast(Server, self.server)
@@ -231,12 +229,16 @@ def serve(config: Path) -> None:
         # Never mix durable Keeper volumes with disposable compute job IDs.
         work_backend = None
         prior = None
+        # A guest that is up answers within the longest time that a command in it may take.
+        silence = max(profile.timeout_sec for profile in profiles.values())
+        shared = [specs] if isinstance(specs, workspace_ssh.Workspace) else list(specs.values())
+        workspace_silence = max((profiles[spec.profile].timeout_sec for spec in shared), default=silence)
         internet = Internet(state / "internet") if "workspace_pool" in cfg else None
         work_dir = state / "workspaces"
         if specs or work_dir.exists():
-            work_backend = Firecracker(private(work_dir), shim, cfg["shim_source"], internet)
+            work_backend = Firecracker(private(work_dir), shim, cfg["shim_source"], workspace_silence, internet)
             prior = workspace_ssh.prior_guests(work_backend)
-        jobs = Jobs(state, Firecracker(state, shim, cfg["shim_source"]),
+        jobs = Jobs(state, Firecracker(state, shim, cfg["shim_source"], silence),
                     profiles, max_cpus, max_memory, max_queued, prior=prior)
         try:
             with (ExitStack() as services, Server(path, jobs, worker_id, keepers) as server,
@@ -276,7 +278,6 @@ def forward(state: Path, *, operator: bool = False):
     path = state_path(state) / ("operator.sock" if operator else "compute.sock")
     request = frame(sys.stdin.buffer)
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
-        conn.settimeout(15)
         conn.connect(str(path))
         conn.sendall(request)
         with conn.makefile("rb") as reply:

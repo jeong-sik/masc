@@ -16,6 +16,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import select
 import socket
 import socketserver
 import struct
@@ -26,7 +27,8 @@ from typing import BinaryIO, cast
 
 from boot_plan import Refusal, keeper_segment, mapping, positive, text, volume_bytes
 from compute_guest import (
-    Cancellation, Firecracker, GuestTransportError, GuestUnavailable, GuestUnsaved, Profile, chunk, encode, read_trailer, with_guest,
+    Cancellation, Cancelled, Firecracker, GuestHandshakeTimeout, GuestTransportError, GuestUnavailable, GuestUnsaved,
+    Profile, chunk, encode, read_trailer, with_guest,
 )
 from compute_jobs import Jobs, fields
 from compute_workspaces import Backend, PriorGuest, Workspace
@@ -44,6 +46,7 @@ class Command(Enum):
 _TICKET = re.compile(r"[a-f0-9]{32}")
 TICKET_CAPABILITY = "masc-workspace-ticket-v1"
 TERMINAL_TIMEOUT = 124
+STDOUT = 1
 
 
 @dataclass(frozen=True)
@@ -136,6 +139,22 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         super().server_close()
 
 
+class Caller(Cancellation):
+    """Cancelled once the forced command on the other end is gone."""
+
+    def __init__(self, connection: socket.socket):
+        super().__init__()
+        self.poller = select.poll()
+        # No event is asked for. A hangup is reported regardless, and the
+        # client sends nothing before its handoff.
+        self.poller.register(connection, 0)
+
+    def check(self):
+        super().check()
+        if self.poller.poll(0):
+            raise Cancelled()
+
+
 class Request(socketserver.StreamRequestHandler):
     def detach(self):
         # End the caller's wait before the lease starts its idle interval.
@@ -154,8 +173,11 @@ class Request(socketserver.StreamRequestHandler):
                       command: Command | Terminal, ticket: str | None):
         workspaces = server.jobs.workspaces
         generation = command.generation if isinstance(command, Terminal) else None
-        with workspaces.lease(owner, spec, server.jobs, server.backend, terminal_generation=generation) as guest:
-            with_guest(guest["vsock"], server.backend.identity, Cancellation(), self.grant, starting=False)
+        caller = Caller(self.connection)
+        with workspaces.lease(owner, spec, server.jobs, server.backend, caller,
+                              terminal_generation=generation) as guest:
+            workspaces.ask(owner, server.backend.silence_sec, lambda left: with_guest(
+                guest["vsock"], server.backend.identity, caller, self.grant, starting=False, within=left))
             delay = time.monotonic() - started
             logging.info("Workspace %s generation %s channel ready in %.3fs", owner, guest["generation"], delay)
             # Operator time holds capacity but it is neither a Keeper
@@ -165,15 +187,16 @@ class Request(socketserver.StreamRequestHandler):
                 try:
                     # The forced command closes its control socket after the
                     # guest channel, including on cancellation or process death.
-                    self.connection.settimeout(None)
                     self.rfile.read(1)
                 finally:
                     self.detach()
+                    # It served this channel. It has all of its time again,
+                    # also to save, whatever others waited for meanwhile.
+                    workspaces.heard(owner)
 
     def handle(self):
         server = cast(Server, self.server)
         try:
-            self.connection.settimeout(10)
             # owner (128), verb, optional hex ticket and delimiters
             line = self.rfile.readline(172)
             if not line.endswith(b"\n"):
@@ -196,13 +219,15 @@ class Request(socketserver.StreamRequestHandler):
             started = time.monotonic()
             try:
                 self.serve_channel(server, owner, spec, started, command, ticket)
-            except GuestUnavailable:
+            except (GuestUnavailable, GuestHandshakeTimeout):
                 if isinstance(command, Terminal):
                     raise
                 # Only the pre-handoff handshake can take this path. The
                 # forced command has no descriptor and has sent no input.
-                logging.warning("Workspace %s was unreachable before handoff, requesting a fresh guest", owner)
+                logging.warning("Workspace %s did not answer before handoff, requesting a fresh guest", owner)
                 self.serve_channel(server, owner, spec, started, command, ticket)
+        except Cancelled:
+            logging.warning("Workspace request ended before its guest answered")
         except (OSError, ValueError, GuestTransportError) as error:
             logging.warning("Workspace request failed: %s", error)
 
@@ -328,7 +353,6 @@ def turn_internet(state: Path, wanted: str) -> int:
     1 says that nothing confirmed it. A worker without the switch refuses the command with 2."""
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as supervisor:
-            supervisor.settimeout(10)
             supervisor.connect(str(directory(state) / "pool.sock"))
             supervisor.sendall(f"internet {wanted}\n".encode("ascii"))
             if supervisor.recv(1) == b"+":
@@ -338,6 +362,16 @@ def turn_internet(state: Path, wanted: str) -> int:
         detail = type(error).__name__
     print(f"masc-firecracker: the service did not confirm the internet switch: {detail}", file=sys.stderr)
     return 1
+
+
+def await_handoff(supervisor: socket.socket, answers: int):
+    # sshd does not stop this process when its client leaves. It closes the
+    # other end of [answers], and then nobody waits for this guest any more.
+    poller = select.poll()
+    poller.register(supervisor, select.POLLIN)
+    poller.register(answers, 0)
+    if supervisor.fileno() not in dict(poller.poll()):
+        raise Refusal("the SSH client left before its workspace answered")
 
 
 def connect(state: Path, channel: str, keeper: str, command: Command | Terminal, *, ticket: str | None = None) -> int:
@@ -352,6 +386,7 @@ def connect(state: Path, channel: str, keeper: str, command: Command | Terminal,
         if ticket is not None:
             fields.append(ticket)
         supervisor.sendall((" ".join(fields) + "\n").encode("ascii"))
+        await_handoff(supervisor, STDOUT)
         result, fds, _, _ = socket.recv_fds(supervisor, 1, 1)
         if result != b"+" or len(fds) != 1:
             for fd in fds:

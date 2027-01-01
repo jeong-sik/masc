@@ -518,7 +518,6 @@ val shim_config_content : Keeper_sandbox_image_catalog.layout -> string
     [':'] or a control character. *)
 
 val remote_env_allowlist : string list
-val remote_connect_timeout_sec : int
 val remote_max_concurrent_sessions : int
 
 (** Volume ids in a [container volume list --format json] payload. *)

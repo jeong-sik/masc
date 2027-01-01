@@ -364,6 +364,22 @@ masc setup --base-path "$base" --workspace-pool status
 따른다. `--workspace-pool firecracker`로 검증과 설정 저장을 마치면 표시를 지운다.
 `network_mode = "inherit"`은 이 연결의 네트워크를 따른다.
 
+### VM이 뜨기를 기다리는 시간
+
+쉬던 VM은 Keeper의 다음 명령에서 다시 켜진다. MASC는 VM이 살아 있는 동안
+기다리고, VM이 꺼지면 바로 실패로 답한다. 켜져 있는데 끝내 답하지 않는 VM은
+워커에 접속한 뒤 120초가 지나면 포기한다. 이 시간은 `runtime.toml`에서 바꾼다. 다른 SSH 서버와
+MASC가 직접 켜는 microVM에도 같은 값을 쓴다.
+
+```toml
+[sandbox]
+answer_timeout_sec = 300.0
+```
+
+VM을 켜는 데는 워커가 따로 정한 시간이 없다. MASC가 포기하면 워커가 뜨다 만
+VM을 끈다. 이미 켜진 VM이 조용할 때는 워커의 `compute.toml`에 있는
+`timeout_sec`만큼 기다린다.
+
 ### VM 인터넷 켜고 끄기
 
 처음에는 막혀 있다. 대시보드 **샌드박스 → Firecracker 작업 공간**의
@@ -448,6 +464,9 @@ export PATH="$HOME/.local/bin:/usr/sbin:$PATH"
 masc-firecracker check
 masc sandbox-catalog --backend firecracker
 ```
+
+MASC 서버를 업데이트하면 `masc-firecracker`도 같은 소스로 다시 만든다. 서버가 넘기는
+옵션을 옛 파일이 모르면 VM을 켜거나 지울 수 없다.
 
 `{"ready": true}`는 호스트의 실행 조건을 확인했다는 뜻이다.
 게스트 부팅, shim, 네트워크 연결은 별도로 확인한다.
@@ -552,7 +571,13 @@ VM은 명령이 끝날 때 그때까지 쓴 파일을 작업 디스크에 저장
 명령이 끝나면 `&`로 띄운 프로그램도 함께 끝난다. `setsid`로 따로 떼어 둔 프로그램만
 남는다. 그런 프로그램이 쓴 파일은 다음 명령이 끝날 때나 MASC가 VM을 끄기 전에 저장한다.
 끄기 전에 저장하지 못하면 VM은 그대로 끄고 로그에 이유를 남긴다. 직접 띄운 VM은 MASC 서버
-로그에, 관리 작업 공간은 워커 서비스 로그에 남는다.
+로그에, 관리 작업 공간은 워커 서비스 로그에 남는다. 답이 없다고 방금 확인한 VM에는
+저장을 부탁하지 않고 바로 끈다. 작업 디스크는 그대로 남는다.
+
+관리 작업 공간의 VM이 켜져 있는데 답하지 않으면 `compute.toml`의 `timeout_sec`까지
+기다린 뒤 새 VM으로 바꾼다. 요청이 그 전에 포기하고 떠나도 기다린 시간은 다음 요청에
+이어서 센다. 한 번이라도 답하면 처음부터 다시 센다. 바꿀 때 기다리던 요청은 새 VM에서
+실행된다.
 
 VM이나 호스트가 갑자기 꺼지거나 워커 서비스가 다시 시작하면 아직 저장하지 않은 파일을
 잃을 수 있다.

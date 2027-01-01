@@ -103,10 +103,15 @@ let check_guest ~container_name ~keeper_name ~image ~(size : Size.t) ~revision
 ;;
 
 let probe ~timeout_sec (t : t) (guest : Guest.t) =
-  let connect_budget_sec = min timeout_sec (float_of_int Microvm.remote_connect_timeout_sec) in
   Agent.check_firecracker_agent ~host_socket:guest.host_socket
     ~expected:{ Keeper_guest_socket.uid = t.uid; gid = t.gid }
-    ~connect_budget_sec ~budget_sec:timeout_sec
+    ~connect_budget_sec:timeout_sec ~budget_sec:timeout_sec
+;;
+
+let last_save_of = function
+  | Agent.Agent_silent _ -> Guest.Found_silent
+  | Agent.Agent_answered | Agent.Agent_refused _ | Agent.Agent_unusable _
+  | Agent.Check_unavailable _ -> Guest.Ask_to_save
 ;;
 
 (* Only an agent probe can cause replacement. Never replay a Keeper command.
@@ -121,14 +126,15 @@ let ensure_agent ~timeout_sec (t : t) ~plan ~validate ~launch =
     match probe ~timeout_sec t guest with
     | Agent.Agent_answered -> Ok guest
     | Agent.Check_unavailable detail -> Error (Agent_unchecked detail)
-    | (Agent.Agent_refused _ | Agent.Agent_unusable _) as unusable when not fresh ->
+    | (Agent.Agent_refused _ | Agent.Agent_silent _ | Agent.Agent_unusable _) as unusable
+      when not fresh ->
       Log.Keeper.info "Firecracker agent unavailable keeper=%s, replacing guest: %s"
         guest.keeper_name (Agent.agent_check_message unusable);
-      ensure (Guest.Replace guest)
-    | (Agent.Agent_refused _ | Agent.Agent_unusable _) as unusable ->
+      ensure (Guest.Replace (guest, last_save_of unusable))
+    | (Agent.Agent_refused _ | Agent.Agent_silent _ | Agent.Agent_unusable _) as unusable ->
       let detail = Agent.agent_check_message unusable in
       forget ~base_path ~container_name:guest.name;
-      (match Guest.delete ~base_path ~timeout_sec guest with
+      (match Guest.delete ~base_path ~timeout_sec ~last_save:(last_save_of unusable) guest with
        | Error reason -> Error (Booted_guest_state_unknown
            {container_name=guest.name; detail=detail ^ " (cleanup failed: " ^ reason ^ ")"})
        | Ok () -> Error (Agent_unchecked detail))
@@ -221,7 +227,8 @@ let resume ~timeout_sec (t : t) ~container_name =
       else match probe ~timeout_sec t guest with
         | Agent.Agent_answered -> Ok container_name
         | Agent.Check_unavailable detail -> Error (Agent_unchecked detail)
-        | Agent.Agent_refused _ | Agent.Agent_unusable _ -> restart (Guest.Replace guest)
+        | (Agent.Agent_refused _ | Agent.Agent_silent _ | Agent.Agent_unusable _) as unusable ->
+          restart (Guest.Replace (guest, last_save_of unusable))
 ;;
 
 (* Readers never boot. A stale route cannot use its old credential redaction
@@ -248,7 +255,7 @@ let attached ~turn ~config:(config : Workspace.config) ~keeper_name ~container_n
         Ok (Remote.of_firecracker_socket ~base_path ~keeper_name ~container_name
             ~remote_root:Microvm.work_volume_guest_root ~gh_config_dir
             ~injected_env:bound.environment ~env_allowlist:Microvm.remote_env_allowlist
-            ~connect_timeout_sec:Microvm.remote_connect_timeout_sec
+            ~connect_timeout_sec:(Env_config_sandbox.Runtime.microvm_connect_timeout_sec ())
             ~max_concurrent_sessions:Microvm.remote_max_concurrent_sessions
             ~shim_path ~host_socket:current.host_socket ~expected:{ Keeper_guest_socket.uid; gid })
     | Some {state=Guest.Running; _}, (Some _ | None) ->
@@ -261,7 +268,7 @@ let stop ~base_path ~keeper_name ~timeout_sec =
     match current with
     | None -> Ok ()
     | Some guest ->
-      let* () = Guest.delete ~base_path ~timeout_sec guest in
+      let* () = Guest.delete ~base_path ~timeout_sec ~last_save:Guest.Ask_to_save guest in
       forget ~base_path ~container_name:guest.name;
       Ok () in
   Option.iter (fun bound -> forget ~base_path ~container_name:bound.guest.name)
@@ -281,7 +288,7 @@ let sweep ~base_path ~timeout_sec : Microvm.sweep_outcome =
       | Ok None -> outcome
       | Ok (Some guest) when guest.owner_alive || guest.generation <> generation -> outcome
       | Ok (Some guest) ->
-        match Guest.delete ~base_path ~timeout_sec guest with
+        match Guest.delete ~base_path ~timeout_sec ~last_save:Guest.Ask_to_save guest with
         | Error detail -> failure outcome guest.name detail
         | Ok () ->
           forget ~base_path ~container_name:guest.name;

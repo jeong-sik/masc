@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 from threading import Thread
+import time
 from typing import cast
 import unittest
 import zipapp
@@ -70,8 +71,16 @@ def _fake_agent(relay: socket.socket, store: Path, generation: str) -> None:
         with connection, connection.makefile("rb") as requests:
             if requests.readline() != b"CONNECT 1023\n":
                 continue
+            if (store / "silent").exists():
+                (store / "asked").touch()
+                requests.read(1)
+                continue
             connection.sendall(b"OK 1024\n" + frame(1, b"{}"))
             if requests.read(1) != b"S":
+                continue
+            if (store / "mute").exists():
+                (store / "asked").touch()
+                requests.read(1)
                 continue
             refusal = store / "unsaved"
             if refusal.exists():
@@ -100,6 +109,8 @@ def _fake_vmm(argv: list[str]) -> int:
         relay.bind(str(vsock))
         relay.listen()
         Thread(target=_fake_agent, args=(relay, store, args["--id"]), daemon=True).start()
+        while (store / "hold-api").exists() and (store / "active").exists():
+            time.sleep(0.02)
         listener.bind(str(api))
         listener.listen()
         listener.settimeout(0.2)
@@ -585,6 +596,72 @@ fcntl.flock = notified
         replacement = self.ensure(self.request())
         self.assertNotEqual(old["vsock"], replacement["vsock"])
         self.assertEqual(before, self.disk.stat().st_ino)
+
+    def launched(self) -> int | None:
+        for record in self.store.glob("guests/*/*/guest.json"):
+            child = json.loads(record.read_text())["child"]
+            if child is not None:
+                return child["pid"]
+        return None
+
+    def give_up(self, *args: str, reached: Callable[[], bool], request: dict[str, object] | None = None) -> None:
+        """End a launcher once it has got to [reached]. Its VM must have ended with it."""
+        with subprocess.Popen(
+            [sys.executable, "-I", "-c", _RUN, str(self.archive), str(self.store),
+             str(Path(__file__).resolve()), *args],
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True,
+        ) as launcher:
+            assert launcher.stdin is not None
+            launcher.stdin.write("" if request is None else json.dumps(request))
+            launcher.stdin.close()
+            until = time.monotonic() + 10
+            while not reached() and time.monotonic() < until:
+                time.sleep(0.02)
+            pid = self.launched()
+            assert pid is not None
+            vmm = os.pidfd_open(pid)
+            try:
+                launcher.terminate()
+                launcher.wait(timeout=15)
+                poller = select.poll()
+                poller.register(vmm, select.POLLIN)
+                self.assertTrue(poller.poll(0))
+            finally:
+                os.close(vmm)
+
+    def test_giving_up_on_a_launch_ends_the_vm_that_had_not_come_up(self) -> None:
+        hold = self.store / "hold-api"
+        hold.touch()
+        self.give_up("ensure", request=self.request(), reached=lambda: self.launched() is not None)
+        hold.unlink()
+        self.assertTrue(self.ensure(self.request())["fresh"])
+
+    def test_giving_up_on_a_delete_ends_a_vm_that_never_says_it_saved(self) -> None:
+        self.ensure(self.request())
+        (self.store / "mute").touch()
+        self.give_up("delete", "--force", _GUEST, reached=(self.store / "asked").exists)
+        self.run_cli("delete", "--force", _GUEST)
+        self.assertTrue(self.ensure(self.request())["fresh"])
+
+    def test_a_vm_whose_agent_says_nothing_is_replaced_and_removed_in_the_time_given(self) -> None:
+        silent, asked = self.store / "silent", self.store / "asked"
+        first = self.ensure(self.request())
+        silent.touch()
+        # Its caller has just waited for it in vain.
+        second = json.loads(self.run_cli(
+            "ensure", "--replace-generation", str(first["generation"]), "--save-within-sec", "0",
+            request=self.request()))[0]
+        self.assertTrue(second["fresh"])
+        self.assertFalse(asked.exists())
+        # A caller that does not know finds out within its limit.
+        ended = self.invoke_cli("delete", "--force", _GUEST, "--save-within-sec", "0.5")
+        self.assertEqual(0, ended.returncode)
+        self.assertIn("work disk was not saved", ended.stderr)
+        self.assertTrue(asked.exists())
+        self.assertEqual([], json.loads(self.run_cli("list")))
+        silent.unlink()
+        self.assertTrue(self.ensure(self.request())["fresh"])
+        self.run_cli("delete", "--force", _GUEST, "--save-within-sec", "nan", status=2)
 
     def test_unreadable_identity_or_missing_volume_cannot_replace_a_guest(self) -> None:
         a = self.ensure(self.request())

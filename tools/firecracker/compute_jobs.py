@@ -42,7 +42,7 @@ class Result(StrEnum):
 
 
 class Backend(Protocol):
-    def boot(self, job: str, profile: Profile, /) -> dict: ...
+    def boot(self, job: str, profile: Profile, caller: Cancellation, /) -> dict: ...
     def execute(self, job: str, guest: dict, profile: Profile, request: dict,
                 cancellation: Cancellation, /) -> tuple[dict, dict[str, bytes]]: ...
     def release(self, job: str, guest: dict | None, /, *, preserve_work: bool) -> None: ...
@@ -664,7 +664,7 @@ class Jobs:
         try:
             cancellation.check()
             profile = Profile(**json.loads(row["profile_config"]))
-            guest = self.backend.boot(job, profile)
+            guest = self.backend.boot(job, profile, cancellation)
             with self.write():
                 self.db.execute("UPDATE jobs SET guest=? WHERE id=?", (canonical(guest), job))
             cancellation.check()

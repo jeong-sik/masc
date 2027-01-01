@@ -345,7 +345,7 @@ let start_apple_microvm_container ~fs ~scope ~timeout_sec (t : t) =
              ~host_socket:(Keeper_microvm_agent_socket.host_path
                              ~base_path:t.config.base_path ~guest_name:container_name)
              ~expected:{ Keeper_guest_socket.uid = t.uid; gid = t.gid }
-             ~connect_budget_sec:(float_of_int Keeper_sandbox_microvm.remote_connect_timeout_sec)
+             ~connect_budget_sec:timeout_sec
              ~budget_sec:timeout_sec
          with
          | Keeper_microvm_agent_socket.Agent_answered
@@ -356,6 +356,7 @@ let start_apple_microvm_container ~fs ~scope ~timeout_sec (t : t) =
            Ok `Boot
          | Keeper_microvm_agent_socket.Agent_answered -> Ok `Adopt
          | (Keeper_microvm_agent_socket.Agent_refused _
+           | Keeper_microvm_agent_socket.Agent_silent _
            | Keeper_microvm_agent_socket.Agent_unusable _) as unusable ->
            (* The Boot arm verifies the mounted shim before it stops this
               guest, so a replacement is booted only with a shim built from

@@ -67,6 +67,4 @@ val shim_write_roots : string list
 
 val remote_env_allowlist : string list
 
-val remote_connect_timeout_sec : int
-
 val remote_max_concurrent_sessions : int

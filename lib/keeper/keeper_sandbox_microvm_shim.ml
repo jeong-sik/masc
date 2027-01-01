@@ -164,9 +164,6 @@ let shim_config_content (layout : Keeper_sandbox_image_catalog.layout) =
 
 (** What the guest endpoint declares to the remote runner. No caller env
     crosses into a guest today (typed guest dispatch refuses env), so the
-    allowlist is empty; the session ceiling mirrors the OpenSSH default, and
-    the connect budget covers a [container exec] that has to wait on a
-    guest still settling after boot. *)
+    allowlist is empty; the session ceiling mirrors the OpenSSH default. *)
 let remote_env_allowlist : string list = []
-let remote_connect_timeout_sec = 10
 let remote_max_concurrent_sessions = 8

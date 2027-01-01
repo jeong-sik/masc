@@ -9,6 +9,7 @@ import hmac
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from importlib.util import module_from_spec, spec_from_file_location
 import io
+from itertools import count
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,7 @@ import sys
 from tempfile import TemporaryDirectory
 from threading import Condition, Event, Thread
 import time
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 from zipfile import ZipFile
@@ -30,13 +32,16 @@ sys.path.insert(0, str(ROOT / "addons/compute"))
 sys.path.insert(0, str(ROOT / "addons"))
 
 from boot_plan import Refusal  # noqa: E402
+import compute_guest  # noqa: E402
 from compute_guest import (  # noqa: E402
     Cancellation, Cancelled, GuestHandshakeTimeout, GuestTransportError, Profile, WorkspaceSyncFailed,
     run_on_guest,
 )
+import compute_workspaces  # noqa: E402
 from compute_workspaces import Writeback  # noqa: E402
 from compute_jobs import Jobs  # noqa: E402
 from compute_rpc import Server, dispatch, frame, operator_dispatch, packet, serving  # noqa: E402
+import fc_process  # noqa: E402
 import workspace_ssh  # noqa: E402
 from completion import Route, watch  # noqa: E402
 from protocol import webhook_event_id  # noqa: E402
@@ -70,7 +75,7 @@ class Fixture:
         self.release_gates: dict[str, Event] = {}
         self.attempts: dict[str, int] = {}
 
-    def boot(self, job, _profile):
+    def boot(self, job, _profile, _caller):
         guest = {"id": "vm-" + job, "generation": job, "vsock": "fixture"}
         with self.changed:
             self.booted[job] = guest
@@ -685,6 +690,7 @@ class ComputeJobsTest(unittest.TestCase):
 
 class WorkspaceFixture(Fixture):
     identity = "a" * 40 + "/clean"
+    silence_sec = 30
 
     def __init__(self, socket_path):
         super().__init__()
@@ -696,22 +702,30 @@ class WorkspaceFixture(Fixture):
         self.flush_gate = Event()
         self.flush_gate.set()
         self.flush_error = False
+        self.can_answer = Event()
+        self.can_answer.set()
+        # By generation: whether the guest was asked to save at its end.
+        self.saves = {}
 
-    def sync_guest(self, guest, *, starting):
-        if starting:
+    def sync_guest(self, guest, *, caller, within):
+        if within is None:
+            while not self.can_answer.wait(0.01):
+                caller.check()
             return
         self.flush_started.set()
         if not self.flush_gate.wait(timeout=8) or self.flush_error:
             raise GuestTransportError("workspace fixture flush failed")
 
-    def start_guest(self, name, profile):
+    def start_guest(self, name, profile, _caller):
         self.starting.set()
         if not self.can_start.wait(timeout=8):
             raise Refusal("workspace fixture did not release boot")
         self.generations.append((name, profile.work_size))
         return {"generation": str(len(self.generations)), "vsock": self.path}
 
-    def release_guest(self, name, guest):
+    def release_guest(self, name, guest, *, save):
+        if guest is not None:
+            self.saves[guest["generation"]] = save
         self.release(name, guest, preserve_work=True)
 
 
@@ -751,7 +765,7 @@ class WorkspaceTest(unittest.TestCase):
     def guest(self):
         # Keep the real socket handoff and admission. Only guest launch
         # and its already-tested vsock handshake are outside this fixture.
-        def grant(_path, _identity, _cancellation, callback, *, starting):
+        def grant(_path, _identity, _cancellation, callback, *, starting, within):
             with socket.socket() as conn:
                 callback(conn, None)
 
@@ -908,7 +922,7 @@ class WorkspaceTest(unittest.TestCase):
             raise GuestHandshakeTimeout("agent never answered")
 
         with (self.assertLogs(level="WARNING"),
-              mock.patch.object(workspace_ssh, "with_guest", side_effect=GuestHandshakeTimeout("no hello")),
+              mock.patch.object(workspace_ssh, "with_guest", side_effect=GuestTransportError("broke off")),
               mock.patch.object(self.backend, "sync_guest", side_effect=stalled) as sync):
             client = self.request("alpha")
             self.assertTrue(self.backend.flush_started.wait(3))
@@ -917,7 +931,200 @@ class WorkspaceTest(unittest.TestCase):
             gate.set()
             until(lambda: self.capacity() == (2, 1024))
         sync.assert_called_once()
-        self.assertTrue(self.backend.released["alpha"])
+        # It did not manage the sync, so it is not asked for another save.
+        self.assertEqual(self.backend.saves, {"1": False})
+
+    def still_clock(self):
+        """Its one item is the time in seconds, and only a test moves it."""
+        clock = [int(time.monotonic()) + 1]
+        self.enterContext(mock.patch.object(compute_workspaces, "time", SimpleNamespace(monotonic=lambda: clock[0])))
+        return clock
+
+    def silent_first_guest(self, *, client_stays):
+        """Generation 1 says nothing, later ones answer. A client stays [client_stays] seconds.
+
+        Returns how long each request had for the hello, and the clock that all this passes on."""
+        clock = self.still_clock()
+        answering = workspace_ssh.with_guest
+        waits = []
+
+        def greet(*args, within, **kwargs):
+            if len(self.backend.generations) > 1:
+                return answering(*args, within=within, **kwargs)
+            waits.append(within)
+            clock[0] += min(within, client_stays)
+            if client_stays < within:
+                raise Cancelled()
+            raise GuestHandshakeTimeout("no hello")
+
+        self.enterContext(mock.patch.object(workspace_ssh, "with_guest", greet))
+        return waits, clock
+
+    def warm_guest(self):
+        self.guest()
+        self.backend.can_start.set()
+        first = self.request("alpha")
+        self.borrow(first)
+        return first
+
+    def test_clients_that_leave_early_do_not_keep_a_silent_guest(self):
+        self.warm_guest().close()
+        allocations = self.jobs.workspaces.allocations
+        until(lambda: allocations["alpha"].idle is not None)
+        waits, clock = self.silent_first_guest(client_stays=12)
+        with self.assertLogs(level="WARNING") as messages:
+            for asked in (1, 2):
+                client = self.request("alpha")
+                until(lambda: len(waits) == asked)
+                client.close()
+                until(lambda: allocations["alpha"].idle is not None)
+                # Nobody waits for it meanwhile, so this does not count.
+                clock[0] += 1000
+            self.assertEqual(self.backend.saves, {})
+            # The next one waits for the rest, and then gets a fresh guest.
+            self.borrow(self.request("alpha"))
+            until(lambda: any(getattr(log, "writeback", None) == Writeback.UNCONFIRMED for log in messages.records))
+        self.assertEqual(waits, [30, 18, 6])
+        self.assertEqual(len(self.backend.generations), 2)
+        # The silent one was not asked for anything more.
+        self.assertFalse(self.backend.flush_started.is_set())
+        self.assertEqual(self.backend.saves, {"1": False})
+
+    def test_a_guest_that_answers_one_request_stays_for_the_other(self):
+        self.warm_guest().close()
+        allocations = self.jobs.workspaces.allocations
+        until(lambda: allocations["alpha"].idle is not None)
+        clock = self.still_clock()
+        answering = workspace_ssh.with_guest
+        awake, overdue = Event(), Event()
+        self.addCleanup(awake.set)
+        self.addCleanup(overdue.set)
+        waits = []
+
+        def greet(*args, within, **kwargs):
+            waits.append(within)
+            match len(waits):
+                case 1:  # leaves before the hello
+                    clock[0] += 24
+                    raise Cancelled()
+                case 2:
+                    awake.wait(8)
+                case 3:  # gets no hello in the time that was left when it came
+                    overdue.wait(8)
+                    clock[0] += within
+                    raise GuestHandshakeTimeout("no hello")
+            return answering(*args, within=within, **kwargs)
+
+        self.enterContext(mock.patch.object(workspace_ssh, "with_guest", greet))
+        # The server reports the one that left once the next one takes the guest.
+        with self.assertLogs(level="WARNING") as messages:
+            left = self.request("alpha")
+            until(lambda: waits)
+            left.close()
+            until(lambda: allocations["alpha"].idle is not None)
+            first = self.request("alpha")
+            until(lambda: len(waits) == 2)
+            second = self.request("alpha")
+            until(lambda: len(waits) == 3)
+            silence = allocations["alpha"].silence
+            awake.set()
+            self.borrow(first)
+            until(lambda: silence.waiting == 1)
+            overdue.set()
+            self.borrow(second)
+            until(lambda: messages.records)
+        # Since the first one's hello, 6 of the 30 seconds have passed.
+        self.assertEqual(waits, [30, 6, 6, 24])
+        self.assertEqual(self.backend.generations, [("alpha", "2g")])
+        self.assertFalse(self.backend.released)
+
+    def test_a_guest_that_served_another_channel_meanwhile_is_asked_to_save(self):
+        first = self.warm_guest()
+        waits, _ = self.silent_first_guest(client_stays=60)
+        with self.assertLogs(level="WARNING"):
+            second = self.request("alpha")
+            until(lambda: waits)
+            until(lambda: self.jobs.workspaces.allocations["alpha"].phase == compute_workspaces.Phase.RELEASING)
+            self.assertEqual(self.backend.saves, {})
+            first.close()
+            self.borrow(second)
+        self.assertEqual(waits, [30])
+        self.assertTrue(self.backend.flush_started.is_set())
+        self.assertEqual(self.backend.saves, {"1": True})
+
+    def test_a_guest_that_never_answers_is_given_up_when_its_client_leaves(self):
+        self.guest()
+        self.backend.can_start.set()
+        self.backend.can_answer.clear()
+        client = self.request("alpha")
+        until(lambda: self.backend.generations)
+        self.assertEqual(self.capacity(), (1, 512))
+        with self.assertLogs(level="WARNING"):
+            client.close()
+            until(lambda: self.capacity() == (2, 1024))
+        self.assertEqual(self.backend.saves, {"1": False})
+        self.assertFalse(self.backend.flush_started.is_set())
+        self.backend.can_answer.set()
+        self.borrow(self.request("alpha"))
+        self.assertEqual(len(self.backend.generations), 2)
+
+    def booting(self, clients):
+        """[clients] requests for one guest that has not answered yet."""
+        self.guest()
+        self.backend.can_start.set()
+        self.backend.can_answer.clear()
+        self.addCleanup(self.backend.can_answer.set)
+        allocations = self.jobs.workspaces.allocations
+        requests = []
+        for _ in range(clients):
+            requests.append(self.request("alpha"))
+            until(lambda: "alpha" in allocations and len(allocations["alpha"].callers) == len(requests))
+        until(lambda: self.backend.generations)
+        return requests
+
+    def test_a_boot_goes_on_for_another_client_that_waits_for_it(self):
+        first, second = self.booting(2)
+        starting = self.jobs.workspaces.allocations["alpha"]
+        first.close()
+        # The boot has looked at its clients since then.
+        checked = Event()
+        waiting = starting.callers[1]
+        look = waiting.check
+        with mock.patch.object(waiting, "check", side_effect=lambda: (look(), checked.set())):
+            self.assertTrue(checked.wait(3))
+        self.backend.can_answer.set()
+        self.borrow(second)
+        self.assertEqual(self.backend.generations, [("alpha", "2g")])
+        self.assertFalse(self.backend.released)
+
+    def test_nothing_boots_for_clients_that_left_while_they_waited(self):
+        with self.assertLogs(level="WARNING"):
+            for client in self.booting(2):
+                client.close()
+            until(lambda: self.capacity() == (2, 1024))
+        # A request that comes after them is the next to boot.
+        self.backend.can_answer.set()
+        self.borrow(self.request("alpha"))
+        self.assertEqual(len(self.backend.generations), 2)
+
+    def test_stopping_the_service_ends_a_boot(self):
+        client, = self.booting(1)
+        with self.assertLogs(level="WARNING"):
+            self.jobs.workspaces.close()
+            self.assertEqual(client.recv(1), b"")
+        until(lambda: "alpha" in self.backend.released)
+
+    def test_the_forced_command_stops_waiting_once_ssh_is_gone(self):
+        supervisor, worker = socket.socketpair()
+        reader, answers = os.pipe()
+        self.addCleanup(os.close, answers)
+        with supervisor, worker:
+            worker.sendall(b"+")
+            workspace_ssh.await_handoff(supervisor, answers)
+            self.assertEqual(supervisor.recv(1), b"+")
+            os.close(reader)
+            with self.assertRaises(Refusal):
+                workspace_ssh.await_handoff(supervisor, answers)
 
     def test_an_unconfirmed_workspace_release_holds_capacity_and_prevents_a_second_boot(self):
         self.guest()
@@ -1216,7 +1423,7 @@ class WorkspaceRecoveryTest(unittest.TestCase):
     def test_preserve_busy_owner_and_reserve_only_actual_previous_guests_until_flushed(self):
         state = Path(self.enterContext(TemporaryDirectory()))
         backend = WorkspaceFixture(str(state / "vm"))
-        old = mock.Mock(wraps=backend, store=state, workspace="previous")
+        old = mock.Mock(wraps=backend, store=state, workspace="previous", silence_sec=backend.silence_sec)
         running = {"owner_alive": True, "id": "removed", "generation": "a", "status": {"state": "running"},
                    "configuration": {"resources": {"cpus": 1, "memoryInBytes": 384 * 1024 * 1024}}}
         stopped = {**running, "id": "stopped", "owner_alive": False, "generation": "b",
@@ -1234,14 +1441,14 @@ class WorkspaceRecoveryTest(unittest.TestCase):
         self.assertTrue(backend.flush_started.wait(3))
         until(lambda: jobs.free_resources() == (1, 640))
         self.assertTrue(backend.released["stopped"])
-        old.sync_guest.assert_called_once_with(running, starting=False)
+        old.sync_guest.assert_called_once_with(running, caller=mock.ANY, within=backend.silence_sec)
         job = jobs.submit("alpha", {"request_id": "independent", "profile": "small", "argv": ["run"]})
         until(lambda: job["job_id"] in backend.entered)
         self.assertNotIn("removed", backend.released)
         self.assertEqual(jobs.free_resources(), (0, 128))
         backend.flush_gate.set()
         until(lambda: jobs.free_resources() == (1, 512))
-        old.release_guest.assert_any_call("removed", running)
+        old.release_guest.assert_any_call("removed", running, save=True)
         self.assertTrue(backend.released["removed"])
         backend.completed[job["job_id"]] = True
 
@@ -1290,8 +1497,168 @@ class GuestRelayTest(unittest.TestCase):
 
             future = pool.submit(relay)
             workspace_ssh.with_guest(address, self.identity, Cancellation(),
-                                     lambda conn, _: conn.sendall(b"P"), starting=False)
+                                     lambda conn, _: conn.sendall(b"P"), starting=False, within=30)
             self.assertEqual(future.result(timeout=4), b"P")
+
+    def greet_a_guest_still_booting(self, address, *, within):
+        """The first connection finds no agent, and an hour passes at each look at the clock."""
+        hours = SimpleNamespace(monotonic=count(step=3600).__next__)
+        with (socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, ThreadPoolExecutor() as pool,
+              mock.patch.object(compute_guest, "time", hours)):
+            listener.bind(address)
+            listener.listen()
+            listener.settimeout(4)
+
+            def relay():
+                early, _ = listener.accept()
+                early.close()
+                try:
+                    live, _ = listener.accept()
+                except TimeoutError:
+                    return None
+                with live, live.makefile("rb") as incoming:
+                    self.hello(live, incoming)
+                    return incoming.read()
+
+            answered = pool.submit(relay)
+            workspace_ssh.with_guest(address, self.identity, Cancellation(),
+                                     lambda conn, _: conn.sendall(b"P"), within=within)
+            return answered.result(timeout=6)
+
+    def test_a_starting_guest_has_as_long_as_its_caller_gives_it(self):
+        state = Path(self.enterContext(TemporaryDirectory()))
+        self.assertEqual(self.greet_a_guest_still_booting(str(state / "pool"), within=None), b"P")
+        with self.assertRaises(GuestHandshakeTimeout):
+            self.greet_a_guest_still_booting(str(state / "job"), within=30)
+
+    def test_a_caller_that_leaves_ends_the_wait_for_a_silent_guest(self):
+        state = Path(self.enterContext(TemporaryDirectory()))
+        address = str(state / "relay")
+        left = []
+
+        class Caller(Cancellation):
+            def check(self):
+                super().check()
+                if left:
+                    raise Cancelled()
+
+        with (socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener,
+              mock.patch.object(compute_guest, "_FIRST_HELLO_SECONDS", 60)):
+            listener.bind(address)
+            listener.listen()
+            with ThreadPoolExecutor() as pool:
+                waiting = pool.submit(workspace_ssh.with_guest, address, self.identity, Caller(),
+                                      lambda *_: None, within=None)
+                silent, _ = listener.accept()
+                with silent:
+                    left.append(True)
+                    with self.assertRaises(Cancelled):
+                        waiting.result(timeout=5)
+
+    def test_only_a_job_vm_that_answered_is_asked_to_save(self):
+        state = Path(self.enterContext(TemporaryDirectory()))
+        saves = {}
+
+        class Booted(compute_guest.Firecracker):
+            identity = self.identity
+
+            def __init__(self):
+                self.unheard = set()
+
+            def start_guest(self, name, profile, caller, *, within=None):
+                return {"id": name, "generation": name, "vsock": str(state / f"vm-{len(saves)}")}
+
+            def release_guest(self, name, guest, *, save):
+                saves[name] = save
+
+        profiles = {"short": Profile("sample:1", 1, 512, "64m", 1), "long": PROFILE}
+        jobs = Jobs(state, Booted(), profiles, 2, 1024, 16)
+        self.addCleanup(jobs.close)
+
+        def submit(profile):
+            listener = self.enterContext(socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))
+            listener.bind(str(state / f"vm-{len(saves)}"))
+            listener.listen()
+            listener.settimeout(4)
+            request = {"request_id": str(len(saves)), "profile": profile, "argv": ["run"]}
+            return listener, jobs.submit("alpha", request)["job_id"]
+
+        def finished(job):
+            view = until(lambda: (view if (view := jobs.status("alpha", job))["phase"] == "finished" else None))
+            # The disk stays, whether or not its VM could save.
+            self.assertTrue(view["work_retained"])
+            return view["outcome"], saves["compute-" + job]
+
+        _, job = submit("short")
+        self.assertEqual(finished(job), ("outcome_unknown", False))
+
+        listener, job = submit("long")
+        silent, _ = listener.accept()
+        with silent:
+            jobs.cancel("alpha", job)
+            self.assertEqual(finished(job), ("cancelled", False))
+
+        listener, job = submit("long")
+        answering, _ = listener.accept()
+        with answering, answering.makefile("rb") as incoming:
+            self.receive_request(answering, incoming)
+        self.assertEqual(finished(job), ("outcome_unknown", True))
+
+    def test_a_vm_that_falls_silent_is_asked_for_one_result_file_only(self):
+        backend = compute_guest.Firecracker.__new__(compute_guest.Firecracker)
+        vars(backend).update(identity=self.identity, unheard=set())
+        done = compute_guest.Run(b"", b"", {"exit": 0, "timed_out": False}, False, False)
+        with mock.patch.object(compute_guest, "run_on_guest",
+                               side_effect=[done, GuestHandshakeTimeout("no hello")]) as asked:
+            result, _ = backend.execute("job", {"vsock": "unused"}, PROFILE,
+                                        {"inputs": [], "argv": ["run"], "outputs": ["a", "b", "c"]}, Cancellation())
+        self.assertEqual(result["output_failures"], ["a", "b", "c"])
+        self.assertEqual(asked.call_count, 2)
+
+    def test_a_save_whose_time_ran_out_between_two_answers_is_a_timeout(self):
+        state = Path(self.enterContext(TemporaryDirectory()))
+        address = state / "relay"
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, ThreadPoolExecutor() as pool:
+            listener.bind(str(address))
+            listener.listen()
+            listener.settimeout(4)
+            with mock.patch.object(fc_process, "monotonic", side_effect=[0, 0, 5]):
+                saving = pool.submit(fc_process.save_work_disk, address, 2)
+                peer, _ = listener.accept()
+                with peer:
+                    peer.sendall(b"OK 1073741824\n")
+                    # What its caller takes for a disk that was not saved.
+                    with self.assertRaises(TimeoutError):
+                        saving.result(timeout=5)
+
+    def test_a_job_whose_vm_does_not_come_up_fails_at_its_own_limit(self):
+        backend = compute_guest.Firecracker.__new__(compute_guest.Firecracker)
+        unused = Path("/unused")
+        vars(backend).update(
+            workspace="fixture", shim=unused, shim_config=unused, empty_identity=unused, internet=None,
+            launcher=[sys.executable, "-c", "import time; time.sleep(60)"])
+        started = time.monotonic()
+        with self.assertRaises(Refusal):
+            backend.boot("job", Profile("sample:1", 1, 512, "64m", 1), Cancellation())
+        self.assertLess(time.monotonic() - started, 30)
+
+    def test_a_vm_that_ended_while_starting_is_reported_at_once(self):
+        state = Path(self.enterContext(TemporaryDirectory()))
+        address = str(state / "relay")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+            listener.bind(address)
+        attempts = []
+
+        class Watched(Cancellation):
+            def check(self):
+                attempts.append(1)
+                super().check()
+
+        with self.assertRaises(GuestTransportError) as ended:
+            workspace_ssh.with_guest(address, self.identity, Watched(), lambda *_: None, within=None)
+        # Not the error that has a warm guest replaced and asked again.
+        self.assertNotIsInstance(ended.exception, workspace_ssh.GuestUnavailable)
+        self.assertLessEqual(len(attempts), 2)
 
     def test_command_frame_includes_stdin_and_a_partial_result_is_not_replayed(self):
         state = Path(self.enterContext(TemporaryDirectory()))
@@ -1318,7 +1685,7 @@ class GuestRelayTest(unittest.TestCase):
             future = pool.submit(relay)
             with self.assertRaises(GuestTransportError):
                 run_on_guest(address, self.identity, "/masc-work/fixture", ["cat"],
-                             cancellation=Cancellation(), timeout=1, stdin=b"file")
+                             cancellation=Cancellation(), timeout=1, stdin=b"file", within=30)
             future.result(timeout=4)
         self.assertEqual(len(received), 1)
         self.assertEqual(received[0][-4:], b"file")
@@ -1344,7 +1711,7 @@ class GuestRelayTest(unittest.TestCase):
 
             relay_result = pool.submit(relay)
             command = pool.submit(run_on_guest, address, self.identity, "/masc-work/fixture", ["cat"],
-                                  cancellation=cancellation, timeout=2)
+                                  cancellation=cancellation, timeout=2, within=30)
             self.assertTrue(started.wait(2))
             cancellation.cancel()
             with self.assertRaises(Cancelled):

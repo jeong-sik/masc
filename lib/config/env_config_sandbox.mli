@@ -82,6 +82,27 @@ module Runtime : sig
       [runtime.toml] [sandbox.microvm_remove_timeout_sec]; the default is in
       the runtime.toml this build carries. *)
 
+  val answer_timeout_sec_env : string
+  val answer_timeout_sec_toml_key : string
+
+  val answer_timeout_sec : unit -> float
+  (** How long a sandbox may take to come up, or leave a login or a command
+      without an answer, before it counts as hung. A host without a free CPU
+      is only slow: on one Mac on 2026-12-31 a cleanup that had to boot its
+      Firecracker guest took up to 34 seconds, and one guest was not up after
+      58. [runtime.toml] [sandbox.answer_timeout_sec]; the default is in the
+      runtime.toml this build carries. *)
+
+  val microvm_connect_timeout_sec_env : string
+  val microvm_connect_timeout_sec_toml_key : string
+
+  val microvm_connect_timeout_sec : unit -> int
+  (** How long one request may wait for a running microVM guest on this
+      machine to take its connection. An SSH endpoint declares its own
+      [connect_timeout_sec]. [runtime.toml]
+      [sandbox.microvm_connect_timeout_sec]; the default is in the
+      runtime.toml this build carries. *)
+
   (** Why a text cannot be a guest's nameserver. Each case is an address that
       means something on the host and nothing inside the guest. *)
   type nameserver_refusal =

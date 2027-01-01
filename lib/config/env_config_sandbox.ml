@@ -124,6 +124,26 @@ module Runtime = struct
          microvm_remove_timeout_sec_env)
   ;;
 
+  let answer_timeout_sec_env = "MASC_KEEPER_SANDBOX_ANSWER_TIMEOUT_SEC"
+  let answer_timeout_sec_toml_key = "sandbox.answer_timeout_sec"
+
+  let answer_timeout_sec () =
+    max 1.0
+      (get_float
+         ~default:(Shipped_runtime_toml.float answer_timeout_sec_toml_key)
+         answer_timeout_sec_env)
+  ;;
+
+  let microvm_connect_timeout_sec_env = "MASC_KEEPER_MICROVM_CONNECT_TIMEOUT_SEC"
+  let microvm_connect_timeout_sec_toml_key = "sandbox.microvm_connect_timeout_sec"
+
+  let microvm_connect_timeout_sec () =
+    max 1
+      (get_int
+         ~default:(Shipped_runtime_toml.int microvm_connect_timeout_sec_toml_key)
+         microvm_connect_timeout_sec_env)
+  ;;
+
   type nameserver_refusal =
     | Not_an_address
     | Zone_scoped

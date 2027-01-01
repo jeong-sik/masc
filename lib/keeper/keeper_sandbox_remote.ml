@@ -743,25 +743,20 @@ let local_wall_budget t timeout_sec =
   float_of_int t.connect_timeout_sec +. finish_allowance_sec +. timeout_sec
 ;;
 
-(* For the login and the start of the remote command. *)
+(* What a caller's deadline sets aside for the login and the start of the
+   remote command, so that they do not eat into the payload's time. *)
 let start_allowance_sec = 5.0
 
-(* A pool boots the Keeper's guest before that command runs. Its worker gives
-   Firecracker 10 seconds and the guest's agent 25, and prepares the work disk
-   first. Of 54 starts on one Mac from 2026-12-29 to 2026-12-31 the middle one
-   took 4 seconds, five took over 15, and the longest 39, with no CPU idle. A worker that is not
-   there fails at ssh's own limit and does not wait for this. *)
-let guest_start_allowance_sec = 45.0
+(* Without a deadline, an endpoint that is up has this long for a login, for
+   the start of a command and for its end. One that is gone fails at ssh's own
+   limits, and a pool whose guest ended says so, so only one that hangs takes
+   all of it. *)
+let answer_sec = Env_config_sandbox.Runtime.answer_timeout_sec
 
 (* How long an endpoint's first answer may take: ssh's own limit for
-   connecting, then those. *)
+   connecting, then that. *)
 let first_answer_sec (endpoint : Exec_ssh_endpoint.t) =
-  float_of_int endpoint.connect_timeout_sec
-  +. start_allowance_sec
-  +.
-  match endpoint.channel with
-  | Exec_ssh_endpoint.Shell -> 0.
-  | Exec_ssh_endpoint.Firecracker_pool _ -> guest_start_allowance_sec
+  float_of_int endpoint.connect_timeout_sec +. answer_sec ()
 ;;
 
 let preflight_timeout_sec t =
@@ -775,7 +770,8 @@ let create_ssh_connections ~sw ~clock ~cwd ~on_change ({ endpoint; _ } as o : op
     ~env:(Env_keeper_scrub.filter_environment (Unix.environment ()))
     ~limits:
       (Keeper_ssh_connection.limits
-         ~opens_within_sec:(first_answer_sec endpoint))
+         ~opens_within_sec:(first_answer_sec endpoint)
+         ~answers_within_sec:(answer_sec ()))
     { Keeper_ssh_connection.ssh = (fun ~control -> openssh_prefix ~control o)
     ; open_command = ssh_command o Open_master
     ; identity_file = o.identity_file
@@ -791,9 +787,9 @@ let sessions_on_one_connection (endpoint : Exec_ssh_endpoint.t) =
 let dispatch_overhead_sec t =
   match t.transport with
   (* Any request may be the one that opens the connection, so a deadline
-     leaves the time an opening has. With less, a machine that opens in time
-     could be too slow for every request. *)
-  | Openssh _ -> preflight_timeout_sec t +. finish_allowance_sec
+     leaves time for that. How long a slow machine may take is the deadline's
+     to say here. All of [answer_sec] would leave a short one no payload. *)
+  | Openssh _ -> local_wall_budget t start_allowance_sec
   | Microvm _ | Docker_exec _ -> local_wall_budget t 0.
 ;;
 
@@ -879,12 +875,9 @@ let log_first_dispatch t =
 (* How long a request with a connection of its own waits for {!ready_line},
    connecting included. ssh gives up a connect at the endpoint's own timeout
    and an open connection after 45 silent seconds ([ServerAliveInterval] and
-   its count), so the minute is only reached by a machine that keeps the
-   connection and never starts the shell. An operator who set a longer connect
-   timeout gets that one. *)
-let ready_wait_sec t =
-  Float.max Keeper_ssh_connection.answers_within_sec (preflight_timeout_sec t)
-;;
+   its count), so the whole of this is only reached by a machine that keeps
+   the connection and never starts the shell. *)
+let ready_wait_sec = preflight_timeout_sec
 
 let connection_ended ended =
   "the connection ended: " ^ Keeper_ssh_connection.ended_to_string ended
@@ -901,6 +894,7 @@ let request_not_ready ?connection ~waited_sec (cause : Keeper_ssh_connection.unr
       Printf.sprintf "ssh %s before the machine was ready" (Process_exit_text.of_status status)
     | Ended_before_ready None -> "the connection closed before the machine was ready"
     | Failed_before_ready reason -> "ssh failed before the machine was ready: " ^ reason
+    | Withdrawn reason -> reason
   in
   String.concat "; "
     (("the request was not sent: " ^ why)
@@ -1220,11 +1214,12 @@ let ask_shim_over_ssh t (openssh : openssh) =
        (match Keeper_ssh_connection.first_answer lease with
         | Some probe -> Ok probe
         | None ->
-          let waited_sec = Keeper_ssh_connection.answers_within_sec in
+          let waited_sec = answer_sec () in
           (match
              Keeper_ssh_connection.run lease
                ~command:(ssh_command openssh Probe_shim)
-               ~ready_line ~ready_within_sec:waited_sec ~timeout_sec:waited_sec ~request:""
+               ~ready_line ~ready_within_sec:waited_sec
+               ~request:(fun () -> Ok { Keeper_ssh_connection.text = ""; timeout_sec = waited_sec })
                ~on_request_write:ignore ~on_stdout_chunk:ignore ~on_stderr_chunk:ignore
                ~on_ended:(hand_over session)
            with
@@ -2217,7 +2212,19 @@ type wire =
       ; raw_stderr : string
       }
 
-let send_to_process request ~budget ~frame ~on_request_write ~on_stdout_chunk ~on_stderr_chunk =
+(* A request on its way out. [frame] gives the payload the time that was planned
+   for it, and [budget] is what the whole exchange may take then. Over ssh with
+   a deadline, what is left for the payload is known only once the machine is
+   ready, which can be a VM's boot later. [within] then makes the request again
+   for no more than those seconds. *)
+type outgoing =
+  { frame : string
+  ; budget : float
+  ; within : float -> (Keeper_ssh_connection.request, string) result
+  }
+
+let send_to_process request ~outgoing:{ frame; budget; within = _ } ~on_request_write
+      ~on_stdout_chunk ~on_stderr_chunk =
   on_request_write ();
   let status, stdout, raw_stderr =
     Process_eio.run_argv_with_stdin_held_open_and_status_split
@@ -2231,8 +2238,8 @@ let send_to_process request ~budget ~frame ~on_request_write ~on_stdout_chunk ~o
   Wire_answered { ended = Wire_status status; stdout; raw_stderr }
 ;;
 
-let send_to_agent t agent ~budget ~frame ~on_request_write ~on_stdout_chunk
-      ~on_stderr_chunk =
+let send_to_agent t agent ~outgoing:{ frame; budget; within = _ } ~on_request_write
+      ~on_stdout_chunk ~on_stderr_chunk =
   match
     run_agent_socket t ~on_request_write ~on_stdout_chunk ~on_stderr_chunk ~budget_sec:budget agent
       (Keeper_guest_socket.Run { frame })
@@ -2250,19 +2257,22 @@ let send_to_agent t agent ~budget ~frame ~on_request_write ~on_stdout_chunk
 
 (* [session] is the slot of this request. *)
 let send_over_ssh (openssh : openssh) lease ~base_path ~trace ~(answer : probe_answer option)
-      ~session ~deadline ~budget ~frame ~on_request_write
+      ~session ~deadline ~(outgoing : outgoing) ~on_request_write
       ~on_stdout_chunk ~on_stderr_chunk =
+  let left deadline = Monotonic_deadline.remaining_seconds deadline -. finish_allowance_sec in
   let ready_within_sec =
     match deadline with
-    | None -> Keeper_ssh_connection.answers_within_sec
-    | Some deadline ->
-      Monotonic_deadline.remaining_seconds deadline -. budget
-      |> Float.min Keeper_ssh_connection.answers_within_sec
-      |> Float.max 0.
+    | None -> answer_sec ()
+    | Some deadline -> left deadline |> Float.min (answer_sec ()) |> Float.max 0.
+  in
+  let request () =
+    match deadline with
+    | None -> Ok { Keeper_ssh_connection.text = outgoing.frame; timeout_sec = outgoing.budget }
+    | Some deadline -> outgoing.within (left deadline)
   in
   let send command on_request_write =
     Keeper_ssh_connection.run lease ~command
-      ~ready_line ~ready_within_sec ~timeout_sec:budget ~request:frame ~on_request_write
+      ~ready_line ~ready_within_sec ~request ~on_request_write
       ~on_stdout_chunk ~on_stderr_chunk ~on_ended:(hand_over session)
   in
   let command = ssh_command openssh Run_shim in
@@ -2515,15 +2525,15 @@ let runner_for_root ?(purpose = Keeper_command) ?(stdout_mode = Text_capture)
         unavailable reason;
         record_unsent_for ~purpose t failure;
         transport_failed ~failure:Not_sent (preflight_failure_text failure)
-      | Start (Ok (v, answer, send), timeout_sec) ->
-      (* The frame carries the payload time, so it is built once the slot is
-         held and that time is known. *)
+      | Start (Ok (v, answer, send), planned_sec) ->
+      (* What the payload gets in the end. *)
+      let payload_sec = ref planned_sec in
       let acceptance_frame =
         (* A v2 frame cannot carry the request, so a probe that changed
            between the two reads never yields a frame that cannot be encoded. *)
         acceptance_requested_of_probe ~v answer
       in
-      let request : Exec_ssh_protocol.request =
+      let request timeout_sec : Exec_ssh_protocol.request =
         { v
         ; argv
         ; env
@@ -2536,7 +2546,25 @@ let runner_for_root ?(purpose = Keeper_command) ?(stdout_mode = Text_capture)
         ; live_paths
         }
       in
-      (match Exec_ssh_protocol.encode_request request ~stdin with
+      let encode timeout_sec = Exec_ssh_protocol.encode_request (request timeout_sec) ~stdin in
+      let budget_for timeout_sec =
+        match carrier, deadline with
+        | Ssh_client _, Some _ -> finish_allowance_sec +. timeout_sec
+        (* A machine that is only slow has as long to say that the
+           payload ended as it has for any other answer. *)
+        | Ssh_client _, None -> answer_sec () +. timeout_sec
+        | (Local_process _ | Guest_agent _), (Some _ | None) -> local_wall_budget t timeout_sec
+      in
+      let within left =
+        if left <= 0.
+        then Error "the machine was ready too late for the request's deadline"
+        else (
+          payload_sec := Float.min planned_sec left;
+          encode !payload_sec
+          |> Result.map (fun text ->
+            { Keeper_ssh_connection.text; timeout_sec = budget_for !payload_sec }))
+      in
+      (match encode planned_sec with
        | Error error -> transport_failed ~failure:Not_sent error
        | Ok frame ->
          if Atomic.compare_and_set t.shared.first_dispatch_logged false true
@@ -2581,17 +2609,6 @@ let runner_for_root ?(purpose = Keeper_command) ?(stdout_mode = Text_capture)
            let receive_stderr bytes =
              deliver_stderr_payload (fun () -> stream_stderr_chunk stderr_stream bytes)
            in
-           let budget =
-             match carrier, deadline with
-             | Ssh_client _, Some _ -> finish_allowance_sec +. timeout_sec
-             (* A machine that is only slow has as long to say that the
-                payload ended as it has for any other answer. *)
-             | Ssh_client _, None ->
-               Float.max Keeper_ssh_connection.answers_within_sec
-                 (local_wall_budget t timeout_sec)
-             | (Local_process _ | Guest_agent _), (Some _ | None) ->
-               local_wall_budget t timeout_sec
-           in
            let on_request_write () =
              unavailable
                (Transport_unavailable
@@ -2601,9 +2618,10 @@ let runner_for_root ?(purpose = Keeper_command) ?(stdout_mode = Text_capture)
             | Ssh_client _ -> unavailable Connection_not_ready
             | Local_process _ | Guest_agent _ -> ());
            let wire =
-             send ~budget ~frame ~on_request_write ~on_stdout_chunk:receive_stdout
-               ~on_stderr_chunk:receive_stderr
+             send ~outgoing:{ frame; budget = budget_for planned_sec; within } ~on_request_write
+               ~on_stdout_chunk:receive_stdout ~on_stderr_chunk:receive_stderr
            in
+           let budget = budget_for !payload_sec in
            (* No byte of the request was written, so it cannot have run. *)
            let not_sent ?prefix_stderr failure =
              let failure = map_preflight_failure_text (transport_error t) failure in
@@ -2693,7 +2711,7 @@ let runner_for_root ?(purpose = Keeper_command) ?(stdout_mode = Text_capture)
                    (transport_failed ~failure:Transport_failed ~stdout ~prefix_stderr:payload_stderr error)
                | Ok trailer
                  when trailer.timed_out && status = Unix.WEXITED 0 ->
-                 let error = remote_timeout_error t timeout_sec in
+                 let error = remote_timeout_error t !payload_sec in
                  settle (failed Remote_timeout error)
                    (transport_failed ~failure:Remote_timeout ~stdout ~prefix_stderr:payload_stderr error)
                | Ok { shim_error = Some error; _ }

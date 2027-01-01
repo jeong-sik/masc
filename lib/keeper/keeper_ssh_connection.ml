@@ -15,8 +15,9 @@ type limits =
   ; answers_within_sec : float
   }
 
-let answers_within_sec = 60.
-let limits ~opens_within_sec = { opens_within_sec; serves_for_sec = 1800.; answers_within_sec }
+let limits ~opens_within_sec ~answers_within_sec =
+  { opens_within_sec; serves_for_sec = 1800.; answers_within_sec }
+;;
 
 type cause =
   | Host_failure of string
@@ -407,6 +408,12 @@ type unready =
   | Other_first_line of string
   | Ended_before_ready of Unix.process_status option
   | Failed_before_ready of string
+  | Withdrawn of string
+
+type request =
+  { text : string
+  ; timeout_sec : float
+  }
 
 type outcome =
   | Not_ready of
@@ -432,7 +439,7 @@ type outcome =
 
 (* What the fiber of an [ssh -S] hands to the fiber that called {!run}. *)
 type step =
-  | Ready of unit Eio.Promise.u  (* the request is written once this is resolved *)
+  | Ready of string Eio.Promise.u  (* the request is written once this is resolved *)
   | Over of (stdout:string -> stderr:string -> outcome)
 
 type event =
@@ -456,7 +463,8 @@ let refused = function
           ( Ended_before_ready None
           | Ready_line_late
           | Other_first_line _
-          | Failed_before_ready _ )
+          | Failed_before_ready _
+          | Withdrawn _ )
       ; connection = _
       ; stderr = _
       }
@@ -484,7 +492,7 @@ let write_request output request =
 (* One [ssh -S], from its start until it is gone, in a fiber of the server.
    [gone] is resolved when nobody listens to [tell] any more. The result is for
    a caller that still does. *)
-let converse t ~connection ~socket ~phase ~command ~ready_line ~request ~gone ~tell =
+let converse t ~connection ~socket ~phase ~command ~ready_line ~gone ~tell =
   let written = ref false in
   let not_sent ?connection cause ~stdout:_ ~stderr = Not_ready { cause; stderr; connection } in
   let lost reason =
@@ -515,9 +523,14 @@ let converse t ~connection ~socket ~phase ~command ~ready_line ~request ~gone ~t
   let exchange ~input ~output =
     let go, set_go = Eio.Promise.create () in
     tell (Step (Ready set_go));
-    Eio.Fiber.first (fun () -> Eio.Promise.await go) (fun () -> Eio.Promise.await gone);
-    if not (Eio.Promise.is_resolved gone)
-    then (
+    match
+      Eio.Fiber.first
+        (fun () -> Some (Eio.Promise.await go))
+        (fun () ->
+          Eio.Promise.await gone;
+          None)
+    with
+    | Some request when not (Eio.Promise.is_resolved gone) ->
       written := true;
       Watched_work.run
         ~watcher:(fun () ->
@@ -526,7 +539,8 @@ let converse t ~connection ~socket ~phase ~command ~ready_line ~request ~gone ~t
             (fun () ->
               write_request output request;
               Eio.Fiber.await_cancel ()))
-        (fun () -> read_to_end input (fun chunk -> tell (Stdout chunk))))
+        (fun () -> read_to_end input (fun chunk -> tell (Stdout chunk)))
+    | Some _ | None -> ()
   in
   let talk ~input ~output =
     let first =
@@ -587,7 +601,7 @@ let converse t ~connection ~socket ~phase ~command ~ready_line ~request ~gone ~t
   | exn -> lost (Printexc.to_string exn)
 ;;
 
-let run lease ~command ~ready_line ~ready_within_sec ~timeout_sec ~request ~on_request_write
+let run lease ~command ~ready_line ~ready_within_sec ~request ~on_request_write
     ~on_stdout_chunk ~on_stderr_chunk ~on_ended =
   let t = lease.owner in
   check_domain t;
@@ -617,7 +631,7 @@ let run lease ~command ~ready_line ~ready_within_sec ~timeout_sec ~request ~on_r
     connection.commands <- connection.commands + 1;
     Eio.Fiber.fork_daemon ~sw:t.sw (fun () ->
       let ending =
-        converse t ~connection ~socket:lease.socket ~phase ~command ~ready_line ~request ~gone ~tell
+        converse t ~connection ~socket:lease.socket ~phase ~command ~ready_line ~gone ~tell
       in
       connection.commands <- connection.commands - 1;
       adopt t (Plan.leave t.plan connection);
@@ -647,10 +661,15 @@ let run lease ~command ~ready_line ~ready_within_sec ~timeout_sec ~request ~on_r
       | Some (Over outcome) ->
         outcome ~stdout:(Exec_buffer.render stdout) ~stderr:(Exec_buffer.render stderr)
       | Some (Ready go) ->
-        on_request_write ();
-        Eio.Promise.resolve go ();
-        follow ~within_sec:timeout_sec ~late:(fun () ->
-          Timed_out { stdout = Exec_buffer.render stdout; stderr = Exec_buffer.render stderr })
+        (match request () with
+         | Error reason ->
+           Not_ready
+             { cause = Withdrawn reason; stderr = Exec_buffer.render stderr; connection = None }
+         | Ok { text; timeout_sec } ->
+           on_request_write ();
+           Eio.Promise.resolve go text;
+           follow ~within_sec:timeout_sec ~late:(fun () ->
+             Timed_out { stdout = Exec_buffer.render stdout; stderr = Exec_buffer.render stderr }))
     in
     Fun.protect
       ~finally:(fun () -> Eio.Promise.resolve set_gone ())

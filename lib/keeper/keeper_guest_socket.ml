@@ -129,7 +129,9 @@ type outcome =
       ; stderr : string
       }
 
-let hello_wait_sec = 1.0
+(* A connection made before the agent listens can stay silent for good. The
+   next one waits twice as long, for an agent that is only slow. *)
+let first_hello_wait_sec = 1.0
 
 (* A connection made before the agent listens usually ends within a few
    milliseconds (measured 2026-11-03). Without a pause the loop would ask the
@@ -252,6 +254,7 @@ let read_hello connection flow buffer inbox =
    Both connection and hello waits spend the original connect deadline. *)
 let with_accepted_connection ~net ~clock ~connection ~accept ~socket ~connect_deadline
     ~attempts exchange =
+  let hello_wait_sec = ref first_hello_wait_sec in
   let try_connect ~remaining =
     incr attempts;
     Eio.Switch.run @@ fun sw ->
@@ -267,12 +270,14 @@ let with_accepted_connection ~net ~clock ~connection ~accept ~socket ~connect_de
     | Ok (Ok flow) ->
       let buffer = Cstruct.create read_size in
       let inbox = { bytes = ""; pos = 0 } in
-      let wait = Float.min hello_wait_sec (connect_deadline -. Eio.Time.now clock) in
+      let wait = Float.min !hello_wait_sec (connect_deadline -. Eio.Time.now clock) in
       if wait <= 0. then Retry "the connect budget ran out before the hello"
       else
         match Eio.Time.with_timeout clock wait
                 (fun () -> Ok (read_hello connection flow buffer inbox)) with
-        | Error `Timeout -> Retry (Printf.sprintf "no hello within %.1fs" wait)
+        | Error `Timeout ->
+          hello_wait_sec := 2. *. !hello_wait_sec;
+          Retry (Printf.sprintf "no hello within %.1fs" wait)
         | Ok (Retry detail) -> Retry detail
         | Ok (Finished (Error refusal)) -> Finished (Error refusal)
         | Ok (Finished (Ok hello)) ->

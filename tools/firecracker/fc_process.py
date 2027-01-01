@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from enum import Enum
 import fcntl
@@ -26,10 +26,6 @@ from fc_store import decode
 from provision import check_dependencies
 
 
-_API_TIMEOUT = 2.0
-_START_TIMEOUT = 10.0
-_STOP_TIMEOUT = 5.0
-_SAVE_TIMEOUT = 10.0
 _API_POLL_SECONDS = 0.05
 _MAX_INFO_BYTES = 64 * 1024
 _CREDENTIAL = struct.Struct("iII")  # Linux struct ucred
@@ -64,10 +60,11 @@ def identity(pid: int) -> Process:
     return Process(pid, int(fields[start_time_index]), boot)
 
 
-def exited(fd: int, timeout: float = 0) -> bool:
+def exited(fd: int, timeout: float | None = 0) -> bool:
+    """None waits for the end."""
     poller = select.poll()
     poller.register(fd, select.POLLIN)
-    events = poller.poll(max(0, round(timeout * 1000)))
+    events = poller.poll(None if timeout is None else max(0, round(timeout * 1000)))
     if any(event & select.POLLNVAL for _, event in events):
         raise Refusal("invalid process descriptor")
     return bool(events)
@@ -143,9 +140,10 @@ class State(Enum):
 
 
 def api_state(api: Path, generation: str, expected_pid: int) -> State:
-    """A matching pidfd alone cannot attest to a VM or a particular generation."""
+    """A matching pidfd alone cannot attest to a VM or a particular generation.
+
+    Firecracker answers or ends, and its end closes this connection."""
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
-        peer.settimeout(_API_TIMEOUT)
         peer.connect(str(api))
         cred = peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, _CREDENTIAL.size)
         pid, uid, _ = _CREDENTIAL.unpack(cred)
@@ -166,7 +164,6 @@ def api_state(api: Path, generation: str, expected_pid: int) -> State:
 def verify_absent(api: Path) -> None:
     # A live listener contradicts a dead pid. Never reuse that work disk.
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
-        peer.settimeout(_API_TIMEOUT)
         try:
             peer.connect(str(api))
         except (FileNotFoundError, ConnectionRefusedError):
@@ -192,17 +189,32 @@ def _agent_chunk(answers: BinaryIO) -> tuple[int, bytes]:
     raise Refusal("the guest agent did not answer")
 
 
-def save_work_disk(vsock: Path) -> None:
-    """Have the guest's agent put everything that was written to the work disk on it."""
+def save_work_disk(vsock: Path, within: float | None) -> None:
+    """Have the guest's agent put everything that was written to the work disk on it.
+
+    [within] is how long that may take in all. None leaves it to whoever runs
+    this process."""
+    until = None if within is None else monotonic() + within
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
-        peer.settimeout(_API_TIMEOUT)
+        def wait_no_longer() -> None:
+            if until is not None:
+                left = until - monotonic()
+                if left <= 0:
+                    # A timeout of 0 would not wait at all, and read nothing.
+                    raise TimeoutError("the guest agent did not answer in time")
+                peer.settimeout(left)
+
+        wait_no_longer()
         peer.connect(str(vsock))
         peer.sendall(b"CONNECT %d\n" % _AGENT_PORT)
         with peer.makefile("rb") as answers:
-            if not answers.readline(32).startswith(b"OK ") or _agent_chunk(answers)[0] != _HELLO:
+            if not answers.readline(32).startswith(b"OK "):
+                raise Refusal("the guest agent did not answer")
+            wait_no_longer()
+            if _agent_chunk(answers)[0] != _HELLO:
                 raise Refusal("the guest agent did not answer")
             peer.sendall(b"S")
-            peer.settimeout(_SAVE_TIMEOUT)
+            wait_no_longer()
             kind, payload = _agent_chunk(answers)
     if kind == _UNSAVED:
         raise Refusal(payload.decode(errors="replace"))
@@ -211,18 +223,10 @@ def save_work_disk(vsock: Path) -> None:
 
 
 def terminate(fd: int, *, force: bool) -> None:
-    try:
-        signal.pidfd_send_signal(fd, signal.SIGTERM)
-        if exited(fd, _STOP_TIMEOUT):
-            return
-        if force:
-            signal.pidfd_send_signal(fd, signal.SIGKILL)
-            if exited(fd, _STOP_TIMEOUT):
-                return
-        raise Refusal("Firecracker has not stopped")
-    except ProcessLookupError:
-        if not exited(fd):
-            raise
+    """Return once the process is gone. A busy host takes a while to take its memory back."""
+    with suppress(ProcessLookupError):
+        signal.pidfd_send_signal(fd, signal.SIGKILL if force else signal.SIGTERM)
+    exited(fd, None)
 
 
 @contextmanager
@@ -270,8 +274,9 @@ def _child(read: int, write: int, leases: tuple[int, ...], argv: tuple[str, ...]
 
 
 def _await_api(fd: int, pid: int, run: Path, generation: str) -> None:
-    until = monotonic() + _START_TIMEOUT
-    while monotonic() < until:
+    # Firecracker gets there or ends. A host without a free CPU delays both,
+    # so how long to wait is for whoever runs the launcher.
+    while True:
         try:
             state = api_state(run / "api", generation, pid)
         except (FileNotFoundError, ConnectionRefusedError):
@@ -287,7 +292,6 @@ def _await_api(fd: int, pid: int, run: Path, generation: str) -> None:
                 f"Firecracker exited before the API was running (status {detail}). "
                 "Check the kernel, rootfs, TAP and KVM permissions."
             )
-    raise Refusal("Firecracker API did not reach Running")
 
 
 def launch(command: tuple[str, ...], run: Path, generation: str, disk: Path,

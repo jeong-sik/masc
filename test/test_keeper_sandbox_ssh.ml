@@ -104,6 +104,11 @@ let release_path frame_path = frame_path ^ ".release"
 (* Much longer than any test waits. *)
 let forever_sec = 600.0
 
+(* Longer than a login and the start of a command are given of a deadline. The
+   connection to a pool of VMs stays open while a VM without work ends, so it
+   is a command that waits for the next boot. *)
+let vm_boot_sec = 7.0
+
 (* What ssh does before the machine's shell runs a command. It is a child of
    the ssh, whose pid the shim keeps. *)
 let client_main () =
@@ -128,6 +133,7 @@ let client_main () =
     save_early_request frame_path ~within:forever_sec;
     exit 1
   | "slow-start", false, false -> Unix.sleepf 1.5
+  | "vm-boot", false, false -> Unix.sleepf vm_boot_sec
   | _ -> ()
 ;;
 
@@ -164,7 +170,7 @@ let stub_main () =
       }
   in
   match mode with
-  | "slow-start" ->
+  | "slow-start" | "vm-boot" ->
     write_all Unix.stderr (trailer ~exit:0 ());
     exit 0
   | "exit3" ->
@@ -615,7 +621,7 @@ let test_nothing_is_sent_before_the_machine_is_ready () =
      | Ok _ -> ()
      | Error error -> fail error);
     let receipt = ref None in
-    let seconds = Keeper_sandbox_remote.dispatch_overhead_sec state +. 10.0 in
+    let seconds = Keeper_sandbox_remote.dispatch_overhead_sec state +. 8.0 in
     let deadline = Monotonic_deadline.after ~seconds in
     let runner =
       Keeper_sandbox_remote.runner ~on_receipt:(fun value -> receipt := Some value) ~deadline
@@ -624,10 +630,10 @@ let test_nothing_is_sent_before_the_machine_is_ready () =
     let status, stdout, stderr = run_request runner () in
     check bool (mode ^ ": back before the deadline") false (Monotonic_deadline.passed deadline);
     let recorded = (Keeper_sandbox_remote.report state).last_dispatch in
-    !receipt, recorded, status, stdout, stderr, frame_path
+    !receipt, recorded, status, stdout, stderr, frame_path, seconds
   in
   let sent_nothing (mode, said) =
-    let receipt, recorded, _, stdout, stderr, frame_path = run mode in
+    let receipt, recorded, _, stdout, stderr, frame_path, _ = run mode in
     check bool (mode ^ ": not sent") true
       (receipt
        = Some
@@ -644,17 +650,27 @@ let test_nothing_is_sent_before_the_machine_is_ready () =
   in
   List.iter sent_nothing
     [ "session-refused", "Session open refused by peer"; "other-line", "Welcome to build-box" ];
-  (* The two that take seconds, side by side: a machine that never says it is
-     ready, and one that starts a command later than ssh may take to connect. *)
-  Eio.Fiber.both
-    (fun () -> sent_nothing ("silent", "did not say it was ready"))
-    (fun () ->
-       let _, _, status, _, _, frame_path = run "slow-start" in
-       check status_testable "a slow start still gets its request run" (Unix.WEXITED 0) status;
-       check bool "the machine had it" true (Sys.file_exists frame_path));
+  (* The three that take seconds, side by side: a machine that never says it is
+     ready, one that starts a command later than ssh may take to connect, and
+     one that has to boot a VM for it. *)
+  Eio.Fiber.all
+    [ (fun () -> sent_nothing ("silent", "did not say it was ready"))
+    ; (fun () ->
+        let _, _, status, _, _, frame_path, _ = run "slow-start" in
+        check status_testable "a slow start still gets its request run" (Unix.WEXITED 0) status;
+        check bool "the machine had it" true (Sys.file_exists frame_path))
+    ; (fun () ->
+        let _, _, status, _, _, frame_path, seconds = run "vm-boot" in
+        check status_testable "a VM's boot is waited for" (Unix.WEXITED 0) status;
+        match Exec_ssh_protocol.decode_request (read_file frame_path) with
+        | Error error -> fail error
+        | Ok (request, _) ->
+          check bool "and the command has what the boot left of the deadline" true
+            (request.timeout_sec > 0. && request.timeout_sec <= seconds -. vm_boot_sec))
+    ];
   let silent = waiting_pid (Filename.concat base_path "silent/frame") in
   eventually ~clock "the silent ssh ended" (fun () -> gone silent);
-  let receipt, recorded, _, _, _, frame_path = run "connection-lost" in
+  let receipt, recorded, _, _, _, frame_path, _ = run "connection-lost" in
   check bool "a request that left stays unknown" true
     (receipt
      = Some

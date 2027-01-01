@@ -365,12 +365,13 @@ let test_the_payload_budget_is_the_shims () =
 
 (* The probe answers first on connection 0, so the runner reads the shim's
    major from it and does not probe again. The request's next four
-   connections get no hello, so its hello comes about 4.4 s into its 5 s
+   connections get no hello, so its hello comes about 7.3 s into its 8 s
    connect budget. The request still has its own budget and the shim's
    margin after it, so the shim, not the host, stops the payload. *)
 let test_a_late_hello_leaves_the_request_its_budget () =
   need_effect_box ();
-  with_proxy ~mode:(Late_hello { answered_first = 1; silent_connections = 4 })
+  with_proxy ~mode:(Late_hello { answered_first = 1; silent_connections = 3 })
+    ~connect_timeout_sec:8
   @@ fun session ->
   (match Remote.For_testing.run_probe session.endpoint with
    | Ok _ -> ()
@@ -380,7 +381,7 @@ let test_a_late_hello_leaves_the_request_its_budget () =
          { failure = Masc_exec.Sandbox_target.Payload_timed_out; _ }
      , _ ) -> ()
    | outcome, _ -> fail (describe outcome));
-  check int "the probe's connection, four silent ones, then the request's" 6
+  check int "the probe's connection, three silent ones, then the request's" 5
     (session.connections ())
 
 (* No answer reaches the host, so its own budget (connect + T + 4 s) ends the
@@ -570,9 +571,26 @@ let test_a_socket_with_no_agent_is_replaced () =
     Agent.check_agent ~host_socket:(Filename.concat dir "absent.sock") ~expected
       ~connect_budget_sec:1.0 ~budget_sec:timeout_sec
   with
-  | Agent.Agent_unusable reason ->
+  | Agent.Agent_silent reason ->
     check bool "the reason says no hello came" true (contains ~needle:"no hello" reason)
   | other -> fail (describe_check other)
+
+(* Only a guest that says nothing is ended without being asked to save. *)
+let test_an_agent_that_said_hello_is_not_silent () =
+  let { socket = agent_socket; _ } = the_agent () in
+  with_temp_dir
+  @@ fun dir ->
+  let host_socket = Filename.concat dir "proxy.sock" in
+  with_eio
+  @@ fun ~sw ~net ~clock:_ ->
+  let connections =
+    proxy ~sw ~net ~connection:Keeper_guest_socket.Published_socket ~agent_socket
+      ~mode:Drop_answers host_socket
+  in
+  (match Agent.check_agent ~host_socket ~expected ~connect_budget_sec:2.0 ~budget_sec:2.0 with
+   | Agent.Agent_unusable _ -> ()
+   | other -> fail (describe_check other));
+  check int "one connection was enough" 1 (connections ())
 
 (* Neither case says anything about the guest, so neither replaces it. *)
 let test_a_check_that_could_not_ask_replaces_nothing () =
@@ -643,6 +661,8 @@ let () =
             test_an_agent_whose_hello_is_refused_is_replaced
         ; test_case "a socket with no agent is replaced" `Quick
             test_a_socket_with_no_agent_is_replaced
+        ; test_case "an agent that said hello is not silent" `Quick
+            test_an_agent_that_said_hello_is_not_silent
         ; test_case "a check that could not ask replaces nothing" `Quick
             test_a_check_that_could_not_ask_replaces_nothing
         ] )

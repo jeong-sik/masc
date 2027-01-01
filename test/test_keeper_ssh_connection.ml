@@ -220,6 +220,7 @@ let unready_text = function
   | Ssh.Ended_before_ready None -> "ended"
   | Ssh.Ended_before_ready (Some status) -> status_text status
   | Ssh.Failed_before_ready detail -> "failed: " ^ detail
+  | Ssh.Withdrawn reason -> "withdrawn: " ^ reason
 
 let connection_text = function
   | None -> ""
@@ -256,7 +257,7 @@ type server =
   ; sockets : string list ref  (* one for every ssh, the last one first *)
   }
 
-let limits = Ssh.limits ~opens_within_sec:20.
+let limits = Ssh.limits ~opens_within_sec:20. ~answers_within_sec:60.
 
 let socket_of control =
   List.find_map
@@ -323,8 +324,8 @@ let expect_changes server expected =
 
 (* Checks of every command that its caller heard of the request being written
    when it was, and of all the output the outcome has. *)
-let send ?command ?(ready_within_sec = 20.) ?(timeout_sec = 40.) ?(on_stdout_chunk = ignore)
-    ?(on_ended = ignore) server request =
+let send ?command ?(ready_within_sec = 20.) ?(timeout_sec = 40.) ?withdrawn
+    ?(on_stdout_chunk = ignore) ?(on_ended = ignore) server request =
   let command = Option.value command ~default:(ready_then_shim server.machine) in
   let writes = ref 0 in
   let heard_stdout = Buffer.create 64 in
@@ -341,7 +342,11 @@ let send ?command ?(ready_within_sec = 20.) ?(timeout_sec = 40.) ?(on_stdout_chu
   | Error (Ssh.No_connection { cause; said = _ }) -> "no connection: " ^ cause_text cause
   | Ok lease ->
     let outcome =
-      Ssh.run lease ~command ~ready_line:"ready" ~ready_within_sec ~timeout_sec ~request
+      Ssh.run lease ~command ~ready_line:"ready" ~ready_within_sec
+        ~request:(fun () ->
+          match withdrawn with
+          | Some reason -> Error reason
+          | None -> Ok { Ssh.text = request; timeout_sec })
         ~on_request_write:(fun () -> incr writes)
         ~on_stdout_chunk:(fun chunk ->
           Buffer.add_string heard_stdout chunk;
@@ -368,7 +373,7 @@ type command =
   ; outcome : string Eio.Promise.t
   }
 
-let start ?command ?ready_within_sec ?timeout_sec ?(listen = ignore) server script =
+let start ?command ?ready_within_sec ?timeout_sec ?withdrawn ?(listen = ignore) server script =
   let output = Buffer.create 64 in
   let printed, set_printed = Eio.Promise.create () in
   let ended, set_ended = Eio.Promise.create () in
@@ -382,7 +387,7 @@ let start ?command ?ready_within_sec ?timeout_sec ?(listen = ignore) server scri
            Eio.Promise.await stopped;
            "stopped")
          (fun () ->
-           send ?command ?ready_within_sec ?timeout_sec server
+           send ?command ?ready_within_sec ?timeout_sec ?withdrawn server
              (request server.machine script)
              ~on_stdout_chunk:(fun chunk ->
                Buffer.add_string output chunk;
@@ -441,7 +446,8 @@ let test_a_released_lease_starts_no_command () =
   let writes = ref 0 and ends = ref 0 in
   let outcome =
     Ssh.run lease ~command:(ready_then_shim machine) ~ready_line:"ready"
-      ~ready_within_sec:20. ~timeout_sec:40. ~request:(request machine run_marker)
+      ~ready_within_sec:20.
+      ~request:(fun () -> Ok { Ssh.text = request machine run_marker; timeout_sec = 40. })
       ~on_request_write:(fun () -> incr writes)
       ~on_stdout_chunk:ignore ~on_stderr_chunk:ignore ~on_ended:(fun () -> incr ends)
   in
@@ -686,6 +692,15 @@ let test_ready_line_late () =
     start server run_marker ~command:(ready_after 2. machine) ~ready_within_sec:1.
   in
   check string "its caller had less time" "not sent, late" (Eio.Promise.await command.outcome);
+  expect_place_free server command;
+  expect_not_run server
+
+let test_a_withdrawn_request () =
+  with_machine ~sshd_options:one_at_a_time @@ fun machine ->
+  with_server machine @@ fun server ->
+  let command = start server run_marker ~withdrawn:"no time left" in
+  check string "its caller had nothing to send" "not sent, withdrawn: no time left"
+    (Eio.Promise.await command.outcome);
   expect_place_free server command;
   expect_not_run server
 
@@ -978,6 +993,7 @@ let () =
           ; case "had a slow start" test_slow_start
           ; case "has a listener that never returns" test_listener_hangs
           ; case "had no ready line in its caller's time" test_ready_line_late
+          ; case "was withdrawn when the machine was ready" test_a_withdrawn_request
           ; case "began with another line" test_other_first_line
           ] )
       ; ( "a silent connection"

@@ -34,13 +34,8 @@ type limits =
         [ServerAliveInterval]. This is for a shell or a shim that hangs. *)
   }
 
-val limits : opens_within_sec:float -> limits
-(** The other two as the RFC sets them: 30 minutes (D1) and
-    {!answers_within_sec}. *)
-
-val answers_within_sec : float
-(** A minute, also for a caller that waits for an answer on an open
-    connection. *)
+val limits : opens_within_sec:float -> answers_within_sec:float -> limits
+(** The third as the RFC sets it: 30 minutes (D1). *)
 
 (** Why a connection is over. *)
 type cause =
@@ -118,6 +113,13 @@ type unready =
       (** Its stdout ended first. [None] when its exit was not read. *)
   | Failed_before_ready of string
       (** Starting it, or reading what it wrote, failed as the text says. *)
+  | Withdrawn of string
+      (** It was ready, and the caller had nothing to send any more. *)
+
+type request =
+  { text : string
+  ; timeout_sec : float  (** How long the command may take from then on. *)
+  }
 
 (** [connection] says why the connection is over when its end ended the
     [ssh -S], which itself never says why. *)
@@ -136,7 +138,7 @@ type outcome =
   | Timed_out of
       { stdout : string
       ; stderr : string
-      }  (** [timeout_sec] ran out. The request may have been written. *)
+      }  (** Its [timeout_sec] ran out. The request may have been written. *)
   | Broken of
       { reason : string
       ; stdout : string
@@ -152,17 +154,17 @@ val run :
   command:string ->
   ready_line:string ->
   ready_within_sec:float ->
-  timeout_sec:float ->
-  request:string ->
+  request:(unit -> (request, string) result) ->
   on_request_write:(unit -> unit) ->
   on_stdout_chunk:(string -> unit) ->
   on_stderr_chunk:(string -> unit) ->
   on_ended:(unit -> unit) ->
   outcome
 (** Run [command], for the machine's shell, which has to print [ready_line]
-    first. [request] is written after that line, once [on_request_write] has
-    returned. The input then stays open until the command has ended.
-    [timeout_sec] counts from the ready line.
+    first. [request] is asked for when that line has come, so what it gives can
+    depend on how long that took. An [Error] ends the command unsent. The text
+    is written once [on_request_write] has returned, and the input then stays
+    open until the command has ended.
 
     Every callback but [on_ended] runs in the caller's fiber, and none is left
     running. No more output is read while one runs. An exception out of a

@@ -6,9 +6,12 @@ import argparse
 from collections.abc import Sequence
 import http.client
 import json
+import math
 import os
 from pathlib import Path
+import signal
 import sys
+from types import FrameType
 from typing import NoReturn
 
 from boot_plan import Refusal, Volume, validate_plan, workspace_hash
@@ -35,8 +38,16 @@ class Options(argparse.Namespace):
     name: str
     generation: str | None
     owner_pid: int | None
+    save_within_sec: float | None
     tail: int
     compute_path: Path
+
+
+def seconds(value: str) -> float:
+    number = float(value)
+    if not 0 <= number < math.inf:
+        raise ValueError(value)
+    return number
 
 
 def arguments(argv: Sequence[str]) -> Options:
@@ -69,6 +80,7 @@ def arguments(argv: Sequence[str]) -> Options:
     boot = commands.add_parser("ensure", allow_abbrev=False, help="consume one Keeper boot request on stdin")
     boot.add_argument("--replace-generation", dest="generation",
                       help="replace only this unresponsive agent's generation")
+    ending = [boot]
     for action in ("list", "inspect", "logs", "stop", "delete"):
         command = commands.add_parser(action, allow_abbrev=False)
         command.add_argument("--workspace", type=workspace_hash, help="full MASC workspace hash")
@@ -80,9 +92,20 @@ def arguments(argv: Sequence[str]) -> Options:
         if action in ("stop", "delete"):
             command.add_argument("--generation", help="refuse if this guest has been replaced")
             command.add_argument("--owner-pid", type=int, help="require this server or a dead owner")
+            ending.append(command)
         if action == "delete":
             command.add_argument("--force", action="store_true", required=True)
+    for command in ending:
+        command.add_argument("--save-within-sec", type=seconds,
+                             help="how long a running guest may take to save its work disk before it ends, "
+                             "0 to end it without asking (default: until it answers)")
     return parser.parse_args(argv, namespace=Options())
+
+
+def _leave(_signal: int, _frame: FrameType | None) -> NoReturn:
+    # MASC gave up on this launcher. Leave through the cleanup of whatever it
+    # does, which takes along a VM that has not come up or is being stopped.
+    sys.exit(128 + signal.SIGTERM)
 
 
 def dispatch(args: Options) -> int:
@@ -108,11 +131,14 @@ def dispatch(args: Options) -> int:
         check_host()
         print(json.dumps({"ready": True}))
         return 0
+    if args.action in ("ensure", "stop", "delete"):
+        signal.signal(signal.SIGTERM, _leave)
     if args.action == "ensure":
         command = check_host()
         store = open_store()
         plan = validate_plan(decode(sys.stdin.read()), store)
-        print(json.dumps([ensure(store, plan, command, replace_generation=args.generation)]))
+        print(json.dumps([ensure(store, plan, command, replace_generation=args.generation,
+                                 save_within=args.save_within_sec)]))
         return 0
     store = open_store()
     match args.action:
@@ -139,7 +165,7 @@ def dispatch(args: Options) -> int:
             if args.owner_pid is not None and args.owner_pid <= 0:
                 raise Refusal("owner PID must be positive")
             stop(store, args.workspace, args.name, args.generation, keeper=args.keeper, owner_pid=args.owner_pid,
-                 delete=args.action == "delete")
+                 delete=args.action == "delete", save_within=args.save_within_sec)
         case "volume":
             if args.workspace is None or args.keeper is None:
                 raise Refusal("volume deletion requires a workspace and Keeper")

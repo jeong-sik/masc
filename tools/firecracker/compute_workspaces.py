@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from enum import Enum, auto
 from http.client import HTTPException
@@ -13,7 +13,8 @@ import time
 from typing import Protocol
 
 from boot_plan import Refusal
-from compute_guest import GuestTransportError, Profile, WorkspaceSyncFailed
+from compute_guest import (Cancellation, Cancelled, GuestHandshakeTimeout, GuestTransportError, Profile,
+                           WorkspaceSyncFailed)
 from workspace_history import History
 
 
@@ -26,10 +27,16 @@ class Workspace:
 
 class Backend(Protocol):
     identity: str
+    silence_sec: int
 
-    def start_guest(self, name: str, profile: Profile, /) -> dict: ...
-    def sync_guest(self, guest: dict, *, starting: bool) -> None: ...
-    def release_guest(self, name: str, guest: dict | None, /) -> None: ...
+    def start_guest(self, name: str, profile: Profile, caller: Cancellation, /) -> dict: ...
+    def sync_guest(self, guest: dict, *, caller: Cancellation, within: float | None) -> None:
+        """The guest has [within] to say hello. None for one that starts: until its VM ends."""
+        ...
+
+    def release_guest(self, name: str, guest: dict | None, /, *, save: bool) -> None:
+        """[save] has the guest put what programs wrote since the last command on its disk first."""
+        ...
 
 
 class Budget(Protocol):
@@ -66,9 +73,9 @@ class Writeback(Enum):
     UNCONFIRMED = auto()
 
 
-def flush_workspace(backend: Backend, name: str, guest: dict) -> Writeback:
+def flush_workspace(backend: Backend, name: str, guest: dict, within: float) -> Writeback:
     try:
-        backend.sync_guest(guest, starting=False)
+        backend.sync_guest(guest, caller=Cancellation(), within=within)
     except (GuestTransportError, WorkspaceSyncFailed, OSError) as error:
         # Another syncfs on a new descriptor can succeed after an I/O
         # error without recovering the lost data. Never clear this result.
@@ -76,6 +83,32 @@ def flush_workspace(backend: Backend, name: str, guest: dict) -> Writeback:
                         name, guest["generation"], error)
         return Writeback.UNCONFIRMED
     return Writeback.CONFIRMED
+
+
+@dataclass
+class Silence:
+    """How long requests have waited for the guest's hello since it last answered.
+
+    Each can leave before it comes, and the next one goes on from there. Time
+    in which nobody waits does not count."""
+
+    waited: float = 0
+    waiting: int = 0
+    since: float = 0
+
+    def so_far(self) -> float:
+        return self.waited + (time.monotonic() - self.since if self.waiting else 0)
+
+    def enter(self):
+        self.waited, self.since = self.so_far(), time.monotonic()
+        self.waiting += 1
+
+    def leave(self):
+        self.waited, self.since = self.so_far(), time.monotonic()
+        self.waiting -= 1
+
+    def end(self):
+        self.waited, self.since = 0, time.monotonic()
 
 
 @dataclass
@@ -92,6 +125,42 @@ class Allocation:
     tickets: set[str] = field(default_factory=set)
     last_ticket: str | None = None
     terminal: bool = False
+    silence: Silence = field(default_factory=Silence)
+    # Everyone who waits for the guest while it is STARTING.
+    callers: list[Cancellation] = field(default_factory=list)
+
+    @contextmanager
+    def awaited_by(self, caller: Cancellation) -> Iterator[None]:
+        self.callers.append(caller)
+        try:
+            yield
+        finally:
+            self.callers.remove(caller)
+
+
+class Boot(Cancellation):
+    """Cancelled once nobody waits for the guest any more, or the service stops.
+
+    The request that started the boot can leave first. Another one that waits
+    for the same guest then keeps it."""
+
+    def __init__(self, workspaces: Workspaces, entry: Allocation):
+        super().__init__()
+        self.workspaces = workspaces
+        self.entry = entry
+
+    def check(self):
+        super().check()
+        with self.workspaces.changed:
+            if self.workspaces.stopping:
+                raise Cancelled()
+            for caller in self.entry.callers:
+                try:
+                    caller.check()
+                except Cancelled:
+                    continue
+                return
+        raise Cancelled()
 
 
 class Workspaces:
@@ -157,6 +226,36 @@ class Workspaces:
                 if entry.phase == Phase.READY and entry.guest is not None
             }
 
+    def ask(self, name: str, limit: float, greet: Callable[[float], None]):
+        """Have [greet] wait for the guest's hello, for as long as it is given. It gives
+        up once requests have waited [limit] in all since the guest last answered
+        any of them. A lease pins the allocation until return."""
+        with self.changed:
+            silence = self.allocations[name].silence
+            silence.enter()
+        heard = False
+        try:
+            while not heard:
+                with self.changed:
+                    left = limit - silence.so_far()
+                try:
+                    greet(left)
+                    heard = True
+                except GuestHandshakeTimeout:
+                    with self.changed:
+                        # Another request can have heard from it meanwhile.
+                        if silence.so_far() >= limit:
+                            raise
+        finally:
+            with self.changed:
+                silence.leave()
+                if heard:
+                    silence.end()
+
+    def heard(self, name: str):
+        with self.changed:
+            self.allocations[name].silence.end()
+
     @contextmanager
     def granted(self, name: str, *, delay: float, probe: bool, ticket: str | None) -> Iterator[None]:
         """Only after a descriptor handoff. A lease pins the allocation until return."""
@@ -218,10 +317,12 @@ class Workspaces:
             self.changed.notify_all()
         return True
 
-    def _take(self, owner: str, spec: Workspace, budget: Budget,
+    def _take(self, owner: str, spec: Workspace, budget: Budget, caller: Cancellation,
               terminal_generation: str | None) -> tuple[Allocation, Profile | None]:
         with self.changed:
             while not self.stopping:
+                # Its client can leave while it waits. Do not boot for nobody.
+                caller.check()
                 entry = self.allocations.get(owner)
                 # The operator confirmed this boot only. Never wait for
                 # another boot, create a guest, or evict a different VM.
@@ -251,17 +352,25 @@ class Workspaces:
                         return entry, profile
                     if not self.make_room(profile.cpus - cpus, profile.memory_mib - memory):
                         raise Refusal("no capacity for a workspace while other work is active")
-                self.changed.wait()
+                with nullcontext() if entry is None else entry.awaited_by(caller):
+                    self.changed.wait()
             raise Refusal("workspace service is stopping")
 
     def _release(self, name: str, entry: Allocation, backend: Backend, *, flush: bool):
-        # Readiness and sync already have their own deadlines. Only repeat
+        # Sync already has its own deadline. Only repeat
         # the generation-pinned teardown if its result was unconfirmed.
-        writeback = (flush_workspace(backend, name, entry.guest)
-                     if flush and entry.guest is not None else Writeback.NOT_REQUIRED)
+        left = backend.silence_sec - entry.silence.so_far()
+        if entry.guest is None or not flush:
+            writeback = Writeback.NOT_REQUIRED
+        elif left <= 0:
+            # Requests have already waited that long for an answer.
+            writeback = Writeback.UNCONFIRMED
+        else:
+            writeback = flush_workspace(backend, name, entry.guest, left)
         while True:
             try:
-                backend.release_guest(name, entry.guest)
+                # Asking a guest that did not manage to sync only takes as long again.
+                backend.release_guest(name, entry.guest, save=writeback == Writeback.CONFIRMED)
             except (HTTPException, OSError, ValueError):
                 logging.exception("Workspace %s release unconfirmed, retaining capacity", name)
                 with self.changed:
@@ -307,15 +416,17 @@ class Workspaces:
         self._release(name, entry, backend, flush=True)
 
     @contextmanager
-    def lease(self, name: str, spec: Workspace, budget: Budget, backend: Backend, *,
+    def lease(self, name: str, spec: Workspace, budget: Budget, backend: Backend, caller: Cancellation, *,
               terminal_generation: str | None = None) -> Iterator[dict]:
-        entry, boot = self._take(name, spec, budget, terminal_generation)
+        entry, boot = self._take(name, spec, budget, caller, terminal_generation)
         try:
             if boot is not None:
-                guest = backend.start_guest(name, boot)
-                entry.guest = guest
-                # Refuse an image without syncfs before the first write.
-                backend.sync_guest(guest, starting=True)
+                with entry.awaited_by(caller):
+                    waiting = Boot(self, entry)
+                    guest = backend.start_guest(name, boot, waiting)
+                    entry.guest = guest
+                    # Refuse an image without syncfs before the first write.
+                    backend.sync_guest(guest, caller=waiting, within=None)
                 with self.changed:
                     entry.phase = Phase.READY
                     entry.busy_since = time.monotonic()

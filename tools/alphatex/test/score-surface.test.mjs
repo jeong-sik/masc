@@ -173,6 +173,27 @@ test('long rests and a held note scroll to the correct occurrence without measur
   }
 })
 
+test('adding and undoing empty bars keeps earlier lines, but measures the changed last page again', () => {
+  const song = { ppq: 480, meters: [{ tick: 0, numerator: 4, denominator: 4 }] }
+  const state = score([note('first', 0, 64), note('last', 12 * 1920, 67)], { song })
+  const draw = (count, previous) => {
+    const pages = scorePages(song, count * 1920, 12)
+    const chart = scoreLayout({ ...state, pages }, 500, previous)
+    return { chart, rows: chart.visible(0, chart.height).rows }
+  }
+  const before = draw(13), after = draw(23, before.chart), fresh = draw(23)
+  assert.ok(after.chart.height > before.chart.height)
+  assert.equal(after.chart.height, fresh.chart.height)
+  assert.equal(after.rows[0], before.rows[0])
+  assert.deepEqual(after.rows, fresh.rows)
+  const end = after.chart.visible(after.chart.height - 200, after.chart.height)
+  assert.equal(atTick(end, 23 * 1920 - 1).bar.bar, 23)
+  const restored = draw(13, after.chart)
+  assert.deepEqual(restored.rows, before.rows)
+  assert.equal(restored.chart.height, before.chart.height)
+  assert.equal(atTick(restored.chart.at(13 * 1920), 13 * 1920), null)
+})
+
 test('an edit gives the score that a fresh layout gives, and keeps every row that looks the same', () => {
   const song = { ppq: 480, meters: [{ tick: 0, numerator: 4, denominator: 4 }] }
   const bars = 48, end = bars * 1920, pages = scorePages(song, end, 12)

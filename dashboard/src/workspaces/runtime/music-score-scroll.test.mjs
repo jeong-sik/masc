@@ -42,6 +42,7 @@ function editor(notes = Array.from({ length: bars }, (_, i) => note(i)), width =
     }),
     clearSelection: vi.fn(() => draw({ picked: new Set(), range: null, entry: null })),
     select: vi.fn(ids => draw({ picked: new Set(ids), entry: null })),
+    selectBeats: vi.fn(ids => draw({ picked: new Set(ids), entry: null })),
     selectRange: vi.fn(start => draw({ range: range(start), entry: null, picked: new Set() })),
     seek: vi.fn(tick => { surface.position(tick, true); draw({ tick }) }),
     place: vi.fn(entry => draw({ picked: new Set(), entry })),
@@ -235,6 +236,55 @@ it('reveals newly visible rows on a height change and paints only the last width
   surface.destroy()
   expect(frames.size).toBe(0)
   expect(deliveries.size).toBe(0)
+})
+
+it('engraves nearby systems, restores a picked TAB cell, and keeps the first line when the score grows', () => {
+  const notes = Array.from({ length: 14 * 16 }, (_, i) => ({ ...note(i, 120), tick: i * 120 }))
+  const { host, draw, initial, hit, surface, click, center, actions } = editor(notes)
+  const pages = count => scorePages(initial.song, count * ticks, 12)
+  draw({ pages: pages(14) })
+  const first = hit(0, 'tab')
+  expect(first).toBeTruthy()
+  expect(hit(9 * 16, 'tab')).toBeNull()
+  draw({ pages: pages(15) })
+  expect(hit(0, 'tab')).toBe(first)
+  surface.position(9 * ticks, true)
+  const target = hit(9 * 16, 'tab')
+  const point = center(target)
+  expect(point.y).toBeGreaterThan(0)
+  expect(point.y).toBeLessThan(host.clientHeight)
+  expect(hit(0)).toBeNull()
+  click(target)
+  expect(actions.pickAt).toHaveBeenCalledWith({ ids: ['n144'], tick: 9 * ticks, startTick: 9 * ticks })
+  surface.position(13 * ticks, true)
+  expect(hit(13 * 16, 'tab')).toBeTruthy()
+  expect(hit(9 * 16, 'tab')).toBeNull()
+  surface.position(9 * ticks, true)
+  expect(hit(9 * 16, 'tab').closest('.is-picked')).toBeTruthy()
+  expect(host.querySelector('[data-bar="10"].is-selected')).toBeTruthy()
+  expect(center(hit(9 * 16, 'tab')).x).toBe(point.x)
+  host.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', shiftKey: true, bubbles: true, cancelable: true }))
+  expect(actions.selectBeats).toHaveBeenCalledWith(['n144', 'n143'])
+  const previous = hit(143, 'tab')
+  expect(previous.closest('.is-picked')).toBeTruthy()
+  expect(center(previous).y).toBeGreaterThan(0)
+  expect(center(previous).y).toBeLessThan(host.clientHeight)
+})
+
+it('keeps the dragged fret when its line scrolls out and the destination line is drawn', () => {
+  const { host, initial, draw, hit, pointer, scroll, center, actions } = editor([note(0), note(11)], 390)
+  draw({ pages: scorePages(initial.song, 12 * ticks, 12) })
+  const tab = hit(0, 'tab')
+  expect(hit(11, 'tab')).toBeNull()
+  pointer(tab, 'pointerdown', center(tab))
+  scroll(Number(host.querySelector('svg').getAttribute('height')) - host.clientHeight)
+  expect(hit(0, 'tab')).toBeNull()
+  const { x, y } = center(hit(11, 'tab'))
+  // One string below the other open E, at the start of bar 12.
+  pointer(host, 'pointermove', { x, y: y + 16 })
+  pointer(host, 'pointerup', { x, y: y + 16 })
+  expect(actions.move).toHaveBeenCalledWith(['n0'], { tick: 11 * ticks, pitch: -5, string: 2 })
+  expect(actions.pickAt).not.toHaveBeenCalled()
 })
 
 it('scrolls past bar 12, keeps the clicked head and range in place, and restores them after a trip to bar 64', () => {

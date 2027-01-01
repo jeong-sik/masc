@@ -241,7 +241,8 @@ export function arrangementView(root, ruler, palette, actions) {
     head = overlay('ms-arr-head'),
     range = overlay('ms-arr-loop')
   const rulerCanvas = document.createElement('canvas')
-  let rulerSize
+  const rulerInk = document.createElement('canvas')
+  let rulerSize, rulerContext
   ruler.append(rulerCanvas, range, head)
   // One line crosses all lanes. Its containing block uses the width inside
   // the vertical scrollbar and grows with the rows, even while scrolled.
@@ -265,10 +266,16 @@ export function arrangementView(root, ruler, palette, actions) {
     // The grid can change on every bar paste while the ruler keeps its
     // width. The same resize observer that sizes lanes owns this metric.
     if (!rulerSize?.width || !rulerSize.height) rulerSize = rulerCanvas.getBoundingClientRect()
-    const result = paint(rulerCanvas, rulerSize)
-    if (!result) return
-    const { ctx, width, height } = result
-    ctx.font = canvasFont
+    const target = paint(rulerCanvas, rulerSize)
+    if (!target) return
+    // Even fillText with an unchanged font can flush style for the whole
+    // editor. Draw the marks off the page and copy the pixels at 1:1.
+    const layer = paint(rulerInk, rulerSize)
+    const { ctx, width, height, resized } = layer ?? target
+    if (rulerContext !== ctx || resized) {
+      ctx.font = canvasFont
+      rulerContext = ctx
+    }
     const colors = palette()
     for (const mark of marks(width)) {
       const x = Math.round((mark.tick / state.length) * width) + 0.5
@@ -276,6 +283,10 @@ export function arrangementView(root, ruler, palette, actions) {
       ctx.fillRect(x, height - 7, 1, 7)
       ctx.fillStyle = colors.secondary
       ctx.fillText(String(mark.bar), x + 4, height - 9)
+    }
+    if (layer) {
+      target.ctx.setTransform(1, 0, 0, 1, 0, 0)
+      target.ctx.drawImage(rulerInk, 0, 0)
     }
   }
   function paintLane(row, rect, marks) {

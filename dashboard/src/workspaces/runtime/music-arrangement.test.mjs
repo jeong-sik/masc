@@ -10,27 +10,54 @@ it('keeps the ruler in time as bars are appended and the editor changes width', 
   })
   onTestFinished(() => vi.unstubAllGlobals())
   const ruler = document.createElement('div'), seek = vi.fn()
-  const view = arrangementView(document.createElement('div'), ruler, () => ({}), { seek })
+  let secondary = 'silver'
+  const view = arrangementView(document.createElement('div'), ruler, () => ({ secondary }), { seek })
   onTestFinished(view.close)
   const canvas = ruler.querySelector('canvas')
-  let width = 200, grid
+  vi.stubGlobal('devicePixelRatio', 2)
+  let width = 200, grid, font, label, visible, transform
+  const prepare = vi.fn(value => { font = value })
   vi.spyOn(canvas, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, width, 24))
-  vi.spyOn(canvas, 'getContext').mockReturnValue({
-    setTransform() {}, clearRect() {}, fillText() {}, fillRect(x) { grid = Math.floor(x) },
+  const ink = {
+    set font(value) { prepare(value) },
+    setTransform() {}, clearRect() {},
+    fillText(bar, x) { label = { bar, x, font, color: this.fillStyle } },
+    fillRect(x) { grid = Math.floor(x) },
+  }
+  const screen = {
+    setTransform(...matrix) { transform = matrix },
+    clearRect() { visible = undefined },
+    drawImage(layer, x, y) {
+      expect(layer).not.toBe(canvas)
+      expect([layer.width, layer.height, x, y]).toEqual([width * 2, 48, 0, 0])
+      expect(transform).toEqual([1, 0, 0, 1, 0, 0])
+      visible = { grid, label }
+    },
+  }
+  const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function () {
+    return this === canvas ? screen : ink
   })
+  onTestFinished(() => context.mockRestore())
   const draw = length => view.draw({ tracks: [], length, ppq: 100, marks: () => [{ tick: 400, bar: 2 }] })
   const check = x => {
-    expect(grid).toBe(x)
-    canvas.onpointerdown({ button: 0, clientX: grid })
+    expect(visible).toEqual({ grid: x, label: { bar: '2', x: x + 4.5, font: expect.any(String), color: secondary } })
+    canvas.onpointerdown({ button: 0, clientX: visible.grid })
     expect(seek).toHaveBeenLastCalledWith(400)
   }
   draw(800)
   check(100)
   draw(1600)
   check(50)
+  secondary = 'blue'
+  view.repaint()
+  check(50)
+  expect(prepare).toHaveBeenCalledOnce()
+  // A resized canvas loses its text settings.
+  font = undefined
   width = 320
   resize()
   check(80)
+  expect(prepare).toHaveBeenCalledTimes(2)
 })
 
 // A tick maps to a tenth of a pixel. Record the note marks separately

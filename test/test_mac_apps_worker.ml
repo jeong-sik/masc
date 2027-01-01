@@ -2193,6 +2193,8 @@ module Page () = struct
   let bar : element list ref = ref []  (* comes first in the page, and lies over the rest *)
   let values = ref 0  (* so many were put into the draft as a whole *)
   let writes : (string -> string) ref = ref Fun.id  (* what the keyboard makes of a letter *)
+  let reported_range = ref (fun from length -> Some (from, length))
+  let empty_paragraph_only = ref false
 
   let has_now it them = set it "AXChildren" (elements []); List.iter (add it) them
 
@@ -2202,7 +2204,13 @@ module Page () = struct
     let from, length = !chosen in
     let chosen_text = String.sub !text from length in
     let breaks = List.length (String.split_on_char '\n' chosen_text) - 1 in
-    let told, length = if !is_rich then !text ^ "\n", length - breaks else !text, length in
+    let told, length =
+      if !is_rich then
+        (if !empty_paragraph_only && !text <> "" then !text else !text ^ "\n"), length - breaks
+      else !text, length in
+    let range = match !reported_range from length with
+      | Some (at, amount) -> Span (at, amount)
+      | None -> Nothing in
     let parts = if !is_rich && !text <> "" then [ label !text place ] else [] in
     let note = if !has_arrived then [ label "Delivered" (at 1_100. 600. 100. 20.) ] else [] in
     let has_the_caret = !has_the_caret and is_ready = !is_ready and scrolled = !scrolled in
@@ -2210,7 +2218,7 @@ module Page () = struct
       scrolled_as_told := scrolled;
       List.iter (fun (name, value) -> set draft name value)
         [ "AXValue", Text told; "AXNumberOfCharacters", Number (Float.of_int (String.length told));
-          "AXSelectedTextRange", Span (from, length); "AXSelectedText", Text chosen_text ];
+          "AXSelectedTextRange", range; "AXSelectedText", Text chosen_text ];
       set send "AXEnabled" (Flag is_ready);
       has_now draft parts;
       has_now page (!bar @ draft :: send :: note @ !others);
@@ -2449,6 +2457,103 @@ let safari_in_another_space_gets_every_line () =
   P.Mac.sleep 1.;
   check string "the lines stand as they were typed" "Rye\n귀리" !P.heard
 
+(* An Electron page stayed on its old 35-letter draft after Select All
+   and 35 new letters. Neither that nor a partial edit may be submitted. *)
+let a_page_that_misses_keys_cannot_send_the_old_draft () =
+  List.iter (fun ignore_keys ->
+      let module P = Page () in
+      let before = "Rye\n귀리\n\nOat\nRye\n귀리\n\nOat\nRye\n귀리\n\nOat" in
+      let after = "Oat\n\n귀리\nRye\nOat\n\n귀리\nRye\nOat\n\n귀리\nRye" in
+      P.has ~rich:true before;
+      P.cover 7;
+      let told = P.look () and letters = ref [] in
+      let send = click [ on (number_of told "button \"Send\"") ] in
+      let takes = !P.Mac.on_key in
+      P.Mac.on_key := (fun ~code ~text held ->
+          if text <> "" then letters := text :: !letters;
+          if not ignore_keys then takes ~code ~text held);
+      P.writes := (function "R" -> "X" | letter -> letter);
+      let ran = P.run [ click [ P.draft_in told ]; press "Meta+a"; write after; wait 100; send ] in
+      stops_at 4 ran;
+      let input = List.nth (rows "completed" ran) 2 in
+      check bool "the page did not confirm the text" true
+        (member "kind" (member "doubt" input) = `String "insertion_unsaid");
+      check string "the original keys went out exactly once"
+        (String.concat "" (String.split_on_char '\n' after)) (String.concat "" (List.rev !letters));
+      check string "what the page heard"
+        (if ignore_keys then before else String.map (function 'R' -> 'X' | c -> c) after) !P.heard;
+      check (list string) "no message left the page" [] !P.sent)
+    [ true; false ]
+
+(* After a rich editor was cleared, Electron, Safari and Chrome showed a
+   lone newline. Typing replaced it with the new text, with no trailing
+   newline. A plain text area with the same initial value must keep it. *)
+let a_cleared_paragraph_is_not_a_line_of_a_plain_draft () =
+  let try_it ?children ~rich ~before ~drop ~may_send () =
+    let module P = Page () in
+    P.empty_paragraph_only := true;
+    P.has_the_caret := true;
+    P.has ~rich before;
+    let takes = !P.Mac.on_key in
+    P.Mac.on_key := (fun ~code ~text held ->
+        if drop && text = "R" then (P.text := ""; P.choose 0 0);
+        takes ~code ~text held);
+    let send = click [ on (number_of (P.look ()) "button \"Send\"") ] in
+    Option.iter (set P.draft "AXChildren") children;
+    let ran = P.run [ write "Rye\n귀리"; send ] in
+    let result = "Rye\n귀리" ^ (if drop then "" else before) in
+    check string "one insertion reached the page" result !P.heard;
+    if may_send then begin
+      went_well ran;
+      no_doubt ran;
+      check (list string) "confirmed the whole draft" [ result ] !P.sent
+    end else begin
+      stops_at 1 ran;
+      check (list string) "the missing line stopped submission" [] !P.sent
+    end
+  in
+  try_it ~rich:true ~before:"" ~drop:false ~may_send:true ();
+  try_it ~rich:false ~before:"\n" ~drop:false ~may_send:true ();
+  try_it ~rich:false ~before:"\n" ~drop:true ~may_send:false ();
+  try_it ~rich:true ~before:"\n" ~drop:true ~may_send:false ();
+  try_it ~rich:true ~before:"\n\n" ~drop:true ~may_send:false ();
+  List.iter (fun children ->
+      try_it ~children ~rich:true ~before:"" ~drop:false ~may_send:false ())
+    [ Nothing; Unread; Many [| Unread |] ]
+
+let a_page_confirms_the_selection_and_its_surroundings () =
+  let check_range ~reported ~drops_suffix ~can_send =
+    let module P = Page () in
+    P.has ~rich:false "한🌱Rye 끝";
+    P.has_the_caret := true;
+    (* The test page edits byte offsets. What the app tells the worker is
+       an independent accessibility reading in UTF-16 code units. *)
+    P.choose (String.length "한🌱") 3;
+    P.reported_range := (fun _ _ -> reported);
+    P.telling () ();
+    let takes = !P.Mac.on_key in
+    P.Mac.on_key := (fun ~code ~text held ->
+        takes ~code ~text held;
+        if drops_suffix && text = "리" then P.changes (fun () ->
+            P.text := "한🌱귀리"; P.choose (String.length !P.text) 0; P.hears !P.text));
+    let send = click [ on (number_of (P.look ()) "button \"Send\"") ] in
+    let ran = P.run [ write "귀리"; send ] in
+    if can_send then begin
+      went_well ran;
+      no_doubt ran;
+      check (list string) "the surrounding text stayed intact" [ "한🌱귀리 끝" ] !P.sent
+    end else begin
+      stops_at 1 ran;
+      check (list string) "no unverified edit was submitted" [] !P.sent
+    end
+  in
+  check_range ~reported:(Some (3, 3)) ~drops_suffix:false ~can_send:true;
+  check_range ~reported:(Some (3, 3)) ~drops_suffix:true ~can_send:false;
+  (* An offset inside the emoji, a length that contradicts the selected
+     text and a missing range cannot establish where the keys went. *)
+  List.iter (fun reported -> check_range ~reported ~drops_suffix:false ~can_send:false)
+    [ Some (2, 3); Some (3, 2); None ]
+
 let what_is_typed_is_told_when_the_page_has_it () =
   let module P = Page () in
   P.has ~rich:true "";
@@ -2456,6 +2561,8 @@ let what_is_typed_is_told_when_the_page_has_it () =
   P.Mac.on_key := (fun ~code ~text held -> P.Mac.after 0.8 (fun () -> takes ~code ~text held));
   let ran = P.run [ click [ P.draft_in (P.look ()) ]; write "Rye" ] in
   went_well ran;
+  no_doubt ran;
+  check string "the input was not repeated" "Rye" !P.heard;
   check bool "the answer has it" true (has (line_of ran "text area \"Draft\"") "= \"Rye")
 
 let a_page_may_change_a_line () =
@@ -4268,6 +4375,9 @@ let () =
       case "lines go to the field that was pressed when nobody says where the caret is"
         lines_go_to_the_field_that_was_pressed_when_nobody_says_where_the_caret_is;
       case "Safari in another space gets every line" safari_in_another_space_gets_every_line;
+      case "a page that misses keys cannot send the old draft" a_page_that_misses_keys_cannot_send_the_old_draft;
+      case "a page confirms the selection and its surroundings" a_page_confirms_the_selection_and_its_surroundings;
+      case "a cleared rich paragraph and a plain newline" a_cleared_paragraph_is_not_a_line_of_a_plain_draft;
       case "what is typed is told when the page has it" what_is_typed_is_told_when_the_page_has_it;
       case "a page may change a line" a_page_may_change_a_line;
       case "a field that shows nothing is waited for once" a_field_that_shows_nothing_is_waited_for_once;

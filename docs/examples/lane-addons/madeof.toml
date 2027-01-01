@@ -1,0 +1,25 @@
+# The server carries this package. Install it once: two installations with the
+# same tools are both left out of what Keepers can call.
+id = "madeof"
+run_id = "madeof"
+operator_authority = true
+package = "madeof"
+# The three ideas are thought up at the same time.
+max_exact_in_flight = 3
+
+[binding]
+sources = []
+
+# The package has a short example of a preset. Write your own here, whole: it
+# takes the place of the example (addons/madeof/README.md).
+# [binding.preset]
+# think = "..."
+# judge = "..."
+# angles = ["...", "...", "..."]
+# standard = ["..."]
+#
+# [[binding.preset.kinds]]
+# name = "how"
+# begin = "..."
+# turn = "..."
+# trap = "..."

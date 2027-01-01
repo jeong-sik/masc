@@ -1,0 +1,75 @@
+id = "madeof"
+revision = "0.1.0"
+title = "Madeof ideas"
+ui_category = "analysis"
+runtime = "host_process"
+contributions = ["observe"]
+command = ["masc-addon-worker", "madeof", "--state-dir", "{state_dir}"]
+
+[world]
+exact_protocol = 1
+host_request_pages = true
+
+[world.state]
+mode = "persistent"
+
+[world.tools]
+invocation = "host_context"
+callers = "keeper"
+export = ["madeof_ideas", "madeof_ideas_read"]
+read_tools = ["madeof_ideas_read"]
+
+# Three ideas are asked for apart from each other, so each has an output of its
+# own and another model or Keeper can answer it. An output that no model is set
+# for rings its own jack, out.exact:idea_1, and the cable there leads to whoever
+# thinks it up.
+[world.exact_outputs.idea_1]
+description = "페이지의 첫째 시안을 냅니다."
+schema = "schemas/idea.json"
+
+[world.exact_outputs.idea_2]
+description = "페이지의 둘째 시안을 냅니다."
+schema = "schemas/idea.json"
+
+[world.exact_outputs.idea_3]
+description = "페이지의 셋째 시안을 냅니다."
+schema = "schemas/idea.json"
+
+[world.exact_outputs.pick]
+description = "시안 셋을 견주어 차례를 매깁니다."
+schema = "schemas/pick.json"
+
+# A row comes when the ideas of a page are ready to be read.
+[world.outputs.ready]
+lanes = ["madeof/ready"]
+
+[resources]
+# A question carries the whole fact sheet, and a listing at least one question.
+max_reply_bytes = 8388608
+
+[interface]
+presentation = '''{"description":"페이지마다 시안 셋을 따로 받아 견준 결과입니다.","readings":[
+  {"lane_id":"madeof/ready","path":["ideas"],"label":"묶음","format":"text"},
+  {"lane_id":"madeof/ready","path":["first"],"label":"첫 시안","format":"text"},
+  {"lane_id":"madeof/ready","path":["ranked"],"label":"순위","format":"text"},
+  {"lane_id":"madeof/ready","path":["came"],"label":"받은 시안","unit":"개","format":"number"}
+]}'''
+binding_schema = '''{
+  "type":"object","additionalProperties":false,"required":["sources"],
+  "properties":{
+    "sources":{"type":"array","maxItems":0,"items":{"type":"object","properties":{},"additionalProperties":false}},
+    "preset":{
+      "type":"object","additionalProperties":false,"required":["think","judge","angles","standard","kinds"],
+      "properties":{
+        "think":{"type":"string"},
+        "judge":{"type":"string"},
+        "angles":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"string"}},
+        "standard":{"type":"array","minItems":1,"items":{"type":"string"}},
+        "kinds":{"type":"array","items":{
+          "type":"object","additionalProperties":false,"required":["name","begin","turn","trap"],
+          "properties":{"name":{"type":"string"},"begin":{"type":"string"},"turn":{"type":"string"},"trap":{"type":"string"}}
+        }}
+      }
+    }
+  }
+}'''

@@ -1,0 +1,73 @@
+# 시안을 누가 내고 누가 고를지 케이블이 정합니다.
+# 켜기 전에 walk 마다 keeper 를 실제 Keeper 로 바꾸고, madeof-pages 를 페이지를 설계하는 그룹으로 바꿉니다.
+# 시안을 낸 Keeper 와 고르는 Keeper 는 다른 편이 낫습니다.
+# runtime.toml 에 idea_1 같은 출력의 표가 있으면 그 표의 모델이 답하고 여기 케이블은 쉽니다.
+# addon:madeof/madeof 는 설치 선언의 run_id 와 id 입니다.
+[patch]
+name = "페이지 시안 셋"
+description = "Keeper가 페이지의 시안을 청하면 walk 셋이 따로 시안을 내고, 다른 walk 가 두 번 견줍니다. 고른 시안이 준비되면 설계하는 Keeper 를 깨웁니다."
+enabled = false
+operator_authority = true
+archetype = "pipeline"
+cover = "design-atelier"
+
+[[walks]]
+id = "first-idea"
+keeper = "maker-1"
+tools = []
+memory = "none"
+instructions = "요청에 적힌 대로 시안 하나를 낸다. 답은 요청의 스키마에 맞는 JSON 하나다."
+
+[[walks]]
+id = "second-idea"
+keeper = "maker-2"
+tools = []
+memory = "none"
+instructions = "요청에 적힌 대로 시안 하나를 낸다. 답은 요청의 스키마에 맞는 JSON 하나다."
+
+[[walks]]
+id = "third-idea"
+keeper = "maker-3"
+tools = []
+memory = "none"
+instructions = "요청에 적힌 대로 시안 하나를 낸다. 답은 요청의 스키마에 맞는 JSON 하나다."
+
+[[walks]]
+id = "reader"
+keeper = "reader"
+tools = []
+memory = "none"
+instructions = "요청에 적힌 대로 시안 셋을 견준다. 답은 요청의 스키마에 맞는 JSON 하나다."
+
+[[cables]]
+id = "idea-1-asked"
+from = "addon:madeof/madeof.out.exact:idea_1"
+to = "walk:first-idea.in.run"
+wake = "now"
+
+[[cables]]
+id = "idea-2-asked"
+from = "addon:madeof/madeof.out.exact:idea_2"
+to = "walk:second-idea.in.run"
+wake = "now"
+
+[[cables]]
+id = "idea-3-asked"
+from = "addon:madeof/madeof.out.exact:idea_3"
+to = "walk:third-idea.in.run"
+wake = "now"
+
+[[cables]]
+id = "pick-asked"
+from = "addon:madeof/madeof.out.exact:pick"
+to = "walk:reader.in.run"
+wake = "now"
+
+# 행 하나가 페이지 하나다. 내용은 madeof_ideas_read 로 읽는다.
+[[cables]]
+id = "ideas-ready"
+from = "addon:madeof/madeof.out.ready"
+to = "group:madeof-pages.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false

@@ -1,0 +1,45 @@
+(include_subdirs no)
+
+;; The madeof Lane Add-on worker, run as `masc-addon-worker madeof --state-dir
+;; DIR`. It speaks MCP to the host on stdio. A Keeper hands it the question of a
+;; page and its facts. It asks for three ideas, has them ranked twice and keeps
+;; the two that stand highest. The manifest and an example preset are written
+;; into the worker; an installation brings a preset of its own in its binding.
+
+(library
+ (name madeof_worker)
+ (public_name masc.madeof_worker)
+ ; Sqlite3 here has no READONLY open (Masc_sqlite3, #36195).
+ (flags (:standard -open Masc_sqlite3))
+ (libraries
+  digestif
+  eio
+  eio.unix
+  masc.addon_database
+  masc.addon_worker
+  masc.argument_shape
+  masc.json_field
+  masc.lane_addon_call_context
+  masc.lane_addon_tool_result
+  masc.lane_worker_manifest
+  masc.lane_worker_reply
+  masc.lane_worker_server
+  masc.result_list
+  masc.sqlite_file
+  masc.string_util
+  masc.tool_types
+  mcp_protocol
+  mcp_protocol.eio
+  unix
+  yojson))
+
+(rule
+ (target madeof_files.ml)
+ (deps
+  (sandbox always)
+  ../../addons/madeof/lane.toml
+  ../../addons/madeof/preset.json)
+ (action
+  (with-stdout-to
+   %{target}
+   (run ocaml-crunch -m plain ../../addons/madeof))))

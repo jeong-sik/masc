@@ -1,0 +1,17 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "insight", "opening", "act", "change", "hardest", "phone", "only_here", "facts", "risk"],
+  "properties": {
+    "name": {"type": "string", "minLength": 1, "description": "시안의 이름. 독자가 겪는 일이 드러나는 짧은 말"},
+    "insight": {"type": "string", "minLength": 1, "description": "독자가 마지막에 스스로 말하게 될 한 문장. 질문의 답이다."},
+    "opening": {"type": "string", "minLength": 1, "description": "글을 읽기 전 첫 화면에 보이는 것. 무엇이 어디에 얼마나 크게 있고, 어디를 먼저 보게 되는가"},
+    "act": {"type": "string", "minLength": 1, "description": "독자가 하는 일을 차례대로. 무엇이 궁금해서 그 일을 하는가. 멈춘 그림이면 눈이 따라가는 차례"},
+    "change": {"type": "string", "minLength": 1, "description": "그 일을 한 뒤 달라지는 것과 그대로인 것"},
+    "hardest": {"type": "string", "minLength": 1, "description": "이 설명에서 가장 어려운 대목, 그리고 그것을 글 없이 알게 하는 장면"},
+    "phone": {"type": "string", "minLength": 1, "description": "폭 390px 화면에서 누를 곳과 달라지는 곳이 놓이는 자리"},
+    "only_here": {"type": "string", "minLength": 1, "description": "그림을 빼고 글만 남기면 독자가 알아낼 수 없게 되는 것"},
+    "facts": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}, "description": "이 시안이 기대는 사실의 번호. 사실표 첫 칸에 적힌 그대로"},
+    "risk": {"type": "string", "minLength": 1, "description": "이 시안에서 가장 약한 곳. 근거가 모자라거나 그리기 어렵거나 오해를 부를 수 있는 대목"}
+  }
+}

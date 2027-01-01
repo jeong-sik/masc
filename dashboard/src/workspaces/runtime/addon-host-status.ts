@@ -3,6 +3,7 @@ import { isServingWorker, type LaneAddonInstanceRow } from './types'
 import { authSession, canAccessAdmin, canManageWorkspaceContent } from '../../core/auth'
 import { modelJobPath, ROUTE } from '../../routes/paths'
 import { hostWaits, type ModelWait } from './addon-host-wait'
+import { WaitTime } from './addon-wait-time'
 import { focusAskCard, type WaitingAskCards } from './addon-ask-focus'
 import './addon-overview.css'
 import { isRecord } from '../../lib/type-guards'
@@ -30,14 +31,6 @@ function problem(issue: unknown) {
     default:
       return 'Add-on 요청을 처리하는 중 문제가 생겼습니다. 최근 실행 기록을 확인해 주세요.'
   }
-}
-
-function WaitTime({ seconds }: { seconds: number }) {
-  const date = new Date(seconds * 1000)
-  return html`<time dateTime=${date.toISOString()}>${date.toLocaleString('ko-KR', {
-    month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short',
-    second: date.getSeconds() ? '2-digit' : undefined,
-  })}</time>`
 }
 
 function NextEvent() {

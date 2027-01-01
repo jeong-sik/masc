@@ -4,7 +4,8 @@ import { currentSessionEpoch } from '../../core/auth'
 import { apiGet, decodeFailed, type ApiError } from '../../core/transport'
 import { readStudyPages, studyPages, type StudyPages } from './study-pages'
 import { findStudyAddress } from '../../api/addon-asks'
-import { isCount, isRecord } from '../../lib/type-guards'
+import { isCount, isNonBlank, isRecord } from '../../lib/type-guards'
+import { modelWaits, type HostWait } from './addon-host-wait'
 import { err, ok, type Result } from '../../lib/result'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { expectRequiredArrayField, expectRequiredNumberField, expectRequiredRecordField,
@@ -22,6 +23,9 @@ export interface StudyTarget {
 export interface Fraction { readonly n: number; readonly d: number }
 export type Verdict = 'correct' | 'incorrect' | 'skipped' | 'void' | 'awaiting_judgment'
 export interface Citation { readonly kind: string; readonly pin: string; readonly quote: string; readonly source: string }
+type Grading = { readonly requestId: string | null } & (
+  { readonly kind: 'waiting' } | { readonly kind: 'held' | 'failed'; readonly message: string })
+export type GradeWaits = ReadonlyMap<string, HostWait | null>
 export interface Feedback {
   readonly item: string
   readonly topic: string
@@ -32,7 +36,7 @@ export interface Feedback {
   readonly response: string
   readonly expected: readonly string[] | null
   readonly verdict: Verdict
-  readonly grading: string | null
+  readonly grading: Grading | null
   readonly explanation: string | null
   readonly studyNote: Pick<StudyNote, 'topic' | 'summary'> | null
   readonly judgmentId: string | null
@@ -95,18 +99,20 @@ function verdictOf(raw: string): Verdict {
   }
 }
 
-function gradingOf(raw: unknown): string | null {
+function gradingOf(raw: unknown): Grading | null {
   if (raw === null) return null
   const grade = record(raw)
+  const requestId = isNonBlank(grade.request_id) ? grade.request_id : null
+  const held = (message: string): Grading => ({ kind: 'held', message, requestId })
   switch (text(grade, 'state')) {
-    case 'failed': return `채점 실패 · ${text(grade, 'kind')}`
+    case 'failed': return { kind: 'failed', requestId, message: `채점 실패 · ${text(grade, 'kind')}` }
     case 'waiting': {
-      if (grade.delivery === undefined) return '채점 요청 중'
+      if (grade.delivery === undefined) return { kind: 'waiting', requestId }
       const status = text(child(grade, 'delivery'), 'state')
       switch (status) {
-        case 'grants_changed': return '자료 권한이 달라져 채점 요청을 보류했습니다.'
-        case 'body_unavailable': return '저장한 답안을 읽지 못해 채점을 보류했습니다.'
-        case 'exceeds_frame': return '답안이 전송 한도를 넘어 채점을 보류했습니다.'
+        case 'grants_changed': return held('자료 권한이 달라져 채점 요청을 보류했습니다.')
+        case 'body_unavailable': return held('저장한 답안을 읽지 못해 채점을 보류했습니다.')
+        case 'exceeds_frame': return held('답안이 전송 한도를 넘어 채점을 보류했습니다.')
         default: throw new Error(`알 수 없는 채점 전송 상태입니다 (${status}).`)
       }
     }
@@ -250,6 +256,7 @@ export function studyCacheKey(target: StudyTarget): string {
 export interface StudySnapshot {
   readonly address: StudyAddress
   readonly results: StudyResults
+  readonly waits: GradeWaits
   readonly extent: 'round' | 'all'
 }
 class WorkerChanged extends Error {}
@@ -262,7 +269,21 @@ export function waitingForStudyWorker(read: Observed<StudySnapshot>) {
   return read.kind === 'absent' || (read.kind === 'failed' && addressGone(read.error))
 }
 
-interface StudyRead { readonly summary: StudyResults; readonly pages: StudyPages | null }
+interface StudyRead { readonly summary: StudyResults; readonly pages: StudyPages | null; readonly instance: Fields }
+
+// Read the queue only from the GET that supplied these rows or their page
+// marker. Keep provider details and unrelated jobs out of the study cache.
+function gradeWaits(instance: Fields, results: StudyResults): GradeWaits {
+  const host = instance.host_requests
+  if (!isRecord(host) || host.waiting_complete !== true || host.issue != null
+    || !isRecord(instance.configuration) || !isNonBlank(instance.configuration.revision)) return new Map()
+  const ids = results.answers.flatMap(({ grading }) => grading?.requestId ? [grading.requestId] : [])
+  const waits = modelWaits(instance, ids)
+  for (const { grading } of results.answers) {
+    if (grading?.requestId && grading.kind !== 'waiting') waits.delete(grading.requestId)
+  }
+  return waits
+}
 
 function sameTotals(a: StudyResults['measures'], b: StudyResults['measures']) {
   const matches = (x: Fraction, y: Fraction) => x.n === y.n && x.d === y.d
@@ -307,15 +328,17 @@ async function snapshot(
       throw new WorkerChanged('설치가 바뀌었습니다. 새 워커가 연결되면 기록을 다시 읽습니다.')
     }
     const rows = array(body, 'rows')
-    return { summary: readStudyRows(rows, address), pages: studyPages(instance.package, rows, address) }
+    return { instance, summary: readStudyRows(rows, address), pages: studyPages(instance.package, rows, address) }
   } })
   const first = await inspect()
   if (!first.ok) return first
 
-  const read = async ({ summary, pages }: StudyRead): Promise<Result<StudySnapshot, ApiError>> => {
-    if (!pages) return ok({ address, results: summary, extent: 'all' })
+  const read = async ({ summary, pages, instance }: StudyRead): Promise<Result<StudySnapshot, ApiError>> => {
+    const sheet = (results: StudyResults, extent: StudySnapshot['extent']): StudySnapshot =>
+      ({ address, results, extent, waits: gradeWaits(instance, results) })
+    if (!pages) return ok(sheet(summary, 'all'))
     const material = await readStudyMaterial(address, pages, summary, askId, epoch, signal)
-    return material.ok ? ok({ address, results: material.value.results, extent: askId === null ? 'all' : 'round' }) : material
+    return material.ok ? ok(sheet(material.value.results, askId === null ? 'all' : 'round')) : material
   }
   const result = await read(first.value)
   if (result.ok || signal.aborted ||

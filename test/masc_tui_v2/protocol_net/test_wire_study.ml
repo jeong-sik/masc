@@ -92,7 +92,7 @@ let read_pages () =
   let summary = match expected with
     | Results { measures = Some counts; _ } -> counts
     | Results _ | Latest_answer _ | Recorded_awaiting_worker _ -> Alcotest.fail "missing published totals" in
-  let decode = decode_pages target ~summary in
+  let decode = decode_pages target ~summary ~waits:Wire_study_wait.empty in
   let rows = worker_rows () in
   let lane id row = json_field "lane_id" row = `String id in
   let in_session id row = json_field "session_id" (json_field "fields" row) = `String id in
@@ -123,6 +123,96 @@ let read_pages () =
       bytes (`Assoc ["lane_id", `String study.measures_lane;
                      "fields", `Assoc (("invalid", `String "\255")
                        :: Yojson.Safe.Util.to_assoc (json_field "fields" totals))] :: reviews) ]
+
+let grading_waits () =
+  let open Wire_study in
+  let study : Wire_lane_addons.study =
+    { instance_id = "worker"; questions_lane = "quiz/questions"; sessions_lane = "quiz/sessions";
+      measures_lane = "quiz/measures"; review_lane = "quiz/review" } in
+  let target = { study; declaration_id = "course"; ask_id = "s01-ask"; title = "Course" } in
+  let with_field name value json =
+    `Assoc ((name, value) :: List.remove_assoc name (Yojson.Safe.Util.to_assoc json)) in
+  let rows = worker_rows () in
+  let lane row = json_field "lane_id" row in
+  let fields = json_field "fields" in
+  let session = List.find (fun row -> lane row = `String study.sessions_lane
+    && json_field "session_id" (fields row) = `String "s01") rows in
+  let question = List.find (fun row -> lane row = `String study.questions_lane
+    && json_field "item_id" (fields row) = `String "why") rows in
+  let totals = List.find (fun row -> lane row = `String study.measures_lane) rows in
+  let marker = with_field "fields"
+    (with_field "study_pages" (`Assoc ["revision", `String "v1"]) (fields totals)) totals in
+  let refused = parse_json {|{"request_id":"g","reason":{"reason":"provider_unavailable",
+    "detail":"private HTTP 401","until":100},"model":{"job":"course/grade","http_429_observed":true}}|} in
+  let read ?(complete = true) ?(delivery = []) ?(duplicate = false) ?(verdict = "awaiting_judgment") waiting =
+    let host = `Assoc ["waiting_complete", `Bool complete; "waiting", `List waiting] in
+    let instance = `Assoc [
+      "instance_id", `String study.instance_id; "runtime_presence", `String "live"; "stopping", `Bool false;
+      "configuration", parse_json {|{"id":"course","revision":"v1"}|}; "incarnation", `String "worker";
+      "phase", parse_json {|{"kind":"attached"}|}; "host_requests", host;
+      "package", with_field "exact_outputs" (parse_json {|{"grade":{}}|}) (package 65536) ] in
+    let grade = `Assoc (["state", `String "waiting"; "request_id", `String "g"] @ delivery) in
+    let updated = fields question |> with_field "verdict" (`String verdict)
+        |> with_field "grading" grade |> with_field "judgments" (`List []) in
+    let row = with_field "fields" updated question in
+    let focused = session :: totals :: (if duplicate then [row; row] else [row]) in
+    let qualify row = with_field "lane_id"
+        (`String (study.instance_id ^ "/" ^ Yojson.Safe.Util.to_string (lane row))) row in
+    let body entries = `Assoc ["instances", `List [instance]; "rows", `List (List.map qualify entries)] in
+    let direct = expect_ok "current sheet" (inline (Snapshot target) (body focused)) in
+    let paged = match expect_ok "summary" (decode (Snapshot target) (body [marker])) with
+      | Complete _ -> Alcotest.fail "expected a private study page"
+      | Pages { target; summary; waits; _ } ->
+          expect_ok "private page" (decode_pages target ~summary ~waits (Yojson.Safe.to_string (`List focused))) in
+    Alcotest.(check bool) "a page inherits only the summary's host observations" true (direct = paged);
+    match direct with
+    | Results { round = card :: _; _ } -> card.grading_problem
+    | _ -> Alcotest.fail "the answered question disappeared" in
+  let check = Alcotest.(check bool) in
+  let limited = Some (Grade_wait (Some (Provider_unavailable {
+      limited = true; authentication = false; denied = false }))) in
+  check "only a typed rate limit and no time for an event-driven wait" true (read [refused] = limited);
+  check "an earlier verdict does not hide the current grading request" true
+    (read ~verdict:"correct" [refused] = limited);
+  let open Wire_study_wait in
+  let observed ?(extra = []) name =
+    let reason = `Assoc (("reason", `String name) :: ("detail", `String "private HTTP 401") :: extra) in
+    read [with_field "reason" reason refused] in
+  let diagnosed expected = Some (Grade_wait (Some expected)) in
+  List.iter (fun (name, expected) ->
+      check name true (observed name = diagnosed expected))
+    ["lane_unconfigured", Not_connected; "lane_off", Disabled; "no_admitted_slots", No_slots;
+     "lane_registry_unavailable", Registry_unavailable; "provider_auth_refused", Authentication_refused;
+     "provider_configuration_refused", Configuration_refused; "attempt_in_progress", In_progress;
+     "patch_walk_ringing", Awaiting_patch; "patch_walk_awaited", Awaiting_patch;
+     "patch_walk_unanswered", Patch_unanswered; "patch_walk_unreadable", Patch_unreadable;
+     "patch_walk_refused", Patch_refused; "patch_walk_unheard", Patch_unheard Unknown_cause];
+  List.iter (fun (cause, expected) ->
+      check cause true (observed ~extra:["cause", `String cause] "patch_walk_unheard" =
+                        diagnosed (Patch_unheard expected)))
+    ["no_server_fiber", No_server_fiber; "server_stopping", Server_stopping;
+     "patches_unread", Patches_unread; "pass_raised", Pass_raised;
+     "no_walk_took", No_walk_took; "walk_refused", Walk_refused; "unknown", Unknown_cause];
+  let hold name time = observed ~extra:["until", time] name in
+  check "a timed hold has a host-published instant" true
+    (match hold "every_slot_held" (`Int 2_000_000_000), hold "patch_walk_held" (`Int 2_000_000_000) with
+     | Some (Grade_wait (Some (Model_held (Some instant)))),
+       Some (Grade_wait (Some (Patch_held (Some at)))) -> String.equal instant at
+     | _ -> false);
+  check "a malformed time never creates a retry" true
+    (hold "every_slot_held" (`Int 0) = diagnosed (Model_held None)
+     && hold "patch_walk_held" (`String "private") = diagnosed (Patch_held None));
+  let unrelated = with_field "model" (parse_json {|{"job":"another/grade","http_429_observed":true}|}) refused in
+  let all = with_field "model" (parse_json {|{"job":"course/grade","http_429_observed":true,
+    "http_401_observed":true,"http_403_observed":true}|}) refused in
+  check "only the declared job can carry provider flags" true
+    (read [unrelated] = diagnosed (Provider_unavailable {limited=false; authentication=false; denied=false})
+     && read [all] = diagnosed (Provider_unavailable {limited=true; authentication=true; denied=true}));
+  check "a partial or ambiguous observation cannot explain the answer" true
+    (List.for_all (fun grade -> grade = Some (Grade_wait None)) [read ~complete:false [refused]; read [refused; refused];
+      read ~duplicate:true [refused]; read [with_field "request_id" (`String "other") refused]]);
+  check "a worker refusal takes precedence" true
+    (read ~delivery:["delivery", parse_json {|{"state":"grants_changed"}|}] [refused] = Some Grants_changed)
 
 let resolve_replacement () =
   let open Wire_study in

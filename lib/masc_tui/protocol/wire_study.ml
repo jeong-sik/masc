@@ -20,7 +20,9 @@ type measures = { score : fraction; participation : fraction; recovery : fractio
 type citation = { source_id : string; pin : string; quote : string }
 type verdict = Correct | Incorrect | Skipped | Awaiting_judgment | Void
 type expectation = Choices of string list | Rubric of string list | Withheld
-type grading_problem = Grade_failed of string | Grants_changed | Body_unavailable | Exceeds_frame
+type grading_problem =
+  | Grade_failed of string | Grants_changed | Body_unavailable | Exceeds_frame
+  | Grade_wait of Wire_study_wait.reason option
 
 type study_note = { topic : string; summary : string }
 
@@ -49,7 +51,7 @@ type reply =
 
 type read =
   | Complete of reply
-  | Pages of { target : target; summary : measures; cursor : Wire_study_pages.t }
+  | Pages of { target : target; summary : measures; cursor : Wire_study_pages.t; waits : Wire_study_wait.t }
 
 let path = function
   | Latest -> Wire_lane_addons.lane_addon_asks_path ~include_resolved:true ()
@@ -105,7 +107,7 @@ let verdict = function
   | "void" -> Some Void
   | _ -> None
 
-let grading_problem fields =
+let grading_problem waits fields =
   let* grading = optional_object_field fields "grading" in
   match grading with
   | None -> Ok None
@@ -118,7 +120,7 @@ let grading_problem fields =
       | "waiting" ->
           let* delivery = optional_object_field status "delivery" in
           (match delivery with
-           | None -> Ok None
+           | None -> Ok (Some (Grade_wait (Wire_study_wait.find waits status)))
            | Some d ->
                let* problem = required_nonblank_string d "state" in
                match problem with
@@ -147,12 +149,12 @@ let study_note fields =
       if String.trim topic = "" || String.trim summary = "" then Error "incomplete study note"
       else Ok (Some { topic; summary })
 
-let card ~field ~row fields =
+let card ~waits ~field ~row fields =
   let* observed_at = required_finite_float row "observed_at" in
   let* item_id = required_nonblank_string fields "item_id" in
   let* topic = required_nonblank_string fields "topic" in
   let* verdict = decode_enum ~field verdict fields in
-  let* grading_problem = grading_problem fields in
+  let* grading_problem = grading_problem waits fields in
   let* question = required_object_field fields "question" in
   (* An observation carries the author's question. Only the open Ask has
      the operator's input controls, including [free_text.allowed]. *)
@@ -262,13 +264,13 @@ let split_rows source target rows =
   in
   read [] [] None None rows
 
-let results round review measures =
-  let cards field = map_result (fun (row, fields) -> card ~field ~row fields) in
-  let* round = cards "verdict" round in
-  let* review = cards "latest" review in
+let results ~waits round review measures =
+  let cards waits field = map_result (fun (row, fields) -> card ~waits ~field ~row fields) in
+  let* round = cards waits "verdict" round in
+  let* review = cards Wire_study_wait.empty "latest" review in
   Ok (Results { round; review; measures })
 
-let decode_pages target ~summary bytes =
+let decode_pages target ~summary ~waits bytes =
   if not (String.is_valid_utf_8 bytes) then Error "invalid UTF-8 in the study record"
   else match Yojson.Safe.from_string bytes with
     | `List rows ->
@@ -276,7 +278,9 @@ let decode_pages target ~summary bytes =
         let* fields = Option.to_result ~none:"the study record is missing its totals" totals in
         let* counts = measures fields in
         if counts <> summary then Error "the study totals differ from the published summary"
-        else results round review (Some counts)
+        else
+          let waits = Wire_study_wait.for_questions waits ~lane:target.study.questions_lane rows in
+          results ~waits round review (Some counts)
     | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ ->
         Error "expected an array of study rows"
     | exception Yojson.Json_error _ -> Error "invalid JSON in the study record"
@@ -304,15 +308,20 @@ let snapshot target json =
   in
   let* rows = required_list_field body "rows" in
   let* round, review, totals = split_rows Installation target rows in
+  let waits = Wire_study_wait.snapshot ~declaration_id instance in
+  let inline measures =
+    let lane = instance_id ^ "/" ^ target.study.questions_lane in
+    let waits = Wire_study_wait.for_questions waits ~lane rows in
+    complete (results ~waits round review measures) in
   match totals with
-  | None -> complete (results round review None)
+  | None -> inline None
   | Some fields ->
       let* summary = measures fields in
       if has_field fields "study_pages" then
         let* marker = required_object_field fields "study_pages" in
         let* cursor = Wire_study_pages.start ~instance ~ask_id:target.ask_id marker in
-        Ok (Pages { target; summary; cursor })
-      else complete (results round review (Some summary))
+        Ok (Pages { target; summary; cursor; waits })
+      else inline (Some summary)
 
 (* An addressed read returns no titles, question text or answers. Identify
    this sheet by the installation that the operator was answering. *)

@@ -157,6 +157,7 @@ function Results({ target, pinned }: { target: StudyTarget; pinned: boolean }) {
       <p className="study-error" role="alert">${RETAINED_VALUE_NOTE} · ${read.refreshError.message}</p>`}
     ${read.kind === 'value'
       ? html`<${StudyFeedback} data=${read.data.results} askId=${target.askId} onLeave=${() => { if (!pinned) closeStudy() }}
+        waits=${read.stale || read.refreshError ? null : read.data.waits}
         onHistory=${showHistory} history=${read.data.extent === 'all' ? 'ready' : read.refreshError ? 'failed' : 'loading'} />`
       : read.kind === 'loading' ? html`<p role="status">학습 기록을 읽는 중…</p>`
         : read.kind === 'absent' && target.askId !== null

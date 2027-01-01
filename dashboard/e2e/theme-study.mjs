@@ -18,10 +18,17 @@ const address = {
 const smallPhone = { width: 320, height: 568 }
 const askId = 'morning-ask'
 const installation = 'morning-study'
+const gradeRequest = 'written-judgment'
+const appealRequest = 'recheck'
 const instance = {
-  instance_id: address.instance_id, runtime_presence: 'live', configuration: { id: installation }, stopping: false,
-  package: { resources: { max_reply_bytes: 65536 } },
+  instance_id: address.instance_id, incarnation: address.instance_id, phase: { kind: 'attached' },
+  runtime_presence: 'live', configuration: { id: installation, revision: 'demo' }, stopping: false,
+  package: { resources: { max_reply_bytes: 65536 }, exact_outputs: { grade: {} } },
 }
+const held = { ...instance, host_requests: { waiting_complete: true, waiting: [{
+  request_id: gradeRequest, reason: { reason: 'provider_unavailable', detail: 'private provider response' },
+  model: { job: installation + '/grade', http_429_observed: true },
+}] } }
 const choice = (choice_id, label) => ({ choice_id, label, description: null })
 const reading = {
   question_id: 'citation', header: 'Wiki의 변경 이력', mode: 'single', free_text: { allowed: true },
@@ -50,7 +57,9 @@ const answers = [
   { question_id: writing.question_id, response: { kind: 'wrote', text: words } },
 ]
 
-function feedback(graded, at) {
+function feedback(stage, at) {
+  const graded = stage !== 'submitted'
+  const disputed = stage === 'disputed'
   const session_id = 'morning'
   const row = (lane, fields) => ({
     lane_id: address.instance_id + '/' + lane, title: '아침 퀴즈', observed_at: at, fields,
@@ -80,8 +89,9 @@ function feedback(graded, at) {
       ...attempt(writing, answers[1]), verdict: graded ? 'correct' : 'awaiting_judgment',
       study_note: writingNote,
       key: { kind: 'rubric', points: ['지난 근거를 사용하고 새 자료는 읽지 않는다.'] },
-      grading: graded ? null : { state: 'waiting' },
-      judgments: graded ? [{ request_id: 'result', rationale: '어떤 자료를 다시 쓰는지 설명했어요.' }] : [],
+      grading: disputed ? { state: 'waiting', request_id: appealRequest }
+        : graded ? null : { state: 'waiting', request_id: gradeRequest },
+      judgments: graded ? [{ request_id: disputed ? gradeRequest : appealRequest, rationale: '어떤 자료를 다시 쓰는지 설명했어요.' }] : [],
       sources: [{ kind: 'artifact', source_id: 'Artifact', pin: 'review-plan@2', quote: reviewQuote }],
     }),
     row(address.review_lane, { ...miss, latest: miss.verdict }),
@@ -99,7 +109,7 @@ function feedback(graded, at) {
 function gradedStudy(at) {
   const version = { revision: 'graded' }
   const prefix = address.instance_id + '/'
-  const rows = feedback(true, at).map(row => ({ ...row, lane_id: row.lane_id.slice(prefix.length) }))
+  const rows = feedback('settled', at).map(row => ({ ...row, lane_id: row.lane_id.slice(prefix.length) }))
   const measures = rows.find(row => row.lane_id === address.measures_lane)
   const summary = [{ ...measures, lane_id: prefix + measures.lane_id, fields: { ...measures.fields, study_pages: version } }]
   const common = [address.questions_lane, address.sessions_lane, address.measures_lane, address.review_lane]
@@ -199,7 +209,12 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
   let upcoming = []
   let reads = 0
   let published = mobile
-  let graded = false
+  let stage = 'submitted'
+  const retryAt = at + 3600
+  const timed = { ...instance, host_requests: { waiting_complete: true, waiting: [{
+    request_id: appealRequest, reason: { reason: 'every_slot_held', until: retryAt },
+    model: { job: installation + '/grade', http_429_observed: false },
+  }] } }
   const paged = gradedStudy(at)
   const onPages = url => url.pathname === '/api/v1/lane-addons/operator'
   await page.route(onPages, paged.reply)
@@ -213,7 +228,9 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
   })
   await page.route(onResults, route => {
     reads++
-    return route.fulfill({ json: { instances: [instance], rows: !published ? [] : graded ? paged.summary : feedback(false, at) } })
+    const worker = stage === 'settled' ? instance : stage === 'disputed' ? timed : held
+    const rows = !published ? [] : stage === 'settled' ? paged.summary : feedback(stage, at)
+    return route.fulfill({ json: { instances: [worker], rows } })
   })
   try {
     await choose('cult')
@@ -412,11 +429,35 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
     await issued.waitFor()
     assert.deepEqual((await issued.innerText()).match(/\d+/g), ['5', '2', '1'])
     await capture(page, size + '-study-waiting')
+    const wait = panel.getByRole('status', { name: '채점 대기 사유' })
+    await wait.getByText(/HTTP 429/).waitFor()
+    assert.equal(await wait.locator('time').count(), 0)
+    assert.equal(await wait.getByRole('link').getAttribute('href'), '#/models?job=morning-study%2Fgrade')
+    assert(!(await panel.innerText()).includes('private provider response'))
+    await wait.evaluate(el => el.scrollIntoView({ block: 'center' }))
+    await fits(wait)
+    await capture(page, size + '-study-grade-wait')
     assert.deepEqual(posts, [{ ...target, answers }])
-    graded = true
+    // A challenge is already on record. The host still reports the previous
+    // verdict while the new request has a scheduled hold of its own.
+    stage = 'disputed'
+    notify({ dataset: 'lane_addons', instance_id: address.instance_id })
+    const recheck = panel.locator('details[data-verdict=correct]')
+    await recheck.locator('time').waitFor()
+    assert.equal(await recheck.locator('time').getAttribute('datetime'), new Date(retryAt * 1000).toISOString())
+    assert(!(await recheck.innerText()).includes('HTTP 429'))
+    await panel.locator('.study-round .study-guide[data-pose=waiting]').waitFor()
+    const previousScore = await panel.locator('.study-round h3').innerText()
+    await recheck.locator(':scope > summary').evaluate(el => el.scrollIntoView({ block: 'start' }))
+    await fits(recheck)
+    await capture(page, size + '-study-recheck')
+    stage = 'settled'
     notify({ dataset: 'lane_addons', instance_id: address.instance_id })
     await panel.locator('[data-verdict=correct]').waitFor()
+    await wait.waitFor({ state: 'detached' })
+    await panel.locator('.study-round').evaluate(el => el.scrollIntoView({ block: 'start' }))
     await panel.locator('.study-round .study-guide[data-pose=review]').waitFor()
+    assert.equal(await panel.locator('.study-round h3').innerText(), previousScore)
     assert.deepEqual((await issued.innerText()).match(/\d+/g), ['5', '2', '1'])
     await fits(panel)
     await capture(page, size + '-study-grade')
@@ -533,7 +574,7 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
     assert.equal(reads, readsBeforeMoving, 'A local picture or a new draft must not fetch a solution')
     assert.deepEqual(posts, [{ ...target, answers }], 'Rehearsal must stay local')
     assert.deepEqual(paged.calls, [...roundReads, [undefined, 0], [undefined, paged.archive.split]])
-    console.info(size, 'study', { reads, pages: paged.calls.length, submissions: posts.length, graded, reviewed: reading.question_id, presets: presets.length })
+    console.info(size, 'study', { reads, pages: paged.calls.length, submissions: posts.length, stage, reviewed: reading.question_id, presets: presets.length })
   } finally {
     await page.unroute(onAsk)
     await page.unroute(onAnswer)

@@ -4,6 +4,8 @@
  * importing these symbols from boot code never pulls runtime queries into `app-core`.
  */
 
+import { isNonBlank, isRecord } from '../../lib/type-guards'
+
 export interface LaneAddonReadingSpec {
   readonly lane_id: string
   readonly path: readonly string[]
@@ -86,10 +88,12 @@ export interface LaneAddonInstanceRow {
 
 /** A worker that runs now and takes calls: live, attached or observing, not being retired, and known by its
  *  instance and incarnation. */
-export function isServingWorker(instance: LaneAddonInstanceRow): boolean {
+export type WorkerPresence = Partial<Record<'runtime_presence' | 'stopping' | 'phase' | 'incarnation' | 'instance_id', unknown>>
+
+export function isServingWorker(instance: WorkerPresence): boolean {
   return instance.runtime_presence === 'live' && instance.stopping === false
-    && (instance.phase.kind === 'attached' || instance.phase.kind === 'observing')
-    && !!instance.incarnation && !!instance.instance_id
+    && isRecord(instance.phase) && (instance.phase.kind === 'attached' || instance.phase.kind === 'observing')
+    && isNonBlank(instance.incarnation) && isNonBlank(instance.instance_id)
 }
 
 /** `Lane_addon_application.to_json`: what the last configuration pass did with one declaration. */

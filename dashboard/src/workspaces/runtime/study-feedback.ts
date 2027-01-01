@@ -1,8 +1,8 @@
 import { useLayoutEffect, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
 import { StudyGuide } from './study-guide'
 import { html } from '../../lib/html'
-import { AnswerList, AnswerNote, attemptKey, verdicts } from './study-answers'
-import type { Feedback, Fraction, StudyResults } from './study-results'
+import { AnswerList, AnswerNote, attemptKey, regrading, verdicts } from './study-answers'
+import type { Feedback, Fraction, GradeWaits, StudyResults } from './study-results'
 import './study.css'
 
 export const ratio = ({ n, d }: Fraction) => d === 0 ? '—' : `${n} / ${d}`
@@ -169,8 +169,9 @@ function Progress({ data }: { data: StudyResults }) {
 type PracticeStart = { readonly item: string } | { readonly topic: string } | null
 type View = { readonly kind: 'round' | 'history' } | { readonly kind: 'recall'; readonly from: PracticeStart }
 
-export function StudyFeedback({ data, askId, onLeave, onHistory, history = 'ready' }: {
+export function StudyFeedback({ data, askId, onLeave, onHistory, history = 'ready', waits = null }: {
   data: StudyResults; askId: string | null; onLeave: () => void
+  waits?: GradeWaits | null
   onHistory?: () => void; history?: 'ready' | 'loading' | 'failed'
 }) {
   const [view, setView] = useState<View>({ kind: askId === null ? 'history' : 'round' })
@@ -182,6 +183,7 @@ export function StudyFeedback({ data, askId, onLeave, onHistory, history = 'read
   const answers = view.kind === 'round' ? data.answers.filter((item) => item.askId === askId) : data.answers
   const first = answers[0]
   const round = view.kind === 'round' && first ? data.rounds.get(first.sessionId) : undefined
+  const rechecks = round ? answers.filter(regrading).length : 0
   const shortfall = round?.shortfall
   const issued = shortfall && answers.length === shortfall.posed
     && answers.every(a => a.sessionId === first?.sessionId)
@@ -200,9 +202,9 @@ export function StudyFeedback({ data, askId, onLeave, onHistory, history = 'read
       }}>${label}</button>`
   return html`
     ${round && html`<section className="study-round" aria-label="이번 회차" role="status">
-      <${StudyGuide} pose=${round.pending > 0 ? 'waiting' : allCorrect ? 'done' : 'review'} />
+      <${StudyGuide} pose=${round.pending > 0 || rechecks > 0 ? 'waiting' : allCorrect ? 'done' : 'review'} />
       <h3>이번 회차 정답 ${ratio(round.score)}</h3>
-      <span>채점 대기 ${round.pending} · 건너뜀 ${round.skipped} · 무효 ${round.voided}</span>
+      <span>채점 대기 ${round.pending}${rechecks > 0 && ` · 재채점 대기 ${rechecks}`} · 건너뜀 ${round.skipped} · 무효 ${round.voided}</span>
       ${issued && html`<p className="study-round-issued" role="note" aria-label="출제 내역">
         요청한 ${issued.requested}문항 중 ${issued.posed}문항을 출제했습니다.${issued.rejected ? ` 후보 ${issued.rejected}개를 제외했습니다.` : ''}
       </p>`}
@@ -219,7 +221,7 @@ export function StudyFeedback({ data, askId, onLeave, onHistory, history = 'read
       ? html`<p role="status">${history === 'failed' ? '전체 기록을 받지 못했습니다. 다시 읽어 주세요.' : '전체 풀이와 주제별 점수를 불러오는 중…'}</p>`
       : view.kind === 'recall' ? html`<${Recall} key=${JSON.stringify(topic)} entries=${deck} startAt=${startAt} onLeave=${onLeave} />` : html`
       ${view.kind === 'history' && html`<${Progress} data=${data} />`}
-      <${AnswerList} key=${view.kind} answers=${answers} review=${data.review}
+      <${AnswerList} key=${view.kind} answers=${answers} review=${data.review} waits=${waits}
         history=${view.kind === 'history' ? { topics: data.topics, practice: (topic: string) => practice({ topic }) } : null}
         onLeave=${onLeave} practice=${(item: string) => practice({ item })} />
     `}

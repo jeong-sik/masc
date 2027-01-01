@@ -363,7 +363,7 @@ export function decodeDeclarationWiring(declaration: LaneAddonDeclaration): Resu
 
 /** The declaration a worker record was started from. */
 /** The declaration that owns this instance, as the instance row reports it. */
-export function configurationOf(instance: LaneAddonInstanceRow): { readonly id: string; readonly revision: string } | null {
+export function configurationOf(instance: Pick<LaneAddonInstanceRow, 'configuration'>): { readonly id: string; readonly revision: string } | null {
   const configuration = instance.configuration
   if (!isRecord(configuration)) return null
   const { id, revision } = configuration

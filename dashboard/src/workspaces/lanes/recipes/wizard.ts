@@ -38,6 +38,9 @@ export function receiverStatus(target: Target, now?: KeeperNowIndex | null): str
 }
 
 export function resourceNote(ports: Ports) {
+  if (ports.refusedGroups.length) {
+    return `Keeper ${ports.keepers.length}명 · 읽은 그룹 ${ports.groups.length}개 · 그룹 설정 오류 ${ports.refusedGroups.length}건`
+  }
   if (!ports.groups.length) return `Keeper ${ports.keepers.length}명 · 그룹 없음`
   const waiting = ports.groups.filter(group => group.members.some(m => m.status === 'IDLE'))
   return `Keeper ${ports.keepers.length}명 · 그룹 ${ports.groups.length}개 중 ${waiting.length}개에 대기 인원 있음`

@@ -50,7 +50,7 @@ export function recipePorts(keepers: readonly string[]) {
     ...offer('publication', e.reviews, e.lineage, e.output, e.acted),
   ]
   return indexPorts({
-    templates: [], configuredKeeperNames: ['sender', 'ready', 'busy', ...keepers],
+    templates: [], refusedGroups: [], configuredKeeperNames: ['sender', 'ready', 'busy', ...keepers],
     groups: [{
       id: 'builders', name: 'Builders', description: '', instructions: '', requiredIdentities: [], goals: [],
       members: [{ name: 'sender', status: 'BUSY' }, { name: 'ready', status: 'IDLE' }, { name: 'busy', status: 'BUSY' }],

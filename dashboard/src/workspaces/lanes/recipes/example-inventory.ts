@@ -22,7 +22,7 @@ const offer = (signal: SignalFields | readonly SignalFields[], address: string, 
   ports.map(port => ({ jack: outJack(address, port), produced: true, signalCases: 'filters' in signal ? [signal] : signal }))
 const keepers = ['coordinator', 'auditor', ...groups.flatMap(g => g.members.map(m => m.name))]
 export const exampleInventory: Inventory = {
-  groups, templates: [],
+  groups, refusedGroups: [], templates: [],
   configuredKeeperNames: keepers,
   outJacks: [
     ...offer(events.board, 'board:requests', 'post_published', 'comment_published', 'upvoted'),

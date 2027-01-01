@@ -45,6 +45,11 @@ async function checkSources({ live, sheet, pick, capture, size }) {
   await failure.selectOption(outJack('tool:' + resultTools[1], 'failed'))
   await needs.getByRole('status').waitFor()
   assert.equal(await fill.count(), 0)
+  await pick(sheet.getByRole('button', { name: '+ 알림 추가' }))
+  await sheet.getByTestId('recipe-event-4').selectOption('error')
+  await sheet.getByTestId('recipe-from-4').selectOption(outJack('tool:' + resultTools[0], 'failed'))
+  await needs.getByRole('status').waitFor({ state: 'detached' })
+  assert.equal(await failure.inputValue(), outJack('tool:' + resultTools[1], 'failed'))
   assert(await sheet.getByTestId('recipe-apply').isDisabled())
 }
 

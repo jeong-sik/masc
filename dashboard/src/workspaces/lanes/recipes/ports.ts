@@ -8,7 +8,7 @@ import {
 } from '../../../patchbay/patchbay-model'
 import type { Signal } from './catalog'
 
-export type Inventory = Pick<PatchbaySnapshot, 'outJacks' | 'localSignals' | 'groups' | 'configuredKeeperNames' | 'templates'>
+export type Inventory = Pick<PatchbaySnapshot, 'outJacks' | 'localSignals' | 'groups' | 'refusedGroups' | 'configuredKeeperNames' | 'templates'>
   & Partial<Pick<PatchbaySnapshot, 'availableAddons' | 'availableTools'>>
 
 export interface Choice {
@@ -95,7 +95,7 @@ function signal(port: ParsedOutPort): Signal | null {
 }
 
 export function indexPorts(inventory: Inventory) {
-  const { outJacks, groups, configuredKeeperNames, availableAddons } = inventory
+  const { outJacks, groups, refusedGroups, configuredKeeperNames, availableAddons } = inventory
   const readSignal = signalReader(inventory)
   const examples = new Map<string, PlanExample['context']>()
   const tools = inventory.availableTools?.map(t => t.toolName) ?? []
@@ -145,7 +145,7 @@ export function indexPorts(inventory: Inventory) {
     bucket.push({ value: jack, owner, family, label: `${source} · ${outEventLabel(out)}` })
     from.set(kind, bucket)
   }
-  return { readSignal, examples, tools, from, targets, names, goals, groups, keepers: configuredKeeperNames ?? [], verdictSource }
+  return { readSignal, examples, tools, from, targets, names, goals, groups, refusedGroups, keepers: configuredKeeperNames ?? [], verdictSource }
 }
 
 export type Ports = ReturnType<typeof indexPorts>

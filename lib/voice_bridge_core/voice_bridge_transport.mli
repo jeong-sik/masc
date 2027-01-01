@@ -55,7 +55,7 @@ val speak_via_http_tts_to_file
   -> tuning:Voice_config.voice_tuning
   -> message:string
   -> voice:string
-  -> model:string
+  -> model:string option
   -> output_file:string
   -> (int, synthesis_failure * string) result
 

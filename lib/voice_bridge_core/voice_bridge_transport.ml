@@ -163,14 +163,14 @@ let accepts_audio content_type =
 let clip_unavailable =
   Error (Clip_unavailable, "The synthesized clip could not be stored or read")
 
-let check_download ~code ~content_type output_file =
+let check_download ~code ~names_audio output_file =
   match Unix.lstat output_file with
   | exception Unix.Unix_error _ -> clip_unavailable
   | { st_kind; _ } when st_kind <> Unix.S_REG -> clip_unavailable
   | { st_size; _ } ->
     match leading_bytes ~count:Voice_runtime_overlay.audio_container_probe_bytes output_file with
     | Error _ -> clip_unavailable
-    | Ok _ when not (accepts_audio content_type) ->
+    | Ok _ when not names_audio ->
       Error (Provider Invalid_audio, "TTS returned a non-audio content type")
     | Ok _ when st_size <= smallest_believable_audio_bytes ->
       Error
@@ -183,7 +183,22 @@ let check_download ~code ~content_type output_file =
         Error (Provider Invalid_audio, "TTS did not return an MP3 clip")
 ;;
 
-let check_http_audio ~metadata output_file =
+(* Google's answer is JSON that carries the clip. The clip takes its place in
+   the file, so what follows reads the same bytes it reads from the others. *)
+let unwrap_google_clip output_file =
+  match Fs_compat.load_file output_file with
+  | exception (Sys_error _ | Unix.Unix_error _ | Eio.Io _) -> clip_unavailable
+  | answer ->
+    let* clip =
+      Voice_google_tts.clip_of_answer answer
+      |> Result.map_error (fun reason -> Provider Invalid_audio, "TTS made no clip: " ^ reason)
+    in
+    (match Fs_compat.save_file output_file clip with
+     | () -> Ok ()
+     | exception (Sys_error _ | Unix.Unix_error _ | Eio.Io _) -> clip_unavailable)
+;;
+
+let check_http_audio ~clip_answer ~metadata output_file =
   (* The process runner can trim the final newline when Content-Type is
      absent. A rejection still carries its HTTP status in that case. *)
   let raw_status, content_type =
@@ -192,13 +207,23 @@ let check_http_audio ~metadata output_file =
     | Some i -> String.sub metadata 0 i, String.sub metadata (i + 1) (String.length metadata - i - 1)
   in
   match int_of_string_opt raw_status with
-  | Some code when code >= 200 && code < 300 -> check_download ~code ~content_type output_file
+  | Some code when code >= 200 && code < 300 ->
+    (match (clip_answer : Voice_runtime_overlay.clip_answer) with
+     | Body_is_clip ->
+       check_download ~code ~names_audio:(accepts_audio content_type) output_file
+     | Google_audio_content ->
+       let* () = unwrap_google_clip output_file in
+       check_download ~code ~names_audio:true output_file)
   | Some code when code >= 100 && code <= 599 ->
     Error (Provider (Http_rejected code), Printf.sprintf "HTTP %d" code)
   | None | Some _ -> Error (Provider Request_failed, "No valid HTTP status from TTS")
 ;;
 
-let run_audio_http_request_to_file ~timeout_sec ~url ~headers ~body_json ~output_file =
+let run_audio_http_request_to_file
+      ~timeout_sec
+      ({ url; headers; body_json; clip_answer } : Voice_runtime_overlay.http_request)
+      ~output_file
+  =
   (* Only preparation is known to precede curl. Once curl starts, a local
      write error can mean the provider already synthesized the clip. *)
   let prepare f =
@@ -227,7 +252,7 @@ let run_audio_http_request_to_file ~timeout_sec ~url ~headers ~body_json ~output
          run_voice_status ~timeout_sec ~stdin_content:(headers_on_stdin headers) argv
        in
        match Process_eio.exit_reason_of_status status with
-       | Completed 0 -> check_http_audio ~metadata output_file
+       | Completed 0 -> check_http_audio ~clip_answer ~metadata output_file
        | Completed 23 -> clip_unavailable
        | Completed 28 | Timed_out -> Error (Provider Timed_out, "request timed out")
        | Completed code -> Error (Provider Request_failed, Printf.sprintf "curl exit %d" code)
@@ -251,9 +276,7 @@ let speak_via_http_tts_to_file endpoint ~api_key ~tuning ~message ~voice ~model 
   try
     run_audio_http_request_to_file
       ~timeout_sec:(speech_time_limit_sec endpoint)
-      ~url:request.url
-      ~headers:request.headers
-      ~body_json:request.body_json
+      request
       ~output_file
   with
   | Sys_error _ | Unix.Unix_error _ -> clip_unavailable

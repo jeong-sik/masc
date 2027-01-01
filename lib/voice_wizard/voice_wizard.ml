@@ -166,6 +166,7 @@ let endpoint_of_draft ?voice ~address draft : Voice_config.endpoint =
                | Mcp_tool -> address
                | Elevenlabs | Openai_compatible | Macos_say | Espeak_ng | Whisper_cli -> None)
   ; api_key_env = optional draft.credential_variable
+  ; quota_project = None
   ; enabled = true
   ; timeout_seconds = draft.timeout_seconds
   (* Set only where the section default is someone else's; see {!changes}. *)
@@ -285,6 +286,7 @@ let endpoint_json (endpoint : Voice_config.endpoint) =
      @ text "base_url" (endpoint.Voice_config.base_url :> string option)
      @ text "mcp_url" (endpoint.Voice_config.mcp_url :> string option)
      @ text "api_key_env" endpoint.Voice_config.api_key_env
+     @ text "quota_project" endpoint.Voice_config.quota_project
      @ text "default_voice" endpoint.Voice_config.default_voice
      @ text "model" endpoint.Voice_config.model
      @

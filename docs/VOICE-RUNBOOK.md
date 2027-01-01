@@ -579,12 +579,14 @@ built — not a string match on the URL:
 |---|---|---|---|
 | `elevenlabs_direct` | `POST <base>/text-to-speech/<voice_id>` | `POST <base>/speech-to-text` | `xi-api-key` |
 | `openai_compat` | `POST <base>/audio/speech` | `POST <base>/audio/transcriptions` | `Authorization: Bearer`, omitted entirely when no `api_key_env` |
+| `google_tts` | `POST https://texttospeech.googleapis.com/v1/text:synthesize` | — | Google login of this computer (`gcloud`) |
 | `voice_mcp` | MCP tool call | — | — |
 | `macos_say` | `say -v <voice> --file-format=WAVE --data-format=LEI16@22050 -o <clip>.wav -- <text>` | — | — |
 | `whisper_cli` | — | `whisper-cli -m <model> -l auto -nt -f <audio>` | — |
 
 The two command kinds take an optional `command` naming the executable and
-refuse a `base_url`.
+refuse a `base_url`. `google_tts` refuses one too: it sends a Google login, and
+that goes to Google's address only.
 
 An address (`base_url`, `mcp_url`) starts with `http://` or `https://` and names
 a host, without a user name. Any other text fails the load with the name of the
@@ -595,6 +597,43 @@ key and the audio unencrypted.
 and is not sent to an `openai_compat` endpoint, which never asked for it.
 A voice id is provider-specific in the same way, so the fallback chain resolves
 the voice per endpoint rather than carrying the first endpoint's id onward.
+
+### Google voices
+
+A `google_tts` endpoint speaks through
+[Google Cloud Text-to-Speech](https://docs.cloud.google.com/text-to-speech/docs).
+It needs no address, key or model in the file:
+
+```toml
+[[voice.tts.endpoints]]
+id = "google-chirp"
+kind = "google_tts"
+quota_project = "<google-cloud-project-id>"
+default_voice = "ko-KR-Chirp3-HD-Charon"
+timeout_seconds = 20.0
+
+[voice.tts.endpoints.agent_voices]
+"<keeper-name>" = "ko-KR-Chirp3-HD-Leda"
+```
+
+- The voice is Google's full name. Its first two parts are the language the
+  request asks for, and the rest says which model speaks. A name without them,
+  such as `Charon`, is refused before anything is sent.
+- The request carries the Application Default Credentials of the computer the
+  server runs on. Sign in once with `gcloud auth application-default login`, and
+  enable the Text-to-Speech API in the project. The server keeps the token for
+  up to 45 minutes and drops it when Google answers 401. After signing in as
+  another account, restart the server or wait that long for the new one to be
+  used.
+- `quota_project` is the project the characters are billed to. Google asks for
+  it when a person is signed in; a service account brings its own project, so it
+  can be left out there. The signed-in account needs permission to use that
+  project. Without the project or the permission, every clip fails with HTTP 403.
+- Google's MP3 is
+  [32 kbps](https://docs.cloud.google.com/text-to-speech/docs/reference/rest/v1/AudioEncoding).
+
+`masc voice-verify` asks the endpoint for one short clip and prints what came
+back. The radio reaches it through the `runtime` entry of a speaker's models.
 
 ### The endpoint list is a real fallback chain
 
@@ -624,7 +663,9 @@ Cached media readings match on attachment digest and reader declaration identity
 
 For the dashboard and `masc voice-render`, configure your HTTP TTS provider to
 return **MP3**. The [bridge](../lib/voice_bridge_core/voice_bridge_transport.ml)
-requires all three conditions for a successful download.
+requires all three conditions for a successful download. Google sends its clip
+inside JSON: the bridge takes the clip out first, and the size and the first
+bytes are then checked the same way.
 
 - The response has a 2xx status and a body larger than 100 bytes.
 - `Content-Type` is an audio media type such as `audio/mpeg`, or
@@ -901,9 +942,9 @@ same one the speak and transcribe paths would have refused with.
 
 `command` and `api_key_env` are accepted only from a workspace you named, with
 `--base-path` or as the recorded default. When the settings come from the
-current directory alone, an endpoint that sets either one, or an
-`elevenlabs_direct` endpoint, which uses `ELEVENLABS_API_KEY` without naming
-it, is refused before the probe. Select the workspace with `--base-path` or
+current directory alone, an endpoint that sets either one is refused before the
+probe. So is an `elevenlabs_direct` endpoint, which uses `ELEVENLABS_API_KEY`
+without naming it, and a `google_tts` one, which sends the Google login. Select the workspace with `--base-path` or
 record it as the default. If the settings are outside that workspace, put them
 in its `runtime.toml` under `[voice]`.
 

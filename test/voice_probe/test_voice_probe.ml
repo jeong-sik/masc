@@ -138,6 +138,27 @@ let test_no_voice_reads_as_the_system_voice () =
   Alcotest.(check string) "blank" "512 bytes of audio in the system voice"
     (Masc.Voice_bridge.spoke_detail ~bytes:512 ~voice:"   ")
 
+(* The folder a command happens to run in may name any project to bill, so its
+   settings are not sent the Google login of whoever runs the command. *)
+let test_the_google_login_needs_a_named_workspace () =
+  let text =
+    "[voice.tts]\n\
+     default_voice = \"ko-KR-Chirp3-HD-Charon\"\n\
+     [[voice.tts.endpoints]]\n\
+     id = \"google\"\n\
+     kind = \"google_tts\"\n\
+     quota_project = \"some-project\"\n"
+  in
+  let endpoint =
+    match Voice_config.parse_runtime_toml_text text with
+    | Ok (Some { Voice_config.tts = Some { endpoints = [ endpoint ]; _ }; _ }) -> endpoint
+    | Ok (Some _ | None) -> Alcotest.fail "expected one endpoint"
+    | Error reason -> Alcotest.fail reason
+  in
+  let admitted settings = Result.is_ok (Masc.Voice_probe.admit_endpoint settings endpoint) in
+  Alcotest.(check bool) "an unnamed folder" false (admitted Masc.Voice_probe.Unnamed_folder);
+  Alcotest.(check bool) "a named workspace" true (admitted Masc.Voice_probe.Operator_workspace)
+
 let () =
   Alcotest.run
     "voice_probe"
@@ -146,6 +167,10 @@ let () =
             test_an_answer_names_the_voice_it_asked_for
         ; Alcotest.test_case "no voice reads as the system voice" `Quick
             test_no_voice_reads_as_the_system_voice
+        ] )
+    ; ( "whose login is sent"
+      , [ Alcotest.test_case "the Google login needs a named workspace" `Quick
+            test_the_google_login_needs_a_named_workspace
         ] )
     ; ( "report contract"
       , [ Alcotest.test_case "each state has its own word" `Quick

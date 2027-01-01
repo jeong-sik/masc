@@ -49,6 +49,16 @@ val credential_source_with
   -> unit
   -> Llm_provider.Provider_config.credential_source
 
+(** The access token of the process-wide cache, signing in with [gcloud] when it
+    holds none. For a request that is not a model call and so has no
+    {!Llm_provider.Provider_config.credential_source}. *)
+val access_token
+  :  unit
+  -> (Llm_provider.Secret.t, Llm_provider.Provider_config.credential_refresh_error) result
+
+(** Evict the token of the process-wide cache after the service refused it. *)
+val forget_access_token : unit -> unit
+
 (** Process-wide ADC credential source backed by the shared TTL cache and wired
     for immediate invalidation on HTTP 401. *)
 val credential_source : unit -> Llm_provider.Provider_config.credential_source

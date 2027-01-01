@@ -1,0 +1,7 @@
+; A Google voice from the lines of runtime.toml to the clip on disk. curl is a
+; script on PATH, so nothing reaches Google.
+
+(test
+ (name test_voice_google_tts)
+ (libraries alcotest base64 eio_main unix yojson masc.voice_config
+  masc.voice_runtime_overlay masc.voice_bridge_core))

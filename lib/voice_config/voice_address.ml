@@ -10,6 +10,7 @@ let of_string text =
 ;;
 
 let elevenlabs = "https://api.elevenlabs.io/v1"
+let google_tts = "https://texttospeech.googleapis.com/v1"
 
 (* [of_string] has read this text once, so the reading does not fail. *)
 let uri = Uri.of_string

@@ -98,6 +98,7 @@ let endpoint ~kind ~base_url =
   ; base_url = Option.bind base_url Voice_address.of_string
   ; mcp_url = None
   ; api_key_env = Some "A_VARIABLE"
+  ; quota_project = None
   ; enabled = true
   ; timeout_seconds = None
   ; default_voice = None
@@ -309,7 +310,7 @@ let test_a_speech_request_takes_the_configured_limit () =
         (match
            Voice_bridge_transport.speak_via_http_tts_to_file endpoint ~api_key:""
              ~tuning:{ Voice_config.stability = 0.5; similarity_boost = 0.75; style = 0. }
-             ~message:"hello" ~voice:"fixture" ~model:"fixture"
+             ~message:"hello" ~voice:"fixture" ~model:(Some "fixture")
              ~output_file:"never-written.mp3"
          with
          | Error (_ : Voice_bridge_transport.synthesis_failure * string) -> ()

@@ -7,6 +7,7 @@
 type transport = Voice_config.endpoint_kind =
   | Openai_compat
   | Elevenlabs_direct
+  | Google_tts
   | Voice_mcp
   | Macos_say
   | Espeak_ng
@@ -15,6 +16,8 @@ type transport = Voice_config.endpoint_kind =
 type auth_mode =
   | No_auth
   | Api_key of string
+  | Google_login
+      (** The Google login of this computer, Application Default Credentials. *)
 
 type adapter =
   { canonical_name : string
@@ -23,10 +26,16 @@ type adapter =
   ; aliases : string list
   }
 
+(** Where the clip is in the answer to an {!http_request}. *)
+type clip_answer =
+  | Body_is_clip
+  | Google_audio_content (** Read by {!Voice_google_tts.clip_of_answer}. *)
+
 type http_request =
   { url : string
   ; headers : (string * string) list
   ; body_json : Yojson.Safe.t
+  ; clip_answer : clip_answer
   }
 
 (** What to send an endpoint to ask which voices it has. Separate from
@@ -55,6 +64,11 @@ val adapter_for_endpoint : Voice_config.endpoint -> adapter
 val select_endpoints : ?provider:string -> Voice_config.endpoint list -> Voice_config.endpoint list
 val auth_env_name : ?endpoint_api_key_env:string -> adapter -> string option
 val endpoint_auth_env_name : Voice_config.endpoint -> string option
+
+val endpoint_auth_mode : Voice_config.endpoint -> auth_mode
+(** What a request to this endpoint is sent with: the variable it names, else
+    what its kind uses. *)
+
 (** How a transport speaks, if it does. Replaces a boolean that answered false
     for three unrelated reasons, so a transport added to {!transport} has to
     choose an arm instead of silently joining the endpoints that are never
@@ -75,15 +89,19 @@ val session_mcp_url_of_endpoint : Voice_config.endpoint -> (string, string) resu
 val endpoint_address : Voice_config.endpoint -> string option
 (** Where a request to this endpoint goes, by the same resolution the transport
     uses: [mcp_url] before [base_url] for voice_mcp, the provider default for
-    ElevenLabs, [base_url] for OpenAI-compatible. [None] for a command kind. *)
+    ElevenLabs and Google, [base_url] for OpenAI-compatible. [None] for a command
+    kind. *)
 val http_request_for_tts
   :  Voice_config.endpoint
   -> api_key:string
   -> message:string
   -> voice:string
-  -> model:string
+  -> model:string option
   -> tuning:Voice_config.voice_tuning
   -> (http_request, string) result
+(** [api_key] is the secret {!endpoint_auth_mode} names. [Error] when the kind is
+    asked for a model and [model] is [None], or when [voice] is no voice of the
+    kind. *)
 
 type hint_use =
   | Not_given (** The caller gave no hints. *)

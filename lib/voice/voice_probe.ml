@@ -43,6 +43,7 @@ let list_voices_via_command_endpoint endpoint =
   | Voice_runtime_overlay.Espeak_ng ->
     Ok (Voice_catalogue.espeak_catalogue_of_output output)
   | Voice_runtime_overlay.Elevenlabs_direct
+  | Voice_runtime_overlay.Google_tts
   | Voice_runtime_overlay.Openai_compat
   | Voice_runtime_overlay.Voice_mcp
   | Voice_runtime_overlay.Whisper_cli ->
@@ -379,6 +380,12 @@ let list_voices ~account_request (endpoint : Voice_config.endpoint) =
          "voice config endpoint %s speaks the OpenAI shape, which has no voice list to \
           ask for: type the voice name the server expects"
          endpoint.Voice_config.id)
+  | Voice_runtime_overlay.Google_tts ->
+    Error
+      (Printf.sprintf
+         "voice config endpoint %s lists no voices here: type %s"
+         endpoint.Voice_config.id
+         Voice_google_tts.expected_voice)
   | Voice_runtime_overlay.Voice_mcp ->
     Error
       (Printf.sprintf
@@ -406,16 +413,16 @@ let admit_endpoint settings (endpoint : Voice_config.endpoint) =
       | Some _ -> [ "command" ]
       | None -> []
     in
+    let kind = Voice_config.string_of_endpoint_kind endpoint.Voice_config.kind in
     let key =
       match
-        endpoint.Voice_config.api_key_env, Voice_runtime_overlay.endpoint_auth_env_name endpoint
+        endpoint.Voice_config.api_key_env, Voice_runtime_overlay.endpoint_auth_mode endpoint
       with
       | Some _, _ -> [ "api_key_env" ]
-      | None, Some env_name ->
-        [ Printf.sprintf "%s, the key %s reads without api_key_env" env_name
-            (Voice_config.string_of_endpoint_kind endpoint.Voice_config.kind)
-        ]
-      | None, None -> []
+      | None, Api_key env_name ->
+        [ Printf.sprintf "%s, the key %s reads without api_key_env" env_name kind ]
+      | None, Google_login -> [ Printf.sprintf "the Google login %s sends" kind ]
+      | None, No_auth -> []
     in
     (match command @ key with
      | [] -> Ok ()

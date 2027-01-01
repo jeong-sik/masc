@@ -353,8 +353,8 @@ let voice_verify_cmd =
              "Exit status is 0 when at least one endpoint answered, 1 when none did. A \
               configuration that does not load is reported as the loader's own sentence."
          ; `P
-             "command, api_key_env and the built-in ELEVENLABS_API_KEY for elevenlabs_direct \
-              are accepted only from a workspace named with --base-path or recorded as the default."
+             "command, api_key_env, the built-in ELEVENLABS_API_KEY for elevenlabs_direct and \
+              the Google login for google_tts are accepted only from a workspace named with --base-path or recorded as the default."
          ])
     (* [workspace_published] comes last. A repeated option, a flag given a value
        and an option missing its value are rejected when that option's term runs,
@@ -376,6 +376,7 @@ let voice_local_endpoint ~id ~kind =
   ; base_url = None
   ; mcp_url = None
   ; api_key_env = None
+  ; quota_project = None
   ; enabled = true
   ; timeout_seconds = None
   ; default_voice = None

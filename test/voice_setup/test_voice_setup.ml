@@ -86,6 +86,7 @@ let endpoint ?base_url ?api_key_env ?timeout_seconds ?model ~id ~kind () : Voice
   ; base_url = Option.bind base_url Voice_address.of_string
   ; mcp_url = None
   ; api_key_env
+  ; quota_project = None
   ; enabled = true
   ; timeout_seconds
   ; default_voice = None

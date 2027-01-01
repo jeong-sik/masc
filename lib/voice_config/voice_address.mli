@@ -15,6 +15,10 @@ val elevenlabs : t
 (** Where ElevenLabs answers, for an endpoint of its kind that names no
     address. *)
 
+val google_tts : t
+(** Where Google Cloud Text-to-Speech answers. Every endpoint of its kind uses
+    this address. *)
+
 val uri : t -> Uri.t
 (** The address as the HTTP client reads it. *)
 

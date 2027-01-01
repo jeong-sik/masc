@@ -294,6 +294,7 @@ let check_command_voice ~lister endpoint ~voice =
   | Voice_runtime_overlay.Espeak_ng -> check_espeak_voice ~lister endpoint ~voice
   | Voice_runtime_overlay.Openai_compat
   | Voice_runtime_overlay.Elevenlabs_direct
+  | Voice_runtime_overlay.Google_tts
   | Voice_runtime_overlay.Voice_mcp
   | Voice_runtime_overlay.Whisper_cli ->
     (* Reached only for kinds the speak path never sends down the command
@@ -343,8 +344,11 @@ type transcriber =
 let transcriber_of_kind = function
   | Voice_config.Openai_compat | Voice_config.Elevenlabs_direct -> Over_http
   | Voice_config.Whisper_cli -> By_command
-  (* Three of these speak. None listens: [macos_say] is the say command,
-     [espeak_ng] is the espeak-ng command, and voice_mcp carries a tool call,
-     not audio. *)
-  | Voice_config.Voice_mcp | Voice_config.Macos_say | Voice_config.Espeak_ng ->
+  (* These speak and none listens: [macos_say] is the say command,
+     [espeak_ng] is the espeak-ng command, voice_mcp carries a tool call, not
+     audio, and [google_tts] is Google's speech service alone. *)
+  | Voice_config.Google_tts
+  | Voice_config.Voice_mcp
+  | Voice_config.Macos_say
+  | Voice_config.Espeak_ng ->
     Does_not_transcribe

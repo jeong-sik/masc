@@ -42,15 +42,27 @@ let create ~config ~keeper_name ~turn_kind ~trace_id ~absolute_turn
   ; written = false
   }
 
-let sampling t ~runtime_profile : Turn_record.sampling =
+let sampling t ~runtime_profile ~(wire : Turn_record.request_wire_observation option)
+    : Turn_record.sampling =
   let turn_context =
     Keeper_tool_call_log_context.get_turn_context_record ~cell:t.turn_ctx_cell ()
   in
-  { temperature =
-      Some
-        (Runtime_inference.resolve_temperature ~runtime_id:runtime_profile
-           ~fallback:(fun () -> t.temperature))
-  ; top_p = Runtime.top_p_of_runtime_id runtime_profile
+  (* A candidate can be refused before a request is built. The wire names
+     the active model, even across a retry within one Agent Core attempt.
+     On a cut or error the record may still name the requested runtime. *)
+  let temperature, top_p =
+    match Requests.checkpoint_owner t.requests, wire with
+    | Some Runtime_execution.Masc_agent_core, Some request
+      when String.equal runtime_profile request.runtime_profile ->
+      let value =
+        Runtime_inference.resolve_temperature ~runtime_id:runtime_profile
+          ~fallback:(fun () -> t.temperature)
+      in
+      Some value, Runtime.top_p_of_runtime_id runtime_profile
+    | (None | Some Official_client | Some Masc_agent_core), _ -> None, None
+  in
+  { temperature
+  ; top_p
   ; max_tokens = None
   ; enable_thinking = turn_context.thinking_enabled
   }
@@ -58,6 +70,7 @@ let sampling t ~runtime_profile : Turn_record.sampling =
 (* What any turn has seen, however it ends. All that only a finished turn knows
    is absent here. *)
 let seen t ~runtime_profile ~reported_run : Turn_record.t =
+  let request_wire_observation = Requests.wire_observation t.requests in
   let price_input_per_million, price_output_per_million =
     Runtime.pricing_of_runtime_id runtime_profile
   in
@@ -80,14 +93,14 @@ let seen t ~runtime_profile ~reported_run : Turn_record.t =
   ; price_output_per_million
   ; request_latency_ms = None
   ; ttfrc_ms = None
-  ; request_wire_observation = Requests.wire_observation t.requests
+  ; request_wire_observation
   ; model_input_window = Requests.model_input_window t.requests
   ; response_observed_model_input = Requests.answered_start t.requests
   ; refused_model_input = Requests.refused_start t.requests
   ; raw_trace_run_ref =
       Keeper_turn_raw_trace.recorded_run t.raw_trace ~reported:reported_run
   ; request_observations = Requests.journal t.requests
-  ; sampling = sampling t ~runtime_profile
+  ; sampling = sampling t ~runtime_profile ~wire:request_wire_observation
   ; usage = Turn_record.usage_unavailable
   ; turn_output_tokens = None
   ; causal_origin = t.causal_origin

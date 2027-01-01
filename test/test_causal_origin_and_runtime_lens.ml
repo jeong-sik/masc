@@ -253,7 +253,7 @@ let make_keeper_turn_record ~config ~keeper_name ~trace_id ~absolute_turn
       ()
   in
   let turn_ctx_cell = Keeper_tool_call_log.create_turn_ctx_cell () in
-  Keeper_turn_record.create
+  let record = Keeper_turn_record.create
     ~config
     ~keeper_name
     ~turn_kind:Turn_record.Direct
@@ -267,6 +267,17 @@ let make_keeper_turn_record ~config ~keeper_name ~trace_id ~absolute_turn
     ~requests
     ~raw_trace
     ~causal_origin:(Some causal_origin)
+  in
+  record, requests, tool_surface
+
+let saved_turn ~store ~keeper ~trace_id absolute_turn =
+  let turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn in
+  match Server_keeper_turn_records.read_exact ~store ~keeper ~turn_ref with
+  | Ok (Some record, _) -> record
+  | Ok (None, _) -> failf "missing persisted turn record #%d" absolute_turn
+  | Error err ->
+    failf "read_exact failed: %s"
+      (Server_keeper_turn_records.exact_error_to_string err)
 
 let test_keeper_turn_record_persists_causal_origin_on_failure_and_cut () =
   with_eio_temp_dir @@ fun dir ->
@@ -281,7 +292,7 @@ let test_keeper_turn_record_persists_causal_origin_on_failure_and_cut () =
       ; operation_id = Some "op-timeout-1"
       }
   in
-  let rec_fail =
+  let rec_fail, _, _ =
     make_keeper_turn_record ~config ~keeper_name ~trace_id ~absolute_turn:1
       ~causal_origin:failure_origin
   in
@@ -296,7 +307,7 @@ let test_keeper_turn_record_persists_causal_origin_on_failure_and_cut () =
       ; origin_turn_ref = Some parent_ref
       }
   in
-  let rec_cut =
+  let rec_cut, _, _ =
     make_keeper_turn_record ~config ~keeper_name ~trace_id ~absolute_turn:2
       ~causal_origin:cut_origin
   in
@@ -307,13 +318,7 @@ let test_keeper_turn_record_persists_causal_origin_on_failure_and_cut () =
   check bool "leave_one re-raised original failure" true !raised;
   let store = Keeper_types_support.keeper_turn_record_store config keeper_name in
   let read_origin absolute_turn =
-    let turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn in
-    match Server_keeper_turn_records.read_exact ~store ~keeper:keeper_name ~turn_ref with
-    | Ok (Some record, _) -> record.causal_origin
-    | Ok (None, _) -> failf "missing persisted turn record #%d" absolute_turn
-    | Error err ->
-      failf "read_exact failed: %s"
-        (Server_keeper_turn_records.exact_error_to_string err)
+    (saved_turn ~store ~keeper:keeper_name ~trace_id absolute_turn).causal_origin
   in
   check (option causal_origin_t)
     "failed/timeout turn record keeps causal_origin"
@@ -323,6 +328,99 @@ let test_keeper_turn_record_persists_causal_origin_on_failure_and_cut () =
     "exception-cut turn record keeps causal_origin"
     (Some cut_origin)
     (read_origin 2)
+
+let test_recorded_sampling_uses_last_runtime () =
+  with_eio_temp_dir @@ fun dir ->
+  let config = Workspace.default_config dir in
+  let keeper_name = "alpha" and trace_id = "trace-sampling" in
+  let store = Keeper_types_support.keeper_turn_record_store config keeper_name in
+  let returned runtime_id tool_surface : Keeper_agent_result.run_result =
+    let stop_reason = Runtime_agent.Completed { provider_turn_ordinal = 0 } in
+    { response_text = "done"
+    ; turn_outcome = Keeper_turn_outcome.of_result_surface ~response_text:"done" stop_reason
+    ; terminal_effect_receipt = None
+    ; model_used = "model"
+    ; runtime_id
+    ; max_context = 1000
+    ; prompt_metrics =
+        Keeper_agent_prompt_metrics.build_prompt_metrics
+          ~system_prompt:"" ~dynamic_context:"" ~user_message:""
+    ; ctx_composition =
+        { input_tokens = None
+        ; input_provenance = None
+        ; attribution = Not_measured Dispatch_not_reached
+        }
+    ; runtime_observation = None
+    ; turn_count = 1
+    ; final_agent_core_turn_ordinal = Runtime_agent.final_provider_turn_ordinal stop_reason
+    ; usage = Inference_utils.zero_usage
+    ; usage_reported = false
+    ; usage_scope = Per_request
+    ; tool_calls = []
+    ; completion_contract_result = Completion_observation_unknown
+    ; operator_disposition = None
+    ; official_client_settlement = None
+    ; history = None
+    ; cooperative_boundary = None
+    ; trace_ref = None
+    ; run_validation = None
+    ; stop_reason
+    ; inference_telemetry = None
+    ; wire_prompt_tokens = None
+    ; tool_surface
+    }
+  in
+  let run absolute_turn label attempts outcome expected =
+    let record, requests, tool_surface =
+      make_keeper_turn_record ~config ~keeper_name ~trace_id ~absolute_turn
+        ~causal_origin:(Causal_origin.Scheduled { schedule_id = "clock"; occurrence_id = None })
+    in
+    List.iteri
+      (fun index (runtime_id, checkpoint_owner, sent) ->
+        let native = checkpoint_owner = Runtime_execution.Masc_agent_core in
+        Keeper_turn_requests.begin_attempt requests
+          { routing_run_id = "route"; runtime_id; lane_attempt_index = index + 1
+          ; checkpoint_owner; supports_request_only_context = native
+          ; retains_outside_in_history = false; tool_result_inline_ceiling_bytes = 1024
+          ; tool_surface_enabled = false
+          ; usage_report = (if native then Each_agent_core_response else Client_usage_stream) };
+        Option.iter
+          (fun runtime_id ->
+            Keeper_turn_requests.note_sent requests ~runtime_id ~body_bytes:271
+              ~serialized:None ~projected_messages:None)
+          sent)
+      attempts;
+    (match outcome with
+     | `Answered id ->
+       Keeper_turn_record.write record ~result:(Ok (returned id tool_surface)) ~answer:None
+     | `Failed ->
+       Keeper_turn_record.write record ~result:(Error (Agent_core.Error.Internal "timeout"))
+         ~answer:None
+     | `Cut ->
+       (try Keeper_turn_record.leave_one record (fun () -> failwith "cut")
+        with Failure _ -> ()));
+    let saved = saved_turn ~store ~keeper:keeper_name ~trace_id absolute_turn in
+    check (option (float 1e-8)) label expected saved.sampling.temperature;
+    check (option (float 1e-8)) "no top_p supplied" None saved.sampling.top_p
+  in
+  let core id sent = id, Runtime_execution.Masc_agent_core, sent
+  and official id = id, Runtime_execution.Official_client, None in
+  let native = core "test-runtime" (Some "test-runtime")
+  and client = official "test-client"
+  and refused = core "test-runtime" None in
+  run 1 "no dispatch" [] `Failed None;
+  run 2 "client owns its sampling" [client] (`Answered "test-client") None;
+  run 3 "native fallback keeps its preference" [client; native] (`Answered "test-runtime") (Some 0.2);
+  run 4 "a client cannot inherit earlier native sampling" [native; client] (`Answered "test-client") None;
+  run 5 "no preference from a different native runtime"
+    [client; core "test-other" (Some "test-other")] `Failed None;
+  run 6 "interrupted client" [official "test-runtime"] `Cut None;
+  run 7 "matching native failure after request" [native] `Failed (Some 0.2);
+  run 8 "native refused before request" [refused] `Failed None;
+  run 9 "interrupted retry cannot reuse an earlier request" [native; refused] `Cut None;
+  let retried = core "test-runtime" (Some "retry-runtime") in
+  run 10 "retry body belongs to the other runtime" [retried] `Failed None;
+  run 11 "retry answered on the observed runtime" [retried] (`Answered "retry-runtime") (Some 0.2)
 
 (* ── 3. Keeper_causal_origin.of_turn & Chat operation payload ─ *)
 
@@ -1205,6 +1303,8 @@ let () =
         ; test_case "failure/timeout and exception-cut turn records preserve causal_origin"
             `Quick
             test_keeper_turn_record_persists_causal_origin_on_failure_and_cut
+        ; test_case "sampling follows the actual Keeper attempt" `Quick
+            test_recorded_sampling_uses_last_runtime
         ; test_case "Keeper_causal_origin.of_turn classification" `Quick
             test_keeper_causal_origin_classification
         ; test_case "turn_ctx_cell lineage and Dispatch_caller.without_turn prevent pooled-host leaks"

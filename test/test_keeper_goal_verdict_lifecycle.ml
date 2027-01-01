@@ -27,6 +27,8 @@ let create config =
       ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"read the isolated evidence" () with
   | Ok (goal, _, _) -> goal
   | Error error -> fail (Goal_store.write_error_to_string error)
+let hold config goal_ids =
+  ignore (Masc_test_deps.hold_task_for_goals config ~agent_name:keeper_name goal_ids)
 let commit config goal_id decision =
   transition config goal_id "request_complete";
   let request_id, criterion =
@@ -163,6 +165,7 @@ let with_fixture run =
 
 let test_refutation_survives_pause_note_resume () = with_fixture @@ fun config read ->
   let goal = create config in
+  hold config [goal.id];
   commit config goal.id (Goals.Proof_refuted {reason = "REFUTATION_RESULT_MISSING"});
   phase config goal.id Goal_phase.Executing;
   check (option string) "a verdict writes no transition note" None
@@ -188,6 +191,7 @@ let test_refutation_survives_pause_note_resume () = with_fixture @@ fun config r
 
 let test_a_new_review_hides_the_last_refusal () = with_fixture @@ fun config read ->
   let goal = create config in
+  hold config [goal.id];
   commit config goal.id (Goals.Proof_refuted {reason = "FIRST_REFUSAL"});
   transition config goal.id "request_complete";
   phase config goal.id Goal_phase.Verifying;
@@ -198,6 +202,7 @@ let test_a_new_review_hides_the_last_refusal () = with_fixture @@ fun config rea
 
 let test_replaced_criterion_hides_old_refutation () = with_fixture @@ fun config read ->
   let goal = create config in
+  hold config [goal.id];
   commit config goal.id (Goals.Proof_refuted {reason = "OLD_CRITERION_REFUTATION"});
   let ctx : Workspace_types.context = {config; agent_name = "operator"} in
   Goals.handle_goal_upsert ~actor:(Goal_event_row.Person "operator")
@@ -212,6 +217,7 @@ let test_replaced_criterion_hides_old_refutation () = with_fixture @@ fun config
 
 let test_unreadable_verdict_is_unknown () = with_fixture @@ fun config read ->
   let goal = create config in
+  hold config [goal.id];
   commit config goal.id (Goals.Proof_refuted {reason = "PREVIOUS_READABLE_REFUTATION"});
   Fs_compat.save_file (Goal_verification.verifications_path config) "not JSON";
   let wire, _, _ = read () in
@@ -277,6 +283,7 @@ let test_awaiting_row_asks_for_no_measurement () = with_fixture @@ fun config re
   phase config awaiting.id Goal_phase.Awaiting_confirmation;
   let executing = create config in
   phase config executing.id Goal_phase.Executing;
+  hold config [awaiting.id; executing.id];
   let summaries = Prompt.active_goal_summaries ~config ~keeper_name in
   let observations = match Prompt.format_goal_observation_summaries summaries with
     | Some text -> text

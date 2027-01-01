@@ -20,6 +20,13 @@ val handle_goal_list
   -> Yojson.Safe.t
   -> Tool_result.result
 
+(** The rows [masc_goal_list] gives for these Goals when it reads them whole:
+    the stored Goal with its verification, criterion review and measurement. *)
+val goal_list_whole_rows
+  :  Workspace.config
+  -> Goal_store.goal list
+  -> Yojson.Safe.t list
+
 (** [handle_goal_upsert ctx args] handles [masc_goal_upsert] —
     create-or-update a goal record. An optional [expected_workspace]
     precondition is checked before reading or mutating the Goal store.

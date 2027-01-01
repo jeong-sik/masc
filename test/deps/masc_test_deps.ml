@@ -247,6 +247,22 @@ let link_task_to_goal config ~goal_id ~task_id =
     ((goal_id, task_ids @ [ task_id ]) :: List.remove_assoc goal_id links)
 ;;
 
+(* A Task [agent_name] claimed and holds, linked to each of [goal_ids]: what
+   makes a Goal's detail this keeper's. Returns the Task's id. *)
+let hold_task_for_goals config ~agent_name goal_ids =
+  let task_id =
+    (add_task config ~title:"linked work" ~priority:2
+       ~description:"work the fixture Goals are linked to").task_id
+  in
+  (match Masc.Workspace.claim_task_r config ~agent_name ~task_id () with
+   | Ok _ -> ()
+   | Error error ->
+     Alcotest.failf "Task %s was not claimed: %s" task_id
+       (Masc_domain.masc_error_to_string error));
+  List.iter (fun goal_id -> link_task_to_goal config ~goal_id ~task_id) goal_ids;
+  task_id
+;;
+
 (* Standalone probes can also exercise code that reads the process workspace
    or filesystem. Run one such scope at a time per process. Use
    [Workspace.with_scratch_config] directly for independent parallel work. *)

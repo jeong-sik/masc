@@ -790,7 +790,8 @@ let test_claim_preserves_the_receipt_when_requirements_do_not_fit () =
       let row = member "claimed_task" receipt in
       let id = member "task_id" row |> to_string in
       check string "auto-claim returns the selected task" task.task_id id;
-      check string "the linked Goal survives" "goal-layout" (member "goal_id" row |> to_string);
+      check (list string) "the linked Goal survives" [ "goal-layout" ]
+        (member "goal_ids" row |> to_list |> List.map to_string);
       check bool "details are available by id" true (member "details_omitted" row |> to_bool);
       let full =
         read_claim_detail ~config ~meta ~publication_recovery ~ctx_work

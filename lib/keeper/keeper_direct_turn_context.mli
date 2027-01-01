@@ -39,8 +39,8 @@ val project_partition :
 (** The same bytes as [project], with the captured Goal snapshot attributed to
     [Active_goals] and admitted operation source to [Direct_input_source], so request
     assembly can place each: the Goal snapshot in the System through tools, the
-    source in an official client's System or Agent Core's first end context, each
-    Goal's latest review, measurement and held-Task link to
+    source in an official client's System or Agent Core's first end context, what
+    the held Tasks' Goals ask for and the proof state of the others to
     [Goal_observations], and the Goals in [Verifying] to
     [Goals_awaiting_proof]. After [Direct_task], the shared memory notice
     occupies [Workspace_memory] and the wiki paragraph [Wiki], just as on

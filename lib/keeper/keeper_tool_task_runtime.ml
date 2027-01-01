@@ -122,20 +122,55 @@ let task_create_failure_route : Workspace_task.add_task_error -> task_create_fai
 ;;
 
 
-(* The claimed Task's Goal. Links that cannot be read are said, not shown as a
-   Task with no Goal. *)
-let claimed_task_goal_fields config task_id =
-  match Workspace_goal_index.read_task_goal_map_r config with
-  | Ok goals_by_task ->
-    [ ( "goal_id"
-      , Json_encode.string_opt
-          (List.nth_opt (Workspace_goal_index.goals_for_task goals_by_task ~task_id) 0) )
+(* The Goals the claimed Task is linked to. This turn's Goal Observations were
+   rendered before the claim, so the claim's answer is where the keeper reads
+   what they ask for. [goal_ids] names every linked Goal in every answer;
+   [goal_rows] are the rows [masc_goal_list] reads, and [goal_lookups] stand in
+   for them when they do not fit. Links or Goals that cannot be read are said,
+   not shown as a Task with no Goal. *)
+type claimed_task_goals =
+  { goal_ids : (string * Yojson.Safe.t) list
+  ; goal_rows : (string * Yojson.Safe.t) list
+  ; goal_lookups : (string * Yojson.Safe.t) list
+  }
+
+let goal_lookup goal_id =
+  `Assoc
+    [ "tool", `String Tool_name.Goal_name.(to_string Goal_list)
+    ; "arguments", `Assoc [ "goal_id", `String goal_id ]
     ]
+;;
+
+let claimed_task_goals config task_id =
+  match Workspace_goal_index.read_task_goal_map_r config with
   | Error detail ->
     Log.Keeper.warn
       "could not read Goal links for claimed Task %s. See claimed_task.goal_links_unread"
       task_id;
-    [ "goal_id", `Null; "goal_links_unread", `String detail ]
+    { goal_ids = [ "goal_ids", `Null; "goal_links_unread", `String detail ]
+    ; goal_rows = []
+    ; goal_lookups = []
+    }
+  | Ok goals_by_task ->
+    let ids = Workspace_goal_index.goals_for_task goals_by_task ~task_id in
+    let goal_ids = [ "goal_ids", `List (List.map (fun id -> `String id) ids) ] in
+    let goal_lookups = [ "goal_lookups", `List (List.map goal_lookup ids) ] in
+    (match ids with
+     | [] -> { goal_ids; goal_rows = []; goal_lookups = [] }
+     | _ :: _ ->
+       (match Goal_store.list_goals_result config () with
+        | Error unavailable ->
+          { goal_ids =
+              goal_ids @ [ "goals_unread", `String (Goal_store.unavailable_to_string unavailable) ]
+          ; goal_rows = []
+          ; goal_lookups = []
+          }
+        | Ok goals ->
+          let linked = List.filter (fun (goal : Goal_store.goal) -> List.mem goal.id ids) goals in
+          { goal_ids
+          ; goal_rows = [ "goals", `List (Workspace_goals.goal_list_whole_rows config linked) ]
+          ; goal_lookups
+          }))
 ;;
 
 let sync_keeper_meta_current_task
@@ -818,12 +853,12 @@ let handle_keeper_task_tool_with_outcome
          Task.Tool.build_claim_observation_payload
            ~now:(Time_compat.now ()) ~agent_name:meta.name ~task_id
        in
-       let goals = claimed_task_goal_fields config task_id in
+       let goals = claimed_task_goals config task_id in
        let predecessor = Masc_domain.released_rejection_fields released_rejection_verification_id in
        let claimed message title_fields details =
          let fields =
            ("task_id", `String task_id)
-           :: (title_fields @ [ "priority", `Int priority ] @ predecessor @ goals @ details)
+           :: (title_fields @ [ "priority", `Int priority ] @ predecessor @ goals.goal_ids @ details)
          in
          response message
            [ "claim_observation", observation; "claimed_task", `Assoc fields ]
@@ -843,17 +878,21 @@ let handle_keeper_task_tool_with_outcome
        let with_title = claimed message [ "title", `String title ] in
        let fits payload = String.length payload <= Common.max_tool_result_wire_bytes in
        let payload =
-         let full = with_title details in
-         if fits full then full
-         else (
-           let omitted =
-             [ "details_omitted", `Bool true; "details_lookup", full_task_lookup task_id ]
-           in
-           let summary = with_title omitted in
-           if fits summary then summary
-           (* An automatic claim repeats the title in its message. Even
-              without the contract those two copies can hide the receipt. *)
-           else claimed ("Claimed " ^ task_id) [] omitted)
+         let omitted =
+           [ "details_omitted", `Bool true; "details_lookup", full_task_lookup task_id ]
+           @ goals.goal_lookups
+         in
+         match
+           List.find_opt fits
+             [ with_title (details @ goals.goal_rows)
+             ; with_title (details @ goals.goal_lookups)
+             ; with_title omitted
+             ]
+         with
+         | Some payload -> payload
+         (* An automatic claim repeats the title in its message. Even
+            without the contract those two copies can hide the receipt. *)
+         | None -> claimed ("Claimed " ^ task_id) [] omitted
        in
        Keeper_tool_execution.success payload)
     | Keeper_tooling.Name.Task_release ->

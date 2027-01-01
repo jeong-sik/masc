@@ -443,38 +443,25 @@ type goal_summary =
   ; summary_held_task_link : held_task_link
   }
 
-(** Format active Goal rows with their titles: id, title and the
-    criterion. These change only when a Goal is created or its criterion is
-    edited, so the block can sit in the System prompt. Each Goal's latest
-    review, measurement and this keeper's held-Task link are
-    {!format_goal_observations}; the Goals in [Verifying] are
-    {!format_goals_awaiting_proof}. Empty summaries supply no rows; the
-    authoritative observation still carries its heading. Unobserved summaries
-    do not authorize a fallback Goal list. *)
+(** Format active Goal rows: id and title. These change only when a Goal is
+    created, renamed or closed, so the block can sit in the System prompt. What
+    a Goal asks for and how far it is are {!goal_observation_rows}; the Goals
+    in [Verifying] are {!format_goals_awaiting_proof}. Empty summaries supply no
+    rows; the authoritative observation still carries its heading. Unobserved
+    summaries do not authorize a fallback Goal list. *)
 let format_goal_summaries (summaries : goal_summary list) : string =
   String.concat "\n"
     (List.map
        (fun summary ->
-          let base =
-            if summary.summary_title = ""
-            then
-              render_fragment
-                Prompt_names.keeper_world_active_goals_row_untitled
-                [ "goal_id", summary.summary_goal_id ]
-            else
-              render_fragment
-                Prompt_names.keeper_world_active_goals_row
-                [ "goal_id", summary.summary_goal_id; "title", summary.summary_title ]
-          in
-          let details =
-            match summary.summary_criterion with
-            | None -> []
-            | Some criterion ->
-              [ render_fragment Prompt_names.keeper_world_active_goals_criterion
-                  [ "criterion", Goal_store.criterion_to_yojson criterion
-                    |> Yojson.Safe.to_string ] ]
-          in
-          String.concat "\n" (base :: details))
+          if summary.summary_title = ""
+          then
+            render_fragment
+              Prompt_names.keeper_world_active_goals_row_untitled
+              [ "goal_id", summary.summary_goal_id ]
+          else
+            render_fragment
+              Prompt_names.keeper_world_active_goals_row
+              [ "goal_id", summary.summary_goal_id; "title", summary.summary_title ])
        summaries)
 
 (* The System lists the Goals by (priority, created_at, id). A
@@ -523,95 +510,125 @@ let format_goals_awaiting_proof (summaries : goal_summary list) : string option 
        ^ "\n\n")
 ;;
 
-(** Each observed Goal's latest transition note, proof verdict and measurement and this
-    keeper's held-Task link, one row per Goal named by its id. A measurement is
-    recorded, a review lands or a Task is claimed without any Goal event, so
-    these rows ride the turn's trailing context instead of the System prompt. *)
-let format_goal_observations (summaries : goal_summary list) : string =
-  String.concat "\n"
-    (List.map
-       (fun summary ->
-          let base =
-            render_fragment Prompt_names.keeper_world_goal_observations_row
-              [ "goal_id", summary.summary_goal_id ]
-          in
-          let base = match summary.summary_held_task_link with
-            | Served_by_held_task ->
-              base ^ " "
-              ^ render_fragment Prompt_names.keeper_world_active_goals_yours_annotation []
-            | Held_task_link_unreadable ->
-              base ^ " "
-              ^ render_fragment
-                  Prompt_names.keeper_world_active_goals_held_task_link_unreadable_annotation []
-            | Not_served_by_held_task -> base
-          in
-          (* A Goal awaiting a person is not work for the Keeper: its row names
-             the Goal and the wait, and a missing measurement is not turned into
-             a request to measure it. Active Goals no longer lists it, so the
-             title travels on this row. *)
-          let phase, measurement_not_recorded =
-            match summary.summary_phase with
-            | Some Goal_phase.Awaiting_confirmation ->
-              ( [ render_fragment Prompt_names.keeper_world_goal_observations_awaiting_confirmation
-                    [ "title", Yojson.Safe.to_string (`String summary.summary_title) ] ]
-              , [] )
-            | Some (Goal_phase.Executing | Goal_phase.Verifying | Goal_phase.Completed
-                   | Goal_phase.Dropped | Goal_phase.Paused _ | Goal_phase.Blocked _)
-            | None ->
-              ( []
-              , [ render_fragment
-                    Prompt_names.keeper_world_active_goals_measurement_not_recorded [] ] )
-          in
-          (* The note and the verifier's reason are free text. Quoted as a JSON
-             string, each stays on one line and its end is visible. *)
-          let review =
-            match summary.summary_review_note with
-            | None -> []
-            | Some note ->
-              [ render_fragment Prompt_names.keeper_world_active_goals_review
-                  [ "note", Yojson.Safe.to_string (`String note) ] ]
-          in
-          let verdict =
-            match summary.summary_verdict with
-            | Ok No_verdict_for_current_criterion -> []
-            | Ok
-                (Verdict_for_current_criterion
-                   { Goal_verification.outcome = Goal_verification.Proven; recorded_at; _ })
-              ->
-              [ render_fragment Prompt_names.keeper_world_active_goals_verdict_passed
-                  [ "recorded_at", recorded_at ] ]
-            | Ok
-                (Verdict_for_current_criterion
-                   { Goal_verification.outcome = Goal_verification.Refuted { reason }
-                   ; recorded_at
-                   ; _
-                   }) ->
-              [ render_fragment Prompt_names.keeper_world_active_goals_verdict_refuted
-                  [ "recorded_at", recorded_at
-                  ; "reason", Yojson.Safe.to_string (`String reason)
-                  ] ]
-            | Ok (Proof_cannot_be_judged issue) ->
-              [ render_fragment Prompt_names.keeper_world_active_goals_verdict_cannot_be_judged
-                  [ "issue", Goal_verification.verifying_issue_to_string issue ] ]
-            | Error reason ->
-              [ render_fragment Prompt_names.keeper_world_active_goals_verdict_unavailable
-                  [ "reason", reason ] ]
-          in
-          let measurement =
-            match summary.summary_measurement with
-            | Ok None -> measurement_not_recorded
-            | Ok (Some record) ->
-              [ render_fragment
-                  Prompt_names.keeper_world_active_goals_measurement_reported
-                  [ "measurement", Goal_measurement.to_yojson record
-                    |> Yojson.Safe.to_string ] ]
-            | Error reason ->
-              [ render_fragment
-                  Prompt_names.keeper_world_active_goals_measurement_unavailable
-                  [ "reason", reason ] ]
-          in
-          String.concat "\n" (base :: phase @ review @ verdict @ measurement))
-       summaries)
+let is_awaiting_confirmation summary =
+  match summary.summary_phase with
+  | Some Goal_phase.Awaiting_confirmation -> true
+  | Some
+      ( Goal_phase.Executing | Goal_phase.Verifying | Goal_phase.Completed
+      | Goal_phase.Dropped | Goal_phase.Paused _ | Goal_phase.Blocked _ )
+  | None -> false
+;;
+
+(* The proof state every keeper reads. A refuted proof names no reason here:
+   the reason is as long as the verifier wrote it. *)
+let goal_verdict_lines summary =
+  match summary.summary_verdict with
+  | Ok No_verdict_for_current_criterion -> []
+  | Ok
+      (Verdict_for_current_criterion
+         { Goal_verification.outcome = Goal_verification.Proven; recorded_at; _ }) ->
+    [ render_fragment Prompt_names.keeper_world_active_goals_verdict_passed
+        [ "recorded_at", recorded_at ] ]
+  | Ok
+      (Verdict_for_current_criterion
+         { Goal_verification.outcome = Goal_verification.Refuted _; recorded_at; _ }) ->
+    [ render_fragment Prompt_names.keeper_world_active_goals_verdict_refuted
+        [ "recorded_at", recorded_at ] ]
+  | Ok (Proof_cannot_be_judged issue) ->
+    [ render_fragment Prompt_names.keeper_world_active_goals_verdict_cannot_be_judged
+        [ "issue", Goal_verification.verifying_issue_to_string issue ] ]
+  | Error reason ->
+    [ render_fragment Prompt_names.keeper_world_active_goals_verdict_unavailable
+        [ "reason", reason ] ]
+;;
+
+(* What the keeper that holds a linked Task works from: the verifier's reason,
+   the criterion, the latest note and the latest measurement. The reason and
+   the note are free text. Quoted as a JSON string, each stays on one line and
+   its end is visible. *)
+let held_goal_lines summary =
+  let refusal =
+    match summary.summary_verdict with
+    | Ok
+        (Verdict_for_current_criterion
+           { Goal_verification.outcome = Goal_verification.Refuted { reason }; _ }) ->
+      [ render_fragment Prompt_names.keeper_world_active_goals_verdict_refuted_reason
+          [ "reason", Yojson.Safe.to_string (`String reason) ] ]
+    | Ok
+        ( Verdict_for_current_criterion
+            { Goal_verification.outcome = Goal_verification.Proven; _ }
+        | No_verdict_for_current_criterion | Proof_cannot_be_judged _ )
+    | Error _ -> []
+  in
+  let criterion =
+    match summary.summary_criterion with
+    | None -> []
+    | Some criterion ->
+      [ render_fragment Prompt_names.keeper_world_active_goals_criterion
+          [ "criterion", Goal_store.criterion_to_yojson criterion |> Yojson.Safe.to_string ] ]
+  in
+  let note =
+    match summary.summary_review_note with
+    | None -> []
+    | Some note ->
+      [ render_fragment Prompt_names.keeper_world_active_goals_review
+          [ "note", Yojson.Safe.to_string (`String note) ] ]
+  in
+  let measurement =
+    match summary.summary_measurement with
+    (* A Goal awaiting a person is not work for the keeper, so a missing
+       measurement is not turned into a request to measure it. *)
+    | Ok None when is_awaiting_confirmation summary -> []
+    | Ok None ->
+      [ render_fragment Prompt_names.keeper_world_active_goals_measurement_not_recorded [] ]
+    | Ok (Some record) ->
+      [ render_fragment Prompt_names.keeper_world_active_goals_measurement_reported
+          [ "measurement", Goal_measurement.to_yojson record |> Yojson.Safe.to_string ] ]
+    | Error reason ->
+      [ render_fragment Prompt_names.keeper_world_active_goals_measurement_unavailable
+          [ "reason", reason ] ]
+  in
+  refusal @ criterion @ note @ measurement
+;;
+
+(** One row per Goal that has something to say to this keeper, named by its id:
+    a Goal a held Task is linked to, with what the work needs; a Goal awaiting
+    a person, with its title, because Active Goals does not list it; and a Goal
+    with a proof verdict. When the held-Task links cannot be read, every Goal
+    has a row that says so. A measurement is recorded, a review lands or a Task
+    is claimed without any Goal event, so these rows ride the turn's trailing
+    context instead of the System prompt. *)
+let goal_observation_rows (summaries : goal_summary list) : string list =
+  List.filter_map
+    (fun summary ->
+       let mark, held =
+         match summary.summary_held_task_link with
+         | Served_by_held_task ->
+           ( [ render_fragment Prompt_names.keeper_world_active_goals_yours_annotation [] ]
+           , held_goal_lines summary )
+         | Held_task_link_unreadable ->
+           ( [ render_fragment
+                 Prompt_names.keeper_world_active_goals_held_task_link_unreadable_annotation [] ]
+           , [] )
+         | Not_served_by_held_task -> [], []
+       in
+       let awaiting =
+         if is_awaiting_confirmation summary
+         then
+           [ render_fragment Prompt_names.keeper_world_goal_observations_awaiting_confirmation
+               [ "title", Yojson.Safe.to_string (`String summary.summary_title) ] ]
+         else []
+       in
+       match mark, awaiting @ goal_verdict_lines summary @ held with
+       | [], [] -> None
+       | mark, lines ->
+         let goal =
+           render_fragment Prompt_names.keeper_world_goal_observations_row
+             [ "goal_id", summary.summary_goal_id ]
+         in
+         Some (String.concat "\n" (String.concat " " (goal :: mark) :: lines)))
+    summaries
+;;
 
 (* The quoted texts one block of a request brings: current Task requirements,
    webhooks in the turn input, Board posts and comments in the world frame.
@@ -1786,10 +1803,13 @@ let format_active_goal_summaries = function
 let format_goal_observation_summaries = function
   | Error (_ : Goal_store.unavailable) | Ok [] -> None
   | Ok (_ :: _ as summaries) ->
+    let rows = goal_observation_rows summaries in
     Some
-      (render_fragment Prompt_names.keeper_world_goal_observations_heading
-         [ "count", string_of_int (List.length summaries) ]
-       ^ "\n" ^ format_goal_observations summaries ^ "\n\n")
+      (String.concat "\n"
+         (render_fragment Prompt_names.keeper_world_goal_observations_heading
+            [ "count", string_of_int (List.length rows) ]
+          :: rows)
+       ^ "\n\n")
 ;;
 
 let format_goals_awaiting_proof_summaries = function
@@ -2188,9 +2208,10 @@ let prepare_prompt
          format_active_goal_summaries (Ok summaries)
        | Ok [], None -> format_active_goal_summaries (Ok [])
        | Ok (_ :: _), None -> None)
-    (* 1a. Each Active Goal's latest review, measurement and held-Task link:
-       observations that change without a Goal event, kept out of the
-       System prompt the Active Goals layer becomes. *)
+    (* 1a. What the Goals of this keeper's held Tasks ask for and how far they
+       are, and the proof state of the others: observations that change without
+       a Goal event, kept out of the System prompt the Active Goals layer
+       becomes. *)
     | Keeper_context_layers.Goal_observations ->
       (match observation.active_goals, active_goal_summaries with
        | Error unavailable, _ | _, Some (Error unavailable) ->

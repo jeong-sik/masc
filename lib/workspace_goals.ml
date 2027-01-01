@@ -298,7 +298,7 @@ let goal_list_short_row (goal : Goal_store.goal) =
     ]
 ;;
 
-let goal_list_whole_rows (ctx : context) (goals : Goal_store.goal list) =
+let goal_list_whole_rows config (goals : Goal_store.goal list) =
   (* The verification ledger joins each goal here (not
      in [Goal_store.goal_to_yojson], which is the persistence codec). The
      ledger is loaded ONCE per request and joined in memory; a store that
@@ -306,13 +306,13 @@ let goal_list_whole_rows (ctx : context) (goals : Goal_store.goal list) =
      never the pre-verification default, which would disguise corruption as
      "not verified yet". *)
   let records_by_goal_id =
-    Goal_verification.load_records_by_goal_id_authoritative ctx.config
+    Goal_verification.load_records_by_goal_id_authoritative config
   in
-  let measurements = Goal_measurement.load ctx.config in
+  let measurements = Goal_measurement.load config in
   (* A row carries the review's verdict. The reviewer's evidence is left out:
      it was 517,662 of the 941,529 bytes of one 62-goal result. *)
   let criterion_review_for_goal =
-    Goal_criterion_review.summary_projector (Goal_criterion_review.load ctx.config)
+    Goal_criterion_review.summary_projector (Goal_criterion_review.load config)
   in
   let goal_json (goal : Goal_store.goal) =
     let verification =
@@ -341,7 +341,7 @@ let goal_list_answer ~tool_name ~start_time (ctx : context) ~rows
   let rendered =
     match rows with
     | Short_rows -> List.map goal_list_short_row goals
-    | Whole_rows -> goal_list_whole_rows ctx goals
+    | Whole_rows -> goal_list_whole_rows ctx.config goals
   in
   ok_result
     ~tool_name

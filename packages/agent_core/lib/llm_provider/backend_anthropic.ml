@@ -128,6 +128,18 @@ type cache_creation_breakdown = Provider_http_codec.Cache_usage.cache_creation_b
 
 let parse_cache_creation_usage = Provider_http_codec.Cache_usage.anthropic_creation
 
+type wire_usage = Provider_http_codec.Token_usage.anthropic_wire_usage =
+  | Usage_unreported
+  | Input_rejected
+  | Input_reported of
+      { exclusive_input_tokens : int
+      ; output_tokens : int option
+      ; cache : Types.reported_cache_usage
+      }
+
+let wire_usage = Provider_http_codec.Token_usage.anthropic_wire_usage
+let inclusive_input = Provider_http_codec.Cache_usage.anthropic_input
+
 let usage_of_wire_counts
       ~input_tokens
       ~output_tokens
@@ -137,7 +149,7 @@ let usage_of_wire_counts
   =
   if output_tokens < 0 then None
   else
-    Provider_http_codec.Cache_usage.anthropic_input ~exclusive:input_tokens
+    inclusive_input ~exclusive:input_tokens
       ~creation:cache_creation_input_tokens ~read:cache_read_input_tokens
     |> Option.map (fun input_tokens ->
       { input_tokens; output_tokens; cache_creation_input_tokens

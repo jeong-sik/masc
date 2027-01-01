@@ -51,15 +51,6 @@ val observe_input_transformations : Yojson.Safe.t -> unit
 (** Record provider-reported thinking transformations without recording block
     contents or signatures. Accepts a response or an SSE message_start body. *)
 
-(** Build the canonical {!Types.api_usage} from Anthropic Messages wire
-    counts. The wire's [input_tokens] is exclusive — it counts only tokens
-    after the last cache breakpoint (official contract: total input =
-    cache_read + cache_creation + input_tokens) — while
-    {!Types.api_usage.input_tokens} is the inclusive prompt total, so this
-    constructor adds the cache components in. Every parse of this wire shape
-    (sync response, SSE [message_start]) must build through it; bypassing it
-    reintroduces the exclusive/inclusive mix that under-prices regular input
-    and under-reports context occupancy. *)
 (** Breakdown of Anthropic [usage.cache_creation] sub-fields when reported by
     the wire ([ephemeral_5m_input_tokens], [ephemeral_1h_input_tokens]). *)
 type cache_creation_breakdown =
@@ -71,6 +62,23 @@ type cache_creation_breakdown =
   }
 
 val parse_cache_creation_usage : Yojson.Safe.t -> cache_creation_breakdown
+
+type wire_usage =
+  | Usage_unreported
+  | Input_rejected
+  | Input_reported of
+      { exclusive_input_tokens : int
+      ; output_tokens : int option
+      ; cache : Types.reported_cache_usage
+      }
+
+val wire_usage : Yojson.Safe.t -> wire_usage
+(** Read a full Messages envelope, including Claude Code assistant and
+    result frames, preserving the difference between absent and invalid. *)
+
+val inclusive_input : exclusive:int -> creation:int -> read:int -> int option
+(** Messages reports regular input after the last cache breakpoint.
+    The inclusive count adds both cache components exactly once. *)
 
 val usage_of_wire_counts
   :  input_tokens:int

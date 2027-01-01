@@ -882,13 +882,15 @@ data: {"type":"message_stop"}
 
 |}
     in
-    exercise_token_usage ~cache_evidence:(None, expected) ~cache:(Option.value ~default:0 expected)
-      ~stream_input:tokens ~compatibility:(Some (tokens, 2)) true "cumulative Anthropic"
-      (fun url -> make_config url) body [ Some tokens, Some 2 ]
+    exercise_token_usage ~cache_evidence:(None, expected)
+      ~withdrawn:(Option.is_none tokens) ?stream_input:tokens
+      ~compatibility:(Option.map (fun n -> n, 2) tokens) true "cumulative Anthropic"
+      (fun url -> make_config url) body [ tokens, Some 2 ]
   in
-  run {|{"input_tokens":4,"output_tokens":2}|} (Some 5) 9;
-  run {|{"output_tokens":2,"cache_read_input_tokens":0}|} (Some 0) 3;
-  run {|{"output_tokens":2,"cache_read_input_tokens":-1}|} (Some 5) 8
+  run {|{"input_tokens":4,"output_tokens":2}|} (Some 5) (Some 9);
+  run {|{"output_tokens":2,"cache_read_input_tokens":0}|} (Some 0) (Some 3);
+  run {|{"output_tokens":2,"cache_read_input_tokens":-1}|} (Some 5) None;
+  run {|{"output_tokens":2,"input_tokens":-1,"cache_read_input_tokens":10}|} (Some 10) None
 ;;
 
 let exercise_anthropic_writes ?(middle = []) ?reported ?lifetimes ?(withdrawn = false) ~start ~update ~total ~priced () =
@@ -962,9 +964,10 @@ data: {"type":"message_stop"}
 ;;
 
 let test_repeated_anthropic_prelude () =
+  let run read =
   let start =
     {|event: message_start
-data: {"type":"message_start","message":{"id":"id","model":"m","usage":{"input_tokens":3,"output_tokens":0,"cache_read_input_tokens":0}}}
+data: {"type":"message_start","message":{"id":"id","model":"m","usage":{"input_tokens":3,"output_tokens":0|} ^ read ^ {|}}}
 
 |} in
   let body = start ^
@@ -987,6 +990,9 @@ data: {"type":"message_stop"}
 |} in
   exercise_token_usage ~cache_evidence:(None, Some 5) ~compatibility:(Some (8, 2))
     true "replayed prelude" (fun url -> make_config url) body [ Some 8, Some 2 ]
+  in
+  run {|,"cache_read_input_tokens":0|};
+  run ""
 ;;
 
 let test_prelude_conflicting_cache_evidence () =
@@ -1075,6 +1081,44 @@ let test_inclusive_overflow_and_recovery () =
     ~update:too_many ~total:max_int ~priced:false ~withdrawn:true ();
   exercise_anthropic_writes ~start:too_many
     ~update:{|"cache_creation_input_tokens":2|} ~total:2 ~priced:true ()
+;;
+
+let test_late_rejected_cache_write () =
+  let run before terminal write tokens =
+    let delta fields =
+      {|event: message_delta
+data: {"type":"message_delta","delta":{},"usage":{|} ^ fields ^ "}}\n\n"
+    in
+    let body =
+      {|event: message_start
+data: {"type":"message_start","message":{"id":"id","model":"m","usage":{"input_tokens":0,"cache_read_input_tokens":5,"cache_creation_input_tokens":0}}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":"ok"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+|} ^ String.concat "" (List.map delta before) ^
+      {|event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2|} ^
+      terminal ^ "}}\n\n" ^ {|event: message_stop
+data: {"type":"message_stop"}
+
+|}
+    in
+    exercise_token_usage ~cache_evidence:(Some write, Some 10)
+      ~withdrawn:(Option.is_none tokens) ~cache_priced:(Option.is_some tokens)
+      ~compatibility:(Option.map (fun n -> n, 2) tokens)
+      true "invalid write after a measured zero" (fun url -> make_config url)
+      body [tokens, Some 2]
+  in
+  let invalid = {|"cache_read_input_tokens":10,"cache_creation_input_tokens":-1|} in
+  run [] ("," ^ invalid) 0 None;
+  run [invalid] "" 0 None;
+  run [invalid] {|,"cache_read_input_tokens":10|} 0 None;
+  run [invalid] {|,"cache_creation_input_tokens":2|} 2 (Some 12);
+  run [invalid] {|,"cache_creation_input_tokens":0|} 0 (Some 10)
 ;;
 
 let test_corrected_anthropic_write () =
@@ -1195,7 +1239,7 @@ let test_invalid_lifetime_preserves_subtotal () =
   exercise_anthropic_lifetimes
     ~start:{|"cache_creation":{"ephemeral_5m_input_tokens":5}|}
     ~update:{|"cache_creation":{"ephemeral_1h_input_tokens":-1}|}
-    ~total:5 ~priced:true (5, 0)
+    ~total:5 ~priced:false ~withdrawn:true (5, 0)
 ;;
 
 let test_fresh_lifetimes_after_flat_count () =
@@ -1229,7 +1273,7 @@ let test_bad_flat_after_valid_lifetime () =
   exercise_anthropic_lifetimes
     ~start:{|"cache_creation":{"ephemeral_5m_input_tokens":5}|}
     ~update:{|"cache_creation_input_tokens":-1|}
-    ~total:5 ~priced:true (5, 0)
+    ~total:5 ~priced:false ~withdrawn:true (5, 0)
 ;;
 
 let openai_bad_bucket =
@@ -1338,8 +1382,10 @@ let test_repeated_malformed_total () =
   let invalid = {|"cache_creation_input_tokens":-1|} in
   refresh [ short; invalid ] long;
   refresh [ invalid ^ "," ^ short ] long;
-  refresh [ long ] (invalid ^ "," ^ short);
-  refresh [ invalid ^ "," ^ long ] (invalid ^ "," ^ short);
+  List.iter (fun first ->
+    exercise_anthropic_lifetimes ~start:invalid ~middle:[first] ~update:(invalid ^ "," ^ short)
+      ~total:0 ~reported:None ~priced:false ~withdrawn:true (5, 7))
+    [long; invalid ^ "," ^ long];
   let conflict =
     invalid ^ {|,"cache_creation":{"ephemeral_5m_input_tokens":5,"ephemeral_1h_input_tokens":7}|}
   in
@@ -1643,6 +1689,8 @@ let suites =
             (test_responses_terminal_cache ~usage:{|"usage":null|} ~valid:true)
       ; test_case "a corrected flat write replays without a rejection"
             `Quick test_corrected_anthropic_write
+      ; test_case "a later rejected write withdraws an earlier hit until corrected"
+            `Quick test_late_rejected_cache_write
       ; test_case "inclusive input can be withdrawn and recovered" `Quick test_inclusive_overflow_and_recovery
       ; test_case "rejected writes do not replay as reported zero"
             `Quick test_rejected_anthropic_write
@@ -1655,7 +1703,7 @@ let suites =
       ; test_case "nullable Anthropic writes preserve preceding evidence" `Quick test_nullable_anthropic_write_stream
       ; test_case "nullable Responses writes still price" `Quick test_nullable_response_writes
       ; test_case "invalid Chat write removes prior count" `Quick test_chat_invalidates_prior_cache_write
-      ; test_case "invalid flat preserves derived writes" `Quick test_bad_flat_after_valid_lifetime
+      ; test_case "invalid flat preserves evidence and withdraws the input" `Quick test_bad_flat_after_valid_lifetime
       ; test_case "sync cache observations" `Quick (test_chat_cache_observations false)
       ; test_case "stream cache observations" `Quick (test_chat_cache_observations true)
       ; test_case "split cache" `Quick test_split_chat_cache

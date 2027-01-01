@@ -7,7 +7,7 @@ val parse_event : string option -> string -> Types.sse_event
     emits a usage-only delta carrying its independent observations. *)
 val parse_events
   :  ?on_start:(Yojson.Safe.t -> unit)
-  -> ?observe_usage:(Yojson.Safe.t -> Types.delta_usage)
+  -> ?observe_usage:(start:bool -> Yojson.Safe.t -> Types.delta_usage)
   -> string option
   -> string
   -> Types.sse_event list

@@ -97,8 +97,9 @@ type observed_usage =
             own model and usage and cannot replace this root observation.
             Not what the turn spent. *)
   ; first_request_input : request_input option
-        (** First root assistant request with a reported input. Child tool
-            traffic and repeated message frames do not replace it. *)
+        (** Input of the first identified root request, if measured.
+            A missing or rejected counter does not promote a later request.
+            Repeated frames for that same message can supply the count. *)
   ; turn_total : turn_usage option
         (** Result-frame sum over this client turn's provider calls: what
             the turn spent. Not a context window size. *)
@@ -188,7 +189,8 @@ val same_window : rate_limit_window -> rate_limit_window -> bool
 val compare_window : rate_limit_window -> rate_limit_window -> int
 
 type assistant_usage =
-  { seen_message_ids : (string, unit) Hashtbl.t
+  { seen_message_ids : (string, int) Hashtbl.t
+  ; mutable request_count : int
   ; mutable first_input : request_input option
   ; mutable newest_input : request_input option
   }

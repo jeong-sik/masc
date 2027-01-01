@@ -22,7 +22,7 @@ type frame =
 
 let single event = { event; after_start = None }
 
-let one_frame json =
+let one_frame ~start:_ json =
   let module Usage = Provider_http_codec.Token_usage in
   snd (Usage.anthropic_event Usage.empty json)
 ;;
@@ -38,7 +38,7 @@ let parse_frame ?on_start ?(observe_usage = one_frame) event_type data_str =
        | "message_start" ->
          let msg = json |> member "message" in
          Option.iter (fun observe -> observe json) on_start;
-         let counts = observe_usage msg in
+         let counts = observe_usage ~start:true msg in
          let id = msg |> member "id" |> to_string in
          let model = msg |> member "model" |> to_string in
          let usage =
@@ -127,7 +127,7 @@ let parse_frame ?on_start ?(observe_usage = one_frame) event_type data_str =
          let usage =
            match json |> member "usage" with
            | `Null -> None
-           | `Assoc _ -> Some (observe_usage json)
+           | `Assoc _ -> Some (observe_usage ~start:false json)
            | other -> raise (Type_error ("expected Anthropic usage object", other))
          in
          single (MessageDelta { stop_reason; usage })

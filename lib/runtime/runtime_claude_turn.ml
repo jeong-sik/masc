@@ -92,7 +92,8 @@ type turn_usage =
    Declared here, before handle_control_request reads the accumulator, so
    the field is in scope at its use site. *)
 type assistant_usage =
-  { seen_message_ids : (string, unit) Hashtbl.t
+  { seen_message_ids : (string, int) Hashtbl.t
+  ; mutable request_count : int
   ; mutable first_input : request_input option
   ; mutable newest_input : request_input option
   }

@@ -63,6 +63,38 @@ let test_latest_request_input_and_result_total_both_travel () =
          | None -> fail "the counted assistant request replaced the result total"))
 ;;
 
+let test_rejected_request_is_not_substituted () =
+  let assistant_frame id usage =
+    Printf.sprintf
+      {|{"type":"assistant","parent_tool_use_id":null,"session_id":"__SESSION__","uuid":"reply-%s","message":{"id":"%s","role":"assistant","model":"claude-fixture","content":[{"type":"text","text":"ok"}]%s}}|}
+      id id usage in
+  let bad id = assistant_frame id
+      {|,"usage":{"input_tokens":0,"output_tokens":1,"cache_read_input_tokens":5,"cache_creation_input_tokens":-1}|} in
+  let result_frame fields =
+    match Yojson.Safe.from_string result_with_usage with
+    | `Assoc frame ->
+      Yojson.Safe.to_string (`Assoc (("usage", `Assoc fields) :: List.remove_assoc "usage" frame))
+    | _ -> fail "missing fixture result" in
+  let run frames result first latest =
+    with_fixture (List.map (fun frame -> Emit frame) (frames @ [result])) (fun path ->
+      match run_fixture path with
+      | Error error -> fail (Runtime_claude_error.error_to_string error)
+      | Ok turn ->
+        let measured = Option.map (fun (r : Runtime_claude_turn.request_input) -> r.input_tokens) in
+        check (option int) "first root request" first (measured turn.usage.first_request_input);
+        check (option int) "latest root request" latest (measured turn.usage.latest_request_input);
+        check bool "malformed spend is unavailable" true (Option.is_none turn.usage.turn_total))
+  in
+  let fields = [ "input_tokens", `Int 1; "output_tokens", `Int 2 ] in
+  run [bad "first"; assistant_with_usage_b]
+    (result_frame (("cache_creation_input_tokens", `Int (-1)) :: fields)) None (Some 200);
+  run [assistant_with_usage_a; bad "last"]
+    (result_frame (("cache_read_input_tokens", `Int max_int) :: fields)) (Some 100) None;
+  run [assistant_frame "msg-usage-a" ""; assistant_with_usage_b; assistant_with_usage_a]
+    (result_frame (("cache_read_input_tokens", `Int 0) :: ("cache_read_input_tokens", `Int 10) :: fields))
+    (Some 100) (Some 200)
+;;
+
 let test_child_tool_preserves_root_metadata () =
   let events = ref [] in
   with_fixture
@@ -697,6 +729,8 @@ let suites =
       ; test_case "result usage is carried" `Quick test_result_usage_is_carried
       ; test_case "latest request input and result total both travel" `Quick
             test_latest_request_input_and_result_total_both_travel
+      ; test_case "missing and rejected counters retain their request positions" `Quick
+            test_rejected_request_is_not_substituted
       ; test_case "child tool preserves root model and request input" `Quick
             test_child_tool_preserves_root_metadata
       ; test_case "child body cannot supply root reply" `Quick

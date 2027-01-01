@@ -192,14 +192,23 @@ let test_request_cache_presence () =
   in
   List.iter
     (fun (read, write, inclusive) ->
-       let context = observe read write in
+       let context = match observe read write with
+         | Some context -> context
+         | None -> fail "a valid request lost its input"
+       in
        check int "inclusive input is counted once" inclusive context.input_tokens;
        check (option (pair (option int) (option int))) "keep each reported field"
          (Some (read, write))
          (Option.map (fun (cache : Runtime_observation.request_cache) ->
               cache.cache_read_input_tokens, cache.cache_creation_input_tokens) context.cache))
     [ Some 5, None, 25; None, Some 3, 23; Some 0, Some 0, 20; Some 5, Some 3, 28 ];
-  check bool "neither reported" true (Option.is_none (observe None None).cache)
+  (match observe None None with
+   | Some context -> check bool "neither reported" true (Option.is_none context.cache)
+   | None -> fail "missing cache fields do not erase ordinary input");
+  check bool "overflow cannot supply a request occupancy" true
+    (Option.is_none (observe (Some max_int) None));
+  check bool "negative creation cannot supply a request occupancy" true
+    (Option.is_none (observe (Some 20) (Some (-1))))
 ;;
 
 let test_child_tool_metadata_does_not_replace_root_observation () =

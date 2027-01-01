@@ -338,94 +338,72 @@ let assistant_blocks ~stage ~mcp_tool_names content =
   | _ -> Runtime_claude_error.protocol_error stage "assistant content must be an array"
 ;;
 
-(* The keeper side of this runtime hardcoded [usage = None] while the
-   antigravity runtime fills the same slot from its CLI stream, which is why
-   official-client turns carry no input_tokens (#28023) and why a window
-   overflow is discovered from the result frame's own verdict below rather
-   than from token counts (#27427). Read leniently: a turn must not fail
-   because its usage block is absent or shaped differently than expected,
-   and an absent value after this lands means the CLI does not send one. *)
-let turn_usage_of_fields fields =
-  match List.assoc_opt "usage" fields with
-  | None | Some `Null -> None
-  | Some (`Assoc usage_fields) ->
-    let int_field name =
-      match List.assoc_opt name usage_fields with
-      | Some (`Int value) when value >= 0 -> Some value
-      | _ -> None
-    in
-    (* The CLI mirrors Anthropic Messages usage: input_tokens is the
-       exclusive count (tokens after the last cache breakpoint) and the
-       cache components arrive as their own fields. Both are carried so
-       the keeper can build the canonical inclusive api_usage
-       (Backend_anthropic.usage_of_wire_counts); an absent cache field
-       reads as 0, the same convention every Anthropic-format parse in
-       agent_core uses. Presence of a usage block still requires both
-       base counts. *)
-    (match int_field "input_tokens", int_field "output_tokens" with
-     | Some input_tokens, Some output_tokens ->
-       let reported_cache_creation_input_tokens =
-         int_field "cache_creation_input_tokens"
-       in
-       let reported_cache_read_input_tokens =
-         int_field "cache_read_input_tokens"
-       in
-       Some
-         { input_tokens
-         ; output_tokens
-         ; Runtime_claude_turn.cache_creation_input_tokens =
-             (* DET-OK: absent wire field is 0 by api_usage convention *)
-             Option.value reported_cache_creation_input_tokens ~default:0
-         ; Runtime_claude_turn.cache_read_input_tokens =
-             (* DET-OK: absent wire field is 0 by api_usage convention *)
-             Option.value reported_cache_read_input_tokens ~default:0
-         ; reported_cache_creation_input_tokens
-         ; reported_cache_read_input_tokens
-         }
-     | Some _, None | None, Some _ | None, None -> None)
-  | Some _ -> None
+module Messages = Agent_core.Llm_provider.Backend_anthropic
+
+(* A malformed counter must not fail a turn or read as a reported zero.
+   Conversion to the legacy numeric fields happens only after validation. *)
+let request_input input_tokens (cache : Agent_core.Types.reported_cache_usage)
+  : Runtime_claude_turn.request_input
+  =
+  { input_tokens
+  ; cache_creation_input_tokens = Option.value cache.cache_creation_input_tokens ~default:0
+  ; cache_read_input_tokens = Option.value cache.cache_read_input_tokens ~default:0
+  ; reported_cache_creation_input_tokens = cache.cache_creation_input_tokens
+  ; reported_cache_read_input_tokens = cache.cache_read_input_tokens
+  }
 ;;
 
-(* The input side of an assistant frame's usage. Its output_tokens is a
-   streaming snapshot and is dropped here so no reader can count it. *)
-let request_input_of_fields fields : Runtime_claude_turn.request_input option =
-  Option.map
-    (fun (usage : Runtime_claude_turn.turn_usage) : Runtime_claude_turn.request_input ->
-       { Runtime_claude_turn.input_tokens = usage.Runtime_claude_turn.input_tokens
-       ; cache_creation_input_tokens = usage.Runtime_claude_turn.cache_creation_input_tokens
-       ; cache_read_input_tokens = usage.Runtime_claude_turn.cache_read_input_tokens
-       ; reported_cache_creation_input_tokens =
-           usage.Runtime_claude_turn.reported_cache_creation_input_tokens
-       ; reported_cache_read_input_tokens =
-           usage.Runtime_claude_turn.reported_cache_read_input_tokens
-       })
-    (turn_usage_of_fields fields)
+let turn_usage_of_fields fields : Runtime_claude_turn.turn_usage option =
+  match Messages.wire_usage (`Assoc fields) with
+  | Input_reported { exclusive_input_tokens; output_tokens = Some output_tokens; cache } ->
+    let input = request_input exclusive_input_tokens cache in
+    Some
+      { input_tokens = input.input_tokens
+      ; output_tokens
+      ; cache_creation_input_tokens = input.cache_creation_input_tokens
+      ; cache_read_input_tokens = input.cache_read_input_tokens
+      ; reported_cache_creation_input_tokens = input.reported_cache_creation_input_tokens
+      ; reported_cache_read_input_tokens = input.reported_cache_read_input_tokens
+      }
+  | Input_reported { output_tokens = None; _ } | Usage_unreported | Input_rejected -> None
 ;;
+
+type assistant_input = Messages.wire_usage
 
 let new_assistant_usage () =
   { Runtime_claude_turn.seen_message_ids = Hashtbl.create 8
+  ; request_count = 0
   ; first_input = None
   ; newest_input = None
   }
 ;;
 
-let observe_assistant_usage acc ~message_id usage =
-  let count usage =
-    if Option.is_none acc.Runtime_claude_turn.first_input then acc.first_input <- Some usage;
-    acc.newest_input <- Some usage
-  in
-  match usage with
-  | None -> ()
-  | Some usage ->
-    (match message_id with
-     | Some id when Hashtbl.mem acc.Runtime_claude_turn.seen_message_ids id -> ()
-     | Some id ->
-       Hashtbl.replace acc.Runtime_claude_turn.seen_message_ids id ();
-       count usage
-     | None ->
-       (* A frame without a message id cannot be matched to a sibling, so
-          it counts on its own. *)
-       count usage)
+(* Track message positions independently of the availability of counts.
+   An unnumbered frame with no usage identifies no request. A known id
+   can acquire a count later, even after another request has started. *)
+let observe_assistant_usage (acc : Runtime_claude_turn.assistant_usage)
+      ~message_id (usage : assistant_input) =
+  match message_id, usage with
+  | None, Usage_unreported -> ()
+  | Some _, _ | None, (Input_reported _ | Input_rejected) ->
+    let position, fresh =
+      match Option.bind message_id (Hashtbl.find_opt acc.seen_message_ids) with
+      | Some position -> position, false
+      | None ->
+        acc.request_count <- acc.request_count + 1;
+        Option.iter (fun id -> Hashtbl.add acc.seen_message_ids id acc.request_count) message_id;
+        acc.request_count, true
+    in
+    let observation previous =
+      match usage with
+      | Usage_unreported -> if fresh then None else previous
+      | Input_rejected -> None
+      | Input_reported { exclusive_input_tokens; cache; _ } ->
+        if fresh || Option.is_none previous then Some (request_input exclusive_input_tokens cache)
+        else previous
+    in
+    if Int.equal position 1 then acc.first_input <- observation acc.first_input;
+    if Int.equal position acc.request_count then acc.newest_input <- observation acc.newest_input
 ;;
 
 let parse_assistant ~expected_session_id ~tools fields =
@@ -446,7 +424,7 @@ let parse_assistant ~expected_session_id ~tools fields =
       | Some (`String id) -> Some id
       | Some _ | None -> None
     in
-    let usage = request_input_of_fields message_fields in
+    let usage = Messages.wire_usage (`Assoc message_fields) in
     let* blocks =
       assistant_blocks
         ~stage

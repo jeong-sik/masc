@@ -71,5 +71,7 @@ val equal_work_folder_head : work_folder_head -> work_folder_head -> bool
 val equal_change_kind : change_kind -> change_kind -> bool
 val equal_uncommitted_kind : uncommitted_kind -> uncommitted_kind -> bool
 
+(** A checkout is named once per scan. The Keeper's own root is [""].
+    Paths in both file sections are Keeper-relative, below [root]. *)
 val decode_work_folders : Yojson.Safe.t -> (work_folders, string) result
 val decode_folder_changes : Yojson.Safe.t -> (folder_changes, string) result

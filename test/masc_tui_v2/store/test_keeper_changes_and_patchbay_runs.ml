@@ -634,6 +634,94 @@ let test_switch_keeper_before_reply_return_no_zombie_loading () =
        (find_changes_cmd ~keeper:"alpha" ~folder:"repo-a"
           (View_fetches.fetches_for_current_view m_a_back)))
 
+let accept_folders (m : Model.t) cmds folders =
+  let generation = Option.get (find_checkouts_cmd ~keeper:"alpha" cmds) in
+  step_reply ~now:t2 ~epoch:m.epoch
+    (Msg.Reply_keeper_git_checkouts
+       { keeper = "alpha"; generation; result = Ok folders }) m
+
+let pending_repo_a () =
+  let m, cmds = enter_keeper_files (initial_keepers ()) in
+  accept_folders m cmds single_folder_wf
+
+let repo_a_generation cmds =
+  Option.get (find_changes_cmd ~keeper:"alpha" ~folder:"repo-a" cmds)
+
+let answer_repo_a (m : Model.t) cmds result =
+  let generation = repo_a_generation cmds in
+  fst
+    (step_reply ~now:t2 ~epoch:m.epoch
+       (Msg.Reply_keeper_git_changes
+          { keeper = "alpha"; folder = "repo-a"; generation; result }) m)
+
+let repo_a_slot (m : Model.t) =
+  Keeper_changes_store.changes_for ~keeper:"alpha" ~folder:"repo-a"
+    m.keeper_changes
+
+let test_checkout_body_and_single_settlement () =
+  let m, cmds = pending_repo_a () in
+  let wrong = Ok (sample_changes ~root:"repo-b" ~file_path:"repo-b/a.ml" ()) in
+  let rejected = answer_repo_a m cmds wrong in
+  Alcotest.(check bool) "another checkout in a matching envelope fails the read"
+    true (Observed.is_failed (repo_a_slot rejected));
+  let late = answer_repo_a rejected cmds (Ok (sample_changes ())) in
+  Alcotest.(check bool) "same read cannot settle again" true
+    (Observed.is_failed (repo_a_slot late));
+  let retry, next = press ~now:t2 (Keymap.Input.Char "r") late in
+  let good = answer_repo_a retry next (Ok (sample_changes ())) in
+  let duplicate = answer_repo_a good next (Error (Msg.Decode_error "late")) in
+  let duplicate =
+    answer_repo_a duplicate next
+      (Ok (sample_changes ~file_path:"repo-a/other.ml" ()))
+  in
+  let slot = repo_a_slot duplicate in
+  Alcotest.(check bool) "late error did not invalidate answer" false
+    (Observed.is_stale slot);
+  let saved = Option.get (Observed.to_option slot) in
+  Alcotest.(check (list string)) "only first answer can publish"
+    [ "repo-a/src/app.ml" ]
+    (List.map (fun (row : _ Wire_keeper_git_changes.changed_file) -> row.path)
+       saved.uncommitted.files);
+  let refreshing, reads = press ~now:t2 (Keymap.Input.Char "r") duplicate in
+  let failed = answer_repo_a refreshing reads wrong in
+  let slot = repo_a_slot failed in
+  Alcotest.(check bool) "prior answer stale" true (Observed.is_stale slot);
+  Alcotest.(check bool) "refresh failure visible" true
+    (Option.is_some (Observed.read_failure slot));
+  Alcotest.(check string) "prior checkout retained" "repo-a"
+    (Option.get (Observed.to_option slot)).root
+
+let test_returning_checkout_never_reuses_a_read () =
+  let m, initial = pending_repo_a () in
+  let refresh, reads = press ~now:t2 (Keymap.Input.Char "r") m in
+  let gone, _ = accept_folders refresh reads { folders = []; complete = true } in
+  let again, reads = press ~now:t2 (Keymap.Input.Char "r") gone in
+  let returned, _ = accept_folders again reads single_folder_wf in
+  let replay, _ = accept_folders returned reads { folders = []; complete = true } in
+  let opened, current = press ~now:t2 Keymap.Input.Enter replay in
+  Alcotest.(check bool) "returning folder has a new read" true
+    (repo_a_generation current > repo_a_generation initial);
+  let late = answer_repo_a opened initial (Ok (sample_changes ())) in
+  Alcotest.(check bool) "pre-removal reply cannot settle new read" true
+    (Observed.is_loading (repo_a_slot late));
+  let done_ = answer_repo_a late current (Ok (sample_changes ())) in
+  Alcotest.(check bool) "new answer arrives" true
+    (Observed.is_value (repo_a_slot done_))
+
+let test_changed_branch_retires_cached_and_pending_files () =
+  let m, first = pending_repo_a () in
+  let shown = answer_repo_a m first (Ok (sample_changes ())) in
+  let refresh, reads = press ~now:t2 (Keymap.Input.Char "r") shown in
+  let changed, next = accept_folders refresh reads two_folders_wf in
+  Alcotest.(check bool) "branch changed on open checkout, files read again" true
+    (repo_a_generation next > repo_a_generation reads);
+  let late = answer_repo_a changed reads (Ok (sample_changes ())) in
+  Alcotest.(check bool) "neither cached nor late files under new branch" true
+    (Observed.is_loading (repo_a_slot late));
+  let fresh = answer_repo_a late next (Ok (sample_changes ())) in
+  Alcotest.(check bool) "reading new branch succeeds" true
+    (Observed.is_value (repo_a_slot fresh))
+
 let test_apply_checkouts_prunes_vanished_folder_changes () =
   let m0 = initial_keepers () in
   let m1, cmds1 = enter_keeper_files m0 in
@@ -1246,6 +1334,12 @@ let () =
             `Quick test_close_before_reply_reopen_no_zombie_loading;
           Alcotest.test_case "switch alpha->beta->alpha has no zombie Loading"
             `Quick test_switch_keeper_before_reply_return_no_zombie_loading;
+          Alcotest.test_case "answer must name the requested folder and settle once"
+            `Quick test_checkout_body_and_single_settlement;
+          Alcotest.test_case "returning checkout does not reuse an outstanding read"
+            `Quick test_returning_checkout_never_reuses_a_read;
+          Alcotest.test_case "new branch retires cached and pending files"
+            `Quick test_changed_branch_retires_cached_and_pending_files;
           Alcotest.test_case "apply_checkouts prunes vanished folder changes"
             `Quick test_apply_checkouts_prunes_vanished_folder_changes;
           Alcotest.test_case

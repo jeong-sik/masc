@@ -154,7 +154,9 @@ let next_changes_generation ~keeper ~folder t =
   let base =
     match Folder_map.find_opt { Folder_key.keeper; folder } t.changes with
     | Some entry -> Int.max t.epoch_generation_floor entry.generation
-    | None -> t.epoch_generation_floor
+    (* Checkouts can disappear for one scan and come back while a read
+       from before pruning is still in flight. *)
+    | None -> t.max_generation
   in
   base + 1
 
@@ -167,13 +169,11 @@ let reserve_checkouts ~keeper ~generation ~read t =
       | Some entry -> entry.generation
       | None -> t.epoch_generation_floor
     in
-    if generation < prev_gen then t
+    if generation <= prev_gen then t
     else
       let slot =
         match current with
-        | Some entry when generation > prev_gen ->
-            Observed.supersede read entry.slot
-        | Some entry -> Observed.reserve read entry.slot
+        | Some entry -> Observed.supersede read entry.slot
         | None -> Observed.reserve read Observed.unreported
       in
       {
@@ -192,13 +192,11 @@ let reserve_changes ~keeper ~folder ~generation ~read t =
       | Some entry -> entry.generation
       | None -> t.epoch_generation_floor
     in
-    if generation < prev_gen then t
+    if generation <= prev_gen then t
     else
       let slot =
         match current with
-        | Some entry when generation > prev_gen ->
-            Observed.supersede read entry.slot
-        | Some entry -> Observed.reserve read entry.slot
+        | Some entry -> Observed.supersede read entry.slot
         | None -> Observed.reserve read Observed.unreported
       in
       {
@@ -219,13 +217,20 @@ let known_folder ~keeper ~folder t =
         wf.folders
   | None -> true
 
+let awaiting_reply t generation entry =
+  generation > t.epoch_generation_floor
+  && Int.equal entry.generation generation
+  &&
+  match entry.slot with
+  | Observed.Loading _ | Observed.Value { reading = Reading _; _ } -> true
+  | Observed.Absent | Observed.Unreported | Observed.Failed _
+  | Observed.Value { reading = Idle | Read_failed _; _ } -> false
+
 let is_current_checkouts ~active_keeper ~keeper ~generation t =
   target_matches ~active_keeper ~keeper
   &&
   match String_map.find_opt keeper t.checkouts with
-  | Some entry ->
-      generation > t.epoch_generation_floor
-      && Int.equal entry.generation generation
+  | Some entry -> awaiting_reply t generation entry
   | None -> false
 
 let is_current_changes ~active_keeper ~keeper ~folder ~generation t =
@@ -234,18 +239,14 @@ let is_current_changes ~active_keeper ~keeper ~folder ~generation t =
   && known_folder ~keeper ~folder t
   &&
   match Folder_map.find_opt { Folder_key.keeper; folder } t.changes with
-  | Some entry ->
-      generation > t.epoch_generation_floor
-      && Int.equal entry.generation generation
+  | Some entry -> awaiting_reply t generation entry
   | None -> false
 
 let release_stale_checkouts ~active_keeper ~keeper ~generation t =
   if is_current_checkouts ~active_keeper ~keeper ~generation t then t
   else
     match String_map.find_opt keeper t.checkouts with
-    | Some entry
-      when generation > t.epoch_generation_floor
-           && Int.equal entry.generation generation ->
+    | Some entry when awaiting_reply t generation entry ->
         let slot = Observed.settle Observed.answer_not_ready entry.slot in
         { t with checkouts = String_map.add keeper { entry with slot } t.checkouts }
     | Some _ | None -> t
@@ -255,9 +256,7 @@ let release_stale_changes ~active_keeper ~keeper ~folder ~generation t =
   else
     let key = { Folder_key.keeper; folder } in
     match Folder_map.find_opt key t.changes with
-    | Some entry
-      when generation > t.epoch_generation_floor
-           && Int.equal entry.generation generation ->
+    | Some entry when awaiting_reply t generation entry ->
         let slot = Observed.settle Observed.answer_not_ready entry.slot in
         { t with changes = Folder_map.add key { entry with slot } t.changes }
     | Some _ | None -> t
@@ -369,23 +368,35 @@ let apply_checkouts ~observed_at ~active_keeper ~keeper ~generation
         let slot =
           Observed.settle (Observed.answer ~observed_at wf) entry.slot
         in
-        let known_set =
+        let by_path (folders : Wire_keeper_git_changes.work_folders) =
           List.fold_left
             (fun acc (f : Wire_keeper_git_changes.work_folder) ->
-              String_set.add f.path acc)
-            String_set.empty wf.folders
+              String_map.add f.path f.head acc)
+            String_map.empty folders.folders
         in
+        let previous =
+          Option.fold ~none:String_map.empty ~some:by_path
+            (Observed.to_option entry.slot)
+        in
+        let listed = by_path wf in
         let prev_ui = ui_for ~keeper t in
         let pruned_open =
-          String_set.filter
-            (fun path -> String_set.mem path known_set)
+          String_set.filter (fun path -> String_map.mem path listed)
             prev_ui.opened_folders
         in
+        (* A different branch at the same path retires both the cached
+           rows and any read started against the old branch. The open
+           folder will request its new rows when this answer lands. *)
         let changes =
           Folder_map.filter
             (fun (key : Folder_key.t) _ ->
               (not (String.equal key.keeper keeper))
-              || String_set.mem key.folder known_set)
+              ||
+              match String_map.find_opt key.folder previous,
+                    String_map.find_opt key.folder listed with
+              | Some old_head, Some head ->
+                  Wire_keeper_git_changes.equal_work_folder_head old_head head
+              | None, _ | Some _, None -> false)
             t.changes
         in
         let opened_folders, auto_opened =
@@ -426,12 +437,15 @@ let fail_checkouts ~active_keeper ~keeper ~generation ~settle t =
 let apply_changes ~observed_at ~active_keeper ~keeper ~folder ~generation
     (fc : Wire_keeper_git_changes.folder_changes) t =
   if not (is_current_changes ~active_keeper ~keeper ~folder ~generation t) then
-    Stale_ignored
-      (release_stale_changes ~active_keeper ~keeper ~folder ~generation t)
+    Ok
+      (Stale_ignored
+         (release_stale_changes ~active_keeper ~keeper ~folder ~generation t))
+  else if not (String.equal fc.root folder) then
+    Error "git changes: the answer names a different checkout"
   else
     let key = { Folder_key.keeper; folder } in
     match Folder_map.find_opt key t.changes with
-    | None -> Stale_ignored t
+    | None -> Ok (Stale_ignored t)
     | Some entry ->
         let slot =
           Observed.settle (Observed.answer ~observed_at fc) entry.slot
@@ -443,7 +457,7 @@ let apply_changes ~observed_at ~active_keeper ~keeper ~folder ~generation
           }
           |> relocate_selection ~keeper ~before:t
         in
-        Applied next
+        Ok (Applied next)
 
 let fail_changes ~active_keeper ~keeper ~folder ~generation ~settle t =
   if not (is_current_changes ~active_keeper ~keeper ~folder ~generation t) then

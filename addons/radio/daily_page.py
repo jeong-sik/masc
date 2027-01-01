@@ -167,8 +167,47 @@ class Book:
         self.tabs[key] = label, hint, cards
         self.sheets[key + ".csv"] = sheet(headers, rows)
 
-    def schedule(self, *, preview=False):
+    def choices(self, row, starts, export):
+        chosen = row.get("choices")
+        if not chosen:
+            return ""
+        channel = row["channel"]
+        begin = row.get("from", row["start"])
+        detail, matches = [], 0
+        dated = "%Y-%m-%d %H:%M:%S %z"
+        for position, song in enumerate(chosen, 1):
+            # A cover can have the same title. A recording can also have
+            # started before the list was replaced, or in a different show.
+            times = [t for t in starts.get((channel, song["track_id"]), ())
+                     if begin <= t < row["end"] and song["chosen_at"] < t <= self.edition.at]
+            by = self.credit(song["chosen_by"])
+            saved = self.when(song["chosen_at"], "%m.%d %H:%M")
+            label = f'{position}. {song["artist"]} · {song["title"]}'
+            caption = f"{by} · {saved} 저장"
+            if times:
+                matches += 1
+                caption += f" · 송출 시작 {self.when(min(times))}"
+                if len(times) > 1:
+                    caption += f" 외 {len(times) - 1}회"
+            elif begin <= self.edition.at:
+                caption += " · 일치 기록 없음"
+            detail.append('<article class="box">' + paragraph(label, song["reason"])
+                          + f'<small>{text(caption)}</small></article>')
+            export.append([channel, self.when(row["start"], dated), row["title"], position, song["track_id"],
+                           song["artist"], song["title"], by, self.when(song["chosen_at"], dated), song["reason"],
+                           len(times) if begin <= self.edition.at else "", self.when(min(times), dated) if times else ""])
+        intro = f"선곡 후보 {len(chosen)}개"
+        if begin <= self.edition.at:
+            intro += f" · 마지막 저장 이후 이 시간대에 시작한 녹음 {matches}개"
+        return paragraph(intro, "방송 순서는 달라질 수 있습니다. 같은 녹음의 시작 시각만 대조합니다.") + "".join(detail)
+
+    def schedule(self, air=(), *, preview=False):
         current, upcoming, past, rows, missing = [], [], [], [], []
+        starts, selections = {}, []
+        for item in air:
+            if (item["kind"] == "track" and item["track_id"] and item["ends_at"] is not None
+                    and item["ends_at"] > item["started_at"]):
+                starts.setdefault((item["channel"], item["track_id"]), []).append(item["started_at"])
         at = self.edition.at
         for row in sorted(self.edition.programmes, key=lambda r: (r.get("from", r["start"]), r["channel"])):
             note = row["note"]
@@ -197,6 +236,9 @@ class Book:
                 body += working_copy(f'제작 메모 {row["version"]}판 · {author} · {prepared}', note["body"])
             elif row["key"]:
                 body += paragraph("준비 현황", "이 회차에 유효한 메모가 아직 없습니다.")
+            body += self.choices(row, starts, selections)
+            if row.get("choices"):
+                status += f' · 선곡 후보 {len(row["choices"])}개'
             body += direction
             research = note.get("music_research", {}).get("sources", {})
             references = []
@@ -223,10 +265,13 @@ class Book:
                          row["concept"], row["sound"], row["lens"], row["direction"], row["version"], author,
                          prepared, note.get("body"), " ".join(references), planned])
         if preview:
-            self.tabs["programmes"] = ("전체 편성", "패널은 초대 후보입니다. 선곡은 방송 중에 정합니다.", upcoming)
+            self.tabs["programmes"] = ("전체 편성", "패널은 초대 후보입니다. 준비한 곡도 방송 중에 바뀔 수 있습니다.", upcoming)
             self.tabs["missing"] = ("메모 없는 회차", "메모가 없거나 제작진이 철회한 진행 회차입니다.", missing)
             return
         # Put today's active and upcoming shows first. The CSV stays in airtime order.
+        self.sheets["choices.csv"] = sheet(
+            ("채널", "편성 시작", "프로그램", "후보 순서", "녹음 ID", "가수", "곡", "선곡자", "목록 저장", "선곡 이유",
+             "저장 후 회차 내 시작 횟수", "첫 시작"), selections)
         self.section("programmes", "방송별 준비", "현재 시간대와 다음 순서부터 보입니다. 실제 출연은 대담과 송출 기록에서 확인하세요.",
                      current + upcoming + past, ("채널", "시작", "종료", "방송", "진행", "패널 후보", "주제", "청취자", "목표", "콘셉트",
                              "음악", "관점", "진행 방향", "판본", "작성", "작성 시각", "제작 메모", "취재 자료", "편성 시작"), rows)
@@ -476,7 +521,7 @@ def render_preview(edition) -> bytes:
 
 def render(edition, air, reviews, days) -> Publication:
     book = Book(edition)
-    book.schedule()
+    book.schedule(air)
     book.news(air)
     pairs, songs = book.playback(air)
     book.review(reviews)

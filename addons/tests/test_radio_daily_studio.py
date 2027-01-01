@@ -104,6 +104,61 @@ class DailyTests(NewsDeskCase):
         self.assertNotIn("교체 전 제목", str(self.csv("programmes")))
         self.assertIn("Other Show", str(self.csv("programmes")))
 
+    def recording(self, key, artist):
+        return self.store.upsert_track(track_id=key, source=TrackSource.YOUTUBE, artist=artist,
+                                        title="같은 제목", seconds=100)["id"]
+
+    async def choose(self, *songs, slot=None):
+        slot = slot or self.slot
+        brief = await self.call(args={"action": "brief", **slot})
+        current = brief["structuredContent"]["brief_revision"]
+        result = await self.call(args={"action": "choose_songs", **slot, "brief_revision": current,
+                                       "songs": [{"track_id": k, "reason": why} for k, why in songs]})
+        self.assertFalse(result["isError"], result)
+
+    async def test_order_matches_recordings_after_the_edit_in_the_same_show_only(self):
+        self.enable()
+        original = self.recording("abcdefghijk", "원곡 가수")
+        cover = self.recording("ABCDEFGHIJK", "커버 가수")
+        self.finish(self.start(kind=SegmentKind.TRACK, track_id=cover))
+        await self.choose((cover, "=다른 편곡"), (original, "첫 마디에 <b>기타</b>"))
+        self.clock.advance(1)
+        cut = self.start(kind=SegmentKind.TRACK, track_id=cover)
+        self.store.finish_segment(cut, SegmentStatus.SKIPPED, self.clock())
+        other = self.store.enqueue_segment(channel="lounge", kind=SegmentKind.TRACK, duration=8,
+                                           track_id=cover, speaker="host-b", now=self.clock())
+        self.assertTrue(self.store.start_segment(other["id"], self.clock()))
+        self.finish(other["id"])
+        self.finish(self.start(kind=SegmentKind.TRACK, track_id=original))
+        self.finish(self.start(kind=SegmentKind.TRACK, track_id=original))
+        self.clock.advance(self.slot["slot_start"] + 7200 - self.clock())
+        self.finish(self.start(kind=SegmentKind.TRACK, track_id=cover))
+        await self.refresh()
+        _, first, second = self.csv("choices")
+        self.assertEqual((first[3:5], first[9:]), (["1", cover], ["'=다른 편곡", "0", ""]))
+        self.assertEqual(second[3:8], ["2", original, "원곡 가수", "같은 제목", "News Editor"])
+        self.assertEqual(second[10:], ["2", "2026-12-13 18:10:17 +0900"])
+        page = (self.output / "index.html").read_text()
+        self.assertIn("첫 마디에 &lt;b&gt;기타&lt;/b&gt;", page)
+        self.assertNotIn("다른 편곡", str(self.csv("playlist")))
+
+    async def test_selection_change_alone_reopens_a_closed_date(self):
+        self.enable()
+        self.station.write_text(self.schedule.replace("end_hour = 20", "end_hour = 24"))
+        self.cfg.reload_strict()
+        song = self.recording("abcdefghijk", "원곡 가수")
+        await self.choose((song, "잠시 둘 후보"))
+        day = await self.refresh()
+        self.clock.advance(day.end - self.clock() + 1)
+        await self.refresh()
+        self.assertEqual(self.csv("choices")[1][4], song)
+        self.clock.advance(-20)
+        await self.choose()
+        self.clock.advance(20)
+        await self.refresh()
+        self.assertFalse(self.csv("choices")[1:])
+        self.assertNotIn("잠시 둘 후보", (self.output / (day.day + ".html")).read_text())
+
     async def test_actual_playlist_and_spoken_words_use_airtime_credits(self):
         self.enable()
         track = self.store.upsert_track(track_id="abcdefghijk", source=TrackSource.YOUTUBE, artist="밴드",
@@ -618,9 +673,7 @@ class DailyTests(NewsDeskCase):
         self.assertNotIn("나중에 철회한 답변", str(self.csv("dialogue")))
         self.assertEqual(json.loads(index.read_bytes())[next_day.day][:2], [next_day.start, next_day.end])
 
-    async def test_guest_withdrawal_during_compression_is_rechecked(self):
-        self.enable()
-        ask = self.guest_line()
+    async def change_during_compression(self, change):
         started, resume = asyncio.Event(), threading.Event()
         loop, render = asyncio.get_running_loop(), daily_studio.render
 
@@ -637,12 +690,25 @@ class DailyTests(NewsDeskCase):
                 if task.done():
                     await task
                     self.fail("No page was assembled")
-                await self.air.panel_withdraw(actor="guest-c", ask_id=ask)
+                await change()
             finally:
                 resume.set()
                 await task
+
+    async def test_guest_withdrawal_during_compression_is_rechecked(self):
+        self.enable()
+        ask = self.guest_line()
+        await self.change_during_compression(lambda: self.air.panel_withdraw(actor="guest-c", ask_id=ask))
         self.assertNotIn("나중에 철회한 답변", str(self.csv("spoken")))
         self.assertNotIn("나중에 철회한 답변", str(self.csv("dialogue")))
+
+    async def test_selection_swap_during_compression_reaches_the_page_and_export(self):
+        self.enable()
+        song = self.recording("abcdefghijk", "원곡 가수")
+        await self.choose((song, "바꾸기 전 이유"))
+        await self.change_during_compression(lambda: self.choose((song, "다시 쓴 이유")))
+        self.assertEqual(self.csv("choices")[1][9], "다시 쓴 이유")
+        self.assertNotIn("바꾸기 전 이유", (self.output / "index.html").read_text())
 
     async def test_next_desk_is_a_private_preview_and_becomes_the_live_desk_at_midnight(self):
         self.enable()
@@ -784,6 +850,7 @@ class DailyTests(NewsDeskCase):
     async def test_booking_accepted_during_preview_flush_replaces_the_original_cast(self):
         self.enable()
         slot = {**self.slot, "slot_start": self.slot["slot_start"] + 86400}
+        await self.choose((self.recording("abcdefghijk", "원곡 가수"), "대타 전의 선곡"), slot=slot)
         await self.prepare("원 진행자만의 준비", slot=slot)
 
         async def book():
@@ -793,7 +860,19 @@ class DailyTests(NewsDeskCase):
 
         page = await self.change_during_preview_flush(book)
         self.assertNotIn("원 진행자만의 준비", page)
+        self.assertNotIn("대타 전의 선곡", page)
         self.assertIn(self.cfg.station.credits["relief-e"], page)
+
+    async def test_tomorrows_candidates_do_not_leak_into_today_or_survive_a_clear_during_flush(self):
+        self.enable()
+        slot = {**self.slot, "slot_start": self.slot["slot_start"] + 86400}
+        await self.choose((self.recording("abcdefghijk", "원곡 가수"), "내일의 첫 곡 후보"), slot=slot)
+        await self.refresh()
+        self.assertIn("내일의 첫 곡 후보", (self.output / "tomorrow.html").read_text())
+        self.assertFalse(self.csv("choices")[1:])
+        self.assertNotIn("내일의 첫 곡 후보", (self.output / "index.html").read_text())
+        page = await self.change_during_preview_flush(lambda: self.choose(slot=slot))
+        self.assertNotIn("내일의 첫 곡 후보", page)
 
     async def test_withdrawn_during_preview_flush_never_reaches_the_new_page(self):
         self.enable()

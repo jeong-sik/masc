@@ -110,16 +110,11 @@ let installation_keeper_owner_for_provision ~config ~installation_id =
 
 (* Whether the installation's one worker stands for its declaration at this
    revision. A worker that finishes its calls in a package refresh stands for
-   the declaration it makes way for: that pass found nothing changed but the
-   package's directory, and each later pass closes the calls if it finds more. *)
-let stands_for_revision m (e : Lane_addon_instance.entry) ~installation_id ~configuration_revision =
+   the declaration it makes way for, and for no later one that a pass read
+   and could not apply. *)
+let stands_for_revision (e : Lane_addon_instance.entry) ~configuration_revision =
   match e.export_activity with
-  | Finishing_calls _ ->
-      Option.fold m.Lane_addon_instance.configuration_status ~none:false
-        ~some:(fun (reading : Lane_addon_instance.configuration_reading) ->
-          List.exists (fun (d : Lane_addon_config.declaration) ->
-            String.equal d.id installation_id && String.equal d.revision configuration_revision)
-            reading.snapshot.declarations)
+  | Finishing_calls { successor; _ } -> String.equal successor configuration_revision
   | Taking_calls _ | Calls_closed ->
       (match e.configuration with
        | Some owner -> String.equal owner.Lane_addon_retained_binding.revision configuration_revision
@@ -136,7 +131,7 @@ let installation_keeper_owner_at_revision ~config ~installation_id ~run_id ~conf
         | None -> false) with
       | [entry] ->
         if String.equal entry.Lane_addon_instance.run_id run_id
-           && stands_for_revision m entry ~installation_id ~configuration_revision
+           && stands_for_revision entry ~configuration_revision
         then Ok (keeper_of_visibility entry.Lane_addon_instance.visibility)
         else Error "webhook installation revision is not active"
       | [] | _::_ -> Error "webhook installation is absent or ambiguous"))

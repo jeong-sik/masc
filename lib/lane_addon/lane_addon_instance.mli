@@ -231,8 +231,14 @@ type held_observation = {
   settle : Lane_addon_lifecycle.state -> Lane_addon_lifecycle.state;
 }
 
-type retirement = Immediate | Package_refresh
-type export_activity = Taking_calls of int | Finishing_calls of int | Calls_closed
+type retirement = Immediate | Package_refresh of { successor : string }
+(** [successor] is the revision of the declaration that the worker makes way
+    for. *)
+
+type export_activity =
+  | Taking_calls of int
+  | Finishing_calls of { count : int; successor : string }
+  | Calls_closed
 (** Counts logical exported calls from the first admitted RPC until return.
     The observation refresh count is different. It includes waiters and
     excludes reads. *)
@@ -298,7 +304,8 @@ val finish_export : entry -> unit
 val retire_admission : ?mode:retirement -> entry -> unit
 (** Stops all admission. Only an automatic [Package_refresh] may let calls
     already dispatched finish. An immediate stop takes precedence, also
-    when it arrives during that wait. *)
+    when it arrives during that wait. A further [Package_refresh] during the
+    wait names the successor anew. *)
 
 type configuration_reading = {
   directory : string;

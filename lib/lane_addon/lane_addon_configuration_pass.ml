@@ -76,7 +76,7 @@ let retirement_for_update (e : Lane_addon_instance.entry)
       && has_declared_webhook_ports e d
       && not e.package.shared_storage && Yojson.Safe.equal e.binding d.binding
       && same_execution_package { e.package with directory = d.package.directory } d.package ->
-      Lane_addon_instance.Package_refresh
+      Lane_addon_instance.Package_refresh { successor = d.revision }
   | (Some _ | None), (Host_process _ | Container _), (Mcp_tools | Browser_service _) ->
       Lane_addon_instance.Immediate
 

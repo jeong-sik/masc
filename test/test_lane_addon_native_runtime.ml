@@ -110,7 +110,7 @@ let replace_during_export ?port outcome () = with_fixture (fun clock root config
     [Keeper_secret_projection.secrets_dirname; "lane-webhooks"; "studio"; "incoming"; "signing"] in
   Fs_compat.mkdir_p (Filename.dirname secret);
   write secret key; Unix.chmod secret 0o600;
-  let configure ?(authorized = true) ?port:(declared = port) ~enabled file =
+  let configure ?(authorized = true) ?(reads_itself = false) ?port:(declared = port) ~enabled file =
     let webhook = match declared with
       | None -> ""
       | Some port -> Printf.sprintf {|[[webhooks]]
@@ -121,21 +121,26 @@ identity = {kind = "installation"}
 output_id = %S
 secret_name = "signing"
 |} port in
+    let sources =
+      if reads_itself
+      then {|{kind = "lane_output", source_id = "itself", installation_id = "studio", selection = "latest_completed"}|}
+      else "" in
     write (Filename.concat directory "studio.toml") (Printf.sprintf {|id = "studio"
 enabled = %b
 operator_authority = %b
 run_id = "native-world"
 manifest_path = %S
 %s[binding]
-sources = []
-|} enabled authorized file webhook) in
-  let signal_retained () =
-    let body = {|{"delivery_id":"during-replacement","payload":{"song":"next"}}|} in
+sources = [%s]
+|} enabled authorized file webhook sources) in
+  let signal delivery_id =
+    let body = Printf.sprintf {|{"delivery_id":%S,"payload":{"song":"next"}}|} delivery_id in
     let signature = Digestif.SHA256.(to_hex (hmac_string ~key body)) in
     match Lane_webhook_ingress.accept_http ~config ~installation_id:"studio" ~binding_id:"incoming"
             ~headers:["X-MASC-Signature", "sha256=" ^ signature] ~body with
-    | Ok (Lane_webhook_ingress.Event_retained {acceptance = Lane_webhook_ingress_store.Retained; _}) -> true
-    | Ok _ | Error _ -> false in
+    | Ok (Lane_webhook_ingress.Event_retained {acceptance = Lane_webhook_ingress_store.Retained; _}) -> `Kept
+    | Error Lane_webhook_ingress.Binding_not_found -> `Refused
+    | Ok _ | Error _ -> fail "the signal was neither kept nor refused" in
   let reconcile () =
     ignore (require (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory)) in
   let access = Lane_addon_sources.Operator_configuration in
@@ -175,7 +180,24 @@ sources = []
   check bool "a stale handle is refused" true
     (match call old with Error (Lane_addon_exports.Unavailable _) -> true | _ -> false);
   if Option.is_some port then
-    check bool "a signal sent while the old instance finishes is kept" true (signal_retained ());
+    check bool "a signal sent while the old instance finishes is kept" true
+      (signal "during-replacement" = `Kept);
+  if outcome = `Unapplied then (
+    (* A pass reads this declaration, cannot apply it and leaves the worker. *)
+    configure ~enabled:true ~reads_itself:true next; reconcile ();
+    let reading = Option.get (Lane_addon_instance.manager config).configuration_status in
+    check bool "the declaration was read" true
+      (List.exists (fun (d : Lane_addon_config.declaration) -> d.id = "studio")
+         reading.snapshot.declarations);
+    check bool "the pass refused to apply it" true
+      (List.exists (fun (i : Lane_addon_config.issue) ->
+         i.id = Some "studio" && i.kind = Lane_addon_config.Reconciliation_notice) reading.issues);
+    check bool "the old instance still finishes its call" false (Eio.Promise.is_resolved running);
+    check bool "a declaration that was not applied takes in no signal" true
+      (signal "not-applied" = `Refused);
+    configure ~enabled:true next; reconcile ();
+    check bool "the declaration it makes way for takes in signals again" true
+      (signal "applied-again" = `Kept));
   (match outcome with
   | (`Disable | `Revoke | `Rewire _ | `Timeout | `Exit) as interruption ->
     (match interruption with
@@ -191,7 +213,7 @@ sources = []
     check bool "the unanswered call has an unknown outcome" true
       (match Eio.Promise.await_exn running with
        | Error (Lane_addon_exports.Outcome_unknown _) -> true | _ -> false)
-  | `Finish | `Roll_back ->
+  | `Finish | `Roll_back | `Unapplied ->
     write (path "answer") "";
     check int "original worker delivered its reply" old_pid (pid (Eio.Promise.await_exn running));
     wait clock (fun () -> not (Hashtbl.mem entries old.instance_id)));
@@ -964,13 +986,15 @@ let () =
     test_case "a package refresh finishes the sent call and refuses the queued write" `Quick
       (replace_during_export `Finish);
     test_case "returning to the original package during cleanup keeps the reply" `Quick
-      (replace_during_export `Roll_back);
+      (replace_during_export ~port:"air" `Roll_back);
     test_case "a silent worker loses its slot at the first refresh deadline" `Quick
       (replace_during_export `Timeout);
     test_case "a package refresh finishes the sent call of a worker with webhooks" `Quick
       (replace_during_export ~port:"air" `Finish);
     test_case "moving a webhook to another port interrupts a pending package refresh" `Quick
       (replace_during_export ~port:"air" (`Rewire "cue"));
+    test_case "a declaration that a pass could not apply takes in no signal" `Quick
+      (replace_during_export ~port:"air" `Unapplied);
     test_case "an exiting worker releases the slot before the grace expires" `Quick
       (replace_during_export `Exit);
     test_case "switching Off interrupts a package refresh waiting on a call" `Quick

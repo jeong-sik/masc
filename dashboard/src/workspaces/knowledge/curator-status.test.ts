@@ -599,12 +599,12 @@ it('keeps the current search separate from recorded depths and isolates invalid 
   const { owner } = ended({ kind: 'drained' })
   const prior = { per_query: 3, subjects: 4, with_more: 0 }
   const current = { per_query: 1, subjects: 2, with_more: 1 }
-  const report = (search_depths: unknown, facts: number, previous: unknown = [prior]) => ({
+  const report = (search_depths: unknown, facts: number, previous: unknown = [prior], original_only = 0) => ({
     owner: { ...owner,
       last_pass: { ...owner.last_pass, progress: { subjects: 8, confirmed: 4 },
         coverage: { original_only: 0, omitted_neighbors: 0, search_depths: previous } },
       activity: { kind: 'walking_lane', facts, visit: { kind: 'classify', other_sources: 2,
-        coverage: { original_only: 0, omitted_neighbors: 1, search_depths } } },
+        coverage: { original_only, omitted_neighbors: 1, search_depths } } },
     },
   })
   answer = report([current], 2)
@@ -623,6 +623,10 @@ it('keeps the current search separate from recorded depths and isolates invalid 
     await waitFor(() => expect(values(row('비교 자료'))).toEqual([2, 1]))
     expect(values(row('직전 정리').querySelector('table')!)).toEqual([3, 4, 0])
   }
+  answer = report([current], 4, [prior], 3)
+  act(() => { rereadMountedViews() })
+  await waitFor(() => expect(values(row('비교 자료'))).toEqual([2, 3, 1]))
+  expect(row('비교 자료').querySelector('details')).toBeNull()
   answer = report([current, prior], 6, [{ ...prior, subjects: 5 }])
   act(() => { rereadMountedViews() })
   await waitFor(() => expect(values(row('비교 자료').querySelector('summary')!)).toEqual([6, 1]))

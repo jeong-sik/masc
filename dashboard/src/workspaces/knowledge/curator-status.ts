@@ -353,7 +353,7 @@ function searchDepths(coverage: Coverage, label: string, maximum?: number) {
         <td>${count(row.subjects)}건</td><td>${count(row.with_more)}건</td>
       </tr>`)}</tbody>
     </table>
-    <span>한도를 넘긴 검색어가 여럿이어도 대상 기억은 한 번만 셉니다. 다른 검색어로 이미 찾은 원문일 수 있습니다.</span>
+    <span>추가 일치는 한도 밖에도 원문이 더 있는 기억을 한 번씩 셉니다. 그 원문은 다른 검색어로 이미 찾았을 수 있습니다.</span>
   </details>`
 }
 

@@ -181,7 +181,7 @@ operator_authority = true
 [[walks]]
 id = "script-editor"
 keeper = "editor"
-tools = ["masc_web_search"]
+tools = []
 memory = "none"
 instructions = """
 대본과 출처 원문을 맞춰 본다. 지어낸 것이 있는지, 소리로 들을 수 있는지, 들을 까닭이 있는지 본다.

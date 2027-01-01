@@ -965,7 +965,7 @@ type tree_policy =
 type payload_retention =
   | No_evictions
   | Observed_evictions of
-      { during_scan : 'a. root:string -> ((string -> bool) -> 'a) -> 'a }
+      { during_scan : 'a. root:string -> (unit -> 'a) -> 'a * (string -> bool) }
 
 type source =
   | Tree
@@ -1268,7 +1268,41 @@ let is_foreign_to_dated_tree ~root ~is_day_file ~is_side_file path =
   not (written_by_the_store || is_skippable_scan_name name)
 ;;
 
-let scan_live_references ~mode ~on_foreign_file ~after_readdir ~base_path ~scope =
+(* A first ENOENT cannot settle a listed run: a new input can already be
+   public while its registration still waits to append. After the visit,
+   require both the owner's observation and a second lookup under the
+   original root. Any reappearance, including a link, stops the scan. *)
+let check_removals ~base_path ~path ~directory ~removed entries =
+  let open Result.Syntax in
+  let failed path reason = Error (Durable_source_stat_failed { path; reason }) in
+  let check_root () =
+    match Fs_compat.inspect_owned_directory_chain ~ownership_root:base_path path with
+    | Ok (Fs_compat.Owned_directory current) when same_directory directory current -> Ok ()
+    | Ok (Fs_compat.Owned_directory _ | Fs_compat.Owned_directory_missing) ->
+      failed path "payload root changed during scan"
+    | Error rejection ->
+      failed path (Fs_compat.owned_directory_chain_rejection_to_string rejection)
+    | exception Unix.Unix_error (code, fn, arg) -> failed path (unix_reason fn arg code)
+  in
+  let check result entry =
+    let* () = result in
+    if not (removed (Filename.basename entry))
+    then failed entry "missing run without a current removal"
+    else
+      match Unix.lstat entry with
+      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
+      | exception Unix.Unix_error (code, fn, arg) -> failed entry (unix_reason fn arg code)
+      | _ -> failed entry "removed run reappeared during scan"
+  in
+  match entries with
+  | [] -> Ok ()
+  | _ :: _ ->
+    let* () = check_root () in
+    let* () = List.fold_left check (Ok ()) entries in
+    check_root ()
+;;
+
+let scan_live_references ~mode ~on_foreign_file ~after_readdir ~after_missing ~base_path ~scope =
   let read_directory path =
     let open Result.Syntax in
     let failed reason = Error (Durable_source_stat_failed { path; reason }) in
@@ -1311,17 +1345,24 @@ let scan_live_references ~mode ~on_foreign_file ~after_readdir ~base_path ~scope
     | Sys_error reason -> failed reason
     | Unix.Unix_error (code, fn, arg) -> failed (unix_reason fn arg code)
   in
-  let rec scan_entry ?(removed = fun _ -> false)
+  let rec scan_entry ?on_missing
       ?(is_foreign = fun _ -> false) ?(exclude_directory = fun _ -> None)
       read_file path references =
     try
       match (Unix.lstat path).Unix.st_kind with
-      | exception Unix.Unix_error (Unix.ENOENT, _, _) when removed path -> Ok references
+      | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+        (match on_missing with
+         | Some remember ->
+           after_missing path;
+           remember path;
+           Ok references
+         | None ->
+           Error (Durable_source_stat_failed { path; reason = "listed entry disappeared" }))
       | Unix.S_DIR ->
         (match exclude_directory path with
          | Some _ -> Ok references
          | None ->
-           scan_directory ~is_foreign ~exclude_directory ~is_read_already:(fun _ -> false)
+           scan_directory ~listed:true ~is_foreign ~exclude_directory ~is_read_already:(fun _ -> false)
              read_file path references)
       | (Unix.S_REG | Unix.S_LNK) when is_foreign path ->
         on_foreign_file path;
@@ -1402,24 +1443,16 @@ let scan_live_references ~mode ~on_foreign_file ~after_readdir ~base_path ~scope
            ; reason =
                Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code)
            })
-  and scan_directory ?(retention = No_evictions)
+  and scan_directory ?(listed = false) ?(retention = No_evictions)
       ?(is_foreign = fun _ -> false) ?(exclude_directory = fun _ -> None)
       ?(is_read_already = fun _ -> false) read_file path references =
     match read_directory path with
     | Error _ as error -> error
+    | Ok None when listed ->
+      Error (Durable_source_stat_failed { path; reason = "listed directory disappeared" })
     | Ok None -> Ok references
     | Ok (Some (directory, entries)) ->
-      (* Only a whole, directly listed run can have been evicted. Check the
-         root again on a miss. Neither a vanished root nor a missing file
-         inside a run has a removal receipt for this listing. *)
-      let removed owner_removed entry =
-        owner_removed (Filename.basename entry)
-        &&
-        match Fs_compat.inspect_owned_directory_chain ~ownership_root:base_path path with
-        | Ok (Fs_compat.Owned_directory current) -> same_directory directory current
-        | Ok Fs_compat.Owned_directory_missing | Error _ -> false
-      in
-      let visit removed =
+      let visit ?on_missing () =
         entries
         |> Array.to_list
         |> List.sort String.compare
@@ -1428,15 +1461,20 @@ let scan_live_references ~mode ~on_foreign_file ~after_readdir ~base_path ~scope
         |> List.fold_left
              (fun result entry ->
                 Result.bind result (fun current ->
-                  scan_entry ~removed ~is_foreign ~exclude_directory read_file entry current))
+                  scan_entry ?on_missing ~is_foreign ~exclude_directory read_file entry current))
              (Ok references)
       in
       (* Start only after accepting a list. A removal that predates it
          says nothing about any of the names in it. *)
       (match retention with
-       | No_evictions -> visit (fun _ -> false)
+       | No_evictions -> visit ()
        | Observed_evictions { during_scan } ->
-         during_scan ~root:path (fun was_removed -> visit (removed was_removed)))
+         let missed = ref [] in
+         let on_missing entry = missed := entry :: !missed in
+         let result, removed = during_scan ~root:path (visit ~on_missing) in
+         Result.bind result (fun live ->
+           check_removals ~base_path ~path ~directory ~removed !missed
+           |> Result.map (fun () -> live)))
   in
   let context =
     { durable_context with
@@ -1697,7 +1735,7 @@ type live_references =
        so it holds both. *)
   }
 
-let collect_live_references ~mode_of ~after_readdir ~base_path ~scope =
+let collect_live_references ~mode_of ~after_readdir ~after_missing ~base_path ~scope =
   let open Result.Syntax in
   let store = Tool_blob_store.create ~base_path in
   let warnings = ref [] in
@@ -1714,6 +1752,7 @@ let collect_live_references ~mode_of ~after_readdir ~base_path ~scope =
       ~mode:(mode_of callbacks)
       ~on_foreign_file:(fun path -> foreign_paths := path :: !foreign_paths)
       ~after_readdir
+      ~after_missing
       ~base_path
       ~scope
   in
@@ -1742,15 +1781,16 @@ let collect_live_references ~mode_of ~after_readdir ~base_path ~scope =
   Ok ({ references; foreign_paths; digests_in_text }, List.rev !warnings)
 ;;
 
-let scan_resilient ~after_readdir ~base_path ~scope =
+let scan_resilient ~after_readdir ~after_missing ~base_path ~scope =
   collect_live_references
     ~mode_of:(fun callbacks -> Resilient_structured callbacks)
     ~after_readdir
+    ~after_missing
     ~base_path
     ~scope
 ;;
 
-let live_references_resilient = scan_resilient ~after_readdir:ignore
+let live_references_resilient = scan_resilient ~after_readdir:ignore ~after_missing:ignore
 
 module For_testing = struct
   let live_references_resilient = scan_resilient
@@ -1764,6 +1804,7 @@ let live_references ~base_path ~scope =
     collect_live_references
       ~mode_of:(fun _ -> Strict_structured)
       ~after_readdir:ignore
+      ~after_missing:ignore
       ~base_path
       ~scope
   in

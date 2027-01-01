@@ -180,7 +180,7 @@ type tree_policy =
 type payload_retention =
   | No_evictions
   | Observed_evictions of
-      { during_scan : 'a. root:string -> ((string -> bool) -> 'a) -> 'a }
+      { during_scan : 'a. root:string -> (unit -> 'a) -> 'a * (string -> bool) }
 (** An owner can attest that it removed a whole run directory while this
     scan was reading the store. Only a missing immediate entry at its
     first inspection can use that evidence. *)
@@ -376,11 +376,14 @@ val live_references_resilient :
 module For_testing : sig
   val live_references_resilient :
     after_readdir:(string -> unit) ->
+    after_missing:(string -> unit) ->
     base_path:string ->
     scope:scope ->
     (live_references * malformed_reference_warning list, error) result
   (** The sweep's reference scan. [after_readdir path] can change a store
-      between listing [path] and checking that the listing is stable. *)
+      between listing [path] and checking that the listing is stable.
+      [after_missing path] runs after the first lookup of a listed entry
+      finds it missing, before considering the owner's removal record. *)
 end
 
 val foreign_files : live_references -> string list

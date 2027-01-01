@@ -519,32 +519,44 @@ type projection_state =
   ; cached_list : run list option Atomic.t
   }
 
-(* Each scan keeps just the names actually removed during its lifetime.
-   The mutex covers only this in-memory set, never a directory read, a
+(* Each scan observes registrations and successful removals in its own
+   interval. The mutex covers the names in memory, never a directory read, a
    registry operation or a call out to the scanner. *)
 module Payload_removals = struct
+  type event = Removed | Registering
+
   type t =
     { mutex : Stdlib.Mutex.t
-    ; mutable readers : String_set.t ref list
+    ; mutable readers : event String_map.t ref list
     }
 
   let create () = { mutex = Stdlib.Mutex.create (); readers = [] }
 
-  let update t change =
+  let note t name event =
     Stdlib.Mutex.protect t.mutex (fun () ->
-      List.iter (fun names -> names := change !names) t.readers)
+      List.iter
+        (fun names ->
+           (* A registration can write outside the observation lock. Its
+              input and an older removal can cross in either order. *)
+           match String_map.find_opt name !names with
+           | Some Registering -> ()
+           | Some Removed | None -> names := String_map.add name event !names)
+        t.readers)
   ;;
 
   let observe t read =
-    let names = ref String_set.empty in
+    let names = ref String_map.empty in
     let locked f = Stdlib.Mutex.protect t.mutex f in
     locked (fun () -> t.readers <- names :: t.readers);
-    Fun.protect
-      ~finally:(fun () ->
-        locked (fun () ->
-          t.readers <- List.filter (fun entry -> entry != names) t.readers;
-          names := String_set.empty))
-      (fun () -> read (fun id -> locked (fun () -> String_set.mem id !names)))
+    let result =
+      Fun.protect
+        ~finally:(fun () ->
+          locked (fun () ->
+            t.readers <- List.filter (fun entry -> entry != names) t.readers))
+        read
+    in
+    let observed = !names in
+    result, (fun id -> String_map.find_opt id observed = Some Removed)
   ;;
 end
 
@@ -589,7 +601,7 @@ let with_payload_removals t ~root read =
   match t.path with
   | Some path when String.equal root (Filename.concat (Filename.dirname path) payload_dirname) ->
     Payload_removals.observe t.payload_removals read
-  | Some _ | None -> read (fun _ -> false)
+  | Some _ | None -> read (), (fun _ -> false)
 ;;
 
 type payload_kind =
@@ -958,7 +970,7 @@ let apply_projection_delta t ~run_id ~(delta : Store.mutation_delta) =
              (remove_payload_dir ~log_path ~run_id:evicted_id
                 ~on_unlink:(fun () -> ())
                 ~on_directory_removed:(fun () ->
-                  Payload_removals.update t.payload_removals (String_set.add evicted_id))))
+                  Payload_removals.note t.payload_removals evicted_id Removed)))
       evicted
 ;;
 
@@ -1142,6 +1154,7 @@ let startup_observation t = t.startup_observation
 let register_running t ~run_id ~lane ~actor ~started_at ~input =
   if not (run_id_is_a_segment run_id)
   then invalid_arg (Printf.sprintf "exact lane run id %S is not a path segment" run_id);
+  Payload_removals.note t.payload_removals run_id Registering;
   (* Outside the lock: the file name carries its digest, so this write shares
      nothing with another run's or with this run's earlier files. *)
   let input_source =
@@ -1153,9 +1166,8 @@ let register_running t ~run_id ~lane ~actor ~started_at ~input =
        | Error detail -> raise (Sys_error detail))
   in
   Cross_context_mutex.with_durable_lock t.observation_mutex (fun () ->
-    (* Eviction and registration of a reused id publish in this lock's
-       order even when the new file was written before the old removal. *)
-    Payload_removals.update t.payload_removals (String_set.remove run_id);
+    (* Also cover readers that opened during the input write. *)
+    Payload_removals.note t.payload_removals run_id Registering;
     let delta =
       Store.register_with_delta
         t.store

@@ -148,13 +148,13 @@ val payload_dirname : string
 val with_payload_removals
   :  t
   -> root:string
-  -> ((string -> bool) -> 'a)
-  -> 'a
-(** [with_payload_removals t ~root read] calls [read removed] without holding
-    up writers. [removed id] is true only while [read] runs, for a run
-    directory this registry actually removed from its own payload root
-    during that read. Registering the id again invalidates that observation.
-    Missing files, unsuccessful removals and startup cleanup do not count. *)
+  -> (unit -> 'a)
+  -> 'a * (string -> bool)
+(** [with_payload_removals t ~root read] returns [read ()] and the names
+    this registry actually removed from its own payload root during that
+    read. Any registration of an id in the interval rules it out, even
+    before publication of its input finishes. A missing path, a failed
+    removal or a startup cleanup does not count. No lock spans [read]. *)
 
 val max_completed_retained : int
 (** How many completed runs survive a replay, PER LANE. Running entries are

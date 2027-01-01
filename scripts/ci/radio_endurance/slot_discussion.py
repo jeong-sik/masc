@@ -12,6 +12,7 @@ class Change(PreparationTests):
         kind=self.kind
         actor="host-a" if kind=="staying" else "host-b"
         busy=kind=="other_channel"
+        self.schedule=self.schedule.replace('default_host = "host-b"', "")
         self.station.write_text(self.schedule.replace('[[channels]]\nid = "lounge"', f'''[[channels.shows]]
 index = 1
 start_hour = 20

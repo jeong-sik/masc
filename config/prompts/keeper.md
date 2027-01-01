@@ -199,7 +199,7 @@ Goals shared by every Keeper, as of this turn. `masc_goal_list` with a `goal_id`
 
 ### world.goal_observations.heading (vars: count)
 ### Goal Observations ({{count}})
-Goals linked to a Task you hold, Goals awaiting human confirmation and Goals with a proof verdict for their current criterion, by Goal id. An open Goal not listed here is none of these.
+Goals linked to a Task you hold, Goals awaiting human confirmation and Goals with a proof verdict for their current criterion, by Goal id. `masc_goal_list` with the id reads why a proof was refuted. An open Goal not listed here is none of these.
 
 ### world.goal_observations.row (vars: goal_id)
 - {{goal_id}}

@@ -1734,16 +1734,57 @@ let test_claim_names_the_goal_or_says_it_was_not_read () =
       let task =
         call "keeper_task_claim" (`Assoc [ "task_id", `String task_id ]) |> U.member "claimed_task"
       in
-      ( U.(member "goal_id" task |> to_string_option)
+      ( U.(member "goal_ids" task |> to_option (fun ids -> to_list ids |> List.map to_string))
       , U.(member "goal_links_unread" task |> to_option (fun _ -> ())) )
     in
-    let answer = pair (option string) (option unit) in
+    let answer = pair (option (list string)) (option unit) in
     Masc_test_deps.write_goal_links config [ "goal-a", [ "task-001" ] ];
-    check answer "the linked Goal" (Some "goal-a", None) (claimed "task-001");
+    check answer "the linked Goal" (Some [ "goal-a" ], None) (claimed "task-001");
     Out_channel.with_open_text (Workspace_goal_index.goal_task_links_path config)
       (fun out -> output_string out {|{"links":7}|});
     check answer "links that cannot be read are not no Goal" (None, Some ())
       (claimed "task-002"))
+
+(* The turn that claims a Task was given its Goal text before the claim. The
+   claim's answer brings what every linked Goal asks for; a Goal too long for
+   one answer is named with the call that reads it, and the Task's own detail
+   stays. *)
+let test_claim_brings_what_every_linked_goal_asks_for () =
+  with_release_fixture (fun config call ->
+    let goal title procedure =
+      match
+        Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "operator") config
+          ~title ~measure:(Goal_measure_fixture.done_when "2/2") ~procedure ()
+      with
+      | Ok (goal, _, _) -> goal
+      | Error error -> fail (Goal_store.write_error_to_string error)
+    in
+    let claimed task_id =
+      call "keeper_task_claim" (`Assoc [ "task_id", `String task_id ]) |> U.member "claimed_task"
+    in
+    let first = goal "Read the first report" "FIRST_GOAL_PROCEDURE" in
+    let second = goal "Read the second report" "SECOND_GOAL_PROCEDURE" in
+    let long = goal "Read everything" (String.make Common.max_tool_result_wire_bytes 'p') in
+    Masc_test_deps.write_goal_links config
+      [ first.id, [ "task-001" ]; second.id, [ "task-001" ]; long.id, [ "task-002" ] ];
+    let rows = U.(claimed "task-001" |> member "goals" |> to_list) in
+    check (slist (pair string (pair string string)) compare)
+      "each linked Goal comes with its criterion"
+      (List.map
+         (fun (goal : Goal_store.goal) -> goal.id, (goal.criterion_revision, goal.procedure))
+         [ first; second ])
+      (List.map
+         (fun row ->
+            U.(member "id" row |> to_string
+              , (member "criterion_revision" row |> to_string, member "procedure" row |> to_string)))
+         rows);
+    let task = claimed "task-002" in
+    check bool "the long Goal is not in the answer" true (U.member "goals" task = `Null);
+    check (list string) "its lookup names it" [ long.id ]
+      U.(member "goal_lookups" task |> to_list
+         |> List.map (fun lookup -> member "arguments" lookup |> member "goal_id" |> to_string));
+    check bool "the Task's own detail is not dropped for it" true
+      (U.member "details_omitted" task = `Null))
 
 (* A release without a summary hands the task back. *)
 let test_release_without_summary_hands_the_task_back () =
@@ -2067,6 +2108,8 @@ let () =
             `Quick test_keeper_claims_more_work_while_holding_a_task
         ; test_case "a claim names the Goal, or says the links were not read" `Quick
             test_claim_names_the_goal_or_says_it_was_not_read
+        ; test_case "a claim brings what every linked Goal asks for" `Quick
+            test_claim_brings_what_every_linked_goal_asks_for
         ; test_case
             "release without a summary hands the task back"
             `Quick test_release_without_summary_hands_the_task_back

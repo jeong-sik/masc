@@ -641,6 +641,8 @@ Keeper 쪽 task_id 없는 claim 을 없앨지는 D2 로 둔다. 이 RFC 의 스�
 Goal 이 무엇을 바라고 어디까지 왔는지는 그 Goal 에 이어진 Task 를 쥔 Keeper 에게 간다. 다른 Keeper 는 `masc_goal_list` 에 `goal_id` 를 넣어 읽는다.
 
 [사실] 2026-12-31~2027-01-01 하루 5,450턴에서 Goal 9개의 성공 조건과 관측이 Keeper 57명 모두에게 갔다. 턴 평균 5.8KB 이고, 관측 글의 91% 는 이어진 Task 를 쥐지 않은 Keeper 에게 간 것이다.
+쥔 Task 는 `Claimed` 와 `InProgress` 다. 심사를 기다리는 동안은 쥔 것으로 세지 않고, 되돌아오면 다시 쥔 Task 가 되어 자세한 글도 돌아온다.
+턴 도중에 Task 를 맡으면 그 턴의 글은 이미 나간 뒤다. 그래서 `keeper_task_claim` 의 답이 이어진 Goal 을 `masc_goal_list` 와 같은 행으로 싣고, 한 답에 들어가지 않으면 읽을 호출을 싣는다.
 Goal 을 통째로 거르지는 않는다. [사실] 8일 동안 Goal 을 도구로 다룬 (Keeper, Goal) 짝 36개 중 이어진 Task 를 쥔 짝은 4개다. 나머지는 제목을 보고 스스로 고른 것이다.
 
 Active Goals 는 `ordered` 의 맨 앞 절이다(`lib/keeper/keeper_context_layers.ml:33-35`). 이 절이 자주 바뀌면 뒤따르는 모든 절의 prefix cache 가 깨진다.

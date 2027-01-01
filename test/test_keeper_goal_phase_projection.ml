@@ -268,7 +268,7 @@ let test_goal_detail_reaches_the_keeper_holding_a_linked_task () =
   let unheld = rendered_world_state config in
   check_all true unheld [ goal.id; goal.title; other.id; other.title ];
   check_all false unheld (detail @ other_detail);
-  ignore (Masc_test_deps.hold_task_for_goals config ~agent_name:keeper_name [ goal.id ]);
+  let task_id = Masc_test_deps.hold_task_for_goals config ~agent_name:keeper_name [ goal.id ] in
   let held = rendered_world_state config in
   check_all true held ([ goal.title; other.title ] @ detail);
   check_all false held other_detail;
@@ -283,11 +283,21 @@ let test_goal_detail_reaches_the_keeper_holding_a_linked_task () =
     [ "fixture-goal-essay-revised"; "read the revised evidence"
     ; "Provide an explicit measurable criterion." ];
   check_all false revised
-    [ "independently reviewed playable audio essays"; "Audio has not yet been played back." ]
+    [ "independently reviewed playable audio essays"; "Audio has not yet been played back." ];
+  (* One Task may serve several Goals; each brings its detail. Releasing the
+     Task takes all of it away and leaves the titles. *)
+  Masc_test_deps.link_task_to_goal config ~goal_id:other.id ~task_id;
+  check_all true (rendered_world_state config) ("read the revised evidence" :: other_detail);
+  (match Workspace.release_task_r config ~agent_name:keeper_name ~task_id () with
+   | Ok _ -> ()
+   | Error error -> fail (Masc_domain.masc_error_to_string error));
+  let released = rendered_world_state config in
+  check_all true released [ goal.title; other.title ];
+  check_all false released ("read the revised evidence" :: other_detail)
 ;;
 
 (* A Goal is this keeper's or not by the link registry. When that cannot be
-   read the answer is unknown, and each Goal's row says so. *)
+   read the answer is unknown: each Goal's row says so and none brings detail. *)
 let test_unreadable_links_leave_every_goal_marked_unknown () =
   with_workspace @@ fun config ->
   seed_all_phases config;
@@ -301,7 +311,9 @@ let test_unreadable_links_leave_every_goal_marked_unknown () =
             (fragment Prompt_names.keeper_world_goal_observations_row [ "goal_id", goal_id ]
              ^ " "
              ^ fragment Prompt_names.keeper_world_active_goals_held_task_link_unreadable_annotation [])))
-    [ "goal-executing"; "goal-verifying" ]
+    [ "goal-executing"; "goal-verifying" ];
+  check bool "no Goal is given as this keeper's" false
+    (contains_in world "fixture-goal-executing")
 ;;
 
 let test_unreadable_goals_preserve_context_and_independent_turn () =

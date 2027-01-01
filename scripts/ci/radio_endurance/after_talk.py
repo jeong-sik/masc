@@ -19,7 +19,9 @@ class Aircheck(desk.ScriptDeskCase):
   (self.store.audio_dir/ad.filename).write_bytes(b'ID3'+bytes(512))
   self.cfg.write_text(desk.STATION.replace("[station]","[station]\ntimed_minutes = [0, 30]\nreview_prepared_replies = true\none_song_ahead = true"))
   self.cfg_live.reload_strict()
-  self.air.breaks=StationBreaks(self.store.audio_dir,[ad])
+  other=StationClip("Cinema","Intro","cinema-theme.mp3",37,6,Rotation("original", channels=("cinema",)), "a"*64)
+  (self.store.audio_dir/other.filename).write_bytes(b'ID3'+bytes(512))
+  self.air.breaks=StationBreaks(self.store.audio_dir,[ad,other])
   self.air.prepare_panel=True
   self.air.wired_outputs.add("mic-host-a")
   track=self.store.upsert_track(track_id="TUVWXYZabcd",source=TrackSource.YOUTUBE,artist="테스트",title="빈 자리",seconds=241)
